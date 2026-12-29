@@ -3621,19 +3621,20 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     // Volcanic glass: narrow polished bands catch grazing light. Tracks and pads are left alone. It goes in ahead of
     // `steadyHighlight`: taken off afterwards it undid that guard on every ledge a pixel wide, which then mirrored the
     // sky as a row of white dots (#898).
+    // A cave's lip turns in smoothly: at full polish the sun drew one long white streak along it (#1383), and from the side
+    // it stood as a pale plate that mirrored the sky (#1364).
+    const glassPolish: GroundNode = clipmap && (biomeKalraith || biomeSeam) ? curKalraithObs.mul(mix(float(0.12), float(1), clipmap.open)).toVar() : curKalraithObs
     const withGlass = (r: GroundNode): GroundNode => {
       if (!biomeKalraith && !biomeSeam) return r
-      const bands = curKalraithObs.mul(float(1).sub(max(curRoadPad.paved, max(curRoadPad.padMask, curRoadPad.padShoulder))))
-      // A cave's lip turns in smoothly, so at full polish the sun drew one long white streak along it (#1383).
-      const polish = clipmap ? bands.mul(mix(float(0.12), float(1), clipmap.open)) : bands
+      const bands = glassPolish.mul(float(1).sub(max(curRoadPad.paved, max(curRoadPad.padMask, curRoadPad.padShoulder))))
       const cut = curRift.w.sub(1).mul(0.33).add(biomeSeam ? 0.41 : 0.13)
-      return float(r).sub(polish.mul(cut)).max(0.11)
+      return float(r).sub(bands.mul(cut)).max(0.11)
     }
     if (!rich) {
       const plain = withTrack
         ? max(float(0.78), float(0.97).sub(cliff.mul(0.1)))
         : max(float(0.78), float(0.97).sub(cliff.mul(0.1)).sub(paved.mul(0.16)))
-      const basePlain = withKalraith ? plain.sub(gloss).sub(curKalraithObs.mul(KALRAITH_OBSIDIAN_GLOSS * 0.75)).max(0.14) : plain.sub(gloss)
+      const basePlain = withKalraith ? plain.sub(gloss).sub(glassPolish.mul(KALRAITH_OBSIDIAN_GLOSS * 0.75)).max(0.14) : plain.sub(gloss)
       return steadyHighlight(withGlacial(wetted(withAscentIce(withGlass(basePlain)))), shadedNormal)
     }
     const shoreGloss = withLava ? invHermite(aboveSea, 1, 1 / 11).mul(glow).mul(0.12) : float(0)
@@ -3697,7 +3698,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           // Volcanic glass sheen strictly in Kalraith's obsidian provinces: steep sheared obsidian
           // cliff facets polish glossier than flat ash-dusted obsidian plains, and crushed obsidian
           // road gravel carries subtle worn-glass sheen while Martian rust stays matte (#690).
-          const obs = curKalraithObs.toVar()
+          const obs = glassPolish.toVar()
           If(obs.greaterThan(0.005), () => {
             const notRoad = float(1).sub(paved)
             const offRoadGloss = float(0.78).add(cliff.mul(0.52)).mul(notRoad)
@@ -4659,7 +4660,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           if (plantTurf()) {
             const water = inlandWaterAt(at).toVar()
             soilCol.assign(alpinePlantSoil(at.y, mix(at.y, water.y, water.x).toVar(), mix(summit, zTop, zOn).toVar(), float(0), float(0), big, mid, grit,
-              smoothstep(0.08, 0.83, sunDir.y).mul(sunDaylight).toVar()))
+              smoothstep(0.08, 0.83, sunDir.y).mul(sunDaylight).toVar())
+              // The land's grain is a photograph. Two fields of noise stand in for it here, with no texture read.
+              .mul(float(1).add(fastNoise3(at.mul(5.3)).mul(0.5)).add(grit.mul(0.55)).max(0.3)))
           } else soilCol.assign(mix(pal.groundDark, pal.groundLight, smoothstep(-1.1, 1.1, huge.mul(0.9).add(big.mul(0.45)).add(mid.mul(0.25)))))
           groundInit.assign(soilCol)
         })

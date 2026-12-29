@@ -858,7 +858,7 @@ export class ClipmapField {
         const cav = interpolateTri(unpackCavity(corner), unpackCavity(b), unpackCavity(c))
         out.xyz.assign(cav)
       })
-      // insetFrame.w = share + 2 * round(ao * 255) + 512 * round(volcanic * 63): where the inset stands over a carved pit its own
+      // insetFrame.w = share + 2 * round(ao * 255) + 512 * round(volcanic * 15) + 8192 * round(turned * 7): where the inset stands over a carved pit its own
       // pre-carve occlusion stands in for the atlas's, which describes the pit. Below zero the atlas
       // holds the hill itself, over a land cave: there only the light is the inset's own, and its ash,
       // cavity and road stay the hill's (#1383).
@@ -868,7 +868,7 @@ export class ClipmapField {
         const share = w.sub(code.mul(2)).clamp(0, 1)
         const hot = code.mul(1 / 256).floor()
         const own = code.sub(hot.mul(256)).mul(1 / 255)
-        out.assign(mix(select(insetFrame.w.lessThan(0), vec4(out.x, own, out.zw), vec4(hot.mul(1 / 63), own, 0, ROAD_DIST_CAP)), out, share))
+        out.assign(mix(select(insetFrame.w.lessThan(0), vec4(out.x, own, out.zw), vec4(hot.mod(16).mul(1 / 15), own, 0, ROAD_DIST_CAP)), out, share))
       })
       return out
     })().toVarying('vClipAttrs')
@@ -911,7 +911,7 @@ export class ClipmapField {
         const steeper = shaded.y.sub(insetNormal().y).max(0).toVar()
         // The cave's piece of hill too: its cut edge turns in behind the lip, and what shows of it holds the hill's snow.
         out.assign(select(insetFrame.w.lessThan(0), vec4(share.sub(1), float(1).sub(smoothstep(0.1, 0.8, under)), steeper, under),
-          vec4(share, inset.greaterThan(2.5).select(share, float(1)), inset.lessThan(1.5).select(steeper.mul(share), float(0)), under)))
+          vec4(share, float(1).sub(insetFrame.w.mul(1 / 8192).floor().mul(1 / 7)), inset.lessThan(1.5).select(steeper.mul(share), float(0)), under)))
       })
       return out
     })().toVarying('vClipNative')

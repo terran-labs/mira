@@ -376,7 +376,7 @@ function* outerOf(rock: THREE.Mesh): Iterable<THREE.Mesh> {
  * as a slab of bare dust on Fire's ash (#1383).
  */
 function* insetGeometry(name: string, positions: Float32Array, normals: Float32Array, indices: ArrayLike<number>,
-  sampler: HeightSampler, wx: number, wz: number, ao?: Float32Array, cover?: Float32Array, edgeLight?: Float32Array, whole = false, volcanic?: Float32Array): Generator<void, THREE.BufferGeometry> {
+  sampler: HeightSampler, wx: number, wz: number, ao?: Float32Array, cover?: Float32Array, edgeLight?: Float32Array, whole = false, volcanic?: Float32Array, turned?: Float32Array): Generator<void, THREE.BufferGeometry> {
   const count = positions.length / 3
   const frame = new Float32Array(count * 4)
   for (let i = 0; i < count; i++) {
@@ -392,10 +392,10 @@ function* insetGeometry(name: string, positions: Float32Array, normals: Float32A
     // or a magma chamber, once took the throat's shade out in the open and stood dark in its hill (#1383).
     const near = cover?.[i] ?? 0, pit = t * t * (3 - 2 * t) * (1 - near), rest = near + pit, hill = ao?.[i] ?? 1
     const light = rest > 0 ? (near * (edgeLight?.[i] ?? hill) + pit * hill) / rest : hill
-    // w = share of the atlas + 2 * the vertex's own occlusion in 255ths + 512 * its own volcanic share in 63rds, below zero
-    // for `whole` (clipmapField.ts), which keeps the hill's.
+    // w = share of the atlas + 2 * the vertex's own occlusion in 255ths + 512 * its own volcanic share in 15ths
+    // + 8192 * how far it has turned from its hill in 7ths, below zero for `whole` (clipmapField.ts), which has the hill's.
     const own = Math.round(Math.min(1, Math.max(0, light)) * 255)
-    const hot = whole ? 0 : Math.round(Math.min(1, Math.max(0, volcanic?.[i] ?? 0)) * 63)
+    const hot = whole ? 0 : Math.round(Math.min(1, Math.max(0, volcanic?.[i] ?? 0)) * 15) + 16 * Math.round((turned?.[i] ?? 0) * 7)
     frame[i * 4 + 3] = (1 - rest + 2 * own + 512 * hot) * (whole ? -1 : 1)
   }
   const g = new THREE.BufferGeometry()
@@ -676,7 +676,9 @@ function* buildSplitRockGeometries(
   const oNor = new Float32Array(oCount * 3)
   const oAo = new Float32Array(oCount)
   const cover = wrap ? new Float32Array(oCount) : undefined
-  const oLight = wrap ? new Float32Array(oCount) : undefined, oVol = wrap && !placement.realHole ? new Float32Array(oCount) : undefined
+  const oLight = wrap ? new Float32Array(oCount) : undefined, oVol = placement.realHole ? undefined : new Float32Array(oCount)
+  // How far a lip over a pit has turned from its hill, 0 at the cut: there the atlas knows only the pit, so the shader cannot tell.
+  const oTurn = oVol ? new Float32Array(oCount) : undefined
   const hillNormal = [0, 1, 0]
   // The lip's two edges: `rim`, where the cave's stone begins, and `hem`, the cells' outline where the hill goes on.
   const rim: number[] = [], hem: number[] = []
@@ -709,6 +711,7 @@ function* buildSplitRockGeometries(
     if (cover) cover[i] = vi >= baseCount ? 1 : 1 - smoothstep(OUTER_ROCK_ISO, 2 * OUTER_ROCK_ISO, outerScore[vi])
     if (oLight) oLight[i] = stoneLight.getY(vi)
     if (oVol) oVol[i] = volcanicF[vi]
+    if (oTurn) oTurn[i] = smoothstep(0.1, 1.2, hillAt(oPos[i3] + wx, oPos[i3 + 2] + wz) - oPos[i3 + 1])
     if (rim.length && vi < baseCount) {
       const x = oPos[i3], y = oPos[i3 + 1], z = oPos[i3 + 2]
       let toRim = Infinity, toHem = Infinity, nx = 0, ny = 0, nz = 0
@@ -732,7 +735,7 @@ function* buildSplitRockGeometries(
     // Any other mouth's lip starts with the hill's slope and light as well, and turns to its own within a metre under the
     // hill: cut off with its own, it stood as a saw of cells round Obsidian's magma cave (#1364).
     if (cover && !placement.realHole && !rim.length && vi < baseCount) {
-      const x = oPos[i3] + wx, y = oPos[i3 + 1], z = oPos[i3 + 2] + wz, turned = smoothstep(0.1, 1.2, hillAt(x, z) - y)
+      const x = oPos[i3] + wx, y = oPos[i3 + 1], z = oPos[i3 + 2] + wz, turned = oTurn ? oTurn[i] : 1
       if (turned < 1 && y > floorAt(placement, toLocal(placement, x, z, local).s) + MOUTH_FLOOR) {
         const sx = (hillAt(x - step, z) - hillAt(x + step, z)) / (2 * step), sz = (hillAt(x, z - step) - hillAt(x, z + step)) / (2 * step)
         const up = Math.hypot(sx, 1, sz)
@@ -791,7 +794,7 @@ function* buildSplitRockGeometries(
       yield
     }
   }
-  const outerGeo = yield* insetGeometry('cavern-outer-rock', oPos, oNor, outerIdx, sampler, wx, wz, oAo, cover, oLight, wrap && Boolean(placement.realHole), oVol)
+  const outerGeo = yield* insetGeometry('cavern-outer-rock', oPos, oNor, outerIdx, sampler, wx, wz, oAo, cover, oLight, wrap && Boolean(placement.realHole), oVol, oTurn)
   if (!wrap) return { rockGeo, outerGeo }
   // The hill's insets cast no shadow, so the arch lost its own when the hill's ground took it over (#1364). Its
   // walls and roof, all of the lip that is not the hill's old surface, stay in the rock's shadow.
