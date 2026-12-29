@@ -1697,6 +1697,16 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
   const riverFade: THREE.Node<'float'> = shoreFoamState.z
   // A running stream, 0 at sea, in a lake and where a river has settled into one.
   const running: THREE.Node<'float'> = waterModeU.y.mul(settle.oneMinus())
+  // The ripples assume a level mirror. Only the rolled side of a ribbon
+  // tips out of that plane. Keep the full mirror on gentle water.
+  const rolled = calm ? Fn(() => {
+    const face = dFdx(p).cross(dFdy(p))
+    const rise = face.y.abs().mul(inverseSqrt(face.dot(face).max(1e-20)))
+    const facing = lakeNormal.dot(toEye)
+    const up = lakeNormal.y.mul(facing).mul(2).sub(toEye.y)
+    const mirror = smoothstep(0, 0.2, facing).mul(smoothstep(-0.12, 0.2, up))
+    return running.mul(smoothstep(0.6, 0.9, rise).oneMinus()).mul(mirror.oneMinus())
+  })().toVar() : null
   const negInvClarity1 = uniform(-CLARITY_TENTH / Math.max(1e-4, waterClarity.value))
     .setGroup(renderGroup)
     .onRenderUpdate(() => -CLARITY_TENTH / Math.max(1e-4, waterClarity.value))
@@ -1982,6 +1992,10 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
             })
           })
         })
+        // The rolled side of a stream can face us even when the ripples on
+        // its top face away. Seen from below, reflecting the valley there
+        // paints a bright strip with holes wherever a ripple finds a cliff.
+        if (rolled) indirectSpecular.mulAssign(rolled.oneMinus())
       }
       return model
     } as typeof material.setupLightingModel
@@ -2070,7 +2084,12 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
     return out
   })
   // A fall is a thin sheet, however long the sight line down it: its lip is not deep water.
-  const sheet = (distance: N): N => calm ? distance : distance.min(mix(float(1e4), float(0.5), current))
+  const sheet = (distance: N): N => rolled
+    ? mix(distance, distance.min(0.5), rolled)
+    : distance.min(mix(float(1e4), float(0.5), current))
+  // A fading reflection gives its share back to the existing receiver.
+  // Keep the same absolute cosine at sea and on level water.
+  const throughAngle = rolled ? abs(opticalGrazing).max(rolled) : opticalGrazing
   // What a receiver marked in part is hidden by: a share of the cover, not of the metres, because water darkens so fast
   // with its depth that half the metres hide nearly all.
   const hiding = (distance: N, marked: N | undefined, cover: (metres: N) => N): N => least && marked
@@ -2078,7 +2097,7 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
     : cover(distance)
   refractThrough(material, { x: sx.add(undersideRipple.x), z: sz.add(undersideRipple.y) }, depth, {
     marked: least !== undefined,
-    opacity: (distance, marked) => hiding(distance, marked, metres => callWaterOpacity(float(0), foamOpacity, sheet(metres), extinction, opticalGrazing)),
+    opacity: (distance, marked) => hiding(distance, marked, metres => callWaterOpacity(float(0), foamOpacity, sheet(metres), extinction, throughAngle)),
     // What `least` hides it hides evenly: the light loses its colours to the water it really came through. By the
     // taken depth a pale shelf went through a glowing violet blue before it was gone.
     absorb: distance => absorbExtra(sheet(distance)),
@@ -2116,6 +2135,9 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
       receiver.assign(mix(receiver, silt.mul(luma), turf.mul(stream).mul(smoothstep(0.02, 0.3, submerged))))
       // The middle of the channel cools a little with depth, as river water does.
       receiver.mulAssign(mix(vec3(1), vec3(0.7, 0.84, 0.84), smoothstep(0.05, 1.3, submerged).mul(stream)))
+      // Light scattered in the thin curtain over the shaded bed. Retain the
+      // detail in the sampled stone, including at the foot of the fall.
+      if (rolled) receiver.addAssign(vec3(0.029, 0.085, 0.061).mul(rolled).mul(liquidDaylightNode))
       const contact = mix(float(CONTACT_FLOOR), float(1), smoothstep(0.02, CONTACT_DEPTH, submerged))
       return mix(contact, float(1), stream)
     },
