@@ -707,15 +707,28 @@ export class ProceduralTerrain implements Terrain {
   private colony?: import('../riftTraffic/colony').ColonyPart
   private colonyFrame = 0
   private colonyReady?: Promise<void>
+  private colonyLifetime?: System
 
-  private prepareColony() {
+  private dropColony() {
     this.colony?.dispose()
     this.colony = undefined
+  }
+
+  private prepareColony() {
+    this.dropColony()
     const data = this.data, plan = data.riftTraffic
-    const stale = () => this.disposed || this.data !== data
+    // Game releases systems in reverse order. Drop the borrowed meshes
+    // before the base releases either material, even during a partial boot.
+    if (plan && !this.colonyLifetime) {
+      this.colonyLifetime = this.game.add({ dispose: () => {
+        this.colonyLifetime = undefined
+        this.dropColony()
+      } }, 'Rift colony')
+    }
+    const stale = () => this.disposed || !this.colonyLifetime || this.data !== data
     this.colonyReady = plan ? import('../riftTraffic/colony').then(async ({ makeColony }) => {
       if (stale()) return
-      const colony = await makeColony({ game: this.game, ground: this.sampler, plan }, stale)
+      const colony = await makeColony({ game: this.game, ground: this.sampler, plan, materials: this.spaceBases.colonyMaterials }, stale)
       if (stale()) colony?.dispose()
       else this.colony = colony
     }) : undefined
@@ -4040,8 +4053,8 @@ export class ProceduralTerrain implements Terrain {
 
   dispose(): void {
     this.disposed = true
-    this.colony?.dispose()
-    this.colony = undefined
+    if (this.colonyLifetime) this.game.remove(this.colonyLifetime)
+    this.dropColony()
     this.offDryPockets?.()
     this.fireRefresh?.drop()
     // A world dropped while it was being built (`build`) has only some of its parts.

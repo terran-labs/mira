@@ -1,6 +1,7 @@
 import type { Mesh } from 'three/webgpu'
 import type { CoveredWarm, Game } from '../../core/Game'
 import type { HeightSampler } from '../terrain/sampler'
+import type { SpaceBaseSystem } from '../architecture/SpaceBaseSystem'
 import { makeFleet } from './fleet'
 import { makeSpaceport } from '../spaceport/index'
 import type { TrafficPlan } from './plan'
@@ -9,6 +10,7 @@ export interface ColonySite {
   game: Game
   ground: HeightSampler
   plan: TrafficPlan
+  materials: SpaceBaseSystem['colonyMaterials']
 }
 
 export interface ColonyPart {
