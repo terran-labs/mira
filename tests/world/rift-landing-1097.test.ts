@@ -1,16 +1,25 @@
 import { expect, it } from 'vitest'
-import { MAX_WORLD_VEHICLES } from '../../shared/params'
+import { LONG_SWEEPS, sweepName } from '../longSweeps'
+import { canonicalNameSeed } from '../../shared/publicWorldIdentity'
+import { MAX_WORLD_VEHICLES, worldLavaAltitude } from '../../shared/params'
 import { EntryWorld } from '../../src/core/entryWorld'
 import { PublicPreviews } from '../../src/core/publicWorlds'
 import { standsLevel, laneDrives } from '../../src/world/architecture/siteFootprint'
 import { planetById, lobbyOrbitPlanets } from '../../src/world/planetRecipes'
 import { settingsForRecipe } from '../../src/world/planetMap'
+import { applyPlanet } from '../../src/world/planets'
+import { snapSeaLevel } from '../../src/world/seaLevel'
+import { curveParam } from '../../src/world/curveParam'
+import { SKY_PRESETS } from '../../src/world/sky/presets'
+import { DEFAULT_LATITUDE, solarCoordinates, SUMMER_DECLINATION, sunDirection } from '../../src/world/sky/skyMath'
+import { arrivalEyeHeight, readArrivalView } from '../../src/world/terrain/arrivalView'
+import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { riftLanding } from '../../src/world/terrain/riftLanding'
 import { plantMarsButtes } from '../../src/world/terrain/marsButtes'
-import { hasMarsOceans } from '../../src/world/terrain/settings'
-import { flatDistXZ, HUMAN_CLEAR_RADIUS, materializationPointOf, resolveMaterializationSpot, type MaterializationOccupant } from '../../src/world/terrain/spawn'
+import { currentTerrainSettings, hasMarsOceans } from '../../src/world/terrain/settings'
+import { baseParts, flatDistXZ, HUMAN_CLEAR_RADIUS, materializationPointOf, resolveMaterializationSpot, type MaterializationOccupant } from '../../src/world/terrain/spawn'
 
 it('keeps the existing landing on every other recipe, including the Badlands', () => {
   for (const planet of [...lobbyOrbitPlanets(), planetById('badlands')!]) {
@@ -61,3 +70,89 @@ it('finds a level, unobstructed way into the cut without moving the shared pad o
   expect(data.spaceBases).toEqual(bases)
   expect(riftLanding({ ...data, shaped: true }, sea)).toBeUndefined()
 })
+
+// Each world needs a complete arrival for a room. A partial set of places would send
+// later players to the old base while their friends were already in the canyon.
+it.runIf(LONG_SWEEPS)(sweepName(true, 'finds at least 30 canyons in 40 worlds and keeps the old pad everywhere else'), () => {
+  const seeds = [
+    4, 102488, 373048, 7, 1, 2, 3, 5, 6, 8, 9, 10, 42, 45190, 76403, 269215, 558900, 690291, 813701, 997403,
+    893151, 526290, 944053, 856324, 28, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
+  ]
+  const fallback: number[] = []
+  const rad = Math.PI / 180
+  for (const seed of seeds) {
+    applyPlanet('ares', seed, { fresh: true, nameSeed: canonicalNameSeed('ares'), resetWorld: true })
+    snapSeaLevel()
+    const data = generateTerrain(seed, currentTerrainSettings())
+    sealSeam(data)
+    applyRealHoleOpenings(data)
+    const s = new HeightSampler(data), sea = worldLavaAltitude.value
+    const original = { ...materializationPointOf(s) }
+    const p = riftLanding(data, sea)
+    const label = 'Rift ' + seed
+    expect({ ...materializationPointOf(s) }, label).toEqual(original)
+    if (!p) { fallback.push(seed); continue }
+
+    const h = (x: number, z: number) => s.heightAt(x, z)
+    const sites = plantMarsButtes(data, s)
+    const parked = [p, ...p.beside]
+    expect(parked.length, label).toBe(MAX_WORLD_VEHICLES)
+    for (const [i, q] of parked.entries()) {
+      const y = h(q.x, q.z)
+      expect(y > sea && standsLevel(h, q, y), label).toBe(true)
+      expect(sites.every(b => flatDistXZ(q.x, q.z, b.x, b.z, data.size) > b.radius + 6), label).toBe(true)
+      expect(parked.slice(0, i).every(b => flatDistXZ(q.x, q.z, b.x, b.z, data.size) >= HUMAN_CLEAR_RADIUS - 0.01), label).toBe(true)
+    }
+
+    const dx = -Math.sin(p.heading), dz = -Math.cos(p.heading)
+    const ground = (along: number, across: number) => h(p.x + dx * along - dz * across, p.z + dz * along + dx * across)
+    const paired = (along: number) => [-1, 1].every(sign => {
+      const top = ground(along, 0) + 30
+      for (let d = 30; d <= 90; d += 4) if (ground(along, sign * d) >= top) return true
+      return false
+    })
+    const length = (sign: number) => {
+      let d = 0
+      while (d < 200 && paired(sign * (d + 4))) d += 4
+      return d
+    }
+    const ahead = length(1)
+    expect(paired(0) && ahead >= 40 && ahead + length(-1) >= 80, label).toBe(true)
+    expect(laneDrives(h, p, -dx, -dz, 45), label).toBe(true)
+    expect([-1, 1].some(sign => {
+      let clear = 0
+      for (let d = 32; d <= 200; d += 4) {
+        clear = paired(sign * d) ? 0 : clear + 4
+        if (clear >= 16 && laneDrives(h, p, -dx * sign, -dz * sign, d)) return true
+      }
+      return false
+    }), label).toBe(true)
+
+    // Measure the curved skyline independently, at finer intervals than the search.
+    const radius = data.size / (2 * Math.sqrt(Math.PI) * curveParam.value)
+    const eye = radius + ground(0, 0) + arrivalEyeHeight.value
+    const sky = (angle: number, reach: number) => {
+      const u = Math.cos(angle * rad), v = Math.sin(angle * rad)
+      let peak = -90
+      for (let d = 1; d <= reach; d++) {
+        const r = radius + ground(d * u, d * v)
+        peak = Math.max(peak, Math.atan2(r * Math.cos(d / radius) - eye, r * Math.sin(d / radius)) / rad)
+      }
+      return peak
+    }
+    for (const sign of [-1, 1]) {
+      expect(laneDrives(h, p, sign * dz, -sign * dx, 30), label).toBe(true)
+      expect([40, 45, 50].some(a => sky(sign * a, 140) >= 20), label).toBe(true)
+    }
+    let peak = -90
+    for (let angle = -20; angle <= 20; angle += 0.5) peak = Math.max(peak, sky(angle, 250))
+    expect(peak, label).toBeLessThan(12)
+    expect(readArrivalView(s, p.x, p.z, p.heading, data.spaceBases?.length ? baseParts(s) : [], sea).kept, label).toBe(true)
+    const local = { longitude: 0, latitude: 0 }
+    solarCoordinates(p.x, p.z, data.size, 1, DEFAULT_LATITUDE, local)
+    const hour = SKY_PRESETS['Mars blue']['sun.timeOfDay'] + local.longitude * 12 / Math.PI
+    const [x, y, z] = sunDirection(hour, local.latitude / rad, 0, undefined, SUMMER_DECLINATION)
+    if (y > 0 && y < 0.45) expect((dx * x + dz * z) / Math.hypot(x, z), label).toBeLessThanOrEqual(0.94)
+  }
+  expect(seeds.length - fallback.length, 'Original pad on ' + fallback.join(', ')).toBeGreaterThanOrEqual(30)
+}, 180_000)
