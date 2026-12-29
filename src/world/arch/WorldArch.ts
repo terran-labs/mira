@@ -874,7 +874,7 @@ export class WorldArch implements System {
     }
     this.face = archFacePose(this.aperture, this.front)
     if (!this.view) {
-      const options = { renderer: this.game.renderer, post: this.options.post, queue: this.queue, mobile: () => resolvedQualityProfile() === 'mobile' }
+      const options = { renderer: this.game.renderer, post: this.options.post, graded: () => this.game.postConnected, queue: this.queue, mobile: () => resolvedQualityProfile() === 'mobile' }
       this.view = new FarView(options)
       this.other = new FarView(options)
       this.other.apertureMesh.visible = false

@@ -306,7 +306,7 @@ export interface FarViewOptions {
   /** The tier to draw at; read every update, so a change of quality level is picked up behind its veil. Default: the `arch.farView` setting. */
   tier?: () => FarViewTier
   /** The frame the opening is drawn in goes through the game's post chain, and so through this world's colour grade. Off for a bare test scene. */
-  graded?: boolean
+  graded?: () => boolean
   post?: { readonly shadowToe: number }
   /** Bend the opening with the planet curve as the world's other objects are. Off for a flat test scene. */
   curve?: boolean
@@ -394,7 +394,7 @@ export class FarView {
   private readonly renderer: THREE.WebGPURenderer
   private readonly tierOf: () => FarViewTier
   private readonly curve: boolean
-  private readonly graded: boolean
+  private readonly graded: () => boolean
   private readonly post: FarViewOptions['post']
   private readonly useWorker: boolean
   private readonly queue: FarWorldQueue
@@ -704,7 +704,7 @@ export class FarView {
     this.tierOf = options.tier ?? (() => farViewTier())
     this.curve = options.curve !== false
     this.post = options.post
-    this.graded = options.graded !== false
+    this.graded = options.graded ?? (() => true)
     this.mobile = options.mobile ?? (() => false)
     this.size = this.mobile() ? phonePainting : fullPainting
     this.queue = options.queue ?? new FarWorldQueue()
@@ -1675,8 +1675,10 @@ export class FarView {
 
   /** True where the frame gets no colour grade: a bare scene, or a quality level without the post chain. */
   private plain(): boolean {
+    // Diagnostics can disconnect the chain without changing the quality profile.
+    if (!this.graded()) return true
     const now = qualityLevel.value * 8 + qualityProfile.value
-    if (now !== this.plainAt) { this.plainAt = now; this.plainNow = !this.graded || qualityBudget().postTier === 'off' }
+    if (now !== this.plainAt) { this.plainAt = now; this.plainNow = qualityBudget().postTier === 'off' }
     return this.plainNow
   }
 
@@ -1691,7 +1693,7 @@ export class FarView {
     // At handover keep the tenth already on screen. At 0.34 the picture may still be
     // using 0.4 while rounding from the departing night's zero would give 0.3.
     if (this.fill && this.gradeLook === own('terrain.look', -1) && this.gradeKind === own('terrain.kind', 0)) here.toe = there.toe
-    frameGrade(plain, here, this.post?.shadowToe)
+    frameGrade(plain, here, plain ? 0 : this.post?.shadowToe)
     if (tone === this.gradeTone && sameGrade(here, this.gradeHere) && sameGrade(there, this.gradeThere)) return
     this.gradeTone = tone
     copyGrade(here, this.gradeHere); copyGrade(there, this.gradeThere)

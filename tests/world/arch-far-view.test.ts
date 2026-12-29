@@ -39,7 +39,7 @@ import { FarView, FarWorldQueue } from '../../src/world/arch/FarView'
 import { cameraRing } from './archCameraRing'
 import { WorldArch } from '../../src/world/arch/WorldArch'
 import { FarDim } from '../../src/world/arch/farDim'
-import { FAR_GRADE_SIDE, gradeCube, graded, greyGrade, packFar, shownTone, toneMapped, unpackFar, worldGrade } from '../../src/world/arch/farGrade'
+import { FAR_GRADE_SIDE, gradeCube, graded, greyGrade, noGrade, packFar, shownTone, toneMapped, unpackFar, worldGrade } from '../../src/world/arch/farGrade'
 import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
 import { unsortedTransparent } from '../../src/world/water/acrossSurface'
 import { shaftLook } from '../../src/world/weather/shaftLooks'
@@ -589,8 +589,8 @@ describe('world arch far colours', () => {
     const draw = vi.spyOn(RenderPipeline.prototype, 'render').mockImplementation(() => {})
     const scene = new Scene(), camera = new PerspectiveCamera(), sun = { sunDirection: new Vector3(), openSky: 1 }
     const post = new PostChain({ quality: { postTier: 'base' } }, sun)
-    let matched = NaN
-    const view = new FarView({ renderer: stubRenderer(), post: { get shadowToe() { return matched = post.shadowToe } }, worker: false, holdGround: true })
+    let matched = NaN, connected = true
+    const view = new FarView({ renderer: stubRenderer(), graded: () => connected, post: { get shadowToe() { return matched = post.shadowToe } }, worker: false, holdGround: true })
     const saved = params.snapshot('world'), setting = params.get('post.shadowToe')!.value
     const fire = { recipe: 'volcanic', seed: 982014 }, pose: PortalPose = { p: [0, 6.5, 0], n: [0, 0, 1], up: [0, 1, 0] }
     camera.position.set(0, 3, 9); camera.updateMatrixWorld()
@@ -622,6 +622,9 @@ describe('world arch far colours', () => {
       view.update(camera, pose, 0.016)
       post.render(renderer, scene, camera)
       expect(view['gradeHere'].toe).toBeCloseTo(liveGrade.toe)
+      connected = false
+      view.update(camera, pose, 0.016)
+      expect([view['gradeHere'], view['gradeThere']]).toEqual([noGrade(), noGrade()])
     } finally {
       view.dispose(); post.dispose(); draw.mockRestore()
       params.set('post.shadowToe', setting)
