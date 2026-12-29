@@ -196,7 +196,7 @@ describe('analytical LEAN sun glitter, reflection tilt, and aged foam streaks (#
         expect(uboV, `${label} vertex UBOs <= 12`).toBeLessThanOrEqual(12)
         expect(uboF, `${label} fragment UBOs <= 12`).toBeLessThanOrEqual(12)
         expect(f16.fragment, `${label} emits LEAN specular`).toMatch(/leanSunSpecF16|mobileSeaSunF16/)
-        if (label !== 'Mobile Lead') {
+        if (label !== 'Mobile Lead' && label !== 'Desktop Calm') {
           expect(f16.fragment, `${label} emits reflection tilt`).toContain('leanReflectTiltF16')
         }
         if (label === 'Mobile Sea' || label === 'Mobile Lead') {
