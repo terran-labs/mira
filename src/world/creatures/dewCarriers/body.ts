@@ -4,7 +4,7 @@ import { leg, limbSkin, socket, V, type Leg } from '../drylandFauna/models/skele
 import { solveLimb } from '../rig'
 import { color, joint, mix, Sculpt, sides, smooth, type Coat, type Socket } from '../worldFauna/sculpt'
 import { fixed, strand, type Hold } from '../worldFauna/skin'
-import { fanShell, shellContact } from './shell'
+import { fanShell, plainUV, shellContact } from './shell'
 
 export const FAN_SCALE = .365
 const apricot = color(0xf8b37a), clay = color(0xb9624a), sand = color(0xffe8c9)
@@ -40,10 +40,10 @@ function fanEyes(ctx: Coat, frame: T.Group, head: T.Group) {
       [.012,.099],[.025,.096],[.044,.086],[.069,.061],[.083,.034],[.087,.004]]
     glass.loft(rings.map(([d,r]) => [.72*d,0,s*(.201+d*.694),r]),
       (_,h,z,t) => t<.41 ? color(0xa95632) : t<.6 ? color(0x67351f) : color(0x100c21),
-      {rings:11,nearRings:18,steps:1,fixedUp:[0,1,0]})
-    glass.oval([.071,.042,s*.24],[.011,.012,.011],0xfff3e0,0,6,'only')
+      {rings:13,nearRings:18,farRings:7,steps:1,fixedUp:[0,1,0]})
+    glass.oval([.071,.042,s*.24],[.011,.012,.011],0xfff3e0,0,6,true)
   }
-  glass.finish(false, geometry => { geometry.attributes.uv.array.fill(0) })
+  glass.finish(false, geometry => { geometry.attributes.uv.array.fill(plainUV) })
   return (amount: number) => { lids.scale.y = 1-.94*amount }
 }
 
@@ -112,10 +112,13 @@ export function fanBody(ctx: Coat, root: T.Group, seed: number) {
     { bone:neck, at:V(.38,.54), way:V(1,.21), soft:.167 },
     { bone:head, at:V(.552,.64), way:V(1,.23), soft:.159 },
   ])
-  const legs = sides.flatMap(s => [
-    leg(frame,ribs,true,s,V(.021,0,.188*s),V(.414,0,.577*s),.326,.407,.094),
-    leg(frame,hips,false,s,V(-.092,0,.19*s),V(-.662,0,.58*s),.338,.412,.094),
-  ])
+  const legs = sides.flatMap(s => [true,false].map(fore => {
+    const spec = { upper:fore ? .326 : .338, lower:fore ? .407 : .412, fore, ankle:.094 }
+    const hip = fore ? V(.021,0,.188*s) : V(-.092,0,.19*s)
+    const foot = fore ? V(.414,0,.577*s) : V(-.662,0,.58*s)
+    const l = leg(frame,fore ? ribs : hips,fore,s,hip,foot,spec.upper,spec.lower,spec.ankle)
+    return { ...l, spec, joints:{ upper:l.arm, lower:l.shin, foot:l.paw } }
+  }))
   // Spread the knees out over the sand before binding the skin.
   for (const l of legs) {
     l.plant(l.foot.x,0,l.foot.z,0,0,1/.36,-.24/.36)

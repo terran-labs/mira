@@ -4,12 +4,16 @@ import { color, materials, mix, smooth } from '../worldFauna/sculpt'
 
 const { sin, cos, PI } = Math
 const tau = 2 * PI
+const size = 128
+// The first texel is white on both maps. At a distance the eyes and shell
+// share one draw with the skin and need their own vertex colours unchanged.
+export const plainUV = .5 / size
 
 /** Three broad layers of pigment crossed by hairline inclusions. Only the shell
  * uses the patterned part of this map. The corneas sample the white margin. */
 export function fanMaterials(mobile: boolean) {
   const palette = materials(mobile, true)
-  const size = 128, pixels = new Uint8Array(size * size * 4).fill(255)
+  const pixels = new Uint8Array(size * size * 4).fill(255)
   for (let y = 6; y < size; y++) for (let x = 0; x < size; x++) {
     const u = x / size, v = y / size
     const fold = 3 * sin(7*u + 3*v) + .93 * sin(19*u - 11*v) + .34 * sin(45*v + 27*u)
@@ -29,10 +33,11 @@ export function fanMaterials(mobile: boolean) {
   // and lids neutral by limiting pigment variation to the coat map.
   const coat = palette.fur.map as T.DataTexture
   // Other animal textures share cached fur pixels. Give this one its own storage.
-  const w = 128
+  const w = size
   const data = new Uint8Array(w*w*4).fill(255)
   coat.image = { data, width:w, height:w }
   for (let y=0; y<w; y++) for (let x=0; x<w; x++) {
+    if (!x && !y) continue
     const u = x*tau/w, v = y*tau/w
     const fleck = smooth(cos(7*u + 1.7*cos(4*v)) + cos(6*v - 2*sin(6*u)) + .38*sin(6*u+v),1.67,1.94)
     const k = (y*w+x)*4
@@ -72,8 +77,10 @@ export function fanShell(seed: number, mobile: boolean) {
   const gem = color(jewels[seed % jewels.length])
   const tint = gem.clone().offsetHSL(((seed >>> 8) % 101 - 50) * .0006, 0, 0)
   const rim = color(0xffc46b), ink = tint.clone().multiplyScalar(.044)
-  const sizes = [mobile ? [72,12] : [96,24], [48,12], [32,6]]
-  return sizes.map(([cols, rows]) => {
+  const sky = color(0x4d526d)
+  // Keep four samples round each flute even on the last silhouette.
+  const sizes = [mobile ? [72,12] : [96,24], [56,12], [56,6]]
+  return sizes.map(([cols, rows], level) => {
     const positions: number[] = [], colors: number[] = [], uvs: number[] = [], faces: number[] = []
     const p = new T.Vector3()
     for (let j=0; j<=rows; j++) {
@@ -83,9 +90,14 @@ export function fanShell(seed: number, mobile: boolean) {
         const shell = mix(ink,tint, .02 + .58*p.y + .16*sin(6*p.x + p.y) - .38*flute)
         const vein = smooth(flute,.77,.967)
         const c = mix(shell,rim, vein*.48 + .21*(1-smooth(p.y,.05,.19)))
+        if (level) {
+          // Average the translucent bands and the broad sky reflection
+          // into the stone when the separate polished draw drops out.
+          c.multiplyScalar(.54).lerp(sky,.16 + .14*p.y)
+          uvs.push(plainUV,plainUV)
+        } else uvs.push(.66 + .68*p.x,.1 + .85*p.y)
         positions.push(p.x,p.y,p.z)
         colors.push(c.r,c.g,c.b)
-        uvs.push(.66 + .68*p.x,.1 + .85*p.y)
         if (j === rows) continue
         const k = j*cols+i, next = j*cols+(i+1)%cols
         if (j) faces.push(k,k+cols,next)

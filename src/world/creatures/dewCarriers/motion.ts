@@ -72,7 +72,6 @@ export function poseFan(fan: Fan, ground: Ground, path: Journey, seconds: number
     padTurn(up,ahead,goal.turn)
     goal.at.set((px-x)*c+(pz-z)*s,ground(px,pz)+lift-y,(pz-z)*c-(px-x)*s).divideScalar(FAN_SCALE)
     goal.pole.set(l.fore ? -.36 : .36,.24,l.side)
-    solveLimb({ upper:l.arm,lower:l.shin,foot:l.paw },frame,
-      { upper:l.fore ? .326 : .338, lower:l.fore ? .407 : .412, fore:l.fore, ankle:l.ankle },goal)
+    solveLimb(l.joints,frame,l.spec,goal)
   }
 }

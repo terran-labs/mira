@@ -1,6 +1,7 @@
 import * as T from 'three/webgpu'
 import { expect, it } from 'vitest'
 import { slotsOf } from './skinSlots'
+import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { createFans } from '../../src/world/creatures/dewCarriers'
 import { poseFan, type Journey } from '../../src/world/creatures/dewCarriers/motion'
 
@@ -39,17 +40,34 @@ it('keeps each sole planted through a turn and both hands on the rising shell', 
   const fan = set.fans[0]
   const previous = fan.legs.map(() => new T.Vector3())
   const at = new T.Vector3(), target = new T.Vector3()
-  let drift = 0, gap = 0, samples = 0, travel = 0
+  // Follow actual skinned fingertips too. A correct palm target alone
+  // would still pass if the fingers were too short or bound to the arm.
+  const coat = set.top.getObjectByName('Fan 1, near coat') as T.SkinnedMesh
+  const world = new T.Matrix4()
+  const fingers = fan.arms.map(hand => {
+    const slot = coat.skeleton.bones.indexOf(hand.palm)
+    const { skinIndex, skinWeight } = coat.geometry.attributes
+    const indices: number[] = []
+    for (let i=0; i<skinIndex.count; i++) {
+      if (skinIndex.getX(i) === slot && skinWeight.getX(i) === 1) indices.push(i)
+    }
+    return { hand, indices }
+  })
+  let drift = 0, gap = 0, samples = 0, travel = 0, tipDistance = 0
   try {
     for (const fps of [20,30,60]) {
       for (let n=0; n<=8*fps; n++) {
         const t = n/fps
         poseFan(fan,ground,walk,t,.23,Math.sin(t*1.4)**2,.22*Math.cos(t))
         fan.root.updateMatrixWorld(true)
-        for (const hand of fan.arms) {
+        const placed = skinPlacer(coat,world)
+        for (const { hand, indices } of fingers) {
           target.copy(hand.rest).applyMatrix4(fan.shell.matrixWorld)
           at.copy(hand.pad).applyMatrix4(hand.palm.matrixWorld)
           gap = Math.max(gap,at.distanceTo(target))
+          let nearest = Infinity
+          for (const i of indices) nearest = Math.min(nearest,placed(i,at).distanceTo(target))
+          tipDistance = Math.max(tipDistance,nearest)
         }
         fan.legs.forEach((l,i) => {
           at.setFromMatrixPosition(l.paw.matrixWorld)
@@ -63,7 +81,8 @@ it('keeps each sole planted through a turn and both hands on the rising shell', 
         })
       }
     }
-    console.log({ samples, drift, gap, travel })
+    console.log({ samples, drift, gap, travel, tipDistance })
+    expect(tipDistance).toBeLessThan(.006)
     expect(samples).toBeGreaterThan(0)
     expect(travel).toBeGreaterThan(0)
     expect(gap).toBeLessThan(1e-5)
