@@ -19,10 +19,10 @@ function carve(variant: number, level: number) {
     xyz.push(p.x,p.y,p.z)
     normals.push(n.x,n.y,n.z)
     tint.push(c.r,c.g,c.b)
-    // Keep the grain fine down both flanks. Unroll the sides as they
-    // turn under the crown, then shorten the coat's long axis into grit.
-    const across = p.z*(2-p.y)
-    uv.push(29*p.x+7*across,10*across-3*p.x)
+    // Project from below the shell so the grain wraps the steep front
+    // and sides too. Shorten the coat's long axis into mineral grit.
+    const spread = 1.6/(.6+p.y)
+    uv.push((29*p.x+7*p.z)*spread,(10*p.z-3*p.x)*spread)
     return xyz.length/3-1
   }
   const strip = (a: number[], b: number[]) => {
