@@ -16,7 +16,7 @@ import { FaunaBatch } from '../../worldFauna/batch'
 import type { IceFaunaContext } from '..'
 import { iceSkin } from '../skin'
 import { sealTrail } from '../sealTrail'
-import { ease, sizes, walrusBody, walrusSkeleton } from './body'
+import { ease, faceScales, padRadius, sizes, straw, walrusBody, walrusSkeleton } from './body'
 import { place, walrusAt, walrusClock, type WalrusPlace } from './day'
 import { walrusMotion } from './pose'
 import { bankPoint, LANE, type HaulOut } from './site'
@@ -75,7 +75,10 @@ function walrusSkin(mobile: boolean) {
   const warm = index.lessThan(0.5).select(heat.x, index.lessThan(1.5).select(heat.y, index.lessThan(2.5).select(heat.z, heat.w)))
   const flush = mix(vec3(0.78, 0.92, 1.11), vec3(1.18, 1.025, 0.998), warm)
   skin.colorNode = materialColor.rgb.mul(mix(vec3(1), flush, mask.max(0)))
-  if (mobile) thinParts(skin, 'whisker')
+  if (mobile) {
+    const face = index.lessThan(.5).select(faceScales[0], index.lessThan(2.5).select(faceScales[1], faceScales[2]))
+    thinParts(skin, { ...straw, padWidth: face.mul(2 * padRadius) })
+  }
   skin.roughnessNode = mask.lessThan(0).select(0.16, warm.mul(0.19).add(0.44))
   return { skin, heat, dispose: () => palette.dispose() }
 }

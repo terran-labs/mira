@@ -15,11 +15,13 @@ const prepared = new WeakSet<MeshStandardNodeMaterial>()
 
 /** For a phone coat only. Both batches use ground shade on phones. The colour
  * and depth draws share positionNode and the same perspective camera. */
-export function thinParts(skin: MeshStandardNodeMaterial, part: 'whisker' | 'shin') {
+export function thinParts(skin: MeshStandardNodeMaterial, part: 'shin' | { padWidth: Node<'float'>; light: number; dark: number }) {
   if (prepared.has(skin)) return
   prepared.add(skin)
-  const whisker = part === 'whisker'
-  const under = new Color(whisker ? 0x886955 : 0xafa797)
+  function tint(hex: number) {
+    const c = new Color(hex)
+    return vec3(c.r, c.g, c.b)
+  }
   const paint = varyingProperty('vec3', 'vAnimalPaint')
   skin.vertexColors = false
   const base = (skin.colorNode as Node<'vec3'> | null) ?? materialColor.rgb
@@ -37,13 +39,22 @@ export function thinParts(skin: MeshStandardNodeMaterial, part: 'whisker' | 'shi
       const pixel = max(depth.mul(2).div(focal.mul(screenSize.y)), .00001)
       const code = ink.r.negate()
       const radius = code.floor().mul(.0001).mul(scale)
-      const width = max(radius, pixel.mul(whisker ? .72 : .61))
+      const width = max(radius, pixel.mul(part === 'shin' ? .61 : .72))
       const coverage = radius.div(width)
-      const colour = vec3(code.fract().mul(4), ink.gb)
-      // A shin can cross both sand and blue water. Keep most of its own tone.
-      paint.assign(mix(vec3(under.r, under.g, under.b), colour, whisker ? coverage : coverage.mul(.28).add(.72)))
-      // Close each bristle onto its centreline when the whole pad is a few pixels wide.
-      const visible = whisker ? width.mul(smoothstep(3, 6, scale.mul(.5).div(pixel))) : width
+      const colour = vec3(code.fract().mul(4), ink.g.abs(), ink.b)
+      const visible = width.toVar()
+      if (part === 'shin') {
+        // A shin can cross both sand and blue water. Keep most of its own tone.
+        paint.assign(mix(tint(0xafa797), colour, coverage.mul(.28).add(.72)))
+      } else {
+        // The tips must already match the pad before they become subpixel.
+        // Close them early enough to leave both tusks clear of the fringe.
+        const dots = part.padWidth.mul(scale).div(pixel)
+        const straw = ink.g.lessThan(0).select(tint(part.dark), tint(part.light))
+        paint.assign(mix(colour, straw, coverage.mul(smoothstep(24.5, 26, dots))))
+        const open = smoothstep(13, 26, dots)
+        visible.mulAssign(open.mul(open))
+      }
       p.addAssign(normalLocal.mul(visible.sub(radius).div(scale)))
     })
     return p
