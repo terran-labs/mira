@@ -127,17 +127,16 @@ export function planSiteGrade(
       const rise = s.heightAt(x + dx * length, z + dz * length) - toeY
       if (Math.abs(rise) * 1.5 / length > MAX_APPROACH_GRADE) continue
       // Cut and fill along the lane and across it, against the profile.
-      let worst = 0, free = true
+      let worst = 0
       for (let u = 0; u <= length; u += 2) {
         const t = u / length, h = toeY + rise * t * t * (3 - 2 * t)
         for (const side of [-1, 0, 1]) {
           const w = side * (ramp.halfWidth + LANE_SHOULDER)
           const px = x + dx * u - dz * w, pz = z + dz * u + dx * w
           worst = Math.max(worst, Math.abs(s.heightAt(px, pz) - h))
-          if (u % 4 === 0 && !groundFree(px, pz)) free = false
+          if (u % 4 === 0 && !groundFree(px, pz)) return refuse('lane over a road, liquid or structure')
         }
       }
-      if (!free) return refuse('lane over a road, liquid or structure')
       if (worst > MAX_CUT_FILL) { why = 'lane cut or fill'; continue }
       chosen = { x, z, dx, dz, halfWidth: ramp.halfWidth, length, rise, toeY, sideTaper: Math.max(6, worst / SIDE_GRADE) }
     }
