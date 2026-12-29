@@ -36,7 +36,8 @@ import { campObjectSteps, createCampObjects } from './objects'
 import { campCelebrationSteps, createCampCelebration } from './celebration'
 import { createCampAir } from './coldAir'
 import { keystoneCelebrationFor } from '../creatures/celebrations'
-import { caveVillageSteps, type YetiCaveVillageHandle } from './cave'
+import { caveVillageAhead, caveVillageSteps, type YetiCaveVillageHandle } from './cave'
+import type { YetiCaveSanctuary } from '../terrain/caves/cavernShape'
 import { findYetiHomeCavern } from '../terrain/caves/yetiHomeCave'
 import { sameValue } from '../terrain/groundTiles'
 import { glacialDeclinationAt } from './sky'
@@ -76,7 +77,22 @@ function* campShapeSteps(ctx: WorldFaunaContext, plans: ResidentPlans) {
 
 /** The shapes of the camp a family is about to have, made while the old one still stands (ahead.ts, #1504). */
 export function* yetiCampAhead(ctx: WorldFaunaContext, plans: ResidentPlans): Generator<SliceStep, void> {
-  if (plans.gathering && plans.yeti) yield* planAhead(ctx, 'yeti camp', () => campShapeSteps(ctx, plans))
+  if (!plans.gathering || !plans.yeti) return
+  yield* planAhead(ctx, 'yeti camp', () => campShapeSteps(ctx, plans))
+  if (hallNear(ctx)) yield* caveVillageAhead(ctx)
+}
+
+/** Only close arrivals need the village under cover. The surface camp can be visible while the cave is still hundreds of metres away. */
+const nearHall = (sanctuary: YetiCaveSanctuary, x: number, z: number, size: number) => Math.hypot(
+  nearestImage(sanctuary.hearthX, x, size) - x, nearestImage(sanctuary.hearthZ, z, size) - z,
+) < 320
+
+/** Whether the village is made with the camp: whoever looks is near it, or nobody can tell where they are. */
+function hallNear({ data, game }: WorldFaunaContext): boolean {
+  const sanctuary = findYetiHomeCavern(data)?.yetiSanctuary, eye = game.camera?.position, pad = data.layout?.spawns?.[0]
+  const placed = eye && (eye.x !== 0 || eye.z !== 0)
+  const x = placed ? eye.x : (pad?.x ?? 0), z = placed ? eye.z : (pad?.z ?? 0)
+  return !!sanctuary && (!game.add || !Number.isFinite(x + z) || nearHall(sanctuary, x, z, data.size))
 }
 
 /** `createYetiCamp` in pieces. Until its last one there is nothing to take down (#866). */
@@ -95,15 +111,6 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
   if (!sameValue(shapes.of, [plan, mobile, keystoneCelebrationFor('glacial-yeti')?.id])) shapes = yield* make()
   const homeCavern = findYetiHomeCavern(data)
   const sanctuary = homeCavern?.yetiSanctuary
-  // Only close arrivals need the village under cover. The surface camp can be
-  // visible while the cave is still hundreds of metres away.
-  const nearHall = (x: number, z: number) => sanctuary && Math.hypot(
-    nearestImage(sanctuary.hearthX, x, size) - x, nearestImage(sanctuary.hearthZ, z, size) - z,
-  ) < 320
-  const initialEye = game.camera?.position
-  const pad = data.layout?.spawns?.[0]
-  const refX = initialEye && (initialEye.x !== 0 || initialEye.z !== 0) ? initialEye.x : (pad?.x ?? 0)
-  const refZ = initialEye && (initialEye.x !== 0 || initialEye.z !== 0) ? initialEye.z : (pad?.z ?? 0)
   const caveLight = sanctuary ? fireLight(new THREE.Group(), size, 'cave') : undefined
   // Built in play, the village keeps its things for the next making as if it had been built with the rest.
   const later = holding()
@@ -111,7 +118,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
   let caveVillage: YetiCaveVillageHandle | null = null
   // Link placement can move the camera only as the cover lifts.
   const meeting = !game.worldInView && meetAnimal(flashSwitches.meet) === 'yeti'
-  if (caveVillageWork && (meeting || !game.add || !Number.isFinite(refX + refZ) || nearHall(refX, refZ))) {
+  if (caveVillageWork && (meeting || hallNear(ctx))) {
     caveVillage = yield* caveVillageWork
     caveVillageWork = null
   }
@@ -218,7 +225,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
     if (caveVillageWork && residentsOn.value > 0) {
       // Handle a close arrival immediately. Otherwise build one slice per
       // update in play, then discover hidden surfaces across frames.
-      const close = nearHall(eye.x, eye.z)
+      const close = !!sanctuary && nearHall(sanctuary, eye.x, eye.z, size)
       if (close || (game.worldInView && seconds > 0)) {
         const work = caveVillageWork, step = () => later(() => work.next())
         let next = step()
