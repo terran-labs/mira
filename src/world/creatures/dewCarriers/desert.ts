@@ -1,5 +1,6 @@
 import { faunaRange } from '../../../../shared/faunaParams'
-import { nearestImage } from '../../../../shared/wrap'
+import { nearestImage, wrapDistance } from '../../../../shared/wrap'
+import { FarGroup } from '../../../core/farGroup'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { orTakenBack, type SliceStep } from '../../../core/sliced'
 import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
@@ -57,15 +58,21 @@ function* gather(made: { drop:()=>void }, ctx: WorldFaunaContext): Generator<Sli
   }),size,mobile)
   drop.push(guards.dispose)
   markStaticCurveTree(top)
+  // Measure to the edge of their whole route, including the resting circle.
+  // Entry asks about both the vehicle and the lens before the first update.
+  const reach = () => (mobile ? 64 : 96)*faunaRange.value
+  const away = (eye: {x:number,z:number}) => site ? wrapDistance(site.x,site.z,eye.x,eye.z,size)-24 : Infinity
+  const skins = () => batch.warmMeshes(game.camera)
+  const far = new FarGroup('Dew carriers',skins,away,eye=>away(eye)<reach()/lodViewFactor(game.camera.fov),'there')
   function* warm() {
     if (disposed) return
-    yield* batch.warmMeshes(game.camera)
+    yield* skins()
     yield dew.mesh
     yield* guards.warm()
   }
-  const cover = { precompileMeshes:warm, precompileQualityMeshes:warm, dispose(){} }
+  const cover = { precompileMeshes:warm, precompileQualityMeshes:warm, farGroups:()=>[far], dispose(){} }
   game.add?.(cover,'Dew carriers')
-  drop.push(()=>game.remove?.(cover))
+  drop.push(()=>{ far.dispose(); game.remove?.(cover) })
   drop.push(guideToCarriers(()=>site && group.line,()=>group.activity()))
   const detail = new LodField(fanLevels,COUNT)
   const morning = { since:0,rate:0,hour:0 }
@@ -91,26 +98,24 @@ function* gather(made: { drop:()=>void }, ctx: WorldFaunaContext): Generator<Sli
     const dt = fresh ? -1 : game.isPaused ? 0 : Math.max(0,Math.min(.1,seconds-last))
     if (fresh || dt>0) shown = dayNow()
     last = seconds
-    const eye = game.camera.position, range = faunaRange.value
+    const eye = game.camera.position, range = reach()
     const { x,z } = site
     top.position.set(nearestImage(x,eye.x,size)-x,0,nearestImage(z,eye.z,size)-z)
     const ex = eye.x-top.position.x, ez = eye.z-top.position.z
     const zoom = lodViewFactor(game.camera.fov)
-    const reach = (mobile ? 64 : 96)*range
-    const near = range>0 && Math.hypot(ex-x,ez-z,eye.y-ground(x,z))<reach/zoom+24
     // Keep Search current even on the other side of the world. Only
     // reconstruct the feet and solve the skeletons within sight.
     morningAt(site,size,shown,morning)
     const cars = worldVehicles()
     group.update(shown,morning,dt,cars)
     detail.begin()
-    if (!near) return hide()
+    if (!far.mayDraw(eye) || !range || Math.hypot(ex-x,ez-z,eye.y-ground(x,z))>=range/zoom+24) return hide()
     visible = true
     const reaches = fanLevels.reaches()
     for (let i=0; i<COUNT; i++) {
       const fan = fans[i], m = group.line[i]
       const metric = Math.hypot(ex-m.x,ez-m.z,eye.y-m.y)*zoom
-      fan.root.visible = metric<reach
+      fan.root.visible = metric<range
       if (!fan.root.visible) continue
       fan.root.userData.level = detail.step(i,metric/m.scale,Math.max(0,dt),reaches)
       poseFan(fan,drawn,m.path,shown,m.phase,m.raised,m.look,m.rest,m.lift)

@@ -1,6 +1,6 @@
 import { PerspectiveCamera, Scene } from 'three/webgpu'
 import { expect, it } from 'vitest'
-import type { Game } from '../../src/core/Game'
+import type { Game, System } from '../../src/core/Game'
 import { drain } from '../../src/core/sliced'
 import { createCast } from '../../src/world/creatures/cast'
 import { ARRIVE, dawnTimes, LEAVE } from '../../src/world/creatures/dewCarriers/day'
@@ -164,7 +164,8 @@ it('keeps the outer feet on the ridge while making room at the crest',()=>{
 it('keeps one real carrier on the Desert map and in Search even with the camera far away',()=>{
   const data = sharedTerrain(8021,settingsForRecipe(PLANETS.find(p=>p.id==='desert')!))
   const sampler = new HeightSampler(data), { stillWater } = faunaGround(sampler,0)
-  const game = { scene:new Scene(),camera:new PerspectiveCamera() } as Game
+  const systems: System[] = []
+  const game = { scene:new Scene(),camera:new PerspectiveCamera(),add(s: System) { systems.push(s) } } as unknown as Game
   const ctx = { data,sampler,game,stillWater,liquidHeightAt:stillWater }
   const choices = drain(dunes(ctx))
   console.log({ crest:choices[0], choices:choices.length })
@@ -177,6 +178,14 @@ it('keeps one real carrier on the Desert map and in Search even with the camera 
     return spots
   }
   try {
+    const [body] = systems.flatMap(s=>[...s.farGroups?.() ?? []])
+    const [x,z] = members()[COUNT>>1]
+    const far = { x:x+data.size/2,y:0,z }
+    game.camera.position.copy(far)
+    expect(body.unseenFrom([far])).toBe(true)
+    expect(body.unseenFrom([far,{x:x+data.size,y:0,z}])).toBe(false)
+    let ready!: () => void
+    body.leave((_meshes,done)=>{ ready = done; return ()=>{} })
     const all = creatureFinds([forEachWildlife],from,data.size)
     const found = searchFinds(all,'dew carriers',from,data.size)
     expect(found).toHaveLength(1)
@@ -191,6 +200,10 @@ it('keeps one real carrier on the Desert map and in Search even with the camera 
       point.update(.05,from,data.size)
       expect([point.at.x,point.at.z]).toEqual(marks[0])
     }
+    ready()
+    game.camera.position.set(x,sampler.heightAt(x,z)+1,z)
+    cast.update(2)
+    expect(game.scene.getObjectByName('Fan 4')!.visible).toBe(true)
   } finally { cast.dispose() }
   expect(members()).toEqual([])
 },30_000)
