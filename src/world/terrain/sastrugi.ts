@@ -15,8 +15,17 @@ export const acrossWind = vec3(-wz, 0, wx)
 // can span the core. Both the cell and its tilt stay fixed on the snow as the eye moves.
 export const CRYSTAL = { cellsPerMetre: 16, radius: 0.13, jitter: 0.31, fadeStart: 0.032, fadeEnd: 0.095 }
 
-/** Reach (m) for sunlit microfacet snow glints: starts fading at 6 m and gone by 14 m. */
-export const SUN_GLINT_RANGE = { fadeStart: 6, fadeEnd: 14, prismStart: 3.5, prismEnd: 7.5 }
+/** Reach (m) for 2-octave sunlit microfacet snow glints (near 10 cells/m + far 4 cells/m; #1473). */
+export const SUN_GLINT_RANGE = {
+  nearCellsPerMetre: 10,
+  farCellsPerMetre: 4,
+  fadeStart: 6,
+  fadeEnd: 24,
+  nearFadeEnd: 12,
+  farFadeStart: 14,
+  prismStart: 4,
+  prismEnd: 10,
+}
 
 function crystal(at: GroundNode, span: GroundNode, view: GroundNode) {
   const grid = at.mul(CRYSTAL.cellsPerMetre).toVar()
@@ -31,14 +40,95 @@ function crystal(at: GroundNode, span: GroundNode, view: GroundNode) {
 }
 
 /**
+ * Evaluate one ground-anchored octave of tilted microfacet crystal glints.
+ *
+ * Uses a sine-free Hoskins f32 hash so cell positions and facet tilts stay locked to the snow
+ * across large world coordinates and shader-f16 GPUs. The spot radius adapts smoothly to the
+ * pixel footprint (`span`) so crystals stay Nyquist-sampled across grazing slopes instead of
+ * vanishing or strobing between pixels, while the disc check skips ~90% of nearby snow pixels
+ * before any trigonometric microfacet alignment runs.
+ */
+function glintOctave(
+  at: GroundNode,
+  scale: number,
+  salt: number,
+  nBase: GroundNode,
+  aim: GroundNode,
+  span: GroundNode,
+  fade: GroundNode,
+  minRad: number,
+  maxRad: number,
+  prismNear: GroundNode,
+): GroundNode {
+  const out = vec3(0).toVar()
+  const grid = at.mul(scale).toVar()
+  const cell = grid.floor().toVar()
+  const q0 = fract(vec3(cell.x, cell.y, cell.x).add(salt).mul(vec3(0.1031, 0.11369, 0.13787))).toVar()
+  const d0 = q0.dot(q0.yzx.add(33.33)).toVar()
+  const r0 = fract(q0.x.add(q0.y).mul(q0.z.add(d0))).toVar()
+  const r1 = fract(q0.y.add(q0.z).mul(q0.x.add(d0))).toVar()
+  // Keep jitter + maxRad <= 0.49 so every crystal disc stays strictly inside its cell.
+  const jitter = vec2(r0, r1).sub(0.5).mul(0.48)
+  const off = grid.fract().sub(0.5).sub(jitter).toVar()
+  const d2 = off.dot(off).toVar()
+  const rad = max(float(minRad), span.mul(0.56)).min(maxRad).toVar()
+  const rad2 = rad.mul(rad).toVar()
+  If(d2.lessThan(rad2), () => {
+    const u = float(1).sub(d2.div(rad2)).toVar()
+    const spot = u.mul(u).toVar()
+
+    // Three independent seeded crystal microfacet normals biased toward the snow normal.
+    const r2 = fract(r0.mul(73.13).add(r1.mul(19.47))).toVar()
+    const r3 = fract(r1.mul(61.71).add(r0.mul(37.83))).toVar()
+    const a1 = r2.mul(6.2831853).toVar()
+    const u1 = r3.mul(2).sub(1).toVar()
+    const s1 = sqrt(max(float(0), float(1).sub(u1.mul(u1)))).toVar()
+    const f1 = nBase.mul(1.35).add(vec3(s1.mul(cos(a1)), u1, s1.mul(sin(a1)))).normalize()
+
+    const r4 = fract(r2.mul(43.17).add(r0.mul(29.73))).toVar()
+    const r5 = fract(r3.mul(53.41).add(r1.mul(41.19))).toVar()
+    const a2 = r4.mul(6.2831853).toVar()
+    const u2 = r5.mul(2).sub(1).toVar()
+    const s2 = sqrt(max(float(0), float(1).sub(u2.mul(u2)))).toVar()
+    const f2 = nBase.mul(1.35).add(vec3(s2.mul(cos(a2)), u2, s2.mul(sin(a2)))).normalize()
+
+    const r6 = fract(r4.mul(67.23).add(r1.mul(23.89))).toVar()
+    const r7 = fract(r5.mul(31.97).add(r0.mul(59.11))).toVar()
+    const a3 = r6.mul(6.2831853).toVar()
+    const u3 = r7.mul(2).sub(1).toVar()
+    const s3 = sqrt(max(float(0), float(1).sub(u3.mul(u3)))).toVar()
+    const f3 = nBase.mul(1.35).add(vec3(s3.mul(cos(a3)), u3, s3.mul(sin(a3)))).normalize()
+
+    const lined = max(dot(f1, aim), max(dot(f2, aim), dot(f3, aim))).toVar()
+    const flash = smoothstep(0.978, 0.998, lined).toVar()
+    If(flash.greaterThan(0.001), () => {
+      // Heavy-tailed crystal brilliance: most shimmer softly, a few aligned facets blaze as diamonds.
+      const luck = fract(r0.mul(17.3).add(r2.mul(31.7))).toVar()
+      const luck2 = luck.mul(luck).toVar()
+      const luck6 = luck2.mul(luck2).mul(luck2).toVar()
+      const luck12 = luck6.mul(luck6)
+      const power = float(0.45).add(luck.mul(1.2)).add(luck6.mul(6.5)).add(luck12.mul(16.0)).toVar()
+
+      // Subtle spectral ice-crystal dispersion on ~30% of close crystals (< 10 m).
+      const prismChance = smoothstep(0.68, 0.74, fract(r1.mul(23.1).add(r3.mul(13.7))))
+      const prism = prismChance.mul(prismNear).toVar()
+      const hue = fract(r3.add(float(1).sub(lined).mul(55)))
+      const rainbow = float(1.5).sub(hue.mul(4).sub(vec3(1, 2, 3)).abs()).clamp(0, 1)
+      const tint = mix(vec3(0.95, 0.98, 1.08), rainbow.mul(1.65).add(0.22), prism.mul(0.62))
+
+      out.assign(tint.mul(spot).mul(flash).mul(power).mul(fade))
+    })
+  })
+  return out
+}
+
+/**
  * Pure sunlit microfacet crystal glint reflectance (linear RGB, 0 textures, 0 samplers; #1473).
  *
- * Evaluates two seeded tilted crystal faces per ground-anchored 16 cells/m square against the sun
- * half-vector `normalize(sunDir + viewDir)`, keeping cell coordinates and hashes strictly in f32
- * so crystals never crawl on shader-f16 GPUs. The disc test skips ~94% of nearby snow pixels before
- * evaluating microfacet alignment. Routed into `directSpecular` inside `SubsurfaceLighting.direct`
- * and `IceLighting.direct` where real directional shadow visibility (`sun.g / key.g`) extinguishes
- * glints in shade and keeps lamp response separate.
+ * Evaluates two distance-staged ground-anchored octaves (10 cells/m near, 4 cells/m midground)
+ * against the sun half-vector `normalize(sunDir + viewDir)`. Routed into `directSpecular` inside
+ * `SubsurfaceLighting.direct` and `IceLighting.direct` where real directional shadow visibility
+ * (`sun.g / key.g`) extinguishes glints in shade and keeps night lamp response separate.
  */
 export function snowSunGlint(
   at: GroundNode,
@@ -51,70 +141,36 @@ export function snowSunGlint(
 ): GroundNode {
   return Fn(() => {
     const out = vec3(0).toVar()
-    const span = pixel.mul(CRYSTAL.cellsPerMetre).toVar()
     If(
       sunGlintMode.greaterThan(0.5)
         .and(glints.greaterThan(0.001))
-        .and(span.lessThan(CRYSTAL.fadeEnd))
         .and(distance.lessThan(SUN_GLINT_RANGE.fadeEnd))
-        .and(sunDir.y.greaterThan(0.01)),
+        .and(sunDir.y.greaterThan(0.02)),
       () => {
-        const weight = cover.mul(smoothstep(0.70, 0.92, upNormal.y)).toVar()
+        const sunLift = smoothstep(0.02, 0.14, sunDir.y)
+        const weight = cover.mul(smoothstep(0.70, 0.92, upNormal.y)).mul(sunLift).toVar()
         If(weight.greaterThan(0.002), () => {
-          // Keep grid coordinates and hash in f32; sine-free hash avoids large-coord precision loss.
-          const grid = at.mul(CRYSTAL.cellsPerMetre).toVar()
-          const cell = grid.floor().toVar()
-          const q0 = fract(vec3(cell.x, cell.y, cell.x).mul(vec3(0.1031, 0.11369, 0.13787))).toVar()
-          const d0 = q0.dot(q0.yzx.add(33.33)).toVar()
-          const r0 = fract(q0.x.add(q0.y).mul(q0.z.add(d0))).toVar()
-          const r1 = fract(q0.y.add(q0.z).mul(q0.x.add(d0))).toVar()
-          const jitter = vec2(r0, r1).sub(0.5).mul(2 * CRYSTAL.jitter)
-          const off = grid.fract().sub(0.5).sub(jitter).toVar()
-          const d2 = off.dot(off).toVar()
-          const rad2 = CRYSTAL.radius * CRYSTAL.radius
-          If(d2.lessThan(rad2), () => {
-            const spot = float(1).sub(smoothstep(0, rad2, d2)).toVar()
+          const spanNear = pixel.mul(SUN_GLINT_RANGE.nearCellsPerMetre).toVar()
+          const spanFar = pixel.mul(SUN_GLINT_RANGE.farCellsPerMetre).toVar()
+          const fadeNear = float(1).sub(smoothstep(0.24, 0.52, spanNear))
+            .mul(float(1).sub(smoothstep(SUN_GLINT_RANGE.fadeStart, SUN_GLINT_RANGE.nearFadeEnd, distance))).toVar()
+          const fadeFar = max(smoothstep(0.14, 0.34, spanNear), smoothstep(4, 8, distance))
+            .mul(float(1).sub(smoothstep(0.28, 0.58, spanFar)))
+            .mul(float(1).sub(smoothstep(SUN_GLINT_RANGE.farFadeStart, SUN_GLINT_RANGE.fadeEnd, distance))).toVar()
+          If(fadeNear.greaterThan(0.002).or(fadeFar.greaterThan(0.002)), () => {
             const view = toEye.normalize().toVar()
             const halfVec = sunDir.add(view).toVar()
             const aim = halfVec.div(halfVec.length().max(1e-4)).toVar()
             const nBase = upNormal.normalize().toVar()
-
-            // Two independent seeded microfacet normals biased toward the snow surface normal.
-            const r2 = fract(r0.mul(73.13).add(r1.mul(19.47))).toVar()
-            const r3 = fract(r1.mul(61.71).add(r0.mul(37.83))).toVar()
-            const a1 = r2.mul(6.2831853).toVar()
-            const u1 = r3.mul(2).sub(1).toVar()
-            const s1 = sqrt(max(float(0), float(1).sub(u1.mul(u1)))).toVar()
-            const f1 = nBase.mul(1.35).add(vec3(s1.mul(cos(a1)), u1, s1.mul(sin(a1)))).normalize()
-
-            const r4 = fract(r2.mul(43.17).add(r0.mul(29.73))).toVar()
-            const r5 = fract(r3.mul(53.41).add(r1.mul(41.19))).toVar()
-            const a2 = r4.mul(6.2831853).toVar()
-            const u2 = r5.mul(2).sub(1).toVar()
-            const s2 = sqrt(max(float(0), float(1).sub(u2.mul(u2)))).toVar()
-            const f2 = nBase.mul(1.35).add(vec3(s2.mul(cos(a2)), u2, s2.mul(sin(a2)))).normalize()
-
-            const lined = max(dot(f1, aim), dot(f2, aim)).toVar()
-            const flash = smoothstep(0.974, 0.999, lined).toVar()
-            If(flash.greaterThan(0.001), () => {
-              // Heavy-tailed crystal brilliance: most shimmer softly, a few aligned facets blaze.
-              const luck = fract(r0.mul(17.3).add(r2.mul(31.7))).toVar()
-              const luck2 = luck.mul(luck).toVar()
-              const luck6 = luck2.mul(luck2).mul(luck2)
-              const power = float(0.22).add(luck.mul(0.55)).add(luck6.mul(3.1)).toVar()
-
-              // Subtle spectral ice-crystal dispersion on ~28% of close crystals (< 7.5 m).
-              const prismChance = smoothstep(0.70, 0.76, fract(r1.mul(23.1).add(r3.mul(13.7))))
-              const prismNear = float(1).sub(smoothstep(SUN_GLINT_RANGE.prismStart, SUN_GLINT_RANGE.prismEnd, distance))
-              const prism = prismChance.mul(prismNear).toVar()
-              const hue = fract(r3.add(float(1).sub(lined).mul(40)))
-              const rainbow = float(1.5).sub(hue.mul(4).sub(vec3(1, 2, 3)).abs()).clamp(0, 1)
-              const tint = mix(vec3(0.92, 0.97, 1.05), rainbow.mul(1.35).add(0.25), prism.mul(0.55))
-
-              const aa = float(1).sub(smoothstep(CRYSTAL.fadeStart, CRYSTAL.fadeEnd, span))
-              const distFade = float(1).sub(smoothstep(SUN_GLINT_RANGE.fadeStart, SUN_GLINT_RANGE.fadeEnd, distance))
-              out.assign(tint.mul(spot).mul(flash).mul(power).mul(aa).mul(distFade).mul(weight).mul(glints).mul(2.6))
+            const prismNear = float(1).sub(smoothstep(SUN_GLINT_RANGE.prismStart, SUN_GLINT_RANGE.prismEnd, distance)).toVar()
+            const acc = vec3(0).toVar()
+            If(fadeNear.greaterThan(0.002), () => {
+              acc.addAssign(glintOctave(at, SUN_GLINT_RANGE.nearCellsPerMetre, 0, nBase, aim, spanNear, fadeNear, 0.11, 0.25, prismNear))
             })
+            If(fadeFar.greaterThan(0.002), () => {
+              acc.addAssign(glintOctave(at, SUN_GLINT_RANGE.farCellsPerMetre, 37.19, nBase, aim, spanFar, fadeFar, 0.085, 0.24, prismNear))
+            })
+            out.assign(acc.mul(weight).mul(glints).mul(2.4))
           })
         })
       },
