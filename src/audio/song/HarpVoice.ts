@@ -10,7 +10,8 @@ import { TimedPlug, whiteBuffer } from '../Engine'
 import { holdGain } from '../holdGain'
 import { kRate } from '../kRate'
 import { clampAudioHz } from '../nyquist'
-import { BLADE_RINGS, harpStage, type HarpPart } from './harpStage'
+import { BLADE_RINGS, drumStage, harpStage, type HarpPart } from './harpStage'
+import { drumImpulse, DRUM_RATE } from './drumVoice'
 import { songVolume } from './params'
 import { songCutoff, songLevel } from './SongVoice'
 
@@ -41,7 +42,8 @@ export class HarpVoice {
   get nearby(): boolean { return this.close }
   get nodeCount(): number { return this.disposed ? 0 : 3 + this.ringing.reduce((n, r) => n + r.nodes.length, 0) }
 
-  constructor(private readonly ctx: BaseAudioContext, output: AudioNode) {
+  private drum?: { hz: number; sample: AudioBuffer }
+  constructor(private readonly ctx: BaseAudioContext, output: AudioNode, private readonly stage = harpStage) {
     this.mix = ctx.createGain()
     this.mix.gain.value = 0
     this.air = ctx.createBiquadFilter()
@@ -81,7 +83,7 @@ export class HarpVoice {
     worldLevel = 1, transmission = 1, worldSize = 0): void {
     if (this.disposed || !Number.isFinite(now) || now < 0) return
     this.sweep(now)
-    const { part } = harpStage
+    const { part } = this.stage
     const level = worldLevel * transmission * songVolume.value
     if (!enabled || !part?.notes.length || !(level > 0) || !Number.isFinite(level + room + listener.x + listener.y + listener.z)) return this.silence(now)
     const x = worldSize > 0 ? nearestImage(part.x, listener.x, worldSize) : part.x
@@ -106,6 +108,22 @@ export class HarpVoice {
 
   private strike(hz: number, force: number, at: number, seed: number): void {
     const { ctx } = this, nodes: AudioNode[] = [], sources: AudioScheduledSourceNode[] = []
+    if (this.stage === drumStage) {
+      if (this.drum?.hz !== hz) {
+        const pcm = drumImpulse(hz), sample = ctx.createBuffer(1, pcm.length, DRUM_RATE)
+        sample.getChannelData(0).set(pcm)
+        this.drum = { hz, sample }
+      }
+      const hit = ctx.createBufferSource(), env = ctx.createGain()
+      hit.buffer = this.drum.sample
+      env.gain.value = force
+      hit.connect(env).connect(this.pan)
+      hit.start(at)
+      const until = at + hit.buffer.duration
+      this.ringing.push({ until, nodes: [hit, env], sources: [hit] })
+      this.plug.wake(until + .1)
+      return
+    }
     const until = at + PARTIALS[0][2] + .1
     for (const [k, [ratio, share, ring]] of PARTIALS.entries()) {
       const f = hz * ratio

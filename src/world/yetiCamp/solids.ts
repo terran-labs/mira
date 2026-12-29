@@ -7,6 +7,7 @@ import type { HarpSite } from '../creatures/glacialFauna/yetiHarpWalk'
 import { keystoneCelebrationFor } from '../creatures/celebrations'
 import type { TerrainStaticObstacle } from '../Terrain'
 import { activeFestiveStructures, FESTIVE_CAMP_LAYOUT } from './celebration'
+import { DRUM } from './drumSite'
 import { HARP_SIZE, HARP_TOPS } from './iceHarpShape'
 import { rackEnds, rackX, railX, railZ, shelterBack, shelterFront, sleds, stakes, stoneX, stoneZ } from './layout'
 
@@ -102,6 +103,7 @@ export function campSolids(world: RAPIER.World, site: YetiGathering, size: numbe
     pending = true
     return true
   }
+  if (site.seats[DRUM.player]) add(RAPIER.ColliderDesc.cylinder(DRUM.head / 2, DRUM.radius), DRUM.x, DRUM.head / 2, DRUM.z)
   const box = RAPIER.ColliderDesc.cuboid
   const mid = (shelterFront + shelterBack) / 2, half = (shelterFront - shelterBack) / 2
   // Back, two uprights, two sloped shoulders and the crown. Leave the mouth open.
