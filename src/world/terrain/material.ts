@@ -4310,7 +4310,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       curGeo = effectiveGeo ? makeGeologyNodes(curGlacial ? curGlacial.held : curSnowNode, biomeAlpine, curRoadPad.paved, geoTier2, curAscentGranite?.w) : curGeo
       curMarsSignal = biomeMars ? makeMarsSignal(curSnowNode, base.rockAmount, curRoadPad.paved) : vec4(0, 0, 0, 0)
       curRift = volcanicGround
-        ? volcanicRifts(p, pN, surfaceNormal, curKalraithObs, natural, big, mid, fine, worldFoot, () => daylightAt(positionWorld, sunDaylight), tier >= 2 && !leanMobile)
+        ? volcanicRifts(p, pN, surfaceNormal, curKalraithObs, natural, big, mid, fine, worldFoot, camDist, () => daylightAt(positionWorld, sunDaylight), tier >= 2 && !leanMobile)
         : vec4(0, 0, 0, 1)
       curBadlandsProv = biomeBadlands ? makeBadlandsProvinces() : vec4(1, 0, 0, 0)
       curKerbMarkerEmissive = biomeRouteLook && includeDecking ? makeKerbMarkerEmissive(curLookAux, biomeAlpine ? base.zone : float(0)) : vec3(0)

@@ -116,7 +116,7 @@ const tint = (hex: number): Signal => color(hex)
 /** RGB is emitted light, W the reflectance of the striated crust and its chipped lip. */
 export function volcanicRifts(
   p: Signal, at: Signal, normal: Signal, glass: Signal, natural: Signal,
-  big: Signal, mid: Signal, grit: Signal, footprint: Signal, daylight: () => Signal, plated = true,
+  big: Signal, mid: Signal, grit: Signal, footprint: Signal, camDist: Signal, daylight: () => Signal, plated = true,
 ): Signal {
   return Fn(() => {
     const out = vec4(0, 0, 0, 1).toVar()
@@ -229,15 +229,10 @@ export function volcanicRifts(
         })
         // Dark where the skin is whole, hot where there is none, and every red and orange between.
         const hot = skin.oneMinus().clamp(0, 1).mul(streak.oneMinus()).toVar()
-        // (Below the full ground the ramp stops at ember: Deep ember has no yellow, and there nothing hides the floor.)
-        // On open ground a phone's fissure is seen from above and close by, and must read as hot at noon too: there the
-        // middle goes to molten, brighter and narrower with a wide soft fall, and its dim stretches stay half lit. On a
-        // wall, seen from the owner's seat, it stays the dull ember of his card.
-        // (There the light goes by the place across the opening alone, not by the skin: under the skin a stream that is
-        // not at full heat kept a seventh of its light, a black river at noon. Its heat still dims it, further down.)
-        // (Open ground is not told by the slope: a stream's own bed tilts the ground it lies in, and the slope read
-        // the whole bed as a wall, by probe on two seeds. Lava at the surface is open ground wherever it runs.)
-        const shut: Signal = plated ? wall : wall.mul(lava.oneMinus()).toVar()
+        // At the foot of a cliff the opening is a crack in a steep face, with no
+        // surface lava. Use the resolved core up close and fade to the dim wall
+        // ember in the distance. Keep the wall's shape at every distance.
+        const shut: Signal = plated ? wall : wall.mul(lava.oneMinus()).mul(smoothstep(32, 60, camDist)).toVar()
         const glow: Signal = plated ? float(0) : mix(inner, smoothstep(0, LEAN.full, hot), shut)
         const dim: Signal = plated ? float(0) : mix(float(LEAN.open.low), float(LEAN.low), shut)
         const floor: Signal = plated ? mix(mix(tint(RIFT.ember).mul(0.1), mix(tint(RIFT.ember), tint(RIFT.molten), 0.5), smoothstep(0, 0.3, hot)), mix(tint(RIFT.molten), tint(RIFT.core).mul(1.15), smoothstep(0.6, 1, hot)), smoothstep(0.3, 0.6, hot))
