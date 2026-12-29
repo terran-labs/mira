@@ -5,7 +5,6 @@ import { attribute, float, mix, normalView, normalWorldGeometry, positionView, p
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { applyCurve } from '../../curve'
-import { WEATHERED_TINT } from '../alpineCliffs/meadow'
 import { graniteMinerals } from '../graniteRock'
 import { graniteSurfaceNodes } from '../alpineCliffs/surface'
 import { shadeAt } from '../seamShift'
@@ -53,8 +52,7 @@ export function mineralMesh() {
   const pixel = positionView.dFdx().length().max(positionView.dFdy().length())
   const grains = graniteMinerals(p, pixel).toVar()
   const fleck = grains.x.mul(.38).sub(grains.z.mul(.56)).add(1)
-  const bare = mix(vec3(rock.colour.g), rock.colour, mineral.mineralChroma)
-    .mul(vec3(...WEATHERED_TINT)).mul(mask.z).mul(fleck)
+  const bare = rock.colour.mul(mineral.weathering).mul(mask.z).mul(fleck)
   const tint = mix(vec3(1), vec3(...mineral.saltTint), mask.y)
   material.colorNode = skipInNormalsPrePass(bare.mul(tint), vec3(.5))
   applyCurve(material)
@@ -119,9 +117,9 @@ export function mineralSurface(site: Rib, ground: Height, low: Point, edge: Poin
     const cross = Math.abs(rx * bz - rz * bx) / Math.sqrt(span)
     const flecks = smoothstep(Math.sin(27 * t + grain), .24, .88) * (1 - smoothstep(cross, .01, vein))
     const trace = t > .2 && t < .8 ? flecks * .7 : 0
-    const kid = 1 - smoothstep(Math.hypot(rx, rz), .066, mineral.wornRadius)
+    const kid = 1 - smoothstep(Math.hypot(rx, rz), .083, mineral.wornRadius * 1.1)
     const salt = Math.max(kid, cup, trace) * (1 - smoothstep(rim, .5, .7))
-    const tone = mineral.topShade + (1 - mineral.topShade) * smoothstep(rim, .44, .71)
+    const tone = mineral.topShade + (1 - mineral.topShade) * smoothstep(rim, .46, .68)
     mask.set([.84 - .5 * lip - .55 * fracture, salt, tone * (1 - .51 * fracture - .36 * lip)], k * 3)
   }
   geometry.computeVertexNormals()
