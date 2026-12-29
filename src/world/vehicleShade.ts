@@ -235,9 +235,12 @@ export class VehicleShade implements System {
     if (!(lift > -1 && lift < 3)) return
     const sky = skyAccessHere(x, y + .12, z, this.now)
     const fade = 1 - smooth(Math.max(0, lift) / 3)
-    const dark = this.strength * fade * smooth((sky - .25) / .7) * smooth((60 - d) / 12) * smooth((pixels - 20) / 12)
+    // A tall, narrow stance like Rey's blocks less sky than a chassis.
+    // Soften the contact fans with the body and spread its outer edge.
+    const upright = ball ? 0 : smooth(plan.top / Math.max(width, length) - 1.5)
+    const dark = this.strength * (1 - upright / 3) * fade * smooth((sky - .25) / .7) * smooth((60 - d) / 12) * smooth((pixels - 20) / 12)
     if (!(dark > .002)) return
-    const spread = 1 + .55 * (1 - fade)
+    const spread = 1 + .14 * upright + .55 * (1 - fade)
     const long = length * 1.40 * spread, wide = width * 1.48 * spread
     const sun = this.sun, height = Math.min(length, plan.top + source.restHeight())
     const cast = Math.min(1.55 * length, height * .52 / Math.max(.16, sun.y))
