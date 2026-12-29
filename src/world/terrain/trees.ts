@@ -30,11 +30,11 @@ import { drain, type SliceStep } from '../../core/sliced'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import type { System } from '../../core/Game'
-import { SPECIES, SPECIES_COUNT, TREE_STRIDE, forestKindsPlanted } from './forest'
+import { SPECIES, SPECIES_COUNT, TREE_STRIDE, forestKindsPlanted, plannedTrees } from './forest'
 import { LOG_HEADINGS, REDWOOD_LOG, REDWOOD_STUMP, logHeading } from './forestKinds'
 import { redwoodStumpSize } from './redwoods/redwoodStump'
 import { GroveFerns, groveFernMaterial } from './groveFerns'
-import { groveFernSiteSteps } from './groveFernSites'
+import { groveFernSiteSteps, groveFloor } from './groveFernSites'
 import { shadowLight } from '../lowSunShadow'
 import { shadowQuality } from '../sky/skyParams'
 import { PlantShadowReach, PlantShadows, plantShadowMask, plantShadowReach } from './plantShadows'
@@ -53,9 +53,9 @@ import { conifersPrepPending, conifersPrepTiming, takePreparedAtlas } from './co
 import { riparianKindFor, willowLeanYaw } from './conifers/riparianPlanting'
 import { plantedConiferVariant } from './conifers/coniferVariants'
 export { riparianKindFor } from './conifers/riparianPlanting'
-import { ConiferForest, coniferVariantSteps, coniferHandoverBand, coniferImpostorFar, coniferShadowReach, coniferImpostorsReceiveShadow, coniferDeepCrowns, coniferImpostorViews, coniferHeroCount, coniferHeroReach, coniferMidReach, coniferVariant, coniferVariants, type ConiferKind, type PlantedConifer } from './conifers/coniferForest'
+import { type WarmHidden, ConiferForest, coniferVariantSteps, coniferHandoverBand, coniferImpostorFar, coniferShadowReach, coniferImpostorsReceiveShadow, coniferDeepCrowns, coniferImpostorViews, coniferHeroCount, coniferHeroReach, coniferMidReach, coniferVariant, coniferVariants, type ConiferKind, type PlantedConifer } from './conifers/coniferForest'
 import { coniferAtlas, coniferAtlasLevels, replaceAtlasLevels, type AtlasLevels } from './conifers/coniferAtlas'
-import { BARK_RELIEF, coniferMaterial, trunkFoot } from './conifers/coniferMaterial'
+import { BARK_RELIEF, coniferLeaf, coniferMaterial, trunkFoot } from './conifers/coniferMaterial'
 import { willowShrub } from './conifers/broadleafTree'
 import { LOOK_DESERT } from './biomeFlora/desertLayout'
 
@@ -600,6 +600,16 @@ const GEOMETRY: Record<number, () => THREE.BufferGeometry> = {
   [SPECIES.crystal]: crystal,
 }
 
+/** Whether a world was made with redwoods, or with what a grove leaves behind, as it was planted (#1044). */
+function madeWithRedwoods(data: Pick<TerrainData, 'trees' | 'treePlan'>): boolean {
+  const plan = plannedTrees(data)
+  for (let i = 4; i < plan.length; i += TREE_STRIDE) {
+    if (plan[i] === SPECIES.redwood || plan[i] === SPECIES.redwoodYoung || plan[i] === SPECIES.redwoodLog || plan[i] === SPECIES.redwoodStump) return true
+  }
+  return false
+}
+
+
 interface CanopyPatch {
   mesh: THREE.InstancedMesh
   near: THREE.BufferGeometry
@@ -687,11 +697,17 @@ export class Trees implements System {
   private ferns?: GroveFerns
   private fernMaterial?: THREE.MeshStandardNodeMaterial
   private coniferAtlasTexture?: THREE.DataTexture
+  /** Borrowed by the living hollow. The forest owns the paint and its updates. */
+  groveAtlas() { return this.coniferAtlasTexture ??= this.paintConiferAtlas() }
   private atlasWorker?: Worker
   private finerAtlas?: AtlasLevels
   private coniferMaterial?: THREE.MeshStandardNodeMaterial
   private shrubMaterial?: THREE.MeshStandardNodeMaterial
   private renderer?: () => THREE.WebGPURenderer | undefined
+  private inView: () => boolean = () => false
+  private warmHidden?: WarmHidden
+  /** The far conifers' pictures being painted in view, a kind a frame (paintConifers). */
+  private painting?: Generator<void, void>
   private disposed = false
   /** Plants currently planted. */
   count = 0
@@ -778,9 +794,15 @@ export class Trees implements System {
     }
   }
 
-  /** The renderer the far conifers' impostors are baked with, behind the loading cover. */
-  setRenderer(renderer: () => THREE.WebGPURenderer | undefined): void {
+  /**
+   * The renderer the far conifers' impostors are baked with, behind the loading cover, and whether the
+   * player can see the world: a forest that comes to stand then is baked in view, a kind a frame, and `warm`
+   * has the shaders of its far draw built before it is shown.
+   */
+  setRenderer(renderer: () => THREE.WebGPURenderer | undefined, inView: () => boolean = () => false, warm?: WarmHidden): void {
     this.renderer = renderer
+    this.inView = inView
+    this.warmHidden = warm
   }
 
   *precompileMeshes(): Iterable<THREE.Mesh> {
@@ -1061,7 +1083,7 @@ export class Trees implements System {
     // their pixel size it is invisible and it adds three texture reads.
     if (!this.coniferMaterial) {
       const material = coniferMaterial(this.coniferAtlasTexture, { fade: true, relief: resolvedQualityProfile() === 'mobile' ? 0 : BARK_RELIEF })
-      rootInGround(material, { layers: TREE_GROUND, wood: attribute('leaf', 'float').oneMinus(), trunk: trunkFoot })
+      rootInGround(material, { layers: TREE_GROUND, wood: coniferLeaf().oneMinus(), trunk: trunkFoot })
       prepare(material)
       this.coniferMaterial = material
     }
@@ -1069,7 +1091,7 @@ export class Trees implements System {
     const variants = yield* coniferVariantSteps(!!coniferDeepCrowns.value)
     for (let j = 0; j < slots.length; j++) this.tops[slots[j]] = variants[planted[j].variant].top
     this.coniferSlots = slots
-    this.conifers = new ConiferForest(planted, data.size, this.coniferMaterial, !!coniferDeepCrowns.value)
+    this.conifers = new ConiferForest(planted, data.size, this.coniferMaterial, !!coniferDeepCrowns.value, madeWithRedwoods(data))
     // Field evidence for the trees' startup: main-thread planting, and what the worker took off it.
     const prep = conifersPrepTiming
     console.info(`[conifers] planted ${planted.length} in ${Math.round(performance.now() - started)} ms on the main thread; `
@@ -1077,7 +1099,12 @@ export class Trees implements System {
       + (prep.paintMs !== undefined ? ` (worker paint ${Math.round(prep.paintMs)} ms, grow ${Math.round(prep.growMs ?? 0)} ms)` : ''))
     this.conifers.group.matrixAutoUpdate = false
     this.group.add(this.conifers.group)
+    // A world changed in play has no covered draw to come. Without its pictures a forest draws whole
+    // trees to the horizon: 3.4 million triangles on Alpine in place of 0.24 (#1247).
+    this.bakeConifers(true)
     this.conifers.group.updateMatrixWorld(true)
+    // Pictures of another size than is asked for now still serve until the next covered draw bakes the right ones.
+    this.conifers.takeUpPictures()
     this.cullDirty = true
     yield
     yield* this.plantGroveFernSteps()
@@ -1167,10 +1194,48 @@ export class Trees implements System {
     console.info(`[conifers] adopted the ${levels[0].width} px needle atlas painted in a worker`)
   }
 
-  /** Bake the far conifers once the renderer exists, behind the cover. */
-  private bakeConifers(): void {
+  /** How much the planted firs about a place hide of a line between two others there. Undefined where none are planted tree by tree. */
+  boughsNear(x: number, z: number) { return this.conifers?.boughsNear(x, z) }
+
+  /**
+   * Bake the far conifers once the renderer exists, behind the cover. With `readyOnly`, only where the
+   * session has painted these pictures already: placing the trees is all that is left, and may be done in view.
+   */
+  private bakeConifers(readyOnly = false): void {
     const renderer = this.renderer?.()
-    if (!this.conifers || this.conifers.baked || !renderer) return
+    if (!this.conifers || !renderer) return
+    const how = this.pictures(), ready = this.conifers.picturesReady(how[0], how[2])
+    if ((readyOnly && !ready) || !this.conifers.needsBake(how[0], how[2])) return
+    this.stopPainting()
+    this.conifers.bake(renderer, ...how)
+    // Field evidence for the bake's cost (CPU submission and pipeline setup, behind the cover).
+    if (!ready) console.info(`[conifers] impostors baked in ${Math.round(this.conifers.bakeMs)} ms at ${how[0]} px`)
+    this.cullDirty = true
+  }
+
+  /**
+   * A forest can come to stand in view with no pictures of its own: another planet's world, or redwoods where there
+   * were none, reached without a cover (a host's change, a new seed). Paint them then, one kind a frame. Until they
+   * are done every tree to the horizon is a whole one, and the world is slow for as long as that lasts (#1247).
+   */
+  private paintConifers(): void {
+    const forest = this.conifers, renderer = this.renderer?.()
+    if (!forest || forest.baked || !renderer || !this.inView()) return
+    // Once for a forest: a painter that failed is spent, and is not started again every frame.
+    this.painting ??= forest.bakeSteps(renderer, ...this.pictures(), true, this.warmHidden)
+    if (!this.painting.next().done || !forest.baked) return
+    console.info(`[conifers] impostors painted in view, ${Math.round(forest.bakeMs)} ms of work a kind a frame`)
+    this.cullDirty = true
+  }
+
+  /** The forest is going, or a cover does all of it at once: take back the half-painted pictures. */
+  private stopPainting(): void {
+    this.painting?.return()
+    this.painting = undefined
+  }
+
+  /** What the far conifers' pictures are painted with now: the arguments of ConiferForest's bake() after the renderer. */
+  private pictures(): [frame: number, prepare: (material: THREE.MeshStandardNodeMaterial) => void, views: 2 | 3, receiveShadow: boolean] {
     // Twelve variants pack 4 by 3 blocks: 80 px frames keep the desktop atlas near 2560 by 1920.
     // A world with redwoods packs sixteen 4 by 4 (coniferVariants.ts has the cost).
     const mobileProfile = resolvedQualityProfile() === 'mobile'
@@ -1181,15 +1246,12 @@ export class Trees implements System {
       Number(params.get('light.landShadow')?.value ?? 0) > 0,
       Number(params.get('weather.cloudShadows')?.value ?? 0) > 0,
     )
-    this.conifers.bake(renderer, frame, material => {
+    return [frame, material => {
       if (mobileProfile) material.userData.leanFog = 'fx'
       usePlantIrradiance(material)
       Object.assign(material, { stationaryPositionHistory: stationaryHistory() })
       applyCurve(material)
-    }, coniferImpostorViews.value <= 2 ? 2 : 3, impostorShadows)
-    // Field evidence for the bake's cost (CPU submission and pipeline setup, behind the cover).
-    console.info(`[conifers] impostors baked in ${Math.round(this.conifers.bakeMs)} ms at ${frame} px`)
-    this.cullDirty = true
+    }, coniferImpostorViews.value <= 2 ? 2 : 3, impostorShadows]
   }
 
   /** Ensure all tree patches are visible during covered discovery so every species material compiles up front. */
@@ -1354,6 +1416,7 @@ export class Trees implements System {
     if (this.disposed) return
     // Planted as soon as the worker has answered (or failed, or passed its deadline).
     this.plantDeferredConifers(false)
+    this.paintConifers()
     const patches = this.patches
     const nPatches = patches.length
     if (nPatches === 0 && !this.conifers) return
@@ -1388,7 +1451,9 @@ export class Trees implements System {
       Number(params.get('light.landShadow')?.value ?? 0) > 0,
       Number(params.get('weather.cloudShadows')?.value ?? 0) > 0,
     )
+    const clearing = this.ferns && groveFloor(this.sampler.data)
     let changed = this.cullDirty || poseMoved || canopyDetail !== this.lastCanopyDetail
+      || clearing !== this.ferns?.clearing
       || mobile !== this.lastCanopyMobile
       || impostorShadows !== this.lastImpostorShadows
       || (!!this.conifers && (forestShadowReach !== this.lastForestReach
@@ -1420,7 +1485,7 @@ export class Trees implements System {
         impostorShadows,
       })
       if (this.flex.size) this.flex.draw(this.conifers)
-      this.ferns?.update(this.camera, hasFrustum ? this.frustumFor() : null, coniferMidReach.value)
+      this.ferns?.update(this.camera, hasFrustum ? this.frustumFor() : null, coniferMidReach.value, clearing)
     }
     this.cullDirty = false
     this.lastCanopyDetail = canopyDetail
@@ -1581,6 +1646,7 @@ export class Trees implements System {
     this.chainPatches.length = 0
     for (const p of this.patches) {
       this.group.remove(p)
+      // Freed only once its replacement has drawn: disposed here, the shared program would go with it and be built again in play.
       retire(p)
     }
     for (const entry of this.capsules.values()) {
@@ -1593,6 +1659,7 @@ export class Trees implements System {
     this.shadowKinds.clear()
     this.flex.clear()
     this.coniferSlots = []
+    this.stopPainting()
     this.conifers?.dispose()
     this.conifers = undefined
     this.ferns?.dispose()

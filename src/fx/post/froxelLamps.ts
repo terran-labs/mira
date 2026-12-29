@@ -10,7 +10,7 @@
  */
 import { renderGroup, uniform } from 'three/tsl'
 import { FROXEL_LAMPS, FROXEL_NO_WATER_CEIL, type FroxelLamp } from './froxelGrid'
-import { postCloudHandover, postFroxelBeamKeep } from './params'
+import { postBeamSum, postCloudHandover, postFroxelBeamKeep } from './params'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -85,10 +85,13 @@ export function setFroxelBeamShare(share: number): void {
 export function froxelBeamsCross(): boolean { return Number(postCloudHandover.value) > 0 }
 /** The volume's part of every dry beam: 0 with no volume, 1 when it draws them whole. The cones draw the rest. */
 export function froxelBeamShare(): number { return state.volumeEnabled ? state.share : 0 }
-/** The most of its cone a lamp keeps on top of the volume, seen square from the side (#860): 0 to 1. */
+/**
+ * The most of its cone a lamp keeps on top of the volume, seen square from the side (#860): 0 to 1. None while
+ * the beams are summed (post.beamSum): the sum is a whole beam from the side already.
+ */
 export function froxelBeamKeep(): number {
   const keep = Number(postFroxelBeamKeep.value)
-  return keep > 0 ? Math.min(1, keep) : 0
+  return keep > 0 && !(Number(postBeamSum.value) > 0) ? Math.min(1, keep) : 0
 }
 /**
  * 1 while the froxel volume draws the lamps' beams whole. The cone shader skips clear air at 1, so it stays

@@ -7,6 +7,7 @@ import { ClipmapField } from '../../src/world/terrain/clipmapField'
 import { updateGroundPatch } from '../../src/world/terrain/groundPatch'
 import type { TerrainData } from '../../src/world/terrain/generate'
 import { rtinDrawn } from '../../src/world/terrain/rtin/rtinParams'
+import { Keepsakes } from '../../src/world/creatures/keepsakes'
 import { createCampFire } from '../../src/world/yetiCamp/fire'
 import { lampsAsPainted } from '../../src/vehicles/effects/lampDarkGround'
 import { waterSortOf } from '../../src/world/water/acrossSurface'
@@ -68,6 +69,22 @@ describe('Yeti hearth', () => {
       clip.dispose()
       material.dispose()
     }
+  })
+
+  it('burns the hearth in the cave apart from the one outside, and each as it was once the family is made again', () => {
+    // The bug this catches: one kept lamp for both, so the sheltered hearth, bright at noon, lit the camp outside as well.
+    const keep = new Keepsakes(), paint = (fire: { root: THREE.Group }) => new Set(meshes(fire.root).map(m => m.material))
+    const both = () => keep.make('camp', () => [createCampFire({ ...options, place: 'cave' }), createCampFire(options)])
+    const fires = both(), was = fires.map(paint)
+    expect([...was[0]].filter(m => was[1].has(m))).toEqual([])
+    fires[0].update(0, 1, 2, 2)
+    fires[1].update(0, 0, 2, 2)
+    expect(fires[0].tint.value.x).toBeGreaterThan(2 * fires[1].tint.value.x)
+    for (const fire of fires) fire.dispose()
+    const again = both()
+    for (const [i, fire] of again.entries()) for (const m of paint(fire)) expect(was[i].has(m), m.name).toBe(true)
+    for (const fire of again) fire.dispose()
+    keep.dispose()
   })
 
   it('keeps the light just above a folded snow surface as the terrain changes detail', () => {

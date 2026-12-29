@@ -134,10 +134,13 @@ export function rideMother(plan: ValleyPlan, t: number, r: number, land: Creatur
     }
     // From one print to the next, `w` of the way. `carry` is where he holds the paw meanwhile, in his own trunk's frame. A
     // short step has none and is only lifted, away from what it stood on.
-    const step = (from: Print, to: Print, w: number, carry?: readonly [number, number, number]) => {
+    const step = (from: Print, to: Print, w: number, carry?: readonly [number, number, number], hop = false) => {
       if (carry) {
-        mix(from.at, pointOf(him, carry[0], carry[1], side * carry[2], carried), smooth(w / .45), held)
-        mix(held, to.at, smooth((w - .5) / .5), held)
+        // During the hop the rear pads leave before the rising trunk
+        // straightens the leg. Gather early, then open onto the coat.
+        const fold = hop ? .31 : .45, reach = hop ? .61 : .5
+        mix(from.at, pointOf(him, carry[0], carry[1], side * carry[2], carried), smooth(w / fold), held)
+        mix(held, to.at, smooth((w - reach) / (1 - reach)), held)
       } else {
         mix(from.at, to.at, smooth(w), held)
         const off = .045 * Math.sin(Math.PI * w), way = to.face ?? from.face
@@ -151,10 +154,10 @@ export function rideMother(plan: ValleyPlan, t: number, r: number, land: Creatur
     /** `w` of a step between two moments. */
     const between = (a: number, b: number) => (r - a) / (b - a)
 
-    const leaves = fore ? .58 : .74, lands = fore ? 1.24 : 1.31, down = 2.6 + .16 * [0, 2, 3, 1][i]
+    const leaves = fore ? .58 : .64, lands = fore ? 1.24 : 1.31, down = 2.6 + .16 * [0, 2, 3, 1][i]
     if (r < leaves) { plant(start); continue }
     onCoat(-.1 + (fore ? .195 : -.202), side * .094, stood)
-    if (r < lands) { step(start, stood, between(leaves, lands), fore ? [.155, -.175, .075] : [-.12, -.175, .085]); continue }
+    if (r < lands) { step(start, stood, between(leaves, lands), fore ? [.15, -.18, .093] : [-.155, -.213, .09], true); continue }
     if (r < down) { plant(stood); continue }
     const reach = fore ? .15 : -.2, x = -.1 + reach, z = side * .2
     if (r < RIDE.slides) {
@@ -173,7 +176,13 @@ export function rideMother(plan: ValleyPlan, t: number, r: number, land: Creatur
       if (r < 8.12) { plant(grip); continue }
       onCoat(-.648, side * .1, rump)
       if (r < 8.36) { step(grip, rump, between(8.12, 8.36)); continue }
-      if (r < 8.93) { plant(rump); continue }
+      if (r < 8.93) {
+        plant(rump)
+        // Weight transfers to the hind pads as they land. The forepaws
+        // brush off the rump before they fold under the chest.
+        if (r >= 8.7) foot.stance = 0
+        continue
+      }
       if (r < 9.29) { step(rump, start, between(8.93, 9.29), [.17, -.2, .08]); continue }
     } else {
       // Straight under him where he comes down.

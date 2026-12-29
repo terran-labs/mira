@@ -39,6 +39,8 @@ export const BED_UNEVEN = { k: 1.7, p: 0.6, a: 0.27 } as const
 export const BED_HARD = { k: 2.39, p: 0.7 } as const, BED_CAST = { k: 1.3, p: 2.1 } as const
 /** A bed's nose stands this share of the bed's thickness proud of its partings. */
 export const NOSE_HEIGHT = 0.07
+/** On glass, the share of a bed's thickness a pixel spans where a nose starts to round off, and where it is round (#898). */
+export const NOSE_ROUND: readonly [number, number] = [0.003, 0.015]
 /** Slope (1 - the normal's height) from which hard beds break through as ribs, and by which they are fully out: about 18 and 30 degrees. */
 export const RIB_FROM = 0.05, RIB_FULL = 0.135
 /** The close grain's weight in colour and in roughness (issue 448: the normal's own three octaves, reused). */
@@ -75,7 +77,7 @@ export const GEOLOGY_STYLES: readonly GeologyStyle[] = [
   { bed: 2.6, tone: 0.42, parting: 0.50, cast: 0.08, silt: 0.50, ribs: 0.8, dip: 0.5, throw: 3, joints: 0.5, seam: 1, block: 40 }, // desert: warm sandstone, as its arches
   { bed: 1.4, tone: 0.34, parting: 0.70, cast: 0.03, silt: 0.25, ribs: 0.9, dip: 6, throw: 4, joints: 0.7, seam: 1, block: 40 }, // alpine: fractured slate and granite
   { bed: 2.2, tone: 0.32, parting: 0.45, cast: 0.05, silt: 0.35, ribs: 0.6, dip: 5, throw: 5, joints: 0.6, seam: 1, block: 40 }, // archipelago: coastal cliff rock
-  { bed: 3.2, tone: 0.22, parting: 0.75, cast: -0.04, silt: 0.10, ribs: 0.5, dip: 3, throw: 6, joints: 0.8, seam: 1, block: 40 }, // ice: bright glacial fractures
+  { bed: 3.2, tone: 0.30, parting: 0.65, cast: -0.04, silt: 0.10, ribs: 0.5, dip: 3, throw: 6, joints: 0.8, seam: 1, block: 40 }, // ice: cool bedded slate (#1441)
   { bed: 2.0, tone: 0.20, parting: 0.60, cast: 0.01, silt: 0.05, ribs: 0.5, dip: 4, throw: 4, joints: 0.7, seam: 1, block: 40 }, // obsidian: dark glassy ledges
   { bed: 3.0, tone: 0.50, parting: 0.45, cast: 0.10, silt: 0.45, ribs: 0.9, dip: 1, throw: 3, joints: 0.4, seam: 1, block: 40 }, // badlands: banded canyon walls
   { bed: 4.0, tone: 0.18, parting: 0.30, cast: 0.00, silt: 0.60, ribs: 0.4, dip: 3, throw: 2, joints: 0.8, seam: 0, block: 14 }, // moon: dusty regolith over basalt

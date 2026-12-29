@@ -258,7 +258,7 @@ describe('covered post graphs', () => {
       chain.render(renderer, scene, camera)
       expect(direct).toHaveBeenCalledWith(scene, camera)
       expect(liveTone.map).toBe(0)
-      expect(liveGrade).toEqual({ gain: 1, lift: 0, contrast: 0 })
+      expect(liveGrade).toEqual({ gain: 1, lift: 0, contrast: 0, toe: 0 })
       postTier = 'base'
       chain.render(renderer, scene, camera)
       expect(liveTone.map).toBe(Number(P.postToneMap.value))

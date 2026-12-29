@@ -25,12 +25,12 @@ import { smoothstep } from '../noise'
 import type { SliceStep } from '../../../core/sliced'
 import {
   CAVERN_REACH, FLOOR_LIFT, VOLUME_HEADROOM, type CavernPlacement, type RockSample,
-  centreline, floorAt, hasChamber, hasLiftedRockFloor, isSpringOutlet, isVolcanoChamber, magmaBasinDrop, springBed, openGroundSink, planDistance, rockField, rockFieldColumn, samplePatch, toLocal, toWorld, tunnelEndS,
+  centreline, floorAt, hasChamber, hasLiftedRockFloor, isVolcanoChamber, magmaBasinDrop, springBed, openGroundSink, planDistance, rockField, rockFieldColumn, samplePatch, toLocal, toWorld, tunnelEndS,
 } from './cavernShape'
 import { noise3 } from './field'
 import { wrapDelta } from '../../../../shared/wrap'
 import { createSurfaceNetsStepper, fieldGradient, type NetMesh, type SurfaceNetsStepper } from './surfaceNets'
-import { realHoleOwnSurface, realHoleSkinFor } from './realHoles'
+import { borderStrip, realHoleOwnSurface, realHoleSkinFor } from './realHoles'
 
 export interface CavernGroundMesh {
   positions: Float32Array
@@ -211,7 +211,7 @@ export interface CavernGroundPlan {
   pt: Float32Array
   cellsX: number
   cellsZ: number
-  /** 1 where a grid cell of the hill's surface is drawn by the cavern's ground mesh (before the outlet test). */
+  /** 1 where a grid cell of the hill's surface is drawn by the cavern's ground mesh. */
   covered: Uint8Array
   /** Plan distance past which no cell is drawn. */
   limit: number
@@ -463,7 +463,6 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
   const liftedFloor = real || hasLiftedRockFloor(c)
   const sample: RockSample = { value: 0, skin: 0 }
   const fastSkipPlan = VOLUME_MARGIN + 3
-  const isOutlet = isSpringOutlet(c)
   const isVolcano = isVolcanoChamber(c)
   const volcanicGlow = c.volcanicGlow ?? (isVolcano ? 0.85 : 0)
   const grad = { x: 0, y: 0, z: 0 }, nb = { x: 0, y: 0, z: 0 }
@@ -640,7 +639,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           // Out of the rock, turned from the cavern's frame into the world's.
           let nX = -(grad.x * c.dirX - grad.z * c.dirZ), nY = -grad.y, nZ = -(grad.x * c.dirZ + grad.z * c.dirX)
           let vx = world.x, vz = world.z
-          if (hillSkin > 0 || (c.yetiSanctuary && y > original - 6) || (isOutlet && !onFloor && !underFloor && y > original - 1.8)) {
+          if (hillSkin > 0 || (c.yetiSanctuary && y > original - 6)) {
             normalBefore(world.x, world.z, nb)
             const nbInv = 1 / (Math.sqrt(nb.x * nb.x + nb.y * nb.y + nb.z * nb.z) || 1)
             const nbx = nb.x * nbInv, nby = nb.y * nbInv, nbz = nb.z * nbInv
@@ -656,8 +655,6 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
               const depth = Math.abs(y - original)
               if (atVent) snowCap = 1 - smoothstep(1.7, 5.5, depth)
               surfaceFade = atVent ? 1 - smoothstep(.6, 2.1, depth) : 1 - smoothstep(1.45, 5.5, depth)
-            } else if (isOutlet && !onFloor && !underFloor) {
-              surfaceFade = (1 - smoothstep(.08, 1.8, Math.abs(y - original))) * (1 - smoothstep(c.portal, c.portal + 7, s))
             }
             // At the opening's exterior, rock keeps the cliff's band and snow colour even where
             // the lip bends sharply enough for its own normal to be visible.
@@ -683,10 +680,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           // own surface. Real-hole caverns keep their outer collar tucked behind HoleSkin instead.
           if (!real && hillSkin > 0.999) {
             const skinY = ground - (coveredAt(world.x, world.z) ? UNDERLAP : 0)
-            // The sampled cliff can change by several metres across one voxel. Keep
-            // steep outlet skin vertices near their field intersections at the throat.
-            const delta = skinY - y
-            y += isOutlet ? Math.max(-voxel, Math.min(voxel, delta)) : delta
+            y = skinY
           }
           // At ground level the field's 1.4 m smooth minimum scoops out
           // 35 cm exactly where the cut grass stops. Restore the driven
@@ -868,13 +862,6 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
         for (let iz = 0; iz < cellsZ; iz++) {
           for (let ix = 0; ix < cellsX; ix++) {
             if (!covered[iz * cellsX + ix]) continue
-            if (isOutlet) {
-              const i = iz * gNx + ix, whole = (iz + g.iz0) * data.resolution + ix + g.ix0
-              const nextRow = whole + data.resolution
-              const changed = Math.max(g.heights[i] - data.heights[whole], g.heights[i + 1] - data.heights[whole + 1],
-                g.heights[i + gNx] - data.heights[nextRow], g.heights[i + gNx + 1] - data.heights[nextRow + 1])
-              if (changed < UNDERLAP) continue
-            }
             const a = gridVertex(ix, iz), b = gridVertex(ix + 1, iz), d = gridVertex(ix, iz + 1), e = gridVertex(ix + 1, iz + 1)
             // The terrain's and the collider's own split of a cell (mesh.ts, sampler.ts).
             gIdx.push(a, d, b, b, d, e)
@@ -947,8 +934,11 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           const surfaceCount = skin ? skin.positions.length / 3 : 0
           const rim = skin?.rimEdges
           const row = new Map<number, number>()
-          if (rim) for (const i of rim) if (!row.has(i)) row.set(i, surfaceCount + row.size)
-          const vCount = surfaceCount + row.size
+          // Under the outer edge, a strip that no sky can be seen past (#1383), then the turned lip's row.
+          const strip = skin ? borderStrip(data, skin) : null
+          const stripCount = strip ? strip.positions.length / 3 : 0
+          if (rim) for (const i of rim) if (!row.has(i)) row.set(i, surfaceCount + stripCount + row.size)
+          const vCount = surfaceCount + stripCount + row.size
           const skinPos = new Float32Array(vCount * 3)
           const skinNor = new Float32Array(vCount * 3)
           const skinVol = new Float32Array(vCount)
@@ -972,15 +962,26 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
               skinAo[i] = aoBefore(wx, wz)
             }
           }
+          if (strip) for (let k = 0; k < stripCount; k++) {
+            const i = surfaceCount + k, wx = strip.positions[k * 3], wz = strip.positions[k * 3 + 2]
+            skinPos[i * 3] = wx - c.centreX
+            skinPos[i * 3 + 1] = strip.positions[k * 3 + 1]
+            skinPos[i * 3 + 2] = wz - c.centreZ
+            skinNor.set(strip.normals.subarray(k * 3, k * 3 + 3), i * 3)
+            skinVol[i] = samplePatch(g, g.volcanic, cell, half, wx, wz, false)
+            skinAo[i] = aoBefore(wx, wz)
+          }
           const realGround: CavernGroundMesh = {
             positions: skinPos,
             normals: skinNor,
             volcanic: skinVol,
             road: skinRoad,
             ao: skinAo,
-            indices: new Uint32Array((skin?.indices.length ?? 0) + (rim?.length ?? 0) * 3),
+            indices: new Uint32Array((skin?.indices.length ?? 0) + (strip?.indices.length ?? 0) + (rim?.length ?? 0) * 3),
           }
           if (skin) realGround.indices.set(skin.indices)
+          // closeMouth writes the turned lip at the end of the list.
+          if (skin && strip) realGround.indices.set(strip.indices, skin.indices.length)
           if (rim?.length) closeMouth(realGround, rim, row)
           assertFiniteArrays(realGround.positions, realGround.normals, rock.positions, rock.normals, rock.glow)
           stage = 5

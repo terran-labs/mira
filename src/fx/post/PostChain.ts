@@ -79,6 +79,7 @@ import { cloudVolume, sampleCompositeCloud } from './clouds'
 import { CloudTemporal } from './cloudTemporal'
 import { CloudHandover } from './cloudHandover'
 import { filterCloudVolume } from './cloudStrata'
+import { OUTLINE_STEPS, cloudShapeStep, stepsForShape } from './cloudRelief'
 import { sampleCompositeFog, volumetricFog, volumetricFogAmount, volumetricFogSpec } from './volumetricFog'
 import { AlienSkyMesh, rayLight, skyCloudField, skyScatter } from '../../world/sky/AlienSkyMesh'
 import { paintedDeckBuildId, paintedDeckKey } from '../../world/sky/paintedDeck'
@@ -94,6 +95,7 @@ import { flatFromDrawn, inlandAirStop } from '../../world/weather/waterLevelMap'
 import { skyBankFactor, skyBankSeaLift, unifiedFogOn } from '../../world/weather/unifiedFog'
 import { cloudShade } from '../../world/weather/cloudShadow'
 import { mistMatch, type MistMatch } from '../../world/weather/mistLayer'
+import { sharedTurnKey } from '../../world/weather/weatherStateNodes'
 import { FroxelFogNode } from './froxelFog'
 import { froxelBeamsCross, hasFreshFroxelLamps, setFroxelBeamShare, setFroxelLampsActive, setFroxelVolumeEnabled } from './froxelLamps'
 import { froxelGrid } from './froxelGrid'
@@ -110,7 +112,7 @@ import { type PostTier, antialiasFor, drawsEffects, lowSunAmount, rayDryness, po
 import { roomSeconds } from '../../core/clock'
 import {
   BLUE_HALO_DOM_HI, BLUE_HALO_DOM_LO, BLUE_HALO_LUM_HI, BLUE_HALO_LUM_LO, BLUE_HALO_RESTORE,
-  type Grade, type Look, blueHaloPreserveStrength, gradeFor, lookForScene,
+  type Grade, type Look, blueHaloPreserveStrength, gradeFor, lookForScene, shadowToeNow,
 } from './looks'
 import { skyMarsRealism } from '../../../shared/previewParams'
 import { RideHullOverlayPass, buildRideOverlayLayerNode, compositeRideOverlayLayer } from './rideHullOverlay'
@@ -139,6 +141,25 @@ fn gradeDisplayF16(col: vec3<f32>, gain: vec3<f32>, lift: vec3<f32>, contrast: f
   let c1 = c0 + vec3<f16>(lift) * inv * inv;
   let s = c1 * c1 * (vec3<f16>(3.0h) - c1 * 2.0h);
   let c2 = mix(c1, s, f16(contrast));
+  let lum = dot(c2, vec3<f16>(0.2126h, 0.7152h, 0.0722h));
+  let c3 = mix(vec3<f16>(lum), c2, f16(saturation));
+  return vec4<f32>(vec3<f32>(c3), f32(lum));
+}
+`)
+/**
+ * The same grade with its S curve eased in the darkest tones (post.shadowToe, #1080), used only while that is on.
+ * All of the ease at black, none from a third of the range up, by the brightest channel: lava, sky and snow stay
+ * exactly as above, and a dark hue gains colour the way more light on it would.
+ */
+const gradeDisplayToeF16 = wgslFn(`
+fn gradeDisplayToeF16(col: vec3<f32>, gain: vec3<f32>, lift: vec3<f32>, contrast: f32, saturation: f32, toe: f32) -> vec4<f32> {
+  let c0 = clamp(vec3<f16>(col), vec3<f16>(0.0h), vec3<f16>(1.0h)) * vec3<f16>(gain);
+  let inv = vec3<f16>(1.0h) - c0;
+  let c1 = c0 + vec3<f16>(lift) * inv * inv;
+  let s = c1 * c1 * (vec3<f16>(3.0h) - c1 * 2.0h);
+  let m = max(c1.x, max(c1.y, c1.z));
+  let e = 1.0h - min(9.0h * m * m, 1.0h);
+  let c2 = mix(c1, s, f16(contrast) * (1.0h - f16(toe) * e * e));
   let lum = dot(c2, vec3<f16>(0.2126h, 0.7152h, 0.0722h));
   let c3 = mix(vec3<f16>(lum), c2, f16(saturation));
   return vec4<f32>(vec3<f32>(c3), f32(lum));
@@ -382,6 +403,8 @@ export interface PostChainHost {
 }
 export interface SunSource {
   readonly sunDirection: THREE.Vector3
+  /** Open sky at the camera: 1 outdoors, falling to 0 deep in a cave. */
+  readonly openSky?: number
   readonly lightDirection?: THREE.Vector3
   readonly clouds?: CloudInputs
   setVolumetricCloudsActive?(active: boolean, volumeShare?: number): void
@@ -469,6 +492,8 @@ interface GraphSpec {
   light: THREE.DirectionalLight | null
   contactStubLight: THREE.DirectionalLight | null
   toneMap: THREE.ToneMapping
+  /** post.shadowToe above 0: the grade eases its darkest tones by day. */
+  toeOn: boolean
   debug: number
   giOn: boolean
   /** Ultra's effects shed: its lit shaders keep their indirect light slot, bound to SHED_GI_TEX. */
@@ -484,8 +509,17 @@ interface GraphSpec {
   cloudTemporal: boolean
   cloudChromaClamp: boolean
   cloudAdaptive: boolean
+  /** post.cloudSun and post.cloudGround over 0 (#1053): the march is built with the sky's own sun, and with the sunlit ground's light on bases. */
+  cloudSkySun: boolean
+  cloudGroundLight: boolean
   cloudBeforeTaau: boolean
   cloudLightTaps: number
+  /** post.cloudShape (#954), 0 the march as it was. A graph of its own from 1 up. */
+  cloudShape: number
+  /** post.cloudSoftEdge over 0 (#859), where the march draws a shape in the outline: it is built with see-through edges. */
+  cloudSoftEdge: boolean
+  /** The clock the clouds' noise turns over on, the march's look 2 and the sun mask's dome (#954, weatherStateNodes.ts sharedTurnKey): '' is the page's own. */
+  cloudClock: string
   /** Volumetric fog march steps (0 is off) and its resolution scale. */
   fogSteps: number
   fogScale: number
@@ -494,6 +528,8 @@ interface GraphSpec {
   froxelSun: boolean
   /** Who draws the added mist (weather/mistLayer.ts): 0 the volume, as shipped. */
   froxelMist: MistMatch
+  /** Headlight beams summed exactly in place of the volume's own (beamSum.ts, #860). */
+  beamSum: boolean
   temporalOn: boolean
   aaMode: number
   velocityMrt: boolean
@@ -548,6 +584,8 @@ interface Built {
   froxelFog?: FroxelFogNode
   cloudHistory?: CloudTemporal
   cloudPasses: Array<{ autoUpdate: boolean; textureNeedsUpdate: boolean }>
+  /** True when CloudBackdrop paints open-sky fog banks before transparents, so AlienSkyMesh skips them (#1048). */
+  backdropSkyBanks: boolean
   clouds: boolean
   worldRevision: number
   scenePass: ReturnType<typeof pass>
@@ -586,9 +624,9 @@ export class PostChain {
   private readonly rideOverlay = new RideHullOverlayPass()
   private readonly liveSpec: GraphSpec = {
     glassOnly: false, key: '', tier: 'off', glowOn: false, sunProbeOn: false, shaftsOn: false, shaftRework: false, flareOn: false, flareRework: false,
-    aoOn: false, aoStub: false, aoScale: 0.5, focusScale: 0.5, focusOn: false, light: null, contactStubLight: null, toneMap: THREE.ACESFilmicToneMapping,
+    aoOn: false, aoStub: false, aoScale: 0.5, focusScale: 0.5, focusOn: false, light: null, contactStubLight: null, toneMap: THREE.ACESFilmicToneMapping, toeOn: false,
     debug: 0, giOn: false, giStub: false, cloudsOn: false, cloudScale: 0.5, cloudSteps: 24, cloudLook: 0, paintedDeck: 0,
-    cloudHighRes: false, cloudTemporal: false, cloudChromaClamp: false, cloudAdaptive: false, cloudBeforeTaau: false, cloudLightTaps: 3, fogSteps: 0, fogScale: 0.3, froxelSlices: 0, froxelSun: false, froxelMist: 0, temporalOn: false, aaMode: 0, velocityMrt: false, taauScale: 1,
+    cloudHighRes: false, cloudTemporal: false, cloudChromaClamp: false, cloudAdaptive: false, cloudSkySun: false, cloudGroundLight: false, cloudBeforeTaau: false, cloudLightTaps: 3, cloudShape: 0, cloudSoftEdge: false, cloudClock: '', fogSteps: 0, fogScale: 0.3, froxelSlices: 0, froxelSun: false, froxelMist: 0, beamSum: false, temporalOn: false, aaMode: 0, velocityMrt: false, taauScale: 1,
     sharpenOn: false, motionOn: false, composeOn: false,
   }
   private scope: GraphScope | null = null
@@ -705,6 +743,8 @@ export class PostChain {
     lift: uniform(new THREE.Vector3(0, 0, 0)),
     contrast: uniform(0),
     saturation: uniform(1),
+    /** post.shadowToe as it applies now: 0 at dusk, by night and deep in a cave. */
+    toe: uniform(0),
     /** Low-sun Mars highlight blue-chroma preservation weight (0 off Mars and at midday; #493). */
     blueHaloPreserve: uniform(0),
     vignette: uniform(0.3),
@@ -1004,6 +1044,7 @@ export class PostChain {
       } else if (this.built || this.standby.size) {
         this.clearGraphs()
       }
+      this.syncSkyBanks(false)
       renderer.render(scene, camera)
       if (this.covered) this.rideOverlay.warmFallback(renderer)
       else this.rideOverlay.renderFallback(renderer, scene, camera)
@@ -1121,6 +1162,8 @@ export class PostChain {
       liveGrade.lift = 0.2126 * g.lift[0] + 0.7152 * g.lift[1] + 0.0722 * g.lift[2]
       liveGrade.contrast = g.contrast
     }
+    // The minimums read the same curve as the screen, so a cave's stays at its setting while the toe is on (#1080).
+    u.toe.value = liveGrade.toe = spec.toeOn ? shadowToeNow(P.postShadowToe.value, this.sun.sunDirection.y, this.sun.openSky) : 0
     if (spec.glassOnly) this.plainLook()
     else liveTone.map = Math.max(0, TONE_MAPS.indexOf(spec.toneMap))
     u.vignette.value = P.postVignette.value
@@ -1342,6 +1385,7 @@ export class PostChain {
       built.froxelFog.resetHistory()
     }
     this.setGraphEffectsActive(built.clouds, froxelWanted ? built.froxelFog : undefined, undefined, volumeShare)
+    this.syncSkyBanks(built.backdropSkyBanks)
     if (this.covered) this.rideOverlay.uniforms.active.value = 0
     this.drewGraph = true
     try {
@@ -1417,7 +1461,10 @@ export class PostChain {
           this.cachedSunScene = null
         }
       }
-      if (this.sky && this.sky !== sky) this.sky.rays.strength.value = 0
+      if (this.sky && this.sky !== sky) {
+        this.sky.rays.strength.value = 0
+        if (this.sky.skyBankOn) this.sky.skyBankOn.value = 1
+      }
       this.sky = sky
       this.scope = { renderer, backend, context, device, scene, camera }
       this.hasPrev = false
@@ -1492,19 +1539,24 @@ export class PostChain {
     const baseCloudScale = cloudsOn ? (cloudsKept ? 0.25 : Math.max(0.25, Math.min(0.5, Math.round(Number(vPostCloudScale) * 20) / 20))) : 0.5
     const cloudScale = cloudsOn && !cloudsKept && !preset ? effectiveCloudScale(baseCloudScale) : baseCloudScale
     const aoScale = !preset && (aoOn || giOn) ? effectiveAoScale() : 0.5
-    const cloudSteps = cloudsOn ? (cloudsKept ? 12 : Math.max(8, Math.min(32, Math.round(Number(vPostCloudSteps) / 4) * 4))) : 24
     const cloudLook = cloudsOn && vPostCloudLook > 0 ? (vPostCloudLook >= 2 ? 2 : 1) : 0
     const cloudHighRes = !!cloudLook && !cloudsKept && (preset ? postValue(P.postCloudHighRes, preset) : P.postCloudHighRes.value)
     const cloudTemporal = !!cloudLook && !cloudsKept && (preset ? postValue(P.postCloudTemporal, preset) : P.postCloudTemporal.value)
     const cloudAdaptive = !!cloudLook && postValue(P.postCloudAdaptive, preset)
+    const cloudSkySun = !!cloudLook && postValue(P.postCloudSun, preset) > 0, cloudGroundLight = cloudLook >= 2 && postValue(P.postCloudGround, preset) > 0
     const cloudChromaClamp = cloudTemporal && postValue(P.postCloudChromaClamp, preset)
     const cloudLightTaps = cloudLook && vPostCloudLightTaps < 2.5 ? 2 : 3
+    const cloudShape = cloudShapeStep(postValue(P.postCloudShape, preset), cloudLook)
+    const cloudSteps = cloudsOn ? (cloudsKept ? 12 : stepsForShape(Math.max(8, Math.min(32, Math.round(Number(vPostCloudSteps) / 4) * 4)), cloudShape)) : 24
+    const cloudSoftEdge = cloudShape >= 2 && cloudSteps >= OUTLINE_STEPS && postValue(P.postCloudSoftEdge, preset) > 0
+    const cloudClock = sharedTurnKey()
     // The froxel volume (issue 403): the level gives the slices (PRESET_TABLE: 0 below Cinematic); post.froxelFog is the preview switch.
     const vFroxelFog = preset ? postValue(P.postFroxelFog, preset) : P.postFroxelFog.value
     const vFroxelSlices = preset ? postValue(P.postFroxelSlices, preset) : P.postFroxelSlices.value
     const froxelSlices = effects && Number(vFroxelFog) > 0 ? froxelGrid(Number(vFroxelSlices))?.slices ?? 0 : 0
     const froxelSun = froxelSlices > 0 && postValue(P.postFroxelSun, preset) > 0
     const froxelMist = froxelSun ? mistMatch(Number(postValue(P.postMistMatch, preset))) : 0
+    const beamSum = froxelSun && Number(postValue(P.postBeamSum, preset)) > 0
     // A level without a froxel atlas still uses its configured legacy march.
     const fog = !froxelSun && effects && Number(vPostVolumetricFog) > 0 && Number(vPostVolumetricFogSteps) > 0
       ? volumetricFogSpec(Number(vPostVolumetricFog), Number(vPostVolumetricFogSteps), Number(vPostVolumetricFogScale))
@@ -1522,6 +1574,7 @@ export class PostChain {
     const glassOnly = !vPostOn && !!this.glass && glassShaderSelected(webgpu, activeLevel)
     const flatGlass = !!this.glass && flatShaderSelected(webgpu, activeLevel)
     const toneMap = glassOnly ? renderer.toneMapping : TONE_MAPS[Math.round(vPostToneMap)] ?? renderer.toneMapping
+    const toeOn = !glassOnly && P.postShadowToe.value > 0
     const debug = Math.round(vPostDebug)
     // The upscaler is kept through a shed of the effects too (issue 445, gate.ts antialiasFor): it is the
     // level's anti-aliasing and its render scale. The same answer for the live frame and the shed graph
@@ -1541,15 +1594,15 @@ export class PostChain {
     // Motion blur and heat shimmer share one composite, built only if one is wanted.
     const motionOn = effects && vPostMotionBlur > 0
     const composeOn = effects && (motionOn || vPostHeat > 0)
-    const key = `${glassOnly ? 'glass-only|' : ''}${flatGlass ? 'gF|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${sunProbeOn ? 'p' : ''}${shaftsOn}${shaftRework ? 'r' : ''}|${flareOn}${flareRework ? 'r' : ''}|${aoOn}${aoStub ? 's' : ''}${aoScale !== 0.5 ? `@${aoScale}` : ''}|${giOn}${giStub ? 's' : ''}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}:${cloudHighRes}:${cloudTemporal}${cloudChromaClamp ? 'y' : ''}${cloudAdaptive ? 'a' : ''}${cloudBeforeTaau ? 'b' : ''}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|fx${froxelSlices}${froxelSun ? 'sun' : ''}${froxelMist ? `m${froxelMist}` : ''}|${temporalOn}|aa${aaMode}${velocityMrt && !rawVelocityMrt ? 'v' : ''}|sh${sharpenOn ? 1 : 0}|${light?.uuid ?? ''}${contactStubLight ? `s:${contactStubLight.uuid}` : ''}|${toneMap}|${renderer.outputColorSpace}${paintedDeckKey()}`
+    const key = `${glassOnly ? 'glass-only|' : ''}${flatGlass ? 'gF|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${sunProbeOn ? 'p' : ''}${shaftsOn}${shaftRework ? 'r' : ''}|${flareOn}${flareRework ? 'r' : ''}|${aoOn}${aoStub ? 's' : ''}${aoScale !== 0.5 ? `@${aoScale}` : ''}|${giOn}${giStub ? 's' : ''}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}:${cloudHighRes}:${cloudTemporal}${cloudChromaClamp ? 'y' : ''}${cloudAdaptive ? 'a' : ''}${cloudSkySun ? 's' : ''}${cloudGroundLight ? 'r' : ''}${cloudBeforeTaau ? 'b' : ''}${cloudShape ? `s${cloudShape}` : ''}${cloudSoftEdge ? 'e' : ''}${cloudClock}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|fx${froxelSlices}${froxelSun ? 'sun' : ''}${froxelMist ? `m${froxelMist}` : ''}${beamSum ? 'b' : ''}|${temporalOn}|aa${aaMode}${velocityMrt && !rawVelocityMrt ? 'v' : ''}|sh${sharpenOn ? 1 : 0}|${light?.uuid ?? ''}${contactStubLight ? `s:${contactStubLight.uuid}` : ''}|${toneMap}|${renderer.outputColorSpace}${paintedDeckKey()}${toeOn ? '|toe' : ''}`
     const paintedDeck = paintedDeckBuildId()
     if (!preset) {
       const s = this.liveSpec
       s.glassOnly = glassOnly; s.key = key; s.tier = tier; s.glowOn = glowOn; s.sunProbeOn = sunProbeOn; s.shaftsOn = shaftsOn; s.shaftRework = shaftRework
       s.flareOn = flareOn; s.flareRework = flareRework; s.aoOn = aoOn; s.aoStub = aoStub; s.aoScale = aoScale; s.focusOn = focusOn; s.focusScale = focusScale; s.light = light; s.contactStubLight = contactStubLight
-      s.toneMap = toneMap; s.debug = debug; s.giOn = giOn; s.giStub = giStub; s.cloudsOn = cloudsOn; s.cloudScale = cloudScale
-      s.cloudSteps = cloudSteps; s.cloudLook = cloudLook; s.cloudLightTaps = cloudLightTaps; s.cloudHighRes = cloudHighRes; s.cloudTemporal = cloudTemporal; s.cloudChromaClamp = cloudChromaClamp; s.cloudAdaptive = cloudAdaptive; s.cloudBeforeTaau = cloudBeforeTaau
-      s.fogSteps = fog.steps; s.fogScale = fog.scale; s.froxelSlices = froxelSlices; s.froxelSun = froxelSun; s.froxelMist = froxelMist; s.temporalOn = temporalOn; s.aaMode = aaMode; s.velocityMrt = velocityMrt
+      s.toneMap = toneMap; s.toeOn = toeOn; s.debug = debug; s.giOn = giOn; s.giStub = giStub; s.cloudsOn = cloudsOn; s.cloudScale = cloudScale
+      s.cloudSteps = cloudSteps; s.cloudLook = cloudLook; s.cloudLightTaps = cloudLightTaps; s.cloudHighRes = cloudHighRes; s.cloudTemporal = cloudTemporal; s.cloudChromaClamp = cloudChromaClamp; s.cloudAdaptive = cloudAdaptive; s.cloudSkySun = cloudSkySun; s.cloudGroundLight = cloudGroundLight; s.cloudBeforeTaau = cloudBeforeTaau; s.cloudShape = cloudShape; s.cloudSoftEdge = cloudSoftEdge; s.cloudClock = cloudClock
+      s.fogSteps = fog.steps; s.fogScale = fog.scale; s.froxelSlices = froxelSlices; s.froxelSun = froxelSun; s.froxelMist = froxelMist; s.beamSum = beamSum; s.temporalOn = temporalOn; s.aaMode = aaMode; s.velocityMrt = velocityMrt
       s.taauScale = taauScale; s.sharpenOn = sharpenOn; s.motionOn = motionOn; s.composeOn = composeOn; s.paintedDeck = paintedDeck
       if (this.canReuseLatchedDrop(s, activeLevel, flatGlass, renderer.outputColorSpace)) {
         const latched = this.latchedDropSpec!
@@ -1563,7 +1616,7 @@ export class PostChain {
       }
       return s
     }
-    return { glassOnly, key, tier, glowOn, sunProbeOn, shaftsOn, shaftRework, flareOn, flareRework, aoOn, aoStub, aoScale, focusOn, focusScale, light, contactStubLight, toneMap, debug, giOn, giStub, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudChromaClamp, cloudAdaptive, cloudBeforeTaau, cloudLightTaps, fogSteps: fog.steps, fogScale: fog.scale, froxelSlices, froxelSun, froxelMist, temporalOn, aaMode, velocityMrt, taauScale, sharpenOn, motionOn, composeOn, paintedDeck }
+    return { glassOnly, key, tier, glowOn, sunProbeOn, shaftsOn, shaftRework, flareOn, flareRework, aoOn, aoStub, aoScale, focusOn, focusScale, light, contactStubLight, toneMap, toeOn, debug, giOn, giStub, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudChromaClamp, cloudAdaptive, cloudSkySun, cloudGroundLight, cloudBeforeTaau, cloudLightTaps, cloudShape, cloudSoftEdge, cloudClock, fogSteps: fog.steps, fogScale: fog.scale, froxelSlices, froxelSun, froxelMist, beamSum, temporalOn, aaMode, velocityMrt, taauScale, sharpenOn, motionOn, composeOn, paintedDeck }
   }
 
   /**
@@ -1592,7 +1645,7 @@ export class PostChain {
     if (resolvedQualityProfile() !== this.latchedDropProfile) return false
     if (this.built?.key !== latched.key && !this.standby.has(latched.key)) return false
     if (activeLevel >= this.latchedDropLevel) return false
-    if (raw.glassOnly !== latched.glassOnly || raw.debug !== latched.debug || raw.toneMap !== latched.toneMap) return false
+    if (raw.glassOnly !== latched.glassOnly || raw.debug !== latched.debug || raw.toneMap !== latched.toneMap || raw.toeOn !== latched.toeOn) return false
     if (colorSpace !== this.latchedDropColorSpace) return false
     if (flatGlass && !this.latchedDropFlatGlass) return false
     // Ultra -> Cinematic (giOn true -> false) rebuilds once so heavy SSGI/Denoise does not stay wired.
@@ -1611,18 +1664,24 @@ export class PostChain {
     if ((raw.cloudsOn || raw.fogSteps > 0 || raw.froxelSlices > 0) && raw.cloudBeforeTaau !== latched.cloudBeforeTaau) return false
     if (raw.cloudsOn) {
       if (!latched.cloudsOn || raw.cloudLook !== latched.cloudLook) return false
+      // A level without a shape keeps the clouds of the level above it, which look better and are already built: Cinematic's
+      // shaped clouds stay through an automatic step down to High. Never the reverse, and never one shape for another. A see-through
+      // edge the lower level has too few steps to draw may stay too: how deep it goes is read live, down to none.
+      if (raw.cloudShape && (raw.cloudShape !== latched.cloudShape || (raw.cloudSoftEdge && !latched.cloudSoftEdge))) return false
       if (raw.cloudScale > latched.cloudScale + 1e-4 || raw.cloudSteps > latched.cloudSteps || raw.cloudLightTaps > latched.cloudLightTaps) return false
       if ((raw.cloudHighRes && !latched.cloudHighRes) || (raw.cloudTemporal && !latched.cloudTemporal)) return false
-      if (raw.cloudChromaClamp !== latched.cloudChromaClamp || raw.cloudAdaptive !== latched.cloudAdaptive) return false
+      if (raw.cloudChromaClamp !== latched.cloudChromaClamp || raw.cloudAdaptive !== latched.cloudAdaptive || raw.cloudSkySun !== latched.cloudSkySun || raw.cloudGroundLight !== latched.cloudGroundLight) return false
     }
     // The painted deck (sky.paintedDeck, issue 954) is the sun mask's cloud field where the march is off, so it
     // is compared outside the clouds block: a kept graph with another look would cover the sun with clouds the
     // dome no longer paints. The selector has one value at every level today. If it ever gets a value per
     // level, this line forces a rebuild on each automatic drop between levels that differ: look at it again then.
     if (raw.paintedDeck !== latched.paintedDeck) return false
+    // So is the clock its noise turns on: the sun mask reads the dome's clouds with no march in the graph.
+    if (raw.cloudClock !== latched.cloudClock) return false
     if (raw.fogSteps > latched.fogSteps || (raw.fogSteps > 0 && raw.fogScale > latched.fogScale + 1e-4)) return false
     if (raw.froxelSlices > latched.froxelSlices || (raw.froxelSun && !latched.froxelSun)) return false
-    if (raw.froxelSun && raw.froxelMist !== latched.froxelMist) return false
+    if (raw.froxelSun && (raw.froxelMist !== latched.froxelMist || raw.beamSum !== latched.beamSum)) return false
     if (raw.temporalOn && !latched.temporalOn) return false
     if (raw.aaMode === 2 && latched.aaMode !== 2) return false
     if (raw.velocityMrt && !latched.velocityMrt) return false
@@ -1676,17 +1735,20 @@ export class PostChain {
     const volumeShare = this.u.cloudActive.value
     const froxelFog = this.activeFroxelFog
     const beams = this.froxelBeams
+    const prevSkyBankOn = this.sky?.skyBankOn?.value
     const tier = this.coveredTier(preset)
     if (tier === 'off') {
       this.finishWarmGraph()
       this.rememberPreset(preset.level, 'off')
       try {
         this.setGraphEffectsActive(false)
+        this.syncSkyBanks(false)
         renderer.render(scene, camera)
         this.rideOverlay.warmFallback(renderer)
         this.coveredDraws++
         this.warmGraph = null
       } finally {
+        if (this.sky?.skyBankOn && prevSkyBankOn !== undefined) this.sky.skyBankOn.value = prevSkyBankOn
         this.setGraphEffectsActive(clouds, froxelFog, beams, volumeShare)
       }
       return
@@ -1748,6 +1810,7 @@ export class PostChain {
     try {
       if (this.updateCloudPasses(graph, presetCloudsWanted)) this.resetHistory(graph)
       this.setGraphEffectsActive(graph.clouds, graph.froxelFog)
+      this.syncSkyBanks(graph.backdropSkyBanks)
       this.rideOverlay.uniforms.active.value = 0
       graph.pipeline.render()
       if (graph.glass) {
@@ -1773,6 +1836,7 @@ export class PostChain {
         perspective.projectionMatrixInverse.copy(cameraView.inverse)
       }
       this.setGraphEffectsActive(clouds, froxelFog, beams, volumeShare)
+      if (this.sky?.skyBankOn && prevSkyBankOn !== undefined) this.sky.skyBankOn.value = prevSkyBankOn
       if (graph.maskTex) graph.maskTex.autoUpdate = maskUpdate
       if (graph.raysTex) graph.raysTex.autoUpdate = raysUpdate
       if (graph.raysFirstTex) graph.raysFirstTex.autoUpdate = raysFirstUpdate
@@ -2004,8 +2068,15 @@ export class PostChain {
     this.scope = null
     this.reportActive(false)
     // The sky's cheap rays follow this chain's settings; without it they stop.
-    if (this.sky) this.sky.rays.strength.value = 0
+    if (this.sky) {
+      this.sky.rays.strength.value = 0
+      if (this.sky.skyBankOn) this.sky.skyBankOn.value = 1
+    }
     this.sky = null
+  }
+
+  private syncSkyBanks(coveredByBackdrop: boolean): void {
+    if (this.sky?.skyBankOn) this.sky.skyBankOn.value = coveredByBackdrop ? 0 : 1
   }
 
   private active = false
@@ -2071,6 +2142,7 @@ export class PostChain {
     liveGrade.gain = 1
     liveGrade.lift = 0
     liveGrade.contrast = 0
+    liveGrade.toe = 0
     // The next graded frame writes its own grade again.
     this.lastGradeLook = NaN
   }
@@ -2145,7 +2217,7 @@ export class PostChain {
   }
 
   private buildGraph(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.Camera, spec: GraphSpec): Built {
-    const { key, tier, glowOn, sunProbeOn, shaftsOn, shaftRework, flareOn, flareRework, aoOn, aoStub, aoScale, focusOn, focusScale, light, contactStubLight, toneMap, debug, giOn, giStub, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudChromaClamp, cloudAdaptive, cloudBeforeTaau, cloudLightTaps, fogSteps, fogScale, froxelSlices, froxelSun, froxelMist, temporalOn, aaMode, velocityMrt, taauScale, sharpenOn, motionOn, composeOn } = spec
+    const { key, tier, glowOn, sunProbeOn, shaftsOn, shaftRework, flareOn, flareRework, aoOn, aoStub, aoScale, focusOn, focusScale, light, contactStubLight, toneMap, debug, giOn, giStub, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudChromaClamp, cloudAdaptive, cloudSkySun, cloudGroundLight, cloudBeforeTaau, cloudLightTaps, cloudShape, cloudSoftEdge, fogSteps, fogScale, froxelSlices, froxelSun, froxelMist, beamSum, temporalOn, aaMode, velocityMrt, taauScale, sharpenOn, motionOn, composeOn } = spec
     if (aoOn && !giOn) this.aoStubEverOn = true
     if (light) this.contactStubEverOn = true
     if (velocityMrt) this.velocityMrtEverOn = true
@@ -2426,7 +2498,7 @@ export class PostChain {
     let mistAtSurface: ((at: N, view: N) => N) | undefined
     if (cloudsOn) {
       const source = this.sun as SunSource & { clouds: CloudInputs }
-      const march = { scale: cloudScale, steps: cloudSteps, look: cloudLook, lightTaps: cloudLightTaps, skipHighLayers: cloudHighRes, temporalJitter: cloudTemporal, reduced: tier === 'base', adaptive: cloudAdaptive }
+      const march = { scale: cloudScale, steps: cloudSteps, look: cloudLook, lightTaps: cloudLightTaps, skipHighLayers: cloudHighRes, temporalJitter: cloudTemporal, reduced: tier === 'base', adaptive: cloudAdaptive, shape: cloudShape, softEdge: cloudSoftEdge, skySun: cloudSkySun, groundLight: cloudGroundLight }
       const marched: N = cloudVolume(depth, u, source, march)
       // The strata preview averages the march's per-pixel offsets over neighbours, at the
       // volume's own resolution, so the offsets leave no pattern (cloudStrata.ts).
@@ -2666,53 +2738,71 @@ export class PostChain {
       return mix(cloud.rgb, bankColor, bankShare)
     }
     const cloudDepth = backdrop ? texture(scenePass.getTexture('depth')) : depth
-    if ((inlineCloud || backdrop) && skyBanks?.openBank) {
+    const hasBackdropSkyBanks = Boolean(backdrop && skyBanks?.openBank)
+    const hasPostSkyBanks = Boolean((inlineCloud || backdrop) && skyBanks?.openBank)
+    if (hasPostSkyBanks) {
       const compositeCloudAndSkyBanks = (inHdr: N, ctx: HdrPixelCtx, opacity?: N): N => {
         const vis = ctx.vis
         const cloud = vec4(0).toVar()
         // Skip full-res cloud bilateral upsample while clouds are off or submerged underwater.
         if (inlineCloud) If(u.cloudActive.greaterThan(0).and(vis.greaterThan(0.0005)), () => {
-          const deck = sampleCompositeCloud(inlineCloud.volume, cloudDepth, u.projInv, float(1), ctx.d0, ctx, tier === 'base')
+          const deck = sampleCompositeCloud(inlineCloud.volume, cloudDepth, u.projInv, float(1), ctx.d0, ctx, tier === 'base', cloudShape > 0)
           cloud.assign(deck.mul(vis.mul(u.cloudActive)))
         })
         const bankShare = float(0).toVar()
-        const weights = skyBanks.openBank!.input.weights
+        const weights = skyBanks!.openBank!.input.weights
         If(unifiedFogOn.greaterThan(0.5).and(weights.x.add(weights.y).greaterThan(0)), () => {
           const p = ctx.p
           const openSkyAboveSea = float(0).toVar()
-          // Test seaShieldOpen using vertex-interpolated ctx.ray BEFORE touching the full-res depth
-          // buffer: pixels below the horizon (~55-65% of the screen) with no cloud skip ALL depth reads.
-          If(vis.greaterThan(0.0005), () => {
-            ctx.ensureRay()
-            openSkyAboveSea.assign(seaShieldOpenSoft(u.camPos.y.add(skyBankSeaLift(u.camPos.y)), ctx.ray.y))
-          })
+          // Only paint open-sky banks here when inside CloudBackdrop (before transparents).
+          // Without CloudBackdrop, AlienSkyMesh already painted open-sky banks before transparents,
+          // so only fog the inline cloud layer here (#1048).
+          if (hasBackdropSkyBanks) {
+            // Test seaShieldOpen using vertex-interpolated ctx.ray BEFORE touching the full-res depth
+            // buffer: pixels below the horizon (~55-65% of the screen) with no cloud skip ALL depth reads.
+            If(vis.greaterThan(0.0005), () => {
+              ctx.ensureRay()
+              openSkyAboveSea.assign(seaShieldOpenSoft(u.camPos.y.add(skyBankSeaLift(u.camPos.y)), ctx.ray.y))
+            })
+          }
           const hasCloud = cloud.a.greaterThan(0.003).toVar()
-          const aboveSea = openSkyAboveSea.greaterThan(0.005).toVar()
-          If(hasCloud.or(aboveSea), () => {
+          const aboveSea = hasBackdropSkyBanks ? openSkyAboveSea.greaterThan(0.005).toVar() : float(0).greaterThan(1)
+          const needBank = hasBackdropSkyBanks ? hasCloud.or(aboveSea) : hasCloud
+          If(needBank, () => {
             ctx.ensureDepth()
             const d0 = ctx.d0
             const cloudNeed = hasCloud.and(d0.lessThan(0.99995)).toVar()
-            const far = float(d0).toVar()
-            const edge = float(1).toVar()
-            if (tier === 'full') If(aboveSea.and(far.lessThan(0.99995)), () => {
-              edge.assign(0.5)
-              const t = backdrop ? vec2(1).div(vec2(cloudDepth.size())) : u.invScreenSize
-              far.assign(max(
-                max(ctx.sampleDepth(p.add(vec2(t.x, 0))), ctx.sampleDepth(p.sub(vec2(t.x, 0)))),
-                max(ctx.sampleDepth(p.add(vec2(0, t.y))), ctx.sampleDepth(p.sub(vec2(0, t.y)))),
-              ))
-            })
-            const skyOpen = far.greaterThanEqual(0.99995).and(aboveSea).toVar()
-            If(cloudNeed.or(skyOpen), () => {
-              ctx.ensureRay()
-              const share = skyBankFactor(skyBanks, u.camPos, ctx.ray)!.toVar()
-              If(cloudNeed.and(share.greaterThan(0)), () => {
-                cloud.assign(vec4(mix(cloud.rgb, skyBanks.bankColor.mul(cloud.a), share), cloud.a))
+            if (hasBackdropSkyBanks) {
+              const far = float(d0).toVar()
+              const edge = float(1).toVar()
+              if (tier === 'full') If(aboveSea.and(far.lessThan(0.99995)), () => {
+                edge.assign(0.5)
+                const t = backdrop ? vec2(1).div(vec2(cloudDepth.size())) : u.invScreenSize
+                far.assign(max(
+                  max(ctx.sampleDepth(p.add(vec2(t.x, 0))), ctx.sampleDepth(p.sub(vec2(t.x, 0)))),
+                  max(ctx.sampleDepth(p.add(vec2(0, t.y))), ctx.sampleDepth(p.sub(vec2(0, t.y)))),
+                ))
               })
-              If(skyOpen, () => {
-                bankShare.assign(share.mul(edge).mul(vis).mul(openSkyAboveSea))
+              const skyOpen = far.greaterThanEqual(0.99995).and(aboveSea).toVar()
+              If(cloudNeed.or(skyOpen), () => {
+                ctx.ensureRay()
+                const share = skyBankFactor(skyBanks!, u.camPos, ctx.ray)!.toVar()
+                If(cloudNeed.and(share.greaterThan(0)), () => {
+                  cloud.assign(vec4(mix(cloud.rgb, skyBanks!.bankColor.mul(cloud.a), share), cloud.a))
+                })
+                If(skyOpen, () => {
+                  bankShare.assign(share.mul(edge).mul(vis).mul(openSkyAboveSea))
+                })
               })
-            })
+            } else {
+              If(cloudNeed, () => {
+                ctx.ensureRay()
+                const share = skyBankFactor(skyBanks!, u.camPos, ctx.ray)!.toVar()
+                If(share.greaterThan(0), () => {
+                  cloud.assign(vec4(mix(cloud.rgb, skyBanks!.bankColor.mul(cloud.a), share), cloud.a))
+                })
+              })
+            }
           })
         })
         return compositeAtmosphere(inHdr, cloud, bankShare, ctx, opacity)
@@ -2723,60 +2813,13 @@ export class PostChain {
         const result = vec3(opacity ? vec3(0) : inHdr).toVar()
         const vis = ctx.vis
         If(u.cloudActive.greaterThan(0).and(vis.greaterThan(0.0005)), () => {
-          const deck = sampleCompositeCloud(inlineCloud.volume, cloudDepth, u.projInv, float(1), ctx.d0, ctx, tier === 'base')
+          const deck = sampleCompositeCloud(inlineCloud.volume, cloudDepth, u.projInv, float(1), ctx.d0, ctx, tier === 'base', cloudShape > 0)
           const cloud = deck.mul(vis.mul(u.cloudActive)).toVar()
           result.assign(compositeAtmosphere(inHdr, cloud, float(0), ctx, opacity))
         })
         return result
       }
       cloudStages.push(compositeCloud)
-    } else if (skyBanks?.openBank) {
-      const bankOnSky = (inHdr: N, ctx: HdrPixelCtx): N => {
-        const out = vec3(inHdr).toVar()
-        const weights = skyBanks.openBank!.input.weights
-        If(unifiedFogOn.greaterThan(0.5).and(weights.x.add(weights.y).greaterThan(0)), () => {
-          const vis = ctx.vis
-          If(vis.greaterThan(0.0005), () => {
-            if (tier !== 'full') {
-              // On lite and base tiers (Mobile Medium and High), only open-sky pixels (d0 >= 0.99995)
-              // take sky banks. Check depth first so terrain and vehicle pixels skip view-ray
-              // normalization and sea-shield evaluation completely (#445).
-              ctx.ensureDepth()
-              If(ctx.d0.greaterThanEqual(0.99995), () => {
-                ctx.ensureRay()
-                const openSkyAboveSea = seaShieldOpenSoft(u.camPos.y.add(skyBankSeaLift(u.camPos.y)), ctx.ray.y).toVar()
-                If(openSkyAboveSea.greaterThan(0.005), () => {
-                  const share = skyBankFactor(skyBanks, u.camPos, ctx.ray)!.mul(vis).mul(openSkyAboveSea).toVar()
-                  If(share.greaterThan(0), () => { out.assign(mix(out, skyBanks.bankColor, share)) })
-                })
-              })
-            } else {
-              const p = ctx.p
-              ctx.ensureRay()
-              const openSkyAboveSea = seaShieldOpenSoft(u.camPos.y.add(skyBankSeaLift(u.camPos.y)), ctx.ray.y).toVar()
-              If(openSkyAboveSea.greaterThan(0.005), () => {
-                ctx.ensureDepth()
-                const far = ctx.d0.toVar()
-                const edge = float(1).toVar()
-                If(far.lessThan(0.99995), () => {
-                  edge.assign(0.5)
-                  const t = u.invScreenSize
-                  far.assign(max(
-                    max(sampleDepthFn(p.add(vec2(t.x, 0))), sampleDepthFn(p.sub(vec2(t.x, 0)))),
-                    max(sampleDepthFn(p.add(vec2(0, t.y))), sampleDepthFn(p.sub(vec2(0, t.y)))),
-                  ))
-                })
-                If(far.greaterThanEqual(0.99995), () => {
-                  const share = skyBankFactor(skyBanks, u.camPos, ctx.ray)!.mul(edge).mul(vis).mul(openSkyAboveSea).toVar()
-                  If(share.greaterThan(0), () => { out.assign(mix(out, skyBanks.bankColor, share)) })
-                })
-              })
-            }
-          })
-        })
-        return out
-      }
-      hdrStages.push((inHdr, ctx) => bankOnSky(inHdr, ctx))
     }
     if (fogSteps > 0) {
       // Volumetric fog lies in front of the clouds, so it goes over them. The march is filtered
@@ -2821,7 +2864,7 @@ export class PostChain {
       cloudVisibility: cloudShade,
       covered: () => this.covered || !!this.warmPreset,
       mistMatch: froxelMist,
-    } : undefined) : undefined
+    } : undefined, beamSum) : undefined
     if (froxelFog) {
       const origFroxelUpdate = froxelFog.updateBefore.bind(froxelFog)
       froxelFog.updateBefore = (frame: N) => {
@@ -2841,7 +2884,10 @@ export class PostChain {
           const dist = length(view).toVar()
           const ray = u.camWorld.mul(vec4(view.div(dist.max(1e-5)), 0)).xyz.toVar()
           const stop = min(min(dist, seaShieldDistanceNode(u.camPos.y, ray.y)), inlandAirStop(u.camPos, ray, dist)).toVar()
-          if (froxelSun) return froxelFog.lookupVolume(at, stop).mul(u.fog)
+          if (froxelSun) {
+            const mist = froxelFog.lookupVolume(at, stop), beams = froxelFog.beamLight(ray, stop)
+            return (beams ? mist.add(vec4(beams, 0)) : mist).mul(u.fog)
+          }
           const shafts = froxelFog.lookup(at, stop)
           const legacy = legacyMist?.(at, view).toVar()
           return legacy ? vec4(legacy.rgb.add(shafts), legacy.a) : vec4(shafts, 0)
@@ -2866,6 +2912,8 @@ export class PostChain {
             const transmit = mistOpacity.oneMinus().toVar()
             out.assign(inHdr.mul(transmit).add(mist.rgb.mul(weight)))
             if (opacity) opacity.assign(opacity.mul(transmit).add(mistOpacity))
+            const beams = froxelFog.beamLight(ctx.ray, distance)
+            if (beams) out.addAssign(beams.mul(weight))
           } else {
             out.addAssign(froxelFog.lookup(ctx.p, distance).mul(dry))
           }
@@ -3703,8 +3751,8 @@ export class PostChain {
 
     // Evaluate the drawn-surface waterline state, center depth, and lazy shared view/ray/distance
     // once at root scope so clouds, sky banks, froxels, and shafts never repeat getViewPosition or camWorld*vec4.
-    const needsSharedView = Boolean(froxelFog || sunProbeOn || skyBanks?.openBank || inlineCloud)
-    const needsSharedVis = Boolean(inlineCloud || skyBanks?.openBank || fogSteps > 0 || froxelFog)
+    const needsSharedView = Boolean(froxelFog || sunProbeOn || hasPostSkyBanks || inlineCloud)
+    const needsSharedVis = Boolean(inlineCloud || hasPostSkyBanks || fogSteps > 0 || froxelFog)
     // Keep `evalPostWaterSurface` in active post graphs (`base`, `lite`, `full`) so waterline
     // meniscus blur stays crisp even when the governor sheds effects to `base` (#1328). Away from
     // water `postNear == 0` skips the entire lookup via one uniform branch.
@@ -3801,9 +3849,8 @@ export class PostChain {
       let c3: N
       let lum: N
       if (useF16) {
-        const g = (gradeDisplayF16({
-          col: mappedRgb, gain: u.gain, lift: u.lift, contrast: u.contrast, saturation: u.saturation,
-        }) as N).toVar()
+        const inputs = { col: mappedRgb, gain: u.gain, lift: u.lift, contrast: u.contrast, saturation: u.saturation }
+        const g = ((spec.toeOn ? gradeDisplayToeF16({ ...inputs, toe: u.toe }) : gradeDisplayF16(inputs)) as N).toVar()
         c3 = g.xyz
         lum = g.w
       } else {
@@ -3811,7 +3858,13 @@ export class PostChain {
         const inv = float(1).sub(c0).toVar()
         const c1 = c0.add(u.lift.mul(inv).mul(inv)).toVar()
         const s = c1.mul(c1).mul(float(3).sub(c1.mul(2)))
-        const c2 = mix(c1, s, u.contrast).toVar()
+        let contrast: N = u.contrast
+        if (spec.toeOn) {
+          const m = max(c1.x, max(c1.y, c1.z)).toVar()
+          const e = float(1).sub(min(m.mul(m).mul(9), 1)).toVar()
+          contrast = contrast.mul(float(1).sub(u.toe.mul(e).mul(e)))
+        }
+        const c2 = mix(c1, s, contrast).toVar()
         lum = dot(c2, vec3(0.2126, 0.7152, 0.0722)).toVar()
         c3 = mix(vec3(lum), c2, u.saturation).toVar()
       }
@@ -3900,7 +3953,7 @@ export class PostChain {
     }
     for (const node of disposables) registerCoveredPassNode(node)
     this.builds++
-    return { key, tier, pipeline, glass, disposables, targets: ownedTargets(disposables, glass?.blur?.passes), maskTex: maskRef, sunSeenTex: sunSeenRef, raysTex: raysRef, raysFirstTex: raysFirstRef, focusTex: focusRef, focusHorizontal: horizontalRef, mantaFocus, fogMarched: fogMarchedRef, fogAveraged: fogAveragedRef, fogVolume: fogVolumeRef, aoNode, aoFilterNode, sssNode, giNode, giTex: giFilteredRef, temporalNode, hasVelocityMrt: !!velocity, froxelFog, cloudHistory, cloudPasses, clouds: false, worldRevision: this.worldRevision, scenePass }
+    return { key, tier, pipeline, glass, disposables, targets: ownedTargets(disposables, glass?.blur?.passes), maskTex: maskRef, sunSeenTex: sunSeenRef, raysTex: raysRef, raysFirstTex: raysFirstRef, focusTex: focusRef, focusHorizontal: horizontalRef, mantaFocus, fogMarched: fogMarchedRef, fogAveraged: fogAveragedRef, fogVolume: fogVolumeRef, aoNode, aoFilterNode, sssNode, giNode, giTex: giFilteredRef, temporalNode, hasVelocityMrt: !!velocity, froxelFog, cloudHistory, cloudPasses, backdropSkyBanks: hasBackdropSkyBanks, clouds: false, worldRevision: this.worldRevision, scenePass }
   }
 }
 

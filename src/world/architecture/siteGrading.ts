@@ -326,6 +326,20 @@ export function sampleSiteGrade(s: HeightSampler, g: SiteGrade): (x: number, z: 
   }
 }
 
+/** All the ground a grade moves, as discs: its pad, its terraces, its landing, and each lane out to the end of its banks. */
+export function gradedGround(g: SiteGrade): { x: number; z: number; r: number }[] {
+  const discs = g.terraces.map(t => ({ x: t.x, z: t.z, r: t.r + t.taper }))
+  if (g.plinthRadius > 0) discs.push({ x: g.cx, z: g.cz, r: g.plinthRadius + g.plinthTaper })
+  if (g.landing) discs.push({ x: g.landing.x, z: g.landing.z, r: g.landing.radius + LANDING_BLEND })
+  for (const l of g.lanes) {
+    const across = l.halfWidth + LANE_SHOULDER + l.sideTaper, from = -8, to = l.length + 8, n = Math.ceil((to - from) / across)
+    // Wide enough to hold the whole edge of the lane between one disc and the next.
+    const step = (to - from) / n, r = Math.hypot(across, step / 2)
+    for (let i = 0; i <= n; i++) discs.push({ x: l.x + l.dx * (from + step * i), z: l.z + l.dz * (from + step * i), r })
+  }
+  return discs
+}
+
 /** Writes a planned grading into the heightfield: pad, terraces and lanes, then the ramp cuts. */
 export function applySiteGrade(data: TerrainData, g: SiteGrade): void {
   const n = data.resolution, period = n - 1, heights = data.heights
@@ -341,15 +355,11 @@ export function applySiteGrade(data: TerrainData, g: SiteGrade): void {
  * reached past everything that was checked, and tilted a road that ran beside it.
  */
 export function gradeSpares(data: TerrainData, g: SiteGrade, free: (x: number, z: number) => boolean): boolean {
-  let spared = true
-  visitGrade(data, g, (i, x, z, height) => {
-    if (spared && Math.abs(height - data.heights[i]) > 0.05 && !free(x, z)) spared = false
-  })
-  return spared
+  return visitGrade(data, g, (i, x, z, height) => !(Math.abs(height - data.heights[i]) > 0.05 && !free(x, z)))
 }
 
-/** Every height sample a grade reaches, with the height it gives. */
-function visitGrade(data: TerrainData, g: SiteGrade, visit: (i: number, x: number, z: number, height: number) => void): void {
+/** Every height sample a grade reaches, with the height it gives. Stops, and says so, where `visit` answers false. */
+function visitGrade(data: TerrainData, g: SiteGrade, visit: (i: number, x: number, z: number, height: number) => boolean | void): boolean {
   const n = data.resolution, size = data.size, half = size * 0.5, cell = data.cell
   const heights = data.heights, period = n - 1
   const steps = Math.ceil(g.radius / cell) + 1
@@ -367,7 +377,8 @@ function visitGrade(data: TerrainData, g: SiteGrade, visit: (i: number, x: numbe
       if (d > g.radius) continue
       const px = g.cx + ddx, pz = g.cz + ddz
       const i = iz * n + ix
-      visit(i, px, pz, gradeHeight(g, px, pz, d, heights[i], cell))
+      if (visit(i, px, pz, gradeHeight(g, px, pz, d, heights[i], cell)) === false) return false
     }
   }
+  return true
 }

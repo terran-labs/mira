@@ -1,0 +1,163 @@
+import type { WorldPerson } from '../../people'
+import { smooth } from '../worldFauna/sculpt'
+import { inlets, local, point, type Beach } from './beach'
+import { elder, type Visit } from './visit'
+import type { MonkPose } from './model'
+
+const pi = Math.PI
+export const loop = 96
+const ease = (t:number, a:number, b:number) => smooth(t,a,b)
+const hold = (t:number, a:number, b:number, c:number, d:number) => ease(t,a,b)-ease(t,c,d)
+const cycle = (now:number, period:number) => now - period*Math.floor(now/period)
+
+export function resting(): MonkPose {
+  return { headYaw:0,headPitch:0,headRoll:0,blink:0,bend:0,stroke:0,strokePhase:0,arch:0,
+    hump:0,humpPhase:0,foreL:0,foreR:0,scratch:0,yawn:0,submerged:0,fan:0,buoyancy:0,sand:0 }
+}
+
+function asleep(p: MonkPose, amount:number) {
+  p.blink += (1-p.blink)*amount
+  p.headYaw += (.32-p.headYaw)*amount
+  p.headPitch += (.32-p.headPitch)*amount
+  p.foreR += (1-p.foreR)*amount
+}
+
+// The hips draw up while the chest is planted, then release. The nose
+// leads the ripple by a quarter turn, also on the smaller, quicker pup.
+function haul(p: MonkPose, distance:number, moving:number, step=.52) {
+  const phase = distance*2*pi/step
+  p.humpPhase = phase
+  p.hump = moving
+  p.foreL = p.foreR = moving*(.11+.09*Math.sin(phase))
+  return distance - moving*.72*Math.sin(phase)*step/(2*pi)
+}
+
+function onSand(p: MonkPose, t:number, pup:boolean) {
+  const turn = hold(t,34,37,44,47.8)
+  const walk = hold(t,15,16.5,19.5,21) + hold(t,37,38,42,44)
+  const progress = hold(t,15,21,37,44)
+  const u = haul(p,1.6*progress,walk,pup?.29:.53)-.8
+  const roll = hold(t,7,9.5,11.5,14)
+  p.headPitch = -.11-.36*roll-.08*Math.sin(t*1.4)
+  p.headYaw = (pup?-.47:.39)*hold(t,4,6,14,16)
+  p.foreL += .98*smooth(roll,0,.65)
+  p.foreR += .61*roll
+  p.fan = roll*.75
+  p.arch = roll*.3
+  p.blink = .75*roll
+  p.yawn = hold(t,4,5.8,6,7.4)
+  asleep(p,1-hold(t,2,4,46,48))
+  return {u,v:-(pup?.13:.26)*roll,heading:-pi*turn,roll:-1.95*roll}
+}
+
+function visitElder(p: MonkPose, now:number, visit?: Visit) {
+  const t = cycle(now,48), age = visit ? now-visit.start : -1
+  const out = { ...elder,heading:.64,roll:0 }
+  const awake = hold(t,14,17,30,34)
+  const scratch = hold(t,16,17,21,22)
+  p.foreR = scratch*(.86+.11*Math.cos(9*t))
+  p.headPitch = -.36*awake
+  p.headYaw = .3*scratch
+  p.yawn = hold(t,23,25.4,25.9,27)
+  p.sand = ease(t,28,29.1)
+  p.foreR += .55*hold(t,27.7,28.4,28.5,29.3)
+  asleep(p,1-awake)
+  if (!visit || age<0 || age>=42) return out
+  const attend = hold(age,0,2,39,42)
+  const du = visit.u-elder.u, dv = visit.v-elder.v, far = Math.hypot(du,dv)
+  const face = Math.atan2(dv,du)
+  const walking = hold(age,2,3,13,14)+hold(age,27,28,38,39)
+  const distance = far*hold(age,2,14,27,39)
+  const travel = (walking ? haul(p,distance,walking) : distance)/Math.max(.001,far)
+  p.foreR *= 1-attend*(1-walking)
+  out.u += du*travel
+  out.v += dv*travel
+  const swivel = visit.turn-face
+  const toCar = Math.atan2(Math.sin(swivel),Math.cos(swivel))
+  out.heading += (face-.64)*attend + toCar*hold(age,12,15,24,27) - pi*hold(age,24,27,39,42)
+  const sneeze = hold(age,16,16.18,16.26,16.83)
+  p.blink += (sneeze-p.blink)*attend
+  p.headYaw += (.26*Math.sin(age*1.75)-p.headYaw)*attend
+  p.headPitch += (-.66+.54*walking+.93*sneeze-p.headPitch)*attend
+  p.yawn += (sneeze-p.yawn)*attend
+  p.sand *= 1-attend
+  asleep(p,hold(age,18,20,23,24.6))
+  return out
+}
+
+/** One crossing in each direction. Stop long enough in deep water to
+ * drop the tail and sleep upright before pushing off with both fins. */
+function crossing(p: MonkPose, b:Beach, now:number) {
+  const t = cycle(now,48), back = cycle(now,loop)>=48
+  const along = ease(t,17,20)*.5 + ease(t,26,29)*.5
+  const u = inlets[0] + (inlets[1]-inlets[0])*(back ? 1-along : along)
+  const land = hold(t,3,10,36,43)
+  const water = hold(t,8,18,28,38)
+  const v = -haul(p,5*land,hold(t,3,4,8,10)+hold(t,36,38,42,43)) - (b.offshore-5)*water
+  const heading = -pi/2 + pi*(back?-1:1)*(.5*ease(t,16,19)+.5*ease(t,27,30)-ease(t,43,47))
+  p.stroke = hold(t,7,10,19,21)+hold(t,25,27,36,39)
+  p.strokePhase = 5.5*t
+  p.fan = p.stroke
+  p.blink = hold(t,19,21,25,26)
+  p.headPitch = -.23+.14*p.stroke
+  return {u,v,heading,roll:.39*p.stroke*Math.sin(t), upright:hold(t,19,21,25,27), dive:hold(t,13,20,26,33)}
+}
+
+type Ground = (x:number,z:number)=>number
+export function sealAt(b:Beach, member:number, now:number, ground:Ground, cars:readonly WorldPerson[], trip?:Visit) {
+  const pup = member===1, scale = pup?.51:1
+  const t = cycle(now-(pup?.55:0),48)
+  const pose = resting()
+  const swim = member===3 ? crossing(pose,b,now) : undefined
+  let {u,v,heading,roll} = swim ?? (member===2 ? visitElder(pose,now,trip) : onSand(pose,t,pup))
+  const climb = pup ? hold(t,22,26,29,33) : 0
+  const ride = smooth(climb,.27,.73)
+  if (pup) {
+    v += (1.21+.52*hold(t,32,34,45,47))*(1-climb)
+    u -= .28*(1-climb)
+    heading -= 2.25*climb*(1-climb)
+    pose.headPitch -= 1.65*climb*(1-climb)
+  }
+
+  // A car parked across the swimmer's line bends the whole approach
+  // round its hull. Begin the diversion before either flipper reaches it.
+  for (const car of cars) {
+    if (Math.abs(car.y-(b.sea+1))>6) continue
+    const c = local(b,car.x,car.z)
+    const radius = (car.hull ?? car.radius ?? 2.2)+1.4
+    if (member === 2 && trip && radius<4.1 && Math.hypot(c.u-trip.carU,c.v-trip.carV)<4.1-radius) continue
+    // Keep the pair together even while the pup is astride its mother.
+    // Choose the side from the bed, not from the current swing of the roll.
+    if (member<2) {
+      const side = c.v>.65 ? -1 : 1
+      const spare = side>0 ? -.26-c.v : c.v-1.73
+      v += side*Math.max(0,radius-spare)*(1-smooth(Math.abs(c.u),radius+1,radius+4))
+    } else if (swim && c.v < -b.offshore+5) {
+      v -= Math.max(0,radius+v-c.v)*(1-smooth(Math.abs(u-c.u),radius,radius+3))*
+        (1-smooth(Math.abs(v-c.v),radius,radius+3))
+    } else {
+      const side = swim ? (c.u<8?1:-1) : (elder.u>=c.u?1:-1)
+      const spare = (u-c.u)*side
+      const amount = Math.max(0,radius-spare)*(1-smooth(Math.abs(v-c.v),radius,radius+3))
+      u += side*amount*(1-smooth(Math.abs(spare),radius,radius+3))
+    }
+  }
+
+  const {x,z} = point(b,u,v)
+  const a = Math.atan2(b.uz,b.ux)+heading
+  const hx = Math.cos(a), hz = Math.sin(a)
+  const floor = ground(x,z), depth = b.sea-floor
+  const afloat = swim ? smooth(depth,0,.67) : 0
+  const upright = swim?.upright ?? 0
+  const bob = .056*Math.sin(2*pi*t/3)
+  const drift = b.sea-.135-1.24*(swim?.dive??0)+bob
+  const normal = (dx:number,dz:number) => Math.atan((ground(x+dx*.43,z+dz*.43)-ground(x-dx*.43,z-dz*.43))/.86)
+  const pitch = normal(hx,hz)*(1-afloat)+upright*1.43 + .045*afloat*Math.cos(pose.strokePhase)
+  const bank = -normal(-hz,hx)*(1-afloat)
+  const rest = floor+scale*(.267+.109*Math.sin(roll)**2)
+  const y = rest + .535*ride + afloat*Math.max(0,drift-rest)
+  pose.buoyancy = Math.max(afloat,Math.sin(roll)**2)
+  pose.submerged = smooth(b.sea-y-.85*Math.sin(pitch),-.06,.06)*afloat
+  pose.arch += .04*Math.sin(t*2*pi/4)
+  return { x,y,z,hx,hz,pitch,yaw:-a,roll:roll+bank,pose }
+}

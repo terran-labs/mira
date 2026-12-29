@@ -25,7 +25,9 @@ import { jerboa } from './models/jerboa'
 import { prairieDog } from './models/prairieDog'
 import type { DrylandModel } from './models/types'
 import { buildMounds, moundGround } from './mounds'
-import { DRYLAND_SIZE, matchesDrylands, planDrylands, type DrylandPlan } from './plan'
+import { homeSteps, staysHome } from '../home'
+import { keepsake } from '../keepsakes'
+import { DRYLAND_HOME, DRYLAND_SIZE, matchesDrylands, type DrylandPlan } from './plan'
 import { CYCLE, drylandPose, newFrame, SAND, TOWN, type Frame, type Moment, type Role } from './pose'
 
 const watch = defineParam({
@@ -46,6 +48,8 @@ export interface DrylandsHandle {
   animals: readonly { role: Role; frame: Frame; root: T.Group; nose: T.Object3D }[]
   update(seconds: number): void
   dispose(): void
+  stays(ctx: WorldFaunaContext): true | undefined
+  round(): unknown
 }
 
 function model(role: Role, coat: Coat, root: T.Group): DrylandModel<Frame['look']> {
@@ -58,8 +62,9 @@ function model(role: Role, coat: Coat, root: T.Group): DrylandModel<Frame['look'
 }
 
 function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<SliceStep, DrylandsHandle> {
-  const plan = planDrylands(ctx,worldLavaAltitude.value)
-  if (!plan) return { animals: [], update() {}, dispose() {} }
+  const living = yield* homeSteps(ctx,DRYLAND_HOME), { plan } = living, stays = (now: WorldFaunaContext) => staysHome(now,DRYLAND_HOME,living)
+  const round = () => plan
+  if (!plan) return { animals: [], update() {}, dispose() {}, stays, round }
   const site = plan
   yield
 
@@ -68,7 +73,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   const mobile = resolvedQualityProfile() === 'mobile'
   const top = joint(scene,'Drylands wildlife')
   const batch = new FaunaBatch()
-  const palette = materials(mobile, true)
+  const palette = keepsake('coat',() => materials(mobile, true))
   const moment: Moment = {
     ground: (x,z) => sampler.heightAt(x,z), size: ctx.data.size, reach: 0, watch: watch.value,
     seconds: 0, hour: 0, visitors: [],
@@ -88,7 +93,8 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   }
   const rigOf = (role: Role, i: number) => {
     const root = joint(top,names[role])
-    const figure = model(role,{ palette, mobile, batch, random: randomStream(site.seed ^ (863+i*137)) },root)
+    const seed = site.seed ^ (863+i*137)
+    const figure = batch.alike(`${role} ${seed}`,() => model(role,{ palette, mobile, batch, random: randomStream(seed) },root))
     const frame = newFrame()
     // Calibrate contact against the actual muzzle, before moving the root.
     if (role === 'west') {
@@ -249,7 +255,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     animals.length = 0
   }
   update(0)
-  const handle = { site, animals, update, dispose }
+  const handle = { site, animals, update, dispose, stays, round }
   top.userData.fauna = handle
   return handle
 }

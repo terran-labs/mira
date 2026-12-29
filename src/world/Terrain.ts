@@ -7,7 +7,11 @@
  * Determinism rule: a terrain must be a pure function of its seed and its world parameters,
  * so every player in a room generates the identical world locally and nothing is downloaded.
  */
+import type { SpaceBasePlacement } from './architecture/spaceBaseLayout'
+import type { BaseArrivalCue } from './architecture/SpaceBaseSystem'
+import type { Passage } from '../build/builtPassage'
 import * as THREE from 'three/webgpu'
+import type { BaseMap } from './architecture/baseMap'
 import type { Game } from '../core/Game'
 import type { SliceStep } from '../core/sliced'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../core/physics'
@@ -15,6 +19,8 @@ import type { SpringCavePlacement } from './terrain/springCaveLayout'
 import type { CavernKind, CavernPlacement } from './terrain/caves/cavernShape'
 import type { MapSurface } from './terrain/mapColours'
 import type { SurfaceKind } from './terrain/surface'
+import type { SculptStamp } from './terrain/sculpt'
+import type { PlayerPaths } from './terrain/playerPaths'
 import type { SurfBreak } from '../../shared/water/surfBreaks'
 import type { FloeView } from './terrain/floes/Floes'
 import type { IcePlace, IcePose, IceSeat, Quat, Vec3 } from './terrain/floes/place'
@@ -38,8 +44,14 @@ export interface TerrainLandmark {
   feature?: 'arch' | 'inland' | 'sea' | 'grotto' | Exclude<CavernKind, 'cavern'>
   /** Search distinguishes the alien court while both bases share the map layer. */
   baseKind?: 'alien'
+  /** The home shares the grove icon, but has a name of its own in Search. */
+  redwoodHome?: boolean
   /** Local references only. The map reads the same plans that carved these entrances. */
   passage?: CavernPlacement | SpringCavePlacement
+  /** A space base's roads and ways in, so the map can show how to drive into it. */
+  base?: BaseMap
+  /** Players built it. */
+  built?: boolean
   /** Optional world heading (radians about +Y, 0 facing -Z) for directional features such as launch ramps. */
   heading?: number
 }
@@ -56,10 +68,19 @@ export interface SpawnPoint {
  */
 export interface MeetPose {
   x: number; y: number; z: number; yaw: number; pitch: number; near: number
+  /** Vertical field of view in degrees while holding a wide-screen visit, and while holding one on an upright screen. */
+  fov?: number; uprightFov?: number
   /** How many times as far from the animal the lens stands where motion is reduced. */
   still?: number
   /** True when the lens stays anchored over a stationary site (such as a sand circle) instead of sliding with the animal (#1259). */
   fixed?: boolean
+  /** The lens is in the water with its animal, and stays in it when that comes up to breathe or a wave passes under it. */
+  under?: true
+  /**
+   * The way the animal faced when the lens was placed, a unit vector over the ground, for a lens that turns with it: it keeps its
+   * place beside the animal round every bend, so one that swims or flies in circles never shows only its tail, or leaves.
+   */
+  turn?: { hx: number; hz: number; /** It goes along with it and keeps looking the same way: for one that bends round every second or two. */ level?: true; /** Its vehicle waits beside it, not on a far shore: the lens keeps out of that on its way round. */ car?: true }
 }
 
 /** An animal a link asked for: where it is, where its home is, east, and the hour by the sun there it is best seen at, if it has one. */
@@ -77,6 +98,19 @@ export interface MeetStart extends MeetAnswer, SpawnPoint {
   beside: readonly { x: number; z: number }[]
   /** What was found, for the console line. */
   note: string
+}
+
+/** What a look for a start tells as it begins, for a visitor whose time is up before it is over. */
+export interface MeetSoFar {
+  /** As in the answer: where its home is, east, and the hour it is best seen at. */
+  readonly home: number
+  readonly hour?: number
+  /** Another of its kind may be met in its place, whose home is elsewhere. */
+  readonly wanders: boolean
+  /** A place with a picture of it has been found. */
+  readonly found: boolean
+  /** The best start there is at this moment: the best found, or else a plain place beside it. Undefined where no vehicle can stand near it. */
+  start(): MeetStart | undefined
 }
 
 /** One road centreline. Points are about 4 m apart; y is the road surface height. */
@@ -151,7 +185,18 @@ export interface TerrainRenderQuality {
   detail: number
 }
 
+/** The top line of a guard rail in world space: x, y, z per point. A closed rail repeats no point. */
+export interface RailLine {
+  readonly points: ArrayLike<number>
+  readonly closed: boolean
+}
+
 export interface Terrain {
+  /**
+   * Candidates whose horizontal bounds overlap the search, in a reused read-only list. A rail
+   * keeps its identity until its collider moves or the base is replaced.
+   */
+  railsNear?(x: number, z: number, radius: number): readonly RailLine[]
   /** Side length in metres. The terrain is centred on the origin. */
   readonly size: number
   /**
@@ -206,6 +251,10 @@ export interface Terrain {
   setPadArrivalGlow?(strength: number): void
   /** Make the ground solid at the final link, save or pad position before revealing it. */
   prepareArrivalColliders?(x: number, z: number): void
+  /** Prepare the cave behind a portal while the player is still at the other end. */
+  preparePortalCave?(x: number, y: number, z: number): void
+  /** Wait under cover only when the landing or current vehicle can see a great hall. */
+  settleHalls?(at?: { x: number; z: number }): Promise<void> | undefined
   /** A safe place to spawn player `index`. Deterministic for a given seed. */
   spawnPoint(index: number): SpawnPoint
   /**
@@ -216,21 +265,29 @@ export interface Terrain {
    */
   meetStart?(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number, mine?: { x: number; z: number }): MeetStart | (MeetAnswer & { position?: undefined }) | undefined
   /** The same, a view at a time, so that no frame waits for it. */
-  meetSteps?(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number, mine?: { x: number; z: number }): Iterator<SliceStep, MeetStart | (MeetAnswer & { position?: undefined }) | undefined>
+  meetSteps?(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number, mine?: { x: number; z: number }, soFar?: (one: MeetSoFar) => void): Iterator<SliceStep, MeetStart | (MeetAnswer & { position?: undefined }) | undefined>
+  /** A plain start beside it, at once: for a visitor whose time was up before the look had begun. */
+  meetPlain?(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number): MeetStart | undefined
+  /** How many questions the looks have asked the ground so far, for the console. */
+  readonly meetAsked?: number
   /** Where that animal is now, by the plan that draws it: for a lens that goes with it. Moves nothing. */
   meetWhere?(animal: string): { x: number; y: number; z: number } | undefined
   /** False where a trunk, a rock or a pier stands within `r` metres of the place: for the same lens. */
   meetClear?(x: number, z: number, r: number): boolean
   /**
    * Height of the lava (or sea) surface at a world position, or -Infinity where there is
-   * none. Vehicles use it for buoyancy.
+   * none. Vehicles use it for buoyancy. `y`, when given, is the height of the point asking:
+   * inside a seabed dome's air pocket (water/dryPocket.ts) it reads the moonpool's surface
+   * below it, so the point is dry. Callers that decide whether something is in the liquid pass it.
    */
-  liquidHeightAt?(x: number, z: number): number
+  liquidHeightAt?(x: number, z: number, y?: number): number
   /**
    * The same surface without the moving waves: where the water stands at rest. For route
    * planning, which caches it per cell, and cheaper than liquidHeightAt.
    */
-  liquidLevelAt?(x: number, z: number): number
+  liquidLevelAt?(x: number, z: number, y?: number): number
+  /** What none of its waves stands over at (x, z), in any weather, or -Infinity where there is none. */
+  liquidCrestAt?(x: number, z: number): number
   /** Vertical speed of the liquid surface (its waves) at (x, z), m/s; 0 where it is still. */
   liquidVerticalSpeedAt?(x: number, z: number): number
   /** Unit upward normal of the active liquid wave surface at (x, z), written into `out`. */
@@ -292,8 +349,7 @@ export interface Terrain {
   surfaceAt?(x: number, z: number): SurfaceKind
   /**
    * What the ground is made of at a point with its height (#724): 'rock' inside any cave (cavern of
-   * every kind), where the heightfield alone would name the hill's ground; otherwise
-   * `surfaceAt`. For tyre marks, sound, grip, impacts and dust.
+   * every kind), or the bed below an ice sheet. For tyre marks, sound, grip, impacts and dust.
    */
   groundAt?(x: number, y: number, z: number): SurfaceKind
   /**
@@ -305,6 +361,8 @@ export interface Terrain {
    * True on the fixed frozen sea at contact height, excluding land ice and drifting slabs.
    */
   isSeaIceAt?(x: number, z: number, y?: number): boolean
+  /** Level of the frozen sea, including over submerged contacts hidden from liquid queries. */
+  readonly iceSurfaceLevel?: number
   /** True inside any enclosed space at (x, y, z): a cavern of any kind (#724). */
   isInsideEnclosureAt?(x: number, y: number, z: number): boolean
   /**
@@ -317,7 +375,39 @@ export interface Terrain {
    * once the new heights and collider exist. Use it to re-seat vehicles. Returns unsubscribe.
    * During a staged rebuild the drawn meshes, sea and plants follow over the next frames.
    */
-  onRegenerate?(listener: () => void): () => void
+  /**
+   * `picture`: the listener only draws a picture of the ground (a fog or weather map). A stroke of a
+   * build brush tells it a few frames later than the rest, on a frame of its own (#542). The work it
+   * returns is then done in slices; a listener that is told of another world does its own.
+   */
+  onRegenerate?(listener: () => void | Iterable<undefined>, picture?: boolean): () => void
+  /** Build mode (#542): the architectural look, and the bases a player built in this world. */
+  baseLook?(): number
+  setPlayerBases?(placements: readonly SpaceBasePlacement[], arrive?: BaseArrivalCue): void
+  /** Whether a vehicle with its body centre here, `rest` above its wheels, is in the solid parts of what players built (#542, builtSolid.ts). */
+  builtSolidAt?(x: number, y: number, z: number, rest: number): boolean
+  /** Floors and walls of everything built here, for finding a way past it; null where nothing stands. */
+  builtPassage?(): Passage | null
+  setBasePreview?(placement: SpaceBasePlacement | null): void
+  moveBasePreview?(x: number, y: number, z: number, yaw: number): void
+  /** Whether the ground now standing is this world's, at its settings now, with exactly this hand shaping and these paths (#542). */
+  madeWith?(sculpt: readonly SculptStamp[], paths: PlayerPaths): boolean
+  /** Regenerate the ground in place after the player shaped it by hand (sculpt.ts). */
+  reshape?(): void
+  /**
+   * True when the regeneration the `onRegenerate` listeners are being told of (or the last one)
+   * was a reshape of the same world: a player's brush, road, river, plants or pieces. It is not
+   * a rebuild of the world: nothing is seated, reset or cleared for it (AGENTS.md, "nothing but
+   * physics moves a player for where they drove").
+   */
+  regeneratedByReshape?(): boolean
+  /**
+   * How far the bare ground at (x, z) rose in that reshape, m (negative where it fell). Known
+   * only while the listeners run; 0 otherwise.
+   */
+  groundRiseAt?(x: number, z: number): number
+  /** Whether that reshape moved ground within `reach` metres of (x, z). True for all of it while nobody is being told of one. */
+  groundMovedNear?(x: number, z: number, reach: number): boolean
   /** During onRegenerate, request one clearance check per body once this rebuild's rocks stand. */
   afterRockRebuild?(body: RAPIER.RigidBody, check: () => void): void
   /**
@@ -353,12 +443,19 @@ export interface Terrain {
   landmarks?(): readonly TerrainLandmark[]
   /** Where the whales' sky floor has its centre stone (#1089), or null for a world without one. `landmarks()` lists it, for the map and Search. */
   setSkyFloor?(at: { x: number; z: number } | null): void
+  /** The Yetis' ice harp (#1437), for Search. Null in a world without one. */
+  yetiHarp?(): { readonly x: number; readonly y: number; readonly z: number } | null
   /** Named mountains, lakes, islands and falls (#1155), the same on every client. Cached until regeneration. */
   geography?(): readonly GeographyPlace[]
+  prepareGeckoVisit?(): Promise<void>
+  showGeckoVisit?(): void
+  readonly geckoRaves?: readonly { x: number; y: number; z: number; kind: 'reef' | 'cave' }[]
   /** Exact chamber landmark, queried only for a room-confirmed creator. */
   mapSanctum?(cave: CavernPlacement): { x: number; z: number } | null
-  /** Static obstacle cylinders (monuments, caves, arch piers/crowns) for bot pathing. */
+  /** Static obstacle cylinders (monuments, caves, arch piers/crowns, bases) for bot pathing. */
   staticObstacles?(): readonly TerrainStaticObstacle[]
+  /** Told when what a player built here changed, and with it `staticObstacles`, on ground that stayed the same (#542). Returns unsubscribe. */
+  onBuilt?(listener: () => void): () => void
   /**
    * Zero-allocation O(1) spatial query over nearby solid ground obstacles (colliding tree trunks
    * and solid boulders/rocks) for local bot steering. Invokes `visit(ox, oz, radius)` with each

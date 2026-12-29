@@ -16,7 +16,7 @@ import { legalPage } from './legalPages'
 import { CLOSE_BUSY, CLOSE_RELEASE, CLOSE_ROOM_UNAVAILABLE, MAX_ROOM_PLAYERS, PROTOCOL_VERSION, parseJson, releaseOf, type PlayerInfo } from '../shared/protocol'
 import {
   ASSIGN_PATIENCE_MS, ASSIGN_SLOW_MS, type AssignRequest, FLAG_TRUST_MS,
-  isAnyPublicRoom, isPublicBase, isPublicRoom, OFF_CACHE_MS, PUBLIC_BASE, PUBLIC_ROOM_HEADER, RELEASE_HEADER, releaseRoomId, UNNAMED_RELEASE,
+  isAnyPublicRoom, isPublicBase, isPublicRoom, OFF_CACHE_MS, plainRoomName, PUBLIC_BASE, PUBLIC_ROOM_HEADER, RELEASE_HEADER, releaseRoomId, UNNAMED_RELEASE,
   PRESENCE_TTL_MS, RoomRegistry, type RegistryEntry, STALE_MS,
 } from './registry'
 import {
@@ -30,7 +30,7 @@ import {
   newPlayerId, playerCookie, playersTodayDigest, readPlayerId, readPlayersTodayDigest,
 } from './playersToday'
 export { PlayersTodayDO } from './playersToday'
-import { ATTACHMENT_HEARD_MS, ATTACHMENT_PAUSE_MS, CLOCK_MS, type Peer, Room, snapshotHoldDeadline, type RoomSnapshot } from './room'
+import { ATTACHMENT_HEARD_MS, ATTACHMENT_PAUSE_MS, BUILD_STORE_KEYS, CLOCK_MS, type Peer, Room, snapshotHoldDeadline, type RoomSnapshot } from './room'
 import { REJOIN_GRACE } from '../src/modes/params'
 import type { VoiceChannel } from '../shared/voice'
 import { CloudflareRealtime, voiceConfig } from './voiceProvider'
@@ -173,6 +173,8 @@ interface Attachment {
   /** Client terrain-generation capabilities kept across hibernation wakes. */
   alpineRelief4?: true
   terrainRevision?: number
+  /** The client reads the room's build (#542): without it a woken room would stop sending them what others build. */
+  buildSync?: true
   /** The release this room object seats when it is not the deployment's own (releaseRoomId). */
   release?: string
   /**
@@ -333,8 +335,9 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     headers.set(GEO_HEADER, geoHeader(geoOf((req as Request & { cf?: unknown }).cf, channelOf(url.hostname))))
     const asked = url.searchParams.get('room') ?? ''
     // A client on another release than this deployment's is seated with its own release only
-    // (#836). This comes before every public-room rule: seats, overflow and created public
-    // worlds belong to the current release, and an off-release room is its release's only one.
+    // (#836), in the room of the same name. Every tab open during a deploy becomes one of these as
+    // it reconnects, so an exact public address must lead to the same planet (#1443): seating it
+    // under a shortened name told the player the planet they were driving on was gone.
     headers.delete(RELEASE_HEADER)
     // A client that names no release is a build from before this rule: a tab left open since,
     // or an old pinned page. It is on some other release by definition, so it is seated with
@@ -348,9 +351,9 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     if (!current && publicHost(url.hostname)) return busy()
     // The room object is told both releases on every seat, and judges for itself (seatRefusal).
     if (current) headers.set(RELEASE_HEADER, `${theirs} ${current}`)
-    if (current && theirs !== current) {
-      return env.ROOMS.get(env.ROOMS.idFromName(releaseRoomId(roomName(asked), theirs))).fetch(new Request(req, { headers }))
-    }
+    const apart = current && theirs !== current ? theirs : null
+    const seatIn = (room: string) => env.ROOMS
+      .get(env.ROOMS.idFromName(apart ? releaseRoomId(room, apart) : room)).fetch(new Request(req, { headers }))
     const exactBase = exactPublicBase(asked)
     if (exactBase) {
       const exact = exactPublicRoom(asked)
@@ -360,26 +363,35 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
         if (target === 'busy') return busy()
         if (!target) return socketRefusal(CLOSE_ROOM_UNAVAILABLE, 'room unavailable')
         headers.set(PUBLIC_WORLD_HEADER, JSON.stringify(target))
-      } else if (exact !== exactBase) {
+      } else if (exact !== exactBase && !apart) {
         const active = await publicRoomInUse(env, exact)
         if (active === null) return busy()
         if (!active) return socketRefusal(CLOSE_ROOM_UNAVAILABLE, 'room unavailable')
       }
       headers.set(PUBLIC_ROOM_HEADER, exact)
-      return env.ROOMS.get(env.ROOMS.idFromName(exact)).fetch(new Request(req, { headers }))
+      return seatIn(exact)
     }
     const name = roomName(asked)
+    // Another release's players go back to the numbered planet each was on. Sent to the base
+    // together, two full planets would not fit in it. The directory seats nobody else there.
+    if (apart && isPublicBase(name) && url.searchParams.get('assign') === '1') {
+      const prefer = url.searchParams.get('prefer')
+      if (prefer !== name && prefer !== url.searchParams.get('full') && isPublicRoom(prefer, name)) {
+        headers.set(PUBLIC_ROOM_HEADER, prefer)
+        return seatIn(prefer)
+      }
+    }
     // Public room overflow: only clients that ask (assign=1) and only with the master switch at "runtime".
-    if (isPublicBase(name) && url.searchParams.get('assign') === '1' && env.PUBLIC_OVERFLOW === 'runtime') {
+    if (!apart && isPublicBase(name) && url.searchParams.get('assign') === '1' && env.PUBLIC_OVERFLOW === 'runtime') {
       const softCap = url.searchParams.get('meet') === '1' ? MEET_ROOM_SOFT_CAP : undefined
       const seat = await assignPublic(env, name, url.searchParams.get('prefer'), url.searchParams.get('full'), softCap)
       if (seat === null) return busy()
       if (seat !== name) {
         headers.set(PUBLIC_ROOM_HEADER, seat)
-        return env.ROOMS.get(env.ROOMS.idFromName(seat)).fetch(new Request(req, { headers }))
+        return seatIn(seat)
       }
     }
-    return env.ROOMS.get(env.ROOMS.idFromName(name)).fetch(new Request(req, { headers }))
+    return seatIn(name)
   }
   // Client crash and health reports (src/net/analytics.ts): small, rate limited, never awaited.
   if (url.pathname === '/e') return clientPost(req, url, env)
@@ -467,14 +479,19 @@ let flag: { on: boolean; at: number } | null = null
 export function forgetOverflowCache(): void { flag = null }
 
 async function publicWorldSocket(env: Env, room: string): Promise<{ world: CreatedPublicWorld; pending: boolean } | 'busy' | null> {
-  try {
-    const url = new URL('https://registry/public-world-socket')
-    url.searchParams.set('room', room)
-    const response = await env.ROOMS.get(env.ROOMS.idFromName(REGISTRY_ID))
-      .fetch(new Request(url, { signal: AbortSignal.timeout(ASSIGN_PATIENCE_MS) }))
-    if (response.ok) return await response.json() as { world: CreatedPublicWorld; pending: boolean }
-    if (response.status === 404) return null
-  } catch { /* A registry interruption is retryable at the same exact address. */ }
+  const url = new URL('https://registry/public-world-socket')
+  url.searchParams.set('room', room)
+  // A deploy restarts the directory while everyone reconnects, and clients up to v26.12.2707 leave
+  // the planet at the third busy answer, about a second in (#1443). So it is asked again here first.
+  for (let tries = 0; tries < 3; tries++) {
+    if (tries) await new Promise(resolve => setTimeout(resolve, 200 * tries))
+    try {
+      const response = await env.ROOMS.get(env.ROOMS.idFromName(REGISTRY_ID))
+        .fetch(new Request(url, { signal: AbortSignal.timeout(ASSIGN_PATIENCE_MS) }))
+      if (response.ok) return await response.json() as { world: CreatedPublicWorld; pending: boolean }
+      if (response.status === 404) return null
+    } catch { /* A registry interruption is retryable at the same exact address. */ }
+  }
   return 'busy'
 }
 
@@ -1074,12 +1091,17 @@ export class RoomDO {
   private reportErrorAt = -Infinity
   /** This world's banishes as stored (server/banish.ts), read before the room is made. */
   private banishes: unknown
+  /** The room's build as stored (#542, Room BUILD_STORE_KEYS), read before the room is made. */
+  private storedBuild: Record<string, unknown> = {}
 
   constructor(private readonly state: DurableObjectState, private readonly env: Env) {
     state.blockConcurrencyWhile(async () => {
       this.snapshot = await state.storage.get<RoomSnapshot>('room')
       // Banishes are kept apart from the snapshot (server/banish.ts): a world's reset never clears them.
       this.banishes = await state.storage.get('banishes')
+      // The build is kept apart from the snapshot too (#542): a key for each half, written only when
+      // that half changes. It means something only beside a snapshot that says who started the world.
+      if (this.snapshot) for (const key of BUILD_STORE_KEYS) this.storedBuild[key] = await state.storage.get(key)
       // Which release this object seats, when it is not the deployment's own (#836). Stored, not
       // read from the sockets: the last report of an emptied room has no socket left to ask, and
       // made under the plain name it would erase the current release's room from the counts.
@@ -1394,7 +1416,6 @@ export class RoomDO {
       const headers = { 'cache-control': 'no-store' }
       if (path === '/public-world-socket') {
         const target = worlds.forSocket(room, Date.now())
-        if (target === 'joining') return new Response(null, { status: 503, headers })
         return target ? Response.json(target, { headers }) : new Response(null, { status: 404, headers })
       }
       if (path === '/public-world-claim') {
@@ -1402,7 +1423,7 @@ export class RoomDO {
         return new Response(null, { status: await worlds.consume(room, attempt, Date.now()) ? 204 : 409, headers })
       }
       if (req.method === 'GET') {
-        const world = worlds.forGuest(room, Date.now())
+        const world = worlds.forGuest(room)
         return world ? Response.json(world, { headers }) : new Response(null, { status: 404, headers })
       }
       const proposal = cleanPublicWorldProposal(await req.json().catch(() => null))
@@ -1468,15 +1489,16 @@ export class RoomDO {
       if (body && typeof body.room === 'string' && typeof body.players === 'number') {
         const now = Date.now()
         const held = typeof body.held === 'number' ? body.held : 0
-        const worlds = createdPublicRoom(body.room) ? await this.publicWorlds(registry) : null
-        if (worlds && !worlds.canReport(body.room, body.players, held, now)) return new Response(null, { status: 204 })
+        const plain = plainRoomName(body.room)
+        const worlds = createdPublicRoom(plain) ? await this.publicWorlds(registry) : null
+        if (worlds && plain === body.room && !worlds.canReport(body.room, body.players, held)) return new Response(null, { status: 204 })
+        await worlds?.seen(plain, now, body.nameSeed)
         const durability = registry.report(body.room, body.players, now, body.recipeId, body.active, body.held, body.seed, body.nameSeed)
         registry.reportPublicSearch(body.room, body.searchPrefixes, now, MAX_ROOM_PLAYERS)
         const entry = registry.entry(body.room)
         this.noteChannel(body.room, body.players, body.channel)
         this.presenceSnapshot(registry)
         if (durability === 'save') await this.saveOccupancy(body.room, entry, now)
-        if (worlds && !entry) await worlds.retire(body.room)
         const activeCount = entry ? (entry.active ?? entry.players) : 0
         await this.recordPopulation(body.room, activeCount, body.populationKeys, Date.now())
       }
@@ -1556,7 +1578,10 @@ export class RoomDO {
         if (rel !== undefined && rel !== (this.release ?? mine)) { try { ws.close(CLOSE_RELEASE, 'release') } catch { /* already gone */ } }
       }
     }
-    const requireOccupied = name.includes('#') && exactPublicRoom(url.searchParams.get('room') ?? '') === name
+    // Only a numbered planet of the current release is refused when empty: its player is seated on
+    // another copy of the same ground. A made planet has no other copy, and the directory vouched for
+    // it; another release's room starts empty for the first of its players to come back (#1443).
+    const requireOccupied = !createdWorld && !release && name.includes('#') && exactPublicRoom(url.searchParams.get('room') ?? '') === name
     const pt = readPlayersTodayDigest(req.headers.get(PLAYERS_TODAY_HEADER))
     server.serializeAttachment({
       room: name, channel, at: Date.now(), ...(requireOccupied ? { requireOccupied: true } : {}),
@@ -1594,7 +1619,7 @@ export class RoomDO {
       const result = await this.env.ROOMS.get(this.env.ROOMS.idFromName(REGISTRY_ID))
         .fetch(new Request(url, { method: 'POST', body: hello.claim }))
       if (ws.readyState !== 1) return
-      if (!result.ok || Date.now() >= att.createdWorld.expiresAt) {
+      if (!result.ok) {
         ws.close(CLOSE_ROOM_UNAVAILABLE, 'room unavailable')
         return
       }
@@ -1624,7 +1649,7 @@ export class RoomDO {
           const kept = room.sessionOf(peer)
           const caps = room.capabilitiesOf(peer)
           const driving = room.drivingOf(peer)
-          ws.serializeAttachment({ ...att, info, pv: room.profileVersionOf(peer), ...(driving !== undefined ? { driving } : {}), heardAt: now, token: room.token(peer), page: room.pageOf(peer), ...(room.pausedOf(peer) ? { paused: true } : {}), ...(state ? { state } : {}), ...(kept ? { session: kept.session, sv: kept.version } : {}), ...(room.automatedOf(peer) ? { auto: true as const } : {}), ...(caps.alpineRelief4 ? { alpineRelief4: true as const } : {}), ...(caps.terrainRevision ? { terrainRevision: caps.terrainRevision } : {}) } satisfies Attachment)
+          ws.serializeAttachment({ ...att, info, pv: room.profileVersionOf(peer), ...(driving !== undefined ? { driving } : {}), heardAt: now, token: room.token(peer), page: room.pageOf(peer), ...(room.pausedOf(peer) ? { paused: true } : {}), ...(state ? { state } : {}), ...(kept ? { session: kept.session, sv: kept.version } : {}), ...(room.automatedOf(peer) ? { auto: true as const } : {}), ...(caps.alpineRelief4 ? { alpineRelief4: true as const } : {}), ...(caps.terrainRevision ? { terrainRevision: caps.terrainRevision } : {}), ...(caps.buildSync ? { buildSync: true as const } : {}) } satisfies Attachment)
           if (state) this.stateWrittenAt.set(ws, now)
         }
       } else {
@@ -1696,7 +1721,13 @@ export class RoomDO {
     if (!room) return
     room.disconnect(this.peer(ws))
     this.report(room)
-    // An empty room forgets its world: the next first player brings theirs.
+    // Keep the public planet across a reload, even after a clean leave or an eviction.
+    if (room.publicEmptyUntil > Date.now()) {
+      this.clockAt = 0
+      this.stopClock(room, 'empty')
+      void this.state.storage.setAlarm(room.publicEmptyUntil)
+      return
+    }
     if (room.connectionCount === 0) {
       this.stopClock(room, 'empty')
       logEvent('room_cleanup', { room: room.tag, reason: 'empty' })
@@ -1704,6 +1735,7 @@ export class RoomDO {
       if (this.state.storage.delete) this.state.waitUntil(this.state.storage.delete('room'))
       else this.state.storage.deleteAll()
       this.snapshot = undefined
+      this.forgetBuild()
     } else if (room.heldCount === room.connectionCount) {
       // Nobody is connected, but places are held for players who may rejoin (game.rejoin).
       // Keep the storage for them, and come back when the holds have run out to tidy up:
@@ -1784,6 +1816,11 @@ export class RoomDO {
       if (!this.clockAt) this.stopClock(room, 'not_needed')
       return
     }
+    const until = this.room?.publicEmptyUntil ?? this.snapshot?.publicEmptyUntil
+    if (until && until > Date.now()) {
+      await this.state.storage.setAlarm(until)
+      return
+    }
     const room = this.room
     if (room) {
       room.tick()
@@ -1799,7 +1836,7 @@ export class RoomDO {
       // Cold object woken by an alarm with zero sockets: an outstanding hill or race clock
       // alarm can fire before the reconnect hold window expires (#462). Preserve saved room
       // state while any persisted roster hold is still live and reschedule for hold expiry.
-      const holdUntil = snapshotHoldDeadline(this.snapshot, Date.now())
+      const holdUntil = until ? 0 : snapshotHoldDeadline(this.snapshot, Date.now())
       if (holdUntil > 0) {
         await this.state.storage.setAlarm(holdUntil + 2000)
         return
@@ -1808,12 +1845,13 @@ export class RoomDO {
       // (Room's analytics comment lists every ending).
       this.endRosterSessions()
       const created = this.snapshot?.createdWorld
-      if (created) await this.reporter.report({ room: created.room, players: 0, held: 0, recipeId: created.recipeId }, created.seed)
+      if (created) await this.reporter.report({ room: this.release ? releaseRoomId(created.room, this.release) : created.room, players: 0, held: 0, recipeId: created.recipeId }, created.seed)
     }
     logEvent('room_cleanup', { room: this.tag(), reason: 'holds_expired' })
     if (this.state.storage.delete) await this.state.storage.delete('room')
     else await this.state.storage.deleteAll()
     this.snapshot = undefined
+    this.forgetBuild()
   }
 
   private endRosterSessions(): void {
@@ -1842,6 +1880,27 @@ export class RoomDO {
     return att ? this.ensureRoom(att.room, attachmentChannel(att), att.createdWorld) : null
   }
 
+  /** Write or forget one part of the room's build (#542). Our copy follows, for a room made again in this object. */
+  private storeBuild(key: string, value: unknown | null): void {
+    if (value === null) {
+      if (this.storedBuild[key] === undefined) return
+      delete this.storedBuild[key]
+      if (this.state.storage.delete) this.state.waitUntil(this.state.storage.delete(key))
+      return
+    }
+    this.storedBuild[key] = value
+    this.state.waitUntil(this.state.storage.put(key, value))
+  }
+
+  /**
+   * The room's world is being forgotten, so its build goes with it: a stranger must never find a
+   * base in storage. The room does this itself when its last player leaves; this covers the
+   * cleanups made with no room in memory (a cold object woken after every hold ran out).
+   */
+  private forgetBuild(): void {
+    for (const key of BUILD_STORE_KEYS) this.storeBuild(key, null)
+  }
+
   private ensureRoom(name: string, channel?: Channel, createdWorld = this.snapshot?.createdWorld): Room {
     if (this.room) return this.room
     const room = new Room(name, {
@@ -1850,6 +1909,7 @@ export class RoomDO {
       onPersist: (s) => { this.snapshot = s; void this.state.storage.put('room', s) },
       banishes: this.banishes,
       onBanishes: (list) => void this.state.storage.put('banishes', list),
+      onBuildStore: (key, value) => this.storeBuild(key, value),
       // No binding, no analytics work at all: no sessions, copies or extra roster saves.
       analytics: this.env.ANALYTICS ? (event, common, extra) => { this.rows.write(event, common, extra) } : undefined,
       creatorKeySha256: this.env.CREATOR_KEY_SHA256, reservedNames: this.env.CREATOR_RESERVED_NAMES,
@@ -1857,12 +1917,12 @@ export class RoomDO {
       reportPlayer: this.env.PLAYER_REPORT_EMAIL ? createReportSender(this.env.PLAYER_REPORT_EMAIL) : null,
       track: p => this.state.waitUntil(p),
     })
-    if (this.snapshot) room.restore(this.snapshot)
+    if (this.snapshot) room.restore(this.snapshot, this.storedBuild)
     for (const ws of this.state.getWebSockets()) {
       const att = ws.deserializeAttachment() as Attachment | null
       const socketChannel = attachmentChannel(att)
       if (att) room.setPlayersTodayKey(this.peer(ws), readPlayersTodayDigest(att.pt), att.auto === true)
-      if (att?.info) room.adopt(this.peer(ws), att.info, att.token, att.paused === true, att.session, att.voiceReady === true, att.state, socketChannel, att.page, { alpineRelief4: att.alpineRelief4 === true, terrainRevision: att.terrainRevision, ...(att.heardAt !== undefined ? { heardAt: att.heardAt } : {}) }, att.driving, att.pv !== undefined)
+      if (att?.info) room.adopt(this.peer(ws), att.info, att.token, att.paused === true, att.session, att.voiceReady === true, att.state, socketChannel, att.page, { alpineRelief4: att.alpineRelief4 === true, terrainRevision: att.terrainRevision, buildSync: att.buildSync === true, ...(att.heardAt !== undefined ? { heardAt: att.heardAt } : {}) }, att.driving, att.pv !== undefined)
       else room.connect(this.peer(ws), socketChannel)
     }
     this.room = room

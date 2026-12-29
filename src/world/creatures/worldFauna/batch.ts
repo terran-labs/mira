@@ -18,8 +18,9 @@ import * as THREE from 'three/webgpu'
 import { retire } from '../../../core/retire'
 import { drain, type SliceStep } from '../../../core/sliced'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
-import { overHorizon } from '../../curve'
+import { overHorizon, setCurveOwner } from '../../curve'
 import { footprintOf, GroundShade, type Footprint } from '../groundShade'
+import { keepsake } from '../keepsakes'
 import type { Ground } from './sculpt'
 import { skinPlacer } from './skin'
 
@@ -52,6 +53,13 @@ interface Mould {
   parts: Part['levels'][]
   meshes: (THREE.BufferGeometry | undefined)[]
   sculpted: boolean
+  /** The plan on the ground of each animal in it, by name. */
+  plans: Map<string, Footprint>
+  dispose(): void
+}
+const newMould = (): Mould => {
+  const meshes: Mould['meshes'] = []
+  return { parts: [], meshes, sculpted: false, plans: new Map(), dispose() { for (const geometry of meshes) geometry?.dispose() } }
 }
 
 interface Animal {
@@ -246,7 +254,7 @@ function shownMatrixWorld(this: THREE.Object3D, force?: boolean): void {
 export class FaunaBatch {
   private readonly parts: Part[] = []
   private readonly animals: Animal[] = []
-  private readonly moulds = new Map<object, Mould>()
+  private readonly moulds = new Map<object | string, Mould>()
   private mould: Mould | undefined
   private next = 0
   /** The group given to `build`, unturned and unscaled: an animal's place in the world is its own place plus this one's. */
@@ -257,6 +265,8 @@ export class FaunaBatch {
   private readonly ahead = new THREE.Vector3()
   /** The soft shade under those of its animals that stand on the ground. */
   private shade: GroundShade | undefined
+  /** The existing ground pass, for animals that also cast light onto the bank. */
+  get groundMesh() { return this.shade?.mesh }
   /** Triangles in the near, middle and far levels, all animals, for the record. */
   readonly triangles = [0, 0, 0]
 
@@ -267,33 +277,57 @@ export class FaunaBatch {
     this.parts.push({ anchor, glossy, levels, bend, root: anchor, scale: new THREE.Vector3(1, 1, 1), hidden: false, mould })
   }
 
+  /** After build, carry an animal on a rigid surface. Its detached coat
+   * and eyes are siblings of the skeleton, so each needs the same pivot. */
+  setCurveOwner(root: THREE.Object3D, pivot: THREE.Object3D): void {
+    const animal = this.animals.find(a => a.root === root)
+    if (animal) for (const mesh of animal.meshes) if (mesh) setCurveOwner(mesh, pivot)
+  }
+
   /** Bones in every skeleton of this batch, once built. */
   bones = 0
 
   /**
    * Build one of several animals of a single shape. The first is sculpted; the others get their own joints
    * and wear its meshes, so a colony costs one animal's sculpting and one animal's memory. `shape` names it:
-   * the builder itself will do.
+   * the builder itself will do. Named in words, a shape is also kept for the family's next making (keepsakes.ts). Such a
+   * name stands for all its builder is given that shows in the shape, and holds for every batch of the family.
    *
    * Only for a builder that makes the same animal every time: what it takes from the random stream (tufts of
    * fur) is the first animal's for all of them, and any difference in size is on the root's scale. Its paint
    * is asked for the first animal alone, so it must not keep anything there that a pose reads (the seal does,
-   * and is built one by one).
+   * and is built one by one). A number for a pose is drawn before the first loft: the ones that wear a finished
+   * shape draw none for their fur, and any number after that would be another one for them.
    */
-  alike<T>(shape: object, build: () => T): T {
+  alike<T>(shape: object | string, build: () => T): T {
     return drain(this.alikeSteps(shape, function* () { return build() }))
   }
 
   /** `alike`, for an animal built in pieces (#866). */
-  *alikeSteps<T>(shape: object, build: () => Generator<SliceStep, T>): Generator<SliceStep, T> {
-    let mould = this.moulds.get(shape)
-    if (!mould) this.moulds.set(shape, mould = { parts: [], meshes: [], sculpted: false })
-    this.mould = mould
+  *alikeSteps<T>(shape: object | string, build: () => Generator<SliceStep, T>): Generator<SliceStep, T> {
+    const mould = this.mould = this.mouldOf(shape)
     this.next = 0
+    // One that was never finished is begun again.
+    if (!mould.sculpted) mould.parts.length = 0
     const animal = yield* build()
     mould.sculpted = true
     this.mould = undefined
     return animal
+  }
+
+  /**
+   * Name now the shapes that will be sculpted later (core/sliced.ts, `LateJob`). What a family left itself can only be
+   * taken up while it is being made (keepsakes.ts). True when every one of them is there already: only joints are left
+   * to make, and the family can be whole at once.
+   */
+  expect(shapes: readonly string[]): boolean {
+    return shapes.map(shape => this.mouldOf(shape)).every(mould => mould.sculpted)
+  }
+
+  private mouldOf(shape: object | string): Mould {
+    let mould = this.moulds.get(shape)
+    if (!mould) this.moulds.set(shape, mould = typeof shape === 'string' ? keepsake(`shape: ${shape}`, newMould) : newMould())
+    return mould
   }
 
   /** The animal being built wears a shape already sculpted: a `Sculpt` need only make its joints. */
@@ -372,7 +406,7 @@ export class FaunaBatch {
       const mould = parts[0].mould
       for (const level of [0, 1, 2]) for (const glossy of [false, true]) {
         const slot = animal.meshes.length
-        const geometry = mould?.meshes[slot] ?? merge(parts, slots, glossy, level)
+        const geometry = mould && slot in mould.meshes ? mould.meshes[slot] : merge(parts, slots, glossy, level)
         if (mould) mould.meshes[slot] = geometry
         if (!geometry) { animal.meshes.push(undefined); continue }
         this.triangles[level] += geometry.index!.count / 3
@@ -413,9 +447,19 @@ export class FaunaBatch {
       }
       if (pick) this.addWarm(top, pick.geometry, pick.material, shadows)
     }
-    for (const part of this.parts) for (const geometry of part.levels) geometry?.dispose()
+    for (const part of this.parts) {
+      for (const geometry of part.levels) geometry?.dispose()
+      // The merged meshes hold it all. A shape may be kept for as long as its world is.
+      part.levels.length = 0
+    }
     if (ground && this.animals.length) {
-      const plans = this.animals.map(a => a.root.userData.afloat ? undefined : plan(a))
+      const planOf = (animal: Animal): Footprint => {
+        const known = animal.parts[0].mould?.plans, { name } = animal.root
+        let found = known?.get(name)
+        if (!found) { found = plan(animal); known?.set(name, found) }
+        return found
+      }
+      const plans = this.animals.map(a => a.root.userData.afloat ? undefined : planOf(a))
       if (this.shade) this.shade.plant(plans)
       else top.add((this.shade = new GroundShade(plans, ground, !shadows)).mesh)
     }
@@ -575,10 +619,12 @@ export class FaunaBatch {
     }
     this.warm.length = 0
     this.warmBone.removeFromParent()
+    for (const mould of this.moulds.values()) mould.dispose()
+    this.moulds.clear()
     for (const animal of this.animals) for (const mesh of animal.meshes) {
       if (!mesh) continue
       mesh.removeFromParent()
-      mesh.geometry.dispose()
+      if (!animal.parts[0].mould) mesh.geometry.dispose()
       skeletons.add(mesh.skeleton)
       retire(mesh)
     }

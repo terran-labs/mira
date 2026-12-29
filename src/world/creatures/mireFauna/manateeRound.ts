@@ -1,6 +1,7 @@
 import { MathUtils, Vector3, type Object3D } from 'three/webgpu'
 import { wrapDelta, wrapDistance } from '../../../../shared/wrap'
 import type { WorldPerson } from '../../people'
+import { bowAround, hull } from '../../water/swimClearance'
 import type { Ground } from '../worldFauna/sculpt'
 import { CHEST, lengths, type Manatee } from './manateeBody'
 import { POOL_RADIUS, type ManateePool } from './manateeSite'
@@ -25,20 +26,13 @@ export interface Visit {
 
 export function swimmer() {
   return { x: 0, z: 0, hx: 0, hz: 0, graze: 0, breath: 0, roll: 0, shelter: 0, look: 0, beat: 0,
-    last: -Infinity, previousX: 0, previousZ: 0, clear: true, glance: 0 }
+    last: -Infinity, step: 0, previousX: 0, previousZ: 0, clear: true, glance: 0 }
 }
 type Stroke = ReturnType<typeof swimmer>
 const bout = (t: number, a: number, b: number, ramp: number) =>
   smoothstep(t, a, a + ramp) * (1 - smoothstep(t, b - ramp, b))
 
-// A smooth upper bound on the positive part, so the hull is still
-// clear while the swimmer starts its turn.
-function excess(x: number) {
-  return x > 1 ? x : x < -1 ? 0 : .25 * (1 + x) ** 2
-}
-export function hull(v: WorldPerson) {
-  return max(v.hull ?? v.radius ?? 2.6, hypot(v.beam ?? 0, max(v.long ?? 0, v.nose ?? 0, v.tail ?? 0)))
-}
+export { hull }
 
 const byId = (a: WorldPerson, b: WorldPerson) => a.id - b.id
 export function poolTraffic(home: ManateePool, vehicles: readonly WorldPerson[], traffic: WorldPerson[]) {
@@ -101,6 +95,8 @@ function freeEdge(p: Stroke, home: ManateePool, boats: readonly WorldPerson[], r
  * Mother and calf take the same arc around their combined outline. */
 function pass(p: Stroke, home: ManateePool, vehicles: readonly WorldPerson[], pair: boolean, reach: number, now: number) {
   const dt = now - p.last
+  // Seconds since the last stroke, or 0 for a swimmer who has only just been placed.
+  p.step = dt > 0 && dt < 1 ? dt : 0
   for (const v of vehicles) {
     // Make room while an approaching hull is still overhead. At three
     // metres the whole lane must already be clear for landing.
@@ -133,14 +129,14 @@ function pass(p: Stroke, home: ManateePool, vehicles: readonly WorldPerson[], pa
     const nx = radial ? rx / radial : 1, nz = radial ? rz / radial : 0
     const along = (p.x - x) * nx + (p.z - z) * nz
     const across = (p.z - z) * nx - (p.x - x) * nz
-    const move = weight * pressure * excess(along + keep - across * across / (2 * keep))
+    const move = weight * pressure * bowAround(along, across, keep)
     p.x -= move * nx
     p.z -= move * nz
   }
   // If a second vehicle narrows the lane, follow the nearest free
   // edge instead of snapping to the other side of either obstacle.
   let budget = Infinity
-  if (dt > 0 && dt < 1) {
+  if (p.step) {
     const step = hypot(p.x - p.previousX, p.z - p.previousZ)
     // Reserve part of the stroke for rising. Both swimmers spend the
     // same allowance on the calf moving under the flipper. Outside
@@ -189,7 +185,8 @@ export function swim(p: Stroke, home: ManateePool, age: number, now: number,
   p.beat = tau * ((now + home.phase) % CIRCUIT) / CIRCUIT * (calf ? 28 : 20) + age
   p.shelter = pair ? bout(t, 0, 40, 5) : 0
   p.breath = bout(t, 38, 58, 8)
-  p.graze = bout(t, 61, 95, 10)
+  // Twelve seconds down and up, so that a deep pool leaves them time to reach the bed.
+  p.graze = bout(t, 59, 96, 12)
   p.roll = !pair ? tau * smoothstep(t, 7, 26) : 0
   p.look = 0
   if (age === 1 && visit) {
@@ -287,6 +284,13 @@ export function animateManatee(m: Manatee, p: Stroke, home: ManateePool, ground:
   const idle = home.water - 1.18 + .08 * sin(beat * .5) + look * .49
   const depth = lerp(lerp(idle, below, graze), air, breath)
   if (!Number.isFinite(depth)) return false
-  root.position.set(p.x, max(below, depth - (calf ? .68 * p.shelter : 0)), p.z)
+  let y = depth - (calf ? .68 * p.shelter : 0)
+  if (p.step) {
+    // Going round a boat can take nearly the whole stroke. What is left of it is for rising and sinking (#542).
+    const was = root.position, stroke = SWIM_SPEED * p.step
+    const left = Math.sqrt(max(0, stroke ** 2 - (p.x - was.x) ** 2 - (p.z - was.z) ** 2))
+    y = MathUtils.clamp(y, was.y - left, was.y + left)
+  }
+  root.position.set(p.x, max(below, y), p.z)
   return true
 }

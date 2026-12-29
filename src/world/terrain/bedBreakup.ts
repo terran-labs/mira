@@ -47,7 +47,7 @@
  * The plain functions here are for tests; the `Fn` copies below them are the shader's.
  */
 import { Fn, If, cos, float, floor, fract, max, min, mix, round, select, sin, smoothstep, sqrt, vec2, vec3, vec4 } from 'three/tsl'
-import { BED_HARD, BED_UNEVEN, BED_WAVE, NOSE_HEIGHT } from './cliffGeology'
+import { BED_HARD, BED_UNEVEN, BED_WAVE, NOSE_HEIGHT, NOSE_ROUND } from './cliffGeology'
 
 export const BED_BREAK = {
   /** The strike's direction on the map (cos and sin of 35 degrees) and the dip's (cos and sin of 105). */
@@ -96,9 +96,10 @@ export const JOINT_PIXELS = { cut: 0.064, dark: 0.107, gone: 0.32 } as const
 /**
  * The crack at a fault: how dark its middle is and how much of the sky's light it keeps out; the pixel spans, metres,
  * over which it closes (narrower than about five pixels it read as a scratch on the picture, and the beds meet there
- * instead); how deep it is, metres, and the spans over which its depth leaves; and how far down its walls the beds still show.
+ * instead); how deep it is, metres, and the spans over which its depth leaves
+ * (later than this its lower wall is a pixel wide, turns from one pixel to the next, and hangs as a row of pale dots); and how far down its walls the beds still show.
  */
-export const FAULT_CRACK = { dark: 0.72, shade: 0.9, seenFrom: 0.13, seenGone: 0.4, deep: 0.55, deepFrom: 0.1, deepGone: 0.35, bedsTo: 0.12, bedsGone: 0.5 } as const
+export const FAULT_CRACK = { dark: 0.72, shade: 0.9, seenFrom: 0.13, seenGone: 0.4, deep: 0.55, deepFrom: 0.02, deepGone: 0.08, bedsTo: 0.12, bedsGone: 0.5 } as const
 
 /**
  * The worlds whose ground has been looked at with broken beds and signed off (terrain.look): where the near beds are
@@ -106,7 +107,7 @@ export const FAULT_CRACK = { dark: 0.72, shade: 0.9, seenFrom: 0.13, seenGone: 0
  * others. Which levels ask for it at all is the level's own row (src/core/quality.ts).
  */
 export const BED_LOOKS: { readonly near: readonly number[]; readonly phone: readonly number[] } = {
-  near: [0, 1, 2, 3, 6, 8], // Fire, Desert, Alpine, Tropic, Badlands, Mire
+  near: [0, 1, 2, 3, 4, 6, 8], // Fire, Desert, Alpine, Tropic, Glacial, Badlands, Mire
   phone: [0, 6], // Fire, Badlands
 }
 
@@ -298,6 +299,7 @@ export function bedLedgeHeight(
   ribBand: number,
   seam = 1,
   jointRaw = 0,
+  glass = false,
 ): number {
   if (!Number.isFinite(coord + x + z + bedWidth + foot + cliff + ribBand)) return 0
   const bedPixel = foot / bedWidth * 1.3
@@ -316,7 +318,8 @@ export function bedLedgeHeight(
   const edge = smooth(0, 1, Math.abs(u))
   const edgeDist = Math.min(through, 1 - through)
   const bedFade = 1 - smooth(0.045, 0.145, foot / (bedWidth * st.thick))
-  const baseNose = (1 - u2 * u2) * tall
+  const round = glass ? smooth(NOSE_ROUND[0], NOSE_ROUND[1], foot / bedWidth) : 0
+  const baseNose = (1 - u2 * u2 - (u2 - u2 * u2) * round) * tall
   const ribNose = baseNose * thin * bedFade
   let nose = (tall * thin + (0.4 - tall * thin) * edge) * (1 - open) + baseNose * thin * open
   const flat = 0.4 - edge * open * 0.4
@@ -326,8 +329,10 @@ export function bedLedgeHeight(
     const joint = jointRaw * (massExtra + 0.15)
     nose -= joint * 0.6 * (1 - smooth(JOINT_PIXELS.cut, JOINT_PIXELS.dark, foot))
   }
+  const whole = glass ? 1 - smooth(0.045, 0.145, foot / bedWidth) : 1
+  nose = 0.4 + (nose - 0.4) * whole
   const ribExtra = Math.max(0, rock - cliff)
-  return (nose * cliff + ribNose * ribExtra) * NOSE_HEIGHT * bedWidth * seenBase
+  return (nose * cliff + ribNose * whole * ribExtra) * NOSE_HEIGHT * bedWidth * seenBase
 }
 
 // The shader's copy. `style` is vec4(slope, throw metres, joint darkness, seed).

@@ -31,6 +31,7 @@ import { wrapDelta } from '../../../../shared/wrap'
 import { drain, type SliceStep } from '../../../core/sliced'
 import type { Arrival } from '../arrival'
 import { plantClearance, type WorldPlant } from '../plantClearance'
+import type { Way } from '../ways'
 import type { LeadCrossing } from './leadPenguins'
 import { onTongueWay, type FloePlan } from '../../terrain/floes/plan'
 import { hash2, subSeed } from '../../terrain/noise'
@@ -120,6 +121,8 @@ export interface SealMember {
 }
 
 export interface FoxRound {
+  /** When a car blocks the file, the foxes have their own walk back from the lookout. */
+  trail?: IceRoute
   /** The penguin file the pair follows home at a polite distance, by index into `files`. */
   file: number
   /**
@@ -160,6 +163,8 @@ export const PENGUIN_FILES = 3
 export const PENGUIN_FILE_MOST = 9
 export const SEALS = 4
 export const FOXES = 1
+/** What the pair keeps clear on either side of its way, metres. */
+const FOX_ROOM = 1.2
 
 const unit = (h: number): number => (h >>> 8) / 16777216
 
@@ -226,8 +231,21 @@ function routeClear({ clear }: IceWorld, { pts }: IceRoute, room: number): boole
   return true
 }
 
-/** Check the way round both bends as well as the stops. */
-function fileClear(world: IceWorld, up: IceRoute, slide: IceRoute, back: IceRoute, members: PenguinMember[]): boolean {
+/** All the ground a file takes up: the way round both bends as well as the stops. */
+function* fileRoom({ up, slide, back, members }: Pick<PenguinFile, 'up' | 'slide' | 'back' | 'members'>): Generator<Way> {
+  const gap = members[members.length - 1].gap
+  const room = .35 + ROUTE_STEP / 2
+  yield { x: up.pts[0], z: up.pts[2], radius: gap + room }
+  for (const route of [up, slide, back]) {
+    for (let i = 0; i < route.distances.length; i++) {
+      // Home is where they take a step sideways and bow to a neighbour.
+      const mill = route === back && route.length - route.distances[i] < gap + 1
+      yield { x: route.pts[i*3], z: route.pts[i*3+2], radius: room + (mill ? .3 : 0) }
+    }
+  }
+}
+
+function fileClear(world: IceWorld, file: Pick<PenguinFile, 'up' | 'slide' | 'back' | 'members'>): boolean {
   const { leads } = world
   if (!world.clear && !leads?.count) return true
   // The edge lookup at a single point can miss a lead in the next
@@ -236,16 +254,7 @@ function fileClear(world: IceWorld, up: IceRoute, slide: IceRoute, back: IceRout
   const clear = (x: number, z: number, r: number) =>
     (!leads?.count || !nearestLead(leads, x, z, r + RAGGED_AMP * leads.ragged, near))
     && world.clear?.(x, z, r) !== false
-  const gap = members[members.length - 1].gap
-  const room = .35 + ROUTE_STEP / 2
-  if (!clear(up.pts[0], up.pts[2], gap + room)) return false
-  for (const route of [up, slide, back]) {
-    for (let i = 0; i < route.distances.length; i++) {
-      // Home is where they take a step sideways and bow to a neighbour.
-      const mill = route === back && route.length - route.distances[i] < gap + 1
-      if (!clear(route.pts[i*3], route.pts[i*3+2], room + (mill ? .3 : 0))) return false
-    }
-  }
+  for (const { x, z, radius } of fileRoom(file)) if (!clear(x, z, radius)) return false
   return true
 }
 
@@ -323,7 +332,7 @@ function planFile(world: IceWorld, index: number, taken: [number, number][]): Pe
         back: gap, across: (m % 2 ? 1 : -1) * (.13 + .13 * unit(hash2(m, 6, seed))), follow, phase: 100 * unit(hash2(m, 10, seed)),
       })
     }
-    if (!fileClear(world, up, slide, back, members)) continue
+    if (!fileClear(world, { up, slide, back, members })) continue
     const lastGap = members[count - 1].gap
     const walkUp = (up.length + lastGap) / PENGUIN_WALK
     const dither = 9 + 14 * unit(hash2(attempt, 11, seed))
@@ -429,7 +438,7 @@ function* planFoxes(world: IceWorld, files: readonly PenguinFile[], index: numbe
     if (!ok) continue
     const route = straightRoute(world, stops)
     // Nor over anybody else's ground on the way from one stop to the next.
-    if (!dryRoute(world, route) || !routeClear(world, route, 1.2) || stops.slice(1, -1).some(([x,z]) => world.clear?.(x,z,4) === false)) continue
+    if (!dryRoute(world, route) || !routeClear(world, route, FOX_ROOM) || stops.slice(1, -1).some(([x,z]) => world.clear?.(x,z,4) === false)) continue
     const at: number[] = []
     let s = 0
     for (let i = 0; i < stops.length - 1; i++) {
@@ -442,7 +451,7 @@ function* planFoxes(world: IceWorld, files: readonly PenguinFile[], index: numbe
     const legs = stops.length - 1
     const trot = route.length / legs / FOX_TROT
     const stay = (ring - legs * trot) / legs
-    // Long enough for a listen, a leap and the walk back to its spot, or a game.
+    // Long enough for a listen, a leap, the shake and a look round, or a game.
     if (!(stay >= 9)) continue
     return {
       file: f, route, stops: at, scales: [0.95 + 0.1 * unit(hash2(attempt, 2, seed)), 0.9 + 0.1 * unit(hash2(attempt, 3, seed))],
@@ -603,6 +612,13 @@ function* nearFile(world: IceWorld, arrival: Arrival, plants: readonly WorldPlan
   }
 }
 
+/** The ground everybody on the ice walks, slides and lies on, each with the room it was planned with. */
+export function* iceWays({ files, seals, foxes }: IcePlan): Generator<Way> {
+  for (const file of files) yield* fileRoom(file)
+  for (const { a, b } of seals) for (const [x, z] of [a, b]) yield { x, z, radius: 1.5 }
+  for (const { route: { pts } } of foxes) for (let i = 0; i < pts.length; i += 3) yield { x: pts[i], z: pts[i + 2], radius: FOX_ROOM + ROUTE_STEP / 2 }
+}
+
 /**
  * Everything on the ice, planned. Lists are empty where the world offers no place for them. With an `arrival` the last file lives near it.
  * The seals keep off the ways up to the moored slabs of `floes`.
@@ -615,10 +631,13 @@ export function planIce(world: IceWorld, crossings: readonly LeadCrossing[] = []
 export function* planIceSteps(world: IceWorld, crossings: readonly LeadCrossing[] = [], arrival?: Arrival, plants: readonly WorldPlant[] = [], floes: FloePlan | null = null): Generator<SliceStep, IcePlan> {
   // Require physical sea ice for sea-ice haul-outs and flat-ice penguin homes (#1296 P1).
   if (!Number.isFinite(world.ice)) return { files: [], seals: [], foxes: [] }
+  // Both the slope files and the file near arrival need the full width of their walk.
+  const penguinWorld = floes?.moorings?.length ? { ...world, clear: (x: number, z: number, r: number) =>
+    world.clear?.(x, z, r) !== false && !onTongueWay(floes, x, z, r) } : world
   const files: PenguinFile[] = []
   const taken: [number, number][] = []
   for (let i = 0; i < PENGUIN_FILES; i++) {
-    const f = planFile(world, i, taken)
+    const f = planFile(penguinWorld, i, taken)
     if (f) files.push(f)
     yield
   }
@@ -642,7 +661,7 @@ export function* planIceSteps(world: IceWorld, crossings: readonly LeadCrossing[
   // Keep the file the foxes follow, and the first one beside the seals.
   let movable = files.length - 1
   while (movable > 0 && foxes.some(r => r.file === movable)) movable--
-  const near = arrival && movable > 0 ? yield* nearFile(world, arrival, plants, files[movable], plan, crossings) : undefined
+  const near = arrival && movable > 0 ? yield* nearFile(penguinWorld, arrival, plants, files[movable], plan, crossings) : undefined
   if (near) files[movable] = near
   return plan
 }

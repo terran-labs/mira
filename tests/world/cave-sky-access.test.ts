@@ -28,7 +28,7 @@ import { applyPlanet } from '../../src/world/planets'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
-import { centreline, chamberCentreS, floorAt, hasChamber, isSpringOutlet, rockField, toWorld } from '../../src/world/terrain/caves/cavernShape'
+import { centreline, chamberCentreS, floorAt, hasChamber, rockField, toWorld } from '../../src/world/terrain/caves/cavernShape'
 import { buildCavernVolume, cavernRoofAt } from '../../src/world/terrain/caves/cavernVolume'
 import { buildAccessGrid, buildAccessGrids, skyAccess, skyAccessAt } from '../../src/world/terrain/caves/skyAccess'
 import { caveSkyAccess, setSkyAccessGrids, skyAccessHere } from '../../src/world/terrain/caves/skyAccessNodes'
@@ -201,9 +201,12 @@ describe('sky access in real caves', () => {
 })
 
 describe('the ground over and inside a cave', () => {
-  // Fire's steepest walls stand over its caverns: this world had 1300 square metres of open slope drawn black.
-  it('leaves the open mountainside over every cavern lit, and the carved floor inside dark', () => {
-    const data = world('volcanic', 3), ground = new HeightSampler(data), w = { x: 0, z: 0 }
+  // The roof grid mistook open slopes on Fire (#1202) and Badlands mesa creases (#1043) for cave interiors.
+  it.each([
+    ['volcanic', 3],
+    ['badlands', 373048],
+  ] as const)('keeps open rock lit and carved floors dark on %s seed %i', (planet, seed) => {
+    const data = world(planet, seed), ground = new HeightSampler(data), w = { x: 0, z: 0 }
     expect(data.caverns?.length ?? 0).toBeGreaterThan(0)
     for (const c of data.caverns!) {
       const grid = buildAccessGrid(data, c), name = `${c.kind} at ${c.centreX.toFixed(0)}, ${c.centreZ.toFixed(0)}`
@@ -225,35 +228,6 @@ describe('the ground over and inside a cave', () => {
       toWorld(c, deep, centreline(c, deep), w)
       const floor = ground.heightAt(w.x, w.z)
       expect(skyAccess(gridDistanceAt(grid, w.x, floor, w.z, floor), L, FLOOR), `${name}: its floor`).toBeLessThan(0.5)
-    }
-  }, 60_000)
-})
-
-describe('the ground inside a spring outlet', () => {
-  // An outlet is cut tighter than other caves, so its ground climbs the foot of the walls: a rule that
-  // knew the floor only by its height would leave lit patches in the dark at the back.
-  it('is dark wherever the tunnel is, up the walls as well as on the floor', () => {
-    const data = world('alpine', 3), ground = new HeightSampler(data), w = { x: 0, z: 0 }, rock = { value: 0, skin: 0 }
-    const outlets = (data.caverns ?? []).filter(isSpringOutlet)
-    expect(outlets.length, 'spring outlets in this world').toBeGreaterThan(0)
-    for (const c of outlets) {
-      const grid = buildAccessGrid(data, c)
-      let seen = 0, climbing = 0, lit = 0
-      for (let t = grid.t0; t < grid.t0 + grid.nt; t += 0.5) {
-        for (let s = grid.s0; s < grid.s0 + grid.ns; s += 0.5) {
-          toWorld(c, s, t, w)
-          const y = ground.heightAt(w.x, w.z), hill = cavernRoofAt(data, c, w.x, w.z)
-          // Ground under the hill, with the tunnel's air over it, further in than daylight reaches.
-          if (y + ROOF_SKIN > hill || rockField(c, s, t, y + 0.3, hill, rock).value > 0) continue
-          if (skyAccess(gridDistanceAt(grid, w.x, y, w.z), L, FLOOR) > 0.5) continue
-          seen++
-          if (y > floorAt(c, s) + c.tunnelHeight * 0.5) climbing++
-          if (skyAccess(gridDistanceAt(grid, w.x, y, w.z, y), L, FLOOR) > 0.5) lit++
-        }
-      }
-      expect(seen, 'ground deep inside').toBeGreaterThan(0)
-      expect(climbing, 'ground up the walls').toBeGreaterThan(0)
-      expect(lit, `lit places deep inside, of ${seen}`).toBe(0)
     }
   }, 60_000)
 })

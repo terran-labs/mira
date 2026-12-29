@@ -3,6 +3,7 @@ import type { WorldPerson } from '../../people'
 import { legOn, sideTrip, turnOnSpot, type CreatureGroup, type CreatureLeg, type CreatureMember, type CreaturePath } from '../plan'
 import { pathSeat, roundRests, settlePose, standPose, walkPose, type CreatureGround, type CreaturePose, type CreatureSeat } from '../pose'
 import { arriveFacing } from '../visit'
+import { CHANGE, leftAt } from '../fade'
 
 interface Point { x: number; z: number }
 export interface Parked extends Point { id:number; drifting:boolean; y: number; c: number; s: number; half: number; beam: number; high: number }
@@ -82,6 +83,9 @@ export class ValleyPassage {
   private exit?: Point
   private short = false
   private changed = false
+  private was: unknown
+  private turned = -Infinity
+  private above = 0
 
   constructor(private readonly delta: (a:number,b:number)=>number, private readonly swimSpeed=2) {}
 
@@ -98,6 +102,13 @@ export class ValleyPassage {
   }
 
   get waiting() { return this.held }
+
+  /**
+   * Which walk it is on, by identity: none of ours while it goes its own round, one of our ways back, or waiting. A car
+   * stops it anywhere in its stride, and its next walk often begins in that same frame, so to ask whether it stands
+   * still is not enough to see the change.
+   */
+  get course(): unknown { return !this.held ? undefined : this.back && this.last>=this.back.start ? this.back : 'waiting' }
 
   private blocked(a: Point, b: Point, from:number, to=from, exiting=false) {
     // A dive can come up against the underside of a parked vehicle.
@@ -244,7 +255,14 @@ export class ValleyPassage {
     for (const {seat,arrive,leave} of rests) {
       if (this.blocked(seat,seat,ground(seat.x,seat.z)) || leave < 1) continue
       const dx=this.delta(from.x,seat.x), dz=this.delta(from.z,seat.z)
-      if (Math.hypot(dx,dz)<1e-5) continue
+      if (Math.hypot(dx,dz)<1e-5) {
+        // It is there already. If its round has it face another way there, it steps round to that.
+        const turn=target ? undefined : turnOnSpot(spec,from.x,from.z,from.hx,from.hz,seat.hx,seat.hz,0)
+        if (!turn) continue
+        const duration=span(turn), wait=Math.max(0,arrive-duration)
+        if (duration+wait < leave) return {start:t+wait,leg:turn,from,arrived:pathSeat(turn.path,true,{...from}),seat}
+        continue
+      }
       const planned=exit ? undefined : sideTrip(group,index,from.x,from.z,from.hx,from.hz,seat.x,seat.z,leave*gait.speed)
       const path=planned ?? straight(from,dx,dz)
       if (!path) continue
@@ -277,7 +295,8 @@ export class ValleyPassage {
       Object.assign(a,{x:start.x,z:start.z,hx:start.hx,hz:start.hz,y:ground(start.x,start.z)})
       this.held=this.cut
     }
-    if (this.held && !this.back && !this.cut && Math.hypot(this.delta(a.x,p.x),this.delta(a.z,p.z))<1e-5) this.held=false
+    if (this.held && !this.back && !this.cut && Math.hypot(this.delta(a.x,p.x),this.delta(a.z,p.z))<1e-5 &&
+        a.hx*p.hx+a.hz*p.hz>.99999) this.held=false
     if (this.cut && !this.held) { this.held=true; this.next=t }
     const covered=this.blocked(a,a,a.y)
     if (covered && !this.held) { this.held=true; this.next=t }
@@ -313,8 +332,11 @@ export class ValleyPassage {
       p.graze=p.rest=p.drink=0
       settlePose(member,ground,p)
     }
-    a.x=p.x; a.y=p.y; a.z=p.z; a.hx=p.hx; a.hz=p.hz
     this.last=t
+    // Stopped at the top of a bound it was on the ground in the next picture. It comes down as its feet do.
+    if (fresh || this.course!==this.was) { this.was=this.course; this.turned=t; this.above=fresh ? 0 : a.y-p.y }
+    p.y+=this.above*leftAt((t-this.turned)/CHANGE)
+    a.x=p.x; a.y=p.y; a.z=p.z; a.hx=p.hx; a.hz=p.hz
     return true
   }
 

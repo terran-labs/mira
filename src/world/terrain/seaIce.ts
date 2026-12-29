@@ -10,14 +10,16 @@
  */
 import * as THREE from 'three/webgpu'
 import { Fn, If, Loop, abs, attribute, cameraPosition, color, dot, float, floor, glslFn, int, min, mix, output, positionLocal, positionWorld, select, smoothstep, uint, uniform, uniformArray, vec2, vec3, vec4, wgslFn } from 'three/tsl'
-import { compact, enableF16, fastNoise3, useShaderF16 } from '../../core/shaderF16'
+import { compact, enableF16, fastNoise3, useShaderF16, simplex3F32Wgsl } from '../../core/shaderF16'
 import { params, surfaceSeaIceFriction } from '../../../shared/params'
 import { longFrames } from '../../core/longFrames'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, markTerrainFloor } from '../../core/physics'
-import { COLLIDER_MARGIN, createGridCollider } from './collider'
+import { markGround } from '../../core/restoredOverlap'
+import { COLLIDER_MARGIN, colliderMarginFor, createGridCollider } from './collider'
+import { LOOK_GLACIAL } from './glacialFields'
 import type { TerrainData } from './generate'
 import { SEA_ICE } from './palettes'
-import { NO_SEA_LEVEL, RAGGED_AMP, RAGGED_OCTAVES, raggedNoise, type LeadPlan, type LeadShelf, type WallTile } from './seaLeads'
+import { LEAD_WATER_EPS, NO_SEA_LEVEL, RAGGED_AMP, RAGGED_OCTAVES, raggedNoise, type LeadPlan, type LeadShelf, type WallTile } from './seaLeads'
 import { clipmapNodes } from '../water/clipmap'
 import { WATER_MARK, waterSceneCopy } from '../water/refraction'
 import { ICE_SHARE, SNOW_TINT, useSubsurfaceLighting } from './surfaceLook'
@@ -72,6 +74,59 @@ export function createSeaIceCollider(world: RAPIER.World, data: TerrainData, cen
   } finally {
     longFrames.end('terrain.collider.ice', spanStart)
   }
+}
+
+/**
+ * Rapier assigns friction per collider. Partition Glacial's lead grid on its existing
+ * diagonals so the sloping exit has bed friction and the level sheet stays slippery.
+ * Merge runs of flat cells to avoid building two triangles per cell across the whole sea.
+ */
+export function createSeaIceColliders(world: RAPIER.World, data: TerrainData, centreX: number, centreZ: number,
+  level: number, tops: Float32Array | null): RAPIER.Collider[] {
+  if (!tops || data.settings.look !== LOOK_GLACIAL) {
+    return [createSeaIceCollider(world, data, centreX, centreZ, level, tops ?? undefined)]
+  }
+  const { resolution: n, cell } = data
+  const period = n - 1, margin = Math.min(period, colliderMarginFor(cell))
+  const left = Math.round(centreX / cell) - margin, back = Math.round(centreZ / cell) - margin
+  const side = period + 2 * margin
+  const wrap = (i: number) => i - period * Math.floor(i / period)
+  const dry = level - LEAD_WATER_EPS
+  const sheet: number[] = [], shelf: number[] = []
+  for (let z = back; z < back + side; z++) {
+    const row = wrap(z) * n, next = row + n
+    const z0 = (z - period / 2) * cell, z1 = z0 + cell
+    let run = left
+    const flat = (end: number) => {
+      if (end === run) return
+      const a = (run - period / 2) * cell, b = (end - period / 2) * cell
+      sheet.push(a, level, z0, a, level, z1, b, level, z0, b, level, z0, a, level, z1, b, level, z1)
+    }
+    for (let x = left; x < left + side; x++) {
+      const i = wrap(x)
+      const a = tops[row + i], b = tops[row + i + 1], c = tops[next + i], d = tops[next + i + 1]
+      if (a === level && b === level && c === level && d === level) continue
+      flat(x)
+      run = x + 1
+      const x0 = (x - period / 2) * cell, x1 = x0 + cell
+      const first = Math.min(a, b, c) < dry ? shelf : sheet
+      const second = Math.min(b, c, d) < dry ? shelf : sheet
+      first.push(x0, a, z0, x0, c, z1, x1, b, z0)
+      second.push(x1, b, z0, x0, c, z1, x1, d, z1)
+    }
+    flat(left + side)
+  }
+  const colliders: RAPIER.Collider[] = []
+  for (const vertices of [sheet, shelf]) {
+    if (!vertices.length) continue
+    const indices = new Uint32Array(vertices.length / 3)
+    for (let i = 0; i < indices.length; i++) indices[i] = i
+    const desc = RAPIER.ColliderDesc.trimesh(new Float32Array(vertices), indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
+      .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
+      .setFriction(vertices === sheet ? surfaceSeaIceFriction.value : 1)
+    colliders.push(markGround(markTerrainFloor(world.createCollider(desc))))
+  }
+  return colliders
 }
 
 /**
@@ -422,71 +477,6 @@ const _crackC = new THREE.Color(SEA_ICE.crack)
 // Calibration factors matching `shaderF16.ts` `fastNoise3` (`simplex3F16` at 0.5x pos, 0.76x amp).
 const ICE_NOISE_SCALE = 0.5
 const ICE_NOISE_WEIGHT = 0.76
-
-/**
- * Exact FP32 WGSL twin of `simplex3F16` (`src/core/shaderF16.ts`) so WebGPU devices without
- * `shader-f16` (or with `gfx.shaderF16` off) draw cracks in the exact same places as f16 WebGPU (#1243).
- */
-const simplex3F32Wgsl = wgslFn(compact(`
-fn simplex3F32(p : vec3<f32>) -> f32 {
-  let s = (p.x + p.y + p.z) * 0.33333334;
-  let i = floor(p + vec3<f32>(s));
-  let t = (i.x + i.y + i.z) * 0.16666667;
-  let x0 = p - i + vec3<f32>(t);
-
-  let g = step(x0.yzx, x0.xyz);
-  let l = vec3<f32>(1.0) - g;
-  let i1 = min(g.xyz, l.zxy);
-  let i2 = max(g.xyz, l.zxy);
-
-  let x1 = x0 - i1 + vec3<f32>(0.16666667);
-  let x2 = x0 - i2 + vec3<f32>(0.33333333);
-  let x3 = x0 - vec3<f32>(0.5);
-
-  let ip = vec3<i32>(i);
-  let i1i = vec3<i32>(i1);
-  let i2i = vec3<i32>(i2);
-  let ux = bitcast<u32>(ip.x);
-  let uy = bitcast<u32>(ip.y);
-  let uz = bitcast<u32>(ip.z);
-
-  let h0 = (ux * 374761393u) ^ (uy * 668265263u) ^ (uz * 2147483647u);
-  let h1 = ((ux + bitcast<u32>(i1i.x)) * 374761393u) ^ ((uy + bitcast<u32>(i1i.y)) * 668265263u) ^ ((uz + bitcast<u32>(i1i.z)) * 2147483647u);
-  let h2 = ((ux + bitcast<u32>(i2i.x)) * 374761393u) ^ ((uy + bitcast<u32>(i2i.y)) * 668265263u) ^ ((uz + bitcast<u32>(i2i.z)) * 2147483647u);
-  let h3 = ((ux + 1u) * 374761393u) ^ ((uy + 1u) * 668265263u) ^ ((uz + 1u) * 2147483647u);
-
-  let k0 = (h0 ^ (h0 >> 13u)) * 1274126177u;
-  let k1 = (h1 ^ (h1 >> 13u)) * 1274126177u;
-  let k2 = (h2 ^ (h2 >> 13u)) * 1274126177u;
-  let k3 = (h3 ^ (h3 >> 13u)) * 1274126177u;
-
-  let b0 = (k0 ^ (k0 >> 16u)) & 15u;
-  let b1 = (k1 ^ (k1 >> 16u)) & 15u;
-  let b2 = (k2 ^ (k2 >> 16u)) & 15u;
-  let b3 = (k3 ^ (k3 >> 16u)) & 15u;
-
-  let u0 = select(x0.y, x0.x, b0 < 8u);
-  let v0 = select(select(x0.z, x0.x, b0 == 12u || b0 == 14u), x0.y, b0 < 4u);
-  let d0 = select(u0, -u0, (b0 & 1u) != 0u) + select(v0, -v0, (b0 & 2u) != 0u);
-
-  let u1 = select(x1.y, x1.x, b1 < 8u);
-  let v1 = select(select(x1.z, x1.x, b1 == 12u || b1 == 14u), x1.y, b1 < 4u);
-  let d1 = select(u1, -u1, (b1 & 1u) != 0u) + select(v1, -v1, (b1 & 2u) != 0u);
-
-  let u2 = select(x2.y, x2.x, b2 < 8u);
-  let v2 = select(select(x2.z, x2.x, b2 == 12u || b2 == 14u), x2.y, b2 < 4u);
-  let d2 = select(u2, -u2, (b2 & 1u) != 0u) + select(v2, -v2, (b2 & 2u) != 0u);
-
-  let u3 = select(x3.y, x3.x, b3 < 8u);
-  let v3 = select(select(x3.z, x3.x, b3 == 12u || b3 == 14u), x3.y, b3 < 4u);
-  let d3 = select(u3, -u3, (b3 & 1u) != 0u) + select(v3, -v3, (b3 & 2u) != 0u);
-
-  let m = max(vec4<f32>(0.6) - vec4<f32>(dot(x0, x0), dot(x1, x1), dot(x2, x2), dot(x3, x3)), vec4<f32>(0.0));
-  let m2 = m * m;
-  let m4 = m2 * m2;
-  return dot(m4, vec4<f32>(d0, d1, d2, d3)) * 32.0;
-}
-`))
 
 /**
  * Exact FP32 GLSL ES 3.00 twin of `simplex3F16` (`src/core/shaderF16.ts`) with explicit `highp`

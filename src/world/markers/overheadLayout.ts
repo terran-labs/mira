@@ -3,7 +3,7 @@ import type { Game } from '../../core/Game'
 import { CLEAR_LIFT_MAX, localMarkerLift, ownMarkerClear, REMOTE_LIFT, stepOwnMarker, type OwnMarker } from '../../net/itMarkerRules'
 import { renderedEnvelope } from '../../ui/nameplates/anchors'
 import type { Vehicle } from '../../vehicles/Vehicle'
-import { EMBLEM_RADIUS } from './glyphs'
+import { EMBLEM_DEPTH, EMBLEM_RADIUS } from './glyphs'
 import type { Hologram } from './hologram'
 
 const layouts = new WeakMap<Game, OverheadLayout>()
@@ -82,12 +82,14 @@ class OverheadLayout {
     const guide = this.driver === v && this.guide?.visible ? this.guide : null
     let limit = floor
     if (guide) {
-      // Tangent from the camera to the compass bounding sphere, evaluated at
-      // the upright emblem's plane. World separation alone fails in a steep orbit.
+      // The upper tangent to the dart must clear both faces of the diamond.
+      // Which face is higher on screen changes with the camera pitch.
       const lift = guide.position.y - this.foot.y
       const r = this.guideRadius
       const angle = Math.atan2(lift - rise, back) + Math.asin(Math.min(1, r / Math.hypot(back, lift - rise)))
-      const tangent = angle < Math.PI / 2 ? rise + back * Math.tan(angle) : Infinity
+      const slope = Math.tan(angle)
+      const tangent = angle < Math.PI / 2 && back > EMBLEM_DEPTH
+        ? rise + back * slope + EMBLEM_DEPTH * Math.abs(slope) : Infinity
       limit = Math.max(lift + r, tangent) + EMBLEM_RADIUS + 0.08
     }
     const last = this.carrier === v ? this.emblem : null

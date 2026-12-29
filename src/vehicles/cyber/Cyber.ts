@@ -1001,6 +1001,7 @@ export class Cyber extends Vehicle {
       }
 
       grounded++
+      if (target) this.wheelSupportBody = target
       const dropNow = clamp(bestDrop, 0, travel + droop)
       this.drop[i] = dropNow
       // Only the spring sees the launch offset. The drawn wheel keeps its actual contact.
@@ -1117,7 +1118,7 @@ export class Cyber extends Vehicle {
 
     // Rim speed + liquid state coupling (feeds Boat Mode water paddling, lava crawl, and generic water FX).
     const liqKind = this.terrain.liquidKindAt?.(p.x, p.z) ?? null
-    const liqY = this.terrain.liquidHeightAt?.(p.x, p.z) ?? -Infinity
+    const liqY = this.terrain.liquidHeightAt?.(p.x, p.z, p.y) ?? -Infinity
     const inLiquidNow = (liqKind === 'water' || liqKind === 'lava') && liqY > p.y - this.restHeight()
     const recentContact = this.liquidState.hull.mean > 0 || this.liquidState.wasImmersed
     this.inLiquid = inLiquidNow || (recentContact && liqKind !== null && inHullBand(p.y, liqY))
@@ -1464,7 +1465,7 @@ export class Cyber extends Vehicle {
   }
 
   private nearSurface(px: number, py: number, pz: number): boolean {
-    const liquid = this.terrain.liquidHeightAt?.(px, pz) ?? -Infinity
+    const liquid = this.terrain.liquidHeightAt?.(px, pz, py) ?? -Infinity
     const under = Math.max(this.terrain.heightAt(px, pz), Number.isFinite(liquid) ? liquid : -Infinity)
     return py - under < this.restHeight() + 1
   }

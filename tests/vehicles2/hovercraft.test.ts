@@ -222,6 +222,28 @@ describe('hovercraft repulsor pads', () => {
     v.dispose(); h.world.free()
   })
 
+  it.each(['water', 'lava'] as const)('keeps the pads on %s under a cave roof', kind => {
+    const h = harness(9.81, false)
+    h.terrain.heightAt = () => 40
+    h.terrain.supportBelow = () => -10
+    h.terrain.liquidKindAt = () => kind
+    h.terrain.liquidHeightAt = () => 0
+    const v = new Hovercraft(h.game, h.terrain, new T.Vector3(0, 2, 0))
+    v.isLocal = false
+    v.input.y = 1
+    try {
+      h.step(v, 150)
+      const p = v.body.translation()
+      expect(p.z).toBeLessThan(0)
+      expect(p.y).toBeGreaterThan(0)
+      expect(p.y).toBeLessThan(hoverPadRange.value)
+      expect(v.wheelsGrounded).toBeGreaterThan(0)
+    } finally {
+      v.dispose()
+      h.world.free()
+    }
+  })
+
   it('rides over deep liquid on its pads, its hull clear of the surface', () => {
     params.set('hover.stunts', 1)
     const h = harness(9.81, false); h.terrain.heightAt = () => -30; h.terrain.liquidHeightAt = () => 5

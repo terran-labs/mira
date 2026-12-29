@@ -4,7 +4,7 @@
  */
 import { afterEach, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
-import { GOVERNOR, LEVELS, QualityController, QualityGovernor, RENDER_RESOLUTION, RESOLUTION_KEY, RESOLUTION_LADDER, buildLadder, maxPixelRatio, renderResolution, type QualityLevel } from '../../src/core/quality'
+import { GOVERNOR, LEVELS, QualityController, QualityGovernor, RENDER_RESOLUTION, RESOLUTION_KEY, RESOLUTION_LADDER, RUNG_TIMING, TAAU_HIGH_DPR_FLOOR, buildLadder, maxPixelRatio, renderResolution, type QualityLevel } from '../../src/core/quality'
 
 const LEVEL_LIST = [0, 1, 2, 3, 4, 5] as QualityLevel[]
 const DPRS = [0.75, 1, 1.25, 1.5, 2, 3]
@@ -86,6 +86,62 @@ it('accepts only 50% to 100% in steps, and treats anything else as Auto', () => 
   expect(renderResolution(0.75)).toBe(0.75); expect(renderResolution('0.6')).toBe(0.6)
   expect(renderResolution(0.2)).toBe(0.5); expect(renderResolution(4)).toBe(1); expect(renderResolution(0.73)).toBe(0.75)
   for (const junk of [null, undefined, '', 'auto', NaN, 0, -1, {}]) expect(renderResolution(junk)).toBeNull()
+})
+
+// #1459. Pinned Desktop High on the M5, after a 120 Hz loading probe.
+function desktopHigh(frameCap: number) {
+  const g = new QualityGovernor({ level: 3, levelPinned: true, devicePixelRatio: 2, viewportPixels: 2865 * 1491,
+    frameCap, maxRatio: 2, terrainAuto: true, taauAuto: true })
+  g.setPostActive(true)
+  for (let i = 0; i < 125; i++) g.noteInterval(1000 / 120)
+  for (let i = 0; i < 2000; i++) g.sample(25)
+  expect(g.rung).toBe(g.ladder.length - 1)
+  return g
+}
+
+it.each([60, 0])('recovers Desktop High one step at a time at 60 fps after a faster probe (cap %i)', frameCap => {
+  const g = desktopHigh(frameCap)
+  expect(g.settings.pixelRatio).toBeGreaterThanOrEqual(1)
+  expect(g.settings.pixelRatio).toBeLessThan(LEVELS[3].pixelRatio)
+  const floor = g.rung
+  for (let i = 0; i < 1200; i++) g.sample(1000 / 45)
+  expect(g.rung).toBe(floor)
+  for (let i = 0; i < 60 * 120 && !g.boosted; i++) {
+    const previous = g.rung
+    if (g.sample(i % 60 < 5 ? 17.3 : 16.7)) expect(g.rung).toBe(previous - 1)
+  }
+  expect(g.boosted).toBe(true)
+  expect(g.settings.post).toBe(1)
+  expect(g.level).toBe(3)
+})
+
+it.each([60, 0])('restores the Auto base and climbs back to native after manual 100% and failed retries (cap %i)', frameCap => {
+  const g = desktopHigh(frameCap)
+  const floor = g.rung
+  for (let attempt = 0; attempt < 4; attempt++) {
+    for (let i = 0; i < 60 * 50 && g.rung === floor; i++) g.sample(16.7)
+    expect(g.rung).toBe(floor - 1)
+    for (let i = 0; i < 400 && g.rung !== floor; i++) g.sample(25)
+    expect(g.rung).toBe(floor)
+  }
+  expect(g.climbWaitMs()).toBeGreaterThan(RUNG_TIMING.resolution.climbMs)
+  expect(g.climbWaitMs()).toBeLessThanOrEqual(GOVERNOR.maxRecoveryBackoff * RUNG_TIMING.resolution.climbMs)
+  g.setResolution(1)
+  expect(g.settings).toMatchObject({ pixelRatio: 2, post: 0, taauScale: TAAU_HIGH_DPR_FLOOR })
+  for (let i = 0; i < 600; i++) g.sample(16.7)
+  g.setResolution(null)
+  expect(g.settings).toEqual(g.ladder[g.startRung()])
+  expect(g.settings).toMatchObject({ pixelRatio: LEVELS[3].pixelRatio, post: 1 })
+  expect(g.levelPinned).toBe(true)
+  // The first boost can still be below native. Replay the reported draws through the last output step.
+  for (let i = 0; i < 60 * 60 && g.settings.pixelRatio < g.devicePixelRatio; i++) {
+    g.sample(i % 60 < 5 ? 17.3 : 16.7)
+  }
+  expect(g.settings.pixelRatio).toBe(g.devicePixelRatio)
+  expect(g.level).toBe(3)
+  for (let i = 0; i < 2000; i++) g.sample(25)
+  expect(g.rung).toBe(floor)
+  expect(g.climbWaitMs()).toBe(RUNG_TIMING.resolution.climbMs)
 })
 
 afterEach(() => { vi.unstubAllGlobals(); params.set('gfx.auto', true) })

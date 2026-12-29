@@ -261,7 +261,7 @@ body #mira-build-notice:hover, body .build-banner:hover { border-color: rgb(230 
 .mira-shell.exploration-ui .lobby-panels > section { max-width: 520px; }
 .mira-shell.exploration-ui :is(.lobby-panels > section, .in-play-about) h2 { font: 500 13px/1.2 system-ui, sans-serif; letter-spacing: .26em; text-indent: .26em; text-transform: uppercase; color: var(--s3-ink); }
 
-/* Inspector.fit shares clientHeight between the cards, so reserve shadow room only inline. */
+/* The scrolling stack clips shadows on both axes. Offset the padding with equal negative margins. */
 .mira-shell.exploration-ui .world-inspector .wi-cards { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings) {
   gap: 8px;
@@ -273,9 +273,16 @@ body #mira-build-notice:hover, body .build-banner:hover { border-color: rgb(230 
   margin: 0 calc(-1 * var(--wi-shadow-bleed-x));
   gap: 8px;
 }
-@media (max-width: 700px) {
-  .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings) > .wi-cards {
-    --wi-shadow-bleed-x: 10px;
+html[data-glass-material="holodeck"] .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings, .is-single) > .wi-cards {
+  --wi-shadow-bleed-y: 12px;
+  padding-block: var(--wi-shadow-bleed-y);
+  margin-block: calc(-1 * var(--wi-shadow-bleed-y));
+}
+/* Landscape touch lists already extend through the bottom safe area. */
+@media (max-height: 500px) and (orientation: landscape) {
+  html[data-glass-material="holodeck"] .mira-shell.exploration-ui.has-touch > .world-inspector:not(.is-single) > .wi-cards {
+    margin-bottom: 0;
+    padding-bottom: var(--safe-bottom, env(safe-area-inset-bottom, 0px));
   }
 }
 /* The foot only docks what comes and goes (the update chip, a slow-frames suggestion); empty, it
@@ -492,6 +499,10 @@ html .mira-shell.exploration-ui .world-inspector .wi-world-actions button.panel-
 .mira-shell.exploration-ui .world-inspector .wi-registry + .wi-group {
   border-top: 1px solid transparent;
   border-image: var(--rule) 1;
+}
+/* Keep the transparent spacer between Game folds without painting a rule. */
+.mira-shell.exploration-ui .world-inspector .wi-card[data-section="game"] .wi-group {
+  border-image: none;
 }
 .mira-shell.exploration-ui .world-inspector .wi-settings-actions {
   margin: 10px 0 0;

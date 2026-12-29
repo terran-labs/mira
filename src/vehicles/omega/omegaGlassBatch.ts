@@ -84,7 +84,7 @@ export function createOmegaGlassBatches(
 
 function createBatch(sources: ReturnType<typeof paneSource>, material: T.Material, closed: boolean) {
   const panes = sources.map((source, id) => ({
-    ...source, clip: source.rear && !closed, id, start: 0, end: 0, depth: 0, centre: new T.Vector3(),
+    ...source, driver: false, clip: source.rear && !closed, id, start: 0, end: 0, depth: 0, centre: new T.Vector3(),
   }))
   // One extra output triangle is sufficient for each triangle split by the wiper.
   const capacity = panes.reduce((sum, pane) => sum + pane.corners.length * (pane.clip ? 2 : 1), 0)
@@ -149,7 +149,7 @@ function createBatch(sources: ReturnType<typeof paneSource>, material: T.Materia
     cursor++
   }
 
-  function update() {
+  function update(door?: T.Vector3) {
     cursor = 0
     bounds.makeEmpty()
     for (const pane of panes) {
@@ -157,6 +157,12 @@ function createBatch(sources: ReturnType<typeof paneSource>, material: T.Materia
       for (const part of pane.chain) {
         if (part.matrixAutoUpdate) part.updateMatrix()
         matrix.multiply(part.matrix)
+      }
+      // Classify once at the home pose. Both the left front pane and
+      // mirror lamp travel with the door, even with the roof retracted.
+      if (door && pane.driver) {
+        matrix.elements[12] += door.x
+        matrix.elements[14] += door.z
       }
       normalMatrix.getNormalMatrix(matrix)
       const source = pane.geometry
@@ -197,6 +203,7 @@ function createBatch(sources: ReturnType<typeof paneSource>, material: T.Materia
       }
       pane.end = cursor
       paneBounds.getCenter(pane.centre)
+      if (!door) pane.driver = pane.centre.x < -.74 && pane.centre.z < .15 && pane.centre.z > -.95 && pane.centre.y < .88
       bounds.union(paneBounds)
     }
     bounds.getBoundingSphere(sphere)

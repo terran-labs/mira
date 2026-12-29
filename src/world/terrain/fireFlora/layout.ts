@@ -4,12 +4,14 @@ import { clearOfPlates, singerClearings } from '../../chime/sites'
 import { clipRiverAboveLevel, waterRiverLines } from '../../water/falls'
 import { nearCavern } from '../caves/cavernLayout'
 import { cavernMagmaPoolSurfaceAt } from '../caves/cavernShape'
-import { SEA_LEVEL } from '../generate'
+import { SEA_LEVEL, type TerrainData } from '../generate'
 import { lavaSurfaceAt } from '../lava'
 import { bankAt, bankMarginNow, clearOfBanks, type BankSources } from '../lavaBanks'
+import { keepPlants, laidOnceSteps, madeGround, roundStands, standing } from '../madeGround'
 import { rng, subSeed } from '../noise'
+import { ROAD_FLAT_HALF } from '../roadConstants'
 import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
-import type { HeightSampler } from '../sampler'
+import { HeightSampler } from '../sampler'
 import { permitsRoot } from '../surface'
 import { materializationPointOf } from '../spawn'
 import { springCavePoolSurfaceAt } from '../springCaveLayout'
@@ -30,6 +32,10 @@ export interface FireSite {
   yaw: number
 }
 
+/** Every lava river's planned channel, as something to keep off. */
+const channels = (data: TerrainData): BankSources =>
+  ({ worldSize: data.size, discs: [], strips: data.lava.rivers.map((r) => ({ points: r.points, half: r.width * 0.5 })) })
+
 /** Metres between a plant and the lava. Every bank look keeps less, so only a player's own slider for it can ask for more. */
 export const FIRE_BANK_MARGIN = 4
 
@@ -46,7 +52,8 @@ interface FireBaseGround {
   banks: BankSources
 }
 
-const baseGroundCache = new WeakMap<HeightSampler, FireBaseGround>()
+/** By the world and not by the sampler: the game keeps one sampler and hands it the new world's ground (`ProceduralTerrain`). */
+const baseGroundCache = new WeakMap<TerrainData, FireBaseGround>()
 
 /**
  * Fire's own base-sea liquid surface and lava banks (at `SEA_LEVEL = 0`), matching
@@ -55,12 +62,13 @@ const baseGroundCache = new WeakMap<HeightSampler, FireBaseGround>()
  * Planning against this fixed baseline guarantees every client — early host or late joiner —
  * builds the exact same Fire forest regardless of live `world.lavaAltitude`.
  */
-export function fireBaseGround(sampler: HeightSampler, sea = SEA_LEVEL): FireBaseGround {
+export function fireBaseGround({ data }: Pick<HeightSampler, 'data'>, sea = SEA_LEVEL): FireBaseGround {
   if (sea === SEA_LEVEL) {
-    const cached = baseGroundCache.get(sampler)
+    const cached = baseGroundCache.get(data)
     if (cached) return cached
   }
-  const { data } = sampler, { lava, settings, size } = data, hot = settings.dry ? -Infinity : sea
+  // A sampler of its own: the caller's may be reading another world by the time `liquid` is asked.
+  const sampler = new HeightSampler(data), { lava, settings, size } = data, hot = settings.dry ? -Infinity : sea
   const lines = waterRiverLines(data, sampler, sea)
   const seated = Boolean(settings.riverSeating) && !settings.waterwaysV2
   const strips = lava.rivers.flatMap((r, i) => {
@@ -76,7 +84,7 @@ export function fireBaseGround(sampler: HeightSampler, sea = SEA_LEVEL): FireBas
       springCavePoolSurfaceAt(data.caves, x, z, lavaSurfaceAt(lava, x, z, sea, lines, seated ? sampler.heightAt(x, z) : undefined)))
   }
   const ground = { liquid, banks }
-  if (sea === SEA_LEVEL) baseGroundCache.set(sampler, ground)
+  if (sea === SEA_LEVEL) baseGroundCache.set(data, ground)
   return ground
 }
 
@@ -90,22 +98,65 @@ export function firePlantStack(p: FireSite) {
   })
 }
 
+const growsFire = ({ settings }: TerrainData): boolean => isFeaturePermitted(resolveBiomeContext({ settings }), 'flora:fire-flora')
+
+/** `grottos`: the mushrooms the world was made with (Grottos.laid), so one a stroke has removed shifts nothing here. */
 interface FireOptions { grottos?: readonly GrottoSite[]; unfiltered?: boolean }
 
-/** Reservations are local to this layout. These plants never enter the physics forest. */
+const wide = (p: FireSite) => fireRadius(p.kind, p.scale)
+
+/** The plants a Fire world was made with: nothing a player pours or digs takes one from this list. */
+export const fireLaid = (now: HeightSampler, options: FireOptions = {}): FireSite[] => drain(fireLaidSteps(now, options))
+
+/** `fireLaid`, a grove at a time (#866). */
+export const fireLaidSteps = (now: HeightSampler, options: FireOptions = {}): Generator<SliceStep, FireSite[]> =>
+  laidOnceSteps(now, `fire ${!!options.unfiltered} ${roundStands(options.grottos)}`, () => layFire(madeGround(now), options))
+
+/** By the world: the plants no lava poured since has taken, and the list they were asked of. */
+const dry = new WeakMap<TerrainData, { laid: readonly FireSite[]; left: FireSite[] }>()
+
+/** `clearOfBanks` for the plants the world was made with, a few at a time, and once for its forest and the animals that live in it (#542). */
+function* clearOfLava(data: TerrainData, laid: readonly FireSite[], ...lava: BankSources[]): Generator<SliceStep, FireSite[]> {
+  const known = dry.get(data)
+  if (known?.laid === laid) return known.left
+  const left: FireSite[] = []
+  for (let i = 0; i < laid.length; i += 32) {
+    if (i) yield
+    left.push(...clearOfBanks(laid.slice(i, i + 32), wide, FIRE_BANK_MARGIN, ...lava))
+  }
+  dry.set(data, { laid, left })
+  return left
+}
+
+/** The plants of a Fire world, on its ground as it now is (madeGround.ts). Lava poured since takes what stands in its way. */
 export function fireSites(sampler: HeightSampler, liquid: (x: number, z: number) => number, banks: BankSources,
   margin = bankMarginNow(), options: FireOptions = {}) {
   return drain(fireSiteSteps(sampler, liquid, banks, margin, options))
 }
 
 /** `fireSites`, a grove at a time (#866). */
-export function* fireSiteSteps(sampler: HeightSampler, _liquid: (x: number, z: number) => number, banks: BankSources,
+export function* fireSiteSteps(now: HeightSampler, _liquid: (x: number, z: number) => number, banks: BankSources,
   margin: number, options: FireOptions = {}): Generator<SliceStep, FireSite[]> {
+  if (!growsFire(now.data)) return []
+  const laid = yield* fireLaidSteps(now, options), made = madeGround(now), planned = channels(now.data)
+  // A player's wider bank hides plants only after everyone has planned the same forest.
+  const sees = (left: FireSite[]) => margin > FIRE_BANK_MARGIN ? clearOfBanks(left, wide, margin, banks, planned) : left
+  keepPlants(now.data, 'fire', laid, p => FIRE_BANK_MARGIN + wide(p))
+  if (made === now) return sees(laid)
+  const here = fireBaseGround(now), before = fireBaseGround(made)
+  const left = yield* clearOfLava(now.data, laid, here.banks, planned)
+  return sees(standing(now, 'fire', (x, z, world) => (world === now.data ? here : before).liquid(x, z), left, p => ({
+    radius: FIRE_BANK_MARGIN + wide(p), up: tallPlant(p.kind) ? 0.85 : 0.93, dry: FIRE_SEA_CLEARANCE, road: ROAD_FLAT_HALF + wide(p) + Math.max(3, now.data.cell * 0.75),
+  })))
+}
+
+/** Reservations are local to this layout. These plants never enter the physics forest. */
+function* layFire(sampler: HeightSampler, options: FireOptions): Generator<SliceStep, FireSite[]> {
   // Consume the original seeded sequence before clearing the new portals.
   const actual = sampler.data
   const data = actual.firePlantingSites ? { ...actual, caverns: actual.firePlantingSites } : actual
   const sites: FireSite[] = []
-  if (!isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'flora:fire-flora')) return sites
+  if (!growsFire(data)) return sites
   const { size, layout, lava } = data
   // Plan every player's Fire forest against Fire's own base sea level (SEA_LEVEL = 0) so early
   // and late joiners always get the same plants in the same places (#1247). Submerged trees are
@@ -134,11 +185,7 @@ export function* fireSiteSteps(sampler: HeightSampler, _liquid: (x: number, z: n
   for (const river of lava.rivers) if (river.source) reserve(river.source, river.source.radius + FIRE_BANK_MARGIN)
   for (const pool of lava.pools) reserve(pool, pool.radius + FIRE_BANK_MARGIN)
   if (lava.lake) reserve(lava.lake, lava.lake.radius + FIRE_BANK_MARGIN)
-  const planned = {
-    worldSize: size,
-    discs: [],
-    strips: lava.rivers.map((r) => ({ points: r.points, half: r.width * 0.5 })),
-  }
+  const planned = channels(data)
   const normal = { x: 0, y: 1, z: 0 },
     hit = { distance: 0, dirX: 0, dirZ: 0, surface: 0 }
   function rooted(x: number, z: number, tall: boolean, radius: number) {
@@ -231,9 +278,7 @@ export function* fireSiteSteps(sampler: HeightSampler, _liquid: (x: number, z: n
     return paths.every(c => (p.x-c.x)**2 + (p.z-c.z)**2 >= (c.radius+reach)**2)
   }
   const wild = paths.length ? clear.filter(besidePaths) : clear
-  // A player's wider bank hides plants only after everyone has planned the same forest.
-  const sees = (left: FireSite[]) => margin > FIRE_BANK_MARGIN ? clearOfBanks(left, p => fireRadius(p.kind, p.scale), margin, banks, planned) : left
-  if (options.unfiltered) return sees(wild)
+  if (options.unfiltered) return wild
 
   const space = new PlantSpace(size)
   reserveMushrooms(space, options.grottos ?? [], data.seed)
@@ -249,5 +294,5 @@ export function* fireSiteSteps(sampler: HeightSampler, _liquid: (x: number, z: n
       return next
     },
   }
-  return sees(yield* seatSteps(wild, landKinds.fire, p => p.kind, firePlantStack, space, slide))
+  return yield* seatSteps(wild, landKinds.fire, p => p.kind, firePlantStack, space, slide)
 }

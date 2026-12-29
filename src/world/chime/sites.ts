@@ -8,6 +8,10 @@
  * is read, so every player finds the same plates whenever they arrive. In particular the lava is
  * taken at the level the world was generated at (0), not where it stands now: a host who raises it
  * floods the plates where they are, as it floods the bases and the arches.
+ *
+ * In a world somebody has shaped they are still read from the world as it was made (#542). Searched
+ * again on the ground as it now is, one spoiled row would deal the others and the singer's home
+ * afresh. So a stroke never moves a word: each row is only asked whether its ground still takes it.
  */
 import { wrapCoord, wrapDistance } from '../../../shared/wrap'
 import { drain, type SliceStep } from '../../core/sliced'
@@ -15,11 +19,12 @@ import type { TerrainStaticObstacle } from '../Terrain'
 import { nearCavern } from '../terrain/caves/cavernLayout'
 import type { TerrainData } from '../terrain/generate'
 import { lavaSurfaceAt } from '../terrain/lava'
+import { builtOn, keepPlants } from '../terrain/madeGround'
 import { kalraithObsidianZone } from '../terrain/regionalGeology'
 import { HeightSampler } from '../terrain/sampler'
 import { materializationPointOf } from '../terrain/spawn'
 import { classifySurface, sampleGrid } from '../terrain/surface'
-import { CHIME_RADIUS, CHIME_STEP, CHIME_STRIDES, chimeOccupancy, singerSearch, type SingerPlace } from './singer'
+import { CHIME_RADIUS, CHIME_STEP, CHIME_STRIDES, chimeOccupancy, singerOn, singerSearch, type SingerPlace } from './singer'
 
 /** The Fire world's look index (regionalGeology.ts LOOK_KALRAITH). */
 const LOOK_FIRE = 0
@@ -40,11 +45,19 @@ interface Point { x: number; y: number; z: number }
 export interface Drum extends Point { radius: number }
 export interface Stone extends Drum { height: number; fork: boolean }
 export interface ChoirSeat extends Point { yaw: number; age: 'adult' | 'elder' | 'child' }
+/** One word. `plates` is empty where shaped ground no longer takes the row: it keeps its place in the list, which says what it writes. */
 export interface ChimeSite extends Point {
   yaw: number
   plates: Drum[]
   sanctuary?: { stones: Stone[]; choir: ChoirSeat[] }
 }
+/** Metres round the middle of a row, and round the singer's home, inside which the ground decides whether they stand. */
+const ROW_REACH = 18, SINGER_REACH = 10
+/** The most one end of a row may stand above the other, metres. */
+const ROW_FALL = 1.2
+/** The same round the middle of a court, and how much its ground may bend, metres: its stones stand as deep in it as that and more. */
+export const COURT_REACH = 20
+const COURT_GIVE = 0.25
 
 /** Radius that covers a plate's rounded corners, for steering close by. */
 const PLATE_REACH = 1.5
@@ -106,8 +119,11 @@ function planFor(data: TerrainData | undefined): Plan | undefined {
 /** The search, a few tries at a time (#866), before anything asks for its result. */
 export function* chimeSearchSteps(data: TerrainData): Generator<SliceStep, void> {
   if (data.settings.look !== LOOK_FIRE || found.has(data)) return
-  const plan = yield* search(data)
-  if (!found.has(data)) found.set(data, plan)
+  const laid = data.made && planFor(data.made), plan = laid ? onShaped(laid, data, data.made!) : yield* search(data)
+  if (found.has(data)) return
+  found.set(data, plan)
+  // A player's piece that reaches any of it has the world made again, for the row to be put away (#542).
+  if (!laid) keepPlants(data, 'chime', [...plan.sites.flatMap(roomOf), ...lanesOf(plan.home)], at => at.radius)
 }
 
 /** Where this world's words stand. Empty on any world but Fire, and on a Fire world with no level glass. */
@@ -121,7 +137,17 @@ export function singerPlace(data: TerrainData): SingerPlace | undefined {
 
 /** One disc encloses each path, from home to the last planted foot. */
 export function singerClearings(data: TerrainData) {
-  const place = singerPlace(data)
+  return lanesOf(singerPlace(data))
+}
+
+/** What a word needs free of a player's pieces: each plate, and of a court its stones and where its choir sits. */
+const roomOf = ({ plates, sanctuary }: ChimeSite): { x: number; z: number; radius: number }[] => [
+  ...plates.map(({ x, z, radius }) => ({ x, z, radius: Math.max(PLATE_REACH, radius) })),
+  ...(sanctuary?.stones ?? []).map(({ x, z, radius }) => ({ x, z, radius })),
+  ...(sanctuary?.choir ?? []).map(({ x, z }) => ({ x, z, radius: CHIME_RADIUS })),
+]
+
+function lanesOf(place: SingerPlace | undefined): { x: number; z: number; radius: number }[] {
   if (!place) return []
   const { x, z, yaw } = place
   const half = CHIME_STEP * CHIME_STRIDES
@@ -145,6 +171,96 @@ function taken(data: TerrainData, arrival: { x: number; z: number }): (x: number
   return (x, z) => occupied.overlaps(x, z, PLATE_REACH, 2) || nearCavern(data, x, z, 8 + PLATE_REACH)
 }
 
+/** What a row asks of the ground, in the world as it was made and as somebody has since shaped it. */
+function reading(data: TerrainData, sampler: HeightSampler) {
+  const normal = { x: 0, y: 1, z: 0 }
+  const lava = (x: number, z: number): number => lavaSurfaceAt(data.lava, x, z, LAVA_LEVEL)
+  const roadDistance = (x: number, z: number): number => sampleGrid(data, data.roadDist, x, z)
+  // The game's own rule for obsidian underfoot, on the world as it was generated.
+  const isGlass = (x: number, z: number): boolean => {
+    const obsidianZone = kalraithObsidianZone(x, z, data.size)
+    if (!(obsidianZone > 0.55)) return false
+    const height = sampler.heightAndNormalAt(x, z, normal)
+    return classifySurface({
+      look: LOOK_FIRE, slope: 1 - normal.y, height, sea: LAVA_LEVEL, lavaSea: true, snowHeight: 1e6,
+      volcanic: sampleGrid(data, data.volcanic, x, z), roadDist: roadDistance(x, z), madeRoad: false, obsidianZone,
+    }) === 'glass'
+  }
+  /** The ground a plate stands on, or undefined where none can. */
+  function seat(px: number, pz: number): number | undefined {
+    const py = sampler.heightAt(px, pz)
+    if (!Number.isFinite(py) || !isGlass(px, pz) || roadDistance(px, pz) < 9) return
+    // Level under the whole plate, and dry: no lava under it or lapping its foot.
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * Math.PI * 2
+      const sx = px + Math.cos(a) * PLATE_HALF * 1.3, sz = pz + Math.sin(a) * PLATE_HALF * 1.3, sy = sampler.heightAt(sx, sz)
+      if (!Number.isFinite(sy) || Math.abs(sy - py) > 0.3 || lava(sx, sz) > sy - 1) return
+    }
+    return py
+  }
+  /** Whether anything molten lies within a few plates' width of a row. */
+  function molten(x: number, z: number): boolean {
+    for (let k = 0; k < 16; k++) {
+      const a = (k / 16) * Math.PI * 2, r = k % 2 ? 9 : 14, sx = x + Math.cos(a) * r, sz = z + Math.sin(a) * r
+      if (lava(sx, sz) > sampler.heightAt(sx, sz) - 0.4) return true
+    }
+    return false
+  }
+  return { lava, roadDistance, isGlass, seat, molten }
+}
+
+/** Whether the ground within `reach` metres of a place, or its way to a road, is not as the world was made. No row stands near the seam. */
+function shapedNear(data: TerrainData, made: TerrainData, x: number, z: number, reach: number): boolean {
+  const n = data.resolution, half = data.size / 2, at = (v: number) => Math.min(n - 1, Math.max(0, Math.round((v + half) / data.cell)))
+  for (let j = at(z - reach); j <= at(z + reach); j++) for (let i = at(x - reach); i <= at(x + reach); i++) {
+    const k = j * n + i
+    if (data.heights[k] !== made.heights[k] || data.roadDist[k] !== made.roadDist[k] || data.volcanic[k] !== made.volcanic[k]) return true
+  }
+  return false
+}
+
+/**
+ * A court on shaped ground rides with it in one piece, for its vault spans two of its stones. Undefined, and all of it put
+ * away, where the ground under it no longer lies as it did, or a road or lava comes too near.
+ */
+function courtOn(site: ChimeSite, sampler: HeightSampler, made: HeightSampler, { lava, roadDistance }: ReturnType<typeof reading>): ChimeSite | undefined {
+  const { stones, choir } = site.sanctuary!, risen = (x: number, z: number) => sampler.heightAt(x, z) - made.heightAt(x, z)
+  const lift = risen(site.x, site.z)
+  const stands = ({ x, z }: Point, radius: number): boolean => {
+    if (roadDistance(x, z) < 8) return false
+    for (let k = 0; k < 9; k++) {
+      const a = (k / 8) * Math.PI * 2, r = k < 8 ? radius : 0, px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r
+      if (!(Math.abs(risen(px, pz) - lift) <= COURT_GIVE) || lava(px, pz) > sampler.heightAt(px, pz) - 1) return false
+    }
+    return true
+  }
+  if (![...site.plates, ...stones].every(p => stands(p, p.radius)) || !choir.every(p => stands(p, CHIME_RADIUS))) return
+  if (lift === 0) return site
+  const up = <T extends Point>(p: T): T => ({ ...p, y: p.y + lift })
+  return { ...up(site), plates: site.plates.map(up), sanctuary: { stones: stones.map(up), choir: choir.map(up) } }
+}
+
+/** The same words and singer on ground somebody has shaped or built on. A row rides up or down with it, and is put away where it no longer stands. */
+function onShaped(plan: Plan, data: TerrainData, made: TerrainData): Plan {
+  const sampler = new HeightSampler(data), before = new HeightSampler(made), ground = reading(data, sampler)
+  const builtIn = (at: { x: number; z: number; radius: number }): boolean => builtOn(data, at.x, at.z, at.radius)
+  const sites = plan.sites.map((site): ChimeSite => {
+    if (roomOf(site).some(builtIn)) return { ...site, plates: [], sanctuary: undefined }
+    if (!shapedNear(data, made, site.x, site.z, site.sanctuary ? COURT_REACH : ROW_REACH)) return site
+    if (site.sanctuary) return courtOn(site, sampler, before, ground) ?? { ...site, plates: [], sanctuary: undefined }
+    const plates = site.plates.flatMap(plate => {
+      const y = ground.seat(plate.x, plate.z)
+      return y === undefined ? [] : [{ ...plate, y }]
+    })
+    const heights = plates.map(p => p.y), high = Math.max(...heights)
+    if (plates.length < site.plates.length || high - Math.min(...heights) > ROW_FALL || ground.molten(site.x, site.z)) return { ...site, plates: [] }
+    return { ...site, y: high, plates }
+  })
+  const { home } = plan
+  if (!home || !sites[home.site].plates.length || lanesOf(home).some(builtIn)) return { sites }
+  return { sites, home: shapedNear(data, made, home.x, home.z, SINGER_REACH) ? singerOn(data, sampler, home) : home }
+}
+
 function* search(data: TerrainData): Generator<SliceStep, Plan> {
   const sites: ChimeSite[] = []
   const size = data.size, half = size * 0.5 - SEAM_MARGIN
@@ -153,19 +269,7 @@ function* search(data: TerrainData): Generator<SliceStep, Plan> {
   yield
   const blocked = taken(data, from), next = seeded(data.seed)
   yield
-  const normal = { x: 0, y: 1, z: 0 }
-  const lava = (x: number, z: number): number => lavaSurfaceAt(data.lava, x, z, LAVA_LEVEL)
-  const roadDistance = (x: number, z: number): number => sampleGrid(data, data.roadDist, x, z)
-  // The game's own rule for obsidian underfoot, on the world as it was generated.
-  const isGlass = (x: number, z: number): boolean => {
-    const obsidianZone = kalraithObsidianZone(x, z, size)
-    if (!(obsidianZone > 0.55)) return false
-    const height = sampler.heightAndNormalAt(x, z, normal)
-    return classifySurface({
-      look: LOOK_FIRE, slope: 1 - normal.y, height, sea: LAVA_LEVEL, lavaSea: true, snowHeight: 1e6,
-      volcanic: sampleGrid(data, data.volcanic, x, z), roadDist: roadDistance(x, z), madeRoad: false, obsidianZone,
-    }) === 'glass'
-  }
+  const { lava, roadDistance, isGlass, seat, molten } = reading(data, sampler)
   // One inhabited court. The three outer drums teach the notes. The broad
   // centre drum plays their sum. Keep the east drum next to the original
   // singer so that shared encounter links still see a sign beside its face.
@@ -224,27 +328,16 @@ function* search(data: TerrainData): Generator<SliceStep, Plan> {
     // The row runs across the way the plates face.
     const rx = fz, rz = -fx
     const plates: ChimeSite['plates'] = []
-    let low = Infinity, high = -Infinity, ok = true
-    for (let i = 0; i < SITE_PLATES && ok; i++) {
+    let low = Infinity, high = -Infinity
+    for (let i = 0; i < SITE_PLATES; i++) {
       const off = (i - (SITE_PLATES - 1) / 2) * ROW_STEP + (i === SITE_PLATES - 1 ? 0.5 : -0.5) * WORD_GAP
-      const px = x + rx * off, pz = z + rz * off, py = sampler.heightAt(px, pz)
-      if (!Number.isFinite(py) || !isGlass(px, pz) || roadDistance(px, pz) < 9 || blocked(px, pz)) ok = false
-      // Level under the whole plate, and dry: no lava under it or lapping its foot.
-      for (let k = 0; k < 8 && ok; k++) {
-        const a = (k / 8) * Math.PI * 2
-        const sx = px + Math.cos(a) * PLATE_HALF * 1.3, sz = pz + Math.sin(a) * PLATE_HALF * 1.3, sy = sampler.heightAt(sx, sz)
-        if (!Number.isFinite(sy) || Math.abs(sy - py) > 0.3 || lava(sx, sz) > sy - 1) ok = false
-      }
+      const px = x + rx * off, pz = z + rz * off, py = seat(px, pz)
+      if (py === undefined || blocked(px, pz)) return
       low = Math.min(low, py); high = Math.max(high, py)
       plates.push({ x: px, y: py, z: pz, radius: PLATE_HALF })
     }
-    if (!ok || high - low > 1.2) return
-    // Nothing molten within a few plates' width either.
-    for (let k = 0; k < 16 && ok; k++) {
-      const a = (k / 16) * Math.PI * 2, r = k % 2 ? 9 : 14, sx = x + Math.cos(a) * r, sz = z + Math.sin(a) * r
-      if (lava(sx, sz) > sampler.heightAt(sx, sz) - 0.4) ok = false
-    }
-    if (ok) return { x, y: high, z, yaw: Math.atan2(fx, fz), plates }
+    if (high - low > ROW_FALL || molten(x, z)) return
+    return { x, y: high, z, yaw: Math.atan2(fx, fz), plates }
   }
   // Two passes: first beside a road, where a driver will pass; then anywhere the glass is level.
   for (let pass = 0; pass < 2 && sites.length < SITES_MOST; pass++) {

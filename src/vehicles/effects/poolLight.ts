@@ -8,8 +8,8 @@
  *     constants so the ground patch and everything standing in it agree;
  *   - PlantLighting & MattePlantLighting (vegBlend.ts): lights grass blades and flowers in the
  *     headlight cone with the same Lambert + wrapped tip lighting as HeadlightSpot;
- *   - AnimalLighting (coatLight.ts, #1233): can call the same `withPoolHeadlight` helper with
- *     `asPainted: true` so animals standing in a meadow are lit like the grass around them.
+ *   - LampLitLighting (coatLight.ts, #1233): lights every animal with `asPainted: true`, so animals
+ *     standing in a meadow are lit like the grass around them and their eyes and noses stay dark.
  *
  * Uses three renderGroup vec4 uniforms (zero texture samplers, zero runtime shader builds when
  * lamps come on at dusk). When real SpotLights are active or lamps are off, `intensity` is 0
@@ -18,7 +18,7 @@
 import * as T from 'three/webgpu'
 import {
   Fn, If, cameraViewMatrix, clamp, diffuseColor, dot, float, inverseSqrt, max, min, mix,
-  positionWorld, renderGroup, select, smoothstep, uniform, vec3, vec4,
+  normalView, positionWorld, renderGroup, select, smoothstep, uniform, vec3, vec4,
 } from 'three/tsl'
 import { LAMP_DARK_GAIN_MAX, headlightDarkGround, lampGroundGain } from './lampDarkGround'
 import {
@@ -261,6 +261,25 @@ export function withPoolHeadlight(
   })
 }
 
+/**
+ * Add Lambertian diffuse light from the active local fallback headlight pool (#1433) into
+ * `reflectedLight.directDiffuse`. Uses the shared renderGroup uniforms (zero extra texture
+ * samplers; skipped in one uniform branch by day, when lamps are off, or when real-time
+ * SpotLights are active).
+ */
+export function addPoolHeadlightDiffuse(
+  builder: T.NodeBuilder,
+  options?: PoolHeadlightOptions,
+): void {
+  const { reflectedLight } = (builder as unknown as { context: { reflectedLight: { directDiffuse: N } } }).context
+  const mat = (builder as unknown as { material?: { lampsAsPainted?: boolean } }).material
+  const asPainted = options?.asPainted ?? Boolean(mat?.lampsAsPainted)
+  withPoolHeadlight((lightDir, lightCol) => {
+    const nl = dot(normalView, lightDir).clamp()
+    reflectedLight.directDiffuse.addAssign(lightCol.mul(diffuseColor.rgb).mul(nl.mul(1 / Math.PI)))
+  }, { ...options, asPainted })
+}
+
 // ---------------------------------------------------------------------------------------
 // Pure JS twin of the shader math, for invariant tests and parity checks
 // ---------------------------------------------------------------------------------------
@@ -328,6 +347,31 @@ export function evalPoolLightColor(
   const gain = asPainted ? 1 : lampGroundGain(lum, darkGround)
   const scale = irradiance * gain
   return [POOL_BEAM_COLOUR.r * scale, POOL_BEAM_COLOUR.g * scale, POOL_BEAM_COLOUR.b * scale]
+}
+
+/** Pure JS twin of `addPoolHeadlightDiffuse`: Lambertian diffuse radiance added to a plant surface. */
+export function evalPoolDiffuseRadiance(
+  px: number,
+  py: number,
+  pz: number,
+  nx: number,
+  ny: number,
+  nz: number,
+  albedoR: number,
+  albedoG: number,
+  albedoB: number,
+  state: Readonly<PoolLightState> = activeState,
+  asPainted = false,
+  darkGround: number = headlightDarkGround.value,
+): [number, number, number] {
+  const sample = evalPoolLightAt(px, py, pz, state)
+  if (!(sample.irradiance > 0)) return [0, 0, 0]
+  const nLen = Math.hypot(nx, ny, nz) || 1
+  const nl = Math.max(0, (sample.dirX * nx + sample.dirY * ny + sample.dirZ * nz) / nLen)
+  if (!(nl > 0)) return [0, 0, 0]
+  const [lr, lg, lb] = evalPoolLightColor(sample.irradiance, albedoR, albedoG, albedoB, asPainted, darkGround)
+  const k = nl / Math.PI
+  return [albedoR * lr * k, albedoG * lg * k, albedoB * lb * k]
 }
 
 /** Pure JS twin of `GroundPools` ground patch radiance at a world point with normal (nx, ny, nz). */

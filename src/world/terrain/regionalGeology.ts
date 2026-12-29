@@ -82,6 +82,13 @@ export const BADLANDS_PROVINCE_COLORS = {
 
 /** Surface roughness targets for Kalraith obsidian glass and Badlands regional geologies. */
 export const KALRAITH_OBSIDIAN_GLOSS = 0.34
+/**
+ * How upright ground stands (its normal's height) where bare glass counts as a sheared face, and where it lies open; and how
+ * much of the sun's own highlight each keeps. An open slope throws a low sun straight at the driver and burned white from edge
+ * to edge; the wall over a cave did the same at noon (#898). The sky's reflection stays: without it the slope is black.
+ */
+export const GLASS_OPEN: readonly [number, number] = [0.55, 0.8]
+export const GLASS_FLASH = { sheared: 0.33, open: 0.07 } as const
 export const BADLANDS_ALKALI_ROUGHNESS = 0.68
 export const BADLANDS_BASALT_ROUGHNESS = 0.60
 

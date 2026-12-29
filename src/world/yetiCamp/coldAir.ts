@@ -7,46 +7,15 @@ import { fireNoise } from '../../vehicles/effects/sprites'
 import { hotExposureNode } from '../../vehicles/skins/hotExposure'
 import { coldAirGain } from '../coldAir'
 import type { CelebrationCycle } from '../creatures/celebrations'
+import { keepsake } from '../creatures/keepsakes'
 import { applyCurve } from '../curve'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { FESTIVE_CAMP_LAYOUT } from './celebration'
 import type { Ground } from './fire/hearth'
 
 /** Four centres in camp space. Draw only the prefix whose buildings are present. */
-export function createCampAir(ground: Ground) {
-  const positions: number[] = [], traits: number[] = [], slopes: number[] = [], coords: number[] = [], indices: number[] = []
-  function source(x: number, z: number, height: number, radius: number, yaw?: number) {
-    const start = positions.length / 3
-    const y = ground(x, z) + height
-    // Fade into the local snow plane without a depth texture, including on touch devices.
-    const dx = ground(x + .5, z) - ground(x - .5, z)
-    const dz = ground(x, z + .5) - ground(x, z - .5)
-    for (const v of [-1, 1]) for (const u of [-1, 1]) {
-      positions.push(x, y, z)
-      coords.push(u, v)
-      traits.push(radius, height, yaw === undefined ? 0 : Math.sin(yaw), yaw === undefined ? 0 : Math.cos(yaw))
-      slopes.push(dx, dz)
-    }
-    indices.push(start, start + 1, start + 2, start + 2, start + 1, start + 3)
-  }
-  source(0, 0, .94, 3.65)
-  const { leftTent, rightTent, presentHut } = FESTIVE_CAMP_LAYOUT
-  for (const { x, z, doorYaw, radius, height } of [leftTent, rightTent]) {
-    const reach = radius + .24
-    source(x + reach * Math.sin(doorYaw), z + reach * Math.cos(doorYaw), height * .24, 1.45, doorYaw)
-  }
-  const { x, z, angle, halfD, height } = presentHut
-  source(x + halfD * Math.sin(angle), z + halfD * Math.cos(angle), height * .43, 1.85, angle)
-
-  const g = new THREE.BufferGeometry()
-  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(coords, 2))
-  g.setAttribute('source', new THREE.Float32BufferAttribute(traits, 4))
-  g.setAttribute('slope', new THREE.Float32BufferAttribute(slopes, 2))
-  g.setIndex(indices)
-  g.computeBoundingSphere()
-  g.boundingSphere!.radius += 4
-
+/** The glow in the cold air. A family made again after a brush stroke keeps it (keepsakes.ts). */
+function airPaint() {
   const material = new THREE.MeshBasicNodeMaterial({
     name: 'Cold air', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false,
   })
@@ -84,6 +53,44 @@ export function createCampAir(ground: Ground) {
     })
     return light
   })()
+  return { material, strength, clock, dispose() { material.dispose() } }
+}
+
+export function createCampAir(ground: Ground) {
+  const positions: number[] = [], traits: number[] = [], slopes: number[] = [], coords: number[] = [], indices: number[] = []
+  function source(x: number, z: number, height: number, radius: number, yaw?: number) {
+    const start = positions.length / 3
+    const y = ground(x, z) + height
+    // Fade into the local snow plane without a depth texture, including on touch devices.
+    const dx = ground(x + .5, z) - ground(x - .5, z)
+    const dz = ground(x, z + .5) - ground(x, z - .5)
+    for (const v of [-1, 1]) for (const u of [-1, 1]) {
+      positions.push(x, y, z)
+      coords.push(u, v)
+      traits.push(radius, height, yaw === undefined ? 0 : Math.sin(yaw), yaw === undefined ? 0 : Math.cos(yaw))
+      slopes.push(dx, dz)
+    }
+    indices.push(start, start + 1, start + 2, start + 2, start + 1, start + 3)
+  }
+  source(0, 0, .94, 3.65)
+  const { leftTent, rightTent, presentHut } = FESTIVE_CAMP_LAYOUT
+  for (const { x, z, doorYaw, radius, height } of [leftTent, rightTent]) {
+    const reach = radius + .24
+    source(x + reach * Math.sin(doorYaw), z + reach * Math.cos(doorYaw), height * .24, 1.45, doorYaw)
+  }
+  const { x, z, angle, halfD, height } = presentHut
+  source(x + halfD * Math.sin(angle), z + halfD * Math.cos(angle), height * .43, 1.85, angle)
+
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(coords, 2))
+  g.setAttribute('source', new THREE.Float32BufferAttribute(traits, 4))
+  g.setAttribute('slope', new THREE.Float32BufferAttribute(slopes, 2))
+  g.setIndex(indices)
+  g.computeBoundingSphere()
+  g.boundingSphere!.radius += 4
+
+  const paint = keepsake('cold air', airPaint), { material, strength, clock } = paint
 
   const mesh = new THREE.Mesh(g, material)
   mesh.name = 'Cold air at the hearth'
@@ -102,7 +109,7 @@ export function createCampAir(ground: Ground) {
       unregisterAcrossWater(mesh)
       mesh.removeFromParent()
       g.dispose()
-      material.dispose()
+      paint.dispose()
     },
   }
 }

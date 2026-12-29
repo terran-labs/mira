@@ -70,9 +70,12 @@ html[data-glass-material="flat"] {
   --button-held-on-fill: color-mix(in srgb, white 44%, var(--interface-tint));
   --button-on-ring: inset 0 0 0 1.5px rgb(255 255 255 / .9);
 }
-html[data-glass-material="flat"] .liquid-glass:hover:not(:disabled) {
-  background: color-mix(in srgb, white 12%, var(--interface-tint));
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .34), 0 0 10px rgb(255 255 255 / .09);
+/* Hover never covers a lit or held look, and stays off touch, where it sticks to the last button tapped (#1353). */
+@media (hover: hover) {
+  html[data-glass-material="flat"] .liquid-glass:hover:not(:disabled, [aria-pressed="true"], .is-current, :active, .held) {
+    background: color-mix(in srgb, white 12%, var(--interface-tint));
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / .34), 0 0 10px rgb(255 255 255 / .09);
+  }
 }
 html[data-glass-material="flat"] .liquid-glass:is(:active, .held) { background: var(--button-held-fill); }
 html[data-glass-material="flat"] .liquid-glass:is([aria-pressed="true"], .is-current) { background: var(--button-on-fill); box-shadow: var(--button-on-ring); }
@@ -166,6 +169,7 @@ html[data-glass-material="flat"] #lobby-settings.liquid-glass {
   background: var(--interface-tint);
   -webkit-backdrop-filter: var(--flat-card-filter, none); backdrop-filter: var(--flat-card-filter, none);
 }
+html[data-glass-material="flat"] :is(.touch-actions, .gear-actions, .has-touch .hud-navigation) .liquid-glass:not([data-glass-surface="shader"]),
 html[data-glass-material="flat"] .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings)
 .wi-cards > .wi-card.is-open:not([data-glass-surface="shader"]) {
   -webkit-backdrop-filter: var(--flat-card-filter, none);
@@ -173,8 +177,7 @@ html[data-glass-material="flat"] .mira-shell.exploration-ui > .world-inspector:n
 }
 html[data-glass-material="flat"] .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings)
 :is(.wi-cards > .wi-card:not(.is-open), .rail-command > input, .rail-command > button, .rail-foot > button):not([data-glass-surface="shader"]),
-html[data-glass-material="flat"] .touch-controls .liquid-glass:not([data-glass-surface="shader"]),
-html[data-glass-material="flat"] .mira-shell.exploration-ui .hud-navigation .liquid-glass:not([data-glass-surface="shader"]),
+html[data-glass-material="flat"] .mira-shell.exploration-ui:not(.has-touch) .hud-navigation .liquid-glass:not([data-glass-surface="shader"]),
 html[data-glass-material="flat"] .mira-shell.exploration-ui .lobby-gear-dock > .lobby-control:not([data-glass-surface="shader"]) {
   -webkit-backdrop-filter: var(--flat-control-filter, none);
   backdrop-filter: var(--flat-control-filter, none);
@@ -448,9 +451,7 @@ html[data-glass-material="holodeck"] {
   --holo-control-glow:
     0 4px 14px rgb(0 0 0 / .28),
     inset 0 1px 0 rgb(255 255 255 / .1);
-  --holo-float-glow:
-    0 4px 14px rgb(0 0 0 / .22),
-    inset 0 1px 0 rgb(255 255 255 / .08);
+  --holo-float-glow: 0 1px 8px -1px rgb(0 0 0 / .14);
   --holo-hover-glow:
     0 4px 16px rgb(0 0 0 / .28),
     0 0 12px rgb(255 255 255 / .12),
@@ -515,8 +516,9 @@ html[data-glass-material="holodeck"] .mira-shell.exploration-ui {
 }
 
 /* Biome-tinted Holodeck once inside a world (.is-playing): pulls --world-land, --world-sea,
-   and --world-air directly from applyWorldBiomePalette (matching the biome banners & modals). */
-html[data-glass-material="holodeck"] .mira-shell.exploration-ui.is-playing {
+   and --world-air on both the shell and its body-mounted touch sibling. */
+html[data-glass-material="holodeck"] .mira-shell.exploration-ui.is-playing,
+html[data-glass-material="holodeck"] .mira-shell.exploration-ui.is-playing ~ .touch-controls {
   --holo-tint-land: var(--world-land, #8fb4c8);
   --holo-tint-sea: var(--world-sea, #58ecd8);
   --holo-tint-air: var(--world-air, var(--world-sea, #58ecd8));
@@ -539,10 +541,6 @@ html[data-glass-material="holodeck"] .mira-shell.exploration-ui.is-playing {
     0 12px 32px rgb(0 0 0 / .36),
     0 0 16px color-mix(in srgb, var(--holo-tint-air) 10%, transparent),
     inset 0 1px 0 color-mix(in srgb, var(--holo-tint-land) 20%, rgb(255 255 255 / .12));
-  --holo-float-glow:
-    0 4px 14px rgb(0 0 0 / .2),
-    0 0 14px transparent, /* Match the hover shadow order so the inset interpolates. */
-    inset 0 1px 0 color-mix(in srgb, var(--holo-tint-land) 14%, rgb(255 255 255 / .08));
   --holo-hover-glow:
     0 4px 16px rgb(0 0 0 / .26),
     0 0 14px color-mix(in srgb, var(--holo-tint-air) 22%, transparent),
@@ -576,6 +574,12 @@ html[data-glass-material="holodeck"] .mira-shell.exploration-ui .world-inspector
   --s3-on-fill: var(--seg-active-bg);
 }
 
+/* Use the open card's frost on the thumb grid and its Panels button. The card token
+   already accounts for quality, shedding and reduced transparency. */
+html[data-glass-material="holodeck"] :is(.touch-actions, .gear-actions, .has-touch .hud-navigation) {
+  --holo-control-filter: var(--holo-card-filter);
+}
+
 /* Standalone Holodeck buttons & controls (Lobby dock, HUD nav, touch controls).
    Background-image stays constant while background-color, border-color, box-shadow, and color
    transition smoothly with zero abrupt gradient snap and zero hover lift. */
@@ -592,11 +596,13 @@ html[data-glass-material="holodeck"] .liquid-glass {
 }
 html[data-glass-material="holodeck"] .liquid-glass::before,
 html[data-glass-material="holodeck"] .liquid-glass::after { content: none; }
-html[data-glass-material="holodeck"] .liquid-glass:not(.lobby-settings):not(.update-banner):not(.entry-warm-progress):hover:not(:disabled) {
-  background-color: var(--holo-surface-hover);
-  border-color: var(--holo-edge-hover);
-  box-shadow: var(--holo-hover-glow);
-  color: #fff;
+@media (hover: hover) {
+  html[data-glass-material="holodeck"] .liquid-glass:not(.lobby-settings):not(.update-banner):not(.entry-warm-progress):hover:not(:disabled, [aria-pressed="true"], .is-current, :active, .held) {
+    background-color: var(--holo-surface-hover);
+    border-color: var(--holo-edge-hover);
+    box-shadow: var(--holo-hover-glow);
+    color: #fff;
+  }
 }
 html[data-glass-material="holodeck"] .liquid-glass:not(.lobby-settings):not(.update-banner):not(.entry-warm-progress):is(:active, .held):not(:disabled) {
   background-color: var(--button-held-fill);
@@ -627,7 +633,7 @@ html[data-glass-material="holodeck"] .mira-shell.exploration-ui > .world-inspect
   background-color: var(--holo-surface);
   background-image: var(--holo-sheen);
   border: 1px solid var(--holo-edge);
-  box-shadow: var(--holo-panel-glow);
+  box-shadow: var(--holo-float-glow);
   -webkit-backdrop-filter: var(--holo-card-filter, none);
   backdrop-filter: var(--holo-card-filter, none);
   transition: background-color 180ms var(--holo-ease), border-color 180ms var(--holo-ease), box-shadow 180ms var(--holo-ease);
@@ -656,7 +662,6 @@ html[data-glass-material="holodeck"] .mira-shell.exploration-ui > .world-inspect
 .wi-cards > .wi-card:not(.is-open):hover {
   background-color: var(--holo-float-surface-hover);
   border-color: var(--holo-edge-hover);
-  box-shadow: var(--holo-hover-glow);
 }
 :root[data-glass-material="holodeck"] .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings)
 .rail-command > button:is(:hover, :focus-visible) {

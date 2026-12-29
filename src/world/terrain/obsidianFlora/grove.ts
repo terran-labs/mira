@@ -9,14 +9,18 @@ import { shadowQuality } from '../../sky/skyParams'
 import { terminatorLive } from '../../sky/terminator'
 import { seaLevel } from '../../seaLevel'
 import { prevailingWindHeading, prevailingWindStrength } from '../../weather/wind'
-import { FIRE_BANK_MARGIN, fireRadius, fireSiteSteps } from '../fireFlora/layout'
+import { fireBaseGround, fireLaidSteps, fireRadius } from '../fireFlora/layout'
 import { fireFootprint } from '../fireFlora/plantFootprints'
+import { SEA_LEVEL } from '../generate'
+import { lavaSurfaceAt } from '../lava'
 import { bankMarginNow, clearOfBanks, type BankSources } from '../lavaBanks'
+import { laidOnceSteps, madeGround, roundStands, standing } from '../madeGround'
 import { LOOK_OBSIDIAN } from '../regionalGeology'
+import { ROAD_FLAT_HALF } from '../roadConstants'
 import type { HeightSampler } from '../sampler'
 import { growPlant, type Tier } from './plants'
 import { emberSprouts } from './sprouts'
-import { LAVA_CLEAR, OBSIDIAN_KINDS, obsidianPlantSiteSteps, type ObsidianKind, type ObsidianSite } from './sites'
+import { LAVA_CLEAR, SHORE_CLEAR, OBSIDIAN_KINDS, obsidianPlantSiteSteps, type ObsidianKind, type ObsidianSite } from './sites'
 import { obsidianSurface } from './surface'
 
 /**
@@ -71,11 +75,14 @@ function pose(site: ObsidianSite, sampler: HeightSampler): T.Matrix4 {
   ).setPosition(at)
 }
 
-/** Where the liquid lies now, for laying out Fire's own forest again exactly as it was planted. */
+/** Fire's liquid and its banks as they now are. */
 export interface FireGround {
   liquid: (x: number, z: number) => number
   banks: BankSources
-  /** The very ground and lava level the animals are planned on. Without it the herd's walk is not known, and is not kept bare. */
+  /**
+   * The very ground and lava level the animals were planned on when the world was made: they live there still, whatever a player
+   * has shaped since (creatures/home.ts). Without it the herd's walk is not known, and is not kept bare.
+   */
   animals?: { clear: (x: number, z: number, radius: number) => boolean; sea: number }
 }
 
@@ -83,6 +90,34 @@ export type WarmGrove = { precompileMeshes(camera: T.Camera): Iterable<T.Mesh> }
 type GroveWorld = [scene: T.Scene, sampler: HeightSampler, grottos: readonly GrottoSite[], ground?: FireGround, stage?: (grove: WarmGrove) => void]
 
 export const createObsidianGrove = (...world: GroveWorld) => drain(obsidianGroveSteps(...world))
+
+/**
+ * Every plant of the world, on its ground as it now is (madeGround.ts). They were laid out on the ground the world was made
+ * with, so a player's brush moves the plants it reaches and no others.
+ */
+function* plantedSteps(sampler: HeightSampler, grottos: readonly GrottoSite[], ground: FireGround | undefined): Generator<SliceStep, ObsidianSite[]> {
+  const made = madeGround(sampler), world = made.data, onFire = Math.round(world.settings.look) !== LOOK_OBSIDIAN
+  const animals = onFire ? ground?.animals : undefined
+  const laid = yield* laidOnceSteps(sampler, `obsidian ${roundStands(grottos)} ${!!ground} ${animals?.sea}`, function* () {
+    // Fire's own trees, ferns and cycads were there first. The old glass world has none.
+    // They are planned as every client plans them: the bank a player keeps bare on their own screen moves nothing (#1093).
+    const forest = ground ? yield* fireLaidSteps(sampler, { grottos }) : []
+    const herd = animals ? yield* plantsLeaveBareSteps(world, made, animals.sea, animals.clear, forest.map(fireFootprint)) : []
+    return yield* obsidianPlantSiteSteps(world, made, grottos,
+      forest.map(p => ({ x: p.x, z: p.z, radius: fireRadius(p.kind, p.scale) })),
+      ground && onFire ? emberSprouts(made, made === sampler ? ground.banks : fireBaseGround(made).banks) : undefined, herd)
+  })
+  yield
+  const bare = Math.max(LAVA_CLEAR, bankMarginNow())
+  const sites = ground && (made !== sampler || bare > LAVA_CLEAR) ? clearOfBanks(laid, p => p.radius, bare, ground.banks) : laid
+  const water = (x: number, z: number, now: typeof world) => ground ? fireBaseGround({ data: now }).liquid(x, z) : lavaSurfaceAt(now.lava, x, z, SEA_LEVEL)
+  return standing(sampler, 'obsidian', water, sites, p => ({
+    radius: p.radius, up: p.kind === 'fern' || p.kind === 'moss' ? 0.82 : 0.87, dry: SHORE_CLEAR, road: ROAD_FLAT_HALF + p.radius,
+  }))
+}
+
+/** Where they all stand, with nothing drawn. */
+export const obsidianSites = (...of: Parameters<typeof plantedSteps>): ObsidianSite[] => drain(plantedSteps(...of))
 
 /** `createObsidianGrove`, a clump of plants, a shape or a few matrices at a time (#866). Closed early, it leaves nothing behind. */
 export const obsidianGroveSteps = (...world: GroveWorld) => orTakenBack(made => build(made, ...world))
@@ -140,16 +175,7 @@ function* build(made: { drop: () => void }, ...[scene, sampler, grottos, ground,
   stage?.({ precompileMeshes })
   yield
 
-  // Fire's own trees, ferns and cycads were there first. The old glass world has none.
-  // They are planned as every client plans them: the bank a player keeps bare on their own screen moves nothing (#1093).
-  const forest = ground ? yield* fireSiteSteps(sampler, ground.liquid, ground.banks, FIRE_BANK_MARGIN, { grottos }) : []
-  const animals = onFire ? ground?.animals : undefined
-  const herd = animals ? yield* plantsLeaveBareSteps(sampler.data, sampler, animals.sea, animals.clear, forest.map(fireFootprint)) : []
-  const planned = yield* obsidianPlantSiteSteps(sampler.data, sampler, grottos,
-    forest.map(p => ({ x: p.x, z: p.z, radius: fireRadius(p.kind, p.scale) })),
-    ground && onFire ? emberSprouts(sampler, ground.banks) : undefined, herd)
-  const bare = bankMarginNow()
-  const sites = ground && bare > LAVA_CLEAR ? clearOfBanks(planned, p => p.radius, bare, ground.banks) : planned
+  let sites = yield* plantedSteps(sampler, grottos, ground)
   if (!sites.length) { dispose(); return null }
   yield
   const batches: ReturnType<typeof batch>[][] = []
@@ -166,14 +192,19 @@ function* build(made: { drop: () => void }, ...[scene, sampler, grottos, ground,
   const all = batches.flat()
 
   const across = Math.max(1, Math.floor(size / CELL)), cell = size / across
-  const cells: Item[][] = Array.from({ length: across * across }, () => [])
   const wrapCell = (i: number) => ((i % across) + across) % across
-  for (const [i, site] of sites.entries()) {
-    if (i % 64 === 0) yield
-    cells[wrapCell(Math.floor((site.z + half) / cell)) * across + wrapCell(Math.floor((site.x + half) / cell))].push({
-      site, matrix: pose(site, sampler), tint: shade(site, onFire), kind: OBSIDIAN_KINDS.indexOf(site.kind), far: RANGE[site.kind].reach,
-    })
+  /** The plants by the part of the world they stand in, each turned to its ground. */
+  function* stand(sampler: HeightSampler, sites: readonly ObsidianSite[]): Generator<SliceStep, Item[][]> {
+    const cells: Item[][] = Array.from({ length: across * across }, () => [])
+    for (const [i, site] of sites.entries()) {
+      if (i % 64 === 0) yield
+      cells[wrapCell(Math.floor((site.z + half) / cell)) * across + wrapCell(Math.floor((site.x + half) / cell))].push({
+        site, matrix: pose(site, sampler), tint: shade(site, onFire), kind: OBSIDIAN_KINDS.indexOf(site.kind), far: RANGE[site.kind].reach,
+      })
+    }
+    return cells
   }
+  let cells = yield* stand(sampler, sites)
 
   const near: Near[] = []
   const listed = { x: NaN, z: NaN, reach: -1, share: -1 }
@@ -195,7 +226,14 @@ function* build(made: { drop: () => void }, ...[scene, sampler, grottos, ground,
   }
 
   return {
-    sites, skin, group,
+    get sites() { return sites }, skin, group,
+    /** The same plants on ground a player has shaped (#542). Those drawn stay as they are until every one has its new place. */
+    *reseatSteps(sampler: HeightSampler, grottos: readonly GrottoSite[], ground?: FireGround): Generator<SliceStep, void> {
+      const next = yield* plantedSteps(sampler, grottos, ground), placed = yield* stand(sampler, next)
+      sites = next
+      cells = placed
+      listed.reach = -1
+    },
     /** Triangles and draws of the last update, and how many of those draws each shadow cascade repeats. */
     stats() {
       let triangles = 0, draws = 0, shadows = 0

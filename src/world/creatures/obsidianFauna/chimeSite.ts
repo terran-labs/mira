@@ -10,7 +10,10 @@ import { nearChime } from '../../chime/arrival'
 import { chimePlates } from '../../chime/params'
 import { CHIME_RADIUS, CHIME_STEP, CHIME_STRIDES, type SingerPlace } from '../../chime/singer'
 import { Choir } from '../../chime/choir'
-import { chimeSites, singerPlace } from '../../chime/sites'
+import { bindCourtView } from '../../chime/courtView'
+import { chimeSites, singerPlace, type ChimeSite } from '../../chime/sites'
+import type { TerrainData } from '../../terrain/generate'
+import { sameValue } from '../../terrain/groundTiles'
 import { markStaticCurveTree } from '../../curve'
 import { worldPeople, worldVehicles } from '../../people'
 import { dayNow } from '../../sky/dayCycle'
@@ -45,12 +48,25 @@ export const CHIME_CAST: CastFamily = {
   id: 'chime',
   matches: data => isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'fauna:chime'),
   *create(ctx) {
-    const place = singerPlace(ctx.data)
-    if (!place) return { update() {}, dispose() {} }
-    const site = chimeSites(ctx.data)[place.site]
-    const choir = site.sanctuary ? new Choir(site, ctx.data.size, ctx.data.seed, place.site) : undefined
-    return mountChime(ctx.game, ctx.sampler, ctx.data.size, place, {
+    const place = singerPlace(ctx.data.made ?? ctx.data)
+    if (!place) return { update() {}, dispose() {}, round: () => undefined }
+    // A brush stroke never moves its home (chime/sites.ts). The ground carries it and its choir up or down, or puts them
+    // away until it is mended, and the bodies stay: made again in play, they would build their shaders in view (#542).
+    const court = chimeSites(ctx.data.made ?? ctx.data)[place.site]
+    const choir = court.sanctuary ? new Choir(court, ctx.data.size, ctx.data.seed, place.site) : undefined
+    const mounted = mountChime(ctx.game, ctx.sampler, ctx.data.size, place, {
       seed: ctx.data.seed, now: dayNow, liquidHeightAt: ctx.liquidHeightAt, lavaBanks: ctx.lavaBanks, choir,
+    })
+    const home = (data: TerrainData) => ({ y: singerPlace(data)?.y, site: choir && chimeSites(data)[place.site] })
+    let now = home(ctx.data)
+    mounted.settle(now.y, now.site)
+    return Object.assign(mounted, {
+      stays: (later: WorldFaunaContext) => sameValue(home(later.data), now),
+      round: () => now,
+      reseat(later: WorldFaunaContext) {
+        now = home(later.data)
+        mounted.settle(now.y, now.site)
+      },
     })
   },
 }
@@ -58,7 +74,9 @@ export const CHIME_CAST: CastFamily = {
 /** Publish the visit, Search result and map mark before sculpting the singers. */
 export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldFaunaContext['sampler'],'heightAt'>,
   size: number, place: SingerPlace, hooks: SingerHooks = {}) {
-  const {x,y,z,yaw,site} = place
+  const {x,z,yaw,site} = place
+  /** The floor of its home, and whether the ground there still takes it. */
+  let y = place.y, housed = true
   const { choir } = hooks
   const part = hooks.seed === undefined ? undefined : new ChimePart(hooks.seed, site, choir)
   const c = Math.cos(yaw), s = Math.sin(yaw)
@@ -73,7 +91,8 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
   let guard: ReturnType<typeof guardBodies> | undefined
   let respond: ReturnType<typeof chimeEncounter>
   let cancelWarm: (() => void) | undefined
-  function attach(actor: Chime) {
+  function attach(actor: Chime, seat = 0) {
+    if (choir) bindCourtView(game, choir.site, actor.object, choir.seats[seat])
     game.scene.add(actor.object)
     markStaticCurveTree(actor.object)
     registerAcrossWater(actor.object, 'above')
@@ -98,9 +117,11 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
     yield* caller.steps()
     if (!singer) return
     const residents = [{ root: field, bounds: singer.shieldBounds() }]
-    for (const seat of choir?.seats.slice(1) ?? []) {
+    for (let n = 1; choir && n < choir.seats.length; n++) {
       yield
-      const actor = yield* chimeSteps(mobile, seat.age, singer.surface)
+      const actor = yield* chimeSteps(mobile, choir.seats[n].age, singer.surface)
+      // Read once the body is made: the ground may have moved under the seat meanwhile.
+      const seat = choir.seats[n]
       const cos = Math.cos(seat.yaw), sin = Math.sin(seat.yaw)
       const field = new Group()
       field.position.set(seat.x,seat.y,seat.z)
@@ -109,12 +130,12 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
       actor.object.visible = false
       const light = fireLightFor(actor.object, sampler, 1.5*actor.bones.f.scale, game.renderer, hooks.lavaBanks, tile)
       ensemble.push({ actor, field, light, ground: (u,v) =>
-        sampler.heightAt(seat.x+cos*u+sin*v,seat.z-sin*u+cos*v)-seat.y })
+        sampler.heightAt(seat.x+cos*u+sin*v,seat.z-sin*u+cos*v)-field.position.y })
       yield
       residents.push({ root: field, bounds: actor.shieldBounds() })
     }
     guard = guardBodies(game, residents, size, mobile)
-    for (const { actor } of ensemble) attach(actor)
+    for (const [i, { actor }] of ensemble.entries()) attach(actor, i + 1)
     // All ages share the caller's skin and crest pipelines.
     if (!callerCovered && game.backend === 'webgpu' && game.worldInView) cancelWarm = game.warmHiddenMeshes([...singer.warmMeshes(game.camera)])
   })())
@@ -145,7 +166,7 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
   let liveX = x, liveZ = z, floor = y
   const dry = () => !hooks.liquidHeightAt || hooks.liquidHeightAt(liveX,liveZ) < floor
   let aboveLava = dry()
-  const present = () => faunaRange.value > 0 && chimePlates.value && aboveLava
+  const present = () => housed && faunaRange.value > 0 && chimePlates.value && aboveLava
   // Search can find the planned place before the first draw. Once
   // walking, the same entry follows the singer even beyond sight.
   const unregister = registerWildlifeSource(visit => {
@@ -191,11 +212,8 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
     const distance = wrapDelta(liveX,eye.x,size)**2 + wrapDelta(liveZ,eye.z,size)**2 + (floor-eye.y)**2
     aboveLava = dry()
     const range = present() ? faunaRange.value : 0
-    field.visible = range > 0
-    for (const member of ensemble) member.field.visible = field.visible
     field.position.set(liveX,floor,liveZ)
     tile.set(object.position.x-x,0,object.position.z-z)
-    if (dt > 0 || !field.visible) guard?.update(dt,seconds,vehicles,tile)
     // Carry the cue beyond even the longest visual range, without
     // solving bones for a singer that only the listener can hear.
     const inEarshot = range > 0 && distance < 240**2
@@ -207,19 +225,22 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
     // Keep the lit crest past 60 m even at the smallest phone preset.
     object.visible = range > 0 && distance < drawReach(range)**2
     if (!object.visible) {
-      for (const {actor} of ensemble) actor.object.visible = false
+      field.visible = false
+      for (const member of ensemble) member.actor.object.visible = member.field.visible = false
+      guard?.update(dt,seconds,vehicles,tile)
       return
     }
     const level = distance < ((mobile ? 4 : 6)*range)**2 ? 0
       : faunaDetail.value >= 1 && distance < ((mobile ? 12 : 20)*range)**2 ? 1 : 2
-    bones.root.visible = true
     light(dt,field.position)
     const active = (i: number) => !choir || !cue || cue.plate === 3 || i === choir.seatFor(cue.plate,cue.noteAt)
     singer.pose('listen',level,room,ground,choir ? { ...motion, cue: active(0) ? cue : undefined } : motion,distance)
+    // Guard only bodies that survived this frame's range and horizon checks.
+    field.visible = bones.root.visible
     for (const [i, member] of ensemble.entries()) {
       const actor = member.actor, at = member.field.position
       actor.object.position.copy(at).add(tile)
-      actor.object.visible = member.field.visible
+      actor.object.visible = true
       member.light(dt,at)
       const d = actor.object.position.distanceToSquared(eye)
       const detail = d < ((mobile ? 4 : 6)*range)**2 ? 0
@@ -228,7 +249,20 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
         cue: active(i+1) ? cue : undefined, strides: 0, pace: 0, sideways: false,
         listening: motion.listening, look: .2*Math.sin(room*(1+i*.17)+i),
       }, d)
+      member.field.visible = actor.bones.root.visible
     }
+    if (dt > 0) guard?.update(dt,seconds,vehicles,tile)
+  }
+  /** After somebody shaped the world: the height of its home now, or undefined where it can no longer live there, and its court. */
+  function settle(home: number | undefined, court?: ChimeSite) {
+    housed = home !== undefined
+    if (home === undefined) return
+    y = floor = home
+    if (choir && court?.sanctuary) {
+      choir.settle(court)
+      for (const [i, { field }] of ensemble.entries()) field.position.y = choir.seats[i + 1].y
+    }
+    aboveLava = dry()
   }
   function dispose() {
     if (disposed) return
@@ -273,5 +307,5 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
     }, aside: ASIDE, keep: 12, lensDistance: 6.5, within: VISIT_FAR - .5,
       best: { hx:c*along+s*towards, hz:c*towards-s*along } }
   }
-  return { update, dispose, place, get singer() { return singer }, whereabouts }
+  return { update, dispose, settle, place, get singer() { return singer }, whereabouts }
 }

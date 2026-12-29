@@ -148,7 +148,7 @@ describe('Fire vegetation (#802)', () => {
   // cycad's trunk, stood in shade.
   it.each([0, 1] as const)('turns every leaf to the sky and every scale out from its stem, shape %i', (lod) => {
     for (const kind of species) {
-      const g = grow(kind, lod, 802), at = g.getAttribute('position'), leaf = g.getAttribute('leaf'), uv = g.getAttribute('uv'), index = g.index!
+      const g = grow(kind, lod, 802), at = g.getAttribute('position'), leaf = g.getAttribute('leafWarmth'), uv = g.getAttribute('uv'), index = g.index!
       const area = { leaf: 0, leafWrong: 0, scale: 0, scaleWrong: 0 }
       const [a, b, c] = [new Vector3(), new Vector3(), new Vector3()]
       for (let i = 0; i < index.count; i += 3) {
@@ -172,7 +172,8 @@ describe('Fire vegetation (#802)', () => {
   // part would show it as an ember, and a cycad's cone lit as embers would go out by day a few metres ahead.
   it('gives each tall plant one kind of light of its own, the first embers and the others heat', () => {
     for (const kind of species.slice(0, 3)) {
-      const g = grow(kind, 0, 802), warmth = [...(g.getAttribute('warmth').array as Float32Array)]
+      const g = grow(kind, 0, 802), packed = g.getAttribute('leafWarmth')
+      const warmth = Array.from({ length: packed.count }, (_, i) => packed.getY(i))
       expect(warmth.some((w) => (kind === species[0] ? w < 0 : w > 0)), kind).toBe(true)
       expect(warmth.some((w) => (kind === species[0] ? w > 0 : w < 0)), kind).toBe(false)
       g.dispose()
