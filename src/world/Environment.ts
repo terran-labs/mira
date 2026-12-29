@@ -496,14 +496,11 @@ const SUNWARD_ADAPT = 0.1
 /** The height the planetary atmosphere's ground sky is sampled from for the fog's colours, metres. */
 const ATMO_GROUND_EYE = 2
 
-/** Recolour a temporary sky sample at the meter's linear Rec. 709 luminance.
- * Leave the shared values used by exposure and fog untouched. */
-function dustFill(meter: RGB, sample: RGB, share: number): RGB {
-  const light = luminance(sample)
-  if (!(light > 0) || !Number.isFinite(light)) return meter
-  const scale = luminance(meter) / light
-  for (let i = 0; i < 3; i++) sample[i] = meter[i] + (sample[i] * scale - meter[i]) * share
-  return sample
+/** Keep the meter's linear Rec. 709 luminance and fade back to starlight at night. */
+function dustFill(meter: RGB, tint: RGB, share: number, out: RGB): RGB {
+  const scale = luminance(meter) / luminance(tint)
+  for (let i = 0; i < 3; i++) out[i] = meter[i] + (tint[i] * scale - meter[i]) * share
+  return out
 }
 
 /** The most the stars are brightened above the air by day, to show as they do on a night's exposure. */
@@ -1145,7 +1142,7 @@ export function createEnvironment(
   }
   const hcZenithSan: RGB = [0, 0, 0], hcMeanSan: RGB = [0, 0, 0], hcTowardSan: RGB = [0, 0, 0]
   const dustZenith: RGB = [0, 0, 0], dustHorizon: RGB = [0, 0, 0]
-  const up: Vec3 = [0, 1, 0], across: Vec3 = [0, 0, 0]
+  const dustTint: RGB = [0, 0, 0]
   const hcFogToward: RGB = [0, 0, 0], hcFogAway: RGB = [0, 0, 0], hcFogSide: RGB = [0, 0, 0]
   let cachedSunXzX = 1, cachedSunXzZ = 0
   let lastExpCamAbove = NaN, lastExpHazeH = NaN, lastExpAerH = NaN
@@ -1838,16 +1835,17 @@ export function createEnvironment(
     const liveExposure = P.skyExposure.value * expAdapted
     game.renderer.toneMappingExposure = liveExposure
     sky.starExposure.value = liveExposure
-    // The blue forward peak belongs around the sun. Sample the dust overhead and at
-    // right angles to the sun on the horizon for diffuse light and ground reflections.
-    // Fade back to the existing night colours as the daylight leaves the sky.
+    // The blue forward peak belongs around the sun. For diffuse light use the sky's
+    // broad scattering albedo, with the Mie correction divided out. Approximate the
+    // longer path at low sun by easing from one scattering to two (marsSky.ts).
     let z = hcZenithSan, m = hcMeanSan
     if (marsSky && planetary && night < 1 && airVis > 0) {
-      across[0] = -cachedSunXzZ
-      across[2] = cachedSunXzX
-      const share = 1 - night
-      z = dustFill(z, groundSkyWarm(up, sun, sp, dustZenith), share)
-      m = dustFill(m, groundSkyWarm(across, sun, sp, dustHorizon), share)
+      for (let i = 0; i < 3; i++) {
+        const albedo = atmo.dust.broad[i] / atmo.dust.ext[i]
+        dustTint[i] = albedo * (1 + low * (albedo - 1))
+      }
+      z = dustFill(z, dustTint, 1 - night, dustZenith)
+      m = dustFill(m, dustTint, 1 - night, dustHorizon)
     }
     // Under an aurora the sky's light takes a trace of its colour, so snow and water do too.
     // Inside the aurora's shell its light is all round the vehicle, so the trace is stronger.
