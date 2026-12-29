@@ -77,8 +77,8 @@ export function froxelAirLampShare(camWater: number): number {
   return 1 - camWater * camWater * (3 - 2 * camWater)
 }
 
-/** Metres past which what a sight line ends on takes a dark ray as the sky does (post.fogShade 2): half again the march's reach of 900 m. */
-const FOG_RAY_SKY = 1350
+/** Metres past which what a sight line ends on is taken for sky by post.fogShade: half again the older march's reach of 900 m. */
+const FOG_SKY_FROM = 1350
 const LOG_SPAN = Math.log(FROXEL_FAR / FROXEL_NEAR)
 /** Rec. 709 luminance. */
 const LUMA = [0.2126, 0.7152, 0.0722] as const
@@ -453,12 +453,14 @@ export class FroxelFogNode extends Node {
 
   /**
    * What the atlas holds for a slab: the light so far, and the share of what lies behind that the mist hides and its
-   * shade darkens. A dark ray shows in full on the last slab, which the sky reads, and faintly on any before it.
+   * shade darkens. The last slab is what the sky reads. The sky and its clouds are already drawn as they look, so
+   * there 1 darkens nothing; a dark ray of 2 shows in full there and faintly on any slab before it.
    */
   private shadeOut(line: ShadeLine, light: N, extraDepth: N, last: N): N {
     const sun = this.sun!, rays = line.rays
     const ray = rays && sun.ray(rays.far, rays.all, line.phase, last.select(float(1), float(FOG_RAY_ON_SURFACE)))
-    const alpha = exp(extraDepth.negate()).mul(sun.darkening(line.shaded, line.phase, ray).oneMinus()).oneMinus()
+    const dark = sun.darkening(line.shaded, line.phase, ray)
+    const alpha = exp(extraDepth.negate()).mul((rays ? dark : last.select(float(0), dark)).oneMinus()).oneMinus()
     return vec4(rays ? light.add(sun.sunOn(line.phase, rays.sun.mul(sun.openShare(rays.land, rays.all)))) : light, alpha)
   }
 
@@ -740,7 +742,7 @@ export class FroxelFogNode extends Node {
   lookupVolume(at: N, distance: N): N {
     const slices = this.grid.slices
     const lastSlice = slices - 1
-    const onSky = (metres: N): N => smoothstep(FROXEL_FAR * 0.95, FOG_RAY_SKY, metres)
+    const onSky = (metres: N): N => smoothstep(FROXEL_FAR * 0.95, FOG_SKY_FROM, metres)
     return Fn(() => {
       const out = vec4(0).toVar()
       If(this.active.greaterThan(0.5), () => {
@@ -748,8 +750,8 @@ export class FroxelFogNode extends Node {
         // final slab directly with f == 1: skip log(), floor(), the redundant near-slab fetch, and mix().
         If(distance.greaterThanEqual(FROXEL_FAR), () => {
           out.assign(this.outNode.sample(this.atlasAt(at, float(lastSlice))).level(float(0)).mul(this as N))
-          // Land past the volume is not sky: the dark ray comes in over it with distance, as it does in the march.
-          if (this.raysOn) If(distance.lessThan(FOG_RAY_SKY), () => {
+          // Land past the volume is not sky yet: it goes over from the slab before to what the sky reads with distance.
+          if (this.shadeOn) If(distance.lessThan(FOG_SKY_FROM), () => {
             out.a.assign(mix(this.outNode.sample(this.atlasAt(at, float(lastSlice - 1))).level(float(0)).a, out.a, onSky(distance)).mul(this as N))
           })
         }).Else(() => {
@@ -759,12 +761,12 @@ export class FroxelFogNode extends Node {
           const far = this.outNode.sample(this.atlasAt(at, k)).level(float(0)).toVar()
           const near = vec4(0).toVar()
           // The last slab's opacity is blended by distance below, so it always needs the one before it.
-          const both = this.raysOn ? f.lessThan(0.999).or(k.greaterThan(lastSlice - 0.5)) : f.lessThan(0.999)
+          const both = this.shadeOn ? f.lessThan(0.999).or(k.greaterThan(lastSlice - 0.5)) : f.lessThan(0.999)
           If(k.greaterThan(0).and(both), () => {
             near.assign(this.outNode.sample(this.atlasAt(at, k.sub(1))).level(float(0)))
           })
           out.assign(mix(near, far, f).mul(this as N))
-          if (this.raysOn) If(k.greaterThan(lastSlice - 0.5), () => { out.a.assign(mix(near.a, far.a, onSky(distance).mul(f)).mul(this as N)) })
+          if (this.shadeOn) If(k.greaterThan(lastSlice - 0.5), () => { out.a.assign(mix(near.a, far.a, onSky(distance).mul(f)).mul(this as N)) })
         })
       })
       return out
