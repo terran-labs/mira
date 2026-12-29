@@ -1194,7 +1194,11 @@ async function main() {
               movedAt = performance.now()
               from = [out, side]
             } else if (!stopping && performance.now() - movedAt >= 5000) throw stall(line)
-            while (points.length && Math.hypot(points[0][0] - out, points[0][1] - side) < (following ? 3 : 4)) points.shift()
+            // The buggy can roll past a mark while we check the signs on the Moon.
+            // Only the straight exit runs towards decreasing out. Keep every bend on the way round.
+            const leaving = enterFront === null && !following
+            while (points.length && ((leaving && out <= points[0][0]) ||
+              Math.hypot(points[0][0] - out, points[0][1] - side) < (following ? 3 : 4))) points.shift()
             if (!points.length) {
               if (enterFront !== null) stage.steer({ p, n }, enterFront ? -1 : 1, 9)
               else {
