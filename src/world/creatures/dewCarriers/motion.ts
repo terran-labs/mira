@@ -1,0 +1,78 @@
+import * as T from 'three/webgpu'
+import { padTurn, solveLimb } from '../rig'
+import { smooth, type Ground } from '../worldFauna/sculpt'
+import { FAN_SCALE, type Fan } from './body'
+
+export interface Trace {
+  x: number
+  z: number
+  /** Positive turns take the nose from +X towards +Z. */
+  angle: number
+}
+export type Journey = (seconds: number, out: Trace) => void
+
+const { sin, cos, floor, PI } = Math
+const trace = (): Trace => ({ x:0, z:0, angle:0 })
+const centre = trace(), last = trace(), next = trace()
+const up = new T.Vector3(), ahead = new T.Vector3()
+const goal = { at:new T.Vector3(), turn:new T.Quaternion(), pole:new T.Vector3() }
+const stride = .48, still = .59, feel = .022
+
+function print(path: Journey, t: number, foot: T.Vector3, out: Trace) {
+  path(t,out)
+  const c = cos(out.angle)*FAN_SCALE, s = sin(out.angle)*FAN_SCALE
+  out.x += foot.x*c - foot.z*s
+  out.z += foot.x*s + foot.z*c
+}
+
+/** Reconstruct the last and next footprints directly from the room clock.
+ * A turning foot has a fixed yaw in the world for the whole stance as well. */
+export function poseFan(fan: Fan, ground: Ground, path: Journey, seconds: number, phase: number, raised: number, look: number) {
+  path(seconds,centre)
+  const { x,z,angle } = centre
+  const c = cos(angle), s = sin(angle), y = ground(x,z)
+  const dx = (ground(x+.1,z) - ground(x-.1,z))*5
+  const dz = (ground(x,z+.1) - ground(x,z-.1))*5
+  const slope = Math.atan(c*dx+s*dz), roll = Math.atan(s*dx-c*dz)
+  const beat = seconds/stride + phase
+  path(seconds+.1,next)
+  path(seconds-.1,last)
+  const weight = Math.min(1,Math.hypot(next.x-last.x,next.z-last.z,.18*(next.angle-last.angle))*15)
+  const breath = sin(seconds*2.61 + phase*8)
+  const { root,hips,ribs,shell,neck,head,frame } = fan
+  root.position.set(x,y,z)
+  root.rotation.y = -angle
+  hips.position.y = .464 - .244*sin(slope) - .034*raised - .012*weight*cos(beat*4*PI)
+  hips.position.z = .028*weight*sin(beat*2*PI)
+  hips.rotation.set(roll,0,slope-.065*raised,'ZXY')
+  ribs.rotation.z = .018*breath - .076*raised
+  ribs.position.y = .018 + .008*breath
+  shell.rotation.z = -.37*raised + .014*breath
+  neck.rotation.set(0,-.42*look,-.43*raised + .024*breath,'YZX')
+  head.rotation.set(.04*look,-.58*look,-.19*raised + .024*sin(1.76*seconds+phase),'YZX')
+  fan.blink(smooth(cos(seconds*1.43 + phase*6),.993,1))
+  for (let i=0; i<2; i++) {
+    fan.ears[i].rotation.z = .072*sin(seconds*2.3 + phase*5 + i) - .18*raised
+    fan.arms[i].touch()
+  }
+  for (let i=0; i<4; i++) {
+    const l = fan.legs[i]
+    const t = beat + (i===0 || i===3 ? 0 : .5)
+    const u = t-floor(t), start = seconds - u*stride
+    print(path,start + still*.5*stride,l.foot,last)
+    print(path,start + (1+still*.5)*stride,l.foot,next)
+    const f = smooth(u,still,1)
+    const px = last.x + (next.x-last.x)*f, pz = last.z + (next.z-last.z)*f
+    const yaw = last.angle + Math.atan2(sin(next.angle-last.angle),cos(next.angle-last.angle))*f - angle
+    const lift = Math.min(.046,.46*Math.hypot(next.x-last.x,next.z-last.z))*sin(PI*f)
+    const sx = (ground(px+feel,pz)-ground(px-feel,pz))/(2*feel)
+    const sz = (ground(px,pz+feel)-ground(px,pz-feel))/(2*feel)
+    up.set(-sx*c-sz*s,1,sx*s-sz*c)
+    ahead.set(cos(yaw),0,sin(yaw))
+    padTurn(up,ahead,goal.turn)
+    goal.at.set((px-x)*c+(pz-z)*s,ground(px,pz)+lift-y,(pz-z)*c-(px-x)*s).divideScalar(FAN_SCALE)
+    goal.pole.set(l.fore ? -.36 : .36,.24,l.side)
+    solveLimb({ upper:l.arm,lower:l.shin,foot:l.paw },frame,
+      { upper:l.fore ? .326 : .338, lower:l.fore ? .407 : .412, fore:l.fore, ankle:l.ankle },goal)
+  }
+}

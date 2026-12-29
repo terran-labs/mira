@@ -1,0 +1,72 @@
+import * as T from 'three/webgpu'
+import { expect, it } from 'vitest'
+import { slotsOf } from './skinSlots'
+import { createFans } from '../../src/world/creatures/dewCarriers'
+import { poseFan, type Journey } from '../../src/world/creatures/dewCarriers/motion'
+
+const ground = (x: number,z: number) => 2 + .17*x - .075*z
+const walk: Journey = (t,p) => {
+  p.angle = T.MathUtils.smoothstep(t,3,5)*1.55
+  p.x = 1 + .34*Math.max(t-5,0)*Math.cos(p.angle)
+  p.z = -1 + .34*Math.max(t-5,0)*Math.sin(p.angle)
+}
+
+it.each([true,false])('binds every level of Fan to an articulated skeleton (mobile %s)', mobile => {
+  const set = createFans(new T.Scene(),ground,mobile,231,1)
+  try {
+    const meshes = set.top.children.filter((m): m is T.SkinnedMesh => m instanceof T.SkinnedMesh && m.name.startsWith('Fan 1,'))
+    console.log({ mobile, triangles:set.batch.triangles, vertices:meshes.map(m => m.geometry.attributes.position.count),bones:set.batch.bones })
+    expect(meshes.length).toBe(4)
+    for (const mesh of meshes) {
+      const { position, normal, color, uv } = mesh.geometry.attributes
+      for (const attr of [position,normal,color,uv]) expect(attr.array.every(Number.isFinite)).toBe(true)
+      const soft = new Set<string>()
+      for (let i=0; i<position.count; i++) {
+        const slots = slotsOf(mesh,i,true)
+        if (slots.length > 1) for (const slot of slots) soft.add(mesh.skeleton.bones[slot].name)
+      }
+      if (mesh.name.endsWith('coat')) {
+        expect(soft.has('neck')).toBe(true)
+        expect(soft.has('elbow')).toBe(true)
+        expect(soft.has('left hind lower')).toBe(true)
+      }
+    }
+  } finally { set.dispose() }
+})
+
+it('keeps each sole planted through a turn and both hands on the rising shell', () => {
+  const set = createFans(new T.Scene(),ground,true,42,1)
+  const fan = set.fans[0]
+  const previous = fan.legs.map(() => new T.Vector3())
+  const at = new T.Vector3(), target = new T.Vector3()
+  let drift = 0, gap = 0, samples = 0, travel = 0
+  try {
+    for (const fps of [20,30,60]) {
+      for (let n=0; n<=8*fps; n++) {
+        const t = n/fps
+        poseFan(fan,ground,walk,t,.23,Math.sin(t*1.4)**2,.22*Math.cos(t))
+        fan.root.updateMatrixWorld(true)
+        for (const hand of fan.arms) {
+          target.copy(hand.rest).applyMatrix4(fan.shell.matrixWorld)
+          at.copy(hand.pad).applyMatrix4(hand.palm.matrixWorld)
+          gap = Math.max(gap,at.distanceTo(target))
+        }
+        fan.legs.forEach((l,i) => {
+          at.setFromMatrixPosition(l.paw.matrixWorld)
+          const old = previous[i]
+          if (n && Math.abs(at.y-ground(at.x,at.z))<1e-6 && Math.abs(old.y-ground(old.x,old.z))<1e-6) {
+            samples++
+            drift = Math.max(drift,at.distanceTo(old))
+          }
+          if (n) travel += old.distanceTo(at)
+          old.copy(at)
+        })
+      }
+    }
+    console.log({ samples, drift, gap, travel })
+    expect(samples).toBeGreaterThan(0)
+    expect(travel).toBeGreaterThan(0)
+    expect(gap).toBeLessThan(1e-5)
+    expect(drift).toBeLessThan(1e-5)
+  } finally { set.dispose() }
+})
