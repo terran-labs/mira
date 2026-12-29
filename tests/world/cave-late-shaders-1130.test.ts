@@ -53,7 +53,7 @@ it('asks for them in the background after the landing, as the meshes that will b
   const asked: THREE.Mesh[][] = []
   let landed = false
   caverns.warmBehind = () => landed ? meshes => { asked.push(meshes); return () => {} } : null
-  const entered = (at: { x: number; z: number }) => { caverns.landing = () => at; return [...caverns.precompileMeshes()].map(m => m.name) }
+  const entered = (...at: { x: number; z: number }[]) => { caverns.landings = () => at; return [...caverns.precompileMeshes()].map(m => m.name) }
   const names = (meshes: THREE.Mesh[]) => meshes.map(m => m.name)
   const drive = (seconds: number) => { for (let t = 0; t < seconds; t += 0.1) caverns.update(0.1) }
   try {
@@ -84,6 +84,8 @@ it('asks for them in the background after the landing, as the meshes that will b
     expect(asked, 'then again, for the new level').toHaveLength(2)
 
     // The same level entered again, beside the cave: nothing of it is left for the fall or for later but its pool.
+    // A reload that no room answers goes from the pad to its saved place only after the entry has prepared (#1101).
+    expect(entered(away, { x: cave.centreX, z: cave.centreZ }), 'on the pad, with a saved place beside a cave').toEqual(expect.arrayContaining(['cave-finds-warm', 'cavern-spring-warm']))
     expect(entered({ x: cave.centreX, z: cave.centreZ }), 'a landing beside a cave').toContain('cave-finds-warm')
     drive(30)
     expect(asked, 'the entry has prepared the finds and the pool').toHaveLength(2)

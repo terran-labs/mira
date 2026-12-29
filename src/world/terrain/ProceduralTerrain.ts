@@ -1185,8 +1185,12 @@ export class ProceduralTerrain implements Terrain {
     // frame in front of it: 245 ms on a Pixel 11 Pro (#904). A first visit has them to build from the
     // tap, through a dive or a direct entry that sets no `staged`: there the undrawn world says so (#904).
     this.caverns.holdFarFlush = () => this.warmUpComing() || this.leavesSlowWork()
-    // The room has placed the player before the covered preparation begins (Shell.waitForEntryWorld).
-    this.caverns.landing = () => this.seam?.player.body.translation() ?? null
+    // The room has placed the player before the covered preparation begins (Shell.waitForEntryWorld). With no room
+    // the vehicle still stands on the pad then, and goes to its saved place afterwards: either may be the landing.
+    this.caverns.landings = () => {
+      const at = this.seam?.player.body.translation()
+      return at ? [at, ...[...game.pendingResumes?.() ?? []].map(({ p }) => ({ x: p[0], z: p[2] }))] : []
+    }
     // Nothing is asked for during the fall, behind a cover or while a photograph or a new level is being made (#1130).
     this.caverns.warmBehind = () => {
       const player = this.seam?.player
