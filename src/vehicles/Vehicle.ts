@@ -1240,6 +1240,7 @@ export abstract class Vehicle implements System {
   static groundGuard = true
   /** Times the ground guard had to put this vehicle back on the surface. For tests and telemetry. */
   groundGuardHits = 0
+  private guarding = false
   private readonly guardNormal = new THREE.Vector3()
 
   /**
@@ -1277,7 +1278,13 @@ export abstract class Vehicle implements System {
     // The ground is the one under where the step began (#705): in a tunnel, its floor; on a hill,
     // the hill. A step that sinks into the hill is caught whatever lies under it.
     const ref = from.y + 0.25
-    const groundAt = (x: number, z: number) => this.groundUnder(x, ref, z)
+    let support = 'exterior'
+    const groundAt = (x: number, z: number) => {
+      if (!terrain.guardSupport) return this.groundUnder(x, ref, z)
+      const hit = terrain.guardSupport(x, ref, z)
+      support = hit.kind
+      return hit.kind === 'none' ? -Infinity : hit.y
+    }
     // Past the tile and its collider margin there is no ground to stand on: leave falling
     // off an unwrapped world to the respawn in `localSafety`.
     const reach = terrain.size * 0.5 + GUARD_EDGE
@@ -1309,7 +1316,10 @@ export abstract class Vehicle implements System {
     }
     const x = from.x + dx * lo, z = from.z + dz * lo
     const fv = this.forceScratch
-    fv.x = x; fv.y = groundAt(x, z) + GUARD_LIFT; fv.z = z
+    const after = groundAt(x, z) + GUARD_LIFT
+    if (!Number.isFinite(after)) return false
+    const before = to.y
+    fv.x = x; fv.y = after; fv.z = z
     b.setTranslation(fv, true)
     const n = terrain.normalAt(x, z, this.guardNormal), v = b.linvel()
     const into = v.x * n.x + v.y * n.y + v.z * n.z
@@ -1318,6 +1328,7 @@ export abstract class Vehicle implements System {
       b.setLinvel(fv, true)
     }
     this.groundGuardHits++
+    if (!this.guarding) reportRescue('underground', { x, z, before, after, support, local: this.isLocal })
     return true
   }
 
@@ -1329,6 +1340,7 @@ export abstract class Vehicle implements System {
     const rawT = this.state.translation()
     const kinematic = this.body.isKinematic()
     const moved = this.guardGround(rawT, kinematic)
+    this.guarding = moved
     this.prevPos.copy(this.currPos)
     this.prevQuat.copy(this.currQuat)
     const t = moved ? this.state.translation() : rawT

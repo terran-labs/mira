@@ -47,7 +47,7 @@ import { GroundTiles, NotingSampler, changedGround, changedGroundSteps, movedSho
 import { LampCaves, type LampCave } from './caves/lampCave'
 import { LampIces, type LampIce } from './lampIce'
 import { createTerrainColliders, recenterTerrainColliders, reshapeTerrainColliders, terrainColliderSteps } from './collider'
-import { adoptRealHoleState, applyRealHoleOpenings, realHoleTrial, supportBelowAt, type SerializedRealHoleState } from './caves/realHoles'
+import { adoptRealHoleState, applyRealHoleOpenings, buriedInCaveRock, realHoleTrial, supportBelowAt, type SerializedRealHoleState } from './caves/realHoles'
 import { createSeaIceColliders, raiseSeaIceCollider, seaFrozen, seaLeadRevision, setSeaLeads, updateSeaLeadSlots } from './seaIce'
 import { LeadKeeper } from './leadKeeper'
 import { LEAD_WATER_EPS, NO_SEA_LEVEL, leadEdgeAt, leadWallTilesSteps, shelfGeometrySteps, iceTopAt, type LeadPlan, type WallTile } from './seaLeads'
@@ -91,6 +91,7 @@ import { cavesAlone } from './caves/cavernStands'
 import { grottoEasterEggPlacement } from './caves/grottoEasterEggs'
 import { CAVERN_REACH, type CavernPlacement, planDistance, toLocal } from './caves/cavernShape'
 import { insetHoleCells, insetRoofAt } from './terrainInsets'
+import { flashSwitches } from '../../core/flashSwitches'
 import { insideEnclosureAt } from './caves/enclosurePlan'
 import { COASTAL_GROTTO_MARKER_COLOR, SEA_CAVE_MARKER_COLOR, isCoastalGrotto, isSeaCavern, isSubmergedCavern } from './caves/seaCaveLayout'
 import { smoothstep } from './noise'
@@ -2911,6 +2912,15 @@ export class ProceduralTerrain implements Terrain {
     return supportBelowAt(this.data, x, y, z, this.heightAt(x, z)).y
   }
 
+  guardSupport(x: number, y: number, z: number) {
+    const h = this.heightAt(x, z)
+    const support = supportBelowAt(this.data, x, y, z, h)
+    // With no support below the probe, the fallback height may be a roof.
+    // Only a probe inside solid ground needs the exterior tunnelling guard.
+    if (support.kind === 'none' && y < h && buriedInCaveRock(this.data, x, y, z, h)) support.kind = 'exterior'
+    return support
+  }
+
   /** See Terrain.lampCave. */
   lampCave(x: number, y: number, z: number, dirX: number, dirZ: number, reach: number): LampCave | null {
     return this.lampCaves.find(x, y, z, dirX, dirZ, reach)
@@ -2928,14 +2938,15 @@ export class ProceduralTerrain implements Terrain {
 
   /** See Terrain.viewHeightAt: over a cavern, a lens above the hill's surface stays above it. */
   viewHeightAt(x: number, z: number, y: number): number {
-    const ground = this.supportBelow(x, y, z)
+    const filter = !flashSwitches.cameraCaves0
+    const ground = filter ? supportBelowAt(this.data, x, y, z, this.heightAt(x, z), true).y : this.supportBelow(x, y, z)
     const caverns = this.data.caverns
     if (!caverns || caverns.length === 0) return ground
     const size = this.data.size
     const cx = wrapCoord(x, size), cz = wrapCoord(z, size)
     // The general inset roof query (terrainInsets.ts): inside, the lens is metres under the roof's
     // rock, so only a lens at the surface takes it.
-    const roof = insetRoofAt(this.data, cx, cz)
+    const roof = insetRoofAt(this.data, cx, cz, filter ? ground : undefined)
     if (roof === roof && roof - ground > 1 && y > roof - 2) return roof
     return ground
   }

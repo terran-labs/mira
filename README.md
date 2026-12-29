@@ -142,6 +142,7 @@ effect at once or after a reload). This table is written from the switch list in
 | `?gridStep=2` | `2` | Heightfield grid step: Generate a 2 m physical heightfield, Rapier collider and terrain atlas (1025x1025 on a 2048 m world) for this visit. | after a reload |
 | `?gridStep=4` | `4` | Heightfield grid step: Force the standard 4 m physical heightfield (513x513 on a 2048 m world) for this visit. | after a reload |
 | `?skyVars=0` | `0` | Leave the variables of the sky's shader outside its main function, which takes some phones longer to build. | after a reload |
+| `?cameraCaves=0` | `0` | Check distant caves and every candidate camera angle to compare frame times. | at once |
 | `?lateShaders=1` | `1` | Unseen shaders last at the entry: Ask for the shaders of things nobody sees at the landing after all others, and enter without waiting for them. | after a reload |
 | `?lateShaders=0` | `0` | Unseen shaders last at the entry: Leave the shaders of things nobody sees at the landing to the first seconds of play, one at a time. | after a reload |
 | `?frameCanary=1` | `1` | Count WebGPU command buffers the browser accepted but never ran, which shows on screen as a black frame and which Safari reports nowhere, in the same on-screen counter as ?blank=1 and in the report. It starts with the renderer. | after a reload |

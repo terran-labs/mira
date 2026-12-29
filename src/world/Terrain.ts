@@ -220,6 +220,8 @@ export interface Terrain {
    * real holes (the #705 trial, caves/realHoles.ts), where a tunnel's floor under its roof counts.
    */
   supportBelow?(x: number, y: number, z: number): number
+  /** Swept chassis check. A missing support in open air must never lift a vehicle. */
+  guardSupport?(x: number, y: number, z: number): { y: number; kind: 'exterior' | 'cave' | 'none' }
   /**
    * The cave a lamp at (x, y, z) is in, or whose mouth it is by or faces along (dirX, dirZ) within `reach` metres
    * (caves/lampCave.ts, #1227): the floor its light falls on, which `heightAt` cannot name under a whole

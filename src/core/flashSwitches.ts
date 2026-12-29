@@ -112,6 +112,8 @@ export interface FlashSwitches {
   gridStep: 2 | 4 | null
   /** The sky's shader with its variables where three writes them (#1477, skyVariables.ts). */
   skyVars0: boolean
+  /** Compare the chase camera with every cave and escape angle checked (#1533). */
+  cameraCaves0: boolean
   /** Shaders nobody sees at the landing: asked for last under the cover, not waited for, or not. Null leaves gfx.lateShaders to decide (#1477). */
   lateShaders: 0 | 1 | null
   /** ?capture=1: filming (tools/cinema.mjs). Hides every element but the canvas; read once at start. */
@@ -186,6 +188,7 @@ export function readFlashSwitches(search: string): FlashSwitches {
     wakeCaustics1: on(q, 'wakeCaustics', '1'),
     gridStep: gridStep === '2' ? 2 : gridStep === '4' ? 4 : null,
     skyVars0: on(q, 'skyVars', '0'),
+    cameraCaves0: on(q, 'cameraCaves', '0'),
     lateShaders: on(q, 'lateShaders') ? 1 : on(q, 'lateShaders', '0') ? 0 : null,
     capture: on(q, 'capture'),
     gfx: graphicsOverride(search),
@@ -253,6 +256,7 @@ export function flashSwitchNames(s: FlashSwitches): string[] {
   if (s.wakeCaustics1) out.push('wakeCaustics=1')
   if (s.gridStep) out.push('gridStep=' + s.gridStep)
   if (s.skyVars0) out.push('skyVars=0')
+  if (s.cameraCaves0) out.push('cameraCaves=0')
   if (s.lateShaders !== null) out.push('lateShaders=' + s.lateShaders)
   if (s.capture) out.push('capture=1')
   if (s.gfx !== undefined) out.push('gfx=' + s.gfx)

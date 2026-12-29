@@ -8,6 +8,7 @@ import { RideVehicleLook, RideVisibilityPreference, rideVehicleVisibility } from
 import type { Game, System } from './Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, FIXED_DT, isTerrainFloor } from './physics'
 import { CameraDirector } from './CameraDirector'
+import { flashSwitches } from './flashSwitches'
 import { CHASE_DISTANCE, CHASE_OFFSET, CHASE_RISE, ROOF_MARGIN, ROOF_OVER_EYE } from './chaseStand'
 import type { CameraPathPlayer, CameraPathSpec, CameraPose } from './CameraPath'
 import { LivePhotoCamera, type LivePhotoAxes } from './livePhotoCamera'
@@ -1898,14 +1899,23 @@ export class ChaseCamera implements System {
     const c = Math.cos(b)
     const dir = this.trialDir.set(Math.sin(a) * c, -Math.sin(b), Math.cos(a) * c)
     const min = this.hull.exit(this.pivot, dir)
-    const end = this.trialEnd.copy(this.pivot).addScaledVector(dir, Math.max(min + 0.01, length))
+    const span = Math.max(min + 0.01, length)
+    // A clipped arm can only get shorter. Even with a clear forecast the
+    // weighted reach cannot exceed the space left after each check. Keep
+    // ties and near ties for the full calculation, including roundoff.
+    const cost = Math.abs(pitch) + Math.abs(yaw) * 1.3
+      + 0.4 * (Math.abs(pitch - this.escapePitch) + Math.abs(yaw - this.escapeYaw))
+    const penalty = cost * length * 0.22
+    const need = force || flashSwitches.cameraCaves0 ? -Infinity : best.score + penalty - 1e-6
+    if (span < need) return
+    const end = this.trialEnd.copy(this.pivot).addScaledVector(dir, span)
     const sub = !!vehicle.subLavaCamera
     clipCameraAgainstWorld(world, this.pivot, end, radius, this.worldClipOut, vehicle.body)
     const room = this.pivot.distanceTo(this.worldClipOut)
-    if (room < min || room < radius) return
+    if (room < min || room < radius || room < need) return
     const reach = this.tunnel ? room : Math.min(room, constrainCamera(this.terrain,
       this.pivot, this.worldClipOut, radius, 0.12, this.trial, sub, underwater).sub(this.pivot).dot(dir))
-    if (reach < min || reach < radius) return
+    if (reach < min || reach < radius || reach < need) return
     let ahead = reach
     if (forecast) {
       end.copy(this.obstaclePivot).addScaledVector(dir, reach)
@@ -1916,9 +1926,7 @@ export class ChaseCamera implements System {
     }
     // Prefer a shallow detour over squeezing in. Staying on the same side of
     // a post wins ties, including the frame its centre crosses the boom.
-    const cost = Math.abs(pitch) + Math.abs(yaw) * 1.3
-      + 0.4 * (Math.abs(pitch - this.escapePitch) + Math.abs(yaw - this.escapeYaw))
-    const score = 0.6 * reach + 0.4 * ahead - cost * length * 0.22
+    const score = 0.6 * reach + 0.4 * ahead - penalty
     if (force || score > best.score) {
       best.pitch = pitch
       best.yaw = yaw
