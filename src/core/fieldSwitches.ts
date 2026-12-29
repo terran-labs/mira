@@ -35,7 +35,7 @@ import type { ParamValue } from '../../shared/params'
 
 export type SwitchKey = 'blank' | 'shadows0' | 'shadows1' | 'shading0' | 'postBase' | 'postOff' | 'samples1' | 'samples4' | 'lowRest' | 'freeze' | 'uiFlat' | 'webgl' | 'gpuTrace' | 'gfx' | 'diag' | 'arch'
   | 'hitchTrace' | 'frameCanary' | 'frameProbe' | 'canvasOpaque' | 'presentHold' | 'canvasBackdrop' | 'shadowCascades' | 'shadowMap512' | 'shadowMap1024' | 'shadowMap2048' | 'shadowColor0' | 'shadowHard' | 'shadowFade0'
-  | 'presentLate' | 'frameCap30' | 'shadowOnce' | 'shadowEvery2' | 'textures16' | 'airVolume0' | 'pbrRocks0' | 'tapPipes1' | 'tapPipes0' | 'ddgi0' | 'ddgi1' | 'causticMap0' | 'causticMap1' | 'gridStep2' | 'gridStep4' | 'skyVars0' | 'lateShaders1' | 'lateShaders0' | 'capture' | 'meet'
+  | 'presentLate' | 'frameCap30' | 'shadowOnce' | 'shadowEvery2' | 'textures16' | 'airVolume0' | 'pbrRocks0' | 'tapPipes1' | 'tapPipes0' | 'ddgi0' | 'ddgi1' | 'causticMap0' | 'causticMap1' | 'wakeCaustics0' | 'wakeCaustics1' | 'gridStep2' | 'gridStep4' | 'skyVars0' | 'lateShaders1' | 'lateShaders0' | 'capture' | 'meet'
 
 /** How the rows group the switches; a group is a sub-heading. */
 export type SwitchGroup = 'Graphics' | 'Sun shadows' | 'Renderer' | 'Interface' | 'Governor' | 'Recorder'
@@ -113,6 +113,8 @@ export const FIELD_SWITCHES: readonly FieldSwitch[] = [
   { key: 'ddgi1', name: 'ddgi', value: '1', values: '`1`', label: 'On', note: 'Force 2-cascade toroidal DDGI outdoor global illumination on at every WebGPU level for this visit.', live: false, group: 'Graphics', row: true, choice: 'Outdoor GI (DDGI)' },
   { key: 'causticMap0', name: 'causticMap', value: '0', values: '`0`', label: 'Off', note: 'Keep the traced caustic map off at every level: the bed under water uses the per-pixel caustics every other device draws.', live: true, group: 'Graphics', row: true, choice: 'Traced caustic map' },
   { key: 'causticMap1', name: 'causticMap', value: '1', values: '`1`', label: 'On', note: 'Ask for the traced caustic map at every level. It is still drawn only by a desktop on WebGPU that was granted the one extra texture it needs.', live: true, group: 'Graphics', row: true, choice: 'Traced caustic map' },
+  { key: 'wakeCaustics0', name: 'wakeCaustics', value: '0', values: '`0`', label: 'Off', note: 'Keep wake and splash caustics off for this visit.', live: true, group: 'Graphics', row: true, choice: 'Wake caustics' },
+  { key: 'wakeCaustics1', name: 'wakeCaustics', value: '1', values: '`1`', label: 'On', note: 'Enable wake and splash caustics on desktop WebGPU at Cinematic and Ultra.', live: true, group: 'Graphics', row: true, choice: 'Wake caustics' },
   { key: 'gridStep2', name: 'gridStep', value: '2', values: '`2`', label: '2 m', note: 'Generate a 2 m physical heightfield, Rapier collider and terrain atlas (1025x1025 on a 2048 m world) for this visit.', live: false, group: 'Graphics', row: true, choice: 'Heightfield grid step' },
   { key: 'gridStep4', name: 'gridStep', value: '4', values: '`4`', label: '4 m', note: 'Force the standard 4 m physical heightfield (513x513 on a 2048 m world) for this visit.', live: false, group: 'Graphics', row: true, choice: 'Heightfield grid step' },
   { key: 'skyVars0', name: 'skyVars', value: '0', values: '`0`', label: 'Sky shader as three writes it', note: 'Leave the variables of the sky\'s shader outside its main function, which takes some phones longer to build.', live: false, group: 'Renderer', row: true },
@@ -234,6 +236,8 @@ export function setFieldSwitch(key: SwitchKey, on: boolean): void {
     // ?causticMap=0 and ?causticMap=1 are one choice group too.
     case 'causticMap0': s.causticMap0 = on; if (on) s.causticMap1 = false; break
     case 'causticMap1': s.causticMap1 = on; if (on) s.causticMap0 = false; break
+    case 'wakeCaustics0': s.wakeCaustics0 = on; if (on) s.wakeCaustics1 = false; break
+    case 'wakeCaustics1': s.wakeCaustics1 = on; if (on) s.wakeCaustics0 = false; break
     case 'gpuTrace': gpuTrace = on; break
     case 'shadowCascades': s.shadowCascades = on ? 1 : null; break
     case 'shadowMap512': case 'shadowMap1024': case 'shadowMap2048': {

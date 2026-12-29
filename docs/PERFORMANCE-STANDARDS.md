@@ -626,6 +626,17 @@ another 2 m cell. Beside Trade Wind Harbour's 58 pieces it takes 0.09 ms at the 
 percentile and 2.4 ms at worst over 2,500 redraws (Node on the Nexus Mac, an M3 Ultra busy with other jobs,
 25 December 2026). The read's cost under water, and any of this on a phone, is not measured yet.
 
+**Wake and splash caustics (#1473).** On desktop WebGPU at Cinematic and Ultra,
+`water.wakeCaustics` projects the central 128 by 128 cells of the moving ripple field.
+Both desktop presets have 256 cells across. The patch covers 64 m at Cinematic
+and 128 m at Ultra. Ultra compensates for the wider
+spacing of its height samples. Both limit displacement to 1.5 m per axis.
+Two compute dispatches redistribute sunlight along rows and columns of one 32 KiB
+buffer of packed half floats. Sleeping and unchanged fields need no dispatch.
+The underwater shader reads the buffer before applying water and air. It adds no
+texture, sampler or draw. The link switch `?wakeCaustics=0` disables the effect
+and `?wakeCaustics=1` requests it within those same limits. Frame cost is unmeasured.
+
 **Caustics from the water's optics (#1469, owner approved 27 December 2026).** Caustics are worked out from
 the waves in two forms, and a device draws the one it can carry (`src/world/water/causticOptics.ts`).
 Phones from Medium, a desktop at Medium, WebGL 2 and any device without a texture to spare use the

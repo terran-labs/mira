@@ -197,6 +197,7 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // a phone never does (MOBILE_PRESET_OVERRIDES), and neither does WebGL 2.
   'water.causticRefine': [0, 0, 1, 1, 1, 1],
   'water.causticMap': [0, 0, 0, 1, 1, 1],
+  'water.wakeCaustics': [0, 0, 0, 0, 1, 1],
   // The shade under decks and ice in the caustics (#1085, water/sunCover.ts): one filtered read per
   // wet pixel with caustics on it, and only near something registered as cover.
   'water.causticCover': [0, 0, D, D, D, D],
@@ -469,6 +470,7 @@ export const PRESET_IDS: readonly string[] = Object.freeze(Object.keys(PRESET_TA
 const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   // A phone keeps the per-pixel caustics at every level: no extra pass, no extra texture (#1469).
   'water.causticMap': [0, 0, 0, 0, 0, 0],
+  'water.wakeCaustics': [0, 0, 0, 0, 0, 0],
   // A phone keeps its glow worms at every level: a thinner sky, reflected in water from Medium
   // as on a desktop (half the picture is in the water), with less silk.
   'gfx.glowWormShare': [0.2, 0.3, 0.45, 0.6, 0.8, D],

@@ -64,6 +64,7 @@ import {
   CAUSTIC_FOCUS_REACH, CAUSTIC_LOOP_SECONDS, CAUSTIC_PEAK, CAUSTIC_PIXEL_BLUR, CAUSTIC_PIXEL_SOFT, CAUSTIC_PIXEL_WAVES, WATER_BEND,
   causticSunPath, causticSunShare,
 } from './causticOptics'
+import { WakeCaustics, wakeTier } from './wakeCaustics'
 import { CausticMap, causticMapCompiled, causticMapLight, causticMapOn } from './causticMap'
 import { alpineIceLine } from '../terrain/alpineIce'
 import { KIND_VOLCANIC, isLandlocked } from '../terrain/settings'
@@ -504,6 +505,7 @@ export class Underwater {
   /** Seconds into the waves' loop, wrapped at CAUSTIC_LOOP_SECONDS so phases keep their precision. */
   private causticClock = uniform(0)
   private readonly causticMap = new CausticMap()
+  private wake?: WakeCaustics
   private readonly sunPath = { x: 0, z: 0, length: 1 }
   /** Strength and bounded phase offset for the current. Never scale world coordinates by flow. */
   private ripple = new T.Vector2()
@@ -700,6 +702,7 @@ export class Underwater {
                 } else {
                   light.assign(vec3(causticPatternWaves(at, along, footprint, causticRefine, causticClock)))
                 }
+                this.wake?.apply(builder.renderer, p.xz.sub(causticSunShift.mul(below)), along, footprint, light)
                 // Focused light brightens and spread light dims, so the bed keeps its own light on average.
                 lit.mulAssign(light.sub(1).mul(nearGain.mul(upFace)).add(1).max(0.04))
               })
@@ -948,6 +951,7 @@ export class Underwater {
     this.lavaInGraph = (!initDry && (initSeaKind === 0 || initKind === 0)) || initCamKind === 'lava' || liquidsAhead.lava
     this.mireInGraph = this.waterInGraph && (initLook === MIRE_LOOK || liquidsAhead.mire) && waterMireNightGlow.value > 0
     this.marshMistInGraph = initLook === MIRE_LOOK
+    if (this.waterInGraph && wakeTier(game.renderer)) this.wake = new WakeCaustics()
     this.installFogNode(this.waterInGraph, this.lavaInGraph, this.mireInGraph)
     // The sky's reflection is drawn under an entry's cover before this system's own turn there.
     if (liquidsAhead.water || liquidsAhead.lava) this.findSky()?.ensureLiquidMedia?.(this.waterInGraph, this.lavaInGraph)
@@ -961,7 +965,13 @@ export class Underwater {
     // Reinstall the scene fog and invalidate shared materials before covered draws.
     const marsh = this.look === MIRE_LOOK
     const nextMire = marsh && (this.mireInGraph || needMire)
-    if (marsh === this.marshMistInGraph && nextWater === this.waterInGraph && nextLava === this.lavaInGraph && nextMire === this.mireInGraph) return
+    const wantsWake = nextWater && wakeTier(this.game.renderer)
+    if (wantsWake === !!this.wake && marsh === this.marshMistInGraph && nextWater === this.waterInGraph && nextLava === this.lavaInGraph && nextMire === this.mireInGraph) return
+    if (wantsWake && !this.wake) this.wake = new WakeCaustics()
+    if (!wantsWake && this.wake) {
+      this.wake.dispose()
+      this.wake = undefined
+    }
     this.marshMistInGraph = marsh
     this.waterInGraph = nextWater
     this.lavaInGraph = nextLava
@@ -1289,6 +1299,7 @@ export class Underwater {
     // The traced map is drawn only while some bed near the lens is lit through water.
     const bedLit = this.causticGain.value * this.causticShare.value > 0.002
       && (this.causticLevel.value > -1e8 || this.causticDisc.value.z > 0 || this.riverSegCount.value > 0.5 || p.y < this.bedSeaLevel.value + 80)
+    this.wake?.update(this.game.renderer, bedLit)
     this.causticMap.draw(this.game.renderer, this.causticClock.value, bedLit)
     syncSunCover(this.game.renderer, dt, p.x, p.z, this.causticGain.value > 0.002 ? this.causticLevel.value : -1e9, sd, wrap)
     sky?.underwaterShaftState?.value.set(this.causticLevel.value, this.lava.value ? 0 : this.causticGain.value)
@@ -1577,6 +1588,7 @@ export class Underwater {
 
   /** Clear per-world liquid state on terrain regeneration while keeping the fog graph and lens camera bound. */
   reset() {
+    this.wake?.reset()
     setLensCockpitDry(false)
     setLensPlane(false)
     resetDrawnSea()
@@ -1609,11 +1621,13 @@ export class Underwater {
 
   /** Draw the traced caustic map once under cover, so its pipeline is never built in view. */
   prepareCovered(): void {
+    this.wake?.prepare(this.game.renderer)
     this.causticMap.draw(this.game.renderer, this.causticClock.value, true)
   }
 
   dispose() {
     this.reset()
+    this.wake?.dispose()
     this.causticMap.dispose()
     setLensCamera(null)
     resetWaterSplitSurface()

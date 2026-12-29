@@ -367,6 +367,11 @@ export const thermalClimb = defineParam<number>({
   default: 5, min: 1, max: 8, step: 0.1,
 })
 
+export const waterWakeCaustics = defineParam<number>({
+  id: 'water.wakeCaustics', label: 'Wake and splash caustics', group: 'Water', scope: 'client',
+  default: 0, min: 0, max: 1, step: 1,
+})
+
 /** Altitude of the lava or sea surface in metres. */
 export const worldLavaAltitude = defineParam({
   id: 'world.lavaAltitude', label: 'Sea level (m)', group: 'World', scope: 'world',
