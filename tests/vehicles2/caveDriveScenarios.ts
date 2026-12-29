@@ -51,6 +51,7 @@ export const ALL_WORLDS: readonly [string, number][] = [
   ['archipelago', 7], ['archipelago', 8526], ['alpine', 7], ['alpine', 373048],
   ['volcanic', 1], ['volcanic', 3], ['volcanic', 4], ['volcanic', 7],
   ['ice', 7], ['desert', 7], ['swamp', 7], ['moon', 1], ['ares', 1], ['badlands', 3],
+  ['ice', 2], ['ice', 5], ['ice', 23], // Glacial junction pillars (#1485)
 ]
 
 /**

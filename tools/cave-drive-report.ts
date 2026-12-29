@@ -2,7 +2,7 @@
  * Cave drive report: every wheeled vehicle driven into every cave mouth on every swept world, at
  * that world's own gravity (#705, #720). It reports and does not block a release: the blocking
  * test (tests/vehicles2/cave-drive-through-705.test.ts) holds one cave of each kind at three
- * gravities, and this repeats the same drive across 14 worlds, which takes minutes (#933).
+ * gravities, and this repeats the same drive across all swept worlds, which takes minutes (#933).
  *
  *   npx tsx tools/cave-drive-report.ts                 Markdown to stdout, every world
  *   npx tsx tools/cave-drive-report.ts alpine 373048   one world
