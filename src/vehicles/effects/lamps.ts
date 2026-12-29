@@ -103,9 +103,10 @@ export function lampPoseFor(kind: string): LampPose {
 
 /**
  * In a cave the lamps are the only light there is, so there they open wider at the same strength (#1028): both walls can be
- * read 20 to 25 m ahead. No wider: the lamps cast no shadow, so the wider they open, the more light falls behind a pillar.
+ * read 20 to 25 m ahead. The width is the owner's choice ("3. Widest", 29 December 2026). Its known limit: the lamps cast no
+ * shadow, so a little light falls behind a pillar.
  */
-export const CAVE_LAMP_SPREAD = 55 * Math.PI / 180
+export const CAVE_LAMP_SPREAD = 65 * Math.PI / 180
 const cavePosed: { -readonly [K in keyof LampPose]: LampPose[K] } = { ...LAMP_POSES.buggy }
 /**
  * The player's lamp in a cave. `inCave` is 0 in the open, where nothing changes, and near 1 deep in (cavernDepthCue).
