@@ -195,7 +195,8 @@ export function volcanicRifts(
         // (Not below the full ground: there the floor lies at the lip, which saves the phone page its text.)
         const sunk: Signal = plated ? view.sub(normal.mul(facing)).mul(halfWidth.mul(2 * FLOOR.depth).min(2.4 * FLOOR.depth)).div(max(0.2, facing)).mul(lava.oneMinus()).toVar() : vec3(0)
         const slip: Signal = plated ? sunk.xz.dot(dir).toVar() : float(0)
-        const floorAt = float(1).sub(s.sub(slip).abs().add(refuse).div(max(halfWidth, 0.02))).clamp(0, 1).toVar()
+        const floorDistance = phoneDistance ? d : s.sub(slip).abs().add(refuse)
+        const floorAt = float(1).sub(floorDistance.div(max(halfWidth, 0.02))).clamp(0, 1).toVar()
         // Across the width: 1 in the middle, 0 at the walls (`FLOOR.narrow` keeps the melt to the middle).
         // (Below the full ground it is flat across the opening and falls off over the outer third: kept to the middle
         // it was a thin sharp line with corners down the opening, a lightning sign where the full ground has a soft band.)
@@ -228,23 +229,25 @@ export function volcanicRifts(
           streak.assign(flow.mul(0.15).add(0.15).mul(near))
         })
         // Dark where the skin is whole, hot where there is none, and every red and orange between.
-        const uncovered = skin.oneMinus().clamp(0, 1)
-        const hot = (phoneDistance ? uncovered : uncovered.mul(streak.oneMinus())).toVar()
+        // Phones have no streaks. The smoothstep below already clamps the heat.
+        const hot = phoneDistance ? skin.oneMinus() : skin.oneMinus().clamp(0, 1).mul(streak.oneMinus()).toVar()
         // At the foot of a cliff the opening is a crack in a steep face, with no
         // surface lava. Use the resolved core up close and fade to the dim wall
         // ember in the distance. Keep the wall's shape at every distance.
-        const closed: Signal = wall.mul(lava.oneMinus())
-        const shut: Signal = plated ? wall : (phoneDistance ? closed.mul(smoothstep(32, 60, phoneDistance)) : closed).toVar()
-        const glow: Signal = plated ? float(0) : mix(phoneDistance ? floorAt : inner, smoothstep(0, LEAN.full, hot), shut)
+        const closed: Signal = plated ? wall : wall.mul(lava.oneMinus()).toVar()
+        const far = phoneDistance ? smoothstep(32, 60, phoneDistance) : null
+        const shut: Signal = far ? closed.mul(far) : closed
+        const wallGlow: Signal = plated ? float(0) : mix(inner, smoothstep(0, LEAN.full, hot), closed)
+        const glow: Signal = far ? mix(floorAt, wallGlow, far) : wallGlow
         const dim: Signal = plated ? float(0) : mix(float(LEAN.open.low), float(LEAN.low), shut)
         // The linear position across a resolved opening leaves room for a narrow
         // amber centre. The softened wall mask flattens out across the middle.
-        const leanTint = phoneDistance
-          ? mix(mix(tint(RIFT.ember), tint(RIFT.molten), LEAN.hue), tint(RIFT.core), smoothstep(0.72, 1, glow).mul(shut.oneMinus()))
-          : mix(tint(RIFT.ember), tint(RIFT.molten), glow.mul(shut.oneMinus()).mul(LEAN.open.hue - LEAN.hue).add(LEAN.hue))
+        const ember = mix(tint(RIFT.ember), tint(RIFT.molten), glow.mul(closed.oneMinus()).mul(LEAN.open.hue - LEAN.hue).add(LEAN.hue))
+        const leanTint = far ? mix(ember, tint(RIFT.core), smoothstep(0.72, 1, glow).mul(far.oneMinus())) : ember
+        const cap = mix(float(LEAN.open.cap), float(LEAN.cap), closed)
         const floor: Signal = plated ? mix(mix(tint(RIFT.ember).mul(0.1), mix(tint(RIFT.ember), tint(RIFT.molten), 0.5), smoothstep(0, 0.3, hot)), mix(tint(RIFT.molten), tint(RIFT.core).mul(1.15), smoothstep(0.6, 1, hot)), smoothstep(0.3, 0.6, hot))
           : leanTint.mul(glow).mul(mix(glow, float(1), shut))
-            .mul(wide.mul(dim.oneMinus()).add(dim).max(lava)).mul(mix(float(phoneDistance ? 1.6 : LEAN.open.cap), float(LEAN.cap), shut))
+            .mul(wide.mul(dim.oneMinus()).add(dim).max(lava)).mul(far ? mix(float(1.6), cap, far) : cap)
         // The walls: rock going in, black at the top and dull red further down, lit from below. How far down the eye's
         // ray meets the wall is how far in from the lip it started, against how far it slips.
         // (Measured from the nearer lip, which is not the lip the ray came in over: so the wall is brightest along the
