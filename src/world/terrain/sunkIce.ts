@@ -18,7 +18,7 @@
  * the two it runs into the wall, or it does not and the sea is as deep as it was.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, dot, float, ivec2, max, min, mix, select, smoothstep, step, vec2, vec4 } from 'three/tsl'
+import { Break, Fn, If, Loop, dot, float, ivec2, max, min, mix, select, smoothstep, step, vec2, vec4 } from 'three/tsl'
 import { floeOutline } from './floes/shape'
 
 export const SLABS = 4
@@ -100,12 +100,15 @@ export const sunkIceDepth = (at: (index: number | THREE.Node<'int'>) => THREE.No
   const seen = min(bed, into.mul(into).mul(LEAD_LIP)).toVar()
   const dx = p.x.sub(at(X)).toVar(), dz = p.y.sub(at(Z)).toVar()
   const past = dx.mul(dx).add(dz.mul(dz)).sub(at(REACH)).toVar()
-  // Pick just one slot even on a tie. A mask with two ones would add the two centres and plane indices.
-  const least = (d: THREE.Node<'vec4'>) => min(min(d.x, d.y), min(d.z, d.w))
-  const pick = (d: THREE.Node<'vec4'>) => select(min(d.x, d.y).lessThanEqual(min(d.z, d.w)),
-    select(d.x.lessThanEqual(d.y), vec4(1, 0, 0, 0), vec4(0, 1, 0, 0)),
-    select(d.z.lessThanEqual(d.w), vec4(0, 0, 1, 0), vec4(0, 0, 0, 1))).toVar()
-  const see = (it: THREE.Node<'vec4'>) => {
+  // A large slab's reach covers the tongue even where the ray misses the slab. Try a second wall only in the overlap.
+  Loop(2, () => {
+    const a = min(past.x, past.y).toVar(), b = min(past.z, past.w).toVar()
+    If(min(a, b).greaterThanEqual(0), () => { Break() })
+    // Pick just one slot even on a tie. Two ones would add the two centres and plane indices.
+    const it = select(a.lessThanEqual(b),
+      select(past.x.lessThanEqual(past.y), vec4(1, 0, 0, 0), vec4(0, 1, 0, 0)),
+      select(past.z.lessThanEqual(past.w), vec4(0, 0, 1, 0), vec4(0, 0, 0, 1))).toVar()
+    past.assign(mix(past, vec4(0), it))
     const off = vec2(dot(dx, it), dot(dz, it)).toVar()
     const lies = at(dot(it, vec4(0, 1, 2, 3)).toInt().add(LIES)).toVar()
     const top = lies.x.add(dot(lies.yz, off)).toVar()
@@ -126,13 +129,6 @@ export const sunkIceDepth = (at: (index: number | THREE.Node<'int'>) => THREE.No
     const foot = run.y.mul(down).toVar()
     const shelf = edge.negate().sub(SHELF_FROM).max(0).mul(SHELF_FALL)
     seen.assign(min(seen, mix(met, bed, max(smoothstep(foot.sub(FADE), foot, met), smoothstep(-FADE, 0, met.sub(shelf))))))
-  }
-  If(least(past).lessThan(0), () => {
-    const first = pick(past)
-    see(first)
-    // A large slab's reach covers the tongue beside it even where the ray misses the slab.
-    const rest = mix(past, vec4(0), first).toVar()
-    If(least(rest).lessThan(0), () => { see(pick(rest)) })
   })
   return seen
 })()
