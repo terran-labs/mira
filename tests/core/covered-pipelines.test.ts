@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs'
 import type { WebGPURenderer } from 'three/webgpu'
 import { expect, it, vi } from 'vitest'
+import type { LatePart } from '../../src/core/lateShaderList'
 import { CoveredPipelines, registerCoveredComposite, registerCoveredPassNode } from '../../src/core/coveredPipelines'
 import { Game } from '../../src/core/Game'
 import { BackSide, BoxGeometry, DoubleSide, FrontSide, Group, InstancedMesh, Line2NodeMaterial, Mesh, Scene, WebGPUCoordinateSystem } from 'three/webgpu'
@@ -9,7 +11,20 @@ import { startupReportLines } from '../../src/core/diagnostics'
 import { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
 import { SkyEnvironmentMap } from '../../src/world/sky/SkyEnvironmentMap'
 import { Ripples } from '../../src/world/water/ripples'
+import { installShaderProbe, shaderReport } from '../../tools/lib/shader-probe.mjs'
 import { tracksLobbyLook } from '../../src/core/lobbyWarm'
+
+/** Leave for later and then ask, one after the other, as a list with room for all would: never inside the draw that met them. */
+function askAll(leaving: (leave: (part: LatePart) => Promise<void>) => void) {
+  const line: { part: LatePart; done(ready: Promise<void>): void }[] = []
+  leaving(part => new Promise<void>(done => line.push({ part, done })))
+  return line.flatMap(({ part, done }) => {
+    const requests: Promise<unknown>[] = [], there = part.ask(requests), ready = Promise.allSettled(requests).then(() => {})
+    done(ready)
+    return there ? [{ material: part.material, ready }] : []
+  })
+}
+const askHeld = (batch: CoveredPipelines, needed?: (material: string) => boolean) => askAll(leave => batch.leaveHeld(leave, needed))
 
 it('warms only the hidden mesh without losing a live frame or revealing siblings', async () => {
   const scene = new Scene(), court = new Group(), drum = new Mesh(), sibling = new Mesh(), live = new Mesh()
@@ -41,6 +56,59 @@ it('warms only the hidden mesh without losing a live frame or revealing siblings
   expect(backend.createRenderPipeline).toBe(create)
 })
 
+it.each(['hidden', 'visible', 'drawn early', 'drawn previously', 'sync'] as const)(
+  'checks actual submissions during hidden pipeline discovery (%s)', async mode => {
+    const scene = new Scene(), object = new Mesh(), info = { render: { drawCalls: 0 } }
+    scene.add(object)
+    object.visible = mode === 'visible'
+    const ro = { scene, object, pipeline: {}, material: object.material }
+    let resolve!: () => void, tick!: () => void, now = 0
+    const request = new Promise<void>(done => { resolve = done })
+    const backend = {
+      device: {}, createNodeBuilder() {}, draw(_ro: object, stats: typeof info) { stats.render.drawCalls++ },
+      createRenderPipeline(_ro: object, promises: Promise<void>[] | null) { if (mode !== 'sync') promises?.push(request) },
+    }
+    const renderer = { backend, _nodes: { nodeFrame: { frameId: 0 }, getForRender() {} },
+      _pipelines: { getForRender() {}, isReady: () => false }, compileAsync: async () => {} }
+    const game = Object.assign(Object.create(Game.prototype), { scene, renderer, nextDistantMesh: () => object })
+    const page = {
+      mira: { game, shell: { playing: false } }, __phase: 'loading',
+      requestAnimationFrame(fn: () => void) { tick = fn }, performance: { now: () => now },
+      __shaderProbe: null as unknown as { attach(): void; snapshot(): unknown },
+    }
+    installShaderProbe(page)
+    page.__shaderProbe.attach()
+    page.mira.shell.playing = true
+    const frame = () => { now += 16; tick() }
+    frame(); frame(); frame()
+    if (mode === 'drawn previously') backend.draw(ro, info)
+    const batch = CoveredPipelines.forRenderer(renderer as unknown as WebGPURenderer, scene)!
+    batch.discoverHidden(game.nextDistantMesh(), () => {
+      backend.createRenderPipeline(ro, mode === 'visible' ? [] : null)
+      if (mode !== 'visible') backend.draw(ro, info)
+    })
+    if (mode === 'drawn early') backend.draw(ro, info)
+    frame()
+    resolve()
+    await batch.ready()
+    object.visible = true
+    backend.draw(ro, info)
+    frame(); frame()
+    const report = shaderReport(page.__shaderProbe.snapshot(), { before: 1, after: 1, cores: 8 })
+    expect(report.builds).toHaveLength(1)
+    if (mode === 'hidden') {
+      expect(report.failures).toHaveLength(0)
+      expect(report.lines.join('\n')).toContain('undrawn async warm-up')
+    } else {
+      expect(report.failures).toHaveLength(1)
+      expect(report.failures[0].problem).toBe({
+        visible: 'no hidden discovery or detached compile', 'drawn early': 'drawn before finish',
+        'drawn previously': 'already drawn', sync: 'sync or unpaired build',
+      }[mode])
+    }
+  },
+)
+
 it('asks for hidden meshes last without making the entry wait for them or draw them again (#1477)', async () => {
   const scene = new Scene(), cave = new Group(), finds = new Mesh(), pool = new Mesh(), sleeper = new Mesh(), ground = new Mesh(), late = new Mesh()
   scene.add(cave, ground, late); cave.add(finds, pool, sleeper)
@@ -54,7 +122,7 @@ it('asks for hidden meshes last without making the entry wait for them or draw t
   const asked = new Set<object>()
   const draw = () => scene.traverseVisible(object => {
     if (!(object as Mesh).isMesh) return
-    const item = { scene, object, pipeline: object, geometry: object }
+    const item = { scene, object, pipeline: object, geometry: object, material: (object as Mesh).material }
     if (!asked.has(object)) { asked.add(object); backend.createRenderPipeline(item, null) } else (backend.draw as (item: object) => void)(item)
   })
   batch.run(true, draw)
@@ -62,7 +130,8 @@ it('asks for hidden meshes last without making the entry wait for them or draw t
   expect(built.map(b => b.object)).toEqual([ground, late])
 
   const detached = new Mesh(); detached.visible = false
-  const last = batch.askLast([finds, detached, pool, ground], draw)
+  let last!: ReturnType<typeof batch.leaveMeshes>
+  askAll(leave => { last = batch.leaveMeshes([finds, detached, pool, ground], draw, leave) })
   expect(last.meshes, 'not what is detached or drawn anyway').toEqual([finds, pool])
   expect(built.map(b => b.object), 'after all others, and nothing that sleeps beside them').toEqual([ground, late, finds, pool])
   expect([cave.visible, finds.visible, pool.visible, sleeper.visible, finds.frustumCulled]).toEqual([false, false, false, true, true])
@@ -103,7 +172,7 @@ it('holds back other vehicles\' own parts, asks for them last with the side they
   batch.run(true, draw)
   expect(names()).toEqual([[paint.name, FrontSide]])
   // An Omega came near meanwhile: its rider's head is waited for, the Cyber's panes are not.
-  const parts = batch.askHeld(name => !isLateVehiclePart(name, new Set(['omega'])))
+  const parts = askHeld(batch, name => !isLateVehiclePart(name, new Set(['omega'])))
   expect(names().slice(1)).toEqual([[head.name, FrontSide], [glass.name, BackSide], [glass.name, FrontSide]])
   expect(glass.side, 'left as it was').toBe(DoubleSide)
   vehiclePartsAsked(parts.map(part => part.material), Promise.all(parts.map(part => part.ready)).then(() => {}))
@@ -121,7 +190,7 @@ it('holds back other vehicles\' own parts, asks for them last with the side they
   asked[2].done(); asked[3].done()
   await wait
   expect(vehiclePartsWait('cyber')).toBeNull()
-  expect(batch.askHeld(), 'each asked for once').toEqual([])
+  expect(askHeld(batch), 'each asked for once').toEqual([])
 })
 
 /** Three's bookkeeping of who shares a pipeline: thrown away means no bindings, and an entry that exists is never asked for twice. */
@@ -158,10 +227,17 @@ it('asks for a held shader whose first wearer three has thrown away, and never e
     const head = draw(reyHead); draw(reyHead); head.dispose()
   })
   expect(built).toEqual([])
-  const asked = batch.askHeld()
+  const asked = askHeld(batch)
   expect(built, 'each once').toEqual([cyberGlass, reyHead])
   expect(asked.map(part => part.material)).toEqual([cyberGlass, reyHead])
   expect(droppedShaders.slice(before), 'the first glass, which nobody wears').toEqual([cyberGlass])
+})
+
+it('finds in the installed three the private list it looks for living wearers in (#1477)', () => {
+  const read = (file: string) => readFileSync(new URL(`../../node_modules/three/src/renderers/common/${file}`, import.meta.url), 'utf8')
+  // Without it every held request goes through its first wearer again, and one that is gone leaves its shader unbuilt.
+  expect(read('Renderer.js')).toContain('this._objects = new RenderObjects(')
+  for (const line of ['this._renderObjects = new Set()', 'this._renderObjects.add( renderObject )', 'this._renderObjects.delete( renderObject )']) expect(read('RenderObjects.js')).toContain(line)
 })
 
 it('lets one failing request neither stop the others nor stay invisible (#1477)', async () => {
@@ -171,7 +247,7 @@ it('lets one failing request neither stop the others nor stay invisible (#1477)'
     batch.run(true, () => { draw(cyberGlass); draw(reyHead) })
     batch.needsConfirmation = false
     broken.add(cyberGlass)
-    expect(batch.askHeld().map(part => part.material)).toEqual([reyHead])
+    expect(askHeld(batch).map(part => part.material)).toEqual([reyHead])
     expect(warn).toHaveBeenCalledWith('Late shader request failed', cyberGlass, expect.any(Error))
     expect(startupReportLines()).toContain('Late shader request failed x1')
     expect([await batch.ready(), batch.needsConfirmation], 'the entry goes on and draws once more').toEqual([true, true])
@@ -191,7 +267,7 @@ it('holds back only the instanced one of two shaders under one material name (#1
   batch.hold = name => isLateVehiclePart(name, new Set(['buggy']))
   batch.run(true, draw)
   expect(asked, 'the body is asked for at once').toEqual([body])
-  const parts = batch.askHeld(name => !isLateVehiclePart(name, new Set(['buggy'])))
+  const parts = askHeld(batch, name => !isLateVehiclePart(name, new Set(['buggy'])))
   expect(asked).toEqual([body, arms])
   vehiclePartsAsked(parts.map(part => part.material), Promise.all(parts.map(part => part.ready)).then(() => {}))
   expect([vehiclePartsWait('omega') === null, vehiclePartsWait('cyber') === null, vehiclePartsWait('buggy')], 'a switch to either waits').toEqual([false, false, null])
@@ -200,7 +276,7 @@ it('holds back only the instanced one of two shaders under one material name (#1
   batch.hold = name => isLateVehiclePart(name, new Set(['omega']))
   batch.run(true, draw)
   expect(asked.length).toBe(4)
-  expect(batch.askHeld()).toEqual([])
+  expect(askHeld(batch)).toEqual([])
 })
 
 it('counts an Omega, Cyber or Rey near the landing and the player\'s own as seen, across the seam too (#1477)', () => {

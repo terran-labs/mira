@@ -147,6 +147,8 @@ class GearWarm implements System {
         const ids: number[] = []
         for (const mesh of batches) ids.push(mesh.id)
         batchKey = `:${ids.join(',')}`
+        // Nothing of it is on this world, such as crab burrows on a frozen sea: a look without a draw can never be confirmed (#1477).
+        if (!ids.length && !look.group.children.length) continue
       }
       const variant = look.variant ? `:${look.variant()}` : ''
       const key = `gear:${look.group.id}:${Number(mayHaveWaterSplit())}${batchKey}${variant}`
