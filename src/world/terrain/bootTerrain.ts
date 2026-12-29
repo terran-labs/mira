@@ -35,8 +35,9 @@ import { type TerrainResult, WORKER_TIMEOUT_MS, requestTerrain } from './terrain
  */
 export function terrainKey(seed: number, settings: TerrainSettings, work = handWork(settings)): string {
   const planted = `${scatterKey(work.scatter)}${keepOutKey(work.keepOut)}`
-  const ground = groundKey(seed, settings, work.sculpt, work.paths, work.arch ?? null)
-  return ground + planted + (planted && work.arch ? `:arch ${archSeatKey(work.arch)}` : '')
+  // Even untouched heights now arrive with a site. Never reuse it for another sea or an archless world.
+  const ground = groundKey(seed, settings, work.sculpt, work.paths, null)
+  return ground + planted + (work.arch ? `:arch ${archSeatKey(work.arch)}` : '')
 }
 
 export interface BootTerrain {

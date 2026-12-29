@@ -495,7 +495,8 @@ async function main(): Promise<void> {
     // Another world is made with its own hills, roads and plants (#542).
     shell.handWorkOf = (planet, seed) => {
       const key = buildKey(planet, seed)
-      return { sculpt: landFor(key), paths: pathsFor(key), scatter: scatterFor(key), keepOut: keepOutFor(key) }
+      const work = { sculpt: landFor(key), paths: pathsFor(key), scatter: scatterFor(key), keepOut: keepOutFor(key) }
+      return worldArch.value ? { ...work, arch: { recipe: planet, sea: archWorldSea({ recipe: planet, seed }) } } : work
     }
     if (straightIn) firstWorld.hurry()
     terrain = await firstWorld.build(game, terrainSteps)
@@ -1409,7 +1410,7 @@ async function main(): Promise<void> {
       // The far ground's heights, off the main thread, ahead of the crossing: from the settings the
       // switch below leaves in the registry, or the rebuild would not find them (archGround.ts).
       const work = shell.handWorkOf?.(destination.recipe, destination.seed)
-      void (terrain as { prepare?: ProceduralTerrain['prepare'] }).prepare?.(destination.seed, archWorldSettings(destination), work && { ...work, arch: { recipe: destination.recipe, sea: archWorldSea(destination) } })
+      void (terrain as { prepare?: ProceduralTerrain['prepare'] }).prepare?.(destination.seed, archWorldSettings(destination), work)
     },
     // The rooms share one server: while this room answers, the destination's can be reached.
     open: destination => joined && sessionNetwork?.connected === true && navigator.onLine !== false && archRoom(destination) !== null,

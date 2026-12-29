@@ -2144,21 +2144,24 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
     return data
   }
   const finish = (data: TerrainData): TerrainData => {
-    if (!after.length) return complete(data, after)
-    const made = options.made ? complete(structuredClone(data), []) : undefined
-    // The planet already includes the complete forest. Search a copy, since opening caves
-    // changes heights. A brush stroke never changes the site, but a new sea can.
+    if (!after.length && !options.arch) return complete(data, after)
+    // Only a shaped world has a cached planet. On untouched ground lastPlanet can be
+    // another world entirely. Search a copy in either case since opening caves changes heights.
+    const cached = after.length ? lastPlanet : null
+    const made = after.length && options.made ? complete(structuredClone(data), []) : undefined
     const arch = options.arch
-    if (arch && lastPlanet) {
-      if (lastPlanet.arch?.key !== arch.key) {
+    if (arch) {
+      if (cached?.arch?.key === arch.key) data.worldArch = cached.arch.site
+      else {
         const from = now()
         const site = arch.find(made ?? complete(structuredClone(data), []))
-        lastPlanet.arch = { key: arch.key, site }
+        if (cached) cached.arch = { key: arch.key, site }
+        data.worldArch = site
         timings.worldArch = now() - from
         options.onPass?.('worldArch')
       }
-      data.worldArch = lastPlanet.arch.site
     }
+    if (!after.length) return complete(data, after)
     // Closed at the edge the way the finished world is, before a brush copies one side onto the other:
     // or one stroke anywhere shifts the ground all along the edge.
     sealSeam(data)

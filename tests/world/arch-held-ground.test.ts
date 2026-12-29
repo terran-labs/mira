@@ -108,6 +108,13 @@ function* besideArch(d: TerrainData, site: ArchSite): Generator<{ k: number; out
 }
 
 describe('the world arch on ground somebody shapes', () => {
+  it('receives the same ring site with untouched worker heights that the page would find', async () => {
+    const recipe = 'ice', seed = enter(recipe, true), t = page(seed)
+    await t.prepare(seed)
+    const [ready] = [...t.prepared.values()] as { data: TerrainData }[]
+    expect(ready.data.worldArch).toEqual(farPlace(recipe, seed))
+  }, 60_000)
+
   it('prepares the destination with its own saved pit and agrees with a late joiner', async () => {
     const recipe = 'desert', seed = enter(recipe, true), place = farPlace(recipe, seed)
     const settings = archWorldSettings({ recipe, seed }), sea = archWorldSea({ recipe, seed })

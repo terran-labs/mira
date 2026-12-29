@@ -1454,7 +1454,9 @@ export class ProceduralTerrain implements Terrain {
       const data = generateTerrain(this.seed, settings, {
         sculpt: work.sculpt, ...(hasPaths(work.paths) ? { paths: work.paths, pathTuning: pathTuning() } : {}),
         scatter: work.scatter, scatterKeepOut: work.keepOut, made: !this.holdsMade(this.seed, settings, work.arch),
-        ...(work.arch ? { arch: archOnPlanet(work.arch) } : {}),
+        // Here the page can seat the arch on the finished ground. Only edits need the site before then.
+        ...(work.arch && (work.sculpt.length || hasPaths(work.paths) || work.scatter.length || work.keepOut.length)
+          ? { arch: archOnPlanet(work.arch) } : {}),
       })
       if (data.made) { sealSeam(data.made); applyRealHoleOpenings(data.made) }
       if (work.arch) this.worldArchSea = work.arch.sea
@@ -2163,8 +2165,8 @@ export class ProceduralTerrain implements Terrain {
   private adoptWorkerGround(ready: TerrainResult, settings: TerrainSettings, ground: string): RtinBuild | null {
     this.data = ready.data
     this.standing = ground
-    // A dig holds the site chosen at the request. The sea may have moved before the
-    // answer. An unshaped world chooses its site here instead, on the sea as it is now.
+    // The worker found the site on the requested sea. A trial can change the ground on this page.
+    if (ready.data.worldArch && !ready.data.shaped && realHoleTrial()) delete ready.data.worldArch
     const sea = ready.data.worldArch && this.worldArchSea
     this.keepMade(ready.data, settings, worldArch.value ? { recipe: this.worldArchRecipe(ready.data), sea: sea ?? archSeaNow() } : undefined)
     this.useWorkerCaves(realHoleTrial() ? null : ready.caves ?? null)
@@ -3838,7 +3840,7 @@ export class ProceduralTerrain implements Terrain {
   private worldArchMoved?: { key: string; site: ArchSite }
   private worldArchSearch = 0
   private static worldArchKey(recipe: string, seed: number, settings: TerrainSettings, sea: ArchSea, work = handWork(settings)): string {
-    return `${archSeatKey({ recipe, sea })}:${terrainKey(seed, settings, work)}`
+    return terrainKey(seed, settings, { ...work, arch: { recipe, sea } })
   }
   /**
    * Hand over the place the far view's worker found for the arch of a world about to be entered, so

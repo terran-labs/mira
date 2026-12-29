@@ -37,7 +37,7 @@ import { farHourOf, farLight, own, type FarLight } from './farLight'
 import { sightLane } from './archForest'
 import { addFarPlants } from './farPlants'
 import { FarStandingBuilder, addFarBases, type FarStanding } from './farStanding'
-import { archGroundOf, archSite } from './archLayout'
+import { archGroundOf, archSiteSteps } from './archLayout'
 import type { ArchDestination, ArchSite } from './contract'
 
 /** Samples a side of the copy. The generator's lattice is fixed in metres, so this is the same ground, coarser. */
@@ -462,8 +462,18 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
   // pad, and level the ground there and not where the real one stands.
   const full = asPlayed(yield* terrainSteps(dest.seed, settings, timings))
   t = now()
-  const site = known ?? archSite(archGroundOf(full, archWorldSea(dest)), recipe.id, dest.seed)
-  timings.site = now() - t
+  let site = known
+  timings.site = 0
+  if (!site) {
+    const search = archSiteSteps(archGroundOf(full, archWorldSea(dest)), recipe.id, dest.seed)
+    for (;;) {
+      const step = search.next()
+      timings.site += now() - t
+      if (step.done) { site = step.value.site; break }
+      yield 'site'
+      t = now()
+    }
+  }
   yield 'site'
 
   t = now()
