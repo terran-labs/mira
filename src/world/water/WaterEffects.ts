@@ -16,6 +16,8 @@ import type { LiquidTransitionFx, Vehicle, VehicleObjectEvents } from '../../veh
 import type { PlayerSlot } from '../../vehicles/PlayerSlot'
 import { net } from '../../net'
 import { Ripples, rippleField, waterRipples } from './ripples'
+import { liquidsAhead } from './liquidsAhead'
+import { wakeTier } from './wakeCaustics'
 import { Spray, waterSpray, waterTyreSpray } from './spray'
 import { VehicleLiquidFx, localBox } from './vehicleWaterFx'
 import { setBodySplash, setSplash } from './splash'
@@ -502,8 +504,20 @@ export class WaterEffects implements System {
     return this.fauna.mantaRig.shapeJob.covered(yieldFrame,'manta wings')
   }
 
-  discoverCoveredHelpers(){if(this.hasWaterNow())this.ripples.prepareCovered(true);this.prepareClimb();this.underwater.update(0,0);if(this.hasWaterNow())this.underwater.prepareCovered();syncWaterHalves();this.sortedFrame=-1;this.prepareWorldDraw()}
-  prepareCoveredDraw(){if(this.hasWaterNow())this.ripples.prepareCovered(false);this.prepareClimb();this.underwater.update(0,0);if(this.hasWaterNow())this.underwater.prepareCovered();syncWaterHalves();this.sortedFrame=-1}
+  discoverCoveredHelpers(){this.prepareWater(true);this.prepareWorldDraw()}
+  prepareCoveredDraw(){this.prepareWater(false)}
+  private prepareWater(discover:boolean){
+    const water=this.hasWaterNow()
+    // A crossing can time out before its covered draw. On a dry world with an arch,
+    // prepare the ripples and their wake lighting under this cover while we have it.
+    const wakes=water||(liquidsAhead.water&&wakeTier(this.game.renderer))
+    if(wakes)this.ripples.prepareCovered(discover)
+    this.prepareClimb()
+    this.underwater.update(0,0)
+    if(wakes)this.underwater.prepareCovered(water)
+    syncWaterHalves()
+    this.sortedFrame=-1
+  }
   // Spray draws only what it has (Spray.settleDrawn), decided here after every system has emitted.
   prepareWorldDraw(){this.spray.settleDrawn();this.lavaSpray.settleDrawn();if(this.sortedFrame===this.game.frames)return;syncWaterHalves(this.game.camera.position.y);this.sortAcrossSurface()}
   private readonly stirrers:FaunaStimulus[]=Array.from({length:FAUNA_STIRRERS},()=>({x:0,y:0,z:0,vx:0,vy:0,vz:0,fx:0,fy:0,fz:-1,beam:0,radius:2.2}))

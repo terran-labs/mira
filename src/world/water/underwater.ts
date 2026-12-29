@@ -1619,10 +1619,10 @@ export class Underwater {
     if (this.sky) this.sky.underwaterAmount = 0
   }
 
-  /** Draw the traced caustic map once under cover, so its pipeline is never built in view. */
-  prepareCovered(): void {
+  /** Wakes can be prepared ahead of a crossing. Only draw the traced map for water here. */
+  prepareCovered(water: boolean): void {
     this.wake?.prepare(this.game.renderer)
-    this.causticMap.draw(this.game.renderer, this.causticClock.value, true)
+    if (water) this.causticMap.draw(this.game.renderer, this.causticClock.value, true)
   }
 
   dispose() {
