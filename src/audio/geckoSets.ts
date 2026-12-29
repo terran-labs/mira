@@ -59,19 +59,14 @@ function arrange(bars: number, step: number, lead: Patch) {
       for (let i=0;i<4;i++) sing([2,5,8,14][i],line[i],.54)
       if (bar>=4) sing(11,line[1]+12,.54,.38)
     } else if (lead==='cricket') {
-      // Three against four. The chirp is cut into increasingly short
-      // grains while the thumb pops the octave ahead of the snare.
+      // Keep three against four on the rim. Once per four bars a cricket
+      // calls just before the backbeat and a quieter one answers across the bar line.
       for (const s of reply?[0,6,11]:[0,3,9]) drum(s)
       backbeat([4,12],[2,5,7,10,13,15])
       for (const s of [0,3,6,7,10,14]) bass(s,root+(s%2?12:s===10?7:0),s%2 ? .088:.232,'slap')
-      for (let i=0;i<3;i++) {
-        const s = i*16/3
-        add(s,'snareClick',825,.39,.063)
-        const key = [76,72,79,81,69,74][(bar+i*2)%6]
-        sing(s+1,key,.114)
-        if (reply || i===2) sing(s+1.68,key+7,.073,.42)
-        if (turn) sing(s+2.14,key+12,.052,.32)
-      }
+      for (let i=0;i<3;i++) add(i*16/3,'snareClick',825,.39,.063)
+      if (b===1) sing(2*16/3+1,bar<4?74:81,.114,.42)
+      if (b===2) sing(1,bar<4?79:76,.073,.32)
     } else {
       // Slow overlapping open vowels, a submerged half-time kick and
       // three soft reflected pings against each phrase.
