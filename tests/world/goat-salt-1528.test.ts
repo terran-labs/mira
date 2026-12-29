@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import { Raycaster, Vector3 } from 'three/webgpu'
 import { goatBands, goatLinger, goatMineral, goatPace, goatScurry } from '../../shared/faunaParams'
+import { BUGGY_EYE, BUGGY_REST } from '../../src/core/chaseStand'
 import { drain } from '../../src/core/sliced'
 import { creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
 import { planGoats } from '../../src/world/creatures/worldFauna/goatHabitat'
@@ -15,7 +16,7 @@ import { currentTerrainSettings } from '../../src/world/terrain/settings'
 it('the height a goat feels is the same surface the player sees', () => {
   const mesh = mineralMesh(), ground = (x: number, z: number) => x * .18 + z * .09
   try {
-    const surface = mineralSurface({ x: 0, z: 0, hx: .6, hz: .8 }, ground)
+    const surface = mineralSurface({ x: 0, z: 0, hx: .6, hz: .8 }, ground, { x: .25, z: .1 }, { x: 3, z: -13 })
     surface.seat(mesh)
     const ray = new Raycaster(new Vector3(), new Vector3(0, -1, 0))
     for (let x = -.71; x < .7; x += .093) for (let z = -.81; z < .85; z += .11) {
@@ -43,6 +44,16 @@ it('the same four turns fit the existing pause and yield to a parked vehicle', (
   const car = (x: number, z: number) => ({ x, z, id: 1, y: land(x, z) + .69, hull: 2.5 })
   expect(blockedSalt(site, [car(site.x, site.z)], data.size)).toBe(true)
   expect(blockedSalt(site, [car(site.park.x, site.park.z)], data.size)).toBe(false)
+  // The rock itself used to mask the kid's nose even with a clear view across terrain.
+  const kid = site.walks[1].at, reach = goatMineral.reach * group.members[1].spec.scale
+  const x = kid.x + kid.hx * reach, z = kid.z + kid.hz * reach
+  const eye = land(site.park.x, site.park.z) + BUGGY_EYE + BUGGY_REST
+  const nose = site.rock.height(x, z)
+  for (let i = 1; i <= 40; i++) {
+    const t = i / 400
+    const rim = site.rock.height(x + (site.park.x - x) * t, z + (site.park.z - z) * t)
+    expect(rim).toBeLessThan(nose + .015 + (eye - nose) * t)
+  }
   const turns = site.walks.map(w => w.down)
   const order = [...turns].sort((a, b) => a - b)
   expect(order.indexOf(turns[1])).toBe(order.indexOf(turns[3]) + 1)

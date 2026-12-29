@@ -252,7 +252,7 @@ export function* saltPlaces(ctx: Pick<WorldFaunaContext, 'data' | 'sampler' | 'o
         }
         if (!park || best >= bestCost) continue
         bestCost = best
-        visits.set(group, { ...site, stop: s, park, first: (first - phase + cycle) % cycle, walks, rock: mineralSurface(site, land, lips[1]) })
+        visits.set(group, { ...site, stop: s, park, first: (first - phase + cycle) % cycle, walks, rock: mineralSurface(site, land, lips[1], park) })
         if (bestCost < 4) break
       }
       if (bestCost < 4) break
