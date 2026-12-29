@@ -178,13 +178,22 @@ export function buildGreatHall(bd: WonderBuilder, c: CavernPlacement, pal: Biome
           const y = root.y + (down ? -h : h)
           const ripple = ledge ? Math.min(1, h * 3) * 0.09 * Math.sin(3 * angle + phase) : sway * lobes * radius * 0.22
           const lip = floor ? Math.min(length * 0.07, radius * 0.21) * u * (Math.sin(2 * angle + phase) + 0.45 * Math.cos(3 * angle)) : 0
-          const wet = floor ? 0.67 + 0.33 * u : 0.87 + ridges
-          if (medium && down && u < 0.24) {
-            const host = sample(x, z, p.roof.y, false, 4 * radius) ?? p.roof
-            const rootShare = (1 - u / 0.24) ** 2
-            bd.roots.push(bd.pos.length, host.nx, host.ny, host.nz, 0.8 * rootShare)
-            vertex(x, y + ripple + (host.y - p.roof.y) * rootShare, z, p, wet * (1 - rootShare))
-          } else vertex(x, y + ripple + lip, z, p, wet)
+          if (medium && down) {
+            // Both roof rims keep the host skin. Below them the deposit
+            // covers the beds faster than its normal turns away from the roof.
+            // The rock material already takes bedding out with the wet share.
+            const vault = Math.max(0, 1 - u / 0.28) ** 2
+            let lift = 0
+            if (vault) {
+              const host = sample(x, z, p.roof.y, false, 4 * radius) ?? p.roof
+              bd.roots.push(bd.pos.length, host.nx, host.ny, host.nz, 0.8 * vault)
+              lift = (host.y - p.roof.y) * Math.max(0, 1 - u / 0.24) ** 2
+            }
+            vertex(x, y + ripple + lift, z, p, 1 - vault ** 4)
+          } else {
+            const wet = floor ? 0.67 + 0.33 * u : 0.87 + ridges
+            vertex(x, y + ripple + lip, z, p, wet)
+          }
         }
       }
       if (prev >= 0) join(prev, at, n, down)
@@ -278,15 +287,23 @@ export function buildGreatHall(bd: WonderBuilder, c: CavernPlacement, pal: Biome
   function curtain(p: Site) {
     const cp = bd.checkpoint()
     const roofs: number[] = []
-    const steps = [76, 48, 19][lod], rows = [9, 8, 4][lod]
+    const spans = [76, 48, 19][lod], rows = [9, 8, 4][lod]
+    // Split just the twelve spans on the broad face. The far lip and
+    // the two returns keep their original samples and silhouette.
+    const steps = medium ? spans + 12 : spans
     const phase = random() * tau
     const angle = axis + Math.atan2(c.dirZ, c.dirX)
     const ux = Math.cos(angle), uz = Math.sin(angle)
     const run = Math.min(a * 0.48, 11)
     const start = bd.pos.length / 3
     for (let i = 0; i <= steps; i++) {
-      const u = i / steps, along = (u - 0.5) * run
+      const span = medium ? i - Math.min(12, Math.max(0, (i - 6) / 2)) : i
+      const u = span / spans, along = (u - 0.5) * run
+      const front = medium && span > 6 && span < 18 ? (span - 6) / 12 : 0
+      const depth = front ? run * 0.031 * Math.sin(Math.PI * front) ** 2 : 0
       const fold = tau * ((medium ? 3.3 : 4.15) * u + 0.1 * Math.sin(8 * u)) + phase
+      // Limit travel along the joint so successive ribs stay in order.
+      const lean = depth ? -0.25 * Math.cos(fold) : 0
       const pleat = Math.sin(fold) + 0.17 * Math.sin(2 * fold + phase)
       const seam = Math.sin(5 * u + phase) * 0.45 + pleat * 0.11
       const x = p.x + along * ux - seam * uz, z = p.z + along * uz + seam * ux
@@ -308,9 +325,12 @@ export function buildGreatHall(bd: WonderBuilder, c: CavernPlacement, pal: Biome
         const side = Math.sign(j - rows)
         const width = side * (0.28 * (1 - v) ** 8 + 0.07 * (1 - v) + 0.025 + 0.035 * v ** 6)
         const wave = Math.sin(fold + v * 0.53 * Math.cos(u * 7))
-        const off = width + v * ((medium ? 0.75 : 0.49) * wave + 0.18 * pleat)
+        // Both sides of the smaller folds bend together below the seam.
+        const ripple = depth ? depth * v * Math.sin(tau * 2.75 * front + 0.6 * v) : 0
+        const slide = ripple * lean
+        const off = width + v * ((medium ? 0.75 : 0.49) * wave + 0.18 * pleat) + ripple
           + (medium ? 0.28 : 0.12) * Math.sin(v * Math.PI) * Math.cos(9 * u)
-        const px = x - off * uz, pz = z + off * ux
+        const px = x - off * uz + slide * ux, pz = z + off * ux + slide * uz
         const rim = v < 0.4 ? sample(px, pz, roof.y, false, 2.5) : roof
         if (!rim) { bd.rollback(cp); return }
         if (!v) vertex(px, rim.y + rim.embed, pz, p, 0, rim)
