@@ -81,7 +81,7 @@ let _rendererState: unknown
  * Read smoothly from the output pixel itself, the range changes from one output pixel to the next, as an edge does.
  * Farther out the bar keeps some of its dashes; nearer in, a line finer than a pixel flickers while nothing moves.
  */
-export const RANGE_REACH = 0.6
+export const RANGE_REACH = 0.67
 
 // Fast f16 RGB range check for TAAU Catmull-Rom gating: flat sky/road/cloud neighborhoods
 // (L1 RGB span <= 0.006) skip 4 extra history taps without computing YCoCg or variance sqrt first.
