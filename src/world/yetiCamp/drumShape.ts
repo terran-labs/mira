@@ -78,12 +78,18 @@ function membrane(c: Camp) {
     (u, v) => tint(skin, 1 - .21 * v ** 5 + .075 * v * cos(14 * u * TAU)))
 }
 
-function withGrain(c: Camp, hide = 0) {
+function withGrain(c: Camp, hide = 0, frostEnd = hide) {
   const g = c.frame.geometry(), p = g.getAttribute('position')
   const uv = new Float32Array(p.count * 2)
   for (let i = 0; i < p.count; i++) {
-    uv[i * 2] = p.getX(i)
-    uv[i * 2 + 1] = p.getZ(i) + (i < hide ? 4 : 0)
+    if (i >= hide && i < frostEnd) {
+      const corner = (i - hide) % 4
+      uv[i * 2] = corner % 2 ? 1 : -1
+      uv[i * 2 + 1] = corner < 2 ? -5 : -3
+    } else {
+      uv[i * 2] = p.getX(i)
+      uv[i * 2 + 1] = p.getZ(i) + (i < hide ? 4 : 0)
+    }
   }
   g.setAttribute('uv', new Float32BufferAttribute(uv, 2))
   return g
@@ -94,16 +100,22 @@ export function drumShape(ground: Ground, detail: Detail, mobile: boolean) {
   const c = new Camp((x, z) => ground(campX(x, z), campZ(x, z)) - y, detail, mobile, 0)
   membrane(c)
   const hide = c.frame.vertexCount
-  // Tiny ice grains share the opaque timber draw. They shrink to nothing as they settle.
-  const grains = c.steps(0, 14, 18, 26)
+  // Three crossing discs keep a round silhouette even from straight above.
+  // Save their unit offsets once so the moving grains only update positions.
+  const grains = c.steps(0, 25, 30, 44)
   for (let i = 0; i < grains; i++) {
-    c.frame.panel(3, 1, (u, v) => polar(TAU * u, v ? 0 : 1, v), () => tint(0xf1fcff), true)
+    const dye = () => tint(0xe3faff, 1.45)
+    c.frame.panel(1, 1, (u, v) => new V(2 * u - 1, 2 * v - 1, 0), dye)
+    c.frame.panel(1, 1, (u, v) => new V(0, 2 * u - 1, 2 * v - 1), dye)
+    c.frame.panel(1, 1, (u, v) => new V(2 * v - 1, 0, 2 * u - 1), dye)
   }
+  const frostEnd = c.frame.vertexCount
   cradle(c)
   shell(c)
-  const geometry = withGrain(c, hide)
-  geometry.rotateY(drumYaw).translate(DRUM.x, y, DRUM.z)
+  const geometry = withGrain(c, hide, frostEnd)
   const p = geometry.getAttribute('position') as BufferAttribute
+  const offsets = p.array.slice(hide * 3, frostEnd * 3)
+  geometry.rotateY(drumYaw).translate(DRUM.x, y, DRUM.z)
   const rest = Float32Array.from({ length: hide }, (_, i) => p.getY(i))
   const weights = Float32Array.from({ length: hide }, (_, i) =>
     Math.max(0, 1 - ((p.getX(i) - DRUM.x) ** 2 + (p.getZ(i) - DRUM.z) ** 2) / .61 ** 2))
@@ -119,15 +131,15 @@ export function drumShape(ground: Ground, detail: Detail, mobile: boolean) {
       const life = Math.min(1, dt / (.24 + .04 * (i % 5)))
       const r = .52 + .085 * sin(i) + life * .23
       const h = y + top + life * (1 - life) * (.51 + .42 * force + .39 * cos(5 * i))
-      const size = .023 * Math.sin(Math.PI * Math.sqrt(life))
-      for (let j = 0; j < 6; j++) {
-        const w = j < 3 ? size : 0
-        p.setXYZ(hide + i * 6 + j, DRUM.x + r * cos(a) + w * cos(j * TAU / 3),
-          h + (j < 3 ? -size : size), DRUM.z + r * sin(a) + w * sin(j * TAU / 3))
+      const size = (.016 + .008 * sin(13 * i)) * sin(PI * Math.sqrt(life))
+      const x = DRUM.x + r * cos(a), z = DRUM.z + r * sin(a)
+      for (let j = i * 12; j < (i + 1) * 12; j++) {
+        const k = j * 3
+        p.setXYZ(hide + j, x + size * offsets[k], h + size * offsets[k + 1], z + size * offsets[k + 2])
       }
     }
     p.clearUpdateRanges()
-    p.addUpdateRange(0, (hide + grains * 6) * 3)
+    p.addUpdateRange(0, frostEnd * 3)
     p.needsUpdate = true
   }
 

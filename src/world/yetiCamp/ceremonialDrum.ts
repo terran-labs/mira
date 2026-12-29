@@ -65,7 +65,11 @@ export function createDrum(play: DrumPlay, mobile: boolean, shapes: ReturnType<t
       name: 'Solstice cedar', side: THREE.DoubleSide, vertexColors: true, roughness: .93,
     }), mobile)
     material.colorNode = finish()
-    material.maskNode = lodDitherKeep(fade)
+    // The frost island sits below the wood UVs. Feather each disc with
+    // the LOD pixel threshold so it still writes depth in the opaque pass.
+    const grain = uv().add(vec2(0, 4))
+    const cover = float(.88).mul(float(1).sub(smoothstep(.025, 1, grain.dot(grain))))
+    material.maskNode = lodDitherKeep(fade).and(uv().y.greaterThan(-2).or(lodDitherKeep(cover)))
     const mesh = new THREE.Mesh(geometry, material)
     mesh.name = 'Solstice drum ' + kind.levels[i]
     mesh.receiveShadow = !mobile
