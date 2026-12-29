@@ -151,7 +151,7 @@ export async function makeFleet(game: Game, ground: HeightSampler, plan: Traffic
   }
   draw()
   game.scene.add(root)
-  return {tick,draw,meshes,warm,dispose,sim}
+  return {fixedUpdate:tick,draw,meshes,warm,dispose,sim}
 }
 
 interface PointRef { x:number; z:number }

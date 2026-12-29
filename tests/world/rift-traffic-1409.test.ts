@@ -7,6 +7,8 @@ import type { Game } from '../../src/core/Game'
 import { setWorldVehicles, type WorldPerson } from '../../src/world/people'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { roomSeconds } from '../../src/core/clock'
+import { together } from '../../src/world/riftTraffic/colony'
+import { Mesh } from 'three/webgpu'
 import { makeFleet } from '../../src/world/riftTraffic/fleet'
 import type { HeightSampler } from '../../src/world/terrain/sampler'
 
@@ -87,7 +89,7 @@ it('keeps a solid queue clear of an overturned chassis and releases every body o
     expect(fleet).toBeDefined()
     for(let i=0;i<1000;i++){
       now+=FIXED_DT
-      fleet!.tick(FIXED_DT)
+      fleet!.fixedUpdate(FIXED_DT)
       world.step()
     }
     expect(world.bodies.len()).toBe(13)
@@ -102,3 +104,23 @@ it('keeps a solid queue clear of an overturned chassis and releases every body o
     world.free()
   }
 },15000)
+
+it('prepares every site mesh and advances both sites before releasing them on departure',()=>{
+  const seen:string[]=[]
+  function site(name:string) {
+    const mesh=new Mesh()
+    mesh.name=name
+    return {
+      fixedUpdate:(dt:number)=>seen.push(name+' physics '+dt),
+      draw:(dt:number)=>seen.push(name+' draw '+dt),
+      meshes:()=>[mesh],
+      dispose:()=>seen.push(name+' removed'),
+    }
+  }
+  const colony=together([site('town'),site('port')])
+  expect([...colony.meshes()].map(m=>m.name)).toEqual(['town','port'])
+  colony.fixedUpdate(.02)
+  colony.draw(.03)
+  colony.dispose()
+  expect(seen).toEqual(['town physics 0.02','port physics 0.02','town draw 0.03','port draw 0.03','port removed','town removed'])
+})
