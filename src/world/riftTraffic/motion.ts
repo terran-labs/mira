@@ -79,8 +79,15 @@ export function envelope(v:WorldPerson) {
 
 export function traffic(lane:Lane,size:number,ground:Ground,now:number,climb?:Lane) {
   const {length,at,course:plan}=lane
-  const phases=[0,21,46,.21*length,.29*length,.29*length+26,.48*length,.66*length,.66*length+23,.84*length,
-    at[plan.townStop],at[plan.portStop]]
+  // Keep the three-truck convoy. Space the solo runs through the rest of
+  // the lap, including the gap back to the convoy across the wrap. The
+  // lookout driver has a separate circuit and cannot fill a road slot.
+  const phases=[0,21,46]
+  const solos=climb?6:7
+  const front=phases[2]
+  for(let i=1;i<=solos;i++)phases.push(front+(length-front)*i/(solos+1))
+  if(climb)phases.push(.84*length)
+  phases.push(at[plan.townStop],at[plan.portStop])
   const trucks:Truck[]=phases.map((phase,id)=>{
     const parked=id>=10,track=id===9&&climb?climb:lane
     const {s,speed}=parked?{s:phase,speed:0}:target(track,now,phase)

@@ -78,6 +78,25 @@ describe('Rift traffic',()=>{
     expect(sim.trucks[2].s-sim.trucks[0].s).toBeLessThan(sim.trucks[3].s-sim.trucks[2].s)
   })
 
+  it('keeps road trucks clear of each other at a late join with or without a lookout driver',()=>{
+    const streets=townRoutes(lane.plan.town,{heightAt:()=>0})
+    const spiral=new Lane(lane.plan,lookout(streets),2048)
+    for(const climb of [undefined,spiral]){
+      const sim=traffic(lane,2048,()=>0,0,climb)
+      const moving=sim.trucks.filter(t=>!t.parked)
+      expect(moving.filter(t=>t.lane===spiral)).toHaveLength(climb?1:0)
+      const road=moving.filter(t=>t.lane===lane)
+      let closest=Infinity
+      for(let second=0;second<lane.length/lane.cruiseSpeed;second++){
+        sim.sync(second)
+        for(const [i,a] of road.entries())for(const b of road.slice(i+1)){
+          closest=Math.min(closest,Math.abs(wrapDelta(a.s,b.s,lane.length)))
+        }
+      }
+      expect(closest).toBeGreaterThan(2*Math.hypot(2.8,1.06))
+    }
+  })
+
   it('brakes before an overturned car across the seam, blinks, queues and pulls away',()=>{
     const sim=fleet()
     const car:WorldPerson={id:5,x:115-2048,z:3.6,y:.4,beam:1.2,long:3}
