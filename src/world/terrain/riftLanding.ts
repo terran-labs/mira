@@ -20,7 +20,11 @@ import { baseParts, designedArrival, HUMAN_CLEAR_RADIUS, SPAWN_CLEARANCE, type S
 const rad = Math.PI / 180
 const directions = Array.from({ length: 24 }, (_, i) => [Math.sin(i * 7.5 * rad), Math.cos(i * 7.5 * rad)])
 const shoulders = [45, 40, 50].map(a => [Math.cos(a * rad), Math.sin(a * rad)])
-const centre = Array.from({ length: 17 }, (_, i) => [Math.cos((i - 8) * 2.5 * rad), Math.sin((i - 8) * 2.5 * rad)])
+const bearing = (degrees: number) => [Math.cos(degrees * rad), Math.sin(degrees * rad)]
+const lane = 5
+const centre = Array.from({ length: 21 }, (_, i) => bearing(i / 2 - lane))
+// Half-degree bins on each side of the lane, within a common 30 degree view.
+const edges = Array.from({ length: 20 }, (_, i) => bearing(14.75 - i / 2))
 type View = SpawnSpot & { ahead: number; flank: number; distance: number }
 
 export type RiftStart = SpawnSpot & { beside: { x: number; z: number }[] }
@@ -52,10 +56,23 @@ export function riftLanding(data: TerrainData, sea: number): RiftStart | undefin
     const t = d / radius, k = Math.cos(t) - Math.tan(angle * rad) * Math.sin(t)
     return Number.isFinite(radius) ? (radius + y + eye) / k - radius : y + eye + d * Math.tan(angle * rad)
   }
-  const ceiling = Array.from({ length: 126 }, (_, i) => {
-    const b = rise(12, 2 * i, 0)
-    return { b, m: rise(12, 2 * i, 1) - b }
+  const ceiling = Array.from({ length: 251 }, (_, d) => {
+    const b = rise(12, d, 0)
+    return { b, m: rise(12, d, 1) - b }
   })
+  function width(p: SpawnSpot, dx: number, dz: number, sign: number) {
+    const y = p.y - SPAWN_CLEARANCE
+    let count = 0
+    for (const [c, a] of edges) {
+      const u = dx * c - dz * sign * a, v = dz * c + dx * sign * a
+      for (let d = 30; d <= 250; d += 2) {
+        if (h(p.x + d * u, p.z + d * v) < ceiling[d].m * y + ceiling[d].b) continue
+        count++
+        break
+      }
+    }
+    return count
+  }
   function open(x: number, y: number, z: number, dx: number, dz: number) {
     for (const r of stones) {
       const u = wrapDelta(x, r.x, size), v = wrapDelta(z, r.z, size), along = dx * u + dz * v
@@ -65,7 +82,7 @@ export function riftLanding(data: TerrainData, sea: number): RiftStart | undefin
     for (const [c, a] of centre) {
       const u = dx * c - dz * a, v = dz * c + dx * a
       for (let i = 1; i < ceiling.length; i++) {
-        const floor = h(x + 2 * i * u, z + 2 * i * v)
+        const floor = h(x + i * u, z + i * v)
         if (floor <= sea || floor >= ceiling[i].m * y + ceiling[i].b) return false
       }
     }
@@ -141,6 +158,7 @@ export function riftLanding(data: TerrainData, sea: number): RiftStart | undefin
     for (const offset of slots) {
       const u = offset.x * c + offset.z * a, v = offset.z * c - offset.x * a, d = Math.hypot(u, v)
       const x = wrapCoord(p.x + u, size), z = wrapCoord(p.z + v, size), y = h(x, z)
+      if (!beside.length && d < 8.08) continue
       if (Math.abs(y - (p.y - SPAWN_CLEARANCE)) > Math.max(1.5, d / 8) || !standsLevel(h, { x, z }, y)
         || beside.some(q => wrapDelta(q.x, x, size) ** 2 + wrapDelta(q.z, z, size) ** 2 < HUMAN_CLEAR_RADIUS ** 2)
         || !dry(x, z)
@@ -194,15 +212,23 @@ export function riftLanding(data: TerrainData, sea: number): RiftStart | undefin
       }
     }
     choices.sort((a, b) => b.ahead - a.ahead || b.flank - a.flank || a.distance - b.distance)
+    let best: RiftStart | undefined, bestWidth = -1
     for (const p of choices) {
       const dx = -Math.sin(p.heading), dz = -Math.cos(p.heading)
       if (facesSun(p, size) || !open(p.x, p.y - SPAWN_CLEARANCE, p.z, dx, dz)) continue
       if (!exit(p.x, p.z, dx, dz) && !exit(p.x, p.z, -dx, -dz)) continue
+      // A quarter of the picture on a single side. Prefer the longest canyon
+      // that clears this mark. A world that falls short keeps its strongest view.
+      const visible = Math.max(width(p, dx, dz, 1), width(p, dx, dz, -1))
+      if (visible <= bestWidth) continue
       const beside = places(p)
-      if (beside && readArrivalView(s, p.x, p.z, p.heading, parts, sea).kept) {
-        return { x: p.x, y: p.y, z: p.z, heading: p.heading, beside }
+      if (beside && readArrivalView(s, p.x, p.z, p.heading, parts, sea, lane).kept) {
+        best = { x: p.x, y: p.y, z: p.z, heading: p.heading, beside }
+        bestWidth = visible
+        if (visible >= 16) return best
       }
     }
+    if (best) return best
     choices.length = 0
   }
 }

@@ -145,9 +145,10 @@ it.runIf(LONG_SWEEPS)(sweepName(true, 'finds at least 30 canyons in 40 worlds an
       expect([40, 45, 50].some(a => sky(sign * a, 140) >= 20), label).toBe(true)
     }
     let peak = -90
-    for (let angle = -20; angle <= 20; angle += 0.5) peak = Math.max(peak, sky(angle, 250))
+    for (let angle = -5; angle <= 5; angle += 0.5) peak = Math.max(peak, sky(angle, 250))
     expect(peak, label).toBeLessThan(12)
-    expect(readArrivalView(s, p.x, p.z, p.heading, data.spaceBases?.length ? baseParts(s) : [], sea).kept, label).toBe(true)
+    expect(readArrivalView(s, p.x, p.z, p.heading, data.spaceBases?.length ? baseParts(s) : [], sea, 5).kept, label).toBe(true)
+    expect(flatDistXZ(p.x, p.z, p.beside[0].x, p.beside[0].z, data.size), label).toBeGreaterThanOrEqual(8.07)
     const local = { longitude: 0, latitude: 0 }
     solarCoordinates(p.x, p.z, data.size, 1, DEFAULT_LATITUDE, local)
     const hour = SKY_PRESETS['Mars blue']['sun.timeOfDay'] + local.longitude * 12 / Math.PI
