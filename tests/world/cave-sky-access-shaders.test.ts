@@ -63,18 +63,24 @@ it('takes the sun off a surface deep in a cave that gets no shadow of the hill (
   }
 })
 
-it('takes it off a car there too on phones, whose cave rock casts no shadow, and leaves it to the shadow on computers (#1551)', () => {
+it('takes it off a car there too on phones, whose cave rock casts no shadow, and on computers while the shadows are switched off (#1551)', () => {
   const g = new T.PlaneGeometry(), fade = `smoothstep(${CAVE_SUN_GONE},${CAVE_SUN_FULL},`
-  const car = (profile: number, lit: boolean) => {
+  const car = (profile: number, lit: boolean, enabled?: T.Node) => {
     params.set(qualityProfile.def.id, profile)
     const light = new TerminatorSunLight(0xffffff, 1), mesh = new T.Mesh(g, new T.MeshStandardNodeMaterial())
     light.castShadow = mesh.receiveShadow = lit
+    // As Environment.ts hands it over: a shadow that carries its own switch.
+    if (enabled) (light.shadow as unknown as { shadowNode: unknown }).shadowNode = Object.assign(float(0.5).toVar(), { enabled })
     return builder(T.WGSLNodeBuilder, light, true)(mesh).fragment.replace(/\s/g, '')
   }
   try {
     expect(car(1, true)).toContain(fade)
     expect(car(2, true)).not.toContain(fade)
     expect(car(2, false)).toContain(fade)
+    // One shader for both: the level's own number decides, so changing it builds nothing.
+    const switched = car(2, true, uniform(true).setName('sunShadowsOn') as unknown as T.Node)
+    expect(switched).toContain(fade)
+    expect(switched).toContain('sunShadowsOn')
     // The car did take the sun's shadow: without it this test would only repeat the one above.
     expect(car(1, true).length).toBeGreaterThan(car(1, false).length)
   } finally { params.set(qualityProfile.def.id, qualityProfile.def.default) }

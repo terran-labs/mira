@@ -526,8 +526,11 @@ class TerminatorSunLightNode extends DirectionalLightNode {
       // The night's starlight key is sky light: caves darken it with depth (#715). The sun keeps its shadows,
       // and where the rock throws none on this surface, the distance to an opening stands in for them (caveSunShare,
       // #1028): a surface that takes no shadows, and on phones every surface, because cave rock casts none there
-      // (Caverns.ts). A car deep in a phone's cave stood in the noon sun (#1551).
-      const sun = shadowed && resolvedQualityProfile() !== 'mobile' ? float(1) : smoothstep(float(CAVE_SUN_GONE), float(CAVE_SUN_FULL), access)
+      // (Caverns.ts). A car deep in a phone's cave stood in the noon sun (#1551). On a computer the quality level turns
+      // the shadows on and off by a number (Environment.ts, QualitySunShadow.enabled), and this goes by the same one.
+      const fade = smoothstep(float(CAVE_SUN_GONE), float(CAVE_SUN_FULL), access)
+      const shadowsOn = (self.shadowNode as { enabled?: N } | null)?.enabled
+      const sun = !shadowed || resolvedQualityProfile() === 'mobile' ? fade : shadowsOn ? select(shadowsOn, float(1), fade) : float(1)
       return out.mul(mix(sun, access, keyIsSkyU))
     })()
     const dirVar = direction.toVar()

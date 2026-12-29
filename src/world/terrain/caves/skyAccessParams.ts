@@ -233,10 +233,10 @@ export function skyAccess(d: number, falloff: number, floor: number): number {
 
 /**
  * The sun on a surface the rock throws no shadow on (#1028, #1551): everything on phones, whose cave rock casts
- * none, and everything where shadows are off. The sun shone on such a surface through 30 m of rock. The passage distance stands
- * in for the shadow: all of the sun to about 15 m from an opening, none from about 30 m. It must not start
- * sooner. A mouth wears the outdoor ground for its first 7 to 12 m, that ground counts as open air, and a sun
- * already fading there drew a hard line where the cave's own rock begins.
+ * none, and on computers everything while shadows are off (Minimal, Low). The sun shone on such a surface through
+ * 30 m of rock. The passage distance stands in for the shadow: all of the sun to about 15 m from an opening, none
+ * from about 30 m. It must not start sooner. A mouth wears the outdoor ground for its first 7 to 12 m, that ground
+ * counts as open air, and a sun already fading there drew a hard line where the cave's own rock begins.
  */
 export const CAVE_SUN_GONE = 0.11
 export const CAVE_SUN_FULL = 0.31
