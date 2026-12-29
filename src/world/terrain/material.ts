@@ -3723,7 +3723,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     }
     // A crack at a fault is rough and holds no highlight: polished rock would mirror the sky from inside it (#898).
     const crack = crackDark()
-    const withCrack = (r: GroundNode): GroundNode => crack ? mix(r, float(1), crack) : r
+    // On volcanic glass from its very shoulder, and on any slope: the shoulder is tilted glass, and it showed the sky
+    // as pale blue slabs along the crack, and a fault over nearly flat ground as a row of glints.
+    const withCrack = (r: GroundNode): GroundNode => !crack ? r
+      : mix(r, float(1), biomeKalraith || biomeSeam ? smoothstep(0, FAULT_CRACK.roughBy, crackOpen()).mul(float(1).sub(curRoadPad.paved)) : crack)
     if (!withGeo) return steadyHighlight(withGlacial(wetted(withAscentIce(withCrack(withGlass(applyMarsRoughness(shipped)))))), shadedNormal, glintNode)
     // Cliff geology (issue 448): rock takes its beds' roughness, and close ground its grain's.
     const withGeology = Fn((_: unknown[], builder: GroundNode) => {
