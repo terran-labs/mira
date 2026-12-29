@@ -68,8 +68,9 @@ async function ice(ctx: WorldFaunaContext) {
   const { approachLightSteps } = await import('../../../src/world/yetiCamp/cave/approachLights')
   const family = createGlacialResidents(ctx)
   if (!family.plans.gathering) throw Error('No Yeti camp')
-  const camp = measure(yetiCampSteps(ctx, family))
-  console.log('Surface camp and fire in last step', ms(camp.last), 'harp', !!family.plans.harp)
+  const [x, , z] = ctx.data.worldArch!.pose.p
+  const camp = measure(yetiCampSteps({ ...ctx, crossingAt: { x, z } }, family))
+  console.log('Camp', camp.times.length, 'steps, total', ms(camp.times.reduce((a, b) => a + b)), 'longest', ms(Math.max(...camp.times)), 'harp', !!family.plans.harp)
   const cave = findYetiHomeCavern(ctx.data)
   if (!cave?.yetiSanctuary?.snowApproach) throw Error('No approach to the hall')
   const lights = measure(approachLightSteps(new T.Group(), cave, ctx.data.seed, false, (x, z) => ctx.sampler.heightAt(x, z)))
@@ -88,14 +89,26 @@ async function desert(ctx: WorldFaunaContext, systems: System[]) {
   const { Keepsakes } = await import('../../../src/world/creatures/keepsakes')
   const { game } = ctx, keep = new Keepsakes()
   ctx.desertPlants = drain(settleDesertFlora(ctx.sampler, ctx.liquidHeightAt)).space
-  const make = () => measure(keep.makeSteps(LIZARDS.id, () => LIZARDS.create(ctx)))
-  const cold = make()
+  const [x, , z] = ctx.data.worldArch!.pose.p
+  const make = (where = ctx) => measure(keep.makeSteps(LIZARDS.id, () => LIZARDS.create(where)))
+  // A real ring with one court 174 m away. Keep the camera on the far side of the world.
+  const crossing = ctx.data.seed === 924523
+  if (crossing) game.camera.position.set(-x, 0, -z)
+  const cold = make(crossing ? { ...ctx, crossingAt: { x, z } } : ctx)
   const groups = game.scene.getObjectByName('Desert Lizards')?.userData.fauna.groups as
     { site: T.Vector3Like; bodies: { done: boolean } }[] | undefined
   const cover = systems.find(s => s.warmCpuDuringBatch && s.precompileMeshes)
   if (!groups?.length || !cover) throw Error('No lizard court')
   const ready = () => groups.filter(g => g.bodies.done).length
   console.log('Lizard cast last step', ms(cold.last), ready(), 'of', groups.length, 'courts ready')
+  if (crossing) {
+    const near = groups.filter(g => Math.hypot(x - g.site.x, z - g.site.z) < 200)
+    if (near.length !== 1 || !near[0].bodies.done || ready() !== 1) throw Error('The arrival court alone should be ready')
+    console.log('Cold crossing with court, total', ms(cold.times.reduce((a, b) => a + b)), 'longest step', ms(Math.max(...cold.times)))
+    cold.result.dispose()
+    keep.dispose()
+    return
+  }
   // The first mesh request drains prepare() and returns the first shader input.
   const meshes = measure(cover.precompileMeshes!()[Symbol.iterator]())
   console.log('Lizard stand-ins through first mesh', ms(meshes.times[0]))
@@ -133,9 +146,8 @@ async function caves({ data, game, liquidHeightAt }: WorldFaunaContext) {
 await initPhysics()
 const asked = process.argv.slice(2), recipes = ['volcanic', 'ice', 'desert', 'alpine'] as const
 if (asked.some(id => !recipes.some(recipe => recipe === id))) throw Error('Choose from ' + recipes.join(', '))
-for (const recipe of recipes) {
+for (const recipe of recipes) for (const seed of recipe === 'desert' ? [924523, canonicalSeed(recipe)] : [canonicalSeed(recipe)]) {
   if (asked.length && !asked.includes(recipe)) continue
-  const seed = canonicalSeed(recipe)
   applyPlanet(recipe, seed, { source: 'preset', fresh: true, resetWorld: true, nameSeed: 1 })
   params.set(worldArch.def.id, true, 'preset')
   snapSeaLevel()

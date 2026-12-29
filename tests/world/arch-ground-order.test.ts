@@ -42,6 +42,8 @@ import { generateTerrain, type TerrainData } from '../../src/world/terrain/gener
 import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
 import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
 import { HeightSampler } from '../../src/world/terrain/sampler'
+import { applyScatter, SCATTER } from '../../src/world/terrain/scatter'
+import { TREE_STRIDE } from '../../src/world/terrain/forest'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { Trees } from '../../src/world/terrain/trees'
 import '../../src/world/water/params'
@@ -51,6 +53,7 @@ type Ground = Pick<ProceduralTerrain, 'worldArchSite' | 'spreadSlowWork' | 'rege
   listeners: Set<() => void>
   colliders: RAPIER.Collider[]; data: TerrainData; prepared: Map<string, unknown>; seed: number; sampler: HeightSampler; trees: Pick<Trees, 'rebuildSteps' | 'syncColliders'>; game: { world: RAPIER.World }
   seatWorldArch(): void; settleGround(): void; rebuildSteps(token: number): Generator<unknown>
+  keepMade(data: TerrainData, settings: TerrainData['settings'], arch: ArchSeat): void
   buildSteps(boot?: BootGround): Generator<unknown>; generate(): TerrainData; unsubscribe(): void; dispose(): void
   leads: LeadKeeper; pending: boolean; building: number; spreadsSlowWork: boolean; syncIce(): void
   reseatWorldArch(): Promise<void>; regenerate(): void; offerWorldArch: ProceduralTerrain['offerWorldArch']; readonly worldArchAsOffered: boolean
@@ -150,6 +153,50 @@ describe('world arch ground (#993)', () => {
       expect(corrected).toEqual(joined)
     } finally {
       setSculptSource(null)
+      resident.game.world.free()
+      visitor.game.world.free()
+    }
+  }, 60_000)
+
+  it('returns the same firs when the ring moves for a resident and a newcomer, except the one felled', () => {
+    const seed = 373048, recipe = 'alpine', world = { recipe, seed }
+    applyPlanet(recipe, seed, { source: 'preset', fresh: true })
+    params.set(worldArch.def.id, true, 'preset')
+    snapSeaLevel()
+    const original = asPlayed(generateTerrain(seed, archWorldSettings(world)))
+    const seat = { recipe, sea: archWorldSea(world) }
+    const other = { recipe, sea: { ...seat.sea, level: seat.sea.level + 1 } }
+    const site = archSite(archGroundOf(original, archWorldSea(world)), recipe, seed)
+    // The two firs between the pad and the ring. Move the ring away without changing their ground.
+    const moved: ArchSite = { ...site, pose: { ...site.pose, p: [site.pose.p[0] + 300, site.pose.p[1], site.pose.p[2]] } }
+    const firs = ({ trees }: TerrainData) => [351, 358].map(z => trees.some((x, i) =>
+      i % TREE_STRIDE === 0 && Math.abs(x + 860) < 1 && Math.abs(trees[i + 2] - z) < 1))
+    const fresh = () => ({ ...original, worldArch: site })
+    const resident = ground(seed, fresh), visitor = ground(seed, fresh)
+    function rebuild(page: Ground, ring: ArchSite, fell: boolean) {
+      // The worker omits the original forest when the resident already has it for this sea.
+      page.data = { ...original, worldArch: ring, shaped: true, made: page === visitor ? { ...original } : undefined }
+      page.keepMade(page.data, original.settings, ring === site ? seat : other)
+      if (fell) applyScatter(page.data, [{ x: -860, z: 351, k: SCATTER.clear, r: 1, d: 1, s: 1 }])
+      page.seatWorldArch()
+      return firs(page.data)
+    }
+    try {
+      expect(firs(original)).toEqual([true, true])
+      resident.keepMade(resident.data, original.settings, seat)
+      resident.seatWorldArch()
+      expect(firs(resident.data)).toEqual([false, false])
+      expect(rebuild(resident, moved, false)).toEqual([true, true])
+      expect(rebuild(resident, site, true)).toEqual([false, false])
+      expect(rebuild(visitor, site, true)).toEqual([false, false])
+      expect(rebuild(resident, moved, true)).toEqual([false, true])
+      expect(rebuild(visitor, moved, true)).toEqual([false, true])
+      expect(firs(resident.data.made!)).toEqual([true, true])
+      expect(resident.data.made!.trees).toEqual(visitor.data.made!.trees)
+      expect(resident.data.trees).toEqual(visitor.data.trees)
+      expect(resident.data.treeOriginalSlots).toEqual(visitor.data.treeOriginalSlots)
+      expect(resident.data.archTreeRows).toEqual(visitor.data.archTreeRows)
+    } finally {
       resident.game.world.free()
       visitor.game.world.free()
     }

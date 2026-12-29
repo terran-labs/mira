@@ -278,6 +278,8 @@ export interface WorldFaunaHandle {
 }
 
 export interface WorldFaunaContext {
+  /** While the crossing is covered, the destination takes the place of the camera. */
+  readonly crossingAt?: { x: number; z: number }
   groveAtlas?: () => THREE.Texture
   /** Read only. A return to the same terrain must find the same free ground. */
   desertPlants?: import('../../terrain/plantSpace').PlantSpace

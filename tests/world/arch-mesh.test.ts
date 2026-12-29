@@ -3,11 +3,11 @@
  *
  * The bugs these catch: a vehicle that cannot drive through because stone or a collider stands in
  * the opening; a mesh with a non-finite vertex or a bad index (a crash or a spike across the
- * screen); a world whose glyph is missing from the sign; a floor plate off the forecourt.
+ * screen) or a world whose glyph is missing from the sign.
  */
 import { describe, expect, it } from 'vitest'
 import { RECIPE_IDS } from '../../shared/recipes'
-import { ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, ARCH_RING_CENTRE_Y, ARCH_RING_RADIUS, archOpeningOutlineBottom, archRingGap, type ArchLook } from '../../src/world/arch/contract'
+import { ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, ARCH_RING_CENTRE_Y, ARCH_RING_RADIUS, archOpeningOutlineBottom, archRingGap, type ArchLook } from '../../src/world/arch/contract'
 import { archDesignation, glyphStrokes, textStrokes } from '../../src/world/arch/archGlyphs'
 import { type ArchWorld, archOpeningTop, buildArchShape } from '../../src/world/arch/archShapes'
 
@@ -48,7 +48,7 @@ function checkClear(position: Float32Array, index: Uint32Array, shiftY = 0): voi
     const a = index[i] * 3, b = index[i % 3 === 2 ? i - 2 : i + 1] * 3
     const ax = position[a], ay = position[a + 1] + shiftY - centreY
     const dx = position[b] - ax, dy = position[b + 1] - position[a + 1]
-    // Skip the paving and floor marks. These lie outside the stone's throat.
+    // Skip the paving. It lies outside the stone's throat.
     if (Math.max(ay, ay + dy) + centreY <= -HH + 0.05) continue
     const lengthSq = dx * dx + dy * dy
     const t = lengthSq ? Math.min(1, Math.max(0, -(ax * dx + ay * dy) / lengthSq)) : 0
@@ -125,17 +125,10 @@ describe('world arch monolith', () => {
       }
     })
 
-    it(`look ${look} on ${site.name}: the sill is solid and the plates lie on it`, () => {
-      // A wheel on the sill line and on each plate has a collider just under it.
+    it(`look ${look} on ${site.name}: the sill and both approaches are solid`, () => {
       const under = (x: number, z: number): boolean => shape.colliders.some(col => col.kind === 'box' && insideBox([x, -HH - 0.2, z], col))
       expect(under(0, 0)).toBe(true)
-      expect(shape.plates.map(p => p.dir)).toEqual([-1, 1])
-      for (const plate of shape.plates) {
-        expect(plate.centre[1]).toBeCloseTo(-HH, 5)
-        expect(under(plate.centre[0], plate.centre[2])).toBe(true)
-        // Clear of the driving line through the middle of the opening.
-        expect(Math.abs(plate.centre[0]) - plate.radius).toBeGreaterThan(2)
-      }
+      for (const z of [-ARCH_DECK_BACK + 1, ARCH_DECK_FRONT - 1]) for (const x of [-5, 0, 5]) expect(under(x, z)).toBe(true)
       for (const [x, y] of shape.aperture.outline) {
         expect(Number.isFinite(x) && Number.isFinite(y)).toBe(true)
       }

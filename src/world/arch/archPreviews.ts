@@ -12,6 +12,8 @@ export class ArchPreviews {
   private until = 0
   private near = false
   private recipe = ''
+  private reserved = false
+  private pending?: ArchDestination
   private preferred: string | null = null
   private returnUntil = 0
 
@@ -47,11 +49,22 @@ export class ArchPreviews {
     }
   }
 
+  /** A directory report can count our own reservation as the last place taken. */
+  reserve(on: boolean): void {
+    this.reserved = on
+    if (!on && this.pending) {
+      this.show(this.pending)
+      this.pending = undefined
+    }
+  }
+
   private paint(): void {
     const recipe = this.recipe
     const preferredRoom = this.preferred
     const { seed, nameSeed } = this.seats.previews.get(preferredRoom ?? publicRoomFor(recipe))
-    this.show({ recipe, seed, nameSeed, ...(preferredRoom ? { preferredRoom } : {}) })
+    const next = { recipe, seed, nameSeed, ...(preferredRoom ? { preferredRoom } : {}) }
+    if (this.reserved) this.pending = next
+    else this.show(next)
   }
 
   private refresh(): void {

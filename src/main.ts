@@ -115,7 +115,7 @@ import { FirstWorld } from './world/terrain/firstWorld'
 import { EntryWorld } from './core/entryWorld'
 import { FirstVisit } from './core/firstVisit'
 // World arch (#993): the crossing.
-import { archDestinationRoom, archHomeWorld, exitingArch, inArchDoorway } from './world/arch/archCrossing'
+import { archDestinationRoom, archGroupRecipe, archHomeWorld, archRoomName, exitingArch, inArchDoorway } from './world/arch/archCrossing'
 import { archHour } from './world/arch/archClock'
 import { archWorldSea, archWorldSettings } from './world/arch/archGround'
 import { ARCH_DRIVE_SLICE_MS, ARCH_HOLD_SLICE_MS, ArchTransit, keepPicks, withoutVeil } from './world/arch/archTransit'
@@ -495,7 +495,8 @@ async function main(): Promise<void> {
     // Another world is made with its own hills, roads and plants (#542).
     shell.handWorkOf = (planet, seed) => {
       const key = buildKey(planet, seed)
-      return { sculpt: landFor(key), paths: pathsFor(key), scatter: scatterFor(key), keepOut: keepOutFor(key) }
+      const work = { sculpt: landFor(key), paths: pathsFor(key), scatter: scatterFor(key), keepOut: keepOutFor(key) }
+      return worldArch.value ? { ...work, arch: { recipe: planet, sea: archWorldSea({ recipe: planet, seed }) } } : work
     }
     if (straightIn) firstWorld.hurry()
     terrain = await firstWorld.build(game, terrainSteps)
@@ -1042,6 +1043,7 @@ async function main(): Promise<void> {
     entry.firstVisit = undefined
     joinedRoom = target.room
     archLink.join(target.recipe === null, shell.enteringSavedWorld)
+    archSlot.arch?.roomKnown()
     if (!appliedPreset && freshTime !== undefined && Number.isFinite(freshTime)) {
       params.set('sun.timeOfDay', wrapHour(freshTime), 'preset')
     }
@@ -1084,6 +1086,7 @@ async function main(): Promise<void> {
       meetFallbackRoom: linkStart.asks && !query.has('room') && linkStart.card ? publicRoomFor(linkStart.card) : undefined,
       onPublicRoomRecovery: next => {
         joinedRoom = recoveredRoom = next
+        archSlot.arch?.roomKnown()
         lobbyAddress.showPlay(next, createdPublicRoom(next) ? encodeWorld() : undefined)
         sessionResume?.resetForWorldSwitch(lobbyAddress.playURL().search)
       },
@@ -1098,6 +1101,7 @@ async function main(): Promise<void> {
       onWelcome: (movedTo, roomEntry) => {
         archTransit?.welcome(enteredWorld, roomEntry)
         archLink.welcome()
+        archSlot.arch?.roomKnown()
         if (joinedRoom && (proposeAlpineCreation || createdPublicRoom(joinedRoom)?.recipeId === 'alpine')) {
           // Welcome carries the established room's version, even when an old invite omitted it.
           lobbyAddress.showPlay(joinedRoom, encodeWorld())
@@ -1112,7 +1116,7 @@ async function main(): Promise<void> {
       arrivedByArch: (at, velocity) => exitingArch(archNear(at), at, velocity),
       arrivalDrivesOn: () => archTransit?.drivingOn === true,
       remoteUnseen: () => unseenCars.wait(),
-      remoteSeen: vehicle => unseenCars.shown(vehicle),
+      remoteSeen: (vehicle, turn) => unseenCars.shown(vehicle, turn),
       leftByArch: vehicle => {
         const at = vehicle.body.translation(), arch = archNear(at)
         if (!arch || !inArchDoorway(arch, at)) return false
@@ -1336,20 +1340,21 @@ async function main(): Promise<void> {
     archHome && archHomeDay && archHome.recipe === destination.recipe && archHome.seed === destination.seed
       ? hourAt(archHomeDay.hour, archHomeDay.epoch, archHomeDay.length, dayNow())
       : archHour(destination, dayNow())
+  const ringRoom = () => archRoomName(joinedRoom, saved?.room, shell.room || roomFromQuery(query))
   const archHomeNow = (): ArchHome | null =>
-    joinedRoom ? archHomeWorld<ArchHome>(joinedRoom, { recipe: currentPlanet().id, seed: worldSeed.value, nameSeed: worldNameSeed.value, spaceBases: worldSpaceBases.value }, archHome) : null
+    ringRoom() ? archHomeWorld<ArchHome>(ringRoom(), { recipe: currentPlanet().id, seed: worldSeed.value, nameSeed: worldNameSeed.value, spaceBases: worldSpaceBases.value }, archHome) : null
   // The arch itself: the monolith, its far view and which world it shows. With `world.arch` off there is none.
   archSlot.make = ({ WorldArch }) => new WorldArch({
-    game, terrain,
+    game, terrain, post,
     world: () => ({ recipe: currentPlanet().id, name: currentWorldName(), seed: worldSeed.value }),
     home: archHomeNow,
+    groupRecipe: () => archGroupRecipe(ringRoom()),
     publicPreviews: () => {
-      const room = joinedRoom ?? saved?.room
+      const room = ringRoom()
       if (!room || !(isDefaultRoom(room) || exactPublicRoom(room))) return undefined
       return archSeats ??= new ArchSeats(previews, loadSavedPublicSeat, forgetPublicSeat)
     },
     hour: archHourNow,
-    prepare: destination => archTransit?.prepare(destination),
     vehicle: () => slot.current,
     playing: () => shell.playing && !shell.transitioning,
   })
@@ -1389,25 +1394,28 @@ async function main(): Promise<void> {
     now: () => performance.now(),
     vehicle: () => (shell.playing && !shell.transitioning && !shell.veiled ? slot.current : undefined),
     nearArch: () => archNear(slot.current.body.translation()),
-    destination: () => archSlot.arch?.destination() ?? null,
-    plates: () => archSlot.arch?.plates() ?? [],
-    pictureSite: () => archSlot.arch?.pictureSite() ?? null,
-    step: dir => archSlot.arch?.step(dir),
-    prepare: destination => {
+    destination: front => archSlot.arch?.destination(front) ?? null,
+    pictureSite: front => archSlot.arch?.pictureSite(front) ?? null,
+    warmRoom: destination => {
       const room = archRoom(destination)
-      if (room) preconnectRoom(room, false, destination.preferredRoom ?? null)
+      if (!joined || !sessionNetwork?.connected || !room || !preconnectRoom(room, false, destination.preferredRoom ?? null)) return false
+      archSlot.arch?.reserve(destination)
+      return true
+    },
+    dropRoom: () => { closePreconnectedSocket(); archSlot.arch?.reserve(null) },
+    prepare: destination => {
       // The far ground's heights, off the main thread, ahead of the crossing: from the settings the
       // switch below leaves in the registry, or the rebuild would not find them (archGround.ts).
       const work = shell.handWorkOf?.(destination.recipe, destination.seed)
-      void (terrain as { prepare?: ProceduralTerrain['prepare'] }).prepare?.(destination.seed, archWorldSettings(destination), work && { ...work, arch: { recipe: destination.recipe, sea: archWorldSea(destination) } })
+      void (terrain as { prepare?: ProceduralTerrain['prepare'] }).prepare?.(destination.seed, archWorldSettings(destination), work)
     },
     // The rooms share one server: while this room answers, the destination's can be reached.
     open: destination => joined && sessionNetwork?.connected === true && navigator.onLine !== false && archRoom(destination) !== null,
-    begin: destination => {
+    begin: (destination, front) => {
       const room = archRoom(destination)
       if (!joined || !sessionNetwork || !room) return false
       const nameSeed = destination.nameSeed ?? canonicalNameSeed(destination.recipe)
-      const settings = archWorldSettings(destination), found = archSlot.arch?.farSite()
+      const settings = archWorldSettings(destination), found = archSlot.arch?.farSite(front)
       // The far arch's place is known: the rebuild need not search for it again while the vehicle waits.
       if (found) (terrain as { offerWorldArch?: ProceduralTerrain['offerWorldArch'] }).offerWorldArch?.(destination.recipe, destination.seed, settings, archWorldSea(destination), found)
       const timeOfDay = archSlot.arch?.hourOf(destination)

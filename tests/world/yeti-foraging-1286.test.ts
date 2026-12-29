@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { beforeAll, expect, it } from 'vitest'
 import { params } from '../../shared/params'
+import { drain } from '../../src/core/sliced'
 import { sunDayLength, sunTimeOfDay } from '../../src/world/sky/skyParams'
 import { hourWhere } from '../../src/world/sky/hourWhere'
 import { wrapDelta } from '../../shared/wrap'
@@ -14,7 +15,8 @@ import { generateTerrain, SEA_LEVEL } from '../../src/world/terrain/generate'
 import { planGlacialFlora } from '../../src/world/terrain/glacialFlora/glacialPlacement'
 import { glacialFootprint } from '../../src/world/terrain/glacialFlora/plantFootprints'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
-import { addFootprints, foragingTrails } from '../../src/world/yetiCamp/footprints'
+import { syncSnowIndents } from '../../src/world/terrain/snowIndents'
+import { addFootprints, footprintSteps, foragingTrails } from '../../src/world/yetiCamp/footprints'
 import { buildStages } from '../lib/shaderScope'
 
 function publicMeadow() {
@@ -149,6 +151,31 @@ it('shows tracks when the clock starts after opening at a stopped dusk', () => {
     layer?.dispose()
     sunTimeOfDay.value = hour
     params.set(sunDayLength.def.id, day)
+    syncCamp()
+  }
+})
+
+it('leaves the same prints and snow dents when the room shortens the day while the camp is being built', () => {
+  const { ctx, site, members, syncCamp } = meadow
+  const original = sunDayLength.value
+  function snow(day: number) {
+    params.set(sunDayLength.def.id, day)
+    syncCamp()
+    const work = footprintSteps(new THREE.Group(), ctx, site, members, true, undefined, meadow)
+    work.next()
+    params.set(sunDayLength.def.id, 360)
+    const layer = drain(work)!
+    try {
+      return {
+        prints: layer.mesh.geometry.getAttribute('position').array,
+        dents: syncSnowIndents(site.hearth.x, site.hearth.z, ctx.data.size),
+      }
+    } finally { layer.dispose() }
+  }
+  try {
+    expect(snow(1620)).toEqual(snow(360))
+  } finally {
+    params.set(sunDayLength.def.id, original)
     syncCamp()
   }
 })

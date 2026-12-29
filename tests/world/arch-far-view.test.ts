@@ -18,7 +18,7 @@ import { applyPlanet, currentPlanet } from '../../src/world/planets'
 import { hourAt, planetDayLength, setDayClock } from '../../src/world/sky/dayCycle'
 import { surfaceSky } from '../../src/world/sky/ephemeris'
 import { skyClock } from '../../src/world/sky/localHour'
-import { planetStarFrame } from '../../src/world/sky/terminator'
+import { duskLiftAtSun, planetStarFrame, terminatorLive } from '../../src/world/sky/terminator'
 import { solarCoordinates, wrapHour } from '../../src/world/sky/skyMath'
 import { sunAzimuth, sunSpatialScale, sunTilt } from '../../src/world/sky/skyParams'
 import { archHour, archSun } from '../../src/world/arch/archClock'
@@ -30,14 +30,16 @@ import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import '../../src/world/water/params'
 import { presetCell } from '../../src/core/quality'
 import { glowMarked, markGlow } from '../../src/fx/post/glowMark'
+import { shadowToeNow } from '../../src/fx/post/looks'
 import { PostChain } from '../../src/fx/post/PostChain'
 import { archWorldSettings, asPlayed } from '../../src/world/arch/archGround'
-import { ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, ARCH_RING_CENTRE_Y, ARCH_RING_RADIUS, FAR_VIEW_LIVE, FAR_VIEW_PAINTED, archOpeningOutlineBottom, archOpeningOutlineTop, type ArchSite, type PortalPose } from '../../src/world/arch/contract'
+import { ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, ARCH_RING_CENTRE_Y, ARCH_RING_RADIUS, FAR_VIEW_LIVE, FAR_VIEW_LOW_RATE, FAR_VIEW_PAINTED, archOpeningOutlineBottom, archOpeningOutlineTop, type ArchSite, type PortalPose } from '../../src/world/arch/contract'
 import { MARK_STONE, buildArchShape } from '../../src/world/arch/archShapes'
-import { FarView } from '../../src/world/arch/FarView'
+import { FarView, FarWorldQueue } from '../../src/world/arch/FarView'
+import { cameraRing } from './archCameraRing'
 import { WorldArch } from '../../src/world/arch/WorldArch'
 import { FarDim } from '../../src/world/arch/farDim'
-import { FAR_GRADE_SIDE, gradeCube, graded, greyGrade, packFar, shownTone, toneMapped, unpackFar, worldGrade } from '../../src/world/arch/farGrade'
+import { FAR_GRADE_SIDE, gradeCube, graded, greyGrade, noGrade, packFar, shownTone, toneMapped, unpackFar, worldGrade } from '../../src/world/arch/farGrade'
 import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
 import { unsortedTransparent } from '../../src/world/water/acrossSurface'
 import { shaftLook } from '../../src/world/weather/shaftLooks'
@@ -53,7 +55,7 @@ import { DIM_FROM, DIM_GROUND_PART, dimAmount, dimGain, dimShown, lightDimContra
 import { luminance, type RGB, type Vec3 } from '../../src/world/sky/skyMath'
 import { NIGHT_SKY_DIR_Y, STARLIGHT_EXPOSED_TARGET } from '../../src/world/sky/starlightNight'
 import { openGroundMinimumShape } from '../../src/world/terrain/caves/skyAccessNodes'
-import { CAVE_MIN_TINT, caveMinimum, exposedForShown, nightGroundMinimum, nightGroundOwnColour, nightGroundRelief, nightGroundShown, nightLightOnFace, nightReliefOnFace, openGroundTarget } from '../../src/world/terrain/caves/skyAccessParams'
+import { CAVE_MIN_TINT, caveMinimum, exposedForShown, gradeDisplay, liveGrade, nightGroundMinimum, nightGroundOwnColour, nightGroundRelief, nightGroundShown, nightLightOnFace, nightReliefOnFace, openGroundTarget } from '../../src/world/terrain/caves/skyAccessParams'
 import { FAR_FINE_CELL, FAR_FINE_SIDE, FAR_SKY_AZ, FAR_SKY_EL, FAR_WORLD_CELLS, buildFarWorld, farHeightAt, farPlanetRadius, farRecipe, farSky, farStarFrame, farWorldSteps, inOneGo, terrainSteps } from '../../src/world/arch/farWorld'
 import { archFarView, archShimmer, farViewTier } from '../../src/world/arch/farViewParams'
 import { archGroundOf, archSite } from '../../src/world/arch/archLayout'
@@ -114,6 +116,166 @@ const stubRenderer = () => ({
 const allFinite = (a: ArrayLike<number>) => { for (let i = 0; i < a.length; i++) if (!Number.isFinite(a[i])) return false; return true }
 
 describe('world arch far world', () => {
+  it('prepares the back during a front crossing and shows it on the last frame of release', () => {
+    const queue = new FarWorldQueue(), renderer = stubRenderer()
+    const make = () => new FarView({ renderer, queue, tier: () => FAR_VIEW_LOW_RATE, worker: false, holdGround: true })
+    const front = make(), back = make(), camera = new PerspectiveCamera(60, 1.6, 0.1, 5000)
+    const pose: PortalPose = { p: [0, 6.5, 0], n: [0, 0, 1], up: [0, 1, 0] }
+    const destinations = [{ recipe: 'ice', seed: 3 }, { recipe: 'alpine', seed: 7 }]
+    const ring = cameraRing(camera, pose, {
+      view: front, other: back, destinations, filling: true, arch: {}, heldPose: () => pose,
+    })
+    camera.position.set(0, 4, -25)
+    camera.lookAt(0, 6, 0)
+    camera.updateMatrixWorld()
+    try {
+      front.setDestination({ recipe: 'archipelago', seed: 8526 })
+      back.setSide(false)
+      ring['showDestination']()
+      ring.update(0.016)
+      expect(front.target?.recipe).toBe('archipelago')
+      expect(back.target?.recipe).toBe('alpine')
+      expect(!!back['daySteps']).toBe(true)
+      Object.assign(ring, { filling: false, handingBack: true })
+      front.release(0.05)
+      ring.update(0.06)
+      expect([front.apertureMesh.visible, back.apertureMesh.visible]).toEqual([false, true])
+      expect(front.target?.recipe).toBe('ice')
+      expect(!!front['daySteps']).toBe(true)
+    } finally { front.dispose(); back.dispose(); queue.dispose() }
+  })
+
+  it('leaves no full-screen picture behind when the car crosses back during release', () => {
+    const queue = new FarWorldQueue(), renderer = stubRenderer()
+    const make = () => new FarView({ renderer, queue, worker: false, holdGround: true })
+    const front = make(), back = make(), camera = new PerspectiveCamera(60, 1.6, 0.1, 5000)
+    const pose: PortalPose = { p: [0, 6.5, 0], n: [0, 0, 1], up: [0, 1, 0] }
+    const ring = cameraRing(camera, pose, {
+      view: front, other: back, handingBack: true, lock: new Matrix4(), m4: new Matrix4(),
+      ay: new Vector3(), az: new Vector3(), game: { camera, renderer: { backend: {} }, scene: new Scene() },
+    })
+    try {
+      front.setDestination({ recipe: 'archipelago', seed: 8526 })
+      front.fill = 1
+      front.release()
+      front.update(camera, pose, 0.05)
+      expect(front.isReleasing).toBe(true)
+      ring.fill(true, { recipe: 'alpine', seed: 7 }, false)
+      expect([front.isReleasing, front.fill, front.dissolve, front['heldMesh'].visible]).toEqual([false, 0, 0, false])
+    } finally { ring['hold']?.stop(); front.dispose(); back.dispose(); queue.dispose() }
+  })
+
+  it('starts the wanted face immediately when the other gives up its worker', () => {
+    const runs: string[] = []
+    const queue = new FarWorldQueue(() => ({
+      postMessage: ({ dest }: { dest: { recipe: string } }) => runs.push(dest.recipe),
+      terminate: () => runs.push('stopped'),
+    } as unknown as Worker))
+    const first = {}, next = {}
+    queue.send(first, { kind: 'farWorld', id: 1, dest: { recipe: 'desert', seed: 7 } }, () => {})
+    queue.next(first)
+    queue.send(next, { kind: 'farWorld', id: 2, dest: { recipe: 'ice', seed: 2 } }, () => {})
+    expect(runs).toEqual(['desert'])
+    queue.giveUp(first)
+    queue.next(next)
+    expect(runs).toEqual(['desert', 'stopped', 'ice'])
+    queue.dispose()
+  })
+
+  it('takes the new visible seat before the hidden face already waiting', () => {
+    const seeds: number[] = []
+    const queue = new FarWorldQueue(() => ({
+      postMessage: ({ dest }: { dest: { seed: number } }) => seeds.push(dest.seed),
+      terminate() {},
+    } as unknown as Worker))
+    const visible = {}, hidden = {}
+    const ask = (face: object, seed: number) => queue.send(face, { kind: 'farWorld', id: seed, dest: { recipe: 'ice', seed } }, () => {})
+    ask(visible, 1)
+    queue.next(visible)
+    ask(hidden, 2)
+    queue.giveUp(visible)
+    ask(visible, 3)
+    queue.next(visible)
+    expect(seeds).toEqual([1, 3])
+    queue.dispose()
+  })
+
+  it('keeps the held painting through release and resizes it only under the settings cover', () => {
+    let mobile = false, covered: (() => void) | undefined
+    const queue = new FarWorldQueue(), renderer = stubRenderer()
+    const view = new FarView({ renderer, queue, tier: () => FAR_VIEW_PAINTED, mobile: () => mobile, holdGround: true })
+    const camera = new PerspectiveCamera(60, 1.6, 0.1, 5000)
+    const pose: PortalPose = { p: [0, 6.5, 0], n: [0, 0, 1], up: [0, 1, 0] }
+    const quality = { preparePostChange(_label: string, apply: () => void) { covered = apply } }
+    const ring = cameraRing(camera, pose, {
+      view, game: { camera, quality }, arch: {}, filling: true, heldPose: () => pose,
+      destinations: [{ recipe: 'ice', seed: 3 }, { recipe: 'alpine', seed: 7 }],
+    })
+    camera.position.set(0, 4, 25)
+    camera.lookAt(0, 6, 0)
+    camera.updateMatrixWorld()
+    try {
+      view.setDestination({ recipe: 'archipelago', seed: 8526 })
+      const original = view['layers']
+      mobile = true
+      ring.update(0.05)
+      expect(view['layers']).toBe(original)
+      Object.assign(ring, { filling: false, handingBack: true })
+      view.release(0.1)
+      ring.update(0.05)
+      expect(view['layers']).toBe(original)
+      expect(covered).toBe(undefined)
+      ring.update(0.06)
+      expect(view['layers']).toBe(original)
+      covered!()
+      view.syncTier()
+      expect(view['layers']?.width).toBe(704)
+    } finally { view.dispose(); queue.dispose() }
+  })
+
+  it('resizes both paintings on a switch from desktop to mobile at the same tier', () => {
+    let mobile = false
+    const views = [true, false].map(() => new FarView({ renderer: stubRenderer(), tier: () => FAR_VIEW_PAINTED, mobile: () => mobile }))
+    try {
+      mobile = true
+      for (const view of views) {
+        view.syncTier()
+        expect([view['layers']?.width, view['layers']?.height, view['uCopyWidth'].value]).toEqual([704, 888, 704])
+      }
+    } finally { for (const view of views) view.dispose() }
+  })
+
+  it('draws only the side in sight, immediately on a turn, even with both worlds still loading', () => {
+    const queue = new FarWorldQueue(), renderer = stubRenderer()
+    const make = () => new FarView({ renderer, queue, tier: () => FAR_VIEW_LOW_RATE, worker: false, holdGround: true })
+    const front = make(), back = make()
+    const camera = new PerspectiveCamera(60, 1.6, 0.1, 5000)
+    const turn = (sign: number) => {
+      camera.position.set(0, 4, 25 * sign)
+      camera.lookAt(0, 6, 0)
+      camera.updateMatrixWorld()
+      front.update(camera, { p: [0, 6.5, 0], n: [0, 0, 1], up: [0, 1, 0] }, 0.001, sign < 0)
+      back.update(camera, { p: [0, 6.5, 0], n: [0, 0, -1], up: [0, 1, 0] }, 0.001, sign > 0)
+      expect([front.apertureMesh.visible, back.apertureMesh.visible]).toEqual([sign > 0, sign < 0])
+      return [front.stats.renders, back.stats.renders]
+    }
+    try {
+      front.setDestination({ recipe: 'archipelago', seed: 8526 })
+      back.setSide(false)
+      back.setDestination({ recipe: 'desert', seed: 7 })
+      expect(turn(1)).toEqual([1, 0])
+      expect(turn(-1)).toEqual([1, 1])
+      expect(turn(1)).toEqual([2, 1])
+      front.setDestination({ recipe: 'ice', seed: 7 })
+      turn(1)
+      expect(front.pictured?.recipe).toBe('ice')
+    } finally {
+      front.dispose()
+      back.dispose()
+      queue.dispose()
+    }
+  })
+
   it('sees a lake across the seam when choosing the ring site', () => {
     const settings = archWorldSettings({ recipe: 'desert', seed: 7, spaceBases: 0 })
     const data = inOneGo(terrainSteps(7, { ...settings, planetSize: 0 }, {}))
@@ -219,6 +381,19 @@ describe('world arch far world', () => {
     // The sky alone, which the opening shows before the ground arrives, needs no terrain and is the same sky.
     const early = farSky(farRecipe({ recipe: 'desert', seed: 3 }))
     expect(Array.from(early.sky.dome)).toEqual(Array.from(buildFarWorld({ recipe: 'desert', seed: 3 }).sky.dome))
+  })
+
+  it('keeps the daylight sky of Fire the same through the ring at noon, dusk and night', () => {
+    const fire = farRecipe({ recipe: 'volcanic', seed: 982014 }), saved = terminatorLive.duskLift
+    const through = (nearSunY: number) => {
+      terminatorLive.duskLift = duskLiftAtSun(4, nearSunY)
+      return farSky(fire, { sun: [-0.39, 0.75, 0.53] }).sky.dome
+    }
+    try {
+      const day = through(1)
+      expect(through(0)).toEqual(day)
+      expect(through(-1)).toEqual(day)
+    } finally { terminatorLive.duskLift = saved }
   })
 
   it('lights the far ground as the game lights its own, at every hour: never a black cut-out at night', () => {
@@ -405,6 +580,71 @@ describe('world arch far colours', () => {
       // Turned on between two paintings, they must not jump when the next one comes.
       farStarFrame(world, sun, [120, -80]).forEach((v, i) => expect(v).toBeCloseTo(stars.frame[i], 5))
       expect(allFinite([...stars.frame, ...stars.clear, ...light.cloud.light, ...light.cloud.sky])).toBe(true)
+    }
+  })
+
+  it('matches the draw on the frame the sun changes and hands the arriving world its own shade', () => {
+    const renderer = new WebGPURenderer({ canvas: { width: 640, height: 360 } as HTMLCanvasElement })
+    Object.assign(renderer, { _nodes: { nodeFrame: new NodeFrame() }, getContext: () => null })
+    const draw = vi.spyOn(RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    const scene = new Scene(), camera = new PerspectiveCamera(), sun = { sunDirection: new Vector3(), openSky: 1 }
+    const post = new PostChain({ quality: { postTier: 'base' } }, sun)
+    let matched = NaN, connected = true
+    const view = new FarView({ renderer: stubRenderer(), graded: () => connected, post: { get shadowToe() { return matched = post.shadowToe } }, worker: false, holdGround: true })
+    const saved = params.snapshot('world'), setting = params.get('post.shadowToe')!.value
+    const fire = { recipe: 'volcanic', seed: 982014 }, pose: PortalPose = { p: [0, 6.5, 0], n: [0, 0, 1], up: [0, 1, 0] }
+    camera.position.set(0, 3, 9); camera.updateMatrixWorld()
+    try {
+      params.set('post.shadowToe', 0.7)
+      applyPlanet('swamp', 7, { source: 'preset', fresh: true })
+      sun.sunDirection.set(1, 0, 0)
+      view.setDestination(fire)
+      // The setting sun passes 0.4 and reaches about 0.34. Both still belong to the same step.
+      for (const y of [0.43, 0.419]) {
+        view.setSun([Math.sqrt(1 - y * y), y, 0])
+        for (let i = 0; i < 80; i++) view.update(camera, pose, 0.05)
+      }
+      post.render(renderer, scene, camera)
+      expect(liveGrade.toe).toBe(0)
+      expect(view['gradeThere'].toe).toBe(0.4)
+      view.fill = 1
+      applyPlanet(fire.recipe, fire.seed, { source: 'preset', fresh: true })
+      sun.sunDirection.y = 0.419
+      view.update(camera, pose, 0.016)
+      post.render(renderer, scene, camera)
+      expect(matched).toBe(liveGrade.toe)
+      expect(liveGrade.toe).toBeCloseTo(0.34)
+      expect(view['gradeHere']).toEqual(view['gradeThere'])
+      expect(view['gradeHere'].toe).toBe(0.4)
+      // The sun climbs. The picture must take this draw's toe before the post chain writes it.
+      sun.sunDirection.y = 0.8
+      sun.openSky = 6 / 7
+      view.update(camera, pose, 0.016)
+      post.render(renderer, scene, camera)
+      expect(view['gradeHere'].toe).toBeCloseTo(liveGrade.toe)
+      connected = false
+      view.update(camera, pose, 0.016)
+      expect([view['gradeHere'], view['gradeThere']]).toEqual([noGrade(), noGrade()])
+    } finally {
+      view.dispose(); post.dispose(); draw.mockRestore()
+      params.set('post.shadowToe', setting)
+      params.applySnapshot(saved, 'preset'); snapSeaLevel()
+    }
+  })
+
+  it('keeps shade at the brightness of the arriving frame when only one sun is up', () => {
+    // One dark grey exactly on a cube sample. Check the two sides through the game's display curve.
+    const n = FAR_GRADE_SIDE, at = 2, grey = unpackFar(at / (n - 1))
+    const fire = farRecipe({ recipe: 'volcanic', seed: 982014 }).values
+    const day = shadowToeNow(0.7, 0.8)
+    for (const [from, to] of [[0, day], [day, 0]]) {
+      const grade = (toe: number) => worldGrade(Number(fire['terrain.kind'] ?? 0), Number(fire['terrain.look']), false, undefined, toe)
+      const here = grade(from), there = grade(to), table = gradeCube(1, here, there)
+      const i = 4 * at * (n * n + n + 1)
+      const bent = toneMapped(1, [unpackFar(table[i]), unpackFar(table[i + 1]), unpackFar(table[i + 2])])
+      const before = gradeDisplay(luminance(bent), { ...greyGrade(here), toe: from })
+      const after = gradeDisplay(luminance(toneMapped(1, [grey, grey, grey])), { ...greyGrade(there), toe: to })
+      expect(Math.abs(after - before) * 255).toBeLessThan(1)
     }
   })
 
@@ -746,11 +986,15 @@ describe('world arch far light', () => {
 })
 
 describe('world arch far ground', () => {
-  it('drives to the planet still on show until the replacement ground takes its place', () => {
-    const first = { recipe: 'moon', seed: 7, nameSeed: 20 }, next = { recipe: 'moon', seed: 8, nameSeed: 21, preferredRoom: 'public-moon#2' }
-    const view = new FarView({ renderer: stubRenderer(), tier: () => FAR_VIEW_LIVE, worker: false })
+  for (const approaching of [false, true]) it(approaching
+    ? 'leaves an old planet for the free room’s sky as soon as the driver approaches'
+    : 'keeps the planet on show until the free room’s own ground and day are ready', () => {
+    const first = { recipe: 'moon', seed: 7, nameSeed: 20, preferredRoom: 'public-moon#2' }
+    const next = { recipe: 'moon', seed: 8, nameSeed: 21, preferredRoom: 'public-moon' }
+    const queue = new FarWorldQueue()
+    const view = new FarView({ renderer: stubRenderer(), tier: () => FAR_VIEW_LIVE, worker: false, queue })
     const destinations = [first]
-    const arch = Object.assign(Object.create(WorldArch.prototype), { arch: {}, here: 'ice', shown: 0, destinations, view }) as WorldArch
+    const arch = Object.assign(Object.create(WorldArch.prototype), { arch: {}, front: true, destinations, view }) as WorldArch
     const camera = new PerspectiveCamera(60, 1.6, 0.1, 5000), pose: PortalPose = { p: [0, 6.5, 0], n: [0, 0, 1], up: [0, 1, 0] }
     camera.position.set(0, 3, 9); camera.updateMatrixWorld()
     const frame = () => view.update(camera, pose, 1 / 60)
@@ -758,34 +1002,34 @@ describe('world arch far ground', () => {
       view.setDestination(first)
       for (let i = 0; i < 20_000 && !view.settled; i++) frame()
       expect(view.ready).toBe(true)
-      const ground = view.farPlants, site = arch.farSite()
-      // The directory answers after the driver has turned toward the ring.
-      view.crossingIn = 2
-      view.offerPlanet(next, view.crossingIn)
-      frame()
-      expect(view.ready).toBe(true)
-      expect(arch.destination()).toEqual(first)
-      // They turn away. The answer can now start a picture, but the old one still decides the drive.
-      view.crossingIn = null
-      frame()
+      const site = arch.farSite()
+      const old = view.farPlants
+      view.setDestination(destinations[0] = next)
+      expect(arch.destination()).toEqual(next)
+      expect(arch.farSite()).toBe(null)
       expect(view.ready).toBe(false)
-      // The next picture may finish preparing while the driver is coming in again.
-      view.crossingIn = 1
-      for (let i = 0; i < 20_000 && !view.farSite; i++) frame()
-      expect(!!view.farSite).toBe(true)
-      for (let i = 0; i < 100; i++) frame()
-      expect(view.farPlants).toBe(ground)
-      expect(arch.destination()).toEqual(first)
-      view.crossingIn = null
-      for (let i = 0; i < 20_000 && view.farPlants === ground; i++) {
-        expect(arch.destination()).toEqual(first)
-        expect(arch.farSite()).toBe(site)
+      frame()
+      expect(view.pictured).toEqual(first)
+      expect(view.farPlants).toBe(old)
+      if (approaching) {
+        view.crossingIn = 2
+        frame()
+        expect(view.pictured).toEqual(next)
+        expect(view.farPlants).toBe(null)
+      }
+      for (let i = 0; i < 20_000 && !view.ready; i++) {
+        if (!approaching && view.farPlants !== old) throw new Error('the old ground went away before its replacement')
         frame()
       }
+      expect(view.pictured).toEqual(next)
       expect(view.ready).toBe(true)
-      expect(arch.destination()).toEqual(next)
-      expect(arch.farSite()).toBe(view.farSite)
-    } finally { view.dispose() }
+      expect(arch.farSite()).not.toBe(site)
+      const ground = view.farPlants
+      view.setDestination(destinations[0] = { ...first, seed: next.seed })
+      expect(arch.destination()?.preferredRoom).toBe(first.preferredRoom)
+      expect(view.ready).toBe(true)
+      expect(view.farPlants).toBe(ground)
+    } finally { view.dispose(); queue.dispose() }
   })
 
   it('comes in under its own sun, whether its arch\'s place is handed in or found', () => {

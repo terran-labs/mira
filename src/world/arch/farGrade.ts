@@ -12,7 +12,7 @@
  * Pure: no three.js.
  */
 import { params } from '../../../shared/params'
-import { gradeFor, lookForScene, type Grade, type RGB } from '../../fx/post/looks'
+import { gradeFor, lookForScene, type Grade as PostGrade, type RGB } from '../../fx/post/looks'
 
 /** Samples along each side of the cube. */
 export const FAR_GRADE_SIDE = 17
@@ -25,10 +25,12 @@ const own = (id: string, fallback: number): number => {
 }
 const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v)
 
-export const noGrade = (): Grade => ({ gain: [1, 1, 1], lift: [0, 0, 0], contrast: 0, saturation: 1 })
+interface Grade extends PostGrade { toe: number }
+
+export const noGrade = (): Grade => ({ gain: [1, 1, 1], lift: [0, 0, 0], contrast: 0, saturation: 1, toe: 0 })
 export function copyGrade(from: Grade, to: Grade): void {
   for (let i = 0; i < 3; i++) { to.gain[i] = from.gain[i]; to.lift[i] = from.lift[i] }
-  to.contrast = from.contrast; to.saturation = from.saturation
+  to.contrast = from.contrast; to.saturation = from.saturation; to.toe = from.toe
 }
 const NONE = noGrade(), sliders = { contrast: 0, saturation: 1, warmth: 0 }
 
@@ -36,19 +38,23 @@ const NONE = noGrade(), sliders = { contrast: 0, saturation: 1, warmth: 0 }
 export const unposted = (plain = false): boolean => plain || !own('post.on', 1)
 
 /** The grade the post chain lays over a world's frame, with the player's own sliders. None where it is `unposted`. */
-export function worldGrade(kind: number, look: number, plain = false, out: Grade = noGrade()): Grade {
+export function worldGrade(kind: number, look: number, plain = false, out: Grade = noGrade(), toe = 0): Grade {
   if (unposted(plain)) { copyGrade(NONE, out); return out }
   sliders.contrast = own('post.contrast', 0); sliders.saturation = own('post.saturation', 1); sliders.warmth = own('post.warmth', 0)
-  return gradeFor(lookForScene(kind, look, own('post.biomeLooks', 1)), own('post.look', 1), sliders, out)
+  gradeFor(lookForScene(kind, look, own('post.biomeLooks', 1)), own('post.look', 1), sliders, out)
+  // Each side keeps its last tenth a little past halfway. A flicker of sky under a ledge
+  // should not rebuild the colour cube on every frame.
+  if (Math.abs(toe - out.toe) > 0.07) out.toe = Math.round(toe * 10) / 10
+  return out
 }
 
 /** This frame's own, as the post chain is about to read it. */
-export const frameGrade = (plain = false, out?: Grade): Grade => worldGrade(own('terrain.kind', 0), own('terrain.look', -1), plain, out)
+export const frameGrade = (plain = false, out?: Grade, toe = 0): Grade => worldGrade(own('terrain.kind', 0), own('terrain.look', -1), plain, out, toe)
 
 /** What a grey sees of a grade, as `skyAccessParams.ts` keeps the frame's. */
-export function greyGrade(g: Grade): { gain: number; lift: number; contrast: number } {
+export function greyGrade(g: Grade): { gain: number; lift: number; contrast: number; toe: number } {
   const of = (c: RGB): number => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
-  return { gain: of(g.gain), lift: of(g.lift), contrast: g.contrast }
+  return { gain: of(g.gain), lift: of(g.lift), contrast: g.contrast, toe: g.toe }
 }
 
 /** The picture's packing (`FarView.ts` `encodeFar`), and its undoing. */
@@ -136,12 +142,16 @@ function untoned(id: number, y: Readonly<RGB>, out: RGB): RGB {
   return out
 }
 
+// PostChain uses the brightest lifted channel to ease the same curve for all three.
+const contrastAt = (g: Grade, peak: number): number => g.contrast * (1 - g.toe * Math.max(0, 1 - 9 * peak * peak) ** 2)
 const curved = (v: number, k: number): number => v + (v * v * (3 - 2 * v) - v) * k
 const luma = (c: Readonly<RGB>): number => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
 
 /** The post chain's grade (`PostChain.ts` `graded`) on a colour of the screen. */
 export function graded(g: Grade, c: Readonly<RGB>, out: RGB = [0, 0, 0]): RGB {
-  for (let i = 0; i < 3; i++) { const a = clamp01(c[i]) * g.gain[i]; out[i] = curved(a + g.lift[i] * (1 - a) ** 2, g.contrast) }
+  for (let i = 0; i < 3; i++) { const a = clamp01(c[i]) * g.gain[i]; out[i] = a + g.lift[i] * (1 - a) ** 2 }
+  const k = contrastAt(g, Math.max(out[0], out[1], out[2]))
+  for (let i = 0; i < 3; i++) out[i] = curved(out[i], k)
   const l = luma(out)
   for (let i = 0; i < 3; i++) out[i] = l + (out[i] - l) * g.saturation
   return out
@@ -150,8 +160,13 @@ export function graded(g: Grade, c: Readonly<RGB>, out: RGB = [0, 0, 0]): RGB {
 /** The colour a grade turns into `c`, or the nearest the screen has. */
 function ungraded(g: Grade, c: Readonly<RGB>, out: RGB, uncurved: (y: number) => number): RGB {
   const l = luma(c), s = Math.max(g.saturation, 0.05)
+  // The largest channel stays largest. Undo it first to recover the contrast for the others.
+  const peak = g.toe ? uncurved(l + (Math.max(c[0], c[1], c[2]) - l) / s) : 1
+  const contrast = contrastAt(g, peak)
   for (let i = 0; i < 3; i++) {
-    const lifted = uncurved(l + (c[i] - l) / s), k = g.lift[i]
+    const y = l + (c[i] - l) / s
+    const lifted = !g.toe || y >= curved(1 / 3, g.contrast) ? uncurved(y) : solve(v => curved(v, contrast), y, 0, peak)
+    const k = g.lift[i]
     // a + k (1 - a)^2 = lifted
     const a = k > 1e-6 ? (2 * k - 1 + Math.sqrt(Math.max((1 - 2 * k) ** 2 - 4 * k * (k - lifted), 0))) / (2 * k) : lifted
     out[i] = clamp01(a / Math.max(g.gain[i], 0.05))
@@ -160,7 +175,7 @@ function ungraded(g: Grade, c: Readonly<RGB>, out: RGB, uncurved: (y: number) =>
 }
 
 /** The grade's S curve undone. */
-const uncurve = (g: Grade): ((y: number) => number) => undone(v => curved(v, g.contrast), 0, 1.2, 0, 1.1, 256)
+const uncurve = (g: Grade): ((y: number) => number) => undone(v => curved(v, contrastAt(g, v)), 0, 1.2, 0, 1.1, 256)
 
 /** Exposed light that shows, through a tone map and the grade `here`, as `x` shows through the grade `there`. */
 export function regraded(id: number, here: Grade, there: Grade, x: Readonly<RGB>, out: RGB = [0, 0, 0], uncurved = uncurve(here)): RGB {
@@ -176,7 +191,7 @@ export function regraded(id: number, here: Grade, there: Grade, x: Readonly<RGB>
 /** Whether two grades are one and the same. */
 export function sameGrade(a: Grade, b: Grade): boolean {
   for (let i = 0; i < 3; i++) if (a.gain[i] !== b.gain[i] || a.lift[i] !== b.lift[i]) return false
-  return a.contrast === b.contrast && a.saturation === b.saturation
+  return a.contrast === b.contrast && a.saturation === b.saturation && a.toe === b.toe
 }
 
 /**

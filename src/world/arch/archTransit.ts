@@ -43,8 +43,8 @@ import * as THREE from 'three'
 import type { RoomBuild } from '../../build/roomBuild'
 import type { QualityLevel } from '../../core/quality'
 import type { QuatLike, Vec3Like } from '../../gear/portal/portalMath'
-import { applyCarry, archReach, archSideOf, captureCarry, checkArchCrossing, createPlateStepper } from './archCrossing'
-import { type ArchCarry, type ArchDestination, type ArchStepPlate, archExitPose, archFacePose, type PortalPose } from './contract'
+import { applyCarry, archReach, archSideOf, captureCarry, checkArchCrossing, inArchDoorway, secondsToArch } from './archCrossing'
+import { type ArchCarry, type ArchDestination, archExitPose, archFacePose, type PortalPose } from './contract'
 
 /** After the far ground is built, how long to wait for the far room before arriving without it, ms. */
 export const ARCH_ROOM_WAIT_MS = 2500
@@ -63,6 +63,9 @@ export const ARCH_COOLDOWN_MS = 900
 
 /** Within this distance of the arch the shown destination is warmed, metres. */
 export const ARCH_PREPARE_RANGE = 120
+// A public assignment can hold a registry seat for ten seconds, even after we disconnect.
+const ROOM_LEASE_MS = 10_000
+const TURN_AWAY_MS = 1_000
 
 export interface TransitBody {
   translation(): Vec3Like
@@ -100,18 +103,16 @@ export interface ArchTransitHooks {
   vehicle(): TransitVehicle | undefined
   /** This world's arch, its own pose (its front), in the wrap image nearest the vehicle, or null when there is none built. */
   nearArch(): PortalPose | null
-  /** The floor plates of this world's arch, in its frame. */
-  plates?(): readonly ArchStepPlate[]
-  /** The destination shown now, or null when the arch shows nothing. */
-  destination(): ArchDestination | null
-  /** A plate was passed over: show the previous (-1) or next (1) destination. */
-  step?(dir: -1 | 1): void
-  /** Start warming the destination: its room's connection and its ground. Called while near. */
+  /** The world pictured on the side the vehicle approaches. */
+  destination(front: boolean): ArchDestination | null
+  warmRoom?(destination: ArchDestination): boolean
+  dropRoom?(): void
+  /** Start preparing just the ground. */
   prepare?(destination: ArchDestination): void
   /** True when the destination's room can be reached now. False keeps the arch shut. */
   open(destination: ArchDestination): boolean
   /** Change room and world to the destination. False if it was refused: nothing has changed. */
-  begin(destination: ArchDestination): boolean
+  begin(destination: ArchDestination, front: boolean): boolean
   /** True once the far ground is completely built. */
   groundReady(): boolean
   /** True once the finished far ground can be drawn with nothing left to build for it. Absent: at once. */
@@ -145,7 +146,7 @@ export interface ArchTransitHooks {
    * The far pose the far view's picture is drawn from, read at the crossing (null when unknown).
    * It is only compared with the true arrival for the report: the true site always wins.
    */
-  pictureSite?(): PortalPose | null
+  pictureSite?(front: boolean): PortalPose | null
   /** The vehicle is held still (true) or let go (false): the camera stands with it, or follows it again. */
   holdCamera?(on: boolean): void
   /**
@@ -308,8 +309,9 @@ export class ArchTransit {
   private hasPrev = false
   private prevBody: TransitBody | null = null
   private coolUntil = -Infinity
-  private stepper: ReturnType<typeof createPlateStepper> | null = null
-  private stepperPlates: readonly ArchStepPlate[] | null = null
+  private warm: ArchDestination | null = null
+  private assignedAt = -Infinity
+  private aimedAt = -Infinity
   private preparedFor: ArchDestination | null = null
   /** True from the arrival until the net client has asked about it once (`claimArrival`). */
   private unclaimedArrival = false
@@ -368,8 +370,22 @@ export class ArchTransit {
     try { this.hooks.prepare?.(destination) } catch (error) { console.warn('World arch: prepare failed', error) }
   }
 
+  private dropRoom(): void {
+    if (this.warm) this.hooks.dropRoom?.()
+    this.warm = null
+  }
+
+  private approach(next: ArchDestination | null, now: number): void {
+    if (this.warm && (next ? next.recipe !== this.warm.recipe : now - this.aimedAt >= TURN_AWAY_MS)) this.dropRoom()
+    if (!next) return
+    this.aimedAt = now
+    if (this.warm || now - this.assignedAt < ROOM_LEASE_MS || !this.hooks.warmRoom) return
+    this.assignedAt = now
+    if (this.hooks.warmRoom(next)) this.warm = next
+  }
+
   /**
-   * After each physics step: watch the player's vehicle for a pass over a plate and for a
+   * After each physics step: watch the player's vehicle for a
    * crossing. While a vehicle is held, see whether it can arrive.
    */
   postPhysics(): void {
@@ -377,7 +393,7 @@ export class ArchTransit {
     if (this.onward) { this.follow(this.onward); return }
     const vehicle = this.hooks.vehicle()
     const arch = this.hooks.nearArch()
-    if (!alive(vehicle) || !arch) { this.hasPrev = false; this.stepper?.reset(); return }
+    if (!alive(vehicle) || !arch) { this.dropRoom(); this.hasPrev = false; return }
     const t = vehicle.body.translation()
     if (!Number.isFinite(t.x + t.y + t.z)) { this.hasPrev = false; return }
     if (!this.hasPrev || this.prevBody !== vehicle.body) {
@@ -386,24 +402,32 @@ export class ArchTransit {
       this.prevBody = vehicle.body
       return
     }
-    this.watchPlates(arch, t)
-    // Close enough that a crossing may follow: warm what is shown now. The arch's own module may
-    // call `prepare` sooner, when a player is near and looking.
-    if (Math.hypot(t.x - arch.p[0], t.y - arch.p[1], t.z - arch.p[2]) < ARCH_PREPARE_RANGE) {
-      const shown = this.hooks.destination()
-      if (shown) this.prepare(shown)
-    }
     // The side it was on before this step: after it, a vehicle that crossed is already on the other.
     const v = vehicle.body.linvel()
     const front = archSideOf(arch, this.prev, v)
     const face = archFacePose(arch, front)
-    const crossed = this.hooks.now() >= this.coolUntil && checkArchCrossing(face, this.prev, t, v, archReach(vehicle.bottomOffset))
+    // Warm only the way the car is driving. Keep the current choice while circling close to the plane.
+    const [nx, , nz] = face.n, dx = t.x - arch.p[0], dz = t.z - arch.p[2]
+    const now = this.hooks.now()
+    if (this.warm && now - this.assignedAt >= ROOM_LEASE_MS) this.dropRoom()
+    if (Math.hypot(dx, t.y - arch.p[1], dz) >= ARCH_PREPARE_RANGE) this.dropRoom()
+    else {
+      const next = nx * v.x + nz * v.z < 0 ? this.hooks.destination(front) : null
+      if (next && (!this.preparedFor || dx * nx + dz * nz >= 8)) this.prepare(next)
+      const seconds = next && secondsToArch(arch, t, v)
+      const aimed = seconds !== null && seconds <= 3 && inArchDoorway(arch, {
+        x: t.x + v.x * seconds, y: t.y + v.y * seconds, z: t.z + v.z * seconds,
+      })
+      this.approach(aimed ? next : null, now)
+    }
+    const crossed = now >= this.coolUntil && checkArchCrossing(face, this.prev, t, v, archReach(vehicle.bottomOffset))
     this.prev.x = t.x; this.prev.y = t.y; this.prev.z = t.z
     if (crossed) this.cross(vehicle, face, front)
   }
 
   /** Each frame: the limits count the page's own time and not physics steps, so a stalled step cannot outlast them. */
   update(): void {
+    if (this.warm && this.hooks.now() - this.assignedAt >= ROOM_LEASE_MS) this.dropRoom()
     if (this.crossing) this.advance()
     else if (this.onward) this.follow(this.onward)
   }
@@ -447,6 +471,8 @@ export class ArchTransit {
    * when the far room never answered and so nobody asked about this one.
    */
   cancel(): void {
+    this.dropRoom()
+    this.preparedFor = null
     this.arrival = undefined
     this.unclaimedArrival = false
     const c = this.crossing ?? this.onward
@@ -456,49 +482,36 @@ export class ArchTransit {
     try { this.hooks.fillView?.(false, c.destination, c.front) } catch { /* cosmetic */ }
   }
 
-  /** The plates lie on the front only, in the arch's own frame: `arch` is its own pose, never the face. */
-  private watchPlates(arch: PortalPose, at: Vec3Like): void {
-    const plates = this.hooks.plates?.()
-    if (!plates || plates.length === 0 || !this.hooks.step) return
-    if (plates !== this.stepperPlates) {
-      this.stepperPlates = plates
-      this.stepper = createPlateStepper(plates)
-    }
-    const dir = this.stepper!.update(arch, at)
-    if (dir !== 0) {
-      try { this.hooks.step(dir) } catch (error) { console.warn('World arch: step failed', error) }
-    }
-  }
-
   /** `face` is the arch as seen from the side the vehicle came from, `front` which side that was. */
   private cross(vehicle: TransitVehicle, face: PortalPose, front: boolean): void {
     const now = this.hooks.now()
     // One answer per pass, whatever it is: a shut arch must not be asked again every step.
     this.coolUntil = now + ARCH_COOLDOWN_MS
-    const destination = this.hooks.destination()
+    const destination = this.hooks.destination(front)
     if (!destination) { this.shut(null, 'no-destination'); return }
     if (!this.hooks.open(destination)) { this.shut(destination, 'unreachable'); return }
     const body = vehicle.body
     const carry = captureCarry(face, { pos: body.translation(), rot: body.rotation(), linvel: body.linvel(), angvel: body.angvel() })
     if (!carry) return
     const prepared = this.preparedFor !== null && this.preparedFor.recipe === destination.recipe && this.preparedFor.seed === destination.seed && this.preparedFor.preferredRoom === destination.preferredRoom
+    if (this.warm && (this.warm.recipe !== destination.recipe || this.warm.preferredRoom !== destination.preferredRoom)) this.dropRoom()
     let begun = false
     this.beginning = true
-    try { begun = this.hooks.begin(destination) } catch (error) { console.warn('World arch: the switch failed to start', error) }
+    try { begun = this.hooks.begin(destination, front) } catch (error) { console.warn('World arch: the switch failed to start', error) }
     this.beginning = false
     // Refused: nothing has been touched, so the vehicle simply drives on where it is.
-    if (!begun) { this.shut(destination, 'refused'); return }
+    if (!begun) { this.dropRoom(); this.shut(destination, 'refused'); return }
+    this.warm = null // the connection is now the room's
     const room = this.hooks.room?.()
     this.arrival = room ? { room, world: this.hooks.identity?.(), welcomed: false } : undefined
     const bodyType = body.bodyType()
     if (bodyType !== this.hooks.heldBodyType) body.setBodyType(this.hooks.heldBodyType, true)
     this.holdCamera(true)
     let picture: PortalPose | null = null
-    try { picture = this.hooks.pictureSite?.() ?? null } catch { /* report only */ }
+    try { picture = this.hooks.pictureSite?.(front) ?? null } catch { /* report only */ }
     this.crossing = { destination, carry, vehicle, bodyType, startedAt: now, prepared, front, swappedAt: 0, swaps: 0, groundAt: 0, drawnAt: 0, roomAt: 0, lookedAt: now, stall: { ms: 0, at: 0 }, ran: 0, groundRan: 0, letGoRan: 0, letGoAt: 0, claimed: false, picture }
     this.preparedFor = null
     this.hasPrev = false
-    this.stepper?.reset()
     try { this.hooks.fillView?.(true, destination, front) } catch { /* cosmetic */ }
   }
 

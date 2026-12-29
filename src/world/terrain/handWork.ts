@@ -11,7 +11,7 @@ import { archSeatKey, type ArchSeat } from '../arch/archGround'
 import { worldArch } from '../arch/params'
 import { currentTerrainSettings, worldSeaKind, type TerrainSettings } from './settings'
 import { currentSculpt, sculptKey, type SculptStamp } from './sculpt'
-import { NO_PATHS, currentPaths, pathsKey, type PlayerPaths } from './playerPaths'
+import { NO_PATHS, currentPaths, hasPaths, pathsKey, type PlayerPaths } from './playerPaths'
 import { currentKeepOut, currentScatter, type KeepOut, type ScatterStamp } from './scatter'
 
 /** Everything made by hand that a world is generated with. */
@@ -23,6 +23,9 @@ export interface HandWork {
   /** Hold the ground of this arch before applying any work. */
   readonly arch?: ArchSeat
 }
+export const hasHandWork = (work: HandWork): boolean =>
+  !!(work.sculpt.length || hasPaths(work.paths) || work.scatter.length || work.keepOut.length)
+
 /** A world as its seed makes it. */
 export const NO_HAND_WORK: HandWork = { sculpt: [], paths: NO_PATHS, scatter: [], keepOut: [] }
 /** Use the room setting, never the local sea animation. */

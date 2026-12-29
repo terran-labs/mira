@@ -13,6 +13,15 @@ export function hearth(...args: Parameters<typeof hearthShapeSteps>): THREE.Buff
 
 /** One solid draw. A separate stream for each craft keeps the same arrangement across LODs. */
 export function* hearthShapeSteps(seed: number, ground: Ground, detail: Detail, mobile: boolean): Generator<SliceStep, THREE.BufferGeometry> {
+  const templates = new Map<number, THREE.BufferGeometry>()
+  try {
+    return yield* buildHearth(seed, ground, detail, mobile, templates)
+  } finally {
+    for (const template of templates.values()) template.dispose()
+  }
+}
+
+function* buildHearth(seed: number, ground: Ground, detail: Detail, mobile: boolean, templates: Map<number, THREE.BufferGeometry>) {
   const positions: number[] = [], colors: number[] = [], heat: number[] = [], indices: number[] = []
   const p = new THREE.Vector3(), color = new THREE.Color()
   const close = detail === 2, fine = close && !mobile
@@ -21,7 +30,6 @@ export function* hearthShapeSteps(seed: number, ground: Ground, detail: Detail, 
     colors.push(color.r, color.g, color.b)
     heat.push(glow, phase)
   }
-  const templates = new Map<number, THREE.BufferGeometry>()
   function stone(form: GraniteForm, x: number, z: number, across: number, high: number, deep: number,
     yaw: number, shade: number, coal = false) {
     const key = form + (coal ? 10 : 0)
@@ -100,7 +108,6 @@ export function* hearthShapeSteps(seed: number, ground: Ground, detail: Detail, 
       a, .42 + bed() * .83, true)
     if (i % 8 === 7) yield
   }
-  for (const template of templates.values()) template.dispose()
 
   // Two half-burnt billets laid across two more. Warp the cross sections along
   // the grain and leave bright fissures in the bark and recessed, broken ends.

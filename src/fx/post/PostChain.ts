@@ -896,6 +896,9 @@ export class PostChain {
 
   constructor(private readonly host: PostChainHost, private readonly sun: SunSource, private glass?: GlassPost) {}
 
+  /** The arch matches the frame before render writes its uniforms. Read this frame's sun in both places. */
+  get shadowToe(): number { return shadowToeNow(P.postShadowToe.value, this.sun.sunDirection.y, this.sun.openSky) }
+
   attachGlass(glass: GlassPost) { this.glass = glass }
   get glassPrepared() { return !!this.built?.glass }
 
@@ -1168,7 +1171,7 @@ export class PostChain {
       liveGrade.contrast = g.contrast
     }
     // The minimums read the same curve as the screen, so a cave's stays at its setting while the toe is on (#1080).
-    u.toe.value = liveGrade.toe = spec.toeOn ? shadowToeNow(P.postShadowToe.value, this.sun.sunDirection.y, this.sun.openSky) : 0
+    u.toe.value = liveGrade.toe = spec.toeOn ? this.shadowToe : 0
     if (spec.glassOnly) this.plainLook()
     else liveTone.map = Math.max(0, TONE_MAPS.indexOf(spec.toneMap))
     u.vignette.value = P.postVignette.value

@@ -2,11 +2,44 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { PUBLIC_EMPTY_MS, type PublicRoomAvailability, type PublicRoomSummary } from '../../shared/publicRooms'
 import { PublicPreviews } from '../../src/core/publicWorlds'
 import { roomWsUrl } from '../../src/net'
+import { WorldArch } from '../../src/world/arch/WorldArch'
 import { ArchSeats } from '../../src/world/arch/archSeats'
 import { ArchPreviews } from '../../src/world/arch/archPreviews'
 import type { ArchDestination } from '../../src/world/arch/contract'
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
+
+function tropic() {
+  vi.stubGlobal('location', new URL('https://mira.cc/'))
+  vi.stubGlobal('fetch', async () => { throw new Error('offline directory') })
+  const home = { seed: 21, nameSeed: 22 }
+  const seats = new ArchSeats(new PublicPreviews(() => ({ seed: 11, nameSeed: 12 })), () => null)
+  seats.remember('alpine', 'public-alpine#2', home, 1)
+  const view = () => ({ setDestination() {} })
+  const ring = Object.assign(Object.create(WorldArch.prototype), {
+    arch: {}, front: true, options: { publicPreviews: () => seats, world: () => ({ recipe: 'archipelago' }) },
+    publicViews: new Map(), view: view(), other: view(),
+  })
+  ring.setNeighbours()
+  ring.showDestination()
+  return ring
+}
+
+it('keeps the warm seat in Alpine 2 when a dig rebuilds the Tropic ring', () => {
+  const ring = tropic()
+  ring.reserve(ring.destination(false))
+  ring.setNeighbours()
+  ring.showDestination()
+  expect(ring.destination(false)).toEqual({ recipe: 'alpine', seed: 21, nameSeed: 22, preferredRoom: 'public-alpine#2' })
+  ring.closePreviews()
+})
+
+it('returns to friends in Alpine 2 while the camera still sees the front of the Tropic ring', () => {
+  const ring = tropic()
+  expect(ring.destination(true).recipe).toBe('ice')
+  expect(ring.destination(false)).toEqual({ recipe: 'alpine', seed: 21, nameSeed: 22, preferredRoom: 'public-alpine#2' })
+  ring.closePreviews()
+})
 
 it('shows and requests the same numbered public planet on a return, including a hand-picked seat', async () => {
   vi.useFakeTimers()
@@ -99,7 +132,13 @@ it('shows and asks for the first free public slot when a seat is full or has emp
       })) }],
     }))
     view.select('ice')
+    const holding = preferred === second && counts[1] === 8 && wanted === 1
+    if (holding) view.reserve(true)
     await vi.advanceTimersByTimeAsync(0)
+    if (holding) {
+      expect(shown.at(-1)).toMatchObject({ preferredRoom: second, seed: 21 })
+      view.reserve(false)
+    }
     const pictured = shown.at(-1)!, room = wanted === 1 ? base : base + '#' + wanted
     expect(pictured).toEqual({ recipe: 'ice', seed: 9 + wanted, nameSeed: 19 + wanted, preferredRoom: room })
     expect(new URL(roomWsUrl(base, pictured.preferredRoom)).searchParams.get('prefer')).toBe(room)

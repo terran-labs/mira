@@ -7,7 +7,7 @@
 #
 # Runs from a checkout with its packages installed, in the queue's folder and port when it gives them. One job: it builds, starts the server, makes the
 # drives one after another and stops the server it started, by its recorded process id. $ARCH_FROM and
-# $ARCH_TO name the two worlds (default Alpine to Fire). Prints each drive's lines with the machine load
+# $ARCH_TO name the two worlds (default Mire to Fire). Prints each drive's lines with the machine load
 # at that moment, and exits non-zero if one of them failed.
 cd "$(dirname "$0")/../../.." || exit 2
 . tools/dev/world-arch/room-lib.sh
@@ -17,7 +17,7 @@ trap arch_stop EXIT
 trap 'exit 130' INT TERM
 status=0
 cores=$(sysctl -n hw.ncpu 2>/dev/null || echo 12)
-from=${ARCH_FROM:-alpine}
+from=${ARCH_FROM:-swamp}
 to=${ARCH_TO:-volcanic}
 echo "== machine: $(uptime), $cores cores"
 

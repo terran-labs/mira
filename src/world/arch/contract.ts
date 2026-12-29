@@ -164,13 +164,6 @@ export function archExitPose(far: PortalPose, enteredFront: boolean): PortalPose
   return archFacePose(far, !enteredFront)
 }
 
-/** The two floor plates that step the destination, in the arch's own frame (right, up, n), metres. */
-export interface ArchStepPlate {
-  readonly dir: -1 | 1
-  readonly centre: Vec3Tuple
-  readonly radius: number
-}
-
 /** How the far view is produced, set per quality level by the `arch.farView` preset row. */
 export const FAR_VIEW_PAINTED = 0
 export const FAR_VIEW_LOW_RATE = 1

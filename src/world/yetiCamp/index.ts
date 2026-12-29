@@ -7,7 +7,7 @@ import { flashSwitches } from '../../core/flashSwitches'
 import { meetAnimal } from '../meetLinks'
 import { resolvedQualityProfile } from '../../core/quality'
 import { retire } from '../../core/retire'
-import { drain, type SliceStep } from '../../core/sliced'
+import { drain, orTakenBack, type SliceStep } from '../../core/sliced'
 import type { GlacialResidentsHandle } from '../creatures/glacialFauna'
 import type { ResidentPlans } from '../creatures/glacialFauna/residents'
 import type { WorldFaunaContext, WorldFaunaHandle } from '../creatures/worldFauna'
@@ -19,7 +19,7 @@ import { hourWhere } from '../sky/hourWhere'
 import { nightAmount, solarCoordinates, sunDirection, type Vec3 } from '../sky/skyMath'
 import { sunAzimuth, sunTilt } from '../sky/skyParams'
 import { holding } from '../creatures/keepsakes'
-import { addFootprints, footprintSteps } from './footprints'
+import { footprintSteps, prepareFootprints } from './footprints'
 import { createCampFire, hearthSteps } from './fire'
 import { fireLight } from './fire/warmth'
 import { SIDE, paintCampSteps } from './contactMap'
@@ -70,7 +70,7 @@ function* campShapeSteps(ctx: WorldFaunaContext, plans: ResidentPlans) {
   const festive = yield* campCelebrationSteps({ seed, mobile, ground }, cycle)
   const { knit, frame, glow } = festive[2] ?? {}, shade = new Uint8Array(SIDE * SIDE)
   yield* paintCampSteps(shade, [stones[2], ...objects[2], ...[knit, frame, glow].filter(g => !!g)], ground)
-  const tracks = yield* footprintSteps(ctx, plan, plans.yeti?.group?.members ?? [], plans)
+  const tracks = yield* prepareFootprints(ctx, plan, plans.yeti?.group?.members ?? [], plans)
   return { of: [plan, mobile, cycle?.id], stones, objects, cycle, festive, shade, tracks }
 }
 
@@ -79,9 +79,13 @@ export function* yetiCampAhead(ctx: WorldFaunaContext, plans: ResidentPlans): Ge
   if (plans.gathering && plans.yeti) yield* planAhead(ctx, 'yeti camp', () => campShapeSteps(ctx, plans))
 }
 
-/** `createYetiCamp` in pieces. Until its last one there is nothing to take down (#866). */
+/** `createYetiCamp` in pieces. The extra breaks belong only to a covered crossing. */
 export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidentsHandle): Generator<SliceStep, Camp> {
-  const { data, sampler, game, drawnGround } = ctx
+  return yield* orTakenBack(made => buildCamp(made, ctx, family))
+}
+
+function* buildCamp(made: { drop(): void }, ctx: WorldFaunaContext, family?: GlacialResidentsHandle): Generator<SliceStep, Camp> {
+  const { data, sampler, game, drawnGround, crossingAt } = ctx
   const home = family?.plans.yeti
   const plan = family?.plans.gathering
   if (!family || !home || !plan) return empty
@@ -109,6 +113,14 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
   const later = holding()
   let caveVillageWork = sanctuary ? caveVillageSteps(ctx, caveLight) : null
   let caveVillage: YetiCaveVillageHandle | null = null
+  const parts: { dispose(): void }[] = []
+  let fireOwnsStones = false
+  made.drop = () => {
+    if (caveVillage) caveVillage.dispose()
+    else caveLight?.dispose()
+    if (!fireOwnsStones) for (const stone of shapes.stones) stone.dispose()
+    for (const part of parts.reverse()) part.dispose()
+  }
   // Link placement can move the camera only as the cover lifts.
   const meeting = !game.worldInView && meetAnimal(flashSwitches.meet) === 'yeti'
   if (caveVillageWork && (meeting || !game.add || !Number.isFinite(refX + refZ) || nearHall(refX, refZ))) {
@@ -120,8 +132,13 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
   camp.name = 'Yeti camp'
   camp.rotation.y = Math.atan2(approach.x, approach.z)
   const objects = createCampObjects({ seed, mobile, ground, glyph: yetiGlyph, shapes: shapes.objects })
+  parts.push(objects)
+  if (crossingAt) yield
   const surface = drawnGround && { ...drawnGround, hearth, approach, cell: data.cell }
   const fire = createCampFire({ seed, mobile, ground, worldSize: size, stones: shapes.stones, surface })
+  fireOwnsStones = true
+  parts.push(fire)
+  if (crossingAt) yield
   const celebration = createCampCelebration({
     seed,
     mobile,
@@ -133,11 +150,15 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
       markStaticCurveTree(rebuilt)
     },
   })
+  parts.push(celebration)
   const shade = createContactShadows(ground, surface, family, game.scene, size)
   let holiday = celebration.stats.activeId
   const paint = (painted?: Uint8Array) => shade.rebuild([fire.stones, ...objects.contactGeometry, ...celebration.contactGeometry], painted)
+  parts.push(shade)
   paint(shapes.shade)
+  if (crossingAt) yield
   const air = createCampAir(ground)
+  parts.push(air)
   camp.add(objects.root, celebration.root, fire.root, shade.mesh, air.mesh)
   // The back wall sits nearly nine metres away, beyond the ring of seats.
   fire.warm(objects.root, 13)
@@ -146,15 +167,19 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
   // Both lights must be in the coat, gloss and knit graphs at discovery.
   // Mounting the cave later only changes uniforms, never these materials.
   caveLight?.warm(family.group, 22)
-  const prints = addFootprints(camp, ctx, plan, home.group?.members ?? [],
+  if (crossingAt) yield
+  const tracks = footprintSteps(camp, ctx, plan, home.group?.members ?? [],
     game.backend === 'webgpu', fire.warmth, family.plans, shapes.tracks)
+  const prints = crossingAt ? yield* tracks : drain(tracks)
+  if (prints) parts.push(prints)
+  if (crossingAt) yield
   markStaticCurveTree(camp)
-  game.scene.add(camp)
   const harpSite = family.plans.harp
   const harp = harpSite && createIceHarp({
     harp: harpSite, seed, mobile, size, cell: data.cell, drawnGround, heightAt: (x, z) => sampler.heightAt(x, z),
     fire: fire.tint,
   })
+  game.scene.add(camp)
   if (harp) {
     // Too far off for the fire to reach it, so it looks the same. But unlit its timber would need a shader of its own (#1477).
     for (const mesh of harp.timber) fire.warm(mesh, HARP_WARMTH)

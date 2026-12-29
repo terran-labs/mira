@@ -5,6 +5,7 @@
  * Local x is the driver's right, y up and z towards the approach. Build from
  * deck height and shift to the opening's bounding centre on export.
  */
+import { planetById } from '../planetRecipes'
 import type { RecipeId } from '../../../shared/recipes'
 import {
   type Colours, type Frame, type GroundFn, type MonumentCollider, type Paint, type Profile, type RGB, type V3,
@@ -13,7 +14,7 @@ import {
 import {
   ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH,
   ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, ARCH_TERRACE_TREAD, ARCH_RING_RADIUS, ARCH_RING_CENTRE,
-  ARCH_RING_CENTRE_Y, ARCH_SILL_HALF_WIDTH, archOpeningOutlineTop, archRampRun, archShore, archTerraceLifts, type ArchLook, type ArchStepPlate,
+  ARCH_RING_CENTRE_Y, ARCH_SILL_HALF_WIDTH, archOpeningOutlineTop, archRampRun, archShore, archTerraceLifts, type ArchLook,
 } from './contract'
 import { RAMP_HALF, rampSections, rampX } from './archRamp'
 import { DEFAULT_ARCH_DESTINATIONS, type Stroke, biomeColour, glyphStrokes, textStrokes } from './archGlyphs'
@@ -26,7 +27,7 @@ export interface ArchWorld {
   readonly designation: string
   /** False leaves the designation plate off. It is small type set low or to one side: the sign is the headline. */
   readonly plate?: boolean
-  /** The worlds on the sign, in order; `DEFAULT_ARCH_DESTINATIONS` when absent. `setDestinationIndex` indexes this. */
+  /** The front and back destinations in that order. */
   readonly destinations?: readonly RecipeId[]
   /** How far the opening's foot stands above the ground under it, metres (`ArchSite`). */
   readonly groundDrop?: number
@@ -79,12 +80,9 @@ export interface ArchShape {
   readonly triangles: readonly [number, number, number]
   /** Fitted hulls around the band and seat, boxes for level stone and straight runs, welded ramps on slopes. */
   readonly colliders: MonumentCollider[]
-  readonly plates: readonly [ArchStepPlate, ArchStepPlate]
   readonly aperture: ArchAperture
   /** Top of the stone above the opening's centre, metres. */
   readonly top: number
-  /** How many glyphs the sign carries. */
-  readonly glyphCount: number
   /**
    * Where rain runs off, for the material: the top edge as a line (its height above the opening's
    * centre at x = 0, and its slope), then two level ledges. A value far below the arch is unused.
@@ -98,9 +96,6 @@ export interface ArchShape {
 export const MARK_STONE = 0
 /** Glyph k of the sign is `MARK_GLYPH + k`. */
 export const MARK_GLYPH = 1
-/** The floor plate that steps back, and the one that steps forward. */
-export const MARK_PLATE_BACK = 30
-export const MARK_PLATE_FORWARD = 31
 /** The plate's lettering. */
 export const MARK_LETTER = 40
 /** The dark tile glyph k is inlaid in is `MARK_TILE + k`: it takes a soft light with its glyph. */
@@ -113,11 +108,6 @@ export const SURF_REVEAL = -2
 const H = ARCH_OPENING_HEIGHT
 /** The deck and ramp sizes are contract.ts's, shared with the site search (archLayout.ts). */
 const FORECOURT = ARCH_DECK_FRONT
-/** Where the floor plates lie on the forecourt. */
-const PLATE_X = 5.2
-const PLATE_Z = 10
-const PLATE_RADIUS = 2
-export const PLATE_STROKE_WIDTH = 0.16
 
 /** The upper arc is shared with the far view and crossing. */
 export function archOpeningTop(x: number): number {
@@ -128,6 +118,7 @@ type Detail = 0 | 1 | 2
 /** What a look hands back: the hole's depth, and its ledges with y from the opening's foot. */
 interface Built { depth: number; ledges: readonly [number, number, number, number]; terraces: number }
 type P2 = readonly [number, number]
+type Ramps = Partial<Record<1 | -1, ReturnType<typeof rampSections>>>
 
 class Kit {
   readonly b = new ShapeBuilder()
@@ -135,7 +126,7 @@ class Kit {
   readonly colliders: MonumentCollider[] = []
   /** Whether the designation plate is drawn (`ArchWorld.plate`). */
   plateOn = true
-  constructor(readonly detail: Detail, readonly C: Colours, readonly ground: GroundFn) {}
+  constructor(readonly detail: Detail, readonly C: Colours, readonly ground: GroundFn, readonly ramps: Ramps) {}
 
   /** Give every vertex added since the last call its mark. */
   seal(mark = MARK_STONE): void {
@@ -191,8 +182,7 @@ function quad(k: Kit, corners: readonly [V3, V3, V3, V3], n: V3, paint: Paint, m
 }
 
 /**
- * A flat ribbon `w` wide along `pts`, facing `n`: the inlaid strokes of a glyph, a letter or a
- * floor plate. Each segment is its own quad, run on by half a width so joints close.
+ * A flat ribbon along the inlaid strokes of a glyph or letter. Run on half a width to close joints.
  */
 function ribbon(k: Kit, pts: readonly V3[], n: V3, w: number, paint: Paint, mark: number): void {
   const b = k.b
@@ -239,10 +229,7 @@ const TILE_SUNK = 0.2
  * One glyph of the sign. The near level draws its strokes, the middle level one block (so the
  * lit one still shows from far off), the far level nothing.
  *
- * The lit glyph reads by day through relief, not only light: its tile is a shallow box sunk
- * flush in the face, and the material slides the lit one out of the face along z (its `relief`
- * uniform, by the same `destination` that lights it). Every tile is built with its sides, so a
- * step moves vertices in the shader and builds nothing.
+ * The tile is sunk into the face. Its relief leaves no gap at the sides.
  */
 function glyph(k: Kit, recipe: RecipeId, index: number, size: number, at: Place, n: V3): void {
   if (k.detail === 2) return
@@ -271,15 +258,6 @@ function glyph(k: Kit, recipe: RecipeId, index: number, size: number, at: Place,
   } else ribbon(k, [at(-0.12 * size, 0, 0.09), at(0.12 * size, 0, 0.09)], n, size * 0.5, paint, MARK_GLYPH + index)
 }
 
-/** A quiet row inset in the cradle, read from the approach. */
-function glyphRow(k: Kit, recipes: readonly RecipeId[], cy: number, z: number, side: 1 | -1, size: number, span: number, cx: number): void {
-  const pitch = Math.min(size * 1.5, span / Math.max(1, recipes.length))
-  recipes.forEach((recipe, i) => {
-    const x = (i - (recipes.length - 1) / 2) * pitch
-    glyph(k, recipe, i, Math.min(size, pitch * 0.73), onFace(cx + side * x, cy, z, side), [0, 0, side])
-  })
-}
-
 /** The designation plate: a polished inlaid panel with the world's line cut into it. */
 function plate(k: Kit, text: string, cx: number, cy: number, z: number, side: 1 | -1, w: number, h: number): void {
   if (k.detail === 2 || !k.plateOn) return
@@ -298,9 +276,13 @@ function plate(k: Kit, text: string, cx: number, cy: number, z: number, side: 1 
 /** A ramp from the deck at z0 down (or up) to the ground, `dir` +1 to the front, -1 to the back. */
 function ramp(k: Kit, z0: number, dir: 1 | -1, halfWidth: number): void {
   const g = k.ground
-  const { length, end: yEnd } = archRampRun(out => g(0, z0 + dir * out))
-  const rows = rampSections(g, halfWidth, z0, dir, length, yEnd)
-  if (rows[1].z === z0) rows.splice(1, 1)
+  // All three details stand on the same two ramps. Read the ground once.
+  let rows = k.ramps[dir]
+  if (!rows) {
+    const { length, end } = archRampRun(out => g(0, z0 + dir * out))
+    rows = k.ramps[dir] = rampSections(g, halfWidth, z0, dir, length, end)
+    if (rows[1].z === z0) rows.splice(1, 1)
+  }
   const frames = rows.map(row => along(row.y - 1, row.z))
   const sections: Profile[] = rows.map(({ top, base, outer, y }) => [
     [-outer, base - y + 1], [outer, base - y + 1],
@@ -316,7 +298,7 @@ function ramp(k: Kit, z0: number, dir: 1 | -1, halfWidth: number): void {
 
 /**
  * What every look stands on: the plinth with its forecourt, the ramps (on a wet site, each at the
- * end of a causeway to the shore), and the two floor plates.
+ * end of a causeway to the shore).
  */
 function footing(k: Kit, world: ArchWorld, halfWidth: number, back: number): number {
   const g = k.ground
@@ -380,21 +362,6 @@ function footing(k: Kit, world: ArchWorld, halfWidth: number, back: number): num
     }
     ramp(k, dir * shore, dir, half)
   }
-
-  if (k.detail === 2) return steps - 1
-  const up: V3 = [0, 1, 0]
-  const inlay: Paint = { c: mixc(k.C.pale, k.C.inlay, 0.4), gloss: 0.4 }
-  for (const dir of [-1, 1] as const) {
-    const cx = dir * PLATE_X, mark = dir < 0 ? MARK_PLATE_BACK : MARK_PLATE_FORWARD
-    const ring: V3[] = []
-    for (let i = 0; i <= 6; i++) {
-      const a = (i / 6) * Math.PI * 2
-      ring.push([cx + Math.cos(a) * PLATE_RADIUS, 0.03, PLATE_Z + Math.sin(a) * PLATE_RADIUS])
-    }
-    ribbon(k, ring, up, PLATE_STROKE_WIDTH, inlay, mark)
-    // A chevron pointing the way this plate steps.
-    if (k.detail === 0) ribbon(k, [[cx - dir * 0.4, 0.03, PLATE_Z - 0.85], [cx + dir * 0.5, 0.03, PLATE_Z], [cx - dir * 0.4, 0.03, PLATE_Z + 0.85]], up, PLATE_STROKE_WIDTH, inlay, mark)
-  }
   return steps - 1
 }
 
@@ -425,8 +392,9 @@ function cradles(k: Kit, world: ArchWorld, recipes: readonly RecipeId[], half: n
     })
     k.box([x, (top + deep) / 2, 0], [w, (top - deep) / 2, depth])
     const front = side === 1 ? -1 : 1
-    glyphRow(k, recipes, 1.27, front * depth, front, 0.55, 2 * w - 0.46, x)
-    plate(k, world.designation, x, 0.59, front * depth, front, 2 * w - 0.65, 0.44)
+    const recipe = recipes[front === 1 ? 0 : 1] ?? recipes[0]
+    if (recipe) glyph(k, recipe, 0, 0.55, onFace(x, 1.27, front * depth, front), [0, 0, front])
+    plate(k, (recipe && planetById(recipe)?.label.toUpperCase()) || world.designation, x, 0.59, front * depth, front, 2 * w - 0.65, 0.44)
   }
   return top
 }
@@ -549,7 +517,7 @@ function ring(k: Kit, world: ArchWorld, recipes: readonly RecipeId[], look: Arch
 }
 
 /**
- * Build a look for a world: three detail levels, its colliders, plates and the opening. Pure:
+ * Build a look for a world: three detail levels, its colliders and the opening. Pure:
  * the same look and world give the same arch on every client.
  */
 export function buildArchShape(look: ArchLook, world: ArchWorld): ArchShape {
@@ -571,8 +539,9 @@ export function buildArchShape(look: ArchLook, world: ArchWorld): ArchShape {
   let ledges: readonly [number, number, number, number] = [-100, 0, -100, -100]
   let colliders: MonumentCollider[] = []
   let top = 0
+  const ramps: Ramps = {}
   const lods = ([0, 1, 2] as const).map((detail): ArchLodMesh => {
-    const k = new Kit(detail, C, ground)
+    const k = new Kit(detail, C, ground, ramps)
     k.plateOn = world.plate !== false
     const made = ring(k, world, recipes, look)
     if (detail === 0) {
@@ -594,17 +563,12 @@ export function buildArchShape(look: ArchLook, world: ArchWorld): ArchShape {
     lods,
     triangles: [lods[0].index.length / 3, lods[1].index.length / 3, lods[2].index.length / 3],
     colliders,
-    plates: [
-      { dir: -1, centre: [-PLATE_X, -lift, PLATE_Z], radius: PLATE_RADIUS },
-      { dir: 1, centre: [PLATE_X, -lift, PLATE_Z], radius: PLATE_RADIUS },
-    ],
     aperture: {
       centre: [0, 0, 0], right: [1, 0, 0], up: [0, 1, 0], n: [0, 0, 1],
       width: ARCH_OPENING_WIDTH, height: ARCH_OPENING_HEIGHT, depth,
       outline: holeOutline(),
     },
     top,
-    glyphCount: recipes.length,
     ledges,
     terraces,
   }

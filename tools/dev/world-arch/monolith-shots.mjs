@@ -33,6 +33,7 @@
  * camera. The HUD and every other DOM layer are hidden. The buggy is given four seconds to rest
  * before the first frame of a look. Writes shots.json beside the PNGs.
  */
+import { pictureOnly } from './picture-only.mjs'
 import { spawn } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
@@ -97,7 +98,7 @@ async function hourWith(page, far, [low, high]) {
   const set = async hour => {
     await page.evaluate(({ far, hour }) => {
       const s = window.mira, arch = s.worldArch
-      if (far) { arch.options.hour = () => hour; arch.farSun = null; arch.sunLook = 0 } else s.params.set('sun.timeOfDay', hour)
+      if (far) { arch.options.hour = () => hour; arch.light.sun = null; arch.light.next = 0 } else s.params.set('sun.timeOfDay', hour)
     }, { far, hour })
     // The far sky, light and haze come together some fifteen frames after the sun is handed in.
     await ticks(page, far ? 40 : 8)
@@ -195,7 +196,6 @@ const stand = ({ look, worldLook, name }) => {
     }, material)
     buildMs = +(performance.now() - t0).toFixed(1)
     built.seat(site.x, site.y + H / 2, site.z, yaw)
-    built.setDestinationIndex(3)
     s.game.scene.add(built.group)
     // The same boxes the game gives it, so the buggy stands on the deck.
     const origin = { x: site.x, y: site.y + H / 2, z: site.z, scale: 1 }
@@ -205,7 +205,7 @@ const stand = ({ look, worldLook, name }) => {
   window.archWorld = world
   window.archYaw = yaw
   window.archImage = { x: 0, z: 0 }
-  // The buggy on the forecourt, left of the approach line and clear of the floor plates, nose to the door.
+  // The buggy on the forecourt, left of the approach line, nose to the door.
   // Near the forecourt's front left corner, so the wide camera sees it over the deck's edge.
   const car = world(-12.5, 12)
   s.player.teleport(new V(car.x, site.y + 1.1, car.z), yaw + Math.PI)
@@ -446,10 +446,7 @@ try {
           await ticks(page, 240)
           // The world asked for, from the forecourt: its picture is only made with a vehicle near.
           if (into && look === looks[0]) {
-            for (let i = 0; i < 12 && await page.evaluate(() => window.mira.worldArch.selection?.()?.recipe) !== into; i++) {
-              await page.evaluate(() => window.mira.worldArch.step(1))
-              await ticks(page, 30)
-            }
+            await page.evaluate(pictureOnly, into)
             await page.waitForFunction(into => window.mira.worldArch.destination?.()?.recipe === into && window.mira.worldArch.pictureSite?.() !== null, into, { timeout: 60000 })
             await ticks(page, 180)
           }
@@ -484,10 +481,7 @@ try {
             const frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
             await frame()
             const built0 = { ...window.gpuBuilt }
-            const destination = a.material.uniforms.destination.value.y
-            a.setDestinationIndex(6, 0.5); a.pulsePlate(1); await frame()
             a.selectLod(300); await frame(); a.selectLod(900); await frame(); a.selectLod(10); await frame()
-            a.setDestinationIndex(destination)
             return { switchModules: window.gpuBuilt.modules - built0.modules, switchPipelines: window.gpuBuilt.pipelines - built0.pipelines }
           })
           const after = await page.evaluate(() => ({ ...window.gpuBuilt }))

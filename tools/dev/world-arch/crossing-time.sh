@@ -1,6 +1,6 @@
 #!/bin/sh
 # World arch (#993): three timed crossings on desktop, on the built game in the real Workers
-# runtime: Alpine to Fire, Desert to Tropic, Mire to Moon.
+# runtime: Mire to Fire, Alpine to Tropic, Glacial to Moon.
 #
 #   nexus-queue.py add capture <commit> 993-crossing-time --server none --limit 2700 -- 'sh tools/dev/world-arch/crossing-time.sh'
 #
@@ -21,7 +21,7 @@ echo "== machine: $(uptime), $cores cores"
 arch_serve "$out" || exit 1
 
 # The worlds by the names players see and the ids the game uses.
-for pair in "alpine:volcanic:Alpine-to-Fire" "desert:archipelago:Desert-to-Tropic" "swamp:moon:Mire-to-Moon"; do
+for pair in "swamp:volcanic:Mire-to-Fire" "alpine:archipelago:Alpine-to-Tropic" "ice:moon:Glacial-to-Moon"; do
   from=${pair%%:*}; rest=${pair#*:}; to=${rest%%:*}; name=${rest#*:}
   echo "== $name"
   load=$(sysctl -n vm.loadavg 2>/dev/null | awk '{ print $2 }')

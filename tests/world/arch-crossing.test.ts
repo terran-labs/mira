@@ -16,7 +16,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
 import {
-  applyCarry, archDestinationRoom, archHomeWorld, archReach, archSideOf, captureCarry, checkArchCrossing, createPlateStepper, inArchDoorway, secondsToArch,
+  applyCarry, archDestinationRoom, archGroupRecipe, archHomeWorld, archRoomName, archReach, archSideOf, captureCarry, checkArchCrossing, inArchDoorway, secondsToArch,
 } from '../../src/world/arch/archCrossing'
 import { createWorldEntry, seatAfterRebuild } from '../../src/core/worldEntry'
 import { RoomBuild } from '../../src/build/roomBuild'
@@ -197,32 +197,6 @@ describe('the carry', () => {
   })
 })
 
-describe('the floor plates', () => {
-  const plates = [
-    { dir: -1 as const, centre: [-5, -ARCH_OPENING_HEIGHT / 2, 12] as [number, number, number], radius: 2 },
-    { dir: 1 as const, centre: [5, -ARCH_OPENING_HEIGHT / 2, 12] as [number, number, number], radius: 2 },
-  ]
-  it('step once per pass, and again on the next pass', () => {
-    const stepper = createPlateStepper(plates)
-    const steps: number[] = []
-    const drive = () => {
-      for (let z = 20; z >= 4; z -= 0.25) steps.push(stepper.update(NEAR, { x: 5, y: 0.9, z }))
-    }
-    drive()
-    expect(steps.filter(s => s !== 0)).toEqual([1])
-    drive()
-    expect(steps.filter(s => s !== 0)).toEqual([1, 1])
-  })
-  it('do not step for a vehicle between them or parked on one', () => {
-    const stepper = createPlateStepper(plates)
-    let count = 0
-    for (let z = 20; z >= 4; z -= 0.25) if (stepper.update(NEAR, { x: 0, y: 0.9, z }) !== 0) count++
-    expect(count).toBe(0)
-    for (let i = 0; i < 200; i++) if (stepper.update(NEAR, { x: -5, y: 0.9, z: 12 }) !== 0) count++
-    expect(count).toBe(1)
-  })
-})
-
 describe('the doorway, for those left behind', () => {
   it('holds a vehicle about to cross from either side and not one elsewhere', () => {
     expect(inArchDoorway(NEAR, { x: 1, y: 1, z: 2 })).toBe(true)
@@ -264,25 +238,50 @@ describe('the room an arch leads to', () => {
     const home = { recipe: 'alpine', seed: 424242 }
     const leaving = archHomeWorld('friday-night', home, null)
     expect(leaving).toEqual(home)
-    const ice = archDestinationRoom('friday-night', 'alpine', 'ice')!.room
-    const onIce = archHomeWorld(ice, { recipe: 'ice', seed: 7 }, leaving)
-    expect(archDestinations('ice', onIce).find(d => d.recipe === 'alpine')!.seed).toBe(424242)
+    const tropic = archDestinationRoom('friday-night', 'alpine', 'archipelago')!.room
+    const onTropic = archHomeWorld(tropic, { recipe: 'archipelago', seed: 7 }, leaving)
+    expect(archDestinations('archipelago', onTropic).find(d => d.recipe === 'alpine')!.seed).toBe(424242)
     // Kept across a further crossing.
-    const desert = archDestinationRoom(ice, 'ice', 'desert')!.room
-    expect(archHomeWorld(desert, { recipe: 'desert', seed: 9 }, onIce)).toEqual(home)
+    const desert = archDestinationRoom(tropic, 'archipelago', 'desert')!.room
+    expect(archHomeWorld(desert, { recipe: 'desert', seed: 9 }, onTropic)).toEqual(home)
     // A home remembered from another group's kind is not this room's.
-    expect(archHomeWorld(ice, { recipe: 'ice', seed: 7 }, { recipe: 'desert', seed: 5 })).toBeNull()
+    expect(archHomeWorld(tropic, { recipe: 'archipelago', seed: 7 }, { recipe: 'desert', seed: 5 })).toBeNull()
     for (const room of ['lobby', 'public-alpine', 'public-alpine#3']) {
       expect(archHomeWorld(room, home, leaving)).toBeNull()
     }
   })
+  it('shows a guest the same private exits as the host before the first welcome', () => {
+    const home = { recipe: 'obsidian', seed: 42 }
+    const link = archDestinationRoom('friends', home.recipe, 'moon')!.room
+    const guest = archRoomName(undefined, undefined, link)
+    expect(archDestinations('moon', null, archGroupRecipe(guest)).map(d => d.recipe))
+      .toEqual(archDestinations('moon', home).map(d => d.recipe))
+  })
+
+  it('keeps a private Obsidian home in its own place for the whole group, without lending its seed to Fire', () => {
+    const home = { recipe: 'obsidian', seed: 42, nameSeed: 99 }
+    for (const side of [0, 1]) {
+      let here = home.recipe, room = 'friends'
+      const lap = ['moon', 'swamp', 'volcanic', 'desert', 'alpine', 'archipelago', 'ice']
+      for (const recipe of [...(side ? lap.reverse() : lap), home.recipe]) {
+        const next = archDestinations(here, home)[side]
+        expect(next.recipe).toBe(recipe)
+        if (room !== 'friends') expect(archDestinations(here, null, archGroupRecipe(room))[side].recipe).toBe(recipe)
+        if (recipe === 'volcanic') expect(next).toEqual(archDestinations('swamp')[0])
+        if (recipe === home.recipe) expect(next).toEqual(home)
+        room = archDestinationRoom(room, here, next.recipe)!.room
+        here = next.recipe
+      }
+      expect(room).toBe('friends')
+    }
+  })
+
   it('prepares and pictures the very ground the switch then builds', () => {
     // Otherwise the far arch is not where the opening showed it, and the heights paid for on the
     // way in are thrown away for a second build while the driver waits.
     const before = params.snapshot('world')
     try {
-      const here = RECIPE_IDS.find(id => id !== 'alpine')!
-      for (const destination of [...archDestinations(here), ...archDestinations('alpine')]) {
+      for (const destination of archDestinations(null)) {
         const { spaceBases } = archWorldSettings(destination)
         // As `begin` in main.ts does it.
         applyPlanet(destination.recipe, destination.seed, { nameSeed: 0, source: 'preset', resetWorld: true, fresh: destination.recipe === 'alpine' })
@@ -296,8 +295,8 @@ describe('the room an arch leads to', () => {
   })
   it('takes a private home back to its own ground, not a public world\'s', () => {
     const home = { recipe: 'desert', seed: 424242, nameSeed: 909, spaceBases: 0 }
-    const kept = archHomeWorld<ArchDestination>(archDestinationRoom('friday-night', 'desert', 'ice')!.room, { recipe: 'ice', seed: 7, spaceBases: 2 }, home)
-    const back = archDestinations('ice', kept).find(d => d.recipe === home.recipe)!
+    const kept = archHomeWorld<ArchDestination>(archDestinationRoom('friday-night', 'desert', 'alpine')!.room, { recipe: 'alpine', seed: 7, spaceBases: 2 }, home)
+    const back = archDestinations('alpine', kept).find(d => d.recipe === home.recipe)!
     expect(back).toEqual(home)
     expect(archWorldSettings(back).spaceBases).toBe(0)
   })
@@ -359,6 +358,53 @@ describe('the sequence', () => {
     transit.postPhysics()
     return { state, transit, step }
   }
+
+  it('reserves no seats on ten circles, and drops a real approach without reserving again within its lease', () => {
+    let opened = 0, active = 0
+    const { state, transit } = rig({
+      warmRoom: () => { opened++; active++; return true },
+      dropRoom: () => { active-- },
+    }, { pos: [0, 1, 25], lin: [40, 0, 0] })
+    for (let i = 1; i <= 1000; i++) {
+      const a = i * Math.PI / 50
+      state.pos.set(25 * Math.sin(a), 1, 25 * Math.cos(a))
+      state.lin.set(40 * Math.cos(a), 0, -40 * Math.sin(a))
+      state.now += 40
+      transit.postPhysics()
+    }
+    expect(opened).toBe(0)
+    state.lin.set(0, 0, -12)
+    transit.postPhysics()
+    expect(active).toBe(1)
+    state.lin.negate()
+    state.now += 1500
+    transit.postPhysics()
+    expect(active).toBe(0)
+    state.lin.negate()
+    transit.postPhysics()
+    expect(opened).toBe(1)
+    state.now += 10_000
+    transit.postPhysics()
+    expect(active).toBe(1)
+    state.pos.z = 200
+    transit.postPhysics()
+    expect(active).toBe(0)
+  })
+
+  it('fills the camera with the world the vehicle enters, even from the opposite side', () => {
+    const sides = archDestinations('alpine')
+    for (const sign of [1, -1]) {
+      const seen: string[] = []
+      const r = rig({
+        destination: front => sides[front ? 0 : 1],
+        begin: d => { seen.push(d.recipe); return true },
+        fillView: (on, d, front) => { if (on) seen.push(d.recipe, sides[front ? 0 : 1].recipe) },
+      }, { pos: [1, 1, sign * 0.2], lin: [0, 0, -24 * sign] })
+      r.state.camera.makeTranslation(1, 4, -10 * sign)
+      r.step()
+      expect(seen).toEqual(Array(3).fill(sign > 0 ? 'archipelago' : 'desert'))
+    }
+  })
 
   it('carries a vehicle that drives through to the far arch, moving, and lets go', () => {
     const { state, transit, step } = rig()
@@ -1097,6 +1143,35 @@ describe('what the picture over the screen does not show', () => {
 })
 
 describe('another player where the driver is as the world is shown', () => {
+  it('keeps the next arrival solid and gives it its cloud when a hidden driver leaves', async () => {
+    await initPhysics()
+    const world = createWorld(0), cars = new UnseenCars(() => undefined, () => 0)
+    const normal = groups(GROUP_VEHICLE, GROUP_ALL)
+    const make = () => {
+      const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic())
+      world.createCollider(RAPIER.ColliderDesc.ball(1).setCollisionGroups(normal), body)
+      return { body, object: new THREE.Object3D(), setParked: (parked: boolean) => body.setEnabled(!parked) }
+    }
+    const clouds: ParkableVehicle[] = []
+    const arrivals = new RemoteArrivals(v => clouds.push(v), undefined, () => cars.wait(),
+      (v, turn) => cars.shown(v as unknown as PassingVehicle, turn))
+    cars.cover(true)
+    const gone = make()
+    arrivals.admit(7, gone, true)
+    arrivals.drop(7)
+    world.removeRigidBody(gone.body)
+    cars.cover(false)
+    // An ordinary arrival also goes through the queue when its body is late.
+    const next = { ...make(), game: { precompile() {} }, mountsUnseen: true, bodyReady: false, waitForCoveredBody: async () => true }
+    arrivals.admit(7, next, true)
+    await new Promise(done => setTimeout(done))
+    arrivals.update(0)
+    expect(next.body.isEnabled()).toBe(true)
+    expect(next.body.collider(0).collisionGroups()).toBe(normal)
+    expect(clouds).toEqual([next])
+    world.free()
+  })
+
   it('is not solid until the driver is clear of them, and as solid as any other from then on', async () => {
     await initPhysics()
     const world = createWorld(0), RADIUS = 1
@@ -1107,7 +1182,8 @@ describe('another player where the driver is as the world is shown', () => {
       return { body, zorb: { active: false, radius: 0 }, hullPlanRadius: () => RADIUS, setParked: (parked: boolean) => body.setEnabled(!parked) }
     }
     const driver = make(0), cars = new UnseenCars(() => driver, () => now), clouds: unknown[] = []
-    const arrivals = new RemoteArrivals(v => { if (!cars.shown(v as unknown as PassingVehicle)) clouds.push(v) }, () => 1, () => cars.wait())
+    const arrivals = new RemoteArrivals(v => clouds.push(v), () => 1, () => cars.wait(),
+      (v, turn) => cars.shown(v as unknown as PassingVehicle, turn))
     const park = (v: ReturnType<typeof make>) => v as unknown as ParkableVehicle
     const drive = (seconds: number, speed: number) => {
       driver.body.setLinvel({ x: speed, y: 0, z: 0 }, true)
@@ -1143,7 +1219,7 @@ describe('another player where the driver is as the world is shown', () => {
     const late = make(-60)
     arrivals.admit(8, park(late), true)
     expect(late.body.isEnabled()).toBe(true)
-    expect(cars.shown(late)).toBe(false)
+    expect(cars.shown(late, null)).toBe(false)
   })
 })
 
@@ -1239,7 +1315,7 @@ describe('the hour on the far side', () => {
     const before = params.snapshot('world')
     const now = 1_700_000_123
     try {
-      for (const destination of [...archDestinations('ice'), ...archDestinations('alpine')]) {
+      for (const destination of archDestinations(null)) {
         const hour = archHour(destination, now)
         applyPlanet(destination.recipe, destination.seed, { nameSeed: 0, source: 'preset', resetWorld: true, fresh: destination.recipe === 'alpine', timeOfDay: hour })
         expect(sunTimeOfDay.value, destination.recipe).toBeCloseTo(hour, 1)

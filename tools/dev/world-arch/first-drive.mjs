@@ -79,8 +79,7 @@
  * $ARCH_SPEED is the speed to hold on the way in, m/s (default 16).
  *
  * $ARCH_FROM names the world it starts on (a recipe id, default alpine) and $ARCH_TO the world to
- * cross to (default: whichever the arch shows first); the script steps the arch round to it, as
- * the floor plates do. $ARCH_SEED is the start world's seed (default 1). With $ARCH_WITNESS=1 a
+ * expect at its front (default: the next world in the circle). $ARCH_SEED is the start world's seed (default 1). With $ARCH_WITNESS=1 a
  * second player joins the same room and watches: after the crossing the script prints PASS or
  * FAIL for the witness no longer holding the crosser's vehicle and for the room the crosser is
  * in. A witness page shares the machine, so do not read a hold time from a witnessed run.
@@ -144,7 +143,7 @@ const SEATS_M = clip || speedLimit > 18 ? [100, 90, 80, 70] : [70]
 /** Kept clear on either side of the line it drives, metres: half a buggy and what its steering strays. */
 const WAY_HALF_M = 2.3
 const CLIP_FPS = 30, CLIP_FROM_M = 60, CLIP_TO_M = 40
-const SETTLE_LIMIT_MS = 10000
+const SETTLE_SECONDS = 10
 const STUCK_MS = 5000
 const STUCK_SPEED = 0.5
 // A named room with ?planet=alpine and no saved session is created as today's Alpine.
@@ -182,7 +181,7 @@ function tick(command) {
   const speed = Math.hypot(v.x, v.y, v.z)
   const report = {
     now: performance.now(), pos: [t.x, t.y, t.z], speed, vy: v.y, arriving: mira.archTransit?.arriving === true, lastHold: mira.archTransit?.lastHold ?? null,
-    picture: mira.worldArch?.pictureSite?.() !== null, destination: mira.worldArch?.destination?.() ?? null,
+    picture: mira.worldArch?.pictureSite?.(true) !== null, destination: mira.worldArch?.destination?.(true) ?? null,
     connected: window.miraChat?.net?.connected === true, recipe: mira.planets?.currentPlanet?.()?.id ?? null, site: !!site,
     throttle: 0, on: window.__archOn ? { phase: window.__archOn.phase, done: window.__archOn.done, watched: window.__archOn.watched } : null,
   }
@@ -194,7 +193,7 @@ function tick(command) {
   report.front = front; report.side = side; report.distance = Math.hypot(t.x - p[0], t.z - p[2])
   report.rise = t.y - p[1]; report.toward = v.x * n[0] + v.z * n[2]; report.aside = v.x * n[2] - v.z * n[0]
   if (command === 'look') return report
-  if (command === 'wait') { input.x = 0; input.y = 0; return report }
+  if (command === 'wait') { input.x = 0; input.y = 0; report.physics = mira.game.time; return report }
   // First a point well out in front of the opening, then straight through it.
   const lineX = p[0] + n[0] * 45, lineZ = p[2] + n[2] * 45
   if (!state.lined && Math.hypot(t.x - lineX, t.z - lineZ) < 10) state.lined = true
@@ -352,18 +351,10 @@ try {
     throw new Error(`${now.site ? 'A SITE BUT NO RING ON IT' : 'NO ARCH SITE'} ${SITE_LIMIT_MS / 1000} s after the world was ready: world.arch ${now.arch}, terrain ready ${now.ready}, worldArchSite present ${now.hasSiteFn}, room ${resolved.room}`)
   }
 
-  // The world to cross to: step the arch round to it, as a vehicle on a floor plate does.
+  // A front approach always goes to the next world in the circle.
   if (to) {
-    let shown = null
-    for (let i = 0; i < 12; i++) {
-      shown = await page.evaluate(() => window.mira.worldArch.selection()?.recipe ?? null)
-      if (shown === to) break
-      await page.evaluate(() => window.mira.worldArch.step(1))
-      await sleep(200)
-    }
-    if (shown !== to) throw new Error(`the arch on ${from} never showed ${to}: last ${shown}`)
-    // The picture of a world just stepped to is drawn over the next moments.
-    await sleep(1500)
+    const shown = await page.evaluate(() => window.mira.worldArch.destination(true)?.recipe)
+    if (shown !== to) throw new Error(`the front of ${from} leads to ${shown}, expected ${to}`)
   }
 
   if (driveOn) {
@@ -401,15 +392,24 @@ try {
     return { from: [at.x, at.y, at.z], to: [x, ground + 1.5, z], ground, heading, front }
   }, { front, turn, limit: speedLimit })
   const settle = async (of = page) => {
-    const by = Date.now() + SETTLE_LIMIT_MS
-    let still = 0, at = null
+    // On a cold Alpine entry ten wall seconds once bought eight physics steps. Give the wheels
+    // ten seconds of simulation and keep a separate deadline for a page that stops altogether.
+    const by = Date.now() + 60000
+    let start, quiet, last, still = 0, at = null
     while (Date.now() < by) {
       at = await of.evaluate(tick, 'wait')
-      still = at.speed < 0.3 ? still + 1 : 0
-      if (still >= 5) return at
+      start ??= at.physics
+      if (at.physics - start > SETTLE_SECONDS) break
+      if (at.physics !== last) {
+        last = at.physics
+        if (at.speed < 0.3) {
+          if (!still) quiet = last
+          if (++still >= 5 && last - quiet >= 1) return at
+        } else still = 0
+      }
       await sleep(250)
     }
-    throw new Error(`the seated vehicle did not come to rest in ${SETTLE_LIMIT_MS / 1000} s: ${JSON.stringify(at)}`)
+    throw new Error(`the seated vehicle did not come to rest after ${(at.physics - start).toFixed(2)} s of physics: ${JSON.stringify(at)}`)
   }
   const facing = () => page.evaluate(() => {
     const mira = window.mira, q = mira.player.body.rotation(), n = mira.terrain.worldArchSite().pose.n
@@ -485,7 +485,7 @@ try {
   /** Until that player is in `room`, on the ground of `recipe` with its arch up, and their own arrival is over. */
   const landed = (of, recipe, room) => of.waitForFunction(({ recipe, room }) => {
     const mira = window.mira, net = window.miraNet ?? window.miraChat?.net
-    return net?.connected === true && net.room === room && mira.terrain.ready !== false && mira.worldArch.here === recipe && !!mira.worldArch.standing
+    return net?.connected === true && net.room === room && mira.terrain.ready !== false && mira.planets.currentPlanet().id === recipe && !!mira.worldArch.standing
       && !mira.materialize.isMaterializing(mira.player) && mira.player.object.visible === true
   }, { recipe, room }, { timeout: ENTER_LIMIT_MS })
   /** How far a witness is turned from the opening, away from the way through it: the view stands behind their vehicle, which would hide who comes out. */
@@ -536,9 +536,8 @@ try {
       const gone = await greeter.evaluate(({ recipe, hour }) => {
         const mira = window.mira, { terrain, worldArch, archTransit } = mira
         if (hour !== null) worldArch.options.hour = () => hour
-        for (let i = 0; i < 12 && worldArch.selection()?.recipe !== recipe; i++) worldArch.step(1)
-        const to = worldArch.selection(), staged = terrain.staged
-        if (to?.recipe !== recipe || !archTransit.hooks.begin(to)) return false
+        const to = worldArch.destination(true), staged = terrain.staged
+        if (to?.recipe !== recipe || !archTransit.hooks.begin(to, true)) return false
         // The crossing would give the rebuild its share of each frame, and set it back at the end.
         terrain.stagedBudgetMs = () => 32
         window.__archUnstage = () => { terrain.staged = staged; terrain.stagedBudgetMs = undefined }

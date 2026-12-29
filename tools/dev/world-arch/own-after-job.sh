@@ -7,13 +7,21 @@
 #   nexus-queue.py add capture <commit> 993-own-after-cost --server none --limit 5400 -- 'sh tools/dev/world-arch/own-after-job.sh film entry'
 #
 #   nexus-queue.py add capture <commit> 993-own-worlds --server none --limit 2700 -- 'sh tools/dev/world-arch/own-after-job.sh worlds'
+#   nexus-queue.py add capture <commit> 993-shader-texts --server none --limit 3600 -- 'sh tools/dev/world-arch/own-after-job.sh shaders'
 #
+#   circle-desktop or circle-phone   seven front crossings from Alpine back to its own room
+#   ways    Alpine to Tropic, then back through the same face or round the ring and on to Ice
+#   faces   both sides at 25 m, plus the old and new phone paintings at 25 and 9 m
+#   faces-phone   phone comparison only, including the front with shimmer off
+#   approach 12 seconds driving toward the ring with one picture and with two
 #   sky     no planet a plain disc as a cover lifts: Medium to High in play, and first entries, desktop and phone
 #   drives  four still crossings, held and let go, with their long frames named and the planets without a map counted
 #   pair    the Moon's sky as the picture gives way to it, night, dusk and day, desktop and phone, and a low sun in the ring: 1200 s at most
 #   wet     the ring that stands in water, by day and after dark, and a drive off each end, desktop and phone
+#   wet-day the same drive off each end in daylight only, desktop and phone
 #   film    three filmed crossings: to Fire held at desktop and phone size, and let go at desktop size
 #   entry   what the cover's last wait costs an ordinary entry: OWN_BEFORE and OWN_AFTER, two commits, by turns
+#   shaders compare WebGPU calls in Alpine and Fire at desktop and phone sizes, once per build
 #   worlds  no arch: Alpine to Fire, to Ice and back to Fire by the lobby's own tap, plates, leads and bears judged, in this
 #           checkout's build and in OWN_WAS; desktop, with OWN_GL=webgl on WebGL 2
 #
@@ -36,7 +44,8 @@ total=${OWN_SECONDS:-5200}
 # build's three changes of world, 540 and 90 for the other build, 600 for its changes and 30 round them. 2430 in all, so --limit 2530 or more.
 export ARCH_BUILD_S="${ARCH_BUILD_S:-480}"
 groups=${*:-sky drives pair wet film entry}
-for group in $groups; do case $group in sky | drives | pair | wet | film | entry | worlds) ;; *) echo "no such group: $group"; exit 2 ;; esac; done
+serve=no
+for group in $groups; do case $group in entry | shaders) ;; circle-desktop | circle-phone | ways | faces | faces-phone | approach | sky | drives | pair | wet | wet-day | film | worlds) serve=yes ;; *) echo "no such group: $group"; exit 2 ;; esac; done
 mkdir -p "$out" || exit 2
 trap arch_stop EXIT
 trap 'limit_stop; exit 130' INT TERM
@@ -64,10 +73,13 @@ run() {
 }
 
 # The timed entries build and serve their two commits themselves; all the others share this build.
-if [ "$groups" != entry ]; then arch_serve "$out" || exit 1; fi
+if [ "$serve" = yes ]; then arch_serve "$out" || exit 1; fi
 
 for group in $groups; do
   case $group in
+    circle-desktop | circle-phone) run 2400 circle "${group#circle-}" ;;
+    faces-phone) run 1500 faces phone ;;
+    ways | faces | approach) for size in desktop phone; do run 1500 "$group" "$size"; done ;;
     sky)
       # The desktop runs find the hour the phone's use.
       run 600 sky alpine desktop
@@ -79,12 +91,14 @@ for group in $groups; do
     # The desktop's has the low sun as well, and is the one to finish.
     pair) run 660 pair desktop; run 540 pair phone ;;
     wet) for size in desktop phone; do run 1200 wet $size; done ;;
+    wet-day) for size in desktop phone; do run 1200 wet "$size" --day; done ;;
     film)
       run 600 film volcanic held desktop
       run 600 film volcanic held phone
       run 600 film volcanic on desktop
       ;;
     entry) for world in alpine volcanic; do run 2400 entry "$before" "$after" $world; done ;;
+    shaders) run 3500 shaders "${OWN_BEFORE:-52d336b1af18554234b7eba69cad23d0ae02debe}" "${OWN_AFTER:-cd99447e58bd3bdd33ef35e20a2eec8db13141f1}" ;;
     worlds) run 1860 worlds "$was" ${OWN_GL:-} ;;
   esac
 done

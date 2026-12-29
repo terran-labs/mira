@@ -8,7 +8,7 @@ import * as people from '../../src/world/people'
 import * as sky from '../../src/world/sky/dayCycle'
 import * as solar from '../../src/world/sky/hourWhere'
 import { LOOK_GLACIAL } from '../../src/world/terrain/glacialFields'
-import { createYetiCamp } from '../../src/world/yetiCamp'
+import { createYetiCamp, yetiCampSteps } from '../../src/world/yetiCamp'
 import { onYetiGathering } from '../../src/world/yetiCamp/gathering'
 import * as fire from '../../src/world/yetiCamp/fire'
 import { createYetiSpeechCue } from '../../src/world/yetiCamp/language'
@@ -47,6 +47,26 @@ describe('Glacial camp and residents', () => {
       member.dispose()
     }
     expect(game.add).not.toHaveBeenCalled()
+  })
+
+  it('takes a half built camp back with the crossing and leaves just one fire on a retry', () => {
+    const { game, ctx } = scene()
+    const family = residents(new THREE.Group(), { yeti: hearth, gathering })
+    const create = vi.spyOn(fire, 'createCampFire')
+    const partial = yetiCampSteps({ ...ctx, crossingAt: hearth }, family)
+    while (!create.mock.calls.length) {
+      if (partial.next().done) throw Error('Camp finished before the crossing could be cancelled')
+    }
+    const { stones } = create.mock.results[0].value as ReturnType<typeof fire.createCampFire>
+    const freed = vi.fn()
+    stones.addEventListener('dispose', freed)
+    partial.return({ update() {}, dispose() {} })
+    expect(freed).toHaveBeenCalledOnce()
+    expect(game.scene.children).toHaveLength(0)
+    expect(game.add).not.toHaveBeenCalled()
+    const retry = createYetiCamp(ctx, family)
+    expect(game.scene.children.filter(c => c.name === 'Yeti camp')).toHaveLength(1)
+    retry.dispose()
   })
 
   it('speaks once from the visible jaw and stops when the speaker leaves the seat or disappears', () => {

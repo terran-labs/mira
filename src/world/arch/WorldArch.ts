@@ -6,9 +6,7 @@
  * - The monolith: `buildArch` (archMesh.ts), seated at the site, with its colliders.
  * - The far view: `FarView`, in the opening, bending with the monolith. The arch is a door open
  *   both ways, so it is given the opening as the viewer faces it, and which side that is.
- * - Which world is shown: the floor plates step it (`createPlateStepper`, driven by the
- *   crossing), the sign lights the glyph and the far view changes.
- * - The crossing (archTransit.ts) asks this class for the destination and the plates, and tells
+ * - The crossing asks for the world on the side the vehicle approaches, and tells
  *   it when the far view should fill the screen and when to hand back to the real world.
  *
  * With `world.arch` off, or on a world with no site, nothing exists: no mesh, no material, no
@@ -43,19 +41,20 @@ import { AlienSkyMesh } from '../sky/AlienSkyMesh'
 import { nightAmount } from '../sky/skyMath'
 import type { Terrain } from '../Terrain'
 import { liquidsAhead } from '../water/liquidsAhead'
-import { ARCH_SHEET_ORDER, FarView } from './FarView'
+import { qualityProfile, resolvedQualityProfile } from '../../core/quality'
+import { ARCH_SHEET_ORDER, FarView, type FarViewOptions, FarWorldQueue } from './FarView'
 import { FAR_LAND_SECONDS } from './farHour'
 import { FAR_PAINT_PIECES } from './farLayers'
 import { archFarRange } from './farViewParams'
 import { archSun } from './archClock'
-import { secondsToArch, seenThroughArch } from './archCrossing'
+import { archSideOf, inArchDoorway, secondsToArch, seenThroughArch } from './archCrossing'
 import { ARCH_DRIVE_SLICE_MS, ARCH_HOLD_SLICE_MS } from './archTransit'
 import { archDesignation } from './archGlyphs'
 import { type ArchMaterial, createArchMaterial } from './archMaterial'
 import { type BuiltArch, buildArch } from './archMesh'
 import { seatOnStone } from './archStanding'
 import { CarShadow } from './carShadow'
-import { ARCH_OPENING_HEIGHT, ARCH_RING_OUTER_RADIUS, type ArchDestination, archFacePose, type ArchLook, type ArchSite, type ArchStepPlate, type PortalPose } from './contract'
+import { ARCH_OPENING_HEIGHT, ARCH_RING_OUTER_RADIUS, type ArchDestination, archFacePose, type ArchLook, type ArchSite, type PortalPose } from './contract'
 import { StoneTurn, turnOn, turnShown } from './crossingTurn'
 import { DrawnOver } from './drawnOver'
 import { HeldScene } from './heldScene'
@@ -64,8 +63,6 @@ import { archDestinations, archLook, worldArch } from './params'
 import { RingOver } from './ringOver'
 import { UnseenSolids } from './unseenSolids'
 
-/** Seconds the sign's light takes to cross from one glyph to the next. */
-const GLYPH_BLEND_SECONDS = 0.35
 /** Seconds the full-screen far view takes to dissolve into the real far world after a crossing. */
 const RELEASE_SECONDS = 0.6
 /** Seconds after a crossing, and after the last of its world is built, in which what is drawn for the first time may come in a little late instead of stopping the picture. */
@@ -96,16 +93,16 @@ const SHEET_GAP = 6
 
 export interface WorldArchOptions {
   game: Game
+  post?: FarViewOptions['post']
   terrain: Terrain
   /** The world the player is on now: its recipe id, its name and its seed. */
   world(): { recipe: string; name: string; seed: number }
   /** The private home world this room's group came from, when there is one (`archHomeWorld`). */
   home?(): ArchDestination | null
+  groupRecipe?(): string | undefined
   publicPreviews?(): ArchSeats | undefined
   /** The hour of day a player who crossed to it now would find there. Absent: the hour its recipe opens at. */
   hour?(destination: ArchDestination): number
-  /** Warm a destination's room and ground (the crossing's `prepare`). */
-  prepare?(destination: ArchDestination): void
   /** The player's vehicle now. */
   vehicle?(): Vehicle | undefined
   /** The world is on show and the player has control of it. */
@@ -114,14 +111,22 @@ export interface WorldArchOptions {
 
 type SitedTerrain = Terrain & { worldArchSite?: () => ArchSite | null; unseen?: UnseenSolids | null }
 
-const NO_PLATES: readonly ArchStepPlate[] = []
+
+class FaceLight {
+  sun: readonly [number, number, number] | null = null
+  site: ArchSite | null = null
+  recipe = ''
+  next = 0
+}
 
 export class WorldArch implements System {
   private readonly game: Game
   private readonly terrain: SitedTerrain
   private arch: BuiltArch | null = null
   private material: ArchMaterial | null = null
+  private readonly queue = new FarWorldQueue()
   private view: FarView | null = null
+  private other: FarView | null = null
   private colliders: RAPIER.Collider[] = []
   private site: ArchSite | null = null
   /** The opening: the aperture's centre in the world, and the arch's own axes (n out of its front). */
@@ -131,13 +136,8 @@ export class WorldArch implements System {
   /** The side it is seen from: the camera's, and from a crossing to its hand-back the side the driver went in by. */
   private front = true
   private destinations: ArchDestination[] = []
-  private publicView?: ArchPreviews
-  private shown = 0
-  private blend = 1
-  /** The recipe last crossed from: the arch on the far side opens showing the way back. */
-  private cameFrom: string | null = null
-  /** The recipe the arch standing now was built on. */
-  private here: string | null = null
+  private readonly publicViews = new Map<string, ArchPreviews>()
+  private orbit = ''
   private dirty = true
   /** A crossing is under way and the far ground is not in yet: this world's arch is left as it is. */
   private awaitingGround = false
@@ -173,10 +173,8 @@ export class WorldArch implements System {
   /** The arch was built since the last physics step: a vehicle may be inside it. */
   private built = false
   /** The far sun the picture was last drawn with, and the far site it was found for. */
-  private farSun: readonly [number, number, number] | null = null
-  private farSunSite: ArchSite | null = null
-  private farSunWorld = ''
-  private sunLook = 0
+  private light = new FaceLight()
+  private otherLight = new FaceLight()
   private readonly unsubscribe: (() => void)[] = []
   private disposed = false
   /** What there was to draw with when a player first had control beside an arch (`sayEntry`). Read by the tools too. */
@@ -199,6 +197,7 @@ export class WorldArch implements System {
     // crossing, the first time on the ground being left.
     const groundFollows = typeof this.terrain.onRegenerate === 'function'
     this.unsubscribe.push(params.onChange((id) => {
+      if (id === qualityProfile.def.id && this.view && !this.filling && !this.handingBack) this.game.quality.preparePostChange('Updating the world arch', () => {})
       if (id === archLook.def.id || (id === worldArch.def.id && !groundFollows)) this.dirty = true
     }))
     const off = this.terrain.onRegenerate?.(() => {
@@ -218,23 +217,18 @@ export class WorldArch implements System {
    */
   get standing(): ArchSite | null { return this.arch ? this.site : null }
 
-  /** What the floor plate selected. Its picture may still be on the way. */
-  selection(): ArchDestination | null {
-    if (!this.arch) return null
-    return this.view?.target ?? this.destinations[this.shown] ?? null
+  private viewFor(front: boolean): FarView | null { return front === this.front ? this.view : this.other }
+
+  selection(front = this.front): ArchDestination | null {
+    return this.destination(front)
   }
 
-  /** The destination shown now, or null when there is no arch here. */
-  destination(): ArchDestination | null {
-    if (!this.arch || this.destinations.length === 0) return null
-    const pictured = this.view?.pictured
-    // The view survives a crossing. Its last frame can still be this planet on the way out.
-    return pictured && pictured.recipe !== this.here ? pictured : this.selection()
+  destination(front = this.front): ArchDestination | null {
+    return this.arch ? this.destinations[front ? 0 : 1] ?? null : null
   }
 
-  /** The floor plates of the arch standing now, in its frame. */
-  plates(): readonly ArchStepPlate[] {
-    return this.arch?.plates ?? NO_PLATES
+  reserve(held: ArchDestination | null): void {
+    for (const [recipe, preview] of this.publicViews) preview.reserve(recipe === held?.recipe)
   }
 
   /** Another player's vehicle has left this world through the arch, at `at`: the opening shimmers there once. */
@@ -244,33 +238,20 @@ export class WorldArch implements System {
     this.view?.shimmer(size > 0 ? { x: nearestImage(at.x, p[0], size), y: at.y, z: nearestImage(at.z, p[2], size) } : at)
   }
 
-  /** A floor plate was passed over: show the previous (-1) or the next (1) world. */
-  step(dir: -1 | 1): void {
-    const count = this.destinations.length
-    if (!this.arch || count === 0) return
-    this.shown = (((this.shown + dir) % count) + count) % count
-    this.blend = 0
-    this.arch.setDestinationIndex(this.shown, 0)
-    this.arch.pulsePlate(dir)
-    this.showDestination()
-    const destination = this.selection()
-    if (destination) {
-      try { this.options.prepare?.(destination) } catch (error) { console.warn('World arch: prepare failed', error) }
-    }
-  }
-
   /** The far pose the picture is drawn from now (null until the far world is ready). The crossing records how far the true arrival is from it. */
-  pictureSite(): PortalPose | null {
-    return this.farSite()?.pose ?? null
+  pictureSite(front = this.front): PortalPose | null {
+    return this.farSite(front)?.pose ?? null
   }
 
   /**
    * Where the far view's worker found the shown world's arch, by that world's own settings (null
    * until it has). A world shown again before it is back has the view's stand-in, at the origin.
    */
-  farSite(): ArchSite | null {
-    if (this.view?.pictured?.recipe === this.here) return null
-    const site = this.view?.picturedSite ?? null
+  farSite(front = this.front): ArchSite | null {
+    const view = this.viewFor(front)
+    const seat = this.destination(front)
+    if (!seat || view?.pictured?.recipe !== seat.recipe || view.pictured.seed !== seat.seed) return null
+    const site = view?.picturedSite ?? null
     return site?.pose.p.some(v => v !== 0) ? site : null
   }
 
@@ -284,17 +265,18 @@ export class WorldArch implements System {
    */
   fill(on: boolean, destination?: ArchDestination, front = this.front, atOnce = false): void {
     if (on) {
-      this.publicView?.close()
-      this.publicView = undefined
-      this.setSide(front)
+      this.closePreviews()
       this.filling = true
+      this.handingBack = false
+      this.setSide(front)
+      this.view?.endRelease()
+      this.other?.endRelease()
+      this.other?.giveUp()
       this.following = false
       if (this.letDriveOn) (this.terrain.unseen ??= new UnseenSolids(this.game.world)).hiding = true
       this.awaitingGround = true
       this.askAhead(false)
       this.turnStone(destination)
-      // By now the crossing has already named the far world as current: use what was built.
-      this.cameFrom = this.here
       const pose = this.face
       if (pose) {
         this.game.camera.updateMatrixWorld()
@@ -333,10 +315,23 @@ export class WorldArch implements System {
       this.view.driveOn = this.following = false
       this.settleOrder()
       if (this.arch) this.showDestination()
+      this.coverDeferredTier()
     } else if (this.view) {
       this.view.release(RELEASE_SECONDS)
       this.handingBack = true
     } else this.settleOrder()
+  }
+
+  /** The crossing suppresses the settings cover. Wait for it now, including this frame's second update. */
+  private coverDeferredTier(): void {
+    const { view, other } = this
+    if (!view || (!view.tierDue && !other?.tierDue)) return
+    view.waitingForCover = true
+    if (other) other.waitingForCover = true
+    this.game.quality.preparePostChange('Updating the world arch', () => {
+      view.waitingForCover = false
+      if (other) other.waitingForCover = false
+    })
   }
 
   /** The ring in sight over the picture begins to take on the far world's look. Recipes stand in the order of their looks. */
@@ -481,7 +476,7 @@ export class WorldArch implements System {
       this.entered = true
       if (this.arch) {
         // A ring built before Play may only now know whether the player chose a public room.
-        if (!this.publicView && this.options.publicPreviews?.() && !this.filling) this.showDestination()
+        if (!this.publicViews.size && this.options.publicPreviews?.() && !this.filling) this.showDestination()
         this.sayEntry()
       }
     }
@@ -502,53 +497,64 @@ export class WorldArch implements System {
     if (arch && this.site) {
       const p = this.site.pose.p
       arch.selectLod(camera.getWorldPosition(this.v).distanceTo(this.ax.set(p[0], p[1], p[2])))
-      if (this.blend < 1) {
-        this.blend = Math.min(1, this.blend + step / GLYPH_BLEND_SECONDS)
-        arch.setDestinationIndex(this.shown, this.blend)
-      }
       arch.update(step)
     }
-    const view = this.view
+    let view = this.view
     if (!view) return
-    if (this.handingBack && !view.isReleasing) {
-      this.handingBack = this.following = false
-      this.settleOrder()
-      // The new world's arch, built when its ground came in, shows its own destination from here.
-      if (this.arch) this.showDestination()
-      else { this.removeShared(); return }
-    }
-    view.crossingIn = this.crossingIn
     if (this.filling || this.handingBack) {
+      view.crossingIn = this.crossingIn
       // At once: the new world's settings are in force from here, and the old one is not drawn under them.
       if (this.filling) view.fill = 1
       const vehicle = this.letDriveOn ? this.options.vehicle?.() : undefined
       if (vehicle) {
         this.shade = this.filling ? 1 : this.shade - step / RELEASE_SECONDS
-        this.carShadow().update(vehicle, this.game.world, this.terrain, this.shade, this.farSun?.[1] ?? 1)
+        this.carShadow().update(vehicle, this.game.world, this.terrain, this.shade, this.light.sun?.[1] ?? 1)
       }
       view.sheetDistance = Math.max(this.behindVehicle(camera), this.letDriveOn ? this.behindRing(camera) : 0)
       // The opening rides with the camera, so the view holds still on screen while the world
       // under the vehicle is replaced, and through the dissolve after.
       view.driveOn = this.filling && this.following
       // Ground that comes only now brings its arch's place with it, and the sun is still the middle of the map's.
-      if (view.farSite && view.farSite !== this.farSunSite) this.followSun(step)
+      if (view.farSite && view.farSite !== this.light.site) this.followSun(step)
       view.update(camera, this.heldPose(), step)
-      // The dissolve ended in that update, which leaves the opening whole and still riding with
-      // the camera: it would be drawn in front of the vehicle for one frame.
-      if (this.handingBack && !view.isReleasing) view.apertureMesh.visible = false
-      return
+      if (this.filling || view.isReleasing) {
+        // In at the front, out at the back. Prepare the way home under the held picture.
+        if (!this.awaitingGround && this.other && this.face) {
+          this.other.crossingIn = null
+          this.followSun(step, this.other, this.otherLight)
+          this.other.update(camera, this.face, step, true)
+        }
+        return
+      }
+      // Stop riding with the camera and draw the ring in this very frame.
+      view.apertureMesh.visible = false
+      this.handingBack = this.following = false
+      this.settleOrder()
+      if (!this.arch) { this.removeShared(); return }
+      this.showDestination()
+      this.coverDeferredTier()
     }
-    if (this.publicView && this.site) {
+    if (this.publicViews.size && this.site) {
       const p = this.site.pose.p, at = this.options.vehicle?.()?.body.translation()
-      this.publicView.approach(!!at && wrapDistance(at.x, at.z, p[0], p[2], this.terrain.wrapSize ?? 0) < ARCH_PREPARE_RANGE)
+      const near = !!at && wrapDistance(at.x, at.z, p[0], p[2], this.terrain.wrapSize ?? 0) < ARCH_PREPARE_RANGE
+      for (const preview of this.publicViews.values()) preview.approach(near)
     }
     // Out of range or out of view the far view returns at once and draws nothing.
     this.lookFrom(camera)
+    view = this.view!
+    const coming = this.crossingIn
+    view.crossingIn = coming
+    if (this.other && this.face && camera.getWorldPosition(this.v).distanceTo(this.ax.fromArray(this.face.p)) < archFarRange.value) {
+      view.prepare()
+      this.other.crossingIn = coming
+      this.followSun(step, this.other, this.otherLight)
+      this.other.update(camera, this.face, step, true)
+    }
     // Unseen, the picture is kept up only for a driver who backs up to the plane: it is over their screen next.
     const beyond = this.vehicleBeyond(camera), backing = beyond && !this.hold && view.crossingIn !== null
     if (this.face && (!beyond || backing)) {
+      this.followSun(step)
       view.update(camera, this.face, step)
-      if (view.apertureMesh.visible) this.followSun(step)
     }
     if (this.face && !beyond) return
     view.apertureMesh.visible = false
@@ -607,25 +613,25 @@ export class WorldArch implements System {
    * Light the picture by the far world's own clock, seen from where its arch stands: a day passes
    * in minutes, so the hour a recipe opens at is soon not the hour a driver would come out to.
    */
-  private followSun(step: number): void {
-    const view = this.view, destination = view?.target, site = view?.farSite ?? null
+  private followSun(step: number, view = this.view, light = this.light): void {
+    const destination = view?.target, site = view?.farSite ?? null
     if (!view || !destination || !this.options.hour) return
-    this.sunLook -= step
+    light.next -= step
     // Until its ground has come nobody knows where its arch stands: the sun of its hour at the middle of its map, once,
     // or its first sky would keep the sun of the world shown before. A new planet of the same world keeps the light on show.
-    const moved = site ? site !== this.farSunSite : destination.recipe !== this.farSunWorld
+    const moved = site ? site !== light.site : destination.recipe !== light.recipe
     if (!site && !moved) return
-    if (!moved && this.sunLook > 0) return
-    this.sunLook = SUN_LOOK_SECONDS
-    const sun = archSun(destination, this.options.hour(destination), site?.pose.p ?? [0, 0, 0]), was = this.farSun
+    if (!moved && light.next > 0) return
+    light.next = SUN_LOOK_SECONDS
+    const sun = archSun(destination, this.options.hour(destination), site?.pose.p ?? [0, 0, 0]), was = light.sun
     if (!moved && was) {
       // Full night at both ends: on the way out of it the next look takes the small step again, before any dawn shows.
       const least = view.isPainted && nightAmount(sun[1]) === 1 && nightAmount(was[1]) === 1 ? NIGHT_SUN_STEP : SUN_STEP
       if (sun[0] * was[0] + sun[1] * was[1] + sun[2] * was[2] > least) { view.turnStars(sun); return }
     }
-    this.farSun = sun
-    this.farSunSite = site
-    this.farSunWorld = destination.recipe
+    light.sun = sun
+    light.site = site
+    light.recipe = destination.recipe
     view.setSun(sun)
   }
 
@@ -651,6 +657,7 @@ export class WorldArch implements System {
       // The far scene's own pipelines, drawn once into its picture while the world is covered.
       try { this.view.warm() } catch (error) { console.warn('World arch: far view warm failed', error) }
       yield* this.view.precompileMeshes()
+      if (this.other) yield* this.other.precompileMeshes()
       yield* this.overPicture()
     }
   }
@@ -662,8 +669,8 @@ export class WorldArch implements System {
    * as it is seen from in front of the opening, whatever the game's camera looks at under the cover.
    */
   async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
-    const view = this.view, opening = this.aperture, vehicle = this.options.vehicle?.()
-    if (!view || !opening || !vehicle) return
+    const opening = this.aperture, vehicle = this.options.vehicle?.()
+    if (!this.view || !opening || !vehicle) return
     const { p, n } = opening, at = vehicle.body.translation(), x = at.x - p[0], y = at.y - p[1], z = at.z - p[2]
     if (!(Math.hypot(x, y, z) < archFarRange.value)) return
     const side = x * n[0] + y * n[1] + z * n[2] < 0 ? -20 : 20
@@ -671,12 +678,15 @@ export class WorldArch implements System {
     eye.position.set(p[0] + n[0] * side, p[1] + n[1] * side, p[2] + n[2] * side)
     eye.lookAt(p[0], p[1], p[2])
     eye.updateMatrixWorld()
-    view.prepare()
+    this.lookFrom(eye)
+    const view = this.view
     const from = performance.now(), until = from + ENTRY_PICTURE_MS
     for (let left = ENTRY_PICTURE_STEPS; left > 0 && this.view === view && this.aperture === opening && performance.now() < until;) {
+      // A directory reply can replace either seed while the cover is up.
+      view.prepare()
+      this.other?.prepare()
       // Where there is no worker the far ground is made a slice at each update.
       if (view.farSite || view.stats.sliced) {
-        this.lookFrom(eye)
         view.update(eye, this.face!, ENTRY_PICTURE_STEP)
         this.followSun(SUN_LOOK_SECONDS)
         if (view.ready) left--
@@ -704,18 +714,20 @@ export class WorldArch implements System {
    * new tier is warmed before the veil lifts.
    */
   *precompileQualityMeshes(): Iterable<THREE.Mesh> {
+    const held = this.filling || this.handingBack
+    if (!held) this.lookFrom(this.game.camera)
     const view = this.view
     if (view) {
-      const held = this.filling || this.handingBack
-      if (!held) this.lookFrom(this.game.camera)
       const pose = held ? this.heldPose() : this.face
       try {
         if (pose) view.update(this.game.camera, pose, 0)
         view.warm()
+        this.other?.syncTier()
       } catch (error) { console.warn('World arch: far view warm failed', error) }
     }
     if (this.arch) yield* this.arch.lods
     if (view) yield* view.precompileQualityMeshes()
+    if (this.other) yield* this.other.precompileQualityMeshes()
     if (view) yield* this.overPicture()
   }
 
@@ -725,12 +737,21 @@ export class WorldArch implements System {
     if (!a) return
     const eye = camera.getWorldPosition(this.v)
     const d = (eye.x - a.p[0]) * a.n[0] + (eye.y - a.p[1]) * a.n[1] + (eye.z - a.p[2]) * a.n[2]
-    if (d !== 0) this.setSide(d > 0)
+    const vehicle = this.options.vehicle?.()
+    if (vehicle && inArchDoorway(a, eye) && this.crossingIn !== null) {
+      this.setSide(archSideOf(a, vehicle.body.translation(), vehicle.body.linvel()))
+    } else if (d !== 0) this.setSide(d > 0)
   }
 
   /** Turn the opening to the side it is seen from, and the far view to the face of the far arch that lies straight on. */
   private setSide(front: boolean): void {
     if (front === this.front && this.face) return
+    if (this.other && this.view && this.front !== front) {
+      this.view.apertureMesh.visible = false
+      showsSky(this.view, false)
+      ;[this.view, this.other] = [this.other, this.view]
+      ;[this.light, this.otherLight] = [this.otherLight, this.light]
+    }
     this.front = front
     this.face = this.aperture ? archFacePose(this.aperture, front) : null
     this.tellSide()
@@ -738,6 +759,7 @@ export class WorldArch implements System {
 
   private tellSide(): void {
     this.view?.setSide(this.front)
+    this.other?.setSide(!this.front)
   }
 
   /**
@@ -772,6 +794,29 @@ export class WorldArch implements System {
     this.removeShared()
   }
 
+  private neighbours() {
+    const destinations = archDestinations(this.options.world().recipe, this.options.home?.(), this.options.groupRecipe?.())
+    return { destinations, key: JSON.stringify([!!this.options.publicPreviews?.(), destinations]) }
+  }
+
+  private setNeighbours(): void {
+    // The way back to a private home shows that home's own world.
+    const { destinations, key } = this.neighbours()
+    // A dig can move the stone while a socket holds a seat in a numbered room.
+    if (key !== this.orbit) {
+      this.orbit = key
+      this.destinations = destinations
+    }
+  }
+
+  /** A welcome or recovery need not bring new terrain. Only changed exits need new signs. */
+  roomKnown(): void {
+    if (!this.arch || this.awaitingGround || this.neighbours().key === this.orbit) return
+    this.game.quality.preparePostChange('Updating the world arch', () => {
+      if (this.arch && !this.awaitingGround && this.neighbours().key !== this.orbit) this.rebuild()
+    })
+  }
+
   /** Find the site and build what stands on it, or remove everything when there is none. */
   private rebuild(): void {
     if (this.disposed) return
@@ -785,13 +830,7 @@ export class WorldArch implements System {
       return
     }
     const world = this.options.world()
-    this.here = world.recipe
-    // The way back to a private home shows that home's own world.
-    this.destinations = archDestinations(world.recipe, this.options.home?.() ?? null)
-    const back = this.cameFrom ? this.destinations.findIndex(d => d.recipe === this.cameFrom) : -1
-    if (back >= 0) this.shown = back
-    this.cameFrom = null
-    if (this.shown >= this.destinations.length) this.shown = 0
+    this.setNeighbours()
     liquidsAhead.water = liquidsAhead.lava = true
     liquidsAhead.mire = this.destinations.some(d => d.recipe === 'swamp')
 
@@ -812,8 +851,6 @@ export class WorldArch implements System {
     this.turn?.aim()
     const yaw = Math.atan2(frame.n[0], frame.n[2])
     arch.seat(p[0], p[1], p[2], yaw)
-    arch.setDestinationIndex(this.shown, 1)
-    this.blend = 1
     this.game.scene.add(arch.group)
     this.arch = arch
     this.ringOver()
@@ -837,7 +874,11 @@ export class WorldArch implements System {
     }
     this.face = archFacePose(this.aperture, this.front)
     if (!this.view) {
-      this.view = new FarView({ renderer: this.game.renderer })
+      const options = { renderer: this.game.renderer, post: this.options.post, graded: () => this.game.postConnected, queue: this.queue, mobile: () => resolvedQualityProfile() === 'mobile' }
+      this.view = new FarView(options)
+      this.other = new FarView(options)
+      this.other.apertureMesh.visible = false
+      this.game.scene.add(this.other.apertureMesh)
       this.tellSide()
       this.game.scene.add(this.view.apertureMesh)
       // New here, so nothing of it has been drawn. In play the next draws are covered while it is
@@ -846,25 +887,39 @@ export class WorldArch implements System {
     }
     // The far view and the stone round it bend with the planet as one piece.
     setCurveOwner(this.view.apertureMesh, arch.curveOwner)
-    if (!this.filling && !this.handingBack) this.showDestination()
+    if (this.other) setCurveOwner(this.other.apertureMesh, arch.curveOwner)
+    this.showDestination()
+    if (this.filling || this.handingBack) this.other?.prepare()
   }
 
   /** Give the far view the world shown now. Cheap: it generates nothing until a player is near and looking. */
   private showDestination(): void {
-    const destination = this.destinations[this.shown]
-    // No pose handed in: the far view looks out from the site its own copy of that world finds.
-    if (!destination || !this.view || this.filling || this.handingBack) return
-    const previews = this.options.publicPreviews?.()
-    if (!previews) {
-      this.publicView?.close()
-      this.publicView = undefined
-      this.view.setDestination(destination)
-      return
+    if (!this.view) return
+    const seats = this.options.publicPreviews?.()
+    if (!seats || [...this.publicViews.keys()].some(key => !this.destinations.some(d => d.recipe === key))) this.closePreviews()
+    for (const [i, destination] of this.destinations.entries()) {
+      const front = i === 0
+      if ((this.filling || this.handingBack) && front === this.front) continue
+      if (!seats) {
+        this.viewFor(front)?.setDestination(destination)
+        continue
+      }
+      // The preferred seat belongs to the approach, even when the camera faces the other way.
+      let preview = this.publicViews.get(destination.recipe)
+      if (!preview) {
+        preview = new ArchPreviews(seats, planet => {
+          this.destinations[i] = planet
+          this.viewFor(front)?.setDestination(planet)
+        })
+        this.publicViews.set(destination.recipe, preview)
+      }
+      preview.select(destination.recipe)
     }
-    this.publicView ??= new ArchPreviews(previews, planet => {
-      this.view?.offerPlanet(planet, this.crossingIn)
-    })
-    this.publicView.select(destination.recipe)
+  }
+
+  private closePreviews(): void {
+    for (const preview of this.publicViews.values()) preview.close()
+    this.publicViews.clear()
   }
 
   private poseMatrix(pose: PortalPose, out: THREE.Matrix4): THREE.Matrix4 {
@@ -890,18 +945,20 @@ export class WorldArch implements System {
 
   /** What is kept between builds: gone when the world has no arch. */
   private removeShared(): void {
-    this.publicView?.close()
-    this.publicView = undefined
+    this.closePreviews()
     liquidsAhead.water = liquidsAhead.lava = liquidsAhead.mire = false
     this.view?.dispose()
-    this.view = null
-    this.farSun = this.farSunSite = null
-    this.farSunWorld = ''
+    this.other?.dispose()
+    this.queue.dispose()
+    this.view = this.other = null
+    this.light = new FaceLight()
+    this.otherLight = new FaceLight()
     this.shadow?.dispose()
     this.shadow = null
     this.material?.material.dispose()
     this.material = null
     this.turn = null
     this.destinations = []
+    this.orbit = ''
   }
 }

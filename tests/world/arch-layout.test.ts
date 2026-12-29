@@ -3,17 +3,23 @@
  *
  * A player would hit each of these as a bug: an arch that is not where another client thinks it
  * is, one under water or lava, one on top of the landing, or one whose opening faces a wall.
- * Nothing here pins where the arch stands; the ARCH-SITE lines are a report, not a check.
+ * The reference worlds keep their known approaches when a way round is already open.
  */
 import { afterAll, describe, expect, it } from 'vitest'
-import { params, worldLavaAltitude } from '../../shared/params'
+import { params } from '../../shared/params'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { wrapCoord } from '../../shared/wrap'
 import {
   ARCH_APPROACH, ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_RAMP_MAX_LENGTH, ARCH_RAMP_SLOPE,
   ARCH_RUNOUT, ARCH_WALL_GRADE, ARCH_WALL_STEP, type ArchTally,
-  archGroundOf, archHeading, archOpeningSky, archSillY, archSiteSearch,
+  archGroundOf, archHeading, archOpeningSky, archSillY, archSiteSearch, archSiteSteps,
 } from '../../src/world/arch/archLayout'
+import { ARCH_OPENING_HEIGHT } from '../../src/world/arch/contract'
+import { archGrade, wayRoundSteps } from '../../src/world/arch/archWayRound'
+import { archOnPlanet, archWorldSea, archWorldSettings, asPlayed } from '../../src/world/arch/archGround'
+import { generateTerrain } from '../../src/world/terrain/generate'
+import { SCULPT } from '../../src/world/terrain/sculpt'
+import { archSeaNow, groundKey } from '../../src/world/terrain/handWork'
 import { archDestinations, worldArch } from '../../src/world/arch/params'
 import { LOBBY_ORBIT_HIDDEN, PLANETS } from '../../src/world/planetRecipes'
 import { applyPlanet } from '../../src/world/planets'
@@ -41,7 +47,7 @@ function search(recipe: string, seed: number) {
   params.set('world.spaceBases', seed === canonicalSeed(recipe) ? 2 : 0, 'preset')
   snapSeaLevel()
   const data = sharedTerrain(seed, currentTerrainSettings())
-  const sea = { level: worldLavaAltitude.value as number, frozen: params.get('world.seaFrozen')?.value === true }
+  const sea = archSeaNow()
   const ground = archGroundOf(data, sea)
   const why: ArchTally = { around: {} }
   const found = archSiteSearch(ground, recipe, seed, why)
@@ -51,7 +57,83 @@ function search(recipe: string, seed: number) {
   return { data, ground, why, found, again, ms: performance.now() - start }
 }
 
+function finish<T>(steps: Generator<void, T>): T {
+  for (;;) { const step = steps.next(); if (step.done) return step.value }
+}
+
 describe('world arch site (#993)', () => {
+  it('rejects a way round the bottom of a cliff that cannot reach either ramp', () => {
+    const heightAt = (x: number, z: number) => -5 * Math.min(1, Math.max(0, (Math.hypot(x, z) - 20) / 4))
+    expect(finish(wayRoundSteps({ heightAt }, 0, 0, 0, 1, 0, false, archGrade()))).toBe(false)
+  })
+
+  it('leaves a way round on Desert 16 in the worker, on entry and after a rebuild', () => {
+    const recipe = 'desert', seed = 16
+    applyPlanet(recipe, seed, { source: 'preset', fresh: true, resetWorld: true, nameSeed: 1 })
+    snapSeaLevel()
+    const settings = currentTerrainSettings(), sea = archSeaNow()
+    const worker = archOnPlanet({ recipe, sea: archWorldSea({ recipe, seed }) }).find(generateTerrain(seed, settings))
+    const ground = archGroundOf(asPlayed(generateTerrain(seed, settings)), sea)
+    const { site } = archSiteSearch(ground, recipe, seed)
+    expect(site).toEqual(worker)
+    expect(finish(archSiteSteps(ground, recipe, seed)).site).toEqual(site)
+
+    // At the old winner the shortest climb round either side was too steep for the hovercraft.
+    expect(finish(wayRoundSteps(ground, -469, 576, 0.9631721185398331, -0.2688856077730638, 42.299001173607905 - ARCH_OPENING_HEIGHT / 2, false, archGrade()))).toBe(false)
+    const { p, n } = site.pose
+    expect(finish(wayRoundSteps(ground, p[0], p[2], n[0], n[2], archSillY(site), site.wet, archGrade()))).toBe(true)
+  }, 60_000)
+
+  it('keeps the ring and shaped ground in place when a host changes gravity', () => {
+    const recipe = 'desert', seed = 16
+    applyPlanet(recipe, seed, { source: 'preset', fresh: true, resetWorld: true, nameSeed: 1 })
+    snapSeaLevel()
+    const prior = params.snapshot('world')
+    params.set(worldArch.def.id, true, 'preset')
+    const data = asPlayed(generateTerrain(seed, currentTerrainSettings()))
+    const site = () => archSiteSearch(archGroundOf(data, archSeaNow()), recipe, seed).site
+    const key = () => groundKey(seed, currentTerrainSettings(), [{ t: SCULPT.raise, x: 120, z: 100, r: 20, a: 3 }])
+    const before = site(), shaped = key()
+    try {
+      params.set('world.gravity', 1.62, 'preset')
+      expect(site()).toEqual(before)
+      expect(key()).toBe(shaped)
+    } finally { params.applySnapshot(prior, 'preset') }
+  }, 60_000)
+
+  it.each([
+    // Desert moved 8 m because the old front bend exceeded the hovercraft’s climbing limit.
+    ['volcanic', 982014, -348, -747], ['desert', 558900, -125, -625], ['alpine', 373048, -916, 280],
+    ['archipelago', 8526, -270, -527], ['ice', 526290, -879, 192], ['moon', 594610, 736, -742],
+    ['moon', 753131, -15, 644], ['swamp', 562949, -570, 320], ['swamp', 296442, -212, 32],
+  ] as const)('keeps the open approach on %s %i', (recipe, seed, x, z) => {
+    const world = { recipe, seed }
+    const ground = archGroundOf(asPlayed(generateTerrain(seed, archWorldSettings(world))), archWorldSea(world))
+    const { pose } = archSiteSearch(ground, recipe, seed).site
+    expect([pose.p[0], pose.p[2]]).toEqual([x, z])
+    if (recipe === 'alpine') {
+      expect(pose.p[1]).toBe(43.617173295578965)
+      expect(pose.n).toEqual([0.34310365024006334, 0, 0.9392975488054593])
+    }
+  }, 60_000)
+
+  it.each([['ice', 7], ['desert', 5], ['archipelago', 8526]] as const)('%s %i keeps the paving over the ground through a rebuild', (recipe, seed) => {
+    applyPlanet(recipe, seed, { source: 'preset', fresh: true, resetWorld: true, nameSeed: 1 })
+    snapSeaLevel()
+    const sea = archSeaNow()
+    const data = generateTerrain(seed, currentTerrainSettings())
+    const workerSite = archOnPlanet({ recipe, sea }).find(data)
+    const ground = archGroundOf(data, sea)
+    const { site } = archSiteSearch(ground, recipe, seed)
+    expect(workerSite).toEqual(site)
+    const { p, n } = site.pose
+    let highest = -Infinity
+    for (let i = -ARCH_DECK_HALF_WIDTH * 10; i <= ARCH_DECK_HALF_WIDTH * 10; i++)
+      for (let j = -ARCH_DECK_BACK * 10; j <= ARCH_DECK_FRONT * 10; j++)
+        highest = Math.max(highest, ground.heightAt(p[0] + (n[2] * i + n[0] * j) / 10, p[2] + (n[2] * j - n[0] * i) / 10))
+    expect(highest - archSillY(site)).toBeLessThanOrEqual(0.05)
+  }, 60_000)
+
   it.each(cases)('%s seed %i: finite, canonical, dry or above the surface, clear of the landing, the same twice', (recipe, seed) => {
     const { data, ground, found, again, why, ms } = search(recipe, seed)
     const { site } = found
@@ -144,12 +226,17 @@ describe('world arch setting and destinations (#993)', () => {
     expect(worldArch.def.default).toBe(false)
   })
 
-  it('offers every other offered world once, never the world it stands on, in a stable order', () => {
+  it('takes one lap in lobby order and leads home on turning round at every stop', () => {
+    let here = offered[0]
     for (const id of offered) {
-      const list = archDestinations(id)
-      expect(list.map(d => d.recipe)).toEqual(offered.filter(o => o !== id))
-      for (const d of list) expect(d.seed).toBe(canonicalSeed(d.recipe))
+      expect(here).toBe(id)
+      const [next, previous] = archDestinations(here)
+      expect(archDestinations(next.recipe)[1].recipe).toBe(here)
+      expect(archDestinations(previous.recipe)[0].recipe).toBe(here)
+      for (const d of [next, previous]) expect(d.seed).toBe(canonicalSeed(d.recipe))
+      here = next.recipe
     }
+    expect(here).toBe(offered[0])
     // The way back to a private world shows that world: its seed, in the same place in the list.
     const back = archDestinations('desert', { recipe: 'alpine', seed: 4242 })
     expect(back.map(d => d.recipe)).toEqual(archDestinations('desert').map(d => d.recipe))

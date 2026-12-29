@@ -49,39 +49,13 @@ export const archLight = defineParam({
   default: 1, min: 0, max: 2, step: 0.05,
 })
 
-/**
- * The recipe a world really is. Kalraith merged the two lava worlds onto 'volcanic' (#690) and
- * the Badlands onto Mars (#746): their old ids still resolve for saves and links, so an arch
- * standing on one of them must not offer its own merged world as somewhere else.
- */
-function realRecipe(id: string): string {
-  const resolved = planetById(id)?.id ?? id
-  if (resolved === 'obsidian') return 'volcanic'
-  if (resolved === 'badlands') return 'ares'
-  return resolved
-}
-
-/**
- * Every other world a public arch can lead to, in the recipes' own order (stable across
- * releases: `RECIPE_IDS` never reorders), each at its canonical public seed.
- *
- * `home` is the world a player crossed from, when it is not a public one (a private room has
- * its own seed): the entry of that kind then carries the home world's seed, so the picture in
- * the opening and the ground prepared for the way back are the world they return to.
- *
- * The list is the worlds the lobby offers (`LOBBY_ORBIT_HIDDEN` holds the retired and the
- * withheld ones), so an arch never leads somewhere a player could not otherwise choose.
- */
-export function archDestinations(currentRecipe: string | null | undefined, home?: ArchDestination | null): ArchDestination[] {
-  const here = currentRecipe ? realRecipe(currentRecipe) : ''
-  const homeRecipe = home ? realRecipe(home.recipe) : ''
-  const out: ArchDestination[] = []
-  for (const planet of PLANETS) {
-    if (LOBBY_ORBIT_HIDDEN.has(planet.id) || planet.id === here) continue
-    // The way back shows the world the player left, not the public one of the same kind.
-    if (planet.id === homeRecipe && home && Number.isFinite(home.seed)) {
-      out.push({ ...home, recipe: planet.id })
-    } else out.push({ recipe: planet.id, seed: canonicalSeed(planet.id) })
-  }
-  return out
+/** A private group's home keeps its own place even if the lobby has retired it. */
+export function archDestinations(currentRecipe: string | null | undefined, home?: ArchDestination | null, group = home?.recipe): ArchDestination[] {
+  const world = (recipe: string): ArchDestination => home && recipe === home.recipe && Number.isFinite(home.seed)
+    ? { ...home } : { recipe, seed: canonicalSeed(recipe) }
+  const offered = ({ id }: typeof PLANETS[number]) => id === group || !LOBBY_ORBIT_HIDDEN.has(id)
+  if (!currentRecipe) return PLANETS.filter(offered).map(p => world(p.id))
+  const here = PLANETS.indexOf(planetById(currentRecipe) ?? PLANETS[0])
+  const circle = [...PLANETS.slice(here + 1), ...PLANETS.slice(0, here)].filter(offered)
+  return [world(circle[0].id), world(circle[circle.length - 1].id)]
 }

@@ -282,6 +282,22 @@ describe('entering a world in sight of its arch', () => {
     view.dispose()
   }, 180_000)
 
+  it('asks again when the directory changes the seed before the first ground arrives', async () => {
+    let seed = 1
+    const asked = new Set<number>()
+    const view = {
+      prepare() { asked.add(seed) },
+      get farSite() { return asked.has(2) ? aperture : null },
+      get ready() { return asked.has(2) },
+      stats: { sliced: false }, update() {}, setSide() {},
+    }
+    await enter(view).warmCpuDuringBatch(async () => {
+      if (seed === 2 && !view.ready) throw new Error('The new seat has no ground request')
+      seed = 2
+    })
+    expect([...asked]).toEqual([1, 2])
+  })
+
   it('does not wait for ever for a far world that never comes', async () => {
     vi.useFakeTimers()
     const view = { farSite: null, ready: false, stats: { sliced: false }, prepare: vi.fn(), update: vi.fn(), setSide: vi.fn() }

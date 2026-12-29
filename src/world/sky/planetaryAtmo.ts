@@ -524,6 +524,8 @@ export interface AtmoState {
    * atmoSunlight's one number for the whole sky is not applied.
    */
   local: number
+  /** A second sky has its own sun. The camera's sky follows the live twilight as usual. */
+  duskLift?: number
   /** Martian dust (marsSky.ts, sky.marsRealism): off everywhere else, and the march is as shipped. */
   dust: DustOptics
   /** The upper air's daylight hold (upperDaylightLift): strength 0 is off and the sky is as shipped. */
@@ -714,6 +716,7 @@ export function atmoMarch(dir: Vec3, sun: Vec3, altitude: number, a: AtmoState, 
   }
   const exactMieQuartic = RAYLEIGH_SCALE_SHARE === MIE_SCALE_SHARE * 4
   const local = a.local > 0
+  const spread = local ? terminatorLive.lightSpread : 1
   // Issue 649 (sky.atmoSunPath): sun optical path from Earth-like sunLut while view ray and terminator stay small-planet.
   const useSunPath = a.sunPath > 0 && a.sunLut.ratio > 0
   const pin = useSunPath ? sunPathPin(h0, a.shape, a.sunPath) : 0
@@ -738,7 +741,6 @@ export function atmoMarch(dir: Vec3, sun: Vec3, altitude: number, a: AtmoState, 
     const toSun = sampleAtmoLut(sunLut, h * invH * sunAltScale, pathCos, _lut)
     const midR = colR + 0.5 * dR + toSun[0], midM = colM + 0.5 * dM + toSun[1]
     // Issue 640: the step's light from the spread geometry (terminatorLive.lightSpread).
-    const spread = terminatorLive.lightSpread
     let lit = local ? localSunlight(spread < 0.9999 ? spreadSunHeight(dir[0] * t / pr, (rc + dir[1] * t) / pr, dir[2] * t / pr, sun, spread) : sunCos) : 1
     let ozG = 0
     if (pin > 0 && lit > 0 && toSun[0] > SUN_PATH_MS_START) {
@@ -753,7 +755,7 @@ export function atmoMarch(dir: Vec3, sun: Vec3, altitude: number, a: AtmoState, 
     colR += dR; colM += dM
   }
   // Issue 654 (sky.duskSkyLift): the dusk and dawn lift away from the sun, as the shader's march takes it.
-  const lift = 1 + terminatorLive.duskLift * duskLiftAway(cosTheta)
+  const lift = 1 + (a.duskLift ?? terminatorLive.duskLift) * duskLiftAway(cosTheta)
   out.light[0] = light0 * lift; out.light[1] = light1 * lift; out.light[2] = light2 * lift
   out.through[0] = Math.exp(-(tauR0 * colR + tauM0 * colM))
   out.through[1] = Math.exp(-(tauR1 * colR + tauM1 * colM))

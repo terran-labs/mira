@@ -17,7 +17,7 @@ import { NetClient } from '../../src/net'
 import type { Terrain } from '../../src/world/Terrain'
 import { ArchTransit, type TransitVehicle } from '../../src/world/arch/archTransit'
 import { ARCH_OPENING_HEIGHT, ARCH_RING_RADIUS, type PortalPose } from '../../src/world/arch/contract'
-import { WorldArch } from '../../src/world/arch/WorldArch'
+import { cameraRing } from './archCameraRing'
 
 const DT = 1 / 60, SPEED = 16, REST = 0.9, FAR_GROUND = 40
 const NEAR: PortalPose = { p: [0, ARCH_OPENING_HEIGHT / 2, 0], n: [0, 0, 1], up: [0, 1, 0] }
@@ -131,11 +131,11 @@ describe('a held car', () => {
 describe('the picture in the ring', () => {
   it('does not hide a car from its own driver, who parks or backs up with the ring between them', () => {
     const lens = new PerspectiveCamera(60), object = new Object3D(), opening = new Object3D()
-    const car = { object, hullPlanRadius: () => 2.5, zorb: { active: false, radius: 0 } }
-    const arch = Object.assign(Object.create(WorldArch.prototype), {
-      options: { vehicle: () => car }, game: { camera: lens }, terrain: {}, v: new Vector3(), aperture: NEAR, face: NEAR, front: true, entered: true,
+    const car = { object, body: { translation: () => object.position, linvel: () => new Vector3() }, hullPlanRadius: () => 2.5, zorb: { active: false, radius: 0 } }
+    const arch = cameraRing(lens, NEAR, {
+      options: { vehicle: () => car },
       view: { apertureMesh: opening, isReleasing: false, setSide: () => {}, update: () => { opening.visible = true } },
-    }) as WorldArch
+    })
     /** Whether the picture is drawn, for a camera and a car this far right of the ring's middle and out of its front, metres. */
     const pictured = (camera: [right: number, out: number], parked: [right: number, out: number]) => {
       lens.position.set(camera[0], 4, camera[1])

@@ -385,7 +385,7 @@ export async function standSun({ far, hours, up, limit }) {
     const by = performance.now() + limit
     if (far) {
       const was = arch.view?.sun
-      arch.options.hour = () => hour; arch.farSun = null; arch.sunLook = 0
+      arch.options.hour = () => hour; arch.light.sun = null; arch.light.next = 0
       while (!shown(was) && performance.now() < by) await frame()
       return shown(was) ? height() : null
     }

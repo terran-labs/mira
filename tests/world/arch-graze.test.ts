@@ -14,10 +14,10 @@ import { createVehicle, type VehicleKind } from '../../src/vehicles'
 import { archReach, checkArchCrossing } from '../../src/world/arch/archCrossing'
 import { buildArchShape } from '../../src/world/arch/archShapes'
 import { ArchTransit } from '../../src/world/arch/archTransit'
-import { ARCH_OPENING_HEIGHT, archRingGap, ARCH_SILL_HALF_WIDTH, type PortalPose } from '../../src/world/arch/contract'
+import { ARCH_DECK_BACK, ARCH_OPENING_HEIGHT, archRampRun, archRingGap, ARCH_SILL_HALF_WIDTH, type PortalPose } from '../../src/world/arch/contract'
 import { monumentColliderDesc } from '../../src/world/terrain/MonumentSystem'
 import { harness } from '../vehicles2/harness'
-import { rampCorners, slopeGround } from './archRampSlope'
+import { hollowGround, loosePatches, rampCorners, slopeGround } from './archRampSlope'
 
 beforeAll(initPhysics)
 
@@ -83,7 +83,7 @@ it.each([0, 1, 2] as const)('glances off the foot of the ring, goes through or s
     if (fault) faults.push(`${name}, ${off} m past the end of the sill, ${degrees} degrees: ${fault}`)
   }
   expect(faults, faults.join('\n')).toEqual([])
-}, 30_000)
+})
 
 it.each(['buggy', 'cyber'] as const)('drives out of the far ring at the height it drove in at (%s)', kind => {
   // The game's own clearance is more than these two ride at. Set down by it, they dropped 21 cm.
@@ -130,53 +130,69 @@ it.each(['buggy', 'cyber'] as const)('drives out of the far ring at the height i
   h.world.free()
 })
 
-it('buries both ramp feet, banks both flanks and shows the same corners through the ring', () => {
-  for (const { end, x, stone, seen, upright } of rampCorners()) {
-    const at = `x ${x}, z ${end}`
-    expect(stone, at).toBeLessThanOrEqual(0)
-    expect(seen, at).toBeCloseTo(stone, 3)
-    expect(upright, at).toBe(0)
-  }
+it('keeps the short road buried when a hollow opens under it beside the pool', () => {
+  const ground = (x: number, z: number) => -0.15 - Math.max(0, 1 - Math.hypot(x - 5, z + 11))
+  const shape = buildArchShape(0, { look: 3, designation: 'MIRA', ground })
+  const start = -ARCH_DECK_BACK
+  const { length } = archRampRun(out => ground(0, start - out))
+  expect(loosePatches(shape, ground, start, start - length)).toEqual([])
 })
 
-it('can drive sideways up the downhill bank at the bend and near the foot', () => {
-  const angle = Math.atan(0.1), shape = buildArchShape(0, { look: 2, designation: 'MIRA', ground: slopeGround })
-  for (const kind of ['buggy', 'cyber'] as const) for (const speed of [2, kind === 'buggy' ? 60 : 64]) for (const z of [21, 23]) {
-    const h = harness(9.81, false)
-    try {
-      h.world.createCollider(RAPIER.ColliderDesc.cuboid(150, 0.5, 150).setTranslation(0, slopeGround(0) - 0.5 / Math.cos(angle), 0)
-        .setRotation({ x: 0, y: 0, z: Math.sin(angle / 2), w: Math.cos(angle / 2) }))
-      for (const c of shape.colliders) h.world.createCollider(monumentColliderDesc(c, { x: 0, y: ARCH.p[1], z: 0, scale: 1 }, 0).desc)
-      Object.assign(h.terrain, {
-        heightAt: slopeGround, liquidHeightAt: () => -Infinity, liquidKindAt: () => null,
-        normalAt: (_x: number, _z: number, out: THREE.Vector3) => out.set(-0.1, 1, 0).normalize(),
-      })
-      const input = new Input(new EventTarget() as unknown as Window)
-      const game = Object.assign(h.game, { input, time: 0 })
-      const start = new THREE.Vector3(-14, slopeGround(-14) + 1.2, z), turn = -Math.PI / 2
-      const v = createVehicle(h.game, h.terrain, kind, start, turn, 0, false)
-      v.isLocal = true
-      v.teleport(start, turn)
-      h.step(v, 90)
-      v.body.setLinvel({ x: speed, y: speed * 0.1, z: 0 }, true)
-      let least = Infinity, upright = 1, lift = -Infinity
-      for (let i = 0; i < 450; i++) {
-        const p = v.body.translation(), s = v.body.linvel().x, q = v.body.rotation()
-        least = Math.min(least, s)
-        upright = Math.min(upright, 1 - 2 * (q.x * q.x + q.z * q.z))
-        lift = Math.max(lift, p.y - v.restHeight() - Math.max(slopeGround(p.x), -0.2 * (z - 15)))
-        if (p.x > (speed === 2 ? 0 : 3)) break
-        input.state.y = speed === 2 ? Math.min(1, Math.max(0, 0.18 + (2 - s) * 0.9)) : 1
-        h.step(v)
-        game.time += 0.02
-      }
-      const at = `${kind} at ${speed} m/s, z ${z}`
-      expect(v.body.translation().x, at).toBeGreaterThan(0)
-      expect(least, at).toBeGreaterThan(0)
-      expect(upright, at).toBeGreaterThan(0)
-      expect(lift, at).toBeLessThan(1)
-    } finally {
-      h.world.free()
+for (const ground of [slopeGround, hollowGround]) {
+  it(`buries the banks and shows the same corners through the ring on ${ground.name}`, () => {
+    for (const { end, x, stone, seen, upright, depth } of rampCorners(ground)) {
+      expect(depth).toBeGreaterThanOrEqual(0)
+      const at = `x ${x}, z ${end}`
+      expect(stone, at).toBeLessThanOrEqual(0)
+      expect(seen, at).toBeCloseTo(stone, 3)
+      expect(upright, at).toBe(0)
     }
-  }
-})
+  })
+
+  it(`can drive sideways up the downhill bank at the bend and near the foot on ${ground.name}`, () => {
+    const shape = buildArchShape(0, { look: 2, designation: 'MIRA', ground })
+    const points: number[] = [], triangles: number[] = []
+    for (const z of [-150, 15, 18, 21, 150]) {
+      const i = points.length / 3
+      for (const x of [-150, 150]) points.push(x, ground(x, z), z)
+      if (i) triangles.push(i - 2, i, i - 1, i - 1, i, i + 1)
+    }
+    for (const kind of ['buggy', 'cyber'] as const) for (const speed of [2, kind === 'buggy' ? 60 : 64]) for (const z of [21, 23]) {
+      const h = harness(9.81, false)
+      try {
+        h.world.createCollider(RAPIER.ColliderDesc.trimesh(new Float32Array(points), new Uint32Array(triangles), RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES))
+        for (const c of shape.colliders) h.world.createCollider(monumentColliderDesc(c, { x: 0, y: ARCH.p[1], z: 0, scale: 1 }, 0).desc)
+        Object.assign(h.terrain, {
+          heightAt: ground, liquidHeightAt: () => -Infinity, liquidKindAt: () => null,
+          normalAt: (x: number, z: number, out: THREE.Vector3) => out.set(-0.1, 1, (ground(x, z - 0.01) - ground(x, z + 0.01)) / 0.02).normalize(),
+        })
+        const input = new Input(new EventTarget() as unknown as Window)
+        const game = Object.assign(h.game, { input, time: 0 })
+        const start = new THREE.Vector3(-14, ground(-14, z) + 1.2, z), turn = -Math.PI / 2
+        const v = createVehicle(h.game, h.terrain, kind, start, turn, 0, false)
+        v.isLocal = true
+        v.teleport(start, turn)
+        h.step(v, 90)
+        v.body.setLinvel({ x: speed, y: speed * 0.1, z: 0 }, true)
+        let least = Infinity, upright = 1, lift = -Infinity
+        for (let i = 0; i < 450; i++) {
+          const p = v.body.translation(), s = v.body.linvel().x, q = v.body.rotation()
+          least = Math.min(least, s)
+          upright = Math.min(upright, 1 - 2 * (q.x * q.x + q.z * q.z))
+          lift = Math.max(lift, p.y - v.restHeight() - Math.max(ground(p.x, p.z), -0.2 * (z - 15)))
+          if (p.x > (speed === 2 ? 0 : 3)) break
+          input.state.y = speed === 2 ? Math.min(1, Math.max(0, 0.18 + (2 - s) * 0.9)) : 1
+          h.step(v)
+          game.time += 0.02
+        }
+        const at = `${kind} at ${speed} m/s, z ${z}`
+        expect(v.body.translation().x, at).toBeGreaterThan(0)
+        expect(least, at).toBeGreaterThan(0)
+        expect(upright, at).toBeGreaterThan(0)
+        expect(lift, at).toBeLessThan(1)
+      } finally {
+        h.world.free()
+      }
+    }
+  })
+}

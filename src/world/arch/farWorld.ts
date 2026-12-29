@@ -15,8 +15,8 @@
 import { tileSize } from '../../../shared/protocol'
 import { wrapDelta } from '../../../shared/wrap'
 import type { PlanetRecipe } from '../planetRecipes'
-import { ATMO_EYE_HEIGHT, FLAT_WORLD_RADIUS, atmoMarch, createAtmoState, planetarySkyRadiance, updateAtmoState, type AtmoState } from '../sky/planetaryAtmo'
-import { planetStarFrame } from '../sky/terminator'
+import { ATMO_EYE_HEIGHT, ATMO_MIN_ALTITUDE, FLAT_WORLD_RADIUS, atmoMarch, createAtmoState, planetarySkyRadiance, updateAtmoState, type AtmoState } from '../sky/planetaryAtmo'
+import { duskLiftAtSun, planetStarFrame } from '../sky/terminator'
 import { volcanicSky } from '../weather/volcanicSky'
 import { settingsForRecipe } from '../planetMap'
 import { generateTerrain, passesForWorld, terrainPassRunner, type TerrainData, type TerrainPass } from '../terrain/generate'
@@ -30,13 +30,15 @@ import {
   badlandsProvinces, kalraithObsidianZone, type BadlandsProvinces,
 } from '../terrain/regionalGeology'
 import { KIND_VOLCANIC } from '../terrain/settings'
+import { nightClouds } from '../weather/params'
 import { SKY_PRESETS } from '../sky/presets'
 import { autoExposure, DEFAULT_LATITUDE, horizonColors, lowSunGrade, luminance, moonAmount, nightAmount, skyRadiance, solarCoordinates, SUMMER_DECLINATION, sunDirection, wrapHour, type RGB, type SkyParams, type Vec3 } from '../sky/skyMath'
 import { archWorldRecipe, archWorldSea, archWorldSettings, asPlayed } from './archGround'
 import { farHourOf, farLight, own, type FarLight } from './farLight'
+import { sightLane } from './archForest'
 import { addFarPlants } from './farPlants'
 import { FarStandingBuilder, addFarBases, type FarStanding } from './farStanding'
-import { archGroundOf, archSite } from './archLayout'
+import { archGroundOf, archSiteSteps } from './archLayout'
 import type { ArchDestination, ArchSite } from './contract'
 
 /** Samples a side of the copy. The generator's lattice is fixed in metres, so this is the same ground, coarser. */
@@ -242,6 +244,8 @@ export function farSeaDip(radius: number, overSea: number): { game: number; draw
 
 /** When and where the far sky is seen: the hour of the destination's day, or the sun's own direction there if the caller knows it. */
 export interface FarSkyAt {
+  /** Camera height in the destination's atmosphere once the ring has a site. */
+  eye?: number
   hour?: number | undefined
   /**
    * Toward the far world's sun (y up), as that world's own clock and the far arch's place on its
@@ -293,7 +297,7 @@ function starsAt(recipe: PlanetRecipe, sun: Vec3, planetHour: number, clear: Flo
 }
 
 /** One atmosphere table, refilled per call. Ray steps as at the default quality, and the sunrise air path at its default. */
-const ATMO = createAtmoState()
+const ATMO = { ...createAtmoState(), duskLift: 0 }
 const ATMO_STEPS = 8, ATMO_SUN_PATH = 1
 
 /** The low sun's share in the eye's adaptation: the game's own number (`Environment.ts`). */
@@ -341,14 +345,18 @@ export function* farSkySteps(recipe: PlanetRecipe, at?: number | FarSkyAt, dome:
   // same scattering marched through the round planet's shell of air.
   let seen: typeof skyRadiance = skyRadiance
   const clear = new Float32Array(FAR_SKY_EL).fill(1)
-  const atmo = farAtmo(recipe, p)
+  // The two faces share the air tables between steps. Keep this sun's dusk lift with its sky.
+  const air = farAtmo(recipe, p)
+  const duskLift = num(recipe, 'sky.orbitalTerminator', 1) > 0 ? duskLiftAtSun(own('sky.duskSkyLift', 4), sun[1]) : 0
+  const atmo = air && { ...air, duskLift }
   /** Between steps another world's sky may have been worked out: bring the one table of air back to this one's. */
   function* rest(): Generator<void, void, void> { yield; if (atmo) farAtmo(recipe, p) }
   if (atmo) {
-    seen = (dir, sunDir, params, out) => planetarySkyRadiance(dir, sunDir, ATMO_EYE_HEIGHT, atmo, params, out)
+    const eye = when.place ? Math.max(ATMO_MIN_ALTITUDE, when.eye ?? ATMO_EYE_HEIGHT) : ATMO_EYE_HEIGHT
+    seen = (dir, sunDir, params, out) => planetarySkyRadiance(dir, sunDir, eye, atmo, params, out)
     for (let j = 0; j < FAR_SKY_EL; j++) {
       const el = Math.max(farSkyElevation(j), 0.02)
-      clear[j] = clamp01(luminance(atmoMarch([Math.cos(el), Math.sin(el), 0], sun, ATMO_EYE_HEIGHT, atmo).through))
+      clear[j] = clamp01(luminance(atmoMarch([Math.cos(el), Math.sin(el), 0], sun, eye, atmo).through))
     }
   }
   const hs = horizonColors(sun, p, undefined, seen)
@@ -383,6 +391,7 @@ export function* farSkySteps(recipe: PlanetRecipe, at?: number | FarSkyAt, dome:
   const look = Math.round(num(recipe, 'terrain.look', 0))
   const light = farLight(sun, p, { zenith, mean, exposure }, {
     kind: num(recipe, 'terrain.kind', 0), look, plain: when.plain === true, intensity: num(recipe, 'sun.intensity', 12), ambient: num(recipe, 'sun.ambient', 0.6),
+    nightClouds: num(recipe, nightClouds.def.id, nightClouds.def.default),
     azimuth: num(recipe, 'sun.azimuth', 0), latitude: from.latitude, nightFill: num(recipe, 'sun.nightSkyFill', 0.38), fillSaturation: num(recipe, 'sky.fillSaturation', 1),
   })
   return {
@@ -461,8 +470,18 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
   // pad, and level the ground there and not where the real one stands.
   const full = asPlayed(yield* terrainSteps(dest.seed, settings, timings))
   t = now()
-  const site = known ?? archSite(archGroundOf(full, archWorldSea(dest)), recipe.id, dest.seed)
-  timings.site = now() - t
+  let site = known
+  timings.site = 0
+  if (!site) {
+    const search = archSiteSteps(archGroundOf(full, archWorldSea(dest)), recipe.id, dest.seed)
+    for (;;) {
+      const step = search.next()
+      timings.site += now() - t
+      if (step.done) { site = step.value.site; break }
+      yield 'site'
+      t = now()
+    }
+  }
   yield 'site'
 
   t = now()
@@ -499,7 +518,7 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
   const bases = things.triangles
   // The ground as it is drawn: where the ring gives way to the copy it may lie lower than the real one, and a tree goes down with it.
   const drawn = (x: number, z: number): number => (Math.max(Math.abs(wrapDelta(fine.cx, x, full.size)), Math.abs(wrapDelta(fine.cz, z, full.size))) < reach - FAR_FINE_EASE ? farHeightAt(ground, x, z) : farHeightAt(data, x, z))
-  const plants = addFarPlants(things, full, site, farPlanetRadius(recipe), drawn)
+  const plants = addFarPlants(things, full, site, farPlanetRadius(recipe), drawn, sightLane(full, site, archWorldSea(dest)))
   const standing = things.finish(bases)
   timings.standing = now() - t
   yield 'standing'

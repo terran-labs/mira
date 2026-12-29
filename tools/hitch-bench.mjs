@@ -423,22 +423,35 @@ export function entryWarmth(entryLevel, incompleteLevel, diagnostics) {
 
 // Runs in the page. With world preload off, Game skips the covered tick before
 // finishLobbyLoad. Only the fully attached, live pre-entry lobby can skip that wait.
-export function webglLobby(mira = window.mira) {
-  const { game, shell, materialize, params } = mira ?? {}
-  if (!materialize || game?.backend !== 'webgl' || game.started !== true || game.isPaused !== false ||
+export function benchLobby(mode, mira = window.mira) {
+  const { game, shell, materialize, params, terrain } = mira ?? {}
+  const preload = params?.get?.('gfx.lobbyWorldPreload')?.value
+  if (mode === 'describe') return {
+    preload, materialize: !!materialize, backend: game?.backend, initialized: game?.renderer?.initialized,
+    renderer: !!game?.renderer?.backend, deviceLost: !!game?.renderer?._isDeviceLost, started: game?.started, paused: game?.isPaused,
+    entered: shell?.hasEnteredWorld, playing: shell?.playing, transitioning: shell?.transitioning, deferredEntry: !!shell?.deferEntry,
+    holdDraws: game?.holdDraws, applyingQuality: game?.applyingQuality, startupWarm: !!game?.startupWarm,
+    startupFrames: game?.startupFrames, loading: game?.quality?.isLoading, preEntry: game?.isPreEntry?.(),
+    view: game?.view?.(), drawDue: game?.worldDrawDue?.('covered'), terrainReady: terrain?.ready, play: !!document.querySelector('.shell-play'),
+  }
+  if (!materialize || game?.started !== true || game.isPaused !== false ||
       shell?.hasEnteredWorld !== false || shell.playing !== false || shell.transitioning !== false || shell.deferEntry ||
       game.holdDraws !== false || game.applyingQuality !== false || game.startupWarm) return false
   const { renderer, quality, startupFrames } = game
   const gl = renderer?.backend?.gl
-  if (renderer?.initialized !== true || renderer.backend?.isWebGLBackend !== true || renderer._isDeviceLost ||
-      !renderer.domElement || gl?.canvas !== renderer.domElement || gl.isContextLost?.() !== false ||
-      !quality?.governor || typeof quality.manualChange !== 'function' || typeof quality.isLoading !== 'boolean') return false
-  const preload = params?.get?.('gfx.lobbyWorldPreload')?.value
+  if (renderer?.initialized !== true || !renderer.backend || renderer._isDeviceLost || typeof quality?.isLoading !== 'boolean') return false
+  if (mode === 'webgl') {
+    if (game.backend !== 'webgl' || renderer.backend.isWebGLBackend !== true || !renderer.domElement ||
+        gl?.canvas !== renderer.domElement || gl.isContextLost?.() !== false ||
+        !quality.governor || typeof quality.manualChange !== 'function') return false
+  } else if (terrain?.ready === false || !document.querySelector('.shell-play')) return false
   if (preload === true && startupFrames >= 3 && quality.isLoading === false) return 'preloaded'
   if (preload === false && game.isPreEntry?.() === true && game.view?.() === 'covered' &&
       game.worldDrawDue?.('covered') === false && startupFrames === 0) return 'deferred'
   return false
 }
+
+export const webglLobby = mira => benchLobby('webgl', mira)
 
 // Snapshot the stock controls without changing the governor, materialization or bot pacer.
 function readReadiness() {
@@ -525,7 +538,7 @@ async function run(browser, port, backend, config) {
     await page.bringToFront()
     if (lobbySelection) {
       phase = 'WebGL lobby startup'
-      const lobby = await page.waitForFunction(webglLobby, undefined, { timeout: 120000 })
+      const lobby = await page.waitForFunction(benchLobby, 'webgl', { timeout: 120000 })
       report.lobbyStartup = await lobby.jsonValue()
       await page.evaluate(gfx => {
         const { game, shell } = window.mira

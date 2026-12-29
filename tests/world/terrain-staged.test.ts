@@ -167,6 +167,40 @@ describe('a staged terrain rebuild', () => {
     expect(solid()).toEqual([10, 20, 30, 40])
   }, 60_000)
 
+  it('keeps the sheet and its exit slope solid when a dig reuses the ice behind the crossing picture', async () => {
+    await initPhysics()
+    const before = params.snapshot('world'), world = createWorld(9.81)
+    try {
+      applyPlanet('ice', 526290, { source: 'preset', fresh: true })
+      snapSeaLevel()
+      const rock = world.createCollider(RAPIER.ColliderDesc.ball(1))
+      // Only the plan stays fixed through the dig. Build and reuse the real sheet and exit slope.
+      const t = page({ game: { world }, syncLeads() {}, colliders: [], building: 1, reshapeToken: 1, prepare() {} }) as ReturnType<typeof page> & {
+        syncIce(): void; ice: RAPIER.Collider[]
+      }
+      const tops = new Float32Array(t.sampler.data.resolution ** 2)
+      tops[Math.floor(tops.length / 2)] = -2
+      Object.assign(t, { leads: { tops, plan: { sea: 0 } } })
+      t.syncIce()
+      const ice = t.ice.slice()
+      expect(ice).toHaveLength(2)
+      t.unseen = new UnseenSolids(world)
+      const steps = t.rebuildSteps(1)
+      steps.next() // wait for the heights
+      steps.next() // adopt them
+      expect(rock.isEnabled()).toBe(false)
+      for (const c of ice) {
+        expect(t.ice).toContain(c)
+        expect(c.isEnabled()).toBe(true)
+      }
+      steps.return(undefined)
+    } finally {
+      world.free()
+      params.applySnapshot(before, 'preset')
+      snapSeaLevel()
+    }
+  }, 60_000)
+
   it('lets the camera follow the sea at every pause of an Archipelago crossing', async () => {
     await initPhysics()
     const before = params.snapshot('world')

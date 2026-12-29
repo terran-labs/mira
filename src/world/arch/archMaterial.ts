@@ -20,12 +20,10 @@
  * It only colours and roughens: the silhouette and every edge stay as cut.
  *
  * The sign reads by day through relief: the lit glyph and its tile stand proud of the face
- * (`relief`), moved in the vertex shader by the same `destination` uniform that lights them, so
- * a step builds nothing.
+ * by the same relief on either side.
  *
  * What changes with the world or the look is uniforms, so every world and all three looks share
- * one program and a change of either builds nothing. The lit glyph on the sign and the floor
- * plates' pulse are uniforms too. The material keeps the scene's fog node (the shared air,
+ * one program. The material keeps the scene's fog node (the shared air,
  * `weather/atmosphere.ts`) and is bent with the planet like every other structure.
  */
 import * as THREE from 'three/webgpu'
@@ -38,8 +36,8 @@ import { MONUMENT_ACCENT_HEX } from '../terrain/monumentShapes'
 import { paletteFor } from '../terrain/palettes'
 import { useAdaptiveRoughEnvironment } from '../terrain/vegBlend'
 import {
-  CRADLE_BEVEL_HEIGHT, MARK_GLYPH, MARK_LETTER, MARK_PLATE_BACK, MARK_PLATE_FORWARD, MARK_TILE,
-  PLATE_STROKE_WIDTH, SURF_REVEAL, archAccent,
+  CRADLE_BEVEL_HEIGHT, MARK_GLYPH, MARK_LETTER, MARK_TILE,
+  SURF_REVEAL, archAccent,
 } from './archShapes'
 import { ARCH_OPENING_HEIGHT, ARCH_SILL_HALF_WIDTH } from './contract'
 
@@ -104,14 +102,10 @@ export interface ArchMaterialUniforms {
   amounts: THREE.UniformNode<'vec3', THREE.Vector3>
   /** The look's run-off edges (`ArchShape.ledges`): top edge height at x = 0, its slope, two level ledges. */
   ledges: THREE.UniformNode<'vec4', THREE.Vector4>
-  /** The seams', glyphs' and plates' light. */
+  /** The seams' and glyphs' light. */
   accent: THREE.UniformNode<'color', THREE.Color>
   /** The winding strip's colour in reflected light. */
   inlayColor: THREE.UniformNode<'color', THREE.Color>
-  /** The sign: glyph index lit before, glyph index lit now, and how far the light has moved (0..1). */
-  destination: THREE.UniformNode<'vec3', THREE.Vector3>
-  /** Extra light on the back and forward floor plates, 0..1 each. */
-  pulse: THREE.UniformNode<'vec2', THREE.Vector2>
   /** x: every light's gain (the seams' slow breath rides on it). y: the lit glyph's gain. z: an unlit glyph's. */
   glow: THREE.UniformNode<'vec3', THREE.Vector3>
   /** How far the lit glyph and its tile stand proud of the face, metres. */
@@ -143,8 +137,6 @@ export function createArchMaterial(worldLook: number): ArchMaterial {
     ledges: uniform(new THREE.Vector4(-100, 0, -100, -100)),
     accent: uniform(new THREE.Color()),
     inlayColor: uniform(new THREE.Color()),
-    destination: uniform(new THREE.Vector3(0, 0, 1)),
-    pulse: uniform(new THREE.Vector2(0, 0)),
     glow: uniform(new THREE.Vector3(1, 3.8, 0.015)),
     relief: uniform(0.14),
   }
@@ -158,17 +150,9 @@ export function createArchMaterial(worldLook: number): ArchMaterial {
   // End both tint and light inside the bevel, even on the longest triangles.
   const winding = glowAttr.sign().mul(smoothstep(u.ledges.z.sub(CRADLE_BEVEL_HEIGHT), u.ledges.z, p.y))
 
-  // How lit this vertex's glyph (or its tile) is: the light crosses from the old glyph to the
-  // new as `destination.z` runs 0 to 1. Flat across a mark, so it is worked out per vertex.
   const isGlyph: N = between(mark, MARK_GLYPH - 0.5, MARK_GLYPH + 24.5)
   const isTile: N = between(mark, MARK_TILE - 0.5, MARK_TILE + 24.5)
-  const litAtVertex: N = (Fn(() => {
-    const index = mark.sub(isTile.mul(MARK_TILE - MARK_GLYPH)).sub(MARK_GLYPH)
-    return max(
-      float(1).sub(clamp(abs(index.sub(u.destination.x)), 0, 1)).mul(float(1).sub(u.destination.z)),
-      float(1).sub(clamp(abs(index.sub(u.destination.y)), 0, 1)).mul(u.destination.z),
-    ).mul(max(isGlyph, isTile))
-  }) as N)()
+  const litAtVertex: N = max(isGlyph, isTile)
   const lit: N = litAtVertex.toVarying('vArchLit')
 
   // Colour in xyz, roughness in w, evaluated once a fragment.
@@ -281,19 +265,12 @@ export function createArchMaterial(worldLook: number): ArchMaterial {
     const glyph = isGlyph.mul(mix(u.glow.z, u.glow.y, lit))
     // The lit tile glows in its own biome colour, the icon on it near white.
     const tile = attribute('color', 'vec3').mul(isTile.mul(lit).mul(0.8))
-    const back = between(mark, MARK_PLATE_BACK - 0.5, MARK_PLATE_BACK + 0.5)
-    const forward = between(mark, MARK_PLATE_FORWARD - 0.5, MARK_PLATE_FORWARD + 0.5)
-    // Seen edge on, a floor plate can shrink to a handful of bright pixels.
-    // Fade its light as one pixel comes to span one to three stroke widths.
-    const span = p.xz.fwidth()
-    const coverage = under(max(span.x, span.y), PLATE_STROKE_WIDTH, 3 * PLATE_STROKE_WIDTH)
-    const plates = back.mul(u.pulse.x.mul(3).add(0.5)).add(forward.mul(u.pulse.y.mul(3).add(0.5))).mul(coverage)
     const letter = between(mark, MARK_LETTER - 0.5, MARK_LETTER + 0.5).mul(0.35)
     // Spill from the centre seam falls off across the polished reveal. No light or
     // transparent mesh is needed, and the stone cannot cover the view through it.
     const spill = step(surf.z, SURF_REVEAL + 0.5).mul(under(abs(p.z), 0, 1.1)).mul(0.22)
     const seam = glowAttr.mul(winding).mul(1.45).add(spill)
-    return u.accent.mul(seam.add(plates).add(letter)).add(mix(u.accent, vec3(1, 1, 1), lit.mul(0.6)).mul(glyph)).add(tile).mul(u.glow.x)
+    return u.accent.mul(seam.add(letter)).add(mix(u.accent, vec3(1, 1, 1), lit.mul(0.6)).mul(glyph)).add(tile).mul(u.glow.x)
   }) as N)(), vec3(0))
   // The lit glyph and its tile stand proud of the face they are on (the sign is on the two faces
   // across z). Unlit ones stay flush.

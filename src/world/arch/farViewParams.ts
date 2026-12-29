@@ -6,7 +6,7 @@
  */
 import { worldArch } from './params'
 import { defineParam } from '../../../shared/params'
-import { FAR_LAYERS, FAR_LAYERS_BYTES, FAR_LAYERS_HEIGHT, FAR_LAYERS_SLICES, FAR_LAYERS_WIDTH, FAR_SPARE_BYTES } from './farLayers'
+import { FAR_LAYERS, FAR_LAYERS_BYTES, FAR_LAYERS_SLICES, fullPainting, FAR_SPARE_BYTES } from './farLayers'
 import { FAR_VIEW_LIVE, FAR_VIEW_LOW_RATE, FAR_VIEW_PAINTED, type FarViewTier } from './contract'
 
 /**
@@ -54,7 +54,7 @@ export const archShimmer = defineParam({
  * How the painted tier's picture is painted: 1 with four samples a pixel, 0 with one sample in a
  * picture 1.4 times the size each way, smoothed down. It is painted a piece a frame, so either
  * way holds a few megabytes for a fifth of a second, under the 16 MB a phone may spend, and frees them when
- * it ends (`farViewPaintBytes`). Set by the quality level's row, which is 0 on the mobile profile.
+ * it ends (`farViewPaintBytes`). A phone always takes the light pass to keep both pictures under that limit.
  */
 export const archFarPaint = defineParam({
   id: 'arch.farPaint', label: 'World arch: painted far view, 1 four samples, 0 light', group: 'Graphics', scope: 'client',
@@ -93,15 +93,15 @@ export function farViewTier(value: number = archFarView.value): FarViewTier {
  * Bytes of GPU memory the far view's picture holds at a tier. Painted: the three layers, their light twice.
  * Low rate and live: the shown colour, and the many-sample colour and depth behind it.
  */
-export function farViewTargetBytes(tier: FarViewTier, openingAspect: number): number {
-  if (tier === FAR_VIEW_PAINTED) return FAR_LAYERS_WIDTH * FAR_LAYERS_HEIGHT * (FAR_LAYERS_BYTES + FAR_SPARE_BYTES)
+export function farViewTargetBytes(tier: FarViewTier, openingAspect: number, size = fullPainting): number {
+  if (tier === FAR_VIEW_PAINTED) return size.width * size.height * (FAR_LAYERS_BYTES + FAR_SPARE_BYTES)
   const w = farPlaneWidth(tier), h = Math.round(w / openingAspect)
   return w * h * (4 + FAR_PLANE_SAMPLES * 8)
 }
 
 /** Bytes held only while the layers are being painted, then freed: one slice's colour, distance and depth, at each sample, and with several samples the picture they resolve to. */
-export function farViewPaintBytes(paint: number = archFarPaint.value): number {
-  const wide = FAR_LAYERS_WIDTH / FAR_LAYERS_SLICES
-  if (paint >= 0.5) return wide * FAR_PAINT_ROWS * ((FAR_LAYERS_BYTES + 4) * FAR_PICTURE_SAMPLES + FAR_LAYERS_BYTES)
-  return Math.round(wide * FAR_PAINT_GROW) * Math.round(FAR_PAINT_ROWS * FAR_PAINT_GROW) * (FAR_LAYERS_BYTES + 4)
+export function farViewPaintBytes(paint: number = archFarPaint.value, size = fullPainting): number {
+  const wide = size.width / FAR_LAYERS_SLICES, rows = Math.max(...size.layers.map(l => l.rows))
+  if (!size.light && paint >= 0.5) return wide * rows * ((FAR_LAYERS_BYTES + 4) * FAR_PICTURE_SAMPLES + FAR_LAYERS_BYTES)
+  return Math.round(wide * FAR_PAINT_GROW) * Math.round(rows * FAR_PAINT_GROW) * (FAR_LAYERS_BYTES + 4)
 }

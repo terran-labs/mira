@@ -24,7 +24,7 @@
  * far terrain asks for them itself once the level is known, as it did before this change.
  */
 import { archSeatKey } from '../arch/archGround'
-import { groundKey, handWork } from './handWork'
+import { groundKey, handWork, hasHandWork } from './handWork'
 import { keepOutKey, scatterKey } from './scatter'
 import { type TerrainSettings, currentTerrainSettings } from './settings'
 import { type TerrainResult, WORKER_TIMEOUT_MS, requestTerrain } from './terrainWorkerClient'
@@ -34,9 +34,16 @@ import { type TerrainResult, WORKER_TIMEOUT_MS, requestTerrain } from './terrain
  * was made there by hand (#542). `work` unsaid is what the world in the parameters is made with.
  */
 export function terrainKey(seed: number, settings: TerrainSettings, work = handWork(settings)): string {
-  const planted = `${scatterKey(work.scatter)}${keepOutKey(work.keepOut)}`
-  const ground = groundKey(seed, settings, work.sculpt, work.paths, work.arch ?? null)
-  return ground + planted + (planted && work.arch ? `:arch ${archSeatKey(work.arch)}` : '')
+  return terrainKeys(seed, settings, work).worker
+}
+
+// The worker returns a site even on untouched ground. Once built, that ground can
+// stay put while reseatWorldArch checks whether the sea actually moved the ring.
+export function terrainKeys(seed: number, settings: TerrainSettings, work = handWork(settings)) {
+  const ground = groundKey(seed, settings, work.sculpt, work.paths, null)
+  const land = ground + scatterKey(work.scatter) + keepOutKey(work.keepOut)
+  const worker = work.arch ? `${land}:arch ${archSeatKey(work.arch)}` : land
+  return { worker, standing: work.arch && !hasHandWork(work) ? land : worker }
 }
 
 export interface BootTerrain {

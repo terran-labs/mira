@@ -2793,6 +2793,7 @@ export class Game {
     hasRenderPreset?(preset: AdjacentRenderPreset): boolean
     needsLiveBuild?(shedOverride?: number): boolean
   }) | null = null
+  get postConnected(): boolean { return this.postChain !== null }
   get drawnPostTier(): PostTier | undefined { return this.postChain ? this.postChain.drawnPostTier : 'off' }
 
   /**
