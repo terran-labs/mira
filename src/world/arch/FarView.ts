@@ -1038,7 +1038,7 @@ export class FarView {
     this.stepDay()
     // On entering a different world the old picture can be the ground we now stand on.
     // Finish just the new horizon before either face can be seen. Hills still shade in steps.
-    if (!this.ownQueue && this.phase === 'swap') {
+    if (!this.ownQueue && this.phase === 'swap' && (hidden || !this.replacingPlanet)) {
       while (this.daySteps) this.stepDay()
       this.horizon(keyOf(this.dest, this.given) + '@' + (this.hour ?? ''))
       this.dim = 1
@@ -1497,6 +1497,15 @@ export class FarView {
       else if (!this.still && this.fade >= 1 && !this.painting) this.showDay(true)
     }
     if (this.phase === 'swap') {
+      // A driver watching the directory change keeps the whole old day until the new one stands.
+      if (this.replacingPlanet) {
+        if (!arrived || !whole) return
+        this.skyKey = key
+        this.load()
+        this.haze = 0
+        this.phase = 'show'
+        return
+      }
       this.dim = toward(this.dim, 0.1, 5)
       if (this.dim <= 0.1 && whole) {
         // The destination's sky and horizon: instant, no terrain needed. Until the coarse copy brings
@@ -1538,9 +1547,14 @@ export class FarView {
     this.phase = 'wait'
   }
 
+  private get replacingPlanet(): boolean {
+    return this.phase === 'swap' && this.crossingIn === null && !this.fill && !!this.worldKey &&
+      this.dayShown?.dest.recipe === this.dest?.recipe && this.dayShown?.dest.seed !== this.dest?.seed
+  }
+
   /** The far arch's place in the world shown next: the stand-in's while one world gives way to another, the arriving ground's own from the moment it has come. */
   private nextSite(): ArchSite {
-    if (this.phase === 'swap') return this.given ?? STAND_IN
+    if (this.phase === 'swap' && !this.replacingPlanet) return this.given ?? STAND_IN
     return this.given ?? this.pendingWorld?.world.site ?? this.site ?? STAND_IN
   }
 

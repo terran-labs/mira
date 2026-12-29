@@ -777,7 +777,9 @@ describe('world arch far light', () => {
 })
 
 describe('world arch far ground', () => {
-  it('takes the free room immediately, keeping the picture only if the ground matches', () => {
+  for (const approaching of [false, true]) it(approaching
+    ? 'leaves an old planet for the free room’s sky as soon as the driver approaches'
+    : 'keeps the planet on show until the free room’s own ground and day are ready', () => {
     const first = { recipe: 'moon', seed: 7, nameSeed: 20, preferredRoom: 'public-moon#2' }
     const next = { recipe: 'moon', seed: 8, nameSeed: 21, preferredRoom: 'public-moon' }
     const queue = new FarWorldQueue()
@@ -792,15 +794,25 @@ describe('world arch far ground', () => {
       for (let i = 0; i < 20_000 && !view.settled; i++) frame()
       expect(view.ready).toBe(true)
       const site = arch.farSite()
-      view.crossingIn = 2
+      const old = view.farPlants
       view.setDestination(destinations[0] = next)
       expect(arch.destination()).toEqual(next)
       expect(arch.farSite()).toBe(null)
       expect(view.ready).toBe(false)
       frame()
+      expect(view.pictured).toEqual(first)
+      expect(view.farPlants).toBe(old)
+      if (approaching) {
+        view.crossingIn = 2
+        frame()
+        expect(view.pictured).toEqual(next)
+        expect(view.farPlants).toBe(null)
+      }
+      for (let i = 0; i < 20_000 && !view.ready; i++) {
+        if (!approaching && view.farPlants !== old) throw new Error('the old ground went away before its replacement')
+        frame()
+      }
       expect(view.pictured).toEqual(next)
-      expect(view.farPlants).toBe(null)
-      for (let i = 0; i < 20_000 && !view.ready; i++) frame()
       expect(view.ready).toBe(true)
       expect(arch.farSite()).not.toBe(site)
       const ground = view.farPlants
