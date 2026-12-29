@@ -54,6 +54,7 @@ export const DDGI_PROBE_STATE_SLEEPING = 1
 export const DDGI_PROBE_STATE_INSIDE_SOLID = 2
 
 export interface DdgiGpuState {
+  geometryReady: boolean
   readonly buffer: THREE.StorageBufferAttribute
   readonly data: Float32Array
   /** xyz = cascade 0 world min anchor, w = spacing */
@@ -80,6 +81,7 @@ const sharedBuffer = new THREE.StorageBufferAttribute(DDGI_TOTAL_VEC4S, 4)
 const sharedData = sharedBuffer.array as Float32Array
 
 export const ddgiGpuState: DdgiGpuState = {
+  geometryReady: false,
   buffer: sharedBuffer,
   data: sharedData,
   c0Anchor: new THREE.Vector4(0, 0, 0, DDGI_NEAR_SPACING_M),
@@ -508,3 +510,19 @@ export function sampleDdgiNode(worldPos: N = positionWorld, nWorld: N = vec3(0, 
     return evaluateTwoCascadeDdgi(worldPos, nWorld)
   })()
 }
+
+// Cave mouths are much narrower than the far grid. Fade to the passage lookup at
+// the near boundary and where a cell has no usable probes below a terrain roof.
+export const nearSkyOpenness = Fn(() => {
+  const up = vec3(0, 1, 0)
+  const view = normalize(cameraPosition.sub(positionWorld)).toVar()
+  const fade = cascadeFadeWeight(uC0Anchor, positionWorld, up, view).toVar()
+  const visibility = float(1).toVar()
+  If(fade.greaterThan(0), () => {
+    const near = sampleSingleCascade(uC0Anchor, uC0Scroll, uint(0), positionWorld, up, view) as N
+    If(near.w.greaterThanEqual(0), () => {
+      visibility.assign(mix(1, near.w, fade))
+    })
+  })
+  return visibility
+})

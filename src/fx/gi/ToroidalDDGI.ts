@@ -530,6 +530,7 @@ export class ToroidalDDGI implements System {
   }
 
   private releaseCompute() {
+    ddgiGpuState.geometryReady = false
     this.build?.abort()
     this.build = undefined
     this.tracer?.dispose()
@@ -586,6 +587,7 @@ export class ToroidalDDGI implements System {
       updated++
     }
     this.hitBuffer = undefined
+    if (updated > 0) ddgiGpuState.geometryReady = true
     return updated
   }
 

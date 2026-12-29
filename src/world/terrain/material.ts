@@ -81,6 +81,7 @@ import { useAdaptiveRoughEnvironment } from './vegBlend'
 import { levelNumber, presetCell, qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core/quality'
 import { flashSwitches } from '../../core/flashSwitches'
 import { sampleDdgiNode } from '../../fx/gi/ddgiNodes'
+import { occludeCaveReflections } from '../../fx/gi/caveReflections'
 import { ddgiCompiledEnabled, gfxDdgi } from '../../fx/gi/ddgiParams'
 
 const R = { group: 'Terrain', scope: 'client', default: 1, min: 0, max: 1, step: 0.01 } as const
@@ -3377,6 +3378,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.95, metalness: 0 })
   if (clipmap) setTerrainSkyHeight(material, clipmap.nativeHeight)
   useAdaptiveRoughEnvironment(material, 0.84)
+  occludeCaveReflections(material)
   const wrapPrePassOutputs = () => {
     material.colorNode = skipInNormalsPrePass(material.colorNode, vec3(0.5))
     material.roughnessNode = skipInNormalsPrePass(material.roughnessNode, float(1))

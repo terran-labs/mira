@@ -13,10 +13,12 @@
  */
 import { afterAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { uniform } from 'three/tsl'
+import { positionWorld, uniform, vec3 } from 'three/tsl'
 import { params } from '../../shared/params'
 import { presetFor, qualityLevel, qualityProfile, type QualityLevel } from '../../src/core/quality'
-import { pinnedParams, readFlashSwitches } from '../../src/core/flashSwitches'
+import { flashSwitches, pinnedParams, readFlashSwitches } from '../../src/core/flashSwitches'
+import { occludeCaveReflections } from '../../src/fx/gi/caveReflections'
+import { caveAccessAt } from '../../src/world/sky/terminatorNodes'
 import {
   DDGI_CASCADE_COUNT,
   DDGI_DIST_OFFSET,
@@ -143,6 +145,28 @@ function makeBaseSource(overrides: Partial<DdgiWorldSource> = {}): DdgiWorldSour
 }
 
 describe('2-cascade toroidal DDGI math, budgets, and physical bounce (#1339)', () => {
+  it('shares cave sky access with glossy reflections and strips the probe lookup on WebGL', () => {
+    const material = new THREE.MeshPhysicalNodeMaterial({ clearcoat: 1 })
+    material.envNode = vec3(1)
+    material.aoNode = caveAccessAt(positionWorld)
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(), material)
+    const before = buildWgsl(mesh).fragment
+    const previous = flashSwitches.ddgi1
+    try {
+      flashSwitches.ddgi1 = true
+      occludeCaveReflections(material)
+      const after = buildWgsl(mesh).fragment
+      const bindings = (s: string) => s.match(/:\s*(?:sampler|texture_\w+)/g) ?? []
+      expect(bindings(after)).toEqual(bindings(before))
+      expect(after).toContain('var<storage')
+      expect(buildWebgl2(mesh).fragment).not.toContain('samplerBuffer')
+    } finally {
+      flashSwitches.ddgi1 = previous
+      mesh.geometry.dispose()
+      material.dispose()
+    }
+  })
+
   it('discards delayed triangle hits when a planet changes during readback', async () => {
     const gi = new ToroidalDDGI()
     const source = makeBaseSource()
@@ -161,6 +185,7 @@ describe('2-cascade toroidal DDGI math, budgets, and physical bounce (#1339)', (
     await pending
     expect(disposed).toBe(true)
     expect(gi.step(100, 3, 0, source, 0).probesUpdated).toBe(0)
+    expect(ddgiGpuState.geometryReady).toBe(false)
     gi.dispose()
   })
 

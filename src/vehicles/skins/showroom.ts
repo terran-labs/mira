@@ -50,6 +50,7 @@ import { showroomLights } from './showroomLights'
 import { wearShadowFade } from '../shadowFade'
 import { DynamicMeshBatch } from './dynamicBatch'
 import { sampleDdgiNode } from '../../fx/gi/ddgiNodes'
+import { occludeCaveReflections } from '../../fx/gi/caveReflections'
 import { ddgiCompiledEnabled } from '../../fx/gi/ddgiParams'
 
 /**
@@ -1812,6 +1813,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   // Transparent showroom PBR parts (e.g. Jet ribbon windows, Cyber armored glass) fade inline in
   // Ride view instead of cloning a fallback shader per vehicle (#749, #782).
   if (material.transparent) applyInlineRideFade(material, 'alpha')
+  occludeCaveReflections(material)
   return material
 }
 
@@ -2102,6 +2104,7 @@ function buildGlass(source: Standard): T.Material {
   material.metalnessNode = float(.6)
   material.clearcoatNode = float(1)
   material.clearcoatRoughnessNode = float(.03)
+  occludeCaveReflections(material)
   return applyInlineRideFade(material, 'alpha')
 }
 

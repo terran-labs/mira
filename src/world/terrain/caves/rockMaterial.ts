@@ -14,6 +14,7 @@
 import * as THREE from 'three/webgpu'
 import { abs, attribute, cameraPosition, clamp, color, cos, diffuseColor, dot, float, Fn, fract, If, inverseSqrt, max, min, mix, normalGeometry, normalView, normalViewGeometry, normalWorld, normalWorldGeometry, positionLocal, positionViewDirection, positionWorld, renderGroup, select, sin, smoothstep, uniform, varying, vec2, vec3 } from 'three/tsl'
 import { fastNoise3 } from '../../../core/shaderF16'
+import { occludeCaveReflections } from '../../../fx/gi/caveReflections'
 import { applyCurve } from '../../curve'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../../core/quality'
@@ -209,6 +210,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   // A cave's walls span the air they are seen through: they keep the per-pixel air (#771).
   material.userData.airVolume = false
   useAdaptiveRoughEnvironment(material, 0.84)
+  if (!isArch) occludeCaveReflections(material)
   // Evaluate stone.gain at top level (stone.normal already requires stone's height unconditionally
   // for 2x2 quad derivatives) so Three.js r187 emits stoneLook strictly once across color,
   // roughness, and normal instead of re-emitting it inside each If/ElseIf branch.
