@@ -51,23 +51,46 @@ export function fanMaterials(mobile: boolean) {
   return { ...palette, dispose() { deferTextureDispose(stone); palette.dispose() } }
 }
 
-// Cross sections fan out from the hinge. The first coordinate sweeps round
-// the rim, the second crosses from the left cheek of the shell to the right.
-function surface(angle: number, side: number, p: T.Vector3) {
-  const span = cos(side), high = .5 + .5 * span * cos(angle)
-  const flute = (.5 + .5*cos(14*angle)) ** 1.6 * span * smooth(high,.095,.493)
-  const x = -.33*high + .79*span*sin(angle)*(.5 + .5*high)
-  const y = .983*high - .082*flute
-  const z = sin(side)*(.426 - .11*high)*(1 - .36*flute)
-  p.set(x, y, z)
-  return flute
+// The study lays the channels out at 28 * atan2(a*(.43+.57*y),y+.106).
+// Trace that angle back through the shell, from the foot over the rim
+// and down the other side. Each groove gets a continuous row of vertices.
+function rib(channel: number) {
+  const slope = Math.tan(channel*tau/28)
+  const across = (y: number) => slope*(y+.106)/(.43+.57*y)
+  const width2 = (y: number) => 4*y*(1-y) - across(y)**2
+  // The ray intersects the outline twice. Between them the cross section
+  // has two cheeks, one on either side of the carrier's spine.
+  function edge(outside: number) {
+    let inside = .145
+    for (let i=0; i<24; i++) {
+      const mid = (inside+outside)/2
+      if (width2(mid)>0) inside = mid
+      else outside = mid
+    }
+    return (inside+outside)/2
+  }
+  const bottom = edge(0), top = edge(1)
+  const wave = (.5 + .5*cos(tau*channel))**2.6
+  return (angle: number, p: T.Vector3) => {
+    // Put a few more rings near the rim, where the folds are deepest.
+    const t = .5 + .5*cos(angle) + .12*sin(angle)**2
+    const y = bottom + (top-bottom)*t, a = across(y)
+    const z = Math.abs(sin(angle))<1e-6 ? 0 : Math.sign(sin(angle))*Math.sqrt(Math.max(0,width2(y)))
+    const flute = wave*smooth(y,.04,.66)
+    p.set(
+      -.33*y + .59*a*(.46+.54*y),
+      1.036*y - .052*y*flute - .085*a*y,
+      z*(.421-.096*y)*(1-.19*flute),
+    )
+    return flute
+  }
 }
 
-/** A point on the leading rib. This is a vertex of every level, so
- * fingertips keep their purchase even as a carrier changes detail. */
-export function shellContact(side: number) {
+// The pad on the leading rib is a vertex of every detail level. The wrist
+// and the other fingers follow this same arc in the moving shell frame.
+export function shellContact(side: number, offset = 0, down = 0) {
   const p = new T.Vector3()
-  surface(PI/2, side*PI/3, p)
+  rib(2.5+offset)(side*(PI/2+down),p)
   return p
 }
 
@@ -78,15 +101,16 @@ export function fanShell(seed: number, mobile: boolean) {
   const tint = gem.clone().offsetHSL(((seed >>> 8) % 101 - 50) * .0006, 0, 0)
   const rim = color(0xffc46b), ink = tint.clone().multiplyScalar(.044)
   const sky = color(0x4d526d)
-  // Keep four samples round each flute even on the last silhouette.
-  const sizes = [mobile ? [72,12] : [96,24], [56,12], [56,6]]
-  return sizes.map(([cols, rows], level) => {
+  const sizes = [mobile ? [8,16] : [10,32], [6,12], [4,8]]
+  return sizes.map(([steps,cols], level) => {
     const positions: number[] = [], colors: number[] = [], uvs: number[] = [], faces: number[] = []
     const p = new T.Vector3()
-    for (let j=0; j<=rows; j++) {
-      const lat = PI*(j/rows - .5)
+    const end = 4*steps+1
+    for (let j=-end; j<=end; j++) {
+      const channel = Math.abs(j)===end ? Math.sign(j)*4.2 : j/steps
+      const trace = rib(channel)
       for (let i=0; i<cols; i++) {
-        const a = tau*i/cols, flute = surface(a,lat,p)
+        const flute = trace(tau*i/cols,p)
         const shell = mix(ink,tint, .02 + .58*p.y + .16*sin(6*p.x + p.y) - .38*flute)
         const vein = smooth(flute,.77,.967)
         const c = mix(shell,rim, vein*.48 + .21*(1-smooth(p.y,.05,.19)))
@@ -98,11 +122,15 @@ export function fanShell(seed: number, mobile: boolean) {
         } else uvs.push(.66 + .68*p.x,.1 + .85*p.y)
         positions.push(p.x,p.y,p.z)
         colors.push(c.r,c.g,c.b)
-        if (j === rows) continue
-        const k = j*cols+i, next = j*cols+(i+1)%cols
-        if (j) faces.push(k,k+cols,next)
-        if (j<rows-1) faces.push(next,k+cols,next+cols)
+        if (j === end) continue
+        const k = (j+end)*cols+i, next = (j+end)*cols+(i+1)%cols
+        faces.push(k,next,k+cols,next,next+cols,k+cols)
       }
+    }
+    // Close the two ends of the foot below the last visible groove.
+    for (const base of [0,2*end*cols]) for (let i=1; i<cols-1; i++) {
+      if (base) faces.push(base,base+i,base+i+1)
+      else faces.push(0,i+1,i)
     }
     const g = new T.BufferGeometry()
     g.setAttribute('position', new T.Float32BufferAttribute(positions,3))
@@ -110,10 +138,6 @@ export function fanShell(seed: number, mobile: boolean) {
     g.setAttribute('uv', new T.Float32BufferAttribute(uvs,2))
     g.setIndex(faces)
     g.computeVertexNormals()
-    // Collapse the duplicate pole normals onto the side tangent plane.
-    for (const j of [0,rows]) for (let i=0; i<cols; i++) {
-      g.attributes.normal.setXYZ(j*cols+i,0,0,j ? 1 : -1)
-    }
     return g
   })
 }

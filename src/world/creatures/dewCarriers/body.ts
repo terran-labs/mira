@@ -54,7 +54,9 @@ function arm(frame: T.Group, chest: T.Group, shell: T.Group, side: number) {
   const lower = joint(upper,'elbow'), foot = joint(lower,'palm')
   const palm = { upper, lower, foot }
   const rest = shellContact(side)
-  const pad = V(-.092,.145,-side*.091)
+  const heel = shellContact(side,0,.385)
+  heel.z += side*.065
+  const pad = rest.clone().sub(heel)
   const spec = { upper:.276, lower:.364, fore:true }
   const goal = { at:V(), turn:new T.Quaternion(), pole:V(.83,-.67,side*.98), pad }
   const origin = V()
@@ -76,23 +78,27 @@ function arm(frame: T.Group, chest: T.Group, shell: T.Group, side: number) {
       { bone:lower, at:elbow, way:forearm, soft:.105 },
       { bone:foot, at:wrist.clone().lerp(elbow,.14), way:forearm, soft:.087 },
     ])
-    const base = wrist.clone().addScaledVector(pad,.28)
+    function onRib(offset: number, down: number, radius: number) {
+      const p = shellContact(side,offset,down).sub(heel).add(wrist)
+      p.z += side*radius
+      return p
+    }
+    const base = onRib(0,.253,.055)
     body.over(skin).limb(hole,[
       at(shoulder.clone().lerp(elbow,.41),.076), at(shoulder.clone().lerp(elbow,.78),.074),
       at(elbow,.073), at(elbow.clone().lerp(wrist,.19),.065),
       at(elbow.clone().lerp(wrist,.68),.055), at(wrist,.058), at(base,.064),
-      at(wrist.clone().lerp(base,1.8),.024),
+      at(onRib(0,.19,.04),.031),
     ],(_,h,s,t) => mix(clay,apricot,smooth(t,.37,.97)),{ rings:9,axis:[1,0,0] })
     body.over(fixed(frame,foot))
     for (const k of [-1,0,1]) {
-      const tip = wrist.clone().add(pad)
-      tip.x += k*.067
-      tip.y += .024*k - .031*k*k
-      tip.z += side*(.016 + .026*k*k)
-      const knuckle = base.clone().lerp(tip,.46)
-      knuckle.z += side*.025
-      body.loft([at(base,.028),at(knuckle,.022),at(tip,.021),at(tip.clone().lerp(knuckle,-.24),.008)],
-        sand,{rings:6,near:true})
+      const tip = .045*k*k
+      body.loft([
+        at(onRib(.2*k,.28,.05),.026),
+        at(onRib(.26*k,.151,.029),.021),
+        at(onRib(.27*k,tip,.016),.019),
+        at(onRib(.27*k,tip-.032,.014),.008),
+      ],sand,{rings:6,near:true})
     }
   }
   return { touch, sculpt, hole, palm:foot, rest, pad }
