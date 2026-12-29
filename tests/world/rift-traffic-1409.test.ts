@@ -10,6 +10,10 @@ import { roomSeconds } from '../../src/core/clock'
 import { together } from '../../src/world/riftTraffic/colony'
 import { Mesh } from 'three/webgpu'
 import { makeFleet } from '../../src/world/riftTraffic/fleet'
+import { SpaceBaseSystem } from '../../src/world/architecture/SpaceBaseSystem'
+import { makeTown } from '../../src/world/architecture/riftColony'
+import { lookout } from '../../src/world/riftTraffic/tour'
+import { wrapDelta } from '../../shared/wrap'
 import type { HeightSampler } from '../../src/world/terrain/sampler'
 
 const line=Array.from({length:201},(_,i)=>({x:i*5,z:0}))
@@ -20,6 +24,21 @@ const fleet=(now=0)=>traffic(lane,2048,()=>0,now)
 const dt=1/60
 
 describe('Rift traffic',()=>{
+  it('keeps heading and speed across the map edge and the end of a lap',()=>{
+    // A road around the planet crosses the seam once per lap. The final
+    // point belongs to a different copy of the map from the first one.
+    const points=[0, 500, 1000, -900, -500].map(x=>({x,z:0}))
+    const circuit=new Lane(lane.plan,{points,townStop:1,portStop:3},2048)
+    expect(circuit.length).toBe(2048)
+    for(const edge of [1024,circuit.length]){
+      const before=circuit.pose(edge-.1,()=>0)
+      const after=circuit.pose(edge+.1,()=>0)
+      expect(wrapDelta(before.x,after.x,2048)).toBeCloseTo(.2)
+      expect(before.dx).toBeCloseTo(1)
+      expect(after.dx).toBeCloseTo(1)
+    }
+  })
+
   it('leaves room to pass the parked Cyber on the town deck',()=>{
     const bay=fleet().trucks[10].pose
     for(let d=-30;d<=30;d+=.25){
@@ -131,6 +150,41 @@ it('keeps a solid queue clear of an overturned chassis and releases every body o
     world.free()
   }
 },15000)
+
+it('borrows base materials before any base is built and follows the correct level of the spiral',async()=>{
+  await initPhysics()
+  const world=createWorld(0), scene=new Scene(), camera=new PerspectiveCamera()
+  const ground={data:{seed:1,size:2048,spaceBases:[]},heightAt:()=>0} as unknown as HeightSampler
+  const bases=new SpaceBaseSystem(scene,world,ground,camera,false,true)
+  const materials=bases.colonyMaterials
+  const released:string[]=[]
+  for(const [name,material] of Object.entries(materials)){
+    material.addEventListener('dispose',()=>released.push(name))
+  }
+  try {
+    const town=makeTown({game:{scene,camera,world},ground,plan:lane.plan,materials})
+    try {
+      const used=[...town.meshes()].map(m=>m.material)
+      expect(used).toContain(materials.solid)
+      expect(used).toContain(materials.glass)
+      const hill=new Lane(lane.plan,lookout(town.roads),2048,5)
+      let previous=hill.pose(0,(x,z,y)=>town.roadHeight(x,z,y)??0)
+      for(let i=1;i<hill.length;i++){
+        const p=hill.sample(i), y=town.roadHeight(p.x,p.z,p.y)
+        expect(y).toBeDefined()
+        const vehicle=hill.pose(i,(x,z,level)=>town.roadHeight(x,z,level)??0)
+        expect(Math.abs(vehicle.y-previous.y)).toBeLessThan(1)
+        previous=vehicle
+      }
+    } finally { town.dispose() }
+    expect(released).toEqual([])
+    expect(scene.getObjectByName('Spoke town')).toBeUndefined()
+  } finally {
+    bases.dispose()
+    world.free()
+  }
+  expect(released.sort()).toEqual(['glass','solid'])
+})
 
 it('prepares every site mesh and advances both sites before releasing them on departure',()=>{
   const seen:string[]=[]
