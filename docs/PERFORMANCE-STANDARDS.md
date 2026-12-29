@@ -229,7 +229,7 @@ Water's optics (`water.opticalLook`, issue #442, 8 December 2026; graduated to d
 
 The path-based water optics (#631) reuse the existing colour and depth copies on eligible WebGPU paths. The surface reads the centre depth before bending the sample. The direct path uses the same absorption law with terrain depth and live vehicle bounds, without either copy. The change adds no pass, draw or render target.
 
-Underwater horizons (#1584). The sky, seabed and both wave undersides use the same light along the drawn ray. The phone surface runs the existing five samples of shaft light only on the submerged side when caustics are active. The Mire's distant glow comes from the same camera depth as the sky. The phone keeps its single blended draw and uses the existing reflection sample in the shallows. No new pass, texture or sampler. Frame cost on a phone has not been measured.
+Underwater horizons (#1584). The phone blends the wave underside over the water column already drawn behind it. The same share of light survives as on a submerged ridge, so the surface needs no second shaft calculation. The sky and seabed share downwelling daylight and the Mire's distant glow. The phone keeps its single blended draw and uses the existing reflection sample in the shallows. No new pass, texture or sampler. Frame cost on a phone has not been measured.
 
 Fog continuity (#647, #652) uses the existing fog evaluation. The bank depth skips zero contributions and retains thin positive ones. Height haze bounds the haze-only veil, and the grazing weight confines foreground haze reduction to shallow sight lines.
 

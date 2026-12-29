@@ -91,9 +91,13 @@ export function openWaterLight(viewY: T.Node<'float'>, sunY: T.Node<'float'>, sh
   return downwelling.add(1).mul(shafts.add(1))
 }
 
-/** Local light gives way to the open column over the same last tenth as the bed. */
+/** Surface contrast remaining after the water column, including the soft last tenth. */
+export function submergedContrast(kept: T.Node<'float'>) {
+  return kept.mul(smoothstep(0, 0.1, kept))
+}
+
 export function submergedColour(incident: T.Node<'vec3'>, open: T.Node<'vec3'>, kept: T.Node<'float'>, emerges?: T.Node<'bool'>) {
-  const residual = kept.mul(smoothstep(0, 0.1, kept))
+  const residual = submergedContrast(kept)
   return mix(open, incident, emerges ? select(emerges, kept, residual) : residual)
 }
 
@@ -591,7 +595,6 @@ export class Underwater {
         })
         return openWaterLight(view.y, sunDirection.y, shafts)
       }
-      const farTint = includeMire ? tint.rgb.add(this.farGlow) : tint.rgb
       const node = Fn((builder) => {
       const mat = builder.material as T.Material & { isSpriteNodeMaterial?: boolean; isMeshBasicNodeMaterial?: boolean; isMeshBasicMaterial?: boolean; isPointsNodeMaterial?: boolean }
       // Air is shared even when a material uses the simpler liquid model.
@@ -616,13 +619,12 @@ export class Underwater {
           If(wet.greaterThan(0), () => {
             const distance = max(positionView.dot(positionView), 1e-10).sqrt().toVar()
             const keep = exp(distance.mul(extinction).negate()).toVar()
-            // Only the phone water sheet takes this path. It replaces the sky at
-            // grazing angles, so a flat tint here silhouettes the entire seabed.
+            // On the phone the draw behind the sheet already carries the water
+            // column, including shafts and the Mire's glow. Blend the interface
+            // over it with the same remaining contrast as a submerged ridge.
             if (includeWater && waterSurfaceMaterials.has(mat)) {
-              const ray = cameraWorldMatrix.mul(vec4(positionView, 0)).xyz.div(distance).toVar()
-              const open = farTint.mul(columnLight(ray, distance))
-              const absorbed = source.rgb.mul(mix(tintHue, vec3(1), keep))
-              result.rgb.assign(mix(source.rgb, submergedColour(absorbed, open, keep), undersideHaze()))
+              result.rgb.mulAssign(mix(tintHue, vec3(1), keep))
+              result.a.mulAssign(submergedContrast(keep))
               return
             }
             const scatter = tint.rgb.mul(float(1).sub(keep))

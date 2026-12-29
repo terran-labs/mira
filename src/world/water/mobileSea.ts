@@ -874,21 +874,13 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
         const waterOp = callWaterOpacity(float(0), foamOp, path, extinction, opticalGrazing)
         const alpha = max(waterOp.mul(shoreClear), foamOp).mul(riverFade.x).mul(inAirSurface).toConst()
         out.assign(vec4(body.add(shine), alpha))
-        // The bed transmits through shallow water, but the reflection is at
-        // the surface. Keep its Fresnel share until the wet edge itself ends.
-        if (!lead) If(uIsSea.and(alpha.lessThan(0.999)), () => {
-          const cover = shoreClear.mul(inAirSurface).toConst()
-          const whole = mix(alpha, max(cover, alpha), fresnel).toConst()
-          out.assign(vec4(body.mul(alpha).add(shine.mul(max(cover, alpha))).div(whole.max(0.002)), whole))
-        })
-        // Clear shallow water has little body to blend, and its shine is not body: fading both
-        // together left a stream over its stones with no surface at all. Keep the shine whole.
-        if (!lead) If(uIsRiver.and(settle.lessThan(0.99)), () => {
-          const cover = riverFade.y.mul(inAirSurface).mul(stream).toConst()
+        // The reflection stays on the surface even where the bed shows through.
+        if (!lead) If(uIsSea.and(alpha.lessThan(0.999)).or(uIsRiver.and(settle.lessThan(0.99))), () => {
+          const cover = select(uIsSea, shoreClear, riverFade.y.mul(stream)).mul(inAirSurface).toConst()
           const veil = max(fresnel, shine.y.min(0.9)).mul(cover)
           // The stones are drawn only near the camera (riverBed.ts). Past them the water's own colour
           // closes over the bed, as it does at a low angle anyway, and no turf shows through.
-          const deep = max(alpha, cover.mul(dist.mul(0.06).sub(1.9).clamp(0, 0.9))).toConst()
+          const deep = select(uIsSea, alpha, max(alpha, cover.mul(dist.mul(0.06).sub(1.9).clamp(0, 0.9)))).toConst()
           const whole = mix(deep, float(1), veil).toConst()
           out.assign(vec4(body.mul(deep).add(shine.mul(max(cover, deep))).div(whole.max(0.002)), whole))
         })
