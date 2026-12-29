@@ -40,11 +40,14 @@ export function townLanding(ground:HeightSampler, town:Point, road:Point[], bloc
   const margin=10+8+ground.data.cell*Math.SQRT2+1
   // The surveyed town reserves this one cylinder through its roofline.
   const sides=axis===undefined?[26,-26,36,-36,48,-48,60,-60]:[30]
-  for(const reach of axis===undefined?[125,136,148]:[125])for(const side of sides){
+  for(const reach of axis===undefined?[148,136,125]:[125])for(const side of sides){
     const x=wrapCoord(town.x+reach*Math.sin(yaw)+side*Math.cos(yaw),size)
     const z=wrapCoord(town.z+reach*Math.cos(yaw)-side*Math.sin(yaw),size)
     if(blocked(x,z,16)||road.some(p=>wrapDistance(p.x,p.z,x,z,size)<margin))continue
     const pad=surface(ground.data,{x,z},10)
+    // The pad's grading skirt also has to fit outside the last houses.
+    if(axis===undefined && Math.hypot(reach,side)<130 &&
+      Math.abs(pad.centre.y-ground.heightAt(town.x,town.z))>6)continue
     if(pad.relief<=MAX_CUT_FILL)return pad
   }
 }

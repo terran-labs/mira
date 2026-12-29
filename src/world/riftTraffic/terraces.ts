@@ -76,7 +76,7 @@ export function terraces(data: TerrainData, town: Point, yaw: number,
     const natural=data.heights[k]
     // The public town uses the surveyed three benches. Blend their
     // changes of level across the street instead of cutting vertical steps.
-    const blend=(d:number)=>Math.max(0,Math.min(1,.5+d/24))
+    const blend=(d:number)=>Math.max(0,Math.min(1,.5+d/30))
     const target=axis===undefined ? (low+high)/2 : 18.84-.78*blend(x+64)-2.42*blend(x-44)
     const floor=lower[i]>upper[i] ? (lower[i]+upper[i])/2 : Math.min(upper[i],Math.max(lower[i],target))
     const y=Math.max(natural-MAX_CUT_FILL,Math.min(natural+MAX_CUT_FILL,floor))
