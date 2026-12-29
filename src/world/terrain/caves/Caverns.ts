@@ -2125,19 +2125,18 @@ export class Caverns implements System {
     return this.sampler.data.settings.look !== LOOK_GLACIAL && resolvedQualityProfile() === 'mobile' && qualityLevel.value <= 2
   }
 
-  /** Where the player lands, or stands while a new level is prepared. Set by the owner of the game (#1130). */
-  landing?: () => { readonly x: number; readonly z: number } | null
+  /** Where the player may land, or stands while a new level is prepared. Set by the owner of the game (#1130). */
+  landings?: () => readonly { readonly x: number; readonly z: number }[]
   /** Whether the first second or so of play is over (`Game.landingSettled`). Unset: nothing waits. */
   settled?: () => boolean
   /** The landing is inside a cave's ring: its full detail, with the finds, is built for the fall and seen in it. */
   private caveByLanding(): boolean {
-    const at = this.landing?.()
-    return !!at && this.caveWithin(at.x, at.z, PLAYER_RING)
+    return (this.landings?.() ?? []).some(at => this.caveWithin(at.x, at.z, PLAYER_RING))
   }
   private poolByLanding(): boolean {
-    const at = this.landing?.(), { caverns, size } = this.sampler.data
-    return !!at && !seaFrozen() && (caverns ?? []).some(({ mineralPool: p }) => !!p
-      && wrapDelta(at.x, p.x, size) ** 2 + wrapDelta(at.z, p.z, size) ** 2 < POOL_BY_LANDING ** 2)
+    const { caverns, size } = this.sampler.data
+    return !seaFrozen() && (this.landings?.() ?? []).some(at => (caverns ?? []).some(({ mineralPool: p }) => !!p
+      && wrapDelta(at.x, p.x, size) ** 2 + wrapDelta(at.z, p.z, size) ** 2 < POOL_BY_LANDING ** 2))
   }
   private caveWithin(x: number, z: number, ring: number): boolean {
     const { caverns, size } = this.sampler.data

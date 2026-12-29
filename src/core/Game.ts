@@ -1196,9 +1196,7 @@ export class Game {
     if (this.ownSpeed() > FAST_LANDING) return left
     // Offline, the vehicle still stands on the pad. Keep both possible landings
     // covered until the room and the terrain have settled the restore.
-    for (const system of this.systems) {
-      const at = system.pendingResume?.()
-      if (!at) continue
+    for (const at of this.pendingResumes()) {
       if (Math.hypot(...at.v) > FAST_LANDING) return left
       eyes.push(new THREE.Vector3(...at.p))
     }
@@ -1211,6 +1209,13 @@ export class Game {
       }
     }
     return left
+  }
+  /** Saved poses still to be restored: a second possible landing beside the one the vehicle stands on. */
+  *pendingResumes(): Iterable<{ p: number[]; v: number[] }> {
+    for (const system of this.systems) {
+      const at = system.pendingResume?.()
+      if (at) yield at
+    }
   }
   /** Metres a second of the own vehicle. */
   private ownSpeed(): number {
