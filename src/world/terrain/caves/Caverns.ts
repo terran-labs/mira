@@ -458,9 +458,11 @@ const BANK_TILT = 0.6, BANK_REACH = 5
 const LIP_TURN = 4, LIP_WANDER = 0.45
 /**
  * How far the border between the hill's ground and the cave's stone wanders on its way in, as a share of the throat, and over
- * how many metres. By the depth alone it ran dead straight across the floor of every mouth and round its arch (#1364).
+ * how many metres. By the depth alone it ran dead straight across the floor of every mouth and round its arch (#1364). In a
+ * wide throat it wanders over longer waves (`FRONT_EVEN` throats), never faster than the way in: with 5 m everywhere it
+ * turned back on itself, which left loose pieces of dark hill rock on Glacial's cave walls and a spur of snow on the floor.
  */
-const FRONT_WANDER = 0.8, FRONT_SPAN = 5
+const FRONT_WANDER = 0.8, FRONT_SPAN = 5, FRONT_EVEN = 1.5
 /** The least way behind that border over which the stone still takes on the hill's colour, metres. On a steep wall it changed within one triangle (#1364). */
 const FRONT_BLEND = 3
 /** The same on a cave's floor, where dark grass gives way to pale rock. */
@@ -507,7 +509,7 @@ function* buildSplitRockGeometries(
   // tunnel daylight reaches farther past the crown than in a tight bore.
   const covered = (placement.exitPortal ?? placement.length) - placement.portal
   const throat = Math.min(placement.tunnelHalf * 1.25, Math.max(1, covered * 0.22))
-  const local = { s: 0, t: 0 }, wayIn = new Float32Array(baseCount)
+  const local = { s: 0, t: 0 }, wayIn = new Float32Array(baseCount), wave = Math.max(FRONT_SPAN, FRONT_EVEN * throat)
   let anyOuter = false
   for (let i = 0; i < baseCount; i++) {
     if (i % MESH_BATCH === 0) yield
@@ -522,7 +524,7 @@ function* buildSplitRockGeometries(
       wayIn[i] = depth
       if (depth > 0) {
         const x = rk.positions[i * 3] + wx, y = rk.positions[i * 3 + 1], z = rk.positions[i * 3 + 2] + wz
-        depth += throat * FRONT_WANDER * smoothstep(0, 0.6 * throat, depth) * perlin((x + 0.7 * y) / FRONT_SPAN, (z - 0.6 * y) / FRONT_SPAN, 1364)
+        depth += throat * FRONT_WANDER * smoothstep(0, 0.6 * throat, depth) * perlin((x + 0.7 * y) / wave, (z - 0.6 * y) / wave, 1364)
       }
       const open = OUTER_ROCK_ISO * (2 - Math.max(0, depth) / throat)
       s = Math.max(s, stoneWall ? Math.min(open, 2 * OUTER_ROCK_ISO * smoothstep(0.25, 0.7, rk.normals[i * 3 + 1])) : open)

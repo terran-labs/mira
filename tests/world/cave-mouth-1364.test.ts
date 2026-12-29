@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import type { World } from '@dimforge/rapier3d-compat'
+import { createWorld, initPhysics } from '../../src/core/physics'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
 import { Caverns } from '../../src/world/terrain/caves/Caverns'
@@ -95,5 +96,26 @@ it('closes the Desert brow and keeps cave light off the shared terrain edge', ()
     clip.dispose()
     rock.dispose()
     look.dispose()
+  }
+})
+
+it("ends a wide mouth's hill ground in one line, with no loose piece of it on the cave's walls or floor", async () => {
+  // The border wandered faster than the way in and turned back on itself: a slab of dark hill rock stood in the pale snow of
+  // this wall, and a spur of the hill's snow lay across the floor (#1364).
+  await initPhysics()
+  const data = generateTerrain(526290, settingsForRecipe(planetById('ice')!))
+  sealSeam(data)
+  data.caverns = [data.caverns!.find(v => Math.hypot(v.x - 646.9, v.z - 761.3) < 40)!]
+  applyRealHoleOpenings(data)
+  const look = createTerrainMaterial(), rock = createCaveRock(look), clip = new THREE.MeshStandardNodeMaterial(), world = createWorld(9.81)
+  const caves = new Caverns(new THREE.Scene(), world, new HeightSampler(data), undefined, look, rock, false, false, () => clip)
+  try {
+    const lip = [...caves.precompileMeshes()].find(m => m.name === 'cavern-outer-rock-1m')!.geometry, idx = lip.getIndex()!
+    const piece = Array.from({ length: lip.getAttribute('position').count }, (_, i) => i)
+    const root = (i: number): number => { while (piece[i] !== i) i = piece[i] = piece[piece[i]]; return i }
+    for (let i = 0; i < idx.count; i += 3) for (const k of [1, 2]) piece[root(idx.getX(i + k))] = root(idx.getX(i))
+    expect(new Set(piece.map((_, i) => root(i))).size).toBe(1)
+  } finally {
+    caves.dispose(); clip.dispose(); rock.dispose(); look.dispose(); world.free()
   }
 })
