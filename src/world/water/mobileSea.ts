@@ -42,7 +42,7 @@ import { ICE_WAVE_BLEND } from '../terrain/alpineIce'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import type { WaterMode, WaterSurface, WaveSource } from './surface'
 import { calmLakeOptics, clearLakeOptics } from './calmOptics'
-import { MOBILE_CAPILLARY_OCTAVES, capillarySlope, waterCapillary } from './capillary'
+import { MOBILE_CAPILLARY_OCTAVES, MOBILE_CAPILLARY_REACH, capillarySlope, mobileOceanSlope, waterCapillary } from './capillary'
 import { createCanopyBed } from './canopyBed'
 import { undersideLighting, undersideRippleSlope, undersideShade } from './underside'
 import { caveSkyAccess } from '../terrain/caves/skyAccessNodes'
@@ -602,15 +602,9 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
             })
           }
         })
-        // Two crossed capillary waves bend the same reflection and sun normal.
-        // Reuse the foam noise for phase warp. Each train vanishes at four pixels
-        // per wavelength, before the grazing reflection can alias (#1584).
-        if (!calm && !lead) If(uIsSea.and(frontFacing).and(footprint.lessThan(0.275)), () => {
-          const phase = along.mul(vec2(5.69, 13.56)).add(across.mul(vec2(0.46, -3.32)))
-            .sub(seaNoiseTime.mul(vec2(7.49, 11.71))).add(sharedNoise.mul(vec2(2.2, -3.1)))
-          const keep = smoothstep(vec2(4), vec2(8), invFootprint.mul(vec2(1.1, 0.45)))
-          const wave = cos(phase).mul(keep).mul(capillaryGainU).toConst()
-          windSlope.addAssign(vec2(dot(wave, vec2(0.11, 0.097)), dot(wave, vec2(0.009, -0.024))))
+        // Break up the reflection, Fresnel and sun together before computing their slope derivatives (#1584).
+        if (!calm && !lead) If(uIsSea.and(frontFacing).and(footprint.lessThan(MOBILE_CAPILLARY_REACH)), () => {
+          windSlope.addAssign(mobileOceanSlope(along, across, seaNoiseTime, sharedNoise, invFootprint, capillaryGainU))
         })
         sx.addAssign(windSlope.x.mul(seaWindDir.x).sub(windSlope.y.mul(seaWindDir.y)).mul(detailShare))
         sz.addAssign(windSlope.x.mul(seaWindDir.y).add(windSlope.y.mul(seaWindDir.x)).mul(detailShare))

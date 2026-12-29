@@ -8,9 +8,9 @@
  * pixel spans a quarter of its wavelength, so far water never shimmers.
  *
  * Calm water gets them whole; rivers some; the open sea less as its wind rises, keeping its swell.
- * A few ALU a pixel, desktop water only (surface.ts); phones draw mobileSea.ts.
+ * Mobile oceans share the desktop wavelengths and reuse the foam noise to bend the crests.
  */
-import { Fn, cos, float, sin, smoothstep, vec2 } from 'three/tsl'
+import { Fn, cos, dot, float, sin, smoothstep, vec2, vec3 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -43,6 +43,25 @@ export const MOBILE_CAPILLARY_OCTAVES: readonly CapillaryOctave[] = [
   { wavelength: 0.41, slope: 0.032, turn: 0.42 },
   { wavelength: 0.73, slope: 0.028, turn: -0.54 },
 ]
+
+// Pack the three desktop trains along and across the wind at shader construction.
+// Round coefficients before emitting WGSL to keep the phone shader compact.
+const pack = (value: (o: CapillaryOctave, k: number) => number) => {
+  const lane = (o: CapillaryOctave) => Number(value(o, 2 * Math.PI / o.wavelength).toFixed(4))
+  return vec3(lane(CAPILLARY_OCTAVES[0]), lane(CAPILLARY_OCTAVES[1]), lane(CAPILLARY_OCTAVES[2]))
+}
+export const MOBILE_CAPILLARY_REACH = Math.max(...CAPILLARY_OCTAVES.map(o => o.wavelength)) / 4
+
+/** Ocean slopes in wind coordinates. Only the near, air-facing surface evaluates these. */
+export function mobileOceanSlope(along: N, across: N, clock: N, noise: N, invFootprint: N, gain: N) {
+  const phase = pack((o, k) => k * Math.cos(o.turn)).mul(along)
+    .add(pack((o, k) => k * Math.sin(o.turn)).mul(across))
+    .sub(pack((_, k) => Math.sqrt(9.81 * k + 0.000074 * k ** 3)).mul(clock))
+    .add(vec3(10, -8, 5).mul(noise))
+  const keep = smoothstep(vec3(4), vec3(8), pack(o => o.wavelength).mul(invFootprint))
+  const wave = cos(phase).mul(keep).mul(gain).toConst()
+  return vec2(dot(wave, pack(o => o.slope * Math.cos(o.turn))), dot(wave, pack(o => o.slope * Math.sin(o.turn))))
+}
 
 /**
  * The capillary slope (d height / dx, d height / dz) at world `xz`, for a wind toward `wind`
