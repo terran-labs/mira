@@ -237,6 +237,9 @@ export function leanSunSpecular(p: LeanSunSpecInputs): THREE.Node<'vec3'> {
  */
 const leanReflectTiltF16 = wgslFn(`fn leanReflectTiltF16(n:vec3<f32>,v:vec3<f32>,c:vec3<f32>,s:f32)->vec3<f32>{if(s<=0.001){return n;}let h=v.x*v.x+v.z*v.z;if(h<=1e-6){return n;}let i=inverseSqrt(h);let x=v.x*i;let z=v.z*i;let g=sqrt(max(x*x*max(c.x,1e-5)+z*z*max(c.y,1e-5)+2.0*x*z*c.z,1e-6));let t=${LEAN_REFLECT_TILT.toFixed(4)}*g*(1.0-smoothstep(0.0,2.5,max(v.y,0.002)/(1.41421356*g)))*s;return normalize(n+vec3<f32>(x*t,0.0,z*t));}`)
 
+/** Shared WGSL LEAN sun-glitter body snippet reused by both leanSunSpecF16 and mobileSeaSunF16. */
+export const LEAN_SUN_WGSL_BODY = `let r=l+v+vec3<f32>(0.0,1e-4,0.0);let H=r*inverseSqrt(max(dot(r,r),1e-12));if(H.y>0.002){let d=vec2<f32>(-H.x,-H.z)/max(H.y,0.002)-s;let x=max(c.x,1e-5);let z=max(c.y,1e-5);let mo=sqrt(x*z)*0.98;let q=clamp(c.z,-mo,mo);let dt=max(x*z-q*q,1e-10);let e=(d.x*d.x*z-2.0*d.x*d.y*q+d.y*d.y*x)/dt;if(e<=24.0){let h2=H.y*H.y;let Dm=exp(-0.5*e)/(6.2831853*sqrt(dt)*max(h2*h2,1e-6));var lm:f32=1.0;for(var k:u32=0u;k<2u;k++){let u=select(l,v,k==0u);let w=u.x*u.x+u.z*u.z;var g=0.5*(x+z);if(w>1e-6){let i=inverseSqrt(w);let ax=u.x*i;let az=u.z*i;g=max(ax*ax*x+az*az*z+2.0*ax*az*q,1e-7);}let a=max(u.y,0.002)*inverseSqrt(max(2.0*g,1e-7));if(a<1.6){lm+=(1.0-1.259*a+0.396*a*a)/max(3.535*a+2.181*a*a,1e-5);}}let f1=1.0h-f16(max(dot(v,H),0.0));let f2=f1*f1;let Fh=0.02h+0.98h*f2*f2*f1;let gn=min(f32(Fh)*Dm/(lm*4.0*max(v.y,0.02))*m*sm,cp)*im;o+=vec3<f16>(sc)*f16(gn);}}`
+
 const leanReflectTiltTsl = Fn(([normal, viewDir, cov, strength]: [N, N, N, N]) => {
   const out = vec3(normal).toVar()
   If(strength.greaterThan(0.001), () => {
