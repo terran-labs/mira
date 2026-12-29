@@ -12,7 +12,7 @@ import { resolveRoads } from '../roadLanding'
 import { harness } from '../../../../tests/vehicles2/harness'
 import { followRoute, resample, type P } from '../../../../tests/world/spaceBaseDriver'
 import { buildColonySolidBuffer } from './paint'
-import { colonyStudy } from './masses'
+import { buildTown } from './masses'
 import { roadY, type Ground } from './roads'
 
 const recipe = planetById('ares')!
@@ -31,7 +31,6 @@ function site(seed: number) {
   const sampler = new HeightSampler(data)
   const [cx,cz,yaw,level] = seed === 102488
     ? [-588,-736,Math.atan2(144,52),18.06] : [-904,356,2.8,24]
-  const cliff = seed === 102488 ? Math.PI*37.5/180-yaw : 1.26
   const c = Math.cos(yaw), s = Math.sin(yaw)
   const ground: Ground = (x,z) => sampler.heightAt(cx+c*x+s*z,cz+c*z-s*x)-level
   const verts: number[] = [], faces: number[] = []
@@ -52,7 +51,7 @@ function site(seed: number) {
     out.z = s*nx+c*out.z
     return out
   }
-  return { ground, cliff, attach, normalAt }
+  return { ground, attach, normalAt }
 }
 
 function routes(plan: SpaceBasePlan, ground: Ground) {
@@ -104,62 +103,61 @@ function checkTracks(world: RAPIER.World, route: P[], ground: Ground) {
 for (const seed of [102488,558900]) describe('Rift '+seed, () => {
   let terrain: ReturnType<typeof site>
   beforeAll(() => { terrain = site(seed) })
-  for (const look of ['glass','canyon','spokes','mix'] as const) {
-    it(look+' has finite indexed meshes within the settlement budget', () => {
-      const housingCounts = new Set<number>()
-      for (const lod of ['near','middle','far'] as const) {
-        const built = colonyStudy(look,terrain.ground,terrain.cliff,lod,false,seed===102488)
-        const buffers = [buildColonySolidBuffer(built),buildGlassBuffer(built)!]
-        housingCounts.add(built.addedHomes)
-        const paint = buffers[0].getAttribute('aPaint')
-        // A whole facade that glows like a lamp obliterates its windows at dusk.
-        let start = 0
-        for (const role of OPAQUE_ARCH_ROLES) {
-          const end = start+built.meshes[role].positions.length/3
-          if (role==='shell' || role==='accent') {
-            const limit = role==='accent' ? end-6*built.spillQuads : end
-            for (let i=start;i<limit;i++) {
-              const part = SPACE_BASE_PARTS[Math.round(255*paint.getW(i))]
-              if (part.surface[2]!==0) throw new Error('Self-lit cladding on '+role)
-            }
-          }
-          start = end
-        }
-        let triangles = 0, draws = 0
-        for (const buffer of buffers) {
-          const position = buffer.getAttribute('position')
-          for (const attribute of Object.values(buffer.attributes)) expect(attribute.array.every(Number.isFinite)).toBe(true)
-          const index = buffer.getIndex()!
-          expect(index.array.every(i => i<position.count)).toBe(true)
-          triangles += index.count/3
-          draws += Math.max(1,buffer.groups.length)
-          buffer.dispose()
-        }
-        expect(triangles).toBe(built.triangleCount)
-        expect(triangles).toBeLessThanOrEqual(lod === 'near' ? 145000 : lod === 'middle' ? 50000 : 40000)
-        expect(draws).toBe(2)
-      }
-      expect(housingCounts.size).toBe(1)
-    })
+  const look = 'Spoke town'
+  const run = seed===102488 ? 152 : 96
+  it(look+' has finite indexed meshes within the settlement budget', () => {
 
-    it(look+' carries the Leviathan from every approach to the hub and up any lookout', () => {
-      const built = colonyStudy(look,terrain.ground,terrain.cliff,'near',true,seed===102488)
-      expect(auditStructureClearance(built.plan)).toEqual([])
-      expect(built.collider.vertices.every(Number.isFinite)).toBe(true)
-      const paths = routes(built.plan,terrain.ground)
-      expect(paths.length).toBe(look === 'spokes' || look === 'mix' ? 4 : 3)
-      for (const path of paths) for (const route of [path,[...path].reverse()]) {
-        const h = harness(gravity,false)
-        try {
-          Object.assign(h.terrain,{ heightAt: terrain.ground, normalAt: terrain.normalAt })
-          terrain.attach(h.world)
-          attachSpaceBaseCollider(h.world,built,origin,0)
-          h.world.step()
-          if (route===path) checkTracks(h.world,path,terrain.ground)
-          const error = followRoute(h,route,look,'cyber',3,gravity)
-          expect.soft(error,look+' from '+route[0]+' to '+route.at(-1)).toBeNull()
-        } finally { h.world.free() }
+    for (const lod of ['near','middle','far'] as const) {
+      const built = buildTown(terrain.ground,lod,run)
+      const buffers = [buildColonySolidBuffer(built),buildGlassBuffer(built)!]
+      if (built.garden) buffers.push(built.garden)
+      const paint = buffers[0].getAttribute('aPaint')
+      // A whole facade that glows like a lamp obliterates its windows at dusk.
+      let start = 0
+      for (const role of OPAQUE_ARCH_ROLES) {
+        const end = start+built.meshes[role].positions.length/3
+        if (role==='shell' || role==='accent') {
+          const limit = role==='accent' ? end-6*built.spillQuads : end
+          for (let i=start;i<limit;i++) {
+            const part = SPACE_BASE_PARTS[Math.round(255*paint.getW(i))]
+            if (part.surface[2]!==0) throw new Error('Self-lit cladding on '+role)
+          }
+        }
+        start = end
       }
-    })
-  }
+      let triangles = 0, draws = 0
+      for (const buffer of buffers) {
+        const position = buffer.getAttribute('position')
+        for (const attribute of Object.values(buffer.attributes)) expect(attribute.array.every(Number.isFinite)).toBe(true)
+        const index = buffer.getIndex()!
+        expect(index.array.every(i => i<position.count)).toBe(true)
+        triangles += index.count/3
+        draws += Math.max(1,buffer.groups.length)
+        buffer.dispose()
+      }
+      expect(triangles).toBe(built.triangleCount)
+      expect(triangles).toBeLessThanOrEqual(lod === 'near' ? 145000 : lod === 'middle' ? 50000 : 40000)
+      expect(draws).toBe(lod==='near' ? 3 : 2)
+    }
+  })
+
+  it(look+' carries the Leviathan from every approach to the hub and up any lookout', () => {
+    const built = buildTown(terrain.ground,'near',run,true)
+    expect(auditStructureClearance(built.plan)).toEqual([])
+    expect(built.collider.vertices.every(Number.isFinite)).toBe(true)
+    const paths = routes(built.plan,terrain.ground)
+    expect(paths.length).toBe(4)
+    for (const path of paths) for (const route of [path,[...path].reverse()]) {
+      const h = harness(gravity,false)
+      try {
+        Object.assign(h.terrain,{ heightAt: terrain.ground, normalAt: terrain.normalAt })
+        terrain.attach(h.world)
+        attachSpaceBaseCollider(h.world,built,origin,0)
+        h.world.step()
+        if (route===path) checkTracks(h.world,path,terrain.ground)
+        const error = followRoute(h,route,look,'cyber',3,gravity)
+        expect.soft(error,look+' from '+route[0]+' to '+route.at(-1)).toBeNull()
+      } finally { h.world.free() }
+    }
+  })
 })

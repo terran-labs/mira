@@ -1,9 +1,8 @@
-import type { MeshStandardNodeMaterial, Node } from 'three/webgpu'
-import { smoothstep, positionLocal } from 'three/tsl'
+import type { BufferGeometry } from 'three/webgpu'
 import { buildMergedSolidBuffer, OPAQUE_ARCH_ROLES, type BuiltSpaceBase } from '../meshBuilder'
 import type { Point } from './roads'
 
-export type ColonyGeometry = BuiltSpaceBase & { spillQuads: number; addedHomes: number }
+export type ColonyGeometry = BuiltSpaceBase & { spillQuads: number; garden?: BufferGeometry }
 export type Spill = [Point, Point, Point, Point]
 
 /**
@@ -50,17 +49,4 @@ export function buildColonySolidBuffer(built: ColonyGeometry) {
     else paint.setXYZW(i,0.81,0.78,0.74,earth)
   }
   return geometry
-}
-
-/** Share this one derivative of the railhead glass across all three tiers.
- * Retain its sky reflection and night controls. The spring line of the
- * main canopy catches more window light than the panes above it. */
-export function colonyGlass(source: MeshStandardNodeMaterial) {
-  const glass = source.clone()
-  glass.name = 'rift-colony-glass'
-  glass.forceSinglePass = true
-  const rim = smoothstep(0.0,12.0,positionLocal.y.sub(24).abs()).oneMinus()
-  if (source.emissiveNode) glass.emissiveNode = (source.emissiveNode as Node<'vec3'>).mul(rim.mul(0.14).add(0.29))
-  if (source.opacityNode) glass.opacityNode = (source.opacityNode as Node<'float'>).mul(0.78)
-  return glass
 }

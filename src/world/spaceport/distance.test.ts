@@ -35,6 +35,16 @@ it('covers every draw before use, batches distant towers and skips hidden poses'
     expect(view(160, 0)).toHaveLength(9)
     expect(view(67, 0)).toHaveLength(9)
     for (t of [1193, 1199, 0, 51, 302]) view(110, 0)
+    const wake = scene.getObjectByName('Upper air wake')!
+    for (t of [1152, 319]) {
+      view(680, 0)
+      expect(wake.visible).toBe(true)
+      view(900, 1000)
+      expect(wake.visible).toBe(false)
+    }
+    t = 6
+    view(110, 0)
+    expect(wake.visible).toBe(false)
     expect(scene.getObjectsByProperty('isLight', true)).toHaveLength(0)
   } finally {
     vi.restoreAllMocks()
