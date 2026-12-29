@@ -1358,6 +1358,7 @@ export class ProceduralTerrain implements Terrain {
         if (this.lastRenderQuality) this.setRenderQuality(this.lastRenderQuality)
         return
       }
+      if (id === 'world.gravity' && worldArch.value) queueMicrotask(() => { void this.reseatWorldArch() })
       // The sea kind only recolours: no regeneration.
       if (id === worldSeaKind.def.id || id === waterSeaFrozen.def.id) {
         this.lightLake()
@@ -2455,7 +2456,7 @@ export class ProceduralTerrain implements Terrain {
             // A host can move the ring by moving the sea without requesting new heights.
             // Drop the parked window and ice. The ordinary swap uses the sea as it now stands.
             const now = archSeaNow()
-            if (now.level !== sea.level || now.frozen !== sea.frozen) break
+            if (now.level !== sea.level || now.frozen !== sea.frozen || now.grade !== sea.grade) break
           }
         } finally {
           if (this.finishPart === cancel) this.finishPart = undefined
@@ -3882,7 +3883,7 @@ export class ProceduralTerrain implements Terrain {
   }
 
   /**
-   * The sea has come to rest at another level, frozen or thawed. Where the arch would now stand
+   * The sea has moved, frozen or thawed, or gravity changed the climb a vehicle can make. Where the arch would now stand
    * somewhere else, rebuild the world with it there: a player who joins later finds it there, and
    * two players in one world must drive at one arch. The place is looked for a little a frame: whoever is
    * driving meanwhile must not feel a host's hand on the sea.
@@ -3892,7 +3893,7 @@ export class ProceduralTerrain implements Terrain {
     const settled = (): boolean => this.worldArchSite() !== null && !this.disposed && !this.pending && !this.replacing && this.building === 0
     if (!settled()) return
     const sea = archSeaNow(), was = this.worldArchSea
-    if (was && was.level === sea.level && was.frozen === sea.frozen) return
+    if (was && was.level === sea.level && was.frozen === sea.frozen && was.grade === sea.grade) return
     this.worldArchSea = sea
     // The generator has the original ground and knows which edits the new site must hold back.
     if (this.data.shaped) { this.reshape(); return }

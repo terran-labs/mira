@@ -46,6 +46,7 @@ import { HeightSampler } from '../terrain/sampler'
 import { isLandlocked } from '../terrain/settings'
 import { materializationPointOf } from '../terrain/spawn'
 import { ARCH_APPROACH, ARCH_FOOTPRINT_RADIUS, ARCH_RUNOUT, archFootprintRadiusFor } from './archClearing'
+import { wayRoundSteps } from './archWayRound'
 import {
   ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_OPENING_HEIGHT, ARCH_RAMP_MAX_LENGTH, ARCH_RAMP_SLOPE, ARCH_RING_CENTRE, ARCH_RING_RADIUS,
   archCausewayFoot, archShore, type ArchSite,
@@ -182,6 +183,8 @@ export interface ArchGround {
   readonly size: number
   /** Spacing of the underlying terrain triangles, where the ground is a heightfield. */
   readonly cell?: number
+  /** Steepest climb from rest for the way round. */
+  readonly grade?: number
   /** The landing (the materialization pad): its place and the heading an arrival faces. */
   readonly landing: { readonly x: number; readonly z: number; readonly heading: number }
   /** The drivable surface at (x, z): the ground, or the ice sheet where the sea is frozen. */
@@ -202,6 +205,7 @@ export interface ArchGround {
 export interface ArchSea {
   readonly level: number
   readonly frozen: boolean
+  readonly grade?: number
 }
 
 /** What the strict search of the nearer ring met, for reports and tests. Never read by the game. */
@@ -402,7 +406,7 @@ export function archGroundOf(data: TerrainData, sea: ArchSea): ArchGround {
   const invCell = 1 / data.cell
   const roadDist = data.roadDist
   return {
-    size, cell: data.cell,
+    size, cell: data.cell, grade: sea.grade,
     landing,
     standing,
     heightAt(x, z) {
@@ -837,12 +841,13 @@ export function* archSiteSteps(ground: ArchGround, recipe: string, seed: number,
   const originZ = Math.round(lz) + (hash32(salt, 2, 0) % LATTICE)
 
   const trial: Candidate = { x: 0, z: 0, nx: 0, nz: 1, lx: 0, lz: 1, dist: 0, sill: 0, groundY: 0, wet: false, score: Infinity, onLine: 0, crest: 0, outlook: 0, shows: 0, blocked: false }
-  const best: Candidate = { ...trial }
+  // Four alternatives in the same stage. Keep ties in the order the old search met them.
+  const keep = 5, ranked: Candidate[] = []
   let found: Stage | null = null, looked = 0
   for (const stage of STAGES) {
     yield
     // Every place and turn of the ring, those that cost least by position alone first: a good site is
-    // met early, and the search ends where position alone costs more than the best one found.
+    // met early, and the search ends where position alone costs more than the last one kept.
     const reachCells = Math.ceil(stage.far / LATTICE) + 1
     const xs: number[] = [], zs: number[] = [], ties: number[] = [], costs: number[] = []
     // By whole points of cost, each put in order only when the search comes to it: the far stage has a hundred thousand.
@@ -868,12 +873,27 @@ export function* archSiteSteps(ground: ArchGround, recipe: string, seed: number,
       if (blocked[place]) continue
       if (++looked % PLACES_A_STEP === 0) yield
       // A hair of slack: a score adds the same terms in another order.
-      if (costs[at] - 1e-9 >= best.score) break search
-      const score = consider(ground, stage, turn, xs[place], zs[place], ties[place], faceX, faceZ, trial, best.score, stage === STAGES[0] && turn === 0 ? tally : undefined)
-      if (score < best.score) Object.assign(best, trial)
+      const beat = ranked.length < keep ? Infinity : ranked[keep - 1].score
+      if (costs[at] - 1e-9 >= beat) break search
+      const score = consider(ground, stage, turn, xs[place], zs[place], ties[place], faceX, faceZ, trial, beat, stage === STAGES[0] && turn === 0 ? tally : undefined)
+      if (score < beat) {
+        ranked.push({ ...trial })
+        ranked.sort((a, b) => a.score - b.score)
+        if (ranked.length > keep) ranked.pop()
+      }
       if (trial.blocked) blocked[place] = 1
     }
-    if (best.score < Infinity) { found = stage; break }
+    if (ranked.length) { found = stage; break }
+  }
+  // Prefer the original winner. If none has a short way round, keep it for the longer drive.
+  let best = ranked[0] ?? { ...trial }
+  for (const place of ranked) {
+    yield
+    place.sill = deckSill(ground, place)
+    if (yield* wayRoundSteps(ground, wrapCoord(place.x, size), wrapCoord(place.z, size), place.nx, place.nz, place.sill, place.wet)) {
+      best = place
+      break
+    }
   }
   if (!found) {
     // No finite ground anywhere in reach (a broken world): stand it ahead of the landing.
@@ -885,8 +905,8 @@ export function* archSiteSteps(ground: ArchGround, recipe: string, seed: number,
     best.wet = l > base
     best.sill = best.wet ? l + ARCH_WET_FREEBOARD : base
     best.groundY = base
+    best.sill = deckSill(ground, best)
   }
-  best.sill = deckSill(ground, best)
   /** The ground so far straight out from the place chosen, in front of it (1) or behind it (-1), over its deck. */
   const outward = (sign: 1 | -1) => (out: number): number => {
     const h = ground.heightAt(best.x + best.nx * out * sign, best.z + best.nz * out * sign)
