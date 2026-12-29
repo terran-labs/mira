@@ -2074,12 +2074,16 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             })
           })
         }
-        const ruts = invHermite(d.sub(RUT_HALF_TRACK).add(m.mul(0.12)).abs(), 0.25, 1 / 0.45).mul(nearTex).mul(rutFade)
+        // One pair per lane. Keep the compact tread and its feathered
+        // edges within the same distance field all the way to 66 m.
+        const ruts = (marsPass
+          ? invHermite(d.sub(RUT_HALF_TRACK).add(m.mul(0.045)).abs(), 0.13, 1 / 0.24)
+          : invHermite(d.sub(RUT_HALF_TRACK).add(m.mul(0.12)).abs(), 0.25, 1 / 0.45)).mul(nearTex).mul(rutFade)
         const stone = roadWeather ? max(float(slab), float(roadWeather.x).mul(0.9)) : slab
         const rutOnStone = marsPass ? ruts : ruts.mul(float(1).sub(slab.mul(0.6)))
         const tyreShade = roadWeather ? rutOnStone.mul(float(1).sub(roadWeather.x.mul(1.45).min(1))) : rutOnStone
         out.assign(vec4(
-          stone,
+          marsPass ? stone.mul(smoothstep(2.6, 4.2, d)) : stone,
           stoneShade,
           (marsPass
             ? invHermite(d.add(m.mul(0.42)).add(f.mul(0.16)), 3.8, 1 / 1.8)
@@ -2362,15 +2366,24 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       outCol.assign(mix(outCol, stone, pat.z))
     }
     const passCol = () => {
+      if (marsPass) {
+        // Keep the bedrock patches on the verge. The pale dry crown and
+        // pressed wheel lines follow the lane, even on a shaded bend.
+        const crown = invHermite(d, 0.32, 1 / 0.55).mul(nearTex)
+        const fines = mix(routePal.passDark, routePal.passLight, f.mul(0.16).add(m.mul(0.09)).add(0.54))
+        const packed = mix(fines, routePal.bedrockDark, pat.x.mul(0.55))
+        const tread = float(1).add(crown.mul(0.19)).sub(pat.w.mul(0.54))
+        outCol.assign(mix(outCol, packed.mul(tread), pat.z))
+        return
+      }
       const growthAmt = meadowAmt.mul(routeParams.x).clamp(0, 1.25).toVar()
       // Compacted biome mineral gravel: two tones of fines with lighter pebbles standing out.
       const fines = mix(routePal.passDark, routePal.passLight, grainTone).mul(grit.mul(0.2).add(1))
-      // The grey pebble highlights read as frost against Rift's red dust.
-      const gravel = marsPass ? fines : fines.add(hermite(grit, 0.25, 4).mul(0.035))
+      const gravel = fines.add(hermite(grit, 0.25, 4).mul(0.035))
       // Where traffic has worn through: exposed underlying biome bedrock with soft edges.
       const bedrock = mix(routePal.bedrockDark, routePal.bedrockLight, hermite(m, -0.4, 1.25)).mul(grit.mul(0.07).add(1))
       const surface = mix(gravel, bedrock, pat.x.mul(0.85)).toVar()
-      surface.assign(surface.mul(float(1).sub(pat.w.mul(marsPass ? 0.42 : 0.3))))
+      surface.assign(surface.mul(float(1).sub(pat.w.mul(0.3))))
       // A strip of turf/moss between the ruts on vegetated worlds.
       const crown = invHermite(d.add(m.mul(0.25)), 0.3, 1 / 0.55).mul(nearTex).mul(growthAmt).mul(float(1).sub(pat.x))
         .mul(hermite(m.add(f.mul(0.6)).add(grit.mul(0.6)), -0.35, 1 / 0.6))
@@ -2767,8 +2780,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   // The two swept lanes are 7.2 m apart. Keep the wind pattern outside
   // both lanes even where the colour of loose dust shows through the track.
   const marsLoose = smoothstep(3.9, 5.7, roadDist)
-  const marsCut = smoothstep(0.055, 0.18, marsSurface.x)
-    .mul(invHermite(roadDist, 14, 1 / 10)).toVar()
+  // Use the same broad slope for the light and the sandstone. The face
+  // derivative below only vetoes ripples, never chooses the rock colour.
+  const marsCut = smoothstep(0.024, 0.098, marsSurface.x.add(mid.mul(0.018)))
+    .mul(smoothstep(3.9, 5.7, roadDist)).mul(invHermite(roadDistVtx, 16, 1 / 8)).toVar()
   const makeMarsSignal = (curSnow: GroundNode | null, curRock: GroundNode, pavedNode: GroundNode): GroundNode => Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
     // An interpolated normal at a rim can point up on a steep triangle.
@@ -3274,6 +3289,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const ms = curMarsSignal.toVar()
           const notRoad = float(1).sub(paved).mul(float(1).sub(curSnow)).toVar()
           const slopeM = marsSurface.x
+          // Use the existing filtered grain, including the hand-sized
+          // octave on phones. Worn strips hold less grit than the crown.
+          const closeDust = invHermite(camDist, 8, 1 / 7).mul(invHermite(slopeM, 0.04, 1 / 0.1))
+          const pressed = withRouteLook ? curLookPat.w.mul(curLookPat.z) : rut
+          out.mulAssign(float(1).add(curCloseGrain.y.mul(closeDust).mul(float(0.62).sub(pressed.mul(0.4)))))
           // 1. Directional aeolian ripples: warm sunlit ochre dust crests vs deeper oxidized hematite troughs.
           const ochre = color(MARS_COLORS.ochreCrest)
           const hemTrough = color(MARS_COLORS.hematiteTrough)
@@ -3927,6 +3947,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         const ms = curMarsSignal.toVar()
         // Sharp-crested wind ripples and megaripples (pre-antialiased in marsSignal.x).
         height.addAssign(ms.x.mul(2.35))
+        if (withRouteLook) {
+          const groove = curLookPat.w.mul(curLookPat.z).mul(invHermite(roadDist, 1.6, 1 / 0.6))
+          height.subAssign(groove.mul(0.025).mul(resolved(1.8)).mul(uDetail))
+        }
         // Stepped sedimentary terrace ledges, vertical joints, and close-up fractured sandstone relief.
         const wallRock = max(max(cliff, marsSurface.y), marsCut)
         marsWallRelief(height, wallRock, dist, { p: marsBedPoint, pN, big, mid, fine, ms, worldFoot, resolved }, marsSurface.z)

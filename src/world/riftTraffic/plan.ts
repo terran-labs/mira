@@ -19,6 +19,8 @@ import { apron, surface, townLanding, type Pad } from './apron'
 import { canonical, distance, offset, routes, type Point } from './tracks'
 
 export interface TrafficPlan {
+  /** Original grid indices where grading removed at least two metres of rock. */
+  deepCuts?: Uint32Array
   town: Pad & { yaw: number }
   port: Pad
   townPad: Pad
@@ -170,11 +172,17 @@ function grade(data: TerrainData, ground: HeightSampler, path: Point[], protect:
   sealSeam(staged)
   const check=new HeightSampler(staged)
   if(!drivable(check,points))return false
+  // Keep only the exposed cuts for shading. The original hill is lost
+  // when the accepted heights replace it below.
+  const cuts: number[] = []
+  for (let i = 0; i < heights.length; i++) {
+    if (roadDist[i] <= 20 && data.heights[i] - heights[i] >= 2) cuts.push(i)
+  }
   data.heights.set(heights)
   for(let i=0;i<heights.length;i++)if(roadDist[i]<64)data.roadDist[i]=Math.min(data.roadDist[i],roadDist[i])
   data.roads.push(...roads)
   sealSeam(data)
-  return true
+  return Uint32Array.from(cuts)
 }
 
 /** After the cave roofs and pads are final, use exactly the same ground
@@ -233,10 +241,11 @@ export function planTraffic(data: TerrainData, sea: number): TrafficPlan | undef
     if (!route) continue
     const pad=townLanding(ground,targets.town,route.points,clearanceBlocked)
     if(!pad)continue
-    if(!grade(data,ground,route.points,(x,z)=>occupied(x,z,6)||blocked(x,z,1),
-      port,pad,targets.town,route.yaw))continue
+    const deepCuts = grade(data,ground,route.points,(x,z)=>occupied(x,z,6)||blocked(x,z,1),
+      port,pad,targets.town,route.yaw)
+    if (!deepCuts) continue
     const town={...targets.town,yaw:route.yaw,y:ground.heightAt(targets.town.x,targets.town.z)}
-    return {town,port:port.centre,townPad:pad.centre,solar:canonical(route.solar,size),
+    return {town,deepCuts,port:port.centre,townPad:pad.centre,solar:canonical(route.solar,size),
       points:route.points,portStop:route.port,townStop:route.town,rocks}
   }
   function clearanceBlocked(x:number,z:number,r:number) {

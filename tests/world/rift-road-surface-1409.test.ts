@@ -56,3 +56,23 @@ it('smooths the exposed bank without shifting the road, its shoulder or the coll
     if (Math.abs(x) <= 20) expect(after[k]).not.toBe(before[k])
   }
 })
+
+it('filters the light across an excavated bank at the seam without moving the floor', () => {
+  const n = 16, row = n + 1
+  const heights = Float32Array.from({ length: row ** 2 }, (_, i) =>
+    8 * (i % row) + [0, 3, 0, -3][Math.floor(i / row) % 4])
+  const roadDist = heights.map((_, i) => Math.abs(i % row - 5) * 4)
+  const data = { resolution: row, size: n * 4, cell: 4, heights, roadDist,
+    volcanic: new Float32Array(row ** 2), riftTraffic: {} } as TerrainData
+  const before = packClipmap(data)
+  data.riftTraffic!.deepCuts = Uint32Array.of(7 + row * (n - 1))
+  const after = packClipmap(data)
+  const zTilt = (packed: number) => Math.abs(((packed % SMOOTH_FLAG) >> 10) - 511.5)
+  expect(zTilt(after[7 * 4 + 3])).toBeLessThan(zTilt(before[7 * 4 + 3]))
+  for (let k = 0; k < after.length; k++) {
+    if (after[k] === before[k]) continue
+    expect(k % 4).toBe(3)
+    expect(after[k] & SMOOTH_FLAG).toBe(SMOOTH_FLAG)
+    expect(roadDist[Math.floor(k / 4) + Math.floor(k / (4 * n))]).toBeGreaterThan(ROAD_WIDTH / 2)
+  }
+})

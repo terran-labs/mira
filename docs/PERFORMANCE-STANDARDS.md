@@ -1119,6 +1119,9 @@ Rift keeps the truck lanes on the physics grid. The road texture rounds the bend
 Beyond the packed strip and shoulder, steep banks can use the existing bicubic terrain surface.
 Triangles under arrival seats retain their original smoothing, including across the map seam.
 The near-road exclusion for fine displacement stays in place.
+The grader retains the indices of deep cuts on Rift. The clipmap filters the normals there
+across five grid samples in each direction. Lighting and rock cover share that slope.
+The tracks use the existing road distance and close grain, with no extra texture or pass.
 
 The survey checks low floors first and ranks the two walls by their elevation. Among views within
 three degrees of the strongest score it favours a wall visible on a phone. A turn of up to twelve

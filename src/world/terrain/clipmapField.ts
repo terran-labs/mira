@@ -36,6 +36,41 @@ export const HOLE_FLAG = 2 ** 22
 export const HOLE_SINK = 40
 interface PackedClipmap { rgba: Float32Array; relief: number; cells: ReturnType<typeof insetHoleCells> | null }
 
+// The lights and the rock cover read the same normal. Fit it across the
+// whole bank beside a deep cut, including the lip just beyond the excavation.
+// Run before adding the micro and inset bits. Welded vertices, flat ledges
+// and the road itself have no smoothing flag inside the road exclusion.
+function shadeCuts(data: TerrainData, rgba: Float32Array, cuts: Uint32Array) {
+  const { heights, resolution: row, roadDist } = data
+  const n = row - 1
+  const wrap = (i: number) => (i + n) % n
+  const banks = new Set<number>()
+  for (const index of cuts) {
+    const cx = index % row, cz = Math.floor(index / row)
+    for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) {
+      const x = wrap(cx + i), z = wrap(cz + j)
+      if (roadDist[z * row + x] <= 20 && rgba[4 * (z * n + x) + 3] >= SMOOTH_FLAG) banks.add(z * n + x)
+    }
+  }
+  // Separable derivative of a binomial blur. A linear ramp reproduces
+  // the original two-cell difference exactly, even across the tile seam.
+  const weights = [1, 4, 6, 4, 1]
+  for (const k of banks) {
+    const x = k % n, z = Math.floor(k / n)
+    let dx = 0, dz = 0
+    for (let i = -2; i <= 2; i++) {
+      const r = wrap(z + i) * row, c = wrap(x + i)
+      dx += weights[i + 2] * (heights[r + wrap(x - 2)] - heights[r + wrap(x + 2)]
+        + 2 * (heights[r + wrap(x - 1)] - heights[r + wrap(x + 1)]))
+      dz += weights[i + 2] * (heights[wrap(z - 2) * row + c] - heights[wrap(z + 2) * row + c]
+        + 2 * (heights[wrap(z - 1) * row + c] - heights[wrap(z + 1) * row + c]))
+    }
+    const half = (NORMAL_RANGE - 1) / 2
+    const scale = half / (Math.abs(dx) + 128 * data.cell + Math.abs(dz))
+    rgba[4 * k + 3] = SMOOTH_FLAG + Math.round(half + dx * scale) + NORMAL_RANGE * Math.round(half + dz * scale)
+  }
+}
+
 function packClipmapWithRelief(data: TerrainData, cavity = false, holes = false): PackedClipmap {
   return drain(packClipmapSteps(data, cavity, holes))
 }
@@ -314,6 +349,7 @@ function* packClipmapSteps(data: TerrainData, cavity: boolean, holes: boolean): 
   for (let i = n * row, end = heights.length; i < end; i++) {
     if (heights[i] > top) top = heights[i]
   }
+  if (data.riftTraffic?.deepCuts?.length) shadeCuts(data, rgba, data.riftTraffic.deepCuts)
   for (let i = 0, k = 3, len = excluded.length; i < len; i++, k += 4) if (!excluded[i]) rgba[k] += MICRO_FLAG
   yield
   const cells = holes ? insetHoleCells(data) : null
@@ -779,7 +815,10 @@ export class ClipmapField {
             const dSdx = cubic(drM1, dr0, dr1, dr2, f.y).mul(this.invCell)
             const dSdz = cubicDeriv(rM1, r0, r1, r2, f.y).mul(this.invCell)
             const bicubicN: GroundNode = vec3(float(dSdx).negate(), float(1), float(dSdz).negate()).normalize()
-            n.assign(mix(n.normalize(), bicubicN, steep))
+            // Only Rift permits smoothing within 20 m. Retain the bank
+            // normal there instead of reintroducing each triangle's slope.
+            const natural = hermite(sample.z, 14 * ROAD_STEPS, 1 / (5 * ROAD_STEPS))
+            n.assign(mix(n.normalize(), bicubicN, steep.mul(natural)))
           })
         })
       })
