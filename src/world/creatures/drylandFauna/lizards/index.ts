@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { uniform } from 'three/tsl'
+import { attribute, uniform } from 'three/tsl'
 import { faunaDetail, faunaRange } from '../../../../../shared/faunaParams'
 import { nearestImage, wrapDistance } from '../../../../../shared/wrap'
 import { flashSwitches } from '../../../../core/flashSwitches'
@@ -643,7 +643,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     standIns=courtStandIns(top,mobile,materials)
     // For as long as anybody may ride here, though the slope be dug away today.
     if (laid.slides.size) {
-      sand=edgeSand(top,materials.stone,drawn,mobile)
+      sand=edgeSand(top,materials.pieces,drawn,mobile)
       tracks=surfTrail(top,drawn,mobile,ctx.drawnGround)
       tracks.mesh.material.opacity=1
       drop.push(sand.dispose,tracks.dispose)
@@ -652,7 +652,9 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     for (const g of groups) g.batch.standIn(top,palette.fur,palette.polished,!mobile,32,drawn)
     if (!compiled) {
       const mask=lodDitherKeep(arrival)
-      for (const m of [palette.fur,palette.polished,materials.stone,materials.wood,...paddles.meshes.map(m=>m.material)])
+      // Stone fades already include arrival. Other pieces carry a steady 1.
+      materials.pieces.maskNode=lodDitherKeep(attribute<'float'>('lodFade','float').min(arrival))
+      for (const m of [palette.fur,palette.polished,...paddles.meshes.map(m=>m.material)])
         m.maskNode=mask
       for (const mesh of [sand?.shade,...groups.map(g=>g.batch.groundMesh)]) {
         if (!mesh) continue
