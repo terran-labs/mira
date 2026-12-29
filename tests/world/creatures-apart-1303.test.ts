@@ -1,4 +1,5 @@
-import { expect, it } from 'vitest'
+import { beforeAll, expect, it } from 'vitest'
+import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { CREATURE_PLANS, CREATURE_VISIT, toQuarters } from '../../shared/creatureEvents'
 import { creatureTrip } from '../../src/world/creatures/events'
 import { drain } from '../../src/core/sliced'
@@ -13,7 +14,7 @@ import { foxAt, newBody, newFoxPose, newPenguinPose, newSealPose, penguinAt, sea
 import { bodiesOverlap, planCreatures } from '../../src/world/creatures/plan'
 import { creaturePose, creatureStanding, newCreaturePose } from '../../src/world/creatures/pose'
 import { advanceVisit, visitSteps, visitPose, type CreatureVisit } from '../../src/world/creatures/visit'
-import { evaluateRiverOtterPose, newAquaticPose, resolveFreshwaterHabitat } from '../../src/world/creatures/worldFauna/lakeHabitat'
+import { evaluateRiverOtterPose, newAquaticPose, OTTERS, resolveFreshwaterHabitat } from '../../src/world/creatures/worldFauna/lakeHabitat'
 import { beaverSteps, besideDeer, besideOtters } from '../../src/world/creatures/worldFauna/lakeTraffic'
 import { homeIn, SIERRA_DEER_FAMILY } from '../../src/world/creatures/worldFauna/species'
 import { SIERRA_BANK_BEAVER, swimHome, swimmingBeaverGroup } from '../../src/world/creatures/worldFauna/speciesSmall'
@@ -24,8 +25,21 @@ const epoch = 1_800_000_000
 type Centre = { x: number; z: number }
 const squared = (a: Centre, b: Centre) => (a.x-b.x)**2 + (a.z-b.z)**2
 
+const iceSeeds = [526290, 31871, 42] // A narrow loop once left world 42 without foxes.
+const lakeSeeds = [373048, 31871]
+const iceSettings = settingsForRecipe(planetById('ice')!)
+
+// A cold cavern build can take longer than the entire day. Fill the terrain cache
+// here so the day still has ten seconds for planning, visits and every body check.
+beforeAll(() => {
+  for (const seed of iceSeeds) sharedTerrain(seed, iceSettings)
+  const alpine = planetById('alpine')!
+  const settings = settingsForRecipe({ ...alpine, values: { ...alpine.values, ...ALPINE_SIERRA_SETTINGS } })
+  for (const seed of lakeSeeds) sharedTerrain(seed, settings)
+}, 120_000)
+
 function onIce(seed: number) {
-  const data = sharedTerrain(seed, settingsForRecipe(planetById('ice')!))
+  const data = sharedTerrain(seed, iceSettings)
   const sampler = new HeightSampler(data), ice = iceWorldOf(data, sampler, 0)
   const { files, foxes, seals } = planIce(ice, [], new Arrival(data, sampler))
   const birds = files.flatMap(file => file.members.map((_, m) => ({ file, m, body: newBody(), pose: newPenguinPose() })))
@@ -85,8 +99,8 @@ async function atLake(seed: number) {
   for (let t = epoch; t < end; t += .25) {
     creaturePose(beavers, 0, 0, t, ground, bankPose)
     creaturePose(beavers, 1, 0, t, surface, swim)
-    for (const i of [0, 1]) {
-      evaluateRiverOtterPose(habitat.otterHome!, habitat.sunkenLogs[0], ground, surface, t, i ? 15.5 : 0, i ? .84 : 1, undefined, otter)
+    for (const { phase, scale } of OTTERS) {
+      evaluateRiverOtterPose(habitat.otterHome!, habitat.otterLog, ground, surface, t, phase, scale, undefined, otter)
       if (squared(swim, otter) + (swim.y-otter.y)**2 < .35**2) throw Error(`Beaver in otter at ${t} on ${seed}`)
     }
     for (let j = 0; j < bodies.length; j++) creaturePose(plan, 0, j, t, ground, bodies[j])
@@ -117,10 +131,8 @@ async function atLake(seed: number) {
   expect(visits, `the fawn can still visit on ${seed}`).toBeGreaterThan(0)
 }
 
-// A test for each world. Walking its whole day takes a tenth of a second; making the world takes most of the rest, and
-// five of them in one test ran out of time on a busy machine.
-it.each([526290, 31871, 42 /* A narrow loop once left this whole world without foxes. */])(
-  'keeps solid bodies apart for a whole day on the ice of world %i', seed => { onIce(seed) }, 10_000)
+it.each(iceSeeds)(
+  'keeps solid bodies apart for a whole day on the ice of world %i', seed => { onIce(seed) })
 
-it.each([373048, 31871])('keeps solid bodies apart for a whole day at the lake of world %i, including visits to parked cars',
-  seed => atLake(seed), 10_000)
+it.each(lakeSeeds)('keeps solid bodies apart for a whole day at the lake of world %i, including visits to parked cars',
+  seed => atLake(seed))

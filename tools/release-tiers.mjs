@@ -135,6 +135,17 @@ export function nexusCaveReportPath(commit, repoDir = REPO_ROOT) {
   return resolve(repoDir, '..', 'Syn3h-stable', 'nexus-suites', `cave-drive-report-${commit}.json`)
 }
 
+/** The newest cave driving report kept for another commit, or null: what this one's mouths are counted against. */
+export function lastCaveReport(commit, dir = dirname(nexusCaveReportPath(commit))) {
+  const kept = !existsSync(dir) ? [] : readdirSync(dir).filter((f) => /^cave-drive-report-[0-9a-f]{40}\.json$/.test(f)).flatMap((f) => {
+    try {
+      const r = JSON.parse(readFileSync(join(dir, f), 'utf8'))
+      return r.commit !== commit && Date.parse(r.finished) ? [{ commit: r.commit, at: Date.parse(r.finished), output: String(r.output ?? '') }] : []
+    } catch { return [] }
+  })
+  return kept.sort((a, b) => b.at - a.at)[0] ?? null
+}
+
 /** The commands that produce the cave driving report, for the lines a promotion prints when it has none. */
 export function nexusCaveHowTo(commit, path) {
   return [
@@ -327,21 +338,21 @@ export function parseBrowserChecks(output, exitCode, { expectedNames }) {
  */
 export function parseGlErrorProbe(output, exitCode) {
   const clean = stripAnsi(output)
-  const glClean = new Set([...clean.matchAll(/^(webgl|webgpu): GL errors by phase \{\}\s*$/gm)].map((m) => m[1]))
-  const builtZero = new Set(
-    [...clean.matchAll(/^(webgl|webgpu): built in play (\d+)\b/gm)]
-      .filter((m) => Number(m[2]) === 0)
-      .map((m) => m[1]),
-  )
-  const pageZero = new Set(
-    [...clean.matchAll(/^(webgl|webgpu): page errors (\d+)\b/gm)]
-      .filter((m) => Number(m[2]) === 0)
-      .map((m) => m[1]),
-  )
+  const lines = clean.split(/\r?\n/)
+  const passed = label => {
+    const rows = lines.filter(line => line.startsWith(label + ': ')).map(line => line.slice(label.length + 2))
+    return rows.includes('GL errors by phase {}') && rows.includes('built in play 0 {}') &&
+      rows.includes('page errors 0 []') && (label === 'webgl-errors'
+        ? rows.some(line => /^late builds .*; frames error pass only /.test(line))
+        : rows.some(line => /^late builds (?:0, .*; frames no late work|[1-9]\d*, .*; frames measured) /.test(line)))
+  }
   const marker = /^GL ERROR PROBE: clean$/m.test(clean)
-  const both = ['webgl', 'webgpu'].filter((b) => glClean.has(b) && builtZero.has(b) && pageZero.has(b))
+  const both = ['webgl', 'webgpu'].filter(b => passed(b) && (b !== 'webgl' || passed('webgl-errors')))
   const counted = `${both.length}/2 backends clean (0 GL errors, 0 built in play)`
   const problems = []
+  if (exitCode === 3 || /^(?:GL ERROR PROBE: |webgl: |webgpu: ).*UNMEASURED/m.test(clean)) {
+    problems.push('late shader timing not measured, run again on a quiet machine')
+  }
   if (exitCode !== 0) problems.push(`exit ${exitCode}`)
   if (both.length !== 2) {
     const missing = ['webgl', 'webgpu'].filter((b) => !both.includes(b))
@@ -670,6 +681,7 @@ export const TIER_FILES = Object.freeze([
   'tools/browser-checks.mjs',
   'tools/nexus/nexus-serve.mjs',
   'tools/gl-error-probe.mjs',
+  'tools/lib/shader-probe.mjs',
   'tools/quality-frame-cost.mjs',
   'tools/vehicle-switch-cost.mjs',
   'tools/net-smoke.mjs',
@@ -923,14 +935,21 @@ export function lookLine(report) {
  * Parse `tools/cave-drive-report.ts`: one table row per swept world, and the sum of its
  * "Stopped short" column. A report, never a check: it has no bearing on whether the tier passed.
  */
-export function parseCaveDriveReport(output, exitCode) {
-  const rows = stripAnsi(output).split('\n')
+export function parseCaveDriveReport(output, exitCode, before = null) {
+  const rowsOf = (text) => stripAnsi(text).split('\n')
     .map((line) => line.split('|').map((cell) => cell.trim()))
     .filter((cells) => cells.length === 8 && /^[a-z]+ \d+$/.test(cells[1]) && /^\d+$/.test(cells[5]))
+  const rows = rowsOf(output)
   if (!rows.length) return { ok: false, counted: 'no world rows', reason: `the report printed no table (exit ${exitCode})` }
   const drives = rows.reduce((sum, cells) => sum + Number(cells[4]), 0)
   const stopped = rows.reduce((sum, cells) => sum + Number(cells[5]), 0)
-  return { ok: stopped === 0, counted: `${rows.length} worlds, ${drives} drives, ${stopped} stopped short` }
+  // Larger bases took caves from seven worlds in 104, and every mouth that was left could still be driven into (#542).
+  const had = new Map(rowsOf(before?.output ?? '').map((cells) => [cells[1], Number(cells[3])]))
+  const fewer = rows.filter((cells) => Number(cells[3]) < (had.get(cells[1]) ?? 0)).map((cells) => `${cells[1]} ${cells[3]}, was ${had.get(cells[1])}`)
+  return {
+    ok: stopped === 0 && !fewer.length,
+    counted: `${rows.length} worlds, ${drives} drives, ${stopped} stopped short${fewer.length ? `, fewer cave mouths than ${before.commit.slice(0, 9)}: ${fewer.join('; ')}` : ''}`,
+  }
 }
 
 /** Format a human-readable summary listing every check and its counted result lines. */
@@ -1222,7 +1241,7 @@ async function caveDriveReportFor(commit, frozenId, timeoutMs, given = '') {
     throw new Error(`no Nexus report for ${of.slice(0, 9)} at ${path}: queue it with the lines above`)
   }
   const tree = spawnSync('git', ['-C', REPO_ROOT, 'rev-parse', `${of}^{tree}`], { encoding: 'utf8', timeout: GIT_STEP_TIMEOUT_MS })
-  return readNexusCaveReport(JSON.parse(readFileSync(path, 'utf8')), { commit: of, tree: tree.status === 0 ? tree.stdout.trim() : '' })
+  return { ...readNexusCaveReport(JSON.parse(readFileSync(path, 'utf8')), { commit: of, tree: tree.status === 0 ? tree.stdout.trim() : '' }), before: lastCaveReport(of) }
 }
 
 /**
@@ -1279,7 +1298,7 @@ async function runReportEntry(name, run, parse, timeoutS, graceMs = 10_000) {
 
 /** The cave drive sweep as a report entry (see runReportEntry). */
 export async function runCaveDriveReport(run, timeoutS = CAVE_REPORT_TIMEOUT_S, graceMs = 10_000) {
-  return runReportEntry('cave-drive-report', run, (res) => parseCaveDriveReport(res.output, res.exitCode), timeoutS, graceMs)
+  return runReportEntry('cave-drive-report', run, (res) => parseCaveDriveReport(res.output, res.exitCode, res.before), timeoutS, graceMs)
 }
 
 /**

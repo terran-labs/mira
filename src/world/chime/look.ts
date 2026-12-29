@@ -10,10 +10,11 @@
  * creeping from where it lay to where the new note leaves it still.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, attribute, clamp, cos, exp, float, mix, positionGeometry, length, sin, smoothstep, uniform, uv, vec2, vec3 } from 'three/tsl'
+import { Fn, If, attribute, clamp, cos, dot, exp, float, mix, positionGeometry, length, sin, smoothstep, step, texture, uniform, uv, vec2, vec3 } from 'three/tsl'
 import { fastNoise3 } from '../../core/shaderF16'
 import { applyCurve } from '../curve'
 import { ASH_REACH } from './figure'
+import { GRID, drumModes } from './drum'
 import { GRAIN_MAX } from './params'
 import { PLATE_HALF, SKIRT_DEPTH, TABLE_HEIGHT } from './sites'
 
@@ -31,6 +32,11 @@ export const PLATE_RISE = 0.22
  */
 const RIM_RADII = { near: [1.2, 1.6, 2, 2.4], far: [1.6] } as const
 const RIM_CREST = 1.6, RIM_DARK = 2.2, UNDER = 4
+/**
+ * The texture coordinate of the court's stones and brass (stone.ts): beyond every part of a drum, whose foot ends at 5.7.
+ * They wear the drums' shader with a look of their own from `skin` and `shine`, so it is built once for all (#1477).
+ */
+export const STONE_UV = 12, STONE_FROM = 8
 /** Ash on a silent plate, as a share of a full line's cover. */
 const LOOSE_COVER = 0.3
 /** The drift clock wraps every CLOCK_WRAP seconds; every drift rate is a whole number of turns in that time, so the wrap is seamless. */
@@ -52,6 +58,9 @@ export interface PlateDraw {
   meta: THREE.Vector4
   /** Seconds since the note changed; how loose the grains were and are becoming; a grain's size in metres. */
   grain: THREE.Vector4
+  /** The court's stones only: colour and roughness, then their own light and metalness. A drum is glass and leaves them at 0. */
+  skin: THREE.Vector4
+  shine: THREE.Vector4
 }
 
 export function createPlateDraw(): PlateDraw {
@@ -59,6 +68,8 @@ export function createPlateDraw(): PlateDraw {
     figures: Array.from({ length: 16 }, () => new THREE.Vector4()),
     meta: new THREE.Vector4(1, 0, 0, 1),
     grain: new THREE.Vector4(100, 1, 1, 0.022),
+    skin: new THREE.Vector4(0, 0, 0, 0),
+    shine: new THREE.Vector4(0, 0, 0, 0),
   }
 }
 
@@ -222,6 +233,16 @@ export function createChimeLook(curved: boolean): ChimeLook {
     uniform(new THREE.Vector4()).onObjectUpdate(({ object }: N) => draw(object)?.figures[i]))
   const meta: N = uniform(new THREE.Vector4(1, 0, 0, 1)).onObjectUpdate(({ object }: N) => draw(object)?.meta)
   const grain: N = uniform(new THREE.Vector4(100, 1, 1, 0.022)).onObjectUpdate(({ object }: N) => draw(object)?.grain)
+  const skin: N = uniform(new THREE.Vector4(0, 0, 0, 0)).onObjectUpdate(({ object }: N) => draw(object)?.skin)
+  const shine: N = uniform(new THREE.Vector4(0, 0, 0, 0)).onObjectUpdate(({ object }: N) => draw(object)?.shine)
+
+  const disk = new THREE.DataTexture(drumModes(), GRID + 1, GRID + 1)
+  disk.minFilter = disk.magFilter = THREE.LinearFilter
+  disk.needsUpdate = true
+  const p = uv() as N
+  // Centre each grid point on its texel. Interpolate displacement before squaring.
+  const coord = p.mul(.5).add(.5).mul(GRID).add(.5).div(GRID + 1)
+  const modes = texture(disk, coord).level(float(0)).mul(255).sub(128).div(127)
 
   // How much ash the figure starting at `base` leaves at q (the plate's unit square times pi).
   const cover = (q: N, base: number, has: N): N => {
@@ -232,13 +253,14 @@ export function createChimeLook(curved: boolean): ChimeLook {
       const second = cos(nm.z.mul(q.x)).mul(cos(nm.w.mul(q.y))).add(cw.w.mul(cos(nm.w.mul(q.x))).mul(cos(nm.z.mul(q.y))))
       moved = moved.add(cw.x.mul(first)).add(cw.y.mul(second))
     }
-    return mix(float(LOOSE_COVER), exp(moved.mul(moved).mul(-LINE_SHARPNESS)), has)
+    const motion = figures[base].x.lessThan(0).select(dot(modes, figures[base + 4]), moved)
+    return mix(float(LOOSE_COVER), exp(motion.mul(motion).mul(-LINE_SHARPNESS)), has)
   }
 
   const plate = new THREE.MeshStandardNodeMaterial({ roughness: GLASS_ROUGH, metalness: 0 })
   plate.name = 'Chime ash plate'
-  const p = uv() as N
   const part = length(p).toVar()
+  const stone = step(STONE_FROM, part)
   const ash = Fn(() => {
     const amount = float(0).toVar()
     If(part.lessThan(0.96), () => {
@@ -258,18 +280,25 @@ export function createChimeLook(curved: boolean): ChimeLook {
   // The foot was never polished: two scales of pitting in its colour, its sheen and its little light.
   const pitted = Fn(() => {
     const rough = float(1).toVar()
-    If(part.greaterThan(2.4), () => {
+    If(part.greaterThan(2.4).and(part.lessThan(STONE_FROM)), () => {
       const at = positionGeometry as N
       rough.assign(fastNoise3(at.mul(7)).mul(0.35).add(fastNoise3(at.mul(38)).mul(0.45)).add(1))
     })
     return rough
   })().toVar()
   const glassColour = vec3(...GLASS), ashColour = vec3(...ASH), ember = vec3(...ASH_EMBER)
-  plate.colorNode = mix(mix(glassColour, vec3(...FOOT_GLASS).mul(pitted), under), ashColour, ash)
-  // A little ash already dulls the glass. Blended evenly, a loose plate comes out half polished and the
-  // sun's reflection spreads over the whole of it.
-  plate.roughnessNode = mix(mix(float(GLASS_ROUGH), clamp(pitted.mul(0.84), 0.6, 1), under), float(0.95), smoothstep(0, 0.22, ash))
-  plate.emissiveNode = mix(vec3(...RIM_EMBER).mul(rolled).add(vec3(...FOOT_LIGHT).mul(pitted).mul(under)), ember, ash).mul(glow)
+  const drum = {
+    colour: mix(mix(glassColour, vec3(...FOOT_GLASS).mul(pitted), under), ashColour, ash),
+    // A little ash already dulls the glass. Blended evenly, a loose plate comes out half polished and the
+    // sun's reflection spreads over the whole of it.
+    rough: mix(mix(float(GLASS_ROUGH), clamp(pitted.mul(0.84), 0.6, 1), under), float(0.95), smoothstep(0, 0.22, ash)),
+    light: mix(vec3(...RIM_EMBER).mul(rolled).add(vec3(...FOOT_LIGHT).mul(pitted).mul(under)), ember, ash).mul(glow),
+  }
+  // By 0 or 1, never between: a drum's own numbers come through untouched.
+  plate.colorNode = mix(drum.colour, skin.xyz, stone)
+  plate.roughnessNode = mix(drum.rough, skin.w, stone)
+  plate.metalnessNode = shine.w
+  plate.emissiveNode = mix(drum.light, shine.xyz, stone)
   if (curved) applyCurve(plate)
 
   const grains = new THREE.MeshStandardNodeMaterial({ roughness: 1, metalness: 0, transparent: true, depthWrite: false })
@@ -306,6 +335,6 @@ export function createChimeLook(curved: boolean): ChimeLook {
       // Wrapped so the shader's single precision keeps the drift smooth after hours in a room.
       clock.value = Number.isFinite(seconds) ? ((seconds % CLOCK_WRAP) + CLOCK_WRAP) % CLOCK_WRAP : 0
     },
-    dispose(): void { plate.dispose(); grains.dispose() },
+    dispose(): void { plate.dispose(); grains.dispose(); disk.dispose() },
   }
 }

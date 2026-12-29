@@ -55,11 +55,11 @@ export function surfHour(site:Site,size:number,t:number) {
 }
 
 export function schedule(seed:number,site?:Site,size?:number,harvest?:readonly {u:number;v:number}[],
-    sharedSlopeSeed?:number) {
+    sharedSlopeSeed?:number,clock?:{offset:number}) {
   const home=site??{x:0,y:0,z:0,dx:1,dz:0,seed,shore:true}
   const slot=site?.slot??0
   const pack=residents(seed,slot===0), rock=slabPlan(home)
-  const sun=(t:number)=>size ? lightAt(home,size,t) : {x:1,y:.7,z:0,hour:9,up:Infinity,left:Infinity}
+  const sun=(t:number)=>size ? lightAt(home,size,t-(clock?.offset??0)) : {x:1,y:.7,z:0,hour:9,up:Infinity,left:Infinity}
   const fits=(from:number,to:number)=>{
     const mid=(to+from)*.5, light=sun(mid)
     return Math.min(light.up,light.left)>(to-from)*.5+waking
@@ -441,7 +441,7 @@ function tableMove(s:Schedule,i:number,rank:number,cycle:number,time:number,help
 /** Use the inside holds rather than passing through the lower sling.
  * The high sleeper goes up first and comes down last. Each side has
  * its own route, with only one lizard on its vertical part at a time. */
-function hammock(s:Schedule,i:number,seconds:number,light:ReturnType<typeof lightAt>,weights:number[]) {
+function hammock(s:Schedule,i:number,seconds:number,light:ReturnType<typeof lightAt>,weights:number[],from?:Move) {
   const bed=s.rock.beds[i]
   const morning=light.up<=light.left
   const elapsed=morning ? light.up : light.left
@@ -461,7 +461,7 @@ function hammock(s:Schedule,i:number,seconds:number,light:ReturnType<typeof ligh
   centre.nod=.32*stretch
   if (clock<=4) return centre
   const anchor=seconds+(morning ? 1 : -1)*(waking-elapsed)
-  const rest=s.rest(anchor,i)
+  const rest=from??s.rest(anchor,i)
   const first=bed.way[0]
   const approach=sit(first.u,first.v,bed.heading)
   if (clock>=10) {
@@ -560,3 +560,33 @@ export function play(s:Schedule,seconds:number,surfing:readonly number[]=[]) {
     light,beds,fetch,rebuild,find,pickups,sweep}
 }
 export type Match=ReturnType<typeof play>
+
+/** The sky slider can skip the whole dusk walk. Only a lizard the
+ * player could see needs to finish it. Start from its actual feet and
+ * take the same ramp, holds, turn order and sling sag as at sunset. */
+export function bedtime(s:Schedule,i:number) {
+  let route:((t:number,match:Match)=>Move)|undefined
+  return (t:number,match:Match,previous?:Move)=>{
+    if (!previous || match.moves[i].stage!=='sleep') {
+      route=undefined
+      return
+    }
+    if (!route && previous.bed!==i) {
+      const start=t,from={...previous}
+      const {head}=s.rock.ramp
+      const floor=s.rock.topAt(from.u,from.v)
+      const home=floor===undefined ? s.rest(t,i) : floor!==s.rock.deck ? sit(head.u,0,Math.PI) : from
+      const back=floor===undefined ? 10+Math.hypot(from.u,from.v)/2 : home===from ? 0 : 3
+      route=(now,night)=>{
+        const age=now-start
+        night.beds[i]=0
+        if (age===0) return from
+        if (age<=back) return floor===undefined ? ramp(s,home,from,age,back,true) : walk(from,home,age,back)
+        const left=waking-(age-back)
+        if (left<=0) route=undefined
+        return hammock(s,i,now,{...night.light,left,up:Infinity},night.beds,home)!
+      }
+    }
+    if (route) match.moves[i]=route(t,match)
+  }
+}

@@ -3,6 +3,7 @@ import { beforeAll, expect, it } from 'vitest'
 import { RAPIER } from '../../src/core/physics'
 import { avenueNormalSampler } from '../../src/world/architecture/avenueSurface'
 import { ARCH_PALETTES, type SpaceBasePlan } from '../../src/world/architecture/grammar'
+import { paintOf } from './basePaint'
 import { buildMergedSolidBuffer, buildSpaceBaseGeometry, OPAQUE_ARCH_ROLES, SPACE_BASE_FINISH } from '../../src/world/architecture/meshBuilder'
 import { heightfieldDesc } from '../../src/world/terrain/collider'
 import { packClipmap, SMOOTH_FLAG } from '../../src/world/terrain/clipmapField'
@@ -38,9 +39,7 @@ it('keeps avenue paving above both facets of the rendered heightfield without ch
   const built = buildSpaceBaseGeometry(plan, 1, true, ground)
   expect(built.collider.indices).toHaveLength(0)
   const solid = buildMergedSolidBuffer(built)
-  const colors = solid.getAttribute('color')
-  const finishes = solid.getAttribute('aFinish')
-  const surfaces = solid.getAttribute('aSurface')
+  const paint = paintOf(solid)
   const concrete = new THREE.Color(plan.palette.deck)
   const vertexNormals = new Map<string, { role: string; normal: THREE.Vector3 }>()
   let offset = 0, sharedRoles = 0
@@ -51,7 +50,7 @@ it('keeps avenue paving above both facets of the rendered heightfield without ch
       if (role === 'accent' || role === 'glow') {
         expect(positions.length).toBeGreaterThan(0)
         for (let i = offset; i < offset + positions.length / 3; i++) {
-          expect(finishes.getX(i)).toBe(SPACE_BASE_FINISH.plain)
+          expect(paint(i).finish).toBe(SPACE_BASE_FINISH.plain)
         }
       }
       for (let i = 0; i < positions.length; i += 3) {
@@ -67,11 +66,12 @@ it('keeps avenue paving above both facets of the rendered heightfield without ch
       }
       for (const { start, end } of avenueRanges ?? []) {
         for (let i = offset + start; i < offset + end; i++) {
-          expect(surfaces.getX(i)).toBeGreaterThan(0.85)
-          expect(surfaces.getY(i)).toBeLessThan(0.05)
-          expect(finishes.getX(i)).toBe(SPACE_BASE_FINISH.asphalt)
-          expect(colors.getX(i) + colors.getY(i) + colors.getZ(i)).toBeLessThan(concrete.r + concrete.g + concrete.b)
-          const luminance = 0.2126 * colors.getX(i) + 0.7152 * colors.getY(i) + 0.0722 * colors.getZ(i)
+          const { r, g, b, surface: [roughness, metalness], finish } = paint(i)
+          expect(roughness).toBeGreaterThan(0.85)
+          expect(metalness).toBeLessThan(0.05)
+          expect(finish).toBe(SPACE_BASE_FINISH.asphalt)
+          expect(r + g + b).toBeLessThan(concrete.r + concrete.g + concrete.b)
+          const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
           if (role === 'trim') brightestLane = Math.max(brightestLane, luminance)
           if (role === 'deck') darkestShoulder = Math.min(darkestShoulder, luminance)
         }

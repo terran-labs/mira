@@ -1029,8 +1029,8 @@ export type ServerMessage =
    * restart of the room may have lost, from the first up to the second.
    */
   | { type: 'build-authors'; w: string; you: number; lost: [number, number]; list: { a: number; name: string; past?: true }[] }
-  /** An edit the room took, to everyone: the items by author `a` numbered from `n`, and the numbers gone. `q` is its sender's (`from`). */
-  | { type: 'build-edit'; h: BuildHalf; w: string; n: number; a: number; from: number; q: number; add: unknown[]; drop: number[]; lift?: WireLift[]; name?: string }
+  /** An edit the room took, to everyone: the items by author `a` numbered from `n`, and the numbers gone. `q` is its sender's (`from`). `as`: each item's author, when some went back to the friend who had made them. */
+  | { type: 'build-edit'; h: BuildHalf; w: string; n: number; a: number; from: number; q: number; add: unknown[]; as?: number[]; drop: number[]; lift?: WireLift[]; name?: string }
   /** A whole half taken: its items are numbered from `n`, and `who` gives each name sent its place among the authors. */
   | { type: 'build-ok'; h: BuildHalf; w: string; q: number; n: number; who: number[] }
   /** A send refused, all of it, to its sender alone. */

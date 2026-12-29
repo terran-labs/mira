@@ -148,12 +148,16 @@ export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
 
   const skull = fixed(root,head)
   const face = new Sculpt(ctx,head,'Cheeks',false,skull)
-  const wet = new Sculpt(ctx,head,'Nostrils',true,skull)
-  wet.loft([[.251,.059,0,.031,.07],[.277,.054,0,.05,.099],
+  const pad = new Sculpt(ctx,head,'Nose pad',false,skull)
+  pad.loft([[.251,.059,0,.031,.07],[.277,.054,0,.05,.099],
     [.295,.054,0,.033,.079],[.3,.057,0,.013,.051]],
-  (_p,h)=>mix(dark,umber,.19*(1+h)),{rings:13,steps:2,fixedUp:[0,1,0]})
+  (_p,h)=>mix(dark,coffee,.08*(1+h)),{rings:13,steps:2,fixedUp:[0,1,0]})
+  for (const s of sides) pad.oval([.293,.073,.05*s],[.009,.012,.017],black,.42,7,true)
+  pad.finish(false,({attributes:{uv}}) => {
+    // A constant coordinate keeps hair relief off the smooth pad at every distance.
+    for (let i=0;i<uv.count;i++) uv.setXY(i,-8,0)
+  })
   for (const [i,s] of sides.entries()) {
-    wet.oval([.293,.073,.05*s],[.009,.012,.017],black,.42,7,true)
     face.tube([[.206,-.067,.119*s,.001],[.261,-.064,.091*s,.004],
       [.289,-.066,.042*s,.003],[.292,-.069,0,.003]],dark,5,2)
     // The lid grows up around the eye. Its inner corner stays high.
@@ -178,7 +182,7 @@ export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
     }
   }
   face.finish()
-  wet.over(fixed(root,eyes))
+  const wet = new Sculpt(ctx,head,'Eyes',true,fixed(root,eyes))
   for (const s of sides) {
     wet.loft([[.08,.092,.144*s,.003],[.098,.093,.146*s,.016,.012],
       [.115,.094,.141*s,.015,.012],[.131,.096,.133*s,.002]],

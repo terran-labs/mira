@@ -82,7 +82,7 @@ export function misses(path: Pick<CreaturePath, 'x' | 'z'> & { ds?: number }, p:
   return true
 }
 
-function part(path: CreaturePath, first: number, last: number): CreaturePath {
+export function trailPart(path: CreaturePath, first: number, last: number): CreaturePath {
   const { x, z, hx, hz, ds } = path
   const n = last - first + 1
   return { n, length: ds*(n-1), ds, u: new Float64Array(n),
@@ -109,7 +109,7 @@ function splitTrail(path: CreaturePath, radius: number, chosen: Route[]) {
     split = k
   }
   return split < n-21
-    ? { back: part(path, 0, split), forage: part(path, split, n-1) }
+    ? { back: trailPart(path, 0, split), forage: trailPart(path, split, n-1) }
     : { back: path, forage: undefined }
 }
 

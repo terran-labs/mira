@@ -10,11 +10,14 @@ import { params, worldLavaAltitude } from '../../shared/params'
 import { wrapCoord, wrapDelta } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
 import { initPhysics, RAPIER } from '../../src/core/physics'
+import { drain, finished } from '../../src/core/sliced'
 import { Arrival } from '../../src/world/creatures/arrival'
 import { createCast, reshapeCast } from '../../src/world/creatures/cast'
 import { homeOf } from '../../src/world/creatures/home'
 import { Keepsakes } from '../../src/world/creatures/keepsakes'
-import { WAFT_HOME } from '../../src/world/creatures/waft/plant'
+import { manateeHome } from '../../src/world/creatures/mireFauna/manateeSite'
+import type { Gardeners } from '../../src/world/creatures/waft/garden'
+import { laidBedSteps, WAFT_HOME, type Bed } from '../../src/world/creatures/waft/plant'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
@@ -25,25 +28,25 @@ import { NotingSampler, changedGround } from '../../src/world/terrain/groundTile
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import type { WaterIn } from '../../src/world/terrain/madeGround'
 import { mireLaid, mirePlants } from '../../src/world/terrain/mireFlora/planting'
-import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { openGround } from './homeGround'
 import { SCULPT } from '../../src/world/terrain/sculpt'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 
 const done: (() => void)[] = []
 afterEach(() => { for (const end of done.splice(0).reverse()) end() })
 
-/** A marsh whose groves are laid again on every stroke, as the terrain does it. */
-async function marsh(seed: number) {
+/** A marsh whose groves are laid again on every stroke, as the terrain does it. `shaped`: as somebody finds it who comes after that. */
+async function marsh(seed: number, shaped?: GenerateOptions) {
   await initPhysics()
   applyPlanet('swamp', seed, { nameSeed: 1, resetWorld: true, fresh: true })
   snapSeaLevel()
   const make = (how?: GenerateOptions): TerrainData => {
     const data = generateTerrain(seed, currentTerrainSettings(), how ? { ...how, made: true } : {})
-    sealSeam(data)
-    if (data.made) sealSeam(data.made)
+    openGround(data)
     return data
   }
-  const sampler = new HeightSampler(make()), sea = worldLavaAltitude.value, { size } = sampler.data
+  const sampler = new HeightSampler(make(shaped)), sea = worldLavaAltitude.value, { size } = sampler.data
   const water: WaterIn = (x, z, of) => lavaSurfaceAt(of.lava, wrapCoord(x, of.size), wrapCoord(z, of.size), sea)
   const grounds = new Map<TerrainData, HeightSampler>(), groundOf = (of: TerrainData) => grounds.get(of) ?? grounds.set(of, new HeightSampler(of)).get(of)!
   const game = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), isPaused: false, add() {}, remove() {} } as unknown as Game
@@ -85,7 +88,8 @@ async function marsh(seed: number) {
   }
   const stands = (caps: readonly { x: number; z: number }[]) => caps.filter(p => grottos.footprints?.overlaps(p.x, p.z, .1)).length
   // As the cast asks: with a first view. Without one there is no bed by the start, and the answer is a wild grove they do not work in.
-  const home = () => { const now = context(); return homeOf({ ...now, arrival: new Arrival(now.data, now.sampler, now.clear) }, WAFT_HOME) }
+  const asked = (): WorldFaunaContext => { const now = context(); return { ...now, arrival: new Arrival(now.data, now.sampler, now.clear) } }
+  const home = () => homeOf(asked(), WAFT_HOME)
   /** The slider that lays every grove anew, as a player drags it, and the pause after it. */
   const lay = async (to: number) => {
     params.set(worldGrottoSeed.def.id, to)
@@ -96,7 +100,9 @@ async function marsh(seed: number) {
   const waft = () => cast.whereabouts('waft', 1_800_000_000)
   /** Where somebody who joins now finds them. */
   const joined = () => { const other = createCast(context())!, at = other.whereabouts('waft', 1_800_000_000); other.dispose(); return at }
-  return { size, sampler, grottos, make, shape, stands, home, lay, joined, stays: () => cast.living.find(one => one.family.id === 'waft')!.member.stays!(context(), () => true, () => true), waft }
+  const member = <T>(id: string) => cast.living.find(one => one.family.id === id)?.member as T | undefined
+  const bed = (): Bed | undefined => { const route = member<Gardeners>('waft')?.route; return route && { site: route.site, caps: route.caps } }
+  return { size, sampler, grottos, make, shape, stands, home, lay, joined, asked, bed, pool: () => member<Gardeners>('manatees')?.round(), stays: () => cast.living.find(one => one.family.id === 'waft')!.member.stays!(context(), () => true, () => true), waft }
 }
 
 const stroke = (t: number, x: number, z: number, r: number, a: number, size: number) => ({ sculpt: [{ t, x: wrapCoord(x, size), z: wrapCoord(z, size), r, a }] }) as unknown as GenerateOptions
@@ -179,4 +185,28 @@ it('lays the groves anew when the sea moves, though every one of them comes out 
   grottos.rebuild()
   expect(grottos.laid()).toEqual(before)
   expect(grottos.laid()).not.toBe(before)
-}, 30_000)
+})
+
+/**
+ * The bug this catches: the manatees keep clear of the gardeners' bed. After a stroke had moved it, whoever joined chose the pool
+ * of the made world beside the new bed, and those who were there had chosen theirs beside the old one: one family in two pools.
+ */
+it.each([7, 90210, 373048])('leaves the manatees in one pool for everybody when the bed is dug away, on marsh %i', async seed => {
+  const { size, shape, home, bed, pool, asked } = await marsh(seed), { site } = home().plan!, was = bed()
+  expect(was, 'gardeners at work').toBeDefined()
+  expect(pool(), 'manatees to watch').toBeDefined()
+  const spots = (of: Bed) => [of.site, ...of.caps].map(({ x, z }) => [x, z])
+
+  // Wherever they work now, the pool of the made world is the one beside the bed that was laid.
+  const made = asked(), choose = (now?: Bed, laid?: Bed) => drain(finished(manateeHome(now, laid).plan(made)))
+  const free = choose()!, laid = { site: free, caps: [free] }, far = { site: { x: free.x + size / 2, z: free.z }, caps: [] }
+  expect(choose(laid)).not.toEqual(free)
+  expect(choose(far, laid)).toEqual(choose(laid))
+
+  const dug = stroke(SCULPT.carve, site.x, site.z, 20, 9, size)
+  shape(dug)
+  expect(spots(drain(laidBedSteps(asked()))!), 'the bed as it was laid').toEqual(spots(was!))
+  const later = await marsh(seed, dug)
+  expect(later.bed() && spots(later.bed()!), 'the bed whoever joins finds').toEqual(bed() && spots(bed()!))
+  expect(later.pool(), 'the pool whoever joins finds').toEqual(pool())
+}, 60_000)

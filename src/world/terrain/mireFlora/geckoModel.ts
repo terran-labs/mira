@@ -3,6 +3,7 @@ import { attribute, mix as blend, uniform, uv, vec2, vec3, texture, positionGeom
 import { lodDitherKeep } from '../../lod/lodFadeNode'
 import { useRoughEnvironment } from '../vegBlend'
 import { fixed, strand, type Hold } from '../../creatures/worldFauna/skin'
+import { useHeadlightsOnly } from '../../creatures/worldFauna/coatLight'
 import { Sculpt, scenery, joint, color, mix, smooth, sides, type Coat, type Socket, type Paint } from '../../creatures/worldFauna/sculpt'
 import { animalOutput } from '../../../fx/post/animalHistory'
 import { mossLight } from './geckoLight'
@@ -136,6 +137,7 @@ export function geckoPalette(mobile: boolean) {
   polished.colorNode = irisColor
   polished.roughnessNode = smoothstep(.29,.37,uv().sub(.5).length()).mul(.77).add(.18).max(closed)
   fur.outputNode = polished.outputNode = animalOutput
+  useHeadlightsOnly(fur); useHeadlightsOnly(polished)
   return { fur, polished, moss, paintSteps, dispose() { lens.dispose(); map.dispose(); fur.dispose(); polished.dispose() } }
 }
 

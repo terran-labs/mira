@@ -23,6 +23,7 @@ import { applyPlanet } from '../../src/world/planets'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { paintOf } from './basePaint'
 
 beforeAll(initPhysics)
 
@@ -205,15 +206,14 @@ describe('Space base holiday lamps (#1282, #1088, #1264)', () => {
     const built = buildSpaceBaseGeometry(generateBaseArchetype('spiral-skydeck', 42), 1, false)
     const merged = buildMergedSolidBuffer(built)
     try {
-      const surf = merged.getAttribute('aSurface')
+      const paint = paintOf(merged)
       let cursor = 0
       let glowVerts = 0
       let blossomVerts = 0
       for (const role of OPAQUE_ARCH_ROLES) {
         const count = built.meshes[role].positions.length / 3
         for (let i = 0; i < count; i++) {
-          const z = surf.getZ(cursor + i)
-          const w = surf.getW(cursor + i)
+          const [, , z, w] = paint(cursor + i).surface
           // Mirrors archLampMask(surfAttr): z > 0.9 && w < 0.14 selects strictly `glow`.
           const isArchLamp = z > 0.9 && w < 0.14
           if (role === 'glow') {

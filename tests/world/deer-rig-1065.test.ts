@@ -5,6 +5,7 @@ import { newCreaturePose, settlePose, standPose } from '../../src/world/creature
 import { applyCreatureLegs, applyCreaturePose, solveLimb, trunkHeight } from '../../src/world/creatures/rig'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { muleDeer } from '../../src/world/creatures/worldFauna/deer'
+import { deerLip } from '../../src/world/creatures/worldFauna/deerSkeleton'
 import { joint, materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { SIERRA_DEER_FAMILY } from '../../src/world/creatures/worldFauna/species'
@@ -118,8 +119,12 @@ it.each(family.flatMap(kind => [false,true].map(mobile => ({kind,mobile}))))(
             if (!Number.isFinite(place(i,point).lengthSq())) throw Error(`Invalid vertex on ${mesh.name}`)
           }
         }
-        return root.getObjectByName('Poll')!.localToWorld(new THREE.Vector3(kind === 'fawn' ? .245 : .28,-.13,0))
+        return root.getObjectByName('Poll')!.localToWorld(deerLip(kind))
       }
+      // A grazing muzzle between the knees can reach grass but not a clean bite.
+      const bite = sample(1,0,0,0)
+      expect(bite.x - at.feet[0].x).toBeGreaterThan(spec.species.walk.stride * .25 * spec.scale)
+      expect(Math.abs(bite.y - ground(bite.x,bite.z))).toBeLessThan(.03*spec.scale)
       const grazing = sample(1,0)
       // In a low bite, knees pulling the waist in opposite directions
       // drew a hanging point between the legs. Check the skin, including its hairs.

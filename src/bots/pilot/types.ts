@@ -58,8 +58,11 @@ export interface Navigator {
   /** Live navigators queue work for the next rendered frame. */
   plan?(from: NavPoint, to: NavPoint, profile: NavProfile): RoutePlan
   route(from: NavPoint, to: NavPoint, profile: NavProfile): Route | null
-  /** True when this profile may stand at (x, z): inside the world, dry enough, not a cliff. */
-  passable(x: number, z: number, profile: NavProfile): boolean
+  /**
+   * True when this profile may stand at (x, z): inside the world, dry enough, not a cliff, clear of what is
+   * built. `from`: where the asker is. One that stands on a deck itself may go outwards, or it could never leave.
+   */
+  passable(x: number, z: number, profile: NavProfile, from?: NavPoint): boolean
   /** Forget everything cached. Call after the terrain regenerates. */
   invalidate(): void
 }

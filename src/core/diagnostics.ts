@@ -17,6 +17,9 @@ export interface StartupTiming {
   initialTerrainMs?: number
   /** Where the first world was generated: the terrain worker, or the main thread (the fallback). */
   initialTerrainOn?: 'worker' | 'main'
+  /** From navigation. Ground ready before the build asks for it costs no wait. */
+  initialTerrainWaitStartMs?: number
+  initialTerrainReadyMs?: number
   firstLobbyFrameMs?: number
   firstWorldFrameMs?: number
   playRequestMs?: number
@@ -87,9 +90,9 @@ export function cancelStartupPlayRequest(): void {
 
 export type EntryStep = 'before world wait' | 'join skipped' | 'join connected' | 'join failed' | 'join timed out'
   | 'required frame' | 'ground wait' | 'before precompile' | 'precompile setup' | 'priority' | 'fleet prefetch'
-  | 'worldPrimaryDiscovery' | 'worldDiscovery' | 'nearStaging' | 'fleetNear' | 'fleetFar' | 'alternatesDiscovery' | 'alternate discovery' | 'pipeline wait'
+  | 'worldPrimaryDiscovery' | 'worldDiscovery' | 'nearStaging' | 'fleetNear' | 'fleetFar' | 'late shaders' | 'alternatesDiscovery' | 'alternate discovery' | 'pipeline wait'
   | 'startup wait' | 'priority confirmation' | 'near confirmation' | 'far confirmation' | 'world confirmation'
-  | 'world' | 'alternates' | 'final' | 'queue drain' | 'precompile exit' | 'to reveal' | 'reveal to playable'
+  | 'world' | 'alternates' | 'covered work wait' | 'final' | 'queue drain' | 'late shader finish' | 'precompile exit' | 'to reveal' | 'reveal to playable'
 
 /** Partition the first Play by elapsed wall time. Async compilation can overlap
  * several steps. Only its remaining wait belongs to the pipeline wait step. */
@@ -128,7 +131,7 @@ export function recordStartupPrecompile(durationMs: number): void {
   startupTiming.entryPrecompileMs ??= durationMs
 }
 
-type WarmIssue = 'GPU device lost during entry' | 'Pipeline compilation failed' | 'Vehicle look did not submit' | 'Entry warm-up timed out' | 'GPU completion timed out' | 'Entry warm-up failed' | 'GPU completion failed' | 'System warm-up failed' | 'Bot warm draw failed' | 'Player vehicle warm-up failed'
+type WarmIssue = 'GPU device lost during entry' | 'Pipeline compilation failed' | 'Vehicle look did not submit' | 'Entry warm-up timed out' | 'GPU completion timed out' | 'Entry warm-up failed' | 'GPU completion failed' | 'System warm-up failed' | 'Bot warm draw failed' | 'Player vehicle warm-up failed' | 'Gear effect not ready in time' | 'Far scenery not ready in time' | 'Late shader request failed'
 const warmIssues = new Map<WarmIssue, { count: number; lastSystem?: number }>()
 
 /** Session totals use fixed labels. A thrown error can contain private URLs. */
@@ -160,6 +163,7 @@ export function startupReportLines(): string[] {
     ? `${value.toFixed(1)} ms` : 'unavailable'
   const since = (at: number | undefined, start: number | undefined) =>
     at === undefined || start === undefined ? undefined : at - start
+  const terrainWait = since(t.initialTerrainReadyMs, t.initialTerrainWaitStartMs)
   const nav = typeof performance !== 'undefined'
     ? performance.getEntriesByType?.('navigation')?.[0] as PerformanceNavigationTiming | undefined
     : undefined
@@ -169,6 +173,7 @@ export function startupReportLines(): string[] {
     `Page response from navigation ${ms(response)}`,
     `Entry module from navigation ${ms(phase('run remaining modules to main()')?.endMs)}`,
     `Initial terrain generation ${ms(t.initialTerrainMs)}${t.initialTerrainOn === 'worker' ? ' (in the worker)' : t.initialTerrainOn === 'main' ? ' (on the main thread)' : ''}`,
+    `Terrain from navigation, build asked at ${ms(t.initialTerrainWaitStartMs)}, worker delivered at ${ms(t.initialTerrainReadyMs)}, waited ${ms(terrainWait === undefined ? undefined : Math.max(0, terrainWait))}`,
     `First world frame submitted from navigation ${ms(t.firstWorldFrameMs)}`,
     `First lobby frame submitted from navigation ${ms(t.firstLobbyFrameMs)}`,
     `Covered entry precompile (elapsed) ${ms(t.entryPrecompileMs)}`,

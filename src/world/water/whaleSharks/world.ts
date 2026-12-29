@@ -22,6 +22,7 @@ import {
 import { BENTHIC_STRIDE, worldReefLayoutSteps } from '../../terrain/benthic'
 import type { TerrainData } from '../../terrain/generate'
 import { changedGroundSteps, movedShore, sameValue } from '../../terrain/groundTiles'
+import { unbuilt } from '../../terrain/madeGround'
 import { HeightSampler } from '../../terrain/sampler'
 import { hasMarsOceans } from '../../terrain/settings'
 import { hasMarineEcosystem } from '../../terrain/worldTraits'
@@ -99,6 +100,8 @@ export function whaleSharkWorldOf(data: TerrainData, s: WhaleSharkSea): WhaleSha
 
 /** `whaleSharkWorldOf`, a few rows of the sea at a time. */
 export function* whaleSharkWorldSteps(data: TerrainData, s: WhaleSharkSea): Generator<SliceStep, WhaleSharkWorld> {
+  // A house on the reef takes corals away. The swimmers' rounds go by the reef that was laid, or whoever came later met others (#542).
+  data = unbuilt(data)
   const size = data.size
   const sea = s.sea
   const canonAllowed = isFeaturePermitted(
@@ -238,11 +241,14 @@ function keepPlan(data: TerrainData, key: string, plan: WhaleSharkPlan): void {
   byKey.set(key, plan)
 }
 
+/** The first question of the plan below: may whale sharks swim on this world at all? Cheap: its settings, not its sea bed. */
+export const whaleSharksLive = (data: TerrainData, s: WhaleSharkSea): boolean => s.seaKind === 1 && !s.frozen && data.settings.dry <= 0 && hasMarineEcosystem(data)
+  && isFeaturePermitted(resolveBiomeContext({ settings: data.settings, layout: data.layout, sea: s.sea, seaKind: s.seaKind, seaFrozen: s.frozen }), 'fauna:whale-sharks')
+
 /** The local swimmers and the migrating families consult the same settled chart. */
 export function* planWorldWhaleSharkSteps(data: TerrainData, s: WhaleSharkSea, o: WhaleSharkPlanOptions): Generator<SliceStep, WhaleSharkPlan> {
-  const live = s.seaKind === 1 && !s.frozen && data.settings.dry <= 0 && hasMarineEcosystem(data)
-    && isFeaturePermitted(resolveBiomeContext({ settings: data.settings, layout: data.layout, sea: s.sea, seaKind: s.seaKind, seaFrozen: s.frozen }), 'fauna:whale-sharks')
-  if (!live) {
+  data = unbuilt(data)
+  if (!whaleSharksLive(data, s)) {
     const empty = emptyPlan({ seed: data.seed, size: data.size, sea: s.sea }, o)
     yield* chartPassages(data, empty)
     return empty
@@ -271,7 +277,7 @@ export function* replanWhaleSharksSteps(plan: WhaleSharkPlan, from: TerrainData,
   yield
   if (moved && !movedShore(moved, data, s.sea + 1)) {
     yield* chartPassages(data, plan)
-    if (plan.families.length) keepPlan(data, planKey(data, s, o), plan)
+    if (plan.families.length) keepPlan(unbuilt(data), planKey(data, s, o), plan)
     return plan
   }
   yield

@@ -3,7 +3,7 @@
  *
  * Four shared materials cover an entire multi-structure space base station (4 draw calls total):
  *  1. `solidMaterial`: vertex-coloured opaque architecture, guard railings, Buckminster struts,
- *     and biosphere gardens (ferns, succulents, soil, glowing blossoms) driven by `aSurface`.
+ *     and biosphere gardens (ferns, succulents, soil, glowing blossoms) driven by `aPaint`.
  *  2. `glassMaterial`: crystal Buckminster Fuller geodesic glass with Fresnel rim glint so
  *     interior gardens, swirling mist, and butterflies stay clearly visible through the dome.
  *  3. `mistMaterial`: gently swirling procedural interior atmosphere layers drifting inside each
@@ -41,7 +41,8 @@ import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../core/quality'
 import { useAdaptiveRoughEnvironment } from '../terrain/vegBlend'
 import { SPACE_BASE_FINISH } from './meshBuilder'
-import { spaceBaseFinish } from './spaceBaseFinish'
+import { spaceBaseFinish, spaceBasePaint } from './spaceBaseFinish'
+import { volcanicGlassNormal } from './volcanicGlass'
 import { arrivalSweep } from './baseArrival'
 import { applySpaceBaseNightFloor } from './spaceBaseNightFloor'
 import { WINDOW_WARMTH, nightGlassWarmth, nightSolidGlow } from './baseNight'
@@ -71,7 +72,7 @@ export interface ArrivalUniforms {
 
 /**
  * Shared opaque PBR + breathing emissive material for space base architecture & biosphere flora.
- * Reads vertex `color` and `aSurface = vec4(roughness, metalness, emissiveBoost, glowPulse)`.
+ * Reads each vertex's colour, surface and finish from its packed `aPaint` (spaceBaseFinish.ts).
  * Optional `emissiveScale` adapts warm lantern / spire glow smoothly from noon to twilight/night
  * without blowing out bright desert noon highlights.
  */
@@ -90,14 +91,13 @@ export function createSpaceBaseSolidMaterial(
   mat.shadowSide = THREE.FrontSide
   if (resolvedQualityProfile() === 'mobile') mat.userData.leanFog = 'underwater'
   useAdaptiveRoughEnvironment(mat, 0.84)
-  const baseCol = attribute('color', 'vec3')
-  const surfAttr = attribute('aSurface', 'vec4')
-  const finish = spaceBaseFinish().toVar()
+  const { color: baseCol, surface: surfAttr, finish: role } = spaceBasePaint()
+  const finish = spaceBaseFinish(role).toVar()
   const pearl = dot(baseCol, vec3(0.2126, 0.7152, 0.0722))
-  const role = attribute('aFinish', 'float')
   const architecture = role.greaterThan(0.5)
   const concrete = role.equal(SPACE_BASE_FINISH.concrete)
   const asphalt = role.equal(SPACE_BASE_FINISH.asphalt)
+  const glass = role.lessThan(-0.5)
   const mineral = vec3(pearl).mul(vec3(1.05, 1.02, 0.97))
   const mineralWeight = asphalt.select(0.64, concrete.select(0.48, architecture.select(0.17, 0.0)))
   const weathered = mix(baseCol, mineral, mineralWeight).mul(finish.x.add(1))
@@ -109,9 +109,10 @@ export function createSpaceBaseSolidMaterial(
   const sweep = arrival ? arrivalSweep(arrival.clock, arrival.look, arrival.seconds, arrival.gain, arrival.tint).toVar() : null
   mat.colorNode = skipInNormalsPrePass(sweep ? finalColor.mul(sweep.w) : finalColor, vec3(0.5))
   const roughness = surfAttr.x.sub(concrete.select(0.07, 0.0)).add(finish.y)
-  mat.roughnessNode = skipInNormalsPrePass(clamp(roughness, 0.24, 0.96), float(0.5))
+  mat.roughnessNode = skipInNormalsPrePass(clamp(roughness, glass.select(0.1, 0.24), 0.96), float(0.5))
   const metalness = clamp(surfAttr.y, 0.0, 0.92)
   mat.metalnessNode = skipInNormalsPrePass(metalness, float(0.0))
+  mat.normalNode = skipInNormalsPrePass(volcanicGlassNormal(glass), normalView)
   const baseOwn = baseCol.mul(surfAttr.z).mul(pulse).mul(gain)
   const own = holiday ? holidaySolidEmissive(baseOwn, baseCol, isLamp, surfAttr.z, pulse, gain, clock, holiday) : baseOwn
   const baseEmissive = night ? own.add(nightSolidGlow(clock, night, baseCol, surfAttr.z, holiday)) : own

@@ -132,6 +132,8 @@ export class Input {
   }
 
   private notifyClear(): void {
+    this.waveRequested = false
+    this.padWaveWasDown = true // Require a release after a menu, where X selects a private room.
     this.crabTapUntil = 0
     this.endHorn()
     if (this.physicalSpecial) this.physicalSpecial = 'cancelled'
@@ -480,6 +482,10 @@ export class Input {
       this.forgetThrottlePad()
     }
     this.throttlePad = pad
+    // West face button (X / Square). Only Rey consumes this one-shot.
+    const waveDown = !!pad?.buttons[2]?.pressed
+    if (waveDown && !this.padWaveWasDown) this.requestWave()
+    this.padWaveWasDown = waveDown
     const rt = finiteTrigger(pad?.buttons[7]?.value), lt = finiteTrigger(pad?.buttons[6]?.value)
     const up = !!pad?.buttons[12]?.pressed, down = !!pad?.buttons[13]?.pressed
     const bothTriggers = rt > NEUTRAL && lt > NEUTRAL
@@ -534,8 +540,12 @@ export class Input {
     if (s.brakes && !this.brakeWasDown) this.cancelThrottle()
     this.brakeWasDown = s.brakes
     s.fire ||= ext.fire ?? false
+    if (this.fireGate) s.fire = this.fireGate(s.fire)
     return s
   }
+
+  /** The gear rack's: keeps a press while the gear in hand is not ready to be seen working (GearRack.whenReady). */
+  fireGate: ((fire: boolean) => boolean) | null = null
 
   /**
    * Let go of everything, toggles included: wings or flight mode (`special`), Zorb, held keys,
@@ -560,7 +570,6 @@ export class Input {
     this.mouseRollLeft = false
     this.mouseRollRight = false
     this.flipRequested = false
-    this.waveRequested = false
     this.notifyClear()
   }
 
@@ -622,6 +631,7 @@ export class Input {
     this.waveRequested = false
     return asked
   }
+  private padWaveWasDown = false
   private waveRequestedAt = 0
   private waveRequested = false
 

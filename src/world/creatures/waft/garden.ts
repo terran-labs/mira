@@ -85,6 +85,7 @@ export interface Gardeners {
   readonly route?: ReturnType<typeof gardenRoute>
   /** Whether a brush stroke leaves them at their work (cast.ts). */
   stays?(ctx: WorldFaunaContext): boolean | undefined
+  round(): unknown
 }
 
 /** `createGardener`, a piece at a time (#866). Closed early, it takes back what it had made. */
@@ -92,7 +93,7 @@ export const gardenerSteps = (ctx: WorldFaunaContext): Generator<SliceStep, Gard
 
 function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<SliceStep, Gardeners> {
   const { data, game, sampler, garden } = ctx
-  if (!garden) return { update() {}, dispose() {}, stays: () => true as const }
+  if (!garden) return { update() {}, dispose() {}, stays: () => true as const, round: () => undefined }
   const { scene, camera } = game
   const mobile = resolvedQualityProfile() === 'mobile'
   const levels = [mobile ? 'phone' : 'near', 'middle', 'far'] as const
@@ -307,5 +308,5 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     now = next
     return staysHome(next, WAFT_HOME, living) ?? (moved ? false : undefined)
   }
-  return { update, dispose, whereabouts, stays, root: first.root, get route() { return currentRoute() } }
+  return { update, dispose, whereabouts, stays, round: () => living.plan, root: first.root, get route() { return currentRoute() } }
 }

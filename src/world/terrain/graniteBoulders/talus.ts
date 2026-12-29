@@ -21,15 +21,15 @@ export function plantTalus(data: TerrainData, now: HeightSampler, sources: Terra
 }
 
 /** `plantTalus`, a fan at a time. */
-export function* plantTalusSteps(data: TerrainData, now: HeightSampler, sources: TerrainOutcropping[]): Generator<SliceStep, GraniteInstance[]> {
+export function* plantTalusSteps(data: TerrainData, now: HeightSampler, sources: TerrainOutcropping[], gone?: ReadonlySet<string>): Generator<SliceStep, GraniteInstance[]> {
   const cliffs = asLaid(sources) as TerrainOutcropping[]
-  const laid = yield* laidOnceSteps(now, `talus ${cliffs.length}`, () => layTalus(data.made ?? data, madeGround(now), cliffs))
-  return settled(now, laid, ROAD_FLAT_HALF + 4)
+  const laid = yield* laidOnceSteps(now, `talus ${cliffs.length}|${gone ? [...gone].join() : ""}`, () => layTalus(data.made ?? data, madeGround(now), cliffs, gone))
+  return settled(now, 'talus', laid, ROAD_FLAT_HALF + 4)
 }
 
 /** Build from the largest resting blocks inwards. Smaller pieces pack the
  * gaps and trail back towards the cliff. Only accepted fans reserve ground. */
-function* layTalus(data: TerrainData, sampler: HeightSampler, sources: TerrainOutcropping[]): Generator<SliceStep, GraniteInstance[]> {
+function* layTalus(data: TerrainData, sampler: HeightSampler, sources: TerrainOutcropping[], gone?: ReadonlySet<string>): Generator<SliceStep, GraniteInstance[]> {
   const out: GraniteInstance[] = []
   const structures = structuralOccupancy(data), trees = forestOccupancy(data)
   const occupied = new SceneryOccupancy(data.size)
@@ -106,7 +106,7 @@ function* layTalus(data: TerrainData, sampler: HeightSampler, sources: TerrainOu
       occupied.register({ x: stone.x, z: stone.z, radius: stone.radius * 0.7, clearance: 0, category: 'talus' })
       // A meadow knob has scree of its own (#1033). It still takes its turn and holds its ground here:
       // passed on, its turn would put boulders on open ground below another cliff in a saved world (#1169).
-      if (!source.variant && clearsWater(data, stone.x, stone.z, Math.max(stone.radius, stone.sy * 1.4))) out.push(stone)
+      if (!source.variant && !gone?.has(`${source.x},${source.z}`) && clearsWater(data, stone.x, stone.z, Math.max(stone.radius, stone.sy * 1.4))) out.push(stone)
     }
     fans++
     yield

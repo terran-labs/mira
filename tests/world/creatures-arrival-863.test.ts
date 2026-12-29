@@ -320,7 +320,7 @@ describe('choosing who lives in the first view', () => {
     create(ctx) {
       asked.push(id)
       if (arrival) ctx.arrival!.settle(id, ask, place => suits ? place : undefined)
-      return { update() {}, dispose() {} }
+      return { update() {}, dispose() {}, round: () => undefined }
     },
   })
 

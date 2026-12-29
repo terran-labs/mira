@@ -28,12 +28,12 @@ import { defineParam } from '../../../shared/params'
  * no moonpool water is compiled at entry. The same on beta and production. Declared here, beside
  * the pockets, so the world's water can read it without importing build mode.
  */
-export const seabedDome = defineParam<boolean>({ id: 'build.seabedDome', label: 'Seabed dome piece', group: 'World', scope: 'client', default: false })
+export const seabedDome = defineParam<boolean>({ id: 'build.seabedDome', label: 'Seabed dome piece', group: 'World', scope: 'client', default: true })
 
 /** Values per pocket in the packed array. */
 const STRIDE = 7
 const CX = 0, CZ = 1, BASE_Y = 2, WATER_Y = 3, RADIUS = 4, WELL_R = 5, BED_Y = 6
-/** At most this many pockets are kept; more domes than this keep their glass but not their air. */
+/** At most this many pockets are kept. Build mode sets no more domes than this in one world: the next would have glass and no air. */
 export const MAX_DRY_POCKETS = 16
 
 export interface DryPocket {

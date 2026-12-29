@@ -1,12 +1,26 @@
 import { expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { CREATURE_PLANS, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
+import { ripplePadBend } from '../../shared/previewParams'
+import { initPhysics, RAPIER } from '../../src/core/physics'
+import { createVehicle } from '../../src/vehicles'
+import { harness } from '../vehicles2/harness'
+import { BUGGY_HULL } from '../../src/vehicles/buggyHull'
+import { chassisGap } from '../../src/world/terrain/sceneryContact'
+import { receiveCreatureEvent, resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
+import { setWorldVehicles } from '../../src/world/people'
+import { curveRadius, rigidCurveMatrix } from '../../src/world/curve'
 import { FaunaBatch, type Bend } from '../../src/world/creatures/worldFauna/batch'
 import { materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
 import {
   greatBlueHeron, buildCapybara, buildTreeFrog, type HeronPose,
 } from '../../src/world/creatures/mireFauna/models'
-import { capybara, frog, heron, type Moment } from '../../src/world/creatures/mireFauna/motion'
+import { frogSeats } from '../../src/world/creatures/mireFauna/bank'
+import { capybara, frog, heron, ROUND, type Moment } from '../../src/world/creatures/mireFauna/motion'
 import { grow } from '../../src/world/terrain/mireFlora/flora'
+import { MIRE_LOD } from '../../src/world/terrain/mireFlora/grove'
+import { lobeGrove } from '../../src/world/terrain/mireFlora/lobeGrove'
+import { LodField } from '../../src/world/lod/lodTransitions'
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { slotsOf } from './skinSlots'
 
@@ -292,11 +306,283 @@ it.each([false,true])('keeps the frog attached through a leap and expands the ca
   check.dispose()
 })
 
+// Measure the posed skin against the triangles under it, including the tilt of a moving leaf.
+function checkLeaf(root: THREE.Group, leaf: THREE.BufferGeometry, at: THREE.Matrix4, seat: typeof frogSeats.ripple[number]) {
+  const near: THREE.Triangle[] = []
+  const q = new THREE.Vector3(), n = new THREE.Vector3()
+  const vertex = (i: number) => new THREE.Vector3().fromBufferAttribute(leaf.attributes.position,leaf.index!.getX(i)).applyMatrix4(at)
+  for (let k=0;k<leaf.index!.count;k+=3) {
+    const face = new THREE.Triangle(vertex(k),vertex(k+1),vertex(k+2))
+    if (face.closestPointToPoint(root.position,q).distanceTo(root.position)<.12) near.push(face)
+  }
+  expect(near.length).toBeGreaterThan(0)
+  const centre = new THREE.Vector3(seat.centre.x,seat.height,seat.centre.z).applyMatrix4(at)
+  const up = seat.tilt.clone().transformDirection(at)
+  let deepest = 0, lowest = Infinity, radius = 0
+  nearSkin(root,v=>{
+    const height = q.subVectors(v,centre).dot(up)
+    if (height < .003) radius = Math.max(radius,q.addScaledVector(up,-height).length())
+    let gap = Infinity, side = 0
+    for (const face of near) {
+      const d = face.closestPointToPoint(v,q).distanceTo(v)
+      if (d<gap) { gap = d; side = face.getNormal(n).dot(q.subVectors(v,q))<0 ? -1 : 1 }
+    }
+    lowest = Math.min(lowest,gap)
+    if (side<0) deepest = Math.max(deepest,gap)
+  })
+  expect(radius).toBeGreaterThan(0)
+  expect(radius).toBeLessThanOrEqual(seat.radius)
+  if (deepest>.012 || lowest>.012) throw Error(`${root.name}: ${deepest.toFixed(3)} m through its leaf, ${lowest.toFixed(3)} m off it`)
+}
+
+// A light brush carries the frog without changing its hop. Measure in
+// each drawn leaf's own space so a frog left at the resting height fails.
+it('rides the spring at both ends of a hop and keeps its own time', () => {
+  const ctx = sample(false)
+  const site = {kind:'ripple' as const,x:14,y:18,z:-18,scale:.83,yaw:.72,radius:5}
+  const grove = lobeGrove(new THREE.Scene(),[site],2048,new THREE.MeshBasicMaterial(),
+    {field:new LodField(MIRE_LOD,1),masked:false})
+  const item = grove.items[0], {root,pose,pivot} = frog(ctx,undefined,0)
+  const top = new THREE.Group()
+  top.add(root,pivot!)
+  ctx.batch.build(top,ctx.palette.fur,ctx.palette.polished,false)
+  const frame = (t: number): Moment => ({t,now:1_800_000_000+t,night:1,ground:()=>0,visitors:[],size:2048})
+  try {
+    const origins: THREE.Vector3[] = []
+    for (const [index,t] of [1,5].entries()) {
+      const leaf = item.leaves[index+2]
+      const onLeaf = () => {
+        grove.update(.016,site,111)
+        const matrix = new THREE.Matrix4()
+        const mesh = item.cups[0].mesh
+        mesh.getMatrixAt(index+2,matrix)
+        root.updateMatrix()
+        return matrix.invert().multiply(root.matrix)
+      }
+      pose(frame(t),item)
+      const rest = onLeaf()
+      leaf.tilt.setFromAxisAngle(new THREE.Vector3(1,0,0),.12)
+      pose({...frame(t),visitors:[{...site,id:1}]},item)
+      const riding = onLeaf()
+      for (let i=0;i<16;i++) expect(riding.elements[i]).toBeCloseTo(rest.elements[i],4)
+      const mesh = item.cups[0].mesh, at = new THREE.Matrix4()
+      mesh.getMatrixAt(index+2,at)
+      checkLeaf(root,mesh.geometry,at,frogSeats.ripple[index])
+      // A flat-world test missed toes buried a centimetre deep in the game.
+      // Projection must preserve every foot's contact with the drawn face.
+      const origin = new THREE.Vector3().setFromMatrixPosition(at)
+      origins.push(origin)
+      const rider = pivot!.getWorldPosition(new THREE.Vector3())
+      for (const distance of [5,40]) {
+        const bend = new THREE.Vector3(site.x+distance,site.z,1/curveRadius(2048,.75))
+        const blade = rigidCurveMatrix(bend,origin,new THREE.Matrix4())
+        const skin = rigidCurveMatrix(bend,rider,new THREE.Matrix4())
+        const expected = new THREE.Vector3()
+        const feet = new Set<THREE.Object3D>()
+        let slip = 0
+        nearSkin(root,(p,mesh,i)=>{
+          const bone = mesh.skeleton.bones[mesh.geometry.attributes.skinIndex.getX(i)]
+          if (!bone.name.endsWith(' foot')) return
+          feet.add(bone)
+          expected.copy(p).applyMatrix4(blade)
+          slip = Math.max(slip,p.applyMatrix4(skin).distanceTo(expected))
+        })
+        expect(feet.size).toBe(4)
+        expect(slip).toBeLessThan(.0001)
+      }
+    }
+    pose(frame(3.285),item)
+    const mid = root.position.clone()
+    expect(pivot!.position.distanceTo(origins[0].lerp(origins[1],.5))).toBeLessThan(.0001)
+    pose(frame(0),item)
+    expect(mid.y-root.position.y).toBeGreaterThan(.05)
+    pose({...frame(3.285),visitors:[{...site,id:1}]},item)
+    expect(root.position).toEqual(mid)
+  } finally {
+    grove.dispose()
+    ctx.batch.dispose()
+    ctx.palette.dispose()
+  }
+})
+
+// Park a Buggy with its rear corner across the jump and both lips free.
+// The control must actually enter the solid hull, not just its bounding circle.
+it('clears a parked Buggy without moving either lip or delaying a hop', async () => {
+  await initPhysics()
+  const {game,terrain,world} = harness(0,false)
+  const buggy = createVehicle(game,terrain,'buggy',new THREE.Vector3())
+  const chassis = buggy.body
+  const remote = createVehicle(game,terrain,'buggy',new THREE.Vector3())
+  remote.isLocal = false
+  const replica = remote.body
+  replica.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased,true)
+  const site = {kind:'ripple' as const,x:0,y:0,z:0,scale:1,yaw:.55,radius:5}
+  const material = new THREE.MeshBasicMaterial()
+  const grove = lobeGrove(new THREE.Scene(),[site],2048,material,{field:new LodField(MIRE_LOD,1),masked:false})
+  const item = grove.items[0], ctx = sample(false), {root,pose} = frog(ctx,undefined,0)
+  const frame: Moment = {t:3.285,now:1_800_000_003.285,night:0,ground:()=>0,visitors:[],size:2048}
+  try {
+    pose(frame,item)
+    const car = root.position.clone().sub(new THREE.Vector3(1.28,.4,1.87))
+    const cars = [{id:1,x:car.x+frame.size,y:car.y,z:car.z,...buggy.standingPlan(),chassis}]
+    expect(remote.standingPlan()).toEqual(buggy.standingPlan())
+    chassis.setTranslation(car,true)
+    replica.setTranslation(car,true)
+    world.propagateModifiedBodyPositionsToColliders()
+    const roof = car.y+Math.max(...BUGGY_HULL.filter((_,j)=>j%3===1))
+    expect(chassisGap(chassis,root.position)).toBeLessThan(0)
+    const apex = root.position.clone()
+    frame.vehicles = cars
+    pose(frame,item)
+    expect(root.position.y-roof).toBeGreaterThan(.2)
+    console.log('Mire parked Buggy apex',root.position.y-roof,'m above roof')
+    // A vehicle too high to clear must not launch a frog into the sky.
+    frame.vehicles = [{id:2,x:car.x,y:car.y,z:car.z,radius:4}]
+    pose(frame,item)
+    expect(root.position).toEqual(apex)
+    console.log('Mire above lift limit, change from ordinary hop in metres',root.position.distanceTo(apex))
+    // Each replay needs a separate frog. The height belongs to that launch.
+    const plain = frog(ctx,undefined,0), friend = frog(ctx,undefined,0)
+    const free = new THREE.Vector3()
+    for (const fps of [20,30,60]) {
+      let before = 0, through = 0, slip = 0
+      for (let j=0;j<ROUND*fps;j++) {
+        frame.t = j/fps
+        frame.now = 1_800_000_000+frame.t
+        frame.vehicles = []
+        plain.pose(frame,item)
+        free.copy(plain.root.position)
+        if (chassisGap(chassis,free)<0) before++
+        frame.vehicles = cars
+        pose(frame,item)
+        if (chassisGap(chassis,root.position)<0) through++
+        if (root.userData.contact===1) slip = Math.max(slip,free.distanceTo(root.position))
+      }
+      console.log('Mire parked Buggy',fps,'fps',before,'unadjusted',through,'through of',ROUND*fps)
+      expect(before).toBeGreaterThan(0)
+      expect(through).toBe(0)
+      expect(slip).toBe(0)
+    }
+    for (const fps of [30,60,120]) for (const falling of [false,true]) {
+      const previous = new THREE.Vector3(), previousFree = new THREE.Vector3()
+      let difference = 0, ordinary = 0, step = 0, lift: number | undefined, deviation = 0
+      for (let j=0;j<=fps;j++) {
+        frame.t = 2.8+j/fps
+        frame.now = 1_800_000_000+frame.t
+        // The room keeps time between physics steps. At 120 Hz the
+        // vehicle holds its last pose for two different pictures.
+        const time = Math.floor(j*60/fps)/60-.2
+        const at = {x:apex.x+20*(time-.285),y:car.y+(falling ? .85-4.905*time*time : 0),z:apex.z}
+        chassis.setTranslation(at,true)
+        replica.setTranslation(at,true)
+        world.propagateModifiedBodyPositionsToColliders()
+        const vehicle = {...cars[0],...at,vx:20,vy:falling ? -9.81*time : 0}
+        frame.vehicles = []
+        plain.pose(frame,item)
+        free.copy(plain.root.position)
+        frame.vehicles = [vehicle]
+        pose(frame,item)
+        frame.vehicles = [{...vehicle,...remote.standingPlan(),chassis:replica}]
+        friend.pose(frame,item)
+        difference = Math.max(difference,friend.root.position.distanceTo(root.position))
+        if (j) {
+          ordinary = Math.max(ordinary,previousFree.distanceTo(free))
+          step = Math.max(step,previous.distanceTo(root.position))
+        }
+        previous.copy(root.position)
+        previousFree.copy(free)
+        const s = THREE.MathUtils.clamp((frame.t-3)/.57,0,1), share = 4*s*(1-s)
+        if (share>.001) lift ??= (root.position.y-free.y)/share
+        deviation = Math.max(deviation,Math.abs(root.position.y-free.y-(lift??0)*share))
+      }
+      console.log('Mire metres per frame',fps,'fps ordinary',ordinary,falling ? 'falling' : '20 m/s',step,
+        'replica gap',difference,'lift',lift,'arc error',deviation)
+      if (falling) expect(lift).toBe(0) // Clear overhead at launch. A later fall meets the shield.
+      else expect(lift).toBeGreaterThan(0)
+      expect(difference).toBe(0)
+      expect(deviation).toBeLessThan(.000001)
+      expect(step).toBeLessThanOrEqual(ordinary+4*lift!/(.57*fps)+.000001)
+    }
+  } finally {
+    grove.dispose()
+    material.dispose()
+    ctx.batch.dispose()
+    ctx.palette.dispose()
+    world.free()
+  }
+})
+
+// The driver's leaf can tilt while a second player's spring is asleep.
+// Both wait for the same signal and then cross once, even over the clock wrap.
+it.each([0,1])('brings the hop off lip %i forward only when the room agrees', side => {
+  const site = {kind:'ripple' as const,x:18,y:2,z:4,scale:1,yaw:.7,radius:5}
+  const material = new THREE.MeshBasicMaterial()
+  const grove = lobeGrove(new THREE.Scene(),[site],2048,material,{field:new LodField(MIRE_LOD,1),masked:false})
+  const item = grove.items[0], leaf = item.leaves[2+side]
+  const ctx = sample(false), driver = frog(ctx,undefined,0), friend = frog(ctx,undefined,0)
+  const calls: CreatureEvent[] = []
+  const begin = side ? 5 : 15
+  const frame = (s: number): Moment => ({t:(begin+s)%20,now:1_800_000_000+s,night:0,ground:()=>0,visitors:[],size:2048})
+  resetCreatureEvents()
+  setCreatureRoom({active:()=>true,speaksFor:id=>id===1,send:e=>calls.push(e)})
+  setWorldVehicles(()=>[{...site,id:1}])
+  try {
+    driver.pose(frame(0),item)
+    const rest = driver.root.position.clone()
+    const down = new THREE.Vector3(0,-1,0)
+    const axis = rest.clone().sub(new THREE.Vector3(site.x+leaf.x,site.y+leaf.y,site.z+leaf.z)).cross(down).normalize()
+    leaf.tilt.setFromAxisAngle(axis,-ripplePadBend.value)
+    driver.pose(frame(0),item)
+    expect(driver.root.position.y).toBeGreaterThan(rest.y)
+    expect(calls).toHaveLength(0)
+    leaf.tilt.setFromAxisAngle(axis,ripplePadBend.value)
+    driver.pose(frame(0),item)
+    expect(driver.root.position.y).toBeLessThan(rest.y)
+    expect(calls).toHaveLength(1)
+    expect(calls[0].plan).toBe(CREATURE_PLANS.mirePadFrogs)
+    const bent = driver.root.position.clone()
+    driver.pose(frame(2.5),item)
+    expect(driver.root.position).toEqual(bent)
+    const agreed = decodeCreatureEvent(encodeCreatureEvent(calls[0]))!
+    receiveCreatureEvent(agreed)
+    const tilt = leaf.tilt.clone()
+    setWorldVehicles(()=>[])
+    let highest = -Infinity
+    for (let n=0;n<=11*60;n++) {
+      const at = frame(n/60)
+      leaf.tilt.copy(tilt)
+      driver.pose(at,item)
+      leaf.tilt.identity()
+      friend.pose(at,item)
+      // Each pivot interpolates its two blade origins by the same share.
+      // Only the very small shift of the spring neck differs.
+      expect(driver.pivot!.position.distanceTo(friend.pivot!.position)).toBeLessThan(.03)
+      highest = Math.max(highest,friend.root.position.y)
+      if (n===4*60) {
+        expect(friend.root.position.distanceTo(rest)).toBeGreaterThan(.25)
+        expect(driver.root.position.distanceTo(friend.root.position)).toBeLessThan(.0001)
+        resetCreatureEvents([agreed])
+      }
+    }
+    expect(highest).toBeGreaterThan(Math.max(rest.y,friend.root.position.y)+.08)
+    expect(driver.root.position.distanceTo(friend.root.position)).toBeLessThan(.0001)
+  } finally {
+    setCreatureRoom(undefined)
+    resetCreatureEvents()
+    setWorldVehicles(()=>[])
+    grove.dispose()
+    material.dispose()
+    ctx.batch.dispose()
+    ctx.palette.dispose()
+  }
+})
+
 // Found in pictures (#863): the frogs sat level on leaves that stand almost upright, so from one side
 // only their toes came through and from the other half a frog. Measured on the leaf the game grows.
 it.each(['lantern','crown'] as const)('keeps a resting frog on the outside of its %s leaf',kind => {
   const plant = {kind,x:0,z:0,y:0,scale:1.3,yaw:.7}
-  const leaf = grow(kind,0,802).scale(1.3,1.3,1.3).rotateY(.7), corner = leaf.attributes.position, order = leaf.index!.array
+  const leaf = grow(kind,0,802)
+  const at = new THREE.Matrix4().makeRotationY(plant.yaw).scale(new THREE.Vector3().setScalar(plant.scale))
   for (let i=0;i<3;i++) {
     const ctx = sample(false), {root,pose} = frog(ctx,plant,i)
     const top = new THREE.Group()
@@ -305,27 +591,10 @@ it.each(['lantern','crown'] as const)('keeps a resting frog on the outside of it
     // Mid rest on each side of the hop, whatever the frog's own start.
     for (const t of [8,17.4]) {
       pose({t:t-3*i-(kind==='crown' ? 1 : 0)+20,now:5,night:1,ground:() => 0,visitors:[],size:2048} satisfies Moment)
-      root.updateMatrixWorld(true)
-      const near: THREE.Triangle[] = []
-      const at = root.position, q = new THREE.Vector3(), n = new THREE.Vector3()
-      for (let k=0;k<order.length;k+=3) {
-        const face = new THREE.Triangle(...([0,1,2].map(j => new THREE.Vector3().fromBufferAttribute(corner,order[k+j])) as [THREE.Vector3,THREE.Vector3,THREE.Vector3]))
-        if (face.closestPointToPoint(at,q).distanceTo(at)<.12) near.push(face)
-      }
-      expect(near.length).toBeGreaterThan(0)
-      let deepest = 0, lowest = Infinity
-      nearSkin(root,v=>{
-        let gap = Infinity, side = 0
-        for (const face of near) {
-          const d = face.closestPointToPoint(v,q).distanceTo(v)
-          if (d<gap) { gap = d; side = face.getNormal(n).dot(q.subVectors(v,q))<0 ? -1 : 1 }
-        }
-        lowest = Math.min(lowest,gap)
-        if (side<0) deepest = Math.max(deepest,gap)
-      })
-      if (deepest>.012 || lowest>.012) throw Error(`${root.name} at ${t}: ${deepest.toFixed(3)} m through its leaf, ${lowest.toFixed(3)} m off it`)
+      checkLeaf(root,leaf,at,frogSeats[kind][i][t===8 ? 1 : 0])
     }
     ctx.batch.dispose()
     ctx.palette.dispose()
   }
+  leaf.dispose()
 })

@@ -50,7 +50,7 @@ export function rideTraffic(site:Site,run:Run,size:number,height:(m:Move)=>numbe
   const {lay,launch,stop,repeat,home}=run
   let epoch=-1, outing=-Infinity, last=-Infinity
   let permission=false, reported=false, brake=Infinity
-  function signal(t:number,cycle:number,cars:readonly WorldPerson[],paused=false) {
+  function signal(t:number,cycle:number,cars:readonly WorldPerson[],paused=false,offset=0,starting=false) {
     if (epoch!==creatureRoomEpoch || cycle!==outing || t<last) {
       epoch=creatureRoomEpoch
       outing=cycle
@@ -76,7 +76,9 @@ export function rideTraffic(site:Site,run:Run,size:number,height:(m:Move)=>numbe
     const active=!paused && t!==last
     last=t
     if (t<lay-1.6 || t>=until) return Infinity
-    const room=creatureRoom(), base=cycle*period, now=base+t
+    // Decisions on the wire always use room seconds, even when the
+    // first visitor chose a different phase for this family's day.
+    const room=creatureRoom(), base=cycle*period-offset, now=base+t
     const clear=room && currentCreatureEvent(startKey,now)?.start===base+firstDown.lay
     const halt=room && currentCreatureEvent(stopKey,now)
     if (halt && halt.start>=base+lay && halt.start<base+stop+repeat) {
@@ -84,7 +86,11 @@ export function rideTraffic(site:Site,run:Run,size:number,height:(m:Move)=>numbe
     }
     const shift=repeat && t>=stop ? repeat : 0
     const local=t-shift
-    if (t<home && active && !reported && local>=lay-1.6 && local<stop && (!room || clear || t<lay)) {
+    // A visit opening a new room can join the longer set-down less
+    // than a second after it starts. It must still win the usual vote
+    // before launch. Never restart a ride in an occupied room.
+    const opening=starting && first && t<lay+1 && t<=launch-3
+    if (t<home && active && !reported && local>=lay-1.6 && local<stop && (!room || clear || t<lay || opening)) {
       const lane=footprints(site,cars,size,'sweep')
       let blocked=false
       for (const h of lane) {
@@ -104,7 +110,7 @@ export function rideTraffic(site:Site,run:Run,size:number,height:(m:Move)=>numbe
           break
         }
       }
-      if (room && run===firstDown && !blocked && !permission && !clear && t<=lay-CREATURE_EVENT_LEAD) {
+      if (room && run===firstDown && !blocked && !permission && !clear && (t<=lay-CREATURE_EVENT_LEAD || opening)) {
         let driver:WorldPerson|undefined
         for (const c of cars) if (c.id>0 && (!driver || c.id<driver.id)) driver=c
         if (driver && room.speaksFor(driver.id)) {

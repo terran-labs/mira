@@ -5,11 +5,11 @@ import { currentDeclination } from '../../sky/dayCycle'
 import { hourWhere } from '../../sky/hourWhere'
 import { sunDirection } from '../../sky/skyMath'
 import { sunTilt } from '../../sky/skyParams'
-import type { Whereabouts } from '../meet'
+import { memberOf, type Whereabouts } from '../meet'
 import { smooth, type Coat } from '../worldFauna/sculpt'
 import { blueFootedBooby } from './blueFootedBooby'
 import { answerDelay, displayLength } from './boobyFeet'
-import { flight, glide } from './flight'
+import { descent, flight, glide, gliders } from './flight'
 import { frigatebird } from './frigatebird'
 import type { SandSeat, Shore } from './shore'
 import { whiteTern, type TernPose } from './whiteTern'
@@ -21,8 +21,28 @@ const turn = Math.PI * 2
 const sun: [number, number, number] = [0, 0, 0]
 const mod = (v: number, period: number) => ((v % period) + period) % period
 
-export function beside(shore: Shore, animal: string, size: number): (Whereabouts & { long?: number }) | undefined {
-  if (animal === 'booby') {
+export function beside(shore: Shore, animal: string, size: number, t = 0): (Whereabouts & { long?: number }) | undefined {
+  const which = memberOf(animal, 'frigatebird')
+  if (which !== undefined && which < gliders) {
+    const { sky } = shore, f = flight(), at = Array.from({ length: gliders }, (_, i) => {
+      glide(i, t, sky.facing, f)
+      return { x: wrapCoord(sky.x + f.x, size), y: sky.y + f.y - .25, z: wrapCoord(sky.z + f.z, size), hx: Math.cos(f.heading), hz: Math.sin(f.heading), tall: .5 }
+    }), [one] = at.splice(which, 1)
+    return {
+      ...one, long: 1, span: 2.3, herd: at,
+      // From the side they lean away from, and a little below, where the whole of both wings shows. It rounds a bend in every six
+      // seconds, so a lens that turned with it would swing the whole beach about.
+      film: { back: aspect => aspect < 1 ? 6.8 : 5.2, sides: [0, .4, -.4, .8, -.8, 1.3, -1.3, Math.PI], up: -1.1, level: true, toward: { hx: Math.sin(sky.facing), hz: Math.cos(sky.facing) }, shore: sky },
+      about: () => ({ home: sky.x, hour: 11, way: [] }),
+    }
+  }
+  const booby = memberOf(animal, 'booby')
+  if (booby) {
+    // One of the other pairs, by its place in the first pair's `herd`. The tern who sits by them is none of them, and answers to its own name.
+    const others = shore.pairs.slice(1).flat(), one = others[booby - 2]
+    return one && { x: one.x, y: one.y, z: one.z, hx: Math.cos(one.heading), hz: Math.sin(one.heading), tall: .56, keep: 5, herd: [shore.perch, ...shore.pair, ...others.filter(at => at !== one)] }
+  }
+  if (booby === 0) {
     const [a, b] = shore.pair
     const middle = (u: number, v: number) => wrapCoord(u + wrapDelta(u, v, size) / 2, size)
     // Both headings are offsets from the same approach. The space for a
@@ -67,6 +87,8 @@ function glance(root: Group, a: number, people: readonly WorldPerson[], size: nu
 export interface Resident {
   place(shore: Shore, t: number, size: number): boolean
   pose(shore: Shore, t: number, size: number, people: readonly WorldPerson[]): void
+  /** Metres it still stands over its place while it comes in from above. Only on the page it comes in on. */
+  entry?: { over: number }
 }
 
 /** One pair dances at a time, the next begins when it has finished. */
@@ -130,14 +152,17 @@ export function tern(coat: Coat) {
 export function glider(coat: Coat, bird: number) {
   const root = new Group()
   root.name = 'Frigatebird'
-  const model = frigatebird(coat, root, bird), f = flight()
+  const model = frigatebird(coat, root, bird), f = flight(), entry = { over: 0 }
+  let last = NaN
   return {
-    root, model, kind: 'frigatebird', label: root.name, fit: model.fit,
+    root, model, kind: 'frigatebird', label: root.name, fit: model.fit, entry,
     place(shore: Shore, t: number, size: number) {
       const { sky } = shore
       glide(bird, t, sky.facing, f)
-      root.position.set(wrapCoord(sky.x + f.x, size), sky.y + f.y, wrapCoord(sky.z + f.z, size))
-      root.rotation.set(f.bank, -f.heading, Math.atan(f.vy / Math.hypot(f.vx, f.vz)), 'YZX')
+      if (t > last) entry.over = Math.max(0, entry.over - descent(entry.over, f.vy) * (t - last))
+      last = t
+      root.position.set(wrapCoord(sky.x + f.x, size), sky.y + f.y + entry.over, wrapCoord(sky.z + f.z, size))
+      root.rotation.set(f.bank, -f.heading, Math.atan((f.vy - descent(entry.over, f.vy)) / Math.hypot(f.vx, f.vz)), 'YZX')
       return true
     },
     pose(_shore: Shore, t: number) { model.pose(t) },

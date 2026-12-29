@@ -62,7 +62,7 @@ describe('Arriving beside the oasis',()=>{
       // only the sampler, fauna and inactive scenery of other worlds.
       const inactive={active:false}, marker:never[]=[]
       const terrain:ProceduralTerrain=Object.assign(Object.create(ProceduralTerrain.prototype),{
-        data,fauna,version:1,moonMarker:{obstacles:()=>marker},
+        data,fauna,version:1,playerBases:marker,moonMarker:{obstacles:()=>marker},
         grottos:{solidWithin:()=>false},seabed:{kelpWithin:()=>false},
         marsRocks:inactive,outcroppings:inactive,lakeFloor:inactive,
         heightAt:sampler.heightAt.bind(sampler),normalAt:sampler.normalAt.bind(sampler),

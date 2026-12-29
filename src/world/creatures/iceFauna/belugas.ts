@@ -49,7 +49,7 @@ const TAU = 2 * Math.PI
 
 /** Keep even the far shore of the narwhals' run free. Each cross section
  * spans both possible banks, the central lane and the paths between them. */
-function apart(x: number, z: number, size: number, pod: NarwhalPod | null, floes?: FloePlan, room = ROOM): boolean {
+export function apart(x: number, z: number, size: number, pod: NarwhalPod | null, floes?: FloePlan, room = ROOM): boolean {
   if (floes) for (let i = 0; i < floes.count; i++) {
     if (wrapDistance(x, z, floes.homeX[i], floes.homeZ[i], size) < room + floes.radius[i] + floes.amp[i] + 2) return false
   }

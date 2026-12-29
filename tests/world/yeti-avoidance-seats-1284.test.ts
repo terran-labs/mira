@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import { planResidents, Residents } from '../../src/world/creatures/glacialFauna/residents'
 import { coatRadius } from '../../src/world/creatures/glacialFauna/yetiCrowd'
+import { harpStayAt } from '../../src/world/creatures/glacialFauna/yetiHarpWalk'
 import { bodiesOverlap } from '../../src/world/creatures/plan'
 import { sunDayLength } from '../../src/world/sky/skyParams'
 import { settingsForRecipe } from '../../src/world/planetMap'
@@ -11,13 +12,21 @@ import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
 
 // At dusk on 526290 the fourth walker stepped through the elder, then
 // stopped 25 cm from its centre. On 58 even the ordinary walk clipped.
-it.each([526290, 58])('keeps every Glacial walker and seat separate through traffic on %i', seed => {
+function meadow(seed: number) {
+  const data = generateTerrain(seed, settingsForRecipe(planetById('ice')!))
+  sealSeam(data)
+  applyRealHoleOpenings(data)
+  return data
+}
+
+const worlds = new Map<number, ReturnType<typeof meadow>>()
+const replays = [526290, 58].flatMap(seed => [20, 30, 60].map(fps => ({ seed, fps })))
+it.each(replays)('keeps every walker separate through traffic and the harp player’s return on $seed at $fps fps', ({ seed, fps }) => {
   const saved = sunDayLength.value
   try {
     sunDayLength.value = 1200
-    const data = generateTerrain(seed, settingsForRecipe(planetById('ice')!))
-    sealSeam(data)
-    applyRealHoleOpenings(data)
+    const data = worlds.get(seed) ?? meadow(seed)
+    worlds.set(seed, data)
     const sampler = new HeightSampler(data)
     const plans = planResidents(data, sampler)
     const { hearth: h, approach: a, seats } = plans.gathering!
@@ -28,15 +37,20 @@ it.each([526290, 58])('keeps every Glacial walker and seat separate through traf
     const dawn = 2 * group.cycle - group.phase
     const car = { id: 1, x: 0, y: h.y + 1, z: 0, driving: false }
     let walked = false, stepped = false, outside = false
-    const dt = .05
+    const dt = 1 / fps
     let left = false, turned = false
     const feet = family.yeti.map(one => one.pose.feet.map(() => ({ x: 0, z: 0, planted: false })))
     // Replay dusk, then join the same camp with a parked car before dawn.
     // The driver leaves five seconds before the first Yeti turns to leave.
     const depart = Math.min(...group.members.filter(m => m.legs.length).map(({ legs: [leg] }) => (leg.turn ?? leg).start))
-    for (let tick = -2400; tick <= 5000; tick++) {
-      const morning = tick > 2600
-      const t = (morning ? tick - 3000 : tick) * dt
+    // On public Glacial the harp player performs for the nine listeners at
+    // the fire. Follow the player home through the last turn into its seat.
+    const dusk = 130 * fps
+    const music = plans.harp && harpStayAt(group, plans.harp, start + dusk * dt)
+    const home = music ? Math.ceil((music.to + music.player.coming + 1 - start) / dt) : dusk
+    for (let tick = -120 * fps; tick <= home + 120 * fps; tick++) {
+      const morning = tick > home
+      const t = (morning ? tick - home - 20 * fps : tick) * dt
       const shown = morning ? dawn + depart + t : start + t
       const across = !morning && t < 50 ? ((t - 2) % 20 - 4) * 9 : 0
       const along = morning ? -5.2 + Math.max(0, t + 5) * 1.5
@@ -87,7 +101,16 @@ it.each([526290, 58])('keeps every Glacial walker and seat separate through traf
           occupied.add(j)
         }
       }
-      if (tick === 2600) expect(occupied.size).toBe(seats.length)
+      if (tick === dusk && music) {
+        const player = music.player, pose = family.yeti[player.index].pose
+        expect(family.harp?.player).toBe(player.index)
+        expect(occupied.has(player.index)).toBe(false)
+        expect(occupied.size + 1).toBe(seats.length)
+        expect(family.harp?.playing).toBe(true)
+        expect(pose.moving).toBe(false)
+        expect(Math.hypot(pose.x - player.x, pose.z - player.z)).toBeLessThan(.1)
+      }
+      if (tick === home) expect(occupied.size).toBe(seats.length)
     }
     expect({ walked, stepped, outside, left, turned }).toEqual({ walked: true, stepped: true, outside: true, left: true, turned: true })
     family.dispose()

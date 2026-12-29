@@ -68,4 +68,22 @@ describe('one route budget per rendered frame', () => {
     expect(nav.lastQuery.capped).toBe(true)
     nav.dispose()
   })
+
+  it('finds its way round a house a player sets down while it is still looking', () => {
+    const houses: { x: number; z: number; radius: number; topY: number }[] = [], told: (() => void)[] = []
+    const terrain = Object.assign(synthetic(512, flat), {
+      staticObstacles: () => houses, onBuilt: (listener: () => void) => { told.push(listener); return () => {} },
+    })
+    const nav = createNavigator(terrain, { sliced: true }), fresh = createNavigator(terrain)
+    const plan = nav.plan!(from, to, GROUND)
+    let step = plan.next()
+    nav.advanceRoutes(1, 10, flat)
+    houses.push({ x: 0, z: 0, radius: 30, topY: 8 })
+    for (const listener of told) listener()
+    for (let frames = 0; !step.done && frames < 2000; frames++) { nav.advanceRoutes(1, 32, flat); step = plan.next() }
+    expect(step.value).toMatchObject({ reached: true })
+    expect(step.value).toEqual(fresh.route(from, to, GROUND))
+    nav.dispose()
+    fresh.dispose()
+  })
 })

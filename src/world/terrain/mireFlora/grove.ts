@@ -2,7 +2,7 @@ import { growTimber, timberOf } from '../timber'
 import * as T from 'three/webgpu'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { retire } from '../../../core/retire'
-import { nearestImage } from '../../../../shared/wrap'
+import { nearestImage, wrapCoord } from '../../../../shared/wrap'
 import type { RAPIER } from '../../../core/physics'
 import { qualityBudget, qualityLevel, resolvedQualityProfile } from '../../../core/quality'
 import { LodRing } from '../../lod/lodRing'
@@ -253,6 +253,14 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
   const warmPos = new T.Vector3(), warmQuat = new T.Quaternion(), warmScale = new T.Vector3(0.001, 0.001, 0.001)
   return {
     sites, skin, afloat, geckos, geckoMeter: geckos.meter, cups, feet,
+    /** A passenger knows its stem in the bank's tile. Read the spring the plant draws with. */
+    tiltAt(x: number, z: number) {
+      x = wrapCoord(x,size)
+      z = wrapCoord(z,size)
+      const bucket = cells.get(cellKey(Math.floor((x+half)/CELL),Math.floor((z+half)/CELL)))
+      if (bucket) for (const {p, tilt} of bucket)
+        if (Math.abs(x-p.x)<1e-6 && Math.abs(z-p.z)<1e-6) return tilt
+    },
     /** Each plant's level and hand-over, in the order of `sites`. */
     field,
     get floraSprings() { return physics.floraSprings },

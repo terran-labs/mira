@@ -4,7 +4,7 @@ import { buildGrid, legOn, turnOnSpot, type CreatureLeg, type CreatureMember, ty
   type GaitSpec, type SpeciesSpec } from '../plan'
 import { MULE_DEER } from '../worldFauna/species'
 import { bearLegs, bearScale, elkLegs, elkScale } from './models'
-import { at, circle, lane, meadowStart, valley, type Point, type Site, type Habitat } from './habitat'
+import { at, circle, cubLane, lane, meadowStart, valley, type Grove, type Point, type Site, type Habitat } from './habitat'
 import { RIDE } from './ride'
 
 const bear: SpeciesSpec = {
@@ -86,30 +86,31 @@ function itinerary(seed: number, species: SpeciesSpec, scale: number, start: Poi
 export const bearKinds = ['adult', 'cub', 'cub'] as const
 export const elkKinds = ['bull', 'cow', 'calf', 'calf'] as const
 
-function family(site: Site, seed: number) {
+function family(site: Grove, seed: number) {
   const members = bearKinds.map((kind, i) => {
     const side = i === 1 ? -1 : 1
-    const home = i ? at(site, 2.35, side * .49) : at(site, 0)
+    const home = i ? at(site, site.play, side * cubLane.together) : at(site, 0)
     const end = i ? at(site, 8, side * 1.22) : at(site, 10)
     const route = itinerary(hash2(i, 31, seed), bear, bearScale[kind], home)
     if (i) {
-      // The cubs meet nose to nose, then step back before the family moves on.
-      const play = at(site, 2.35, side * 1.52)
-      route.travel([home, play], 28, .52, 0)
-      route.travel([play, end], 34 + i, .67, 1)
+      // Play nose to nose in the clearing, then part to let her walk between them.
+      const apart = at(site, site.play, side * cubLane.apart)
+      route.travel([home, apart], 28, .52, 0)
+      route.travel([apart, end], 36 + i, .67, 1)
       // Round behind her, to where he hops up from. He comes down in the same prints (ride.ts), turns and goes back.
       const round = [end, ...Array.from({ length: 9 }, (_, k) => { const p = circle(k / 32); return at(site, 8.6 - .6 * p.x, side * .6 * (1 - p.z)) }), at(site, 10 - RIDE.from)]
       const there = route.travel(round, 54 + (i - 1) * 23, .5, 2)
       route.travel(round.reverse(), there + RIDE.waits + RIDE.takes + 4, .55, 1)
-      route.travel([end, play], 105 + i, .64, 0)
-      route.travel([play, home], 123, .5, 0)
+      route.travel([end, apart], 105 + i, .64, 0)
+      route.travel([apart, home], 123, .5, 0)
     } else {
-      route.travel([home, end], 33, .77, 1)
+      // Walk out as soon as she drops back onto all four paws after the rub.
+      route.travel([home, end], 20, .46, 1)
       // Turn a body length short of the tree. Back in the last few steps
       // so the muzzle never swings through the trunk.
       const approach = at(site, 1.35)
-      route.travel([end, approach], 104, .77, 0)
-      route.travel([approach, home], 123, .38, 0, bear.walk, true)
+      route.travel([end, approach], 118, .77, 0)
+      route.travel([approach, home], 137, .38, 0, bear.walk, true)
     }
     return route.finish()
   })

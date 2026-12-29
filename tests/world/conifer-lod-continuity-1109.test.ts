@@ -182,7 +182,9 @@ describe('conifer LOD handover continuity (#1109) and twig-edge shader budgets (
     const mesh = new THREE.InstancedMesh(tree, material, 2)
     mesh.setColorAt(0, new THREE.Color())
     try {
-      const shift = tree.getAttribute('pineShoot'), leaf = tree.getAttribute('leaf')
+      const shift = tree.getAttribute('pineShoot'), leaf = base.getAttribute('leaf')
+      expect(shift.count).toBe(leaf.count)
+      expect(leaf.array.every((weight, i) => shift.getW(i) === weight)).toBe(true)
       let moved = 0
       for (let i = 0; i < shift.count; i++) {
         const offset = Math.hypot(shift.getX(i), shift.getY(i), shift.getZ(i))

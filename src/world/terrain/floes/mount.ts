@@ -10,8 +10,10 @@ import { worldGravity } from '../../../../shared/params'
 import {
   seaFloeDamping, seaFloeDrift, seaFloeGiant, seaFloeMassShare, seaFloePeriod, seaFloeRefMass, seaFloesPerBasin, seaFloesPerLead, seaFloeTipAtRim, seaFloeTipSmall,
 } from '../../../../shared/seaFloeParams'
+import { FarGroup } from '../../../core/farGroup'
 import type { Game, System } from '../../../core/Game'
 import { drain, type SliceStep } from '../../../core/sliced'
+import { lowestHeight } from '../../curve'
 import { waterTime } from '../../water/seaWaves'
 import { seaLevel } from '../../seaLevel'
 import { seaLeadRevision } from '../seaIce'
@@ -242,6 +244,7 @@ export function mountFloes(game: Game, hooks: FloeGameHooks, start?: FloeStart):
      * covers that one build, as it does the lead water's (Volcanics.syncLeadWater). They are solid at once and drawn when it is done.
      */
     drawable: () => {
+      if (!far.mayDraw(game.camera.position)) return false
       if (prepared || !plan.count || !game.quality) return true
       if (!asked && game.worldInView) {
         asked = true
@@ -251,6 +254,11 @@ export function mountFloes(game: Game, hooks: FloeGameHooks, start?: FloeStart):
     },
   }, game.world, start?.builds)
   active = floes
+  // No slab in sight from the landing and none near it: the entry asks for their shader last (#1477). They are solid all the while.
+  const far = new FarGroup('Ice floes', () => floes.precompileMeshes(), eye => floes.awayFrom(eye), eye => {
+    const ground = hooks.data()?.heights
+    return floes.drawnFrom(eye, ground ? lowestHeight(ground) : 0)
+  }, 'there')
   /** The slabs for a covered preparation: all of them on a world with open water, none on any other. */
   const prepare = (): Iterable<THREE.Mesh> => {
     prepared = !!hooks.leads()?.count
@@ -267,10 +275,12 @@ export function mountFloes(game: Game, hooks: FloeGameHooks, start?: FloeStart):
     // veil of a change of graphics level, shown or not. Any other world has no slab and prepares nothing (#1113).
     precompileMeshes: prepare,
     precompileQualityMeshes: prepare,
+    farGroups: () => hooks.leads()?.count ? [far] : [],
     fixedUpdate: (dt: number) => { if (!game.isPaused) floes.fixedUpdate(dt) },
     renderUpdate: () => { floes.update() },
     dispose: () => {
       if (active === floes) active = null
+      far.dispose()
       floes.dispose()
     },
   }

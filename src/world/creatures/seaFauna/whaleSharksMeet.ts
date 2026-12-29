@@ -10,6 +10,7 @@
 import { wrapCoord } from '../../../../shared/wrap'
 import { dayNow } from '../../sky/dayCycle'
 import { waterTime } from '../../water/seaWaves'
+import { activeWhaleSharks } from '../../water/whaleSharks/active'
 import { newPose, whaleSharkPose } from '../../water/whaleSharks/pose'
 import { memberOf, type Relative, type Whereabouts } from '../meet'
 import type { SeaCast, SeaStage } from './family'
@@ -18,8 +19,12 @@ import type { TropicSeaPlan } from './world'
 /** Distance from which a parked visitor counts as keeping a cruising whale shark company (< 60 m alone check). */
 const WHALE_SHARK_NOTICE = 36
 
-/** Front-3/4 flank angles (~46 to 62 deg off nose) so desktop and upright phone frame the whole 14 m whale shark head-to-tail. */
-const SHARK_ASIDE = [0.95, -0.95, 1.08, -1.08, 0.82, -0.82] as const
+/**
+ * How far off the nose the lens stands, radians: abreast of the shoulder on a wide screen (69 degrees), and nearer the nose on an
+ * upright phone (48 degrees), which has no room for the whole 14 m side on.
+ */
+const WIDE_OFF = 1.2, PHONE_OFF = 0.84
+const SHARK_ASIDE = [WIDE_OFF, -WIDE_OFF, PHONE_OFF, -PHONE_OFF, 1.08, -1.08, 0.95, -0.95] as const
 
 /** Translate a `dayNow()` timestamp onto `WhaleSharks`'s `waterTime()` clock. */
 const sharkTime = (t: number): number => waterTime() + (t - dayNow())
@@ -92,8 +97,11 @@ export function whaleSharkMeet(_stage: SeaStage, initial: TropicSeaPlan): SeaCas
       if (!Number.isFinite(p.x + p.y + p.z)) return undefined
       const sea = ws.sea, size = ws.size
       const member = fam.members[pick.mi]
-      const y = Math.min(p.y - (member.adult ? 0.6 : 0.5), sea - 2.2)
-      const hx = Math.sin(p.yaw), hz = Math.cos(p.yaw)
+      const hx = Math.sin(p.yaw), hz = Math.cos(p.yaw), lead = member.adult ? 1.8 : 0.8
+      /** The place a lens holds in the picture: a little before the middle of a body that is here. */
+      const held = (at: { x: number; y: number; z: number }, hx: number, hz: number) => ({
+        x: wrapCoord(at.x + hx * lead, size), y: Math.min(at.y - (member.adult ? 0.6 : 0.5), sea - 2.2), z: wrapCoord(at.z + hz * lead, size),
+      })
       const herd: Relative[] = []
       for (let mi = 0; mi < fam.members.length; mi++) {
         if (mi === pick.mi) continue
@@ -110,11 +118,18 @@ export function whaleSharkMeet(_stage: SeaStage, initial: TropicSeaPlan): SeaCas
           tall: fam.members[mi].adult ? 2.4 : 1.4,
         })
       }
-      const lead = member.adult ? 1.8 : 0.8
+      const p0 = Math.atan2(hx, hz)
       const base = {
-        x: wrapCoord(p.x + hx * lead, size),
-        y,
-        z: wrapCoord(p.z + hz * lead, size),
+        ...held(p, hx, hz),
+        // The drawn shark makes room for vehicles, which its timetable knows nothing of (#1426). The drawing's own clock, not the physics step.
+        drawn: () => {
+          const sharks = activeWhaleSharks
+          const at = sharks?.currentPlan() === ws ? sharks.mapPositions(pick.fi)[pick.mi] : undefined
+          if (!at || !Number.isFinite(at.x + at.y + at.z)) return undefined
+          // Round somebody's car she also faces another way than her timetable has it, and the lens turns with what is drawn.
+          const fx = Math.sin(at.yaw), fz = Math.cos(at.yaw)
+          return { ...held(at, fx, fz), hx: fx, hz: fz }
+        },
         hx,
         hz,
         tall: member.adult ? 2.4 : 1.4,
@@ -124,16 +139,16 @@ export function whaleSharkMeet(_stage: SeaStage, initial: TropicSeaPlan): SeaCas
         lensUp: 0.4,
         aside: SHARK_ASIDE,
         lensCost: (way: number, back: number, looks: NonNullable<Whereabouts['looks']>) => {
-          const ox = Math.sin(way) * back, oz = Math.cos(way) * back
-          const dot = Math.max(-1, Math.min(1, (ox * hx + oz * hz) / Math.max(1e-4, back)))
+          const dot = Math.max(-1, Math.min(1, Math.sin(way) * hx + Math.cos(way) * hz))
           const off = Math.acos(dot)
-          // Prefer ~57 deg on wide screens and ~48 deg on upright phones so the full 13 m body fits cleanly without clipping.
-          const ideal = back > 15 ? 0.84 : 1.0
+          const ideal = back > 15 ? PHONE_OFF : WIDE_OFF
           let cost = Math.abs(off - ideal) * 6 + (off < 0.65 ? 20 : 0)
           // Keep the lens on the open outer flank of the pod: only penalize wingmen closer to the camera than the focal shark.
           const invBack2 = 1 / Math.max(1, back * back)
           const eyeRoom = Math.min(12.5, back - 1.5), tipRoom = Math.min(9.5, back - 3.5)
           for (const lk of looks) {
+            // The lens turns with her, so it stands the same way off her nose at every look.
+            const round = way + Math.atan2(lk.hx, lk.hz) - p0, ox = Math.sin(round) * back, oz = Math.cos(round) * back
             for (const one of lk.herd ?? herd) {
               const dx = wrapCoord(one.x - lk.x, size), dz = wrapCoord(one.z - lk.z, size)
               const whx = one.hx ?? hx, whz = one.hz ?? hz
@@ -151,6 +166,7 @@ export function whaleSharkMeet(_stage: SeaStage, initial: TropicSeaPlan): SeaCas
         },
         roaming: true,
         underwater: true,
+        abreast: true as const,
         herd,
         about: () => ({ home: wrapCoord(p.x, size), hour: 12, way: [] }),
       }

@@ -12,7 +12,7 @@
  * badlands) with the widest vehicle and the Buggy at that world's own gravity: a mouth is a
  * product of the ground it is cut into, and #720's faults were spread across those worlds.
  *
- * Every mouth on all 14 swept worlds with all five vehicles is the report
+ * Every mouth on all swept worlds with all five vehicles is the report
  * `npx tsx tools/cave-drive-report.ts`. It took most of this file's 210 seconds, a seventh of the
  * whole suite (#933), so it runs in the production tier on the frozen beta, reported and not
  * blocking (tools/release-tiers.mjs), and by hand after a change to cave placement, aprons or
@@ -91,7 +91,7 @@ it('hovers through a real opening, steers and backs up under the hill, then exit
 describe('every wheeled vehicle drives in through every kind of cave mouth (#705, #720)', () => {
   const all = mouths()
   it('the worlds hold the mouth kinds', () => {
-    for (const k of ['cavern', 'through-tunnel', 'volcano-chamber', 'lava-tube', 'spring-outlet', 'submarine cave', 'coastal grotto']) {
+    for (const k of ['cavern', 'through-tunnel', 'volcano-chamber', 'lava-tube', 'submarine cave', 'coastal grotto']) {
       expect(all.some(m => kindOf(m.cave) === k), k).toBe(true)
     }
   })

@@ -17,6 +17,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
+import { wrapDelta } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
 import { FIXED_DT, initPhysics } from '../../src/core/physics'
 import { Bungee, type BungeeMovers } from '../../src/gear/bungee/Bungee'
@@ -25,9 +26,11 @@ import { applyPlanet } from '../../src/world/planets'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import { setBodySplash } from '../../src/world/water/splash'
 import { WhaleSharks, sharkKey } from '../../src/world/water/whaleSharks/WhaleSharks'
+import { whaleSharkOfBody } from '../../src/world/water/whaleSharks/bodies'
 import { WhaleSharkInteraction } from '../../src/world/water/whaleSharks/interaction'
 import { DEFAULT_PLAN_OPTIONS, type WhaleSharkPlan } from '../../src/world/water/whaleSharks/plan'
-import { newPose, whaleSharkPose } from '../../src/world/water/whaleSharks/pose'
+import { bodyPointOf, newPose, whaleSharkPose } from '../../src/world/water/whaleSharks/pose'
+import { clearLeap, SharkTraffic } from '../../src/world/water/whaleSharks/traffic'
 import { planWorldWhaleSharks } from '../../src/world/water/whaleSharks/world'
 import { seaFrozen } from '../../src/world/terrain/seaIce'
 import { currentTerrainSettings, worldSeaKind } from '../../src/world/terrain/settings'
@@ -129,6 +132,205 @@ describe('whale shark curious greeting and turnaround tow invitation (#1150)', (
     // Once invited, player is welcome to hook on.
     expect(interaction.mayPlayerHook(fi, mi)).toBe(true)
     expect(interaction.inviting).toBe(true)
+  })
+})
+
+describe('whale sharks make room for vehicles (#1426)', () => {
+  it('clears a submarine on both screens after a one second clock correction', () => {
+    // Isolate the detour from the itinerary clock. Both screens see
+    // the same swimming line while one clock estimate is corrected.
+    const plan = archipelagoPlan(), member = plan.families[0].members[0]
+    const leg = plan.families[0].legs.filter(l => l.kind === 'travel').sort((a, b) => b.length - a.length)[0]
+    const start = leg.start + leg.duration * .5 - plan.families[0].phase
+    const free = (s: number) => whaleSharkPose(plan, 0, 0, start + s, newPose())
+    const onRoute = free(3), y = onRoute.y, radius = 2.5
+    const hull = { id: 8, radius, y, x: onRoute.x - radius * Math.cos(onRoute.yaw),
+      z: onRoute.z + radius * Math.sin(onRoute.yaw) }
+    const cars: (typeof hull)[] = []
+    const returning = new SharkTraffic(() => cars), fresh = new SharkTraffic(() => cars)
+    const clock = 1_800_000_000
+    // Enclose the spine capsules from nose to tail, including the
+    // intervals when the shark's centre is past the submarine.
+    const gap = (p: typeof onRoute) => {
+      const b = bodyPointOf(p, hull.x, hull.y, hull.z, plan.size)
+      return Math.hypot(b.side, b.up, Math.max(0, Math.abs(b.along) - .5 * member.length)) - radius - .12 * member.length
+    }
+    let last = free(-1 / 60), peak = 0, mismatch = 0, clearance = Infinity
+    returning.bend(plan, member, clock + 1, last, false, false)
+    cars.push(hull)
+    for (let i = 0; i <= 360; i++) {
+      const s = i / 60, p = free(s)
+      returning.bend(plan, member, clock + s, p, false, false)
+      clearance = Math.min(clearance, gap(p))
+      peak = Math.max(peak, Math.hypot(wrapDelta(last.x, p.x, plan.size), p.y - last.y, wrapDelta(last.z, p.z, plan.size)))
+      if (i % 2 === 0) {
+        const q = free(s)
+        fresh.bend(plan, member, clock + s, q, false, false)
+        clearance = Math.min(clearance, gap(q))
+        if (s >= 1) mismatch = Math.max(mismatch, Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z))
+      }
+      last = p
+    }
+    expect(peak).toBeLessThanOrEqual(.5)
+    expect(mismatch).toBeLessThan(.001)
+    expect(clearance).toBeGreaterThan(0)
+  })
+
+  it('starts a dodge from the clear stroke, with the same centre on the map, cord and skin', () => {
+    const plan = archipelagoPlan(), family = plan.families[0]
+    const leg = family.legs.filter(l => l.kind === 'travel').sort((a, b) => b.length - a.length)[0]
+    const t = leg.start + leg.duration * .5 - family.phase
+    const free = whaleSharkPose(plan, 0, 0, t, newPose())
+    const cars: { id: number; x: number; y: number; z: number; radius: number }[] = []
+    const h = harness(9.81, false)
+    const sharks = new WhaleSharks(h.game.scene, {
+      game: h.game, plan: () => plan, roomTime: () => t, vehicles: () => cars,
+      eye: v => v.set(free.x, free.y, free.z), people: () => [], towed: () => false, quiet: () => true,
+    }, h.world)
+    const anchor = new THREE.Vector3(), velocity = new THREE.Vector3()
+    try {
+      sharks.update(0)
+      cars.push({ id: 8, x: free.x, y: free.y, z: free.z, radius: 2.5 })
+      sharks.fixedUpdate(FIXED_DT)
+      const body = sharks.encounterPose(0, 0, newPose())!
+      const dist = Math.hypot(body.x - free.x, body.y - free.y, body.z - free.z)
+      expect(dist).toBeLessThanOrEqual(free.speed * FIXED_DT + .5)
+      // The full lateral turn clears the hull, but the first step
+      // does not. Use the water below the *actual* lateral step.
+      expect(body.y).toBeLessThan(whaleSharkPose(plan, 0, 0, t + FIXED_DT, newPose()).y)
+      sharks.update(0)
+      const map = sharks.mapPositions(0)[0]
+      expect(sharks.anchorAt(sharkKey(0, 0), [0, 0, 0], anchor, velocity)).toBe(true)
+      expect(anchor.toArray()).toEqual([body.x, body.y, body.z])
+      expect([map.x, map.y, map.z]).toEqual(anchor.toArray())
+      const collider = new THREE.Vector3(Infinity, 0, 0)
+      h.world.forEachRigidBody(b => {
+        const ref = whaleSharkOfBody(b.handle)
+        if (ref?.family === 0 && ref.member === 0) {
+          const pos = b.nextTranslation()
+          collider.set(pos.x, pos.y, pos.z)
+        }
+      })
+      expect(collider.distanceTo(anchor)).toBeLessThan(.001)
+      const skin = new THREE.Vector3()
+      let nearest = Infinity
+      for (const mesh of sharks.meshes) {
+        const at = mesh.geometry.getAttribute('sharkAt')
+        if (!at) continue
+        for (let i = 0; i < (mesh.geometry as THREE.InstancedBufferGeometry).instanceCount; i++) {
+          nearest = Math.min(nearest, skin.set(at.getX(i), at.getY(i), at.getZ(i)).distanceTo(anchor))
+        }
+      }
+      expect(nearest).toBeLessThan(.001)
+      sharks.holdClock(t + FIXED_DT / 2)
+      sharks.update(0)
+      const earlier = sharks.mapPositions(0)[0]
+      expect(Math.hypot(earlier.x - body.x, earlier.y - body.y, earlier.z - body.z))
+        .toBeLessThanOrEqual(free.speed * FIXED_DT / 2 + .5)
+    } finally {
+      sharks.dispose()
+      h.world.free()
+    }
+  })
+
+  it('climbs out of a dive before the bed rises, even when the hull leaves at the cell boundary', () => {
+    const depth = new Float32Array(64).fill(40)
+    const plan = { ...archipelagoPlan(), size: 256, grid: { n: 8, cell: 32, depth, safe: new Uint8Array(64).fill(1) } }
+    const m = plan.families[0].members[0], y = plan.sea - 5
+    const half = .12 * m.length
+    depth.fill(5 + half + 1.2, 32)
+    const cars = [{ id: 9, x: 16 + .35 * (3 + .27 * m.length), y, z: -6, radius: 2.5 }]
+    const traffic = new SharkTraffic(() => cars)
+    let previous = y, deepest = 0, gap = Infinity, jump = 0
+    for (let i = -90; i <= 20; i++) {
+      if (i === 0) cars.length = 0
+      const p = { ...newPose(), x: 16, y, z: i * plan.cruise / 30, vz: plan.cruise }
+      traffic.bend(plan, m, i / 30, p, false, false)
+      deepest = Math.max(deepest, y - p.y)
+      gap = Math.min(gap, p.y - half - (plan.sea - depth[p.z < 0 ? 24 : 32]))
+      if (i > -90) jump = Math.max(jump, Math.abs(p.y - previous))
+      previous = p.y
+    }
+    expect(deepest).toBeGreaterThan(half)
+    expect(gap).toBeGreaterThanOrEqual(1)
+    expect(jump).toBeLessThanOrEqual(.5)
+  })
+
+  it('turns back from a shallow corner without snapping sideways to the cell edge', () => {
+    const depth = new Float32Array(64).fill(40)
+    const plan = { ...archipelagoPlan(), size: 256, grid: { n: 8, cell: 32, depth, safe: new Uint8Array(64).fill(1) } }
+    const m = plan.families[0].members[0], y = plan.sea - 7
+    depth[4 * 8 + 4] = 7 + .12 * m.length // The route is 1 m west of this corner.
+    const traffic = new SharkTraffic(() => [{ id: 8, x: -1, y, z: 0, radius: 2.5 }])
+    const step = plan.cruise * FIXED_DT
+    let last = 0, peak = 0
+    for (let i = -1; i <= Math.ceil(m.length / step); i++) {
+      const p = { ...newPose(), x: -1, y, z: i * step, vz: plan.cruise }
+      traffic.bend(plan, m, i * FIXED_DT, p, false, false)
+      if (i < 0) expect(p.x).toBeGreaterThan(3)
+      else peak = Math.max(peak, Math.abs(p.x - last))
+      last = p.x
+    }
+    expect(peak).toBeLessThanOrEqual(step + 1e-8)
+    expect(last).toBeLessThan(0)
+  })
+
+  it('passes a stopped submarine on one curve, including for a second observer arriving beside it', () => {
+    const plan = archipelagoPlan(), family = plan.families[0], m = family.members[0]
+    const road = family.legs.filter(l => l.kind === 'travel').sort((a, b) => b.length - a.length)[0]
+    const centre = road.start + road.duration * .5 - family.phase
+    const at = (s: number) => whaleSharkPose(plan, 0, 0, centre + s, newPose())
+    const free = at(0), sub = { id: 1, x: free.x, y: free.y, z: free.z, radius: 2.5 }
+    const far = { ...sub, id: 2, x: sub.x + 200 }
+    const a = new SharkTraffic(() => [sub, far]), b = new SharkTraffic(() => [far, sub])
+    const gap = (p: typeof free, q: typeof free) => Math.hypot(
+      wrapDelta(p.x, q.x, plan.size), p.y - q.y, wrapDelta(p.z, q.z, plan.size))
+    let last = at(-10), nearest = Infinity, jump = 0, disagreement = 0
+    for (let j = -300; j <= 300; j++) {
+      const s = j / 30, t = centre + s, p = at(s), speed = p.speed
+      a.bend(plan, m, t, p, false, false)
+      nearest = Math.min(nearest, gap(p, free))
+      jump = Math.max(jump, gap(p, last) - speed / 30)
+      if (j >= -60 && j % 2 === 0) {
+        const second = at(s)
+        b.bend(plan, m, t, second, false, false)
+        if (j >= -30) disagreement = Math.max(disagreement, gap(p, second))
+      }
+      last = p
+    }
+    expect(nearest).toBeGreaterThan(sub.radius + .12 * m.length)
+    expect(jump).toBeLessThanOrEqual(.5)
+    expect(disagreement).toBeLessThan(.001)
+    expect(gap(last, at(10))).toBeLessThan(.001)
+  })
+
+  it('keeps an occupied leap underwater through entry, without changing the clear itinerary', () => {
+    const plan = archipelagoPlan()
+    const family = plan.families.find(f => f.events.some(e => e.mood === 'breach'))!
+    const event = family.events.find(e => e.mood === 'breach')!
+    const start = event.start - family.phase
+    const at = (u: number, traffic?: SharkTraffic) => whaleSharkPose(plan, family.index, event.member,
+      start + u * event.duration, newPose(), null, traffic)
+    const landing = at(.72)
+    const boat = { id: 7, x: landing.x, y: plan.sea, z: landing.z, radius: 2.5 }
+    const boats: (typeof boat)[] = []
+    const pass = new SharkTraffic(() => boats)
+    expect(at(.01, pass).mood).toBe('breach')
+    boats.push(boat)
+    expect(at(.16, pass).mood).not.toBe('breach')
+    boats.length = 0
+    expect(at(.46, pass).y).toBeLessThan(plan.sea)
+    expect(at(.46, new SharkTraffic(() => []))).toEqual(at(.46))
+    expect(at(.46).y).toBeGreaterThan(plan.sea)
+  })
+
+  it('checks moving boats between launch and landing and leaves the rider attached', () => {
+    const plan = archipelagoPlan(), y = plan.sea
+    const start = { x: 0, y, z: 0 }, end = { x: 80, y, z: 0 }
+    const boat = { id: 5, x: 40, y, z: 24, vz: -12, radius: 2 }
+    const length = plan.families[0].members[0].length
+    expect(clearLeap(plan, [boat], length, start, end, 0, 4)).toBe(false)
+    expect(clearLeap(plan, [boat], length, start, end, 0, 4, boat.id)).toBe(true)
   })
 })
 
@@ -258,6 +460,11 @@ describe('exhilarating hovercraft tow acceleration and airborne breach launch (#
       people: () => {
         const p = craft.body.translation()
         return [{ id: 1, x: p.x, y: p.y, z: p.z }]
+      },
+      selfId: () => 1,
+      vehicles: () => {
+        const p = craft.body.translation(), v = craft.body.linvel()
+        return [{ id: 1, x: p.x, y: p.y, z: p.z, vx: v.x, vy: v.y, vz: v.z, ...craft.standingPlan() }]
       },
       towed: () => isTowed,
       game,

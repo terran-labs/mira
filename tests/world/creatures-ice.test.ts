@@ -24,8 +24,9 @@ import { ICE_FAMILY, createIceFauna, iceWorldOf, isGlacial } from '../../src/wor
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { materials } from '../../src/world/creatures/worldFauna/sculpt'
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
-import { buildPenguin, buildSeal, type IceBuilder } from '../../src/world/creatures/iceFauna/models'
+import { buildPenguin, buildSeal, type FoxPose, type IceBuilder } from '../../src/world/creatures/iceFauna/models'
 import { iceSkin } from '../../src/world/creatures/iceFauna/skin'
+import { FoxPassage } from '../../src/world/creatures/iceFauna/foxPassage'
 import { crossingPenguinAt, planLeadCrossings, type LeadCrossing } from '../../src/world/creatures/iceFauna/leadPenguins'
 import { FOXES, PENGUIN_FILES, PENGUIN_FILE_MOST, PENGUIN_WALK, SEALS, planIce, type IcePlan, type IceWorld } from '../../src/world/creatures/iceFauna/plan'
 import { foxAt, newBody, newFoxPose, newPenguinPose, newSealPose, penguinAt, sealAt, type IceBody } from '../../src/world/creatures/iceFauna/pose'
@@ -109,6 +110,79 @@ function animal<P>(build: IceBuilder<P>, pose: P) {
 
 const angle = (a: THREE.Quaternion, b: THREE.Quaternion) => a.angleTo(b)
 const flat: IceWorld = { seed: 1, size: 2048, ground: () => 0, ice: 0 }
+
+// Parking on a landing used to put both foxes in the chassis. A visitor
+// arriving during the detour must see the same tracks and the same dive.
+it('walks round the wheels, plants each step and commits to a clear leap before takeoff', () => {
+  const { plan } = iceOf(526290)
+  const round = plan.foxes[0], file = plan.files[round.file]
+  const start = file.walkUp + file.dither + file.cascade + file.walkBack - file.offset
+  const body = newBody(), pose = newFoxPose()
+  let landing = start
+  do {
+    landing += .1
+    foxAt(round,file,0,flat,landing,body,pose)
+  } while (body.act !== 'dig' && landing < start + file.period)
+  expect(body.act).toBe('dig')
+  const car = { id: 3, x: body.x, z: body.z, y: .4, beam: 1, long: 2, radius: 2, heading: 0 }
+  const by = new FoxPassage(), leaving = new FoxPassage()
+  const other = newBody(), look = newFoxPose()
+  let lifted = false, landed = false, closest = Infinity, longest = 0, slip = 0
+  for (let t=start; t<landing+round.stay+round.trot; t+=1/30) {
+    const x = body.x, z = body.z, act = body.act, stride = pose.stride
+    by.update(round,file,flat,[car])
+    by.sample(file,0,flat,t,body,pose)
+    const d = Math.hypot(body.x-x,body.z-z)
+    if (t > start) longest = Math.max(longest,d)
+    if (t > start && act === 'trot' && body.act === 'trot') slip = Math.max(slip,Math.abs(d-(pose.stride-stride)*.55))
+    closest = Math.min(closest, Math.hypot(Math.max(0, Math.abs(body.x-car.x)-car.beam),
+      Math.max(0, Math.abs(body.z-car.z)-car.long)))
+    const previous = { ...other }
+    leaving.update(round,file,flat,lifted ? [] : [car])
+    leaving.sample(file,0,flat,t,other,look)
+    if (t > start) longest = Math.max(longest,Math.hypot(other.x-previous.x,other.y-previous.y,other.z-previous.z))
+    if (body.act === 'leap' || body.act === 'dig') {
+      expect(other).toEqual(body)
+      lifted = true
+      landed ||= body.act === 'dig'
+    }
+    if (body.act !== act) {
+      const late = new FoxPassage()
+      late.update(round,file,flat,[{...car,x:car.x+flat.size}])
+      const arrived = newBody(), onArrival = newFoxPose()
+      late.sample(file,0,flat,t,arrived,onArrival)
+      expect(arrived).toEqual(body)
+      expect(onArrival).toEqual(pose)
+    }
+  }
+  expect(landed).toBe(true)
+  expect(closest).toBeGreaterThan(.45)
+  expect(longest).toBeLessThan(.5)
+  expect(slip).toBeLessThan(.005)
+})
+
+it('waits on the same clear prints for a late observer when two cars block the chase', () => {
+  const { plan } = iceOf(526290)
+  const round = plan.foxes[0], file = plan.files[round.file]
+  const t = file.walkUp + file.dither + file.cascade + file.walkBack - file.offset + 2*round.trot + round.stay
+  const both = [newBody(), newBody()]
+  foxAt(round,file,0,flat,t+.5,both[0],newFoxPose())
+  foxAt(round,file,1,flat,t+.5,both[1],newFoxPose())
+  const cars = [-3,3].map((dx,id) => ({id, beam:1, long:2, x:(both[0].x+both[1].x)/2+dx, y:.4, z:(both[0].z+both[1].z)/2}))
+  const first = new FoxPassage(), later = new FoxPassage()
+  first.update(round,file,flat,cars)
+  later.update(round,file,flat,cars.slice().reverse())
+  for (const i of [0,1] as const) {
+    const a = newBody(), b = newBody()
+    first.sample(file,i,flat,t,a,newFoxPose())
+    expect(a.act).toBe('wait')
+    for (const car of cars) expect(Math.hypot(a.x-car.x,a.z-car.z)).toBeGreaterThan(Math.hypot(car.beam,car.long))
+    later.sample(file,i,flat,t+3,b,newFoxPose())
+    expect(b).toEqual(a)
+    both[i] = a
+  }
+  expect(Math.hypot(both[0].x-both[1].x,both[0].z-both[1].z)).toBeGreaterThan(.45)
+})
 
 function crossing(members: LeadCrossing['members']): LeadCrossing {
   return {
@@ -375,6 +449,19 @@ describe('nobody jumps', () => {
       for (let i = 0; i < now.length; i++) {
         const [a] = prev[i], [b] = now[i]
         expect(Math.hypot(b.x - a.x, b.z - a.z), `animal ${i} at ${t.toFixed(2)} s (${a.act} to ${b.act})`).toBeLessThan(10 * step)
+      }
+      // A fox goes where it looks: after each leap it used to walk back to its stop tail first, and into a chase it was
+      // pulled backwards and sideways. Its feet cover the ground it covers, and at a trot it never creeps.
+      for (let i = now.length - 2 * plan.foxes.length; i < now.length; i++) {
+        const [a, was] = prev[i] as [IceBody, FoxPose], [b, pose] = now[i] as [IceBody, FoxPose], where = `fox ${i} at ${t.toFixed(2)} s (${b.act})`
+        const dx = b.x - a.x, dz = b.z - a.z, ahead = dx * Math.cos(b.yaw) - dz * Math.sin(b.yaw), aside = Math.abs(dx * Math.sin(b.yaw) + dz * Math.cos(b.yaw))
+        expect(ahead, `${where} goes backwards`).toBeGreaterThan(-.5 * step)
+        // Behind the penguins it keeps beside the line they walk, at their slow pace, also round a corner and until it sets off on its own.
+        if (a.act !== 'trail' && b.act !== 'trail') expect(aside, `${where} goes sideways`).toBeLessThan(ahead / 3 + .1 * step)
+        const stride = b.act === 'trot' ? .55 : b.act === 'play' ? .587 : 0 // metres, models/fox.ts
+        if (a.act !== b.act || !stride) continue
+        expect((pose.stride - was.stride) * stride, `${where} slides`).toBeCloseTo(ahead, 2)
+        if (b.act === 'trot') expect(ahead, `${where} creeps`).toBeGreaterThan(.6 * step)
       }
       prev = now
     }

@@ -31,7 +31,7 @@ export type CavernArchetype = 'cavern' | 'tight-tunnel' | 'grand-cathedral'
 export type OpeningProfile = 'arch' | 'cleft' | 'karst-ledge' | 'terrace' | 'catenary' | 'burrow'
 
 /** Semantic role of a carved cavern placement (#705). */
-export type CavernKind = 'cavern' | 'through-tunnel' | 'spring-outlet' | 'volcano-chamber' | 'lava-tube' | 'burrow'
+export type CavernKind = 'cavern' | 'through-tunnel' | 'volcano-chamber' | 'lava-tube' | 'burrow'
 
 /**
  * Welded branching subterranean side gallery and turnaround pocket carved off a parent cavern's
@@ -136,18 +136,13 @@ export interface OpeningStyleParams {
 
 /**
  * Deterministically derive a distinct geological opening profile and structural asymmetry
- * from `(seed, kind, look)` so every cavern mouth and spring opening has a unique silhouette
+ * from `(seed, kind, look)` so every cavern mouth has a unique silhouette
  * aligned with its host biome geology (#705).
  */
 export function deriveOpeningParams(seed: number, kind: CavernKind, look: number): OpeningStyleParams {
   const s = seed >>> 0
   let pool: readonly OpeningProfile[]
-  if (kind === 'spring-outlet') {
-    // Carved cliff spring outlets retire uniform round arches completely: strictly geological clefts, ledges, terraces, catenaries.
-    pool = look === 0 || look === 5 || look === 9
-      ? ['cleft', 'catenary', 'terrace', 'karst-ledge']
-      : ['cleft', 'karst-ledge', 'terrace', 'catenary']
-  } else if (kind === 'volcano-chamber' || kind === 'lava-tube') {
+  if (kind === 'volcano-chamber' || kind === 'lava-tube') {
     // Deep volcano chambers and lava tubes use dramatic tall catenary basalt vaults and angular volcanic clefts (#705 Phase 3).
     pool = ['catenary', 'cleft']
   } else if (kind === 'burrow') {
@@ -258,8 +253,6 @@ export interface CavernPlacement {
   centreZ: number
   clearRadius: number
   seed: number
-  /** Surveyed Alpine 373048 cliff spring outlet (#572); exclusively set on that surveyed pilot. */
-  outletPilot?: true
   /** Reversible real-hole trial (#705, caves/realHoles.ts): hill stays uncarved; cave owns its terrain cells. */
   realHole?: true
   /** Semantic role of this carved placement (`'cavern'` when omitted, #705). */
@@ -323,11 +316,6 @@ export interface CavernPlacement {
     bend: number
     cathedral?: boolean
   }
-}
-
-/** True when this cavern is a cliff-carved spring outlet (either the #572 pilot or planet-wide #705). */
-export function isSpringOutlet(c: CavernPlacement): boolean {
-  return Boolean(c.outletPilot || c.kind === 'spring-outlet')
 }
 
 /** True when this cavern is a deep volcano flank interior chamber or catenary lava tube (#705 Phase 3). */
@@ -509,7 +497,7 @@ export function clearLaneDistance(c: CavernPlacement, s: number, t: number): num
 }
 
 /** Plan radius (m) of a chamber pillar's flared foot at the floor, with its noise and rounding. */
-const PILLAR_FOOT = 5.5
+export const PILLAR_FOOT = 5.5
 
 /**
  * Radius (m) of the turnaround room every dead-end chamber keeps clear round its centre (#705: a
@@ -622,6 +610,22 @@ export function toLocal(c: CavernPlacement, x: number, z: number, out: { s: numb
   return out
 }
 
+/** Room taken by a cave, or left free behind a spring (springCaveLayout.ts): its middle and its radius, metres. */
+export type CaveRoom = Pick<CavernPlacement, 'centreX' | 'centreZ' | 'clearRadius'>
+
+/** Whether a cave of this size keeps `pad` metres from every cave that stands, and from the room the springs keep. */
+export function clearOfCaves(
+  { size, springRooms }: { size: number; springRooms?: readonly CaveRoom[] }, existing: readonly CaveRoom[], x: number, z: number, clearRadius: number, pad: number,
+): boolean {
+  for (const rooms of [existing, springRooms ?? []]) {
+    for (let i = 0; i < rooms.length; i++) {
+      const dx = wrapDelta(x, rooms[i].centreX, size), dz = wrapDelta(z, rooms[i].centreZ, size), reach = rooms[i].clearRadius + clearRadius + pad
+      if (dx * dx + dz * dz < reach * reach) return false
+    }
+  }
+  return true
+}
+
 /** World position of local coordinates. */
 export function toWorld(c: CavernPlacement, s: number, t: number, out: { x: number; z: number }): { x: number; z: number } {
   out.x = c.x + s * c.dirX - t * c.dirZ
@@ -659,7 +663,7 @@ export function floorAt(c: CavernPlacement, s: number): number {
     const grade = (c.exitY - c.y) / Math.max(1, c.length)
     return c.y + grade * along
   }
-  const slope = isSpringOutlet(c) ? 0.025 : isVolcanoChamber(c) ? -0.015 : isBurrow(c) ? -0.012 : -0.02
+  const slope = isVolcanoChamber(c) ? -0.015 : isBurrow(c) ? -0.012 : -0.02
   const drop = descent ? descent.drop * smoothstep(descent.startS, descent.levelS, s) : 0
   return c.y + slope * along - drop
 }
@@ -1088,7 +1092,7 @@ function besideLane(bare: number, cavity: number, across: number, up: number): n
 
 /** Portal collar band at `(s, dt)` with seeded asymmetric brow skew so portals never read as stamped hoops. */
 function portalCollarBand(c: CavernPlacement, s: number, dt: number, asym: number, lipStep: number): number {
-  if (isSpringOutlet(c) || c.realHole) return -4
+  if (c.realHole) return -4
   const skew = asym * 0.42 * Math.max(-c.tunnelHalf, Math.min(c.tunnelHalf, dt))
   const browBias = (lipStep - 1.2) * 0.35
   const bandEntry = 2.2 - Math.abs(s - (c.portal - 1.5 + skew + browBias)) * 0.75

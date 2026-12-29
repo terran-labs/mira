@@ -3,6 +3,7 @@ import { currentTerrainSettings } from '../../world/terrain/settings'
 import { archetypes, sculptDefaults, type Sculpture } from './volcanoArchetypes'
 import { cameras, diagnostics, createScene } from './planetScene'
 import type { Study, studyTerrain } from './planetTerrain'
+import { createPlanetWorker, requestLabTerrain } from './planetWorkerClient'
 
 const landforms = { ...archetypes, stock: 'Current planet terrain' }
 const tuning: [keyof Sculpture, string, number, number, number][] = [
@@ -86,7 +87,7 @@ export async function mountPlanet(panel: HTMLElement, q: URLSearchParams, signal
   const prepared = await createScene(landscape, q.has('webgl'), (pose) => save('pose', pose), signal)
   if (!prepared || signal.aborted) return
   const scene = prepared
-  const worker = new Worker(new URL('./planetWorker.ts', import.meta.url), { type: 'module' })
+  const worker = createPlanetWorker()
   signal.addEventListener('abort', () => {
     worker.onmessage = worker.onerror = null
     worker.terminate()
@@ -115,7 +116,7 @@ export async function mountPlanet(panel: HTMLElement, q: URLSearchParams, signal
     find('study-name').textContent = landforms[kind]
     find<HTMLFieldSetElement>('sculpt').disabled = kind === 'stock'
     panel.setAttribute('aria-busy', 'true')
-    worker.postMessage({
+    requestLabTerrain(worker, {
       ...shape,
       kind,
       seed: currentSeed,

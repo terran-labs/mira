@@ -58,7 +58,7 @@ function segment(road: Road, from: number, to: number): RoadPoint[] {
 
 /**
  * The pilot follows the existing graded valley approach, foot road and granite switchbacks.
- * Keep the road meshes, heightfield and the nearby spring outlet exactly where they meet today.
+ * Keep the road meshes, heightfield and the nearby spring exactly where they meet today.
  */
 export function alpineValleyApproach(data: TerrainData): RoadPoint[] {
   if (!alpineValleyActive(data)) return []

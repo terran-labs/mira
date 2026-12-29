@@ -1,0 +1,126 @@
+import { gearWearing, pressedGear } from './lateGear'
+import { vehicleAwaited, vehicleTurn } from './lateVehicleParts'
+
+/**
+ * How many shaders a phone builds at a time (measured on a Pixel, #1477). What is asked for beyond that only stands in the
+ * driver's line, where nothing can be put before it any more, and is built in the first second of play.
+ */
+export const SHADER_LANES = 3
+
+/** One shader whose graph is there and whose pipeline nobody has asked for yet. */
+export interface LatePart {
+  readonly material: string
+  readonly pipeline: object
+  /** Ask for it. False when nobody wears it any more. */
+  ask(requests: Promise<unknown>[]): boolean
+}
+export type LateKind = 'vehicles' | 'gear' | 'far'
+/** Metres a driver still has before this far thing is needed, asked when a place comes free. Infinity: nobody can get to it. */
+export type Reach = () => number
+interface Waiting { part: LatePart; kind: LateKind; asked(inPlay: boolean): void; reach?: Reach; done(): void }
+/** What play builds itself, outside this list: things asked for since the landing (Game.nextDistantMesh). */
+interface Elsewhere {
+  building(): number
+  due(): boolean
+  /** Metres from which a far thing may start now: Infinity once the landing is over, before that what the driver covers while it is built. */
+  within(): number
+}
+
+/**
+ * Whose turn it is, the lowest first. In play: a vehicle somebody waits for, then what stands in this world and can be driven to, the
+ * soonest reached first, then gear, whose press jumps the line anyway. Last what nobody can meet: parts of vehicles that nobody drives,
+ * and far things without a place. A driver who sets off at once is at an ice floe before all gear and vehicles are through.
+ * Under the cover nobody drives yet, and what a player can call up at once goes first.
+ */
+const AWAITED = 0, REACHED = 1, GEAR = 2, NOBODY = 3, NOWHERE = 4, PLACE = 1e6
+function turnOf({ kind, part, reach }: Waiting, covered: boolean): number {
+  // What several pieces of gear wear goes first: then a press of any piece lacks only its own one or two.
+  if (kind === 'gear') return (covered ? -1 : GEAR) * PLACE + PLACE / 2 - gearWearing(part.material).length
+  if (kind === 'vehicles') return (vehicleAwaited(part.material) ? AWAITED : NOBODY) * PLACE + vehicleTurn(part.material)
+  const metres = reach?.() ?? Infinity
+  return metres < Infinity ? REACHED * PLACE + PLACE / 2 + Math.max(-PLACE / 4, Math.min(PLACE / 4, metres)) : NOWHERE * PLACE
+}
+
+/**
+ * The shaders an entry does not wait for (#1477), kept back here rather than in the driver. Under the cover they only
+ * take the places the needed ones leave free, and none starts any more once those are all there: it would still be building
+ * when the picture comes. In play one is built at a time, the next as soon as it is there: ten or more at once made the
+ * first second of play stutter on a phone. Only gear somebody has just pressed may start beside another. Even one at a time
+ * was too much while the landing itself settles, so until then only what somebody waits for starts, or could be at in a moment.
+ */
+export class LateShaderList {
+  private line: Waiting[] = []
+  private readonly underWay = new Set<Promise<void>>()
+  private needed: (() => number) | null = null
+
+  constructor(private readonly elsewhere: Elsewhere = { building: () => 0, due: () => false, within: () => Infinity }) {}
+
+  /** Whether one is being built now. */
+  get building(): boolean { return this.underWay.size > 0 }
+  /** Resolves once those being built now are there. */
+  finished(): Promise<unknown> { return Promise.all(this.underWay) }
+
+  /** Whether anything is still to be built. */
+  get busy(): boolean { return this.building || this.line.length > 0 }
+
+  /** Whether one is being built, or something is next that goes before what play asks for itself. */
+  get ahead(): boolean { return this.building || this.line.some(item => turnOf(item, false) < GEAR * PLACE) }
+
+  /** Leave a shader for later. `asked` is told when its turn comes. Resolves once it is built, or nobody wears it any more. */
+  add(kind: LateKind, part: LatePart, asked: (inPlay: boolean) => void = () => {}, reach?: Reach): Promise<void> {
+    return new Promise(done => { this.line.push({ part, kind, asked, reach, done }) })
+  }
+
+  /** An entry begins. `needed` says how many shaders it is waiting for now. */
+  cover(needed: () => number): void { this.needed = needed; this.pump() }
+  /** The entry is over. */
+  play(): void { this.needed = null; this.pump() }
+
+  /** Ask for whatever has its turn now. Called when a shader is there, and in every frame for what somebody pressed. */
+  pump(): void {
+    for (let at = this.next(); at >= 0; at = this.next()) this.ask(this.line.splice(at, 1)[0])
+  }
+
+  /** Another entry begins: ask for all that is left, and return the requests. Its world may show any of it. */
+  flush(): Promise<unknown>[] {
+    return this.line.splice(0).flatMap(item => this.ask(item))
+  }
+
+  /** The game is over: nobody waits any longer. */
+  clear(): void { for (const item of this.line.splice(0)) item.done() }
+
+  private ask(item: Waiting): Promise<unknown>[] {
+    const requests: Promise<unknown>[] = []
+    item.asked(!this.needed)
+    if (!item.part.ask(requests)) { item.done(); return requests }
+    const built: Promise<void> = Promise.allSettled(requests).then(() => {
+      this.underWay.delete(built)
+      item.done()
+      this.pump()
+    })
+    this.underWay.add(built)
+    return requests
+  }
+
+  private next(): number {
+    if (!this.line.length) return -1
+    const pressed = pressedGear()
+    const press = ({ kind, part }: Waiting) => kind === 'gear' ? pressed.findIndex(piece => gearWearing(part.material).includes(piece)) : -1
+    const covered = !!this.needed, others = (this.needed ?? this.elsewhere.building)(), going = this.underWay.size + others
+    if (covered ? !others || going >= SHADER_LANES : going >= 2) return -1
+    // One is being built. Beside it only what somebody waits for with a finger on the button.
+    const beside = !covered && going === 1
+    // Somebody came near a thing since the landing: gear and the vehicles nobody drives let it pass.
+    const last = !covered && this.elsewhere.due() ? GEAR * PLACE : Infinity
+    const within = covered ? Infinity : this.elsewhere.within()
+    let best = -1, turn = Infinity
+    this.line.forEach((item, i) => {
+      const finger = press(item)
+      if (beside && finger < 0) return
+      if (within < Infinity && finger < 0 && !(item.kind === 'vehicles' ? vehicleAwaited(item.part.material) : (item.reach?.() ?? Infinity) <= within)) return
+      const mine = finger >= 0 ? finger - 9 * PLACE : turnOf(item, covered)
+      if (mine < turn && mine < last) { turn = mine; best = i }
+    })
+    return best
+  }
+}

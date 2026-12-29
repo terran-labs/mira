@@ -19,7 +19,7 @@ import { canonicalSeed, joinRoom } from '../../src/core/publicWorlds'
 import { RESUME_KEY, ResumeSession } from '../../src/core/resume'
 import { applyStartWorld } from '../../src/core/startWorld'
 import { params, worldSeed } from '../../shared/params'
-import { linkHour, readLinkStart, type LinkWorld } from '../../src/world/linkStart'
+import { LINK_WAIT, linkHour, planetHourFor, readLinkStart, type LinkWorld } from '../../src/world/linkStart'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { setDayClock } from '../../src/world/sky/dayCycle'
@@ -42,7 +42,7 @@ describe('the link', () => {
     ({ terrain: { size: 2048, wrapSize: 2048, meetStart }, opens, setHour: hour => hours.push(hour) })
 
   it('does nothing when it names nobody it knows, and says so quietly', () => {
-    for (const query of ['planet=ice', 'planet=ice&meet=goat', 'meet=']) {
+    for (const query of ['planet=ice', 'planet=ice&meet=unknown', 'meet=']) {
       const lines: string[] = [], hours: number[] = [], saved = vi.fn(() => true), ask = vi.fn(() => start)
       const link = readLinkStart(new URLSearchParams(query), line => lines.push(line))
       expect(link.asks).toBe(false)
@@ -51,7 +51,7 @@ describe('the link', () => {
       expect(link.take(world(ask, hours))).toBeUndefined()
       expect(ask).not.toHaveBeenCalled()
       expect(hours).toEqual([])
-      expect(lines.length).toBe(query.includes('goat') ? 1 : 0)
+      expect(lines.length).toBe(query.includes('unknown') ? 1 : 0)
     }
     expect(readLinkStart(new URLSearchParams('meet=yeti'), () => {}).take(world(() => undefined))).toBeUndefined()
   })
@@ -100,6 +100,17 @@ describe('the link', () => {
       expect(load(true).begun).toBe(start)
       for (const one of [opened, back, other]) one.session.dispose()
     } finally { vi.unstubAllGlobals() }
+  })
+
+  it('keeps daylight with a replacement band across Alpine only when opening a room', () => {
+    for (const opens of [true, false]) {
+      const link = readLinkStart(new URLSearchParams('meet=goat'), () => {})
+      const hours: number[] = [], final = { ...start, home: 148 }
+      link.take(world(() => ({ ...start, home: -658 }), hours, opens))
+      expect(link.again({ ...world(() => final, hours, opens), lifting: true })).toBe(final)
+      if (opens) expect(hours.at(-1)).toBeCloseTo(planetHourFor(final.home, 2048, 10))
+      else expect(hours).toEqual([])
+    }
   })
 
   it('beats a saved position, is taken once, and leaves the hour of a room that already runs alone', () => {
@@ -159,6 +170,86 @@ describe('the link', () => {
     await Promise.all([left, moved.look({ ...world(() => start, [], false), terrain }, false)])
     expect(hours).toEqual([])
   })
+
+  // On a phone the bears' last look took 4.6 s, was thrown away for its age, and was made again in one frame (27 December 2026).
+  it('keeps a slow last look, and looks again only for an animal that has long walked on', async () => {
+    let now = 0
+    const asked = vi.fn(), terrain: LinkWorld['terrain'] = { size: 2048, wrapSize: 2048, *meetSteps() { asked(); for (let i = 0; i < 10; i++) { now += 40; yield } return start } }
+    const here = { ...world(() => start, [], false), terrain }, link = readLinkStart(new URLSearchParams('meet=yeti'), () => {}, false, () => now)
+    expect(link.take(here)).toBe(start)
+    for (const [later, times] of [[2900, 1], [3100, 2]] as const) {
+      asked.mockClear()
+      await link.look({ ...here, lifting: true }, true)
+      now += later
+      expect(link.again({ ...here, lifting: true })).toBe(start)
+      expect(asked, `${later} ms after it was over`).toHaveBeenCalledTimes(times)
+    }
+  })
+
+  it('never holds the entry cover for longer than its time, however long the search is', async () => {
+    let now = 0, asks = 0
+    // The first `good` questions are answered at once, the next one never.
+    const open = (good: number, opens = true) => {
+      const said: string[] = [], began = now
+      asks = 0
+      const terrain: LinkWorld['terrain'] = { size: 2048, wrapSize: 2048, *meetSteps() { if (asks++ < good) return start; for (;;) { now += 30; yield } } }
+      const here = { ...world(() => start, [], opens), terrain }, link = readLinkStart(new URLSearchParams('meet=yeti'), line => { said.push(line) }, false, () => now)
+      return { link, here, said, took: () => now - began }
+    }
+    const over = LINK_WAIT + 60
+    // Nothing found: the pad, and nobody looks again.
+    const none = open(0)
+    await none.link.look(none.here, false)
+    expect(none.link.take(none.here)).toBeUndefined()
+    expect(none.link.look({ ...none.here, lifting: true }, true)).toBeUndefined()
+    expect(none.link.again({ ...none.here, lifting: true })).toBeUndefined()
+    expect(none.link.take(none.here)).toBeUndefined()
+    expect([asks, none.took() <= over, none.said.at(-1)]).toEqual([1, true, expect.stringContaining('starting at the pad')])
+    // The place for the hour was found, the visitor's own was not. Asked for in one go it ends as soon.
+    const some = open(2)
+    expect(some.link.take(some.here)).toBe(start)
+    expect([asks, some.took() <= over, some.said.at(-1)]).toEqual([3, true, expect.stringContaining('best place so far')])
+    // The start is there and the last look does not end: they stay where they are.
+    const last = open(1, false)
+    expect(last.link.take(last.here)).toBe(start)
+    await last.link.look({ ...last.here, lifting: true }, true)
+    expect(last.link.again({ ...last.here, lifting: true })).toBeUndefined()
+    expect([asks, last.took() <= over]).toEqual([2, true])
+    // Nor for a piece that waits for an answer that never comes.
+    vi.useFakeTimers()
+    try {
+      const stuck = readLinkStart(new URLSearchParams('meet=yeti'), () => {}), waits = { ...none.here, terrain: { size: 2048, wrapSize: 2048, *meetSteps() { yield new Promise<void>(() => {}); return start } } as LinkWorld['terrain'] }
+      const lifted = vi.fn(), look = stuck.look(waits, false)!.then(lifted)
+      await vi.advanceTimersByTimeAsync(LINK_WAIT + 50)
+      expect(lifted).toHaveBeenCalled()
+      await look
+    } finally { vi.useRealTimers() }
+  })
+
+  // On a loaded machine the bears' link opened at the pad, with no bear: its 2 s were over before the search was (28 December 2026).
+  it('starts beside the animal when its time is up, whatever has been found by then', async () => {
+    const plain = { ...start, note: 'plain' }, best = { ...start, note: 'best' }
+    for (const opens of [true, false]) for (const [when, tells, lives, want] of [
+      ['before the first piece', undefined, true, plain], ['with nothing told', undefined, true, plain], ['with a place found', best, true, best],
+      ['with a place on land that has changed', null, true, plain], ['in a world without the animal', undefined, false, undefined],
+    ] as const) {
+      let now = 0
+      const hours: number[] = [], here: LinkWorld = { ...world(() => start, hours, opens), terrain: {
+        size: 2048, wrapSize: 2048, meetPlain: () => lives ? plain : undefined,
+        *meetSteps(_animal, _aspect, _others, _slot, _mine, soFar) {
+          if (tells !== undefined) soFar?.({ home: 0, wanders: false, found: true, start: () => tells ?? undefined })
+          for (;;) { now += 30; yield }
+        },
+      } }
+      const link = readLinkStart(new URLSearchParams('meet=yeti'), () => {}, false, () => now), look = link.look(here, false)
+      if (when === 'before the first piece') now += LINK_WAIT
+      expect(link.take(here), `${when}, ${opens ? 'the first in the room' : 'a guest'}`).toBe(want)
+      expect(now, when).toBeLessThanOrEqual(LINK_WAIT + 60)
+      // Whoever opens the room has them by daylight, and a guest changes nothing.
+      expect(hours.length > 0, when).toBe(opens && lives)
+      await look
+    }
+  })
 })
 
 describe('on Glacial', () => {
@@ -191,7 +282,7 @@ describe('on Glacial', () => {
 
   /** The visit a link makes, by the code the game runs. */
   const visit = (at: typeof worlds[number], animal: MeetAnimal, aspect: number, time?: number) => {
-    const lines: string[] = [], link = readLinkStart(new URLSearchParams(`meet=${animal}${time === undefined ? '' : `&time=${time}`}`), line => lines.push(line))
+    const lines: string[] = [], link = readLinkStart(new URLSearchParams(`meet=${animal}${time === undefined ? '' : `&time=${time}`}`), line => lines.push(line), false, () => 0)
     const start = link.take({
       terrain: { size: at.size, wrapSize: at.size, meetStart: (name, shape) => meetReply(name, (t, who = name) => at.family.whereabouts!(who, t), T, at.ground, shape) },
       // An hour that is set is anchored at now, as the game's own clock does it (`bindDayClock`).
@@ -203,7 +294,7 @@ describe('on Glacial', () => {
   /** Everybody of Glacial as the visitor first sees them, and a while on. */
   const everybody = (at: typeof worlds[number], t: number) => [...at.family.residents.yeti, ...at.family.residents.bears].flatMap(one => {
     const p = planWhereabouts(one.plan, one.group, one.index, t, one.ground)
-    return p ? [{ ...p, kind: one.kind }] : []
+    return p ? [{ ...p, kind: one.kind, index: one.index }] : []
   })
   const starts = (at: typeof worlds[number], start: MeetStart, animal: string, aspect: number) => {
     const { x, y, z } = start.position
@@ -274,8 +365,14 @@ describe('on Glacial', () => {
       for (const wait of [MEET_LATER, MEET_LATER + MEET_STAY]) for (const one of everybody(at, T + wait)) if (one.kind === 'yeti') {
         const shows = meetThrough(chasePose, one.x, one.y + 0.5, one.z, aspect, at.size)
         expect(shows.ahead, `${at.seed} at ${wait} s`).toBeGreaterThan(CAMP_APPROACH_MIN - 5)
-        expect(shows.at, `${at.seed} at ${wait} s`).toBeGreaterThan(0.25)
-        expect(shows.at, `${at.seed} at ${wait} s`).toBeLessThan(0.75)
+        // The musician leaves the hearth to play. Only the outward walk may take them past the middle half.
+        const { harp, yetiPlan } = at.family.plans, group = yetiPlan.groups[0]
+        const clock = ((T + wait + group.phase) % group.cycle + group.cycle) % group.cycle
+        const walking = harp && one.index === harp.player.index && group.members[one.index].legs.some(leg =>
+          leg.path === harp.player.out.path && clock >= leg.start && clock < leg.start + leg.pre + leg.move + leg.post)
+        const margin = walking ? 0 : .25
+        expect(shows.at, `${at.seed} at ${wait} s`).toBeGreaterThan(margin)
+        expect(shows.at, `${at.seed} at ${wait} s`).toBeLessThan(1 - margin)
       }
       // Verify the straight drive-up lane from the drop point to the camp opening is dry, smooth and clear.
       const len = Math.hypot(toX, toZ), ux = toX / len, uz = toZ / len
@@ -292,21 +389,29 @@ describe('on Glacial', () => {
   })
 
   it('finds a Yeti on its morning walk and a polar bear, with a start off their way', () => {
+    let harps = 0
     for (const at of worlds) for (const animal of MEET_ANIMALS) for (const aspect of [DESKTOP, PHONE]) {
-      if (MEET[animal].planet !== 'ice') continue
+      // This fixture only mounts the walkers. The ice family needs the real leads in meet-any.
+      if (MEET[animal].planet !== 'ice' || animal === 'walrus') continue
       if (animal === 'polar-bear' && !at.family.residents.bears.length) continue
+      // These worlds have a closed sheet of ice. The belugas' open lead is in meet-any-1065.test.ts.
+      if (animal === 'beluga') continue
+      // A camp without the room for an ice harp has none (#1437).
+      if (animal === 'yeti-harp' && !at.family.plans.harp) continue
+      if (animal === 'yeti-harp') harps++
       const start = visit(at, animal, aspect, 10)
       expect(start, `no start beside the ${animal} of ${at.seed}`).toBeDefined()
       expect(wrapDistance(start!.animal.x, start!.animal.z, start!.position.x, start!.position.z, at.size)).toBeGreaterThanOrEqual(MEET_BIG - .01)
       starts(at, start!, animal, aspect)
     }
+    expect(harps, 'no world of these has a harp').toBeGreaterThan(0)
   })
 })
 
 describe('the camera of a link', () => {
   beforeAll(initPhysics)
 
-  it('goes with an animal that walks, and is let go by the first touch or by driving off, not by the landing', () => {
+  it('goes with an animal that walks, and is let go by the first touch, not by the landing or by a car that slides', () => {
     const made = () => {
       const poses: MeetPose[] = []
       let held = false, freed = 0
@@ -328,7 +433,11 @@ describe('the camera of a link', () => {
     walked.hold.step(.02, 1, 9.8, 0, true)
     expect([walked.hold.held, walked.freed()]).toEqual([false, 1])
     const driven = made()
+    // A car that slides down its bank with nobody at the controls: the manatees went out of the picture so (27 December 2026).
     driven.hold.step(.02, 1, 9 + LINK_HOLD_MOVE + .01, 0)
+    expect([driven.hold.held, driven.freed()]).toEqual([true, 0])
+    // One that is put somewhere else is another visit.
+    driven.hold.step(.02, 2, 9 + LINK_HOLD_MOVE + .01, 0)
     expect([driven.hold.held, driven.freed()]).toEqual([false, 1])
     // Put at the pad after all, half a world from the family: an ordinary visit, and not a car nobody can see.
     const camera = { armHeld: true, holdArm() {}, holdLine() {}, holdPose() {}, releaseArm: vi.fn() }, lost = linkCameraHold(camera)
@@ -412,6 +521,30 @@ describe('the camera of a link', () => {
       }
       chase.releaseArm()
       for (let i = 0; i < 65; i++) chase.update(dt)
+      expect(lens.fov).toBe(normal)
+    } finally { end() }
+  })
+
+  it('takes an upright screen its own angle, and gives it back when leaving the link', () => {
+    const { chase, lens, dt, end } = parked()
+    try {
+      const normal = lens.fov, both = { ...visit, fov: 47, uprightFov: 62 }
+      for (const aspect of [PHONE, DESKTOP, PHONE]) {
+        chase.holdPose(both)
+        lens.aspect = aspect
+        chase.update(dt)
+        expect(lens.fov).toBe(aspect < 1 ? 62 : 47)
+        const point = new THREE.Vector3(0, 0, -7), expected = meetThrough(both, point.x, point.y, point.z, aspect)
+        lens.updateMatrixWorld()
+        expect(point.project(lens).y).toBeCloseTo(expected.up * 2 - 1, 10)
+      }
+      chase.releaseArm()
+      let last = lens.fov
+      for (let i = 0; i < 90; i++) {
+        chase.update(dt)
+        expect(Math.abs(lens.fov - last)).toBeLessThan(1)
+        last = lens.fov
+      }
       expect(lens.fov).toBe(normal)
     } finally { end() }
   })

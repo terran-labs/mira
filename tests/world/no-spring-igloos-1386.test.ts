@@ -31,7 +31,7 @@ afterEach(() => {
 // terrain systems and cast up from the pool so an invisible roof fails too.
 describe('open river sources (#1386)', () => {
   for (const { id } of PLANETS) {
-    it(`${id} seats each source and leaves its sky clear unless a real cavern feeds it`, () => {
+    it(`${id} seats each source and leaves its sky clear`, () => {
       let checked = 0
       for (const seed of [1, id === 'alpine' ? 856324 : 7]) {
         applyPlanet(id, seed, { fresh: true, nameSeed: seed === 856324 ? 625311224 : 1 })
@@ -67,10 +67,6 @@ describe('open river sources (#1386)', () => {
             const start = confluenceLine(lines[i], still, still)[0]
             expect(start.blend, at).toBe(1)
             expect(start.fade, at).toBe(0)
-            if (route.kind === 'portal') {
-              expect(data.caverns?.some(c => c.kind === 'spring-outlet' && Math.hypot(c.centreX - source.x, c.centreZ - source.z) <= c.clearRadius), at).toBe(true)
-              continue
-            }
             const length = Math.hypot(route.mouth.x - source.x, route.mouth.z - source.z)
             for (let d = 0; d <= length; d += data.cell / 4) {
               const x = source.x + d * route.dirX, z = source.z + d * route.dirZ

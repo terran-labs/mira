@@ -78,6 +78,9 @@ export class ReyDrape {
   private clearance = 0
   private tow = 0
   private tailTurn = 0
+  private turnVelocity = 0
+  private tailRise = 0
+  private lastSpeed = 0
 
   constructor(private readonly rig: Pick<ReyRig, 'object' | 'pelvis' | 'torso'>, level: 0 | 1) {
     this.detail = DETAIL[level]
@@ -169,9 +172,12 @@ export class ReyDrape {
     this.clearance = source.clearance
     this.tow = source.tow
     this.tailTurn = source.tailTurn
+    this.turnVelocity = source.turnVelocity
+    this.tailRise = source.tailRise
+    this.lastSpeed = source.lastSpeed
   }
 
-  update(p: ReyPoseInput, gather = 0, tailDeflection = 0, tailLift = 0, seat = 0, flight = 0): void {
+  update(p: ReyPoseInput, gather = 0, tailDeflection = 0, tailLift = 0, seat = 0, flight = 0, flick = 0): void {
     const dt = bounded(p.dt, 0, 0.1)
     const forward = bounded(p.forwardSpeed, -20, 60)
     const speed = bounded(p.speed, 0, 60)
@@ -191,7 +197,21 @@ export class ReyDrape {
     this.drift = lerp(this.drift, clamp(-crossFlow * 0.011 - steer * 0.05 + bank * 0.045, -0.22, 0.22), ease)
     this.tow = lerp(this.tow, Number(p.towed), ease)
     this.clearance = lerp(this.clearance, crouch * 0.14, ease)
-    this.tailTurn = lerp(this.tailTurn, -steer * (0.06 + board * 0.19) - crossFlow * 0.007, ease)
+    // A damped tail overshoots when the turn stops. Substep the spring so
+    // a low frame rate cannot amplify the tip instead of damping it.
+    const target = clamp(-steer * .25 - crossFlow * .009, -.32, .32)
+    if (p.reset) {
+      this.tailTurn = target
+      this.turnVelocity = this.tailRise = 0
+      this.lastSpeed = speed
+    }
+    const h = dt / 4
+    for (let i = 0; i < 4; i++) {
+      this.turnVelocity += ((target - this.tailTurn) * 154 - 14 * this.turnVelocity) * h
+      this.tailTurn += this.turnVelocity * h
+    }
+    this.tailRise = clamp(this.tailRise * Math.exp(-7 * dt) + (speed - this.lastSpeed) * .034, -.16, .2)
+    this.lastSpeed = speed
     this.phase = (this.phase + dt * (2.2 + Math.min(7, speed * 0.36))) % (2 * Math.PI)
 
     // Solve in torso/pelvis space, then write both surfaces into the same rig-local buffer.
@@ -203,11 +223,37 @@ export class ReyDrape {
     this.gravity.set(0, -1, 0).applyQuaternion(this.orientation)
     const safeGather = bounded(gather, 0, 1)
     const safeTail = bounded(tailDeflection, -1.5, 1.5)
+    const safeLift = bounded(tailLift, 0, 2)
     this.writeCape(speed, safeGather)
-    this.writeTail(speed, board, glide, safeTail, bounded(tailLift, 0, 2))
+    this.writeTail(speed, board, glide, safeTail, safeLift, flick)
+    if (safeGather && safeLift > 1.15) this.drapeOverTail(safeGather, safeLift, safeTail)
     if (seat || flight) this.foldIntoSeat(seat, flight)
     this.position.needsUpdate = true
     this.object.geometry.computeVertexNormals()
+  }
+
+  /** The tail lifts the gathered linen off the back at the sill. Let the
+   * centre folds open over the tip and fall as it curls around the hip.
+   * Work in pelvis space so the arch follows the tail during the lean. */
+  private drapeOverTail(gather: number, lift: number, turn: number): void {
+    const { width, shoulder, drop } = this.detail
+    const arch = gather * smoothstep(lift, 1.15, 1.62) * (1 - smoothstep(Math.abs(turn), .52, 1.16))
+    const crest = smoothstep(lift, 1.52, 2)
+    const a = this.position
+    for (let col = 0; col <= width; col++) {
+      const u = 2 * col / width - 1
+      const weight = arch * (1 - smoothstep(Math.abs(u), .32, 1))
+      if (!weight) continue
+      for (let row = 1; row <= shoulder + drop; row++) {
+        const i = row * (width + 1) + col
+        const yoke = smoothstep(row / shoulder, .18, 1)
+        const down = Math.max(0, (row - shoulder) / drop)
+        this.point.set(0, weight * yoke * (.04 + .12 * crest) * (1 - down),
+          weight * yoke * lerp(.15 + .11 * crest, .38, down * (2 - down)))
+          .applyQuaternion(this.rig.pelvis.quaternion)
+        a.setXYZ(i, a.getX(i) + this.point.x, a.getY(i) + this.point.y, a.getZ(i) + this.point.z)
+      }
+    }
   }
 
   /** Pool the hem behind the hips, then curl the tail along the well.
@@ -305,12 +351,15 @@ export class ReyDrape {
     }
   }
 
-  private writeTail(speed: number, board: number, glide: number, deflection: number, lift: number): void {
+  private writeTail(speed: number, board: number, glide: number, deflection: number, lift: number, flick: number): void {
     const { rings, sides } = this.detail
-    const tipX = this.tailTurn + Math.sin(this.phase - 1.5) * (0.043 + Math.min(0.04, speed * 0.005))
+    const tipX = this.tailTurn + .19 * flick + Math.sin(this.phase - 1.5) * (0.043 + Math.min(0.04, speed * 0.005))
     const midX = this.tailTurn * 0.48 + Math.sin(this.phase) * 0.052
-    const tipY = -0.565 + 0.14 * glide
-    const tipZ = 0.455 + 0.09 * board + 0.10 * glide
+    // Let the tail stream behind the runner. Rotate the curve as a unit so
+    // its length stays constant and the tip clears the recovering heel.
+    lift += (1 - board) * (1 - glide) * (1 - this.tow) * Math.min(.49, Math.max(0, speed - 2) * .072)
+    const tipY = -.565 + .065 * Math.abs(flick) + .14 * glide + this.tailRise + .12 * this.lift
+    const tipZ = .455 + .09 * board + .10 * glide + .13 * this.lift
     const rootY = -0.043, rootZ = 0.115
     let frame = this.pelvisMatrix
     if (deflection !== 0 || lift !== 0) {

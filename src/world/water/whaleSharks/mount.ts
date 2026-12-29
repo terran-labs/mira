@@ -10,6 +10,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { tropicWhaleLength } from '../../../../shared/faunaParams'
+import { FarGroup } from '../../../core/farGroup'
 import { drain, runSliced, type SliceStep } from '../../../core/sliced'
 import { worldLavaAltitude } from '../../../../shared/params'
 import { isBotId } from '../../../../shared/protocol'
@@ -19,15 +20,18 @@ import { sameValue } from '../../terrain/groundTiles'
 import { seaFrozen } from '../../terrain/seaIce'
 import { worldSeaKind } from '../../terrain/settings'
 import { waterTime } from '../seaWaves'
+import { worldVehicles, type WorldPerson } from '../../people'
 import { emptyPlan, type WhaleSharkPlan } from './plan'
 import { setActiveWhaleSharks } from './active'
-import { planWorldWhaleSharkSteps, replanWhaleSharksSteps, whaleSharkOptions } from './world'
+import { planWorldWhaleSharkSteps, replanWhaleSharksSteps, whaleSharkOptions, whaleSharksLive } from './world'
 import { warmSharkPoses } from './pose'
 import { WhaleSharks } from './WhaleSharks'
 
 export interface WhaleSharkGameHooks {
   /** The generated world in play, or null before one exists. */
   data(): TerrainData | null
+  /** True while the settings are already the next world's and `data` is still the last one's. */
+  awaitsGround?(): boolean
   /** This player's vehicle position. */
   vehicle(out: THREE.Vector3): THREE.Vector3
   /** This player's room id (0 offline). */
@@ -48,13 +52,14 @@ export function mountWhaleSharks(game: Game, hooks: WhaleSharkGameHooks): System
   let replanning: object | null = null
   const people: { id: number; x: number; y: number; z: number }[] = []
   const at = new THREE.Vector3()
+  // The settled sea (the target of its glide), so a rising sea replans once, not every frame.
+  const seaNow = () => ({ sea: worldLavaAltitude.value, seaKind: worldSeaKind.value, frozen: seaFrozen() })
   const prepare = function* (): Generator<SliceStep, WhaleSharkPlan> {
     const data = hooks.data()
     const o = whaleSharkOptions()
-    // The settled sea (the target of its glide), so a rising sea replans once, not every frame.
-    const sea = { sea: worldLavaAltitude.value, seaKind: worldSeaKind.value, frozen: seaFrozen() }
+    const sea = seaNow()
     const k = `${sea.sea}|${sea.seaKind}|${sea.frozen}|${tropicWhaleLength.value}|${JSON.stringify(o)}`
-    if (!data || (data === lastData && k === key)) return plan
+    if (!data || hooks.awaitsGround?.() || (data === lastData && k === key)) return plan
     // A stroke, or the last one taken back: the same world, with somebody's work on it before or after.
     // Another planet under the same seed is another world, and the old one's routes are not swum on it.
     if (lastData && k === key && (data.shaped || lastData.shaped) && data.seed === lastData.seed && data.size === lastData.size && sameValue(data.settings, lastData.settings)) {
@@ -81,8 +86,13 @@ export function mountWhaleSharks(game: Game, hooks: WhaleSharkGameHooks): System
     return plan
   }
   const current = () => drain(prepare())
+  // Read the bodies once per step for the whole school. worldVehicles
+  // itself reuses its array. Keep our order independent of who is local.
+  let traffic: readonly WorldPerson[] = []
   const sharks = new WhaleSharks(game.scene, {
     plan: current,
+    vehicles: () => traffic,
+    selfId: hooks.selfId,
     roomTime: () => waterTime(),
     eye: out => hooks.vehicle(out),
     view: out => out.copy(game.camera.position),
@@ -101,8 +111,13 @@ export function mountWhaleSharks(game: Game, hooks: WhaleSharkGameHooks): System
     game,
   }, game.world, true)
   setActiveWhaleSharks(sharks)
+  // Where the plan can put none (a frozen sea, a lake, lava, the Moon) nobody asks for their shaders (#1477). Its own rule is
+  // asked, not the plan: at an entry that may still be the last world's.
+  const swim = () => { const data = hooks.data(); return !data || whaleSharksLive(data, seaNow()) }
+  const late = new FarGroup('Whale sharks', () => sharks.meshes, () => swim() ? 0 : Infinity, () => false, 'there')
   return {
     sharks,
+    farGroups: () => [late],
     // Plan the world's families under the covered entry, not in the first frame of play: it
     // reads the seabed, reef and cave layouts and searches routes (measured 0.5 to 1.4 s on a
     // loaded shared desktop, 15 December 2026, alpine and archipelago seed 7).
@@ -112,10 +127,22 @@ export function mountWhaleSharks(game: Game, hooks: WhaleSharkGameHooks): System
       await runSliced(prepare())
       if (plan.families.length) await runSliced(warmSharkPoses(plan, waterTime()))
     },
-    fixedUpdate: (dt: number) => { if (!game.isPaused) sharks.fixedUpdate(dt) },
-    renderUpdate: (dt: number) => { if (!game.isPaused) sharks.update(dt) },
+    fixedUpdate: (dt: number) => {
+      if (game.isPaused) return
+      traffic = worldVehicles()
+      sharks.fixedUpdate(dt)
+    },
+    renderUpdate: (dt: number) => {
+      // Their batches stand in the scene even when empty, and an empty one asks for its shader too.
+      const open = late.mayDraw(game.camera.position)
+      for (const mesh of sharks.meshes) mesh.visible = open
+      if (game.isPaused) return
+      traffic = worldVehicles()
+      sharks.update(dt)
+    },
     dispose: () => {
       setActiveWhaleSharks(null)
+      late.dispose()
       sharks.dispose()
     },
   }

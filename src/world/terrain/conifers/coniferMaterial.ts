@@ -8,7 +8,7 @@
  * must shade as the underside of the crown, not flip to face the camera.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, atan, cameraViewMatrix, materialColor, positionGeometry, positionLocal, referenceAttribute, vec2, vec4, modelPosition, attribute, bumpMap, cameraPosition, cross, dFdx, dFdy, diffuseColor, float, length, mix, normalView, normalViewGeometry, normalWorld, normalize, positionView, positionViewDirection, positionWorld, smoothstep, texture, uniform, uv, vec3 } from 'three/tsl'
+import { Fn, If, atan, cameraViewMatrix, materialColor, positionGeometry, positionLocal, positionPrevious, vec2, vec4, modelPosition, attribute, bumpMap, cameraPosition, cross, dFdx, dFdy, diffuseColor, float, length, mix, normalView, normalViewGeometry, normalWorld, normalize, positionView, positionViewDirection, positionWorld, smoothstep, texture, uniform, uv, vec3 } from 'three/tsl'
 import type { Node } from 'three/webgpu'
 import { batchCurvePivot } from '../../curve'
 import { LEAF_TINT, SubsurfaceLighting, subsurfaceU } from '../surfaceLook'
@@ -69,18 +69,34 @@ export interface ConiferMaterialOptions {
   relief?: number
   /** Dissolve into the impostors beyond CONIFER_FADE.near (the forest's mesh trees). */
   fade?: boolean
+  /** Several axes in one mesh. Follow each limb's own lengthwise UVs. */
+  grainFromUV?: boolean
 }
 
 // Desktop relief only. The inset is the repeating part of the bark tile,
 // excluding soil. Explicit mips are safe in the per-pixel distance branch.
 // `place` is the point in the tree's own frame, as the pixel stage has it.
-function closeRedwoodBark(atlas: THREE.Texture, place: Node<'vec3'>) {
+// Only the hollow mixes long, unwrapped bark coordinates with atlas
+// coordinates on its leaves and log. Take derivatives before wrapping,
+// otherwise every tile edge samples the coarsest mip of the whole tree.
+function hollowPaint(atlas: THREE.Texture) {
+  const [x,y] = barkUV('redwood',0,0), [u,v] = barkUV('redwood',1,1)
+  const tiled = uv().x.greaterThan(2)
+  const tile = uv().sub(vec2(20,0)), size = vec2(u-x,v-y)
+  const flat = tiled.select(tile.mul(size),uv())
+  const st = tiled.select(tile.fract().mul(size).add(vec2(x,y)),uv())
+  const colour = texture(atlas,st).grad(dFdx(flat),dFdy(flat))
+  return { st, colour, tiled }
+}
+
+function closeRedwoodBark(atlas: THREE.Texture, place: Node<'vec3'>, grainFromUV = false) {
   const [x, y] = barkUV('redwood', 0, 0)
   const [u, v] = barkUV('redwood', 1, 1)
   return Fn(() => {
-    const colour = materialColor.toVar()
+    const hollow = grainFromUV ? hollowPaint(atlas) : null
+    const colour = (hollow?.colour ?? materialColor).toVar()
     const d2 = positionView.dot(positionView)
-    const st = uv()
+    const st = hollow?.st ?? uv()
     If(st.x.greaterThanEqual(x).and(st.y.lessThanEqual(v)).and(d2.lessThan(25)), () => {
       const origin = vec2(x, y), size = vec2(u - x, v - y)
       const tile = st.sub(origin).div(size)
@@ -89,7 +105,8 @@ function closeRedwoodBark(atlas: THREE.Texture, place: Node<'vec3'>) {
       // give roughly 9 cm ropes at the stem and 12 cm round the flare.
       const turn = atan(p.z, p.x).sub(p.y.mul(0.009)).mul(13 / (2 * Math.PI))
       const trunk = vec2(turn, p.y.mul(0.36))
-      const ropeUV = p.x.abs().greaterThan(3.2).select(tile.mul(vec2(2, 3)), trunk)
+      const along = tile.mul(vec2(2, 3))
+      const ropeUV = grainFromUV ? along : p.x.abs().greaterThan(3.2).select(along, trunk)
       const rope = texture(atlas, ropeUV.fract().mul(size).add(origin)).level(float(0))
       const threads = tile.mul(vec2(8, 13)).add(vec2(rope.g.mul(0.15), 0))
       const fibre = texture(atlas, threads.fract().mul(size).add(origin)).level(float(0))
@@ -116,9 +133,31 @@ function closeRedwoodBark(atlas: THREE.Texture, place: Node<'vec3'>) {
   })()
 }
 
+// The desktop pine carries its leaf weight alongside the shoot displacement.
+// Both the crown and the trunk's blend into the ground need the same weight.
+export const coniferLeaf = Fn((_: unknown[], builder: { object: THREE.Object3D }) =>
+  builder.object instanceof THREE.Mesh && builder.object.geometry.hasAttribute('pineShoot')
+    ? attribute('pineShoot', 'vec4').w : attribute('leaf', 'float'))
+
+// rootInGround wraps the prototype's setupPosition and reads the placed vertex afterwards.
+class DesktopConiferMaterial extends THREE.MeshStandardNodeMaterial {
+  override setupPosition(builder: THREE.NodeBuilder & { needsPreviousData(): boolean }) {
+    if (builder.object instanceof THREE.InstancedMesh && builder.object.geometry.hasAttribute('pineShoot')) {
+      // Widen the shoot in tree space. Asking for another instance matrix after
+      // instancing costs four more vertex locations, taking us from 15 to 19.
+      const distance = length(batchCurvePivot('instance').sub(cameraPosition))
+      const shift = attribute('pineShoot', 'vec4').xyz.mul(smoothstep(72, 132, distance)).toVar()
+      positionLocal.addAssign(shift)
+      if (builder.needsPreviousData()) positionPrevious.addAssign(shift)
+    }
+    return super.setupPosition(builder)
+  }
+}
+
 export function coniferMaterial(atlas: THREE.Texture, options: ConiferMaterialOptions | number = {}): THREE.MeshStandardNodeMaterial {
   const { relief = BARK_RELIEF, fade = false } = typeof options === 'number' ? { relief: options } : options
-  const material = new THREE.MeshStandardNodeMaterial({
+  const Material = fade && relief > 0 ? DesktopConiferMaterial : THREE.MeshStandardNodeMaterial
+  const material = new Material({
     vertexColors: true, roughness: 0.82, metalness: 0, side: THREE.DoubleSide,
     map: atlas, alphaTest: CONIFER_ALPHA_CUTOFF,
   })
@@ -132,37 +171,32 @@ export function coniferMaterial(atlas: THREE.Texture, options: ConiferMaterialOp
   // individual fragments left the near branches opaque at mesh removal.
   const root = Fn((_: unknown[], builder: { object: THREE.Object3D }) =>
     builder.object instanceof THREE.InstancedMesh ? batchCurvePivot('instance') : modelPosition)()
-  if (fade && relief > 0) {
-    const matrix = referenceAttribute('instanceMatrix', 'mat4') as unknown as Node<'mat4'>
-    material.positionNode = Fn((_: unknown[], builder: { object: THREE.Object3D }) => {
-      if (!(builder.object instanceof THREE.InstancedMesh) || !builder.object.geometry.hasAttribute('pineShoot')) return positionLocal
-      // Position is already instanced. Rotate and scale just the displacement.
-      const shift = matrix.mul(vec4(attribute('pineShoot', 'vec3'), 0)).xyz
-      return positionLocal.add(shift.mul(smoothstep(72, 132, length(root.sub(cameraPosition)))))
-    })()
-  }
   // A browser allows a pixel shader 16 inputs and refuses to draw a plant that asks for more (#1067), so what this
   // one needs goes in a single input. The distance is the same all over a tree: it takes the whole number, in
   // eighths of a metre, and the leaf share the middle half of the fraction, clear of the next number. Beside them
   // is the point in the tree's own frame, for the close bark.
-  const both = fade ? length(root.sub(cameraPosition)).mul(8).floor().add(attribute('leaf', 'float').mul(0.5).add(0.25)) : null
+  const both = fade ? length(root.sub(cameraPosition)).mul(8).floor().add(coniferLeaf().mul(0.5).add(0.25)) : null
   const carried = both && relief > 0 ? vec4(positionGeometry, both).toVarying('vPlaceLeafRange') : null
   const packed = (carried ? carried.w : both?.toVarying('vLeafRange') ?? null) as Node<'float'> | null
-  const leaf = (packed ? packed.fract().sub(0.25).mul(2).clamp() : attribute('leaf', 'float')) as Node<'float'>
+  const leaf = (packed ? packed.fract().sub(0.25).mul(2).clamp() : coniferLeaf()) as Node<'float'>
   // Foliage keeps the baked crown normal. Bark takes relief from its own painted plates:
   // dark fissures read as recessed, so a trunk catches light on its ridges up close.
+  const hollow = typeof options !== 'number' && options.grainFromUV ? hollowPaint(atlas) : null
   if (relief > 0) {
-    material.colorNode = closeRedwoodBark(atlas, (carried?.xyz ?? positionGeometry) as Node<'vec3'>)
-    const barkRelief = bumpMap(texture(atlas, uv()).g, float(relief), normalViewGeometry)
+    material.colorNode = closeRedwoodBark(atlas, (carried?.xyz ?? positionGeometry) as Node<'vec3'>,
+      typeof options !== 'number' && options.grainFromUV)
+    const barkRelief = bumpMap(texture(atlas, hollow?.st ?? uv()).g, float(relief), normalViewGeometry)
     material.normalNode = leaf.greaterThan(0.5).select(normalViewGeometry, barkRelief)
   } else {
     material.normalNode = normalViewGeometry
+    if (hollow) material.colorNode = hollow.colour
   }
   // Every scatter pattern goes in the mask, so the leaf texture is never read inside a branch
   // that changes from pixel to pixel; there, sky showed through the crown (ditherThreshold, #1158).
   // Mobile (relief === 0) skips per-pixel positionView derivatives in sprayOpacity, fading only
   // the inner core shell against its existing crown normal (#1193).
-  material.opacityNode = sprayOpacity(atlas, leaf, relief === 0)
+  const spray = sprayOpacity(atlas, leaf, relief === 0)
+  material.opacityNode = hollow ? hollow.tiled.select(float(1),spray) : spray
   // Evaluate the screen-door dither threshold once per fragment and reuse it for both eye clearance
   // and mesh-to-impostor hand-over (#1193).
   const threshold = ditherThreshold().toVar()

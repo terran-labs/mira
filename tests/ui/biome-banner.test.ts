@@ -64,17 +64,23 @@ describe("the button to a visitor's animals", () => {
     try {
       const read = () => ({ textContent: '', hidden: false }), small = read(), guest = read()
       const meet = { hidden: false, focus: vi.fn(), querySelector: () => small }, newWorld = { focus: vi.fn() }
+      const called = read(), village = { hidden: true, focus: vi.fn(), querySelector: () => called }
       const banner: BiomeBanner = Object.assign(Object.create(BiomeBanner.prototype), {
         element: { ...paneSurface('biome-banner'), hidden: true }, facts: { replaceChildren: vi.fn(), append: vi.fn(), parentElement: { scrollTop: 0 } }, story: read(), guest, title: read(), suggestion: read(),
-        meet, newWorld, scrollBody: { scrollTop: 0 }, scroller: { scrollTop: 0 }, reducedMotion: { matches: true }, retirePane: vi.fn(), resetDirectory: vi.fn(), load: vi.fn(),
-        options: { close: vi.fn(), guest: (recipe: string) => recipe === 'ice' ? 'Polar bears live here.' : undefined, meetName: () => 'Glacial One' },
+        meet, village, newWorld, scrollBody: { scrollTop: 0 }, scroller: { scrollTop: 0 }, reducedMotion: { matches: true }, retirePane: vi.fn(), resetDirectory: vi.fn(), load: vi.fn(),
+        options: { close: vi.fn(), guest: (recipe: string) => recipe === 'ice' ? 'Polar bears live here.' : undefined, meetName: () => 'Glacial One', villageName: (recipe: string) => recipe === 'moon' ? 'Quiet Harbour' : undefined },
       })
       banner.show('ice')
       expect([guest.hidden, guest.textContent, meet.hidden, small.textContent]).toEqual([false, 'Polar bears live here.', false, 'Glacial One'])
       expect([meet.focus.mock.calls.length, newWorld.focus.mock.calls.length]).toEqual([1, 0])
       banner.show('alpine')
       expect([guest.hidden, guest.textContent, meet.hidden]).toEqual([true, '', true])
-      expect([meet.focus.mock.calls.length, newWorld.focus.mock.calls.length]).toEqual([1, 1])
+      expect([meet.focus.mock.calls.length, newWorld.focus.mock.calls.length, village.hidden]).toEqual([1, 1, true])
+      // Where the player has built, the way back to that comes before a new world, by its name (#542).
+      banner.show('moon')
+      expect([village.hidden, called.textContent, village.focus.mock.calls.length, newWorld.focus.mock.calls.length]).toEqual([false, 'Quiet Harbour', 1, 1])
+      banner.show('desert')
+      expect(village.hidden).toBe(true)
     } finally { vi.unstubAllGlobals() }
   })
 })
@@ -177,7 +183,7 @@ describe('biome banner directory', () => {
       cloneNode: vi.fn(() => outgoing), before: vi.fn(),
     }
     const banner: BiomeBanner = Object.assign(Object.create(BiomeBanner.prototype), {
-      element, facts, story: read(), guest: read(), title: read(), suggestion: read(), newWorld: { focus }, meet: { hidden: true },
+      element, facts, story: read(), guest: read(), title: read(), suggestion: read(), newWorld: { focus }, meet: { hidden: true }, village: { hidden: true },
       scrollBody: { scrollTop: 0 }, scroller: { scrollTop: 0 }, reducedMotion,
       resetDirectory: vi.fn(), load: vi.fn(), options: { close: vi.fn() },
     })
@@ -251,7 +257,7 @@ describe('biome banner directory', () => {
     const element = { ...paneSurface('biome-banner'), hidden: true, animate, cloneNode: vi.fn(), before: vi.fn() }
     const banner: BiomeBanner = Object.assign(Object.create(BiomeBanner.prototype), {
       element, facts: { replaceChildren: vi.fn(), append: vi.fn(), parentElement: { scrollTop: 0 } }, story: read(), guest: read(), title: read(),
-      suggestion: read(), newWorld: { focus }, meet: { hidden: true }, scrollBody: { scrollTop: 0 }, scroller: { scrollTop: 0 }, reducedMotion,
+      suggestion: read(), newWorld: { focus }, meet: { hidden: true }, village: { hidden: true }, scrollBody: { scrollTop: 0 }, scroller: { scrollTop: 0 }, reducedMotion,
       resetDirectory: vi.fn(), load: vi.fn(), options: { close: vi.fn() },
     })
     let release: (() => void) | undefined

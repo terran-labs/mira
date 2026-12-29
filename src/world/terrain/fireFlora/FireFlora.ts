@@ -181,7 +181,7 @@ function claimKit(renderer: T.WebGPURenderer, mobile: boolean, sun: T.Vector3, s
     const surface = fireSurface(map, mobile, sun)
     // Fronds droop below the crown. Use reach so each leaflet trails with its stalk.
     surface.material.positionNode = landChainPosition(smoothstep(2, 4.5, positionGeometry.xz.length()))
-    rootInGround(surface.material, { layers: { fire: true }, wood: attribute('leaf', 'float').oneMinus() })
+    rootInGround(surface.material, { layers: { fire: true }, wood: surface.wood })
     prepare(surface.material, 'instance')
     const crowns: T.Sphere[] = []
     const geometries = species.map((kind) => {
@@ -236,9 +236,8 @@ function freeLevels(levels: readonly LodLevelMesh[] | undefined): void {
 }
 
 /**
- * One kind's meshes with room for `count` plants: the last plants' if they have it. With their hand-overs they fill
- * more vertex buffers than three can share a shader across (core/retire.ts), so new ones would each build theirs in
- * view at every stroke of a player's brush (#542).
+ * One kind's meshes with room for `count` plants: reuse the last planting's meshes when they fit.
+ * Leave spare slots so a brush stroke rarely needs to replace a batch in view (#542).
  */
 function takeLevels(kit: FireKit, i: number, count: number): LodLevelMesh[] {
   const had = kit.spare[i]

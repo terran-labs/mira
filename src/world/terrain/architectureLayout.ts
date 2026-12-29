@@ -1174,7 +1174,7 @@ function planRampConnector(
       if (x < b.minX - lim || x > b.maxX + lim || z < b.minZ - lim || z > b.maxZ + lim) return false
       return withinPolyline(r.points, false, x, z, lim)
     })) return false
-    // Keep well clear of spring caves so cavernPass can carve spring-outlet caves cleanly.
+    // Keep well clear of the springs' hollows.
     for (let ci = 0; ci < caves.length; ci++) {
       const c = caves[ci]
       const lim = c.clearRadius + reach + 20

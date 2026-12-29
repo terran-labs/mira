@@ -9,6 +9,7 @@
  *    physics (AGENTS.md: nothing moves a vehicle for where it is, so every way in has a way out);
  *  - the dome's floor or ramp failing to carry a vehicle up out of the moonpool;
  *  - the glass passing a body through it from either side (a floater pushed in, a vehicle thrown out).
+ *  - a dome set down in a sea cave, its ramp ending at a rock wall, so no vehicle can ever drive in.
  *
  * The world here is a flat sea floor at y 0 under open water deep enough for the dome, with the
  * dome's real collider. The liquid queries go through the real pocket code (dryPocket.ts).
@@ -26,7 +27,7 @@ import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
 import { attachSpaceBaseCollider, buildSpaceBaseGeometry } from '../../src/world/architecture/meshBuilder'
 import { DRY_POCKETS, pocketSurface, setDryPockets } from '../../src/world/water/dryPocket'
 import { waterWaveHeight } from '../../src/world/water/params'
-import { PlacementCache, SEABED, seabedDepthNeeded, seabedDome, seabedPockets, type BuildSave } from '../../src/build/playerBase'
+import { PlacementCache, SEABED, seabedDepthNeeded, seabedDome, seabedOpen, seabedPockets, type BuildSave } from '../../src/build/playerBase'
 import { harness } from '../vehicles2/harness'
 import { followRoute, VEHICLES, type P } from '../world/spaceBaseDriver'
 
@@ -122,13 +123,26 @@ describe('the air pocket answers only a query that asks from inside it', () => {
     expect(new PlacementCache().placements(DOME, { look: 0, ground: () => 0 })).toHaveLength(1)
   })
 
-  it('is the same on beta and production: off', () => {
-    expect(seabedDome.def.default).toBe(false)
+  it('is the same on beta and production: on', () => {
+    expect(seabedDome.def.default).toBe(true)
     expect((seabedDome.def as { betaDefault?: unknown }).betaDefault).toBeUndefined()
   })
 })
 
 const KINDS: VehicleKind[] = VEHICLE_KINDS.map(v => v.kind)
+
+describe('a dome stands only where a vehicle can reach its ramp', () => {
+  it('refuses rock under it and rock in the way of its ramp, whichever way it is turned', () => {
+    const rockAt = (rx: number, rz: number, r: number) => (x: number, z: number) => Math.hypot(x - rx, z - rz) < r
+    expect(seabedOpen(0, 0, () => false)).toBe(true)
+    expect(seabedOpen(0, 0, rockAt(0, 0, 6))).toBe(false)
+    for (let k = 0; k < 24; k++) {
+      const a = (k / 24) * Math.PI * 2, d = SEABED.toeZ + 6
+      expect(seabedOpen(0, 0, rockAt(d * Math.sin(a), d * Math.cos(a), 10)), `rock before a ramp turned ${k * 15} degrees`).toBe(false)
+    }
+    expect(seabedOpen(0, 0, rockAt(80, 0, 10)), 'rock a dome away').toBe(true)
+  })
+})
 
 describe('inside the dome a vehicle is dry, and nothing moves it', () => {
   it.each(KINDS)('%s resumed on the dome floor stays there, out of the water', kind => {
@@ -146,7 +160,7 @@ describe('inside the dome a vehicle is dry, and nothing moves it', () => {
     expect(hasWaterContact(v.body, h.terrain)).toBe(false)
     expect(cameraSubmersion(p, h.terrain as never)).toBe(0)
     h.world.free()
-  }, 30_000)
+  })
 })
 
 /** The moonpool route: the floor behind the ramp's top, the ramp down through the moonpool, out over the sea floor. */
@@ -235,7 +249,7 @@ describe('a vehicle driven into the glass backs off it under its own power', () 
     if (canLeaveAirPocket(canonicalVehicleKind(kind))) {
       expect(backed, `pressed at x ${pressed.toFixed(2)}`).toBeGreaterThan(1.5)
     }
-  }, 30_000)
+  })
 })
 
 describe('the dome\'s glass holds a body on the side it came from', () => {

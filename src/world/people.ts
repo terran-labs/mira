@@ -31,6 +31,9 @@ export interface WorldPerson {
   /** Front and rear extents from the body centre in metres. */
   nose?: number
   tail?: number
+  /** Height below the body centre to the ground and above it to the roof, in metres. */
+  under?: number
+  top?: number
   /** And half its length (m), by whichever end is further from its middle, of its wheels or its hull. 0 for one in an open Zorb. */
   long?: number
   /** The way its vehicle faces, radians about +Y with 0 facing -Z (a spawn heading), when known. */

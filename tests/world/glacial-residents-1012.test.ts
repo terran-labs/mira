@@ -133,6 +133,22 @@ describe('Glacial residents (#1012)', () => {
     } finally { handle.dispose() }
   })
 
+  /**
+   * The first room time from `from` on at which the harp's player (#1437) has sat at the fire for a while and stays for
+   * `lasts` seconds more. These tests are about the family at its fire; the walk to the harp has its own.
+   */
+  const everybodyHome = (from: number, lasts: number) => {
+    if (!plans.harp) return from
+    const { index } = plans.harp.player, seat = plans.gathering!.seats[index], pose = newCreaturePose(2)
+    let since = from - 15
+    for (let t = since; t < from + 900; t++) {
+      creaturePose(plans.yetiPlan, 0, index, t, () => 0, pose)
+      if (pose.moving || apart(pose.x, pose.z, seat.x, seat.z) > .01) since = t + 1
+      else if (t - since >= 15 + lasts) return since + 15
+    }
+    throw Error('The player of the harp never sits down')
+  }
+
   it('walks to the fire before dusk, keeps the parking space clear and sits together overnight', () => {
     const { gathering, campRest: rest, yetiPlan: plan, yeti } = plans
     if (!gathering || !rest || !yeti) {
@@ -143,7 +159,7 @@ describe('Glacial residents (#1012)', () => {
     }
     const { hearth, parking: parked, seats } = gathering, group = plan.groups[0]
     const ground = (x: number, z: number) => sampler.heightAt(x, z)
-    const time = group.cycle + (rest.arrive + rest.leave) / 2 - group.phase
+    const time = everybodyHome(group.cycle + (rest.arrive + rest.leave) / 2 - group.phase, 5)
     const residents = new Residents(plans, sampler, data.size)
     const buggy = { ...parked, y: ground(parked.x, parked.z), id: 8 }
     residents.watch([buggy], time - 15, STEP)
@@ -269,7 +285,7 @@ describe('Glacial residents (#1012)', () => {
       const shift = hourWhere(yeti.x, data.size, BASE) - hour
       sunTimeOfDay.value = (19 - shift + 24) % 24
       syncCamp()
-      for (const t of [BASE, BASE + 813]) for (const one of residents.yeti) {
+      for (const t of [BASE, BASE + 813].map(t => everybodyHome(t, 5))) for (const one of residents.yeti) {
         residents.advance(one, t, t, [], [])
         const seat = gathering.seats[one.index]
         expect(apart(one.pose.x, one.pose.z, seat.x, seat.z)).toBeLessThan(.01)
@@ -308,8 +324,8 @@ describe('Glacial residents (#1012)', () => {
     const run = (driving: boolean) => {
       const family = new Residents(plans, sampler, data.size)
       const car = { id: 3, x: h.x - 6*a.x + data.size, y: h.y + 1, z: h.z - 6*a.z, driving: false, vx: 0, vz: 0 }
-      const cars = [car]
-      let time = BASE
+      const cars = [car], begin = everybodyHome(BASE, 45)
+      let time = begin
       function advance(seconds: number) {
         for (let i = 0; i < seconds * 50; i++) {
           time += .02
@@ -317,7 +333,7 @@ describe('Glacial residents (#1012)', () => {
           for (const one of family.yeti) {
             const { x, z } = one.pose
             family.advance(one, time, time, [], cars)
-            if (time > BASE + .03 && Math.hypot(one.pose.x - x, one.pose.z - z) > .06) throw Error('Jump while making room')
+            if (time > begin + .03 && Math.hypot(one.pose.x - x, one.pose.z - z) > .06) throw Error('Jump while making room')
           }
         }
       }
@@ -689,7 +705,7 @@ describe('Glacial residents (#1012)', () => {
     if (!gathering || !campRest || !yeti) throw Error('The Glacial family has no route to camp')
     const { seed, phase, parking, hearth } = gathering
     const { group } = yeti
-    let clock = group.cycle + (campRest.arrive + campRest.leave) / 2 - group.phase
+    let clock = everybodyHome(group.cycle + (campRest.arrive + campRest.leave) / 2 - group.phase, 60)
     const turn = createYetiSpeechCue()
     clock += yetiSpeechAt(seed, clock + phase, turn).untilCall + .14
     const camera = new THREE.PerspectiveCamera()
@@ -904,7 +920,7 @@ describe('Glacial residents (#1012)', () => {
     } finally {
       params.applySnapshot(saved, 'local')
     }
-  }, 30_000)
+  })
 
   it('plans the same residents twice', () => {
     // Two clients plan from the seed alone. If they differ, players side by side see different Yeti.

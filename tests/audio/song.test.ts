@@ -8,6 +8,8 @@ import { motorLevel, voiceProfile } from '../../src/audio/Engine'
 import { engineIdle } from '../../src/audio/params'
 import { VEHICLE_KINDS } from '../../shared/protocol'
 import { ChimeSong, harmony, vehicleName } from '../../src/audio/song/ChimeSong'
+import { HarpVoice } from '../../src/audio/song/HarpVoice'
+import { harpStage } from '../../src/audio/song/harpStage'
 import { chimeStage, ChimePart } from '../../src/audio/song/chimeStage'
 import { pitchOf, wordFor } from '../../src/world/chime/figure'
 import { chimeCue } from '../../src/world/creatures/obsidianFauna/chimeEncounter'
@@ -653,5 +655,48 @@ describe('songs by rule: the live voice', () => {
     c.currentTime += 1 / 60
     voice.update([circle], { x: 1, y: 1, z: 1 }, true, c.currentTime, 90000)
     expect(voice.written).toBeLessThan(20)
+  })
+})
+
+describe('the ice harp', () => {
+  const part = { x: 3, y: 0, z: 4, hz: [523, 440, 392, 330, 262], notes: [{ time: 1001, blade: 0, force: .7 }, { time: 1003, blade: 4, force: .9 }] }
+  afterEach(() => { harpStage.part = undefined })
+
+  it('strikes each note once at the moment the room gives it, and leaves nothing behind', () => {
+    const fake = fakeContext(), voice = new HarpVoice(fake.context, fake.output), lag = 990
+    const idle = voice.nodeCount
+    harpStage.part = part
+    for (let now = 10; now < 14.5; now += 1 / 60) voice.update({ x: 0, y: 0, z: 0 }, true, now, now + lag)
+    // The first partial of a stroke starts from silence exactly on its note.
+    const struck = fake.writes.filter(w => w.param === 'gain.gain' && w.method === 'setValueAtTime' && w.value === 0).map(w => w.time)
+    expect([...new Set(struck.map(t => +(t + lag).toFixed(6)))]).toEqual([1001, 1003])
+    const pitches = fake.writes.filter(w => w.param === 'osc.frequency').map(w => w.value)
+    for (const hz of [523, 262]) expect(pitches.filter(f => f === hz)).toHaveLength(1)
+    for (const w of fake.writes) expect(Number.isFinite(w.value + w.time)).toBe(true)
+    for (let now = 14.5; now < 20; now += 1 / 60) voice.update({ x: 0, y: 0, z: 0 }, true, now, now + lag)
+    expect(voice.nodeCount).toBe(idle)
+    voice.dispose()
+  })
+
+  it('sounds a blade at once that a passing car has only just rung', () => {
+    const fake = fakeContext(), voice = new HarpVoice(fake.context, fake.output), notes = [{ time: 1000, blade: 0, force: .5 }]
+    harpStage.part = { ...part, notes }
+    for (let i = 0; i < 60; i++) {
+      if (i === 30) notes.push({ time: 1002.49, blade: 1, force: .5 })
+      voice.update({ x: 0, y: 0, z: 0 }, true, 5 + i / 60, 1002 + i / 60)
+    }
+    const struck = fake.writes.filter(w => w.param === 'gain.gain' && w.method === 'setValueAtTime' && w.value === 0).map(w => w.time)
+    expect([...new Set(struck.map(t => +t.toFixed(6)))]).toEqual([5.5])
+    voice.dispose()
+  })
+
+  it('says nothing far away, off, or of a stroke that is already past', () => {
+    for (const [at, enabled, room] of [[500, true, 1000.8], [0, false, 1000.8], [0, true, 1003.4]] as const) {
+      const fake = fakeContext(), voice = new HarpVoice(fake.context, fake.output), idle = voice.nodeCount
+      harpStage.part = part
+      for (let i = 0; i < 30; i++) voice.update({ x: at, y: 0, z: 0 }, enabled, 5 + i / 60, room + i / 600)
+      expect(voice.nodeCount).toBe(idle)
+      voice.dispose()
+    }
   })
 })

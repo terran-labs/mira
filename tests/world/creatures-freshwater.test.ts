@@ -191,6 +191,31 @@ it('drives river otters (corkscrew, back-float, curious dive), pond turtles (bas
   expect(pose.visible).toBe(false)
 })
 
+it.each([false, true])('carries the visible beaver through a shallow lodge mouth without a drop or a turn in place (leaving %s)', leaving => {
+  const lodge: BeaverLodgeAnchor = {
+    lodgeCenter: { x: 0, y: .2, z: 0 }, lodgeRadius: 2,
+    damLine: [{ x: -4, y: .05, z: -1 }, { x: 4, y: .05, z: -1 }],
+    underwaterEntrance: { x: 0, y: -.9, z: -3 },
+    surfaceExit: { x: 0, y: 0, z: -6 },
+  }
+  const interior = { x: 0, y: -1, z: -.5 }
+  const start = { x: 5, z: -8, yaw: .3, leaving }
+  const bed = () => -.84
+  const at = (depth: number) => evaluateBeaverLodgePose(lodge, interior, start.x, start.z, start.yaw,
+    .4, bed, 0, 0, depth, newAquaticPose(), start)
+  const mouth = at(.55)
+  expect(mouth.visible).toBe(true)
+  expect(mouth.y).toBeGreaterThan(bed())
+  // Enter nose first and come back out nose first. Both sides must meet
+  // even when the bed is higher than the tunnel anchor.
+  expect(-Math.sin(mouth.yaw)).toBeCloseTo(leaving ? -1 : 1)
+  for (const p of [at(.55 - 1e-5), at(.55 + 1e-5)]) {
+    expect(Math.hypot(p.x - mouth.x, p.y - mouth.y, p.z - mouth.z)).toBeLessThan(1e-6)
+    expect(p.pitch).toBeCloseTo(mouth.pitch, 6)
+    expect(Math.cos(p.yaw - mouth.yaw)).toBeCloseTo(1, 6)
+  }
+})
+
 it('spawns all freshwater species across Sierra seeds with zero extra skinned-mesh shader pipelines', () => {
   for (const seed of SIERRA_SEEDS) {
     const { ground, frame, world } = sierraWorld(seed, 1)
@@ -236,7 +261,7 @@ it('draws the swimming otter and reports it to bots across a classic lake from t
     frame, undefined, habitat, terrain.size)
   try {
     const lake = fauna.freshwater!
-    const pose = evaluateRiverOtterPose(lake.otterHome!, lake.sunkenLogs[0], ground, water,
+    const pose = evaluateRiverOtterPose(lake.otterHome!, lake.otterLog, ground, water,
       30, 0, 1, undefined, newAquaticPose())
     camera.position.set(pose.x, pose.y + 1, pose.z + 2)
     fauna.update(1)
@@ -516,4 +541,4 @@ it.each([[6, true], [16, true], [33, false]] as const)('keeps the lake animals o
     fauna.dispose()
     applyPlanet('volcanic', 1, { nameSeed: 0 })
   }
-}, 30_000)
+})

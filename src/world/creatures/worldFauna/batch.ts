@@ -16,9 +16,11 @@
  */
 import * as THREE from 'three/webgpu'
 import { retire } from '../../../core/retire'
+import { lodFadeValue } from '../../lod/lodFadeNode'
+import type { LodField } from '../../lod/lodTransitions'
 import { drain, type SliceStep } from '../../../core/sliced'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
-import { overHorizon } from '../../curve'
+import { overHorizon, setCurveOwner } from '../../curve'
 import { footprintOf, GroundShade, type Footprint } from '../groundShade'
 import { keepsake } from '../keepsakes'
 import type { Ground } from './sculpt'
@@ -270,11 +272,21 @@ export class FaunaBatch {
   /** Triangles in the near, middle and far levels, all animals, for the record. */
   readonly triangles = [0, 0, 0]
 
+  /** Optionally give each covered draw its own geometry with the same vertex layout. */
+  constructor(private readonly warmGeometry?: () => THREE.BufferGeometry) {}
+
   add(anchor: THREE.Object3D, glossy: boolean, levels: (THREE.BufferGeometry | undefined)[], bend?: Bend): void {
     const mould = this.mould
     if (mould?.sculpted) levels = mould.parts[this.next++]
     else mould?.parts.push(levels)
     this.parts.push({ anchor, glossy, levels, bend, root: anchor, scale: new THREE.Vector3(1, 1, 1), hidden: false, mould })
+  }
+
+  /** After build, carry an animal on a rigid surface. Its detached coat
+   * and eyes are siblings of the skeleton, so each needs the same pivot. */
+  setCurveOwner(root: THREE.Object3D, pivot: THREE.Object3D): void {
+    const animal = this.animals.find(a => a.root === root)
+    if (animal) for (const mesh of animal.meshes) if (mesh) setCurveOwner(mesh, pivot)
   }
 
   /** Bones in every skeleton of this batch, once built. */
@@ -438,7 +450,7 @@ export class FaunaBatch {
         const mesh = animal.meshes[level * 2 + glossy]
         if (mesh && (!pick || mesh.geometry.index!.count < pick.geometry.index!.count)) pick = mesh
       }
-      if (pick) this.addWarm(top, pick.geometry, pick.material, shadows)
+      if (pick) this.addWarm(top, this.warmGeometry?.() ?? pick.geometry, pick.material, shadows)
     }
     for (const part of this.parts) {
       for (const geometry of part.levels) geometry?.dispose()
@@ -466,7 +478,7 @@ export class FaunaBatch {
    * driver's seat that is most of them past about 100 m, and nothing on a round world is culled by the view.
    * A family says each frame which of its animals are near enough, then calls this.
    */
-  sync(): void {
+  sync(fades?: LodField): void {
     const at = this.top?.position
     this.shade?.begin()
     for (let n = 0; n < this.animals.length; n++) {
@@ -476,7 +488,16 @@ export class FaunaBatch {
       const shown = animal.root.visible, level = animal.root.userData.level ?? 0
       for (let i = 0; i < animal.meshes.length; i++) {
         const mesh = animal.meshes[i]
-        if (mesh) mesh.visible = shown && (i >> 1) === level
+        if (!mesh) continue
+        const slot = i >> 1
+        mesh.visible = shown && slot === level
+        // Only families whose materials use the complementary LOD masks
+        // pass a field. Both coats of a walker share the same skeleton.
+        if (fades && shown) {
+          const leaving = slot !== level && fades.mix[n] < 1 && slot === fades.from[n]
+          if (leaving) mesh.visible = true
+          if (mesh.visible) mesh.userData.lodFade = lodFadeValue(fades.mix[n],leaving)
+        }
       }
       if (!shown) continue
       for (const part of animal.parts) {

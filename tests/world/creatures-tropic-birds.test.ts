@@ -1,14 +1,14 @@
 import { afterEach, expect, it } from 'vitest'
-import { Euler, PerspectiveCamera, Scene, Vector3 } from 'three/webgpu'
+import { Euler, Frustum, Matrix4, PerspectiveCamera, Scene, Sphere, Vector3 } from 'three/webgpu'
 import { params, worldLavaAltitude } from '../../shared/params'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { WAVE_MAX_AMPLITUDE } from '../../shared/water/waves'
 import { wrapDelta, wrapDistance } from '../../shared/wrap'
 import { roomSeconds } from '../../src/core/clock'
-import { updateCurve } from '../../src/world/curve'
+import { curveDrop, updateCurve } from '../../src/world/curve'
 import { meetReply, type MeetGround } from '../../src/world/creatures/meet'
 import { TROPIC_SHORE_BIRDS } from '../../src/world/creatures/tropicBirds'
-import { flight, glide, gliders, lean, skyHeights, skySweep } from '../../src/world/creatures/tropicBirds/flight'
+import { flight, glide, gliders, lean, sinking, skyHeights, skySweep } from '../../src/world/creatures/tropicBirds/flight'
 import { beside, notices } from '../../src/world/creatures/tropicBirds/motion'
 import { circuit, couples, crownTop, findShore } from '../../src/world/creatures/tropicBirds/shore'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
@@ -20,6 +20,7 @@ import { fernSites } from '../../src/world/terrain/ArchipelagoFerns'
 import { forestOccupancy } from '../../src/world/terrain/forest'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { HeightSampler } from '../../src/world/terrain/sampler'
+import { materializationPointOf } from '../../src/world/terrain/spawn'
 import { structuralOccupancy } from '../../src/world/terrain/sceneryOccupancy'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { TropicFlora } from '../../src/world/terrain/tropicFlora/TropicFlora'
@@ -111,7 +112,7 @@ it.each([publicSeed, 373048, 4242])('keeps the blue feet dry and in sight of a p
     expect(start.pose).toBeDefined()
     expect(wrapDistance(start.position.x, start.position.z, ask().x, ask().z, data.size)).toBeLessThanOrEqual(25)
   }
-}, 30_000)
+})
 
 it('prepares the same beach for a covered visit and an ordinary arrival, even during a sea change', async () => {
   const ctx = world(publicSeed), data = { ...ctx.data }, sampler = new HeightSampler(data)
@@ -178,7 +179,7 @@ it('prepares the same beach for a covered visit and an ordinary arrival, even du
     snapSeaLevel()
     setSeaClock()
   }
-}, 30_000)
+})
 
 it('brings the birds to the water that came, when a link had asked for another', async () => {
   const ctx = world(publicSeed), level = worldLavaAltitude.value
@@ -209,7 +210,7 @@ it('brings the birds to the water that came, when a link had asked for another',
     snapSeaLevel()
     setSeaClock()
   }
-}, 30_000)
+})
 
 it('finds each bird before drawing, even across the seam, and holds the flying bird when paused', async () => {
   let now = day
@@ -319,8 +320,8 @@ it('finds each bird before drawing, even across the seam, and holds the flying b
     expect(probes).toBe(flooded)
     params.set(worldLavaAltitude.def.id, startSea)
     snapSeaLevel()
-    // The beach is in view when the search finishes. Let the driver turn
-    // away before introducing the family, even if asked by the registry.
+    // The beach is in view when the search finishes. Let the driver turn away
+    // before introducing the pair looked at, even if asked by the registry.
     camera.lookAt(drawn[0])
     camera.updateMatrixWorld(true)
     birds.update(5)
@@ -332,8 +333,8 @@ it('finds each bird before drawing, even across the seam, and holds the flying b
     await birds.prepare()
     expect(birds.plan()?.park).toEqual(park)
     birds.update(6)
-    expect(first.visible).toBe(false)
-    expect(list()).toEqual([])
+    expect(birds.roots.slice(0, 2).map(r => r.visible)).toEqual([false, false])
+    expect(list().length).toBeLessThan(live.length - 1)
     // Down, for the frigatebirds pass overhead.
     camera.lookAt(camera.position.clone().add(new Vector3(.1, -1, 0)))
     camera.updateMatrixWorld(true)
@@ -350,7 +351,91 @@ it('finds each bird before drawing, even across the seam, and holds the flying b
   expect(wildlifeSourceCount()).toBe(sources)
   expect(birds.whereabouts('booby', now)).toBeUndefined()
   expect(game.scene.children).toHaveLength(0)
-}, 30_000)
+})
+
+/** A world changed in play: the driver stands at the arrival and looks ahead, from 9 m behind the car. */
+async function arriveInPlay(aspect: number) {
+  const ctx = world(publicSeed), { size } = ctx.data, start = materializationPointOf(ctx.sampler)
+  const camera = new PerspectiveCamera(80, aspect, .1, 4000), scene = new Scene()
+  const look = (heading: number) => {
+    const ahead = new Vector3(-Math.sin(heading), 0, -Math.cos(heading))
+    camera.position.set(start.x, ctx.sampler.heightAt(start.x, start.z) + 3, start.z).addScaledVector(ahead, -9)
+    camera.lookAt(camera.position.clone().add(ahead))
+    camera.updateMatrixWorld(true)
+    updateCurve(camera.position, size)
+  }
+  look(start.heading)
+  tropicFloraAt(ctx.data, worldLavaAltitude.value)
+  const birds = TROPIC_SHORE_BIRDS.create({ ...ctx, game: { camera, scene, isPaused: false, worldInView: true } } as unknown as WorldFaunaContext)
+  birds.update(0)
+  await birds.prepare()
+  const clip = new Matrix4(), frustum = new Frustum(), wings = new Sphere(new Vector3(), 1.15)
+  /** Any of a frigatebird's 2.3 m between the wingtips shows in the picture, there where the round planet draws it. */
+  const inPicture = (x: number, y: number, z: number) => {
+    frustum.setFromProjectionMatrix(clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem)
+    wings.center.set(camera.position.x + wrapDelta(camera.position.x, x, size), 0, camera.position.z + wrapDelta(camera.position.z, z, size))
+    wings.center.y = y - curveDrop(wings.center.x, wings.center.z)
+    return frustum.intersectsSphere(wings)
+  }
+  return { size, birds, look, inPicture, heading: start.heading, sky: birds.plan()!.sky }
+}
+
+it.each([['a desktop', 1440 / 900], ['a phone held upright', 390 / 844]])('fills the sky of a driver who arrives in play and only looks ahead, on %s', async (_screen, aspect) => {
+  let now = day
+  setDayClock(() => now)
+  const { size, birds, inPicture, sky } = await arriveInPlay(aspect), f = flight()
+  const came: number[] = [], height: number[] = []
+  let fastest = 0
+  try {
+    for (let k = 1; k <= 60 * 30; k++) {
+      now = day + k / 30
+      birds.update(k / 30)
+      birds.roots.slice(flier).forEach((root, i) => {
+        glide(i, now, sky.facing, f)
+        const x = sky.x + f.x, y = sky.y + f.y, z = sky.z + f.z
+        // Its round never leaves this picture, so waiting for that would be waiting for ever.
+        expect(inPicture(x, y, z)).toBe(true)
+        if (!root.visible) { expect(came[i]).toBeUndefined(); return }
+        const { position, rotation } = root
+        if (came[i] === undefined) {
+          came[i] = k / 30
+          expect(inPicture(position.x, position.y, position.z), 'a bird appears inside the picture').toBe(false)
+        } else fastest = Math.max(fastest, 30 * (height[i] - position.y))
+        height[i] = position.y
+        // Everybody sees it over the same spot, with the same heading, leaning the same way.
+        expect(wrapDistance(position.x, position.z, x, z, size)).toBeLessThan(1e-6)
+        expect([rotation.x, rotation.y]).toEqual([f.bank, -f.heading])
+        if (k <= 45 * 30) return
+        expect(position.y).toBeCloseTo(y, 9)
+        expect(rotation.z).toBeCloseTo(Math.atan(f.vy / Math.hypot(f.vx, f.vz)), 9)
+      })
+    }
+    expect(Object.keys(came), 'an empty sky: frigatebirds that never came').toHaveLength(gliders)
+    expect(Math.max(...came)).toBeLessThan(25)
+    expect(fastest).toBeLessThan(sinking + .02)
+  } finally { birds.dispose(); updateCurve(new Vector3(), size) }
+})
+
+it('lets a frigatebird that is still coming down join its round when the driver looks away', async () => {
+  let now = day
+  setDayClock(() => now)
+  const { size, birds, look, heading, sky } = await arriveInPlay(1440 / 900), f = flight()
+  const over = () => birds.roots.slice(flier).map((root, i) => {
+    glide(i, now, sky.facing, f)
+    return root.visible ? root.position.y - sky.y - f.y : NaN
+  })
+  try {
+    for (let k = 1; k <= 5 * 30; k++) birds.update(now = day + k / 30)
+    expect(Math.max(...over().filter(Number.isFinite)), 'nobody is on the way down').toBeGreaterThan(1)
+    look(heading + Math.PI)
+    birds.update(now += 1 / 30)
+    for (const height of over()) expect(height).toBeCloseTo(0, 9)
+    // The rest of the family has come in too, unseen.
+    let boobies = 0
+    forEachWildlife((_x, _y, _z, _r, _b, id) => { if (id === 'booby') boobies++ })
+    expect(boobies).toBe(2 * birds.plan()!.pairs.length)
+  } finally { birds.dispose(); updateCurve(new Vector3(), size) }
+})
 
 it('knows how high the trees are that the birds fly over', () => {
   for (const [kind, top] of [crownTop.sunscroll, crownTop['cathedral-fig']].entries()) {

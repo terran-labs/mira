@@ -18,7 +18,7 @@ const radial = (a: number) => v3(Math.cos(a), 0, Math.sin(a))
 
 // A rib follows its own path and peters out at its own height. Two ribs
 // converge into one buttress above the ground.
-function trunk(seed: number, young: boolean, broken: boolean) {
+export function redwoodTrunk(seed: number, young: boolean, broken: boolean) {
   const random = rng(seed)
   const phase = random() * tau
   const lean = radial(phase)
@@ -57,7 +57,7 @@ function trunk(seed: number, young: boolean, broken: boolean) {
   return { axis, radius, surface, phase, top, young }
 }
 
-function column(out: MeshOut, tree: ReturnType<typeof trunk>, look: RedwoodLook, far: boolean) {
+function column(out: MeshOut, tree: ReturnType<typeof redwoodTrunk>, look: RedwoodLook, far: boolean) {
   // Keep the light trunk behind the solid stem as it fades in. A long
   // chord from the flare to the upper column bridged the hollows, exposing
   // the handover dither as rows of dots. Follow the lower rings first.
@@ -185,7 +185,7 @@ export function redwoodTree(form: RedwoodForm, seed: number, level: ConiferLevel
   const young = form === 'young', old = form === 'old'
   const broken = form === 'giant' && (seed & 1) === 0
   const torn = form === 'giant' && !broken
-  const tree = trunk(seed, young, broken)
+  const tree = redwoodTrunk(seed, young, broken)
   const cards: number[] = []
   const far = level === 'far'
   if (level !== 'detail') column(out, tree, look, far)

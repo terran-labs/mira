@@ -1,13 +1,17 @@
 import { Euler, Group, Matrix4, Quaternion, Vector3 } from 'three/webgpu'
 import { defineParam } from '../../../../shared/params'
 import { wrapDelta } from '../../../../shared/wrap'
+import { RAPIER } from '../../../core/physics'
 import type { WorldPerson } from '../../people'
+import { localBox } from '../../water/vehicleWaterFx'
 import type { Site } from '../../terrain/mireFlora/grove'
+import { bladeMatrix } from '../../terrain/mireFlora/lobeContact'
+import type { MireCup } from '../../terrain/mireFlora/MireFlora'
 import { currentDeclination } from '../../sky/dayCycle'
 import { hourWhere } from '../../sky/hourWhere'
 import { sunDirection } from '../../sky/skyMath'
 import { sunTilt } from '../../sky/skyParams'
-import { bankPoint, CALF_ASIDE, CALF_BEHIND, edge, lane, LAWN_WALK, lawnPoint, type Bank, type FrogPlant, type Lawn, type MirePlan } from './bank'
+import { bankPoint, CALF_ASIDE, CALF_BEHIND, edge, FROG_SCALE, frogSeats, lane, LAWN_WALK, lawnPoint, rippleRest, type Bank, type FrogPlant, type Lawn, type MirePlan } from './bank'
 import {
   buildCapybara, buildTreeFrog, greatBlueHeron,
   type CapybaraPose, type HeronPose, type TreeFrogPose,
@@ -18,12 +22,14 @@ import { capyPads, loafShift } from './models/capybara'
 import { heronPads } from './models/heron'
 import { bankNormal, print, step } from './models/limb'
 import { wetCoat } from './skin'
+import { padHop } from './padHop'
 
 export const interest = defineParam({
   id:'fauna.mireAttention', label:'Mire head turn distance (m)', group:'World: Animals',
   scope:'client', default:12, min:0, max:25, step:.5,
 })
 const tau = 2*Math.PI
+const HOP_HEIGHT = .22
 export const ROUND = 120
 const mod = (v: number, d: number) => ((v%d)+d)%d
 const ease = (v: number) => v<0 ? 0 : v>1 ? 1 : v*v*(3-2*v)
@@ -50,6 +56,8 @@ export interface Moment {
   /** Moving water is only sampled in a live pose, never to choose a bank. */
   surface?: Ground
   visitors: readonly WorldPerson[]
+  vehicles?: readonly WorldPerson[]
+  tiltAt?(x: number, z: number): Quaternion | undefined
   size: number
 }
 
@@ -331,62 +339,195 @@ export function heron(ctx: Coat, plan: MirePlan, i: number, host: ReturnType<typ
   return {root,pose,wings:i ? undefined : {beats:[61.83,62.28,71.65,72.1],open:() => Math.max(p.spread,.47*smooth(p.dip ?? 0,0,.86))}}
 }
 
-// Pairs of plant-local surface vertices shared by the hero and middle meshes, each with the way
-// the hero leaf faces around it. On the first three lanterns, follow one quarter of a rib at v=.2.
-// On crown leaves 0, 2 and 3, cross the keel from t=1/2 to 2/3.
-const seats = {
-  lantern: [
-    [2.0435,4.2459,.0153, 1.7547,4.2459,.2735, .817,.575,.044, -.044,.575,.817],
-    [-1.3691,3.3559,.3682, -1.6579,3.3559,.6263, .817,.575,.044, -.044,.575,.817],
-    [.3683,2.2454,.9694, .1434,2.2454,1.1705, .817,.575,.044, -.044,.575,.817],
-  ],
-  crown: [
-    [2.0112,1.4164,.3393, 2.4469,1.2315,.4755, .427,.902,-.06, .198,.974,-.112],
-    [.4196,1.2613,-1.9135, .6082,1.047,-2.3727, -.017,.898,-.44, -.071,.961,-.266],
-    [1.0528,1.4668,1.7243, 1.1993,1.3321,2.1253, .28,.929,.241, .183,.983,.016],
-  ],
-}
-
-export function frog(ctx: Coat, plant: FrogPlant, i: number) {
-  const {root,model} = buildTreeFrog(ctx)
-  root.name = 'Tree frog '+plant.kind+' '+(i+1)
-  // Yaw first, so a frog on a slope still has a heading for its glance and its mark on the map.
-  root.rotation.order = 'YXZ'
-  const world = new Vector3(0,1,0)
-  const [start,end,faceStart,faceEnd] = [0,3,6,9].map(k =>
-    new Vector3().fromArray(seats[plant.kind][i],k).applyAxisAngle(world,plant.yaw))
-  start.multiplyScalar(plant.scale).add(plant)
-  end.multiplyScalar(plant.scale).add(plant)
-  faceStart.normalize()
-  faceEnd.normalize()
+function bankHop(plant: FrogPlant, i: number, world: Vector3) {
+  const [from,to] = frogSeats[plant.kind][i]
+  const at = ({centre,height}: typeof from) => new Vector3(centre.x,height,centre.z)
+    .applyAxisAngle(world,plant.yaw).multiplyScalar(plant.scale).add(plant)
+  const start = at(from), end = at(to)
+  const faceStart = from.tilt.clone().applyAxisAngle(world,plant.yaw).normalize()
+  const faceEnd = to.tilt.clone().applyAxisAngle(world,plant.yaw).normalize()
+  // The two lantern ribs meet at almost a right angle. Interpolate the
+  // turn itself so it does not accelerate halfway across the bladder.
+  const axis = new Vector3().crossVectors(faceStart,faceEnd).normalize()
+  const turn = faceStart.angleTo(faceEnd)
   const across = new Vector3().subVectors(end,start).normalize()
   // A lantern's leaf is too steep to sit level on: the frog clings to its face and rests head up
   // it. That way lies on the same side of its hop at both ends.
-  const steep = plant.kind==='lantern'
   const climb = Math.sign(new Vector3().crossVectors(world,across).dot(faceStart)) || 1
+  return { start,end,faceStart,faceEnd,axis,turn,across,climb }
+}
+
+const FLIGHT = .57
+const vertical = new Vector3(), inverse = new Quaternion()
+const arc = new Vector3(), face = new Vector3()
+const down = new RAPIER.Ray({x:0,y:0,z:0},{x:0,y:-1,z:0})
+
+// Probe the whole flight at launch, or at first sight for a late arrival.
+function overCar(frame: Moment, a: Vector3, b: Vector3, from: Vector3, to: Vector3, age: number, back: boolean) {
+  let lift = 0
+  for (const v of frame.vehicles ?? []) {
+    const vx = v.vx ?? 0, vy = v.vy ?? 0, vz = v.vz ?? 0
+    const x = wrapDelta(v.x,a.x,frame.size)+age*vx, z = wrapDelta(v.z,a.z,frame.size)+age*vz
+    const r = Math.max(v.radius ?? v.hull ?? 0,Math.hypot(v.beam ?? 0,v.long ?? 0))
+    if (Math.hypot(x,z)>r+2+FLIGHT*Math.hypot(vx,vz)) continue
+    const body = v.chassis, centre = body?.translation()
+    const high = v.beam ? Math.max(1.1,v.beam) : r
+    let top = body ? -Infinity : high, bottom = body ? Infinity : -high
+    for (let i=0;body && i<body.numColliders();i++) {
+      const part = body.collider(i), box = !part.isSensor() && localBox(part)
+      if (!box) continue
+      vertical.set(0,1,0).applyQuaternion(inverse.copy(part.rotation()).conjugate())
+      const y = part.translation().y-centre!.y+vertical.dot(box.c)
+      const h = Math.abs(vertical.x*box.h.x)+Math.abs(vertical.y*box.h.y)+Math.abs(vertical.z*box.h.z)
+      top = Math.max(top,y+h)
+      bottom = Math.min(bottom,y-h)
+    }
+    const y = v.y-age*vy
+    if (y+bottom+Math.min(0,vy*FLIGHT)>Math.max(a.y,b.y)+HOP_HEIGHT*FROG_SCALE) continue
+    if (y+top+Math.max(0,vy*FLIGHT)+.25<=Math.min(a.y,b.y)) continue
+    // A rear corner can cross between two free lips. Test the solid
+    // footprint, not a circle that would cover both ends of the jump.
+    for (let k=1;k<32;k++) {
+      const s = k/32, u = ease(back ? 1-s : s)
+      face.lerpVectors(from,to,u).normalize()
+      arc.lerpVectors(a,b,u).addScaledVector(face,HOP_HEIGHT*FROG_SCALE*4*u*(1-u))
+      const dx = x+(arc.x-a.x)-s*FLIGHT*vx, dz = z+(arc.z-a.z)-s*FLIGHT*vz
+      if (body && centre) {
+        down.origin.x = centre.x+dx
+        down.origin.z = centre.z+dz
+        down.origin.y = centre.y+top+.1
+        let hit = false
+        for (let j=0;j<body.numColliders() && !hit;j++) {
+          const part = body.collider(j)
+          hit = !part.isSensor() && part.castRay(down,top-bottom+.2,true)>=0
+        }
+        if (!hit) continue
+      } else if (dx*dx+dz*dz>r*r) continue
+      lift = Math.max(lift,(y+s*FLIGHT*vy+top+.25-arc.y)/(4*s*(1-s)))
+    }
+  }
+  // Keep both contact points. An impossible climb fades back to the
+  // ordinary jump, leaving a covered landing to the soft shield.
+  return lift*(1-rise(lift,1.8,2))
+}
+
+export function frog(ctx: Coat, plant: FrogPlant | undefined, i: number) {
+  const {root,model} = buildTreeFrog(ctx,FROG_SCALE)
+  const throat = root.getObjectByName('throat')!
+  root.name = 'Tree frog '+(plant?.kind ?? 'ripple')+' '+(i+1)
+  // Yaw first, so a frog on a slope still has a heading for its glance and its mark on the map.
+  root.rotation.order = 'YXZ'
+  const world = new Vector3(0,1,0)
+  const bank = plant && bankHop(plant,i,world)
+  // Give each neighbour a turn in the room's round, even if the banks
+  // meet. An empty pad or a frog mid-hop leaves a pause in the chorus.
+  const slot = i+(plant ? plant.kind==='crown' ? 3 : 6 : 0)
+  // The planet bends each blade about its instance origin. Bending the
+  // frog vertex by vertex instead can bury its feet a centimetre deep.
+  const hop = plant ? undefined : padHop(i)
+  const pivot = plant ? undefined : new Group()
+  if (pivot) pivot.userData.rigidCurveRoot = true
   const up = new Vector3(), ahead = new Vector3(), right = new Vector3(), basis = new Matrix4()
+  const touch = new Vector3(), normal = new Vector3(), swing = new Quaternion()
+  const from = new Vector3(), to = new Vector3()
+  function ride({ p, leaves }: MireCup, u: number) {
+    for (let j=0; j<2; j++) {
+      const {centre,height,tilt} = frogSeats.ripple[j]
+      bladeMatrix(basis,leaves[2+j],p.x,p.y,p.z)
+      touch.set(centre.x,height,centre.z).applyMatrix4(basis)
+      normal.copy(tilt).transformDirection(basis)
+      if (!j) { root.position.copy(touch); up.copy(normal) }
+      else { root.position.lerp(touch,u); up.lerp(normal,u).normalize() }
+      // Carry the bend between the two moving blades along with the hop.
+      if (pivot) {
+        touch.setFromMatrixPosition(basis)
+        if (!j) pivot.position.copy(touch)
+        else pivot.position.lerp(touch,u)
+      }
+    }
+    // Direction from the first lip to the next in the resting plant.
+    // Bending the other leaf must not turn a seated frog.
+    swing.slerpQuaternions(leaves[2].tilt,leaves[3].tilt,u)
+    ahead.set(-.970505,-.047061,.236444).applyAxisAngle(world,p.yaw).applyQuaternion(swing)
+  }
   const p: TreeFrogPose = { leap:0,crouch:0,cling:0,call:0,blink:0,headYaw:0,headPitch:0 }
-  function pose(frame: Moment) {
-    const t = mod(frame.t+3*i+(plant.kind==='crown' ? 1 : 0),20)
-    const out = rise(t,3,3.57), back = rise(t,13,13.57)
+  let lift: number | undefined, lastAge = -1, lastNow = -Infinity
+  function forgetLift() { lift = undefined }
+  function pose(frame: Moment, pad?: MireCup) {
+    const round = mod(frame.t+3*i+(plant?.kind==='crown' ? 1 : 0),20)
+    const t = pad && hop ? hop.clock(frame.now,round) : round
+    const out = rise(t,3,3+FLIGHT), back = rise(t,13,13+FLIGHT)
     const u = out-back
+    const steep = plant?.kind==='lantern'
     // How far round from the way out it faces, in half turns: out, up the leaf, back, up it again.
     const about = steep ? .5*(rise(t,4.6,6.4)+rise(t,9.6,11.4)-rise(t,14.6,16.4))-.5*rise(t,18.2,20)
       : rise(t,9,11)-rise(t,18,20)
-    up.lerpVectors(faceStart,faceEnd,u).normalize()
-    ahead.copy(across).addScaledVector(up,-across.dot(up)).normalize().applyAxisAngle(up,-climb*Math.PI*about)
+    if (pad) {
+      ride(pad,u)
+      // A leaf lifting over a bonnet carries its passenger. Only a drop
+      // deeper than the frog's usual hop calls for the other lip.
+      if (hop && (u===0 || u===1)) {
+        const leaf = pad.leaves[2+u]
+        if (leaf.tilt.w!==1) {
+          const drop = rippleRest(pad,u,touch).y-root.position.y
+          if (drop>HOP_HEIGHT) hop.dip(frame.now,round,root.position.x,root.position.z,frame.size)
+        }
+      }
+    } else if (bank && plant) {
+      root.position.lerpVectors(bank.start,bank.end,u)
+      if (steep) up.copy(bank.faceStart).applyAxisAngle(bank.axis,u*bank.turn)
+      else up.lerpVectors(bank.faceStart,bank.faceEnd,u).normalize()
+      ahead.copy(bank.across)
+      // The seats already include yaw and scale. Apply the spring about
+      // the stem last, in the same order as composeTiltedMatrix.
+      const tilt = frame.tiltAt?.(plant.x,plant.z)
+      if (tilt && tilt.w!==1) {
+        root.position.sub(plant).applyQuaternion(tilt).add(plant)
+        up.applyQuaternion(tilt)
+        ahead.applyQuaternion(tilt)
+      }
+    } else {
+      // Fit the shield in local space before the grove is available.
+      root.position.set(0,0,0)
+      up.copy(world)
+      ahead.set(1,0,0)
+    }
+    ahead.addScaledVector(up,-ahead.dot(up)).normalize().applyAxisAngle(up,-(bank?.climb ?? 1)*Math.PI*about)
     root.quaternion.setFromRotationMatrix(basis.makeBasis(ahead,up,right.crossVectors(ahead,up)))
-    root.position.lerpVectors(start,end,u).addScaledVector(up,model.stand+.22*4*u*(1-u))
+    // The two contact faces and spring trigger stay fixed on the plant.
+    const height = HOP_HEIGHT*4*u*(1-u)
+    root.position.addScaledVector(up,(model.stand+height)*FROG_SCALE)
+    // A car's physics can stand still for two pictures, or it can fall.
+    // Once the toes leave, the arc is fixed until contact or a clock cut.
+    const age = t-(back>0 ? 13 : 3)
+    if (!(height>0) || age<lastAge || age-lastAge>.5 || frame.now<=lastNow || frame.now-lastNow>.5) forgetLift()
+    lastAge = age
+    lastNow = frame.now
+    if (height>0 && lift===undefined && (bank || pad)) {
+      const a = bank?.start ?? rippleRest(pad!,0,touch)
+      const b = bank?.end ?? rippleRest(pad!,1,normal)
+      if (bank) { from.copy(bank.faceStart); to.copy(bank.faceEnd) }
+      else if (pad) {
+        from.copy(frogSeats.ripple[0].tilt).applyQuaternion(pad.leaves[2].rest)
+        to.copy(frogSeats.ripple[1].tilt).applyQuaternion(pad.leaves[3].rest)
+      }
+      lift = overCar(frame,a,b,from,to,age,back>0)
+    }
+    if (lift) {
+      const s = age/FLIGHT
+      root.position.y += lift*4*s*(1-s)
+    }
+    root.userData.contact = 1-rise(height,0,.018)
     p.leap = back>0 ? back : out
     p.crouch = bout(t,2.5,4,.42)+bout(t,12.5,14,.42)
     p.cling = steep ? 1 : 0
-    // One caller and two answers, a third of a period apart. At dusk
-    // the throat inflates quickly, then takes longer to soften again.
-    const beat = mod(frame.t-.8*i,2.4)
-    p.call = frame.night*rise(beat,0,.12)*(1-rise(beat,.14,.62))*(1-p.crouch)
+    const beat = mod(frame.t-slot*4/3,12)
+    const night = pad ? chorus(frame.now,pad.p.x,frame.size) : frame.night
+    throat.userData.night = night
+    p.call = night*rise(beat,0,.34)*(1-rise(beat,.42,1.19))*(1-p.crouch)
     p.headYaw = .2*Math.sin(frame.now*.94+3*i)+glance(root,frame,i)
     p.blink = blink(frame.now+i)
     model.pose(p,frame.now)
   }
-  return {root,pose}
+  return {root,pose,pivot,throat,forgetLift}
 }

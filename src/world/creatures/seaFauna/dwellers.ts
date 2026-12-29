@@ -23,6 +23,8 @@ import { perlin } from '../../terrain/noise'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { GroundShade } from '../groundShade'
 import type { SeaStage } from './family'
+import { VISIT_STILL_SPEED } from '../../../../shared/creatureEvents'
+import { isBotId } from '../../../../shared/protocol'
 import { wrapCoord } from '../../../../shared/wrap'
 import type { TropicSeaPlan } from './world'
 import type { WorldPerson } from '../../people'
@@ -58,6 +60,7 @@ const CROWD_NEAR = 2.5, CROWD_FAR = 6.5
 const OCTOPUS_NOTICE = 13
 /** Seconds an octopus takes to make up its mind either way. */
 const CROWD_EASE = 2.2
+const BLUSH_SECONDS = 2
 
 /** An eel is fully down when something is this close, and fully up beyond the second distance. */
 const EEL_DOWN = 1, EEL_UP = 3.2, EEL_NOTICE = 7
@@ -169,6 +172,7 @@ export function eelResponse(x: number, y: number, z: number, yaw: number, bodies
 interface Octopus {
   root: THREE.Group
   den: THREE.Group
+  seated?: Dweller
   joints: OctopusJoints
   pose: SwimPose
   /** 0 to 1: how crowded it feels, eased on this client. */
@@ -208,6 +212,23 @@ export function* octopusSteps(group: THREE.Group, coat: Coat, later: SeaStage['l
 export interface DwellerView { x: number; y: number; z: number; size: number; reach: number }
 
 export type DwellerPlans = Pick<TropicSeaPlan, 'bed' | 'octopuses' | 'corals' | 'eels'>
+
+// The room's planned position is independent of the eye and the local
+// return to the den. Take the strongest invitation, even off camera.
+function blush(o: Octopus, pose: SwimPose, size: number, drivers: readonly WorldPerson[], dt: number) {
+  let target = 0
+  for (const v of drivers) {
+    if (isBotId(v.id)) continue
+    const gap = Math.hypot(wrapCoord(v.x - pose.x, size), v.y - pose.y, wrapCoord(v.z - pose.z, size)) - (v.radius ?? 0)
+    if (gap >= OCTOPUS_NOTICE) continue
+    const near = smooth((OCTOPUS_NOTICE - gap) / (OCTOPUS_NOTICE - CROWD_FAR))
+    const quiet = 1 - smooth(Math.hypot(v.vx ?? 0, v.vy ?? 0, v.vz ?? 0) / VISIT_STILL_SPEED)
+    target = Math.max(target, near * quiet)
+  }
+  const head = o.joints.head.userData
+  const was = head.octopusBlush ?? 0, step = Math.min(dt, .25) / BLUSH_SECONDS
+  head.octopusBlush = Math.max(was - step, Math.min(was + step, target))
+}
 
 /** Octopuses and eel colonies are sculpted before the batch is built, posed each frame. */
 export class ReefDwellers {
@@ -318,7 +339,8 @@ export class ReefDwellers {
    * `bodies` are hulls and large animals (the eels dip for them), `crowd` the people and hulls
    * an octopus counts as company.
    */
-  update(t: number, dt: number, plans: DwellerPlans, view: DwellerView, bodies: readonly SwimBody[], crowd: readonly WorldPerson[]): void {
+  update(t: number, dt: number, plans: DwellerPlans, view: DwellerView, bodies: readonly SwimBody[],
+    crowd: readonly WorldPerson[], drivers: readonly WorldPerson[] = crowd): void {
     this.settle(plans)
     const sea = plans.bed, size = view.size, reach = view.reach
     const wrapX = (x: number): number => x + Math.round((view.x - x) / size) * size
@@ -335,14 +357,26 @@ export class ReefDwellers {
       }
       const denX = wrapX(d.x), denZ = wrapZ(d.z)
       const d2 = far2(denX, d.y, denZ)
-      if (!(d2 < (OCTOPUS_FAR * reach) ** 2)) o.root.position.set(denX, d.y, denZ)
       o.root.visible = o.den.visible = d2 < (OCTOPUS_FAR * reach) ** 2
-      if (!o.root.visible) { o.shy = 0; o.slot = -1; this.layShade(i, o); continue }
+      if (!o.root.visible) {
+        o.root.position.set(denX, d.y, denZ)
+        o.shy = 0; o.slot = -1
+        this.layShade(i, o)
+        // Spare the bed samples while the whole room is away from this den.
+        if (!o.joints.head.userData.octopusBlush && !drivers.some(v =>
+          Math.hypot(wrapCoord(v.x - d.x, size), wrapCoord(v.z - d.z, size)) < OCTOPUS_FAR + (v.radius ?? 0))) continue
+      }
+      const pose = dwellerPose(d, sea, OCTOPUS_HOVER, t, o.pose)
+      if (dt > 0) blush(o, pose, size, drivers, dt)
+      if (!o.root.visible) continue
       const level = d2 > (OCTOPUS_MID * reach) ** 2 ? 2 : d2 > (OCTOPUS_NEAR * reach) ** 2 ? 1 : 0
       o.root.userData.level = o.den.userData.level = level
       o.den.position.set(denX, d.y, denZ)
-      o.den.rotation.set(0, TAU * draw(d.seed, 0, 75), 0)
-      const pose = dwellerPose(d, sea, OCTOPUS_HOVER, t, o.pose)
+      // The octopus needs its den's heading even before the deferred sculpt.
+      if (o.seated !== d) {
+        seatDen(o.den, d, sea)
+        if (o.den.children.length) o.seated = d
+      }
       if (dt > 0) {
         const want = crowding(pose.x, pose.z, size, crowd, CROWD_NEAR, CROWD_FAR)
         o.shy += (want - o.shy) * (1 - Math.exp(-dt / CROWD_EASE))
@@ -669,30 +703,51 @@ const bed: BedPlane = { y: 0, sx: 0, sz: 0 }
 const ARM_SPAN = 0.4
 const UP = new THREE.Vector3(0, 1, 0), leanUp = new THREE.Vector3(), lean = new THREE.Quaternion()
 
+// A den can straddle two different slopes. Read the sand in the den's
+// local axes so each stone pitches with the ground directly below it.
+function seatDen(den: THREE.Group, d: Dweller, sea: DwellerPlans['bed']) {
+  const yaw = TAU * draw(d.seed, 0, 75), c = Math.cos(yaw), s = Math.sin(yaw)
+  den.rotation.set(0, yaw, 0)
+  const height = (x: number, z: number) => {
+    const depth = sea.oceanDepthAt(d.x + c*x + s*z, d.z - s*x + c*z)
+    return depth > 0 ? sea.sea - depth - d.y : 0
+  }
+  const span = .07
+  for (const stone of den.children) {
+    const { x, z } = stone.position
+    stone.position.y = height(x, z)
+    const dx = height(x - span, z) - height(x + span, z)
+    const dz = height(x, z - span) - height(x, z + span)
+    stone.quaternion.setFromUnitVectors(UP, leanUp.set(dx, 2*span, dz).normalize())
+  }
+}
+
 /** Seven water-worn cobbles, open toward +X. Sample the same weathering
  * on every level before the loft joins the seams and makes its normals. */
 export function octopusDen(coat: Coat, den: THREE.Group) {
-  const stones = new Sculpt(coat, den, 'Den cobbles')
+  // Seven rigid anchors still share one static coat at each distance.
+  den.userData.steadyTemporal = true
   const dark = color(0x786b60), pale = color(0xc1b9a2)
   const ring = [
     [-.3, .02, .17, .2], [-.12, -.3, .19, 1.1], [-.14, .3, .16, -.9],
     [.18, -.33, .13, .4], [.2, .31, .14, -.3], [-.33, .24, .12, .7], [-.31, -.2, .11, -.5],
   ]
   ring.forEach(([x, z, radius, tilt], i) => {
+    const stone = new Sculpt(coat, den, `Den cobble ${i}`)
     const r = .6 * radius, seed = 1065 + i * 17
     const rows = Array.from({ length: 15 }, (_, j) => {
       const angle = Math.PI * j / 14, width = Math.sin(angle)
       return [-Math.cos(angle), 0, 0, width, width]
     })
-    stones.loft(rows, p => {
+    stone.loft(rows, p => {
       const u = p.x + .45*p.y, v = p.z - .7*p.y
       const lump = perlin(1.1*u, 1.1*v, seed), grain = perlin(4*u, 4*v, seed+1)
       const shade = .46 + .17*tilt + .27*lump + .14*grain
       const size = r * (1 + .14*lump + .036*grain)
       const height = p.y * (.46 + .055*tilt) + .09*tilt*p.x
-      p.set(.9*x + size*p.x, .27*r + size*height, .9*z + size*(.8*p.z + .13*tilt*p.x))
+      p.set(size*p.x, size*height - .04*r, size*(.8*p.z + .13*tilt*p.x))
       return mix(dark, pale, shade).multiplyScalar(.77 + .23*smooth(height*2 + .5))
     }, { nearRings: coat.mobile ? 34 : 28, rings: 20, steps: 1, fixedUp: [0,1,0] })
+    stone.finish(true).position.set(.9*x, 0, .9*z)
   })
-  stones.finish()
 }

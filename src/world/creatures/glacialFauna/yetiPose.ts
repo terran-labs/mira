@@ -90,7 +90,7 @@ export function yetiMotion(rig: CreatureRig, b: YetiSkeleton, build: BipedBuild)
     }
     b.pelvis.position.set(0, -.125*bounce-(forest ? .045 : .012)*pace, (forest ? .059 : .038)*sway)
     b.pelvis.rotation.set(.036*sway, .062*twist, 0)
-    b.spine.spread(-.28*lowerChild-.14*twist+(forest ? .39 : .17)*look('chest', .33)+.48*play*sin(t*1.25),
+    b.spine.spread(-.28*lowerChild-.14*twist+(forest ? .39 : .17)*look('chest', .33)+.48*play*sin(t*1.25) + (cue?.twist ?? 0),
       -.069*pace-.37*fold-.105*sit-.24*huddle-.08*build.stoop+.019*breath-.09*bounce-.19*press-.34*lowerChild - (cue?.lean ?? 0),
       .052*sway+.27*press+.25*lowerChild + (cue?.sway ?? 0) + (v.rock ?? 0))
     b.chest.position.set(0, (.34 + .011 * breath) * build.tall, 0)

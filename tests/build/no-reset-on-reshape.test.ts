@@ -6,12 +6,14 @@
  *  - a jet in the air was put on the ground by a stroke;
  *  - undo brought a removed dome back around the vehicle standing where it had been;
  *  - a ramp could be laid through the vehicle, and a foundation skirt could appear around it
- *    well past the piece's own radius.
+ *    well past the piece's own radius;
+ *  - a column of a deck came down on a vehicle parked two storeys below it, when the deck was set there or when the
+ *    floor in between was taken away, and a pillar of a bridge on one parked far under it.
  */
 import { describe, expect, it, vi } from 'vitest'
 import { settleAfterReshape } from '../../src/core/worldEntry'
-import { parseSave, pieceRadius, type BuildPiece } from '../../src/build/playerBase'
-import { VEHICLE_MARGIN, blockedByVehicle, piecesToHold, solidReach } from '../../src/build/vehicleGuard'
+import { STOREY, parseSave, pieceRadius, type BuildPiece } from '../../src/build/playerBase'
+import { VEHICLE_MARGIN, blockedByVehicle, floorsToKeep, piecesToHold, solidReach } from '../../src/build/vehicleGuard'
 
 /** A vehicle whose every change of pose or motion is recorded. */
 function vehicle(y: number, rest = 0.9) {
@@ -111,9 +113,38 @@ describe('no solid appears around a vehicle', () => {
     const span = piece({ id: 2, k: 'span', x: 0, y: 30, z: 0, r: 0, s: 1, g: 1, x2: 60, y2: 40, z2: 0, g2: 0 })
     expect(blockedByVehicle(span, [{ x: 30, y: 35, z: 1 }], 0, flat)).toBe(true)
     expect(blockedByVehicle(span, [{ x: 30, y: 35, z: 30 }], 0, flat)).toBe(false)
-    // Far under a high bridge is no obstacle.
+    // Far under a high bridge only its middle line is an obstacle, where its pillars come down, and not where a floor is under it.
     const bridge = piece({ id: 3, k: 'span', x: 0, y: 80, z: 0, r: 0, s: 1, g: 0, x2: 60, y2: 80, z2: 0, g2: 0 })
-    expect(blockedByVehicle(bridge, [{ x: 30, y: 30.9, z: 0 }], 0, flat)).toBe(false)
+    const plaza = piece({ id: 4, k: 'plaza', x: 30, y: 30, z: 0, r: 0, s: 1, g: 1 })
+    expect(blockedByVehicle(bridge, [{ x: 30, y: 30.9, z: 0 }], 0, flat)).toBe(true)
+    expect(blockedByVehicle(bridge, [{ x: 30, y: 30.9, z: 5 }], 0, flat)).toBe(false)
+    expect(blockedByVehicle(bridge, [{ x: 30, y: 30.9, z: 0 }], 0, flat, [plaza, bridge])).toBe(false)
+  })
+
+  it('counts a deck on columns down to the floor they stand on, and keeps that floor while a vehicle is under it', () => {
+    const floor = 30.25
+    const plaza = piece({ id: 1, k: 'plaza', x: 0, y: 30, z: 0, r: 0, s: 1, g: 1 })
+    const first = piece({ id: 2, k: 'terrace', x: 0, y: floor, z: 0, r: 0, s: 1, g: 0 })
+    /** On the first one, `x` to the side of it. */
+    const second = (x: number) => piece({ id: 3, k: 'terrace', x, y: floor + STOREY, z: 0, r: 0, s: 1, g: 0 })
+    const parked = (x: number, y = floor) => [{ x, y: y + 0.7, z: 0 }]
+    const there = [plaza, first]
+    // Straight over the first, its columns stop there. Hung out past it, they go down to the plaza.
+    expect(blockedByVehicle(second(0), parked(8), 0, flat, [...there, second(0)])).toBe(false)
+    expect(blockedByVehicle(second(9), parked(18), 0, flat, [...there, second(9)])).toBe(true)
+    expect([...piecesToHold(there, [...there, second(9)], parked(18), 0, flat)]).toEqual([3])
+    expect(piecesToHold(there, [...there, second(9)], parked(-20), 0, flat).size).toBe(0)
+
+    const tower = [plaza, first, second(0)], without = [plaza, second(0)]
+    expect(floorsToKeep(tower, without, parked(8), 0)).toEqual([first])
+    expect(floorsToKeep(tower, without, parked(24), 0), 'beside the tower').toEqual([])
+    expect(floorsToKeep(tower, without, parked(8, floor + STOREY), 0), 'on the floor that goes').toEqual([])
+    expect(floorsToKeep(tower, there, parked(8), 0), 'the upper one goes').toEqual([])
+    expect(floorsToKeep(tower, tower, parked(8), 0)).toEqual([])
+    // A hangar's hall is wider than its roof counts as, and the columns of a deck on the roof stand past that.
+    const hangar = piece({ id: 4, k: 'hangar', x: 0, y: 30, z: 0, r: 0, s: 1, g: 1 }), roof = piece({ id: 5, k: 'terrace', x: 0, y: 30 + STOREY, z: 0, r: 0, s: 1, g: 0 })
+    expect(floorsToKeep([hangar, roof], [roof], [{ x: -2.9, y: 31.05, z: 8.9 }], 0)).toEqual([hangar])
+    expect(floorsToKeep([hangar, roof], [roof], [{ x: -2.9, y: 31.05, z: 40 }], 0)).toEqual([])
   })
 
   it('counts a foundation skirt out to its foot on the downhill side, and not the uphill side', () => {

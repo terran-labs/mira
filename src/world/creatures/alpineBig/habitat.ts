@@ -1,18 +1,24 @@
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { ALPINE_CROWN_RADIUS } from '../../terrain/alpineCanopy'
-import { forestOccupancy, SPECIES, TREE_STRIDE } from '../../terrain/forest'
+import { CONIFER_VARIANTS, coniferVariant, plantedConiferVariant } from '../../terrain/conifers/coniferVariants'
+import { forestKindsPlanted, forestOccupancy, SPECIES, TREE_STRIDE } from '../../terrain/forest'
 import { freshwaterLakesOf } from '../../terrain/forestLayout'
 import { sierraBasinFrame } from '../../terrain/glacialBasinFrame'
 import { lavaSurfaceAt } from '../../terrain/lava'
 import { hash2 } from '../../terrain/noise'
 import { materializationPointOf } from '../../terrain/spawn'
 import { ROAD_FLAT_HALF } from '../../terrain/roadConstants'
+import { SceneryOccupancy } from '../../terrain/sceneryOccupancy'
 import { usesGlacialBasinPasses } from '../../terrain/worldTraits'
+import { plantClearance } from '../plantClearance'
 import type { WorldFaunaContext } from '../worldFauna'
 
 export interface Point { x: number; z: number }
 export interface Site extends Point { dx: number; dz: number }
-export type Habitat = Pick<WorldFaunaContext, 'data' | 'sampler' | 'clear'>
+export interface Grove extends Site { tree: Point; play: number }
+/** Half the gap between the cubs as they play, then when they make room for their mother. */
+export const cubLane = { together: .61, apart: 1.68 }
+export type Habitat = Pick<WorldFaunaContext, 'data' | 'sampler' | 'clear' | 'plants'>
 
 export function at(site: Site, along: number, side = 0): Point {
   return { x: site.x + site.dx * along - site.dz * side, z: site.z + site.dz * along + site.dx * side }
@@ -69,13 +75,18 @@ export function valley(ctx: Habitat, includeBears: boolean) {
     }
     return true
   }
-  // The bears come right up to their own tree to rub against it.
+  // The bears come right up to their own tree to rub against it. The
+  // turning space at both ends must also be outside the elk's detours.
+  const plants = includeBears && ctx.plants?.length ? plantClearance(size, ctx.plants, 'trunkRadius') : undefined
   function walkable(s: Site, from: number, end: number, width: number, water: number, slope: number) {
     for (let d = from; d <= end; d++) {
       for (let j = -width; j <= width; j++) {
         const p = at(s, d, j), y = ground(p)
         if (!safe(p, 1.6, water)) return false
+        // The broad forest exclusion disc includes the rubbing tree's
+        // branches. Right at the bark use its actual stem instead.
         if ((d >= 2 || Math.abs(j) >= 2) && !clear(p.x, p.z, .79)) return false
+        if (plants && !plants.circle(p.x, p.z, .78)) return false
         if (d < end && Math.abs(y - ground(at(s, d + 1, j))) > slope) return false
         if (j < width && Math.abs(y - ground(at(s, d, j + 1))) > slope) return false
       }
@@ -189,43 +200,48 @@ export function valley(ctx: Habitat, includeBears: boolean) {
     return best
   }
 
-  function grove(bank?: Site) {
-    const trunks: number[] = []
+  function grove(bank?: Site): Grove | undefined {
+    const high: number[] = [], low: number[] = []
     const trunk = (i: number) => ({ x: trees[i], z: trees[i + 2] })
+    // Use the planting's original slot, just as the renderer does. A tall
+    // hemlock can still have needles right down to the grass.
+    const variant = forestKindsPlanted(data) ? plantedConiferVariant : coniferVariant
+    const crowns = new SceneryOccupancy(size)
     for (let i = 0; i < trees.length; i += TREE_STRIDE) {
+      crowns.register({ ...trunk(i), radius: trees[i + 3] * ALPINE_CROWN_RADIUS, clearance: 3, category: 'crown' })
       const kind = trees[i + 4]
-      if (kind === SPECIES.alpineFir || kind === SPECIES.alpineHemlock || kind === SPECIES.conifer) trunks.push(i)
+      if (kind === SPECIES.alpinePine) { high.push(i); continue }
+      if (kind !== SPECIES.alpineFir && kind !== SPECIES.alpineHemlock && kind !== SPECIES.conifer) continue
+      const slot = i / TREE_STRIDE
+      const hash = hash2(data.treeOriginalSlots?.[slot] ?? slot, 7, seed)
+      const form = CONIFER_VARIANTS[variant(kind === SPECIES.alpineHemlock ? 'pine' : 'fir', trees[i + 3], hash >>> 20)].form
+      if (form === 'old' || form === 'sierraPine') high.push(i)
+      else low.push(i)
     }
     const home = bank ? at(bank, 14) : pad
-    trunks.sort((a, b) => dist2(home, trunk(a)) - dist2(home, trunk(b)))
-    // Fir boughs droop almost to the grass, so a family under a neighbour's crown is never seen.
-    // Ask for open sky where they dig and play, and only the rubbing tree over the walk there.
-    // The rubbing tree has to be a conifer. A crown over the den can
-    // belong to any tree, including the new stands of redwoods.
-    const covered = (p: Point, own: number) => {
-      for (let i = 0; i < trees.length; i += TREE_STRIDE) {
-        if (i !== own && dist2(p, trunk(i)) < (trees[i + 3] * ALPINE_CROWN_RADIUS) ** 2) return true
-      }
-      return false
-    }
-    const open = (s: Site, own: number) => {
-      for (const d of [0, 4]) if (covered(at(s, d), own)) return false
-      for (const d of [8, 10, 12]) for (const side of [-2, 2]) if (covered(at(s, d, side), -1)) return false
-      return true
-    }
+    const trunks = [high, low]
+    for (const list of trunks) list.sort((a, b) => dist2(home, trunk(a)) - dist2(home, trunk(b)))
     const water = basin ? .25 : -Infinity
-    // A tall tree also lifts its lowest boughs clear of a bear on her hind legs.
-    for (const clearing of [true, false]) for (const slope of [.16, .29]) for (const i of trunks) {
+    // The cubs play just beyond the den. Leave three metres of grass
+    // between them and the edge of every crown, including their own tree.
+    for (const list of trunks) for (const slope of [.16, .29]) for (const i of list) {
       const tree = trunk(i)
-      if (clearing && trees[i + 3] < 1.1) continue
+      const scale = trees[i + 3], bark = .71 + scale * .44
+      const play = Math.max(10.35, scale * ALPINE_CROWN_RADIUS + 3.2 - bark)
+      if (scale < 1 || play > 12) continue
       if (!safe(tree, 3, water) || (bank && dist2(tree, home) < 18 * 18)) continue
+      const open = (p: Point, gap = 0) => crowns.candidates(p.x, p.z).every(n =>
+        (!gap && n.x === tree.x && n.z === tree.z) || dist2(p, n) >= (n.radius + gap) ** 2)
+      const planted = data.archTreeRows ? data.archTreeRows[i / TREE_STRIDE] * TREE_STRIDE : i
       for (let j = 0; j < 12; j++) {
-        const dir = circle(((hash2(i, 7, seed) % 12) + j) / 12)
+        const dir = circle(((hash2(planted, 7, seed) % 12) + j) / 12)
         const axis = { ...tree, dx: dir.x, dz: dir.z }
-        const s = { ...axis, ...at(axis, .71 + trees[i + 3] * .44) }
+        const s = { ...axis, ...at(axis, bark) }
         if (bank && dist2(at(s, 10), home) < 15 * 15) continue
-        if (covered(at(s, 10), i)) continue
-        if (walkable(s, 0, 12, 2, water, slope) && (!clearing || open(s, i))) return { ...s, tree }
+        if (!open(s) || !open(at(s, 4)) || !open(at(s, 10))) continue
+        if (![-1, 1].every(side => open(at(s, 8, side * 2)) &&
+          open(at(s, play, side * cubLane.together), 3) && open(at(s, play, side * cubLane.apart), 3))) continue
+        if (walkable(s, 0, 12, 2, water, slope)) return { ...s, tree, play }
       }
     }
   }

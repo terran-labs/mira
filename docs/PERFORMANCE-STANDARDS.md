@@ -141,6 +141,7 @@ Settings each level owns, chosen for what they cost ("default" is the parameter'
 | `post.cloudScale` | default | default | default | default | 0.5 | 0.5 |
 | `post.cloudSteps` | default | default | default | default | 24 | 24 |
 | `post.cloudLightTaps` | 2 | 2 | 2 | 2 | 3 | 3 |
+| `post.cloudShape` | 0 | 0 | 0 | 0 | default | default |
 | `post.cloudHighRes` | false | false | false | false | default | default |
 | `post.cloudSun` | 0 | 0 | 0 | default | default | default |
 | `post.cloudGround` | 0 | 0 | 0 | default | default | default |
@@ -164,6 +165,8 @@ Settings each level owns, chosen for what they cost ("default" is the parameter'
 | `post.gi` | 0 | 0 | 0 | 0 | 0 | default |
 <!-- /generated:presets -->
 
+Sunlit microfacet snow crystal glints (`terrain.snowSunGlints`, issue #1473, `src/world/terrain/sastrugi.ts`, `src/world/terrain/surfaceLook.ts`, `src/world/terrain/glacialMaterial.ts`) run at High, Cinematic and Ultra on desktops and at Cinematic and Ultra on phones and tablets (`MOBILE_PRESET_OVERRIDES` keeps phones through High compile-untouched on the lean terrain shader). They add no draw, pass, render target, texture or sampler: on non-lean snow worlds, `snowSunGlint` runs behind a `renderGroup` uniform so a level change builds no shader, evaluates two distance-staged ground-anchored octaves (10 cells/m near, 4 cells/m midground, fading by 24 m) with a crystal-disc hit test guarding three-face half-vector alignment, and injects direct specular inside `SubsurfaceLighting.direct` and `IceLighting.direct` using the existing shadowed-to-unshadowed directional key ratio (`sun.g / key.g`). Weather-coupled snow track refill and rim slumping (`gfx.tyreMarks.snowRefill`, issue #1473, `src/world/terrain/snowIndents.ts`, `src/vehicles/effects/RibbonBatch.ts`) run from Medium upward on desktops and phones, adding no texture, sampler or pass: a monotonic snow-refill clock integrates wind and storminess on the CPU, slumping raised snow rims before troughs fill in lockstep across both `RibbonBatch` and `snowIndents`. Frame cost has not been measured on the reference phone or on an idle desktop.
+
 Round-planet day and night (`sky.orbitalTerminator`, issue #358, 5 December 2026; graduated to default 9 December 2026) adds no draw, pass, material or texture, and switching it in play builds no shader: every part of it sits behind one uniform test in shaders that are built either way (`src/world/sky/terminatorNodes.ts`). Off, each lit fragment pays that test in the sun light, the sky light, the shadow lookup and the fog. On, each lit fragment works out its place on the planet (a sine, a cosine and an inverse square root) three times, once each for the sun's direction, its colour and the sky light, and the fog once more; the sky's march reads a channel of the table it already samples; a cloud ray works out its light once; and the sun's look costs three noise lookups on sky pixels within a right angle of the sun. The spread near the ground (`sky.terminatorScale`, issue #640, 12 December 2026) costs the surfaces nothing more: it divides the frame's 1 / R once a frame on the CPU. A cloud sample and each step of the sky's march add an arc cosine, a sine and a cosine while the spread is above 1, and the march's step also works out the step's sunlight in place of the table's channel (an arc cosine and an exponential). Cinematic and Ultra now pay the round-planet sun light like every other level: before #640 the contact-shadow pass made them skip it. Its frame cost has not been measured on the reference phone or on desktop.
 
 Orbital Sky Phase 2 (issue #387, 7 December 2026; graduated to default 9 December 2026). Shafts in the planet's air (`sky.limbShafts`; `src/world/sky/atmoNodes.ts`) run at High, Cinematic and Ultra on desktops (8 to 12 steps) and at Cinematic and Ultra on phones and tablets (8 to 10 steps), and only with the planet's air on and the sun up. Each step of a sky ray under the cloud deck's height reads the land's shade at its two ends and, under cloud, the weather map once: at most three more texture reads a step on sky pixels (up to 24 to 36 reads on desktop and 24 to 30 on phones). Both are in the sky's own shader, which had two samplers and now has four; the ground's shader is untouched (the Volcanic ground at Ultra stays at 16 of 16). They are in the shader from the start behind a uniform, so the setting and the level build nothing. The land's shade is the sky's own map (`src/world/weather/skyShade.ts`, issue #881, 23 December 2026), 128 cells across, worked out on the drawn sphere on the main thread over twelve frames when the sun turns or the camera moves 16 m. One working out takes about 3 ms in all and at most about 0.3 ms in a frame before the map is copied to the GPU (Node on the M2 desktop, Alpine 373048 heights, 120 runs at each of three sun heights, machine load 13, 23 December 2026). In the browser it is worked out about three times a second with the camera moving at 30 m/s and at 100 m/s, and costs 0.1 ms a frame on average and 0.4 ms at most; standing still it costs nothing. With the processor slowed four times the average is 0.4 to 0.6 ms a frame and the worst single frame was 8.2 ms (headless Chrome on the M5 desktop, High, Alpine 373048, 5 seconds at each speed, machine load 11 to 13, 23 December 2026). No phone has been measured. It is skipped on worlds with no air. Neighbour planets and small moons (`sky.neighbourWorlds`) use the sky's existing eight body slots: no new draw, texture or pass, and at most eight discs where there were one. The space sun (`sky.spaceSun`) changes numbers in the sun's existing terms and adds one spike term within a right angle of the sun above the air. None of the three has been measured for frame cost.
@@ -186,11 +189,13 @@ copy. Wakes and fissures share the existing underwater bubble pool (issue #354, 
 
 Vehicle spray and splashes (`src/world/water/spraySim.ts`, `spray.ts`, `vehicleWaterFx.ts`; issue #498, 9 December 2026) are one instanced draw of droplets and one of foam, from a droplet pool of 384 at Minimal, 900 at Low and 1,800 from Medium up. Nothing is allocated per vehicle. Every source shares one throttle that holds demand to 85% of the pool, so a crowd of big tyres thins the spray rather than adding draws. A vehicle's entry splash takes the oldest droplets when the pool is full and adds at most 110 soft crown wisps, 70 thrown-sheet wisps and 40 mist puffs (sprite radii of about 0.3 to 2.8 m), planned from the vehicle's mass, beam and speed by `entryShape`. A smaller pool takes proportionally fewer sprites, never lower or narrower ones, and never more than a quarter of the smallest pool. One tyre throws at most 12 drops a frame times its footprint. The fill cost of a truck's entry is transient, for about a second; it has not been measured.
 
+From desktop High, `water.rippleIsotropic` reads four diagonal neighbours in addition to the four axial neighbours on each active wave step. Sleeping water runs no simulation passes. `water.meniscus` catches light at contact with the shore and, where refraction supplies depth, with rocks and hulls. Within 20 cm of contact, one noise sample varies the width and brightness of the reflection. `water.splashSheets` trades five wisps per crest for a curved foam lip, froth and three beads. The lip uses three procedural noise samples with two octaves each. Each tyre leaving water can flick three more drops into the same pool. These effects add no texture, sampler or draw pass and stay off on every mobile preset. Their frame cost is unmeasured.
+
 Underwater focus is enabled from High upward on desktops and from Cinematic upward on phones and tablets (`MOBILE_PRESET_OVERRIDES` in `src/core/quality.ts`, #445 and #151). Both blur passes sleep on dry frames (issue #332, 5 December 2026).
 
 Sea, river and still water keep distinct material builder cache keys so each surface gets its own mode and wave bindings (#638, 11 December 2026). The correction adds no draw pass. The matched WebGPU check on the release Mac reported one water shader module and pipeline before and after. Reference phone cost was not measured.
 
-River beds (`src/world/water/riverBed.ts`, `#816`, 23 December 2026) lay stones over the ground within 52 m of the camera wherever a river runs. Computers and phones at Cinematic and Ultra work each stone out for each pixel, in the sizes `water.riverStones` allows. Phones up to High read one 512 x 512 texture of all three sizes instead, drawn in code when the ground material is built. On a Pixel 11 Pro at Medium (Chrome 158, WebGPU, canvas 369 x 717, thermal status 1, GPU medians of three 4 s readings, 23 December 2026) a frame at the owner's bend took 18.28 ms and one close to the bank 16.45 ms, against 17.83 and 15.93 for v26.12.2313 in the same session. Working the stones out for each pixel cost that phone 1.7 to 1.9 ms. Desktop frame cost is unmeasured.
+River beds (`src/world/water/riverBed.ts`, `#816`, 23 December 2026) lay stones over the ground within 52 m of the camera wherever a river runs. When all inland water is frozen, the river has no gravel field and its banks keep their snow through the ice margin (#1470). Computers and phones at Cinematic and Ultra work each stone out for each pixel, in the sizes `water.riverStones` allows. Phones up to High read one 512 x 512 texture of all three sizes instead, drawn in code when the ground material is built. On a Pixel 11 Pro at Medium (Chrome 158, WebGPU, canvas 369 x 717, thermal status 1, GPU medians of three 4 s readings, 23 December 2026) a frame at the owner's bend took 18.28 ms and one close to the bank 16.45 ms, against 17.83 and 15.93 for v26.12.2313 in the same session. Working the stones out for each pixel cost that phone 1.7 to 1.9 ms. Desktop frame cost is unmeasured.
 
 The mobile water tier uses a lighter surface path for open sea, rivers and still inland water (#445 and #151, 13 December 2026). The mobile underwater path retains capillary ripples. Underwater vegetation and reefs cull by view and distance on mobile (#445, 13 December 2026).
 
@@ -239,6 +244,8 @@ The inland water level map (#631 audit row A7; `src/world/weather/waterLevelMap.
 
 Cloud look 2 (`post.cloudLook` 2, issue #384, 6 December 2026; graduated to default 9 December 2026) draws the low deck from two 3D textures baked once on the main thread when the first look 2 cloud graph is built, behind the entry cover or the settings veil: 64 cubed and 32 cubed RGBA8, 1,179,648 bytes of video memory together, kept for the life of the page (`src/fx/post/cloudAtlas.ts`). The bake took 32 ms warm and 58 ms cold in Node on an M2 Max; in Chrome 158 on the same machine at a load of 31 to 36 it took 61 to 329 ms (`performance.measure` entry `cloud-atlas-bake`). Each world also builds one 256 by 256 RGBA8 weather map with its terrain (`src/world/weather/weatherMap.ts`, entry `weather-map-build`): 5 to 94 ms in the same loaded runs. Neither has been timed on a quiet machine or on the reference phone. A march step reads the weather map once and the shape texture once, and the detail texture where cloud stands; a shadow tap reads the first two. Its frame cost against look 1 has not been measured: every desktop run was taken at a machine load of 17 to 52, where the numbers moved more between runs than between looks. It runs where the levels draw volumetric clouds: High and above on desktops, Cinematic and above on phones and tablets.
 
+Cloud shapes (`post.cloudShape` 3 with the see-through edge of `post.cloudSoftEdge` 12, #859 and #954, on by default from 27 December 2026) are built into the march, and at 0 it is built without them. A level draws one only where its march takes 24 steps or more (`OUTLINE_STEPS`, `src/fx/post/cloudRelief.ts`): Cinematic and Ultra on desktops, no level on phones and tablets. In fewer steps a shape only makes the plain outline thicker. An automatic step down to High keeps the shaped clouds and builds nothing. A shape adds no draw, pass or render target. From shape 2 the march reads a volume of billows in place of the shape texture: 64 cubed RGBA8, 1,048,576 bytes, baked once on the main thread when the first such graph is built, behind the entry cover or the settings veil (`src/fx/post/cloudBillows.ts`, `performance.measure` entry `cloud-billow-bake`). Shape 3 takes 32 march steps where a level takes 24 or more. From shape 1 the full resolution composite scales cloud over open sky up with the cubic of `post.cloudUpsample`: four bilinear cloud reads and twelve depth checks where there is cloud. Frame cost and the bake's time have not been measured.
+
 The clouds' two lights (`post.cloudSun` 0.3 and `post.cloudGround` 0.5, #1053, 27 December 2026; `src/fx/post/cloudSun.ts`) are built into the cloud march at High, Cinematic and Ultra on desktops. They are 0 at every level on phones and tablets, and at 0 the march is built without them. They add no draw, pass, render target or texture read: one exponential for each sight line that crosses the deck and one product and sum for each step in cloud. The sky's sun is worked out on the CPU for the sky seen from the ground, and again only when the sky's settings change: a climb and a passing day leave it alone (`tests/fx/cloud-sun-1053.test.ts`). The Mire's march has both terms at a strength of 0, so a change of world builds nothing. Frame cost has not been measured.
 
 Cloud shadows (`weather.cloudShadows`, issue #386, 6 December 2026; graduated to default 9 December 2026) run at High, Cinematic and Ultra on desktops and at Cinematic and Ultra on phones and tablets, the levels that draw the volumetric clouds, and only under cloud look 2. The shade is one node in the sun light's shadow node (`QualitySunShadow` in `src/world/Environment.ts`) and in the water surface's colour and sun glint, so it is in those shaders at every level behind a uniform (`cloudShade` in `src/world/weather/cloudShadow.ts`): a level change or the setting moves numbers and builds nothing. With the strength at 0 a lit fragment pays one branch. With it on, a lit fragment that takes shadows reads the weather map once and the 64 cubed shape texture once; a water fragment does the same. It adds no pass, no render target and no texture of its own. Its frame cost has not been measured on a quiet machine or on the reference phone.
@@ -263,8 +270,9 @@ On WebGPU the sites, solid obstacles, Search result and map mark are available a
 - Each drum within 420 m uses one draw for its glass, rim and buried basalt plinth. It has 3,048 triangles within 70 m and 232 farther away. All drums share a lit material with sixteen per-object vectors for the previous and current figures. The master follows the choir and nearby horns.
 - Grains of ash on the nearest plates within 45 m: one blended instanced draw a plate, registered in the water's draw order. `chime.ashGrains` sets the quads a plate (none at Minimal and Low, 1,200 at Medium to 8,000 at Ultra; on a phone none below High, then 1,200, 2,500 and 4,000) and `chime.grainPlates` how many plates carry them (1 to 4; on a phone 1 to 3 from High). Both are instance counts: a change of level builds nothing.
 - Where each grain rests is computed on the main thread once when a note changes, from a 97 by 97 grid, and kept for the few figures a word uses; two 128 KB instance buffers a plate are written then, and nothing is written between notes. Every plate holds its buffers at every level, about 3 MB for 12.
-- One upright cylinder covers each drum from the buried skirt to the lip. The sanctuary adds ten standing stones and sixteen vault segments with matching cylindrical colliders. Two instanced draws cover the stonework and its gold bands. Both materials survive changes to the host's plate setting.
+- One upright cylinder covers each drum from the buried skirt to the lip. The sanctuary adds ten standing stones and sixteen vault segments with matching cylindrical colliders. The court uses two draws, one for the stonework and one for the brass bands. Both meshes share the drums' material across changes to the host's plate setting.
 - Five singers share a pair of skin materials and the colour and emissive textures. Per-mesh uniforms follow each singer's breath and distance. Three spatial voices play through the world bus. The lab's glassblowing pipe stays out of the court.
+- Each camera tests the same 20 m court sphere, adjusted for the planet's curvature. Turning away stops court draws once the sphere leaves the view. Shadows use the sun's own view, and the singers and ash keep time throughout.
 
 Triangle counts come from the generator. These older measurements cover the original plates alone. On 25 December 2026 we measured them at `94786fa11` on Fire seed 4 at 13:00. Headless Chrome 159 ran WebGPU at 1280 by 720 on an Apple M3 Ultra with machine load between 1.4 and 2.8. Each value is the median GPU frame time with the plates visible minus the median with them hidden, over 120 frames per setting.
 
@@ -281,6 +289,12 @@ The negative reading at High shows why differences around half a millisecond are
 Alpine lake ground cover (#762, 19 December 2026; `src/world/terrain/groundcover.ts`, `src/world/terrain/elevationUndergrowth.ts`). On the glacial Alpine lake world only, the cover adds a short sward near the camera, bank sward, waterline fern and sedge drifts, ferns, shrubs and cushions, litter, and above the meadow heath and sedge turf, cushions, dwarf willow and stones by height zone. It adds no texture and no pass. All of it is instanced in the existing cover draws, and every world's cover fits one merged draw (`MAX_COVER_ROWS`, held by `tests/world/sierra-undergrowth.test.ts`; the lake world uses all 32 shapes). Three rows of the preset table place it by level: `cover.undergrowth` (none at Minimal and Low; phone Medium 0.42), `cover.tundra` (the high turf, cushions and willow; phone Medium 0.4) and `cover.lakeThin` (where cover starts to thin with distance; 0.5 of reach elsewhere). Drawn cover instances on seed 373048 at phone Medium (`gfx=2`, 19 December 2026, headless Chrome on the Apple M2 Max, `cover.stats()`): 1,087 at the launch pad, 667 at a bank pose and 1,337 at a tree-limit pose with `cover.tundra` at 0.6, and 982 there at 0.4 (after the integration merge, `eaf8e9469`). With phone Medium's undergrowth at 0.42 and its waterline drifts kept to the first 1.3 m above the water (19 December 2026, settled): 1,076 at the launch pad, 657 at the bank pose and 883 at the tree-limit pose. On a Pixel 11 Pro at phone Medium, turning all ground cover off (`cover.density` 0) saved 1.90 ms a frame (14.22 to 12.32 ms, the Alpine lead, 19 December 2026). The cost of this cover alone has not been measured on the reference phone. Those counts are unreliable, too high as well as too low: two layers shared one fern shape and one count, so the bank's ferns were often missing and were read with the waterline's number (#1007, fixed 24 December 2026). Counted again on that day at phone Medium (`webgl=1`, a phone page in headless Chrome on the Apple M2 Max, settled): 1,644 at the launch pad of seed 373048, 132 of them the bank's ferns and shrubs, and 1,108 at a lakeside view of seed 894493 (eye -181, 25.5, -730). The bank and tree-limit poses above were not recorded, so they were not counted again. The 1,644 cannot be compared with the 1,076: the count itself changed on 19 December (`183acca82`, taken from where the camera is), and the Alpine land and its undergrowth were reshaped after it. At High, that lakeside view on a phone page draws 268 undergrowth plants where it drew 128; on the WebGL 2 path, which never drew the bank's ferns, a view into the wood on the same seed draws 466 where it drew 215. A 200 frame desktop drive over the meadow at High (seed 349433) averaged 1,230,618 triangles a frame against 1,229,007 on v26.12.2313. No frame time was measured for it.
 
 Alpine lake shore granite (issue #762, 18 December 2026; reshaped as weathered granite by #821, 23 December 2026; `src/world/terrain/ShoreBoulders.ts`, planted by `shoreBoulderLayout.ts`, shapes from `graniteBoulders/weathered.ts`) is on the glacial basin only. Boulders, stones in the shallows and cobble aprons share the glacial erratics' lit material: a boulder draws 500 triangles near, 180 at mid range and 80 beyond it to the rock draw distance; a cobble draws 80 near, 20 out to 90 m and nothing beyond. Each stone chooses its level on its own, by its size on screen, and hands over through the shared fade (#1015): a boulder 2.5 m in radius takes the full `terrain.sierraShoreNear` (60 m at High and above, 0 at phone Minimal, 20 m at phone Medium) and mid reach of 50 m plus 1.5 times it, a smaller one in proportion to its radius; a cobble's near reach of 28 m scales the same way against 0.45 m. Solid boulders, which carry colliders, draw their near level within at least 12 m whatever the setting, so a player touching one sees the surface they collide with. A boulder's shadow is thrown by its 180-triangle form, whatever level is drawn, over the reach the near form used to have, and dissolves over the last quarter of it. Which stones draw is an instance count (`terrain.sierraShoreStones`, a PRESET_TABLE row) over stones sorted by rank, so a stone a level leaves out costs nothing and a level change builds nothing; solid boulders and each islet's heart stone draw at every level. Budgets set by the lane on 19 December 2026, at the worst of four lake cameras (the opening view, two bank points and an islet) on the seeded basin: phone Minimal 12k, phone Medium 30k, phone High 45k, desktop High 70k, desktop Ultra 100k triangles of shore stone. Counted offline on seeds 894493 and 373048 (23 December 2026, revision 2, the four-camera rig, before and after #821): phone Minimal 3.4k before, 4.8k after; phone Medium 4.3k, 5.8k; phone High 4.8k, 7.2k; desktop High and Ultra 5.9k, 11.4k. The Alpine talus fans (`graniteBoulders/talus.ts`, drawn by `TerrainOutcroppings.ts`) use the same shapes, with stones whose core lies inside a cliff removed after planting (#821); at the worst camera standing in a fan they count 16.0k before and 20.7k after at phone Minimal, 19.9k and 27.2k at phone Medium, 23.9k and 33.0k at phone High and 28.6k and 44.2k at desktop High, most of the rise being solid blocks held at their near level within 12 m. Moving them to the shared level changes (#1015, 24 December 2026) took the triangles submitted beside the talus at High from a median of 29,600 to 14,200 on desktop and from 26,000 to 7,100 on phones held upright, in part because stones behind the camera are no longer sent, and those in one shadow map there from 10,000 to 3,100 and 8,000 to 1,400 (counted offline, seed 1, 120 views). Draws: one mesh per boulder form and level present, and one shadow caster per boulder form. Its frame cost has not been measured.
+
+Alpine's mountain goats (issue #820, 25 December 2026; `src/world/creatures/worldFauna/goats.ts`, `mountainGoat.ts`, `goatFleece.ts`) are one band of four bodies that stands in for whichever band is nearest the camera, so a world costs the same to draw with one band or eight. A goat is two draws near, its coat and its eyes, and one draw further off, each one skin over a skeleton of its own with 32 joints. All of them are built behind the entry cover, so a goat walking into view builds nothing. The band of four is 41,240 triangles near, 10,598 at middle distance and 4,224 far in the desktop build, and 17,920, 10,560 and 4,160 in the phone build (counted from the built meshes, 25 December 2026). The near mesh is drawn within 9 m of the camera on desktop and 6 m on a phone, the middle one to 30 m and 18 m, and the far one to 220 m and 130 m, all times `fauna.range`. `fauna.goatsDrawn` draws two of the four at Minimal, three at Low and all from Medium; one that is not drawn makes no sound. Changing a goat setting in play plans the bands afresh on the main thread. Their frame cost has not been measured, on a desktop or on the reference phone.
+
+Animal shaders at entry (#863, #1477). Golden trout, Mire lily pools and tree frogs use the nearest reserved pool or occupied plant, including across a world seam. A nearby landing waits for the shaders. A distant landing can leave them for later. On Alpine the ordinary search for Bigfoot's hollow runs in play. The log and its obstacles wait for the same shaders as the hollow. A direct visit already has a site and prepares it under cover.
+
+Goat trails on Alpine hillsides (issue #820, 25 December 2026; `src/world/terrain/goatTrails/`) are one transparent material on thin ribbons draped on the collider's triangles with a depth offset: no texture, render target or pass of their own, no shadow casting, depth writes off, registered above the water (section 5). The material's pipeline is built at entry by a zero-area warm mesh. Trails are built with the world, and again when a goat, trail or height zone setting changes, from the goats' plan in 96 m chunks and drawn within `terrain.goatTrailReach` (110 m): 59 to 104 lines and 3,724 to 6,844 triangles over the whole of a world, in the twelve worlds counted on 25 December 2026. Each vertex also carries the share of snow the ground is drawn with there and how hard the ground is, worked out once on the main thread when the trails are built (14 to 46 ms on the M5 while it was busy, the map of the shelves included): on snow the same draw shows single hoof marks in place of the worn line, out to 34 m, and on bare granite or a shelf's tread only a faint rubbed streak in broken stretches. Their frame cost has not been measured.
 
 The Alpine lake's fine ripple streaks (issue #762, 19 December 2026; `surface.ts`, `water.lakeStreaks`, a PRESET_TABLE row) add one 3D noise and one sine per lake pixel within 140 m at a glancing sight line, at High and above on the desktop path only; the phone path never draws them. Their frame cost has not been measured.
 
@@ -372,6 +386,7 @@ Phone and tablet levels (`MOBILE_LEVELS`) and every row from the settings table 
 | `post.cloudScale` | 0.25 | 0.25 | 0.25 | 0.25 | 0.25 | 0.35 |
 | `post.cloudSteps` | 12 | 12 | 12 | 12 | 12 | 16 |
 | `post.cloudLightTaps` | 2 | 2 | 2 | 2 | 2 | 3 |
+| `post.cloudShape` | 0 | 0 | 0 | 0 | 0 | 0 |
 | `post.cloudHighRes` | false | false | false | false | false | default |
 | `post.cloudSun` | 0 | 0 | 0 | 0 | 0 | 0 |
 | `post.cloudGround` | 0 | 0 | 0 | 0 | 0 | 0 |
@@ -424,6 +439,21 @@ Fog and cloud coupled (`post.cloudFogBridge`, a world setting, issue #438 stage 
 The Mire's night glow (`water.mireNightGlow`, issue #402, 6 December 2026; graduated to default 9 December 2026) adds no mesh, pass, render target or texture. Its light is worked out in the underwater fog node that every material already evaluates (`src/world/water/underwater.ts`) and in the existing mote batch (`src/world/water/motes.ts`), behind one uniform (`mireGlowUniforms.strength` in `src/world/water/mireGlow.ts`): the code is in those shaders at every level, so the setting, a quality change, nightfall or a dive builds nothing. With the strength at 0 (any other world, daylight, out of water, Minimal and Low) a fragment pays two uniform branches. With it on, a submerged fragment adds two screen-space derivatives and about a dozen sines for the biofilm, and a fragment seen through the water adds six exponentials for the algal bands, the mist and underside terms, and a loop over the four nearest vents. Its frame cost has not been measured on a quiet machine or on the reference phone.
 
 A base's night lighting (`bases.nightLights`, issue #542, 23 December 2026, `src/world/architecture/baseNight.ts`) adds no light source, mesh, draw, pass, render target, texture or material. Landing lights, the beacon and warm glass are emissive terms in the two shared base materials, behind one uniform, so the setting, a quality change or nightfall builds nothing. By day, with the setting at 0, and at Minimal a base fragment pays one uniform comparison. After dusk a solid fragment adds three smoothsteps, two sines, one cosine, one power and two square roots; a glass fragment adds one sine. The build-in sweep on a piece a player places (`build.arrival`, `src/world/architecture/baseArrival.ts`) is a branch of the same two materials: one comparison at rest, and for two and a half seconds on the one base being built, five smoothsteps and one square root. Neither has had its frame cost measured.
+
+The world arch (`world.arch`, a world setting, issue #993, 25 December 2026, off by default on every channel; `src/world/arch/`). With it off nothing of it is built, drawn or requested, and the code of the ring and of the view through it is not downloaded: it is a file of its own, fetched when the setting comes on (`archSlot.ts`). With it on, the view of the next world is made only within `arch.farRange` (420 m) of the ring and while the opening is in sight. `arch.farView` sets how: painted at Minimal and Low and at every phone level, a small picture redrawn about ten times a second at Medium and High, and one redrawn every frame at Cinematic and Ultra. The painted form is laid in twelve pieces, one a frame, and its working picture (6 MB) is freed when it ends. No level below Cinematic redraws the next world every frame.
+
+Measured on one desktop on 25 December 2026: an Apple M3 Ultra, headless Chrome 159, WebGPU, High, 1920 by 1080 at pixel ratio 1, Alpine looking into Desert from 25 m, 48 frames a case. This was a shared machine whose one-minute load rose from 2.7 to 30.3 on 32 cores during the run, and the frames of one case spread from 9.6 to 13.0 ms, so a difference under about half a millisecond is not a finding. These measurements predate the increase from 32,768 to 41,472 triangles in the finer ground around the far arch.
+
+| Form of the view | GPU a frame | Against no opening | Its picture |
+| --- | --- | --- | --- |
+| No opening | 10.54 ms | | |
+| Painted | 10.79 ms | +0.25 ms | 13.2 MB |
+| Ten times a second (Medium and High) | 10.69 ms | +0.15 ms | 2.1 MB |
+| Every frame (Cinematic and Ultra; measured at High) | 11.73 ms | +1.18 ms | 8.5 MB |
+
+What a player downloads for it, from two production builds on 25 December 2026, beta v26.12.2507 and the same with the arch, gzip: with the setting off, 21 KB more at the start (2,913,541 to 2,934,736 bytes; the crossing's own code, the ring's place on the map and the settings). With it on, 64 KB more for the ring and the view, and 244 KB for the worker that built the next world, asked for when the view was first made. Since 28 December 2026 that work runs in the terrain worker the game has already fetched, with one small file more. A first load with and without an arch has not been timed.
+
+The view of the next world also holds 6.0 MB of ground, shapes and tables, made in a worker in 477 ms. Desert has few trees. A wooded far world draws at most 2,600 plants in the same one draw: Alpine's public world has 580 in its picture, 38,737 triangles, and that has not been timed. Painting it anew when its sun has moved cost at most 0.49 ms of GPU in any one frame. Not measured: any phone, the ring's cost on a world's first load, and the crossing's length on a quiet machine. The setting stays off until a phone's first load has been measured with and without a ring.
 
 The frame-rate cap, the render-scale axis and the thermal guard:
 
@@ -596,6 +626,17 @@ another 2 m cell. Beside Trade Wind Harbour's 58 pieces it takes 0.09 ms at the 
 percentile and 2.4 ms at worst over 2,500 redraws (Node on the Nexus Mac, an M3 Ultra busy with other jobs,
 25 December 2026). The read's cost under water, and any of this on a phone, is not measured yet.
 
+**Wake and splash caustics (#1473).** On desktop WebGPU at Cinematic and Ultra,
+`water.wakeCaustics` projects the central 128 by 128 cells of the moving ripple field.
+Both desktop presets have 256 cells across. The patch covers 64 m at Cinematic
+and 128 m at Ultra. Ultra compensates for the wider
+spacing of its height samples. Both limit displacement to 1.5 m per axis.
+Two compute dispatches redistribute sunlight along rows and columns of one 32 KiB
+buffer of packed half floats. Sleeping and unchanged fields need no dispatch.
+The underwater shader reads the buffer before applying water and air. It adds no
+texture, sampler or draw. The link switch `?wakeCaustics=0` disables the effect
+and `?wakeCaustics=1` requests it within those same limits. Frame cost is unmeasured.
+
 **Caustics from the water's optics (#1469, owner approved 27 December 2026).** Caustics are worked out from
 the waves in two forms, and a device draws the one it can carry (`src/world/water/causticOptics.ts`).
 Phones from Medium, a desktop at Medium, WebGL 2 and any device without a texture to spare use the
@@ -611,6 +652,20 @@ compiled only where 18 were granted (`causticMapFits` in `src/core/textureBudget
 map off for a visit, and `?causticMap=0` and `?causticMap=1` hold it off or ask for it at every level. The choice between the forms is a uniform in shaders that hold both, so a change
 of level builds nothing, and the map's own pipeline is built behind the entry cover. Held by
 `tests/water/caustics-optics-1469.test.ts`. Frame cost has not been measured on any device.
+
+**Fire plants (#1502).** Leaf weight and warmth share a pair of floats in one vertex
+buffer. With the fade between shapes this makes six buffers, leaving two for the
+current and previous instance matrices at Cinematic and Ultra. The matrices need
+those buffers once a batch exceeds 1,024 slots, including room for edits. Fire seed
+11685 at 4,096 metres exceeds that limit even without the spare slots.
+
+**Desktop Sierra pines (#1493).** The middle mesh stores the leaf weight in the fourth
+component of the shoot displacement. Its five vertex buffers leave three of WebGPU's
+eight for tint and the current and previous tree matrices at Cinematic and Ultra.
+The shader widens the shoot before applying either matrix, so both frames share
+the displacement without another four matrix columns. The test counts buffers and
+vertex inputs with 1,000 and 1,025 trees allocated, on either side of the 64 KiB
+uniform buffer limit, even with only two trees in view.
 
 **Alpine redwoods (#1044, 24 December 2026).** Measured from the generated meshes at
 unit scale. Each cell gives triangles / vertices. Near includes the middle mesh and
@@ -651,6 +706,13 @@ largest permitted outer cell. Setting a cap extends the outer grid at its final 
 to the world's wrap boundary. The two parameters' own defaults are a radius of 32 with no cap
 (`terrain.lodRadius`, `terrain.lodMaxStep` in `shared/params.ts`); each level sets its own in
 section 3.
+
+The arrival pool and flash share a grid (#1472). Where the terrain grid is finer,
+the light samples the intervening vertices and lifts the corners of the triangles that
+would cut through a crest. It reuses those heights while the patch and terrain stay
+fixed. Water and the beam still follow the surface at each refresh. In the fixed
+part of the innermost ring, an exact vertex query evaluates only that vertex.
+Frame cost on the reference phone has not been measured.
 
 The orbital outline ease (#607) lowers relief on distant land toward the sphere in the
 existing terrain draw. Static scenery and the terrain shadow ceiling follow the same
@@ -705,6 +767,8 @@ colliders when the camera or a moving body approaches. Calls without a camera bu
 
 The terrain worker builds the great hall (#1383) with the near cave and transfers its
 stone, separate collision mesh and floor shading. The stone shares the dripstone draw.
+On Medium the worker splits twelve spans on the curtain's broad face. The extra
+384 triangles use the existing rock material and vertex layout.
 At an ordinary landing outside the hall's reach there is no hall wait. On an arrival
 near a hall the cover can wait up to two seconds alongside the existing settle step.
 A late reply waits until the hall is out of sight or beyond 60 m and the vehicle is
@@ -806,6 +870,11 @@ single-pass batch of ground strips and one instanced batch of ice crystals. Desk
 and above draw up to 49 strips and 960 crystals. Mobile Medium and above draw up to
 25 strips and 320 crystals. Lower presets skip both draws. Neither batch adds a terrain
 texture or a render pass. Sustained phone cost has not been measured.
+A strip checks snow and slope at all 15 of its points when it is laid (#1491). That adds
+about 5 to 6 microseconds of CPU time a strip, timed in Node on a busy Nexus on
+28 December 2026 and so only a guide. At 40 m/s desktop lays 62 strips a second and phones 43,
+which works out to about 6 microseconds a frame on desktop at 60 frames a second, and under
+0.1 ms in the frame that lays the most (14). The phone's share is worked out, not measured.
 
 Owner's decision, 3 December 2026 (`AGENTS.md`, water transparency and refraction draw order):
 every transparent mesh in the world takes part in the water surface draw order. Register it
@@ -831,12 +900,38 @@ The `vehicle.wetBounce` setting, on by default, uses per-vehicle values on share
 
 Showroom shaders have a budget of 15 user-defined fragment input locations across all four shading tiers. Double-sided materials also use `front_facing`, which counts toward the WebGPU limit of 16 on the tested device. An extra varying on the Buggy's stators exceeded that limit at tiers 2 and 3 during the stock desktop probe (8 December 2026, #443).
 
-- **Nothing is built in view.** During the first 26 seconds of play, the probe counts native
-  shader and pipeline creation on WebGPU and shader and program creation on WebGL 2.
-  Enforced by `tools/gl-error-probe.mjs`, one of the release
-  checks: on WebGPU and WebGL 2 it counts every node graph built and every pipeline requested
-  after entry, through play, a quality change down and back up, four bots arriving and a
-  vehicle switch, and fails on any. The production tier then runs it once more at Ultra on WebGPU,
+- **Nothing is built in view.** On WebGPU and WebGL 2, `tools/gl-error-probe.mjs` follows
+  native shader, program and pipeline creation and Three's graph and pipeline requests from
+  the 26 second entry dwell through play, a quality change down and back up, four bots
+  arriving and a vehicle switch. Keep synchronous builds under opaque cover.
+  After reveal, only an undrawn object excluded from the live scene may warm asynchronously
+  (#1130, #1477, 28 December 2026). Keep it hidden or detached until compilation succeeds.
+  Turning the camera must never expose it. The probe checks actual renderer submissions,
+  including draws that use a pending pipeline on another mesh. A name, distance or visibility
+  flag alone proves nothing. A hidden graph can reuse the exact pipeline of a proven
+  async request if it creates no new native shader or program. The probe follows that
+  promise and logs both ends of each late build, including requests made
+  under cover that finish in view. The entry hands deferred shaders to
+  `LateShaderList`. For a covered draw, `leaveMeshes` must return the same hidden
+  mesh with its path closed again. For `leaveHeld`, the render object that asks
+  must already have been excluded at handoff. The probe follows each part
+  through the queue, matches its pipeline and promise list at dispatch and
+  checks exclusion again through completion. A missing hook invalidates the run.
+  The probe reports `graph_only` when Three builds a node graph, returns the
+  exact ready pipeline and makes no new GPU request. The same visibility,
+  draw, async origin and frame checks still apply.
+  Allow at most one skipped 60 Hz refresh per spaced item. Each frame from one before
+  the request through one after completion must take at most 36 ms. Count an interval
+  over 25 ms as a skip. Two skips in one span fail even when separated. Consecutive
+  skips fail even across spans. Each record lists the intervals, their maximum and
+  the skip count (`over25`). The landing frame counts if it falls
+  inside a span. Otherwise its duration is informational.
+  WebGL checks errors after every call, then repeats the route without per-call polling
+  to measure time. Fewer late builds or undrawn async pipelines on the timing pass leave
+  timing unmeasured. If the one minute load exceeds the core count before or after a timing
+  run with late builds, the probe requires a quiet rerun. Zero late builds need no timing
+  sample. Build and error checks apply on every pass.
+  The production tier then runs it once more at Ultra on WebGPU,
   dropping the post effects and bringing them back as automatic quality does on a slow machine, and
   once more at High on a trip of its own: a hovercraft in Glacial, the lobby, down into Tropic and
   30 seconds of driving there. Both report what was built without failing the release (`#915`,
@@ -1013,6 +1108,10 @@ bundle and a bitmap is a separate request and megabytes on a phone. What the bui
 - **DDGI workers** (#1339) load only for the desktop WebGPU triangle tracing trial.
   Isolated pages use the parallel worker and other pages use the single worker. In a
   production build the Blob retry reuses the same compiled file for each worker.
+- **One terrain generator ships in the worker** (#1483, #993). Planets, Atmosphere, Space Bases and the
+  ring's far view start their own instances of the game's terrain worker. Only a laboratory request loads
+  the extra terrain passes from `assets/lab/`. Only a far view request loads `farWorldJob`. Workers use
+  ES modules so both jobs can load on demand without shipping a second copy of the planet generator.
 - **Third-party code is split under half a megabyte a file** (`vite.config.ts`: the `three`
   and `vendor` groups, `maxSize` 480,000 bytes), so the loading bar counts files as they
   finish; the game's own code stays one file because its circular imports ran in the wrong

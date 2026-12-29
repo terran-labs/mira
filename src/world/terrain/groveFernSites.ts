@@ -70,6 +70,17 @@ export const GROVE_FERN = {
 
 /** x, y, z, scale, turn (sixteenths of a circle). */
 export const FERN_STRIDE = 5
+
+/** The resident can finish planning after the trees. Keep its floor
+ * separate from the seeded fern list so a late join gets the same grove. */
+export type GroveFloor = readonly { x: number; z: number; radius: number }[]
+const floors = new WeakMap<TerrainData, GroveFloor>()
+export const groveFloor = (data: TerrainData) => floors.get(data)
+export function keepGroveFloor(data: TerrainData, floor: GroveFloor) {
+  floors.set(data, floor)
+  return () => { if (floors.get(data) === floor) floors.delete(data) }
+}
+
 const unit = (bits: number) => (bits & 1023) / 1023
 
 type FernGround = Pick<HeightSampler, 'heightAt' | 'normalAt'>

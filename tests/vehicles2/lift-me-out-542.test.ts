@@ -121,7 +121,7 @@ describe('Lift me out', () => {
     p.step(12)
     expect(p.out()).toBeGreaterThan(20)
     p.free()
-  }, 30_000)
+  })
 
   it('opening the Zorb lets go', () => {
     const p = shutIn('buggy', 20, 4, 40)

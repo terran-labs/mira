@@ -33,6 +33,7 @@ import { spaceBaseFramePoints, spaceBaseOrbitFrame } from './spaceBasesCamera'
 import { gardenDesign, gardenView } from '../../world/architecture/spaceBaseGardens'
 import { HeightSampler } from '../../world/terrain/sampler'
 import { spaceBaseRecipe, type SpaceBaseSite, type SpaceBaseSiteRequest, type SpaceBaseSiteResponse } from './spaceBasesTerrain'
+import { createPlanetWorker, requestLabTerrain } from './planetWorkerClient'
 import {
   buildBiosphereButterflyGeometry,
   buildBiosphereMistGeometry,
@@ -328,7 +329,7 @@ export async function mountSpaceBases(
   let siteRequest = 0
   let pendingSite: SpaceBaseSiteRequest | undefined
   let surveying = false
-  const siteWorker = new Worker(new URL('./planetWorker.ts', import.meta.url), { type: 'module' })
+  const siteWorker = createPlanetWorker()
   let groundCollider: RAPIER.Collider | undefined
   let iceCollider: RAPIER.Collider | undefined
 
@@ -663,7 +664,7 @@ export async function mountSpaceBases(
   function surveyPendingSite(): void {
     if (!pendingSite || surveying) return
     surveying = true
-    siteWorker.postMessage(pendingSite)
+    requestLabTerrain(siteWorker, pendingSite)
     pendingSite = undefined
   }
 

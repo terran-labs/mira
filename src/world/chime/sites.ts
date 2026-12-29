@@ -19,6 +19,7 @@ import type { TerrainStaticObstacle } from '../Terrain'
 import { nearCavern } from '../terrain/caves/cavernLayout'
 import type { TerrainData } from '../terrain/generate'
 import { lavaSurfaceAt } from '../terrain/lava'
+import { builtOn, keepPlants } from '../terrain/madeGround'
 import { kalraithObsidianZone } from '../terrain/regionalGeology'
 import { HeightSampler } from '../terrain/sampler'
 import { materializationPointOf } from '../terrain/spawn'
@@ -55,7 +56,8 @@ const ROW_REACH = 18, SINGER_REACH = 10
 /** The most one end of a row may stand above the other, metres. */
 const ROW_FALL = 1.2
 /** The same round the middle of a court, and how much its ground may bend, metres: its stones stand as deep in it as that and more. */
-const COURT_REACH = 20, COURT_GIVE = 0.25
+export const COURT_REACH = 20
+const COURT_GIVE = 0.25
 
 /** Radius that covers a plate's rounded corners, for steering close by. */
 const PLATE_REACH = 1.5
@@ -118,7 +120,10 @@ function planFor(data: TerrainData | undefined): Plan | undefined {
 export function* chimeSearchSteps(data: TerrainData): Generator<SliceStep, void> {
   if (data.settings.look !== LOOK_FIRE || found.has(data)) return
   const laid = data.made && planFor(data.made), plan = laid ? onShaped(laid, data, data.made!) : yield* search(data)
-  if (!found.has(data)) found.set(data, plan)
+  if (found.has(data)) return
+  found.set(data, plan)
+  // A player's piece that reaches any of it has the world made again, for the row to be put away (#542).
+  if (!laid) keepPlants(data, 'chime', [...plan.sites.flatMap(roomOf), ...lanesOf(plan.home)], at => at.radius)
 }
 
 /** Where this world's words stand. Empty on any world but Fire, and on a Fire world with no level glass. */
@@ -132,7 +137,17 @@ export function singerPlace(data: TerrainData): SingerPlace | undefined {
 
 /** One disc encloses each path, from home to the last planted foot. */
 export function singerClearings(data: TerrainData) {
-  const place = singerPlace(data)
+  return lanesOf(singerPlace(data))
+}
+
+/** What a word needs free of a player's pieces: each plate, and of a court its stones and where its choir sits. */
+const roomOf = ({ plates, sanctuary }: ChimeSite): { x: number; z: number; radius: number }[] => [
+  ...plates.map(({ x, z, radius }) => ({ x, z, radius: Math.max(PLATE_REACH, radius) })),
+  ...(sanctuary?.stones ?? []).map(({ x, z, radius }) => ({ x, z, radius })),
+  ...(sanctuary?.choir ?? []).map(({ x, z }) => ({ x, z, radius: CHIME_RADIUS })),
+]
+
+function lanesOf(place: SingerPlace | undefined): { x: number; z: number; radius: number }[] {
   if (!place) return []
   const { x, z, yaw } = place
   const half = CHIME_STEP * CHIME_STRIDES
@@ -225,10 +240,12 @@ function courtOn(site: ChimeSite, sampler: HeightSampler, made: HeightSampler, {
   return { ...up(site), plates: site.plates.map(up), sanctuary: { stones: stones.map(up), choir: choir.map(up) } }
 }
 
-/** The same words and singer on ground somebody has shaped. A row rides up or down with it, and is put away where it no longer stands. */
+/** The same words and singer on ground somebody has shaped or built on. A row rides up or down with it, and is put away where it no longer stands. */
 function onShaped(plan: Plan, data: TerrainData, made: TerrainData): Plan {
   const sampler = new HeightSampler(data), before = new HeightSampler(made), ground = reading(data, sampler)
+  const builtIn = (at: { x: number; z: number; radius: number }): boolean => builtOn(data, at.x, at.z, at.radius)
   const sites = plan.sites.map((site): ChimeSite => {
+    if (roomOf(site).some(builtIn)) return { ...site, plates: [], sanctuary: undefined }
     if (!shapedNear(data, made, site.x, site.z, site.sanctuary ? COURT_REACH : ROW_REACH)) return site
     if (site.sanctuary) return courtOn(site, sampler, before, ground) ?? { ...site, plates: [], sanctuary: undefined }
     const plates = site.plates.flatMap(plate => {
@@ -240,7 +257,7 @@ function onShaped(plan: Plan, data: TerrainData, made: TerrainData): Plan {
     return { ...site, y: high, plates }
   })
   const { home } = plan
-  if (!home || !sites[home.site].plates.length) return { sites }
+  if (!home || !sites[home.site].plates.length || lanesOf(home).some(builtIn)) return { sites }
   return { sites, home: shapedNear(data, made, home.x, home.z, SINGER_REACH) ? singerOn(data, sampler, home) : home }
 }
 

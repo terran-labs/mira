@@ -1,6 +1,6 @@
 /**
  * Issue 724: inside a cave the ground is rock. What must stay true, for every kind of enclosed space
- * (hillside caverns, through tunnels, spring outlets, volcano chambers, lava tubes, sea caves, tide
+ * (hillside caverns, through tunnels, volcano chambers, lava tubes, sea caves, tide
  * and grottos) across several worlds:
  *  - a point on the floor inside is inside an enclosure, so marks, sound, grip, impacts and dust read
  *    rock there (`groundAt`); the bug: the heightfield named a cave floor as the hill's grass;
@@ -84,7 +84,7 @@ describe('inside a cave the ground is rock (#724)', () => {
     }, 120_000)
   }
   it('the worlds above hold every cave kind', () => {
-    for (const k of ['cavern', 'through-tunnel', 'spring-outlet', 'volcano-chamber', 'lava-tube', 'submarine', 'grotto']) {
+    for (const k of ['cavern', 'through-tunnel', 'volcano-chamber', 'lava-tube', 'submarine', 'grotto']) {
       expect([...kinds], k).toContain(k)
     }
   })

@@ -1,7 +1,6 @@
 /**
- * Coming back to a public Alpine builds one ground, the current one, and only where the page has seen
- * the room stand on it (#1481). A wrong memory may cost a second build; it may never change the room
- * or leave the page on another ground than the room's.
+ * A public Alpine starts on its last known ground, or in the mountains on a first visit (#1481).
+ * The room's welcome always wins, even when the page has to build the ground again.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type Peer, Room } from '../../server/room'
@@ -117,14 +116,24 @@ describe('coming back to a public Alpine', () => {
     expect((await tap(world, { anySeat: true })).asked).toEqual([key])
   })
 
-  it('does as before for a room on the old ground, a room it has not been in, and a first entry', async () => {
+  it('builds a known room once even on first entry and starts an unknown Alpine in the mountains', async () => {
     const now = currentWorld(), before = oldWorld()
     const oldKey = visited('public-alpine#4', before)
     expect((await tap(before, { room: 'public-alpine#4', slot: 4 })).asked).toEqual([oldKey])
     const key = visited('public-alpine#5', now)
-    expect((await tap(now, { room: 'public-alpine#6', slot: 6 })).asked).toEqual([oldKey, key])
+    expect((await tap(now, { room: 'public-alpine#6', slot: 6 })).asked).toEqual([key])
     applyPlanet('ice', 4, { resetWorld: true })
-    expect((await tap(now, { room: 'public-alpine#5', slot: 5, started: false })).asked).toEqual([oldKey, key])
+    expect((await tap(now, { room: 'public-alpine#5', slot: 5, started: false })).asked).toEqual([key])
+  })
+
+  it('replaces the first guess if an unknown room answers with old ground', async () => {
+    const world = oldWorld()
+    applyPlanet('ice', 4, { resetWorld: true })
+    const { asked } = await tap(world, { room: 'public-alpine#10', slot: 10 })
+    expect(asked).toHaveLength(2)
+    expect(currentTerrainSettings()).toMatchObject({ alpineRevision: 0, alpineRelief: 0 })
+    applyPlanet('ice', 4, { resetWorld: true })
+    expect((await tap(world, { room: 'public-alpine#10', slot: 10, started: false })).asked).toEqual([asked[1]])
   })
 
   it('ends on the room\'s ground at the cost of one more build when the room was opened again on the old one', async () => {

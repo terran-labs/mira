@@ -14,7 +14,7 @@ import type { LodField } from './lodTransitions'
 export interface LodLevelMesh { mesh: THREE.InstancedMesh; cost: number; fade: THREE.InstancedBufferAttribute | null; ring?: LodLevelMesh; handover?: boolean }
 
 /** Give a shape its own `lodFade`, every instance shown whole. */
-function addFade(geometry: THREE.BufferGeometry, count: number): THREE.InstancedBufferAttribute {
+export function addFade(geometry: THREE.BufferGeometry, count: number): THREE.InstancedBufferAttribute {
   const fade = new THREE.InstancedBufferAttribute(new Float32Array(count).fill(LOD_FADE_SHOWN), 1)
   fade.setUsage(THREE.StreamDrawUsage)
   geometry.setAttribute('lodFade', fade)

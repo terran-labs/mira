@@ -16,10 +16,10 @@ import { reachableMouthFloor } from './mouthApproach'
 import { KIND_ALPINE, KIND_VOLCANIC, LOOK_ALPINE } from '../settings'
 import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 import { wrapDelta } from '../../../../shared/wrap'
-import { shapedGround } from '../../architecture/baseFootprint'
+import { clearOfBase } from '../../architecture/baseFootprint'
 import {
   CAVERN_REACH, type CavernKind, type CavernPlacement,
-  besideTurnRoom, centreline, deriveOpeningParams, floorAt, outsidePlanReach, planDistance, planReachBoxes, planReachWindow, toLocal, toWorld,
+  besideTurnRoom, centreline, deriveOpeningParams, floorAt, outsidePlanReach, planDistance, planReachBoxes, planReachWindow, toLocal, toWorld, clearOfCaves
 } from './cavernShape'
 
 /** Minimum clearance from the caldera lava lake rim to any carved cavity or heightfield cell (m). */
@@ -166,23 +166,6 @@ function gridRoadDist(data: TerrainData, x: number, z: number): number {
   return data.roadDist[iz * n + ix]
 }
 
-function clearOfExisting(
-  existing: readonly CavernPlacement[],
-  cx: number,
-  cz: number,
-  clearRadius: number,
-  size: number,
-): boolean {
-  for (let i = 0; i < existing.length; i++) {
-    const ex = existing[i]
-    const minD = ex.clearRadius + clearRadius + 44
-    const dx = wrapDelta(cx, ex.centreX, size)
-    const dz = wrapDelta(cz, ex.centreZ, size)
-    if (dx * dx + dz * dz < minD * minD) return false
-  }
-  return true
-}
-
 function clearOfVolcanoHazards(
   data: TerrainData,
   x: number,
@@ -214,7 +197,7 @@ function clearOfVolcanoHazards(
   if (data.monument && !far(data.monument.x, data.monument.z, data.monument.radius + 54)) return false
   for (const a of data.architectures ?? []) if (!far(a.x, a.z, a.radius * a.scale + 54)) return false
   for (const a of data.arches ?? []) if (!far(a.x, a.z, a.halfSpan + 54)) return false
-  for (const sb of data.spaceBases ?? []) if (shapedGround(sb).some(d => !far(d.x, d.z, d.r + 50))) return false
+  for (const sb of data.spaceBases ?? []) if (!clearOfBase(sb, x, z, 50, size)) return false
   for (const cave of data.caves ?? []) if (!far(cave.x, cave.z, cave.clearRadius + 28)) return false
   return true
 }
@@ -412,7 +395,7 @@ function findSingleVolcanoChamber(
           const candCX = w.x, candCZ = w.z
           if (Math.abs(candCX) > half - clearRadius - CAVERN_REACH - 8) continue
           if (Math.abs(candCZ) > half - clearRadius - CAVERN_REACH - 8) continue
-          if (!clearOfExisting(existing, candCX, candCZ, clearRadius, data.size)) continue
+          if (!clearOfCaves(data, existing, candCX, candCZ, clearRadius, 44)) continue
 
           // Verify solid rock overburden along the full lava-tube bore and vaulted back chamber.
           let ok = true

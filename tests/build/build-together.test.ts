@@ -6,7 +6,9 @@
  *  - friends' work missing, doubled or nameless when whoever started the world opens it again;
  *  - somebody else's world saved into a guest's browser;
  *  - a refused piece left standing on the screen of whoever tried it;
- *  - the world remade for every stroke of somebody else's brush.
+ *  - the world remade for every stroke of somebody else's brush;
+ *  - a column coming down on a vehicle because the floor over it was taken away;
+ *  - Remove taking the lowest floor of a tower when the top one was pointed at.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
@@ -14,8 +16,10 @@ import { Room } from '../../server/room'
 import { buildEveryone } from '../../shared/buildState'
 import { params } from '../../shared/params'
 import { BuildMode, type BuildHost } from '../../src/build/BuildMode'
-import { PIECE_KINDS, pieceTops } from '../../src/build/playerBase'
+import { MAX_PIECES, PIECE_KINDS, STOREY, pieceTops } from '../../src/build/playerBase'
 import { RoomBuild } from '../../src/build/roomBuild'
+import { decodeBase, encodeBase } from '../../src/build/shareBase'
+import { MAX_DRY_POCKETS } from '../../src/world/water/dryPocket'
 import { joinRoom } from './joinRoom'
 
 /** As much of a page as the Build card needs: it is made and labelled, never drawn. */
@@ -61,10 +65,16 @@ function player(name: string, token: string, store = new Map<string, string>(), 
   const me = { key: KEY, vehicle: { x: 900, y: 31, z: 900 }, bots: [] as { x: number; y: number; z: number }[], reshaped: 0,
     /** How high each thing in this player's world stands. */
     standing: [] as number[],
+    /** How high every floor of it is. */
+    floors: [] as number[],
     /** The Build card in the side panel, whether it is open, and whether its camera flies. */
     card: false, open: false, flying: false, holds: true,
+    /** A base of this world waits for a vehicle (#1507). */
+    waits: false,
     /** How high the ground is, for this player's version of the game, and whether it has caught up with their brush. */
     ground, made: true,
+    /** What this browser was told of the village here each time it kept one: whether anything stands. */
+    told: [] as boolean[],
     /** How much it climbs for every metre east. */
     slope: 0,
     /** Where the sea stands at rest, and how far the wave now passing is over that. */
@@ -73,9 +83,12 @@ function player(name: string, token: string, store = new Map<string, string>(), 
   const rebuilt: (() => void)[] = []
   const host: BuildHost = {
     canvas: new El() as never, camera: new THREE.PerspectiveCamera(), room: copy,
-    heightAt: x => me.ground + x * me.slope, groundMadeWith: () => me.made, liquidHeightAt: () => me.sea + me.wave, liquidLevelAt: () => me.sea, liquidCrestAt: () => me.sea + 1.2, look: () => 0, worldKey: () => me.key, playing: () => true, touch: () => false,
-    setPlayerBases: placements => { me.standing = placements.map(p => p.y) }, setPreview: () => {}, movePreview: () => {},
-    onWorldRebuilt: run => { rebuilt.push(run); return () => {} }, 
+    heightAt: x => me.ground + x * me.slope, groundMadeWith: () => me.made, liquidHeightAt: () => me.sea + me.wave, liquidLevelAt: () => me.sea, liquidCrestAt: () => me.sea + 1.2, look: () => 0, worldKey: () => me.key, kept: stands => { me.told.push(stands) }, playing: () => true, touch: () => false,
+    setPlayerBases: placements => {
+      me.standing = placements.map(p => p.y)
+      me.floors = placements.flatMap(p => p.plan!.primitives.flatMap(q => q.kind === 'deck' ? Math.round((p.y + q.y) * 100) / 100 : [])).sort((a, b) => a - b)
+    }, setPreview: () => {}, movePreview: () => {},
+    onWorldRebuilt: run => { rebuilt.push(run); return () => {} }, basesWait: () => me.waits,
     card: body => { me.card = body !== null; if (!body) me.open = false }, cardOpen: () => me.open,
     buildCamera: reach => { me.flying = reach !== null }, buildCameraHolds: () => me.holds, moveCamera: () => {}, aimCamera: () => {},
     solo: () => !net, reshape: () => { me.reshaped++ }, vehicle: () => me.vehicle, others: () => me.bots, bots: () => me.bots, worldSize: () => 4096,
@@ -137,6 +150,64 @@ beforeEach(() => {
 })
 afterEach(() => { params.set(buildEveryone.def.id, false, 'remote'); vi.useRealTimers(); vi.unstubAllGlobals() })
 
+describe('a base that came in a link (#877)', () => {
+  const LINK = encodeBase({ v: 1, n: 1, pieces: [0, 40, 80].map((x, i) => ({ id: i + 1, k: 'pad', x, y: 30, z: 0, r: 0, s: 1, g: 1 as const })) })
+  const hold = (who: Player) => who.on(() => { Object.assign(who.mode, { linked: decodeBase(LINK) }); (who.dock as unknown as { chooseLinked(): void }).chooseLinked() })
+  const set = (who: Player, x: number) => who.on(() => { who.dock.pick = () => ({ x, y: 30, z: 0 }); who.mode.act() })
+
+  it('goes down as one step that one undo takes back, and everybody sees it', () => {
+    const host = player('Host', HOST), sam = player('Sam', SAM)
+    host.build(500); play(800, host, sam)
+    hold(host); set(host, 0); play(1500, host, sam)
+    for (const who of [host, sam]) expect(new Set(who.xs())).toEqual(new Set([500, -40, 0, 40]))
+    host.undo(); play(1500, host, sam)
+    for (const who of [host, sam]) expect(who.xs()).toEqual([500])
+  })
+
+  it('is not set down on a vehicle, nor all or part of it where there is no room left', () => {
+    const host = player('Host', HOST)
+    host.build(500); play(400, host)
+    hold(host); host.me.vehicle = { x: 40, y: 31, z: 0 }
+    set(host, 0); play(400, host)
+    expect(host.xs()).toEqual([500])
+    host.me.vehicle = { x: 900, y: 31, z: 900 }
+    for (let i = 0; i < MAX_PIECES - 3; i++) host.build(-1500 + (i % 60) * 30, 300 + Math.floor(i / 60) * 30)
+    play(6000, host)
+    const before = host.xs().length
+    expect(before).toBe(MAX_PIECES - 2)
+    hold(host); set(host, 0); play(1500, host)
+    expect(host.xs().length).toBe(before)
+  })
+})
+
+describe('seabed domes', () => {
+  it('stop at as many as the world can keep dry, one at a time or out of a link', () => {
+    const dome = (id: number) => ({ id, k: 'seabed', x: id * 120 - 1100, y: 0, z: 0, r: 0, s: 1, g: 1 as const })
+    const most = Array.from({ length: MAX_DRY_POCKETS - 1 }, (_, i) => dome(i + 1))
+    const store = new Map([['mira.build.v1:' + KEY, JSON.stringify({ v: 1, n: most.length + 1, pieces: most })]])
+    const host = player('Host', HOST, store, false, 0, 70), kind = PIECE_KINDS.find(k => k.id === 'seabed')!
+    Object.assign((host.mode as unknown as { host: BuildHost }).host, { liquidKindAt: () => 'water' })
+    const link = () => host.on(() => {
+      if (host.dock.tool !== 'linked') (host.dock as unknown as { chooseLinked(): void }).chooseLinked()
+      host.dock.pick = () => ({ x: 1000, y: 0, z: -300 }); host.mode.act()
+    })
+    expect(host.mode.pieces).toHaveLength(MAX_DRY_POCKETS - 1)
+    host.build(1000, 300, kind); play(400, host)
+    expect(host.mode.pieces, 'the last one there is air for').toHaveLength(MAX_DRY_POCKETS)
+    host.build(1000, -300, kind); play(400, host)
+    expect(host.mode.pieces, 'a dome that would stand full of water').toHaveLength(MAX_DRY_POCKETS)
+    Object.assign(host.mode, { linked: decodeBase(encodeBase({ v: 1, n: 1, pieces: [dome(1)] })) })
+    link()
+    expect(host.mode.pieces, 'the same out of a link').toHaveLength(MAX_DRY_POCKETS)
+    // With one gone there is air for it again.
+    host.undo(); play(400, host)
+    expect(host.mode.pieces).toHaveLength(MAX_DRY_POCKETS - 1)
+    link()
+    expect(host.mode.pieces, 'after one was taken back').toHaveLength(MAX_DRY_POCKETS)
+    expect(host.mode.pieces.some(p => p.z < -200)).toBe(true)
+  })
+})
+
 describe('undo while others build', () => {
   it('takes back this player\'s own work and nobody else\'s, both ways', () => {
     const host = player('Host', HOST), sam = player('Sam', SAM)
@@ -159,6 +230,57 @@ describe('undo while others build', () => {
     play(1500, host, sam)
     sam.undo(); sam.redo(); play(1500, host, sam)
     for (const who of [host, sam]) expect(new Set(who.xs())).toEqual(new Set([0, 100]))
+  })
+
+  it('tells the lobby where a village stands while it does, on the device of whoever started the world and no other', () => {
+    const host = player('Host', HOST), sam = player('Sam', SAM)
+    open(host); play(200, host, sam)
+    sam.build(200); play(3000, host, sam)
+    expect(host.me.told.at(-1), "a friend's piece alone").toBe(true)
+    host.on(() => { (host.mode as unknown as { commit(p: unknown): void }).commit([]) }); play(3000, host, sam)
+    expect(host.me.told.at(-1), 'emptied again').toBe(false)
+    host.brush(400, 0); play(3000, host, sam)
+    expect(host.me.told.at(-1), 'a hill and no piece').toBe(true)
+    // Taken back as well for the tests after this one: the browsers of one file share the ground they remember (landStore.ts).
+    host.undo(); play(3000, host, sam)
+    expect(host.me.told.at(-1), 'the hill taken back').toBe(false)
+    expect(sam.me.told).toEqual([])
+  })
+
+  it('never takes the world a host moves to for the village they leave, with a friend\'s edit still to be kept', () => {
+    const host = player('Host', HOST), sam = player('Sam', SAM)
+    open(host); play(200, host, sam)
+    host.build(0); play(3000, host, sam)
+    expect(host.me.told.at(-1)).toBe(true)
+    const before = host.me.told.length
+    sam.build(200); play(300, host, sam)
+    for (const who of [host, sam]) who.me.key = 'desert:9:1'
+    play(3000, host, sam)
+    // It may say that nothing stands in the new world, which is so. That the village does would make the new world the way back.
+    expect(host.me.told.slice(before), 'the new world is never called a village').not.toContain(true)
+    expect(kept(host).pieces.map((p: { x: number }) => p.x), "the friend's piece is kept in the old one").toEqual([0, 200])
+  })
+
+  it('gives back to a friend what the host had taken from them, one piece or the whole world', () => {
+    const host = player('Host', HOST), sam = player('Sam', SAM)
+    const leave = (who: Player, stays: (x: number) => boolean) => { who.on(() => { (who.mode as unknown as { commit(p: unknown): void }).commit(who.mode.pieces.filter(p => stays(p.x))) }); play(3000, host, sam) }
+    const take = (who: Player, x: number) => leave(who, at => at !== x)
+    open(host); play(200, host, sam)
+    // Enough that all of it would go to the room as one whole build (WHOLE_ABOVE).
+    for (let i = 0; i < 70; i++) host.build(-1500 + i * 30, 600)
+    play(3000, host, sam)
+    sam.build(100); sam.build(200); play(1500, host, sam)
+    const all = host.xs().length
+    take(host, 100)
+    host.undo(); play(1500, host, sam)
+    expect(sam.xs().length).toBe(all)
+    leave(host, () => false)
+    expect(sam.xs()).toEqual([])
+    host.undo(); play(6000, host, sam)
+    for (const who of [host, sam]) expect(new Set(who.xs()).size).toBe(all)
+    // Theirs again, so they can take it away, and still nothing of the host's.
+    take(sam, 100); take(sam, 200); take(sam, -1500)
+    for (const who of [host, sam]) { expect(who.xs()).not.toContain(100); expect(who.xs()).not.toContain(200); expect(who.xs()).toContain(-1500) }
   })
 
   it('takes a piece the room refuses off the screen, with no step left to undo', () => {
@@ -376,6 +498,55 @@ describe('a guest\'s own card', () => {
     // What stands stays, whoever drives over it.
     host.me.bots = [{ x: 0, y: 31, z: 0 }]; host.build(600, 200); play(500, host)
     expect(host.me.standing).toHaveLength(3)
+  })
+
+  /** A pad with two terraces over it. `act` with a tool in hand, pointing at one of the floors as they were built. */
+  const tower = () => {
+    const host = player('Host', HOST, undefined, false)
+    const act = (tool: 'erase' | 'place', deck: number) => host.on(() => {
+      if (tool === 'erase') host.dock.tool = tool
+      else if (host.dock.kind !== TERRACE) host.dock.choose(TERRACE)
+      const top = pieceTops(host.mode.pieces[deck])[0]
+      host.dock.pick = () => ({ x: top.x, y: top.y, z: top.z, top }); host.mode.act()
+    })
+    play(100, host); host.build(0)
+    for (const under of [0, 1]) { act('place', under); play(300, host) }
+    return { host, act }
+  }
+  const [pad, first, second] = [30.25, 30.25 + STOREY, 30.25 + 2 * STOREY]
+
+  it('removes the floor of a tower that is pointed at, whichever was built first', () => {
+    const { host, act } = tower()
+    expect(host.me.floors).toEqual([pad, first, second])
+    act('erase', 2); play(300, host)
+    expect(host.me.floors).toEqual([pad, first])
+    act('erase', 0); play(300, host)
+    expect(host.me.floors).toEqual([first])
+  })
+
+  // The columns of a deck go down to the next floor: without that floor, on through whoever is parked under both.
+  it.each(['vehicle', 'bots'] as const)('keeps a floor that is taken out of a tower until nobody is under it (%s)', who => {
+    const { host, act } = tower()
+    const park = (x: number) => { if (who === 'vehicle') host.me.vehicle = { x, y: 31.15, z: 0 }; else host.me.bots = [{ x, y: 31.15, z: 0 }] }
+    park(8)
+    act('erase', 1); play(500, host)
+    expect(host.mode.pieces).toHaveLength(2)
+    expect(host.me.floors).toEqual([pad, first, second])
+    expect(host.dock.hint.textContent).toContain(who === 'vehicle' ? 'until your vehicle has driven out' : 'until the bot under it has driven off')
+    // It is gone from what they built all the while, and from the world once there is room.
+    expect(kept(host).pieces).toHaveLength(2)
+    park(200); play(300, host)
+    expect(host.me.floors).toEqual([pad, second])
+  })
+
+  it('says why something else was refused while a change waits, and then what it waits for again', () => {
+    const { host } = tower(), says = (line: string) => expect(host.dock.hint.textContent).toContain(line)
+    host.me.waits = true; play(300, host)
+    says('A column would come down on a vehicle')
+    host.on(() => (host.mode as unknown as { refuse(line: string): void }).refuse('There is no room here.')); play(3000, host)
+    says('There is no room here.')
+    play(3000, host)
+    says('A column would come down on a vehicle')
   })
 })
 

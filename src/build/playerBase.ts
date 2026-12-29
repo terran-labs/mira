@@ -110,6 +110,8 @@ export interface PieceKind {
   readonly archetype?: SpaceBaseArchetypeId
   /** Size is fixed for pieces whose proportions carry clearances. */
   readonly fixedSize?: boolean
+  /** Stands on columns, which come down to the next floor under it or to the ground, however far that is. */
+  readonly columns?: boolean
   /** Stands on the sea floor, under the water, rather than on its surface. */
   readonly seabed?: boolean
   make?(c: MakeContext): ArchPrimitive[]
@@ -137,7 +139,7 @@ function foundation(c: MakeContext, radius: number, y = 0.25): ArchPrimitive[] {
 /** A paved floor under a structure that would otherwise stand on bare ground. */
 function floor(c: MakeContext, radius: number): ArchPrimitive[] {
   if (!c.grounded) return []
-  return [...foundation(c, radius), { kind: 'deck', x: 0, y: 0.25, z: 0, radius, sides: 16, thickness: 0.5, glowRim: true }]
+  return [...foundation(c, radius), { kind: 'deck', x: 0, y: 0.25, z: 0, radius, sides: 16, thickness: 0.5, apron: true, glowRim: true }]
 }
 
 function garden(c: MakeContext, radius: number): BiosphereSpec {
@@ -215,6 +217,18 @@ export function seabedDepthNeeded(waveHeight: number): number {
   return SEABED.floor + SEABED.domeR + SEABED.clearAbove + Math.max(0, waveHeight)
 }
 
+/**
+ * Whether no cave, arch or base stands where a seabed dome would, or in the run up to its ramp whichever way it is
+ * turned. Set down in a sea cave, its ramp ended at a rock wall and nothing could drive in (27 December 2026).
+ */
+export function seabedOpen(x: number, z: number, held: (x: number, z: number) => boolean): boolean {
+  if (held(x, z)) return false
+  for (const r of [SEABED.wellR, SEABED.deckR, SEABED.toeZ + 14]) for (let k = 0; k < 24; k++) {
+    if (held(x + r * Math.cos(k * Math.PI / 12), z + r * Math.sin(k * Math.PI / 12))) return false
+  }
+  return true
+}
+
 /** The air pocket inside each seabed dome in a save, in world coordinates. */
 export function seabedPockets(pieces: readonly BuildPiece[]): DryPocket[] {
   const out: DryPocket[] = []
@@ -237,7 +251,7 @@ export const PIECE_KINDS: readonly PieceKind[] = [
     blurb: 'A paved circle with a lit rim. Seats itself on any slope.',
     icon: 'M3 15c0-2.2 4-4 9-4s9 1.800 9 4-4 4-9 4-9-1.800-9-4zM12 11V5',
     tops: [{ y: 0.25, r: 14 }],
-    make: c => [...foundation(c, 14 * c.s), { kind: 'deck', x: 0, y: 0.25, z: 0, radius: 14 * c.s, sides: 16, thickness: 0.5, glowRim: true }],
+    make: c => [...foundation(c, 14 * c.s), { kind: 'deck', x: 0, y: 0.25, z: 0, radius: 14 * c.s, sides: 16, thickness: 0.5, apron: true, glowRim: true }],
   },
   {
     id: 'plaza', name: 'Grand plaza', group: 'Foundations', radius: 26,
@@ -246,7 +260,7 @@ export const PIECE_KINDS: readonly PieceKind[] = [
     tops: [{ y: 0.25, r: 26 }],
     make: c => [
       ...foundation(c, 26 * c.s),
-      { kind: 'deck', x: 0, y: 0.25, z: 0, radius: 26 * c.s, sides: 24, thickness: 0.5, glowRim: true },
+      { kind: 'deck', x: 0, y: 0.25, z: 0, radius: 26 * c.s, sides: 24, thickness: 0.5, apron: true, glowRim: true },
       { kind: 'girih-rosette', x: 0, y: 0.34, z: 0, radius: 8 * c.s, points: 12, orientation: 'horizontal', glowCenter: true },
     ],
   },
@@ -254,7 +268,7 @@ export const PIECE_KINDS: readonly PieceKind[] = [
     id: 'terrace', name: 'Sky terrace', group: 'Foundations', radius: 13,
     blurb: 'A railed deck one storey up, on slender columns. Stack them.',
     icon: 'M3 9c0-1.700 4-3 9-3s9 1.300 9 3-4 3-9 3-9-1.300-9-3zM6 11.500V20M18 11.500V20M12 12v8',
-    tops: [{ y: STOREY, r: 13 }],
+    tops: [{ y: STOREY, r: 13 }], columns: true,
     make: c => [{
       kind: 'deck', x: 0, y: STOREY, z: 0, radius: 13 * c.s, sides: 20, thickness: 1.0, columns: 5, guardRails: true, glowRim: true,
     }],
@@ -263,7 +277,7 @@ export const PIECE_KINDS: readonly PieceKind[] = [
     id: 'ring', name: 'Halo deck', group: 'Foundations', radius: 21,
     blurb: 'A railed ring road one storey up, open to the sky in the middle.',
     icon: 'M2 10c0-2.200 4.500-4 10-4s10 1.800 10 4-4.500 4-10 4-10-1.800-10-4zM8 10c0-.800 1.800-1.500 4-1.500s4 .700 4 1.500-1.800 1.500-4 1.500-4-.700-4-1.500zM5 13v7M19 13v7',
-    tops: [{ y: STOREY, r: 21, inner: 12 }],
+    tops: [{ y: STOREY, r: 21, inner: 12 }], columns: true,
     make: c => [{
       kind: 'deck', x: 0, y: STOREY, z: 0, radius: 21 * c.s, innerRadius: 12 * c.s, sides: 24, thickness: 1.0, columns: 8, guardRails: true, glowRim: true,
     }],
@@ -277,7 +291,7 @@ export const PIECE_KINDS: readonly PieceKind[] = [
   },
   {
     id: 'dome', name: 'Geodesic dome', group: 'Structures', radius: 16,
-    blurb: 'A glass dome with four drive-through portals and a halo.',
+    blurb: 'A glass dome with four doorways to drive through and a halo.',
     icon: 'M3 19a9 9 0 0 1 18 0zM12 10v9M7.500 11.500l4.500 3 4.500-3M3 19h18',
     make: c => [...floor(c, 16 * c.s), {
       kind: 'dome', x: 0, y: 0.35, z: 0, radius: 13 * c.s, subdivisions: 2,
@@ -320,14 +334,14 @@ export const PIECE_KINDS: readonly PieceKind[] = [
     id: 'spire', name: 'Beacon spire', group: 'Landmarks', radius: 6,
     blurb: 'A tall glowing needle with floating rings. Seen from far off.',
     icon: 'M12 2l2.500 18h-5zM8 9h8M9 14h6',
-    make: c => [{ kind: 'spire', x: 0, y: c.grounded ? 0.3 : 0, z: 0, baseRadius: 3.2 * c.s, height: 48 * c.s, fins: 5, haloRings: 4 }],
+    make: c => [{ kind: 'spire', x: 0, y: c.grounded ? 0.3 : 0, z: 0, baseRadius: 3.2 * c.s, height: 48 * c.s, fins: 5, haloRings: 4, terrainFooting: c.grounded }],
   },
   {
     id: 'minaret', name: 'Lantern minaret', group: 'Landmarks', radius: 5,
     blurb: 'A slender fluted tower with lantern balconies.',
     icon: 'M12 2v3M10 5h4l1 15H9zM8.500 10h7M8 15h8',
     make: c => [{
-      kind: 'minaret', x: 0, y: c.grounded ? 0.3 : 0, z: 0, baseRadius: 2.4 * c.s, height: 34 * c.s, flutes: 14, balconies: 2, haloRings: 2, finialHeight: 6 * c.s,
+      kind: 'minaret', x: 0, y: c.grounded ? 0.3 : 0, z: 0, baseRadius: 2.4 * c.s, height: 34 * c.s, flutes: 14, balconies: 2, haloRings: 2, finialHeight: 6 * c.s, terrainFooting: c.grounded,
     }],
   },
   {
@@ -340,8 +354,8 @@ export const PIECE_KINDS: readonly PieceKind[] = [
     id: 'ogee', name: 'Lantern gate', group: 'Landmarks', radius: 10, fixedSize: true,
     blurb: 'A pointed arch in a tall frame, with a lantern in its crown.',
     icon: 'M4 20V4h16v16M8 20v-7c0-3 2-5 4-7 2 2 4 4 4 7v7M12 9.500v2',
-    make: () => [{
-      kind: 'ogee-arch', x: 0, y: 0.3, z: 0, yaw: 0, halfSpan: 6.0, height: 10.4, depth: 3.2, frameWidth: 2.6, pishtaq: true, lantern: true, horseshoe: true,
+    make: c => [{
+      kind: 'ogee-arch', x: 0, y: 0.3, z: 0, yaw: 0, halfSpan: 6.0, height: 10.4, depth: 3.2, frameWidth: 2.6, pishtaq: true, lantern: true, horseshoe: true, terrainFooting: c.grounded,
     }],
   },
   // Details
@@ -368,7 +382,7 @@ export const PIECE_KINDS: readonly PieceKind[] = [
     blurb: 'A straight railed ramp that climbs exactly one storey.',
     icon: 'M3 19h6l12-9v9M9 19h12',
     make: c => [{
-      kind: 'ramp', ...RAMP, groundEntry: c.grounded,
+      kind: 'ramp', ...RAMP, groundEntry: c.grounded, terrainFooting: c.grounded,
       points: buildStraightRampPoints({ x0: 0, y0: c.grounded ? 0.1 : 0.02, z0: STRAIGHT_RAMP_RUN / 2, x1: 0, y1: STOREY + 0.02, z1: -STRAIGHT_RAMP_RUN / 2, steps: 12 }),
     }],
   },
@@ -377,7 +391,7 @@ export const PIECE_KINDS: readonly PieceKind[] = [
     blurb: 'A sweeping curve that climbs one storey in three quarters of a turn.',
     icon: 'M19 8c0-2.200-3.100-4-7-4S5 5.800 5 8s3.100 4 7 4 7 1.800 7 4-3.100 4-7 4-7-1.800-7-4',
     make: c => [{
-      kind: 'ramp', ...RAMP, groundEntry: c.grounded,
+      kind: 'ramp', ...RAMP, groundEntry: c.grounded, terrainFooting: c.grounded,
       points: buildArcRampPoints({
         cx: 0, cz: 0, rStart: SPIRAL_R, rEnd: SPIRAL_R, yStart: c.grounded ? 0.1 : 0.02, yEnd: STOREY + 0.02,
         aStart: 0, aEnd: Math.PI * 1.5, steps: 28,
@@ -386,7 +400,7 @@ export const PIECE_KINDS: readonly PieceKind[] = [
   },
   {
     id: 'gate', name: 'Race gate', group: 'Course', radius: 9, fixedSize: true,
-    blurb: 'Two or more make a course. Drive through them in the order you placed them and the clock runs.',
+    blurb: 'Two or more make a timed course, driven in the order you placed them.',
     icon: 'M5 20V7a7 7 0 0 1 14 0v13M9 20V8a3 3 0 0 1 6 0v12M3 20h18',
     // The opening matches GATE_HALF_SPAN in course.ts, which times the drive through it.
     make: () => [{ kind: 'arch', x: 0, y: 0, z: 0, yaw: 0, halfSpan: 7.0, height: 11, thickness: 1.3, sweep: 0.6, glowSpine: true, terrainFooting: true }],
@@ -396,17 +410,17 @@ export const PIECE_KINDS: readonly PieceKind[] = [
     blurb: 'A short ramp with an open lip. Take it at speed.',
     icon: 'M3 19h7l9-7M19 12v3M10 19h4M17 6l3-2M14 5l1-3',
     make: c => [{
-      kind: 'ramp', ...RAMP, supportEvery: 3, openTip: true, groundEntry: c.grounded,
+      kind: 'ramp', ...RAMP, supportEvery: 3, openTip: true, groundEntry: c.grounded, terrainFooting: c.grounded,
       points: buildStraightRampPoints({ x0: 0, y0: c.grounded ? 0.1 : 0.02, z0: 13, x1: 0, y1: 5.4, z1: -13, steps: 10 }),
     }],
   },
   {
     id: 'landing', name: 'Landing ramp', group: 'Course', radius: 21, fixedSize: true,
-    blurb: 'A wide, gentle slope with no rails to clip. Face it toward a kicker and come down on it.',
+    blurb: 'A wide, gentle slope with no rails. Face it toward a kicker and come down on it.',
     icon: 'M3 19h18L6 9v10M10 6l-3 1 1-3',
     make: c => [{
       kind: 'ramp', halfWidth: 7.6, thickness: 0.95, curbHeight: 0.25, supportEvery: 3, glowRails: true, guardRails: false,
-      openTip: true, groundEntry: c.grounded,
+      openTip: true, groundEntry: c.grounded, terrainFooting: c.grounded,
       points: buildStraightRampPoints({ x0: 0, y0: c.grounded ? 0.1 : 0.02, z0: 19, x1: 0, y1: 5.6, z1: -19, steps: 12 }),
     }],
   },
@@ -558,17 +572,26 @@ export function parseSave(raw: unknown, size = buildTileSize()): BuildSave {
 
 const round = (v: number, places = 2): number => { const f = 10 ** places; return Math.round(v * f) / f }
 
+function roundedPiece(p: BuildPiece): BuildPiece {
+  return {
+    id: p.id, k: p.k, x: round(p.x), y: round(p.y), z: round(p.z), r: round(p.r, 4), s: round(p.s, 3), g: p.g,
+    ...(p.x2 !== undefined ? { x2: round(p.x2), y2: round(p.y2!), z2: round(p.z2!), g2: p.g2 ?? 1 } : {}),
+    ...(p.seed !== undefined ? { seed: p.seed } : {}),
+    ...(p.c ? { c: p.c } : {}),
+  }
+}
+
+/** Use the same numbers on either side of a reload. parseSave wraps a yaw of one turn or more. */
+export function pieceAsSaved(p: BuildPiece): BuildPiece {
+  const saved = roundedPiece(p), turn = Math.PI * 2
+  if (Math.abs(saved.r) < turn) return saved
+  const r = round(saved.r % turn, 4)
+  return { ...saved, r: Math.abs(r) < turn ? r : 0 }
+}
+
 /** The save as compact JSON, positions to the centimetre. */
 export function serializeSave(save: BuildSave): string {
-  return JSON.stringify({
-    v: 1, n: save.n,
-    pieces: save.pieces.map(p => ({
-      id: p.id, k: p.k, x: round(p.x), y: round(p.y), z: round(p.z), r: round(p.r, 4), s: round(p.s, 3), g: p.g,
-      ...(p.x2 !== undefined ? { x2: round(p.x2), y2: round(p.y2!), z2: round(p.z2!), g2: p.g2 ?? 1 } : {}),
-      ...(p.seed !== undefined ? { seed: p.seed } : {}),
-      ...(p.c ? { c: p.c } : {}),
-    })),
-  })
+  return JSON.stringify({ v: 1, n: save.n, pieces: save.pieces.map(roundedPiece) })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -602,9 +625,9 @@ function movePrimitive(p: ArchPrimitive, dx: number, dy: number, dz: number, yaw
     case 'skybridge': return { ...p, from: point(p.from), to: point(p.to) }
     default: {
       const [x, y, z] = point([p.x, p.y, p.z])
-      return 'yaw' in p || p.kind === 'deck' || p.kind === 'plinth' || p.kind === 'onion-dome' || p.kind === 'girih-rosette'
-        ? { ...p, x, y, z, yaw: ((p as { yaw?: number }).yaw ?? 0) + yaw } as ArchPrimitive
-        : { ...p, x, y, z } as ArchPrimitive
+      // The corners and columns of a round floor are counted from x towards z (meshBuilder.ts emitDeck), the other way from a turn.
+      const by = p.kind === 'deck' || p.kind === 'plinth' ? -yaw : yaw
+      return { ...p, x, y, z, yaw: ((p as { yaw?: number }).yaw ?? 0) + by } as ArchPrimitive
     }
   }
 }
@@ -619,45 +642,55 @@ function fall(world: BuildWorld, p: BuildPiece, radius: number): number {
   return Math.max(0, p.y - low)
 }
 
-function spanPrimitive(p: BuildPiece, toLocal: (x: number, y: number, z: number) => [number, number, number]): ArchPrimitive {
+type Local = [x: number, y: number, z: number]
+/** Of all the images of `at` on the wrapping world, the one nearest `to`, both in an island's own frame. */
+type Nearest = (at: Readonly<Local>, to: { x: number; z: number }) => Readonly<Local>
+
+function spanPrimitive(p: BuildPiece, toLocal: (x: number, y: number, z: number) => Local, nearest: Nearest): ArchPrimitive {
   // The lower end leads: a ramp's first point is its toe.
   const flip = (p.y2 ?? p.y) < p.y
   const a = flip ? { x: p.x2!, y: p.y2!, z: p.z2!, g: p.g2 ?? 1 } : { x: p.x, y: p.y, z: p.z, g: p.g }
   const b = flip ? { x: p.x, y: p.y, z: p.z, g: p.g } : { x: p.x2!, y: p.y2!, z: p.z2!, g: p.g2 ?? 1 }
-  const run = Math.hypot(b.x - a.x, b.z - a.z)
   const from = toLocal(a.x, a.y + (a.g ? 0.1 : 0.02), a.z)
-  const to = toLocal(b.x, b.y + (b.g ? 0.1 : 0.02), b.z)
+  // By its first end, not by the island's origin: with the origin half a planet away, the short way there differs for the two ends.
+  const to = nearest(toLocal(b.x, b.y + (b.g ? 0.1 : 0.02), b.z), { x: from[0], z: from[2] })
+  const run = Math.hypot(tileDelta(b.x, a.x), tileDelta(b.z, a.z))
   if (!a.g && !b.g && Math.abs(b.y - a.y) < 0.35) {
     return { kind: 'skybridge', from, to: [to[0], from[1], to[2]], halfWidth: RAMP.halfWidth, thickness: 0.95, pylons: Math.round(run / 30), guardRails: true, glowRails: true }
   }
   return {
-    kind: 'ramp', ...RAMP, groundEntry: a.g === 1,
+    kind: 'ramp', ...RAMP, groundEntry: a.g === 1, terrainFooting: a.g === 1,
     points: buildStraightRampPoints({ x0: from[0], y0: from[1], z0: from[2], x1: to[0], y1: to[1], z1: to[2], steps: Math.max(8, Math.round(run / 3)) }),
   }
 }
 
+/** Where a ramp or a bridge starts and ends. Nothing for other shapes. */
+const endsOf = (p: ArchPrimitive): readonly Readonly<Local>[] =>
+  p.kind === 'ramp' ? [p.points[0], p.points[p.points.length - 1]] : p.kind === 'skybridge' ? [p.from, p.to] : []
+
 /** Open the rails of every deck and roof where a route arrives, so a ramp never ends at a fence. */
-function openRails(primitives: ArchPrimitive[]): ArchPrimitive[] {
-  const ends: { x: number; y: number; z: number }[] = []
-  for (const p of primitives) {
-    if (p.kind === 'ramp') {
-      const a = p.points[0], b = p.points[p.points.length - 1]
-      ends.push({ x: a[0], y: a[1], z: a[2] }, { x: b[0], y: b[1], z: b[2] })
-    } else if (p.kind === 'skybridge') {
-      ends.push({ x: p.from[0], y: p.from[1], z: p.from[2] }, { x: p.to[0], y: p.to[1], z: p.to[2] })
-    }
-  }
+function openRails(primitives: ArchPrimitive[], nearest: Nearest): ArchPrimitive[] {
+  const ends = primitives.flatMap(endsOf)
   if (!ends.length) return primitives
   return primitives.map(p => {
     if (p.kind !== 'deck' && p.kind !== 'room') return p
     const reach = p.kind === 'deck' ? p.radius + 3 : Math.hypot(p.halfWidth, p.length * 0.5) + 3
     const top = p.kind === 'deck' ? p.y : p.y + p.ceilingHeight + 1.0
     const gaps: RailGap[] = ends
-      .filter(e => Math.abs(e.y - top) < 0.8 && Math.hypot(e.x - p.x, e.z - p.z) < reach)
-      .map(e => ({ x: e.x, z: e.z, radius: RAMP.halfWidth + 2.2 }))
+      .filter(e => Math.abs(e[1] - top) < 0.8).map(e => nearest(e, p))
+      .filter(([x, , z]) => Math.hypot(x - p.x, z - p.z) < reach)
+      .map(([x, , z]) => ({ x, z, radius: RAMP.halfWidth + 2.2 }))
     return gaps.length ? { ...p, railGaps: [...(p.railGaps ?? []), ...gaps] } : p
   })
 }
+
+/** Does the foot of a piece meet a level top? Use the same allowance for joining and for support. */
+export function onPieceTop(tops: ReturnType<typeof pieceTops>, x: number, y: number, z: number, size: number, slack: number): boolean {
+  return tops.some(t => Math.abs(y - t.y) < 0.8 && Math.hypot(tileDelta(x, t.x, size), tileDelta(z, t.z, size)) < t.r + slack)
+}
+
+/** Shelves whose pieces make a place worth finding again. A ramp, a race gate or a fountain by itself does not. */
+const WORTH_FINDING: ReadonlySet<string> = new Set(['Foundations', 'Structures', 'Landmarks', 'Whole bases'])
 
 /** Which pieces stand together: an island, and every other its bridges reach. For each piece, the index of the first of them. */
 export const standingTogether = (pieces: readonly BuildPiece[]): number[] => islands(pieces, true)
@@ -674,7 +707,7 @@ function islands(pieces: readonly BuildPiece[], bridged = false): number[] {
   const tops = pieces.map(p => solid(p) ? pieceTops(p) : [])
   const size = buildTileSize()
   const onTop = (x: number, y: number, z: number, j: number, slack: number) =>
-    tops[j].some(t => Math.abs(y - t.y) < 0.8 && Math.hypot(tileDelta(x, t.x, size), tileDelta(z, t.z, size)) < t.r + slack)
+    onPieceTop(tops[j], x, y, z, size, slack)
 
   for (let i = 0; i < pieces.length; i++) {
     const a = pieces[i]
@@ -727,6 +760,11 @@ export class PlacementCache {
     return out
   }
 
+  /** Geometry for the room's arch clearance, including a dome this client does not draw. */
+  static geometry(piece: BuildPiece, world: BuildWorld): SpaceBasePlacement | null {
+    return new PlacementCache().island([piece], world)?.make() ?? null
+  }
+
   private island(members: BuildPiece[], world: BuildWorld): { key: string; make(): SpaceBasePlacement } | null {
     const first = members[0]
     const kind = pieceKind(first.k)!
@@ -740,7 +778,7 @@ export class PlacementCache {
           const plan = first.c ? { ...generated, palette: ARCH_PALETTES[first.c] } : generated
           return {
             x: first.x, y: first.y, z: first.z, yaw: first.r, archetype: kind.archetype!, look: world.look, seed,
-            footprintRadius: plan.footprintRadius, plinthRadius: 0, plan,
+            footprintRadius: plan.footprintRadius, plinthRadius: 0, plan, landmark: true,
           }
         },
       }
@@ -754,10 +792,17 @@ export class PlacementCache {
     const ox = origin.x, oz = origin.z
     const oy = spanOnly ? Math.min(origin.y, origin.y2 ?? origin.y) : origin.y
     const oyaw = spanOnly ? 0 : origin.r
-    const toLocal = (x: number, y: number, z: number): [number, number, number] => {
-      const c = Math.cos(oyaw), s = Math.sin(oyaw)
+    const cos = Math.cos(oyaw), sin = Math.sin(oyaw), half = buildTileSize() / 2
+    const toLocal = (x: number, y: number, z: number): Local => {
       const dx = tileDelta(x, ox), dz = tileDelta(z, oz)
-      return [dx * c - dz * s, y - oy, dx * s + dz * c]
+      return [dx * cos - dz * sin, y - oy, dx * sin + dz * cos]
+    }
+    const nearest: Nearest = (at, to) => {
+      const lx = at[0] - to.x, lz = at[2] - to.z
+      if (Math.hypot(lx, lz) < half) return at
+      // The world wraps along its own axes, not the island's.
+      const dx = tileDelta(lx * cos + lz * sin, 0), dz = tileDelta(lz * cos - lx * sin, 0)
+      return [to.x + dx * cos - dz * sin, at[1], to.z + dx * sin + dz * cos]
     }
     const depths = members.map(p => (p.g && pieceKind(p.k)!.make ? Math.round(fall(world, p, pieceRadius(p)) * 2) / 2 : 0))
     const fuse = !!buildFuse.value
@@ -773,8 +818,9 @@ export class PlacementCache {
         members.forEach((p, i) => {
           const k = pieceKind(p.k)!
           if (k.form === 'span') {
-            primitives.push(spanPrimitive(p, toLocal))
-            for (const [x, z] of [[p.x, p.z], [p.x2!, p.z2!]]) reach = Math.max(reach, Math.hypot(tileDelta(x, ox), tileDelta(z, oz)) + RAMP.halfWidth + 2)
+            const span = spanPrimitive(p, toLocal, nearest)
+            primitives.push(span)
+            for (const [x, , z] of endsOf(span)) reach = Math.max(reach, Math.hypot(x, z) + RAMP.halfWidth + 2)
             return
           }
           const s = pieceScale(p)
@@ -783,7 +829,7 @@ export class PlacementCache {
           for (const prim of made) primitives.push(p === origin ? prim : movePrimitive(prim, lx, ly, lz, p.r - oyaw))
           reach = Math.max(reach, Math.hypot(tileDelta(p.x, ox), tileDelta(p.z, oz)) + k.radius * s + (p.g ? depths[i] * SKIRT_SPREAD + 2 : 0))
         })
-        primitives = openRails(primitives)
+        primitives = openRails(primitives, nearest)
         const plan: SpaceBasePlan = {
           archetype: 'geodesic-overpass',
           title: 'Player base', subtitle: '',
@@ -797,6 +843,7 @@ export class PlacementCache {
           x: ox, y: oy, z: oz, yaw: oyaw, archetype: 'geodesic-overpass', look: world.look, seed: seedOf(origin),
           footprintRadius: reach, plinthRadius: 0, plan,
           ...(members.some(p => pieceKind(p.k)!.seabed) ? { underSea: true } : {}),
+          ...(members.some(p => WORTH_FINDING.has(pieceKind(p.k)!.group)) ? { landmark: true } : {}),
         }
       },
     }

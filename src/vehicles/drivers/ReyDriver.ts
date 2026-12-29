@@ -2,6 +2,7 @@ import * as T from 'three/webgpu'
 import { STEERING_AXIS, STEERING_PIVOT } from '../omega/omegaGlb'
 import { ContactIK } from '../rey/contactIK'
 import { ReyRig } from '../rey/ReyRig'
+import { vehiclePartsMissing } from '../../core/lateVehicleParts'
 
 /** Elbows hang below and outside the rim when the hands take hold. */
 export function elbowPole(target: T.Vector3, side: number, seated: number): T.Vector3 {
@@ -24,6 +25,8 @@ export class ReyDriver {
   private readonly inverse = new T.Quaternion()
   private readonly facing = new T.Quaternion()
   private lean = 0
+  private readonly cloth: T.Object3D | undefined
+  private clothWaits = false
 
   constructor(seat: readonly [number, number, number]) {
     this.object.position.set(...seat)
@@ -33,8 +36,8 @@ export class ReyDriver {
     this.rig.boardAnchor.visible = false
     // The gathered cape and tucked tail sit behind the seat. Only the
     // exposed head and suit need to contribute to Omega's shadow passes.
-    const cloth = this.object.getObjectByName('rey-drape')
-    if (cloth) cloth.castShadow = false
+    this.cloth = this.object.getObjectByName('rey-drape')
+    if (this.cloth) this.cloth.castShadow = false
     this.update(0, 0, 0)
   }
 
@@ -44,6 +47,14 @@ export class ReyDriver {
     this.pose.wheel += (-turn * 1.1 - this.pose.wheel) * (1 - Math.exp(-14 * step))
     this.pose.head += (-turn * .38 - this.pose.head) * (1 - Math.exp(-6 * step))
     this.lean += (.055 * safe(accel) - .032 * safe(bump) - this.lean) * (1 - Math.exp(-5 * step))
+    // Whole or not yet: never a rider whose head is still to come (#1477). The rig itself belongs to the ride camera and the roof.
+    // The rider of a parked Omega looks as well, and must not put its shaders before what the player is driving to.
+    const waits = vehiclePartsMissing('omega')
+    this.rig.pelvis.visible = !waits
+    if (this.cloth && waits !== this.clothWaits && (this.clothWaits || this.cloth.visible)) {
+      this.clothWaits = waits
+      this.cloth.visible = !waits
+    }
     if (!this.object.visible) return
     this.rig.torso.rotation.set(this.lean, 0, -.04 * turn)
     this.head.rotation.set(-.5 * this.lean, this.pose.head, 0)

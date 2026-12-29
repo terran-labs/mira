@@ -10,7 +10,7 @@ import { markStaticCurveTree } from '../../curve'
 import { freezeMatrix } from '../../staticMatrix'
 import { dayNow } from '../../sky/dayCycle'
 import { hourWhere } from '../../sky/hourWhere'
-import { planCreatureSteps, type CreatureMember, type CreaturePlan } from '../plan'
+import { planCreatureSteps, type CreatureMember, type CreaturePlan, type CreatureWorld, type GroupSpec } from '../plan'
 import { creaturePose, creatureStanding, newCreaturePose, type CreaturePose } from '../pose'
 import { VISIT_FAR, VISIT_NEAR, planStepAside, planVisit, visitSteps, advanceVisit, visitPlay, visitPose, type CreatureVisit } from '../visit'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
@@ -26,6 +26,7 @@ import { CreatureShieldVisual } from '../shieldVisual'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import type { TerrainData } from '../../terrain/generate'
 import type { Grottos, GrottoSite } from '../../terrain/Grottos'
+import type { MireCup } from '../../terrain/mireFlora/MireFlora'
 import type { TerrainMaterial } from '../../terrain/material'
 import type { HeightSampler } from '../../terrain/sampler'
 import type { Circle } from '../../terrain/mireFlora/geckoSites'
@@ -33,6 +34,7 @@ import type { MirePlants } from '../../terrain/mireFlora/planting'
 import type { LavaBankField } from '../../terrain/lavaBanks'
 import type { LeadPlan } from '../../terrain/seaLeads'
 import type { WorldPlant } from '../plantClearance'
+import { footShade, shadeGeometry } from '../groundShade'
 import { sierraBasinFrame } from '../../terrain/glacialBasinFrame'
 import { madeWorld, type WaterIn } from '../../terrain/madeGround'
 import { alpineRevision } from '../../terrain/settings'
@@ -51,7 +53,9 @@ import { muleDeerSteps, type DeerLook } from './deer'
 import { SIERRA_DEER_FAMILY, homeIn, identityFaunaFrame, multiLakeFaunaFrame, padKeepOut, type FaunaFrame } from './species'
 import { worldFaunaCover } from './cover'
 import type { Arrival } from '../arrival'
-import type { Whereabouts } from '../meet'
+import { memberOf, type Whereabouts } from '../meet'
+import { planAhead, planned } from '../ahead'
+import { roundsOf, roundThePieces, waysOf, type Way } from '../ways'
 import { GLACIAL_RESIDENTS_RECIPE } from '../glacialFauna'
 export { worldFaunaCover } from './cover'
 import { ValleyPassage, parkedHulls, type Parked } from './valleyTraffic'
@@ -60,11 +64,11 @@ import { beaverSteps, besideDeer, besideOtters } from './lakeTraffic'
 import { BEAVER_RISE, lookout, smallGroupsIn, swimHome, swimmingBeaverGroup } from './speciesSmall'
 import {
   evaluateBeaverLodgePose, evaluateDivingLoonPose, evaluatePondTurtlePose, evaluateRiverOtterPose,
-  newAquaticPose, otterLoop, resolveFreshwaterHabitat,
+  newAquaticPose, OTTERS, otterLoop, resolveFreshwaterHabitat,
   type BeaverLodgeAnchor, type FreshwaterHabitatAnchors,
   type ResolvedFreshwaterHabitat, type SunkenLogAnchor, type Vec2XZ, type Vec3XYZ,
 } from './lakeHabitat'
-import { divingLoon, pondTurtle, riverOtterSteps, type FreshwaterLook } from './freshwater'
+import { divingLoonSteps, pondTurtleSteps, riverOtterSteps, type FreshwaterLook } from './freshwater'
 
 export {
   resolveFreshwaterHabitat,
@@ -186,29 +190,6 @@ const SMALL = [
   [['Beaver on the bank','beaver',0x19f27,.59,.95]],
 ] as const
 
-// A soft patch of shade that travels under a walking animal.
-function shadeGeometry() {
-  const points: number[] = [], colors: number[] = [], indices: number[] = []
-  const rings = 4, segments = 16
-  for (let i = 0; i <= rings; i++) {
-    const r = i/rings
-    for (let j = 0; j < segments; j++) {
-      const a = j*Math.PI*2/segments
-      points.push(r*Math.cos(a),0,r*Math.sin(a))
-      colors.push(.037,.023,.013,.3*(1-r*r)**2)
-      if (i) {
-        const n = segments*i+j, next = segments*i+(j+1)%segments
-        indices.push(n-segments,next,n,next,n-segments,next-segments)
-      }
-    }
-  }
-  const geometry = new THREE.BufferGeometry()
-  geometry.setAttribute('position',new THREE.Float32BufferAttribute(points,3))
-  geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,4))
-  geometry.setIndex(indices)
-  return geometry
-}
-
 /** How near a small animal of this group has to have a quiet visitor to walk over to them, metres: the cottontails, then the rest. */
 const smallFar = (group: number) => group === 0 ? 9.5 : 7.5
 
@@ -256,6 +237,8 @@ interface Actor extends Traveller {
     inside(): boolean
   }
   perch?: Vec2XZ
+  /** The turtles and loon watch a visitor in the room, independent of the viewer. */
+  roomVisit?: boolean
   /** Poses the shield survey can miss on an ordinary swimming round. */
   furthest?: readonly (() => void)[]
   phase: number
@@ -282,6 +265,10 @@ export interface WorldFaunaHandle {
   /** The shared plans the deer and the small animals follow, for tools and the lab. */
   creatures: CreaturePlan
   smallCreatures: CreaturePlan
+  /** For the cast (`cast.ts` CastMember): the ground they walk and rest on, whether they go round a piece already, and what they do. */
+  ways(): Iterable<Way>
+  readonly displaced: boolean
+  round(): unknown
   /** Where one of its animals is at room time `t`, for a visit that starts beside it (`meet.ts`). */
   whereabouts?(animal: string, t: number): Whereabouts | undefined
   /** Resolved freshwater lake habitat anchors (lodge, sunken logs, otter/turtle/loon zones). */
@@ -291,6 +278,7 @@ export interface WorldFaunaHandle {
 }
 
 export interface WorldFaunaContext {
+  groveAtlas?: () => THREE.Texture
   /** Read only. A return to the same terrain must find the same free ground. */
   desertPlants?: import('../../terrain/plantSpace').PlantSpace
   desertPlantReach?: () => number
@@ -303,6 +291,16 @@ export interface WorldFaunaContext {
   /** Reflected light only. Homes and paths use Fire's fixed base level. */
   lavaBanks?: Pick<LavaBankField, 'current'>
   clear?: (x: number, z: number, radius: number) => boolean
+  /**
+   * `clear`, `open` and `bare` as if nobody had built anything, where somebody has. A family plans on these first, and round the
+   * pieces only once one stands in its way (ways.ts `roundThePieces`): the world is not made again for any other piece, so whoever
+   * was there and whoever comes later would live by different plans.
+   */
+  unbuilt?: Pick<WorldFaunaContext, 'clear' | 'open' | 'bare'>
+  /** The ground other families live on, which this one keeps off: `clear` has it already, and `asMade.clear`. `createCast` sets it. */
+  beside?: readonly { x: number; z: number; radius: number }[]
+  /** Keep the whole band clear of cliff faces along the ledge. */
+  open?: (x: number, z: number, radius: number) => boolean
   /** `clear`, and outside the whole of every crag and fallen stone, not only its solid middle: where a bird can sit. */
   bare?: (x: number, z: number, radius: number) => boolean
   /** Where the ground is meadow: long grass a small bird would vanish in. */
@@ -322,13 +320,16 @@ export interface WorldFaunaContext {
     grottos: readonly GrottoSite[]; waterAt: WaterIn
     plants?: MirePlants['plants']; lobes?: MirePlants['lobes']
     geckos?: () => readonly Circle[] | undefined
+    cups?(): readonly MireCup[] | undefined
+    tiltAt?(x: number, z: number): THREE.Quaternion | undefined
+    clearShore?: (x: number, z: number, radius: number) => () => void
   }
   /** The Waft need individual caps, changes of layout and a way to light the ones they tend. */
   garden?: Pick<Grottos, 'layout' | 'tend' | 'lantern'> & Partial<Pick<Grottos, 'plantGarden' | 'laid'>>
   /** All planned plants before any client chooses what to draw. */
   plants?: readonly WorldPlant[]
   /** The same plants, and the ground free of them, as the world was made, where somebody may shape it: homes are chosen among these (home.ts). */
-  asMade?: Pick<WorldFaunaContext, 'grove' | 'plants' | 'clear'>
+  asMade?: Pick<WorldFaunaContext, 'grove' | 'plants' | 'clear' | 'open' | 'bare' | 'stillWater'>
   /** The open leads in a frozen sea (#892), planned before the animals. */
   leads?: LeadPlan | null
   /** The terrain's own look, for what an animal builds out of the ground. Labs and tests have none. */
@@ -343,7 +344,29 @@ export interface WorldFaunaContext {
 export interface WorldFaunaRecipe {
   readonly id: string
   matches(data: Pick<TerrainData, 'settings'>): boolean
+  /** The long part of `create`, done while those it takes the place of still live there (cast.ts). */
+  ahead?(ctx: WorldFaunaContext): Generator<SliceStep, void>
   create(ctx: WorldFaunaContext): Generator<SliceStep, WorldFaunaHandle>
+}
+
+type Room = (x: number, z: number, radius: number) => boolean
+
+/** Where a group looks for another home when a player has built over its own: metres away, eight ways round. */
+const NEXT_DOOR = [8, 16, 28, 44]
+const WAYS_ROUND = [[1, 0], [.7, .7], [0, 1], [-.7, .7], [-1, 0], [-.7, -.7], [0, -1], [.7, -.7]] as const
+
+/** `spec` with a home it can walk about in. That is its own, unless a piece leaves no room there (#542): then the nearest beside it that has. */
+function* housedSteps(world: CreatureWorld, spec: GroupSpec, built?: Room): Generator<SliceStep, { spec: GroupSpec; plan: CreaturePlan }> {
+  const walks = (plan: CreaturePlan) => plan.groups[0].members.some(m => m.legs.length)
+  const own = { spec, plan: yield* planCreatureSteps(world, [spec]) }, { x, z, radius } = spec.home
+  if (!built?.(x, z, radius) || walks(own.plan)) return own
+  for (const far of NEXT_DOOR) for (const [dx, dz] of WAYS_ROUND) {
+    const home = { x: x + dx * far, z: z + dz * far, radius }
+    if (built(home.x, home.z, Math.min(3, radius))) continue
+    const at = { ...spec, home }, plan = yield* planCreatureSteps(world, [at])
+    if (walks(plan)) return { spec: at, plan }
+  }
+  return own
 }
 
 /**
@@ -361,7 +384,49 @@ export function createAlpineFauna(...args: AlpineFaunaArgs): WorldFaunaHandle {
 
 type AlpineFaunaArgs = [game: Game, ground: Ground, water?: Ground, glacialContacts?: boolean,
   clear?: (x: number, z: number, radius: number) => boolean, frame?: FaunaFrame,
-  cover?: (x: number, z: number) => number, lakeHabitat?: FreshwaterHabitatAnchors, wrapSize?: number]
+  cover?: (x: number, z: number) => number, lakeHabitat?: FreshwaterHabitatAnchors, wrapSize?: number, pieces?: Pieces]
+/** What a player has built, and the ground without it. A family that was planned ahead is known by it too. */
+type Pieces = Pick<WorldFaunaContext, 'data' | 'unbuilt'> & Partial<Pick<WorldFaunaContext, 'sampler'>>
+
+/** The settled lake's level, so that every plan stays relative to it on worlds with raised lakes, and 0 on the older basin worlds. */
+function lakeLevel(frame: FaunaFrame, lakeHabitat?: FreshwaterHabitatAnchors): number {
+  const level = frame.waterY ?? (frame.lake as { waterY?: number }).waterY
+  return lakeHabitat?.waterY !== undefined && Number.isFinite(lakeHabitat.waterY) ? lakeHabitat.waterY
+    : level !== undefined && Number.isFinite(level) ? level : 0
+}
+
+/** Where all of them live and walk, before any body is made. */
+function* valleySteps(land: Ground, clear: Room | undefined, frame: FaunaFrame, cover: ((x: number, z: number) => number) | undefined,
+  lakeHabitat: FreshwaterHabitatAnchors | undefined, wrapSize: number, pieces?: Pieces) {
+  const seed = worldSeed.value, water = lakeLevel(frame, lakeHabitat), pad = padKeepOut(frame), lane = swimHome(land, frame, water)
+  const freshwater = resolveFreshwaterHabitat(land, frame, lane, lakeHabitat, wrapSize), wraps = wrapSize > 0 && Number.isFinite(wrapSize)
+  const from = (a: number, b: number) => wraps ? wrapDelta(a, b, wrapSize) : b - a
+  return { lane, freshwater, ...yield* roundThePieces({
+    data: pieces?.data ?? { size: wrapSize }, clear, unbuilt: pieces?.unbuilt,
+  }, function* ({ clear }, built) {
+    const offPad: Room = (x,z,r) => Math.hypot(from(x,pad.x),from(z,pad.z)) > pad.radius+r && (clear?.(x,z,r) ?? true)
+    const { plan } = yield* housedSteps({ seed, ground: land, water, clear: offPad }, homeIn(frame,SIERRA_DEER_FAMILY), built)
+    yield
+    // The small residents: their own plan, on the same clock and the same rules as the deer.
+    // Each group keeps within a few metres of home, so a group out of range skips its pose work.
+    const smallSpecs = smallGroupsIn(frame), smallPlan: CreaturePlan = { groups: [] }
+    const smallWorld = { seed, ground: land, water, cover, clear: offPad }
+    for (const g of [0, 1]) {
+      const { spec, plan: { groups: [home] } } = yield* housedSteps(smallWorld, smallSpecs[g], built)
+      smallSpecs[g] = spec
+      smallPlan.groups.push(home)
+    }
+    const bankSpace = yield* besideDeer(plan.groups[0], smallSpecs[2], wrapSize)
+    const bank = yield* beaverSteps(smallWorld, smallSpecs[2], bankSpace)
+    smallSpecs[2].home = bank.home
+    smallPlan.groups.push(bank.group)
+    plan.groups[0].tripNeighbours = bank.group
+    // The swimmer's plan: open water round its cove and beaver lodge, on the room clock like everything else.
+    const cove = lane ? yield* beaverSteps({ seed, ground: land, water, clear },
+      swimmingBeaverGroup(lane), besideOtters(freshwater, wrapSize)) : undefined
+    return { plan, smallSpecs, smallPlan, bank, swimPlan: cove && { groups: [cove.group] } }
+  }, ({ plan, smallPlan, swimPlan }) => waysOf(plan, smallPlan, swimPlan)) }
+}
 
 /** `createAlpineFauna`, a piece at a time. Closed early, it takes back the animals it had made. */
 function* alpineFaunaSteps(...args: AlpineFaunaArgs): Generator<SliceStep, WorldFaunaHandle> {
@@ -378,7 +443,7 @@ function* alpineFaunaSteps(...args: AlpineFaunaArgs): Generator<SliceStep, World
 
 function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Ground, water?: Ground, glacialContacts = false,
   clear?: (x: number, z: number, radius: number) => boolean, frame: FaunaFrame = identityFaunaFrame(),
-  cover?: (x: number, z: number) => number, lakeHabitat?: FreshwaterHabitatAnchors, wrapSize = 0): Generator<SliceStep, WorldFaunaHandle> {
+  cover?: (x: number, z: number) => number, lakeHabitat?: FreshwaterHabitatAnchors, wrapSize = 0, pieces?: Pieces): Generator<SliceStep, WorldFaunaHandle> {
   const { scene, camera } = game
   const land = ground
   const hasWrap = wrapSize > 0 && Number.isFinite(wrapSize)
@@ -410,17 +475,10 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
   const ctx = { mobile, palette, batch, random:randomStream(seed ^ 0x72beaf) }
   const actors: Actor[] = []
   const poses = randomStream(seed ^ 0x7139)
-  // Resolve settled lake elevation first so every land & aquatic creature plan stays surface-relative
-  // on elevated multi-lake worlds (rev >= 2) while keeping 0 on rev 0-1 basin worlds.
-  const frameWaterY = frame.waterY ?? (frame.lake as { waterY?: number }).waterY
-  const lakeWaterY = lakeHabitat?.waterY !== undefined && Number.isFinite(lakeHabitat.waterY)
-    ? lakeHabitat.waterY
-    : (frameWaterY !== undefined && Number.isFinite(frameWaterY) ? frameWaterY : 0)
+  const lakeWaterY = lakeLevel(frame, lakeHabitat)
   // The deer family: one plan for the world, the same in every client, sampled on the room clock.
   const pad = padKeepOut(frame)
-  const shadeMaterial = keepsake('shade', () => scenery(new THREE.MeshBasicNodeMaterial({
-    vertexColors:true, transparent:true, depthWrite:false, polygonOffset:true, polygonOffsetFactor:-2,
-  }),mobile))
+  const shadeMaterial = keepsake('shade', () => footShade(mobile))
   // Fit shields on a level bank. At play time the muzzle and hooves follow the lake terrain.
   let fitting: number | undefined
   const deerGround: Ground = (x, z) => fitting ?? ground(x, z)
@@ -434,10 +492,9 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     shadeMaterial.dispose()
     group.clear()
   }
-  const plan = yield* planCreatureSteps({
-    seed, ground: land, water: lakeWaterY,
-    clear: (x,z,r) => distW(x,z,pad.x,pad.z) > pad.radius+r && (clear?.(x,z,r) ?? true),
-  }, [homeIn(frame,SIERRA_DEER_FAMILY)])
+  const find = () => valleySteps(land, clear, frame, cover, lakeHabitat, wrapSize, pieces)
+  const { lane, freshwater, plan: { plan, smallSpecs, smallPlan, bank, swimPlan }, displaced } = yield* pieces ? planned(pieces, VALLEY, find) : find()
+  yield
   const shade = shadeGeometry()
   for (const [i,member] of plan.groups[0].members.entries()) {
     const [name,kind,salt] = DEER[i]
@@ -481,19 +538,6 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
   // triangles beyond. Metres, before the quality level's scale.
   const deerNear = mobile ? 6 : 9, deerMid = mobile ? 18 : 30
   const smallNear = mobile ? 1.8 : 2.6, smallMid = mobile ? 5 : 9
-  // The small residents: their own plan, on the same clock and the same rules as the deer.
-  // Each group keeps within a few metres of home, so a group out of range skips its pose work.
-  const smallSpecs = smallGroupsIn(frame)
-  const smallWorld = {
-    seed, ground: land, water: lakeWaterY, cover,
-    clear: (x: number, z: number, r: number) => distW(x,z,pad.x,pad.z) > pad.radius+r && (clear?.(x,z,r) ?? true),
-  }
-  const smallPlan = yield* planCreatureSteps(smallWorld, smallSpecs.slice(0, 2))
-  const bankSpace = yield* besideDeer(plan.groups[0], smallSpecs[2], wrapSize)
-  const bank = yield* beaverSteps(smallWorld, smallSpecs[2], bankSpace)
-  smallSpecs[2].home = bank.home
-  smallPlan.groups.push(bank.group)
-  plan.groups[0].tripNeighbours = bank.group
   for (const [g,planned] of smallPlan.groups.entries()) {
     for (const [m,member] of planned.members.entries()) {
       const [name,kind,salt,length,clearance] = SMALL[g][m]
@@ -535,16 +579,10 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
   let shown = Number.NaN
   /** The loon's last call slot considered (creatureSounds.ts); NaN until the first frame in view. */
   let loonSlot = Number.NaN
-  const lane = swimHome(land, frame, lakeWaterY)
-  const freshwater = resolveFreshwaterHabitat(land, frame, lane, lakeHabitat, wrapSize)
   const surface: Ground = (x, z) => {
     const y = water?.(x, z)
     return y !== undefined && Number.isFinite(y) && y > lakeWaterY - 2 ? y : lakeWaterY
   }
-  // The swimmer's plan: open water round its cove and beaver lodge, on the room clock like everything else.
-  const cove = lane ? yield* beaverSteps({ seed, ground: land, water: lakeWaterY, clear },
-    swimmingBeaverGroup(lane), besideOtters(freshwater, wrapSize)) : undefined
-  const swimPlan = cove && { groups: [cove.group] }
   if (lane && swimPlan) {
     const name = 'Swimming beaver'
     const root = joint(group,name,lane.x,lakeWaterY,lane.z)
@@ -561,6 +599,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     const pose = newCreaturePose(0), member = swimPlan.groups[0].members[0]
     const cruise = member.spec.species.walk.speed*member.spec.scale
     const lodgePose = newAquaticPose(), prior = newAquaticPose()
+    const crossing = { x: 0, z: 0, yaw: 0, leaving: false }
     let previousDepth=0
     const lodge = freshwater.beaverLodge, interior = freshwater.lodgeInterior
     const patrol = {
@@ -593,11 +632,18 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       const pace = Math.min(1,pose.speed/cruise)
       patrol.tunnelStep=0
       if (lodge && interior) {
-        evaluateBeaverLodgePose(lodge, interior, pose.x, pose.z, pose.yaw, pace, land, pose.y, shown, depth, lodgePose)
+        if (depth > 0 && (previousDepth === 0 || (previousDepth === 1 && depth < 1))) {
+          // Turn around only inside the lodge. A car may have held her outside.
+          crossing.leaving = patrol.inside()
+          crossing.x = pose.x
+          crossing.z = pose.z
+          crossing.yaw = pose.yaw
+        }
+        evaluateBeaverLodgePose(lodge, interior, pose.x, pose.z, pose.yaw, pace, land, pose.y, shown, depth, lodgePose, crossing)
         // Sample the two phases at the same patrol point. A changing route
         // or a suddenly clear way home cannot add to the timed dive.
         if (previousDepth!==depth) {
-          evaluateBeaverLodgePose(lodge, interior, pose.x, pose.z, pose.yaw, pace, land, pose.y, shown, previousDepth, prior)
+          evaluateBeaverLodgePose(lodge, interior, pose.x, pose.z, pose.yaw, pace, land, pose.y, shown, previousDepth, prior, crossing)
           patrol.tunnelStep=Math.hypot(prior.x-lodgePose.x,prior.y-lodgePose.y,prior.z-lodgePose.z)
         }
         previousDepth=depth
@@ -636,8 +682,8 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     const otterHome = freshwater.otterHome
     const otterLog = freshwater.otterLog
     const otterSpecs = [
-      ['River otter', 1.0, 0, 0x710a3],
-      ['Young river otter', 0.84, 15.5, 0x710b9],
+      ['River otter', OTTERS[0].scale, OTTERS[0].phase, 0x710a3],
+      ['Young river otter', OTTERS[1].scale, OTTERS[1].phase, 0x710b9],
     ] as const
     for (const [name, scale, phaseOffset, salt] of otterSpecs) {
       const root = joint(group, name, otterHome.x, lakeWaterY - 1.0, otterHome.z)
@@ -743,6 +789,8 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
   if (freshwater.turtleGlide) {
     const glide = freshwater.turtleGlide
     const bask = freshwater.turtleBask
+    const log = bask && freshwater.sunkenLogs.find(l => l.baskSpot?.x === bask.x && l.baskSpot.z === bask.z)
+    const slope = log ? Math.atan2(log.end.y - log.start.y, Math.hypot(log.end.x - log.start.x, log.end.z - log.start.z)) : 0
     const turtleSpecs = [
       ['Painted pond turtle', 1.0, 4.0, 0x821c1, true],
       ['Pond turtle', 0.86, 30.0, 0x821d7, false],
@@ -750,10 +798,13 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     for (const [name, scale, phaseOffset, salt, usesPrimaryBask] of turtleSpecs) {
       const root = joint(group, name, glide.x, lakeWaterY - 0.8, glide.z)
       const body = joint(root, `${name} pose`)
-      const drive = batch.alike(`${name} ${seed}`, () => pondTurtle({ ...ctx, random: randomStream(seed ^ salt) }, body, scale))
+      yield
+      const drive = later(`${name} ${seed}`, () => pondTurtleSteps({ ...ctx, random: randomStream(seed ^ salt) }, body, scale))
       const aPose = newAquaticPose()
       const look: FreshwaterLook = { pace: 0.5, submerged: 1, rest: 0, play: 0, curiosity: 0, turn: 0 }
-      const myBask = usesPrimaryBask ? bask : (bask ? {
+      // The turns on the log are half a round apart. Both fit on its
+      // crest in turn, while a broad bank has room for a second spot.
+      const myBask = usesPrimaryBask || log ? bask : (bask ? {
         ...bask,
         x: bask.x - bask.waterDirZ * 0.48,
         z: bask.z + bask.waterDirX * 0.48,
@@ -762,7 +813,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
         evaluatePondTurtlePose(myBask, glide, land, surface, shown, phaseOffset, depth, aPose)
         root.position.set(aPose.x, aPose.y, aPose.z)
         root.rotation.y = aPose.yaw
-        body.rotation.z = aPose.pitch
+        body.rotation.z = log ? THREE.MathUtils.lerp(aPose.pitch, slope, aPose.rest) : aPose.pitch
         body.rotation.x = aPose.roll
         // Its pace stays as it is: the stroke is the clock times the pace, and that clock is a big number (#1148).
         look.submerged = aPose.submerged
@@ -770,12 +821,12 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
         look.play = aPose.play
         look.curiosity = curiosity
         look.turn = turn
-        drive(t, look)
+        drive()(t, look)
         return aPose.submerged
       }
       actors.push({
         passage:new ValleyPassage(dxW), clearance:.51*scale, perch:myBask,
-        root, animate, phase: phaseOffset, range: mobile ? 36 : 68, swimmer: true, radius: 8,
+        root, animate, phase: phaseOffset, roomVisit: true, range: mobile ? 36 : 68, swimmer: true, radius: 8,
         wildlifeId: 'alpine-pond-turtle', wildlifeLabel: 'pond turtles', wildlifeBuffer: 3.4,
         fallbackPos: { x: glide.x, y: lakeWaterY, z: glide.z },
         shieldState: createCreatureShieldState(),
@@ -789,7 +840,8 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     const loonHome = freshwater.loonHome
     const root = joint(group, 'Common loon', loonHome.x, lakeWaterY, loonHome.z)
     const body = joint(root, 'Common loon pose')
-    const drive = batch.alike(`Common loon ${seed}`, () => divingLoon({ ...ctx, random: randomStream(seed ^ 0x931f5) }, body))
+    yield
+    const drive = later(`Common loon ${seed}`, () => divingLoonSteps({ ...ctx, random: randomStream(seed ^ 0x931f5) }, body))
     const loonTrail = wake(root, mobile, 'common loon')
     ripples.push(loonTrail)
     const aPose = newAquaticPose()
@@ -808,12 +860,17 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       look.play = aPose.play
       look.curiosity = curiosity
       look.turn = turn
-      drive(t, look)
+      drive()(t, look)
       return aPose.submerged
     }
     actors.push({
       passage:new ValleyPassage(dxW), clearance:1.05,
-      root, animate, phase: 7.5, range: mobile ? 55 : 95, swimmer: true, radius: 12,
+      root, animate, phase: 7.5, roomVisit: true, range: mobile ? 55 : 95, swimmer: true, radius: 12,
+      // Survey both ends of the wingbeat as well as the longest underwater reach.
+      furthest: [46.52, 46.98, 28].map(t => () => {
+        shown = t - 7.5
+        animate(t, 0, 0, shown, 0)
+      }),
       wildlifeId: 'alpine-common-loon', wildlifeLabel: 'a common loon', wildlifeBuffer: 3.8,
       fallbackPos: { x: loonHome.x, y: lakeWaterY, z: loonHome.z },
       shieldState: createCreatureShieldState(),
@@ -903,7 +960,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
   const shieldVehicleCooldowns = new Map<number, number>()
   const parked: Parked[] = []
   const passing: Parked[] = []
-  const dry = (x:number,z:number) => land(x,z) > lakeWaterY && smallWorld.clear(x,z,.24)
+  const dry = (x:number,z:number) => land(x,z) > lakeWaterY && distW(x,z,pad.x,pad.z) > pad.radius+.24 && (clear?.(x,z,.24) ?? true)
   const waterLane = (depth:number,belly:number,radius:number) => (x:number,z:number,y:number) => {
     const floor=land(x,z)
     return floor <= Math.min(surface(x,z)-depth,y-belly) && (clear?.(x,z,radius) ?? true)
@@ -1394,13 +1451,28 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       root.visible = inRange
       root.userData.level = distance > 4*(smallMid*reach)**2 ? 2 : distance > 4*(smallNear*reach)**2 ? 1 : 0
       if (!root.visible) {
-        unwatch(actor)
+        if (!actor.roomVisit) unwatch(actor)
         if (!actor.swimmer) continue
       }
       // Stay a respectful distance. Passing at speed or closing right in
       // earns no attention. Each visit ends in a long stretch of ordinary life.
-      const crowded = distance < 2.5*2.5
-      const curiosity = attention(actor,simTime,gentle,distance,radius,phase)
+      let guest: WorldPerson | undefined
+      let guestDistance = distance, watching = gentle
+      if (actor.roomVisit) {
+        // The same parked driver gets the same look on both screens. In a
+        // camera-only scene the natural bask and dive schedules run undisturbed.
+        guestDistance = Infinity
+        if (vehicles !== alone) for (const v of vehicles) {
+          const d = dist2W(v.x, v.z, root.position.x, root.position.z) + (v.y - root.position.y) ** 2
+          if (d < guestDistance || d === guestDistance && guest && v.id < guest.id) {
+            guest = v
+            guestDistance = d
+          }
+        }
+        watching = !!guest && fallbackSpeed(guest.id) < 1.4
+      }
+      const crowded = guestDistance < 2.5*2.5
+      const curiosity = attention(actor,simTime,watching,guestDistance,radius,phase)
       let depth = 0
       if (actor.swimmer) {
         if (crowded) {
@@ -1414,7 +1486,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
           else actor.shotUntil = undefined
         }
         if (actor.dive != null) {
-          if (distance < radius*radius && actor.shotUntil == null) actor.resume = undefined
+          if (guestDistance < radius*radius && actor.shotUntil == null) actor.resume = undefined
           else if (actor.shotUntil != null) actor.resume = undefined
           else actor.resume ??= Math.max(actor.dive+12,simTime+3)
         }
@@ -1428,7 +1500,9 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
           }
         }
       }
-      const direction = Math.atan2(-dxW(root.position.z,gazeEye.z),dxW(root.position.x,gazeEye.x))-root.rotation.y
+      const target = guest ?? gazeEye
+      const direction = actor.roomVisit && (!guest || guestDistance >= radius*radius) ? 0
+        : Math.atan2(-dxW(root.position.z,target.z),dxW(root.position.x,target.x))-root.rotation.y
       const turn = actor.way = calmly(actor.way,THREE.MathUtils.clamp(Math.atan2(Math.sin(direction),Math.cos(direction)),-.64,.64),TURN*dt)
       let submerged = animate(shown+phase,curiosity,turn,simTime,depth,people) ?? depth
       const wet = actor.patrol ? patrolWater : actor.perch ? byLog : actor.swimmer ? shallow : otterWater
@@ -1682,7 +1756,22 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
   // Tools without a loading cover expect to leave with fully posed animals.
   if (!warming || worn) yield* bodies.steps()
   update(0)
-  return { update, dispose, creatures: plan, smallCreatures: smallPlan, freshwater }
+  /** `otter`, the grown one, and `otter:1`, the young one, on their own round of the lake: a link's lens swims along with one (#1065). */
+  function whereabouts(animal: string, t: number): Whereabouts | undefined {
+    const { otterHome: home, otterLog: log } = freshwater, which = memberOf(animal, 'otter')
+    if (!home || which === undefined || which > 1) return undefined
+    const at = OTTERS.map(({ phase, scale }) => {
+      const { x, y, z, yaw } = evaluateRiverOtterPose(home, log, land, () => lakeWaterY, t, phase, scale, undefined, newAquaticPose())
+      return { x, y, z, hx: Math.cos(yaw), hz: -Math.sin(yaw), tall: .22 * scale }
+    }), { scale } = OTTERS[which]
+    return {
+      ...at[which], long: 1.28 * scale, herd: [at[1 - which]],
+      // Side on all the way round: a lens that kept looking one way saw the grown one from her nose or her tail a second at a time.
+      film: { back: () => 4.1, sides: [1.2, -1.2, 1.8, -1.8, .7, -.7, 2.5, -2.5], up: .2, shore: home, ...(log ? { wood: [log] } : {}) },
+      about: () => ({ home: home.x, hour: 12, way: [] }), ...(group.visible && Number.isFinite(shown) ? { drawnAt: shown } : {}),
+    }
+  }
+  return { update, dispose, creatures: plan, smallCreatures: smallPlan, freshwater, whereabouts, displaced, ways: () => waysOf(plan, smallPlan, swimPlan), round: () => roundsOf(plan, smallPlan, swimPlan) }
 }
 
 /**
@@ -1693,25 +1782,28 @@ export function faunaFrameOf(data: TerrainData, sampler: HeightSampler): FaunaFr
   return usesGlacialBasinPasses(data) ? sierraBasinFrame(data) : multiLakeFaunaFrame(data.made ?? data, madeWorld(sampler))
 }
 
+/** The name their plan is found ahead by. */
+const VALLEY = 'valley'
+
+/** The ground they plan on, the same for the search ahead and for the making. */
+const valleyOf = ({ data, sampler, clear }: WorldFaunaContext) => ({
+  ground: (x: number, z: number) => sampler.heightAt(x, z), clear, frame: faunaFrameOf(data, sampler),
+  cover: usesGlacialBasinPasses(data) ? worldFaunaCover(sampler) : undefined,
+})
+
 /** Alpine valley deer herd & lakeside residents recipe for `createWorldFauna`. */
 export const ALPINE_FAUNA_RECIPE: WorldFaunaRecipe = {
   id: 'alpine-valley-fauna',
   matches: (data) =>
     isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'fauna:alpine-valley-fauna') &&
     (hasAlpineFaunaHabitat(data) || (hasGlacialBasin(data) && alpineRevision(data.settings) >= 2)),
+  *ahead(ctx) {
+    const { ground, clear, frame, cover } = valleyOf(ctx)
+    yield* planAhead(ctx, VALLEY, () => valleySteps(ground, clear, frame, cover, ctx.lakeHabitat, ctx.data.size, ctx))
+  },
   create(ctx) {
-    const basin = usesGlacialBasinPasses(ctx.data)
-    return alpineFaunaSteps(
-      ctx.game,
-      (x, z) => ctx.sampler.heightAt(x, z),
-      ctx.liquidHeightAt,
-      hasGlacialBasin(ctx.data),
-      ctx.clear,
-      faunaFrameOf(ctx.data, ctx.sampler),
-      basin ? worldFaunaCover(ctx.sampler) : undefined,
-      ctx.lakeHabitat,
-      ctx.data.size,
-    )
+    const { ground, clear, frame, cover } = valleyOf(ctx)
+    return alpineFaunaSteps(ctx.game, ground, ctx.liquidHeightAt, hasGlacialBasin(ctx.data), clear, frame, cover, ctx.lakeHabitat, ctx.data.size, ctx)
   },
 }
 

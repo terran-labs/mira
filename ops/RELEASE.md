@@ -63,15 +63,28 @@ shared heavy slots, not the unit suite, were what made releases slow.
   that needs more than 1,200 s waits for the night under the owner's overnight measurement
   rule (24 December 2026), and a promotion on the day of its beta then shows `LOOK` for it.
 - **Production:** seven checks, once, on the exact beta build: the saved core browser result for
-  the build's commit, the nothing-built-in-play probe with the GL error probe on WebGL 2 (and three
+  the build's commit, the shader and error probe on WebGPU and WebGL 2 (and three
   reports of the same probe: at Ultra, on a trip into a second world, and on a phone page while Auto
   changes level in play, about one minute (#961)), the frame cost tool's error verdict,
   the vehicle switch cost, the latency smoke, the runtime assets check and the reconnect check.
   The tier reads the core browser result and refuses when it is missing, failed or for another
   commit, printing the command that produces it.
+- **Build nothing in view.** Review the late build log on both backends (#1130, #1477).
+  Each line gives the object, request and finish times, neighbouring frames and verdict.
+  A covered request that finishes in play appears too. Only async work on an undrawn object
+  kept out of play until completion may pass. Synchronous work in view, premature draws,
+  visible builds, missing proof and page or graphics errors fail. The `built in play` count
+  covers failures. WebGL repeats the route without per-call error polling for timing.
+  Check every frame from one before each request through one after completion, including
+  any landing frame in that span. Allow at most one interval over 25 ms per span and none
+  over 36 ms. Consecutive intervals over 25 ms fail even across spans. If load exceeds the
+  core count during a timing run with late builds, or WebGL timing sees fewer late builds
+  or undrawn async pipelines than the error pass, the probe prints `UNMEASURED` and exits 3. Run it again on a quiet machine. No receipt
+  can use that result. Zero late builds need no timing sample. The three extra reports
+  retain their advisory role.
 - **A probe that never ends.** `tools/gl-error-probe.mjs` gives up after 40 minutes, prints
-  `GL ERROR PROBE: gave up` and exits 2. In the nothing-built-in-play check that fails the tier, as a
-  shader built in play does. In one of the three reports it reads `LOOK AT THIS: did not finish` and
+  `GL ERROR PROBE: gave up` and exits 2. That fails the required check. In one of the three
+  reports it reads `LOOK AT THIS: did not finish` and
   fails nothing; the Auto report's limit is 4 minutes (#961).
 - **Frame cost: errors block, timings report** (the owner took the timings out of the verdict;
   the coordinator ruled that errors keep blocking; both 24 December 2026, #1103).

@@ -118,13 +118,16 @@ export class FirstWorld {
     try {
       for (;;) {
         this.follow()
-        const turn = this.turn
+        const turn = this.turn, boot = this.boot, waitStart = performance.now()
         const ground = await this.ground()
         // A setting changed while this ground was on its way: ask again, do not generate it here.
         this.follow()
         if (turn === this.turn) {
           const made = await this.inPieces(steps(game, worldSeed.value, ground), turn)
           if (made) {
+            // Count only the request used by the finished world. A lobby tap can discard an earlier one.
+            startupTiming.initialTerrainWaitStartMs = ground?.result ? waitStart : undefined
+            startupTiming.initialTerrainReadyMs = ground?.result ? boot?.readyMs : undefined
             recordStartupPhase('first world behind the lobby', start,
               `${made.pieces} pieces, longest ${made.longest.toFixed(1)} ms, ${dropped} dropped; slowest steps: ${made.slowest.map(s => `${s.part} ${s.ms.toFixed(0)}`).join(', ')}`)
             return made.world

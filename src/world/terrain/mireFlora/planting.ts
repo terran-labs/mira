@@ -15,7 +15,7 @@ import { wrapCoord } from '../../../../shared/wrap'
 import { cavernPoolAt } from '../caves/cavernShape'
 import { fireBaseGround } from '../fireFlora/layout'
 import type { TerrainData } from '../generate'
-import { carried, laidOnce, madeGround, roundStands, standing, type WaterIn } from '../madeGround'
+import { builtOn, carried, keepPlants, laidOnce, madeGround, roundStands, standing, type WaterIn } from '../madeGround'
 import { ROAD_FLAT_HALF } from '../roadConstants'
 import type { HeightSampler } from '../sampler'
 import { SceneryOccupancy } from '../sceneryOccupancy'
@@ -87,7 +87,9 @@ export function mireLaid(now: HeightSampler, water: WaterIn, grottos: readonly S
 
 /** The same, on the ground as it now is. `grottos`: where they were laid (Grottos.laid), so one a stroke has removed shifts nothing. */
 export function mirePlants(now: HeightSampler, water: WaterIn, grottos: readonly Site[]): MirePlants {
-  const laid = mireLaid(now, water, grottos)
+  const laid = mireLaid(now, water, grottos), girth = (p: Plant) => stem(p.kind, p.scale)
+  keepPlants(now.data, 'mire', laid.plants, girth)
+  keepPlants(now.data, 'mire cups', laid.lobes, p => p.radius)
   if (!now.data.made) return laid
   const level: Water = (x, z) => water(x, z, now.data)
   // The trees were planned by the water of level 0, so that is what may flood one: the tide does not.
@@ -98,13 +100,13 @@ export function mirePlants(now: HeightSampler, water: WaterIn, grottos: readonly
       // What floats needs its pool, what is rooted its dry bank.
       if (p.floating) {
         const y = level(p.x, p.z)
-        return poolFits(now, level, p.x, p.z, y, p.scale) ? [y === p.y ? p : { ...p, y }] : []
+        return !builtOn(now.data, p.x, p.z, girth(p)) && poolFits(now, level, p.x, p.z, y, p.scale) ? [y === p.y ? p : { ...p, y }] : []
       }
-      const radius = stem(p.kind, p.scale)
+      const radius = girth(p)
       const rise = carried(now, rest, p.x, p.z, { radius, up: .964, dry: 1.9, road: ROAD_FLAT_HALF + radius + 2, trees: 0 })
       return rise === null ? [] : [rise === 0 ? p : { ...p, y: p.y + rise }]
     }),
-    lobes: standing(now, rest, [...laid.lobes], p => ({ radius: p.radius, up: .985, dry: 2, road: ROAD_FLAT_HALF + p.radius + 2, trees: 2 })),
+    lobes: standing(now, 'mire cups', rest, [...laid.lobes], p => ({ radius: p.radius, up: .985, dry: 2, road: ROAD_FLAT_HALF + p.radius + 2, trees: 2 })),
   }
 }
 
@@ -123,5 +125,5 @@ export function bloomsLaid(now: HeightSampler, water: WaterIn, grottos: readonly
 
 /** The same, on the ground as it now is. */
 export function mireBlooms(now: HeightSampler, water: WaterIn, grottos: readonly Site[]): Blooms {
-  return standing(now, water, bloomsLaid(now, water, grottos), () => ({ radius: 3, up: .98, dry: -.7, road: ROAD_FLAT_HALF + 6, trees: 3 }))
+  return standing(now, 'blooms', water, bloomsLaid(now, water, grottos), () => ({ radius: 3, up: .98, dry: -.7, road: ROAD_FLAT_HALF + 6, trees: 3 }))
 }

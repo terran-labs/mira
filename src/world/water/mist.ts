@@ -159,9 +159,14 @@ export class WaterfallMist {
 
   get coveredMesh() { return waterfallMist.value > 0 ? this.mesh : null }
 
+  /**
+   * A draw of its own ahead of the world's, for falls that are there. The hidden puff of a world without any needs
+   * none: the covered world draw builds its shaders with the rest (Volcanics.precompileMeshes), and a whole extra
+   * draw at the front held everything else back by about 0.6 s on a phone (#1477).
+   */
   drawCovered(draw: (root: THREE.Mesh) => void): void {
     const mesh = this.coveredMesh
-    if (!mesh) return
+    if (!mesh || this.idle) return
     const visible = mesh.visible, side = mesh.material.side
     try {
       mesh.visible = true

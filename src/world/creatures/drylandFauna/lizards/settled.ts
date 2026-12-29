@@ -7,14 +7,15 @@
  * when its own is put back. So no stroke searches the world, a new pond somewhere else moves nobody, and whoever joins
  * finds every court where the others have it. A slope that was dug is a slope nobody rides: the family stays home until it
  * is put back. Every plant is asked for itself whether the ground still takes it, like the rest of the Desert's
- * (madeGround.ts).
+ * (madeGround.ts). A piece a player sets down counts as a stroke on the ground it covers.
  */
 import { worldLavaAltitude } from '../../../../../shared/params'
 import type { SliceStep } from '../../../../core/sliced'
 import { lavaSurfaceAt } from '../../../terrain/lava'
-import { carried, type WaterIn } from '../../../terrain/madeGround'
+import { carried, keepInView, keepPlants, type WaterIn } from '../../../terrain/madeGround'
 import { ROAD_FLAT_HALF } from '../../../terrain/roadConstants'
-import { allOf, asItWasMade, homeSteps, untouchedIn, type Grounds, type HomeRecipe } from '../../home'
+import { pieceGap } from '../../../terrain/scatter'
+import { allOf, asItWasMade, homeSteps, REACH, untouchedIn, type Grounds, type HomeRecipe } from '../../home'
 import type { WorldFaunaContext } from '../../worldFauna'
 import { along, paddleStands, type Fan, type Point, type Slide, type Stands } from './grove'
 import { courtBanks, world, type Site } from './habitat'
@@ -89,6 +90,22 @@ function takes({ sampler }: WorldFaunaContext): (fan: Fan) => boolean {
 const near = (a: { x: number; z: number }, b: { x: number; z: number }, metres: number) => Math.hypot(a.x - b.x, a.z - b.z) < metres
 export const sameSpot = (a: Site, b: Site): boolean => a.x === b.x && a.z === b.z
 
+/** What a piece set down in the world has to be asked against: everything that stands, and what was laid and may come back. */
+function inView({ data }: WorldFaunaContext, laid: Laid, { sites, fans, slides }: Pick<Settled, 'sites' | 'fans' | 'slides'>): void {
+  // Taken away again, a piece may give them back a bank they would rather have than the one they moved to.
+  const passed = laid.sites.flatMap((home, i) => {
+    const banks = [home, ...laid.spare[i]], at = banks.findIndex(bank => sites.some(site => sameSpot(site, bank)))
+    return at < 0 ? banks : banks.slice(0, at)
+  })
+  const grounds = [[laid.sites, laid.slides], [sites, slides], [passed, laid.slides]] as const
+  keepInView(data, 'lizard courts', piece => grounds.some(([homes, rides]) => homes.some(site =>
+    [...courtGround(site), ...approachGround(site), ...(rides.has(site) ? slideGround(site, rides.get(site)!) : [])]
+      .some(([x, z, radius]) => pieceGap(piece, x, z, data.size) < piece.r + radius + REACH))))
+  const plants = [...laid.fans, ...fans]
+  keepPlants(data, 'paddle plants', plants, () => 1.6)
+  keepPlants(data, 'paddle leaves', plants.map(fan => fan.landing), () => .85)
+}
+
 /** All of it as the ground of the moment carries it. The sites are this answer's own; plants that stand are the planned ones. */
 export function settle(ctx: WorldFaunaContext, laid: Laid): Settled {
   const shaped = !!ctx.data.made, untouched = untouchedIn(ctx), stands = (ground: Grounds) => !shaped || allOf(ground, untouched)
@@ -109,6 +126,7 @@ export function settle(ctx: WorldFaunaContext, laid: Laid): Settled {
     sites.push(site)
     if (slide?.plants.every(plant => fans.includes(plant)) && stands(slideGround(here, slide))) slides.set(site, slide)
   }
+  inView(ctx, laid, { sites, fans, slides })
   const rider = laid.sites.find(site => laid.slides.has(site))
   return {
     sites, fans, slides, surf: rider && sites.find(site => site.slot === rider.slot && slides.has(site)),

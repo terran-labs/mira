@@ -10,6 +10,7 @@ import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMar
 import { BOW_RIDE, VISIT, BowRide, Facing, Visit, lookBearing } from '../swim/behave'
 import { newSwimPose, podCentreAt, podPassAt, podPose, type SwimPose } from '../swim/pose'
 import { Sculpt, color, mix } from '../worldFauna/sculpt'
+import { memberOf } from '../meet'
 import { fromEye2, levelAt, nearX, nearZ, newShielded, type SeaCast, type SeaFrame, type SeaStage, type Shielded } from './family'
 import { dolphinJoints, dolphinSkinSteps, type DolphinJoints } from './models/dolphin'
 import { turtleDetail, turtleJoints, turtleSkinSteps, type TurtleJoints } from './models/turtle'
@@ -35,6 +36,10 @@ const TURTLE_MID = 34
 const TURTLE_FAR = 170
 const TURTLE_HALF = 0.55
 const SEAWEED = color(0x4f7a2c), SEAWEED_TIP = color(0x9fb648)
+
+/** How a link shows them, by a lens that goes with one (`MeetFilm`): how far from it on an upright phone and on a wide screen, metres. */
+const DOLPHIN_LENS = { phone: 4.4, wide: 4 }, TURTLE_LENS = { phone: 4, wide: 4 }
+const DOLPHIN_TALL = .45, TURTLE_TALL = .42
 
 /** The force field's fit round each animal: contact radius, then the lit ellipsoid's half axes. */
 const DOLPHIN_FIELD = { radius: 0.7, rx: 1.05, ry: 0.34, rz: 0.32 } as const
@@ -152,6 +157,10 @@ export function* lagoon(stage: SeaStage, initial: TropicSeaPlan): Generator<Slic
         for (const p of people) if (p.id === visit.guest) guest.set(p.x, p.y, p.z)
       }
       const pass = podPassAt(pod, shown)
+      // Curl the flipper as the strand comes into reach and open it as
+      // the strand slips away. Both holders share the transfer in between.
+      const grip = pass ? smoothStep(pass.u / 0.12) * smoothStep((1 - pass.u) / 0.12) : 0
+      const transfer = pass ? smoothStep((pass.u - 0.4) / 0.2) : 0
       for (let m = 0; m < dolphins.length; m++) {
         const d = dolphins[m], member = pod.members[m]
         if (!member) { d.root.visible = false; fields.release(d); continue }
@@ -186,7 +195,7 @@ export function* lagoon(stage: SeaStage, initial: TropicSeaPlan): Generator<Slic
         fields.sync(d, DOLPHIN_FIELD, d.x, pose.y, d.z, pose.yaw, frame, mobile || d2 > 55 * 55)
         d.root.userData.level = levelAt(frame, d2, DOLPHIN_NEAR, DOLPHIN_MID)
         d.d2 = d2
-        const carry = pass ? (pass.from === m ? 1 - smoothStep((pass.u - 0.4) / 0.2) : pass.to === m ? smoothStep((pass.u - 0.4) / 0.2) : 0) : 0
+        const carry = pass?.from === m ? grip * (1 - transfer) : pass?.to === m ? grip * transfer : 0
         // A glance at whoever is being visited, by the one doing the visiting.
         const glance = m === 0 ? 0.3 * visit.weight : 0
         if (glance) visitor.set(d.x + wrapCoord(guest.x - d.x, size), guest.y, d.z + wrapCoord(guest.z - d.z, size))
@@ -224,13 +233,13 @@ export function* lagoon(stage: SeaStage, initial: TropicSeaPlan): Generator<Slic
       const from = pass ? dolphins[pass.from] : undefined, to = pass ? dolphins[pass.to] : undefined
       strand.visible = Boolean(pass && from?.root.visible && to?.root.visible)
       if (pass && from && to && strand.visible) {
-        const u = smoothStep((pass.u - 0.4) / 0.2)
+        const u = transfer
         holdPoint(from, hold0); holdPoint(to, hold1)
         strand.position.set(hold0.x + (hold1.x - hold0.x) * u, hold0.y + (hold1.y - hold0.y) * u, hold0.z + (hold1.z - hold0.z) * u)
         const yaw0 = from.pose.yaw, turn = Math.atan2(Math.sin(to.pose.yaw - yaw0), Math.cos(to.pose.yaw - yaw0))
         strand.rotation.set(0, yaw0 + turn * u, 0.25 * Math.sin(shown * 1.3))
         // Picked up small and let go small: it never pops into a flipper.
-        strand.scale.setScalar(Math.max(0.001, smoothStep(pass.u / 0.12) * smoothStep((1 - pass.u) / 0.12)))
+        strand.scale.setScalar(Math.max(0.001, grip))
         strand.userData.level = Math.max(from.root.userData.level ?? 0, to.root.userData.level ?? 0)
       }
     } else {
@@ -296,6 +305,24 @@ export function* lagoon(stage: SeaStage, initial: TropicSeaPlan): Generator<Slic
       }
     },
     whereabouts(animal, t, current) {
+      const one = memberOf(animal, 'dolphin'), other = memberOf(animal, 'turtle')
+      if (one !== undefined || other !== undefined) {
+        // The links' own names: any of the pod, or any of the turtles, each with its whole round to itself.
+        const round = one !== undefined ? current.dolphins : current.turtles[other!], member = round?.members[one ?? 0]
+        if (!member || !Number.isFinite(t)) return
+        const place = (m: number) => {
+          const { x, y, z, hx, hz } = podPose(round, current.sea, m, t, asked)
+          return { x: wrapCoord(x, data.size), y, z: wrapCoord(z, data.size), hx, hz }
+        }
+        const tall = (one !== undefined ? DOLPHIN_TALL : TURTLE_TALL) * member.scale, at = place(one ?? 0), lens = one !== undefined ? DOLPHIN_LENS : TURTLE_LENS
+        const stop = round.stops[0] ?? { x: round.path.xz[0], z: round.path.xz[1] }
+        return {
+          ...at, y: at.y - tall / 2, tall, long: (one !== undefined ? DOLPHIN_LENGTH : TURTLE_HALF * 2) * member.scale,
+          ...(one !== undefined ? { herd: round.members.map((_, m) => m).filter(m => m !== one).map(place) } : {}),
+          film: { back: aspect => aspect < 1 ? lens.phone : lens.wide, sides: [1.1, -1.1, .8, -.8, 1.5, -1.5], up: other !== undefined ? .7 : .15, shore: { x: wrapCoord(stop.x, data.size), z: wrapCoord(stop.z, data.size) } },
+          about: () => ({ home: at.x, hour: 12, way: [] }),
+        }
+      }
       const pod = animal === 'spinner-dolphins' ? current.dolphins : animal === 'green-turtles' ? current.turtles[0] : undefined
       if (!pod?.members.length || !Number.isFinite(t)) return
       const { x, y, z, hx, hz } = podPose(pod, current.sea, 0, t, asked)

@@ -24,6 +24,10 @@ import { MEET, MEET_LATER, MEET_LEAST, meetReply, meetThrough, type MeetGround }
 import { readLinkStart } from '../../src/world/linkStart'
 import { createCast } from '../../src/world/creatures/cast'
 import { planTropicSea } from '../../src/world/creatures/seaFauna/world'
+import { setActiveWhaleSharks } from '../../src/world/water/whaleSharks/active'
+import type { WhaleSharks } from '../../src/world/water/whaleSharks/WhaleSharks'
+import { familyPositions } from '../../src/world/water/whaleSharks/pose'
+import { waterTime } from '../../src/world/water/seaWaves'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
@@ -31,7 +35,8 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { forestOccupancy } from '../../src/world/terrain/forest'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { sunWhere } from '../../src/world/sky/sunWhere'
-import type { MeetPose } from '../../src/world/Terrain'
+import { wrapDelta } from '../../shared/wrap'
+import type { MeetPose, MeetStart } from '../../src/world/Terrain'
 import { createVehicle } from '../../src/vehicles'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { params, worldLavaAltitude } from '../../shared/params'
@@ -150,7 +155,62 @@ describe('underwater meet link: Tropic whale shark (#1259)', () => {
         expect(hold.held, `${label}: still held after input`).toBe(false)
         expect(released, `${label}: did not release arm`).toBe(1)
       }
+      // The bug: the lens only slid beside her, and once the pod had turned her tail blade filled the middle of the picture from top to
+      // bottom (27 December 2026). From the first picture on, for a minute, at moments all through her round.
+      const wrong: string[] = []
+      let bent = 0, slid = 0, looks = 0, narrowest = Infinity
+      for (const [label, aspect] of [['desktop', 1.6], ['phone', 390 / 844]] as const) for (let i = 0; i < 12; i++) {
+        const now = T + i * 211, say = `${label}, ${i}`, start = meetReply('whale-shark', ask, now, ground, aspect) as MeetStart | undefined, pose = start?.pose, car = start?.position
+        if (!start || !pose?.turn || !car) { wrong.push(`${say}: no lens that turns with her`); continue }
+        const who = start.follow ?? 'whale-shark', first = ask(now + MEET_LATER, who)!
+        let lens: MeetPose = pose, freed = 0
+        const bad = new Map<string, number>(), note = (what: string, s: number) => { if (!bad.has(what)) bad.set(what, s) }
+        const hold = linkCameraHold({ armHeld: true, holdArm() {}, holdLine() {}, releaseArm() { freed++ }, holdPose(p) { if (p) lens = { ...p } } }, () => data.size, {
+          ground: ground.heightAt, ceiling: () => sea - .3, clear: ground.clear,
+        })
+        hold.take({ heading: start.heading, pose, animal: start.animal }, 0)
+        const nose = (eye: { x: number; z: number }, at: { x: number; z: number; hx: number; hz: number }) => {
+          const dx = wrapDelta(at.x, eye.x, data.size), dz = wrapDelta(at.z, eye.z, data.size)
+          return Math.acos(Math.max(-1, Math.min(1, (dx * at.hx + dz * at.hz) / Math.hypot(dx, dz))))
+        }
+        for (let f = 0; f <= 1200; f++) {
+          const at = ask(now + MEET_LATER + f / 20, who)!
+          hold.step(.05, 1, car.x, car.z, false, at)
+          if (!hold.held || freed) { note('let go', f / 20); break }
+          if (f % 10) continue
+          looks++
+          bent = Math.max(bent, Math.acos(Math.max(-1, Math.min(1, at.hx * first.hx + at.hz * first.hz))))
+          // Where the lens would be that only slid along with her.
+          slid = Math.max(slid, nose({ x: pose.x + wrapDelta(first.x, at.x, data.size), z: pose.z + wrapDelta(first.z, at.z, data.size) }, at))
+          // Seen from off her nose to a little behind abreast, a body is never one fin: at least half its length shows.
+          const off = nose(lens, at)
+          narrowest = Math.min(narrowest, Math.sin(off))
+          if (off > 1.9 || Math.sin(off) < .5) note(`seen from ${off > 1.9 ? 'behind' : 'before'} her${ground.clear?.(lens.x, lens.z, 3) === false ? ', a rock beside the lens' : ''}`, f / 20)
+          if (Math.hypot(wrapDelta(lens.x, car.x, data.size), wrapDelta(lens.z, car.z, data.size)) < 2.2) note('the lens is in the vehicle', f / 20)
+          if (lens.y > sea - .29) note('the lens is out of the water', f / 20)
+        }
+        // Each fault once, with the second it begins, so that every moment is told of.
+        for (const [what, s] of bad) wrong.push(`${say}: ${what} after ${s} s`)
+      }
+      console.info('[whale shark] looks, her own turn, a sliding lens off her nose at the worst, least share of her length', looks, bent.toFixed(2), slid.toFixed(2), narrowest.toFixed(2))
+      expect(wrong).toEqual([])
+      expect(slid, 'she never turned her tail to a lens that slides, so this proves nothing').toBeGreaterThan(1.9)
+
+      // A shark that is drawn off its timetable, round somebody's car, takes the lens along, and the start stays by the timetable (#1426).
+      const plan = seaPlan.whaleSharks!, planned = ask(T)!
+      let aside = 0
+      const drawing = { currentPlan: () => plan, mapPositions: (fi: number) => familyPositions(plan, fi, waterTime()).map(p => ({ ...p, x: p.x + aside, y: p.y - aside / 4, yaw: Math.atan2(planned.hx, planned.hz) })) }
+      expect(planned.drawn?.(), 'a place although nothing is drawn').toBeUndefined()
+      setActiveWhaleSharks(drawing as unknown as WhaleSharks)
+      const on = ask(T)!.drawn!()!
+      expect(Math.hypot(on.x - planned.x, on.y - planned.y, on.z - planned.z), 'the drawn shark is not where its timetable has it').toBeLessThan(.05)
+      aside = 4
+      const off = ask(T)!, aroundCar = off.drawn!()!
+      expect(aroundCar.x - on.x).toBeCloseTo(4, 5)
+      expect(aroundCar.y).toBeLessThan(on.y)
+      expect([off.x, off.y, off.z]).toEqual([planned.x, planned.y, planned.z])
     } finally {
+      setActiveWhaleSharks(null)
       fauna?.dispose()
     }
   }, 120_000)
@@ -177,5 +237,5 @@ describe('underwater meet link: Tropic whale shark (#1259)', () => {
       expect(Math.hypot(end.x, end.z), `${kind}: drifted laterally`).toBeLessThan(0.5)
       expect(Math.abs(end.y - startY), `${kind}: rose off seabed`).toBeLessThan(0.5)
     }
-  }, 30_000)
+  })
 })

@@ -68,5 +68,6 @@ it.each([...worlds, { name: 'alpine as older worlds keep it', id: 'alpine', fres
     }
     expect(lost, 'plants the stroke took away').toBe(0)
     expect(left, 'plants left by a clear stroke').toBe(0)
-    expect(after - before, `plants the stroke added to ${before}`).toBeGreaterThan(70)
+    // How thick a stroke sows is tuned (scatterDensity). That anybody sees it is not.
+    expect(after, `plants after the strokes, ${before} before`).toBeGreaterThan(before * 1.2)
   })

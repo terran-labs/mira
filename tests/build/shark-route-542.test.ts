@@ -10,12 +10,14 @@ import type { Game } from '../../src/core/Game'
 import { applyPlanet } from '../../src/world/planets'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
-import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { openGround } from './homeGround'
 import { SCULPT } from '../../src/world/terrain/sculpt'
 import { seaFrozen } from '../../src/world/terrain/seaIce'
 import { currentTerrainSettings, worldSeaKind } from '../../src/world/terrain/settings'
 import { mountWhaleSharks } from '../../src/world/water/whaleSharks/mount'
 import type { WhaleSharkPlan } from '../../src/world/water/whaleSharks/plan'
+import { passagesOf } from '../../src/world/water/seaPassages'
 import { newPose, whaleSharkPose } from '../../src/world/water/whaleSharks/pose'
 import { planWorldWhaleSharks, replanWhaleSharksSteps, whaleSharkOptions } from '../../src/world/water/whaleSharks/world'
 
@@ -27,8 +29,7 @@ function world(planet: string, seed: number) {
   const settings = { ...currentTerrainSettings() }
   const make = (hill?: { x: number; z: number; r: number; a: number }): TerrainData => {
     const data = generateTerrain(seed, settings, hill ? { sculpt: [{ t: SCULPT.raise, ...hill }], made: true } : {})
-    if (data.made) sealSeam(data.made)
-    sealSeam(data)
+    openGround(data)
     return data
   }
   const sea = { sea: seaLevel(), seaKind: worldSeaKind.value, frozen: seaFrozen() }, options = whaleSharkOptions(), before = make()
@@ -71,6 +72,19 @@ it.each([['alpine', 7], ['archipelago', 7]] as const)('%s: a hill inland leaves 
   expect(now.families).toEqual(planWorldWhaleSharks(shoal, sea, options).families)
   // On Alpine's route the shoal stands in the way, so a route that never changed would be a fault.
   if (planet === 'alpine') expect(now.families).not.toEqual(plan.families)
+}, 60_000)
+
+it('keeps the small swimmers out of the sharks\' lane for whoever comes to a world with a house in it', () => {
+  const { sea, options, before, plan } = world('archipelago', 7), at = inland(before, sea.sea), lane = passagesOf(before)
+  expect(lane).toBeDefined()
+  const withHouse = () => ({ ...before, built: [{ ...at, x2: at.x, z2: at.z, r: 7 }] })
+  // Whoever comes now, and whoever saw it go up. The second has the plan ready for the next who asks.
+  const arriving = withHouse(), there = withHouse()
+  expect(planWorldWhaleSharks(arriving, sea, options).families).toEqual(plan.families)
+  expect(passagesOf(arriving)).toEqual(lane)
+  expect(drain(replanWhaleSharksSteps(plan, before, there, sea, options))).toBe(plan)
+  expect(passagesOf(there)).toEqual(lane)
+  expect(planWorldWhaleSharks(there, sea, options)).toBe(plan)
 }, 60_000)
 
 it('the sharks swim on by the old routes until the new ones are ready', async () => {

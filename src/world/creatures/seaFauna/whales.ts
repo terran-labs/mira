@@ -24,9 +24,12 @@ import { tropicWhaleSteps } from './models/tropicWhale'
 import { whaleLight } from './models/tropicWhaleLight'
 import { seaSkin } from './skin'
 import { findWhaleSite, findWhaleSiteSteps, WHALE_REACH, type WhaleSite } from './whaleSite'
+import { whaleSeat } from './whaleSeat'
 import { WhaleVisitor } from './whaleVisitor'
 import { WHALE_NOTICE, WhaleSky, WhaleWatch, watchClock } from './whaleWatch'
 import { WhaleBreath } from './whaleBreath'
+import { WhaleSong } from './whaleSong'
+import { illuminateSong, prepareSongRings, quietSea } from './songRings'
 import type { SeaCast, SeaStage } from './family'
 import type { TropicSeaPlan } from './world'
 
@@ -48,7 +51,7 @@ type WhaleSkin = ReturnType<typeof skinOf>
 /** One whale's skin, and the speck of it that is drawn under the cover. Her body is sculpted later. */
 function skinOf(top: THREE.Group, mobile: boolean, seed: number, index: number, sun: THREE.Node<'vec3'>) {
   const batch = new FaunaBatch(), palette = seaSkin(mobile), age = index === 2 ? 'calf' : 'adult'
-  const runoff = uniform(0), water = { height: surfaceOffsetNode(positionWorld).y, runoff, sun }
+  const runoff = uniform(0), water = { height: surfaceOffsetNode(positionWorld).y, runoff, sun, song: uniform(0) }
   const light = whaleLight(palette.fur, palette.polished, seed, age, water)
   batch.standIn(top, palette.fur, palette.polished, false, WHALE_BONES)
   return { batch, palette, seed, index, age, runoff, water, light } as const
@@ -80,6 +83,7 @@ function familySteps(data: TerrainData, top: THREE.Group, mobile: boolean, water
     const length = tropicWhaleLength.value
     const site = yield* findWhaleSiteSteps(data, water, length)
     yield
+    yield* prepareSongRings()
     const sun = uniform(new THREE.Vector3())
     const mist = new WhaleBreath(top, mobile, subSeed(data.seed, 10894), true)
     const skins: WhaleSkin[] = []
@@ -104,6 +108,8 @@ export class GreatWhales {
   /** Their bodies. Sculpting three of them takes a phone a tenth of a second, so it is done while the entry's shaders compile (#1113). */
   readonly bodies: LateJob
   private sky = new WhaleSky()
+  private readonly phrase = new WhaleSong()
+  song: WhaleSong | null = null
   private readonly sun
   private readonly mist: WhaleBreath
   private readonly head = new THREE.Vector3()
@@ -169,6 +175,8 @@ export class GreatWhales {
 
   hide() {
     this.planned = false
+    this.song = null
+    if (activeTropicWhales() === this) quietSea()
     this.mist.clear()
     for (const a of this.family) { a.root.visible = false; a.batch.sync() }
   }
@@ -185,6 +193,13 @@ export class GreatWhales {
     this.planned = true
     this.mist.clear()
     const sea = water.sea, sky = this.sky.at(site, size, t)
+    this.song = this.phrase.at(site, size, t)
+    if (this.song) this.song.y = this.song.other.y = sea
+    let glow = 0
+    if (activeTropicWhales() === this) {
+      if (this.song) glow = illuminateSong(this.song, eye, sea, size, vehicles)
+      else quietSea()
+    }
     this.sun.value.fromArray(this.sky.sun)
     for (const a of this.family) {
       const { root, model, watch, batch, voice, aim, runoff } = a
@@ -204,6 +219,7 @@ export class GreatWhales {
       pos.y += lift
       root.visible = watch.clear && distance < 360 * range
       if (root.visible) {
+        this.skins[watch.index].water.song.value = this.song?.singer === watch.index ? glow : 0
         runoff.value = watch.runoff
         model.root.position.y = -lift
         model.root.scale.setScalar(scale)
@@ -269,7 +285,7 @@ export class GreatWhales {
   }
 
   whereabouts(animal: string, t: number, water: SwimSea): Whereabouts | undefined {
-    const index = animal === 'great-whales' ? 0 : animal === 'great-whale-calf' ? 2 : -1
+    const index = animal === 'great-whales' || animal === 'great-whale' ? 0 : animal === 'great-whale-calf' ? 2 : -1
     if (index < 0 || !Number.isFinite(t)) return
     const site = water === this.water && this.length === tropicWhaleLength.value
       ? this.site : findWhaleSite(this.data, water, tropicWhaleLength.value)
@@ -277,7 +293,11 @@ export class GreatWhales {
     const { position, turn } = this.forecast(index, site, water.sea, t)
     const h = new THREE.Vector3(1, 0, 0).applyQuaternion(turn).setY(0).normalize()
     const size = this.data.size
-    return { x: wrapCoord(position.x, size), y: position.y, z: wrapCoord(position.z, size), hx: h.x, hz: h.z }
+    return {
+      x: wrapCoord(position.x, size), y: position.y, z: wrapCoord(position.z, size), hx: h.x, hz: h.z,
+      // The link's own name: at night one of the two adults is always up, and by day they rise only to a visitor.
+      ...(animal === 'great-whale' ? { about: () => ({ home: site.x, hour: 23, way: [], seat: (at: number) => whaleSeat(site, size, water.sea, at) }) } : {}),
+    }
   }
 
   /** The map, Search and a pinned guide share one adult. Near the
@@ -312,12 +332,17 @@ export class GreatWhales {
     }
   }
 
-  voices(emit: (voice: WhaleVoice) => void) {
-    for (const a of this.family) if (a.root.visible) emit(a.voice)
+  voices(emit: (voice: WhaleVoice, member: number) => void) {
+    for (const a of this.family) if (a.root.visible) emit(a.voice, a.watch.index)
   }
 
   dispose() {
     this.planned = false
+    this.song = null
+    if (activeTropicWhales() === this) {
+      quietSea()
+      setActiveTropicWhales(null)
+    }
     this.bodies.drop()
     this.mist.dispose()
     for (const a of this.skins) { a.batch.dispose(); a.palette.dispose() }
@@ -331,6 +356,7 @@ export function* greatWhales(stage: SeaStage, plan: TropicSeaPlan): Generator<Sl
   const built = yield* familySteps(stage.data, stage.group, stage.mobile, plan.sea)
   const family = new GreatWhales(stage.data, stage.group, stage.mobile, plan.sea, stage.game, built)
   const eye = new THREE.Vector3()
+  quietSea()
   setActiveTropicWhales(family)
   return {
     update({ t, dt, view, vehicles }, current) {
@@ -341,9 +367,6 @@ export function* greatWhales(stage: SeaStage, plan: TropicSeaPlan): Generator<Sl
     meshes: () => family.warmMeshes(stage.game.camera),
     later: [family.bodies],
     hide: () => family.hide(),
-    dispose() {
-      if (activeTropicWhales() === family) setActiveTropicWhales(null)
-      family.dispose()
-    },
+    dispose: () => family.dispose(),
   }
 }

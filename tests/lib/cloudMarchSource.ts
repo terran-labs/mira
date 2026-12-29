@@ -22,7 +22,7 @@ export interface FrameValue { value: unknown; update(frame: { renderId: number }
  * The cloud march as Cinematic builds it, through three's own shader builder. `clouds` adds to what the world tells the march.
  * That object is handed back, for a test to change as the game does, with the numbers the march reads anew each frame.
  */
-export function marchSource(Builder: typeof THREE.WGSLNodeBuilder | typeof THREE.GLSLNodeBuilder, f16: boolean, options: { skySun?: boolean; groundLight?: boolean } = {}, clouds: Record<string, unknown> = {}): { vertex: string; fragment: string; clouds: Record<string, unknown>; perFrame: FrameValue[] } {
+export function marchSource(Builder: typeof THREE.WGSLNodeBuilder | typeof THREE.GLSLNodeBuilder, f16: boolean, options: { skySun?: boolean; groundLight?: boolean; shape?: number; softEdge?: boolean; steps?: number } = {}, clouds: Record<string, unknown> = {}): { vertex: string; fragment: string; clouds: Record<string, unknown>; perFrame: FrameValue[] } {
   const camera = { projInv: uniform(new THREE.Matrix4()), camWorld: uniform(new THREE.Matrix4()), camPos: uniform(new THREE.Vector3(0, 6, 0)) }
   const source = {
     sunDirection: new THREE.Vector3(0.4, 0.6, 0.7).normalize(), sunColor: new THREE.Color(1, 0.98, 0.95), horizonColor: new THREE.Color(0.5, 0.7, 0.95),

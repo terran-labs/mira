@@ -29,6 +29,10 @@ import { MEET_LATER, meetAnimal } from '../../src/world/creatures/meet'
 import { WildlifeMarks } from '../../src/ui/wildlifeMarks'
 import { forEachWildlifeNear, wildlifeCompanyAt } from '../../src/world/wildlifeRegistry'
 import { sharedTerrain } from './sharedTerrain'
+import { onPlanetDay } from './planetDay'
+
+// His round is planned by Alpine's own day, as the page binds it, and not by the 720 s a fresh page has on Fire.
+onPlanetDay('alpine')
 
 function edge(seed = 373048) {
   const alpine = planetById('alpine')!

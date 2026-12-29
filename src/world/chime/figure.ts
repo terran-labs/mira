@@ -1,7 +1,8 @@
 /**
  * The Chime's writing (issue 1095): the figure a sung note shakes into ash on a glass plate.
  *
- * Nothing here is drawn by hand. A square membrane with free edges has a ladder of resonances, each
+ * The court's three outer drums use circular modes (drum.ts). The other plates
+ * use a square membrane with free edges. It has a ladder of resonances, each
  * with a pattern of still lines (the figures Chladni found with sand and a violin bow). A note
  * drives every resonance by how close it is in pitch, and the plate's motion is their sum. Ash
  * leaves the glass that moves and stays on the glass that is still, so the figure is where that
@@ -11,8 +12,9 @@
  * The figure is a pure function of the plate's tuning and the frequencies, in plain arithmetic,
  * so the same note writes the same sign on every device and for every player in a room.
  *
- * No imports: the laboratory, the world and the tests share this file.
+ * The laboratory, the world and the tests share this file.
  */
+import { GRID, driveDrum, drumMotion, type DrumVoice } from './drum'
 
 /** A note driving a plate: a plain frequency and how loud it is, 0..1. */
 export interface PlateNote { hz: number; gain: number }
@@ -33,7 +35,7 @@ const RESONANCE_Q = 30
 export interface PlateMode { n: number; m: number; s: number; hz: number }
 
 /** A plate's tuning: its resonances and the range of pitch it answers without folding. */
-export interface PlateTuning { seed: number; modes: readonly PlateMode[]; lo: number; hi: number }
+export interface PlateTuning { seed: number; modes: readonly PlateMode[]; lo: number; hi: number; drum?: DrumVoice }
 
 /**
  * What the ash does for a set of notes. `data` holds, for each of `count` notes, the two
@@ -111,6 +113,11 @@ export function figureFor(tuning: PlateTuning, notes: readonly PlateNote[] | nul
   const data = new Float64Array(MAX_NOTES * NOTE_STRIDE)
   const modes = tuning.modes
   let key = `${tuning.seed}`
+  if (tuning.drum && kept.length === 1) {
+    const { index, pitch } = tuning.drum
+    driveDrum(data, tuning.drum, kept[0].hz)
+    return { key: `${key}|drum:${index}:${pitch}:${kept[0].hz}`, count: 1, data }
+  }
   for (let i = 0; i < kept.length; i++) {
     const { hz, gain } = kept[i]
     key += `|${hz}:${gain}`
@@ -149,6 +156,13 @@ export function figureFor(tuning: PlateTuning, notes: readonly PlateNote[] | nul
  */
 export function energyAt(figure: Figure, x: number, y: number): number {
   const d = figure.data, px = Math.PI * x, py = Math.PI * y
+  if (d[0] < 0) {
+    const u = Math.max(0, Math.min(1, x)) * GRID, v = Math.max(0, Math.min(1, y)) * GRID
+    const i = Math.min(GRID-1, Math.floor(u)), j = Math.min(GRID-1, Math.floor(v))
+    const row = (k: number) => drumMotion(d, k) * (1 - (u-i)) + drumMotion(d, k+1) * (u-i)
+    const at = j * (GRID+1) + i
+    return (row(at) * (1 - (v-j)) + row(at+GRID+1) * (v-j)) ** 2
+  }
   let moved = 0
   for (let i = 0; i < figure.count; i++) {
     const o = i * NOTE_STRIDE
@@ -199,8 +213,6 @@ export function grainHomes(count: number, seed: number): Float32Array {
   return out
 }
 
-/** Samples across the plate for the settling walk. Fine enough for MODE_CAP lines. */
-const GRID = 96
 const cosTable = new Float64Array((MODE_CAP + 1) * (GRID + 1))
 for (let k = 0; k <= MODE_CAP; k++) for (let i = 0; i <= GRID; i++) cosTable[k * (GRID + 1) + i] = Math.cos(k * Math.PI * i / GRID)
 const energyGrid = new Float64Array((GRID + 1) * (GRID + 1))
@@ -234,7 +246,9 @@ export function settleGrains(figure: Figure, homes: Float32Array, out?: Float32A
   }
   const d = figure.data, W = GRID + 1
   energyGrid.fill(0)
-  for (let n = 0; n < figure.count; n++) {
+  if (d[0] < 0) {
+    for (let i = 0; i < energyGrid.length; i++) energyGrid[i] = drumMotion(d, i)
+  } else for (let n = 0; n < figure.count; n++) {
     const o = n * NOTE_STRIDE
     const n1 = d[o] * W, m1 = d[o + 1] * W, n2 = d[o + 2] * W, m2 = d[o + 3] * W
     const c1 = d[o + 4], c2 = d[o + 5], s1 = d[o + 6], s2 = d[o + 7]

@@ -19,14 +19,14 @@
  *    outer boundary loop carries only the 4 m corners. A finer clipmap ring has vertices between
  *    those corners, so the drawn mesh runs on under the ground there (`borderStrip`, #1383).
  *
- * Flooded/liquid caverns (submerged sea/lake caves, coastal tide-grottos, magma-pool chambers, and
- * spring outlets) remain on their carved heightfield path so `liquidBodyAt`, water/lava buoyancy,
- * underwater fog, and `#572` spring outlets stay untouched. `setRealHoleTrial` remains available for
+ * Flooded/liquid caverns (submerged sea/lake caves, coastal tide-grottos and magma-pool chambers)
+ * remain on their carved heightfield path so `liquidBodyAt`, water/lava buoyancy and
+ * underwater fog stay untouched. `setRealHoleTrial` remains available for
  * explicit cavern selection, stacked-crossing test fixtures, or opt-out in tests.
  */
 import type { TerrainData } from '../generate'
 import { wrapDelta } from '../../../../shared/wrap'
-import { CAVERN_REACH, FLOOR_LIFT, type CavernPlacement, type RockSample, springBed, floorAt, isSpringOutlet, planDistance, rockField, toLocal } from './cavernShape'
+import { CAVERN_REACH, FLOOR_LIFT, type CavernPlacement, type RockSample, springBed, floorAt, planDistance, rockField, toLocal } from './cavernShape'
 import { isSeaCavern } from './seaCaveLayout'
 import type { InsetCells } from './cavernVolume'
 
@@ -43,12 +43,11 @@ export function realHoleTrial(): RealHoleTrial | null {
 
 /**
  * Whether a cavern placement is eligible for default-ON real cut terrain openings (#705).
- * Excludes spring outlets (carved river channel / `#572` pilot), sea/lake caves & coastal
+ * Excludes sea/lake caves & coastal
  * tide-grottos (flooded floors where `liquidBodyAt` reads `data.heights`), and volcano chambers
  * containing interior magma pools.
  */
 export function isRealHoleEligible(c: CavernPlacement): boolean {
-  if (isSpringOutlet(c)) return false
   if (isSeaCavern(c)) return false
   if (c.magmaPool) return false
   return true
@@ -523,7 +522,7 @@ export function applyRealHoleOpenings(data: TerrainData): RealHoleState | null {
   if (chosen.length === 0) return null
 
   // Collect non-chosen caverns so restoring a real-hole cavern's pre-carve patch never overwrites
-  // a cell carved by an adjacent sea cave, tide grotto, magma-pool chamber, or spring outlet.
+  // a cell carved by an adjacent sea cave, tide grotto or magma-pool chamber.
   const carvedOthers: CavernPlacement[] = []
   for (let i = 0; i < data.caverns.length; i++) {
     if (!chosenSet.has(i)) carvedOthers.push(data.caverns[i])

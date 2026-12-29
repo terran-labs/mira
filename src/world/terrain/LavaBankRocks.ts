@@ -32,6 +32,8 @@ import { lodDitherKeep } from '../lod/lodFadeNode'
 import { LodRing } from '../lod/lodRing'
 import { lodLevelMesh, type LodLevelMesh, placeLod, uploadLod } from '../lod/lodInstances'
 import { lodEdge, LodField, lodViewFactor, registerLodKind, solidMask } from '../lod/lodTransitions'
+import type { TerrainData } from './generate'
+import { builtOn, keepPlants } from './madeGround'
 import { hash2 } from './noise'
 import { type GroundTiles, sameValue } from './groundTiles'
 import { BANK_LOOKS, type BankDisc, type BankSources, type BankStrip, bankGround, bankStyleNow } from './lavaBanks'
@@ -67,6 +69,8 @@ export interface BankGround {
   roadDistanceAt(x: number, z: number): number
   /** True where no stone may lie, such as in a cave's mouth or lane (#705). */
   blocked?(x: number, z: number): boolean
+  /** The world the banks are in, where a player's pieces may stand on them. */
+  world?: TerrainData
 }
 
 /** One stone: where it stands, how it is turned and sized, and its rank (it draws while rank < share). */
@@ -99,14 +103,17 @@ const laneAt = (x: number, z: number, side: number): number => hash2(Math.round(
 
 /**
  * Every stone of a world's banks. Deterministic in the sources and the seed: the same world
- * plants the same stones. `out` is appended to and returned.
+ * plants the same stones.
  *
  * A stone's numbers come from its own bank and its step along it, never from how many were laid before
- * it (#542): a hollow dug at one river must not turn over the stones of every other.
+ * it (#542): a hollow dug at one river must not turn over the stones of every other. A stone one of the
+ * player's pieces stands on is left out.
  */
-export function plantBankStones(sources: BankSources, ground: BankGround, seed: number, out: BankStone[] = []): BankStone[] {
+export function plantBankStones(sources: BankSources, ground: BankGround, seed: number): BankStone[] {
+  const out: BankStone[] = []
   for (const bank of [...sources.strips, ...sources.discs]) drain(plantBank(bank, ground, seed, out))
-  return out
+  if (ground.world) keepPlants(ground.world, 'lava stones', out, lies)
+  return out.filter(stone => !underPiece(ground.world, stone))
 }
 
 /** A river's banks or a pool's. */
@@ -216,6 +223,12 @@ function* plantBank(bank: Bank, ground: BankGround, seed: number, out: BankStone
     }
   }
 }
+
+/** How far a stone reaches over the ground. */
+const lies = (stone: BankStone): number => Math.max(stone.sx, stone.sz)
+
+/** Whether one of the player's pieces stands where this stone would lie. */
+const underPiece = (world: TerrainData | undefined, stone: BankStone): boolean => !!world?.built && builtOn(world, stone.x, stone.z, lies(stone))
 
 /** A smooth welded blob: an icosphere pushed about by a few broad lumps, flat underneath. */
 export function bankStoneGeometry(detail: number): THREE.BufferGeometry {
@@ -356,7 +369,8 @@ export class LavaBankRocks {
    * one frame on a phone (#542).
    */
   *rebuildSteps(sources: BankSources, ground: BankGround, seed: number, moved: GroundTiles | null): Generator<SliceStep, void> {
-    const banks: typeof this.banks = [], planted: BankStone[] = []
+    const banks: typeof this.banks = []
+    let planted: BankStone[] = []
     for (const bank of [...sources.strips, ...sources.discs]) {
       let now = moved && !bankMoved(bank, moved) ? this.banks.find(b => sameValue(b.bank, bank)) : undefined
       if (!now) yield* plantBank(bank, ground, seed, (now = { bank, stones: [] }).stones)
@@ -364,6 +378,9 @@ export class LavaBankRocks {
       for (const stone of now.stones) planted.push(stone)
       yield
     }
+    // The banks keep every stone, so one comes back when the piece over it is taken down.
+    if (ground.world) keepPlants(ground.world, 'lava stones', planted, lies)
+    if (ground.world?.built) planted = planted.filter(stone => !underPiece(ground.world, stone))
     const byBlock = new Map<number, { bx: number; bz: number; list: BankStone[] }>()
     for (const s of planted) {
       const bx = Math.floor(s.x * INV_ROCK_BLOCK), bz = Math.floor(s.z * INV_ROCK_BLOCK)

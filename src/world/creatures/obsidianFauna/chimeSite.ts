@@ -10,6 +10,7 @@ import { nearChime } from '../../chime/arrival'
 import { chimePlates } from '../../chime/params'
 import { CHIME_RADIUS, CHIME_STEP, CHIME_STRIDES, type SingerPlace } from '../../chime/singer'
 import { Choir } from '../../chime/choir'
+import { bindCourtView } from '../../chime/courtView'
 import { chimeSites, singerPlace, type ChimeSite } from '../../chime/sites'
 import type { TerrainData } from '../../terrain/generate'
 import { sameValue } from '../../terrain/groundTiles'
@@ -48,7 +49,7 @@ export const CHIME_CAST: CastFamily = {
   matches: data => isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'fauna:chime'),
   *create(ctx) {
     const place = singerPlace(ctx.data.made ?? ctx.data)
-    if (!place) return { update() {}, dispose() {} }
+    if (!place) return { update() {}, dispose() {}, round: () => undefined }
     // A brush stroke never moves its home (chime/sites.ts). The ground carries it and its choir up or down, or puts them
     // away until it is mended, and the bodies stay: made again in play, they would build their shaders in view (#542).
     const court = chimeSites(ctx.data.made ?? ctx.data)[place.site]
@@ -61,6 +62,7 @@ export const CHIME_CAST: CastFamily = {
     mounted.settle(now.y, now.site)
     return Object.assign(mounted, {
       stays: (later: WorldFaunaContext) => sameValue(home(later.data), now),
+      round: () => now,
       reseat(later: WorldFaunaContext) {
         now = home(later.data)
         mounted.settle(now.y, now.site)
@@ -89,7 +91,8 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
   let guard: ReturnType<typeof guardBodies> | undefined
   let respond: ReturnType<typeof chimeEncounter>
   let cancelWarm: (() => void) | undefined
-  function attach(actor: Chime) {
+  function attach(actor: Chime, seat = 0) {
+    if (choir) bindCourtView(game, choir.site, actor.object, choir.seats[seat])
     game.scene.add(actor.object)
     markStaticCurveTree(actor.object)
     registerAcrossWater(actor.object, 'above')
@@ -132,7 +135,7 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
       residents.push({ root: field, bounds: actor.shieldBounds() })
     }
     guard = guardBodies(game, residents, size, mobile)
-    for (const { actor } of ensemble) attach(actor)
+    for (const [i, { actor }] of ensemble.entries()) attach(actor, i + 1)
     // All ages share the caller's skin and crest pipelines.
     if (!callerCovered && game.backend === 'webgpu' && game.worldInView) cancelWarm = game.warmHiddenMeshes([...singer.warmMeshes(game.camera)])
   })())

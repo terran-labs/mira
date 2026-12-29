@@ -52,6 +52,9 @@ it.each(seeds)('seats the whole family by dusk regardless of join time on %i', s
     expect(visitors.length).toBeGreaterThanOrEqual(3)
     // A visitor who joins during lunch must find everyone on their own
     // seat inside. Nobody turns back until the whole file is in the hall.
+    // The evening's walks to the ice harp come after all of this and have their own test (#1437).
+    const player = plans.harp?.player, tune = new Set([player?.out.path, player?.back.path, player?.face?.path])
+    const own = (i: number) => group.members[i].legs.filter(l => !tune.has(l.path))
     const inHall = group.cycle + plans.campRest!.arrive / 2 - group.phase
     const occupied = new Set<number>()
     let latest = 0, earliest = Infinity
@@ -69,7 +72,7 @@ it.each(seeds)('seats the whole family by dusk regardless of join time on %i', s
     expect(hero).toBeDefined()
     expect(starts.length).toBe(MAX_ROOM_PLAYERS)
     for (const i of visitors) {
-      const legs = group.members[i].legs.filter(l => !l.still)
+      const legs = own(i).filter(l => !l.still)
       expect(legs).toHaveLength(2)
       const [out, back] = legs, pose = newCreaturePose(2)
       creaturePose(plans.yetiPlan, 0, i, inHall, access.floorAt, pose)
@@ -95,11 +98,12 @@ it.each(seeds)('seats the whole family by dusk regardless of join time on %i', s
     expect(earliest).toBeGreaterThan(latest)
     // Every waiting disc must be outside every other transfer, including
     // the outside bend for a parked truck. Check segments, not just samples.
-    const file = group.members.flatMap((m, i) => {
+    const file = group.members.flatMap((_, i) => {
       if (trip.includes(i)) return []
-      const into = m.legs.find(l => !l.still && l.to === group.stops.length - 1)
+      const mine = own(i)
+      const into = mine.find(l => !l.still && l.to === group.stops.length - 1)
       if (!into) return []
-      return [{ i, into, leave: m.legs[0], last: m.legs.at(-1)!, wait: { x: into.path.x[0], z: into.path.z[0] } }]
+      return [{ i, into, leave: mine[0], last: mine.at(-1)!, wait: { x: into.path.x[0], z: into.path.z[0] } }]
     }).sort((a, b) => a.into.start - b.into.start)
     if (!plans.gathering!.local) expect(file.length).toBeGreaterThan(0)
     for (const [k, current] of file.entries()) {
@@ -197,4 +201,4 @@ it.each(seeds)('seats the whole family by dusk regardless of join time on %i', s
       } finally { family.dispose() }
     }
   } finally { sunDayLength.value = saved }
-}, 30_000)
+})

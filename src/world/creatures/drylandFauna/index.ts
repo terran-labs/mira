@@ -25,7 +25,7 @@ import { jerboa } from './models/jerboa'
 import { prairieDog } from './models/prairieDog'
 import type { DrylandModel } from './models/types'
 import { buildMounds, moundGround } from './mounds'
-import { homeSteps, staysHome } from '../home'
+import { homeAhead, homeSteps, staysHome } from '../home'
 import { keepsake } from '../keepsakes'
 import { DRYLAND_HOME, DRYLAND_SIZE, matchesDrylands, type DrylandPlan } from './plan'
 import { CYCLE, drylandPose, newFrame, SAND, TOWN, type Frame, type Moment, type Role } from './pose'
@@ -49,6 +49,7 @@ export interface DrylandsHandle {
   update(seconds: number): void
   dispose(): void
   stays(ctx: WorldFaunaContext): true | undefined
+  round(): unknown
 }
 
 function model(role: Role, coat: Coat, root: T.Group): DrylandModel<Frame['look']> {
@@ -62,7 +63,8 @@ function model(role: Role, coat: Coat, root: T.Group): DrylandModel<Frame['look'
 
 function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<SliceStep, DrylandsHandle> {
   const living = yield* homeSteps(ctx,DRYLAND_HOME), { plan } = living, stays = (now: WorldFaunaContext) => staysHome(now,DRYLAND_HOME,living)
-  if (!plan) return { animals: [], update() {}, dispose() {}, stays }
+  const round = () => plan
+  if (!plan) return { animals: [], update() {}, dispose() {}, stays, round }
   const site = plan
   yield
 
@@ -253,7 +255,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     animals.length = 0
   }
   update(0)
-  const handle = { site, animals, update, dispose, stays }
+  const handle = { site, animals, update, dispose, stays, round }
   top.userData.fauna = handle
   return handle
 }
@@ -261,4 +263,4 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
 /** A piece at a time (#866). */
 const create = (ctx: WorldFaunaContext) => orTakenBack(made => build(made,ctx))
 
-export const DRYLANDS_CAST = { id: 'drylands-cast', matches: matchesDrylands, create, arrival: DRYLAND_SIZE } as const
+export const DRYLANDS_CAST = { id: 'drylands-cast', matches: matchesDrylands, create, ahead: homeAhead(DRYLAND_HOME), arrival: DRYLAND_SIZE } as const

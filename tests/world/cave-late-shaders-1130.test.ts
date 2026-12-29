@@ -10,6 +10,7 @@
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
+import { wrapDistance } from '../../shared/wrap'
 import { terrainCaves } from '../../shared/previewParams'
 import { qualityLevel, qualityProfile } from '../../src/core/quality'
 import { createWorld, initPhysics } from '../../src/core/physics'
@@ -85,9 +86,19 @@ it('asks for them in the background after the landing, as the meshes that will b
     // The same level entered again, beside the cave: nothing of it is left for the fall or for later but its pool.
     expect(entered({ x: cave.centreX, z: cave.centreZ }), 'a landing beside a cave').toContain('cave-finds-warm')
     drive(30)
+    expect(asked, 'the entry has prepared the finds and the pool').toHaveLength(2)
+
+    // Its pool is drawn within 110 m of the eye, which is some way behind the vehicle. Beside the landing it is in the
+    // first picture, and its shader was built in sight there (#1477). Farther off it stays with the background.
+    const pool = cave.mineralPool!, others = data.caverns!.filter(c => c !== cave && c.mineralPool).map(c => c.mineralPool!)
+    const near = (x: number, z: number) => Math.min(...others.map(p => wrapDistance(x, z, p.x, p.z, data.size)))
+    const at = (metres: number) => Array.from({ length: 64 }, (_, i) => i * Math.PI / 32)
+      .map(a => ({ x: pool.x + metres * Math.cos(a), z: pool.z + metres * Math.sin(a) })).find(p => near(p.x, p.z) > 150)!
+    for (const metres of [0, 109, 139]) expect(entered(at(metres)), `a landing ${metres} m from it`).toContain('cavern-spring-warm')
+    expect(entered(at(141)), 'a landing 141 m from it').not.toContain('cavern-spring-warm')
+    drive(30)
     expect(asked).toHaveLength(3)
-    expect(names(asked[2]), 'the entry has prepared the finds').not.toContain('cave-finds-warm')
-    expect(asked[2], 'the pool stays with the background').toHaveLength(1)
+    expect(names(asked[2]), 'the pool stays with the background').toContain('cavern-spring-warm')
 
     for (const mesh of asked[1]) {
       let root: THREE.Object3D = mesh

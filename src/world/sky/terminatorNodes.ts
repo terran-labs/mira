@@ -23,7 +23,7 @@ import { MOON_RISE } from './skyMath'
 import { AMBIENT_HEIGHTS, AMBIENT_SCALE_MAX, LIGHT_KEYS, NEAR_BAND, SUN_SET_HEIGHT, terminatorLive } from './terminator'
 import { landShadeHere, landSkylightHere } from '../weather/terrainShade'
 import { caveInside, caveMinimumRadiance, caveSkySample, keyIsSkyU } from '../terrain/caves/skyAccessNodes'
-import { CAVE_FOG_FAR, CAVE_FOG_NEAR, CAVE_MIN_EDGE } from '../terrain/caves/skyAccessParams'
+import { CAVE_FOG_FAR, CAVE_FOG_NEAR, CAVE_MIN_EDGE, CAVE_SUN_FULL, CAVE_SUN_GONE } from '../terrain/caves/skyAccessParams'
 import { dimGainHere, dimMinimumLight, followsDimLight } from './dimLightNodes'
 import { isSelfLit } from './selfLit'
 
@@ -433,6 +433,27 @@ const inDimLight = (builder: NodeBuilder, light: N): N => followsDimLight(builde
  * stack did not reach the lighting model (the assignment was dropped), so nothing is shared.
  */
 export class TerminatorSunLight extends DirectionalLight {}
+
+/**
+ * Ground draws its cracks and grain by tilting the normal, and three's light asks only that tilted normal. On a
+ * wall turned away from the sun one edge of a crack leans back towards it, and shone (#1489). A material that
+ * names its surface's own smooth normal here (view space) loses the sun where the surface itself turns away.
+ * `keeps` is the share, 0 to 1, that takes light past that line on purpose: snow and ice (#430).
+ */
+export interface SunWall { normal: N; keeps: N | null }
+/**
+ * The sine of the sun's height over the surface where its light has gone, and where it is whole. Whole from about
+ * 2 degrees, so that level ground keeps its low evening sun; gone 6 degrees past the edge, where the lit cracks were.
+ */
+export const SUN_WALL_DARK = -0.1, SUN_WALL_LIT = 0.03
+export const setSunWall = (material: object, wall: SunWall): void => { (material as { __miraSunWall?: SunWall }).__miraSunWall = wall }
+/** The sun's share on the surface being lit, or null where the material names none. */
+function sunOnWall(builder: NodeBuilder, toward: N): N | null {
+  const wall = (builder.material as { __miraSunWall?: SunWall } | null)?.__miraSunWall
+  if (!wall) return null
+  const share = smoothstep(SUN_WALL_DARK, SUN_WALL_LIT, dot(wall.normal, toward))
+  return wall.keeps ? max(share, wall.keeps) : share
+}
 class TerminatorSunLightNode extends DirectionalLightNode {
   static get type() { return 'TerminatorSunLightNode' }
   private readonly viewDirVal = new Vector3(0, 1, 0)
@@ -463,7 +484,8 @@ class TerminatorSunLightNode extends DirectionalLightNode {
     if (!builder || (shadowed && self.shadowNode === null)) {
       // The night's starlight key is sky light: caves darken it with depth (#715). The sun is untouched.
       const keyed = builder ? base.lightColor.mul(mix(float(1), caveAccessHere(builder, litWorld(builder)), keyIsSkyU)) : base.lightColor
-      return { lightDirection: this.viewDirNode, lightColor: builder ? inDimLight(builder, keyed) : keyed }
+      const share = builder ? sunOnWall(builder, this.viewDirNode) : null
+      return { lightDirection: this.viewDirNode, lightColor: builder ? inDimLight(builder, share ? keyed.mul(share) : keyed) : keyed }
     }
     // #640: a render context with its own shadow lookup (the contact-shadow pass at Cinematic and
     // Ultra) used to make this light fall back to three's single sun. Its lookup is composed with the
@@ -500,10 +522,13 @@ class TerminatorSunLightNode extends DirectionalLightNode {
     const colour = Fn(() => {
       const out = vec3(plain).toVar()
       If(terminatorOn, () => { out.assign(lightFromSoftNear(terms.z, terms.y)) })
-      // The night's starlight key is sky light: caves darken it with depth (#715). The sun keeps its shadows.
-      return out.mul(mix(float(1), access, keyIsSkyU))
+      // The night's starlight key is sky light: caves darken it with depth (#715). The sun keeps its shadows,
+      // and where this surface takes none, the distance to an opening stands in for them (caveSunShare, #1028).
+      const sun = shadowed ? float(1) : smoothstep(float(CAVE_SUN_GONE), float(CAVE_SUN_FULL), access)
+      return out.mul(mix(sun, access, keyIsSkyU))
     })()
     const dirVar = direction.toVar()
+    const onWall = sunOnWall(builder, dirVar)?.toVar() ?? null
     const mat = (builder as unknown as {
       material?: {
         setupLightingModel?: unknown
@@ -534,13 +559,13 @@ class TerminatorSunLightNode extends DirectionalLightNode {
               ? nl.greaterThan(0).or(sss.active.greaterThan(0.5).and(nl.greaterThan(-0.6)))
               : nl.greaterThan(0).or(sss.active.greaterThan(0.5)))
             : nl.greaterThan(0)
-          If(needsLight, () => {
+          If(onWall ? needsLight.and(onWall.greaterThan(0)) : needsLight, () => {
             out.assign(withShadow(colour))
           })
           return out
         })()
       : (shadowed ? withShadow(colour) : colour)
-    return { lightDirection: dirVar, lightColor: inDimLight(builder, lightColor) }
+    return { lightDirection: dirVar, lightColor: inDimLight(builder, onWall ? lightColor.mul(onWall) : lightColor) }
   }
 }
 ;(TerminatorSunLight as unknown as { registerNode(node: unknown): void }).registerNode(TerminatorSunLightNode)

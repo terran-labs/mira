@@ -49,7 +49,11 @@ function smoothSkyCloud(volume: N, cell: N, f: N, invSize: N): N {
   return mix(row(lo.y), row(hi.y), high.y)
 }
 
-/** Depth-aware bilateral upsample of the sub-resolution cloud volume (premultiplied rgba). */
+/**
+ * Depth-aware bilateral upsample of the sub-resolution cloud volume (premultiplied rgba).
+ * `rounded` draws cloud over open sky with the cubic above whatever post.cloudUpsample says: the solid clouds of
+ * post.cloudShape have an edge hard enough for the straight lines of a bilinear upscale to show as small stair steps (#859).
+ */
 export function sampleCompositeCloud(
   volume: N,
   depth: N,
@@ -58,6 +62,7 @@ export function sampleCompositeCloud(
   centerDepth?: N,
   sharedView?: CloudSharedView,
   reduced = false,
+  rounded = false,
 ): N {
   const smoothing = reduced ? uniform(0).onRenderUpdate(() => marchSetting(postCloudUpsample)) : null
   const build = () => {
@@ -89,7 +94,7 @@ export function sampleCompositeCloud(
       const allSky = sky0.and(min(min(d00, d10), min(d01, d11)).greaterThanEqual(0.99995))
       If(allSky, () => {
         out.assign(quick.mul(visibility))
-        if (smoothing) If(smoothing.greaterThan(0), () => {
+        const smooth = (): void => {
           // The inner four passed above. Check the outer ring as well, since
           // even one land tap would darken a cloud along the skyline (#509).
           const sky = float(1).toVar()
@@ -102,9 +107,12 @@ export function sampleCompositeCloud(
             })
           })
           If(sky.greaterThanEqual(0.99995), () => {
-            out.assign(mix(quick, smoothSkyCloud(volume, cell, fraction, invSize), smoothing).mul(visibility))
+            const cubic = smoothSkyCloud(volume, cell, fraction, invSize)
+            out.assign((rounded ? cubic : mix(quick, cubic, smoothing!)).mul(visibility))
           })
-        })
+        }
+        if (rounded) smooth()
+        else if (smoothing) If(smoothing.greaterThan(0), smooth)
       }).Else(() => {
         let invDistance: N
         let distance: N
@@ -177,7 +185,7 @@ export function cloudVolume(
   depth: N,
   camera: { projInv: N; camWorld: N; camPos: N },
   source: SunSource & { clouds: CloudInputs },
-  options: { scale?: number; steps?: number; look?: number; lightTaps?: number; skipHighLayers?: boolean; temporalJitter?: boolean; reduced?: boolean; adaptive?: boolean; skySun?: boolean; groundLight?: boolean } = {},
+  options: { scale?: number; steps?: number; look?: number; lightTaps?: number; skipHighLayers?: boolean; temporalJitter?: boolean; reduced?: boolean; adaptive?: boolean; shape?: number; softEdge?: boolean; skySun?: boolean; groundLight?: boolean } = {},
   surfaceView?: N,
 ): N {
   const marchSteps = Math.max(8, Math.min(32, Math.round(options.steps ?? CLOUD_STEPS)))

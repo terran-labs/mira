@@ -8,6 +8,8 @@ export interface MeetEntry {
   lives: string
   /** True when the link begins on the seabed, where buoyant saved craft would float away before the visitor drives (#1259). */
   underwater?: boolean
+  /** True when the link begins on the open sea: a visit that names no vehicle opens it in one that floats. */
+  afloat?: boolean
 }
 /**
  * Every animal the link accepts: only those that are in this build. The lobby reads this table, so it imports no family.
@@ -21,22 +23,33 @@ export interface MeetEntry {
  * itself (`?planet=&seed=&meet=`), and needs the same two things. For a swimmer the vehicle stays on shore.
  *
  * A family that is met as one says how many of it are to be in the picture (`company`), and one that may not have room for a vehicle
- * beside it says who else is met (`instead`).
+ * beside it says who else is met (`instead`). One that never comes near dry ground says how a lens goes with it (`film`), and one that
+ * comes up in open water where a hull rests (`about().seat`, and `afloat` here).
  */
 export const MEET = {
   yeti: { planet: 'ice', lives: 'A Yeti family lives' },
+  'yeti-harp': { planet: 'ice', lives: 'An ice harp sings' },
   'polar-bear': { planet: 'ice', lives: 'Polar bears live' },
+  walrus: { planet: 'ice', lives: 'Walruses live' },
   tortoise: { planet: 'volcanic', lives: 'Tortoises live' },
+  flamingos: { planet: 'desert', lives: 'Flamingos dance' },
   glasswing: { planet: 'volcanic', lives: 'Glasswings roost' },
   emberling: { planet: 'volcanic', lives: 'Emberlings warm their feathers' },
   chime: { planet: 'volcanic', lives: 'A Chime sings' },
   capybara: { planet: 'swamp', lives: 'Capybaras live' },
+  goat: { planet: 'alpine', lives: 'Mountain goats live' },
+  'monk-seals': { planet: 'archipelago', lives: 'Monk seals live' },
   manatee: { planet: 'swamp', lives: 'Manatees live' },
+  'glow-shrimp': { planet: 'swamp', lives: 'Glow shrimp live' },
+  archerfish: { planet: 'swamp', lives: 'Archerfish live' },
   'dust-skimmer': { planet: 'ares', lives: 'Dust skimmers glide' },
   'rust-tumbler': { planet: 'ares', lives: 'Rust tumblers roll' },
   bigfoot: { planet: 'alpine', lives: 'Bigfoot lives' },
+  'bigfoot-home': { planet: 'alpine', lives: 'Bigfoot lives' },
   elk: { planet: 'alpine', lives: 'Elk live' },
   'mire-gecko': { planet: 'swamp', lives: 'The geckos play Swamp strut' },
+  'black-bear': { planet: 'alpine', lives: 'Black bears live' },
+  'golden-trout': { planet: 'alpine', lives: 'Golden trout rise' },
   waft: { planet: 'swamp', lives: 'Two Wafts tend their garden' },
   'desert-lizard': { planet: 'desert', lives: 'Desert lizards play' },
   'lizard-surf': { planet: 'desert', lives: 'Lizards ride fallen leaves' },
@@ -44,6 +57,15 @@ export const MEET = {
   octopus: { planet: 'archipelago', lives: 'A day octopus lives', underwater: true },
   pufferfish: { planet: 'archipelago', lives: 'Pufferfish rake sand circles', underwater: true },
   'whale-shark': { planet: 'archipelago', lives: 'Whale sharks cruise the deep water', underwater: true },
+  'great-whale': { planet: 'archipelago', lives: 'Great whales watch the stars', afloat: true },
+  dolphin: { planet: 'archipelago', lives: 'Spinner dolphins live' },
+  turtle: { planet: 'archipelago', lives: 'Green sea turtles live' },
+  'golden-eagle': { planet: 'alpine', lives: 'A pair of golden eagles lives' },
+  beluga: { planet: 'ice', lives: 'A beluga family lives' },
+  booby: { planet: 'archipelago', lives: 'Blue-footed boobies dance' },
+  frigatebird: { planet: 'archipelago', lives: 'Frigatebirds ride the wind' },
+  manta: { planet: 'archipelago', lives: 'Manta rays live' },
+  otter: { planet: 'alpine', lives: 'River otters live' },
 } as const satisfies Record<string, MeetEntry>
 export type MeetAnimal = keyof typeof MEET
 export const MEET_ANIMALS = Object.keys(MEET) as MeetAnimal[]

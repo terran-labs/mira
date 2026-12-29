@@ -13,7 +13,7 @@ import { settingsForRecipe } from '../../src/world/planetMap'
 import { wrapCoord } from '../../shared/wrap'
 import { sealSeam } from '../../src/world/terrain/sampler'
 import { defaultTerrainSettings } from '../../src/world/terrain/settings'
-import { SCULPT, applyPonds, applySculpt, parseSculpt, pondRefusal, pondSearch, searchPond, sculptKey, type SculptStamp } from '../../src/world/terrain/sculpt'
+import { POND_WET, SCULPT, applyPonds, applySculpt, parseSculpt, pondRefusal, pondSearch, searchPond, sculptKey, sculptPass, type SculptStamp } from '../../src/world/terrain/sculpt'
 
 function flat(n = 65, cell = 4): TerrainData {
   return { resolution: n, cell, size: (n - 1) * cell, heights: new Float32Array(n * n).fill(10) } as unknown as TerrainData
@@ -65,6 +65,24 @@ describe('hand-shaped ground', () => {
     expect(kept.length).toBe(1)
     expect(kept[0].r).toBeLessThanOrEqual(160)
   })
+})
+
+it('leaves a pool that was dug as deep as it goes a bank wheels climb, and its water where it was', () => {
+  const d = flat(), pool = { x: 6, z: -10, radius: 26, surface: 9.4 }, { cell, size, resolution: n } = d
+  Object.assign(d, { seed: 5, settings: { dry: 0 }, roads: [], vents: [], layout: { spawns: [], summitHeight: 0 }, lava: { lake: null, rivers: [], pools: [pool] } })
+  const from = (i: number) => Math.hypot((i % n) * cell - size / 2 - pool.x, Math.floor(i / n) * cell - size / 2 - pool.z)
+  for (let i = 0; i < n * n; i++) d.heights[i] = Math.min(10, pool.surface - 1.6 + 2.2 * (from(i) / pool.radius) ** 2)
+  const made = d.heights.slice()
+  sculptPass([{ t: SCULPT.carve, x: pool.x, z: pool.z, r: 36, a: 40 }]).run(d)
+  let dug = 0, steepest = 0
+  for (let j = 1; j < n - 1; j++) for (let i = 1; i < n - 1; i++) {
+    const k = j * n + i
+    if (made[k] - d.heights[k] > 1) dug++
+    if (from(k) >= pool.radius) expect(d.heights[k], 'the shore holds the water in').toBeGreaterThan(pool.surface)
+    else for (const to of [k + 1, k + n]) if (from(to) < pool.radius) steepest = Math.max(steepest, Math.abs(d.heights[to] - d.heights[k]) / cell)
+  }
+  expect(dug, 'the brush dug the bed').toBeGreaterThan(20)
+  expect(steepest, 'rise per metre').toBeLessThan(0.5)
 })
 
 describe('a poured pond', () => {
@@ -155,7 +173,7 @@ describe('a poured pond', () => {
       const before = d.heights.slice(), n = d.resolution, half = d.size / 2
       expect(pondRefusal(d, 100, 0, r), label).toBeNull()
       applyPonds(d, [{ t: SCULPT.pond, x: 100, z: 0, r, a: 0 }])
-      expect(wet(d, 100, 0, r), label).toBeGreaterThan(0.2)
+      expect(wet(d, 100, 0, r), label).toBeGreaterThan(POND_WET)
       let steepest = 0
       for (let i = 1; i < n - 1; i++) for (let j = 1; j < n - 1; j++) {
         const k = i * n + j
@@ -187,7 +205,7 @@ describe('a poured pond', () => {
       const yes = pondRefusal(d, x, z, 24) === null
       applyPonds(d, [{ t: SCULPT.pond, x, z, r: 24, a: 0 }])
       expect(d.lava.pools.length - own, `${Math.round(x)}, ${Math.round(z)}`).toBe(yes ? 1 : 0)
-      if (yes) { poured++; expect(wet(d, wrapCoord(x, d.size), wrapCoord(z, d.size), 24)).toBeGreaterThan(0.2) }
+      if (yes) { poured++; expect(wet(d, wrapCoord(x, d.size), wrapCoord(z, d.size), 24)).toBeGreaterThan(POND_WET) }
       d.lava.pools.length = own
       d.heights.set(keep)
     }

@@ -25,7 +25,7 @@ function publicMeadow() {
   const plants = planGlacialFlora(sampler).map(glacialFootprint)
   const ctx = { data, sampler, plants, liquidHeightAt: () => SEA_LEVEL }
   const plans = planResidents(data, sampler, 1, undefined, undefined, plants)
-  return { ctx, hall: plans.hall, homeX: plans.yeti!.x, syncCamp: plans.syncCamp!, site: plans.gathering!, plan: plans.yetiPlan, members: plans.yeti!.group.members }
+  return { ctx, hall: plans.hall, campRest: plans.campRest!, harp: plans.harp, homeX: plans.yeti!.x, syncCamp: plans.syncCamp!, site: plans.gathering!, plan: plans.yetiPlan, members: plans.yeti!.group.members }
 }
 
 let meadow: ReturnType<typeof publicMeadow>
@@ -123,12 +123,23 @@ it('shows tracks when the clock starts after opening at a stopped dusk', () => {
     params.set(sunDayLength.def.id, 0)
     sunTimeOfDay.value = (19 - (hourWhere(homeX, ctx.data.size) - hour) + 24) % 24
     syncCamp()
-    expect(foragingTrails(ctx, site, members)).toHaveLength(0)
-    layer = addFootprints(camp, ctx, site, members, true, undefined, { syncCamp, hall: meadow.hall })
+    const walks = foragingTrails(ctx, site, members)
+    const player = meadow.harp!.player
+    expect(walks.map(w => w.path)).toEqual([player.out.path, player.back.path])
+    layer = addFootprints(camp, ctx, site, members, true, undefined, meadow)
     const mesh = camp.children[0] as THREE.Mesh
-    layer!.update(0, camp.position)
+    layer!.update(0, camp.position, 0)
     expect(mesh.visible).toBe(false)
-    expect(mesh.geometry.getAttribute('position').count).toBe(0)
+    expect(mesh.geometry.drawRange.count).toBe(0)
+    const prepared = mesh.geometry
+    layer!.update(0, camp.position, walks[0].end)
+    expect(mesh.visible).toBe(true)
+    const outward = mesh.geometry.drawRange.count
+    expect(outward).toBeGreaterThan(0)
+    layer!.update(0, camp.position, walks[1].end)
+    expect(mesh.geometry).toBe(prepared)
+    expect(mesh.geometry.drawRange.count).toBeGreaterThan(outward)
+    expect(mesh.geometry.drawRange.count).toBe(mesh.geometry.index!.count)
     params.set(sunDayLength.def.id, 1200)
     layer!.update(0, camp.position)
     expect(camp.children).toHaveLength(1)

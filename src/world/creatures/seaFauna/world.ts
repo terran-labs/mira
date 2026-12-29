@@ -23,6 +23,8 @@ import { reefCatalog } from '../../terrain/sceneryCatalog'
 import { HeightSampler } from '../../terrain/sampler'
 import { materializationPointOf } from '../../terrain/spawn'
 import { worldSeabedSitesSteps } from '../../terrain/SeabedLife'
+import { builtOn, unbuilt } from '../../terrain/madeGround'
+import type { Way } from '../ways'
 import { seaBedOf } from './bed'
 import { emptyPod, planPodSteps, planDwellersSteps, type PodOptions, type PodPlan, type DwellerOptions, type DwellerPlan, type SwimSea } from '../swim/plan'
 import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
@@ -105,6 +107,8 @@ export interface TropicSeaPlan {
   dolphins: PodPlan
   turtles: PodPlan[]
   whaleSharks?: WhaleSharkPlan
+  /** Every place a home or an outing on the bed asked for room among the player's pieces: one that stands on none of them changes nothing here. */
+  asked?: readonly Way[]
 }
 
 /** True for a world whose sea these animals belong in. The sea itself is checked by the plan. */
@@ -211,8 +215,15 @@ export function* planTropicSeaSteps(data: TerrainData, s: WhaleSharkSea): Genera
       dolphins: emptyPod(emptySea, DOLPHIN_POD), turtles: [],
       octopuses: emptyPlan(OCTOPUS_DENS), corals: [],
       eels: emptyPlan(EEL_FIELDS), puffers: emptyPlan(PUFFER_NESTS),
-      whaleSharks: emptyWhaleSharkPlan({ seed: data.seed, size: data.size, sea: s.sea }),
+      whaleSharks: emptyWhaleSharkPlan({ seed: data.seed, size: data.size, sea: s.sea }), asked: [],
     }
+  }
+  // The corals, the plants and the sand as they were laid. A piece counts where a home asks for the ground it stands on.
+  const { built } = data, asked: Way[] = []
+  data = unbuilt(data)
+  const roomFor = (x: number, z: number, radius: number) => {
+    asked.push({ x, z, radius })
+    return !built?.length || !builtOn({ built, size: data.size }, x, z, radius)
   }
   const sea = yield* whaleSharkWorldSteps(data, s)
   yield
@@ -233,7 +244,7 @@ export function* planTropicSeaSteps(data: TerrainData, s: WhaleSharkSea): Genera
     const circle = options === PUFFER_NESTS
     const clear = (x: number, z: number, den: boolean) => {
       if (structures?.overlaps(x, z, radius)) return false
-      if (!den) return floor.open(x, z)
+      if (!den) return floor.open(x, z) && roomFor(x, z, 1)
       if (!planted || !patches || !reef) return false
       const h = sampler.heightAt(x, z)
       if (s.sea - h >= REEF_DEPTH) return false
@@ -259,7 +270,7 @@ export function* planTropicSeaSteps(data: TerrainData, s: WhaleSharkSea): Genera
         const r = reefCatalog[reef[i + 5]].radius * reef[i + 6]
         if (overlaps(x, z, reef[i], reef[i + 2], radius + r)) return false
       }
-      return true
+      return roomFor(x, z, radius)
     }
     const plan = yield* planDwellersSteps(floor.bed, options, clear, search && {
       sites: search(options, slope),
@@ -277,6 +288,20 @@ export function* planTropicSeaSteps(data: TerrainData, s: WhaleSharkSea): Genera
   yield
   const eels = yield* homes(EEL_FIELDS, 3.6, .25)
   const dolphins = yield* planPodSteps(sea, DOLPHIN_POD)
+  const turtles = yield* turtleRounds(sea, floor)
+  const whaleSharks = live ? yield* planWorldWhaleSharkSteps(data, s, whaleSharkOptions()) : emptyWhaleSharkPlan({ seed: data.seed, size: data.size, sea: s.sea })
+  return { sea, bed: floor.bed, octopuses, corals, eels, puffers, dolphins, turtles, whaleSharks, asked }
+}
+
+/** A beach search can need the routes on the original bed, or on a
+ * new bed while the mounted reef is still swimming its old rounds. */
+export function* turtleRoundsForBeach(sampler: HeightSampler, s: WhaleSharkSea) {
+  const { data } = sampler
+  const sea = yield* whaleSharkWorldSteps(data, s)
+  return yield* turtleRounds(sea, seaBedOf(data, sea, sampler))
+}
+
+function* turtleRounds(sea: SwimSea, floor: ReturnType<typeof seaBedOf>) {
   const turtles: PodPlan[] = []
   const rest = (x: number, z: number) => floor.open(x, z) && floor.bed.oceanDepthAt(x, z) <= REST_BED
   for (let i = 0; i < TURTLES; i++) {
@@ -285,6 +310,5 @@ export function* planTropicSeaSteps(data: TerrainData, s: WhaleSharkSea): Genera
     if (!round.members.length) break
     turtles.push(round)
   }
-  const whaleSharks = live ? yield* planWorldWhaleSharkSteps(data, s, whaleSharkOptions()) : emptyWhaleSharkPlan({ seed: data.seed, size: data.size, sea: s.sea })
-  return { sea, bed: floor.bed, octopuses, corals, eels, puffers, dolphins, turtles, whaleSharks }
+  return turtles
 }

@@ -21,8 +21,8 @@ export type PathBrushKind = 'road' | 'river'
 const DRAG_STEP = 14
 
 export const PATH_BRUSHES: readonly { readonly path: PathBrushKind; readonly name: string; readonly blurb: string; readonly icon: string }[] = [
-  { path: 'road', name: 'Lay a road', blurb: 'Drag a line, or click point after point. It is graded and paved like the roads already here, joins them, and stops at the shore.', icon: 'M7 21L10 3M17 21L14 3M12 5v2M12 11v2M12 17v2' },
-  { path: 'river', name: 'Start a river', blurb: 'Click a source. The water runs downhill by itself to the sea, a lake, or a hollow where it pools.', icon: 'M12 2c2.5 3.5 4 5.6 4 7.5a4 4 0 0 1-8 0C8 7.6 9.5 5.5 12 2zM4 22c3 0 3-3 6-3s3 3 6 3 3-3 4-3' },
+  { path: 'road', name: 'Lay a road', blurb: 'Drag a line, or click points. It joins the roads already here and stops at the shore.', icon: 'M7 21L10 3M17 21L14 3M12 5v2M12 11v2M12 17v2' },
+  { path: 'river', name: 'Start a river', blurb: 'Click a source. The water runs downhill to the sea, a lake or a hollow.', icon: 'M12 2c2.5 3.5 4 5.6 4 7.5a4 4 0 0 1-8 0C8 7.6 9.5 5.5 12 2zM4 22c3 0 3-3 6-3s3 3 6 3 3-3 4-3' },
 ]
 
 /** True when the world now generating has no rivers to give: a dry planet, or Mars with only seas. */

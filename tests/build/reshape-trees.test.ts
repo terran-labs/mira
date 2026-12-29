@@ -15,7 +15,7 @@ import { generateTerrain, type TerrainData } from '../../src/world/terrain/gener
 import { SCULPT, pondRefusal } from '../../src/world/terrain/sculpt'
 import { TREE_STRIDE, plannedTrees } from '../../src/world/terrain/forest'
 import { SceneryCatalog } from '../../src/world/terrain/sceneryCatalog'
-import { SCATTER, treeInsideKeepOut, type KeepOut } from '../../src/world/terrain/scatter'
+import { SCATTER, treeComesBack, treeInsideKeepOut, type KeepOut } from '../../src/world/terrain/scatter'
 import { groundIsHeld } from '../../src/world/terrain/heldGround'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { wrapDelta } from '../../shared/wrap'
@@ -109,6 +109,14 @@ describe('the world\'s own trees under build mode', () => {
     expect(treeInsideKeepOut(plain, { x: at.x, z: at.z, x2: at.x, z2: at.z, r: 10 })).toBe(true)
     const built = generateTerrain(SEED, settings(), { ...OPTS, scatterKeepOut: [{ x: at.x, z: at.z, x2: at.x, z2: at.z, r: 10 }] })
     expect(treeInsideKeepOut(built, { x: at.x, z: at.z, x2: at.x, z2: at.z, r: 10 })).toBe(false)
+  })
+
+  it('says whether a tree comes back where a piece is taken away, and not while another still covers it', () => {
+    const at = site(plain), low: KeepOut = { x: at.x, z: at.z, x2: at.x, z2: at.z, r: 10 }, upper: KeepOut = { ...low, r: 8 }
+    const built = generateTerrain(SEED, settings(), { ...OPTS, scatterKeepOut: [low, upper] })
+    expect(treeComesBack(built, low, [])).toBe(true)
+    expect(treeComesBack(built, upper, [low]), 'the upper floor alone').toBe(false)
+    expect(treeComesBack(plain, low, []), 'it still stands').toBe(false)
   })
 
   it('keeps every generated tree off the built pieces, and leaves the rest', () => {

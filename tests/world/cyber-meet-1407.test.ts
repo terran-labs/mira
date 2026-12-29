@@ -7,7 +7,7 @@ import { applyStartWorld } from '../../src/core/startWorld'
 import { roomWsUrl } from '../../src/net'
 import { mayHold } from '../../src/ui/TapToBegin'
 import { cyberBuildFor } from '../../src/vehicles/cyber/Cyber'
-import { meetReply, type MeetGround } from '../../src/world/creatures/meet'
+import { MEET_BERTH, meetReply, type MeetGround } from '../../src/world/creatures/meet'
 import { readLinkStart, type LinkWorld } from '../../src/world/linkStart'
 import { currentPlanet } from '../../src/world/planets'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -38,9 +38,13 @@ it('sends a fresh Cyber invite through public Mars assignment with Standard thru
   }
 })
 
-it('parks a full room on dry, clear Mars ground before peers arrive and avoids late occupants', () => {
+// All collisions from the first 256 Mars seeds on beta 3592 (#1486).
+// Seed 67 left just one usable spot in the original five rows.
+const collisionSeeds = [33, 58, 60, 65, 67, 70, 101, 125, 138, 151, 163, 166, 182, 198, 217, 234, 247, 248]
+it.each([319639, ...collisionSeeds])('parks a full room on dry, clear Mars ground and avoids late occupants on seed %i', seed => {
   const query = new URLSearchParams('meet=cyber')
-  applyStartWorld(query, null)
+  applyStartWorld(query, null, () => seed)
+  expect(worldSeed.value).toBe(seed)
   const data = sharedTerrain(worldSeed.value, currentTerrainSettings(), { sealed: true })
   const sampler = new HeightSampler(data), rocks = plantMarsRocks(data, sampler)
   const ground: MeetGround = {
@@ -62,16 +66,32 @@ it('parks a full room on dry, clear Mars ground before peers arrive and avoids l
     const start = link.take(arrival)!
     const { position, heading } = start
     expect(Number.isFinite(heading)).toBe(true)
-    const { x, y, z } = position
-    expect(y).toBe(sampler.heightAt(x, z))
-    expect(y).toBeGreaterThan(worldLavaAltitude.value)
-    expect(ground.clear!(x, z, 3)).toBe(true)
-    for (const car of parked) expect(position.distanceTo(car)).toBeGreaterThanOrEqual(HUMAN_CLEAR_RADIUS)
     parked.push(position)
     expect(link.take(arrival)).toBeUndefined()
     const replacement = link.again({ ...arrival, others: [position], mine: position })!
-    expect(replacement.position.distanceTo(position)).toBeGreaterThanOrEqual(HUMAN_CLEAR_RADIUS)
+    parked.push(replacement.position)
     if (!slot) { expect(setHour).toHaveBeenCalled(); setHour.mockClear() }
   }
   expect(setHour).not.toHaveBeenCalled()
+  // Each client knows only about the car blocking its own place. Neither
+  // the original nor its replacement may take a spot another client chose.
+  for (const [i, { x, y, z }] of parked.entries()) {
+    expect(y).toBe(sampler.heightAt(x, z))
+    expect(y).toBeGreaterThan(worldLavaAltitude.value)
+    expect(ground.clear!(x, z, MEET_BERTH)).toBe(true)
+    for (const car of parked.slice(0, i)) {
+      expect(wrapDistance(x, z, car.x, car.z, data.size)).toBeGreaterThanOrEqual(HUMAN_CLEAR_RADIUS)
+    }
+  }
+})
+
+it('leaves a slot without a start when the only clear spot belongs to another player', () => {
+  const ground: MeetGround = {
+    heightAt: () => 1, upAt: () => 1, liquidHeightAt: () => 0, lavaAt: () => false,
+  }
+  const park = (slot: number) => meetReply('cyber', () => undefined, 0, ground, undefined, [], slot)?.position
+  const only = park(0)!
+  ground.clear = (x, z) => x === only.x && z === only.z
+  expect(park(0)).toEqual(only)
+  expect(park(1)).toBeUndefined()
 })

@@ -8,7 +8,9 @@
  */
 import * as THREE from 'three/webgpu'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { canonicalSeed } from '../../shared/publicWorldIdentity'
+import { params } from '../../shared/params'
+import { canonicalNameSeed, canonicalSeed } from '../../shared/publicWorldIdentity'
+import { wrapDistance } from '../../shared/wrap'
 import type { Game, System } from '../../src/core/Game'
 import { drain, LateJob } from '../../src/core/sliced'
 import { GroundShade } from '../../src/world/creatures/groundShade'
@@ -25,6 +27,7 @@ import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import type { LeadPlan } from '../../src/world/terrain/seaLeads'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { materializationPointOf } from '../../src/world/terrain/spawn'
 import { forEachWildlife } from '../../src/world/wildlifeRegistry'
 import { sharedTerrain } from './sharedTerrain'
 
@@ -37,9 +40,10 @@ vi.mock('../../src/world/terrain/floes/geometry', async original => {
 
 afterEach(() => { applyPlanet('volcanic', 1); snapSeaLevel() })
 
-function stage(worldInView = false, planet: 'archipelago' | 'alpine' = 'archipelago') {
+function stage(worldInView = false, planet: 'archipelago' | 'alpine' = 'archipelago', publicWorld = false) {
   const seed = canonicalSeed(planet)
-  applyPlanet(planet, seed, { nameSeed: 1, fresh: true })
+  applyPlanet(planet, seed, { nameSeed: publicWorld ? canonicalNameSeed(planet) : 1, fresh: true })
+  if (publicWorld) params.set('world.spaceBases', 2)
   snapSeaLevel()
   const systems = new Set<System>()
   const game = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), isPaused: false, worldInView,
@@ -77,7 +81,8 @@ describe('animals sculpted while the shaders compile', () => {
     try {
       const before = skins(s.game.scene)
       expect(before.animals).toEqual([])
-      expect(before.speck.size, 'a coat and an eye for each skin').toBe(2 * kinds)
+      if (make === reefOf) expect(before.speck.size, 'a coat, an eye and the puffer’s raked sand').toBe(3)
+      else expect(before.speck.size, 'a coat and an eye for each skin').toBe(2 * kinds)
       const shown = [...s.systems].flatMap(x => [...x.precompileMeshes?.() ?? []])
       for (const mesh of shown) if (mesh instanceof THREE.SkinnedMesh) expect(before.speck).toContain(shader(mesh))
       await s.prepare()
@@ -89,7 +94,48 @@ describe('animals sculpted while the shaders compile', () => {
       }
       expect(said).not.toHaveBeenCalled()
     } finally { family.dispose(); said.mockRestore() }
-  }, 30_000)
+  })
+
+  it.each(['pad', 'circle'])('warms distant sand in play but covers close starts, entry at the %s', async start => {
+    const s = stage(false, 'archipelago', true)
+    const cancel = vi.fn()
+    const warmHiddenMeshes = vi.fn((_meshes: THREE.Mesh[], _ready: () => void) => cancel)
+    Object.assign(s.game, { backend: 'webgpu', warmHiddenMeshes })
+    const family = reefOf(s)
+    try {
+      const pad = materializationPointOf(new HeightSampler(s.data))
+      const homes = family.plan().puffers.dwellers
+      const distance = Math.min(...homes.map(d => wrapDistance(pad.x, pad.z, d.x, d.z, s.data.size)))
+      expect(Number.isFinite(distance)).toBe(true)
+      const home = homes[0]
+      const visit = () => s.game.camera.position.set(home.x, home.y + 2, home.z)
+      if (start === 'pad') {
+        console.info('Nearest puffer circle from the public Tropic arrival (m)', distance)
+        s.game.camera.position.set(pad.x, 3, pad.z)
+      } else visit()
+      const covered = [...s.systems].flatMap(x => [...x.precompileMeshes?.() ?? []])
+      await s.prepare()
+      const circle = s.game.scene.getObjectByName('Pufferfish circle 0, near coat') as THREE.SkinnedMesh
+      expect(covered.some(mesh => mesh.material === circle.material)).toBe(start === 'circle')
+      family.update(1)
+      expect(warmHiddenMeshes).not.toHaveBeenCalled()
+      s.game.worldInView = true
+      family.update(2)
+      visit()
+      family.update(3)
+      if (start === 'pad') {
+        expect(warmHiddenMeshes).toHaveBeenCalledTimes(1)
+        const [[sample], ready] = warmHiddenMeshes.mock.calls[0]
+        expect(shader(sample as THREE.SkinnedMesh)).toBe(shader(circle))
+        expect(sample.castShadow).toBe(false)
+        expect(circle.visible).toBe(false)
+        ready()
+        family.update(4)
+      } else expect(warmHiddenMeshes).not.toHaveBeenCalled()
+      expect(circle.visible).toBe(true)
+    } finally { family.dispose() }
+    if (start === 'pad') expect(cancel).toHaveBeenCalledOnce()
+  })
 
   it('knows where the whales are before they have bodies, and says the same afterwards', async () => {
     const s = stage(), family = whalesOf(s)
@@ -104,7 +150,7 @@ describe('animals sculpted while the shaders compile', () => {
       expect(ask()).toEqual(early)
       expect(found()).toHaveLength(3)
     } finally { family.dispose() }
-  }, 30_000)
+  })
 
   it.each([['reef animals', reefOf], ['great whales', whalesOf], ['shore birds', birdsOf], ['mountain birds', eaglesOf]] as const)('still brings the %s when play opens without them', async (who, make) => {
     const s = stage(true, who === 'mountain birds' ? 'alpine' : 'archipelago'), family = make(s)
@@ -115,7 +161,7 @@ describe('animals sculpted while the shaders compile', () => {
       family.update(2)
     } finally { family.dispose() }
     expect(skins(s.game.scene).animals).toEqual([])
-  }, 30_000)
+  })
 
   it('shows no mountain bird before it has its place', async () => {
     const s = stage(true, 'alpine'), family = eaglesOf(s), camera = s.game.camera
@@ -151,7 +197,7 @@ describe('animals sculpted while the shaders compile', () => {
       family.update(1 + ++frame / 60)
       expect(look()).toBeGreaterThan(0)
     } finally { clock.mockRestore(); family.dispose() }
-  }, 30_000)
+  })
 
   it('stops work on a world that is left, and does each piece once whoever asks', async () => {
     const made: number[] = []

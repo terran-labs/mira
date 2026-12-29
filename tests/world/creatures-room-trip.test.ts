@@ -6,7 +6,7 @@ import { defaultTerrainSettings, KIND_ALPINE, LOOK_ALPINE } from '../../src/worl
 import { planCreatures } from '../../src/world/creatures/plan'
 import { creaturePose, creatureStanding, newCreaturePose } from '../../src/world/creatures/pose'
 import { visitPose } from '../../src/world/creatures/visit'
-import { creatureTrip, followCreatureTrip, planHold, proposeCreatureTrip, receiveCreatureEvent, refuseCreatureEvent, resetCreatureEvents, setCreatureRoom, type CreatureTripState } from '../../src/world/creatures/events'
+import { creatureTrip, followCreatureTrip, planHold, proposeCreatureTrip, receiveCreatureEvent, refuseCreatureEvent, resetCreatureEvents, retellCreatureEvents, setCreatureRoom, type CreatureTripState } from '../../src/world/creatures/events'
 import { CREATURE_ASIDE, CREATURE_PLAN_SHAPES, CREATURE_SCALE_MAX, CREATURE_PLANS, CREATURE_TRIP_LIMITS, CREATURE_VISIT, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
 import { SIERRA_DEER_FAMILY, SIERRA_PAD_KEEP_OUT } from '../../src/world/creatures/worldFauna/species'
 
@@ -143,6 +143,8 @@ it('follows an animal that breaks off its trip once more, for somebody who has j
     expect(follow(late, start + 13.5)).toBe(third.start)
     resetCreatureEvents(chain)
     expect(follow({}, start + 13.5)).toBe(third.start)
+    retellCreatureEvents(key, 0, fawn)
+    expect(follow({}, start + 14.5)).toBe(third.start)
   }
   expect(checked, 'found chains to check').toBeGreaterThan(0)
 })

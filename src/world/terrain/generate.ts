@@ -30,6 +30,7 @@ import { playerRiversPass, playerRoadsPass, type PathTuning, type PlayerPaths } 
 import { createPfbmRow, createPperlinRow, fillPperlinRow, hash2, perlin, pfbm, pfbmAtX, phash2, pperlin, pperlinAtX, preparePfbmRow, preparePperlinRow, pridged, ridged, rng, smoothstep, subSeed, type PperlinRow } from './noise'
 import { type LavaFeatures, type Vent, summitLakeDepth, LAKE_DEPTH, lavaPass, ventsPass } from './lava'
 import { forestKindsPlanted, forestPass, onCliffFace, TREE_STRIDE } from './forest'
+import type { ArchSite } from '../arch/contract'
 import { sierraBasinPass } from './glacialBasin'
 import { usesGlacialBasinPasses } from './worldTraits'
 import { cliffShelterPass, findMultiLakeCliffShelter } from './caves/cliffShelter'
@@ -39,7 +40,7 @@ import { type ArchitecturePlacement, architecturePass, connectRampRoadsPass } fr
 import { type SpaceBasePlacement, spaceBasesPass } from '../architecture/spaceBaseLayout'
 import { type SpringCavePlacement, springCavesPass } from './springCaveLayout'
 import { archipelagoCascadesPass } from './archipelagoCascades'
-import type { CavernPlacement } from './caves/cavernShape'
+import type { CavernPlacement, CaveRoom } from './caves/cavernShape'
 import type { WaterBody } from '../water/waterBody'
 import { type InlandLake, inlandLakesPass } from './inlandLakes'
 import type { MarsRock } from './marsRockLayout'
@@ -49,7 +50,10 @@ import { seaCavesPass } from './caves/seaCaveLayout'
 import { alpineTurnoutPass } from './alpineTurnout'
 import { alpineAscentPass, type AlpineAscentRegion } from './alpineAscent'
 import { alpineLandformPass } from './alpineLandform'
-import { alpineGeomorphPass } from './alpineGeo/pass'
+import { alpineAscentActive } from './alpineValley'
+import { alpineGeomorphPass, graniteShelvesPass, benchPatchesPass } from './alpineGeo/pass'
+import type { GraniteShelf } from './alpineGeo/shelves'
+import type { BenchLink, BenchPatch } from './alpineGeo/benchPatches'
 import { type BaselineTerrainSnapshot, type Road, roadsPass } from './roads'
 import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, LOOK_ALPINE, alpineRevision, hasMarsOceans, isLandlocked, massifArchetype, terrainCellStep, type TerrainSettings } from './settings'
 import { crownHeight, crownReach, hasGlassCrown, massifRelief } from './massif'
@@ -350,10 +354,14 @@ export interface TerrainData {
    * moves only what it touches (madeGround.ts). Absent on a world nobody has shaped, which is its own.
    */
   made?: TerrainData
+  /** The ground the player's pieces cover: what stood there has made room for them (madeGround.ts). */
+  built?: readonly KeepOut[]
   /** Trees, five numbers each: x, y, z, scale, species. Filled by the forest pass. */
   trees: Float32Array
   /** Each retained tree's accepted slot before grove compaction. Absent when slots are unchanged. */
   treeOriginalSlots?: Uint16Array<ArrayBuffer>
+  /** Each standing tree's row just before the arch cleared its way. Bears use that row, not the species variant slot. */
+  archTreeRows?: readonly number[]
   /** The flora and clear stamps the player painted, for the ground cover (scatter.ts floraAt). Absent on a world with none. */
   scatter?: readonly ScatterStamp[]
   /**
@@ -369,6 +377,17 @@ export interface TerrainData {
   caves?: SpringCavePlacement[]
   /** The prototype cavern cut into a hillside, with the ground it replaced. See caves/cavernLayout.ts. */
   caverns?: CavernPlacement[]
+  /** Room the large caves leave free behind the springs (springCaveLayout.ts), while the ground is made. */
+  springRooms?: CaveRoom[]
+  /** Drivable granite shelves and their approaches (#820, alpineGeo/shelves.ts). */
+  graniteShelves?: GraniteShelf[]
+  /** Goat ledges (#820): narrow benches on steep rock, the same shape as graniteShelves. */
+  goatLedges?: GraniteShelf[]
+  /** Per grid cell, 1 where a shelf floor or approach must stay clear of trees and rocks (#820). */
+  graniteShelfClear?: Uint8Array
+  /** Level treads above the meadow and the ramps joining them, read from the finished ground (#820, alpineGeo/benchPatches.ts): where goats live. */
+  benchPatches?: BenchPatch[]
+  benchLinks?: BenchLink[]
   /** Original exclusion shapes for the seeded Fire groves. No terrain buffers. */
   firePlantingSites?: CavernPlacement[]
   /** Rock transforms on the original Martian surface, shared by drawing and collision. */
@@ -394,6 +413,11 @@ export interface TerrainData {
    * trial layer is turned up; undefined until then, null on every other world. See fireHistory.ts.
    */
   fireHistory?: FireHistory | null
+  /**
+   * Where the world arch stands (#993), set before player passes on a shaped world and by
+   * ProceduralTerrain otherwise. Absent when the arch is off.
+   */
+  worldArch?: ArchSite | null
   /** Pre-finalization Glacial road/terrain snapshot so flora RNG stays stable across workers (#1325). */
   baselineFlora?: BaselineTerrainSnapshot
   /** Milliseconds spent in each pass, for profiling. */
@@ -411,6 +435,8 @@ export interface GenerateOptions {
   resolution?: number
   /** Replace the pass list (tests, future features). Defaults to defaultPasses(). */
   passes?: TerrainPass[]
+  /** Stop once the arrival's place is settled (landingPasses): for whoever wants only that, as the lobby's painter does. */
+  landing?: boolean
   /** Ground the player shaped by hand, applied once the planet has placed everything (sculpt.ts). */
   sculpt?: readonly SculptStamp[]
   /** Plants the player painted by hand, applied last (scatter.ts). */
@@ -422,6 +448,8 @@ export interface GenerateOptions {
   pathTuning?: PathTuning
   /** On a shaped world, make the unshaped one too (TerrainData.made): for whoever does not already hold it. */
   made?: boolean
+  /** Find the arch on the untouched planet so the player passes hold its ground (#993). */
+  arch?: { readonly key: string; find(planet: TerrainData): ArchSite }
   /** Called as each pass finishes, and during a long one, with its name: the terrain worker reports it is still at work (#840). */
   onPass?: (name: string) => void
 }
@@ -1852,7 +1880,7 @@ export const ridgeSmoothPass: TerrainPass = {
         for (let along = -24; along <= 56; along += 8) {
           protectWriteDisk(a.terraceX + along * a.outX, a.terraceZ + along * a.outZ, 20)
         }
-      } else if (c.shelter || c.outletPilot !== undefined) {
+      } else if (c.shelter) {
         protectWriteDisk(c.centreX, c.centreZ, c.clearRadius + 28)
       }
     }
@@ -1912,7 +1940,7 @@ export const ridgeSmoothPass: TerrainPass = {
     // cells using the exact same writeback predicate so cavern roofs weld flush beneath smoothed
     // slopes and real-hole pre-carve restoration stays bit-exact against uncarved neighbours.
     for (const c of caverns) {
-      if (c.yetiSanctuary || c.shelter || c.outletPilot !== undefined) continue
+      if (c.yetiSanctuary || c.shelter) continue
       const g = c.ground
       if (!g) continue
       for (let dz = 0; dz < g.nz; dz++) {
@@ -1946,63 +1974,65 @@ export const ridgeSmoothPass: TerrainPass = {
       }
     }
 
-    // Re-apply the #917 cliff-face cull against smoothed heights without making `heights`
-    // depend on `treeCover` or mutating `data.treePlan`, keeping every surviving tree off
-    // cliff faces and seated on any smoothed height delta (#1383) while preserving original
-    // slots and planner occupancy verbatim.
-    if (data.trees.length > 0) {
-      const trees = data.trees
-      const count = trees.length / TREE_STRIDE
-      const slots = data.treeOriginalSlots
-      const sampleFrom = (grid: Float32Array, wx: number, wz: number): number => {
-        let gx = (wx + half) / cell, gz = (wz + half) / cell
-        gx = gx < 0 ? 0 : gx > period - 0.0001 ? period - 0.0001 : gx
-        gz = gz < 0 ? 0 : gz > period - 0.0001 ? period - 0.0001 : gz
-        const ix = Math.floor(gx), iz = Math.floor(gz)
-        const fx = gx - ix, fz = gz - iz
-        const r0 = iz * n, r1 = (iz + 1) * n
-        const h00 = grid[r0 + ix], h10 = grid[r0 + ix + 1]
-        const h01 = grid[r1 + ix], h11 = grid[r1 + ix + 1]
-        return fx + fz <= 1
-          ? h00 + (h10 - h00) * fx + (h01 - h00) * fz
-          : h11 + (h01 - h11) * (1 - fx) + (h10 - h11) * (1 - fz)
-      }
-      const sampleAt = (wx: number, wz: number): number => sampleFrom(heights, wx, wz)
-      const plan = data.treePlan
-      const keepIdx = new Uint16Array(count)
-      let kept = 0
-      for (let i = 0; i < count; i++) {
-        const at = i * TREE_STRIDE
-        const x = trees[at], z = trees[at + 2]
-        const dh = preSmooth ? sampleFrom(heights, x, z) - sampleFrom(preSmooth, x, z) : 0
-        const nextY = dh !== 0 ? trees[at + 1] + dh : trees[at + 1]
-        if (onCliffFace(sampleAt, x, nextY, z)) continue
-        if (dh !== 0) {
-          trees[at + 1] = nextY
-          if (plan) {
-            const origSlot = slots ? slots[i] : i
-            const planAt = origSlot * TREE_STRIDE
-            if (planAt + 1 < plan.length) plan[planAt + 1] = nextY
-          }
-        }
-        keepIdx[kept++] = i
-      }
-      if (kept < count) {
-        if (!data.treePlan) data.treePlan = trees.slice()
-        const nextTrees = new Float32Array(kept * TREE_STRIDE)
-        const nextSlots = new Uint16Array(kept)
-        for (let i = 0; i < kept; i++) {
-          const srcIdx = keepIdx[i]
-          const srcAt = srcIdx * TREE_STRIDE
-          const dstAt = i * TREE_STRIDE
-          for (let k = 0; k < TREE_STRIDE; k++) nextTrees[dstAt + k] = trees[srcAt + k]
-          nextSlots[i] = slots ? slots[srcIdx] : srcIdx
-        }
-        data.trees = nextTrees
-        data.treeOriginalSlots = nextSlots
+    if (preSmooth) reseatTrees(data, preSmooth)
+  },
+}
+
+// Apply the #917 cliff cull and reseat the original tree slots on the finished terrain.
+// A shelf can change the steepness and height under a tree as well as clearing its tread.
+function reseatTrees(data: TerrainData, before: Float32Array): void {
+  const { heights, resolution: n, cell, graniteShelfClear } = data, half = data.size / 2, period = n - 1
+  const trees = data.trees
+  const count = trees.length / TREE_STRIDE
+  const slots = data.treeOriginalSlots
+  const sampleFrom = (grid: Float32Array, wx: number, wz: number): number => {
+    let gx = (wx + half) / cell, gz = (wz + half) / cell
+    gx = gx < 0 ? 0 : gx > period - 0.0001 ? period - 0.0001 : gx
+    gz = gz < 0 ? 0 : gz > period - 0.0001 ? period - 0.0001 : gz
+    const ix = Math.floor(gx), iz = Math.floor(gz)
+    const fx = gx - ix, fz = gz - iz
+    const r0 = iz * n, r1 = (iz + 1) * n
+    const h00 = grid[r0 + ix], h10 = grid[r0 + ix + 1]
+    const h01 = grid[r1 + ix], h11 = grid[r1 + ix + 1]
+    return fx + fz <= 1
+      ? h00 + (h10 - h00) * fx + (h01 - h00) * fz
+      : h11 + (h01 - h11) * (1 - fx) + (h10 - h11) * (1 - fz)
+  }
+  const sampleAt = (wx: number, wz: number): number => sampleFrom(heights, wx, wz)
+  const plan = data.treePlan
+  const keepIdx = new Uint16Array(count)
+  let kept = 0
+  for (let i = 0; i < count; i++) {
+    const at = i * TREE_STRIDE
+    const x = trees[at], z = trees[at + 2]
+    if (graniteShelfClear?.[Math.round((z + half) / cell) * n + Math.round((x + half) / cell)]) continue
+    const dh = sampleFrom(heights, x, z) - sampleFrom(before, x, z)
+    const nextY = dh !== 0 ? trees[at + 1] + dh : trees[at + 1]
+    if (onCliffFace(sampleAt, x, nextY, z)) continue
+    if (dh !== 0) {
+      trees[at + 1] = nextY
+      if (plan) {
+        const origSlot = slots ? slots[i] : i
+        const planAt = origSlot * TREE_STRIDE
+        if (planAt + 1 < plan.length) plan[planAt + 1] = nextY
       }
     }
-  },
+    keepIdx[kept++] = i
+  }
+  if (kept < count) {
+    if (!data.treePlan) data.treePlan = trees.slice()
+    const nextTrees = new Float32Array(kept * TREE_STRIDE)
+    const nextSlots = new Uint16Array(kept)
+    for (let i = 0; i < kept; i++) {
+      const srcIdx = keepIdx[i]
+      const srcAt = srcIdx * TREE_STRIDE
+      const dstAt = i * TREE_STRIDE
+      for (let k = 0; k < TREE_STRIDE; k++) nextTrees[dstAt + k] = trees[srcAt + k]
+      nextSlots[i] = slots ? slots[srcIdx] : srcIdx
+    }
+    data.trees = nextTrees
+    data.treeOriginalSlots = nextSlots
+  }
 }
 
 /**
@@ -2010,7 +2040,7 @@ export const ridgeSmoothPass: TerrainPass = {
  * import this one: resolving at call time keeps the import cycle harmless.
  */
 export function defaultPasses(): TerrainPass[] {
-  return [shapePass, alpineGeomorphPass, ridgeSmoothSnapshotPass, roadsPass, ridgeSmoothPostRoadSnapshotPass, lavaPass, inlandLakesPass, archipelagoCascadesPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, spaceBasesPass, cavernPass, seaCavesPass, connectRampRoadsPass, alpineTurnoutPass, alpineAscentPass, alpineLandformPass, forestPass, ridgeSmoothPass]
+  return [shapePass, alpineGeomorphPass, ridgeSmoothSnapshotPass, roadsPass, ridgeSmoothPostRoadSnapshotPass, lavaPass, inlandLakesPass, archipelagoCascadesPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, spaceBasesPass, cavernPass, seaCavesPass, connectRampRoadsPass, alpineTurnoutPass, alpineAscentPass, alpineLandformPass, forestPass, ridgeSmoothPass, graniteShelvesPass, benchPatchesPass]
 }
 
 /**
@@ -2026,6 +2056,18 @@ export function passesForWorld(data: Pick<TerrainData, 'settings'>): TerrainPass
   return defaultPasses()
 }
 
+/**
+ * The first part of a world's passes, up to the one that places its base (#1477). Where a player arrives
+ * (spawn.ts designedArrival) is known from there on, so caves, forest and the last smoothing need not be made
+ * to ask for it. The old Alpine with its built route arrives at the route's start, which is laid later: that
+ * world, and one without the base pass, runs whole. tests/world/planetMapSite.test.ts fails if a later pass
+ * moves the arrival.
+ */
+export function landingPasses(data: Pick<TerrainData, 'seed' | 'settings'>): TerrainPass[] {
+  const passes = passesForWorld(data), base = passes.indexOf(spaceBasesPass)
+  return base < 0 || alpineAscentActive(data) ? passes : passes.slice(0, base + 1)
+}
+
 /** Only for profiling: never feeds into heights. */
 function now(): number {
   return performance.now()
@@ -2036,9 +2078,40 @@ function now(): number {
  * Every edit of one world starts from the same planet, so each one starts from a copy of this and
  * runs only the player's passes. One world's worth, and only once something is shaped.
  */
-let lastPlanet: { key: string; data: TerrainData } | null = null
+let lastPlanet: { key: string; data: TerrainData; arch?: { key: string; site: ArchSite } } | null = null
 /** Forget it, so the next world is generated whole (tests compare the two). */
 export function forgetPlanet(): void { lastPlanet = null }
+
+/** Keep the forest's planning ground across passes, including when the arch yields between them. */
+export function terrainPassRunner(data: TerrainData): (pass: TerrainPass, working?: () => void) => void {
+  const terrainSettings = data.settings
+  let forestGround: TerrainData | undefined
+  return (pass, working) => {
+    // The multi-lake forest seeds its groves on the original lake banks.
+    // Keep the planning surface local to generation, out of the worker result.
+    if (pass === cavernPass && terrainSettings.caves && terrainSettings.treeCover > 0 &&
+        alpineRevision(terrainSettings) >= 2 && forestKindsPlanted(data)) {
+      let first: CavernPlacement | null | undefined
+      forestGround = surveyCavernSites(data, site => { first = site })
+      // Snapshot pre-finalization roads/roadDist onto forestGround so connectRampRoadsPass does not
+      // mutate the multi-lake forest planning surface or renumber treeOriginalSlots (#1325, #1383).
+      forestGround.roadDist = data.roadDist.slice()
+      forestGround.roads = data.roads.map(r => ({ ...r, points: r.points.slice() }))
+      const cliff = findMultiLakeCliffShelter(forestGround, forestGround.inlandLakes ?? [])
+      if (cliff) {
+        carveCavern(forestGround, cliff)
+        forestGround.caverns!.push(cliff)
+      }
+      seaCavesPass.run(forestGround)
+      cavernPass.run(data, working, first)
+    } else if (pass === graniteShelvesPass && terrainSettings.kind === KIND_ALPINE && terrainSettings.alpineShelves === 1 && data.trees.length) {
+      const before = data.heights.slice()
+      pass.run(data)
+      if (data.graniteShelves?.length || data.goatLedges?.length) reseatTrees(data, before)
+    } else if (pass === forestPass && forestGround) forestPass.plant(forestGround, data)
+    else pass.run(data, working)
+  }
+}
 
 export function generateTerrain(seed: number, settings: TerrainSettings, options: GenerateOptions = {}): TerrainData {
   // The planet size setting picks the tile, 1024 to 4096 m in 256 m steps (shared/protocol.ts
@@ -2050,31 +2123,14 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
   const timings: Record<string, number> = {}
   let t = now()
   // Composed from core world traits (rev 0 & rev 1 identical), then the player's own passes.
-  const base = options.passes ?? passesForWorld({ settings: terrainSettings })
+  const base = options.passes
+    ?? (options.landing ? landingPasses({ seed: seed | 0, settings: terrainSettings }) : passesForWorld({ settings: terrainSettings }))
   const { planet, after } = options.passes ? { planet: base, after: [] } : splitPasses(base, options)
   const run = (data: TerrainData, passes: readonly TerrainPass[]): void => {
-    let forestGround: TerrainData | undefined
+    const runPass = terrainPassRunner(data)
     for (const pass of passes) {
       t = now()
-      // The multi-lake forest seeds its groves on the original lake banks.
-      // Keep the planning surface local to generation, out of the worker result.
-      if (pass === cavernPass && terrainSettings.caves && terrainSettings.treeCover > 0 &&
-          alpineRevision(terrainSettings) >= 2 && forestKindsPlanted(data)) {
-        let first: CavernPlacement | null | undefined
-        forestGround = surveyCavernSites(data, site => { first = site })
-        // Snapshot pre-finalization roads/roadDist onto forestGround so connectRampRoadsPass does not
-        // mutate the multi-lake forest planning surface or renumber treeOriginalSlots (#1325, #1383).
-        forestGround.roadDist = data.roadDist.slice()
-        forestGround.roads = data.roads.map(r => ({ ...r, points: r.points.slice() }))
-        const cliff = findMultiLakeCliffShelter(forestGround, forestGround.inlandLakes ?? [])
-        if (cliff) {
-          carveCavern(forestGround, cliff)
-          forestGround.caverns!.push(cliff)
-        }
-        seaCavesPass.run(forestGround)
-        cavernPass.run(data, undefined, first)
-      } else if (pass === forestPass && forestGround) forestPass.plant(forestGround, data)
-      else pass.run(data, options.onPass && (() => options.onPass!(pass.name)))
+      runPass(pass, options.onPass && (() => options.onPass!(pass.name)))
       timings[pass.name] = now() - t
       options.onPass?.(pass.name)
     }
@@ -2090,6 +2146,19 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
   const finish = (data: TerrainData): TerrainData => {
     if (!after.length) return complete(data, after)
     const made = options.made ? complete(structuredClone(data), []) : undefined
+    // The planet already includes the complete forest. Search a copy, since opening caves
+    // changes heights. A brush stroke never changes the site, but a new sea can.
+    const arch = options.arch
+    if (arch && lastPlanet) {
+      if (lastPlanet.arch?.key !== arch.key) {
+        const from = now()
+        const site = arch.find(made ?? complete(structuredClone(data), []))
+        lastPlanet.arch = { key: arch.key, site }
+        timings.worldArch = now() - from
+        options.onPass?.('worldArch')
+      }
+      data.worldArch = lastPlanet.arch.site
+    }
     // Closed at the edge the way the finished world is, before a brush copies one side onto the other:
     // or one stroke anywhere shifts the ground all along the edge.
     sealSeam(data)

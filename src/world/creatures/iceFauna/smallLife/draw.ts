@@ -17,6 +17,7 @@ import { registerAcrossWater, unregisterAcrossWater } from '../../../water/acros
 import { polarForm, type PolarRig, type Species } from './forms'
 import type { Swimmer } from './motion'
 
+const lamp = () => uniform(new T.Color(1,.236,.043))
 const CLOSE = 3
 const levels = registerLodKind({
   id: 'glacial.smallLife', levels: ['near','middle','far'], transition: 'dither', shadow: 'none',
@@ -54,7 +55,7 @@ class SwimmerLighting extends T.PhysicalLightingModel {
   }
 }
 
-function finish(species: Species, glass: boolean) {
+export function swimmerMaterial(species: Species, glass: boolean, strength = lamp()) {
   const m = new T.MeshStandardNodeMaterial({ vertexColors:true, transparent:glass, depthWrite:!glass,
     side:glass ? T.FrontSide : T.DoubleSide })
   m.name = glass ? 'Sea angel mantle' : species === 'angel' ? 'Sea angel core' : 'Silver cod scales'
@@ -93,7 +94,7 @@ function finish(species: Species, glass: boolean) {
     const core = centre.mul(1.18).mul(distant.oneMinus()).add(distant.mul(2.45))
     const throat = smoothstep(2.1,6.8,p.y).oneMinus().mul(.105)
     const light = uv().x.mul(core).add(uv().x.oneMinus().mul(throat))
-    const amber = vec3(1,.236,.043).mul(light.mul(nightVisNode).add(uv().x.mul(.22)))
+    const amber = strength.mul(light.mul(nightVisNode).add(uv().x.mul(.22)))
     m.emissiveNode = cod.select(vec3(0),amber)
 
     // Tiny broken rows on the back, filtered out when a speckle is
@@ -215,9 +216,26 @@ function standIn() {
   return g
 }
 
-export class PolarDraw {
+/** Metres within which they are drawn, before the animals' own range setting. */
+export const POLAR_SEEN = 48
+
+type SwimRig = Omit<PolarRig, 'pose'> & { pose(phase: number, turn: number, act: number): void }
+interface SwimSkin {
+  form(level?: number): SwimRig
+  name: string
+  centimetres: number
+  levels: typeof levels
+  glass: boolean
+}
+
+type Pose = Omit<Swimmer,'offset'> & { act?: number }
+
+/** One palette per group. A glass animal has a second pass over the same bones. */
+export class SwimDraw {
+  readonly lamp = lamp()
+  private readonly skin: SwimSkin
   readonly meshes: T.SkinnedMesh<T.BufferGeometry,T.MeshStandardNodeMaterial>[] = []
-  private readonly rigs: PolarRig[] = []
+  private readonly rigs: SwimRig[] = []
   private readonly skeleton: T.Skeleton
   private readonly field: LodField
   private readonly pieces: ReturnType<typeof pack>[] = []
@@ -225,36 +243,37 @@ export class PolarDraw {
   private readonly order: number[]
   private readonly close: Uint8Array
 
-  private readonly species: Species
   private readonly count: number
   private readonly group: T.Group
 
-  constructor(species: Species, count: number, group: T.Group) {
-    this.species = species
+  constructor(skin: SwimSkin, count: number, group: T.Group) {
+    this.skin = skin
     this.count = count
     this.group = group
-    this.field = new LodField(levels,count)
+    this.field = new LodField(skin.levels,count)
     this.order = Array.from({length:count},(_,i) => i)
     this.distances = new Float32Array(count)
     this.close = new Uint8Array(count)
-    const example = polarForm(species)
+    const example = skin.form()
     const filler = new T.Bone()
     this.skeleton = new T.Skeleton(Array<T.Bone>(count*example.bones.length).fill(filler))
-    const name = species === 'angel' ? 'Sea angels' : 'Silver cod'
-    for (const glass of species === 'angel' ? [false,true] : [false]) {
-      const mesh = meshFor(standIn(),finish(species,glass),this.skeleton,glass ? name+' glass' : name)
+    const { name } = skin
+    for (const glass of skin.glass ? [false,true] : [false]) {
+      const material = swimmerMaterial(skin.glass ? 'angel' : 'cod',glass,this.lamp)
+      if (skin.levels !== levels) material.name = glass ? name+' glass' : name
+      const mesh = meshFor(standIn(),material,this.skeleton,glass ? name+' glass' : name)
       this.meshes.push(mesh)
       group.add(mesh)
     }
   }
 
   *build(): Generator<SliceStep,void> {
-    const shapes: PolarRig[] = []
+    const shapes: SwimRig[] = []
     try {
-      for (let l = 0; l < 3; l++) { shapes.push(polarForm(this.species,l)); yield }
+      for (let l = 0; l < 3; l++) { shapes.push(this.skin.form(l)); yield }
       let b = 0
       for (let i = 0; i < this.count; i++) {
-        const rig = i < 3 ? shapes[i] : polarForm(this.species)
+        const rig = i < 3 ? shapes[i] : this.skin.form()
         this.rigs.push(rig)
         for (const bone of rig.bones) this.skeleton.bones[b++] = bone
         this.group.add(rig.root)
@@ -276,36 +295,41 @@ export class PolarDraw {
     }
   }
 
+  /** Follow a moving mouth with a stream, even while two skins overlap. */
+  point(member: number, bone: number, local: T.Vector3) {
+    return this.rigs[member].bones[bone].localToWorld(local)
+  }
+
   triangles(level: number) {
     return this.pieces.reduce((n,p)=>n+p.triangles[level],0)
   }
 
   animals(swimmers: readonly Swimmer[]) {
-    const angel = this.species === 'angel'
+    const angel = this.skin.glass, name = this.skin.name.replace(/s$/, '')
     return swimmers.map((a,i) => {
       const shown = this.meshes[0].visible && Number.isFinite(this.distances[i])
       const {x,y,z} = shown ? this.rigs[i].root.position : a
-      return {name:(angel ? 'Sea angel ' : 'Silver cod ')+i,
+      return {name:name+' '+i,
         act:angel ? (a.phase < 2*Math.PI ? 'row' : 'glide') : 'swim', x,y,z,shown}
     })
   }
 
-  sync(swimmers: readonly Swimmer[], eye: T.Vector3, size: number, dt: number, reach: number) {
+  sync(swimmers: readonly Pose[], eye: T.Vector3, size: number, dt: number, reach: number) {
     const { field, distances, close } = this
-    const ranges = levels.reaches()
+    const ranges = this.skin.levels.reaches()
     field.begin()
     for (const i of this.order) {
       const a = swimmers[i]
       const x = nearestImage(a.x,eye.x,size), z = nearestImage(a.z,eye.z,size)
       const d = Math.hypot(x-eye.x, a.y-eye.y, z-eye.z)
-      const show = a.visible && d < 48*reach && !overHorizon(x,z,1,a.y+1)
+      const show = a.visible && d < POLAR_SEEN*reach && !overHorizon(x,z,1,a.y+1)
       distances[i] = show ? d : Infinity
       if (!show) { close[i] = 0; continue }
       const rig = this.rigs[i]
       rig.root.position.set(x,a.y,z)
       rig.root.rotation.set(a.roll,a.yaw,a.pitch,'YZX')
-      rig.root.scale.setScalar(a.length/(this.species === 'angel' ? 16.82 : 28))
-      rig.pose(a.phase,a.turn)
+      rig.root.scale.setScalar(a.length/this.skin.centimetres)
+      rig.pose(a.phase,a.turn,a.act ?? 0)
     }
     // Keep a slot until its old skin has completely dissolved. A small
     // preference for incumbents keeps neighbours from trading every frame.
@@ -343,5 +367,13 @@ export class PolarDraw {
     }
     for (const rig of this.rigs) rig.root.removeFromParent()
     this.skeleton.dispose()
+  }
+}
+
+export class PolarDraw extends SwimDraw {
+  constructor(species: Species, count: number, group: T.Group) {
+    const glass = species === 'angel'
+    super({ name: glass ? 'Sea angels' : 'Silver cod', centimetres: glass ? 16.82 : 28,
+      form: level => polarForm(species, level), glass, levels }, count, group)
   }
 }

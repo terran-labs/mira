@@ -101,7 +101,8 @@ export class AshPlate {
     this.far.name = 'chime-plate-far'
     this.grains.name = 'chime-ash-grains'
     this.near.castShadow = true
-    this.near.receiveShadow = true
+    // Both shapes alike: a shader that receives shadows and one that does not are two to build (#1477).
+    this.near.receiveShadow = this.far.receiveShadow = true
     this.far.visible = false
     this.grains.visible = false
     this.grains.position.set(0, PIVOT_HEIGHT, 0)

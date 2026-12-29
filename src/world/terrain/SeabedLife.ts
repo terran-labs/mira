@@ -2,6 +2,9 @@ import { BENTHIC_STRIDE, worldReefLayoutSteps, type BenthicLayout } from './bent
 import { reefCatalog, SceneryCatalog } from './sceneryCatalog'
 import { applyContact, vehicleContact } from './sceneryContact'
 import { structuralOccupancy } from './sceneryOccupancy'
+import { PARROTFISH, REEF_FISH, REEF_SWELL, SIZE_SPREAD, paintReefFish, reefFormation, reefPigments } from './reefFish'
+import { ReefSchools } from './reefSchools'
+import { deferTextureDispose } from '../../core/textureLifecycle'
 /**
  * Shallow-to-mid seabed life (#20 + alien marine flora): low smooth cobbles, gently swaying
  * seagrass meadows, towering bioluminescent alien kelp forests, exotic spiral/fan seaweeds,
@@ -24,7 +27,7 @@ import { KEEL_LEAN_FROM, keelBowNode, keelUniform } from '../seabed/keelBend'
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, attribute, cameraPosition, cameraViewMatrix, clamp, modelWorldMatrix, cos, cross, dot, float, floor, fract, inverseSqrt, max, min, mix, normalize, positionLocal, positionView, renderGroup,
-  screenCoordinate, select, sharedUniformGroup, sin, smoothstep, step, time, uniform, vec2, vec3, vec4,
+  screenCoordinate, select, sharedUniformGroup, sin, smoothstep, step, texture, time, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { levelNumber, qualityLevel, resolvedQualityProfile } from '../../core/quality'
@@ -43,7 +46,7 @@ import { emitFaunaFlash } from '../water/AbyssalFauna'
 import type { TerrainData } from './generate'
 import { fbm, hash2, smoothstep as smoothstepNum, subSeed } from './noise'
 import { HeightSampler } from './sampler'
-import { laidOnceSteps, madeGround } from './madeGround'
+import { builtOn, keepPlants, laidOnceSteps, madeGround } from './madeGround'
 import type { TerrainMaterial } from './material'
 import { BED_NORMAL, BED_ROUGHNESS, bedShareNode, blendU, syncVegBlend } from './vegBlend'
 import { seaFrozen } from './seaIce'
@@ -196,6 +199,9 @@ export interface SeabedSeaweedItem {
 }
 
 export interface SeabedFishItem {
+  /** A named reef species only in the Tropic sea. */
+  species?: number
+  beat?: number
   cx: number
   cy: number
   cz: number
@@ -389,6 +395,11 @@ function lanternPalette(look: number, t: number, huePick: number): {
 /** The tallest kelp that keeps its crown under the swell's troughs in water this deep, m. */
 const kelpRoom = (depth: number): number => Math.min((depth - (1.35 + 0.55 * smoothstepNum(4.0, 6.5, depth))) / KELP_CROWN_TOP, depth - 1.35)
 
+/** The ground each kind of thing on the bed takes, m. */
+const BED_ROOM: { [K in Exclude<keyof SeabedLifeLayout, 'fish'>]: (thing: SeabedLifeLayout[K][number]) => number } = {
+  cobbles: c => c.scaleXZ, grass: g => g.scale, kelp: k => k.girth * SceneryCatalog.kelp.radius, seaweed: w => w.scaleXZ, lanterns: l => l.scaleXZ, vents: () => 4,
+}
+
 /** The list a bed's things were laid in, and what became of each on ground somebody has shaped: null where it is gone. */
 const laidAs = new WeakMap<readonly unknown[], { laid: readonly { x: number; z: number }[]; now: readonly unknown[] }>()
 
@@ -399,21 +410,21 @@ const laidAs = new WeakMap<readonly unknown[], { laid: readonly { x: number; z: 
  */
 function standingLife(now: HeightSampler, sea: number, laid: SeabedLifeLayout): SeabedLifeLayout {
   const made = madeGround(now), n = { x: 0, y: 1, z: 0 }
-  const keep = <T extends { x: number; z: number }>(list: T[], as: (item: T) => T | null): T[] => {
-    const each = list.map(as), out = each.filter(item => item !== null)
+  const keep = <T extends { x: number; z: number }>(list: T[], room: (item: T) => number, as: (item: T) => T | null): T[] => {
+    const each = list.map(item => (builtOn(now.data, item.x, item.z, room(item)) ? null : as(item))), out = each.filter(item => item !== null)
     if (out.length < list.length) laidAs.set(out, { laid: list, now: each })
     return out
   }
   /** Things rooted `least` to `most` metres down on a bed of at least `up`, then fitted to the depth. */
-  const rooted = <T extends { x: number; y: number; z: number; surface?: number }>(list: T[], least: number, most: number, up: number, fit: (item: T, depth: number) => T | null = item => item) =>
-    keep(list, item => {
+  const rooted = <T extends { x: number; y: number; z: number; surface?: number }>(list: T[], room: (item: T) => number, least: number, most: number, up: number, fit: (item: T, depth: number) => T | null = item => item) =>
+    keep(list, room, item => {
       const y = now.heightAt(item.x, item.z), depth = (item.surface ?? sea) - y
       if (y === made.heightAt(item.x, item.z)) return item
       if (depth < least || depth > most || now.normalAt(item.x, item.z, n).y <= up) return null
       return fit({ ...item, y }, depth)
     })
-  const shorter = <T extends { height: number }>(room: (depth: number) => number, least: number) => (item: T, depth: number): T | null => {
-    const height = Math.min(item.height, room(depth))
+  const shorter = <T extends { height: number }>(most: (depth: number) => number, least: number) => (item: T, depth: number): T | null => {
+    const height = Math.min(item.height, most(depth))
     return height < least ? null : { ...item, height }
   }
   const swims = (f: SeabedFishItem): boolean => {
@@ -424,13 +435,13 @@ function standingLife(now: HeightSampler, sea: number, laid: SeabedLifeLayout): 
     return true
   }
   return {
-    cobbles: rooted(laid.cobbles, 1.1, 9.5, 0.55),
-    grass: rooted(laid.grass, 0.82, 16, 0.55),
-    seaweed: rooted(laid.seaweed, 1.2, 24, 0.52, shorter(depth => depth - 0.6, 0.65)),
-    kelp: rooted(laid.kelp, 3.2, 34, 0.5, shorter(kelpRoom, 2.1)),
-    lanterns: rooted(laid.lanterns, 1.4, 30, 0.52, shorter(depth => depth - 0.7, 0.85)),
+    cobbles: rooted(laid.cobbles, BED_ROOM.cobbles, 1.1, 9.5, 0.55),
+    grass: rooted(laid.grass, BED_ROOM.grass, 0.82, 16, 0.55),
+    seaweed: rooted(laid.seaweed, BED_ROOM.seaweed, 1.2, 24, 0.52, shorter(depth => depth - 0.6, 0.65)),
+    kelp: rooted(laid.kelp, BED_ROOM.kelp, 3.2, 34, 0.5, shorter(kelpRoom, 2.1)),
+    lanterns: rooted(laid.lanterns, BED_ROOM.lanterns, 1.4, 30, 0.52, shorter(depth => depth - 0.7, 0.85)),
     fish: laid.fish.filter(swims),
-    vents: keep(laid.vents, vent => {
+    vents: keep(laid.vents, BED_ROOM.vents, vent => {
       if (now.heightAt(vent.x, vent.z) === made.heightAt(vent.x, vent.z)) return vent
       const y = ventBed(now, sea, vent.x, vent.z, vent.height, n)
       return y === null ? null : { ...vent, y }
@@ -472,7 +483,10 @@ const seabedSites = new WeakMap<BenthicLayout, SeabedSites>()
  */
 export function* worldSeabedSitesSteps(data: TerrainData, sea: number): Generator<SliceStep, SeabedSites> {
   // On shaped ground the lists are the made world's as the bed now carries them, which is quick to ask again (#542).
-  if (data.made) return yield* buildSeabedLifeLayoutSteps(data, sea, 1, false, true)
+  if (data.made) {
+    const life = yield* buildSeabedLifeLayoutSteps(data, sea, 1, false, true)
+    return { kelp: life.kelp, vents: life.vents, patches: Math.round(data.settings.look) === 3 ? sandPatches(life) : undefined }
+  }
   const reef = yield* worldReefLayoutSteps(data, sea)
   const cached = seabedSites.get(reef)
   if (cached) return cached
@@ -501,6 +515,10 @@ export function buildSeabedLifeLayout(
   return drain(buildSeabedLifeLayoutSteps(data, sea, seaKind, frozen, ventsOn))
 }
 
+/** The layout of the world as it was made, which every stroke in it starts from: laid once, and kept. */
+const laidLifeSteps = (now: HeightSampler, made: TerrainData, sea: number, seaKind: number, frozen: boolean, ventsOn: boolean) =>
+  laidOnceSteps(now, `seabed ${sea} ${seaKind} ${frozen} ${ventsOn}`, () => buildSeabedLifeLayoutSteps(made, sea, seaKind, frozen, ventsOn))
+
 /** `buildSeabedLifeLayout`, a few rows of the sea at a time. */
 export function* buildSeabedLifeLayoutSteps(
   data: TerrainData, sea: number, seaKind: number, frozen: boolean, ventsOn = false,
@@ -508,7 +526,7 @@ export function* buildSeabedLifeLayoutSteps(
   const made = data.made
   if (made) {
     const now = new HeightSampler(data)
-    return standingLife(now, sea, yield* laidOnceSteps(now, `seabed ${sea} ${seaKind} ${frozen} ${ventsOn}`, () => buildSeabedLifeLayoutSteps(made, sea, seaKind, frozen, ventsOn)))
+    return standingLife(now, sea, yield* laidLifeSteps(now, made, sea, seaKind, frozen, ventsOn))
   }
   const cobbles: SeabedCobbleItem[] = []
   const grass: SeabedGrassItem[] = []
@@ -1239,6 +1257,7 @@ export function* buildSeabedLifeLayoutSteps(
       }
     }
 
+    const reef = isFeaturePermitted(ctx, 'fauna:tropic-sea')
     for (let si = 0; si < shoals.length; si++) {
       const sh = shoals[si]
       const dir = si % 2 === 0 ? 1 : -1
@@ -1246,17 +1265,19 @@ export function* buildSeabedLifeLayoutSteps(
       // spread round the loop within a minute. Each fish varies its pace in the shader, in bounds.
       const pace = dir * (0.34 + 0.26 * unit(hash2(si, 11, shoalSeed)))
       const lead = unit(hash2(si, 13, shoalSeed)) * Math.PI * 2
-      const count = 14 + Math.round(4 * unit(hash2(si, 7, shoalSeed)))
+      const species = reef ? (si + (shoalSeed >>> 0)) % REEF_FISH.length : undefined
+      const loose = species === PARROTFISH
+      const count = (loose ? 5 : 14) + Math.round((loose ? 2 : 4) * unit(hash2(si, 7, shoalSeed)))
       const nFish = Math.min(MAX_FISH_PER_SHOAL, count)
+      const formation = species === undefined ? undefined : reefFormation(species, nFish, sh.r)
       const maxHeadroomUp = Math.max(0.1, (sea - 0.9 - sh.y) * 0.65)
       const maxClearDown = Math.max(0.1, (sh.y - (sea - sh.depth) - 0.5) * 0.65)
       const safeVert = Math.min(0.45, maxHeadroomUp, maxClearDown)
       for (let fi = 0; fi < nFish; fi++) {
         const r01 = (k: number) => unit(hash2(si * 31 + fi, k, shoalSeed + 99))
-        // The school trails back from its leaders over a third of the loop, most of it near the front.
-        const angle = lead - dir * 2.3 * r01(0) ** 1.5
-        const ringScale = 0.62 + 0.65 * r01(1)
-        const cyOff = (r01(2) - 0.5) * 2 * safeVert * 0.55
+        const seat = formation?.(fi, r01(0), r01(1))
+        const angle = lead - dir * (seat?.lag ?? 2.3 * r01(0) ** 1.5)
+        const cyOff = (r01(2) - 0.5) * 2 * safeVert * (seat ? .92 : .55)
         const cy = Math.min(sea - 0.95, Math.max(sea - sh.depth + 0.6, sh.y + cyOff))
         const bobAmp = Math.min(0.28, Math.max(0.04, (sea - 0.9 - cy) * 0.5))
         const hue = r01(3)
@@ -1267,14 +1288,16 @@ export function* buildSeabedLifeLayoutSteps(
           cx: sh.x,
           cy,
           cz: sh.z,
-          radius: sh.r * ringScale,
+          radius: seat?.radius ?? sh.r * (0.62 + 0.65 * r01(1)),
           speed: pace,
           phase: angle,
           bobAmp,
-          scale: 0.55 + 0.4 * r01(5),
-          r: rCol,
-          g: gCol,
-          b: bCol,
+          ...(species === undefined ? {} : { species, beat: (lead + fi*2.399963) % (2*Math.PI) }),
+          scale: species === undefined ? 0.55 + 0.4 * r01(5)
+            : REEF_FISH[species].scale * (1 + SIZE_SPREAD * (2*r01(5)-1)),
+          r: reef ? .91 + .09 * hue : rCol,
+          g: reef ? .94 + .06 * hue : gCol,
+          b: reef ? 1 - .07 * hue : bCol,
         })
       }
     }
@@ -1301,6 +1324,7 @@ export function* buildSeabedLifeLayoutSteps(
     if (tropical) yield
     seabedSites.set(reefLayout, { kelp, vents: layout.vents, patches: tropical ? sandPatches(layout) : undefined })
   }
+  for (const [name, room] of Object.entries(BED_ROOM)) keepPlants(data, name, layout[name as keyof typeof BED_ROOM], room as (thing: { x: number; z: number }) => number)
   return layout
 }
 
@@ -2793,7 +2817,6 @@ export class SeabedLife implements System {
     this.kelpDetailBase = this.kelpForms.full
     this.seaweedBase = buildSeaweedBase()
     this.lanternBase = buildLanternPlumeBase()
-    this.fishBase = buildFishBase()
   }
   private readonly cobbleMat: THREE.MeshStandardNodeMaterial
   /** Single shared material across grass, kelp, seaweed, and lantern plumes (species params read per mesh). */
@@ -2801,7 +2824,12 @@ export class SeabedLife implements System {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private kelpFadeOpacity: any = null
   private kelpFadeActive = false
-  private readonly fishMat: THREE.MeshStandardNodeMaterial
+  private readonly fishUniforms
+  private plainFishMat?: THREE.MeshStandardNodeMaterial
+  private reefFishMat?: THREE.MeshStandardNodeMaterial
+  private reefMap?: THREE.DataTexture
+  private paint?: Generator<void>
+  private reefSchools: ReefSchools[] = []
   private readonly vehicleTravel = new THREE.Matrix3()
   private readonly vehicleVec = new THREE.Vector4(1e6, 1e6, 1e6, 0)
   private worldSizeVal = 2048
@@ -3208,6 +3236,30 @@ export class SeabedLife implements System {
 
     this.floraMat = createFloraMaterial()
     this.floraMat.name = 'seabed-flora'
+    this.fishUniforms = { worldSizeU, invWorldSizeU, kelpGlowU, vehiclePosU, invHermite }
+
+    scene.add(this.group)
+    if (deferInitialRebuild) {
+      this.worldSizeVal = sampler.data.size
+      this.group.visible = false
+    } else {
+      this.rebuild()
+    }
+  }
+
+  /** Before the layout is available, warm the variant its schools will use. */
+  private expectsReefFish(): boolean {
+    const { settings, layout } = this.sampler.data
+    const ctx = resolveBiomeContext({ settings, layout, sea: seaLevel(), seaKind: worldSeaKind.value, seaFrozen: seaFrozen() })
+    return isFeaturePermitted(ctx, 'fauna:tropic-sea')
+  }
+
+  // The seabed survives a world change. Only build a second shader if we visit
+  // both kinds of water. Reef schools use a different orbit and tint encoding.
+  private fishMaterial(reef: boolean): THREE.MeshStandardNodeMaterial {
+    const cached = reef ? this.reefFishMat : this.plainFishMat
+    if (cached) return cached
+    const { worldSizeU, invWorldSizeU, kelpGlowU, vehiclePosU, invHermite } = this.fishUniforms
 
     // Fish. A school swims a loop that is its own shape: every fish follows it at the school's
     // pace, surging and easing a little in its own time, and faces exactly where it is going
@@ -3227,21 +3279,25 @@ export class SeabedLife implements System {
     const clock = uniform(0).setGroup(renderGroup).onRenderUpdate(frame => (this.swimClock = frame.time))
     // Compute fish orbit position and its exact analytical tangent in one pass, saving 2 trig
     // calls and all duplicate phase arithmetic compared to finite-differencing swimAt(clock+0.08).
-    const a1 = clock.mul(0.23).add(fOrbit.z.mul(3.1)).toVar()
+    // On the reef the changes of speed and radius belong to the whole
+    // school. Individual waves would carry neighbours through each other.
+    const a1 = clock.mul(0.23).add(reef ? school : fOrbit.z.mul(3.1)).toVar()
     const theta = fOrbit.z.add(clock.mul(fOrbit.y)).add(sin(a1).mul(0.3)).toVar()
     const dTheta = fOrbit.y.add(cos(a1).mul(0.069)).toVar()
     const a2 = theta.mul(2).add(school).toVar()
-    const a3 = clock.mul(0.31).add(fOrbit.z.mul(7)).toVar()
-    const r = fOrbit.x.mul(float(1).add(sin(a2).mul(0.16)).add(sin(a3).mul(0.08))).toVar()
-    const dr = fOrbit.x.mul(cos(a2).mul(dTheta.mul(0.32)).add(cos(a3).mul(0.0248))).toVar()
+    const a3 = clock.mul(0.31).add(reef ? school : fOrbit.z.mul(7)).toVar()
+    const r = fOrbit.x.mul(reef ? float(1).add(sin(a3).mul(REEF_SWELL))
+      : float(1).add(sin(a2).mul(0.16)).add(sin(a3).mul(0.08))).toVar()
+    const dr = fOrbit.x.mul(reef ? cos(a3).mul(.31*REEF_SWELL)
+      : cos(a2).mul(dTheta.mul(0.32)).add(cos(a3).mul(0.0248))).toVar()
     const a4 = theta.add(school.mul(1.7)).toVar()
-    const a5 = clock.mul(0.9).add(fOrbit.z.mul(2.3)).toVar()
+    const a5 = clock.mul(0.9).add(reef ? fTint.z : fOrbit.z.mul(2.3)).toVar()
     const hereY = sin(a4).mul(0.6).add(sin(a5).mul(0.4)).mul(fOrbit.w)
     const dy = cos(a4).mul(dTheta.mul(0.6)).add(cos(a5).mul(0.36)).mul(fOrbit.w)
     const cTh = cos(theta).toVar(), sTh = sin(theta).toVar()
-    const here: N = vec3(cTh.mul(r), hereY, sTh.mul(r).mul(0.75)).toVar()
+    const here: N = vec3(cTh.mul(r), hereY, sTh.mul(r).mul(reef ? 1 : .75)).toVar()
     const dX = cTh.mul(dr).sub(sTh.mul(r).mul(dTheta))
-    const dZ = sTh.mul(dr).add(cTh.mul(r).mul(dTheta)).mul(0.75)
+    const dZ = sTh.mul(dr).add(cTh.mul(r).mul(dTheta)).mul(reef ? 1 : .75)
     const fwd: N = normalize(vec3(dX, dy, dZ).add(vec3(1e-5, 0, 0))).toVar()
     const right: N = normalize(vec3(fwd.z, 0, fwd.x.negate()).add(vec3(1e-5, 0, 0))).toVar()
     const up: N = cross(fwd, right).toVar()
@@ -3274,7 +3330,7 @@ export class SeabedLife implements System {
     const swimY = fCenter.y.add(here.y).toVar()
     const swimZ = fCenter.z.add(here.z).add(fishShy.y).add(separation.y).toVar()
     // The swimming wave, faster for a faster fish, and the fins fluttering behind it.
-    const beat = time.mul(fOrbit.y.abs().mul(9).add(4.5)).add(fOrbit.z.mul(5)).toVar()
+    const beat = time.mul(fOrbit.y.abs().mul(9).add(4.5)).add(reef ? fTint.z : fOrbit.z.mul(5)).toVar()
     const wave = sin(beat.sub(fSurf.y.mul(5.2))).mul(fSurf.x.add(0.03)).mul(0.12)
     // Skip fin-flutter sin() on body vertices where fSurf.w == 0 (~75% of fish vertices).
     const flutter = Fn(() => {
@@ -3287,35 +3343,55 @@ export class SeabedLife implements System {
     const flx = positionLocal.x.add(wave).add(flutter).mul(fTint.w)
     const fly = positionLocal.y.add(flutter.mul(0.6)).mul(fTint.w)
     const flz = positionLocal.z.mul(fTint.w)
-    fishMat.positionNode = vec3(swimX, swimY, swimZ).add(right.mul(flx)).add(up.mul(fly)).add(fwd.mul(flz))
+    const fishVertex = vec3(swimX, swimY, swimZ).add(right.mul(flx)).add(up.mul(fly)).add(fwd.mul(flz))
+    fishMat.positionNode = fishVertex
     const fnAttr = attribute('normal', 'vec3')
     // Keep the 14-trig swimAt() orbit basis and view transform in the vertex stage, never per fragment.
     fishMat.normalNode = normalize(cameraViewMatrix.mul(vec4(right.mul(fnAttr.x).add(up.mul(fnAttr.y)).add(fwd.mul(fnAttr.z)), 0)).xyz.toVarying('vFishNormal'))
-    const fishTintCol = vec3(fTint.x, fTint.y, fTint.z)
-    fishMat.colorNode = attribute('color', 'vec3').mul(fishTintCol).toVarying('vFishCol')
+    // The reef uses the blue channel for the phase of the tail instead.
+    const fishTintCol = vec3(fTint.x, fTint.y, reef ? float(1).sub(fTint.x.sub(.91).mul(7/9)) : fTint.z)
     // Its place in the school and how stirred its water is, in one varying.
     const fishBio = vec2(fOrbit.z, wakeStir(vec3(swimX, swimY, swimZ))).toVarying('vFishBio')
     // Pack only the 3 surface channels and 3 RGB tint channels needed in fragment (-2 scalar varyings).
     const fishSurfV = vec3(fSurf.y, fSurf.z, fSurf.w).toVarying('vFishSurf')
     const fishTintV = fishTintCol.toVarying('vFishTint')
+    const colour = attribute('color', 'vec3')
+    if (reef) {
+      this.reefMap = reefPigments()
+      this.paint = paintReefFish(this.reefMap)
+      const ink = colour.toVarying('vFishCol')
+      fishMat.colorNode = mix(ink, texture(this.reefMap, ink.xy).rgb, step(.5, ink.z.negate())).mul(fishTintV)
+      // Different schools in one draw can straddle the seam. Wrap only the
+      // final vertex, keeping all phases in the original world's coordinates.
+      const offset = floor(cameraPosition.xz.sub(fCenter.xz).mul(invWorldSizeU).add(.5)).mul(worldSizeU)
+      fishMat.positionNode = fishVertex.add(vec3(offset.x, 0, offset.y))
+    } else {
+      fishMat.colorNode = colour.mul(fishTintCol).toVarying('vFishCol')
+    }
     fishMat.emissiveNode = shoalGlow({
       color: fishTintV, tailward: fishSurfV.x, height: fishSurfV.y, fin: fishSurfV.z, turn: fishBio.x, flare: fishBio.y, scale: kelpGlowU,
     })
     applyCurve(fishMat)
-    this.fishMat = fishMat
-
-    scene.add(this.group)
-    if (deferInitialRebuild) {
-      this.worldSizeVal = sampler.data.size
-      this.group.visible = false
-    } else {
-      this.rebuild()
-    }
+    if (reef) this.reefFishMat = fishMat
+    else this.plainFishMat = fishMat
+    return fishMat
   }
 
   /** Overlap the deferred seabed layout, base geometry, and patch builds with entry shader compilation (#151). */
   async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
     if (this.built) return
+    if (this.expectsReefFish()) this.fishMaterial(true)
+    const paint = this.paint
+    if (paint) {
+      let start = performance.now()
+      while (!paint.next().done) {
+        if (performance.now() - start < 2) continue
+        await yieldFrame('Reef fish')
+        if (this.disposed) return
+        start = performance.now()
+      }
+      this.paint = undefined
+    }
     this.rebuild()
     if (Number.isFinite(this.lastSyncX) && Number.isFinite(this.lastSyncZ)) {
       this.syncColliders(this.lastSyncX, this.lastSyncZ)
@@ -3372,7 +3448,7 @@ export class SeabedLife implements System {
     fishGeom.setAttribute('fishOrbit', new THREE.InstancedBufferAttribute(new Float32Array([1, 1, 0, 0]), 4))
     fishGeom.setAttribute('fishTint', new THREE.InstancedBufferAttribute(new Float32Array([1, 1, 1, 1]), 4))
     fishGeom.setAttribute('fishSeparation', new THREE.InstancedBufferAttribute(new Float32Array(2), 2))
-    const fishMesh = new THREE.Mesh(fishGeom, this.fishMat)
+    const fishMesh = new THREE.Mesh(fishGeom, this.fishMaterial(this.expectsReefFish()))
     fishMesh.castShadow = false
     fishMesh.receiveShadow = receiveShadow
     fishMesh.visible = false
@@ -3419,6 +3495,12 @@ export class SeabedLife implements System {
     }
     this.patches = []
     this.shoalPatches = []
+    for (const { mesh } of this.reefSchools) {
+      this.group.remove(mesh)
+      mesh.geometry.dispose()
+      retire(mesh)
+    }
+    this.reefSchools = []
     this.patchHorizonBase = []
     this.patchTopAngleR = 0
     this.cullDirty = true
@@ -3546,6 +3628,12 @@ export class SeabedLife implements System {
     if (this.disposed || this.rebuilding) return
     this.rebuilding = true
     try { this.plant() } finally { this.rebuilding = false }
+  }
+
+  /** Lay out the sea as the world was made, for the `rebuild` that follows a player's first stroke (#542). Later ones find it kept. */
+  *planSteps(): Generator<SliceStep, void> {
+    const { made } = this.sampler.data
+    if (made && !this.disposed) yield* laidLifeSteps(this.sampler, made, seaLevel(), worldSeaKind.value as number, seaFrozen(), true)
   }
 
   private plant(): void {
@@ -3709,18 +3797,26 @@ export class SeabedLife implements System {
     this.buildFloraPatches(seaweedBuckets, this.seaweedBase!, FLORA_SPECIES.seaweed, 'seabed-seaweed', item => item.scaleXZ, 10)
     this.buildFloraPatches(lanternBuckets, this.lanternBase!, FLORA_SPECIES.lantern, 'seabed-lanterns', item => item.scaleXZ, 9)
 
-    // 4. Fish shoals (InstancedBufferGeometry per patch)
-    const fishBuckets: SeabedFishItem[][] = Array.from({ length: PATCHES * PATCHES }, () => [])
-    for (const f of layout.fish) fishBuckets[patchIdx(f.cx, f.cz)].push(f)
-    for (const list of fishBuckets) {
-      if (!list.length) continue
+    // 4. On the reef cull each school separately but draw each species once.
+    const schools = REEF_FISH.map((): THREE.Mesh<THREE.InstancedBufferGeometry>[] => [])
+    const fishBuckets = new Map<number | string, SeabedFishItem[]>()
+    for (const f of layout.fish) {
+      const key = f.species === undefined ? patchIdx(f.cx, f.cz) : `${f.cx},${f.cz}`
+      let list = fishBuckets.get(key)
+      if (!list) fishBuckets.set(key, list = [])
+      list.push(f)
+    }
+    for (const list of fishBuckets.values()) {
       const geom = new THREE.InstancedBufferGeometry()
-      const fishBase = this.fishBase!
-      geom.setAttribute('position', new THREE.BufferAttribute(fishBase.pos, 3))
-      geom.setAttribute('normal', new THREE.BufferAttribute(fishBase.nor, 3))
-      geom.setAttribute('color', new THREE.BufferAttribute(fishBase.col, 3))
-      geom.setAttribute('fishSurf', new THREE.BufferAttribute(fishBase.surf, FISH_SURF))
-      geom.setIndex(new THREE.BufferAttribute(fishBase.index!, 1))
+      const species = list[0].species
+      if (species === undefined) {
+        const fishBase = this.fishBase ??= buildFishBase()
+        geom.setAttribute('position', new THREE.BufferAttribute(fishBase.pos, 3))
+        geom.setAttribute('normal', new THREE.BufferAttribute(fishBase.nor, 3))
+        geom.setAttribute('color', new THREE.BufferAttribute(fishBase.col, 3))
+        geom.setAttribute('fishSurf', new THREE.BufferAttribute(fishBase.surf, FISH_SURF))
+        geom.setIndex(new THREE.BufferAttribute(fishBase.index!, 1))
+      }
       geom.instanceCount = list.length
 
       const centers = new Float32Array(list.length * 3)
@@ -3738,7 +3834,7 @@ export class SeabedLife implements System {
         orbits[idx * 4 + 3] = f.bobAmp
         tints[idx * 4] = f.r
         tints[idx * 4 + 1] = f.g
-        tints[idx * 4 + 2] = f.b
+        tints[idx * 4 + 2] = f.beat ?? f.b
         tints[idx * 4 + 3] = f.scale
         box.expandByPoint(p.set(f.cx, f.cy, f.cz))
         if (f.cy + f.bobAmp + f.scale > maxY) maxY = f.cy + f.bobAmp + f.scale
@@ -3751,7 +3847,7 @@ export class SeabedLife implements System {
       const sphere = box.getBoundingSphere(new THREE.Sphere())
       geom.boundingSphere = sphere
 
-      const mesh = new THREE.Mesh(geom, this.fishMat)
+      const mesh = new THREE.Mesh(geom, this.fishMaterial(species !== undefined))
       mesh.frustumCulled = true
       mesh.castShadow = false
       mesh.receiveShadow = resolvedQualityProfile() !== 'mobile'
@@ -3762,7 +3858,19 @@ export class SeabedLife implements System {
       const shoalEntry: PatchEntry = { mesh, sphere, fullCount: list.length, shown: -1, isCobble: false, maxY, shoal: {fish:list,offsets,displaced:false} }
       this.patches.push(shoalEntry)
       this.shoalPatches.push(shoalEntry)
-      this.group.add(mesh)
+      if (species === undefined) this.group.add(mesh)
+      else schools[species].push(mesh)
+    }
+    // A synchronous rebuild may be our first visit to Tropic, without a warmup.
+    if (this.paint) {
+      drain(this.paint)
+      this.paint = undefined
+    }
+    for (const [kind, members] of schools.entries()) {
+      if (!members.length) continue
+      const draw = new ReefSchools(kind, members)
+      this.reefSchools.push(draw)
+      this.group.add(draw.mesh)
     }
 
     markStaticCurveTree(this.group)
@@ -3791,7 +3899,7 @@ export class SeabedLife implements System {
     for (const entry of this.patches) {
       if (seen.has(entry.mesh.name)) continue
       seen.add(entry.mesh.name)
-      yield entry.mesh
+      yield entry.shoal && this.reefSchools.length ? this.reefSchools[0].mesh : entry.mesh
       // The kelp's full-detail form uses the same material; warmed with it so showing it builds nothing.
       if (entry.detail) yield entry.detail.mesh
       if (seen.size === 6) break
@@ -3864,10 +3972,11 @@ export class SeabedLife implements System {
       // Reject the whole orbit before evaluating it. The school's course is the same loop
       // as swimAt in the vertex shader, sampled once per nearby fish rather than per vertex.
       if (inRange) {
-        const turn=f.phase+t*f.speed+Math.sin(t023+f.phase*3.1)*0.3
-        const r=f.radius*(1+Math.sin(turn*2+school)*0.16+Math.sin(t031+f.phase*7)*0.08)
-        const y=(Math.sin(turn+school17)*0.6+Math.sin(t09+f.phase*2.3)*0.4)*f.bobAmp
-        fishSeparation(dx+Math.cos(turn)*r,f.cy+y-sourceY,dz+Math.sin(turn)*r*0.75,speed,beam,out)
+        const reef = f.species !== undefined
+        const turn=f.phase+t*f.speed+Math.sin(t023+(reef ? school : f.phase*3.1))*0.3
+        const r=f.radius*(reef ? 1+Math.sin(t031+school)*REEF_SWELL : 1+Math.sin(turn*2+school)*0.16+Math.sin(t031+f.phase*7)*0.08)
+        const y=(Math.sin(turn+school17)*0.6+Math.sin(t09+(f.beat ?? f.phase*2.3))*0.4)*f.bobAmp
+        fishSeparation(dx+Math.cos(turn)*r,f.cy+y-sourceY,dz+Math.sin(turn)*r*(reef ? 1 : .75),speed,beam,out)
       }
       const i2=i*2
       let x=arr[i2],z=arr[i2+1]
@@ -4013,6 +4122,7 @@ export class SeabedLife implements System {
         const sp = this.shoalPatches[si]
         if (sp.mesh.visible) this.partShoal(sp.shoal!, dt, size)
       }
+      for (const reef of this.reefSchools) reef.sync()
       return
     }
     this.cullDirty = false
@@ -4152,6 +4262,7 @@ export class SeabedLife implements System {
         this.sortDetail(entry, entry.detail, shown, camX - ox, camY, camZ - oz, inDetail, kelpReach, kelpHold, kelpBand)
       }
     }
+    for (const reef of this.reefSchools) reef.sync()
   }
 
   /**
@@ -4338,6 +4449,8 @@ export class SeabedLife implements System {
     this.cobbleGeo?.dispose()
     this.cobbleMat.dispose()
     this.floraMat.dispose()
-    this.fishMat.dispose()
+    this.plainFishMat?.dispose()
+    this.reefFishMat?.dispose()
+    if (this.reefMap) deferTextureDispose(this.reefMap)
   }
 }

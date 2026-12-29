@@ -20,7 +20,7 @@ import { distanceToPolylineCapped } from '../raster'
 import { HeightSampler } from '../sampler'
 import {
   type CavernChamber, type CavernPlacement, type CavernSkylight, type YetiCaveSanctuary,
-  centreline, floorAt, FLOOR_LIFT, groundBefore, isSpringOutlet, toLocal, toWorld, tunnelEndS,
+  centreline, floorAt, FLOOR_LIFT, groundBefore, toLocal, toWorld, tunnelEndS,
 } from './cavernShape'
 import { recomputeCavernBounds } from './hillsideBurrows'
 import { isSeaCavern } from './seaCaveLayout'
@@ -51,7 +51,7 @@ export function cavernOpeningArea(c: CavernPlacement): number {
 
 /** True when a cavern is a dry land cave eligible to host the Glacial Yeti civilization. */
 export function isDryGlacialHomeCandidate(c: CavernPlacement): boolean {
-  return !isSpringOutlet(c) && !isSeaCavern(c) && !c.magmaPool && !c.shelter && c.y > SEA_LEVEL + 3
+  return !isSeaCavern(c) && !c.magmaPool && !c.shelter && c.y > SEA_LEVEL + 3
 }
 
 /** Find the cavern upgraded as the Glacial Yeti home sanctuary, if any. */

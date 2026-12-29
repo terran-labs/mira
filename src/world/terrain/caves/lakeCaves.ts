@@ -23,7 +23,7 @@ import { HeightSampler } from '../sampler'
 import { INSET_CARVE_ROAD_CLEAR } from '../terrainInsets'
 import {
   CAVERN_REACH, type CavernPlacement,
-  centreline, floorAt, toWorld,
+  centreline, floorAt, toWorld, clearOfCaves
 } from './cavernShape'
 import { reachableMouthFloor } from './mouthApproach'
 import type { SeaCaveProfile, SeaCavernPlacement } from './seaCaveLayout'
@@ -149,24 +149,6 @@ function coverAt(s: HeightSampler, c: CavernPlacement, ls: number, lt: number, w
   return s.heightAt(w.x, w.z) - floorAt(c, ls)
 }
 
-function clearOfCaverns(
-  existing: readonly CavernPlacement[],
-  cx: number,
-  cz: number,
-  clearRadius: number,
-  size: number,
-  extraPad: number,
-): boolean {
-  for (let i = 0; i < existing.length; i++) {
-    const ex = existing[i]
-    const minD = ex.clearRadius + clearRadius + extraPad
-    const dx = wrapDelta(cx, ex.centreX, size)
-    const dz = wrapDelta(cz, ex.centreZ, size)
-    if (dx * dx + dz * dz < minD * minD) return false
-  }
-  return true
-}
-
 function clearOfBasinGuards(
   data: TerrainData,
   basin: LakeCaveBasin,
@@ -290,7 +272,7 @@ function findOneLakeCave(
         toWorld(cand, mid, bend * 0.5, w)
         const candCX = w.x, candCZ = w.z
         const clearRadius = (cand.length + cand.chamberLong + cand.apron) * 0.5 + Math.abs(bend) + cand.chamberWide
-        if (!clearOfCaverns(existing, candCX, candCZ, clearRadius, data.size, LAKE_CAVE_SEPARATION)) continue
+        if (!clearOfCaves(data, existing, candCX, candCZ, clearRadius, LAKE_CAVE_SEPARATION)) continue
 
         // Locate exact portal where the underwater drop-off wall first covers the tunnel crown.
         let portal = -1

@@ -201,6 +201,8 @@ export class CavernWondersObject extends THREE.Group {
     this.updateMatrixWorld(true)
   }
 
+  get hasColumns(): boolean { return !!this.solid }
+
   /** Prepared meshes have no collision until the near cave is actually installed. */
   attachStone(world: RAPIER.World, x: number, z: number): void {
     this.world = world

@@ -1,7 +1,7 @@
 /**
  * Issue 713: the chase and orbit cameras saw through a cave's wall (Archipelago 8526, v26.12.1409).
  *
- * What must stay true: in every kind of cave (hillside caverns, through tunnels, spring outlets,
+ * What must stay true: in every kind of cave (hillside caverns, through tunnels,
  * volcano chambers, lava tubes, submarine caves and coastal grottos), with
  * the vehicle on the lane or in the chamber and the camera orbited through every yaw, a spread of
  * pitches and zooms, at desktop and phone aspect, the lens and all four corners of its near plane
@@ -207,7 +207,7 @@ describe('the chase and orbit lens stays in the open cavity in every cave (#713)
   // Every kind of enclosed space must actually have been visited, or the test proves nothing.
   it('the worlds that ran put the camera in a cave', () => { expect(kinds.size).toBeGreaterThan(0) })
   it.runIf(LONG_SWEEPS)(sweepName(true, 'the worlds above put the camera in every cave kind'), () => {
-    for (const kind of ['cavern', 'through-tunnel', 'spring-outlet', 'volcano-chamber', 'lava-tube', 'submarine', 'grotto']) {
+    for (const kind of ['cavern', 'through-tunnel', 'volcano-chamber', 'lava-tube', 'submarine', 'grotto']) {
       expect([...kinds], `no ${kind} visited`).toContain(kind)
     }
   })

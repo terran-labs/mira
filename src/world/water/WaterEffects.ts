@@ -103,7 +103,7 @@ export class WaterEffects implements System {
     this.motes=new Motes(game.scene);this.waterline=new Waterline(game.scene)
     this.fauna=new AbyssalFauna(game.scene,terrain,game.camera,true)
     setActiveAbyssalFauna(this.fauna)
-    this.unregen=terrain.onRegenerate?.(()=>this.resetForWorld())
+    this.unregen=terrain.onRegenerate?.(()=>this.resetForWorld(terrain.regeneratedByReshape?.()))
     this.hideUnusedLiquidMeshes()
     // A world seam moves the player a whole tile and the world is redrawn round it: spray left
     // behind moves the same way. (The ripple field wraps at the tile, so it needs nothing.)
@@ -114,7 +114,7 @@ export class WaterEffects implements System {
     setSplash(game,(at,kind,speed)=>(kind==='lava'?this.lavaSpray:this.spray).impact(at,speed))
     // A breaching whale shark (#717) splashes as a vehicle of its mass and beam would.
     setBodySplash(game,(at,vel,beam,mass)=>this.spray.bodyEntry(at,vel,beam,mass),
-      (at,radius)=>this.spray.bodyFoam(at,radius),
+      (at,radius,ring)=>this.spray.bodyFoam(at,radius,ring),
       (at,yaw,side,ringOnly,speed=0)=>{
         if (ringOnly) { this.ripples.splash(at.x,at.z,.15,.1); return }
         if (at.distanceToSquared(game.camera.position)>40*40) return
@@ -854,7 +854,15 @@ export class WaterEffects implements System {
   private readonly unwarmSpray: () => void
   private readonly unregen: (() => void) | undefined
   /** Clear all per-world liquid effects on terrain regeneration so a new world never inherits stale spray, wakes, ripples, or underwater blend. */
-  private resetForWorld(){
+  /** `sameWorld`: a brush stroke moved some of its ground, and may have made or drained water. Whoever is in the water sees it go on (#1508). */
+  private resetForWorld(sameWorld=false){
+    if(!sameWorld)this.clearDrawn()
+    this.lastHasW=null;this.lastHasL=null
+    this.lastAcrossBelow=null;this.lastAcrossInRiver=false
+    this.syncedStaticAcross=new WeakSet()
+    this.hideUnusedLiquidMeshes()
+  }
+  private clearDrawn(){
     this.underwater.reset()
     this.waterline.reset()
     this.motes.clear()
@@ -866,11 +874,7 @@ export class WaterEffects implements System {
     this.vehicleWaterSurf.clear()
     this.hadLavaContacts=false
     setLavaContacts(EMPTY_LAVA_CONTACTS)
-    this.lastHasW=null;this.lastHasL=null
-    this.lastAcrossBelow=null;this.lastAcrossInRiver=false
-    this.syncedStaticAcross=new WeakSet()
     this.surfMistAccum=0
-    this.hideUnusedLiquidMeshes()
   }
   dispose(){this.unregen?.();this.unwatchDisturbance();shoalTraffic.vehicles=EMPTY_STIMULI;setSplash(this.game,null);setBodySplash(this.game,null);this.unfollow();this.listen(this.player,false);this.motes.dispose();if(activeAbyssalFauna===this.fauna)setActiveAbyssalFauna(null);this.fauna.dispose();this.waterline.dispose();this.underwater.dispose();this.bubbles.dispose();this.unwarmSpray();this.spray.dispose();this.lavaSpray.dispose();setLavaContacts(EMPTY_LAVA_CONTACTS);this.ripples.dispose()}
 }

@@ -158,9 +158,11 @@ export const CAVE_MIN_EDGE = 0.55
 /**
  * The display grade the post chain applies after the tone map (src/fx/post/looks.ts gradeFor), as a
  * grey sees it: luminance-weighted gain and shadow lift, and the S-curve's contrast. PostChain writes
- * it whenever the grade changes; with post processing off it stays at no grade.
+ * it whenever the grade changes; with post processing off it stays at no grade. `toe` is how far the curve is
+ * eased in the darkest tones now (post.shadowToe, #1080), written every frame.
  */
-export const liveGrade = { gain: 1, lift: 0, contrast: 0 }
+export interface GreyGrade { gain: number; lift: number; contrast: number; toe?: number }
+export const liveGrade = { gain: 1, lift: 0, contrast: 0, toe: 0 }
 /** The tone curve on screen, as post.toneMap numbers them: 0 ACES, 1 AgX, 2 Neutral. PostChain writes it. */
 export const liveTone = { map: 0 }
 
@@ -184,17 +186,18 @@ export function agxDisplay(exposed: number): number {
 }
 
 /** The post chain's display grade for a grey value (gain, shadow lift, S curve), as its shader does it. */
-export function gradeDisplay(v: number, g: { gain: number; lift: number; contrast: number }): number {
+export function gradeDisplay(v: number, g: GreyGrade): number {
   const safeV = Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0
   const c0 = safeV * g.gain
   const inv = 1 - c0
   const c1 = c0 + g.lift * inv * inv
   const sCurve = c1 * c1 * (3 - 2 * c1)
-  return c1 + (sCurve - c1) * g.contrast
+  const e = 1 - Math.min(1, 9 * c1 * c1)
+  return c1 + (sCurve - c1) * g.contrast * (1 - (g.toe ?? 0) * e * e)
 }
 
 /** What the screen shows for a grey radiance already times the exposure, after tone map and grade. */
-export function shownFor(exposed: number, g: { gain: number; lift: number; contrast: number }, toneMap: number): number {
+export function shownFor(exposed: number, g: GreyGrade, toneMap: number): number {
   return gradeDisplay(toneMap === 1 ? agxDisplay(exposed) : acesDisplay(exposed), g)
 }
 
@@ -205,7 +208,7 @@ export function shownFor(exposed: number, g: { gain: number; lift: number; contr
  * showed at over twice their settings (#1156). 0 when the grade's own lift already shows
  * the target, or the target is 0.
  */
-export function exposedForShown(target: number, g: { gain: number; lift: number; contrast: number }, toneMap: number): number {
+export function exposedForShown(target: number, g: GreyGrade, toneMap: number): number {
   if (!(target > 0) || shownFor(0, g, toneMap) >= target) return 0
   let lo = 0, hi = 4
   for (let i = 0; i < 40; i++) {
@@ -216,7 +219,7 @@ export function exposedForShown(target: number, g: { gain: number; lift: number;
 }
 
 /** What edge-on cave rock shows with nothing but the minimum lighting it, for the invariant test. */
-export function caveMinimumShown(minimum: number, g: { gain: number; lift: number; contrast: number } = liveGrade, toneMap = liveTone.map): number {
+export function caveMinimumShown(minimum: number, g: GreyGrade = liveGrade, toneMap = liveTone.map): number {
   return shownFor(exposedForShown(minimum, g, toneMap), g, toneMap)
 }
 
@@ -226,6 +229,22 @@ export function skyAccess(d: number, falloff: number, floor: number): number {
   if (!(d > 0)) return 1
   const L = Number.isFinite(falloff) && falloff > 1e-3 ? falloff : 1e-3
   return f + (1 - f) * Math.exp(-d / L)
+}
+
+/**
+ * The sun on a surface that takes no shadow of it (#1028): cave rock on phones, everything where shadows are
+ * off. The hill cannot darken such a surface, so the sun shone through 30 m of rock. The passage distance stands
+ * in for the shadow: all of the sun to about 15 m from an opening, none from about 30 m. It must not start
+ * sooner. A mouth wears the outdoor ground for its first 7 to 12 m, that ground counts as open air, and a sun
+ * already fading there drew a hard line where the cave's own rock begins.
+ */
+export const CAVE_SUN_GONE = 0.11
+export const CAVE_SUN_FULL = 0.31
+/** The share of the sun left at sky access `access`, for surfaces without its shadow. The shader's twin. */
+export function caveSunShare(access: number): number {
+  if (!Number.isFinite(access)) return 1
+  const t = Math.min(1, Math.max(0, (access - CAVE_SUN_GONE) / (CAVE_SUN_FULL - CAVE_SUN_GONE)))
+  return t * t * (3 - 2 * t)
 }
 
 /**

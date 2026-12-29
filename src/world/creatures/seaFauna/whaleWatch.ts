@@ -23,7 +23,15 @@ export interface WatchSky { dark: number; target: THREE.Vector3 }
 // Allow for the raised head and a hull just behind a visitor 40 m from the eye.
 export const WHALE_NOTICE = 54
 export const WATCH_START = 21, WATCH_END = 73
-export const watchClock = (time: number) => strokePhase(time, 1 / 108, 0) * 108 / (2 * PI)
+export const WATCH_CYCLE = 108, WATCH_STAGGER = 43
+export const watchClock = (time: number) => strokePhase(time, 1 / WATCH_CYCLE, 0) * WATCH_CYCLE / (2 * PI)
+
+/** At night the centre holds still from seconds 20 to 74 of the watch.
+ * Both the animal and its standing wave use this unperturbed orbit. */
+export function adultBearing(site: WhaleSite, index: number, t: number, clock: number, dark: number) {
+  const travel = smooth(clock, 0, 20) * 20 + smooth(clock, 74, WATCH_CYCLE) * 88
+  return site.bearing + index * PI + strokePhase(t + dark * (travel - clock + 17), 1 / 380, 0)
+}
 
 /** Use the same projection as Environment at the site, never the camera's hour.
  * In the gap between visible worlds, trace the hour circle. */
@@ -98,16 +106,15 @@ export class WhaleWatch {
     const calf = this.index === 2, s = site.scale * (calf ? .25 : 1)
     const slow = first ? 1 : 1 - Math.exp(-dt / 2.8)
     // The calf takes a breath between the two standing adults.
-    const time = t + site.bearing * 13 + (calf ? 58 : 43 * this.index)
+    const time = t + site.bearing * 13 + (calf ? 58 : WATCH_STAGGER * this.index)
     const clock = watchClock(time)
     const stand = smooth(clock, 0, WATCH_START) * (1 - smooth(clock, WATCH_END, 96))
     // The calf watches from below. A held breath is followed by a long glide.
     const rise = calf ? 0 : stand * smooth(sky.dark, 0, .63)
     // At night most of the travel happens between watches. The correction
     // and its derivative agree at the ends of the cycle.
-    const travel = smooth(clock, 0, 20) * 20 + smooth(clock, 74, 108) * 88
-    const travelTime = calf ? t : t + sky.dark * (travel - clock + 17)
-    const arc = site.bearing + this.index * PI + strokePhase(travelTime, 1 / (calf ? 48 : 380), 0)
+    const arc = calf ? site.bearing + this.index * PI + strokePhase(t, 1 / 48, 0)
+      : adultBearing(site, this.index, t, clock, sky.dark)
     const radius = (calf ? 5 : WHALE_ORBIT) * site.scale
     const x = site.x + radius * cos(arc), z = site.z + radius * sin(arc)
     const vx = guest?.vx ?? 0, vz = guest?.vz ?? 0

@@ -23,6 +23,7 @@ import { headlightDrl } from '../effects/headlights'
 import { markRideInterior } from '../effects/rideVisibility'
 import { Batch, craftMaterial, disposeCraft, triangleCount } from './craftKit'
 import { distantRoofMotion, OmegaRoof, type RoofOpening } from './omegaRoof'
+import { cutDriverDoor, mountDriverDoor } from './driverDoor'
 import { stockDraws } from '../skins/stockDraws'
 import { mergeStatic } from '../skins/mergeStatic'
 import { markReducedShowroomDetail } from '../skins/showroom'
@@ -426,6 +427,7 @@ export class OmegaBody {
     if (this.driver instanceof ReyDriver) return
     const proxy = this.driver
     this.driver = new ReyDriver(OMEGA_SEAT)
+    this.driver.rig.setCollarLight(this.instrumentDarkness * .55)
     this.syncDriverColors()
     this.driver.object.userData.rideSuppressed = proxy.object.userData.rideSuppressed
     this.near = this.near.map(part => part === proxy.object ? this.driver.object : part)
@@ -584,8 +586,10 @@ export class OmegaBody {
       // Cached draws must retain the original fixed pane sources for sorting.
       const fixedPanes = [...detachGlass(parts), ...detachGlass(cabin)]
       mergeStatic(parts, true)
+      cutDriverDoor(parts, 'shell')
       finishInstruments?.(parts)
       mergeStatic(cabin, true)
+      cutDriverDoor(cabin, 'lining')
       for (const part of [...cabin.children]) {
         part.name = cabinBatchName
         parts.add(part)
@@ -595,6 +599,7 @@ export class OmegaBody {
     })
     body.name = 'omega-body'
     this.instruments = OmegaInstruments.mount(body)
+    this.driverDoor = mountDriverDoor(body)
     // Cached stock draws restore mesh names and materials, so set the Ride flag
     // on both fresh and cached mounts.
     body.traverse(o => { if (o instanceof T.Mesh && o.name === cabinBatchName) o.userData.rideInterior = true })
@@ -756,6 +761,18 @@ export class OmegaBody {
     }
   }
 
+  private driverDoor?: ReturnType<typeof mountDriverDoor>
+  private doorAmount = 0
+  get driverDoorOffset(): Readonly<T.Vector3> | undefined { return this.driverDoor?.offset }
+
+  setDriverDoor(amount: number): void {
+    if (!this.driverDoor || amount === this.doorAmount) return
+    this.doorAmount = amount
+    this.driverDoor.slide(amount)
+    this.posedSculptedRoof = NaN
+    this.poseGlbRoof(this.roof.open)
+  }
+
   /** The sculpted Sky Panels and door glass for an opening amount (omegaGlb.ts omegaRoofPanelPose, omegaGlassPose). */
   private poseGlbRoof(open: number): void {
     const glb = this.glb
@@ -779,9 +796,9 @@ export class OmegaBody {
     glb.glass.left.rotation.z = glass.side
     glb.glass.right.rotation.z = -glass.side
     glb.glass.back.position.z = glb.glassBackHome.z + glass.rearDz
-    const closed = glb.closedGlass !== null && open <= 1e-4
+    const closed = glb.closedGlass !== null && open <= 1e-4 && !this.doorAmount
     glb.movingGlassGate.visible = !closed
-    if (!closed) glb.movingGlass?.update()
+    if (!closed) glb.movingGlass?.update(this.driverDoor?.offset)
     if (glb.closedGlass) {
       // Ride snapshots the glass leaves. Keep roof state on the parents so
       // restoring those leaves in Chase cannot select an old roof assembly.
@@ -847,6 +864,7 @@ export class OmegaBody {
     this.head.emissive.setHex(OMEGA_COLOURS.lamp).multiplyScalar(k)
     const dark = Math.max(safeNight, safeHead)
     this.instrumentDarkness = dark
+    if (this.driver instanceof ReyDriver) this.driver.rig.setCollarLight(dark * .55)
     this.updateInstrumentLight()
     const tailScale = braking ? TAIL_BRAKE : headlights ? TAIL_IDLE * (0.25 + 0.75 * dark) : 0
     this.tail.emissive.setHex(OMEGA_COLOURS.tail).multiplyScalar(tailScale)

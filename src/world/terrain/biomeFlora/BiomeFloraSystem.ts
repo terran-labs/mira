@@ -15,6 +15,7 @@ import {
   type SpringPlantSite,
 } from '../astraFloraPhysics'
 import type { TerrainData } from '../generate'
+import { sameValue } from '../groundTiles'
 import type { WaterIn } from '../madeGround'
 import type { HeightSampler } from '../sampler'
 import { desertAtlas, SIZE } from './biomeFloraAtlas'
@@ -87,6 +88,8 @@ export class BiomeFloraSystem implements System {
     private readonly camera: T.Camera,
     private readonly liquidTop?: WaterIn,
     private readonly wet?: (x: number, z: number, world: TerrainData) => boolean,
+    /** True while whoever rebuilt the world plants them a piece at a time (`slowSteps`): `update` leaves them alone. */
+    private readonly leavesPlants: () => boolean = () => false,
   ) {
     this.group.name = 'biome-flora'
     this.warmGroup.name = 'biome-flora-warm'
@@ -201,7 +204,24 @@ export class BiomeFloraSystem implements System {
     return this.planting!.layout
   }
 
-  /** Plant again on the ground as it now is. A stroke of a player's brush is watched (#542), so the painted skin and its compiled material stay. */
+  /**
+   * On ground a player has just shaped, in view (#542): the plants go where they now belong in the meshes they are drawn with, and
+   * a stroke that leaves every one of them where it was changes nothing.
+   */
+  reseat(): void {
+    const { resources } = this
+    if (!resources || !this.canActivate() || resources.mobile !== this.wantMobile()) return this.rebuild()
+    const was = this.currentLayout.sites, layout = this.plannedLayout()
+    if (!layout.sites.length) return this.rebuild()
+    this.currentLayout = layout
+    this.drawnSea = this.planting!.sea
+    if (sameValue(was, layout.sites)) return
+    resources.forest.plant(layout.sites)
+    this.root(resources.forest)
+    this.dirty = true
+  }
+
+  /** Plant again on the ground as it now is, in new meshes. The painted skin and its compiled material stay. */
   rebuild(): void {
     this.revision++
     const { resources } = this
@@ -263,6 +283,13 @@ export class BiomeFloraSystem implements System {
       : this.ensureSurfaceStage(mobile)
     this.surfaceStage = undefined
     const forest = new BiomeFloraForest(this.group, this.currentLayout.sites, data.size, stage.surface.mat, prebuiltVariants)
+    this.root(forest)
+    this.resources = { atlas: stage.atlas, surface: stage.surface, forest, mobile }
+    this.dirty = true
+  }
+
+  /** The trunks that stop a hull and the stems that give, where the plants now stand. */
+  private root(forest: BiomeFloraForest): void {
     const trunks: SolidTrunkSite[] = []
     const springs: SpringPlantSite[] = []
     const emberGeo = forest.speciesGeometry(1)
@@ -318,9 +345,7 @@ export class BiomeFloraSystem implements System {
         })
       }
     }
-    this.physics.setSites(data.size, trunks, springs)
-    this.resources = { atlas: stage.atlas, surface: stage.surface, forest, mobile }
-    this.dirty = true
+    this.physics.setSites(this.sampler.data.size, trunks, springs)
   }
 
   prepareCoveredDraw(): void {
@@ -365,16 +390,21 @@ export class BiomeFloraSystem implements System {
   }
 
   async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
+    for (const _ of this.slowSteps()) await yieldFrame('Desert flora')
+  }
+
+  /** What `rebuild` left to do, a piece before each yield: the atlas, the layout, the plants' shapes, the forest. */
+  *slowSteps(): Generator<void> {
     if (!this.pending || this.resources || !this.canActivate()) return
     const rev = this.revision
     const mobile = this.wantMobile()
     if (!this.surfaceStage || this.surfaceStage.mobile !== mobile) {
       this.ensureSurfaceStage(mobile)
-      await yieldFrame('Desert flora')
+      yield
       if (rev !== this.revision || this.disposed || this.resources) return
     }
     const layout = this.plannedLayout()
-    await yieldFrame('Desert flora')
+    yield
     if (rev !== this.revision || this.disposed || this.resources) return
     if (!layout.sites.length) {
       this.plant(mobile, layout)
@@ -384,7 +414,7 @@ export class BiomeFloraSystem implements System {
     for (let i = 0; i < species.length; i++) {
       variants.push(buildDesertVariant(species[i]))
       if (i === 1) {
-        await yieldFrame('Desert flora')
+        yield
         if (rev !== this.revision || this.disposed || this.resources) {
           for (const v of variants) { v.hero.dispose(); v.mid.dispose(); v.far.dispose() }
           return
@@ -403,7 +433,7 @@ export class BiomeFloraSystem implements System {
     }
     const mobile = this.wantMobile()
     if (this.resources && this.resources.mobile !== mobile) this.rebuild()
-    if (this.pending) this.plant(mobile)
+    if (this.pending && !this.leavesPlants()) this.plant(mobile)
     if (!this.resources) return
     const { surface, forest } = this.resources
     if (dt > 0) surface.daylight.value = desertDaylight()

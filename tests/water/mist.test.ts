@@ -1,5 +1,5 @@
 import { BackSide, DoubleSide, Group, type InstancedBufferGeometry, Mesh } from 'three/webgpu'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WaterfallMist, fallsFromRivers, waterfallMist } from '../../src/world/water/mist'
 
 describe('WaterfallMist', () => {
@@ -28,9 +28,10 @@ describe('WaterfallMist', () => {
   it('a world without falls has the mist of its first one ready, and never shows it', () => {
     const group = new Group(), mist = new WaterfallMist(group)
     mist.set([], 2048)
-    let drawn = 0
-    mist.drawCovered(mesh => { drawn++; expect(mesh.visible).toBe(true) })
-    expect(drawn).toBe(1)
+    // The world's covered draw shows it (tests/ui/covered-entry.test.ts): it gets no draw of its own first (#1477).
+    const draw = vi.fn()
+    mist.drawCovered(draw)
+    expect(draw).not.toHaveBeenCalled()
     mist.update(0.1, 0, 0)
     expect(mist.coveredMesh!.visible).toBe(false)
     const puff = mist.coveredMesh!, material = puff.material

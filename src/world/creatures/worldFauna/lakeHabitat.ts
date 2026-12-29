@@ -90,6 +90,7 @@ export interface ResolvedFreshwaterHabitat {
 }
 
 const TAU = Math.PI * 2
+const angle = (radians: number) => Math.atan2(Math.sin(radians), Math.cos(radians))
 const clamp = (v: number, lo: number, hi: number) => !Number.isFinite(v) ? lo : v < lo ? lo : v > hi ? hi : v
 const smooth01 = (x: number) => !(x > 0) ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x)
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t
@@ -462,6 +463,7 @@ export function evaluateBeaverLodgePose(
   t: number,
   retreatDepth: number,
   out: AquaticPose,
+  crossing?: Vec2XZ & { yaw: number; leaving: boolean },
 ): AquaticPose {
   const r = clamp(retreatDepth, 0, 1)
   const ent = lodge.underwaterEntrance
@@ -472,7 +474,7 @@ export function evaluateBeaverLodgePose(
   const safePace = clamp(patrolPace, 0, 1)
   const safeSurfaceY = Number.isFinite(surfaceY) ? surfaceY : exit.y
 
-  if (r <= 1e-4) {
+  if (!r) {
     out.x = safeX
     out.z = safeZ
     out.y = safeSurfaceY
@@ -490,7 +492,8 @@ export function evaluateBeaverLodgePose(
   // Smooth 2-stage underwater retreat into the lodge:
   //   r in [0, 0.55]: curve from patrol point smoothly down to `underwaterEntrance`
   //   r in [0.55, 1.0]: glide smoothly along tunnel from `underwaterEntrance` into `lodgeInterior`
-  let x: number, y: number, z: number, tx: number, tz: number, pitch: number
+  const clearance = .28
+  let x: number, y: number, z: number, pitch: number
   if (r < 0.55) {
     const u = smooth01(r / 0.55)
     // Arc gently through `surfaceExit` on the way down so the beaver never clips the bank/dam.
@@ -502,38 +505,44 @@ export function evaluateBeaverLodgePose(
     z = lerp(q0z, q1z, u)
     const floor = land(x, z)
     const targetY = lerp(safeSurfaceY, ent.y, u * u)
-    y = Number.isFinite(floor) ? Math.max(floor + 0.28, targetY) : targetY
-    tx = ent.x - x
-    tz = ent.z - z
+    y = Number.isFinite(floor) ? Math.max(floor + clearance, targetY) : targetY
     pitch = -0.32 * Math.sin(u * Math.PI)
   } else {
     const u = smooth01((r - 0.55) / 0.45)
     x = lerp(ent.x, lodgeInterior.x, u)
-    y = lerp(ent.y, lodgeInterior.y, u)
     z = lerp(ent.z, lodgeInterior.z, u)
-    tx = lodgeInterior.x - ent.x
-    tz = lodgeInterior.z - ent.z
-    pitch = -0.14 * (1 - u)
+    // Start at the same height above the bed as the last open-water stroke.
+    // The tunnel itself can run under the bank.
+    const floor = land(ent.x, ent.z)
+    const mouthY = Number.isFinite(floor) ? Math.max(floor + clearance, ent.y) : ent.y
+    y = lerp(mouthY, lodgeInterior.y, u)
+    pitch = -.14 * Math.sin(u * Math.PI)
   }
 
-  const hLen = Math.hypot(tx, tz)
-  const travelYaw = hLen > 1e-3 ? Math.atan2(-tz, tx) : safeYaw
-  // Blend yaw smoothly from patrol heading to tunnel heading.
-  const yawBlend = smooth01(r / 0.22)
-  const diff = Math.atan2(Math.sin(travelYaw - safeYaw), Math.cos(travelYaw - safeYaw))
+  // Choose the two turns from the start of the crossing. A heading taken
+  // from the last millimetre to the mouth collapses to zero on arrival.
+  const reverse = crossing?.leaving ? Math.PI : 0
+  const tunnel = Math.atan2(ent.z - lodgeInterior.z, lodgeInterior.x - ent.x) + reverse
+  const dx = ent.x - (crossing?.x ?? safeX), dz = ent.z - (crossing?.z ?? safeZ)
+  const approach = Math.hypot(dx, dz) > 1e-3 ? Math.atan2(-dz, dx) + reverse : tunnel
+  const start = crossing?.yaw ?? safeYaw
+  const surface = approach + angle(start - approach) + angle(safeYaw - start)
   out.x = x
   out.y = y
   out.z = z
-  out.yaw = safeYaw + diff * yawBlend
-  out.pitch = pitch
+  out.yaw = lerp(surface, approach, smooth01(r / .32)) + angle(tunnel - approach) * smooth01((r - .25) / .30)
+  out.pitch = crossing?.leaving ? -pitch : pitch
   out.roll = 0
   out.submerged = smooth01(r / 0.35)
-  out.pace = Math.max(safePace, 0.65)
-  out.rest = 0
+  out.pace = lerp(safePace, Math.max(safePace, .65), out.submerged)
+  out.rest = (1 - safePace) * (1 - out.submerged)
   out.play = 0
   out.visible = r < 0.96
   return out
 }
+
+/** The young otter rolls onto its back first, then dives while the adult still floats. */
+export const OTTERS = [{ scale: 1, phase: 0 }, { scale: .84, phase: 10 }] as const
 
 /** The log and its two ends give every client the same axis for a shorter
  * swimming loop when a parked vehicle occupies part of the water. */
@@ -585,19 +594,26 @@ export function evaluateRiverOtterPose(
   const safeScale = Number.isFinite(scale) && scale > 0 ? scale : 1
   const cycleLen = 44
   const localT = (((safeT + safePhase) % cycleLen) + cycleLen) % cycleLen
-  // Back-floating calm spell from 25 s to 37 s; sinuous underwater corkscrew swim otherwise.
-  const backFloat = smooth01((localT - 25) / 2.4) * (1 - smooth01((localT - 35.5) / 2.2))
+  // Float after the second barrel roll. For part of this spell both are belly up.
+  const backFloat = smooth01((localT - 22) / 2.4) * (1 - smooth01((localT - 41.6) / 2.2))
 
   const {cx,cz,ax,az,rx,rz,fraction} = loop ?? otterLoop(home,log,safeScale)
   const px = -az, pz = ax
-  const aSpeed = 0.24 * (1 - 0.82 * backFloat)
-  const theta = (safeT + safePhase * 1.37) * 0.24
+  // One lap per round. Ease both through the same stretch of quiet water
+  // so the first to roll over never gets overtaken. Integrate the speed
+  // on the room clock so a new visitor sees the same pair immediately.
+  const rate = TAU / cycleLen
+  const lap = (safeT % cycleLen - 6) * rate // slowest at 28 s, halfway through the shared float
+  const swing = .24 - rate
+  const speed = rate + swing * Math.cos(lap)
+  // Rest on a bend. Leave two seconds of full swimming between the two bodies.
+  const theta = lap + swing / rate * Math.sin(lap) + TAU / 6 - safePhase * .2 * .24
   const u = Math.sin(theta) * rx * fraction
   const v = Math.sin(2 * theta) * 0.5 * rz * fraction
   // A newly parked vehicle can shorten the track in one frame. Keep the
   // same swimming pitch and heading while the animal steers into it.
-  const du = Math.cos(theta) * rx * 0.24
-  const dv = Math.cos(2 * theta) * rz * 0.24
+  const du = Math.cos(theta) * rx * speed
+  const dv = Math.cos(2 * theta) * rz * speed
 
   let x = cx + ax * u + px * v
   let z = cz + az * u + pz * v
@@ -614,7 +630,7 @@ export function evaluateRiverOtterPose(
   const safeSwimY = Math.max(fY + 0.38, Math.min(sY - 0.42, sY - swimDepth))
   const floatY = sY - 0.06
   let y = lerp(safeSwimY, floatY, backFloat)
-  const dy = -Math.cos(theta * 2.0 + 0.8) * 0.55 * 0.48 * (1 - backFloat)
+  const dy = -Math.cos(theta * 2.0 + 0.8) * 1.1 * speed * (1 - backFloat)
 
   // Curious underwater visit: if a patient player is underwater nearby, curve smoothly past them!
   let curiousBlend = 0
@@ -637,6 +653,19 @@ export function evaluateRiverOtterPose(
     }
   }
 
+  // The log lies above the bed and can slope uphill. Sample its actual
+  // segment, even when a parked car has moved the crossing along the trunk.
+  if (log && backFloat < 1) {
+    const { start, end, radius } = log
+    const dx = end.x - start.x, dz = end.z - start.z
+    const length2 = dx * dx + dz * dz
+    const along = length2 ? clamp(((x - start.x) * dx + (z - start.z) * dz) / length2, 0, 1) : 0
+    const gap = Math.hypot(x - (start.x + dx * along), z - (start.z + dz * along)) - radius
+    const over = Math.min(sY - .22, lerp(start.y, end.y, along) + radius + .44)
+    // Start lifting a body length before the nose reaches the wood.
+    y += Math.max(0, over - y) * smooth01((1.65 - gap) / 1.3)
+  }
+
   const hSpeed = Math.hypot(vx, vz)
   const yaw = hSpeed > 1e-3 ? Math.atan2(-vz, vx) : 0
   const swimPitch = clamp(Math.atan2(dy, Math.max(0.4, hSpeed)), -0.45, 0.45)
@@ -656,7 +685,7 @@ export function evaluateRiverOtterPose(
   out.pitch = lerp(swimPitch, -0.18, backFloat)
   out.roll = lerp(rollAngle, Math.PI, backFloat)
   out.submerged = 1 - backFloat
-  out.pace = clamp(aSpeed / 0.24 * (0.75 + 0.25 * (1 - backFloat)), 0.12, 1)
+  out.pace = clamp((1 - .82 * backFloat) * (1 - .25 * backFloat), .12, 1)
   out.rest = backFloat
   out.play = Math.max(corkscrew, backFloat * 0.85, curiousBlend)
   out.visible = true

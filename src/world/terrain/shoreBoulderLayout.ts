@@ -910,5 +910,5 @@ export function* shoreBoulderSteps(
   const laid = yield* laidOnceSteps(now, `shore ${rocks.length}`, function* () {
     return recipe.steps ? yield* recipe.steps(world, ground, rocks) : recipe.plant(world, ground, rocks)
   })
-  return settled(now, laid, ROAD_FLAT_HALF + 2)
+  return settled(now, 'shore', laid, ROAD_FLAT_HALF + 2)
 }

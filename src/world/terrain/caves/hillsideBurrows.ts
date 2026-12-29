@@ -19,11 +19,12 @@ import { HeightSampler } from '../sampler'
 import { KIND_ALPINE, LOOK_ALPINE } from '../settings'
 import { WAVE_MAX_AMPLITUDE } from '../../../../shared/water/waves'
 import { wrapDelta } from '../../../../shared/wrap'
-import { shapedGround } from '../../architecture/baseFootprint'
+import { caveKeepOut, clearOfBase } from '../../architecture/baseFootprint'
 import {
-  CAVERN_REACH, PIT_EDGE, type CavernBranch, type CavernChamber, type CavernLoop, type CavernPlacement, type CavernSkylight,
+  CAVERN_REACH, PILLAR_FOOT, PIT_EDGE, TURN_ROOM_RADIUS,
+  type CavernBranch, type CavernChamber, type CavernLoop, type CavernPlacement, type CavernSkylight,
   branchPlanDistance, centreline, chamberCentreS, chamberPillarLocal, deriveOpeningParams, floorAt, hasChamber, isVolcanoChamber,
-  loopPlanDistance, outsidePlanReach, planDistance, planReachBoxes, planReachSpan, planReachWindow, toLocal, toWorld, tunnelEndS,
+  loopPlanDistance, outsidePlanReach, planDistance, planReachBoxes, planReachSpan, planReachWindow, toLocal, toWorld, tunnelEndS, clearOfCaves
 } from './cavernShape'
 import { VOLCANO_CALDERA_WALL_CLEARANCE, VOLCANO_ROAD_CLEARANCE } from './volcanoChambers'
 // A burrow is refused, not lowered, where its approach fails the rule (#705, #720).
@@ -72,28 +73,13 @@ function gridRoadDist(data: TerrainData, x: number, z: number): number {
   return data.roadDist[iz * n + ix]
 }
 
-function clearOfExistingCaverns(
-  existing: readonly CavernPlacement[],
-  cx: number,
-  cz: number,
-  clearRadius: number,
-  size: number,
-  pad = 36,
-): boolean {
-  for (let i = 0; i < existing.length; i++) {
-    const ex = existing[i]
-    const minD = ex.clearRadius + clearRadius + pad
-    const dx = wrapDelta(cx, ex.centreX, size)
-    const dz = wrapDelta(cz, ex.centreZ, size)
-    if (dx * dx + dz * dz < minD * minD) return false
-  }
-  return true
-}
-
 type HazardDisc = { x: number; z: number; radius: number }
+/** Metres between a burrow and anything a space base keeps for itself. */
+const BASE_CLEARANCE = 50
 
 // The descent tests thousands of points against the same obstacles. Gather
-// their footprints once, using the same clearances as a single point test.
+// their footprints once, using the same clearances as a single point test. The
+// space bases are the callers' own: a point has a quicker test for them.
 function clearOfDiscs(data: TerrainData, far: (x: number, z: number, radius: number) => boolean): boolean {
   const v = data.layout.volcano
   const lake = data.lava.lake
@@ -110,7 +96,6 @@ function clearOfDiscs(data: TerrainData, far: (x: number, z: number, radius: num
   if (data.monument && !far(data.monument.x, data.monument.z, data.monument.radius + 54)) return false
   for (const a of data.architectures ?? []) if (!far(a.x, a.z, a.radius * a.scale + 54)) return false
   for (const a of data.arches ?? []) if (!far(a.x, a.z, a.halfSpan + 54)) return false
-  for (const sb of data.spaceBases ?? []) if (shapedGround(sb).some(d => !far(d.x, d.z, d.r + 50))) return false
   for (const cave of data.caves ?? []) if (!far(cave.x, cave.z, cave.clearRadius + 30)) return false
   return true
 }
@@ -121,6 +106,7 @@ function descentObstacles(data: TerrainData): DiscGrid<HazardDisc> {
     grid.add(x, z, radius, { x, z, radius })
     return true
   })
+  for (const sb of data.spaceBases ?? []) for (const { x, z, r } of caveKeepOut(sb, data.size)) grid.add(x, z, r + BASE_CLEARANCE, { x, z, radius: r + BASE_CLEARANCE })
   return grid
 }
 
@@ -142,7 +128,7 @@ function clearOfWorldHazards(
   } else if (!clearOfDiscs(data, (ox, oz, r) => {
     const dx = wrapDelta(x, ox, size), dz = wrapDelta(z, oz, size)
     return dx * dx + dz * dz >= r * r
-  })) return false
+  }) || data.spaceBases?.some(sb => !clearOfBase(sb, x, z, BASE_CLEARANCE, size))) return false
   if (!allowVolcanoFlank) {
     const v = data.layout.volcano
     const dx = wrapDelta(x, v.x, size), dz = wrapDelta(z, v.z, size)
@@ -557,7 +543,7 @@ export function attachCavernBranches(
         c.centreZ = bounds.centreZ
         c.clearRadius = bounds.clearRadius
 
-        let safe = (preSierra || c.clearRadius <= 180) && clearOfExistingCaverns(existing, c.centreX, c.centreZ, c.clearRadius, data.size, 36)
+        let safe = (preSierra || c.clearRadius <= 180) && clearOfCaves(data, existing, c.centreX, c.centreZ, c.clearRadius, 36)
         if (safe && data.monument) {
           const dm = Math.hypot(wrapDelta(data.monument.x, c.centreX, data.size), wrapDelta(data.monument.z, c.centreZ, data.size))
           if (dm <= c.clearRadius + data.monument.radius + 8) safe = false
@@ -661,7 +647,7 @@ export function extendCavernDescent(
             c.branches = [...branches, pocket]
             Object.assign(c, recomputeCavernBounds(c))
             if (c.clearRadius > 180) continue
-            if (!clearOfExistingCaverns(existing, c.centreX, c.centreZ, c.clearRadius, data.size)) continue
+            if (!clearOfCaves(data, existing, c.centreX, c.centreZ, c.clearRadius, 36)) continue
 
             // Audit the new void densely in its own frame. Use the full pocket crown
             // within its outline and extra cover for smoothing, relief and mesher skin sinks.
@@ -733,7 +719,7 @@ export function attachCavernNetworkEnhancements(
   survey = false,
 ): void {
   if (isPreSierraSavedAlpine(data.settings)) return
-  if (c.realHole || c.shelter || c.kind === 'burrow' || c.kind === 'spring-outlet') return
+  if (c.realHole || c.shelter || c.kind === 'burrow') return
   const isVolcano = isVolcanoChamber(c)
   const isThrough = Boolean(c.through)
   const dry = data.settings.dry > 0
@@ -748,7 +734,7 @@ export function attachCavernNetworkEnhancements(
     c.centreZ = bounds.centreZ
     c.clearRadius = bounds.clearRadius
     if (c.clearRadius > 180) return false
-    if (!clearOfExistingCaverns(existing, c.centreX, c.centreZ, c.clearRadius, data.size, 36)) return false
+    if (!clearOfCaves(data, existing, c.centreX, c.centreZ, c.clearRadius, 36)) return false
     if (data.monument) {
       const dm = Math.hypot(wrapDelta(data.monument.x, c.centreX, data.size), wrapDelta(data.monument.z, c.centreZ, data.size))
       if (dm <= c.clearRadius + data.monument.radius + 8) return false
@@ -1153,9 +1139,13 @@ export function attachCavernNetworkEnhancements(
     }
     if (!ok) continue
     if (minCov >= 24) ch.height = Math.min(20.5, Math.floor((minCov - 5.5) * 2) / 2)
-    // Add an off-lane rock pillar on the outer wall away from the loop path.
+    // The outer wall of a loop can cross another gallery's turnaround (#1485).
+    // Keep the chamber but leave out the pillar if its flared foot reaches into the room.
     const side = Math.sign(ch.t - centreline(c, Math.max(0, Math.min(c.length, ch.s))) || 1)
-    ch.pillar = { s: ch.s, t: ch.t + side * (ch.radiusWide * 0.62), radius: 2.2 }
+    const pillar = { s: ch.s, t: ch.t + side * (ch.radiusWide * 0.62), radius: 2.2 }
+    const blocksTurn = primaryBranches.some(b =>
+      Math.hypot(endSOf(b) - pillar.s, endTOf(b) - pillar.t) < TURN_ROOM_RADIUS + PILLAR_FOOT)
+    if (!blocksTurn) ch.pillar = pillar
     const prevCh = c.chambers
     const prevCX = c.centreX, prevCZ = c.centreZ, prevR = c.clearRadius
     c.chambers = [ch]
@@ -1273,7 +1263,7 @@ export function flankCircuit(data: TerrainData, sampler: HeightSampler, site: Ca
       const c: CavernPlacement = { ...site, kind: 'cavern', branches: forks,
         loops: [{ points: [a, mid, b], halfWidth: 5.2, height: 7.2 }] }
       Object.assign(c, recomputeCavernBounds(c))
-      if (!clearOfExistingCaverns(existing, c.centreX, c.centreZ, c.clearRadius, data.size)) continue
+      if (!clearOfCaves(data, existing, c.centreX, c.centreZ, c.clearRadius, 36)) continue
       const points = [a, mid, b].map(p => toWorld(c, p.s, p.t, { x: 0, z: 0 }))
       if (!verifyCarveCellsSafe(data, c, BURROW_ROAD_CLEARANCE, points)) continue
       const w = { x: 0, z: 0 }
@@ -1478,7 +1468,7 @@ function findSingleHillsideBurrow(
         cand.bend = bend
         toWorld(cand, midOff, bend * 0.5, w)
         const candCX = w.x, candCZ = w.z
-        if (!clearOfExistingCaverns(existing, candCX, candCZ, clearRadius, data.size, 36)) continue
+        if (!clearOfCaves(data, existing, candCX, candCZ, clearRadius, 36)) continue
 
         // Solid hill overburden across tunnel bore and back turnaround pocket.
         let ok = true
@@ -1659,7 +1649,7 @@ function findThroughHillBurrow(
           const clearRadius = Math.ceil((L + spec.apron * 2) * 0.5 + Math.abs(bend) + spec.chamberWide)
           toWorld(cand, L * 0.5, bend * 0.5, w)
           const candCX = w.x, candCZ = w.z
-          if (!clearOfExistingCaverns(existing, candCX, candCZ, clearRadius, data.size, 36)) continue
+          if (!clearOfCaves(data, existing, candCX, candCZ, clearRadius, 36)) continue
 
           let ok = true
           let peakCover = 0

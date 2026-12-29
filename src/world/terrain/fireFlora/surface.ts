@@ -213,7 +213,7 @@ const HALF_BRIGHT = { heat: 0.14, embers: 1 }
  * lamp: a cycad's cone gave three times the light of its shape's (issue 1015). A share of this is a share of what is seen.
  */
 export const bakedLights = (map: T.Texture) => {
-  const warmth = attribute('warmth', 'float'), shown = (light: T.Node<'float'>, half: number) => light.div(light.add(half))
+  const warmth = attribute('leafWarmth', 'vec2').y, shown = (light: T.Node<'float'>, half: number) => light.div(light.add(half))
   return shown(warmth.negate().clamp(0, 1), HALF_BRIGHT.embers).add(shown(warmth.max(0).mul(hotPaint(texture(map, uv()).r)), HALF_BRIGHT.heat))
 }
 
@@ -223,6 +223,7 @@ export const FIRE_FLORA_NIGHT_BOUNCE = 0.55
 export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
   const dusk = uniform(0)
   const material = new BarkMaterial({
+    name: 'Fire plants',
     side: T.DoubleSide,
     map,
     vertexColors: true,
@@ -232,11 +233,12 @@ export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
   })
   material.userData.foliage = true
   // Pack leaf, warmth and lodFade with BarkMaterial's footSky in one pixel input (16-input WebGPU cap, #1015, #1067).
-  const carried = material.sharedInput(vec3(attribute('leaf', 'float'), attribute('warmth', 'float'), attribute('lodFade', 'float')))
+  const leafWarmth = attribute('leafWarmth', 'vec2')
+  const carried = material.sharedInput(vec3(leafWarmth, attribute('lodFade', 'float')))
   const leaf = carried.x, warmth = carried.y
   // Blend volcanic soil onto trunks (like Desert/Mire/Tropic/Glacial, #1117) and bring both
   // trunks and fronds into coherent Fire night lighting with warm ground bounce (#1317).
-  const wood = attribute('leaf', 'float').oneMinus().clamp(0, 1)
+  const wood = leafWarmth.x.oneMinus().clamp(0, 1)
   material.bark(wood, 0, dusk, { upright: float(1), top: 0.3, fade: 3.5 })
   const fillWeight = mix(float(1), float(0.8), leaf)
   const leafForm = diffuseColor.rgb.dot(vec3(0.2126, 0.7152, 0.0722)).max(0).sqrt().mul(1.1).add(0.45).clamp(0.55, 1.35)
@@ -296,5 +298,5 @@ export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
     const hot = kind.greaterThan(0.5), shown = lights.clamp(0, 0.95), light = shown.div(shown.oneMinus())
     return scatter(colour, leafy).add(FIRE_LIGHT.mul(light.mul(hot.select(flatBurn.mul(HALF_BRIGHT.heat), embers.mul(HALF_BRIGHT.embers)))))
   }
-  return { material, clock, dusk, leaf, flatLight }
+  return { material, clock, dusk, leaf, wood, flatLight }
 }

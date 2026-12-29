@@ -227,5 +227,5 @@ describe('Deep multi-branch cavern networks, loops, cathedrals, and skylights (#
       }
     }
     expect(blockedDrive).toBe(false)
-  }, 30_000)
+  })
 })

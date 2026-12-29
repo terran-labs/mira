@@ -8,6 +8,7 @@ import { applyPlanet } from '../../src/world/planets'
 import { atmoShade, getAtmoShadeMaps } from '../../src/world/sky/atmoNodes'
 import { horizonSky } from '../../src/world/sky/horizonSky'
 import { sunOpticsLive } from '../../src/world/sky/sunOptics'
+import { skyAccessLight } from '../../src/world/terrain/caves/skyAccessNodes'
 import { airVolumeOf, airVolumeStats } from '../../src/world/weather/airVolume'
 import { cloudShade, cloudShadowUniforms, cloudShadowWeatherTexture } from '../../src/world/weather/cloudShadow'
 import { sharedWeather, systemSpeed } from '../../src/world/weather/params'
@@ -136,6 +137,23 @@ describe('Environment disposal and live texture lifecycle', () => {
       env.dispose?.()
       params.applySnapshot(saved)
     }
+  })
+
+  // Left on, it would be a brighter night than the owner chose for everybody who had ever built something (#542).
+  it('eases the light to build by in and out, and leaves none of it behind', () => {
+    const game = { scene: new Scene(), camera: new PerspectiveCamera(), renderer: { toneMappingExposure: 1 }, worldDrawDue: () => false }
+    const env = createEnvironment(game as unknown as Game, { size: 2048, heightAt: () => 0 } as unknown as Terrain)
+    const after = (seconds: number) => { for (let t = 0; t < seconds; t += 0.05) env.update!(0.05, 0); return skyAccessLight.workLight }
+    expect(after(1)).toBe(1)
+    env.workLight = 2
+    expect(after(0.1)).toBeLessThan(1.6)
+    expect(after(5)).toBeCloseTo(2, 3)
+    env.workLight = 1
+    expect(after(5)).toBeCloseTo(1, 3)
+    env.workLight = 2
+    after(5)
+    env.dispose!()
+    expect(skyAccessLight.workLight).toBe(1)
   })
 
   // The sky and the clouds would otherwise be compiled in play: a freeze, and for a guest at the host's touch.

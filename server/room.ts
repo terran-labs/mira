@@ -41,6 +41,8 @@ import '../shared/skyFloorParams'
 import '../src/vehicles/cyber/params'
 import '../src/vehicles/effects/materializeHoldParam'
 import '../src/vehicles/rey/params'
+// World arch (#993): the room validates `world.arch` from this declaration.
+import '../src/world/arch/params'
 import '../src/world/chime/params'
 import type { Channel } from '../shared/channel'
 import { defaultForChannel, type ParamDef, params as registry, sanitize, worldGravity } from '../shared/params'
@@ -2755,7 +2757,7 @@ export class Room {
 
   private sendBuildEdit(h: BuildHalf, done: EditDone, from: number, q: number, name?: string, only?: Peer): void {
     const w = this.build!.w
-    for (const [to, p] of this.players) if (this.buildCapable.get(p) && (!only || to === only)) this.sendTo(to, { type: 'build-edit', h, w, n: done.n, a: done.a, from, q, add: done.add, drop: done.drop, ...(done.lift.length ? { lift: done.lift } : {}), ...(name ? { name } : {}) })
+    for (const [to, p] of this.players) if (this.buildCapable.get(p) && (!only || to === only)) this.sendTo(to, { type: 'build-edit', h, w, n: done.n, a: done.a, from, q, add: done.add, drop: done.drop, ...(done.as ? { as: done.as } : {}), ...(done.lift.length ? { lift: done.lift } : {}), ...(name ? { name } : {}) })
   }
 
   /**

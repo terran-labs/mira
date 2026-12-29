@@ -4,6 +4,8 @@ import { creaturePose, newCreaturePose, type CreatureGround, type CreaturePose }
 import type { BearLook, ElkLook } from './models'
 import type { ValleyPlan } from './plan'
 import { RIDE, rideMother } from './ride'
+import { applyCreaturePose } from '../rig'
+import type { blackBear } from './models/bear'
 
 // Names only, for the wildlife sound lane (#849).
 export const ALPINE_BIG_SOUNDS = ['bear.sniff', 'bear.dig', 'bear.rub', 'bear.sit', 'cub.play',
@@ -41,7 +43,7 @@ export function newFrame() {
   const bear: BearLook = { stand: 0, sit: 0, roll: 0, scratch: 0, sniff: 0, blink: 0, yaw: 0 }
   const elk: ElkLook = { graze: 0, listen: 0, bugle: 0, lie: 0, chew: 0, blink: 0, yaw: 0 }
   const faces = [0, 1, 2, 3].map(() => ({ x: 0, y: 1, z: 0 }))
-  return { body, bear, elk, dig: 0, play: 0, climb: 0, faces }
+  return { body, bear, elk, dig: 0, play: 0, climb: 0, ride: -1, faces }
 }
 export type Frame = ReturnType<typeof newFrame>
 export interface Gaze { side: number; weight: number }
@@ -50,6 +52,26 @@ export interface Gaze { side: number; weight: number }
 function rideAt(plan: ValleyPlan, i: number): number {
   const { start, pre, move, post } = plan.plan.groups[plan.bears].members[i].legs[2]
   return start + pre + move + post + RIDE.waits
+}
+
+/** Sample the same prints even if a camera first sees the cub partway up.
+ * Keep the temporary preparation pose out of the live viewer's frame. */
+export function prepareBear(plan: ValleyPlan, i: number, ground: CreatureGround, model: ReturnType<typeof blackBear>) {
+  const group = plan.plan.groups[plan.bears], member = group.members[i]
+  model.rig.tread = ground
+  const apply = (frame: Frame) => {
+    applyCreaturePose(model.rig, member, frame.body)
+    model.pose(frame.bear, frame.ride)
+  }
+  if (!i) return apply
+  const start = rideAt(plan, i) - group.phase
+  function sample(seconds: number) {
+    const frame = newFrame()
+    bearPose(plan, i, start + seconds, ground, frame)
+    return frame
+  }
+  model.prepareRelease(seconds => apply(sample(seconds)))
+  return apply
 }
 
 function paw(body: CreaturePose, i: number, forward: number, up: number) {
@@ -62,22 +84,23 @@ function paw(body: CreaturePose, i: number, forward: number, up: number) {
   p.y += up
 }
 
-export function bearPose(plan: ValleyPlan, i: number, t: number, ground: CreatureGround, out: Frame, gaze?: Gaze) {
+export function bearPose(plan: ValleyPlan, i: number, t: number, ground: CreatureGround, out: Frame, gaze?: Gaze, now = t) {
   const group = plan.plan.groups[plan.bears]
   const time = mod(t + group.phase, group.cycle)
   const { body, bear } = out
   creaturePose(plan.plan, plan.bears, i, t, ground, body)
   const phase = group.members[i].seed % 500 / 100, interest = gaze?.weight ?? 0
   const ride = i ? time - rideAt(plan, i) : -1
+  out.ride = ride
   if (i) {
     for (const foot of body.feet) foot.face = undefined
     rideMother(plan, t, ride, ground, group.members[i].spec.scale, out)
   }
   const rub = i ? 0 : during(time, 7, 19, 1.65)
-  const sniff = i ? 0 : during(time, 20, 30, 1.6)
+  const sniff = i ? 0 : during(time, 45, 49, 1.6)
   // Up on the hind legs for somebody, while standing about. The cubs have walks and a ride where she has none.
   const [first, later] = [[48, 74], [45.5, 79.5], [48, 66]][i]
-  const visitor = interest * Math.max(during(time, 20, 30, 2), during(time, first, first + 5), during(time, later, later + 5))
+  const visitor = interest * Math.max(i ? during(time, 20, 24, 2) : sniff, during(time, first, first + 5), during(time, later, later + 5))
   const side = i === 1 ? -1 : 1
   const play = i ? during(time, 6, 23, 2) : 0
   out.play = play
@@ -89,16 +112,17 @@ export function bearPose(plan: ValleyPlan, i: number, t: number, ground: Creatur
   const lean = play * (.5 + .5 * Math.sin(2.3 * t + side))
   bear.stand = Math.max(rub, .64 * sniff, visitor, i ? during(time, 14, 18) * .45 : 0)
   bear.sit = i ? 0 : during(time, 95, 100, 1.35)
-  bear.time = t
+  // A parked visitor can interrupt a walk, never a blink or breath.
+  bear.time = now
   bear.gather = i ? 0 : during(time,96.12,99.4,.94)
   bear.chew = during(time,97.12,99.48,.39) * (i ? 0 : .5 + .5*Math.sin(5.7*t))
   bear.roll = i ? during(time, i === 1 ? 18 : 8, i === 1 ? 23 : 13, 1.7) : 0
   bear.scratch = rub * Math.sin(4.38 * t) * (.75 + .25 * Math.sin(1.7 * t))
-  bear.sniff = Math.max(interest, sniff, rub, lean, .12 + .12 * Math.sin(2.75 * t + phase))
-  bear.blink = Math.max(smooth((Math.cos(1.2 * t + phase) - .972) / .028), rub * (.72 + .27 * Math.sin(2.2 * t)),
+  bear.sniff = Math.max(interest, sniff, rub, lean, .12 + .12 * Math.sin(2.75 * now + phase))
+  bear.blink = Math.max(smooth((Math.cos(1.2 * now + phase) - .972) / .028), rub * (.72 + .27 * Math.sin(2.2 * now)),
     .7 * during(ride, RIDE.lies, RIDE.slides - .4))
   bear.yaw = .79 * (gaze?.side ?? 0) * interest +
-    (1 - interest) * (.31 * Math.sin(.72 * t + phase) + .22 * bear.scratch + .24 * lean * side)
+    (1 - interest) * (.31 * Math.sin(.72 * now + phase) + .22 * bear.scratch + .24 * lean * side)
   // She levels her back before the first cub is on it and keeps scraping: his paws are planted on
   // the coat of a mother who stands (ride.ts), so any lean would leave them in the air.
   body.pitch -= .31 * out.dig * (1 - smooth((time - 52) / 2))

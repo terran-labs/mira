@@ -24,21 +24,26 @@ import type { TerrainData } from '../../terrain/generate'
 import { glacialFloraPlanSteps } from '../../terrain/glacialFlora/glacialPlacement'
 import { clearCampViews } from '../../flora/campViews'
 import { campPlantings, glacialFootprint } from '../../terrain/glacialFlora/plantFootprints'
-import { sameValue } from '../../terrain/groundTiles'
+import { pieceTiles, sameValue, type GroundTiles } from '../../terrain/groundTiles'
 import type { WorldPlant } from '../plantClearance'
 import type { HeightSampler } from '../../terrain/sampler'
 import type { LeadPlan } from '../../terrain/seaLeads'
 import { bearGroup, BEAR_FAMILIES } from './bearFamily'
 import { BEAR_FROM_YETI, RESIDENT_PAD_CLEAR, bearHomeSteps, fishingHole, iceOrLand, reachable, surveyResidentSteps, yetiHomeSteps, type EarlierRounds, type FoundRounds, type ResidentHome, type ResidentSurvey } from './habitat'
 import { yetiHallAccess } from '../../yetiCamp/cave/access'
-import type { Hall, HallTrip } from './yetiHallWalk'
+import { waitAtBank, type Hall, type HallTrip } from './yetiHallWalk'
 import { campRoundSteps, localRound } from './yetiRound'
-import { campPassage, reserveSeats, seatFamily } from './yetiPassage'
-import { yetiCrowd } from './yetiCrowd'
+import { CRADLE, type HarpSite } from './yetiHarpWalk'
+import { HarpTurn } from './yetiHarpPlay'
+import { harpTuning } from '../../yetiCamp/life/harpTune'
+import { campContact, campPassage, reserveSeats, seatFamily } from './yetiPassage'
+import { coatRadius, yetiCrowd, type Disc } from './yetiCrowd'
 import { atFire, type YetiGathering, type YetiPoint } from './yetiLife'
 import { YETI_BASE_MIN_EDGE } from './yetiVista'
 import { yetiGroup } from './yetiSpecies'
-import { campClearing, gatheringSiteSteps, nearbySiteSteps } from '../../yetiCamp/life/site'
+import { pathWays, roundThePieces, waysOf, type Way } from '../ways'
+import type { WorldFaunaContext } from '../worldFauna'
+import { campClearing, dry, gatheringSiteSteps, nearbySiteSteps } from '../../yetiCamp/life/site'
 
 export interface ResidentPlans {
   /** The family's home, and each bear group's, where the ground allowed one. */
@@ -49,11 +54,16 @@ export interface ResidentPlans {
   /** Whole-family rest in the group clock, including a stopped evening. */
   campRest?: { arrive: number; leave: number }
   syncCamp?: () => void
+  /** The ice harp and the one who plays it in the evening, where there is room for one (#1437). */
+  harp?: HarpSite
   bears: (ResidentHome | undefined)[]
   /** The shores the bears were tried at (`leadsMoveBears`). */
   shores: ResidentSurvey['shores']
   /** The rounds as they were found, and how long they linger: the next plan takes over what still holds. */
   found: { rounds: FoundRounds; linger: number }
+  /** They go round a piece (ways.ts `roundThePieces`). `unbuilt`: the rounds found before that, as if nothing were built. */
+  displaced?: boolean
+  unbuilt?: ResidentPlans['found']
   /** One plan per room record key. A group with no home is present and empty, so indices hold. */
   yetiPlan: CreaturePlan
   bearPlan: CreaturePlan
@@ -62,6 +72,43 @@ export interface ResidentPlans {
 }
 
 const nobody = (spec: GroupSpec): CreatureGroup => ({ id: spec.id, stops: [], members: [], cycle: 60, phase: 0 })
+
+/** Metres round the hearth that the camp lies on: its back wall stands nearly nine away. */
+export const CAMP = 13
+
+/** All the ground they walk and rest on, the evening at the harp and the visit to the hall too, whether or not the day is long enough for them. */
+export function* residentWays({ yetiPlan, bearPlan, gathering, holes, harp, hall }: ResidentPlans): Generator<Way> {
+  yield* waysOf(yetiPlan, bearPlan)
+  // The camp and the holes in the ice, whoever is at them.
+  if (gathering) yield { x: gathering.hearth.x, z: gathering.hearth.z, radius: CAMP }
+  for (const hole of holes) if (hole) yield { x: hole.x, z: hole.z, radius: 1 }
+  if (harp) {
+    const { player: { index, out, back } } = harp
+    yield { x: harp.x, z: harp.z, radius: CRADLE }
+    for (const { path } of [out, back]) yield* pathWays(path, coatRadius(index))
+  }
+  if (hall) for (const { i, path } of hall.trip.lanes) yield* pathWays(path, coatRadius(i))
+}
+
+/** Everybody's plan in a world a player may have built in. `earlier`: the one they live by, for the rounds in it that still hold. */
+export function* settledPlanSteps(ctx: Pick<WorldFaunaContext, 'data' | 'sampler' | 'clear' | 'unbuilt' | 'plants' | 'leads'>, linger = 1,
+  earlier?: { plans: ResidentPlans; untouched: EarlierRounds['untouched'] }): Generator<SliceStep, ResidentPlans> {
+  let unbuilt: ResidentPlans['found'] | undefined
+  const { plan, displaced } = yield* roundThePieces(ctx, function* ({ data, sampler, clear, plants, leads }, built) {
+    // Rounds found among the pieces are none for a plan without them, nor the other way about.
+    const from = earlier?.plans, found = from && (built ? from.displaced && from.found : from.displaced ? from.unbuilt : from.found)
+    let known = found ? { plans: { found }, untouched: earlier!.untouched } : undefined
+    if (!known && built && unbuilt) {
+      // A moment ago they were found as if nothing were built, and a round no piece comes near is the same with the pieces there.
+      const pieces = pieceTiles(data.built ?? [], data.size)
+      known = { plans: { found: unbuilt }, untouched: (asked: GroundTiles) => !pieces.meets(asked) }
+    }
+    const plans = yield* residentPlanSteps(data, sampler, linger, clear, undefined, plants, leads, known, built)
+    if (!built) unbuilt = plans.found
+    return plans
+  }, residentWays)
+  return Object.assign(plan, { displaced, unbuilt: displaced ? unbuilt : undefined })
+}
 
 /** Plan everyone. Pure: the same world and settings give the same residents on every client. */
 export function planResidents(...args: Parameters<typeof residentPlanSteps>): ResidentPlans {
@@ -72,7 +119,8 @@ export function planResidents(...args: Parameters<typeof residentPlanSteps>): Re
 export function* residentPlanSteps(data: TerrainData, sampler: HeightSampler, linger = 1,
   clear?: (x: number, z: number, radius: number) => boolean, bare?: typeof clear,
   plants?: readonly WorldPlant[], leads?: LeadPlan | null,
-  earlier?: { plans: Pick<ResidentPlans, 'found'>; untouched: EarlierRounds['untouched'] }): Generator<SliceStep, ResidentPlans> {
+  earlier?: { plans: Pick<ResidentPlans, 'found'>; untouched: EarlierRounds['untouched'] },
+  built?: (x: number, z: number, radius: number) => boolean): Generator<SliceStep, ResidentPlans> {
   const known = earlier?.plans.found.linger === linger ? { rounds: earlier.plans.found.rounds, untouched: earlier.untouched } : undefined
   plants ??= (yield* glacialFloraPlanSteps(sampler)).map(glacialFootprint)
   const planting = campPlantings.get(plants[0])?.survey ?? plants
@@ -84,7 +132,7 @@ export function* residentPlanSteps(data: TerrainData, sampler: HeightSampler, li
   yield
   const world = survey.worldAt(false)
   if (bare) world.clear = (x, z, r) => survey.free(x, z, r) && bare(x, z, r)
-  let hall: ResidentPlans['hall']
+  let hall: ResidentPlans['hall'], harp: HarpSite | undefined
   let gathering: YetiGathering | undefined, round: ReturnType<typeof localRound> | undefined
   if (yeti) {
     // The old walk decides whether a site fits. Clearing its view earlier
@@ -181,16 +229,21 @@ export function* residentPlanSteps(data: TerrainData, sampler: HeightSampler, li
     }
     if (gathering && round) {
       yield
-      const access = yetiHallAccess(data, sampler)
+      const access = yetiHallAccess(data, sampler, built)
       if (access) {
         const trip = yield* round.connect(gathering, { ...meadow, plants }, access)
         if (trip) hall = { access, trip }
       }
+      yield
+      const free = (x: number, z: number, r: number) => survey.free(x, z, r) && (survey.trunks?.circle(x, z, r) ?? true) &&
+        dry(data, x, z, r) && (!clear || clear(x, z, r)) && (!bare || bare(x, z, r))
+      harp = yield* round.addHarp({ site: gathering, meadow: { ...meadow, plants }, ground: world.ground, free,
+        seed: data.seed, size: data.size }, harpTuning(gathering.seed).verse)
     }
   }
   if (gathering && yeti) reserveSeats(gathering, yeti.group)
   return {
-    yeti, bears, shores: survey.shores, found: { rounds: survey.rounds, linger }, gathering, hall, campRest: round?.rest, syncCamp: round?.sync,
+    yeti, bears, shores: survey.shores, found: { rounds: survey.rounds, linger }, gathering, hall, harp, campRest: round?.rest, syncCamp: round?.sync,
     yetiPlan: { groups: [yeti?.group ?? nobody(yetiGroup({ x: 0, z: 0 }, linger))] },
     bearPlan: { groups: bears.map((home, g) => home?.group ?? nobody(bearGroup(g, { x: 0, z: 0 }, linger))) },
     holes: bears.map(home => home && fishingHole(sampler, home.group)),
@@ -203,21 +256,25 @@ export function* residentPlanSteps(data: TerrainData, sampler: HeightSampler, li
  * whoever goes on by the old plan takes them from the new one (`walkBy`). The walk to the hall is compared by its times, for on a
  * short day nobody takes it and it is in no round.
  */
-export function samePlans(a: ResidentPlans, b: ResidentPlans): boolean {
-  a.syncCamp?.(); b.syncCamp?.()
+export const samePlans = (a: ResidentPlans, b: ResidentPlans): boolean => sameValue(livesBy(a), livesBy(b))
+/** What `samePlans` compares. */
+export function livesBy(p: ResidentPlans) {
+  p.syncCamp?.()
   const group = ({ grid, ...g }: CreatureGroup) => ({ ...g, grid: grid && { ...grid, clearPath: !!grid.clearPath, even: !!grid.even } })
-  const facts = (p: ResidentPlans) => ({
+  return {
     homes: [p.yeti, ...p.bears].map(h => h && [h.x, h.z, h.kind, h.spec.home]),
     groups: [...p.yetiPlan.groups, ...p.bearPlan.groups].map(group), gathering: p.gathering, rest: p.campRest, holes: p.holes,
+    harp: p.harp,
     hall: p.hall && [p.hall.access.seats, p.hall.trip.outward, p.hall.trip.inward, p.hall.trip.shared],
-  })
-  return sameValue(facts(a), facts(b))
+  }
 }
 
 /** Go on by `plans` on the world `next`, its equal, was planned on. */
 export function walkBy(plans: ResidentPlans, next: ResidentPlans): void {
   plans.shores = next.shores
   plans.found = next.found
+  plans.unbuilt = next.unbuilt
+  plans.displaced = next.displaced
   for (const plan of ['yetiPlan', 'bearPlan'] as const) for (const [g, { grid }] of plans[plan].groups.entries()) {
     if (!grid) continue
     const fresh = next[plan].groups[g].grid
@@ -254,6 +311,8 @@ export interface Resident extends CreatureTripState {
   /** Where this walker is seated while a vehicle occupies the usual place. */
   spareSeat?: YetiPoint
   yielding?: boolean
+  /** Put down beside its place after the hour was set, since a vehicle stood there. It stops for vehicles until it is back on its round. */
+  beside?: boolean
 }
 
 /** How fast each vehicle is going and how long it has been unhurried, by id. */
@@ -266,9 +325,25 @@ export class Residents {
   private readonly calm = new Map<number, Calm>()
   private readonly passage?: ReturnType<typeof campPassage>
   private readonly separate: ReturnType<typeof yetiCrowd>
+  /** Whose turn it is at the ice harp (#1437). */
+  readonly harp?: HarpTurn
+  private readonly parked: Disc[] = []
+  private vehicles: readonly WorldPerson[] = []
   private readonly standing = { x: 0, z: 0, hx: 1, hz: 0 }
 
-  constructor(readonly plans: ResidentPlans, sampler: HeightSampler, private readonly wrapSize = 0) {
+  /** Only a witness to the cut carries a wait across the change of plans. */
+  crossing(next: ResidentPlans) {
+    const was = this.plans.hall, now = next.hall
+    if (!was || !now || !(was.trip.blocked || now.trip.blocked || this.waiting?.size)) return
+    const waits = new Map<number, ReturnType<typeof waitAtBank>>()
+    for (const one of this.yeti) if (was.trip.includes(one.index)) {
+      waits.set(one.index, waitAtBank(one, now.access, now.trip.blocked))
+    }
+    return waits
+  }
+
+  constructor(readonly plans: ResidentPlans, sampler: HeightSampler, private readonly wrapSize = 0,
+    readonly waiting?: Map<number, ReturnType<typeof waitAtBank>>) {
     const land: CreatureGround = (x, z) => sampler.heightAt(x, z)
     const ice: CreatureGround = (x, z) => iceOrLand(sampler.heightAt(x, z))
     const add = (kind: Resident['kind'], plan: CreaturePlan, planKey: number, group: number, ground: CreatureGround, curious: number) => {
@@ -287,8 +362,11 @@ export class Residents {
     if (hall) for (const one of this.yeti) {
       if (hall.trip.includes(one.index)) one.ground = (x, z) => hall.trip.active ? hall.access.floorAt(x, z) : land(x, z)
     }
-    this.separate = yetiCrowd(this.yeti, plans.gathering)
+    this.separate = yetiCrowd(this.yeti, plans.gathering, (one, x, z, near) => this.takenByCar(one, x, z, near))
     if (plans.gathering) this.passage = campPassage(plans.gathering, this.yeti, wrapSize)
+    if (plans.gathering && plans.harp) {
+      this.harp = new HarpTurn(plans.harp, plans.yetiPlan.groups[0], plans.gathering.seed, plans.gathering.phase)
+    }
     for (let g = 0; g < plans.bearPlan.groups.length; g++) add('bear', plans.bearPlan, CREATURE_PLANS.glacialBears, g, ice, g === 0 ? 1 : -1)
     if (plans.yetiPlan.groups[0].members.length > YETI_WALKERS || plans.bearPlan.groups.some((group, g) => group.members.length > (BEAR_GROUPS[g] ?? 0))) {
       throw new Error('Glacial residents outnumber their room record shape')
@@ -323,8 +401,40 @@ export class Residents {
    * one is due. `now` is the clock `watch` was given. With `frozen` nothing new is decided.
    */
   advance(one: Resident, shown: number, now: number, people: readonly WorldPerson[], vehicles: readonly WorldPerson[], frozen = false): void {
+    if (one.kind === 'yeti') { this.harp?.at(shown); this.vehicles = vehicles }
     this.sample(one, shown, now, people, vehicles, frozen)
-    if (one.kind === 'yeti') this.separate(one, shown)
+    if (one.kind !== 'yeti') return
+    this.separate(one, shown, this.carsFor(one, vehicles))
+    if (this.harp?.player === one.index) this.harp.settle(shown, one.pose)
+  }
+
+  /** Whether a vehicle stands at x, z, or with `near` so close to it that this one would stop for it there. */
+  private takenByCar({ index, member, ground }: Resident, x: number, z: number, near: boolean): boolean {
+    const reach = coatRadius(index), { gathering } = this.plans, at = { x, y: ground(x, z), z }
+    return this.vehicles.some(car => {
+      if (!Number.isFinite(car.x + car.z)) return false
+      const d = this.dist(x, z, car.x, car.z)
+      if (near && d < reach + this.discOf(car)) return true
+      return car.chassis && gathering ? campContact(car, at, reach, 2 * member.spec.scale, gathering, this.wrapSize, true) : d < reach + (car.radius ?? 0)
+    })
+  }
+
+  /** Outside the soft shield too, which would push the car away as he came near. */
+  private discOf(car: WorldPerson): number { return Math.max(2.2, car.radius ?? 0) + .45 }
+
+  /** The harp's player stops for a car on its way or on its mark. Once it plays, it stays where it is. So does one put down beside its place. */
+  private carsFor(one: Resident, vehicles: readonly WorldPerson[]): readonly Disc[] | undefined {
+    const player = this.plans.harp?.player, { pose } = one
+    const plays = player?.index === one.index && !(this.harp?.playing && this.harp.player === one.index) && this.dist(pose.x, pose.z, player.x, player.z) <= 16
+    if (!plays && !one.beside) return
+    this.parked.length = 0
+    for (const car of vehicles) {
+      if (!Number.isFinite(car.x + car.z) || this.speedOf(car.id) > 1.2 || !(car.radius! > .4 || car.chassis)) continue
+      if (!(plays && this.dist(player.x, player.z, car.x, car.z) <= 18) && !(one.beside && this.dist(pose.x, pose.z, car.x, car.z) <= 18)) continue
+      const x = pose.x + this.dx(pose.x, car.x), z = pose.z + this.dx(pose.z, car.z)
+      this.parked.push({ x, z, oldX: x, oldZ: z, radius: this.discOf(car) })
+    }
+    return this.parked
   }
 
   private sample(one: Resident, shown: number, now: number, people: readonly WorldPerson[], vehicles: readonly WorldPerson[], frozen: boolean) {
@@ -332,6 +442,11 @@ export class Residents {
     one.activity = creaturePose(plan, group, index, shown, ground, pose)
     one.spareSeat = undefined
     one.yielding = false
+    const wait = one.kind === 'yeti' && this.waiting?.get(index)
+    if (wait) {
+      if (wait(one, shown)) return
+      this.waiting!.delete(index)
+    }
     const byFire = one.kind === 'yeti' && atFire(this.plans.gathering, index, pose.x, pose.z)
     if (one.kind === 'yeti') this.passage?.approach(one, byFire, frozen)
     if (byFire && !one.member.legs.length) {
@@ -345,6 +460,11 @@ export class Residents {
     // The outdoor visit grid describes the mountain above the hall.
     if (one.kind === 'yeti' && this.plans.hall?.trip.active && this.plans.hall.trip.includes(index) &&
       this.plans.hall.access.inside(pose.x, pose.z)) return
+    // Nobody is called away from the harp, and nobody sits down at it.
+    if (one.kind === 'yeti' && this.harp?.player === index) {
+      pose.graze = pose.rest = pose.drink = 0
+      return
+    }
     if (!frozen) followCreatureTrip(plan, planKey, group, index, shown, one)
     const agreeing = creatureRoom(), herd = plan.groups[group], standing = this.standing
     // A resident starts sitting down on return, even if its scheduled rest

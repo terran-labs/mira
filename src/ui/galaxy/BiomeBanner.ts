@@ -11,6 +11,7 @@ import { CARD_CLOSE } from '../cardClose'
 import { formatInt } from '../formatNumber'
 import { FACT_ICONS } from './PlanetTooltip'
 import { biomeGlyph } from './biomeGlyphs'
+import './biome-glyphs.css'
 import { activePlayersLabel } from './presence'
 import {
   applyPublicRoomAvailability, fetchPublicRoomAvailability, fetchRecommendedPublicRooms, mergeRankedPublicRooms,
@@ -29,6 +30,10 @@ export interface BiomeBannerOptions {
   meet?(recipe: RecipeId): void
   /** The name of that world, by the rooms the card knows to be full. */
   meetName?(recipe: RecipeId, rows: readonly RankedPublicRoom[]): string
+  /** The world of this biome the player last built in (#542), by name. None: nothing to go back to. */
+  villageName?(recipe: RecipeId): string | undefined
+  /** The button back to it, by the rooms the card knows. */
+  village?(recipe: RecipeId, rows: readonly RankedPublicRoom[]): void
   /** The lobby logo's height on screen in CSS px, so the card's hologram grain matches it (#747). */
   markHeight?(): number | undefined
 }
@@ -44,6 +49,8 @@ interface RoomControl {
 const REFRESH_MS = 20_000
 /** A paw print: the button to the animals a visitor's link names. */
 const PAW = 'M8 8c2.2 0 4.2 2 4.2 3.9 0 1.4-1.1 2-2.2 1.8-.7-.1-1.3-.3-2-.3s-1.3.2-2 .3c-1.1.2-2.2-.4-2.2-1.8C3.8 10 5.8 8 8 8ZM2.8 5.6a1.4 1.7 0 1 0 .01 0ZM6 2.2a1.4 1.8 0 1 0 .01 0ZM10 2.2a1.4 1.8 0 1 0 .01 0ZM13.2 5.6a1.4 1.7 0 1 0 .01 0Z'
+/** A dome on its deck: the button back to what the player built. */
+const DOME = 'M8 2.6a5.4 5.4 0 0 1 5.4 5.4v2H2.6V8A5.4 5.4 0 0 1 8 2.6ZM1 11.2h14v1.6H1zM3 13.8h2.4v1.4H3zM10.6 13.8H13v1.4h-2.4z'
 const MIN_SCROLL_REFRESH_MS = 1000
 const REVEAL_POSITION = '--biome-hologram-position'
 const REVEAL_FRAME = '--biome-hologram-frame'
@@ -103,6 +110,7 @@ export class BiomeBanner {
   private readonly reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
   private readonly worldsTitle: HTMLElement
   private readonly meet: HTMLButtonElement
+  private readonly village: HTMLButtonElement
   private readonly newWorld: HTMLButtonElement
   private readonly suggestion: HTMLElement
   private readonly emptyHint: HTMLElement
@@ -161,6 +169,7 @@ export class BiomeBanner {
         </section>
         <section class="biome-banner-worlds" aria-label="Worlds">
           <button type="button" class="pc-enter biome-banner-meet" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="${PAW}"/></svg><span><strong>Start Beside Them</strong><small></small></span></button>
+          <button type="button" class="pc-enter biome-banner-village" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="${DOME}"/></svg><span><strong>Return to Your Village</strong><small></small></span></button>
           <button type="button" class="pc-enter biome-banner-new"><span aria-hidden="true">+</span><span><strong>New World for Me</strong><small></small></span></button>
           <p class="biome-banner-empty" hidden>Be the first to explore. Other players’ public worlds will appear here.</p>
           <header data-scroll-header-rule hidden><h3>Worlds</h3></header>
@@ -182,6 +191,7 @@ export class BiomeBanner {
     this.guest = banner.querySelector('.biome-banner-guest')!
     this.worldsTitle = banner.querySelector('[data-scroll-header-rule]')!
     this.meet = banner.querySelector('.biome-banner-meet')!
+    this.village = banner.querySelector('.biome-banner-village')!
     this.newWorld = banner.querySelector('.biome-banner-new')!
     this.suggestion = this.newWorld.querySelector('small')!
     this.emptyHint = banner.querySelector('.biome-banner-empty')!
@@ -215,6 +225,7 @@ export class BiomeBanner {
       if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault()
     }, listeners)
     this.meet.addEventListener('click', () => { if (this.recipe) options.meet?.(this.recipe) }, listeners)
+    this.village.addEventListener('click', () => { if (this.recipe) options.village?.(this.recipe, this.rows) }, listeners)
     this.newWorld.addEventListener('click', () => { if (this.recipe) options.newWorld(this.recipe) }, listeners)
     this.more.addEventListener('click', () => {
       if (this.request) return
@@ -295,6 +306,9 @@ export class BiomeBanner {
     this.guest.textContent = guest ?? ''
     this.guest.hidden = this.meet.hidden = !guest
     this.nameMeet()
+    const village = this.options.villageName?.(recipe)
+    this.village.hidden = !village
+    if (village) this.village.querySelector('small')!.textContent = village
     if (card) {
       const [land, sea] = card.swatch
       this.element.style.setProperty('--pc-land', `#${land.toString(16).padStart(6, '0')}`)
@@ -331,7 +345,7 @@ export class BiomeBanner {
       const height = typeof this.element.getBoundingClientRect === 'function' ? this.element.getBoundingClientRect().height : 0
       if (height > 0) prepareBannerHologram(height / unit)
     }
-    const firstAction = this.meet.hidden ? this.newWorld : this.meet
+    const firstAction = [this.meet, this.village, this.newWorld].find(button => !button.hidden)!
     firstAction.focus({ preventScroll: true })
     void this.load(null)
   }

@@ -22,7 +22,8 @@ import { FaunaBatch } from '../worldFauna/batch'
 import { joint, randomStream } from '../worldFauna/sculpt'
 import { guardResidents, type Resident } from './guards'
 import { basaltTortoise, cinderMoth, volcanicMaterials } from './models'
-import { homeSteps, staysHome } from '../home'
+import { homeAhead, homeSteps, staysHome } from '../home'
+import { roundsOf } from '../ways'
 import { keepsake } from '../keepsakes'
 import { TORTOISES, TORTOISE_SIZE } from './plan'
 import { newFamilyPose, volcanicPose, type FamilyPose, type Visitor } from './pose'
@@ -45,6 +46,7 @@ interface FamilyHandle {
   dispose(): void
   whereabouts?(animal: string, t: number): Whereabouts | undefined
   stays(ctx: WorldFaunaContext): true | undefined
+  round(): unknown
 }
 
 function notice(frame: FamilyPose, visitor: Visitor, vehicles: readonly WorldPerson[], size: number,
@@ -75,7 +77,8 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   const { scene, camera } = game
   const land = (x: number, z: number) => sampler.heightAt(x, z)
   const living = yield* homeSteps(ctx, TORTOISES), { plan } = living, stays = (now: WorldFaunaContext) => staysHome(now, TORTOISES, living)
-  if (!plan) return { update() {}, dispose() {}, stays }
+  const round = () => plan && roundsOf(plan)
+  if (!plan) return { update() {}, dispose() {}, stays, round }
   yield
   const group = plan.groups[0], home = group.stops[0], firstSight = ctx.arrival?.firstSight('basalt tortoises') ?? 0
   const mobile = resolvedQualityProfile() === 'mobile'
@@ -224,7 +227,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     const which = disposed ? undefined : memberOf(animal, 'tortoise'), at = which === undefined ? undefined : planWhereabouts(plan, 0, which, t, land)
     return at && { ...at, tall: TORTOISE_TALL * group.members[which!].spec.scale, about: () => ({ home: at.x, way: planWay(plan!, 0, t, land) }) }
   }
-  const handle = { update, dispose, plan, frames: families.map(f => f.frame), whereabouts, stays }
+  const handle = { update, dispose, plan, frames: families.map(f => f.frame), whereabouts, stays, round }
   top.userData.fauna = handle
   return handle
 }
@@ -237,5 +240,6 @@ export const VOLCANIC_CAST = {
   matches: ({ settings }: Pick<TerrainData, 'settings'>) =>
     isFeaturePermitted(resolveBiomeContext({ settings }), 'fauna:volcanic-cast'),
   create: volcanicFaunaSteps,
+  ahead: homeAhead(TORTOISES),
   arrival: TORTOISE_SIZE,
 } as const

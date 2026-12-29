@@ -53,7 +53,10 @@ export function createWaftStudy(seed: number, detail: Detail) {
     task.dripAge = t - 17
     task.dripSide = 1 - watch
     task.tending = work
-    task.look = toward * watch + .085 * Math.sin(seconds * .72)
+    // Past either shoulder, give back half a degree of the glance per degree
+    // of travel. Both sides reach zero at 150°, before the bearing wraps (#1148).
+    const limit = Math.max(0, (5 * Math.PI / 6 - Math.abs(toward)) / 2)
+    task.look = MathUtils.clamp(toward * watch, -limit, limit) + .085 * Math.sin(seconds * .72)
     // Lift the eyes and hood together when the visitor is above the stand.
     const elevation = visitor ? Math.atan2(visitor.y - body.position.y, Math.hypot(visitor.x, visitor.z)) : .45
     task.lookUp = watch * MathUtils.smoothstep(elevation, -.2, .5)

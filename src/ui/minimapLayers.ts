@@ -1,6 +1,7 @@
 import { defineParam, params, type Param } from '../../shared/params'
 import type { LandmarkKind } from '../../shared/mapParams'
-import type { NetClient } from '../net'
+import { confirmedRoomCreator as confirmedMapAdmin } from '../core/confirmedRoomCreator'
+import { worldArch } from '../world/arch/params'
 import type { TerrainLandmark } from '../world/Terrain'
 import type { MapSurface } from '../world/terrain/mapColours'
 
@@ -39,11 +40,7 @@ export const mapOpenWater = layer(places, 'OpenWater', 'Open water in the ice')
 export const mapOpenWaterWidth = defineParam<number>({ id: 'hud.mapOpenWaterWidth', label: 'Open water least width (px)', group: places, scope: 'client', default: 2.5, min: 1, max: 6, step: .25 })
 export const mapOpenWaterEdge = defineParam<number>({ id: 'hud.mapOpenWaterEdge', label: 'Open water edge brightness', group: places, scope: 'client', default: .9, min: 0, max: 1, step: .05 })
 
-/** Only the current room's own roster can grant access. A local key or saved switch cannot. */
-export function confirmedMapAdmin(): boolean {
-  const room = (globalThis.window as { miraNet?: NetClient } | undefined)?.miraNet
-  return room?.connected === true && room.players?.get(room.id)?.role === 'creator'
-}
+export { confirmedMapAdmin }
 
 export const mapCutaway = layer(caves, 'Cutaway', 'Cave cutaway')
 export const mapUnderground = layer(caves, 'Underground', 'Underground vehicle cue')
@@ -59,6 +56,10 @@ export const mapLandmarks = {
   skyfloor: layer(places, 'SkyFloor', 'Sky floor'),
   monument: layer(places, 'Monuments', 'Monuments'),
   arch: layer(places, 'Arches', 'Arches'),
+  worldArch: defineParam<boolean>({
+    id: 'hud.mapWorldArch', group: places, scope: 'client', label: 'World arch', default: true,
+    get hidden() { return !worldArch.value },
+  }),
   grove: layer(places, 'Groves', 'Groves'),
   spring: layer(places, 'Springs', 'Hot springs'),
   ramp: layer(places, 'Ramps', 'Launch ramps'),
@@ -68,7 +69,6 @@ export const mapLandmarks = {
   burrow: layer(caves, 'Burrows', 'Hillside burrows'),
   sea: layer(caves, 'SeaCaves', 'Sea caves'),
   grotto: layer(caves, 'Grottos', 'Coastal grottos'),
-  'spring-outlet': layer(caves, 'Outlets', 'Spring outlets'),
   'volcano-chamber': layer(caves, 'Chambers', 'Volcano chambers'),
   'lava-tube': layer(caves, 'Tubes', 'Lava tubes'),
 } satisfies Record<Exclude<LandmarkKind, 'cavern'> | NonNullable<TerrainLandmark['feature']>, Param<boolean>>

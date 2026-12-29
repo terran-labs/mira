@@ -18,7 +18,7 @@ import { createSurface as badlandsSurface } from '../../src/world/terrain/badlan
 import { BarkMaterial, barkForm, fillBarkToGround, groundTones, holdPlantAtNight, lightBarkAtNight } from '../../src/world/terrain/barkGround'
 import { desertSurface } from '../../src/world/terrain/biomeFlora/biomeFloraMaterial'
 import { ClipmapField, GroundReader } from '../../src/world/terrain/clipmapField'
-import { coniferMaterial, trunkFoot } from '../../src/world/terrain/conifers/coniferMaterial'
+import { coniferLeaf, coniferMaterial, trunkFoot } from '../../src/world/terrain/conifers/coniferMaterial'
 import { SPECIES } from '../../src/world/terrain/forest'
 import { FootColour } from '../../src/world/terrain/footColour'
 import { ConiferForest, CONIFER_VARIANTS } from '../../src/world/terrain/conifers/coniferForest'
@@ -51,7 +51,7 @@ function planted(material: THREE.MeshStandardNodeMaterial, instanced: Record<str
   const geometry = new THREE.CylinderGeometry(0.4, 0.5, 6, 6, 2).translate(0, 3, 0)
   const n = geometry.getAttribute('position').count
   const add = (name: string, size: number) => geometry.setAttribute(name, new THREE.BufferAttribute(new Float32Array(n * size).fill(0.4), size))
-  add('color', 3); add('leaf', 1); add('sap', 4); add('botanics', 2); add('warmth', 1); add('tissue', 4); add('pigment', 4); add('glow', 4); add('night', 2)
+  add('color', 3); add('leaf', 1); add('sap', 4); add('botanics', 2); add('leafWarmth', 2); add('tissue', 4); add('pigment', 4); add('glow', 4); add('night', 2)
   add('openPosition', 3); add('openNormal', 3); add('flesh', 4); add('flora', 4); add('motion', 4); add('vein', 3); add('bloomLight', 3)
   for (const [name, size] of Object.entries(instanced)) geometry.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(size), size))
   const mesh = new THREE.InstancedMesh(geometry, material, 1)
@@ -108,9 +108,12 @@ describe('trunks rooted in the ground (#1067)', () => {
   // the widest trunks in the game kept a hard line at the ground.
   it('roots every Alpine trunk by its own width, and spares low boughs', () => {
     const atWidth = (g: THREE.BufferGeometry) => {
-      const at = g.getAttribute('position'), leaf = g.getAttribute('leaf')
+      const at = g.getAttribute('position'), shoot = g.getAttribute('pineShoot'), leaf = g.getAttribute('leaf')
       let widest = 0
-      for (let i = 0; i < at.count; i++) if (at.getY(i) < 0.4 && leaf.getX(i) < 0.5) widest = Math.max(widest, Math.hypot(at.getX(i), at.getZ(i)))
+      for (let i = 0; i < at.count; i++) {
+        const weight = shoot ? shoot.getW(i) : leaf.getX(i)
+        if (at.getY(i) < 0.4 && weight < 0.5) widest = Math.max(widest, Math.hypot(at.getX(i), at.getZ(i)))
+      }
       return widest
     }
     const planted = CONIFER_VARIANTS.map((_, variant) => ({ x: variant * 40, y: 0, z: 0, yaw: 0, girth: 1, height: 1, tint: 1, variant }))
@@ -145,14 +148,14 @@ describe('trunks rooted in the ground (#1067)', () => {
     }])),
     conifer: { make: () => {
       const m = coniferMaterial(atlas(), { fade: true })
-      rootInGround(m, { layers: layerSets.trees, wood: attribute('leaf', 'float').oneMinus(), trunk: trunkFoot })
+      rootInGround(m, { layers: layerSets.trees, wood: coniferLeaf().oneMinus(), trunk: trunkFoot })
       return m
     } },
     desert: { make: () => desertSurface(atlas(), false).mat, instanced: { lodFade }, glows: true },
     tropic: { make: () => createTropicLandMaterial(atlas(), false), instanced: { lodFade }, glows: true },
     fire: { make: () => {
-      const { material, leaf } = fireSurface(atlas(), false, new THREE.Vector3(0, 1, 0))
-      rootInGround(material, { layers: layerSets.fire, wood: attribute('leaf', 'float').oneMinus() })
+      const { material, leaf, wood } = fireSurface(atlas(), false, new THREE.Vector3(0, 1, 0))
+      rootInGround(material, { layers: layerSets.fire, wood })
       usePlantIrradiance(material)
       holdPlantAtNight(material, leaf)
       return material

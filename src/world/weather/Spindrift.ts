@@ -21,15 +21,20 @@ const steps = 14, pitch = 7
 const light = { side: 5, crystals: 320 }
 const full = { side: 7, crystals: 960 }
 const vertices = (steps + 1) * 2
+// Rise over run of the ground along a strip: whole up to 45 degrees, gone at 60. A strip stands upright, so
+// up a wall it is seen nearly edge on and draws a line like a wire (#1491).
+const lies = Math.tan(45 * Math.PI / 180), hangs = Math.tan(60 * Math.PI / 180)
 const mod = T.MathUtils.euclideanModulo
 const forward = new T.Vector3()
 const toPlayer = new T.Vector3()
-type Ground = Pick<Terrain, 'heightAt' | 'renderHeightAt' | 'surfaceAt' | 'liquidHeightAt' | 'lookIndex' | 'onRegenerate'>
+type Ground = Pick<Terrain, 'heightAt' | 'renderHeightAt' | 'surfaceAt' | 'liquidHeightAt' | 'lookIndex' | 'onRegenerate' | 'regeneratedByReshape'>
 type Sky = Pick<Environment, 'sunColor' | 'lightDirection' | 'horizonColor'> & { sunDirection?: T.Vector3 }
 
-/** Whether loose snow lies here to blow. Alpine's meadows and rock have none, nor has Glacial's bare slate (#1441). */
-function loose(ground: Ground, alpine: boolean, x: number, z: number) {
+/** Whether loose snow lies here to blow. Alpine's meadows and rock have none, nor has Glacial's bare slate (#1441).
+ * With `crossing`, also where it only blows across: a track or a road through the snow. */
+function loose(ground: Ground, alpine: boolean, x: number, z: number, crossing = false) {
   const kind = ground.surfaceAt?.(x, z)
+  if (crossing && (kind === 'track' || kind === 'road')) return true
   return alpine ? kind === 'snow' : kind === undefined || kind === 'snow' || kind === 'ice'
 }
 
@@ -64,6 +69,8 @@ class Gusts {
   // carry the horizontal normal without growing the vertex buffers.
   private readonly shapes = new T.BufferAttribute(new Uint16Array(this.slots.length * vertices * 4), 4, true)
   private readonly planes = new T.BufferAttribute(new Float32Array(this.slots.length * vertices * 4), 4)
+  /** The ground under the strip being laid: x, height and z of each point. */
+  private readonly line = new Float64Array((steps + 1) * 3)
 
   constructor() {
     const indices = []
@@ -80,6 +87,12 @@ class Gusts {
   }
 
   reset() { for (const slot of this.slots) slot.x = NaN }
+
+  /** How steeply the ground climbs or falls between two neighbouring points of the strip, as rise over run. */
+  private climb(a: number, b: number) {
+    const l = this.line
+    return Math.abs(l[b + 1] - l[a + 1]) / Math.hypot(l[b] - l[a], l[b + 2] - l[a + 2])
+  }
 
   update(ground: Ground, alpine: boolean, eye: T.Vector3, side: number, heading: number, seconds: number) {
     const x0 = Math.round(eye.x / pitch) - (side >> 1), z0 = Math.round(eye.z / pitch) - (side >> 1)
@@ -99,22 +112,28 @@ class Gusts {
       const angle = heading + (random() - .5) * .46
       const dx = Math.cos(angle), dz = Math.sin(angle)
       const length = 9 + random() * 8, height = .48 + random() * .9
-      const snowy = loose(ground, alpine, cx, cz)
+      const snowy = loose(ground, alpine, cx, cz), line = this.line
       for (let j = 0; j <= steps; j++) {
         const u = j / steps, along = length * (u - .5), bend = .46 * Math.sin(7 * u + phase * 23)
-        const px = cx + dx * along - dz * bend, pz = cz + dz * along + dx * bend
+        const px = line[3 * j] = cx + dx * along - dz * bend, pz = line[3 * j + 2] = cz + dz * along + dx * bend
+        line[3 * j + 1] = ground.renderHeightAt?.(px, pz) ?? ground.heightAt(px, pz)
+      }
+      for (let j = 0; j <= steps; j++) {
+        const u = j / steps, i = 3 * j, px = line[i], y = line[i + 1], pz = line[i + 2]
         // The cross section is vertical even on a hill. Rotate the tangent of
         // the bent centreline by 90 degrees in XZ to get the sheet normal.
         const slope = .46 * 7 * Math.cos(7 * u + phase * 23) / length
         const scale = 1 / Math.sqrt(1 + slope * slope)
         const nx = -(dz + dx * slope) * scale, nz = (dx - dz * slope) * scale
-        const y = ground.renderHeightAt?.(px, pz) ?? ground.heightAt(px, pz)
-        const dry = snowy && Number.isFinite(y) && y >= (ground.liquidHeightAt?.(px, pz) ?? -Infinity)
+        // The steeper of the two steps beside the point, so that a steep step fades at both of its ends.
+        const steep = Math.max(j > 0 ? this.climb(i - 3, i) : 0, j < steps ? this.climb(i, i + 3) : 0)
+        const rest = 1 - T.MathUtils.smoothstep(steep, lies, hangs)
+        const dry = snowy && rest > 0 && y >= (ground.liquidHeightAt?.(px, pz) ?? -Infinity) && loose(ground, alpine, px, pz, true)
         const k = index * vertices + 2 * j
         for (let edge = 0; edge < 2; edge++) {
           const rise = dry ? edge * height * (u * .36 + .64) : 0
           this.points.setXYZ(k + edge, px, Number.isFinite(y) ? y + rise : 0, pz)
-          this.shapes.setXYZW(k + edge, u, edge, phase, dry ? Math.min(height, 1) : 0)
+          this.shapes.setXYZW(k + edge, u, edge, phase, dry ? Math.min(height, 1) * rest : 0)
           this.planes.setXYZW(k + edge, cx, cz, nx, nz)
         }
       }
@@ -195,7 +214,7 @@ export class Spindrift implements System {
   constructor(private readonly game: Pick<Game, 'scene' | 'camera'>, private readonly ground: Ground, private readonly sky: Sky) {
     this.buildRibbons()
     this.buildMotes()
-    this.unlisten = ground.onRegenerate?.(() => this.gusts.reset())
+    this.unlisten = ground.onRegenerate?.(() => { if (!ground.regeneratedByReshape?.()) this.gusts.reset() })
     game.scene.add(this.ribbons, this.motes)
   }
 
@@ -271,9 +290,7 @@ export class Spindrift implements System {
 
   /** Crystals hang over a Glacial track as they do over the snow beside it; only bare rock has none. */
   private airborne(alpine: boolean, eye: T.Vector3) {
-    if (loose(this.ground, alpine, eye.x, eye.z)) return true
-    const kind = this.ground.surfaceAt?.(eye.x, eye.z)
-    return !alpine && (kind === 'track' || kind === 'road')
+    return loose(this.ground, alpine, eye.x, eye.z, !alpine)
   }
 
   update(dt: number) {

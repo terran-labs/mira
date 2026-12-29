@@ -28,12 +28,12 @@ import { applyPlanet } from '../../src/world/planets'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
-import { centreline, chamberCentreS, floorAt, hasChamber, isSpringOutlet, rockField, toWorld } from '../../src/world/terrain/caves/cavernShape'
+import { centreline, chamberCentreS, floorAt, hasChamber, rockField, toWorld } from '../../src/world/terrain/caves/cavernShape'
 import { buildCavernVolume, cavernRoofAt } from '../../src/world/terrain/caves/cavernVolume'
 import { buildAccessGrid, buildAccessGrids, skyAccess, skyAccessAt } from '../../src/world/terrain/caves/skyAccess'
 import { caveSkyAccess, setSkyAccessGrids, skyAccessHere } from '../../src/world/terrain/caves/skyAccessNodes'
 import { postToneMap } from '../../src/fx/post/params'
-import { ROOF_SKIN, caveFalloff, caveFloor, caveFogAccess, caveMinimum, caveMinimumShown, exposedForShown, gridDistanceAt, shownFor, type AccessGrid } from '../../src/world/terrain/caves/skyAccessParams'
+import { ROOF_SKIN, caveFalloff, caveFloor, caveFogAccess, caveMinimum, caveMinimumShown, caveSunShare, exposedForShown, gridDistanceAt, shownFor, type AccessGrid } from '../../src/world/terrain/caves/skyAccessParams'
 import { BIOME_LOOKS, LOOKS, gradeFor, type Look } from '../../src/fx/post/looks'
 import { caveToHeadlights } from '../../src/world/headlightDaylight'
 import { TerminatorSkyLight } from '../../src/world/sky/terminatorNodes'
@@ -119,6 +119,15 @@ describe('the sky access curve', () => {
         last = a
       }
     }
+  })
+
+  it('leaves the whole sun where a mouth still wears the outdoor ground, and none far in (#1028)', () => {
+    // Surfaces without the sun's shadow (cave rock on phones) had the sun through any depth of rock. A mouth's
+    // outdoor ground keeps its sun for up to 12.2 m; a share already falling there shows a line between the two.
+    const at = (d: number) => caveSunShare(skyAccess(d, caveFalloff.value, caveFloor.value))
+    for (let d = 0; d <= 12.5; d += 0.5) expect(at(d), `${d} m in`).toBe(1)
+    for (let d = 31; d <= 200; d += 1) expect(at(d), `${d} m in`).toBe(0)
+    for (let d = 0.5; d <= 40; d += 0.5) expect(at(d)).toBeLessThanOrEqual(at(d - 0.5))
   })
 })
 
@@ -228,35 +237,6 @@ describe('the ground over and inside a cave', () => {
       toWorld(c, deep, centreline(c, deep), w)
       const floor = ground.heightAt(w.x, w.z)
       expect(skyAccess(gridDistanceAt(grid, w.x, floor, w.z, floor), L, FLOOR), `${name}: its floor`).toBeLessThan(0.5)
-    }
-  }, 60_000)
-})
-
-describe('the ground inside a spring outlet', () => {
-  // An outlet is cut tighter than other caves, so its ground climbs the foot of the walls: a rule that
-  // knew the floor only by its height would leave lit patches in the dark at the back.
-  it('is dark wherever the tunnel is, up the walls as well as on the floor', () => {
-    const data = world('alpine', 3), ground = new HeightSampler(data), w = { x: 0, z: 0 }, rock = { value: 0, skin: 0 }
-    const outlets = (data.caverns ?? []).filter(isSpringOutlet)
-    expect(outlets.length, 'spring outlets in this world').toBeGreaterThan(0)
-    for (const c of outlets) {
-      const grid = buildAccessGrid(data, c)
-      let seen = 0, climbing = 0, lit = 0
-      for (let t = grid.t0; t < grid.t0 + grid.nt; t += 0.5) {
-        for (let s = grid.s0; s < grid.s0 + grid.ns; s += 0.5) {
-          toWorld(c, s, t, w)
-          const y = ground.heightAt(w.x, w.z), hill = cavernRoofAt(data, c, w.x, w.z)
-          // Ground under the hill, with the tunnel's air over it, further in than daylight reaches.
-          if (y + ROOF_SKIN > hill || rockField(c, s, t, y + 0.3, hill, rock).value > 0) continue
-          if (skyAccess(gridDistanceAt(grid, w.x, y, w.z), L, FLOOR) > 0.5) continue
-          seen++
-          if (y > floorAt(c, s) + c.tunnelHeight * 0.5) climbing++
-          if (skyAccess(gridDistanceAt(grid, w.x, y, w.z, y), L, FLOOR) > 0.5) lit++
-        }
-      }
-      expect(seen, 'ground deep inside').toBeGreaterThan(0)
-      expect(climbing, 'ground up the walls').toBeGreaterThan(0)
-      expect(lit, `lit places deep inside, of ${seen}`).toBe(0)
     }
   }, 60_000)
 })

@@ -54,7 +54,7 @@ it('a hovering jet bot comes to its hold and stays inside it', () => {
     expect(fastest).toBeLessThan(zoneSpeed(radius))
     expect(last).toBeLessThan(STILL)
   } finally { navigator.dispose(); w.free() }
-}, 30000)
+})
 
 it('leaves ground vehicles to approach a hold as they always have', () => {
   const w = testWorld(() => 0, 400, 4)

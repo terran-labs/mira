@@ -72,8 +72,10 @@ const ALSO: readonly (readonly [RegExp, string])[] = [
   [/\b(bigfoot|sasquatch)/, 'sasquatch big foot forest alpine yeti abominable snowman'],
   [/\byeti/, 'abominable snowman sasquatch bigfoot tribe family camp'],
   [/\bbear/, 'cub ursine'], [/\bpolar bear/, 'ice white'],
-  [/\bseal/, 'sealion pinniped pup'], [/\bwalrus/, 'seal tusk pinniped'], [/\bpenguin/, 'bird waddle colony'],
+  [/\bseal/, 'sealion pinniped pup'], [/\bpenguin/, 'bird waddle colony'],
   [/\bbeluga/, 'white whale pod bubble rings spyhop ice'],
+  [/\bgolden trout/, 'fish shoal freshwater lake river stream sunset'],
+  [/\bwalrus/, 'seal tusk pinniped tusks whiskers calf ice glacial'],
   [/\borca/, 'killer whale dolphin pod'], [/\bnarwhal/, 'whale unicorn tusk pod'], [/\bdolphin/, 'porpoise pod'],
   [/^great whale$/, 'giant stargazer constellation sky watcher'],
   [/\bskimmer/, 'mars ares dust wing flying glider ray'], [/\btumbler/, 'mars ares rust shell rolling ball herd'],
@@ -94,9 +96,13 @@ const ALSO: readonly (readonly [RegExp, string])[] = [
   [/\b(newt|salamander)/, 'amphibian'], [/\b(bat|bats)\b/, 'flying cave'],
   [/\bchime/, 'glass singer bell song obsidian sanctuary tribe choir cymatics ash tables'],
   [/\bmanatee/, 'sea cow sirenian calf mire'],
+  [/\bflamingo/, 'pink bird salt pool flock dance wader wing desert'],
+  [/\bglow shrimp/, 'glass shrimp prawn lamp lights lily mire'],
+  [/\barcherfish/, 'archer fish silver water blossom lily mire'],
   [/\bglasswing/, 'bird glider wing glass obsidian flock fire'],
   [/\bemberling/, 'bird feather crest ember lava bank fire obsidian'],
   [/\bwaft/, 'mushroom gardener mycelium spore cap'],
+  [/\bdew carrier/, 'desert people fan shell jewel dune dawn sunrise'],
   [/\b(eagle|hawk|falcon|peregrine|osprey)/, 'bird raptor eagle hawk falcon flying wing'], [/\bowl/, 'bird raptor wing'],
   [/\braven/, 'bird crow flock wing'], [/\b(heron|flamingo)/, 'bird wader crane stork wing'],
   [/\b(booby|boobies|tern|gull|puffin|albatross|frigatebird|tropicbird|pelican)/, 'bird seabird seagull flock wing'],
@@ -157,7 +163,7 @@ export function botFinds(source: BotSource): WorldFind[] {
 const CAVES: Record<string, readonly [string, string]> = {
   inland: ['Cave', 'cavern'], sea: ['Sea cave', 'cavern grotto underwater'], grotto: ['Coastal grotto', 'cave cavern'],
   'through-tunnel': ['Tunnel', 'cave cavern through passage'],
-  'spring-outlet': ['Spring outlet', 'cave cavern'], 'volcano-chamber': ['Volcano chamber', 'cave cavern magma lava'],
+  'volcano-chamber': ['Volcano chamber', 'cave cavern magma lava'],
   'mountain-chamber': ['Mountain chamber', 'cave cavern vault rock'],
   'lava-tube': ['Lava tube', 'cave cavern tunnel'],
   'rock-tube': ['Rock passage', 'cave cavern tunnel passage'],
@@ -217,7 +223,10 @@ const LANDMARKS: Record<Exclude<NonNullable<TerrainLandmark['kind']>, 'cavern'>,
   spring: ['Hot spring', 'water', 'water pool geothermal bath', 18],
   ramp: ['Launch ramp', 'landmark', 'jump kicker stunt launchpad takeoff ski jump', 18],
   minor: ['Overlook', 'landmark', 'monolith arcade viewpoint lookout ruin', 18],
+  worldArch: ['World arch', 'landmark', 'ring gateway portal another world planet', 25],
 }
+/** A base players built (#542). */
+const BUILT: (typeof LANDMARKS)['base'] = ['Homemade base', 'base', 'home my own mine house built build player spacebase dome tower', 45]
 const GEOGRAPHY: Record<GeographyKind, readonly [string, FindGroup, string]> = {
   range: ['Mountain range', 'peak', 'mountains peaks ridge hills'], summit: ['Mountain', 'peak', 'peak summit top hill'],
   volcano: ['Volcano', 'peak', 'mountain peak summit lava magma'], peak: ['Mountain', 'peak', 'summit top hill horn spire'],
@@ -233,7 +242,7 @@ const SEA_ICE_WORDS = 'frozen ocean'
 /** What a slab adrift answers to besides its name: the owner looks for one by "sheet", "ice sheet" and "glacier" (#1277). */
 const SLAB_WORDS = 'sheet glacier pack drift drifting iceberg berg'
 
-export type FindTerrain = Pick<Terrain, 'size' | 'heightAt'> & Partial<Pick<Terrain, 'wrapSize' | 'landmarks' | 'geography' | 'liquidLevelAt' | 'liquidKindAt' | 'liquidBodyAt' | 'isInsideEnclosureAt' | 'materializationPoint' | 'seaLeads' | 'isSeaIceAt' | 'seaFloes' | 'floeTopAt'>>
+export type FindTerrain = Pick<Terrain, 'size' | 'heightAt'> & Partial<Pick<Terrain, 'wrapSize' | 'landmarks' | 'yetiHarp' | 'geography' | 'liquidLevelAt' | 'liquidKindAt' | 'liquidBodyAt' | 'isInsideEnclosureAt' | 'materializationPoint' | 'seaLeads' | 'isSeaIceAt' | 'seaFloes' | 'floeTopAt'>>
 
 /** The fixed places of a world. Call again when the terrain regenerates. */
 export function placeFinds(terrain: FindTerrain & Pick<Terrain, 'geckoRaves'>): WorldFind[] {
@@ -250,15 +259,19 @@ export function placeFinds(terrain: FindTerrain & Pick<Terrain, 'geckoRaves'>): 
     const y = l.passage?.y ?? terrain.heightAt(l.x, l.z)
     if (!Number.isFinite(l.x + y + l.z)) continue
     let name: string, group: FindGroup, words: string, radius: number
-    if (l.feature === 'arch') { name = 'Natural arch'; group = 'landmark'; words = 'stone bridge archway overpass crossing'; radius = 20 }
+    if (l.redwoodHome) { name = "Bigfoot's home"; group = 'landmark'; words = 'sasquatch hollow redwood forest knocking log'; radius = 8 }
+    else if (l.feature === 'arch') { name = 'Natural arch'; group = 'landmark'; words = 'stone bridge archway overpass crossing'; radius = 20 }
     else if (l.baseKind === 'alien') {
       name = 'Alien Base'; group = 'base'; words = 'far side far-side anomaly saucer scout manta craft ufo'; radius = 13
     } else if (l.kind === 'cavern') {
       const cave = CAVES[cavernSearchFeature(l)] ?? CAVES.inland
       name = cave[0]; words = `${cave[1]} underground entrance`; group = 'cave'; radius = 14
-    } else [name, group, words, radius] = LANDMARKS[l.kind ?? 'monument']
+    } else [name, group, words, radius] = l.built ? BUILT : LANDMARKS[l.kind ?? 'monument']
     out.push({ id: `mark:${l.kind}:${Math.round(l.x)}:${Math.round(l.z)}`, name, kind: name, group, words, x: l.x, y, z: l.z, radius })
   }
+  const harp = terrain.yetiHarp?.()
+  if (harp) out.push({ id: `harp:${Math.round(harp.x)}:${Math.round(harp.z)}`, name: 'Ice harp', kind: 'Yeti camp', group: 'landmark',
+    words: 'singing ice music instrument xylophone marimba frost figure yeti tribe family play song', x: harp.x, y: harp.y, z: harp.z, radius: 12 })
   // The frozen sea's firm ice beside its open water (#1277, #1019): each target stands on it
   // (`isSeaIceAt === true`), right by the rim, so driving there ends on ice and not in the water.
   const leads = terrain.seaLeads?.()

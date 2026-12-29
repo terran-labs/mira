@@ -1,14 +1,16 @@
 /** Vertical room reserved for migratory animals above the local swimmers (#1303). */
 import { WHALE_RADIUS, WHALE_REACH } from '../creatures/seaFauna/whaleSite'
 import type { TerrainData } from '../terrain/generate'
+import { unbuilt } from '../terrain/madeGround'
 import type { WhaleSharkPlan } from './whaleSharks/plan'
 import type { SliceStep } from '../../core/sliced'
 
 export const SWIM_CELL = 44
 export interface Passages { sea: number; depth: Float32Array }
+/** Filed under the world without the player's pieces, as the routes themselves are: a house changes neither. */
 const charts = new WeakMap<TerrainData, Passages>()
 export function passagesOf(data?: TerrainData): Passages | undefined {
-  return data && charts.get(data)
+  return data && charts.get(unbuilt(data))
 }
 
 /**
@@ -64,5 +66,5 @@ export function* chartPassages(data: TerrainData, plan: WhaleSharkPlan): Generat
   const watch = plan.watch
   // Allow a full dive beneath a hull with the flukes pointing down.
   if (watch) stamp(watch.x, watch.z, watch.radius, watch.radius / WHALE_RADIUS * (8 + 15 + WHALE_REACH), 0, 0)
-  charts.set(data, { sea: plan.sea, depth })
+  charts.set(unbuilt(data), { sea: plan.sea, depth })
 }

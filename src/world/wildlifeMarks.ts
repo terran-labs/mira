@@ -6,16 +6,20 @@
  * iterates active sources without importing terrain, physics, or creature systems.
  */
 
-export type WildlifeMarkKind = 'deer' | 'bear' | 'elk' | 'seal' | 'yeti' | 'capybara'
+export type WildlifeMarkKind = 'deer' | 'goat' | 'bear' | 'elk' | 'seal' | 'yeti' | 'capybara'
   | 'dolphin'
   | 'manatee'
+  | 'glow-shrimp' | 'archerfish'
   | 'chime'
+  | 'flamingos' | 'dew-carriers'
   | 'glasswing' | 'emberling'
   | 'waft'
   | 'gecko'
   | 'bigfoot'
   | 'murmur'
   | 'beluga'
+  | 'golden-trout'
+  | 'walrus'
   | 'dust-skimmer' | 'rust-tumbler'
 
 export interface WildlifeMark {

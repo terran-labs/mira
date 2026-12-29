@@ -381,7 +381,10 @@ describe('Yeti village lamp round-cylinder colliders & clearance (#1351)', () =>
         for (const i of visitors) {
           const r = coatRadius(i)
           const legs = group.members[i].legs.filter(l => !l.still)
-          expect(legs.length, `seed ${seed} walker ${i}: outward + return legs`).toBe(2)
+          // The evening musician can be a hall visitor. Check both errands against the lamps.
+          const player = plans.harp?.player
+          const hallLegs = legs.filter(l => l.path !== player?.out.path && l.path !== player?.back.path)
+          expect(hallLegs.length, `seed ${seed} walker ${i}: hall outward + return legs`).toBe(2)
           for (const leg of legs) {
             const line = Array.from(leg.path.x, (x, k) => ({ x, z: leg.path.z[k] }))
             for (const lamp of lamps) {
@@ -394,7 +397,7 @@ describe('Yeti village lamp round-cylinder colliders & clearance (#1351)', () =>
             }
             const tEnd = leg.start + leg.pre + leg.move + leg.post
             for (let t = leg.start; t <= tEnd; t += 0.5) {
-              creaturePose(plans.yetiPlan, 0, i, t, hall.access.floorAt, pose)
+              creaturePose(plans.yetiPlan, 0, i, t - group.phase, hall.access.floorAt, pose)
               for (const lamp of lamps) {
                 const dist = Math.hypot(pose.x - lamp.worldX, pose.z - lamp.worldZ)
                 expect(dist - r - lamp.cairnRadius, `seed ${seed} walker ${i} pose at t=${t.toFixed(1)}`).toBeGreaterThan(0)

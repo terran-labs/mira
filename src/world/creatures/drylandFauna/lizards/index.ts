@@ -8,14 +8,16 @@ import { retire } from '../../../../core/retire'
 import { LateJob, orTakenBack, type SliceStep } from '../../../../core/sliced'
 import { CREATURE_SOUND_SLAP, emitCreatureSound, onWildlifeHorn } from '../../../creatureSounds'
 import { markStaticCurveTree } from '../../../curve'
+import { linkHour } from '../../../linkStart'
 import { lodDitherKeep } from '../../../lod/lodFadeNode'
 import { lodFadeSeconds, lodHysteresis, lodViewFactor, wantedLevel } from '../../../lod/lodTransitions'
 import { worldPeople, worldVehicles } from '../../../people'
 import { dayNow } from '../../../sky/dayCycle'
+import { daylightWhere } from '../../../sky/hourWhere'
 import { shedWater, waterStep } from '../../../water/splash'
 import { registerWildlifeSource } from '../../../wildlifeRegistry'
 import { guardBodies } from '../../volcanicFauna/guards'
-import { meetAnimal, memberOf, type Whereabouts } from '../../meet'
+import { MEET_LENS, meetAnimal, memberOf, type Whereabouts } from '../../meet'
 import type { WorldFaunaContext } from '../../worldFauna'
 import type { CastMember } from '../../cast'
 import { holding, keepsake } from '../../keepsakes'
@@ -28,11 +30,12 @@ import { type court, courtSteps, courtMaterials, courtStandIns } from './court'
 import { rack } from './bowling'
 import { sunDayEpoch, sunTimeOfDay } from '../../../sky/skyParams'
 import { surfGuide, type Resident } from './company'
-import { backHome, chaseSeconds, circuitStart, courtStart, extraRun, leaveEarly, period,
+import { backHome, bedtime, chaseSeconds, circuitStart, courtStart, extraRun, leaveEarly, period,
   play, restStart, rideEnd, runStart, schedule, surfHour, within, type Match } from './games'
 import { sameSpot, settle, settled, yardSteps, type Settled } from './settled'
 import { paddleBed } from './paddles'
 import { surfCrew } from './surfCrew'
+import { plantView, surfArrival } from './surfArrival'
 import { edgeSand } from './surfSand'
 import { surfTrail } from './surfTrail'
 import { paddleClearings, recordPaddleContacts } from '../../../terrain/sceneryFootprints'
@@ -64,6 +67,49 @@ export function surfVisit(pack:readonly Resident[],at:ReturnType<typeof surfCrew
   // Either face is fine when both guides are on their leaves together.
   // Otherwise the camera must not trade a rider for a friend at home.
   return {order,offers:delay[order[0]]===delay[order[1]] ? 2 : 1}
+}
+
+function bunkView(site:Site,rock:ReturnType<typeof slabPlan>,aspect=1,guide?:number) {
+  const entry=site.approach
+  if (!entry) return
+  const bunk=rock.beds[entry.side<0 ? 0 : 2]
+  // If the guides are nearest, their usual portrait framing cuts off the
+  // far stack. Aim midway between the outer ropes without stepping back.
+  if (guide!==undefined && aspect<1 && rock.beds[guide].v===bunk.v) {
+    const u=2.3,v=3.72,back=u-bunk.u
+    const edge=Math.max(...bunk.anchors.map(a=>Math.abs(a.v)))
+    const near=Math.atan2(v-edge,back),far=Math.atan2(v+edge,back)
+    if (Math.tan((far-near)/2)<.9*aspect*MEET_LENS) {
+      const centre=v-back*Math.tan((near+far)/2)
+      return {entry,fov:39,
+        eye:{...world(site,u,entry.side*v),y:site.y+1.96},
+        aim:{...world(site,bunk.u,entry.side*centre),y:site.y+bunk.h+.32},
+        subjects:[-edge,edge].map(end=>({...world(site,bunk.u,end),long:0})),
+      }
+    }
+    // Narrower still, frame just the near pair, closer and whole.
+    return {entry,fov:39,
+      eye:{...world(site,1.55,entry.side*4.06),y:site.y+2.15},
+      aim:{...world(site,bunk.u,bunk.v+entry.side*.16),y:site.y+bunk.h+.32},
+    }
+  }
+  return {entry,fov:39,
+    eye:{...world(site,2.65,entry.side*3.63),y:site.y+1.96},
+    aim:{...world(site,bunk.u,bunk.v),y:site.y+bunk.h+.32},
+  }
+}
+
+// Compare the skyline directly behind the sleepers, once per night
+// arrival. The lower one leaves more sky above the upper hammock.
+function skyline(view:ReturnType<typeof bunkView>,ground:(x:number,z:number)=>number) {
+  if (!view) return Infinity
+  const {eye,aim}=view, dx=aim.x-eye.x, dz=aim.z-eye.z, back=Math.hypot(dx,dz)
+  let high=-Infinity
+  for (const d of [6,9,14,22,31,45,65,90]) {
+    const y=ground(aim.x+dx*d/back,aim.z+dz*d/back)
+    high=Math.max(high,(y-eye.y)/(d+back))
+  }
+  return high
 }
 
 // Look across the two shoulders of the ramp from the pond side of the
@@ -157,7 +203,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   const {game,sampler,data:{size}}=ctx
   // The lists stay the same ones for as long as the family lives. What is in them changes when somebody shapes the ground.
   const {laid,plan}=yield* settled(ctx), {sites,slides,fans}=plan
-  if (!sites.length && !fans.length) return { update(){},dispose(){} }
+  if (!sites.length && !fans.length) return { update(){},dispose(){},round:()=>undefined }
   yield
   /** The world as somebody last shaped it (#542). */
   let land=ctx
@@ -229,6 +275,9 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   // A visible rebuild must keep the plants in place. On WebGL without
   // parallel linking the live queue cannot request a hidden pipeline.
   const link=meetAnimal(flashSwitches.meet)
+  // Warmup chooses the family before the sky has taken the hour in the link.
+  const requestedHour=link==='desert-lizard'
+    ? linkHour(new URLSearchParams(globalThis.location?.search).get('time')) : undefined
   let compiled=!game.warmHiddenMeshes || (game.worldInView && game.isPreEntry?.()===false) ||
     link==='desert-lizard' || link==='lizard-surf' ||
     (game.backend==='webgl' && !(game.renderer.backend as {parallel?:unknown}).parallel)
@@ -243,12 +292,13 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   const bounds=Array.from({length:4},()=>({offsetX:0,offsetY:0,rx:0,ry:0,rz:0,radius:0}))
   /** How far off a court is drawn, metres at the reference lens. */
   const courtReach=()=>140*Math.max(1,faunaRange.value)
+  const clock=surfArrival()
   const ridden=(site:Site)=>site===plan.surf ? slides.get(site) : undefined
   function group(site:Site) {
     const batch=new FaunaBatch(), own:(()=>void)[]=[]
     let arena:ReturnType<typeof court>
     const slide=ridden(site)
-    const games=schedule(site.seed,site,size,slide?.harvest,plan.shared)
+    const games=schedule(site.seed,site,size,slide?.harvest,plan.shared,clock)
     const crew=slide ? surfCrew(site,slide,games,ground,size,height,paddles.harvest) : undefined
     const animals=games.pack.map((self,i)=>{
       const root=joint(top,'Desert lizard '+i)
@@ -256,7 +306,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       const p={...newPose(),x:site.x,y:site.y,z:site.z}
       root.visible=false
       root.userData.onLegs=true
-      return { root,rig,p,self,bounds:bounds[i],drawn:undefined as Move|undefined }
+      return { root,rig,p,self,bounds:bounds[i],drawn:undefined as Move|undefined,bedtime:bedtime(games,i) }
     })
     // Each family has shapes of its own, by its number: the other may be gone.
     const shapeOf=({self}:{self:{id:number}})=>`lizard ${site.slot} ${self.id} ${site.slot===boards}`
@@ -315,7 +365,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     }
     let offsetX=0,offsetZ=0
     const hear=onWildlifeHorn(pos=>{
-      if (Math.abs(pos.y-site.y)<8 && wrapDistance(site.x,site.z,pos.x,pos.z,size)<20) horn=dayNow()
+      if (Math.abs(pos.y-site.y)<8 && wrapDistance(site.x,site.z,pos.x,pos.z,size)<20) horn=dayNow()+clock.offset
     })
     own.push(hear,registerWildlifeSource(visit=>{
       if (away.has(site) || !groups.some(g=>g.animals===animals)) return
@@ -350,7 +400,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       const cycle=Math.floor(t/period), local=t-cycle*period
       const vehicles=worldVehicles(),people=worldPeople()
       const cars=vehicles.length ? vehicles : people
-      const riders=crew?.clock(local,cycle,cars,game.isPaused)
+      const riders=crew?.clock(local,cycle,cars,game.isPaused,clock)
       const hulls=footprints(site,cars,size)
       const rev=!game.isPaused && revving(t,hulls,cars,people)
       if (!shown && !rev && t>=last && t-last<.2) {
@@ -405,6 +455,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       lastSound=match.sound
       for (const [i,a] of animals.entries()) {
         const {root,rig,p}=a
+        a.bedtime(t,match,continuous && root.visible && shown ? a.drawn : undefined)
         const move=match.moves[i]
         const surf=riders?.find(r=>r.run.id===i)
         const rider=surf?.trip
@@ -491,7 +542,8 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
           (visitEpoch!==sunDayEpoch.value || visitHour!==sunTimeOfDay.value))) {
           visitEpoch=sunDayEpoch.value
           visitHour=sunTimeOfDay.value
-          visit=surfVisit(games.pack,crew.at,t)
+          const id=clock.guide
+          visit=id===undefined ? surfVisit(games.pack,crew.at,t) : {order:[id,5-id,1,0],offers:1}
         }
       } else if (!family) {
         const away=(id:number)=>Number(((local<backHome || local>=period-leaveEarly) && walkers.some(r=>r.run.id===id))
@@ -522,9 +574,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       const asleep=match.beds[order[which]]>.1
       // The nearest wall disc cradles both sleepers. Frame the whole
       // pair from outside the rock instead of chasing a point inside it.
-      const entry=site.approach
-      const bunk=entry && match.beds.every(load=>load>.98) ?
-        games.rock.beds[entry.side<0 ? 0 : 2] : undefined
+      const inBeds=match.beds.every(load=>load>.98)
       // From the water side the wall and its four bunks frame the
       // family. Leave the slope guide free to show the next turn.
       const side=asleep ? 0 : (site.approach?.side??0)*.42
@@ -533,14 +583,19 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       const best=!onDeck ? undefined : {
         hx:(site.dx-site.dz*side)/norm,hz:(site.dz+site.dx*side)/norm
       }
-      return {...positions[which],herd,keep:7,roaming:true,lensCost,best,
+      // On foot the smaller guide nearly disappears head on. Prefer a
+      // little of the flank while keeping the same clearance and height.
+      const subject=positions[which], courtCost=lensCost
+      const guideCost:Whereabouts['lensCost']=slope && !asleep && subject.tall<.3 ?
+        (way,back,looks)=>courtCost(way,back,looks)+
+          3*Math.max(0,.38-Math.abs(subject.hx*Math.cos(way)-subject.hz*Math.sin(way))) : courtCost
+      return {...subject,herd,keep:7,roaming:true,lensCost:guideCost,best,
         lensUp:asleep ? .68 : onDeck ? .8 : positions[which].tall<.3 ? .46 : undefined,pinsUp:standingPins(match),about:()=>({
-          home:site.x,hour:slope ? surfHour(site,size,t) : 9,
-          view:bunk && entry ? {entry,fov:39,
-            eye:{...world(site,2.65,entry.side*3.63),y:site.y+1.96},
-            aim:{...world(site,bunk.u,bunk.v),y:site.y+bunk.h+.32},
-          } : !slope && !asleep ? sunView(site,games.rock,positions,match,
-            play(games,t+6,walkers.map(r=>r.run.id)),order) : undefined,
+          home:site.x,hour:slope ? clock.guide===undefined ? surfHour(site,size,t-clock.offset) : 11 : 9,
+          view:slope && clock.byPlant && slide ? plantView(site,slide,ground) :
+            inBeds ? bunkView(site,games.rock,game.camera.aspect,order[0]) :
+            !slope && !asleep ? sunView(site,games.rock,positions,match,
+              play(games,t+6,walkers.map(r=>r.run.id)),order) : undefined,
           way:[site,...positions.slice(offers),...[...Array.from({length:24},(_,i)=>circuit(i*Math.PI/12)),
             ...games.rock.spots,games.rock.ramp.foot].map(p=>world(site,p.u,p.v)),
             ...(slide?.plants??[]),...party.flatMap(({run})=>run.sweep.filter((_,i)=>i%8===0)
@@ -566,9 +621,17 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     // A late visit can land in the middle of a leaf outing. Select
     // the occupied slab once and keep following that family.
     if (!homeVisit) {
+      // Both families sleep at night, irrespective of the surf schedule.
+      if (requestedHour!==undefined && here[1]) {
+        const {sunrise,sunset}=daylightWhere(here[0].site.z,size,t)
+        if (requestedHour<sunrise || requestedHour>=sunset) {
+          const horizon=(g:typeof here[number])=>skyline(bunkView(g.site,g.games.rock),ground)
+          homeVisit=horizon(here[1])<horizon(here[0]) ? here[1] : here[0]
+        }
+      }
       const round=Math.floor((t+leaveEarly)/period)
       const out=t<round*period+backHome && here[0].crew
-      homeVisit=out && here[1] ? here[1] : here[0]
+      homeVisit??=out && here[1] ? here[1] : here[0]
     }
     return homeVisit
   }
@@ -601,7 +664,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   for (const site of sites) {
     const g=group(site)
     groups.push(g)
-    if (g.crew) yield* g.crew.prepare(dayNow())
+    if (g.crew) yield* g.crew.prepare(clock.time(dayNow()))
     yield
   }
   let guards=guardBodies(game,groups.flatMap(g=>g.animals),size,mobile)
@@ -647,7 +710,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       if (home) {
         await home.bodies.covered(yieldFrame,'Building desert lizards',2)
         if (!disposed) {
-          home.update(game.isPaused ? last : dayNow(),true)
+          home.update(clock.time(game.isPaused ? last : dayNow()),true)
           home.batch.sync()
           console.info('[meet] Desert lizards ready under cover',asked ? 'after the start request' : 'from the link before the start request')
         }
@@ -783,6 +846,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
         colour.needsUpdate=true
       }
     }
+    const familyTime=clock.time(last,game.worldInView)
     for (const g of groups) {
       if (!g.bodies.done) continue
       if (away.has(g.site)) {
@@ -791,7 +855,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
         homeVisit=undefined
         solids?.add(g.site)
       }
-      g.update(last,g===arriving)
+      g.update(familyTime,g===arriving)
       g.batch.sync()
     }
     // The first visible update comes after the link has moved the camera.
@@ -807,9 +871,10 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     const slope=memberOf(name,'lizard-surf')
     const which=slope??memberOf(name,'desert-lizard')
     if (which===undefined || which>3) return
-    const home=destination(slope===undefined ? 'desert-lizard' : 'lizard-surf',t)
+    const home=destination(slope===undefined ? 'desert-lizard' : 'lizard-surf',t+clock.offset)
     if (game.worldInView===false) arriving=home
-    return home?.locate(which,t,slope!==undefined)
+    if (game.worldInView===false && link==='lizard-surf' && slope!==undefined && home?.crew) clock.ask(home.crew)
+    return home?.locate(which,clock.time(t),slope!==undefined)
   }
   /**
    * After a stroke of a brush (#542). They are never made again: what the ground no longer takes goes at once, what is put
@@ -839,7 +904,8 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     return true
   }
   // Another family may be made again beside them. They have nothing to plan for that.
-  return {update,dispose,whereabouts,stays,reseat(now:WorldFaunaContext) { stays(now,()=>false) }}
+  return {update,dispose,whereabouts,stays,reseat(now:WorldFaunaContext) { stays(now,()=>false) },
+    round:()=>{ const {sites,fans,slides}=settle(land,laid); return {sites,fans,slides:[...slides.values()]} }}
 }
 
 export const LIZARDS={

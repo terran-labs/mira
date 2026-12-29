@@ -10,6 +10,10 @@ import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { sharedTerrain } from './sharedTerrain'
+import { onPlanetDay } from './planetDay'
+
+// His round is planned by Alpine's own day, as the page binds it, and not by the 720 s a fresh page has on Fire.
+onPlanetDay('alpine')
 
 it('shows the same walk to a driver circling at walking speed and a friend after the room stops granting trips', () => {
   const alpine = planetById('alpine')!

@@ -6,10 +6,12 @@
  * a stroke. Each system therefore asks two things before it rebuilds: is what I would build the same
  * (sameValue), and did the ground under it change (GroundTiles)? If neither did, it keeps what stands.
  */
+import { wrapCoord } from '../../../shared/wrap'
 import { drain, type SliceStep } from '../../core/sliced'
 import type { TerrainData } from './generate'
 import type { LavaFeatures, LavaPool } from './lava'
 import { HeightSampler } from './sampler'
+import type { KeepOut, ScatterStamp } from './scatter'
 
 /** Tiles along each side: 32 m each on a 2 km world. */
 const SIDE = 64
@@ -30,10 +32,11 @@ export class GroundTiles {
     this.on[this.at(z) * SIDE + this.at(x)] = 1
   }
 
-  /** All the ground within `reach` metres of (x, z). */
+  /** All the ground within `reach` metres of (x, z), wherever in its own tile that is: near a corner it reaches the tile across from it. */
   cover(x: number, z: number, reach: number): void {
     const step = this.size / SIDE, n = Math.ceil(reach / step)
-    for (let j = -n; j <= n; j++) for (let i = -n; i <= n; i++) if (Math.hypot(i, j) * step < reach + step) this.mark(x + i * step, z + j * step)
+    this.mark(x, z)
+    for (let j = -n; j <= n; j++) for (let i = -n; i <= n; i++) if (Math.hypot(Math.max(0, Math.abs(i) - 1), Math.max(0, Math.abs(j) - 1)) * step < reach) this.mark(x + i * step, z + j * step)
   }
 
   /** Every place in `other` too. */
@@ -66,6 +69,16 @@ export class GroundTiles {
       for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) if (other.on[wrap(z + j) * SIDE + wrap(x + i)]) return true
     }
     return false
+  }
+
+  /** These places and all that touch them: `SIDE` rows of `SIDE`, 1 where a place is one of them. */
+  widened(): Uint8Array {
+    const out = new Uint8Array(SIDE * SIDE)
+    for (let z = 0; z < SIDE; z++) for (let x = 0; x < SIDE; x++) {
+      if (!this.on[z * SIDE + x]) continue
+      for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) out[wrap(z + j) * SIDE + wrap(x + i)] = 1
+    }
+    return out
   }
 
   has(x: number, z: number): boolean { return this.on[this.at(z) * SIDE + this.at(x)] === 1 }
@@ -103,6 +116,35 @@ export function* changedGroundSteps(old: TerrainData | null | undefined, next: T
       if (j % 64 === 63) yield
     }
   }
+  // A piece is no ground, but what stood where one now is, or where one was, is planted afresh.
+  const was = old.built ?? [], now = next.built ?? []
+  for (const [these, those] of [[was, now], [now, was]]) for (const k of these) {
+    if (!those.some(o => sameValue(o, k))) markPiece(out, k)
+  }
+  return out
+}
+
+/** The ground a piece stands on, and what is planted beside it. */
+function markPiece(out: GroundTiles, k: KeepOut): GroundTiles {
+  const bx = wrapCoord(k.x2 - k.x, out.size), bz = wrapCoord(k.z2 - k.z, out.size), reach = k.r + 8
+  const steps = Math.ceil(Math.hypot(bx, bz) / 16)
+  for (let i = 0; i <= steps; i++) for (let v = -reach; v < reach + 16; v += 16) for (let u = -reach; u < reach + 16; u += 16) {
+    const t = steps ? i / steps : 0
+    out.mark(k.x + bx * t + u, k.z + bz * t + v)
+  }
+  return out
+}
+
+/** The ground under and beside all of these pieces. */
+export const pieceTiles = (pieces: readonly KeepOut[], size: number): GroundTiles => pieces.reduce(markPiece, new GroundTiles(size))
+/** Whether a plan that asked about this ground hangs on a piece: the same answer the piece gets as changed ground, once it is in the world. */
+export const pieceTouches = (asked: GroundTiles, piece: KeepOut): boolean => pieceTiles([piece], asked.size).meets(asked)
+
+/** Marks in `out` where the player's brush sowed, cleared or planted since `was`, or where that was taken back. A stroke is put at the end of the list. */
+export function markPainted(out: GroundTiles, was: readonly ScatterStamp[] = [], now: readonly ScatterStamp[] = []): GroundTiles {
+  let same = 0
+  while (same < was.length && same < now.length && sameValue(was[same], now[same])) same++
+  for (const stamps of [was, now]) for (let i = same; i < stamps.length; i++) out.cover(stamps[i].x, stamps[i].z, stamps[i].r)
   return out
 }
 
@@ -115,6 +157,7 @@ export function sameValue(old: unknown, next: unknown, notes = false): boolean {
   if (typeof old !== 'object' || typeof next !== 'object' || !old || !next) return old === next
   if (old instanceof Float32Array && next instanceof Float32Array) return sameBits(old, next)
   if (old instanceof Uint32Array && next instanceof Uint32Array) return sameBits(old, next)
+  if (old instanceof Uint16Array && next instanceof Uint16Array) return sameShorts(old, next)
   if (ArrayBuffer.isView(next) || Array.isArray(next)) {
     if (!(ArrayBuffer.isView(old) || Array.isArray(old))) return false
     const a = old as ArrayLike<unknown>, b = next as ArrayLike<unknown>
@@ -137,14 +180,24 @@ function sameBits(old: Float32Array | Uint32Array, next: Float32Array | Uint32Ar
   return true
 }
 
+/** And for the corners of the far ground's triangles. */
+function sameShorts(old: Uint16Array, next: Uint16Array): boolean {
+  if (old.length !== next.length) return false
+  for (let i = 0; i < old.length; i++) if (old[i] !== next[i]) return false
+  return true
+}
+
 const bitsOf = (v: Float32Array | Uint32Array): Int32Array => new Int32Array(v.buffer, v.byteOffset, v.length)
 
 /** True when changed ground, or ground beside it, was or is at or under `level`: a shore moved. */
 export function movedShore(changed: GroundTiles, data: TerrainData, level: number): boolean {
   if (changed.lowest <= level) return true
-  const n = data.resolution, half = data.size / 2, beside = data.size / SIDE
-  for (let j = 0, k = 0; j < n; j++) for (let i = 0; i < n; i++, k++) {
-    if (data.heights[k] <= level && changed.touches(i * data.cell - half, j * data.cell - half, beside)) return true
+  // Only the ground of those places is read: asking of every sample in the world took 20 ms at a phone's speed, twice a stroke (#542).
+  const n = data.resolution, near = changed.widened(), perSample = SIDE * data.cell / data.size
+  const column = Int32Array.from({ length: n }, (_, i) => wrap(Math.floor(i * perSample)))
+  for (let j = 0; j < n; j++) {
+    const row = column[j] * SIDE
+    for (let i = 0, k = j * n; i < n; i++, k++) if (near[row + column[i]] && data.heights[k] <= level) return true
   }
   return false
 }
@@ -200,11 +253,30 @@ export class NotingSampler extends HeightSampler {
     return this.asked = new GroundTiles(this.data.size)
   }
   settle(): void { this.noting = false }
-  /** Make something, and list what it asked about by itself: whoever is noted now asked about that too. No list while nobody is. */
-  *during<T>(make: () => Generator<SliceStep, T>): Generator<SliceStep, { made: T; asked?: GroundTiles }> {
-    if (!this.noting) return { made: yield* make() }
-    const all = this.asked, asked = this.asked = new GroundTiles(this.data.size)
-    try { return { made: yield* make(), asked } } finally { this.asked = all.add(asked) }
+  /**
+   * Make something, and list what it asked about by itself: whoever is noted now asked about that too. No list while nobody is,
+   * unless `always`, for a search in play. What others ask of this ground between its slices is not on its list.
+   */
+  *during<T>(make: () => Generator<SliceStep, T>, always = false): Generator<SliceStep, { made: T; asked?: GroundTiles }> {
+    if (!this.noting && !always) return { made: yield* make() }
+    const asked = new GroundTiles(this.data.size), job = make()
+    const slice = <R>(work: () => R): R => {
+      const outer = this.asked, noting = this.noting
+      this.asked = asked
+      this.noting = true
+      try { return work() } finally { this.asked = outer; this.noting = noting }
+    }
+    try {
+      for (;;) {
+        const step = slice(() => job.next())
+        if (step.done) return { made: step.value, asked }
+        yield step.value
+      }
+    } finally {
+      // Closed early, it puts away what it had made.
+      slice(() => job.return(undefined as T))
+      if (this.noting) this.asked.add(asked)
+    }
   }
   /** As if every place in `asked` had been asked about again. */
   recall(asked: GroundTiles): void { if (this.noting) this.asked.add(asked) }

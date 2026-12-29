@@ -30,7 +30,7 @@ import {
   glacialHoldNode, glacialInhomogeneity, glacialLand, glacialMilkyIce, glacialRock, glacialSignals, glacialSnowColour, glacialSurface,
 } from './glacialMaterial'
 import type { GroundReading } from './clipmapField'
-import { acrossWind, sastrugi } from './sastrugi'
+import { acrossWind, sastrugi, snowSunGlint } from './sastrugi'
 import { setSnowIndentWorldSize, snowIndentSlopeNode } from './snowIndents'
 import { applyFireHistory } from './fireHistoryShading'
 import { exposedGlass, openGlassLighting, volcanicRifts } from './volcanicRifts'
@@ -44,6 +44,7 @@ import { SHORE_SNOW, SHORE_ROUGHNESS } from './iceShore'
 import type { TerrainData } from './generate'
 import { wrapDelta } from '../../../shared/wrap'
 import { GRANITE_FRACTURE } from './alpineGranite'
+import { sameValue } from './groundTiles'
 import { ascentGranite, ascentGraniteColour, ascentRoadWeather, ascentSnow } from './alpineAscentMaterial'
 import { graniteFace, graniteGrain, lakeBedMean, sierraJointInputs, sierraLandColour, sierraShelfSnow, sierraStone } from './graniteRock'
 import {
@@ -72,7 +73,7 @@ import {
   BUTTRESS_HEIGHT, CRAG_FREQUENCY, CRAG_HEIGHT, MACRO_FADE, MACRO_FROM, MACRO_FULL, MACRO_GAIN, MACRO_TO, SPECULAR_AA_CAP, SPECULAR_AA_GAIN,
   STRATA_BIG, STRATA_FREQUENCY, STRATA_HEIGHT, STRATA_MID, STRATA_RATE,
 } from './macroRelief'
-import { caveAccessAt, daylightAt } from '../sky/terminatorNodes'
+import { caveAccessAt, daylightAt, setSunWall } from '../sky/terminatorNodes'
 import { caveInside, caveMinimumRadiance, setTerrainSkyHeight } from './caves/skyAccessNodes'
 import { graniteSurfaceNodes, outdoorMinimum } from './alpineCliffs/surface'
 import { SNOW_SHARE, SNOW_TINT, subsurfaceU, WET_FEATHER, WET_FULL_SHARE, WET_GAIN, WET_POWER, WET_REACH, WET_REACH_LEAST, WET_ROUGHNESS, WET_UNDER_FROM, WET_UNDER_GONE, useSubsurfaceLighting, wetShoresActive, wetShoresSetting } from './surfaceLook'
@@ -168,6 +169,16 @@ interface RoadTexBackend {
   get?(object: object): { texture?: GPUTexture }
 }
 
+/** Everything a RoadField reads of these roads, in a list of its own: where they run, and what they are laid with. */
+function roadTracks(roads: readonly Road[], worldSize: number): Float64Array {
+  const out = [worldSize]
+  for (const road of roads) {
+    out.push(road.points.length, road.closed ? 1 : 0, road.surface === 'causeway' ? 1 : 0)
+    for (const p of road.points) out.push(p.x, p.z)
+  }
+  return Float64Array.from(out)
+}
+
 /**
  * Rolling high-resolution toroidal DataTexture around the camera storing exact sub-metre
  * distance to the nearest road centreline (R) and seamless longitudinal phase (G=cos, B=sin).
@@ -183,6 +194,8 @@ export class RoadField {
   private readonly bestTheta = new Float64Array(ROAD_TEX_N * ROAD_TEX_N)
   private readonly touchedSlots = new Int32Array(ROAD_TEX_N * ROAD_TEX_N)
   private slices: RoadSlice[] = []
+  /** What the slices were cut from (roadTracks). */
+  private tracks: Float64Array | undefined
   private worldSize = 2048
   private ox = NaN
   private oz = NaN
@@ -326,7 +339,11 @@ export class RoadField {
     this.cleared = true
   }
 
-  setRoads(roads: readonly Road[], worldSize: number): void {
+  /** False when these are the roads it holds already. A brush stroke makes a world's roads again, and nearly always the same ones: what is drawn of them stays (#542). */
+  setRoads(roads: readonly Road[], worldSize: number): boolean {
+    const tracks = roadTracks(roads, worldSize)
+    if (sameValue(this.tracks, tracks)) return false
+    this.tracks = tracks
     this.worldSize = Math.max(256, worldSize)
     const hasStyles = roads.some(road => road.surface === 'causeway')
     if (hasStyles || this.hasStyles) {
@@ -401,6 +418,7 @@ export class RoadField {
       this.dirtyCount = 0
       this.commitDirty()
     }
+    return true
   }
 
   /** Sample the rasterized distance stored at world `(x, z)` inside the current window. For tests. */
@@ -1947,13 +1965,24 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const foot = footSq.sqrt().toVar()
       const keep = roadFade.mul(float(1).sub(padMaskNode))
       const causewayBranch = () => {
-        // 1 Causeway: fitted flagstones on desktop/high tiers; lean granite/slate aggregate on mobile <= High.
+        // 1 Causeway: fitted granite and slate. Both paths give each stone a single palette ID.
         const toneVal = float(0.38).toVar()
         const joint = float(0).toVar()
+        const stones = seen(foot, FLAG).toVar()
         if (leanMobileRoute) {
-          toneVal.assign(hermite(m.mul(0.8).add(f.mul(0.5)), -0.5, 1))
+          // Stagger the courses and skew the cuts with two triangular waves. The existing
+          // grain roughens the edges only. A continuous noise ID paints contour rings (#1506).
+          const skew = q.yx.mul(vec2(0.21, 0.17)).add(m.mul(0.4)).fract().sub(0.5).abs()
+          const bed = q.mul(vec2(0.82 / FLAG, 1.18 / FLAG)).add(skew.mul(0.94)).add(f.mul(0.042)).toVar()
+          const tile = vec2(bed.x.add(floor(bed.y).mul(0.5)), bed.y).toVar()
+          // Interleaved gradient noise per tile keeps adjacent stones distinct along both axes.
+          const id = floor(tile).dot(vec2(0.06711056, 0.00583715)).fract().mul(52.982).fract()
+          toneVal.assign(mix(float(0.38), id, stones))
+          const fromCentre = tile.fract().sub(0.5).abs().toVar()
+          const radius = max(fromCentre.x, fromCentre.y)
+          const aa = max(float(0.014), foot.mul(0.5 / FLAG)).toVar()
+          joint.assign(smoothstep(float(0.476).sub(aa), aa.add(0.476), radius).mul(stones))
         } else {
-          const stones = seen(foot, FLAG).toVar()
           // Skip 3x3 Voronoi cells() (18 sin + 2 sqrt) once flagstones fall below pixel size (~50 m).
           If(stones.greaterThan(0.001), () => {
             const flag = cells(q, FLAG).toVar()
@@ -2287,13 +2316,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const causewayCol = () => {
       const growthAmt = meadowAmt.mul(routeParams.x).clamp(0, 1.25).toVar()
       const moss = mix(routePal.vergeGrowthDark, routePal.vergeGrowthLight, hermite(m, -0.3, 1 / 0.7)).toVar()
-      const within = pat.x.mul(7.31).fract().toVar()
-      const warm = pat.x.mul(13.7).fract()
+      // Keep the mobile fade to aggregate smooth when the stones shrink below a pixel.
+      const within = leanMobileRoute ? pat.x : pat.x.mul(7.31).fract().toVar()
+      const warm = leanMobileRoute ? grainTone : pat.x.mul(13.7).fract()
       // Primary fitted stone in a natural mineral run; roughly one stone in four a darker accent stone.
       const primaryStone = mix(mix(routePal.stoneDark, routePal.stoneLight, within), routePal.stoneWarm, warm.mul(0.35))
       const accentStone = mix(routePal.accentDark, routePal.accentLight, within)
       // Weather blotches a metre across that ignore joints, plus fine mineral grit.
-      const blotch = hermite(m.mul(0.7).add(f.mul(0.9)), -0.45, 1)
+      const blotch = leanMobileRoute ? grainTone : hermite(m.mul(0.7).add(f.mul(0.9)), -0.45, 1)
       const stone = mix(primaryStone, accentStone, step(0.74, pat.x)).mul(blotch.mul(0.42).add(0.76)).mul(grit.mul(0.16).add(1)).toVar()
       // Each stone is worn round at its shoulder: darker toward the joint.
       stone.assign(stone.mul(float(1).sub(pat.y.mul(1 / 0.35).min(1).mul(0.2))))
@@ -2302,7 +2332,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const creep = growthAmt.mul(hermite(d.add(m.mul(1.3)), edge - 2.4, 1 / 2.2)).mul(hermite(f.add(m.mul(0.5)).add(grit.mul(0.5)), -0.1, 1 / 0.6)).mul(0.55)
       stone.assign(mix(stone, moss, creep.clamp(0, 0.85)))
       const jointCol = mix(routePal.joint, moss.mul(0.75), growthAmt.mul(0.7).clamp(0, 0.85))
-      stone.assign(mix(stone, jointCol, hermite(pat.y, 0.4, 2.5).mul(0.9)))
+      // Mobile already smooths the whole joint in the pattern, with no separate shoulder.
+      const mortar = leanMobileRoute ? pat.y : hermite(pat.y, 0.4, 2.5)
+      stone.assign(mix(stone, jointCol, mortar.mul(0.9)))
       const gravel = mix(routePal.passDark, routePal.passLight, grainTone).mul(grit.mul(0.2).add(1))
       const vergeCol = mix(gravel, moss, growthAmt.mul(hermite(m.add(f.mul(0.3)), -0.25, 1 / 0.7)).clamp(0, 0.9))
       outCol.assign(mix(outCol, vergeCol, aux.w.mul(0.8)))
@@ -2940,6 +2972,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   let includeBasalt = false
   let curGlacial: ReturnType<typeof glacialSurface> | null = null
   let curDrift: GroundNode | null = null
+  let curSnowGlint: GroundNode | null = null
   let curSnowIndent: GroundNode | null = null
 
   let glacialSlope: GroundNode = terrainSlope
@@ -3377,13 +3410,18 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   // or Mobile Cinematic/Ultra; snowless worlds and Mobile <= High keep standard PhysicalLightingModel
   // (retaining bright snow albedo + blue shadow tint via curSnowShadowAmt).
   const useSnowSss = () => biomeSnow && !leanMobile
+  // The land's own smooth normal, before any relief: what the headlights (#1278) and the sun (#1489) ask first.
+  const baseHeadlightNormal: GroundNode = clipmap?.viewNormal ?? normalViewGeometry
   const applyLightingModel = () => {
     if (useSnowSss()) {
-      useSubsurfaceLighting(material, base.snow.mul(float(1).sub(curRoadPad.paved)).mul(SNOW_SHARE), SNOW_TINT, true)
+      const snow = base.snow.mul(float(1).sub(curRoadPad.paved))
+      useSubsurfaceLighting(material, snow.mul(SNOW_SHARE), SNOW_TINT, true, undefined, curSnowGlint)
+      setSunWall(material, { normal: baseHeadlightNormal, keeps: snow })
     } else {
       const glowing = rich && curGlacial && !leanMobile
+      setSunWall(material, { normal: baseHeadlightNormal, keeps: glowing ? curGlacial!.held : null })
       material.setupLightingModel = rich && curGlacial
-        ? curGlacial.setupLightingModel
+        ? (curSnowGlint && !leanMobile ? curGlacial.lightingModel(curSnowGlint) : curGlacial.setupLightingModel)
         : biomeKalraith || biomeSeam ? openGlassLighting(vec3(surfaceNormal).y, curKalraithObs, curRoadPad.paved)
         : THREE.MeshStandardNodeMaterial.prototype.setupLightingModel
       const lit = material as unknown as { __miraSubsurface?: { grazing: boolean; active: GroundNode } }
@@ -3466,7 +3504,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   material.userData.ownNightMinimum = true
   // Expose the unperturbed geometric normal so grazing vehicle headlights blend cleanly without
   // screen-space bump-normal zebra/diffractive streaks (#1278).
-  const baseHeadlightNormal: GroundNode = clipmap?.viewNormal ?? normalViewGeometry
   ;(material as unknown as { headlightBaseNormal?: GroundNode }).headlightBaseNormal = baseHeadlightNormal
   const caveGroundMinimum: GroundNode = Fn(() => {
     const out = vec3(0).toVar()
@@ -4064,6 +4101,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     curGlacial,
     glacialSlope,
     curDrift,
+    curSnowGlint,
     curSnowIndent,
     curKerbMarkerEmissive,
     curSpark,
@@ -4116,6 +4154,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       curGlacial = saved.curGlacial
       glacialSlope = saved.glacialSlope
       curDrift = saved.curDrift
+      curSnowGlint = saved.curSnowGlint
       curSnowIndent = saved.curSnowIndent
       curKerbMarkerEmissive = saved.curKerbMarkerEmissive
       curSpark = saved.curSpark
@@ -4219,7 +4258,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       // Glacial's snow follows slope, not altitude, and its ridges run on over the opal ice (#727, #1441).
       // Alpine uses the same snow cover as tyre marks, including Sierra's scoured slopes.
       const cover = curGlacial ? curGlacial.held.mul(natural) : biomeAlpine && curSnowNode ? curSnowNode.mul(bareGround) : null
-      curDrift = cover ? sastrugi(pN.xz, cover, surfaceNormal.y, cameraPosition.sub(p), camDist, worldFoot, mid, fine, sunDaylight) : null
+      const glintCover = curGlacial ? curGlacial.snow.mul(natural) : cover
+      const compileSunGlints = !leanMobile && Boolean(glintCover)
+      curDrift = cover ? sastrugi(pN.xz, cover, surfaceNormal.y, cameraPosition.sub(p), camDist, worldFoot, mid, fine, sunDaylight, compileSunGlints) : null
+      // Sunlit microfacet crystal glints (#1473): skipped on leanMobile so Mobile Minimal..High keep
+      // identical shader size and compile time.
+      curSnowGlint = compileSunGlints && glintCover
+        ? snowSunGlint(pN.xz, glintCover, surfaceNormal, cameraPosition.sub(p), sunDir, camDist, worldFoot)
+        : null
       // Skip 8-slot unrolled snow-indent storage shader on lean mobile tiers (Minimal..High)
       // to avoid ~17 KB / +50 branch WGSL bloat that regresses mobile cold-load compile time (#1286).
       curSnowIndent = cover && !leanMobile ? snowIndentSlopeNode(p, cover, surfaceNormal.y, camDist, worldFoot, uWorldSize) : null
@@ -4558,9 +4604,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         if (i < count) padUniforms[i].value.set(spawns[i].x, spawns[i].z)
         else padUniforms[i].value.set(1e6, 1e6)
       }
-      if (!sharedRoadField) roadField.setRoads(roads, worldSize)
+      const laid = !sharedRoadField && roadField.setRoads(roads, worldSize)
       roadTexActive.value = roads.length > 0 ? 1 : 0
-      if (!sharedRoadField && count > 0) roadField.update(spawns[0].x, spawns[0].z)
+      if (laid && count > 0) roadField.update(spawns[0].x, spawns[0].z)
     },
     updateRoadCamera(camX, camZ) {
       if (roadTexActive.value > 0) roadField.update(camX, camZ)

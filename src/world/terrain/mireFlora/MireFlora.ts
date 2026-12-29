@@ -8,6 +8,13 @@ import type { FloraWheels } from '../springFlora'
 import { LOOK_MIRE } from '../SucculentGroves'
 import type { WaterIn } from '../madeGround'
 import type { createGrove, GroveKeep, prepareGrove, Site, Water } from './grove'
+import type { attachLobe } from './lobeContact'
+import type { LobeSite } from './lobeSites'
+
+export interface MireCup {
+  readonly p: Readonly<LobeSite>
+  readonly leaves: readonly ReturnType<typeof attachLobe>[]
+}
 
 /** Only the lifecycle hook loads at boot. A world change invalidates a pending import
  * before the new ground and its grottos become available in separate rebuild steps. */
@@ -38,6 +45,8 @@ export class MireFlora implements System {
 
   get geckos() { return this.grove?.geckos }
 
+  tiltAt(x: number, z: number) { return this.grove?.tiltAt(x,z) }
+
   get floraSprings() {
     return this.grove?.floraSprings
   }
@@ -45,6 +54,11 @@ export class MireFlora implements System {
   /** The ground the trunks cover, once the plants are there. */
   get feet() {
     return this.grove?.feet
+  }
+
+  /** Includes plants outside the view. A new grove replaces the whole list. */
+  get cups(): readonly MireCup[] | undefined {
+    return this.grove?.cups?.items
   }
 
   springPlantCount() {

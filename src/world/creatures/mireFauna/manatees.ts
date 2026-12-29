@@ -10,20 +10,24 @@ import { markStaticCurveTree } from '../../curve'
 import { worldVehicles, type WorldPerson } from '../../people'
 import { seaSettled } from '../../seaLevel'
 import { dayNow } from '../../sky/dayCycle'
+import { GroundTiles } from '../../terrain/groundTiles'
 import { seaFrozen } from '../../terrain/seaIce'
 import { worldSeaKind } from '../../terrain/settings'
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { memberOf, type Whereabouts } from '../meet'
 import type { Gardeners } from '../waft/garden'
+import { laidBedSteps } from '../waft/plant'
 import type { WorldFaunaContext } from '../worldFauna'
 import type { CastMember } from '../cast'
-import { keepsake } from '../keepsakes'
+import { Arrival } from '../arrival'
+import { homeSteps, livesAtSteps } from '../home'
+import { keepsakeSteps } from '../keepsakes'
 import { FaunaBatch } from '../worldFauna/batch'
 import { BED_JOINTS, grazingBed } from './manateeBed'
 import { FAMILY_BONES, lengths, manateeBody, manateeSkeleton } from './manateeBody'
 import { animateManatee, NOTICE, poolTraffic, swim, swimmer, type Visit } from './manateeRound'
-import { poolSteps } from './manateeSite'
+import { manateeHome, POOL_RADIUS } from './manateeSite'
 import { manateeVisitor } from './manateeVisitor'
 import { chorus } from './motion'
 import { frogSkin } from './skin'
@@ -46,22 +50,37 @@ function manateeSkin(mobile: boolean) {
   return { skin, night, dispose() { palette.dispose() } }
 }
 
-export function manateeSteps(ctx: WorldFaunaContext, waft?: Gardeners) {
-  return orTakenBack(made => build(made, ctx, waft))
+export function* manateeSteps(ctx: WorldFaunaContext, waft?: Gardeners) {
+  // Only a fresh mount receives the current gardeners. Keep the entire
+  // late-built family together and pass it their new route on each mount.
+  const family = yield* keepsakeSteps('manatee family', () => orTakenBack(made => build(made, ctx, waft)))
+  family.rebind(ctx, waft)
+  return family
 }
 
 function* build(made: { drop(): void }, ctx: WorldFaunaContext, waft?: Gardeners) {
-  const { game, sampler, data } = ctx
+  const { game, data } = ctx
   const { camera, scene } = game
-  const ground = (x: number, z: number) => sampler.heightAt(x, z)
+  const ground = (x: number, z: number) => ctx.sampler.heightAt(x, z)
   let garden = waft?.route, water = worldLavaAltitude.value
-  let home = yield* poolSteps(ctx, garden)
+  let grounds = new GroundTiles(data.size)
+  function* survey(now: WorldFaunaContext) {
+    const recipe = manateeHome(garden, now.data.made && waft ? yield* laidBedSteps(now) : garden)
+    const { plan, asMade, asked } = yield* homeSteps(now, recipe)
+    const first = asMade ? plan : yield* livesAtSteps(now, { ...recipe, stands: () => true })
+    grounds = new GroundTiles(data.size)
+    for (const p of [plan,first]) if (p) grounds.cover(p.x,p.z,POOL_RADIUS)
+    // Away from home, whoever comes later looks over all of that ground again.
+    if (!asMade && asked) grounds.add(asked)
+    return plan
+  }
+  let home = yield* survey(ctx)
   const top = new Group(), far = new Group()
   top.name = 'Mire manatees'
   far.name = 'Manatee family'
   far.userData.level = 2
   const mobile = resolvedQualityProfile() === 'mobile'
-  const batch = new FaunaBatch(), coat = keepsake('manatee skin', () => manateeSkin(mobile)), { skin, night } = coat
+  const batch = new FaunaBatch(), coat = manateeSkin(mobile), { skin, night } = coat
   const animals = lengths.map((_, age) => manateeSkeleton(age))
   const roots = animals.map(m => m.root)
   const poses = lengths.map(swimmer)
@@ -118,10 +137,10 @@ function* build(made: { drop(): void }, ctx: WorldFaunaContext, waft?: Gardeners
   // Tended mushrooms can move after a settings change. Wait through the
   // garden's settling interval, then use the new bank survey as a late joiner would.
   let pending: LateJob | undefined, absent = NaN
-  function refresh() {
+  function refresh(moved = false) {
     const next = waft?.route
-    if (!seaSettled() || (next === garden && water === worldLavaAltitude.value)) return
-    if (garden && !next) {
+    if (!moved && (!seaSettled() || (next === garden && water === worldLavaAltitude.value))) return
+    if (!moved && garden && !next) {
       if (!Number.isFinite(absent)) absent = performance.now()
       if (performance.now() - absent < 300) return
     }
@@ -129,15 +148,18 @@ function* build(made: { drop(): void }, ctx: WorldFaunaContext, waft?: Gardeners
     garden = next
     water = worldLavaAltitude.value
     pending?.drop()
+    top.visible = afloat = false
     home = undefined
-    const grove = ctx.grove && ctx.garden ? { ...ctx.grove, grottos: ctx.garden.layout() } : ctx.grove
+    const grove = !moved && ctx.grove && ctx.garden ? { ...ctx.grove, grottos: ctx.garden.layout() } : ctx.grove
+    const arrival = ctx.arrival && new Arrival(ctx.data, ctx.sampler, ctx.clear, ctx.plants)
     pending = new LateJob((function* () {
-      home = yield* poolSteps({ ...ctx, grove }, next)
+      home = yield* survey({ ...ctx, grove, arrival })
       if (home) bed.plant(home)
       last = -Infinity
       for (const pose of poses) pose.last = -Infinity
     })())
-    void pending.sliced()
+    if (game.worldInView) void pending.sliced()
+    else pending.now()
   }
 
   function update(seconds: number) {
@@ -224,13 +246,22 @@ function* build(made: { drop(): void }, ctx: WorldFaunaContext, waft?: Gardeners
     coat.dispose()
   }
   made.drop = dispose
-  /** A stroke that spares them leaves them the world as it now is, for the next time the garden or the water moves. */
-  const stays: CastMember['stays'] = (after, spared) => {
-    if (!spared()) return false
+  const stays: CastMember['stays'] = (after, _spared, untouched) => {
+    if ((pending && !pending.done) || !untouched(grounds) ||
+        (home && after.clear?.(home.x,home.z,POOL_RADIUS) === false)) return false
     ctx = after
     return true
   }
-  const handle = { update, stays, dispose, roots, bodies, whereabouts, triangles: batch.triangles, get home() { return home } }
+  function rebind(after: WorldFaunaContext, gardeners?: Gardeners) {
+    if (ctx === after && waft === gardeners) return
+    const next = gardeners?.route
+    const safe = ctx.data === after.data && home && manateeHome(next).stands(home, () => true, after)
+    ctx = after
+    waft = gardeners
+    if (safe) garden = next
+    else refresh(true)
+  }
+  const handle = { update, stays, rebind, dispose, roots, bodies, whereabouts, round: () => home, triangles: batch.triangles, get home() { return home } }
   top.userData.fauna = handle
   update(0)
   return handle

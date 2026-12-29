@@ -9,7 +9,10 @@ import { composeTiltedMatrix } from '../../src/world/terrain/astraFloraPhysics'
 import { structuralOccupancy } from '../../src/world/terrain/sceneryOccupancy'
 import { fanCount } from '../../src/world/terrain/mireFlora/geckoCompany'
 import { danceFloorRadius } from '../../src/world/terrain/mireFlora/geckoSites'
+import type { MireFamily } from '../../src/world/creatures/mireFauna'
 import { ROUND } from '../../src/world/creatures/mireFauna/motion'
+import { setDayClock } from '../../src/world/sky/dayCycle'
+import { forEachWildlife } from '../../src/world/wildlifeRegistry'
 import { createWorld, initPhysics } from '../../src/core/physics'
 import { applyPlanet } from '../../src/world/planets'
 import { seaLevel, seaSettled, setSeaClock, snapSeaLevel } from '../../src/world/seaLevel'
@@ -31,6 +34,7 @@ let clock = 100
 beforeAll(initPhysics)
 afterEach(() => {
   for (const p of params.all()) params.set(p.def.id, p.def.default)
+  setDayClock(() => Date.now()/1000)
   snapSeaLevel(); setSeaClock(); vi.restoreAllMocks()
 })
 
@@ -146,8 +150,36 @@ it('shares the public Mire floors across cameras and keeps the music clear of pl
         const {sites,climbs} = grove.geckos
         const reefs = sites.filter(s => s.kind === 'reef')
         const caves = sites.length-reefs.length
-        console.log('Public Mire',phone ? 'phone' : 'desktop',level,'m',reefs.length,'reefs',caves,'caves')
+        // The bank family is already standing when the grove arrives. On
+        // its next update it can claim pads, without moving any band.
+        const family: MireFamily | undefined = terrain['game'].scene.getObjectByName('Mire wildlife')?.userData.fauna
+        let bank = 0
+        forEachWildlife((_x,_y,_z,_r,_buffer,id) => { if (id === 'mire-frog') bank++ })
+        const floors = sites.map(s => [s.kind,...at(s)])
+        let frogs = 0, clearance = Infinity
+        if (family?.plan) {
+          // Half a cycle apart, each frog has traded one resting leaf for the other.
+          const start = 1800000000-family.plan.offset
+          for (const t of [1.5,11.5]) {
+            setDayClock(() => start+t)
+            family.update(t)
+            frogs = 0
+            forEachWildlife((x,_y,z,r,_buffer,id) => {
+              if (id !== 'mire-frog') return
+              frogs++
+              for (const s of sites) clearance = Math.min(clearance,
+                wrapDistance(s.x,s.z,x,z,terrain.data.size)-danceFloorRadius-r)
+            })
+            expect(frogs).toBeGreaterThanOrEqual(bank)
+          }
+          expect(clearance).toBeGreaterThan(0)
+          expect(grove.geckos.sites.map(s => [s.kind,...at(s)])).toEqual(floors)
+        }
+        console.log('Public Mire',phone ? 'phone' : 'desktop',level,'m',reefs.length,'reefs',caves,'caves',
+          bank,'bank frogs',frogs,'total frogs',clearance,'m clear of floors')
         if (!level) {
+          expect(bank).toBeGreaterThan(0)
+          expect(frogs).toBeGreaterThan(bank)
           expect(reefs.length).toBeGreaterThan(0)
           expect(caves).toBeGreaterThan(0)
         }
@@ -183,7 +215,7 @@ it('shares the public Mire floors across cameras and keeps the music clear of pl
         })
         results.push({
           parties,
-          floors: sites.map(s => [s.kind,...at(s)]),
+          floors, bank, frogs,
           climbers: climbs.map(({host,perch,phase}) => [host?.p.kind,...at(host?.p ?? perch.start),phase]),
         })
       }
@@ -241,7 +273,7 @@ it('withdraws pending plant draws when the shore moves and shows each new root o
       draw()
     }
   } finally { terrain.dispose() }
-}, 30_000)
+})
 
 it('lets a vehicle drive out of a star-bloom that came up under it, and is solid after that', () => {
   applyPlanet('swamp', 1); snapSeaLevel()

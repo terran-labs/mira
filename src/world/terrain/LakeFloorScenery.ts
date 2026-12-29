@@ -45,7 +45,7 @@ import { swimHome } from '../creatures/worldFauna/speciesSmall'
 import type { TerrainData } from './generate'
 import { sameValue, type GroundTiles } from './groundTiles'
 import { sierraBasinFrame } from './glacialBasinFrame'
-import { laidOnceSteps, madeGround, roadCame } from './madeGround'
+import { builtOn, keepPlants, laidOnceSteps, madeGround, roadCame } from './madeGround'
 import { hash2, smoothstep, subSeed } from './noise'
 import { ROAD_FLAT_HALF } from './roadConstants'
 import type { HeightSampler } from './sampler'
@@ -390,10 +390,21 @@ export function buildLakeFloorLayout(data: TerrainData, sampler: HeightSampler, 
 
 /** `buildLakeFloorLayout`, the shore's boulders and then one lake at a time (#866). */
 function* lakeFloorLayoutSteps(data: TerrainData, sampler: HeightSampler, basins?: readonly LakeBasinDescriptor[]): Generator<SliceStep, LakeFloorLayout> {
-  if (basins || !data.made) return yield* layLakeFloor(data, sampler, basins ?? resolveLakeBasins(data))
-  const made = data.made
-  return standingFloor(sampler, yield* laidOnceSteps(sampler, 'lake floor', () => layLakeFloor(made, madeGround(sampler), resolveLakeBasins(made))))
+  if (basins) return yield* layLakeFloor(data, sampler, basins)
+  const laid = yield* originalLakeFloor(sampler)
+  keepPlants(data, 'lake logs', laid.logs.map(middle), log => log.radius)
+  keepPlants(data, 'beaver lodges', laid.lodges.map(l => l.anchor.lodgeCenter), () => LODGE_RADIUS)
+  return data.made ? standingFloor(sampler, laid) : laid
 }
+
+/** The lodges that shaped the original herds' routes, even if a stroke removed one. */
+export function* originalLakeFloor(sampler: HeightSampler) {
+  const ground = madeGround(sampler), made = ground.data
+  return yield* laidOnceSteps(sampler, 'lake floor', () => layLakeFloor(made, ground, resolveLakeBasins(made)))
+}
+
+/** The middle of a log, and how far it reaches from there. */
+const middle = ({ start, end, length }: LakeFloorLog) => ({ x: (start.x + end.x) * 0.5, z: (start.z + end.z) * 0.5, radius: length * 0.5 })
 
 /** Whether the bed holds a log: its ground at the start, the middle and the end. */
 function rests(kind: LakeLogKind, waterY: number, start: number, mid: number, end: number): boolean {
@@ -415,8 +426,8 @@ function standingFloor(now: HeightSampler, laid: LakeFloorLayout): LakeFloorLayo
   const logs: LakeFloorLog[] = [], lodges: LakeFloorBeaverLodge[] = [], bubbles: LakeBubbleVent[] = []
   for (const log of laid.logs) {
     const { start, end, waterY, kind } = log
-    const mx = (start.x + end.x) * 0.5, mz = (start.z + end.z) * 0.5
-    if (roadCame(now, mx, mz, ROAD_FLAT_HALF + log.length * 0.5)) continue
+    const { x: mx, z: mz, radius } = middle(log)
+    if (roadCame(now, mx, mz, ROAD_FLAT_HALF + radius) || builtOn(now.data, mx, mz, radius)) continue
     const hStart = land(start.x, start.z), hMid = land(mx, mz), hEnd = land(end.x, end.z)
     const riseStart = hStart - was(start.x, start.z), riseEnd = hEnd - was(end.x, end.z)
     const moved = riseStart !== 0 || riseEnd !== 0
@@ -439,7 +450,7 @@ function standingFloor(now: HeightSampler, laid: LakeFloorLayout): LakeFloorLayo
   }
   for (const lodge of laid.lodges) {
     const { x, z } = lodge.anchor.lodgeCenter, { waterY, outX, outZ } = lodge
-    if (roadCame(now, x, z, ROAD_FLAT_HALF + DAM_HALF) || !lodgeGround(land, waterY, x, z, outX, outZ, SHALLOW_LODGE)) continue
+    if (roadCame(now, x, z, ROAD_FLAT_HALF + DAM_HALF) || builtOn(now.data, x, z, LODGE_RADIUS) || !lodgeGround(land, waterY, x, z, outX, outZ, SHALLOW_LODGE)) continue
     lodges.push(lodgeOn(land, waterY, x, z, outX, outZ, lodge.anchor.lake))
   }
   for (const vent of laid.bubbles) {
@@ -1341,6 +1352,47 @@ export class LakeFloorScenery implements System {
     return this.layout
   }
 
+  /** A clearing can reach the bank after the lake is built. Keep the
+   * turtle's perch and submerged habitat. Only loose timber across the
+   * surface goes, with its colliders, until the clearing is released. */
+  clearShore(x: number, z: number, radius: number): () => void {
+    const mesh = this.logMesh, original = this.layout
+    if (!mesh) return () => {}
+    const perch = original.logs.find(l => l.anchor.baskSpot)
+    const size = this.sampler.data.size
+    const keep: number[] = []
+    const logs = original.logs.filter((log, i) => {
+      if (log.kind === 'halfSubmerged' && log !== perch) {
+        const dx = log.end.x-log.start.x, dz = log.end.z-log.start.z
+        const px = wrapDelta(log.start.x,x,size), pz = wrapDelta(log.start.z,z,size)
+        const t = clamp((px*dx+pz*dz)/Math.max(.001,dx*dx+dz*dz),0,1)
+        if (Math.hypot(px-t*dx,pz-t*dz) < radius+log.radius+.45) return false
+      }
+      keep.push(i)
+      return true
+    })
+    if (logs.length === original.logs.length) return () => {}
+    const cleared = { ...original, logs, habitat:{ ...original.habitat, sunkenLogs:logs.map(l => l.anchor) } }
+    // Reuse the warmed draw. Move all three instance attributes together
+    // so a neighbouring lake never borrows this one's water height.
+    const attributes = [mesh.instanceMatrix, mesh.instanceColor!,
+      mesh.geometry.getAttribute('aWaterY') as THREE.InstancedBufferAttribute]
+    const saved = attributes.map(a => a.clone())
+    const apply = (layout: LakeFloorLayout) => {
+      this.layout = layout
+      mesh.count = layout.logs.length
+      attributes.forEach((a,k) => {
+        for (let i=0;i<mesh.count;i++) a.copyAt(i,saved[k],layout === cleared ? keep[i] : i)
+        a.needsUpdate = true
+      })
+      const px = this.colliderSyncX
+      this.colliderSyncX = NaN
+      if (Number.isFinite(px)) this.syncColliders(px,this.colliderSyncZ)
+    }
+    apply(cleared)
+    return () => { if (this.layout === cleared && mesh === this.logMesh) apply(original) }
+  }
+
   obstacles(): readonly LakeFloorObstacle[] {
     return this.obstacleList
   }
@@ -1408,6 +1460,11 @@ export class LakeFloorScenery implements System {
       this.bubbleMesh = null
     }
     this.obstacleList = []
+  }
+
+  /** Lay out the made world's lakes, for the `rebuild` that follows a player's first stroke (#542). Later ones find them kept. */
+  *planSteps(): Generator<SliceStep, void> {
+    if (this.sampler.data.made && !this.disposed) yield* originalLakeFloor(this.sampler)
   }
 
   /** `changed`: where a reshape moved the ground (null: another world). The same logs and lodges on ground that did not move stay (#542). */
@@ -1495,6 +1552,7 @@ export class LakeFloorScenery implements System {
     }
 
     // 2. Woven stick beaver lodge + curved dam (1 merged mesh per lodge sharing the exact same woodMat).
+    const obstacles: LakeFloorObstacle[] = []
     for (let i = 0; i < this.layout.lodges.length; i++) {
       const lodge = this.layout.lodges[i]
       yield
@@ -1510,13 +1568,16 @@ export class LakeFloorScenery implements System {
       this.group.add(mesh)
       this.lodgeMeshes.push({ mesh, x: c.x, y: c.y, z: c.z, radius: lodge.damRadius + 3 })
       // Register solid lodge obstacle so bots and deer route cleanly around the beaver's dome.
-      this.obstacleList.push({
+      obstacles.push({
         x: c.x,
         z: c.z,
         radius: lodge.anchor.lodgeRadius + 0.6,
         topY: c.y + lodge.domeHeight + 0.4,
       })
     }
+
+    // A bot can ask between lodges. Publish the complete list in one step.
+    this.obstacleList = obstacles
 
     // 3. Subtle rising underwater bubble streams (1 lightweight GPU-animated draw).
     const vents = this.layout.bubbles

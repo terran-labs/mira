@@ -7,21 +7,27 @@
  */
 import * as THREE from 'three/webgpu'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { worldLavaAltitude } from '../../shared/params'
-import { wrapCoord } from '../../shared/wrap'
+import { params, worldLavaAltitude } from '../../shared/params'
+import { wrapCoord, wrapDistance } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
+import { emptyInput } from '../../src/core/Input'
+import { createWorld, initPhysics } from '../../src/core/physics'
+import { ALPINE_BIG_CAST } from '../../src/world/creatures/alpineBig'
 import { Arrival } from '../../src/world/creatures/arrival'
 import type { BigfootTrail } from '../../src/world/creatures/bigfootTrail'
-import { createCast, reshapeCast, type CastHandle } from '../../src/world/creatures/cast'
+import { besideResidents, createCast, reshapeCast, reshapeCastSteps, type CastHandle } from '../../src/world/creatures/cast'
 import { DRYLAND_HOME } from '../../src/world/creatures/drylandFauna/plan'
 import { homeOf, type HomeRecipe } from '../../src/world/creatures/home'
 import type { IceFaunaHandle } from '../../src/world/creatures/iceFauna'
 import { holding, keepsake, Keepsakes } from '../../src/world/creatures/keepsakes'
 import { MIRE_HOME } from '../../src/world/creatures/mireFauna/bank'
+import { MONK_SEALS, type MonkFamily } from '../../src/world/creatures/monkSeals'
 import type { TropicSeaPlan } from '../../src/world/creatures/seaFauna/world'
+import { TROPIC_SHORE_BIRDS } from '../../src/world/creatures/tropicBirds'
 import type { Shore } from '../../src/world/creatures/tropicBirds/shore'
 import { TORTOISES } from '../../src/world/creatures/volcanicFauna/plan'
-import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
+import { ALPINE_FAUNA_RECIPE, type WorldFaunaContext } from '../../src/world/creatures/worldFauna'
+import { headlightAnimals } from '../../src/world/creatures/worldFauna/coatLight'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { setDayClock } from '../../src/world/sky/dayCycle'
@@ -32,10 +38,13 @@ import { generateTerrain, type GenerateOptions, type TerrainData } from '../../s
 import { NotingSampler, changedGround, type GroundTiles } from '../../src/world/terrain/groundTiles'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
+import type { MireFlora } from '../../src/world/terrain/mireFlora/MireFlora'
 import { mireLaid, mirePlants } from '../../src/world/terrain/mireFlora/planting'
-import { sealSeam } from '../../src/world/terrain/sampler'
-import { SCULPT } from '../../src/world/terrain/sculpt'
+import { openGround } from './homeGround'
+import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
+import { SCULPT, setSculptSource, type SculptStamp } from '../../src/world/terrain/sculpt'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { forEachWildlifeMark, type WildlifeMark } from '../../src/world/wildlifeMarks'
 
 /** Everything handed over to be freed in the renderer, with what hung on it at that moment. */
 const retired = vi.hoisted(() => new Set<unknown>())
@@ -58,7 +67,7 @@ function world(planet: string, seed: number) {
   let made: TerrainData | undefined
   const make = (how?: GenerateOptions): TerrainData => {
     const data = generateTerrain(seed, currentTerrainSettings(), how)
-    sealSeam(data)
+    openGround(data)
     if (made) data.made = made
     else made = data
     return data
@@ -173,6 +182,86 @@ it.each(HOMES)('makes the animals of %s %i again out of what they were, when the
   keep.dispose()
 }, 120_000)
 
+it('keeps every elk and bear on the map while a distant deer meadow is reshaped', () => {
+  const { ground, context, stroke } = world('alpine', 373048), scene = new THREE.Scene(), keep = new Keepsakes()
+  const marks = () => {
+    const out: WildlifeMark[] = []
+    forEachWildlifeMark(mark => { if (mark.kind === 'elk' || mark.kind === 'bear') out.push({ ...mark }) })
+    return out
+  }
+  let cast = createCast(context(scene), [ALPINE_FAUNA_RECIPE, ALPINE_BIG_CAST], keep)!
+  try {
+    const deer = cast.alpine!, { plan, elk, bears } = cast.elk!.valley, before = marks()
+    for (const group of [elk, bears]) {
+      expect(group).toBeGreaterThanOrEqual(0)
+      const herd = plan.groups[group]
+      expect(before.filter(m => m.groupId === herd.id)).toHaveLength(herd.members.length)
+    }
+    const stops = plan.groups.flatMap(g => g.stops)
+    const away = deer.creatures.groups.flatMap(g => g.stops).find(p =>
+      stops.every(q => wrapDistance(p.x, p.z, q.x, q.z, ground.data.size) > 64))
+    expect(away).toBeDefined()
+    const moved = stroke(SCULPT.carve, away!, 24, 9)
+    cast = reshapeCast(cast, context(scene), asked => !moved.meets(asked), keep)!
+    expect(cast.alpine).not.toBe(deer)
+    // The room clock is fixed. A replacement must have its positions even before the next draw.
+    expect(marks()).toEqual(before)
+    for (const t of [1 / 60, 2 / 60]) {
+      cast.update(t)
+      expect(marks()).toEqual(before)
+    }
+    const valley = cast.elk!, den = valley.valley.sites.bears!
+    const dug = stroke(SCULPT.carve, den, 20, 9)
+    cast = reshapeCast(cast, context(scene), asked => !dug.meets(asked), keep)!
+    expect(cast.elk).toBe(valley)
+    expect(marks()).toEqual(before.filter(m => m.kind === 'elk'))
+    expect(cast.whereabouts('black-bear', 0)).toBeUndefined()
+  } finally {
+    cast.dispose()
+    keep.dispose()
+  }
+  expect(marks()).toEqual([])
+}, 60_000)
+
+// The bug this catches: the search for new homes ran in the step the old family left, and one frame of the first stroke by the deer
+// lasted 0.18 s at a phone's speed.
+it('looks for the next homes of the deer while those who live there still walk about', () => {
+  const { ground, context, stroke } = world('alpine', 373048), scene = new THREE.Scene(), keep = new Keepsakes()
+  let cast = createCast(context(scene), [ALPINE_FAUNA_RECIPE], keep)!, asks = 0
+  try {
+    const deer = cast.alpine!, { x, z } = deer.creatures.groups[0].stops[0], moved = stroke(SCULPT.carve, { x, z }, 14, 6)
+    const looks = vi.spyOn(ground, 'heightAt').mockImplementation(function (this: NotingSampler, ...at) {
+      asks++
+      return NotingSampler.prototype.heightAt.apply(this, at)
+    })
+    const steps = reshapeCastSteps(cast, context(scene), asked => !moved.meets(asked), keep)
+    let before = 0, most = 0, leaving = 0
+    for (;;) {
+      asks = 0
+      const step = steps.next()
+      if (!leaving && cast.living[0].member === deer) {
+        before += asks
+        most = Math.max(most, asks)
+      } else leaving ||= asks
+      if (step.done) { cast = step.value!; break }
+    }
+    looks.mockRestore()
+    expect(cast.alpine).not.toBe(deer)
+    console.info(`ground asked: ${before} times ahead, at most ${most} in a step, ${leaving} as the old ones leave`)
+    expect(leaving, 'asked of the ground in the step the old ones leave').toBeLessThan(before / 4)
+    const joined = createCast(context(), [ALPINE_FAUNA_RECIPE])!, rounds = (of: CastHandle) => of.living[0].member.round()
+    expect(rounds(cast), 'and they live where whoever joins now sees them').toEqual(rounds(joined))
+    // Their homes hang on all the ground the search looked at, also where it found nothing: a stroke there may open a better one.
+    const asked = (of: CastHandle) => Array.from({ length: 64 * 64 }, (_, i) => of.living[0].asked!.has((i % 64) * 32 - 1008, Math.floor(i / 64) * 32 - 1008))
+    const here = asked(cast), missing = asked(joined).filter((on, i) => on && !here[i]).length
+    expect(missing, 'places of 32 m that were forgotten').toBe(0)
+    joined.dispose()
+  } finally {
+    cast.dispose()
+    keep.dispose()
+  }
+}, 60_000)
+
 it('keeps what a family makes in play, like the village in the cave, until the world goes', () => {
   const keep = new Keepsakes(), free = vi.fn(), hut = () => keepsake('hut', () => ({ dispose: free }))
   const later = keep.make('yeti', () => holding()), built = later(hut)
@@ -203,6 +292,12 @@ it('plans the penguins, the seals and the foxes again where they are, with the b
   const moved = stroke(SCULPT.carve, { x: file.brow[0], z: file.brow[1] }, 20, 6), next = reshapeCast(cast, context(scene), asked => !moved.meets(asked))!, joined = createCast(context())!
   expect(ice(next)).toBe(ice(cast))
   expect(ice(next).plan()).toEqual(ice(joined).plan())
+  // A newcomer surveys the original world before checking the changed bank.
+  const residents = joined.glacial!
+  const survey = besideResidents({ ...context(), asMade: { clear: () => true } }, residents)
+  for (const home of [residents.plans.yeti, ...residents.plans.bears]) if (home) {
+    expect(survey.asMade!.clear!(home.x, home.z, 1), 'the original survey must leave the residents their ground').toBe(false)
+  }
   if (next.glacial === cast.glacial) expect(meshes(scene)).toEqual(bodies)
   joined.dispose()
   next.dispose()
@@ -233,6 +328,11 @@ it.each(LATE)('leaves those of %s %i who look for a home in play (%s) where they
   const other = found(next)
   expect(other).not.toEqual(home)
   expect(other).toEqual(found(createCast(context())!))
+  if (id === TROPIC_SHORE_BIRDS.id && other) {
+    const seals = next.living.find(one => one.family === MONK_SEALS)!.member as MonkFamily
+    const beach = (one(next) as ReturnType<typeof TROPIC_SHORE_BIRDS.create>).plan()!
+    for (const seat of beach.pairs.flat()) expect(seals.clear(seat.x, seat.z, 1), 'the dancers leave room for the seals').toBe(true)
+  }
 }, 120_000)
 
 it('plans the homes on the Tropic sea bed again when the bed moves, between frames and with the bodies they have', async () => {
@@ -251,4 +351,58 @@ it('plans the homes on the Tropic sea bed again when the bed moves, between fram
   expect(meshes(scene).length).toBe(bodies.length)
   joined.dispose()
   next.dispose()
+}, 60_000)
+
+// By the names of what they are painted with: coats, the lizards' ledge and hammocks, the geckos.
+const LAMPLIT: [string, number, string[]][] = [
+  ['desert', 558900, ['Sierra wildlife coat', 'Sierra wildlife gloss', 'Lizard sandstone ledge', 'Lizard hammock weave']],
+  ['swamp', 562949, ['Mire scales', 'Gecko eyes']],
+]
+it.each(LAMPLIT)('lights those of %s %i in the headlights after a stroke as before it, and by the setting when that is changed then (#1233)', async (planet, seed, names) => {
+  await initPhysics()
+  setDayClock(() => NOON)
+  applyPlanet(planet, seed, { nameSeed: 1, resetWorld: true, fresh: true })
+  snapSeaLevel()
+  let strokes: SculptStamp[] = [], court: { precompileMeshes(): Iterator<unknown> } | undefined
+  setSculptSource(() => strokes)
+  const failed = vi.spyOn(console, 'warn'), scene = new THREE.Scene(), physics = createWorld(9.81), game = {
+    scene, camera: new THREE.PerspectiveCamera(), world: physics, canvas: {}, input: { state: emptyInput() },
+    renderer: { toneMappingExposure: 1, backend: {} }, time: 0, tick: 0, isPaused: false,
+    coveredIdle: false, worldDrawDue: () => false, remove() {},
+    add(system: typeof court, name?: string) { if (name === 'Desert lizards') court = system; return system },
+  } as unknown as Game
+  const terrain = new ProceduralTerrain(game, seed), { mireFlora } = terrain as unknown as { mireFlora: MireFlora }
+  /** The lighting each of them is drawn with. The renderer tells two shaders apart by this very text. */
+  const lit = async () => {
+    await mireFlora.warmCpuDuringBatch(async () => {})
+    // The ledge and the hammocks are there from the covered draw on.
+    court?.precompileMeshes().next()
+    const out = new Map<string, Set<string>>(names.map(name => [name, new Set()]))
+    for (const { material } of meshes(scene)) for (const m of [material].flat()) out.get(m.name)?.add(Object.hasOwn(m, 'setupLightingModel') ? String((m as THREE.NodeMaterial).setupLightingModel) : '')
+    for (const [name, found] of out) expect(found.size, `${name} in the world`).toBeGreaterThan(0)
+    return out
+  }
+  try {
+    const first = await lit()
+    // The band on the open bank: a cave keeps its ground under any brush.
+    const { x, z } = planet === 'swamp' ? mireFlora.geckos!.sites.find(site => site.kind === 'reef')! : (scene.getObjectByName('Desert Lizards')!.userData.fauna as { groups: { site: Spot }[] }).groups[0].site
+    const { heights } = terrain.data
+    strokes = [{ t: SCULPT.carve, x, z, r: 12, a: 5 }]
+    terrain.reshape()
+    await terrain.whenReady()
+    expect(terrain.data.heights.some((height, i) => height < heights[i] - .5), 'the ground went down').toBe(true)
+    expect(await lit(), 'after the stroke').toEqual(first)
+    params.set(headlightAnimals.def.id, false)
+    const off = await lit()
+    for (const name of names) for (const text of first.get(name)!) expect([...off.get(name)!], `${name}, switched off`).not.toContain(text)
+    params.set(headlightAnimals.def.id, true)
+    expect(await lit(), 'switched on again').toEqual(first)
+    expect(failed.mock.calls.filter(([what]) => /rebuild failed/.test(String(what)))).toEqual([])
+  } finally {
+    params.set(headlightAnimals.def.id, headlightAnimals.def.default)
+    setSculptSource(null)
+    failed.mockRestore()
+    terrain.dispose()
+    physics.free()
+  }
 }, 60_000)

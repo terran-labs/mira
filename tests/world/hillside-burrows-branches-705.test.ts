@@ -85,13 +85,13 @@ describe('Connected mountain caves', () => {
       const { data } = buildWorld(planet, seed)
       for (const c of data.caverns ?? []) {
         expect(c.shelter || isBurrow(c), planet).toBeFalsy()
-        if (isSeaCavern(c) || c.yetiSanctuary || c.kind === 'spring-outlet') continue
+        if (isSeaCavern(c) || c.yetiSanctuary) continue
         expect(c.branches?.length ?? 0, planet).toBeGreaterThanOrEqual(2)
         expect(c.loops?.length ?? 0, planet).toBeGreaterThan(0)
         if (c.through) expect(c.exitPortal!, planet).toBeGreaterThan(c.portal)
       }
     }
-  }, 30000)
+  })
 
   it('keeps the Ares drive-out open and joins both side chambers through solid rock', () => {
     const { data } = buildWorld('ares', 4)
@@ -159,7 +159,7 @@ describe('Connected mountain caves', () => {
       }
       const finds = planCaveFinds(data, c, vol)
       expect(finds.some(f => f.family === 'slab' && f.surface)).toBe(true)
-    }, 30000,
+    },
   )
 
   it('welds branching subterranean galleries and turnaround pockets cleanly into parent cavern meshes and colliders', () => {

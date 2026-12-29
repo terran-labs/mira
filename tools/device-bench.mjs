@@ -96,9 +96,9 @@ export const SCENES = {
   // (`place`: x and z in metres, and y where the ground is not what to stand on, as in a cave) in place of the first pad. #1044: the redwood crowns' cards
   // cover about twice the screen they did, so this one fills a phone's screen with the grove.
   'alpine-grove': { planet: 'alpine', seed: 894493, world: 'alpine.894493~terrain.alpineRevision=2', place: [457.5, -309.75], motion: 'parked', bots: 0, heading: 0, timeOfDay: 10.5, note: 'Alpine 894493, parked beside the hollow stump inside a redwood grove, looking up the trunks: the cost of crowns and ferns filling the screen.' },
-  // The yardstick for the grove: the same world's densest fir and hemlock wood as v26.12.2408 plants it,
-  // found from the planted trees (46 within 80 m ahead). Read it on a build from before #1044.
-  'alpine-firwood': { planet: 'alpine', seed: 894493, world: 'alpine.894493~terrain.alpineRevision=2', place: [-540, -100], motion: 'parked', bots: 0, heading: Math.PI, timeOfDay: 10.5, note: 'Alpine 894493, parked in the densest fir and hemlock wood, trees across the frame: what a forest already costs.' },
+  // The yardstick for the grove: the same world's densest fir and hemlock wood, found from the planted
+  // trees (29 within 80 m ahead) and seen on a phone. Where the woods stand changes with the planting.
+  'alpine-firwood': { planet: 'alpine', seed: 894493, world: 'alpine.894493~terrain.alpineRevision=2', place: [-760, -472], motion: 'parked', bots: 0, heading: 4.3197, timeOfDay: 10.5, note: 'Alpine 894493, parked in its densest fir and hemlock wood, trees across the frame: what a forest already costs. For builds from v26.12.2601 on; before that the wood stood at -540, -100, heading PI.' },
   // Cave glow worms (#1003), from the spots a chase camera sees the most of them: a dry chamber with 3,671
   // lights, and a flooded sea cave with 1,174 and their reflections. Toggle glowWorms and glowSilk.
   'glow-worm-chamber': { planet: 'alpine', seed: 4, place: [738.6, 652.7, 60.7], motion: 'parked', bots: 0, heading: 1.963, timeOfDay: 23.7, note: 'Alpine seed 4, parked under the largest glow worm colony, no water.' },

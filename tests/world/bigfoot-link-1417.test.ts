@@ -77,7 +77,8 @@ it('keeps Bigfoot in view on the walk between redwoods, alone and joining a frie
             const steps = Math.ceil(Math.hypot(eye.x - at.x, eye.z - at.z) * 2)
             for (let i = 1; i < steps; i++) {
               const k = i / steps, x = eye.x + k * (at.x - eye.x), z = eye.z + k * (at.z - eye.z)
-              if (!clear(x, z, .25) || ground.heightAt(x, z) > eye.y + k * (chest - eye.y)) throw Error('Blocked at ' + which)
+              if (!clear(x, z, .25) || ground.heightAt(x, z) > eye.y + k * (chest - eye.y))
+                throw Error(`Blocked at frame ${frame}, ${which}, ${clear(x,z,.25) ? 'ground' : 'obstacle'} at ${x}, ${z}`)
             }
           }
           hold.step(1 / 30, 1, car.x, car.z, true)

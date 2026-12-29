@@ -33,6 +33,7 @@ export function buildGreatHall(bd: WonderBuilder, c: CavernPlacement, pal: Biome
   const surface = new HallSurface()
   const random = rng(c.seed ^ 0x34b387a1)
   const tau = 2 * Math.PI
+  const medium = lod === 1
   const pool = c.mineralPool
   function site(s: number, t: number, radius: number) {
     if (clearLaneDistance(c, s, t) < CLEAR_LANE_HALF + radius + 0.6) return
@@ -111,7 +112,7 @@ export function buildGreatHall(bd: WonderBuilder, c: CavernPlacement, pal: Biome
     const down = kind === 'drop' || kind === 'straw'
     const floor = kind === 'floor'
     const n = (mass ? [54, 30, 14] : column ? [19, 12, 7] : kind === 'straw' ? [5, 4, 3] : floor ? [16, 10, 6] : [13, 8, 5])[lod]
-    const rows = (mass ? [39, 25, 17] : column ? [19, 12, 8] : kind === 'straw' ? [3, 3, 2] : floor ? [12, 10, 7] : [11, 8, 5])[lod]
+    const rows = (mass ? [39, 25, 17] : column ? [19, 12, 8] : kind === 'straw' ? [3, 3, 2] : floor ? [12, 10, 7] : [11, 10, 5])[lod]
     const phase = random() * tau, lean = random() - 0.5
     const root = down ? p.roof : p.floor
     const steps = mass ? apron.length : 0
@@ -126,8 +127,10 @@ export function buildGreatHall(bd: WonderBuilder, c: CavernPlacement, pal: Biome
       const ledge = j < steps
       const t = Math.max(0, Math.min(1, (j - 1) / (last - 1)))
       const tier = mound[Math.round(t * (mound.length - 1))]
+      // Spend the two extra rings where the pendant turns away from the vault.
       const h = ledge ? apron[j][0] : mass ? 0.84 + (length - 0.84) * (j - steps + 1) / (last - steps + 1)
         : floor ? tier[0] * length
+          : medium && down ? t ** 1.42 * length
           : t * length
       const u = Math.max(0, Math.min(1, h / length))
       const at = bd.pos.length / 3
@@ -175,11 +178,44 @@ export function buildGreatHall(bd: WonderBuilder, c: CavernPlacement, pal: Biome
           const y = root.y + (down ? -h : h)
           const ripple = ledge ? Math.min(1, h * 3) * 0.09 * Math.sin(3 * angle + phase) : sway * lobes * radius * 0.22
           const lip = floor ? Math.min(length * 0.07, radius * 0.21) * u * (Math.sin(2 * angle + phase) + 0.45 * Math.cos(3 * angle)) : 0
-          vertex(x, y + ripple + lip, z, p, floor ? 0.67 + 0.33 * u : 0.87 + ridges)
+          if (medium && down) {
+            // Both roof rims keep the host skin. Below them the deposit
+            // covers the beds faster than its normal turns away from the roof.
+            // The rock material already takes bedding out with the wet share.
+            const vault = Math.max(0, 1 - u / 0.28) ** 2
+            let lift = 0
+            if (vault) {
+              const host = sample(x, z, p.roof.y, false, 4 * radius) ?? p.roof
+              bd.roots.push(bd.pos.length, host.nx, host.ny, host.nz, 0.8 * vault)
+              lift = (host.y - p.roof.y) * Math.max(0, 1 - u / 0.24) ** 2
+            }
+            vertex(x, y + ripple + lift, z, p, 1 - vault ** 4)
+          } else {
+            const wet = floor ? 0.67 + 0.33 * u : 0.87 + ridges
+            vertex(x, y + ripple + lip, z, p, wet)
+          }
         }
       }
       if (prev >= 0) join(prev, at, n, down)
       prev = at
+    }
+    if (medium && mass) {
+      // Carry the incline of the inner roof rim down each flute. A level
+      // shoulder can otherwise run out through the downhill side of the roof.
+      const rim = cp.pos + last * n * 3
+      for (let i = 0; i < n; i++) {
+        const dy = bd.pos[rim + i * 3 + 1] - p.roof.y
+        for (let j = steps; j < last; j++) {
+          const k = cp.pos + 3 * (j * n + i)
+          const v = Math.max(0, (bd.pos[k + 1] - p.floor.y) / length * 2 - 1)
+          bd.pos[k + 1] += dy * v * v * (3 - 2 * v)
+          if (v > 0.55) {
+            const share = (v - 0.55) / 0.45
+            bd.rockData[k / 3 * 4] *= 1 - share
+            bd.roots.push(k, p.roof.nx, p.roof.ny, p.roof.nz, 0.7 * share)
+          }
+        }
+      }
     }
     if (!column) {
       const tip = vertex(p.x, root.y + (down ? -length - radius * 0.04 : 0.91 * length), p.z, p, 1)
@@ -251,15 +287,23 @@ export function buildGreatHall(bd: WonderBuilder, c: CavernPlacement, pal: Biome
   function curtain(p: Site) {
     const cp = bd.checkpoint()
     const roofs: number[] = []
-    const steps = [76, 44, 19][lod], rows = [9, 6, 4][lod]
+    const spans = [76, 48, 19][lod], rows = [9, 8, 4][lod]
+    // Split just the twelve spans on the broad face. The far lip and
+    // the two returns keep their original samples and silhouette.
+    const steps = medium ? spans + 12 : spans
     const phase = random() * tau
     const angle = axis + Math.atan2(c.dirZ, c.dirX)
     const ux = Math.cos(angle), uz = Math.sin(angle)
     const run = Math.min(a * 0.48, 11)
     const start = bd.pos.length / 3
     for (let i = 0; i <= steps; i++) {
-      const u = i / steps, along = (u - 0.5) * run
-      const fold = tau * (4.15 * u + 0.1 * Math.sin(8 * u)) + phase
+      const span = medium ? i - Math.min(12, Math.max(0, (i - 6) / 2)) : i
+      const u = span / spans, along = (u - 0.5) * run
+      const front = medium && span > 6 && span < 18 ? (span - 6) / 12 : 0
+      const depth = front ? run * 0.031 * Math.sin(Math.PI * front) ** 2 : 0
+      const fold = tau * ((medium ? 3.3 : 4.15) * u + 0.1 * Math.sin(8 * u)) + phase
+      // Limit travel along the joint so successive ribs stay in order.
+      const lean = depth ? -0.25 * Math.cos(fold) : 0
       const pleat = Math.sin(fold) + 0.17 * Math.sin(2 * fold + phase)
       const seam = Math.sin(5 * u + phase) * 0.45 + pleat * 0.11
       const x = p.x + along * ux - seam * uz, z = p.z + along * uz + seam * ux
@@ -269,23 +313,32 @@ export function buildGreatHall(bd: WonderBuilder, c: CavernPlacement, pal: Biome
       // Tuck the ends into the vault. The lobes of the hem echo the
       // deepening folds, with a thin rolled edge along their underside.
       const end = Math.sin(Math.PI * u)
-      const drop = (0.47 + 0.083 * Math.sin(8 * u + phase) + 0.042 * Math.cos(fold + 0.7))
-        * Math.sqrt(end)
+      // The lip runs down the projecting folds in long, uneven tongues.
+      // Feather the two end folds into the ceiling instead of leaving a tab.
+      const drop = medium
+        ? (0.36 + 0.085 * Math.sin(8 * u + phase) + 0.23 * (0.5 + 0.5 * Math.sin(fold + 0.5)) ** 2) * end ** 0.8
+        : (0.47 + 0.083 * Math.sin(8 * u + phase) + 0.042 * Math.cos(fold + 0.7)) * Math.sqrt(end)
       const length = Math.max(0.12, Math.min(roof.y - p.floor.y - 4.45, (roof.y - p.roof.y) * end + p.h * drop))
       for (let j = 0; j <= rows * 2; j++) {
         const t = 1 - Math.abs(j / rows - 1)
-        const v = Math.sin(t * Math.PI / 2)
+        const v = medium ? t * t * (3 - 2 * t) : Math.sin(t * Math.PI / 2)
         const side = Math.sign(j - rows)
         const width = side * (0.28 * (1 - v) ** 8 + 0.07 * (1 - v) + 0.025 + 0.035 * v ** 6)
         const wave = Math.sin(fold + v * 0.53 * Math.cos(u * 7))
-        const off = width + v * (0.49 * wave + 0.18 * pleat) + 0.12 * Math.sin(v * Math.PI) * Math.cos(9 * u)
-        const px = x - off * uz, pz = z + off * ux
+        // Both sides of the smaller folds bend together below the seam.
+        const ripple = depth ? depth * v * Math.sin(tau * 2.75 * front + 0.6 * v) : 0
+        const slide = ripple * lean
+        const off = width + v * ((medium ? 0.75 : 0.49) * wave + 0.18 * pleat) + ripple
+          + (medium ? 0.28 : 0.12) * Math.sin(v * Math.PI) * Math.cos(9 * u)
+        const px = x - off * uz + slide * ux, pz = z + off * ux + slide * uz
         const rim = v < 0.4 ? sample(px, pz, roof.y, false, 2.5) : roof
         if (!rim) { bd.rollback(cp); return }
         if (!v) vertex(px, rim.y + rim.embed, pz, p, 0, rim)
         else {
           const y = roof.y + (rim.y - roof.y) * (1 - v) ** 3 - v * length
-          vertex(px, y, pz, p, 0.78 + 0.22 * v)
+          const rootShare = medium ? Math.max(0, 1 - v / 0.32) : 0
+          if (rootShare) bd.roots.push(bd.pos.length, rim.nx, rim.ny, rim.nz, rootShare)
+          vertex(px, y, pz, p, (0.78 + 0.22 * v) * (1 - rootShare))
         }
         if (i && j) {
           const k = bd.pos.length / 3 - 1, l = k - rows * 2 - 1
@@ -320,7 +373,9 @@ export function buildGreatHall(bd: WonderBuilder, c: CavernPlacement, pal: Biome
     if (pair(p, r, foot, p.h * 0.55 - foot)) pairs++
   }
   let straws = 0
-  for (let i = 0; i < [27, 13, 6][lod]; i++) {
+  // The straws are 5 to 11 cm across. At the bend even the widest
+  // projects to less than two pixels on Medium and Low.
+  for (let i = 0; i < [27, 0, 0][lod]; i++) {
     const p = offset(joint, (i % 2 ? 2.3 : -2.5) + random() * 1.2, inward * (0.72 + random() * 0.48), 0.2)
     if (p && grow(p, 0.038 + random() * 0.044, 0.6 + random() ** 2 * 2.4, 'straw')) straws++
   }

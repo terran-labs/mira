@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { muleDeer } from '../../src/world/creatures/worldFauna/deer'
+import { deerLip } from '../../src/world/creatures/worldFauna/deerSkeleton'
 import { joint, materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
 import { applyCreatureLegs, applyCreaturePose, trunkHeight } from '../../src/world/creatures/rig'
 import { expect, it } from 'vitest'
@@ -33,7 +34,7 @@ it('gives the fawn room when the buck would wait across its path', async () => {
 
 // A family can appear to drink from dry grass, stand in the lake or jump between disconnected paths.
 it.each(SIERRA_SEEDS)('drinks over water on planted hooves in a current Sierra world, seed %i', async seed => {
-  const { world, ground, frame, water } = await deerWorld(seed)
+  const { world, ground, frame, water, open } = await deerWorld(seed)
   // A copied group must keep its reach when placed in the world.
   const plan = planCreatures(world, [homeIn(frame, { ...SIERRA_DEER_FAMILY })])
   const herd = plan.groups[0]
@@ -72,7 +73,7 @@ it.each(SIERRA_SEEDS)('drinks over water on planted hooves in a current Sierra w
       applyCreaturePose(rig, member, pose)
       animate(time, { feed: pose.drink, drink: pose.drink, waterY: water, alert: 0, turn: 0, pace: 0, stride: 0, rest: 0 })
       applyCreatureLegs(rig, member, pose)
-      const lip = root.getObjectByName('Poll')!.localToWorld(new THREE.Vector3(i === 1 ? .245 : .28, -.13, 0))
+      const lip = root.getObjectByName('Poll')!.localToWorld(deerLip(kind))
       const depth = water - ground(lip.x, lip.z)
       expect(depth, kind + ' water under muzzle').toBeGreaterThan(0)
       if (!i) {
@@ -89,11 +90,24 @@ it.each(SIERRA_SEEDS)('drinks over water on planted hooves in a current Sierra w
         expect(clearance, kind + ' sunk hoof').toBeGreaterThanOrEqual(-1e-6)
         expect(clearance, kind + ' floating hoof').toBeLessThanOrEqual(.005)
       }
+      // The longer grazing reach must clear trunks and solid rocks, even when
+      // the body and all four footprints would have room at the stop.
+      const bite = newCreaturePose(4)
+      for (const leg of member.legs) {
+        if (herd.stops[leg.to].activity !== 'graze') continue
+        const then = leg.start + leg.pre + leg.move + leg.post + 3 - herd.phase
+        creaturePose(plan, 0, i, then, ground, bite)
+        if (!bite.graze) continue
+        applyCreaturePose(rig, member, bite)
+        animate(then, { feed: bite.graze, alert: 0, turn: 0, pace: 0, stride: 0, rest: 0 })
+        const muzzle = root.getObjectByName('Poll')!.localToWorld(deerLip(kind))
+        expect(open(muzzle.x, muzzle.z, .05 * member.spec.scale), kind + ' muzzle inside an obstacle').toBe(true)
+      }
     }
   } finally { batch.dispose(); palette.dispose() }
 })
 
-// Without a suitable bank the deer must browse, with no drinking step or detour.
+// Without a suitable bank the deer must browse, in the same stance as on grass, without a detour.
 it('grazes on the original round when the shore is too shallow to drink from', () => {
   const world = { seed: 5, water: 0, ground: (_x: number, z: number) => .04 * (z + 18) }
   const family = homeIn(identityFaunaFrame(), SIERRA_DEER_FAMILY)
@@ -104,7 +118,9 @@ it('grazes on the original round when the shore is too shallow to drink from', (
   expect(herd.stops).toEqual(old.stops.map(s => s.activity === 'drink' ? { ...s, activity: 'graze' } : s))
   for (const [i, member] of herd.members.entries()) {
     const leg = member.legs.find(l => l.to === stop)!
-    expect(leg.path.ahead).toBeUndefined()
+    const grass = member.legs.find(l => l.to !== stop && herd.stops[l.to].activity === 'graze')!
+    expect(leg.path.ahead).toEqual(grass.path.ahead)
+    expect(leg.path.ahead).toBeDefined()
     const pose = newCreaturePose(4)
     const time = leg.start + leg.pre + leg.move + leg.post + 3 - herd.phase
     creaturePose(plan, 0, i, time, world.ground, pose)

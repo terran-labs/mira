@@ -35,7 +35,7 @@ import { forestOccupancy } from './forest'
 import type { TerrainData } from './generate'
 import { sameValue, type GroundTiles } from './groundTiles'
 import { snowKey } from './snowKey'
-import { laidOnce, madeGround, settled } from './madeGround'
+import { asLaid, laidOnce, madeGround, settled } from './madeGround'
 import { hash2, lerp, subSeed } from './noise'
 import { weatheredGranite } from './graniteBoulders/weathered'
 import { graniteMaterial } from './graniteBoulders/surface'
@@ -48,7 +48,7 @@ import { sierraBasinFrame } from './glacialBasinFrame'
 import { recordSierraErraticContacts } from './sceneryFootprints'
 import { sierraPad, sierraWorldPoint } from './forestLayout'
 import { ShoreBoulders, type GraniteInstance } from './ShoreBoulders'
-import { arrivalLaneClears, shoreBoulderSteps } from './shoreBoulderLayout'
+import { arrivalLaneClears, shoreBoulderSteps, type ShoreBoulder } from './shoreBoulderLayout'
 import { drain, type SliceStep } from '../../core/sliced'
 import { hasBasaltRegolith, hasGlacialBasin } from './worldTraits'
 
@@ -127,7 +127,7 @@ export const glacialErraticClearsArrival = arrivalLaneClears
 
 /** A glacial basin's erratic boulders, on its ground as it now is (madeGround.ts). */
 export function plantGlacialErratics(data: TerrainData, now: HeightSampler): MarsRock[] {
-  return settled(now, laidOnce(now, 'erratics', () => layGlacialErratics(data.made ?? data, madeGround(now))), ROAD_FLAT_HALF + 3.2)
+  return settled(now, 'erratics', laidOnce(now, 'erratics', () => layGlacialErratics(data.made ?? data, madeGround(now))), ROAD_FLAT_HALF + 3.2)
 }
 
 /** Deterministic glacial erratic boulder placement for glacial basins, after forest & structures. */
@@ -433,6 +433,13 @@ export class MarsRocks implements System {
     return mat
   }
 
+  /** The original obstacle discs before a player moved the ground beneath them. */
+  *originalObstacles() {
+    if (!this.laid) return
+    for (const rock of asLaid(this.laid.rocks)) if (rock.solid) yield { x: rock.x, z: rock.z, radius: rock.radius + .45 }
+    for (const stone of asLaid(this.laid.stones)) if (stone.solid) yield { x: stone.x, z: stone.z, radius: stone.radius + .3 }
+  }
+
   /** Large solid rocks for bot navigation and obstacle avoidance. */
   obstacles(): readonly TerrainStaticObstacle[] {
     return this.solidObstaclesList
@@ -455,7 +462,11 @@ export class MarsRocks implements System {
     drain(this.rebuildSteps(changed))
   }
 
-  *rebuildSteps(changed: GroundTiles | null = null): Generator<SliceStep, void> {
+  /**
+   * `inPlace`: somebody is watching. Only the search for their places is taken in pieces then: the old rocks stand,
+   * solid as they were, until the new ones take their place in one step.
+   */
+  *rebuildSteps(changed: GroundTiles | null = null, inPlace = false): Generator<SliceStep, void> {
     if (this.disposed) return
     const data = this.sampler.data
     const recipe = DEFAULT_ROCK_RECIPES.find((r) => r.matches(data))
@@ -465,7 +476,16 @@ export class MarsRocks implements System {
     const laid = { rocks, stones, recipe: recipe?.groupName, snow: snowKey(data) }
     if (changed && this.laid && this.size === data.size && sameValue(this.laid, laid, true)
       && ![...rocks, ...stones].some(r => changed.touches(r.x, r.z, r.radius + 8))) return
-    this.clear(!!changed)
+    const making = this.makeSteps(data, recipe, rocks, stones, laid, !!changed)
+    if (!inPlace) { yield* making; return }
+    yield
+    if (!this.disposed) drain(making)
+  }
+
+  /** Take away the rocks that stand and make these. */
+  private *makeSteps(data: TerrainData, recipe: TerrainRockRecipe | undefined, rocks: MarsRock[], stones: readonly ShoreBoulder[],
+    laid: NonNullable<MarsRocks['laid']>, reshape: boolean): Generator<SliceStep, void> {
+    this.clear(reshape)
     this.laid = laid
     this.size = data.size
     this.lastCamX = NaN

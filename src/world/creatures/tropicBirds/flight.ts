@@ -25,6 +25,13 @@ export const gliders = 3
 const ovals = [[10, 6], [11, 6.5], [10.5, 6.2]] as const
 /** Seconds a round, the same for all, so that they keep their distance and one is always on its way in. */
 const round = 12.6
+/** The fastest any of them sinks on its round, metres a second. */
+export const sinking = 1.5 * turn / round
+/** The most a bird may stand over its round as it comes in, metres: past the top of a picture that looks 18 degrees up. */
+export const entryHeight = 45
+/** How fast a bird still `over` metres above its round comes down onto it, metres a second, while the round itself rises at
+ * `vy`. The two together never sink faster than the round does, and over the last 3 m the bird slows to stop on it. */
+export const descent = (over: number, vy: number) => (sinking + vy) * Math.min(1, Math.sqrt(over / 3))
 /** How far each leans over on the near half, radians: 35 degrees. Level, a phone sees its wings almost edge on, thinner
  * than one pixel, and the bird turns into a pale stroke. Leaning, it shows the whole dark underside. */
 export const lean = .61

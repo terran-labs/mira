@@ -95,7 +95,7 @@ export function bakeFireImpostors(
 
   const normals = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide })
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  normals.colorNode = vec3(octEncode(attribute('normal', 'vec3')).mul(0.5).add(0.5) as any, attribute('leaf', 'float'))
+  normals.colorNode = vec3(octEncode(attribute('normal', 'vec3')).mul(0.5).add(0.5) as any, attribute('leafWarmth', 'vec2').x)
   normals.opacityNode = texture(sprays, uv()).a
   normals.alphaTest = CONIFER_ALPHA_CUTOFF
   if (lights) normals.outputNode = vec4(output.rgb, lights)

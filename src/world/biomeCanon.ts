@@ -110,10 +110,14 @@ export type FaunaFeatureId =
   | 'fauna:alpine-sky'
   | 'fauna:alpine-bigfoot'
   | 'fauna:alpine-elk'
+  | 'fauna:alpine-black-bears'
+  | 'fauna:golden-trout'
   | 'fauna:glacial-residents'
   | 'fauna:glacial-ice'
   | 'fauna:volcanic-cast'
   | 'fauna:fire-glass-birds'
+  | 'fauna:desert-flamingos'
+  | 'fauna:dew-carriers'
   | 'fauna:drylands-cast'
   | 'fauna:mire-cast'
   | 'fauna:mire-geckos'
@@ -122,6 +126,7 @@ export type FaunaFeatureId =
   | 'fauna:waft'
   | 'fauna:tropic-sea'
   | 'fauna:tropic-shore-birds'
+  | 'fauna:monk-seals'
   | 'fauna:abyssal-fauna'
   | 'fauna:whale-sharks'
   | 'fauna:space-crabs'
@@ -270,6 +275,8 @@ export const BIOME_CANON: Readonly<Record<RecipeId, BiomeCanonRow>> = {
       'flora:seabed-marine-flora',
     ]),
     fauna: set([
+      'fauna:desert-flamingos',
+      'fauna:dew-carriers',
       'fauna:drylands-cast',
       'fauna:abyssal-fauna',
       'fauna:whale-sharks',
@@ -322,6 +329,8 @@ export const BIOME_CANON: Readonly<Record<RecipeId, BiomeCanonRow>> = {
       'fauna:alpine-sky',
       'fauna:alpine-bigfoot',
       'fauna:alpine-elk',
+      'fauna:alpine-black-bears',
+      'fauna:golden-trout',
       'fauna:abyssal-fauna',
       'fauna:whale-sharks',
       'fauna:space-crabs',
@@ -373,6 +382,7 @@ export const BIOME_CANON: Readonly<Record<RecipeId, BiomeCanonRow>> = {
     fauna: set([
       'fauna:tropic-sea',
       'fauna:tropic-shore-birds',
+      'fauna:monk-seals',
       'fauna:abyssal-fauna',
       'fauna:whale-sharks',
       'fauna:space-crabs',
@@ -848,7 +858,7 @@ export function localHabitatSuitability(
     return { suitable: true, reason: 'mild liquid marine ocean' }
   }
 
-  if (feature === 'fauna:freshwater-shoals' || feature === 'flora:seabed-freshwater-flora') {
+  if (feature === 'fauna:freshwater-shoals' || feature === 'fauna:golden-trout' || feature === 'flora:seabed-freshwater-flora') {
     if (probe.bodyClass !== 'freshwater-lake' && probe.bodyClass !== 'river') {
       return { suitable: false, reason: 'requires freshwater lake or river' }
     }
@@ -989,7 +999,12 @@ export function defaultCanonPolicy(
       if (ctx.dry || !ctx.freshwater || ctx.seaFrozen) return false
       break
 
+    case 'fauna:golden-trout':
+      if (!ctx.sierra || ctx.alpineRev < 2 || !ctx.freshwater || ctx.dry || ctx.seaFrozen) return false
+      break
+
     case 'fauna:alpine-elk':
+    case 'fauna:alpine-black-bears':
       if (!ctx.sierra || ctx.dry) return false
       break
 
@@ -1004,6 +1019,8 @@ export function defaultCanonPolicy(
       if (ctx.dry || ctx.kind !== KIND_VOLCANIC) return false
       break
 
+    case 'fauna:desert-flamingos':
+    case 'fauna:dew-carriers':
     case 'fauna:mire-cast':
     case 'fauna:mire-geckos':
     case 'fauna:waft':
@@ -1012,6 +1029,7 @@ export function defaultCanonPolicy(
 
     case 'fauna:tropic-sea':
     case 'fauna:tropic-shore-birds':
+    case 'fauna:monk-seals':
       if (ctx.dry || ctx.landlocked || ctx.freshwater || ctx.marsOceans || !ctx.hasLiquidWaterSea) return false
       break
 
@@ -1183,19 +1201,25 @@ export const CANON_CAST_FEATURES: Readonly<Record<string, FaunaFeatureId>> = {
   'alpine-sky': 'fauna:alpine-sky',
   'alpine-bigfoot': 'fauna:alpine-bigfoot',
   'alpine-elk': 'fauna:alpine-elk',
+  'alpine-goats': 'fauna:alpine-valley-fauna',
+  'golden-trout': 'fauna:golden-trout',
   'glacial-residents': 'fauna:glacial-residents',
   'glacial-ice': 'fauna:glacial-ice',
   'volcanic-cast': 'fauna:volcanic-cast',
   'fire-glass-birds': 'fauna:fire-glass-birds',
   'drylands-cast': 'fauna:drylands-cast',
+  'desert-flamingos': 'fauna:desert-flamingos',
+  'dew-carriers': 'fauna:dew-carriers',
   'desert-lizards': 'fauna:drylands-cast',
   'mire-cast': 'fauna:mire-cast',
   manatees: 'fauna:mire-cast',
+  'mire-water-life': 'fauna:mire-cast',
   'ares-cast': 'fauna:ares-cast',
   chime: 'fauna:chime',
   waft: 'fauna:waft',
   'tropic-sea': 'fauna:tropic-sea',
   'tropic-shore-birds': 'fauna:tropic-shore-birds',
+  'monk-seals': 'fauna:monk-seals',
 }
 
 /** Complete list of all canonical feature IDs enforced by the Biome Canon Registry. */
@@ -1239,10 +1263,14 @@ export const ALL_CANON_FEATURES: readonly BiomeCanonFeatureId[] = [
   'fauna:alpine-sky',
   'fauna:alpine-bigfoot',
   'fauna:alpine-elk',
+  'fauna:alpine-black-bears',
+  'fauna:golden-trout',
   'fauna:glacial-residents',
   'fauna:glacial-ice',
   'fauna:volcanic-cast',
   'fauna:fire-glass-birds',
+  'fauna:desert-flamingos',
+  'fauna:dew-carriers',
   'fauna:drylands-cast',
   'fauna:mire-cast',
   'fauna:mire-geckos',
@@ -1251,6 +1279,7 @@ export const ALL_CANON_FEATURES: readonly BiomeCanonFeatureId[] = [
   'fauna:waft',
   'fauna:tropic-sea',
   'fauna:tropic-shore-birds',
+  'fauna:monk-seals',
   'fauna:abyssal-fauna',
   'fauna:whale-sharks',
   'fauna:space-crabs',

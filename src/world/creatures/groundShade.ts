@@ -29,6 +29,24 @@ const LIFT = .012
 /** How dark the ground gets right under a body that lies on it. */
 const DARKEST = .42
 
+/**
+ * How much of its daylight colour painted shade keeps at this hour. It is painted, not lit: as bright at night as by day, it
+ * was lighter than the rock it lay on, and every hoof stood in a faint orange glow (25 December 2026).
+ */
+export const shadeKeeps = () => 1 - .95 * Math.max(0, Math.min(1, skyAccessLight.night || 0))
+
+/** What the shade under a hoof or a paw is drawn with, on a `shadeGeometry`. */
+export function footShade(mobile: boolean): THREE.MeshBasicNodeMaterial {
+  const material = scenery(new THREE.MeshBasicNodeMaterial({
+    name: 'Foot shade', vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
+  }), mobile)
+  material.colorNode = vec3(uniform(shadeKeeps()).onFrameUpdate(shadeKeeps) as N)
+  return material
+}
+
+/** What shade is painted with, linear: a warm near black. */
+export const SHADE = [.037, .023, .013] as const
+
 /** A unit disc, dark in the middle and clear at its edge: by default the falloff a deer's hoof wants. */
 export function shadeGeometry(fall = (r: number) => .3*(1-r*r)**2) {
   const points: number[] = [], colors: number[] = [], indices: number[] = []
@@ -38,7 +56,7 @@ export function shadeGeometry(fall = (r: number) => .3*(1-r*r)**2) {
     for (let j = 0; j < segments; j++) {
       const a = j*Math.PI*2/segments
       points.push(r*Math.cos(a),0,r*Math.sin(a))
-      colors.push(.037,.023,.013,fall(r))
+      colors.push(...SHADE, fall(r))
       if (i) {
         const n = segments*i+j, next = segments*i+(j+1)%segments
         indices.push(n-segments,next,n,next,n-segments,next-segments)
@@ -129,10 +147,10 @@ export class GroundShade {
   private shown = 0
 
   /** `veiled`: the shade goes as the night's own lights come up, as under the octopuses. */
-  constructor(private plans: readonly (Footprint | undefined)[], private readonly ground: Ground, mobile: boolean, veiled = false) {
+  constructor(private plans: readonly (Footprint | undefined)[], private readonly ground: Ground, mobile: boolean, veiled = false, footprint?: THREE.BufferGeometry) {
     // The middle of the disc is hidden by the body itself. What is seen is the ground about its edge, three
     // quarters of the way out, so the shade is still a third as dark there.
-    const geometry = shadeGeometry(r => DARKEST * (1 - r * r) ** 1.25), n = Math.max(1, Math.ceil(plans.length / ROOM)) * ROOM
+    const geometry = footprint ?? shadeGeometry(r => DARKEST * (1 - r * r) ** 1.25), n = Math.max(1, Math.ceil(plans.length / ROOM)) * ROOM
     this.dark = new THREE.InstancedBufferAttribute(new Float32Array(n), 1).setUsage(THREE.StreamDrawUsage)
     geometry.setAttribute('aShade', this.dark)
     const material = keepsake(veiled ? 'veiled ground shade' : 'ground shade', () => {
@@ -141,7 +159,7 @@ export class GroundShade {
       }), mobile)
       const strength: N = uniform(faunaShade.value).onFrameUpdate(() => faunaShade.value)
       // The shade is painted. Dim its colour with the snow at night, as for the polar bears.
-      const light: N = uniform(1).onFrameUpdate(() => 1 - .95 * skyAccessLight.night)
+      const light: N = uniform(shadeKeeps()).onFrameUpdate(shadeKeeps)
       const skin: N = vertexColor()
       made.colorNode = vec3(skin.rgb).mul(light)
       // In every shade, though only some are veiled, so that one shader draws them all.

@@ -54,6 +54,8 @@ interface Row {
   by?: string
   /** Made on this page: this player's even when a room that restarted has forgotten who they are. */
   own?: true
+  /** A friend's that this player had taken away, on its way back by an undo. The room gives it to them again. */
+  theirs?: boolean
   item: BuildItem
   wire: unknown
   text: string
@@ -316,11 +318,11 @@ export class RoomBuild {
     }
     if (sent) {
       if (sent.adds.length) this.mineA = msg.a
-      sent.adds.forEach((row, i) => { row.n = msg.n + i; row.a = msg.a })
+      sent.adds.forEach((row, i) => { row.n = msg.n + i; row.a = msg.as?.[i] ?? msg.a })
       for (const row of sent.drops) { h.drops.delete(row); this.dropped.add(row.n) }
       this.answered(half)
     } else if (msg.add.length) {
-      const rows = msg.add.map((d, i) => this.row(half, msg.n + i, msg.a, d, buildText(half, d)))
+      const rows = msg.add.map((d, i) => this.row(half, msg.n + i, msg.as?.[i] ?? msg.a, d, buildText(half, d)))
       const at = h.rows.findIndex(r => !r.n)
       h.rows.splice(at < 0 ? h.rows.length : at, 0, ...rows)
     }
@@ -513,7 +515,9 @@ export class RoomBuild {
     for (const item of fresh) {
       const wire = wireOf(half, item)
       if (wire === undefined) continue
-      const row = this.row(half, 0, this.mineA, wire, buildText(half, wire), this.rowBy.has(item) ? item : undefined, by?.(item))
+      const was = this.rowBy.get(item)
+      const row = this.row(half, 0, this.mineA, wire, buildText(half, wire), was && item, by?.(item))
+      row.theirs = was && was.a > 0 && was.a !== this.mineA
       if (row.by === undefined) row.own = true
       h.rows.push(row)
     }
@@ -548,7 +552,7 @@ export class RoomBuild {
     if (h.next > now) { again(h.next - now); return }
     h.next = now + SEND_GAP_MS
     const q = ++this.seq
-    const whole = this.isBuilder && !h.edits && (!this.begun || adds.length > WHOLE_ABOVE || adds.some(r => r.by !== undefined)) && !this.others(half)
+    const whole = this.isBuilder && !h.edits && (!this.begun || adds.length > WHOLE_ABOVE || adds.some(r => r.by !== undefined)) && !this.others(half) && !(this.begun && adds.some(r => r.theirs))
     if (whole) this.sendWhole(half, q, now)
     // On their own: a refusal of something new must not take what has only been lifted with it.
     else if (lifts.length) this.sendLifts(half, q, now, lifts)

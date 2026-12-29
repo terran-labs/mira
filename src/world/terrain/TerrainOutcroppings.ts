@@ -19,18 +19,21 @@ import type { System } from '../../core/Game'
 import { effectiveFarObjectCap } from '../../core/captureLimits'
 import { resolvedQualityProfile } from '../../core/quality'
 import { retire } from '../../core/retire'
-import { nearestImage, wrapDelta } from '../../../shared/wrap'
+import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
+import { inArchClearing } from '../arch/archClearing'
+import type { ArchSite } from '../arch/contract'
 import { horizonState, markStaticCurveTree, overHorizon } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
 import type { TerrainStaticObstacle } from '../Terrain'
 import type { TerrainData } from './generate'
 import { sameValue, type GroundTiles } from './groundTiles'
-import { asLaid, someOf } from './madeGround'
+import { asLaid, laidOnceSteps, madeWorld, someOf } from './madeGround'
 import { HeightSampler } from './sampler'
 import { snowKey } from './snowKey'
 import { type CavityField, cachedShade } from './cavity'
 import { wideSkyOn } from '../weather/skyReach'
 import { MAX_PIECES, planBands } from './alpineCliffs/bands'
+import { CliffRock } from './alpineCliffs/cliffRock'
 import { ShoreBoulders, type GraniteInstance } from './ShoreBoulders'
 import { graniteSurface, graniteCollider } from './graniteBoulders/collision'
 import { rockShell, type RockShell } from './graniteBoulders/rockShell'
@@ -104,6 +107,19 @@ export interface OutcropRecipe {
   /** A second shell on the same grid and attributes, for pieces marked `variant` (#1033). Built only when a world has one. */
   buildVariantGeometry?(lod: OutcropArchetype, mobile: boolean): THREE.BufferGeometry
   createMaterial(mobile: boolean): OutcropMaterialBundle
+}
+
+/** The outcroppings that stand clear of the world arch's plinth and the corridor through it (#993). */
+export function outsideArchClearing<T extends Pick<TerrainOutcropping, 'x' | 'z' | 'sx' | 'sz' | 'radius'>>(items: T[], site: ArchSite, size: number, gone?: Set<string>): T[] {
+  const px = site.pose.p[0], pz = site.pose.p[2]
+  // Apply the same clearing to the original cliffs, including any a player has since built over.
+  return someOf(items, it => {
+    // A cliff wall reaches as far as its longer side; a boulder as far as its radius.
+    const reach = Math.max(it.radius, Math.max(it.sx, it.sz) * 0.56)
+    if (!inArchClearing(site, wrapCoord(it.x - px, size), wrapCoord(it.z - pz, size), reach)) return true
+    gone?.add(at(it))
+    return false
+  })
 }
 
 export interface OutcropStats {
@@ -195,7 +211,24 @@ const touched = (it: TerrainOutcropping, changed: GroundTiles) => changed.touche
 const stonesStand = (lie: readonly GraniteInstance[], next: readonly GraniteInstance[], changed: GroundTiles) =>
   sameValue(lie, next, true) && !next.some(s => changed.touches(s.x, s.z, s.radius + 8))
 
+const obstacleRadius = (it: TerrainOutcropping, single: boolean) =>
+  single ? it.radius : it.archetype <= 1 ? Math.max(2.5, Math.min(it.sx, it.sz) * 0.56) : it.radius * 0.88 + 0.6
+
+function drawnOver(items: readonly TerrainOutcropping[], talus: readonly GraniteInstance[], size: number, x: number, z: number, radius: number): boolean {
+  for (const it of items) {
+    const dx = wrapDelta(x, it.x, size), dz = wrapDelta(z, it.z, size), s = Math.sin(it.yaw), c = Math.cos(it.yaw)
+    if (((dx * c - dz * s) / (it.sx + radius)) ** 2 + ((dx * s + dz * c) / (it.sz + radius)) ** 2 < 1) return true
+  }
+  return talus.some(stone => wrapDelta(x, stone.x, size) ** 2 + wrapDelta(z, stone.z, size) ** 2 < (stone.radius + radius) ** 2)
+}
+
 export class TerrainOutcroppings implements System {
+  /** The cliff plan on the unedited mountain. Only needed after a player shapes the ground. */
+  original?: {
+    obstacles: { x: number; z: number; radius: number }[]
+    drawnOver(x: number, z: number, radius: number): boolean
+    rockOver(x: number, z: number, radius: number): boolean
+  }
   readonly group = new THREE.Group()
   private readonly recipeAssets = new Map<string, RecipeAssets>()
   private activeRecipe: OutcropRecipe | null = null
@@ -212,6 +245,8 @@ export class TerrainOutcroppings implements System {
   /** The talus as drawn, collided and listed for bots: one array feeds all three (#821). */
   talusStones: readonly GraniteInstance[] = []
   private cliffView: CliffView | null = null
+  /** The rock of the walls, and of the meadow knobs in their own shell, as rockOver() last worked it out. */
+  private cliffRock: { of: readonly TerrainOutcropping[]; shells: readonly CliffRock[] } | null = null
   /** What the cliffs' feet took from the land's baked shade, for `relight`. */
   private contacts: { data: HeightSampler['data']; items: readonly TerrainOutcropping[]; shell: THREE.BufferGeometry; variantShell?: THREE.BufferGeometry; bundle: OutcropMaterialBundle; shade: CavityField } | null = null
   private solidSpecs: SolidOutcropSpec[] = []
@@ -288,13 +323,19 @@ export class TerrainOutcroppings implements System {
    * round, about half its width; this is its whole footprint, long side along the cliff. Asked while planning only.
    */
   drawnOver(x: number, z: number, radius: number): boolean {
-    const size = this.size
-    for (const batch of this.batches) for (const it of batch.items) {
-      const dx = wrapDelta(x, it.x, size), dz = wrapDelta(z, it.z, size), s = Math.sin(it.yaw), c = Math.cos(it.yaw)
-      if (((dx * c - dz * s) / (it.sx + radius)) ** 2 + ((dx * s + dz * c) / (it.sz + radius)) ** 2 < 1) return true
+    return drawnOver(this.items, this.talusStones, this.size, x, z, radius)
+  }
+
+  /** Whether a cliff's rock stands above the ground within `r` of a spot: all of it, where obstacles() has a circle in the middle (#820). */
+  rockOver(x: number, z: number, r: number): boolean {
+    if (!this.cliffView) return false // Only Alpine has these cliffs.
+    const { items } = this
+    // Made when first asked about a list, so whatever lays the cliffs out anew need not remember it.
+    if (this.cliffRock?.of !== items) {
+      const shell = (batch: number, those: TerrainOutcropping[]) => those.length ? [new CliffRock(those, this.batches[batch].mesh.geometry, this.sampler)] : []
+      this.cliffRock = { of: items, shells: [...shell(0, items.filter(it => !it.variant)), ...shell(4, items.filter(it => it.variant))] }
     }
-    for (const stone of this.talusStones) if (wrapDelta(x, stone.x, size) ** 2 + wrapDelta(z, stone.z, size) ** 2 < (stone.radius + radius) ** 2) return true
-    return false
+    return this.cliffRock.shells.some(rock => rock.over(x, z, r))
   }
 
   /**
@@ -419,25 +460,51 @@ export class TerrainOutcroppings implements System {
     const bands = recipe?.buttresses === 'bands'
     const anchors = recipe ? prepared?.items ?? (yield* recipe.plant(data, this.sampler)) : []
     yield
-    const { standing: items, planned } = bands ? planBands(this.sampler, anchors) : { standing: anchors, planned: anchors }
+    const { standing, planned } = bands ? planBands(this.sampler, anchors) : { standing: anchors, planned: anchors }
+    // The world arch (#993) keeps its plinth and corridor. Absent while `world.arch` is off: the same list. A cliff it
+    // takes keeps its place in the plan, as any that is left out does, and no loose rock is planted on the arch's ground.
+    const gone = data.worldArch && bands ? new Set<string>() : undefined
+    const items = data.worldArch ? outsideArchClearing(standing, data.worldArch, data.size, gone) : standing
     yield
-    const assets = recipe && items.length ? this.ensureRecipeAssets(recipe) : null
+    const assets = recipe && (items.length || (bands && asLaid(items).length)) ? this.ensureRecipeAssets(recipe) : null
     const variants = bands && assets ? yield* this.variantShellSteps(recipe, assets, items) : null
     const knobs = variants ? someOf(items, it => !!it.variant) : [], walls = variants ? someOf(items, it => !it.variant) : items
     /** What is left of some stones once those buried in a wall or a knob are out. */
-    const clearOfCliffs = function* (stones: GraniteInstance[]): Generator<SliceStep, GraniteInstance[]> {
+    const clearOfCliffs = function* (stones: readonly GraniteInstance[], fixed = false): Generator<SliceStep, GraniteInstance[]> {
       yield
-      const left = yield* outsideCliffsSteps(stones, walls, assets!.geometries[0], data.size)
+      const left = yield* outsideCliffsSteps(stones, fixed ? asLaid(walls) : walls, assets!.geometries[0], data.size)
       yield
-      return variants ? yield* outsideCliffsSteps(left, knobs, variants[0], data.size) : left
+      return variants ? yield* outsideCliffsSteps(left, fixed ? asLaid(knobs) : knobs, variants[0], data.size) : left
     }
     // Planted, then cleared of stones buried in any cliff (#821); survivors keep their poses. Planted from the
     // whole plan: only so many cliffs get stones, and one left out would pass its turn to another, whose new
     // boulders could land on a vehicle parked in a saved world (#1169).
-    const debris = bands && assets ? yield* clearOfCliffs(yield* plantTalusSteps(data, this.sampler, planned)) : []
+    const talus = bands && assets ? yield* plantTalusSteps(data, this.sampler, planned, gone) : []
+    const debris = bands && assets ? yield* clearOfCliffs(talus) : []
     yield
     // A knob's own scree (#1033), kept out of the rock of every wall and knob.
-    const scree = variants ? yield* clearOfCliffs(plantKnobAprons(data, this.sampler, knobs, knobScreeShare.value)) : []
+    const aprons = variants ? plantKnobAprons(data, this.sampler, knobs, knobScreeShare.value) : []
+    const scree = variants ? yield* clearOfCliffs(aprons) : []
+    // Capture before adopt() combines old and new sites. A stone buried in the original wall
+    // must stay out of the original obstacle list even if the wall has since disappeared.
+    const ground = data.made && bands && assets ? madeWorld(this.sampler) : undefined
+    this.original = ground && assets ? yield* laidOnceSteps(this.sampler, `animal cliffs ${planned.length} ${knobScreeShare.value}`, function* () {
+      const cliffs = asLaid(items), originalWalls = asLaid(walls), originalKnobs = asLaid(knobs)
+      const loose = yield* clearOfCliffs(asLaid(talus), true)
+      const apron = variants ? yield* clearOfCliffs(asLaid(aprons), true) : []
+      const obstacles = cliffs.filter(it => it.solid).map(it => ({ x: it.x, z: it.z, radius: obstacleRadius(it, false) }))
+      for (const stone of [...apron, ...loose]) if (stone.solid) obstacles.push({ x: stone.x, z: stone.z, radius: stone.radius })
+      let shells: CliffRock[] | undefined
+      return {
+        obstacles,
+        drawnOver: (x: number, z: number, r: number) => drawnOver(cliffs, loose, ground.data.size, x, z, r),
+        rockOver(x: number, z: number, r: number) {
+          shells ??= [new CliffRock(originalWalls, assets.geometries[0], ground),
+            ...(variants ? [new CliffRock(originalKnobs, variants[0], ground)] : [])]
+          return shells.some(rock => rock.over(x, z, r))
+        },
+      }
+    }) : undefined
     const snow = snowKey(data)
     const kept = changed && recipe === this.activeRecipe && data.size === this.size && snow === this.snow ? changed : null
     if (kept && this.stands(items, debris, scree, kept)) {
@@ -456,7 +523,16 @@ export class TerrainOutcroppings implements System {
       return
     }
     // A wall fitted to its ground is cut before anything comes down.
-    const levels = recipe && fitsSites(recipe) ? prepared?.levels ?? (yield* fitSites(recipe, this.sampler, items)) : undefined
+    let levels = recipe && fitsSites(recipe) ? prepared?.levels ?? (yield* fitSites(recipe, this.sampler, items)) : undefined
+    // The arch is seated after preparation. Each fitted shell belongs to the site at the same index.
+    if (prepared && levels && items.length !== prepared.items.length) {
+      const keptSites = new Set(items)
+      levels = levels.map(level => level.filter((shell, i) => {
+        if (keptSites.has(prepared.items[i])) return true
+        shell.dispose()
+        return false
+      }))
+    }
     const raised = this.raise({ data, recipe, items, debris, scree, assets, variants, snow, levels }, !!kept)
     if (inView) drain(raised)
     else yield* raised
@@ -601,7 +677,7 @@ export class TerrainOutcroppings implements System {
     const single = this.activeRecipe?.buttresses === 'single'
     for (const [i, it] of items.entries()) if (it.solid) {
       stand(it, it.variant && variants ? variants[0] : shellOf(it, i))
-      const radius = single ? it.radius : it.archetype <= 1 ? Math.max(2.5, Math.min(it.sx, it.sz) * 0.56) : it.radius * 0.88 + 0.6
+      const radius = obstacleRadius(it, single)
       this.solidObstaclesList.push({ x: it.x, z: it.z, radius, topY: it.topY })
     }
     for (const [stones, drawer] of [[this.knobStones, this.knobScree], [this.talusStones, this.talus]] as const) {
@@ -1038,7 +1114,7 @@ export class TerrainOutcroppings implements System {
     this.items = []
     this.knobScree?.clear(keepStones)
     this.knobStones = []
-    this.cliffView = null
+    this.cliffView = this.cliffRock = null
     this.contacts = null
     for (let i = 0; i < this.solidSpecs.length; i++) {
       const c = this.solidSpecs[i].collider

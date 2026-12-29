@@ -269,14 +269,18 @@ export function fitFeaturedSite(
     applySiteGrade(graded, grade)
     return !!at && groundFromPad(graded, sea)(at.x, at.z)
   }
-  const seat = (core: SpaceBasePlan, placed: NonNullable<ReturnType<typeof planDistrictSite>>, yaw: number, joined: boolean) => {
+  const seat = (
+    core: SpaceBasePlan, placed: NonNullable<ReturnType<typeof planDistrictSite>>, yaw: number, joined: boolean,
+    /** Set for a district the wider search placed: where the base alone would have stood without it, if anywhere. */
+    instead?: readonly { x: number; z: number; r: number }[],
+  ) => {
     const { cx: x, cz: z, y } = placed.grade
     applySiteGrade(data, placed.grade)
     const plan: SpaceBasePlan = {
       ...placed.plan,
       avenueTerrainGrid: { baseX: x + data.size / 2, baseZ: z + data.size / 2, yaw, cell: data.cell },
     }
-    return { data, sampler, core, plan, x, y, z, yaw, grade: placed.grade, spots: placed.spots, joined, terrace: undefined as { x: number; z: number; r: number } | undefined }
+    return { data, sampler, core, plan, x, y, z, yaw, grade: placed.grade, spots: placed.spots, joined, instead, terrace: undefined as { x: number; z: number; r: number } | undefined }
   }
   /** The same base, with its landing on a terrace of its own that looks out to sea, where one is to be had (#1251). */
   const facingSea = (seated: ReturnType<typeof seat>): ReturnType<typeof seat> => {
@@ -365,6 +369,7 @@ export function fitFeaturedSite(
   // seeks a long view, not level ground.
   if ((!best || best.rank < 2 || !best.args[3]) && !line) {
     const reach = reachHere(), flat = regularCore ?? gradedCourt(buildArrivalCourtPlan(look, seed, () => 0))
+    const alone = best?.args[1], instead = alone ? [{ x: alone.grade.cx, z: alone.grade.cz, r: Math.max(alone.grade.radius, alone.plan.footprintRadius) }] : []
     let past = -1
     for (const { x, z, yaw } of broadPoses(sampler, flat, design, shelvesHere(), clear, reach, working)) {
       if (past >= 0 && ++past > OPEN_SHELVES) break
@@ -373,10 +378,10 @@ export function fitFeaturedSite(
       if (!planSiteGrade(sampler, core, x, z, y, yaw, plinth, clear)) continue
       const placed = planDistrictSite(sampler, core, expand, x, z, y, yaw, plinth, clear, reach, opens)
       if (!placed?.grade.lanes.length || !clearOf(core, x, z, yaw) || !joins(placed)) continue
-      if (placed.open) return seat(core, placed, yaw, true)
+      if (placed.open) return seat(core, placed, yaw, true, instead)
       past = Math.max(past, 0)
       // A district is not worth an open landing the base alone already has, unless nobody can drive to that one.
-      if (!best?.rank || !best.args[3]) offer(false, true, core, placed, yaw, true)
+      if (!best?.rank || !best.args[3]) offer(false, true, core, placed, yaw, true, instead)
     }
     // Nothing that wheels can reach. A steep planet's own roads and water fill its level valley floors, and three ways up
     // at once found no room there: of 55 Alpine worlds 9 had no base and 7 one that nobody could drive to (27 December

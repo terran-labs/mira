@@ -1,7 +1,8 @@
-/** One forest walker, with every distance and both materials built on entry. */
+/** The forest walker is ready on entry. His hollow can follow the search in play. */
 import * as THREE from 'three/webgpu'
 import { faunaRange, residentMid, residentNear } from '../../../shared/faunaParams'
-import { nearestImage } from '../../../shared/wrap'
+import { nearestImage, wrapDistance } from '../../../shared/wrap'
+import { FarGroup } from '../../core/farGroup'
 import { flashSwitches } from '../../core/flashSwitches'
 import { resolvedQualityProfile } from '../../core/quality'
 import { retire } from '../../core/retire'
@@ -10,16 +11,23 @@ import { markStaticCurveTree } from '../curve'
 import { worldPeople, worldVehicles } from '../people'
 import { dayNow } from '../sky/dayCycle'
 import { freezeMatrix } from '../staticMatrix'
+import { GroundTiles } from '../terrain/groundTiles'
 import { sameWorld } from '../terrain/madeGround'
+import { keepGroveFloor, type GroveFloor } from '../terrain/groveFernSites'
 import { hasAlpineFaunaHabitat } from '../terrain/worldTraits'
 import { bigfootMaterials, bigfootSpecies, bigfootSteps } from './bigfoot'
+import { HOLLOW_RANGE, redwoodHome } from './bigfootHome'
+import { bigfootHomeSite, type BigfootHomeSite } from './bigfootHomeSite'
 import { guardWalker } from './bigfootShield'
-import { bigfootPlacement, bigfootSeed, bigfootSliceMs, forestView, type BigfootTrail } from './bigfootTrail'
+import { bigfootGround, bigfootPlacement, bigfootSeed, bigfootSliceMs, forestView, type BigfootTrail } from './bigfootTrail'
 import { bigfootWalker } from './bigfootWalker'
 import type { CastMember } from './cast'
 import { allOf, homeSteps, keepsHome, type Grounds, type Home, type HomeRecipe } from './home'
 import { keepsake } from './keepsakes'
 import { meetAnimal, planWay, planWhereabouts, type Whereabouts } from './meet'
+import { prepareHomeDay } from './bigfootDay'
+import { homeHands } from './bigfootHands'
+import { onWildlifeHorn } from '../creatureSounds'
 import { creaturePose } from './pose'
 import { applyCreatureLegs, applyCreaturePose } from './rig'
 import type { WorldFaunaContext } from './worldFauna'
@@ -48,12 +56,18 @@ const TRAIL: HomeRecipe<BigfootTrail> = {
 function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
   // A link needs a parking place before the cover lifts. Other visitors
   // can start driving while the same search runs in the background.
-  let started = !ctx.game.worldInView && meetAnimal(flashSwitches.meet) === 'bigfoot'
+  const meet = meetAnimal(flashSwitches.meet)
+  let started = !ctx.game.worldInView && (meet === 'bigfoot' || meet === 'bigfoot-home')
   let introduced = false, disposed = false
-  let trail: BigfootTrail | undefined, walker: ReturnType<typeof bigfootWalker> | undefined, home: Home<BigfootTrail> | undefined
+  let trail: BigfootTrail | undefined, walker: ReturnType<typeof bigfootWalker> | undefined, selected: Home<BigfootTrail> | undefined
   // The world as it is now. He takes nobody's place in the first view, so he is not asked about it.
   let now: WorldFaunaContext = { ...ctx, arrival: undefined }, { data } = ctx
   const { game } = ctx, { scene, camera } = game
+  let home: BigfootHomeSite | undefined
+  let lensSolids: BigfootHomeSite['solids'] | undefined
+  let restorePath: (() => void) | undefined
+  let releaseFloor: (() => void) | undefined
+  let floor: GroveFloor | undefined
   const { size } = data
   const mobile = resolvedQualityProfile() === 'mobile'
   const top = new THREE.Group()
@@ -61,8 +75,23 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
   freezeMatrix(top)
   const root = joint(top, 'Bigfoot')
   const batch = new FaunaBatch(), palette = keepsake('coat', () => bigfootMaterials(mobile))
+  const house = redwoodHome(ctx)
+  // Ordinary arrivals have no hollow until the search in play. Ask last
+  // while it runs, reserving Infinity for a finished search with no site.
+  let pending: BigfootHomeSite | undefined
+  const away = (eye: { x: number; z: number }) => {
+    const log = (home ?? pending)?.log
+    if (log) return wrapDistance(log.x, log.z, eye.x, eye.z, size)
+    return trail || (selected && !selected.plan) ? Infinity : 1e6
+  }
+  const hollow = new FarGroup('Bigfoot hollow', house.warm, away,
+    eye => away(eye) < HOLLOW_RANGE*faunaRange.value, 'hidden', HOLLOW_RANGE)
+  const stopHearing = onWildlifeHorn(at=>{
+    if(!game.isPaused && game.worldInView) walker?.day?.hear(at)
+  })
   made.drop = releaseBody
   const adult = yield* batch.alikeSteps('bigfoot', () => bigfootSteps({ batch, palette, mobile, detail: 1, random: randomStream(bigfootSeed(data.seed)) }, root))
+  const hands = homeHands(adult.bones)
   yield* batch.buildSteps(top, palette.fur, palette.polished, !mobile, (x, z) => ctx.sampler.heightAt(x, z))
   root.visible = false
   batch.sync()
@@ -76,26 +105,73 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
     if (disposed) return
     yield* batch.warmMeshes(camera)
     yield* guards.warm()
+    yield* house.warm()
   }
-  const warmUp = { precompileMeshes: warm, precompileQualityMeshes: warm, dispose() {} }
+  // A link has its home already. Never defer a published site on a quality change either.
+  const warmUp = { precompileMeshes: warm, precompileQualityMeshes: warm, farGroups: () => home ? [] : [hollow], dispose() {} }
   game.add(warmUp, 'Bigfoot warm-up')
 
   function* search() {
-    const here = now, steps = homeSteps(here, TRAIL)
-    while (!disposed && here === now) {
+    const here = now
+    const valid = () => !disposed && here === now && sameWorld(here.sampler.data, data)
+    const steps = homeSteps(here, TRAIL)
+    while (valid() && !selected) {
       const step = steps.next()
-      if (step.done) {
-        home = step.value
-        trail = home.plan
-        if (trail) walker = bigfootWalker(trail, size)
-        return
+      if (step.done) selected = step.value
+      else yield
+    }
+    if (!valid() || !selected?.plan) return
+    // A fallback log and its pollen can lie outside the saved walk.
+    // The walk is kept for his next making, and his day at the hollow is written into its timetable: each making has its own copy.
+    const walk = selected.plan, found: BigfootTrail = walk.redwoods ? { ...walk, ...walk.again() } : walk, { grove } = here
+    const plan = data.made && !found.redwoods ? { ...found, world: bigfootGround(here) } : found
+    const site = bigfootHomeSite(plan, data, grove && ((x, z) => grove.waterAt(x, z, data)))
+    const grid = found.group.grid, before = grid?.clearPath
+    while (valid()) {
+      const next = site.next()
+      if (next.done) {
+        pending = next.value
+        break
       }
       yield
+    }
+    if (!valid()) return
+    if (grid && grid.clearPath !== before) {
+      // The cached grid must forget a doorway that a stroke removed.
+      const fitted = grid.clearPath
+      restorePath = () => { if (grid.clearPath === fitted) grid.clearPath = before }
+    }
+    const day = pending ? prepareHomeDay(found, pending, size) : undefined
+    trail = found
+    walker = bigfootWalker(found, size, day)
+    if (pending && hollow.ready) placeHome(found)
+  }
+
+  function placeHome(found: BigfootTrail) {
+    home = pending
+    pending = undefined
+    if (home) {
+      // Keep the first few paces in front of his resting place
+      // clear of tall fronds, without changing the walking grid.
+      const clear = [...home.solids]
+      if (home.hollow) {
+        const { x,z,approach } = home.hollow, rest = found.group.stops[0]
+        const dx = x+(approach.x-x)*.39-rest.x, dz = z+(approach.z-z)*.39-rest.z
+        const length = Math.hypot(dx,dz)
+        for (let i=0;i<Math.min(4,length);i++)
+          clear.push({ x:rest.x+dx*i/length, z:rest.z+dz*i/length, radius:.65 })
+      }
+      floor = clear
+      releaseFloor = keepGroveFloor(data, floor)
+      // The middle of the doorway stops a car, but a visitor can
+      // see across the sill. Keep both jambs and the trunk opaque.
+      const sill = home.hollow?.cheeks.slice(1,-1)
+      lensSolids = home.solids.map(p => sill?.includes(p) ? { ...p, low:true } : p)
     }
   }
 
   function whereabouts(animal: string, t: number): Whereabouts | undefined {
-    if (animal !== 'bigfoot' || disposed || !sameWorld(ctx.sampler.data, data)) return
+    if ((animal !== 'bigfoot' && animal !== 'bigfoot-home') || disposed || !sameWorld(ctx.sampler.data, data)) return
     if (!introduced && !game.worldInView) {
       // An offline study can ask for a visit without opening a link.
       if (!started) {
@@ -111,7 +187,40 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
     if (!trail) return
     // The link can set the room's hour between the two questions.
     trail.sync()
+    walker?.day?.sync()
     const { plan, world, line, visitHour } = trail
+    if (animal === 'bigfoot-home') {
+      if (!home) return
+      const { hollow, log, solids } = home
+      const { x, y, z, dx, dz } = hollow ?? log
+      const bank = hollow?.approach
+      // The sightline can end in the river. Park part way back from
+      // the water and let the normal arrival search check the footing.
+      const entry = bank && {x:x+(bank.x-x)*.72,z:z+(bank.z-z)*.72}
+      return {
+        x, y, z, hx: dx, hz: dz, tall: hollow ? 3.4 : 1, keep: 14, fixedLens: true,
+        lensDistance: aspect => aspect < 1 ? 12 : 8,
+        about: () => {
+          const choice = { home: x, hour: 9.5, way: planWay(plan,0,t,world.ground), solids }
+          if (!entry || !bank) return choice
+          // The camera starts downhill on the bank. Test a line to each
+          // foot, not just the upper half of the arch above the crest.
+          const eye = { x:x+(bank.x-x)*.39, y:y+3.2, z:z+(bank.z-z)*.39 }
+          const rest = plan.groups[0].stops[0]
+          const at = Math.min(.46,1.95/Math.hypot(rest.x-x,rest.z-z))
+          const aim = { x:x+at*(rest.x-x), y:y+1.8, z:z+at*(rest.z-z) }
+          for (const p of [rest,{x,z}]) {
+            const floor = world.ground(p.x,p.z)
+            for(let i=1;i<=32;i++) {
+              const f=i/32
+              const ridge=world.ground(p.x+(eye.x-p.x)*f,p.z+(eye.z-p.z)*f)
+              eye.y=Math.max(eye.y,floor+(ridge-floor)/f+.58)
+            }
+          }
+          return { ...choice, view:{entry,eye,aim} }
+        },
+      }
+    }
     const at = planWhereabouts(plan, 0, 0, t, world.ground)
     if (!at) return
     if (walker && introduced && game.worldInView) {
@@ -120,7 +229,7 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
     }
     return {
       ...at, keep: 25, lensDistance: aspect => aspect < 1 ? 7.55 : 5.4, lensCost: forestView(data, at),
-      about: () => ({ home: line.x, hour: visitHour(), way: planWay(plan, 0, t, world.ground) }),
+      about: () => ({ home: line.x, hour: visitHour(), way: planWay(plan, 0, t, world.ground), solids: lensSolids }),
     }
   }
 
@@ -146,6 +255,9 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
       shown = dayNow()
       walker.advance(shown, worldPeople(), vehicles)
     }
+    // The log, the clearing and the colliders wait with the visible house.
+    if (pending && hollow.ready) placeHome(trail)
+    if (home && hollow.mayDraw(eye)) house.update(home,dt,walker.day)
     const x = nearestImage(pose.x, eye.x, size), z = nearestImage(pose.z, eye.z, size)
     const distance = Math.hypot(x - eye.x, pose.y - eye.y, z - eye.z)
     const range = (mobile ? 84 : 148) * faunaRange.value
@@ -160,14 +272,20 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
     }
     root.visible = introduced && distance < range
     root.userData.level = distance > residentMid.value ? 2 : distance < residentNear.value ? 0 : 1
+    const day=walker.day
     if (root.visible || first) {
+      if(day) hands.begin(day,shown)
       adult.posture(pose, member, look, world.ground)
       applyCreaturePose(adult.rig, member, pose)
       adult.animate(shown % 3600, look)
+      if(day) {
+        hands.reach(day,pose)
+      }
       applyCreatureLegs(adult.rig, member, pose)
       root.position.x = x
       root.position.z = z
     }
+    if (day) house.showFinds(hands.targets,day,root.visible)
     // A driver who beat the search into the meadow must never get a
     // marker for a walker still waiting to appear out of sight.
     if (introduced) guards.update(pose, dt, seconds, vehicles, activity)
@@ -178,8 +296,25 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
   const stays: CastMember['stays'] = (after, _spared, untouched) => {
     now = { ...after, arrival: undefined }
     data = after.data
-    if (!started || (home && keepsHome(now, TRAIL, home, trail ? groundsOf(trail) : [], untouched))) return true
-    home = trail = walker = undefined
+    releaseFloor?.()
+    releaseFloor = undefined
+    if (!started && !selected) return true
+    const keepTrail = selected && keepsHome(now, TRAIL, selected, selected.plan ? groundsOf(selected.plan) : [], untouched)
+    const site = new GroundTiles(size)
+    const place = home ?? pending
+    for (const p of place?.solids ?? []) site.cover(p.x, p.z, p.radius)
+    if (place?.shore) site.cover(place.shore.x, place.shore.z, 8)
+    if (keepTrail && started && (trail || !selected?.plan) && untouched(site)) {
+      if (floor) releaseFloor = keepGroveFloor(data, floor)
+      house.clearBank()
+      return true
+    }
+    restorePath?.()
+    restorePath = undefined
+    house.clearSite()
+    floor = lensSolids = undefined
+    if (!keepTrail) selected = undefined
+    pending = home = trail = walker = undefined
     started = introduced = false
     guards.leave()
     if (root.visible) {
@@ -197,6 +332,11 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
     releaseBody()
   }
   function releaseBody() {
+    stopHearing()
+    restorePath?.()
+    hollow.dispose()
+    house.dispose()
+    releaseFloor?.()
     top.removeFromParent()
     batch.dispose()
     palette.dispose()
@@ -205,10 +345,20 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
     top.clear()
   }
   const handle = {
+    house,
+    get home() { return home },
     get trail() { return trail },
     get walker() { return walker },
     // He takes nobody's place in the first view, so he need not go when the others are made again to share it out.
-    root, update, whereabouts, stays, reseat() {}, dispose, triangles: batch.triangles,
+    root, update, whereabouts, stays, dispose, triangles: batch.triangles,
+    // Asked when the deer or the elk beside him have moved. His walk was chosen clear of where they were, so he looks for one again in play,
+    // a slice at a time: asked whether it still holds, he would look for it here and now, all of it in one frame.
+    reseat(after: WorldFaunaContext) {
+      selected = undefined
+      stays(after, () => false, () => false)
+    },
+    /** Undefined until he has looked for his walk. */
+    round: () => selected && { walk: selected.plan && groundsOf(selected.plan), log: home?.solids },
   }
   top.userData.fauna = handle
   return handle

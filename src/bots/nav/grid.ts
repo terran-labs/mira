@@ -157,6 +157,8 @@ const DZ = [0, 0, 1, -1, 1, -1, 1, -1]
 const OBS_TARGET_CELL = 32
 const OBS_MAX_GRID = 64
 const OBS_CELL_PAD = 1e-4
+/** How far a listed top may stand above a vehicle's middle and still be the deck it is on, m: a deck is listed 3 m above its floor. */
+const STANDS_OVER = 3.5
 
 interface ObstacleSpatialHash {
   readonly gridN: number
@@ -281,7 +283,7 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
   let stamp = 0
   /** Per profile: the cost of each of the 8 steps out of every cell. Zero until computed (all steps have positive length). */
   let edgeCaches: { key: string; cost: Float32Array }[] = []
-  let groundObs: { x: number; z: number; r: number; r2: number }[] | null = null
+  let groundObs: { x: number; z: number; r: number; r2: number; top: number }[] | null = null
   let flyObs: { x: number; z: number; r: number; r2: number; topY: number }[] | null = null
   let groundHash: ObstacleSpatialHash | null = null
   let flyHash: ObstacleSpatialHash | null = null
@@ -291,8 +293,18 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
   // One search owns the heap, parent links and stamps at a time. A cache reset
   // restarts the unfinished query before any of those arrays can be read again.
   let active: RoutePlan | null = null
-  function allocate() {
+  /** What stands in the way is asked again, by an unfinished query too; the ground under it is still known. */
+  function forgetObstacles() {
     active = null
+    obsBlocked.fill(0)
+    edgeCaches = []
+    groundObs = null
+    flyObs = null
+    groundHash = null
+    flyHash = null
+  }
+
+  function allocate() {
     half = terrain.size / 2
     nf = Math.floor(terrain.size / FINE) + 1
     nc = Math.floor((nf - 1) / 2)
@@ -309,12 +321,7 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
       closed = new Uint32Array(nc * nc)
     }
     ground.fill(NaN)
-    obsBlocked.fill(0)
-    edgeCaches = []
-    groundObs = null
-    flyObs = null
-    groundHash = null
-    flyHash = null
+    forgetObstacles()
     road.fill(0)
     seen.fill(0)
     closed.fill(0)
@@ -368,11 +375,11 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
   function ensureObstacles(): void {
     if (groundObs !== null) return
     const raw: readonly TerrainStaticObstacle[] = terrain.staticObstacles?.() ?? []
-    const gOut: { x: number; z: number; r: number; r2: number }[] = []
+    const gOut: { x: number; z: number; r: number; r2: number; top: number }[] = []
     const fOut: { x: number; z: number; r: number; r2: number; topY: number }[] = []
     for (let i = 0; i < raw.length; i++) {
       const o = raw[i]
-      if (!o.airOnly) gOut.push({ x: o.x, z: o.z, r: o.radius, r2: o.radius * o.radius })
+      if (!o.airOnly) gOut.push({ x: o.x, z: o.z, r: o.radius, r2: o.radius * o.radius, top: o.topY })
       if (o.groundOnly) continue
       const fr = o.radius + 14
       fOut.push({ x: o.x, z: o.z, r: fr, r2: fr * fr, topY: o.topY })
@@ -429,6 +436,43 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
         }
       }
     }
+  }
+
+  /** How far inside a ground obstacle's circle (x, z) lies, m; negative outside it. */
+  const depthIn = (o: { x: number; z: number; r: number }, x: number, z: number): number =>
+    o.r - Math.hypot(wrapDelta(x, o.x, terrain.size), wrapDelta(z, o.z, terrain.size))
+
+  /** The ground obstacles whose circles hold (x, z), by index, into `out`. */
+  function holding(x: number, z: number, out: number[]): number[] {
+    out.length = 0
+    if (groundObs === null) ensureObstacles()
+    const hash = groundHash
+    if (hash === null) return out
+    const at = (v: number) => { const c = Math.floor((v + half) * hash.invCell) % hash.gridN; return c < 0 ? c + hash.gridN : c }
+    const cell = at(z) * hash.gridN + at(x)
+    for (let p = hash.starts[cell]; p < hash.starts[cell + 1]; p++) if (depthIn(groundObs![hash.items[p]], x, z) > 0) out.push(hash.items[p])
+    return out
+  }
+  const heldHere: number[] = [], heldThere: number[] = []
+
+  /**
+   * Whether `from` stands on or in something solid itself, a deck or a plaza, and (x, z) lies outwards from there. Without
+   * this it had nowhere to go. Straight on and along the side stay closed: a wall may stand there. So does whatever stands
+   * on the deck, well above the one who asks; and who is inside that has to get out of it first, whatever the deck does.
+   */
+  function onTheWayOut(from: NavPoint, x: number, z: number): boolean {
+    const held = holding(from.x, from.z, heldHere), obs = groundObs!
+    if (!held.length) return false
+    const over = (from.y ?? Infinity) + STANDS_OVER, walled = held.some(i => obs[i].top > over)
+    let here = 0
+    for (const i of held) if (!walled || obs[i].top > over) here = Math.max(here, depthIn(obs[i], from.x, from.z))
+    const most = here - 0.5 * Math.hypot(wrapDelta(x, from.x, terrain.size), wrapDelta(z, from.z, terrain.size))
+    for (const i of holding(x, z, heldThere)) {
+      const wall = obs[i].top > over
+      if (wall && !held.includes(i)) return false
+      if (wall === walled && depthIn(obs[i], x, z) > most) return false
+    }
+    return true
   }
 
   function blockedByObstacle(x: number, z: number): boolean {
@@ -662,6 +706,30 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
     return best
   }
 
+  /**
+   * The open cell to leave by, for a start on a deck or among walls: the one that makes the whole way shortest, among
+   * those it gets to by going outwards. The nearest open cell can lie on the side away from the goal, and the
+   * way then led all round the deck. Only a metre or two inside an edge there may be none, with cells 8 m apart: then the
+   * nearest, which is on its own side.
+   */
+  function* wayOff(from: NavPoint, to: NavPoint, L: Limits): Generator<void, number> {
+    const ci = cellOf(from.x), cj = cellOf(from.z)
+    const outward = (x: number, z: number) => [0.25, 0.5, 0.75].every(t => onTheWayOut(from, from.x + (x - from.x) * t, from.z + (z - from.z) * t))
+    let best = -1, least = Infinity, any = -1, leastAny = Infinity
+    for (let j = Math.max(0, cj - GOAL_SNAP_CELLS); j <= Math.min(nc - 1, cj + GOAL_SNAP_CELLS); j++) {
+      yield
+      for (let i = Math.max(0, ci - GOAL_SNAP_CELLS); i <= Math.min(nc - 1, ci + GOAL_SNAP_CELLS); i++) {
+        const x = -half + (i + 0.5) * CELL, z = -half + (j + 0.5) * CELL
+        const way = Math.hypot(x - from.x, z - from.z) + Math.hypot(x - to.x, z - to.z)
+        if ((way >= least && way >= leastAny) || !stand(2 * i + 1, 2 * j + 1, L)) continue
+        if (way < leastAny) { leastAny = way; any = j * nc + i }
+        if (way < least && outward(x, z)) { least = way; best = j * nc + i }
+      }
+    }
+    if (best < 0) best = yield* snap(from.x, from.z, L)
+    return best < 0 ? any : best
+  }
+
   function edgesFor(profile: NavProfile): Float32Array {
     const key = `${profile.maxGrade}|${profile.liquid}|${profile.roadCost}`
     const i = edgeCaches.findIndex((e) => e.key === key)
@@ -888,7 +956,7 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
     if (groundObs === null) ensureObstacles()
     // passable() can change the shared limits cache between slices.
     const L = { ...limitsFor(profile) }
-    let start = yield* snap(from.x, from.z, L)
+    let start = L.mode !== LIQUID_IGNORED && blockedByObstacle(from.x, from.z) ? yield* wayOff(from, to, L) : yield* snap(from.x, from.z, L)
     // Afloat far out in open water (the middle of a floe basin is 200 m from its ice): head for the
     // nearest place to stand, so a bot that went in is never left without a way out.
     if (start < 0 && L.mode === LIQUID_BLOCKED) start = yield* snap(from.x, from.z, L, AFLOAT_SNAP_CELLS)
@@ -977,11 +1045,11 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
     return count
   }
 
-  function passable(x: number, z: number, profile: NavProfile): boolean {
+  function passable(x: number, z: number, profile: NavProfile, from?: NavPoint): boolean {
     freshLeads()
     if (!inside(x, z)) return false
     if (profile.flies) return true
-    if (blockedByObstacle(x, z)) return false
+    if (blockedByObstacle(x, z) && !(from && onTheWayOut(from, x, z))) return false
     const L = limitsFor(profile)
     if (L.mode === LIQUID_BLOCKED && terrain.heightAt(x, z) < liquidAt(x, z) + WET_CLEARANCE && !isRoadFord(terrain, x, z)) return false
     const e = FINE
@@ -991,9 +1059,15 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
     return gx * gx + gz * gz <= L.slopeSq
   }
 
-  const unsubscribe = terrain.onRegenerate?.(() => allocate())
+  let gone = false
+  const unsubscribe = terrain.onRegenerate?.(() => {
+    allocate()
+    // A world rebuilt in steps tells of its ground first: again once its rocks stand (#993).
+    if (terrain.ready === false) void terrain.whenReady?.().then(() => { if (!gone) allocate() })
+  })
   // The wet cells are cached; a sea that has glided to a new level makes them stale.
   const unsubscribeSea = onSeaSettled(() => allocate())
+  const unsubscribeBuilt = terrain.onBuilt?.(forgetObstacles)
 
   return {
     route,
@@ -1001,7 +1075,7 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
     advanceRoutes,
     passable,
     invalidate: allocate,
-    dispose() { queue.length = 0; active = null; unsubscribe?.(); unsubscribeSea() },
+    dispose() { gone = true; queue.length = 0; active = null; unsubscribe?.(); unsubscribeSea(); unsubscribeBuilt?.() },
     lastQuery,
     get memoryBytes() {
       const hashBytes =

@@ -38,7 +38,7 @@ import { HeightAboveGround } from './heightAboveGround'
 import { altitudeAboveSea } from './altitude'
 import { distanceText, speedUnit, speedValue } from './units'
 import type { PerformanceSource } from '../core/performance'
-import { SavedWorldStore, SAVED_WORLDS_KEY, savedName, savedWorldIsNewer, savedWorldPlan, worldIdentity, type SavedWorld } from './galaxy/savedWorlds'
+import { SavedWorldStore, VillageStore, SAVED_WORLDS_KEY, savedName, savedWorldIsNewer, savedWorldPlan, worldIdentity, type SavedWorld } from './galaxy/savedWorlds'
 import { forgetNewerWorld, noteNewerWorld } from '../core/newerLink'
 import { SavedMoons } from './galaxy/SavedMoons'
 import type { Game, System } from '../core/Game'
@@ -65,7 +65,7 @@ import { createdPublicRoom, exactPublicBase, exactPublicRoom, MEET_ROOM_SOFT_CAP
 import { BIOME_CHOICE_NAMES, RECIPE_IDS, cleanRecipeId, type RecipeId } from '../../shared/recipes'
 import { lookupPublicWorld, PublicWorldError } from '../net/publicWorlds'
 import { parallelRoomName } from '../net/parallel'
-import { linkedPublicSlot, PublicDirectoryFeed } from './galaxy/publicDirectory'
+import { linkedPublicSlot, PublicDirectoryFeed, rankedRoomJoinable } from './galaxy/publicDirectory'
 import { proposeNewWorld, type ClaimedPublicWorld, type createNewWorldForMe, type NewWorldProposal } from './galaxy/newWorldForMe'
 import { extraPlanetName, publicPlanetIdentity } from '../../shared/publicPlanetNames'
 import { nextTwinControl, twinWorldCode, type TwinAction } from './galaxy/twinActions'
@@ -123,7 +123,7 @@ import { recipeKeys, applyPlanet, biomeLine, currentPlanet, currentWorldName, en
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { terrainKey } from '../world/terrain/bootTerrain'
 import type { HandWork } from '../world/terrain/handWork'
-import { TERRAIN_PARAMS, currentTerrainSettings, type TerrainSettings } from '../world/terrain/settings'
+import { TERRAIN_PARAMS, TERRAIN_PARAM_IDS, currentTerrainSettings, type TerrainSettings } from '../world/terrain/settings'
 import { nameSeedKeptAcross, randomNameSeed, worldName } from '../world/worldName'
 import { currentHour, dayNow, formatDayLength, planetDayLength } from '../world/sky/dayCycle'
 import { InviteView, inviteUrl } from './InviteView'
@@ -357,6 +357,8 @@ export const LEAVE_WORLD_ICON = 'M9.52 16.57a3 3 0 1 0 6 0a3 3 0 1 0 -6 0M9.53 1
 const PAUSE_WHISPER_MS = 2500
 /** How long going back to a player-made planet waits to hear whether it still exists (goBack). */
 const RETURN_ANSWER_MS = 1500
+/** How long a visit straight into a world waits for its entry before the lobby paints its planets after all (#1477). */
+const STRAIGHT_IN_MAPS_MS = 8000
 /** Pause actions use the same line icons as the rail. */
 const WELCOME_ICON = 'M12 20.2a8.2 8.2 0 1 0 0-16.4 8.2 8.2 0 0 0 0 16.4ZM12 11v5.2M12 7.9v.1'
 const DAYDREAM_ICON = 'M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10ZM17 4.2v3.6M15.2 6h3.6'
@@ -391,7 +393,9 @@ export interface CinematicCamera {
   setCinematicPose(position: Vector3, target: Vector3): void
   clearCinematicPose(): void
   /** The lens a link's first picture is held at (`?meet=`), null on every other visit. */
-  readonly linkLens?: { x: number; y: number; z: number; yaw: number; pitch: number } | null
+  readonly linkLens?: { x: number; y: number; z: number; yaw: number; pitch: number; under?: true } | null
+  /** The field of view that picture borrows on this screen, undefined where it keeps the player's. */
+  readonly linkFov?: number
   orbitWhilePaused?(dx: number, dy: number): boolean
   zoomWhilePaused?(deltaY: number, deltaMode?: number, source?: 'wheel' | 'pinch'): boolean
   readonly isScopeHeld?: boolean
@@ -414,8 +418,9 @@ export class Shell implements System {
   private alpineSwitchRoom?: string
   onPreconnect?: (galaxyId: string) => void
   /** What this player has made by hand in a world they are not in yet (#542). */
-  handWorkOf?: (planetId: string, seed: number, nameSeed: number | undefined) => HandWork
+  handWorkOf?: (planetId: string, seed: number) => HandWork
   onCancelPreconnect?: () => void
+  onChooseWorld?: () => void
   onLeaveWorld?: () => void
   onSwitchPublicWorld?: (recipeId: string, timeOfDay?: number, address?: string, preset?: { seed: number; nameSeed: number }, currentGround?: boolean) => boolean
   onPrivateTwin?: (recipeId: string, worldCode: string) => void
@@ -615,11 +620,11 @@ export class Shell implements System {
 
   /** Whether shader work runs behind opaque cover (a quality veil or a world's loading screen), not in view (#719, #1079). */
   isShaderCovered(): boolean {
-    return (this.game.isApplyingQuality && Boolean(this.qualityVeil?.isConnected && this.qualityVeil.matches('.quality-change-veil')))
+    return ((this.game.isApplyingQuality || !!this.changingWorld) && Boolean(this.qualityVeil?.isConnected && this.qualityVeil.matches('.quality-change-veil')))
       || (this.game.holdDraws && Boolean(this.overlay && !this.overlay.hidden && this.overlay.style?.opacity !== '0'))
   }
 
-  constructor(private readonly game: Game, readonly audio: GameAudio, entryName?: string | null, private readonly previews = new PublicPreviews()) {
+  constructor(private readonly game: Game, readonly audio: GameAudio, entryName?: string | null, private readonly previews = new PublicPreviews(), private readonly straightIn = false) {
     // Covered while quality work runs behind a mounted veil (#719) or while a world prepares behind its loading cover (#1079).
     this.shaderCovered = () => this.isShaderCovered()
     setShaderCoveredPredicate(this.shaderCovered)
@@ -1319,6 +1324,7 @@ export class Shell implements System {
     }) as EventListener, { signal })
     const unsubscribeInterface = params.onChange(id => {
       if (id === interfaceMode.def.id) this.syncPanels()
+      if (id === 'world.arch') this.inspector.rebuild()
       if ((id === skyPlanetTooltips.def.id && !skyPlanetTooltips.value) ||
           (id === nameplateMode.def.id && nameplateMode.value === 2) ||
           (id === interfaceMode.def.id && interfaceMode.value === 2)) this.skyTooltip?.hide()
@@ -1378,7 +1384,10 @@ export class Shell implements System {
     }
     this.mountSavedWorlds()
     window.addEventListener('storage', event => { if (event.key === SAVED_WORLDS_KEY || event.key === null) this.refreshSavedWorlds() }, { signal })
-    const unsubscribeWorld = params.onChange(id => { if (params.get(id)?.def.scope === 'world') { this.worldDirty = true; this.refreshCustomPlanet() } })
+    const unsubscribeWorld = params.onChange(id => {
+      if (TERRAIN_PARAM_IDS.has(id)) this.coverBiomeChange(id)
+      if (params.get(id)?.def.scope === 'world') { this.worldDirty = true; this.refreshCustomPlanet() }
+    })
     signal.addEventListener('abort', unsubscribeWorld)
     // Saved as it is typed, so a reload before Play keeps it (an empty field saves nothing).
     this.nameInput.addEventListener('input', () => { this.nameSource = 'typed'; savePlayerName(this.nameInput.value, 'typed') }, { signal })
@@ -2323,16 +2332,17 @@ export class Shell implements System {
       return true
     }
     if (!this.started) { this.requestEntryCursor(); this.unlockAudio() }
+    const currentGround = this.canSwitchPublicPlanet(id) ? onCurrentAlpineGround(publicRoomFor(id)) : undefined
     void this.descent(galaxyId, () => {
       // Under the light, where a hitch cannot be seen: the world is built and the room joined.
-      if (this.canSwitchPublicPlanet(id) && this.onSwitchPublicWorld?.(id, timeOfDay)) return
+      if (this.canSwitchPublicPlanet(id) && this.onSwitchPublicWorld?.(id, timeOfDay, undefined, undefined, currentGround)) return
       // A same-world return is never a request to change a peer's intervening edit.
       if (this.started && id === 'alpine' && id === current) return
       if (this.changesWorld(galaxyId)) {
         if (!this.applyGalaxyWorld(galaxyId, timeOfDay)) return false
       }
       if (!this.started) { this.begin(); this.onPlay?.({ timeOfDay }) }
-    })
+    }, undefined, currentGround)
     return true
   }
   private enterGalaxyWithoutFlight(galaxyId: string, capturedTimeOfDay?: number): void {
@@ -2343,7 +2353,7 @@ export class Shell implements System {
     if (this.started) {
       this.galaxy?.setSurfaceWorld(galaxyId)
       if (changed || this.canSwitchPublicPlanet(id)) void this.enterWithoutFlight(() => {
-        if (this.onSwitchPublicWorld?.(id, timeOfDay)) return
+        if (this.onSwitchPublicWorld?.(id, timeOfDay, undefined, undefined, onCurrentAlpineGround(publicRoomFor(id)))) return
         return this.applyGalaxyWorld(galaxyId, timeOfDay)
       })
       else this.closeMenu()
@@ -2356,7 +2366,7 @@ export class Shell implements System {
       } finally { releaseAudio() }
     }
   }
-  /** True from a drop's tap until the player is on the ground. */
+  /** Holds off other transitions during a flight or a change of planet in play. */
   private dropping = false
   private leftWorld = false
   /**
@@ -2376,9 +2386,11 @@ export class Shell implements System {
   private goBack(enter: () => void): void {
     const room = this.sessionNet()?.room
     if (room && this.leftWorld && this.isPublicSession && !createdPublicRoom(room)) {
-      const pair = this.previews.get(this.sessionNet()?.actualRoomName ?? room)
+      const actual = this.sessionNet()?.actualRoomName
+      const pair = this.previews.get(actual ?? room)
       if (pair.seed !== worldSeed.value || pair.nameSeed !== worldNameSeed.value) {
-        applyPlanet(currentPlanet().id, pair.seed, { nameSeed: pair.nameSeed, source: 'preset', resetWorld: true })
+        const currentGround = onCurrentAlpineGround(actual ? publicRoomAddress(actual) ?? room : room)
+        applyPlanet(currentPlanet().id, pair.seed, { nameSeed: pair.nameSeed, source: 'preset', resetWorld: true, currentGround })
       }
       enter()
       return
@@ -2484,6 +2496,7 @@ export class Shell implements System {
     const releaseAudio = this.audio.holdLoadingAudio()
     setNativeGameState(true, 'content')
     this.dropping = true
+    this.galaxy?.stopMaps?.()
     this.game.holdDraws = true
     this.overlay.inert = true
     // Stage the replacement terrain before publishing its recipe to world listeners.
@@ -2510,6 +2523,7 @@ export class Shell implements System {
       if (!entering) {
         setNativeGameState(false, 'none')
         this.overlay.inert = false
+        this.galaxy?.resumeMaps?.()
         releaseAudio()
       } else {
         try {
@@ -2543,7 +2557,7 @@ export class Shell implements System {
    * into the follow camera's own place behind the vehicle, which takes over from there. A
    * player who has seen it before gets a quicker drop; a tap, click or key lands at once.
    */
-  private async descent(galaxyId: string, underLight?: () => void | boolean, exactSeed?: number, freshAlpine = this.isFreshAlpineSelection(galaxyId), exactName?: number): Promise<void> {
+  private async descent(galaxyId: string, underLight?: () => void | boolean, exactSeed?: number, freshAlpine = this.isFreshAlpineSelection(galaxyId)): Promise<void> {
     if (this.dropping) return
     const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
     const game = document.getElementById('game'), root = this.element, camera = this.cinematic, galaxy = this.galaxy!
@@ -2561,7 +2575,7 @@ export class Shell implements System {
     // terrain worker preparation (when switching planets/seeds) with the galaxy dive.
     // Runs strictly after Play / planet tap, never in the idle lobby (#151).
     this.game.prefetchEntryFleet?.()
-    this.prepareDescentTerrain(galaxyId, exactSeed, freshAlpine, exactName)
+    this.prepareDescentTerrain(galaxyId, exactSeed, freshAlpine)
     // The browser's shader compilers are idle for the whole dive. With gfx.entryTapPipelines on, hand
     // them what this planet's last entry asked for (#904). Off by default: this does nothing.
     this.game.requestTapPipelines?.(galaxyId.split('~')[0], exactSeed ?? this.galaxyWorlds.find(w => w.id === galaxyId)?.seed)
@@ -2591,7 +2605,7 @@ export class Shell implements System {
       // game camera over the latest spawn while both the terrain and its draws settle.
       const view = (this.game as unknown as { camera?: { position: Vector3 } }).camera
       let pose: (progress: number) => void
-      const lift = () => { pose = this.descentPose(); pose(0); if (view && this.descentTop) view.position.copy(this.descentTop) }
+      const lift = () => { pose = this.descentPose(); if (this.descentStill) camera?.clearCinematicPose(); pose(0); if (view && this.descentTop) view.position.copy(this.descentTop) }
       lift()
       // The main world listener has already moved the vehicle. Update in that same
       // turn, before the renderer can expose a frame over the previous spawn.
@@ -2797,6 +2811,8 @@ export class Shell implements System {
   onWorldArrival?: (lead?: number) => void
   arrivalVehicle?: () => { x: number; z: number; heading: number; altitude: number }
   private descentTop?: Vector3
+  /** The view opens where it is to stay: at a link's lens under water. */
+  private descentStill = false
   /**
    * The descent's camera path over where the player is now: t from 0 (520 m up, looking down
    * at the spawn point) to 1 (where the follow camera sits: behind the vehicle by its arm,
@@ -2806,17 +2822,19 @@ export class Shell implements System {
   private descentPose(): (t: number) => void {
     const live = this.arrivalVehicle?.(), ground = this.ground, camera = this.cinematic
     const self = live ?? this.self
-    if (!self || !camera) { this.descentTop = undefined; return () => {} }
+    if (!self || !camera) { this.descentTop = undefined; this.descentStill = false; return () => {} }
     // A link's first picture is where the fall ends, in the copy of a repeating world that the vehicle stands in.
     const lens = camera.linkLens, size = ground?.wrapSize ?? 0
+    const under = !!lens && ground?.liquidKindAt?.(lens.x, lens.z) !== 'lava' && (lens.under || lens.y < (ground?.liquidHeightAt?.(lens.x, lens.z) ?? -Infinity))
+    this.descentStill = under
     // The path itself is src/core/arrival.ts, built from where the vehicle is now.
     const path = arrivalPath({ x: self.x, z: self.z, heading: self.heading, floor: ground?.heightAt(self.x, self.z) ?? 0, altitude: live?.altitude ?? this.telemetry.altitude,
-      arm: camOffset.value + camDistance.value, heightRatio: camHeight.value, fov: camFov.value,
-      ...(lens ? { lens: { ...lens, x: nearestImage(lens.x, self.x, size), z: nearestImage(lens.z, self.z, size) } } : {}) })
+      arm: camOffset.value + camDistance.value, heightRatio: camHeight.value, fov: camera.linkFov ?? camFov.value,
+      ...(lens ? { lens: { ...lens, x: nearestImage(lens.x, self.x, size), z: nearestImage(lens.z, self.z, size), under } } : {}) })
     this.descentTop = path.top
     const position = new Vector3(), look = new Vector3()
     return t => {
-      // The field of view goes from about the galaxy's (64 degrees) to the follow camera's own.
+      // The field of view goes from about the galaxy's (64 degrees) to the follow camera's own, or to the one a link's picture is held at.
       const fov = path.pose(t, position, look)
       ;(camera.setCinematicPose as (position: Vector3, target: Vector3, fov?: number) => void).call(camera, position.clone(), look.clone(), fov)
     }
@@ -2876,7 +2894,35 @@ export class Shell implements System {
     if (!this.qualityVeil) void this.applyQualityBehindVeil()
   }
 
+  private changingWorld?: { ground: Terrain; pending: boolean; arriving: boolean; suspended: boolean; releaseAudio: () => void }
+
+  /** A room or inspector can replace the biome without a flight. Take cover before the
+   * terrain's rebuild microtask so it can use the worker and the entry pipeline batch (#1445). */
+  private coverBiomeChange(id: string): void {
+    if (this.changingWorld) { this.changingWorld.pending = true; return }
+    const ground = this.ground
+    if (id !== TERRAIN_PARAMS.look.def.id || !this.playing || this.transitioning || !ground?.whenReady || ground.staged || this.game.holdDraws) return
+    this.changingWorld = {
+      ground, pending: true, arriving: false, suspended: this.game.input.suspended, releaseAudio: this.audio.holdLoadingAudio(),
+    }
+    this.dropping = true
+    this.game.input.suspended = true
+    this.game.holdDraws = true
+    ground.staged = true
+    if (!this.qualityVeil) void this.applyQualityBehindVeil()
+  }
+
+  /** Keep the player at the new pad, but let the arrival light start when it can be seen. */
+  arriveInPlay(): void {
+    if (this.transitioning && !this.changingWorld) return
+    this.onPrepareWorldArrival?.()
+    if (this.changingWorld) this.changingWorld.arriving = true
+    else this.onWorldArrival?.()
+  }
+
   private qualityVeil: HTMLDivElement | null = null
+  /** True while a change of graphics is made behind its veil: the world is not drawn, though it goes on. */
+  get veiled(): boolean { return this.qualityVeil !== null }
   private vehicleSwitcher: HTMLDialogElement | null = null
   private colorPalette: ColorPaletteModal | null = null
   private colorPaletteWasLocked = false
@@ -2923,7 +2969,22 @@ export class Shell implements System {
     this.syncThrottleBlock()
     this.element.append(veil)
     try {
-      while ((this.queuedQuality || this.queuedPost || this.queuedGlass) && !this.abort.signal.aborted) {
+      while ((this.changingWorld?.pending || this.queuedQuality || this.queuedPost || this.queuedGlass) && !this.abort.signal.aborted) {
+        if (this.changingWorld?.pending) {
+          const change = this.changingWorld
+          title.textContent = 'Changing worlds'
+          status.textContent = 'Preparing terrain'
+          await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+          while (change.ground.ready === false && !this.abort.signal.aborted) await change.ground.whenReady?.()
+          if (this.abort.signal.aborted) break
+          // Another room update during compilation owes a sweep of the newer ground.
+          change.pending = false
+          try {
+            await this.game.precompile(label => { status.textContent = label })
+            await change.ground.settleHalls?.()
+          } catch (error) { console.warn('World preparation failed. Entering anyway.', error) }
+          continue
+        }
         if (!this.queuedQuality && !this.queuedPost && this.queuedGlass) {
           const load = this.queuedGlass
           this.queuedGlass = undefined
@@ -2956,9 +3017,19 @@ export class Shell implements System {
         if (!this.abort.signal.aborted) await this.ground?.settleHalls?.()
       }
     } finally {
+      const change = this.changingWorld
+      if (change) {
+        this.changingWorld = undefined
+        change.ground.staged = false
+        this.game.holdDraws = false
+        this.dropping = false
+        if (!this.abort.signal.aborted) this.game.input.suspended = change.suspended
+        change.releaseAudio()
+      }
       veil.remove()
       this.qualityVeil = null
       this.syncThrottleBlock()
+      if (change?.arriving && !this.abort.signal.aborted) this.onWorldArrival?.()
     }
   }
 
@@ -4097,6 +4168,15 @@ export class Shell implements System {
   private readonly savedWorlds = new SavedWorldStore(() => params.all().map(p => p.def))
   private savedMoons?: SavedMoons
   private savedList?: HTMLElement
+  private readonly villages = new VillageStore(() => params.all().map(p => p.def))
+  private villageNoted = { sign: '', at: 0 }
+  /** Build mode has kept what the player made in this world. The way back to it is written down when that is news, and at most once a minute. */
+  keepVillage(stands: boolean): void {
+    const sign = `${currentPlanet().id}:${worldSeed.value}:${worldNameSeed.value}:${stands}`, at = Date.now()
+    if (sign === this.villageNoted.sign && at - this.villageNoted.at < 60_000) return
+    this.villageNoted = { sign, at }
+    try { this.villages.note(params.snapshot('world'), stands) } catch { /* A full or forbidden store loses the way back, never the session. */ }
+  }
   private saveWorld(): void {
     try {
       const result = this.savedWorlds.save(params.snapshot('world'))
@@ -4158,20 +4238,20 @@ export class Shell implements System {
     })
   }
   private savedEntering = false
-  private async enterSavedWorld(entry: SavedWorld): Promise<void> {
+  private async enterSavedWorld(entry: SavedWorld, store: SavedWorldStore = this.savedWorlds): Promise<void> {
     if (this.dropping || this.savedEntering) return
     this.savedOutcomeStop?.()
     let applied = false, deferred = false, release: (() => void) | undefined, releaseAudio: (() => void) | undefined
     try {
       // Read again: another tab may have deleted or changed the record after rendering it.
-      const latest = this.savedWorlds.read().entries.find(saved => saved.id === entry.id)
+      const latest = store.read().entries.find(saved => saved.id === entry.id)
       if (!latest) { this.say('That saved world is no longer available.'); this.refreshSavedWorlds(); return }
       // Saved by a newer Mira (#1036): not opened on lowered ground. The update notice offers the reload.
       if (savedWorldIsNewer(latest)) { noteNewerWorld(); return }
       const plan = savedWorldPlan(latest, params.all().map(p => p.def))
       const allowed = () => worldIdentity(plan) === worldIdentity(params.snapshot('world')) || (canEditWorld() && !(this.invited && !this.started))
       if (!allowed()) { this.say('This room controls its world settings. The saved world was not applied.'); return }
-      if (this.deferEntry?.(() => { void this.enterSavedWorld(entry) })) {
+      if (this.deferEntry?.(() => { void this.enterSavedWorld(entry, store) })) {
         deferred = true
         this.chooseFirst(() => params.applySnapshot(plan, 'local'), true)
         return
@@ -4306,11 +4386,13 @@ export class Shell implements System {
       this.previews.show(row.room, { seed: row.seed, nameSeed: row.nameSeed })
     }
     let preset = this.previews.get(row.room)
+    // The preview, descent and entry all use the same ground until the room answers.
+    const currentGround = onCurrentAlpineGround(anySeat ? row.room : address)
     if (this.deferEntry?.(() => {
       if (this.selectedBiome === selected) void this.enterPublicInstance(row, anySeat)
     })) {
       this.chooseFirst(created ? undefined
-        : () => applyPlanet(recipeId, preset.seed, { nameSeed: preset.nameSeed, source: 'preset' }))
+        : () => applyPlanet(recipeId, preset.seed, { nameSeed: preset.nameSeed, source: 'preset', currentGround }))
       return true
     }
     const net = this.started ? this.sessionNet() : undefined, here = net?.actualRoomName
@@ -4345,8 +4427,6 @@ export class Shell implements System {
     if (this.started) {
       this.stopAttract()
       this.biomeBanner.close(false)
-      // Decided once: the dive orders the same ground the switch then applies (#1481).
-      const currentGround = onCurrentAlpineGround(anySeat ? row.room : address)
       const switchWorld = () => {
         if (!this.onSwitchPublicWorld?.(recipeId, timeOfDay, anySeat ? undefined : address, preset, currentGround)) {
           this.say('This session cannot switch public planets.'); return false
@@ -4369,15 +4449,15 @@ export class Shell implements System {
       this.biomeBanner.close(false)
       void this.descent(recipeId, () => {
         this.roomInput.value = anySeat ? row.room : address
-        applyPlanet(recipeId, preset.seed, { nameSeed: preset.nameSeed, timeOfDay, source: 'preset' })
+        applyPlanet(recipeId, preset.seed, { nameSeed: preset.nameSeed, timeOfDay, source: 'preset', currentGround })
         this.begin(false)
         this.onPlay?.({ timeOfDay, automatic: false })
-      }, preset.seed, false)
+      }, preset.seed, currentGround)
       return true
     }
     this.biomeBanner.close(false)
     this.roomInput.value = anySeat ? row.room : address
-    applyPlanet(recipeId, preset.seed, { nameSeed: preset.nameSeed, timeOfDay, source: 'preset' })
+    applyPlanet(recipeId, preset.seed, { nameSeed: preset.nameSeed, timeOfDay, source: 'preset', currentGround })
     this.play(false, false, timeOfDay, recipeId)
     return true
   }
@@ -4410,7 +4490,7 @@ export class Shell implements System {
     if (flight) {
       // The claim is a known new target. Borrow the globe for the flight, then restore its public map.
       const release = recipe === 'alpine' ? this.galaxy?.savedWorldTarget(recipe, world.seed, freshAlpineSettings(), address) : undefined
-      try { await this.descent(recipe, join, world.seed, recipe === 'alpine', world.nameSeed) } finally { release?.() }
+      try { await this.descent(recipe, join, world.seed, recipe === 'alpine') } finally { release?.() }
     } else {
       this.galaxy?.setSurfaceWorld(recipe)
       await this.enterWithoutFlight(join, true)
@@ -4944,6 +5024,15 @@ export class Shell implements System {
       },
       meet: recipe => { if (!this.openingPublicWorld) void this.enterPublicInstance({ room: publicRoomFor(recipe), recipeId: recipe, slot: 1, joinable: true }, true) },
       enter: row => { if (!this.openingPublicWorld) void this.enterPublicInstance(row) },
+      villageName: recipe => { const village = this.villages.of(recipe); return village && savedName(village) },
+      village: (recipe, rows) => {
+        const village = this.villages.of(recipe)
+        if (!village || this.openingPublicWorld) return
+        // Friends may be there still: with them, and not in a copy of it.
+        const there = rows.find(row => row.recipeId === recipe && row.seed === village.seed && rankedRoomJoinable(row))
+        if (there) void this.enterPublicInstance(there)
+        else void this.enterSavedWorld(village, this.villages)
+      },
       newWorld: recipe => {
         const selected = this.selectedBiome
         if (selected?.recipe !== recipe || !banner.open || !this.publicDirectoryVisible() ||
@@ -5630,8 +5719,15 @@ export class Shell implements System {
         }
       },
     })
+    // Straight into a world: its planets are painted when the player first opens the lobby.
+    if (this.straightIn) this.holdMapsForEntry()
     this.element.classList.add('is-galaxy'); this.galaxy.enabled = true
     this.galaxyFor(this.panels.active || 'index')
+  }
+  /** An entry that has not begun by then (the engine did not arrive, a slow line) leaves the player in the lobby: paint it. */
+  private holdMapsForEntry(): void {
+    this.galaxy?.stopMaps()
+    setTimeout(() => { if (!this.transitioning) this.galaxy?.resumeMaps() }, STRAIGHT_IN_MAPS_MS)
   }
   /**
    * Move a planet label. Called every frame, so it writes only what moved by
@@ -5770,7 +5866,7 @@ export class Shell implements System {
   private linksTop = 0
   /** The worlds the galaxy shows, each with the seed and name picking it leads to. */
   private galaxyWorlds: GalaxyWorld[] = []
-  private prepareDescentTerrain(galaxyId: string, exactSeed: number | undefined, sierra: boolean, exactName?: number): void {
+  private prepareDescentTerrain(galaxyId: string, exactSeed: number | undefined, sierra: boolean): void {
     const prepare = (this.ground as { prepare?(seed: number, settings?: TerrainSettings, work?: HandWork): Promise<void> } | undefined)?.prepare
     if (typeof prepare !== 'function') return
     const world = this.galaxyWorlds?.find(w => w.id === galaxyId)
@@ -5791,7 +5887,7 @@ export class Shell implements System {
       }
     }
     // Its own hills, roads and plants, never those of the world left behind: made with those, it is made a second time under the dive.
-    const work = this.handWorkOf?.(targetId, targetSeed, exactSeed === undefined ? world.nameSeed : exactName)
+    const work = this.handWorkOf?.(targetId, targetSeed)
     // A waiting tap has already built this world.
     if (targetSeed === worldSeed.value && terrainKey(targetSeed, target, work) === terrainKey(targetSeed, currentTerrainSettings())) return
     void prepare.call(this.ground, targetSeed, target as TerrainSettings, work)
@@ -5828,6 +5924,7 @@ export class Shell implements System {
       if (currentPlanet().id === id) return true
       if (!fresh) { this.say('This room controls its world settings.'); return false }
     }
+    this.onChooseWorld?.()
     this.selectedFreshAlpine = fresh
     this.chosenWorld = undefined
     applyPlanet(id, world?.seed, {
@@ -6135,7 +6232,8 @@ export class Shell implements System {
       const modeToast = vehicleModeToast(v.kind, wings)
       if (modeToast) this.toast(modeToast.message, { key: modeToast.key, durationMs: 2200 })
     }
-    if (zorbed !== st.zorbed) {
+    // The words come with the ball, not a picture ahead of it; the button's light answers the press.
+    if (zorbed !== st.zorbed && (!zorbed || v.zorb.shown)) {
       st.zorbed = zorbed
       this.toast(zorbed ? 'Zorb engaged' : 'Zorb disengaged', { key: 'zorb', durationMs: 2200 })
     }
@@ -6974,9 +7072,9 @@ export interface EngineGate {
  * or shows the connection message after persistent failure, with Try again now. Nothing is lost
  * and the page never needs a reload.
  */
-export function createLobby(game: Game, gate: EngineGate, entryName?: string | null, onWaiting?: () => void, previews?: PublicPreviews): { shell: Shell; audio: GameAudio; ready(): void; dispose(): void } {
+export function createLobby(game: Game, gate: EngineGate, entryName?: string | null, onWaiting?: () => void, previews?: PublicPreviews, straightIn = false): { shell: Shell; audio: GameAudio; ready(): void; dispose(): void } {
   const audio = new GameAudio(game.camera)
-  const shell = new Shell(game, audio, entryName, previews)
+  const shell = new Shell(game, audio, entryName, previews, straightIn)
   const stack = shell.bottomStack
   const line = document.createElement('div')
   line.className = 'entry-warm-progress entry-wait liquid-glass'

@@ -11,7 +11,7 @@ import { hammockSteps } from '../../src/world/creatures/drylandFauna/lizards/ham
 import { court, courtMaterials } from '../../src/world/creatures/drylandFauna/lizards/court'
 import { revs, footprints, inspect, makeRoom, stride, visitor, topSpeed } from '../../src/world/creatures/drylandFauna/lizards/traffic'
 import { world } from '../../src/world/creatures/drylandFauna/lizards/habitat'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
 import { qualityProfile } from '../../src/core/quality'
 import { wildlifeHorn } from '../../src/world/creatureSounds'
@@ -22,6 +22,8 @@ import { drain } from '../../src/core/sliced'
 import type { Game, System } from '../../src/core/Game'
 import { LIZARDS } from '../../src/world/creatures/drylandFauna/lizards'
 import { slabObstacles } from '../../src/world/creatures/drylandFauna/lizards/slab'
+import { meetThrough, meetView } from '../../src/world/creatures/meet'
+import { slabPlan } from '../../src/world/creatures/drylandFauna/lizards/slabPlan'
 import { square, matchbook, winner, contact, turnSeconds } from '../../src/world/creatures/drylandFauna/lizards/board'
 import { play, schedule, warmUp } from '../../src/world/creatures/drylandFauna/lizards/games'
 import { paddleStands } from '../../src/world/creatures/drylandFauna/lizards/grove'
@@ -153,6 +155,71 @@ describe('Desert lizards',()=>{
     } finally { system.dispose(); setDayClock(()=>Date.now()/1000) }
   })
 
+  // Seed 2 has the high ridge behind the opposite home from the two public worlds.
+  it.each([[907400,1],[558900,1],[2,0]])('opens the same unobstructed bunks at 22 regardless of the surf schedule on %i',async(seed,bank)=>{
+    const data=sharedTerrain(seed,settingsForRecipe(PLANETS.find(p=>p.id==='desert')!))
+    const sampler=new HeightSampler(data),{stillWater}=faunaGround(sampler,0)
+    const before=flashSwitches.meet
+    flashSwitches.meet='desert-lizard'
+    vi.stubGlobal('location',new URL('https://mira.cc/?meet=desert-lizard&time=22'))
+    try {
+      for (const clock of [period*4+10,period*4+122]) {
+        setDayClock(()=>clock)
+        sunTimeOfDay.value=9
+        const scene=new T.Scene(),camera=new T.PerspectiveCamera()
+        let cover!:System
+        const game={scene,camera,worldInView:false,add:(s:System)=>{cover=s}} as unknown as Game
+        const system=drain(LIZARDS.create({data,sampler,stillWater,liquidHeightAt:stillWater,game}))
+        try {
+          await cover.warmCpuDuringBatch!(async()=>{})
+          sunTimeOfDay.value=22
+          system.update(clock)
+          const homes=scene.getObjectByName('Desert Lizards')!.userData.fauna.groups
+          const open=homes.find((g:{site:{slot:number}})=>g.site.slot===bank)
+          expect(open.bodies.done).toBe(true)
+          const subject=system.whereabouts?.('desert-lizard',clock)
+          const original=subject?.about?.().view
+          expect(original?.entry).toEqual(open.site.approach)
+          if (!original || !subject || seed===2) continue
+          const bodies=[subject,...(subject.herd??[])]
+          const ground={heightAt:sampler.heightAt.bind(sampler),liquidHeightAt:stillWater,
+            lavaAt:()=>false,upAt:()=>1,size:data.size}
+          const {site}=open, {beds}=slabPlan(site)
+          for (const aspect of [390/844,1080/2090,.4]) {
+            camera.aspect=aspect
+            const view=system.whereabouts!('desert-lizard',clock)!.about!().view!
+            const before=meetView(original,bodies,ground,aspect)?.pose
+            const eye=meetView(view,bodies,ground,aspect)?.pose
+            if (!before || !eye) throw Error('Missing night view')
+            const spans=(pose:NonNullable<typeof eye>)=>beds.map(b=>b.anchors.map(a=>{
+              const p=world(site,a.u,a.v)
+              return meetThrough(pose,p.x,site.y+a.h,p.z,aspect,data.size)
+            }))
+            const prior=spans(before),after=spans(eye)
+            const width=(ends:typeof prior[number])=>Math.abs(ends[0].at-ends[1].at)
+            const whole=(ends:typeof prior[number])=>ends.every(p=>p.ahead>0 && p.at>0 && p.at<1 && p.up>0 && p.up<1)
+            const count=after.filter(whole).length
+            expect([2,4]).toContain(count)
+            after.forEach((ends,i)=>{
+              if (!whole(ends)) {
+                expect(ends.every(p=>p.at<0)||ends.every(p=>p.at>1)).toBe(true)
+                return
+              }
+              if (count===2) {
+                expect(beds[i].v*site.approach.side).toBeGreaterThan(0)
+                expect(width(ends)).toBeGreaterThan(width(prior[i]))
+              } else if (whole(prior[i])) expect(width(ends)).toBeGreaterThanOrEqual(width(prior[i]))
+            })
+          }
+        } finally { system.dispose() }
+      }
+    } finally {
+      vi.unstubAllGlobals()
+      flashSwitches.meet=before
+      setDayClock(()=>Date.now()/1000)
+    }
+  })
+
   it('opens with every sleeper in its own hammock when the link sets night after warmup',async()=>{
     let clock=period*4+122
     setDayClock(()=>clock)
@@ -190,6 +257,47 @@ describe('Desert lizards',()=>{
         } finally { system.dispose() }
       }
     } finally { setDayClock(()=>Date.now()/1000) }
+  })
+
+  it('walks to the holds and climbs when the sky slider jumps from noon to night in view',()=>{
+    const data=sharedTerrain(558900,settingsForRecipe(PLANETS.find(p=>p.id==='desert')!))
+    const sampler=new HeightSampler(data),{stillWater}=faunaGround(sampler,0)
+    const scene=new T.Scene(),camera=new T.PerspectiveCamera()
+    const entry={scene,camera,worldInView:true}
+    let clock=period*4+122
+    setDayClock(()=>clock)
+    const system=drain(LIZARDS.create({data,sampler,stillWater,liquidHeightAt:stillWater,game:entry as unknown as Game}))
+    try {
+      const homes=scene.getObjectByName('Desert Lizards')!.userData.fauna.groups
+      expect(homes).toHaveLength(2)
+      for(const {site,animals,games} of homes) {
+        camera.position.set(site.x,site.y+2,site.z)
+        sunTimeOfDay.value=12
+        clock=(Math.floor(clock/period)+1)*period+122
+        system.update(clock)
+        const last=animals.map(({root}:{root:T.Group})=>root.position.clone())
+        const climbed=new Set<number>()
+        let biggest=0
+        sunTimeOfDay.value=22
+        for(let frame=1;frame<=30*24;frame++) {
+          system.update(clock+=1/30)
+          for (const {root,self,drawn} of animals) {
+            if (!root.visible) throw Error('Lost a sleeper during the climb')
+            const prev=last[self.id]
+            biggest=Math.max(biggest,prev.distanceTo(root.position))
+            prev.copy(root.position)
+            if(drawn.stage==='climb') climbed.add(self.id)
+          }
+        }
+        console.info('Bedtime on deck',site.slot,'largest step at 30 Hz',biggest,'climbers',climbed.size)
+        expect(biggest).toBeLessThanOrEqual(topSpeed/30+.001)
+        expect(climbed.size).toBe(4)
+        for(const {self,root} of animals) {
+          const bed=games.rock.beds[self.id], {x,z}=world(site,bed.u,bed.v)
+          expect(root.position.distanceTo(new T.Vector3(x,site.y+bed.h-bed.sag,z))).toBeLessThan(.05)
+        }
+      }
+    } finally {system.dispose();setDayClock(()=>Date.now()/1000)}
   })
 
   it('warms distant homes after entry and brings their rock and colliders in together',async()=>{

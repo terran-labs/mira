@@ -18,7 +18,7 @@
  */
 import { defineParam } from '../../../../shared/params'
 import { wrapDelta } from '../../../../shared/wrap'
-import { shapedGround } from '../../architecture/baseFootprint'
+import { clearOfBase } from '../../architecture/baseFootprint'
 import { SEA_LEVEL, type TerrainData, type TerrainPass, rimRadius } from '../generate'
 import { lavaSurfaceAt } from '../lava'
 import { subSeed } from '../noise'
@@ -33,7 +33,7 @@ import { springCavePoolSurfaceAt } from '../springCaveLayout'
 import { carveCavern } from './cavernLayout'
 import {
   CAVERN_REACH, type CavernBranch, type CavernLoop, type CavernPlacement,
-  branchPlanDistance, centreline, chamberPillarLocal, floorAt, hasChamber, toWorld,
+  branchPlanDistance, centreline, chamberPillarLocal, floorAt, hasChamber, toWorld, clearOfCaves
 } from './cavernShape'
 import { isPreSierraSavedAlpine, recomputeCavernBounds } from './hillsideBurrows'
 
@@ -68,7 +68,7 @@ export const COASTAL_GROTTO_MIN_AIR_HEADROOM = 6.5
 export type SeaCaveProfile = 'arch' | 'cleft' | 'karst-ledge' | 'terrace' | 'catenary' | 'burrow'
 
 /** Phase-1-aligned cavern semantic role (matches `CavernKind` in `cavernShape.ts`, #705). */
-export type SeaCavernKind = 'cavern' | 'through-tunnel' | 'spring-outlet'
+export type SeaCavernKind = 'cavern' | 'through-tunnel'
 
 /**
  * Extended `CavernPlacement` carried inside `data.caverns` for excavated underwater sea caves and
@@ -151,24 +151,6 @@ function coverAt(s: HeightSampler, c: CavernPlacement, ls: number, lt: number, w
   return s.heightAt(w.x, w.z) - floorAt(c, ls)
 }
 
-function clearOfExistingCaverns(
-  existing: readonly CavernPlacement[],
-  cx: number,
-  cz: number,
-  clearRadius: number,
-  size: number,
-  extraPad: number,
-): boolean {
-  for (let i = 0; i < existing.length; i++) {
-    const ex = existing[i]
-    const minD = ex.clearRadius + clearRadius + extraPad
-    const dx = wrapDelta(cx, ex.centreX, size)
-    const dz = wrapDelta(cz, ex.centreZ, size)
-    if (dx * dx + dz * dz < minD * minD) return false
-  }
-  return true
-}
-
 /**
  * True when `(x, z)` is clear of roads, inland lakes/pools/rivers (`#521`, `#689`), spawns,
  * volcano rim, spring caves, and built landmarks.
@@ -204,7 +186,7 @@ function clearOfWorldFeatures(data: TerrainData, x: number, z: number, sea: numb
   if (data.monument && !far(data.monument.x, data.monument.z, data.monument.radius + 60)) return false
   for (const a of data.architectures ?? []) if (!far(a.x, a.z, a.radius * a.scale + 60)) return false
   for (const a of data.arches ?? []) if (!far(a.x, a.z, a.halfSpan + 60)) return false
-  for (const sb of data.spaceBases ?? []) if (shapedGround(sb).some(d => !far(d.x, d.z, d.r + 50))) return false
+  for (const sb of data.spaceBases ?? []) if (!clearOfBase(sb, x, z, 50, size)) return false
   for (const cave of data.caves ?? []) if (!far(cave.x, cave.z, cave.clearRadius + 50)) return false
   return true
 }
@@ -512,7 +494,7 @@ function findSubmarineThroughTunnel(
         const clearRadius = (L + spec.apron * 2) * 0.5 + Math.abs(bend) + Math.max(spec.chamberWide, spec.tunnelHalf * 1.25)
         toWorld(cand, L * 0.5, bend * 0.5, w)
         const candCX = w.x, candCZ = w.z
-        if (!clearOfExistingCaverns(existing, candCX, candCZ, clearRadius, data.size, 70)) continue
+        if (!clearOfCaves(data, existing, candCX, candCZ, clearRadius, 70)) continue
 
         // Locate exact entry and exit portals where the seamount first/last covers the tunnel crown.
         let entryPortal = -1
@@ -672,7 +654,7 @@ function findSubmarineChamber(
       toWorld(cand, mid, bend * 0.5, w)
       const candCX = w.x, candCZ = w.z
       const clearRadius = (cand.length + cand.chamberLong + cand.apron) * 0.5 + Math.abs(bend) + cand.chamberWide
-      if (!clearOfExistingCaverns(existing, candCX, candCZ, clearRadius, data.size, spacingPad)) continue
+      if (!clearOfCaves(data, existing, candCX, candCZ, clearRadius, spacingPad)) continue
 
       // Locate exact portal where submarine slope first covers the tunnel crown.
       let portal = -1
@@ -885,7 +867,7 @@ function findCoastalGrottoWithSpec(
         toWorld(cand, mid, bend * 0.5, w)
         const candCX = w.x, candCZ = w.z
         const clearRadius = (cand.length + cand.chamberLong + cand.apron) * 0.5 + Math.abs(bend) + cand.chamberWide
-        if (!clearOfExistingCaverns(existing, candCX, candCZ, clearRadius, data.size, 60)) continue
+        if (!clearOfCaves(data, existing, candCX, candCZ, clearRadius, 60)) continue
 
         // Locate coastal sea-cliff portal where cliff height first covers the high dry-air crown.
         let portal = -1
@@ -1043,7 +1025,7 @@ function attachSubmarineBranches(
       c.branches = [...accepted, br]
       const bnd = recomputeCavernBounds(c)
       c.centreX = bnd.centreX; c.centreZ = bnd.centreZ; c.clearRadius = bnd.clearRadius
-      if (c.clearRadius <= 112 && clearOfExistingCaverns(existing, c.centreX, c.centreZ, c.clearRadius, data.size, 52)) {
+      if (c.clearRadius <= 112 && clearOfCaves(data, existing, c.centreX, c.centreZ, c.clearRadius, 52)) {
         accepted.push(br)
         break
       }
@@ -1091,7 +1073,7 @@ function attachSubmarineBranches(
       c.loops = [lp]
       const bnd = recomputeCavernBounds(c)
       c.centreX = bnd.centreX; c.centreZ = bnd.centreZ; c.clearRadius = bnd.clearRadius
-      if (c.clearRadius > 115 || !clearOfExistingCaverns(existing, c.centreX, c.centreZ, c.clearRadius, data.size, 52)) {
+      if (c.clearRadius > 115 || !clearOfCaves(data, existing, c.centreX, c.centreZ, c.clearRadius, 52)) {
         c.loops = prevL; c.centreX = prevCX; c.centreZ = prevCZ; c.clearRadius = prevR
       }
     }

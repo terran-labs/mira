@@ -103,6 +103,25 @@ describe('player base islands', () => {
     }
   })
 
+  it('keeps a ramp as long as it was built, and the rail open for it, in a base reaching half way round the world', () => {
+    // From a ramp built 1,933 m long: each of its ends had gone the short way round from the base's first piece, one east and one west.
+    const start = 100, apart = 48, run = 114.5, half = buildTileSize() / 2
+    for (const turn of [0, 0.7]) for (const plazas of [Math.floor((half - 26) / apart), Math.ceil((half + 26) / apart)]) {
+      const lip = start + plazas * apart + 25.5
+      const x = intoTile(lip), toe = { x2: x + run, y2: 0, z2: 0, g: 0 as const, g2: 1 as const }
+      const placed = new PlacementCache().placements(save(
+        ...Array.from({ length: plazas + 1 }, (_, i) => piece(i + 1, 'plaza', intoTile(start + i * apart), 10, 0, { r: turn })),
+        piece(plazas + 2, 'span', x, 10.25, 0, toe),
+      ), flat)
+      expect(placed.length, `${plazas} plazas, turned ${turn}`).toBe(1)
+      const { primitives } = placed[0].plan!, ramp = primitives.find(p => p.kind === 'ramp')!
+      const [first, last] = ramp.kind === 'ramp' ? [ramp.points[0], ramp.points.at(-1)!] : []
+      expect(Math.hypot(last![0] - first![0], last![2] - first![2]), `${plazas} plazas, turned ${turn}`).toBeCloseTo(run, 3)
+      const open = primitives.filter(p => p.kind === 'deck' && p.railGaps?.length)
+      expect(open.length, `${plazas} plazas, turned ${turn}: decks open to the ramp`).toBe(1)
+    }
+  })
+
   it('keeps the placement of an island an edit did not touch', () => {
     const cache = new PlacementCache()
     const a = piece(1, 'pad', 0, 0, 0)

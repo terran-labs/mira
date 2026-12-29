@@ -10,7 +10,7 @@ import { defineParam } from './params'
 /**
  * Three-tier minimap landmark taxonomy:
  *   Tier 1 (Major Bases & Sanctuaries, planet-wide rim beacon): 'base' | 'sanctuary'
- *   Tier 2 (Major Exploration Landmarks, planet-wide distinct rim arrows): 'shipwreck' | 'skyfloor' | 'monument' | 'grove' | 'cavern'
+ *   Tier 2 (Major Exploration Landmarks, planet-wide distinct rim arrows): 'shipwreck' | 'skyfloor' | 'monument' | 'grove' | 'cavern' | 'worldArch'
  *   Tier 3 (Minor Local Features, local-range rim ticks only): 'spring' | 'ramp' | 'minor'
  */
 export type LandmarkKind =
@@ -21,6 +21,8 @@ export type LandmarkKind =
   | 'monument'
   | 'grove'
   | 'cavern'
+  /** The world arch (#993): the monolith arch that leads to another world. */
+  | 'worldArch'
   | 'spring'
   | 'ramp'
   | 'minor'
@@ -35,10 +37,14 @@ export const LANDMARK_DEFAULT_COLORS: Readonly<Record<LandmarkKind, string>> = {
   monument: '#f4d35e',
   grove: '#6ef09c',
   cavern: '#c48bff',
+  // A pale rose white: it keeps its light on pale ice and bright lava alike, and no other mark uses it.
+  worldArch: '#ffd9f2',
   spring: '#7ce8ff',
   ramp: '#ffb870',
   minor: '#e6c58a',
 }
+/** A base players built wears the base star in this colour (#542). */
+export const BUILT_BASE_COLOR = '#ff9ed8'
 
 /** Classify any landmark subtype (or legacy untyped landmark) into its display tier (1, 2, or 3). */
 export function landmarkTier(kind: LandmarkKind | undefined): LandmarkTier {
@@ -55,6 +61,7 @@ export function landmarkTier(kind: LandmarkKind | undefined): LandmarkTier {
     case 'monument':
     case 'grove':
     case 'cavern':
+    case 'worldArch':
     default:
       return 2
   }

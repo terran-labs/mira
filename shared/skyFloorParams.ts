@@ -11,6 +11,18 @@ import { defineParam } from './params'
 const W = { group: 'Water: Sky floor', scope: 'world' as const }
 const C = { group: 'Water: Sky floor', scope: 'client' as const }
 
+// The room and the sea use the same clock. A phrase waits for the
+// chosen elder to be still, so individual intervals vary by a watch.
+export const whaleSongRest = defineParam<number>({
+  ...W, id: 'water.whaleSongRest', label: 'Mean rest between whale songs (s)', default: 200, min: 120, max: 600, step: 1,
+})
+export const whaleSongLight = defineParam<number>({
+  ...C, id: 'water.whaleSongLight', label: 'Whale song plankton light', default: 1, min: 0, max: 3, step: .05,
+})
+export const whaleSongVolume = defineParam<number>({
+  ...C, id: 'water.whaleSongVolume', label: 'Whale song volume', default: 1, min: 0, max: 2, step: .05,
+})
+
 /** The floor's horizon ring, metres from its centre stone. The zenith is the centre. */
 export const skyFloorRadius = defineParam<number>({
   ...W, id: 'water.skyFloorRadius', label: 'Sky floor horizon radius (m)', default: 30, min: 16, max: 48, step: 1,

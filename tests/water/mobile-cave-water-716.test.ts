@@ -9,12 +9,19 @@ import { uniform } from 'three/tsl'
 import { afterEach, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
 import { qualityProfile } from '../../src/core/quality'
+import { drain } from '../../src/core/sliced'
 import type { Game } from '../../src/core/Game'
 import type { Terrain } from '../../src/world/Terrain'
-import { apronGeometry } from '../../src/world/terrain/volcanics'
+import { prepareSongRings } from '../../src/world/creatures/seaFauna/songRings'
+import { applyPlanet } from '../../src/world/planets'
+import { snapSeaLevel } from '../../src/world/seaLevel'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { apronGeometry, Volcanics } from '../../src/world/terrain/volcanics'
 import { createWaterSurface } from '../../src/world/water/surface'
 import { Underwater } from '../../src/world/water/underwater'
 import { heightFog, weatherFog } from '../../src/world/weather/fog'
+import { sharedTerrain } from '../world/sharedTerrain'
 
 afterEach(() => {
   params.set(qualityProfile.def.id, qualityProfile.def.default)
@@ -24,7 +31,7 @@ function buildWithFog(
   mesh: THREE.Mesh,
   Builder: typeof THREE.WGSLNodeBuilder | typeof THREE.GLSLNodeBuilder,
   f16: boolean,
-): { vertex: string; fragment: string } {
+): { vertex: string; fragment: string; song: boolean } {
   const renderer = new THREE.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
   Object.assign(renderer, { _bindings: undefined })
   Object.assign(renderer.backend, { renderer })
@@ -40,11 +47,14 @@ function buildWithFog(
   try {
     const b = new Builder(mesh, renderer) as unknown as {
       scene: THREE.Scene; camera: THREE.Camera; lightsNode: THREE.LightsNode; fogNode: unknown; build(): void; vertexShader: string; fragmentShader: string
+      getBindings(): Array<{ bindings: Array<{ texture?: THREE.Texture }> }>
     }
     b.scene = scene; b.camera = camera; b.lightsNode = new THREE.LightsNode().setLights([sky])
     b.fogNode = scene.fogNode
     b.build()
-    return { vertex: b.vertexShader, fragment: b.fragmentShader }
+    const song = b.getBindings().some(group =>
+      group.bindings.some(binding => binding.texture?.name === 'Standing waves of the whale song'))
+    return { vertex: b.vertexShader, fragment: b.fragmentShader, song }
   } finally {
     scene.remove(mesh)
     underwater.dispose()
@@ -76,6 +86,74 @@ describe('mobileSea cave sky-access darkening (#715, #724)', () => {
       sea.material.dispose()
       river.material.dispose()
       geo.dispose()
+    }
+  })
+
+  it('binds Song Rings only on Tropic when travelling from Fire and back (#1089)', () => {
+    params.set(qualityProfile.def.id, 1)
+    const world = (planet: string) => {
+      applyPlanet(planet, 373048)
+      params.set('world.seaKind', 1) // Show the water shader even on Fire.
+      snapSeaLevel()
+      return sharedTerrain(373048, currentTerrainSettings(), { resolution: 129 })
+    }
+    drain(prepareSongRings()) // A resident map must not put a sampler in other worlds.
+    const ground = new HeightSampler(world('volcanic'))
+    const water = new Volcanics(new THREE.Scene(), ground)
+    const pending: Array<() => void> = []
+    water.veil = (_, apply) => pending.push(apply)
+    const active = () => {
+      const material = water['newSea'].material
+      expect(water['clip']?.material).toBe(material)
+      expect(water['apron']?.material).toBe(material)
+      return material
+    }
+    const compile = () => {
+      const sea = active(), river = water['newRiver'].material
+      expect(water['newStill'].material).toBe(river)
+      expect(river.customProgramCacheKey()).not.toBe(sea.customProgramCacheKey())
+      const shader = (m: THREE.Material) => buildWithFog(new THREE.Mesh(water['apron']!.geometry, m), THREE.WGSLNodeBuilder, true)
+      const ocean = shader(sea)
+      // The river binds its own level and waves. Only the sea uniform enables the light.
+      expect(shader(river)).toEqual(ocean)
+      return ocean
+    }
+    try {
+      const ocean = active(), fire = compile()
+      expect(fire.song).toBe(false)
+      expect(fire.fragment.length).toBeLessThanOrEqual(50_000)
+      expect(water['singingOcean']).toBeUndefined()
+      expect(water['singingRiver']).toBeUndefined()
+      const plain = water['newRiver'].material
+
+      ground.data = world('archipelago')
+      water.rebuild()
+      expect(active()).toBe(ocean)
+      expect(water['newRiver'].material).toBe(plain)
+      // The veil can open after both the warm triangle and the real ribbons exist.
+      water['ensureWarmInlandMesh'](false, 2)
+      const inland = water['meshes'].filter(({ mesh }) => mesh.material === plain)
+      expect(pending).toHaveLength(1)
+      pending.shift()!()
+      const tropic = compile()
+      expect(water['newRiver'].material).not.toBe(plain)
+      expect(water['warmInlandMesh']!.material).toBe(water['newRiver'].material)
+      for (const { mesh } of inland) expect(mesh.material).toBe(water['newRiver'].material)
+      expect(tropic.song).toBe(true)
+      expect(active().customProgramCacheKey()).not.toBe(ocean.customProgramCacheKey())
+      console.log(`[mobile sea f16] Fire ${fire.fragment.length}, Tropic ${tropic.fragment.length} characters`)
+
+      ground.data = world('volcanic')
+      water.rebuild()
+      expect(active()).toBe(ocean)
+      expect(water['newRiver'].material).toBe(plain)
+      const back = compile()
+      expect(back.song).toBe(false)
+      expect(back.fragment).toBe(fire.fragment)
+    } finally {
+      water.dispose()
+      applyPlanet('volcanic', 1)
+      snapSeaLevel()
     }
   })
 })

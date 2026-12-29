@@ -19,7 +19,7 @@ export function setSplash(game: object, fn: Splasher | null): void {
 
 type BodySplasher = (at: Vector3, velocity: Vector3, halfBeam: number, mass: number) => void
 const bodySplashers = new WeakMap<object, BodySplasher>()
-type BodyFoam = (at: Vector3, radius: number) => void
+type BodyFoam = (at: Vector3, radius: number, ring?: boolean) => void
 const foam = new WeakMap<object, BodyFoam>()
 type Footfall = (at:Vector3, yaw:number, side:number, ringOnly?:boolean, speed?:number) => void
 type Flick = (at:Vector3, yaw:number, strength:number) => void
@@ -47,8 +47,8 @@ export function setBodySplash(game: object, fn: BodySplasher | null, wash?: Body
 }
 
 /** The swell washes past a body already afloat. No impact or spray column. */
-export function bodyFoam(game: object, at: Vector3, radius: number): void {
-  foam.get(game)?.(at, radius)
+export function bodyFoam(game: object, at: Vector3, radius: number, ring = false): void {
+  foam.get(game)?.(at, radius, ring)
 }
 
 /**

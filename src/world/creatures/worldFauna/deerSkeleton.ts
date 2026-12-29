@@ -7,17 +7,21 @@ import { standLeg } from '../rig'
 import type { DeerLook } from './deer'
 import { type Ground, joint, sides, smooth } from './sculpt'
 
-export function deerSkeleton(root: THREE.Group, legs: readonly LegSpec[], height: number, buck = false) {
+export const pollX = .781, pollY = 1.396
+export const deerLip = (kind: string) => kind === 'fawn' ? new THREE.Vector3(.245,-.13,0) : new THREE.Vector3(.302,-.148,0)
+
+export function deerSkeleton(root: THREE.Group, legs: readonly LegSpec[], height: number, kind: string) {
+  const hip = legs.find(leg => !leg.fore)!
   const trunk = joint(root, 'Deer trunk', 0, height)
-  const pelvis = joint(trunk, 'Pelvis', -.37, .86 - height)
-  const loin = joint(pelvis, 'Loin', .27, .04)
+  const pelvis = joint(trunk, 'Pelvis', hip.hipX, hip.hipY - height)
+  const loin = joint(pelvis, 'Loin', .27, .9 - hip.hipY)
   const chest = joint(loin, 'Chest', .28, 0)
   const base = joint(chest, 'Neck base', .10, -.02)
-  const middle = joint(base, 'Middle neck', .094, .18)
-  const upper = joint(middle, 'Upper neck', .126, .164)
-  const head = joint(upper, 'Poll', .166, .126)
+  const middle = joint(base, 'Middle neck', .176, .157)
+  const upper = joint(middle, 'Upper neck', .154, .188)
+  const head = joint(upper, 'Poll', pollX - .61, pollY - 1.225)
   const jaw = joint(head, 'Mandible', .03, -.05)
-  const gaze = joint(head, 'Gaze', .067, -.005)
+  const gaze = joint(head, 'Gaze', kind === 'fawn' ? .067 : .05, kind === 'fawn' ? -.005 : .012)
   // The four lids pivot on the two centres of the eyes. The globe itself
   // follows the small upward roll of the lower lid without changing shape.
   const lids = sides.map(s => {
@@ -32,7 +36,7 @@ export function deerSkeleton(root: THREE.Group, legs: readonly LegSpec[], height
       lower: joint(socket, side + ' lower lid'),
     }
   })
-  const ears = sides.map(s => joint(head, s < 0 ? 'Left ear' : 'Right ear', -.078, buck ? .028 : .05, s * .063))
+  const ears = sides.map(s => joint(head, s < 0 ? 'Left ear' : 'Right ear', -.078, kind === 'buck' ? .028 : .05, s * .063))
   const tail = joint(pelvis, 'Tail', -.14, .08)
   const limbs = legs.map(spec => {
     const name = (spec.hipZ < 0 ? 'Left ' : 'Right ') + (spec.fore ? 'fore ' : 'hind ')
@@ -63,7 +67,7 @@ export type DeerSkeleton = ReturnType<typeof deerSkeleton>
  * sampled out of order by the shield fit, the laboratory and a late joiner. */
 export function deerMotion(root: THREE.Group, b: DeerSkeleton, lip: THREE.Vector3, land: Ground, kind: string, offset: number) {
   const { pelvis, loin, chest, base, middle, upper, head, jaw, lids, gaze, ears, tail, limbs } = b
-  const neck = new Chain([base, middle, upper], head, [1.64, .94, .85], [.69, .21, .10])
+  const neck = new Chain([base, middle, upper], head, [1.64, .94, .85], [.78, .17, .05])
   const standing = chest.position.clone()
   const give = { joint: chest, rest: standing.clone(), most: .115 }
   const where = new THREE.Vector3(), parent = new THREE.Quaternion(), wanted = new THREE.Quaternion()
@@ -110,10 +114,9 @@ export function deerMotion(root: THREE.Group, b: DeerSkeleton, lip: THREE.Vector
         Math.sin(2 * Math.PI * (gait.phases[i] + .5 * gait.duty - stride)) : 0
     }
 
-    // The poll turns back against the neck as the muzzle nears the ground.
-    // Keep the base seated between the blades. Only the chest can yield.
-    // Settle between the planted forefeet and lean into the bite. Keeping
-    // this separate from any extra reach lets the shared solver handle banks.
+    // Carry the chest over the leading foot. On level grass the neck leaves
+    // the shoulders at about 45 degrees, with a little more bend towards
+    // the poll. Only the deeper reach over the bank sinks the chest.
     const amount = smooth(dip, .59, 1)
     let sipping = false
     if (amount > 0 && (look.drink ?? 0) > 0 && Number.isFinite(look.waterY)) {
@@ -124,10 +127,10 @@ export function deerMotion(root: THREE.Group, b: DeerSkeleton, lip: THREE.Vector
     }
     const lean = sipping ? amount : 0
     give.rest.copy(standing)
-    give.rest.x += .023 * dip + .08 * lean
-    give.rest.y -= .044 * dip + .062 * lean
+    give.rest.x += .072 * dip + .031 * lean
+    give.rest.y += .024 * dip - .13 * lean
     chest.position.copy(give.rest)
-    neck.spread(.61 * lookAt(.17,look.gaze?.neck), (carry - .2 * b.trunk.rotation.z) * (1 - dip) - 2.03 * dip)
+    neck.spread(.61 * lookAt(.17,look.gaze?.neck), (carry - .2 * b.trunk.rotation.z) * (1 - dip) - 1.72 * dip)
     placeOf(chest, root, where, parent)
     const chew = offset + t * (fawn ? 8.4 : 6.15) + .43 * Math.sin(1.43 * t)
     angles.set(.185 * play * Math.sin(t * 2.3), lookAt(.075,look.gaze?.head) + .057 * dip * (1 - lean) * Math.sin(t * 1.49),

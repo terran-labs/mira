@@ -417,6 +417,12 @@ export class ZorbBall {
 
   /** The collider exists, growing, full size or shrinking away. */
   get active(): boolean { return this.collider !== null }
+  /**
+   * There is a ball to look at, for the notice on the screen: it has grown past half its size, or as
+   * far as the room lets it. Its first steps are hidden inside the vehicle. Stays until it is gone.
+   */
+  get shown(): boolean { return this.active && this.grown }
+  private grown = false
   /** Zorb mode is switched on (the ball may still be growing). */
   on = false
   private shrinkSpeed = 0
@@ -800,6 +806,7 @@ export class ZorbBall {
     if (!this.collider) {
       // Vehicle.js 228-231: a fresh toggle restarts the scale from zero.
       this.radius = 0
+      this.grown = false
       this.hasVelocity = false
       const com = this.body.localCom()
       this.offset.set(com.x, com.y + ZORB_KEEL, com.z)
@@ -839,6 +846,7 @@ export class ZorbBall {
         if (next !== this.radius) this.carry(next, dt, support)
         else if (this.carried) { this.settling = 1; this.settle(); this.carried = false }
         if (growing && this.linearOpening) this.separateOpening(next, dt)
+        if (next === this.radius) this.grown = true
         this.radius = next
         // Only the original clearance-limited morph maps its remaining radius back to time.
         this.morphS = next === wanted ? progress
@@ -856,6 +864,7 @@ export class ZorbBall {
       if (Math.abs(this.radius - this.target) < 0.005) this.radius = this.target
       this.collider.setRadius(Math.max(MIN_RADIUS, this.radius))
     }
+    if (this.morphDir === 0 || this.radius >= this.target / 2) this.grown = true
     // Settings.js 1691: zorbPhysics.bounciness = zorbBounce, live. Below BOUNCE_FULL m/s the
     // restitution eases away, to none at BOUNCE_DEAD: the big bounces are untouched and the tail
     // of ever smaller ones ends after a handful instead of running on for half a minute.

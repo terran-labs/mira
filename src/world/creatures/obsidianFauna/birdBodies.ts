@@ -1,7 +1,8 @@
 import * as T from 'three/webgpu'
 import { attribute, cameraPosition, fract, normalView, positionViewDirection, positionWorld, smoothstep, uniform, uv, vec2, vec3 } from 'three/tsl'
 import { faunaDetail, faunaRange } from '../../../../shared/faunaParams'
-import { nearestImage } from '../../../../shared/wrap'
+import { nearestImage, wrapDistance } from '../../../../shared/wrap'
+import { FarGroup } from '../../../core/farGroup'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { LateJob, type SliceStep } from '../../../core/sliced'
@@ -77,7 +78,10 @@ function birdCoats(mobile: boolean) {
     dispose() { glass.dispose(); palette.dispose() } }
 }
 
-/** Only three specks and a ground shade go into the covered entry. The full birds wait for play. */
+/** Metres the walk and the flight reach from the middle of the bank. */
+const BANK_REACH = 25
+
+/** Only three specks and a ground shade go into the covered entry, or after it where the bank is far. The full birds wait for play. */
 export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: ReturnType<typeof birdFrames>) {
   const { game,data,sampler } = ctx, { camera } = game
   const mobile = resolvedQualityProfile() === 'mobile'
@@ -108,7 +112,9 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
     yield* batch.warmMeshes(camera)
     yield pane
   }
-  const cover = { precompileMeshes:warm, precompileQualityMeshes:warm, dispose() {} }
+  const away = (eye:{x:number; z:number}) => wrapDistance(bank.x,bank.z,eye.x,eye.z,data.size)-BANK_REACH
+  const far = new FarGroup('Fire glass birds',warm,away,eye => away(eye) < 160*faunaRange.value,'there')
+  const cover = { precompileMeshes:warm, precompileQualityMeshes:warm, farGroups:() => [far], dispose() {} }
   game.add(cover,'Fire glass bird warm-up')
   let requested = false
   // Shell can run just the apply callback during a transition. Only an
@@ -187,7 +193,10 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
   function draw(time:number,dt:number,seconds:number,vehicles:readonly WorldPerson[]) {
     // A layout change can finish after the entry sweep. Keep the group hidden
     // until the new glass has been drawn by the quality pass as well.
-    if (!coats.drawn && game.worldInView && !game.isApplyingQuality && !game.quality.isUltraCapturing && !requested) {
+    // Left for later by the entry (#1477), its shaders come on their own.
+    const open = far.mayDraw(camera.position)
+    if (far.built) coats.drawn = true
+    if (open && !coats.drawn && game.worldInView && !game.isApplyingQuality && !game.quality.isUltraCapturing && !requested) {
       requested = true
       game.quality.preparePostChange('Preparing glass wings',applied)
     }
@@ -195,12 +204,12 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
       if (game.worldInView) void bodies.sliced()
       return
     }
-    if (!guards || !coats.drawn) return
+    if (!guards || !coats.drawn || !open) return hide()
     const eye = camera.position
     top.position.set(nearestImage(bank.x,eye.x,data.size)-bank.x,0,nearestImage(bank.z,eye.z,data.size)-bank.z)
     const range = faunaRange.value
     view.copy(eye).sub(top.position)
-    const visible = range > 0 && (view.x-bank.x)**2+(view.z-bank.z)**2 < (160*range+25)**2
+    const visible = range > 0 && (view.x-bank.x)**2+(view.z-bank.z)**2 < (160*range+BANK_REACH)**2
     if (!visible) return hide()
     top.visible = true
     for (let i=0;i<citizens.length;i++) {
@@ -231,6 +240,7 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
   }
   function dispose() {
     bodies.drop()
+    far.dispose()
     game.remove(cover)
     unregisterAcrossWater(pane)
     pane.removeFromParent()

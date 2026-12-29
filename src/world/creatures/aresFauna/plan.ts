@@ -41,6 +41,9 @@ export const ARES = {
   // Hold them at other frame rates as well, including a vehicle detour.
   tumbleLimit: 10,
   flightLimit: 30,
+  /** The fastest each may turn its body, radians a second. A tumbler's own turns at a stop peak near 3.4. */
+  tumbleTurn: 6,
+  flightTurn: 4,
   /** Mean speed of a roll and of the trot back up the dune, m/s. */
   rollSpeed: 4.6,
   trotSpeed: 1.7,

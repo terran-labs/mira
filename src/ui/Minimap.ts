@@ -14,6 +14,7 @@ import {
 } from './minimapLayers'
 import { WhaleSharkMarks } from './whaleSharkMarks'
 import { WildlifeMarks } from './wildlifeMarks'
+import { BASE_STAR, MapBases } from './mapBases'
 import { MapCutaways } from './mapCutaways'
 import { MapOpenWater } from './mapOpenWater'
 
@@ -477,6 +478,7 @@ export class Minimap {
   private readonly wildlifeMarks = new WildlifeMarks()
   private readonly cutaways = new MapCutaways()
   private readonly openWater = new MapOpenWater()
+  private readonly bases = new MapBases()
   private readonly seaPlace: MarkPlace = { x: 0, y: 0, distance: 0, bearing: 0, blend: 0 }
   private readonly wildlifePlace: MarkPlace = { x: 0, y: 0, distance: 0, bearing: 0, blend: 0 }
   // Build wildlife silhouettes once with the map, before play.
@@ -492,6 +494,11 @@ export class Minimap {
   private readonly deerAntlers = typeof Path2D === 'undefined' ? null : new Path2D(
     'M1.5 -.4 Q2.9 -2.8 4.8 -4.4 M4.8 -4.4 Q4.4 -6.8 2.9 -8.6 M4.8 -4.4 Q6.8 -5.6 8.0 -7.9 ' +
     'M-1.5 -.4 Q-2.9 -2.8 -4.8 -4.4 M-4.8 -4.4 Q-4.4 -6.8 -2.9 -8.6 M-4.8 -4.4 Q-6.8 -5.6 -8.0 -7.9')
+  // Mountain goat (#820): a long narrow face with a beard, ears held level and two backswept horns.
+  private readonly goatHead = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M0 -1.6 Q1.7 -1.6 2.3 -.4 Q4.6 -1.0 6.2 .3 Q4.4 1.5 2.5 1.3 L1.7 5.0 Q1.3 6.5 .6 6.9 L0 9.4 L-.6 6.9 Q-1.3 6.5 -1.7 5.0 L-2.5 1.3 Q-4.4 1.5 -6.2 .3 Q-4.6 -1.0 -2.3 -.4 Q-1.7 -1.6 0 -1.6Z')
+  private readonly goatHorns = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M1.1 -1.5 Q1.6 -5.2 4.4 -7.6 M-1.1 -1.5 Q-1.6 -5.2 -4.4 -7.6')
   // Extensible silhouettes for future large biome fauna (elk, bear).
   private readonly elkAntlers = typeof Path2D === 'undefined' ? null : new Path2D(
     'M1.6 -.5 Q3.8 -2.8 6.4 -4.8 Q8.2 -6.2 9.2 -8.4 M4.4 -3.2 L3.4 -6.8 M6.4 -4.8 L6.2 -8.8 ' +
@@ -509,6 +516,8 @@ export class Minimap {
   // A dolphin mid-leap, seen from the side: beak, swept dorsal fin, flukes (#863).
   private readonly dolphin = typeof Path2D === 'undefined' ? null : new Path2D(
     'M7.5 2.6 L5.6 1.2 Q4.6 -2.2 1.2 -3.4 L.2 -6.2 Q-.6 -4.4 -1.6 -3.4 Q-4.8 -2.6 -6.2 1 L-8.4 2.2 L-6.6 3 L-7.2 5.2 L-5 2.6 Q-2.6 -.4 .4 .2 L.6 2.8 L2.4 .6 Q4.4 1.4 5.2 2.4Z')
+  private readonly walrus = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-6 0 Q-6 -6.8 0 -6.8 Q6 -6.8 6 0 Q7.7 4.5 0 3.7 Q-7.7 4.5 -6 0Z')
   // Beluga lifting its rounded forehead to a bubble ring.
   private readonly beluga = typeof Path2D === 'undefined' ? null : new Path2D(
     'M-6 7 C-5 4 -6.8 1 -5.4 -3.4 C-4.1 -7.7 1.2 -7.6 2 -4.1 Q2.4 -2.9 3.7 -2.9 ' +
@@ -521,6 +530,15 @@ export class Minimap {
   // A capybara standing, seen from the side: blunt square muzzle, small ear, barrel body, short legs (#863).
   private readonly capybara = typeof Path2D === 'undefined' ? null : new Path2D(
     'M-7.6 -.6 Q-7 -3.2 -3 -3.4 L3 -3.6 L3.6 -4.8 L4.8 -4.6 L5 -3.6 Q7.8 -3.4 8.2 -1.6 L8.2 .4 Q7 1.6 5 1.6 L4.6 5 L3 5 L2.8 2.6 L-3.2 2.8 L-3.4 5 L-5 5 L-5.4 2.6 Q-7.8 2 -7.6 -.6Z')
+  // The shell owns the silhouette. A small drop hangs below its hinge.
+  private readonly dewFan = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-1.4 3 Q-7 0 -9 -4 Q-8 -8 -5 -7 Q0 -11 5 -7 Q8 -8 9 -4 Q7 0 1.4 3Z')
+  private readonly dewRibs = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-2 .3 L-5.8 -4.5 M0 .7 L0 -6 M2 .3 L5.8 -4.5')
+  private readonly dewDrop = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M0 4 C-7 11 7 11 0 4Z')
+  private readonly flamingos = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-8 0 Q-4 -2 1 0 C5 0 -2 -5 2 -8 Q6 -11 8 -6 L7 -4 L5 -6 C1 -7 5 -2 4 1 Q3 4 0 4 L0 9 L-1.5 9 L-1.5 4 Q-6 4 -8 0Z')
   private readonly glasswing = typeof Path2D === 'undefined' ? null : new Path2D(
     'M0 -2 Q-3 -6 -10 -4 L-4 0 L-1 1 L0 5 L1 1 L4 0 L10 -4 Q3 -6 0 -2Z')
   private readonly emberling = typeof Path2D === 'undefined' ? null : new Path2D(
@@ -795,6 +813,7 @@ export class Minimap {
     const labels = ['Minimap centred on your vehicle.', this.northUp ? 'North is up.' : 'The map turns with the camera.']
     if (mapSelf.value) labels.push('Your marker is white.')
     if (mapCutaway.value) labels.push('Dark channels trace underground passages.')
+    if (showLandmark('base') || showLandmark('sanctuary')) labels.push('Arrows beside a base mark the ways in.')
     if (mapZorb.value) labels.push('Circles mark vehicles in Zorb mode.')
     if (mapRim.value) labels.push('Indicators at the edge point to off-map players and bots.')
     if (mapNorth.value) labels.push('N on the ring marks north.')
@@ -935,6 +954,9 @@ export class Minimap {
     // Open water first, under the cave cutaways and every mark; same centre as the ground picture.
     this.openWater.draw(ctx, this.terrain, cx, cz, size, this.turn, UNITS, RIM, this.width)
     this.cutaways.draw(ctx, cx, cz, size, this.turn, UNITS, RIM)
+    // Compares three numbers and a list, and makes paths only when somebody has built or the map changed size.
+    this.bases.prepare(this.terrain, this.width, BASE_STAR * this.markScale * this.width / UNITS)
+    this.bases.draw(ctx, cx, cz, size, this.turn, UNITS, RIM)
     const unitsPerMetre = UNITS / size, rimDistance = RIM_UNITS * (size * (1 / UNITS)), farthest = size * Math.SQRT1_2
     const halfSize = size * 0.5
     // Lay out, then order by priority (people, the hill, bots; nearer first) without allocating.
@@ -1299,7 +1321,7 @@ export class Minimap {
     const kind = s.landmark
     if (kind === 'base' || kind === 'sanctuary') {
       // Tier 1: ~1.35x bright architectural 8-point citadel / diamond-star beacon with dark outline.
-      const R = (kind === 'sanctuary' ? 9.6 : 9.4) * m
+      const R = (kind === 'sanctuary' ? BASE_STAR : 9.4) * m
       const D = (kind === 'sanctuary' ? 7.2 : 6.9) * m * Math.SQRT1_2
       const v = (kind === 'sanctuary' ? 4.4 : 4.2) * m
       // cos(22.5 deg) and sin(22.5 deg) constants for the 8 inner star valleys (zero trig per frame).
@@ -1408,6 +1430,23 @@ export class Minimap {
       ctx.globalAlpha = 1
       return
     }
+    if (kind === 'worldArch') {
+      // Tier 2: the world arch (#993), an upright arch outline with the far world's light in its opening.
+      const w = 4.6 * m, foot = y + 5.2 * m, spring = y - 1.4 * m
+      ctx.globalAlpha = alpha * .5; ctx.drawImage(this.glow(color), x - 10 * m, y - 10 * m, 20 * m, 20 * m)
+      // Dark underlay first, so the outline reads on pale ice and bright lava alike.
+      ctx.globalAlpha = alpha * .88; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 4.4 * this.px
+      ctx.beginPath(); ctx.moveTo(x - w, foot); ctx.lineTo(x - w, spring); ctx.arc(x, spring, w, Math.PI, Math.PI * 2); ctx.lineTo(x + w, foot); ctx.stroke()
+      ctx.globalAlpha = alpha; ctx.strokeStyle = color; ctx.lineWidth = 2.6 * this.px
+      ctx.beginPath(); ctx.moveTo(x - w, foot); ctx.lineTo(x - w, spring); ctx.arc(x, spring, w, Math.PI, Math.PI * 2); ctx.lineTo(x + w, foot); ctx.stroke()
+      // The sill, and the light in the opening.
+      ctx.globalAlpha = alpha * .9; ctx.strokeStyle = color; ctx.lineWidth = 1.2 * this.px
+      ctx.beginPath(); ctx.moveTo(x - w - 1.6 * m, foot); ctx.lineTo(x + w + 1.6 * m, foot); ctx.stroke()
+      ctx.globalAlpha = alpha; ctx.fillStyle = '#ffffff'
+      ctx.beginPath(); ctx.arc(x, y + .6 * m, 1.5 * m, 0, Math.PI * 2); ctx.fill()
+      ctx.globalAlpha = 1
+      return
+    }
     if (kind === 'spring') {
       // Tier 3 (~0.7x): Hot Spring / Oasis concentric glowing ripple ring.
       ctx.globalAlpha = alpha * .34; ctx.drawImage(this.glow(color), x - 6.5 * m, y - 6.5 * m, 13 * m, 13 * m)
@@ -1497,6 +1536,32 @@ export class Minimap {
     ctx.globalAlpha = fade
     ctx.lineJoin = 'round'
     ctx.lineCap = 'round'
+    if (kind === 'glow-shrimp' || kind === 'archerfish') {
+      ctx.scale(m, m)
+      ctx.strokeStyle = '#192f30'
+      ctx.lineWidth = 1.6
+      ctx.beginPath()
+      if (kind === 'glow-shrimp') {
+        ctx.fillStyle = '#ffb34c'
+        for (let i = -1; i <= 1; i++) {
+          const x = 3.4 * i, y = i ? 1 : -2
+          ctx.moveTo(x + 1.7, y)
+          ctx.arc(x, y, 1.7, 0, Math.PI * 2)
+        }
+      } else {
+        ctx.fillStyle = '#cce2e2'
+        ctx.moveTo(-5, -2)
+        ctx.lineTo(-2.8, 0)
+        ctx.quadraticCurveTo(.4, -5, 5, -1)
+        ctx.quadraticCurveTo(2, 4.7, -2.8, .5)
+        ctx.lineTo(-5, 2)
+        ctx.closePath()
+      }
+      ctx.stroke()
+      ctx.fill()
+      ctx.restore()
+      return
+    }
     if (kind === 'dolphin' || kind === 'manatee') {
       const icon = kind === 'manatee' ? this.manatee : this.dolphin
       if (icon) {
@@ -1533,6 +1598,52 @@ export class Minimap {
         ctx.stroke(this.bearHead)
         ctx.fillStyle = '#e8b982'
         ctx.fill(this.bearHead)
+      }
+      ctx.restore()
+      return
+    }
+    if (kind === 'golden-trout') {
+      ctx.scale(m, m)
+      ctx.strokeStyle = '#253138'
+      ctx.lineWidth = 2
+      ctx.beginPath()
+      ctx.moveTo(-7, 0)
+      ctx.quadraticCurveTo(-3, -6, 4, -.8)
+      ctx.lineTo(7, -3)
+      ctx.lineTo(7, 3)
+      ctx.lineTo(4, .8)
+      ctx.quadraticCurveTo(-3, 6, -7, 0)
+      ctx.stroke()
+      ctx.fillStyle = '#ffc445'
+      ctx.fill()
+      ctx.fillStyle = '#253138'
+      ctx.beginPath()
+      ctx.arc(-3.6, -.4, .85, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.restore()
+      return
+    }
+    if (kind === 'walrus') {
+      if (this.walrus) {
+        ctx.scale(m, m)
+        ctx.strokeStyle = '#352621'
+        ctx.lineWidth = 2
+        ctx.stroke(this.walrus)
+        ctx.fillStyle = '#c38e6e'
+        ctx.fill(this.walrus)
+        for (const side of [-1, 1]) {
+          ctx.beginPath()
+          ctx.arc(side * 2.9, -2.4, 1, 0, Math.PI * 2)
+          ctx.fillStyle = '#30221d'
+          ctx.fill()
+          ctx.beginPath()
+          ctx.moveTo(side * 4.4, 1)
+          ctx.quadraticCurveTo(side * 4.2, 6, side * 2.2, 7.3)
+          ctx.lineTo(side * 2.4, 1)
+          ctx.stroke()
+          ctx.fillStyle = '#fff4d9'
+          ctx.fill()
+        }
       }
       ctx.restore()
       return
@@ -1590,16 +1701,35 @@ export class Minimap {
       ctx.restore()
       return
     }
-    if (kind === 'glasswing' || kind === 'emberling') {
+    if (kind === 'dew-carriers') {
+      if (this.dewFan && this.dewRibs && this.dewDrop) {
+        ctx.scale(m, m)
+        ctx.strokeStyle = '#201331'
+        ctx.lineWidth = 3.2
+        ctx.stroke(this.dewFan)
+        ctx.stroke(this.dewDrop)
+        ctx.fillStyle = '#ba9aff'
+        ctx.fill(this.dewFan)
+        ctx.lineWidth = 1.5
+        ctx.stroke(this.dewRibs)
+        ctx.strokeStyle = ctx.fillStyle = '#ffdf78'
+        ctx.lineWidth = 1
+        ctx.stroke(this.dewFan)
+        ctx.fill(this.dewDrop)
+      }
+      ctx.restore()
+      return
+    }
+    if (kind === 'glasswing' || kind === 'emberling' || kind === 'flamingos') {
       const icon = this[kind]
       if (icon) {
         ctx.scale(m, m)
         // The two flocks can share a bank. Leave room for the other silhouette.
-        ctx.translate(0, kind === 'glasswing' ? -5 : 6)
+        if (kind !== 'flamingos') ctx.translate(0, kind === 'glasswing' ? -5 : 6)
         ctx.lineWidth = 2.2
         ctx.strokeStyle = 'rgba(33, 19, 32, .9)'
         ctx.stroke(icon)
-        ctx.fillStyle = kind === 'glasswing' ? '#ffc6ee' : '#ff9e4a'
+        ctx.fillStyle = kind === 'flamingos' ? '#ff8094' : kind === 'glasswing' ? '#ffc6ee' : '#ff9e4a'
         ctx.fill(icon)
       }
       ctx.restore()
@@ -1627,6 +1757,26 @@ export class Minimap {
         ctx.stroke(this.murmur)
         ctx.fillStyle = '#ffe9c8'
         ctx.fill(this.murmur)
+      }
+      ctx.restore()
+      return
+    }
+    if (kind === 'goat') {
+      if (this.goatHead && this.goatHorns) {
+        const scale = .9 * m
+        ctx.scale(scale, scale)
+        // White wool under black horns, each with an outline that holds against snow and granite.
+        ctx.strokeStyle = 'rgba(255, 250, 238, .9)'
+        ctx.lineWidth = 3.4
+        ctx.stroke(this.goatHorns)
+        ctx.strokeStyle = '#1d1815'
+        ctx.lineWidth = 2
+        ctx.stroke(this.goatHorns)
+        ctx.strokeStyle = 'rgba(24, 14, 7, .88)'
+        ctx.lineWidth = 2.1
+        ctx.stroke(this.goatHead)
+        ctx.fillStyle = '#fbf6ea'
+        ctx.fill(this.goatHead)
       }
       ctx.restore()
       return

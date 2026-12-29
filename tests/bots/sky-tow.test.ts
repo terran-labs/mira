@@ -132,5 +132,5 @@ describe('SkyTowDirector', () => {
       human.dispose()
       w.free()
     }
-  }, 30_000)
+  })
 })

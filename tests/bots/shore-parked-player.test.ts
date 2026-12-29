@@ -54,9 +54,9 @@ describe('a bot at the water’s edge', () => {
 
   it('still backs away from the water when nobody is in the way', () => {
     for (const fall of [0.16, 0.08]) for (const behind of [9, 60]) expect(shore(fall, behind, 0, 0).backed, `a bank of ${fall}, ${behind} m behind`).toBeGreaterThan(0.5)
-  }, 30000)
+  })
 
   it('backs away under somebody on a deck overhead', () => {
     expect(shore(0.16, 5, 0, 0, true).backed).toBeGreaterThan(0.5)
-  }, 30000)
+  })
 })

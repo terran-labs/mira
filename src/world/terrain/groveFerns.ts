@@ -11,13 +11,14 @@
  */
 import * as THREE from 'three/webgpu'
 import { cameraPosition, float, length, uniform } from 'three/tsl'
+import { wrapDelta } from '../../../shared/wrap'
 import { qualityLevel, resolvedQualityProfile } from '../../core/quality'
 import { retire } from '../../core/retire'
 import { applyCurve, batchCurvePivot } from '../curve'
 import { stationaryHistory } from './chainSlots'
 import { ditherThreshold } from '../lod/ditherThreshold'
 import { addPartingPlants, clearLandLeanStates, landPartKey, landPartPatch, landPartingPosition, syncLandPartPlants, type PartingPlant } from './landParting'
-import { FERN_STRIDE, GROVE_FERN } from './groveFernSites'
+import { FERN_STRIDE, GROVE_FERN, type GroveFloor } from './groveFernSites'
 import { fernSurface, largeFern } from './redwoods/largeFern'
 import { LEAF_TINT, useSubsurfaceLighting } from './surfaceLook'
 import { useRoughEnvironment } from './vegBlend'
@@ -85,6 +86,9 @@ export class GroveFerns {
   private readonly meshes: THREE.InstancedMesh[]
   private readonly triangles: number[]
   private readonly cells = new Map<number, number[]>()
+  private floor?: GroveFloor
+  get clearing() { return this.floor }
+  private readonly hidden = new Set<number>()
   private readonly side: number
   private readonly patches: number[]
   private partList: PartingPlant[] = []
@@ -149,8 +153,30 @@ export class GroveFerns {
     }
   }
 
+  /** Recheck only buckets touching the new clearing, once when it changes. */
+  private clearFloor(floor?: GroveFloor) {
+    this.floor = floor
+    this.hidden.clear()
+    if (!floor) return
+    const d = this.sites, size = this.worldSize
+    const cell = (v: number) => Math.floor((v + size / 2) / BUCKET)
+    for (const p of floor) {
+      const r = p.radius + GROVE_FERN.reach * GROVE_FERN.scaleGreat
+      for (let z=cell(p.z-r); z<=cell(p.z+r); z++) for (let x=cell(p.x-r); x<=cell(p.x+r); x++) {
+        const list = this.cells.get(this.key(x,z))
+        if (!list) continue
+        for (const i of list) {
+          const k = i * FERN_STRIDE
+          const reach = p.radius + GROVE_FERN.reach * d[k+3]
+          if (wrapDelta(p.x,d[k],size)**2 + wrapDelta(p.z,d[k+2],size)**2 < reach*reach) this.hidden.add(i)
+        }
+      }
+    }
+  }
+
   /** Choose each fern's form for this camera. `treeReach` is the level's tree mesh reach, metres. */
-  update(camera: THREE.Camera, frustum: THREE.Frustum | null, treeReach: number): void {
+  update(camera: THREE.Camera, frustum: THREE.Frustum | null, treeReach: number, floor?: GroveFloor): void {
+    if (this.floor !== floor) this.clearFloor(floor)
     const cam = camera.position, size = this.worldSize, d = this.sites
     const band = Math.min(4, treeReach * 0.03)
     FERN_FADE.band.value = band
@@ -165,6 +191,7 @@ export class GroveFerns {
       const list = this.cells.get(this.key(cx, cz))
       if (!list) continue
       for (const i of list) {
+        if (this.hidden.has(i)) continue
         const o = i * FERN_STRIDE
         let x = d[o], z = d[o + 2]
         if (size > 0) { x -= size * Math.round((x - cam.x) / size); z -= size * Math.round((z - cam.z) / size) }

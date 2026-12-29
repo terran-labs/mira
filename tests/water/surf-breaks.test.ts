@@ -145,7 +145,7 @@ describe('deterministic Archipelago surf break placement', () => {
       expect(settings.look).not.toBe(ARCHIPELAGO_LOOK)
       expect(placeSurfBreaks({ ...alpineData, settings }, 0)).toEqual([])
     }
-  }, 30_000)
+  })
 })
 
 describe('surf break kinematics, wrapping, shoaling, and set envelope', () => {
@@ -291,9 +291,9 @@ describe('surf break kinematics, wrapping, shoaling, and set envelope', () => {
 })
 
 describe('WGSL and GLSL water shaders', () => {
-  it('shares sea and river shader code without sharing their captured bindings', () => {
-    const sea = createWaterSurface('sea')
-    const river = createWaterSurface('river')
+  it.each([false, true])('shares sea and river shader code without sharing their captured bindings (song %s)', song => {
+    const sea = createWaterSurface(song ? 'singing-sea' : 'sea')
+    const river = createWaterSurface(song ? 'singing-river' : 'river')
     const ground = { size: 200, heightAt: () => -20 }
     const geo = apronGeometry(ground, 100)
     const seaMesh = new THREE.Mesh(geo, sea.material)
@@ -475,7 +475,7 @@ describe('vehicle wave-face surf physics (Rey, Hovercraft, Cybertruck)', () => {
       rey.dispose()
       sim.h.world.free()
     }
-  }, 30_000)
+  })
 
   it('Hovercraft follows tilted wave normals cleanly down 6.5 m faces without catapulting or capsizing', () => {
     const sim = setupSurfTestTerrain(waveBreak, 12)
@@ -504,7 +504,7 @@ describe('vehicle wave-face surf physics (Rey, Hovercraft, Cybertruck)', () => {
       hc.dispose()
       sim.h.world.free()
     }
-  }, 30_000)
+  })
 
   it('Cybertruck Boat Mode catches steep wave faces with horizontal buoyancy push and resists pearling', () => {
     const calmSim = setupSurfTestTerrain({ ...waveBreak, heightScale: 0 }, 12)
@@ -550,5 +550,5 @@ describe('vehicle wave-face surf physics (Rey, Hovercraft, Cybertruck)', () => {
       cyber.dispose()
       sim.h.world.free()
     }
-  }, 30_000)
+  })
 })
