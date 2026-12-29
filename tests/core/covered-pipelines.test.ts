@@ -237,6 +237,25 @@ it('asks for a held shader whose first wearer three has thrown away, and never e
   expect(droppedShaders.slice(before), 'the first glass, which nobody wears').toEqual([cyberGlass])
 })
 
+it.each(['discovery', 'confirmation'] as const)('treats both sides of a see-through part alike when three replaces one of them after the hold, in a %s draw (#1477)', phase => {
+  const { batch, built, draw } = threeLike(), later: LatePart[] = [], reports: (boolean | null)[] = []
+  const leave = (part: LatePart) => { later.push(part); return new Promise<void>(() => {}) }
+  batch.hold = name => isLateVehiclePart(name, new Set(['buggy']))
+  let back!: ReturnType<typeof draw>, head!: ReturnType<typeof draw>
+  batch.run(true, () => { back = draw(cyberGlass, 'glass back'); draw(cyberGlass, 'glass front'); head = draw(reyHead, 'head back'); draw(reyHead, 'head front') })
+  // An Omega came near: its rider is waited for, both sides of it. The Cyber's panes are not, neither side.
+  batch.leaveHeld(leave, name => !isLateVehiclePart(name, new Set(['omega'])))
+  expect([built, later.map(part => part.material)]).toEqual([[reyHead, reyHead], [cyberGlass, cyberGlass]])
+  batch.needsConfirmation = false
+  batch.run(phase === 'discovery', () => { back.dispose(); draw(cyberGlass, 'glass back, new light') }, () => true, (_object, sent) => { reports.push(sent) })
+  expect(built, 'no side of the panes is built under the cover').toEqual([reyHead, reyHead])
+  expect([later.map(part => part.material), reports, batch.needsConfirmation]).toEqual([[cyberGlass, cyberGlass, cyberGlass], [null], false])
+  batch.run(phase === 'discovery', () => { head.dispose(); draw(reyHead, 'head back, new light') })
+  expect([built, later.length], 'and no side of what is waited for is left for later').toEqual([[reyHead, reyHead, reyHead], 3])
+  expect(later[2].ask([]), 'the new side can be asked for').toBe(true)
+  expect(built.at(-1)).toBe(cyberGlass)
+})
+
 it('finds in the installed three the private list it looks for living wearers in (#1477)', () => {
   const read = (file: string) => readFileSync(new URL(`../../node_modules/three/src/renderers/common/${file}`, import.meta.url), 'utf8')
   // Without it every held request goes through its first wearer again, and one that is gone leaves its shader unbuilt.
