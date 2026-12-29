@@ -194,7 +194,7 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
   // Vary the source colour, keeping the shared showroom pipeline unchanged.
   const setCollarLight = (strength: number) => {
     for (let i = 0; i < jawSlots.length; i++) {
-      jawSlots[i][1].emissive.copy(palette.cyan.color).multiplyScalar(strength * (i ? .23 : .065))
+      jawSlots[i][1].emissive.copy(palette.cyan.color).multiplyScalar(strength * (i ? .16 : .055))
     }
   }
   const cream = new T.Color(0xffe4b8)
