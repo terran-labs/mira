@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { Fn, uniform, uv, vec3 } from 'three/tsl'
 import { JetPlume } from '../../vehicles/jetgen/JetPlume'
 import { ParticleBatch } from '../../vehicles/effects/ParticleBatch'
@@ -15,14 +16,14 @@ function engines(mobile: boolean, small = false) {
   const ports = small || mobile ? [{ x: 0, y: small ? .8 : .2, z: 0, r: small ? 1.3 : 3.55 }]
     : Array.from({ length: 3 }, (_, i) => {
       const a = i * 2 * Math.PI / 3
-      return { x: Math.sin(a) * 2.86, y: .03, z: Math.cos(a) * 2.86, r: 1.29 }
+      return { x: Math.sin(a) * 2.86, y: .03, z: Math.cos(a) * 2.86, r: 1.6 }
     })
   const jet = new JetPlume({ nozzles: [], ports }, undefined,
-    { main: 8, port: (small ? 5 : 26) / ports[0].r, ports: 'cone' }, 32)
+    { main: 8, port: (small ? 5 : 26) / ports[0].r, ports: mobile ? 'cone' : 'frustum', portWidth: [1, 1.38] }, 32)
   jet.setLook({
-    hue: 32, length: 1, brightness: 1.85, heat: .54, diamonds: 4, pinch: .12,
+    hue: mobile ? 32 : 37, length: 1, brightness: mobile ? 1.85 : 2.5, heat: mobile ? .54 : .75, diamonds: 4, pinch: .12,
     sheath: 1.5, flicker: .48, portRings: 4, portSpeed: 4, portSolid: .84,
-    portSharp: 1.4, portJet: 1, portFade: 1.2,
+    portSharp: 1.4, portJet: mobile ? 1 : .24, portFade: mobile ? 1.2 : 1.6,
   })
   const root = new T.Group()
   root.add(jet.mesh, jet.beyond)
@@ -52,10 +53,21 @@ function spill(scene: T.Scene, site: PortSite, ground: Ground) {
   m.polygonOffsetFactor = m.polygonOffsetUnits = -2
   applyCurve(m)
   const pools = site.mounts.map(p => {
-    const g = new T.PlaneGeometry(32, 32, 12, 12).rotateX(-Math.PI / 2)
+    const g = new T.PlaneGeometry(50, 50, 12, 12).rotateX(-Math.PI / 2)
     const a = g.attributes.position
     for (let i = 0; i < a.count; i++) a.setY(i, ground(p.x + a.getX(i), p.z + a.getZ(i)) + .045)
-    const pool = new T.Mesh(g, m)
+    // The top lip and the sand use the same pool and fade together.
+    const lip = new T.RingGeometry(4.23, 6.92, 48).rotateX(-Math.PI / 2).translate(0, 10.04, 0)
+    const edge = new T.CylinderGeometry(6.88, 6.88, 1.55, 48, 1, true).translate(0, 9.27, 0)
+    for (const part of [lip, edge]) {
+      const v = part.attributes.position
+      for (let j = 0; j < v.count; j++) {
+        const d = part === edge ? 1 - (v.getY(j) - 8.5) / 1.55 * .48 : Math.hypot(v.getX(j), v.getZ(j)) / 13
+        part.attributes.uv.setXY(j, .5 + d * .5, .5)
+      }
+    }
+    const pool = new T.Mesh(mergeGeometries([g, lip, edge]), m)
+    for (const part of [g, lip, edge]) part.dispose()
     pool.position.set(p.x, 0, p.z)
     pool.visible = false
     registerAcrossWater(pool, 'above')
@@ -81,36 +93,38 @@ export function landingEffects(scene: T.Scene, port: T.Group, shuttle: T.Group, 
   for (const jet of heavy) port.add(jet.root)
   port.add(...glow.pools)
   shuttle.add(light.root)
-  const dust = new ParticleBatch(mobile ? 48 : 96, dustSprite, false, mobile ? 1 : 2, { drag: 1.05, wander: .34 })
+  const dust = new ParticleBatch(mobile ? 48 : 96, dustSprite, false, mobile ? 1 : 2, { drag: .43, wander: .55, aspect: .67 })
   const cloud = new T.Group()
   cloud.add(dust.mesh, dust.beyond)
   cloud.visible = false
   scene.add(cloud)
-  const colour = new T.Color(.47, .21, .095)
+  const colour = new T.Color(.96, .245, .074)
   const pos = new T.Vector3(), velocity = new T.Vector3()
   let last = -Infinity, elapsed = 0, until = 0
-  // Birth times belong to the room clock. Rebuild only the last two seconds
+  // Birth times belong to the room clock. Rebuild only the last six seconds
   // of a ring on a late join. A monotone local clock keeps expired puffs dead.
   function ring(clock: number, i: Tower) {
     const n = mobile ? 6 : 12
-    const step = Math.floor(clock * 4)
+    const step = Math.floor(clock / .75)
     if (last === step) return
     const start = Math.max(step - 7, last + 1)
     last = step
+    dust.opacity.value = mobile ? 2.9 : 1.85
     const p = site.mounts[i]
     for (let k = start; k <= step; k++) {
-      const age = clock - k / 4
-      const f = flightAt(k / 4, i)
-      const strength = f.thrust * Math.max(0, 1 - f.y / 46)
-      if (strength < .04) continue
-      until = elapsed + 2 - age
+      const age = clock - k * .75
+      const f = flightAt(k * .75, i)
+      const strength = f.age < 0 ? Math.min(1, (f.age + 12.75) / 4, -.22 * f.age + .28)
+        : f.thrust * Math.min(1, (46 - f.y) / 20)
+      if (strength <= 0) continue
+      until = elapsed + 6 - age
       for (let j = 0; j < n; j++) {
         const a = (j / n + k * .381966) * Math.PI * 2
         const dx = Math.cos(a), dz = Math.sin(a)
-        const speed = 14 + 7 * Math.sin(5 * a + k)
-        pos.set(p.x + 4 * dx, .32, p.z + 4 * dz).applyQuaternion(port.quaternion).add(port.position)
-        velocity.set(speed * dx, 1.1 + .06 * speed, speed * dz).applyQuaternion(port.quaternion)
-        dust.emit(pos, velocity, 2, 3.5 * strength, 6 * strength, colour, -age)
+        const speed = 11 + 2.5 * Math.sin(5 * a + k)
+        pos.set(p.x + 6 * dx, 1.25, p.z + 6 * dz).applyQuaternion(port.quaternion).add(port.position)
+        velocity.set(speed * dx, .95 + .06 * speed, speed * dz).applyQuaternion(port.quaternion)
+        dust.emit(pos, velocity, 6, 9 * strength, 4 * strength, colour, -age)
       }
     }
   }
@@ -118,7 +132,7 @@ export function landingEffects(scene: T.Scene, port: T.Group, shuttle: T.Group, 
   return {
     ships(clock: number, flights: Flight[], distance: number) {
       const dt = clock - previous
-      if (dt < 0 || dt > 2) { elapsed += 3; last = -Infinity }
+      if (dt < 0 || dt > 1) { elapsed += 7; last = -Infinity }
       else elapsed += dt
       previous = clock
       dust.clock.value = elapsed
@@ -129,9 +143,9 @@ export function landingEffects(scene: T.Scene, port: T.Group, shuttle: T.Group, 
         jet.root.rotation.x = f.pitch
         const strength = f.thrust * Math.max(0, 1 - f.y / 46)
         glow.pools[i].visible = strength > .01 && distance < 340
-        if (glow.pools[i].visible) glow.gain.value = strength * 1.7
-        const landing = f.age >= -17 && f.age < 2
-        const departure = f.age >= 295 && f.age < 310
+        if (glow.pools[i].visible) glow.gain.value = strength * 5.2
+        const landing = f.age >= -12 && f.age < 6
+        const departure = f.age >= 295 && f.age < 314
         if ((landing || departure) && distance < (mobile ? 180 : 340)) ring(clock, i)
       }
       cloud.visible = elapsed < until
