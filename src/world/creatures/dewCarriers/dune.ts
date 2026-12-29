@@ -1,5 +1,6 @@
 import { wrapCoord, wrapDelta, wrapDistance } from '../../../../shared/wrap'
 import type { SliceStep } from '../../../core/sliced'
+import { plantStack } from '../../terrain/plantSpace'
 import { ROAD_FLAT_HALF } from '../../terrain/roadConstants'
 import { structuralOccupancy } from '../../terrain/sceneryOccupancy'
 import { sampleGrid } from '../../terrain/surface'
@@ -22,12 +23,18 @@ export function duneGrounds(site: Dune): Grounds {
   })
 }
 
-type Land = Pick<WorldFaunaContext,'sampler'|'data'|'clear'|'stillWater'|'liquidHeightAt'>
+type Land = Pick<WorldFaunaContext,'sampler'|'data'|'clear'|'stillWater'|'liquidHeightAt'|'desertPlants'|'bare'>
+
+// Clear the whole silhouette, including the overhang of a cactus
+// whose stem is outside the path. Check against the seeded plant plan.
+const passage = { id:'dew-carriers', bands:[
+  {y0:-1.4,y1:3,hx:0,hz:0,hr:1,sx:0,sz:0,sr:0},
+] }
 
 /** Find a real convex ridge in the height field. Sample across the wind,
  * then check the skyline from below and the grade all the way to the foot.
  * Roads, the parking space and the return walk all count as occupied ground. */
-export function* dunes({ data,sampler,clear,stillWater,liquidHeightAt }: Land): Generator<SliceStep,Dune[]> {
+export function* dunes({ data,sampler,clear,stillWater,liquidHeightAt,desertPlants,bare }: Land): Generator<SliceStep,Dune[]> {
   const { size,cell,seed,layout,lava } = data
   const water = stillWater ?? liquidHeightAt
   const oasis = lava.lake ?? lava.pools[0] ?? layout.spawns[0]
@@ -35,6 +42,8 @@ export function* dunes({ data,sampler,clear,stillWater,liquidHeightAt }: Land): 
   const rand = randomStream(seed^0xd3cc)
   const built = structuralOccupancy(data)
   const height = (x: number,z: number) => sampler.heightAt(x,z)
+  const open = (x: number,z: number,r: number) => !desertPlants?.count ||
+    desertPlants.mayStand(plantStack(passage,'passage',{ x,z,y:height(x,z),yaw:0,girth:r,height:1 }))
   const wind = Math.abs(layout.windX)>Math.abs(layout.windZ) ? 0 : Math.PI/2
   const choices: { site:Dune; score:number }[] = []
   const snap = (x: number) => Math.round((wrapCoord(x,size)+size/2)/cell)*cell-size/2
@@ -55,10 +64,11 @@ export function* dunes({ data,sampler,clear,stillWater,liquidHeightAt }: Land): 
     if (sampleGrid(data,data.roadDist,x,z)<ROAD_FLAT_HALF+10) continue
     const discs = duneGrounds(site)
     if (!discs.every(([a,b,r]) => sampleGrid(data,data.roadDist,a,b)>ROAD_FLAT_HALF+r+cell &&
-        !built.overlaps(a,b,r) && clear?.(a,b,r)!==false && height(a,b)>water(a,b)+1)) continue
+        !built.overlaps(a,b,r) && clear?.(a,b,r)!==false && bare?.(a,b,r)!==false &&
+        height(a,b)>water(a,b)+1 && open(a,b,r))) continue
     yield
     let grade = 0, uneven = 0, skyline = 0, floor = 0, lip = 0
-    const eye = h(0,18)+1.5
+    const eye = h(0,18)+1.5, closer = h(0,13)+1.25
     for (const u of [-4,-2,0,2,4]) {
       const crown = h(u,0)
       uneven = Math.max(uneven,Math.abs(crown-y),h(u,-3)-crown,h(u,3)-crown)
@@ -70,6 +80,7 @@ export function* dunes({ data,sampler,clear,stillWater,liquidHeightAt }: Land): 
       }
       for (let d=1; d<18; d++) {
         lip = Math.max(lip,h(u*(1-d/18),d)-(crown-d*rise))
+        if (d<13) lip = Math.max(lip,h(u*(1-d/13),d)-crown+(crown-closer)*d/13)
       }
       let last = crown
       for (let v=2; v<=FOOT+2; v+=2) {
@@ -80,7 +91,9 @@ export function* dunes({ data,sampler,clear,stillWater,liquidHeightAt }: Land): 
       }
     }
     if (grade>.43 || uneven>.65 || floor>.32) continue
-    const score = Math.min(fall,3.4) - uneven*2 - 35*skyline - 13*lip - floor*4 - grade - r*.0005
+    const back = across(site,0,-10)
+    const clearSky = open(back.x,back.z,8) ? 0 : 1
+    const score = Math.min(fall,3.4) - uneven*2 - 35*skyline - 18*lip - floor*4 - grade - r*.0005 - clearSky
     choices.push({site,score})
   }
   const ranked: Dune[] = []

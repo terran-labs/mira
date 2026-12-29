@@ -113,7 +113,8 @@ export function walkingLine(site: Dune, seed: number, size: number, ground: Grou
           // Open an aisle. Taking every neighbour to the exact edge
           // of the lane would put several pairs of feet on one spot.
           const width = (car.beam || car.radius || 2)+.64
-          const give = width*(1-smooth(abs(across),.45,.45+3.5*width))
+          // At most 1.5/7 of any existing gap is lost on the shoulder.
+          const give = width*(1-smooth(abs(across),.45,.45+7*width))
           const shift = give*ease*(across>0 ? -1 : 1)
           sx += nx*shift
           sz += nz*shift
