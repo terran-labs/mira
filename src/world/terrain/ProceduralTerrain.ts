@@ -110,9 +110,9 @@ import { type SliceStep, drain, LateJob, runSliced } from '../../core/sliced'
 import type { TerrainSettings } from './settings'
 import { type TerrainResult, requestTerrain } from './terrainWorkerClient'
 import { WorkerCaves } from './caves/caveWorkerClient'
-import { type BootGround, terrainKey } from './bootTerrain'
+import { type BootGround, terrainKey, terrainKeys } from './bootTerrain'
 import { archOnPlanet, type ArchSeat, archSeatKey } from '../arch/archGround'
-import { archSeaNow, groundKey, handWork, NO_HAND_WORK } from './handWork'
+import { archSeaNow, groundKey, handWork, hasHandWork, NO_HAND_WORK } from './handWork'
 import { type TerrainMaterial, createTerrainMaterial, inlandWaterFor, terrainBlendWidth } from './material'
 import { attachTerrainPbrRenderer } from './pbrTerrainPacks'
 import { LOD_FAR, LOD_NEAR, type TerrainMeshes, type TriangleStats, createTerrainMeshes } from './mesh'
@@ -844,7 +844,7 @@ export class ProceduralTerrain implements Terrain {
     const { game, seed } = this
     // A setting changed between two pieces: every part that reads it later has the new value, and
     // what this terrain itself does about it is done at the end.
-    const builtKey = terrainKey(seed, currentTerrainSettings()), changed = new Set<string>()
+    const keys = terrainKeys(seed, currentTerrainSettings()), changed = new Set<string>()
     this.unsubscribe = params.onChange(id => { changed.add(id) })
     // Single player: waves follow simulated time. Networking may swap in the server clock.
     setWaterClock(() => game.time)
@@ -858,11 +858,11 @@ export class ProceduralTerrain implements Terrain {
     // Keep the boot worker for later worlds. After a boot timeout there is none yet (undefined) and
     // one is made on the next request; it is null only after an error event (bootTerrain.ts).
     if (boot) this.worker = boot.worker
-    const ready = boot?.result && boot.key === builtKey ? boot.result : null
+    const ready = boot?.result && boot.key === keys.worker ? boot.result : null
     if (ready) {
       // The ground only: a boot request carries no far chunks (bootTerrain.ts), so the far terrain
       // asks for them on its first rebuild, at the level the graphics level has set by then.
-      this.builtKey = builtKey
+      this.builtKey = keys.standing
       this.adoptWorkerGround(ready, currentTerrainSettings(), groundKey(seed, currentTerrainSettings()))
     } else {
       this.data = this.generate()
@@ -1381,7 +1381,7 @@ export class ProceduralTerrain implements Terrain {
     }
     this.unsubscribe()
     this.unsubscribe = params.onChange(follow)
-    const sameGround = terrainKey(worldSeed.value, currentTerrainSettings()) === builtKey
+    const sameGround = terrainKeys(worldSeed.value, currentTerrainSettings()).standing === keys.standing
     for (const id of changed) if (!sameGround || !TERRAIN_PARAM_IDS.has(id)) follow(id)
     // Not a setting: what the players of this world built and shaped arrived meanwhile (#542).
     if (!sameGround && !this.pending) this.reshape()
@@ -1449,13 +1449,13 @@ export class ProceduralTerrain implements Terrain {
       longFrames.event('terrain.generate')
       const t = performance.now()
       const settings = currentTerrainSettings(), work = handWork(settings)
-      this.builtKey = terrainKey(this.seed, settings, work)
+      this.builtKey = terrainKeys(this.seed, settings, work).standing
       this.standing = groundKey(this.seed, settings, work.sculpt, work.paths, work.arch ?? null)
       const data = generateTerrain(this.seed, settings, {
         sculpt: work.sculpt, ...(hasPaths(work.paths) ? { paths: work.paths, pathTuning: pathTuning() } : {}),
         scatter: work.scatter, scatterKeepOut: work.keepOut, made: !this.holdsMade(this.seed, settings, work.arch),
         // Here the page can seat the arch on the finished ground. Only edits need the site before then.
-        ...(work.arch && (work.sculpt.length || hasPaths(work.paths) || work.scatter.length || work.keepOut.length)
+        ...(work.arch && hasHandWork(work)
           ? { arch: archOnPlanet(work.arch) } : {}),
       })
       if (data.made) { sealSeam(data.made); applyRealHoleOpenings(data.made) }
@@ -2399,16 +2399,17 @@ export class ProceduralTerrain implements Terrain {
     let mark = performance.now()
     const stage = (name: string) => { const now = performance.now(); try { performance.measure(`mira:terrain ${name}`, { start: mark, end: now }) } catch { /* Older engines. */ } mark = now }
     const settings = currentTerrainSettings()
-    let key = terrainKey(this.seed, settings), ground = groundKey(this.seed, settings)
-    this.builtKey = key
+    let keys = terrainKeys(this.seed, settings), ground = groundKey(this.seed, settings)
+    this.builtKey = keys.standing
     if (worldArch.value) this.worldArchSea = archSeaNow()
-    if (token !== 0 && !this.prepared.has(key)) {
+    if (token !== 0 && !this.prepared.has(keys.worker)) {
       // The worker makes one world at a time, so one is asked of it at a time (#542): brush strokes
       // in quick succession wait here, all but the newest give way, and none is timed while it queues.
-      while (this.preparing.size && !this.preparing.has(key)) {
+      while (this.preparing.size && !this.preparing.has(keys.worker)) {
         yield this.preparing.values().next().value!
         if (superseded()) return
-        this.builtKey = key = terrainKey(this.seed, settings)
+        keys = terrainKeys(this.seed, settings)
+        this.builtKey = keys.standing
         ground = groundKey(this.seed, settings)
         if (worldArch.value) this.worldArchSea = archSeaNow()
       }
@@ -2417,7 +2418,7 @@ export class ProceduralTerrain implements Terrain {
       mark = performance.now()
     }
     const old = this.data
-    const ready = this.prepared.get(key)
+    const ready = this.prepared.get(keys.worker)
     const asked = token !== 0 && token === this.reshapeToken
     let compared: { tiles: GroundTiles | null } | null = null
     if (asked && ready && !realHoleTrial() && this.clip && old.seed === ready.data.seed && old.size === ready.data.size && old.resolution === ready.data.resolution) {
@@ -2473,7 +2474,7 @@ export class ProceduralTerrain implements Terrain {
       const spanStart = longFrames.start()
       try {
         longFrames.event('terrain.worker.adopt')
-        this.prepared.delete(key)
+        this.prepared.delete(keys.worker)
         // The far chunks built with these heights (#762): RtinTerrain takes them on its rebuild.
         const rtin = this.adoptWorkerGround(ready, settings, ground)
         if (rtin) this.rtin.offer(rtin, ready.rtinFinest, ready.data)
@@ -4516,7 +4517,7 @@ export class ProceduralTerrain implements Terrain {
    * has it, so a caller may ask whenever any of it might have changed (a stroke, a room's build arriving).
    */
   reshape(): void {
-    if (terrainKey(this.seed, currentTerrainSettings()) === this.builtKey) return
+    if (terrainKeys(this.seed, currentTerrainSettings()).standing === this.builtKey) return
     // Named before it starts: a rebuild whose heights are ready may reach its listeners at once.
     this.reshapeToken = this.serial + 1
     void this.regenerateStaged()
