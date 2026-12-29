@@ -33,9 +33,9 @@
 import { flashPins, flashSwitches, pinnedParams, pins, regateSunShadows, type FlashSwitches } from './flashSwitches'
 import type { ParamValue } from '../../shared/params'
 
-export type SwitchKey = 'blank' | 'shadows0' | 'shadows1' | 'shading0' | 'postBase' | 'postOff' | 'samples1' | 'samples4' | 'lowRest' | 'freeze' | 'uiFlat' | 'webgl' | 'gpuTrace' | 'gfx' | 'diag'
+export type SwitchKey = 'blank' | 'shadows0' | 'shadows1' | 'shading0' | 'postBase' | 'postOff' | 'samples1' | 'samples4' | 'lowRest' | 'freeze' | 'uiFlat' | 'webgl' | 'gpuTrace' | 'gfx' | 'diag' | 'arch'
   | 'hitchTrace' | 'frameCanary' | 'frameProbe' | 'canvasOpaque' | 'presentHold' | 'canvasBackdrop' | 'shadowCascades' | 'shadowMap512' | 'shadowMap1024' | 'shadowMap2048' | 'shadowColor0' | 'shadowHard' | 'shadowFade0'
-  | 'presentLate' | 'frameCap30' | 'shadowOnce' | 'shadowEvery2' | 'textures16' | 'airVolume0' | 'pbrRocks0' | 'tapPipes1' | 'tapPipes0' | 'ddgi0' | 'ddgi1' | 'causticMap0' | 'causticMap1' | 'gridStep2' | 'gridStep4' | 'skyVars0' | 'lateShaders1' | 'lateShaders0' | 'waitDraws' | 'capture' | 'meet'
+  | 'presentLate' | 'frameCap30' | 'shadowOnce' | 'shadowEvery2' | 'textures16' | 'airVolume0' | 'pbrRocks0' | 'waterLean0' | 'tapPipes1' | 'tapPipes0' | 'ddgi0' | 'ddgi1' | 'causticMap0' | 'causticMap1' | 'wakeCaustics0' | 'wakeCaustics1' | 'gridStep2' | 'gridStep4' | 'skyVars0' | 'lateShaders1' | 'lateShaders0' | 'waitDraws' | 'capture' | 'meet'
 
 /** How the rows group the switches; a group is a sub-heading. */
 export type SwitchGroup = 'Graphics' | 'Sun shadows' | 'Renderer' | 'Interface' | 'Governor' | 'Recorder'
@@ -98,6 +98,8 @@ export const FIELD_SWITCHES: readonly FieldSwitch[] = [
   { key: 'textures16', name: 'textures', value: '16', values: '`16`', label: 'Device held to 16 textures', note: 'Ask the graphics device for no more than the 16 textures per shader every device allows, as a device that grants no more would, so the ground draws with its fallback: three sun shadow cascades at Ultra instead of four. The device is made with the renderer.', live: false, group: 'Renderer', row: true },
   { key: 'gpuTrace', name: 'gpuTrace', value: '1', values: 'present, any value', label: 'Count live GPU memory exactly', note: 'Count live WebGPU texture and buffer bytes exactly, by wrapping every allocation, and add a "Live WebGPU memory (gpuTrace)" line to the report. The wrapping starts with the renderer.', live: false, group: 'Renderer', row: true },
   { key: 'freeze', name: 'freeze', value: '1', values: '`1`', label: 'Quality governor frozen', note: 'Freeze the quality governor: no level, rung or bot count changes, and the render scale stays fixed.', live: true, group: 'Governor', row: true },
+  // Not a row: it shapes the world this visit opens, and in play the World arch setting does the same.
+  { key: 'arch', name: 'arch', value: '1', values: '`1`', label: 'World arch standing', note: 'Open this visit\'s world with the world arch standing on it, its picture of the next world already in the ring. For a visit that opens a room of its own, by a seed or a room name in the link: `?planet=alpine&seed=7&arch=1`. Everyone who then joins that room finds the arch too. In a planet\'s shared world, and in a room that is already open, it changes nothing and the console says so.', live: false, group: 'Interface', row: false },
   // Not a row: it hides the whole interface, this card included, so a box would strand the player.
   // Only a link turns it on, and taking it out of the address brings everything back.
   { key: 'capture', name: 'capture', value: '1', values: '`1`', label: 'Capture mode', note: 'For filming (tools/cinema.mjs): nothing on the page but the game\'s picture, no interface glass drawn into it, and a frame clock a tool can step one frame at a time. Remove it from the address to get the interface back.', live: false, group: 'Interface', row: false },
@@ -105,12 +107,15 @@ export const FIELD_SWITCHES: readonly FieldSwitch[] = [
   { key: 'blank', name: 'blank', value: '1', values: '`1`', label: 'Blank frame counter on screen', note: 'Turn the blank-frame recorder on, with its counter on screen in play and a Test flash button that shows whether the recorder can see frames in this browser.', live: true, group: 'Recorder', row: true },
   { key: 'airVolume0', name: 'airVolume', value: '0', values: '`0`', label: 'Per-pixel air on small things', note: 'Vehicles, smoke, sparks and small props work out the distance haze, aerial light and fog banks in their own shaders, as the land does, instead of reading them from the shared air volume. Slower to prepare and to draw; for finding a fault in the volume.', live: false, group: 'Graphics', row: true },
   { key: 'pbrRocks0', name: 'pbrRocks', value: '0', values: '`0`', label: 'Procedural rock shaders (KTX2 PBR off)', note: 'Use the procedural granite, talus, lakebed and boulder shaders instead of the lazy-loaded KTX2 PBR terrain packs.', live: true, group: 'Graphics', row: true },
+  { key: 'waterLean0', name: 'waterLean', value: '0', values: '`0`', label: 'Legacy water sun glitter (LEAN off)', note: 'Revert water sun glitter, grazing reflection tilt and wind-aligned aged foam streaks to the legacy sun-path shading.', live: true, group: 'Graphics', row: true },
   { key: 'tapPipes1', name: 'tapPipes', value: '1', values: '`1`', label: 'On', note: 'Keep each planet\'s shader requests on this device and hand them to the browser at the next tap on it, so they are built during the flight down. The first entry to a planet still builds them after it.', live: false, group: 'Renderer', row: true, choice: 'World shaders built at the tap' },
   { key: 'tapPipes0', name: 'tapPipes', value: '0', values: '`0`', label: 'Off', note: 'Never keep or hand over shader requests: every entry builds its shaders after the flight down.', live: false, group: 'Renderer', row: true, choice: 'World shaders built at the tap' },
   { key: 'ddgi0', name: 'ddgi', value: '0', values: '`0`', label: 'Off', note: 'Disable 2-cascade toroidal DDGI outdoor global illumination at every level (zero DDGI shader code compiled).', live: false, group: 'Graphics', row: true, choice: 'Outdoor GI (DDGI)' },
   { key: 'ddgi1', name: 'ddgi', value: '1', values: '`1`', label: 'On', note: 'Force 2-cascade toroidal DDGI outdoor global illumination on at every WebGPU level for this visit.', live: false, group: 'Graphics', row: true, choice: 'Outdoor GI (DDGI)' },
   { key: 'causticMap0', name: 'causticMap', value: '0', values: '`0`', label: 'Off', note: 'Keep the traced caustic map off at every level: the bed under water uses the per-pixel caustics every other device draws.', live: true, group: 'Graphics', row: true, choice: 'Traced caustic map' },
   { key: 'causticMap1', name: 'causticMap', value: '1', values: '`1`', label: 'On', note: 'Ask for the traced caustic map at every level. It is still drawn only by a desktop on WebGPU that was granted the one extra texture it needs.', live: true, group: 'Graphics', row: true, choice: 'Traced caustic map' },
+  { key: 'wakeCaustics0', name: 'wakeCaustics', value: '0', values: '`0`', label: 'Off', note: 'Keep wake and splash caustics off for this visit.', live: true, group: 'Graphics', row: true, choice: 'Wake caustics' },
+  { key: 'wakeCaustics1', name: 'wakeCaustics', value: '1', values: '`1`', label: 'On', note: 'Enable wake and splash caustics on desktop WebGPU at Cinematic and Ultra.', live: true, group: 'Graphics', row: true, choice: 'Wake caustics' },
   { key: 'gridStep2', name: 'gridStep', value: '2', values: '`2`', label: '2 m', note: 'Generate a 2 m physical heightfield, Rapier collider and terrain atlas (1025x1025 on a 2048 m world) for this visit.', live: false, group: 'Graphics', row: true, choice: 'Heightfield grid step' },
   { key: 'gridStep4', name: 'gridStep', value: '4', values: '`4`', label: '4 m', note: 'Force the standard 4 m physical heightfield (513x513 on a 2048 m world) for this visit.', live: false, group: 'Graphics', row: true, choice: 'Heightfield grid step' },
   { key: 'skyVars0', name: 'skyVars', value: '0', values: '`0`', label: 'Sky shader as three writes it', note: 'Leave the variables of the sky\'s shader outside its main function, which takes some phones longer to build.', live: false, group: 'Renderer', row: true },
@@ -233,6 +238,8 @@ export function setFieldSwitch(key: SwitchKey, on: boolean): void {
     // ?causticMap=0 and ?causticMap=1 are one choice group too.
     case 'causticMap0': s.causticMap0 = on; if (on) s.causticMap1 = false; break
     case 'causticMap1': s.causticMap1 = on; if (on) s.causticMap0 = false; break
+    case 'wakeCaustics0': s.wakeCaustics0 = on; if (on) s.wakeCaustics1 = false; break
+    case 'wakeCaustics1': s.wakeCaustics1 = on; if (on) s.wakeCaustics0 = false; break
     case 'gpuTrace': gpuTrace = on; break
     case 'shadowCascades': s.shadowCascades = on ? 1 : null; break
     case 'shadowMap512': case 'shadowMap1024': case 'shadowMap2048': {

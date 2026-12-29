@@ -1,0 +1,96 @@
+import type { RecipeId } from '../../../shared/recipes'
+import { publicRoomId, type PublicRoomSummary, type PublicRoomAvailability, type PublicRoomPage, type PublicRoomRow } from '../../../shared/publicRooms'
+import { publicRoomFor } from '../../core/publicWorlds'
+import { publicSeat, type ArchSeats } from './archSeats'
+import { fetchPublicDirectory, fetchPublicRoomAvailability } from '../../ui/galaxy/publicDirectory'
+import type { ArchDestination } from './contract'
+
+/** While a public ring is showing a planet, keep one copy of its pair for the picture and the drive.
+ * Look once when the view opens, then on a fresh approach if the directory has expired. */
+export class ArchPreviews {
+  private request?: AbortController
+  private until = 0
+  private near = false
+  private recipe = ''
+  private preferred: string | null = null
+  private returnUntil = 0
+
+  constructor(
+    private readonly seats: ArchSeats,
+    private readonly show: (planet: ArchDestination) => void,
+    private readonly read = (signal: AbortSignal, recipe: string, room: string | null): Promise<PublicRoomSummary | PublicRoomAvailability> =>
+      room?.includes('#')
+        ? fetchPublicRoomAvailability(recipe as RecipeId, [...new Set([room, ...[1, 2, 3].map(slot => publicRoomId(publicRoomFor(recipe), slot))])], signal)
+        : fetchPublicDirectory<PublicRoomSummary>(new URLSearchParams(), signal),
+  ) {}
+
+  select(recipe: string): void {
+    if (this.recipe !== recipe || Date.now() >= this.returnUntil) {
+      this.close()
+      this.recipe = recipe
+      const pick = this.seats.pick(publicRoomFor(recipe))
+      this.preferred = pick.room
+      this.returnUntil = pick.until
+      this.until = 0
+    }
+    this.paint()
+    this.refresh()
+  }
+
+  approach(near: boolean): void {
+    if (this.near === near) return
+    this.near = near
+    if (near) {
+      // A manually selected return seat can expire before the directory does.
+      // If both rooms emptied in the same 15 seconds, an unknown first planet can still differ at welcome.
+      this.select(this.recipe)
+    }
+  }
+
+  private paint(): void {
+    const recipe = this.recipe
+    const preferredRoom = this.preferred
+    const { seed, nameSeed } = this.seats.previews.get(preferredRoom ?? publicRoomFor(recipe))
+    this.show({ recipe, seed, nameSeed, ...(preferredRoom ? { preferredRoom } : {}) })
+  }
+
+  private refresh(): void {
+    if (this.request || Date.now() < this.until) return
+    const request = this.request = new AbortController()
+    const recipe = this.recipe, base = publicRoomFor(recipe), preferred = this.preferred
+    void this.read(request.signal, recipe, preferred).then(async summary => {
+      if (request.signal.aborted) return
+      const group = 'byRecipe' in summary ? summary.byRecipe.find(g => g.recipeId === recipe) : undefined
+      const rows: PublicRoomRow[] = 'rows' in summary ? summary.rows.slice() : group?.sample.slice() ?? []
+      let slot = publicSeat(preferred, rows)
+      // The summary samples the first three occupied slots. Read further only if all three
+      // are full, in registry order, stopping at the first gap or room with a free seat.
+      let after: number | null = group && group.total <= rows.length ? null : 3
+      while (after !== null && slot !== null && slot > after && !rows.some(r => r.slot === slot)) {
+        const page: PublicRoomPage = await fetchPublicDirectory<PublicRoomPage>(new URLSearchParams({ recipe, after: String(after) }), request.signal)
+        if (request.signal.aborted) return
+        rows.push(...page.rows)
+        slot = publicSeat(null, rows)
+        after = page.next !== null && page.next > after ? page.next : null
+      }
+      this.until = summary.generatedAt + summary.ttlMs
+      const { previews } = this.seats
+      if ('byRecipe' in summary) previews.update(summary)
+      const room = slot === null ? null : publicRoomId(base, slot)
+      const row = rows.find(r => r.room === room)
+      this.preferred = room === base && !preferred ? null : room
+      if (row && row.seed !== undefined && row.nameSeed !== undefined && Number.isSafeInteger(row.seed) && Number.isSafeInteger(row.nameSeed)) {
+        previews.show(row.room, { seed: row.seed, nameSeed: row.nameSeed })
+      }
+      this.paint()
+    }).catch(() => {
+      // Offline or stale. The room still has the last word at welcome.
+    }).finally(() => { if (this.request === request) this.request = undefined })
+  }
+
+  /** Before the hold starts, or when the arch goes away. */
+  close(): void {
+    this.request?.abort()
+    this.request = undefined
+  }
+}

@@ -25,8 +25,8 @@ interface CampFireOptions {
   stones?: readonly THREE.BufferGeometry[]
 }
 
-/** The hearth's stones, one distance at a time (#866). */
-export function* hearthSteps({ seed, ground, mobile }: CampFireOptions): Generator<SliceStep, THREE.BufferGeometry[]> {
+/** The hearth's stones at each distance, a stone at a time (#866). */
+export function* hearthSteps({ seed, ground, mobile }: Pick<CampFireOptions, 'seed' | 'ground' | 'mobile'>): Generator<SliceStep, THREE.BufferGeometry[]> {
   const made: THREE.BufferGeometry[] = []
   for (const level of [0, 1, 2] as const) {
     made.push(yield* hearthShapeSteps(seed, ground, level, mobile))

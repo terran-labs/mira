@@ -1,0 +1,140 @@
+import { faunaRange } from '../../../../shared/faunaParams'
+import { nearestImage } from '../../../../shared/wrap'
+import { resolvedQualityProfile } from '../../../core/quality'
+import { orTakenBack, type SliceStep } from '../../../core/sliced'
+import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
+import { markStaticCurveTree } from '../../curve'
+import { LodField, lodViewFactor } from '../../lod/lodTransitions'
+import { worldVehicles } from '../../people'
+import { dayNow } from '../../sky/dayCycle'
+import type { CastFamily, CastMember } from '../cast'
+import { laidHomes } from '../home'
+import { rankedHome } from '../returnHome'
+import { guardBodies } from '../volcanicFauna/guards'
+import type { WorldFaunaContext } from '../worldFauna'
+import { FAN_SCALE } from './body'
+import { morningAt } from './day'
+import { dewOnFans } from './dew'
+import { COUNT, DUNE_HOME, duneGrounds } from './dune'
+import { guideToCarriers } from './guide'
+import { fanLevels, fanSteps } from './index'
+import { poseFan } from './motion'
+import { walkingLine } from './walk'
+
+function* gather(made: { drop:()=>void }, ctx: WorldFaunaContext): Generator<SliceStep,CastMember> {
+  const choices = yield* laidHomes(ctx,DUNE_HOME)
+  if (!choices?.length) return { update(){},dispose(){},stays:()=>true,reseat(){},round:()=>undefined }
+  const home = rankedHome(ctx,choices,duneGrounds)
+  const { game,data:{ size,seed } } = ctx
+  const ground = (x: number,z: number) => ctx.sampler.heightAt(x,z)
+  const drawn = (x: number,z: number) => ctx.drawnGround?.heightAt(x,z) ?? ground(x,z)
+  const mobile = resolvedQualityProfile()==='mobile'
+  const set = yield* fanSteps(game.scene,drawn,mobile,seed,COUNT)
+  const { top,batch,fans } = set
+  const dew = dewOnFans(top,fans,seed,mobile)
+  const drop = [dew.dispose,set.dispose]
+  let disposed = false
+  made.drop = () => {
+    if (disposed) return
+    disposed = true
+    for (const fn of drop) fn()
+  }
+
+  const first = fans[0]
+  const fit = (raised: number) => () => poseFan(first,()=>0,(_t,p)=>{
+    p.angle = p.x = p.z = 0
+  },0,0,raised,0)
+  const bounds = batch.fitEllipsoid(first.root,[fit(0),fit(1)],.015)!
+  let site = home.here
+  let group = walkingLine(site??choices[0],seed,size,ground)
+  const guards = guardBodies(game,fans.map((fan,i)=>{
+    const s = group.line[i].scale
+    fan.frame.scale.setScalar(s*FAN_SCALE)
+    const b = { offsetX:bounds.offsetX*s, offsetY:bounds.offsetY*s, rx:bounds.rx*s,
+      ry:bounds.ry*s, rz:bounds.rz*s, radius:bounds.radius*s }
+    fan.root.userData.shieldBounds = b
+    return { root:fan.root,bounds:b }
+  }),size,mobile)
+  drop.push(guards.dispose)
+  markStaticCurveTree(top)
+  function* warm() {
+    if (disposed) return
+    yield* batch.warmMeshes(game.camera)
+    yield dew.mesh
+    yield* guards.warm()
+  }
+  const cover = { precompileMeshes:warm, precompileQualityMeshes:warm, dispose(){} }
+  game.add?.(cover,'Dew carriers')
+  drop.push(()=>game.remove?.(cover))
+  drop.push(guideToCarriers(()=>site && group.line,()=>group.activity()))
+  const detail = new LodField(fanLevels,COUNT)
+  const morning = { since:0,rate:0,hour:0 }
+  let last = -Infinity, shown = 0, visible = true
+  function hide() {
+    if (!visible) return
+    for (const fan of fans) fan.root.visible = false
+    dew.mesh.visible = false
+    batch.sync()
+    guards.update(0,shown,[],top.position)
+    visible = false
+  }
+  function update(seconds: number) {
+    if (disposed || !Number.isFinite(seconds)) return
+    guards.finishWarm()
+    if (home.arrive()) {
+      site = home.here
+      group = walkingLine(site!,seed,size,ground)
+      last = -Infinity
+    }
+    if (!site) return hide()
+    const fresh = !Number.isFinite(last)
+    const dt = fresh ? -1 : game.isPaused ? 0 : Math.max(0,Math.min(.1,seconds-last))
+    if (fresh || dt>0) shown = dayNow()
+    last = seconds
+    const eye = game.camera.position, range = faunaRange.value
+    const { x,z } = site
+    top.position.set(nearestImage(x,eye.x,size)-x,0,nearestImage(z,eye.z,size)-z)
+    const ex = eye.x-top.position.x, ez = eye.z-top.position.z
+    const zoom = lodViewFactor(game.camera.fov)
+    const reach = (mobile ? 64 : 96)*range
+    const near = range>0 && Math.hypot(ex-x,ez-z,eye.y-ground(x,z))<reach/zoom+24
+    // Keep Search current even on the other side of the world. Only
+    // reconstruct the feet and solve the skeletons within sight.
+    morningAt(site,size,shown,morning)
+    const cars = worldVehicles()
+    group.update(shown,morning,dt,cars)
+    detail.begin()
+    if (!near) return hide()
+    visible = true
+    const reaches = fanLevels.reaches()
+    for (let i=0; i<COUNT; i++) {
+      const fan = fans[i], m = group.line[i]
+      const metric = Math.hypot(ex-m.x,ez-m.z,eye.y-m.y)*zoom
+      fan.root.visible = metric<reach
+      if (!fan.root.visible) continue
+      fan.root.userData.level = detail.step(i,metric/m.scale,Math.max(0,dt),reaches)
+      poseFan(fan,drawn,m.path,shown,m.phase,m.raised,m.look,m.rest,m.lift)
+    }
+    guards.update(Math.max(0,dt),seconds,cars,top.position)
+    batch.sync(detail)
+    dew.update(morning.since,eye)
+  }
+
+  function settle(now: WorldFaunaContext, untouched?: Parameters<typeof home.check>[1]) {
+    ctx = now
+    if (home.check(now,untouched)) { site = undefined; hide() }
+    return true
+  }
+  update(0)
+  return { update,dispose:made.drop, grounds:home.grounds,
+    round:()=>home.reserved && duneGrounds(home.reserved),
+    stays(now,_spared,untouched){ return settle(now,untouched) },
+    reseat(now){ settle(now) },
+  }
+}
+
+export const DEW_CARRIERS = {
+  id:'dew-carriers',
+  matches:data=>isFeaturePermitted(resolveBiomeContext({settings:data.settings}),'fauna:dew-carriers'),
+  create:(ctx: WorldFaunaContext)=>orTakenBack(made=>gather(made,ctx)),
+} satisfies CastFamily

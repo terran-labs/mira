@@ -123,7 +123,7 @@ import { recipeKeys, applyPlanet, biomeLine, currentPlanet, currentWorldName, en
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { terrainKey } from '../world/terrain/bootTerrain'
 import type { HandWork } from '../world/terrain/handWork'
-import { TERRAIN_PARAMS, currentTerrainSettings, type TerrainSettings } from '../world/terrain/settings'
+import { TERRAIN_PARAMS, TERRAIN_PARAM_IDS, currentTerrainSettings, type TerrainSettings } from '../world/terrain/settings'
 import { nameSeedKeptAcross, randomNameSeed, worldName } from '../world/worldName'
 import { currentHour, dayNow, formatDayLength, planetDayLength } from '../world/sky/dayCycle'
 import { InviteView, inviteUrl } from './InviteView'
@@ -420,6 +420,7 @@ export class Shell implements System {
   /** What this player has made by hand in a world they are not in yet (#542). */
   handWorkOf?: (planetId: string, seed: number) => HandWork
   onCancelPreconnect?: () => void
+  onChooseWorld?: () => void
   onLeaveWorld?: () => void
   onSwitchPublicWorld?: (recipeId: string, timeOfDay?: number, address?: string, preset?: { seed: number; nameSeed: number }, currentGround?: boolean) => boolean
   onPrivateTwin?: (recipeId: string, worldCode: string) => void
@@ -619,7 +620,7 @@ export class Shell implements System {
 
   /** Whether shader work runs behind opaque cover (a quality veil or a world's loading screen), not in view (#719, #1079). */
   isShaderCovered(): boolean {
-    return (this.game.isApplyingQuality && Boolean(this.qualityVeil?.isConnected && this.qualityVeil.matches('.quality-change-veil')))
+    return ((this.game.isApplyingQuality || !!this.changingWorld) && Boolean(this.qualityVeil?.isConnected && this.qualityVeil.matches('.quality-change-veil')))
       || (this.game.holdDraws && Boolean(this.overlay && !this.overlay.hidden && this.overlay.style?.opacity !== '0'))
   }
 
@@ -1323,6 +1324,7 @@ export class Shell implements System {
     }) as EventListener, { signal })
     const unsubscribeInterface = params.onChange(id => {
       if (id === interfaceMode.def.id) this.syncPanels()
+      if (id === 'world.arch') this.inspector.rebuild()
       if ((id === skyPlanetTooltips.def.id && !skyPlanetTooltips.value) ||
           (id === nameplateMode.def.id && nameplateMode.value === 2) ||
           (id === interfaceMode.def.id && interfaceMode.value === 2)) this.skyTooltip?.hide()
@@ -1382,7 +1384,10 @@ export class Shell implements System {
     }
     this.mountSavedWorlds()
     window.addEventListener('storage', event => { if (event.key === SAVED_WORLDS_KEY || event.key === null) this.refreshSavedWorlds() }, { signal })
-    const unsubscribeWorld = params.onChange(id => { if (params.get(id)?.def.scope === 'world') { this.worldDirty = true; this.refreshCustomPlanet() } })
+    const unsubscribeWorld = params.onChange(id => {
+      if (TERRAIN_PARAM_IDS.has(id)) this.coverBiomeChange(id)
+      if (params.get(id)?.def.scope === 'world') { this.worldDirty = true; this.refreshCustomPlanet() }
+    })
     signal.addEventListener('abort', unsubscribeWorld)
     // Saved as it is typed, so a reload before Play keeps it (an empty field saves nothing).
     this.nameInput.addEventListener('input', () => { this.nameSource = 'typed'; savePlayerName(this.nameInput.value, 'typed') }, { signal })
@@ -2361,7 +2366,7 @@ export class Shell implements System {
       } finally { releaseAudio() }
     }
   }
-  /** True from a drop's tap until the player is on the ground. */
+  /** Holds off other transitions during a flight or a change of planet in play. */
   private dropping = false
   private leftWorld = false
   /**
@@ -2890,7 +2895,35 @@ export class Shell implements System {
     if (!this.qualityVeil) void this.applyQualityBehindVeil()
   }
 
+  private changingWorld?: { ground: Terrain; pending: boolean; arriving: boolean; suspended: boolean; releaseAudio: () => void }
+
+  /** A room or inspector can replace the biome without a flight. Take cover before the
+   * terrain's rebuild microtask so it can use the worker and the entry pipeline batch (#1445). */
+  private coverBiomeChange(id: string): void {
+    if (this.changingWorld) { this.changingWorld.pending = true; return }
+    const ground = this.ground
+    if (id !== TERRAIN_PARAMS.look.def.id || !this.playing || this.transitioning || !ground?.whenReady || ground.staged || this.game.holdDraws) return
+    this.changingWorld = {
+      ground, pending: true, arriving: false, suspended: this.game.input.suspended, releaseAudio: this.audio.holdLoadingAudio(),
+    }
+    this.dropping = true
+    this.game.input.suspended = true
+    this.game.holdDraws = true
+    ground.staged = true
+    if (!this.qualityVeil) void this.applyQualityBehindVeil()
+  }
+
+  /** Keep the player at the new pad, but let the arrival light start when it can be seen. */
+  arriveInPlay(): void {
+    if (this.transitioning && !this.changingWorld) return
+    this.onPrepareWorldArrival?.()
+    if (this.changingWorld) this.changingWorld.arriving = true
+    else this.onWorldArrival?.()
+  }
+
   private qualityVeil: HTMLDivElement | null = null
+  /** True while a change of graphics is made behind its veil: the world is not drawn, though it goes on. */
+  get veiled(): boolean { return this.qualityVeil !== null }
   private vehicleSwitcher: HTMLDialogElement | null = null
   private colorPalette: ColorPaletteModal | null = null
   private colorPaletteWasLocked = false
@@ -2937,7 +2970,22 @@ export class Shell implements System {
     this.syncThrottleBlock()
     this.element.append(veil)
     try {
-      while ((this.queuedQuality || this.queuedPost || this.queuedGlass) && !this.abort.signal.aborted) {
+      while ((this.changingWorld?.pending || this.queuedQuality || this.queuedPost || this.queuedGlass) && !this.abort.signal.aborted) {
+        if (this.changingWorld?.pending) {
+          const change = this.changingWorld
+          title.textContent = 'Changing worlds'
+          status.textContent = 'Preparing terrain'
+          await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+          while (change.ground.ready === false && !this.abort.signal.aborted) await change.ground.whenReady?.()
+          if (this.abort.signal.aborted) break
+          // Another room update during compilation owes a sweep of the newer ground.
+          change.pending = false
+          try {
+            await this.game.precompile(label => { status.textContent = label })
+            await change.ground.settleHalls?.()
+          } catch (error) { console.warn('World preparation failed. Entering anyway.', error) }
+          continue
+        }
         if (!this.queuedQuality && !this.queuedPost && this.queuedGlass) {
           const load = this.queuedGlass
           this.queuedGlass = undefined
@@ -2970,9 +3018,19 @@ export class Shell implements System {
         if (!this.abort.signal.aborted) await this.ground?.settleHalls?.()
       }
     } finally {
+      const change = this.changingWorld
+      if (change) {
+        this.changingWorld = undefined
+        change.ground.staged = false
+        this.game.holdDraws = false
+        this.dropping = false
+        if (!this.abort.signal.aborted) this.game.input.suspended = change.suspended
+        change.releaseAudio()
+      }
       veil.remove()
       this.qualityVeil = null
       this.syncThrottleBlock()
+      if (change?.arriving && !this.abort.signal.aborted) this.onWorldArrival?.()
     }
   }
 
@@ -5867,6 +5925,7 @@ export class Shell implements System {
       if (currentPlanet().id === id) return true
       if (!fresh) { this.say('This room controls its world settings.'); return false }
     }
+    this.onChooseWorld?.()
     this.selectedFreshAlpine = fresh
     this.chosenWorld = undefined
     applyPlanet(id, world?.seed, {

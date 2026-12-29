@@ -1493,6 +1493,11 @@ export class LakeFloorScenery implements System {
     this.obstacleList = []
   }
 
+  /** Lay out the made world's lakes, for the `rebuild` that follows a player's first stroke (#542). Later ones find them kept. */
+  *planSteps(): Generator<SliceStep, void> {
+    if (this.sampler.data.made && !this.disposed) yield* originalLakeFloor(this.sampler)
+  }
+
   /** `changed`: where a reshape moved the ground (null: another world). The same logs and lodges on ground that did not move stay (#542). */
   rebuild(customBasins?: readonly LakeBasinDescriptor[], changed: GroundTiles | null = null): void {
     drain(this.rebuildSteps(customBasins, changed))
@@ -1578,6 +1583,7 @@ export class LakeFloorScenery implements System {
     }
 
     // 2. Woven stick beaver lodge + curved dam (1 merged mesh per lodge sharing the exact same woodMat).
+    const obstacles: LakeFloorObstacle[] = []
     for (let i = 0; i < this.layout.lodges.length; i++) {
       const lodge = this.layout.lodges[i]
       yield
@@ -1593,13 +1599,16 @@ export class LakeFloorScenery implements System {
       this.group.add(mesh)
       this.lodgeMeshes.push({ mesh, x: c.x, y: c.y, z: c.z, radius: lodge.damRadius + 3 })
       // Register solid lodge obstacle so bots and deer route cleanly around the beaver's dome.
-      this.obstacleList.push({
+      obstacles.push({
         x: c.x,
         z: c.z,
         radius: lodge.anchor.lodgeRadius + 0.6,
         topY: c.y + lodge.domeHeight + 0.4,
       })
     }
+
+    // A bot can ask between lodges. Publish the complete list in one step.
+    this.obstacleList = obstacles
 
     // 3. Subtle rising underwater bubble streams (1 lightweight GPU-animated draw).
     const vents = this.layout.bubbles

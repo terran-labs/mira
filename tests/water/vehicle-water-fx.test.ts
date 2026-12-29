@@ -18,7 +18,7 @@ import { readFileSync } from 'node:fs'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { initPhysics, FIXED_DT } from '../../src/core/physics'
-import { params } from '../../shared/params'
+import { params, waterSplashSheets } from '../../shared/params'
 import { createVehicle, VEHICLE_KINDS, type VehicleKind } from '../../src/vehicles'
 import { vehicleConfigs } from '../../src/vehicles/configs'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
@@ -110,6 +110,27 @@ function drive(build: (typeof BUILDS)[number], o: {
 const finiteDrops = (sim: SpraySim) => sim.droplets.subarray(0, sim.dropletCount * 13).every(Number.isFinite)
 
 describe('every vehicle meets water as itself (issue 498)', () => {
+  it('flicks water once from each tread that clears the surface, even between shallow samples', () => {
+    waterSplashSheets.value = true
+    const rec = recorder()
+    const fx = new VehicleLiquidFx({ liquidKindAt: () => 'water', liquidHeightAt: () => 0 }, rec.sink)
+    const wheels = [-1, 0, 1].map(x => ({ x, y: 0, z: 0, radius: .5, width: .3, rimSpeed: 7 }))
+    const v = { getWaterWheels: () => wheels, body: { rotation: () => new THREE.Quaternion() } } as unknown as Vehicle
+    const frame = (y: number) => {
+      fx.time += 1/120
+      const count = fx.place(v, { x: 0, y, z: 0 }, 0, 0)
+      fx.wheelStrikes(v, 1/120, count, { x: 0, y: 1.2, z: -7 })
+    }
+    frame(.495)
+    expect(rec.out.drops).toBe(0)
+    frame(.505)
+    const burst = rec.out.drops
+    expect(burst).toBeGreaterThanOrEqual(wheels.length)
+    frame(.515)
+    expect(rec.out.drops).toBe(burst)
+    expect(rec.out.nonFinite).toBe(0)
+  })
+
   it.each(BUILDS.map(b => [b.name, b] as const))('(a) %s splashes on a steep and an oblique entry at 60 and 120 frames a second', (_name, build) => {
     for (const fxHz of [60, 120]) {
       // Steep: dropped from four metres over a deep sea, moving on.
