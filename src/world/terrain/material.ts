@@ -3249,11 +3249,15 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         // Kalraith dual-geology (#690): coalesced black obsidian lava-flow veins interwoven through
         // Volfana's Martian rust soil, with crisp cooled-lava tongues at vein edges and dark
         // crushed-obsidian slate roads where routes cross veins.
+        const bedTone = curWide ? float(curWide.x).sub(0.5).toVar() : null
+        // A cave's lip cuts through one thick pale bed broadside, and it hung there as a flat plate. Round the lip the beds
+        // lose their tone and the rock keeps its grain (#1364).
+        if (bedTone && clipmap) bedTone.assign(mix(mid.mul(0.3).add(fine.mul(0.5)), bedTone, clipmap.open.mul(0.85).add(0.15)))
         paintObsidian(out, curKalraithObs, { y: p.y, big, mid, fine, cliff, rockAmount: base.rockAmount }, {
           paved, rut,
           // Keep procedural route-look flagstones/pass readable where routes cross obsidian provinces (#319).
           keep: withRouteLook ? float(1).sub(curLookPat.z.mul(uLookOn).mul(0.8)) : float(1),
-        }, curWide ? float(curWide.x).sub(0.5).toVar() : null)
+        }, bedTone)
         // Fire's eruption history (#685): old ash, folded glass at selected vents, young downhill
         // basalt, laid over the regional ground. Strength 0 by default (terrain.fireHistory).
         out.assign(applyFireHistory(out, p, cliff, paved, mid, fine, curKalraithObs))
@@ -4667,12 +4671,17 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           groundInit.assign(soilCol)
         })
         If(cliff.greaterThan(0.001), () => {
-          const rockMix = select(cliff.greaterThanEqual(0.999), rockInit, mix(soilCol, rockInit, cliff)).toVar()
+          // Alpine's hills wear photographed granite, more than twice as light as the plain rock deep in a cave. The stone next
+          // to the hill has its mean tone, broken by noise: with its own it stood as a dark wall behind every lip (#1364).
+          const hillRock = plantTurf()
+            ? vec3(0.42, 0.36, 0.3).mul(mix(0.55, 1.35, smoothstep(-0.5, 0.6, mid.mul(0.5).add(grit.mul(0.4)).add(mx_noise_float(at.mul(2.3)).mul(0.45))))).toVar()
+            : rockInit
+          const rockMix = select(cliff.greaterThanEqual(0.999), hillRock, mix(soilCol, hillRock, cliff)).toVar()
           groundInit.assign(rockMix)
           const screeAmt = cliff.mul(float(1).sub(cliff)).mul(4).mul(uScree).mul(0.7).toVar()
           If(screeAmt.greaterThan(0.001), () => {
             const stones = smoothstep(-0.6, 0.7, grit.add(mid.mul(0.6)))
-            const talus = mix(soilCol.mul(0.88), rockInit.mul(1.1), stones)
+            const talus = mix(soilCol.mul(0.88), hillRock.mul(1.1), stones)
             groundInit.assign(mix(rockMix, talus, screeAmt))
           })
         })
