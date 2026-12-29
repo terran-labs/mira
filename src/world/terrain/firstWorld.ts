@@ -78,10 +78,10 @@ export class FirstWorld {
   private moving?: () => void
 
   /** `selfStart`: play starts by itself on this page, and nobody uses the lobby meanwhile. */
-  constructor(selfStart = false, freshStart = false) {
+  constructor(selfStart = false) {
     this.waiting = selfStart
-    // A fresh automatic Rift arrival needs the same worker survey as a tap in the lobby.
-    this.onPage = selfStart && !(freshStart && hasMarsOceans(currentTerrainSettings()))
+    // An invite changes the arrival, but needs the same roads as its host.
+    this.onPage = selfStart && !hasMarsOceans(currentTerrainSettings())
     if (this.onPage) this.standstill = new Promise(resolve => { this.moving = resolve })
     this.boot = this.onPage ? null : startBootTerrain(worldSeed.value)
   }
