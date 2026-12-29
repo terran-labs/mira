@@ -3,9 +3,9 @@ import { attribute, cameraPosition, cos, cross, dot, float, Fn, If, inverseSqrt,
 import { fastFractalNoise3 as mx_fractal_noise_float } from '../../core/shaderF16'
 import { createSoftDepthTexture, softParticleDepthFactor } from '../../fx/softDepth'
 import { caveSkyAccess } from '../terrain/caves/skyAccessNodes'
-import { defineParam, params, worldGravity } from '../../../shared/params'
+import { defineParam, params, waterMeniscus, waterSplashSheets, worldGravity } from '../../../shared/params'
 import { paletteFor } from '../terrain/palettes'
-import { graphicsLevel } from '../../core/quality'
+import { graphicsLevel, resolvedQualityProfile } from '../../core/quality'
 import { applyCurve } from '../curve'
 import { waterWakeLook, type Ripples } from './ripples'
 import { registerAcrossWater, unregisterAcrossWater } from './acrossSurface'
@@ -158,6 +158,9 @@ function batch(capacity: number, names: string[]) {
  * the camera. Mist uses the same quad unstretched, larger and much softer.
  */
 function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
+  const rimGain = !lava && resolvedQualityProfile() === 'desktop'
+    ? uniform(0).setGroup(renderGroup).onRenderUpdate(() => waterMeniscus.value)
+    : null
   const isLava = uniform(lava ? 1 : 0).setGroup(renderGroup)
   const lavaOn = isLava.greaterThan(0.5)
   const splashLook = uniform(0).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, Math.min(3, Math.round(waterSplashLook.value))))
@@ -396,7 +399,10 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
         const foam = rim.max(threads.mul(.72)).toVar()
         const colour = mix(mix(tint, vec3(.45,.79,.93), .6), vec3(1.18,1.20,1.22), foam)
         const alpha = film.mul(foam.mul(.82).add(.12)).mul(b.w).mul(smoothstep(0,.17,rise))
-        out.assign(vec4(colour, alpha.mul(smoothstep(.55, 1.1, vDist))))
+        // A thin flash follows the last connected film before its tips tear away.
+        // Leave the sheet's coverage intact. Scene light and fog apply to the sum.
+        const glint = rimGain ? rimGain.mul(rim).mul(finger).mul(ageFrac.oneMinus()).mul(.85) : null
+        out.assign(vec4(glint ? colour.add(glint) : colour, alpha.mul(smoothstep(.55, 1.1, vDist))))
       })
     }).ElseIf(foot, () => {
       // v²(1-v) reaches its widest point one third back from the leading tip.
@@ -535,6 +541,10 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
             const baseCol = mix(water, vec3(1.16, 1.18, 1.2), core.max(sparkle).mul(.85)).toVar()
             const baseOp = dropAlpha.mul(.88).mul(vCover.mul(.75).add(.25)).toVar()
             const col = vec3(baseCol).toVar()
+            if (rimGain) {
+              const edge = smoothstep(.32, .68, rs).mul(tailFade)
+              col.addAssign(rimGain.mul(edge.mul(.48).add(sparkle.mul(.65))).mul(vCover))
+            }
             const op = float(baseOp).toVar()
             const nearFactor = float(nearDrop).toVar()
             If(bigVis, () => {
@@ -929,6 +939,7 @@ export class Spray {
     const trailsBefore = sim.trailingBreaches
     const transBefore = sim.transitionBursts
     const isLava = this.liquid === 'lava'
+    sim.splashSheets = !isLava && waterSplashSheets.value
     sim.restrainedWake = !isLava && waterWakeLook.value === 1
     const entering = sim.vehicle(id, position.x, position.y, position.z, velocity.x, velocity.y, velocity.z, submergedFraction, dt, waterSprayScale.value * (isLava ? .7 : 1), shape, touchdown, crossing)
     if (isLava) return entering

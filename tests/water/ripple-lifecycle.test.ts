@@ -5,6 +5,8 @@
 import { describe, it, expect } from 'vitest'
 import * as T from 'three/webgpu'
 import { Ripples, waterRipples, waterRippleSize } from '../../src/world/water/ripples'
+import { waterRippleIsotropic } from '../../shared/params'
+import { presetFor, type QualityLevel } from '../../src/core/quality'
 
 /** Records, for every simulation draw, whether the bound target is also the sampled source. */
 function harness() {
@@ -33,6 +35,38 @@ const transitions: Record<string, (h: ReturnType<typeof harness>) => void> = {
 }
 
 describe('ripple buffer lifecycle', () => {
+  it('keeps desktop water polish out of all phone presets and lower desktop levels', () => {
+    for (const level of [0, 1, 2, 3, 4, 5] as QualityLevel[]) {
+      for (const id of ['water.rippleIsotropic', 'water.meniscus', 'water.splashSheets']) {
+        expect(Boolean(presetFor(level, 'mobile')[id])).toBe(false)
+        expect(Boolean(presetFor(level, 'desktop')[id])).toBe(level >= 3)
+      }
+    }
+  })
+  it('changing the stencil does not wake the water, rebuild the solver or add passes', () => {
+    const enabled = waterRipples.value, original = waterRippleIsotropic.value
+    waterRipples.value = true
+    const h = harness()
+    try {
+      h.field.prepareCovered()
+      for (const active of [false, true]) {
+        waterRippleIsotropic.value = active
+        h.field.update(1 / 60, 0, 0)
+      }
+      expect(h.field.stats.passes).toBe(0)
+      h.step(1)
+      const passes = h.field.stats.passes
+      waterRippleIsotropic.value = false
+      h.step(1)
+      expect(passes).toBeGreaterThan(0)
+      expect(h.field.stats.passes).toBe(2 * passes)
+      expect(new Set(h.materials).size).toBe(1)
+    } finally {
+      h.field.dispose()
+      waterRipples.value = enabled
+      waterRippleIsotropic.value = original
+    }
+  })
   it('initializes the placeholder ripple texture with LinearFilter so WebGPU never caches a Nearest sampler', () => {
     const field = new Ripples()
     const tex = (field as unknown as { source: { value: T.Texture } }).source.value

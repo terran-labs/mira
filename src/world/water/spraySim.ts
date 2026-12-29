@@ -310,6 +310,8 @@ export class SpraySim {
    * its top went under at which it is full size (water.splash.zorbBreachDepth, metres).
    */
   exitScale = 1
+  /** Trade some loose wisps for connected lips and their breakaway drops. */
+  splashSheets = false
   restrainedWake = false
   depthGain = .08
   zorbBreach = 1
@@ -928,8 +930,17 @@ export class SpraySim {
     // Column: big drops fired straight up from the middle; speed for its height, so it rises
     // and falls back with a believable second or so of hang.
     const column = Math.round(k.column * share), jet = Math.sqrt(2 * GRAVITY * k.columnHeight)
+    const curtain = priority && this.splashSheets && !bloom && !ball && this.liquid === 'water'
     for (let i = 0; i < column; i++) {
       const a = this.random() * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a)
+      if (curtain && vy < -6 && i % 3 === 0) {
+        // The returning jet entrains air. Give it a hollow, flaring skirt of
+        // white water beneath the fastest beads, leaning with the plunge.
+        const r = wide * (.16 + .38 * this.random()), spread = r * 1.8
+        this.drop(x + ca*r, y + .08, z + sa*r, ca*spread + vx*.12, jet*(.7 + this.random()*.4),
+          sa*spread + vz*.12, .28 + .16*this.random(), y, 2, scale, true, 1.2, 1.05)
+        continue
+      }
       if (!bloom) {
         const r = this.random() * .35 * wide, lift = jet * (.55 + this.random() * .45)
         this.drop(x + ca * r, y + .1, z + sa * r, ca * .5, lift, sa * .5, .1 + this.random() * .2, y, 0, scale, priority)
@@ -984,7 +995,39 @@ export class SpraySim {
       r[o + RSTRENGTH] = Math.min(1, .35 + impact * .05) * this.wakeStrength; r[o + RLIFE] = k.ringLife + .8; r[o + RSOFT] = 1
     }
     this.lastSplash = impact
-    if (priority) { this.lastEntryScale = scale * wide; this.lastEntryImpact = impact; this.entryMass(x, y, z, vx, vy, vz, mass, ball ? ball : (Number.isFinite(reach) && reach > 0 ? reach : REF_BEAM)) }
+    if (priority) {
+      this.lastEntryScale = scale * wide
+      this.lastEntryImpact = impact
+      this.entryMass(x, y, z, vx, vy, vz, mass, ball || (Number.isFinite(reach) && reach > 0 ? reach : REF_BEAM), curtain)
+    }
+  }
+
+  /** A water sheet stays rooted where the hull cut the surface. Each lip and
+   * its two faster beads replace three wisps in the existing spray budget. */
+  private curtain(x: number, y: number, z: number, vx: number, vz: number, reach: number,
+    up: number, outward: number, budget: number, exiting: boolean): number {
+    const speed = Math.hypot(vx, vz), radial = speed < 2
+    const fx = radial ? 1 : vx / speed, fz = radial ? 0 : vz / speed
+    const count = Math.min(16, Math.floor(budget / 3))
+    for (let i = 0; i < count; i++) {
+      // Split an oblique impact around the bow. On exit the last fans
+      // peel off the stern, carrying less forward momentum than the hull.
+      const t = (i + this.random() * .65) / count
+      const angle = radial ? t * Math.PI * 2 : (i % 2 ? 1 : -1) * (.32 + 1.12 * t)
+      const ahead = Math.cos(angle) * (exiting ? -1 : 1), side = Math.sin(angle)
+      const dx = fx*ahead - fz*side, dz = fz*ahead + fx*side
+      const px = x + dx*reach, pz = z + dz*reach
+      const carry = exiting ? .32 : .24
+      const ux = vx*carry + dx*outward, uz = vz*carry + dz*outward
+      const lift = up * (.68 + .35*this.random())
+      this.drop(px, y + .03, pz, ux, lift, uz, .36 + reach*.32, y, SHEET, 1, !exiting, 1, Math.min(.52, lift / GRAVITY))
+      for (let j = 0; j < 2; j++) {
+        const drift = (this.random() - .5) * 2.4
+        this.drop(px, y + .05, pz, ux - dz*drift, lift*(1 + .32*this.random()), uz + dx*drift,
+          .022 + .032*this.random(), y, 0, 1, !exiting, 1.6)
+      }
+    }
+    return count * 3
   }
 
   /**
@@ -995,7 +1038,7 @@ export class SpraySim {
    * twenty metres off. `size` is the craft against a buggy (sizeScale times its width); counts, launch
    * speeds, sprite sizes and lives all grow with it and with the impact, each with a ceiling.
    */
-  private entryMass(x: number, y: number, z: number, vx: number, vy: number, vz: number, mass: number, reach: number) {
+  private entryMass(x: number, y: number, z: number, vx: number, vy: number, vz: number, mass: number, reach: number, curtain: boolean) {
     const speed = Math.sqrt(vx * vx + vy * vy + vz * vz)
     // The smallest pool (the safe tier) takes fewer sprites, never lower or narrower ones.
     const e = entryShape(mass, reach, speed, Math.min(1, this.cap.droplets / 900)), root = Math.sqrt(e.k)
@@ -1008,7 +1051,12 @@ export class SpraySim {
     }
     // A sheet thrown ahead and to both sides of the travel; a slow wade throws it all round.
     const h = Math.sqrt(vx * vx + vz * vz), fx = h > .5 ? vx / h : 1, fz = h > .5 ? vz / h : 0, fan = h > .5 ? 2.5 : Math.PI * 2
-    for (let i = 0; i < e.sheet; i++) {
+    let used = 0
+    if (curtain) {
+      used = this.curtain(x, y, z, vx, vz, reach, e.up, Math.min(9, e.sheetOut * .7), e.sheet * .65, false)
+      this.ring(x, y, z, reach * (1.4 + .6*root), Math.min(.85, e.hit*.58), 1.25, 3)
+    }
+    for (let i = used; i < e.sheet; i++) {
       const spread = (this.random() - .5) * fan, c = Math.cos(spread), sn = Math.sin(spread)
       const dx = fx * c - fz * sn, dz = fz * c + fx * sn, out = e.sheetOut * (.7 + this.random() * .6)
       this.drop(x + dx * reach * 1.1, y + .1, z + dz * reach * 1.1, dx * out, e.sheetUp * (.75 + this.random() * .35), dz * out, (.3 + this.random() * .3) * root, y, 2, 1, true, 1.2, 1 + this.random() * .5)
@@ -1132,7 +1180,11 @@ export class SpraySim {
       this.drop(x + cf * r, y + .12, z + sf * r, vx * .45 + cf * out, up, vz * .45 + sf * out, .014 + this.random() * .026, y, 0, scale, false, 1.25)
     }
     // Shredded lacy breakaway spray plumes along the trailing wake.
-    for (let i = 0, c = n(48 * k); i < c; i++) {
+    const wisps = n(48 * k)
+    const used = this.splashSheets && this.liquid === 'water' && k > 0
+      ? this.curtain(x, y, z, vx, vz, hullReach, Math.min(10, 3 + rise*.5), 1.6 + k, wisps*.65, true)
+      : 0
+    for (let i = used; i < wisps; i++) {
       const fan = (i % 6) * FAN6 + (this.random() - .5) * .4, cf = Math.cos(fan), sf = Math.sin(fan)
       const r = hullReach * (.55 + this.random() * .45), out = 1.1 + this.random() * 2.2
       this.drop(x + cf * r, y + .14, z + sf * r, vx * .35 + cf * out, 2.6 + this.random() * 3.8 + rise * .32, vz * .35 + sf * out, .11 + this.random() * .10, y, 2, scale, false, 1.15, .52 + this.random() * .40)

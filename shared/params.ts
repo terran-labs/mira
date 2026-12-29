@@ -137,6 +137,16 @@ export function defineParam<T extends ParamValue>(def: ParamDef<T>): Param<T> {
   return param
 }
 
+export const waterRippleIsotropic = defineParam<boolean>({
+  id: 'water.rippleIsotropic', label: 'Round splash waves', group: 'Water', scope: 'client', default: false,
+})
+export const waterMeniscus = defineParam({
+  id: 'water.meniscus', label: 'Contact and spray highlights', group: 'Water', scope: 'client', default: 0, min: 0, max: 2, step: .05,
+})
+export const waterSplashSheets = defineParam<boolean>({
+  id: 'water.splashSheets', label: 'Vehicle splash curtains and tyre flicks', group: 'Water', scope: 'client', default: false,
+})
+
 export const voiceVolume = defineParam<number>({
   id: 'audio.voice', label: 'Voice volume', group: 'Audio', scope: 'client',
   default: 0.85, min: 0, max: 1, step: 0.01,
