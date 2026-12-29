@@ -188,14 +188,14 @@ function groundExit(plan: SpaceBasePlan, reach: number): GroundExit | undefined 
   return undefined
 }
 
-interface WayOut { readonly reach: number; readonly dock?: Dock; readonly exit?: GroundExit }
+interface WayOut { readonly arrival: boolean; readonly reach: number; readonly dock?: Dock; readonly exit?: GroundExit }
 const waysOut = new WeakMap<SpaceBasePlan, WayOut>()
-/** Where a district leaves a base. No ground is asked, and a base keeps its seed and style, so one answer serves every place it is tried (#1477). */
+/** Where a district leaves a base. No ground is asked, so one answer serves every place a base is tried (#1477). */
 function wayOut(plan: SpaceBasePlan, phase: number, arrival: boolean): WayOut {
   let way = waysOut.get(plan)
-  if (!way) {
+  if (way?.arrival !== arrival) {
     const reach = coreReach(plan), dock = findDock(plan, phase, reach, arrival)
-    waysOut.set(plan, way = { reach, dock, exit: dock ? undefined : groundExit(plan, reach) })
+    waysOut.set(plan, way = { arrival, reach, dock, exit: dock ? undefined : groundExit(plan, reach) })
   }
   return way
 }
