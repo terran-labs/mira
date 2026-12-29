@@ -15,7 +15,6 @@ import { paintPlanetMap } from '../planetMap'
 import { generateTerrain } from './generate'
 import { sealSeam } from './sampler'
 import { riftLanding } from './riftLanding'
-import { planTraffic } from '../riftTraffic/plan'
 import type { TerrainSettings } from './settings'
 import { buildRtinChunks } from './rtin/rtinMesh'
 import { type RtinRequest, rtinTransfers } from './rtin/rtinWorkerClient'
@@ -45,7 +44,7 @@ interface PlanetMapRequest {
 interface Request { kind?: undefined; key: string; seed: number; settings: TerrainSettings; arrivalSea?: number; rtinLevels?: number[]; caves?: number; sculpt?: SculptStamp[]; paths?: unknown; pathTuning?: PathTuning; scatter?: ScatterStamp[]; scatterKeepOut?: KeepOut[]; made?: boolean }
 const scope = self as unknown as { onmessage: ((event: MessageEvent<Request | LabTerrainRequest | RtinRequest | PlanetMapRequest | CavesFromPage | CavesOver | CaveFull>) => void) | null; postMessage(message: unknown, transfer?: Transferable[]): void }
 const caveJob = new CaveJob((message, transfer) => scope.postMessage(message, transfer))
-scope.onmessage = event => {
+scope.onmessage = async event => {
   if (!event.data) return
   if (event.data.kind === 'labTerrain') {
     const { request } = event.data
@@ -91,6 +90,7 @@ scope.onmessage = event => {
     const working = (stage: string) => scope.postMessage({ key, progress: stage })
     // The first word before any work: this worker runs (firstWorld.ts).
     working('started')
+    const traffic = event.data.arrivalSea === undefined ? undefined : await import('../riftTraffic/plan')
     const data = generateTerrain(seed, settings, { onPass: working, ...(sculpt?.length ? { sculpt } : {}), ...(hasPaths(paths) ? { paths, pathTuning } : {}), ...(scatter?.length ? { scatter } : {}), ...(scatterKeepOut?.length ? { scatterKeepOut } : {}), made: event.data.made === true })
     // The unshaped world gets the same last touches as the shaped one, and goes with it.
     if (data.made) { sealSeam(data.made); applyRealHoleOpenings(data.made) }
@@ -101,10 +101,10 @@ scope.onmessage = event => {
       const started = performance.now()
       data.riftStart = riftLanding(data, event.data.arrivalSea)
       data.timings.riftLanding = performance.now() - started
-      if (!data.shaped && !data.built?.length) {
+      if (traffic && !data.shaped && !data.built?.length) {
         working('traffic')
         const began = performance.now()
-        data.riftTraffic = planTraffic(data, event.data.arrivalSea)
+        data.riftTraffic = traffic.planTraffic(data, event.data.arrivalSea)
         data.timings.riftTraffic = performance.now() - began
       }
     }

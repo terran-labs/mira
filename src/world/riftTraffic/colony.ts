@@ -4,7 +4,9 @@ import type { HeightSampler } from '../terrain/sampler'
 import type { SpaceBaseSystem } from '../architecture/SpaceBaseSystem'
 import { makeFleet } from './fleet'
 import { makeSpaceport } from '../spaceport/index'
+import { makeTown } from '../architecture/riftColony/index'
 import type { TrafficPlan } from './plan'
+import type { Streets } from './tour'
 
 export interface ColonySite {
   game: Game
@@ -14,6 +16,7 @@ export interface ColonySite {
 }
 
 export interface ColonyPart {
+  roads?: Streets
   roadHeight?(x: number, z: number, referenceY?: number): number | undefined
   fixedUpdate(dt: number): void
   draw(dt: number): void
@@ -24,9 +27,8 @@ export interface ColonyPart {
 
 export type ColonyBuilder = (site: ColonySite) => ColonyPart
 
-// Register the port and town on their integration branches. This module
-// itself loads only for a world with a graded road and reserved pads.
-const builders: readonly ColonyBuilder[] = [makeSpaceport]
+// This module loads only for a world with a graded road and reserved pads.
+const builders: readonly ColonyBuilder[] = [makeSpaceport, makeTown]
 
 export function together(parts: readonly ColonyPart[]): ColonyPart {
   return {
@@ -41,11 +43,15 @@ export function together(parts: readonly ColonyPart[]): ColonyPart {
 }
 
 export async function makeColony(site: ColonySite, cancelled: () => boolean) {
-  const fleet = await makeFleet(site.game, site.ground, site.plan, cancelled)
-  if (!fleet) return
-  const parts: ColonyPart[] = [fleet]
+  const parts: ColonyPart[] = []
   try {
     for (const build of builders) parts.push(build(site))
+    const fleet = await makeFleet(site.game, site.ground, site.plan, cancelled, parts.find(p=>p.roads))
+    if (!fleet) {
+      together(parts).dispose()
+      return
+    }
+    parts.push(fleet)
     return { ...together(parts), fleet }
   } catch (error) {
     together(parts).dispose()

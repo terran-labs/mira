@@ -1,5 +1,5 @@
 import { Group, Mesh, Quaternion, Vector3, Euler } from 'three/webgpu'
-import { nearestImage, wrapDistance } from '../../../shared/wrap'
+import { nearestImage, wrapDelta, wrapDistance } from '../../../shared/wrap'
 import type { CoveredWarm, Game } from '../../core/Game'
 import { groups, GROUP_VEHICLE, RAPIER } from '../../core/physics'
 import { CYBER_WHEELS } from '../../vehicles/cyber/Cyber'
@@ -12,6 +12,8 @@ import { dayNow } from '../sky/dayCycle'
 import type { HeightSampler } from '../terrain/sampler'
 import { Lane, traffic, envelope } from './motion'
 import type { TrafficPlan } from './plan'
+import type { ColonyPart } from './colony'
+import { lookout, townCircuit } from './tour'
 
 const paint=[0xced1d2,0xdf6a26,0x305a71,0x353c43,0xb69d78,0x913d2c]
 const lift=CYBER_SHAPE.ground
@@ -21,11 +23,18 @@ const euler=new Euler(0,0,0,'YXZ')
 const rotation=new Quaternion()
 const pos=new Vector3()
 
-export async function makeFleet(game: Game, ground: HeightSampler, plan: TrafficPlan, cancelled:()=>boolean) {
+export async function makeFleet(game: Game, ground: HeightSampler, plan: TrafficPlan, cancelled:()=>boolean, town?:ColonyPart) {
   const root=new Group()
   root.name='Rift road traffic'
-  const size=ground.data.size, lane=new Lane(plan)
-  const height=(x:number,z:number)=>ground.heightAt(x,z)
+  const size=ground.data.size,streets=town?.roads
+  const lane=new Lane(plan,streets?townCircuit(plan,streets,size):plan,size)
+  const climb=streets?new Lane(plan,lookout(streets),size,5):undefined
+  const height=(x:number,z:number,referenceY?:number)=>{
+    const bed=ground.heightAt(x,z)
+    if(referenceY===undefined)return bed
+    const deck=town?.roadHeight?.(nearestImage(x,plan.town.x,size),nearestImage(z,plan.town.z,size),referenceY)
+    return deck===undefined?bed:Math.max(bed,deck)
+  }
   function model(id:number) {
     const config=id%4===1?CYBER_CONFIG.knobby:CYBER_CONFIG.standard
     const skin=new CyberSkin(CYBER_WHEELS,CYBER_SHAPE,config)
@@ -54,7 +63,7 @@ export async function makeFleet(game: Game, ground: HeightSampler, plan: Traffic
     if(cancelled()||!ready) for(const m of models)m.skin.dispose()
   }
   if(cancelled())return
-  const sim=traffic(lane,size,height,dayNow())
+  const sim=traffic(lane,size,height,dayNow(),climb)
   const order=sim.trucks.slice()
   const {world,camera}=game
   function pose(id:number,ref:PointRef) {
@@ -84,8 +93,8 @@ export async function makeFleet(game: Game, ground: HeightSampler, plan: Traffic
       select(near?0:rank<4&&distance<150?middle:2000)
       skin.setLights(t.held>0,!t.blink&&!t.parked)
       if(!near)continue
-      const next=lane.sample(t.s+5)
-      const side=(next.x-t.pose.x)*t.pose.dz-(next.z-t.pose.z)*t.pose.dx
+      const next=t.lane.sample(t.s+5)
+      const side=wrapDelta(t.pose.x,next.x,size)*t.pose.dz-wrapDelta(t.pose.z,next.z,size)*t.pose.dx
       const steer=t.parked?0:Math.max(-.55,Math.min(.55,side*.25))
       CYBER_WHEELS.forEach((w,i)=>{
         wheel.set(w.side*CYBER_SHAPE.hub.x,CYBER_SHAPE.wheelRadius-lift,-CYBER_SHAPE.hub.z*w.axle)
