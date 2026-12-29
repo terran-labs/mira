@@ -21,6 +21,8 @@ import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../distu
 import { worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { dayNow } from '../../sky/dayCycle'
 import { freezeMatrix } from '../../staticMatrix'
+import { mineralMesh } from '../../terrain/goatTrails/mineral'
+import { blockedSalt, saltPlaces, saltPose, saltTime, type SaltVisit } from './goatSalt'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
@@ -86,7 +88,8 @@ interface Goat extends CreatureTripState {
   member: CreatureMember
   root: THREE.Group
   rig: CreatureRig
-  animate(t: number, look: DeerLook): void
+  animate(t: number, look: DeerLook, lick?: number): void
+  taking?: boolean
   pose: CreaturePose
   /** A small dark patch under each planted hoof, where shadows are drawn at all. */
   hooves: THREE.Mesh[]
@@ -129,6 +132,7 @@ export function goatHome(tuning: GoatTuning): HomeRecipe<GoatBands> {
 export interface MountainGoatsHandle extends CastMember {
   /** The bands, planned afresh when a goat setting changes. */
   bands(): GoatBands
+  mineral(group: CreatureGroup): SaltVisit | undefined
 }
 
 /** What its head is asked to do, on its way there: `at` goes after `on`, which goes after what is asked. */
@@ -175,7 +179,8 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
   const land: Ground = (x, z) => ctx.sampler.heightAt(x, z)
   /** The ground as a mouth finds it. While a shield is being fitted that is level, wherever in the world the body is. */
   let level: number | undefined
-  const grass: Ground = (x, z) => level ?? land(x, z)
+  let tread: Ground | undefined
+  const grass: Ground = (x, z) => level ?? (tread ? tread(x - offX, z - offZ) : land(x, z))
   const dx = (from: number, to: number) => wrapDelta(from, to, size)
   const apart = (ax: number, az: number, bx: number, bz: number) => Math.hypot(dx(ax, bx), dx(az, bz))
   const mobile = resolvedQualityProfile() === 'mobile', seed = worldSeed.value
@@ -207,10 +212,15 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
   const shade = shadeGeometry()
   const shadeMaterial = footShade(mobile)
   const flock: Goat[] = []
+  const sites = new Map<CreatureGroup, SaltVisit>()
+  const stone = mineralMesh()
+  top.add(stone)
+  let seated: SaltVisit | undefined
   made.drop = () => {
     top.removeFromParent()
     batch.dispose()
     top.traverse(node => { if (node instanceof THREE.Mesh) { unregisterAcrossWater(node); node.geometry.dispose() } })
+    stone.material.dispose()
     shade.dispose(); palette.dispose(); shadeMaterial.dispose()
     top.clear()
   }
@@ -250,6 +260,7 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
     markStaticCurveTree(top)
     yield
 
+    yield* saltPlaces(ctx, bands.plan.groups, sites)
     yield* buggyDeckSteps()
     yield
 
@@ -293,6 +304,7 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
   const warmMeshes = function* (): Iterable<THREE.Mesh> {
     if (disposed) return
     yield* batch.warmMeshes(camera)
+    yield stone
     if (contactSample) yield contactSample
     if (shieldPool[0]) { shieldPool[0].prepareForWarm(camera); shieldWarmPending = true; yield shieldPool[0].mesh }
   }
@@ -368,6 +380,7 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
   const release = (goat: Goat) => {
     forgetTrips(goat)
     goat.quietSince = goat.visit = goat.feed = goat.alert = undefined
+    goat.taking = undefined
     goat.ride = newFieldLift()
     goat.held = false
     goat.lastPulse = 0
@@ -385,6 +398,8 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
       tuning.bands = goatBands.value; tuning.scurry = goatScurry.value; tuning.linger = goatLinger.value; tuning.pace = goatPace.value
       places = homesFor(drain(laidHomes(ctx, goatHome(tuning)))!)
       bands = places.here()
+      sites.clear()
+      drain(saltPlaces(ctx, bands.plan.groups, sites))
       band = -1
     }
     let returned = false
@@ -457,6 +472,15 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
     comers = worldVehicles().map(v => comerOf(v, were.find(({ id }) => id === v.id), dt))
 
     const { plan } = bands, group = plan.groups[band], key = CREATURE_PLANS.alpineGoats
+    const site = sites.get(group)
+    if (seated !== site) {
+      seated = site
+      site?.rock.seat(stone)
+    }
+    stone.visible = !!site && apart(eye.x, eye.z, site.x, site.z) < Math.min(range, bands.sight[band])
+    if (site) stone.position.set(site.x + offX, site.rock.y, site.z + offZ)
+    const at = site ? saltTime(group, site, shown) : 0
+    const blocked = site && blockedSalt(site, vehicles, size)
     let planning = false
     for (const [index, goat] of flock.entries()) {
       const { member, root, pose, phase, ride, trip: was } = goat, unseen = index >= goatsDrawn.value
@@ -543,10 +567,26 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
           break
         }
       }
+      // A recorded visit or wait owns the animal. Its slot stays empty, even if it
+      // returns early. A car on the rib can also cancel the excursion in mid-step.
+      const walk = site?.walks[index]
+      const free = frozen ? goat.taking : !blocked && !goat.trip && !goat.pending
+        && (goat.tripEnd ?? -Infinity) <= shown - at + (walk?.start ?? 0)
+      const salt = site && walk && free ? saltPose(member, walk, at, site.rock.height, pose) : undefined
+      if (site && walk && !frozen && goat.taking !== undefined && goat.taking !== !!salt && dt < .6) {
+        // Keep the same handover used for a room message that reached us late.
+        if (goat.taking && saltPose(member, walk, at, site.rock.height, soon)) stayPut(ride, soon, pose, dx)
+        else if (salt && at > walk.start + dt * 2) {
+          creaturePose(plan, band, index, shown, land, soon)
+          stayPut(ride, soon, pose, dx)
+        }
+      }
+      goat.taking = !!salt
       // One that a vehicle is about to drive over is lifted out of its way, and set down where it stood.
       const { species, scale } = member.spec
       const later = (t: number) => {
         if (!goat.trip || visitPose(group, goat.trip, shown + t, FLAT, soon) < 0) creaturePose(plan, band, index, shown + t, FLAT, soon)
+        if (site && walk && free) saltPose(member, walk, at + t, FLAT, soon)
         return soon
       }
       // Only asked when a parked vehicle would cover the trunk. Reserve
@@ -573,6 +613,7 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
       }
       if (!paused) syncShield(goat, dt, now, mobile || distance > 55 * 55)
       // The tread below a parked roof belongs to the hillside, not to the soles on the roof.
+      tread = salt ? site?.rock.height : undefined
       goat.rig.tread = ride.planted > 0 ? FLAT : grass
       applyCreaturePose(goat.rig, member, pose)
       root.position.x += offX; root.position.z += offZ
@@ -619,12 +660,16 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
       goat.feed = answer(goat.feed, down, dt)
       goat.alert = answer(goat.alert, Math.max(.75 * pose.look, curiosity), dt)
       goat.gaze = followGaze(goat.gaze, curiosity > .02 || over ? direction : scan, .64, dt)
+      const hold = salt && !up ? salt.hold : 0
+      const feed = goat.feed.at * (1 - hold) + (salt?.feed ?? 0) * hold
+      const gaze = hold ? { ...goat.gaze, head: goat.gaze.head * (1 - hold), neck: goat.gaze.neck * (1 - hold), chest: goat.gaze.chest * (1 - hold) } : goat.gaze
       goat.animate(shown % 3600 + phase, {
-        feed: goat.feed.at, alert: goat.alert.at, turn: goat.gaze.head, gaze: goat.gaze, rest: pose.rest,
+        feed, alert: goat.alert.at * (1 - hold), turn: gaze.head, gaze, rest: pose.rest,
         pace: (1 - hang) * Math.min(1, pose.speed / (species.walk.speed * scale)), stride: pose.stride, play,
         gait: hang < .5 ? pose.gait : undefined, since: pose.since, until: pose.until,
-      })
+      }, hold ? salt?.lick : undefined)
       applyCreatureLegs(goat.rig, member, pose)
+      tread = undefined
     }
     batch.sync()
   }
@@ -753,6 +798,7 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
     retire(top)
     shade.dispose()
     top.traverse(node => { if (node instanceof THREE.Mesh) node.geometry.dispose() })
+    stone.material.dispose()
     palette.dispose(); shadeMaterial.dispose()
     top.clear()
   }
@@ -762,7 +808,7 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
   if (!warming || !('worldInView' in game)) yield* bodies.steps()
   update(0)
   return {
-    update, dispose, stays, reseat, bands: () => bands, whereabouts,
+    update, dispose, stays, reseat, bands: () => bands, mineral: group => sites.get(group), whereabouts,
     *grounds() { for (const home of places.homes) yield* home.grounds() },
     round: () => places.homes.map(home => home.reserved),
   }

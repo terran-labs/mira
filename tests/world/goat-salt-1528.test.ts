@@ -1,0 +1,68 @@
+import { expect, it } from 'vitest'
+import { Raycaster, Vector3 } from 'three/webgpu'
+import { goatBands, goatLinger, goatMineral, goatPace, goatScurry } from '../../shared/faunaParams'
+import { drain } from '../../src/core/sliced'
+import { creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
+import { planGoats } from '../../src/world/creatures/worldFauna/goatHabitat'
+import { blockedSalt, saltPlaces, saltPose, saltTime, type SaltVisit } from '../../src/world/creatures/worldFauna/goatSalt'
+import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
+import { applyPlanet } from '../../src/world/planets'
+import { forestOccupancy } from '../../src/world/terrain/forest'
+import { generateTerrain } from '../../src/world/terrain/generate'
+import { mineralMesh, mineralSurface } from '../../src/world/terrain/goatTrails/mineral'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+
+it('the height a goat feels is the same surface the player sees', () => {
+  const mesh = mineralMesh(), ground = (x: number, z: number) => x * .18 + z * .09
+  try {
+    const surface = mineralSurface({ x: 0, z: 0, hx: .6, hz: .8 }, ground)
+    surface.seat(mesh)
+    const ray = new Raycaster(new Vector3(), new Vector3(0, -1, 0))
+    for (let x = -.71; x < .7; x += .093) for (let z = -.81; z < .85; z += .11) {
+      ray.ray.origin.set(x, 2, z)
+      const hit = ray.intersectObject(mesh)[0]
+      expect(surface.height(x, z)).toBeCloseTo(Math.max(ground(x, z), hit?.point.y ?? -Infinity), 5)
+    }
+  } finally { mesh.geometry.dispose(); mesh.material.dispose() }
+})
+
+it('the same four turns fit the existing pause and yield to a parked vehicle', () => {
+  const seed = 373048
+  applyPlanet('alpine', seed, { nameSeed: 1, fresh: true })
+  const data = generateTerrain(seed, currentTerrainSettings()), sampler = new HeightSampler(data)
+  const trees = forestOccupancy(data)
+  const clear = (x: number, z: number, r: number) => !trees.overlaps(x, z, r)
+  const { plan } = planGoats(data, sampler, { bands: goatBands.value, linger: goatLinger.value, pace: goatPace.value, scurry: goatScurry.value }, clear)
+  const sites = new Map<typeof plan.groups[number], SaltVisit>()
+  const group = plan.groups[0], cycle = group.cycle
+  drain(saltPlaces({ data, sampler, clear, liquidHeightAt: () => -Infinity } as WorldFaunaContext, [group], sites))
+  const site = sites.get(group)!
+  expect(site).toBeDefined()
+  expect(group.cycle).toBe(cycle)
+  const land = (x: number, z: number) => sampler.heightAt(x, z)
+  const car = (x: number, z: number) => ({ x, z, id: 1, y: land(x, z) + .69, hull: 2.5 })
+  expect(blockedSalt(site, [car(site.x, site.z)], data.size)).toBe(true)
+  expect(blockedSalt(site, [car(site.park.x, site.park.z)], data.size)).toBe(false)
+  const turns = site.walks.map(w => w.down)
+  expect([...turns].sort((a,b) => a-b)).toEqual([turns[3], turns[1], turns[0], turns[2]])
+  for (const [i, walk] of site.walks.entries()) {
+    const { at, start, end, down } = walk
+    expect(blockedSalt(site, [car(at.x + data.size, at.z)], data.size)).toBe(true)
+    const pose = newCreaturePose(4), member = group.members[i]
+    for (const t of [start, end - 1e-6]) {
+      creaturePose(plan, 0, i, site.first + t, land, pose)
+      expect(pose.moving).toBe(false)
+      const { x, z } = pose
+      saltPose(member, walk, t, site.rock.height, pose)
+      expect(Math.hypot(pose.x - x, pose.z - z)).toBeLessThan(.001)
+    }
+    for (const lap of [0, 1, 1000000]) {
+      const t = saltTime(group, site, site.first + lap * cycle + down + goatMineral.turn / 2)
+      const bite = saltPose(member, walk, t, site.rock.height, pose)
+      expect(bite?.feed).toBeCloseTo(1)
+      for (const foot of pose.feet) expect(foot.y).toBeCloseTo(site.rock.height(foot.x, foot.z))
+    }
+  }
+}, 30000)
+
