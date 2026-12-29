@@ -3,7 +3,7 @@ import { MAX_CUT_FILL, SIDE_GRADE } from '../architecture/siteGrading'
 import type { TerrainData } from '../terrain/generate'
 import { MAX_GRADE } from '../terrain/roadConstants'
 import type { HeightSampler } from '../terrain/sampler'
-import type { Point } from './tracks'
+import { townAxis, type Point } from './tracks'
 
 export type Pad = Point & { y: number }
 type Blocked = (x:number,z:number,r:number)=>boolean
@@ -34,11 +34,13 @@ export function townLanding(ground:HeightSampler, town:Point, road:Point[], bloc
   // Face the incoming traffic. Leave room for the lamps, rails and ramp.
   const entry=road.find(p=>wrapDistance(p.x,p.z,town.x,town.z,size)>=124)
   if(!entry)return
-  const yaw=Math.atan2(wrapCoord(entry.x-town.x,size),wrapCoord(entry.z-town.z,size))
+  const yaw=townAxis(town)??Math.atan2(wrapCoord(entry.x-town.x,size),wrapCoord(entry.z-town.z,size))
+  // Include the lane shoulder and the outer vertices of every pad cell.
+  const margin=10+8+ground.data.cell*Math.SQRT2+1
   for(const reach of [125,136,148])for(const side of [26,-26,36,-36,48,-48,60,-60]){
     const x=wrapCoord(town.x+reach*Math.sin(yaw)+side*Math.cos(yaw),size)
     const z=wrapCoord(town.z+reach*Math.cos(yaw)-side*Math.sin(yaw),size)
-    if(blocked(x,z,16)||road.some(p=>wrapDistance(p.x,p.z,x,z,size)<20))continue
+    if(blocked(x,z,16)||road.some(p=>wrapDistance(p.x,p.z,x,z,size)<margin))continue
     const pad=surface(ground.data,{x,z},10)
     if(pad.relief<=MAX_CUT_FILL)return pad
   }
@@ -53,8 +55,9 @@ export function apron(data:TerrainData, heights:Float32Array, road:Float32Array,
   const half=data.size/2,n=data.resolution
   for(let i=0;i<heights.length;i++){
     const x=i%n*data.cell-half,z=Math.floor(i/n)*data.cell-half
-    if(radius===10&&road[i]<=8)continue
     const inLane=road[i]<=8
+    // The shuttle has its own ramp. Preserve the road grade beside it.
+    if(radius===10&&inLane)continue
     if(!inLane&&Math.abs(wrapCoord(z-p.z,data.size))>radius+32)continue
     const d=wrapDistance(p.x,p.z,x,z,data.size)-radius-data.cell*Math.SQRT2
     const limit=Math.max(0,d)*(inLane?rise:SIDE_GRADE)

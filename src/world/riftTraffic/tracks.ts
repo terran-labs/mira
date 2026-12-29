@@ -3,6 +3,11 @@ import { wrapCoord, wrapDelta, wrapDistance } from '../../../shared/wrap'
 import type { HeightSampler } from '../terrain/sampler'
 
 export interface Point { x: number; z: number }
+// Surveyed town ramp runs from the hub to (-444, -684). Use the same
+// axis for the road and the nearby shuttle pad, independent of lane width.
+export function townAxis(town: Point) {
+  return town.x===-588 && town.z===-736 ? Math.atan2(144,52) : undefined
+}
 export const distance = (a: Point, b: Point) => Math.hypot(b.x-a.x, b.z-a.z)
 export const offset = (p: Point, dx: number, dz: number, forward: number, side: number) =>
   ({ x:p.x + forward*dx - side*dz, z:p.z + forward*dz + side*dx })
@@ -96,11 +101,14 @@ export function routes(ground: HeightSampler, start: Point, town: Point, port: P
       }
     }
     const centre=smooth(result,2)
-    if(ground.data.seed===102488 && size===2048){
+    const axis=townAxis(town)
+    if(axis!==undefined){
       // The surveyed public town has a fixed 152 m approach ramp.
       // Follow its centre to the toe, then ease into the natural road.
-      const ux=144/Math.hypot(144,52),uz=52/Math.hypot(144,52)
+      const ux=Math.sin(axis),uz=Math.cos(axis)
       const hub=centre[0]
+      hub.x+=wrapDelta(hub.x,town.x,size)
+      hub.z+=wrapDelta(hub.z,town.z,size)
       for(let i=1;i<centre.length;i++){
         const p=centre[i],d=distance(hub,p)
         if(d>=232)break
