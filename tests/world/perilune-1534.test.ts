@@ -12,6 +12,7 @@ import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS, planetById } from '../../src/world/planetRecipes'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
+import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
 
 beforeAll(initPhysics)
 
@@ -26,6 +27,13 @@ it('keeps the same road under the wheels through both banks, the inversion and t
   const sampler = new HeightSampler(generateTerrain(canonicalSeed('moon'), settingsForRecipe(planetById('moon')!)))
   const site = periluneSite(sampler)!
   expect(site).toBeDefined()
+  // The link may be resolved while the terrain exists but before a single
+  // station mesh has been created. Both arrival paths need the same deck.
+  const terrain: ProceduralTerrain = Object.assign(Object.create(ProceduralTerrain.prototype), { sampler, data: sampler.data })
+  const early = terrain.meetPlain('perilune-low')!
+  expect(early.deckY).toBe(site.y)
+  expect(terrain.meetStart('perilune-low')?.position).toEqual(early.position)
+  expect(terrain.meetPlain('perilune-low', undefined, [early.position])).toBeUndefined()
   const ground = (x: number, z: number) => sampler.heightAt(site.x+x, site.z+z)-site.y
   const detail = periluneDetail(ground)
   const world = new RAPIER.World({ x: 0, y: -1.62, z: 0 })

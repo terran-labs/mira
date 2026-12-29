@@ -20,6 +20,7 @@ async function run(line) {
   const errors = [], gpu = [], frames = []
   page.on('pageerror', e => errors.push(e.message))
   page.on('console', m => {
+    if (m.text().startsWith('[meet]')) console.log(line, m.text())
     if (m.type() === 'error') errors.push(m.text())
     if (m.type() === 'warning' && /GPUValidation|uncaptured|GPUDevice|validation error|shader error/i.test(m.text())) gpu.push(m.text())
   })
@@ -127,7 +128,8 @@ async function run(line) {
     const start = await page.evaluate(() => { window.trace.length=0; return window.sample() })
     const fired = new Set()
     const jump = ['low','medium','steep'].includes(line)
-    const throttle = jump ? .75 : .55
+    // The centre of the north turn balances a lunar buggy around 14 m/s.
+    const throttle = jump ? .75 : line === 'bank' ? .32 : .55
     const once = async (id, ...args) => {
       if (fired.has(id)) return
       fired.add(id)
