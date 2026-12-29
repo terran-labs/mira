@@ -19,10 +19,10 @@ function carve(variant: number, level: number) {
     xyz.push(p.x,p.y,p.z)
     normals.push(n.x,n.y,n.z)
     tint.push(c.r,c.g,c.b)
-    // Pack the coat grain into fine ash on the crown. Below the
-    // shoulders it averages away in the smaller texture levels.
-    const grain = 4+9*Math.max(0,.87-p.y)
-    uv.push(grain*(p.x+.31*p.y),grain*(p.z-.37*p.y))
+    // Keep the grain fine down both flanks. Unroll the sides as they
+    // turn under the crown, then shorten the coat's long axis into grit.
+    const across = p.z*(2-p.y)
+    uv.push(29*p.x+7*across,10*across-3*p.x)
     return xyz.length/3-1
   }
   const strip = (a: number[], b: number[]) => {
