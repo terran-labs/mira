@@ -41,7 +41,7 @@ import { AlienSkyMesh } from '../sky/AlienSkyMesh'
 import { nightAmount } from '../sky/skyMath'
 import type { Terrain } from '../Terrain'
 import { liquidsAhead } from '../water/liquidsAhead'
-import { resolvedQualityProfile } from '../../core/quality'
+import { qualityProfile, resolvedQualityProfile } from '../../core/quality'
 import { ARCH_SHEET_ORDER, FarView, FarWorldQueue } from './FarView'
 import { FAR_LAND_SECONDS } from './farHour'
 import { FAR_PAINT_PIECES } from './farLayers'
@@ -196,6 +196,7 @@ export class WorldArch implements System {
     // crossing, the first time on the ground being left.
     const groundFollows = typeof this.terrain.onRegenerate === 'function'
     this.unsubscribe.push(params.onChange((id) => {
+      if (id === qualityProfile.def.id && this.view) this.game.quality.preparePostChange('Updating the world arch', () => {})
       if (id === archLook.def.id || (id === worldArch.def.id && !groundFollows)) this.dirty = true
     }))
     const off = this.terrain.onRegenerate?.(() => {
@@ -265,7 +266,10 @@ export class WorldArch implements System {
     if (on) {
       this.closePreviews()
       this.filling = true
+      this.handingBack = false
       this.setSide(front)
+      this.view?.endRelease()
+      this.other?.endRelease()
       this.other?.giveUp()
       this.following = false
       if (this.letDriveOn) (this.terrain.unseen ??= new UnseenSolids(this.game.world)).hiding = true
@@ -779,6 +783,16 @@ export class WorldArch implements System {
     return { destinations, key: JSON.stringify([!!this.options.publicPreviews?.(), destinations]) }
   }
 
+  private setNeighbours(): void {
+    // The way back to a private home shows that home's own world.
+    const { destinations, key } = this.neighbours()
+    // A dig can move the stone while a socket holds a seat in a numbered room.
+    if (key !== this.orbit) {
+      this.orbit = key
+      this.destinations = destinations
+    }
+  }
+
   /** A welcome or recovery need not bring new terrain. Only changed exits need new signs. */
   roomKnown(): void {
     if (!this.arch || this.awaitingGround || this.neighbours().key === this.orbit) return
@@ -800,10 +814,7 @@ export class WorldArch implements System {
       return
     }
     const world = this.options.world()
-    // The way back to a private home shows that home's own world.
-    const { destinations, key } = this.neighbours()
-    this.orbit = key
-    this.destinations = destinations
+    this.setNeighbours()
     liquidsAhead.water = liquidsAhead.lava = true
     liquidsAhead.mire = this.destinations.some(d => d.recipe === 'swamp')
 

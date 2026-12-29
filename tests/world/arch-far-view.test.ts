@@ -144,6 +144,26 @@ describe('world arch far world', () => {
     } finally { front.dispose(); back.dispose(); queue.dispose() }
   })
 
+  it('leaves no full-screen picture behind when the car crosses back during release', () => {
+    const queue = new FarWorldQueue(), renderer = stubRenderer()
+    const make = () => new FarView({ renderer, queue, worker: false, holdGround: true })
+    const front = make(), back = make(), camera = new PerspectiveCamera(60, 1.6, 0.1, 5000)
+    const pose: PortalPose = { p: [0, 6.5, 0], n: [0, 0, 1], up: [0, 1, 0] }
+    const ring = cameraRing(camera, pose, {
+      view: front, other: back, handingBack: true, lock: new Matrix4(), m4: new Matrix4(),
+      ay: new Vector3(), az: new Vector3(), game: { camera, renderer: { backend: {} }, scene: new Scene() },
+    })
+    try {
+      front.setDestination({ recipe: 'archipelago', seed: 8526 })
+      front.fill = 1
+      front.release()
+      front.update(camera, pose, 0.05)
+      expect(front.isReleasing).toBe(true)
+      ring.fill(true, { recipe: 'alpine', seed: 7 }, false)
+      expect([front.isReleasing, front.fill, front.dissolve, front['heldMesh'].visible]).toEqual([false, 0, 0, false])
+    } finally { ring['hold']?.stop(); front.dispose(); back.dispose(); queue.dispose() }
+  })
+
   it('starts the wanted face immediately when the other gives up its worker', () => {
     const runs: string[] = []
     const queue = new FarWorldQueue(() => ({
@@ -152,10 +172,30 @@ describe('world arch far world', () => {
     } as unknown as Worker))
     const first = {}, next = {}
     queue.send(first, { kind: 'farWorld', id: 1, dest: { recipe: 'desert', seed: 7 } }, () => {})
+    queue.next(first)
     queue.send(next, { kind: 'farWorld', id: 2, dest: { recipe: 'ice', seed: 2 } }, () => {})
     expect(runs).toEqual(['desert'])
     queue.giveUp(first)
+    queue.next(next)
     expect(runs).toEqual(['desert', 'stopped', 'ice'])
+    queue.dispose()
+  })
+
+  it('takes the new visible seat before the hidden face already waiting', () => {
+    const seeds: number[] = []
+    const queue = new FarWorldQueue(() => ({
+      postMessage: ({ dest }: { dest: { seed: number } }) => seeds.push(dest.seed),
+      terminate() {},
+    } as unknown as Worker))
+    const visible = {}, hidden = {}
+    const ask = (face: object, seed: number) => queue.send(face, { kind: 'farWorld', id: seed, dest: { recipe: 'ice', seed } }, () => {})
+    ask(visible, 1)
+    queue.next(visible)
+    ask(hidden, 2)
+    queue.giveUp(visible)
+    ask(visible, 3)
+    queue.next(visible)
+    expect(seeds).toEqual([1, 3])
     queue.dispose()
   })
 

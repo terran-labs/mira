@@ -259,14 +259,14 @@ export class FarWorldQueue {
 
   send(owner: object, message: FarWorldRequest, receive: FarJob['receive']): void {
     this.waiting.set(owner, { message, receive })
-    this.next()
   }
 
-  private next(): void {
+  /** Dispatch after the visible face has asked, never in the middle of changing its seat. */
+  next(first: object): void {
     if (this.running) return
-    const next = this.waiting.entries().next()
-    if (next.done) return
-    const [owner, { message, receive }] = next.value
+    const owner = this.waiting.has(first) ? first : this.waiting.keys().next().value
+    if (!owner) return
+    const { message, receive } = this.waiting.get(owner)!
     this.waiting.delete(owner)
     this.running = owner
     const id = ++this.serial
@@ -275,7 +275,6 @@ export class FarWorldQueue {
       this.running = undefined
       if (!data) this.stop()
       receive(data)
-      this.next()
     }
     try {
       const worker = this.worker ??= this.make()
@@ -289,7 +288,6 @@ export class FarWorldQueue {
     this.waiting.delete(owner)
     if (this.running !== owner) return
     this.stop()
-    this.next()
   }
 
   private stop(): void {
@@ -918,6 +916,13 @@ export class FarView {
     this.releasing = 1e-6
   }
 
+  /** Crossing again can interrupt a dissolve on either face. */
+  endRelease(): void {
+    this.fill = this.dissolve = this.releasing = 0
+    this.driveOn = this.following = false
+    if (this.held) this.hold(false)
+  }
+
   /**
    * The face of the near arch the driver is on (front until told otherwise), which decides the face
    * of the far arch the view looks out of: in at the front, out at the back. The picture for the
@@ -1040,7 +1045,7 @@ export class FarView {
     }
     this.phase = back ? 'show' : 'swap'
     // In a pair the visible side always requests first, including after a world change.
-    if (this.wanted && this.ownQueue) this.request()
+    if (this.wanted && this.ownQueue) this.prepare()
     else if (!back) { this.requestId++; this.requested = '' }
   }
 
@@ -1066,6 +1071,7 @@ export class FarView {
   prepare(): void {
     this.wanted = true
     if (this.dest) this.request()
+    this.queue.next(this)
   }
 
   /**
