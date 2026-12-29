@@ -74,12 +74,12 @@ function createMobileSeaSunF16(fineGlint: boolean, leanOn: boolean) {
   // Select LEAN vs legacy GGX+sunPath at build time from the once-at-start `?waterLean=0` switch
   // so mobile WGSL stays strictly <= 50 KB without carrying dead specular code.
   if (leanOn) {
-    return wgslFn(`fn ${fineGlint ? 'mobileSierraSunF16' : 'mobileSeaSunF16'}(u:vec3<f32>,v:vec3<f32>,l:vec3<f32>,sc:vec3<f32>,sh:vec3<f32>,fm:f32,cn:f32,sp:f32,gl:f32,pp:vec4<f32>,sl:f32,op:f32,da:f32,lo:f32,wd:vec2<f32>,an:f32,dx:vec2<f32>,dy:vec2<f32>,ds:f32,uw:f32,rc:f32${fineGlint ? ',gn:vec3<f32>' : ''})->vec3<f32>{
-if(l.y<=0.001){return vec3<f32>(0.0);}
-let N=vec3<f16>(u);let V=vec3<f16>(v);let L=vec3<f16>(l);let C=vec3<f16>(sc);
-let fmM=max(1.0h-f16(fm)*0.85h,0.0h);var o=vec3<f16>(0.0h);
-let cl=lo*${LEAN_WAVE_COV_SCALE.toFixed(4)};let da2=cl*an;let va=cl*0.5-da2*0.5;let ax=0.5*(dx.x*dx.x+dy.x*dy.x);let az=0.5*(dx.y*dx.y+dy.y*dy.y);let ak=min(1.0,${LEAN_AA_MAX.toFixed(4)}/max(max(ax,az),1e-6));let uf=(${LEAN_UNRES_NEAR.toFixed(4)}+${LEAN_UNRES_FAR.toFixed(4)}*smoothstep(30.0,500.0,ds))*uw+${LEAN_SOLAR_VARIANCE.toFixed(5)}+(1.0-gl)*0.035+fm*fm*0.12;var c=vec3<f32>(va+da2*wd.x*wd.x+ax*ak+uf,va+da2*wd.y*wd.y+az*ak+uf,da2*wd.x*wd.y+0.5*(dx.x*dx.y+dy.x*dy.y)*ak);if(rc>0.0){let ra=rc*rc;c*=min(1.0,max(ra*ra*2.0,0.0002)/max(c.x+c.y,1e-6));}let m=f32(fmM)*mix(0.25,1.0,clamp(sp,0.0,1.0))*max(sp,1.0);let sn=${fineGlint ? 'gn' : 'u'};let s=vec2<f32>(-sn.x,-sn.z)/max(sn.y,0.05);let sm=pp.z;let im=pp.w;let cp=${LEAN_SPEC_CAP.toFixed(1)};${LEAN_SUN_WGSL_BODY}
-if(op>0.5&&sl>0.001&&cn>${SSS_CREST[0].toFixed(4)}){let ag=max(dot(V,-normalize(L+N*${SSS_NORMAL_BEND.toFixed(4)}h)),0.0h);if(ag>0.2h){let a2=ag*ag;o+=vec3<f16>(sh)*C*(a2*a2*smoothstep(${SSS_CREST[0].toFixed(4)}h,${SSS_CREST[1].toFixed(4)}h,f16(cn))*f16(sl)*${SSS_GAIN.toFixed(4)}h*f16(da)*fmM);}}
+    // Pack scalars into vec4s: a=(fm,cn,sp,gl), b=(sl,op,da,ds), kv=(lo,an,uw,rc), sd=(dx.x,dx.y,dy.x,dy.y).
+    return wgslFn(`fn ${fineGlint ? 'mobileSierraSunF16' : 'mobileSeaSunF16'}(u:vec3<f32>,v:vec3<f32>,l:vec3<f32>,sc:vec3<f32>,sh:vec3<f32>,a:vec4<f32>,b:vec4<f32>,kv:vec4<f32>,pp:vec4<f32>,wd:vec2<f32>,sd:vec4<f32>${fineGlint ? ',gn:vec3<f32>' : ''})->vec3<f32>{
+if(l.y<=.001){return vec3<f32>(0.);}
+let fmM=max(1.h-f16(a.x)*.85h,0.h);var o=vec3<f16>(0.h);
+let cl=kv.x*${LEAN_WAVE_COV_SCALE.toFixed(2)};let da2=cl*kv.y;let va=cl*.5-da2*.5;let ax=.5*(sd.x*sd.x+sd.z*sd.z);let az=.5*(sd.y*sd.y+sd.w*sd.w);let ak=min(1.,${LEAN_AA_MAX.toFixed(2)}/max(max(ax,az),1e-6));let uf=(${LEAN_UNRES_NEAR.toFixed(4)}+${LEAN_UNRES_FAR.toFixed(4)}*smoothstep(30.,500.,b.w))*kv.z+${LEAN_SOLAR_VARIANCE.toFixed(5)}+(1.-a.w)*.035+a.x*a.x*.12;var c=vec3<f32>(va+da2*wd.x*wd.x+ax*ak+uf,va+da2*wd.y*wd.y+az*ak+uf,da2*wd.x*wd.y+.5*(sd.x*sd.y+sd.z*sd.w)*ak);${fineGlint ? 'if(kv.w>0.){let ra=kv.w*kv.w;c*=min(1.,max(ra*ra*2.,.0002)/max(c.x+c.y,1e-6));}' : ''}let m=f32(fmM)*mix(.25,1.,clamp(a.z,0.,1.))*max(a.z,1.);let sn=${fineGlint ? 'gn' : 'u'};let s=vec2<f32>(-sn.x,-sn.z)/max(sn.y,.05);let sm=pp.z;let im=pp.w;let cp=${LEAN_SPEC_CAP.toFixed(1)};${LEAN_SUN_WGSL_BODY}
+if(b.y>.5&&b.x>.001&&a.y>${SSS_CREST[0].toFixed(3)}){let ag=max(dot(vec3<f16>(v),-normalize(vec3<f16>(l)+vec3<f16>(u)*${SSS_NORMAL_BEND.toFixed(3)}h)),0.h);if(ag>.2h){let a2=ag*ag;o+=vec3<f16>(sh)*vec3<f16>(sc)*(a2*a2*smoothstep(${SSS_CREST[0].toFixed(3)}h,${SSS_CREST[1].toFixed(3)}h,f16(a.y))*f16(b.x)*${SSS_GAIN.toFixed(3)}h*f16(b.z)*fmM);}}
 return vec3<f32>(o);}`)
   }
   const sN = fineGlint ? 'G' : 'N', sV = fineGlint ? 'Gv' : 'Nv', sH = fineGlint ? 'Gh' : 'Nh'
@@ -731,8 +731,7 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
         capillaryGainU, MOBILE_CAPILLARY_OCTAVES) : zeroVec2
       const lakeNormal = calm ? calm.reflectionNormal(upNormal, depth, lakeGust, lakeSlope.add(capillary)) : upNormal
       const unresW = calm ? float(0.25).add(lakeGust.mul(0.75)) : float(0.65)
-      const mobileAniso = (lead ? float(0) : detailShare.mul(LEAN_MOBILE_WIND_ANISO)).toConst()
-      const reflectNormal = (!leanOn || calm || lead) ? lakeNormal : leanMobileReflectionNormal(upNormal, viewDir, lost, seaWindDir, mobileAniso, detailShare).toConst()
+      const reflectNormal = (!leanOn || calm || lead) ? lakeNormal : leanMobileReflectionNormal(upNormal, viewDir, lost, seaWindDir, detailShare).toConst()
       const rawReflect = reflect(viewDir.negate(), reflectNormal)
       const reflectDir = vec3(rawReflect.x, max(rawReflect.y, float(0.02)), rawReflect.z).toConst()
       const mip = envMaxLodU.mul(reflectionRough).mul(float(2).sub(reflectionRough))
@@ -779,14 +778,16 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
         ? select(resolvedGlint, upNormal.sub(vec3(lakeSlope.x, 0, lakeSlope.y).mul(upNormal.y)).normalize(), upNormal)
         : upNormal
       const leanCeil = glacialGravel ? select(glacialGravel.greaterThan(0.5), calmLakeOptics.roughnessCeiling(lakeGust), float(0)) : float(0)
+      const mobileAniso = lead ? float(0) : detailShare.mul(LEAN_MOBILE_WIND_ANISO)
       let sunSpec: N
       if (f16) {
         if (leanOn) {
           const sunInputs = {
             u: upNormal, v: viewDir, l: sunDir, sc: sunLightCol, sh: shallowColour,
-            fm: foam, cn: crestN, sp: sunPathStrength, gl: glitter, pp: sunPathParams,
-            sl: sunLowShare, op: opticalOn, da: dayAt,
-            lo: lost, wd: seaWindDir, an: mobileAniso, dx: sDx!, dy: sDy!, ds: dist, uw: unresW, rc: leanCeil,
+            a: vec4(foam, crestN, sunPathStrength, glitter),
+            b: vec4(sunLowShare, opticalOn, dayAt, dist),
+            kv: vec4(lost, mobileAniso, unresW, leanCeil),
+            pp: sunPathParams, wd: seaWindDir, sd: vec4(sDx!, sDy!),
           }
           sunSpec = resolvedGlint ? mobileSierraSunLeanF16({ ...sunInputs, gn: glintNormal }) : mobileSeaSunLeanF16(sunInputs)
         } else {
