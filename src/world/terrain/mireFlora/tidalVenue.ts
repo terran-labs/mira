@@ -1,0 +1,177 @@
+import { Matrix4, Mesh, Vector3, Vector4 } from 'three/webgpu'
+import type { Game } from '../../../core/Game'
+import { LateJob } from '../../../core/sliced'
+import type { Pulse, djTime } from '../../../audio/geckoJam'
+import { faunaRange } from '../../../../shared/faunaParams'
+import { LodField, registerLodKind, lodFadeSeconds } from '../../lod/lodTransitions'
+import { lodFadeValue } from '../../lod/lodFadeNode'
+import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
+import { worldPeople } from '../../people'
+import { headlightsEnabled } from '../../../vehicles/effects/headlights'
+import { attachments, garden, shoreFrame, type Contacts } from './tidalGarden'
+import { Tissue, pulpit } from './tidalShapes'
+import { spring } from './tidalSpring'
+import { tidalLight } from './tidalLight'
+import { socialShow, slidePoint, type SocialArgs } from './geckoSocial'
+import type { Circle } from './geckoSites'
+
+const detail = registerLodKind({
+  id:'mire.tidalStage',levels:['near','far'],reaches:()=>[19*faunaRange.value],
+  shadow:'none',transition:'dither',
+})
+type Watch = Pick<import('../caves/Caverns').Caverns,'watchInterior'>
+
+/** Local cues never advance the score or change another player's dancers. */
+export class Invitation {
+  private lamp?: boolean
+  private called = -Infinity
+  private turn = 0
+  private lastTurn = -Infinity
+  private waving = false
+  update(now: number, near: boolean, lights: boolean, wave: boolean, sway: number, horn: boolean) {
+    const side = Math.sign(sway)
+    const turn = Math.abs(sway)>.3 && side!==this.turn
+    const dance = turn && now-this.lastTurn<1.2 && this.turn!==0
+    if (turn) { this.lastTurn=now; this.turn=side }
+    const cue = (this.lamp===false && lights) || (!this.waving && wave) || dance || horn
+    this.lamp = lights
+    this.waving = wave
+    if (!near) { this.called=-Infinity; this.turn=0; return false }
+    if (!cue || now-this.called<1.1) return false
+    this.called=now
+    return true
+  }
+  strength(now: number) {
+    const t = now-this.called
+    return t<0 || t>3 ? 0 : Math.min(1,t*5,(3-t)*.8)
+  }
+}
+
+export function createTidalVenue(site: Circle, game: Game, caves: Watch, seed: number) {
+  const {yaw,ground} = shoreFrame(site)
+  const frame = new Matrix4().makeRotationY(yaw), placed = new Matrix4()
+  const lights = tidalLight(), lod = new LodField(detail,1)
+  const invitation = new Invitation(), wake = new Vector4()
+  const player = new Vector3(), previous = new Vector3()
+  const sea = -site.y
+  let splashed = -Infinity, waiting = true, lastBeat = -Infinity
+  let perches: Contacts['perches'] = []
+  let live: Mesh[] = [], warming: Mesh[] = [], cancel: (()=>void) | undefined
+  let work: LateJob | undefined, rockId = -1, arrival = 0
+  function retire(meshes: Mesh[]) {
+    for (const m of meshes) {
+      if (m.material===lights.glass) unregisterAcrossWater(m)
+      m.removeFromParent()
+      m.geometry.dispose()
+    }
+    meshes.length=0
+  }
+  function withdraw() {
+    work?.drop()
+    cancel?.()
+    cancel=undefined
+    retire(warming)
+  }
+  function* prepare(rock: Mesh) {
+    const contacts = yield* attachments(site,rock)
+    for (const near of [true,false]) {
+      const solid = new Tissue(near), glass = new Tissue(near)
+      yield* pulpit(solid,ground)
+      yield* spring(solid,glass,ground,sea)
+      yield* garden(solid,glass,contacts,ground,sea,seed)
+      for (const tissue of [solid,glass]) {
+        const clear = tissue===glass
+        const mesh = new Mesh(tissue.geometry(),clear ? lights.glass : lights.solid)
+        mesh.visible=false
+        mesh.name=mesh.material.name+(near ? ' near' : ' far')
+        mesh.rotation.y=yaw
+        mesh.position.set(site.x,site.y,site.z)
+        if (clear) registerAcrossWater(mesh,'above')
+        game.scene.add(mesh)
+        warming.push(mesh)
+        yield
+      }
+    }
+    // Scene membership alone is insufficient. No draw until the renderer
+    // has prepared the actual buffers, including the translucent variant.
+    cancel=game.warmHiddenMeshes(warming,()=>{
+      retire(live)
+      live=warming
+      warming=[]
+      perches=contacts.perches
+      cancel=undefined
+    })
+  }
+  const stop = caves.watchInterior(site.tidal!,rock=>{
+    if (rockId===rock.id) return
+    rockId=rock.id
+    withdraw()
+    work=new LateJob(prepare(rock))
+  })
+  const response = { x:0,z:0,strength:0 }
+  return {
+    get ready() { return live.length>0 },
+    async cover(yieldFrame: (label:string)=>Promise<void>) {
+      await work?.covered(yieldFrame,'Tidal cave',3)
+    },
+    beforeFrame() {
+      if (work && !work.done) void work.sliced(1.25)
+      for (const m of live) m.visible=false
+      lod.begin()
+    },
+    play(dt: number, centre: Vector3, target: {x:number;y:number;z:number}, distance: number, fade: number,
+      clock: ReturnType<typeof djTime>, beat: Pulse, now: number, count: number,
+      cheer: ()=>void, draw: SocialArgs['draw']) {
+      if (!live.length) return
+      arrival = Math.min(1,arrival+dt/Math.max(.001,lodFadeSeconds.value))
+      const level = lod.step(0,distance,dt)
+      for (let i=0;i<live.length;i++) {
+        const m = live[i], l = i>>1
+        if (l!==level && l!==lod.from[0]) continue
+        m.userData.fade=lodFadeValue(lod.mix[0],l!==level,fade*arrival)
+        m.position.copy(centre)
+        m.visible=true
+      }
+      frame.setPosition(centre)
+      player.copy(target).sub(centre).applyAxisAngle(up,-yaw)
+      const own = game.scene.userData.playerVehicleCache?.active
+      const rey = own?.kind==='rey'
+      const near = player.lengthSq()<12*12
+      const horn = worldPeople()[0]?.honked ?? false
+      if (dt>0 && invitation.update(now,near,headlightsEnabled.value,rey && !!own.waving,
+        rey ? game.input.state.x+game.input.state.w : 0,horn) && !horn) cheer()
+      response.x=player.x
+      response.z=player.z
+      response.strength=invitation.strength(now)
+      // A landing and a moving hull seed a travelling ring where they touch
+      // the runnel. A stationary observer does not keep retriggering it.
+      if (dt>0) {
+        const step = player.distanceToSquared(previous)
+        if (!waiting && player.y<sea+1.9 && step>dt*dt*.36 && step<16 && now-splashed>.57) {
+          wake.set(player.x,player.z,0,1)
+          splashed=now
+        } else if (clock.remaining<=1 && lastBeat<clock.beat-(1-clock.remaining) && lastBeat>clock.beat-2) {
+          const p = slidePoint(1)
+          wake.set(p.x,p.z,0,1)
+          splashed=now
+        }
+        lastBeat=clock.beat
+        waiting=false
+        previous.copy(player)
+      }
+      wake.z=Math.min(6,Math.max(0,now-splashed)*4)
+      wake.w=Math.max(0,1-wake.z/6)
+      lights.update(clock,beat,wake,response.strength)
+      socialShow({count,clock,perches,ground,player:response,draw(i,local,airborne) {
+        return draw(i,placed.multiplyMatrices(frame,local),airborne)
+      }})
+    },
+    dispose() {
+      stop()
+      withdraw()
+      retire(live)
+      lights.dispose()
+    },
+  }
+}
+const up = new Vector3(0,1,0)

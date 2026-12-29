@@ -172,7 +172,7 @@ export class MireFlora implements System {
   async prepareGeckoVisit() {
     await this.startLoad()
     const band = this.geckos
-    const reef = band?.here.find(site => site.kind === 'reef')
+    const reef = band?.here.find(site => site.tidal) ?? band?.here.find(site => site.kind === 'reef')
     if (!band || !reef) return
     await band.cover(reef, nextTask)
   }
