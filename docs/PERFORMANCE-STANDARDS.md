@@ -1106,7 +1106,13 @@ asked to enter. A new part of the world gives the build a pause (`yield`) before
 the lobby still, and every other caller runs the same steps at once. A tap on another world drops the
 build and makes the tapped world the first one. A plain first visit builds the public world it enters.
 A fresh automatic Rift entry also uses the terrain worker, which picks a canyon and room for the
-other drivers while generating the ground (#1097). A saved pose still uses the usual reload path.
+other drivers while generating the ground (#1097). Saved positions and invites keep their destinations.
+If the worker fails, the page plans the landing and colony together behind the cover. In a forced
+failure on Nexus with Chrome's page CPU slowed fourfold (29 December 2026, seed 102488, #1409,
+job `1229-001545-capture-3f9b329e5`), the landing took 1,359 ms and the roads and town took
+1,206 ms within an 11,893 ms gap between frames. All twelve trucks and the town appeared.
+This measures recovery only. Healthy entries run both searches in the terrain worker.
+
 The survey checks low floors first and ranks the two walls by their elevation. Among views within
 three degrees of the strongest score it favours a wall visible on a phone. A turn of up to twelve
 degrees still needs eighty clear metres ahead. Both screens use the same starting places and heading.
