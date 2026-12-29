@@ -8,6 +8,7 @@ export interface Trace {
   z: number
   /** Positive turns take the nose from +X towards +Z. */
   angle: number
+  tuck?: number
 }
 export type Journey = (seconds: number, out: Trace) => void
 
@@ -19,10 +20,15 @@ const goal = { at:new T.Vector3(), turn:new T.Quaternion(), pole:new T.Vector3()
 const stride = .48, still = .59, feel = .022
 
 function print(path: Journey, t: number, foot: T.Vector3, scale: number, out: Trace) {
+  out.tuck = 0
   path(t,out)
   const c = cos(out.angle)*scale, s = sin(out.angle)*scale
-  out.x += foot.x*c - foot.z*s
-  out.z += foot.x*s + foot.z*c
+  // Step under the hips as the knees fold. Sample at plant time
+  // so lowering the belly never slides a loaded foot over the sand.
+  const tuck = out.tuck ?? 0
+  const x = foot.x*(1-.16*tuck), z = foot.z*(1-.29*tuck)
+  out.x += x*c - z*s
+  out.z += x*s + z*c
 }
 
 /** Reconstruct the last and next footprints directly from the room clock.

@@ -1,7 +1,7 @@
 import { wrapDelta } from '../../../../shared/wrap'
 import type { WorldPerson } from '../../people'
 import { smooth, type Ground } from '../worldFauna/sculpt'
-import type { Morning } from './day'
+import { ARRIVE, LEAVE, type Morning } from './day'
 import { COUNT, FOOT, type Dune } from './dune'
 import { NOTICE } from './guide'
 import type { Trace } from './motion'
@@ -19,6 +19,10 @@ function along(t: number, length: number) {
   if (t<1) return speed*t*t*.5
   if (end-t<1) return length-speed*(end-t)**2*.5
   return speed*(t-.5)
+}
+
+function travel(since: number) {
+  return since<0 ? -since-ARRIVE : since-LEAVE
 }
 
 function clearance(car: WorldPerson) {
@@ -72,14 +76,19 @@ export function walkingLine(site: Dune, seed: number, size: number, ground: Grou
     const { crest,rest,scale,phase } = track
     const seat = (i*3 + (seed>>>0))%COUNT
     const length = rest-crest
-    const start = 22 + i*.58 + phase*.4
+    const start = i*.58 + phase*.4
     const end = start+length/speed+1
     function route(since: number, out: Trace) {
-      const time = abs(since)
+      const time = travel(since)
       const stand = 1-smooth(time,start-3,start)
       const seated = smooth(time,end,end+2.7)
       track.place(crest+along(time-start,length),stand,seated,out)
       if (since<0) out.angle -= PI*(1-stand-seated)
+    }
+
+    function settle(time: number, since: number) {
+      const quiet = (time+seat*18)%(COUNT*18)
+      return smooth(travel(since),87,94)*smooth(quiet,0,4)*(1-smooth(quiet,45,49))
     }
 
     const p = { x:0, z:0, angle:0 }
@@ -129,18 +138,19 @@ export function walkingLine(site: Dune, seed: number, size: number, ground: Grou
         member.vx = dt>0 && k<1 ? mx*k/dt : 0
         member.vz = dt>0 && k<1 ? mz*k/dt : 0
         member.look += (look-member.look)*(dt<0 ? 1 : 1-Math.exp(-dt*3.8))
-        member.raised = 1-smooth(abs(elapsed),start-6,start-3)
+        member.raised = 1-smooth(travel(elapsed),start-6,start-3)
         // Two or three neighbours take their weight off their feet.
         // Everybody rises before the first one turns for the climb.
-        const quiet = (at+seat*18)%(COUNT*18)
-        member.rest = smooth(abs(elapsed),99,104)*smooth(quiet,0,4)*(1-smooth(quiet,45,49))
+        member.rest = settle(at,elapsed)
         path(at,member)
         member.y = ground(member.x,member.z)+.28*scale
       },
     }
     function path(time: number, out: Trace) {
       const ahead = time-at
-      route(elapsed+ahead*rate,out)
+      const since = elapsed+ahead*rate
+      route(since,out)
+      out.tuck = settle(time,since)
       bow(out)
       out.x += member.shiftX+member.vx*ahead-(detour.x-p.x)
       out.z += member.shiftZ+member.vz*ahead-(detour.z-p.z)
@@ -157,7 +167,7 @@ export function walkingLine(site: Dune, seed: number, size: number, ground: Grou
     },
     activity() {
       if (line.every(m=>m.raised>.98)) return 'Catching dew'
-      if (abs(elapsed)>101) return 'Resting'
+      if (travel(elapsed)>87) return 'Resting'
       return elapsed<0 ? 'Climbing the dune' : 'Walking down'
     },
   }

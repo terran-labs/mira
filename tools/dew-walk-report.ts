@@ -18,7 +18,12 @@ const settings = settingsForRecipe(PLANETS.find(p=>p.id==='desert')!)
 const data = generateTerrain(8021,settings), sampler = new HeightSampler(data)
 const { stillWater } = faunaGround(sampler,0)
 const ground = (x:number,z:number)=>sampler.heightAt(x,z)
-const [site] = drain(dunes({ data,sampler,stillWater,liquidHeightAt:stillWater }))
+// Pass x, z, dx, dz from a mounted world's frames when plants or other
+// families have the first choice of the bare height field's best crest.
+const coords = process.argv.slice(3).map(Number)
+const [x,z,dx,dz] = coords
+const site = coords.length===4 && coords.every(Number.isFinite)
+  ? {x,z,dx,dz} : drain(dunes({ data,sampler,stillWater,liquidHeightAt:stillWater }))[0]
 if (!site) throw Error('No dune')
 const point = across(site,3.2,8)
 const car = { id:1, ...point, radius:2, y:ground(point.x,point.z)+1 }
@@ -66,5 +71,6 @@ for (const parked of [false,true]) for (const fps of [20,30,60]) {
     }
   }
   console.log(JSON.stringify({fps,parked,steps,grounded,slipMm:slip*1000,minGap,room,maxSpeed,mismatch,ms:performance.now()-start}))
+  if (!grounded || slip>.001 || mismatch>.001 || minGap<.54 || room<.38) throw Error('Walk check failed')
 }
 set.dispose()
