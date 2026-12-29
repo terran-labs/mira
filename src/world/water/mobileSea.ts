@@ -436,10 +436,13 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
 
   const longCount = CHOP.findIndex(([length]) => length < RIPPLE_LENGTH)
   const longEnd = longCount >= 0 ? longCount : CHOP.length
-  const chopGeomArr = array(CHOP.slice(0, longEnd).map(([length, offset]) => vec4(length, (Math.PI * 2) / length, Math.cos(offset), Math.sin(offset)))).toConst() as N
+  // Emit only the significant digits a float can use, and only the warp we sample.
+  const scalar = (n: number) => Number(n.toPrecision(9))
+  const chopGeomArr = array(CHOP.slice(0, longEnd).map(([length, offset]) =>
+    vec4(length, scalar((Math.PI * 2) / length), scalar(Math.cos(offset)), scalar(Math.sin(offset))))).toConst() as N
   const chopParamArr = array(CHOP.slice(0, longEnd).map(([length, , steepness], i) => {
     const bend = Math.sqrt(CHOP[0][0] / length)
-    return vec4(steepness, WARP[i][0] * bend, WARP[i][1] * bend, 0)
+    return vec2(steepness, scalar(WARP[i][0] * bend))
   })).toConst() as N
   const zeroVec2 = vec2(0, 0)
   const capillaryGainU = uniform(waterCapillary.value).setGroup(renderGroup).onRenderUpdate(() => {
@@ -552,10 +555,8 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
 
     // Long wind chop CHOP[0..3]. Unresolved chop contributes to roughness.
     If(detailOn.greaterThan(0.5).and(needStill), () => {
-      const windX: THREE.Node<'float'> = seaWindDir.x
-      const windZ: THREE.Node<'float'> = seaWindDir.y
-      const along = p.x.mul(windX).add(p.z.mul(windZ)).toConst()
-      const across = p.z.mul(windX).sub(p.x.mul(windZ)).toConst()
+      const along = dot(p.xz, seaWindDir).toConst()
+      const across = dot(p.zx, vec2(seaWindDir.x, seaWindDir.y.negate())).toConst()
       const gustTime: THREE.Node<'float'> = seaNoiseTime
       const gust: THREE.Node<'float'> = sin(along.mul(0.024).add(across.mul(0.008)).sub(gustTime.mul(0.14)))
         .add(sin(along.mul(0.039).sub(across.mul(0.015)).sub(gustTime.mul(0.18))))
@@ -574,7 +575,7 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
         const facet = mix(float(1), mix(float(0.45), float(1), glitter), hermite(dist, 30, 1 / 120)).toConst()
         Loop(longEnd, ({ i }) => {
           const cg: THREE.Node<'vec4'> = chopGeomArr.element(i)
-          const cp: THREE.Node<'vec4'> = chopParamArr.element(i)
+          const cp: THREE.Node<'vec2'> = chopParamArr.element(i)
           const phase: THREE.Node<'float'> = (chopPhase0 as N).element(i)
           const weight: THREE.Node<'float'> = (chopWeight0 as N).element(i)
           const slope: THREE.Node<'float'> = chopShare.mul(cp.x).mul(weight)
@@ -891,11 +892,11 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
         out.assign(vec4(body.add(shine), alpha))
         // The reflection stays on the surface even where the bed shows through.
         if (!lead) If(uIsSea.and(alpha.lessThan(0.999)).or(uIsRiver.and(settle.lessThan(0.99))), () => {
-          const cover = select(uIsSea, shoreClear, riverFade.y.mul(stream)).mul(inAirSurface).toConst()
+          const cover = mix(riverFade.y.mul(stream), shoreClear, waterModeU.x).mul(inAirSurface).toConst()
           const veil = max(fresnel, shine.y.min(0.9)).mul(cover)
           // The stones are drawn only near the camera (riverBed.ts). Past them the water's own colour
           // closes over the bed, as it does at a low angle anyway, and no turf shows through.
-          const deep = select(uIsSea, alpha, max(alpha, cover.mul(dist.mul(0.06).sub(1.9).clamp(0, 0.9)))).toConst()
+          const deep = max(alpha, cover.mul(waterModeU.y).mul(dist.mul(0.06).sub(1.9).clamp(0, 0.9))).toConst()
           const whole = mix(deep, float(1), veil).toConst()
           out.assign(vec4(body.mul(deep).add(shine.mul(max(cover, deep))).div(whole.max(0.002)), whole))
         })
