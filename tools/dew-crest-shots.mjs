@@ -137,7 +137,10 @@ try {
     ['climb',-46,-6,7,1.6,24,4,4],
     ['parked',57,-6,6,2.4,28,3.3,8],
   ]
-  for (const take of takes) {
+  if(mode==='cost') {
+    const {measureFans}=await import('./dew-cost.mjs')
+    await measureFans(page,setup,out)
+  } else for (const take of takes) {
     const frame=await page.evaluate(t=>window.fanTake(t),take)
     const tick=await page.evaluate(()=>window.mira.game.tick)
     await page.waitForFunction(n=>window.mira.game.tick>=n,tick+(report.length?140:265),{timeout:120000})
