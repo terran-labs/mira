@@ -57,7 +57,6 @@
     hud-wait 1ms var(--reveal-delay) backwards;
 }
 .mira-shell[data-hud-reveal].is-playing .fh-top { --reveal-at: 1; --reveal-from: -50% calc(-1 * var(--reveal-far)); }
-.mira-shell[data-hud-reveal].is-playing.has-touch .fh-top { --reveal-from: 0 calc(-1 * var(--reveal-far)); }
 .mira-shell[data-hud-reveal].is-playing :is(.gear-selector, .hud-accessories, .hud-chat) { --reveal-at: 2; --reveal-from: calc(-1 * var(--reveal-far)) 0; }
 .mira-shell[data-hud-reveal].is-playing :is(.world-inspector, .hud-navigation) { --reveal-at: 3; --reveal-from: var(--reveal-far) 0; }
 .mira-shell[data-hud-reveal].is-playing :is(.shell-minimap, .chat-strip) { --reveal-at: 4; --reveal-from: 0 var(--reveal-far); }
@@ -68,8 +67,9 @@
 .mira-shell[data-hud-reveal].is-playing.has-touch :is(.touch-controls, .gear-actions, .hud-navigation) {
   animation: hud-reveal-thumb var(--reveal-ms, 750ms) var(--reveal-ease) backwards;
 }
-/* Only portrait phones omit the crescents (focus-readouts.css). */
+/* Only portrait phones anchor the label to an edge and omit the crescents (focus-readouts.css). */
 @media (max-width: 700px) and (orientation: portrait) {
+  .mira-shell[data-hud-reveal].is-playing.has-touch .fh-top { --reveal-from: 0 calc(-1 * var(--reveal-far)); }
   html:not([data-touch-aim="on"]) .mira-shell[data-hud-reveal].is-playing.has-touch .focus-hud > svg { animation: none; }
 }
 /* Important: it must win over every group's own reveal rule above, whatever their weight. */
