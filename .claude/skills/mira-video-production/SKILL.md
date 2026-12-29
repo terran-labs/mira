@@ -11,7 +11,8 @@ Turn any theme ("let's shoot a video on the new Yeti tribe", a biome showcase, a
 
 Every video aims for **viral social reel energy meets prestige nature documentary craft**:
 
-- **Hook in the first 2 seconds:** open immediately in motion, wonder, or surprise (never a slow dark void, menu, or nervous idle).
+- **Hook in the first 2 seconds (1 to 3 fast-cut viral hooks, 0 to 4.5 s):** open every flagship video with 1 to 3 kinetic, scroll-stopping micro-hooks before transitioning cleanly into the full documentary or music video (never a slow dark void, menu, or nervous idle).
+- **Two flagship house styles:** (a) **Music Video** (`LANES.md` home sound, beat-synced spectacle) and (b) **Dramatic Narrated Documentary** (owner's resonant movie-trailer *"In a world..."* voice transitioning smoothly into dry, comedic nature-doc narration).
 - **Living world with warmth and dry wit:** showcase Mira's whimsical, photorealistic planets, gentle and clever creatures, and playful vehicles. Zero violence, zero cringe, zero AI-slop voiceover.
 - **Deliberate cinema camera:** sweeping orbital nature-doc arcs, aerial crane reveals, smooth C2/smoothstep pushes, and subject framing large enough to read cleanly on a phone.
 - **Zero visual or audio defects:** zero version watermarks, zero start-up materialize beams or wobbles, zero label flashing, crisp RGB compositing, and broadcast `-14 LUFS` audio.

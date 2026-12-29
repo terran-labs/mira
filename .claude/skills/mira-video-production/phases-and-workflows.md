@@ -2,15 +2,19 @@
 
 This guide details every discrete phase from initial idea to final 4K delivery, gives ready-to-use format blueprints, and walks through a complete concrete example ("let's shoot a video on the new Yeti tribe").
 
-## Format Blueprints
+## Format Blueprints and Flagship House Styles
 
-Pick the format in Phase 0 based on the owner's goal. A single theme can spawn both a flagship documentary and a punchy 15 to 30 s vertical spin-off reel from the same scouted scenes.
+Pick the format and house style in Phase 0 based on the owner's goal. Every flagship video follows the **Standard Mira Opening**: open with **1 to 3 fast-cut viral hooks (0 to 4.5 s)**, then transition cleanly into either of Mira's **two flagship house styles**:
+- **House Style 1, Music Video:** driven by an ElevenLabs track in our `LANES.md` home sound (dreamy indie-electronic or moody alternative electronic) with beat-synced cuts and lyrics/captions.
+- **House Style 2, Dramatic Narrated Documentary:** opens with the owner's resonant movie-trailer *"In a world..."* voice over dramatic spectacle, then pivots cleanly into warm, dry comedic nature-documentary narration over an instrumental score and world SFX.
+
+A single theme can spawn both a punchy 15 to 45 s vertical spin-off reel and a flagship 60 to 120 s cut from the same scouted scenes.
 
 | Format | Target Length | Aspect & FPS | Audio Spine | Best For |
 |---|---|---|---|---|
-| **A. Viral Social Reel** | 15 to 45 s | Native `9:16` (`2160x3840` master + `1080x1920` share), 30 fps | Punchy instrumental or ambient bed + optional 1 to 3 crisp narration/caption lines + real world SFX | Scroll-stopping Reels, Shorts, TikToks, holiday greetings, single-feature or creature spotlights |
-| **B. Mini Nature Documentary** | 60 to 120 s | `16:9` (`3840x2160`) + `9:16` (`2160x3840`), 24 or 30 fps | Owner Voice Memo narration (warm Cousteau/Attenborough wonder + dry deadpan wit) + ElevenLabs instrumental + Mira SFX | Whale sharks, Yeti tribe ecology, cave ecosystems, biome expeditions |
-| **C. Weekly Update Film** | 90 to 150 s | `16:9` (`3840x2160`) + `9:16` (`2160x3840`), 24 or 30 fps | ElevenLabs vocal track (`LANES.md` home sound) with 12 to 13 s cold open + synced Signal titles | Weekly multi-feature shipping recaps ("Four weeks in") |
+| **A. Viral Social Reel** | 15 to 45 s | Native `9:16` (`2160x3840` master + `1080x1920` share), 30 fps | 1 to 3 fast-cut hooks (0 to 4.5 s) + punchy music/ambient bed + optional 1 to 3 crisp narration or caption lines + world SFX | Scroll-stopping Reels, Shorts, TikToks, holiday drops, creature or ritual spotlights |
+| **B. Dramatic Narrated Documentary** | 60 to 120 s | `16:9` (`3840x2160`) + `9:16` (`2160x3840`), 24 or 30 fps | 1 to 3 fast-cut hooks (0 to 4.5 s) + owner *"In a world..."* trailer intro pivoting into dry comedic nature-doc VO + ElevenLabs instrumental + Mira SFX | Whale sharks, Yeti tribe solstice rituals, underground gecko raves, biome expeditions |
+| **C. Flagship Music Video** | 90 to 150 s | `16:9` (`3840x2160`) + `9:16` (`2160x3840`), 24 or 30 fps | 1 to 3 fast-cut hooks or 12 s cold open + ElevenLabs vocal track (`LANES.md` home sound) + beat-synced Signal titles | Weekly multi-feature recaps ("Four weeks in"), festive or theme music videos |
 
 ## Phase-by-Phase Execution Playbook
 
