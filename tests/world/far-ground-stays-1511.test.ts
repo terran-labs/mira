@@ -75,4 +75,30 @@ it('looks for the ground the caves draw themselves a cave at a time, while the d
     expect(asked.length).toBe(1)
     expect(Buffer.from(asked[0].holes!).equals(Buffer.from(insetHoleCells(data)!)), 'all of their cells').toBe(true)
   } finally { far.dispose(); material.dispose() }
-}, 30_000)
+})
+
+it('keeps the far ground when the graphics level drops in the middle of a brush stroke (#1559)', async () => {
+  const hills = (lift: number) => ({ heights: Float32Array.from({ length: N * N }, (_, k) => (k % N > 290 && k % N < 300 && k > 291 * N && k < 300 * N ? lift : 0) + 60 * Math.sin((k % N % (N - 1)) / 33) * Math.cos((Math.floor(k / N) % (N - 1)) / 22)), resolution: N, size: SIZE, cell: CELL })
+  const ground = { data: hills(0) }, raised = hills(6), heard = new Set<(e: Event) => void>(), asked: Asked[] = []
+  const worker = { postMessage: (m: unknown) => { asked.push(m as Asked) }, addEventListener: (type: string, f: (e: Event) => void) => { if (type === 'message') heard.add(f) }, removeEventListener: (_: string, f: (e: Event) => void) => { heard.delete(f) } }
+  const answer = async ({ key, levels, holes }: Asked) => { const rtin = buildRtinChunks(ground.data, levels, holes); for (const f of [...heard]) f({ data: { key, rtin } } as MessageEvent); await new Promise(r => setTimeout(r, 0)) }
+  const scene = new THREE.Scene(), material = new THREE.MeshBasicMaterial(), camera = new THREE.PerspectiveCamera(62, 1.6, 0.5, 6000)
+  camera.position.set(0, 90, 0); camera.lookAt(500, 60, 0); camera.updateMatrixWorld(true)
+  params.set(rtinOn.def.id, 1); params.set(rtinFinest.def.id, 2)
+  const far = new RtinTerrain(scene, ground as unknown as HeightSampler, camera, () => material, () => 0, undefined, () => worker)
+  try {
+    const shown = () => { far.update(); return scene.getObjectByName('terrain-rtin')!.children.filter(m => m.visible) }
+    far.rebuild(); await answer(asked[0])
+    const before = shown()
+    // The stroke asked for its pieces at the old level. The game drops the level before they are here.
+    params.set(rtinFinest.def.id, 4); shown()
+    far.offer(buildRtinChunks(raised, asked[0].levels, null), 2, raised); ground.data = raised; far.rebuild()
+    const after = shown()
+    expect([rtinDrawn.ready, rtinDrawn.finest], 'the far ground stands').toEqual([true, 2])
+    expect(before.filter(m => !after.includes(m)).length, 'only the piece that was brushed is new').toBeLessThanOrEqual(2)
+    expect(after.length).toBe(before.length)
+    expect([asked.length, asked.at(-1)!.levels.at(-1)], 'and the other level is asked for').toEqual([3, 4])
+    await answer(asked[2])
+    expect([shown().length > 0, rtinDrawn.ready, rtinDrawn.finest]).toEqual([true, true, 4])
+  } finally { far.dispose(); material.dispose() }
+})

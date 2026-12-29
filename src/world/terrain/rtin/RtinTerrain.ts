@@ -186,9 +186,11 @@ export class RtinTerrain implements System {
     // Built with these heights in the worker's terrain job: no second request, nothing to wait for.
     const offered = this.offered
     this.offered = null
-    if (offered && offered.data === data && offered.finest === finest) {
-      this.adopt(offered.build, finest, true, 0, old)
-      this.requested = finest
+    // The game may have changed its level since it asked for them. Over ground that stands they are taken at the level
+    // they were made for, and `update` asks for the other one: thrown away, all of the far ground went with them.
+    if (offered && offered.data === data && (offered.finest === finest || old.length)) {
+      this.adopt(offered.build, offered.finest, true, 0, old)
+      this.requested = offered.finest
       return
     }
     for (const e of old) this.drop(e)
