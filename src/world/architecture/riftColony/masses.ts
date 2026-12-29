@@ -1,4 +1,4 @@
-import { lots, type Lot } from './lots'
+import type { Plot } from './plots'
 import { ribbonEdges } from '../roadRibbon'
 import { orchard, type Planting } from './alder'
 import { Color } from 'three/webgpu'
@@ -33,17 +33,7 @@ function buildingKit(m: Builder, ground: Ground, detail: Detail, spill: Spill[],
     m.addBox(role,x,y+h/2,z,w/2,h/2,d/2,yaw,solid)
   }
 
-  // Use the same four corners as the terrain grader. Extend below all
-  // corners of the sampled slope, including the side against the walk.
-  function terrace({x,z,w,d,angle}: Lot) {
-    const p = point(x,z,angle)
-    let lo = ground(x,z), hi = lo
-    for (const u of [-w/2,w/2]) for (const v of [-d/2,d/2]) {
-      const [a,,b] = p(u,0,v)
-      const h = ground(a,b)
-      lo = Math.min(lo,h)
-      hi = Math.max(hi,h)
-    }
+  function terrace({x,z,w,d,angle,low:lo,high:hi}: Plot) {
     const y = Math.ceil(hi*10)/10+0.56
     block('trim',x,lo-1,z,w-0.05,y-lo+0.94,d-0.05,angle,true)
     if (near) block('accent',x,y-0.34,z,w,0.34,d,angle)
@@ -254,7 +244,7 @@ function buildingKit(m: Builder, ground: Ground, detail: Detail, spill: Spill[],
 }
 type Kit = ReturnType<typeof buildingKit>
 
-function ridgeGarden({homes,terrace,court,canopy,m,sides}: Kit, lot: Lot) {
+function ridgeGarden({homes,terrace,court,canopy,m,sides}: Kit, lot: Plot) {
   const x = lot.x, z = -6
   const y = terrace(lot)
   const roof = y+20*storey
@@ -306,10 +296,10 @@ function hub({m,canopy,court,sides}: Kit) {
   m.addCylinder('blossom',0,height,0,1.2,0.4,3,sides)
 }
 
-function neighbourhood(kit: Kit) {
+function neighbourhood(kit: Kit, plots: readonly Plot[]) {
   const {m,block,terrace,homes,court,canopy,ground,near,far} = kit
-  let last: { lot: Lot; y: number } | undefined
-  for (const lot of lots()) {
+  let last: { lot: Plot; y: number } | undefined
+  for (const lot of plots) {
     const { x,z,w,d,angle,row,index,use } = lot
     if (use==='tower') { ridgeGarden(kit,lot); continue }
     const y = terrace(lot)
@@ -450,7 +440,7 @@ function lamps({m,ground,far,block,near,spill}: Kit, plan: SpaceBasePlan) {
 }
 
 
-export function buildTown(ground: Ground, detail: Detail, entryRun = 96, collider = false): ColonyGeometry {
+export function buildTown(ground: Ground, plots: readonly Plot[], detail: Detail, entryRun = 96, collider = false): ColonyGeometry {
   const plan: SpaceBasePlan = {
     archetype:'ares-railhead', title:'Spoke town', subtitle:'', seed:1409, primitives:colonyRoads(ground,entryRun),
     palette: { ...ARES_PALETTE, shell:'#f3eee7', deck:'#74696a', trim:'#233846', accent:'#b3bcc3',
@@ -462,7 +452,7 @@ export function buildTown(ground: Ground, detail: Detail, entryRun = 96, collide
   const built = buildSpaceBaseGeometry(plan,lod,collider,ground,m=>{
     const kit = buildingKit(m,ground,detail,spill,trees)
     hub(kit)
-    neighbourhood(kit)
+    neighbourhood(kit,plots)
     lamps(kit,plan)
     for (const patch of spill) m.addQuad('accent',...patch,true)
   })

@@ -8,6 +8,7 @@ import {
   attachSpaceBaseCollider, buildGlassBuffer, removeSpaceBaseCollider, translateSpaceBaseCollider,
 } from '../meshBuilder'
 import { gardenMaterial } from './alder'
+import { surveyPlots } from './plots'
 import { buildTown } from './masses'
 import { buildColonySolidBuffer } from './paint'
 import { colonyRoads, localGround, roadSampler, townRoutes, type TownSite } from './roads'
@@ -27,6 +28,7 @@ export function makeTown({game, ground, plan: {town}, materials}: Site) {
   const {scene, camera, world} = game
   const {size, seed} = ground.data
   const run = seed===102488 ? 152 : 96
+  const plots = surveyPlots(town,ground)
   const terrain = localGround(town,ground)
   const roads = townRoutes(town,ground,run)
   const root = new Group()
@@ -35,7 +37,7 @@ export function makeTown({game, ground, plan: {town}, materials}: Site) {
   const trees = gardenMaterial()
   const prepared: Mesh[] = []
   const levels = (['near','middle','far'] as const).map(detail => {
-    const built = buildTown(terrain,detail,run,detail==='near')
+    const built = buildTown(terrain,plots,detail,run,detail==='near')
     const level = new Group()
     level.name = detail
     const walls = new Mesh(buildColonySolidBuffer(built),materials.solid)
