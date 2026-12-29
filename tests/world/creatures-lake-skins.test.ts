@@ -3,7 +3,8 @@ import * as THREE from 'three/webgpu'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { divingLoon, pondTurtle } from '../../src/world/creatures/worldFauna/freshwater'
 import { evaluateDivingLoonPose, evaluatePondTurtlePose, newAquaticPose } from '../../src/world/creatures/worldFauna/lakeHabitat'
-import { materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
+import { alpineMaterials, TURTLE_U } from '../../src/world/creatures/worldFauna/lakeSkins'
+import { randomStream } from '../../src/world/creatures/worldFauna/sculpt'
 
 const perch = { x: 0, y: .06, z: 0, yaw: 0, waterDirX: 1, waterDirZ: 0 }
 const water = () => 0, bed = () => -4
@@ -39,7 +40,7 @@ it('paddles through an opposing heading without reversing the turn or snapping t
 for (const mobile of [false, true]) for (const bird of [true, false]) {
   const name = (bird ? 'Loon' : 'Pond turtle') + (mobile ? ' on phone' : ' on desktop')
   it(name + ' keeps a bending skin through the stroke and the change of distance', () => {
-    const batch = new FaunaBatch(), palette = materials(mobile)
+    const batch = new FaunaBatch(), palette = alpineMaterials(mobile)
     const top = new THREE.Group(), root = new THREE.Group(), body = new THREE.Group()
     top.add(root)
     root.add(body)
@@ -52,7 +53,24 @@ for (const mobile of [false, true]) for (const bird of [true, false]) {
         root.userData.level = level
         batch.sync()
         const coat = skins.find(m => m.visible && m.material === palette.fur)!
-        const { skinIndex, skinWeight } = coat.geometry.attributes
+        // All the turtle's surfaces must bypass the hair map, even when the
+        // eyes join the coat. The loon beside it keeps its feather texture.
+        const { skinIndex, skinWeight, uv } = coat.geometry.attributes
+        expect(skins.filter(m => m.visible).length).toBeLessThanOrEqual(level === 0 ? 2 : 1)
+        expect(Object.keys(coat.geometry.attributes).length).toBeLessThanOrEqual(6)
+        expect(palette.fur.colorNode).toBeTruthy()
+        expect(palette.fur.roughnessNode).toBeTruthy()
+        if (!mobile) expect(palette.fur.normalNode).toBeTruthy()
+        let smooth = 0, dome = 0
+        for (let i = 0; i < uv.count; i++) {
+          if (uv.getX(i) < TURTLE_U + .5) smooth++
+          if (uv.getX(i) < TURTLE_U) dome++
+        }
+        expect(smooth).toBe(bird ? 0 : uv.count)
+        if (!bird) {
+          expect(dome).toBeGreaterThan(0)
+          expect(dome).toBeLessThan(smooth)
+        }
         const bends = new Set<string>()
         for (let i = 0; i < skinWeight.count; i++) {
           if (skinWeight.getY(i) <= 0) continue
