@@ -28,6 +28,7 @@ import { drain, type SliceStep } from '../../core/sliced'
 import { resolvedQualityProfile } from '../../core/quality'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
+import { addPoolHeadlightDiffuse } from '../../vehicles/effects/poolLight'
 import { isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { fastNoise3 } from '../../core/shaderF16'
@@ -1228,6 +1229,14 @@ export function buildBeaverLodgeGeometry(
   return g
 }
 
+/** Three's own lighting, and the headlights where a pool on the ground stands in for real lamps (poolLight.ts). */
+class TimberLighting extends THREE.PhysicalLightingModel {
+  override indirect(builder: THREE.NodeBuilder): void {
+    super.indirect(builder)
+    addPoolHeadlightDiffuse(builder)
+  }
+}
+
 /** Shared procedural wet timber, driftwood and moss material (zero extra textures). */
 export function createLakeWoodMaterial(waterY = 0): THREE.MeshStandardNodeMaterial {
   void waterY
@@ -1239,6 +1248,8 @@ export function createLakeWoodMaterial(waterY = 0): THREE.MeshStandardNodeMateri
   mat.name = 'Lake floor timber'
   if (resolvedQualityProfile() === 'mobile') mat.userData.leanFog = 'fx'
   useAdaptiveRoughEnvironment(mat, 0.84)
+  // It adds nothing to a face turned from the sun, so no shadow is looked up there, as under three's own (terminatorNodes.ts).
+  mat.setupLightingModel = Object.assign(() => new TimberLighting(), { frontFacesOnly: true })
 
   const waterYNode = attribute('aWaterY', 'float')
   const p = positionWorld
