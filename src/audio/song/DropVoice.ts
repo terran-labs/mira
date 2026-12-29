@@ -4,7 +4,7 @@ import { songLevel } from './SongVoice'
 
 // The study is mastered at -22 LUFS. Match the other world voices
 // through the singer and world controls, including the local air.
-const BASE = 3.1
+const BASE = 3.55
 const CLOSE = 4, RANGE = 80
 
 type Position = { x: number; y: number; z: number }
@@ -71,10 +71,14 @@ export class DropVoice {
     // Recover from a suspended context or a room clock correction. Join
     // at the current sample, including the tails of earlier strokes.
     if (this.source && Math.abs(origin - this.origin) > .06) this.stop()
+    // The score takes two seconds to recede for a stopped listener.
+    // Start that fade before booking the first pair of strokes.
+    this.nearby = distance < 32 && elapsed >= -3
     if (elapsed < -.5) return
     const open = dropLevel(distance)
-    this.nearby = distance < 32
-    const gain = BASE * level * open
+    // The loudest unison peaks at -2.6 dBTP. Leave room before the
+    // shared limiter even with both volume controls at maximum.
+    const gain = Math.min(1.2, BASE * level) * open
     const cutoff = ctx.sampleRate * .5
     const hz = Math.min(cutoff, 900 + open * (cutoff - 900))
     if (!this.source) {
