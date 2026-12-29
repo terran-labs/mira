@@ -664,8 +664,11 @@ export class ToroidalDDGI implements System {
 
     const nearSp = opts.nearSpacing ?? DDGI_NEAR_SPACING_M
     const farSp = opts.farSpacing ?? DDGI_FAR_SPACING_M
-    const nearBud = Math.max(1, Math.min(DDGI_MAX_PROBES_PER_FRAME, opts.nearBudget ?? DDGI_NEAR_BUDGET_PROBES))
-    const farBud = Math.max(1, Math.min(DDGI_MAX_PROBES_PER_FRAME - nearBud, opts.farBudget ?? DDGI_FAR_BUDGET_PROBES))
+    // Reserve a whole trace for each cascade, even with custom budgets.
+    const budget = (n: number | undefined, fallback: number, max: number) =>
+      Math.max(1, Math.min(max, Number.isFinite(n) ? Math.floor(n!) : fallback))
+    const nearBud = budget(opts.nearBudget, DDGI_NEAR_BUDGET_PROBES, DDGI_MAX_PROBES_PER_FRAME - 1)
+    const farBud = budget(opts.farBudget, DDGI_FAR_BUDGET_PROBES, DDGI_MAX_PROBES_PER_FRAME - nearBud)
 
     this.cascades = [
       this.createCascade(0, nearSp, nearBud),
@@ -716,6 +719,7 @@ export class ToroidalDDGI implements System {
     }
     this.traces.fill(0)
     this.quietFor = 0
+    this.worldThen = []
     this.prevCamX = NaN
     this.prevCamZ = NaN
     this.needsInitialWarmup = true
@@ -743,6 +747,12 @@ export class ToroidalDDGI implements System {
     if (this.disposed) return
     if (!ddgiCompiledEnabled() || gfxDdgi.value < 0.5) {
       if (this.tracer || this.build) this.invalidateAll()
+      else if (!this.compute && this.cascades[0].anchorCell) {
+        // The camera and lights can move while GI is off. Refill in nearest order
+        // within the normal budget when the player turns it back on.
+        this.invalidateAll()
+        this.needsInitialWarmup = false
+      }
       ddgiGpuState.global.x = 0
       return
     }
@@ -798,6 +808,8 @@ export class ToroidalDDGI implements System {
 
     // The opt-in triangle tracer (#1429) keeps its fixed number of probes a frame.
     const paced = budgetOverride === undefined && !this.compute && !this.tracer
+    // An override can recycle a slot without writing a paced blend target.
+    if (budgetOverride !== undefined) this.traces.fill(0)
 
     // Precompute per-frame rotated Fibonacci ray directions & octahedral integration weights ONCE!
     if (!paced) this.prepareFrameRayTables(this.frameIndex)
@@ -820,8 +832,10 @@ export class ToroidalDDGI implements System {
 
     // On the very first frame of a freshly loaded world, seed bounce = 0 / openness = 1
     // and trace a camera-nearest burst (168 probes) so spawn view converges immediately.
-    let nearBudget = budgetOverride !== undefined ? Math.ceil(budgetOverride * 0.6) : c0.budget
-    let farBudget = budgetOverride !== undefined ? Math.floor(budgetOverride * 0.4) : c1.budget
+    const limit = budgetOverride === undefined ? undefined : Number.isFinite(budgetOverride)
+      ? Math.max(0, Math.min(Math.floor(budgetOverride), DDGI_MAX_PROBES_PER_FRAME - probesUpdated)) : 0
+    let nearBudget = limit !== undefined ? Math.ceil(limit * 0.6) : c0.budget
+    let farBudget = limit !== undefined ? limit - nearBudget : c1.budget
     if (this.needsInitialWarmup) {
       this.needsInitialWarmup = false
       resetDdgiBufferToNeutral()
@@ -833,7 +847,9 @@ export class ToroidalDDGI implements System {
 
     if (paced) {
       const warm = nearBudget > c0.budget
-      this.watchLight(src, dt)
+      dt = Number.isFinite(dt) ? Math.min(LONGEST_FRAME_S, Math.max(0, dt)) : 0
+      // Compare the next live frame with the last live one, even after a paused time edit.
+      if (dt > 0) this.watchLight(src, dt)
       probesUpdated += this.takeTurns(c0, src, dt, warm ? nearBudget : 0) + this.takeTurns(c1, src, dt, warm ? farBudget : 0)
       nearBudget = farBudget = 0
     }
@@ -889,7 +905,7 @@ export class ToroidalDDGI implements System {
    * never traces more probes than the fixed budget always did (`burst`: the first frame of a world, which fills the view).
    */
   private takeTurns(c: DdgiCascadeState, src: DdgiWorldSource, dt: number, burst: number): number {
-    c.owed += c.budget * TURN_HZ * Math.min(LONGEST_FRAME_S, Number.isFinite(dt) && dt > 0 ? dt : 0)
+    c.owed += c.budget * TURN_HZ * dt
     const turns = burst || Math.floor(c.owed + 1e-6)
     c.owed = burst ? 0 : Math.max(0, c.owed - turns)
     const most = burst || c.budget

@@ -3,6 +3,9 @@
  * nothing changes, and awake again at once when the sun, a lamp or a vehicle moves.
  */
 import { afterEach, describe, expect, it } from 'vitest'
+import { Vector3 } from 'three/webgpu'
+import { params } from '../../shared/params'
+import { gfxDdgi } from '../../src/fx/gi/ddgiParams'
 import {
   DDGI_MAX_PROBES_PER_FRAME, ToroidalDDGI, type DdgiHeadlightProxy, type DdgiVehicleProxy, type DdgiWorldSource,
 } from '../../src/fx/gi/ToroidalDDGI'
@@ -126,13 +129,41 @@ describe('the bounced light runs on its own clock (#1579)', () => {
     expect(Math.max(...steps) / Math.abs(last - before)).toBeLessThan(0.02)
   })
 
+  it('keeps the cap with custom budgets and an explicit override', () => {
+    const gi = made = new ToroidalDDGI({ nearBudget: DDGI_MAX_PROBES_PER_FRAME })
+    const src = world()
+    gi.step(0, 4, 0, src)
+    expect(gi.step(0, 4, 0, src).probesUpdated).toBeLessThanOrEqual(DDGI_MAX_PROBES_PER_FRAME)
+    expect(gi.step(0, 4, 0, src, 100).probesUpdated).toBeLessThanOrEqual(DDGI_MAX_PROBES_PER_FRAME)
+  })
+
+  it('discards the old grid while off and resumes without a world entry burst', () => {
+    const gi = start(), src = world(), old = gfxDdgi.value
+    gi.bind(() => new Vector3(0, 4, 0), () => src)
+    run(gi, src, 4, 60)
+    expect(redOf()).toBeGreaterThan(0)
+    try {
+      params.set(gfxDdgi.def.id, 0)
+      gi.update(1 / 60)
+      expect(ddgiGpuState.global.x).toBe(0)
+      src.nightLevel = 1
+      params.set(gfxDdgi.def.id, 1)
+      gi.update(1 / 60)
+      expect(gi.lastStats.probesUpdated).toBeGreaterThan(0)
+      expect(gi.lastStats.probesUpdated).toBeLessThanOrEqual(DDGI_MAX_PROBES_PER_FRAME)
+      expect(redOf()).toBe(0)
+    } finally { params.set(gfxDdgi.def.id, old) }
+  })
+
   it('does nothing in a frame without time, and stays finite through any time step', () => {
     const gi = start(), src = world({ nightLevel: 0.4, headlights: [lamp(0)] })
     gi.step(0, 4, 0, src)
-    run(gi, src, 3, 60)
-    expect(gi.step(0, 4, 0, src, undefined, 0).probesUpdated).toBe(0)
-    for (const dt of [NaN, -1, 1e9, Infinity, 1 / 60, 0.2]) gi.step(0, 4, 0, src, undefined, dt)
-    run(gi, src, 1, 60)
+    run(gi, src, REST_S, 60)
+    const resting = run(gi, src, 3, 60).perSecond
+    src.sunDir = sunAt(60.00001)
+    for (const dt of [0, NaN, -1, Infinity]) expect(gi.step(0, 4, 0, src, undefined, dt).probesUpdated).toBe(0)
+    expect(run(gi, src, 3, 60).perSecond).toBeCloseTo(resting, -2)
+    for (const dt of [1e9, 1 / 60, 0.2]) expect(gi.step(0, 4, 0, src, undefined, dt).probesUpdated).toBeLessThanOrEqual(DDGI_MAX_PROBES_PER_FRAME)
     expect(ddgiGpuState.data.every(Number.isFinite)).toBe(true)
   })
 })
