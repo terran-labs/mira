@@ -245,7 +245,9 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   material.blendDstAlpha = THREE.OneMinusSrcAlphaFactor
   // On Glacial the sharp bands give way to diffuse snow within two metres.
   // The snow itself still fades to ice across the full width below.
-  const hill = smoothstep(lipSnow.mul(OUTER_ROCK_ISO * 0.6), OUTER_ROCK_ISO, a0)
+  // Keep the first fraction of a metre wholly on the hill's rule. Even a
+  // little snow mixed into dark slate here made a bright stripe at noon.
+  const hill = smoothstep(lipSnow.mul(OUTER_ROCK_ISO * 0.55), OUTER_ROCK_ISO * 0.84, a0)
   material.outputNode = vec4(output.rgb, float(1).sub(painted.mul(hill)))
   material.userData.ownNightMinimum = true
   // Expose the unperturbed geometric normal so grazing vehicle headlights on flat tunnel floors
