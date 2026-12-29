@@ -43,7 +43,14 @@ function site(seed: number) {
     world.createCollider(RAPIER.ColliderDesc.trimesh(new Float32Array(verts),new Uint32Array(faces))
       .setCollisionGroups(groups(GROUP_TERRAIN,GROUP_ALL)))
   }
-  return { ground, cliff, attach }
+  const normalAt = (x: number, z: number, out: { x:number, y:number, z:number }) => {
+    sampler.normalAt(cx+c*x+s*z,cz+c*z-s*x,out)
+    const nx = out.x
+    out.x = c*nx-s*out.z
+    out.z = s*nx+c*out.z
+    return out
+  }
+  return { ground, cliff, attach, normalAt }
 }
 
 function routes(ramps: RampSpec[], ground: Ground) {
@@ -115,12 +122,17 @@ for (const seed of [102488,558900]) describe('Rift '+seed, () => {
       for (const route of paths) {
         const h = harness(gravity,false)
         try {
+          Object.assign(h.terrain,{ heightAt: terrain.ground, normalAt: terrain.normalAt })
           terrain.attach(h.world)
           attachSpaceBaseCollider(h.world,built,origin,0)
           h.world.step()
           checkTracks(h.world,route,terrain.ground)
           const error = followRoute(h,route,look,'cyber',3,gravity)
-          expect(error,look+' from '+route[0]).toBeNull()
+          if (error) {
+            h.world.forEachRigidBody(body => console.log('last pose',body.translation()))
+            console.log('route',JSON.stringify(route.slice(0,12)))
+          }
+          expect.soft(error,look+' from '+route[0]).toBeNull()
         } finally { h.world.free() }
       }
     })
