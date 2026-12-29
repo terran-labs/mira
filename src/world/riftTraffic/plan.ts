@@ -27,7 +27,14 @@ export interface TrafficPlan {
 // outside the tile for the road shoulder. Never join across the map.
 function roadPieces(points: RoadPoint[], size: number) {
   const roads: Road[] = []
-  for (const u of [-size,0,size]) for (const v of [-size,0,size]) {
+  const xs=new Set<number>(), zs=new Set<number>()
+  for(const p of points){
+    for (const d of [-32,32]){
+      xs.add(-size*Math.floor((p.x+d)/size+.5))
+      zs.add(-size*Math.floor((p.z+d)/size+.5))
+    }
+  }
+  for (const u of xs) for (const v of zs) {
     let road: Road | undefined
     const reach = size/2 + 32
     for (let i=0; i<points.length; i++) {
@@ -46,7 +53,7 @@ function roadPieces(points: RoadPoint[], size: number) {
 // Two lanes in a bend can have very different profiles. Limit their
 // difference on the actual shared collider grid, including the seam.
 function joinLanes(data: TerrainData, heights: Float32Array, road: Float32Array) {
-  const n=data.resolution, period=n-1, maxRise=data.cell*MAX_GRADE
+  const n=data.resolution, period=n-1, maxRise=data.cell*MAX_GRADE/Math.SQRT2
   const heap=new NodeHeap()
   const envelope=(sign:number)=>{
     const best=new Float32Array(heights.length).fill(Infinity)
@@ -139,7 +146,7 @@ export function planTraffic(data: TerrainData, sea: number): TrafficPlan | undef
     if(wrapDistance(x,z,start!.x,start!.z,size)>96) return false
     return seats.some(p=>wrapDistance(x,z,p.x,p.z,size)<r)
   }
-  const clear=(x:number,z:number,r:number)=>!occupied(x,z,15)&&!blocked(x,z,r)
+  const clear=(x:number,z:number,r:number)=>!occupied(x,z,r+8)&&!blocked(x,z,r)
   // Leave room for simultaneous arrivals. The road passes the group
   // beyond its seats, never between two of them.
   const dx=-Math.sin(start.heading),dz=-Math.cos(start.heading)
@@ -149,7 +156,7 @@ export function planTraffic(data: TerrainData, sea: number): TrafficPlan | undef
     const line=routes(ground,meet,targets.town,targets.port,clear)
     if (!line) continue
     const route=circuit(line)
-    grade(data,ground,route.points,(x,z)=>occupied(x,z,10)||blocked(x,z,3))
+    grade(data,ground,route.points,(x,z)=>occupied(x,z,6)||blocked(x,z,1))
     return {...targets,solar:canonical(route.solar,size),points:route.points,portStop:route.port,townStop:route.town,rocks}
   }
 }

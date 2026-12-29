@@ -57,7 +57,7 @@ export function routes(ground: HeightSampler, start: Point, town: Point, port: P
       }
     }
   }
-  for (const [step,margin] of [[8,12],[8,8],[4,6]]) {
+  for (const [step,margin] of [[8,14],[8,10],[4,8],[4,6]]) {
     const used = new Set<number>()
     const a = path(town,step,margin,used)
     if (!a) continue
@@ -70,7 +70,25 @@ export function routes(ground: HeightSampler, start: Point, town: Point, port: P
       q.x=p.x+wrapDelta(p.x,q.x,size)
       q.z=p.z+wrapDelta(p.z,q.z,size)
     }
-    return smooth(line, step===4 ? 12 : 4)
+    const result=smooth(line, step===4 ? 10 : 3)
+    // A shortcut round a bend can clip the very rock that turned the
+    // search. Move the centreline away before laying either wheel track.
+    for (let pass=0; pass<3; pass++) {
+      for (let i=3;i<result.length-3;i++){
+        const p=result[i]
+        if(clear(p.x,p.z,13)) continue
+        const a=result[i-2], b=result[i+2], d=distance(a,b)
+        if (d<.01) continue
+        const dx=(b.x-a.x)/d, dz=(b.z-a.z)/d
+        for (const side of [3,-3,6,-6,9,-9]) {
+          const q=offset(p,dx,dz,0,side)
+          if (!clear(q.x,q.z,13)) continue
+          for (let j=-2;j<=2;j++) result[i+j]=offset(result[i+j],dx,dz,0,side*(1-Math.abs(j)/3))
+          break
+        }
+      }
+    }
+    return smooth(result,2)
   }
 }
 
