@@ -20,7 +20,7 @@ import { roomLabel, canonicalRoom, isDefaultRoom } from '../core/roomAddress'
 import { noteAlpineRoom } from '../core/alpineRooms'
 import { resumesLegacyAlpineHost } from '../core/startWorld'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
-import { alpineRevisionParam } from '../../shared/previewParams'
+import { alpineRevisionParam, weatherShared } from '../../shared/previewParams'
 /** The highest terrain generation revision this client builds for its world's biome (Alpine only so far, #762). */
 const TERRAIN_REVISION = alpineRevisionParam.def.max ?? 0
 import { publicRecipeOf } from '../../shared/publicWorldIdentity'
@@ -121,6 +121,7 @@ import type { ParamWireValue } from '../../shared/protocol'
 import { VehicleNameplates as NameTags, type NameplateInfo as TagInfo } from '../ui/nameplates/VehicleNameplates'
 import { terrainOcclusion } from '../ui/nameplates/terrain'
 import { planetDayLength } from '../world/sky/dayCycle'
+import { cloudsAlone, cloudsOfRoom, forgetClouds, takeRoomClouds } from '../world/weather/roomClouds'
 import { currentPlanet } from '../world/planets'
 import { applyRoomWorld, netExtrapolate, netInterpDelay, netMaxDelay, netProxyBlend, netProxyRadius, netSendRate } from './params'
 import { createWorldEntry, reseatPosition, seatAfterRebuild, settleAfterReshape, worldIdentity } from '../core/worldEntry'
@@ -1025,6 +1026,7 @@ export class NetClient implements System {
     this.conn.onFailedAttempt = (inARow) => {
       if (!this.connected && !this.outsideWorld && !this.localOffline) {
         this.localOffline = true
+        cloudsAlone()
         this.updateBotRole()
         this.syncBotPlayerCount()
         this.uiDirty = true
@@ -1417,6 +1419,7 @@ export class NetClient implements System {
   enterOfflineSolo(): void {
     if (this.connected || this.outsideWorld) return
     this.localOffline = true
+    cloudsAlone()
     this.updateBotRole()
     this.syncBotPlayerCount()
     this.uiDirty = true
@@ -3833,6 +3836,8 @@ export class NetClient implements System {
         // spawns, and onTerrainRegenerated seats us on the new ground.
         // The room's world replaces ours entirely, gaps included; see applyRoomWorld.
         applyRoomWorld(msg.params)
+        // After the world it belongs to: a record of another seed is dropped.
+        cloudsOfRoom(msg.clouds)
         noteAlpineRoom(msg.room)
         // Terrain queues its rebuild while applying the snapshot. A matching snapshot must
         // not exempt the next deliberate world change from ordinary arrival placement.
@@ -3929,6 +3934,8 @@ export class NetClient implements System {
         }
         params.set(msg.id, msg.value, 'remote')
         if (msg.id.startsWith('map.')) this.mapTimer = 0
+        // The room forgets its record with the setting.
+        if (msg.id === weatherShared.def.id && !msg.value) forgetClouds()
         if (msg.from === 0) this.event(BUILDER_PARAMS.has(msg.id) ? 'Only the player who started this world can change who builds in it' : `Shared sliders are locked by the host`)
         // Co-arriving `?meet=` guest in a fresh overflow room: if the room opener sets the camp hour
         // before we have revealed the world, re-evaluate our start so we arrive at the campfire too (#1274).
@@ -3945,6 +3952,9 @@ export class NetClient implements System {
             })
           }
         }
+        break
+      case 'clouds':
+        takeRoomClouds(msg.record)
         break
       case 'fire':
         if (this.players.has(msg.from)) {
@@ -4059,6 +4069,7 @@ export class NetClient implements System {
         longFrames.event('network.reset')
         // Defaults for whatever the server does not know, then the room's values.
         applyRoomWorld(msg.params)
+        forgetClouds()
         roomBuild.onReset()
         this.portals?.clearAll()
         this.portalGroundKey = terrainGroundKey()

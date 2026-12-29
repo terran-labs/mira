@@ -26,7 +26,8 @@ import { planetById, recipeKeys, type PlanetRecipe } from '../src/world/planetRe
 import { botManagement, canModerate, type Moderator, type RoomKind } from '../shared/moderation'
 import { cleanDeviceLabel, cleanDeviceModel } from '../shared/device'
 import { BANISH_MS, BanishList, isBanishChoice, type Banish } from './banish'
-import '../shared/previewParams'
+import { weatherShared } from '../shared/previewParams'
+import { CLOUD_RECORD_MS, CLOUD_SLIDERS, type CloudLaw, type CloudRecord, cleanCloudRecord, nextCloudRecord, sameCloudLaw, windBaseHeading } from '../shared/cloudMotion'
 import '../shared/mapParams'
 import '../shared/omegaParams'
 import '../shared/launchParams'
@@ -152,6 +153,8 @@ export interface RoomOptions {
   createdWorld?: CreatedPublicWorld
   /** Milliseconds. Injected so tests can control time. */
   now?: () => number
+  /** Run once after this many milliseconds. Injected with `now`. */
+  later?: (ms: number, run: () => void) => void
   maxPlayers?: number
   /** Called after anything worth persisting changes (params, tag state, scores). */
   onPersist?: (snapshot: RoomSnapshot) => void
@@ -253,6 +256,8 @@ export interface RoomSnapshot {
   publicEmptyUntil?: number
   /** The world was reset for being idle: the next player to join brings theirs. */
   vacant?: boolean
+  /** Where the clouds are (#871). Absent while nobody has moved a slider that moves them. */
+  clouds?: CloudRecord
   /**
    * 2 once Explore exists. A snapshot without it was stored when Tag was the default and
    * every room was a game of Tag whether or not anyone chose one: its mode 0 is read as
@@ -624,6 +629,13 @@ export class Room {
   private unknownCount = 0
   private it = 0
   private host = 0
+  /** Where the clouds are with weather.shared on (#871, shared/cloudMotion.ts). Written here alone. Null: by the plain formula. */
+  private clouds: CloudRecord | null = null
+  /** When a record last went out to the room, ms, and whether a newer one waits for its turn. */
+  private cloudsSentAt = -Infinity
+  private cloudsOwed = false
+  private cloudsTimer = false
+  private readonly later: NonNullable<RoomOptions['later']>
   private race: RaceState | null = null
   private raceDeadline = 0
   private raceCooldownUntil = 0
@@ -672,6 +684,7 @@ export class Room {
     this.tag = roomTag(name)
     this.worldChannel = opts.channel ?? 'production'
     this.now = opts.now ?? Date.now
+    this.later = opts.later ?? ((ms, run) => { setTimeout(run, ms) })
     this.banished = new BanishList(opts.banishes, this.now)
     this.onBanishes = opts.onBanishes
     this.onBuildStore = opts.onBuildStore
@@ -711,6 +724,7 @@ export class Room {
     this.tickHost(this.now())
     this.tickKoth(this.now())
     this.tickRace()
+    this.sendOwedClouds()
     this.tickBuild(this.now())
   }
 
@@ -1360,7 +1374,7 @@ export class Room {
       channel: this.worldChannel,
       ...(this.createdWorld ? { createdWorld: this.createdWorld } : {}),
       params: Object.fromEntries(this.values), it: this.it, scores: { ...this.scores }, nextId: this.nextId,
-      host: this.host, locked: this.locked, ...(this.builder ? { builder: { ...this.builder } } : {}), ...(this.botTraits.size ? { botTraits: Object.fromEntries(this.botTraits) } : {}), ...(this.botKindOverrides.size ? { botKinds: Object.fromEntries(this.botKindOverrides) } : {}), ...(botPlay ? { botPlay } : {}), zone: this.koth.zone, activeAt: this.activeAt, ...(this.publicEmptyUntil ? { publicEmptyUntil: this.publicEmptyUntil } : {}), vacant: this.vacant, modes: 2, days: 2, tag: this.tag,
+      host: this.host, locked: this.locked, ...(this.builder ? { builder: { ...this.builder } } : {}), ...(this.botTraits.size ? { botTraits: Object.fromEntries(this.botTraits) } : {}), ...(this.botKindOverrides.size ? { botKinds: Object.fromEntries(this.botKindOverrides) } : {}), ...(botPlay ? { botPlay } : {}), zone: this.koth.zone, activeAt: this.activeAt, ...(this.publicEmptyUntil ? { publicEmptyUntil: this.publicEmptyUntil } : {}), vacant: this.vacant, ...(this.clouds ? { clouds: this.clouds } : {}), modes: 2, days: 2, tag: this.tag,
       ...(this.rejoinOn() ? { roster: this.roster() } : {}),
       race: { state: this.race, deadline: this.raceDeadline, cooldownUntil: this.raceCooldownUntil, lastId: this.lastRaceId },
     }
@@ -1554,6 +1568,9 @@ export class Room {
     if (s.modes !== 2 && this.values.get(gameMode.def.id) === MODE_TAG) this.values.set(gameMode.def.id, MODE_EXPLORE)
     // See RoomSnapshot.days: an old room's stopped clock was the default, not a choice.
     if (s.days !== 2 && this.values.get(sunDayLength.def.id) === 0) this.values.delete(sunDayLength.def.id)
+    // A record of other sliders than the room's own cannot be this sky's.
+    const clouds = cleanCloudRecord(s.clouds, this.now() / 1000), law = this.cloudLaw()
+    this.clouds = clouds && law && sameCloudLaw(clouds, law) ? clouds : null
     this.it = typeof s.it === 'number' && Number.isInteger(s.it) && s.it >= 0 ? s.it : 0
     this.scores = {}
     if (s.scores && typeof s.scores === 'object') {
@@ -2054,6 +2071,9 @@ export class Room {
 
   /** Tell a player who it is and what the room holds, and where everyone else is. */
   private welcome(peer: Peer, player: Player, largeWelcome: boolean, sparseWorld: boolean): void {
+    // Whoever comes into an empty room may have brought other weather with them.
+    const law = this.cloudLaw()
+    if (this.clouds && !(law && sameCloudLaw(this.clouds, law))) this.forgetClouds()
     const entries = sparseWorld ? [...this.values].filter(([id, value]) => {
       const def = registry.get(id)?.def
       return !def || defaultForChannel(def, this.worldChannel) !== value
@@ -2069,6 +2089,7 @@ export class Room {
       params: Object.fromEntries(entries),
       game: this.gameState(),
       serverTime: this.now() / 1000,
+      clouds: this.clouds,
       race: this.raceView(),
       botRams: true,
       chargeAim: true,
@@ -2100,6 +2121,7 @@ export class Room {
       delete welcome.chimeVehicle
       delete welcome.portals
       delete welcome.botPlay
+      delete welcome.clouds
       const others = welcome.players.filter(p => p.id !== welcome.id)
       welcome.players = [player.info]
       const settings = welcome.params
@@ -2543,9 +2565,10 @@ export class Room {
       if (current !== undefined && peer) this.sendTo(peer, { type: 'param', id, value: current, from: 0 })
       return
     }
-    const previous = this.values.get(id)
+    const previous = this.values.get(id), sky = this.cloudLaw()
     const value = this.storeParam(id, raw)
     if (value === null) return
+    this.moveClouds(sky)
     if (value !== previous && (TERRAIN_PARAM_IDS.has(id) || ['world.lavaAltitude', 'world.seaKind', 'world.gravity'].includes(id))) this.cancelRace('World changed')
     // A new terrain seed or shape moves the summit: drop any cached hill zone so re-entering
     // King of the Hill waits for the host's new zone instead of serving the old world's coordinates.
@@ -2569,6 +2592,58 @@ export class Room {
       logEvent('mode', { room: this.tag, mode: this.mode, by: player.info.id, via: 'param' })
       this.broadcastGame('mode', player.info.id)
     }
+  }
+
+  // -------------------------------------------------------------------------------------
+  // Where the clouds are (#871, shared/cloudMotion.ts)
+  // -------------------------------------------------------------------------------------
+
+  /** What moves the clouds by the room's settings, or null with weather.shared off: then each player's own clock does. */
+  private cloudLaw(): CloudLaw | null {
+    if (!(this.paramNumber(weatherShared.def) > 0)) return null
+    // Settings this server knows by name only: it stores whatever number it was sent, so the range is held here.
+    const slider = (s: typeof CLOUD_SLIDERS[keyof typeof CLOUD_SLIDERS]) => {
+      const v = this.values.get(s.id)
+      return typeof v === 'number' ? Math.min(s.max, Math.max(s.min, v)) : s.default
+    }
+    const seed = Number(this.values.get('world.seed') ?? this.paramDefault('world.seed') ?? 1) | 0
+    return { seed, speed: slider(CLOUD_SLIDERS.speed), storminess: slider(CLOUD_SLIDERS.storminess), heading: windBaseHeading(seed, slider(CLOUD_SLIDERS.direction)) }
+  }
+
+  /** A setting has just been stored; `was` is what moved the clouds before it. Written in one step with it, so the last change taken wins for both. */
+  private moveClouds(was: CloudLaw | null): void {
+    const law = this.cloudLaw()
+    // Another world, or clouds that leave or come to the room's clock: the formula, for everyone at once.
+    if (!was || !law || was.seed !== law.seed) { this.forgetClouds(); return }
+    if (sameCloudLaw(was, law)) return
+    this.clouds = nextCloudRecord(this.clouds ?? was, law, this.now() / 1000)
+    this.cloudsOwed = true
+    this.sendOwedClouds()
+    this.awaitCloudsTurn()
+  }
+
+  /** The last change of a drag has nothing after it to send it along, so a record held back gets a timer. */
+  private awaitCloudsTurn(): void {
+    if (!this.cloudsOwed || this.cloudsTimer) return
+    this.cloudsTimer = true
+    this.later(Math.max(1, this.cloudsSentAt + CLOUD_RECORD_MS - this.now()), () => {
+      this.cloudsTimer = false
+      this.sendOwedClouds()
+      this.awaitCloudsTurn()
+    })
+  }
+
+  /** The newest record, if one waits and the room's turn has come: ten a second at most, whoever is dragging. */
+  private sendOwedClouds(): void {
+    if (!this.cloudsOwed || !this.clouds || this.now() - this.cloudsSentAt < CLOUD_RECORD_MS) return
+    this.cloudsOwed = false
+    this.cloudsSentAt = this.now()
+    this.broadcast({ type: 'clouds', record: this.clouds })
+  }
+
+  private forgetClouds(): void {
+    this.clouds = null
+    this.cloudsOwed = false
   }
 
   // -------------------------------------------------------------------------------------------
@@ -4395,6 +4470,7 @@ export class Room {
    * reset envelope plus individual `param` messages (matching `welcome`'s fallback).
    */
   private broadcastReset(reason: 'idle' | 'host' | 'join', from: number, prevValues?: ReadonlyMap<string, ParamWireValue> | null): void {
+    this.forgetClouds()
     const game = this.gameState()
     const compact = this.compactResetParams(prevValues)
     const message: Extract<ServerMessage, { type: 'reset' }> = { type: 'reset', reason, from, params: compact, game }
@@ -4417,6 +4493,8 @@ export class Room {
     for (const [id, value] of Object.entries(nonDefault)) {
       this.broadcast({ type: 'param', id, value, from: paramFrom })
     }
+    // A frame drawn between two of those has taken half of them for what moves the clouds: all of them are here now.
+    if (this.cloudLaw()) this.broadcast({ type: 'clouds', record: null })
   }
 
   private raceActive(): boolean {
