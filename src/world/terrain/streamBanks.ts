@@ -3,7 +3,7 @@
  *
  * The stream step (lava.ts) runs early. Along a slope its bed follows the ground under its own middle, and where the hill
  * falls away beside it nothing held the water in: it ended in the air, up to 25 m over the slope. Here such a stretch gets
- * its bed and its downhill bank built up, and where that would take a dam, the stream is lowered into the hill first.
+ * its bed and its downhill bank built up, with a small downhill grade between stretches whose level is fixed.
  *
  * It runs after the bases, arches, vents, caves, roads and ramps are placed, so all of them stand where they stood, and the
  * ground under each is left alone: beside a footprint a bank rises from nothing (`clearOf`, `toe`). A stretch that comes
@@ -23,8 +23,6 @@ import { KIND_VOLCANIC } from './settings'
 
 /** Most the ground is built up under and beside a stream, metres. */
 const FILL = 4
-/** Most the water is left standing over the ground beside it before it is lowered instead, metres. */
-const STAND = Infinity, LOWER = false as boolean
 /** The least a bank stands over the water, metres. */
 const FREEBOARD = 1.2
 /** How wide its top is, in cells: two rows of samples have to lie on it whichever way the stream runs, or its crest is a row of teeth. */
@@ -49,8 +47,6 @@ const STEP = 2
 const SHOAL = 0.3
 /** How far up and down the stream a bank runs out, metres. */
 const EASE = 12
-/** How fast a stream goes down into the hill and comes back out of it, metres per metre. */
-const SLIDE = 0.5
 /** How often the streams are built again without the stretches that came out worse, before they are left as they were. */
 const ROUNDS = 18
 /** How much of a stream goes back to its old bed on either side of a place that came out worse, metres. */
@@ -160,8 +156,8 @@ function openness(line: readonly Step[], level: Float64Array, ground: HeightSamp
   return open
 }
 
-/** The stream's new surface: at most STAND over its lower bank, low enough for a whole bank (`short`), never rising downstream, and as it was wherever `held`. */
-function lowered(flow: Float64Array, open: Float64Array, short: Float64Array, held: Uint8Array): Float64Array {
+/** Keep a downhill grade on flat reaches without moving either fixed end. */
+function graded(flow: Float64Array, held: Uint8Array): Float64Array {
   const n = flow.length, y = flow.slice(), least = new Float64Array(n), fall = 0.003 * STEP
   let need = -Infinity
   for (let i = n - 1; i >= 0; i--) {
@@ -169,8 +165,7 @@ function lowered(flow: Float64Array, open: Float64Array, short: Float64Array, he
     least[i] = Math.min(y[i], need)
   }
   for (let i = 0, last = Infinity; i < n; i++) {
-    const down = Math.max(0, open[i * 2] - STAND, open[i * 2 + 1] - STAND, short[i])
-    if (!held[i]) y[i] = Math.min(y[i], Math.max(least[i], Math.min(last - fall, down > 0 ? y[i] - down : Infinity)))
+    if (!held[i]) y[i] = Math.min(y[i], Math.max(least[i], last - fall))
     last = y[i]
   }
   return y
@@ -186,15 +181,12 @@ interface Work {
   cutTo: number
   reach: number
   was: number[]
-  /** The drawn water, and the lowest line over it that never climbs downstream: what the banks are built for. */
-  drawn: Float64Array
+  /** The lowest line over the drawn water that never climbs downstream. */
   flow: Float64Array
   before: Float64Array
   frayed: Float64Array
   /** How deep the plan lay over the ground at each step, metres. */
   deep: Float64Array
-  /** How far the water has to come down before the whole top of its bank is within reach of the fill, metres. */
-  short: Float64Array
   held: Uint8Array
   /** 1: the bed and the water stay as they were, and only a bank beside it runs out here. 2: nothing changes. */
   barred: Uint8Array
@@ -239,27 +231,16 @@ function survey(data: TerrainData, r: LavaRiver, clear: (x: number, z: number, i
   }
   const was = r.points.map(p => p.y), drawn = drawnLine(data, r, line, was, ground), flow = drawn.slice()
   for (let i = count - 2; i >= 0; i--) flow[i] = Math.max(flow[i], flow[i + 1])
-  // Where the hill falls away faster than the fill can follow, the crest would be the hill's own, a tooth at every sample
-  // that happens to lie near the water. There the stream goes down until its bank can have its whole top.
-  const short = new Float64Array(count)
-  if (LOWER) for (const [i, list] of beside) {
-    const q = nearest.get(i)
-    if (!q || taken[i]) continue
-    const top = data.heights[i] + Math.min(FILL, q.most, (reach - q.d) * TAPER)
-    for (let k = 0; k < list.length; k += 3) if (list[k + 1] <= crestTo) short[list[k]] = Math.max(short[list[k]], flow[list[k]] + FREEBOARD + q.shape.up - list[k + 2] - top)
-  }
-  for (let i = 1; i < count; i++) short[i] = Math.max(short[i], short[i - 1] - STEP * SLIDE)
-  for (let i = count - 2; i >= 0; i--) short[i] = Math.max(short[i], short[i + 1] - STEP * SLIDE)
-  return { r, line, wet, crestTo, cutTo, reach, was, drawn, flow, short, before: openness(line, drawn, ground, wet), frayed: hanging(data, r, line, ground), deep: depths(line, was, ground), held, barred: new Uint8Array(count), taken, nearest, beside }
+  return { r, line, wet, crestTo, cutTo, reach, was, flow, before: openness(line, drawn, ground, wet), frayed: hanging(data, r, line, ground), deep: depths(line, was, ground), held, barred: new Uint8Array(count), taken, nearest, beside }
 }
 
 function bankStream(data: TerrainData, work: Work, base: Float32Array): void {
-  const { heights: h } = data, { r, line, wet, crestTo, cutTo, reach, was, drawn, flow, short, before, held, barred, taken, nearest, beside } = work
+  const { heights: h } = data, { r, line, wet, crestTo, cutTo, reach, was, flow, before, held, barred, taken, nearest, beside } = work
   const count = line.length, fixed = held.map((v, i) => v | barred[i])
   // The plan is drawn between the stream's own points: a stretch that keeps its water needs the point on either side of it.
   const own = line.flatMap(({ at }, i) => Number.isInteger(at) ? [i] : [])
   for (let i = 0; i < count; i++) if (barred[i]) fixed[own[Math.floor(line[i].at)]] = fixed[own[Math.ceil(line[i].at)]] = 1
-  const y = lowered(flow, before.map((v, k) => v + flow[k >> 1] - drawn[k >> 1]), short, fixed)
+  const y = graded(flow, fixed)
   // Where the water is not held, or has been lowered, with a soft end up and down the stream.
   const weight = Float64Array.from(line, (_, i) => !barred[i] && (Math.max(before[i * 2], before[i * 2 + 1]) > -0.1 || y[i] < flow[i] - 0.02) ? 1 : 0)
   for (let i = 1; i < count; i++) if (!barred[i]) weight[i] = Math.max(weight[i], weight[i - 1] - STEP / EASE)

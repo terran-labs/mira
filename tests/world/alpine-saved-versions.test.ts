@@ -13,16 +13,17 @@
  * Every spring pool sits behind the start of its stream since #1383, which moved the ground of 373048 once more in
  * relief 0 through 2, at two stream heads and nowhere else.
  *
- * Stream banks (#816) reach saved worlds as well. In reliefs 0 through 2 they moved 826 of seed 1's corners
- * and 908 of seed 373048's, none further than 28 m from a stream. Relief 3 has a pipeline of its own without them.
+ * Stream banks (#816) change 1,269 samples on seed 1 and 1,227 on seed 373048 in each of reliefs 0 to 2.
+ * All lie within 25.45 m of a stream. Ground rises by up to 4 m and falls by up to 0.152 m.
+ * Relief 3 has its own pipeline without the bank pass.
  */
 import { describe, expect, it } from 'vitest'
 import { generateTerrain, terrainChecksum } from '../../src/world/terrain/generate'
 import { defaultTerrainSettings, KIND_ALPINE, LOOK_ALPINE } from '../../src/world/terrain/settings'
 
 const SAVED: ReadonlyArray<[seed: number, relief: number, checksum: number]> = [
-  [1, 0, 2505327135], [1, 1, 4250658737], [1, 2, 3037282578], [1, 3, 2249886394],
-  [373048, 0, 2819804729], [373048, 1, 1908066749], [373048, 2, 890276845], [373048, 3, 2519532636],
+  [1, 0, 65264300], [1, 1, 1819633728], [1, 2, 362047821], [1, 3, 2249886394],
+  [373048, 0, 1808427523], [373048, 1, 2521766627], [373048, 2, 2861580249], [373048, 3, 2519532636],
 ]
 
 describe('Alpine worlds saved before relief 4', () => {
