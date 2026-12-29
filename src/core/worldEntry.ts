@@ -147,7 +147,7 @@ export function settleAfterReshape(
 export function headingOf({ x, y, z, w }: THREE.QuaternionLike): number {
   if (!Number.isFinite(x + y + z + w)) return 0
   const fx = 2 * (w * y + x * z), fz = 1 - 2 * (x * x + y * y)
-  return fx * fx + fz * fz < 0.01 ? Math.atan2(2 * (x * y - w * z), 2 * (y * z + w * x)) : Math.atan2(fx, fz)
+  return fx * fx + fz * fz < 0.01 ? Math.atan2(2 * (w * z - x * y), -2 * (y * z + w * x)) : Math.atan2(fx, fz)
 }
 
 /** How far under its resting height a vehicle's origin may sit before a rebuild lifts it, in metres: a suspension's squat. */

@@ -3,13 +3,19 @@ import { Quaternion, Vector3 } from 'three/webgpu'
 import { worldSeed } from '../../shared/params'
 import { initPhysics } from '../../src/core/physics'
 import { ResumeSession, type ResumeSnapshot } from '../../src/core/resume'
-import { seatAfterRebuild } from '../../src/core/worldEntry'
+import { headingOf, seatAfterRebuild } from '../../src/core/worldEntry'
 import { createVehicle } from '../../src/vehicles'
 import { CYBER_CONFIG } from '../../src/vehicles/cyber/params'
 import { harness } from './harness'
 
 beforeAll(initPhysics)
 afterEach(() => vi.unstubAllGlobals())
+
+it.each([0, 0.68])('keeps heading %j when the nose points straight down', yaw => {
+  const turn = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), yaw)
+  const noseDown = new Quaternion(-Math.SQRT1_2, 0, 0, Math.SQRT1_2)
+  expect(headingOf(turn.multiply(noseDown))).toBeCloseTo(yaw, 6)
+})
 
 it.each([
   ['cyber', CYBER_CONFIG.standard],
