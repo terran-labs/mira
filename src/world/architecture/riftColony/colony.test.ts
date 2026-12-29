@@ -12,6 +12,7 @@ import { resolveRoads } from '../roadLanding'
 import { harness } from '../../../../tests/vehicles2/harness'
 import { followRoute, resample, type P } from '../../../../tests/world/spaceBaseDriver'
 import { buildColonySolidBuffer } from './paint'
+import { surveyPlots } from './plots'
 import { buildTown } from './masses'
 import { colonyRoads, roadSampler, townRoutes, roadY, type Ground } from './roads'
 
@@ -51,7 +52,7 @@ function site(seed: number) {
     out.z = s*nx+c*out.z
     return out
   }
-  return { ground, attach, normalAt }
+  return { ground, attach, normalAt, plots:surveyPlots({x:cx,z:cz,y:level,yaw},sampler) }
 }
 
 function routes(plan: SpaceBasePlan, ground: Ground) {
@@ -108,7 +109,7 @@ for (const seed of [102488,558900]) describe('Rift '+seed, () => {
   it(look+' has finite indexed meshes within the settlement budget', () => {
 
     for (const lod of ['near','middle','far'] as const) {
-      const built = buildTown(terrain.ground,lod,run)
+      const built = buildTown(terrain.ground,terrain.plots,lod,run)
       const buffers = [buildColonySolidBuffer(built),buildGlassBuffer(built)!]
       if (built.garden) buffers.push(built.garden)
       const paint = buffers[0].getAttribute('aPaint')
@@ -142,7 +143,7 @@ for (const seed of [102488,558900]) describe('Rift '+seed, () => {
   })
 
   it(look+' carries the Leviathan from every approach to the hub and up any lookout', () => {
-    const built = buildTown(terrain.ground,'near',run,true)
+    const built = buildTown(terrain.ground,terrain.plots,'near',run,true)
     expect(auditStructureClearance(built.plan)).toEqual([])
     expect(built.collider.vertices.every(Number.isFinite)).toBe(true)
     const paths = routes(built.plan,terrain.ground)
@@ -171,4 +172,17 @@ it('keeps truck wheels on their own spiral turn across the world seam', () => {
     expect(height(x-2048,z+2048,y)).toBeCloseTo(Math.max(town.y,y),4)
   }
   expect(height(town.x+410,town.z)).toBeUndefined()
+})
+
+it('leaves out an entire home over a steep interior vertex', () => {
+  const town = {...origin,yaw:0}
+  const data = {cell:4,size:2048}
+  const flat = surveyPlots(town,{data,heightAt:()=>0})
+  const home = flat.find(l=>l.use==='house')!
+  const u = Math.round(home.x/data.cell)*data.cell, v = Math.round(home.z/data.cell)*data.cell
+  const occupied = (rise: number) => surveyPlots(town,{data,
+    heightAt:(x,z)=>rise*Math.max(0,1-(Math.abs(x-u)+Math.abs(z-v))/data.cell),
+  }).some(l=>l.x===home.x && l.z===home.z)
+  expect(occupied(3)).toBe(true)
+  expect(occupied(3.1)).toBe(false)
 })
