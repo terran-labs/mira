@@ -10,7 +10,7 @@
  *    out of the slope the grid gives way to the meshed field's skin. At its outer edge the
  *    surface dives under the terrain, which the carve sank a little there (cavernLayout.ts), so
  *    the two cross cleanly with the same normals and colour on both sides: no crease.
- *  - `rock`: the tunnel, chamber, pillar, lip and portal collar, one welded skin with normals
+ *  - `rock`: the tunnel, chamber, pillar and lip, one welded skin with normals
  *    taken from the field, so nothing is faceted (docs/ART-STYLE.md, section 3).
  *  - `collider`: both of the above as one triangle list. The floor is not in it: the floor is
  *    the height grid, which every other system already stands on.
@@ -112,6 +112,8 @@ export interface CavernVolume {
   ground: CavernGroundMesh
   rock: CavernRockMesh
   collider: { vertices: Float32Array; indices: Uint32Array }
+  /** A land cave's cut edge in its hill: corners of `ground`, two to an edge (realHoles.ts). */
+  rim?: Uint32Array
   /** Milliseconds spent sampling the field and meshing it, for the report. */
   ms: number
 }
@@ -120,7 +122,7 @@ export interface CavernVolume {
 const SKIN_DIVE = 17
 /** How far the meshed volume reaches past the cavity in plan. */
 const VOLUME_MARGIN = 9
-/** The tunnel and its collar break the hill's surface only within this plan distance of the outline. */
+/** The tunnel breaks the hill's surface only within this plan distance of the outline. */
 const BREACH_REACH = 7
 /** Meshed skin under a grid cell of the same surface sits this far below it, out of its way. */
 const UNDERLAP = 0.08
@@ -309,8 +311,8 @@ export function cavernGroundPlan(data: TerrainData, c: CavernPlacement): CavernG
   // interior cathedral vaults sit well inside the mountain and must not inflate yTop everywhere.
   const portalBandY = maxFloorY + c.tunnelHeight + 8
   const maxYTop = baseYTop + (c.through ? 44 : 26)
-  // Expand the meshed volume box to enclose every hillside patch cell where the carved cavity or
-  // portal collar actually breaks the uncarved surface (minPv < 2.5, rising above the floor and
+  // Expand the meshed volume box to enclose every hillside patch cell where the carved cavity
+  // actually breaks the uncarved surface (minPv < 2.5, rising above the floor and
   // dipping within tunnelHeight + 4 of the local floor). Wide mouths (shelters, flared portals)
   // project their semicircular front cap further forward than VOLUME_MARGIN alone; leaving those
   // cells outside the box made `covered` keep them as raw 4 m uncarved hillside triangles poking
@@ -389,7 +391,7 @@ export function cavernGroundPlan(data: TerrainData, c: CavernPlacement): CavernG
         ps[c0] >= sMinIn && ps[c0] <= sMaxIn && pt[c0] >= tMinIn && pt[c0] <= tMaxIn &&
         ps[d0] >= sMinIn && ps[d0] <= sMaxIn && pt[d0] >= tMinIn && pt[d0] <= tMaxIn
       const top = Math.max(g.heights[a], g.heights[b], g.heights[c0], g.heights[d0])
-      // Only near the cavity's outline, where the tunnel and its collar can break the surface.
+      // Only near the cavity's outline, where the tunnel can break the surface.
       const near = Math.min(pva, pvb, pvc, pvd) < BREACH_REACH
       if (inside && near && top < nonSkyYTopLim) continue
       // Hand cells surrounding any skylight chimney opening to the meshed skin so the flat hill
@@ -554,7 +556,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
               ? before - boxSink(s, t)
               : before - Math.max(
                 boxSink(s, t), openGroundSink(before - floorAt(c, s)), 2.5 * smoothstep(SKIN_DIVE, CAVERN_REACH - 2, pd))
-            // Tight corridor skip: outside cavity + collar reach, the field is strictly the hill skin (ground - y).
+            // Tight corridor skip: outside the cavity's reach, the field is strictly the hill skin (ground - y).
             if (pd > fastSkipPlan) {
               for (let j = 0, fi = kBase + i; j < ny; j++, fi += nx) field[fi] = ground - (y0 + j * voxel)
               continue
@@ -991,6 +993,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
             ground: realGround,
             rock,
             collider: { vertices: rock.positions.slice(), indices: rock.indices.slice() },
+            ...(rim?.length ? { rim: rim.slice() } : {}),
             ms: totalMs + (performance.now() - sliceStart),
           }
           return result

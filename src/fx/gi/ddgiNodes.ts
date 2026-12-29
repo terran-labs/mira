@@ -29,6 +29,12 @@ export const DDGI_TOTAL_PROBES = DDGI_CASCADE_COUNT * DDGI_PROBES_PER_CASCADE //
 export const DDGI_NEAR_SPACING_M = 2.2  // 24.2 m x 11.0 m x 24.2 m extent
 export const DDGI_FAR_SPACING_M = 14.5  // 159.5 m x 72.5 m x 159.5 m extent
 
+/**
+ * Counted over Alpine's open ground, at least 0.47 of the near probes' weight stands free, and over 0.58 at 99 places in 100, steep slopes too.
+ * Only in a cave's mouth does it fall below this share, where the far grid takes over by degrees (#1364).
+ */
+const NEAR_TRUST = 0.3
+
 export const DDGI_IRR_RES = 6  // 6x6 octahedral irradiance + openness (.w)
 export const DDGI_IRR_TEXELS = DDGI_IRR_RES * DDGI_IRR_RES // 36 vec4s
 export const DDGI_DIST_RES = 8 // 8x8 octahedral Chebyshev visibility moments (2 pairs per vec4)
@@ -304,8 +310,9 @@ const sampleProbeIrrOpen = Fn(([probeBase, dir]: [N, N]) => {
  *  - `outIrr`: `vec3` linear irradiance
  *  - `outOpen`: `float` directional sky openness `0..1`
  *  - `outWeight`: `float` cascade blend weight `0..1`
+ * `valid`, a variable at 0, is raised to the share of the grid's weight that lies on probes outside rock.
  */
-const sampleSingleCascade = Fn(([anchorSp, scrollMax, cascadeOffset, worldPos, nWorld, viewDir]: [N, N, N, N, N, N]) => {
+const sampleSingleCascade = (anchorSp: N, scrollMax: N, cascadeOffset: N, worldPos: N, nWorld: N, viewDir: N, valid: N | null = null): N => Fn(() => {
   const spacing = max(anchorSp.w, 0.1)
   const maxGrid = vec3(DDGI_GRID_X - 1, DDGI_GRID_Y - 1, DDGI_GRID_Z - 1)
 
@@ -373,6 +380,7 @@ const sampleSingleCascade = Fn(([anchorSp, scrollMax, cascadeOffset, worldPos, n
         const header = ddgiStorage.element(probeBase).toVar()
         // Skip probes classified INSIDE_SOLID (state >= 1.5).
         If(header.w.lessThan(1.5), () => {
+          valid?.addAssign(triW)
           const probePos = anchorSp.xyz.add(vec3(float(gx), float(gy), float(gz)).mul(spacing)).add(header.xyz).toVar()
 
           // Smooth backface wrap weight against geometric probe-to-surface direction.
@@ -418,7 +426,7 @@ const sampleSingleCascade = Fn(([anchorSp, scrollMax, cascadeOffset, worldPos, n
   })
 
   return result
-})
+})()
 
 const cascadeFadeWeight = (anchorSp: N, worldPos: N, nWorld: N, viewDir: N): N => {
   const spacing = max(anchorSp.w, 0.1)
@@ -437,8 +445,14 @@ const cascadeFadeWeight = (anchorSp: N, worldPos: N, nWorld: N, viewDir: N): N =
  *  - `.rgb`: net missing indirect diffuse irradiance (warm lava glow, sunlit grass/sand/deck bounce,
  *    night headlight bounce, multi-bounce) above the already-lit `HemisphereLight * ddgiAo` baseline.
  *  - `.a`: spatial sky/crevice ambient occlusion multiplier in `[0.32..1.0]` (`1.0` in open air or outside cascades).
+ *
+ * `open`, 0 to 1, is for ground that can lie under its own hill, as a land cave's mouth does. The probes know only the uncut
+ * hill, so those in the opening count as buried, and where the last of them ran out the light stopped along the grid: a pale
+ * patch beside the mouth by day, a black one after dusk (#1364). With `open` the far grid takes over as the near one runs
+ * out, as far as the ground is still open; its shading needs no such limit, for shade cannot leak through a hill. Without
+ * `open` a point whose near probes are all buried gets nothing of either grid.
  */
-const evaluateTwoCascadeDdgi = Fn(([worldPos, nWorld]: [N, N]) => {
+const evaluateTwoCascadeDdgi = (worldPos: N, nWorld: N, open: N | null): N => Fn(() => {
   const out = vec4(0.0, 0.0, 0.0, 1.0).toVar()
   // Warp-uniform early out when DDGI is disabled at runtime.
   If(uGlobal.x.greaterThan(0.5), () => {
@@ -454,27 +468,24 @@ const evaluateTwoCascadeDdgi = Fn(([worldPos, nWorld]: [N, N]) => {
       const finalOpen: N = float(1.0).toVar()
       const validWeight: N = float(0.0).toVar()
 
-      If(w0.greaterThanEqual(0.999), () => {
-        const s0: N = (sampleSingleCascade(uC0Anchor, uC0Scroll, uint(0), worldPos, Nvec, viewDir) as N).toVar()
+      const near: N = float(0.0).toVar(), valid: N | null = open ? float(0.0).toVar() : null
+      If(w0.greaterThan(0.001), () => {
+        const s0: N = (sampleSingleCascade(uC0Anchor, uC0Scroll, uint(0), worldPos, Nvec, viewDir, valid) as N).toVar()
         If(s0.w.greaterThanEqual(0.0), () => {
-          finalIrr.assign(s0.xyz)
-          finalOpen.assign(s0.w)
-          validWeight.assign(float(1.0))
+          near.assign(valid ? w0.mul(smoothstep(0.0, NEAR_TRUST, valid)) : w0)
+          finalIrr.assign(s0.xyz.mul(near))
+          finalOpen.addAssign(s0.w.sub(1.0).mul(near))
+          validWeight.assign(w0)
         })
-      }).Else(() => {
+      })
+      // What is left for the far grid. Inside the near one it is read only where that runs short, and only by `open` ground.
+      const rest: N = (open ? float(1.0).sub(near) : select(w0.greaterThanEqual(0.999), float(0.0), float(1.0).sub(near))).toVar()
+      If(rest.greaterThan(0.001), () => {
         const s1: N = (sampleSingleCascade(uC1Anchor, uC1Scroll, uint(DDGI_CASCADE_STRIDE_VEC4), worldPos, Nvec, viewDir) as N).toVar()
         If(s1.w.greaterThanEqual(0.0), () => {
-          finalIrr.assign(s1.xyz.mul(w1))
-          finalOpen.assign(mix(float(1.0), s1.w, w1))
-          validWeight.assign(w1)
-        })
-        If(w0.greaterThan(0.001), () => {
-          const s0: N = (sampleSingleCascade(uC0Anchor, uC0Scroll, uint(0), worldPos, Nvec, viewDir) as N).toVar()
-          If(s0.w.greaterThanEqual(0.0), () => {
-            finalIrr.assign(mix(finalIrr, s0.xyz, w0))
-            finalOpen.assign(mix(finalOpen, s0.w, w0))
-            validWeight.assign(max(validWeight, w0))
-          })
+          finalIrr.addAssign(s1.xyz.mul(w1).mul(open ? float(1.0).sub(w0).add(w0.sub(near).mul(open)) : rest))
+          finalOpen.addAssign(s1.w.sub(1.0).mul(w1).mul(rest))
+          validWeight.assign(max(validWeight, w1))
         })
       })
 
@@ -490,7 +501,7 @@ const evaluateTwoCascadeDdgi = Fn(([worldPos, nWorld]: [N, N]) => {
     })
   })
   return out
-})
+})()
 
 /**
  * Sample DDGI `(bounceIrr.rgb, ddgiAo)` at `(worldPos, nWorld)` with compile-time WebGL 2 and
@@ -498,13 +509,14 @@ const evaluateTwoCascadeDdgi = Fn(([worldPos, nWorld]: [N, N]) => {
  *
  * When `!builder.isAvailable('storageBuffer')` or `!ddgiCompiledEnabled()`, compiles literally to
  * `vec4(0.0, 0.0, 0.0, 1.0)` — zero storage buffer binding, zero samplers, zero instructions.
+ * `open` is for ground with caves in it (`evaluateTwoCascadeDdgi`).
  */
-export function sampleDdgiNode(worldPos: N = positionWorld, nWorld: N = vec3(0, 1, 0), compiledOverride?: boolean): N {
+export function sampleDdgiNode(worldPos: N = positionWorld, nWorld: N = vec3(0, 1, 0), compiledOverride?: boolean, open: N | null = null): N {
   return Fn((_: unknown[], builder: N) => {
     const allowed = compiledOverride !== undefined ? compiledOverride : ddgiCompiledEnabled()
     if (!allowed || !builder.isAvailable('storageBuffer')) {
       return vec4(0.0, 0.0, 0.0, 1.0)
     }
-    return evaluateTwoCascadeDdgi(worldPos, nWorld)
+    return evaluateTwoCascadeDdgi(worldPos, nWorld, open)
   })()
 }

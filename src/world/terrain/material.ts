@@ -982,6 +982,12 @@ export function inlandWaterFor(world: Parameters<typeof waterBodiesOf>[0], sea: 
     .map(b => ({ x: b.center!.x, z: b.center!.z, radius: b.radius!, surface: b.elevation }))
 }
 
+/**
+ * How steep Glacial's snow may find a land cave's lip (#1364, #1441), whatever the lip's own mesh says. It lies over all of the
+ * lip and thins out on the stone behind it (rockMaterial.ts): ended on the lip, it left two dark slabs cut out of the white.
+ */
+const LIP_SNOW = 0.13
+
 export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapField').ClipmapField['nodes']>, sharedRoadField?: RoadField): TerrainMaterial {
   const surfaceNormal = clipmap?.normal ?? normalGeometry
   const summit = uniform(200)
@@ -1254,7 +1260,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const block = curBlock = onSteepRock(() => vec4(0, 0, 1, 0), () => [], () => bedBlockFn(p.mul(float(BED_BREAK.cell).div(uBedSeam.y)), uBedBreak.w))
     // Always worked out: the near beds are counted from it. Without a dip or a throw it moves nothing.
     const bed = curBed = onSteepRock(() => vec4(0, 0, 0, 0.5), () => [vec4(block), bedWarp(), worldFoot, vec3(surfaceNormal)],
-      (at, wave, foot, up) => bedMoveFn(at, p, bedStyle(), vec3(geologyRock.x, uBedSeam.y, foot), wave, up), true)
+      (at, wave, foot, up) => {
+        const moved = vec4(bedMoveFn(at, p, bedStyle(), vec3(geologyRock.x, uBedSeam.y, foot), wave, up)).toVar()
+        // A crack of the hill ends as a cave's lip turns in: on the lip's smooth wall it hung as a black line inside the arch (#1383).
+        if (clipmap) moved.y.mulAssign(clipmap.open)
+        return moved
+      }, true)
     curWide = onSteepRock(() => vec2(0.5, 0), () => [vec4(bed), bedWarp(), worldFoot],
       (at, wave, foot) => bedWideFn(at, p, uBedBreak.w, vec3(geologyRock.x, uBedSeam.y, foot), wave))
     // Without near beds (a phone at Medium) the veins have no parting to share.
@@ -3291,11 +3302,15 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         // Kalraith dual-geology (#690): coalesced black obsidian lava-flow veins interwoven through
         // Volfana's Martian rust soil, with crisp cooled-lava tongues at vein edges and dark
         // crushed-obsidian slate roads where routes cross veins.
+        const bedTone = curWide ? float(curWide.x).sub(0.5).toVar() : null
+        // A cave's lip cuts through one thick pale bed broadside, and it hung there as a flat plate. Round the lip the beds
+        // lose their tone and the rock keeps its grain (#1364).
+        if (bedTone && clipmap) bedTone.assign(mix(mid.mul(0.2).add(fine.mul(0.35)), bedTone, clipmap.open.mul(0.85).add(0.15)))
         paintObsidian(out, curKalraithObs, { y: p.y, big, mid, fine, cliff, rockAmount: base.rockAmount }, {
           paved, rut,
           // Keep procedural route-look flagstones/pass readable where routes cross obsidian provinces (#319).
           keep: withRouteLook ? float(1).sub(curLookPat.z.mul(uLookOn).mul(0.8)) : float(1),
-        }, curWide ? float(curWide.x).sub(0.5).toVar() : null)
+        }, bedTone)
         // Fire's eruption history (#685): old ash, folded glass at selected vents, young downhill
         // basalt, laid over the regional ground. Strength 0 by default (terrain.fireHistory).
         out.assign(applyFireHistory(out, p, cliff, paved, mid, fine, curKalraithObs))
@@ -3663,9 +3678,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     // Volcanic glass: narrow polished bands catch grazing light. Tracks and pads are left alone. It goes in ahead of
     // `steadyHighlight`: taken off afterwards it undid that guard on every ledge a pixel wide, which then mirrored the
     // sky as a row of white dots (#898).
+    // A cave's lip turns in smoothly: at full polish the sun drew one long white streak along it (#1383), and from the side
+    // it stood as a pale plate that mirrored the sky (#1364).
+    const glassPolish: GroundNode = clipmap && (biomeKalraith || biomeSeam) ? curKalraithObs.mul(mix(float(0.12), float(1), clipmap.open)).toVar() : curKalraithObs
     const withGlass = (r: GroundNode): GroundNode => {
       if (!biomeKalraith && !biomeSeam) return r
-      const polish = curKalraithObs.mul(float(1).sub(max(curRoadPad.paved, max(curRoadPad.padMask, curRoadPad.padShoulder))))
+      const polish = glassPolish.mul(float(1).sub(max(curRoadPad.paved, max(curRoadPad.padMask, curRoadPad.padShoulder))))
       // Inside a fissure's dark lip the glass is rough: a polished lip mirrored the noon sky as white bevels (#898).
       const cut = curRift.w.sub(1).mul(select(curRift.w.lessThan(1), 2, 0.33)).add(biomeSeam ? 0.41 : 0.13)
       return float(r).sub(polish.mul(cut)).max(0.11)
@@ -3674,7 +3692,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const plain = withTrack
         ? max(float(0.78), float(0.97).sub(cliff.mul(0.1)))
         : max(float(0.78), float(0.97).sub(cliff.mul(0.1)).sub(paved.mul(0.16)))
-      const basePlain = withKalraith ? plain.sub(gloss).sub(curKalraithObs.mul(KALRAITH_OBSIDIAN_GLOSS * 0.75)).max(0.14) : plain.sub(gloss)
+      const basePlain = withKalraith ? plain.sub(gloss).sub(glassPolish.mul(KALRAITH_OBSIDIAN_GLOSS * 0.75)).max(0.14) : plain.sub(gloss)
       return steadyHighlight(withGlacial(wetted(withAscentIce(withGlass(basePlain)))), shadedNormal)
     }
     const shoreGloss = withLava ? invHermite(aboveSea, 1, 1 / 11).mul(glow).mul(0.12) : float(0)
@@ -3738,7 +3756,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           // Volcanic glass sheen strictly in Kalraith's obsidian provinces: steep sheared obsidian
           // cliff facets polish glossier than flat ash-dusted obsidian plains, and crushed obsidian
           // road gravel carries subtle worn-glass sheen while Martian rust stays matte (#690).
-          const obs = curKalraithObs.toVar()
+          const obs = glassPolish.toVar()
           If(obs.greaterThan(0.005), () => {
             const notRoad = float(1).sub(paved)
             const offRoadGloss = float(0.78).add(cliff.mul(0.52)).mul(notRoad)
@@ -4027,7 +4045,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   material.emissiveNode = buildBaseEmissive()
   const applyDdgi = () => {
     if (!biomeDdgi) return
-    const ddgi = sampleDdgiNode(p, surfaceNormal, true).toVar()
+    // Five metres under its hill a cave's mouth has no outdoor light to throw back; its own stone further in has none either.
+    const ddgi = sampleDdgiNode(p, surfaceNormal, true, clipmap ? float(1).sub(smoothstep(1.5, 5, clipmap.under)) : null).toVar()
     const baseAo = (material.aoNode ?? float(1)) as GroundNode
     material.aoNode = skipInNormalsPrePass(baseAo.mul(ddgi.w), float(1))
     const baseEm = (material.emissiveNode ?? vec3(0)) as GroundNode
@@ -4283,6 +4302,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         const tilt = float(1).sub(face.y.abs().div(face.length().max(1e-9))).toVar()
         If(naturalLand.greaterThan(0.001), () => {
           if (clipmap && !leanMobile) If(s.greaterThan(0.01).and(s.lessThan(0.92)), () => { s.assign(mix(s, clipmap.nativeSlope(p.xz), clipmap.native)) })
+          // A cave's lip asks its hill: by its own slope the snow ended where the mesh did, and bare rock lay round a Glacial
+          // mouth like cut paper (#1364).
+          if (clipmap) If(clipmap.steeper.greaterThan(0.001), () => {
+            const hill = s.sub(leanMobile ? clipmap.steeper : clipmap.steeper.mul(float(1).sub(clipmap.native)))
+            s.assign(min(s, max(hill, LIP_SNOW)))
+          })
           s.assign(max(s, tilt.mul(smoothstep(0.34, 0.50, tilt)).mul(smoothstep(60, 140, camDist))))
         })
         return s
@@ -4707,16 +4732,28 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       If(wantGround, () => {
         const soilCol = vec3(0).toVar()
         If(cliff.lessThan(0.999), () => {
-          soilCol.assign(mix(pal.groundDark, pal.groundLight, smoothstep(-1.1, 1.1, huge.mul(0.9).add(big.mul(0.45)).add(mid.mul(0.25)))))
+          // The Alpine valley's own turf, as the land beside it wears: the plain soil drew a pale strip behind every sill (#1364).
+          if (plantTurf()) {
+            const water = inlandWaterAt(at).toVar()
+            soilCol.assign(alpinePlantSoil(at.y, mix(at.y, water.y, water.x).toVar(), mix(summit, zTop, zOn).toVar(), float(0), float(0), big, mid, grit,
+              smoothstep(0.08, 0.83, sunDir.y).mul(sunDaylight).toVar())
+              // The land's grain is a photograph. Two fields of noise stand in for it here, with no texture read.
+              .mul(float(1).add(mx_noise_float(atN.mul(5.3)).mul(0.5)).add(grit.mul(0.55)).max(0.3)))
+          } else soilCol.assign(mix(pal.groundDark, pal.groundLight, smoothstep(-1.1, 1.1, huge.mul(0.9).add(big.mul(0.45)).add(mid.mul(0.25)))))
           groundInit.assign(soilCol)
         })
         If(cliff.greaterThan(0.001), () => {
-          const rockMix = select(cliff.greaterThanEqual(0.999), rockInit, mix(soilCol, rockInit, cliff)).toVar()
+          // Alpine's hills wear photographed granite, more than twice as light as the plain rock deep in a cave. The stone next
+          // to the hill has its mean tone, broken by noise: with its own it stood as a dark wall behind every lip (#1364).
+          const hillRock = plantTurf()
+            ? vec3(0.45, 0.39, 0.325).mul(mix(0.5, 1.6, smoothstep(-0.4, 0.45, mid.mul(0.3).add(grit.mul(0.35)).add(mx_noise_float(atN.mul(2.3)).mul(0.4)).add(mx_noise_float(atN.mul(6.7)).mul(0.3))))).toVar()
+            : rockInit
+          const rockMix = select(cliff.greaterThanEqual(0.999), hillRock, mix(soilCol, hillRock, cliff)).toVar()
           groundInit.assign(rockMix)
           const screeAmt = cliff.mul(float(1).sub(cliff)).mul(4).mul(uScree).mul(0.7).toVar()
           If(screeAmt.greaterThan(0.001), () => {
             const stones = smoothstep(-0.6, 0.7, grit.add(mid.mul(0.6)))
-            const talus = mix(soilCol.mul(0.88), rockInit.mul(1.1), stones)
+            const talus = mix(soilCol.mul(0.88), hillRock.mul(1.1), stones)
             groundInit.assign(mix(rockMix, talus, screeAmt))
           })
         })
