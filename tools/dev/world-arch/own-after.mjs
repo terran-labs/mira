@@ -1117,12 +1117,43 @@ async function main() {
         }
         await page.evaluate(() => { window.__stage.pose = null; window.mira.camera.clearCinematicPose(); window.mira.camera.snapBehind() })
       }
-      const drive = async (points, enterFront = null) => page.evaluate(async ({ points, enterFront }) => {
+      const wayRound = async () => {
+        const { world, seed, p, n } = await page.evaluate(() => {
+          const { planets, params, worldArch } = window.mira
+          return { world: planets.currentPlanet().id, seed: params.get('world.seed').value, ...worldArch.standing.pose }
+        })
+        const job = spawnSync(process.execPath, ['--import', 'tsx', 'tools/dev/world-arch/way-round.ts', world, String(seed)],
+          { encoding: 'utf8', timeout: 60000 })
+        const row = job.stdout?.split('\n').find(s => s.startsWith('WAY '))
+        if (job.status || job.error || !row) throw Error(`Route survey failed: ${job.error ?? job.stderr ?? job.stdout}`)
+        console.log(row)
+        const { pose, buggy, large } = JSON.parse(row.slice(4))
+        if (p.some((v, i) => Math.abs(v - pose.p[i]) > .01 || Math.abs(n[i] - pose.n[i]) > .001))
+          throw Error(`Survey and game disagree about the ring on ${world}.${seed}`)
+        if (!buggy.path.length) throw Error(`No way round on ${world}.${seed}: ${buggy.blocked}`)
+        // The nose points out of the back. Give the turning circle room and aim
+        // for the first bend, skipping the approach point where we just parked.
+        return (large.path.length ? large : buggy).path.slice(1)
+      }
+      const drive = async (points, enterFront = null, following = false) => page.evaluate(async ({ points, enterFront, following }) => {
         const { mira, __stage: stage } = window
         const { worldArch: arch, archTransit: transit, game } = mira, input = game.input.external
         const brake = () => { input.x = input.y = 0; input.brakes = true }
         const last = transit.lastHold, start = performance.now(), { p, n } = arch.standing.pose
-        let out, side, entry, stopping = false
+        let out, side, entry, stopping = false, movedAt = start, from
+        const stall = line => {
+          const { x, z } = line.at, t = mira.terrain, near = []
+          const obstacle = what => (a, b, r) => {
+            const gap = Math.hypot(x - a, z - b) - r
+            if (gap < 6) near.push(what + ' ' + gap.toFixed(2) + ' m')
+          }
+          t.forEachSolidObstacleNear(x, z, 6, obstacle('solid'))
+          t.tropicFlora?.physics?.forEachSolidTrunkNear(x, z, 6, obstacle('trunk/root'), true)
+          const grade = Math.hypot(t.heightAt(x + .5, z) - t.heightAt(x - .5, z), t.heightAt(x, z + .5) - t.heightAt(x, z - .5))
+          const depth = Math.max(0, t.liquidLevelAt(x, z) - t.heightAt(x, z))
+          return Error(`Less than 1 m in 5 s at ${out.toFixed(2)},${side.toFixed(2)} aiming for ${points[0] ?? 'the opening'}; ` +
+            `speed ${line.fast.toFixed(2)}, grade ${grade.toFixed(2)}, liquid ${depth.toFixed(2)} m, ${near.join(', ') || 'no nearby tree or structure'}`)
+        }
         try {
           while (performance.now() - start < 75000) {
             await stage.frames(1)
@@ -1143,7 +1174,11 @@ async function main() {
             const line = stage.steer({ p, n }, 1, 6)
             out = line.out
             side = line.side
-            while (points.length && Math.hypot(points[0][0] - out, points[0][1] - side) < 4) points.shift()
+            if (!from || Math.hypot(out - from[0], side - from[1]) >= 1) {
+              movedAt = performance.now()
+              from = [out, side]
+            } else if (!stopping && performance.now() - movedAt >= 5000) throw stall(line)
+            while (points.length && Math.hypot(points[0][0] - out, points[0][1] - side) < (following ? 3 : 4)) points.shift()
             if (!points.length) {
               if (enterFront !== null) stage.steer({ p, n }, enterFront ? -1 : 1, 9)
               else {
@@ -1155,11 +1190,11 @@ async function main() {
             }
             const [d, x] = points[0], along = d - out, across = x - side, distance = Math.hypot(along, across)
             const dx = (n[0] * along + n[2] * across) / distance, dz = (n[2] * along - n[0] * across) / distance
-            stage.steer({ p: [line.at.x, 0, line.at.z], n: [dx, 0, dz] }, 1, 6)
+            stage.steer({ p: [line.at.x, 0, line.at.z], n: [dx, 0, dz] }, 1, following ? 4.5 : 6)
           }
           throw new Error(`Drive stopped at ${out}, ${side} aiming for ${points[0] ?? 'the opening'}`)
         } finally { brake() }
-      }, { points, enterFront })
+      }, { points, enterFront, following })
       const cross = async (world, front, points = []) => {
         const leg = await drive(points, front)
         console.log(`DRIVE ${name} ${JSON.stringify(leg)}`)
@@ -1178,13 +1213,38 @@ async function main() {
         await drive([[-18, 0], [-34, 0]])
         await pictures('archipelago', -1)
         if (around) {
-          await drive([[-39, -6], [-35, -17], [-19, -24], [0, -25], [20, -24], [32, -16], [37, -5], [33, 0]])
+          await drive(await wayRound(), null, true)
           await pictures('archipelago', 1)
           await cross('ice', true)
         } else await cross('alpine', false, [[-39, -6], [-35, -15], [-24, -16], [-16, -10], [-10, -3]])
       } catch (error) { check(false, `${name}: ${error.message}`) }
       finally { await save(page, a => JSON.stringify(a)) }
     }
+  }
+
+  // Median row of the blue edge at the summit, foreground knoll and right hill in
+  // these two locked phone views. Several columns keep a single noisy texel out.
+  async function hillRows(build, distance) {
+    const { default: sharp } = await import('sharp')
+    const file = path.join(out, `faces-phone-${build}-front-${distance}m-still.png`)
+    const { data, info: { width, height } } = await sharp(file).removeAlpha().raw().toBuffer({ resolveWithObject: true })
+    const edge = (x, low, high) => {
+      const rows = []
+      for (let i = -5; i <= 5; i++) {
+        const col = Math.round(x * width / 515) + i
+        const blue = y => data[3 * (y * width + col) + 2]
+        let best = 0, row = NaN
+        for (let y = Math.round(low * height / 1143); y <= high * height / 1143; y++) {
+          const drop = blue(y - 2) - blue(y + 2)
+          if (drop > best) { best = drop; row = y }
+        }
+        if (best >= 8) rows.push(row)
+      }
+      if (rows.length < 6) throw Error(`No clear hill edge near column ${x} in ${file}`)
+      return rows.sort((a, b) => a - b)[Math.floor(rows.length / 2)]
+    }
+    return distance === 25 ? [edge(238, 465, 545), edge(272, 642, 699), edge(500, 565, 646)]
+      : [edge(238, 375, 465), edge(272, 580, 639), edge(500, 490, 575)]
   }
 
   /** Front on Alpine, with the same eye, planet, hour and quality in both builds. */
@@ -1223,6 +1283,18 @@ async function main() {
           console.log(`FACE ${frame} ${JSON.stringify(seen)}`)
           check(whole && seen.recipe === (sign > 0 ? 'archipelago' : 'desert') && seen.seed === (sign > 0 ? 8526 : 558900), `${frame} shows the expected planet`)
           if (phone) check(seen.width === (old ? 1024 : 704) && seen.height === (old ? 1292 : 888), `${frame} uses the requested painting size`)
+          if (phone && sign > 0) await page.evaluate(async name => {
+            const { params } = window.mira, stage = window.__stage
+            const id = 'arch.shimmer', saved = params.get(id).value
+            try {
+              params.set(id, 0)
+              await stage.frames(6)
+              const pool = window.mira.worldArch.view.pool
+              if (params.get(id).value !== 0 || pool.lean !== 0 || pool.mirror !== 0) throw Error('Shimmer did not turn off')
+              stage.wanted.push(name)
+              await stage.frames(4)
+            } finally { params.set(id, saved) }
+          }, frame + '-still')
         }
       }
       await save(page, a => JSON.stringify(a))
@@ -1231,6 +1303,11 @@ async function main() {
     if (phone) {
       try { await shoot((await serveBuild('before', process.env.OWN_BEFORE ?? 'a2dd59f3b254ddd0f292fb403fb794c22411f296')).url, true) }
       finally { for (const child of [...started]) await end(child) }
+      for (const d of [25, 9]) {
+        const before = await hillRows('before', d), now = await hillRows('now', d)
+        check(before.every((y, i) => Math.abs(y - now[i]) <= 2),
+          `Still phone at ${d} m, summit, knoll and right hill within 2 px. Rows before ${before}, now ${now}`)
+      }
     }
   }
 
