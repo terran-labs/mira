@@ -16,7 +16,7 @@ import { PUBLIC_EMPTY_MS, publicRoomAddress, type CreatedPublicWorld } from '../
 import { foldPublicSearch, PUBLIC_SEARCH_LIMIT, publicPlayerQuery } from '../shared/publicSearch'
 import {
   type Common, type EventName, type Extra, type Geo, type SessionRecord, cleanDevice, cleanFacts, cleanSession, commonOf, endRows,
-  NO_GEO, roomKind, sessionKind, sessionPaused, sessionSnapshot, startSession,
+  moderationRoomKind, NO_GEO, roomKind, sessionKind, sessionPaused, sessionSnapshot, startSession,
 } from './analytics'
 import { playerSearchHints } from './publicSearch'
 import { recipeIdForLook } from '../shared/recipes'
@@ -70,7 +70,7 @@ import {
   MODE_TAG,
   MAX_NAME_LENGTH,
   RENAME_INTERVAL_MS,
-  CLOSE_BUSY, CLOSE_ROOM_UNAVAILABLE, MAX_PLAYER_ID, MAX_ROOM_PLAYERS, MAX_EXTRA_ROOM_PARAMS, MAX_JSON_BYTES,
+  CLOSE_BUSY, CLOSE_FULL, CLOSE_ROOM_UNAVAILABLE, MAX_PLAYER_ID, MAX_ROOM_PLAYERS, MAX_EXTRA_ROOM_PARAMS, MAX_JSON_BYTES,
   PROTOCOL_VERSION,
   STATE_BYTES,
   type WireState,
@@ -1891,7 +1891,7 @@ export class Room {
       // An overflow public room ("lobby#2" or "public-alpine#2") names itself, for a client's one retry (full=).
       this.sendTo(peer, { type: 'error', message: 'room is full', ...(this.name.includes('#') ? { room: this.name } : {}) })
       this.pending.delete(peer)
-      peer.close(4001, 'full')
+      peer.close(CLOSE_FULL, 'full')
       return
     }
     this.pending.delete(peer)
@@ -3717,7 +3717,7 @@ export class Room {
   // Moderation: room mute, eject and banish, bot traits (shared/moderation.ts decides who)
   // -------------------------------------------------------------------------------------
 
-  private kind(): RoomKind { return roomKind(this.name) }
+  private kind(): RoomKind { return moderationRoomKind(this.name) }
   private moderator(p: Player): Moderator {
     return { id: p.info.id, host: p.info.id === this.host, ...(p.info.role === 'creator' ? { role: 'creator' as const } : {}), ...(p.info.bot ? { bot: true } : {}), ...(p.info.id === this.builderId() ? { builder: true } : {}) }
   }

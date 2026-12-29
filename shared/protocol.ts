@@ -50,6 +50,8 @@ export function cleanHornHz(value: unknown): number | null {
 export function releaseOf(value: string | null | undefined): string | null {
   return value ? (/^v?(\d{1,4}\.\d{1,4}\.\d{1,6})$/.exec(value.trim())?.[1] ?? null) : null
 }
+/** The room sends 'room is full' immediately before this close. */
+export const CLOSE_FULL = 4001
 /** Close code: this player's place was taken over by a newer connection with its secret. */
 export const CLOSE_REPLACED = 4003
 /**
