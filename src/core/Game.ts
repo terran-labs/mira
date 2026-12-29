@@ -21,6 +21,7 @@ import { groundGeneratedForVisit } from '../world/terrain/pbrTerrainPacks'
 import { installLongFrameRenderer } from './longFrameRenderer'
 import { installShaderModuleCache } from './shaderModuleCache'
 import { skyOwnVariables } from './skyVariables'
+import { mobileSeaWgsl } from './mobileSeaWgsl'
 import { installRenderPipelineCache } from './renderPipelineCache'
 import { installOpaqueShadowStrip } from './shadowNodeStrip'
 import { installLightingSkip } from './lightingSkip'
@@ -558,7 +559,12 @@ export class Game {
     installWebGPUWriteCoalescer(this.renderer)
     installUniformBufferSkip(this.renderer)
     installEmptyDrawSkip(this.renderer)
-    installShaderModuleCache(this.renderer, flashSwitches.skyVars0 ? undefined : skyOwnVariables)
+    const skyRewrite = !flashSwitches.skyVars0
+    installShaderModuleCache(this.renderer, (code, stage, name) => {
+      if (stage !== 'fragment') return code
+      if (name === 'sky-dome') return skyRewrite ? skyOwnVariables(code, stage, name) : code
+      return mobileSeaWgsl(code)
+    })
     installRenderPipelineCache(this.renderer)
     // Over the two caches: a request handed over at the tap and the entry's own are then one (#904).
     if (flashSwitches.tapPipes === null ? entryTapPipelines.value : flashSwitches.tapPipes === 1) {

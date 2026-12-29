@@ -8,7 +8,9 @@ import * as THREE from 'three/webgpu'
 import { uniform } from 'three/tsl'
 import { afterEach, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
-import { qualityProfile } from '../../src/core/quality'
+import { qualityLevel, qualityProfile } from '../../src/core/quality'
+import { mobileSeaWgsl } from '../../src/core/mobileSeaWgsl'
+import { createEnvironment } from '../../src/world/Environment'
 import { drain } from '../../src/core/sliced'
 import type { Game } from '../../src/core/Game'
 import type { Terrain } from '../../src/world/Terrain'
@@ -25,6 +27,7 @@ import { heightFog, weatherFog } from '../../src/world/weather/fog'
 import { sharedTerrain } from '../world/sharedTerrain'
 
 afterEach(() => {
+  params.set(qualityLevel.def.id, qualityLevel.def.default)
   params.set(qualityProfile.def.id, qualityProfile.def.default)
 })
 
@@ -32,7 +35,7 @@ function buildWithFog(
   mesh: THREE.Mesh,
   Builder: typeof THREE.WGSLNodeBuilder | typeof THREE.GLSLNodeBuilder,
   f16: boolean,
-  fog = true,
+  fog: 'haze' | 'sky' | false = 'haze',
 ): { vertex: string; fragment: string; song: boolean; least: boolean } {
   const renderer = new THREE.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
   Object.assign(renderer, { _bindings: undefined })
@@ -42,8 +45,9 @@ function buildWithFog(
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(), sky = new THREE.HemisphereLight()
   const haze = heightFog(uniform(new THREE.Color(0x6ea0cc)), uniform(0.0002))
   scene.fogNode = weatherFog(haze)
-  const game = { scene, camera } as unknown as Game
+  const game = { scene, camera, renderer: {}, worldDrawDue: () => false } as unknown as Game
   const terrain = { size: 2048, heightAt: () => -20, liquidKindAt: () => 'water' as const, liquidHeightAt: () => 0 } as unknown as Terrain
+  const env = fog === 'sky' ? createEnvironment(game, terrain) : null
   const underwater = new Underwater(game, terrain)
   scene.add(mesh, sky)
   try {
@@ -60,6 +64,7 @@ function buildWithFog(
   } finally {
     scene.remove(mesh)
     underwater.dispose()
+    env?.dispose?.()
   }
 }
 
@@ -105,6 +110,7 @@ describe('mobileSea cave sky-access darkening (#715, #724)', () => {
 
   it('binds Song Rings only on Tropic when travelling from Fire and back (#1089)', () => {
     params.set(qualityProfile.def.id, 1)
+    params.set(qualityLevel.def.id, 2)
     const world = (planet: string) => {
       applyPlanet(planet, 373048)
       params.set('world.seaKind', 1) // Show the water shader even on Fire.
@@ -135,6 +141,7 @@ describe('mobileSea cave sky-access darkening (#715, #724)', () => {
     try {
       const ocean = active(), fire = compile()
       expect(fire.song).toBe(false)
+      expect(mobileSeaWgsl(fire.fragment)).toBe(fire.fragment)
       expect(fire.fragment.length).toBeLessThanOrEqual(50_000)
       expect(water['singingOcean']).toBeUndefined()
       expect(water['singingRiver']).toBeUndefined()
@@ -154,6 +161,13 @@ describe('mobileSea cave sky-access darkening (#715, #724)', () => {
       expect(water['warmInlandMesh']!.material).toBe(water['newRiver'].material)
       for (const { mesh } of inland) expect(mesh.material).toBe(water['newRiver'].material)
       expect(tropic.song).toBe(true)
+      expect(tropic.fragment.length, 'Tropic phone sea with Song Rings (#1571)').toBeLessThanOrEqual(50_000)
+      // Include the fog banks, sun and atmosphere that a real visit binds.
+      const full = buildWithFog(new THREE.Mesh(water['apron']!.geometry, active()), THREE.WGSLNodeBuilder, true, 'sky')
+      expect(full.song).toBe(true)
+      const device = mobileSeaWgsl(full.fragment)
+      expect(device.length, 'Tropic phone sea with sky and Song Rings').toBeLessThanOrEqual(50_000)
+      console.log(`[Tropic sky] ${full.fragment.length} generated, ${device.length} sent to WebGPU`)
       expect(active().customProgramCacheKey()).not.toBe(ocean.customProgramCacheKey())
       console.log(`[mobile sea f16] Fire ${fire.fragment.length}, Tropic ${tropic.fragment.length} characters`)
 
