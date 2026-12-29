@@ -1,4 +1,4 @@
-import { Color, Vector3 } from 'three/webgpu'
+import { type BufferAttribute, Color, Vector3 } from 'three/webgpu'
 import { Camp, cos, path, PI, sin, V } from './objects/surface'
 import { DRUM, drumFeet } from './drumSite'
 import type { Detail, Ground } from './fire/hearth'
@@ -105,11 +105,11 @@ export function drumShape(ground: Ground, detail: Detail, mobile: boolean) {
   shell(c)
   const geometry = c.frame.geometry()
   geometry.rotateY(drumYaw).translate(DRUM.x, y, DRUM.z)
-  const p = geometry.getAttribute('position')
+  const p = geometry.getAttribute('position') as BufferAttribute
   const rest = Float32Array.from({ length: hide }, (_, i) => p.getY(i))
   const weights = Float32Array.from({ length: hide }, (_, i) =>
     Math.max(0, 1 - ((p.getX(i) - DRUM.x) ** 2 + (p.getZ(i) - DRUM.z) ** 2) / .61 ** 2))
-  let last = -1
+  let last = NaN
   function shake(age: number, force: number) {
     const t = age < .42 ? age : -1
     if (last === t) return
@@ -132,7 +132,7 @@ export function drumShape(ground: Ground, detail: Detail, mobile: boolean) {
     p.addUpdateRange(0, (hide + grains * 6) * 3)
     p.needsUpdate = true
   }
-  last = NaN
+
   shake(Infinity, 0)
   return { geometry, shake }
 }
