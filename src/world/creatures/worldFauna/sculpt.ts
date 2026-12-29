@@ -46,6 +46,8 @@ interface LoftOptions {
   /** Alternate sections for a bare part at middle distance. Only loft() reads these. Avoid sockets and shag,
    *  since moving a rim changes its join and changing the locks shifts the random stream for later parts. */
   middlePoints?: number[][]
+  /** Alternate limb sections for the far shape. The first ring still joins the body socket. */
+  farPoints?: number[][]
   steps?: number
   coat?: number
   grain?: number
@@ -289,7 +291,11 @@ export class Sculpt {
   limb(socket: Socket, points: number[][], paint: THREE.ColorRepresentation | Paint, options: LoftOptions = {}) {
     if (this.mobile && options.thin) thinParts(this.material, 'stroke')
     if (this.worn) return
-    for (const level of this.batch ? [0, 1, 2] : [0]) this.loftAt(level, points, paint, options, socket)
+    this.loftAt(0, points, paint, options, socket)
+    if (this.batch) {
+      this.loftAt(1, points, paint, options, socket)
+      this.loftAt(2, options.farPoints ?? points, paint, options, socket)
+    }
     this.b = this.builds[0]
   }
 
