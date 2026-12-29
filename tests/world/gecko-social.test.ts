@@ -7,7 +7,7 @@ import { socialSteps } from '../../src/world/terrain/mireFlora/geckoDance'
 import { fanCount } from '../../src/world/terrain/mireFlora/geckoCompany'
 import { geckoPalette, sculptGecko } from '../../src/world/terrain/mireFlora/geckoModel'
 import { neutral } from '../../src/world/terrain/mireFlora/geckoPoses'
-import { slidePoint, socialCues, socialShow, stairPoint } from '../../src/world/terrain/mireFlora/geckoSocial'
+import { slidePoint, socialCues, socialShow, stairPoint, type SocialArgs } from '../../src/world/terrain/mireFlora/geckoSocial'
 
 const palette = geckoPalette(true), batch = new FaunaBatch()
 const cast = Array.from({length:roles.length+fanCount(true)},()=>{
@@ -28,8 +28,8 @@ function clock(beat:number) {
   return { beat,elapsed,remaining,dj,next:(dj+1)%5,mix:Math.max(0,1-remaining/16) }
 }
 
-function play(beat:number,strength=0) {
-  socialShow({ steps:socialSteps(), clock:clock(beat), count:cast.length, player:{ x:1,z:1,strength }, perches, ground:()=>0,
+function play(beat:number,strength=0,rests:SocialArgs['perches']=perches) {
+  socialShow({ steps:socialSteps(), clock:clock(beat), count:cast.length, player:{ x:1,z:1,strength }, perches:rests, ground:()=>0,
     draw(i,m) {
       const body = cast[i]
       neutral(body)
@@ -137,5 +137,30 @@ it('takes diagonal steps on walls and ceilings with the other two pads stuck to 
     }
     expect(moved && stepped).toBe(true)
     expect(new Vector3(0,1,0).applyQuaternion(actor.root.quaternion).dot(normal)).toBeCloseTo(1)
+  }
+})
+
+it('plants the soles on the moving contact points of a curved wall',()=>{
+  const height = (z:number)=>5+.25*z*z
+  const wall = {
+    point:new Vector3(5,2,0),normal:new Vector3(-1,0,0),
+    project(p:Vector3,n?:Vector3) {
+      p.x=height(p.z)
+      n?.set(-1,0,.5*p.z).normalize()
+      return true
+    },
+  }
+  const actor = cast[cast.length-1]
+  for (let k=0;k<64;k++) {
+    play(k/8,0,[wall])
+    let planted=0
+    for (const {foot} of actor.legs) {
+      const sole=foot.localToWorld(new Vector3(0,-.026,0))
+      if (Math.abs(sole.x-height(sole.z))>1e-6) continue
+      const outward=new Vector3(-1,0,.5*sole.z).normalize()
+      expect(new Vector3(0,1,0).transformDirection(foot.matrixWorld).dot(outward)).toBeCloseTo(1)
+      planted++
+    }
+    expect(planted).toBeGreaterThanOrEqual(2)
   }
 })

@@ -38,8 +38,7 @@ export function tidalLight() {
     const wave = cos(phase.x.sub(radius.mul(1.14))).mul(.35).add(.65)
     const distance = p.xz.sub(splash.xy).length()
     const wake = distance.sub(splash.z).abs().mul(1.8).oneMinus().max(0).mul(splash.w)
-    const eddy = p.z.add(p.x.mul(.6)).mul(3.8).sub(phase.z)
-    const current = sin(eddy).mul(.32).add(.7).add(wake.mul(2)).add(phase.w)
+    const current = wake.mul(2).add(phase.w).add(.65)
     const energy = band.equal(voice.water).select(current,
       band.equal(voice.bass).select(spectrum.x,
       band.equal(voice.snap).select(spectrum.y,
@@ -52,7 +51,21 @@ export function tidalLight() {
     const glow = varying(base.add(lit))
     const pigment = attribute<'vec3'>('color','vec3')
     const light = mix(pigment,tint,.13)
-    mat.emissiveNode = light.mul(glow).mul(hotExposureNode())
+    // Evaluate the fine current after interpolation. Sampling its crests at
+    // the corners of the sheet turns every diagonal into a visible crease.
+    let emission = light.mul(glow)
+    if (glass) {
+      const q = varying(p)
+      const s = q.z.sub(q.y).sub(q.x.mul(.52))
+      const travel = s.mul(5).sub(phase.z.mul(3))
+      const curl = sin(q.z.mul(2.3).add(q.x.mul(3.7)).sub(phase.z))
+      const cross = q.x.add(q.z.sub(3).max(0).mul(.69)).mul(18).add(curl.mul(1.7))
+      const ribbons = cos(cross.add(sin(travel).mul(.76))).mul(.5).add(.5)
+      const foam = sin(travel.add(curl).add(cos(cross.mul(.47)))).mul(.5).add(.5)
+      const flow = ribbons.pow(5).mul(.37).add(foam.pow(4).mul(.24))
+      emission = emission.add(vec3(.32,.9,1).mul(flow).mul(varying(band.equal(voice.water).select(1,0))))
+    }
+    mat.emissiveNode = emission.mul(hotExposureNode())
     mat.maskNode = lodDitherKeep(uniform(1).onObjectUpdate(({object})=>Number(object?.userData.fade ?? 1)))
     if (glass) mat.opacityNode = channels.w
     // Standard node materials take the world's shared atmosphere fog hook,

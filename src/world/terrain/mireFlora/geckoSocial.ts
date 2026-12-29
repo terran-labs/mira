@@ -1,4 +1,4 @@
-import { Vector3 } from 'three/webgpu'
+import { Quaternion, Vector3 } from 'three/webgpu'
 import { booth, groove } from './geckoSocialBooth'
 import { pair } from './geckoSocialPair'
 import { dance, ease, frame, hit, place, reach, windowAt, type SocialArgs } from './geckoSocialRig'
@@ -14,7 +14,8 @@ export const socialCues = {
 
 const { cos, sin, PI, hypot } = Math
 const front = new Vector3(), up = new Vector3(), side = new Vector3(), scale = new Vector3()
-const point = new Vector3()
+const point = new Vector3(), toe = new Vector3(), normal = new Vector3()
+const vertical = new Vector3(0,1,0), tilt = new Quaternion()
 
 function hang({steps,clock,draw}:SocialArgs,i:number,perch:SocialArgs['perches'][number]) {
   // Face down the cave wall towards the circle. A ceiling directly over
@@ -30,6 +31,7 @@ function hang({steps,clock,draw}:SocialArgs,i:number,perch:SocialArgs['perches']
   const size = .66, along = -.27, across = i%2 ? .24 : -.24
   const travel = windowAt((clock.beat+2*i)%8,0,7,2)
   point.copy(perch.point).addScaledVector(front,along*travel).addScaledVector(side,across*travel)
+  perch.project?.(point)
   frame.makeBasis(front,up,side).scale(scale.setScalar(size)).setPosition(point)
   const actor = draw(i,frame,true)
   if (!actor) return
@@ -39,9 +41,17 @@ function hang({steps,clock,draw}:SocialArgs,i:number,perch:SocialArgs['perches']
   actor.neck.rotation.z += .38
   for (const leg of actor.legs) {
     const {delta,lift} = steps.stride(travel,leg.side*leg.end,3)
-    reach(actor,leg,(leg.end>0 ? .215 : -.365)+along*delta/size,
-      .026+.1*lift,leg.side*.336+across*delta/size)
-    leg.foot.rotation.z += leg.end*.31*lift
+    const x = (leg.end>0 ? .215 : -.365)+along*delta/size, z = leg.side*.336+across*delta/size
+    toe.copy(point).addScaledVector(front,x*size).addScaledVector(side,z*size)
+    // Stick the sole to its own face. Offset the wrist along that face's
+    // normal and undo the chest turn before pitching the pad.
+    if (perch.project?.(toe,normal)) {
+      toe.addScaledVector(normal,.026*size).sub(point).multiplyScalar(1/size)
+      reach(actor,leg,toe.dot(front),toe.dot(up)+.038*lift,toe.dot(side))
+      normal.set(normal.dot(front),normal.dot(up),normal.dot(side))
+      leg.foot.quaternion.multiply(tilt.setFromUnitVectors(vertical,normal))
+    } else reach(actor,leg,x,.026+.038*lift,z)
+    leg.foot.rotation.z += leg.end*.16*lift
   }
 }
 

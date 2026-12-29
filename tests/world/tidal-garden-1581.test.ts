@@ -5,6 +5,8 @@ import { roomSeconds, scores, djTime, pulse } from '../../src/audio/geckoJam'
 import { socialSteps } from '../../src/world/terrain/mireFlora/geckoDance'
 import { type Circle } from '../../src/world/terrain/mireFlora/geckoSites'
 import { Invitation, createTidalVenue } from '../../src/world/terrain/mireFlora/tidalVenue'
+import { drain } from '../../src/core/sliced'
+import { attachments } from '../../src/world/terrain/mireFlora/tidalRock'
 import { voice } from '../../src/world/terrain/mireFlora/tidalShapes'
 import { springCourse } from '../../src/world/terrain/mireFlora/tidalSpring'
 import { mossHz } from '../../src/world/terrain/mireFlora/tidalLight'
@@ -33,6 +35,26 @@ test('the runnel never climbs over a lip on its way to the sea',()=>{
   const path=springCourse((x,z)=>z>10 ? -3 : Math.sin(.3*x+z)*.36,-.9)
   expect(path.at(-1)!.y).toBeCloseTo(-.9)
   for (let i=1;i<path.length;i++) expect(path[i].y).toBeLessThan(path[i-1].y)
+})
+
+test('dancers, roots and the spring land on drawn rock and disappear when it is missing',()=>{
+  const site={x:2,y:1,z:4,tidal:{centreX:2,centreZ:4,dirX:-.6,dirZ:-.8}} as Circle
+  const shell = new Mesh(new BoxGeometry(30,12,34).translate(0,3,0).rotateY(Math.atan2(.6,.8)))
+  const {walls,roof,perches,source}=drain(attachments(site,shell))
+  expect(source?.point.z).toBeCloseTo(-17)
+  expect(walls.length && roof.length && perches.length).toBeGreaterThan(0)
+  for (const patch of [...walls,...roof,...perches]) {
+    const p = patch.point.clone().addScaledVector(patch.normal,.24)
+    p.z += .21
+    expect(patch.project(p)).toBe(true)
+    if (patch.normal.y<-.5) expect(p.y).toBeCloseTo(8)
+    else expect(Math.abs(p.x)).toBeCloseTo(15)
+    expect(p.dot(patch.normal)).toBeLessThan(0)
+  }
+  shell.geometry.translate(0,-40,0)
+  expect(drain(attachments(site,shell))).toEqual({walls:[],roof:[],perches:[],source:undefined})
+  shell.geometry.dispose()
+  shell.material.dispose()
 })
 
 test('the cave waits for both shader variants, switches rock and withdraws every translucent draw',async()=>{

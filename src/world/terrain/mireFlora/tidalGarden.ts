@@ -1,71 +1,56 @@
-import { Ray, Triangle, Vector3, type Mesh } from 'three/webgpu'
+import { type Vector3 } from 'three/webgpu'
 import { rng } from '../noise'
-import type { Circle } from './geckoSites'
-import { bracket, Tissue, v, voice, type Floor, type Surface } from './tidalShapes'
+import { bracket, Tissue, v, voice, type Floor } from './tidalShapes'
+import type { Contacts, Patch } from './tidalRock'
 
 const { sin, cos, PI } = Math
 const gold = 2.39996323
-export function shoreFrame(site: Circle) {
-  const { dirX: dx, dirZ: dz } = site.tidal!
-  const ground: Floor = (x,z) => site.ground(site.x-dz*x-dx*z,site.z+dx*x-dz*z)-site.y
-  return { yaw: Math.atan2(-dx,-dz), ground }
-}
 
-/** A single pass through the drawn cave. Cluster rays by longitudinal metre
- * so the silk, lichen, and sticky toes meet the same triangles the player sees.
- * Never keep the cave mesh alive after the close detail has been evicted. */
-export function* attachments(site: Circle, rock: Mesh) {
-  const cave = site.tidal!, yaw = shoreFrame(site).yaw
-  const up = v(0,1,0)
-  const requests = new Map<number, {ray: Ray; dest: Surface; best: number}[]>()
-  function ask(x: number, y: number, z: number, side = 0) {
-    const ray = new Ray(v(x,y,z),side ? v(side,0,0) : up)
-    const bucket = Math.floor(z)
-    const dest = { point:v(0,0,0), normal:v(0,0,0) }
-    if (!requests.has(bucket)) requests.set(bucket,[])
-    requests.get(bucket)!.push({ray,dest,best:Infinity})
-    return dest
-  }
-  const perches = [ask(0,2.2,0,-1),ask(1.25,2,-2),ask(0,3.7,-4,-1),ask(-2.5,2,1.6)]
-  const walls: Surface[] = [], roof: Surface[] = []
-  for (let i=0;i<18;i++) {
-    walls.push(ask(0,1.4+1.6*(1+sin(gold*i)),-8+i*.93,-1))
-    if (i%2) walls.push(ask(0,3.6+sin(i),-8+i*.87,1))
-  }
-  for (const [x,z] of [[-4,-3],[4,-5],[2,4],[-3,5],[6,1]]) {
-    for (let i=0;i<12;i++) roof.push(ask(x+.32*(i-6),2,z+.57*sin(.58*i)))
-  }
-  const { attributes:{position},index } = rock.geometry
-  const a = v(0,0,0), b = a.clone(), c = a.clone(), hit = a.clone()
-  const origin = v(cave.centreX-site.x,-site.y,cave.centreZ-site.z)
-  function read(p: Vector3, i: number) {
-    p.fromBufferAttribute(position,index ? index.getX(i) : i).add(origin).applyAxisAngle(up,-yaw)
-  }
-  for (let i=0,n=index?.count ?? position.count;i<n;i+=3) {
-    if (!(i%1536)) yield
-    read(a,i); read(b,i+1); read(c,i+2)
-    if (Math.max(a.y,b.y,c.y)<1) continue
-    const from=Math.max(-9,Math.floor(Math.min(a.z,b.z,c.z))), end=Math.min(9,Math.floor(Math.max(a.z,b.z,c.z)))
-    for (let k=from;k<=end;k++) {
-      const batch = requests.get(k)
-      if (!batch) continue
-      for (const query of batch) {
-        const {ray,dest} = query
-        if (!ray.intersectTriangle(a,b,c,false,hit)) continue
-        const d = hit.distanceToSquared(ray.origin)
-        if (d>=query.best) continue
-        query.best = d
-        dest.point.copy(hit)
-        Triangle.getNormal(a,b,c,dest.normal)
-        if (dest.normal.dot(ray.direction)>0) dest.normal.negate()
-      }
+/** A scalloped mat follows the local relief. Its rim curls back into
+ * stone. Recess the centre under a dancer so pads still touch rock. */
+function lichen(out:Tissue, rock:Patch, radius:number, seed:number, perch=false) {
+  const {point,normal} = rock
+  const u = Math.abs(normal.y)>.8 ? v(1,0,0) : v(0,1,0)
+  u.projectOnPlane(normal).normalize()
+  const w = u.clone().cross(normal)
+  const small = radius<.7
+  const n = small ? 4 : perch ? 10 : 6
+  const p=point.clone()
+  out.rings(small ? out.sample(10,7) : out.sample(perch ? 42 : 24,14),n+1,(j,a)=>{
+    const f = 1-j/n
+    const lobes = .12*sin(5*a+seed)+.07*cos(9*a)+.065*sin(3*a-seed)
+    const r = radius*(.003+f*(1+lobes*f))
+    p.copy(point).addScaledVector(u,r*cos(a)).addScaledVector(w,r*sin(a))
+    const found = rock.project(p)
+    const ridges = .5+.31*sin(16*f+3*a+seed)+.19*cos(12*a+seed)
+    const h = perch && r<.74 ? .006 : .028+.073*ridges
+    if (!found) p.lerp(point,.48)
+    p.addScaledVector(normal,!j || !found ? -.14 : h)
+    const colour = j===0 ? 0x172529 : small ? (j===1 ? 0x234552 : 0x4e989e)
+      : perch ? (f>.52 ? 0x28675b : 0x749681) : (ridges>.61 ? 0x66934c : 0x356340)
+    out.vertex(p,colour,(.22+.36*ridges)*(1-f*f)*(perch ? 1.45 : .84),voice.moss)
+  })
+
+  if (small) return
+  // Each tendril has a velvet root underneath a thin luminous vein.
+  // Stop at holes or abrupt folds instead of bridging empty space.
+  for (let arm=0;arm<(perch ? 9 : 4);arm++) {
+    const path:Vector3[] = []
+    const n = out.sample(12,7)
+    for (let k=0;k<=n;k++) {
+      const t=k/n, r=perch ? .76+t*.57 : .05+t*.96
+      const a=seed+arm*gold+.19*sin(5*t+arm)+.26*t
+      const q=point.clone().addScaledVector(u,r*cos(a)).addScaledVector(w,r*sin(a))
+      if (!rock.project(q) || (k && path[k-1].distanceTo(q)>.34)) break
+      path.push(q)
     }
+    if (path.length<3) continue
+    for (const [j,q] of path.entries()) q.addScaledVector(normal,j===0 || j===path.length-1 ? -.13 : .064)
+    out.stem(path,.028,0x61985b,0x8de7a2,.63,voice.moss,0,1,.22)
+    for (const q of path) q.addScaledVector(normal,-.093)
+    out.stem(path,.124,0x324c35,0x448652,.18,voice.moss,0,1,.31)
   }
-  const found = (s: Surface) => s.normal.lengthSq()>.9
-  return { perches:perches.filter(found), walls:walls.filter(found), roof:roof.filter(found) }
 }
-
-export type Contacts = ReturnType<typeof attachments> extends Generator<unknown,infer T> ? T : never
 
 /** Coloured bands are separate tissues on one smooth taper. The base listens
  * to the belly singers and the opal-like cap picks up the short clicks. */
@@ -83,13 +68,20 @@ function pipe(out: Tissue, base: Vector3, height: number, angle: number) {
 }
 
 function* gardens(solid: Tissue, glass: Tissue, contacts: Contacts, ground: Floor, seed: number) {
-  for (const [i,{point,normal}] of contacts.roof.entries()) {
+  for (const [i,patch] of contacts.perches.entries()) {
+    lichen(solid,patch,1.41,i*gold,true)
+    yield
+  }
+  for (const [i,patch] of contacts.roof.entries()) {
+    const {point,normal}=patch
     const random = rng((seed ^ 1581)+i*149)
-    const top = point.clone().addScaledVector(normal,-.08)
+    const top = point.clone().addScaledVector(normal,-.18)
     const height = Math.min(top.y-2.7,1.1+random()*2.85)
     if (height<.5) continue
+    const heavy = i%12===0 || i%12===10
+    lichen(solid,patch,heavy ? .54 : .32,i*gold)
     const path = Array.from({length:7},(_,j)=>top.clone().add(v(.078*sin(i+j*.55)*j/6,-height*j/6,.03*j/6)))
-    glass.stem(path,.015,0x9dbaaf,0x52b9e7,.94,voice.silk,.12,.54,.45)
+    glass.stem(path,heavy ? .044 : .019,0x9dbaaf,0x52b9e7,.94,voice.silk,.12,.54,.45)
     for (let j=solid.near ? 2 : 3;j<=6;j+=solid.near ? 2 : 3) {
       solid.pearl(path[j],j===6 ? .046 : .021, j%4 ? 0x33dcff : 0x609dff,2.4+random(),voice.silk,.12*j/6,1.46)
     }
@@ -98,44 +90,30 @@ function* gardens(solid: Tissue, glass: Tissue, contacts: Contacts, ground: Floo
       const bell = path[6]
       bracket(solid,bell,.44,.39,.47,voice.snap,true)
       for (let k=0;k<7;k++) {
-        const p = bell.clone().add(v(.29*cos(k*gold),-.21,.29*sin(k*gold)))
+        const p = bell.clone().add(v(.28*cos(k*gold),-.094,.28*sin(k*gold)))
         const q = p.clone().add(v(.1*sin(k),-.34-random()*.53,.07))
-        glass.stem([p,q],.028,0xfb8156,0xffb273,.42,voice.silk,.12,.63)
-        solid.pearl(q,.057,0xffce75,1.78,voice.silk,.12)
+        glass.stem([p,p.clone().lerp(q,.48).add(v(.032,0,-.02)),q],.028,0xfb8156,0xffb273,.42,voice.silk,.18,.63,.54,.12)
+        solid.pearl(q,.057,0xffce75,1.78,voice.silk,.18)
       }
     }
     yield
   }
   let organs = 0
-  for (const [i,{point,normal}] of contacts.walls.entries()) {
+  for (const [i,patch] of contacts.walls.entries()) {
     const random = rng((seed ^ 1581)+i*281)
-    const p = point.clone().addScaledVector(normal,-.09)
-    const tangent = v(-normal.z,0,normal.x).normalize()
-    if (i%3!==1) {
-      const r=.46+.67*random()
-      bracket(solid,p,r,.38,r*.81,voice.snap)
-    }
-    // Branch across the stone in the plane of each triangle. The thicker
-    // velvet stays behind the vein and catches its light along the edge.
-    const vertical = normal.clone().cross(tangent).normalize()
-    const at = (x:number,y:number,d:number) => point.clone().addScaledVector(normal,d)
-      .addScaledVector(vertical,y).addScaledVector(tangent,x)
-    for (let arm=0;arm<3;arm++) {
-      const angle = arm*2.09+i*gold
-      const vine = []
-      for (let j=0;j<9;j++) {
-        const t = .133*j
-        const a = angle+.23*sin(j*.74+i)+.14*t
-        const q=at(t*cos(a),t*sin(a),.065)
-        vine.push(q)
-        if (j===3 || j===6) {
-          const leaf=at(t*cos(a)+.14*sin(a),t*sin(a)-.14*cos(a),.08)
-          solid.stem([q,leaf],.044,0x509633,0xbfff70,.56,voice.moss)
-        }
+    const {point,normal}=patch
+    const p=point.clone().addScaledVector(normal,-.19)
+    if (!contacts.perches.some(s=>s.point.distanceTo(point)<1.26)) {
+      lichen(solid,patch,1.09,i*gold)
+      if (i%3!==1) {
+        const r=.54+.6*random()
+        // Bury the back of the fan and grow a thick heel into the wall.
+        const heel=point.clone().addScaledVector(normal,.14)
+        heel.y-=.17
+        solid.stem([p.clone().addScaledVector(normal,-.12),heel,heel.clone().addScaledVector(normal,.2)],
+          .32,0x775337,0xb8603c,.15,voice.moss,0,1,.29)
+        bracket(solid,p,r,.38,r*.81,voice.snap)
       }
-      solid.stem(vine,.042,0x4e9741,0x7dffbe,.91,voice.moss,0,1,.43)
-      for (const q of vine) q.addScaledVector(normal,-.135)
-      solid.stem(vine,.194,0x315832,0x70af3b,.29,voice.moss,0,1,.55)
     }
     // The rays interleave both walls. Count clusters on the left bank
     // only, so a missing or additional right bank ray cannot silence them.

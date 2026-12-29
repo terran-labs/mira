@@ -42,7 +42,7 @@ export class Tissue {
   /** Tapered stem with a transported cross section. Keep the same winding
    * even when the stem turns from the wall towards the ceiling. */
   stem(path: Vector3[], radius: number, base: number, tip: number, light: number,
-    band: number, bend = 0, alpha = 1, taper = .18) {
+    band: number, bend = 0, alpha = 1, taper = .18, rootBend = 0) {
     const axis = v(0,0,0), across = v(1,0,0), along = v(0,0,0), p = v(0,0,0)
     const last = path.length-1
     this.rings(this.sample(7,4),path.length,(j,a) => {
@@ -54,7 +54,7 @@ export class Tissue {
       }
       const u = j/last, r = radius*(1-u*(1-taper))
       p.copy(path[j]).addScaledVector(across,r*cos(a)).addScaledVector(along,r*sin(a))
-      this.vertex(p,u<.58 ? base : tip,light*(.13+.87*u*u),band,bend*u,alpha)
+      this.vertex(p,u<.58 ? base : tip,light*(.13+.87*u*u),band,rootBend+(bend-rootBend)*u,alpha)
     })
   }
   pearl(c: Vector3, r: number, colour: number, light: number, band: number, bend = 0, aspect = 1) {
@@ -119,7 +119,7 @@ export function bracket(out: Tissue, centre: Vector3, x: number, y: number, z: n
     const d = r*(1+ripple+(j<4 ? .023*fold : 0))
     const rise = h + (j<4 ? .09*fold*r : 0) + ripple*r + (bell ? .42*(1-r*r) : 0)
     out.vertex(v(centre.x+x*d*cos(a),centre.y+y*rise,centre.z+z*d*sin(a)),tint,
-      glow*(j<4 ? .65+.35*fold : 1),band,bell ? .07 : 0)
+      glow*(j<4 ? .65+.35*fold : 1),band,bell ? .12 : 0)
   })
 }
 

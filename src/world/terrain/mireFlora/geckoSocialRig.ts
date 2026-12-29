@@ -7,7 +7,7 @@ export interface SocialArgs {
   clock: { dj:number; next:number; beat:number; mix:number; elapsed:number; remaining:number }
   count: number
   player: { x:number; z:number; strength:number }
-  perches: readonly { point:Vector3; normal:Vector3 }[]
+  perches: readonly { point:Vector3; normal:Vector3; project?(p:Vector3,n?:Vector3):boolean }[]
   ground: (x:number,z:number) => number
   /** Consume the scratch matrix here. Return perform's neutral dancer. */
   draw: (i:number,local:Matrix4,airborne:boolean) => GeckoActor | undefined

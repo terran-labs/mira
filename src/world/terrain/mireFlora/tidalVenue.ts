@@ -9,7 +9,8 @@ import { lodFadeValue } from '../../lod/lodFadeNode'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { worldPeople } from '../../people'
 import { headlightsEnabled } from '../../../vehicles/effects/headlights'
-import { attachments, garden, shoreFrame, type Contacts } from './tidalGarden'
+import { attachments, shoreFrame, type Contacts } from './tidalRock'
+import { garden } from './tidalGarden'
 import { Tissue, pulpit } from './tidalShapes'
 import { spring } from './tidalSpring'
 import { tidalLight } from './tidalLight'
@@ -79,7 +80,7 @@ export function createTidalVenue(site: Circle, game: Game, caves: Watch, seed: n
       const mobile=resolvedQualityProfile()==='mobile'
       const solid = new Tissue(near,mobile), glass = new Tissue(near,mobile)
       yield* pulpit(solid,ground)
-      yield* spring(solid,glass,ground,sea)
+      yield* spring(solid,glass,ground,sea,contacts.source)
       yield* garden(solid,glass,contacts,ground,sea,seed)
       for (const tissue of [solid,glass]) {
         const clear = tissue===glass
