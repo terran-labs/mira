@@ -1,17 +1,16 @@
 import { ARES_PALETTE } from '../aresRailhead'
-import type { ArchMaterialRole, SpaceBasePlan } from '../grammar'
+import type { ArchMaterialRole as Role, SpaceBasePlan } from '../grammar'
 import { buildSpaceBaseGeometry, type BaseDetail } from '../meshBuilder'
+import { colonyRoads, roadY, spiralRoad, type Ground, type Point } from './roads'
 
 export type ColonyLook = 'glass' | 'canyon' | 'spokes'
-type Point = [number, number, number]
+export type Detail = 'near' | 'middle' | 'far'
 type Builder = Parameters<BaseDetail>[0]
-type Role = ArchMaterialRole
-type Ground = (x: number, z: number) => number
 const tau = 2 * Math.PI
 const storey = 3.2
 
 export const landmarks: Record<ColonyLook, Point> = {
-  glass: [-29, 149, -36], canyon: [0, 144, 38], spokes: [0, 151, 0],
+  glass: [-34,104,-58], canyon: [0,98,38], spokes: [0,151,0],
 }
 
 const spin = (angle: number, x: number, z: number): [number, number] =>
@@ -24,7 +23,9 @@ function point(x: number, z: number, angle: number) {
   }
 }
 
-function buildingKit(m: Builder, ground: Ground) {
+function buildingKit(m: Builder, ground: Ground, detail: Detail) {
+  const near = detail === 'near', far = detail === 'far'
+  const sides = near ? 24 : far ? 10 : 16
   function block(role: Role, x: number, y: number, z: number, width: number, height: number, depth: number, angle = 0) {
     const p = point(x, z, angle)
     const w = width / 2, d = depth / 2
@@ -34,7 +35,7 @@ function buildingKit(m: Builder, ground: Ground) {
     m.addQuad(role, a[3], a[2], a[1], a[0])
     for (let i = 0; i < 4; i++) {
       const j = (i + 1) % 4
-      m.addQuad(role, a[i], a[j], b[j], b[i])
+      m.addQuad(role, a[i], a[j], b[j], b[i], true)
     }
   }
 
@@ -47,261 +48,367 @@ function buildingKit(m: Builder, ground: Ground) {
     }
     const bottom = Math.min(...samples) - 3
     const y = Math.round(Math.min(Math.max(...samples), ground(x,z)+5)) + 1 + lift
-    block('accent',x,bottom,z,w,y-bottom,d,angle)
+    block('soil',x,bottom,z,w,y-bottom,d,angle)
     return y
   }
 
-  function homes(x: number, y: number, z: number, w: number, d: number, floors: number, angle = 0) {
-    const p = point(x,z,angle)
-    block('shell',x,y,z,w,storey*floors,d,angle)
-    for (let i = 0; i < floors; i++) {
-      const h = y + i*storey + 0.8
-      for (const side of [-1,1]) {
-        const v = (d/2+0.04)*side
-        m.addQuad('trim',p(-w*0.45,h,v),p(w*0.45,h,v),p(w*0.45,h+1.65,v),p(-w*0.45,h+1.65,v))
-        const u = (w/2+0.04)*side
-        m.addQuad('trim',p(u,h,-d*0.4),p(u,h,d*0.4),p(u,h+1.65,d*0.4),p(u,h+1.65,-d*0.4))
+  // The long faces stay planar for their inset windows. Only the narrow
+  // corner panels turn, then the last shoulder rolls back under the roof.
+  function shell(x: number, y: number, z: number, w: number, d: number, h: number, a: number, role: Role) {
+    const p = point(x,z,a)
+    const radius = Math.min(2.7,w*0.17,d*0.17)
+    const n = near ? 4 : far ? 1 : 2
+    const profile = (height: number, trim: number) => {
+      const ring: Point[] = []
+      for (let k = 0; k < 4; k++) {
+        const u = (k === 0 || k === 3 ? 1 : -1)*(w/2-radius)
+        const v = (k < 2 ? 1 : -1)*(d/2-radius)
+        for (let j = 0; j <= n; j++) {
+          const angle = (k+j/n)*tau/4
+          ring.push(p(u+(radius-trim)*Math.cos(angle),height,v+(radius-trim)*Math.sin(angle)))
+        }
       }
-      if (i % 3 === 1) block('shell',x,h-0.75,z,w+1.4,0.4,d+1.4,angle)
+      return ring
+    }
+    const base = profile(y,0), rim = profile(y+h-0.48,0), roof = profile(y+h,0.57)
+    const center = p(0,y+h,0)
+    for (let i=0; i<base.length; i++) {
+      const j = (i+1)%base.length
+      m.addQuad(role,base[i],rim[i],rim[j],base[j],true)
+      m.addQuad('shell',rim[i],roof[i],roof[j],rim[j])
+      m.addTri('shell',center,roof[j],roof[i])
     }
   }
 
-  function canopy(x: number, y: number, z: number, radius: number, rise: number) {
-    const n = 28, levels = 6
+  function homes(x: number, y: number, z: number, w: number, d: number, floors: number, angle = 0) {
+    const key = Math.abs(Math.round(x*17+z*23+y*31))
+    const h = floors*storey
+    const p = point(x,z,angle)
+    shell(x,y,z,w,d,h,angle,key%4 === 0 ? 'accent' : 'shell')
+    for (let side = 0; side < 4; side++) {
+      const span = (side%2 ? d : w)/2, edge = (side%2 ? w : d)/2
+      const along = (u: number, v: number, offset: number): Point => {
+        const [a,b] = spin(side*tau/4,u,edge+offset)
+        return p(a,y+v,b)
+      }
+      function panel(role: Role, u: number, v: number, width: number, height: number, depth: number) {
+        m.addQuad(role, along(u,v,depth),along(u+width,v,depth),along(u+width,v+height,depth),along(u,v+height,depth))
+      }
+      const width = span*1.26
+      if (near) {
+        for (let u = -width/2; u <= width/2; u += 3.4) panel('deck',u,0,0.037,h-0.5,0.018)
+        panel('soil',-width/2,0,width,0.34,0.025)
+      }
+      if (side === 2 && key%3 !== 0) continue
+      if ((key+side)%5 === 0 && floors >= 3) {
+        // A glazed winter garden covers just one bay of this face.
+        panel('trim',-width*0.48,0.6,width*0.96,h-1.4,0.05)
+        for (let k = 0; k < floors; k++) {
+          panel(k%3 ? 'foliage' : 'glow', -width*0.4,k*storey+1,width*0.8,0.7,0.11)
+          panel('accent',-width*0.49,k*storey+0.7,width*0.98,0.22,0.32)
+        }
+        panel('glass',-width*0.5,0.45,width,h-1,0.42)
+        continue
+      }
+      for (let k = 0; k < floors; k++) {
+        const row = (key+side*7+k*13)%17
+        if (row === 1 || row === 6) continue
+        const v = k*storey+1.02
+        const u = -0.5*width + (row%3)*width*0.075
+        const len = width*(0.57+(row%4)*0.085)
+        panel('trim',u,v,len,1.15,0.07)
+        const panes = near ? Math.max(2,Math.floor(len/2.1)) : far ? 1 : 2
+        for (let j = 0; j < panes; j++) {
+          if ((row+3*j)%7 >= 4) continue
+          panel((row+j)%7 === 2 ? 'blossom' : 'glow',u+j*len/panes+0.16,v+0.17,len/panes-0.32,0.76,0.086)
+        }
+        if (near) {
+          m.addQuad('accent',along(u,v+1.16,0),along(u+len,v+1.16,0),along(u+len,v+1.09,0.25),along(u,v+1.09,0.25))
+          if (row%4 === 0) panel('glass',u,v,len,1.16,0.22)
+        }
+      }
+    }
+    if (near && w>9 && d>9) {
+      block('accent',x,y+h,z,w*0.4,0.46,d*0.5,angle)
+      block('trim',x,y+h+0.45,z,w*0.34,0.05,d*0.41,angle)
+    }
+  }
+
+  function court(x: number, y: number, z: number, r: number) {
+    m.addCylinder('foliage',x,y,z,r,r,0.5,sides)
+    const count = r>6 ? 6 : 3
+    for (let i = 0; i < count; i++) {
+      const [u,v] = spin(i*tau/count,0,r*0.5)
+      const h = Math.min(r,7)*(0.52+0.14*(i%4))
+      const top: Point = [x+u,y+h,z+v]
+      m.addBeam('soil',[x+u,y,z+v],top,0.22)
+      const leaves = near ? 16 : far ? 4 : 8
+      for (let j=0; j<leaves; j++) {
+        const a = j*2.4+i, length = h*(0.43+0.04*(j%5))
+        const p = point(x+u,z+v,a)
+        const left = p(-0.24*length,y+h*1.26,length*0.56)
+        const right = p(0.24*length,y+h*1.26,length*0.56)
+        const tip = p(0,y+h*(1.03+0.12*(j%3)),length)
+        m.addTri('foliage',top,left,right)
+        m.addTri('foliage',right,left,tip)
+      }
+      m.addBeam(i%2 ? 'blossom' : 'glow',[x+u,y+0.6,z+v],[x+u,y+1.2,z+v],0.3)
+    }
+  }
+
+  function canopy(x: number, y: number, z: number, radius: number, rise: number, street = false) {
+    const n = radius>45 ? near ? 56 : 36 : near ? 32 : 20
+    const levels = n/4
     const at = (i: number, j: number): Point => {
       const a = (i + (j%2)*0.5) * tau/n, t = j*tau/(4*levels)
       const r = radius*Math.cos(t)
       return [x + r*Math.cos(a), y + rise*Math.sin(t), z + r*Math.sin(a)]
     }
+    const crown: Point = [x,y+rise,z]
     for (let i = 0; i < n; i++) {
       for (let j = 0; j < levels; j++) {
-        const a = at(i,j), b = at(i+1,j), c = at(i,j+1), d = at(i+1,j+1)
+        const a = at(i,j), b = at(i+1,j)
+        const c = j+1 === levels ? crown : at(i+(j%2),j+1)
+        const d = at(i+1,j+1)
         m.addTri('glass',a,c,b)
-        if (j < levels-1) m.addTri('glass',b,c,d)
-        m.addBeam('shell',a,b,0.24)
-        m.addBeam('shell',a,c,0.24)
-        if (j < levels-1) m.addBeam('shell',b,c,0.18)
+        if (j < levels-1) m.addTri('glass',j%2 ? a : b,at(i,j+1),d)
+        m.addBeam('shell',a,b,radius>45 ? 0.24 : 0.145)
+        if (j%2) m.addBeam('shell',a,d,0.21)
+        else m.addBeam('shell',b,c,0.21)
+        if (!far) m.addBeam('accent',a,at(i,j+1),0.14)
       }
-      const foot = at(i,0)
-      if (Math.abs(foot[0]) > 9.6 && Math.abs(foot[2]) > 9.6) {
-        m.addCylinder('shell',foot[0],ground(foot[0],foot[2])-1,foot[2],0.8,0.6,y-ground(foot[0],foot[2])+1,6)
-      }
+      const a = at(i,0), b = at(i+1,0)
+      const foot = (v: Point): Point => [v[0],ground(v[0],v[2])-1,v[2]]
+      if (street && [a,b].some(q => Math.min(Math.abs(q[0]),Math.abs(q[2])) < 10.5)) continue
+      m.addQuad('glass',foot(a),a,b,foot(b))
+      m.addBeam('shell',foot(a),a,0.54)
+      m.addBeam(i%3 ? 'glow' : 'blossom',a,b,0.26)
     }
-    m.addTorusRing('shell',x,y,z,radius,0.65,48,5)
+    m.addTorusRing('shell',x,y,z,radius,0.64,n,5)
+    m.addCylinder('accent',x,y+rise-0.5,z,radius*0.11,radius*0.09,0.94,sides)
+    m.addTorusRing('glow',x,y+rise+0.2,z,radius*0.103,0.25,sides,4)
   }
-
-  function court(x: number, y: number, z: number, r: number) {
-    m.addCylinder('foliage',x,y,z,r,r,0.6,12)
-    for (let i = 0; i < 7; i++) {
-      const [u,v] = spin(i*tau/7,0,r*0.57)
-      m.addCylinder('foliage',x+u,y+0.55,z+v,r*0.34,r*0.15,2+i%3,7)
-    }
-  }
-
-  return { block, terrace, homes, canopy, court, m, ground }
+  return { block, terrace, homes, canopy, court, m, ground, near, far, sides, shell }
 }
 
 type Kit = ReturnType<typeof buildingKit>
 
-function glassCity({ block, homes, canopy, court, terrace, m, ground }: Kit) {
-  // The big hall straddles a pair of open avenues. Smaller gardens share
-  // the eastern and western housing courts, on their own ground levels.
-  canopy(0, 16, 0, 38, 23)
-  for (const side of [-1,1]) {
-    const y = terrace(side*56,39,39,39,0)
-    canopy(side*56,y+3,39,19,12)
-    court(side*56,y,39,15)
-    for (const sign of [-1,1]) {
-      const x = side*18, z = sign*18
-      court(x,terrace(x,z,16,16,0),z,7.6)
+function glassCity({block,homes,canopy,court,terrace,m,ground,sides}: Kit) {
+  canopy(0,24,0,54,47,true)
+  for (const sign of [-1,1]) {
+    const y = terrace(sign*67,37,33,33,0)
+    canopy(sign*67,y+5,37,16,10)
+    court(sign*67,y,37,14)
+    for (const side of [-1,1]) {
+      const x = side*25, z = sign*25
+      const level = terrace(x,z,26,26,0)
+      homes(x,level,z,23,22,3)
+      court(x,level+3*storey,z,10)
+      court(side*17,terrace(side*17,sign*43,12,11,0),sign*43,5)
     }
-    for (let i = 0; i < 4; i++) {
-      const x = side*(16+i*13), z = 70 + 5*(i%2)
-      homes(x,terrace(x,z,13,15,0),z,12,14,2+((i+1)%3))
+    for (let i=0; i<4; i++) {
+      const x = sign*(18+i*14), z = 70+6*(i%2)
+      homes(x,terrace(x,z,14,16,0),z,13,15,2+((i+1)%3))
     }
   }
-  for (const [x,z,floors,w] of [[-29,-36,45,29],[20,-48,31,21],[56,-34,18,24],[-63,-22,15,20],
-    [-55,-64,10,23],[39,-72,8,19],[-21,-76,12,19]]) {
-    let y = terrace(x,z,w+2,24,0), depth = 22
+  for (const [x,z,floors,w] of [[-34,-58,30,27],[29,-65,20,26],[67,-26,13,24],[-68,-25,10,23]]) {
+    let y = terrace(x,z,w+2,24,0)
     for (let i = 0; i < floors; i += 6) {
-      const count = Math.min(floors-i,6), width = w-i*0.38
+      const count = Math.min(floors-i,6), width = w-i*0.4, depth = 22-i*0.35
       homes(x,y,z,width,depth,count)
       y += count*storey
-      block('shell',x,y-0.4,z,width+2.2,0.7,depth+2)
-      depth -= 1.8
+      block('accent',x,y-0.37,z,width+1.8,0.44,depth+1.8)
+      court(x+width*0.29,y,z+depth*0.4,2)
+      y += 0.07
     }
-    block('trim',x,y,z,w*0.38,2.8,depth*0.7)
-  }
-  for (const s of [-1,1]) {
-    block('deck',s*43,16,-31,36,3,5,s*0.24)
-    for (const x of [49,63,77]) {
-      const y = ground(s*x,0)-2
-      m.addBeam('shell',[s*x,y,-9],[s*x,16,-9],0.8)
-      m.addBeam('shell',[s*x,y,9],[s*x,16,9],0.8)
-      block('shell',s*x,16,0,13,1.4,19)
-    }
+    m.addCylinder('trim',x,y,z,5,4,3,sides)
+    m.addTorusRing('glow',x,y+2.6,z,4.4,0.36,sides,5)
+    m.addCylinder('shell',x,y+2,z,0.62,0.3,10,8)
+    m.addCylinder('blossom',x,y+12,z,0.45,0.45,1,8)
   }
 }
 
-function canyonCity({ m, block, terrace, homes, canopy, court, ground }: Kit, cliffAngle: number) {
-  // The gate faces the exit from the landing canyon. Each half is a stack
-  // of homes. The high bridge spans the two stacks above an open road.
+function canyonCity({ m,block,terrace,homes,canopy,court,ground,near }: Kit, cliffAngle: number) {
   const [,top,z] = landmarks.canyon
+  // Each bank leans in by a metre per terrace, bringing the two gardens together.
   for (const side of [-1,1]) {
-    const x = 21*side
-    const y = terrace(x,z,22,26,0)
-    homes(x,y,z,20,24,Math.round((top-14-y)/storey))
-    block('shell',x,top-17,z,19,17,21)
-    homes(x,top-15,z,20,22,4)
-    block('deck',side*24,top,z,7,5,12)
+    const low = terrace(25*side,z,24,28,0)
+    const count = Math.round((top-low)/storey)
+    const base = top-count*storey
+    block('soil',25*side,low-3,z,23,base-low+3,27)
+    for (let i=0; i<count; i+=5) {
+      const x = side*(25-i*0.27), y = base+i*storey
+      const floors = Math.min(5,count-i)
+      homes(x,y,z,21-i*0.21,24-i*0.28,floors)
+      const roof = y+floors*storey
+      if (i >= 5) {
+        const u = x-side*9
+        block('accent',u,roof-0.7,z,10,0.7,16)
+        court(u-side*2,roof,z,3.5)
+      }
+      if (i+5>=count) {
+        court(x,top,z,6)
+        canopy(x,top+3,z,7,4)
+      }
+    }
   }
-  homes(0,top-20,z,62,18,4)
-  block('deck',0,top-21,z,64,1.5,20)
-  block('shell',0,26,z,34,3,8)
-  // Trace the foot of the real wall. Each row steps down towards town.
-  for (let i = -5; i <= 5; i++) {
-    const a = cliffAngle + i*0.137
-    let r = 80
-    while (r < 149 && ground(...spin(a,0,r)) < 21) r += 2
-    if (r >= 149) continue
-    for (let j = 0; j < 4; j++) {
-      const radius = r - 5 - j*12
+  homes(0,top-14,z,30,15,3)
+  block('glow',0,top-14.4,z,30,0.4,14)
+  homes(0,30,z,35,8,1)
+  // Fan terraces out against the first rise of real rock. Leave room for the cross street.
+  for (let i=-7; i<=7; i++) {
+    const a = cliffAngle+i*0.117
+    let r = 78
+    while (r<149 && ground(...spin(a,0,r)) < 21) r+=2
+    if (r>=149 && Math.abs(i)>4) continue
+    r = Math.min(124,r)
+    for (let j=0;j<3;j++) {
+      const radius = r-6-j*13
       const [x,z] = spin(a,0,radius)
-      if (Math.abs(x)<10 || Math.abs(x)<33 && Math.abs(z-38)<21) continue
-      const w = Math.max(8,0.135*radius)
-      const y = terrace(x,z,w,12,a,Math.max(0,3-j)*3)
-      homes(x,y,z,w-0.4,11.7,3+(3-j)*3+Math.abs(i)%3,a)
-      const p = point(x,z,a)
-      for (let k = 0; k < 12; k++) {
-        const [u,h,v] = p(w/2-1,y-k*0.24,-6-k*0.35)
-        block('deck',u,h-0.24,v,2,0.24,0.36,a)
+      if (Math.abs(z)<18 || (Math.abs(z-38)<22 && Math.abs(x)<36)) continue
+      const w = radius*0.116
+      const y = terrace(x,z,w,13,a,(2-j)*2)
+      const floors = 3+(2-j)*4+Math.abs(i)%3
+      homes(x,y,z,w-0.35,12.6,floors,a)
+      const [u,v] = spin(a,0,radius-4.4)
+      court(u,y+floors*storey,v,2.6)
+      if (near) {
+        const p = point(x,z,a)
+        for (let k=0;k<12;k++) {
+          const [u,h,v] = p(w/2-1,y-k*0.24,-6-k*0.35)
+          block('deck',u,h-0.24,v,2,0.24,0.36,a)
+        }
       }
     }
   }
   for (const s of [-1,1]) {
-    for (let i = 0; i < 5; i++) {
+    for (let i=0;i<5;i++) {
       const x = s*(46+13*(i%3)), z = 58+15*Math.floor(i/3)
       homes(x,terrace(x,z,13,15,0),z,12,14,2+i)
     }
-    const x = s*35
-    for (let j = 0; j < 3; j++) {
-      const z = -22-j*17
-      homes(x,terrace(x,z,23,17,0),z,21,16,5+j*2)
-    }
-    for (const i of [-1,1]) {
-      const x = s*18,z = i*16
-      court(x,terrace(x,z,14,12,0),z,5)
+    for (let j=0;j<3;j++) {
+      const x = s*36,z = -25-j*16
+      homes(x,terrace(x,z,22,16,0),z,21,15,5+j*2)
     }
   }
-  for (const [z,h] of [[-29,17],[-54,25]]) {
+  for (const [z,h] of [[-29,23],[-54,30]]) {
     block('shell',0,h,z,58,3.2,8)
     block('trim',0,h+1,z,58,1.6,8.2)
+    block('glow',0,h+0.4,z+4.2,58,0.25,0.3)
   }
-  canopy(0,16,0,26,15)
+  canopy(0,23,0,21,14,true)
 }
 
-function spokeTown({m, terrace, homes, canopy, court, block, ground}: Kit) {
+function spokeTown({m,terrace,homes,canopy,court,block,ground,far,sides}: Kit) {
   const [,height] = landmarks.spokes
   for (let i = 0; i < 8; i++) {
     const angle = (i+0.5)*tau/8
-    for (const [radius,count,floors] of [[40,1,7],[55,2,5],[70,3,3],[85,4,1]]) {
-      for (let j = 0; j < count; j++) {
-        const a = angle + (j-(count-1)/2)*11/radius
+    for (const [radius,count,floors] of [[55,2,5],[70,3,3],[85,4,1]]) {
+      for (let j=0;j<count;j++) {
+        const a = angle+(j-(count-1)/2)*11/radius
         const [x,z] = spin(a,0,radius)
         const y = terrace(x,z,10.6,14,a)
         if (count === 2 && j === i%2) { court(x,y,z,5); continue }
-        const n = floors + (i+j)%2
+        const n = floors+(i+j)%2
         homes(x,y,z,10,13,n,a)
-        const p = point(x,z,a)
-        for (let k = 0; k < 8; k++) {
-          const q = (s: number, v: number) => p(5.2*Math.cos(s*tau/16), y+n*storey+3.4*Math.sin(s*tau/16),v)
+        const p = point(x,z,a), segments = far ? 4 : 8
+        const q = (s: number,v: number) => p(5.2*Math.cos(s*Math.PI/segments),y+n*storey+3.4*Math.sin(s*Math.PI/segments),v)
+        for (let k=0;k<segments;k++) {
           m.addQuad('shell',q(k,-6.6),q(k,6.6),q(k+1,6.6),q(k+1,-6.6))
-          for (const v of [-6.6,6.6]) m.addTri('deck',p(0,y+n*storey,v),q(k,v),q(k+1,v))
+          for (const v of [-6.6,6.6]) m.addTri('accent',p(0,y+n*storey,v),q(k,v),q(k+1,v))
         }
-        if (radius === 85) block('accent',x,y-1,z,10.7,2.7,14.3,a)
+        if (radius === 85) block('soil',x,y-1,z,10.7,2.7,14.3,a)
       }
     }
-    const [x,z] = spin(angle,0,27)
-    m.addBeam('shell',[x,ground(x,z)-1,z],[0,52,0],1.6)
-    const [u,v] = spin(angle,0,62)
-    m.addCylinder('shell',u,ground(u,v)-1,v,1.25,0.85,26-ground(u,v),8)
+    const [x,z] = spin(angle,0,18)
+    if (Math.abs(x)>10 && Math.abs(z)>10) m.addBeam('accent',[x,ground(x,z)-1,z],[0,38,0],1.3)
   }
-  m.addTorusRing('deck',0,25,0,62,2.2,80,6)
-  canopy(0,16,0,29,16)
-  // Split the foot over the crossroads so a driver can pass under the mast.
-  m.addCylinder('shell',0,38,0,5,1.3,height-38,16)
-  for (const [y,r,tilt] of [[64,23,0.28],[94,17,-0.48],[136,11,0.67]]) {
-    const ring = (i: number): Point => {
-      const a = i*tau/48
-      return [r*Math.sin(a),y+tilt*r*Math.sin(a),r*Math.cos(a)]
-    }
-    for (let i = 0; i < 48; i++) {
-      m.addBeam('shell',ring(i),ring(i+1),1.6)
-      if (i%12 === 0) m.addBeam('deck',[0,y-7,0],ring(i),1)
-    }
+  canopy(0,22,0,15,11,true)
+  m.addCylinder('shell',0,32,0,5,1.7,height-32,sides)
+  const {climb,top} = spiralRoad()
+  for (let i=32;i<climb.points.length;i+=9) {
+    const [x,y,z] = climb.points[i]
+    m.addBeam('accent',[0,y-13,0],[x,y-1.35,z],1)
+    m.addBeam('glow',[x*0.64,y-5.8,z*0.64],[x*0.92,y-2.4,z*0.92],0.18)
   }
+  m.addBeam('shell',[0,top.y-16,0],[top.x,top.y-2,top.z],1.8)
+  m.addTorusRing('glow',0,height-2,0,2.2,0.6,sides,5)
+  m.addCylinder('blossom',0,height,0,1.2,0.4,3,sides)
 }
 
-function outskirts({m,block,ground,terrace,homes}: Kit, look: ColonyLook) {
+function outskirts({m,block,ground,terrace,homes,near,far,sides}: Kit) {
+  // The entrance and both side approaches stay open all the way into the desert.
   for (let i = 0; i < 16; i++) {
     const a = (i+0.5)*tau/16
-    const [x,z] = spin(a,0,116 + i%3*12)
-    if (Math.abs(x)<32 && z<0 && look === 'canyon') continue
-    if (ground(x,z) > 13 || ground(x,z) < -28) continue
+    const [x,z] = spin(a,0,122+i%3*12)
+    if (Math.abs(x)<41 || Math.abs(z)<41 || ground(x,z)>13 || ground(x,z)<-28) continue
     if (i%3 === 0) {
-      for (let j = -1; j <= 1; j++) {
-        const [u,v] = spin(a, j*12, 0)
+      for (let j=-1;j<=1;j++) {
+        const [u,v] = spin(a,j*12,0)
         const y = terrace(x+u,z+v,11,11,a)
-        m.addCylinder('shell',x+u,y,z+v,5,5,12,12)
-        m.addCylinder('deck',x+u,y+12,z+v,5,3.5,1.5,12)
+        m.addCylinder('accent',x+u,y,z+v,5,5,12,sides)
+        m.addCylinder('shell',x+u,y+12,z+v,5,3.5,1.5,sides)
+        m.addTorusRing('trim',x+u,y+10,z+v,5,0.2,sides,4)
+        m.addCylinder('glow',x+u,y+13.5,z+v,0.4,0.3,0.5,6)
       }
     } else if (i%3 === 1) {
-      for (let j = 0; j < 4; j++) {
+      for (let j=0;j<4;j++) {
         const [u,v] = spin(a,(j-1.5)*11,0)
         homes(x+u,terrace(x+u,z+v,11,16,a),z+v,10,15,1+j%2,a)
       }
     } else {
-      for (let row = 0; row < 6; row++) for (let col = -2; col <= 2; col++) {
+      for (let row=0;row<6;row++) for (let col=-2;col<=2;col++) {
         const [u,v] = spin(a,11*col,row*8)
         const y = ground(x+u,z+v)
-        if (Math.abs(y-ground(x,z))>5) continue
-        block('deck',x+u,y-0.5,z+v,1,3,1)
+        if (Math.abs(y-ground(x,z))>5 || Math.abs(x+u)<18 || Math.abs(z+v)<18) continue
+        if (!far) block('deck',x+u,y-0.5,z+v,1,3,1)
         block('trim',x+u,y+2.5,z+v,10.6,0.55,5.6,a)
-      }
-    }
-  }
-  const ways = look === 'spokes' ? 8 : 4
-  for (let i = 0; i < ways; i++) {
-    const a = i*tau/ways
-    const to = (r: number, w: number): Point => {
-      const [x,z] = spin(a,w,r)
-      return [x,ground(x,z)+0.22,z]
-    }
-    const reach = i === 0 ? 204 : 112
-    for (let r = 0; r < reach; r += 4) {
-      if (to(r,0)[1] > 16) break
-      for (let u = -8; u < 8; u += 4) m.addQuad('deck',to(r,u),to(r+4,u),to(r+4,u+4),to(r,u+4))
-      if (r%16 === 0 && r >= 96) for (const sign of [-1,1]) {
-        const [x,y,z] = to(r,sign*9.5)
-        m.addCylinder('trim',x,y-0.5,z,0.35,0.22,4,6)
-        m.addCylinder('shell',x,y+3.5,z,0.6,0.6,0.8,6)
+        if (near) block('accent',x+u,y+3.06,z+v,0.09,0.02,5.6,a)
       }
     }
   }
 }
 
-/** The study uses local coordinates with the road from the canyon on +Z. */
-export function colonyStudy(look: ColonyLook, ground: Ground, cliffAngle = Math.PI) {
+function lamps({m,ground,far,block}: Kit, plan: SpaceBasePlan) {
+  for (const p of plan.primitives) {
+    if (p.kind !== 'ramp' || p.points[0][1] === roadY) continue
+    for (let i=2;i<p.points.length-2;i+=4) {
+      const [x,y,z] = p.points[i], length = Math.hypot(x,z)
+      if (length < 24) continue
+      if (y-ground(x,z)>2) {
+        const base = ground(x,z)-2
+        m.addCylinder('accent',x,base,z,2.3,1.5,y-base-1,8)
+      }
+      for (const side of [-1,1]) {
+        const u = x+side*8.8*z/length, v = z-side*8.8*x/length
+        const start: Point = [u,Math.min(ground(u,v)-1,y-1),v]
+        const tip: Point = [u,y+4.4,v]
+        const over: Point = [u-side*z/length,y+4.75,v+side*x/length]
+        m.addBeam('accent',start,tip,0.18)
+        m.addBeam('glow',tip,over,0.3)
+        if (!far) block('trim',u,y+0.25,v,0.6,1.5,0.6)
+      }
+    }
+  }
+}
+
+/** Coordinates are local to the site, with +Z facing the canyon approach.
+ * Build under cover. The caller supplies ground in that same coordinate frame. */
+export function colonyStudy(look: ColonyLook, ground: Ground, cliffAngle = Math.PI,
+  detail: Detail = 'middle', collider = false) {
   const plan: SpaceBasePlan = {
-    archetype: 'ares-railhead', title: look, subtitle: '', seed: 1409, primitives: [],
-    palette: { ...ARES_PALETTE, shell: '#edeae4', deck: '#918c88', trim: '#383a40', accent: '#ad8871', foliage: '#778079' },
+    archetype: 'ares-railhead', title: look, subtitle: '', seed: 1409, primitives: colonyRoads(ground,look === 'spokes'),
+    palette: { ...ARES_PALETTE, shell: '#f3eee7', deck: '#74696a', trim: '#233846', accent: '#b3bcc3',
+      soil: '#ad6745', foliage: '#51bd62', glow: '#ffbc63', blossom: '#ff708a' },
     footprintRadius: 208, scaleVehiclePose: { x: 0, y: 0, z: 67, yaw: 0 },
   }
-  return buildSpaceBaseGeometry(plan, 2, false, ground, m => {
-    const kit = buildingKit(m,ground)
+  const lod = detail === 'near' ? 1 : detail === 'middle' ? 2 : 3
+  return buildSpaceBaseGeometry(plan,lod,collider,ground,m => {
+    const kit = buildingKit(m,ground,detail)
     if (look === 'glass') glassCity(kit)
     if (look === 'canyon') canyonCity(kit,cliffAngle)
     if (look === 'spokes') spokeTown(kit)
-    outskirts(kit,look)
+    outskirts(kit)
+    lamps(kit,plan)
   })
 }
