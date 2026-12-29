@@ -52,6 +52,8 @@ export function* caveVillageAhead({ data, sampler }: Pick<WorldFaunaContext, 'da
   if (cavern.yetiSanctuary.snowApproach) yield* approachShapeSteps(cavern, data.seed, mobile, (x, z) => sampler.heightAt(x, z))
   yield* villageShapeSteps(cavern, data.seed, mobile, floorOf(cavern))
   yield* stoneSteps(cavern, data.seed)
+  // The family changes in a frame of its own.
+  yield
 }
 
 export function* caveVillageSteps(
