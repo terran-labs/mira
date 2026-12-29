@@ -102,10 +102,6 @@ export function dewOnFans(top: T.Group, fans: Fan[], seed: number, mobile: boole
     return data
   }
   const bead = stream('bead'), mineral = stream('mineral')
-  for (let i=0; i<fans.length; i++) {
-    const c = fans[i].tint
-    for (let j=0; j<count; j++) mineral.setXYZ(i*count+j,c.r,c.g,c.b)
-  }
   geometry.instanceCount = 1
   const mat = keepsake('Fan dew',()=>water(mobile),mobile)
   const mesh = new T.Mesh(geometry,mat)
@@ -120,8 +116,9 @@ export function dewOnFans(top: T.Group, fans: Fan[], seed: number, mobile: boole
     const direct = smooth(since,0,8)*(1-smooth(since,LEAVE,LEAVE+15))
     let n = 0
     for (let i=0; i<fans.length; i++) {
-      const {root,shell,frame} = fans[i]
-      if (root.visible) shell.updateWorldMatrix(true,false)
+      const {root,shell,frame,tint} = fans[i]
+      if (!root.visible) continue
+      shell.updateWorldMatrix(true,false)
       // Project the sun and eye bisector onto a rib that moves with the
       // hinge. A small change of view or tilt favours a different drop.
       point.setFromMatrixPosition(shell.matrixWorld)
@@ -130,15 +127,16 @@ export function dewOnFans(top: T.Group, fans: Fan[], seed: number, mobile: boole
       const angle = half.dot(axis)/Math.max(.4,half.length())/.18
       for (const drop of drops[i]) {
         const growth = smooth(wet,drop.start,1)
-        if (!growth || !root.visible) { bead.setXYZW(n++,0,0,0,0); continue }
+        if (!growth) continue
         point.copy(drop.at).applyMatrix4(shell.matrixWorld).sub(top.position)
         const arc = angle-drop.slope
         const delta = Math.abs(arc-Math.round(arc))
         const catchLight = 1-smooth(delta,.012,.092)
-        mineral.setW(n,direct*drop.clarity*(.84*catchLight+.16*(1-smooth(delta,.07,.24))))
+        mineral.setXYZW(n,tint.r,tint.g,tint.b,direct*drop.clarity*(.84*catchLight+.16*(1-smooth(delta,.07,.24))))
         bead.setXYZW(n++,point.x,point.y,point.z,drop.size*growth*frame.scale.x)
       }
     }
+    if (!n) return
     geometry.instanceCount = n
     mineral.needsUpdate = bead.needsUpdate = mesh.visible = true
   }

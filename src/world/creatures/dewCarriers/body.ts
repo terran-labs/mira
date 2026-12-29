@@ -10,19 +10,20 @@ export const FAN_SCALE = .365
 const apricot = color(0xf8b37a), clay = color(0xb9624a), sand = color(0xffe8c9)
 const throat = color(0xfff5e9), gold = color(0xffbf46)
 const at = (p: T.Vector3, r: number) => [p.x,p.y,p.z,r]
+const between = (a: T.Vector3, b: T.Vector3, t: number) => V().lerpVectors(a,b,t)
 
 // Cross sections ease over the knee before the toe pad broadens.
 function walkingLeg(body: Sculpt, back: Hold, l: Leg, hole: Socket) {
   const { pivot, knee, foot, paw } = l
   const ankle = foot.clone()
   ankle.y += l.ankle
-  const mid = pivot.clone().lerp(knee,.5)
-  const low = knee.clone().lerp(ankle,.72)
+  const mid = between(pivot,knee,.5)
+  const low = between(knee,ankle,.72)
   const pad = (y: number, x: number, length: number, width: number) =>
     [foot.x+x,y,foot.z,length,width]
   body.over(limbSkin(back,l,.095)).limb(hole,[
-    at(mid,.115),at(knee.clone().lerp(mid,.34),.108),at(knee,.098),
-    at(knee.clone().lerp(low,.29),.092),at(low,.074),at(ankle,.069),
+    at(mid,.115),at(between(knee,mid,.34),.108),at(knee,.098),
+    at(between(knee,low,.29),.092),at(low,.074),at(ankle,.069),
     pad(.052,.021,.114,.084),pad(.021,.033,.111,.079),pad(.001,.043,.079,.059),
   ],p => mix(clay,apricot,smooth(p.y,.03,.52)),{rings:9,nearRings:12,grain:.57})
   body.over(fixed(back.root,paw))
@@ -84,7 +85,7 @@ function arm(frame: T.Group, chest: T.Group, shell: T.Group, side: number) {
     const skin = strand(frame,back,[
       { bone:upper, at:shoulder, way:V(0,0,side), soft:.106 },
       { bone:lower, at:elbow, way:forearm, soft:.105 },
-      { bone:foot, at:wrist.clone().lerp(elbow,.14), way:forearm, soft:.087 },
+      { bone:foot, at:between(wrist,elbow,.14), way:forearm, soft:.087 },
     ])
     function onRib(offset: number, down: number, radius: number) {
       const p = shellContact(side,offset,down).sub(heel).add(wrist)
@@ -93,9 +94,9 @@ function arm(frame: T.Group, chest: T.Group, shell: T.Group, side: number) {
     }
     const base = onRib(0,.253,.055)
     body.over(skin).limb(hole,[
-      at(shoulder.clone().lerp(elbow,.41),.076), at(shoulder.clone().lerp(elbow,.78),.074),
-      at(elbow,.073), at(elbow.clone().lerp(wrist,.19),.065),
-      at(elbow.clone().lerp(wrist,.68),.055), at(wrist,.058), at(base,.064),
+      at(between(shoulder,elbow,.41),.076), at(between(shoulder,elbow,.78),.074),
+      at(elbow,.073), at(between(elbow,wrist,.19),.065),
+      at(between(elbow,wrist,.68),.055), at(wrist,.058), at(base,.064),
       at(onRib(0,.19,.04),.031),
     ],(_,h,s,t) => mix(clay,apricot,smooth(t,.37,.97)),{ rings:9,axis:[1,0,0] })
     body.over(fixed(frame,foot))
