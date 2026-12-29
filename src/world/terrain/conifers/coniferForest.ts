@@ -21,11 +21,10 @@ import { shadowLight } from '../../lowSunShadow'
 import { PLANT_SHADOW_LAYER } from '../plantShadows'
 import { shadowSlide, slidSphereInView } from '../shadowInView'
 import { CONIFER_FADE } from './coniferMaterial'
-import { redwoodTree } from '../redwoods/redwoodTree'
 import type { RawMesh, Vec } from './coniferTree'
 import { geometryFromRaw } from './rawGeometry'
 import { behindBoughs, boughsOf, type Boughs, type Stood } from './boughs'
-import { CONIFER_VARIANTS, growVariant } from './coniferVariants'
+import { CONIFER_VARIANTS, growVariant, redwoodPicture } from './coniferVariants'
 import { takePreparedVariants } from './coniferPrep'
 export { CONIFER_VARIANTS, coniferVariant, type ConiferKind, type ConiferVariantDef } from './coniferVariants'
 import { bakeImpostorSteps, impostorGeometry, impostorMaterial, type ImpostorAtlas, type ImpostorUniforms, type TwigEdges } from './coniferImpostor'
@@ -297,7 +296,7 @@ function* forestPictureSteps(renderer: THREE.WebGPURenderer, pictured: Built[], 
     const { base, picture } = pictured[i], def = CONIFER_VARIANTS[i]
     if (!picture && def.form !== 'redwood') return base
     pictured[i].picture = undefined
-    const mesh = picture ? geometryFromRaw(picture) : redwoodTree(def.age ?? 'giant', def.seed, 'bake')
+    const mesh = picture ? geometryFromRaw(picture) : redwoodPicture(def)
     own.push(mesh)
     return mesh
   }

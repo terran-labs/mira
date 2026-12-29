@@ -181,7 +181,7 @@ function stub(out: MeshOut, root: Vec, tip: Vec, a: number, look: RedwoodLook) {
 }
 
 /** Mid is permanent. Detail fills the same boughs, hero emits their union for the lab. */
-export function redwoodTree(form: RedwoodForm, seed: number, level: ConiferLevel | 'far' | 'bake', look: RedwoodLook = DEFAULT_REDWOOD_LOOK) {
+export function redwoodTree(form: RedwoodForm, seed: number, level: ConiferLevel | 'far' | 'bake' | 'farBake', look: RedwoodLook = DEFAULT_REDWOOD_LOOK) {
   const { foliage, spread } = REDWOOD_LOOKS[look]
   const out = new MeshOut()
   const random = rng(seed)
@@ -190,7 +190,7 @@ export function redwoodTree(form: RedwoodForm, seed: number, level: ConiferLevel
   const torn = form === 'giant' && !broken
   const tree = redwoodTrunk(seed, young, broken)
   const cards: number[] = []
-  const far = level === 'far'
+  const far = level === 'far' || level === 'farBake'
   if (level !== 'detail') column(out, tree, look, far)
   const base = level !== 'detail', detail = level === 'detail' || level === 'hero'
   const crown = { center: v3(0, young ? 35 : 46, 0), radius: v3(6.4, young ? 28 : 19, 6.4) }
@@ -328,7 +328,7 @@ export function redwoodTree(form: RedwoodForm, seed: number, level: ConiferLevel
   // Trim after the clearance clamp so even the outermost sprays keep
   // their shape. The two cuts leave a filtering margin in the 244 texel
   // mask. The bake needs the full cards for its coarser alpha samples.
-  if (level !== 'bake') for (const first of cards) {
+  if (level !== 'bake' && level !== 'farBake') for (const first of cards) {
     trimCorner(out, first + 1, first, 72 / 244)
     trimCorner(out, first + 2, first + 3, 39 / 244)
   }

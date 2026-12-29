@@ -6,10 +6,9 @@
  * Imports no three.js at run time: the generators build plain arrays here (setMeshFactory).
  */
 import type { BufferGeometry } from 'three/webgpu'
-import { redwoodTree } from '../redwoods/redwoodTree'
 import { coniferAtlasLevels } from './coniferAtlasPaint'
 import { setMeshFactory, type RawMesh } from './coniferTree'
-import { CONIFER_VARIANTS, growVariant } from './coniferVariants'
+import { CONIFER_VARIANTS, growVariant, redwoodPicture } from './coniferVariants'
 
 setMeshFactory(raw => raw as unknown as BufferGeometry)
 
@@ -20,7 +19,7 @@ self.onmessage = (event: MessageEvent<{ deep: boolean }>) => {
   const t1 = performance.now()
   const variants = CONIFER_VARIANTS.map(def => {
     const { base, detail, far } = growVariant(def, deep)
-    const picture = def.form === 'redwood' ? redwoodTree(def.age ?? 'giant', def.seed, 'bake') as unknown as RawMesh : undefined
+    const picture = def.form === 'redwood' ? redwoodPicture(def) as unknown as RawMesh : undefined
     return { picture, base: base as unknown as RawMesh, detail: detail as unknown as RawMesh | null, far: (far ?? null) as unknown as RawMesh | null }
   })
   const t2 = performance.now()

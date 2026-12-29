@@ -147,6 +147,13 @@ export function plantedConiferVariant(kind: ConiferKind | 'sierraPine' | 'redwoo
   return (hash >>> 3) & 1 ? V.fir2 : V.fir
 }
 
+/**
+ * What a redwood's distant picture is baked from: full cards, for its coarse alpha samples. A young one takes its
+ * light mesh's broad boughs: the fine twigs of its full crown fall out of a small picture and leave a pole (#1498).
+ */
+export const redwoodPicture = (def: ConiferVariantDef): BufferGeometry =>
+  redwoodTree(def.age ?? 'giant', def.seed, def.age === 'young' ? 'farBake' : 'bake')
+
 /** One variant's base and detail meshes, grown, and its far mesh where it has a reach of its own. */
 export function growVariant(def: ConiferVariantDef, deep: boolean): { base: BufferGeometry; detail: BufferGeometry | null; far?: BufferGeometry } {
   const limit = 6 / 1.15
