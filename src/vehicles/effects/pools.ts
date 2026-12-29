@@ -79,8 +79,9 @@ export const groundPools = defineParam({
   default: 1, min: 0, max: 2, step: 0.05,
 })
 
-// 56 cells holds 110 m at 2 m pitch (every vehicle's dry Ride beam on steep #1352 curved hills)
-// and 220 m at 4 m pitch (every vehicle's underwater beam), preventing coarse 8 m cutouts (#912).
+// Room for 56 by 56 cells, or as many in a wider and shorter patch: 110 m square at 2 m pitch (every
+// vehicle's dry Ride beam on steep #1352 curved hills), and at 4 m pitch the Jet's 272 by 150 m under
+// water, where the lamps open wide (lampHere). So none falls back to coarse 8 m cutouts (#912, #1372).
 const MAX_CELLS = 56
 const VERTS = (MAX_CELLS + 1) ** 2, INDICES = MAX_CELLS ** 2 * 6
 /** Metres above the ground the patch is laid, against flicker with the terrain's own surface. */
@@ -142,8 +143,6 @@ const CAVE_LIP_SLOPE_FLOOR = 0.50
 const POOL_RANGE_SQ = POOL_RANGE * POOL_RANGE
 const POOL_FADE_START_SQ = (POOL_RANGE - FADE_FAR) * (POOL_RANGE - FADE_FAR)
 const INV_FADE_FAR = 1 / FADE_FAR
-const INV_MAX_CELLS_M1 = 1 / (MAX_CELLS - 1)
-const INV_LN2 = 1 / Math.LN2
 const lamp = new T.Vector3(), lower = new T.Vector3()
 let cachedSpread = NaN, cachedCosSpread = 1, cachedSinSpread = 0, cachedTanSpread = 0
 
@@ -546,8 +545,8 @@ export class GroundPools {
         // lift minimal (polygonOffset provides depth clearance) so steep silhouette edges never
         // overhang and double-draw with AdditiveBlending onto ground behind them (#912).
         const patchLift = steepTerrain && !onFloor ? 0.004 : LIFT
-        const minPitch = Math.max(maxX - minX, maxZ - minZ) * INV_MAX_CELLS_M1
-        const pitch = minPitch <= basePitch ? basePitch : basePitch * (1 << Math.ceil(Math.log(minPitch / basePitch) * INV_LN2))
+        let pitch = basePitch
+        while ((Math.ceil((maxX - minX) / pitch) + 2) * (Math.ceil((maxZ - minZ) / pitch) + 2) > VERTS) pitch *= 2
         const invPitch = 1 / pitch
         const left = origin + pitch * Math.floor((minX - origin) * invPitch)
         const back = origin + pitch * Math.floor((minZ - origin) * invPitch)

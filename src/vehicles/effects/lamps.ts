@@ -106,7 +106,8 @@ export function lampPoseFor(kind: string): LampPose {
 /** `pose` for a lamp this deep in a cave (cavernDepthCue), written into `out`. In the open, `pose` itself. */
 export function lampInCave(pose: LampPose, inCave: number, out: { -readonly [K in keyof LampPose]: LampPose[K] }): LampPose {
   if (!(inCave > 0)) return pose
-  Object.assign(out, pose).inCave = Math.min(1, inCave)
+  Object.assign(out, pose)
+  out.inCave = Math.min(1, inCave)
   return out
 }
 
