@@ -86,7 +86,7 @@ export function terraces(data: TerrainData, town: Point, yaw: number,
     heights[k]=next
     // Keep the surface mask separate from the grade of a building lot.
     if (edge<=0 || next!==natural) road[k]=Math.min(road[k],Math.max(9,edge))
-    grades[k]=rises[i]
+    if(edge<=0)grades[k]=rises[i]
   }
   return grades
 }

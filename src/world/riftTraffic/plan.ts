@@ -66,11 +66,12 @@ function joinLanes(data: TerrainData, heights: Float32Array, road: Float32Array,
   // independently can leave a step through a house beside a ramp.
   const slope=(i:number)=>road[i]<=8?Math.min(grades[i]||maxGrade,maxGrade):grades[i]
   const heap=new NodeHeap()
-  const envelope=(sign:number)=>{
+  const envelope=(sign:number,limits=false)=>{
     const best=new Float32Array(heights.length).fill(Infinity)
     for(let i=0;i<best.length;i++) {
       if(!slope(i) || i%n===period || i>=period*n) continue
-      best[i]=sign*heights[i]
+      if(limits&&!grades[i])continue
+      best[i]=limits?sign*data.heights[i]+MAX_CUT_FILL:sign*heights[i]
       heap.push(i,best[i])
     }
     const done=new Uint8Array(best.length)
@@ -94,12 +95,16 @@ function joinLanes(data: TerrainData, heights: Float32Array, road: Float32Array,
     return best
   }
   const upper=envelope(1),lower=envelope(-1)
+  // A limit imposed at one vertex applies to its neighbours too. Clamping
+  // just that vertex after smoothing puts a bump back under the wheels.
+  const ceiling=envelope(1,true),floor=envelope(-1,true)
   for(let i=0;i<heights.length;i++){
     if(!slope(i)) continue
     const k=(i%n)%period+(Math.floor(i/n)%period)*n
     if(!Number.isFinite(upper[k]))continue
     const y=(upper[k]-lower[k])/2, h=data.heights[k]
-    heights[i]=grades[i]?Math.max(h-MAX_CUT_FILL,Math.min(h+MAX_CUT_FILL,y)):y
+    const limited=Math.max(-floor[k],Math.min(ceiling[k],y))
+    heights[i]=grades[i]?Math.max(h-MAX_CUT_FILL,Math.min(h+MAX_CUT_FILL,limited)):limited
     if(heights[i]!==h)road[i]=Math.min(road[i],24)
   }
 }

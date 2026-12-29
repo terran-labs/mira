@@ -14,6 +14,7 @@ import { SpaceBaseSystem } from '../../src/world/architecture/SpaceBaseSystem'
 import { makeTown } from '../../src/world/architecture/riftColony'
 import { lookout } from '../../src/world/riftTraffic/tour'
 import { wrapDelta } from '../../shared/wrap'
+import { LOOK_MARS } from '../../src/world/terrain/marsRegolith'
 import type { HeightSampler } from '../../src/world/terrain/sampler'
 
 const line=Array.from({length:201},(_,i)=>({x:i*5,z:0}))
@@ -154,7 +155,7 @@ it('keeps a solid queue clear of an overturned chassis and releases every body o
 it('borrows base materials before any base is built and follows the correct level of the spiral',async()=>{
   await initPhysics()
   const world=createWorld(0), scene=new Scene(), camera=new PerspectiveCamera()
-  const ground={data:{seed:1,size:2048,spaceBases:[]},heightAt:()=>0} as unknown as HeightSampler
+  const ground={data:{seed:1,size:2048,settings:{look:LOOK_MARS},spaceBases:[]},heightAt:()=>0} as unknown as HeightSampler
   const bases=new SpaceBaseSystem(scene,world,ground,camera,false,true)
   const materials=bases.colonyMaterials
   const released:string[]=[]
