@@ -7,7 +7,7 @@ import { generateTerrain } from '../../terrain/generate'
 import { HeightSampler, sealSeam } from '../../terrain/sampler'
 import { applyRealHoleOpenings } from '../../terrain/caves/realHoles'
 import { auditStructureClearance, type SpaceBasePlan } from '../grammar'
-import { attachSpaceBaseCollider, buildGlassBuffer } from '../meshBuilder'
+import { attachSpaceBaseCollider, buildGlassBuffer, OPAQUE_ARCH_ROLES, SPACE_BASE_PARTS } from '../meshBuilder'
 import { resolveRoads } from '../roadLanding'
 import { harness } from '../../../../tests/vehicles2/harness'
 import { followRoute, resample, type P } from '../../../../tests/world/spaceBaseDriver'
@@ -106,9 +106,25 @@ for (const seed of [102488,558900]) describe('Rift '+seed, () => {
   beforeAll(() => { terrain = site(seed) })
   for (const look of ['glass','canyon','spokes'] as const) {
     it(look+' has finite indexed meshes within the settlement budget', () => {
+      const housingCounts = new Set<number>()
       for (const lod of ['near','middle','far'] as const) {
         const built = colonyStudy(look,terrain.ground,terrain.cliff,lod,false,seed===102488)
         const buffers = [buildColonySolidBuffer(built),buildGlassBuffer(built)!]
+        housingCounts.add(built.addedHomes)
+        const paint = buffers[0].getAttribute('aPaint')
+        // A whole facade that glows like a lamp obliterates its windows at dusk.
+        let start = 0
+        for (const role of OPAQUE_ARCH_ROLES) {
+          const end = start+built.meshes[role].positions.length/3
+          if (role==='shell' || role==='accent') {
+            const limit = role==='accent' ? end-6*built.spillQuads : end
+            for (let i=start;i<limit;i++) {
+              const part = SPACE_BASE_PARTS[Math.round(255*paint.getW(i))]
+              if (part.surface[2]!==0) throw new Error('Self-lit cladding on '+role)
+            }
+          }
+          start = end
+        }
         let triangles = 0, draws = 0
         for (const buffer of buffers) {
           const position = buffer.getAttribute('position')
@@ -123,6 +139,7 @@ for (const seed of [102488,558900]) describe('Rift '+seed, () => {
         expect(triangles).toBeLessThanOrEqual(lod === 'near' ? 160000 : 60000)
         expect(draws).toBeLessThanOrEqual(lod === 'near' ? 14 : 6)
       }
+      expect(housingCounts.size).toBe(1)
     })
 
     it(look+' carries the Leviathan from every approach to the hub and up any lookout', () => {

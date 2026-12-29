@@ -1,4 +1,4 @@
-import type { MeshStandardNodeMaterial } from 'three/webgpu'
+import type { MeshStandardNodeMaterial, Node } from 'three/webgpu'
 import { smoothstep, positionLocal } from 'three/tsl'
 import { buildMergedSolidBuffer, OPAQUE_ARCH_ROLES, type BuiltSpaceBase } from '../meshBuilder'
 import type { Point } from './roads'
@@ -29,7 +29,8 @@ export function buildColonySolidBuffer(built: ColonyGeometry) {
   const spill = end-6*built.spillQuads
   // The base shell has broad mottling. Use the plain matte finish on
   // pressure panels and the subtler trim patina on exposed steel.
-  for (let i=0; i<built.meshes.shell.positions.length/3; i++) paint.setW(i,earth)
+  const panels = ranges.get('shell')!
+  for (let i=panels; i<panels+built.meshes.shell.positions.length/3; i++) paint.setW(i,earth)
   for (let i=start; i<spill; i++) paint.setW(i,metal)
   const leaves = ranges.get('foliage')!
   // Low garden lamps catch the undersides of the leaves, leaving the
@@ -59,7 +60,7 @@ export function colonyGlass(source: MeshStandardNodeMaterial) {
   glass.name = 'rift-colony-glass'
   glass.forceSinglePass = true
   const rim = smoothstep(0.0,12.0,positionLocal.y.sub(24).abs()).oneMinus()
-  if (source.emissiveNode) glass.emissiveNode = source.emissiveNode.mul(rim.mul(0.14).add(0.29))
-  if (source.opacityNode) glass.opacityNode = source.opacityNode.mul(0.78)
+  if (source.emissiveNode) glass.emissiveNode = (source.emissiveNode as Node<'vec3'>).mul(rim.mul(0.14).add(0.29))
+  if (source.opacityNode) glass.opacityNode = (source.opacityNode as Node<'float'>).mul(0.78)
   return glass
 }
