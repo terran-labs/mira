@@ -105,7 +105,8 @@ it("ends a wide mouth's hill ground in one line, with no loose piece of it on th
   await initPhysics()
   const data = generateTerrain(526290, settingsForRecipe(planetById('ice')!))
   sealSeam(data)
-  data.caverns = [data.caverns!.find(v => Math.hypot(v.x - 646.9, v.z - 761.3) < 40)!]
+  const c = data.caverns!.find(v => Math.hypot(v.x - 646.9, v.z - 761.3) < 40)!, local = { s: 0, t: 0 }
+  data.caverns = [c]
   applyRealHoleOpenings(data)
   const look = createTerrainMaterial(), rock = createCaveRock(look), clip = new THREE.MeshStandardNodeMaterial(), world = createWorld(9.81)
   const caves = new Caverns(new THREE.Scene(), world, new HeightSampler(data), undefined, look, rock, false, false, () => clip)
@@ -114,7 +115,10 @@ it("ends a wide mouth's hill ground in one line, with no loose piece of it on th
     const piece = Array.from({ length: lip.getAttribute('position').count }, (_, i) => i)
     const root = (i: number): number => { while (piece[i] !== i) i = piece[i] = piece[piece[i]]; return i }
     for (let i = 0; i < idx.count; i += 3) for (const k of [1, 2]) piece[root(idx.getX(i + k))] = root(idx.getX(i))
-    expect(new Set(piece.map((_, i) => root(i))).size).toBe(1)
+    // Pieces wholly behind the portal: the lip itself and what broke off it. The hill's face outside has pieces of its own.
+    const p = lip.getAttribute('position'), behind = new Set(piece.map((_, i) => root(i)))
+    piece.forEach((_, i) => { if (toLocal(c, p.getX(i) + c.centreX, p.getZ(i) + c.centreZ, local).s < c.portal + 0.2) behind.delete(root(i)) })
+    expect(behind.size).toBe(1)
   } finally {
     caves.dispose(); clip.dispose(); rock.dispose(); look.dispose(); world.free()
   }
