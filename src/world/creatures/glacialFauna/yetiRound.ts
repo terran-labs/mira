@@ -60,7 +60,7 @@ type Offset = [across: number, along: number]
 const file = [1, 4, 2, 6, 7, 9, 8]
 const rows: Record<number, Offset[]> = {
   // Walk outside the drum hoop on the way to the back left seat (#1597).
-  1: [[3.39, -2.26], [3.48, -1.6], [3.51, -.68], [3.55, .3], [3.5, 2.1]],
+  1: [[3.105, -2.26], [3.145, -1.6], [3.51, -.68], [3.55, .3], [3.5, 2.1]],
   2: [[3.63, 1.6]],
   7: [[3.68, 3.14]],
   9: [],
