@@ -64,7 +64,7 @@ import {
   rotateWindCov, slopeAaCovariance, windFoamStreakCoord,
 } from './leanGlitter'
 import { daylightAt } from '../sky/terminatorNodes'
-import { caveSkyAccess } from '../terrain/caves/skyAccessNodes'
+import { caveMinimumRadiance, caveSkyAccess } from '../terrain/caves/skyAccessNodes'
 export { buildBedTexture, type WaterBed } from './bed'
 import { fogLayersOf } from '../weather/fog'
 import { airTo, applyAir } from '../weather/atmosphere'
@@ -2156,7 +2156,8 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
       return model
     } as typeof material.setupLightingModel
   }
-  material.emissiveNode = select(faceDirection.greaterThan(0), aboveLight.mul(caveSkyAccess(positionWorld)), below)
+  // A pool deep in a cave never goes black, as the rock round it does not (light.caveMinimum, #1555).
+  material.emissiveNode = select(faceDirection.greaterThan(0), mix(caveMinimumRadiance, aboveLight, caveSkyAccess(positionWorld)), below)
   // The captured hull and sky already took the water column's extinction. Only the
   // interface contributes here; beyond the critical angle none of the captured sky transmits.
   // The underside only exists for a camera in the water; from above it would be the far sea

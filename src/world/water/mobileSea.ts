@@ -45,7 +45,7 @@ import { calmLakeOptics, clearLakeOptics } from './calmOptics'
 import { MOBILE_CAPILLARY_OCTAVES, capillarySlope, waterCapillary } from './capillary'
 import { createCanopyBed } from './canopyBed'
 import { undersideRippleSlope, undersideShade } from './underside'
-import { caveSkyAccess } from '../terrain/caves/skyAccessNodes'
+import { caveMinimumRadiance, caveSkyAccess } from '../terrain/caves/skyAccessNodes'
 import { flashSwitches } from '../../core/flashSwitches'
 import {
   LEAN_AA_MAX, LEAN_MOBILE_WIND_ANISO, LEAN_SOLAR_VARIANCE, LEAN_SPEC_CAP, LEAN_SUN_WGSL_BODY,
@@ -867,7 +867,9 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
         // A lead is a hole in the open sea's ice: there is no roof over it and no air beaten into it.
         const skyOpen: THREE.Node<'float'> = lead ? float(1) : caveSkyAccess(p, 1).toConst()
         const shine = envSpec.mul(fresnel).add(glint).mul(skyOpen).toConst()
-        const body = (lead ? diffuse : diffuse.add(aerationLight(foam, current, liquidDaylightNode))).mul(skyOpen).toConst()
+        // A pool deep in a cave never goes black, as the rock round it does not (light.caveMinimum, #1555). One mix and no more: Fire's
+        // sea is within a few characters of the longest text a phone may get (mobile-cave-water-716.test.ts).
+        const body = (lead ? diffuse.mul(skyOpen) : mix(caveMinimumRadiance, diffuse.add(aerationLight(foam, current, liquidDaylightNode)), skyOpen)).toConst()
         const foamOp = foam.mul(0.9).toConst()
         const opticalGrazing = clearLook ? clearLook.grazing(grazingHere, upNormal, viewDir) : grazingHere
         const waterOp = callWaterOpacity(float(0), foamOp, path, extinction, opticalGrazing)
