@@ -50,6 +50,7 @@ import { floeMaterial } from './material'
 import { fromIce, iceMotion, newIceFrame, toIce, type IceFrame, type IcePlace, type IcePose, type IceSeat, type IceSeen, type Quat, type Vec3 } from './place'
 import { MAX_FLOES, emptyFloePlan, floePoseAt, floeSwellAt, type FloeMooring, type FloePlan, type FloePose } from './plan'
 import { FLOE_SHAPES } from './shape'
+import { bendTongue } from './tongue'
 import { ICE_EDGE_FAR, type LampIce } from '../lampIce'
 import { seaLeadSlabs } from '../seaIce'
 import { SLABS, clearSlab, setSlab } from '../sunkIce'
@@ -140,7 +141,13 @@ export interface FloeView {
 }
 
 /** `frame`: how the body moves in the step it was last sent on, in full precision. */
-interface Slot { body: RAPIER.RigidBody; colliders: RAPIER.Collider[]; floe: number; frame: IceFrame }
+interface Slot {
+  body: RAPIER.RigidBody
+  colliders: RAPIER.Collider[]
+  floe: number
+  frame: IceFrame
+  tongue?: { top: Float32Array; topIndices: Uint32Array }
+}
 
 /** Shortest wrapped offset on a tile of side `size`. */
 const wrapDelta = (d: number, size: number): number => wrapCoord(d, size)
@@ -716,6 +723,7 @@ export class Floes {
         world.createCollider(keel.setCollisionGroups(ice).setFriction(0).setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min).setRestitution(0), slot.body),
       )
       slot.floe = i
+      if (this.tongues[i]) slot.tongue = { top: solid.top, topIndices: solid.topIndices }
       // A new body starts where its floe is: no sweep from wherever the slot last was.
       this.seat(slot, next)
     }
@@ -724,6 +732,16 @@ export class Floes {
       const { p, q, pNext, qNext } = s.frame
       p.copy(pNext); q.copy(qNext); s.frame.h = dt
       this.poseOf(s.floe, next, pNext, qNext)
+      // poseOf has just filled both rides, including the swell. The slab and
+      // tongue turn about parallel axes, so only their slopes along the way matter.
+      const m = this.tongues[s.floe]
+      if (m && s.tongue) {
+        const { top, topIndices } = s.tongue
+        const t = m.tongue * FLOE_STATE, f = m.slab * FLOE_STATE
+        bendTongue(top, this.ride[t + 1] * m.x + this.ride[t + 2] * m.z,
+          this.ride[f + 1] * m.x + this.ride[f + 2] * m.z)
+        s.colliders[0].setShape(new RAPIER.TriMesh(top, topIndices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES))
+      }
       // The world wraps and a slab may lie across its edge: its body stands on the side its nearest vehicle is on.
       // One side is enough. The bots this client drives are kept on their player's side of the edge
       // (ProceduralTerrain.keepSeam), and other players' vehicles stand on their own game's slab.
@@ -767,6 +785,7 @@ export class Floes {
   private release(s: Slot): void {
     if (this.world) for (const c of s.colliders) this.world.removeCollider(c, false)
     s.colliders.length = 0
+    s.tongue = undefined
     s.floe = -1
     // Park the empty body far below, so a stale kinematic target can never sweep through play.
     s.body.setTranslation({ x: 0, y: -1e4, z: 0 }, false)

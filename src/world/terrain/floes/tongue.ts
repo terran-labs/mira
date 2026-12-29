@@ -103,24 +103,41 @@ function notches(): [Point, Point, Point][] {
  */
 export const tongueFoot = (x: number): number => 3 + 10 * (x / TONGUE_RADIUS + 1) / 2
 
-/**
- * A tongue as a solid (geometry.ts floeSolid): one flat face over plates and cracks to where it meets its slab, then a
- * lip that goes down under the slab's top, so a wheel goes from the one to the other with nothing between. The slab's
- * top begins `inset` inside its rim, and the face goes on to there: a notch a centimetre deep jolts whoever has no tyres. A body to
- * each plate and to the rubble in each notch. Its keel stands on the shelf, all of a piece.
- */
+// The last plate bends into the slab. A sharp turn down at the rim gave the returning
+// capsule and nose tyre a face to push against even with the two tops level.
+const BEND = 1.5, RUNOUT = 3, STRIPS = 24
+
+/** In tongue coordinates the slab crosses at joint * sec(angle). Change slope
+ * uniformly across the joint, then tuck the end gently below the slab. */
+export function bendTongue(top: Float32Array, tongue: number, slab: number): void {
+  const joint = TONGUE.joint * Math.hypot(1, tongue)
+  const slope = (slab - tongue) / (1 + slab * tongue)
+  for (let i = top.length - 6 * STRIPS; i < top.length; i += 6) {
+    const dx = top[i] - joint
+    const y = dx < BEND ? slope * Math.max(0, dx + BEND) ** 2 / (4 * BEND)
+      : slope * dx - 0.06 * ((dx - BEND) / RUNOUT) ** 2
+    top[i + 1] = top[i + 4] = y
+  }
+}
+
+/** One continuous top over plates and cracks, a block under each plate and notch, and a keel down to the shelf. */
 export function tongueSolid(under: number, inset: number): { top: Float32Array; topIndices: Uint32Array; slab: Float32Array[]; keel: Float32Array } {
   const { joint, lip } = TONGUE, face = joint + inset, narrow = 1 - inset / 6
   const side = (chains: readonly (readonly Point[])[], end: 0 | 1): Point[] => [BEHIND[end], AT_HINGE[end],
-    ...chains.flatMap((chain, k) => k < PLATES - 1 ? [...chain, CRACKS[k][end ? CRACKS[k].length - 1 : 0]] : chain), AT_SEA(face)[end]]
+    ...chains.flatMap((chain, k) => k < PLATES - 1 ? [...chain, CRACKS[k][end ? CRACKS[k].length - 1 : 0]] : chain), AT_SEA(joint - BEND)[end]]
   const right = side(RIGHT, 0), left = side(LEFT, 1), n = right.length, idx: number[] = []
   // Both sides run out to sea: lace the one to the other, the nearer next corner first. Facing up, as the drawn top is.
   for (let i = 0, j = 0; i < n - 1 || j < left.length - 1;) {
     if (j === left.length - 1 || (i < n - 1 && right[i + 1][0] <= left[j + 1][0])) { idx.push(i, n + j, i + 1); i++ } else { idx.push(i, n + j, n + j + 1); j++ }
   }
-  const top = [...right, ...left].flatMap(([x, z]) => [x, 0, z * narrow]), a = n - 1, b = n + left.length - 1, end = top.length / 3
-  for (const [x, z] of AT_SEA(LIP_END)) top.push(x, -lip, z * narrow)
-  idx.push(a, b, end, end, b, end + 1)
+  const top = [...right, ...left].flatMap(([x, z]) => [x, 0, z * narrow])
+  let a = n - 1, b = n + left.length - 1
+  for (let k = 1; k <= STRIPS; k++) {
+    const end = top.length / 3
+    for (const [x, z] of AT_SEA(joint - BEND + (2 * BEND + RUNOUT) * k / STRIPS)) top.push(x, 0, z * narrow)
+    idx.push(a, b, end, end, b, end + 1)
+    a = end; b = end + 1
+  }
   const stand = (points: readonly Point[], down: number): number[] => points.flatMap(([x, z]) => [x, -down, z, x, -(FLOE_FREEBOARD + 0.45), z])
   const slab = RIGHT.map((_, k) => Float32Array.from([
     ...stand([...RIGHT[k], ...LEFT[k], ...(k > 0 ? CRACKS[k - 1] : [...AT_HINGE, ...BEHIND]), ...(k < PLATES - 1 ? CRACKS[k] : AT_SEA(face))], under),
