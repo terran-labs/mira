@@ -37,9 +37,11 @@ export function skyline(ground: HeightSampler, plan: TrafficPlan, blocked: (x:nu
     if (height <= 210) return {x:0,z:0,height:Math.max(151,height)}
   }
   const c=Math.cos(town.yaw), s=Math.sin(town.yaw)
-  for (const angle of [-.08,.08,0,-.16,.16,-.21,.21]) {
+  // Prefer a ridge beyond the pad exit. Only widen the search when
+  // the normal band has no clear site within the mast height limit.
+  for (const [near,far,step] of [[144,272,16],[88,348,8]]) for (const angle of [-.08,.08,0,-.16,.16,-.21,.21]) {
     const a=pad.heading+angle
-    for (let d=144;d<=272;d+=16) {
+    for (let d=near;d<=far;d+=step) {
       const x=-d*Math.sin(a), z=-d*Math.cos(a)
       const u=x-tx, v=z-tz
       if (Math.max(Math.abs(u),Math.abs(v))>=size/2-16 || Math.hypot(u,v)<180) continue
