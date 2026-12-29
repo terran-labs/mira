@@ -9,6 +9,9 @@
 #   nexus-queue.py add capture <commit> 993-own-worlds --server none --limit 2700 -- 'sh tools/dev/world-arch/own-after-job.sh worlds'
 #   nexus-queue.py add capture <commit> 993-shader-texts --server none --limit 3600 -- 'sh tools/dev/world-arch/own-after-job.sh shaders'
 #
+#   ways    Alpine to Tropic, then back through the same face or round the ring and on to Ice
+#   faces   both sides at 25 m, plus the old and new phone paintings at 25 and 9 m
+#   approach 12 seconds driving toward the ring with one picture and with two
 #   sky     no planet a plain disc as a cover lifts: Medium to High in play, and first entries, desktop and phone
 #   drives  four still crossings, held and let go, with their long frames named and the planets without a map counted
 #   pair    the Moon's sky as the picture gives way to it, night, dusk and day, desktop and phone, and a low sun in the ring: 1200 s at most
@@ -40,7 +43,7 @@ total=${OWN_SECONDS:-5200}
 export ARCH_BUILD_S="${ARCH_BUILD_S:-480}"
 groups=${*:-sky drives pair wet film entry}
 serve=no
-for group in $groups; do case $group in entry | shaders) ;; sky | drives | pair | wet | wet-day | film | worlds) serve=yes ;; *) echo "no such group: $group"; exit 2 ;; esac; done
+for group in $groups; do case $group in entry | shaders) ;; ways | faces | approach | sky | drives | pair | wet | wet-day | film | worlds) serve=yes ;; *) echo "no such group: $group"; exit 2 ;; esac; done
 mkdir -p "$out" || exit 2
 trap arch_stop EXIT
 trap 'limit_stop; exit 130' INT TERM
@@ -72,6 +75,7 @@ if [ "$serve" = yes ]; then arch_serve "$out" || exit 1; fi
 
 for group in $groups; do
   case $group in
+    ways | faces | approach) for size in desktop phone; do run 1500 "$group" "$size"; done ;;
     sky)
       # The desktop runs find the hour the phone's use.
       run 600 sky alpine desktop

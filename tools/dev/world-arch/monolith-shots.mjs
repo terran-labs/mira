@@ -33,6 +33,7 @@
  * camera. The HUD and every other DOM layer are hidden. The buggy is given four seconds to rest
  * before the first frame of a look. Writes shots.json beside the PNGs.
  */
+import { pictureOnly } from './picture-only.mjs'
 import { spawn } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
@@ -97,7 +98,7 @@ async function hourWith(page, far, [low, high]) {
   const set = async hour => {
     await page.evaluate(({ far, hour }) => {
       const s = window.mira, arch = s.worldArch
-      if (far) { arch.options.hour = () => hour; arch.farSun = null; arch.sunLook = 0 } else s.params.set('sun.timeOfDay', hour)
+      if (far) { arch.options.hour = () => hour; arch.light.sun = null; arch.light.next = 0 } else s.params.set('sun.timeOfDay', hour)
     }, { far, hour })
     // The far sky, light and haze come together some fifteen frames after the sun is handed in.
     await ticks(page, far ? 40 : 8)
@@ -445,10 +446,7 @@ try {
           await ticks(page, 240)
           // The world asked for, from the forecourt: its picture is only made with a vehicle near.
           if (into && look === looks[0]) {
-            for (let i = 0; i < 12 && await page.evaluate(() => window.mira.worldArch.selection?.()?.recipe) !== into; i++) {
-              await page.evaluate(() => window.mira.worldArch.step(1))
-              await ticks(page, 30)
-            }
+            await page.evaluate(pictureOnly, into)
             await page.waitForFunction(into => window.mira.worldArch.destination?.()?.recipe === into && window.mira.worldArch.pictureSite?.() !== null, into, { timeout: 60000 })
             await ticks(page, 180)
           }

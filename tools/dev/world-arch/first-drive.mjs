@@ -79,8 +79,7 @@
  * $ARCH_SPEED is the speed to hold on the way in, m/s (default 16).
  *
  * $ARCH_FROM names the world it starts on (a recipe id, default alpine) and $ARCH_TO the world to
- * cross to (default: whichever the arch shows first); the script steps the arch round to it, as
- * the floor plates do. $ARCH_SEED is the start world's seed (default 1). With $ARCH_WITNESS=1 a
+ * expect at its front (default: the next world in the circle). $ARCH_SEED is the start world's seed (default 1). With $ARCH_WITNESS=1 a
  * second player joins the same room and watches: after the crossing the script prints PASS or
  * FAIL for the witness no longer holding the crosser's vehicle and for the room the crosser is
  * in. A witness page shares the machine, so do not read a hold time from a witnessed run.
@@ -182,7 +181,7 @@ function tick(command) {
   const speed = Math.hypot(v.x, v.y, v.z)
   const report = {
     now: performance.now(), pos: [t.x, t.y, t.z], speed, vy: v.y, arriving: mira.archTransit?.arriving === true, lastHold: mira.archTransit?.lastHold ?? null,
-    picture: mira.worldArch?.pictureSite?.() !== null, destination: mira.worldArch?.destination?.() ?? null,
+    picture: mira.worldArch?.pictureSite?.(true) !== null, destination: mira.worldArch?.destination?.(true) ?? null,
     connected: window.miraChat?.net?.connected === true, recipe: mira.planets?.currentPlanet?.()?.id ?? null, site: !!site,
     throttle: 0, on: window.__archOn ? { phase: window.__archOn.phase, done: window.__archOn.done, watched: window.__archOn.watched } : null,
   }
@@ -352,18 +351,10 @@ try {
     throw new Error(`${now.site ? 'A SITE BUT NO RING ON IT' : 'NO ARCH SITE'} ${SITE_LIMIT_MS / 1000} s after the world was ready: world.arch ${now.arch}, terrain ready ${now.ready}, worldArchSite present ${now.hasSiteFn}, room ${resolved.room}`)
   }
 
-  // The world to cross to: step the arch round to it, as a vehicle on a floor plate does.
+  // A front approach always goes to the next world in the circle.
   if (to) {
-    let shown = null
-    for (let i = 0; i < 12; i++) {
-      shown = await page.evaluate(() => window.mira.worldArch.selection()?.recipe ?? null)
-      if (shown === to) break
-      await page.evaluate(() => window.mira.worldArch.step(1))
-      await sleep(200)
-    }
-    if (shown !== to) throw new Error(`the arch on ${from} never showed ${to}: last ${shown}`)
-    // The picture of a world just stepped to is drawn over the next moments.
-    await sleep(1500)
+    const shown = await page.evaluate(() => window.mira.worldArch.destination(true)?.recipe)
+    if (shown !== to) throw new Error(`the front of ${from} leads to ${shown}, expected ${to}`)
   }
 
   if (driveOn) {
@@ -494,7 +485,7 @@ try {
   /** Until that player is in `room`, on the ground of `recipe` with its arch up, and their own arrival is over. */
   const landed = (of, recipe, room) => of.waitForFunction(({ recipe, room }) => {
     const mira = window.mira, net = window.miraNet ?? window.miraChat?.net
-    return net?.connected === true && net.room === room && mira.terrain.ready !== false && mira.worldArch.here === recipe && !!mira.worldArch.standing
+    return net?.connected === true && net.room === room && mira.terrain.ready !== false && mira.planets.currentPlanet().id === recipe && !!mira.worldArch.standing
       && !mira.materialize.isMaterializing(mira.player) && mira.player.object.visible === true
   }, { recipe, room }, { timeout: ENTER_LIMIT_MS })
   /** How far a witness is turned from the opening, away from the way through it: the view stands behind their vehicle, which would hide who comes out. */
@@ -545,9 +536,8 @@ try {
       const gone = await greeter.evaluate(({ recipe, hour }) => {
         const mira = window.mira, { terrain, worldArch, archTransit } = mira
         if (hour !== null) worldArch.options.hour = () => hour
-        for (let i = 0; i < 12 && worldArch.selection()?.recipe !== recipe; i++) worldArch.step(1)
-        const to = worldArch.selection(), staged = terrain.staged
-        if (to?.recipe !== recipe || !archTransit.hooks.begin(to)) return false
+        const to = worldArch.destination(true), staged = terrain.staged
+        if (to?.recipe !== recipe || !archTransit.hooks.begin(to, true)) return false
         // The crossing would give the rebuild its share of each frame, and set it back at the end.
         terrain.stagedBudgetMs = () => 32
         window.__archUnstage = () => { terrain.staged = staged; terrain.stagedBudgetMs = undefined }

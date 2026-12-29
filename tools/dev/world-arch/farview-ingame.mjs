@@ -95,6 +95,7 @@
  * Every wait has a limit; a take that cannot be made is a FAILED line and a non-zero exit, and three
  * takes in a row that fail for the same reason end the run.
  */
+import { pictureOnly } from './picture-only.mjs'
 import { chromium } from 'playwright-core'
 import { spawn, spawnSync } from 'node:child_process'
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
@@ -291,7 +292,7 @@ const setHour = (page, far, { up, hours }) => page.evaluate(async ({ far, up, ho
   const set = async hour => {
     if (far && arch.view) {
       const before = arch.view.sun, end = performance.now() + limit
-      arch.options.hour = () => hour; arch.farSun = null; arch.sunLook = 0
+      arch.options.hour = () => hour; arch.light.sun = null; arch.light.next = 0
       while (!farDayShown(before)) {
         if (performance.now() > end) throw new Error(`the far day at ${hour} h was not on show after ${limit / 1000} s: ${arch.view.sun === before ? 'its sun was never handed in' : 'its sun was handed in'}`)
         await frame()
@@ -383,17 +384,7 @@ const sunAsAtArch = (page, eye, site) => page.evaluate(async ({ eye, site }) => 
   return (there.longitude - here.longitude) * 12 / Math.PI
 }, { eye, site })
 
-/** Step the arch on until it shows `far`. What it shows. */
-async function lookInto(page, far) {
-  let shown = null
-  for (let i = 0; i < 12; i++) {
-    shown = await page.evaluate(() => window.mira.worldArch.selection?.() ?? null)
-    if (shown?.recipe === far) return shown
-    await page.evaluate(() => window.mira.worldArch.step(1))
-    await sleep(400)
-  }
-  throw new Error(`the arch does not offer ${far}: it shows ${JSON.stringify(shown)}`)
-}
+const lookInto = (page, far) => page.evaluate(pictureOnly, far)
 
 async function setTier(page, tier) {
   const set = await page.evaluate(tier => { window.mira.params.set('arch.farView', tier); return window.mira.params.get('arch.farView')?.value ?? null }, tier)
@@ -1053,7 +1044,8 @@ try {
         near = { planet: pair.near, ...(await enter(context, pair.near, row, seed, false, phone)) }
       }
       const { page } = near
-      const shown = row.destination = await lookInto(page, pair.far)
+      const shown = row.destination = pair.drive ? await page.evaluate(() => window.mira.worldArch.destination(true)) : await lookInto(page, pair.far)
+      if (shown?.recipe !== pair.far) throw new Error(`Expected ${pair.far} at the front of ${pair.near}`)
 
       // The picture's ground first, with nothing else loading beside it: a wait that runs out here is the picture's own fault.
       const asked = Date.now()

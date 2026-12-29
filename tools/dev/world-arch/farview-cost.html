@@ -50,6 +50,7 @@ coarsely this browser gives its GPU times.
 </style></head>
 <body><button>Copy the lines</button><div id="report"></div>
 <script type="module">
+import { pictureOnly } from './picture-only.mjs'
 const q = new URLSearchParams(location.search)
 const part = q.get('part') ?? 'both', fars = (q.get('far') ?? (part === 'phone' ? 'desert,moon' : 'desert')).split(',')
 const opt = { near: q.get('near') ?? 'alpine', far: fars[0], fars, level: Number(q.get('level') ?? 3), at: (q.get('at') ?? '60,25,8').split(',').map(Number), samples: Number(q.get('samples') ?? (part === 'phone' ? 40 : 24)), part }
@@ -99,12 +100,9 @@ async function run() {
   params.set('sun.dayLength', 0)
   params.set('world.arch', true)
   await until(() => s.terrain.ready !== false && s.terrain.worldArchSite?.() && s.worldArch.view, 60000, 'the arch')
-  const arch = s.worldArch, view = arch.view, phone = opt.part === 'phone'
-  const show = async far => {
-    for (let i = 0; i < 12 && arch.selection()?.recipe !== far; i++) { arch.step(1); await sleep(400) }
-    if (arch.selection()?.recipe !== far) throw new Error(`the arch does not offer ${far}`)
-  }
-  await show(opt.far)
+  const arch = s.worldArch, view = arch.viewFor(true), phone = opt.part === 'phone'
+  const show = far => pictureOnly(far, arch)
+  show(opt.far)
 
   const { ARCH_OPENING_HEIGHT } = await import('/src/world/arch/contract.ts')
   const { p, n } = s.terrain.worldArchSite().pose, sill = p[1] - ARCH_OPENING_HEIGHT / 2, V = game.camera.position.constructor, fov = game.camera.fov
@@ -128,7 +126,7 @@ async function run() {
   // The far sky, light and haze change together some frames after a sun is handed in: wait until the day for this one is on show, and none on its way.
   const lightFar = () => lit(async h => {
     const before = view.sun
-    arch.options.hour = () => h; arch.farSun = null; arch.sunLook = 0
+    arch.options.hour = () => h; arch.light.sun = null; arch.light.next = 0
     await until(() => { const sun = view.sun, on = view.uSun.value; return sun && sun !== before && view.settled && (sun[0] * on.x + sun[1] * on.y + sun[2] * on.z) / Math.hypot(...sun) > 1 - 1e-9 }, 30000, `the far day at ${h} h`)
   }, () => view.uSun.value.y)
   const farHour = await lightFar()
