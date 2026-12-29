@@ -28,12 +28,18 @@ describe('Seven Drops', () => {
     for (const day of [60, 420, 720]) {
       dawnTimes(6, 6, .5, day, m)
       expect(fitsCircle(m)).toBe(false)
-      dawnTimes(17.99, 6, .5, day, m)
-      expect(fitsCircle(m)).toBe(day !== 60)
     }
-    dawnTimes(23, 6, .5, 720, m)
+    // On a 420 second day the climb begins 225 seconds after
+    // sunrise. There is time for a full take at 180, not at 210.
+    dawnTimes(6 + 180 * 24 / 420, 6, .5, 420, m)
+    expect(fitsCircle(m)).toBe(true)
+    dawnTimes(18, 6, .5, 420, m)
     expect(fitsCircle(m)).toBe(false)
-    dawnTimes(23, 6, .5, 0, m)
+    dawnTimes(16, 6, .5, 60, m)
+    expect(fitsCircle(m)).toBe(false)
+    dawnTimes(17.99, 6, .5, 720, m)
+    expect(fitsCircle(m)).toBe(true)
+    dawnTimes(17.99, 6, .5, 0, m)
     expect(fitsCircle(m)).toBe(true)
     dawnTimes(6, 6, 0, 720, m)
     expect(fitsCircle(m)).toBe(true)
