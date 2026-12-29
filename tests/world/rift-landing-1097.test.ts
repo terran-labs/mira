@@ -16,10 +16,20 @@ import { arrivalEyeHeight, readArrivalView } from '../../src/world/terrain/arriv
 import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
-import { riftLanding } from '../../src/world/terrain/riftLanding'
+import { riftLanding, riftSlotsOverlap } from '../../src/world/terrain/riftLanding'
 import { plantMarsButtes } from '../../src/world/terrain/marsButtes'
 import { currentTerrainSettings, hasMarsOceans } from '../../src/world/terrain/settings'
 import { baseParts, flatDistXZ, HUMAN_CLEAR_RADIUS, materializationPointOf, resolveMaterializationSpot, type MaterializationOccupant } from '../../src/world/terrain/spawn'
+
+it('keeps the twelfth place when engines round a seven metre gap in opposite directions', () => {
+  // Two readings of adjacent places across the seam on seed 373048.
+  for (const z of [755.5982352369831, 755.598235236983]) {
+    const dx = 1014.435934204864 - 1013.5222508593238
+    const dz = z - 748.6581212073663
+    expect(riftSlotsOverlap(dx, dz)).toBe(false)
+    expect(riftSlotsOverlap(dx * 2 / 3, dz * 2 / 3)).toBe(true)
+  }
+})
 
 it('keeps the existing landing on every other recipe, including the Badlands', () => {
   for (const planet of [...lobbyOrbitPlanets(), planetById('badlands')!]) {

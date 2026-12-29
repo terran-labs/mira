@@ -32,6 +32,13 @@ type View = SpawnSpot & { ahead: number; flank: number; distance: number }
 
 export type RiftStart = SpawnSpot & { beside: { x: number; z: number }[] }
 
+// The triangular grid has a 7/3 m pitch. Its squared distances are whole
+// multiples of 1/9 m². Recover that integer after rotation and wrapping so
+// different trig rounding cannot move a driver to a different row.
+export function riftSlotsOverlap(dx: number, dz: number): boolean {
+  return Math.round(9 * (dx * dx + dz * dz)) < 9 * HUMAN_CLEAR_RADIUS ** 2
+}
+
 // Evaluate the recipe's opening sky. A clock change in an occupied room must never move the start.
 function facesSun(p: SpawnSpot, size: number): boolean {
   const sky = { longitude: 0, latitude: 0 }
@@ -160,7 +167,7 @@ export function riftLanding(data: TerrainData, sea: number): RiftStart | undefin
   // On ungraded sand the regular spacing of a base can miss level ground by a metre.
   // Sample thirds of a row and keep the normal clearance between accepted neighbours.
   const slots = slotsWithin(3 * 48).map(p => ({ x: p.x / 3, z: p.z / 3 }))
-    .filter(p => Math.hypot(p.x, p.z) >= HUMAN_CLEAR_RADIUS)
+    .filter(p => !riftSlotsOverlap(p.x, p.z))
   function places(p: SpawnSpot) {
     const c = Math.cos(p.heading), a = Math.sin(p.heading), beside: RiftStart['beside'] = []
     for (const offset of slots) {
@@ -168,7 +175,7 @@ export function riftLanding(data: TerrainData, sea: number): RiftStart | undefin
       const x = wrapCoord(p.x + u, size), z = wrapCoord(p.z + v, size), y = h(x, z)
       if (!beside.length && d < 8.08) continue
       if (Math.abs(y - (p.y - SPAWN_CLEARANCE)) > Math.max(1.5, d / 8) || !standsLevel(h, { x, z }, y)
-        || beside.some(q => wrapDelta(q.x, x, size) ** 2 + wrapDelta(q.z, z, size) ** 2 < HUMAN_CLEAR_RADIUS ** 2)
+        || beside.some(q => riftSlotsOverlap(wrapDelta(q.x, x, size), wrapDelta(q.z, z, size)))
         || !dry(x, z)
         || busy.overlaps(x, z, 6.8) || nearCavern(data, x, z, 8) || !laneDrives(h, p, -u / d, -v / d, d)) continue
       beside.push({ x, z })
