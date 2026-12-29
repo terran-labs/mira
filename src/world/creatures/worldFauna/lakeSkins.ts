@@ -1,8 +1,12 @@
 import * as T from 'three/webgpu'
+import {
+  color as pigment, float, Fn, fwidth, If, materialColor, materialNormal, materialRoughness,
+  max, min, mix as blend, normalViewGeometry, smoothstep, uv, vec3, vertexColor,
+} from 'three/tsl'
 import type { SliceStep } from '../../../core/sliced'
 import type { FreshwaterLook } from './freshwater'
 import { fixed, strand, growFrom, type Link } from './skin'
-import { color, joint, mix, sides, smooth, Sculpt, type Coat, type Socket } from './sculpt'
+import { color, joint, materials, mix, sides, smooth, Sculpt, type Coat, type Socket } from './sculpt'
 
 const V = T.Vector3
 
@@ -243,6 +247,72 @@ export function* divingLoonSteps(ctx: Coat, root: T.Group): Generator<SliceStep,
 const olive = color(0x293a32), amber = color(0xfac851), slate = color(0x202f28)
 const rim = color(0xd95124), moss = color(0x526149)
 
+// The eye draw disappears at middle distance. Keep horn and skin on the same
+// draw at every distance, using the texture coordinates the turtle doesn't need.
+// A negative U outside the lofts' seam allowance marks a smooth surface.
+export const TURTLE_U = -8
+const domeU = TURTLE_U - 4
+const horn = .39
+const lengthRadius = .168, widthRadius = .128, centreX = -.009
+
+// Coordinates on the carapace in fractions of the two radii. The fine
+// seams used to be separate lofts that cut into the dome and went missing
+// entirely at the next level of detail.
+function shellSurface(surface: T.BufferGeometry) {
+  const { position, uv } = surface.attributes
+  for (let i = 0; i < uv.count; i++) {
+    uv.setXY(i, domeU + (position.getX(i) - centreX) / lengthRadius, position.getZ(i) / widthRadius)
+  }
+}
+
+function smoothSurface(roughness: number) {
+  return (surface: T.BufferGeometry) => {
+    const st = surface.attributes.uv
+    for (let i = 0; i < st.count; i++) st.setXY(i, TURTLE_U, roughness)
+  }
+}
+
+// Fold the original five central plates into one quadrant. The side of the
+// ridge runs from .22 at each cross seam to .342 at the widest point, then
+// tapers to the outer ring. Three fan seams on either side meet that ring.
+function plateSeams(st: T.Node<'vec2'>, pixel: T.Node<'float'>) {
+  const x = st.x.sub(domeU).abs(), z = st.y.abs()
+  const ring = x.mul(x).add(z.mul(z)).sqrt().sub(.89)
+  const cross = min(x.sub(.18).abs(), x.sub(.54).abs())
+  const ridge = x.lessThan(.54).select(cross.mul(.122 / .18).add(.22),
+    min(x.sub(.54).mul(.025 / .175).add(.22), float(.89).sub(x).mul(.245 / .175)))
+  const fanEnd = Math.sqrt(.89 ** 2 - (.36 * 1.24) ** 2)
+  const fan = min(x, x.sub(.36).sub(z.sub(.342).mul(.36 * .24 / (fanEnd - .342))).abs())
+  const inside = min(z.sub(ridge).abs(), min(max(cross, z.sub(.22)), max(fan, float(.342).sub(z))))
+  const distance = min(ring.abs(), max(ring, inside))
+  // Thin lines cover only a fraction of a distant pixel.
+  const radius = .009
+  return smoothstep(float(radius).sub(pixel), pixel.add(radius), distance).oneMinus().mul(min(1, float(radius).div(pixel)))
+}
+
+/** Set up the Alpine coat before the stand-in draws, even on a return visit
+ * that reuses the fitted skins and never calls the turtle builder. */
+export function alpineMaterials(mobile: boolean) {
+  const palette = materials(mobile)
+  const { fur } = palette
+  const st = uv(), turtle = float(st.x.lessThan(TURTLE_U + .5))
+  // Preserve the average tint of the old coat under the painted stripes and
+  // seams. Three multiplies this by the vertex paint after the colour node.
+  const shell = st.x.lessThan(domeU + 2)
+  fur.colorNode = Fn(() => {
+    const tint = blend(materialColor.rgb, vec3(.68, .69, .715), turtle).toVar()
+    const pixel = fwidth(st).length().mul(.45).max(.0001).toVar()
+    If(shell, () => {
+      const seam = pigment(0x98956a).mul(.92).div(vertexColor().rgb.max(.001))
+      tint.assign(blend(tint, seam, plateSeams(st, pixel)))
+    })
+    return tint
+  })()
+  fur.roughnessNode = blend(materialRoughness, shell.select(float(horn), st.y), turtle)
+  if (fur.bumpMap) fur.normalNode = blend(materialNormal, normalViewGeometry, turtle)
+  return palette
+}
+
 /** The painted turtle has a rigid carapace and plastron. Its long S-shaped neck,
  * limbs and tail are a single pliable skin inside that bridge. */
 export function* pondTurtleSteps(ctx: Coat, root: T.Group, scale = 1): Generator<SliceStep,Drive> {
@@ -256,7 +326,7 @@ export function* pondTurtleSteps(ctx: Coat, root: T.Group, scale = 1): Generator
   // fractions of the two radii so the plates follow the shell, even on the smaller turtle.
   const sheath = new Sculpt(ctx,root,'Painted shell',false,fixed(root,trunk))
   const dome = (r: number) => .056 + .05*Math.sqrt(Math.max(0,1-r*r))
-  const section = (r: number, height = dome(r)) => [-.009,height,0,.168*r,.128*r]
+  const section = (r: number, height = dome(r)) => [centreX,height,0,lengthRadius*r,widthRadius*r]
   const scales = ctx.mobile ? [.992,.91,.84,.72,.57,.39,.2,.02] : [.992,.965,.91,.84,.72,.57,.39,.2,.02]
   sheath.loft([section(.96,.044),section(1,.048),section(1.02,.053),
     section(1,.056),...scales.map(r=>section(r))],(p,top,side)=>{
@@ -267,33 +337,12 @@ export function* pondTurtleSteps(ctx: Coat, root: T.Group, scale = 1): Generator
     const plate=Math.floor((p.x+.157)*(back?17:13.5))
     return mix(olive,moss,.38+.19*Math.cos(plate*2.7)+.24*(p.y-.07)/.036)
   },{rings:36,nearRings:63,farRings:16,steps:1})
-  const ivory = color(0x98956a)
-  function seam(points:number[][]) {
-    sheath.loft(points.map(([x,z])=>[-.009+x*.168,dome(Math.hypot(x,z))-.00035,z*.128,.0015]),
-      ivory,{rings:4,steps:1,near:'only'})
-  }
-  // Five vertebral plates widen over the ridge. Three fan seams divide
-  // the costals on either side. The outer ring carries eleven bars a side.
-  const edges=[-.89,-.54,-.18,.18,.54,.89]
-  for(const x of edges.slice(1,-1)) seam([-.22,-.11,0,.11,.22].map(z=>[x,z]))
-  const arcs = ctx.mobile ? 22 : 32
-  for(const s of sides) {
-    const ridge:number[][]=[]
-    for(let j=0; j<5; j++){
-      ridge.push([edges[j],j===0?0:s*.22])
-      ridge.push([(edges[j]+edges[j+1])*.5,s*(j===0||j===4?.245:.342)])
-    }
-    seam([...ridge,[.89,0]])
-    for(const x of [-.36,0,.36]){
-      const end=Math.sqrt(.89**2-(x*1.24)**2)
-      seam([0,.2,.4,.6,.8,1].map(t=>[x*(1+.24*t),s*(.342+(end-.342)*t)]))
-    }
-    seam(Array.from({length:arcs+1},(_,i)=>[.89*Math.cos(i*Math.PI/arcs),s*.89*Math.sin(i*Math.PI/arcs)]))
-  }
+  yield* sheath.finishSteps(false, shellSurface)
   yield
-  sheath.loft([[0,.001,0,.06,.045],[0,.006,0,.112,.079],[0,.019,0,.132,.09],[0,.044,0,.141,.098]],
+  const belly = new Sculpt(ctx,root,'Plastron',false,fixed(root,trunk))
+  belly.loft([[0,.001,0,.06,.045],[0,.006,0,.112,.079],[0,.019,0,.132,.09],[0,.044,0,.141,.098]],
     (p,top)=>mix(color(0x77432a),color(0xe9a747),.5+.35*Math.abs(top)),{rings:15,nearRings:20,farRings:10,steps:1})
-  yield* sheath.finishSteps()
+  yield* belly.finishSteps(false, smoothSurface(horn))
 
   const sockets = [1,-1].flatMap(end=>sides.map(s=>({
     at:new V(.084*end,.022,.072*s),way:new V(.28*end,-.23,s),
@@ -332,7 +381,7 @@ export function* pondTurtleSteps(ctx: Coat, root: T.Group, scale = 1): Generator
     flesh.over(fixed(root,head))
     flesh.loft([[.216,.035,.028*s,.0016],[.232,.035,.03*s,.0032],[.249,.035,.027*s,.0026],[.267,.034,.018*s,.0013]],amber,{rings:5,steps:1,near:'only'})
   }
-  yield* face.finishSteps()
+  yield* face.finishSteps(false, smoothSurface(ctx.palette.polished.roughness))
   const claw = color(0xf4ce73)
   const limbs: { s: number; fore: boolean; shoulder: T.Group; elbow: T.Group; wrist: T.Group }[] = []
   for(const socket of sockets){
@@ -367,7 +416,7 @@ export function* pondTurtleSteps(ctx: Coat, root: T.Group, scale = 1): Generator
     limbs.push({s,fore,shoulder,elbow,wrist})
     yield
   }
-  yield* flesh.finishSteps()
+  yield* flesh.finishSteps(false, smoothSurface(.56))
   return (t,look)=>{
     const rest=look.rest, paddle=1-rest
     const stretch=span(((t%52)+52)%52,6,10,17,21)*rest
