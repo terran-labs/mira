@@ -116,7 +116,6 @@ import { currentSculpt, type SculptStamp } from './sculpt'
 import { currentKeepOut, currentScatter } from './scatter'
 import { currentPaths, hasPaths, pathTuning, type PlayerPaths } from './playerPaths'
 import { KIND_VOLCANIC, TERRAIN_PARAM_IDS, alpineRevision, currentTerrainSettings, hasMarsOceans, isLandlocked, terrainRoadStyle, worldSeaKind } from './settings'
-import { finishRiftFallback, prepareRiftFallback } from '../riftTraffic/fallback'
 
 /** The sea of a world that has none, metres: under any ground or carve. */
 const NO_SEA = -10_000
@@ -798,7 +797,13 @@ export class ProceduralTerrain implements Terrain {
    * Closed early, it takes back everything it had made and leaves the boot worker to its owner.
    */
   static *build(game: Game, seed: number, boot?: BootGround): Generator<SliceStep, ProceduralTerrain> {
+    const settings = currentTerrainSettings()
+    let fallback: typeof import('../riftTraffic/plan').finishRift | undefined
+    if (hasMarsOceans(settings) && (!boot?.result || boot.key !== terrainKey(seed, settings))) {
+      yield import('../riftTraffic/plan').then(m => { fallback = m.finishRift })
+    }
     const terrain = new ProceduralTerrain(game, seed, boot, true)
+    terrain.riftPlanner = fallback
     let whole = false
     try {
       yield* terrain.buildSteps(boot)
@@ -810,6 +815,15 @@ export class ProceduralTerrain implements Terrain {
         terrain.dispose()
       }
     }
+  }
+
+  private riftPlanner?: typeof import('../riftTraffic/plan').finishRift
+
+  private finishRiftFallback() {
+    if (!this.riftPlanner || !hasMarsOceans(this.data.settings)) return
+    const start = performance.now()
+    this.riftPlanner(this.data, worldLavaAltitude.value)
+    try { performance.measure('mira:terrain Rift fallback', { start }) } catch { /* Older engines. */ }
   }
 
   private *buildSteps(boot?: BootGround): Generator<SliceStep, void> {
@@ -840,7 +854,7 @@ export class ProceduralTerrain implements Terrain {
       this.data = this.generate()
       this.useWorkerCaves(null)
       applyRealHoleOpenings(this.data)
-      finishRiftFallback(this.data, worldLavaAltitude.value)
+      this.finishRiftFallback()
       if (!boot && !realHoleTrial()) WorkerCaves.afterReload(this.data, ground => {
         if (this.disposed || ground !== this.data || this.preparing.size || this.prepared.size) return
         const worker = this.terrainWorker()
@@ -2199,8 +2213,8 @@ export class ProceduralTerrain implements Terrain {
     }
     const old = this.data
     const ready = this.prepared.get(key)
-    if (!ready && token && hasMarsOceans(settings)) {
-      yield prepareRiftFallback()
+    if (!ready && token && !this.riftPlanner && hasMarsOceans(settings)) {
+      yield import('../riftTraffic/plan').then(m => { this.riftPlanner = m.finishRift })
       if (superseded()) return
     }
     const asked = token !== 0 && token === this.reshapeToken
@@ -2241,7 +2255,7 @@ export class ProceduralTerrain implements Terrain {
       this.data = this.generate()
       this.useWorkerCaves(null)
       applyRealHoleOpenings(this.data)
-      finishRiftFallback(this.data, worldLavaAltitude.value)
+      this.finishRiftFallback()
     }
     // A reshape of the same world is told apart from a rebuild: what it left alone stays (#542).
     const reshaping = asked && old.seed === this.data.seed && old.size === this.data.size

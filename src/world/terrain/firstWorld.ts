@@ -22,7 +22,6 @@ import { type SliceStep, nextFrame } from '../../core/sliced'
 import { params, worldSeed } from '../../../shared/params'
 import { type BootGround, type BootTerrain, startBootTerrain, terrainKey } from './bootTerrain'
 import { TERRAIN_PARAM_IDS, currentTerrainSettings, hasMarsOceans } from './settings'
-import { prepareRiftFallback } from '../riftTraffic/fallback'
 
 /** Main thread time a frame of the idle lobby gives to the world behind it, and what it gives once a player waits. */
 const IDLE_BUDGET_MS = 10
@@ -124,7 +123,6 @@ export class FirstWorld {
         this.follow()
         const turn = this.turn, boot = this.boot, waitStart = performance.now()
         const ground = await this.ground()
-        if (!ground?.result && hasMarsOceans(currentTerrainSettings())) await prepareRiftFallback()
         // A setting changed while this ground was on its way: ask again, do not generate it here.
         this.follow()
         if (turn === this.turn) {
@@ -197,6 +195,12 @@ export class FirstWorld {
           // The ground is in the first step of every world (ProceduralTerrain.buildSteps).
           this.moving?.()
           if (step.done) return { world: step.value, pieces, longest, slowest }
+          // A failed terrain worker can leave a world needing its own
+          // planner. Resume on a fresh frame after it loads, if still wanted.
+          if (step.value && step.value !== 'task') {
+            await step.value
+            break
+          }
         } while (spent < budget)
       }
     } finally {
