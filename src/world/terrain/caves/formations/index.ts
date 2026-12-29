@@ -188,7 +188,7 @@ export class CavernWondersObject extends THREE.Group {
       this.add(mesh)
       this.levelMeshes.push(mesh)
     }
-    const ordinary = finds.length ? buildFindGeometry(finds, lod === 0 ? 0 : 1, host ? undefined : local) : host ? null : local
+    const ordinary = finds.length ? buildFindGeometry(finds, lod === 0 ? 0 : 1, host ? undefined : local) : host ? null : local ?? null
     if (ready?.exit && host) this.restoreSplit = openSplit(host.geometry, ready.exit.split)
     let g = withExit(ordinary, ready?.exit)
     let findMesh: THREE.Mesh | undefined
