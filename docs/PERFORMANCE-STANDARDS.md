@@ -608,8 +608,8 @@ percentile and 2.4 ms at worst over 2,500 redraws (Node on the Nexus Mac, an M3 
 **Wake and splash caustics (#1473).** On desktop WebGPU at Cinematic and Ultra,
 `water.wakeCaustics` projects the central 128 by 128 cells of the moving ripple field.
 Both desktop presets have 256 cells across. The patch covers 64 m at Cinematic
-and 128 m at Ultra. The wider window keeps the same focusing strength per
-height difference and the same maximum displacement in metres.
+and 128 m at Ultra. Ultra compensates for the wider
+spacing of its height samples. Both limit displacement to 1.5 m per axis.
 Two compute dispatches redistribute sunlight along rows and columns of one 32 KiB
 buffer of packed half floats. Sleeping and unchanged fields need no dispatch.
 The underwater shader reads the buffer before applying water and air. It adds no
