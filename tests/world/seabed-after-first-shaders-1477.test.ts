@@ -38,7 +38,7 @@ function open() {
   }
   terrain['seam'] = { player: { body: { translation: () => at } }, others: () => [] } as never
   const own = systems.find(s => s.entryGround)!, reef = terrain['benthic'], life = terrain['seabed']
-  return { game, place, own, tick: () => { reef.update(); life.update() }, planted: () => [reef.group.children.length > 0, life['built']], clean: () => { terrain.dispose(); world.free() } }
+  return { game, terrain, at, place, own, tick: () => { reef.update(); life.update() }, planted: () => [reef.group.children.length > 0, life['built']], clean: () => { terrain.dispose(); world.free() } }
 }
 
 it('plants after the first shaders on dry ground, and before the first step where a vehicle could rest on a reef', () => {
@@ -58,6 +58,14 @@ it('plants after the first shaders on dry ground, and before the first step wher
     expect(wet.planted()).toEqual([true, true])
     expect([...wet.own.afterFirstAsks!()]).toEqual([])
   } finally { wet.clean() }
+
+  // A link that looks for a clear place asks where the kelp stands.
+  const asked = open()
+  try {
+    asked.place(true); asked.tick()
+    asked.terrain.meetClear(asked.at.x, asked.at.z, 2)
+    expect(asked.planted()).toEqual([true, true])
+  } finally { asked.clean() }
 
   // The room can seat a player elsewhere, and an entry can end early.
   const given = open()

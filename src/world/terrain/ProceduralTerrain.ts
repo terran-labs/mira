@@ -978,15 +978,15 @@ export class ProceduralTerrain implements Terrain {
     }.bind(this)
     // A world opened straight from a link or a reload asks for its first shaders before its seabed is planted (#1477). That is in
     // none of their texts. A vehicle in or over water could rest on a reef, though: there the reef stands before the first step.
-    let waited = false
+    let waited = false, wanted = false
     const plantingWaits = () => {
-      if (!game.firstAsksDue || !game.holdDraws) return false
+      if (wanted || !game.firstAsksDue || !game.holdDraws) return false
       const own = this.seam?.player.body.translation()
       if (!own || !(this.sampler.heightAt(own.x, own.z) > this.liquidLevelAt(own.x, own.z))) return false
       return waited = true
     }
     // Twice: the first time plants, the second leaves out what the camera does not see.
-    const plantSeabed = () => { waited = false; for (let i = 0; i < 2; i++) { this.benthic.update(); this.seabed.update() } }
+    const plantSeabed = () => { waited = false; wanted = true; for (let i = 0; i < 2; i++) { this.benthic.update(); this.seabed.update() } }
     this.plantWhatWaits = () => { if (waited) plantSeabed() }
     this.lodSystem = game.add({
       afterFirstAsks: () => {
