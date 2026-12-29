@@ -1,7 +1,7 @@
 import '../../terrain/conifers/rawGeometry'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { alderTree } from '../../terrain/conifers/broadleafTree'
-import { coniferAtlas } from '../../terrain/conifers/coniferAtlas'
+import { coniferAtlas, type AtlasLevels } from '../../terrain/conifers/coniferAtlas'
 import { coniferMaterial } from '../../terrain/conifers/coniferMaterial'
 import { texture } from 'three/tsl'
 
@@ -21,8 +21,36 @@ export function orchard(trees: Planting[]) {
   return geometry
 }
 
-export function gardenMaterial() {
-  const atlas = coniferAtlas()
+/** Paint the same full resolution leaves as the forest, in parallel with
+ * the buildings. A failed or silent worker falls back to the same painter. */
+export function startGardenPaint() {
+  let worker: Worker | undefined
+  let levels: AtlasLevels | undefined
+  const deadline = performance.now()+10_000
+  function stop() {
+    worker?.terminate()
+    worker = undefined
+  }
+  if (typeof Worker !== 'undefined') {
+    try {
+      worker = new Worker(new URL('../../terrain/conifers/coniferAtlasWorker.ts', import.meta.url), { type:'module' })
+      worker.onmessage = (event: MessageEvent<{ levels: AtlasLevels }>) => {
+        levels = event.data.levels
+        stop()
+      }
+      worker.onerror = worker.onmessageerror = stop
+      worker.postMessage({res:1})
+    } catch { stop() }
+  }
+  return {
+    get pending() { return !!worker && performance.now()<deadline },
+    get levels() { return levels },
+    stop,
+  }
+}
+
+export function gardenMaterial(levels?: AtlasLevels) {
+  const atlas = coniferAtlas(1,levels)
   const material = coniferMaterial(atlas,0)
   material.emissiveNode = texture(atlas).rgb.mul(0.15)
   return material

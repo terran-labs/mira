@@ -12,7 +12,10 @@ export type Spill = [Point, Point, Point, Point]
  * Keep the existing packed vertex format, material and holiday lamp mask.
  */
 export function buildColonySolidBuffer(built: ColonyGeometry) {
-  const geometry = buildMergedSolidBuffer(built)
+  return paintColony(built,buildMergedSolidBuffer(built))
+}
+
+export function paintColony(built: ColonyGeometry, geometry: BufferGeometry) {
   const paint = geometry.getAttribute('aPaint')
   const ranges = new Map<string, number>()
   let count = 0
@@ -20,8 +23,10 @@ export function buildColonySolidBuffer(built: ColonyGeometry) {
     ranges.set(role,count)
     count += built.meshes[role].positions.length/3
   }
-  const metal = paint.getW(ranges.get('trim')!)
-  const earth = paint.getW(ranges.get(built.meshes.soil.positions.length ? 'soil' : 'shell')!)
+  const packed = paint.array
+  const metal = packed[4*ranges.get('trim')!+3]
+  const soil = ranges.get(built.meshes.soil.positions.length ? 'soil' : 'shell')!
+  const earth = paint.getW(soil)
   const start = ranges.get('accent')!
   const lamp = paint.getW(start)
   const end = start+built.meshes.accent.positions.length/3
@@ -29,8 +34,8 @@ export function buildColonySolidBuffer(built: ColonyGeometry) {
   // The base shell has broad mottling. Use the plain matte finish on
   // pressure panels and the subtler trim patina on exposed steel.
   const panels = ranges.get('shell')!
-  for (let i=panels; i<panels+built.meshes.shell.positions.length/3; i++) paint.setW(i,earth)
-  for (let i=start; i<spill; i++) paint.setW(i,metal)
+  for (let i=panels; i<panels+built.meshes.shell.positions.length/3; i++) packed[4*i+3] = packed[4*soil+3]
+  for (let i=start; i<spill; i++) packed[4*i+3] = metal
   const leaves = ranges.get('foliage')!
   // Low garden lamps catch the undersides of the leaves, leaving the
   // tops lit by the sky. The metal part has a fraction of the leaf glow.

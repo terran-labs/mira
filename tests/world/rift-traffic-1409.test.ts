@@ -181,7 +181,8 @@ it('borrows base materials before any base is built and follows the correct leve
     material.addEventListener('dispose',()=>released.push(name))
   }
   try {
-    const town=makeTown({game:{scene,camera,world},ground,plan:lane.plan,materials})
+    const town=await makeTown({game:{scene,camera,world},ground,plan:lane.plan,materials},()=>false)
+    if (!town) throw new Error('Town construction stopped on an active world')
     try {
       const used=[...town.meshes()].map(m=>m.material)
       expect(used).toContain(materials.solid)

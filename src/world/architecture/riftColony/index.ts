@@ -1,17 +1,19 @@
-import { Group, Mesh, type MeshStandardNodeMaterial } from 'three/webgpu'
+import { Group, Mesh, type BufferGeometry, type MeshStandardNodeMaterial } from 'three/webgpu'
 import { nearestImage } from '../../../../shared/wrap'
+import { nextFrame, type SliceStep } from '../../../core/sliced'
+import { resolveRoads } from '../roadLanding'
 import type { Game } from '../../../core/Game'
 import { lodViewFactor } from '../../lod/lodTransitions'
 import type { HeightSampler } from '../../terrain/sampler'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import {
-  attachSpaceBaseCollider, buildGlassBuffer, removeSpaceBaseCollider, translateSpaceBaseCollider,
+  attachSpaceBaseCollider, buildGlassBuffer, mergedSolidBufferSteps, removeSpaceBaseCollider, translateSpaceBaseCollider,
 } from '../meshBuilder'
-import { gardenMaterial } from './alder'
+import { gardenMaterial, startGardenPaint } from './alder'
 import { surveyPlots } from './plots'
-import { buildTown } from './masses'
-import { buildColonySolidBuffer } from './paint'
-import { colonyRoads, localGround, roadSampler, townRoutes, type TownSite } from './roads'
+import { townGeometrySteps, type Detail } from './masses'
+import { paintColony, type ColonyGeometry } from './paint'
+import { colonyRoads, localGround, roadSampler, routesFromPaths, type TownSite } from './roads'
 
 export { townRoutes } from './roads'
 
@@ -22,40 +24,104 @@ interface Site {
   materials: { solid: MeshStandardNodeMaterial; glass: MeshStandardNodeMaterial }
 }
 
-/** The Rift terrain owner calls this under cover. All three levels are
- * ready for the same precompile sweep as the port and the passing trucks. */
-export function makeTown({game, ground, plan: {town}, materials}: Site) {
+interface Level {
+  detail: Detail
+  solid: BufferGeometry
+  glass: BufferGeometry
+  garden?: BufferGeometry
+}
+
+/** Give the cover a chance to paint between batches of primitives and
+ * material roles. Stop before touching a world that has been replaced. */
+async function assemble<T>(steps: Generator<SliceStep,T>, cancelled: () => boolean) {
+  let start = performance.now()
+  for (;;) {
+    const step = steps.next()
+    if (step.done) return step.value
+    if (performance.now()-start < 8) continue
+    await nextFrame()
+    if (cancelled()) return
+    start = performance.now()
+  }
+}
+
+export async function makeTown(site: Site, cancelled = () => false) {
+  if (cancelled()) return
+  const {ground, plan:{town}} = site
+  const run = ground.data.seed===102488 ? 152 : 96
+  const paint = startGardenPaint()
+  const buffers: BufferGeometry[] = []
+  let mounted = false
+  try {
+    const plots = surveyPlots(town,ground)
+    const terrain = localGround(town,ground)
+    const pieces = colonyRoads(terrain,run)
+    const paths = resolveRoads(pieces,1)
+    const roads = routesFromPaths(town,paths)
+    const roadHeight = roadSampler(town,ground,ground.data.size,pieces,paths)
+    const batches: Level[] = []
+    let near: ColonyGeometry | undefined
+    for (const detail of ['near','middle','far'] as const) {
+      await nextFrame()
+      if (cancelled()) return
+      const built = await assemble(townGeometrySteps(terrain,plots,detail,run,detail==='near',pieces),cancelled)
+      if (!built) return
+      if (detail==='near') near = built
+      if (built.garden) buffers.push(built.garden)
+      await nextFrame()
+      if (cancelled()) return
+      const solid = await assemble(mergedSolidBufferSteps(built),cancelled)
+      if (!solid) return
+      buffers.push(solid)
+      paintColony(built,solid)
+      const glass = buildGlassBuffer(built)!
+      buffers.push(glass)
+      batches.push({detail,solid,glass,garden:built.garden})
+    }
+
+    // Attach physics and publish every level together, on a fresh frame.
+    do {
+      await nextFrame()
+      if (cancelled()) return
+    } while (paint.pending)
+    const result = mount(site,batches,near!,gardenMaterial(paint.levels),roads,roadHeight)
+    mounted = true
+    return result
+  } finally {
+    paint.stop()
+    if (!mounted) for (const buffer of buffers) buffer.dispose()
+  }
+}
+
+function mount(
+  {game, ground, plan:{town}, materials}: Site, batches: Level[], near: ColonyGeometry,
+  trees: ReturnType<typeof gardenMaterial>, roads: ReturnType<typeof routesFromPaths>,
+  roadHeight: ReturnType<typeof roadSampler>,
+) {
   const {scene, camera, world} = game
-  const {size, seed} = ground.data
-  const run = seed===102488 ? 152 : 96
-  const plots = surveyPlots(town,ground)
-  const terrain = localGround(town,ground)
-  const roads = townRoutes(town,ground,run)
+  const {size} = ground.data
+  const collider = attachSpaceBaseCollider(world,near,town,town.yaw)
   const root = new Group()
   root.name = 'Spoke town'
   root.rotation.y = town.yaw
-  const trees = gardenMaterial()
   const prepared: Mesh[] = []
-  const levels = (['near','middle','far'] as const).map(detail => {
-    const built = buildTown(terrain,plots,detail,run,detail==='near')
+  const levels = batches.map(batch => {
     const level = new Group()
-    level.name = detail
-    const walls = new Mesh(buildColonySolidBuffer(built),materials.solid)
+    level.name = batch.detail
+    const walls = new Mesh(batch.solid,materials.solid)
     walls.castShadow = walls.receiveShadow = true
-    const glass = new Mesh(buildGlassBuffer(built)!,materials.glass)
+    const glass = new Mesh(batch.glass,materials.glass)
     registerAcrossWater(glass,'above')
     level.add(walls,glass)
     prepared.push(walls,glass)
-    if (built.garden) {
-      const garden = new Mesh(built.garden,trees)
+    if (batch.garden) {
+      const garden = new Mesh(batch.garden,trees)
       level.add(garden)
       prepared.push(garden)
     }
     root.add(level)
-    return {level, glass, collider: detail==='near' ? attachSpaceBaseCollider(world,built,town,town.yaw) : undefined}
+    return {level,glass}
   })
-  const collider = levels[0].collider!
-  const roadHeight = roadSampler(town,ground,size,colonyRoads(terrain,run))
   const anchor = {x:town.x,y:town.y,z:town.z}
   function fixedUpdate() {
     const p = scene.userData.playerVehicleCache?.active?.object?.position ?? camera.position

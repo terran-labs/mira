@@ -1,3 +1,4 @@
+import { drain, type SliceStep } from '../../../core/sliced'
 import type { Plot } from './plots'
 import { ribbonEdges } from '../roadRibbon'
 import { orchard, type Planting } from './alder'
@@ -6,7 +7,7 @@ import { MARS_COLORS } from '../../terrain/marsRegolith'
 import type { ColonyGeometry, Spill } from './paint'
 import { ARES_PALETTE } from '../aresRailhead'
 import type { ArchMaterialRole as Role, SpaceBasePlan } from '../grammar'
-import { buildSpaceBaseGeometry, type BaseDetail } from '../meshBuilder'
+import { spaceBaseGeometrySteps, type BaseDetail } from '../meshBuilder'
 import { colonyRoads, roadY, spiralRoad, type Ground, type Point } from './roads'
 
 export type Detail = 'near' | 'middle' | 'far'
@@ -441,21 +442,29 @@ function lamps({m,ground,far,block,near,spill}: Kit, plan: SpaceBasePlan) {
 
 
 export function buildTown(ground: Ground, plots: readonly Plot[], detail: Detail, entryRun = 96, collider = false): ColonyGeometry {
+  return drain(townGeometrySteps(ground,plots,detail,entryRun,collider))
+}
+
+export function* townGeometrySteps(
+  ground: Ground, plots: readonly Plot[], detail: Detail, entryRun: number, collider: boolean,
+  primitives = colonyRoads(ground,entryRun),
+): Generator<SliceStep, ColonyGeometry> {
   const plan: SpaceBasePlan = {
-    archetype:'ares-railhead', title:'Spoke town', subtitle:'', seed:1409, primitives:colonyRoads(ground,entryRun),
+    archetype:'ares-railhead', title:'Spoke town', subtitle:'', seed:1409, primitives,
     palette: { ...ARES_PALETTE, shell:'#f3eee7', deck:'#74696a', trim:'#233846', accent:'#b3bcc3',
       soil:sand, foliage:'#477c48', glow:'#ffc57a', blossom:'#ffa875' },
     footprintRadius:Math.max(108,entryRun+9), scaleVehiclePose:{x:0,y:0,z:67,yaw:0},
   }
   const spill: Spill[] = [], trees: Planting[] = []
   const lod = detail==='near' ? 1 : detail==='middle' ? 2 : 3
-  const built = buildSpaceBaseGeometry(plan,lod,collider,ground,m=>{
+  const built = yield* spaceBaseGeometrySteps(plan,lod,collider,ground,m=>{
     const kit = buildingKit(m,ground,detail,spill,trees)
     hub(kit)
     neighbourhood(kit,plots)
     lamps(kit,plan)
     for (const patch of spill) m.addQuad('accent',...patch,true)
   })
+  yield
   const garden = orchard(trees)
   const triangleCount = built.triangleCount+(garden?.getIndex()?.count ?? 0)/3
   return { ...built, spillQuads:spill.length, triangleCount, garden }
