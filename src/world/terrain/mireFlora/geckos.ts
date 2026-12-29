@@ -4,7 +4,7 @@ import type { Game, System } from '../../../core/Game'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { LOD_REFERENCE_FOV, lodFadeSeconds, lodViewFactor } from '../../lod/lodTransitions'
 import { faunaRange } from '../../../../shared/faunaParams'
-import { bandSeat, bandSize, coat, fanCount } from './geckoCompany'
+import { audienceAngle, audienceRadius, bandSeat, bandSize, coat, fanCount } from './geckoCompany'
 import { neutral } from './geckoPoses'
 import { danceTime, socialSteps } from './geckoDance'
 import { crowdPlayers, invite, takeSolo } from './geckoCrowd'
@@ -342,8 +342,16 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
     return { index, site, pads, players, fans, hanging, pools: moss.pools[index], followGround }
   })
   // A moving dancer owns one shield, including while climbing onto the stage.
-  const dancers = hall ? Array.from({length:roles.length+fanCount(mobile)},()=>
-    geckoResident(hall.x,hall.y,hall.z,.68)) : []
+  // Seat the audience before a saved driver or Meet visitor arrives. Once
+  // the show starts, retain their actual places when the camera turns away.
+  const fans = fanCount(mobile)
+  const dancers = hall ? Array.from({length:roles.length+fans},(_,i)=>{
+    if (i<roles.length) return geckoResident(hall.x,hall.y,hall.z,.68)
+    const {dirX,dirZ} = hall.tidal!
+    const a = audienceAngle(i-roles.length,fans), r = audienceRadius(i)
+    const x = hall.x-dirZ*r*sin(a)-dirX*r*cos(a), z = hall.z+dirX*r*sin(a)-dirZ*r*cos(a)
+    return geckoResident(x,hall.ground(x,z),z,.68,hall)
+  }) : []
   for (const resident of dancers) resident.gone=true
   const residents = [...stages.flatMap(s => s.site.tidal ? dancers : [...s.players,...s.fans].map(p => p.resident)),
     ...climbs.map(c => c.resident)]

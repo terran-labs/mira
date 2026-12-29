@@ -18,7 +18,9 @@ export function geckoVisit({ data, grove, sampler }: Pick<WorldFaunaContext,'dat
       const {plants,lobes} = mireLaid(sampler,waterAt,grottos), made = madeGround(sampler)
       const found = drain(circleSteps(made,(x,z)=>waterAt(x,z,made.data),plants,lobes,bloomsLaid(sampler,waterAt,grottos)))
       settleBands(sampler,waterAt,found)
-      early = found
+      // A standalone grove has no cave renderer. A loading game already
+      // supplies the provider, even before it has live seats to return.
+      early = grove.geckos ? found : found.filter(site=>!site.tidal)
     }
     // The visitor stays on dry land, away from the dancing feet. Aim at
     // the ring itself, so the lens stays still when a solo changes hands.

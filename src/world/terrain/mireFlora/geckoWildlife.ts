@@ -9,13 +9,13 @@ import { guardBodies } from '../../creatures/volcanicFauna/guards'
 import type { Circle } from './geckoSites'
 
 /** Contact and avoidance stay active off camera, even when the coat is culled. */
-export function geckoResident(x: number, y: number, z: number, scale = 1) {
+export function geckoResident(x: number, y: number, z: number, scale = 1, audience?: Circle) {
   const root = new T.Group()
   root.position.set(x,y,z)
   const radius = .94*scale
   root.visible = false
-  // `gone`: its band or its tree has left ground a player shaped. Nothing meets it, counts it or bumps into it.
-  return { root, gone: false, welcome: 0, close: undefined as WorldPerson | undefined, bounds: { radius, offsetX: 0, offsetY: .17*scale,
+  // A culled dancer has no active shield. Its seat still counts for visitors.
+  return { root, audience, gone: false, welcome: 0, close: undefined as WorldPerson | undefined, bounds: { radius, offsetX: 0, offsetY: .17*scale,
     rx: radius, ry: .49*scale, rz: .72*scale } }
 }
 export type Resident = ReturnType<typeof geckoResident>
@@ -30,8 +30,8 @@ export function geckoWildlife(game: Game | undefined, residents: Resident[], sit
   const bins = new Map<number,WorldPerson[]>(), moving: WorldPerson[] = []
   const unregister = registerWildlifeSource(visit => {
     if (!faunaRange.value) return
-    for (const { root, bounds, gone } of residents) {
-      if (gone) continue
+    for (const { root, bounds, gone, audience } of residents) {
+      if (audience ? audience.gone : gone) continue
       const p = root.position
       visit(p.x,p.y+bounds.offsetY,p.z,bounds.radius,2,'mire-gecko','Mire geckos',true,8)
     }

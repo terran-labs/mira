@@ -1,4 +1,5 @@
 import { Quaternion, Vector3 } from 'three/webgpu'
+import { audienceAngle, audienceRadius } from './geckoCompany'
 import { booth, groove } from './geckoSocialBooth'
 import { pair } from './geckoSocialPair'
 import { dance, ease, frame, hit, place, reach, windowAt, type SocialArgs } from './geckoSocialRig'
@@ -74,9 +75,7 @@ function hang(args:SocialArgs,i:number,perch:SocialArgs['perches'][number]) {
 function audience({steps,clock,player,ground,draw}:SocialArgs,i:number,n:number) {
   // Leave the back open to the booth, and a lane through the front
   // between two tails. The shorter children sit nearest the sea.
-  const k = i-7, half = Math.ceil(n/2)
-  const a = k<half ? -2.41+2.03*k/Math.max(1,half-1) : .38+2.03*(k-half)/Math.max(1,n-half-1)
-  const r = 2.69+.14*sin(i*4)
+  const k = i-7, a = audienceAngle(k,n), r = audienceRadius(i)
   const x = r*sin(a), z = r*cos(a), yaw = a+PI/2
   const size = .57+.13*sin(i*31)**2+.09*(1-cos(a))
   const y = ground(x,z)

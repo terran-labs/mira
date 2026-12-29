@@ -13,14 +13,16 @@ import { geckoVisit } from '../../src/world/terrain/mireFlora/geckoMeet'
 import { createGrove } from '../../src/world/terrain/mireFlora/grove'
 import { secondsPerBeat } from '../../src/world/terrain/mireFlora/geckoDance'
 import { createGeckos, performanceAt } from '../../src/world/terrain/mireFlora/geckos'
-import { fitWall, type Circle } from '../../src/world/terrain/mireFlora/geckoSites'
+import { circleSteps, fitWall, type Circle } from '../../src/world/terrain/mireFlora/geckoSites'
+import { drain } from '../../src/core/sliced'
+import { meetReply } from '../../src/world/creatures/meet'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { sharedTerrain } from './sharedTerrain'
 import { validateShaderMesh } from '../lib/shaderScope'
 import { GeckoConcert } from '../../src/audio/GeckoBand'
 import { forEachWildlifeMark, wildlifeMarkSourceCount } from '../../src/world/wildlifeMarks'
-import { forEachWildlife, wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
+import { forEachWildlife, wildlifeCompanyAt, wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
 import { mossWave } from '../../src/world/terrain/mireFlora/geckoMoss'
 import { skyAccessLight } from '../../src/world/terrain/caves/skyAccessNodes'
 
@@ -247,9 +249,23 @@ it('prepares the band once and covers a saved start or direct link beside it', a
 
 it.each(['driver','camera'])('finishes the tidal stage under cover when the %s starts there', async near => {
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(), sampler = terrain('swamp')
-  const site = { x:0,y:1,z:0,kind:'cave', ground:(_: number,z: number)=>z<9 ? 1 : -1,
-    tidal:{centreX:0,centreZ:0,dirX:0,dirZ:-1,tidalHall:{floorY:.875,sea:0}} } as Circle
-  const rock = new T.Mesh(new T.BoxGeometry(30,12,34).translate(0,3,0),new T.MeshBasicMaterial())
+  const { data } = sampler, { size } = data
+  const site = drain(circleSteps(sampler,()=>0,[],[],[])).find(s=>s.tidal)!
+  const cave = site.tidal!
+  const rock = new T.Mesh(new T.BoxGeometry(30,12,34).translate(site.x-cave.centreX,3,site.z-cave.centreZ),new T.MeshBasicMaterial())
+  let live: readonly Circle[] | undefined
+  const find = geckoVisit({ sampler, data, grove:{ geckos:()=>live, waterAt:()=>0, grottos:[] } })
+  const query = new URLSearchParams(near==='driver' ? 'meet=gecko' : 'meet=mire-gecko')
+  const link = readLinkStart(query)
+  expect(link.geckoVisit).toBe(true)
+  const start = link.take({opens:true,setHour() {},terrain:{size,meetStart:name=>meetReply(name,find,0,{
+    size, heightAt:site.ground, liquidHeightAt:()=>0, lavaAt:()=>false,
+    upAt:(x,z)=>sampler.normalAt(x,z,new T.Vector3()).y,
+  })}})!
+  expect(start.animal).toMatchObject({x:site.x,z:site.z})
+  const parked = start.position
+  const company = () => wildlifeCompanyAt(parked.x,parked.z,size)
+  expect(company()).toBe(false)
   const far = new T.Vector3(sampler.data.size/3,1,0)
   camera.position.copy(far)
   const turn = async () => {}
@@ -270,7 +286,12 @@ it.each(['driver','camera'])('finishes the tidal stage under cover when the %s s
     await band.cover(far,turn)
     await band.finishCovered(turn)
     expect(finish).toBeUndefined()
-    const driver = near === 'driver' ? site : far
+    live = band.here
+    expect(find()).toMatchObject({x:site.x,z:site.z})
+    expect(company()).toBe(true)
+    const reload = readLinkStart(query, undefined, true)
+    expect(reload.orSaved(()=>true)).toBe(true)
+    const driver = near === 'driver' ? parked : far
     if (near === 'camera') camera.position.set(site.x,site.y,site.z)
     Array.from(band.warm(new T.Matrix4(),camera,driver))
     await band.cover(driver,turn)
@@ -278,11 +299,22 @@ it.each(['driver','camera'])('finishes the tidal stage under cover when the %s s
     expect(band.ready).toBe(false)
     await band.finishCovered(turn)
     expect(band.ready).toBe(true)
+    expect(company()).toBe(true)
+    band.update(0,site,true,driver)
+    expect(band.cast.some(a=>a.root.visible)).toBe(true)
+    expect(company()).toBe(true)
+    band.update(.016,far,true,driver)
+    expect(band.cast.every(a=>!a.root.visible)).toBe(true)
+    expect(company()).toBe(true)
+    site.gone = true
+    band.update(.016,far,true,driver)
+    expect(company()).toBe(false)
   } finally {
     band.dispose()
     rock.geometry.dispose()
     rock.material.dispose()
   }
+  expect(company()).toBe(false)
 })
 
 it('keeps sites searchable before sculpting and seats a nearby band before uncovering it', async () => {
