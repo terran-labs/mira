@@ -23,7 +23,7 @@ import { headlightDrl } from '../effects/headlights'
 import { markRideInterior } from '../effects/rideVisibility'
 import { Batch, craftMaterial, disposeCraft, triangleCount } from './craftKit'
 import { distantRoofMotion, OmegaRoof, type RoofOpening } from './omegaRoof'
-import { cutDriverDoor, mountDriverDoor } from './driverDoor'
+import { cutFrontDoors, mountFrontDoors, type DoorSide } from './driverDoor'
 import { stockDraws } from '../skins/stockDraws'
 import { mergeStatic } from '../skins/mergeStatic'
 import { markReducedShowroomDetail } from '../skins/showroom'
@@ -114,11 +114,11 @@ export interface OmegaSculptedParts {
   retractSeals: (amount: number) => void
   frontRoofBar?: T.Group
   frontRoofBarHome?: T.Vector3
-  /** The drop glass: the group that drops, and each pane's pivot at its foot. */
+  /** Panes share a vertical stroke, each with its own horizontal displacement. */
   drop: T.Group
   glass: { left: T.Group; right: T.Group; back: T.Group }
   glassBackHome: T.Vector3
-  /** Single glass draw sorted by the camera in the closed pose (`open <= 1e-4`). */
+  /** Single glass draw sorted by the camera in the closed pose with both doors shut. */
   closedGlass: T.Mesh | null
   closedGlassGate: T.Group
   movingGlass: ReturnType<typeof createOmegaGlassBatches>['movingGlass']
@@ -162,7 +162,7 @@ export class OmegaBody {
   private palette: (Record<OmegaGlbMaterial, T.MeshStandardMaterial> & { lodTyre: T.MeshStandardMaterial }) | null = null
   private trackBeltMat: T.MeshStandardMaterial | null = null
   private readonly panelPose: RoofPanelPose = { dy: 0, dz: 0, tilt: 0 }
-  private readonly glassPose: GlassPose = { drop: 0, side: 0, rearDz: 0 }
+  private readonly glassPose: GlassPose = { drop: 0, sideDx: 0, rearDz: 0 }
   private posedSculptedRoof: number | undefined
   private readonly farRoof = new T.Group()
   private poseDistantRoof: readonly [(open: number) => void, (open: number) => void] | null = null
@@ -586,10 +586,10 @@ export class OmegaBody {
       // Cached draws must retain the original fixed pane sources for sorting.
       const fixedPanes = [...detachGlass(parts), ...detachGlass(cabin)]
       mergeStatic(parts, true)
-      cutDriverDoor(parts, 'shell')
+      cutFrontDoors(parts, 'shell')
       finishInstruments?.(parts)
       mergeStatic(cabin, true)
-      cutDriverDoor(cabin, 'lining')
+      cutFrontDoors(cabin, 'lining')
       for (const part of [...cabin.children]) {
         part.name = cabinBatchName
         parts.add(part)
@@ -599,13 +599,14 @@ export class OmegaBody {
     })
     body.name = 'omega-body'
     this.instruments = OmegaInstruments.mount(body)
-    this.driverDoor = mountDriverDoor(body)
+    this.doors = mountFrontDoors(body)
+    this.doors.swing(-1, this.doorAmount)
+    this.doors.swing(1, this.passengerAmount)
     // Cached stock draws restore mesh names and materials, so set the Ride flag
     // on both fresh and cached mounts.
     body.traverse(o => { if (o instanceof T.Mesh && o.name === cabinBatchName) o.userData.rideInterior = true })
 
-    // The side glass pivots at the foot. The rear pane translates in the same
-    // dropping group, with its pitch fixed and its aft travel set in body space.
+    // Travel in body space before applying the front door hinges.
     const dropBaked = new T.Group()
     dropBaked.name = 'omega-drop-glass-parts'
     if (nodes.dropGlass) {
@@ -619,12 +620,10 @@ export class OmegaBody {
     if (nodes.dropGlass && rearShiftZ) back.traverse(o => {
       if (o instanceof T.Mesh) o.geometry.translate(0, 0, rearShiftZ)
     })
-    const footOf = (g: T.Group, which: 'left' | 'right' | 'back') => {
-      const box = new T.Box3().setFromObject(g), c = box.getCenter(new T.Vector3())
-      if (box.isEmpty()) return new T.Vector3()
-      return which === 'back' ? new T.Vector3(c.x, box.min.y, box.max.z) : new T.Vector3(which === 'left' ? box.min.x : box.max.x, box.min.y, c.z)
-    }
-    const glass = { left: pivotAt(left, footOf(left, 'left'), 'omega-glass-left'), right: pivotAt(right, footOf(right, 'right'), 'omega-glass-right'), back: pivotAt(back, footOf(back, 'back'), 'omega-glass-back') }
+    left.name = 'omega-glass-left'
+    right.name = 'omega-glass-right'
+    back.name = 'omega-glass-back'
+    const glass = { left, right, back }
     const glassBackHome = glass.back.position.clone()
     const drop = new T.Group(); drop.name = 'omega-drop-glass'
     drop.add(glass.left, glass.right, glass.back)
@@ -699,7 +698,7 @@ export class OmegaBody {
     close.add(body, drop, roof, steer)
     if (frontRoofBar) close.add(frontRoofBar)
     const { closedGlass, movingGlass } = createOmegaGlassBatches(
-      close, [glass.left, glass.right, glass.back, ...panels, fixedGlass], glass.back, this.glass, allMovingGlass,
+      close, glass, panels, fixedGlass, this.glass, allMovingGlass,
     )
     const closedGlassGate = new T.Group()
     closedGlassGate.name = 'omega-closed-glass-gate'
@@ -761,14 +760,20 @@ export class OmegaBody {
     }
   }
 
-  private driverDoor?: ReturnType<typeof mountDriverDoor>
+  private doors?: ReturnType<typeof mountFrontDoors>
   private doorAmount = 0
-  get driverDoorOffset(): Readonly<T.Vector3> | undefined { return this.driverDoor?.offset }
+  private passengerAmount = 0
+  get driverDoorMatrix(): T.Matrix4 | undefined { return this.doors?.left }
 
-  setDriverDoor(amount: number): void {
-    if (!this.driverDoor || amount === this.doorAmount) return
-    this.doorAmount = amount
-    this.driverDoor.slide(amount)
+  setDriverDoor(amount: number): void { this.setFrontDoor(-1, amount) }
+
+  /** Fraction of the physical arc. The transfer controls acceleration and latch timing. */
+  setFrontDoor(side: DoorSide, amount: number): void {
+    amount = Number.isFinite(amount) ? T.MathUtils.clamp(amount, 0, 1) : 0
+    if (amount === (side < 0 ? this.doorAmount : this.passengerAmount)) return
+    if (side < 0) this.doorAmount = amount
+    else this.passengerAmount = amount
+    this.doors?.swing(side, amount)
     this.posedSculptedRoof = NaN
     this.poseGlbRoof(this.roof.open)
   }
@@ -792,13 +797,12 @@ export class OmegaBody {
     }
     const glass = omegaGlassPose(open, this.glassPose)
     glb.drop.position.y = 0 - glass.drop
-    // Upright is outward at the top: the left pane turns about +Z, the right the other way.
-    glb.glass.left.rotation.z = glass.side
-    glb.glass.right.rotation.z = -glass.side
+    glb.glass.left.position.x = -glass.sideDx
+    glb.glass.right.position.x = glass.sideDx
     glb.glass.back.position.z = glb.glassBackHome.z + glass.rearDz
-    const closed = glb.closedGlass !== null && open <= 1e-4 && !this.doorAmount
+    const closed = glb.closedGlass !== null && open === 0 && !this.doorAmount && !this.passengerAmount
     glb.movingGlassGate.visible = !closed
-    if (!closed) glb.movingGlass?.update(this.driverDoor?.offset)
+    if (!closed) glb.movingGlass?.update(this.doors)
     if (glb.closedGlass) {
       // Ride snapshots the glass leaves. Keep roof state on the parents so
       // restoring those leaves in Chase cannot select an old roof assembly.

@@ -78,9 +78,9 @@ describe('local Rey / Omega transfer', () => {
       const palm = omega.object.worldToLocal(rey.rig.rightArm.elbow.localToWorld(new T.Vector3(0, -.263, -.003)))
       expect(sole.distanceTo(new T.Vector3(-1.06, -.502, -.346))).toBeLessThan(.025)
       expect(palm.distanceTo(new T.Vector3(-.89, .40, .145))).toBeLessThan(.035)
-      expect(omega.craft.driverDoorOffset!.z).toBeGreaterThan(1)
+      expect(omega.craft.driverDoorMatrix!.elements[8]).toBeLessThan(-.8)
       frame(1.5)
-      expect(omega.craft.driverDoorOffset!.length()).toBe(0)
+      expect(omega.craft.driverDoorMatrix!.equals(new T.Matrix4())).toBe(true)
       expect(rey.rig.object.parent).toBe(rey.object)
       expect(omega.craft.driver.object.visible).toBe(true)
 
@@ -259,9 +259,7 @@ describe('local Rey / Omega transfer', () => {
           truckInverse.copy(omega.object.matrixWorld).invert()
 
           rey.rig.object.updateMatrixWorld(true)
-          const slide = omega.craft.driverDoorOffset!
-          sill.min.set(-.943, .459, -.60).add(slide)
-          sill.max.set(-.907, .472, .14).add(slide)
+          const toDoor = omega.craft.driverDoorMatrix!.clone().invert().multiply(truckInverse)
           for (const boot of boots) {
             poseBoot(boot)
             if (boot.name === 'right') {
@@ -274,12 +272,12 @@ describe('local Rey / Omega transfer', () => {
               })
             }
             for (const [j, face] of boot.faces.entries()) {
-              triangle.a.copy(face.a).applyMatrix4(truckInverse)
-              triangle.b.copy(face.b).applyMatrix4(truckInverse)
-              triangle.c.copy(face.c).applyMatrix4(truckInverse)
+              triangle.a.copy(face.a).applyMatrix4(toDoor)
+              triangle.b.copy(face.b).applyMatrix4(toDoor)
+              triangle.c.copy(face.c).applyMatrix4(toDoor)
               if (sill.intersectsTriangle(triangle)) {
                 fail(boot.name === 'left' ? 'left boot vs sill' : 'right boot vs sill', () =>
-                  `boot face ${boot.indices[j]}, truck-local triangle center ${coordinates(triangle.getMidpoint(new T.Vector3()))}`)
+                  `boot face ${boot.indices[j]}, door-local triangle center ${coordinates(triangle.getMidpoint(new T.Vector3()))}`)
                 break
               }
             }

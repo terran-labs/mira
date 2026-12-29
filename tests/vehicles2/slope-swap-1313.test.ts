@@ -153,7 +153,7 @@ describe('switching from Rey on a bank (#1313)', () => {
             // Check the opening in the truck's frame, even when the tree forces a turn.
             next.object.worldToLocal(b.rey.rig.object.getWorldPosition(hips))
             if (hips.x > -1 && hips.x < -.8) {
-              expect(next.craft.driverDoorOffset!.z, scenario).toBeGreaterThan(1)
+              expect(next.craft.driverDoorMatrix!.elements[8], scenario).toBeLessThan(-.8)
               expect(hips.z, scenario).toBeGreaterThan(-.65)
               expect(hips.z, scenario).toBeLessThan(.1)
               expect(hips.y, scenario).toBeGreaterThan(-.405)

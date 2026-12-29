@@ -59,7 +59,7 @@ function checkTail(rig: ReyRig, omega: Omega) {
   // Test the full sweep across the blue panel below the window, including
   // the narrow tip that can poke through after the hips have passed inside.
   const door = new T.Box3(new T.Vector3(-1.02, -.42, -.8), new T.Vector3(-.835, .479, .12))
-  // The rear door stays put even when the front panel slides over it.
+  // The rear door stays in the truck frame.
   const rear = new T.Box3(new T.Vector3(-.96, -.38, .20), new T.Vector3(-.84, .44, .8))
   const toCabin = new T.Matrix4()
   function cut(p: T.Vector3, q: T.Vector3, f: T.Triangle) {
@@ -72,9 +72,7 @@ function checkTail(rig: ReyRig, omega: Omega) {
     rig.object.updateMatrixWorld(true)
     omega.object.updateWorldMatrix(true, false)
     toCabin.copy(omega.object.matrixWorld).invert().multiply(rig.object.matrixWorld)
-    const slide = omega.craft.driverDoorOffset!
-    door.min.set(-1.02, -.42, -.8).add(slide)
-    door.max.set(-.835, .479, .12).add(slide)
+    const toDoor = omega.craft.driverDoorMatrix!.clone().invert()
     box.makeEmpty()
     for (const { face, i } of boot) {
       body.getVertexPosition(index.getX(i), face.a)
@@ -93,9 +91,12 @@ function checkTail(rig: ReyRig, omega: Omega) {
       tail.a.applyMatrix4(toCabin)
       tail.b.applyMatrix4(toCabin)
       tail.c.applyMatrix4(toCabin)
-      if (door.intersectsTriangle(tail)) throw Error('Tail through door at ' + tail.a.toArray() +
-        ', hips at ' + hit.setFromMatrixPosition(toCabin).toArray())
       if (rear.intersectsTriangle(tail)) throw Error('Tail through rear door at ' + tail.a.toArray() +
+        ', hips at ' + hit.setFromMatrixPosition(toCabin).toArray())
+      tail.a.applyMatrix4(toDoor)
+      tail.b.applyMatrix4(toDoor)
+      tail.c.applyMatrix4(toDoor)
+      if (door.intersectsTriangle(tail)) throw Error('Tail through door at ' + tail.a.toArray() +
         ', hips at ' + hit.setFromMatrixPosition(toCabin).toArray())
     }
   }
@@ -396,7 +397,7 @@ describe('Rey in the cabin and on foot', () => {
         tail()
         // Compare against the moving door, including its outward travel.
         for (const leg of [rey.rig.leftLeg, rey.rig.rightLeg]) {
-          omega.object.worldToLocal(leg.knee.getWorldPosition(knee)).sub(omega.craft.driverDoorOffset!)
+          omega.object.worldToLocal(leg.knee.getWorldPosition(knee)).applyMatrix4(omega.craft.driverDoorMatrix!.clone().invert())
           if (knee.z > -1 && knee.z < .2 && knee.y < .52 && knee.y > -.38 && knee.x > -1.08 && knee.x < -.82) {
             throw Error('Knee through door at ' + knee.toArray() + ', hips at ' +
               omega.object.worldToLocal(rey.rig.object.position.clone()).toArray())
@@ -451,7 +452,7 @@ describe('Rey in the cabin and on foot', () => {
           const hips = omega.object.worldToLocal(rey.rig.object.position.clone())
           if (hips.x > -1 && hips.x < -.8) {
             expect(omega.wheelsGrounded).toBeGreaterThan(0)
-            expect(omega.craft.driverDoorOffset!.z).toBeGreaterThan(1)
+            expect(omega.craft.driverDoorMatrix!.elements[8]).toBeLessThan(-.8)
             expect(hips.y).toBeLessThan(.05)
             expect(hips.z).toBeGreaterThan(-.65)
             expect(hips.z).toBeLessThan(.1)

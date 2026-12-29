@@ -1,5 +1,6 @@
 // Authored fixed roof and configuration-specific running gear from blender/omega_class_a.py.
 // All stations are in its forward-positive, Z-up frame.
+import { glassX } from './omegaGlb'
 import { Vector3 } from 'three/webgpu'
 import { TRACK_POD_HALF_WIDTH, TRACK_POD_MAX_STEER_DEG, TRACK_POD_TARGET_LENGTH } from '../trackPod'
 import { OMEGA_BUILDS, omegaSpareCollider } from './omegaChassis'
@@ -11,7 +12,7 @@ const smooth = (x: number, a: number, b: number) => {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)))
   return t * t * (3 - 2 * t)
 }
-export const glassX = (z: number) => 0.895 - (0.1 * (z - 0.465)) / 0.41
+export { glassX }
 export const stockCrown = stockSpec.crown
 /** Front I-bar tips in the drawing frame, where the fixed roof sockets meet it. */
 export const FRONT_ROOF_BAR_TIPS = [0.611, -0.194] as const
