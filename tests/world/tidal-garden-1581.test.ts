@@ -89,7 +89,12 @@ test('the cave waits for both shader variants, switches rock and withdraws every
         // A ceiling pipe alone can hide a missing organ on the left bank.
         const {position,response}=mesh.geometry.attributes
         const heights=[]
-        for (let i=0;i<response.count;i++) if (response.getX(i)===voice.bass) heights.push(position.getY(i))
+        let lowest=Infinity
+        for (let i=0;i<response.count;i++) {
+          if (response.getX(i)===voice.bass) heights.push(position.getY(i))
+          lowest=Math.min(lowest,position.getY(i)-.18*Math.abs(response.getY(i)))
+        }
+        expect(lowest+site.y).toBeGreaterThanOrEqual(site.tidal!.tidalHall!.sea)
         expect(heights.some(y=>y<=0)).toBe(true)
         expect(heights.some(y=>y>site.y)).toBe(true)
       }

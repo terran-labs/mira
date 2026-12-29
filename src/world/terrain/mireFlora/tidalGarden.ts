@@ -127,34 +127,73 @@ function* gardens(solid: Tissue, glass: Tissue, contacts: Contacts, ground: Floo
   }
 }
 
-function fan(out: Tissue, root: Vector3, scale: number) {
-  function sprout(p: Vector3, angle: number, level: number, bend: number) {
-    const length = (.23+level*.082)*scale
-    const q = p.clone().add(v(sin(angle)*length,cos(angle)*length,.075*sin(3*angle)))
-    out.stem([p,q],.022*(level+1)*scale,level>1 ? 0x842644 : 0xe65558,0xff9871,
-      .26,voice.fan,bend,1,.68)
-    if (!level) out.pearl(q,.036*scale,0xffffc6,.89,voice.fan,bend)
-    else for (const s of [-1,1]) sprout(q,angle*.78+.54*s,level-1,bend+.019)
+/** Forks share both a point and its sway with their parent. A fan opens
+ * across the shore view, with each generation curling back into the flow. */
+function fan(out:Tissue, root:Vector3, scale:number, seed:number) {
+  const bearing = 1.22+.63*sin(seed*4)
+  function sprout(p:Vector3, angle:number, level:number, bend:number, phase:number) {
+    const length = (.23+level*.083)*scale
+    const path = [p]
+    const n=out.sample(5,3)
+    const drift = bend+.021*scale
+    for (let i=1;i<=n;i++) {
+      const t=i/n, a=angle+.48*sin(phase+2*t)-.44*t*angle
+      const b=bearing+.51*sin(phase+2.5*t)
+      path.push(path[i-1].clone().addScaledVector(v(sin(a)*cos(b),cos(a),sin(a)*sin(b)),length/n))
+    }
+    out.stem(path,(.018+.019*level)*scale,level>1 ? 0x8d2744 : 0xed5463,level ? 0xed684e : 0xffac73,
+      level ? .32 : .95,voice.fan,drift,1,level ? .68 : .036,bend)
+    if (level) for (const s of [-1,1]) {
+      sprout(path[n],angle*.7+s*(.59+.13*sin(phase)),level-1,drift,phase*1.6+s)
+    }
   }
-  sprout(root,0,3,.02)
+  sprout(root,.12*cos(seed),3,0,seed)
+}
+
+/** A fleshy foot sinks into the intertidal rock. The outer lashes curl
+ * away from shorter, pearly inner folds. Only the dry tips use glass. */
+function anemone(out:Tissue, glass:Tissue, base:Vector3, sea:number, seed:number) {
+  const warm = seed%2===0
+  const count=out.sample(14,9), steps=out.sample(9,6)
+  out.pearl(base,.23,0x376c62,.16,voice.fan,0,.87)
+  for (let k=0;k<count;k++) {
+    const a=gold*k+seed, outer=k%3!==0
+    const h=(outer ? .48 : .59)+.13*sin(2*a+seed)
+    const first=base.y+.064
+    const tint=warm ? 0xff9971 : 0x54ebc6
+    const tip=warm ? 0xffd48d : 0x8edfff
+    function frond(tissue:Tissue,start:number,end:number) {
+      tissue.rings(out.sample(7,4),end-start+1,(j,b)=>{
+        const t=(j+start)/steps
+        const reach=(outer ? .15 : .06)+(.31+.08*cos(4*a))*t*t*(outer ? 1 : .5)
+        const turn=a+.47*sin(3.6*t+seed)+.32*t
+        const curl=.082*sin(5*t+a)*t
+        const r=(.046-.033*t+.009*cos(t*7))*(1-.92*t**14)
+        const x=reach*cos(turn)-curl*sin(a), z=reach*sin(turn)+curl*cos(a)
+        const y=first+h*t+.18*t*(1-t)-.054*t**5+.025*sin(6*t+a)*t
+        const p=v(base.x+x+r*cos(b),y-.42*r*t*cos(b-turn),base.z+z+r*sin(b))
+        tissue.vertex(p,t<.32 ? 0x28756e : t<.78 ? tint : tip,
+          .08+.34*t+.71*t**5,voice.fan,.13*t*t,.92-.34*t**3)
+      })
+    }
+    const joint=Math.ceil(.5*steps)
+    if (first+h*joint/steps>sea+.12) {
+      frond(out,0,joint)
+      frond(glass,joint,steps)
+    } else frond(out,0,steps)
+  }
 }
 
 /** Search outward to where the sloping rock actually touches the tide. */
-function* rim(out: Tissue, ground: Floor, sea: number) {
+function* rim(out:Tissue,glass:Tissue,ground:Floor,sea:number) {
   for (let i=0;i<10;i++) {
-    const x = -3+i*1.38
+    const x=-3+i*1.38
     let z=6
     while (z<18 && ground(x,z)>sea+.06) z+=.18
     if (z>=18 || Math.abs(x-3)<2.4) continue
-    const base = v(x,ground(x,z)-.06,z)
-    if (i%2) fan(out,base,.81+.28*sin(i))
-    for (let k=0;k<16;k++) {
-      const u=cos(gold*k), w=sin(gold*k)
-      const p = base.clone().add(v(.19*u,0,.19*w))
-      const q = p.clone().add(v(.19*u,.51+.22*u,.22*w))
-      out.stem([p,p.clone().add(v(.12*u,.29,.14*w)),q],.053,0x316753,0x51d2b1,.24,voice.fan,.11)
-      out.pearl(q,.049,0xf8e5c2,1.2,voice.fan,.11)
-    }
+    const base=v(x,ground(x,z)-.055,z)
+    if (i%2) fan(out,base,.9+.16*sin(i),i)
+    anemone(out,glass,base,sea,i)
     yield
   }
 }
@@ -184,5 +223,5 @@ function* carpets(out: Tissue, ground: Floor) {
 export function* garden(solid: Tissue, glass: Tissue, contacts: Contacts, ground: Floor, sea: number, seed: number) {
   yield* carpets(solid,ground)
   yield* gardens(solid,glass,contacts,ground,seed)
-  yield* rim(solid,ground,sea)
+  yield* rim(solid,glass,ground,sea)
 }
