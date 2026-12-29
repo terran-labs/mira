@@ -1076,6 +1076,9 @@ the lobby still, and every other caller runs the same steps at once. A tap on an
 build and makes the tapped world the first one. A plain first visit builds the public world it enters.
 A fresh automatic Rift entry also uses the terrain worker, which picks a canyon and room for the
 other drivers while generating the ground (#1097). A saved pose still uses the usual reload path.
+The survey checks the middle ten degrees for clear ground and scores each wall in the adjacent
+ten degrees. Both screens use the same result. Frost uses the existing signed cavity, ground normal
+and grain. It adds no texture read or draw.
 
 Cold entry overlaps tread hull preparation with fleet prefetch and staging, then joins that work before it needs the vehicle draw (#151, 12 December 2026).
 

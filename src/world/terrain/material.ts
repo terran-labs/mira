@@ -1372,7 +1372,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     normalY: any,
     rockMask: any,
     rockOnly: boolean | GroundNode = false,
-    opts: { alpine: boolean; snow: boolean; lava: boolean; accent?: boolean; volcanicBands?: boolean; ascent?: boolean; roadWeather?: GroundNode; beds?: boolean } = { alpine: true, snow: true, lava: true, accent: true, volcanicBands: true },
+    opts: { alpine: boolean; snow: boolean; lava: boolean; accent?: boolean; volcanicBands?: boolean; ascent?: boolean; roadWeather?: GroundNode; beds?: boolean; mars?: boolean } = { alpine: true, snow: true, lava: true, accent: true, volcanicBands: true },
   ) => {
     const isDynamicRock = typeof rockOnly !== 'boolean'
     // Bed breakup: the rock's wide banding is its beds' own tone, in place of one even wave of height. Only the ground
@@ -1543,6 +1543,15 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         })
         return s
       })().toVar()
+    }
+    if (opts.mars && opts.snow) {
+      // Only convex lips shed the surrounding sand. The cooler north face keeps
+      // more rime. Fixed aspect so the surface under the tyres never follows the clock.
+      // Keep in step with evalTerrainSnowCover.
+      const lip = smoothstep(0.12, 0.46, bakedCavity.negate())
+      const shade = smoothstep(-0.12, 0.32, surfaceNormal.z.negate())
+      const flecks = smoothstep(-0.18, 0.24, mid.add(grit.mul(0.35)))
+      snow = snow.mul(lip).mul(shade.mul(0.22).add(0.12)).mul(flecks).toVar()
     }
     if (opts.lava) col = col.mul(float(1).sub(glow.mul(rockMask).mul(0.28)))
     if (opts.snow) {
@@ -4136,7 +4145,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         : null
       makeBedNodes()
       base = ground(p, surfaceNormal.y, volcanic, false, {
-        beds: true, alpine: biomeAlpine, snow: biomeSnow, lava: biomeLava,
+        beds: true, alpine: biomeAlpine, snow: biomeSnow, lava: biomeLava, mars: biomeMars,
         accent: biomeAccent, volcanicBands: biomeVolcanicBands, ascent: biomeAscent,
         roadWeather: roadWeather ?? undefined,
       })

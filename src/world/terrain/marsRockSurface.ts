@@ -27,6 +27,7 @@ import { drawPickedForm, pickedWear } from './marsRockForms'
 import type { MarsRock } from './marsRockLayout'
 import type { HeightSampler } from './sampler'
 import { type TerrainSnowQuery, evalTerrainSnowCover } from './snowCover'
+import { cachedCavity, sampleCavity } from './cavity'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -58,6 +59,7 @@ export function marsRockGround(data: TerrainData, sampler: HeightSampler, blendW
     zoneSnowOn: 0, zoneSnowLine: 0, zoneSnowSoftness: 0, zoneSnowAspect: 0, zoneSnowHold: 0, zoneWindScour: 0,
   }
   const rim = new Float64Array(RIM)
+  const field = cachedCavity(data)
   return r => {
     // Evenly spaced rim points and equal weights: the least squares fit needs no matrix.
     let y = 0, gx = 0, gz = 0, bx = 0, bz = 0, ice = 0
@@ -74,6 +76,7 @@ export function marsRockGround(data: TerrainData, sampler: HeightSampler, blendW
       if (i % 3) continue
       q.x = x; q.y = h; q.z = z
       q.nx = normal.x; q.ny = normal.y; q.nz = normal.z
+      q.cavity = sampleCavity(field, data.size, data.cell, x, z)
       ice += evalTerrainSnowCover(q) / (RIM / 3)
     }
     // A few rocks stand on cliff folds that no such shape fits. Their ground goes down until it clears

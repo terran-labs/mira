@@ -139,6 +139,7 @@ import { ObsidianFlora } from './obsidianFlora/ObsidianFlora'
 import { BadlandsFlora } from './badlandsFlora/BadlandsFlora'
 import { BiomeFloraSystem, LOOK_DESERT } from './biomeFlora/BiomeFloraSystem'
 import { MarsRocks } from './MarsRocks'
+import { LOOK_MARS } from './marsRegolith'
 import { MoonMarker } from './MoonMarker'
 import { buildAlienBase, type MoonAlienBase } from '../moonAlienBase'
 import type { RockShell } from './graniteBoulders/rockShell'
@@ -1805,7 +1806,7 @@ export class ProceduralTerrain implements Terrain {
     const ascent = alpineLandscapeEnabled(data)
     const relief = data.settings.alpineRelief ?? 0
     const glacial = look === LOOK_GLACIAL
-    const needsCavity = glacial || (look === 2 && ascent && (relief === 4 || relief === 3))
+    const needsCavity = glacial || look === LOOK_MARS || (look === 2 && ascent && (relief === 4 || relief === 3))
     const cavityOn = needsCavity && (this.clip?.field.cavity.value ?? 0) > 0.5
     sq.x = x
     sq.y = height

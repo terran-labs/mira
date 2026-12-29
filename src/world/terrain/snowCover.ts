@@ -22,6 +22,7 @@
 import { ZONE_ASPECT, ZONE_BANDS, ZONE_WIND } from './elevationZones'
 import { LOOK_GLACIAL } from './glacialFields'
 import { GLACIAL_HOLD, glacialHold } from './glacialGround'
+import { LOOK_MARS } from './marsRegolith'
 import { ROAD_WIDTH } from './roadConstants'
 
 /** Drawn snow cover share above which the ground behaves as `'snow'` for dust, marks, sound and grip. */
@@ -454,5 +455,9 @@ export function evalTerrainSnowCover(q: TerrainSnowQuery): number {
   const big = shaderNoise3(pnx * 0.012, y * 0.012, pnz * 0.012, f16)
   const mid = shaderNoise3(pnx * 0.09, y * 0.09, pnz * 0.09, f16)
   const grit = shaderNoise3(pnx * 0.7, y * 0.7, pnz * 0.7, f16)
-  return classicSnowCover(y, slope, q.snowHeight, b, huge, big, mid, grit)
+  const cover = classicSnowCover(y, slope, q.snowHeight, b, huge, big, mid, grit)
+  if (q.look !== LOOK_MARS) return cover
+  const lip = smoothstep(0.12, 0.46, -q.cavity)
+  const shade = smoothstep(-0.12, 0.32, -q.nz)
+  return cover * lip * (shade * 0.22 + 0.12) * smoothstep(-0.18, 0.24, mid + grit * 0.35)
 }
