@@ -106,6 +106,28 @@ try {
     await page.evaluate(() => { window.mira.shell.openMenu(); window.mira.shell.closeMenu() })
     await page.waitForTimeout(200)
     assert.equal(await page.evaluate(() => document.querySelector('.mira-shell').hasAttribute('data-hud-reveal')), false, `${label}: resuming does not replay the reveal`)
+    // Sample the fade directly so a slow first frame cannot skip the sideways drift (#1592).
+    if (options.hasTouch) {
+      await page.emulateMedia({ reducedMotion: 'reduce' })
+      for (const [width, height] of [[390, 844], [880, 412], [1024, 768]]) {
+        await page.setViewportSize({ width, height })
+        const drift = await page.evaluate(() => {
+          const root = document.querySelector('.mira-shell'), bar = root.querySelector('.fh-top')
+          const settled = bar.getBoundingClientRect()
+          root.setAttribute('data-hud-reveal', '')
+          const fade = bar.getAnimations().find(a => a.animationName === 'hud-reveal')
+          const { delay, duration } = fade.effect.getTiming()
+          fade.currentTime = delay + duration / 4
+          const during = bar.getBoundingClientRect()
+          root.removeAttribute('data-hud-reveal')
+          return { width: settled.width, dx: during.x - settled.x, dy: during.y - settled.y }
+        })
+        assert.ok(drift.width > 0 && Math.hypot(drift.dx, drift.dy) < .5,
+          `${width}×${height}: top bar moved under reduced motion ${JSON.stringify(drift)}`)
+      }
+      await page.setViewportSize(options.viewport)
+      await page.emulateMedia({ reducedMotion: null })
+    }
     // Repeat entry with an interrupted handoff. Exercise the actual shell and cover,
     // without rebuilding the same world or depending on a long shader wait.
     const interrupted = await page.evaluate(async () => {
