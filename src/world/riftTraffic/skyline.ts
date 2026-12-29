@@ -37,7 +37,7 @@ export function skyline(ground: HeightSampler, plan: TrafficPlan, blocked: (x:nu
     if (height <= 210) return {x:0,z:0,height:Math.max(151,height)}
   }
   const c=Math.cos(town.yaw), s=Math.sin(town.yaw)
-  for (const angle of [-.08,.08,0,-.16,.16]) {
+  for (const angle of [-.08,.08,0,-.16,.16,-.21,.21]) {
     const a=pad.heading+angle
     for (let d=144;d<=272;d+=16) {
       const x=-d*Math.sin(a), z=-d*Math.cos(a)
@@ -49,7 +49,7 @@ export function skyline(ground: HeightSampler, plan: TrafficPlan, blocked: (x:nu
           plan.points.some(p=>wrapDistance(px,pz,p.x,p.z,size)<25)) continue
       const y=ground.heightAt(px,pz)
       const height=Math.max(25,skyHeight(ground,a,d,.14)-y)
-      if (height<=65 && height+y<skyHeight(ground,a,d,.35))
+      if (height<=65)
         return {x:c*u-s*v,z:s*u+c*v,height}
     }
   }

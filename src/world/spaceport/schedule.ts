@@ -56,6 +56,7 @@ export function flightAt(clock: number, tower: Tower, site?: FlightSite) {
     const high=gate.y-(age+43)*3+3.3*Math.max(0,-49-age)**3
     p.y+=weight*(high-p.y)
   }
+  p.y+=(site?.approachLift??0)*liftWeight(age)
   return { ...p, x, yaw, age, phase, present, rest }
 }
 
@@ -69,12 +70,16 @@ export interface FlightSite {
   cruiseY: number
   crossing?: { town: SitePoint; gate: SitePoint; tangent: SitePoint }
   entry?: SitePoint
+  approachLift?: number
 }
 
 const smooth = (u: number) => {
   const v = Math.min(1, Math.max(0, u))
   return v * v * (3 - 2 * v)
 }
+
+// Cross the ridge at altitude, then descend vertically over the apron.
+export const liftWeight=(age:number)=>smooth((age+37)/9)*smooth((-age-8)/7)
 
 /** First rise vertically, then cross at altitude, then set down feet first.
  * On the second leg use the next tower, so the watch boundary is a hold. */

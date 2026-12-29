@@ -1,6 +1,6 @@
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { PAD_X, PAD_Y, PAD_Z } from './shuttle'
-import { crossingPoint, type FlightSite, type SitePoint } from './schedule'
+import { crossingPoint, flightAt, liftWeight, type FlightSite, type SitePoint } from './schedule'
 import type { HeightSampler } from '../terrain/sampler'
 import { skyHeight } from '../riftTraffic/skyline'
 
@@ -45,6 +45,18 @@ export function canyonCrossing(site: PortSite, ground: HeightSampler) {
     wrapDelta(origin.x,pad.x-reach*Math.sin(pad.heading),size),
     wrapDelta(origin.z,pad.z-reach*Math.cos(pad.heading),size),
     Math.max(high,gate.y+48))
+  let lift=0
+  for (const i of towers) {
+    const mount=site.mounts[i]
+    for (let tick=-359;tick<=-130;tick++) {
+      const age=tick/10
+      const f=flightAt((i?180:0)+age,i,site)
+      const q=canonical(site,{x:mount.x+f.x,y:f.y,z:mount.z+f.z})
+      const deficit=ground.heightAt(q.x,q.z)+38-q.y
+      if (deficit>0) lift=Math.max(lift,deficit/liftWeight(age))
+    }
+  }
+  site.approachLift=lift
 }
 
 /** Local +Z faces the arriving road. The turning loop continues down the
