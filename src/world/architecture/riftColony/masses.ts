@@ -81,7 +81,7 @@ function buildingKit(m: Builder, ground: Ground, detail: Detail, spill: Spill[])
   // each opening so the sill, lintel and jambs have real depth at street level.
   function homes(x: number, y: number, z: number, w: number, d: number, floors: number, angle = 0) {
     const key = Math.abs(Math.round(x*17+z*23+y*31))
-    const style = (key ^ (key>>3))%3
+    const style = angle===0 && z>50 ? (Math.floor((x+150)/14)+Math.floor(z/20))%3 : (key ^ (key>>3))%3
     const wall = style===1 ? 'accent' : 'shell'
     const h = floors*storey, p = point(x,z,angle)
     const radius = Math.min(3.1,w*0.21,d*0.21)
@@ -133,6 +133,7 @@ function buildingKit(m: Builder, ground: Ground, detail: Detail, spill: Spill[])
         const bottom = floor*storey, top = Math.min(bottom+storey,h-roll)
         const door = entry && floor===0
         const blind = !door && !garden && ((row===1 && floor>0) || (face===2 && row%3!==1))
+        if (near && entry && floor>0) panel('deck',-half,half,bottom+0.01,bottom+0.048,0.01)
         if (blind) {
           if (near) panel(wall,-half,half,bottom,top,0,true)
           continue
@@ -162,6 +163,12 @@ function buildingKit(m: Builder, ground: Ground, detail: Detail, spill: Spill[])
           panel('deck',-0.024,0.024,low+0.04,high-0.1,depth+0.08)
           panel('trim',-0.48,0.48,1.22,1.78,depth+0.09)
           panel('glow',-0.42,0.42,1.29,1.71,depth+0.1)
+          panel('trim',1.1,1.55,0.84,1.6,0.035)
+          panel('glow',1.16,1.49,1.36,1.49,0.048)
+          for (const s of [-1,1]) {
+            const u = s*1.02
+            m.addBeam('accent',along(u,0.05,0.13),along(u,2.22,0.13),0.118)
+          }
           const awning = along(0,high,0.65)
           const yaw = angle+side*tau/4
           block('trim',awning[0],awning[1],awning[2],3.1,0.15,1.48,yaw)
@@ -171,6 +178,13 @@ function buildingKit(m: Builder, ground: Ground, detail: Detail, spill: Spill[])
           for (let j=0;j<steps;j++) {
             const [u,h,v] = along(0,-0.24*(j+1),1.61+0.34*j)
             block('deck',u,h-0.08,v,2.1,0.28,0.37,yaw)
+          }
+          if (steps>2) {
+            for (const sign of [-1,1]) {
+              const hand = (j: number, h: number) => along(sign, h-j*0.24, 1.42+j*0.34)
+              m.addBeam('trim',hand(0,0.95),hand(steps,0.95),0.062)
+              for (const j of [0,steps]) m.addBeam('accent',hand(j,-0.09),hand(j,0.95),0.071)
+            }
           }
           m.addBeam('glow',along(-1.1,high-0.05,1.24),along(1.1,high-0.05,1.24),0.068)
           for (const s of [-1,1]) m.addBeam('accent',along(1.34*s,1.55),along(1.34*s,high,1.31),0.075)
@@ -187,7 +201,7 @@ function buildingKit(m: Builder, ground: Ground, detail: Detail, spill: Spill[])
         if (garden && !far) panel('glass',a,b,low,high,depth+0.13)
       }
       if (!near || face!==0 || !entry) continue
-      const u = half-0.45
+      const u = half-0.2
       // A service ladder, paired pipes or a shaded balcony mark each type.
       if (style===0 && half>2.2) {
         const height = Math.min(h,10)
@@ -215,25 +229,59 @@ function buildingKit(m: Builder, ground: Ground, detail: Detail, spill: Spill[])
     }
   }
 
+  // The large beds use the biosphere's arching, folded fern fronds around
+  // small orchards. Keep a closed crown silhouette even at the horizon.
   function court(x: number, y: number, z: number, r: number) {
-    m.addCylinder('foliage',x,y,z,r,r,0.5,sides)
-    const count = r>6 ? 6 : 3
-    for (let i = 0; i < count; i++) {
-      const [u,v] = spin(i*tau/count,0,r*0.5)
-      const h = Math.min(r,7)*(0.52+0.14*(i%4))
-      const top: Point = [x+u,y+h,z+v]
-      m.addBeam('soil',[x+u,y,z+v],top,0.22)
-      const leaves = near ? 16 : far ? 4 : 8
-      for (let j=0; j<leaves; j++) {
-        const a = j*2.4+i, length = h*(0.43+0.04*(j%5))
-        const p = point(x+u,z+v,a)
-        const left = p(-0.24*length,y+h*1.26,length*0.56)
-        const right = p(0.24*length,y+h*1.26,length*0.56)
-        const tip = p(0,y+h*(1.03+0.12*(j%3)),length)
-        m.addTri('foliage',top,left,right)
-        m.addTri('foliage',right,left,tip)
+    const orchard = r>5
+    const ringSides = orchard ? sides : near ? 10 : 7
+    m.addCylinder('trim',x,y,z,r,r,0.34,ringSides)
+    m.addCylinder('foliage',x,y+0.34,z,r*0.95,r*0.91,0.18,ringSides)
+    function crown(u: number, h: number, v: number, radius: number, phase: number) {
+      const n = near && orchard ? 8 : far ? 4 : 5
+      const bottom: Point = [u,h-radius*0.76,v]
+      const top: Point = [u+radius*0.16,h+radius,v]
+      const leaf = (j: number, lift: number): Point => {
+        const a = phase+(j+lift*0.6)*tau/n
+        const width = radius*(0.84+0.12*Math.sin(3*a+phase))
+        return [u+width*Math.cos(a),h+radius*(lift+0.11*Math.sin(2*a)),v+width*Math.sin(a)]
       }
-      m.addBeam(i%2 ? 'blossom' : 'glow',[x+u,y+0.6,z+v],[x+u,y+1.2,z+v],0.3)
+      for (let j=0;j<n;j++) {
+        const a = leaf(j,-0.17), b = leaf(j+1,-0.17)
+        const c = near ? leaf(j,0.46) : a, d = near ? leaf(j+1,0.46) : b
+        m.addTri('foliage',bottom,a,b)
+        if (near) m.addQuad('foliage',a,c,d,b)
+        m.addTri('foliage',top,d,c)
+      }
+    }
+    const trees = orchard ? 6 : 3
+    for (let i=0;i<trees;i++) {
+      const a = i*tau/trees+x*0.27
+      const [u,v] = spin(a,0,r*0.53)
+      const height = Math.min(r,7)*(0.38+0.115*(i%4))
+      const base: Point = [x+u,y+0.46,z+v]
+      const fork: Point = [x+u,y+0.46+height*0.58,z+v]
+      const size = Math.min(r*0.28,height*0.59)
+      if (!far) m.addBeam('soil',base,fork,orchard ? 0.2 : 0.09)
+      const branches = orchard && near ? 3 : 1
+      for (let j=0;j<branches;j++) {
+        const [dx,dz] = spin(a+j*2.4,0,j===0 ? 0 : size*0.88)
+        const end: Point = [x+u+dx,y+0.46+height-size*j*0.18,z+v+dz]
+        if (!far) m.addBeam('soil',fork,end,orchard ? 0.108 : 0.06)
+        crown(...end,size*(j===0 ? 1 : 0.72),a+j)
+      }
+      if (!near || !orchard) continue
+      const [du,dv] = spin(a+0.45,0,r*0.65)
+      for (let leaf=0;leaf<7;leaf++) {
+        const frond = point(x+du,z+dv,a+leaf*2.399963)
+        const length = 1.1+0.25*(leaf%4)
+        const at = (t: number, side: number) =>
+          frond(side*0.26*(1-t*0.85),y+0.54+Math.sin(t*2.65)*length*0.64-Math.abs(side)*0.09,t*length)
+        for (let j=0;j<3;j++) {
+          const t = j/3, s = (j+1)/3
+          m.addQuad('foliage',at(t,0),at(t,-1),at(s,-1),at(s,0))
+          m.addQuad('foliage',at(t,0),at(s,0),at(s,1),at(t,1))
+        }
+      }
     }
   }
 
@@ -547,7 +595,8 @@ function lamps({m,ground,far,block,near,spill}: Kit, plan: SpaceBasePlan) {
         const tip: Point = [u,y+4.4,v]
         const over: Point = [u-side*z/length,y+4.75,v+side*x/length]
         m.addBeam('accent',start,tip,0.18)
-        m.addBeam('glow',tip,over,0.3)
+        m.addBeam('trim',tip,over,0.34)
+        m.addCylinder('glow',over[0],over[1]-0.48,over[2],0.34,0.38,0.43,8)
         if (!far) block('trim',u,y+0.25,v,0.6,1.5,0.6)
         if (near) {
           // Light fades down the angled face of each lamp pedestal.
