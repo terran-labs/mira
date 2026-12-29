@@ -10,6 +10,7 @@
 import * as THREE from 'three/webgpu'
 import { Vector3 } from 'three/webgpu'
 import type { Vehicle } from '../../vehicles/Vehicle'
+import { waterSplashSheets } from '../../../shared/params'
 
 /** Where the effects go: the water spray (spray.ts Spray) in play, a recorder in the tests. */
 export interface LiquidFxSink {
@@ -156,7 +157,7 @@ export class VehicleLiquidFx {
     return true
   }
   /** Each vehicle's tyres' last height over the water (NaN unknown) and when each last splashed. */
-  private readonly strikes=new WeakMap<object,{rel:Float64Array;at:Float64Array}>()
+  private readonly strikes=new WeakMap<object,{rel:Float64Array;at:Float64Array;seen:number}>()
   /**
    * A splash and ripple where a tyre strikes the water (issue 78, made generic in issue 498): a
    * tyre's bottom going from clear of the surface to under it, at every wheel the vehicle reports.
@@ -165,7 +166,9 @@ export class VehicleLiquidFx {
   wheelStrikes(v:Vehicle,dt:number,wheelCount:number,vel:{x:number;y:number;z:number}){
     if(!wheelCount||!(dt>0))return
     let st=this.strikes.get(v)
-    if(!st){st={rel:new Float64Array(MAX_WATER_WHEELS).fill(Number.NaN),at:new Float64Array(MAX_WATER_WHEELS).fill(-Infinity)};this.strikes.set(v,st)}
+    if(!st){st={rel:new Float64Array(MAX_WATER_WHEELS).fill(Number.NaN),at:new Float64Array(MAX_WATER_WHEELS).fill(-Infinity),seen:-Infinity};this.strikes.set(v,st)}
+    const flick=waterSplashSheets.value && this.time-st.seen<=dt*1.5
+    st.seen=this.time
     const t=this.terrain,along=Math.sqrt(vel.x*vel.x+vel.z*vel.z)
     for(let i=0;i<wheelCount;i++){
       const hx=this.wheelX[i],hz=this.wheelZ[i]
@@ -173,6 +176,22 @@ export class VehicleLiquidFx {
       if(!Number.isFinite(surface)){st.rel[i]=Number.NaN;continue}
       const rel=this.wheelY[i]-this.wheelR[i]-surface,was=st.rel[i]
       st.rel[i]=rel
+      // An axle can clear the surface without the whole hull ever diving.
+      // Shed from the trailing tread, once on the upward crossing, even at high refresh.
+      if(flick && was<=0 && rel>0 && rel<this.wheelR[i] && (along>2 || vel.y>1)){
+        const radius=this.wheelR[i], side=this.wheelSide[i], rim=this.wheelRim[i]
+        const pace=Math.min(18,Math.max(along,Math.abs(rim),vel.y))
+        const spin=Math.sign(rim)||Math.sign(vel.x*this.basisF.x+vel.z*this.basisF.z)
+        const size=Math.sqrt(tyreFootprint(radius,this.wheelW[i]))
+        const at=this.wheelAt.set(hx,this.wheelY[i]-radius*.68,hz)
+          .addScaledVector(this.basisF,-spin*radius*.65).addScaledVector(this.basisS,side*this.wheelW[i]*.45)
+        for(let j=0;j<3;j++){
+          const lateral=side*(.38+j*.53), back=spin*pace*(.11+j*.15)
+          const lift=.55+pace*(.08+j*.072)+Math.max(0,vel.y)*.21
+          this.sink.tyreDrop(at,vel.x*.86-this.basisF.x*back+this.basisS.x*lateral,
+            lift,vel.z*.86-this.basisF.z*back+this.basisS.z*lateral,(.069-j*.016)*size)
+        }
+      }
       if(!(was>.02)||!(rel<-.02)||this.time-st.at[i]<WHEEL_STRIKE_GAP)continue
       const into=(was-rel)/dt
       if(!(into>.8))continue

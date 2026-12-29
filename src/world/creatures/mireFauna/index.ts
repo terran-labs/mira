@@ -25,7 +25,7 @@ import type { WorldFaunaContext } from '../worldFauna'
 import { FaunaBatch, shieldBetween } from '../worldFauna/batch'
 import { materials, randomStream } from '../worldFauna/sculpt'
 import { treeFrogSkin } from './skin'
-import { homeSteps, livesAtSteps, staysHome } from '../home'
+import { homeAhead, homeSteps, livesAtSteps, staysHome } from '../home'
 import { keepsake } from '../keepsakes'
 import { CAPYBARA_SIZE, FROG_SCALE, frogPads, MIRE_HOME, type MirePlan } from './bank'
 import { frogLight } from './frogLight'
@@ -398,6 +398,7 @@ export const MIRE_CAST = {
   matches:(data: Pick<TerrainData,'settings'>) =>
     isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'fauna:mire-cast'),
   create,
+  ahead:homeAhead(MIRE_HOME),
   // Two of the capybaras graze in sight of the start, or a heron stands there (#863).
   arrival:CAPYBARA_SIZE,
 } as const

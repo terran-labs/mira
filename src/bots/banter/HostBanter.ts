@@ -170,6 +170,8 @@ export class HostBanter implements System {
     this.offWorld = terrain.onRegenerate?.(() => {
       this.pois = null
       this.structures.clear()
+      // A brush stroke edits the ground of the same world: the bots stay, and go on with what they were doing (#1508).
+      if (terrain.regeneratedByReshape?.()) return
       this.creatureLines.clear()
       this.wildlifeWatch?.clear()
       this.solarCampfire?.dispose(); this.solarCampfire = null

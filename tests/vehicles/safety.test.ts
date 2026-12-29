@@ -1,6 +1,7 @@
 /** Owner-side safety nets in the Vehicle base, exercised on the Mira buggy. */
 import { describe, expect, test } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { RAPIER } from '../../src/core/physics'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import { makeBed } from './harness'
 
@@ -106,6 +107,18 @@ describe('upright rescue', () => {
     bed.run(5)
     const r = b.body.rotation()
     expect(1 - 2 * (r.x * r.x + r.z * r.z)).toBeGreaterThan(0.95)
+  })
+
+  test('seconds on its roof while something holds it do not count: let go, it has the full time to right itself (#993)', async () => {
+    const { bed, b } = await local()
+    b.body.setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI), true)
+    b.body.setTranslation({ x: 0, y: 0.6, z: 0 }, true)
+    b.body.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased, true)
+    bed.run(MiraBuggy.STUCK_SECONDS - 0.1)
+    expect(b.stuckSteps).toBe(0)
+    b.body.setBodyType(RAPIER.RigidBodyType.Dynamic, true)
+    bed.run(0.02)
+    expect(b.stuckSteps).toBeLessThanOrEqual(1)
   })
 
   test('a buggy sliding fast on its roof is not reset yet', async () => {

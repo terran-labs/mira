@@ -27,7 +27,7 @@ const lies = Math.tan(45 * Math.PI / 180), hangs = Math.tan(60 * Math.PI / 180)
 const mod = T.MathUtils.euclideanModulo
 const forward = new T.Vector3()
 const toPlayer = new T.Vector3()
-type Ground = Pick<Terrain, 'heightAt' | 'renderHeightAt' | 'surfaceAt' | 'liquidHeightAt' | 'lookIndex' | 'onRegenerate' | 'iceSurfaceLevel'>
+type Ground = Pick<Terrain, 'heightAt' | 'renderHeightAt' | 'surfaceAt' | 'liquidHeightAt' | 'lookIndex' | 'onRegenerate' | 'regeneratedByReshape' | 'iceSurfaceLevel'>
 /** Low winding drift over a frozen sea (#1505): slots further apart, lanes along the wind, and gust fronts that run down them.
  * The shader draws the same number of threads on every piece from end to end, so a strip is laid as short veils, not as one
  * long ribbon. Lengths, widths, `spread`, `rise` of the high edge and `clear` in metres. `thin` is the least share of its
@@ -319,7 +319,7 @@ export class Spindrift implements System {
   constructor(private readonly game: Pick<Game, 'scene' | 'camera'>, private readonly ground: Ground, private readonly sky: Sky) {
     this.buildRibbons()
     this.buildMotes()
-    this.unlisten = ground.onRegenerate?.(() => this.gusts.reset())
+    this.unlisten = ground.onRegenerate?.(() => { if (!ground.regeneratedByReshape?.()) this.gusts.reset() })
     game.scene.add(this.ribbons, this.motes)
   }
 
