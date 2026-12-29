@@ -180,13 +180,17 @@ it('does not wait for a far thing at the entry, and waits for the same thing nea
     expect(entered, 'the ground is still to come').toBe(false)
     done.get(ground)!()
     done.get(hearth)!()
-    await vi.advanceTimersByTimeAsync(200)
+    await vi.advanceTimersByTimeAsync(100)
+    const soon = entered
+    await vi.advanceTimersByTimeAsync(400)
     const before = entered
-    for (const object of [tent, twin, sled]) done.get(object)!()
+    // Far things asked for in play come one after another once the landing is over.
+    if (before) { game.distantVisibleMs = 1000; game.lateList.pump() }
+    for (const object of [tent, twin, sled]) { done.get(object)!(); await vi.advanceTimersByTimeAsync(10) }
     await vi.advanceTimersByTimeAsync(200)
-    return { before, entered, order, ready: far.ready, hidden: !home.visible, left: game.distantMeshes.size, shown: tent.visible && twin.visible && sled.visible }
+    return { soon, before, entered, order, ready: far.ready, hidden: !home.visible, left: game.distantMeshes.size, shown: tent.visible && twin.visible && sled.visible }
   }
   const late = await enter(300)
-  expect(late).toEqual({ before: true, entered: true, order: ['ground', 'hearth', 'tent', 'twin', 'sled'], ready: true, hidden: true, left: 0, shown: true })
+  expect(late, 'one that is still being built holds the picture for a moment, not until it is there').toEqual({ soon: false, before: true, entered: true, order: ['ground', 'hearth', 'tent', 'twin', 'sled'], ready: true, hidden: true, left: 0, shown: true })
   expect(await enter(100)).toMatchObject({ before: false, entered: true, ready: true, hidden: true, left: 0 })
 })

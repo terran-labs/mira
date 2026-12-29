@@ -8,8 +8,10 @@ import { unseenShaders } from '../../src/core/unseenShaders'
 
 afterEach(() => { vi.restoreAllMocks() })
 
-/** Every shader asked for so far is there, and so on with those asked for then. */
+/** The landing is over. Every shader asked for so far is there, and so on with those asked for then. */
 async function finish(e: ReturnType<typeof entry>) {
+  e.game.distantVisibleMs = 1000
+  e.game.lateList.play()
   for (let before = -1; before !== e.built.size;) { before = e.built.size; for (const done of e.built.values()) done(); await e.settle() }
 }
 /** A covered entry with one shader it needs still building, and four hidden things in the queue asked for last. */
@@ -47,15 +49,21 @@ it('builds every late graph while the entry still waits for others, one a turn, 
   expect(e.game.distantMeshes.size, 'no graph left for play').toBe(0)
   e.built.get(e.ground)!()
   await e.settle()
-  expect([...e.built.keys()], 'the place of the ground is taken').toEqual([e.ground, ...e.hidden.slice(0, 3)])
+  expect(e.built.size, 'the entry has all it needs: a new one would still be building in the picture').toBe(3)
   e.game.lateList.play()
   e.built.get(e.hidden[0])!(); e.built.get(e.hidden[1])!()
   await e.settle()
-  expect(e.built.size, 'one at a time in play').toBe(4)
+  // A second in view, frame by frame, with a player who stands still.
+  e.game.nextDistantMesh(5000)
+  for (let ms = 0; ms < 992; ms += 16) { e.game.nextDistantMesh(16); e.game.lateList.pump() }
+  expect(e.built.size, 'nothing is built while the landing settles').toBe(3)
+  e.game.nextDistantMesh(16)
+  e.game.lateList.pump()
+  expect(e.built.size, 'then one at a time').toBe(4)
   e.built.get(e.hidden[2])!()
   await e.settle()
   expect([...e.built.keys()], 'and the next as soon as it is there').toEqual([e.ground, ...e.hidden])
-  expect(unseenShaders.slice(before).map(s => [s.name, s.owner, s.hidden, s.inPlay]), 'each can be told from something built in view').toEqual([0, 1, 2, 3].map(i => [`find ${i}`, 'cave', true, i === 3]))
+  expect(unseenShaders.slice(before).map(s => [s.name, s.owner, s.hidden, s.inPlay]), 'each can be told from something built in view').toEqual([0, 1, 2, 3].map(i => [`find ${i}`, 'cave', true, i >= 2]))
   expect(e.shown, 'the last is still being built').not.toHaveBeenCalled()
   await finish(e)
   expect(e.shown).toHaveBeenCalledTimes(1)
@@ -83,8 +91,11 @@ it('goes on with the others when one cannot be asked for, and leaves that one to
   e.batch.leaveMeshes = (meshes, draw, leave) => { if ([...meshes].includes(e.hidden[1])) throw new Error('no layout'); return leaveMeshes(meshes, draw, leave) }
   await e.run(async () => {})
   await finish(e)
-  expect([...e.built.keys()]).toEqual([e.ground, e.hidden[0], e.hidden[2], e.hidden[3]])
   expect([...e.game.distantMeshes.keys()]).toEqual([e.hidden[1]])
+  expect([...e.built.keys()], 'play asks for that one before what nobody can get to').toEqual([e.ground, e.hidden[0], e.hidden[2]])
+  e.game.distantMeshes.delete(e.hidden[1])
+  await finish(e)
+  expect([...e.built.keys()]).toEqual([e.ground, e.hidden[0], e.hidden[2], e.hidden[3]])
   expect(warn).toHaveBeenCalledTimes(1)
 })
 

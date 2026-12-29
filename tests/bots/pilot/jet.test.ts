@@ -206,7 +206,7 @@ describe('jet pilot, hover mode', () => {
     expect(wings.flightMin).toBeGreaterThan(12)
     expect(wings.minClear).toBeGreaterThan(5)
     expect(wings.end).toBeLessThan(4)
-  }, 30000) // Two long flights; five seconds is not enough on a loaded machine.
+  })
 
   it('special: a sharp change of goal in forward flight turns in hover and flies on', () => {
     const f = launch(() => 0, new THREE.Vector3(0, GEAR + .3, 0), 0, 2400)
@@ -225,7 +225,7 @@ describe('jet pilot, hover mode', () => {
     expect(minClear).toBeGreaterThan(8)
     expect(distTo(f, goal)).toBeLessThan(4)
     f.w.free()
-  }, 30000) // A long flight; five seconds is not enough on a loaded machine.
+  })
 
   it('writes the same input for the same state and resets cleanly', () => {
     const run = () => {
@@ -260,7 +260,7 @@ it('a planned long leg actually uses forward flight', () => {
     expect(flipped).toBe(0)
     expect(worst).toBeLessThan(8)
   } finally { params.set('bots.jetForwardFlight', before); navigator.dispose(); w.free() }
-}, 30000)
+})
 
 
 it('commands the same torque for equivalent principal inertia bases', () => {

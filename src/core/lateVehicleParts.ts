@@ -81,6 +81,9 @@ export function vehicleTurn(material: string): number {
   return Math.min(order.length, ...lateVehiclePartOwners(material).map(kind => order.indexOf(kind)).filter(at => at >= 0))
 }
 
+/** Whether this kind's parts are still to come. Only a look: nobody waits for a vehicle by asking this. */
+export const vehiclePartsMissing = (kind: string): boolean => waits.has(kind)
+
 /** When this kind's parts can be drawn, or null when they can be now. Whoever asks wants to show one, so its parts come next. */
 export function vehiclePartsWait(kind: string, first = false): Promise<void> | null {
   const ready = waits.get(kind)

@@ -384,7 +384,7 @@ describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
         expect(y > fy + 0.45 && y < fy + CLEAR_LANE_TOP, `blocked at s=${ps} y=${y.toFixed(2)} fy=${fy.toFixed(2)}`).toBe(false)
       }
     }
-  }, 45_000)
+  })
 
   it('fits every villager before the first view of the hall and keeps the children posed on a camera turn', () => {
     const { data, sampler } = buildGlacial(526290)
@@ -549,5 +549,5 @@ describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
       solids.dispose()
       world.free()
     }
-  }, 45_000)
+  })
 })
