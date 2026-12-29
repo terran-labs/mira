@@ -446,7 +446,8 @@ const cascadeFadeWeight = (anchorSp: N, worldPos: N, nWorld: N, viewDir: N): N =
  * `open`, 0 to 1, is for ground that can lie under its own hill, as a land cave's mouth does. The probes know only the uncut
  * hill, so those in the opening count as buried, and where the last of them ran out the light stopped along the grid: a pale
  * patch beside the mouth by day, a black one after dusk (#1364). With `open` the far grid takes over as the near one runs
- * out, as far as the ground is still open. Without it a point whose near probes are all buried gets no light of either grid.
+ * out, as far as the ground is still open; its shading needs no such limit, for shade cannot leak through a hill. Without
+ * `open` a point whose near probes are all buried gets nothing of either grid.
  */
 const evaluateTwoCascadeDdgi = (worldPos: N, nWorld: N, open: N | null): N => Fn(() => {
   const out = vec4(0.0, 0.0, 0.0, 1.0).toVar()
@@ -475,13 +476,11 @@ const evaluateTwoCascadeDdgi = (worldPos: N, nWorld: N, open: N | null): N => Fn
         })
       })
       // What is left for the far grid. Inside the near one it is read only where that runs short, and only by `open` ground.
-      const rest: N = (open
-        ? float(1.0).sub(w0).add(w0.sub(near).mul(open))
-        : select(w0.greaterThanEqual(0.999), float(0.0), float(1.0).sub(near))).toVar()
+      const rest: N = (open ? float(1.0).sub(near) : select(w0.greaterThanEqual(0.999), float(0.0), float(1.0).sub(near))).toVar()
       If(rest.greaterThan(0.001), () => {
         const s1: N = (sampleSingleCascade(uC1Anchor, uC1Scroll, uint(DDGI_CASCADE_STRIDE_VEC4), worldPos, Nvec, viewDir) as N).toVar()
         If(s1.w.greaterThanEqual(0.0), () => {
-          finalIrr.addAssign(s1.xyz.mul(w1).mul(rest))
+          finalIrr.addAssign(s1.xyz.mul(w1).mul(open ? float(1.0).sub(w0).add(w0.sub(near).mul(open)) : rest))
           finalOpen.addAssign(s1.w.sub(1.0).mul(w1).mul(rest))
           validWeight.assign(max(validWeight, w1))
         })
