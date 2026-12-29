@@ -1,4 +1,4 @@
-import { Fn, If, color, diffuseColor, dot, float, mix, positionView, positionViewDirection, smoothstep, vec3, vec4 } from 'three/tsl'
+import { Fn, If, cameraViewMatrix, color, diffuseColor, dot, float, mix, positionView, positionViewDirection, property, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
 import { fastFractalNoise3, fastNoise3 } from '../../../core/shaderF16'
 import { nightFaceLight, nightGroundBounceTintU, nightUpU, openGroundMinimumRadiance, openGroundMinimumRise, openGroundMinimumShape } from '../caves/skyAccessNodes'
 import { CAVE_MIN_EDGE } from '../caves/skyAccessParams'
@@ -59,8 +59,12 @@ export function graniteSurfaceNodes(p: GroundNode, up: GroundNode, n: GroundNode
   const dx = positionView.dFdx(), dy = positionView.dFdy()
   const footprint = dx.length().max(dy.length()).toVar()
   const near = float(1).sub(smoothstep(130, 385, range))
+  // Keep the crack slope separate from the grain. Differentiating the narrow
+  // cut gives adjacent pixels the same slope and stitches light across it (#1497).
+  const lean: GroundNode = property('vec3', 'Lean')
   const surface = Fn(() => {
     const result = vec4(0).toVar()
+    lean.assign(vec3(0))
     If(amount.greaterThan(0), () => {
       const macro = fastNoise3(p.mul(0.047)).toVar()
       const fault = fastFractalNoise3(p.mul(vec3(0.34, 0.67, 0.39)), mobile ? 1 : 3, 2.18, 0.54).toVar()
@@ -85,11 +89,13 @@ export function graniteSurfaceNodes(p: GroundNode, up: GroundNode, n: GroundNode
       })().toVar()
       // Two intersecting fracture families. Let each vein die out in intact stone.
       const split = p.x.mul(0.127).add(p.z.mul(0.085)).sub(p.y.mul(0.034))
-        .add(macro.mul(0.46)).add(fault.mul(0.078)).add(grain.mul(0.023))
-      const cut = float(1).sub(smoothstep(0.002, 0.033, split.fract().sub(0.5).abs()))
-      const edge = bed.add(grain.mul(0.028)).fract().sub(0.5).abs()
-      const seam = float(1).sub(smoothstep(0.003, 0.036, edge)).mul(smoothstep(-0.35, 0.33, runoff))
-        .max(cut.mul(smoothstep(-0.28, 0.21, macro))).mul(near).toVar()
+        .add(macro.mul(0.46)).add(fault.mul(0.078))
+      const fields: GroundNode = vec2(bed, split)
+      const across: GroundNode = fields.add(grain.mul(0.026)).fract().sub(0.5).toVar()
+      const rise: GroundNode = smoothstep(0.0025, 0.0345, across.abs()).toVar()
+      const cuts: GroundNode = float(1).sub(rise)
+        .mul(vec2(smoothstep(-0.35, 0.33, runoff), smoothstep(-0.28, 0.21, macro))).toVar()
+      const seam: GroundNode = cuts.x.max(cuts.y).mul(near)
       const mineral = macro.mul(0.23).add(fault.mul(0.26)).add(grain.mul(0.46))
         .add(bed.floor().mul(2.37).sin().mul(0.036)).add(0.59).clamp()
       // Streaks of mica run down the wall. Keep the fine flecks out of
@@ -108,18 +114,18 @@ export function graniteSurfaceNodes(p: GroundNode, up: GroundNode, n: GroundNode
       const drift = fault.mul(0.32).add(grain.mul(0.23)).add(macro.mul(0.23))
       const snow: GroundNode = smoothstep(-1, 2, p.y.sub(summit.mul(line)).add(macro.mul(8)).add(drift.mul(9)))
         .mul(smoothstep(0.42, 0.56, up.add(drift))).mul(smoothstep(0.25, 0.46, up)).mul(snowOn).toVar()
-      // Keep colour detail everywhere. The fine relief only reads on a close
-      // desktop face. At grazing angles the smooth normal can turn away from
-      // the eye even while its triangle still projects a small footprint.
-      let height: GroundNode = fault.mul(0.071)
-      if (!mobile) {
-        // The separate outcrop mesh already follows the face. Only the
-        // smooth ground needs the additional grazing angle test.
-        const detail = float(1).sub(smoothstep(0.0035, 0.006, footprint))
-        const resolved = dress ? detail : detail.mul(smoothstep(0.6, 0.88, n.dot(positionViewDirection)))
-        height = height.add(grain.mul(0.012).sub(seam.mul(0.073)).mul(resolved))
-      }
-      const relief: GroundNode = height.mul(float(1).sub(snow.mul(0.84)))
+      const bared: GroundNode = float(1).sub(snow.mul(0.84))
+      const relief: GroundNode = grain.mul(0.012).add(fault.mul(0.071)).mul(bared)
+      // Scale the slope for a 73 mm cut. Keep just the dark line where the
+      // pixel footprint is too wide to resolve its two sides.
+      If(cuts.x.max(cuts.y).greaterThan(0), () => {
+        const deep: GroundNode = bared.mul(17.75).mul(float(1).sub(smoothstep(0.1, 0.2, footprint)))
+        const side: GroundNode = rise.mul(cuts).mul(across.sign())
+        // Gradients of the straight parts of bed and split, in world space.
+        const world: GroundNode = vec3(0.0342, 0.107, -0.0193).mul(side.x)
+          .add(vec3(0.127, -0.034, 0.085).mul(side.y))
+        lean.assign(cameraViewMatrix.mul(vec4(world.mul(deep), 0)).xyz)
+      })
       result.assign(vec4(mix(rock, color(0xeef2f6), float(snow)), float(relief)))
     })
     return result
@@ -127,7 +133,7 @@ export function graniteSurfaceNodes(p: GroundNode, up: GroundNode, n: GroundNode
   const t = dy.cross(n), b = n.cross(dx)
   const det = dx.dot(t)
   const slope = t.mul(surface.w.dFdx()).add(b.mul(surface.w.dFdy())).mul(det.sign())
-  const normal = vec3(n).mul(det.abs().max(1e-8)).sub(slope).normalize()
+  const normal = vec3(n).sub(lean).mul(det.abs().max(1e-8)).sub(slope).normalize()
   const roughness = mix(float(0.84), float(0.93), smoothstep(0.42, 0.56, up)
     .mul(smoothstep(-1, 2, p.y.sub(summit.mul(line)))).mul(snowOn))
   return { colour: surface.xyz, normal, roughness }
