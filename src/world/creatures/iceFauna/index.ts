@@ -423,7 +423,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   /** Metres to the nearest place where a seal has polished the ice. */
   const awayFromTrail = (from: { x: number; z: number }) => Math.min(Infinity, ...current().seals.filter(seal => seal.haulOut)
     .map(({ a }) => Math.hypot(nearestImage(a[0], from.x, data.size) - from.x, nearestImage(a[1], from.z, data.size) - from.z)))
-  const farTrail = new FarGroup('Seal trail', () => [track], awayFromTrail, from => awayFromTrail(from) < SEAL_LEVELS[1] * faunaRange.value + 10, SEAL_LEVELS[1])
+  const farTrail = new FarGroup('Seal trail', () => [track], awayFromTrail, from => awayFromTrail(from) < SEAL_LEVELS[1] * faunaRange.value + 10, 'hidden', SEAL_LEVELS[1])
   // Removed with the family (#1019): one left behind per world build would pile up in the game.
   const warmUp = { precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes, farGroups: () => [farTrail], dispose() {} }
   if (typeof game.add === 'function') game.add(warmUp, 'Glacial fauna warm-up')
