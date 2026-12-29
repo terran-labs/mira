@@ -65,15 +65,32 @@ export function townCircuit(plan: TrafficPlan, streets: Streets, size: number): 
   const at=(p:Point)=>wrapDistance(p.x,p.z,town.x,town.z,size)
   const entry=sideOf(streets.entry,-lane).slice(1)
   if(!link) {
-    // Turn across the front of the deck. Leave the back to the lookout.
+    // The canyon is the only road out. Visit the right spoke before
+    // returning to the canyon, leaving the rear of the hub to the lookout.
     const end=road.findIndex(p=>at(p)>at(entry[entry.length-1])+1)
     const through=road.slice(end,plan.townStop-19-end)
     const points:Guide[]=[...sideOf(streets.entry,lane).slice(1),...through,...entry.reverse()]
     const townStop=points.length
+    // Concentric quarter circles join the two avenues without crossing.
+    const corner=(radius:number,i:number)=>{
+      const angle=i*Math.PI/32
+      return local(16-radius*Math.cos(angle),16-radius*Math.sin(angle))
+    }
+    for(let i=1;i<16;i++)points.push(corner(16-lane,i))
+    // Open the lanes slowly for a semicircle inside the guard rails.
+    const right=streets.right.slice(1).filter(p=>at(p)<78)
+    const reach=at(right[right.length-1]), turn=5
+    const row=(side:number)=>right.map(p=>{
+      const x=at(p), gap=lane+(turn-lane)*Math.max(0,(x-40)/(reach-40))
+      return {...local(x,side*gap),y:p.y}
+    })
+    points.push(...row(1))
     for(let i=1;i<24;i++){
       const t=i*Math.PI/24
-      points.push(local((lane+5*Math.sin(t)**2)*Math.cos(t),16-14*Math.sin(t)))
+      points.push({...local(reach+turn*Math.sin(t),turn*Math.cos(t)),y:right[right.length-1].y})
     }
+    points.push(...row(-1).reverse())
+    for(let i=15;i>0;i--)points.push(corner(16+lane,i))
     return {points,townStop,portStop:entry.length+plan.portStop-end,bay:local(-12,-5)}
   }
   const {side,join}=link

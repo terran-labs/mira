@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Lane, traffic } from '../../src/world/riftTraffic/motion'
-import { circuit } from '../../src/world/riftTraffic/tracks'
+import { circuit, separated } from '../../src/world/riftTraffic/tracks'
 import { PerspectiveCamera, Scene } from 'three/webgpu'
 import { createWorld, groups, GROUP_ALL, GROUP_VEHICLE, initPhysics, RAPIER, FIXED_DT } from '../../src/core/physics'
 import type { Game } from '../../src/core/Game'
@@ -12,7 +12,8 @@ import { Mesh } from 'three/webgpu'
 import { makeFleet } from '../../src/world/riftTraffic/fleet'
 import { SpaceBaseSystem } from '../../src/world/architecture/SpaceBaseSystem'
 import { makeTown } from '../../src/world/architecture/riftColony'
-import { lookout } from '../../src/world/riftTraffic/tour'
+import { lookout, townCircuit } from '../../src/world/riftTraffic/tour'
+import { townRoutes } from '../../src/world/architecture/riftColony/roads'
 import { wrapDelta } from '../../shared/wrap'
 import { LOOK_MARS } from '../../src/world/terrain/marsRegolith'
 import type { HeightSampler } from '../../src/world/terrain/sampler'
@@ -25,6 +26,23 @@ const fleet=(now=0)=>traffic(lane,2048,()=>0,now)
 const dt=1/60
 
 describe('Rift traffic',()=>{
+  it('leaves the opposite lane, parked truck and lookout turn clear on a canyon return trip',()=>{
+    const streets=townRoutes(lane.plan.town,{heightAt:()=>0})
+    const course=townCircuit(lane.plan,streets,2048)
+    expect(separated(course.points,2048)).toBe(true)
+    const loop=new Lane(lane.plan,course,2048)
+    const spiral=new Lane(lane.plan,lookout(streets),2048)
+    const rear=[course.bay!]
+    for(let i=-24;i<=24;i++)rear.push(spiral.sample(i))
+    const diameter=2*Math.hypot(2.8,1.06)
+    let gap=Infinity
+    for(let s=loop.at[course.townStop];s<loop.length;s+=.25){
+      const p=loop.sample(s)
+      for(const q of rear)gap=Math.min(gap,Math.hypot(p.x-q.x,p.z-q.z))
+    }
+    expect(gap).toBeGreaterThan(diameter)
+  })
+
   it('keeps heading and speed across the map edge and the end of a lap',()=>{
     // A road around the planet crosses the seam once per lap. The final
     // point belongs to a different copy of the map from the first one.
@@ -155,7 +173,7 @@ it('keeps a solid queue clear of an overturned chassis and releases every body o
 it('borrows base materials before any base is built and follows the correct level of the spiral',async()=>{
   await initPhysics()
   const world=createWorld(0), scene=new Scene(), camera=new PerspectiveCamera()
-  const ground={data:{seed:1,size:2048,settings:{look:LOOK_MARS},spaceBases:[]},heightAt:()=>0} as unknown as HeightSampler
+  const ground={data:{seed:1,size:2048,cell:4,settings:{look:LOOK_MARS},spaceBases:[]},heightAt:()=>0} as unknown as HeightSampler
   const bases=new SpaceBaseSystem(scene,world,ground,camera,false,true)
   const materials=bases.colonyMaterials
   const released:string[]=[]
