@@ -12,7 +12,7 @@
  * A slab's outline is a gauge: for a direction from its middle, one over the distance to its edge.
  * Along the diamond |x| + |z| = 1 that is a straight line between corners, so KNOTS samples and a mix
  * give it with no trigonometry and no loop over the sides. The slabs lie side by side in the four
- * components of each vec4, so they are all tried at once.
+ * components of each vec4. Check all four reaches together, then look into the nearest two that cover the water.
  *
  * It is read twice, where the line of sight passes the slab's top and where it passes its foot. Between
  * the two it runs into the wall, or it does not and the sea is as deep as it was.
@@ -100,10 +100,12 @@ export const sunkIceDepth = (at: (index: number | THREE.Node<'int'>) => THREE.No
   const seen = min(bed, into.mul(into).mul(LEAD_LIP)).toVar()
   const dx = p.x.sub(at(X)).toVar(), dz = p.y.sub(at(Z)).toVar()
   const past = dx.mul(dx).add(dz.mul(dz)).sub(at(REACH)).toVar()
-  const least = min(min(past.x, past.y), min(past.z, past.w)).toVar()
-  If(least.lessThan(0), () => {
-    // One of the four, as a 1 among 0s.
-    const it = step(past, vec4(least)).toVar()
+  // Pick just one slot even on a tie. A mask with two ones would add the two centres and plane indices.
+  const least = (d: THREE.Node<'vec4'>) => min(min(d.x, d.y), min(d.z, d.w))
+  const pick = (d: THREE.Node<'vec4'>) => select(min(d.x, d.y).lessThanEqual(min(d.z, d.w)),
+    select(d.x.lessThanEqual(d.y), vec4(1, 0, 0, 0), vec4(0, 1, 0, 0)),
+    select(d.z.lessThanEqual(d.w), vec4(0, 0, 1, 0), vec4(0, 0, 0, 1))).toVar()
+  const see = (it: THREE.Node<'vec4'>) => {
     const off = vec2(dot(dx, it), dot(dz, it)).toVar()
     const lies = at(dot(it, vec4(0, 1, 2, 3)).toInt().add(LIES)).toVar()
     const top = lies.x.add(dot(lies.yz, off)).toVar()
@@ -124,18 +126,31 @@ export const sunkIceDepth = (at: (index: number | THREE.Node<'int'>) => THREE.No
     const foot = run.y.mul(down).toVar()
     const shelf = edge.negate().sub(SHELF_FROM).max(0).mul(SHELF_FALL)
     seen.assign(min(seen, mix(met, bed, max(smoothstep(foot.sub(FADE), foot, met), smoothstep(-FADE, 0, met.sub(shelf))))))
+  }
+  If(least(past).lessThan(0), () => {
+    const first = pick(past)
+    see(first)
+    // A large slab's reach covers the tongue beside it even where the ray misses the slab.
+    const rest = mix(past, vec4(0), first).toVar()
+    If(least(rest).lessThan(0), () => { see(pick(rest)) })
   })
   return seen
 })()
 
 /** CPU twin of the slabs' part of `sunkIceDepth`, for tests: what is seen at (x, z) along (ex, ey, ez), the unit vector to the camera, over a sea bed `bed` metres down, `edge` from the lead's edge (below 0 in the water). */
 export function slabDepthCpu(data: readonly THREE.Vector4[], base: number, x: number, z: number, ex: number, ey: number, ez: number, bed: number, edge = -Infinity): number {
-  let s = -1, least = 0
+  let first = -1, second = -1, least = 0, next = 0
   for (let i = 0; i < SLABS; i++) {
     const past = (x - data[base + X].getComponent(i)) ** 2 + (z - data[base + Z].getComponent(i)) ** 2 - data[base + REACH].getComponent(i)
-    if (past < least) { least = past; s = i }
+    if (past < least) { next = least; second = first; least = past; first = i }
+    else if (past < next) { next = past; second = i }
   }
-  if (s < 0) return bed
+  if (first < 0) return bed
+  const depth = slotDepth(data, base, first, x, z, ex, ey, ez, bed, edge)
+  return second < 0 ? depth : Math.min(depth, slotDepth(data, base, second, x, z, ex, ey, ez, bed, edge))
+}
+
+function slotDepth(data: readonly THREE.Vector4[], base: number, s: number, x: number, z: number, ex: number, ey: number, ez: number, bed: number, edge: number): number {
   const get = (k: number) => data[base + k].getComponent(s), lies = data[base + LIES + s]
   const ox = x - get(X), oz = z - get(Z), top = lies.x + lies.y * ox + lies.z * oz, down = Math.abs(ey)
   const inv = 1 / Math.max(LEVEL, down - lies.y * ex - lies.z * ez), first = Math.max(0, -top) * inv, last = Math.max(0, FOOT - top) * inv

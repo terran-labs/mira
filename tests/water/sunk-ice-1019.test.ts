@@ -93,6 +93,36 @@ describe('ice under the water on a phone', () => {
     expect(slabDepthCpu(data, 0, 50 - 5, 50, ...eye, BED)).toBeCloseTo(0, 5)
   })
 
+  it.each(['tongue', 'drifting slab'])('sees the nearer wall on both sides of a %s beside a large slab', kind => {
+    // The Glacial shore view in the tongue's frame. Also put two free slabs within sight of the same water.
+    const tongue = kind === 'tongue', shape = tongue ? TONGUE_SHAPE : 1, r = tongue ? TONGUE_RADIUS : 14
+    const pair = vecs()
+    for (let i = 0; i < SLABS; i++) clearSlab(pair, 0, i)
+    setSlab(pair, 0, 3, shape, 0, 0, r, 0, 0.22, 0.0135, 0)
+    setSlab(pair, 0, 1, 0, 32.62, 0, 27, -1.414, 1.78, 0.073, 0)
+    const alone = (without: number) => {
+      const data = pair.map(v => v.clone())
+      clearSlab(data, 0, without)
+      return data
+    }
+    const first = alone(1), second = alone(3)
+    for (const side of [-1, 1]) {
+      let hits = 0
+      for (let x = 13.75; x >= -14.25; x -= 0.25) {
+        if (inside(shape, r, 0, x, 0) < 0) continue
+        let rim = r
+        while (rim > 0 && inside(shape, r, 0, x, side * rim) < 0) rim -= 0.01
+        const z = side * (rim + 0.55)
+        const eye = new THREE.Vector3(7.75 - x, 3.4, side * 12 - z).normalize()
+        const depth = (data: THREE.Vector4[]) => slabDepthCpu(data, 0, x, z, eye.x, eye.y, eye.z, BED)
+        const near = Math.min(depth(first), depth(second))
+        if (near < BED) hits++
+        expect(depth(pair), `side ${side}, x ${x}`).toBeCloseTo(near, 5)
+      }
+      expect(hits).toBeGreaterThan(0)
+    }
+  })
+
   it('clears over the wall that is drawn and closes where the wall ends, level and tilted, from the sea and from the slab', () => {
     // Rays from an eye through the water at the drawn slab, as the phone's picture has them.
     const views: [shape: number, r: number, leanX: number, eye: number[], at: number[]][] = [
