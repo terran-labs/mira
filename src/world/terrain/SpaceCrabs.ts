@@ -40,6 +40,7 @@ import type { TerrainData } from './generate'
 import { hasMarineEcosystem } from './worldTraits'
 import { isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
 import { lavaSurfaceAt } from './lava'
+import { laidOnce } from './madeGround'
 import { hash2, subSeed } from './noise'
 import {
   CRAB_RADIUS, DANCE_WINDOW_S, FOLLOW_RATE, buildCrabRoute, crabPlace, danceAt, danceFloor, dancePose, limitCrabLead, walkPlan,
@@ -48,6 +49,7 @@ import {
 import { CRAB_FAR, CRAB_NEAR, crabShape, type CrabDetail } from './crabShape'
 import { nightVisNode } from './bioGlow'
 import { warmGear } from '../../gear/warm'
+import { FarGroup } from '../../core/farGroup'
 import { CrabBurrows } from './CrabBurrows'
 import { headlightsEnabled } from '../../vehicles/effects/headlights'
 import { headlightLevel } from '../headlightDaylight'
@@ -148,6 +150,8 @@ export interface SpaceCrabColonies {
   routes: CrabRoute[]
   colonySeeds: number[]
   members: number[]
+  /** Which of the places tried each colony settled at. */
+  beaches?: readonly { i: number; crabs: readonly number[] }[]
 }
 
 export interface SpaceCrabAgent {
@@ -253,6 +257,7 @@ export function buildSpaceCrabColonies(
   seaKind: number,
   maxCrabs: number = MAX_SPACE_CRABS,
   frozen = false,
+  ground?: HeightSampler,
 ): SpaceCrabColonies {
   const none: SpaceCrabColonies = { seeds: [], routes: [], colonySeeds: [], members: [] }
   const ctx = resolveBiomeContext({ settings: data.settings, sea, seaKind, seaFrozen: frozen })
@@ -269,7 +274,7 @@ export function buildSpaceCrabColonies(
     return none
   }
 
-  const sampler = new HeightSampler(data)
+  const sampler = ground ?? new HeightSampler(data)
   const occupancy = structuralOccupancy(data)
   const seed = subSeed(data.seed, 707)
   const size = data.size
@@ -311,8 +316,14 @@ export function buildSpaceCrabColonies(
     return b ? { seaX: Math.sin(b.yaw), seaZ: Math.cos(b.yaw) } : null
   }
 
-  // Scan candidate shoreline coves deterministically across the world tile.
-  for (let i = 0; i < 3600 && out.length < maxCrabs; i++) {
+  // Scan candidate shoreline coves deterministically across the world tile. On a shaped world the
+  // coves are those the made world chose (madeGround.ts), each laid again on its beach as it now is:
+  // a new beach dug on one shore would otherwise deal every colony after it afresh (#542). Each keeps
+  // the crabs it had there: a crab lost on one shore leaves no room under the limit for one on another.
+  const beaches: { i: number; crabs: number[] }[] = []
+  const chosen = data.made && (laidOnce(sampler, `crabs ${sea} ${seaKind} ${maxCrabs}`, () => buildSpaceCrabColonies(data.made!, sea, seaKind, maxCrabs)).beaches ?? [])
+  for (let k = 0; k < (chosen?.length ?? 3600) && out.length < maxCrabs; k++) {
+    const i = chosen ? chosen[k].i : k
     const x = (unit(hash2(i, 0, seed)) - 0.5) * size
     const z = (unit(hash2(i, 1, seed)) - 0.5) * size
     const spot = isBeachSpot(x, z)
@@ -332,10 +343,14 @@ export function buildSpaceCrabColonies(
     colonies.push({ x, z })
     routes.push(route)
     colonySeeds.push(subSeed(seed, 50000 + i))
+    const crabs: number[] = []
+    beaches.push({ i, crabs })
     members.push(0)
 
     const groupCount = 2 + (hash2(i, 2, seed) % 3) // 2..4 crabs per beach cove
+    const mayStand = chosen && chosen[k].crabs
     for (let k = 0; k < groupCount && out.length < maxCrabs; k++) {
+      if (mayStand && !mayStand.includes(k)) continue
       let cx: number
       let cz: number
       let subSpot: { y: number; yaw: number } | null
@@ -361,6 +376,7 @@ export function buildSpaceCrabColonies(
       if (clash) continue
 
       const crabSeed = subSeed(seed, i * 13 + k + 1)
+      crabs.push(k)
       out.push({
         homeX: cx,
         homeZ: cz,
@@ -381,7 +397,7 @@ export function buildSpaceCrabColonies(
     route.places ??= []
     route.places.push(crabPlace(route, home, out, size))
   }
-  return { seeds: out, routes, colonySeeds, members }
+  return { seeds: out, routes, colonySeeds, members, beaches }
 }
 
 /** Create initialized mutable crab agents from a deterministic beach layout. */
@@ -945,6 +961,8 @@ export class SpaceCrabs implements System {
   private readonly near: CrabBatch
   private readonly far: CrabBatch
   private readonly marks: CrabBurrows
+  /** Where the layout itself finds no place for a crab, such as a frozen sea, lava or the Moon, nobody asks for their shader (#1477). */
+  private readonly late = new FarGroup('Space crabs', () => [this.near, this.far], () => this.agents.length || this.marks.burrowsPrepared ? 0 : Infinity, () => false, 'there')
   private readonly unwarm: () => void
   private readonly unregisterPrepassSkip: (() => void)[] = []
   private readonly unsubscribeTerrain: (() => void) | undefined
@@ -1100,6 +1118,8 @@ export class SpaceCrabs implements System {
     this.marks.setCrabHabitat(habitat)
   }
 
+  farGroups(): Iterable<FarGroup> { return [this.late] }
+
   *precompileMeshes(): Iterable<THREE.Mesh> {
     yield this.near
     yield this.far
@@ -1162,7 +1182,7 @@ export class SpaceCrabs implements System {
     this.ownTime += safeDt
     this.marks.limit = MARK_CAPS[level] ?? 0
     this.marks.update(this.ownTime)
-    if (!enabled || cap <= 0 || this.agents.length === 0 || seaFrozen()) {
+    if (!enabled || cap <= 0 || this.agents.length === 0 || seaFrozen() || !this.late.mayDraw(this.game.camera.position)) {
       this.near.geometry.instanceCount = 0
       this.far.geometry.instanceCount = 0
       this.near.visible = this.far.visible = false
@@ -1248,6 +1268,7 @@ export class SpaceCrabs implements System {
   }
 
   dispose(): void {
+    this.late.dispose()
     this.unregisterWildlife()
     this.unsubscribeTerrain?.()
     this.unsubscribeParam()

@@ -284,6 +284,18 @@ export function overHorizon(x: number, z: number, radius: number, top: number): 
 }
 
 /**
+ * `overHorizon` for a camera that is not there yet, on a world that has not been drawn yet: nothing here is taken from the
+ * last frame, which may have shown another planet. `size` is that world's tile and `lowest` its lowestHeight. High up, where
+ * the planet is drawn larger with the height over the ground, that ground is taken as 0: it never hides what a frame shows.
+ */
+export function overHorizonFrom(eye: { readonly x: number; readonly y: number; readonly z: number }, size: number, lowest: number, x: number, z: number, radius: number, top: number): boolean {
+  const R = curveRadius(size, curveParam.value) * (1 + (flightRadius.value - 1) * flightBlend(eye.y, 0))
+  if (!Number.isFinite(R)) return false
+  const floor = viewFloor(eye.y, lowest)
+  return Math.hypot(x - eye.x, z - eye.z) - radius > (floorEyeAngle(R, Math.max(eye.y, floor + 1), floor) + 0.02 + Math.acos(R / (R + Math.max(0, top) + 2))) * R
+}
+
+/**
  * How far off, in metres over the ground, the camera can still see what lies in the sea's own flat surface at
  * height `level` and stands no more than `above` over it: Infinity on a flat world. For a frozen sea's cracks
  * (#1019). overHorizon gives everything two metres more for waves and tops, which from a driver's seat keeps
@@ -696,6 +708,11 @@ export interface CurveNodeLike {
   addEventListener?(type: string, listener: () => void): void
 }
 
+// A mesh that tests its own bent world-space bound can keep culling on a round planet.
+function usesFlatBounds(node: CurveNodeLike): boolean {
+  return node.frustumCulled === true && node.userData.curvedBounds !== true
+}
+
 /**
  * Mark a subtree that changes at run time but seldom: a vehicle, whose materials change with its
  * shading tier, detail model, gear pose or arrival look, and which gains parts. It is walked in
@@ -736,7 +753,7 @@ function watchSteady(w: CurveWatch, round: boolean): boolean {
       for (let k = 0; k < m.length; k++) if (m[k] !== was[k]) return false
     }
     // The walk turns culling off on a round world and back on a flat one; anything that undid it needs another.
-    if (round ? n.frustumCulled === true : n.userData.flatCulled === true) return false
+    if (round ? usesFlatBounds(n) : n.userData.flatCulled === true) return false
   }
   return true
 }
@@ -759,7 +776,7 @@ function walkWatched(node: CurveNodeLike, round: boolean, skip: ((node: unknown)
         applyCurve(m)
       }
     }
-    if (round && node.frustumCulled) { u.flatCulled = true; node.frustumCulled = false }
+    if (round && usesFlatBounds(node)) { u.flatCulled = true; node.frustumCulled = false }
     else if (!round && u.flatCulled) { u.flatCulled = false; node.frustumCulled = true }
     w.nodes.push(node)
     w.materials.push(Array.isArray(m) ? m.slice() : m)
@@ -804,7 +821,7 @@ function walkCurve(node: CurveNodeLike, round: boolean, skip?: (node: unknown) =
   const m = node.material
   if (m) {
     if (round) applyCurveMaterials(m)
-    if (round && node.frustumCulled) { u.flatCulled = true; node.frustumCulled = false }
+    if (round && usesFlatBounds(node)) { u.flatCulled = true; node.frustumCulled = false }
     else if (!round && u.flatCulled) { u.flatCulled = false; node.frustumCulled = true }
   }
   const children = node.children

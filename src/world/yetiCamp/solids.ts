@@ -3,14 +3,16 @@ import { residentsOn } from '../../../shared/faunaParams'
 import { nearestImage } from '../../../shared/wrap'
 import { GROUP_ALL, GROUP_TERRAIN, groups, RAPIER } from '../../core/physics'
 import type { YetiGathering } from '../creatures/glacialFauna/yetiLife'
+import type { HarpSite } from '../creatures/glacialFauna/yetiHarpWalk'
 import { keystoneCelebrationFor } from '../creatures/celebrations'
 import type { TerrainStaticObstacle } from '../Terrain'
 import { activeFestiveStructures, FESTIVE_CAMP_LAYOUT } from './celebration'
+import { HARP_SIZE, HARP_TOPS } from './iceHarpShape'
 import { rackEnds, rackX, railX, railZ, shelterBack, shelterFront, sleds, stakes, stoneX, stoneZ } from './layout'
 
 /** Local +Z points out of the arch toward the visitor. The planner reserves
  * the centre 1.6 m for the fire and the outer 5.6 to 9.5 m for furniture. */
-export function campSolids(world: RAPIER.World, site: YetiGathering, size: number, ground: (x: number, z: number) => number) {
+export function campSolids(world: RAPIER.World, site: YetiGathering, size: number, ground: (x: number, z: number) => number, harp?: HarpSite) {
   const { hearth, approach } = site
   const yaw = Math.atan2(approach.x, approach.z)
   type SolidPiece = { dx: number; dz: number; at: Vector3; collider: RAPIER.Collider; enabled: boolean }
@@ -122,6 +124,12 @@ export function campSolids(world: RAPIER.World, site: YetiGathering, size: numbe
   for (const side of [-1, 1]) {
     post(railX(side * .84), railZ(side * .84), 2.43, .07)
     post(stoneX(side), stoneZ(side), 1.40 - side * .16, .40)
+  }
+  if (harp) {
+    // The sled and its blades are one wall. Nothing of the frost before it is solid.
+    const dx = harp.x - hearth.x, dz = harp.z - hearth.z, tall = HARP_TOPS[HARP_TOPS.length - 2].y / 2 + .05
+    add(box(HARP_SIZE.width / 2 - .06, tall, .17), dx * approach.z - dz * approach.x, tall - .1, dx * approach.x + dz * approach.z,
+      Math.atan2(-harp.hx, -harp.hz) - yaw)
   }
   // Bury the vertical part of the rim. A wheel meets only the rounded shoulder.
   add(RAPIER.ColliderDesc.roundCylinder(.08, .94, .25), 0, -.14, 0)

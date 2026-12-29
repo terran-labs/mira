@@ -156,7 +156,6 @@ describe('Connected mountain caves', () => {
           p.surface + 2, p.surface + height, p.fallZ - c.centreZ)).toBe(true)
       } finally {
         spring.geometry.dispose()
-        spring.material.dispose()
       }
       const finds = planCaveFinds(data, c, vol)
       expect(finds.some(f => f.family === 'slab' && f.surface)).toBe(true)

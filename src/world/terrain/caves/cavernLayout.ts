@@ -22,10 +22,10 @@ import { distanceToPolylineCapped } from '../raster'
 import { INSET_CARVE_ROAD_CLEAR } from '../terrainInsets'
 import { HeightSampler } from '../sampler'
 import { wrapDelta } from '../../../../shared/wrap'
-import { shapedGround } from '../../architecture/baseFootprint'
+import { clearOfBase } from '../../architecture/baseFootprint'
 import {
   CAVERN_REACH, FLOOR_MARGIN, PIT_EDGE, type CavernArchetype, type CavernPlacement,
-  centreline, chamberCentreS, deriveOpeningParams, floorAt, groundBefore, hasChamber, magmaBasinDrop, springBed, outsidePlanReach, planDistance, planReachBoxes, planReachWindow, toLocal, toWorld,
+  centreline, chamberCentreS, deriveOpeningParams, floorAt, groundBefore, hasChamber, magmaBasinDrop, springBed, outsidePlanReach, planDistance, planReachBoxes, planReachWindow, toLocal, toWorld, clearOfCaves
 } from './cavernShape'
 import { findVolcanoChambers } from './volcanoChambers'
 import { approachRefusedAt, reachableMouthFloor, searchPoints } from './mouthApproach'
@@ -156,7 +156,7 @@ function clearOfEverything(data: TerrainData, x: number, z: number): boolean {
   if (data.monument && !far(data.monument.x, data.monument.z, data.monument.radius + 60)) return false
   for (const a of data.architectures ?? []) if (!far(a.x, a.z, a.radius * a.scale + 60)) return false
   for (const a of data.arches ?? []) if (!far(a.x, a.z, a.halfSpan + 60)) return false
-  for (const sb of data.spaceBases ?? []) if (shapedGround(sb).some(d => !far(d.x, d.z, d.r + 50))) return false
+  for (const sb of data.spaceBases ?? []) if (!clearOfBase(sb, x, z, 50, size)) return false
   for (const cave of data.caves ?? []) if (!far(cave.x, cave.z, cave.clearRadius + 50)) return false
   return true
 }
@@ -215,9 +215,9 @@ function surveyHillsides(data: TerrainData, existing: readonly CavernPlacement[]
       if (floor === null) continue
       cand.y = floor
 
-      if (existing.length > 0) {
+      if (existing.length > 0 || data.springRooms?.length) {
         toWorld(cand, midOff, bend * 0.5, w)
-        if (!clearOfExistingCaverns(existing, w.x, w.z, candClearRadius, data.size)) continue
+        if (!clearOfCaves(data, existing, w.x, w.z, candClearRadius, 40)) continue
       }
 
       // Open, falling ground in front of the mouth, and a mouth that is not on a knife edge.
@@ -265,7 +265,7 @@ function surveyHillsides(data: TerrainData, existing: readonly CavernPlacement[]
       }
       // The usual pad-facing choice can discard the only hillside facing a base.
       if (reach) {
-        const meadow = bestWelcomeMeadow(data, s, cand, reach)
+        const meadow = bestWelcomeMeadow(data, s, cand, reach, -10000 - bestScore)
         if (meadow && planVillageHall(data, s, cand)) {
           score = -10000 - meadow.score
         }
@@ -411,20 +411,6 @@ const TIGHT_BORE_FALLBACK_SPEC: TunnelArchetypeSpec = {
   maxGrade: 0.11,
 }
 
-function clearOfExistingCaverns(
-  existing: readonly CavernPlacement[],
-  cx: number, cz: number, clearRadius: number, size: number,
-): boolean {
-  for (let i = 0; i < existing.length; i++) {
-    const ex = existing[i]
-    const minD = ex.clearRadius + clearRadius + 40
-    const dx = wrapDelta(cx, ex.centreX, size)
-    const dz = wrapDelta(cz, ex.centreZ, size)
-    if (dx * dx + dz * dz < minD * minD) return false
-  }
-  return true
-}
-
 /**
  * Scan mountain ridges separating two valley floors for a valley-to-valley through-tunnel matching
  * `spec`, verifying drivable grade, rock overburden across the ridge (and over any mid-mountain
@@ -548,7 +534,7 @@ function findThroughTunnel(
         const mid = L * 0.5
         toWorld(cand, mid, bend * 0.5, w)
         const candCX = w.x, candCZ = w.z
-        if (!clearOfExistingCaverns(existing, candCX, candCZ, clearRadius, data.size)) continue
+        if (!clearOfCaves(data, existing, candCX, candCZ, clearRadius, 40)) continue
 
         // Verify solid rock overburden across the full interior ridge and over any cathedral chamber.
         let ok = true
@@ -909,17 +895,23 @@ function placeSpring(c: CavernPlacement): void {
 /** The original surface exclusions also seed the forest and the solid
  * boulders. Survey on scratch ground so a wider gallery cannot renumber
  * their slots or feed an excavated floor into the next site's search. */
-export function surveyCavernSites(data: TerrainData): TerrainData {
+export function surveyCavernSites(data: TerrainData, saveFirst?: (site: CavernPlacement | null) => void): TerrainData {
   const ground = { ...data, heights: data.heights.slice(), volcanic: data.volcanic.slice(), caverns: data.caverns?.slice() ?? [] }
   const options = ground.caverns
   const sampler = new HeightSampler(ground)
   const site = findCavernSite(ground, options)
+  if (!site) saveFirst?.(null)
   const survey = (c: CavernPlacement) => {
+    const first = c === site
     if (c.kind !== 'burrow') {
       attachCavernBranches(ground, sampler, c, options, true)
-      if (c === site) c = extendCavernDescent(ground, sampler, c, options)
+      if (first) c = extendCavernDescent(ground, sampler, c, options)
       attachCavernNetworkEnhancements(ground, sampler, c, options, true)
     }
+    // This blind cavern sees the same uncut hill in both passes. The survey
+    // exceptions apply only to through tunnels. Copy before shaping the lips
+    // and capturing the ground patch. Later cuts depend on which sites survived.
+    if (first && saveFirst) saveFirst(structuredClone(c))
     easeLips(ground, sampler, c)
     carveCavern(ground, c, true)
     options.push(c)
@@ -968,9 +960,9 @@ function carveMarsNetworks(data: TerrainData, sampler: HeightSampler, placed: Ca
   }
 }
 
-export const cavernPass: TerrainPass = {
+export const cavernPass = {
   name: 'caverns',
-  run(data: TerrainData): void {
+  run(data: TerrainData, _working?: () => void, forestSite?: CavernPlacement | null): void {
     const placed: CavernPlacement[] = data.caverns ? data.caverns.slice() : []
     if (!data.settings.caves) {
       data.caverns = placed
@@ -993,7 +985,7 @@ export const cavernPass: TerrainPass = {
           ...c, ground: { ix0: 0, iz0: 0, nx: 0, nz: 0, heights: EMPTY_F32, volcanic: EMPTY_F32 },
         }))
       }
-      const site = findCavernSite(data, placed)
+      const site = forestSite === undefined ? findCavernSite(data, placed) : forestSite
       // The village survey scores access across carved terrain. Preserve
       // that survey, then undo the uninhabited sites in reverse cut order.
       // saveGrade keeps overlapping patches in sync with the new terrace.
@@ -1026,9 +1018,12 @@ export const cavernPass: TerrainPass = {
         }
       }
       if (site && !glacial) {
-        attachCavernBranches(data, sampler, site, placed)
-        const cavern = extendCavernDescent(data, sampler, site, placed)
-        attachCavernNetworkEnhancements(data, sampler, cavern, placed)
+        let cavern = site
+        if (forestSite === undefined) {
+          attachCavernBranches(data, sampler, site, placed)
+          cavern = extendCavernDescent(data, sampler, site, placed)
+          attachCavernNetworkEnhancements(data, sampler, cavern, placed)
+        }
         if (legacy || (cavern.loops?.length && (cavern.branches?.length ?? 0) >= 2)) {
           if (wet) placeSpring(cavern)
           easeLips(data, sampler, cavern)
@@ -1064,4 +1059,4 @@ export const cavernPass: TerrainPass = {
     }
     data.caverns = placed
   },
-}
+} satisfies TerrainPass

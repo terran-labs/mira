@@ -1,7 +1,8 @@
 /**
  * Far conifers as baked impostors (issue 762).
  *
- * Every tree variant's hero mesh is rendered once, behind the loading cover, from an 8 x 8
+ * Every tree variant's hero mesh is rendered once, behind the loading cover (or one variant a
+ * frame where a forest comes to stand in view, bakeImpostorSteps), from an 8 x 8
  * grid of directions over the upper hemisphere (a hemi-octahedral map), into one shared
  * atlas: colour with coverage, and the crown normal in the tree's own frame. A far tree is
  * then one camera-facing quad that shows the frame nearest its view direction and is lit
@@ -12,6 +13,8 @@
  * mid mesh mirrors, so the hand-over has no pop and no sorting.
  */
 import * as THREE from 'three/webgpu'
+import { CoveredPipelines } from '../../../core/coveredPipelines'
+import { drain } from '../../../core/sliced'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import {
   Fn, If, abs, attribute, cameraPosition, cameraViewMatrix, clamp, cos, float, floor, fract, max,
@@ -20,9 +23,20 @@ import {
 } from 'three/tsl'
 import { CONIFER_ALPHA_CUTOFF, sprayMiddle, sprayUV, type SprayTile } from './coniferAtlas'
 import { holdPlantAtNight } from '../barkGround'
+import { ditherThreshold } from '../../lod/ditherThreshold'
 import { LEAF_TINT, useSubsurfaceLighting } from '../surfaceLook'
 
 export const IMPOSTOR_GRID = 8
+
+/** Stop before a mip averages texels across cells. A phone frame divides
+ * down to one texel, a desktop frame to five (#1136). */
+export function lastPictureMip(frame: number): number {
+  return Math.log2(frame & -frame)
+}
+
+// Reserve a texel around the tree in the bake, then undo that scale
+// on the quad. Neither the leader nor the foot loses any height.
+export const pictureExtent = (frame: number): number => (frame - 2) / frame
 /**
  * The far fade: impostors dissolve out over the last share of their draw distance, within these
  * bounds in metres (12% of a phone's 1,200 m is 144 m). Over it a tree is screen-door dithered
@@ -86,19 +100,36 @@ const SPREAD_REACH = [1, 2] as const
 const SPREAD_RING = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]] as const
 
 /**
+ * Draw, and `inView` ask for the draw's shaders first: they are built off the main thread, and the steps in between
+ * wait for them. A frame of the game that builds one itself stands still for as long as it takes (#1247).
+ * `draw` is told whether it is the real one; the first only finds out what has to be built and paints nothing.
+ */
+function* onceBuilt(renderer: THREE.WebGPURenderer, inView: boolean, draw: (real: boolean) => void): Generator<void, void> {
+  const ahead = inView ? CoveredPipelines.forRenderer(renderer, {}) : null
+  if (ahead) {
+    ahead.runHelpers(() => draw(false), false)
+    let built = !ahead.pendingCount
+    if (!built) void ahead.ready().then(() => { built = true })
+    while (!built) yield
+  }
+  draw(true)
+}
+
+/**
  * Spread a baked target's values outward from every covered texel into the empty ones beside it,
  * before its mips are made. Filtering at a leaf's or a trunk's edge then takes the tree's own colour
  * and its own normal: the clear colour is a green that fringes red bark, and the clear normal decodes
  * to straight up, which lit every outline as if it faced the sky. Coverage is left as baked.
+ * Two passes, with a pause after each, and `inView` before each until its shader is built.
  */
-function spreadEdges(renderer: THREE.WebGPURenderer, target: THREE.RenderTarget, srgb: boolean, frame: number, pine?: ImpostorVariant): void {
+function* spreadEdges(renderer: THREE.WebGPURenderer, target: THREE.RenderTarget, srgb: boolean, frame: number, pine: ImpostorVariant | undefined, inView: boolean): Generator<void, void> {
   const { width, height } = target
   const scratch = new THREE.RenderTarget(width, height, { depthBuffer: false, generateMipmaps: false })
   scratch.texture.minFilter = THREE.NearestFilter
   scratch.texture.magFilter = THREE.NearestFilter
   // The same encoding as the target, so the texels that only pass through keep their values.
   if (srgb) scratch.texture.colorSpace = THREE.SRGBColorSpace
-  const pass = (from: THREE.Texture, to: THREE.RenderTarget, last: boolean) => {
+  const pass = function* (from: THREE.Texture, to: THREE.RenderTarget, last: boolean): Generator<void, void> {
     const material = new THREE.NodeMaterial()
     material.name = 'Conifer impostor edge spread'
     material.depthTest = false
@@ -114,18 +145,8 @@ function spreadEdges(renderer: THREE.WebGPURenderer, target: THREE.RenderTarget,
       const out = here.toVar()
       If(here.a.lessThan(SPREAD_MARK * 0.5), () => {
         const sum = vec4(0, 0, 0, 0).toVar()
-        let first: THREE.Node<'ivec2'> = ivec2(0, 0)
-        let lastPixel: THREE.Node<'ivec2'> = ivec2(width - 1, height - 1)
-        if (pine) {
-          // Only the pine confines both passes to a single view. Block rows
-          // start at the bottom, while screen coordinates start at the top.
-          const block = frame * IMPOSTOR_GRID
-          const p = floor(screenCoordinate.xy.div(block))
-          const inside = p.x.equal(pine.col).and(p.y.equal(height / block - 1 - pine.row))
-          const corner = ivec2(floor(screenCoordinate.xy.div(frame)).mul(frame))
-          first = inside.select(corner, first)
-          lastPixel = inside.select(corner.add(ivec2(frame - 1, frame - 1)), lastPixel)
-        }
+        const first = ivec2(floor(screenCoordinate.xy.div(frame)).mul(frame))
+        const lastPixel = first.add(ivec2(frame - 1, frame - 1))
         for (const reach of SPREAD_REACH) for (const [dx, dy] of SPREAD_RING) {
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           const tap: any = textureLoad(from, (clamp as any)(at.add(ivec2(dx * reach, dy * reach)), first, lastPixel))
@@ -139,14 +160,34 @@ function spreadEdges(renderer: THREE.WebGPURenderer, target: THREE.RenderTarget,
       })
       return out
     })()
-    renderer.setRenderTarget(to)
-    new THREE.QuadMesh(material).render(renderer)
-    material.dispose()
+    const quad = new THREE.QuadMesh(material)
+    try {
+      yield* onceBuilt(renderer, inView, real => borrow(renderer, () => {
+        // Rendering into the target again makes its mips, now from the spread values.
+        if (real && last) to.texture.mipmapsAutoUpdate = true
+        renderer.setRenderTarget(to)
+        quad.render(renderer)
+      }))
+    } finally { material.dispose() }
   }
-  pass(target.texture, scratch, false)
-  // Rendering into the target again makes its mips, now from the spread values.
-  pass(scratch.texture, target, true)
-  deferTextureDispose(scratch)
+  try {
+    yield* pass(target.texture, scratch, false)
+    yield
+    yield* pass(scratch.texture, target, true)
+    yield
+  } finally { deferTextureDispose(scratch) }
+}
+
+/** Draw with the renderer's target, clear colour and clearing, and put them back: the game's own frames come in between. */
+function borrow(renderer: THREE.WebGPURenderer, draw: () => void): void {
+  const target = renderer.getRenderTarget(), autoClear = renderer.autoClear
+  const clear = renderer.getClearColor(new THREE.Color()), clearAlpha = renderer.getClearAlpha()
+  renderer.autoClear = true
+  try { draw() } finally {
+    renderer.setRenderTarget(target)
+    renderer.setClearColor(clear, clearAlpha)
+    renderer.autoClear = autoClear
+  }
 }
 
 // Edge-on pine cards can request even the 1 x 1 mip, which mixes every
@@ -180,24 +221,40 @@ export function bakeImpostors(renderer: THREE.WebGPURenderer, geometries: THREE.
   frame: number, upright?: readonly boolean[], lights?: THREE.Node<'float'>,
   fitted?: readonly boolean[],
   sparse?: { index: number; shoots: THREE.BufferGeometry }): ImpostorAtlas {
+  return drain(bakeImpostorSteps(renderer, geometries.length, i => geometries[i], sprays, frame, upright, lights, fitted, sparse, false))
+}
+
+/**
+ * The same atlas a step at a time. `oneByOne` makes and paints one kind to a step, for a forest already in view (#1247),
+ * and passes the steps before a shader's first use while it is built; otherwise every kind is painted in one draw.
+ * Ended early, it takes back what it made.
+ */
+export function* bakeImpostorSteps(renderer: THREE.WebGPURenderer, count: number, geometryOf: (kind: number) => THREE.BufferGeometry,
+  sprays: THREE.Texture, frame: number, upright?: readonly boolean[], lights?: THREE.Node<'float'>, fitted?: readonly boolean[],
+  sparse?: { index: number; shoots: THREE.BufferGeometry }, oneByOne = true): Generator<void, ImpostorAtlas> {
   // Frames with unlike texels across and up, whose edges take the tree's own colour.
   const fine = !!upright?.some(Boolean) || !!fitted?.some(Boolean)
-  const t0 = performance.now()
+  let bakeMs = 0, began = performance.now()
+  const pause = function* (): Generator<void, void> {
+    if (!oneByOne) return
+    bakeMs += performance.now() - began
+    yield
+    began = performance.now()
+  }
   const n = IMPOSTOR_GRID
   // Two rows of blocks for up to eight variants, three for up to twelve and four beyond, keeping the
   // atlas compact: sixteen variants pack 4 by 4.
-  const blockRows = geometries.length > 12 ? 4 : geometries.length > 8 ? 3 : 2
-  const cols = Math.ceil(geometries.length / blockRows)
-  const rows = Math.ceil(geometries.length / cols)
+  const blockRows = count > 12 ? 4 : count > 8 ? 3 : 2
+  const cols = Math.ceil(count / blockRows)
+  const rows = Math.ceil(count / cols)
   const width = cols * n * frame, height = rows * n * frame
   const make = (srgb: boolean) => {
     const target = new THREE.RenderTarget(width, height, { depthBuffer: true, generateMipmaps: true })
     target.texture.minFilter = THREE.LinearMipmapLinearFilter
     target.texture.magFilter = THREE.LinearFilter
     if (srgb) target.texture.colorSpace = THREE.SRGBColorSpace
-    // An upright frame holds more texels across the tree than up it; without this a far tree's mip is
-    // chosen by its width and its height blurs.
-    if (fine) target.texture.anisotropy = 4
+    // The draw picks its mip from the projected height. Keep the taps
+    // bilinear within each level so none reaches over the cell border.
     return target
   }
   const colorTarget = make(true), normalTarget = make(false)
@@ -240,7 +297,10 @@ export function bakeImpostors(renderer: THREE.WebGPURenderer, geometries: THREE.
   const variants: ImpostorVariant[] = []
   const m = new THREE.Matrix4(), basis = new THREE.Matrix4(), shift = new THREE.Matrix4(), place = new THREE.Matrix4()
   const meshes: THREE.InstancedMesh[] = []
-  geometries.forEach((geometry, i) => {
+  const built = new Set<typeof regular>()
+  let standing: { mesh: THREE.InstancedMesh; look: typeof regular }[] = []
+  const placeKind = (i: number): void => {
+    const geometry = geometryOf(i)
     const shoots = sparse?.index === i ? sparse.shoots : undefined
     const parts = shoots ? [geometry, shoots] : [geometry]
     const box = new THREE.Box3()
@@ -258,13 +318,14 @@ export function bakeImpostors(renderer: THREE.WebGPURenderer, geometries: THREE.
         across = Math.max(across, Math.hypot(pos.getX(k), pos.getZ(k)))
       }
     }
+    radius /= pictureExtent(frame)
     // An upright or fitted frame is as wide as the tree's widest reach, with a texel and a half of empty gutter
     // each side so the next frame's edge never filters into it.
     const halfWidth = upright?.[i] || fitted?.[i] || shoots ? Math.min(radius, across / (1 - 3 / frame)) : radius
     const col = i % cols, row = Math.floor(i / cols)
     variants.push({ radius, halfWidth, centerY, col, row, upright: !!upright?.[i] })
-    const colour = shoots && pine ? pine.colour : regular.colour
-    const layers = parts.map(part => new THREE.InstancedMesh(part, colour, n * n))
+    const look = shoots && pine ? pine : regular
+    const layers = parts.map(part => new THREE.InstancedMesh(part, look.colour, n * n))
     for (let fy = 0; fy < n; fy++) for (let fx = 0; fx < n; fx++) {
       const d = hemiOctDecode((fx + 0.5) / n, (fy + 0.5) / n)
       const { right, up } = frameBasis(d)
@@ -279,51 +340,79 @@ export function bakeImpostors(renderer: THREE.WebGPURenderer, geometries: THREE.
     for (const mesh of layers) {
       mesh.frustumCulled = false
       meshes.push(mesh)
+      standing.push({ mesh, look })
       scene.add(mesh)
     }
+  }
+  /** Paint what stands in the scene into both targets, over what they hold unless this is the first. */
+  const draw = (first: boolean, last: boolean): void => borrow(renderer, () => {
+    const depth = Math.max(...variants.map(v => v.radius)) * frame
+    const camera = new THREE.OrthographicCamera(0, width, height, 0, -depth * 4, depth * 4)
+    camera.position.z = depth * 2
+    camera.updateProjectionMatrix()
+    renderer.autoClear = first
+    // The mips once, from the finished picture.
+    for (const target of [colorTarget, normalTarget]) target.texture.mipmapsAutoUpdate = last && !fine
+    // Clear colour is the mean foliage tone so filtered edges never pull in black.
+    renderer.setClearColor(0x2c4630, 0)
+    renderer.setRenderTarget(colorTarget)
+    for (const { mesh, look } of standing) mesh.material = look.colour
+    renderer.render(scene, camera)
+    for (const { mesh, look } of standing) mesh.material = look.normals
+    renderer.setClearColor(0x808000, 0)
+    renderer.setRenderTarget(normalTarget)
+    renderer.render(scene, camera)
   })
-  const depth = Math.max(...variants.map(v => v.radius)) * frame
-  const camera = new THREE.OrthographicCamera(0, width, height, 0, -depth * 4, depth * 4)
-  camera.position.z = depth * 2
-  camera.updateProjectionMatrix()
-
-  const previous = renderer.getRenderTarget()
-  const clear = renderer.getClearColor(new THREE.Color()), clearAlpha = renderer.getClearAlpha()
-  const autoClear = renderer.autoClear
-  renderer.autoClear = true
-  // Clear colour is the mean foliage tone so filtered edges never pull in black.
-  renderer.setClearColor(0x2c4630, 0)
-  renderer.setRenderTarget(colorTarget)
-  renderer.render(scene, camera)
-  for (const mesh of meshes) mesh.material = pine && mesh.material === pine.colour ? pine.normals : regular.normals
-  renderer.setClearColor(0x808000, 0)
-  renderer.setRenderTarget(normalTarget)
-  renderer.render(scene, camera)
-  // Only for an atlas with fitted frames, the same switch as the anisotropy above: every other
-  // atlas (fire flora) keeps the texels it has always had.
-  if (fine) {
-    const isolated = sparse && variants[sparse.index]
-    spreadEdges(renderer, colorTarget, true, frame, isolated)
-    spreadEdges(renderer, normalTarget, false, frame, isolated)
+  const paint = function* (first: boolean, last: boolean): Generator<void, void> {
+    const fresh = standing.some(({ look }) => !built.has(look))
+    for (const _ of onceBuilt(renderer, oneByOne && fresh, real => draw(first, real && last))) yield* pause()
+    for (const { look } of standing) built.add(look)
+    scene.clear()
+    standing = []
   }
-  renderer.setRenderTarget(previous)
-  renderer.setClearColor(clear, clearAlpha)
-  renderer.autoClear = autoClear
-  for (const mesh of meshes) mesh.dispose()
-  regular.colour.dispose()
-  regular.normals.dispose()
-  pine?.colour.dispose()
-  pine?.normals.dispose()
-  return {
-    color: colorTarget.texture, normal: normalTarget.texture, variants, cols, rows, frame, bakeMs: performance.now() - t0,
-    dispose() { deferTextureDispose(colorTarget); deferTextureDispose(normalTarget) },
+  const dispose = (): void => { deferTextureDispose(colorTarget); deferTextureDispose(normalTarget) }
+  let whole = false
+  try {
+    for (let i = 0; i < count; i++) {
+      placeKind(i)
+      const last = i === count - 1
+      if (!oneByOne && !last) continue
+      yield* paint(!oneByOne || i === 0, last)
+      yield* pause()
+    }
+    // Only for an atlas with fitted frames, the same switch as the anisotropy above: every other
+    // atlas (fire flora) keeps the texels it has always had.
+    if (fine) {
+      const isolated = sparse && variants[sparse.index]
+      for (const _ of spreadEdges(renderer, colorTarget, true, frame, isolated, oneByOne)) yield* pause()
+      for (const _ of spreadEdges(renderer, normalTarget, false, frame, isolated, oneByOne)) yield* pause()
+    }
+    whole = true
+  } finally {
+    for (const mesh of meshes) mesh.dispose()
+    regular.colour.dispose()
+    regular.normals.dispose()
+    pine?.colour.dispose()
+    pine?.normals.dispose()
+    if (!whole) dispose()
   }
+  return { color: colorTarget.texture, normal: normalTarget.texture, variants, cols, rows, frame, bakeMs: bakeMs + performance.now() - began, dispose }
 }
 
 export function frameBasis(d: THREE.Vector3): { right: THREE.Vector3; up: THREE.Vector3 } {
   const ref = Math.abs(d.y) > 0.999 ? new THREE.Vector3(0, 0, -1) : new THREE.Vector3(0, 1, 0)
   const right = new THREE.Vector3().crossVectors(ref, d).normalize()
-  const up = new THREE.Vector3().crossVectors(d, right).normalize()
+  const up = d.y < 0 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3().crossVectors(d, right).normalize()
+  return { right, up }
+}
+
+/** Shader counterpart of frameBasis. Below the centre we sample the horizon view.
+ * Keep that picture upright too, or the top leans towards the eye and grows on a slope. */
+export function impostorBasis(toCam: THREE.Node<'vec3'>) {
+  const view = normalize(toCam)
+  const ref = abs(view.y).greaterThan(0.999).select(vec3(0, 0, -1), vec3(0, 1, 0))
+  const right = normalize(cross(ref, view))
+  const up = view.y.lessThan(0).select(vec3(0, 1, 0), normalize(cross(view, right)))
   return { right, up }
 }
 
@@ -353,17 +442,7 @@ export function impostorGeometry(capacity: number): THREE.InstancedBufferGeometr
   return g
 }
 
-/**
- * Screen-door threshold for dithered hand-overs, stable per pixel. Use it in maskNode, not to
- * choose an opacity: select() is a branch, and a leaf texture read inside a branch that differs
- * between neighbouring pixels gets an undefined mip, which dropped half the pixels kept (#1158).
- */
-export const ditherThreshold = Fn(() => {
-  // Interleaved gradient noise (Jimenez 2014): evenly spread thresholds, so a half-faded
-  // tree reads as an even screen of needles rather than clumped white noise.
-  const p = floor(screenCoordinate.xy)
-  return fract(fract(p.x.mul(0.06711056).add(p.y.mul(0.00583715))).mul(52.9829189))
-})
+export { ditherThreshold }
 
 /** Octahedral encoding of a unit normal into two channels, y up (bake). */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -456,7 +535,8 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
   // Pack the vertex-computed yaw with the first view to stay within the varying limit.
   const viewA = varyingProperty('vec4', 'vImpostorUVA')
   const uvA = viewA.xy, yawCS = viewA.zw
-  const uvB = varyingProperty('vec2', 'vImpostorUVB')
+  const viewB = varyingProperty('vec4', 'vImpostorUVB')
+  const uvB = viewB.xy, mip = viewB.z, inset = viewB.w
   const uvC = views === 3 ? varyingProperty('vec2', 'vImpostorUVC') : null
   const weights = varyingProperty(views === 3 ? 'vec3' : 'vec2', 'vImpostorWeights')
   // Four values of the whole tree in one: a device need only pass 16 variables between the stages (#1256).
@@ -498,12 +578,8 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
     const wA = upper.select(f.x.add(f.y).sub(1), float(1).sub(f.x).sub(f.y))
     const wB = upper.select(float(1).sub(f.y), f.x)
     const wC = upper.select(float(1).sub(f.x), f.y)
-    // The billboard faces the camera, upright, stretched with the instance.
-    const view = normalize(toCam)
-    const ref = abs(view.y).greaterThan(0.999).select(vec3(0, 0, -1), vec3(0, 1, 0))
-    const right = normalize(cross(ref, view))
-    const up = normalize(cross(view, right))
-    const corner = positionLocal.xy
+    const { right, up } = impostorBasis(toCam)
+    const corner = positionLocal.xy.mul(pictureExtent(atlas.frame))
     // Inside the mesh reach and past the draw distance nothing of the quad shows: collapse it to
     // its centre so it costs no fragments (it used to cover the screen near the camera, all discarded).
     const shown = dist.greaterThan(meshReach).and(dist.lessThan(far)).select(float(1), float(0))
@@ -514,9 +590,18 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
       // Render target rows run top down when sampled.
       return vec2(xy.x, xy.y.oneMinus())
     }
+    // Pick by height as the upright frames can be much narrower. Both
+    // taps of the trilinear read must fit inside this view, including
+    // the softer normal read for twigs. Pack the bounds alongside UV B.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const projY = (cameraProjectionMatrix as any).element(1).element(1) as THREE.Node<'float'>
+    const across = radius.mul(height).mul(1 / atlas.frame).mul(abs(projY)).mul(screenSize.y).div(dist).max(1e-5)
+    const rawLod = log2(across).negate()
+    const lod = rawLod.clamp(0, lastPictureMip(atlas.frame))
+    const margin = lod.ceil().exp2().mul(0.5 / atlas.frame).max(1 / atlas.frame)
     if (views === 3) {
       viewA.assign(vec4(frameUV(cellA), c, s))
-      uvB.assign(frameUV(cellB))
+      viewB.assign(vec4(frameUV(cellB), lod, margin))
       uvC!.assign(frameUV(cellC))
       weights.assign(vec3(wA, wB, wC))
     } else {
@@ -530,7 +615,7 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
       const secondWeight = w2.sub(dropped).max(1e-5)
       const total = firstWeight.add(secondWeight)
       viewA.assign(vec4(frameUV(first), c, s))
-      uvB.assign(frameUV(second))
+      viewB.assign(vec4(frameUV(second), lod, margin))
       weights.assign(vec2(firstWeight.div(total), secondWeight.div(total)))
     }
     // Visible share: rises to full over the first half of the hand-over band while the 3D mesh
@@ -539,7 +624,7 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
     const farBand = far.mul(IMPOSTOR_FAR_BAND.share).clamp(IMPOSTOR_FAR_BAND.min, IMPOSTOR_FAR_BAND.max)
     const shownShare = clamp(dist.sub(meshReach).div(riseBand), 0, 1).mul(clamp(far.sub(dist).div(farBand), 0, 1))
     // Texels per pixel, for keeping the outline as full in small mips as at full size.
-    const pixels = radius.mul(height).mul(2).div(dist).mul(400)
+    const pixels = radius.mul(height).mul(2 * pictureExtent(atlas.frame)).div(dist).mul(400)
     const level = max(float(0), log2(float(atlas.frame).div(max(pixels, 1))))
     // The upright bake fills gaps between sprays. A gain of 0.68 gives
     // it a cutoff near 0.74 at handover. Keep the distant mip boost.
@@ -553,12 +638,9 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
       twigAt!.assign(corner.mul(vec2(halfWidth, radius)).div(TWIG_LENGTH))
       // Pixels a texel covers up the tree. Twigs are whole from two and gone at one, where the
       // picture's own mips and coverageGain take over.
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const projY = (cameraProjectionMatrix as any).element(1).element(1) as THREE.Node<'float'>
-      const across = radius.mul(height).mul(2 / atlas.frame).mul(abs(projY)).mul(screenSize.y).mul(0.5).div(dist)
       const how = smoothstep(1, 2, across).mul(twigStrength!).mul(of(i => twigs.tiles[i] ? 1 : 0))
       twigHow!.assign(vec4(of(i => twigPush(middles[i].mean, table[i].upright ? 0.68 : 1)), of(i => middles[i].mean),
-        how, how.mul(log2(max(across, 1)).add(1))))
+        how, mix(rawLod, float(1), how).clamp(0, lastPictureMip(atlas.frame))))
     }
     // The motion vectors see the quad where it is drawn now. A billboard turns with the
     // camera, but slowly at the distances impostors are drawn, so this keeps its history.
@@ -566,10 +648,12 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
     return world
   })()
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const blend = (map: THREE.Texture, softer?: any): any => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const read = (at: any) => softer ? texture(map, at).bias(softer) : texture(map, at)
+  // All blended views share the same point within their cells.
+  const cells = vec2(atlas.cols * n, atlas.rows * n)
+  const local = fract(uvA.mul(cells))
+  const shift = local.clamp(vec2(inset), vec2(inset.oneMinus())).sub(local).div(cells)
+  const blend = (map: THREE.Texture, level = mip) => {
+    const read = (at: THREE.Node<'vec2'>) => texture(map, at.add(shift)).level(level)
     const two = read(uvA).mul(weights.x).add(read(uvB).mul(weights.y))
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     return uvC ? two.add(read(uvC).mul((weights as any).z)) : two

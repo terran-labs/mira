@@ -13,6 +13,9 @@ import { distanceToPolyline, normalize2, visitNearPolyline } from './raster'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
 import { HeightSampler } from './sampler'
 import { KIND_VOLCANIC } from './settings'
+import { alpineTurnout, isSurveyedSpring } from './alpineTurnout'
+import { CAVERN_LOOKS } from './caves/cavernLayout'
+import type { CaveRoom } from './caves/cavernShape'
 
 /** Showed or hid the rock shell removed for #819. Kept, unread, so worlds and rooms that carry it still load. */
 export const worldSpringCaves = defineParam({
@@ -270,6 +273,55 @@ function connectSpring(data: TerrainData, ground: HeightSampler, river: LavaRive
   })
 }
 
+/** Springs of one world that keep a room, at most. */
+const MOST_ROOMS = 2
+
+/**
+ * The room a spring keeps in the rock face behind it, if it has one that a tunnel of 18 to 24 m would fit. A cave was
+ * stamped there once (#705). Nothing is built in it any more (#1383), but the large caves are placed in turn, each clear
+ * of the last. Were this room open to them, one would move in, and take a hill along that saved worlds know.
+ */
+function springRoom(
+  data: TerrainData, ground: HeightSampler, rooms: readonly CaveRoom[], hollows: readonly SpringCavePlacement[],
+  spring: Pick<SpringCavePlacement, 'x' | 'y' | 'z' | 'dirX' | 'dirZ' | 'archHeight' | 'chamberHeight' | 'seed'>,
+): CaveRoom | undefined {
+  const { size, roads, layout, lava: { lake } } = data, floor = spring.y + 0.16, seed = subSeed(spring.seed, 705), sign = seed & 1 ? 1 : -1
+  const bend = sign * (1.8 + ((seed >>> 9) & 31) * 0.03), tunnel = Math.min(spring.archHeight, 6.6), chamber = Math.min(spring.chamberHeight, 9.6)
+  const offRoads = (x: number, z: number): boolean => roads.every(r => distanceToPolyline(r.points, r.closed, x, z) >= ROAD_FLAT_HALF + ROAD_SHOULDER + 16)
+  const clear = (x: number, z: number, radius: number): boolean => {
+    const off = (px: number, pz: number, reach: number): boolean => wrapDelta(x, px, size) ** 2 + wrapDelta(z, pz, size) ** 2 >= (reach + radius) ** 2
+    return size / 2 - Math.max(Math.abs(x), Math.abs(z)) >= 72 && (!lake || off(lake.x, lake.z, lake.radius + 24))
+      && layout.spawns.every(p => off(p.x, p.z, SPAWN_BLEND_RADIUS + 24))
+      && rooms.every(r => off(r.centreX, r.centreZ, r.clearRadius + 30)) && hollows.every(c => off(c.x, c.z, c.clearRadius + 24))
+  }
+  let best: CaveRoom | undefined, least = Infinity
+  for (let offset = 2; offset <= 18; offset++) {
+    const x = spring.x - spring.dirX * offset, z = spring.z - spring.dirZ * offset, face = ground.heightAt(x, z)
+    if (face < floor - 2.5 || face > floor + 3) continue
+    for (const turn of [0, sign * 0.22, -sign * 0.22, sign * 0.42, -sign * 0.42]) {
+      const cos = Math.cos(turn), sin = Math.sin(turn), dirX = -spring.dirX * cos + spring.dirZ * sin, dirZ = -spring.dirX * sin - spring.dirZ * cos
+      // Open ground before the mouth, a steep face right behind it.
+      if (ground.heightAt(x - dirX * 7, z - dirZ * 7) > floor - 1.5 || ground.heightAt(x + dirX * 14, z + dirZ * 14) - face < 7.5) continue
+      for (const length of [24, 21, 18]) {
+        const score = Math.abs(face - floor) * 2 + Math.abs(turn) * 8 + offset * 0.2 + length * 0.1
+        if (score >= least) continue
+        const at = (s: number, t: number): [number, number] => [x + s * dirX - t * dirZ, z + s * dirZ + t * dirX]
+        const [centreX, centreZ] = at(length / 2, bend / 2), clearRadius = length / 2 + 19
+        if (!clear(centreX, centreZ, clearRadius) || !offRoads(x, z)) continue
+        // Rock enough over it, all along: the floor climbs a little from the mouth to the end.
+        const rise = (d: number): number => d <= -8 ? 0 : d >= 8 ? d : (d + 8) ** 2 / 32
+        const roofed = [8, 13, length, length + 5].every(s => [-4.5, 0, 4.5].every(side => {
+          const [px, pz] = at(s, bend * smoothstep(length * 0.2, length * 0.9, s) + side)
+          const need = (s >= length ? chamber : tunnel) + (s <= 10 ? 2.2 : 3.2)
+          return ground.heightAt(px, pz) - (floor + 0.025 * (rise(s) - rise(s - length))) >= need && offRoads(px, pz)
+        }))
+        if (roofed) { best = { centreX, centreZ, clearRadius }; least = score }
+      }
+    }
+  }
+  return best
+}
+
 export const springCavesPass: TerrainPass = {
   name: 'springCaves',
   run(data: TerrainData): void {
@@ -286,6 +338,9 @@ export const springCavesPass: TerrainPass = {
     const spawnClear = SPAWN_BLEND_RADIUS + 18
     const caves: SpringCavePlacement[] = []
     const cavesByRiver = new Map<LavaRiver, SpringCavePlacement>()
+    // A spring with a room of its own counts for no other spring's.
+    const rooms: CaveRoom[] = [], hollows: SpringCavePlacement[] = [], roomy = !hot && data.settings.caves && CAVERN_LOOKS.includes(data.settings.look)
+    const eligible = (r: LavaRiver): boolean => !r.overflow && r.points.length >= 4
     for (let ri = 0; ri < data.lava.rivers.length && caves.length < MAX_SPRING_CAVES; ri++) {
       const r = data.lava.rivers[ri]
       if (r.overflow || r.points.length < 4) continue
@@ -312,6 +367,15 @@ export const springCavesPass: TerrainPass = {
       const mouthGround = s.heightAt(p0.x, p0.z)
       const frontLipGround = s.heightAt(p0.x + dirX * depthFront, p0.z + dirZ * depthFront)
       if (floorY - mouthGround > MAX_SPRING_CAVE_MOUTH_HANG || floorY - frontLipGround > MAX_SPRING_CAVE_FRONT_HANG) continue
+
+      let room: CaveRoom | undefined
+      if (roomy && isSurveyedSpring(p0)) {
+        const { x, z } = alpineTurnout.springGuard
+        rooms.unshift(room = { centreX: x, centreZ: z, clearRadius: 28 })
+      } else if (roomy && rooms.length < MOST_ROOMS && (hollows.length > 0 || data.lava.rivers.slice(ri + 1).some(eligible))) {
+        room = springRoom(data, s, rooms, hollows, { x: p0.x, y: floorY, z: p0.z, dirX, dirZ, archHeight, chamberHeight, seed: caveSeed })
+        if (room) rooms.push(room)
+      }
 
       if (v2) {
         if (!hasSpringHeadwaterSupport(s, p0.x, p0.z, dirX, dirZ, p0.y, chamberRadius, chamberHeight, poolCenterBack, halfWidth)) {
@@ -433,6 +497,7 @@ export const springCavesPass: TerrainPass = {
         seed: caveSeed,
       }
       caves.push(spring)
+      if (!room) hollows.push(spring)
       cavesByRiver.set(r, spring)
     }
 
@@ -440,5 +505,6 @@ export const springCavesPass: TerrainPass = {
       if (!river.source && !river.overflow && river.points.length > 1) connectSpring(data, s, river, cavesByRiver.get(river))
     }
     data.caves = caves
+    data.springRooms = rooms
   },
 }

@@ -6,7 +6,7 @@
  * ground (court, ramp toes, approach lanes) lies at x <= TOE_X; everything beyond is raised.
  */
 import {
-  archRng, paletteForLook, range,
+  DOME_LANE, archRng, paletteForLook, range,
   type ArchPrimitive, type BiosphereSpec, type RampSpec, type SpaceBasePlan,
 } from './grammar'
 
@@ -94,7 +94,7 @@ export function buildTropicHarbour(seed: number, scale = 1): SpaceBasePlan {
       kind: 'deck', x: r, y: DECK_Y, z: 0, radius: gardenR, sides: 28, thickness: 1.1, columns: 6,
       guardRails: true, glowRim: true, railOpenings: [{ angle: 0, halfArc: 0.42 }],
     },
-    { kind: 'dome', x: r, y: DECK_Y + 0.1, z: 0, radius: domeR, subdivisions: 3, haloRing: true, biosphere: garden(0x3a11, domeR) },
+    { kind: 'dome', x: r, y: DECK_Y + 0.1, z: 0, radius: gardenR - DOME_LANE, subdivisions: 3, haloRing: true, biosphere: garden(0x3a11, domeR) },
   )
 
   // A smaller dome hangs off the outside of one arm.
@@ -109,7 +109,7 @@ export function buildTropicHarbour(seed: number, scale = 1): SpaceBasePlan {
       kind: 'deck', x: pod[0], y: DECK_Y, z: pod[2], radius: podR, sides: 24, thickness: 1.1, columns: 5,
       guardRails: true, glowRim: true, railOpenings: [{ angle: podAngle + Math.PI, halfArc: 0.46 }],
     },
-    { kind: 'dome', x: pod[0], y: DECK_Y + 0.1, z: pod[2], radius: podDome, subdivisions: 2, haloRing: true, biosphere: garden(0x6b2f, podDome) },
+    { kind: 'dome', x: pod[0], y: DECK_Y + 0.1, z: pod[2], radius: podR - DOME_LANE, subdivisions: 2, haloRing: true, biosphere: garden(0x6b2f, podDome) },
   )
 
   // Three sails on the arm away from the small dome, tallest at the head. They share one

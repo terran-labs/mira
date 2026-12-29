@@ -5,6 +5,7 @@ import {
 } from '../../../shared/creatureEvents'
 import { wrapDelta } from '../../../shared/wrap'
 import type { WorldPerson } from '../people'
+import type { HomeDay } from './bigfootDay'
 import type { BigfootTrail } from './bigfootTrail'
 import { hidingDepth } from './bigfootGrove'
 import { peekAt } from './bigfootGreeting'
@@ -30,7 +31,7 @@ export function approach(distance: number, visits: number) {
 
 interface Guest { x: number; z: number; since: number; last: number; visits: number; met: boolean }
 
-export function bigfootWalker(trail: BigfootTrail, size: number) {
+export function bigfootWalker(trail: BigfootTrail, size: number, day?: HomeDay) {
   const { plan, group, member, world } = trail
   const pose = newCreaturePose(member.spec.species.legs.length)
   const look = yetiLookAtRest(), state: CreatureTripState = {}
@@ -42,6 +43,8 @@ export function bigfootWalker(trail: BigfootTrail, size: number) {
   const guests = new Map<number, Guest>()
   const parked: Parked[] = []
   let nextCheck = -Infinity, awaiting = -Infinity, last = NaN
+  /** What he does at a stop, as shown. */
+  let idle = 0, forage = 0, stars = 0
 
   function detour(origin: ReturnType<typeof creatureOrigin>, start: number, until: number, who: number, tx: number, tz: number, minimumHold = 0) {
     const { seat } = origin
@@ -195,6 +198,7 @@ export function bigfootWalker(trail: BigfootTrail, size: number) {
     }
     last = t
     trail.sync()
+    const time = day?.travel(t,vehicles) ?? t
     if (state.trip && t >= state.trip.end) {
       const guest = state.visitor !== undefined && guests.get(state.visitor)
       if (guest && state.trip.gaze && t - guest.last < 1) guest.visits++
@@ -203,13 +207,14 @@ export function bigfootWalker(trail: BigfootTrail, size: number) {
     }
     followCreatureTrip(plan, key, 0, 0, t, state)
     const visiting = state.trip ? visitPose(group, state.trip, t, world.ground, pose) : -1
-    const purpose = visiting < 0 ? creaturePose(plan, 0, 0, t, world.ground, pose) : undefined
+    const purpose = visiting < 0 ? creaturePose(plan, 0, 0, time, world.ground, pose) : undefined
+    day?.sample(t,pose,visiting>=0)
     if (state.trip !== lastTrip) {
       lastTrip = state.trip
       hiding = lastTrip && trail.redwoods ? peekAt(lastTrip,trail.redwoods,member) : undefined
     }
     const lean = hiding?.poseAt(t,world.ground,pose) ?? 0
-    const check = t >= nextCheck
+    const check = t >= nextCheck && !day?.waiting && !day?.atHome
     if (check) {
       nextCheck = t + .2
       if (t >= awaiting && !state.pending && !(state.trip && t < state.trip.start)) makeRoom(t, vehicles, people)
@@ -253,31 +258,32 @@ export function bigfootWalker(trail: BigfootTrail, size: number) {
     const noticed = 1 - smooth(best, gazeFull, bigfootNotice)
     const watch = Math.max(visiting, glance) * noticed
     look.gaze = followGaze(look.gaze, angle*watch, 1.85, dt > 0 ? dt : Infinity)
+    // A detour can begin and end deep into a stop, from one frame to the
+    // next. Whatever he does there comes and goes within a second.
+    const within = dt > 0 ? 1.1*dt : Infinity
+    const calmly = (was: number, to: number) => Math.max(was - within, Math.min(was + within, to))
+    idle = calmly(idle, pose.rest + pose.look)
+    forage = calmly(forage, visiting < 0 && trail.redwoods ? pose.drink + pose.graze : 0)
+    stars = calmly(stars, trail.redwoods ? pose.look : 0)
     // Watch the upper branches between crossings. The planted turn and
     // any visit take precedence over the idle glance.
-    // The round may already be deep into a rest when a detour finishes.
-    // Ease into its idle scan from the planted return, not the old arrival.
-    const settled = state.tripEnd === undefined ? 1 : smooth(t - state.tripEnd, 0, 1.5)
     // He still glances into the trees, but a visitor draws his attention
     // back. Every screen uses the same room clock and nearest person.
     const attention = noticed * (.8 - .4 * smooth(Math.cos(.93 * t), 0, 1))
-    const quiet = (pose.rest + pose.look) * smooth(best, 13, 25) * settled * (1 - attention)
-    look.glance = quiet * (.36 + .32 * Math.sin(.33 * t + .6 * Math.sin(.17 * t)))
+    const quiet = idle * smooth(best, 13, 25) * (1 - attention)
+    look.glance = quiet * (1 - Math.min(1, forage + stars)) * (.36 + .32 * Math.sin(.33 * t + .6 * Math.sin(.17 * t)))
     // Draw back into cover if the car closes in, even if there isn't
     // another reachable tree beyond this one.
     const duck = hiding ? smooth(best,5,10) : 1
     const peek = lean*duck
     const wave = state.trip ? visitPlay(state.trip,t) : 0
-    const forage = visiting < 0 && trail.redwoods ? pose.drink + pose.graze : 0
-    const stars = trail.redwoods ? pose.look : 0
     look.wave = wave
     look.tilt = .84*peek + wave*(.48+.17*Math.sin(2.6*t-.9))
     look.rock = .43*peek + .07*wave*Math.sin(2.6*t-.6)
     look.sit = .36*forage + .15*(1-duck)*Math.abs(lean)
     cue.lean = .44*forage
     cue.nod = forage*(.48+.16*Math.sin(t*1.8)) + .13*wave*Math.sin(2.6*t) - .55*stars
-    if (hiding || forage || stars) look.glance = 0
-    look.alert = hiding ? 1 : 1 - .74 * quiet
+    look.alert = 1 - .74 * quiet
     const headingHome = purpose === 'rest' && pose.moving
     activity = wave ? 'Waving hello' : state.trip?.gaze ? 'Curious about a visitor'
       : hiding ? peek ? 'Peeking past the bark' : 'Slipping behind a redwood'
@@ -286,9 +292,31 @@ export function bigfootWalker(trail: BigfootTrail, size: number) {
       : purpose === 'look' ? pose.moving ? 'Climbing the ridge' : 'Watching the stars'
       : purpose === 'graze' ? pose.moving ? 'Heading to the glade' : 'Foraging in the glade'
       : headingHome ? 'Wandering the redwoods' : 'Resting in the ferns'
+    cue.turn = 0
+    if (day) {
+      const at=day.atShelf, tap=day.atLog
+      const taking=smooth(day.handTime,-3.6,-2)*(1-smooth(day.handTime,.63,1.85))
+      const admire=smooth(at,.5,2)*(1-smooth(at,13.5,14.9))
+      const away=smooth(at,10.1,11.35)*(1-smooth(at,11.9,12.98))
+      const listen=smooth(tap,.05,1.35)*(1-smooth(tap,15.2,16.94))
+      const rap=smooth(day.knock,-.75,-.18)*(1-smooth(day.knock,1.42,2.3))*listen
+      cue.lean+=.37*taking+.57*rap
+      cue.nod+=admire*(.59-.51*away)-.24*taking+.14*listen
+      cue.turn=admire*(.46-1.02*away)+.34*(listen-rap)
+      const returned=day.knock-1.23-day.echo
+      const echo=smooth(returned,-.12,.36)*(1-smooth(returned,1.3,2.1))
+      look.tilt+=.12*admire+.19*(listen-rap)+.18*echo*listen
+      look.sit+=.13*taking+.21*rap
+      look.glance*=1-Math.max(admire,listen)
+      if(day.waiting) activity='Waiting for the path to clear'
+      else if(at>=0) activity=at<9?'Putting away a find':at<12?'Admiring the shelf':'Taking one more look'
+      else if(tap>=0) activity=rap?'Knocking on the hollow log':'Listening for the echo'
+      else if(day.atHome) activity='At home in the redwoods'
+      if(day.number%2 && day.site.hollow) look.wave=0
+    }
     look.turn = look.gaze.head
     look.stride = pose.stride
     look.pace = pose.speed / member.spec.species.walk.speed
   }
-  return { advance, pose, look, state, get activity() { return activity } }
+  return { advance, pose, look, state, day, get activity() { return activity } }
 }

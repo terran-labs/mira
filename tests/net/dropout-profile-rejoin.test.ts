@@ -7,7 +7,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PerspectiveCamera, Scene, Vector3 } from 'three/webgpu'
 import { type Peer, Room } from '../../server/room'
-import { DEFAULT_SKIN, DEFAULT_TRIM, PROTOCOL_VERSION, RENAME_INTERVAL_MS, type PlayerInfo, type ServerMessage } from '../../shared/protocol'
+import { CLOSE_BUSY, DEFAULT_SKIN, DEFAULT_TRIM, PROTOCOL_VERSION, RENAME_INTERVAL_MS, type PlayerInfo, type ServerMessage } from '../../shared/protocol'
 import { NetClient, type PlayerColors } from '../../src/net'
 import { emptyInputLike } from './helpers'
 
@@ -371,6 +371,36 @@ describe('profile changes during a connection dropout (#949)', () => {
     }
   })
 
+  // #1443: three busy answers, about a second of a deploy, took the driver off the planet for good.
+  it('stays with a made planet through any number of busy answers and another room\'s welcome', () => {
+    vi.useFakeTimers()
+    const address = 'public-alpine#1025~3dc0856d-e59d-4239-83c5-db296a418104'
+    const h = makeRoomHarness({ room: address })
+    try {
+      h.net.conn.open()
+      h.sockets[0].openOnRoom()
+      const id = h.selfInfo()!.id
+      h.sockets[0].drop()
+      const next = () => { vi.advanceTimersByTime(5_000); return h.sockets.at(-1)! }
+      for (let i = 0; i < 6; i++) {
+        const socket = next()
+        socket.onopen?.()
+        socket.peer.close(CLOSE_BUSY, 'busy')
+      }
+      const astray = next()
+      astray.onopen?.()
+      astray.deliver(JSON.stringify({ type: 'welcome', room: 'public-alpine-1025-3dc0856d-e59d', params: {} }))
+      expect(h.sockets).toHaveLength(8)
+      expect(h.net.joinStatus).toBe('')
+      next().openOnRoom()
+      expect(h.net.connected).toBe(true)
+      expect(h.net.room).toBe(address)
+      expect(h.selfInfo()!.id).toBe(id)
+    } finally {
+      h.net.dispose()
+    }
+  })
+
   it('re-announces vehicle, colour and name changes made after hello is sent while awaiting welcome', () => {
     const h = makeRoomHarness({ holdMessages: true })
     try {
@@ -400,6 +430,32 @@ describe('profile changes during a connection dropout (#949)', () => {
       })
     } finally {
       h.net.setName('')
+      h.net.dispose()
+    }
+  })
+
+  // Bug caught (#542): after a deploy everybody reconnects to a new room, and the first one back was taken for whoever started the world.
+  it('says on the way back whether the room it lost had this player down as who started its world', () => {
+    vi.useFakeTimers()
+    const h = makeRoomHarness()
+    const back = () => {
+      h.sockets.at(-1)!.drop(1006)
+      h.advance(2_000)
+      vi.advanceTimersByTime(500)
+      h.sockets.at(-1)!.openOnRoom()
+    }
+    const said = () => (JSON.parse(h.sockets.at(-1)!.sent.find((m): m is string => typeof m === 'string')!) as { startedWorld?: boolean }).startedWorld
+    try {
+      h.net.conn.open()
+      h.sockets[0].openOnRoom()
+      expect(said()).toBeUndefined()
+      back()
+      expect(said()).toBe(false)
+      // Whoever started it goes home with nothing built, so it is this player's now.
+      h.room.disconnect(h.observer)
+      back()
+      expect(said()).toBe(true)
+    } finally {
       h.net.dispose()
     }
   })

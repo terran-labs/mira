@@ -34,6 +34,7 @@ import { activeTropicWhales } from '../../src/world/creatures/seaFauna/activeWha
 import { DOLPHIN_POD, planTropicSea, TURTLES } from '../../src/world/creatures/seaFauna/world'
 import { forEachWildlifeMark, wildlifeMarkSourceCount } from '../../src/world/wildlifeMarks'
 import { lagoon } from '../../src/world/creatures/seaFauna/lagoon'
+import { reef } from '../../src/world/creatures/seaFauna/reef'
 import { dwellerPose, newSwimPose, podPose } from '../../src/world/creatures/swim/pose'
 import { color } from '../../src/world/creatures/worldFauna/sculpt'
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
@@ -130,6 +131,38 @@ const coats = (scene: THREE.Scene) => {
 }
 
 describe('travelling swimmers', () => {
+  it('lets the spinner close and open its left fin smoothly when picking up and dropping seaweed', () => {
+    const { family, scene, camera } = mount(373048, [lagoon])
+    try {
+      const { dolphins, sea } = family.plan()
+      const passes = dolphins.events.filter(e => e.kind === 'pass')
+      expect(passes.length).toBeGreaterThan(0)
+      let room = 0
+      setDayClock(() => room)
+      const pose = newSwimPose()
+      for (const pass of passes) {
+        for (const [member, edge] of [[pass.member, pass.start], [pass.turns, pass.start + pass.duration]]) {
+          podPose(dolphins, sea, member, edge, pose)
+          camera.position.set(pose.x, pose.y + 1, pose.z + 3)
+          const root = scene.getObjectByName('Spinner dolphin ' + member)!
+          const fin = root.getObjectsByProperty('name', 'fin').find(j => j.position.z < 0)!
+          const at = (offset: number) => {
+            room = edge + offset
+            family.update(room)
+            expect(root.visible).toBe(true)
+            return fin.quaternion.clone()
+          }
+          // A snap survives subdivision. Even a fast stroke should share
+          // its turn across the frame instead of spending it in the middle 1/32.
+          const half = 1 / 120
+          const first = at(-half), before = at(-half / 32), after = at(half / 32), last = at(half)
+          const turn = first.angleTo(before) + before.angleTo(after) + after.angleTo(last)
+          expect(before.angleTo(after)).toBeLessThan(turn / 4 + 1e-5)
+        }
+      }
+    } finally { family.dispose() }
+  })
+
   it.each([8526, 4242])('keeps the whole circuit over water and rests clear of the bed in world %i', seed => {
     const { data, sea } = worldFor('archipelago', seed)
     const plan = planTropicSea(data, sea)
@@ -304,6 +337,46 @@ describe('homes in the Tropic sea', () => {
 })
 
 describe('the family in a game', () => {
+  it.each(['reef', 'lagoon'])('keeps spots, pupils and shell markings on one coat with the %s built first', async first => {
+    // Remember the colour graph after each painter. The last painter used
+    // to replace the earlier one, even though all the UVs still survived.
+    const layers = new Set<THREE.Node>()
+    const order = [...TROPIC_SEA]
+    if (first === 'lagoon') order.reverse()
+    const parts = order.map((part): TropicSeaPart => function* (stage, plan) {
+      const build = part(stage, plan)
+      const animal = Symbol.iterator in build ? yield* build : build
+      const colour = stage.coat.palette.fur.colorNode
+      if ((part === reef || part === lagoon) && colour) layers.add(colour)
+      return animal
+    })
+    const { scene, systems, family } = mount(8526, parts)
+    try {
+      for (const system of systems) await system.warmCpuDuringBatch?.(async () => {})
+      // The octopus has a modelled pupil until the far level. The pupil
+      // keeps its own patch even while the surrounding skin blushes.
+      const coat = (name: string) => {
+        const level = name === 'Day octopus' ? 'far' : 'middle'
+        return scene.getObjectByName(name + ' 0, ' + level + ' coat') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardNodeMaterial>
+      }
+      const skin = coat('Pufferfish').material
+      expect(layers.size).toBe(2)
+      skin.colorNode?.traverse(node => { layers.delete(node) })
+      expect(layers.size).toBe(0)
+      for (const name of ['Pufferfish', 'Day octopus', 'Green sea turtle']) {
+        const mesh = coat(name)
+        expect(mesh.material).toBe(skin)
+        const uv = mesh.geometry.getAttribute('uv')
+        let painted = false
+        for (let i = 0; i < uv.count; ++i) {
+          const u = uv.getX(i)
+          if (name === 'Green sea turtle' ? u < -4 : u > -2 && u < -1) { painted = true; break }
+        }
+        expect(painted, name).toBe(true)
+      }
+    } finally { family.dispose() }
+  })
+
   it('draws whoever is near, answers where they are, holds every pose while paused and leaves nothing behind', () => {
     const sources = wildlifeSourceCount(), { scene, camera, systems, game, family } = mount(373048)
     let room = 500000

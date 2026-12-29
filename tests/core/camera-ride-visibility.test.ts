@@ -39,12 +39,29 @@ afterEach(() => {
   vi.unstubAllGlobals()
   params.set(id, rideVehicleVisibility.def.default)
   params.set(camMode.def.id, 0)
-  params.set(rideCentreClear.def.id, 0)
-  params.set(rideEdgeClear.def.id, 0)
+  params.set(rideCentreClear.def.id, rideCentreClear.def.default)
+  params.set(rideEdgeClear.def.id, rideEdgeClear.def.default)
   resetRideOverlayState()
 })
 
 describe('ride vehicle visibility and isolated outer contour (#653)', () => {
+  it('keeps the road clear and the rim visible, with a continuous fade from native paint (#1452)', () => {
+    const opacity = (percent: number) => {
+      const { solid } = rideVisibilityMix(percent)
+      const { centre, edge } = rideVignetteClear(percent)
+      return [solid * (1 - centre), solid * (1 - edge)]
+    }
+    const [centre, edge] = opacity(80)
+    expect(centre).toBeGreaterThanOrEqual(0.04)
+    expect(centre).toBeLessThanOrEqual(0.10)
+    expect(edge).toBeGreaterThanOrEqual(0.80)
+    expect(edge).toBeLessThanOrEqual(0.88)
+    expect(opacity(0)).toEqual([0, 0])
+    expect(opacity(100)).toEqual([1, 1])
+    expect(Math.min(...opacity(99))).toBeGreaterThan(0.98)
+    expect(rideVignetteClear(80, 25, 75)).toEqual({ centre: 0.25, edge: 0.75 })
+  })
+
   it('is solid at 100%, gone at 0% and only ever fades in between', () => {
     expect(rideVisibilityMix(100)).toEqual({ solid: 1, contour: 0 })
     expect(rideVisibilityMix(0)).toEqual({ solid: 0, contour: 0 })

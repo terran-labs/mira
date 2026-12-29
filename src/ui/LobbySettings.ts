@@ -46,6 +46,7 @@ import { introMode } from './galaxy/opening'
 import { fullscreenButton } from './fullscreen'
 import { bindMuteButton } from './muteToggle'
 import { SEARCH_ARIA_SHORTCUTS, SEARCH_SHORTCUTS_TEXT } from './searchShortcut'
+import { SEARCH_TOOLS, bindSearchClear } from './searchField'
 
 const SCENE_GROUPS = ['Sun', 'Planets', 'Orbits', 'Camera', 'Mira name', 'Opening', 'Lobby music'] as const satisfies readonly LobbySettingsGroup[]
 
@@ -288,10 +289,18 @@ export class LobbySettings {
     panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-modal', 'true'); panel.setAttribute('aria-label', 'Settings')
     const head = document.createElement('header'); head.className = 'lobby-settings-head'; head.dataset.scrollHeaderRule = ''
     head.innerHTML = `<h2>Settings</h2><button type="button" class="lobby-settings-close lobby-close card-close" aria-label="Close" data-tip="Close">${CARD_CLOSE}</button>`
-    // The world tools (search, copy, paste, reset world) belong to a world, not the lobby.
+    // Keep the inspector's own filter and listeners when dropping the world tools.
+    const filter = document.createElement('div')
+    filter.className = 'rail-command'
+    const search = panel.querySelector<HTMLInputElement>('.wi-search')!
+    search.placeholder = 'Filter settings'
+    search.setAttribute('aria-label', search.placeholder)
+    filter.append(search)
+    search.insertAdjacentHTML('afterend', SEARCH_TOOLS)
+    bindSearchClear(filter, search, signal)
     panel.querySelector('.wi-top')?.remove()
     const cards = panel.querySelector<HTMLElement>('.wi-cards')!
-    cards.before(head)
+    cards.before(head, filter)
     this.closeBtn = head.querySelector<HTMLButtonElement>('.lobby-settings-close')!
     this.closeBtn.addEventListener('click', () => this.close(), { signal })
     // The card grows out of Settings (the owner, 23 November 2026): its lower edge is the button,
@@ -319,7 +328,7 @@ export class LobbySettings {
     name.value = options.playerName?.() ?? ''
     nameLabel.htmlFor = name.id
     nameRow.append(nameLabel, name)
-    head.after(nameRow)
+    filter.after(nameRow)
     cards.dataset.scrollHeaderBody = ''
     const commitName = () => {
       options.rename?.(name.value)
@@ -384,6 +393,7 @@ export class LobbySettings {
     })
     if (options.host) {
       const room = document.createElement('div'); room.append(options.host)
+      room.dataset.search = 'room lock shared sliders'
       this.roomCard = this.inspector.addCard('room', 'Room', room, () => options.hostSummary?.() ?? '')
     }
     const replayActions = document.createElement('div')
@@ -571,7 +581,7 @@ export class LobbySettings {
       .filter(el => !(el as HTMLButtonElement).disabled && !el.closest('[hidden], [inert]') && el.getClientRects().length > 0)
   }
 
-  open(): void {
+  open(query = ''): void {
     if (this.shown) return
     this.closeMenu()
     this.shown = true; this.closing?.cancel(); this.closing = undefined
@@ -584,7 +594,9 @@ export class LobbySettings {
     }
     this.anchor()
     this.parent.append(this.host)
+    this.inspector.clearSearch()
     this.inspector.rebuild(); this.update()
+    if (query) this.inspector.filterSettings(query)
     // Glass never nests: the card is the one glass surface, so the in-game cards' own glass
     // marks (the phone close x in each card head) are plain here.
     for (const el of this.inspector.element.querySelectorAll('.liquid-glass')) el.classList.remove('liquid-glass', 'glass-round')

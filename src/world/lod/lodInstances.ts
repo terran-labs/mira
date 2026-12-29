@@ -11,10 +11,10 @@ import * as THREE from 'three/webgpu'
 import { LOD_FADE_SHOWN, lodFadeValue } from './lodFadeNode'
 import type { LodField } from './lodTransitions'
 
-export interface LodLevelMesh { mesh: THREE.InstancedMesh; cost: number; fade: THREE.InstancedBufferAttribute | null }
+export interface LodLevelMesh { mesh: THREE.InstancedMesh; cost: number; fade: THREE.InstancedBufferAttribute | null; ring?: LodLevelMesh; handover?: boolean }
 
 /** Give a shape its own `lodFade`, every instance shown whole. */
-function addFade(geometry: THREE.BufferGeometry, count: number): THREE.InstancedBufferAttribute {
+export function addFade(geometry: THREE.BufferGeometry, count: number): THREE.InstancedBufferAttribute {
   const fade = new THREE.InstancedBufferAttribute(new Float32Array(count).fill(LOD_FADE_SHOWN), 1)
   fade.setUsage(THREE.StreamDrawUsage)
   geometry.setAttribute('lodFade', fade)
@@ -68,13 +68,17 @@ export function putLod({ mesh, cost, fade }: LodLevelMesh, matrix: THREE.Matrix4
 
 /**
  * Draw object `i` at the level its field gave it, and at the one it is leaving. `edge` is how much
- * of it is left at the end of its kind's reach (`lodEdge`); a solid kind scales its matrix by that
- * instead. Returns the triangles added.
+ * of it is left at the end of its kind's reach (`lodEdge`). Returns the triangles added.
  */
 export function placeLod(levels: readonly LodLevelMesh[], field: LodField, i: number, matrix: THREE.Matrix4, color: THREE.Color | null, edge = 1): number {
   const mix = field.mix[i]
-  if (mix >= 1 || !levels[0].fade) return putLod(levels[field.level[i]], matrix, color, edge)
-  return putLod(levels[field.level[i]], matrix, color, lodFadeValue(mix, false)) + putLod(levels[field.from[i]], matrix, color, lodFadeValue(mix, true))
+  const level = levels[field.level[i]]
+  if (mix >= 1 || !(level.fade || (level.handover && level.ring))) {
+    return putLod(edge < 1 && level.ring ? level.ring : level, matrix, color, edge)
+  }
+  const from = levels[field.from[i]]
+  return putLod(level.ring ?? level, matrix, color, lodFadeValue(mix, false, edge))
+    + putLod(from.ring ?? from, matrix, color, lodFadeValue(mix, true, edge))
 }
 
 /** After the last object: show the mesh if it holds any, and send only the slots in use. */
@@ -88,8 +92,6 @@ export function uploadLod({ mesh, fade }: LodLevelMesh): boolean {
   }
   return mesh.visible
 }
-
-const pose = new THREE.Matrix4(), size = new THREE.Vector3()
 
 /**
  * Objects whose level meshes are only touched when something changes: a plant that stands still
@@ -107,8 +109,6 @@ const pose = new THREE.Matrix4(), size = new THREE.Vector3()
 export class LodSlots {
   private readonly whole: THREE.Matrix4[] = []
   private readonly tints: ArrayLike<number> | null
-  /** How much of each object the end of its reach leaves, where it is drawn. */
-  private readonly left: Float32Array
   /** By level: each object's place in the mesh (-1: not in it), the object at each place, and how many there are. */
   private readonly places: Int32Array[]
   private readonly holds: Int32Array[]
@@ -123,7 +123,6 @@ export class LodSlots {
       this.whole.push(matrix)
     }
     this.tints = meshes[0].instanceColor?.array.slice() ?? null
-    this.left = new Float32Array(count).fill(1)
     this.places = meshes.map(() => new Int32Array(count).fill(-1))
     this.holds = meshes.map(() => new Int32Array(count))
     this.drawn = meshes.map(() => 0)
@@ -132,7 +131,7 @@ export class LodSlots {
 
   private write(k: number, slot: number): void {
     const mesh = this.meshes[k]
-    mesh.setMatrixAt(this.places[k][slot], pose.copy(this.whole[slot]).scale(size.setScalar(this.left[slot])))
+    mesh.setMatrixAt(this.places[k][slot], this.whole[slot])
     mesh.instanceMatrix.needsUpdate = true
   }
 
@@ -173,19 +172,18 @@ export class LodSlots {
   }
 
   /** Draw one object where its field has it. `left` is how much of it the end of its reach leaves (`lodEdge`): 0 is none. */
-  draw(slot: number, left: number): void {
+  draw(slot: number, left: number, ringReady = false, handover = false): void {
     const { level, from, mix } = this.field, i = this.first + slot
-    const grown = Math.fround(left), resized = grown > 0 && this.left[slot] !== grown
-    if (resized) this.left[slot] = grown
+    const progress = this.fade(0) || (ringReady && handover) ? mix[i] : 1
+    const offset = ringReady && (left < 1 || progress < 1) ? this.field.kind.levels.length : 0
     for (let k = 0; k < this.meshes.length; k++) {
-      const fade = this.fade(k), leaving = k !== level[i]
-      if (!(grown > 0 && (!leaving || (fade !== undefined && mix[i] < 1 && k === from[i])))) {
+      const fade = this.fade(k), leaving = k !== level[i] + offset
+      if (!(left > 0 && (!leaving || (progress < 1 && k === from[i] + offset)))) {
         if (this.places[k][slot] >= 0) this.drop(k, slot)
         continue
       }
       if (this.places[k][slot] < 0) this.put(k, slot, this.drawn[k]++)
-      else if (resized) this.write(k, slot)
-      const place = this.places[k][slot], share = Math.fround(mix[i] < 1 ? lodFadeValue(mix[i], leaving) : LOD_FADE_SHOWN)
+      const place = this.places[k][slot], share = Math.fround(lodFadeValue(progress, leaving, left))
       if (!fade || fade.array[place] === share) continue
       fade.array[place] = share
       fade.needsUpdate = true

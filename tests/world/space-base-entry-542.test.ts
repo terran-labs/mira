@@ -185,9 +185,12 @@ it.each(lobbyOrbitPlanets())('lands before a ramp it can drive up when dropping 
 }, 15000)
 
 // A base picked for its shelf alone stood on an isle or a ledge of its own: on the lobby's Fire and Alpine nobody could
-// drive from it to the mountain, and every bot that arrived there stayed there (#1119).
-it.each(lobbyOrbitPlanets())('leaves a way to drive from the base to the mountain and back in $label', recipe => {
-  const data = generateTerrain(canonicalSeed(cleanRecipeId(recipe.id)!), settingsForRecipe(recipe))
+// drive from it to the mountain, and every bot that arrived there stayed there (#1119). Of 55 Alpine worlds 9 had no
+// base at all and 7 one out of reach, and so had one Glacial: the first of each kind stand here too.
+const drivable = [...lobbyOrbitPlanets().map(recipe => ({ recipe, seed: canonicalSeed(cleanRecipeId(recipe.id)!) })),
+  ...([['alpine', 4], ['alpine', 1], ['ice', 24]] as const).map(([id, seed]) => ({ recipe: planetById(id)!, seed }))]
+it.each(drivable)('leaves a way to drive from the base to the mountain and back in $recipe.label, seed $seed', ({ recipe, seed }) => {
+  const data = generateTerrain(seed, settingsForRecipe(recipe))
   expect(data.spaceBases?.[0]?.featured).toBeDefined()
   const sea = data.settings.dry > 0 ? -Infinity : Number(recipe.values['world.lavaAltitude'] ?? 0)
   const nav = createNavigator(terrainOf(data, sea))

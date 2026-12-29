@@ -1,5 +1,5 @@
 import type { VehicleSurfaceResponse } from './wetBounce'
-import { BUGGY_HULL as HULL, SKID_LIP, SKID_ROCKER } from './buggyHull'
+import { BUGGY_HULL as HULL, BUGGY_NOSE, SKID_LIP, SKID_ROCKER } from './buggyHull'
 import { sampleBodyHeadlight } from './effects/headlights'
 import { headlightLevel } from '../world/headlightDaylight'
 /**
@@ -23,8 +23,9 @@ import { buggyCornerDownforce } from '../../shared/previewParams'
 import { seaLevel } from '../world/seaLevel'
 import { atmosphereValue } from '../world/weather/params'
 import { BUGGY_EYE } from '../core/chaseStand'
+import { levelNumber, qualityLevel, resolvedQualityProfile } from '../core/quality'
 import type { Game } from '../core/Game'
-import { GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, WHEEL_CLIMB_GROUPS, WHEEL_GROUND_GROUPS, groups } from '../core/physics'
+import { GROUP_TERRAIN, GROUP_VEHICLE, GROUP_WHEEL, RAPIER, WHEEL_CLIMB_GROUPS, WHEEL_GROUND_GROUPS, groups } from '../core/physics'
 import type { Terrain } from '../world/Terrain'
 import {
   buggyBumpStop, buggyCG, buggyCoastDrag, buggyDownforce, buggyFin, buggyFinAir, buggyFlightAgility, buggyFlightDrag, buggyFlightLooPower, buggyFlightModel, buggyFlightSlip, buggyFrontBrakeBias, buggyGrip,
@@ -558,6 +559,7 @@ const AIR_GYRO_MAX_RATE = 4.2
 const REGEN_TORQUE_MARGIN = 1.25
 /** A contact point closer than this (m) is touching; further ones are only predicted. */
 const CONTACT_TOUCH = 0.01
+const WALL_NORMAL_Y = 0.1
 /** How fast (1/s) water drags the wheels toward the body's speed while floating. */
 const WATER_MOTOR_DRAG = 6
 /** The same for thick lava, at lava.thickness 1. */
@@ -616,6 +618,14 @@ export class MiraBuggy extends Vehicle {
   /** The front-most tip of the cage: the bumper winch (issue 452). */
   override noseLocal(out: THREE.Vector3): THREE.Vector3 { return out.set(0, 0.28, -1.96) }
   override towHitchLocal(out: THREE.Vector3): THREE.Vector3 { return out.set(0, 0.30, 1.96) }
+  /**
+   * On a computer from High up, as far as every other vehicle. It stopped at 20 m there, so the car just ahead
+   * floated over the ground (#1015). Phones keep the 14 m they had, and below High it casts none, as before.
+   */
+  protected override shadowReach(): number {
+    if (levelNumber(qualityLevel.value) < 3) return 0
+    return resolvedQualityProfile() === 'mobile' ? Math.min(14, super.shadowReach()) : super.shadowReach()
+  }
   readonly kind: 'buggy' | 'buggy-syn3h'
   /** The lower hull, below the roof (HULL_CUT). */
   readonly hull: RAPIER.Collider
@@ -1521,6 +1531,10 @@ export class MiraBuggy extends Vehicle {
     const widthScale = (1 + (this.tyreSize - 1) * TYRE_WIDTH_RATE) * (this.chassis.wheelRadius / WHEEL_RADIUS)
     const wheelHalfWidth = TYRE_HALF_WIDTH * widthScale
     const buggyGroups = this.chassis === BUGGY_CHASSIS ? undefined : RAY_GROUPS
+    // A blocked nose leaves the driven tyres slipping. Retain pressure against
+    // the wall without letting rear traction jack up the front axle.
+    const driveShare = this.chassis === BUGGY_CHASSIS && ub.r11 > OMNI_SUSPENSION_HANDOFF &&
+      smoothed.y > THROTTLE_DEADZONE && !this.brakes && this.absorbWallImpact(dt) ? 0.15 : 1
     for (let i = 0; i < this.wheelCount; i++) {
       const worldOrigin = ub.transformPointLocal(this.origins[i], this.worldOrigins[i])
       const eff = this.wheelEffects[i]
@@ -1581,6 +1595,9 @@ export class MiraBuggy extends Vehicle {
         BUGGY_VOL_Q.probe = this.botDriven ? BUGGY_BOT_PROBE : BUGGY_PROBE
         BUGGY_VOL_Q.widthScale = widthScale
         BUGGY_VOL_Q.filterGroups = buggyGroups
+        // A nose-up impact turns chassis down toward the wall. Reject vertical faces before
+        // choosing among the tread hits so the wheel can still find the floor below it (#1121).
+        BUGGY_VOL_Q.minNormalY = this.chassis === BUGGY_CHASSIS && ub.r11 > 0 ? WALL_NORMAL_Y : -Infinity
         BUGGY_VOL_Q.groundMin = omniSuspensionGroundMin(0.2, this.omniTireContacts > 0 || this.omniContactHold > 0)
         BUGGY_VOL_Q.botDriven = this.botDriven
         BUGGY_VOL_Q.smoother = this.contactNormals
@@ -1623,6 +1640,7 @@ export class MiraBuggy extends Vehicle {
       this.totalSuspensionCompression += this.hitCompress[i]
 
       const target = supportingVehicle(hitCollider)
+      if (target) this.wheelSupportBody = target
       const pv = ub.velocityAtPoint(worldOrigin, this.v3)
       if (target) {
         this.hitPoint.set(effPx, effPy, effPz)
@@ -1673,7 +1691,7 @@ export class MiraBuggy extends Vehicle {
       }
 
       if (nextGen) {
-        const load = this.tyre(i, dt, nextGenGrip, mass, damp, invMotorTorque, traction, landing, freeLongMass, inverted, shocksVal, reboundVal, bumpVal, sideGripVal, sideHoldVal, handbrakeGripVal, creepCurvature, serviceBrakeMoving, realReboundShare, bodyBroadsideAngle, target)
+        const load = this.tyre(i, dt, nextGenGrip, mass, damp, invMotorTorque, traction, landing, freeLongMass, inverted, shocksVal, reboundVal, bumpVal, sideGripVal, sideHoldVal, handbrakeGripVal, creepCurvature, serviceBrakeMoving, realReboundShare, bodyBroadsideAngle, target, driveShare)
         if (!inverted && load !== 0) ub.addForceAtPosition(this.v2.set(this.up.x * load, this.up.y * load, this.up.z * load), worldOrigin)
         continue
       }
@@ -1682,7 +1700,9 @@ export class MiraBuggy extends Vehicle {
         gripAt(this.terrain, this.hitPoint.x, this.hitPoint.z, this.hitPoint.y)
       // Vector3.Min against (1000, 1000, 1000): an upper clamp only, as in the source.
       const fx = Math.min(-hitVel.x * friction, 1000) // Sideslip
-      const fz = Math.min(-(hitVel.z - this.motorSpeed) * friction, 1000) // Motor
+      // As with the classic force clamp, limit what reaches the road. Keep the
+      // motor's slip damping intact so a stalled wheel cannot wind up indefinitely.
+      const fz = Math.min(-(hitVel.z - this.motorSpeed) * friction, 1000) * (this.motorSpeed > hitVel.z ? driveShare : 1)
       if (this.lastSteerQ === 0) ub.transformDirectionUnity(fx, 0, fz, this.v2)
       else ub.transformDirectionUnity(fx * this.steerCos - fz * this.steerSin, 0, fx * this.steerSin + fz * this.steerCos, this.v2)
       ub.addForceAtPosition(this.v2, this.hitPoint)
@@ -1876,6 +1896,30 @@ export class MiraBuggy extends Vehicle {
   protected get freeRoll(): boolean { return false }
   /** Subclass hook for vehicle-specific actuators (e.g. Cyber cold-gas thrusters, Omega crab-walk). */
   protected applyExtraForces(_dt: number, _kinematic: boolean): void {}
+
+  /** A tall tyre reaches a wall before the skid. If the hull takes the entire
+   * impact above the centre of mass, the rear tyres can lever the nose over it
+   * even without any front traction (#1121). Resolve the closing speed along
+   * the wall normal over two physics ticks, leaving steering and grip alone. */
+  private absorbWallImpact(dt: number): boolean {
+    const { pos, linvel, r02, r22, world, mass } = this.ub
+    const dir = this.v1.set(-r02, 0, -r22).normalize()
+    const speed = dir.dot(linvel)
+    const nose = Math.max(BUGGY_NOSE, this.hubZ + this.wheelRadius)
+    const from = this.v2.set(pos.x, pos.y + HULL_CUT, pos.z)
+    const reach = nose + Math.max(WHEEL_RADIUS, speed * 2 * dt)
+    const hit = this.rays.cast(world, from, dir, reach, true,
+      RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, groups(GROUP_WHEEL, GROUP_TERRAIN), this.body, 3)
+    if (!hit || Math.abs(hit.normal.y) >= WALL_NORMAL_Y || hit.collider.parent()?.isDynamic()) return false
+    const n = hit.normal
+    const facing = -(dir.x * n.x + dir.z * n.z)
+    if (facing < 0.5) return false
+    const gap = Math.max(0, hit.timeOfImpact - nose) * facing
+    const closing = -(linvel.x * n.x + linvel.z * n.z)
+    const excess = closing - gap / (2 * dt)
+    if (excess > 0) this.ub.addForce(this.v2.set(n.x, 0, n.z).multiplyScalar(excess * mass / dt))
+    return true
+  }
 
   /** Vertical clearance above terrain or decks minus rest ride height (m), used to gate low bump hops (#4, #555). */
   private groundClearance(pos: THREE.Vector3): number {
@@ -2128,6 +2172,7 @@ export class MiraBuggy extends Vehicle {
     realReboundShare = 1,
     bodyBroadsideAngle = 0,
     target: RAPIER.RigidBody | null = null,
+    driveShare = 1,
   ): number {
     const hv = this.hitVelocity[i]
     const eff = this.wheelEffects[i]
@@ -2252,6 +2297,7 @@ export class MiraBuggy extends Vehicle {
       fz *= f
       this.windZ[i] *= f
     }
+    if (fz > 0) fz *= driveShare
     if (this.lastSteerQ === 0) this.ub.transformDirectionUnity(fx, 0, fz, this.v2)
     else this.ub.transformDirectionUnity(fx * this.steerCos - fz * this.steerSin, 0, fx * this.steerSin + fz * this.steerCos, this.v2)
     if (driftForceProbe) {

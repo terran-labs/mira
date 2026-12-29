@@ -111,14 +111,16 @@ describe('retired public world links', () => {
     expect(publicWorldClaim(replacement)).toBeUndefined()
   })
 
-  it('rejects a mismatched welcome without accepting its world or making a reservation', () => {
+  it('refuses the world of a mismatched welcome, and asks again for its own (#1443)', () => {
     const request = vi.fn()
     vi.stubGlobal('fetch', request)
-    const net = connectedClient()
-    net.mics = new Map()
-    net.onMessage({ type: 'welcome', room: replacement, params: {} })
-    expect(net.stoppedHere).toHaveBeenCalledOnce()
-    expect(net.conn.open).not.toHaveBeenCalled()
+    const net = Object.assign(connectedClient(), { mics: new Map(), busyRetries: 0 })
+    net.conn.reconnectSoon = vi.fn()
+    for (let i = 0; i < 9; i++) net.onMessage({ type: 'welcome', room: replacement, params: {} })
+    expect(net.stoppedHere).not.toHaveBeenCalled()
+    expect(net.room).toBe(room)
+    expect(net.conn.reconnectSoon).toHaveBeenCalledTimes(9)
+    expect(net.conn.reconnectSoon).toHaveBeenLastCalledWith(5000)
     expect(request).not.toHaveBeenCalled()
   })
 })

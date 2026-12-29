@@ -16,7 +16,7 @@ import { isSafeGround, type BotTerrain } from '../BotBrain'
 import { roadPaths, roadWaypoint } from '../navigation'
 import { freeSpirit, jetCruiseSpeed, jetForwardFlight, roadSpeed } from '../params'
 import type { DriveGoal, Navigator, NavPoint, Pilot, PilotPose, PilotStatus, Route, StandingThing } from '../pilot/types'
-import { planningBudget, type PlanningBudget } from '../nav/budget'
+import { planRoute, planningBudget, type PlanningBudget } from '../nav/budget'
 import { hashString, seededRandom } from '../random'
 import { nearestImage } from '../../../shared/wrap'
 import { hullOf } from '../../world/terrain/seaShaft'
@@ -140,6 +140,7 @@ export class Mind {
   private readonly random: () => number
   private readonly visits = new Map<number, number>()
   private route: Route | null = null
+  private refresh: Generator<void, void, void> | null = null
   private routeIndex = 0
   private routeTime = 0
   private waypoint: NavPoint | null = null
@@ -276,7 +277,7 @@ export class Mind {
     const a = this.activity
     a.kind = 'pause'; a.destination = null; a.leader = null; a.until = 0
     this.activitySeq++
-    this.route = null; this.waypoint = null; this.troubleFor = 0; this.bestDistance = Infinity; this.deciding = null
+    this.cancelRefresh(); this.route = null; this.waypoint = null; this.troubleFor = 0; this.bestDistance = Infinity; this.deciding = null
     this.backFromTree = this.checkProgress = 0
     this.solidObs.resetPassage()
     this.pilot.reset()
@@ -411,7 +412,7 @@ export class Mind {
           const x = here.x + (ax * fc - az * fs) * 110, z = here.z + (ax * fs + az * fc) * 110
           if (this.standable(x, z)) { this.fleeDest.x = x; this.fleeDest.z = z; a.destination = this.fleeDest; break }
         }
-        this.route = null; this.bestDistance = Infinity; this.bestTime = this.time
+        this.cancelRefresh(); this.route = null; this.bestDistance = Infinity; this.bestTime = this.time
         if (!a.destination || distSq > 25600) a.until = 0
       }
     }
@@ -437,7 +438,7 @@ export class Mind {
         // it came, which is ground it has already driven, and choose again from there.
         const back = trouble && a.kind !== 'retreat' ? this.wayBack(here) : null
         if (back) { this.clearPlan(); this.begin('retreat', back, null, 10) }
-        else this.deciding = this.choose(here, speed, arrived)
+        else { this.cancelRefresh(); this.deciding = this.choose(here, speed, arrived) }
       }
       // Usually done at once; when the planning budget is spent, resumed on a later step.
       if (this.deciding?.next().done) this.deciding = null
@@ -874,11 +875,11 @@ export class Mind {
     }
     // Routes and road waypoints are asked for again rather than moved: they are cheap. A
     // choice still being made weighed places in the old frame: make it again.
-    this.route = null; this.waypoint = null; this.waypointTime = 0; this.deciding = null
+    this.cancelRefresh(); this.route = null; this.waypoint = null; this.waypointTime = 0; this.deciding = null
   }
 
   private clearPlan(): void {
-    this.deciding = null; this.route = null; this.waypoint = null; this.troubleFor = 0; this.bestDistance = Infinity; this.bestTime = this.time
+    this.deciding = null; this.cancelRefresh(); this.route = null; this.waypoint = null; this.troubleFor = 0; this.bestDistance = Infinity; this.bestTime = this.time
   }
 
   /** A point about 40 m back along its own trail, or null if it has barely moved. */
@@ -955,7 +956,7 @@ export class Mind {
     if (!navigator) return { route: null }
     // Waiting moves the vehicle a little: plan from where it is when the search runs.
     while (!this.mayPlan()) { yield; here = this.vehicle.body.translation() }
-    const route = navigator.route(here, place, this.pilot.profile)
+    const route = yield* planRoute(navigator, here, place, this.pilot.profile)
     const end = route?.points[route.points.length - 1]
     if (!route || !end || (!route.reached && (end.x - place.x) * (end.x - place.x) + (end.z - place.z) * (end.z - place.z) > 625)) return null
     return { route }
@@ -969,7 +970,7 @@ export class Mind {
   /** Drop the old plan and start a new activity, keeping the route the choice found. */
   private commit(kind: ActivityKind, destination: NavPoint | null, leader: Vehicle | null, seconds: number, route: Route | null = null): void {
     this.clearPlan()
-    if (route) { this.route = route; this.routeIndex = 0; this.routeTime = 4 }
+    if (route) { this.adopt(route); this.routeTime = 4 }
     this.begin(kind, destination, leader, seconds)
   }
 
@@ -1115,7 +1116,7 @@ export class Mind {
   }
 
   /** Whether the planner can deliver the drive to `target`. It is a whole search, or two: ask for one bot at a time. */
-  hasRoadTo(target: NavPoint): boolean {
+  *hasRoadTo(target: NavPoint): Generator<void, boolean, void> {
     const { navigator } = this.options, half = (this.terrain.wrapSize ?? 0) / 2
     if (!navigator) return true
     // The planner's map ends at the world's seam, and a road to a place beyond it is planned to the edge. So ask again
@@ -1124,7 +1125,8 @@ export class Mind {
     const home = (to: number) => half > 0 && Math.abs(to) > half ? to - Math.sign(to) * half * 2 : to
     let from: NavPoint = this.vehicle.body.translation(), to = target
     for (let leg = 0; leg < 2; leg++) {
-      const route = navigator.route(from, to, this.pilot.profile), end = route?.points[route.points.length - 1]
+      const route = yield* planRoute(navigator, from, to, this.pilot.profile)
+      const end = route?.points[route.points.length - 1]
       if (!route || !end) return false
       if (endsNear(route, to)) return true
       if (!route.reached) return false
@@ -1132,6 +1134,34 @@ export class Mind {
       to = { x: home(to.x), y: to.y, z: home(to.z) }
     }
     return false
+  }
+
+  private cancelRefresh(): void {
+    this.refresh?.return()
+    this.refresh = null
+  }
+
+  /** The bot can pass several waypoints before a queued route arrives. */
+  private adopt(route: Route | null): void {
+    this.route = route
+    this.routeIndex = 0
+    if (!route || !this.options.navigator?.plan) return
+    const here = this.vehicle.body.translation()
+    let best = Infinity
+    for (let i = 0; i < route.points.length; i++) {
+      const dx = route.points[i].x - here.x, dz = route.points[i].z - here.z
+      const distance = dx * dx + dz * dz
+      if (distance < best) { this.routeIndex = i; best = distance }
+    }
+  }
+
+  private *refreshRoute(navigator: Navigator, here: NavPoint, target: NavPoint): Generator<void, void, void> {
+    const route = yield* planRoute(navigator, here, target, this.pilot.profile)
+    this.adopt(route)
+    this.routeTime = this.activity.kind === 'follow' ? (route?.reached === false ? 3.5 : 1.5) : 4
+    if (route && !route.reached && this.activity.kind !== 'follow' && this.activity.kind !== 'retreat') {
+      if (!endsNear(route, target)) { this.abandoned++; this.activity.until = 0 }
+    }
   }
 
   /** Refresh the look ahead point: along a planned route, else along the roads, else direct. */
@@ -1145,15 +1175,10 @@ export class Mind {
       // Refresh the route every few seconds, when this step's planning budget allows: if it
       // is spent, keep the route it has (or steer by the roads) and ask again next step. Not
       // while a new choice is being made: the old target is about to be dropped.
-      if ((!this.route || this.routeTime <= 0) && !this.deciding && this.mayPlan()) {
-        const routeTarget = this.cavernRouteTarget(here, target)
-        this.route = navigator.route(here, routeTarget, this.pilot.profile); this.routeIndex = 0
-        this.routeTime = this.activity.kind === 'follow' ? (this.route?.reached === false ? 3.5 : 1.5) : 4
-        // The planner says there is no way there: do not spend a minute proving it by driving.
-        if (this.route && !this.route.reached && this.activity.kind !== 'follow' && this.activity.kind !== 'retreat') {
-          if (!endsNear(this.route, routeTarget)) { this.abandoned++; this.activity.until = 0 }
-        }
+      if (!this.refresh && (!this.route || this.routeTime <= 0) && !this.deciding && this.mayPlan()) {
+        this.refresh = this.refreshRoute(navigator, here, { ...this.cavernRouteTarget(here, target) })
       }
+      if (!this.deciding && this.refresh?.next().done) this.refresh = null
       const points = this.route?.points
       if (points?.length) {
         const lookSq = look * look
@@ -1483,7 +1508,7 @@ export class Mind {
   /** Ground-vehicle single-segment crossability returning `surface(bx, bz)` on pass or `NaN` on reject. */
   private groundStepCrossable(aSurf: number, bx: number, bz: number, run: number): number {
     const profile = this.pilot.profile
-    if (this.options.navigator) { if (!this.options.navigator.passable(bx, bz, profile)) return NaN }
+    if (this.options.navigator) { if (!this.options.navigator.passable(bx, bz, profile, this.pilotPose.pos)) return NaN }
     else if (profile.liquid === 'blocked' ? !isSafeGround(this.terrain, bx, bz) : Math.abs(bx) > this.terrain.size * 0.5 - 3 || Math.abs(bz) > this.terrain.size * 0.5 - 3) return NaN
     const bSurf = this.surface(bx, bz)
     const grade = (bSurf - aSurf) / (run || 1)
@@ -1573,7 +1598,7 @@ export class Mind {
       for (let a = 0; a < 8; a++) if (top - this.surface(x + OCT_X50[a], z + OCT_Z50[a]) > 40) return false
       return true
     }
-    if (this.options.navigator) return this.options.navigator.passable(x, z, profile)
+    if (this.options.navigator) return this.options.navigator.passable(x, z, profile, this.pilotPose.pos)
     if (profile.liquid !== 'blocked') return Math.abs(x) < this.terrain.size * 0.5 - 3 && Math.abs(z) < this.terrain.size * 0.5 - 3
     return isSafeGround(this.terrain, x, z) && this.terrain.normalAt(x, z, this.normal).y > 0.85
   }

@@ -14,7 +14,7 @@ export type SliceStep = void | undefined | PromiseLike<unknown> | 'task'
 // Leave about one 60 Hz refresh for the next frame within a 50 ms animation interval.
 const frameBudgetMs = 33
 
-function nextTask(): Promise<void> {
+export function nextTask(): Promise<void> {
   const { scheduler } = globalThis as { scheduler?: { yield?(): Promise<void> } }
   return scheduler?.yield?.() ?? new Promise<void>(resolve => setTimeout(resolve, 0))
 }
@@ -46,7 +46,7 @@ export const nextFrame = (): Promise<void> => new Promise(resolve => {
 })
 
 /** Run `job` a few milliseconds per frame. Resolves when it is done. */
-export async function runSliced(job: Iterator<SliceStep>, budgetMs = 6): Promise<void> {
+export async function runSliced(job: Iterator<SliceStep, unknown>, budgetMs = 6): Promise<void> {
   const budget = Number.isFinite(budgetMs) && budgetMs > 0 ? budgetMs : 6
   await nextFrame()
   let start = performance.now()
@@ -78,6 +78,11 @@ export function drain<T>(job: Iterator<SliceStep, T>): T {
     const step = job.next()
     if (step.done) return step.value
   }
+}
+
+/** What `made` is, or what it comes to when it is a job: for whoever is handed either. */
+export function* finished<T>(made: T | Generator<SliceStep, T>): Generator<SliceStep, T> {
+  return typeof (made as Partial<Generator> | undefined)?.next === 'function' ? yield* made as Generator<SliceStep, T> : made as T
 }
 
 /**

@@ -38,4 +38,6 @@ export interface DeerLook {
    */
   since?: number
   until?: number
+  /** How close it is to stepping off, 0 to 1, eased: 1 while it walks, let go of once it has arrived. */
+  leaving?: number
 }

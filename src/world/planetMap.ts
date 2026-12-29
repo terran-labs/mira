@@ -18,6 +18,7 @@ import { seedName as planetName } from './worldName'
 import { generateTerrain, type TerrainData } from './terrain/generate'
 import { SPECIES, TREE_STRIDE } from './terrain/forest'
 import { glacialFieldPhases, LOOK_GLACIAL, sampleGlacialField } from './terrain/glacialFields'
+import { GLACIAL_ROCK_LOOK, glacialHold } from './terrain/glacialGround'
 import { paletteFor, SEA_ICE } from './terrain/palettes'
 import {
   BADLANDS_PROVINCE_COLORS, KALRAITH_OBSIDIAN_COLORS, LOOK_BADLANDS, LOOK_KALRAITH,
@@ -106,6 +107,8 @@ const rgb = (hex: number): RGB => [(hex >> 16) & 255, (hex >> 8) & 255, hex & 25
 const GLACIAL_ICE = {
   depth: rgb(0x78aebf), upper: rgb(0xb8d3d7), pearl: rgb(0xe6e2e7),
   aqua: rgb(0x91c7c3), violet: rgb(0xb2a9cf),
+  // Snow from orbit, and what cools the Moon's grey to the slate of the cliffs (glacialGround.ts).
+  snow: rgb(0xf1f5fa), slate: [0.93, 0.955, 0.985],
 }
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v)
 const smooth = (a: number, b: number, v: number) => { const t = clamp01((v - a) / (b - a)); return t * t * (3 - 2 * t) }
@@ -250,7 +253,7 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
   const glacial = recipe.id === 'ice' && settings.look === LOOK_GLACIAL ? glacialFieldPhases(seed) : null
   const badProv: BadlandsProvinces = { painted: 1, alkali: 0, basalt: 0, hoodoo: 0 }
   const pal = paletteFor(settings.look)
-  const groundPal = glacial ? paletteFor(7) : pal
+  const groundPal = glacial ? paletteFor(GLACIAL_ROCK_LOOK) : pal
   const lavaSea = recipe.values['world.seaKind'] === 0
   // A frozen sea is ice from space too: floes and blue cracks, and dry to the lobby's glints.
   const frozen = !lavaSea && recipe.values['world.seaFrozen'] === true
@@ -419,12 +422,19 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
     return shade
   }
   const iceColor: RGB = [0, 0, 0]
-  const shadeGlacialGround = (wx: number, wz: number, nx: number, ny: number, nz: number, light: number) => {
+  /** Slate, snow where the slope holds it, and opal ice along the glacier, as the ground's shader lays them (#1441). */
+  const shadeGlacialGround = (wx: number, wz: number, nx: number, ny: number, nz: number, light: number, slope: number) => {
     if (!glacial) return
-    const iceCover = sampleGlacialField(wx, wz, size, glacial)
+    const held = glacialHold(slope), field = sampleGlacialField(wx, wz, size, glacial), iceCover = field * held
     if (iceCover < 1) {
-      const lunarLight = light * craterShade(nx, ny, nz)
-      col[0] *= lunarLight; col[1] *= lunarLight; col[2] *= lunarLight
+      // Snow fills the craters, so their shade is a third as deep in it, and bluer.
+      const lunar = light * craterShade(nx, ny, nz), soft = 0.67 + 0.33 * lunar
+      const bright = clamp01(0.86 + light * 0.14) * soft, cool = clamp01(0.92 + light * 0.08) * (0.8 + 0.2 * lunar)
+      for (let i = 0; i < 3; i++) {
+        const rocky = col[i] * lunar * GLACIAL_ICE.slate[i]
+        const snowy = GLACIAL_ICE.snow[i] * (i === 2 ? cool : bright)
+        col[i] = Math.min(255, rocky + (snowy - rocky) * held)
+      }
     }
     if (iceCover === 0) return
     // Flow bands pick out deep blue ice, lighter compacted ice, and opal on raised edges.
@@ -447,7 +457,7 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
   const shadeGlacialCap = (nx: number, ny: number, nz: number) => {
     // Outside the tile's playable projection, continue the cover on a polar tangent plane.
     // The coordinates coalesce at the pole independently of longitude.
-    shadeGlacialGround(nz * size * 0.45, nx * size * 0.45, nx, ny, nz, 1)
+    shadeGlacialGround(nz * size * 0.45, nx * size * 0.45, nx, ny, nz, 1, 0)
   }
   // Dry ground at world (x, z), height h, into col. Returns how much a lake or river covers it.
   const groundAt = (h: number, gi: number, fx: number, fz: number, ogi: number, ofx: number, ofz: number, nx: number, ny: number, nz: number): number => {
@@ -525,7 +535,7 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
     const relief = 0.4 + 0.85 * (shade - 0.6) / 0.6
     if (glacial) {
       const iz = (gi / n) | 0, ix = gi - iz * n
-      shadeGlacialGround(-half + (ix + fx) * cell, -half + (iz + fz) * cell, nx, ny, nz, relief)
+      shadeGlacialGround(-half + (ix + fx) * cell, -half + (iz + fz) * cell, nx, ny, nz, relief, slope)
     } else {
       const lit = relief * (cratered ? craterShade(nx, ny, nz) : 1)
       col[0] *= lit; col[1] *= lit; col[2] *= lit
@@ -652,7 +662,7 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
           const blend = smooth(0.95, 0.6, Math.sqrt(rSq) * invVRad)
           keep[0] = col[0]; keep[1] = col[1]; keep[2] = col[2]
           farGround(nx, ny, nz)
-          if (glacial) shadeGlacialGround(wx, wz, nx, ny, nz, 1)
+          if (glacial) shadeGlacialGround(wx, wz, nx, ny, nz, 1, 0)
           col[0] = keep[0] + (col[0] - keep[0]) * blend
           col[1] = keep[1] + (col[1] - keep[1]) * blend
           col[2] = keep[2] + (col[2] - keep[2]) * blend
@@ -753,7 +763,7 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
   return map
 }
 
-// Sky tiles only read pixels. Defer the full terrain until a worker asks for
+// Sky tiles only read pixels. Defer the full-size terrain until a worker asks for
 // the arrival, without retaining the painter's terrain and scratch buffers.
 function customMap(width: number, height: number, data: Uint8ClampedArray, seed: number, settings: TerrainSettings): PlanetMap {
   let site: PlanetMap['site'] | undefined
@@ -765,7 +775,7 @@ let lastSite: { key: string; site: PlanetMap['site'] } | undefined
 function customSite(seed: number, settings: TerrainSettings): PlanetMap['site'] {
   const key = JSON.stringify([seed, settings])
   if (lastSite?.key === key) return [...lastSite.site]
-  const terrain = generateTerrain(seed, settings)
+  const terrain = generateTerrain(seed, settings, { landing: true })
   const pad = designedArrival(new HeightSampler(terrain))
   const site = planetMapSite(pad.x, pad.z, terrain.size)
   lastSite = { key, site }

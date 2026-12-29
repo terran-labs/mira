@@ -43,8 +43,8 @@ export interface FogBanks {
    */
   update(hour: number, camera: THREE.Vector3, sunY?: number, cloudBase?: number): void
   /**
-   * Work for about `budgetMs` at a map the wind asked for in play (#954), which replaces the one in use when
-   * it is whole. False, at no cost, with none waiting.
+   * Work for about `budgetMs` at a map the wind or a brush stroke asked for in play (#954), which replaces the
+   * one in use when it is whole. False, at no cost, with none waiting.
    */
   step(budgetMs: number): boolean
   /** Upload the map again after its rising mist channel was written (fogBridge.ts). */
@@ -137,7 +137,7 @@ export function createFogBanks(terrain: Terrain, options?: FogBanksOptions): Fog
     const steps = begin()
     if (steps) place(runSteps(steps))
   }
-  /** The same land's fog under another wind, a slice a frame. */
+  /** Fog for another wind, or for land shaped in play, a slice a frame. */
   const change = () => {
     if (pending || disposed) return
     const steps = begin()
@@ -158,7 +158,8 @@ export function createFogBanks(terrain: Terrain, options?: FogBanksOptions): Fog
     if (id === 'weather.fogLavaCoast') build()
     else if (id === weatherWindTerrain.def.id || id === WIND_PARAM_IDS.direction && weatherWindTerrain.value > 0) change()
   })
-  const unsubscribe = terrain.onRegenerate?.(build) ?? (() => {})
+  // Land shaped in play keeps the fog it has until its own is whole (#542). A world nobody has seen yet is built at once.
+  const unsubscribe = terrain.onRegenerate?.(() => { if (terrain.regeneratedByReshape?.() && !pending) change(); else build() }, true) ?? (() => {})
 
   const banks: FogBanks = {
     input: { map: mapNode, weights, invSize, height, invHeight, detail, atCamera, glow, bridge, invBridgeReach, bridgeAtCamera },

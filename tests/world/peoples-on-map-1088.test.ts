@@ -27,7 +27,7 @@ function family(kind: 'chime' | 'waft', game: WorldFaunaContext['game']) {
     layout: { spawns: [{ x: 0, z: 0 }], volcano: { x: 0, z: 400 } }, lava: { lake: null, pools: [], rivers: [] } }
   const plants = [-3, 3].map((x, variant) => ({ x, y: .2, z: 0, scale: .49, tone: .5, variant, yaw: .9 }))
   const sites = [{ x: 0, z: 0, style: 0, species: 1, plants }]
-  const actor = createGardener({ game, data, sampler: { data, ...ground }, liquidHeightAt: () => -.2,
+  const actor = createGardener({ game, data, sampler: { data, ...ground, note() {} }, liquidHeightAt: () => -.2,
     garden: { layout: () => sites, tend() {}, lantern() {} } } as unknown as WorldFaunaContext)
   const { phase, cycle } = actor.route!.group
   return { actor, root: actor.root!, times: [4 - phase, 4 - phase + cycle / 2] }
