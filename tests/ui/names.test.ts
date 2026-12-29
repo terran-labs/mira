@@ -25,7 +25,7 @@ describe('generated names', () => {
     const hits: string[] = []
     for (let i = 0; i < 30000; i++) for (const kind of ['player', 'bot', 'world'] as const) { const name = generateName(`b:${i}`, kind); if (isBlockedName(name)) hits.push(name) }
     expect(hits).toEqual([])
-  }, 20000)
+  })
   it('the blocklist catches words hidden across a space and in any case', () => {
     expect(isBlockedName('Kil Lantern')).toBe(true)
     expect(isBlockedName('SHOTwick')).toBe(true)
@@ -38,5 +38,5 @@ describe('generated names', () => {
     for (let i = 0; i < 50000; i++) { people.add(generateName(`d:${i}`, 'player')); bots.add(generateName(`d:${i}`, 'bot')) }
     expect(people.size).toBeGreaterThan(25000)
     expect(bots.size).toBeGreaterThan(25000)
-  }, 20000)
+  })
 })
