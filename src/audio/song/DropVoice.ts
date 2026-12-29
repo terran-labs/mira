@@ -64,7 +64,10 @@ export class DropVoice {
     if (!this.sound) return this.prepare(circle.start)
 
     const ctx = this.ctx, now = ctx.currentTime
-    const origin = now - elapsed
+    // Subtracting a Unix time can leave a fraction of a sample.
+    // Schedule on the device grid so Web Audio need not interpolate
+    // every stroke when the device and the score both run at 48 kHz.
+    const origin = Math.round((now - elapsed) * ctx.sampleRate) / ctx.sampleRate
     // Recover from a suspended context or a room clock correction. Join
     // at the current sample, including the tails of earlier strokes.
     if (this.source && Math.abs(origin - this.origin) > .06) this.stop()
@@ -86,7 +89,7 @@ export class DropVoice {
       this.mix.gain.value = elapsed > 0 ? 0 : gain
       this.source.connect(this.air).connect(this.mix).connect(this.output)
       this.origin = origin
-      this.source.start(Math.max(now, origin), Math.max(0, elapsed))
+      this.source.start(Math.max(now, origin), Math.max(0, Math.round(elapsed * rate) / rate))
     }
     this.air!.frequency.setTargetAtTime(hz, now, .04)
     this.mix!.gain.setTargetAtTime(gain, now, .025)
