@@ -1264,7 +1264,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const bedCalm = (core: GroundNode): GroundNode => float(1).sub(smoothstep(FAULT_CRACK.bedsTo, FAULT_CRACK.bedsGone, core.y))
   /** How far into a fault's crack a pixel is while the crack can still be seen, 0 to 1, or null where no beds are broken (#898). */
   const crackDark = (): GroundNode | null => curBed && !bedBlocks
-    ? crackOpen().mul(terrainCliff).mul(float(1).sub(curRoadPad.paved))
+    // (A cold crack does not cross open melt: on volcanic glass it gives way where a fissure has darkened the ground, #1545.)
+    ? glassWorld() ? crackOpen().mul(terrainCliff).mul(float(1).sub(curRoadPad.paved)).mul(curRift.w.min(1))
+      : crackOpen().mul(terrainCliff).mul(float(1).sub(curRoadPad.paved))
     : null
   /**
    * A fault's crack as the ground draws it: the beds' own value, but closed on volcanic glass (#898). There its groove
@@ -3929,7 +3931,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const bedRelief = withMars ? uGeologyRelief.mul(float(1).sub(uMarsRealism.clamp(0, 1)))
       : glacial ? uGeologyRelief.mul(0.8) : uGeologyRelief
     let terrainHeight: GroundNode = withGeo ? height.mul(uRelief).add(curGeo.ledge.mul(bedRelief)) : height.mul(uRelief)
-    if (withGeo && curBed && !bedBlocks) {
+    // Not on volcanic glass (#1545): the dent's near wall lies outside the crack's own darkness, and as tilted glass it
+    // lit up in pale blue faces along the crack. Without the dent the crack is as dark and reads as deep.
+    if (withGeo && curBed && !bedBlocks && !glassWorld()) {
       const deep = invHermite(worldFoot, FAULT_CRACK.deepFrom, 1 / (FAULT_CRACK.deepGone - FAULT_CRACK.deepFrom)).mul(FAULT_CRACK.deep)
       terrainHeight = terrainHeight.sub(crackOpen().mul(deep).mul(terrainCliff).mul(bedRelief))
     }
