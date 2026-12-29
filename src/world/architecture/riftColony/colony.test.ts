@@ -136,7 +136,7 @@ for (const seed of [102488,558900]) describe('Rift '+seed, () => {
           buffer.dispose()
         }
         expect(triangles).toBe(built.triangleCount)
-        expect(triangles).toBeLessThanOrEqual(lod === 'near' ? 160000 : 60000)
+        expect(triangles).toBeLessThanOrEqual(lod === 'near' ? 145000 : lod === 'middle' ? 50000 : 40000)
         expect(draws).toBe(2)
       }
       expect(housingCounts.size).toBe(1)

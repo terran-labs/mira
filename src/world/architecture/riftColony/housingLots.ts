@@ -33,7 +33,7 @@ export function housingLots() {
         const x = r*s, z = r*c
         if (Math.abs(x)<21 || Math.abs(z)<20) continue
         const lot = { x,z,w,d,angle }
-        if (occupied.some(other => overlaps(lot,other))) continue
+        if (!open(x,z,w,d,angle)) continue
         let low = Infinity, high = -Infinity
         for (const u of [-w/2,w/2]) for (const v of [-d/2,d/2]) {
           const y = ground(x+u*c+v*s,z+v*c-u*s)
@@ -46,5 +46,8 @@ export function housingLots() {
       }
     }
   }
-  return { reserve, infill }
+  function open(x: number, z: number, w: number, d: number, angle: number) {
+    return !occupied.some(other => overlaps({x,z,w,d,angle},other))
+  }
+  return { reserve, infill, open }
 }
