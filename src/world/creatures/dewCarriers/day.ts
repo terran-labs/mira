@@ -27,7 +27,7 @@ export function dawnTimes(hour: number, sunrise: number, dayShare: number, day: 
   }
   // Use real seconds whenever the whole walk fits. On a short custom
   // clock compress both legs equally. Leave the wrap in the resting phase.
-  const span = Math.max(day || effectiveDayLength(-1),climb*2,climb/(1-dayShare))
+  const span = Math.max(day || effectiveDayLength(-1),climb*2,climb/(1-dayShare),(LEAVE+95)/dayShare)
   out.since = out.hour*span/24
   out.rate = day ? span/day : 0
 }
