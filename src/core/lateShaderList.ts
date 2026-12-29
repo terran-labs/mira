@@ -63,9 +63,6 @@ export class LateShaderList {
   /** Whether anything is still to be built. */
   get busy(): boolean { return this.building || this.line.length > 0 }
 
-  /** Whether one is being built now. */
-  get building(): boolean { return this.going > 0 }
-
   /** Whether one is being built, or something is next that goes before what play asks for itself. */
   get ahead(): boolean { return this.building || this.line.some(item => turnOf(item, false) < GEAR * PLACE) }
 
