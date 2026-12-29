@@ -16,7 +16,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
 import {
-  applyCarry, archDestinationRoom, archGroupRecipe, archHomeWorld, archReach, archSideOf, captureCarry, checkArchCrossing, inArchDoorway, secondsToArch,
+  applyCarry, archDestinationRoom, archGroupRecipe, archHomeWorld, archRoomName, archReach, archSideOf, captureCarry, checkArchCrossing, inArchDoorway, secondsToArch,
 } from '../../src/world/arch/archCrossing'
 import { createWorldEntry, seatAfterRebuild } from '../../src/core/worldEntry'
 import { RoomBuild } from '../../src/build/roomBuild'
@@ -250,6 +250,14 @@ describe('the room an arch leads to', () => {
       expect(archHomeWorld(room, home, leaving)).toBeNull()
     }
   })
+  it('shows a guest the same private exits as the host before the first welcome', () => {
+    const home = { recipe: 'obsidian', seed: 42 }
+    const link = archDestinationRoom('friends', home.recipe, 'moon')!.room
+    const guest = archRoomName(undefined, undefined, link)
+    expect(archDestinations('moon', null, archGroupRecipe(guest)).map(d => d.recipe))
+      .toEqual(archDestinations('moon', home).map(d => d.recipe))
+  })
+
   it('keeps a private Obsidian home in its own place for the whole group, without lending its seed to Fire', () => {
     const home = { recipe: 'obsidian', seed: 42, nameSeed: 99 }
     for (const side of [0, 1]) {

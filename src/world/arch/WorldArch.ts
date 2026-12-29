@@ -137,6 +137,7 @@ export class WorldArch implements System {
   private front = true
   private destinations: ArchDestination[] = []
   private readonly publicViews = new Map<string, ArchPreviews>()
+  private orbit = ''
   private dirty = true
   /** A crossing is under way and the far ground is not in yet: this world's arch is left as it is. */
   private awaitingGround = false
@@ -218,15 +219,15 @@ export class WorldArch implements System {
   private viewFor(front: boolean): FarView | null { return front === this.front ? this.view : this.other }
 
   selection(front = this.front): ArchDestination | null {
-    if (!this.arch) return null
-    const next = this.destinations[front ? 0 : 1]
-    const target = this.viewFor(front)?.target
-    return target && target.recipe === next?.recipe ? target : next ?? null
+    return this.destination(front)
   }
 
   destination(front = this.front): ArchDestination | null {
-    const next = this.selection(front), pictured = this.viewFor(front)?.pictured
-    return pictured && pictured.recipe === next?.recipe ? pictured : next
+    return this.arch ? this.destinations[front ? 0 : 1] ?? null : null
+  }
+
+  reserve(held: ArchDestination | null): void {
+    for (const [recipe, preview] of this.publicViews) preview.reserve(recipe === held?.recipe)
   }
 
   /** Another player's vehicle has left this world through the arch, at `at`: the opening shimmers there once. */
@@ -247,7 +248,8 @@ export class WorldArch implements System {
    */
   farSite(front = this.front): ArchSite | null {
     const view = this.viewFor(front)
-    if (view?.pictured?.recipe !== this.destination(front)?.recipe) return null
+    const seat = this.destination(front)
+    if (!seat || view?.pictured?.recipe !== seat.recipe || view.pictured.seed !== seat.seed) return null
     const site = view?.picturedSite ?? null
     return site?.pose.p.some(v => v !== 0) ? site : null
   }
@@ -768,6 +770,19 @@ export class WorldArch implements System {
     this.removeShared()
   }
 
+  private neighbours() {
+    const destinations = archDestinations(this.options.world().recipe, this.options.home?.(), this.options.groupRecipe?.())
+    return { destinations, key: JSON.stringify([!!this.options.publicPreviews?.(), destinations]) }
+  }
+
+  /** A welcome or recovery need not bring new terrain. Only changed exits need new signs. */
+  roomKnown(): void {
+    if (!this.arch || this.awaitingGround || this.neighbours().key === this.orbit) return
+    this.game.quality.preparePostChange('Updating the world arch', () => {
+      if (this.arch && !this.awaitingGround && this.neighbours().key !== this.orbit) this.rebuild()
+    })
+  }
+
   /** Find the site and build what stands on it, or remove everything when there is none. */
   private rebuild(): void {
     if (this.disposed) return
@@ -782,7 +797,9 @@ export class WorldArch implements System {
     }
     const world = this.options.world()
     // The way back to a private home shows that home's own world.
-    this.destinations = archDestinations(world.recipe, this.options.home?.() ?? null, this.options.groupRecipe?.())
+    const { destinations, key } = this.neighbours()
+    this.orbit = key
+    this.destinations = destinations
     liquidsAhead.water = liquidsAhead.lava = true
     liquidsAhead.mire = this.destinations.some(d => d.recipe === 'swamp')
 
@@ -859,7 +876,7 @@ export class WorldArch implements System {
       if (!preview) {
         preview = new ArchPreviews(seats, planet => {
           this.destinations[i] = planet
-          this.viewFor(front)?.offerPlanet(planet, this.crossingIn)
+          this.viewFor(front)?.setDestination(planet)
         })
         this.publicViews.set(destination.recipe, preview)
       }
@@ -909,5 +926,6 @@ export class WorldArch implements System {
     this.material = null
     this.turn = null
     this.destinations = []
+    this.orbit = ''
   }
 }

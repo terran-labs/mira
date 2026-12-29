@@ -376,9 +376,7 @@ export class ArchTransit {
   }
 
   private approach(next: ArchDestination | null, now: number): void {
-    if (this.warm && (now - this.assignedAt >= ROOM_LEASE_MS || (next
-      ? next.recipe !== this.warm.recipe || next.preferredRoom !== this.warm.preferredRoom
-      : now - this.aimedAt >= TURN_AWAY_MS))) this.dropRoom()
+    if (this.warm && (next ? next.recipe !== this.warm.recipe : now - this.aimedAt >= TURN_AWAY_MS)) this.dropRoom()
     if (!next) return
     this.aimedAt = now
     if (this.warm || now - this.assignedAt < ROOM_LEASE_MS || !this.hooks.warmRoom) return
@@ -411,6 +409,7 @@ export class ArchTransit {
     // Warm only the way the car is driving. Keep the current choice while circling close to the plane.
     const [nx, , nz] = face.n, dx = t.x - arch.p[0], dz = t.z - arch.p[2]
     const now = this.hooks.now()
+    if (this.warm && now - this.assignedAt >= ROOM_LEASE_MS) this.dropRoom()
     if (Math.hypot(dx, t.y - arch.p[1], dz) >= ARCH_PREPARE_RANGE) this.dropRoom()
     else {
       const next = nx * v.x + nz * v.z < 0 ? this.hooks.destination(front) : null

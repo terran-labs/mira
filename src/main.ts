@@ -115,7 +115,7 @@ import { FirstWorld } from './world/terrain/firstWorld'
 import { EntryWorld } from './core/entryWorld'
 import { FirstVisit } from './core/firstVisit'
 // World arch (#993): the crossing.
-import { archDestinationRoom, archGroupRecipe, archHomeWorld, exitingArch, inArchDoorway } from './world/arch/archCrossing'
+import { archDestinationRoom, archGroupRecipe, archHomeWorld, archRoomName, exitingArch, inArchDoorway } from './world/arch/archCrossing'
 import { archHour } from './world/arch/archClock'
 import { archWorldSea, archWorldSettings } from './world/arch/archGround'
 import { ARCH_DRIVE_SLICE_MS, ARCH_HOLD_SLICE_MS, ArchTransit, keepPicks, withoutVeil } from './world/arch/archTransit'
@@ -1045,6 +1045,7 @@ async function main(): Promise<void> {
     entry.firstVisit = undefined
     joinedRoom = target.room
     archLink.join(target.recipe === null, shell.enteringSavedWorld)
+    archSlot.arch?.roomKnown()
     if (!appliedPreset && freshTime !== undefined && Number.isFinite(freshTime)) {
       params.set('sun.timeOfDay', wrapHour(freshTime), 'preset')
     }
@@ -1087,6 +1088,7 @@ async function main(): Promise<void> {
       meetFallbackRoom: linkStart.asks && !query.has('room') && linkStart.card ? publicRoomFor(linkStart.card) : undefined,
       onPublicRoomRecovery: next => {
         joinedRoom = recoveredRoom = next
+        archSlot.arch?.roomKnown()
         lobbyAddress.showPlay(next, createdPublicRoom(next) ? encodeWorld() : undefined)
         sessionResume?.resetForWorldSwitch(lobbyAddress.playURL().search)
       },
@@ -1101,6 +1103,7 @@ async function main(): Promise<void> {
       onWelcome: (movedTo, roomEntry) => {
         archTransit?.welcome(enteredWorld, roomEntry)
         archLink.welcome()
+        archSlot.arch?.roomKnown()
         if (joinedRoom && (proposeAlpineCreation || createdPublicRoom(joinedRoom)?.recipeId === 'alpine')) {
           // Welcome carries the established room's version, even when an old invite omitted it.
           lobbyAddress.showPlay(joinedRoom, encodeWorld())
@@ -1339,16 +1342,17 @@ async function main(): Promise<void> {
     archHome && archHomeDay && archHome.recipe === destination.recipe && archHome.seed === destination.seed
       ? hourAt(archHomeDay.hour, archHomeDay.epoch, archHomeDay.length, dayNow())
       : archHour(destination, dayNow())
+  const ringRoom = () => archRoomName(joinedRoom, saved?.room, shell.room || roomFromQuery(query))
   const archHomeNow = (): ArchHome | null =>
-    joinedRoom ? archHomeWorld<ArchHome>(joinedRoom, { recipe: currentPlanet().id, seed: worldSeed.value, nameSeed: worldNameSeed.value, spaceBases: worldSpaceBases.value }, archHome) : null
+    ringRoom() ? archHomeWorld<ArchHome>(ringRoom(), { recipe: currentPlanet().id, seed: worldSeed.value, nameSeed: worldNameSeed.value, spaceBases: worldSpaceBases.value }, archHome) : null
   // The arch itself: the monolith, its far view and which world it shows. With `world.arch` off there is none.
   archSlot.make = ({ WorldArch }) => new WorldArch({
     game, terrain,
     world: () => ({ recipe: currentPlanet().id, name: currentWorldName(), seed: worldSeed.value }),
     home: archHomeNow,
-    groupRecipe: () => archGroupRecipe(joinedRoom ?? saved?.room ?? ''),
+    groupRecipe: () => archGroupRecipe(ringRoom()),
     publicPreviews: () => {
-      const room = joinedRoom ?? saved?.room
+      const room = ringRoom()
       if (!room || !(isDefaultRoom(room) || exactPublicRoom(room))) return undefined
       return archSeats ??= new ArchSeats(previews, loadSavedPublicSeat, forgetPublicSeat)
     },
@@ -1396,9 +1400,11 @@ async function main(): Promise<void> {
     pictureSite: front => archSlot.arch?.pictureSite(front) ?? null,
     warmRoom: destination => {
       const room = archRoom(destination)
-      return joined && sessionNetwork?.connected === true && !!room && preconnectRoom(room, false, destination.preferredRoom ?? null)
+      if (!joined || !sessionNetwork?.connected || !room || !preconnectRoom(room, false, destination.preferredRoom ?? null)) return false
+      archSlot.arch?.reserve(destination)
+      return true
     },
-    dropRoom: closePreconnectedSocket,
+    dropRoom: () => { closePreconnectedSocket(); archSlot.arch?.reserve(null) },
     prepare: destination => {
       // The far ground's heights, off the main thread, ahead of the crossing: from the settings the
       // switch below leaves in the registry, or the rebuild would not find them (archGround.ts).

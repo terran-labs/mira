@@ -17,7 +17,7 @@ it('returns to friends in Alpine 2 while the camera still sees the front of the 
   const seats = new ArchSeats(new PublicPreviews(() => ({ seed: 11, nameSeed: 12 })), () => null)
   seats.remember('alpine', 'public-alpine#2', home, 1)
   const destinations = archDestinations('archipelago')
-  const view = () => ({ offerPlanet() {} })
+  const view = () => ({ setDestination() {} })
   const ring = Object.assign(Object.create(WorldArch.prototype), {
     arch: {}, front: true, destinations, options: { publicPreviews: () => seats },
     publicViews: new Map(), view: view(), other: view(),
@@ -119,7 +119,13 @@ it('shows and asks for the first free public slot when a seat is full or has emp
       })) }],
     }))
     view.select('ice')
+    const holding = preferred === second && counts[1] === 8 && wanted === 1
+    if (holding) view.reserve(true)
     await vi.advanceTimersByTimeAsync(0)
+    if (holding) {
+      expect(shown.at(-1)).toMatchObject({ preferredRoom: second, seed: 21 })
+      view.reserve(false)
+    }
     const pictured = shown.at(-1)!, room = wanted === 1 ? base : base + '#' + wanted
     expect(pictured).toEqual({ recipe: 'ice', seed: 9 + wanted, nameSeed: 19 + wanted, preferredRoom: room })
     expect(new URL(roomWsUrl(base, pictured.preferredRoom)).searchParams.get('prefer')).toBe(room)

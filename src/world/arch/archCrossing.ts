@@ -316,6 +316,11 @@ const ARCH_ROOM_RE = /^(.+)__([0-9a-z])([0-9a-z])$/
 /** The server keeps 32 characters of a room name; four are the suffix. */
 const ARCH_GROUP_CHARS = 28
 
+/** A guest can see the ring before a saved session or a welcome names the room. */
+export function archRoomName(joined: string | undefined, saved: string | undefined, asked: string): string {
+  return joined ?? saved ?? asked
+}
+
 /** The room suffix keeps the group orbit intact even for a guest who has never been home. */
 export function archGroupRecipe(room: string): string | undefined {
   const reached = ARCH_ROOM_RE.exec(canonicalRoom(room))

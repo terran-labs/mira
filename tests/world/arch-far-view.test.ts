@@ -777,9 +777,11 @@ describe('world arch far light', () => {
 })
 
 describe('world arch far ground', () => {
-  it('drives to the planet still on show until the replacement ground takes its place', () => {
-    const first = { recipe: 'moon', seed: 7, nameSeed: 20 }, next = { recipe: 'moon', seed: 8, nameSeed: 21, preferredRoom: 'public-moon#2' }
-    const view = new FarView({ renderer: stubRenderer(), tier: () => FAR_VIEW_LIVE, worker: false })
+  it('takes the free room immediately, keeping the picture only if the ground matches', () => {
+    const first = { recipe: 'moon', seed: 7, nameSeed: 20, preferredRoom: 'public-moon#2' }
+    const next = { recipe: 'moon', seed: 8, nameSeed: 21, preferredRoom: 'public-moon' }
+    const queue = new FarWorldQueue()
+    const view = new FarView({ renderer: stubRenderer(), tier: () => FAR_VIEW_LIVE, worker: false, queue })
     const destinations = [first]
     const arch = Object.assign(Object.create(WorldArch.prototype), { arch: {}, front: true, destinations, view }) as WorldArch
     const camera = new PerspectiveCamera(60, 1.6, 0.1, 5000), pose: PortalPose = { p: [0, 6.5, 0], n: [0, 0, 1], up: [0, 1, 0] }
@@ -789,34 +791,24 @@ describe('world arch far ground', () => {
       view.setDestination(first)
       for (let i = 0; i < 20_000 && !view.settled; i++) frame()
       expect(view.ready).toBe(true)
-      const ground = view.farPlants, site = arch.farSite()
-      // The directory answers after the driver has turned toward the ring.
+      const site = arch.farSite()
       view.crossingIn = 2
-      view.offerPlanet(next, view.crossingIn)
-      frame()
-      expect(view.ready).toBe(true)
-      expect(arch.destination()).toEqual(first)
-      // They turn away. The answer can now start a picture, but the old one still decides the drive.
-      view.crossingIn = null
-      frame()
-      expect(view.ready).toBe(false)
-      // The next picture may finish preparing while the driver is coming in again.
-      view.crossingIn = 1
-      for (let i = 0; i < 20_000 && !view.farSite; i++) frame()
-      expect(!!view.farSite).toBe(true)
-      for (let i = 0; i < 100; i++) frame()
-      expect(view.farPlants).toBe(ground)
-      expect(arch.destination()).toEqual(first)
-      view.crossingIn = null
-      for (let i = 0; i < 20_000 && view.farPlants === ground; i++) {
-        expect(arch.destination()).toEqual(first)
-        expect(arch.farSite()).toBe(site)
-        frame()
-      }
-      expect(view.ready).toBe(true)
+      view.setDestination(destinations[0] = next)
       expect(arch.destination()).toEqual(next)
-      expect(arch.farSite()).toBe(view.farSite)
-    } finally { view.dispose() }
+      expect(arch.farSite()).toBe(null)
+      expect(view.ready).toBe(false)
+      frame()
+      expect(view.pictured).toEqual(next)
+      expect(view.farPlants).toBe(null)
+      for (let i = 0; i < 20_000 && !view.ready; i++) frame()
+      expect(view.ready).toBe(true)
+      expect(arch.farSite()).not.toBe(site)
+      const ground = view.farPlants
+      view.setDestination(destinations[0] = { ...first, seed: next.seed })
+      expect(arch.destination()?.preferredRoom).toBe(first.preferredRoom)
+      expect(view.ready).toBe(true)
+      expect(view.farPlants).toBe(ground)
+    } finally { view.dispose(); queue.dispose() }
   })
 
   it('comes in under its own sun, whether its arch\'s place is handed in or found', () => {
