@@ -30,6 +30,8 @@ The round planet keeps its spherical terrain from the ground to orbit. Vehicles,
 
 ## 2. Sci-Fi Monoliths, Structures, and Ramps
 
+- **Stunt parks (#1534, prototype).** Give each world its own course and silhouette. The Moon alone has Perilune’s vertical loop. Two open trusses follow the outside of the span. Amber edges lead into the climb and groups of one, two or three chevrons distinguish the jump angles. White markings identify the landing strips. Keep the outer chords visible at every distance.
+
 - A monument rewards someone who lingers inside it. Its answer can lift the vehicle, shift its colours, reveal an X-ray view or call down lightning and thunder. Leave the player free to drive out (owner direction, 5 December 2026, #339).
 
 - **Designed edges and fractures (#751).** Give machined joints, panel breaks and deliberate fractures crisp edges with fine bevels where they catch the light. Keep the shaped profiles, dark basalt or obsidian plating, and restrained glowing inlays of monuments, ramps, pads and submerged ruins. The same grounded, photorealistic style applies to all constructed scenery.

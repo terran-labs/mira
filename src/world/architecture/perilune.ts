@@ -76,11 +76,40 @@ function pier(m: Builder, r: Section, ground: Ground, lod: SpaceBaseLod, shift =
   }
 }
 
+/** Two open trusses cradle the unsupported span. Their depth grows to the
+ * crown. Keep the outer chords at every distance so the silhouette holds. */
+function loopArch(m: Builder, rows: Section[], lod: SpaceBaseLod) {
+  const first = 64, last = rows.length-1-first
+  for (const side of [-1, 1]) {
+    const foot = (i: number) => offset(rows[i], side*(rows[i].half-1.4), -1.1)
+    const chord = (i: number) => {
+      const wave = Math.sin(Math.PI*(i-first)/(last-first))
+      return offset(rows[i], side*(rows[i].half-1.4+2*wave), -1.15-5.5*wave)
+    }
+    const step = lod === 3 ? 16 : 8
+    for (let i = first; i < last; i += step) {
+      const a = chord(i), b = chord(i+step)
+      m.addBeam(i%64 < 16 ? 'accent' : 'shell', a, b, .67, true)
+      if (lod < 2) {
+        const light = (j: number) => offset(rows[j], side*(rows[j].half+.34), -.46)
+        if (i%32 < 16) m.addBeam('glow', light(i), light(i+step), .15)
+      }
+    }
+    const bay = lod < 3 ? 16 : 32
+    for (let i = first; i < last; i += bay) {
+      const apex = chord(i+bay/2)
+      m.addBeam('shell', foot(i), apex, .32, true)
+      m.addBeam('shell', apex, foot(i+bay), .32, true)
+    }
+  }
+}
+
 /** Sweep an edged box girder. Paint bands replace the deck where they run,
  * keeping the entire top in one plane even at grazing angles. */
 function drawRibbon(m: Builder, road: Ribbon, lod: SpaceBaseLod, ground: Ground) {
   const { rows, id } = road
   const jump = id.startsWith('jump'), landing = id.startsWith('land'), loop = id === 'loop'
+  if (loop) loopArch(m, rows, lod)
   const half = rows[0].half
   const edge = half - 1.1
   const stride = [1, 2, 4, 8][lod]
@@ -122,7 +151,7 @@ function drawRibbon(m: Builder, road: Ribbon, lod: SpaceBaseLod, ground: Ground)
   if (lod < 3 && id !== 'apron') {
     const step = loop ? 24 : 8
     for (let i = 2; i+2 < rows.length; i += step) {
-      const a = rows[i], b = rows[i+1]
+      const a = rows[i], b = rows[i+(loop ? 4 : jump && i>=16 ? 2 : 1)]
       if (jump) {
         const count = a.centre[0] < -90 ? 3 : a.centre[0] < -60 ? 2 : 1
         for (let k = 0; k < count; k++) for (const side of [-1,1]) {
@@ -131,8 +160,16 @@ function drawRibbon(m: Builder, road: Ribbon, lod: SpaceBaseLod, ground: Ground)
             offset(b, x, .038), offset(b, x+side*.55, .038))
         }
       } else {
-        m.addQuad(loop || id === 'approach' ? 'accent' : 'shell', offset(a,-.22,.032), offset(a,.22,.032),
-          offset(b,.22,.032), offset(b,-.22,.032))
+        const mark = loop || id === 'approach' ? 'accent' : 'shell'
+        m.addQuad(mark, offset(a,-.30,.032), offset(a,.30,.032), offset(b,.30,.032), offset(b,-.30,.032))
+        if (landing && i%16 === 2) for (const side of [-1, 1]) {
+          // Paired touchdown marks, spaced roughly 64 m apart.
+          for (const x of [5, 6.4]) {
+            const mid = x*side
+            m.addQuad('shell', offset(a,mid-.35,.032), offset(a,mid+.35,.032),
+              offset(b,mid+.35,.032), offset(b,mid-.35,.032))
+          }
+        }
         if (lod < 2) for (const side of [-1,1]) {
           const x = side*(a.half-2.1), end = side*(b.half-2.1)
           m.addQuad('glow', offset(a,x-.13,.032), offset(a,x+.13,.032), offset(b,end+.13,.032), offset(b,end-.13,.032))

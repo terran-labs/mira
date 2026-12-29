@@ -63,6 +63,15 @@ async function run(line) {
       b.lodTriangleCounts(b.entries.indexOf(entry))
       const levels = entry.solidMeshes.map((m, lod) => ({ lod, triangles: m.geometry.index.count/3,
         vertices: m.geometry.attributes.position.count, draws: m.geometry.groups.length || 1, material: m.material.name }))
+      // Count calls for this camera separately from the shadow passes.
+      window.deckDraws = []
+      entry.solidMeshes.forEach((mesh,lod) => {
+        const draw = mesh.onBeforeRender
+        mesh.onBeforeRender = function (...args) {
+          if (args[2] === g.camera) window.deckDraws.push(lod)
+          draw.apply(this,args)
+        }
+      })
       const p = s.player
       const trace = window.trace = []
       const sample = () => {
@@ -87,10 +96,11 @@ async function run(line) {
     console.log(line, JSON.stringify({ ...setup, first:setup.first.length }))
     if (setup.initial.wheels < 2 || Math.abs(setup.initial.y) > 2) throw Error('Entry missed the road')
     async function shot(id, eye, target, fov) {
-      const { png, at, width, height } = await page.evaluate(async ({eye,target,fov}) => {
+      const { png, at, width, height, draws } = await page.evaluate(async ({eye,target,fov}) => {
         const c = window.mira.capture
         if (eye) window.view(eye, target, fov)
         for (let i=0; i<4; i++) c.step(0)
+        window.deckDraws.length = 0
         if (!c.step(0, { grab:true })) throw Error('Frame was not drawn')
         const frame = await c.frame()
         const canvas = document.createElement('canvas')
@@ -99,10 +109,10 @@ async function run(line) {
         canvas.height = height
         canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(frame.pixels),width,height),0,0)
         if (eye) window.view()
-        return { png:canvas.toDataURL('image/png').split(',')[1], width, height, at:window.sample() }
+        return { png:canvas.toDataURL('image/png').split(',')[1], width, height, draws:window.deckDraws, at:window.sample() }
       }, {eye,target,fov})
       await writeFile(join(out, id+'.png'), Buffer.from(png, 'base64'))
-      frames.push({id,at,width,height})
+      frames.push({id,at,width,height,draws})
     }
     if (line === 'loop') {
       await shot('hero', [-218,158,201], [21,-56,-3], 46)
@@ -123,7 +133,7 @@ async function run(line) {
       fired.add(id)
       await shot(id, ...args)
     }
-    let inverted = false, cleared = false, airborne = false
+    let inverted = false, cleared = false, airborne = false, landedAt
     for (let i=0; i<550; i++) {
       const a = await page.evaluate(({throttle, line}) => {
         const s = window.mira, input = s.game.input.external
@@ -147,14 +157,21 @@ async function run(line) {
           await once(line, eye, [a.x,a.y-1,a.z-1], 46)
           await once(line+'-wide', [a.x-23,a.y+18,a.z+28],[a.x,a.y-7,a.z], 47)
         }
-        if (airborne && a.wheels) { await once(line+'-touch'); cleared = Math.abs(a.x-start.x) < 13 && a.up > .65; break }
+        if (airborne && a.wheels && !landedAt) {
+          landedAt = a.tick
+          await once(line+'-touch')
+        }
+        if (landedAt && a.tick >= landedAt+50) {
+          cleared = Math.abs(a.x-start.x)<13 && a.z > -308 && a.up > .85 && a.y > -1
+          break
+        }
       } else if (line === 'bank') {
         if (Math.abs(a.bank) > .73 && a.wheels) {
           await once('bank')
           await once('bank-wide', [a.x-18,a.y+8,a.z+26], [a.x+5,a.y,a.z-6], 49)
         }
         if (a.x>120 && a.wheels) await once('bank-apex')
-        if (a.x>150 && a.z > -209 || a.z < -314) {
+        if ((a.x>150 && a.z > -209) || a.z < -314) {
           cleared = fired.has('bank-apex') && a.wheels>0 && Math.abs(a.x-208)<12
           break
         }
@@ -183,7 +200,7 @@ async function run(line) {
     const trace = data.trace
     gpu.push(...data.deviceErrors)
     const on = trace.findIndex(p => p.loop)
-    const section = on < 0 ? [] : trace.slice(on)
+    const section = on < 0 ? trace : trace.slice(on)
     const top = section.reduce((a,p) => !a || p.y>a.y ? p : a, null)
     const report = {line, cleared, inverted, throttle, errors, gpu, frames, setup, samples:trace.length, entry:section[0], top,
       final:trace.at(-1), grounded:section.filter(p=>p.wheels>0).length, section:section.length,
