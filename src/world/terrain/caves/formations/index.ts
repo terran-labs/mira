@@ -9,7 +9,8 @@ import type { CavernPlacement } from '../cavernShape'
 import type { WorkerCaves } from '../caveWorkerClient'
 import { isSubmergedCavern } from '../seaCaveLayout'
 import { buildFindGeometry, type CaveFind, type FindGeometryData } from '../caveFinds'
-import { mineralSpring } from '../mineralSpring'
+import { mineralSpring, wetSpring } from '../mineralSpring'
+import { registerAcrossWater, unregisterAcrossWater } from '../../../water/acrossSurface'
 import { WonderBuilder, paletteForCavern, type WonderLod } from './types'
 import { speleothemSteps } from './speleothems'
 import { HallArrival } from './hallArrival'
@@ -167,7 +168,9 @@ export class CavernWondersObject extends THREE.Group {
     this.level = lod
     const ready = host && plan.ready
     this.solid = ready?.solid
-    if (ready && host) this.restoreSand = shadeSand(host.geometry, ready.sand)
+    const dry = host && volume?.rock.springWet
+      ? wetSpring(host.geometry, volume.rock.springWet) : (sand: Float32Array) => sand
+    if (ready && host) this.restoreSand = shadeSand(host.geometry, dry(ready.sand))
     const builder = made?.builder ?? new WonderBuilder()
     const local = ready ? undefined : made?.local ?? buildCavernWondersGeometry(plan, lod, builder)
     this.hangingRoots = ready?.hangingRoots ?? builder.hangingRoots
@@ -194,6 +197,7 @@ export class CavernWondersObject extends THREE.Group {
     const g = finds.length ? buildFindGeometry(finds, lod === 0 ? 0 : 1, host ? undefined : local) : host ? null : local
     if (volume && plan.placement.mineralPool) {
       this.spring = mineralSpring(plan.placement, volume)
+      registerAcrossWater(this.spring, 'above')
       this.add(this.spring)
     }
     this.triangles = (g?.triangles ?? 0) + (host ? stoneTris : 0)
@@ -208,7 +212,7 @@ export class CavernWondersObject extends THREE.Group {
         const old = mesh.geometry
         this.solid = stone.solid
         this.restoreSand?.()
-        this.restoreSand = shadeSand(host.geometry, stone.sand)
+        this.restoreSand = shadeSand(host.geometry, dry(stone.sand))
         if (this.world) this.attachStone(this.world, this.tileX, this.tileZ)
         mesh.name = `cavern-dripstone-lod${stone.lod}`
         mesh.geometry = geometryOf(stone, mesh.name)
@@ -254,6 +258,7 @@ export class CavernWondersObject extends THREE.Group {
     this.hall?.dispose()
     this.restoreSand?.()
     this.restoreSand = undefined
+    if (this.spring) unregisterAcrossWater(this.spring)
     this.spring?.geometry.dispose()
     for (const m of this.levelMeshes) m.geometry.dispose()
   }

@@ -36,7 +36,7 @@ import type { HeightSampler } from '../sampler'
 import { worldSpringCaveGlow } from '../springCaveLayout'
 import { smoothstep } from '../noise'
 import { shapeYetiVault } from './yetiVault'
-import { type CavernPlacement, isVolcanoChamber, toLocal } from './cavernShape'
+import { type CavernPlacement, isVolcanoChamber, keepSpringSurface, toLocal } from './cavernShape'
 import { isSubmergedCavern } from './seaCaveLayout'
 import { type CavernVolume, type CavernVolumeStepper, buildCavernVolume, cavernVolumeSteps, createCavernVolumeStepper, nearestCavern, nearVoxel } from './cavernVolume'
 import type { WorkerCaves } from './caveWorkerClient'
@@ -1478,6 +1478,7 @@ export class Caverns implements System {
       if (entry) old.delete(entry)
       const still = entry && !waiting.has(entry) && cavernStands(entry.placement, c, data, changed)
       if (!still) redo.push({ entry, placement: c })
+      else if (c.mineralPool) keepSpringSurface(entry.placement, c)
     }
     for (const entry of old) { this.entries.splice(this.entries.indexOf(entry), 1); this.removeEntry(entry) }
     this.cancelRedo()

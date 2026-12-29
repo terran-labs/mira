@@ -637,6 +637,7 @@ export function planCaveFinds(data: TerrainData, c: CavernPlacement, volume: Cav
       if (ny < -0.55 && c.skylights?.some(sk => Math.hypot(local.s - sk.s, local.t - sk.t) <= sk.radius + 1.8)) continue
       if (finds.some(f => Math.hypot(f.x - x, f.y - y, f.z - z) < FIND_SPACING)) continue
       if (c.magmaPool && Math.hypot(x + c.centreX - c.magmaPool.x, z + c.centreZ - c.magmaPool.z) < c.magmaPool.radius + 3) continue
+      if (rock.springWet && c.mineralPool && Math.hypot(x + c.centreX - c.mineralPool.fallX, z + c.centreZ - c.mineralPool.fallZ) < c.mineralPool.radius + 3) continue
       const ci = (colourStart + k) % palette.length
       const size = family === 'cluster'
         ? (inCathedral ? 0.65 + rand() * 0.45 : 0.32 + rand() * 0.38)

@@ -47,6 +47,7 @@ type N = any
 export const KIND_LIGHT = 0
 export const KIND_SILK = 1
 export const KIND_MIRROR = 2
+export const KIND_POOL = 3
 
 /** How the glow worms look: what the plan is asked for, and what the shader is given. */
 export interface GlowWormLook extends GlowWormPlanLook {
@@ -256,11 +257,16 @@ export function createGlowWormMaterial(): THREE.MeshBasicNodeMaterial {
           const passes = mix(aux.mul(2).sub(cameraPosition.y), centre.y, before.div(before.add(deep)))
           const open = float(1).sub(smoothstep(lip.y.sub(0.4), lip.y.add(0.1), passes))
           // Ripples: the image wanders a little and is drawn out toward the eye.
-          const wander = sin(time.mul(1.1).add(seed.mul(60))).mul(hitDist.mul(0.0035))
+          const pool = kind.greaterThan(2.5)
+          const wander = sin(time.mul(1.1).add(seed.mul(60))).mul(hitDist.mul(pool.select(aNrm.x, float(0.0035))))
           const core = max(float(GLOW_WORM_CORE), path.mul(least)).min(path.mul(0.02)).toVar()
-          const local = hit.sub(centre).add(aPos).add(vec3(0, 0.04, 0)).add(side.mul(wander))
+          const local = hit.sub(centre).add(aPos).add(vec3(0, pool.select(float(0), float(0.04)), 0)).add(side.mul(wander))
           const stretch = glance.mul(1.2).add(1.1).toVar()
-          const lit = awake.mul(own).mul(fresnel).mul(open).mul(u.extra.z).mul(pow(float(GLOW_WORM_CORE).div(core).min(1), POINT_FADE)).div(stretch).toVar()
+          // For still water the shore fade is already in own. Keep the core's
+          // brightness as the ripple stretches. Give the faint reflections
+          // seen from the bank more weight without changing the sea caves.
+          const gain = pool.select(glance.mul(0.47).add(0.26), fresnel.mul(open).div(stretch))
+          const lit = awake.mul(own).mul(gain).mul(u.extra.z).mul(pow(float(GLOW_WORM_CORE).div(core).min(1), POINT_FADE)).toVar()
           const half = core.mul(glareSize(lit)).mul(nearer)
           out.xyz.assign(local.add(side.mul(corner.x).add(upward.mul(corner.y).mul(stretch)).mul(half.mul(2))))
           out.w.assign(lit)
