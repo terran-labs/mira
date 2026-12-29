@@ -1,3 +1,5 @@
+import { Color } from 'three/webgpu'
+import { MARS_COLORS } from '../../terrain/marsRegolith'
 import type { ColonyGeometry, Spill } from './paint'
 import { ARES_PALETTE } from '../aresRailhead'
 import type { ArchMaterialRole as Role, SpaceBasePlan } from '../grammar'
@@ -9,6 +11,7 @@ export type Detail = 'near' | 'middle' | 'far'
 type Builder = Parameters<BaseDetail>[0]
 const tau = 2 * Math.PI
 const storey = 3.2
+const sand = '#'+new Color(MARS_COLORS.basaltSand).lerp(new Color(MARS_COLORS.dustMantle),0.41).getHexString()
 
 export const landmarks: Record<ColonyLook, Point> = {
   glass: [-34,104,-58], canyon: [0,98,38], spokes: [0,151,0],
@@ -49,7 +52,28 @@ function buildingKit(m: Builder, ground: Ground, detail: Detail, spill: Spill[])
     }
     const bottom = Math.min(...samples) - 3
     const y = Math.round(Math.min(Math.max(...samples), ground(x,z)+5)) + 1 + lift
-    block('soil',x,bottom,z,w,y-bottom,d,angle)
+    // Recess the footing and run the lee slope into the unmodified terrain.
+    block('deck',x,bottom,z,w-0.9,y-bottom,d-0.9,angle)
+    const p = point(x,z,angle)
+    const segments = near ? 20 : 8
+    function drift(i: number) {
+      const a = (i+0.5)*tau/segments
+      const c = Math.cos(a), s = Math.sin(a)
+      const scale = 1/Math.max(Math.abs(c),Math.abs(s))
+      const u = (w/2-0.42)*c*scale, v = (d/2-0.42)*s*scale
+      const lee = 0.5+0.32*Math.sin(a*2+x)+0.18*Math.cos(a*5+z)
+      const spread = Math.min(1.1+lee*3,Math.max(0.4,Math.abs(x)-w/2-9.6))
+      const [i0,,j0] = p(u,0,v)
+      const [i1,,j1] = p(u+c*spread,0,v+s*spread)
+      const top = Math.min(y-0.06,ground(i0,j0)+0.48+lee*1.95)
+      return { crest: p(u,top,v), toe: [i1,ground(i1,j1)-0.32,j1] as Point }
+    }
+    let last = drift(segments-1)
+    for (let i=0;i<segments;i++) {
+      const next = drift(i)
+      m.addQuad('soil',last.crest,next.crest,next.toe,last.toe)
+      last = next
+    }
     return y
   }
 
@@ -89,7 +113,7 @@ function buildingKit(m: Builder, ground: Ground, detail: Detail, spill: Spill[])
 
     // Put the pressure door on the long face nearest a street.
     const [lx,lz] = spin(-angle,-x,-z)
-    const front = Math.abs(lx)>Math.abs(lz) ? lx>0 ? 1 : 3 : lz>0 ? 0 : 2
+    const front = angle===0 && z>50 ? 0 : Math.abs(lx)>Math.abs(lz) ? lx>0 ? 1 : 3 : lz>0 ? 0 : 2
     for (let side=0;side<4;side++) {
       const half = (side%2 ? d : w)/2-radius
       const edge = (side%2 ? w : d)/2
@@ -108,7 +132,7 @@ function buildingKit(m: Builder, ground: Ground, detail: Detail, spill: Spill[])
         const row = (key+side*7+floor*13)%17
         const bottom = floor*storey, top = Math.min(bottom+storey,h-roll)
         const door = entry && floor===0
-        const blind = !door && !garden && (row===1 || (face===2 && row%3!==1))
+        const blind = !door && !garden && ((row===1 && floor>0) || (face===2 && row%3!==1))
         if (blind) {
           if (near) panel(wall,-half,half,bottom,top,0,true)
           continue
@@ -142,6 +166,12 @@ function buildingKit(m: Builder, ground: Ground, detail: Detail, spill: Spill[])
           const yaw = angle+side*tau/4
           block('trim',awning[0],awning[1],awning[2],3.1,0.15,1.48,yaw)
           block('accent',awning[0],y-0.16,awning[2],3.5,0.22,1.6,yaw)
+          const [sx,,sz] = along(0,0,1.7)
+          const steps = Math.min(9,Math.ceil((y-ground(sx,sz))/0.24))
+          for (let j=0;j<steps;j++) {
+            const [u,h,v] = along(0,-0.24*(j+1),1.61+0.34*j)
+            block('deck',u,h-0.08,v,2.1,0.28,0.37,yaw)
+          }
           m.addBeam('glow',along(-1.1,high-0.05,1.24),along(1.1,high-0.05,1.24),0.068)
           for (const s of [-1,1]) m.addBeam('accent',along(1.34*s,1.55),along(1.34*s,high,1.31),0.075)
           continue
@@ -356,7 +386,7 @@ function canyonCity({ m,block,terrace,homes,canopy,court,ground,near }: Kit, cli
       homes(x,y,z,w-0.35,12.6,floors,a)
       const [u,v] = spin(a,0,radius-4.4)
       court(u,y+floors*storey,v,2.6)
-      if (near) {
+      if (near && j===2) {
         const p = point(x,z,a)
         for (let k=0;k<12;k++) {
           const [u,h,v] = p(w/2-1,y-k*0.24,-6-k*0.35)
@@ -537,7 +567,7 @@ export function colonyStudy(look: ColonyLook, ground: Ground, cliffAngle = Math.
   const plan: SpaceBasePlan = {
     archetype: 'ares-railhead', title: look, subtitle: '', seed: 1409, primitives: colonyRoads(ground,look === 'spokes'),
     palette: { ...ARES_PALETTE, shell: '#f3eee7', deck: '#74696a', trim: '#233846', accent: '#b3bcc3',
-      soil: '#955e43', foliage: '#477c48', glow: '#ffc57a', blossom: '#ffa875' },
+      soil: sand, foliage: '#477c48', glow: '#ffc57a', blossom: '#ffa875' },
     footprintRadius: 208, scaleVehiclePose: { x: 0, y: 0, z: 67, yaw: 0 },
   }
   const lod = detail === 'near' ? 1 : detail === 'middle' ? 2 : 3
@@ -551,7 +581,7 @@ export function colonyStudy(look: ColonyLook, ground: Ground, cliffAngle = Math.
     outskirts(kit,byRailhead,look === 'canyon' ? cliffAngle : undefined)
     lamps(kit,plan)
     if (kit.near) carts(kit)
-    for (const patch of spill) m.addQuad('accent',...patch)
+    for (const patch of spill) m.addQuad('accent',...patch,true)
   })
   return { ...built, spillQuads: spill.length }
 }
