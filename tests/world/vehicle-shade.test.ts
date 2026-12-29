@@ -153,6 +153,78 @@ it('widens and softens in flight, fades at the edge, and stretches away from the
   expect(low.right).toBeCloseTo(down.right)
 })
 
+it('draws each contact independently, including six wheels, no wheels and a rolling shell', () => {
+  const v = car()
+  const wheels = Array.from({ length: 6 }, (_, i) => ({
+    x: i % 2 ? .9 : -.9, z: Math.floor(i / 2) - 1, y: -.6, radius: .4, width: .3, rimSpeed: 0,
+  }))
+  let anchors = wheels.slice(0, 0)
+  v.getWaterWheels = () => anchors
+  setup([v])
+  const g = shade.mesh.geometry
+  function count() { shade.renderUpdate(); return g.drawRange.count }
+  const body = count()
+  anchors = wheels.slice(0, 2)
+  const spot = (count() - body) / 2
+  expect(spot).toBeGreaterThan(0)
+  anchors = wheels
+  expect(count()).toBe(body + 6 * spot)
+  const colors = g.getAttribute('color')
+  const first = g.index!.getX(g.drawRange.start + body)
+  const full = colors.getW(first)
+  expect(full).toBeGreaterThan(0)
+  wheels[0].y += .075
+  expect(count()).toBe(body + 6 * spot)
+  expect(colors.getW(first)).toBeLessThan(full)
+  wheels[0].y += .1
+  expect(count()).toBe(body + 5 * spot)
+  v.zorb = { radius: 2, offset: new Vector3(0, 1, 0) }
+  expect(count()).toBe(body + spot)
+  const shell = colors.getW(g.index!.getX(g.drawRange.start))
+  expect(shell + (1 - shell) * colors.getW(first)).toBeCloseTo(vehicleGroundShade.value)
+  v.object.position.x = 44
+  expect(count()).toBe(body)
+})
+
+it('uses each tyre normal without extra height probes and supplies only the missing darkness', () => {
+  const v = car()
+  const wheels = [-1, 1].map(x => ({ x, z: 0, y: -.6, radius: .4, width: .3, rimSpeed: 0 }))
+  const hits = wheels.map(w => ({ point: new Vector3(w.x, 0, 0), normal: new Vector3(-w.x / 4, 1, 0).normalize(), grounded: true, slip: 0 }))
+  v.getWheelEffects = () => hits
+  let probes = 0
+  setup([v], { renderHeightAt: () => { probes++; return 0 } })
+  shade.renderUpdate()
+  const g = shade.mesh.geometry, n = g.drawRange.count, baseProbes = probes
+  v.getWaterWheels = () => wheels
+  probes = 0
+  shade.renderUpdate()
+  expect(probes).toBe(baseProbes)
+  const index = g.index!, p = g.getAttribute('position'), c = g.getAttribute('color')
+  const first = g.drawRange.start + n
+  const step = (g.drawRange.count - n) / wheels.length
+  expect(step).toBeGreaterThan(0)
+  for (const [i, w] of wheels.entries()) {
+    const center = index.getX(first + i * step)
+    for (let j = 0; j < step; j++) {
+      const point = index.getX(first + i * step + j)
+      expect(p.getY(point) - p.getY(center)).toBeCloseTo((p.getX(point) - w.x) * w.x / 4)
+      if (point !== center) expect(c.getW(point)).toBe(0)
+    }
+    // Along the side spoke, read body opacity from the surrounding ring vertices.
+    const sides = new Set<number>()
+    for (let j = 0; j < n; j++) {
+      const k = index.getX(g.drawRange.start + j)
+      if (Math.abs(p.getZ(k)) < .001 && p.getX(k) * w.x > 0) sides.add(k)
+    }
+    const sorted = [...sides].sort((a, b) => Math.abs(p.getX(a)) - Math.abs(p.getX(b)))
+    const end = sorted.findIndex(j => Math.abs(p.getX(j)) >= Math.abs(w.x))
+    const a = sorted[end - 1], b = sorted[end]
+    const t = (w.x - p.getX(a)) / (p.getX(b) - p.getX(a))
+    const under = c.getW(a) * (1 - t) + c.getW(b) * t
+    expect(under + (1 - under) * c.getW(center)).toBeCloseTo(vehicleGroundShade.value)
+  }
+})
+
 it('reuses high remote flight probes and resamples on landing at a new place', () => {
   const v = car()
   v.isLocal = false
