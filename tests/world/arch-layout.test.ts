@@ -144,12 +144,17 @@ describe('world arch setting and destinations (#993)', () => {
     expect(worldArch.def.default).toBe(false)
   })
 
-  it('offers every other offered world once, never the world it stands on, in a stable order', () => {
+  it('takes one lap in lobby order and leads home on turning round at every stop', () => {
+    let here = offered[0]
     for (const id of offered) {
-      const list = archDestinations(id)
-      expect(list.map(d => d.recipe)).toEqual(offered.filter(o => o !== id))
-      for (const d of list) expect(d.seed).toBe(canonicalSeed(d.recipe))
+      expect(here).toBe(id)
+      const [next, previous] = archDestinations(here)
+      expect(archDestinations(next.recipe)[1].recipe).toBe(here)
+      expect(archDestinations(previous.recipe)[0].recipe).toBe(here)
+      for (const d of [next, previous]) expect(d.seed).toBe(canonicalSeed(d.recipe))
+      here = next.recipe
     }
+    expect(here).toBe(offered[0])
     // The way back to a private world shows that world: its seed, in the same place in the list.
     const back = archDestinations('desert', { recipe: 'alpine', seed: 4242 })
     expect(back.map(d => d.recipe)).toEqual(archDestinations('desert').map(d => d.recipe))

@@ -61,27 +61,16 @@ function realRecipe(id: string): string {
   return resolved
 }
 
-/**
- * Every other world a public arch can lead to, in the recipes' own order (stable across
- * releases: `RECIPE_IDS` never reorders), each at its canonical public seed.
- *
- * `home` is the world a player crossed from, when it is not a public one (a private room has
- * its own seed): the entry of that kind then carries the home world's seed, so the picture in
- * the opening and the ground prepared for the way back are the world they return to.
- *
- * The list is the worlds the lobby offers (`LOBBY_ORBIT_HIDDEN` holds the retired and the
- * withheld ones), so an arch never leads somewhere a player could not otherwise choose.
- */
+/** Front goes forward in lobby order, back goes back. With no starting world list the whole orbit. */
 export function archDestinations(currentRecipe: string | null | undefined, home?: ArchDestination | null): ArchDestination[] {
-  const here = currentRecipe ? realRecipe(currentRecipe) : ''
-  const homeRecipe = home ? realRecipe(home.recipe) : ''
-  const out: ArchDestination[] = []
-  for (const planet of PLANETS) {
-    if (LOBBY_ORBIT_HIDDEN.has(planet.id) || planet.id === here) continue
-    // The way back shows the world the player left, not the public one of the same kind.
-    if (planet.id === homeRecipe && home && Number.isFinite(home.seed)) {
-      out.push({ ...home, recipe: planet.id })
-    } else out.push({ recipe: planet.id, seed: canonicalSeed(planet.id) })
-  }
-  return out
+  const homeRecipe = home && realRecipe(home.recipe)
+  const world = (recipe: string): ArchDestination => home && recipe === homeRecipe && Number.isFinite(home.seed)
+    ? { ...home, recipe } : { recipe, seed: canonicalSeed(recipe) }
+  const offered = PLANETS.filter(p => !LOBBY_ORBIT_HIDDEN.has(p.id))
+  if (!currentRecipe) return offered.map(p => world(p.id))
+  // A retired world still has a place between its neighbours in the full list.
+  const here = PLANETS.findIndex(p => p.id === currentRecipe || p.id === planetById(currentRecipe)?.id)
+  const next = PLANETS.slice(here + 1).find(p => !LOBBY_ORBIT_HIDDEN.has(p.id)) ?? offered[0]
+  const previous = PLANETS.slice(0, Math.max(0, here)).reverse().find(p => !LOBBY_ORBIT_HIDDEN.has(p.id)) ?? offered[offered.length - 1]
+  return [world(next.id), world(previous.id)]
 }

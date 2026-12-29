@@ -39,7 +39,6 @@ import {
   archRingGap,
   type ArchCarry,
   type ArchDestination,
-  type ArchStepPlate,
   type PortalPose,
   type Vec3Tuple,
 } from './contract'
@@ -304,45 +303,6 @@ export function applyCarry(
   }
   if (!finite3(out.pos) || !finiteQ(out.rot) || !finite3(out.linvel) || !finite3(out.angvel)) return null
   return out
-}
-
-/** How far above a plate a body still counts as passing over it, metres. */
-const PLATE_REACH = 4
-/** A plate re-arms once the body is this many radii away, so resting on its edge steps once. */
-const PLATE_REARM = 1.25
-
-/**
- * The two floor plates that step the destination. `update` returns a plate's direction on the
- * step a body comes over it and 0 otherwise, so one pass steps once however long it takes; the
- * plate arms again when the body has left it.
- */
-export function createPlateStepper(plates: readonly ArchStepPlate[]): {
-  update(arch: PortalPose, pos: Vec3Like): -1 | 0 | 1
-  reset(): void
-} {
-  const over = plates.map(() => false)
-  return {
-    update(arch, pos) {
-      if (!finite3(pos)) return 0
-      const f = orthonormalPortalFrame(arch.n, arch.up)
-      const p = toFrame(f, [pos.x - arch.p[0], pos.y - arch.p[1], pos.z - arch.p[2]])
-      let stepped: -1 | 0 | 1 = 0
-      for (let i = 0; i < plates.length; i++) {
-        const plate = plates[i]
-        const flat = Math.hypot(p[0] - plate.centre[0], p[2] - plate.centre[2])
-        const above = p[1] - plate.centre[1]
-        const on = flat <= plate.radius && above >= -1 && above <= PLATE_REACH
-        if (on && !over[i]) {
-          over[i] = true
-          if (stepped === 0) stepped = plate.dir
-        } else if (over[i] && (flat > plate.radius * PLATE_REARM || above > PLATE_REACH * PLATE_REARM)) {
-          over[i] = false
-        }
-      }
-      return stepped
-    },
-    reset() { over.fill(false) },
-  }
 }
 
 /** A recipe as one character in a room name, from its fixed place in `RECIPE_IDS` (never reordered). */

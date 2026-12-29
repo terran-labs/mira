@@ -750,7 +750,7 @@ describe('world arch far ground', () => {
     const first = { recipe: 'moon', seed: 7, nameSeed: 20 }, next = { recipe: 'moon', seed: 8, nameSeed: 21, preferredRoom: 'public-moon#2' }
     const view = new FarView({ renderer: stubRenderer(), tier: () => FAR_VIEW_LIVE, worker: false })
     const destinations = [first]
-    const arch = Object.assign(Object.create(WorldArch.prototype), { arch: {}, here: 'ice', shown: 0, destinations, view }) as WorldArch
+    const arch = Object.assign(Object.create(WorldArch.prototype), { arch: {}, front: true, destinations, view }) as WorldArch
     const camera = new PerspectiveCamera(60, 1.6, 0.1, 5000), pose: PortalPose = { p: [0, 6.5, 0], n: [0, 0, 1], up: [0, 1, 0] }
     camera.position.set(0, 3, 9); camera.updateMatrixWorld()
     const frame = () => view.update(camera, pose, 1 / 60)

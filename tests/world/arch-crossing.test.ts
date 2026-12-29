@@ -16,7 +16,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
 import {
-  applyCarry, archDestinationRoom, archHomeWorld, archReach, archSideOf, captureCarry, checkArchCrossing, createPlateStepper, inArchDoorway, secondsToArch,
+  applyCarry, archDestinationRoom, archHomeWorld, archReach, archSideOf, captureCarry, checkArchCrossing, inArchDoorway, secondsToArch,
 } from '../../src/world/arch/archCrossing'
 import { createWorldEntry, seatAfterRebuild } from '../../src/core/worldEntry'
 import { RoomBuild } from '../../src/build/roomBuild'
@@ -197,32 +197,6 @@ describe('the carry', () => {
   })
 })
 
-describe('the floor plates', () => {
-  const plates = [
-    { dir: -1 as const, centre: [-5, -ARCH_OPENING_HEIGHT / 2, 12] as [number, number, number], radius: 2 },
-    { dir: 1 as const, centre: [5, -ARCH_OPENING_HEIGHT / 2, 12] as [number, number, number], radius: 2 },
-  ]
-  it('step once per pass, and again on the next pass', () => {
-    const stepper = createPlateStepper(plates)
-    const steps: number[] = []
-    const drive = () => {
-      for (let z = 20; z >= 4; z -= 0.25) steps.push(stepper.update(NEAR, { x: 5, y: 0.9, z }))
-    }
-    drive()
-    expect(steps.filter(s => s !== 0)).toEqual([1])
-    drive()
-    expect(steps.filter(s => s !== 0)).toEqual([1, 1])
-  })
-  it('do not step for a vehicle between them or parked on one', () => {
-    const stepper = createPlateStepper(plates)
-    let count = 0
-    for (let z = 20; z >= 4; z -= 0.25) if (stepper.update(NEAR, { x: 0, y: 0.9, z }) !== 0) count++
-    expect(count).toBe(0)
-    for (let i = 0; i < 200; i++) if (stepper.update(NEAR, { x: -5, y: 0.9, z: 12 }) !== 0) count++
-    expect(count).toBe(1)
-  })
-})
-
 describe('the doorway, for those left behind', () => {
   it('holds a vehicle about to cross from either side and not one elsewhere', () => {
     expect(inArchDoorway(NEAR, { x: 1, y: 1, z: 2 })).toBe(true)
@@ -264,14 +238,14 @@ describe('the room an arch leads to', () => {
     const home = { recipe: 'alpine', seed: 424242 }
     const leaving = archHomeWorld('friday-night', home, null)
     expect(leaving).toEqual(home)
-    const ice = archDestinationRoom('friday-night', 'alpine', 'ice')!.room
-    const onIce = archHomeWorld(ice, { recipe: 'ice', seed: 7 }, leaving)
-    expect(archDestinations('ice', onIce).find(d => d.recipe === 'alpine')!.seed).toBe(424242)
+    const tropic = archDestinationRoom('friday-night', 'alpine', 'archipelago')!.room
+    const onTropic = archHomeWorld(tropic, { recipe: 'archipelago', seed: 7 }, leaving)
+    expect(archDestinations('archipelago', onTropic).find(d => d.recipe === 'alpine')!.seed).toBe(424242)
     // Kept across a further crossing.
-    const desert = archDestinationRoom(ice, 'ice', 'desert')!.room
-    expect(archHomeWorld(desert, { recipe: 'desert', seed: 9 }, onIce)).toEqual(home)
+    const desert = archDestinationRoom(tropic, 'archipelago', 'desert')!.room
+    expect(archHomeWorld(desert, { recipe: 'desert', seed: 9 }, onTropic)).toEqual(home)
     // A home remembered from another group's kind is not this room's.
-    expect(archHomeWorld(ice, { recipe: 'ice', seed: 7 }, { recipe: 'desert', seed: 5 })).toBeNull()
+    expect(archHomeWorld(tropic, { recipe: 'archipelago', seed: 7 }, { recipe: 'desert', seed: 5 })).toBeNull()
     for (const room of ['lobby', 'public-alpine', 'public-alpine#3']) {
       expect(archHomeWorld(room, home, leaving)).toBeNull()
     }
@@ -281,8 +255,7 @@ describe('the room an arch leads to', () => {
     // way in are thrown away for a second build while the driver waits.
     const before = params.snapshot('world')
     try {
-      const here = RECIPE_IDS.find(id => id !== 'alpine')!
-      for (const destination of [...archDestinations(here), ...archDestinations('alpine')]) {
+      for (const destination of archDestinations(null)) {
         const { spaceBases } = archWorldSettings(destination)
         // As `begin` in main.ts does it.
         applyPlanet(destination.recipe, destination.seed, { nameSeed: 0, source: 'preset', resetWorld: true, fresh: destination.recipe === 'alpine' })
@@ -296,8 +269,8 @@ describe('the room an arch leads to', () => {
   })
   it('takes a private home back to its own ground, not a public world\'s', () => {
     const home = { recipe: 'desert', seed: 424242, nameSeed: 909, spaceBases: 0 }
-    const kept = archHomeWorld<ArchDestination>(archDestinationRoom('friday-night', 'desert', 'ice')!.room, { recipe: 'ice', seed: 7, spaceBases: 2 }, home)
-    const back = archDestinations('ice', kept).find(d => d.recipe === home.recipe)!
+    const kept = archHomeWorld<ArchDestination>(archDestinationRoom('friday-night', 'desert', 'alpine')!.room, { recipe: 'alpine', seed: 7, spaceBases: 2 }, home)
+    const back = archDestinations('alpine', kept).find(d => d.recipe === home.recipe)!
     expect(back).toEqual(home)
     expect(archWorldSettings(back).spaceBases).toBe(0)
   })
@@ -359,6 +332,21 @@ describe('the sequence', () => {
     transit.postPhysics()
     return { state, transit, step }
   }
+
+  it('fills the camera with the world the vehicle enters, even from the opposite side', () => {
+    const sides = archDestinations('alpine')
+    for (const sign of [1, -1]) {
+      const seen: string[] = []
+      const r = rig({
+        destination: front => sides[front ? 0 : 1],
+        begin: d => { seen.push(d.recipe); return true },
+        fillView: (on, d, front) => { if (on) seen.push(d.recipe, sides[front ? 0 : 1].recipe) },
+      }, { pos: [1, 1, sign * 0.2], lin: [0, 0, -24 * sign] })
+      r.state.camera.makeTranslation(1, 4, -10 * sign)
+      r.step()
+      expect(seen).toEqual(Array(3).fill(sign > 0 ? 'archipelago' : 'desert'))
+    }
+  })
 
   it('carries a vehicle that drives through to the far arch, moving, and lets go', () => {
     const { state, transit, step } = rig()
@@ -1269,7 +1257,7 @@ describe('the hour on the far side', () => {
     const before = params.snapshot('world')
     const now = 1_700_000_123
     try {
-      for (const destination of [...archDestinations('ice'), ...archDestinations('alpine')]) {
+      for (const destination of archDestinations(null)) {
         const hour = archHour(destination, now)
         applyPlanet(destination.recipe, destination.seed, { nameSeed: 0, source: 'preset', resetWorld: true, fresh: destination.recipe === 'alpine', timeOfDay: hour })
         expect(sunTimeOfDay.value, destination.recipe).toBeCloseTo(hour, 1)

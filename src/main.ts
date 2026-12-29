@@ -1352,7 +1352,6 @@ async function main(): Promise<void> {
       return archSeats ??= new ArchSeats(previews, loadSavedPublicSeat, forgetPublicSeat)
     },
     hour: archHourNow,
-    prepare: destination => archTransit?.prepare(destination),
     vehicle: () => slot.current,
     playing: () => shell.playing && !shell.transitioning,
   })
@@ -1392,10 +1391,8 @@ async function main(): Promise<void> {
     now: () => performance.now(),
     vehicle: () => (shell.playing && !shell.transitioning && !shell.veiled ? slot.current : undefined),
     nearArch: () => archNear(slot.current.body.translation()),
-    destination: () => archSlot.arch?.destination() ?? null,
-    plates: () => archSlot.arch?.plates() ?? [],
-    pictureSite: () => archSlot.arch?.pictureSite() ?? null,
-    step: dir => archSlot.arch?.step(dir),
+    destination: front => archSlot.arch?.destination(front) ?? null,
+    pictureSite: front => archSlot.arch?.pictureSite(front) ?? null,
     prepare: destination => {
       const room = archRoom(destination)
       if (room) preconnectRoom(room, false, destination.preferredRoom ?? null)
@@ -1406,11 +1403,11 @@ async function main(): Promise<void> {
     },
     // The rooms share one server: while this room answers, the destination's can be reached.
     open: destination => joined && sessionNetwork?.connected === true && navigator.onLine !== false && archRoom(destination) !== null,
-    begin: destination => {
+    begin: (destination, front) => {
       const room = archRoom(destination)
       if (!joined || !sessionNetwork || !room) return false
       const nameSeed = destination.nameSeed ?? canonicalNameSeed(destination.recipe)
-      const settings = archWorldSettings(destination), found = archSlot.arch?.farSite()
+      const settings = archWorldSettings(destination), found = archSlot.arch?.farSite(front)
       // The far arch's place is known: the rebuild need not search for it again while the vehicle waits.
       if (found) (terrain as { offerWorldArch?: ProceduralTerrain['offerWorldArch'] }).offerWorldArch?.(destination.recipe, destination.seed, settings, archWorldSea(destination), found)
       const timeOfDay = archSlot.arch?.hourOf(destination)
