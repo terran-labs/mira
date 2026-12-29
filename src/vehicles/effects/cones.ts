@@ -23,6 +23,7 @@ import {
 } from 'three/tsl'
 import { GatedViewportDepthTexture, midPassCopyAllowed, midPassCopyNode } from '../../core/midPassCopy'
 import { addCurvePivots, applyCurve, writeCurvePivot } from '../../world/curve'
+import { skyAccessHere } from '../../world/terrain/caves/skyAccessNodes'
 import { defineParam } from '../../../shared/params'
 import { cameraInWaterNode } from '../../world/water/daylight'
 import { waterFieldParams } from '../../world/water/localSurface'
@@ -454,7 +455,7 @@ let cachedSpreadAngle = Number.NaN, cachedSpreadTan = 0
  * attribute): the lamp's wetness, and 1 where its beam meets the sea. Left out, nothing is clipped.
  * Returns the next free index.
  */
-export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: T.Object3D, points: readonly T.Object3D[], colour: T.Color, brightness: number, scratch: T.Matrix4, camera: T.Vector3 | undefined, pose: LampPose, lengths: readonly number[], water?: readonly number[], depths?: readonly number[]): number {
+export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: T.Object3D, points: readonly T.Object3D[], colour: T.Color, brightness: number, scratch: T.Matrix4, camera: T.Vector3 | undefined, pose: LampPose, lengths: readonly number[], water?: readonly number[], depths?: readonly number[], exposure = 1): number {
   const lampEye = mesh.geometry.getAttribute('lampEye') as T.InstancedBufferAttribute
   const lampWater = mesh.geometry.getAttribute('lampWater') as T.InstancedBufferAttribute | undefined
   const coneColour = mesh.geometry.getAttribute('coneColour') as T.InstancedBufferAttribute | undefined
@@ -519,7 +520,20 @@ export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: 
     writeCurvePivot(mesh.geometry, index, object.matrixWorld)
     // The underwater boost brightens what the lamp lights (its spot light), never its shaft (#732):
     // the cone takes the boost's spread and reach only; the shaft has its own control in the shader.
-    tmpColour.copy(colour).multiplyScalar(brightness * fade)
+    // The outdoor fog bank used to fill a sheltered hall with white light (#1521).
+    // Bound the cone's input before the shader's rim, end and water fades, all <= 1.
+    // This keeps the soft profile even at full haze. Only the dry shell changes.
+    let shaft = brightness
+    if (wet < 1 && fade > 0 && coneHandoff < 1) {
+      const sky = skyAccessHere(pe[12], pe[13], pe[14])
+      if (sky < 1) {
+        const sheltered = 1 - sky
+        const scatter = brightness * sky
+        const dim = scatter / (1 + sheltered * sheltered * scatter * CONE_GAIN * exposure / SHAFT_CAP)
+        shaft += (dim - brightness) * (1 - wet) * (1 - coneHandoff)
+      }
+    }
+    tmpColour.copy(colour).multiplyScalar(shaft * fade)
     coneColour?.setXYZW(index, tmpColour.r, tmpColour.g, tmpColour.b, length)
     // The same lamp for the dry-air froxel volume: submerged lamps never receive the underwater
     // scatter boost in air and taper cleanly to zero once beneath the water surface (#508).
