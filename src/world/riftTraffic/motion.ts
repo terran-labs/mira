@@ -115,13 +115,11 @@ export function traffic(lane:Lane,size:number,ground:Ground,now:number) {
       }
     }
     for(const other of trucks){
-      if(t===other)continue
+      if(t===other||other.parked)continue
       const ahead=mod(other.s-t.s,length)
-      if(!other.parked&&ahead<45)gap=Math.min(gap,ahead-9+other.speed**2/(2*brake))
-      const x=wrapDelta(p.x,other.pose.x,size),z=wrapDelta(p.z,other.pose.z,size)
-      const along=x*p.dx+z*p.dz
-      if(along<=0||along>25||Math.abs(x*p.dz-z*p.dx)>3.8)continue
-      if(other.parked || (ahead>45&&ahead<length-45&&other.id<t.id))gap=Math.min(gap,along-8)
+      if(ahead<45)gap=Math.min(gap,ahead-9+other.speed**2/(2*brake))
+      // The planner separates opposing lanes. A car on the other
+      // side of a hairpin is never the leader of this queue.
     }
     return gap
   }

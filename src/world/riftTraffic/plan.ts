@@ -11,7 +11,7 @@ import { structuralOccupancy } from '../terrain/sceneryOccupancy'
 import { hasMarsOceans } from '../terrain/settings'
 import type { TerrainOutcropping } from '../terrain/TerrainOutcroppings'
 import { destinations } from './sites'
-import { canonical, circuit, distance, offset, routes, type Point } from './tracks'
+import { canonical, distance, offset, routes, type Point } from './tracks'
 
 export interface TrafficPlan {
   town: Point
@@ -178,9 +178,8 @@ export function planTraffic(data: TerrainData, sea: number): TrafficPlan | undef
   for (const ahead of [56,72,40,-48,88,104,-72]) {
     const meet=canonical(offset(start,dx,dz,ahead,0),size)
     if (!clear(meet.x,meet.z,8)) continue
-    const line=routes(ground,meet,targets.town,targets.port,clear)
-    if (!line) continue
-    const route=circuit(line)
+    const route=routes(ground,meet,targets.town,targets.port,clear)
+    if (!route) continue
     if(!grade(data,ground,route.points,(x,z)=>occupied(x,z,6)||blocked(x,z,1)))continue
     return {...targets,solar:canonical(route.solar,size),points:route.points,portStop:route.port,townStop:route.town,rocks}
   }

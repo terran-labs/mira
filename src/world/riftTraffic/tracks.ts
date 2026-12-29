@@ -13,7 +13,7 @@ export function routes(ground: HeightSampler, start: Point, town: Point, port: P
   clear: (x: number, z: number, r: number) => boolean) {
   const {size} = ground.data
   const heap = new NodeHeap()
-  function path(to: Point, step: number, margin: number, used: Set<number>) {
+  function path(to: Point, step: number, margin: number, used: Set<number>, uphill: number) {
     const n = Math.round(size / step), half = size / 2
     const index = (x: number, z: number) => ((z+n)%n)*n + (x+n)%n
     const key = (p: Point) => index(Math.round((p.x+half)/step), Math.round((p.z+half)/step))
@@ -35,7 +35,13 @@ export function routes(ground: HeightSampler, start: Point, town: Point, port: P
         const points: Point[] = []
         for (let t=k; t!==-1; t=prev[t]) {
           points.push({ x:xAt(t),z:zAt(t) })
-          for (let v=-1;v<=1;v++) for(let u=-1;u<=1;u++) used.add(index(t%n+u, Math.floor(t/n)+v))
+          // The two departures may fan out at the meeting point, but
+          // cannot later cross or retrace one another through a pinch.
+          const exclusion=Math.ceil(14/step)
+          if (wrapDistance(xAt(t),zAt(t),start.x,start.z,size)>20) {
+            for(let v=-exclusion;v<=exclusion;v++)for(let u=-exclusion;u<=exclusion;u++)
+              used.add(index(t%n+u, Math.floor(t/n)+v))
+          }
         }
         return points.reverse()
       }
@@ -45,8 +51,8 @@ export function routes(ground: HeightSampler, start: Point, town: Point, port: P
         if (closed[b]) continue
         const run = (i*j ? 141 : 100)*step
         const rise = Math.abs(yAt(b)-y)
-        if (rise > run*.48) continue
-        const next = cost[k] + run + rise*2 + Math.max(0,rise*5-run)*6 + (used.has(b)?run*7:0)
+        if (rise > run*uphill || used.has(b)) continue
+        const next = cost[k] + run + rise*2 + Math.max(0,rise*5-run)*6
         if (next >= cost[b]) continue
         const x=xAt(b), z=zAt(b)
         if (!clear(x,z,margin)) { closed[b]=1; continue }
@@ -57,11 +63,11 @@ export function routes(ground: HeightSampler, start: Point, town: Point, port: P
       }
     }
   }
-  for (const [step,margin] of [[8,14],[8,10],[4,8],[4,6]]) {
+  for (const [step,margin,uphill] of [[8,14,.48],[8,10,.56],[8,10,.72],[4,8,.6]]) {
     const used = new Set<number>()
-    const a = path(town,step,margin,used)
+    const a = path(town,step,margin,used,uphill)
     if (!a) continue
-    const b = path(port,step,margin,used)
+    const b = path(port,step,margin,used,uphill)
     if (!b) continue
     const line = a.reverse().concat(b.slice(1))
     // Lift the path into a single image so bends at the seam stay local.
@@ -88,8 +94,41 @@ export function routes(ground: HeightSampler, start: Point, town: Point, port: P
         }
       }
     }
-    return smooth(result,2)
+    const centre=smooth(result,2)
+    const route=circuit(centre)
+    if(separated(route.points,size))return route
   }
+}
+
+// Compare the swept lanes in periodic cells. A convoy cannot negotiate
+// a crossing with its own tail on the timetable alone.
+function separated(path: Point[], size: number) {
+  const bins=new Map<number,Array<Point & {s:number}>>()
+  const n=Math.ceil(size/8), cell=size/n
+  const key=(x:number,z:number)=>((x%n+n)%n)+n*((z%n+n)%n)
+  const length=path.reduce((sum,p,i)=>sum+distance(p,path[(i+1)%path.length]),0)
+  let s=0
+  for(let i=0;i<path.length;i++){
+    const a=path[i],b=path[(i+1)%path.length],len=distance(a,b)
+    const count=Math.ceil(len/2)
+    for(let j=0;j<count;j++){
+      const x=a.x+(b.x-a.x)*j/count,z=a.z+(b.z-a.z)*j/count
+      const gx=Math.floor(x/cell),gz=Math.floor(z/cell)
+      for(let u=gx-1;u<=gx+1;u++)for(let v=gz-1;v<=gz+1;v++){
+        const bucket=bins.get(key(u,v))
+        if(!bucket)continue
+        for(const p of bucket){
+          if(s-p.s<9||length-s+p.s<9)continue
+          if(wrapDistance(x,z,p.x,p.z,size)<6.4)return false
+        }
+      }
+      const k=key(gx,gz)
+      if(!bins.has(k))bins.set(k,[])
+      bins.get(k)!.push({x,z,s})
+      s+=len/count
+    }
+  }
+  return true
 }
 
 function smooth(line: Point[], passes: number) {
