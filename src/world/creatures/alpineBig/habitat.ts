@@ -232,8 +232,9 @@ export function valley(ctx: Habitat, includeBears: boolean) {
       if (!safe(tree, 3, water) || (bank && dist2(tree, home) < 18 * 18)) continue
       const open = (p: Point, gap = 0) => crowns.candidates(p.x, p.z).every(n =>
         (!gap && n.x === tree.x && n.z === tree.z) || dist2(p, n) >= (n.radius + gap) ** 2)
+      const planted = data.archTreeRows ? data.archTreeRows[i / TREE_STRIDE] * TREE_STRIDE : i
       for (let j = 0; j < 12; j++) {
-        const dir = circle(((hash2(i, 7, seed) % 12) + j) / 12)
+        const dir = circle(((hash2(planted, 7, seed) % 12) + j) / 12)
         const axis = { ...tree, dx: dir.x, dz: dir.z }
         const s = { ...axis, ...at(axis, bark) }
         if (bank && dist2(at(s, 10), home) < 15 * 15) continue

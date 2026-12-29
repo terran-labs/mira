@@ -20,12 +20,14 @@
  * a tenth of a second or more to mesh, and no frame may wait for it.
  */
 import type { TerrainData } from '../../generate'
+import { LOOK_SWAMP } from '../../routeSurface'
 import type { HangingRoot } from '../formations/types'
 import {
   type CavernPlacement,
   centreline,
   floorAt,
   hasChamber,
+  hasSpringFan,
   chamberCentreS,
   isBurrow,
   isVolcanoChamber,
@@ -68,6 +70,8 @@ export interface GlowWormColony {
   lit: { positions: Float32Array; glow: Float32Array; indices: Uint32Array }
   /** The brightest lights that hang over water, as rising indices into the arrays above. */
   overWater: Uint32Array
+  /** The spring selects reflections in view from these lights, brightest first. */
+  springLights?: Uint32Array
   /**
    * For each of those, the lowest roof on the way to it from the mouth, relative like the lights: past
    * it a reflection in the water shows no more of the roof than the eye would.
@@ -319,9 +323,23 @@ export function* planGlowWormSteps(
 
   const lit = yield* lightRock(c, drawn, plan, positions, out)
 
+  // In a side hall, even lights away from the pool can reflect onto
+  // it. Keep the whole roof available through changes of eye and level.
   const wetOnes: number[] = []
-  for (let i = 0; i < count; i++) if (out[i * 4 + 3] > NO_WATER / 2) wetOnes.push(i)
+  const pool = data.settings.look === LOOK_SWAMP && hasSpringFan(c) ? c.mineralPool : undefined
+  for (let i = 0; i < count; i++) {
+    if (pool) {
+      // Don't project a neighbouring tunnel's lights through the wall.
+      const dx = positions[i*3] + c.centreX - pool.x, dz = positions[i*3+2] + c.centreZ - pool.z
+      if (dx*dx + dz*dz > (pool.radius / 0.64 + 1) ** 2 || positions[i*3+1] <= pool.surface + OVER_WATER) continue
+    } else if (out[i*4+3] <= NO_WATER / 2) continue
+    wetOnes.push(i)
+  }
   wetOnes.sort((p, q) => out[q * 4 + 1] - out[p * 4 + 1])
+  if (pool) {
+    return { count, positions, normals, data: out, lit, waitingForRoots: roots === null,
+      overWater: new Uint32Array(), lips: new Float32Array(), springLights: new Uint32Array(wetOnes) }
+  }
   wetOnes.length = Math.min(wetOnes.length, GLOW_WORM_MAX_MIRRORS)
   // In the lights' own order again, so the first of them are the reflections of the first lights.
   wetOnes.sort((p, q) => p - q)

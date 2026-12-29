@@ -40,7 +40,7 @@ const atlas: ImpostorAtlas = {
     radius: 10,
     halfWidth: v.upright || v.fitted ? 4.5 : 10,
     centerY: 9,
-    near: v.farReach,
+    near: v.farReach || v.meshReach,
     upright: !!v.upright,
     col: i % 4,
     row: Math.floor(i / 4),
@@ -51,6 +51,9 @@ const twigs: TwigEdges = {
   sprays: map,
   tiles: pictured.map(v => v.twig),
   strength: () => 1,
+  shade: () => 0.8,
+  open: () => 1,
+  sheen: () => 0.2,
 }
 
 describe('conifer LOD handover continuity (#1109) and twig-edge shader budgets (#1256)', () => {
@@ -116,6 +119,27 @@ describe('conifer LOD handover continuity (#1109) and twig-edge shader budgets (
           expect(mesh.userData.coniferLate, `${def.form} ${m[2]}`).toBe(true)
         }
       }
+    } finally {
+      forest.dispose()
+    }
+  })
+
+  it('keeps a kind with a mesh reach of its own whole out to it, and no other kind (#1498)', () => {
+    const own = CONIFER_VARIANTS.findIndex(v => v.meshReach), other = CONIFER_VARIANTS.findIndex(v => v.form === 'aspen')
+    const midReach = 42, band = coniferHandoverBand(true, midReach), reach = CONIFER_VARIANTS[own].meshReach!
+    expect(reach).toBeGreaterThan(midReach)
+    const camera = new THREE.PerspectiveCamera(), far = reach + band
+    // One of each kind just inside the reach, just inside the end of the band, and past it.
+    const trees: PlantedConifer[] = [reach - 0.5, far - 0.5, far + 2].flatMap(x => [own, other].map(variant => ({ x, y: 0, z: 0, yaw: 0, girth: 1, height: 1, tint: 1, variant })))
+    const forest = new ConiferForest(trees, 2048, new THREE.MeshStandardNodeMaterial(), false)
+    try {
+      // Pictures stand past the mesh reach; without them every mesh carries the whole draw distance.
+      ;(forest as unknown as { impostor: THREE.Mesh }).impostor = new THREE.Mesh()
+      forest.update(camera, null, { heroReach: 0, heroCount: 0, midReach, band, shadowReach: 0, shadows: false, far: 1600 } as Parameters<ConiferForest['update']>[2])
+      const drawn = (variant: number) => (forest.group.getObjectByName(`Conifer ${variant} base`) as THREE.InstancedMesh)
+      expect(drawn(own).count).toBe(2)
+      expect(drawn(own).userData.coniferReach).toBe(reach)
+      expect(drawn(other).count).toBe(trees.filter(t => t.variant === other && t.x < midReach + band).length)
     } finally {
       forest.dispose()
     }

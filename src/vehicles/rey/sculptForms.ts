@@ -19,7 +19,9 @@ const chest: readonly Section[] = [
 ]
 
 const skull: readonly Section[] = [
-  [-.031, 0, 0], [-.019, .076, .074, .001], [.027, .071, .067, .003],
+  // The back of the neck rises as Rey dips his chin to check his wrist.
+  // End both rings inside the collar even at the bottom of that nod.
+  [-.083, 0, 0], [-.072, .068, .066, .001], [.027, .071, .067, .003],
   [.074, .069, .070, .009], [.107, .079, .085, .007], [.134, .103, .108, -.013],
   [.153, .126, .136, -.029], [.179, .143, .158, -.032], [.20, .150, .161, -.035],
   [.218, .155, .150, -.027], [.238, .157, .130, -.015], [.262, .153, .114, .002],

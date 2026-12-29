@@ -102,6 +102,7 @@ const ALSO: readonly (readonly [RegExp, string])[] = [
   [/\bglasswing/, 'bird glider wing glass obsidian flock fire'],
   [/\bemberling/, 'bird feather crest ember lava bank fire obsidian'],
   [/\bwaft/, 'mushroom gardener mycelium spore cap'],
+  [/\bdew carrier/, 'desert people fan shell jewel dune dawn sunrise'],
   [/\b(eagle|hawk|falcon|peregrine|osprey)/, 'bird raptor eagle hawk falcon flying wing'], [/\bowl/, 'bird raptor wing'],
   [/\braven/, 'bird crow flock wing'], [/\b(heron|flamingo)/, 'bird wader crane stork wing'],
   [/\b(booby|boobies|tern|gull|puffin|albatross|frigatebird|tropicbird|pelican)/, 'bird seabird seagull flock wing'],
@@ -222,6 +223,7 @@ const LANDMARKS: Record<Exclude<NonNullable<TerrainLandmark['kind']>, 'cavern'>,
   spring: ['Hot spring', 'water', 'water pool geothermal bath', 18],
   ramp: ['Launch ramp', 'landmark', 'jump kicker stunt launchpad takeoff ski jump', 18],
   minor: ['Overlook', 'landmark', 'monolith arcade viewpoint lookout ruin', 18],
+  worldArch: ['World arch', 'landmark', 'ring gateway portal another world planet', 25],
 }
 /** A base players built (#542). */
 const BUILT: (typeof LANDMARKS)['base'] = ['Homemade base', 'base', 'home my own mine house built build player spacebase dome tower', 45]

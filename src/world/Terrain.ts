@@ -8,7 +8,7 @@
  * so every player in a room generates the identical world locally and nothing is downloaded.
  */
 import type { SpaceBasePlacement } from './architecture/spaceBaseLayout'
-import type { BaseArrivalCue } from './architecture/SpaceBaseSystem'
+import type { BaseArrivalCue, Occupant } from './architecture/SpaceBaseSystem'
 import type { Passage } from '../build/builtPassage'
 import * as THREE from 'three/webgpu'
 import type { BaseMap } from './architecture/baseMap'
@@ -199,6 +199,8 @@ export interface Terrain {
   railsNear?(x: number, z: number, radius: number): readonly RailLine[]
   /** Side length in metres. The terrain is centred on the origin. */
   readonly size: number
+  /** Increments when procedural terrain is rebuilt in place. */
+  readonly version?: number
   /**
    * Ground height in metres at a world position. Must match the physics collider. On a
    * wrapping terrain any x and z are accepted and the result repeats every `wrapSize`.
@@ -206,6 +208,8 @@ export interface Terrain {
   heightAt(x: number, z: number): number
   /** Visible mesh height before the common planet bend; respects the current render LOD. */
   renderHeightAt?(x: number, z: number): number
+  /** Live grid spacing and relief across a ground effect, including moving LOD boundaries. */
+  updateGroundPatch?(x: number, z: number, radius: number, out: import('./terrain/groundPatch').GroundPatch): boolean
   /**
    * The ground a camera at height `y` must stay above at (x, z). Differs from `heightAt` only
    * over a cavern, whose floor is the height grid: from above, the ground is the hill's surface.
@@ -324,6 +328,8 @@ export interface Terrain {
   mapColourKey?(): string
   /** The last complete map, held while the water moves. Falls back to mapColourKey on simpler terrain. */
   mapPictureKey?(): string
+  /** The worker that generates grounds and paints planet maps; null where none can run. */
+  terrainWorker?(): Worker | null
   /** Horizontal water velocity in metres per second; writes into out. */
   liquidFlowAt?(x: number, z: number, out: { x: number; z: number }): { x: number; z: number }
   /**
@@ -385,7 +391,9 @@ export interface Terrain {
   onRegenerate?(listener: () => void | Iterable<undefined>, picture?: boolean): () => void
   /** Build mode (#542): the architectural look, and the bases a player built in this world. */
   baseLook?(): number
-  setPlayerBases?(placements: readonly SpaceBasePlacement[], arrive?: BaseArrivalCue): void
+  /** `occupants`: the vehicles no change of a base may come down on. One that would waits until they have driven clear (#1507). */
+  setPlayerBases?(placements: readonly SpaceBasePlacement[], arrive?: BaseArrivalCue, occupants?: () => readonly Occupant[]): void
+  basesWait?(): boolean
   /** Whether a vehicle with its body centre here, `rest` above its wheels, is in the solid parts of what players built (#542, builtSolid.ts). */
   builtSolidAt?(x: number, y: number, z: number, rest: number): boolean
   /** Floors and walls of everything built here, for finding a way past it; null where nothing stands. */
@@ -413,10 +421,18 @@ export interface Terrain {
   /** During onRegenerate, request one clearance check per body once this rebuild's rocks stand. */
   afterRockRebuild?(body: RAPIER.RigidBody, check: () => void): void
   /**
+   * For whoever stands something on the ground: `steps` is made and run in every rebuild once the scenery is in, a
+   * piece a frame while the rebuild is staged. An `onRegenerate` listener does its work in the one step that brings
+   * the ground, where the longest frame of a change of world already is. Returns unsubscribe.
+   */
+  buildsWithGround?(name: string, steps: () => Iterator<unknown>): () => void
+  /**
    * While true, a change of world rebuilds in slices across frames (heights from a worker)
    * instead of in one frame. Only for while the world is covered; see `whenReady`.
    */
   staged?: boolean
+  /** Milliseconds of a staged rebuild's work a frame, where the usual few are too slow. A function is asked every frame. */
+  stagedBudgetMs?: number | (() => number) | undefined
   /**
    * False from the moment a new world's rebuild is queued until it has finished. A place judged
    * or taken before then belongs to the ground about to be replaced (#968).

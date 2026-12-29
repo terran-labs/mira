@@ -1,9 +1,11 @@
 import * as T from 'three/webgpu'
+import { animalShader } from '../lib/animalShader'
 import { afterEach, expect, it, vi } from 'vitest'
 import { flashSwitches } from '../../src/core/flashSwitches'
 import { bellies, isBelly, mouth, pulse, roles, scores, voiceKey } from '../../src/audio/geckoJam'
 import { placeFinds, searchFinds } from '../../src/world/guide/worldIndex'
 import { applyPlanet } from '../../src/world/planets'
+import { lodFadeSeconds } from '../../src/world/lod/lodTransitions'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { planetHourFor, readLinkStart, settleGeckoView } from '../../src/world/linkStart'
 import { VisualDayClock } from '../../src/world/sky/visualDayClock'
@@ -156,23 +158,25 @@ it('keeps moss pools in shaded caves at noon and leaves none on the sunny bank',
   } finally { skyAccessLight.night = before; grove.dispose() }
 })
 
-it('warms the band together after play except when a link opens on it', () => {
+it('prepares the band once and covers a saved start or direct link beside it', async () => {
   const before = flashSwitches.meet, sampler = terrain('swamp')
   const names = new Set(['Mire moss','Mire scales','Gecko eyes','Animal ground shade'])
   const requests = (meshes: Iterable<T.Mesh>) => new Set([...meshes]
     .filter(m => (m.material as T.Material).name !== 'Animal ground shade' || m.geometry.hasAttribute('mossPool'))
     .map(m => (m.material as T.Material).name).filter(name => names.has(name)))
   try {
-    for (const meet of [undefined,'mire-gecko']) {
-      flashSwitches.meet = meet
+    for (const mode of ['late','fallback','meet','saved','camera']) {
+      const meet = mode === 'meet', covered = meet || mode === 'saved' || mode === 'camera'
+      flashSwitches.meet = meet ? 'mire-gecko' : undefined
       const scene = new T.Scene(), camera = new T.PerspectiveCamera()
       const pending: { meshes: T.Mesh[], ready: () => void }[] = []
-      const game = { scene, camera, backend:'webgpu', worldInView:false, isPaused:false,
+      const game = { scene, camera, backend:'webgpu', worldInView:false, isPaused:false, landingSettled:false,
         warmHiddenMeshes(meshes:T.Mesh[], ready:()=>void) {
           pending.push({meshes,ready})
           return () => pending.pop()
         } }
-      const grove = createGrove(scene,sampler,()=>0,[],undefined,undefined,undefined,game as unknown as import('../../src/core/Game').Game)!
+      const defer = mode === 'late' || mode === 'camera' || mode === 'saved'
+      const grove = createGrove(scene,sampler,()=>0,[],undefined,undefined,undefined,game as unknown as import('../../src/core/Game').Game,defer)!
       try {
         const band = grove.geckos, stage = band.stages.find(s => s.site.kind === 'reef')!
         const visible = () => {
@@ -180,19 +184,50 @@ it('warms the band together after play except when a link opens on it', () => {
           scene.traverseVisible(m => { if (m instanceof T.Mesh) drawn.push(m) })
           return requests(drawn)
         }
-        expect(requests(grove.precompileMeshes(camera))).toEqual(meet ? names : new Set())
+        const driver = mode === 'saved' ? stage.site : undefined
+        if (mode === 'camera') camera.position.set(stage.site.x,stage.site.y,stage.site.z)
+        expect(requests(grove.precompileMeshes(camera,driver)),mode).toEqual(covered ? names : new Set())
+        if (defer) expect(band.cast).toHaveLength(0)
+        if (covered) {
+          await band.cover(driver ?? (meet ? stage.site : camera.position),async()=>{})
+          expect(band.ready).toBe(true)
+        }
         band.update(0,stage.site,true)
-        expect(visible()).toEqual(meet ? names : new Set())
+        expect(visible()).toEqual(covered ? names : new Set())
         expect(pending).toHaveLength(0)
+        if (mode !== 'fallback') band.queueLateShaders((meshes,ready) => game.warmHiddenMeshes(meshes,ready!))
+        if (mode === 'late') {
+          expect(pending).toHaveLength(1)
+          expect(band.cast).toHaveLength(0)
+          const staged = pending[0].meshes.map(animalShader)
+          game.worldInView = true
+          band.update(.016,camera.position,true)
+          expect(band.cast).toHaveLength(0)
+          expect(band.meter.totalMs).toBe(0)
+          band.update(.016,stage.site,true)
+          expect(band.cast.length).toBeGreaterThan(0)
+          expect(staged).toContainEqual(animalShader(stage.pads))
+          const skins: T.Mesh[] = []
+          scene.traverse(o => {
+            if (o instanceof T.SkinnedMesh && o.name !== 'Wildlife warm-up') skins.push(o)
+          })
+          expect(skins.length).toBeGreaterThan(0)
+          for (const skin of skins) expect(staged,skin.name).toContainEqual(animalShader(skin))
+        }
         game.worldInView = true
         band.update(.016,stage.site,true)
-        if (meet) { expect(pending).toHaveLength(0); continue }
+        if (covered) {
+          expect(pending).toHaveLength(0)
+          expect(visible()).toEqual(names)
+          continue
+        }
         expect(pending).toHaveLength(1)
         expect(requests(pending[0].meshes)).toEqual(names)
         expect(visible()).toEqual(new Set())
         pending[0].ready()
         band.update(.016,stage.site,true)
         expect(visible()).toEqual(names)
+        expect(pending).toHaveLength(1)
         expect(stage.pads.userData.fade).toBeGreaterThan(0)
         expect(stage.pads.userData.fade).toBeLessThan(1)
         expect(band.cast[0].root.userData.fade).toBe(stage.pads.userData.fade)
@@ -243,6 +278,67 @@ it('keeps sites searchable before sculpting and seats a nearby band before uncov
     scene.traverse(m => { if (m instanceof T.Mesh) expect(warm.has(m.material)).toBe(true) })
   } finally { grove.dispose() }
   expect(scene.children).toHaveLength(0)
+})
+
+it('lands every climbing foot on the same plant surface after a jump or a slow approach', async () => {
+  const sampler = terrain('swamp')
+  const make = (defer: boolean) => createGrove(new T.Scene(),sampler,()=>0,[],undefined,undefined,undefined,undefined,defer)!
+  const full = make(false), visit = make(true)
+  try {
+    const g = visit.geckos
+    const stems = g.climbs.filter(c => c.host && !c.resident.gone)
+    const perches = new Set(stems.map(c => c.perch))
+    expect(stems.length).toBeGreaterThan(perches.size)
+    await g.cover(stems[0].host!.p, async () => {})
+    expect(stems[0].feet).toHaveLength(4)
+    // Locate the moving climbers without asking for their distant contacts.
+    g.update(0,stems[0].host!.p,false)
+    const distant = stems.find(c => !c.feet)!
+    expect(distant).toBeDefined()
+    const eye = distant.resident.root.position.clone()
+    expect(distant.feet).toBeUndefined()
+    const reference = full.geckos.climbs[g.climbs.indexOf(distant)]
+    let seconds = 4
+    for (const band of [g,full.geckos]) vi.spyOn(band.concert,'clock').mockImplementation(() => ({ seconds, cheering:false }))
+    function tick(dt: number) {
+      seconds += dt
+      g.update(dt,eye,false)
+      full.geckos.update(dt,eye,false)
+      expect(distant.dart).toBe(reference.dart)
+      expect(distant.resident.root.position).toEqual(reference.resident.root.position)
+    }
+    // Make the first ray consume the frame's budget, even on a fast machine.
+    let time = 0
+    const meter = vi.spyOn(performance,'now').mockImplementation(() => time += 3)
+    const dt = lodFadeSeconds.value/8
+    try { tick(dt) } finally { meter.mockRestore() }
+    expect(distant.feet).toBeUndefined()
+    expect(distant.selected).toBe(false)
+    for (let i=0; i<10*perches.size && !distant.selected; i++) tick(dt)
+    expect(distant.selected).toBe(true)
+    expect(distant.feet).toHaveLength(4)
+    const fade = () => g.cast.find(a => a.root.visible && a.root.userData.afloat &&
+      a.root.position.distanceTo(distant.resident.root.position) < .001)!.root.userData.fade
+    expect(fade()).toBeGreaterThan(0)
+    expect(fade()).toBeLessThan(1)
+    tick(lodFadeSeconds.value)
+    expect(fade()).toBe(1)
+
+    const shared = new Map<typeof distant.perch, typeof distant.feet>()
+    for (const c of stems) {
+      if (!c.feet) {
+        const beside = c.resident.root.position.clone()
+        beside.x += 75
+        // Allow a whole frame per ray, even on a slow machine.
+        for (let i=0; i<9*perches.size && !c.feet; i++) g.update(0,beside,false)
+      }
+      expect(c.feet).toHaveLength(4)
+      if (shared.has(c.perch)) expect(c.feet).toBe(shared.get(c.perch))
+      shared.set(c.perch,c.feet)
+      const original = full.geckos.climbs[g.climbs.indexOf(c)]
+      expect(c.feet).toEqual(original.feet)
+    }
+  } finally { visit.dispose(); full.dispose() }
 })
 
 it('stretches the skin above a sloping bank and keeps each singer planted', () => {

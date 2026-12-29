@@ -1,4 +1,6 @@
 import * as T from 'three/webgpu'
+import { animalShader } from '../lib/animalShader'
+import { wrapDistance } from '../../shared/wrap'
 import { sunSpatialScale } from '../../shared/params'
 import { initPhysics } from '../../src/core/physics'
 import { flashSwitches } from '../../src/core/flashSwitches'
@@ -123,7 +125,9 @@ describe('Desert lizards',()=>{
         }
         return {x:home.x,z:home.z,metres:Math.hypot(home.x-pad.x,home.z-pad.z),wet:wet/1000}
       })
-      console.info('Court survey',JSON.stringify({seed,maxMs,slices,sites}))
+      const {fans}=drain(paddleStands({data,sampler,stillWater,liquidHeightAt:stillWater},step.value))
+      const nearest=(points:readonly {x:number;z:number}[])=>Math.min(...points.map(p=>wrapDistance(p.x,p.z,pad.x,pad.z,data.size)))
+      console.info('Court survey',JSON.stringify({seed,maxMs,slices,sites,nearestFan:nearest(fans),nearestCourt:nearest(sites)}))
       expect(sites.length).toBeGreaterThan(0)
       for(const pond of sites) expect(pond.wet).toBeGreaterThan(0)
       break
@@ -300,20 +304,19 @@ describe('Desert lizards',()=>{
     } finally {system.dispose();setDayClock(()=>Date.now()/1000)}
   })
 
-  it('warms distant homes after entry and brings their rock and colliders in together',async()=>{
+  it('prepares distant lizards once and brings their rock and colliders in together',async()=>{
     await initPhysics()
     const data=sharedTerrain(558900,settingsForRecipe(PLANETS.find(p=>p.id==='desert')!))
     const sampler=new HeightSampler(data),{stillWater}=faunaGround(sampler,0)
     const before=flashSwitches.meet
     const programs=[
       'Paddle fan','Paddle fan veins','Loose sand at the lip of a leaf track',
-      'Lizard sandstone ledge','Lizard hammock weave','Lizard cairns and game stones',
-      'Lizard game twigs','Lizard foam and loose grains','Lizard court sand and scratches',
+      'Lizard sandstone ledge','Lizard hammock weave','Lizard court pieces','Lizard court sand and scratches',
       'Basilisk scales','Basilisk cornea',
     ]
     const names=(meshes:T.Mesh[])=>meshes.map(m=>(m.material as T.Material).name)
     try {
-      for (const visit of ['far','desert-lizard','lizard-surf','reload','camera','serial WebGL']) {
+      for (const visit of ['late','far','desert-lizard','lizard-surf','reload','camera','serial WebGL']) {
         flashSwitches.meet=visit==='desert-lizard' || visit==='lizard-surf' ? visit : undefined
         const {world}=harness(9.81,false)
         const scene=new T.Scene(),camera=new T.PerspectiveCamera(70,1)
@@ -341,7 +344,13 @@ describe('Desert lizards',()=>{
           await cover.warmCpuDuringBatch!(async()=>{})
           system.update(.01)
           expect(pending).toHaveLength(0)
-          if (visit!=='far') {
+          if (visit!=='far') cover.queueLateShaders!((meshes,ready,reach)=>{
+            // A stationary visit at the public pad must keep the first second quiet.
+            expect(reach!(camera.position,meshes[0])).toBeGreaterThan(0)
+            return entry.warmHiddenMeshes(meshes,ready!)
+          })
+          if (visit!=='far' && visit!=='late') {
+            expect(pending).toHaveLength(0)
             expect(names(covered),visit).toEqual(expect.arrayContaining(programs))
             expect(world.colliders.len()).toBeGreaterThan(0)
             expect(springs).toBe(true)
@@ -359,12 +368,33 @@ describe('Desert lizards',()=>{
           expect(names(covered)).toEqual([])
           expect(groups[0].bodies.done).toBe(false)
           hidden()
+          expect(pending).toHaveLength(visit==='late' ? 1 : 0)
           entry.worldInView=true
           system.update(.02)
           expect(pending).toHaveLength(1)
           expect(names(pending[0].meshes)).toEqual(expect.arrayContaining(programs))
           // Finish the models first. Driving there cannot bypass the GPU queue.
+          const staged=pending[0].meshes.map(animalShader)
+          expect(pending[0].meshes.some(m=>m.name==='creature-zorb-shield')).toBe(true)
           for (const g of groups) g.bodies.now()
+          const finished=new Set<string>()
+          const pieces=new Set<string>()
+          top.traverse(o=>{
+            if (!(o instanceof T.Mesh) || pending[0].meshes.includes(o)) return
+            const name=(o.material as T.Material).name
+            if (!programs.includes(name)) return
+            expect(staged,o.name).toContainEqual(animalShader(o))
+            if (name==='Lizard court pieces' && o instanceof T.InstancedMesh) {
+              pieces.add(o.name)
+              for (const key of ['lodFade','courtRoughness'])
+                expect(o.geometry.getAttribute(key).count,o.name).toBeGreaterThanOrEqual(o.instanceMatrix.count)
+            }
+            finished.add(name)
+          })
+          expect(finished).toContain('Basilisk scales')
+          expect(finished).toContain('Lizard sandstone ledge')
+          expect(pieces).toContain('Dry twigs')
+          expect(pieces).toContain('Court pebbles')
           camera.position.set(site.x,site.y+2,site.z+8)
           Object.assign(car,{x:site.x,y:site.y,z:site.z+8})
           system.update(.04)

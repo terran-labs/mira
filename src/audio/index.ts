@@ -12,6 +12,7 @@ import { clampAudioHz } from './nyquist'
 import { airGain, atmoAirDensityNow } from './atmoAcoustics'
 import { AtmosphericMix } from './AtmosphericMix'
 import { audioAtmosphericAcoustics, descentWarp, wildlifeVolume, yetiVolume } from './params'
+import type { Rey } from '../vehicles/rey/Rey'
 import { feelWater, hapticPulse, landingFeel } from './haptics'
 import { synthDescentWhoosh, type DescentWhoosh } from './DescentWhoosh'
 import { synthRoomArrival } from './RoomArrival'
@@ -1510,6 +1511,8 @@ export class GameAudio implements System {
       this.stopRollingTerrainWatch?.()
       this.stopRollingTerrainWatch = terrain.onRegenerate?.(() => {
         this.rollingSample = undefined
+        // A brush stroke (#1508) may have moved water: it is listened for again at once, and nothing playing stops.
+        if (terrain.regeneratedByReshape?.()) { this.nextSpatial = 0; return }
         this.lavaNear = 0; this.waterfallNear = 0; this.nextSpatial = 0; if (this.baseHumSample) this.baseHumSample.near = 0
         if (this.ascentAmbience) this.ascentAmbience.active = false
         this.ambience?.dispose(); this.ambience = undefined; this.marineAt = -Infinity
@@ -2061,6 +2064,27 @@ export class GameAudio implements System {
       next.wings=v.wingsOpen;next.landed=v.landedThisStep;next.liquid=liquidKind
       next.planingAt=nextPlaningAt;next.under=under;next.deepest=deepest
     } else this.events.set(v, next)
+    if (v.kind === 'rey') {
+      const rider = v as Rey
+      const history: typeof next & { waving?: boolean; greetings?: number; jumps?: number; landings?: number; helloAt?: number; breathAt?: number } = next
+      const hello = (!history.waving && rider.waving) || rider.greetings > (history.greetings ?? rider.greetings)
+      const jump = rider.jumps > (history.jumps ?? rider.jumps)
+      const land = rider.landings > (history.landings ?? rider.landings)
+      history.waving = rider.waving
+      history.greetings = rider.greetings
+      history.jumps = rider.jumps
+      history.landings = rider.landings
+      if (previous && this.enabled && !this.paused && !v.zorbed && this.context?.state === 'running') {
+        if (hello && now - (history.helloAt ?? -Infinity) > .55) {
+          history.helloAt = now
+          this.cue('reyHello', p, undefined, v !== this.local)
+        }
+        if ((jump || land) && v === this.local && now - (history.breathAt ?? -Infinity) > .22) {
+          history.breathAt = now
+          this.cue(jump ? 'reyJump' : 'reyLand', p)
+        }
+      }
+    }
     if (v.kind === 'hovercraft') {
       // This history belongs to the current listener's vehicle record. A newly audible bot
       // starts with its present sequence, so a jump from before it entered range stays silent.

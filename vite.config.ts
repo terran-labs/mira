@@ -241,7 +241,7 @@ export default defineConfig({
   // Keep worker URLs relative to their package, including the range worker's nested workers.
   optimizeDeps: { exclude: ['three-mesh-bvh'] },
   worker: {
-    // Only a laboratory request loads the workbench passes from the terrain worker.
+    // The laboratory and the world arch each load their own terrain job on demand.
     format: 'es',
     rolldownOptions: {
       output: {
