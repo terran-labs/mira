@@ -480,11 +480,12 @@ export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: 
     const a = points[0].matrixWorld.elements, b = points[2]?.matrixWorld.elements ?? a
     const sky = skyAccessHere((a[12] + b[12]) * .5, (a[13] + b[13]) * .5, (a[14] + b[14]) * .5)
     if (sky < 1) {
-      // Bound even saturated mist before the rim and end fades. Ease the limit
-      // in from the mouth so the shaft keeps its shape as exposure rises.
+      // Ease in slowly at the mouth. Deep halls retain some sky light, so
+      // reach the full limit while 10% of the sky is still visible.
       const sheltered = 1 - sky
       const scatter = brightness * (sky + sheltered * CAVE_DUST)
-      const dim = scatter / (1 + sheltered * sheltered * scatter * CONE_GAIN * exposure / SHAFT_CAP)
+      const limit = T.MathUtils.smoothstep(sheltered * sheltered, 0, 0.9 * 0.9)
+      const dim = scatter / (1 + limit * scatter * CONE_GAIN * exposure / SHAFT_CAP)
       air = T.MathUtils.lerp(dim, brightness, coneHandoff)
     }
   }
