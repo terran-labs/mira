@@ -3525,6 +3525,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     }
     if (withLava) em = em.add(vec3(1.0, 0.2, 0.02).mul((contact ? makeShoreGlow(contact) : shoreGlow).add(lakeGlow)).mul(glow))
     if (withKalraith || withSeam) em = em.add(curRift.xyz)
+    if ((withKalraith || withSeam) && curBed) em = em.add(vec3(0, float(crackOpen()).mul(0.6), 0))
     if (withSnow) {
       const snowSky = biomeGranitic ? vec3(0.027, 0.031, 0.036) : vec3(0.055 * 0.45, 0.125 * 0.45, 0.25 * 0.45)
       em = em.add(snowSky.mul(curSnowShadowAmt))
@@ -3909,7 +3910,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     // fract() derivative spikes on overhang bevels or horizontal cliff striping on tilted fallen slabs.
     const bedRelief = withMars ? uGeologyRelief.mul(float(1).sub(uMarsRealism.clamp(0, 1)))
       : glacial ? uGeologyRelief.mul(0.8) : uGeologyRelief
-    let terrainHeight: GroundNode = withGeo ? height.mul(uRelief).add(curGeo.ledge.mul(bedRelief).mul(0)) : height.mul(uRelief)
+    let terrainHeight: GroundNode = withGeo ? height.mul(uRelief).add(curGeo.ledge.mul(bedRelief)) : height.mul(uRelief)
     if (withGeo && curBed && !bedBlocks) {
       const deep = invHermite(worldFoot, FAULT_CRACK.deepFrom, 1 / (FAULT_CRACK.deepGone - FAULT_CRACK.deepFrom)).mul(FAULT_CRACK.deep)
       terrainHeight = terrainHeight.sub(crackOpen().mul(deep).mul(terrainCliff).mul(bedRelief))
