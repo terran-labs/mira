@@ -286,13 +286,14 @@ export class TAAUNode extends Node {
   /** Set the gathered picture aside, with its sample and camera, and go on with an empty one. What it returns brings all of it back (#1556). */
   setAside(): () => void {
     const { _targets, _readIndex, _jitterIndex, _stillFrames, _validHistory } = this
-    const view = this._savedView.clone(), proj = this._savedProj.clone()
+    const view = this._savedView.clone(), proj = this._savedProj.clone(), shown = this._textureNode.value, read = this._historyTexNode.value
     this._targets = [_targets[0].clone(), _targets[1].clone()]
     this.resetHistory()
     return () => {
       for (const target of this._targets) deferTextureDispose(target)
       Object.assign(this, { _targets, _readIndex, _jitterIndex, _stillFrames, _validHistory })
       this._savedView.copy(view); this._savedProj.copy(proj)
+      this._textureNode.value = shown; this._historyTexNode.value = read // no pass may read a target that is gone
       this.setSize(_targets[0].width, _targets[0].height)
     }
   }

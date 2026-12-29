@@ -18,7 +18,7 @@ function studio({ paused, ratio, refuse }: { paused: boolean; ratio: number; ref
   camera.updateMatrixWorld()
   const fake = { build() {} }
   const upscaler = new TAAUNode(fake, fake, null, camera, 0.75)
-  const inner = upscaler as unknown as { _validHistory: boolean; _targets: T.RenderTarget[]; updateBefore: (frame: unknown) => undefined }
+  const inner = upscaler as unknown as { _validHistory: boolean; _targets: T.RenderTarget[]; _textureNode: { value: unknown }; _historyTexNode: { value: unknown }; updateBefore: (frame: unknown) => undefined }
   const nodeFrame = new T.NodeFrame()
   nodeFrame.time = 42.5
   const resolved: Draw[] = [], sizes: number[] = []
@@ -26,10 +26,18 @@ function studio({ paused, ratio, refuse }: { paused: boolean; ratio: number; ref
   inner.updateBefore = () => {
     upscaler.setSize(canvas.width, canvas.height)
     inner._validHistory = true
+    for (const target of inner._targets) {
+      if (!known.has(target)) { known.add(target); target.addEventListener('dispose', () => { freed.add(target) }) }
+      freed.delete(target)
+    }
+    inner._historyTexNode.value = inner._targets[0].texture
+    inner._textureNode.value = inner._targets[1].texture
     resolved.push({ width: canvas.width, offset })
     return undefined
   }
   const stop = vi.fn()
+  /** The empty targets each shot drew into, and every target that holds no memory now. */
+  const lent: T.RenderTarget[] = [], known = new Set<T.RenderTarget>(), freed = new Set<T.RenderTarget>()
   const game = Object.assign(Object.create(Game.prototype), {
     paused, started: true, canvas, systems: [], camera, scene: new T.Scene(), frames: 7, last: 0,
     renderer: {
@@ -40,7 +48,7 @@ function studio({ paused, ratio, refuse }: { paused: boolean; ratio: number; ref
         canvas.width = CSS.w * next; canvas.height = CSS.h * next; sizes.push(canvas.width)
       },
     },
-    postChain: { startCycle: () => upscaler.startCycle(), setAside: () => upscaler.setAside() },
+    postChain: { startCycle: () => upscaler.startCycle(), setAside: () => { const back = upscaler.setAside(); lent.push(...inner._targets); return () => { back(); pointsAtKept() } } },
     drawPresentedWorld() {
       upscaler.setViewOffset(canvas.width * 0.75, canvas.height * 0.75)
       offset = `${camera.view!.offsetX} ${camera.view!.offsetY}`
@@ -54,7 +62,18 @@ function studio({ paused, ratio, refuse }: { paused: boolean; ratio: number; ref
   const held = play()
   expect(play(), 'a camera that stands still is held on one phase before the shutter').toEqual(held)
   resolved.length = 0
-  return { game, inner, canvas, nodeFrame, resolved, sizes, stop, play, held, empty: refuse === 'empty', full: CSS.w * 2 }
+  /** Before anything draws again, no pass may still read a lent target. */
+  const pointsAtKept = () => {
+    const kept: unknown[] = inner._targets.map(target => target.texture)
+    expect(kept.includes(inner._textureNode.value) && kept.includes(inner._historyTexNode.value), 'the passes read the kept pair').toBe(true)
+  }
+  /** Only the kept pair is left, and every lent target is given back. */
+  const tidy = () => {
+    expect(lent.length).toBeGreaterThan(0)
+    for (const target of lent) expect(freed.has(target), 'a lent target is given back').toBe(true)
+    for (const target of inner._targets) expect(lent.includes(target) || freed.has(target), 'the kept picture stays').toBe(false)
+  }
+  return { game, inner, tidy, canvas, nodeFrame, resolved, sizes, stop, play, held, empty: refuse === 'empty', full: CSS.w * 2 }
 }
 
 let empty = false
@@ -82,6 +101,8 @@ describe('a saved photo gathers the upscaler\'s whole cycle (#1556)', () => {
     expect(kept).toHaveLength(16)
     expect(different(kept)).toBe(16)
     expect(s.sizes, 'one large canvas, then the old one again').toEqual([s.full, CSS.w])
+    for (let i = 0; i < 9; i++) s.game.snapshot({ full: true })
+    s.tidy()
   })
 
   it('gathers it too when play already draws at full size', () => {
@@ -91,6 +112,7 @@ describe('a saved photo gathers the upscaler\'s whole cycle (#1556)', () => {
     expect(different(s.resolved.slice(0, 16))).toBe(16)
     expect(s.resolved[16], 'then the view as it was').toEqual(s.held)
     expect(s.sizes).toEqual([])
+    s.tidy()
   })
 
   it.each([false, true])('leaves view, canvas, hold, frame count and clock as they were (paused %s)', paused => {
@@ -116,6 +138,7 @@ describe('a saved photo gathers the upscaler\'s whole cycle (#1556)', () => {
     expect(s.game.snapshot({ full: true })!.width).toBe(CSS.w)
     expect(different(s.resolved.slice(-17, -1))).toBe(16)
     expect(s.resolved.at(-1)).toEqual(s.held)
+    s.tidy()
     expect(s.canvas.width).toBe(CSS.w)
   })
 })
