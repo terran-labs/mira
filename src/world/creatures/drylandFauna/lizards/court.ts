@@ -59,7 +59,7 @@ export function courtMaterials(mobile:boolean,look?:WorldFaunaContext['look']) {
 
 // Give the small instanced pieces one shader layout. Stones get their fade
 // from lodLevelMesh. Twigs, grains and foam keep only the arrival fade.
-function finish(shape:T.BufferGeometry,count:number,roughness:number) {
+function withRoughness(shape:T.BufferGeometry,count:number,roughness:number) {
   shape.setAttribute('courtRoughness',new T.InstancedBufferAttribute(new Float32Array(count).fill(roughness),1))
   return shape
 }
@@ -69,7 +69,7 @@ export function loosePiece(shape:T.BufferGeometry,count:number,roughness=.92) {
   if (!shape.hasAttribute('color'))
     shape.setAttribute('color',new T.BufferAttribute(new Float32Array(shape.getAttribute('position').count*3).fill(1),3))
   addFade(shape,count)
-  return finish(shape,count,roughness)
+  return withRoughness(shape,count,roughness)
 }
 
 function carving(shape:T.BufferGeometry,material:T.Material,count:number,name:string,mobile:boolean) {
@@ -155,7 +155,7 @@ export function courtStandIns(top:T.Group,mobile:boolean,materials:ReturnType<ty
   const grooves=scratches(strip,materials.sand,mobile)
   const meshes=[grooves,carving(face,materials.bed,1,'Weave',mobile).mesh,
     carving(face.clone(),materials.rock,1,'Sandstone',mobile).mesh,
-    carving(finish(face.clone(),pebbleCount,.93),materials.pieces,pebbleCount,'Pebbles',mobile).mesh]
+    carving(withRoughness(face.clone(),pebbleCount,.93),materials.pieces,pebbleCount,'Pebbles',mobile).mesh]
   // On desktop only, the unshadowed foam needs a second variant.
   if (!mobile) {
     const foam=new T.InstancedMesh(loosePiece(new T.PlaneGeometry(),rimCount),materials.pieces,rimCount)
@@ -207,7 +207,7 @@ export function* courtSteps(top:T.Group,site:Site,ground:Ground,mobile:boolean,m
   const forms=shapes.map(({rock,bed,fine})=>{
     const stone=carving(rock,materials.rock,1,'Wind-cut sandstone',mobile)
     const grass=carving(bed.geometry,materials.bed,1,'Plaited grass',mobile)
-    const stoneShape=finish(riverStone(fine,mobile,plan.seed),pebbleCount,.93)
+    const stoneShape=withRoughness(riverStone(fine,mobile,plan.seed),pebbleCount,.93)
     const rocks=carving(stoneShape,materials.pieces,pebbleCount,'Court pebbles',mobile)
     const parts=[stone,grass,rocks]
     for (const {mesh} of parts) {
