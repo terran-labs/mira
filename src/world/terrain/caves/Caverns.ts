@@ -50,7 +50,7 @@ import type { HallVolume } from './formations/hallStone'
 import { type CavernWondersPlan, type CavernWondersObject, caveDripstoneDensity, cavernWondersSteps, planCavernWonders } from './formations'
 import { springStandIn } from './mineralSpring'
 import { terrainCavityAO, terrainClipmap } from '../../../../shared/previewParams'
-import { LAND_LIP, type CaveRock, caveRockGeometry, OUTER_ROCK_ISO } from './rockMaterial'
+import { LAND_LIP, LIP_FADE, type CaveRock, caveRockGeometry, OUTER_ROCK_ISO } from './rockMaterial'
 import { cavernSunShare } from './sunReach'
 import { horizonSky, horizonToward } from '../../sky/horizonSky'
 import { caveBounce } from './caveBounce'
@@ -363,6 +363,34 @@ function castAlso(mesh: THREE.Mesh, extra: number[]): void {
 /** Dispose a child mesh's geometry (the outer rock of a level). */
 function disposeChild(o: THREE.Object3D): void {
   if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).geometry.dispose()
+}
+
+// Only the player's fallback beam needs the two pieces as one CPU mesh. Keep
+// the render buffers separate so the hill and its paint still share a pipeline.
+const litLips = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>()
+
+function lampSurface(outer: THREE.BufferGeometry, paint: THREE.BufferGeometry): THREE.BufferGeometry {
+  const found = litLips.get(outer)
+  if (found) return found
+  const surface = new THREE.BufferGeometry()
+  for (const name of ['position', 'insetFrame']) {
+    const a = outer.getAttribute(name), b = paint.getAttribute(name)
+    const values = new Float32Array(a.array.length + b.array.length)
+    values.set(a.array)
+    values.set(b.array, a.array.length)
+    surface.setAttribute(name, new THREE.BufferAttribute(values, a.itemSize))
+  }
+  const count = outer.getAttribute('position').count, a = outer.index!, b = paint.index!
+  const indices = new Uint32Array(a.count + b.count)
+  indices.set(a.array)
+  for (let i = 0; i < b.count; i++) indices[a.count + i] = count + b.getX(i)
+  surface.setIndex(new THREE.BufferAttribute(indices, 1))
+  const share = new Float32Array(count + paint.getAttribute('position').count)
+  share.fill(1, 0, count)
+  share.set(paint.userData.lampShare, count)
+  surface.setAttribute('lampShare', new THREE.BufferAttribute(share, 1))
+  litLips.set(outer, surface)
+  return surface
 }
 
 /** A level's outer rock mesh, if it has one. */
@@ -849,9 +877,15 @@ function* buildSplitRockGeometries(
   if (!paintIndex.length) return { rockGeo, outerGeo, lipShadow }
   const xyz = new Float32Array(corners.length * 3), frames = new Float32Array(corners.length * 4)
   const edgeFrame = outerGeo.getAttribute('insetFrame')
+  const lampShare = new Float32Array(corners.length)
+  const snow = placement.realHole && look === LOOK_GLACIAL
+  const start = snow ? OUTER_ROCK_ISO * LIP_FADE.startSnow : 0
+  const end = OUTER_ROCK_ISO * (LIP_FADE.end + (snow ? LIP_FADE.extraSnow : 0))
   for (let i = 0; i < corners.length; i++) {
     if (i % MESH_BATCH === 0) yield
     const v = corners[i], edge = remap[v]
+    // Match rockMaterial's hill alpha. The stone supplies the rest of the beam.
+    lampShare[i] = smoothstep(start, end, skinF[v])
     for (let j = 0; j < 3; j++) {
       xyz[3 * i + j] = positions[3 * v + j]
       frames[4 * i + j] = edge >= 0 ? edgeFrame.array[4 * edge + j] : normals[3 * v + j]
@@ -862,6 +896,7 @@ function* buildSplitRockGeometries(
   }
   const paint = new THREE.BufferGeometry()
   paint.name = 'cavern-paint'
+  paint.userData.lampShare = lampShare
   paint.setAttribute('position', new THREE.BufferAttribute(xyz, 3))
   paint.setAttribute('insetFrame', new THREE.BufferAttribute(frames, 4))
   paint.setIndex(new THREE.BufferAttribute(new Uint32Array(paintIndex), 1))
@@ -990,7 +1025,10 @@ export class Caverns implements System {
       // By the cave's middle: a stroke hands over the same caves as new objects (#542).
       if (e.placement.centreX !== c.centreX || e.placement.centreZ !== c.centreZ) continue
       const rock = e.near?.rock.visible ? e.near.rock : e.far.rock.visible ? e.far.rock : null
-      if (rock) for (const mesh of outerOf(rock)) return mesh.geometry
+      if (rock) {
+        const [outer, paint] = outerOf(rock)
+        if (outer) return paint ? lampSurface(outer.geometry, paint.geometry) : outer.geometry
+      }
       return null
     }
     return null

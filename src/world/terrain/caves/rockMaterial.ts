@@ -33,6 +33,8 @@ import { addCaveHeadlight } from './caveHeadlight'
 
 /** Skin weight where the clipmap takes over the entire surface. */
 export const OUTER_ROCK_ISO = 0.14
+/** The ground and the fallback headlight fade into lit stone together. */
+export const LIP_FADE = { startSnow: 0.55, end: 0.75, extraSnow: 0.09 } as const
 /**
  * How much the ice's own blue light gains for each unit of sunlight on open ground (about 6.5 at noon, 0 at night), on walls and
  * vault (#1028). The picture is exposed for the open sky, six times darker at noon than at midnight, so without this an ice hall
@@ -260,7 +262,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   // The snow itself still fades to ice across the full width below.
   // Keep the first fraction of a metre wholly on the hill's rule. Even a
   // little snow mixed into dark slate here made a bright stripe at noon.
-  const hill = smoothstep(lipSnow.mul(OUTER_ROCK_ISO * 0.55), lipSnow.mul(0.09).add(0.75).mul(OUTER_ROCK_ISO), a0)
+  const hill = smoothstep(lipSnow.mul(OUTER_ROCK_ISO * LIP_FADE.startSnow), lipSnow.mul(LIP_FADE.extraSnow).add(LIP_FADE.end).mul(OUTER_ROCK_ISO), a0)
   material.outputNode = vec4(output.rgb, float(1).sub(painted.mul(hill)))
   material.userData.ownNightMinimum = true
   // Expose the unperturbed geometric normal so grazing vehicle headlights on flat tunnel floors

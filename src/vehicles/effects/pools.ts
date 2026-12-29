@@ -264,10 +264,11 @@ class MouthLight {
       this.lamp.set(lx, ly, lz); this.axis.set(ax, ay, az)
       this.strength = strength; this.cosSpread = cosSpread; this.near0 = near0; this.near1 = near1; this.farRatio = farRatio
       const d = this.d, c = this.mouth!.corners, chosen = this.mouth!.chosen
+      const share = rock.getAttribute('lampShare')
       for (let v = 0, o = 0; v < this.corners; v++, o += STRIDE) {
         const q = chosen[v] * MOUTH_AT
         const dryEnv = near1 > 0 ? rideDistanceEnvelope(Math.hypot(d[o + POS] - lx, d[o + POS + 1] - ly, d[o + POS + 2] - lz), near0, near1, farRatio) : 1
-        d[o + STRENGTH] = strength * cave.mouthShareAt(c[q + 1], c[q + 2], c[q + 3]) * dryEnv
+        d[o + STRENGTH] = strength * cave.mouthShareAt(c[q + 1], c[q + 2], c[q + 3]) * dryEnv * (share?.getX(chosen[v]) ?? 1)
         d[o + LAMP] = lx; d[o + LAMP + 1] = ly; d[o + LAMP + 2] = lz; d[o + LAMP + 3] = cosSpread
         d[o + AXIS] = ax; d[o + AXIS + 1] = ay; d[o + AXIS + 2] = az
       }

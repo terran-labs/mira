@@ -447,6 +447,12 @@ describe('tunnel mouth seam and hanging fringe elimination (#1254)', () => {
         (_x, _z, out, _beneath, inCave) => { out.r = 0.3; out.g = inCave ? 0.1 : 0.3; out.b = 0.1 }, data.cell, -data.size / 2, hill, (x, y, z, dx, dz, reach) => caves.find(x, y, z, dx, dz, reach))
     }
     try {
+      // Where hill paint fades, the rock supplies the remaining fraction of the beam.
+      const lip = caverns.mouthRock(tunnel)!
+      expect(caverns.mouthRock(tunnel)).toBe(lip)
+      const shares = lip.getAttribute('lampShare').array
+      expect(shares.some(v => v > 0 && v < 1)).toBe(true)
+      expect(shares.some(v => v === 0)).toBe(true)
       for (const back of [-12, -5]) {
         shineFrom(tunnel.portal + back)
         const g = pools.mesh.geometry, index = g.index!
