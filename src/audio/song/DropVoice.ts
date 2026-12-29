@@ -1,13 +1,18 @@
 import { nearestImage } from '../../../shared/wrap'
 import { dropStage, duration, rate, strokes } from './sevenDrops'
+import { songLevel } from './SongVoice'
+
+// The study is mastered at -22 LUFS. Match the other world voices
+// through the singer and world controls, including the local air.
+const BASE = 3.1
+const CLOSE = 4, RANGE = 80
 
 type Position = { x: number; y: number; z: number }
 
 /** Preserve the stereo image and the returns from the sand beside the
  * circle. Across the dune the same take loses volume and treble. */
 export function dropLevel(distance: number) {
-  const t = Math.min(1, Math.max(0, (distance - 4) / 24))
-  return (1 - t) ** 2
+  return songLevel(distance - CLOSE, RANGE - CLOSE)
 }
 
 export class DropVoice {
@@ -55,7 +60,7 @@ export class DropVoice {
     const z = size > 0 ? nearestImage(circle.z, listener.z, size) : circle.z
     const distance = Math.hypot(x - listener.x, circle.y - listener.y, z - listener.z)
     const elapsed = room - circle.start
-    if (!(distance < 72) || elapsed >= duration || elapsed < -10) return this.dispose()
+    if (!(distance < RANGE + 48) || elapsed >= duration || elapsed < -10) return this.dispose()
     if (!this.sound) return this.prepare(circle.start)
 
     const ctx = this.ctx, now = ctx.currentTime
@@ -65,7 +70,8 @@ export class DropVoice {
     if (this.source && Math.abs(origin - this.origin) > .06) this.stop()
     if (elapsed < -.5) return
     const open = dropLevel(distance)
-    this.nearby = distance < 12
+    this.nearby = distance < 32
+    const gain = BASE * level * open
     const cutoff = ctx.sampleRate * .5
     const hz = Math.min(cutoff, 900 + open * (cutoff - 900))
     if (!this.source) {
@@ -77,13 +83,13 @@ export class DropVoice {
       this.air.Q.value = -3
       this.air.frequency.value = hz
       this.mix = ctx.createGain()
-      this.mix.gain.value = elapsed > 0 ? 0 : level * open
+      this.mix.gain.value = elapsed > 0 ? 0 : gain
       this.source.connect(this.air).connect(this.mix).connect(this.output)
       this.origin = origin
       this.source.start(Math.max(now, origin), Math.max(0, elapsed))
     }
     this.air!.frequency.setTargetAtTime(hz, now, .04)
-    this.mix!.gain.setTargetAtTime(level * open, now, .025)
+    this.mix!.gain.setTargetAtTime(gain, now, .025)
   }
 
   private stop() {
