@@ -4012,8 +4012,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     if (!biomeDdgi) return
     // Five metres under its hill a cave's mouth has no outdoor light to throw back; its own stone further in has none either.
     const ddgi = sampleDdgiNode(p, surfaceNormal, true, clipmap ? float(1).sub(smoothstep(1.5, 5, clipmap.under)) : null).toVar()
-    // The cave's stone takes none at all, so a lip gives its own up by the time the stone begins: it ended in a hard line there.
-    if (clipmap) ddgi.assign(mix(ddgi, vec4(0, 0, 0, 1), clipmap.stone))
     const baseAo = (material.aoNode ?? float(1)) as GroundNode
     material.aoNode = skipInNormalsPrePass(baseAo.mul(ddgi.w), float(1))
     const baseEm = (material.emissiveNode ?? vec3(0)) as GroundNode
