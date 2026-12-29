@@ -1,4 +1,4 @@
-import { Group, Mesh, Quaternion, Vector3, Euler } from 'three/webgpu'
+import { Group, Mesh, Quaternion, Vector3, Euler, type Material } from 'three/webgpu'
 import { nearestImage, wrapDelta, wrapDistance } from '../../../shared/wrap'
 import type { CoveredWarm, Game } from '../../core/Game'
 import { groups, GROUP_VEHICLE, RAPIER } from '../../core/physics'
@@ -14,6 +14,8 @@ import { Lane, traffic, envelope } from './motion'
 import type { TrafficPlan } from './plan'
 import type { ColonyPart } from './colony'
 import { lookout, townCircuit } from './tour'
+import { headlightLevel } from '../headlightDaylight'
+import { convoyLights } from './convoyLights'
 
 const paint=[0xced1d2,0xdf6a26,0x305a71,0x353c43,0xb69d78,0x913d2c]
 const lift=CYBER_SHAPE.ground
@@ -23,7 +25,8 @@ const euler=new Euler(0,0,0,'YXZ')
 const rotation=new Quaternion()
 const pos=new Vector3()
 
-export async function makeFleet(game: Game, ground: HeightSampler, plan: TrafficPlan, cancelled:()=>boolean, town?:ColonyPart) {
+export async function makeFleet(game: Game, ground: HeightSampler, plan: TrafficPlan, cancelled:()=>boolean,
+  town?:ColonyPart, spillMaterial?:Material) {
   const root=new Group()
   root.name='Rift road traffic'
   const size=ground.data.size,streets=town?.roads
@@ -65,6 +68,7 @@ export async function makeFleet(game: Game, ground: HeightSampler, plan: Traffic
   if(cancelled())return
   const sim=traffic(lane,size,height,dayNow(),climb)
   const order=sim.trucks.slice()
+  const lamps=spillMaterial && convoyLights(root,spillMaterial,height,models.length)
   const {world,camera}=game
   function pose(id:number,ref:PointRef) {
     const p=sim.trucks[id].pose
@@ -79,6 +83,8 @@ export async function makeFleet(game: Game, ground: HeightSampler, plan: Traffic
     if (!presented && game.worldInView) presented=true
     const {near:full,far}=detailDistances()
     const middle=(full+far)/2
+    const night=headlightLevel(game.scene)
+    lamps?.begin()
     for(const t of sim.trucks){
       const m=models[t.id],obj=m.skin.object
       pose(t.id,camera.position)
@@ -91,7 +97,9 @@ export async function makeFleet(game: Game, ground: HeightSampler, plan: Traffic
       const {skin,select,distance}=models[t.id]
       const near=rank===0&&distance<55
       select(near?0:rank<4&&distance<150?middle:2000)
-      skin.setLights(t.held>0,!t.blink&&!t.parked)
+      const on=!t.blink&&!t.parked
+      skin.setLights(t.held>0,on,night)
+      if(lamps && on && night>0) lamps.add(t,skin.object,distance,night)
       if(!near)continue
       const next=t.lane.sample(t.s+5)
       const side=wrapDelta(t.pose.x,next.x,size)*t.pose.dz-wrapDelta(t.pose.z,next.z,size)*t.pose.dx
@@ -101,6 +109,7 @@ export async function makeFleet(game: Game, ground: HeightSampler, plan: Traffic
         skin.setWheel(i,wheel,w.front?steer:0,-t.s/CYBER_SHAPE.wheelRadius)
       })
     }
+    lamps?.end()
   }
   function tick(dt:number) {
     const vehicles=worldVehicles()
@@ -132,6 +141,7 @@ export async function makeFleet(game: Game, ground: HeightSampler, plan: Traffic
     }
   }
   function* meshes(){
+    if(lamps)yield lamps.mesh
     for(const m of models){
       const list:Mesh[]=[]
       m.skin.object.traverse(o=>{if(o instanceof Mesh)list.push(o)})
@@ -155,6 +165,7 @@ export async function makeFleet(game: Game, ground: HeightSampler, plan: Traffic
     } finally {if(!presented)sim.sync(dayNow());draw()}
   }
   function dispose(){
+    lamps?.dispose()
     root.removeFromParent()
     for(const m of models){
       if(m.body?.isValid())world.removeRigidBody(m.body)

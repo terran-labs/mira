@@ -1,6 +1,6 @@
 import * as T from 'three/webgpu'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { Fn, uniform, uv, vec3 } from 'three/tsl'
+import { Fn, mix, uniform, uv, vec3 } from 'three/tsl'
 import { JetPlume } from '../../vehicles/jetgen/JetPlume'
 import { RibbonBatch } from '../../vehicles/effects/RibbonBatch'
 import { ParticleBatch } from '../../vehicles/effects/ParticleBatch'
@@ -47,7 +47,11 @@ function spill(scene: T.Scene, site: PortSite, ground: Ground) {
   const m = new T.MeshBasicNodeMaterial()
   m.colorNode = Fn(() => {
     const r = uv().sub(.5).length().mul(2).oneMinus().max(0)
-    return vec3(1, .47, .18).mul(r.mul(r)).mul(gain).mul(airTo(scene.fogNode).transmit)
+    // The fleet borrows this additive pass. Negative U carries its own
+    // falloff, independent of the rocket throttle. V selects red to white.
+    const port = vec3(1, .47, .18).mul(r.mul(r)).mul(gain)
+    const road = mix(vec3(1, .012, .003), vec3(1, .93, .82), uv().y).mul(uv().x.negate().sub(1))
+    return uv().x.lessThan(0).select(road, port).mul(airTo(scene.fogNode).transmit)
   })()
   m.blending = T.AdditiveBlending
   m.transparent = true
@@ -77,7 +81,7 @@ function spill(scene: T.Scene, site: PortSite, ground: Ground) {
     return pool
   })
   return {
-    pools, gain,
+    pools, gain, material: m,
     dispose() {
       for (const p of pools) {
         unregisterAcrossWater(p)
@@ -183,6 +187,7 @@ export function landingEffects(scene: T.Scene, port: T.Group, shuttle: T.Group, 
   }
   let previous = -Infinity
   return {
+    spillMaterial: glow.material,
     ships(clock: number, flights: Flight[], distance: number) {
       const dt = clock - previous
       if (dt < 0 || dt > 1) { elapsed += 7; last = -Infinity }

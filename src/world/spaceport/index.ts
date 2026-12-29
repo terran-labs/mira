@@ -135,6 +135,7 @@ export function createSpaceport(game: Pick<Game, 'camera' | 'scene' | 'world'>, 
   const precompileMeshes = () => prepared
   return {
     fixedUpdate, renderUpdate, precompileMeshes, precompileFirstMeshes: precompileMeshes,
+    spillMaterial: effects.spillMaterial,
     precompileQualityMeshes: precompileMeshes,
     dispose() {
       sound.dispose()
@@ -191,6 +192,7 @@ export function makeSpaceport({ game, ground, plan }: {
   game.scene.add(pad)
   const meshes = [...runtime.precompileMeshes(), pad]
   return {
+    spillMaterial: runtime.spillMaterial,
     fixedUpdate: (_dt: number) => runtime.fixedUpdate(),
     draw(dt: number) {
       const eye = game.camera.position

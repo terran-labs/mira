@@ -1,4 +1,4 @@
-import type { Mesh } from 'three/webgpu'
+import type { Material, Mesh } from 'three/webgpu'
 import type { CoveredWarm, Game } from '../../core/Game'
 import { nextFrame, nextTask } from '../../core/sliced'
 import type { HeightSampler } from '../terrain/sampler'
@@ -17,6 +17,7 @@ export interface ColonySite {
 }
 
 export interface ColonyPart {
+  spillMaterial?: Material
   roads?: Streets
   roadHeight?(x: number, z: number, referenceY?: number): number | undefined
   fixedUpdate(dt: number): void
@@ -60,7 +61,8 @@ export async function makeColony(site: ColonySite, cancelled: () => boolean) {
       await nextTask()
     }
     if (cancelled()) return
-    const fleet = await makeFleet(site.game, site.ground, site.plan, cancelled, parts.find(p=>p.roads))
+    const fleet = await makeFleet(site.game, site.ground, site.plan, cancelled,
+      parts.find(p=>p.roads), parts.find(p=>p.spillMaterial)?.spillMaterial)
     if (!fleet) return
     parts.push(fleet)
     if (cancelled()) return

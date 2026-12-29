@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Lane, traffic } from '../../src/world/riftTraffic/motion'
 import { circuit, separated } from '../../src/world/riftTraffic/tracks'
-import { PerspectiveCamera, Scene } from 'three/webgpu'
+import { MeshBasicNodeMaterial, PerspectiveCamera, Scene } from 'three/webgpu'
 import { createWorld, groups, GROUP_ALL, GROUP_VEHICLE, initPhysics, RAPIER, FIXED_DT } from '../../src/core/physics'
 import type { Game } from '../../src/core/Game'
 import { setWorldVehicles, type WorldPerson } from '../../src/world/people'
@@ -169,8 +169,19 @@ it('keeps a solid queue clear of an overturned chassis and releases every body o
   setDayClock(()=>now)
   setWorldVehicles(()=>[{id:1,...car.translation(),chassis:car,beam:1.1,long:2.8}])
   try {
-    const fleet=await makeFleet(game,ground,lane.plan,()=>false)
+    const spill=new MeshBasicNodeMaterial()
+    let released=false
+    spill.addEventListener('dispose',()=>{ released=true })
+    const fleet=await makeFleet(game,ground,lane.plan,()=>false,undefined,spill)
     expect(fleet).toBeDefined()
+    const lights=game.scene.getObjectByName('Convoy running lights') as Mesh
+    expect(lights.material).toBe(spill)
+    expect(lights.visible).toBe(false)
+    game.scene.userData.headlightLevel=1
+    fleet!.draw()
+    expect(lights.visible).toBe(true)
+    expect(lights.geometry.drawRange.count).toBeGreaterThan(0)
+    expect(lights.geometry.drawRange.count).toBeLessThanOrEqual(lights.geometry.index!.count)
     for(let i=0;i<1000;i++){
       now+=FIXED_DT
       fleet!.fixedUpdate(FIXED_DT)
@@ -181,6 +192,9 @@ it('keeps a solid queue clear of an overturned chassis and releases every body o
     expect(fleet!.sim.trucks[2].speed).toBe(0)
     expect(fleet!.sim.trucks[1].speed).toBe(0)
     fleet!.dispose()
+    expect(lights.parent).toBeNull()
+    expect(released).toBe(false)
+    spill.dispose()
     expect(world.bodies.len()).toBe(1)
   } finally {
     setDayClock(roomSeconds)
