@@ -35,13 +35,8 @@ function* gather(made: { drop:()=>void }, ctx: WorldFaunaContext): Generator<Sli
   const mobile = resolvedQualityProfile()==='mobile'
   const { top,batch,fans,dispose } = yield* fanSteps(game.scene,drawn,mobile,seed,COUNT)
   const dew = dewOnFans(top,fans,seed,mobile)
-  const drop = [dew.dispose,dispose]
-  let disposed = false
-  made.drop = () => {
-    if (disposed) return
-    disposed = true
-    for (const fn of drop) fn()
-  }
+  const drop = [dispose,dew.dispose]
+  made.drop = () => { while (drop.length) drop.pop()!() }
 
   const first = fans[0]
   const fit = (raised: number) => () => poseFan(first,()=>0,(_t,p)=>{
@@ -70,7 +65,8 @@ function* gather(made: { drop:()=>void }, ctx: WorldFaunaContext): Generator<Sli
   }
   const skins = () => batch.warmMeshes(camera)
   const inSight = (distance: (eye: Eye)=>number) => (eye: Eye) => distance(eye)<reach()/lodViewFactor(camera.fov)
-  const far = new FarGroup('Dew carriers',skins,away,inSight(away),'there')
+  const near = inSight(away)
+  const far = new FarGroup('Dew carriers',skins,away,near,'there')
   // A finite distance asks for the shader last even beside a dry shell.
   // Infinity would put it to sleep until the first drop was already due.
   const dewAway = (eye: Eye) => {
@@ -80,7 +76,7 @@ function* gather(made: { drop:()=>void }, ctx: WorldFaunaContext): Generator<Sli
   }
   const beads = new FarGroup('Fan dew',()=>[dew.mesh],dewAway,inSight(dewAway),'there')
   function* warm() {
-    if (disposed) return
+    if (!drop.length) return
     yield* skins()
     yield dew.mesh
     yield* guards.warm()
@@ -88,7 +84,7 @@ function* gather(made: { drop:()=>void }, ctx: WorldFaunaContext): Generator<Sli
   const cover = { precompileMeshes:warm, precompileQualityMeshes:warm, farGroups:()=>[far,beads], dispose(){} }
   game.add?.(cover,'Dew carriers')
   drop.push(()=>{ far.dispose(); beads.dispose(); game.remove?.(cover) })
-  drop.push(guideToCarriers(()=>home.here && group.line,()=>group.activity()))
+  drop.push(guideToCarriers(()=>home.here && faunaRange.value ? group.line : undefined,()=>group.activity()))
   const detail = new LodField(fanLevels,COUNT)
   let last = -Infinity, shown = 0, visible = true
   function hide() {
@@ -100,7 +96,7 @@ function* gather(made: { drop:()=>void }, ctx: WorldFaunaContext): Generator<Sli
     visible = false
   }
   function update(seconds: number) {
-    if (disposed || !Number.isFinite(seconds)) return
+    if (!drop.length || !Number.isFinite(seconds)) return
     guards.finishWarm()
     if (home.arrive()) {
       group = gatherLine()
