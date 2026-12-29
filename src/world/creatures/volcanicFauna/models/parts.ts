@@ -31,11 +31,11 @@ export function seamLight(paint: THREE.Node<'float'>, pixel: THREE.Node<'float'>
   const field = uv()
   // Two sloping banks share the line. Allow for the foreshortening of
   // the crown, then pay for every extra pixel out of the same light.
-  const radius = pixel.mul(1.45).max(.001)
+  const radius = pixel.mul(1.5).max(.001)
   const d = field.x.sub(PLATE_U).div(radius)
-  const coverage = smoothstep(.58,1.42,d).oneMinus().mul(field.y.div(radius))
+  const coverage = smoothstep(.67,1.33,d).oneMinus().mul(field.y.div(radius))
   // Leave the modelled lip alone while it covers several samples.
-  return field.x.greaterThan(PLATE_U - .5).select(mix(paint,coverage,smoothstep(.007,.011,pixel)),paint)
+  return field.x.greaterThan(PLATE_U - .5).select(mix(paint,coverage,smoothstep(.005,.01,pixel)),paint)
 }
 
 /** Use one coat for the entire cast. Only lantern strokes have a red minus

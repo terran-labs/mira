@@ -16,15 +16,20 @@ describe('lava tortoise shell crack AA and emissive pre-filtering (#1318)', () =
     pillowBasalt({ batch } as unknown as Coat, new THREE.Group(), 0)
     expect(shells).toHaveLength(3)
     for (const shell of shells) {
-      const { color, uv } = shell.attributes
+      const { color, uv, position } = shell.attributes
       // Take the actual painted rim. At a shallow angle one pixel easily
       // spans the entire hot band. At the old dark lip the paint gives zero.
       const hot = Array.from({length: color.count}, (_,i)=>i).filter(i=>color.getX(i)-color.getZ(i)>.88)
       expect(hot.length).toBeGreaterThan(0)
+      const joints = new Map<string,number>()
       for (const i of hot) {
         const u = uv.getX(i), width = uv.getY(i)
         expect(u).toBeCloseTo(PLATE_U)
         expect(width).toBeGreaterThan(0)
+        // A subpixel pan can switch the sample from one bank to the other.
+        const id = [position.getX(i),position.getY(i),position.getZ(i)].join()
+        if (joints.has(id)) expect(width).toEqual(joints.get(id))
+        joints.set(id,width)
         for (const pixel of [.015, .03]) {
           const light = seamLight(float(0),float(pixel))
           const at = (d: number) => sumOf(light,new Map([['uv',[u+d,width]]]))[0]
@@ -35,6 +40,7 @@ describe('lava tortoise shell crack AA and emissive pre-filtering (#1318)', () =
           expect(area/width).toBeCloseTo(1,2)
         }
       }
+      expect(joints.size).toBeLessThan(hot.length)
       shell.dispose()
     }
   })

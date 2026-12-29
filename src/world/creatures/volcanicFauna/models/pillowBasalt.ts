@@ -29,11 +29,11 @@ function litShare(rb: number) {
 function carve(variant: number, level: number) {
   const xyz: number[] = [], normals: number[] = [], tint: number[] = [], uv: number[] = [], faces: number[] = []
   const near = level === 0, far = level === 2
-  const vertex = (p: Vector3, n: Vector3, c: Color, inset = 0, light = 0) => {
+  const vertex = (p: Vector3, n: Vector3, c: Color, inset = 0) => {
     xyz.push(p.x,p.y,p.z)
     normals.push(n.x,n.y,n.z)
     tint.push(c.r,c.g,c.b)
-    uv.push(PLATE_U+inset,light)
+    uv.push(PLATE_U+inset,0)
     return xyz.length/3-1
   }
   const strip = (a: number[], b: number[]) => {
@@ -75,8 +75,21 @@ function carve(variant: number, level: number) {
   const outer = rows.filter(i=>i%3===0 || (near && i%3===1))
   const a = .408, b = 1.164, c = 1.61
   const end: Corner[][] = [[],[]]
+  // Neighbouring plates can have different sampling rates and lip widths.
+  // Both sides of a joint must give a passing pixel the same amount of
+  // light. Accumulate it by length at each shared point on the shell.
+  type Joint = { light: number, length: number, vertices: number[] }
+  const joints = rows.map(()=>new Map<number,Joint>())
+  function jointAt([t,y]: Corner) {
+    let point = joints[t].get(y)
+    if (!point) {
+      point = { light:0, length:0, vertices:[] }
+      joints[t].set(y,point)
+    }
+    return point
+  }
   function band(left: number, right: number, width: number, across: number, lower: number[], upper: number[]) {
-    const angle = (k: number) => left+(right-left)*k/across
+    const angle = (k: number) => k===across ? right : left+(right-left)*k/across
     for (let i=0;i<across;i++) {
       end[0].push([0,angle(i)])
       end[1].unshift([30,angle(i+1)])
@@ -101,16 +114,18 @@ function carve(variant: number, level: number) {
       const span = .5*Math.min(.84*.102*width,.6*(right-left))
       // Average along each segment as well as across it. Share its light
       // between its two ends, including where three plates meet.
-      const redBlue = loop.map(i=>tint[3*i]-tint[3*i+2])
-      const segments = redBlue.map((r,i)=>{
-        const s = redBlue[(i+1)%loop.length]
-        return (litShare(r)+4*litShare(.5*(r+s))+litShare(s))/6
-      })
-      const light = loop.map((v,i)=>{
-        const area = .5*lip*span*(segments[i]+segments[(i+loop.length-1)%loop.length])
-        uv[2*v+1] = area
-        return area
-      })
+      const bank = corners.map(jointAt)
+      for (let i=0;i<loop.length;i++) {
+        const j = (i+1)%loop.length, v = 3*loop[i], w = 3*loop[j]
+        const r = tint[v]-tint[v+2], s = tint[w]-tint[w+2]
+        const length = Math.hypot(xyz[v]-xyz[w],xyz[v+1]-xyz[w+1],xyz[v+2]-xyz[w+2])
+        const light = length*lip*span*(litShare(r)+4*litShare(.5*(r+s))+litShare(s))/6
+        bank[i].vertices.push(loop[i])
+        bank[i].length += length
+        bank[j].length += length
+        bank[i].light += light
+        bank[j].light += light
+      }
       // Roll each face towards its narrow hot rim. Radial normals at
       // the shoulders keep even the smaller pillows smooth on a phone.
       if (seat) {
@@ -119,20 +134,21 @@ function carve(variant: number, level: number) {
       }
       for (const shoulder of near || seat ? [false,true] : [false]) {
         const f = shoulder ? .42 : lip
-        const inside = corners.map(([t,y],i)=>{
+        const inside = corners.map(([t,y])=>{
           // A worn oval under both moths. The same plane at every level
           // keeps their six feet at the height used by volcanicPose.
           if (seat && shoulder) {
             const x = (t-15)/3, z = y/a, r = Math.hypot(x,z)
-            return vertex(new Vector3(.193*x/r,1.06,.152*z/r),middle.n,stone,f*span,light[i])
+            return vertex(new Vector3(.193*x/r,1.06,.152*z/r),middle.n,stone,f*span)
           }
           const {p,n} = surface([t+(center[0]-t)*f,y+(center[1]-y)*f])
           const out = p.clone().sub(middle.p)
           out.addScaledVector(n,-out.dot(n)).normalize()
           p.addScaledVector(n,rise*(shoulder ? .77 : .105*scale))
           n.addScaledVector(out,shoulder ? .22 : .51).normalize()
-          return vertex(p,n,mix(basalt,stone,shoulder ? .94 : .29),f*span,light[i])
+          return vertex(p,n,mix(basalt,stone,shoulder ? .94 : .29),f*span)
         })
+        for (let i=0;i<inside.length;i++) bank[i].vertices.push(inside[i])
         strip(loop,inside)
         loop = inside
       }
@@ -145,6 +161,10 @@ function carve(variant: number, level: number) {
   band(-a,a,6,near ? 6 : far ? 2 : 4,high,high)
   band(a,b,5,costal,high,low)
   band(b,c,3,marginal,low,outer)
+  for (const row of joints) for (const point of row.values()) {
+    const width = point.light/point.length
+    for (const id of point.vertices) uv[2*id+1] = width
+  }
   // The plastron lies level with the soles once the shell tips forward.
   // Build that plane in shell coordinates so every level rests on it.
   const { bodyDrop, shellDrop, pitch } = shellRest
