@@ -142,13 +142,16 @@ export async function makeFleet(game: Game, ground: HeightSampler, plan: Traffic
     const aim=camera.getWorldDirection(new Vector3()).multiplyScalar(12).add(camera.position)
     try{
       const {near,far}=detailDistances()
-      for (const d of [0,(near+far)/2,2000]){
-        for(const m of models.slice(0,2)){
+      // Each group of four starts with a standard truck and a knobby one.
+      // Show one pair per detail level together in the same covered draw.
+      for (const [level,d] of [0,(near+far)/2,2000].entries()){
+        const first=level*4
+        for(const m of models.slice(first,first+2)){
           m.select(d)
           m.skin.object.position.copy(aim)
         }
-        cover.draw()
       }
+      cover.draw()
     } finally {if(!presented)sim.sync(dayNow());draw()}
   }
   function dispose(){
