@@ -137,8 +137,10 @@ try {
       const dir=target.clone().sub(eye).normalize()
       s.camera.holdPose({x:eye.x,y:eye.y,z:eye.z,yaw:Math.atan2(-dir.x,-dir.z),pitch:Math.asin(dir.y),fov})
       if(name==='map') park(-terrain.data.size*.12,terrain.data.size*.11)
-      if(name==='parked') {
-        const point=across(site,3.2*site.hand,8)
+      if(name==='parked' || name==='hello' || name==='circle-visit') {
+        const point=name==='hello' ? across(site,0,3+s.player.standingPlan().nose)
+          : name==='circle-visit' ? across(site,5.8*site.hand,14)
+          : across(site,3.2*site.hand,8)
         s.player.body.setBodyType(2,true)
         s.player.teleport(new V(point.x,ground(point.x,point.z)+s.player.restHeight(),point.z),Math.atan2(site.dx,site.dz))
       }
@@ -152,6 +154,10 @@ try {
       }
       return {name,t,eye:eye.toArray(),target:target.toArray()}
     }
+    window.looks=()=>fans.map(f=>{
+      const neck=f.getObjectByName('neck'), head=f.getObjectByName('cheeks')
+      return [-(neck.rotation.y+head.rotation.y),neck.rotation.z+head.rotation.z]
+    })
     window.fanSeen=()=>{
       const c=game.camera, drawing=meshes.filter(m=>m.visible)
       const found=s.shell.guide.find('dew carriers').find(f=>f.live==='dew-carriers')
@@ -159,7 +165,7 @@ try {
       const drops=beads?.visible ? beads.geometry.instanceCount : 0
       return {beads:drops,
         sun:showroomLights.sunDir.value.toArray(),light:showroomLights.sunColor.value.toArray(),sky:showroomLights.skyRimColor.value.toArray(),
-        visit:window.visit,player:s.player.body.translation(),map:window.realMark,stats:window.mapStats?.(),actual:c.position.toArray(), fov:c.fov, level:game.quality.governor.level,
+        looks:window.looks(),visit:window.visit,player:s.player.body.translation(),map:window.realMark,stats:window.mapStats?.(),actual:c.position.toArray(), fov:c.fov, level:game.quality.governor.level,
         draws:drawing.length+Number(!!drops),triangles:drawing.reduce((a,m)=>a+m.geometry.index.count/3,2*drops),
         actors:fans.map(f=>[...f.position.toArray(),f.userData.level,+f.visible]),
         guide:found && [found.name,found.activity?.(),found.x,found.z]}
@@ -176,7 +182,11 @@ try {
   }
   const moments = [['arrive',-100],['wait',-48],['notch',-6],['rise',0],['lit',20],['file',47]]
   const side = setup.site.hand
-  const takes = mode==='spark' ? [
+  const takes = mode==='look' ? [
+    ['turn',34,0,10,1.4,28],
+    ['hello',23,0,2.99,1.1,27,0,0],
+    ['circle-visit',setup.day*.25,2.5*side,6.3,1.9,37,2.2*side,14],
+  ] : mode==='spark' ? [
     ['road-6',6,0,18,1.5,43],
     ['road-12',12,0,18,1.5,43],
     ['road-12-side',12,.5,18,1.5,43],
@@ -230,6 +240,13 @@ try {
     const frame=await page.evaluate(t=>window.fanTake(t),take)
     const tick=await page.evaluate(()=>window.mira.game.tick)
     await page.waitForFunction(n=>window.mira.game.tick>=n,tick+(take[0]==='parked'?1400:report.length?140:265),{timeout:120000})
+    if(take[0]==='hello' || take[0]==='circle-visit') {
+      await page.waitForFunction(name=>{
+        const looks=window.looks()
+        return name==='hello' ? looks[3][1]>0 && Math.abs(looks[3][0])>.5
+          : looks.some(([yaw,pitch])=>Math.abs(yaw)>.67 && pitch>.21)
+      },take[0],{timeout:22000})
+    }
     if(take[0]==='map') {
       for(let i=0;i<2 && !await page.evaluate(()=>window.realMark);i++) {
         await page.evaluate(t=>window.fanTake(t),take)

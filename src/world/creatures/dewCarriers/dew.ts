@@ -16,10 +16,13 @@ function water(mobile: boolean) {
   const anchor = attribute('bead','vec4')
   const world = modelWorldMatrix.mul(vec4(anchor.xyz,1)).xyz
   const sight = cameraPosition.sub(world)
-  const far = smoothstep(5,17,sight.length())
+  const distance = sight.length()
+  const middle = smoothstep(4,18,distance)
+  const far = smoothstep(11,17,distance)
   const tint = attribute('mineral','vec4')
   const flash = tint.w
-  const radius = anchor.w.mul(far.mul(flash.mul(4.7).sub(.2)).add(1))
+  const broad = middle.mul(far.oneMinus())
+  const radius = anchor.w.mul(far.mul(flash.mul(4.7).sub(.2)).add(broad).add(1))
   mat.positionNode = anchor.xyz.add(cameraWorldMatrix.mul(vec4(positionGeometry.xy.mul(radius),0,0)).xyz)
   const xy = uv().mul(2).sub(1)
   const r2 = xy.dot(xy)
@@ -46,7 +49,9 @@ function water(mobile: boolean) {
   const centre = r2.oneMinus().clamp()
   const beam = sunColor.mul(18).add(skyRimColor.mul(3.2))
   const point = beam.mul(centre.pow(3)).mul(flash).add(through.mul(.5)).add(sky.mul(.14))
-  mat.colorNode = close.mul(far.oneMinus()).add(point.mul(far))
+  // At walking distance each bead still resolves a little sky.
+  const glimmer = sunColor.mul(.36).add(skyRimColor.mul(1.74)).mul(centre)
+  mat.colorNode = close.mul(far.oneMinus()).add(glimmer.mul(broad)).add(point.mul(far))
   mat.outputNode = animalOutput
   return mat
 }

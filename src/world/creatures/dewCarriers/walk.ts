@@ -93,25 +93,20 @@ export function walkingLine(site: Dune, seed: number, size: number, ground: Grou
 
     const p = { x:0, z:0, angle:0 }
     const detour = { ...p }
-    const member = { ...p, y:0, scale, phase, raised:0, look:0, rest:0, path,
+    const member = { ...p, y:0, scale, phase, raised:0, look:0, lift:0, rest:0, path,
+      distance:NOTICE, turn:0,
       shiftX:0, shiftZ:0, vx:0, vz:0,
       update(dt: number, cars: readonly WorldPerson[]) {
         route(elapsed,p)
-        const glance = .12*sin(at*.84+phase*17)+.045*cos(at*1.7+i)
         detour.x = p.x
         detour.z = p.z
         bow(detour)
-        let look = glance, nearest = NOTICE, sx = detour.x-p.x, sz = detour.z-p.z
+        let sx = detour.x-p.x, sz = detour.z-p.z
         for (const car of cars) {
           const x = wrapDelta(p.x,car.x,size), z = wrapDelta(p.z,car.z,size)
           const d = hypot(x,z)
           const radius = clearance(car)
           if (d>radius+13 || abs(car.y-crestHeight)>radius+6) continue
-          if (d<nearest) {
-            nearest = d
-            const side = z*cos(p.angle)-x*sin(p.angle)
-            look = glance + .39*side/max(1,d)*(1-smooth(d,3,NOTICE))
-          }
           const vx = car.vx??0, vz = car.vz??0, pace = hypot(vx,vz)
           if (pace<=.6) continue
           const nx = -vz/pace, nz = vx/pace
@@ -150,13 +145,35 @@ export function walkingLine(site: Dune, seed: number, size: number, ground: Grou
         member.shiftZ += mz*k
         member.vx = dt>0 && k<1 ? mx*k/dt : 0
         member.vz = dt>0 && k<1 ? mz*k/dt : 0
-        member.look += (look-member.look)*(dt<0 ? 1 : 1-Math.exp(-dt*3.8))
         member.raised = 1-smooth(travel(elapsed),start-6,start-3)
         // Two or three neighbours take their weight off their feet.
         // Everybody rises before the first one turns for the climb.
         member.rest = settle(at,elapsed)
         path(at,member)
         member.y = ground(member.x,member.z)+.28*scale
+        // Use the actual place after making room. A car behind a shell
+        // is better seen by the neighbour facing it across the circle.
+        member.distance = NOTICE
+        for (const car of cars) {
+          const x = wrapDelta(member.x,car.x,size), z = wrapDelta(member.z,car.z,size)
+          const d = hypot(x,z)
+          if (d>=member.distance || abs(car.y-member.y)>4) continue
+          const c = cos(member.angle), s = sin(member.angle)
+          const turn = Math.atan2(z*c-x*s,x*c+z*s)
+          if (abs(turn)>2.24) continue
+          member.distance = d
+          member.turn = max(-.85,min(.85,turn))
+        }
+      },
+      watch(rank: number, dt: number) {
+        // Neighbours take turns watching for a few seconds. Room time
+        // keeps the handover the same for someone who just arrived.
+        const t = (at+rank*4.5)%9
+        const attention = rank<2 ? smooth(t,0,1.15)*(1-smooth(t,4.1,5.6))*(1-smooth(member.distance,5.5,NOTICE)) : 0
+        const glance = .12*sin(at*.84+phase*17)+.045*cos(at*1.7+i)
+        const ease = dt<0 ? 1 : 1-Math.exp(-dt*3.8)
+        member.lift += (attention-member.lift)*ease
+        member.look += (glance+(member.turn-glance)*attention-member.look)*ease
       },
     }
     function path(time: number, out: Trace) {
@@ -176,7 +193,17 @@ export function walkingLine(site: Dune, seed: number, size: number, ground: Grou
       rate = morning.rate
       at = now
       lanes(cars)
-      for (const m of line) m.update(dt,cars)
+      let first = -1, second = -1
+      for (let i=0;i<line.length;i++) {
+        const m = line[i]
+        m.update(dt,cars)
+        if (m.distance>=NOTICE) continue
+        if (first<0 || m.distance<line[first].distance) {
+          second = first
+          first = i
+        } else if (second<0 || m.distance<line[second].distance) second = i
+      }
+      for (let i=0;i<line.length;i++) line[i].watch(i===first ? 0 : i===second ? 1 : 2,dt)
     },
     activity() {
       if (line.every(m=>m.raised>.98)) return 'Catching dew'

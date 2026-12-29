@@ -113,7 +113,7 @@ function* gather(made: { drop:()=>void }, ctx: WorldFaunaContext): Generator<Sli
       fan.root.visible = metric<reach
       if (!fan.root.visible) continue
       fan.root.userData.level = detail.step(i,metric/m.scale,Math.max(0,dt),reaches)
-      poseFan(fan,drawn,m.path,shown,m.phase,m.raised,m.look,m.rest)
+      poseFan(fan,drawn,m.path,shown,m.phase,m.raised,m.look,m.rest,m.lift)
     }
     guards.update(Math.max(0,dt),seconds,cars,top.position)
     batch.sync(detail)

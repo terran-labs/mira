@@ -112,6 +112,35 @@ it('opens a lane for an approaching driver and returns without losing a neighbou
   expect(glance).toBeGreaterThan(0)
 })
 
+it('lets the closest carriers take turns watching a visitor without moving the shell',()=>{
+  const walk = build()
+  const car = {id:1,x:site.x+5,y:3,z:.2,radius:2}
+  for (const since of [0,65,180]) {
+    const other = build()
+    other.update(99,sun(since),-1,[])
+    car.x = since===0 ? site.x+5 : site.x+(since===65 ? 8 : FOOT)
+    car.z = since===0 ? .2 : since===65 ? 0 : -4.9
+    let observers = 0
+    const seen = new Set<number>()
+    for (let t=0;t<10;t+=.25) {
+      walk.update(99+t,sun(since),-1,[car])
+      let looking = 0
+      for (const [i,m] of walk.line.entries()) {
+        if (m.lift>.9) {
+          looking++
+          seen.add(i)
+          const x=car.x-m.x,z=car.z-m.z
+          expect((z*Math.cos(m.angle)-x*Math.sin(m.angle))*m.look).toBeGreaterThanOrEqual(0)
+          expect(m.raised).toBe(other.line[i].raised)
+        }
+      }
+      observers = Math.max(looking,observers)
+    }
+    expect(observers).toBeGreaterThan(0)
+    expect(seen.size).toBeLessThanOrEqual(2)
+  }
+})
+
 it('keeps the outer feet on the ridge while making room at the crest',()=>{
   const ridge = {x:504,z:-552,dx:-1,dz:0,hand:-1}
   const floor = (_x:number,z:number)=>-3*Math.max(0,Math.abs(z-ridge.z)-4)
