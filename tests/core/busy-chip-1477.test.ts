@@ -50,7 +50,7 @@ it('begins near the end of the wait, gives the chip one submission at a time and
   expect(c.sent.slice(0, 4)).toEqual([1, 4, 5, 5])
   expect([c.log.most, c.log.scopes, turns.length]).toEqual([1, 0, 0])
   const sent = c.sent.length, did = stop()
-  expect([did.submissions, did.most, did.pass, c.log.destroyed]).toEqual([sent, 5, 'Bloom 400x800 rgba16float', 1])
+  expect([did.submissions, did.most, did.longestMs, did.pass, c.log.destroyed]).toEqual([sent, 5, 11, 'Bloom 400x800 rgba16float', 1])
   await c.answered(); await c.answered()
   expect([c.sent.length, failed.mock.calls.length], 'nothing after the wait').toEqual([sent, 0])
 })

@@ -17,7 +17,7 @@ export interface ReadyPass {
 }
 interface Waiting { readonly waitedFor: number; readyPass(): ReadyPass | undefined }
 /** What it did, for the entry's measures and a browser check. */
-export interface BusyChip { pass: string; at: number; submissions: number; passes: number; most: number; scriptMs: number; chipMs: number; ms: number }
+export interface BusyChip { pass: string; at: number; submissions: number; passes: number; most: number; scriptMs: number; chipMs: number; longestMs: number; ms: number }
 
 /**
  * While the entry waits for its last shaders the graphics chip has nothing to do, and a phone may turn its clock down: the
@@ -27,7 +27,7 @@ export interface BusyChip { pass: string; at: number; submissions: number; passe
  * Returns what stops it, which tells what was done.
  */
 export function keepChipBusy(device: GPUDevice, waiting: Waiting, go: () => boolean, failed: (error: unknown) => void): () => BusyChip {
-  const did: BusyChip = { pass: '', at: 0, submissions: 0, passes: 0, most: 0, scriptMs: 0, chipMs: 0, ms: 0 }
+  const did: BusyChip = { pass: '', at: 0, submissions: 0, passes: 0, most: 0, scriptMs: 0, chipMs: 0, longestMs: 0, ms: 0 }
   let on = true, spare: GPUTexture | undefined, view: GPUTextureView | undefined, ready: ReadyPass | undefined
   const stop = () => {
     if (on && did.at) did.ms = performance.now() - did.at
@@ -69,6 +69,7 @@ export function keepChipBusy(device: GPUDevice, waiting: Waiting, go: () => bool
       if (!drawn) break
       const chip = Math.max(0.1, performance.now() - start - answer)
       did.chipMs += chip
+      did.longestMs = Math.max(did.longestMs, performance.now() - start)
       if (chip < BUSY_TURN_MS) passes = Math.min(BUSY_PASSES, Math.ceil(passes * Math.min(4, BUSY_TURN_MS / chip)))
     }
     stop()
