@@ -110,10 +110,12 @@ it('keeps the loose linen off the elbows and tail while accelerating into a turn
   const centers = Array.from({ length: 11 }, () => new T.Vector3())
   const elbows = [new T.Vector3(), new T.Vector3()]
   let gap = Infinity
-  for (let frame = 0; frame < 90; frame++) {
-    const speed = reyRunSpeed.value * Math.sin(Math.PI * frame / 90)
+  // Include a full idle tail sweep before breaking into the run.
+  for (let frame = -50; frame < 90; frame++) {
+    const speed = frame < 0 ? 0 : reyRunSpeed.value * Math.sin(Math.PI * frame / 90)
     rig.object.position.z -= speed * idle.dt
-    rig.update({ ...idle, speed, forwardSpeed: speed, steer: Math.sin(frame * .09), reset: frame === 0 })
+    rig.update({ ...idle, dt: frame < 0 ? .1 : idle.dt, speed, forwardSpeed: speed,
+      steer: frame < 0 ? 0 : Math.sin(frame * .09), reset: frame === -50 })
     centers.forEach((center, ring) => {
       center.set(0, 0, 0)
       for (let j = 0; j < 10; j++) center.add(sample.fromBufferAttribute(position, tail + 10 * ring + j))

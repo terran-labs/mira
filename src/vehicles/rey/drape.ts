@@ -436,12 +436,12 @@ export class ReyDrape {
           const v = this.point.set(x, y, z).applyMatrix4(this.rig.torso.matrix)
           let back = .153 - .28 * v.x * v.x
           if (v.y < .19) {
-            for (let i = 0; i <= LINKS; i++) {
+            // The last third curls out from under the cloth. Keep it
+            // outside the support envelope even when the tip curls up.
+            for (let i = 0; i <= LINKS * 2 / 3; i++) {
               const link = this.spine[i]
               const dx = v.x - link.x, dy = v.y - link.y
-              // A tip curling up below the hem cannot lift fabric above it.
-              const below = Math.max(0, dy - .035)
-              back = Math.max(back, link.z + .102 - .05 * i / LINKS - 3 * dx * dx - 5 * dy * dy - 32 * below * below)
+              back = Math.max(back, link.z + .102 - .05 * i / LINKS - 3 * dx * dx - 5 * dy * dy)
             }
           }
           const gap = back - v.z
