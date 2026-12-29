@@ -48,6 +48,21 @@ it('closes the Desert brow and keeps cave light off the shared terrain edge', ()
     }
     const rim = new Map<string, number>()
     for (const i of outer.getIndex()!.array) rim.set(key(outer, i), i)
+    // A missing triangle would blend the stone with whatever is visible
+    // through the mountain. The terrain must cover exactly the fade.
+    const coat = meshes.find(m => m.name.startsWith('cavern-paint-'))!
+    expect(coat.material).toBe(clip)
+    expect(coat.renderOrder).toBeLessThan(coat.parent!.renderOrder)
+    const triangles = (geo: THREE.BufferGeometry, fading: boolean) => {
+      const ids = geo.getIndex()!, keys: string[] = []
+      for (let i = 0; i < Math.min(ids.count, geo.drawRange.count); i += 3) {
+        const face = [ids.getX(i), ids.getX(i + 1), ids.getX(i + 2)]
+        if (fading && !face.some(v => geo.getAttribute('cavernData').getX(v) > 0)) continue
+        keys.push(face.map(v => key(geo, v)).join('/'))
+      }
+      return keys
+    }
+    expect(triangles(coat.geometry, false)).toEqual(triangles(inner, true))
     const frame = outer.getAttribute('insetFrame'), normal = inner.getAttribute('normal')
     let shared = 0, brightest = 0
     const edge: { s: number; light: number; floor: boolean }[] = [], stone: { s: number; light: number }[] = []

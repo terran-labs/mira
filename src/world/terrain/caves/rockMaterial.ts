@@ -12,6 +12,7 @@
  * set of pipelines however many caves there are.
  */
 import * as THREE from 'three/webgpu'
+import { output, vec4 } from 'three/tsl'
 import { abs, attribute, cameraPosition, clamp, color, cos, diffuseColor, dot, float, Fn, fract, If, max, min, mix, normalGeometry, normalView, normalViewGeometry, normalWorldGeometry, positionLocal, positionWorld, renderGroup, select, sin, smoothstep, step, time, uniform, varying, vec2, vec3 } from 'three/tsl'
 import { fastNoise3 } from '../../../core/shaderF16'
 import { applyCurve } from '../../curve'
@@ -232,6 +233,20 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   const exteriorStoneFade = max(inside, landLip.sub(lipSnow))
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.92, metalness: 0 })
   material.name = 'cave-rock'
+  // The matching terrain inset below the stone already holds the hill's
+  // complete lit colour. Interpolate the two answers at identical depth,
+  // keeping opaque depth writes and destination alpha. Unsplit rock and
+  // arches have no inset and always replace the pixel.
+  const painted = uniform(0).onObjectUpdate(({ object }) => object?.userData.mouthPaint ? 1 : 0)
+  material.blending = THREE.CustomBlending
+  material.blendSrc = THREE.SrcAlphaFactor
+  material.blendDst = THREE.OneMinusSrcAlphaFactor
+  material.blendSrcAlpha = THREE.OneFactor
+  material.blendDstAlpha = THREE.OneMinusSrcAlphaFactor
+  // On Glacial the sharp bands give way to diffuse snow within two metres.
+  // The snow itself still fades to ice across the full width below.
+  const hill = smoothstep(lipSnow.mul(OUTER_ROCK_ISO * 0.6), OUTER_ROCK_ISO, a0)
+  material.outputNode = vec4(output.rgb, float(1).sub(painted.mul(hill)))
   material.userData.ownNightMinimum = true
   // Expose the unperturbed geometric normal so grazing vehicle headlights on flat tunnel floors
   // stay smooth while steep cave walls keep full rock relief (#1278).
@@ -277,8 +292,9 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     const stoneGain = stone.gain.toVar()
     const rockVol = select(archOn, volcanic, volcanic.max(0.55))
     const outCol = vec3(stone.anchor, stone.anchor, stone.anchor).toVar()
-    const wantRock = archOn.or(inside.greaterThan(0.001))
-    const wantGround = archOn.not().and(inside.lessThan(0.999))
+    const overHill = painted.greaterThan(0.5).and(lipSnow.lessThan(0.5))
+    const wantRock = archOn.or(inside.greaterThan(0.001)).or(overHill)
+    const wantGround = archOn.not().and(inside.lessThan(0.999)).and(overHill.not())
     // On the green worlds the hill's turf climbs the rock beside a mouth in patches. The stone behind the lip is asked at the slope
     // where the two mix, so the same noise paints it; Alpine's has its granite.
     const mossy = isArch || look.activeGroundBiomes?.alpine ? null : biomeA.x.mul(landLip).mul(float(1).sub(inside))
@@ -370,7 +386,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
           front.assign(smoothstep(.25, .75, front.sub(ny.mul(.5).add(fastNoise3(pN.mul(4.3)).mul(.6)).mul(between).mul(1.6))))
         })
       })
-      const blended = inside.greaterThanEqual(0.999).select(rockCol, inside.lessThanEqual(0.001).select(groundShaded, mix(groundShaded, rockCol, front)))
+      const blended = overHill.or(inside.greaterThanEqual(0.999)).select(rockCol, inside.lessThanEqual(0.001).select(groundShaded, mix(groundShaded, rockCol, front)))
       // On exterior hill skin (inside = 0), `light` carries pre-carve #428 baked cavity AO
       // applied through `aoNode` below (matching clipmap material.aoNode) plus gentle crevice
       // weathering matching clipmap `weathered`, while interior rock (inside = 1) scales albedo by

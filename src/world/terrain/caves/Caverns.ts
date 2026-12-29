@@ -464,9 +464,9 @@ const LIP_TURN = 4, LIP_WANDER = 0.45
  */
 const FRONT_WANDER = 0.8, FRONT_SPAN = 5, FRONT_EVEN = 1.5
 /** The least way behind that border over which the stone still takes on the hill's colour, metres. On a steep wall it changed within one triangle (#1364). */
-const FRONT_BLEND = 3
+const FRONT_BLEND = 4
 /** The same on a cave's floor, where dark grass gives way to pale rock. */
-const FRONT_FLOOR = 7
+const FRONT_FLOOR = 6
 /** How far behind that border a cave's floor has all of the light its walls throw back, metres. */
 const FLOOR_FILL = 14
 /**
@@ -491,7 +491,7 @@ function* buildSplitRockGeometries(
   wz: number,
   useCavityAO: boolean,
   submerged: boolean,
-): Generator<void, { rockGeo: THREE.BufferGeometry; outerGeo: THREE.BufferGeometry | null; lipShadow?: number[] }> {
+): Generator<void, { rockGeo: THREE.BufferGeometry; outerGeo: THREE.BufferGeometry | null; lipShadow?: number[]; paint?: THREE.BufferGeometry }> {
   const rk = v.rock
   const idx = rk.indices
   const baseCount = rk.skin.length
@@ -654,7 +654,9 @@ function* buildSplitRockGeometries(
     }
     for (let i = 0; i < baseCount; i++) {
       const level = smoothstep(0.5, 0.85, normals[i * 3 + 1]), span = FRONT_BLEND + (FRONT_FLOOR - FRONT_BLEND) * level
-      skinF[i] = Math.min(OUTER_ROCK_ISO, Math.max(outerScore[i], OUTER_ROCK_ISO * (1 - toFront[i] / span)))
+      // Distance follows the wavy cut itself. outerScore falls over a whole throat
+      // and would carry the ground much farther down a broad tunnel.
+      skinF[i] = OUTER_ROCK_ISO * Math.max(0, 1 - toFront[i] / span)
       const inside = 1 - smoothstep(0, OUTER_ROCK_ISO, skinF[i])
       // Slower than the daylight goes, and slowest on the floor, which the bounce lights most: it grew lighter by half on the
       // way in. Counted from the stone's own edge, a throat behind the portal.
@@ -830,7 +832,41 @@ function* buildSplitRockGeometries(
     if (i % (3 * MESH_BATCH) === 0) yield
     if (casts(outer[i]) && casts(outer[i + 1]) && casts(outer[i + 2])) lipShadow.push(outer[i], outer[i + 1], outer[i + 2])
   }
-  return { rockGeo, outerGeo, lipShadow }
+  // Use the hill shader itself on the stone side too. Only triangles touching
+  // the fade need its paint. Copy the shared edge's complete inset frame,
+  // including the slope corrections above, and use stone light farther in.
+  const paintIndex: number[] = [], corners: number[] = []
+  const compact = new Int32Array(total).fill(-1)
+  for (let k = 0; k < inner.length; k += 3) {
+    if (k % (3 * MESH_BATCH) === 0) yield
+    if (!(skinF[inner[k]] || skinF[inner[k + 1]] || skinF[inner[k + 2]])) continue
+    for (let j = k; j < k + 3; j++) {
+      const v = inner[j]
+      if (compact[v] < 0) { compact[v] = corners.length; corners.push(v) }
+      paintIndex.push(compact[v])
+    }
+  }
+  if (!paintIndex.length) return { rockGeo, outerGeo, lipShadow }
+  const xyz = new Float32Array(corners.length * 3), frames = new Float32Array(corners.length * 4)
+  const edgeFrame = outerGeo.getAttribute('insetFrame')
+  for (let i = 0; i < corners.length; i++) {
+    if (i % MESH_BATCH === 0) yield
+    const v = corners[i], edge = remap[v]
+    for (let j = 0; j < 3; j++) {
+      xyz[3 * i + j] = positions[3 * v + j]
+      frames[4 * i + j] = edge >= 0 ? edgeFrame.array[4 * edge + j] : normals[3 * v + j]
+    }
+    const light = 2 * Math.round(stoneLight.getY(v) * 255)
+    frames[4 * i + 3] = edge >= 0 ? edgeFrame.getW(edge) : placement.realHole ? -light
+      : light + 512 * Math.round(volcanicF[v] * 15) + 8192 * 7
+  }
+  const paint = new THREE.BufferGeometry()
+  paint.name = 'cavern-paint'
+  paint.setAttribute('position', new THREE.BufferAttribute(xyz, 3))
+  paint.setAttribute('insetFrame', new THREE.BufferAttribute(frames, 4))
+  paint.setIndex(new THREE.BufferAttribute(new Uint32Array(paintIndex), 1))
+  paint.computeBoundingSphere()
+  return { rockGeo, outerGeo, lipShadow, paint }
 }
 
 /** A lip further than this from its hill's cut edge is not that edge's, metres. The far level's corners are 2 m apart. */
@@ -1116,11 +1152,13 @@ export class Caverns implements System {
     if (meshGround) ground.userData.clipmapInset = 1
     let rockGeo: THREE.BufferGeometry
     let outerGeo: THREE.BufferGeometry | null = null
+    let paint: THREE.BufferGeometry | undefined
     let lipShadow: number[] | undefined
     if (meshGround) {
       const split = yield* buildSplitRockGeometries(volume, placement, this.sampler, wx, wz, useCavityAO, submerged)
       rockGeo = split.rockGeo
       outerGeo = split.outerGeo
+      paint = split.paint
       if (outerGeo && volume.rim) yield* bendToLip(ground.geometry, volume.rim, outerGeo)
       lipShadow = split.lipShadow
     } else {
@@ -1141,6 +1179,18 @@ export class Caverns implements System {
       child.receiveShadow = true
       freezeMatrix(child)
       rock.add(child)
+      if (paint) {
+        // Same transform and depth as the rock. Draw the hill first in the
+        // opaque pass so even the light, fog and lamps blend at this surface.
+        const coat = new THREE.Mesh(paint, meshGround)
+        coat.name = `cavern-paint-${voxel}m`
+        coat.userData.clipmapInset = 3
+        coat.receiveShadow = true
+        coat.renderOrder = rock.renderOrder - 1
+        freezeMatrix(coat)
+        rock.add(coat)
+        rock.userData.mouthPaint = true
+      }
     }
     for (const mesh of [ground, rock]) {
       const usesClipmap = mesh === ground && Boolean(meshGround)
