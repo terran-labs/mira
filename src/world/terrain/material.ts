@@ -3930,7 +3930,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     // fract() derivative spikes on overhang bevels or horizontal cliff striping on tilted fallen slabs.
     const bedRelief = withMars ? uGeologyRelief.mul(float(1).sub(uMarsRealism.clamp(0, 1)))
       : glacial ? uGeologyRelief.mul(0.8) : uGeologyRelief
-    let terrainHeight: GroundNode = withGeo ? height.mul(uRelief).add(curGeo.ledge.mul(bedRelief)) : height.mul(uRelief)
+    const glassFault = withGeo && glassWorld() ? curBlock : null
+    let terrainHeight: GroundNode = withGeo && !glassFault ? height.mul(uRelief).add(curGeo.ledge.mul(bedRelief)) : height.mul(uRelief)
     // Not on volcanic glass (#1545): the dent's near wall lies outside the crack's own darkness, and as tilted glass it
     // lit up in pale blue faces along the crack. Without the dent the crack is as dark and reads as deep.
     if (withGeo && curBed && !bedBlocks && !glassWorld()) {
@@ -3947,6 +3948,15 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       : terrainHeight
     ).toVar()
     const dH = vec2(totalH.dFdx(), totalH.dFdy()).toVar()
+    if (glassFault) {
+      // A fault shifts the beds. Comparing heights across that jump tilts the glass
+      // into bright dots, even across molten rock (#1545). Fade the slope after
+      // differentiation so the edge of the fade cannot make another ledge.
+      const distance = glassFault.z.abs().mul(uBedSeam.y).sub(worldFoot)
+      const resolved = smoothstep(BED_BREAK.crack, 2 * BED_BREAK.crack, distance)
+      const ledge = curGeo.ledge
+      dH.addAssign(vec2(ledge.dFdx(), ledge.dFdy()).mul(bedRelief).mul(resolved))
+    }
     const sx = positionView.dFdx().toVar()
     const sy = positionView.dFdy().toVar()
     const n = (clipmap?.viewNormal ?? normalView).toVar()
