@@ -185,9 +185,9 @@ describe('analytical LEAN sun glitter, reflection tilt, and aged foam streaks (#
 
       for (const [label, surf] of [['Desktop Sea', desktopSea], ['Desktop Calm', desktopCalm], ['Mobile Sea', mobileSea], ['Mobile Lead', mobileLead]] as const) {
         const mesh = new THREE.Mesh(geo, surf.material)
-        const f16 = buildWater(mesh, THREE.WGSLNodeBuilder, true)
-        const f32 = buildWater(mesh, THREE.WGSLNodeBuilder, false)
-        const glsl = buildWater(mesh, THREE.GLSLNodeBuilder, false)
+        const f16 = label === 'Mobile Sea' ? mSeaF16 : buildWater(mesh, THREE.WGSLNodeBuilder, true)
+        const f32 = label === 'Mobile Sea' ? mSeaF32 : buildWater(mesh, THREE.WGSLNodeBuilder, false)
+        const glsl = label === 'Mobile Sea' ? mSeaGlsl : buildWater(mesh, THREE.GLSLNodeBuilder, false)
         expect(shaderScopeErrors(f16.vertex, f16.fragment, 'wgsl'), `${label} WGSL f16`).toEqual([])
         expect(shaderScopeErrors(f32.vertex, f32.fragment, 'wgsl'), `${label} WGSL f32`).toEqual([])
         expect(shaderScopeErrors(glsl.vertex, glsl.fragment, 'glsl'), `${label} GLSL`).toEqual([])
