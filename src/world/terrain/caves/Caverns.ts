@@ -723,10 +723,13 @@ function* buildSplitRockGeometries(
     if (cover) cover[i] = vi >= baseCount ? 1 : 1 - smoothstep(OUTER_ROCK_ISO, 2 * OUTER_ROCK_ISO, outerScore[vi])
     if (oLight) oLight[i] = stoneLight.getY(vi)
     if (oVol) oVol[i] = volcanicF[vi]
-    if (oTurn) {
+    if (oTurn || cover) {
       const x = oPos[i3] + wx, z = oPos[i3 + 2] + wz
       const sx = (hillAt(x - step, z) - hillAt(x + step, z)) / (2 * step), sz = (hillAt(x, z - step) - hillAt(x, z + step)) / (2 * step)
-      oTurn[i] = smoothstep(0.2, 1.2, (hillAt(x, z) - oPos[i3 + 1]) / Math.hypot(sx, 1, sz))
+      const turn = smoothstep(0.2, 1.2, (hillAt(x, z) - oPos[i3 + 1]) / Math.hypot(sx, 1, sz))
+      // A land cave's lip has the hill's light on its outline too: with the stone's there, a bed ended on Fire in a hard line.
+      if (oTurn) oTurn[i] = turn
+      else if (cover && vi < baseCount) cover[i] *= turn
     }
     if (rim.length && vi < baseCount) {
       const x = oPos[i3], y = oPos[i3 + 1], z = oPos[i3 + 2]

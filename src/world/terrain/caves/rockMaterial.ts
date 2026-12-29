@@ -209,7 +209,11 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     bedding: stoneU.z.mul(float(1).sub(frost.mul(.92))).mul(bedShare), silt: stoneU.w })
   // The split edge must reach full ground albedo, roughness and relief together.
   const inside = select(archOn, float(1).sub(a0.mul(0.67)), float(1).sub(smoothstep(0, OUTER_ROCK_ISO, a0))).toVar()
-  const exteriorStoneFade = inside
+  // Behind a land cave's lip its walls keep their grain and relief up to the hill, which has both. Without them the first metres
+  // of Tropic's stone stood round the mouth as one smooth pale crescent (#1364).
+  // Glacial's have snow there instead.
+  const lipSnow = biomeA.y.mul(landLip)
+  const exteriorStoneFade = max(inside, landLip.sub(lipSnow))
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.92, metalness: 0 })
   material.name = 'cave-rock'
   material.userData.ownNightMinimum = true
@@ -259,7 +263,10 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     const outCol = vec3(stone.anchor, stone.anchor, stone.anchor).toVar()
     const wantRock = archOn.or(inside.greaterThan(0.001))
     const wantGround = archOn.not().and(inside.lessThan(0.999))
-    const { rockBase, groundCol } = look.groundColourPair(p, ny, rockVol, volcanic, wantRock, wantGround)
+    // On the green worlds the hill's turf climbs the rock beside a mouth in patches. The stone behind the lip is asked at the slope
+    // where the two mix, so the same noise paints it; Alpine's has its granite.
+    const mossy = isArch || look.activeGroundBiomes?.alpine ? null : biomeA.x.mul(landLip).mul(float(1).sub(inside))
+    const { rockBase, groundCol } = look.groundColourPair(p, mossy ? mix(ny, max(ny, LIP_MOSS), mossy) : ny, rockVol, volcanic, wantRock, wantGround)
     If(archOn, () => {
       outCol.assign(rockBase.mul(stoneGain))
       If(a0.greaterThan(0.001), () => {
@@ -275,8 +282,9 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     }).Else(() => {
       // Fade exterior stone-grain relief smoothly to 0 at the split so outer cavern collar
       // lips match surrounding stratified cliffs and grassy hillsides 1:1 (#662, #705).
-      const cliffW = float(1).sub(smoothstep(0.52, 0.84, ny)).mul(0.45).mul(exteriorStoneFade)
-      const groundShaded = groundCol.mul(mix(vec3(1), stoneGain, cliffW))
+      const cliffW = float(1).sub(smoothstep(0.52, 0.84, ny)).mul(landLip.mul(0.35).add(0.45)).mul(exteriorStoneFade)
+      const groundShaded = groundCol.mul(mix(vec3(1), stoneGain, cliffW)).toVar()
+      If(lipSnow.greaterThan(0.5), () => { groundShaded.assign(vec3(.78, .87, .94).mul(fastNoise3(p.mul(2.6)).mul(.12).add(.94))) })
       const rockCol = rockBase.mul(mix(vec3(1), stoneGain, inside)).toVar()
       // Procedural rock stratification, canyon banding, damp moss, mineral veins, and glacial frost (#805).
       If(inside.greaterThan(0.001), () => {
@@ -339,7 +347,12 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       // The hill's ground gives way to the cave's along a ragged edge, not one even front (#1364).
       const front = inside.toVar()
       If(inside.greaterThan(0.001).and(inside.lessThan(0.999)), () => {
-        front.assign(inside.add(fastNoise3(p.mul(1.3)).mul(inside).mul(float(1).sub(inside)).mul(2.4)).clamp(0, 1))
+        const between = inside.mul(float(1).sub(inside)).toVar()
+        front.assign(inside.add(fastNoise3(p.mul(1.3)).mul(between).mul(2.4)).clamp(0, 1))
+        // Glacial's snow thins out onto the ice: it holds longest on ledges and breaks up along the grain.
+        If(lipSnow.greaterThan(0.5), () => {
+          front.assign(smoothstep(.25, .75, front.sub(ny.mul(.5).add(fastNoise3(p.mul(4.3)).mul(.6)).mul(between).mul(1.6))))
+        })
       })
       const blended = inside.greaterThanEqual(0.999).select(rockCol, inside.lessThanEqual(0.001).select(groundShaded, mix(groundShaded, rockCol, front)))
       // On exterior hill skin (inside = 0), `light` carries pre-carve #428 baked cavity AO
@@ -550,6 +563,9 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
 
 /** Added to the volcanic share (0 to 1) of stone that goes on from a land cave's lip: only there the lip has the open sky. */
 export const LAND_LIP = 2
+
+/** How level the stone behind a lip counts on the green worlds: where rock and turf mix (rockCover.ts, cliffStart). */
+const LIP_MOSS = 0.71
 
 /** A geometry for the cave rock material from plain arrays. `fill` is the cavity fill, 0 where absent. */
 export function caveRockGeometry(name: string, a: {

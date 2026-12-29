@@ -965,12 +965,10 @@ export function inlandWaterFor(world: Parameters<typeof waterBodiesOf>[0], sea: 
 }
 
 /**
- * How steep Glacial's snow may find a land cave's lip (#1364, #1441), whatever the lip's own mesh says: LIP_SNOW.edge down to
- * LIP_SNOW.deep metres under the hill, which covers the ledge over the arch, then a bare cliff within LIP_SNOW.turn metres.
- * Let go slowly, the snow stood on every bed of the flanks as a row of teeth. LIP_SNOW.wander, metres, moves the border.
- * Away from the cave's stone it reaches LIP_SNOW.far down: a hill's steep face lies metres under its own top.
+ * How steep Glacial's snow may find a land cave's lip (#1364, #1441), whatever the lip's own mesh says. It lies over all of the
+ * lip and thins out on the stone behind it (rockMaterial.ts): ended on the lip, it left two dark slabs cut out of the white.
  */
-const LIP_SNOW = { edge: 0.13, bare: 0.62, deep: 3.4, far: 7, turn: 0.7, wander: 0.5 } as const
+const LIP_SNOW = 0.13
 
 export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapField').ClipmapField['nodes']>, sharedRoadField?: RoadField): TerrainMaterial {
   const surfaceNormal = clipmap?.normal ?? normalGeometry
@@ -4232,13 +4230,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         const tilt = float(1).sub(face.y.abs().div(face.length().max(1e-9))).toVar()
         If(naturalLand.greaterThan(0.001), () => {
           if (clipmap && !leanMobile) If(s.greaterThan(0.01).and(s.lessThan(0.92)), () => { s.assign(mix(s, clipmap.nativeSlope(p.xz), clipmap.native)) })
-          // A cave's lip asks its hill at the cut and its own slope only further down: by its own from the start, the snow
-          // ended where the mesh did, and bare rock lay round a Glacial mouth like cut paper (#1364).
+          // A cave's lip asks its hill: by its own slope the snow ended where the mesh did, and bare rock lay round a Glacial
+          // mouth like cut paper (#1364).
           if (clipmap) If(clipmap.steeper.greaterThan(0.001), () => {
             const hill = s.sub(leanMobile ? clipmap.steeper : clipmap.steeper.mul(float(1).sub(clipmap.native)))
-            const under = clipmap.under.add(float(mid).add(float(fine).mul(0.35)).mul(LIP_SNOW.wander))
-            const over = under.sub(LIP_SNOW.far).add(clipmap.stone.mul(LIP_SNOW.far - LIP_SNOW.deep))
-            s.assign(min(s, max(hill, smoothstep(0, LIP_SNOW.turn, over).mul(LIP_SNOW.bare - LIP_SNOW.edge).add(LIP_SNOW.edge))))
+            s.assign(min(s, max(hill, LIP_SNOW)))
           })
           s.assign(max(s, tilt.mul(smoothstep(0.34, 0.50, tilt)).mul(smoothstep(60, 140, camDist))))
         })
