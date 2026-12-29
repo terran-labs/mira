@@ -254,27 +254,37 @@ const leanReflectTiltF16 = wgslFn(`fn leanReflectTiltF16(n:vec3<f32>,v:vec3<f32>
 /** Shared WGSL LEAN sun-glitter body snippet reused by both leanSunSpecF16 and mobileSeaSunF16. */
 export const LEAN_SUN_WGSL_BODY = `let r=l+v+vec3<f32>(0.,1e-4,0.);let H=r*inverseSqrt(max(dot(r,r),1e-12));if(H.y>.002){let d=vec2<f32>(-H.x,-H.z)/max(H.y,.002)-s;let x=max(c.x,1e-5);let z=max(c.y,1e-5);let mo=sqrt(x*z)*.98;let q=clamp(c.z,-mo,mo);let dt=max(x*z-q*q,1e-10);let e=(d.x*d.x*z-2.*d.x*d.y*q+d.y*d.y*x)/dt;if(e<=24.){let h2=H.y*H.y;let Dm=exp(-.5*e)/(6.2831853*sqrt(dt)*max(h2*h2,1e-6));var lm=1.;for(var k=0u;k<2u;k++){let u=select(l,v,k==0u);let w=u.x*u.x+u.z*u.z;var g=.5*(x+z);if(w>1e-6){let i=inverseSqrt(w);let ax=u.x*i;let az=u.z*i;g=max(ax*ax*x+az*az*z+2.*ax*az*q,1e-7);}let a=max(u.y,.002)*inverseSqrt(max(2.*g,1e-7));if(a<1.6){lm+=(1.-1.259*a+.396*a*a)/max(3.535*a+2.181*a*a,1e-5);}}let f1=1.h-f16(max(dot(v,H),0.));let f2=f1*f1;let Fh=.02h+.98h*f2*f2*f1;let lb=${LEAN_SUN_GAIN.toFixed(2)}*mix(1.,${LEAN_LOW_SUN_BOOST.toFixed(2)},smoothstep(.48,.08,l.y));let gn=min(f32(Fh)*Dm/(lm*4.*max(v.y,.02))*m*lb*sm,cp)*im;o+=vec3<f16>(sc)*f16(gn);}}`
 
-/** Compact mobile grazing reflection tilt taking scalar lost variance + wind direction directly. */
-const mobileReflectTiltF16 = wgslFn(`fn leanReflectTiltF16(n:vec3<f32>,v:vec3<f32>,w:vec4<f32>)->vec3<f32>{if(w.w<=.001){return n;}let h=v.x*v.x+v.z*v.z;if(h<=1e-6){return n;}let i=inverseSqrt(h);let x=v.x*i;let z=v.z*i;let cl=w.x*${LEAN_WAVE_COV_SCALE.toFixed(2)}+${LEAN_UNRES_NEAR.toFixed(4)};let da=cl*w.w*${LEAN_MOBILE_WIND_ANISO.toFixed(2)};let d=x*w.y+z*w.z;let g=sqrt(max(cl*.5-da*.5+da*d*d,1e-6));let t=${LEAN_REFLECT_TILT.toFixed(2)}*g*(1.-smoothstep(0.,2.5,max(v.y,.002)/(1.4142136*g)))*w.w;return normalize(n+vec3<f32>(x*t,0.,z*t));}`)
+/**
+ * Compact mobile grazing reflection tilt + reflectDir + un-tilted Schlick Fresnel (vec4(R, F)).
+ * Fuses tilt, reflect(-v, nTilt), y-clamp, and roughness-attenuated Fresnel into one WGSL helper
+ * so mobile sea/river f16 WGSL stays strictly <= 50 KB.
+ */
+const mobileReflectFresnelF16 = wgslFn(`fn leanReflectTiltF16(n:vec3<f32>,v:vec3<f32>,r:f32,w:vec4<f32>)->vec4<f32>{var m=n;let h=v.x*v.x+v.z*v.z;if(w.w>.001&&h>1e-6){let i=inverseSqrt(h);let x=v.x*i;let z=v.z*i;let cl=w.x*${LEAN_WAVE_COV_SCALE.toFixed(2)}+${LEAN_UNRES_NEAR.toFixed(4)};let da=cl*w.w*${LEAN_MOBILE_WIND_ANISO.toFixed(2)};let d=x*w.y+z*w.z;let g=sqrt(max(cl*.5-da*.5+da*d*d,1e-6));let t=${LEAN_REFLECT_TILT.toFixed(2)}*g*(1.-smoothstep(0.,2.5,max(v.y,.002)/(1.4142136*g)))*w.w;m=normalize(n+vec3<f32>(x*t,0.,z*t));}let R=reflect(-v,m);let f1=1.h-f16(max(dot(n,v),.002));let f2=f1*f1;let f9=max(1.h-f16(r),.04h);return vec4<f32>(R.x,max(R.y,.02),R.z,f32(.04h+(f9-.04h)*f2*f2*f1));}`)
 
-export function leanMobileReflectionNormal(
+export function leanMobileReflectFresnel(
   normal: THREE.Node<'vec3'>,
   viewDir: THREE.Node<'vec3'>,
+  roughness: THREE.Node<'float'>,
   lost: THREE.Node<'float'>,
   windDir: THREE.Node<'vec2'>,
   strength: THREE.Node<'float'>,
-): THREE.Node<'vec3'> {
+): THREE.Node<'vec4'> {
   return Fn((_: unknown[], builder: N) => {
     if (useShaderF16(builder)) {
       enableF16(builder)
-      return mobileReflectTiltF16({ n: normal, v: viewDir, w: vec4(lost, windDir.x, windDir.y, strength) })
+      return mobileReflectFresnelF16({ n: normal, v: viewDir, r: roughness, w: vec4(lost, windDir.x, windDir.y, strength) })
     }
     const cl = lost.mul(LEAN_WAVE_COV_SCALE).add(LEAN_UNRES_NEAR).toConst()
     const da = cl.mul(strength).mul(LEAN_MOBILE_WIND_ANISO).toConst()
     const va = cl.mul(0.5).sub(da.mul(0.5)).toConst()
     const c = vec3(va.add(da.mul(windDir.x).mul(windDir.x)), va.add(da.mul(windDir.y).mul(windDir.y)), da.mul(windDir.x).mul(windDir.y))
-    return leanReflectTiltTsl(normal, viewDir, c, strength)
-  })() as unknown as THREE.Node<'vec3'>
+    const m = leanReflectTiltTsl(normal, viewDir, c, strength).toConst()
+    const R = viewDir.negate().sub(m.mul(viewDir.negate().dot(m).mul(2))).toConst()
+    const f1 = float(1).sub(max(dot(normal, viewDir), float(0.002))).toConst()
+    const f2 = f1.mul(f1).toConst()
+    const f90 = max(float(1).sub(roughness), float(0.04))
+    return vec4(R.x, max(R.y, float(0.02)), R.z, float(0.04).add(f90.sub(0.04).mul(f2.mul(f2).mul(f1))))
+  })() as unknown as THREE.Node<'vec4'>
 }
 
 const leanReflectTiltTsl = Fn(([normal, viewDir, cov, strength]: [N, N, N, N]) => {

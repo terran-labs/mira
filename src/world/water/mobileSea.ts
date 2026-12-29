@@ -50,7 +50,7 @@ import { flashSwitches } from '../../core/flashSwitches'
 import {
   LEAN_AA_MAX, LEAN_MOBILE_WIND_ANISO, LEAN_SOLAR_VARIANCE, LEAN_SPEC_CAP, LEAN_SUN_WGSL_BODY,
   LEAN_UNRES_FAR, LEAN_UNRES_NEAR, LEAN_WAVE_COV_SCALE,
-  leanMobilePack, leanMobileReflectionNormal, leanSunSpecular, leanWaveCovariance,
+  leanMobilePack, leanMobileReflectFresnel, leanSunSpecular, leanWaveCovariance,
   slopeAaCovariance,
 } from './leanGlitter'
 
@@ -720,7 +720,6 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
       const reflectionRough = mirrorRough.max(stream.mul(riverChop.oneMinus()).mul(0.45)).toConst()
 
       // Sky reflection + hemisphere irradiance from the prefiltered SkyEnvironmentMap cubemap.
-      const NdotV = max(upNormal.dot(viewDir), float(0.002)).toConst()
       const lakeSlope = lakeRipple ? vec2(
         lakeRipple.x.mul(seaWindDir.x).sub(lakeRipple.y.mul(seaWindDir.y)),
         lakeRipple.x.mul(seaWindDir.y).add(lakeRipple.y.mul(seaWindDir.x)),
@@ -731,9 +730,12 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
         capillaryGainU, MOBILE_CAPILLARY_OCTAVES) : zeroVec2
       const lakeNormal = calm ? calm.reflectionNormal(upNormal, depth, lakeGust, lakeSlope.add(capillary)) : upNormal
       const unresW = calm ? float(0.25).add(lakeGust.mul(0.75)) : float(0.65)
-      const reflectNormal = (!leanOn || calm || lead) ? lakeNormal : leanMobileReflectionNormal(upNormal, viewDir, lost, seaWindDir, detailShare).toConst()
-      const rawReflect = reflect(viewDir.negate(), reflectNormal)
-      const reflectDir = vec3(rawReflect.x, max(rawReflect.y, float(0.02)), rawReflect.z).toConst()
+      const fusedReflect = (leanOn && !calm && !lead)
+        ? leanMobileReflectFresnel(upNormal, viewDir, reflectionRough, lost, seaWindDir, detailShare).toConst()
+        : null
+      const NdotV = fusedReflect ? null : max(upNormal.dot(viewDir), float(0.002)).toConst()
+      const rawReflect = fusedReflect ? null : reflect(viewDir.negate(), lakeNormal)
+      const reflectDir = fusedReflect ? fusedReflect.xyz : vec3(rawReflect!.x, max(rawReflect!.y, float(0.02)), rawReflect!.z).toConst()
       const mip = envMaxLodU.mul(reflectionRough).mul(float(2).sub(reflectionRough))
       const envSpec = vec3(0).toVar()
       const ambientSky = vec3(0).toVar()
@@ -747,21 +749,26 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
       })
 
       if (calm && glacialGravel) {
-        const land = calm.landscape(p, rawReflect, xz => {
+        const land = calm.landscape(p, rawReflect!, xz => {
           const packed = bedMap.sample(xz.mul(bedFrame.x).add(bedFrame.y.add(0.5))).level(float(0)).rg
           return packed.add(vec2(bedFrame.z, 0))
         }, sunDir, sunLightCol, true, glacialGravel, grazingHere.sub(viewDir.y), reflectDir.y, stream.mul(riverChop.oneMinus().mul(0.13).add(0.03)))
         envSpec.assign(envSpec.mul(land.w.mul(calm.skyGlare)).add(land.rgb.mul(envIntensityU)))
       }
       // Roughness-attenuated Schlick Fresnel (dielectric f0 = 0.04, keeps foam matte).
-      const f1 = float(1).sub(NdotV).toConst()
-      const f2 = f1.mul(f1).toConst()
-      const f90 = max(float(1).sub(reflectionRough), float(0.04))
-      const fresnel = (calm
-        // A stream's facet tilted past the eye is hidden behind the one in front, and a ray it would
-        // send down meets water or bank: neither is a full mirror of the horizon.
-        ? calm.fresnel(lakeNormal.dot(viewDir).max(stream.mul(0.2)), depth.add(stream), f90).mul(mix(float(1), smoothstep(-0.12, 0.2, rawReflect.y), stream))
-        : float(0.04).add(f90.sub(0.04).mul(f2.mul(f2).mul(f1)))).toConst()
+      let fresnel: THREE.Node<'float'>
+      if (fusedReflect) {
+        fresnel = fusedReflect.w
+      } else {
+        const f1 = float(1).sub(NdotV!).toConst()
+        const f2 = f1.mul(f1).toConst()
+        const f90 = max(float(1).sub(reflectionRough), float(0.04))
+        fresnel = (calm
+          // A stream's facet tilted past the eye is hidden behind the one in front, and a ray it would
+          // send down meets water or bank: neither is a full mirror of the horizon.
+          ? calm.fresnel(lakeNormal.dot(viewDir).max(stream.mul(0.2)), depth.add(stream), f90).mul(mix(float(1), smoothstep(-0.12, 0.2, rawReflect!.y), stream))
+          : float(0.04).add(f90.sub(0.04).mul(f2.mul(f2).mul(f1)))).toConst()
+      }
 
       // Direct sun diffuse + analytic GGX specular + sun-path shimmer + low-sun crest SSS.
       const NdotL = max(upNormal.dot(sunDir), float(0))
@@ -820,7 +827,7 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
           If(sunDir.y.greaterThan(0.001), () => {
             const H = sunDir.add(viewDir).add(vec3(0, 1e-4, 0)).normalize().toConst()
             const specDotL = resolvedGlint ? max(glintNormal.dot(sunDir), float(0)).toConst() : NdotL
-            const specDotV = resolvedGlint ? max(glintNormal.dot(viewDir), float(0.002)).toConst() : NdotV
+            const specDotV = resolvedGlint ? max(glintNormal.dot(viewDir), float(0.002)).toConst() : max(upNormal.dot(viewDir), float(0.002)).toConst()
             const NdotH = max(glintNormal.dot(H), float(0)).toConst()
             const foamMask = float(1).sub(foam.mul(0.85)).max(0)
             If(specDotL.greaterThan(0.001).and(NdotH.greaterThan(0.001)), () => {
