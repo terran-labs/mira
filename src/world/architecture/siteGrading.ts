@@ -358,18 +358,52 @@ export function gradeSpares(data: TerrainData, g: SiteGrade, free: (x: number, z
   return visitGrade(data, g, (i, x, z, height) => !(Math.abs(height - data.heights[i]) > 0.05 && !free(x, z)))
 }
 
-/** Every height sample a grade reaches, with the height it gives. Stops, and says so, where `visit` answers false. */
+/** A part of a grade with a disc round all the ground it can move, a millimetre wider for rounding. */
+interface GradePart { readonly x: number; readonly z: number; readonly r: number; readonly terrace?: Terrace; readonly lane?: Lane; readonly cut?: RampCut }
+
+/** What moves ground in a grade, part by part: outside every disc gradeHeight gives back the height it was handed. */
+function gradeParts(g: SiteGrade, cell: number): GradePart[] {
+  const spare = 0.001, parts: GradePart[] = []
+  if (g.plinthRadius > 0) parts.push({ x: g.cx, z: g.cz, r: g.plinthRadius + g.plinthTaper + spare })
+  if (g.landing) parts.push({ x: g.landing.x, z: g.landing.z, r: g.landing.radius + LANDING_BLEND + spare })
+  for (const terrace of g.terraces) parts.push({ x: terrace.x, z: terrace.z, r: terrace.r + terrace.taper + spare, terrace })
+  for (const lane of g.lanes) {
+    const middle = lane.length / 2
+    parts.push({ x: lane.x + lane.dx * middle, z: lane.z + lane.dz * middle, r: Math.hypot(middle + 8, lane.halfWidth + LANE_SHOULDER + lane.sideTaper) + spare, lane })
+  }
+  for (const { pts, halfWidth } of g.cuts) for (let k = 0; k + 1 < pts.length; k++) {
+    const a = pts[k], b = pts[k + 1]
+    if (a[1] - g.y > 4 && b[1] - g.y > 4) continue // As gradeHeight leaves it out.
+    parts.push({ x: (a[0] + b[0]) / 2, z: (a[2] + b[2]) / 2, r: Math.hypot(b[0] - a[0], b[2] - a[2]) / 2 + halfWidth + 1.5 + cell + spare, cut: { pts: [a, b], halfWidth } })
+  }
+  return parts
+}
+
+/**
+ * Every height sample a grade can move, with the height it gives. Stops, and says so, where `visit` answers false. Most of
+ * the circle round a district is ground between its roads that nothing moves, so each row asks only the parts that cross it.
+ */
 function visitGrade(data: TerrainData, g: SiteGrade, visit: (i: number, x: number, z: number, height: number) => boolean | void): boolean {
   const n = data.resolution, size = data.size, half = size * 0.5, cell = data.cell
   const heights = data.heights, period = n - 1
   const steps = Math.ceil(g.radius / cell) + 1
   const ix0 = Math.round((wrapCoord(g.cx, size) + half) / cell)
   const iz0 = Math.round((wrapCoord(g.cz, size) + half) / cell)
+  const parts = gradeParts(g, cell)
   for (let dzi = -steps; dzi <= steps; dzi++) {
     const iz = ((iz0 + dzi) % period + period) % period
     const wz = -half + iz * cell
     const ddz = wrapDelta(g.cz, wz, size) // wz - cz
-    for (let dxi = -steps; dxi <= steps; dxi++) {
+    const across = parts.filter(p => Math.abs(g.cz + ddz - p.z) <= p.r)
+    if (!across.length) continue
+    let west = Infinity, east = -Infinity
+    for (const p of across) { west = Math.min(west, p.x - p.r); east = Math.max(east, p.x + p.r) }
+    // The middle sample is up to half a cell from the grade's own centre.
+    const from = Math.max(-steps, Math.floor((west - g.cx) / cell) - 1), to = Math.min(steps, Math.ceil((east - g.cx) / cell) + 1)
+    const row: SiteGrade = {
+      ...g, terraces: across.flatMap(p => p.terrace ?? []), lanes: across.flatMap(p => p.lane ?? []), cuts: across.flatMap(p => p.cut ?? []),
+    }
+    for (let dxi = from; dxi <= to; dxi++) {
       const ix = ((ix0 + dxi) % period + period) % period
       const wx = -half + ix * cell
       const ddx = wrapDelta(g.cx, wx, size) // wx - cx
@@ -377,7 +411,7 @@ function visitGrade(data: TerrainData, g: SiteGrade, visit: (i: number, x: numbe
       if (d > g.radius) continue
       const px = g.cx + ddx, pz = g.cz + ddz
       const i = iz * n + ix
-      if (visit(i, px, pz, gradeHeight(g, px, pz, d, heights[i], cell)) === false) return false
+      if (visit(i, px, pz, gradeHeight(row, px, pz, d, heights[i], cell)) === false) return false
     }
   }
   return true
