@@ -13,7 +13,7 @@ import {CAMERA_MODE,normalizeCameraMode} from '../../core/cameraModes'
 import {HeadlampBatch,headlampGlow,headlampMounts,headlampOptics,type HeadlampMount} from './headlampOptics'
 import { fishLamp } from '../../world/water/fishLamp'
 import { clearCaveHeadlight, setCaveHeadlight } from '../../world/terrain/caves/caveHeadlight'
-import { skyAccessHere, skyAccessLight } from '../../world/terrain/caves/skyAccessNodes'
+import { skyAccessHere } from '../../world/terrain/caves/skyAccessNodes'
 import { cavernDepthCue } from '../../world/terrain/caves/skyAccessParams'
 import {seaLevel} from '../../world/seaLevel'
 import {GroundPools,groundPools,type PoolSource} from './pools'
@@ -45,19 +45,6 @@ export function twilightBeamBoost(twilightReadability: number, exposure: number,
     : 1.45 - 0.30 * s
   if (inCave > 0 && exp < 1.2) target *= Math.pow(target / 1.45, Math.min(1, inCave))
   return 1 + (target - 1) * t
-}
-
-/** In a cave the lamps keep at least this share of what they show in full night, from a low sun on: about as much as the brightest world shows at noon. */
-const CAVE_DUSK_LAMPS = 0.9
-/**
- * The boost in a cave through dusk (#1028). From about a degree after sunset the rise above stops, while the picture is
- * still exposed for a bright sky: for some minutes the lamps were weaker on screen than at noon and at midnight. `dusk` is
- * 0 while the sun is high and 1 from about 9 degrees down, `nightExposure` the picture's exposure in full night.
- */
-export function caveBeamBoost(twilightReadability: number, exposure: number, inCave: number, nightExposure: number, dusk: number): number {
-  const boost = twilightBeamBoost(twilightReadability, exposure, inCave)
-  if (!(twilightReadability > 0) || !(inCave > 0) || !(dusk > 0) || !(nightExposure > exposure)) return boost
-  return Math.max(boost, Math.min(1, inCave) * Math.min(1, dusk) * CAVE_DUSK_LAMPS * twilightBeamBoost(twilightReadability, nightExposure) * nightExposure / Math.max(exposure, 0.02))
 }
 
 /** The beam's colour (the spot lights', effects/index.ts). */
@@ -1068,7 +1055,7 @@ class VehicleEffects {
   private wideLamp=0
   /** The player's lamps against the picture's exposure and in a cave: one answer for the real spots, the ground patch and cave rock. */
   lampBoost():number {
-    return caveBeamBoost(lightTwilightReadability.value,this.world.game.renderer.toneMappingExposure,this.inCave,skyAccessLight.nightExposure,skyAccessLight.duskFloor)
+    return twilightBeamBoost(lightTwilightReadability.value,this.world.game.renderer.toneMappingExposure,this.inCave)
   }
   poolSource(night:number,allowLocal=false):PoolSource|null{
     if((this.local&&!allowLocal)||this.vehicle.zorbed)return null

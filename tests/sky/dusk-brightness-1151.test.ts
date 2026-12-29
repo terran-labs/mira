@@ -19,7 +19,6 @@ import type { Game } from '../../src/core/Game'
 import type { Terrain } from '../../src/world/Terrain'
 import { BIOME_LOOKS, gradeFor } from '../../src/fx/post/looks'
 import { postToneMap } from '../../src/fx/post/params'
-import { caveBeamBoost, twilightBeamBoost } from '../../src/vehicles/effects'
 import { createEnvironment } from '../../src/world/Environment'
 import { applyPlanet } from '../../src/world/planets'
 import { DIM_GROUND_PART, DUSK_FLOOR_CARRY_END, DUSK_FLOOR_FROM, DUSK_FLOOR_FULL, dimAmount, dimGain, dimLight, duskGroundFloor } from '../../src/world/sky/dimLight'
@@ -189,35 +188,6 @@ describe('monotonic dusk-to-night ground brightness (#1151)', () => {
       }
     } finally {
       env.end()
-    }
-  })
-
-  it('never shows the lamps in a cave weaker through dusk than at noon, in any world (#1028)', () => {
-    for (const world of ATMOSPHERIC_BIOMES) {
-      const env = makeEnvironment(world)
-      try {
-        const shown = (deg: number, inCave = 1) => {
-          const { exposure } = env.sample(deg)
-          return exposure * caveBeamBoost(1, exposure, inCave, skyAccessLight.nightExposure, skyAccessLight.duskFloor)
-        }
-        const noon = shown(56), night = shown(-40)
-        // Seven hundredths less light are about 3 of 255 on screen.
-        let before = shown(9)
-        for (let deg = 9; deg >= -15; deg -= 0.5) {
-          const now = shown(deg)
-          expect(now, `${world} at ${deg} deg against noon`).toBeGreaterThan(noon * 0.93)
-          expect(Math.abs(now - before), `${world}: a step at ${deg} deg`).toBeLessThan(night * 0.12)
-          before = now
-        }
-        // In the open, and in full night, the lamps are as they were.
-        for (const deg of [30, 3, -2, -5, -40]) {
-          const { exposure } = env.sample(deg), open = twilightBeamBoost(1, exposure)
-          expect(caveBeamBoost(1, exposure, 0, skyAccessLight.nightExposure, skyAccessLight.duskFloor)).toBe(open)
-          if (deg === -40) expect(caveBeamBoost(1, exposure, 1, skyAccessLight.nightExposure, skyAccessLight.duskFloor)).toBeCloseTo(open, 9)
-        }
-      } finally {
-        env.end()
-      }
     }
   })
 
