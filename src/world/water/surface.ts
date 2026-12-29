@@ -309,7 +309,7 @@ const waterOpacityFn = Fn(([vy, floorOp, pathVal, negInvClarity, grz]: [N, N, N,
   return out
 }, { vy: 'float', floorOp: 'float', pathVal: 'float', negInvClarity: 'float', grz: 'float', return: 'float' })
 
-const waterOpacityF16 = wgslFn(`
+const waterOpacityF16 = wgslFn(compact(`
 fn waterOpacityF16(vy : f32, floorOp : f32, pathVal : f32, negInvClarity : f32, grz : f32) -> f32 {
   if (vy >= 0.0) {
     if (floorOp >= 0.999) { return floorOp; }
@@ -324,7 +324,7 @@ fn waterOpacityF16(vy : f32, floorOp : f32, pathVal : f32, negInvClarity : f32, 
   let win = smoothstep(${ (SNELL_COS - 0.14).toFixed(6) }h, ${ (SNELL_COS + 0.06).toFixed(6) }h, f16(-vy));
   return f32(mix(0.98h, 0.12h, win));
 }
-`)
+`))
 
 const callWaterOpacity = (vy: N, floorOp: N, pathVal: N, negInvClarity: N, grz: N): N => Fn((_: unknown[], builder: N) => {
   if (useShaderF16(builder)) {

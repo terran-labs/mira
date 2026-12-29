@@ -604,12 +604,23 @@ export class Underwater {
       if (leanLiquid) {
         const source = vec4(output).toVar()
         const weather = fogLayersOf(this.savedFog)
+        if (includeWater && waterSurfaceMaterials.has(mat)) {
+          // The phone sheet already masks both faces against the split lens.
+          // Its background carries the water column, including shafts and Mire
+          // glow. Leave that light in place as the wave loses contrast.
+          If(source.a.greaterThan(0), () => {
+            If(faceDirection.greaterThan(0), () => {
+              source.assign(weather?.airAt ? fogSource(source, materialAir(weather, mat, false), mat) : air)
+            }).Else(() => {
+              const keep = exp(positionView.length().mul(extinction).negate()).toVar()
+              source.rgb.mulAssign(mix(tintHue, vec3(1), keep))
+              source.a.mulAssign(submergedContrast(keep))
+            })
+          })
+          return source
+        }
         return scaleSourceFog(source, mat, () => {
-          // The sheet already masks each face against the split lens. An exposed
-          // top always sees air, even while the lens centre is below a wave.
-          const wet = waterSurfaceMaterials.has(mat)
-            ? select(faceDirection.greaterThan(0), float(0), float(1))
-            : mediumHere(blend).toVar()
+          const wet = mediumHere(blend).toVar()
           const result = vec4(source).toVar()
           If(wet.lessThan(1), () => {
             result.assign(weather?.airAt
@@ -619,14 +630,6 @@ export class Underwater {
           If(wet.greaterThan(0), () => {
             const distance = max(positionView.dot(positionView), 1e-10).sqrt().toVar()
             const keep = exp(distance.mul(extinction).negate()).toVar()
-            // On the phone the draw behind the sheet already carries the water
-            // column, including shafts and the Mire's glow. Blend the interface
-            // over it with the same remaining contrast as a submerged ridge.
-            if (includeWater && waterSurfaceMaterials.has(mat)) {
-              result.rgb.mulAssign(mix(tintHue, vec3(1), keep))
-              result.a.mulAssign(submergedContrast(keep))
-              return
-            }
             const scatter = tint.rgb.mul(float(1).sub(keep))
             const medium = fogSource(source, { transmit: keep, inscatter: scatter }, mat).rgb.toVar()
             if (includeLava && lavaSurfaceMaterials.has(mat)) {
