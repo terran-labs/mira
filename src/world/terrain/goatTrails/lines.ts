@@ -38,6 +38,8 @@ export interface TrailLine {
   readonly pts: Float32Array
   readonly wear: number
   readonly half: number
+  /** Closed tread around a rock. Its cross sections follow radii from this point. */
+  readonly centre?: { x: number, z: number }
   /**
    * Wear along the line, one value per point (0 to 1, multiplying `wear`): stretches where grass has
    * come back and stretches trodden bare, so a thread is never one even stripe end to end.

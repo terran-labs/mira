@@ -83,9 +83,9 @@ export function mineralLines(site: SaltVisit, width: number): TrailLine[] {
     const u = mineral.halfLength * a * (1 + .22 * b * b) * irregular
     const v = mineral.halfWidth * b * (1 + .25 * a * a) * irregular
     rim.push(x + hx * u - hz * v, z + hz * u + hx * v)
-    along.push(.82 + .13 * Math.cos(7 * t) + .05 * Math.sin(3 * t))
+    along.push(.74 + .16 * Math.cos(7 * t) + .09 * Math.sin(3 * t) + .1 * Math.sin(11 * t))
   }
-  const lines: TrailLine[] = [{ pts: new Float32Array(rim), wear: mineral.soilWear, half: mineral.soilWidth, along: new Float32Array(along) }]
+  const lines: TrailLine[] = [{ centre: { x, z }, pts: new Float32Array(rim), wear: mineral.soilWear, half: mineral.soilWidth, along: new Float32Array(along) }]
   for (const { from, at } of site.walks) {
     const pts = new Float32Array(16)
     // Include the last half step to the forefeet, even when the billy only turns.
@@ -387,6 +387,12 @@ export function ribbon(lines: readonly TrailLine[], ground: (x: number, z: numbe
     for (let i = 0; i < count; i++) {
       const a = Math.max(0, i - 1), b = Math.min(count - 1, i + 1)
       let tx = p[2 * b] - p[2 * a], tz = p[2 * b + 1] - p[2 * a + 1]
+      // On a tight, uneven rim the normals to adjacent segments can cross
+      // inside the strip. Radii keep both edges in the same angular order.
+      if (line.centre) {
+        tx = line.centre.z - p[2 * i + 1]
+        tz = p[2 * i] - line.centre.x
+      }
       const inv = 1 / (Math.hypot(tx, tz) || 1)
       tx *= inv; tz *= inv
       if (snowAt) {
@@ -401,7 +407,7 @@ export function ribbon(lines: readonly TrailLine[], ground: (x: number, z: numbe
         const ni = 1 / Math.sqrt(gx * gx + 1 + gz * gz)
         nrm.push(-gx * ni, ni, -gz * ni)
         // Ends taper so a line that stops does not end in a square cut.
-        const end = Math.min(1, Math.min(i, count - 1 - i) / 3 + 0.25)
+        const end = line.centre ? 1 : Math.min(1, Math.min(i, count - 1 - i) / 3 + 0.25)
         trail.push(reach * s, line.wear * end * (line.along?.[i] ?? 1), line.half)
         if (withSide) side.push(-tz, tx)
       }

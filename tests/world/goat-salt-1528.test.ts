@@ -11,7 +11,7 @@ import { blockedSalt, saltPlaces, saltPose, saltTime, type SaltVisit } from '../
 import { applyPlanet } from '../../src/world/planets'
 import { forestOccupancy } from '../../src/world/terrain/forest'
 import { generateTerrain } from '../../src/world/terrain/generate'
-import { GoatTrails } from '../../src/world/terrain/goatTrails/GoatTrails'
+import { GoatTrails, mineralLines, ribbon } from '../../src/world/terrain/goatTrails/GoatTrails'
 import { mineralMesh, mineralSurface } from '../../src/world/terrain/goatTrails/mineral'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -81,6 +81,17 @@ it('the same four turns fit the existing pause and yield to a parked vehicle', (
       for (const foot of pose.feet) expect(foot.y).toBeCloseTo(site.rock.height(foot.x, foot.z))
     }
   }
+
+  // A fold in the bare ring puts a second layer of soil over the first.
+  const rim = ribbon([mineralLines(site, .2)[0]], () => 0)
+  try {
+    const p = rim.getAttribute('position'), indices = rim.getIndex()!.array
+    for (let i = 0; i < indices.length; i += 3) {
+      const a = indices[i], b = indices[i + 1], c = indices[i + 2]
+      const abx = p.getX(b) - p.getX(a), abz = p.getZ(b) - p.getZ(a)
+      expect(abz * (p.getX(c) - p.getX(a)) - abx * (p.getZ(c) - p.getZ(a))).toBeGreaterThan(0)
+    }
+  } finally { rim.dispose() }
 
   // Only the arrival family is prepared under cover. Its visits extend the
   // map held by the existing grass and the same ribbon draw, exactly once.
