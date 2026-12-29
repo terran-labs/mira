@@ -196,7 +196,7 @@ export class WorldArch implements System {
     // crossing, the first time on the ground being left.
     const groundFollows = typeof this.terrain.onRegenerate === 'function'
     this.unsubscribe.push(params.onChange((id) => {
-      if (id === qualityProfile.def.id && this.view) this.game.quality.preparePostChange('Updating the world arch', () => {})
+      if (id === qualityProfile.def.id && this.view && !this.filling && !this.handingBack) this.game.quality.preparePostChange('Updating the world arch', () => {})
       if (id === archLook.def.id || (id === worldArch.def.id && !groundFollows)) this.dirty = true
     }))
     const off = this.terrain.onRegenerate?.(() => {
@@ -314,10 +314,23 @@ export class WorldArch implements System {
       this.view.driveOn = this.following = false
       this.settleOrder()
       if (this.arch) this.showDestination()
+      this.coverDeferredTier()
     } else if (this.view) {
       this.view.release(RELEASE_SECONDS)
       this.handingBack = true
     } else this.settleOrder()
+  }
+
+  /** The crossing suppresses the settings cover. Wait for it now, including this frame's second update. */
+  private coverDeferredTier(): void {
+    const { view, other } = this
+    if (!view || (!view.tierDue && !other?.tierDue)) return
+    view.waitingForCover = true
+    if (other) other.waitingForCover = true
+    this.game.quality.preparePostChange('Updating the world arch', () => {
+      view.waitingForCover = false
+      if (other) other.waitingForCover = false
+    })
   }
 
   /** The ring in sight over the picture begins to take on the far world's look. Recipes stand in the order of their looks. */
@@ -518,6 +531,7 @@ export class WorldArch implements System {
       this.settleOrder()
       if (!this.arch) { this.removeShared(); return }
       this.showDestination()
+      this.coverDeferredTier()
     }
     if (this.publicViews.size && this.site) {
       const p = this.site.pose.p, at = this.options.vehicle?.()?.body.translation()
@@ -665,10 +679,11 @@ export class WorldArch implements System {
     eye.updateMatrixWorld()
     this.lookFrom(eye)
     const view = this.view
-    view.prepare()
-    this.other?.prepare()
     const from = performance.now(), until = from + ENTRY_PICTURE_MS
     for (let left = ENTRY_PICTURE_STEPS; left > 0 && this.view === view && this.aperture === opening && performance.now() < until;) {
+      // A directory reply can replace either seed while the cover is up.
+      view.prepare()
+      this.other?.prepare()
       // Where there is no worker the far ground is made a slice at each update.
       if (view.farSite || view.stats.sliced) {
         view.update(eye, this.face!, ENTRY_PICTURE_STEP)

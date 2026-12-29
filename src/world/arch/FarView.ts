@@ -1049,7 +1049,14 @@ export class FarView {
     else if (!back) { this.requestId++; this.requested = '' }
   }
 
+  waitingForCover = false
+
+  get tierDue(): boolean {
+    return this.tierOf() !== this.tier || (this.mobile() ? phonePainting : fullPainting) !== this.size
+  }
+
   syncTier(): void {
+    if (this.fill || this.isReleasing || this.waitingForCover) return
     const want = this.tierOf(), size = this.mobile() ? phonePainting : fullPainting
     if (want !== this.tier || size !== this.size) {
       this.tier = want

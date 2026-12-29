@@ -199,6 +199,39 @@ describe('world arch far world', () => {
     queue.dispose()
   })
 
+  it('keeps the held painting through release and resizes it only under the settings cover', () => {
+    let mobile = false, covered: (() => void) | undefined
+    const queue = new FarWorldQueue(), renderer = stubRenderer()
+    const view = new FarView({ renderer, queue, tier: () => FAR_VIEW_PAINTED, mobile: () => mobile, holdGround: true })
+    const camera = new PerspectiveCamera(60, 1.6, 0.1, 5000)
+    const pose: PortalPose = { p: [0, 6.5, 0], n: [0, 0, 1], up: [0, 1, 0] }
+    const quality = { preparePostChange(_label: string, apply: () => void) { covered = apply } }
+    const ring = cameraRing(camera, pose, {
+      view, game: { camera, quality }, arch: {}, filling: true, heldPose: () => pose,
+      destinations: [{ recipe: 'ice', seed: 3 }, { recipe: 'alpine', seed: 7 }],
+    })
+    camera.position.set(0, 4, 25)
+    camera.lookAt(0, 6, 0)
+    camera.updateMatrixWorld()
+    try {
+      view.setDestination({ recipe: 'archipelago', seed: 8526 })
+      const original = view['layers']
+      mobile = true
+      ring.update(0.05)
+      expect(view['layers']).toBe(original)
+      Object.assign(ring, { filling: false, handingBack: true })
+      view.release(0.1)
+      ring.update(0.05)
+      expect(view['layers']).toBe(original)
+      expect(covered).toBe(undefined)
+      ring.update(0.06)
+      expect(view['layers']).toBe(original)
+      covered!()
+      view.syncTier()
+      expect(view['layers']?.width).toBe(704)
+    } finally { view.dispose(); queue.dispose() }
+  })
+
   it('resizes both paintings on a switch from desktop to mobile at the same tier', () => {
     let mobile = false
     const views = [true, false].map(() => new FarView({ renderer: stubRenderer(), tier: () => FAR_VIEW_PAINTED, mobile: () => mobile }))
