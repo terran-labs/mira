@@ -99,6 +99,34 @@ function drive(kind: VehicleKind, config: number, degrees: number, aspect: numbe
 }
 
 describe('Orbit clearance and continuity (#1402)', () => {
+  it('lets Rey orbit at rest and in motion without chasing a sideways run', () => {
+    const { world, game, terrain } = harness(0, false)
+    const camera = new THREE.PerspectiveCamera(80, 16 / 9)
+    Object.assign(game, { camera })
+    const rey = createVehicle(game, terrain, 'rey', new THREE.Vector3(0, 2, 0))
+    const chase = new ChaseCamera(game, terrain)
+    const view = () => camera.getWorldDirection(new THREE.Vector3()).setY(0).normalize()
+    try {
+      chase.setVehicle(rey)
+      chase.update(1 / 60)
+      for (const speed of [0, 8]) {
+        const previous = view()
+        chase.look(160, 0)
+        const advance = () => {
+          rey.object.position.x += speed / 60
+          rey.body.setTranslation(rey.object.position, true)
+          rey.body.setLinvel({ x: speed, y: 0, z: 0 }, true)
+          chase.update(1 / 60)
+        }
+        for (let i = 0; i < 60; i++) advance()
+        const aimed = view()
+        expect(aimed.angleTo(previous)).toBeGreaterThan(.05)
+        for (let i = 0; i < 240; i++) advance()
+        expect(view().angleTo(aimed)).toBeLessThan(.02)
+      }
+    } finally { rey.dispose(); world.free() }
+  })
+
   it.each([[0, 1.42], [15, 1.57]])('eases both ways between the Buggy and Rey on a %i degree bank (#1418)', (degrees, gap) => {
     const { world, game, terrain } = harness(0, false)
     const camera = new THREE.PerspectiveCamera(80, 16 / 9)

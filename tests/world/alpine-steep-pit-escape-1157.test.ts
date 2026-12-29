@@ -110,11 +110,11 @@ describe('Alpine steep pit grading and Buggy escape (#1157)', () => {
     expect(sampler.heightAt(-594.8, 989.9)).toBeGreaterThan(155)
     expect(driveOutFromSpot(data, -664, 992)).toBeGreaterThanOrEqual(12)
     expect(driveOutFromSpot(data, -464, 816)).toBeGreaterThanOrEqual(12)
-  }, 30_000)
+  })
 
   it('Alpine 7: Buggy drives out of the former steepest geomorph pit (936, 448) under its own power', () => {
     applyPlanet('alpine', 7, { nameSeed: 0, fresh: true })
     const data = generateTerrain(7, currentTerrainSettings())
     expect(driveOutFromSpot(data, 936, 448)).toBeGreaterThanOrEqual(12)
-  }, 30_000)
+  })
 })

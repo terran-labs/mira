@@ -364,6 +364,23 @@ describe('Rey’s planted gait', () => {
     }
   })
 
+  it('keeps every joint finite through a running pivot, jump, landing and stop', () => {
+    const { rig, motion } = rigFixture()
+    for (let i = 0; i < 180; i++) {
+      const yaw = Math.PI * T.MathUtils.smoothstep(i, 40, 56)
+      const speed = i < 12 || i > 150 ? 0 : i < 36 ? 1.6 : reyRunSpeed.value
+      const jump = T.MathUtils.clamp((i - 74) / 50, 0, 1)
+      rig.object.rotation.y = yaw
+      rig.object.position.y = REY_REST_HEIGHT + 4 * jump * (1 - jump)
+      rig.object.translateZ(-speed * basePose.dt)
+      motion.update({ ...basePose, speed, forwardSpeed: speed, grounded: jump === 0 || jump === 1,
+        verticalSpeed: jump > 0 && jump < 1 ? 5 - 10 * jump : 0, reset: i === 0 }, rig)
+      rig.object.updateMatrixWorld(true)
+      expect(rig.transferJoints.every(joint => joint.matrixWorld.elements.every(Number.isFinite))).toBe(true)
+    }
+    for (const ankle of [rig.leftLeg.ankle, rig.rightLeg.ankle]) expect(Math.abs(sole(ankle).y)).toBeLessThan(.015)
+  })
+
   it('discards world plants during jumping and swimming and seats fresh contacts on landing', () => {
     for (const swimming of [false, true]) {
       const { rig, motion } = rigFixture()

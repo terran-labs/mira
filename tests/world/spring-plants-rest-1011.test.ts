@@ -109,7 +109,7 @@ it.each(VEHICLE_KINDS.map(v => v.kind).filter(kind => kind !== 'rey'))('a %s res
     const small = kind === 'jet' && plant.name === 'star-bloom' && size === plant.sizes[0]
     expect(run.gap, `${what}: clear air before the bark`).toBeLessThan(small ? JET_AT_SMALL_BLOOM : CLEAR)
   }
-}, 20_000)
+})
 
 /** Rey's capsule may touch the drawn bark this deep, metres: the bark they meet is cut from the same drawing in flat faces. */
 const INTO_BARK = .06
@@ -147,7 +147,7 @@ it.each([{ pace: 'walking', pedal: .3 }, { pace: 'running', pedal: 1 }])('Rey, $
       h.world.free()
     }
   }
-}, 20_000)
+})
 
 it('a stem that is pushed at Rey, and swings back, neither swallows nor throws them', () => {
   let touched = 0
@@ -191,4 +191,4 @@ it('a stem that is pushed at Rey, and swings back, neither swallows nor throws t
   }
   // The stem really came to Rey, and not only near.
   expect(touched).toBeGreaterThan(12)
-}, 20_000)
+})
