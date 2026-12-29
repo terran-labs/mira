@@ -34,6 +34,8 @@ it('covers every draw before use, batches distant towers and skips hidden poses'
     expect(view(550, 0)).toHaveLength(5)
     expect(view(160, 0)).toHaveLength(9)
     expect(view(67, 0)).toHaveLength(9)
+    for (t of [1193, 1199, 0, 51, 302]) view(110, 0)
+    expect(scene.getObjectsByProperty('isLight', true)).toHaveLength(0)
   } finally {
     vi.restoreAllMocks()
     port.dispose()

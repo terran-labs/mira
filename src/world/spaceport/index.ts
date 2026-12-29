@@ -4,6 +4,7 @@ import type { Game } from '../../core/Game'
 import { resolvedQualityProfile } from '../../core/quality'
 import { lodViewFactor } from '../lod/lodTransitions'
 import { dayNow } from '../sky/dayCycle'
+import { landingEffects } from './effects'
 import { portCollision } from './collision'
 import { batchDistant, details, distanceLevels } from './distance'
 import type { Ground } from './metalwork'
@@ -36,6 +37,7 @@ export function createSpaceport(game: Pick<Game, 'camera' | 'scene' | 'world'>, 
   port.visible = shuttle.visible = false
   scene.add(port, shuttle)
 
+  const effects = landingEffects(scene, port, shuttle, site, ground, mobile)
   const view = new T.Frustum(), clip = new T.Matrix4(), corridor = new T.Box3()
   const eye = camera.position, sphere = new T.Sphere(new T.Vector3(), 9)
   const time = () => portTime(now(), seed)
@@ -61,11 +63,14 @@ export function createSpaceport(game: Pick<Game, 'camera' | 'scene' | 'world'>, 
     corridor.min.set(x - 126, origin.y - 5, z - 126)
     corridor.max.set(x + 126, origin.y + 4000, z + 126)
     port.visible = corridor.distanceToPoint(eye) <= reach && view.intersectsBox(corridor)
+    effects.hide()
     if (port.visible) {
       port.position.set(x, origin.y, z)
       const ships = [flightAt(clock, 0), flightAt(clock, 1)]
       const sun = daylight()
-      levels.show(0, eye.distanceTo(port.position) * lodViewFactor(camera.fov), dt)
+      const metres = eye.distanceTo(port.position)
+      effects.ships(clock, ships, metres)
+      levels.show(0, metres * lodViewFactor(camera.fov), dt)
       for (const w of watches) if (w.root.visible) w.fly(ships, sun)
       if (watches[2].root.visible) writeArms()
     }
@@ -77,6 +82,7 @@ export function createSpaceport(game: Pick<Game, 'camera' | 'scene' | 'world'>, 
     shuttle.visible = distance <= reach + sphere.radius && view.intersectsSphere(sphere)
     if (!shuttle.visible) return
     const p = hopperAt(clock, site)
+    effects.hopper(p)
     const exact = canonical(site, p)
     sphere.center.set(nearestImage(exact.x, eye.x, size), exact.y, nearestImage(exact.z, eye.z, size))
     shuttle.position.set(-p.x, -p.y, -p.z).applyQuaternion(shuttle.quaternion).add(sphere.center)
@@ -84,13 +90,15 @@ export function createSpaceport(game: Pick<Game, 'camera' | 'scene' | 'world'>, 
     for (const w of watches) if (w.hopper.visible) w.cross(p)
   }
 
-  const precompileMeshes = () => levels.meshes
+  const prepared = [...levels.meshes, ...effects.meshes]
+  const precompileMeshes = () => prepared
   return {
     fixedUpdate, renderUpdate, precompileMeshes, precompileFirstMeshes: precompileMeshes,
     precompileQualityMeshes: precompileMeshes,
     dispose() {
       scene.remove(port, shuttle)
       collision.dispose()
+      effects.dispose()
       levels.dispose()
     },
   }
