@@ -44,7 +44,7 @@ const UP = new T.Vector3(0, 1, 0)
 // rear jamb, fold under the rail, then rotate into the driver's footwell.
 const ROCKER: Point = [-1.06, -.502, -.346]
 const HANDLE: Point = [-1.062, .335, -.069]
-const JAMB: Point = [-.9, .40, .121]
+const JAMB: Point = [-.905, .40, .108]
 const FLOOR_LEFT: Point = [-.59, -.49, -.49]
 const FLOOR_RIGHT: Point = [-.32, -.49, -.49]
 const INSIDE: Point = [-.62, -.36, -.395]
@@ -72,7 +72,7 @@ function transferBeats(leftGround: Point, rightGround: Point, approach: Point, s
       leftBoot: ROCKER, rightBoot: TRAILING, leftHand: [-.72, .31, -.44], rightHand: JAMB },
     // Lead with the hips once the head clears the rail. Sitting back before
     // squaring the shoulders keeps the neck and chin behind the steering rim.
-    { time: 1.68, hips: [-.935, -.075, -.19], yaw: -1.53, duck: .14,
+    { time: 1.68, hips: [-.935, -.075, -.235], yaw: -1.53, duck: .14,
       leftBoot: INSIDE, rightBoot: TRAILING, leftHand: WHEEL_LEFT, rightHand: JAMB },
     { time: 1.91, hips: [-.46, -.09, -.22], yaw: -1.57, duck: -.47,
       leftBoot: FLOOR_LEFT, rightBoot: HEEL, leftHand: WHEEL_LEFT, rightHand: [-.41, .27, -.12] },
@@ -171,6 +171,7 @@ export class OmegaTransfer {
   private settleTime = 0
   private joinTime = 0
   private exitWalk = false
+  private readonly groundMarks = new Set<Point>()
   private poses: readonly Beat[] = []
   private started = false
   private time = 0
@@ -414,6 +415,8 @@ export class OmegaTransfer {
     const low = Math.min(...heights), high = Math.max(...heights)
     if (!Number.isFinite(low + high) || high - low > .24) return false
     if (requireReach && (low < -1.62 || high > -.55)) return false
+    this.groundMarks.clear()
+    for (const point of [left, right, approach, support]) this.groundMarks.add(point)
     this.poses = transferBeats(left, right, approach, support)
     return true
   }
@@ -443,7 +446,10 @@ export class OmegaTransfer {
     const reach = pulse(2.07, 2.31, 2.65)
     const weight = pulse(.56, .83, 1.04) - pulse(.83, 1.04, 1.29)
     const look = pulse(0, .29, .76) - pulse(.78, 1.18, 1.46) + pulse(2.05, 2.38, 2.73)
-    const turn = .55 * pulse(1.925, 2.02, 2.11)
+    const turn = .37 * pulse(1.925, 2.02, 2.11)
+    // Carry the inside hip across the cushion before settling back at
+    // the wheel. The gathered hem follows it past the rear door lining.
+    rig.object.position.add(this.contact.set(.11 * pulse(1.91, 1.995, 2.14), 0, 0).applyQuaternion(this.heading))
     rig.pelvis.rotation.z = .045 * weight
     rig.torso.rotation.set(-duck, .14 * weight + turn + .14 * reach, -lean - .1 * weight + .03 * reach)
     rig.head.rotation.set(.18 * duck - .13 * pulse(.55, .94, 1.39), .33 * look - turn, .65 * lean - .07 * reach)
@@ -503,7 +509,7 @@ export class OmegaTransfer {
     this.bootRotation.copy(this.rig.object.quaternion)
     // The chassis may still be pitched or settling. Match the terrain
     // under the actual sole and release the ankle as the foot lifts.
-    const onGround = (p: Point) => p[0] < -1.3
+    const onGround = (p: Point) => this.groundMarks.has(p)
     const plant = from === to ? Number(onGround(from))
       : (onGround(from) ? 1 - T.MathUtils.smoothstep(reach, 0, .35) : 0)
         + (onGround(to) ? T.MathUtils.smoothstep(reach, .65, 1) : 0)

@@ -437,13 +437,19 @@ describe('Omega sculpted meshes mounted', () => {
         let previous = 0
         for (let step = 0; step <= 20; step++) {
           body.setFrontDoor(side, step / 20)
-          let reach = 0, radiusError = 0
+          let reach = 0, radiusError = 0, mirror = 0
           for (let i = 0; i < position.count; i++) {
             home.fromBufferAttribute(position, i)
             draw.getVertexPosition(i, point)
             if (home.x * side < 0 && !point.equals(home)) throw Error('Opposite door moved')
             if (home.z < HINGE_Z - .001 && !point.equals(home)) throw Error('Fender moved')
+            if (home.x * side > 1.1 && home.y > .49 && home.y < .61 && Math.abs(home.z + .67) < .07) {
+              mirror = Math.max(mirror, side * (point.x - home.x))
+            }
             if (home.distanceToSquared(point) < 1e-12) continue
+            if (point.y < .3 && (point.z < HINGE_Z || Math.abs(home.x) > HINGE_X && home.z < -.25)) {
+              throw Error('Door carries the flare or crosses the front jamb')
+            }
             radiusError = Math.max(radiusError, Math.abs(point.distanceTo(pin) - home.distanceTo(pin)))
             if (home.z > 0 && home.y < .45 && Math.abs(home.x) > .98) {
               if (point.z > home.z + .01) throw Error('Latch slid toward the rear')
@@ -451,7 +457,10 @@ describe('Omega sculpted meshes mounted', () => {
             }
           }
           expect(radiusError).toBeLessThan(1e-6)
-          if (step) expect(reach).toBeGreaterThan(previous)
+          if (step) {
+            expect(reach).toBeGreaterThan(previous)
+            expect(mirror).toBeGreaterThan(0)
+          }
           previous = reach
         }
         expect(previous).toBeGreaterThan(.75)

@@ -72,13 +72,24 @@ describe('local Rey / Omega transfer', () => {
       expect(rey.rig.object.position).toEqual(start)
       omega.wheelsGrounded = 4
       for (let i = 0; i < 4; i++) frame(.05)
-      frame(1.48)
+      // The hand should follow the moving pull rather than the body as
+      // the latch releases. Check the same contact on the inside at closing.
+      const grip = () => rey.rig.leftArm.elbow.localToWorld(new T.Vector3(0, -.263, -.003))
+        .applyMatrix4(omega.object.matrixWorld.clone().invert()).applyMatrix4(omega.craft.driverDoorMatrix!.clone().invert())
+      frame(.28)
+      const pull = new T.Vector3(-1.01, .335, -.069)
+      expect(grip().distanceTo(pull)).toBeLessThan(.07)
+      frame(.12)
+      expect(grip().distanceTo(pull)).toBeLessThan(.07)
+      frame(1.08)
       expect(rey.rig.object.position.distanceTo(start)).toBeGreaterThan(.1)
       const sole = omega.object.worldToLocal(rey.rig.leftLeg.ankle.localToWorld(new T.Vector3(0, -.109, -.039)))
       const palm = omega.object.worldToLocal(rey.rig.rightArm.elbow.localToWorld(new T.Vector3(0, -.263, -.003)))
       expect(sole.distanceTo(new T.Vector3(-1.06, -.502, -.346))).toBeLessThan(.025)
-      expect(palm.distanceTo(new T.Vector3(-.89, .40, .145))).toBeLessThan(.035)
+      expect(palm.distanceTo(new T.Vector3(-.905, .40, .108))).toBeLessThan(.035)
       expect(omega.craft.driverDoorMatrix!.elements[8]).toBeLessThan(-.8)
+      frame(1.02)
+      expect(grip().distanceTo(new T.Vector3(-.66, .165, -.15))).toBeLessThan(.035)
       frame(OMEGA_TRANSFER_SECONDS)
       expect(omega.craft.driverDoorMatrix!.equals(new T.Matrix4())).toBe(true)
       expect(rey.rig.object.parent).toBe(rey.object)
@@ -134,6 +145,8 @@ describe('local Rey / Omega transfer', () => {
       const dash = box([-.64, .350, -.97], [.64, .402, -.598])
       // Solid core of the stock belt moulding on the left front window.
       const sill = box([-.943, .459, -.60], [-.907, .472, .14])
+      const panel = box([-1, -.35, -.47], [-.78, .44, .055])
+      const rearDoor = box([-.98, -.36, .20], [-.79, .44, .86])
       const roof = box([-.76, .925, -.65], [.76, 1, .2])
       // The neck belongs to the head mesh. Keep both outside a sphere
       // enclosing the rim and its 16 mm grip (stockMovingParts).
@@ -214,12 +227,12 @@ describe('local Rey / Omega transfer', () => {
       }
       const transform = new T.Matrix4()
       const truckInverse = new T.Matrix4()
-      const triangle = new T.Triangle()
+      const triangle = new T.Triangle(), local = new T.Triangle()
       const palm = new T.Vector3()
       const groups = [
         'right boot vs cape', 'right boot vs tail', 'left boot vs sill', 'right boot vs sill',
         'roof', 'windshield header', 'B-pillar bow', 'dash', 'left B-pillar', 'steering rim',
-        'left palm near dash', 'right palm near dash', 'transfer ended early', 'seated driver handoff',
+        'front door', 'rear door', 'left palm near dash', 'right palm near dash', 'transfer ended early', 'seated driver handoff',
       ] as const
       type Group = typeof groups[number]
       type Direction = 'entry' | 'exit'
@@ -227,7 +240,7 @@ describe('local Rey / Omega transfer', () => {
       const findings = { entry: new Map<Group, Finding>(), exit: new Map<Group, Finding>() }
       const checked = { entry: 0, exit: 0 }
       const cabinCores = [
-        ['roof', roof], ['windshield header', header], ['B-pillar bow', bow], ['dash', dash],
+        ['rear door', rearDoor], ['roof', roof], ['windshield header', header], ['B-pillar bow', bow], ['dash', dash],
       ] as const
       const record = (direction: Direction, group: Group, step: number, clip: number | undefined, detail: () => string) => {
         const finding = findings[direction].get(group)
@@ -288,7 +301,8 @@ describe('local Rey / Omega transfer', () => {
             }
           }
           const foundAtStep = (group: Group) => findings[direction].get(group)?.lastStep === i + 1
-          let remainingCores = cabinCores.length + 2
+          const inverseSwing = omega.craft.driverDoorMatrix!.clone().invert()
+          let remainingCores = cabinCores.length + 3
           for (const mesh of upperMeshes) {
             mesh.updateWorldMatrix(true, false)
             transform.multiplyMatrices(truckInverse, mesh.matrixWorld)
@@ -313,6 +327,13 @@ describe('local Rey / Omega transfer', () => {
               if (mesh === head && !foundAtStep('steering rim')
                 && wheel.containsPoint(triangle.closestPointToPoint(wheel.center, nearest))) {
                 recordCore('steering rim', a, b, c, false)
+              }
+              if (!foundAtStep('front door')) {
+                local.copy(triangle)
+                local.a.applyMatrix4(inverseSwing)
+                local.b.applyMatrix4(inverseSwing)
+                local.c.applyMatrix4(inverseSwing)
+                if (panel.intersectsTriangle(local)) recordCore('front door', a, b, c, false)
               }
               if (!foundAtStep('left B-pillar')) {
                 triangle.a.x += glassX(triangle.a.y)
