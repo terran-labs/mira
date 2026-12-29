@@ -202,7 +202,7 @@ function buildingKit(m: Builder, ground: Ground, detail: Detail, spill: Spill[],
 
   function court(x: number, y: number, z: number, r: number) {
     m.addCylinder('trim',x,y,z,r,r,0.55,near?12:6,true)
-    m.addCylinder('foliage',x,y+0.55,z,r*0.94,r*0.94,0.1,near?12:6)
+    m.addCylinder('soil',x,y+0.55,z,r*0.94,r*0.94,0.1,near?12:6)
     const count = r>6 ? 4 : r>3 ? 2 : 1
     for (let i=0;i<count;i++) {
       const [u,v] = spin(i*tau/count+x,0,count>1 ? r*0.53 : 0)
@@ -218,7 +218,7 @@ function buildingKit(m: Builder, ground: Ground, detail: Detail, spill: Spill[],
   }
 
   function canopy(x: number, y: number, z: number, radius: number, rise: number, street = false, sill?: number) {
-    const n = near ? 32 : 20
+    const n = radius<6 ? (near ? 12 : 8) : near ? 32 : 20
     const levels = n/4
     const at = (i: number, j: number): Point => {
       const a = (i + (j%2)*0.5) * tau/n, t = j*tau/(4*levels)

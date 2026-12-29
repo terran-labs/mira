@@ -21,7 +21,7 @@ export function buildColonySolidBuffer(built: ColonyGeometry) {
     count += built.meshes[role].positions.length/3
   }
   const metal = paint.getW(ranges.get('trim')!)
-  const earth = paint.getW(ranges.get('soil')!)
+  const earth = paint.getW(ranges.get(built.meshes.soil.positions.length ? 'soil' : 'shell')!)
   const start = ranges.get('accent')!
   const lamp = paint.getW(start)
   const end = start+built.meshes.accent.positions.length/3
