@@ -233,7 +233,9 @@ export function volcanicRifts(
         // On open ground a phone's fissure is seen from above and close by, and must read as hot at noon too: there the
         // middle goes to molten, brighter and narrower with a wide soft fall, and its dim stretches stay half lit. On a
         // wall, seen from the owner's seat, it stays the dull ember of his card.
-        const glow: Signal = plated ? float(0) : smoothstep(0, LEAN.full, hot)
+        // (There the light goes by the place across the opening alone, not by the skin: under the skin a stream that is
+        // not at full heat kept a seventh of its light, a black river at noon. Its heat still dims it, further down.)
+        const glow: Signal = plated ? float(0) : mix(inner, smoothstep(0, LEAN.full, hot), wall)
         const dim: Signal = plated ? float(0) : mix(float(LEAN.open.low), float(LEAN.low), wall)
         const floor: Signal = plated ? mix(mix(tint(RIFT.ember).mul(0.1), mix(tint(RIFT.ember), tint(RIFT.molten), 0.5), smoothstep(0, 0.3, hot)), mix(tint(RIFT.molten), tint(RIFT.core).mul(1.15), smoothstep(0.6, 1, hot)), smoothstep(0.3, 0.6, hot))
           : mix(tint(RIFT.ember), tint(RIFT.molten), glow.mul(wall.oneMinus()).mul(LEAN.open.hue - LEAN.hue).add(LEAN.hue)).mul(glow).mul(mix(glow, float(1), wall))
