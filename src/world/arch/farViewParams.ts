@@ -6,7 +6,7 @@
  */
 import { worldArch } from './params'
 import { defineParam } from '../../../shared/params'
-import { FAR_LAYERS, FAR_LAYERS_BYTES, FAR_LAYERS_SLICES, fullPainting, phonePainting, FAR_SPARE_BYTES } from './farLayers'
+import { FAR_LAYERS, FAR_LAYERS_BYTES, FAR_LAYERS_SLICES, fullPainting, FAR_SPARE_BYTES } from './farLayers'
 import { FAR_VIEW_LIVE, FAR_VIEW_LOW_RATE, FAR_VIEW_PAINTED, type FarViewTier } from './contract'
 
 /**
@@ -102,6 +102,6 @@ export function farViewTargetBytes(tier: FarViewTier, openingAspect: number, siz
 /** Bytes held only while the layers are being painted, then freed: one slice's colour, distance and depth, at each sample, and with several samples the picture they resolve to. */
 export function farViewPaintBytes(paint: number = archFarPaint.value, size = fullPainting): number {
   const wide = size.width / FAR_LAYERS_SLICES, rows = Math.max(...size.layers.map(l => l.rows))
-  if (size !== phonePainting && paint >= 0.5) return wide * rows * ((FAR_LAYERS_BYTES + 4) * FAR_PICTURE_SAMPLES + FAR_LAYERS_BYTES)
+  if (!size.light && paint >= 0.5) return wide * rows * ((FAR_LAYERS_BYTES + 4) * FAR_PICTURE_SAMPLES + FAR_LAYERS_BYTES)
   return Math.round(wide * FAR_PAINT_GROW) * Math.round(rows * FAR_PAINT_GROW) * (FAR_LAYERS_BYTES + 4)
 }

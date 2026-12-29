@@ -91,7 +91,7 @@ import { FarPool, POOL_OVER_DARK, POOL_STEEPEST, poolSurface, throughPool } from
 import { FAR_GRADE_SIDE, copyGrade, frameGrade, frameTone, gradeCube, noGrade, sameGrade, shownTone, unposted, worldGrade } from './farGrade'
 import { FAR_FINE_CUT, FAR_FINE_REACH, FAR_MESH_SIDE, FAR_OPENING_MARGIN, buildFarDeck, buildFarFineMesh, buildFarMesh, buildFarOpening, emptyFarMesh, farDeckStone, farGroundRings, farMeshIndices, farRingIndices, type FarDeck, type FarMesh } from './farMesh'
 import {
-  fullPainting, phonePainting, FAR_LAYERS_ARC, FAR_LAYERS_SLICES, FAR_PAINT_PIECES, FAR_PICTURE_BACK, FAR_PICTURE_EYE, FAR_ROWS_LEVEL, farWorldRows, type FarLayer, type FarRows,
+  fullPainting, FAR_LAYERS_ARC, FAR_LAYERS_SLICES, FAR_PAINT_PIECES, FAR_PICTURE_BACK, FAR_PICTURE_EYE, FAR_ROWS_LEVEL, farWorldRows, type FarLayer, type FarRows,
 } from './farLayers'
 import { drawnAt, farEyeOverSill, farLines, farPictureFit, horizonFall, type FarLines } from './farSight'
 import { own } from './farLight'
@@ -237,38 +237,69 @@ class WindowCamera extends THREE.PerspectiveCamera {
   }
 }
 
-/** Both faces share one terrain worker. The visible face asks first, and the worker runs requests in order. */
+const phonePainting = {
+  width: 704, height: 888, light: true,
+  layers: fullPainting.layers.map((layer, i) => ({ ...layer, rows: [304, 352, 232][i], top: [0, 304, 656][i] })),
+}
+
+interface FarJob {
+  message: FarWorldRequest
+  receive: (data?: FarWorldResponse) => void
+}
+
+/** The visible face asks first. Keep the next job here so abandoning a planet never costs
+ * the other face its place or leaves an unwanted generation running in front of it. */
 export class FarWorldQueue {
   private worker?: Worker
   private serial = 0
-  private readonly jobs = new Map<number, (data?: FarWorldResponse) => void>()
+  private running?: object
+  private readonly waiting = new Map<object, FarJob>()
 
-  send(message: FarWorldRequest, receive: (data?: FarWorldResponse) => void): void {
-    const id = ++this.serial
-    this.jobs.set(id, receive)
-    try {
-      if (!this.worker) {
-        this.worker = new Worker(new URL('../terrain/terrainWorker.ts', import.meta.url), { type: 'module' })
-        this.worker.onmessage = ({ data }: MessageEvent<FarWorldResponse>) => {
-          const done = this.jobs.get(data.id)
-          this.jobs.delete(data.id)
-          done?.(data)
-        }
-        this.worker.onerror = () => this.failed()
-      }
-      this.worker.postMessage({ ...message, id })
-    } catch { this.failed() }
+  constructor(private readonly make = () => new Worker(new URL('../terrain/terrainWorker.ts', import.meta.url), { type: 'module' })) {}
+
+  send(owner: object, message: FarWorldRequest, receive: FarJob['receive']): void {
+    this.waiting.set(owner, { message, receive })
+    this.next()
   }
 
-  private failed(): void {
-    for (const receive of this.jobs.values()) receive()
-    this.dispose()
+  private next(): void {
+    if (this.running) return
+    const next = this.waiting.entries().next()
+    if (next.done) return
+    const [owner, { message, receive }] = next.value
+    this.waiting.delete(owner)
+    this.running = owner
+    const id = ++this.serial
+    const finish = (data?: FarWorldResponse) => {
+      if (this.running !== owner || id !== this.serial) return
+      this.running = undefined
+      if (!data) this.stop()
+      receive(data)
+      this.next()
+    }
+    try {
+      const worker = this.worker ??= this.make()
+      worker.onmessage = ({ data }: MessageEvent<FarWorldResponse>) => { if (data.id === id) finish(data) }
+      worker.onerror = () => finish()
+      worker.postMessage({ ...message, id })
+    } catch { finish() }
+  }
+
+  giveUp(owner: object): void {
+    this.waiting.delete(owner)
+    if (this.running !== owner) return
+    this.stop()
+    this.next()
+  }
+
+  private stop(): void {
+    this.worker?.terminate()
+    this.worker = this.running = undefined
   }
 
   dispose(): void {
-    this.worker?.terminate()
-    this.worker = undefined
-    this.jobs.clear()
+    this.waiting.clear()
+    this.stop()
   }
 }
 
@@ -283,7 +314,7 @@ export interface FarViewOptions {
   /** Generate in a worker (default) or in slices on the main thread. */
   worker?: boolean
   queue?: FarWorldQueue
-  size?: typeof fullPainting
+  mobile?: () => boolean
   /** The frame's own light, which the far view dims to between destinations. */
   glow?: THREE.ColorRepresentation
   /** Bench only: never generate the ground, to look at the sky-and-haze view shown before it arrives. */
@@ -368,7 +399,8 @@ export class FarView {
   private readonly useWorker: boolean
   private readonly queue: FarWorldQueue
   private readonly ownQueue: boolean
-  private readonly size: typeof fullPainting
+  private readonly mobile: () => boolean
+  private size: typeof fullPainting
   private readonly holdGround: boolean
   private tier: FarViewTier
   private readonly scene = new THREE.Scene()
@@ -641,6 +673,7 @@ export class FarView {
   private readonly uPainter: N = uniform(FAR_PICTURE_EYE)
   private readonly uRows: readonly N[] = FAR_ROWS_LEVEL.map(rows => uniform(new THREE.Vector3(...rows)))
   /** The slice being laid in: its middle as a share of the picture's width, its first row, its rows, and its half width as a tangent; its rows' span and that of the picture it comes from; and how much of that picture's height it took. */
+  private readonly uCopyWidth: N = uniform(1)
   private readonly uCopy: N = uniform(new THREE.Vector4(0.5, 0, 1, 1))
   private readonly uCopyRows: N = uniform(new THREE.Vector4(0, 1, 0, 1))
   private readonly uCopyFrom: N = uniform(new THREE.Vector2(1, 0))
@@ -670,7 +703,8 @@ export class FarView {
     this.tierOf = options.tier ?? (() => farViewTier())
     this.curve = options.curve !== false
     this.graded = options.graded !== false
-    this.size = options.size ?? fullPainting
+    this.mobile = options.mobile ?? (() => false)
+    this.size = this.mobile() ? phonePainting : fullPainting
     this.queue = options.queue ?? new FarWorldQueue()
     this.ownQueue = !options.queue
     this.useWorker = options.worker !== false && typeof Worker !== 'undefined'
@@ -771,7 +805,7 @@ export class FarView {
       this.copyLight = texture(this.skyTex, screenUV)
       this.copyPlace = texture(this.skyTex, screenUV)
       // Each slice is a flat picture; the layers step by equal angle across and equal rise down.
-      const at: N = screenCoordinate.xy, turn: N = at.x.div(this.size.width).sub(this.uCopy.x).mul(FAR_LAYERS_ARC), rows = this.uCopyRows
+      const at: N = screenCoordinate.xy, turn: N = at.x.div(this.uCopyWidth).sub(this.uCopy.x).mul(FAR_LAYERS_ARC), rows = this.uCopyRows
       const rise: N = mix(rows.y, rows.x, at.y.sub(this.uCopy.y).div(this.uCopy.z)), ahead = cos(turn)
       const from: N = vec2(sin(turn).div(ahead).div(this.uCopy.w).mul(0.5).add(0.5), min(rows.w.sub(rise.div(ahead)).div(rows.w.sub(rows.z)).mul(this.uCopyFrom.x), this.uCopyFrom.x.sub(this.uCopyFrom.y.mul(0.5))))
       copy.colorNode = this.copyLight.sample(from)
@@ -989,6 +1023,7 @@ export class FarView {
       Object.assign(this.dest!, { preferredRoom: undefined, nameSeed: undefined }, dest)
       return
     }
+    this.queue.giveUp(this)
     this.dest = { ...dest }
     this.given = given
     this.hour = hour
@@ -1010,9 +1045,21 @@ export class FarView {
   }
 
   syncTier(): void {
-    const want = this.tierOf()
-    if (want !== this.tier) { this.tier = want; this.buildTier() }
+    const want = this.tierOf(), size = this.mobile() ? phonePainting : fullPainting
+    if (want !== this.tier || size !== this.size) {
+      this.tier = want
+      this.size = size
+      this.buildTier()
+    }
     else if (this.plane && this.widest !== archFarPixels.value) this.sizePlane(this.plane)
+  }
+
+  /** Free the unseen side's worker for the crossing. A finished picture can stay. */
+  giveUp(): void {
+    this.queue.giveUp(this)
+    this.steps = null
+    this.requestId++
+    if (!this.ready && !this.pendingWorld) this.requested = ''
   }
 
   /** Start generating the destination now. Call when a player is near and looking; `update` calls it too. */
@@ -1037,8 +1084,8 @@ export class FarView {
     this.still = this.crossingIn !== null && this.crossingIn < FAR_QUIET_SECONDS
     this.stepDay()
     // On entering a different world the old picture can be the ground we now stand on.
-    // Finish just the new horizon before either face can be seen. Hills still shade in steps.
-    if (!this.ownQueue && this.phase === 'swap' && (hidden || !this.replacingPlanet)) {
+    // Only a face already in sight needs its horizon at once. The other takes ordinary steps.
+    if (!this.ownQueue && this.phase === 'swap' && !hidden && !this.replacingPlanet) {
       while (this.daySteps) this.stepDay()
       this.horizon(keyOf(this.dest, this.given) + '@' + (this.hour ?? ''))
       this.dim = 1
@@ -1420,6 +1467,7 @@ export class FarView {
     opens(this, false)
     this.apertureMesh.removeFromParent()
     if (this.ownQueue) this.queue.dispose()
+    else this.queue.giveUp(this)
     this.steps = this.daySteps = null
     this.stopPaint()
     this.plane?.dispose(); this.layers?.dispose(); this.spare?.dispose(); this.puffs.dispose()
@@ -1446,7 +1494,7 @@ export class FarView {
     this.stats.generations++
     const id = ++this.requestId
     if (!this.useWorker) { this.fallBack(); return }
-    this.queue.send({ kind: 'farWorld', id, dest, ...(site ? { site } : {}), ...(this.hour === undefined ? {} : { hour: this.hour }) }, data => {
+    this.queue.send(this, { kind: 'farWorld', id, dest, ...(site ? { site } : {}), ...(this.hour === undefined ? {} : { hour: this.hour }) }, data => {
       if (id !== this.requestId || this.disposed) return
       if (!data || 'error' in data) { this.fallBack(); return }
       this.stats.generationMs = data.ms
@@ -1879,7 +1927,7 @@ export class FarView {
     this.rows[this.front ? 0 : 1].forEach((rows, k) => { this.uRows[k].value.set(...rows) })
     // Four samples a pixel where the level affords the memory. Else one sample in a picture 1.4 times the
     // size each way, which the copy smooths down: WebGPU has no two-sample picture, only one or four.
-    const fine = this.size !== phonePainting && archFarPaint.value >= 0.5, grow = fine ? 1 : FAR_PAINT_GROW
+    const fine = !this.size.light && archFarPaint.value >= 0.5, grow = fine ? 1 : FAR_PAINT_GROW
     const width = Math.round(this.size.width / FAR_LAYERS_SLICES * grow), height = Math.round(Math.max(...this.size.layers.map(l => l.rows)) * grow)
     const through = layered(width, height, fine ? FAR_PICTURE_SAMPLES : 0, true)
     this.copyLight.value = through.textures[0]; this.copyPlace.value = through.textures[1]
@@ -1980,6 +2028,7 @@ export class FarView {
 
   /** Make this tier's picture and the opening's material for it. Only ever behind a cover. */
   private buildTier(): void {
+    this.uCopyWidth.value = this.size.width
     this.rest()
     this.land = 0
     this.layers?.dispose(); this.layers = null

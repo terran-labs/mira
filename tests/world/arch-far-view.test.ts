@@ -35,6 +35,7 @@ import { archWorldSettings, asPlayed } from '../../src/world/arch/archGround'
 import { ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, ARCH_RING_CENTRE_Y, ARCH_RING_RADIUS, FAR_VIEW_LIVE, FAR_VIEW_LOW_RATE, FAR_VIEW_PAINTED, archOpeningOutlineBottom, archOpeningOutlineTop, type ArchSite, type PortalPose } from '../../src/world/arch/contract'
 import { MARK_STONE, buildArchShape } from '../../src/world/arch/archShapes'
 import { FarView, FarWorldQueue } from '../../src/world/arch/FarView'
+import { cameraRing } from './archCameraRing'
 import { WorldArch } from '../../src/world/arch/WorldArch'
 import { FarDim } from '../../src/world/arch/farDim'
 import { FAR_GRADE_SIDE, gradeCube, graded, greyGrade, packFar, shownTone, toneMapped, unpackFar, worldGrade } from '../../src/world/arch/farGrade'
@@ -114,6 +115,62 @@ const stubRenderer = () => ({
 const allFinite = (a: ArrayLike<number>) => { for (let i = 0; i < a.length; i++) if (!Number.isFinite(a[i])) return false; return true }
 
 describe('world arch far world', () => {
+  it('prepares the back during a front crossing and shows it on the last frame of release', () => {
+    const queue = new FarWorldQueue(), renderer = stubRenderer()
+    const make = () => new FarView({ renderer, queue, tier: () => FAR_VIEW_LOW_RATE, worker: false, holdGround: true })
+    const front = make(), back = make(), camera = new PerspectiveCamera(60, 1.6, 0.1, 5000)
+    const pose: PortalPose = { p: [0, 6.5, 0], n: [0, 0, 1], up: [0, 1, 0] }
+    const destinations = [{ recipe: 'ice', seed: 3 }, { recipe: 'alpine', seed: 7 }]
+    const ring = cameraRing(camera, pose, {
+      view: front, other: back, destinations, filling: true, arch: {}, heldPose: () => pose,
+    })
+    camera.position.set(0, 4, -25)
+    camera.lookAt(0, 6, 0)
+    camera.updateMatrixWorld()
+    try {
+      front.setDestination({ recipe: 'archipelago', seed: 8526 })
+      back.setSide(false)
+      ring['showDestination']()
+      ring.update(0.016)
+      expect(front.target?.recipe).toBe('archipelago')
+      expect(back.target?.recipe).toBe('alpine')
+      expect(!!back['daySteps']).toBe(true)
+      Object.assign(ring, { filling: false, handingBack: true })
+      front.release(0.05)
+      ring.update(0.06)
+      expect([front.apertureMesh.visible, back.apertureMesh.visible]).toEqual([false, true])
+      expect(front.target?.recipe).toBe('ice')
+      expect(!!front['daySteps']).toBe(true)
+    } finally { front.dispose(); back.dispose(); queue.dispose() }
+  })
+
+  it('starts the wanted face immediately when the other gives up its worker', () => {
+    const runs: string[] = []
+    const queue = new FarWorldQueue(() => ({
+      postMessage: ({ dest }: { dest: { recipe: string } }) => runs.push(dest.recipe),
+      terminate: () => runs.push('stopped'),
+    } as unknown as Worker))
+    const first = {}, next = {}
+    queue.send(first, { kind: 'farWorld', id: 1, dest: { recipe: 'desert', seed: 7 } }, () => {})
+    queue.send(next, { kind: 'farWorld', id: 2, dest: { recipe: 'ice', seed: 2 } }, () => {})
+    expect(runs).toEqual(['desert'])
+    queue.giveUp(first)
+    expect(runs).toEqual(['desert', 'stopped', 'ice'])
+    queue.dispose()
+  })
+
+  it('resizes both paintings on a switch from desktop to mobile at the same tier', () => {
+    let mobile = false
+    const views = [true, false].map(() => new FarView({ renderer: stubRenderer(), tier: () => FAR_VIEW_PAINTED, mobile: () => mobile }))
+    try {
+      mobile = true
+      for (const view of views) {
+        view.syncTier()
+        expect([view['layers']?.width, view['layers']?.height, view['uCopyWidth'].value]).toEqual([704, 888, 704])
+      }
+    } finally { for (const view of views) view.dispose() }
+  })
+
   it('draws only the side in sight, immediately on a turn, even with both worlds still loading', () => {
     const queue = new FarWorldQueue(), renderer = stubRenderer()
     const make = () => new FarView({ renderer, queue, tier: () => FAR_VIEW_LOW_RATE, worker: false, holdGround: true })

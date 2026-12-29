@@ -42,7 +42,6 @@ import { nightAmount } from '../sky/skyMath'
 import type { Terrain } from '../Terrain'
 import { liquidsAhead } from '../water/liquidsAhead'
 import { resolvedQualityProfile } from '../../core/quality'
-import { phonePainting } from './farLayers'
 import { ARCH_SHEET_ORDER, FarView, FarWorldQueue } from './FarView'
 import { FAR_LAND_SECONDS } from './farHour'
 import { FAR_PAINT_PIECES } from './farLayers'
@@ -267,6 +266,7 @@ export class WorldArch implements System {
       this.closePreviews()
       this.filling = true
       this.setSide(front)
+      this.other?.giveUp()
       this.following = false
       if (this.letDriveOn) (this.terrain.unseen ??= new UnseenSolids(this.game.world)).hiding = true
       this.awaitingGround = true
@@ -483,13 +483,6 @@ export class WorldArch implements System {
     }
     let view = this.view
     if (!view) return
-    if (this.handingBack && !view.isReleasing) {
-      this.handingBack = this.following = false
-      this.settleOrder()
-      // The new world's arch, built when its ground came in, shows its own destination from here.
-      if (this.arch) this.showDestination()
-      else { this.removeShared(); return }
-    }
     if (this.filling || this.handingBack) {
       view.crossingIn = this.crossingIn
       // At once: the new world's settings are in force from here, and the old one is not drawn under them.
@@ -506,10 +499,21 @@ export class WorldArch implements System {
       // Ground that comes only now brings its arch's place with it, and the sun is still the middle of the map's.
       if (view.farSite && view.farSite !== this.light.site) this.followSun(step)
       view.update(camera, this.heldPose(), step)
-      // The dissolve ended in that update, which leaves the opening whole and still riding with
-      // the camera: it would be drawn in front of the vehicle for one frame.
-      if (this.handingBack && !view.isReleasing) view.apertureMesh.visible = false
-      return
+      if (this.filling || view.isReleasing) {
+        // In at the front, out at the back. Prepare the way home under the held picture.
+        if (!this.awaitingGround && this.other && this.face) {
+          this.other.crossingIn = null
+          this.followSun(step, this.other, this.otherLight)
+          this.other.update(camera, this.face, step, true)
+        }
+        return
+      }
+      // Stop riding with the camera and draw the ring in this very frame.
+      view.apertureMesh.visible = false
+      this.handingBack = this.following = false
+      this.settleOrder()
+      if (!this.arch) { this.removeShared(); return }
+      this.showDestination()
     }
     if (this.publicViews.size && this.site) {
       const p = this.site.pose.p, at = this.options.vehicle?.()?.body.translation()
@@ -843,7 +847,7 @@ export class WorldArch implements System {
     }
     this.face = archFacePose(this.aperture, this.front)
     if (!this.view) {
-      const options = { renderer: this.game.renderer, queue: this.queue, size: resolvedQualityProfile() === 'mobile' ? phonePainting : undefined }
+      const options = { renderer: this.game.renderer, queue: this.queue, mobile: () => resolvedQualityProfile() === 'mobile' }
       this.view = new FarView(options)
       this.other = new FarView(options)
       this.other.apertureMesh.visible = false
@@ -857,16 +861,18 @@ export class WorldArch implements System {
     // The far view and the stone round it bend with the planet as one piece.
     setCurveOwner(this.view.apertureMesh, arch.curveOwner)
     if (this.other) setCurveOwner(this.other.apertureMesh, arch.curveOwner)
-    if (!this.filling && !this.handingBack) this.showDestination()
+    this.showDestination()
+    if (this.filling || this.handingBack) this.other?.prepare()
   }
 
   /** Give the far view the world shown now. Cheap: it generates nothing until a player is near and looking. */
   private showDestination(): void {
-    if (!this.view || this.filling || this.handingBack) return
+    if (!this.view) return
     const seats = this.options.publicPreviews?.()
-    if (!seats || this.destinations.some(d => !this.publicViews.has(d.recipe))) this.closePreviews()
+    if (!seats || [...this.publicViews.keys()].some(key => !this.destinations.some(d => d.recipe === key))) this.closePreviews()
     for (const [i, destination] of this.destinations.entries()) {
       const front = i === 0
+      if ((this.filling || this.handingBack) && front === this.front) continue
       if (!seats) {
         this.viewFor(front)?.setDestination(destination)
         continue
