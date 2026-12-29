@@ -21,7 +21,7 @@ const smooth = (t: number) => t * t * (3 - 2 * t)
 const Y: Point = [0, 1, 0], X: Point = [1, 0, 0]
 export const jumps = [
   { x: -44, degrees: 8, radius: 60, start: 102 },
-  { x: -76, degrees: 16, radius: 120, start: 143 },
+  { x: -76, degrees: 16, radius: 60, start: 120 },
   { x: -108, degrees: 26, radius: 90, start: 146 },
 ] as const
 const lane = 11
@@ -97,7 +97,7 @@ function bend(x: number, z: number, dir: number, radius: number): Section[] {
     const roll = RAD * 54 * smooth(Math.min(1, t*arc/78, (1-t)*arc/185))
     const a = Math.cos(roll), b = Math.sin(roll)
     return {
-      centre: [x - radius*c, 0, z - radius*s], half: bankHalf + (dir > 0 ? 8*smooth(Math.max(0, 3*t-2)) : 0),
+      centre: [x - radius*c, 0, z - radius*s], half: bankHalf + (dir > 0 ? 8*smooth(Math.min(1, 4*t)) : 0),
       right: [a*c, -b, a*s], up: [b*c, a, b*s],
     }
   })
@@ -137,13 +137,18 @@ export function lunarCircuit(ground: Ground): Ribbon[] {
   for (const { x, degrees, radius } of jumps) {
     roads.push({ id: 'jump' + degrees, rows: takeoff(x, degrees*RAD, radius), pier: 16 })
     const apron = straight(x, lip + 1, landingEnd, 152, 14)
-    // Catch the long flight on the far face of a knuckle. Its tangent
-    // runs with the descending buggy before easing onto level ground.
-    if (degrees === 26) for (const r of apron) {
-      const phase = Math.PI * (-227-r.centre[2])/125
-      if (Math.abs(phase) >= Math.PI) continue
-      r.centre[1] = 14*(1+Math.cos(phase))
-      const pitch = Math.atan(-14*Math.PI*Math.sin(phase)/125)
+    // Meet each flight on a downslope, easing back to level before
+    // the long rollout. The highest flight needs an elevated knuckle.
+    for (const r of apron) {
+      const distance = lip - r.centre[2]
+      const high = degrees === 26, low = degrees === 8
+      const span = high ? 125 : low ? 44 : 90
+      const amplitude = high ? 14 : low ? 2.5 : 5
+      const t = (distance - (high ? 303 : low ? 20 : 120)) / span
+      if (high && Math.abs(t) >= 1) continue
+      const phase = Math.PI * (high ? t : Math.min(1, Math.max(0, t)))
+      r.centre[1] = amplitude * (Math.cos(phase) + (high ? 1 : -1))
+      const pitch = Math.atan(-amplitude*Math.PI*Math.sin(phase)/span)
       r.up = [0, Math.cos(pitch), Math.sin(pitch)]
     }
     roads.push({ id: 'land' + degrees, rows: apron, pier: 12 })

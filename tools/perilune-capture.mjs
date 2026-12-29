@@ -142,18 +142,18 @@ async function run(line) {
         const s = window.mira, input = s.game.input.external
         const p = window.sample()
         if (phone) input.y = 1
-        if (line === 'bank' && (p.z < -205 || p.x > centre)) {
+        if (line === 'bank' && (p.z < -200 || p.x > centre)) {
           const dx = p.x-centre, dz = p.z+208
           const v = s.player.body.linvel()
           const radius = Math.hypot(dx,dz), radial = (dx*v.x+dz*v.z)/radius
           const exiting = dx > 0 && dz > 0
-          const turn = .093 + .035*(radius-120) + .08*radial
+          const turn = .173 + .035*(radius-120) + .08*radial
           input.x = Math.min(1,Math.max(-1,exiting ? .035*(dx-120)+.08*v.x : turn))
         }
         s.capture.step(80)
         return window.sample()
       }, { phone, line, centre })
-      if (a.y < (line === 'bank' ? -11 : -2) || a.sequence !== start.sequence) break
+      if (a.y < (line === 'bank' ? -21 : line === 'medium' ? -11 : line === 'low' ? -6 : -2) || a.sequence !== start.sequence) break
       if (jump) {
         if (a.z < 72 && !a.wheels) airborne = true
         if (airborne && a.vy < 1 && !a.wheels) {
@@ -167,7 +167,7 @@ async function run(line) {
           await once(line+'-touch')
         }
         if (landedAt && a.tick >= landedAt+50) {
-          cleared = Math.abs(a.x-start.x)<13 && a.z > -532 && a.up > .85 && a.y > -1
+          cleared = Math.abs(a.x-start.x)<13 && a.z > -532 && a.up > .85 && a.y > (line === 'medium' ? -11 : line === 'low' ? -6 : -1)
           break
         }
       } else if (line === 'bank') {
@@ -176,7 +176,7 @@ async function run(line) {
           await once('bank-wide', [a.x-18,a.y+8,a.z+26], [a.x+5,a.y,a.z-6], 49)
         }
         if (a.x>centre && a.wheels) await once('bank-apex')
-        if ((a.x>centre+30 && a.z > -197) || a.z < -349) {
+        if ((a.x>centre+30 && a.z > -197) || a.z < -355) {
           cleared = fired.has('bank-apex') && a.wheels>0 && Math.abs(a.x-centre-120)<22 && a.up>.94
           break
         }
