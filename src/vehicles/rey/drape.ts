@@ -439,7 +439,9 @@ export class ReyDrape {
             for (let i = 0; i <= LINKS; i++) {
               const link = this.spine[i]
               const dx = v.x - link.x, dy = v.y - link.y
-              back = Math.max(back, link.z + .102 - .05 * i / LINKS - 3 * dx * dx - 5 * dy * dy)
+              // A tip curling up below the hem cannot lift fabric above it.
+              const below = Math.max(0, dy - .035)
+              back = Math.max(back, link.z + .102 - .05 * i / LINKS - 3 * dx * dx - 5 * dy * dy - 32 * below * below)
             }
           }
           const gap = back - v.z
@@ -480,7 +482,7 @@ export class ReyDrape {
         // Bend sideways even on the vertical stretch. Yaw alone would
         // make the wave vanish as the tangent approaches straight down.
         const sweep = reyTailWave.value * (.105 + .68 * t) * Math.sin(phase) + .47 * flick * t
-        const curl = .48 + 1.02 * smoothstep(t, 0, .3) - 2.23 * smoothstep(t, .45, .98)
+        const curl = .48 + 1.02 * smoothstep(t, 0, .3) - 2.09 * smoothstep(t, .44, 1)
           + (.055 + .27 * t) * Math.cos(phase)
         this.point.set(Math.sin(sweep), -Math.sin(curl) * Math.cos(sweep), Math.cos(curl) * Math.cos(sweep))
         link.lerp(this.point, rest).normalize()
@@ -536,7 +538,9 @@ export class ReyDrape {
     }
     // Per-ring perpendicular frame keeps a round cross-section through turns.
     for (let ring = 0; ring < rings; ring++) {
-      const t = ring / rings
+      // Concentrate the existing rings around the free curl at rest.
+      const fraction = ring / rings
+      const t = fraction + .26 * loose * this.rest * fraction * (1 - fraction)
       const s = 1 - t
       const n = t * LINKS, i = Math.floor(n)
       const center = this.point.lerpVectors(this.spine[i], this.spine[i + 1], n - i)

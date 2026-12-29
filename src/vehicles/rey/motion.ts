@@ -253,15 +253,15 @@ export class ReyMotion {
     } else {
       const strafe = lateralSpeed / Math.max(1, speed)
       const longitudinal = forwardSpeed / Math.max(1, speed)
-      const armSwing = (swing + .13 * follow) * longitudinal * (.52 + run * .39) + air * .58 + .44 * this.flightArc + .096 * balance
-      const armX = (1 - blend) * .07 + glide * .35 - stride * (.14 + .17 * run) - drive * .21 - breath * .028 - idle * .018 - absorb * .27 + air * .18
+      const armSwing = (swing + .13 * follow) * longitudinal * (.52 + run * .39) + air * .58 + .44 * this.flightArc + .051 * balance
+      const armX = (1 - blend) * .07 + glide * .35 - stride * (.14 + .17 * run) - drive * .21 - breath * .028 + idle * .023 - absorb * .27 + air * .18
       const armZ = .14 - .075 * idle + .26 * absorb + .66 * air - .31 * this.flightArc + .19 * Math.abs(bank) + blend * 0.94 + load * 0.29 + glide * 1.15 + Math.abs(strafe) * this.strideWeight * 0.16
       // Arms extend along -Y. Positive pitch swings the hands toward -Z.
       const elbow = .22 + .355 * idle + .18 * absorb + stride * (.27 + run * .9) + blend * .28 + air * .52 + .27 * this.flightArc
       rig.leftArm.shoulder.rotation.set(armX - armSwing + blend * steer * 0.22, 0, -armZ + twist * strafe * 0.12)
       rig.rightArm.shoulder.rotation.set(armX + armSwing - blend * steer * 0.22, 0, armZ + twist * strafe * 0.12)
-      rig.leftArm.elbow.rotation.set(elbow - .21 * armSwing + .16 * follow - .08 * balance, 0, 0)
-      rig.rightArm.elbow.rotation.set(elbow + .21 * armSwing - .16 * follow + .08 * balance, 0, 0)
+      rig.leftArm.elbow.rotation.set(elbow - .21 * armSwing + .16 * follow - .05 * balance, 0, 0)
+      rig.rightArm.elbow.rotation.set(elbow + .21 * armSwing - .16 * follow + .05 * balance, 0, 0)
     }
 
     // A wave eases the right arm from whatever it was doing up over the shoulder, sways it and
