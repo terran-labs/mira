@@ -1030,10 +1030,10 @@ export class SpraySim {
       const ahead = Math.cos(angle) * (exiting ? -1 : 1), side = Math.sin(angle)
       const dx = fx*ahead - fz*side, dz = fz*ahead + fx*side
       const px = x + dx*reach, pz = z + dz*reach
-      const carry = exiting ? .14 : .16
+      const carry = exiting ? .36 : .16
       const speedOut = outward * (.64 + .46 * this.random())
       const ux = vx*carry + dx*speedOut, uz = vz*carry + dz*speedOut
-      const lift = up * (.51 + .36*this.random())
+      const lift = up * ((exiting ? .67 : .51) + .36*this.random())
       const width = Math.min(2.4, .63 + reach*(.43 + .27*this.random()))
       this.drop(px, y + .03, pz, ux, lift, uz, width, y, CROWN, 1, !exiting,
         1, Math.min(.48, lift / GRAVITY))
@@ -1213,7 +1213,9 @@ export class SpraySim {
     for (let i = used; i < wisps; i++) {
       const fan = (i % 6) * FAN6 + (this.random() - .5) * .4, cf = Math.cos(fan), sf = Math.sin(fan)
       const r = hullReach * (.55 + this.random() * .45), out = 1.1 + this.random() * 2.2
-      this.drop(x + cf * r, y + .14, z + sf * r, vx * .35 + cf * out, 2.6 + this.random() * 3.8 + rise * .32, vz * .35 + sf * out, .11 + this.random() * .10, y, 2, scale, false, 1.15, .52 + this.random() * .40)
+      const up = 2.6 + this.random() * 3.8 + rise * .32
+      const radius = used ? .23 + this.random()*.22 : .11 + this.random()*.10
+      this.drop(x + cf * r, y + .14, z + sf * r, vx * .35 + cf * out, up, vz * .35 + sf * out, radius, y, 2, scale, false, 1.15, .52 + this.random() * .40)
     }
     // Restrained surface mist.
     for (let i = 0, c = Math.max(0, Math.round(6 * k * share)); i < c; i++) {

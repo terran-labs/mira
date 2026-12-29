@@ -1922,16 +1922,24 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
   const contactLight = (gap: THREE.Node<'float'>) => {
     // A narrow bright reflection just inside the wet edge with a wider
     // shoulder on its water side. Keep both resolved on a grazing sight line.
-    const width = contactSpan.mul(1.35).clamp(.021, .065)
-    const d = gap.div(width).toVar()
-    const lip = smoothstep(.08, .85, d).mul(smoothstep(.85, 1.85, d).oneMinus())
-    const shoulder = smoothstep(.3, 1, d).mul(smoothstep(1, 3.4, d).oneMinus())
-    const fade = smoothstep(.06, .20, contactSpan).oneMinus()
-    const sparkle = upNormal.dot(toEye).abs().oneMinus().clamp(0, 1)
-    const day: THREE.Node<'float'> = daylightAt(p, float(1))
-    const band = lip.mul(.86).add(shoulder.mul(.24))
-    const gain = band.mul(fade).mul(meniscus).mul(sparkle.mul(.86).add(.57))
-    return sunLightCol.mul(gain).mul(landLit).mul(waterCloudLit).mul(day)
+    const reflected = vec3(0).toVar()
+    If(gap.greaterThan(0).and(gap.lessThan(.20)).and(contactSpan.lessThan(.20)), () => {
+      // Local wavelets bend the lip and break the bright line into glints.
+      // Evaluate the extra noise only within reach of the contact band.
+      const wave = waterNoise3DFn(vec3(p.xz.mul(5.2), time.mul(.82))).toVar()
+      const width = contactSpan.clamp(.018, .046).mul(wave.mul(.27).add(1))
+      const d = gap.div(width).toVar()
+      const lip = smoothstep(.08, .85, d).mul(smoothstep(.85, 1.85, d).oneMinus())
+      const shoulder = smoothstep(.3, 1, d).mul(smoothstep(1, 3.4, d).oneMinus())
+      const fade = smoothstep(.06, .20, contactSpan).oneMinus()
+      const sparkle = upNormal.dot(toEye).abs().oneMinus().clamp(0, 1)
+      const day: THREE.Node<'float'> = daylightAt(p, float(1))
+      const glints = smoothstep(-.35, .42, wave).mul(.98).add(.25)
+      const band = lip.mul(glints).add(shoulder.mul(.14))
+      const gain = band.mul(fade).mul(meniscus).mul(sparkle.mul(.86).add(.57))
+      reflected.assign(sunLightCol.mul(gain).mul(landLit).mul(waterCloudLit).mul(day))
+    })
+    return reflected
   }
   const bankLight = Fn(() => {
     const light = vec3(0).toVar()
