@@ -208,6 +208,8 @@ export interface Terrain {
   heightAt(x: number, z: number): number
   /** Visible mesh height before the common planet bend; respects the current render LOD. */
   renderHeightAt?(x: number, z: number): number
+  /** Extra drawn vehicles without a physics body, such as a traffic fleet. */
+  vehicleShadeSources?(): readonly import('./vehicleShade').ShadeSource[]
   /** Live grid spacing and relief across a ground effect, including moving LOD boundaries. */
   updateGroundPatch?(x: number, z: number, radius: number, out: import('./terrain/groundPatch').GroundPatch): boolean
   /**

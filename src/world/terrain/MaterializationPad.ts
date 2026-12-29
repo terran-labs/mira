@@ -29,18 +29,30 @@ function hash(i: number): number {
   return ((n ^ (n >>> 16)) >>> 0) / 4294967296
 }
 
+const rings = [
+  { r: 0.0, y: 0.036 },
+  { r: 1.5, y: 0.036 },
+  { r: 2.1, y: 0.026 },
+  { r: 4.5, y: 0.026 },
+  { r: 5.15, y: 0.052 },
+  { r: 5.65, y: 0.048 },
+  { r: PAD_OUTER_RADIUS, y: -0.025 },
+]
+
+/** Top of the visible pad above its flat centre. Its bevel is not in the land height field. */
+export function padRise(radius: number): number {
+  for (let i = 1; i < rings.length; i++) {
+    const b = rings[i]
+    if (radius > b.r) continue
+    const a = rings[i - 1]
+    return a.y + (b.y - a.y) * (radius - a.r) / (b.r - a.r)
+  }
+  return -Infinity
+}
+
 /** Build the low-profile beveled disc geometry once in local XZ coordinates (-Z faces heading). */
 function buildPadGeometry(): THREE.BufferGeometry {
   const segs = 48
-  const rings: { r: number; y: number }[] = [
-    { r: 0.0, y: 0.036 },
-    { r: 1.5, y: 0.036 },
-    { r: 2.1, y: 0.026 },
-    { r: 4.5, y: 0.026 },
-    { r: 5.15, y: 0.052 },
-    { r: 5.65, y: 0.048 },
-    { r: PAD_OUTER_RADIUS, y: -0.025 },
-  ]
   const ringCount = rings.length
   const vertCount = 1 + (ringCount - 1) * segs
   const positions = new Float32Array(vertCount * 3)

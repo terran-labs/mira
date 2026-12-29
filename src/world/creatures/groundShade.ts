@@ -15,7 +15,8 @@ import { attribute, float, uniform, vec3, vertexColor } from 'three/tsl'
 import { faunaShade } from '../../../shared/faunaParams'
 import { retire } from '../../core/retire'
 import { nightVisNode } from '../terrain/bioGlow'
-import { skyAccessLight } from '../terrain/caves/skyAccessNodes'
+import { shadeKeeps } from '../footShade'
+export { footShade, shadeKeeps } from '../footShade'
 import { keepsake } from './keepsakes'
 import { scenery, type Ground } from './worldFauna/sculpt'
 
@@ -28,21 +29,6 @@ const LIFT = .012
 
 /** How dark the ground gets right under a body that lies on it. */
 const DARKEST = .42
-
-/**
- * How much of its daylight colour painted shade keeps at this hour. It is painted, not lit: as bright at night as by day, it
- * was lighter than the rock it lay on, and every hoof stood in a faint orange glow (25 December 2026).
- */
-export const shadeKeeps = () => 1 - .95 * Math.max(0, Math.min(1, skyAccessLight.night || 0))
-
-/** What the shade under a hoof or a paw is drawn with, on a `shadeGeometry`. */
-export function footShade(mobile: boolean): THREE.MeshBasicNodeMaterial {
-  const material = scenery(new THREE.MeshBasicNodeMaterial({
-    name: 'Foot shade', vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
-  }), mobile)
-  material.colorNode = vec3(uniform(shadeKeeps()).onFrameUpdate(shadeKeeps) as N)
-  return material
-}
 
 /** What shade is painted with, linear: a warm near black. */
 export const SHADE = [.037, .023, .013] as const

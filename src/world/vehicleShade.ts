@@ -1,0 +1,260 @@
+import { BufferAttribute, BufferGeometry, Mesh, StreamDrawUsage, type Vector3 } from 'three/webgpu'
+import { vehicleGroundShade, params } from '../../shared/params'
+import { wrapDelta } from '../../shared/wrap'
+import type { Game, System } from '../core/Game'
+import { presetCell } from '../core/quality'
+import { activeVehicles, type WheelEffect } from '../vehicles/Vehicle'
+import { footShade } from './footShade'
+import type { Terrain } from './Terrain'
+import { skyAccessHere } from './terrain/caves/skyAccessNodes'
+import { padRise } from './terrain/MaterializationPad'
+import { registerAcrossWater, unregisterAcrossWater } from './water/acrossSurface'
+
+/** A traffic renderer can supply the same footprint as a live Vehicle. */
+export interface ShadeSource {
+  object: { position: Vector3; quaternion: { x: number; y: number; z: number; w: number }; visible: boolean }
+  standingPlan(): { beam: number; nose: number; tail: number; top: number }
+  restHeight(): number
+  getWheelEffects?(): readonly WheelEffect[]
+  isLocal?: boolean
+}
+
+const SPOKES = 12
+const RADII = [.30, .56, .79, 1]
+const DARK = [.94, .66, .24, 0]
+const VERTICES = 1 + SPOKES * RADII.length
+const INDICES = SPOKES * 3 * (2 * RADII.length - 1)
+const LIMIT = 32
+const cos = Array.from({ length: SPOKES }, (_, i) => Math.cos(i * Math.PI * 2 / SPOKES))
+const sin = cos.map((_, i) => Math.sin(i * Math.PI * 2 / SPOKES))
+
+function smooth(x: number) {
+  const t = Math.min(1, Math.max(0, x))
+  return t * t * (3 - 2 * t)
+}
+
+function patches() {
+  const g = new BufferGeometry()
+  const p = new BufferAttribute(new Float32Array(VERTICES * LIMIT * 3), 3).setUsage(StreamDrawUsage)
+  const c = new BufferAttribute(new Float32Array(VERTICES * LIMIT * 4), 4).setUsage(StreamDrawUsage)
+  const index = new Uint16Array(INDICES * LIMIT)
+  let n = 0
+  for (let i = 0; i < p.count; i++) c.setXYZW(i, .018, .012, .008, 0)
+  for (let j = 0; j < LIMIT; j++) {
+    const center = j * VERTICES
+    for (let r = 0; r < RADII.length; r++) {
+      const start = center + 1 + r * SPOKES
+      for (let s = 0; s < SPOKES; s++) {
+        const a = start + s, b = start + (s + 1) % SPOKES
+        index[n++] = r ? a - SPOKES : center
+        index[n++] = b
+        index[n++] = a
+        if (r) {
+          index[n++] = a - SPOKES
+          index[n++] = b - SPOKES
+          index[n++] = b
+        }
+      }
+    }
+  }
+  g.setIndex(new BufferAttribute(index, 1))
+  g.setAttribute('position', p)
+  g.setAttribute('color', c)
+  return { g, p, c }
+}
+
+// Contact points belong to the physics step. Project their plane to the drawn centre so
+// the patch stays on ramps and bridges, even when the land is several metres below.
+class Receiver {
+  x = NaN
+  z = NaN
+  y = 0
+  slopeX = 0
+  slopeZ = 0
+  rim = new Float32Array(SPOKES)
+  frame = -1
+  wet = false
+
+  fit(wheels: readonly WheelEffect[] | undefined, x: number, z: number, size: number) {
+    let count = 0, px = 0, py = 0, pz = 0, nx = 0, ny = 0, nz = 0
+    if (wheels) for (let i = 0; i < wheels.length; i++) {
+      const { grounded, point, normal } = wheels[i]
+      if (!grounded || normal.y < .45) continue
+      px += size ? wrapDelta(x, point.x, size) : point.x - x
+      pz += size ? wrapDelta(z, point.z, size) : point.z - z
+      py += point.y
+      nx += normal.x; ny += normal.y; nz += normal.z
+      count++
+    }
+    if (count < 2) return false
+    this.slopeX = -nx / ny
+    this.slopeZ = -nz / ny
+    this.y = (py - this.slopeX * px - this.slopeZ * pz) / count
+    return true
+  }
+}
+
+/** One curved, depth-tested sheet for every visible footprint on the phone. */
+export class VehicleShade implements System {
+  private readonly batch = patches()
+  readonly mesh = new Mesh(this.batch.g, footShade(true))
+  private receivers = new WeakMap<ShadeSource, Receiver>()
+  private pad?: Vector3
+  private unlisten?: () => void
+  private used = 0
+  private frame = 0
+  private strength = 0
+  private focal = 0
+  private now = 0
+  private readonly rx = new Float32Array(SPOKES)
+  private readonly rz = new Float32Array(SPOKES)
+
+  constructor(private game: Game, private land: Terrain, private sun: Vector3) {
+    const m = this.mesh
+    m.name = 'Vehicle ground shade'
+    m.visible = false
+    m.frustumCulled = false
+    registerAcrossWater(m, 'above')
+    game.scene.add(m)
+    const reset = () => {
+      this.receivers = new WeakMap()
+      this.pad = land.materializationPoint?.().position.clone()
+      if (this.pad) this.pad.y = land.heightAt(this.pad.x, this.pad.z)
+    }
+    reset()
+    this.unlisten = land.onRegenerate?.(reset)
+  }
+
+  *precompileMeshes() {
+    this.batch.g.setDrawRange(0, INDICES)
+    yield this.mesh
+  }
+
+  precompileQualityMeshes() { return this.precompileMeshes() }
+
+  private height(x: number, z: number) {
+    const land = this.land, pad = this.pad, size = land.wrapSize
+    let y = land.renderHeightAt ? land.renderHeightAt(x, z) : land.heightAt(x, z)
+    if (pad) {
+      const dx = size ? wrapDelta(pad.x, x, size) : x - pad.x
+      const dz = size ? wrapDelta(pad.z, z, size) : z - pad.z
+      const r2 = dx * dx + dz * dz
+      if (r2 < 49) y = Math.max(y, pad.y + padRise(Math.sqrt(r2)))
+    }
+    if (land.floeTopAt) y = Math.max(y, land.floeTopAt(x, z))
+    return y
+  }
+
+  private lay(source: ShadeSource) {
+    const o = source.object
+    if (!o.visible || this.used >= LIMIT) return
+    const eye = this.game.camera.position, pos = o.position, size = this.land.wrapSize ?? 0
+    const dx = size ? wrapDelta(eye.x, pos.x, size) : pos.x - eye.x
+    const dz = size ? wrapDelta(eye.z, pos.z, size) : pos.z - eye.z
+    const d2 = dx * dx + dz * dz + (pos.y - eye.y) ** 2
+    if (!(d2 < 3600)) return
+    const plan = source.standingPlan(), d = Math.sqrt(d2)
+    const length = (plan.nose + plan.tail) * .5, width = plan.beam
+    const pixels = this.focal * 2 * Math.max(width, length) / Math.max(d, .1)
+    if (!(width > 0 && length > 0 && pixels > 20)) return
+    const q = o.quaternion
+    let fx = -2 * (q.x * q.z + q.w * q.y), fz = 2 * (q.x * q.x + q.y * q.y) - 1
+    const inv = 1 / Math.sqrt(fx * fx + fz * fz)
+    if (!Number.isFinite(inv)) return
+    fx *= inv; fz *= inv
+    const shift = (plan.nose - plan.tail) * .5
+    const x = eye.x + dx + fx * shift, z = eye.z + dz + fz * shift
+    let floor = this.receivers.get(source)
+    if (!floor) this.receivers.set(source, floor = new Receiver())
+    const contact = floor.fit(source.getWheelEffects?.(), x, z, size)
+    // Stagger distant airborne probes. Always resample after a jump or re-entry.
+    const refresh = contact || source.isLocal || this.frame - floor.frame >= 3 ||
+      floor.frame < 0 || (floor.x - x) ** 2 + (floor.z - z) ** 2 > 1
+    if (!contact && refresh) {
+      floor.y = this.height(x, z)
+      floor.slopeX = floor.slopeZ = 0
+    }
+    const y = floor.y, lift = contact ? 0 : pos.y - source.restHeight() - y
+    if (!(lift > -1 && lift < 3)) return
+    const sky = skyAccessHere(x, y + .12, z, this.now)
+    const fade = 1 - smooth(Math.max(0, lift) / 3)
+    const dark = this.strength * fade * smooth((sky - .25) / .7) * smooth((60 - d) / 12) * smooth((pixels - 20) / 12)
+    if (!(dark > .002)) return
+    const spread = 1 + .55 * (1 - fade)
+    const long = length * 1.40 * spread, wide = width * 1.48 * spread
+    const sun = this.sun, height = Math.min(length, plan.top + source.restHeight())
+    const cast = Math.min(1.55 * length, height * .52 / Math.max(.16, sun.y))
+    // Stretch only the down-sun half. The innermost ring stays under the chassis.
+    for (let s = 0; s < SPOKES; s++) {
+      const u = fx * cos[s] - fz * sin[s], v = fz * cos[s] + fx * sin[s]
+      const extra = Math.max(0, -u * sun.x - v * sun.z) * cast
+      this.rx[s] = fx * long * cos[s] - fz * wide * sin[s] - sun.x * extra
+      this.rz[s] = fz * long * cos[s] + fx * wide * sin[s] - sun.z * extra
+    }
+    if (refresh) {
+      floor.frame = this.frame; floor.x = x; floor.z = z
+      floor.wet = y <= (this.land.liquidCrestAt?.(x, z) ?? -Infinity)
+      if (floor.wet) return
+      for (let s = 0; s < SPOKES; s += 2) {
+        const u = this.rx[s], v = this.rz[s]
+        const plane = y + u * floor.slopeX + v * floor.slopeZ
+        const edge = this.height(x + u, z + v)
+        // Keep a deck's plane above the field below it. A steep bank hides the
+        // shade by depth instead of pulling its edge up the wall.
+        const bend = edge - plane
+        const point = contact && Math.abs(bend) > .42 ? plane : edge
+        floor.rim[s] = point - y
+        if (point <= (this.land.liquidCrestAt?.(x + u, z + v) ?? -Infinity)) floor.wet = true
+      }
+      // Interpolate opposite neighbours on the unit circle, preserving a tilted plane.
+      for (let s = 1; s < SPOKES; s += 2)
+        floor.rim[s] = (floor.rim[s - 1] + floor.rim[(s + 1) % SPOKES]) / (2 * cos[1])
+    }
+    if (floor.wet) return
+    const { p, c } = this.batch, start = this.used++ * VERTICES
+    const base = y + .028
+    p.setXYZ(start, x, base, z)
+    c.setW(start, dark)
+    for (let r = 0; r < RADII.length; r++) {
+      const t = RADII[r], alpha = dark * DARK[r]
+      for (let s = 0; s < SPOKES; s++) {
+        const i = start + 1 + r * SPOKES + s
+        p.setXYZ(i, x + t * this.rx[s], base + t * floor.rim[s], z + t * this.rz[s])
+        c.setW(i, alpha)
+      }
+    }
+  }
+
+  renderUpdate() {
+    const { game, mesh } = this
+    mesh.visible = false
+    this.strength = vehicleGroundShade.value * smooth(this.sun.y / .18)
+    if (!(this.strength > 0) || params.get('gfx.shadowQuality')?.value || params.get('post.contact')?.value ||
+      !presetCell('vehicle.groundShade', game.quality.governor.level, 'mobile')) return
+    this.focal = game.renderer.domElement.height * game.camera.projectionMatrix.elements[5] * .5
+    this.frame++
+    this.now = performance.now()
+    this.used = 0
+    for (const v of activeVehicles) {
+      if (v.object.parent === game.scene && !v.object.userData.materializing) this.lay(v)
+    }
+    const traffic = this.land.vehicleShadeSources?.()
+    if (traffic) for (let i = 0; i < traffic.length; i++) this.lay(traffic[i])
+    if (!this.used) return
+    for (const attr of [this.batch.p, this.batch.c]) {
+      attr.clearUpdateRanges()
+      attr.addUpdateRange(0, this.used * VERTICES * attr.itemSize)
+      attr.needsUpdate = true
+    }
+    this.batch.g.setDrawRange(0, this.used * INDICES)
+    mesh.visible = true
+  }
+
+  dispose() {
+    this.unlisten?.()
+    unregisterAcrossWater(this.mesh)
+    this.mesh.removeFromParent()
+    this.batch.g.dispose()
+    this.mesh.material.dispose()
+  }
+}
