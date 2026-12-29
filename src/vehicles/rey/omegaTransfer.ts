@@ -31,7 +31,7 @@ const DURATION = OMEGA_TRANSFER_SECONDS
 const MIN_TRANSFER_UP = .94
 // Stand behind the latch's arc, then step into the wedge between door and seat.
 const STEP_X = -1.71, STEP_Z = .36
-const LEFT_MARK = [-1.64, .215], RIGHT_MARK = [-1.78, .505]
+const LEFT_MARK = [-1.64, .215], RIGHT_MARK = [-1.702, .462]
 const APPROACH = [-1.42, .045], SUPPORT = [-1.53, .185]
 const LANDING_SETTLE_SECONDS = .2
 const EXIT_WALK_SECONDS = 1
@@ -59,9 +59,9 @@ function transferBeats(leftGround: Point, rightGround: Point, approach: Point, s
   return [
     { time: 0, hips: [STEP_X, ground + .84, STEP_Z], yaw: -.45, duck: .04,
       leftBoot: leftGround, rightBoot: rightGround, leftHand: [-1.83, ground + .81, .16], rightHand: [-1.45, ground + .83, .46] },
-    { time: .28, hips: [-1.51, ground + .79 + .075 * highStep, .29], yaw: -1.20, duck: .31 - .18 * highStep,
+    { time: .28, hips: [-1.51, ground + .79 + .055 * highStep, .29], yaw: -1.20 - .26 * highStep, duck: .31 + .09 * highStep,
       leftBoot: leftGround, rightBoot: rightGround, leftHand: HANDLE, rightHand: [-1.28, ground + .83, .50] },
-    { time: .54, hips: [-1.74, ground + .79 + .07 * highStep, .33], yaw: -.95, duck: .18 - .12 * highStep,
+    { time: .54, hips: [-1.74, ground + .79 + .06 * highStep, .33], yaw: -.95 - .18 * highStep, duck: .18 + .04 * highStep,
       leftBoot: leftGround, rightBoot: rightGround, leftHand: [-1.96, .30, -.08], rightHand: [-1.49, ground + .86, .38] },
     { time: .83, hips: [-1.65, ground + .76, .26], yaw: -1.18, duck: .26,
       leftBoot: approach, rightBoot: rightGround, leftHand: [-1.77, .25, -.08], rightHand: [-1.25, .17, .27] },
@@ -148,7 +148,7 @@ export class OmegaTransfer {
   private readonly groundPoint = new T.Vector3()
   private readonly heading = new T.Quaternion()
   private readonly inverse = new T.Quaternion()
-  private readonly joints: { joint: T.Object3D; rotation: T.Quaternion }[]
+  private readonly joints: { joint: T.Object3D; rotation: T.Quaternion; landing: T.Quaternion }[]
   private readonly pelvisPosition: T.Vector3
   private readonly rootPosition: T.Vector3
   private readonly rootRotation: T.Quaternion
@@ -225,7 +225,7 @@ export class OmegaTransfer {
     const { pelvis, torso, head, leftLeg, rightLeg, leftArm, rightArm } = this.rig
     this.joints = [pelvis, torso, head, leftLeg.hip, leftLeg.knee, leftLeg.ankle, rightLeg.hip, rightLeg.knee,
       rightLeg.ankle, leftArm.shoulder, leftArm.elbow, rightArm.shoulder, rightArm.elbow]
-      .map(joint => ({ joint, rotation: joint.quaternion.clone() }))
+      .map(joint => ({ joint, rotation: joint.quaternion.clone(), landing: new T.Quaternion() }))
     this.pelvisPosition = pelvis.position.clone()
     this.rootPosition = this.rig.object.position.clone()
     this.rootRotation = this.rig.object.quaternion.clone()
@@ -304,6 +304,7 @@ export class OmegaTransfer {
 
     this.draw(DURATION, dt)
     const root = this.rig.object
+    for (const { joint, landing } of this.joints) landing.copy(joint.quaternion)
     this.exitStart.copy(root.position)
     this.exitFacing.copy(root.quaternion)
     this.exitRootHeight = root.position.y - dryGround(this.terrain, root.position.x, root.position.z)
@@ -377,6 +378,13 @@ export class OmegaTransfer {
       dt, speed, forwardSpeed: speed, lateralSpeed: 0, verticalSpeed: 0, steer: 0,
       grounded: true, boardBlend: 0, bankRad: 0, glideBlend: 0, towed: false, crouch: 0,
     })
+    // Carry the last planted pose into the ordinary gait instead of
+    // snapping to the saved walk cycle on the first frame of the step.
+    const planted = 1 - T.MathUtils.smoothstep(this.walkTime, 0, .18)
+    if (planted) {
+      for (const { joint, landing } of this.joints) joint.quaternion.slerp(landing, planted)
+      rig.syncPose(0)
+    }
     if (join < 1 || this.departing) return false
     this.cancel()
     return true
@@ -391,6 +399,7 @@ export class OmegaTransfer {
     this.rig.object.position.copy(this.rootPosition)
     this.rig.object.quaternion.copy(this.rootRotation)
     this.rig.boardAnchor.visible = this.boardVisible
+    if (this.exitWalk && this.joinTime >= EXIT_JOIN_SECONDS) return
     this.rig.pelvis.position.copy(this.pelvisPosition)
     for (const { joint, rotation } of this.joints) joint.quaternion.copy(rotation)
     if (this.entering) this.rig.syncPose(0)
@@ -457,7 +466,8 @@ export class OmegaTransfer {
     rig.head.rotation.set(.18 * duck - .13 * pulse(.55, .94, 1.39), .33 * look - turn, .65 * lean - .07 * reach)
     // Take the handle before unlatching. Ease onto the check strap, hold
     // through the trailing heel, then take up the last degrees at the latch.
-    const open = ease(time, .28, .69) * (1 - ease(time, 2.18, 2.62))
+    const check = 1 - .012 * ease(time, .69, .81) * (1 - ease(time, 2.05, 2.18))
+    const open = check * ease(time, .28, .69) * (1 - ease(time, 2.18, 2.62))
     this.omega.craft.setDriverDoor(open)
 
     const seated = ease(time, 1.68, 2.11)
