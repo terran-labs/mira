@@ -10,5 +10,8 @@ export async function prepareRiftFallback() {
 }
 
 export function finishRiftFallback(data: TerrainData, sea: number) {
-  if (hasMarsOceans(data.settings)) planner?.(data, sea)
+  if (!hasMarsOceans(data.settings) || !planner) return
+  const start = performance.now()
+  planner(data, sea)
+  try { performance.measure('mira:terrain Rift fallback', { start }) } catch { /* Older engines. */ }
 }

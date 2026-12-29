@@ -247,6 +247,8 @@ describe('the world built in pieces', () => {
     const { game } = stage()
     const terrain = await first.build(game, ProceduralTerrain.build)
     try {
+      const { riftLanding, riftTraffic } = terrain.data.timings
+      console.log('Rift fallback planning (ms)', { landing: riftLanding, roadsAndTown: riftTraffic, total: riftLanding + riftTraffic })
       expect(terrain.data.riftStart).toBeDefined()
       expect(terrain.data.riftTraffic?.town).toMatchObject({ x: -588, z: -736 })
       expect(terrain.data.riftTraffic?.port).toMatchObject({ x: -656, z: 564 })
