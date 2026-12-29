@@ -405,6 +405,14 @@ export class Ripples {
       }
     } finally {this.renderer.setRenderTarget(saved)}
   }
+  /** Borrow the latest ping-pong target. A sleeping field has no light to project. */
+  get causticSource() {
+    return {
+      texture: this.source.value, active: this.active.value > 0,
+      center: this.center.value as Readonly<T.Vector2>, extent: this.extent.value, wrap: this.tileSize.value,
+    } as const
+  }
+
   dispose(){this.source.value=EMPTY_RIPPLE_TEX;for(const t of this.targets)deferTextureDispose(t);this.targets=[];(this.quad?.material as T.Material | undefined)?.dispose();this.quad?.dispose();this.quad=null;this.coveredDiscovered=false;this.coveredConfirmed=false;this.resetField()}
 }
 
