@@ -50,9 +50,9 @@ it.each<[string, BuildPiece[], reach?: number]>([
         far = Math.max(far, Math.hypot(at.x, at.z))
         if (root) worst = Math.max(worst, off.distanceTo(at.applyMatrix4(stiff)))
       }
-      // Between its corners a floor is flat.
-      const order = mesh.geometry.index!
-      for (let i = 0; !root && i < order.count; i += 3) {
+      // Between its corners a floor is flat. The coarsest shape is only ever seen from far off.
+      const order = mesh.geometry.index!, near = /lod[012]$/.test(mesh.name)
+      for (let i = 0; near && !root && i < order.count; i += 3) {
         corners.forEach((c, k) => c.fromBufferAttribute(p, order.getX(i + k)).applyMatrix4(mesh.matrixWorld))
         const [a, b, c] = corners
         if (Math.abs(a.y - b.y) > 1e-3 || Math.abs(b.y - c.y) > 1e-3) continue

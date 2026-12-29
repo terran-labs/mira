@@ -2379,8 +2379,8 @@ export function* spaceBaseGeometrySteps(
     yield
   }
   const m = new MeshCollector(buildCollider)
-  // Only a base a player built asks for this (fuseDecks).
-  m.roundFloors = Boolean(plan.fuseDecks) && lod <= 1
+  // Only a base a player built asks for this (fuseDecks). On the lowest graphics level tier 2 is what somebody stands on.
+  m.roundFloors = Boolean(plan.fuseDecks) && lod <= 2
   yield* emitBasePrimitives(m, plan, lod, hasSupports && !choices, localGroundY)
   m.routeSurface = false
   yield
