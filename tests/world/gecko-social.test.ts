@@ -28,8 +28,8 @@ function clock(beat:number) {
   return { beat,elapsed,remaining,dj,next:(dj+1)%5,mix:Math.max(0,1-remaining/16) }
 }
 
-function play(beat:number,strength=0,rests:SocialArgs['perches']=perches) {
-  socialShow({ steps:socialSteps(), clock:clock(beat), count:cast.length, player:{ x:1,z:1,strength }, perches:rests, ground:()=>0,
+function play(beat:number,strength=0,rests:SocialArgs['perches']=perches,base=0) {
+  socialShow({ steps:socialSteps(), clock:clock(beat), count:cast.length, player:{ x:1,z:1,strength }, perches:rests, ground:()=>base,
     draw(i,m) {
       const body = cast[i]
       neutral(body)
@@ -163,4 +163,30 @@ it('plants the soles on the moving contact points of a curved wall',()=>{
     }
     expect(planted).toBeGreaterThanOrEqual(2)
   }
+})
+
+it('plants the incoming DJ on the same slope as the stair mesh',()=>{
+  const base=.2
+  for (const beat of [82.5,83,83.5,84]) {
+    play(beat,0,perches,base)
+    const actor=cast[1]
+    for (const leg of actor.legs) {
+      const p=leg.foot.getWorldPosition(new Vector3())
+      const s=(p.x-p.z+.8)/4.2
+      if (s<=0 || s>=1) continue
+      const rise=stairPoint(Math.ceil(s*8)/8).y+base*(1-s)
+      expect(p.y-.026*actor.root.scale.x).toBeCloseTo(rise)
+    }
+  }
+})
+
+it('keeps a climber off an unsupported ledge even if the centre ray hits',()=>{
+  const ledge={
+    point:new Vector3(5,2,0),normal:new Vector3(-1,0,0),
+    project(p:Vector3) { return Math.abs(p.z)<.06 },
+  }
+  play(0,0,[ledge])
+  const last=cast[cast.length-1].root.position
+  expect(last.y).toBeCloseTo(0)
+  expect(last.x).toBeLessThan(ledge.point.x)
 })

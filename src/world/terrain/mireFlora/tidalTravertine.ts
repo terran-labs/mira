@@ -62,7 +62,7 @@ export type Section = { p: Vector3; across: Vector3; width: number }
 
 /** The banks share every bend with the current. Sink both feet into the
  * actual slope, then lose the crest under the tide before the outlet. */
-export function bank(out: Tissue, ground: Floor, rows: Section[], side: number) {
+export function bank(out: Tissue, ground: Floor, rows: Section[], side: number, sea:number) {
   out.rings(out.sample(8,6),rows.length,(j,a)=>{
     const {p,across,width} = rows[j]
     const t = p.z+.85*side
@@ -72,7 +72,9 @@ export function bank(out: Tissue, ground: Floor, rows: Section[], side: number) 
     const q = p.clone().addScaledVector(across,x)
     const h = ground(q.x,q.z)-.11
     const up = max(0,sin(a))
-    const y = p.y+.025+.16*mound-.37*max(0,p.z-8)
+    // Keep the flank up against the water even if the shoreline moves.
+    // The sheet fades in its last three rows. Sink the bank only at the tide.
+    const y = p.y+.025+.16*mound-.28*max(0,1-(p.y-sea)/.09)
     q.y = h+(y-h)*up**.58*min(1,j*.5)
     const moss = sin(1.9*t+cos(a))+cos(3*t-.4)
     const tint = moss>.52 ? 0x6a9e45 : up>.78 ? 0xe5c589 : 0x947b58

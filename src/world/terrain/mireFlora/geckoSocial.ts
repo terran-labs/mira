@@ -14,10 +14,13 @@ export const socialCues = {
 
 const { cos, sin, PI, hypot } = Math
 const front = new Vector3(), up = new Vector3(), side = new Vector3(), scale = new Vector3()
-const point = new Vector3(), toe = new Vector3(), normal = new Vector3()
+const point = new Vector3()
+const pads = Array.from({length:4},()=>({toe:new Vector3(),normal:new Vector3(),lift:0}))
+const pad = (end:number,s:number)=>pads[(end>0 ? 2 : 0)+(s>0 ? 1 : 0)]
 const vertical = new Vector3(0,1,0), tilt = new Quaternion()
 
-function hang({steps,clock,draw}:SocialArgs,i:number,perch:SocialArgs['perches'][number]) {
+function hang(args:SocialArgs,i:number,perch:SocialArgs['perches'][number]) {
+  const {steps,clock,draw}=args
   // Face down the cave wall towards the circle. A ceiling directly over
   // the circle needs a tangent even when the audience is straight below.
   up.copy(perch.normal).normalize()
@@ -30,8 +33,27 @@ function hang({steps,clock,draw}:SocialArgs,i:number,perch:SocialArgs['perches']
   // footholds. All offsets live in the tangent plane, even overhead.
   const size = .66, along = -.27, across = i%2 ? .24 : -.24
   const travel = windowAt((clock.beat+2*i)%8,0,7,2)
-  point.copy(perch.point).addScaledVector(front,along*travel).addScaledVector(side,across*travel)
-  perch.project?.(point)
+  // Check all four contacts before drawing. A thin hole within the patch
+  // can still break a stride. Stay at the start or join the ring instead.
+  function footing(t:number) {
+    point.copy(perch.point).addScaledVector(front,along*t).addScaledVector(side,across*t)
+    if (perch.project && !perch.project(point)) return false
+    for (let end=-1;end<=1;end+=2) for (let s=-1;s<=1;s+=2) {
+      const target=pad(end,s)
+      const {toe,normal}=target
+      const {delta,lift}=steps.stride(t,s*end,3)
+      const x=(end>0 ? .215 : -.365)*size+along*(t+delta)
+      const z=s*.336*size+across*(t+delta)
+      toe.copy(perch.point).addScaledVector(front,x).addScaledVector(side,z)
+      normal.copy(up)
+      if (perch.project && (!perch.project(toe,normal) || normal.dot(up)<.7)) return false
+      toe.addScaledVector(normal,.026*size).sub(point).multiplyScalar(1/size)
+      normal.set(normal.dot(front),normal.dot(up),normal.dot(side))
+      target.lift=lift
+    }
+    return true
+  }
+  if (!footing(travel) && !footing(0)) return audience(args,i,args.count-7)
   frame.makeBasis(front,up,side).scale(scale.setScalar(size)).setPosition(point)
   const actor = draw(i,frame,true)
   if (!actor) return
@@ -40,17 +62,9 @@ function hang({steps,clock,draw}:SocialArgs,i:number,perch:SocialArgs['perches']
   dance(steps,actor,i,b,wave,.036*hit(b),.16+.18*hit(b/2),.23*wave)
   actor.neck.rotation.z += .38
   for (const leg of actor.legs) {
-    const {delta,lift} = steps.stride(travel,leg.side*leg.end,3)
-    const x = (leg.end>0 ? .215 : -.365)+along*delta/size, z = leg.side*.336+across*delta/size
-    toe.copy(point).addScaledVector(front,x*size).addScaledVector(side,z*size)
-    // Stick the sole to its own face. Offset the wrist along that face's
-    // normal and undo the chest turn before pitching the pad.
-    if (perch.project?.(toe,normal)) {
-      toe.addScaledVector(normal,.026*size).sub(point).multiplyScalar(1/size)
-      reach(actor,leg,toe.dot(front),toe.dot(up)+.038*lift,toe.dot(side))
-      normal.set(normal.dot(front),normal.dot(up),normal.dot(side))
-      leg.foot.quaternion.multiply(tilt.setFromUnitVectors(vertical,normal))
-    } else reach(actor,leg,x,.026+.038*lift,z)
+    const {toe,normal,lift}=pad(leg.end,leg.side)
+    reach(actor,leg,toe.dot(front),toe.dot(up)+.038*lift,toe.dot(side))
+    leg.foot.quaternion.multiply(tilt.setFromUnitVectors(vertical,normal))
     leg.foot.rotation.z += leg.end*.16*lift
   }
 }

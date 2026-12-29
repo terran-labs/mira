@@ -7,7 +7,8 @@ import { type Circle } from '../../src/world/terrain/mireFlora/geckoSites'
 import { Invitation, createTidalVenue } from '../../src/world/terrain/mireFlora/tidalVenue'
 import { drain } from '../../src/core/sliced'
 import { attachments } from '../../src/world/terrain/mireFlora/tidalRock'
-import { voice } from '../../src/world/terrain/mireFlora/tidalShapes'
+import { bank } from '../../src/world/terrain/mireFlora/tidalTravertine'
+import { Tissue, voice } from '../../src/world/terrain/mireFlora/tidalShapes'
 import { springCourse } from '../../src/world/terrain/mireFlora/tidalSpring'
 import { mossHz } from '../../src/world/terrain/mireFlora/tidalLight'
 import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
@@ -55,6 +56,22 @@ test('dancers, roots and the spring land on drawn rock and disappear when it is 
   expect(drain(attachments(site,shell))).toEqual({walls:[],roof:[],perches:[],source:undefined})
   shell.geometry.dispose()
   for (const material of [shell.material].flat()) material.dispose()
+})
+
+test('the stream stays supported until it reaches the tide even on a steep shore',()=>{
+  const out=new Tissue(true)
+  const rows=[7,8,9,10,11,12].map((z,i)=>({
+    p:new Vector3(0,.1-i*.15,z),across:new Vector3(1,0,0),width:.54,
+  }))
+  bank(out,()=>-2,rows,1,-1)
+  const geometry=drain(out.geometry())
+  const pos=geometry.attributes.position
+  for (const {p} of rows.slice(1)) {
+    let top=-Infinity
+    for (let i=0;i<pos.count;i++) if (pos.getZ(i)===p.z) top=Math.max(top,pos.getY(i))
+    expect(top).toBeGreaterThanOrEqual(p.y)
+  }
+  geometry.dispose()
 })
 
 test('the cave waits for both shader variants, switches rock and withdraws every translucent draw',async()=>{

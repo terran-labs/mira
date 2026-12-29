@@ -14,6 +14,11 @@ export function stairPoint(t:number,out=new Vector3()) {
   const d = curve(t)
   return out.set(-3.7+run*t-d,deck*t,-2.9-run*t-d)
 }
+/** Distance up the original run also locates a point on the bowed stairs.
+ * The foot and the mesher must include the same height at the toe of the bank. */
+export function treadHeight(s:number,base:number) {
+  return deck*Math.ceil(8*s)/8+base*(1-s)
+}
 export function slidePoint(t:number,out=new Vector3()) {
   const d = curve(t)
   return out.set(1.6+run*t+d,deck*(1-ease(t,0,1)),-5+run*t-d)
@@ -122,7 +127,7 @@ export function booth({steps,clock,ground,draw}:SocialArgs,id:number) {
     if (incoming) {
       const s = (x+3.7-z-2.9)/(2*run)
       if (s<=0) return ground(x,z)
-      const h = Math.min(8,Math.ceil(s*8))*deck/8
+      const h = s>=1 ? deck : treadHeight(s,ground(-3.7,-2.9))
       return t<1 ? ground(x,z)*(1-ease(t,0,1))+h*ease(t,0,1) : h
     }
     return outgoing && t<13 ? deck : ground(x,z)

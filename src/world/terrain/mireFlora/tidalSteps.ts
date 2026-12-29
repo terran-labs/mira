@@ -1,5 +1,5 @@
 import { MathUtils, Vector3 } from 'three/webgpu'
-import { slidePoint, stairPoint } from './geckoSocialBooth'
+import { slidePoint, stairPoint, treadHeight } from './geckoSocialBooth'
 import type { Floor, Tissue } from './tidalShapes'
 
 const { abs, cos, sin, PI, SQRT1_2 } = Math
@@ -18,10 +18,9 @@ function sections(out: Tissue, side: number, ground: Floor) {
     const profile = out.near ? [[0,.085],[.13,.01],[.45,0],[.84,-.004],[.96,-.042]]
       : [[0,.085],[.24,0],[.88,-.008]]
     for (let k=0;k<8;k++) {
-      const top = stairPoint(1-k/8).y
       for (const [u,rise] of profile) {
         const t = (k+u)/8, centre = stairPoint(1-t)
-        centre.y = top+(t>0 ? rise : 0)+base*t
+        centre.y = treadHeight(1-t,base)+(t>0 ? rise : 0)
         rows.push({t,centre})
       }
     }

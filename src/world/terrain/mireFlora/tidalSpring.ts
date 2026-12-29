@@ -117,7 +117,7 @@ function* runnel(out: Tissue, glass: Tissue, ground: Floor, sea: number, path: V
   sheet(glass,rows,sea,false)
   yield
   for (const side of [-1,1]) {
-    bank(out,ground,rows,side)
+    bank(out,ground,rows,side,sea)
     yield
   }
   // Short threads wander across the same cross sections as the current.
