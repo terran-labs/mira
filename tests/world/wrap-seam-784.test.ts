@@ -133,7 +133,7 @@ describe('the world seam (#784)', () => {
       const lines = readFileSync(resolve(import.meta.dirname, '../..', file), 'utf8').split('\n')
       lines.forEach((line, i) => {
         if (/const slowNoise = /.test(lines[i - 1] ?? '') || /const slowNoise = /.test(lines[i - 2] ?? '')) return
-        if (/mx_noise_float\(\s*(?:vec3\(\s*)?(?:p|at)\.(?:mul|x|add)/.test(line)) offenders.push(`${file}:${i + 1}`)
+        if (/(?:mx_noise_float|fastNoise3)\(\s*(?:vec3\(\s*)?(?:p|at)\.(?:mul|x|add)/.test(line)) offenders.push(`${file}:${i + 1}`)
       })
     }
     expect(offenders).toEqual([])

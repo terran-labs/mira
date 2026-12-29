@@ -4676,7 +4676,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             soilCol.assign(alpinePlantSoil(at.y, mix(at.y, water.y, water.x).toVar(), mix(summit, zTop, zOn).toVar(), float(0), float(0), big, mid, grit,
               smoothstep(0.08, 0.83, sunDir.y).mul(sunDaylight).toVar())
               // The land's grain is a photograph. Two fields of noise stand in for it here, with no texture read.
-              .mul(float(1).add(mx_noise_float(at.mul(5.3)).mul(0.5)).add(grit.mul(0.55)).max(0.3)))
+              .mul(float(1).add(mx_noise_float(atN.mul(5.3)).mul(0.5)).add(grit.mul(0.55)).max(0.3)))
           } else soilCol.assign(mix(pal.groundDark, pal.groundLight, smoothstep(-1.1, 1.1, huge.mul(0.9).add(big.mul(0.45)).add(mid.mul(0.25)))))
           groundInit.assign(soilCol)
         })
@@ -4684,7 +4684,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           // Alpine's hills wear photographed granite, more than twice as light as the plain rock deep in a cave. The stone next
           // to the hill has its mean tone, broken by noise: with its own it stood as a dark wall behind every lip (#1364).
           const hillRock = plantTurf()
-            ? vec3(0.45, 0.39, 0.325).mul(mix(0.5, 1.6, smoothstep(-0.4, 0.45, mid.mul(0.3).add(grit.mul(0.35)).add(mx_noise_float(at.mul(2.3)).mul(0.4)).add(mx_noise_float(at.mul(6.7)).mul(0.3))))).toVar()
+            ? vec3(0.45, 0.39, 0.325).mul(mix(0.5, 1.6, smoothstep(-0.4, 0.45, mid.mul(0.3).add(grit.mul(0.35)).add(mx_noise_float(atN.mul(2.3)).mul(0.4)).add(mx_noise_float(atN.mul(6.7)).mul(0.3))))).toVar()
             : rockInit
           const rockMix = select(cliff.greaterThanEqual(0.999), hillRock, mix(soilCol, hillRock, cliff)).toVar()
           groundInit.assign(rockMix)

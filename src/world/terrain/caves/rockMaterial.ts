@@ -19,6 +19,7 @@ import { skipInNormalsPrePass } from '../../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { stoneLook } from '../BenthicReef'
 import { KALRAITH_OBSIDIAN_COLORS as glass } from '../regionalGeology'
+import { shadeAt } from '../seamShift'
 import { terrainLook } from '../settings'
 import { useAdaptiveRoughEnvironment } from '../vegBlend'
 import type { GroundNode as N, TerrainMaterial } from '../material'
@@ -177,6 +178,8 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   const modeU = uniform(new THREE.Vector2(isArch ? 1 : 0, 0.85)).setGroup(renderGroup)
   const archOn = modeU.x.greaterThan(0.5)
   const p = positionWorld
+  // Where the hill's surface runs into the stone, its edge holds still across the world's seam as the hill does (#784).
+  const pN = shadeAt(p)
   // Pack per-vertex rock attributes into one vec4:
   //   cave: (skin, light, glow, volcanic)
   //   arch: (iceLook, ao, 0, volcanic)
@@ -284,7 +287,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       // lips match surrounding stratified cliffs and grassy hillsides 1:1 (#662, #705).
       const cliffW = float(1).sub(smoothstep(0.52, 0.84, ny)).mul(landLip.mul(0.35).add(0.45)).mul(exteriorStoneFade)
       const groundShaded = groundCol.mul(mix(vec3(1), stoneGain, cliffW)).toVar()
-      If(lipSnow.greaterThan(0.5), () => { groundShaded.assign(vec3(.64, .71, .77).mul(fastNoise3(p.mul(2.6)).mul(.12).add(.94))) })
+      If(lipSnow.greaterThan(0.5), () => { groundShaded.assign(vec3(.64, .71, .77).mul(fastNoise3(pN.mul(2.6)).mul(.12).add(.94))) })
       const rockCol = rockBase.mul(mix(vec3(1), stoneGain, inside)).toVar()
       // Procedural rock stratification, canyon banding, damp moss, mineral veins, and glacial frost (#805).
       If(inside.greaterThan(0.001), () => {
@@ -348,10 +351,10 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       const front = inside.toVar()
       If(inside.greaterThan(0.001).and(inside.lessThan(0.999)), () => {
         const between = inside.mul(float(1).sub(inside)).toVar()
-        front.assign(inside.add(fastNoise3(p.mul(1.3)).mul(between).mul(2.4)).clamp(0, 1))
+        front.assign(inside.add(fastNoise3(pN.mul(1.3)).mul(between).mul(2.4)).clamp(0, 1))
         // Glacial's snow thins out onto the ice: it holds longest on ledges and breaks up along the grain.
         If(lipSnow.greaterThan(0.5), () => {
-          front.assign(smoothstep(.25, .75, front.sub(ny.mul(.5).add(fastNoise3(p.mul(4.3)).mul(.6)).mul(between).mul(1.6))))
+          front.assign(smoothstep(.25, .75, front.sub(ny.mul(.5).add(fastNoise3(pN.mul(4.3)).mul(.6)).mul(between).mul(1.6))))
         })
       })
       const blended = inside.greaterThanEqual(0.999).select(rockCol, inside.lessThanEqual(0.001).select(groundShaded, mix(groundShaded, rockCol, front)))
