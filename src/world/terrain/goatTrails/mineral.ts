@@ -47,15 +47,15 @@ export function mineralSurface(site: Rib, ground: Height, low?: { x: number; z: 
     const dx = hx * a * u - hz * b * v, dz = hz * a * u + hx * b * v
     const grain = Math.sin(u * 18 + v * 7) * Math.sin(11 * v - 5 * u)
     const drift = v + .14 * u + .06 * Math.sin(6 * u) + .034 * grain
-    const rim = u ** 4 + (v + .08 * Math.sin(9 * u)) ** 4 + .08 * grain + .12 * u * v
-    const lip = smoothstep(rim, .1, .87)
+    const rim = u * u + (v + .1 * Math.sin(9 * u)) ** 2 + .1 * grain + .21 * u * v
+    const lip = smoothstep(rim, .35, .99)
     const worn = (1 - smoothstep(Math.abs(drift) * b, vein * .43, vein * 1.7)) * (1 - lip)
     const cups = .57 + .34 * Math.cos(10 * u + .7) + .09 * grain
     // The pale vein splits and pinches out. The rough shoulders continue under the ground.
     const lower = low ? mineral.lowLip * (1 - smoothstep(Math.hypot(x + dx - low.x, z + dz - low.z), .11, .43)) : 0
     const thickness = rise * (1 - .42 * v * v + .07 * grain) - hollow * worn * cups - lower - lip * (rise + .12)
     points.set([dx, ground(x + dx, z + dz) - y + thickness, dz], k * 3)
-    ao[k] = .68 - .44 * lip + polish * Math.max(worn, lower / mineral.lowLip)
+    ao[k] = .47 - .39 * lip + polish * Math.max(worn, lower / mineral.lowLip)
     joint.set([u + .13 * v, drift, .36 + .77 * worn, .93 - .43 * lip], k * 4)
   }
   geometry.computeVertexNormals()

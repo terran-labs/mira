@@ -170,6 +170,7 @@ export function* saltPlaces(ctx: Pick<WorldFaunaContext, 'data' | 'sampler' | 'o
         && roadDist[row(q.z) * resolution + row(q.x)] > ROAD_FLAT_HALF + ROAD_SHOULDER + radius + cell
         && open(q.x, q.z, radius)
     }
+    let bestCost = Infinity
     const stopsByTime = stops.map((_, s) => {
       const prior = members.map(m => m.legs[(s + stops.length - 1) % stops.length])
       const seats = prior.map(l => pathSeat(l.path, true, blank()))
@@ -236,18 +237,25 @@ export function* saltPlaces(ctx: Pick<WorldFaunaContext, 'data' | 'sampler' | 'o
         const walks = goals.map((q, i) => approach(members[i], seats[i], q))
         const first = turns(group, walks, arrive, leave)
         if (first === undefined) continue
+        // A clear line over terrain can still put the billy between the driver and
+        // the kid. Check their silhouettes halfway through each turn, including returns.
+        const rows = walks.map(w => walks.map(other => seatAt(other, w.down + salt.turn / 2, blank())))
         let park: Point | undefined, best = Infinity
         for (const p of places) {
-          const d = distance(site, p), cost = Math.abs(d - 15)
-          if (d < 8 || d > 25 || cost >= best || !sight(p, site)) continue
-          if (!goals.every(q => sight(p, { x: q.x + (site.x - q.x) * .6, z: q.z + (site.z - q.z) * .6 }))) continue
+          const d = distance(site, p)
+          if (d < 8 || d > 25) continue
+          const dx = (p.x - site.x) / d, dz = (p.z - site.z) / d
+          const cost = Math.abs(d - 15) * .12 + Math.abs(height(p) - height(site)) * .25
+            + viewCost(group, rows, lips, dx, dz)
+          if (cost >= best || !sight(p, site) || !lips.every(q => sight(p, q))) continue
           best = cost; park = p
         }
-        if (!park) continue
+        if (!park || best >= bestCost) continue
+        bestCost = best
         visits.set(group, { ...site, stop: s, park, first: (first - phase + cycle) % cycle, walks, rock: mineralSurface(site, land, lips[1]) })
-        break
+        if (bestCost < 4) break
       }
-      if (visits.has(group)) break
+      if (bestCost < 4) break
     }
   }
 }
@@ -279,20 +287,41 @@ function sample(leg: CreatureLeg, elapsed: number, p: CreatureSeat) {
   seatOnPath(leg.path, legDistance(leg, elapsed - leg.pre), p)
 }
 
+function seatAt(walk: Walk, t: number, p: CreatureSeat) {
+  const { from, at, pivot, step, start } = walk
+  const elapsed = Math.min(t - start, walk.end - t)
+  if (elapsed <= 0) return from
+  if (pivot && elapsed < span(pivot)) sample(pivot, elapsed, p)
+  else if (step && elapsed < walk.travel) sample(step, elapsed - span(pivot), p)
+  else return at
+  return p
+}
+
+function viewCost(group: CreatureGroup, rows: CreatureSeat[][], lips: Point[], dx: number, dz: number) {
+  let cost = 0
+  for (let i = 0; i < rows.length; i++) {
+    const watch = i === 1 || i === 3 ? 1 : .3
+    const nose = lips[i], body = rows[i][i]
+    const dot = body.hx * dx + body.hz * dz
+    if (dot < -.35) cost += watch * 4
+    for (let j = 0; j < rows[i].length; j++) {
+      const q = rows[i][j], x = q.x - nose.x, z = q.z - nose.z
+      if (i === j || dx * x + dz * z <= 0) continue
+      const width = (.22 + .53 * Math.abs(q.hx * dz - q.hz * dx)) * group.members[j].spec.scale
+      if (Math.abs(x * dz - z * dx) < width + .12) cost += watch * 8
+    }
+  }
+  return cost
+}
+
 /** Check the four walks together including their pivots. No search or collision planning in play. */
 function apart(group: CreatureGroup, walks: Walk[]) {
-  const places = walks.map(() => blank())
+  const scratch = walks.map(() => blank()), places = scratch.slice()
   const radii = group.members.map(m => m.spec.scale * m.spec.species.radius)
   const end = Math.max(...walks.map(w => w.end))
   for (let t = Math.min(...walks.map(w => w.start)); t <= end; t += .1) {
     for (let i = 0; i < walks.length; i++) {
-      const walk = walks[i], { from, at, pivot, step, start } = walk
-      const elapsed = Math.min(t - start, walk.end - t)
-      const p = places[i]
-      if (elapsed <= 0) Object.assign(p, from)
-      else if (pivot && elapsed < span(pivot)) sample(pivot, elapsed, p)
-      else if (step && elapsed < walk.travel) sample(step, elapsed - span(pivot), p)
-      else Object.assign(p, at)
+      const p = places[i] = seatAt(walks[i], t, scratch[i])
       for (let j = 0; j < i; j++) {
         const q = places[j]
         if (bodiesOverlap(p.x, p.z, p.hx, p.hz, radii[i], q.x, q.z, q.hx, q.hz, radii[j])) return false
