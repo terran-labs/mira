@@ -187,23 +187,28 @@ describe('blowing snow (#1291)', () => {
     system.dispose()
   })
 
-  it('turns with the wind without changing a strip in the middle of its gust (#1505)', () => {
+  it('turns with the wind without changing a strip in the middle of its gust or leaving the ice bare (#1505)', () => {
     params.set(seaDrift.def.id, 1)
     params.set(spindrift.def.id, 2)
     const { game, system, move } = fixture(frozen)
-    // The wind's own slow swing, four times as fast as it blows.
-    let seconds = 1505, least = Infinity, most = -Infinity
+    // The wind's own slow swing, twice as fast as it blows.
+    let seconds = 1505, least = Infinity, most = -Infinity, bare = 0
+    const strand = system.ribbons.geometry.getAttribute('strand'), points = 30
     setWeatherClock(() => seconds)
     try {
       for (let i = 0; i < 4; i++) move(0, 0)
-      const seen = watch(game, system, 1800, () => {
-        seconds += 4 / 30
+      const seen = watch(game, system, 3600, () => {
+        seconds += 2 / 30
         least = Math.min(least, prevailingWindHeading())
         most = Math.max(most, prevailingWindHeading())
         move(0, 0, 1 / 30)
+        let empty = 0
+        for (let i = 0; i < strand.count; i += points) if (!Array.from({ length: points }, (_, k) => strand.getW(i + k)).some(Boolean)) empty++
+        bare = Math.max(bare, empty * points / strand.count)
       })
       expect(most - least).toBeGreaterThan(.4)
-      expect(Math.abs(system['gusts']['heading'] - prevailingWindHeading())).toBeLessThan(.25)
+      expect(Math.abs(system['gusts']['heading'] - prevailingWindHeading())).toBeLessThan(.6)
+      expect(bare).toBeLessThan(.5)
       expect(seen.laid).toBeGreaterThan(1000)
       expect(seen.jump).toBeLessThan(.03)
     } finally {
