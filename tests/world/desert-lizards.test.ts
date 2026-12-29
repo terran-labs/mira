@@ -311,8 +311,7 @@ describe('Desert lizards',()=>{
     const before=flashSwitches.meet
     const programs=[
       'Paddle fan','Paddle fan veins','Loose sand at the lip of a leaf track',
-      'Lizard sandstone ledge','Lizard hammock weave','Lizard cairns and game stones',
-      'Lizard game twigs','Lizard foam and loose grains','Lizard court sand and scratches',
+      'Lizard sandstone ledge','Lizard hammock weave','Lizard court pieces','Lizard court sand and scratches',
       'Basilisk scales','Basilisk cornea',
     ]
     const names=(meshes:T.Mesh[])=>meshes.map(m=>(m.material as T.Material).name)
@@ -379,15 +378,23 @@ describe('Desert lizards',()=>{
           expect(pending[0].meshes.some(m=>m.name==='creature-zorb-shield')).toBe(true)
           for (const g of groups) g.bodies.now()
           const finished=new Set<string>()
+          const pieces=new Set<string>()
           top.traverse(o=>{
             if (!(o instanceof T.Mesh) || pending[0].meshes.includes(o)) return
             const name=(o.material as T.Material).name
             if (!programs.includes(name)) return
             expect(staged,o.name).toContainEqual(animalShader(o))
+            if (name==='Lizard court pieces' && o instanceof T.InstancedMesh) {
+              pieces.add(o.name)
+              for (const key of ['lodFade','courtRoughness'])
+                expect(o.geometry.getAttribute(key).count,o.name).toBeGreaterThanOrEqual(o.instanceMatrix.count)
+            }
             finished.add(name)
           })
           expect(finished).toContain('Basilisk scales')
           expect(finished).toContain('Lizard sandstone ledge')
+          expect(pieces).toContain('Dry twigs')
+          expect(pieces).toContain('Court pebbles')
           camera.position.set(site.x,site.y+2,site.z+8)
           Object.assign(car,{x:site.x,y:site.y,z:site.z+8})
           system.update(.04)
