@@ -26,6 +26,8 @@
  */
 import * as T from 'three/webgpu'
 import type {Terrain} from '../../world/Terrain'
+import type { GroundPatch } from '../../world/terrain/groundPatch'
+import { MICRO_HEIGHT } from '../../world/terrain/clipmapMicro'
 import {Fn,If,abs,clamp,dot,exp,float,fract,fwidth,mix,modelScale,normalView,normalViewGeometry,positionLocal,positionViewDirection,positionWorld,renderGroup,sin,smoothstep,time,uniform,uv,vec2,vec3,vec4} from 'three/tsl'
 import { fastFractal3 } from './fastFractal'
 import {hotExposureNode} from '../skins/hotExposure'
@@ -536,6 +538,7 @@ export class ArrivalLook {
   private low = -1
   private high = 1
   private readonly flash: T.Mesh<T.PlaneGeometry, T.MeshBasicNodeMaterial>
+  private readonly patch: GroundPatch = { spacing: 0, relief: 0, morph: 0 }
   private sampledReach = 0
   private sampleAge = 0
   private releaseAge = -1
@@ -792,12 +795,12 @@ export class ArrivalLook {
     // When arriving beneath a #705 cavern roof or stacked crossing, keep the ground flash ring
     // on the cavern floor (`surface`) instead of warping it up onto the mountain peak overhead.
     const underRoof = Number.isFinite(centerGround) && surface < centerGround - 2
-    const sample = (wx: number, wz: number) => {
+    const sample = (wx: number, wz: number, clearance = 0) => {
       if (underRoof) return surface
       const ground = renderHeightAt ? renderHeightAt.call(terrain, wx, wz) : terrain.heightAt(wx, wz)
       const liquid = liquidHeightAt ? liquidHeightAt.call(terrain, wx, wz) : -Infinity
       const ice = liquid === -Infinity && surfaceAt?.call(terrain, wx, wz) === 'ice' ? terrain.heightAt(wx, wz) : -Infinity
-      return Math.max(ground, ice, liquid)
+      return ground > liquid && ground > ice ? ground + clearance : Math.max(ice, liquid)
     }
     // Only the bottom row of the open cylinder moves. Its UV still starts at zero
     // around the whole circumference, so the shader feathers from the local floor.
@@ -808,15 +811,26 @@ export class ArrivalLook {
       base.setY(i, (floor - surface) / scale.y)
     }
     base.needsUpdate = true
+    // A 2 m light triangle can join two troughs across a 1 m or 0.5 m crest (#1472).
+    // Keep the existing depth test and grid. Only unresolved relief needs the full
+    // trough-to-crest allowance. The beam, water and cavern floor keep their own heights.
+    const patch = this.patch
+    terrain.updateGroundPatch?.(x, z, reach, patch)
+    const spacing = patch.spacing || patch.finest
+    const clearance = spacing && spacing < pitch ? 2 * MICRO_HEIGHT * patch.relief : 0
+    // The snapped grid can extend a full row or more past the flash. Neither light
+    // contributes there, so skip those height queries and triangles on both draws.
+    const rows = Math.min(FLASH_SEGMENTS, Math.ceil((z + reach - back) / pitch))
+    mesh.geometry.setDrawRange(0, rows * FLASH_SEGMENTS * 6)
     let pOff = 0, uOff = 0
-    for (let row = 0; row <= FLASH_SEGMENTS; row++) {
+    for (let row = 0; row <= rows; row++) {
       const wz = back + row * pitch
       const dz = wz - z
       const vCoord = .5 + dz * inv2Reach
       for (let col = 0; col <= FLASH_SEGMENTS; col++) {
         const wx = left + col * pitch
         const dx = wx - x
-        const height = sample(wx, wz)
+        const height = sample(wx, wz, clearance)
         posArr[pOff++] = dx; posArr[pOff++] = height - surface + .035; posArr[pOff++] = dz
         uvArr[uOff++] = .5 + dx * inv2Reach; uvArr[uOff++] = vCoord
       }

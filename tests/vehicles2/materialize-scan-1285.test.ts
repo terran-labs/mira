@@ -5,6 +5,8 @@ import {initPhysics} from '../../src/core/physics'
 import {createVehicle, VEHICLE_KINDS} from '../../src/vehicles'
 import {Materialize} from '../../src/vehicles/effects/Materialize'
 import {ArrivalLook, RELEASE_SECONDS} from '../../src/vehicles/effects/arrivalLook'
+import {MICRO_HEIGHT} from '../../src/world/terrain/clipmapMicro'
+import type {GroundPatch} from '../../src/world/terrain/groundPatch'
 import {buildStages, shaderScopeErrors} from '../lib/shaderScope'
 import {harness} from './harness'
 
@@ -61,10 +63,13 @@ describe('materialization scan (#1285)', () => {
         look.start({object:root, colors:{body:0x224488, accent:0x55ddff}}, false)
         look.update(.01, .35, 0, 1, 1)
         expect(visible()).toContain(look.beam)
+        const {index, drawRange} = look.ground.geometry
         const pos = look.ground.geometry.getAttribute('position')
         look.ground.updateMatrixWorld()
         const p = new T.Vector3()
-        for (let i = 0; i < pos.count; i++) {
+        const drawn = new Set(index!.array.slice(drawRange.start, drawRange.start + drawRange.count))
+        expect(drawn.size).toBeGreaterThan(0)
+        for (const i of drawn) {
           p.fromBufferAttribute(pos, i).applyMatrix4(look.ground.matrixWorld)
           expect(p.y - terrain.heightAt(p.x)).toBeGreaterThanOrEqual(0)
           expect(p.y - terrain.heightAt(p.x)).toBeLessThan(.15)
@@ -78,6 +83,42 @@ describe('materialization scan (#1285)', () => {
       hull.geometry.dispose()
       hull.material.dispose()
     }
+  })
+
+  it('keeps the light over a crest between two samples on a slope (#1472)', () => {
+    // A 1 m terrain grid can put a crest halfway along a 2 m light edge.
+    let spacing = 1, liquid = -Infinity
+    const terrain = {
+      size: 2048, renderCellSize: 4,
+      heightAt: (x: number) => x * .5,
+      renderHeightAt: (x: number) => x * .5 - MICRO_HEIGHT * Math.cos(Math.PI * x / spacing),
+      liquidHeightAt: () => liquid,
+      updateGroundPatch(_x: number, _z: number, _radius: number, patch: GroundPatch) {
+        Object.assign(patch, {spacing, relief: 1})
+        return true
+      },
+    }
+    const look = new ArrivalLook(2, terrain as never)
+    try {
+      look.start({object: new T.Group(), colors: {body: 0, accent: 0xffffff}}, false)
+      const height = (x: number, z = .25) => {
+        look.ground.updateMatrixWorld()
+        const ray = new T.Raycaster(new T.Vector3(x, 10, z), new T.Vector3(0, -1, 0))
+        return ray.intersectObject(look.ground)[0].point.y
+      }
+      look.update(.12, .4, 0, 1, 1)
+      expect(height(1)).toBeGreaterThan(terrain.renderHeightAt(1))
+      expect(height(0, 9.9)).toBeGreaterThan(terrain.renderHeightAt(0))
+      liquid = 3
+      look.update(.12, .4, liquid, 1, 1)
+      const waterHeight = height(1)
+      spacing = 2
+      look.update(.12, .4, liquid, 1, 1)
+      expect(height(1)).toBeCloseTo(waterHeight)
+      liquid = -Infinity
+      look.update(.12, .4, 0, 1, 1)
+      expect(height(0) - terrain.renderHeightAt(0)).toBeCloseTo(waterHeight - 3)
+    } finally { look.dispose() }
   })
 
   it('builds both shader backends without fragment samplers and keeps channel defaults identical', () => {
