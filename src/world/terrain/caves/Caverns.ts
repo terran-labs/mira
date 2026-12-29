@@ -48,7 +48,7 @@ import type { HallVolume } from './formations/hallStone'
 import { type CavernWondersPlan, type CavernWondersObject, caveDripstoneDensity, cavernWondersSteps, planCavernWonders } from './formations'
 import { springStandIn } from './mineralSpring'
 import { terrainCavityAO, terrainClipmap } from '../../../../shared/previewParams'
-import { type CaveRock, caveRockGeometry, OUTER_ROCK_ISO } from './rockMaterial'
+import { type CaveRock, caveRockGeometry, OUTER_ROCK_ISO, reflectSpring } from './rockMaterial'
 import { cavernSunShare } from './sunReach'
 import { horizonSky, horizonToward } from '../../sky/horizonSky'
 import { caveBounce } from './caveBounce'
@@ -1186,6 +1186,11 @@ export class Caverns implements System {
     if (wonders) {
       this.group.add(wonders)
       entry.wonders = wonders
+      const spring = wonders.spring, pool = entry.placement.mineralPool
+      // The sun moves even when the camera and its visibility list stand still.
+      if (spring && pool && spring.userData.reflection) {
+        spring.onBeforeRender = () => reflectSpring(this.caveRock, pool, spring.userData.reflection)
+      }
       const unregister = wonders.levelMeshes.map(m => registerPrePassSkip(this.scene, m))
       entry.unregisterWondersSkip = () => { for (const u of unregister) u() }
     }
