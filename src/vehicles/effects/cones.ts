@@ -90,6 +90,8 @@ export function hasCone(kind: string): boolean {
  * reads as a bright beam rather than a white-out. Tuned by frames.
  */
 export const CONE_GAIN = 19.6, CONE_DENSITY_SCALE = 120
+/** Retain a trace of dust even with the cave sky floor at zero (#1521). */
+const CAVE_DUST = 0.25 * (1 - Math.exp(-CLEAR_AIR_CONE_DUST * CONE_DENSITY_SCALE))
 /** Fraction of a cone's length over which its root eases in from nothing at the lamp. */
 export const CONE_ROOT = 0.32
 /** Water extends the throw without pushing the visible start of the beam away from its lamp. */
@@ -471,6 +473,21 @@ export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: 
     return index
   }
   const se = scratch.elements
+  // Sample the existing CPU grid once between the lamps. At a slanted mouth the
+  // pair must fade together. Keep the outdoor fog and the volume's lamps intact.
+  let air = brightness
+  if (index < MAX_CONES && points.length && coneHandoff < 1) {
+    const a = points[0].matrixWorld.elements, b = points[2]?.matrixWorld.elements ?? a
+    const sky = skyAccessHere((a[12] + b[12]) * .5, (a[13] + b[13]) * .5, (a[14] + b[14]) * .5)
+    if (sky < 1) {
+      // Bound even saturated mist before the rim and end fades. Ease the limit
+      // in from the mouth so the shaft keeps its shape as exposure rises.
+      const sheltered = 1 - sky
+      const scatter = brightness * (sky + sheltered * CAVE_DUST)
+      const dim = scatter / (1 + sheltered * sheltered * scatter * CONE_GAIN * exposure / SHAFT_CAP)
+      air = T.MathUtils.lerp(dim, brightness, coneHandoff)
+    }
+  }
   for (let i = 0, k = 0; i < points.length && index < MAX_CONES; i += 2, k++, index++) {
     const pe = points[i].matrixWorld.elements
     // The lamp's world height is the translation row of its matrix.
@@ -520,19 +537,7 @@ export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: 
     writeCurvePivot(mesh.geometry, index, object.matrixWorld)
     // The underwater boost brightens what the lamp lights (its spot light), never its shaft (#732):
     // the cone takes the boost's spread and reach only; the shaft has its own control in the shader.
-    // The outdoor fog bank used to fill a sheltered hall with white light (#1521).
-    // Bound the cone's input before the shader's rim, end and water fades, all <= 1.
-    // This keeps the soft profile even at full haze. Only the dry shell changes.
-    let shaft = brightness
-    if (wet < 1 && fade > 0 && coneHandoff < 1) {
-      const sky = skyAccessHere(pe[12], pe[13], pe[14])
-      if (sky < 1) {
-        const sheltered = 1 - sky
-        const scatter = brightness * sky
-        const dim = scatter / (1 + sheltered * sheltered * scatter * CONE_GAIN * exposure / SHAFT_CAP)
-        shaft += (dim - brightness) * (1 - wet) * (1 - coneHandoff)
-      }
-    }
+    const shaft = air === brightness ? brightness : T.MathUtils.lerp(air, brightness, wet)
     tmpColour.copy(colour).multiplyScalar(shaft * fade)
     coneColour?.setXYZW(index, tmpColour.r, tmpColour.g, tmpColour.b, length)
     // The same lamp for the dry-air froxel volume: submerged lamps never receive the underwater

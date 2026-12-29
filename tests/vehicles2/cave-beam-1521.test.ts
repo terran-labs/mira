@@ -1,10 +1,11 @@
 import { afterEach, expect, it } from 'vitest'
+import { caveFloor, caveFalloff } from '../../src/world/terrain/caves/skyAccessParams'
 import * as T from 'three/webgpu'
 import { CONE_GAIN, createConeBatch, createConeHaze, SHAFT_CAP, writeVehicleCones } from '../../src/vehicles/effects/cones'
 import { lampPoseFor } from '../../src/vehicles/effects/lamps'
-import { setSkyAccessGrids } from '../../src/world/terrain/caves/skyAccessNodes'
+import { setSkyAccessGrids, skyAccessHere } from '../../src/world/terrain/caves/skyAccessNodes'
 
-afterEach(() => setSkyAccessGrids([], 0))
+afterEach(() => { setSkyAccessGrids([], 0) })
 
 it('keeps the outdoor beam above a hall and the submerged shaft below it, without flooding the hall at night', ({ onTestFinished }) => {
   const mesh = createConeBatch(createConeHaze())
@@ -31,4 +32,10 @@ it('keeps the outdoor beam above a hall and the submerged shaft below it, withou
   expect(inside).toBeGreaterThan(0)
   expect(inside).toBeLessThan(beam(1, 1))
   expect(inside * CONE_GAIN * night).toBeLessThanOrEqual(SHAFT_CAP)
+  const floor = caveFloor.value, falloff = caveFalloff.value
+  onTestFinished(() => { caveFloor.value = floor; caveFalloff.value = falloff })
+  caveFloor.value = 0
+  caveFalloff.value = 1
+  expect(skyAccessHere(0, 1, 0)).toBe(0)
+  expect(beam(1, night)).toBeGreaterThan(0)
 })
