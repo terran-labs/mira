@@ -81,6 +81,8 @@ let _rendererState: unknown
  * Read smoothly from the output pixel itself, the range changes from one output pixel to the next, as an edge does.
  * Farther out the bar keeps some of its dashes; nearer in, a line finer than a pixel flickers while nothing moves.
  */
+// eslint-disable-next-line
+const range1552: any = (globalThis as any).__range ??= { mode: 'today', all: [], set(m: string) { const cut = m !== this.mode; this.mode = m; if (cut) for (const f of this.all) f(); return cut } }
 export const RANGE_REACH = 0.67
 
 // Fast f16 RGB range check for TAAU Catmull-Rom gating: flat sky/road/cloud neighborhoods
@@ -565,7 +567,8 @@ export class TAAUNode extends Node {
           // Current sample and its four axial neighbors form the YCoCg variance box.
           const around = (dx: number, dy: number): N => this.velocityNode
             ? this.beautyNode.load(ivec2(dx < 0 ? x0 : dx > 0 ? x1 : bx, dy < 0 ? y0 : dy > 0 ? y1 : by)).toVar()
-            : this.beautyNode.sample(currentUv.add(vec2(dx, dy).mul(RANGE_REACH).div(lowSize))).level(float(0)).toVar()
+            : range1552.mode.startsWith('today') ? this.beautyNode.load(ivec2(clamp(vec2(baseTexel).add(vec2(dx, dy)), vec2(0, 0), lowMax))).toVar()
+              : this.beautyNode.sample(currentUv.add(vec2(dx, dy).mul(parseFloat(range1552.mode)).div(lowSize))).level(float(0)).toVar()
           const left = around(-1, 0), right = around(1, 0), up = around(0, -1), down = around(0, 1)
           const n0 = max(left.rgb, vec3(0)).toVar()
           const n1 = max(right.rgb, vec3(0)).toVar()
@@ -644,7 +647,7 @@ export class TAAUNode extends Node {
           if (!this.velocityNode) {
             const animal: N = [left, right, up, down].reduce((any: N, read: N) => any.or(isAnimal(read.a)), isAnimal(current.a))
             If(animal, () => {
-              blended.assign(mix(blended, currentRgb, 0.92))
+              blended.assign(range1552.mode.endsWith('+marks') ? vec3(9, 0, 9) : mix(blended, currentRgb, 0.92))
             })
           }
         })
@@ -653,8 +656,9 @@ export class TAAUNode extends Node {
       return vec4(blended, 1.0)
     })
 
-    this._resolveMaterial.fragmentNode = resolve()
-    this._resolveMaterial.needsUpdate = true
+    const put = () => { this._resolveMaterial.fragmentNode = resolve(); this._resolveMaterial.customProgramCacheKey = () => 'taau' + range1552.mode; this._resolveMaterial.needsUpdate = true }
+    if (!this.velocityNode) range1552.all.push(put)
+    put()
     return this._textureNode
   }
 
