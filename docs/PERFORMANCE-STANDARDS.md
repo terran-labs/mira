@@ -838,6 +838,11 @@ about 5 to 6 microseconds of CPU time a strip, timed in Node on a busy Nexus on
 28 December 2026 and so only a guide. At 40 m/s desktop lays 62 strips a second and phones 43,
 which works out to about 6 microseconds a frame on desktop at 60 frames a second, and under
 0.1 ms in the frame that lays the most (14). The phone's share is worked out, not measured.
+Over Glacial's frozen sea the same strips lie on the ice as low, short veils (#1505,
+`weather.seaDrift`): three veils a strip on desktop and two on phones, with no new shader, texture,
+pass or draw call. On a Pixel 11 Pro at Medium, in the driving view, the dearest one known, they add
+about 0.15 to 0.2 ms of GPU time at equal clock (29 December 2026, commit `1b26ff4d0`, six blocks of
+300 frames each way; single pairs ran from 0.3 ms less to 0.5 ms more).
 
 Owner's decision, 3 December 2026 (`AGENTS.md`, water transparency and refraction draw order):
 every transparent mesh in the world takes part in the water surface draw order. Register it
