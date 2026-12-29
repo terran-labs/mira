@@ -160,7 +160,7 @@ describe('the frame\'s beams (#860)', () => {
     try {
       for (const [lang, Builder] of [['wgsl', THREE.WGSLNodeBuilder], ['glsl', THREE.GLSLNodeBuilder]] as const) {
         const { vertex, fragment } = buildStages(mesh, Builder)
-        expect(fragment).toMatch(/atan/)
+        expect(fragment).toMatch(/inversesqrt/i)
         expect(shaderScopeErrors(vertex, fragment, lang)).toEqual([])
       }
     } finally { mesh.geometry.dispose(); material.dispose() }
