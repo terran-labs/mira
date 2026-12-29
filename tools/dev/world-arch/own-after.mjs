@@ -3,7 +3,7 @@
  *
  *   node tools/dev/world-arch/own-after.mjs <out-dir> sky <alpine|volcanic> <desktop|phone>
  *   node tools/dev/world-arch/own-after.mjs <out-dir> pair <desktop|phone> [night] [dusk] [day]
- *   node tools/dev/world-arch/own-after.mjs <out-dir> wet <desktop|phone>
+ *   node tools/dev/world-arch/own-after.mjs <out-dir> wet <desktop|phone> [--day]
  *   node tools/dev/world-arch/own-after.mjs <out-dir> drive <volcanic|archipelago> <held|on>
  *   node tools/dev/world-arch/own-after.mjs <out-dir> film <volcanic|archipelago> <held|on> <desktop|phone>
  *   node tools/dev/world-arch/own-after.mjs <out-dir> entry <before> <after> [alpine|volcanic] [level] [--loads 3] [--rest 5]
@@ -29,8 +29,8 @@
  *   drawn from, and as drawn, by laying a piece of the one frame on the other. A sky turns by itself while the picture gives way, by night
  *   up to four pixels, so that turn is said and taken off; it fails if more than JUMP is left. Then how much lighter each is than the sky beside it, and SEEN if that is enough to see.
  *   pair-desktop-sun, taken before the desktop's dusk: a low sun in the ring from near it, and `-off` from 12 m, where its disc stands further from the middle of its glow. A GLOW line says how far.
- * wet: a ring that stands in water, the islands of seed 2 without bases and the sea raised to 25 m. The water is a mountain
- *   tarn 58 m over that sea, there whatever the sea does, and the land its back causeway comes to is the tarn's far rim.
+ * wet: a ring over a mountain tarn on Tropic without bases, with the sea raised. The back causeway reaches the
+ *   far rim of the tarn. Pass --day to skip the second pair of drives after dark.
  *   By day and after dark, wet-<size>-<day|dark>-: `front`, `back`, `causeway-to-ring` (an eye 1.6 m over the back causeway),
  *   and by day `back-near` and `shore`. Then a drive off each end by the game's own stick, seen by its own camera, until the
  *   car stands past the causeway's foot: `off-front-way` and `off-front-stands`, the same for the back, and `-land`, the
@@ -1025,7 +1025,7 @@ async function main() {
     if (kind === 'sky') await sky(...rest)
     else if (kind === 'pair') await pair(...rest)
     else if (kind === 'worlds') await worlds(...rest)
-    else await wet(rest[0])
+    else await wet(rest[0], rest.includes('--day'))
   } catch (error) { check(false, String(error?.message ?? error)) } finally {
     for (const line of [...errors].slice(0, 12)) console.log(`PAGE ERROR ${line}`)
     await browser.close().catch(() => {})
@@ -1293,9 +1293,11 @@ async function main() {
     }
   }
 
-  async function wet(size) {
+  async function wet(size, dayOnly) {
     if (!SIZES[size]) throw new Error(`no such size: ${size}`)
-    const phone = size === 'phone', SEA = 25
+    const phone = size === 'phone', SEA = 30
+    const destination = { recipe: 'archipelago', seed: 8526, spaceBases: 0 }
+    const link = `${destination.recipe}.${destination.seed}~world.lavaAltitude=${SEA},world.spaceBases=${destination.spaceBases},world.arch=1`
     /** Hold the eye at a place: metres out from the opening (behind it negative), to the right, and over the deck or, if that is higher, the ground. */
     const stand = (page, { eye, look, fov, over = 2 }) => page.evaluate(({ eye, look, fov, over, half }) => {
       const { mira, __stage: stage } = window, { p, n } = mira.worldArch.standing.pose, V = mira.game.camera.position.constructor, deck = p[1] - half
@@ -1314,13 +1316,13 @@ async function main() {
     }
     const told = a => `level ${a.level}, sun ${a.sun?.toFixed(0)} deg up, eye at ${a.eye.map(v => v.toFixed(0)).join(', ')}`, wide = phone ? 78 : 58
 
-    const name = `wet-${size}`, { page, at } = await enter(name, `archipelago.2~world.lavaAltitude=${SEA},world.spaceBases=0,world.arch=1`, size, 3)
+    const name = `wet-${size}`, { page, at } = await enter(name, link, size, 3)
     check(at.sea === SEA && at.bases === 0 && at.arch === true, `${name}: the sea is at ${SEA} m, there are no bases and the arch is on`)
     await ringUp(page)
     const site = await page.evaluate(() => window.mira.terrain.worldArchSite())
+    if (!site?.wet) throw new Error(`${name}: ${link} no longer gives a wet site. Choose a flooded site before testing the causeways. No drive ran.`)
     console.log(`SITE ${name}: wet ${site.wet}, causeways ${JSON.stringify(site.causeways ?? null)}, at ${site.pose.p.map(v => v.toFixed(0)).join(', ')}, looking ${site.pose.n.map(v => v.toFixed(2)).join(', ')}`)
-    check(site.wet === true && site.causeways?.front > 0 && site.causeways?.back > 0, `${name}: the site is wet, with a causeway at both ends`)
-    if (!site.wet) throw new Error(`${name}: a dry ring proves nothing here`)
+    check(site.causeways?.front > 0 && site.causeways?.back > 0, `${name}: the site is wet, with a causeway at both ends`)
     const { front, back } = site.causeways
     const atRest = (what, car, wet) => {
       console.log(`CAR ${what}: ${car.over.toFixed(2)} m over the deck, ${car.speed.toFixed(3)} m/s, ${car.off.toFixed(1)} m from where it was put; water ${car.water === null ? 'none under it' : `${(-car.water).toFixed(1)} m under the deck and ${car.deep.toFixed(1)} m deep`}`)
@@ -1340,7 +1342,7 @@ async function main() {
       // Between it and the ring, to one side: the car, and how much land there is past it.
       await take(page, `${called}-land`, { eye: [sign * (r.out - 15), -9, 5.5], look: [sign * (r.out + 6), 0, r.wheels - r.deck], fov: wide, over: 4 }, false)
     }
-    for (const [when, sky] of [['day', DAY], ['dark', DARK]]) {
+    for (const [when, sky] of dayOnly ? [['day', DAY]] : [['day', DAY], ['dark', DARK]]) {
       const at = `${name}-${when}`, sun = await light(page, sky)
       check(sun.up >= sky.from && sun.up <= sky.to, `${at}: ${sun.hour} h with the sun ${sun.up.toFixed(0)} deg up`)
       atRest(`${at} in front`, await park(page, 11, 4), false)
@@ -1365,10 +1367,10 @@ async function main() {
     await park(near.page, 45, 0)
     const first = { eye: [25, 0, 3], look: [0, 0, 8], fov: wide }
     await stand(near.page, first)
-    const shown = await near.page.evaluate(async ({ site, hours, limit }) => {
+    const shown = await near.page.evaluate(async ({ site, destination, hours, limit }) => {
       const arch = window.mira.worldArch, { view } = arch, end = performance.now() + limit
-      for (let i = 0; i < 12 && arch.selection()?.recipe !== 'archipelago'; i++) { arch.step(1); await window.__stage.frames(2) }
-      view.setDestination({ recipe: 'archipelago', seed: 2, spaceBases: 0 }, site)
+      for (let i = 0; i < 12 && arch.selection()?.recipe !== destination.recipe; i++) { arch.step(1); await window.__stage.frames(2) }
+      view.setDestination(destination, site)
       view.prepare()
       const up = () => Math.asin(Math.max(-1, Math.min(1, view.uSun.value.y))) * 180 / Math.PI
       let hour = null
@@ -1385,7 +1387,7 @@ async function main() {
       }
       const at = view.farSite
       return { wet: at?.wet ?? null, uniform: view.uWetSite.value, p: at?.pose.p ?? null, causeways: at?.causeways ?? null, tier: view.tier, ready: view.ready, hour, up: up() }
-    }, { site, hours: DAY.hours, limit: PICTURE_LIMIT_MS })
+    }, { site, destination, hours: DAY.hours, limit: PICTURE_LIMIT_MS })
     console.log(`FAR ${far}: ${JSON.stringify(shown)}`)
     check(shown.ready && shown.wet === true && shown.uniform === 1 && String(shown.p) === String(site.pose.p), `${far}: the opening shows the wet ring's own place`)
     check(shown.up > 15, `${far}: by day there too, ${shown.hour} h with the sun ${shown.up.toFixed(0)} deg up`)

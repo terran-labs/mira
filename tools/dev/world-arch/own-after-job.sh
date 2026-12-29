@@ -13,6 +13,7 @@
 #   drives  four still crossings, held and let go, with their long frames named and the planets without a map counted
 #   pair    the Moon's sky as the picture gives way to it, night, dusk and day, desktop and phone, and a low sun in the ring: 1200 s at most
 #   wet     the ring that stands in water, by day and after dark, and a drive off each end, desktop and phone
+#   wet-day the same drive off each end in daylight only, desktop and phone
 #   film    three filmed crossings: to Fire held at desktop and phone size, and let go at desktop size
 #   entry   what the cover's last wait costs an ordinary entry: OWN_BEFORE and OWN_AFTER, two commits, by turns
 #   shaders compare WebGPU calls in Alpine and Fire at desktop and phone sizes, once per build
@@ -39,7 +40,7 @@ total=${OWN_SECONDS:-5200}
 export ARCH_BUILD_S="${ARCH_BUILD_S:-480}"
 groups=${*:-sky drives pair wet film entry}
 serve=no
-for group in $groups; do case $group in entry | shaders) ;; sky | drives | pair | wet | film | worlds) serve=yes ;; *) echo "no such group: $group"; exit 2 ;; esac; done
+for group in $groups; do case $group in entry | shaders) ;; sky | drives | pair | wet | wet-day | film | worlds) serve=yes ;; *) echo "no such group: $group"; exit 2 ;; esac; done
 mkdir -p "$out" || exit 2
 trap arch_stop EXIT
 trap 'limit_stop; exit 130' INT TERM
@@ -82,6 +83,7 @@ for group in $groups; do
     # The desktop's has the low sun as well, and is the one to finish.
     pair) run 660 pair desktop; run 540 pair phone ;;
     wet) for size in desktop phone; do run 1200 wet $size; done ;;
+    wet-day) for size in desktop phone; do run 1200 wet "$size" --day; done ;;
     film)
       run 600 film volcanic held desktop
       run 600 film volcanic held phone
