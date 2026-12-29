@@ -15,12 +15,14 @@ import { guardBodies } from '../volcanicFauna/guards'
 import type { WorldFaunaContext } from '../worldFauna'
 import { FAN_SCALE } from './body'
 import { morningAt } from './day'
-import { dewOnFans } from './dew'
+import { dewDue, dewOnFans } from './dew'
 import { COUNT, DUNE_HOME, duneGrounds } from './dune'
 import { guideToCarriers } from './guide'
 import { fanLevels, fanSteps } from './index'
 import { poseFan } from './motion'
 import { walkingLine } from './walk'
+
+type Eye = { x:number; z:number }
 
 function* gather(made: { drop:()=>void }, ctx: WorldFaunaContext): Generator<SliceStep,CastMember> {
   const choices = yield* laidHomes(ctx,DUNE_HOME)
@@ -30,10 +32,9 @@ function* gather(made: { drop:()=>void }, ctx: WorldFaunaContext): Generator<Sli
   const ground = (x: number,z: number) => ctx.sampler.heightAt(x,z)
   const drawn = (x: number,z: number) => ctx.drawnGround?.heightAt(x,z) ?? ground(x,z)
   const mobile = resolvedQualityProfile()==='mobile'
-  const set = yield* fanSteps(game.scene,drawn,mobile,seed,COUNT)
-  const { top,batch,fans } = set
+  const { top,batch,fans,dispose } = yield* fanSteps(game.scene,drawn,mobile,seed,COUNT)
   const dew = dewOnFans(top,fans,seed,mobile)
-  const drop = [dew.dispose,set.dispose]
+  const drop = [dew.dispose,dispose]
   let disposed = false
   made.drop = () => {
     if (disposed) return
@@ -60,22 +61,31 @@ function* gather(made: { drop:()=>void }, ctx: WorldFaunaContext): Generator<Sli
   markStaticCurveTree(top)
   // Measure to the edge of their whole route, including the resting circle.
   // Entry asks about both the vehicle and the lens before the first update.
+  const morning = { since:0,rate:0,hour:0 }
   const reach = () => (mobile ? 64 : 96)*faunaRange.value
-  const away = (eye: {x:number,z:number}) => site ? wrapDistance(site.x,site.z,eye.x,eye.z,size)-24 : Infinity
+  const away = (eye: Eye) => site ? wrapDistance(site.x,site.z,eye.x,eye.z,size)-24 : Infinity
   const skins = () => batch.warmMeshes(game.camera)
-  const far = new FarGroup('Dew carriers',skins,away,eye=>away(eye)<reach()/lodViewFactor(game.camera.fov),'there')
+  const inSight = (distance: (eye: Eye)=>number) => (eye: Eye) => distance(eye)<reach()/lodViewFactor(game.camera.fov)
+  const far = new FarGroup('Dew carriers',skins,away,inSight(away),'there')
+  // A finite distance asks for the shader last even beside a dry shell.
+  // Infinity would put it to sleep until the first drop was already due.
+  const dewAway = (eye: Eye) => {
+    if (!site) return Infinity
+    morningAt(site,size,dayNow(),morning)
+    return dewDue(morning) ? away(eye) : Number.MAX_SAFE_INTEGER
+  }
+  const beads = new FarGroup('Fan dew',()=>[dew.mesh],dewAway,inSight(dewAway),'there')
   function* warm() {
     if (disposed) return
     yield* skins()
     yield dew.mesh
     yield* guards.warm()
   }
-  const cover = { precompileMeshes:warm, precompileQualityMeshes:warm, farGroups:()=>[far], dispose(){} }
+  const cover = { precompileMeshes:warm, precompileQualityMeshes:warm, farGroups:()=>[far,beads], dispose(){} }
   game.add?.(cover,'Dew carriers')
-  drop.push(()=>{ far.dispose(); game.remove?.(cover) })
+  drop.push(()=>{ far.dispose(); beads.dispose(); game.remove?.(cover) })
   drop.push(guideToCarriers(()=>site && group.line,()=>group.activity()))
   const detail = new LodField(fanLevels,COUNT)
-  const morning = { since:0,rate:0,hour:0 }
   let last = -Infinity, shown = 0, visible = true
   function hide() {
     if (!visible) return
@@ -122,7 +132,8 @@ function* gather(made: { drop:()=>void }, ctx: WorldFaunaContext): Generator<Sli
     }
     guards.update(Math.max(0,dt),seconds,cars,top.position)
     batch.sync(detail)
-    dew.update(morning.since,eye)
+    if (beads.mayDraw(eye)) dew.update(morning.since,eye)
+    else dew.mesh.visible = false
   }
 
   function settle(now: WorldFaunaContext, untouched?: Parameters<typeof home.check>[1]) {

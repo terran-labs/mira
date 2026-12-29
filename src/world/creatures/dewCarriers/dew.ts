@@ -5,14 +5,14 @@ import { showroomLights } from '../../../vehicles/skins/showroomLights'
 import { keepsake } from '../keepsakes'
 import { randomStream, scenery, smooth } from '../worldFauna/sculpt'
 import type { Fan } from './body'
-import { ARRIVE, LEAVE } from './day'
+import { ARRIVE, LEAVE, type Morning } from './day'
 import { jewel, rib } from './shell'
 
 // A spherical cap in a depth tested disc. Near the eye the reflection
 // crosses the bead. Further away the same highlight covers a few samples
 // so it survives the phone's downsampling without blinking between pixels.
 function water(mobile: boolean) {
-  const mat = scenery(new T.MeshBasicNodeMaterial({name:'Dew on stone'}),mobile)
+  const mat = scenery(new T.MeshBasicNodeMaterial({name:'Fan dew'}),mobile)
   const anchor = attribute('bead','vec4')
   const world = modelWorldMatrix.mul(vec4(anchor.xyz,1)).xyz
   const sight = cameraPosition.sub(world)
@@ -79,6 +79,13 @@ function onStone(seed: number) {
   })
 }
 
+const first = -ARRIVE+5, last = LEAVE+65
+// Give the entry and any work behind it twenty real seconds. Include
+// the far side of midnight for a world with a very short custom day.
+export function dewDue({ since,rate }: Morning) {
+  return since>=first-20*rate && since<=last+20*rate
+}
+
 export function dewOnFans(top: T.Group, fans: Fan[], seed: number, mobile: boolean) {
   const drops = fans.map((_,i)=>onStone(seed^((i+1)*7919)))
   const quad = new T.PlaneGeometry(2,2)
@@ -105,7 +112,7 @@ export function dewOnFans(top: T.Group, fans: Fan[], seed: number, mobile: boole
   const point = new T.Vector3()
   const half = new T.Vector3(), axis = new T.Vector3()
   function update(since: number, eye: T.Vector3) {
-    const wet = smooth(since,-ARRIVE+5,0)*(1-smooth(since,LEAVE+8,LEAVE+65))
+    const wet = smooth(since,first,0)*(1-smooth(since,LEAVE+8,last))
     mesh.visible = false
     if (!wet) return
     const direct = smooth(since,0,8)*(1-smooth(since,LEAVE,LEAVE+15))

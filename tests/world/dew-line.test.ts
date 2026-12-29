@@ -1,5 +1,6 @@
 import { PerspectiveCamera, Scene } from 'three/webgpu'
 import { expect, it } from 'vitest'
+import { params, sunSpatialScale } from '../../shared/params'
 import type { Game, System } from '../../src/core/Game'
 import { drain } from '../../src/core/sliced'
 import { createCast } from '../../src/world/creatures/cast'
@@ -11,6 +12,7 @@ import { Waypoint } from '../../src/world/guide/waypoint'
 import { creatureFinds, searchFinds } from '../../src/world/guide/worldIndex'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planetRecipes'
+import { sunDayLength, sunTilt, sunTimeOfDay } from '../../src/world/sky/skyParams'
 import { faunaGround } from '../../src/world/terrain/faunaGround'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { forEachWildlifeMark } from '../../src/world/wildlifeMarks'
@@ -177,13 +179,24 @@ it('keeps one real carrier on the Desert map and in Search even with the camera 
     forEachWildlife((x,_y,z,_r,_b,id)=>{ if (id==='dew-carriers') spots.push([x,z]) })
     return spots
   }
+  const restore = [sunDayLength,sunSpatialScale,sunTilt,sunTimeOfDay].map(p=>[p.def.id,p.value] as const)
   try {
-    const [body] = systems.flatMap(s=>[...s.farGroups?.() ?? []])
+    const [body,dew] = systems.flatMap(s=>[...s.farGroups?.() ?? []])
     const [x,z] = members()[COUNT>>1]
     const far = { x:x+data.size/2,y:0,z }
-    game.camera.position.copy(far)
+    const near = { x:x+data.size,y:0,z }
+    game.camera.position.set(far.x,far.y,far.z)
     expect(body.unseenFrom([far])).toBe(true)
-    expect(body.unseenFrom([far,{x:x+data.size,y:0,z}])).toBe(false)
+    expect(body.unseenFrom([far,near])).toBe(false)
+    // On the equator sunrise is at six in every season. A dry landing
+    // must still request the shader so a parked driver sees the dew form.
+    for (const p of [sunDayLength,sunSpatialScale,sunTilt]) params.set(p.def.id,0)
+    params.set('sun.timeOfDay',18)
+    expect(dew.unseenFrom([near])).toBe(true)
+    expect(dew.from([near])).toBeLessThan(Number.MAX_VALUE)
+    params.set('sun.timeOfDay',6)
+    expect(dew.unseenFrom([far])).toBe(true)
+    expect(dew.unseenFrom([near])).toBe(false)
     let ready!: () => void
     body.leave((_meshes,done)=>{ ready = done; return ()=>{} })
     const all = creatureFinds([forEachWildlife],from,data.size)
@@ -204,6 +217,9 @@ it('keeps one real carrier on the Desert map and in Search even with the camera 
     game.camera.position.set(x,sampler.heightAt(x,z)+1,z)
     cast.update(2)
     expect(game.scene.getObjectByName('Fan 4')!.visible).toBe(true)
-  } finally { cast.dispose() }
+  } finally {
+    cast.dispose()
+    for (const [id,value] of restore) params.set(id,value)
+  }
   expect(members()).toEqual([])
 },30_000)
