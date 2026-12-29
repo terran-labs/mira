@@ -642,9 +642,9 @@ class EffectWorld implements System {
     const conesOn=this.maxConeLevel>0 && headlightCones.value>0 && headlightBrightness.value>0
     const poolGain=Number(groundPools.value)*headlightBrightness.value
     const twilightOn=lightTwilightReadability.value
-    // Zero-SpotLight ground-pool fallback for the player on tiers where real-time SpotLights are
-    // off (Desktop Medium and Mobile Low..High), gated independently of mist cones (#549).
-    const localPoolFallback=!enabled && twilightOn>0 && lvl>0 && this.maxConeLevel>0 && headlightBrightness.value>0
+    // Zero-SpotLight ground-pool fallback for the player wherever real-time SpotLights are off (the
+    // light.headlights row in quality.ts), Minimal too, gated independently of mist cones (#549).
+    const localPoolFallback=!enabled && twilightOn>0 && this.maxConeLevel>0 && headlightBrightness.value>0
     clearCaveHeadlight()
     const terrain=this.terrain
     if(this.maxConeLevel>0&&(poolGain>0||localPoolFallback))for(let i=0;i<list.length;i++){
