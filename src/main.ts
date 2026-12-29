@@ -115,7 +115,7 @@ import { FirstWorld } from './world/terrain/firstWorld'
 import { EntryWorld } from './core/entryWorld'
 import { FirstVisit } from './core/firstVisit'
 // World arch (#993): the crossing.
-import { archDestinationRoom, archHomeWorld, exitingArch, inArchDoorway } from './world/arch/archCrossing'
+import { archDestinationRoom, archGroupRecipe, archHomeWorld, exitingArch, inArchDoorway } from './world/arch/archCrossing'
 import { archHour } from './world/arch/archClock'
 import { archWorldSea, archWorldSettings } from './world/arch/archGround'
 import { ARCH_DRIVE_SLICE_MS, ARCH_HOLD_SLICE_MS, ArchTransit, keepPicks, withoutVeil } from './world/arch/archTransit'
@@ -1346,6 +1346,7 @@ async function main(): Promise<void> {
     game, terrain,
     world: () => ({ recipe: currentPlanet().id, name: currentWorldName(), seed: worldSeed.value }),
     home: archHomeNow,
+    groupRecipe: () => archGroupRecipe(joinedRoom ?? saved?.room ?? ''),
     publicPreviews: () => {
       const room = joinedRoom ?? saved?.room
       if (!room || !(isDefaultRoom(room) || exactPublicRoom(room))) return undefined
@@ -1393,9 +1394,12 @@ async function main(): Promise<void> {
     nearArch: () => archNear(slot.current.body.translation()),
     destination: front => archSlot.arch?.destination(front) ?? null,
     pictureSite: front => archSlot.arch?.pictureSite(front) ?? null,
-    prepare: destination => {
+    warmRoom: destination => {
       const room = archRoom(destination)
-      if (room) preconnectRoom(room, false, destination.preferredRoom ?? null)
+      return joined && sessionNetwork?.connected === true && !!room && preconnectRoom(room, false, destination.preferredRoom ?? null)
+    },
+    dropRoom: closePreconnectedSocket,
+    prepare: destination => {
       // The far ground's heights, off the main thread, ahead of the crossing: from the settings the
       // switch below leaves in the registry, or the rebuild would not find them (archGround.ts).
       const work = shell.handWorkOf?.(destination.recipe, destination.seed)

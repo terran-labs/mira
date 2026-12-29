@@ -16,7 +16,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
 import {
-  applyCarry, archDestinationRoom, archHomeWorld, archReach, archSideOf, captureCarry, checkArchCrossing, inArchDoorway, secondsToArch,
+  applyCarry, archDestinationRoom, archGroupRecipe, archHomeWorld, archReach, archSideOf, captureCarry, checkArchCrossing, inArchDoorway, secondsToArch,
 } from '../../src/world/arch/archCrossing'
 import { createWorldEntry, seatAfterRebuild } from '../../src/core/worldEntry'
 import { RoomBuild } from '../../src/build/roomBuild'
@@ -250,6 +250,24 @@ describe('the room an arch leads to', () => {
       expect(archHomeWorld(room, home, leaving)).toBeNull()
     }
   })
+  it('keeps a private Obsidian home in its own place for the whole group, without lending its seed to Fire', () => {
+    const home = { recipe: 'obsidian', seed: 42, nameSeed: 99 }
+    for (const side of [0, 1]) {
+      let here = home.recipe, room = 'friends'
+      const lap = ['moon', 'swamp', 'volcanic', 'desert', 'alpine', 'archipelago', 'ice']
+      for (const recipe of [...(side ? lap.reverse() : lap), home.recipe]) {
+        const next = archDestinations(here, home)[side]
+        expect(next.recipe).toBe(recipe)
+        if (room !== 'friends') expect(archDestinations(here, null, archGroupRecipe(room))[side].recipe).toBe(recipe)
+        if (recipe === 'volcanic') expect(next).toEqual(archDestinations('swamp')[0])
+        if (recipe === home.recipe) expect(next).toEqual(home)
+        room = archDestinationRoom(room, here, next.recipe)!.room
+        here = next.recipe
+      }
+      expect(room).toBe('friends')
+    }
+  })
+
   it('prepares and pictures the very ground the switch then builds', () => {
     // Otherwise the far arch is not where the opening showed it, and the heights paid for on the
     // way in are thrown away for a second build while the driver waits.
@@ -332,6 +350,38 @@ describe('the sequence', () => {
     transit.postPhysics()
     return { state, transit, step }
   }
+
+  it('reserves no seats on ten circles, and drops a real approach without reserving again within its lease', () => {
+    let opened = 0, active = 0
+    const { state, transit } = rig({
+      warmRoom: () => { opened++; active++; return true },
+      dropRoom: () => { active-- },
+    }, { pos: [0, 1, 25], lin: [40, 0, 0] })
+    for (let i = 1; i <= 1000; i++) {
+      const a = i * Math.PI / 50
+      state.pos.set(25 * Math.sin(a), 1, 25 * Math.cos(a))
+      state.lin.set(40 * Math.cos(a), 0, -40 * Math.sin(a))
+      state.now += 40
+      transit.postPhysics()
+    }
+    expect(opened).toBe(0)
+    state.lin.set(0, 0, -12)
+    transit.postPhysics()
+    expect(active).toBe(1)
+    state.lin.negate()
+    state.now += 1500
+    transit.postPhysics()
+    expect(active).toBe(0)
+    state.lin.negate()
+    transit.postPhysics()
+    expect(opened).toBe(1)
+    state.now += 10_000
+    transit.postPhysics()
+    expect(active).toBe(1)
+    state.pos.z = 200
+    transit.postPhysics()
+    expect(active).toBe(0)
+  })
 
   it('fills the camera with the world the vehicle enters, even from the opposite side', () => {
     const sides = archDestinations('alpine')

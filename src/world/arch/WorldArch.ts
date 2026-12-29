@@ -97,6 +97,7 @@ export interface WorldArchOptions {
   world(): { recipe: string; name: string; seed: number }
   /** The private home world this room's group came from, when there is one (`archHomeWorld`). */
   home?(): ArchDestination | null
+  groupRecipe?(): string | undefined
   publicPreviews?(): ArchSeats | undefined
   /** The hour of day a player who crossed to it now would find there. Absent: the hour its recipe opens at. */
   hour?(destination: ArchDestination): number
@@ -124,7 +125,7 @@ export class WorldArch implements System {
   /** The side it is seen from: the camera's, and from a crossing to its hand-back the side the driver went in by. */
   private front = true
   private destinations: ArchDestination[] = []
-  private publicView?: ArchPreviews
+  private readonly publicViews = new Map<string, ArchPreviews>()
   private dirty = true
   /** A crossing is under way and the far ground is not in yet: this world's arch is left as it is. */
   private awaitingGround = false
@@ -248,8 +249,7 @@ export class WorldArch implements System {
    */
   fill(on: boolean, destination?: ArchDestination, front = this.front, atOnce = false): void {
     if (on) {
-      this.publicView?.close()
-      this.publicView = undefined
+      this.closePreviews()
       this.filling = true
       this.setSide(front)
       this.following = false
@@ -443,7 +443,7 @@ export class WorldArch implements System {
       this.entered = true
       if (this.arch) {
         // A ring built before Play may only now know whether the player chose a public room.
-        if (!this.publicView && this.options.publicPreviews?.() && !this.filling) this.showDestination()
+        if (!this.publicViews.size && this.options.publicPreviews?.() && !this.filling) this.showDestination()
         this.sayEntry()
       }
     }
@@ -496,9 +496,10 @@ export class WorldArch implements System {
       if (this.handingBack && !view.isReleasing) view.apertureMesh.visible = false
       return
     }
-    if (this.publicView && this.site) {
+    if (this.publicViews.size && this.site) {
       const p = this.site.pose.p, at = this.options.vehicle?.()?.body.translation()
-      this.publicView.approach(!!at && wrapDistance(at.x, at.z, p[0], p[2], this.terrain.wrapSize ?? 0) < ARCH_PREPARE_RANGE)
+      const near = !!at && wrapDistance(at.x, at.z, p[0], p[2], this.terrain.wrapSize ?? 0) < ARCH_PREPARE_RANGE
+      for (const preview of this.publicViews.values()) preview.approach(near)
     }
     // Out of range or out of view the far view returns at once and draws nothing.
     this.lookFrom(camera)
@@ -745,7 +746,7 @@ export class WorldArch implements System {
     }
     const world = this.options.world()
     // The way back to a private home shows that home's own world.
-    this.destinations = archDestinations(world.recipe, this.options.home?.() ?? null)
+    this.destinations = archDestinations(world.recipe, this.options.home?.() ?? null, this.options.groupRecipe?.())
     liquidsAhead.water = liquidsAhead.lava = true
     liquidsAhead.mire = this.destinations.some(d => d.recipe === 'swamp')
 
@@ -803,20 +804,31 @@ export class WorldArch implements System {
 
   /** Give the far view the world shown now. Cheap: it generates nothing until a player is near and looking. */
   private showDestination(): void {
-    const destination = this.destinations[this.front ? 0 : 1]
-    // No pose handed in: the far view looks out from the site its own copy of that world finds.
-    if (!destination || !this.view || this.filling || this.handingBack) return
-    const previews = this.options.publicPreviews?.()
-    if (!previews) {
-      this.publicView?.close()
-      this.publicView = undefined
-      this.view.setDestination(destination)
-      return
+    if (!this.view || this.filling || this.handingBack) return
+    const seats = this.options.publicPreviews?.()
+    if (!seats || this.destinations.some(d => !this.publicViews.has(d.recipe))) this.closePreviews()
+    for (const [i, destination] of this.destinations.entries()) {
+      const front = i === 0
+      if (!seats) {
+        if (front === this.front) this.view.setDestination(destination)
+        continue
+      }
+      // The preferred seat belongs to the approach, even when the camera faces the other way.
+      let preview = this.publicViews.get(destination.recipe)
+      if (!preview) {
+        preview = new ArchPreviews(seats, planet => {
+          this.destinations[i] = planet
+          if (front === this.front) this.view?.offerPlanet(planet, this.crossingIn)
+        })
+        this.publicViews.set(destination.recipe, preview)
+      }
+      preview.select(destination.recipe)
     }
-    this.publicView ??= new ArchPreviews(previews, planet => {
-      this.view?.offerPlanet(planet, this.crossingIn)
-    })
-    this.publicView.select(destination.recipe)
+  }
+
+  private closePreviews(): void {
+    for (const preview of this.publicViews.values()) preview.close()
+    this.publicViews.clear()
   }
 
   private poseMatrix(pose: PortalPose, out: THREE.Matrix4): THREE.Matrix4 {
@@ -842,8 +854,7 @@ export class WorldArch implements System {
 
   /** What is kept between builds: gone when the world has no arch. */
   private removeShared(): void {
-    this.publicView?.close()
-    this.publicView = undefined
+    this.closePreviews()
     liquidsAhead.water = liquidsAhead.lava = liquidsAhead.mire = false
     this.view?.dispose()
     this.view = null

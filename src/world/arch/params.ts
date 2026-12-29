@@ -49,28 +49,13 @@ export const archLight = defineParam({
   default: 1, min: 0, max: 2, step: 0.05,
 })
 
-/**
- * The recipe a world really is. Kalraith merged the two lava worlds onto 'volcanic' (#690) and
- * the Badlands onto Mars (#746): their old ids still resolve for saves and links, so an arch
- * standing on one of them must not offer its own merged world as somewhere else.
- */
-function realRecipe(id: string): string {
-  const resolved = planetById(id)?.id ?? id
-  if (resolved === 'obsidian') return 'volcanic'
-  if (resolved === 'badlands') return 'ares'
-  return resolved
-}
-
-/** Front goes forward in lobby order, back goes back. With no starting world list the whole orbit. */
-export function archDestinations(currentRecipe: string | null | undefined, home?: ArchDestination | null): ArchDestination[] {
-  const homeRecipe = home && realRecipe(home.recipe)
-  const world = (recipe: string): ArchDestination => home && recipe === homeRecipe && Number.isFinite(home.seed)
-    ? { ...home, recipe } : { recipe, seed: canonicalSeed(recipe) }
-  const offered = PLANETS.filter(p => !LOBBY_ORBIT_HIDDEN.has(p.id))
-  if (!currentRecipe) return offered.map(p => world(p.id))
-  // A retired world still has a place between its neighbours in the full list.
-  const here = PLANETS.findIndex(p => p.id === currentRecipe || p.id === planetById(currentRecipe)?.id)
-  const next = PLANETS.slice(here + 1).find(p => !LOBBY_ORBIT_HIDDEN.has(p.id)) ?? offered[0]
-  const previous = PLANETS.slice(0, Math.max(0, here)).reverse().find(p => !LOBBY_ORBIT_HIDDEN.has(p.id)) ?? offered[offered.length - 1]
-  return [world(next.id), world(previous.id)]
+/** A private group's home keeps its own place even if the lobby has retired it. */
+export function archDestinations(currentRecipe: string | null | undefined, home?: ArchDestination | null, group = home?.recipe): ArchDestination[] {
+  const world = (recipe: string): ArchDestination => home && recipe === home.recipe && Number.isFinite(home.seed)
+    ? { ...home } : { recipe, seed: canonicalSeed(recipe) }
+  const offered = ({ id }: typeof PLANETS[number]) => id === group || !LOBBY_ORBIT_HIDDEN.has(id)
+  if (!currentRecipe) return PLANETS.filter(offered).map(p => world(p.id))
+  const here = PLANETS.indexOf(planetById(currentRecipe) ?? PLANETS[0])
+  const circle = [...PLANETS.slice(here + 1), ...PLANETS.slice(0, here)].filter(offered)
+  return [world(circle[0].id), world(circle[circle.length - 1].id)]
 }

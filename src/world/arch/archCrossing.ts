@@ -316,6 +316,12 @@ const ARCH_ROOM_RE = /^(.+)__([0-9a-z])([0-9a-z])$/
 /** The server keeps 32 characters of a room name; four are the suffix. */
 const ARCH_GROUP_CHARS = 28
 
+/** The room suffix keeps the group orbit intact even for a guest who has never been home. */
+export function archGroupRecipe(room: string): string | undefined {
+  const reached = ARCH_ROOM_RE.exec(canonicalRoom(room))
+  return reached && RECIPE_IDS[Number.parseInt(reached[3], 36)] ? RECIPE_IDS[Number.parseInt(reached[2], 36)] : undefined
+}
+
 /**
  * The room an arch leads to, from the room and world it stands in and the world it shows.
  *

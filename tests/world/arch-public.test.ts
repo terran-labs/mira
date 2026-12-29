@@ -2,11 +2,31 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { PUBLIC_EMPTY_MS, type PublicRoomAvailability, type PublicRoomSummary } from '../../shared/publicRooms'
 import { PublicPreviews } from '../../src/core/publicWorlds'
 import { roomWsUrl } from '../../src/net'
+import { WorldArch } from '../../src/world/arch/WorldArch'
+import { archDestinations } from '../../src/world/arch/params'
 import { ArchSeats } from '../../src/world/arch/archSeats'
 import { ArchPreviews } from '../../src/world/arch/archPreviews'
 import type { ArchDestination } from '../../src/world/arch/contract'
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
+
+it('returns to friends in Alpine 2 while the camera still sees the front of the Tropic ring', () => {
+  vi.stubGlobal('location', new URL('https://mira.cc/'))
+  vi.stubGlobal('fetch', async () => { throw new Error('offline directory') })
+  const home = { seed: 21, nameSeed: 22 }
+  const seats = new ArchSeats(new PublicPreviews(() => ({ seed: 11, nameSeed: 12 })), () => null)
+  seats.remember('alpine', 'public-alpine#2', home, 1)
+  const destinations = archDestinations('archipelago')
+  const view = () => ({ offerPlanet() {} })
+  const ring = Object.assign(Object.create(WorldArch.prototype), {
+    arch: {}, front: true, destinations, options: { publicPreviews: () => seats },
+    publicViews: new Map(), view: view(), other: view(),
+  })
+  ring.showDestination()
+  expect(ring.destination(true).recipe).toBe('ice')
+  expect(ring.destination(false)).toEqual({ recipe: 'alpine', ...home, preferredRoom: 'public-alpine#2' })
+  ring.closePreviews()
+})
 
 it('shows and requests the same numbered public planet on a return, including a hand-picked seat', async () => {
   vi.useFakeTimers()
