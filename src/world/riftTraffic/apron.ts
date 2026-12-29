@@ -38,7 +38,7 @@ export function townLanding(ground:HeightSampler, town:Point, road:Point[], bloc
   for(const reach of [125,136,148])for(const side of [26,-26,36,-36,48,-48,60,-60]){
     const x=wrapCoord(town.x+reach*Math.sin(yaw)+side*Math.cos(yaw),size)
     const z=wrapCoord(town.z+reach*Math.cos(yaw)-side*Math.sin(yaw),size)
-    if(blocked(x,z,16)||road.some(p=>wrapDistance(p.x,p.z,x,z,size)<19))continue
+    if(blocked(x,z,16)||road.some(p=>wrapDistance(p.x,p.z,x,z,size)<20))continue
     const pad=surface(ground.data,{x,z},10)
     if(pad.relief<=MAX_CUT_FILL)return pad
   }
@@ -53,7 +53,8 @@ export function apron(data:TerrainData, heights:Float32Array, road:Float32Array,
   const half=data.size/2,n=data.resolution
   for(let i=0;i<heights.length;i++){
     const x=i%n*data.cell-half,z=Math.floor(i/n)*data.cell-half
-    const inLane=road[i]<=8 && radius>10
+    if(radius===10&&road[i]<=8)continue
+    const inLane=road[i]<=8
     if(!inLane&&Math.abs(wrapCoord(z-p.z,data.size))>radius+32)continue
     const d=wrapDistance(p.x,p.z,x,z,data.size)-radius-data.cell*Math.SQRT2
     const limit=Math.max(0,d)*(inLane?rise:SIDE_GRADE)

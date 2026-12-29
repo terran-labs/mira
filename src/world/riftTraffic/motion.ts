@@ -31,7 +31,7 @@ export class Lane {
     const p=this.sample(s),a=this.sample(s-2),b=this.sample(s+2)
     const len=distance(a,b)||1,dx=(b.x-a.x)/len,dz=(b.z-a.z)/len
     // The inside of either end loop is a parking court.
-    const {x,z}=parked?offset(p,dx,dz,0,-10):p
+    const {x,z}=parked?offset(p,dx,dz,0,-8):p
     const front=ground(x+dx*1.85,z+dz*1.85),rear=ground(x-dx*1.85,z-dz*1.85)
     const roll=Math.atan2(ground(x-dz,z+dx)-ground(x+dz,z-dx),2)
     return {x,z,y:(front+rear)/2,dx,dz,pitch:Math.atan2(front-rear,3.7),roll}
@@ -114,12 +114,12 @@ export function traffic(lane:Lane,size:number,ground:Ground,now:number) {
         break
       }
     }
+    // The planner separates opposing lanes. A car on the other
+    // side of a hairpin is never the leader of this queue.
     for(const other of trucks){
       if(t===other||other.parked)continue
       const ahead=mod(other.s-t.s,length)
       if(ahead<45)gap=Math.min(gap,ahead-9+other.speed**2/(2*brake))
-      // The planner separates opposing lanes. A car on the other
-      // side of a hairpin is never the leader of this queue.
     }
     return gap
   }

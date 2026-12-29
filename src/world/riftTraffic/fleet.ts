@@ -34,7 +34,7 @@ export async function makeFleet(game: Game, ground: HeightSampler, plan: Traffic
       detail=fn
       return ()=>{detail=()=>{}}
     }
-    skin.setColors(paint[id%paint.length],paint[(id+1)%paint.length])
+    skin.setColors(paint[id%paint.length],paint[(id+1)%paint.length],paint[(id+3)%paint.length])
     root.add(skin.object)
     return {skin,select:(d:number)=>detail(d,true),distance:0,body:null as RAPIER.RigidBody|null}
   }
@@ -82,7 +82,7 @@ export async function makeFleet(game: Game, ground: HeightSampler, plan: Traffic
       const {skin,select,distance}=models[t.id]
       const near=rank===0&&distance<55
       select(near?0:rank<4&&distance<150?middle:2000)
-      skin.setLights(t.held>0,!t.blink)
+      skin.setLights(t.held>0,!t.blink&&!t.parked)
       if(!near)continue
       const next=lane.sample(t.s+5)
       const side=(next.x-t.pose.x)*t.pose.dz-(next.z-t.pose.z)*t.pose.dx

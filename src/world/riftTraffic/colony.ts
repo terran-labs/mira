@@ -42,7 +42,7 @@ export async function makeColony(site: ColonySite, cancelled: () => boolean) {
   const parts: ColonyPart[] = [fleet]
   try {
     for (const build of builders) parts.push(build(site))
-    return together(parts)
+    return { ...together(parts), fleet }
   } catch (error) {
     together(parts).dispose()
     throw error
