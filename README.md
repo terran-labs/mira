@@ -130,12 +130,15 @@ effect at once or after a reload). This table is written from the switch list in
 | `?blank=1` | `1` | Turn the blank-frame recorder on, with its counter on screen in play and a Test flash button that shows whether the recorder can see frames in this browser. | at once |
 | `?airVolume=0` | `0` | Vehicles, smoke, sparks and small props work out the distance haze, aerial light and fog banks in their own shaders, as the land does, instead of reading them from the shared air volume. Slower to prepare and to draw; for finding a fault in the volume. | after a reload |
 | `?pbrRocks=0` | `0` | Use the procedural granite, talus, lakebed and boulder shaders instead of the lazy-loaded KTX2 PBR terrain packs. | at once |
+| `?waterLean=0` | `0` | Revert water sun glitter, grazing reflection tilt and wind-aligned aged foam streaks to the legacy sun-path shading. | at once |
 | `?tapPipes=1` | `1` | World shaders built at the tap: Keep each planet's shader requests on this device and hand them to the browser at the next tap on it, so they are built during the flight down. The first entry to a planet still builds them after it. | after a reload |
 | `?tapPipes=0` | `0` | World shaders built at the tap: Never keep or hand over shader requests: every entry builds its shaders after the flight down. | after a reload |
 | `?ddgi=0` | `0` | Outdoor GI (DDGI): Disable 2-cascade toroidal DDGI outdoor global illumination at every level (zero DDGI shader code compiled). | after a reload |
 | `?ddgi=1` | `1` | Outdoor GI (DDGI): Force 2-cascade toroidal DDGI outdoor global illumination on at every WebGPU level for this visit. | after a reload |
 | `?causticMap=0` | `0` | Traced caustic map: Keep the traced caustic map off at every level: the bed under water uses the per-pixel caustics every other device draws. | at once |
 | `?causticMap=1` | `1` | Traced caustic map: Ask for the traced caustic map at every level. It is still drawn only by a desktop on WebGPU that was granted the one extra texture it needs. | at once |
+| `?wakeCaustics=0` | `0` | Wake caustics: Keep wake and splash caustics off for this visit. | at once |
+| `?wakeCaustics=1` | `1` | Wake caustics: Enable wake and splash caustics on desktop WebGPU at Cinematic and Ultra. | at once |
 | `?gridStep=2` | `2` | Heightfield grid step: Generate a 2 m physical heightfield, Rapier collider and terrain atlas (1025x1025 on a 2048 m world) for this visit. | after a reload |
 | `?gridStep=4` | `4` | Heightfield grid step: Force the standard 4 m physical heightfield (513x513 on a 2048 m world) for this visit. | after a reload |
 | `?skyVars=0` | `0` | Leave the variables of the sky's shader outside its main function, which takes some phones longer to build. | after a reload |

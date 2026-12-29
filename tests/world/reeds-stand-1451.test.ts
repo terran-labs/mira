@@ -2,18 +2,19 @@
  * Issue 1451, owner 27 December 2026, on the Mire: "Why do you have all the Meyer plants growing larger as
  * I drive towards them?"
  *
- * Bugs this catches, on every world: a tall kind of ground plant that grows out of the ground as the
- * player drives up (it must stand at its full height and only narrow); one whose blade or stalk does not
+ * Bugs this catches, on every world: a visible plant or stone that grows as the player drives up,
+ * a stone that opens like a blade, a plant whose blade or stalk does not
  * name its foot, so it slides sideways over the ground while it opens; near blades that sprout inside a
  * plant already standing; and a shader for them that no device would build.
  */
 import * as THREE from 'three/webgpu'
 import { float, vec2 } from 'three/tsl'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { presetCell } from '../../src/core/quality'
 import { applyPlanet } from '../../src/world/planets'
 import { FLORA, type LayerSpec } from '../../src/world/terrain/flora'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
-import { GroundCover, coverHeights, grassDetailEnd, layerShapes, plantAxis, plantSize, plantTop, standing } from '../../src/world/terrain/groundcover'
+import { GroundCover, coverHeights, grassDetailEnd, layerShapes, narrows, plantAxis, plantSize, plantTop, standing } from '../../src/world/terrain/groundcover'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { unpackTrackFoot } from '../../src/world/terrain/swish'
@@ -21,19 +22,42 @@ import { validateShaderMesh } from '../lib/shaderScope'
 import { runShader, sumOf } from '../lib/shaderSum'
 
 const LOOKS = Object.keys(FLORA).map(Number)
-/** Seen from a cab as it grows, in metres: the owner's complaint. The cushions below it are ground. */
-const TALL = 0.3
-/** Loose stones and fallen litter lie on the ground; every other kind is a plant. */
-const isPlant = (spec: LayerSpec) => !spec.motes && !spec.growsOnRock
+// Screen height at the nearest end of the arrival band, with the default 80 degree orbit lens.
+// Count the whole mesh even where the ground hides its foot.
+function checkGrowth(spec: LayerSpec, height: number, lake: boolean, name: string) {
+  if (spec.motes) return
+  for (const [profile, level, pixels] of [['mobile', 2, 717 * 0.9], ['desktop', 3, 900]] as const) {
+    const reach = spec.n * spec.spacing * 0.5 * Number(presetCell('cover.reach', level, profile))
+    const end = lake ? Number(presetCell('cover.lakeThin', level, profile)) : 0.5
+    const dots = height * pixels / (2 * reach * (end - 0.2) * Math.tan(40 * Math.PI / 180))
+    if (!spec.stands) expect(dots, `${name} on ${profile}`).toBeLessThanOrEqual(6)
+  }
+}
 
-describe('tall ground plants stand at their full height while they come into reach', () => {
+describe('visible ground cover keeps its height while it comes into reach', () => {
   // The glacial Alpine plants by the ground's own rules, so its plants are measured where they stand, below.
-  it('plants nothing of 0.3 m or over on any world that shrinks with distance', () => {
+  it('never shrinks a layer taller than six dots on either screen', () => {
     for (const look of LOOKS) {
       const heights = coverHeights(look)
       FLORA[look].layers(100).forEach((spec, i) => {
-        if (isPlant(spec) && heights[i].capped > TALL) expect(spec.stands, `look ${look} layer ${i}, ${heights[i].capped.toFixed(2)} m tall`).toBeDefined()
+        checkGrowth(spec, heights[i].capped, false, `look ${look} layer ${i}`)
       })
+    }
+  })
+
+  it('keeps every stone at full height and width throughout its arrival, even away from the spawn pad', () => {
+    for (const look of LOOKS) for (const lake of look === 2 ? [false, true] : [false]) {
+      for (const spec of FLORA[look].layers(100, lake)) {
+        if (!spec.growsOnRock || spec.forestFloor === 'litter') continue
+        const mode = float(standing(spec.stands))
+        for (const d of [39.99, 38, 35, 32, 30]) {
+          const [size, opens] = runShader(() => {
+            const p = plantSize({ full: float(1.3), d: float(d), goneAt: float(40), dReach: float(50), invBandReach: float(0.1), glow: float(0), stands: mode })
+            return vec2(p.size, narrows(p.come, mode))
+          })
+          expect([size, opens], `look ${look}, lake ${lake} at ${d} m`).toEqual([1.3, 0])
+        }
+      }
     }
   })
 
@@ -74,7 +98,7 @@ describe('tall ground plants stand at their full height while they come into rea
   it('opens every blade, arm and stalk in its final place', () => {
     const own = { flat: vec2(0, 0).toVar(), foot: vec2(0, 0).toVar(), tint: float(0).toVar(), sway: float(0).toVar(), stands: float(0).toVar() }, axis = plantAxis(own)
     for (const [look, lake] of [...LOOKS.map((look) => [look, false] as const), [2, true] as const]) FLORA[look].layers(100, lake).forEach((spec, li) => {
-      if (!spec.stands) return
+      if (!spec.stands || spec.stands === 'stone') return
       for (const { geometry, far } of layerShapes(spec)) for (const g of [geometry, far ?? geometry]) {
         const pos = g.getAttribute('position'), col = g.getAttribute('color'), shape = g.getAttribute('aShape')
         const name = `look ${look} layer ${li}${g === far ? ' far' : ''}`, parts = new Map<number, { n: number; x: number; z: number }>()
@@ -115,10 +139,10 @@ describe.each([['swamp', 562949], ['alpine', 894493], ['volcanic', 7]] as const)
       cover.sliceMs = Infinity
       cover.update(1 / 60)
       const layers = (cover as unknown as { layers: Drawn[] }).layers.filter((l) => l.kind !== 'motes')
-      // What is planted here, at the size it is planted: nothing that tall may shrink.
-      for (const [i, { spec, allBatches }] of layers.entries()) for (const b of allBatches) for (let k = 0; k < b.drawn; k++) {
-        const tall = b.paramArr[k * 4 + 1] * plantTop(b.shape)
-        if (isPlant(spec) && tall > TALL) { expect(spec.stands, `layer ${i}, ${tall.toFixed(2)} m tall`).toBeDefined(); break }
+      for (const [i, { spec, allBatches }] of layers.entries()) for (const b of allBatches) {
+        let scale = 0
+        for (let k = 0; k < b.drawn; k++) scale = Math.max(scale, b.paramArr[k * 4 + 1])
+        checkGrowth(spec, scale * plantTop(b.shape), planet === 'alpine', `layer ${i}`)
       }
       const meshes = merge ? [cover.mergedDraw!.mesh] : layers.map((l) => l.allBatches[0].mesh)
       for (const mesh of meshes) expect(validateShaderMesh(mesh, { backends: merge ? ['wgsl'] : ['wgsl', 'glsl'] })).toEqual([])

@@ -232,6 +232,22 @@ export function skyAccess(d: number, falloff: number, floor: number): number {
 }
 
 /**
+ * The sun on a surface that takes no shadow of it (#1028): cave rock on phones, everything where shadows are
+ * off. The hill cannot darken such a surface, so the sun shone through 30 m of rock. The passage distance stands
+ * in for the shadow: all of the sun to about 15 m from an opening, none from about 30 m. It must not start
+ * sooner. A mouth wears the outdoor ground for its first 7 to 12 m, that ground counts as open air, and a sun
+ * already fading there drew a hard line where the cave's own rock begins.
+ */
+export const CAVE_SUN_GONE = 0.11
+export const CAVE_SUN_FULL = 0.31
+/** The share of the sun left at sky access `access`, for surfaces without its shadow. The shader's twin. */
+export function caveSunShare(access: number): number {
+  if (!Number.isFinite(access)) return 1
+  const t = Math.min(1, Math.max(0, (access - CAVE_SUN_GONE) / (CAVE_SUN_FULL - CAVE_SUN_GONE)))
+  return t * t * (3 - 2 * t)
+}
+
+/**
  * Smooth subterranean depth-cue factor [0..1] derived from sky access: 0 in open air or directly
  * beneath a skylight shaft, rising smoothly toward 1 in deep side branches and rear chambers (#805).
  */

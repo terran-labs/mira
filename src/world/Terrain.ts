@@ -199,6 +199,8 @@ export interface Terrain {
   railsNear?(x: number, z: number, radius: number): readonly RailLine[]
   /** Side length in metres. The terrain is centred on the origin. */
   readonly size: number
+  /** Increments when procedural terrain is rebuilt in place. */
+  readonly version?: number
   /**
    * Ground height in metres at a world position. Must match the physics collider. On a
    * wrapping terrain any x and z are accepted and the result repeats every `wrapSize`.
@@ -206,6 +208,8 @@ export interface Terrain {
   heightAt(x: number, z: number): number
   /** Visible mesh height before the common planet bend; respects the current render LOD. */
   renderHeightAt?(x: number, z: number): number
+  /** Live grid spacing and relief across a ground effect, including moving LOD boundaries. */
+  updateGroundPatch?(x: number, z: number, radius: number, out: import('./terrain/groundPatch').GroundPatch): boolean
   /**
    * The ground a camera at height `y` must stay above at (x, z). Differs from `heightAt` only
    * over a cavern, whose floor is the height grid: from above, the ground is the hill's surface.

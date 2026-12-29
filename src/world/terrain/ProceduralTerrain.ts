@@ -2914,6 +2914,8 @@ export class ProceduralTerrain implements Terrain {
   lampCave(x: number, y: number, z: number, dirX: number, dirZ: number, reach: number): LampCave | null {
     return this.lampCaves.find(x, y, z, dirX, dirZ, reach)
   }
+  /** See LampCave.mouthRock. */
+  mouthRock(c: CavernPlacement): THREE.BufferGeometry | null { return this.caverns?.mouthRock(c) ?? null }
   private readonly lampCaves = new LampCaves(this)
 
   /** See Terrain.lampIce. A slab afloat is ice with an edge all round it (#1019). */

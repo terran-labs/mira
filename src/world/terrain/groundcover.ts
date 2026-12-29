@@ -2731,8 +2731,9 @@ interface CoverInputs {
   stands?: CoverF
 }
 
-/** LayerSpec.stands as the shader reads it: 2 a mat's blades, 1 leaning leaves, 0 upright stalks, -1 shrinks to its root. */
-export const standing = (stands: LayerSpec['stands']): number => (stands === 'blades' ? 2 : stands === 'leaves' ? 1 : stands === 'stalks' ? 0 : -1)
+/** The last number in each reach row. Only litter shrinks to its root. */
+const STANDING = { stone: 3, blades: 2, leaves: 1, stalks: 0 }
+export const standing = (stands: LayerSpec['stands']): number => stands ? STANDING[stands] : -1
 
 /**
  * A plant that stands (LayerSpec.stands) comes in over the last fifth of the treadmill's reach before its
@@ -2756,7 +2757,11 @@ export function plantSize({ full, d, goneAt, dReach, invBandReach, glow, stands 
   const shrink = () => { size.mulAssign(invHermite(d, fadeStart, invBandReach)) }
   const come = stands ? float(ARRIVED).toVar() : null
   if (come) {
-    If(stands.greaterThan(-0.5), () => { come.assign(goneAt.sub(d).mul(invBandReach)) }).ElseIf(d.greaterThan(fadeStart), shrink)
+    If(stands.greaterThan(-0.5), () => {
+      come.assign(goneAt.sub(d).mul(invBandReach))
+      // A stone has no blades to open. Start its colour immediately so it finishes in one band.
+      If(stands.greaterThanEqual(STANDING.stone), () => { come.addAssign(ARRIVE_COLOUR[0]) })
+    }).ElseIf(d.greaterThan(fadeStart), shrink)
   } else {
     If(d.greaterThan(fadeStart), shrink)
   }
@@ -2787,6 +2792,11 @@ export function plantAxis({ flat, foot, tint, sway, stands }: Record<'flat' | 'f
   const along = foot.div(away)
   const leaf = along.mul(mix(away, flat.dot(along), tint.mul(stands.min(1))))
   return mix(leaf, mix(foot, flat, sway.mul(2.5).min(1)), stands.sub(1).max(0))
+}
+
+/** Stones keep their whole outline even at the first trace of their colour. */
+export function narrows(come: GroundNode, stands: GroundNode): GroundNode {
+  return come.lessThan(ARRIVE_WIDTH[1]).and(stands.lessThan(STANDING.stone))
 }
 
 /** One layer's batches drawn by instancing: plant data per instance, the shape per vertex, the reach as constants. */
@@ -2873,7 +2883,7 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
       if (stands) {
         // Narrowed about its own axis at this height.
         at = vec3(local).toVar()
-        If(sizeDist.z.lessThan(ARRIVE_WIDTH[1]), () => {
+        If(narrows(sizeDist.z, stands), () => {
           const foot = trackFootNode(trackFoot).toVar()
           const flat = vec2(local.x, local.z).toVar()
           const thin = mix(plantAxis({ flat, foot, tint: tintMix, sway, stands }), flat, arrived(ARRIVE_WIDTH)).toVar()

@@ -177,6 +177,9 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'fx.plasma.lightDetail': [0, 0, 0.35, 0.6, 1, 1],
   'water.ripples': [false, true, true, true, true, true],
   'water.rippleSize': [64, 64, 96, 128, 128, 256],
+  'water.rippleIsotropic': [false, false, false, true, true, true],
+  'water.meniscus': [0, 0, 0, 1, 1, 1],
+  'water.splashSheets': [false, false, false, true, true, true],
   'water.spray': [false, true, true, true, true, true],
   'water.fallMist': [0, 0.45, D, D, D, D],
   // The sea's chop and fine ripples (surface.ts): weak phones keep the swell and its sheen only.
@@ -194,6 +197,7 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // a phone never does (MOBILE_PRESET_OVERRIDES), and neither does WebGL 2.
   'water.causticRefine': [0, 0, 1, 1, 1, 1],
   'water.causticMap': [0, 0, 0, 1, 1, 1],
+  'water.wakeCaustics': [0, 0, 0, 0, 1, 1],
   // The shade under decks and ice in the caustics (#1085, water/sunCover.ts): one filtered read per
   // wet pixel with caustics on it, and only near something registered as cover.
   'water.causticCover': [0, 0, D, D, D, D],
@@ -420,6 +424,11 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Tyre marks: none at Minimal, shorter lived at Low (src/vehicles/effects/markParams.ts).
   'gfx.tyreMarks.strength': [0, D, D, D, D, D],
   'gfx.tyreMarks.life': [0.4, 0.6, D, D, D, D],
+  // Weather-coupled snowfall track refill and rim slumping (#1473): Medium and above.
+  'gfx.tyreMarks.snowRefill': [0, 0, D, D, D, D],
+  // Sun-driven microfacet snow crystal glints (#1473, terrain/sastrugi.ts): Desktop High+ and
+  // Mobile Cinematic/Ultra (MOBILE_PRESET_OVERRIDES keeps lean mobile shaders compile-untouched).
+  'terrain.snowSunGlints': [0, 0, 0, D, D, D],
   // Dust devils on Mars (src/world/weather/dustDevils.ts, issue 486): at most this many, one
   // instanced draw for all of them. None at Minimal and Low.
   'weather.dustDevilCount': [0, 0, 2, 3, D, D],
@@ -461,6 +470,7 @@ export const PRESET_IDS: readonly string[] = Object.freeze(Object.keys(PRESET_TA
 const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   // A phone keeps the per-pixel caustics at every level: no extra pass, no extra texture (#1469).
   'water.causticMap': [0, 0, 0, 0, 0, 0],
+  'water.wakeCaustics': [0, 0, 0, 0, 0, 0],
   // A phone keeps its glow worms at every level: a thinner sky, reflected in water from Medium
   // as on a desktop (half the picture is in the water), with less silk.
   'gfx.glowWormShare': [0.2, 0.3, 0.45, 0.6, 0.8, D],
@@ -478,6 +488,9 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'light.plantShadowReach': [50, 50, 50, 50, 75, 75],
   'lava.particleBudget': [180, 480, 720, 1000, 1600, 2400],
   'water.rippleSize': [64, 64, 64, 96, 128, 128],
+  'water.rippleIsotropic': [false, false, false, false, false, false],
+  'water.meniscus': [0, 0, 0, 0, 0, 0],
+  'water.splashSheets': [false, false, false, false, false, false],
   'water.seabedLife': [0, 0, 0.25, 0.35, 0.55, D],
   'fauna.range': [0.35, 0.45, 0.6, 0.8, 1, 1],
   'murmur.birds': [400, 800, 1500, 2500, 4000, 6000],
@@ -511,6 +524,8 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   // On a Pixel 11 Pro with rock filling the picture (issue 898, 24 December 2026) the broken beds cost at least 1.06 ms of
   // GPU time at High and 0.30 ms at Medium. Not measured since each bed term came to be worked out once a pixel.
   'terrain.bedBreakup': [0, 0, 0, 0, D, D],
+  // Keep Mobile Minimal..High lean terrain shaders compile-untouched (#1473).
+  'terrain.snowSunGlints': [0, 0, 0, 0, D, D],
   'sky.atmoRaySteps': [4, 4, 4, 6, 8, 10],
   'sky.viewLut': [1, 1, 1, 1, 0, 0],
   'sky.ionoLayers': [0, 0, 3, 4, 6, 8],

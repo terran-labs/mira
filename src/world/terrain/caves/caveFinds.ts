@@ -4,7 +4,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  attribute, float, mix, positionWorld, sin, vec3,
+  Fn, attribute, float, mix, positionWorld, sin, vec3,
 } from 'three/tsl'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { drain } from '../../../core/sliced'
@@ -21,6 +21,7 @@ import {
 } from './cavernShape'
 import { isSeaCavern } from './seaCaveLayout'
 import type { CavernVolume } from './cavernVolume'
+import { addCaveHeadlight } from './caveHeadlight'
 
 export type FindFamily = 'cluster' | 'geode' | 'slab'
 
@@ -684,7 +685,12 @@ export function createCaveFindMaterial(): THREE.MeshStandardNodeMaterial {
   // Preserve the wall's ambient gradient across the pale ribs and dark roots.
   const reflected = col.mul(layers.mul(1.3).add(3.3)).add(0.64)
     .mul(grain.gain.sub(1).mul(1.65).add(1).clamp(0.5, 1.55))
-  mat.emissiveNode = skipInNormalsPrePass(caveSurfaceMinimumAt(positionWorld).mul(reflected), vec3(0))
+  mat.emissiveNode = skipInNormalsPrePass(Fn(() => {
+    // Where the lamps are no lights in the scene, as on phones: the beam that lights the rock round it (#1513).
+    const lamp = vec3(0).toVar()
+    addCaveHeadlight(lamp, positionWorld)
+    return caveSurfaceMinimumAt(positionWorld).mul(reflected).add(lamp)
+  })(), vec3(0))
   applyCurve(mat)
   return mat
 }
