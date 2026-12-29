@@ -265,7 +265,8 @@ function canyonCity({ m,block,terrace,homes,canopy,court,ground,near }: Kit, cli
     for (let j=0;j<3;j++) {
       const radius = r-6-j*13
       const [x,z] = spin(a,0,radius)
-      if (Math.abs(z)<18 || (Math.abs(z-38)<22 && Math.abs(x)<36)) continue
+      if (Math.abs(z)<18 || (z>0 && Math.abs(x)<19)) continue
+      if (Math.abs(z-38)<22 && Math.abs(x)<36) continue
       const w = radius*0.116
       const y = terrace(x,z,w,13,a,(2-j)*2)
       const floors = 3+(2-j)*4+Math.abs(i)%3
@@ -284,6 +285,8 @@ function canyonCity({ m,block,terrace,homes,canopy,court,ground,near }: Kit, cli
   for (const s of [-1,1]) {
     for (let i=0;i<5;i++) {
       const x = s*(46+13*(i%3)), z = 58+15*Math.floor(i/3)
+      // Leave this bay to the cliff row where the wall flanks the approach.
+      if (Math.abs(Math.atan2(x,z)-cliffAngle)<0.98) continue
       homes(x,terrace(x,z,13,15,0),z,12,14,2+i)
     }
     for (let j=0;j<3;j++) {
@@ -320,12 +323,20 @@ function spokeTown({m,terrace,homes,canopy,court,block,ground,far,sides}: Kit) {
         if (radius === 85) block('soil',x,y-1,z,10.7,2.7,14.3,a)
       }
     }
-    const [x,z] = spin(angle,0,18)
-    if (Math.abs(x)>10 && Math.abs(z)>10) m.addBeam('accent',[x,ground(x,z)-1,z],[0,38,0],1.3)
+    if (i%2 === 0) {
+      const [x,z] = spin(angle+tau/16,0,18)
+      m.addBeam('accent',[x,roadY,z],[x,22,z],1.2,true)
+      m.addBeam('shell',[x,22,z],[0,36,0],1.3)
+    }
   }
   canopy(0,22,0,15,11,true)
   m.addCylinder('shell',0,32,0,5,1.7,height-32,sides)
   const {climb,top} = spiralRoad()
+  // Mark the spiral from below as well as from the driver's seat.
+  for (let i=1;i<climb.points.length;i++) {
+    const underside = ([x,y,z]: Point): Point => [x,y-1.21,z]
+    m.addBeam('glow',underside(climb.points[i-1]),underside(climb.points[i]),0.32)
+  }
   for (let i=32;i<climb.points.length;i+=9) {
     const [x,y,z] = climb.points[i]
     m.addBeam('accent',[0,y-13,0],[x,y-1.35,z],1)
@@ -336,10 +347,11 @@ function spokeTown({m,terrace,homes,canopy,court,block,ground,far,sides}: Kit) {
   m.addCylinder('blossom',0,height,0,1.2,0.4,3,sides)
 }
 
-function outskirts({m,block,ground,terrace,homes,near,far,sides}: Kit) {
+function outskirts({m,block,ground,terrace,homes,near,far,sides}: Kit, cliff?: number) {
   // The entrance and both side approaches stay open all the way into the desert.
   for (let i = 0; i < 16; i++) {
     const a = (i+0.5)*tau/16
+    if (cliff !== undefined && Math.cos(a-cliff)>0.54) continue
     const [x,z] = spin(a,0,122+i%3*12)
     if (Math.abs(x)<41 || Math.abs(z)<41 || ground(x,z)>13 || ground(x,z)<-28) continue
     if (i%3 === 0) {
@@ -372,6 +384,15 @@ function outskirts({m,block,ground,terrace,homes,near,far,sides}: Kit) {
 function lamps({m,ground,far,block}: Kit, plan: SpaceBasePlan) {
   for (const p of plan.primitives) {
     if (p.kind !== 'ramp' || p.points[0][1] === roadY) continue
+    for (let i=1;i<p.points.length;i++) {
+      const [x,y,z] = p.points[i], r = Math.hypot(x,z)
+      if (r<22) continue
+      for (const side of [-1,1]) {
+        const u = x+side*7.1*z/r, v = z-side*7.1*x/r
+        const [a,b,c] = p.points[i-1]
+        m.addBeam('glow',[u,y+0.05,v],[u+(a-x)*0.6,y+0.05+(b-y)*0.6,v+(c-z)*0.6],0.11)
+      }
+    }
     for (let i=2;i<p.points.length-2;i+=4) {
       const [x,y,z] = p.points[i], length = Math.hypot(x,z)
       if (length < 24) continue
@@ -408,7 +429,7 @@ export function colonyStudy(look: ColonyLook, ground: Ground, cliffAngle = Math.
     if (look === 'glass') glassCity(kit)
     if (look === 'canyon') canyonCity(kit,cliffAngle)
     if (look === 'spokes') spokeTown(kit)
-    outskirts(kit)
+    outskirts(kit,look === 'canyon' ? cliffAngle : undefined)
     lamps(kit,plan)
   })
 }
