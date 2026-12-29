@@ -85,9 +85,9 @@ describe('solid Mars rocks', () => {
       scene.traverse(o => {
         const ground = o instanceof THREE.InstancedMesh && o.geometry.getAttribute('marsGround')
         if (!ground) return
-        const rocks = o as THREE.InstancedMesh, bend = rocks.geometry.getAttribute('marsBend'), block = rocks.parent!.position
-        for (let i = 0; i < rocks.count; i++) {
-          rocks.getMatrixAt(i, at); spot.setFromMatrixPosition(at)
+        const mesh = o as THREE.InstancedMesh, bend = mesh.geometry.getAttribute('marsBend'), block = mesh.parent!.position
+        for (let i = 0; i < mesh.count; i++) {
+          mesh.getMatrixAt(i, at); spot.setFromMatrixPosition(at)
           // Round the foot, where the surface uses it.
           for (let a = 0; a < 6; a++) {
             const x = spot.x + Math.cos(a) * 1.5, z = spot.z + Math.sin(a) * 1.5
