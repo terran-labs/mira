@@ -50,7 +50,9 @@ export class EntryWorld {
       && planet === 'alpine'
       && ((seeded && freshAlpineSelection)
         || (!query.has('planet') && !query.has('seed') && seed !== this.page.previews.get(publicRoomFor('alpine')).seed))
-      && params.get('terrain.alpineRelief')?.value === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
+      // An Alpine still to be landed on will be made with today's valley, whatever stands now.
+      && (planet !== currentPlanet().id || seed !== worldSeed.value
+        || params.get('terrain.alpineRelief')?.value === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief'])
     if (seeded || newParallelAlpine) asked = this.ownRoom()
     return { asked, newParallelAlpine }
   }
