@@ -106,6 +106,28 @@ try {
     await page.evaluate(() => { window.mira.shell.openMenu(); window.mira.shell.closeMenu() })
     await page.waitForTimeout(200)
     assert.equal(await page.evaluate(() => document.querySelector('.mira-shell').hasAttribute('data-hud-reveal')), false, `${label}: resuming does not replay the reveal`)
+    // A composited fade can start a frame later than a separate hit-test animation.
+    if (!options.hasTouch) {
+      const taps = await page.evaluate(() => {
+        const root = document.querySelector('.mira-shell'), group = root.querySelector('.hud-accessories')
+        root.setAttribute('data-hud-reveal', '')
+        const hit = () => {
+          const r = group.getBoundingClientRect()
+          return group.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+        }
+        for (const a of group.getAnimations()) {
+          a.currentTime = a.effect.getTiming().delay + (a.animationName === 'hud-reveal' ? 0 : 16)
+        }
+        const hiddenHit = hit(), opacity = +getComputedStyle(group).opacity
+        const fade = group.getAnimations().find(a => a.animationName === 'hud-reveal')
+        const { delay, duration } = fade.effect.getTiming()
+        fade.currentTime = delay + duration / 4
+        const visibleHit = hit()
+        root.removeAttribute('data-hud-reveal')
+        return { hiddenHit, opacity, visibleHit }
+      })
+      assert.deepEqual(taps, { hiddenHit: false, opacity: 0, visibleHit: true }, `${label}: taps follow the fade`)
+    }
     // Sample the fade directly so a slow first frame cannot skip the sideways drift (#1592).
     if (options.hasTouch) {
       await page.emulateMedia({ reducedMotion: 'reduce' })

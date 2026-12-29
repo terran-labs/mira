@@ -1,9 +1,8 @@
 /* The HUD's entry reveal (hudReveal.ts): while the shell carries data-hud-reveal, just after a
    world is entered, each group of the play interface fades up from nothing and slides a short
    way in from its own edge, group by group (--reveal-at), decelerating with no overshoot.
-   Each animation has only a starting keyframe, so it ends on the element's own opacity and
+   Each fade specifies only its starting opacity and position, so it ends on the element's own opacity and
    translate, whatever its rules say then (a focused minimap's .92, the top label's centring).
-   Only opacity and translate animate.
 
    Order, from the moment play begins:
      0  the thumb controls (touch): fade only, from a third, so a control that takes a tap can
@@ -38,14 +37,16 @@
   interactivity: inert;
   z-index: 20 !important;
 }
-/* Keep the whole subtree out of hit testing and Tab order during the delay.
-   CSS leaves the shell's own inert state untouched when the group appears. */
-@keyframes hud-reveal { from { opacity: 0; translate: var(--reveal-from, 0 0); } }
-@keyframes hud-wait { from, to { interactivity: inert; } }
+/* A separate timer can start a frame before the compositor starts the fade.
+   Keep taps and Tab on the fade's clock, including the delay before it starts. */
+@keyframes hud-reveal {
+  from { opacity: 0; translate: var(--reveal-from, 0 0); interactivity: inert; }
+  1% { interactivity: auto; }
+}
 @supports not (interactivity: inert) {
   .mira-shell[data-hud-ready] > :is(.gear-selector, .gear-actions, .hud-accessories, .hud-chat, .hud-help,
     .world-inspector:not(.lobby-settings), .hud-navigation, .shell-minimap, .chat-strip, .focus-hud, .spawn-help) { visibility: hidden; }
-  @keyframes hud-wait { from, to { visibility: hidden; } }
+  @keyframes hud-reveal { from { opacity: 0; translate: var(--reveal-from, 0 0); visibility: hidden; } }
 }
 @keyframes hud-reveal-thumb { from { opacity: .35; } }
 .mira-shell[data-hud-reveal].is-playing :is(
@@ -53,8 +54,7 @@
   .shell-minimap, .chat-strip, .focus-hud .fh-left, .focus-hud .fh-right, .focus-hud > svg, .spawn-help
 ) {
   --reveal-delay: calc(var(--reveal-at, 0) * var(--reveal-step, 110ms));
-  animation: hud-reveal var(--reveal-ms, 750ms) var(--reveal-ease) var(--reveal-delay) backwards,
-    hud-wait 1ms var(--reveal-delay) backwards;
+  animation: hud-reveal var(--reveal-ms, 750ms) var(--reveal-ease) var(--reveal-delay) backwards;
 }
 .mira-shell[data-hud-reveal].is-playing .fh-top { --reveal-at: 1; --reveal-from: -50% calc(-1 * var(--reveal-far)); }
 .mira-shell[data-hud-reveal].is-playing :is(.gear-selector, .hud-accessories, .hud-chat) { --reveal-at: 2; --reveal-from: calc(-1 * var(--reveal-far)) 0; }
