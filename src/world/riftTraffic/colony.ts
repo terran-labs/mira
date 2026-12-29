@@ -2,6 +2,7 @@ import type { Mesh } from 'three/webgpu'
 import type { CoveredWarm, Game } from '../../core/Game'
 import type { HeightSampler } from '../terrain/sampler'
 import { makeFleet } from './fleet'
+import { makeSpaceport } from '../spaceport/index'
 import type { TrafficPlan } from './plan'
 
 export interface ColonySite {
@@ -11,6 +12,7 @@ export interface ColonySite {
 }
 
 export interface ColonyPart {
+  roadHeight?(x: number, z: number, referenceY?: number): number | undefined
   fixedUpdate(dt: number): void
   draw(dt: number): void
   meshes(): Iterable<Mesh>
@@ -22,7 +24,7 @@ export type ColonyBuilder = (site: ColonySite) => ColonyPart
 
 // Register the port and town on their integration branches. This module
 // itself loads only for a world with a graded road and reserved pads.
-const builders: readonly ColonyBuilder[] = []
+const builders: readonly ColonyBuilder[] = [makeSpaceport]
 
 export function together(parts: readonly ColonyPart[]): ColonyPart {
   return {

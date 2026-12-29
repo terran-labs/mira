@@ -16,7 +16,7 @@ import { apron, surface, townLanding, type Pad } from './apron'
 import { canonical, distance, offset, routes, type Point } from './tracks'
 
 export interface TrafficPlan {
-  town: Point
+  town: Pad & { yaw: number }
   port: Pad
   townPad: Pad
   solar: Point
@@ -200,7 +200,8 @@ export function planTraffic(data: TerrainData, sea: number): TrafficPlan | undef
     if (!route) continue
     const pad=townLanding(ground,targets.town,route.points,clearanceBlocked)
     if(!pad||!grade(data,ground,route.points,(x,z)=>occupied(x,z,6)||blocked(x,z,1),port,pad))continue
-    return {town:targets.town,port:port.centre,townPad:pad.centre,solar:canonical(route.solar,size),
+    const town={...targets.town,yaw:route.yaw,y:ground.heightAt(targets.town.x,targets.town.z)}
+    return {town,port:port.centre,townPad:pad.centre,solar:canonical(route.solar,size),
       points:route.points,portStop:route.port,townStop:route.town,rocks}
   }
   function clearanceBlocked(x:number,z:number,r:number) {

@@ -101,24 +101,25 @@ export function routes(ground: HeightSampler, start: Point, town: Point, port: P
       }
     }
     const centre=smooth(result,2)
+    const hub=centre[0]
+    hub.x+=wrapDelta(hub.x,town.x,size)
+    hub.z+=wrapDelta(hub.z,town.z,size)
+    const toe=centre.find(p=>distance(hub,p)>=100)
+    if(!toe) continue
     const axis=townAxis(town)
-    if(axis!==undefined){
-      // The surveyed public town has a fixed 152 m approach ramp.
-      // Follow its centre to the toe, then ease into the natural road.
-      const ux=Math.sin(axis),uz=Math.cos(axis)
-      const hub=centre[0]
-      hub.x+=wrapDelta(hub.x,town.x,size)
-      hub.z+=wrapDelta(hub.z,town.z,size)
-      for(let i=1;i<centre.length;i++){
-        const p=centre[i],d=distance(hub,p)
-        if(d>=232)break
-        const t=Math.max(0,(d-156)/76), blend=t*t*(3-2*t)
-        p.x+=(hub.x+ux*d-p.x)*(1-blend)
-        p.z+=(hub.z+uz*d-p.z)*(1-blend)
-      }
+    const yaw=axis??Math.atan2(toe.x-hub.x,toe.z-hub.z)
+    const ux=Math.sin(yaw),uz=Math.cos(yaw)
+    // Stay on the ramp to its toe, then ease into the natural road.
+    const run=axis===undefined?100:156
+    for(let i=1;i<centre.length;i++){
+      const p=centre[i],d=distance(hub,p)
+      if(d>=run+76)break
+      const t=Math.max(0,(d-run)/76), blend=t*t*(3-2*t)
+      p.x+=(hub.x+ux*d-p.x)*(1-blend)
+      p.z+=(hub.z+uz*d-p.z)*(1-blend)
     }
     const route=circuit(centre)
-    if(separated(route.points,size))return route
+    if(separated(route.points,size))return {...route,yaw}
   }
 }
 
