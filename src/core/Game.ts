@@ -2709,9 +2709,10 @@ export class Game {
       }
       progress?.('Compiling graphics pipelines')
       let computing = true
+      const computeStart = performance.now()
       const stopDrawing = this.waitDraws ? this.drawBuiltWorld(batch, signal, () => !computing) : undefined
       try {
-        const [batchOk] = await Promise.all([wait(batch.ready()), runCpuWarm(true).finally(() => { computing = false })])
+        const [batchOk] = await Promise.all([wait(batch.ready()), runCpuWarm(true).finally(() => { computing = false; markPhase('cpu warm', computeStart, true) })])
         if (!batchOk) recordEntryWarmIssue('Pipeline compilation failed')
       } finally { stopDrawing?.() }
       recordEntryStep('pipeline wait')
