@@ -27,7 +27,7 @@ function print(path: Journey, t: number, foot: T.Vector3, scale: number, out: Tr
 
 /** Reconstruct the last and next footprints directly from the room clock.
  * A turning foot has a fixed yaw in the world for the whole stance as well. */
-export function poseFan(fan: Fan, ground: Ground, path: Journey, seconds: number, phase: number, raised: number, look: number) {
+export function poseFan(fan: Fan, ground: Ground, path: Journey, seconds: number, phase: number, raised: number, look: number, rest = 0) {
   path(seconds,centre)
   const { x,z,angle } = centre
   const c = cos(angle), s = sin(angle), y = ground(x,z)
@@ -43,7 +43,7 @@ export function poseFan(fan: Fan, ground: Ground, path: Journey, seconds: number
   const scale = frame.scale.x
   root.position.set(x,y,z)
   root.rotation.y = -angle
-  hips.position.y = .464 - .244*sin(slope) - .034*raised - .012*weight*cos(beat*4*PI)
+  hips.position.y = .464 - .2*rest - .244*sin(slope) - .034*raised - .012*weight*cos(beat*4*PI)
   hips.position.z = .028*weight*sin(beat*2*PI)+.012*(1-weight)*(1-raised)*sin(seconds*.94+phase*9)
   hips.rotation.set(roll,0,slope-.065*raised,'ZXY')
   ribs.rotation.z = .018*breath - .076*raised
@@ -54,7 +54,7 @@ export function poseFan(fan: Fan, ground: Ground, path: Journey, seconds: number
   fan.blink(smooth(cos(seconds*1.43 + phase*6),.993,1))
   for (let i=0; i<2; i++) {
     fan.ears[i].rotation.z = .072*sin(seconds*2.3 + phase*5 + i) - .18*raised
-    fan.arms[i].touch()
+    fan.arms[i].touch(rest)
   }
   for (let i=0; i<4; i++) {
     const l = fan.legs[i]
@@ -78,7 +78,7 @@ export function poseFan(fan: Fan, ground: Ground, path: Journey, seconds: number
     ahead.set(cos(yaw),0,sin(yaw))
     padTurn(up,ahead,goal.turn)
     goal.at.set((px-x)*c+(pz-z)*s,ground(px,pz)+lift-y,(pz-z)*c-(px-x)*s).divideScalar(scale)
-    goal.pole.set(l.fore ? -.36 : .36,.24,l.side)
+    goal.pole.set(l.fore ? -.36 : .36,.24+.46*rest,l.side)
     solveLimb(l.joints,frame,l.spec,goal)
   }
 }

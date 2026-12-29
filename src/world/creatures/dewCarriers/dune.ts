@@ -38,13 +38,13 @@ export function* dunes({ data,sampler,clear,stillWater,liquidHeightAt }: Land): 
   const wind = Math.abs(layout.windX)>Math.abs(layout.windZ) ? 0 : Math.PI/2
   const choices: { site:Dune; score:number }[] = []
   const snap = (x: number) => Math.round((wrapCoord(x,size)+size/2)/cell)*cell-size/2
-  for (let i=0; i<1400; i++) {
+  for (let i=0; i<2600; i++) {
     if (i%32===0) yield
     const a = i*2.399963, r = (lava.lake?.radius ?? 0) + 45 + rand()*Math.min(size*.42,520)
     const x = snap(oasis.x+r*Math.cos(a)), z = snap(oasis.z+r*Math.sin(a))
     if (Math.max(Math.abs(x),Math.abs(z))>size/2-24) continue
     const ax = wrapDelta(x,oasis.x,size), az = wrapDelta(z,oasis.z,size)
-    const direction = wind+(rand()-.5)*.64
+    const direction = i%2 ? wind : wind+(rand()-.5)*.64
     const side = ax*Math.cos(direction)+az*Math.sin(direction)>0 ? 1 : -1
     const dx = side*Math.cos(direction), dz = side*Math.sin(direction)
     if (ax*dx+az*dz < .31*Math.hypot(ax,az)) continue
@@ -57,11 +57,20 @@ export function* dunes({ data,sampler,clear,stillWater,liquidHeightAt }: Land): 
     if (!discs.every(([a,b,r]) => sampleGrid(data,data.roadDist,a,b)>ROAD_FLAT_HALF+r+cell &&
         !built.overlaps(a,b,r) && clear?.(a,b,r)!==false && height(a,b)>water(a,b)+1)) continue
     yield
-    let grade = 0, uneven = 0, skyline = 0, floor = 0
+    let grade = 0, uneven = 0, skyline = 0, floor = 0, lip = 0
+    const eye = h(0,18)+1.5
     for (const u of [-4,-2,0,2,4]) {
       const crown = h(u,0)
       uneven = Math.max(uneven,Math.abs(crown-y),h(u,-3)-crown,h(u,3)-crown)
-      for (const d of [7,14,25,45,80,140]) skyline = Math.max(skyline,(h(u,-d)-crown)/d)
+      // Continue a driver's ray past each place, including the two
+      // outermost. A bare centre can conceal half a line behind sand.
+      const rise = (crown-eye)/18
+      for (const d of [5,10,18,30,48,72,100,140,190,260,340]) {
+        skyline = Math.max(skyline,(h(u*(1+d/18),-d)-crown)/d-rise)
+      }
+      for (let d=1; d<18; d++) {
+        lip = Math.max(lip,h(u*(1-d/18),d)-(crown-d*rise))
+      }
       let last = crown
       for (let v=2; v<=FOOT+2; v+=2) {
         const p = across(site,u,v), now = h(u,v)
@@ -71,7 +80,7 @@ export function* dunes({ data,sampler,clear,stillWater,liquidHeightAt }: Land): 
       }
     }
     if (grade>.43 || uneven>.65 || floor>.32) continue
-    const score = Math.min(fall,3.2) - uneven*2 - 14*skyline - floor*3 - grade - r*.001
+    const score = Math.min(fall,3.4) - uneven*2 - 35*skyline - 13*lip - floor*4 - grade - r*.0005
     choices.push({site,score})
   }
   const ranked: Dune[] = []

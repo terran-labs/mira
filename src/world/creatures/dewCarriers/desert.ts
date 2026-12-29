@@ -26,8 +26,9 @@ function* gather(made: { drop:()=>void }, ctx: WorldFaunaContext): Generator<Sli
   const home = rankedHome(ctx,choices,duneGrounds)
   const { game,data:{ size,seed } } = ctx
   const ground = (x: number,z: number) => ctx.sampler.heightAt(x,z)
+  const drawn = (x: number,z: number) => ctx.drawnGround?.heightAt(x,z) ?? ground(x,z)
   const mobile = resolvedQualityProfile()==='mobile'
-  const set = yield* fanSteps(game.scene,ground,mobile,seed,COUNT)
+  const set = yield* fanSteps(game.scene,drawn,mobile,seed,COUNT)
   const { top,batch,fans } = set
   const drop = [set.dispose]
   let disposed = false
@@ -108,7 +109,7 @@ function* gather(made: { drop:()=>void }, ctx: WorldFaunaContext): Generator<Sli
       fan.root.visible = metric<reach
       if (!fan.root.visible) continue
       fan.root.userData.level = detail.step(i,metric/m.scale,Math.max(0,dt),reaches)
-      poseFan(fan,ground,m.path,shown,m.phase,m.raised,m.look)
+      poseFan(fan,drawn,m.path,shown,m.phase,m.raised,m.look,m.rest)
     }
     guards.update(Math.max(0,dt),seconds,cars,top.position)
     batch.sync(detail)

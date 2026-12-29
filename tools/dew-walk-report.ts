@@ -44,7 +44,7 @@ for (const parked of [false,true]) for (const fps of [20,30,60]) {
     for (let i=0;i<COUNT;i++) {
       const fan = set.fans[i], m=group.line[i], old=before[i]
       fan.frame.scale.setScalar(m.scale*FAN_SCALE)
-      poseFan(fan,ground,m.path,now,m.phase,m.raised,m.look)
+      poseFan(fan,ground,m.path,now,m.phase,m.raised,m.look,m.rest)
       fan.root.updateMatrixWorld(true)
       if (n) maxSpeed=Math.max(maxSpeed,fps*Math.hypot(m.x-old.x,m.z-old.z))
       old.x=m.x

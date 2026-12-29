@@ -41,8 +41,10 @@ export function procession(site: Dune, seed: number) {
     out.z = site.z+site.dz*v+site.dx*u
     out.angle = down+angle
   }
+  const pair = 1+Math.floor(random()*(COUNT-3))
   return Array.from({ length:COUNT },(_,i) => {
-    const crest = gap*((COUNT-1)/2-i)+(random()-.5)*.17
+    const cluster = i===pair ? -.21 : i===pair+1 ? .21 : (random()-.5)*.32
+    const crest = gap*((COUNT-1)/2-i)+cluster
     const rest = foot+ring*(.12+.78*(COUNT-1-i)+(random()-.5)*.12)
     const face = .7+random()*.54
     const phase = random(), scale = .88+.21*random()

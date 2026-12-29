@@ -19,7 +19,9 @@ try {
   page.on('pageerror', e => { errors.push(e.message); console.error(e.message) })
   page.on('console', m => { if (m.type()==='error') console.log(m.text().slice(0,350)) })
   if (phone) await page.addInitScript(() => localStorage.setItem('mira.graphics.profile','1'))
-  await page.goto(base+'?world=desert.8021&autoplay=1&vehicle=buggy&gfx=4&daydream=0&room=fan'+Date.now().toString(36),
+  const worlds=[]
+  for (const seed of mode==='grey' ? [8021,558900,7,17] : [8021]) {
+  await page.goto(base+'?world=desert.'+seed+'&autoplay=1&vehicle=buggy&gfx=4&daydream=0&room=fan'+Date.now().toString(36),
     {waitUntil:'commit',timeout:120000})
   await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning,null,{timeout:240000})
   const setup = await page.evaluate(async ([phone,mode]) => {
@@ -67,11 +69,16 @@ try {
       s.player.teleport(new V(pos.x,ground(pos.x,pos.z)+1,pos.z),Math.atan2(site.dx,site.dz))
     }
     if(mode==='map') {
-      park(-terrain.data.size*.17,0)
+      park(-terrain.data.size*.115,0)
       const map=s.shell.minimap
+      const draw=map.drawWildlife.bind(map)
+      map.drawWildlife=(ctx,kind,at,m,fade)=>{
+        if(kind==='dew-carriers') window.realMark={...at,m,fade,width:map.width}
+        return draw(ctx,kind,at,m,fade)
+      }
       const key=document.createElement('canvas')
       key.width=700;key.height=104
-      key.style.cssText='position:fixed;left:12px;bottom:8px;width:350px;height:52px;z-index:200000;background:#17212bed;border-radius:12px;pointer-events:none'
+      key.style.cssText='position:fixed;left:210px;bottom:8px;width:350px;height:52px;z-index:200000;background:#17212bed;border-radius:12px;pointer-events:none'
       const ctx=key.getContext('2d')
       ctx.scale(2,2)
       ctx.textAlign='center'
@@ -106,7 +113,7 @@ try {
     window.fanSeen=()=>{
       const c=game.camera, drawing=meshes.filter(m=>m.visible)
       const found=s.shell.guide.find('dew carriers').find(f=>f.live==='dew-carriers')
-      return {actual:c.position.toArray(), fov:c.fov, level:game.quality.governor.level,
+      return {map:window.realMark,actual:c.position.toArray(), fov:c.fov, level:game.quality.governor.level,
         draws:drawing.length,triangles:drawing.reduce((a,m)=>a+m.geometry.index.count/3,0),
         actors:fans.map(f=>[...f.position.toArray(),f.userData.level,+f.visible]),
         guide:found && [found.name,found.activity?.(),found.x,found.z]}
@@ -114,12 +121,11 @@ try {
     return {profile,site,seed:terrain.data.seed,rise,day,count:fans.length}
   },[phone,mode])
   console.log(setup)
+  worlds.push(setup)
   const takes = mode==='grey' ? [
-    ['crest',-6,-.4,12,1.12,22],
-    ['approach',-6,-1,18,1.6,43],
-    ['low',-6,-.45,9.5,.6,25],
-    ['angled',-6,3.1,10.5,.72,24],
-    ['circle',setup.day*.25,-5.6,16,1.52,23,0,14],
+    ['approach-'+seed,-6,0,18,1.5,43],
+    ['crest-'+seed,-6,0,13,1.25,21],
+    ...(seed===8021 ? [['circle',setup.day*.25,-5.6,16,2.15,24,0,14]] : []),
   ] : mode==='map' ? [
     ['map',-6,-1,11,1,26],
     ['search',setup.day*.25,-5.5,16,1.5,24,0,14],
@@ -150,6 +156,7 @@ try {
     report.push({...frame,...pose})
     console.log(name,pose.triangles,pose.guide)
   }
-  await writeFile(out+'/frames.json',JSON.stringify({setup,report,errors},null,2))
+  await writeFile(out+'/frames.json',JSON.stringify({worlds,report,errors},null,2))
+  }
   if (errors.length || report.some(p=>!p.draws || !p.guide)) throw Error('Missing family, Search result or browser error '+errors.join('\n'))
 } finally { await browser.close() }

@@ -60,10 +60,17 @@ function arm(frame: T.Group, chest: T.Group, shell: T.Group, side: number) {
   const pad = rest.clone().sub(heel)
   const spec = { upper:.276, lower:.364, fore:true }
   const goal = { at:V(), turn:new T.Quaternion(), pole:V(.83,-.67,side*.98), pad }
-  const origin = V()
-  function touch() {
+  const origin = V(), folded = new T.Quaternion().setFromAxisAngle(V(0,0,1),-1.91)
+  const lap = V()
+  function touch(relax = 0) {
     placeOf(shell,frame,origin,goal.turn)
     goal.at.copy(rest).applyQuaternion(goal.turn).add(origin)
+    goal.pole.set(.83-1.38*relax,-.67+1.02*relax,side*.98)
+    if (relax>0) {
+      goal.at.lerp(lap.set(.74,origin.y-.065,side*.37),relax)
+      goal.at.z += side*.17*Math.sin(relax*Math.PI)
+      goal.turn.slerp(folded,relax)
+    }
     return solveLimb(palm,frame,spec,goal)
   }
   touch()

@@ -70,6 +70,7 @@ export function walkingLine(site: Dune, seed: number, size: number, ground: Grou
   }
   const line = tracks.map((track,i) => {
     const { crest,rest,scale,phase } = track
+    const seat = (i*3 + (seed>>>0))%COUNT
     const length = rest-crest
     const start = 22 + i*.58 + phase*.4
     const end = start+length/speed+1
@@ -83,7 +84,7 @@ export function walkingLine(site: Dune, seed: number, size: number, ground: Grou
 
     const p = { x:0, z:0, angle:0 }
     const detour = { ...p }
-    const member = { ...p, y:0, scale, phase, raised:0, look:0, path,
+    const member = { ...p, y:0, scale, phase, raised:0, look:0, rest:0, path,
       shiftX:0, shiftZ:0, vx:0, vz:0,
       update(dt: number, cars: readonly WorldPerson[]) {
         route(elapsed,p)
@@ -128,6 +129,10 @@ export function walkingLine(site: Dune, seed: number, size: number, ground: Grou
         member.vz = dt>0 && k<1 ? mz*k/dt : 0
         member.look += (look-member.look)*(dt<0 ? 1 : 1-Math.exp(-dt*3.8))
         member.raised = 1-smooth(abs(elapsed),start-6,start-3)
+        // Two or three neighbours take their weight off their feet.
+        // Everybody rises before the first one turns for the climb.
+        const quiet = (at+seat*18)%(COUNT*18)
+        member.rest = smooth(abs(elapsed),99,104)*smooth(quiet,0,4)*(1-smooth(quiet,45,49))
         path(at,member)
         member.y = ground(member.x,member.z)+.28*scale
       },
