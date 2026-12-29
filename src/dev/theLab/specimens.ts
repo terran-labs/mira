@@ -161,6 +161,7 @@ function plasma(): Model {
   }
 }
 export const exhibits: Exhibit[] = [
+  { id: 'harvestman', label: 'Harvestman', category: 'NPCs', single: true, build: async () => (await import('./harvestman/lantern')).lantern() },
   { id: 'harvestman-study', label: 'Harvestman footfalls', category: 'NPCs', single: true, build: async () => (await import('./harvestman')).crossing() },
   { id: 'grotto', label: 'Grotto mushroom', category: 'Vegetation', build: mushroom },
   { id: 'wildflowers', label: 'Daisy tuft', category: 'Vegetation', build: (look) => flower(look, false) },
