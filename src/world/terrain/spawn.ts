@@ -286,15 +286,17 @@ const baseApproach = ({ data }: HeightSampler) => {
 export const arrivalGroundOf = (sampler: HeightSampler): { readonly x: number; readonly z: number } =>
   baseApproach(sampler) ?? sampler.data.layout.spawns[0] ?? { x: 0, z: 0 }
 
-const standing = new WeakMap<HeightSampler['data'], readonly Standing[]>()
+const standing = new WeakMap<HeightSampler['data'], { x: number; y: number; z: number; yaw: number; parts: readonly Standing[] }>()
 
-/** Everything solid of the base a world is entered beside, in the world. */
+/**
+ * Everything solid of the base a world is entered beside, in the world. No brush stroke moves that base, but each brings new data: read
+ * once for the world as it was made, or every stroke held the picture to read it again (#1557).
+ */
 export function baseParts({ data }: HeightSampler): readonly Standing[] {
-  let parts = standing.get(data)
-  if (!parts) {
-    const { x, y, z, yaw, plan } = data.spaceBases![0], c = Math.cos(yaw), s = Math.sin(yaw)
-    standing.set(data, parts = plan ? standingParts(plan, (u, v) => [x + u * c + v * s, z - u * s + v * c], y) : [])
-  }
+  const { x, y, z, yaw, plan } = data.spaceBases![0], world = data.made ?? data, had = standing.get(world)
+  if (had && had.x === x && had.y === y && had.z === z && had.yaw === yaw) return had.parts
+  const c = Math.cos(yaw), s = Math.sin(yaw), parts = plan ? standingParts(plan, (u, v) => [x + u * c + v * s, z - u * s + v * c], y) : []
+  standing.set(world, { x, y, z, yaw, parts })
   return parts
 }
 
@@ -312,7 +314,8 @@ function baseHeading(sampler: HeightSampler, { x, z, heading, terrace }: { x: nu
 }
 
 type Places = readonly { readonly x: number; readonly z: number }[]
-const ordered = new WeakMap<HeightSampler['data'], { heading: number; places: Places }>()
+/** By the base's parts, which stand for the world and the place: a stroke that leaves the landing its height and its view leaves these. */
+const ordered = new WeakMap<readonly Standing[], { heading: number; y: number; places: Places }>()
 
 /**
  * The clear places round the arrival in a world entered beside its base, the arrival itself first. The first who join
@@ -322,9 +325,9 @@ const ordered = new WeakMap<HeightSampler['data'], { heading: number; places: Pl
 export function arrivalPlacesOf(sampler: HeightSampler): Places | undefined {
   const approach = baseApproach(sampler)
   if (!approach) return undefined
-  const heading = baseHeading(sampler, approach), known = ordered.get(sampler.data)
-  if (known?.heading === heading) return known.places
-  const dx = Math.sin(heading), dz = Math.cos(heading), y = sampler.heightAt(approach.x, approach.z), parts = baseParts(sampler)
+  const heading = baseHeading(sampler, approach), y = sampler.heightAt(approach.x, approach.z), parts = baseParts(sampler), known = ordered.get(parts)
+  if (known?.heading === heading && known.y === y) return known.places
+  const dx = Math.sin(heading), dz = Math.cos(heading)
   const [first, ...rest] = approach.spots
   const inView = (from: { x: number; z: number }, { x, z }: { x: number; z: number }, spare = 0) => {
     const u = x - from.x, v = z - from.z, ahead = -(u * dx + v * dz)
@@ -334,7 +337,7 @@ export function arrivalPlacesOf(sampler: HeightSampler): Places | undefined {
   const cost = rest.map(({ x, z }) => (inTheWay(parts, { x, y, z }, dx, dz, 1) ? 4 : 0)
     + (parts.some(p => inView({ x, z }, p)) ? 2 : 0) + (inView(first, { x, z }, 2) ? 1 : 0))
   const places = [first, ...rest.map((_, i) => i).sort((i, j) => cost[i] - cost[j] || i - j).map(i => rest[i])]
-  ordered.set(sampler.data, { heading, places })
+  ordered.set(parts, { heading, y, places })
   return places
 }
 

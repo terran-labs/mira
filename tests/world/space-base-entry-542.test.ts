@@ -18,8 +18,9 @@ import { lobbyOrbitPlanets, planetById } from '../../src/world/planetRecipes'
 import { arrivalViewCone } from '../../src/world/terrain/arrivalView'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
+import { SCULPT } from '../../src/world/terrain/sculpt'
 import {
-  arrivalPlacesOf, materializationPointOf, resolveMaterializationSpot, spawnPointAt, type MaterializationOccupant,
+  arrivalPlacesOf, baseParts, materializationPointOf, resolveMaterializationSpot, spawnPointAt, type MaterializationOccupant,
 } from '../../src/world/terrain/spawn'
 import { wrapDistance } from '../../shared/wrap'
 import { cleanRecipeId } from '../../shared/recipes'
@@ -291,6 +292,28 @@ it.each(views)('faces open country, with the base beside or behind: $0.label, se
       expect(Math.abs(on(k + 4) - on(k)) / 4, `grade ${k} m from the landing`).toBeLessThan(MAX_DRIVABLE_RAMP_TAN + 0.05)
     }
   } finally { bases.dispose(); world.free() }
+})
+
+// Every stroke read each solid part of the base again, to say where the next friend lands: a stop of the picture on a phone (#1557).
+it('reads the base beside the arrival once, however often the ground is shaped, and still turns from a new hill', () => {
+  const recipe = planetById('ice')!, settings = settingsForRecipe(recipe), seed = canonicalSeed(cleanRecipeId(recipe.id)!)
+  const plain = generateTerrain(seed, settings), before = new HeightSampler(plain), parts = baseParts(before)
+  const { x, z, heading } = materializationPointOf(before)
+  expect(parts.length).toBeGreaterThan(20)
+  const shaped = (d: number, made = plain) => {
+    const stroke = { t: SCULPT.raise, x: x - Math.sin(heading) * d, z: z - Math.cos(heading) * d, r: 40, a: 60 }
+    return new HeightSampler(Object.assign(generateTerrain(seed, settings, { sculpt: [stroke] }), { made }))
+  }
+  const far = shaped(900)
+  expect(baseParts(far)).toBe(parts)
+  expect(arrivalPlacesOf(far)).toEqual(arrivalPlacesOf(before))
+  // A hill in front of the arrival: the answer of somebody who enters this world only now.
+  const near = shaped(90), fresh = shaped(90, structuredClone(plain))
+  expect(baseParts(near)).toBe(parts)
+  expect(materializationPointOf(near).heading, 'turned from the hill').not.toBeCloseTo(heading, 1)
+  expect(materializationPointOf(near)).toEqual(materializationPointOf(fresh))
+  expect(arrivalPlacesOf(near)).toEqual(arrivalPlacesOf(fresh))
+  expect(arrivalPlacesOf(before), 'and the made world keeps its own').toEqual(arrivalPlacesOf(far))
 })
 
 // A world of islands set you down behind the crest of the beach, with no water in sight whichever way you turned (#1251).
