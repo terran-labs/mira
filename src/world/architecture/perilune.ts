@@ -104,6 +104,27 @@ function loopArch(m: Builder, rows: Section[], lod: SpaceBaseLod) {
   }
 }
 
+/** The high lane shares its inner edge with the main banking. Keep the
+ * amber outside line visible even when the truss details drop away. */
+function drawOuterLane(m: Builder, rows: Section[], lod: SpaceBaseLod) {
+  const stride = [1, 1, 2, 4][lod]
+  for (let i = 1; i < rows.length; i++) {
+    const a = rows[i-1].rim, b = rows[i].rim
+    if (!a || !b) continue
+    for (let j = stride; j < a.length; j += stride) {
+      const p = a[j], q = a[j-stride], r = b[j-stride], s = b[j]
+      const paint = j === a.length-1 ? 'accent' : 'deck'
+      m.addTri(paint, p.centre, q.centre, r.centre, false, [p.up, q.up, r.up])
+      m.addTri(paint, p.centre, r.centre, s.centre, false, [p.up, r.up, s.up])
+      m.addQuad('trim', offset(q, 0, -1.05), offset(p, 0, -1.05),
+        offset(s, 0, -1.05), offset(r, 0, -1.05))
+    }
+    if (lod < 2 && i%8 === 4) {
+      m.addBeam('shell', offset(a[0], 4, -1.3), offset(a[7], 0, -1.12), .48)
+    }
+  }
+}
+
 /** Sweep an edged box girder. Paint bands replace the deck where they run,
  * so markings follow the bank and the raised shoulders. */
 function drawRibbon(m: Builder, road: Ribbon, lod: SpaceBaseLod, ground: Ground) {
@@ -114,9 +135,14 @@ function drawRibbon(m: Builder, road: Ribbon, lod: SpaceBaseLod, ground: Ground)
   const edge = half - 1.1
   const stride = [1, 2, 4, 8][lod]
   const rowsToDraw = rows.filter((_, i) => i % stride === 0 || i === rows.length-1)
-  function strip(role: ArchMaterialRole, left: number, h1: number, right: number, h2: number, smooth = false) {
-    const point = (r: Section, side: number, height: number) =>
-      offset(r, loop && Math.abs(side) === half*flatFraction ? side*r.half/half : side + Math.sign(side)*(r.half-half), height)
+  if (rows[0].rim) drawOuterLane(m, rowsToDraw, lod)
+  function strip(role: ArchMaterialRole, left: number, h1: number, right: number, h2: number, smooth = false, outer = false) {
+    const point = (r: Section, side: number, height: number) => {
+      const rim = outer && r.rim?.at(-1)
+      if (rim) return offset(rim, side+half, height)
+      const at = loop && Math.abs(side) === half*flatFraction ? side*r.half/half : side + Math.sign(side)*(r.half-half)
+      return offset(r, at, height)
+    }
     let a = point(rowsToDraw[0], left, h1), b = point(rowsToDraw[0], right, h2)
     for (let i = 1; i < rowsToDraw.length; i++) {
       const r = rowsToDraw[i], prev = rowsToDraw[i-1]
@@ -133,7 +159,7 @@ function drawRibbon(m: Builder, road: Ribbon, lod: SpaceBaseLod, ground: Ground)
     const l = side*edge, h = side*half
     const ribbon = (role: ArchMaterialRole, a: number, b: number, c: number, d: number, top = false) => {
       if (side > 0) strip(role, a, b, c, d, top)
-      else strip(role, c, d, a, b, top)
+      else strip(role, c, d, a, b, top, !top && (a < h || c < h))
     }
     if (loop) ribbon('deck', side*flat, 0, l, 0)
     ribbon(jump || loop ? 'accent' : 'shell', l, 0, h, 0, !loop)

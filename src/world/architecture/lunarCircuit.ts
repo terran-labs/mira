@@ -7,6 +7,7 @@ export interface Section {
   half: number
   /** Height above the flat central lane at either edge. */
   shoulder?: number
+  rim?: Section[]
 }
 export interface Ribbon {
   id: string
@@ -103,6 +104,30 @@ function bend(x: number, z: number, dir: number, radius: number): Section[] {
   })
 }
 
+/** Fast traffic climbs the outer lane. Sweep a rising lip continuously
+ * across the apex and spread it onto the return straight. Profile stations
+ * run from the white seam to the outside fascia. */
+function outerLane(bend: Section[], straight: Section[]) {
+  const last = bend.length - 1
+  const rows = [...bend, ...straight.slice(1, 45)]
+  rows.forEach((r, i) => {
+    const angle = Math.PI * Math.min(1, i/last)
+    const c = Math.cos(angle), s = Math.sin(angle)
+    const extra = 28*RAD * Math.min(1, i/30, Math.max(0, (last-i)/65))
+    const width = 24 * Math.min(1, i/16, (rows.length-1-i)/44)
+    const roll = Math.asin(-r.right[1])
+    let centre = offset(r, -r.half)
+    r.rim = [{ centre, right: r.right, up: r.up, half: 0 }]
+    for (let j = 1; j <= 8; j++) {
+      const a = roll + extra * Math.min(1, (j-.5)/4)
+      const h = Math.cos(a), v = Math.sin(a)
+      const right: Point = [h*c, -v, h*s]
+      centre = [centre[0]-right[0]*width/8, centre[1]+v*width/8, centre[2]-right[2]*width/8]
+      r.rim.push({ centre, right, up: [v*c, h, v*s], half: 0 })
+    }
+  })
+}
+
 /** The lip ends tangent to the last eight metres. Short shots land on the
  * apron below, with no vertical face to strike on the far side of a gap. */
 function takeoff(x: number, angle: number, radius: number): Section[] {
@@ -134,6 +159,7 @@ export function lunarCircuit(ground: Ground): Ribbon[] {
       ({ ...r, half: bankHalf + 8*smooth(Math.max(0, 1-i/40)), right: [-1,0,0] })), pier: 12 },
     { id: 'south', rows: bend(back/2, end, -1, back/2), pier: 24 },
   ]
+  outerLane(roads[3].rows, roads[4].rows)
   for (const { x, degrees, radius } of jumps) {
     roads.push({ id: 'jump' + degrees, rows: takeoff(x, degrees*RAD, radius), pier: 16 })
     const apron = straight(x, lip + 1, landingEnd, 152, 14)
@@ -186,12 +212,21 @@ export function roadMesh(roads: readonly Ribbon[]) {
     // tracks along a lengthwise seam. The two wings carry the shoulders.
     const sides = id === 'loop' ? [-1, -flatFraction, flatFraction, 1]
       : ['north', 'south', 'return', 'approach', 'exit'].includes(id) ? bank : [-1, 1]
-    let prev: number[] = []
+    let prev: number[] = [], outer: number[] = []
     for (const r of rows) {
       const curr: number[] = []
       for (let j = 0; j < sides.length; j++) {
         curr.push(vertex(offset(r, r.half * sides[j])))
         if (prev.length && j > 0) indices.push(prev[j-1], prev[j], curr[j], prev[j-1], curr[j], curr[j-1])
+      }
+      if (r.rim) {
+        const next = r.rim.map(p => vertex(p.centre))
+        for (let j = 1; outer.length && j < next.length; j++) {
+          // One triangle at the tapered ends, two everywhere else.
+          if (outer[j] !== outer[j-1]) indices.push(outer[j], outer[j-1], next[j-1])
+          if (next[j] !== next[j-1]) indices.push(outer[j], next[j-1], next[j])
+        }
+        outer = next
       }
       prev = curr
     }

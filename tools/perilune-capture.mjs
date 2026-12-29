@@ -37,7 +37,7 @@ async function run(line) {
   })
   try {
     const url = new URL(base)
-    const name = line === 'loop' || phone ? 'perilune' : 'perilune-' + line
+    const name = line === 'loop' || line === 'link' || phone ? 'perilune' : 'perilune-' + line
     url.search = new URLSearchParams({ autoplay: 1, capture: 1, planet: 'moon', vehicle: 'buggy',
       seed: 42, meet: name, gfx: phone ? 2 : 4, daydream: 0, time: 10, room: 'perilune' + Date.now() })
     await page.goto(url.href)
@@ -130,30 +130,37 @@ async function run(line) {
     const jump = ['low','medium','steep'].includes(line)
     const throttle = 1
     if (!phone) await page.keyboard.down('w')
-    const centre = start.x + 120
+    const centre = (line === 'link' ? 30.05 : start.x) + 120
+    let linked = false
     const once = async (id, ...args) => {
       if (fired.has(id)) return
       fired.add(id)
       await shot(id, ...args)
     }
     let inverted = false, cleared = false, airborne = false, landedAt
-    for (let i=0; i<550; i++) {
-      const a = await page.evaluate(({phone, line, centre}) => {
+    for (let i=0; i<850; i++) {
+      const a = await page.evaluate(({phone, line, centre, linked}) => {
         const s = window.mira, input = s.game.input.external
         const p = window.sample()
         if (phone) input.y = 1
-        if (line === 'bank' && (p.z < -200 || p.x > centre)) {
+        if (linked || line === 'bank' && (p.z < -200 || p.x > centre)) {
           const dx = p.x-centre, dz = p.z+208
           const v = s.player.body.linvel()
           const radius = Math.hypot(dx,dz), radial = (dx*v.x+dz*v.z)/radius
           const exiting = dx > 0 && dz > 0
           const turn = .173 + .035*(radius-120) + .08*radial
-          input.x = Math.min(1,Math.max(-1,exiting ? .035*(dx-120)+.08*v.x : turn))
+          let steer = exiting ? .035*(dx-120)+.08*v.x : turn
+          if (linked) {
+            // A driver can line up on the straight before turning in.
+            steer = dz > 38 && dx < 0 ? (-120-dx)*.012-v.x*.027
+              : exiting ? .02*(dx-120)+.035*v.x : .3+.015*(radius-120)+.03*radial
+          }
+          input.x = Math.min(1,Math.max(-1,steer))
         }
-        s.capture.step(80)
+        s.capture.step(linked ? 60 : 80)
         return window.sample()
-      }, { phone, line, centre })
-      if (a.y < (line === 'bank' ? -21 : line === 'medium' ? -11 : line === 'low' ? -6 : -2) || a.sequence !== start.sequence) break
+      }, { phone, line, centre, linked })
+      if (a.y < (linked || line === 'bank' ? -21 : line === 'medium' ? -11 : line === 'low' ? -6 : -2) || a.sequence !== start.sequence) break
       if (jump) {
         if (a.z < 72 && !a.wheels) airborne = true
         if (airborne && a.vy < 1 && !a.wheels) {
@@ -170,6 +177,12 @@ async function run(line) {
           cleared = Math.abs(a.x-start.x)<13 && a.z > -532 && a.up > .85 && a.y > (line === 'medium' ? -11 : line === 'low' ? -6 : -1)
           break
         }
+      } else if (linked) {
+        if (a.x>centre && a.wheels) await once('link-apex', [a.x-16,a.y+6,a.z+12], [a.x+3,a.y,a.z], 50)
+        if ((a.x>centre+60 && a.z > -195) || a.z < -375 || a.y > 50) {
+          cleared = fired.has('link-apex') && a.wheels>0 && Math.abs(a.x-centre-120)<42 && a.up>.94
+          break
+        }
       } else if (line === 'bank') {
         if (Math.abs(a.bank) > .73 && a.wheels) {
           await once('bank')
@@ -183,14 +196,15 @@ async function run(line) {
       } else {
         if (a.loop && a.up < -.93 && a.wheels >= 2 && a.y > 99 && Math.abs(a.z)<10) {
           inverted = true
-          await once(phone ? 'phone-crown' : 'chase')
-          if (!phone) {
-            await once('crown',[a.x-9,a.y-3,a.z-6],[a.x,a.y,a.z+1],36)
+          if (line !== 'link') await once(phone ? 'phone-crown' : 'chase')
+          if (line === 'loop') {
+            await once('crown',[a.x+10,a.y-4,a.z-5],[a.x,a.y,a.z+1],36)
             await once('crown-wide',[a.x+22,a.y-6,a.z-7],[a.x,a.y-6,a.z],41)
           }
         }
         if (a.z < -100 && !a.loop) break
         if (inverted && a.up>.98 && a.z < -55 && a.wheels >= 2 && !a.loop && Math.abs(a.x-30)<16) {
+          if (line === 'link') { linked = true; continue }
           cleared = true
           if (!phone) await once('exit')
           break
