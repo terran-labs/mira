@@ -410,3 +410,48 @@ function solveLegs(rig: CreatureRig, member: CreatureMember, pose: CreaturePose,
     }
   }
 }
+
+const centrePole = new THREE.Vector3(), trialPole = new THREE.Vector3(), offset = new THREE.Vector3()
+
+/**
+ * Look for room along an arched leg without changing its footfall. Inputs are in the
+ * animal's frame. The callback returns the smaller clearance along the two bones in
+ * metres. It may inspect the scratch knee but must not retain it or call the rig.
+ *
+ * Use the same knee circle as solveLimb. The first direction is up and out. Try both
+ * sides of it within this leg's sector, nearer bends first. A narrow margin eases the
+ * change before a bone would touch. Failure means the planner must try another step.
+ */
+export function chooseLimbPole(spec: LimbSpec, socket: THREE.Vector3, target: THREE.Vector3,
+  direction: THREE.Vector3, clearance: (at: THREE.Vector3) => number): boolean {
+  const span = socket.distanceTo(target)
+  if (!(span > Math.abs(spec.upper - spec.lower) + 1e-4 && span < spec.upper + spec.lower - 1e-4)) return false
+  hip.copy(socket)
+  joint.copy(target)
+  bendTo(spec, centrePole.copy(direction))
+  const room = clearance(knee)
+  const margin = .035
+  if (room >= margin) return true
+  // Rotate only the radius about the hip to ankle axis. No second solve per trial.
+  const along = offset.subVectors(knee, hip).dot(line)
+  offset.addScaledVector(line, -along)
+  const radius = offset.length()
+  let best = 0, gap = room
+  for (let i = 1; i <= 8; i++) {
+    const angle = (i % 2 ? 1 : -1) * Math.ceil(i / 2) * .16
+    trialPole.copy(centrePole).applyAxisAngle(line, angle)
+    knee.copy(hip).addScaledVector(line, along).addScaledVector(trialPole, radius)
+    const free = clearance(knee)
+    if (free > gap) { gap = free; best = angle }
+    if (gap >= margin) break
+  }
+  if (gap < 0 || !Number.isFinite(gap)) return false
+  if (best) {
+    const turn = best * (1 - THREE.MathUtils.smoothstep(room, 0, margin))
+    trialPole.copy(centrePole).applyAxisAngle(line, turn)
+    knee.copy(hip).addScaledVector(line, along).addScaledVector(trialPole, radius)
+    if (clearance(knee) < 0) trialPole.copy(centrePole).applyAxisAngle(line, best)
+    direction.copy(trialPole)
+  }
+  return true
+}
