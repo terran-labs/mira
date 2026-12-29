@@ -1919,13 +1919,14 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
   const glint = calm ? sunPathGlow.mul(calm.glint(depth, lakeGust)) : clearLook ? sunPathGlow.mul(clearLook.glint) : sunPathGlow
   // Light scattered inside aerated water persists on the shaded side of the ravine.
   const sprayLight = aerationLight(foam, current, liquidDaylightNode)
-  const contactLight = (gap: N) => {
+  const contactLight = (gap: THREE.Node<'float'>) => {
     const width = contactSpan.clamp(.012, .055)
     const band = smoothstep(.001, width, gap).mul(smoothstep(.024, width.mul(2).add(.036), gap).oneMinus())
     const fade = smoothstep(.04, .16, contactSpan).oneMinus()
     const sparkle = upNormal.dot(toEye).abs().oneMinus().clamp(0, 1)
-    return sunLightCol.mul(band.mul(fade).mul(meniscus).mul(sparkle.mul(.20).add(.10))
-      .mul(landLit).mul(waterCloudLit).mul(daylightAt(p, float(1))))
+    const day: THREE.Node<'float'> = daylightAt(p, float(1))
+    const gain = band.mul(fade).mul(meniscus).mul(sparkle.mul(.20).add(.10))
+    return sunLightCol.mul(gain).mul(landLit).mul(waterCloudLit).mul(day)
   }
   const bankLight = Fn(() => {
     const light = vec3(0).toVar()
