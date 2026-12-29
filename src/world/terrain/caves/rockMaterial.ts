@@ -12,7 +12,7 @@
  * set of pipelines however many caves there are.
  */
 import * as THREE from 'three/webgpu'
-import { output, vec4 } from 'three/tsl'
+import { Discard, output, vec4 } from 'three/tsl'
 import { abs, attribute, cameraPosition, clamp, color, cos, diffuseColor, dot, float, Fn, fract, If, max, min, mix, normalGeometry, normalView, normalViewGeometry, normalWorldGeometry, positionLocal, positionWorld, renderGroup, select, sin, smoothstep, step, time, uniform, varying, vec2, vec3 } from 'three/tsl'
 import { fastNoise3 } from '../../../core/shaderF16'
 import { applyCurve } from '../../curve'
@@ -247,8 +247,13 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   // The snow itself still fades to ice across the full width below.
   // Keep the first fraction of a metre wholly on the hill's rule. Even a
   // little snow mixed into dark slate here made a bright stripe at noon.
-  const hill = smoothstep(lipSnow.mul(OUTER_ROCK_ISO * 0.55), OUTER_ROCK_ISO * 0.84, a0)
-  material.outputNode = vec4(output.rgb, float(1).sub(painted.mul(hill)))
+  const hill = smoothstep(lipSnow.mul(OUTER_ROCK_ISO * 0.55), OUTER_ROCK_ISO * 0.78, a0)
+  material.outputNode = Fn(() => {
+    const share = painted.mul(hill).toVar()
+    // A zero-weight stone must not replace the hill's normals in the prepass.
+    Discard(share.greaterThanEqual(1))
+    return vec4(output.rgb, float(1).sub(share))
+  })()
   material.userData.ownNightMinimum = true
   // Expose the unperturbed geometric normal so grazing vehicle headlights on flat tunnel floors
   // stay smooth while steep cave walls keep full rock relief (#1278).
