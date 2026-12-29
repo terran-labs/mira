@@ -36,6 +36,8 @@ import { planCover } from './planCover'
 import { generateWorldSpaceBase } from './archetypes'
 import { gardenDesign } from './spaceBaseGardens'
 import { periluneDetail, periluneSite } from './perilune'
+import { LodField, lodViewFactor, registerLodKind } from '../lod/lodTransitions'
+import { lodDitherKeep, lodFadeValue } from '../lod/lodFadeNode'
 import {
   applySpaceBaseHolidayPalette,
   createSpaceBaseHolidayUniforms,
@@ -188,7 +190,17 @@ export function glassAcrossMode(p: Pick<SpaceBasePlacement, 'underSea'>, isArriv
   return isArrival || p.underSea ? 'auto' : 'above'
 }
 
+const lunarKind = registerLodKind({
+  id: 'moon.perilune', levels: ['close', 'road', 'district', 'horizon'],
+  reaches: () => SPACE_BASE_LOD_THRESHOLDS.map(t => t.dist),
+  transition: 'dither', shadow: 'level', // The selected deck casts as on other bases (#1534).
+})
+
 export class SpaceBaseSystem implements System {
+  private lunarMaterial?: THREE.MeshStandardNodeMaterial
+  private lunarLod?: LodField
+  private readonly lunarReach = lunarKind.reaches().slice()
+  private lastLunarFov = 0
   private readonly group = new THREE.Group()
   private readonly clock = uniform(0).setGroup(renderGroup)
   private readonly glowGain = uniform(0.85).setGroup(renderGroup)
@@ -692,6 +704,14 @@ export class SpaceBaseSystem implements System {
     this.clear()
     const bases = this.sampler.data.spaceBases ?? []
     const lunar = periluneSite(this.sampler)
+    this.lunarLod = lunar ? new LodField(lunarKind, 1) : undefined
+    if (lunar && !this.lunarMaterial) {
+      // Keep the shared base finish and scene air. Only the lunar course
+      // needs the extra pixel mask while its two meshes trade places.
+      this.lunarMaterial = this.solidMaterial.clone()
+      this.lunarMaterial.name = 'perilune-solid'
+      this.lunarMaterial.maskNode = lodDitherKeep(uniform(1).onObjectUpdate(({ object }) => object?.userData.lodFade ?? 1))
+    }
     const secondary = lunar ? [...bases, lunar] : bases
     const arrival = this.arrivalPlacement()
     const placements = arrival ? [...secondary, arrival] : secondary
@@ -741,6 +761,10 @@ export class SpaceBaseSystem implements System {
     markStaticCurveTree(this.group)
     // What `place` is about to ask for, in pieces.
     for (const entry of [...this.entries]) {
+      if (entry.plan.perilune) {
+        for (const level of [1, 2, 0] as const) yield* this.ensureLodSteps(entry, level)
+        for (const mesh of entry.solidMeshes) if (mesh) mesh.material = this.lunarMaterial!
+      }
       const lod = this.wantedLod(entry)
       if (lod !== 3 && !entry.solidMeshes[lod]) yield* this.ensureLodSteps(entry, lod)
     }
@@ -1166,19 +1190,22 @@ export class SpaceBaseSystem implements System {
     }
   }
 
-  private place(): void {
+  private place(dt = 0): void {
     const cam = this.camera?.position
     if (!cam || this.entries.length === 0) return
+    const fov = (this.camera as THREE.PerspectiveCamera).fov ?? 80
     const hs = horizonState()
     const hsInvR = hs.invR
     if (
-      cam.x === this.lastPlaceX && cam.z === this.lastPlaceZ
+      (!this.lunarLod || (!this.lunarLod.fading && this.lastLunarFov === fov))
+      && cam.x === this.lastPlaceX && cam.z === this.lastPlaceZ
       && this.drawDistance === this.lastPlaceDrawDist
       && this.minLod === this.lastPlaceMinLod
       && this.lodScale === this.lastPlaceLodScale
       && hsInvR === this.lastPlaceInvR
       && (hsInvR <= 0 || (hs.x === this.lastPlaceHsX && hs.z === this.lastPlaceHsZ && hs.eyeAngleMargin === this.lastPlaceEyeM && hs.seaHorizonAngle === this.lastPlaceSeaA))
     ) return
+    this.lastLunarFov = fov
     this.lastPlaceX = cam.x; this.lastPlaceZ = cam.z
     this.lastPlaceDrawDist = this.drawDistance
     this.lastPlaceMinLod = this.minLod; this.lastPlaceLodScale = this.lodScale
@@ -1226,9 +1253,24 @@ export class SpaceBaseSystem implements System {
       }
       entry.root.visible = visible
       const edgeDist = Math.max(0, Math.sqrt(distSq) - (p.plan?.footprintRadius ?? p.footprintRadius) * 0.5)
-      const nextLod = selectSpaceBaseLod(edgeDist, entry.currentLod, this.minLod, this.lodScale)
       const castShadow = distSq <= entry.shDSq
-      this.applyEntryLod(entry, nextLod, castShadow)
+      const field = entry.plan.perilune && this.lunarLod
+      if (field) {
+        field.begin()
+        for (let i = 0; i < this.lunarReach.length; i++) {
+          this.lunarReach[i] = i < this.minLod ? 0 : SPACE_BASE_LOD_THRESHOLDS[i].dist * this.lodScale
+        }
+        const level = field.step(0, edgeDist * lodViewFactor(fov), dt, this.lunarReach) as SpaceBaseLod
+        this.applyEntryLod(entry, level, castShadow)
+        entry.solidMeshes[level]!.userData.lodFade = lodFadeValue(field.mix[0], false)
+        if (field.fading) {
+          const leaving = entry.solidMeshes[field.from[0]]!
+          leaving.visible = true
+          leaving.userData.lodFade = lodFadeValue(field.mix[0], true)
+        }
+      } else {
+        this.applyEntryLod(entry, selectSpaceBaseLod(edgeDist, entry.currentLod, this.minLod, this.lodScale), castShadow)
+      }
     }
   }
 
@@ -1245,6 +1287,8 @@ export class SpaceBaseSystem implements System {
     const mist = this.entries.find(e => e.mistMesh)?.mistMesh
     const butterflies = this.entries.find(e => e.butterflyMesh)?.butterflyMesh
     yield solid ?? this.warmStandIns().solid
+    const lunar = this.entries.find(e => e.plan.perilune)
+    if (lunar) yield lunar.solidMeshes[3]
     yield glass ?? this.warmStandIns().glass
     yield mist ?? this.warmStandIns().mist
     yield butterflies ?? this.warmStandIns().butterflies
@@ -1345,7 +1389,7 @@ export class SpaceBaseSystem implements System {
     this.night.value = this.nightSky * basesNightLights.value
     if (this.arriving.length) this.settleArrivals()
     this.syncCelebration()
-    this.place()
+    this.place(dt)
   }
 
   dispose(): void {
@@ -1362,6 +1406,7 @@ export class SpaceBaseSystem implements System {
       }
       this.warm = null
     }
+    this.lunarMaterial?.dispose()
     this.solidMaterial.dispose()
     this.glassMaterial.dispose()
     this.mistMaterial.dispose()

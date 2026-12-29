@@ -1,5 +1,9 @@
 import { beforeAll, expect, it } from 'vitest'
+import { Matrix4, Quaternion, Vector3 } from 'three/webgpu'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
+import { RayCaster, ShapeCaster } from '../../src/vehicles/rayCast'
+import { castWheelVolume, createWheelVolumeHit } from '../../src/vehicles/chassis/WheelContact'
+import { tyreProbe } from '../../src/vehicles/chassis/WheelSuspension'
 import { initPhysics, loopSurfaces, RAPIER } from '../../src/core/physics'
 import { attachSpaceBaseCollider, buildSpaceBaseGeometry, removeSpaceBaseCollider } from '../../src/world/architecture/meshBuilder'
 import { lunarCircuit, offset } from '../../src/world/architecture/lunarCircuit'
@@ -25,7 +29,9 @@ it('keeps the same road under the wheels through both banks, the inversion and t
   const ground = (x: number, z: number) => sampler.heightAt(site.x+x, site.z+z)-site.y
   const detail = periluneDetail(ground)
   const world = new RAPIER.World({ x: 0, y: -1.62, z: 0 })
+  const rays = new RayCaster(8), shapes = new ShapeCaster()
   try {
+    const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic())
     const built = buildSpaceBaseGeometry(site.plan!, 1, true, ground, detail)
     const deck = attachSpaceBaseCollider(world, built)
     world.step()
@@ -38,19 +44,30 @@ it('keeps the same road under the wheels through both banks, the inversion and t
       expect(loop.indices[i]).toBe(loop.indices[i-1])
       expect(loop.indices[i+1]).toBe(loop.indices[i-2])
     }
-    const misses: string[] = []
+    const hitVolume = createWheelVolumeHit()
+    const probe = tyreProbe(1, 0.49, 5)
     for (const { rows, id } of lunarCircuit(ground)) {
       for (let i = 1; i < rows.length-1; i++) {
         const row = rows[i]
         const [x, y, z] = offset(row, 0, 0.7)
         ray.dir.x = -row.up[0]; ray.dir.y = -row.up[1]; ray.dir.z = -row.up[2]
-        for (const side of [-1, 0, 1]) {
+        // Cast a full wheel right on the join and single rays to either side.
+        const right = new Vector3(...row.right), up = new Vector3(...row.up)
+        const back = right.clone().cross(up)
+        const q = new Quaternion().setFromRotationMatrix(new Matrix4().makeBasis(right, up, back))
+        const supported = castWheelVolume({
+          world, body, rays, shapes, bx: x, by: y, bz: z, qx:q.x, qy:q.y, qz:q.z, qw:q.w,
+          downX:-up.x, downY:-up.y, downZ:-up.z, wsx:right.x, wsy:right.y, wsz:right.z,
+          wfx:-back.x, wfy:-back.y, wfz:-back.z, yaw:0, radius:0.5, halfWidth:0.245,
+          reach:0.8, probe, widthScale:1, minNormalY:0.1,
+        }, hitVolume)
+        if (!supported) throw Error('Tyre lost the road on ' + id + ' at ' + i)
+        for (const side of [-1, 1]) {
           const next = rows[i+side].centre
           ray.origin.x = x + (next[0]-row.centre[0])*.01
           ray.origin.y = y + (next[1]-row.centre[1])*.01
           ray.origin.z = z + (next[2]-row.centre[2])*.01
           const hit = world.castRayAndGetNormal(ray, 1, true)
-          if (!side && !hit) { misses.push(id + ' ' + i); continue }
           if (!hit || Math.abs(hit.timeOfImpact-0.7) > 0.03) throw Error('Broken road on ' + id + ' at ' + i + ' side ' + side + ' distance ' + hit?.timeOfImpact)
           if (id === 'loop') {
             expect(loopSurfaces.has(hit.collider)).toBe(true)
@@ -60,10 +77,11 @@ it('keeps the same road under the wheels through both banks, the inversion and t
         }
       }
     }
-    console.log('Exact edge misses', misses)
     removeSpaceBaseCollider(world, deck)
     expect(world.colliders.len()).toBe(0)
   } finally {
+    rays.dispose()
+    shapes.dispose()
     world.free()
   }
 })

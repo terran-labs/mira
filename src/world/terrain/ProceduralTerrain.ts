@@ -3309,7 +3309,7 @@ export class ProceduralTerrain implements Terrain {
       const z = site.z + (jump ? 156 : line === 'bank' ? -112 : 86)
       const position = new THREE.Vector3(x, site.y + 1.15, z)
       if (others?.some(p => Math.hypot(wrapDelta(x, p.x, this.wrapSize), wrapDelta(z, p.z, this.wrapSize)) < 8)) return
-      return { position, heading: 0, look: 0, animal: { x: site.x, y: site.y, z: site.z },
+      return { position, deckY: site.y, heading: 0, look: 0, animal: { x: site.x, y: site.y, z: site.z },
         home: site.x, hour: 10, beside: [], note: 'Perilune ' + (line ?? 'loop') }
     }
     for (;;) {
