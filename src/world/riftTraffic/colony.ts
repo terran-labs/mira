@@ -1,5 +1,6 @@
 import type { Mesh } from 'three/webgpu'
 import type { CoveredWarm, Game } from '../../core/Game'
+import { nextFrame, nextTask } from '../../core/sliced'
 import type { HeightSampler } from '../terrain/sampler'
 import type { SpaceBaseSystem } from '../architecture/SpaceBaseSystem'
 import { makeFleet } from './fleet'
@@ -25,7 +26,8 @@ export interface ColonyPart {
   dispose(): void
 }
 
-export type ColonyBuilder = (site: ColonySite) => ColonyPart
+export type ColonyBuilder = (site: ColonySite, cancelled: () => boolean) =>
+  ColonyPart | Promise<ColonyPart | undefined>
 
 // This module loads only for a world with a graded road and reserved pads.
 const builders: readonly ColonyBuilder[] = [makeSpaceport, makeTown]
@@ -44,17 +46,27 @@ export function together(parts: readonly ColonyPart[]): ColonyPart {
 
 export async function makeColony(site: ColonySite, cancelled: () => boolean) {
   const parts: ColonyPart[] = []
+  let complete = false
   try {
-    for (const build of builders) parts.push(build(site))
-    const fleet = await makeFleet(site.game, site.ground, site.plan, cancelled, parts.find(p=>p.roads))
-    if (!fleet) {
-      together(parts).dispose()
-      return
+    for (const build of builders) {
+      if (cancelled()) return
+      const part = await build(site, cancelled)
+      if (!part) return
+      parts.push(part)
+      if (cancelled()) return
+      // A frame callback runs before paint. Resume in a separate task so
+      // the cover can actually draw between the port, town and fleet.
+      await nextFrame()
+      await nextTask()
     }
+    if (cancelled()) return
+    const fleet = await makeFleet(site.game, site.ground, site.plan, cancelled, parts.find(p=>p.roads))
+    if (!fleet) return
     parts.push(fleet)
+    if (cancelled()) return
+    complete = true
     return { ...together(parts), fleet }
-  } catch (error) {
-    together(parts).dispose()
-    throw error
+  } finally {
+    if (!complete) together(parts).dispose()
   }
 }
