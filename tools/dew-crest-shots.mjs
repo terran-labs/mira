@@ -106,7 +106,7 @@ try {
       const target=new V(aim.x,ground(aim.x,aim.z)+.28,aim.z)
       const dir=target.clone().sub(eye).normalize()
       s.camera.holdPose({x:eye.x,y:eye.y,z:eye.z,yaw:Math.atan2(-dir.x,-dir.z),pitch:Math.asin(dir.y),fov})
-      if(name==='map') park(-terrain.data.size*.18,0)
+      if(name==='map') park(-terrain.data.size*.12,terrain.data.size*.11)
       if(name==='parked') park(3.2,8)
       if(name==='search') {
         window.fanKey.remove()
@@ -129,6 +129,12 @@ try {
   },[phone,mode])
   console.log(setup)
   worlds.push(setup)
+  // The arrival sequence can still restore the player after the shell opens.
+  // Let it finish before staging the buggy beside the other map marks.
+  if(mode==='map') {
+    const ready=await page.evaluate(()=>window.mira.game.tick)
+    await page.waitForFunction(n=>window.mira.game.tick>=n,ready+265,{timeout:120000})
+  }
   const takes = mode==='grey' ? [
     ['approach-'+seed,-6,0,18,1.5,43],
     ['crest-'+seed,-6,0,13,1.25,21],
@@ -157,6 +163,13 @@ try {
     const frame=await page.evaluate(t=>window.fanTake(t),take)
     const tick=await page.evaluate(()=>window.mira.game.tick)
     await page.waitForFunction(n=>window.mira.game.tick>=n,tick+(report.length?140:265),{timeout:120000})
+    if(take[0]==='map') {
+      for(let i=0;i<2 && !await page.evaluate(()=>window.realMark);i++) {
+        await page.evaluate(t=>window.fanTake(t),take)
+        const placed=await page.evaluate(()=>window.mira.game.tick)
+        await page.waitForFunction(n=>window.mira.game.tick>=n,placed+90,{timeout:120000})
+      }
+    }
     const pose=await page.evaluate(()=>window.fanSeen())
     const name=(phone?'phone-':'desktop-')+take[0]
     await page.screenshot({path:out+'/'+name+'.png'})
