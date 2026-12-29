@@ -188,6 +188,12 @@ export function riftLanding(data: TerrainData, sea: number): RiftStart | undefin
     if (axes) cuts.push({ x, z, axes })
   }
 
+  function across(x: number, z: number, dx: number, dz: number) {
+    if (!paired(x, z, dx, dz) || !laneDrives(h, { x, z }, -dz, dx, 30) || !laneDrives(h, { x, z }, dz, -dx, 30)) return false
+    for (let k = -30; k <= 30; k += 2) if (!dry(x - dz * k, z + dx * k)) return false
+    return true
+  }
+
   function sample(tile: typeof cuts[number], i: number, j: number) {
     const distance = Math.hypot(tile.x + i - pad.x, tile.z + j - pad.z)
     if (distance > reach) return
@@ -195,12 +201,51 @@ export function riftLanding(data: TerrainData, sea: number): RiftStart | undefin
     if (y <= sea + 0.5 || !standsLevel(h, { x, z }, y) || !dry(x, z) || busy.overlaps(x, z, 6.8) || nearCavern(data, x, z, 8)) return
     for (let axes = tile.axes; axes; axes &= axes - 1) {
       const [dx, dz] = directions[31 - Math.clz32(axes & -axes)]
-      if (!paired(x, z, dx, dz) || !laneDrives(h, { x, z }, -dz, dx, 30) || !laneDrives(h, { x, z }, dz, -dx, 30)) continue
-      let wide = true
-      for (let k = -30; k <= 30; k += 2) if (!dry(x - dz * k, z + dx * k)) { wide = false; break }
-      if (!wide) continue
+      if (!across(x, z, dx, dz)) continue
       consider(x, z, y, distance, dx, dz)
       consider(x, z, y, distance, -dx, -dz)
+    }
+  }
+
+  // A bend can lie between two coarse headings, or a few metres off the
+  // centre of a level patch. Refine only around stretches with paired walls.
+  function refine(step: number) {
+    const coarse = choices.splice(0)
+    const seen = new Set<number>()
+    for (const p of coarse) {
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+        const x = wrapCoord(p.x + i * step / 2, size), z = wrapCoord(p.z + j * step / 2, size)
+        const distance = Math.hypot(wrapDelta(pad.x, x, size), wrapDelta(pad.z, z, size))
+        const y = h(x, z)
+        if (distance > reach || y <= sea + 0.5 || !standsLevel(h, { x, z }, y) || !dry(x, z)
+          || busy.overlaps(x, z, 6.8) || nearCavern(data, x, z, 8)) continue
+        for (let k = -3; k <= 3; k++) {
+          const index = (Math.round(p.heading / (3.75 * rad)) + k + 96) % 96
+          const key = ((x + size / 2) * size + z + size / 2) * 96 + index
+          if (seen.has(key)) continue
+          seen.add(key)
+          const dx = -Math.sin(index * 3.75 * rad), dz = -Math.cos(index * 3.75 * rad)
+          if (paired(x + 40 * dx, z + 40 * dz, dx, dz) && across(x, z, dx, dz)) consider(x, z, y, distance, dx, dz)
+        }
+      }
+    }
+  }
+
+  let best: RiftStart | undefined, bestWidth = -1
+  function choose() {
+    choices.sort((a, b) => b.ahead - a.ahead || b.flank - a.flank || a.distance - b.distance)
+    for (const p of choices) {
+      const dx = -Math.sin(p.heading), dz = -Math.cos(p.heading)
+      if (facesSun(p, size)) continue
+      const visible = Math.max(width(p, dx, dz, 1), width(p, dx, dz, -1))
+      if (visible <= bestWidth || !open(p.x, p.y - SPAWN_CLEARANCE, p.z, dx, dz)) continue
+      if (!exit(p.x, p.z, dx, dz) && !exit(p.x, p.z, -dx, -dz)) continue
+      const beside = places(p)
+      if (beside && readArrivalView(s, p.x, p.z, p.heading, parts, sea, lane).kept) {
+        best = { x: p.x, y: p.y, z: p.z, heading: p.heading, beside }
+        bestWidth = visible
+        if (visible >= 16) return
+      }
     }
   }
 
@@ -211,22 +256,10 @@ export function riftLanding(data: TerrainData, sea: number): RiftStart | undefin
         sample(tile, i, j)
       }
     }
-    choices.sort((a, b) => b.ahead - a.ahead || b.flank - a.flank || a.distance - b.distance)
-    let best: RiftStart | undefined, bestWidth = -1
-    for (const p of choices) {
-      const dx = -Math.sin(p.heading), dz = -Math.cos(p.heading)
-      if (facesSun(p, size) || !open(p.x, p.y - SPAWN_CLEARANCE, p.z, dx, dz)) continue
-      if (!exit(p.x, p.z, dx, dz) && !exit(p.x, p.z, -dx, -dz)) continue
-      // A quarter of the picture on a single side. Prefer the longest canyon
-      // that clears this mark. A world that falls short keeps its strongest view.
-      const visible = Math.max(width(p, dx, dz, 1), width(p, dx, dz, -1))
-      if (visible <= bestWidth) continue
-      const beside = places(p)
-      if (beside && readArrivalView(s, p.x, p.z, p.heading, parts, sea, lane).kept) {
-        best = { x: p.x, y: p.y, z: p.z, heading: p.heading, beside }
-        bestWidth = visible
-        if (visible >= 16) return best
-      }
+    choose()
+    if (bestWidth < 16) {
+      refine(step)
+      choose()
     }
     if (best) return best
     choices.length = 0
