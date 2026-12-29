@@ -1704,12 +1704,13 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
     const tilt = across.y.abs().mul(inverseSqrt(across.dot(across).max(1e-20)))
     // From below the bank the shallow shoulder at the top of the roll
     // also reflects the wrong side of the valley. Leave level water alone.
-    const below = smoothstep(0, 0.12, toEye.y.negate())
-    const side = smoothstep(mix(0.436, 0.06, below), mix(0.8, 0.3, below), tilt)
+    const below = smoothstep(0, 0.06, toEye.y.negate())
+    const rim = below.mul(smoothstep(1.25, 2.5, edge).oneMinus())
+    const side = smoothstep(0.436, 0.8, tilt).max(rim)
     const facing = lakeNormal.dot(toEye)
     const up = lakeNormal.y.mul(facing).mul(2).sub(toEye.y)
     const mirror = smoothstep(0, 0.2, facing).mul(smoothstep(-0.12, 0.2, up))
-    return running.mul(side).mul(mirror.oneMinus())
+    return running.mul(side).mul(mirror.oneMinus().max(below))
   })().toVar() : null
   const negInvClarity1 = uniform(-CLARITY_TENTH / Math.max(1e-4, waterClarity.value))
     .setGroup(renderGroup)
@@ -1941,7 +1942,9 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
     const strength = uniform(waterReflection.value).setGroup(renderGroup).onRenderUpdate(() => waterReflection.value)
     const fresnel = calm.fresnel(cosine, depth, float(1))
     const gain = strength.mul(fresnel).mul(float(1).sub(foamOpacity)).mul(daylightAt(p, float(1)))
-    const landReflection = land.rgb.mul(gain).mul(caveSkyAccess(positionWorld))
+    // Even falling water rolls sideways. Keep the sky glints on that sheet,
+    // but a mirror tipped over the bank cannot reflect the opposite shore.
+    const landReflection = land.rgb.mul(gain).mul(caveSkyAccess(positionWorld)).mul(rolled!.oneMinus())
     // Mask the reflected sky in the lighting model. Using material AO here also
     // darkens indirect diffuse across the lake wherever the terrain trace hits.
     material.setupLightingModel = () => new class extends WaterLightingModel {
@@ -1996,10 +1999,6 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
             })
           })
         })
-        // The rolled side of a stream can face us even when the ripples on
-        // its top face away. Seen from below, reflecting the valley there
-        // paints a bright strip with holes wherever a ripple finds a cliff.
-        if (rolled) indirectSpecular.mulAssign(rolled.oneMinus())
       }
       return model
     } as typeof material.setupLightingModel
