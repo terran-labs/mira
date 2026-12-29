@@ -77,6 +77,7 @@ import { disposeSharedRideHullFallback, renderRideHullDirectFallback, warmRideHu
 import { worldGravity, params } from '../../shared/params'
 import { Input } from './Input'
 import { FrameProfiler, Phase } from './frameProfiler'
+import { keepChipBusy } from './busyChip'
 import { qualityProfile, entryLateShaders, entryTapPipelines, thermalGuard, GOVERNOR, QualityController, entrySliceMs, frameCapHz, frameCapMs, loadingProgress, lobbyVehiclePreload, lobbyWorldPreload, presetFor, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics, type PostTier } from './quality'
 import { deviceClassSync } from './device'
 import { clearRetired, freeRetired, type RetireRenderer } from './retire'
@@ -2704,8 +2705,12 @@ export class Game {
         phaseAt = markPhase('late shaders', phaseAt)
       }
       progress?.('Compiling graphics pipelines')
-      const [batchOk] = await Promise.all([wait(batch.ready()), runCpuWarm(true)])
-      if (!batchOk) recordEntryWarmIssue('Pipeline compilation failed')
+      const computeStart = performance.now()
+      const stopChip = this.busyChip(batch, signal)
+      try {
+        const [batchOk] = await Promise.all([wait(batch.ready()), runCpuWarm(true).finally(() => { markPhase('cpu warm', computeStart, true) })])
+        if (!batchOk) recordEntryWarmIssue('Pipeline compilation failed')
+      } finally { stopChip?.() }
       recordEntryStep('pipeline wait')
       check()
       const startup = this.startupWarm
@@ -2768,6 +2773,18 @@ export class Game {
     for (const level of preparedLevels) this.rememberVehicleLevel(level)
     for (const shade of preparedShades) this.quality?.markVehicleShadingWarmed?.(shade)
     return finished
+  }
+
+  /** ?waitDraws=1: give the graphics chip something to do in the last stretch of the entry's wait, behind the cover (#1477). */
+  private busyChip(batch: CoveredPipelines, signal: AbortSignal): (() => void) | undefined {
+    const { renderer } = this, { device } = renderer.backend as { device?: GPUDevice }
+    if (!flashSwitches.waitDraws || this.backend !== 'webgpu' || !device) return
+    const stop = keepChipBusy(device, batch, () => !signal.aborted && !(renderer as unknown as GuardedRenderer)._isDeviceLost,
+      error => { console.warn('Keeping the graphics chip busy failed', error) })
+    return () => {
+      const did = stop(), start = did.at || performance.now()
+      try { performance.measure('mira:precompile:busy chip', { start, end: start + did.ms, detail: did }) } catch { /* Older engines. */ }
+    }
   }
 
   private async finishWorldFrame(signal: AbortSignal, check: () => void, entry: boolean): Promise<boolean> {

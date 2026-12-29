@@ -1,4 +1,5 @@
 import type { Mesh, Object3D, WebGPURenderer } from 'three/webgpu'
+import type { ReadyPass } from './busyChip'
 import { recordEntryWarmIssue } from './diagnostics'
 import type { LatePart } from './lateShaderList'
 import { shaderName } from './lateVehicleParts'
@@ -101,6 +102,17 @@ function isPostQuad(object: RenderObject): boolean {
   return typeof name === 'string' && POST_QUAD_MATERIAL.test(name)
 }
 interface FrameClock { frameId: number }
+/** What readyPass() reads of the installed three. tests/core/busy-chip-1477.test.ts holds it to that version. */
+interface DrawnQuad extends RenderObject {
+  pipeline: { fragmentProgram?: { code?: string } }
+  context?: Target & { stencil?: boolean; sampleCount?: number }
+  getBindings(): object[]
+  getVertexBuffers(): object[]
+  getIndex(): object | null
+  getIndirect(): object | null
+  getDrawParameters(): { vertexCount: number; instanceCount: number; firstVertex: number } | null
+}
+interface OnDevice { texture?: GPUTexture; pipeline?: GPURenderPipeline | null; error?: boolean; group?: GPUBindGroup; buffer?: GPUBuffer }
 type ConfirmedDraws = WeakMap<RenderObject, { pipeline: object; geometry: object; submitted: boolean }>
 /** When a pipeline left for later will be there. Another thing can wear the same one. */
 const left = new WeakMap<object, Promise<void>>()
@@ -321,18 +333,54 @@ export class CoveredPipelines {
     }))
   }
 
+  /**
+   * The largest full-screen pass of the picture whose shader is there, and of those the one with the longest shader. It is
+   * read from what three keeps, and drawn past three: nothing of three's own is asked for, changed or marked (#1477).
+   */
+  readyPass(): ReadyPass | undefined {
+    const { backend } = this, kept = (key: object) => backend.get!(key) as OnDevice
+    if (!backend.device || !backend.get) return
+    let best: { object: DrawnQuad; texture: GPUTexture; size: number; length: number } | undefined
+    for (const each of this.drawn ?? []) {
+      if (!each.object?.isQuadMesh || !each.pipeline || !this.inTheEntry(each)) continue
+      const object = each as DrawnQuad, { context } = object, target = context?.textures?.length === 1 ? context.textures[0] : null
+      if (!context || !target || context.depth || context.stencil || (context.sampleCount ?? 1) > 1) continue
+      const { pipeline, error } = kept(object.pipeline), { texture } = kept(target)
+      if (!pipeline || error || !texture || texture.sampleCount > 1 || object.getIndex() || object.getIndirect()) continue
+      const size = texture.width * texture.height, length = object.pipeline.fragmentProgram?.code?.length ?? 0
+      if (!best || size > best.size || (size === best.size && length > best.length)) best = { object, texture, size, length }
+    }
+    if (!best) return
+    const { object, texture: { format, width, height } } = best, { pipeline: asked } = object
+    return { name: object.material?.name ?? '', format, width, height, record: pass => {
+      const { pipeline } = kept(asked), draw = object.getDrawParameters()
+      if (!this.drawn?.has(object) || object.pipeline !== asked || !pipeline || !draw) return false
+      const groups = object.getBindings().map(group => kept(group).group), buffers = object.getVertexBuffers().map(buffer => kept(buffer).buffer)
+      if (!groups.every(Boolean) || !buffers.every(Boolean)) return false
+      pass.setPipeline(pipeline)
+      groups.forEach((group, i) => pass.setBindGroup(i, group!))
+      buffers.forEach((buffer, i) => pass.setVertexBuffer(i, buffer!))
+      pass.draw(draw.vertexCount, draw.instanceCount, draw.firstVertex)
+      return true
+    } }
+  }
+
+  /** Whether this belongs to the world, its shadows or its post passes. What does not is a generator that needs its pixels at once. */
+  private inTheEntry(object: RenderObject): boolean {
+    return object.scene === this.scene || composites.has(object.object) || (object.material !== undefined && deferredMaterials.has(object.material)) || isPostQuad(object)
+  }
+
   /** For a tracked look, return true when its selected materials have submitted geometry. Reports null for what is held back. */
   run(discover: boolean, draw: () => void, track?: (object: object, material?: object) => boolean,
     report?: (object: object, submitted: boolean | null) => void, only?: Mesh, late?: { has(object: object): boolean; take(part: LatePart, object: object): void }): boolean {
-    const { backend, scene } = this
+    const { backend } = this
     const create = backend.createRenderPipeline, submit = backend.draw
     const requests: Promise<unknown>[] = []
     let matched = false, missing = false
     // PassNode and the CSM camera cache use Three's frame serial. Advance it for
     // each distinct pose without advancing real time or stepping game physics.
     if (!only) this.clock.frameId++
-    const isDeferred = (object: RenderObject) => only ? object.object === only :
-      object.scene === scene || composites.has(object.object) || (object.material !== undefined && deferredMaterials.has(object.material)) || isPostQuad(object)
+    const isDeferred = (object: RenderObject) => only ? object.object === only : this.inTheEntry(object)
     if (discover) {
       const batch = this
       backend.createRenderPipeline = function (object, promises) {
