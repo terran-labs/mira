@@ -901,7 +901,7 @@ pass (issues #398 and #399, 6 December 2026).
 
 ## 6. Shaders, materials and assets
 
-Phone Medium batches nearby vehicle shadows in one draw when both sun maps and contact shadows are off. Each footprint uses 49 vertices and 84 triangles with the same material as creature footprints. Night and enclosed ground suppress the patch. Pixel frame cost is unmeasured.
+Phone Medium batches nearby vehicle shadows in one draw when both sun maps and contact shadows are off. Each footprint uses 49 vertices and 84 triangles with the same material as creature footprints. Each tyre in contact adds nine vertices and eight triangles within 40 m. Night and enclosed ground suppress the patch. Pixel frame cost is unmeasured.
 
 The `vehicle.wetBounce` setting, on by default, uses per-vehicle values on shared materials. Water contact supplies the wet line, and the local terrain palette supplies the reflected ground colour. Neither needs a texture lookup in the vehicle shader. Dry vehicles skip the wetness calculations. Ground bounce can still colour a dry underbody close to the ground. The frame-time delta has not been measured (issue #443, 8 December 2026).
 

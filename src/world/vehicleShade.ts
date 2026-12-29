@@ -1,10 +1,10 @@
-import { BufferAttribute, BufferGeometry, Mesh, StreamDrawUsage, type Vector3 } from 'three/webgpu'
+import { BufferAttribute, BufferGeometry, Mesh, StreamDrawUsage, Vector3, type Quaternion } from 'three/webgpu'
 import { vehicleGroundShade, params } from '../../shared/params'
 import { wrapDelta } from '../../shared/wrap'
 import type { Game, System } from '../core/Game'
 import { flashSwitches } from '../core/flashSwitches'
 import { presetCell } from '../core/quality'
-import { activeVehicles, type WheelEffect } from '../vehicles/Vehicle'
+import { activeVehicles, type WaterWheel, type WheelEffect } from '../vehicles/Vehicle'
 import { footShade } from './footShade'
 import type { Terrain } from './Terrain'
 import { skyAccessHere } from './terrain/caves/skyAccessNodes'
@@ -13,10 +13,12 @@ import { registerAcrossWater, unregisterAcrossWater } from './water/acrossSurfac
 
 /** A traffic renderer can supply the same footprint as a live Vehicle. */
 export interface ShadeSource {
-  object: { position: Vector3; quaternion: { x: number; y: number; z: number; w: number }; visible: boolean }
+  object: { position: Vector3; quaternion: Quaternion; visible: boolean }
   standingPlan(): { beam: number; nose: number; tail: number; top: number }
   restHeight(): number
   getWheelEffects?(): readonly WheelEffect[]
+  getWaterWheels?(): readonly WaterWheel[]
+  zorb?: { radius: number; offset: Vector3 }
   isLocal?: boolean
 }
 
@@ -26,6 +28,12 @@ const DARK = [.94, .66, .24, 0]
 const VERTICES = 1 + SPOKES * RADII.length
 const INDICES = SPOKES * 3 * (2 * RADII.length - 1)
 const LIMIT = 32
+const FAN = 8
+const SPOTS = LIMIT * 6
+const BODY_END = LIMIT * VERTICES
+const FAN_END = BODY_END + SPOTS * (FAN + 1)
+const fanCos = Array.from({ length: FAN }, (_, i) => Math.cos(i * Math.PI * 2 / FAN))
+const fanSin = fanCos.map((_, i) => Math.sin(i * Math.PI * 2 / FAN))
 const cos = Array.from({ length: SPOKES }, (_, i) => Math.cos(i * Math.PI * 2 / SPOKES))
 const sin = cos.map((_, i) => Math.sin(i * Math.PI * 2 / SPOKES))
 
@@ -36,9 +44,11 @@ function smooth(x: number) {
 
 function patches() {
   const g = new BufferGeometry()
-  const p = new BufferAttribute(new Float32Array(VERTICES * LIMIT * 3), 3).setUsage(StreamDrawUsage)
-  const c = new BufferAttribute(new Float32Array(VERTICES * LIMIT * 4), 4).setUsage(StreamDrawUsage)
-  const index = new Uint16Array(INDICES * LIMIT)
+  // Fill bodies backwards and contact fans forwards from the same boundary.
+  // Any mix is one contiguous upload and draw, with an immutable index buffer.
+  const p = new BufferAttribute(new Float32Array(FAN_END * 3), 3).setUsage(StreamDrawUsage)
+  const c = new BufferAttribute(new Float32Array(FAN_END * 4), 4).setUsage(StreamDrawUsage)
+  const index = new Uint16Array(INDICES * LIMIT + SPOTS * FAN * 3)
   let n = 0
   for (let i = 0; i < p.count; i++) c.setXYZW(i, .018, .012, .008, 0)
   for (let j = 0; j < LIMIT; j++) {
@@ -56,6 +66,13 @@ function patches() {
           index[n++] = b
         }
       }
+    }
+  }
+  for (let center = BODY_END; center < FAN_END; center += FAN + 1) {
+    for (let i = 0; i < FAN; i++) {
+      index[n++] = center
+      index[n++] = center + 1 + (i + 1) % FAN
+      index[n++] = center + 1 + i
     }
   }
   g.setIndex(new BufferAttribute(index, 1))
@@ -105,6 +122,8 @@ export class VehicleShade implements System {
   private pad?: Vector3
   private unlisten?: () => void
   private used = 0
+  private spots = 0
+  private readonly anchor = new Vector3()
   private frame = 0
   private strength = 0
   private focal = 0
@@ -141,28 +160,63 @@ export class VehicleShade implements System {
     return land.floeTopAt ? Math.max(y, land.floeTopAt(x, z)) : y
   }
 
+  // Linear interpolation inside the spoke triangle containing a tyre centre.
+  // The fan supplies only the remaining opacity after the body blends.
+  private bodyAt(u: number, v: number) {
+    for (let i = 0, j = SPOKES - 1; i < SPOKES; j = i++) {
+      const a = u * this.rz[i] - v * this.rx[i]
+      const b = this.rx[j] * v - this.rz[j] * u
+      if (a < 0 || b < 0) continue
+      const t = (a + b) / (this.rx[j] * this.rz[i] - this.rx[i] * this.rz[j])
+      let last = 0, strength = 1
+      for (let r = 0; r < RADII.length; r++) {
+        if (t <= RADII[r]) return strength + (DARK[r] - strength) * (t - last) / (RADII[r] - last)
+        last = RADII[r]; strength = DARK[r]
+      }
+      break
+    }
+    return 0
+  }
+
+  private spot(x: number, y: number, z: number, fx: number, fz: number, sx: number, sz: number,
+    width: number, length: number, alpha: number) {
+    if (!(alpha > .002) || this.spots >= SPOTS) return
+    const { p, c } = this.batch, start = BODY_END + (FAN + 1) * this.spots++
+    p.setXYZ(start, x, y, z)
+    c.setW(start, alpha)
+    for (let i = 0; i < FAN; i++) {
+      const along = .5 * length * fanCos[i], across = .5 * width * fanSin[i]
+      const u = along * fx - across * fz, v = along * fz + across * fx
+      p.setXYZ(start + 1 + i, x + u, y + sx * u + sz * v, z + v)
+    }
+  }
+
   private lay(source: ShadeSource) {
     const o = source.object
     if (!o.visible || this.used >= LIMIT) return
-    const eye = this.game.camera.position, pos = o.position, size = this.land.wrapSize ?? 0
+    const ball = source.zorb?.radius ? source.zorb : undefined
+    const pos = ball ? this.anchor.copy(ball.offset).applyQuaternion(o.quaternion).add(o.position) : o.position
+    const eye = this.game.camera.position, size = this.land.wrapSize ?? 0
     const dx = size ? wrapDelta(eye.x, pos.x, size) : pos.x - eye.x
     const dz = size ? wrapDelta(eye.z, pos.z, size) : pos.z - eye.z
     const d2 = dx * dx + dz * dz + (pos.y - eye.y) ** 2
     if (!(d2 < 3600)) return
     const plan = source.standingPlan(), d = Math.sqrt(d2)
-    const length = (plan.nose + plan.tail) * .5, width = plan.beam
+    const length = ball?.radius ?? (plan.nose + plan.tail) * .5, width = ball?.radius ?? plan.beam
     const pixels = this.focal * 2 * Math.max(width, length) / Math.max(d, .1)
     if (!(width > 0 && length > 0 && pixels > 20)) return
     const q = o.quaternion
     let fx = -2 * (q.x * q.z + q.w * q.y), fz = 2 * (q.x * q.x + q.y * q.y) - 1
+    if (ball) { fx = 0; fz = -1 }
     const inv = 1 / Math.sqrt(fx * fx + fz * fz)
     if (!Number.isFinite(inv)) return
     fx *= inv; fz *= inv
-    const shift = (plan.nose - plan.tail) * .5
+    const shift = ball ? 0 : (plan.nose - plan.tail) * .5
     const x = eye.x + dx + fx * shift, z = eye.z + dz + fz * shift
     let floor = this.receivers.get(source)
     if (!floor) this.receivers.set(source, floor = new Receiver())
-    const contact = floor.fit(source.getWheelEffects?.(), x, z, size)
+    const effects = ball ? undefined : source.getWheelEffects?.()
+    const contact = floor.fit(effects, x, z, size)
     // Reuse the last sample for two frames in remote flight. Refresh at
     // takeoff so a bridge deck isn't carried out into the air.
     const refresh = contact || floor.contact || source.isLocal || this.frame - floor.frame >= 3 ||
@@ -177,7 +231,7 @@ export class VehicleShade implements System {
         floor.slopeX = floor.slopeZ = 0
       }
     }
-    const y = floor.y, lift = contact ? 0 : pos.y - source.restHeight() - y
+    const y = floor.y, lift = contact ? 0 : pos.y - (ball?.radius ?? source.restHeight()) - y
     if (!(lift > -1 && lift < 3)) return
     const sky = skyAccessHere(x, y + .12, z, this.now)
     const fade = 1 - smooth(Math.max(0, lift) / 3)
@@ -214,7 +268,7 @@ export class VehicleShade implements System {
         floor.rim[s] = (floor.rim[s - 1] + floor.rim[(s + 1) % SPOKES]) / (2 * cos[1])
     }
     if (floor.wet) return
-    const { p, c } = this.batch, start = this.used++ * VERTICES
+    const { p, c } = this.batch, start = (LIMIT - ++this.used) * VERTICES
     let base = y + .028
     // The flat collider runs under the pad bevel. Sampling the bevel only at
     // the rim of the patch leaves a bright cut where a wheel straddles it.
@@ -226,14 +280,46 @@ export class VehicleShade implements System {
       if (u * u + v * v <= reach * reach) base = Math.max(base, pad.y + PAD_RIM_HEIGHT + .012)
     }
     p.setXYZ(start, x, base, z)
-    c.setW(start, dark)
+    const body = ball ? dark * .65 : dark
+    c.setW(start, body)
     for (let r = 0; r < RADII.length; r++) {
-      const t = RADII[r], alpha = dark * DARK[r]
+      const t = RADII[r], alpha = body * DARK[r]
       for (let s = 0; s < SPOKES; s++) {
         const i = start + 1 + r * SPOKES + s
         p.setXYZ(i, x + t * this.rx[s], base + t * floor.rim[s], z + t * this.rz[s])
         c.setW(i, alpha)
       }
+    }
+    const near = smooth((40 - d) / 6)
+    if (!near) return
+    if (ball) {
+      const diameter = ball.radius * .68
+      this.spot(x, base, z, fx, fz, 0, 0, diameter, diameter,
+        near * (1 - smooth(lift / .15)) * (dark - body) / (1 - body))
+      return
+    }
+    const wheels = source.getWaterWheels?.()
+    if (!wheels) return
+    for (let i = 0; i < wheels.length; i++) {
+      const w = wheels[i], hit = effects?.[i]
+      const hub = this.anchor.set(w.x, w.y, w.z).applyQuaternion(q)
+      const u = hub.x - fx * shift, v = hub.z - fz * shift
+      const wx = x + u, wz = z + v
+      let ground: number, sx = floor.slopeX, sz = floor.slopeZ
+      if (hit?.grounded && hit.normal.y > .45) {
+        sx = -hit.normal.x / hit.normal.y
+        sz = -hit.normal.z / hit.normal.y
+        const ax = size ? wrapDelta(hit.point.x, wx, size) : wx - hit.point.x
+        const az = size ? wrapDelta(hit.point.z, wz, size) : wz - hit.point.z
+        ground = hit.point.y + sx * ax + sz * az
+      } else {
+        ground = this.height(wx, wz)
+      }
+      const gap = pos.y + hub.y - w.radius - ground
+      if (!(gap < .15 && gap > -.35 && w.width > 0)) continue
+      const under = body * this.bodyAt(u, v)
+      const alpha = near * (1 - smooth(gap / .15)) * (dark - under) / Math.max(.001, 1 - under)
+      this.spot(wx, ground + (base - y), wz, fx, fz, sx, sz, w.width, w.length ?? 1.6 * w.width, alpha)
     }
   }
 
@@ -247,7 +333,7 @@ export class VehicleShade implements System {
     this.focal = game.renderer.domElement.height * game.camera.projectionMatrix.elements[5] * .5
     this.frame++
     this.now = performance.now()
-    this.used = 0
+    this.used = this.spots = 0
     for (const v of activeVehicles) {
       if (v.object.parent === game.scene && !v.object.userData.materializing) this.lay(v)
     }
@@ -256,10 +342,11 @@ export class VehicleShade implements System {
     if (!this.used) return
     for (const attr of [this.batch.p, this.batch.c]) {
       attr.clearUpdateRanges()
-      attr.addUpdateRange(0, this.used * VERTICES * attr.itemSize)
+      attr.addUpdateRange((LIMIT - this.used) * VERTICES * attr.itemSize,
+        (this.used * VERTICES + this.spots * (FAN + 1)) * attr.itemSize)
       attr.needsUpdate = true
     }
-    this.batch.g.setDrawRange(0, this.used * INDICES)
+    this.batch.g.setDrawRange((LIMIT - this.used) * INDICES, this.used * INDICES + this.spots * 3 * FAN)
     mesh.visible = true
   }
 

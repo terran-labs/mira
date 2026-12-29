@@ -68,7 +68,7 @@ it('uses the same covered draw for player, bots, remote vehicles and traffic', (
   expect(g.drawRange.count).toBe(8 * count)
   expect(g.groups).toHaveLength(0)
   const p = g.getAttribute('position')
-  for (let i = 0; i < g.drawRange.count; i += 3) {
+  for (let i = g.drawRange.start; i < g.drawRange.start + g.drawRange.count; i += 3) {
     const a = g.index!.getX(i), b = g.index!.getX(i + 1), c = g.index!.getX(i + 2)
     const up = (p.getZ(b) - p.getZ(a)) * (p.getX(c) - p.getX(a)) - (p.getX(b) - p.getX(a)) * (p.getZ(c) - p.getZ(a))
     expect(up).toBeGreaterThan(0)
@@ -105,8 +105,9 @@ it('keeps wheel contacts over a sloped deck above water, and clears the patch at
   expect(shade.mesh.visible).toBe(true)
   const p = shade.mesh.geometry.getAttribute('position')
   for (let i = 0; i < shade.mesh.geometry.drawRange.count; i++) {
-    const j = shade.mesh.geometry.index!.getX(i)
-    expect(p.getY(j) - p.getX(j) / 4).toBeCloseTo(p.getY(0))
+    const start = shade.mesh.geometry.drawRange.start
+    const j = shade.mesh.geometry.index!.getX(start + i)
+    expect(p.getY(j) - p.getX(j) / 4).toBeCloseTo(p.getY(shade.mesh.geometry.index!.getX(start)))
   }
   for (const w of wheels) w.grounded = false
   shade.renderUpdate()
@@ -121,7 +122,7 @@ it('clears the top of the pad bevel when a tyre crosses the rim', () => {
   const g = shade.mesh.geometry
   expect(shade.mesh.visible).toBe(true)
   for (let i = 0; i < g.drawRange.count; i++)
-    expect(g.getAttribute('position').getY(g.index!.getX(i))).toBeGreaterThan(PAD_RIM_HEIGHT)
+    expect(g.getAttribute('position').getY(g.index!.getX(g.drawRange.start + i))).toBeGreaterThan(PAD_RIM_HEIGHT)
 })
 
 it('widens and softens in flight, fades at the edge, and stretches away from the sun', () => {
@@ -132,11 +133,11 @@ it('widens and softens in flight, fades at the edge, and stretches away from the
     const g = shade.mesh.geometry, p = g.getAttribute('position'), a = g.getAttribute('color')
     let left = 0, right = 0
     for (let i = 0; i < g.drawRange.count; i++) {
-      const j = g.index!.getX(i)
+      const j = g.index!.getX(g.drawRange.start + i)
       left = Math.min(left, p.getX(j))
       right = Math.max(right, p.getX(j))
     }
-    return { alpha: a.getW(0), left, right }
+    return { alpha: a.getW(g.index!.getX(g.drawRange.start)), left, right }
   }
   const down = read()
   expect(down.alpha).toBeGreaterThan(0)
