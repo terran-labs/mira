@@ -191,8 +191,8 @@ export class GoatTrails {
     const imprint: N = toes.max(dent.mul(0.4)).mul(step(odds.mul(7.3).fract(), wear.mul(0.9).add(0.3)))
       .mul(float(1).sub(smoothstep(16, 34, toEye))).toVar()
     const print: N = imprint.mul(snow).toVar()
-    const earth: N = mix(bare, this.soilLight, .45).mul(vec3(...mineral.drySoil))
-      .mul(float(1).sub(wear.mul(.12)).add(pebble.mul(.18)).sub(imprint.mul(.42)))
+    const earth: N = mix(bare, this.soilLight, .55).mul(vec3(...mineral.drySoil))
+      .mul(float(1).sub(wear.mul(.12)).add(pebble.mul(.23)).add(blade.mul(.28)).sub(imprint.mul(.42)))
     // Its walls lean in toward its middle, so it is lit as a hollow in the snow.
     const inward: N = vec3(side.x, 0, side.y).mul(dx).add(vec3(side.y, 0, side.x.negate()).mul(dz)).negate().div(length(vec2(dx, dz)).max(0.004))
     const normal: N = normalize(mix(normalWorld, inward, print.mul(smoothstep(0.2, 0.8, dish)).mul(0.4))).toVar()

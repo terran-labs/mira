@@ -52,7 +52,10 @@ export function mineralMesh() {
   const pixel = positionView.dFdx().length().max(positionView.dFdy().length())
   const grains = graniteMinerals(p, pixel).toVar()
   const fleck = grains.x.mul(.38).sub(grains.z.mul(.56)).add(1)
-  const bare = rock.colour.mul(mineral.weathering).mul(mask.z).mul(fleck)
+  // The mobile cliff uses a single octave of the fracture field. Match
+  // each profile's colour contrast at the smaller scale of the rib.
+  const chroma = mobile ? mineral.mobileCliffChroma : mineral.cliffChroma
+  const bare = mix(vec3(rock.colour.g), rock.colour, chroma).mul(mineral.weathering).mul(mask.z).mul(fleck)
   const tint = mix(vec3(1), vec3(...mineral.saltTint), mask.y)
   material.colorNode = skipInNormalsPrePass(bare.mul(tint), vec3(.5))
   applyCurve(material)
