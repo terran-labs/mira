@@ -145,7 +145,7 @@ function footingBottomY(
  * triangle from the middle to the edge of the largest plaza, the floor was drawn 0.36 m under the wheels halfway out (#1519).
  */
 const DRAWN_SIDE = 15
-/** Triangles the finishing of a shape takes in one piece (#1511). */
+/** Triangles the finishing and the merging of a shape take in one piece (#1511). */
 const FINISH_PIECE = 1000
 
 class MeshCollector {
@@ -2543,7 +2543,7 @@ export function buildMergedSolidBuffer(built: BuiltSpaceBase): THREE.BufferGeome
   return drain(mergedSolidBufferSteps(built))
 }
 
-/** `buildMergedSolidBuffer`, one material role at a time (#866). */
+/** `buildMergedSolidBuffer`, FINISH_PIECE triangles of one material role at a time (#866, #1511). */
 export function* mergedSolidBufferSteps(built: BuiltSpaceBase): Generator<SliceStep, THREE.BufferGeometry> {
   let totalVerts = 0
   let totalIdx = 0
@@ -2571,9 +2571,13 @@ export function* mergedSolidBufferSteps(built: BuiltSpaceBase): Generator<SliceS
     const vCount = d.positions.length / 3
     if (vCount === 0) continue
     positions.set(d.positions, vCursor * 3)
-    packedNormals(d.normals, normals, vCursor)
-    color.set(pal[role])
-    painted(vCursor, vCursor + vCount, parts[r].own)
+    for (let from = 0; from < vCount; from += 3 * FINISH_PIECE) {
+      const to = Math.min(vCount, from + 3 * FINISH_PIECE)
+      packedNormals(d.normals.subarray(from * 3, to * 3), normals, vCursor + from)
+      color.set(pal[role])
+      painted(vCursor + from, vCursor + to, parts[r].own)
+      yield
+    }
     for (const { start, end } of d.avenueRanges ?? []) {
       // The shoulder stays lighter than the lane. Both are rough pavement, not architectural trim.
       color.set(role === 'deck' ? pal.deck : pal.trim).multiplyScalar(role === 'deck' ? 0.58 : 0.86)
@@ -2584,6 +2588,7 @@ export function* mergedSolidBufferSteps(built: BuiltSpaceBase): Generator<SliceS
       painted(vCursor + start, vCursor + end, VOLCANIC_GLASS_PART)
     }
     for (let k = 0; k < d.indices.length; k++) {
+      if (k % (3 * FINISH_PIECE) === 0) yield
       indices[iCursor + k] = d.indices[k] + vCursor
     }
     vCursor += vCount
