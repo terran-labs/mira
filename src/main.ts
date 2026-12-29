@@ -178,9 +178,7 @@ async function main(): Promise<void> {
     // No room for one more beside it: the first answer's picture goes, and the visit begins as any other does.
     if (start === null) { camera.releaseArm(); linkHold = linkFollows = undefined; bots.daydream.waitsForDriver = false; return null }
     if (!start) {
-      // A world code names an existing world. Explicit planet creation may choose a new first view.
-      if (again || preparedArrival || saved || shell.enteringSavedWorld || others.length || linkStart.asks
-        || query.has('room') || query.has('world') || query.has('forge') || (sessionNetwork?.connected && !sessionNetwork.isHost)) return
+      if (again || preparedArrival || linkStart.asks || !entry.freshLanding()) return
       return terrain.canyonStart?.()
     }
     const lens = start.pose

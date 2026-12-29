@@ -1,8 +1,12 @@
-/** Floor views for a first arrival (#1097). No grading, changes to the base plan or new spawn slots. */
+/** Floor views for a first arrival (#1097). Keep the existing base and pad intact. */
+import { MAX_WORLD_VEHICLES } from '../../../shared/params'
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { drain } from '../../core/sliced'
 import { laneDrives, standsLevel } from '../architecture/siteFootprint'
 import { curveParam } from '../curveParam'
+import { SKY_PRESETS } from '../sky/presets'
+import { DEFAULT_LATITUDE, solarCoordinates, SUMMER_DECLINATION, sunDirection } from '../sky/skyMath'
+import { slotsWithin } from './arrivalSlots'
 import { arrivalEyeHeight, arrivalWaterNear, readArrivalView } from './arrivalView'
 import { nearCavern } from './caves/cavernLayout'
 import type { TerrainData } from './generate'
@@ -18,9 +22,20 @@ const directions = Array.from({ length: 24 }, (_, i) => [Math.sin(i * 7.5 * rad)
 const centre = Array.from({ length: 17 }, (_, i) => [Math.cos((i - 8) * 2.5 * rad), Math.sin((i - 8) * 2.5 * rad)])
 type View = SpawnSpot & { ahead: number; flank: number; distance: number }
 
-/** Terrain worker only. Keep alternatives because the room clock is known only on entry. */
-export function riftLandings(data: TerrainData, sea: number): SpawnSpot[] {
-  if (!hasMarsOceans(data.settings) || data.shaped || data.built?.length) return []
+export type RiftStart = SpawnSpot & { beside: { x: number; z: number }[] }
+
+// Evaluate the recipe's opening sky. A clock change in an occupied room must never move the start.
+function facesSun(p: SpawnSpot, size: number): boolean {
+  const sky = { longitude: 0, latitude: 0 }
+  solarCoordinates(p.x, p.z, size, 1, DEFAULT_LATITUDE, sky)
+  const hour = SKY_PRESETS['Mars blue']['sun.timeOfDay'] + sky.longitude * 12 / Math.PI
+  const [x, y, z] = sunDirection(hour, sky.latitude / rad, 0, undefined, SUMMER_DECLINATION)
+  return y > 0 && y < 0.45 && -x * Math.sin(p.heading) - z * Math.cos(p.heading) > 0.94 * Math.hypot(x, z)
+}
+
+/** Terrain worker only. Return the same ordered places to every arrival in this world. */
+export function riftLanding(data: TerrainData, sea: number): RiftStart | undefined {
+  if (!hasMarsOceans(data.settings) || data.shaped || data.built?.length) return
   const s = new HeightSampler(data), pad = designedArrival(s), parts = data.spaceBases?.length ? baseParts(s) : []
   const { size } = data, h = (x: number, z: number) => s.heightAt(x, z)
   const busy = structuralOccupancy(data)
@@ -112,9 +127,23 @@ export function riftLandings(data: TerrainData, sea: number): SpawnSpot[] {
     choices.push({ x, y: y + SPAWN_CLEARANCE, z, heading: Math.atan2(-dx, -dz), ahead, flank: Math.min(left, right), distance })
   }
 
+  // Use the same staggered rows as the base. Skip rough patches and keep the whole room on
+  // the same floor, connected to the centre by drivable ground.
+  const slots = slotsWithin(48).slice(1)
+  function places(p: SpawnSpot) {
+    const c = Math.cos(p.heading), a = Math.sin(p.heading), beside: RiftStart['beside'] = []
+    for (const offset of slots) {
+      const u = offset.x * c + offset.z * a, v = offset.z * c - offset.x * a, d = Math.hypot(u, v)
+      const x = wrapCoord(p.x + u, size), z = wrapCoord(p.z + v, size)
+      if (!standsLevel(h, { x, z }, p.y - SPAWN_CLEARANCE) || !dry(x, z)
+        || busy.overlaps(x, z, 6.8) || nearCavern(data, x, z, 8) || !laneDrives(h, p, -u / d, -v / d, d)) continue
+      beside.push({ x, z })
+      if (beside.length === MAX_WORLD_VEHICLES - 1) return beside
+    }
+  }
+
   // Sample the whole neighbourhood before ranking. Refine only when the coarse grid missed a cut.
-  const ranked: SpawnSpot[] = []
-  for (const step of [16, 8, 4]) {
+  for (const step of [16, 8, 4, 2]) {
     for (let i = -896; i <= 896; i += step) for (let j = -896; j <= 896; j += step) {
       if (step < 16 && i % (step * 2) === 0 && j % (step * 2) === 0) continue
       const distance = Math.hypot(i, j)
@@ -133,13 +162,10 @@ export function riftLandings(data: TerrainData, sea: number): SpawnSpot[] {
     }
     choices.sort((a, b) => b.ahead - a.ahead || b.flank - a.flank || a.distance - b.distance)
     for (const p of choices) {
-      if (ranked.some(q => Math.cos(p.heading - q.heading) > Math.cos(30 * rad))) continue
-      if (!readArrivalView(s, p.x, p.z, p.heading, parts, sea).kept) continue
-      ranked.push({ x: p.x, y: p.y, z: p.z, heading: p.heading })
-      if (ranked.length === 3) break
+      if (facesSun(p, size) || !readArrivalView(s, p.x, p.z, p.heading, parts, sea).kept) continue
+      const beside = places(p)
+      if (beside) return { x: p.x, y: p.y, z: p.z, heading: p.heading, beside }
     }
-    if (ranked.length) break
     choices.length = 0
   }
-  return ranked
 }

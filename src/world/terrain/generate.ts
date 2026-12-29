@@ -389,8 +389,8 @@ export interface TerrainData {
   firePlantingSites?: CavernPlacement[]
   /** Rock transforms on the original Martian surface, shared by drawing and collision. */
   marsRocks?: MarsRock[]
-  /** Open floor views from the worker. The base, its slots and the world plan stay put. */
-  riftStarts?: import('./spawn').SpawnSpot[]
+  /** A shared first view from the worker. The base, its slots and the world plan stay put. */
+  riftStart?: import('./riftLanding').RiftStart
   /**
    * The world's bodies of water, listed outright by a pass that makes them (the inland lakes).
    * Absent on worlds whose bodies are derived from their sea, lake and pools (water/waterBody.ts).

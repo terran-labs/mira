@@ -29,6 +29,15 @@ export class EntryWorld {
 
   constructor(private readonly page: EntryPage) { this.firstVisit = page.firstVisit }
 
+  /** Ordinary lobby entries include named rooms and occupied public rooms. An invite keeps its
+   * destination. Public invites name only the planet, as distinct from a new seeded world or
+   * the lobby's automatic reload after choosing a vehicle. */
+  freshLanding(): boolean {
+    const { query, saved, shell } = this.page
+    return !saved && !shell.enteringSavedWorld && !query.has('room') && !query.has('world') && !query.has('forge')
+      && !(query.has('planet') && !query.has('seed') && !query.has('autoplay'))
+  }
+
   /** The room an entry made now asks for. */
   room(joined = false): { asked: string; newParallelAlpine: boolean } {
     const { query, saved, freshAlpineSelection, shell } = this.page

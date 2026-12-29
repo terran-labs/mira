@@ -14,7 +14,7 @@ import type { ParamValue } from '../../../shared/params'
 import { paintPlanetMap } from '../planetMap'
 import { generateTerrain } from './generate'
 import { sealSeam } from './sampler'
-import { riftLandings } from './riftLanding'
+import { riftLanding } from './riftLanding'
 import type { TerrainSettings } from './settings'
 import { buildRtinChunks } from './rtin/rtinMesh'
 import { type RtinRequest, rtinTransfers } from './rtin/rtinWorkerClient'
@@ -98,7 +98,7 @@ scope.onmessage = event => {
     const realHoles = holeState ? serializeRealHoleState(holeState) : null
     if (event.data.arrivalSea !== undefined) {
       const started = performance.now()
-      data.riftStarts = riftLandings(data, event.data.arrivalSea)
+      data.riftStart = riftLanding(data, event.data.arrivalSea)
       data.timings.riftLanding = performance.now() - started
     }
     const ms = performance.now() - start

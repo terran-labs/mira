@@ -3272,16 +3272,11 @@ export class ProceduralTerrain implements Terrain {
     return { position: new THREE.Vector3(s.x, s.y, s.z), get heading() { return s.heading } }
   }
 
-  canyonStart(): SpawnPoint | undefined {
-    const spots = this.data.riftStarts
-    if (!spots?.length || this.data.shaped) return
-    // The room clock and local longitude decide which way the low sun shines.
-    const now = dayNow()
-    for (const { x, y, z, heading } of spots) {
-      const sun = sunWhere(x, z, this.data.size, now)
-      if (sun && sun.rise < 0.5 && -sun.x * Math.sin(heading) - sun.z * Math.cos(heading) > 0.94) continue
-      if (this.meetClear(x, z, 4)) return { position: new THREE.Vector3(x, y, z), heading }
-    }
+  canyonStart() {
+    const start = this.data.riftStart
+    if (!start || this.data.shaped || this.data.built?.length) return
+    const { x, y, z, heading, beside } = start
+    return { position: new THREE.Vector3(x, y, z), heading, beside }
   }
 
   arrivalPlaces() { return arrivalPlacesOf(this.sampler) }
