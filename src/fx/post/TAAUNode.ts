@@ -190,6 +190,7 @@ export class TAAUNode extends Node {
     clearViewOffset?(): void
     updateProjectionMatrix?(): void
     projectionMatrix: Matrix4
+    aspect?: number
   }
   private renderScale: number
   private readonly _isSubRes = uniform(0)
@@ -287,12 +288,15 @@ export class TAAUNode extends Node {
   setAside(): () => void {
     const { _targets, _readIndex, _jitterIndex, _stillFrames, _validHistory } = this
     const view = this._savedView.clone(), proj = this._savedProj.clone(), shown = this._textureNode.value, read = this._historyTexNode.value
+    const { aspect } = this.camera
     this._targets = [_targets[0].clone(), _targets[1].clone()]
     this.resetHistory()
     return () => {
       for (const target of this._targets) deferTextureDispose(target)
       Object.assign(this, { _targets, _readIndex, _jitterIndex, _stillFrames, _validHistory })
       this._savedView.copy(view); this._savedProj.copy(proj)
+      // Three takes the camera's shape from the size a shifted sample is drawn at. Rounded pixels make the photo's differ by a hair, which reads as a moved camera.
+      if (aspect !== undefined) { this.camera.aspect = aspect; this.camera.updateProjectionMatrix?.() }
       this._textureNode.value = shown; this._historyTexNode.value = read // no pass may read a target that is gone
       this.setSize(_targets[0].width, _targets[0].height)
     }

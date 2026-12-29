@@ -13,7 +13,10 @@ type Draw = { width: number; offset: string }
 
 /** A game whose draws go through three's own frame bookkeeping to the real upscaler; only the pixels are missing. */
 function studio({ paused, ratio, refuse }: { paused: boolean; ratio: number; refuse?: 'throws' | 'empty' }) {
-  const canvas = { width: CSS.w * ratio, height: CSS.h * ratio, style: {} }
+  // Whole pixels, as the browser gives them: at 0.9 the picture's shape differs from the page's by a hair.
+  const pixels = (at: number) => ({ width: Math.floor(CSS.w * at), height: Math.floor(CSS.h * at) })
+  const canvas = { ...pixels(ratio), style: {} }
+  let now = ratio
   const camera = new T.PerspectiveCamera(60, CSS.w / CSS.h, 0.1, 1000)
   camera.updateMatrixWorld()
   const fake = { build() {} }
@@ -42,10 +45,10 @@ function studio({ paused, ratio, refuse }: { paused: boolean; ratio: number; ref
     paused, started: true, canvas, systems: [], camera, scene: new T.Scene(), frames: 7, last: 0,
     renderer: {
       backend: {}, _nodes: { nodeFrame }, _animation: { stop },
-      getPixelRatio: () => canvas.width / CSS.w,
+      getPixelRatio: () => now,
       setPixelRatio(next: number) {
         if (refuse === 'throws' && next > ratio) throw new Error('out of memory')
-        canvas.width = CSS.w * next; canvas.height = CSS.h * next; sizes.push(canvas.width)
+        now = next; Object.assign(canvas, pixels(next)); sizes.push(canvas.width)
       },
     },
     postChain: { startCycle: () => upscaler.startCycle(), setAside: () => { const back = upscaler.setAside(); lent.push(...inner._targets); return () => { back(); pointsAtKept() } } },
@@ -115,13 +118,13 @@ describe('a saved photo gathers the upscaler\'s whole cycle (#1556)', () => {
     s.tidy()
   })
 
-  it.each([false, true])('leaves view, canvas, hold, frame count and clock as they were (paused %s)', paused => {
-    const s = studio({ paused, ratio: 1 }), before = performance.now(), gathered = s.inner._targets
+  it.each([[false, 1], [true, 1], [false, 0.9], [true, 0.9]])('leaves view, canvas, hold, frame count and clock as they were (paused %s, play at %s)', (paused, ratio) => {
+    const s = studio({ paused, ratio }), wide = Math.floor(CSS.w * ratio), before = performance.now(), gathered = s.inner._targets
     s.game.snapshot({ full: true })
-    expect(s.resolved.filter(d => d.width === CSS.w), 'one draw, on the held sample').toEqual([s.held])
+    expect(s.resolved.filter(d => d.width === wide), 'one draw, on the held sample').toEqual([s.held])
     expect(s.inner._targets, 'over the picture play had gathered').toBe(gathered)
-    expect(gathered.map(t => t.width), 'which kept its size').toEqual([CSS.w, CSS.w])
-    expect(s.canvas.width).toBe(CSS.w)
+    expect(gathered.map(t => t.width), 'which kept its size').toEqual([wide, wide])
+    expect(s.canvas.width).toBe(wide)
     expect(s.game.frames).toBe(7)
     expect(s.nodeFrame.time).toBe(42.5)
     // Play goes on from the end of the shutter; a paused game keeps its own clock until it resumes.
