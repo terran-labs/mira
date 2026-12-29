@@ -18,7 +18,7 @@ function studio({ paused, ratio, refuse }: { paused: boolean; ratio: number; ref
   camera.updateMatrixWorld()
   const fake = { build() {} }
   const upscaler = new TAAUNode(fake, fake, null, camera, 0.75)
-  const inner = upscaler as unknown as { _validHistory: boolean; updateBefore: (frame: unknown) => undefined }
+  const inner = upscaler as unknown as { _validHistory: boolean; _targets: T.RenderTarget[]; updateBefore: (frame: unknown) => undefined }
   const nodeFrame = new T.NodeFrame()
   nodeFrame.time = 42.5
   const resolved: Draw[] = [], sizes: number[] = []
@@ -40,7 +40,7 @@ function studio({ paused, ratio, refuse }: { paused: boolean; ratio: number; ref
         canvas.width = CSS.w * next; canvas.height = CSS.h * next; sizes.push(canvas.width)
       },
     },
-    postChain: { startCycle: () => upscaler.startCycle() },
+    postChain: { startCycle: () => upscaler.startCycle(), setAside: () => upscaler.setAside() },
     drawPresentedWorld() {
       upscaler.setViewOffset(canvas.width * 0.75, canvas.height * 0.75)
       offset = `${camera.view!.offsetX} ${camera.view!.offsetY}`
@@ -54,7 +54,7 @@ function studio({ paused, ratio, refuse }: { paused: boolean; ratio: number; ref
   const held = play()
   expect(play(), 'a camera that stands still is held on one phase before the shutter').toEqual(held)
   resolved.length = 0
-  return { game, canvas, nodeFrame, resolved, sizes, stop, play, held, empty: refuse === 'empty', full: CSS.w * 2 }
+  return { game, inner, canvas, nodeFrame, resolved, sizes, stop, play, held, empty: refuse === 'empty', full: CSS.w * 2 }
 }
 
 let empty = false
@@ -87,15 +87,18 @@ describe('a saved photo gathers the upscaler\'s whole cycle (#1556)', () => {
   it('gathers it too when play already draws at full size', () => {
     const s = studio({ paused: false, ratio: 2 })
     s.game.snapshot({ full: true })
-    expect(different(s.resolved)).toBe(16)
+    expect(s.resolved).toHaveLength(17)
+    expect(different(s.resolved.slice(0, 16))).toBe(16)
+    expect(s.resolved[16], 'then the view as it was').toEqual(s.held)
     expect(s.sizes).toEqual([])
   })
 
-  it.each([false, true])('leaves canvas, hold, frame count and clock as they were (paused %s)', paused => {
-    const s = studio({ paused, ratio: 1 }), before = performance.now()
+  it.each([false, true])('leaves view, canvas, hold, frame count and clock as they were (paused %s)', paused => {
+    const s = studio({ paused, ratio: 1 }), before = performance.now(), gathered = s.inner._targets
     s.game.snapshot({ full: true })
-    // Nothing draws after a paused shutter, so it gathers the view itself; in the photo camera the loop does.
-    expect(s.resolved.filter(d => d.width === CSS.w)).toHaveLength(paused ? 16 : 1)
+    expect(s.resolved.filter(d => d.width === CSS.w), 'one draw, on the held sample').toEqual([s.held])
+    expect(s.inner._targets, 'over the picture play had gathered').toBe(gathered)
+    expect(gathered.map(t => t.width), 'which kept its size').toEqual([CSS.w, CSS.w])
     expect(s.canvas.width).toBe(CSS.w)
     expect(s.game.frames).toBe(7)
     expect(s.nodeFrame.time).toBe(42.5)
@@ -103,11 +106,7 @@ describe('a saved photo gathers the upscaler\'s whole cycle (#1556)', () => {
     if (paused) expect(s.game.last).toBe(0)
     else expect(s.game.last).toBeGreaterThanOrEqual(before)
     expect(s.stop.mock.calls.length > 0, 'only a paused game keeps the animation loop stopped').toBe(paused)
-    if (!paused) for (let i = 0; i < 15; i++) s.play()
-    const back = s.resolved.filter(d => d.width === CSS.w)
-    expect(back, 'the view the player returns to').toHaveLength(16)
-    expect(different(back), 'is gathered whole').toBe(16)
-    expect(s.play(), 'and held as before').toEqual(s.held)
+    expect(s.play(), 'and held on').toEqual(s.held)
   })
 
   it.each(['throws', 'empty'] as const)('keeps a whole picture at the play size when the large one %s', refuse => {
@@ -115,7 +114,8 @@ describe('a saved photo gathers the upscaler\'s whole cycle (#1556)', () => {
     const s = studio({ paused: false, ratio: 1, refuse })
     empty = s.empty
     expect(s.game.snapshot({ full: true })!.width).toBe(CSS.w)
-    expect(different(s.resolved.slice(-16))).toBe(16)
+    expect(different(s.resolved.slice(-17, -1))).toBe(16)
+    expect(s.resolved.at(-1)).toEqual(s.held)
     expect(s.canvas.width).toBe(CSS.w)
   })
 })

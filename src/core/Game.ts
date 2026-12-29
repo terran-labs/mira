@@ -863,9 +863,10 @@ export class Game {
    * `full` draws at the device's own pixel ratio whatever Auto resolution chose for play, the
    * long side capped at `maxSide` so a phone is not asked for more memory than it has. The
    * render scale goes back in a finally, and the view is drawn again at the old size so it is
-   * not left blank. If the larger frame cannot be made, the frame is taken at the size play uses.
+   * not left blank: from the picture play had gathered, which was set aside, so nothing in the
+   * view changes. If the larger frame cannot be made, the frame is taken at the size play uses.
    * For the pause screen and the photo camera. A picture is kept, so the upscaler gathers its
-   * whole cycle of shifted samples for it, and again for a paused view (#1556).
+   * whole cycle of shifted samples for it (#1556).
    * Null before the first frame or with a lost device.
    */
   snapshot(options: { full?: boolean; maxSide?: number } = {}): HTMLCanvasElement | null {
@@ -873,22 +874,22 @@ export class Game {
     const before = this.renderer.getPixelRatio()
     const target = options.full ? snapshotPixelRatio(before, devicePixelRatio || 1, Math.max(innerWidth, innerHeight), options.maxSide ?? 3840) : before
     const cycle = () => this.postChain?.startCycle?.() ?? 1
-    if (target !== before) {
-      try {
-        this.renderer.setPixelRatio(target)
-        // Twice: anything that blends with the frame before it settles at the new size.
-        const copy = this.copyFrame(Math.max(2, cycle()), true)
-        if (copy) return copy
-      } catch (error) { console.warn('A full-size screenshot could not be made; taking it at the play size.', error) }
-      finally {
-        this.renderer.setPixelRatio(before)
-        // The resize cleared the canvas and what the upscaler had gathered: draw the view again. A paused
-        // view gets no frame after this one, so its new cycle is drawn whole here; the photo camera's loop
-        // draws the rest of its own.
-        try { const whole = cycle(); this.drawWorldCapture(this.paused ? whole : 1) } catch { /* The copy below draws too. */ }
+    const putBack = this.postChain?.setAside?.()
+    try {
+      if (target !== before) {
+        try {
+          this.renderer.setPixelRatio(target)
+          // Twice: anything that blends with the frame before it settles at the new size.
+          const copy = this.copyFrame(Math.max(2, cycle()), true)
+          if (copy) return copy
+        } catch (error) { console.warn('A full-size screenshot could not be made; taking it at the play size.', error) }
+        finally { this.renderer.setPixelRatio(before) }
       }
+      return this.copyFrame(cycle())
+    } finally {
+      putBack?.()
+      if (putBack || target !== before) try { this.drawWorldCapture(1) } catch { /* The next frame draws too. */ }
     }
-    return this.copyFrame(cycle())
   }
   /**
    * Draw `draws` frames and copy the last into a new 2D canvas, all in this task. `verify` reads
@@ -2835,6 +2836,7 @@ export class Game {
     restartHistory?(): void
     skipHandovers?(): void
     startCycle?(): number
+    setAside?(): (() => void) | undefined
     drawCoveredVehicle?(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera): boolean
     withoutGlass?<T>(draw: () => T): T
     warmCovered?(warm: CoveredWarm, preset: AdjacentRenderPreset): Promise<void>

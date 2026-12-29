@@ -2009,6 +2009,8 @@ export class PostChain {
 
   /** Gather a whole cycle of shifted samples again, for a picture that is kept (Game.snapshot, #1556): how many draws that takes. */
   startCycle(): number { return this.built?.temporalNode?.startCycle?.() ?? 1 }
+  /** Set the picture play has gathered aside while another is drawn; what it returns puts it back (Game.snapshot, #1556). */
+  setAside(): (() => void) | undefined { return this.built?.temporalNode?.setAside?.() }
 
   private resetHistory(graph: Built): void {
     graph.froxelFog?.resetHistory()
