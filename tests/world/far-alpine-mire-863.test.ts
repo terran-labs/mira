@@ -238,4 +238,4 @@ it('waits for the approach and warms one hollow mesh at a time, distant view fir
       expect(clearing.getObjectByName('Redwood base')!.visible).toBe(true)
     } finally { vi.useRealTimers() }
   } finally { walker.dispose() }
-}, 15000)
+})
