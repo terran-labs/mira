@@ -1,7 +1,7 @@
 /** The rubbed seam on an Alpine ledge (#1528). One continuous surface down into the hillside. */
 import * as T from 'three/webgpu'
 import { goatMineral as mineral } from '../../../../shared/faunaParams'
-import { attribute, float, mix, normalView, normalWorldGeometry, positionView, positionWorld, vec3 } from 'three/tsl'
+import { attribute, float, mix, normalView, normalWorldGeometry, positionView, positionWorld, smoothstep as fade, vec3 } from 'three/tsl'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { applyCurve } from '../../curve'
@@ -56,7 +56,8 @@ export function mineralMesh() {
   // each profile's colour contrast at the smaller scale of the rib.
   const chroma = mobile ? mineral.mobileCliffChroma : mineral.cliffChroma
   const bare = mix(vec3(rock.colour.g), rock.colour, chroma).mul(mineral.weathering).mul(mask.z).mul(fleck)
-  const tint = mix(vec3(1), vec3(...mineral.saltTint), mask.y)
+  const salt = mix(vec3(...mineral.saltTint), vec3(...mineral.saltCentre), fade(.45, .88, mask.y))
+  const tint = mix(vec3(1), salt, mask.y)
   material.colorNode = skipInNormalsPrePass(bare.mul(tint), vec3(.5))
   applyCurve(material)
   const mesh = new T.Mesh(geometry, material)

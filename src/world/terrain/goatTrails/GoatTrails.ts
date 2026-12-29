@@ -29,7 +29,8 @@ import { zoneSnowColour } from '../elevationZonesShader'
 import type { HeightSampler } from '../sampler'
 import { PALETTES } from '../palettes'
 import { pbrRocksActive } from '../pbrTerrainPacks'
-import { seamShift } from '../seamShift'
+import { ROCK_NOISE } from '../rockCover'
+import { seamShift, shadeAt } from '../seamShift'
 import { hardGround } from './hardGround'
 import { TRAIL_EDGE, TrailMap, goatTrailLines, trailLedges, type TrailLine } from './lines'
 
@@ -138,12 +139,12 @@ export class GoatTrails {
     })
     const t: N = attribute('trail', 'vec3') // across (m, signed), wear, half width
     const side: N = attribute('side', 'vec2') // the direction across the trail, x and z
-    const lies: N = attribute('lies', 'vec3') // share of snow drawn here, metres along the line, how hard the ground is
+    const lies: N = attribute('lies', 'vec3') // snow share, metres along the line, hardness (negative for the packed edge)
     // Asked for once a metre, so the soil is gone before the snow is full: none may lie on the white.
     const snow: N = smoothstep(0, 0.6, lies.x).toVar()
     const p: N = positionWorld
     // At the scale the ground's own snow is mottled by, so a hoof mark carries the same pattern.
-    const coarse: N = fastNoise3(p.mul(0.7)).toVar()
+    const coarse: N = fastNoise3(p.mul(ROCK_NOISE.fine)).toVar()
     const fine: N = fastNoise3(p.mul(3.1)).toVar()
     // Grass-blade scale (about 5 cm): the worn edge frays into the turf instead of a painted line.
     const blade: N = fastNoise3(p.mul(21)).toVar()
@@ -159,8 +160,16 @@ export class GoatTrails {
     // inner edge is under the rib, with bare earth out to the ragged verge.
     const ring: N = step(1.5, t.y)
     const wear: N = t.y.sub(ring.mul(2)).min(1)
-    const verge: N = fine.mul(.09).add(pebble.mul(.14)).add(blade.mul(.08)).max(0)
-    const packed: N = smoothstep(-.07, 0, t.x.add(mineral.bareEdge).add(verge)).mul(ring)
+    // On the closed tread the negative hardness channel measures the
+    // packed verge from this row. Threshold the meadow's fine field and
+    // smaller clumps so the gaps show the actual turf beneath the ribbon.
+    const verge: N = lies.z.add(1).sub(t.x).div(mineral.turfBlend).clamp(0, 1).toVar()
+    const grass: N = coarse.mul(.24).add(fine.mul(.34)).add(pebble.mul(.62)).add(blade.mul(.52))
+    const cell: N = shadeAt(p).xz.mul(112).floor().mod(4093).add(4093)
+    const grit: N = hash(cell.x.add(cell.y.mul(257))).sub(.5)
+      .mul(float(1).sub(smoothstep(8, 22, toEye))).toVar()
+    const patch: N = grass.add(grit.mul(.42)).add(.49).clamp(.04, .96)
+    const packed: N = smoothstep(-.04, .04, patch.sub(verge))
     const rock: N = smoothstep(0.35, 0.8, lies.z.add(fine.mul(0.15))).toVar()
     const track: N = tread.mul(wear.mul(0.8).add(0.12).min(0.92)).mul(smoothstep(-0.55, -0.2, fine.add(wear.mul(0.6))))
     const worn: N = mix(track, packed, ring)
@@ -192,7 +201,8 @@ export class GoatTrails {
       .mul(float(1).sub(smoothstep(16, 34, toEye))).toVar()
     const print: N = imprint.mul(snow).toVar()
     const earth: N = mix(bare, this.soilLight, .55).mul(vec3(...mineral.drySoil))
-      .mul(float(1).sub(wear.mul(.12)).add(pebble.mul(.23)).add(blade.mul(.28)).sub(imprint.mul(.42)))
+      .mul(float(1).sub(wear.mul(.12)).add(pebble.mul(.23)).add(blade.mul(.28)).add(grit.mul(.7))
+        .add(verge.mul(.53)).sub(imprint.mul(.42)).max(.12))
     // Its walls lean in toward its middle, so it is lit as a hollow in the snow.
     const inward: N = vec3(side.x, 0, side.y).mul(dx).add(vec3(side.y, 0, side.x.negate()).mul(dz)).negate().div(length(vec2(dx, dz)).max(0.004))
     const normal: N = normalize(mix(normalWorld, inward, print.mul(smoothstep(0.2, 0.8, dish)).mul(0.4))).toVar()
@@ -219,7 +229,24 @@ export class GoatTrails {
       this.map.append(lines)
       this.worn.add(site)
       const ground = (x: number, z: number) => this.sampler.heightAt(x, z)
-      const patch = ribbon(lines, ground, undefined, .014, true, this.snow.at)
+      // The closed line is outside the visible toe of the rock. Measure
+      // that inset along each radius and allow more wear by the forefeet.
+      const packedEdge = (x: number, z: number) => {
+        const dx = x - site.x, dz = z - site.z, r = Math.hypot(dx, dz) || 1
+        let inset = 0
+        while (inset < .46) {
+          const px = x - inset * dx / r, pz = z - inset * dz / r
+          if (site.rock.height(px, pz) > ground(px, pz) + .014) break
+          inset += .035
+        }
+        let nearest = Infinity
+        for (const { at } of site.walks) {
+          nearest = Math.min(nearest, Math.hypot(x - at.x - .35 * at.hx, z - at.z - .35 * at.hz))
+        }
+        const reach = mineral.hoofReach * (1 - T.MathUtils.smoothstep(nearest, .16, .92))
+        return -(1 + mineral.bareEdge + reach - inset)
+      }
+      const patch = ribbon(lines, ground, undefined, .014, true, this.snow.at, () => 0, packedEdge)
       let nearest: Chunk | undefined, best = CHUNK * 1.25
       for (const c of this.chunks) {
         const d = Math.hypot(c.cx - site.x, c.cz - site.z)
@@ -385,7 +412,8 @@ export function ribbon(lines: readonly TrailLine[], ground: (x: number, z: numbe
   /** Also store the share of snow drawn at each point of a line, and how far along it the point is, for hoof marks. */
   snowAt?: (x: number, z: number) => number,
   /** And how hard the ground is there, stored with it. */
-  hardAt: (x: number, z: number) => number = () => 0): T.BufferGeometry {
+  hardAt: (x: number, z: number) => number = () => 0,
+  packedEdge?: (x: number, z: number) => number): T.BufferGeometry {
   const pos: number[] = [], nrm: number[] = [], trail: number[] = [], index: number[] = [], side: number[] = [], lies: number[] = []
   const e = 0.75
   for (const line of lines) {
@@ -406,7 +434,8 @@ export function ribbon(lines: readonly TrailLine[], ground: (x: number, z: numbe
       tx *= inv; tz *= inv
       if (snowAt) {
         if (i) run += Math.hypot(p[2 * i] - p[2 * i - 2], p[2 * i + 1] - p[2 * i - 1])
-        const share = snowAt(p[2 * i], p[2 * i + 1]), hard = hardAt(p[2 * i], p[2 * i + 1])
+        const share = snowAt(p[2 * i], p[2 * i + 1])
+        const hard = (line.centre && packedEdge ? packedEdge : hardAt)(p[2 * i], p[2 * i + 1])
         lies.push(share, run, hard, share, run, hard, share, run, hard)
       }
       for (let s = -1; s <= 1; s++) {
