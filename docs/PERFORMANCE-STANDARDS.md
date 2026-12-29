@@ -858,12 +858,30 @@ The `vehicle.wetBounce` setting, on by default, uses per-vehicle values on share
 
 Showroom shaders have a budget of 15 user-defined fragment input locations across all four shading tiers. Double-sided materials also use `front_facing`, which counts toward the WebGPU limit of 16 on the tested device. An extra varying on the Buggy's stators exceeded that limit at tiers 2 and 3 during the stock desktop probe (8 December 2026, #443).
 
-- **Nothing is built in view.** During the first 26 seconds of play, the probe counts native
-  shader and pipeline creation on WebGPU and shader and program creation on WebGL 2.
-  Enforced by `tools/gl-error-probe.mjs`, one of the release
-  checks: on WebGPU and WebGL 2 it counts every node graph built and every pipeline requested
-  after entry, through play, a quality change down and back up, four bots arriving and a
-  vehicle switch, and fails on any. The production tier then runs it once more at Ultra on WebGPU,
+- **Nothing is built in view.** On WebGPU and WebGL 2, `tools/gl-error-probe.mjs` follows
+  native shader, program and pipeline creation and Three's graph and pipeline requests from
+  the 26 second entry dwell through play, a quality change down and back up, four bots
+  arriving and a vehicle switch. Keep synchronous builds under opaque cover.
+  After reveal, only an undrawn object excluded from the live scene may warm asynchronously
+  (#1130, #1477, 28 December 2026). Keep it hidden or detached until compilation succeeds.
+  Turning the camera must never expose it. The probe checks actual renderer submissions,
+  including draws that use a pending pipeline on another mesh. A name, distance or visibility
+  flag alone proves nothing. A hidden graph can reuse the exact pipeline of a proven
+  async request if it creates no new native shader or program. The probe follows that
+  promise and logs both ends of each late build, including requests made
+  under cover that finish in view.
+  Allow at most one skipped 60 Hz refresh per spaced item. Each frame from one before
+  the request through one after completion must take at most 36 ms. Count an interval
+  over 25 ms as a skip. Two skips in one span fail even when separated. Consecutive
+  skips fail even across spans. Each record lists the intervals, their maximum and
+  the skip count (`over25`). The landing frame counts if it falls
+  inside a span. Otherwise its duration is informational.
+  WebGL checks errors after every call, then repeats the route without per-call polling
+  to measure time. Fewer late builds or undrawn async pipelines on the timing pass leave
+  timing unmeasured. If the one minute load exceeds the core count before or after a timing
+  run with late builds, the probe requires a quiet rerun. Zero late builds need no timing
+  sample. Build and error checks apply on every pass.
+  The production tier then runs it once more at Ultra on WebGPU,
   dropping the post effects and bringing them back as automatic quality does on a slow machine, and
   once more at High on a trip of its own: a hovercraft in Glacial, the lobby, down into Tropic and
   30 seconds of driving there. Both report what was built without failing the release (`#915`,

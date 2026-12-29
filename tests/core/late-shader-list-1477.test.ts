@@ -1,12 +1,13 @@
 /**
  * The line of shaders an entry does not wait for (#1477). Bugs these catch: ten or more shaders in the driver's line when
  * the picture comes, which made the first second stutter on a phone; a press that waits behind other vehicles; a vehicle
- * that comes into sight and stays away until the line gets to it; a shader left behind when the player goes on to another world.
+ * that comes into sight and stays away until the line gets to it; shaders built while the landing itself still settles; a shader left behind when the player goes on to another world.
  */
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { gearAsked, gearWaits } from '../../src/core/lateGear'
 import { LateShaderList, SHADER_LANES, type LateKind } from '../../src/core/lateShaderList'
 import { vehiclePartsAsked, vehiclePartsWait } from '../../src/core/lateVehicleParts'
+import { ReyDriver } from '../../src/vehicles/drivers/ReyDriver'
 
 let now = 0
 beforeEach(() => { now += 10_000; vi.spyOn(performance, 'now').mockImplementation(() => now) })
@@ -31,7 +32,7 @@ function line(elsewhere?: ConstructorParameters<typeof LateShaderList>[0]) {
     return ready
   })
   const done = async (...names: string[]) => { for (const name of names) { open.get(name)!(); open.delete(name) } await settle() }
-  clean.push(async () => { while (list.busy) { for (const name of [...open.keys()]) { open.get(name)!(); open.delete(name) } await settle() } })
+  clean.push(async () => { list.play(); while (list.busy) { for (const name of [...open.keys()]) { open.get(name)!(); open.delete(name) } await settle() } })
   /** Far things and the metres a driver still has to each. */
   const stand = (metres: Record<string, number>) => { for (const name in metres) reaches.set(name, metres[name]); return metres }
   const far = (metres: Record<string, number>) => { stand(metres); add('far', ...Object.keys(metres)) }
@@ -47,12 +48,21 @@ it('takes only the places the entry leaves free, gear first, and leaves nothing 
   needed = SHADER_LANES - 1
   l.list.pump()
   expect(l.asked, 'what several pieces wear goes first').toEqual([SCORCH])
-  needed = 0
+  needed = 1
   l.list.pump()
-  expect(l.building()).toHaveLength(SHADER_LANES)
+  expect(l.building()).toHaveLength(SHADER_LANES - 1)
   await l.done(SCORCH)
-  expect(l.building(), 'each place is taken again').toHaveLength(SHADER_LANES)
-  expect(l.asked).toEqual([SCORCH, SHIELD, ROPE, SPARK])
+  expect(l.building(), 'each place is taken again').toHaveLength(SHADER_LANES - 1)
+  expect(l.asked).toEqual([SCORCH, SHIELD, ROPE])
+  needed = 0
+  await l.done(SHIELD)
+  expect(l.building(), 'the picture is next, and would find a new one still building').toEqual([ROPE])
+  let over = false
+  void l.list.finished().then(() => { over = true })
+  await settle()
+  expect([l.list.building, over]).toEqual([true, false])
+  await l.done(ROPE)
+  expect([l.list.building, over, l.asked]).toEqual([false, true, [SCORCH, SHIELD, ROPE]])
   expect(l.inPlay).toEqual([])
 })
 
@@ -74,10 +84,12 @@ it('builds one at a time in play, back to back: gear, vehicles nobody drives, fa
 it('waits in play until what the cover started is there', async () => {
   const l = line()
   l.add('far', 'a', 'b', 'c', 'd')
-  l.list.cover(() => 0)
+  l.list.cover(() => 1)
   l.list.play()
-  expect(l.building()).toEqual(['a', 'b', 'c'])
-  await l.done('a', 'b')
+  expect(l.building()).toEqual(['a', 'b'])
+  await l.done('a')
+  expect(l.building()).toEqual(['b'])
+  await l.done('b')
   expect(l.building()).toEqual(['c'])
   await l.done('c')
   expect(l.building()).toEqual(['d'])
@@ -170,7 +182,7 @@ it('builds what the driver can reach soonest first, wherever they turn, then gea
 
 it('lets a thing asked for since the landing go before gear, never beside another, and never before what is nearer', async () => {
   let building = 0, due = false
-  const l = line({ building: () => building, due: () => due })
+  const l = line({ building: () => building, due: () => due, within: () => Infinity })
   l.add('vehicles', PANES); l.add('gear', SHIELD, ROPE); l.far({ tracks: 60 })
   l.list.play()
   due = true
@@ -187,6 +199,59 @@ it('lets a thing asked for since the landing go before gear, never beside anothe
   building = 0
   await l.done(ROPE)
   expect(l.building()).toEqual([SHIELD])
+})
+
+describe('while the landing settles', () => {
+  /** A quiet landing: everything is left, and the player stands still. */
+  function landing() {
+    const now = { within: 0 }, l = line({ building: () => 0, due: () => false, within: () => now.within })
+    l.add('gear', SHIELD, ROPE); l.add('vehicles', PANES, HEAD); l.add('far', 'crabs'); l.far({ tracks: 60, floes: 104 })
+    l.list.play()
+    clean.unshift(async () => { now.within = Infinity })
+    return Object.assign(l, { now })
+  }
+  it('starts nothing by itself, and then goes on one at a time to the end, also for a player who never moves', async () => {
+    const l = landing()
+    for (let frame = 0; frame < 60; frame++) l.list.pump()
+    expect(l.asked).toEqual([])
+    l.now.within = Infinity
+    l.list.pump()
+    for (const name of ['tracks', 'floes', SHIELD, ROPE, PANES, HEAD, 'crabs']) {
+      expect(l.building(), 'no heap').toEqual([name])
+      await l.done(name)
+    }
+    expect(l.list.busy).toBe(false)
+  })
+  it('starts a pressed piece at once, and nothing after it', async () => {
+    const l = landing()
+    gearWaits('bungee', true)
+    l.list.pump()
+    expect(l.building()).toEqual([ROPE])
+    await l.done(ROPE)
+    expect(l.asked).toEqual([ROPE])
+  })
+  it('starts a vehicle at once that somebody waits for, but not because the rider of a parked Omega looks at it', async () => {
+    const l = landing(), rider = new ReyDriver([0, 0, 0])
+    rider.update(0, 0, 1 / 60)
+    l.list.pump()
+    expect(l.asked).toEqual([])
+    vehiclePartsWait('omega')
+    l.list.pump()
+    expect(l.building()).toEqual([HEAD])
+    await l.done(HEAD)
+    expect(l.asked).toEqual([HEAD])
+  })
+  it('starts a far thing the driver would be at before it is built', async () => {
+    const l = landing()
+    l.now.within = 59
+    l.list.pump()
+    expect(l.asked).toEqual([])
+    l.now.within = 61
+    l.list.pump()
+    expect(l.building()).toEqual(['tracks'])
+    await l.done('tracks')
+    expect(l.asked, 'the floes are still too far').toEqual(['tracks'])
+  })
 })
 
 it('goes on past a shader nobody wears any more, and tells who waited for it', async () => {

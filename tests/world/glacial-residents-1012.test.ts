@@ -920,7 +920,7 @@ describe('Glacial residents (#1012)', () => {
     } finally {
       params.applySnapshot(saved, 'local')
     }
-  }, 30_000)
+  })
 
   it('plans the same residents twice', () => {
     // Two clients plan from the seed alone. If they differ, players side by side see different Yeti.
