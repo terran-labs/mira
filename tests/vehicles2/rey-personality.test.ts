@@ -52,7 +52,7 @@ it('keeps the ride camera and boot contacts independent of a returned look', () 
     const ankle = (rig: ReyRig) => rig.leftLeg.ankle.getWorldPosition(new Vector3())
     expect(ankle(a).distanceTo(ankle(b))).toBeLessThan(1e-6)
     for (let i = 0; i < 600; i++) {
-      a.update(idle)
+      a.update({ ...idle, glideBlend: Number.EPSILON })
       if (Math.abs(a.leftArm.wrist.rotation.y) > .1) break
     }
     expect(Math.abs(a.leftArm.wrist.rotation.y)).toBeGreaterThan(.1)
@@ -82,6 +82,12 @@ it('one west button press waves once, without firing, and a blocked wave expires
     h.step(rey, 26)
     expect(rey.waving).toBe(false)
     expect(input.takeWave()).toBe(false)
+    input.state.zorb = true
+    input.requestWave()
+    h.step(rey)
+    input.state.zorb = false
+    h.step(rey)
+    expect(rey.waving).toBe(false)
   } finally {
     input.dispose()
     vi.unstubAllGlobals()

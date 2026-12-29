@@ -477,7 +477,7 @@ export class Rey extends Vehicle {
     // should spring back when the rope goes slack or the Zorb opens.
     if (this.isLocal) {
       const asked = this.game.input.takeWave?.()
-      if (kinematic || this.zorbed || this.towTimer > 0 || this.rig.object.parent !== this.object) this.waveTimer = 0
+      if (kinematic || this.zorbed || this.game.input.state.zorb || this.towTimer > 0 || this.rig.object.parent !== this.object) this.waveTimer = 0
       else if (asked) this.waveTimer = REY_WAVE_SECONDS
       else this.waveTimer = Math.max(0, this.waveTimer - dt)
       this.waving = this.waveTimer > 0

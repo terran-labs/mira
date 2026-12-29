@@ -38,6 +38,10 @@ export interface ReyPoseInput extends ReyMotionInput {
   readonly crouch: number
 }
 
+function pulse(time: number, start: number, hold: number, end: number) {
+  return T.MathUtils.smoothstep(time, start, hold) * (1 - T.MathUtils.smoothstep(time, end - .53, end))
+}
+
 function joint(parent: T.Object3D, name: string, x: number, y: number, z: number): T.Group {
   const node = new T.Group()
   node.name = name
@@ -212,7 +216,8 @@ export class ReyRig {
     this.blink = T.MathUtils.smoothstep(t, 0, .073) * (1 - T.MathUtils.smoothstep(t, .093, .21))
     const glance = Math.sin(this.lookTime * 1.6)
     const { clamp, lerp, smoothstep } = T.MathUtils
-    const free = p && !p.towed && !p.swimming && !p.glideBlend
+    // Glide eases asymptotically to zero after landing.
+    const free = p && !p.towed && !p.swimming && p.glideBlend < .02
     const look = free && p.look && Number.isFinite(p.look.right + p.look.up) ? p.look : undefined
     const idle = free && !p.boardActive && !p.boardBlend && p.grounded && !p.busy &&
       !p.waving && !p.crouch && p.speed < .14 && Math.abs(steer) < .05
@@ -224,12 +229,10 @@ export class ReyRig {
     // keep their own release so a step can interrupt even the peak pose.
     this.calm = idle ? (this.calm + step) % 18.7 : 0
     const tIdle = this.calm
-    const pulse = (start: number, hold: number, end: number) =>
-      smoothstep(tIdle, start, hold) * (1 - smoothstep(tIdle, end - .53, end))
     const release = 1 - Math.exp(-17 * step)
-    this.flick = lerp(this.flick, pulse(2.6, 2.9, 3.8) * Math.sin((tIdle - 2.6) * 7.4), release)
-    this.back = lerp(this.back, look ? 0 : pulse(7.1, 7.75, 8.9), release)
-    this.check = lerp(this.check, look ? 0 : pulse(13.3, 13.86, 15.35), release)
+    this.flick = lerp(this.flick, pulse(tIdle, 2.6, 2.9, 3.8) * Math.sin((tIdle - 2.6) * 7.4), release)
+    this.back = lerp(this.back, look ? 0 : pulse(tIdle, 7.1, 7.75, 8.9), release)
+    this.check = lerp(this.check, look ? 0 : pulse(tIdle, 13.3, 13.86, 15.35), release)
 
     const target = Number.isFinite(steer) && Math.abs(steer) > .05 ? steer
       : Math.sign(glance) * .45 * T.MathUtils.smoothstep(Math.abs(glance), .86, .95)
@@ -254,7 +257,9 @@ export class ReyRig {
     this.leftArm.wrist.rotation.set(.15 * check, -.46 * check, -.18 * check)
     if (!free) return
     this.torso.rotation.y -= .38 * this.back
-    this.head.rotation.y = lerp(this.head.rotation.y, 0, this.curiosity) + this.turn - .93 * this.back + .29 * check
+    // A sideways board stance already turns the rider beneath the head.
+    const straight = -this.pelvis.rotation.y - this.torso.rotation.y
+    this.head.rotation.y = lerp(this.head.rotation.y, straight, this.curiosity) + this.turn - .93 * this.back + .29 * check
     this.head.rotation.x += this.nod - .46 * check + .1 * this.back
     this.head.rotation.z += -.16 * this.turn + .12 * this.back - .09 * check
     this.leftArm.shoulder.rotation.x += .84 * check
