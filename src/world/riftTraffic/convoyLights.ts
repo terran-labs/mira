@@ -71,13 +71,15 @@ export function convoyLights(root: Group, material: Material,
     // height on the spiral so light cannot fall through to a lower turn.
     for (let j = 0; j < rows; j++) {
       const v = j / (rows-1), forward = 1.8 + 16*v
+      // Ease in below the bumper. The shader squares this amplitude.
+      const rowLight = light * Math.min(1, .86 + .28*v)
       for (let i = 0; i < columns; i++) {
         const u = i / (columns-1)*2 - 1, side = u * (2.5 + 3*v)
         const x = p.x + forward*p.dx - side*p.dz, z = p.z + forward*p.dz + side*p.dx
         const y = height(x, z, p.y + forward*Math.tan(p.pitch))
         position.setXYZ(used, body.position.x + x-p.x, y+.065, body.position.z + z-p.z)
         const falloff = Math.max(0, 1-u*u-(2*v-1)**2)
-        uv.setXY(used++, -1 - light*falloff*falloff, .64)
+        uv.setXY(used++, -1 - rowLight*falloff*falloff, -1)
       }
     }
   }

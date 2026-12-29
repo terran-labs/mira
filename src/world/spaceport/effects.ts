@@ -1,12 +1,14 @@
 import * as T from 'three/webgpu'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { Fn, mix, uniform, uv, vec3 } from 'three/tsl'
+import { color, Fn, uniform, uv, vec3 } from 'three/tsl'
 import { JetPlume } from '../../vehicles/jetgen/JetPlume'
 import { RibbonBatch } from '../../vehicles/effects/RibbonBatch'
 import { ParticleBatch } from '../../vehicles/effects/ParticleBatch'
 import { dustSprite } from '../../vehicles/effects/sprites'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { airTo } from '../weather/atmosphere'
+import { LOOK_MARS } from '../terrain/marsRegolith'
+import { paletteFor } from '../terrain/palettes'
 import { applyCurve } from '../curve'
 import { flightAt, type Tower } from './schedule'
 import type { Ground } from './metalwork'
@@ -48,12 +50,15 @@ function spill(scene: T.Scene, site: PortSite, ground: Ground) {
   m.colorNode = Fn(() => {
     const r = uv().sub(.5).length().mul(2).oneMinus().max(0)
     // The fleet borrows this additive pass. Negative U carries its own
-    // falloff, independent of the rocket throttle. V selects red to white.
+    // falloff, independent of the rocket throttle. V selects the surface.
     const port = vec3(1, .47, .18).mul(r.mul(r)).mul(gain)
     // Square after interpolation to feather the edge of the sparse road grid.
     const intensity = uv().x.negate().sub(1)
-    const road = mix(vec3(1, .012, .003), vec3(1, .93, .82), uv().y).mul(intensity.mul(intensity))
-    return uv().x.lessThan(0).select(road, port).mul(airTo(scene.fogNode).transmit)
+    const white = vec3(1, .93, .82)
+    const reflected = white.mul(color(paletteFor(LOOK_MARS).groundLight))
+    const bar = uv().y.greaterThan(0).select(white, vec3(1, .012, .003))
+    const traffic = uv().y.lessThan(0).select(reflected, bar).mul(intensity.mul(intensity))
+    return uv().x.lessThan(0).select(traffic, port).mul(airTo(scene.fogNode).transmit)
   })()
   m.blending = T.AdditiveBlending
   m.transparent = true
