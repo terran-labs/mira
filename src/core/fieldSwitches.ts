@@ -35,7 +35,7 @@ import type { ParamValue } from '../../shared/params'
 
 export type SwitchKey = 'blank' | 'shadows0' | 'shadows1' | 'shading0' | 'postBase' | 'postOff' | 'samples1' | 'samples4' | 'lowRest' | 'freeze' | 'uiFlat' | 'webgl' | 'gpuTrace' | 'gfx' | 'diag'
   | 'hitchTrace' | 'frameCanary' | 'frameProbe' | 'canvasOpaque' | 'presentHold' | 'canvasBackdrop' | 'shadowCascades' | 'shadowMap512' | 'shadowMap1024' | 'shadowMap2048' | 'shadowColor0' | 'shadowHard' | 'shadowFade0'
-  | 'presentLate' | 'frameCap30' | 'shadowOnce' | 'shadowEvery2' | 'textures16' | 'airVolume0' | 'pbrRocks0' | 'tapPipes1' | 'tapPipes0' | 'ddgi0' | 'ddgi1' | 'causticMap0' | 'causticMap1' | 'gridStep2' | 'gridStep4' | 'skyVars0' | 'lateShaders1' | 'lateShaders0' | 'capture' | 'meet'
+  | 'presentLate' | 'frameCap30' | 'shadowOnce' | 'shadowEvery2' | 'textures16' | 'airVolume0' | 'pbrRocks0' | 'tapPipes1' | 'tapPipes0' | 'ddgi0' | 'ddgi1' | 'causticMap0' | 'causticMap1' | 'gridStep2' | 'gridStep4' | 'skyVars0' | 'lateShaders1' | 'lateShaders0' | 'waitDraws1' | 'waitDraws0' | 'capture' | 'meet'
 
 /** How the rows group the switches; a group is a sub-heading. */
 export type SwitchGroup = 'Graphics' | 'Sun shadows' | 'Renderer' | 'Interface' | 'Governor' | 'Recorder'
@@ -116,6 +116,8 @@ export const FIELD_SWITCHES: readonly FieldSwitch[] = [
   { key: 'skyVars0', name: 'skyVars', value: '0', values: '`0`', label: 'Sky shader as three writes it', note: 'Leave the variables of the sky\'s shader outside its main function, which takes some phones longer to build.', live: false, group: 'Renderer', row: true },
   { key: 'lateShaders1', name: 'lateShaders', value: '1', values: '`1`', label: 'On', note: 'Ask for the shaders of things nobody sees at the landing after all others, and enter without waiting for them.', live: false, group: 'Renderer', row: true, choice: 'Unseen shaders last at the entry' },
   { key: 'lateShaders0', name: 'lateShaders', value: '0', values: '`0`', label: 'Off', note: 'Leave the shaders of things nobody sees at the landing to the first seconds of play, one at a time.', live: false, group: 'Renderer', row: true, choice: 'Unseen shaders last at the entry' },
+  { key: 'waitDraws1', name: 'waitDraws', value: '1', values: '`1`', label: 'On', note: 'Draw the world behind the cover from the shaders already built while the entry waits for its last ones, so that a phone\'s graphics chip is at work when the picture opens.', live: false, group: 'Renderer', row: true, choice: 'World drawn while the entry waits' },
+  { key: 'waitDraws0', name: 'waitDraws', value: '0', values: '`0`', label: 'Off', note: 'Draw nothing while the entry waits for its last shaders.', live: false, group: 'Renderer', row: true, choice: 'World drawn while the entry waits' },
   { key: 'frameCanary', name: 'frameCanary', value: '1', values: '`1`', label: 'Dropped frame counter on screen', note: 'Count WebGPU command buffers the browser accepted but never ran, which shows on screen as a black frame and which Safari reports nowhere, in the same on-screen counter as ?blank=1 and in the report. It starts with the renderer.', live: false, group: 'Recorder', row: true },
   { key: 'hitchTrace', name: 'hitchTrace', value: '1', values: '`1`', label: 'Detailed hitch tracing', note: 'Capture extra timing details for long frames. In Settings, open Diagnostics to copy the hitch log or download it as JSON.', live: false, group: 'Recorder', row: true },
   { key: 'frameProbe', name: 'frameProbe', value: '1', values: '`1`', label: 'Black frame probe on screen', note: 'Read a grid of pixels back from the scene image and from the picture handed to the screen after every frame in play, and count frames where either is black, transparent or not a number, and frames where the sun shadow or exposure values are not finite, in the same on-screen counter as ?blank=1 and in the report. WebGPU only; it starts with the renderer.', live: false, group: 'Recorder', row: true },
@@ -172,6 +174,8 @@ export function isOn(key: SwitchKey, s: FlashSwitches = flashSwitches): boolean 
     case 'tapPipes0': return s.tapPipes === 0
     case 'lateShaders1': return s.lateShaders === 1
     case 'lateShaders0': return s.lateShaders === 0
+    case 'waitDraws1': return s.waitDraws === 1
+    case 'waitDraws0': return s.waitDraws === 0
     case 'gridStep2': return s.gridStep === 2
     case 'gridStep4': return s.gridStep === 4
     default: return s[key]
@@ -247,6 +251,11 @@ export function setFieldSwitch(key: SwitchKey, on: boolean): void {
     case 'lateShaders1': case 'lateShaders0': {
       const value = key === 'lateShaders1' ? 1 : 0
       s.lateShaders = on ? value : s.lateShaders === value ? null : s.lateShaders
+      break
+    }
+    case 'waitDraws1': case 'waitDraws0': {
+      const value = key === 'waitDraws1' ? 1 : 0
+      s.waitDraws = on ? value : s.waitDraws === value ? null : s.waitDraws
       break
     }
     case 'gridStep2': case 'gridStep4': {

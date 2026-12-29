@@ -77,7 +77,8 @@ import { disposeSharedRideHullFallback, renderRideHullDirectFallback, warmRideHu
 import { worldGravity, params } from '../../shared/params'
 import { Input } from './Input'
 import { FrameProfiler, Phase } from './frameProfiler'
-import { qualityProfile, entryLateShaders, entryTapPipelines, thermalGuard, GOVERNOR, QualityController, entrySliceMs, frameCapHz, frameCapMs, loadingProgress, lobbyVehiclePreload, lobbyWorldPreload, presetFor, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics, type PostTier } from './quality'
+import { drawWhileWaiting } from './waitDraws'
+import { qualityProfile, entryLateShaders, entryWaitDraws, entryTapPipelines, thermalGuard, GOVERNOR, QualityController, entrySliceMs, frameCapHz, frameCapMs, loadingProgress, lobbyVehiclePreload, lobbyWorldPreload, presetFor, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics, type PostTier } from './quality'
 import { deviceClassSync } from './device'
 import { clearRetired, freeRetired, type RetireRenderer } from './retire'
 import { drawCoveredShowroomVariant, syncShowroomEnvironment } from '../vehicles/skins/showroom'
@@ -258,6 +259,8 @@ export interface System {
   drawEntryMist?(draw: (root: THREE.Mesh) => void): void
   /** Submit the active Lowwing's hidden submarine variant before the fleet consumes the entry budget. */
   drawEntrySubmarine?(draw: (root: THREE.Object3D) => void): void
+  /** What this system counts by drawn frames. Returns what puts the count back, for draws that must leave no trace (#1477). */
+  keepDrawCount?(): (() => void) | undefined
   /** Discover off-screen helper pass pipelines asynchronously inside CoveredPipelines during entry discovery (#151). */
   discoverCoveredHelpers?(): void
   /** Apply scene-wide material inputs to any model temporarily attached for this draw. */
@@ -1170,6 +1173,7 @@ export class Game {
   }
 
   private get lateShaders(): boolean { return this.backend === 'webgpu' && (flashSwitches.lateShaders === null ? entryLateShaders.value : flashSwitches.lateShaders === 1) }
+  private get waitDraws(): boolean { return this.backend === 'webgpu' && (flashSwitches.waitDraws === null ? entryWaitDraws.value : flashSwitches.waitDraws === 1) }
   /** For browser checks: what was asked for unseen, and whether it was. */
   get unseenShaders(): readonly UnseenShader[] { return unseenShaders }
   /** Held shaders whose wearers were replaced before they were asked for. Each name should be among those above as well. */
@@ -2704,8 +2708,12 @@ export class Game {
         phaseAt = markPhase('late shaders', phaseAt)
       }
       progress?.('Compiling graphics pipelines')
-      const [batchOk] = await Promise.all([wait(batch.ready()), runCpuWarm(true)])
-      if (!batchOk) recordEntryWarmIssue('Pipeline compilation failed')
+      let computing = true
+      const stopDrawing = this.waitDraws ? this.drawBuiltWorld(batch, signal, () => !computing) : undefined
+      try {
+        const [batchOk] = await Promise.all([wait(batch.ready()), runCpuWarm(true).finally(() => { computing = false })])
+        if (!batchOk) recordEntryWarmIssue('Pipeline compilation failed')
+      } finally { stopDrawing?.() }
       recordEntryStep('pipeline wait')
       check()
       const startup = this.startupWarm
@@ -2768,6 +2776,35 @@ export class Game {
     for (const level of preparedLevels) this.rememberVehicleLevel(level)
     for (const shade of preparedShades) this.quality?.markVehicleShadingWarmed?.(shade)
     return finished
+  }
+
+  /**
+   * Draw the world as the camera will show it, behind the cover, until the entry's last shaders are there (#1477). Same
+   * camera, size and targets as the first frame in view. No system is asked to prepare anything and nothing steps.
+   */
+  private drawBuiltWorld(batch: CoveredPipelines, signal: AbortSignal, idle: () => boolean): () => void {
+    const { renderer } = this, { device } = renderer.backend as { device?: GPUDevice }, guarded = renderer as unknown as GuardedRenderer
+    const counts = this.systems.map(system => system.keepDrawCount?.())
+    const stop = drawWhileWaiting(batch, {
+      idle: () => !signal.aborted && !guarded._isDeviceLost && idle(),
+      finished: () => device?.queue.onSubmittedWorkDone() ?? Promise.resolve(),
+      draw: () => {
+        const start = longFrames.start()
+        longFrames.event('Covered precompile')
+        this.postChain?.setCovered?.(this.holdDraws || this.applyingQuality)
+        try { runGuarded(guarded, () => { batch.drawBuilt(() => drawFrame(renderer, this.scene, this.camera, this.postChain, 16)) }) }
+        finally {
+          this.postChain?.setCovered?.(false)
+          longFrames.end('Covered precompile', start)
+        }
+      },
+    }, error => { console.warn('Drawing while the entry waited failed', error) })
+    // What comes next finds the counts as they were and a cleared history, as after a wait in which nothing was drawn.
+    return () => {
+      if (!stop()) return
+      for (const back of counts) back?.()
+      this.postChain?.restartHistory?.()
+    }
   }
 
   private async finishWorldFrame(signal: AbortSignal, check: () => void, entry: boolean): Promise<boolean> {

@@ -185,3 +185,30 @@ it('latches CSM cascade count on quality drops 3 -> 2 -> 1 -> 0 -> 2 -> 3 withou
     params.set(shadowQuality.def.id, previous)
   }
 })
+
+it('goes on with the far shadows as if the draws while the entry waits had not been (#1477)', () => {
+  const scene = new Scene(), quality = shadowQuality.value, cadence = params.get('gfx.shadowFarCadence')!, every = cadence.value
+  params.set(shadowQuality.def.id, 3)
+  cadence.value = 3
+  const environment = createEnvironment({ scene } as Game, { size: 0 } as Terrain)
+  try {
+    const sun = scene.children.find(o => o instanceof DirectionalLight)!, camera = new PerspectiveCamera()
+    const rig = (sun.shadow as typeof sun.shadow & { shadowNode: CSMShadowNode & { _init(builder: object): void } }).shadowNode
+    rig._init({ camera, renderer: { coordinateSystem: WebGLCoordinateSystem } })
+    const frames = (count: number) => Array.from({ length: count }, () => {
+      rig.updateBefore({ camera } as unknown as Parameters<CSMShadowNode['updateBefore']>[0])
+      return rig.lights.map(light => light.shadow!.autoUpdate)
+    })
+    frames(4)
+    const back = environment.keepDrawCount!()!, next = frames(6)
+    back()
+    frames(2)
+    back()
+    expect(frames(6)).toEqual(next)
+    expect(new Set(next.map(String)).size, 'they are not drawn every frame').toBeGreaterThan(1)
+  } finally {
+    environment.dispose?.()
+    cadence.value = every
+    params.set(shadowQuality.def.id, quality)
+  }
+})

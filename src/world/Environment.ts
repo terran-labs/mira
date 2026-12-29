@@ -429,6 +429,11 @@ class QualitySunShadow extends CSMShadowNode {
   private lastSunY = NaN
   stabilizeSun = false
   resetCadence(): void { this.updates = 0; this.lastCamX = NaN }
+  /** What decides which cascades the next frame draws. Returns what puts it back. */
+  keepCadence(): () => void {
+    const { updates, lastCamX, lastCamZ, lastSunY } = this
+    return () => { this.updates = updates; this.lastCamX = lastCamX; this.lastCamZ = lastCamZ; this.lastSunY = lastSunY }
+  }
   override updateBefore(frame: THREE.NodeFrame) {
     if (!this.enabled.value) return
     // ?shadowUpdate=once or =2 (core/flashSwitches.ts): which frames draw the cascades' maps.
@@ -2328,6 +2333,7 @@ export function createEnvironment(
     },
     prepareClimb: () => { reflections.invalidate() },
     discoverCoveredHelpers: discoverReflections,
+    keepDrawCount: () => csm?.keepCadence(),
     prepareWorldDraw,
     prepareWorldCapture: prepareReflections,
     dispose() {

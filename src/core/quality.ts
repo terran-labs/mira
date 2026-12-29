@@ -815,6 +815,17 @@ export const entryLateShaders = defineParam<boolean>({
   id: 'gfx.lateShaders', label: 'Build shaders nobody sees at the landing last, without waiting', group: 'Graphics',
   scope: 'client', default: LATE_SHADERS,
 })
+/** Whether every entry draws while it waits, as `entryWaitDraws` says, on both channels: the one place to turn it off (#1477). */
+export const WAIT_DRAWS = true
+/**
+ * #1477. While an entry waits for its last shaders it draws the world behind the cover from those already built, so that a
+ * phone's graphics chip is at work when the picture opens. The entry never waits for it. WebGPU only.
+ * Read at each entry; ?waitDraws=0 and ?waitDraws=1 decide it for a visit.
+ */
+export const entryWaitDraws = defineParam<boolean>({
+  id: 'gfx.waitDraws', label: 'Draw the world behind the cover while waiting for the last shaders', group: 'Graphics',
+  scope: 'client', default: WAIT_DRAWS,
+})
 /** #1477. Metres: things that stand this far from the landing, and are not in the picture there, are prepared last too. Two seconds at the fastest vehicle's 112 m/s. */
 export const entryFarAway = defineParam({
   id: 'gfx.lateFar', label: 'Distance from which unseen things are prepared last (m)', group: 'Graphics',

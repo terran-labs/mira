@@ -101,6 +101,36 @@ function isPostQuad(object: RenderObject): boolean {
   return typeof name === 'string' && POST_QUAD_MATERIAL.test(name)
 }
 interface FrameClock { frameId: number }
+/** What drawBuilt() reads of the installed three. tests/core/draw-while-waiting-1477.test.ts holds it to that version. */
+interface Known {
+  version: number; sourceMaterialVersion: number; needsGeometryUpdate: boolean; clippingContextCacheKey: string; initialNodesCacheKey: number
+  getDynamicCacheKey(): number
+}
+interface Built { cacheKey: string; vertexProgram: object; fragmentProgram: object }
+type DrawOne = (object: object, material: { version: number; name?: string }, scene: object, camera: object, lights: object, group: unknown, clipping: { cacheKey: string } | null, passId?: string) => void
+interface ThreeInside {
+  _renderObjectDirect: DrawOne
+  _currentRenderContext: object | null
+  _currentSourceMaterial: { version: number } | null
+  _objects: { getChainMap(passId?: string): { get(keys: object[]): Known | undefined } }
+  _pipelines: { get(known: Known): { pipeline?: Built }; isReady(known: Known): boolean; _getRenderCacheKey(known: Known, vertex: object, fragment: object): string }
+}
+/**
+ * Whether three would draw this now with a shader it has, by what three compares itself. It only looks: three's own
+ * check (needsRenderUpdate) writes down what it saw, and the next real draw would then miss the change.
+ */
+function isBuilt({ _objects, _pipelines, _currentRenderContext, _currentSourceMaterial: source }: ThreeInside, object: object,
+  material: { version: number }, lights: object, clipping: { cacheKey: string } | null, passId?: string): boolean {
+  if (!_currentRenderContext) return false
+  const keys = [object, material, _currentRenderContext, lights]
+  if (source) keys.push(source)
+  const known = _objects.getChainMap(passId).get(keys)
+  if (!known || known.version !== material.version || known.sourceMaterialVersion !== (source?.version ?? 0)) return false
+  if (clipping && clipping.cacheKey !== known.clippingContextCacheKey) return false
+  if (!_pipelines.isReady(known) || known.needsGeometryUpdate || known.initialNodesCacheKey !== known.getDynamicCacheKey()) return false
+  const { pipeline } = _pipelines.get(known)
+  return !!pipeline && _pipelines._getRenderCacheKey(known, pipeline.vertexProgram, pipeline.fragmentProgram) === pipeline.cacheKey
+}
 type ConfirmedDraws = WeakMap<RenderObject, { pipeline: object; geometry: object; submitted: boolean }>
 /** When a pipeline left for later will be there. Another thing can wear the same one. */
 const left = new WeakMap<object, Promise<void>>()
@@ -324,15 +354,14 @@ export class CoveredPipelines {
   /** For a tracked look, return true when its selected materials have submitted geometry. Reports null for what is held back. */
   run(discover: boolean, draw: () => void, track?: (object: object, material?: object) => boolean,
     report?: (object: object, submitted: boolean | null) => void, only?: Mesh, late?: { has(object: object): boolean; take(part: LatePart, object: object): void }): boolean {
-    const { backend, scene } = this
+    const { backend } = this
     const create = backend.createRenderPipeline, submit = backend.draw
     const requests: Promise<unknown>[] = []
     let matched = false, missing = false
     // PassNode and the CSM camera cache use Three's frame serial. Advance it for
     // each distinct pose without advancing real time or stepping game physics.
     if (!only) this.clock.frameId++
-    const isDeferred = (object: RenderObject) => only ? object.object === only :
-      object.scene === scene || composites.has(object.object) || (object.material !== undefined && deferredMaterials.has(object.material)) || isPostQuad(object)
+    const isDeferred = (object: RenderObject) => only ? object.object === only : this.inTheEntry(object)
     if (discover) {
       const batch = this
       backend.createRenderPipeline = function (object, promises) {
@@ -411,6 +440,39 @@ export class CoveredPipelines {
       this.track(requests)
     }
     return matched && !missing
+  }
+
+  /**
+   * Draw for real what three already has a finished shader for, and leave everything else exactly as it is (#1477). A thing
+   * three has not met, one that changed since, and one whose shader is not there yet are left out before three looks at them:
+   * nothing is asked for, thrown away or marked, and the confirmation draws still submit everything themselves. A generator
+   * that draws once into a texture of its own runs as in every other covered draw. Returns how many objects were drawn.
+   */
+  drawBuilt(draw: () => void): number {
+    const three = this.renderer as unknown as ThreeInside, own = Object.prototype.hasOwnProperty.call(three, '_renderObjectDirect')
+    const direct = three._renderObjectDirect
+    if (!direct || !three._objects?.getChainMap || !three._pipelines?._getRenderCacheKey) return 0
+    const ofTheWorld = (object: object, material: { name?: string }, scene: object) => this.inTheEntry({ object, material, scene } as RenderObject)
+    let drawn = 0
+    this.clock.frameId++
+    three._renderObjectDirect = function (object, material, scene, camera, lights, group, clipping, passId) {
+      if (ofTheWorld(object, material, scene)) {
+        if (!isBuilt(three, object, material, lights, clipping, passId)) return
+        drawn++
+      }
+      direct.call(this, object, material, scene, camera, lights, group, clipping, passId)
+    }
+    try { draw() }
+    finally {
+      if (own) three._renderObjectDirect = direct
+      else delete (three as Partial<ThreeInside>)._renderObjectDirect
+    }
+    return drawn
+  }
+
+  /** Whether this belongs to the world, its shadows or its post passes. What does not is a generator that needs its pixels at once. */
+  private inTheEntry(object: RenderObject): boolean {
+    return object.scene === this.scene || composites.has(object.object) || (object.material !== undefined && deferredMaterials.has(object.material)) || isPostQuad(object)
   }
 
   /**
