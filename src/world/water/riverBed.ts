@@ -36,7 +36,7 @@ export class RiverBed {
   private cz = NaN
   /** The local rock, by which river stones lean away from plain granite. */
   readonly tint = new Vector3(1, 1, 1)
-  /** Metres over which the gravel gives way to the ground. Alpine turf ends at a line; softer worlds do not. */
+  /** Extra softness where the gravel gives way to soil. */
   private readonly soft: number = 0
   constructor(private readonly reaches: readonly Reach[], private readonly size: number, private readonly speed: number, look = 2) {
     const { rockDark, rockLight, groundDark, groundLight } = paletteFor(look)
@@ -292,13 +292,13 @@ function shadeLeanBed(q: Node, out: Node, view: BedView, origin: Node, bed: Node
   // The same gravel seen 5 times larger, blurred, breaks up the edge; two slow waves shift it.
   const patches = gravel(uvAt.div(5.3).add(0.37), lod.sub(2.4).max(2.5)).a.mul(2.6).sub(0.9).toVar()
   const drift = sin(q.x.mul(0.83).add(sin(q.z.mul(0.61)).mul(1.7))).mul(sin(q.z.mul(0.71).add(sin(q.x.mul(0.47)).mul(1.9)))).mul(0.5).toVar()
-  const ragged = drift.add(patches).mul(0.4).toVar()
-  const soft = view.pixel.mul(1.5).max(0.32).max(origin.w).toVar()
-  const slide = smoothstep(0, 1.5, bed.x).oneMinus().mul(origin.w.mul(0.5)).toVar()
+  const ragged = drift.mul(0.68).add(patches.mul(0.34)).toVar()
+  const soft = view.pixel.mul(1.5).max(0.46).add(origin.w.mul(0.25)).toVar()
+  const deposit = smoothstep(0.64, 0.9, view.normal.y)
   const weight = smoothstep(soft.negate(), soft, bed.x.add(ragged).add(0.5))
     .mul(smoothstep(0.02, 0.35, bed.z).max(smoothstep(0.25, 1.5, depth).oneMinus()))
-    .mul(smoothstep(soft.mul(-0.4), soft.mul(0.4), depth.add(ragged.mul(0.24)).add(0.17)))
-    .mul(smoothstep(slide.add(0.5), slide.add(0.78), view.normal.y)).mul(smoothstep(reach * 0.86, reach, view.distance).oneMinus()).toVar()
+    .mul(smoothstep(soft.mul(-0.55), soft.mul(0.55), depth.add(ragged.mul(0.32)).add(0.12)))
+    .mul(smoothstep(reach * 0.86, reach, view.distance).oneMinus()).toVar()
   If(weight.greaterThan(0.001), () => {
     const current = bed.z.mul(smoothstep(-0.3, 0.6, depth).mul(0.5).add(0.5)).add(drift.mul(0.3)).clamp(0, 1)
     const near = gravel(uvAt, lod).toVar()
@@ -309,13 +309,13 @@ function shadeLeanBed(q: Node, out: Node, view: BedView, origin: Node, bed: Node
     // Finer sediment settles over the stones where the water slows and thins.
     const colour = mix(vec3(0.17, 0.147, 0.113), near.rgb.mul(lit), smoothstep(0.05, 0.65, current))
       .mul(patches.mul(0.16).add(drift.mul(0.14)).add(1.14)).toVar()
-    const dry = smoothstep(0.045, 0.1, depth.negate().add(ragged.mul(0.07)))
+    const dry = smoothstep(0.015, 0.17, depth.negate().add(patches.mul(0.08)))
     const film = smoothstep(0.08, 0.7, depth).mul(drift.mul(0.4).add(0.6))
     const grey = vec3(colour.dot(vec3(0.2126, 0.7152, 0.0722)))
     colour.assign(mix(colour.mul(0.7), mix(grey, colour, 0.6).mul(1.15), dry))
     colour.mulAssign(mix(vec3(1), vec3(0.93, 0.86, 0.68), film).mul(rockTint))
 
-    out.assign(mix(out, colour, weight))
+    out.assign(mix(out, mix(out.mul(0.7), colour, deposit), weight))
   })
 }
 
@@ -374,15 +374,14 @@ export function shadeRiverBed(p: Node, out: Node, view: BedView): void {
       If(grain.greaterThan(0.01), () => { speck.assign(fastNoise3(vec3(q.xz.mul(17), 8)).mul(grain)) })
       // A ragged edge, so the gravel gives way to turf in tongues instead of along a drawn line.
       const patches = fastNoise3(vec3(q.xz.mul(2.6), 5)).toVar()
-      const ragged = drift.mul(0.4).add(patches.mul(0.4)).add(speck.mul(0.1)).toVar()
-      // The gravel ends at a line, not a smear: narrow, uneven, and never thinner than a pixel.
-      const soft = view.pixel.mul(1.5).max(0.32).max(origin.w).toVar()
-      // Off Alpine, none lies on the hillside beside a fall.
-      const slide = smoothstep(0, 1.5, bed.x).oneMinus().mul(origin.w.mul(0.5)).toVar()
+      const ragged = drift.mul(0.68).add(patches.mul(0.34)).add(speck.mul(0.12)).toVar()
+      // Vary the width along the bank. Keep the transition wider than a pixel.
+      const soft = view.pixel.mul(1.5).max(0.46).add(origin.w.mul(0.25)).toVar()
+      const deposit = smoothstep(0.64, 0.9, view.normal.y)
       const weight = smoothstep(soft.negate(), soft, bed.x.add(ragged).add(0.5))
         .mul(smoothstep(0.02, 0.35, bed.z).max(smoothstep(0.25, 1.5, depth).oneMinus()))
-        .mul(smoothstep(soft.mul(-0.4), soft.mul(0.4), depth.add(ragged.mul(0.24)).add(0.17)))
-        .mul(smoothstep(slide.add(0.5), slide.add(0.78), view.normal.y)).mul(float(1).sub(smoothstep(reach * 0.86, reach, view.distance))).toVar()
+        .mul(smoothstep(soft.mul(-0.55), soft.mul(0.55), depth.add(ragged.mul(0.32)).add(0.12)))
+        .mul(float(1).sub(smoothstep(reach * 0.86, reach, view.distance))).toVar()
       If(weight.greaterThan(0.001), () => {
         // Finer sediment settles where the water slows and thins.
         const current = bed.z.mul(smoothstep(-0.3, 0.6, depth).mul(0.5).add(0.5)).add(drift.mul(0.3)).clamp(0, 1).toVar()
@@ -420,14 +419,15 @@ export function shadeRiverBed(p: Node, out: Node, view: BedView): void {
 
         // Wet stone is darker and richer. A damp band a few centimetres high runs along the water,
         // uneven, and above it the gravel is dry: pale and a little chalky.
-        const dry = smoothstep(0.045, 0.1, depth.negate().add(ragged.mul(0.07)))
+        const dry = smoothstep(0.015, 0.17, depth.negate().add(patches.mul(0.08)))
         const film = smoothstep(0.08, 0.7, depth).mul(drift.mul(0.4).add(0.6))
         const grey = vec3(colour.dot(vec3(0.2126, 0.7152, 0.0722))).toVar()
         colour.assign(mix(colour.mul(0.7), mix(grey, colour, 0.6).mul(1.15), dry))
         colour.mulAssign(mix(vec3(1), vec3(0.93, 0.86, 0.68), film))
         colour.mulAssign(rockTint)
 
-        out.assign(mix(out, max(colour, 0), weight))
+        // Water stains the underlying rock even where gravel cannot settle.
+        out.assign(mix(out, mix(out.mul(0.7), max(colour, 0), deposit), weight))
       })
     })
   })
