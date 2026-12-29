@@ -57,8 +57,7 @@ import { applyCurve } from '../../world/curve'
 import { cameraInWaterNode } from '../../world/water/daylight'
 import type { LampCave } from '../../world/terrain/caves/lampCave'
 import { ICE_EDGE_FAR, type LampIce } from '../../world/terrain/lampIce'
-import { groundHit, lampAxis, lampRangeScale, lampWetness, type LampPose } from './lamps'
-import { underwaterReachScale } from '../../../shared/previewParams'
+import { groundHit, lampAxis, lampHere, lampWetness, type LampPose } from './lamps'
 import { headlightDarkGround, lampGroundGain } from './lampDarkGround'
 import { RIDE_GRAZE_GAIN_MAX, rideDistanceEnvelope, rideGrazingIncidence } from './rideLamp'
 import {
@@ -175,13 +174,11 @@ interface Mouth { readonly rock: T.BufferGeometry; readonly corners: Float32Arra
 const inCave = { s: 0, t: 0, floor: 0 }
 /**
  * How far along an axis a light gets that leans `along` it (a cosine), as a share of its reach. It ends at its reach in every
- * direction; the flat end of its cone lies further out, and in a cave, where the lamps open wide (caveLampPose), would spread
- * the same cells twice as thin. `flat`: up to that flat end all the same, which sets the cells of the long beams under water.
+ * direction; the flat end of its cone lies further out, and where the lamps open wide (lampHere) would spread the same cells
+ * twice as thin.
  */
-const lightExtent = (along: number, cos: number, sin: number, flat: boolean): number => {
-  const edge = Math.max(0, along * cos + sin * Math.sqrt(Math.max(0, 1 - along * along)))
-  return flat ? edge / cos : along >= cos ? 1 : edge
-}
+const lightExtent = (along: number, cos: number, sin: number): number =>
+  along >= cos ? 1 : Math.max(0, along * cos + sin * Math.sqrt(Math.max(0, 1 - along * along)))
 const away2 = (v: T.Vector3, x: number, y: number, z: number): number => (v.x - x) ** 2 + (v.y - y) ** 2 + (v.z - z) ** 2
 
 /**
@@ -272,7 +269,7 @@ class MouthLight {
         d[o + AXIS] = ax; d[o + AXIS + 1] = ay; d[o + AXIS + 2] = az
       }
     }
-    // A light that opens as the car drives in (caveLampPose) uses up the same spare angle as one that turns.
+    // A light that opens as the car drives in (lampHere) uses up the same spare angle as one that turns.
     const spread = Math.acos(cosSpread), spare = MOUTH_TURN - Math.abs(spread - this.chosenSpread)
     if (this.lit && this.whole && this.reach === reach && this.wet === wet && this.dark === headlightDarkGround.value && spare > 0
       && away2(this.chosenLamp, lx, ly, lz) < MOUTH_MOVE * MOUTH_MOVE && this.chosenAxis.x * ax + this.chosenAxis.y * ay + this.chosenAxis.z * az > Math.cos(spare)) return
@@ -438,16 +435,12 @@ export class GroundPools {
       const ly = o.position.y + uyY * py + uzY * pz
       const lz = o.position.z + uyZ * py + uzZ * pz
       lamp.set(lx, ly, lz)
-      let scale = 1
-      let submerged = 0
+      let depth = -Infinity
       if (groundAt) {
         const level = heightAt(lx, lz)
-        if (level > ly && level > groundAt(lx, lz) + .01) {
-          const depth = level - ly
-          submerged = lampWetness(depth)
-          if (underwaterReachScale.value > 1) scale = lampRangeScale(depth)
-        }
+        if (level > ly && level > groundAt(lx, lz) + .01) depth = level - ly
       }
+      const submerged = lampWetness(depth), { spread, aim: scale } = lampHere(pose, depth)
       // Underwater pools already receive `rangeGain = scale^2` in the shader; taper #912's dry-road
       // `farRatio` and `graze` off smoothly on submergence so they never double-stack (#912).
       const dryShare = 1 - submerged
@@ -464,10 +457,10 @@ export class GroundPools {
       const ice = iceAt ? iceAt(lx, ly, lz, reach) : null
       const hillAt = ice !== null ? ice.surfaceAt : groundAt ?? heightAt
       // No pool unless the lower edge of the light reaches the ground within the reach.
-      if (pose.spread !== cachedSpread) {
-        cachedSpread = pose.spread
-        cachedCosSpread = Math.cos(pose.spread)
-        cachedSinSpread = Math.sin(pose.spread)
+      if (spread !== cachedSpread) {
+        cachedSpread = spread
+        cachedCosSpread = Math.cos(spread)
+        cachedSinSpread = Math.sin(spread)
         cachedTanSpread = cachedSinSpread / cachedCosSpread
       }
       const cosSpread = cachedCosSpread, sinSpread = cachedSinSpread
@@ -475,7 +468,7 @@ export class GroundPools {
         setActivePoolLight(lx, ly, lz, cosSpread, ax, ay, az, reach, strength, near0, near1, farRatio, graze)
         localUpdated = true
       }
-      // Pitch local axis (0, lay, laz) down by pose.spread about +X, then rotate by o.quaternion.
+      // Pitch local axis (0, lay, laz) down by the spread about +X, then rotate by o.quaternion.
       const lowLocalY = lay * cosSpread + laz * sinSpread
       const lowLocalZ = -lay * sinSpread + laz * cosSpread
       lower.set(uyX * lowLocalY + uzX * lowLocalZ, uyY * lowLocalY + uzY * lowLocalZ, uyZ * lowLocalY + uzZ * lowLocalZ)
@@ -507,9 +500,8 @@ export class GroundPools {
           alongX *= invAlong; alongZ *= invAlong
         }
         // Bound the light projected onto the horizontal plane, including a lamp aimed down.
-        const wet = submerged > 0 && pose.openSpread === undefined
-        const minX = lx - reach * lightExtent(-ax, cosSpread, sinSpread, wet), maxX = lx + reach * lightExtent(ax, cosSpread, sinSpread, wet)
-        const minZ = lz - reach * lightExtent(-az, cosSpread, sinSpread, wet), maxZ = lz + reach * lightExtent(az, cosSpread, sinSpread, wet)
+        const minX = lx - reach * lightExtent(-ax, cosSpread, sinSpread), maxX = lx + reach * lightExtent(ax, cosSpread, sinSpread)
+        const minZ = lz - reach * lightExtent(-az, cosSpread, sinSpread), maxZ = lz + reach * lightExtent(az, cosSpread, sinSpread)
         // Near a cave mouth (unsealed), refine both hill and floor sheets to half-cell pitch (2 m
         // on a 4 m world) on the exact same lattice so a steep 3 m mouth opening never falls
         // between 4 m vertices and both sheets cross-fade cleanly with zero dark band (#1254).

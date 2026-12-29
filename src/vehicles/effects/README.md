@@ -37,7 +37,7 @@ Dust takes the tint it is passed. Tyre marks have soft shoulders, tread ribs and
 | Slip intensity | Buggy: lateral speed greater than forward speed times .3 gives input magnitude times .5 plus .25 | Lower-slip fallback uses .5, since material friction is not exposed |
 | Thruster plumes | Procedural only | Drawn by shared `JetPlume` cones on Jet, Hovercraft (`GameHover`), and Cyber; legacy trailing puff-flame particles deleted fleet-wide (issues 658, 675) |
 | Hovercraft dust | 50/s, life 1, size .3, ellipsoid 1.3 by 1.8 | Samples terrain beneath craft and fades with height |
-| Headlights | Warm light (1,.9965517,.875), range 50, cone 60 degrees, opening to 130 in a cave (`caveLampPose`, #1028); material emission (2.447059,2.858824,3) | One local light; Three intensity adapted to visible ground lighting at night |
+| Headlights | Warm light (1,.9965517,.875), range 50, cone 60 degrees, opening to 130 in a cave and under water (`lampHere`, #1028, #1549); material emission (2.447059,2.858824,3) | One local light; Three intensity adapted to visible ground lighting at night |
 | Tail lights | Emission (2,0,0) | Braking increases red emission; fixture placements outside buggy are approximate |
 | Wing trails | None | Subtle .1 m wide, .8 s trails; approximate tips, accent colour |
 

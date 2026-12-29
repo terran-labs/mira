@@ -102,7 +102,7 @@ const view: RideLampView = { ...RIDE_LAMP_OFF }
 /**
  * The driver's lamp look this frame. `ride` is true only in the Ride camera.
  * `wetness` (0 in dry air, 1 submerged via `lampWetness(depth)`) smoothly tapers the #912
- * dry-road boost (`reach`, `farRatio`, `graze`) off under water, where `underwaterBeam` and
+ * dry-road boost (`reach`, `farRatio`, `graze`) off under water, where `lampHere` and
  * `underwaterReachScale` already supply extended range and grazing gain (preventing daylight
  * seabed washout, horizon glow, and coarse pool step-doubling on phones). Shared scratch result.
  */
