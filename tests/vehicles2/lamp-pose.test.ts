@@ -8,7 +8,7 @@ import * as T from 'three/webgpu'
 import { createConeBatch, createConeHaze, hasCone, writeVehicleCones } from '../../src/vehicles/effects/cones'
 import { headlampMounts } from '../../src/vehicles/effects/headlampOptics'
 import { GroundPools } from '../../src/vehicles/effects/pools'
-import { CAVE_LAMP_SPREAD, LAMP_POSES, MAX_SPREAD, caveLampPose, groundHit, lampAxis, lampPoseFor, lampRangeScale, poseSpot } from '../../src/vehicles/effects/lamps'
+import { CAVE_LAMP_SPREAD, LAMP_POSES, MAX_SPREAD, caveLampPose, groundHit, lampAxis, lampPoseFor, lampRangeScale, poseSpot, underwaterBeam } from '../../src/vehicles/effects/lamps'
 import { ReyRig } from '../../src/vehicles/rey/ReyRig'
 import { REY_REST_HEIGHT } from '../../src/vehicles/rey/params'
 import { VEHICLE_KINDS } from '../../shared/protocol'
@@ -130,6 +130,21 @@ describe('one lamp pose for every view of a headlight', () => {
       // Under water a lamp may be wider already: a cave never narrows it.
       const wide = { ...pose, spread: CAVE_LAMP_SPREAD + 0.1 }
       expect(caveLampPose(wide, 1)).toBe(wide)
+    }
+  })
+  // Bug: in a flooded cave the lamps narrowed from their width in the cave to the smaller one under water as the car dived.
+  it('never narrows as it dives in a flooded cave, and widens in open water as before (#1028)', () => {
+    const spot = new T.SpotLight()
+    for (const pose of Object.values(LAMP_POSES)) for (const inCave of [0, 0.3, 1]) {
+      const dry = caveLampPose(pose, inCave).spread, boost = { spread: 1, reach: 1, gain: 1 }
+      let angle = dry
+      for (let depth = -0.5; depth < 6; depth += 0.1) {
+        poseSpot(spot, caveLampPose(pose, inCave), 0, 1, depth)
+        const water = pose.spread * underwaterBeam(depth, boost).spread
+        expect(spot.angle).toBeGreaterThanOrEqual(angle - 1e-9)
+        expect(spot.angle, 'the wider of the two, not both together').toBeCloseTo(Math.max(dry, water), 9)
+        angle = spot.angle
+      }
     }
   })
   it('lays a patch over all the ground a lamp lights, however wide it opens (#1028)', () => {

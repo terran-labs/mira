@@ -507,7 +507,7 @@ export class GroundPools {
           alongX *= invAlong; alongZ *= invAlong
         }
         // Bound the light projected onto the horizontal plane, including a lamp aimed down.
-        const wet = submerged > 0
+        const wet = submerged > 0 && pose.openSpread === undefined
         const minX = lx - reach * lightExtent(-ax, cosSpread, sinSpread, wet), maxX = lx + reach * lightExtent(ax, cosSpread, sinSpread, wet)
         const minZ = lz - reach * lightExtent(-az, cosSpread, sinSpread, wet), maxZ = lz + reach * lightExtent(az, cosSpread, sinSpread, wet)
         // Near a cave mouth (unsealed), refine both hill and floor sheets to half-cell pitch (2 m

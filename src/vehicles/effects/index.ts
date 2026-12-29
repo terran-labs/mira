@@ -1051,8 +1051,6 @@ class VehicleEffects {
   }
   /** How deep in a cave the player's lit lamps are: 0 in the open, near 1 far in. Asked once a frame (update). */
   private inCave=0
-  /** The same for the width of the lamps: a lamp under water is wide already and stays as it is (underwaterBeam). */
-  private wideLamp=0
   /** The player's lamps against the picture's exposure and in a cave: one answer for the real spots, the ground patch and cave rock. */
   lampBoost():number {
     return twilightBeamBoost(lightTwilightReadability.value,this.world.game.renderer.toneMappingExposure,this.inCave)
@@ -1064,7 +1062,7 @@ class VehicleEffects {
     const isRide=this.local&&inRideCamera(this.world.game.camera)
     const ride=rideLampView(isRide,undefined,isRide?this.lampSubmergence(basePose):0)
     this.pool.strength=night*(this.buggy?headlightScale().beam:1)*beamFactorFor(this.vehicle.kind)*ride.gain
-    this.pool.pose=caveLampPose(rideLampPose(basePose,ride),allowLocal?this.wideLamp:0)
+    this.pool.pose=caveLampPose(rideLampPose(basePose,ride),allowLocal?this.inCave:0)
     this.pool.near0=ride.near0;this.pool.near1=ride.near1
     this.pool.farRatio=ride.farRatio;this.pool.graze=ride.graze
     const isLocalPool=this.local&&allowLocal
@@ -1351,7 +1349,6 @@ class VehicleEffects {
     const coneFade=this.coneFade.value
     this.coneLevel=v.zorbed?0:coneFade??night
     this.inCave=this.local&&(this.coneLevel>0||(fade??night)>0)?cavernDepthCue(skyAccessHere(p.x,p.y,p.z)):0
-    this.wideLamp=this.inCave>0?this.inCave*(1-this.lampSubmergence(lampPoseFor(v.kind))):0
     if(this.headlightRig){
       const wantAttached=headlightsEnabled.value||(fade!==undefined&&fade>0)
       const isAttached=this.headlightRig.parent===w.game.scene
@@ -1376,7 +1373,7 @@ class VehicleEffects {
         spot.rideFar.set(ride.farRatio,ride.graze)
       }
       if(intensity>0){
-        const pose=caveLampPose(rideLampPose(basePose,ride),this.wideLamp)
+        const pose=caveLampPose(rideLampPose(basePose,ride),this.inCave)
         const setting=underwaterReachScale.value
         const changed=pose.landing!==this.lastSpotLanding||pose.reach!==this.lastSpotReach||pose.spread!==this.lastSpotSpread||setting!==this.lastRangeSetting
         if(setting>1||changed){
