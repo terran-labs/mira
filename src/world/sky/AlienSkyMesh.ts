@@ -1768,12 +1768,12 @@ export class AlienSkyMesh extends Mesh {
           const round = across.mul(inverseSqrt(max(dot(across, across), 1e-10))).toVar() as N
           const cWave = (scale: number, shift: number, rate: number): N =>
             clamp(noise(round.mul(scale).add(vec2(time.mul(rate).add(shift), time.mul(-rate * 0.6).add(shift * 1.7)))).mul(0.45).add(0.5), 0.0, 1.0)
-          const innerRing = exp(dNorm.mul(-3.2)).mul(2.2).add(exp(dNorm.mul(-1.1)).mul(0.55))
+          const innerRing = exp(dNorm.mul(-2.8)).mul(2.6).add(exp(dNorm.mul(-0.95)).mul(0.72))
           const eqBias = round.x.mul(round.x).mul(0.65).add(0.35)
           const petal = cWave(1.6, 5.0, 0.025).toVar()
-          const streamers = exp(dNorm.mul(-0.48)).mul(petal.mul(petal).mul(1.4).add(0.28)).mul(eqBias).mul(0.85)
+          const streamers = exp(dNorm.mul(-0.38)).mul(petal.mul(petal).mul(1.55).add(0.34)).mul(eqBias).mul(1.05)
           const fine = cWave(12.0, 2.0, 0.05).toVar()
-          const filaments = fine.mul(fine).mul(fine).mul(exp(dNorm.mul(-1.25))).mul(0.95)
+          const filaments = fine.mul(fine).mul(fine).mul(exp(dNorm.mul(-1.1))).mul(1.1)
           const reach = smoothstep(SUN_LOOK_GONE_COS, SUN_LOOK_FULL_COS, cosTheta)
           const coronaCol = vec3(0.94, 0.96, 1.0).mul(innerRing)
             .add(vec3(0.86, 0.92, 1.0).mul(streamers))
@@ -1808,7 +1808,7 @@ export class AlienSkyMesh extends Mesh {
           const upMask = smoothstep(0.02, 0.55, skyY)
           const zenithTint = mix(vec3(1.0), vec3(...ECLIPSE_ZENITH_TINT), eclipseU.w.mul(upMask))
           graded.mulAssign(zenithTint)
-          const hRing = exp(max(skyY, 0.0).mul(-7.5)).mul(smoothstep(-0.06, 0.015, skyY))
+          const hRing = exp(max(skyY, 0.0).mul(-9.5)).mul(smoothstep(-0.05, 0.015, skyY))
           night.addAssign((this.eclipseHorizon as N).mul(hRing).mul(air))
         })
 

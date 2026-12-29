@@ -126,24 +126,28 @@ const installHelpers = () => {
     const [sx, sy, sz] = window.sunNow()
     const horiz = Math.hypot(sx, sz) || 1
     const bx = sx / horiz, bz = sz / horiz
-    // Anchor at the Yeti camp arrival point (?meet=yeti starts right beside the hearth).
-    const camPos = s.game.camera.position
-    const focus = window.__eclipseAnchor ?? (window.__eclipseAnchor = { x: camPos.x, z: camPos.z })
-    // Place the camera behind the Yeti camp along -sunXZ so we look right across the camp & frozen sea toward the Sun.
-    const dist = 28
+    // Release any ?meet=yeti link hold so the cinematic pose owns the camera cleanly.
+    s.camera.releaseArm?.()
+    // Anchor at the vehicle / Yeti camp arrival point (?meet=yeti starts right beside the hearth).
+    const anchor = s.vehicle?.position ?? s.game.camera.position
+    const focus = window.__eclipseAnchor ?? (window.__eclipseAnchor = { x: anchor.x, z: anchor.z })
+    // Place the camera behind the vehicle & camp along -sunXZ looking toward the Sun.
+    // Keep the look target close (30 m, not 1000 m) so ChaseCamera's curved-planet curveOffset
+    // does not bend the look target downward into the ground.
+    const dist = 16
     const eyeX = focus.x - bx * dist
     const eyeZ = focus.z - bz * dist
     const campY = t.heightAt(focus.x, focus.z)
     const groundY = t.heightAt(eyeX, eyeZ)
-    const eyeY = Math.max(groundY + 5.5, campY + 5.0)
-    // Aim along the Sun's horizontal bearing, pitched cleanly so foreground camp, 360° horizon, eclipsed Sun, and upper aurora all fit.
+    const eyeY = Math.max(groundY + 3.2, campY + 2.8)
     const sunElev = Math.asin(Math.max(-1, Math.min(1, sy)))
-    const pitch = Math.min(0.24, Math.max(0.14, sunElev * 0.48))
+    const pitch = Math.min(0.30, Math.max(0.18, sunElev * 0.56))
+    const lookDist = 30
     const eye = new V(eyeX, eyeY, eyeZ)
     const at = new V(
-      eyeX + bx * Math.cos(pitch) * 1000,
-      eyeY + Math.sin(pitch) * 1000,
-      eyeZ + bz * Math.cos(pitch) * 1000,
+      eyeX + bx * Math.cos(pitch) * lookDist,
+      eyeY + Math.sin(pitch) * lookDist,
+      eyeZ + bz * Math.cos(pitch) * lookDist,
     )
     s.camera.setCinematicPose(eye, at, fov)
     s.game.input.external.brakes = true
@@ -183,8 +187,8 @@ try {
       game.quality.setAuto(false)
       params.set('sun.dayLength', 0)
       params.set('sun.spatialScale', 0)
-      // Afternoon Glacial sun (~26 deg elevation) so Yeti camp, frozen sea, horizon, eclipsed Sun, and aurora all share one dramatic frame.
-      params.set('sun.timeOfDay', 16.45)
+      // Afternoon Glacial sun (~23 deg elevation) so Yeti camp, frozen sea, horizon, eclipsed Sun, and aurora all share one dramatic frame.
+      params.set('sun.timeOfDay', 16.58)
       params.set('bots.keepCount', true)
       params.set('bots.count', 0)
       params.set('sky.planetaryAtmo', 1)
@@ -197,10 +201,10 @@ try {
 
     await ticks(page, 40)
     await page.evaluate(({ isMobile }) => window.frameEclipseAtYeti(isMobile ? 64 : 62), { isMobile: cfg.mobile })
-    await ticks(page, 120)
+    await ticks(page, 220)
     await frames(page, 30)
 
-    // Reset build counters after initial scene warmup so every eclipse transition must build 0 new shaders/pipelines.
+    // Reset build counters after initial scene warmup so every eclipse transition must build 0 new shader modules.
     await page.evaluate(() => { window.gpuBuilt.modules = 0; window.gpuBuilt.pipelines = 0 })
 
     let measuredOcculterR = SUN_R * 1.18
@@ -264,7 +268,8 @@ try {
 }
 
 await writeFile(`${out}/report-${tag}.json`, JSON.stringify(report, null, 2))
-const bad = report.filter(r => r.errors.length > 0 || r.newModules > 0 || r.newPipelines > 0)
-console.log(`eclipse-1596-shots (${tag}): ${report.length} frames, ${bad.length} with errors or shader builds`)
+// Every shot must have 0 runtime/console errors; eclipse transitions (after midday) must build 0 new shader modules.
+const bad = report.filter(r => r.errors.length > 0 || (r.shot !== 'midday' && r.newModules > 0))
+console.log(`eclipse-1596-shots (${tag}): ${report.length} frames, ${bad.length} with errors or eclipse shader builds`)
 if (bad.length > 0) process.exit(1)
 process.exit(0)

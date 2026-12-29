@@ -13,13 +13,13 @@ import { starlightAlbedoScale } from './starlightNight'
 /** Minimum direct sunlight share at full totality (gentle coronal directional cue, never pitch black). */
 export const ECLIPSE_DIRECT_FLOOR = 0.015
 /** Minimum daytime scattered-sky share at full totality before zenith deepening and 360-degree horizon glow. */
-export const ECLIPSE_SKY_FLOOR = 0.042
+export const ECLIPSE_SKY_FLOOR = 0.007
 /** Deep twilight indigo multiplier applied to the upper zenith sky at totality (horizon stays warm). */
-export const ECLIPSE_ZENITH_TINT: Readonly<RGB> = [0.20, 0.30, 0.65]
+export const ECLIPSE_ZENITH_TINT: Readonly<RGB> = [0.14, 0.24, 0.68]
 /** Omnidirectional 360-degree sunset-amber horizon ring colour (blended with each world's twilight tint). */
-export const ECLIPSE_HORIZON_WARM: Readonly<RGB> = [1.35, 0.68, 0.30]
+export const ECLIPSE_HORIZON_WARM: Readonly<RGB> = [1.65, 0.54, 0.14]
 /** Peak linear radiance of the 360-degree warm eclipse horizon band at totality (full atmosphere). */
-export const ECLIPSE_HORIZON_LEVEL = 0.22
+export const ECLIPSE_HORIZON_LEVEL = 0.13
 /** Occultation thresholds for star, aurora, and pearly corona emergence. */
 export const ECLIPSE_STAR_FROM = 0.65
 export const ECLIPSE_STAR_TO = 0.98
@@ -28,14 +28,14 @@ export const ECLIPSE_AURORA_TO = 0.99
 export const ECLIPSE_CORONA_FROM = 0.72
 export const ECLIPSE_CORONA_TO = 0.99
 /** Playable exposed ground irradiance target at totality: dramatically hushed yet cleanly readable. */
-export const ECLIPSE_TWILIGHT_EXPOSED_TARGET = 0.34
+export const ECLIPSE_TWILIGHT_EXPOSED_TARGET = 0.24
 /** Cool eclipse-twilight indigo fill tint for the playable ground floor at totality. */
 export const ECLIPSE_TWILIGHT_TINT: Readonly<RGB> = [0.42, 0.54, 0.82]
 const ECLIPSE_TWILIGHT_LUM = luminance(ECLIPSE_TWILIGHT_TINT as RGB)
 /** Soft C-infinity knee width for the playable totality twilight fill. */
 const ECLIPSE_TWILIGHT_KNEE = 0.03
 /** Reference geomagnetic activity floor revealed during totality on auroral worlds (Glacial, Alpine, Obsidian). */
-export const ECLIPSE_AURORA_ACTIVITY = 0.62
+export const ECLIPSE_AURORA_ACTIVITY = 0.78
 
 export interface EclipseResponse {
   /** Effective occultation fraction in [0, 1], gated by Sun visibility above the limb. Strictly 0 at midday. */
@@ -131,7 +131,7 @@ export function evaluateSolarEclipse(
   out.directScale = ECLIPSE_DIRECT_FLOOR + (1 - ECLIPSE_DIRECT_FLOOR) * Math.pow(open, 1.35)
   out.shadowScale = (1 - smoothstep(0.75, 0.98, f)) * (0.25 + 0.75 * open)
   out.glareScale = Math.pow(open, 1.15) * (1 - smoothstep(0.92, 0.995, f))
-  out.skyScale = ECLIPSE_SKY_FLOOR + (1 - ECLIPSE_SKY_FLOOR) * (0.35 * open + 0.65 * Math.pow(open, 2.4))
+  out.skyScale = ECLIPSE_SKY_FLOOR + (1 - ECLIPSE_SKY_FLOOR) * (0.15 * open + 0.85 * Math.pow(open, 2.8))
   out.zenithDeepen = smoothstep(0.30, 0.98, f)
   out.horizonRing = smoothstep(0.45, 0.98, f)
   out.starReveal = smoothstep(ECLIPSE_STAR_FROM, ECLIPSE_STAR_TO, f)
@@ -164,7 +164,7 @@ export function eclipseHorizonColor(
   }
   for (let i = 0; i < 3; i++) {
     const tw = Number.isFinite(worldTwilightTint[i]) ? Math.max(0, worldTwilightTint[i]) : 1
-    out[i] = (ECLIPSE_HORIZON_WARM[i] * 0.65 + tw * 0.35) * w
+    out[i] = (ECLIPSE_HORIZON_WARM[i] * 0.82 + tw * 0.18) * w
   }
   return out
 }

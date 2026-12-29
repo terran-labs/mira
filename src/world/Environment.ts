@@ -1963,7 +1963,17 @@ export function createEnvironment(
         keySun[0] = termBx * c; keySun[1] = meter; keySun[2] = termBz * c
         horizonColors(keySun, sp, hcKey, lightRadiance)
         const share = lowSunGrade(meter) * SUNWARD_ADAPT, kt = sanitizeRGB(hcKey.toward, 50), kz = sanitizeRGB(hcKey.zenith, 50)
-        for (let i = 0; i < 3; i++) avgSky[i] = (1 - share) * (0.5 * kz[i] + 0.5 * hcKey.side[i]) + share * kt[i]
+        if (ecl.fraction > 0) {
+          const ss = ecl.skyScale, ez = ecl.zenithDeepen, eh = eclipseHorizonScratch
+          for (let i = 0; i < 3; i++) {
+            const kzE = kz[i] * ss * (1 + (ECLIPSE_ZENITH_TINT[i] - 1) * ez)
+            const ksE = hcKey.side[i] * ss + eh[i]
+            const ktE = kt[i] * ss + eh[i]
+            avgSky[i] = (1 - share) * (0.5 * kzE + 0.5 * ksE) + share * ktE
+          }
+        } else {
+          for (let i = 0; i < 3; i++) avgSky[i] = (1 - share) * (0.5 * kz[i] + 0.5 * hcKey.side[i]) + share * kt[i]
+        }
       }
     }
     // With no atmospheric glow to meter, eyes adapt as the sun falls below the horizon.
@@ -2210,7 +2220,7 @@ export function createEnvironment(
     )
     // Airless daylight leaves the space background black even under fixed ground exposure.
     sky.starFieldGain.value = starRadiance(P.skyStars.value, starNight, airVis, game.renderer.toneMappingExposure) * marsStarsByDay
-    const eclipseCoronaGain = ecl.coronaStrength > 0 ? ecl.coronaStrength * (1.65 / Math.max(liveExposure, 0.15)) : 0
+    const eclipseCoronaGain = ecl.coronaStrength > 0 ? ecl.coronaStrength * (2.3 / Math.max(liveExposure, 0.15)) : 0
     sky.eclipse.value.set(ecl.fraction, eclipseCoronaGain, ecl.occulterRadius, ecl.zenithDeepen)
     if (planetary) {
       // Above the air the sky is dark by day and the stars are out, raised to what a night's
@@ -2222,8 +2232,8 @@ export function createEnvironment(
       const tl = terminatorLive
       const gain = terminator ? (0.45 + 0.55 * (1 - atmoLive.air)) / Math.max(game.renderer.toneMappingExposure, 0.02) : 0
       tl.sunLook = terminator && P.skySunDisc.value ? skySunLook.value : 0
-      const eclGlowScale = Math.max(ecl.glareScale, ecl.diamondRing * 0.5)
-      const eclRayScale = Math.max(ecl.glareScale, ecl.diamondRing * 0.35)
+      const eclGlowScale = Math.max(ecl.glareScale, ecl.diamondRing * 0.95)
+      const eclRayScale = Math.max(ecl.glareScale, ecl.diamondRing * 0.65)
       tl.sunGlow = skySunGlow.value * gain * eclGlowScale
       tl.sunRays = skySunRays.value * gain * eclRayScale
       // The core and bloom round the disc are the eye's and the lens's view of it: they shrink with it (Mars).
@@ -2278,9 +2288,9 @@ export function createEnvironment(
     if (ecl.fraction > 0) {
       const ss = ecl.skyScale, eh = eclipseHorizonScratch
       for (let i = 0; i < 3; i++) {
-        eclFogTowardScratch[i] = t[i] * ss + eh[i]
-        eclFogAwayScratch[i] = a[i] * ss + eh[i]
-        eclFogSideScratch[i] = s[i] * ss + eh[i]
+        eclFogTowardScratch[i] = t[i] * ss + eh[i] * 0.85
+        eclFogAwayScratch[i] = a[i] * ss + eh[i] * 0.85
+        eclFogSideScratch[i] = s[i] * ss + eh[i] * 0.85
       }
       t = capRGB(eclFogTowardScratch, FOG_MAX)
       a = capRGB(eclFogAwayScratch, FOG_MAX)
@@ -2325,11 +2335,10 @@ export function createEnvironment(
         }
       }
       if (ecl.fraction > 0) {
-        const ss = ecl.skyScale, ez = ecl.zenithDeepen, eh = eclipseHorizonScratch
+        const ss = ecl.skyScale, ez = ecl.zenithDeepen
         const midUp = smoothstep(0.02, 0.55, 0.35)
-        const midRing = Math.exp(-0.35 * 7.5)
         for (let i = 0; i < 3; i++) {
-          mid[i] = mid[i] * ss * (1 + (ECLIPSE_ZENITH_TINT[i] - 1) * ez * midUp) + eh[i] * midRing
+          mid[i] = mid[i] * ss * (1 + (ECLIPSE_ZENITH_TINT[i] - 1) * ez * midUp)
         }
       }
       hz.mid.value.set(mid[0], mid[1], mid[2]).add(fogLighting.scatter)
