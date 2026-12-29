@@ -26,7 +26,7 @@ import {
 } from 'three/tsl'
 import { SEA_COMPONENTS as WAVE_COUNT, waterTime, waveScale } from './seaWaves'
 import { rippleField } from './ripples'
-import { worldGravity } from '../../../shared/params'
+import { waterMeniscus, worldGravity } from '../../../shared/params'
 import {
   MAX_SURF_BREAKS, SURF_CELL_FADE_MAX, SURF_CELL_FADE_MIN, SURF_GROUP_K_RATIO, SURF_HARMONIC_ALPHA,
   SURF_HARMONIC_R, SURF_VIS_FADE_MAX, SURF_VIS_FADE_MIN, packSurfUniformFrame,
@@ -927,6 +927,7 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
   const shoalHere = shoalNode(depth).toVar()
 
   const glitter = uniform(waterGlitter.value).setGroup(renderGroup).onRenderUpdate(() => waterGlitter.value)
+  const meniscus = uniform(0).setGroup(renderGroup).onRenderUpdate(() => waterMeniscus.value)
   const rippleStrength = uniform(waterRipple.value).setGroup(renderGroup).onRenderUpdate(() => waterRipple.value)
   const altBreakup = uniform(waterAltitudeBreakup.value).setGroup(renderGroup).onRenderUpdate(() => waterAltitudeBreakup.value)
   const underTirCos = uniform(Math.cos((waterUnderTirAngle.value * Math.PI) / 180)).setGroup(renderGroup).onRenderUpdate(() => Math.cos((waterUnderTirAngle.value * Math.PI) / 180))
@@ -1097,6 +1098,10 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
   const footprintSq = max(pDx.dot(pDx), pDy.dot(pDy)).max(1e-8).toVar()
   const invFootprint = inverseSqrt(footprintSq).toVar()
   const footprint = footprintSq.mul(invFootprint).toVar()
+  // Evaluate fwidth outside the divergent receiver branches. A near edge catches a
+  // few centimetres of light. A distant one fades instead of thickening indefinitely.
+  const contactPixel = abs(pDx).add(abs(pDy)).toVar()
+  const contactSpan = max(contactPixel.x, contactPixel.y).toVar()
   const fpGone = footprint.mul(FOOTPRINT_GONE).toVar()
   const invFpSpan = invFootprint.mul(1 / (FOOTPRINT_WHOLE - FOOTPRINT_GONE)).toVar()
   const resolved = (length: THREE.Node<'float'> | number) => hermite(typeof length === 'number' ? float(length) : length, fpGone, invFpSpan)
@@ -1792,6 +1797,7 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
     // faceDirection branch so colorNode, opacityNode, normalNode, roughnessNode, emissiveNode,
     // water fog, and refractThrough reuse ONE evaluation instead of re-emitting them in every If().
     const anchor = near
+      .add(contactSpan)
       .add(toShore)
       .add(fpGone)
       .add(invFpSpan)
@@ -1913,7 +1919,36 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
   const glint = calm ? sunPathGlow.mul(calm.glint(depth, lakeGust)) : clearLook ? sunPathGlow.mul(clearLook.glint) : sunPathGlow
   // Light scattered inside aerated water persists on the shaded side of the ravine.
   const sprayLight = aerationLight(foam, current, liquidDaylightNode)
-  const aboveLight = glint.add(crestLight).add(sprayLight)
+  const contactLight = (gap: THREE.Node<'float'>) => {
+    // A narrow bright reflection just inside the wet edge with a wider
+    // shoulder on its water side. Keep both resolved on a grazing sight line.
+    const reflected = vec3(0).toVar()
+    If(gap.greaterThan(0).and(gap.lessThan(.20)).and(contactSpan.lessThan(.20)), () => {
+      // Local wavelets bend the lip and break the bright line into glints.
+      // Evaluate the extra noise only within reach of the contact band.
+      const wave = waterNoise3DFn(vec3(p.xz.mul(5.2), time.mul(.82))).toVar()
+      const width = contactSpan.clamp(.018, .046).mul(wave.mul(.27).add(1))
+      const d = gap.div(width).toVar()
+      const lip = smoothstep(.08, .85, d).mul(smoothstep(.85, 1.85, d).oneMinus())
+      const shoulder = smoothstep(.3, 1, d).mul(smoothstep(1, 3.4, d).oneMinus())
+      const fade = smoothstep(.06, .20, contactSpan).oneMinus()
+      const sparkle = upNormal.dot(toEye).abs().oneMinus().clamp(0, 1)
+      const day: THREE.Node<'float'> = daylightAt(p, float(1))
+      const glints = smoothstep(-.35, .42, wave).mul(.98).add(.25)
+      const band = lip.mul(glints).add(shoulder.mul(.14))
+      const gain = band.mul(fade).mul(meniscus).mul(sparkle.mul(.86).add(.57))
+      reflected.assign(sunLightCol.mul(gain).mul(landLit).mul(waterCloudLit).mul(day))
+    })
+    return reflected
+  }
+  const bankLight = Fn(() => {
+    const light = vec3(0).toVar()
+    If(meniscus.greaterThan(0).and(waterSceneCopy.lessThan(.5)), () => {
+      light.assign(contactLight(toShore))
+    })
+    return light
+  })()
+  const aboveLight = glint.add(crestLight).add(sprayLight).add(bankLight)
   if (calm && glacialGravel) {
     const cosine = lakeNormal.dot(toEye).clamp(0, 1).toVar()
     const ray = lakeNormal.mul(cosine.mul(2)).sub(toEye).toVar()
@@ -2098,7 +2133,13 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
       const lip = fpGone.mul(0.25).max(0.012)
       const curl = float(1).sub(smoothstep(0, lip, under.sub(lip).abs())).mul(smoothstep(-0.3, 0.4, riverSlope.w))
       // Off Alpine the mirror is rough, which would spread the sun's glint into pale petals: keep it under the sky's.
-      return mirrored.add(glint).min(calm ? 1.5 : 0.16).mul(opacity.oneMinus()).add(vec3(0.06, 0.07, 0.075).mul(curl).mul(liquidDaylightNode)).mul(running)
+      const sheen = mirrored.add(glint).min(calm ? 1.5 : 0.16).mul(opacity.oneMinus()).add(vec3(0.06, 0.07, 0.075).mul(curl).mul(liquidDaylightNode)).mul(running).toVar()
+      // Reuse the actual refracted rock, bank or hull. This sum takes shared air once
+      // in refractThrough, after the copied receiver's air has been removed.
+      If(meniscus.greaterThan(0), () => {
+        sheen.addAssign(contactLight(under).mul(caveSkyAccess(positionWorld)).mul(opacity.oneMinus()))
+      })
+      return sheen
     },
     // The copied receiver already carries the projected light. Only contact shade and
     // absorption belong here, otherwise the same stone is lit twice.

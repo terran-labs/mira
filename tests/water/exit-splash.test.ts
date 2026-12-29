@@ -34,6 +34,37 @@ const dive = (deep: number, rise: number): Phase[] => [
 ]
 
 describe('exit splash', () => {
+  it('anchors the torn sheet at impact and behind the exiting hull within the same drop budget', () => {
+    const cap = sprayCapacity(2)
+    const a = new Float32Array(cap.droplets * 4), b = a.slice(), c = a.slice()
+    function crossing(sheets: boolean, exit: boolean) {
+      const sim = new SpraySim(cap, flat)
+      sim.splashSheets = sheets
+      const shape = { ball: 0, beam: 1.5, mass: 90, height: 2, under: 1 }
+      if (exit) sim.vehicle('a', 0, 0, 0, 10, 8, 0, 1, DT, 1, shape, false, false)
+      shape.under = exit ? -2.1 : -1.7
+      sim.vehicle('a', 0, 0, 0, 10, exit ? 8 : -12, 0, exit ? 0 : .15, DT, 1, shape, false, !exit)
+      const count = sim.dropletCount
+      sim.step(DT)
+      const n = sim.packDroplets(a, b, c)
+      const roots: number[] = []
+      for (let i = 0; i < n*4; i += 4) {
+        if (c[i+2] !== 5) continue
+        roots.push(a[i] - b[i])
+        expect(b[i+1]).toBeGreaterThan(0)
+        expect(Math.hypot(b[i], b[i+2])).toBeGreaterThan(0)
+      }
+      return { roots, count }
+    }
+    for (const exit of [false, true]) {
+      const base = crossing(false, exit), layered = crossing(true, exit)
+      expect(base.roots).toHaveLength(0)
+      expect(layered.count).toBeLessThanOrEqual(base.count)
+      expect(layered.roots.length).toBeGreaterThan(0)
+      expect(layered.roots.every(x => exit ? x < 0 : x > 0)).toBe(true)
+    }
+  })
+
   for (const [name, shape] of [['hull', { ball: 0 }], ['ball', { ball: 1 }]] as const) {
     it(`a ${name} entering and leaving splashes once each way`, () => {
       const sim = new SpraySim(sprayCapacity(2), flat)
@@ -313,6 +344,33 @@ describe('the Zorb breach', () => {
 })
 
 describe('hull continuous emergence runoff', () => {
+  it('sheds beads behind the moving hull that fall away under gravity', () => {
+    const cap = sprayCapacity(2), sim = new SpraySim(cap, flat)
+    sim.splashSheets = true
+    sent(sim, line(-4, 2, .7), { forward: 8 })
+    sim.step(DT)
+    const start = sim.dropletCount
+    const x = 8 * (.7 + DT)
+    sim.vehicle('a', x, 0, 0, 8, 6, 0, 0, DT, 1, { ball: 0, under: -2.7, height: 1.2 })
+    const a = new Float32Array(cap.droplets * 4), b = a.slice(), c = a.slice()
+    const n = sim.packDroplets(a, b, c)
+    expect(n).toBeGreaterThan(start)
+    const seeds = new Set<number>()
+    for (let i = start*4; i < n*4; i += 4) {
+      expect(a[i]).toBeLessThan(x)
+      expect(b[i]).toBeLessThan(8)
+      expect(c[i+2]).toBe(0)
+      seeds.add(c[i])
+    }
+    for (let i = 0; i < 20; i++) sim.step(DT)
+    const live = sim.packDroplets(a, b, c)
+    for (let i = 0; i < live*4; i += 4) {
+      if (!seeds.delete(c[i])) continue
+      expect(b[i+1]).toBeLessThan(0)
+    }
+    expect(seeds.size).toBe(0)
+  })
+
   it('sheds additional runoff droplets after breaking clear of the surface', () => {
     const sim = new SpraySim(sprayCapacity(2), flat)
     let presence = 1, y = -4

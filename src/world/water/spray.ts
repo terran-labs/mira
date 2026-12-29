@@ -3,9 +3,9 @@ import { attribute, cameraPosition, cos, cross, dot, float, Fn, If, inverseSqrt,
 import { fastFractalNoise3 as mx_fractal_noise_float } from '../../core/shaderF16'
 import { createSoftDepthTexture, softParticleDepthFactor } from '../../fx/softDepth'
 import { caveSkyAccess } from '../terrain/caves/skyAccessNodes'
-import { defineParam, params, worldGravity } from '../../../shared/params'
+import { defineParam, params, waterMeniscus, waterSplashSheets, worldGravity } from '../../../shared/params'
 import { paletteFor } from '../terrain/palettes'
-import { graphicsLevel } from '../../core/quality'
+import { graphicsLevel, resolvedQualityProfile } from '../../core/quality'
 import { applyCurve } from '../curve'
 import { waterWakeLook, type Ripples } from './ripples'
 import { registerAcrossWater, unregisterAcrossWater } from './acrossSurface'
@@ -158,6 +158,9 @@ function batch(capacity: number, names: string[]) {
  * the camera. Mist uses the same quad unstretched, larger and much softer.
  */
 function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
+  const rimGain = !lava && resolvedQualityProfile() === 'desktop'
+    ? uniform(0).setGroup(renderGroup).onRenderUpdate(() => waterMeniscus.value)
+    : null
   const isLava = uniform(lava ? 1 : 0).setGroup(renderGroup)
   const lavaOn = isLava.greaterThan(0.5)
   const splashLook = uniform(0).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, Math.min(3, Math.round(waterSplashLook.value))))
@@ -375,29 +378,58 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
         })
       })
     }).ElseIf(sheet, () => {
-      // The vehicle splash's curved rim and stretched noise, on a fan narrow at the toes.
-      const rise = uv().y
-      const flare = rise.mul(float(2).sub(rise)).mul(.86).add(.14)
-      const lateral = q.x.div(flare).toVar()
-      If(lateral.abs().lessThan(1), () => {
-        // Eight rounded fingers. Noise shifts their spacing and the seed picks one
-        // of the inner gaps where the sheet tears almost down to the toes.
-        const n = mx_fractal_noise_float(vec3(lateral.mul(6.55).add(seed.mul(26)), ageFrac.mul(.42), seed.mul(9)), 2, 2, .21).toVar()
-        const phase = lateral.mul(4).add(n.mul(.15))
-        const finger = float(.5).sub(cos(phase.mul(2 * Math.PI)).mul(.5)).toVar()
-        const tip = sin(lateral.mul(9.96).add(seed.mul(42)).add(n)).mul(.225).add(.775)
-        const gap = seed.mul(5).floor().sub(2).mul(.25)
-        const base = smoothstep(.035, .185, lateral.sub(gap).abs()).mul(.30).add(.14).add(n.mul(.08))
-        const lip = mix(base, tip, finger)
-        const height = rise.div(lip).toVar()
-        const film = float(1).sub(smoothstep(.90, 1, height.max(lateral.abs())))
-        const rim = smoothstep(.74, .91, height)
-        const threads = smoothstep(.23, .54, n).mul(finger)
-        const foam = rim.max(threads.mul(.72)).toVar()
-        const colour = mix(mix(tint, vec3(.45,.79,.93), .6), vec3(1.18,1.20,1.22), foam)
-        const alpha = film.mul(foam.mul(.82).add(.12)).mul(b.w).mul(smoothstep(0,.17,rise))
+      const toe = () => {
+        // A footfall fans out from a narrow toe.
+        const rise = uv().y
+        const flare = rise.mul(float(2).sub(rise)).mul(.86).add(.14)
+        const lateral = q.x.div(flare).toVar()
+        If(lateral.abs().lessThan(1), () => {
+          // Eight rounded fingers. Noise shifts their spacing and the seed picks one
+          // of the inner gaps where the sheet tears almost down to the toes.
+          const n = mx_fractal_noise_float(vec3(lateral.mul(6.55).add(seed.mul(26)), ageFrac.mul(.42), seed.mul(9)), 2, 2, .21).toVar()
+          const phase = lateral.mul(4).add(n.mul(.15))
+          const finger = float(.5).sub(cos(phase.mul(2 * Math.PI)).mul(.5)).toVar()
+          const tip = sin(lateral.mul(9.96).add(seed.mul(42)).add(n)).mul(.225).add(.775)
+          const gap = seed.mul(5).floor().sub(2).mul(.25)
+          const base = smoothstep(.035, .185, lateral.sub(gap).abs()).mul(.30).add(.14).add(n.mul(.08))
+          const lip = mix(base, tip, finger)
+          const height = rise.div(lip).toVar()
+          const film = float(1).sub(smoothstep(.90, 1, height.max(lateral.abs())))
+          const rim = smoothstep(.74, .91, height)
+          const threads = smoothstep(.23, .54, n).mul(finger)
+          const foam = rim.max(threads.mul(.72)).toVar()
+          const colour = mix(mix(tint, vec3(.45,.79,.93), .6), vec3(1.18,1.20,1.22), foam)
+          const alpha = film.mul(foam.mul(.82).add(.12)).mul(b.w).mul(smoothstep(0,.17,rise))
+          out.assign(vec4(colour, alpha.mul(smoothstep(.55, 1.1, vDist))))
+        })
+      }
+      if (!rimGain) { toe(); return }
+      If(kind.greaterThan(4.5), () => {
+        // A broad breaking wave. Warp both coordinates before cutting holes, so
+        // the lace curls back into the crest instead of stretching up the throw.
+        const v = uv().y, u = q.x
+        const curl = v.mul(v).mul(seed.sub(.5)).mul(.72)
+        const xy = vec2(u.add(curl), v.mul(1.8).sub(ageFrac.mul(.52))).toVar()
+        const noise = (p: N, z: number, layers: number) =>
+          mx_fractal_noise_float(vec3(p, seed.mul(13).add(z).add(ageFrac.mul(.56))), layers, 2.1, .48).toVar()
+        const roll = noise(xy.mul(1.35), 0, 2)
+        const warped = xy.add(vec2(roll.mul(.46), roll.mul(-.32))).toVar()
+        const swell = noise(warped.mul(2.45), 4, 2)
+        const lace = noise(warped.add(vec2(swell.mul(.16), roll.mul(.13))).mul(6.8), 8, 2)
+        const across = u.add(curl.mul(.55)).add(roll.mul(.22)).toVar()
+        const arc = v.add(across.mul(across).mul(.56)).sub(roll.mul(.32)).sub(swell.mul(.20)).toVar()
+        const edge = smoothstep(.70, .96, arc).oneMinus().mul(smoothstep(.67, 1, u.abs()).oneMinus())
+          .mul(smoothstep(.82, 1, v).oneMinus()).mul(smoothstep(0, .14, v))
+        const lip = smoothstep(.39, .73, arc)
+        const holes = lace.abs().add(swell.mul(.24)).add(ageFrac.mul(.21))
+        const film = smoothstep(.26, .49, holes).oneMinus()
+        const froth = smoothstep(.04, .22, lace.abs()).oneMinus().max(lip).toVar()
+        const white = vec3(1.12, 1.19, 1.22).add(rimGain.mul(lip).mul(froth).mul(.62))
+        const water = mix(tint, vec3(.43, .76, .87), .64)
+        const colour = mix(water, white, froth.mul(.78).add(.22))
+        const alpha = edge.mul(film).mul(froth.mul(.44).add(.24)).mul(b.w)
         out.assign(vec4(colour, alpha.mul(smoothstep(.55, 1.1, vDist))))
-      })
+      }).Else(toe)
     }).ElseIf(foot, () => {
       // v²(1-v) reaches its widest point one third back from the leading tip.
       const v = uv().y
@@ -545,6 +577,14 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
                 nearFactor.assign(mix(nearDrop, hermite(vDist, 3.0, 1 / 4.5), big))
               })
             })
+            if (rimGain) {
+              // Keep the sunward rim on beads only. A large drop turns into
+              // aerated foam and loses the glassy edge as it breaks up.
+              const edge = smoothstep(.31, .59, rs).mul(smoothstep(.59, .85, rs).oneMinus())
+              const flash = rimGain.mul(big.oneMinus()).mul(tailFade).mul(vCover)
+              col.addAssign(flash.mul(edge.mul(.86).add(sparkle.mul(1.5))))
+              op.addAssign(flash.mul(edge).mul(.18))
+            }
             out.assign(vec4(col, op.mul(rawAlpha).mul(nearFactor)))
           })
         })
@@ -929,6 +969,7 @@ export class Spray {
     const trailsBefore = sim.trailingBreaches
     const transBefore = sim.transitionBursts
     const isLava = this.liquid === 'lava'
+    sim.splashSheets = !isLava && waterSplashSheets.value
     sim.restrainedWake = !isLava && waterWakeLook.value === 1
     const entering = sim.vehicle(id, position.x, position.y, position.z, velocity.x, velocity.y, velocity.z, submergedFraction, dt, waterSprayScale.value * (isLava ? .7 : 1), shape, touchdown, crossing)
     if (isLava) return entering
