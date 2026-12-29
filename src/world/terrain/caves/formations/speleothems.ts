@@ -17,6 +17,7 @@ import { type RockHit, type RockSampler, rockSampler } from './surface'
 import {
   CLEAR_LANE_HALF,
   CLEAR_LANE_TOP,
+  type CavernBranch,
   type CavernPlacement,
   branchPlanDistance,
   centreline,
@@ -66,20 +67,7 @@ interface Cell {
 
 const fraction = (seed: number, stream: number) => hash2(seed, stream, 0x51e107a) / 0x100000000
 
-/** Reserve the quotas against the cave plan first. A lost attachment leaves a
- * vacancy, never a replacement in a different gallery. */
-export function planSpeleothems(c: CavernPlacement, rock: CavernRockMesh): SpeleothemSite[] {
-  const allBranches = [...(c.branches ?? []), ...(c.subBranches ?? [])]
-  const branchBonus = Math.min(18, allBranches.length * 3)
-  const lengthBudget = Math.min(28, Math.max(5, Math.round(c.length / 14)))
-  const chamberBonus = (hasChamber(c) ? (c.archetype === 'grand-cathedral' ? 10 : 6) : 0) + Math.min(8, (c.chambers?.length ?? 0) * 4)
-  const maxStalactites = isBurrow(c)
-    ? Math.min(16, lengthBudget + Math.floor(branchBonus * 0.5))
-    : Math.min(40, lengthBudget + chamberBonus + branchBonus)
-  const maxStalagmites = isBurrow(c)
-    ? Math.min(8, Math.max(2, Math.round(lengthBudget * 0.45) + Math.floor(allBranches.length * 0.5)))
-    : Math.min(18, Math.max(4, Math.round(lengthBudget * 0.55) + Math.floor(chamberBonus * 0.5) + Math.min(8, allBranches.length * 2)))
-
+function candidateCells(c: CavernPlacement, allBranches: readonly CavernBranch[]) {
   const roofs: Cell[] = [], feet: Cell[] = []
   const end = tunnelEndS(c)
   const cs = chamberCentreS(c)
@@ -91,7 +79,8 @@ export function planSpeleothems(c: CavernPlacement, rock: CavernRockMesh): Spele
   // The boxes can overlap at forks. Visit each along/across cell only once.
   for (let b = 0; b < boxes.length; b += 4) {
     if (!Number.isFinite(boxes[b])) continue
-    for (let i = Math.floor(boxes[b] / pitch); i <= Math.ceil(boxes[b + 2] / pitch); i++) {
+    const last = Math.ceil(boxes[b + 2] / pitch)
+    for (let i = Math.max(0, Math.floor(boxes[b] / pitch)); i <= last; i++) {
       for (let j = Math.floor(boxes[b + 1] / pitch); j <= Math.ceil(boxes[b + 3] / pitch); j++) {
         const key = i * 65536 + j
         if (visited.has(key)) continue
@@ -107,13 +96,12 @@ export function planSpeleothems(c: CavernPlacement, rock: CavernRockMesh): Spele
         if (pool && (world.x - pool.x) ** 2 + (world.z - pool.z) ** 2 < (pool.radius + 2.2) ** 2) continue
         const gallery = allBranches.findIndex(branch => branchPlanDistance(branch, s, t) <= 2.4)
         const lane = clearLaneDistance(c, s, t)
-        const cell = {
-          x: world.x - c.centreX, z: world.z - c.centreZ, floor: floorAt(c, Math.min(s, end)),
-          gallery, overLane: lane < CLEAR_LANE_HALF + 0.9,
-        }
+        const x = world.x - c.centreX, z = world.z - c.centreZ
+        const floor = floorAt(c, Math.min(s, end))
+        const overLane = lane < CLEAR_LANE_HALF + 0.9
         if (d > -3 && lane >= CLEAR_LANE_HALF + 1.25) {
           const seed = hash2(i, j, c.seed ^ (gallery + 1) ^ 0x6c8e9cf5)
-          feet.push({ ...cell, seed, rank: fraction(seed, 2) + Math.abs(d + 1.4) * 0.45 })
+          feet.push({ x, z, floor, overLane, gallery, seed, rank: fraction(seed, 2) + Math.abs(d + 1.4) * 0.45 })
         }
         if (d > -1.8 || c.skylights?.some(sk => (s - sk.s) ** 2 + (t - sk.t) ** 2 <= (sk.radius + 2) ** 2)) continue
         // Give the middle of every vaulted room first pick of the ceiling,
@@ -121,11 +109,28 @@ export function planSpeleothems(c: CavernPlacement, rock: CavernRockMesh): Spele
         const middle = vaults.some(v => v.radiusLong >= 12 && v.radiusWide >= 10 &&
           ((s - v.s) / v.radiusLong) ** 2 + ((t - v.t) / v.radiusWide) ** 2 < 0.3)
         const seed = hash2(i, j, c.seed ^ (gallery + 1) ^ 0x51e107a)
-        roofs.push({ ...cell, seed, rank: fraction(seed, 2) - (middle ? 1 : 0) })
+        roofs.push({ x, z, floor, overLane, gallery, seed, rank: fraction(seed, 2) - (middle ? 1 : 0) })
       }
     }
   }
+  return { roofs, feet }
+}
 
+/** Reserve the quotas against the cave plan first. A lost attachment leaves a
+ * vacancy, never a replacement in a different gallery. */
+export function planSpeleothems(c: CavernPlacement, rock: CavernRockMesh): SpeleothemSite[] {
+  const allBranches = [...(c.branches ?? []), ...(c.subBranches ?? [])]
+  const branchBonus = Math.min(18, allBranches.length * 3)
+  const lengthBudget = Math.min(28, Math.max(5, Math.round(c.length / 14)))
+  const chamberBonus = (hasChamber(c) ? (c.archetype === 'grand-cathedral' ? 10 : 6) : 0) + Math.min(8, (c.chambers?.length ?? 0) * 4)
+  const maxStalactites = isBurrow(c)
+    ? Math.min(16, lengthBudget + Math.floor(branchBonus * 0.5))
+    : Math.min(40, lengthBudget + chamberBonus + branchBonus)
+  const maxStalagmites = isBurrow(c)
+    ? Math.min(8, Math.max(2, Math.round(lengthBudget * 0.45) + Math.floor(allBranches.length * 0.5)))
+    : Math.min(18, Math.max(4, Math.round(lengthBudget * 0.55) + Math.floor(chamberBonus * 0.5) + Math.min(8, allBranches.length * 2)))
+
+  const { roofs, feet } = candidateCells(c, allBranches)
   const chosen: Cell[] = []
   const reserve = (cells: Cell[], up: boolean, limit: number) => {
     const first = chosen.length
@@ -152,7 +157,10 @@ export function planSpeleothems(c: CavernPlacement, rock: CavernRockMesh): Spele
   reserve(roofs, false, maxStalactites)
   const roofCount = chosen.length
   reserve(feet, true, maxStalagmites)
+  return attachToRock(rock, chosen, roofCount)
+}
 
+function attachToRock(rock: CavernRockMesh, chosen: Cell[], roofCount: number): SpeleothemSite[] {
   // Only the nearest piece of supporting rock supplies height and light.
   // Bucket all points, with no mesh-size stride or dependence on insertion order.
   const { positions, normals, skin, occlusion } = rock
@@ -168,9 +176,10 @@ export function planSpeleothems(c: CavernPlacement, rock: CavernRockMesh): Spele
   for (const [i, a] of chosen.entries()) {
     const up = i >= roofCount
     const { x, z, seed, overLane } = a
-    let best = up ? 3 ** 2 : 2 ** 2, hit = -1
-    for (let u = Math.floor((x - 3) / 4); u <= Math.floor((x + 3) / 4); u++) {
-      for (let w = Math.floor((z - 3) / 4); w <= Math.floor((z + 3) / 4); w++) {
+    const reach = up ? 3 : 2
+    let best = reach * reach, hit = -1
+    for (let u = Math.floor((x - reach) / 4); u <= Math.floor((x + reach) / 4); u++) {
+      for (let w = Math.floor((z - reach) / 4); w <= Math.floor((z + reach) / 4); w++) {
         for (let k = bins[bin(u, w)]; k; k = links[k - 1]) {
           const v = k - 1, p = v * 3
           const dist = (positions[p] - x) ** 2 + (positions[p + 2] - z) ** 2
@@ -178,6 +187,7 @@ export function planSpeleothems(c: CavernPlacement, rock: CavernRockMesh): Spele
           const h = positions[p + 1] - a.floor, ny = normals[p + 1]
           if (up ? Math.abs(ny) >= 0.48 || h < 0.45 || h > 2.4
             : ny >= -0.58 || h < CLEAR_LANE_TOP + (overLane ? 1.7 : 1.15)) continue
+          // Break exact ties by the two values used from the vertex.
           if (dist === best && hit >= 0 && (positions[p + 1] < positions[hit * 3 + 1] ||
             (positions[p + 1] === positions[hit * 3 + 1] && occlusion[v] <= occlusion[hit]))) continue
           hit = v
@@ -303,7 +313,7 @@ function emitDrip(
   // Narrow each lobe around its own bent axis, ending on a rounded cap.
   const drop = (first: number[], side: number) => {
     const n = first.length
-    const rows = (sheet ? [14, 6, 3] : [9, 5, 3])[lod]
+    const rows = (sheet ? [14, 6, 3] : [8, 5, 3])[lod]
     const spin = phase + side * 1.8
     const short = side < 0
     const height = length * (short ? 0.68 + 0.06 * Math.sin(phase) : 1)
@@ -363,6 +373,7 @@ export function* speleothemSteps(
   const sample = rockSampler(rock)
   let built = 0
   for (let i = 0; i < sites.length; i++) {
+    // An absent neighbour must not flip the distant half of the population.
     if (lod === 2 && (sites[i].seed & 1)) continue
     yield
     const cp = bd.checkpoint()
