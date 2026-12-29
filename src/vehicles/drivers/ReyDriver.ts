@@ -2,7 +2,7 @@ import * as T from 'three/webgpu'
 import { STEERING_AXIS, STEERING_PIVOT } from '../omega/omegaGlb'
 import { ContactIK } from '../rey/contactIK'
 import { ReyRig } from '../rey/ReyRig'
-import { vehiclePartsWait } from '../../core/lateVehicleParts'
+import { vehiclePartsMissing } from '../../core/lateVehicleParts'
 
 /** Elbows hang below and outside the rim when the hands take hold. */
 export function elbowPole(target: T.Vector3, side: number, seated: number): T.Vector3 {
@@ -48,7 +48,8 @@ export class ReyDriver {
     this.pose.head += (-turn * .38 - this.pose.head) * (1 - Math.exp(-6 * step))
     this.lean += (.055 * safe(accel) - .032 * safe(bump) - this.lean) * (1 - Math.exp(-5 * step))
     // Whole or not yet: never a rider whose head is still to come (#1477). The rig itself belongs to the ride camera and the roof.
-    const waits = vehiclePartsWait('omega') !== null
+    // The rider of a parked Omega looks as well, and must not put its shaders before what the player is driving to.
+    const waits = vehiclePartsMissing('omega')
     this.rig.pelvis.visible = !waits
     if (this.cloth && waits !== this.clothWaits && (this.clothWaits || this.cloth.visible)) {
       this.clothWaits = waits

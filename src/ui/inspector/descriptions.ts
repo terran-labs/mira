@@ -69,6 +69,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'light.caveFalloff': 'How fast caves darken with depth: the metres along the passage from the nearest opening for the sky\'s light to fall to about a third. Larger keeps caves brighter deeper in. Headlights and anything that glows are not dimmed.',
   'light.caveFloor': 'The share of the sky\'s light left at the back of the deepest cave. 0 leaves only headlights and glowing things to see by.',
   'light.headlightDarkGround': 'Headlights see every surface as at least this bright, so dark rock like basalt and black glass returns a visible pool of light ahead. Only the lamps change; the unlit night stays as dark. 0 turns it off.',
+  'light.headlightAnimals': 'Lights the side of an animal that faces your headlights on the graphics levels where the lamps are a pool of light on the ground. Off leaves animals dark in the beam, as they were. The animals are made again when you change it.',
   'light.rideLamp': 'How your own lamps look from the Ride camera, where the brightest patch of ground sits right under your eyes. 1 eases the light in over its first metres, 2 aims the beam further out, 3 turns the lamp down, 4 does all three, 0 leaves it as Orbit shows it. Other players and the Orbit camera see no change.',
   'light.rideLampNear': 'With the Ride camera fade: how far from the lamp its light reaches full strength. Larger pushes the lit ground further ahead of you.',
   'light.rideLampThrow': 'With the Ride camera throw: how much further out the beam lands than it does from Orbit.',
@@ -164,6 +165,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'map.landmarks': 'Show wrecks, monuments and groves on the map and rim. Show cave passages inside the map.',
   'map.minorFeatures': 'Shows nearby local features (hot spring pools, launch ramps, and surf breaks) on the minimap.',
   'map.players': 'Shows other players and computer drivers on the minimap.',
+  'post.shadowToe': 'Lets you see what shaded slopes and trees are made of by day. Fire and Alpine gain the most, Desert only in its blackest rock, and the Mire looks the same at noon. Sunlit ground, snow, sky, dusk, night and deep caves stay as they are; rock in daylight under a hole in a cave roof gets slightly darker. 0 brings back the nearly black shade; 1 opens it the most.',
   // Clouds seen from altitude (issue 646).
   'post.cloudLayerApproach': 'How gradually the high streaky cloud layers fade away as you fly toward them, in metres. They are gone at their own height and whole this far above or below it, the same going up and coming down, so they never snap in or out.',
   'post.cloudFromGround': 'How visible all the clouds are while you are low, near the ground. 1 is the normal look; lower makes the sky clearer, higher makes cloud denser.',
@@ -173,7 +175,6 @@ export const DESCRIPTIONS: Record<string, string> = {
   'post.cloudShape': 'How clouds are shaped at Cinematic and Ultra on a computer. 3 is the normal look: solid clouds of round billows with small knobs on them. 2 leaves out the knobs, 1 leaves out the billows too, and 0 is the plain, thinner cloud every other level draws.',
   'post.cloudSoftEdge': 'For clouds drawn with billows: how many metres into a cloud its edge stays see-through before the body turns solid. 12 is the normal look, 0 is a crisp edge.',
   'post.cloudThinEdge': 'For the plain clouds of High and below, on worlds with dense cloud: how many metres into a cloud its edge stays see-through, so a small cloud is a wisp and a big one keeps its body. 0 leaves clouds as they are.',
-  'post.cloudThinOut': 'How much of the see-through edge lies outside the cloud\'s present outline. 0.5 keeps about as much cloud in the sky as before, 0 makes clouds smaller.',
   'post.cloudThinAir': 'For the plain clouds of High and below, on worlds with dense cloud: how much a cloud low in the sky fades into the haze in front of it, so far clouds do not stand there like grey stones. 0 leaves clouds as they are.',
   'post.cloudSun': 'How brightly the sun lights the clouds, toward the much stronger sun the sky is painted with. 0 leaves clouds as they are, 0.3 gives them about twice the sunlight at midday and 1 uses the sky\'s whole sun, which bleaches them. It fades out toward sunset, and changes only the clouds, not the land. The Mire keeps its dark clouds.',
   'post.cloudGround': 'Light bounced up from sunlit ground onto the undersides of clouds, in the ground\'s own colour: bright under clouds over snow, faint over dark rock. 0 leaves clouds as they are. The Mire keeps its dark clouds.',

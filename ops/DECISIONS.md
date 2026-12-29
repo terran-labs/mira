@@ -2,6 +2,39 @@
 
 One entry per owner decision: date, what was decided, why, and what it changes.
 
+## Monday 28 December 2026 (about 2:02 PM PST): four of the seven new animals may go to production (`#1065`)
+
+**Decided** by the owner on question card `ec6a200a`, "Which of the seven new animals may go to production?": "Black bears, Walruses, Monk seals, Flamingos". The owner accepted the animals lead's recommendation.
+
+**Why.** Golden trout, glow shrimp and archerfish are still hard to make out from their own links (`#1516`), so they were not proposed for a yes yet.
+
+**What it changes.** Black bears, walruses, monk seals and flamingos are approved by name for production. Golden trout, glow shrimp and archerfish stay on the beta until `#1516` is repaired, the owner has seen new pictures and has approved each by name. A beta that holds an animal without that approval is not promoted to production. This decision approves no production release.
+
+## Monday 28 December 2026 at 5:05 AM PST. Hidden async shader warm-ups (#1130, #1477)
+
+**Decided** by the owner on question card `0e324a7c`. After reveal, allow async shader
+warm-ups only for undrawn objects excluded from play until their promises resolve.
+Allow at most one skipped 60 Hz refresh per spaced item, at most 36 ms, never on adjacent
+frames. Keep visible and blocking compiles failing. Check the renderer's draw record,
+log every late build and prove the gate rejects a visible build with a negative test.
+
+**Why.** A hidden cave stand-in can prepare a shader without drawing it. A visible mesh
+such as the lava bank stones must never trigger that work in play.
+
+**What it changes.** The production probe fails synchronous compilation after reveal,
+visible or previously drawn builds, exposure or drawing before completion, and uncaught
+page, WebGL or WebGPU errors. Log every late build and its timing, including covered
+requests that finish after reveal.
+
+**Engineering choices.** Check every interval from one frame before the request through
+one frame after completion. An interval over 25 ms counts as a skipped refresh. This
+midpoint between one and two refreshes catches a 33.3 ms interval. Reject a second skip
+in the same span and adjacent skips even across neighbouring spans.
+Biomes measured 43 to 48 ms on the first landing frame of a Pixel 11 Pro without late
+builds. Print that frame separately. It has no exemption if a late build overlaps it.
+Time WebGL separately from error polling. Require a quiet rerun if load prevents measuring
+late work or the timing pass sees fewer late builds or undrawn async pipelines.
+
 ## Friday 25 December (about 10:00 AM PST): pitch moonshots before connected quota runs out
 
 **Decided** by the owner, in a note on the question card about the atmosphere and cloud moonshots: "Add a long-standing directive and encode it in our agents files when you notice connected accounts that are expiring within 3 days and/or have resets expiring in 3 days that we need to be using. You should proactively reach out to me with Moonshot ideas to implement". The note names three kinds: "This caliber of new performance visual features", "Delightful Easter eggs" and "Other functionality".

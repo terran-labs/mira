@@ -153,6 +153,11 @@ describe('cloud relief (#954)', () => {
       expect(errors(soft), name).toEqual(plain)
       expect(soft.fragment, name).not.toBe(crisp.fragment)
       expect(shaderReads(soft.fragment), name).toBe(shaderReads(crisp.fragment))
+      // The same for the plain cloud's own edge (#1053).
+      const flat = marchSource(Builder, f16), vapour = marchSource(Builder, f16, { softEdge: true })
+      expect(errors(vapour), name).toEqual(plain)
+      expect(vapour.fragment, name).not.toBe(flat.fragment)
+      expect(shaderReads(vapour.fragment), name).toBe(shaderReads(flat.fragment))
     }
   })
 })

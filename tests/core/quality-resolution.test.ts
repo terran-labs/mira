@@ -91,7 +91,7 @@ it('accepts only 50% to 100% in steps, and treats anything else as Auto', () => 
 // #1459. Pinned Desktop High on the M5, after a 120 Hz loading probe.
 function desktopHigh(frameCap: number) {
   const g = new QualityGovernor({ level: 3, levelPinned: true, devicePixelRatio: 2, viewportPixels: 2865 * 1491,
-    frameCap, terrainAuto: true, taauAuto: true })
+    frameCap, maxRatio: 2, terrainAuto: true, taauAuto: true })
   g.setPostActive(true)
   for (let i = 0; i < 125; i++) g.noteInterval(1000 / 120)
   for (let i = 0; i < 2000; i++) g.sample(25)
@@ -115,8 +115,8 @@ it.each([60, 0])('recovers Desktop High one step at a time at 60 fps after a fas
   expect(g.level).toBe(3)
 })
 
-it('returns from 100% manual to the clean Auto base even after failed recovery attempts', () => {
-  const g = desktopHigh(60)
+it.each([60, 0])('restores the Auto base and climbs back to native after manual 100% and failed retries (cap %i)', frameCap => {
+  const g = desktopHigh(frameCap)
   const floor = g.rung
   for (let attempt = 0; attempt < 4; attempt++) {
     for (let i = 0; i < 60 * 50 && g.rung === floor; i++) g.sample(16.7)
@@ -126,7 +126,6 @@ it('returns from 100% manual to the clean Auto base even after failed recovery a
   }
   expect(g.climbWaitMs()).toBeGreaterThan(RUNG_TIMING.resolution.climbMs)
   expect(g.climbWaitMs()).toBeLessThanOrEqual(GOVERNOR.maxRecoveryBackoff * RUNG_TIMING.resolution.climbMs)
-  g.setResolution(RENDER_RESOLUTION.min)
   g.setResolution(1)
   expect(g.settings).toMatchObject({ pixelRatio: 2, post: 0, taauScale: TAAU_HIGH_DPR_FLOOR })
   for (let i = 0; i < 600; i++) g.sample(16.7)
@@ -134,7 +133,14 @@ it('returns from 100% manual to the clean Auto base even after failed recovery a
   expect(g.settings).toEqual(g.ladder[g.startRung()])
   expect(g.settings).toMatchObject({ pixelRatio: LEVELS[3].pixelRatio, post: 1 })
   expect(g.levelPinned).toBe(true)
+  // The first boost can still be below native. Replay the reported draws through the last output step.
+  for (let i = 0; i < 60 * 60 && g.settings.pixelRatio < g.devicePixelRatio; i++) {
+    g.sample(i % 60 < 5 ? 17.3 : 16.7)
+  }
+  expect(g.settings.pixelRatio).toBe(g.devicePixelRatio)
+  expect(g.level).toBe(3)
   for (let i = 0; i < 2000; i++) g.sample(25)
+  expect(g.rung).toBe(floor)
   expect(g.climbWaitMs()).toBe(RUNG_TIMING.resolution.climbMs)
 })
 

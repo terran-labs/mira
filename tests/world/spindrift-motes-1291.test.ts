@@ -6,17 +6,19 @@ import { LOOK_ALPINE } from '../../src/world/terrain/settings'
 import { LOOK_GLACIAL } from '../../src/world/terrain/glacialFields'
 import { waterSortOf } from '../../src/world/water/acrossSurface'
 import { snowClearance, Spindrift } from '../../src/world/weather/Spindrift'
+import { prevailingWindHeading } from '../../src/world/weather/wind'
 
 const original = spindrift.value
 afterEach(() => { params.set(spindrift.def.id, original) })
 
-function fixture() {
+function fixture(change = {}) {
   const game = { scene: new T.Scene(), camera: new T.PerspectiveCamera() }
   const ground = {
     lookIndex: () => LOOK_GLACIAL as number,
     surfaceAt: (): 'grass' | 'snow' | 'rock' | 'track' => 'snow',
     heightAt: (x: number, z: number) => 7 + .17 * x - .12 * z,
     liquidHeightAt: () => -Infinity,
+    ...change,
   }
   const system = new Spindrift(game, ground, {
     sunColor: new T.Color(), lightDirection: new T.Vector3(0, 1, 0), horizonColor: new T.Color(),
@@ -62,6 +64,45 @@ describe('blowing snow (#1291)', () => {
     }
     expect(worst).toBeLessThan(.03)
     system.dispose()
+  })
+
+  // Metres beyond the edge of a strip of ground that lies 12 m wide across the wind.
+  const wind = prevailingWindHeading()
+  const past = (x: number, z: number) => Math.abs(x * Math.cos(wind) + z * Math.sin(wind)) - 6
+  const strips = (change = {}) => {
+    params.set(spindrift.def.id, 2)
+    const { system, move } = fixture(change)
+    move(0, 0)
+    expect(system.ribbons.visible).toBe(true)
+    const { position, strand, gustPlane } = system.ribbons.geometry.attributes
+    const points = Array.from({ length: position.count }, (_, i) => ({
+      past: past(position.getX(i), position.getZ(i)), centre: past(gustPlane.getX(i), gustPlane.getY(i)), shown: strand.getW(i),
+    }))
+    system.dispose()
+    return points
+  }
+
+  it('draws no strip up a wall or over bare rock, and leaves those on gentle snow whole (#1491)', () => {
+    // A point lies at most 1.3 m from the next one of its strip.
+    const step = 1.3, open = strips()
+    // Strips are at least 0.48 m tall and are drawn by their height, so none is faded here.
+    for (const p of open) expect(p.shown).toBeGreaterThan(.47)
+    const walls = strips({ heightAt: (x: number, z: number) => 4 * Math.max(0, past(x, z)) })
+    const rock = strips({ surfaceAt: (x: number, z: number) => past(x, z) > 0 ? 'rock' : 'snow' })
+    for (const points of [walls, rock]) {
+      expect(points.some(p => p.past > step)).toBe(true)
+      expect(points.some(p => p.past < -step)).toBe(true)
+      points.forEach((p, i) => {
+        if (p.past > step) expect(p.shown).toBe(0)
+        if (p.past < -step && p.centre < 0) expect(p.shown).toBe(open[i].shown)
+      })
+    }
+  })
+
+  it('blows across a level track from the snow beside it (#1491)', () => {
+    const open = strips(), track = strips({ surfaceAt: (x: number, z: number) => past(x, z) < 0 ? 'track' : 'snow' })
+    expect(track.some(p => p.past < 0 && p.centre > 0)).toBe(true)
+    track.forEach((p, i) => expect(p.shown).toBe(p.centre < 0 ? 0 : open[i].shown))
   })
 
   it('keeps low presets clear, uses fewer crystals on phones and stays within two draws', () => {

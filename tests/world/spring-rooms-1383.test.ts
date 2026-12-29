@@ -19,4 +19,4 @@ it.each([['alpine', 373048], ['alpine', 3], ['alpine', 7], ['badlands', 5]] as c
     const apart = Math.hypot(wrapDelta(cave.centreX, room.centreX, data.size), wrapDelta(cave.centreZ, room.centreZ, data.size))
     expect(apart, `${cave.kind} at ${cave.centreX.toFixed(0)}, ${cave.centreZ.toFixed(0)}`).toBeGreaterThan(cave.clearRadius + room.clearRadius)
   }
-}, 30_000)
+})

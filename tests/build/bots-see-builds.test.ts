@@ -88,18 +88,18 @@ describe('a bot and what somebody builds in its way', () => {
     ['a column under a high bridge', 45, [piece('span', -40, 0, { y: 12, g: 0, x2: 40, y2: 12, z2: 0, g2: 0 })]],
   ] as const)('drives round %s', (_name, left, what) => {
     expect(drive(left, what)).toMatchObject({ hit: '', arrived: true })
-  }, 30_000)
+  })
 
   it('goes through a race gate, not round it', () => {
     const { hit, arrived, across } = drive(45, [piece('gate', 0, 0)])
     expect({ hit, arrived }).toEqual({ hit: '', arrived: true })
     expect(across, 'metres from the middle of the gate').toBeLessThan(6)
-  }, 30_000)
+  })
 
   // The bug this catches: a deck is a solid circle to wheels, so whoever stood on one found no way open and turned on the spot.
   it.each([['landing pad', 'pad', 0], ['grand plaza', 'plaza', 0], ['grand plaza', 'plaza', 15]])('drives off a %s (%s) it is parked on, %i m short of its middle', (_name, k, at) => {
     expect(drive(0, [piece(k, 0, 0)], at).arrived).toBe(true)
-  }, 30_000)
+  })
 
   it('goes under a high bridge, and not through a low one or through a hangar that is gone', () => {
     const { w, build } = plain(), navigator = createNavigator(w.terrain), { profile } = createPilot(new MiraBuggy(w.game, w.terrain, new Vector3(0, 1, 100), 0), w.terrain as unknown as BotTerrain)!

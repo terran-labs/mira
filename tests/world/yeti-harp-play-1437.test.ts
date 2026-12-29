@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { roomSeconds } from '../../src/core/clock'
 import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
+import { entryFarAway } from '../../src/core/quality'
 import { createGlacialResidents } from '../../src/world/creatures/glacialFauna'
 import { HARP_REACH, harpGesture, newHarpGesture } from '../../src/world/creatures/glacialFauna/yetiHarpPlay'
 import { FROST_AHEAD, harpPoint, harpStayAt, type HarpStay } from '../../src/world/creatures/glacialFauna/yetiHarpWalk'
@@ -13,7 +14,7 @@ import { harpWorld } from './harpWorld'
 
 // The bugs this file would catch: a mallet that stops in the air or sinks into the blade as the note sounds, an
 // arm that snaps when the mallet is taken up or laid down, a harp one drives through and frost one drives into, and
-// swept ice that shows before the shader an entry left for later has come (#1477).
+// swept ice that is drawn before the shader an entry left for later has come (#1477).
 
 beforeAll(initPhysics)
 afterAll(() => setDayClock(roomSeconds))
@@ -133,7 +134,7 @@ describe.each([[526290, 8], [5, 9]])('playing the ice harp on %i', (seed, index)
     } finally { keep.dispose() }
   })
 
-  it('leaves its swept ice for later only where nobody can see it, and shows it once its shader has come', () => {
+  it('leaves its swept ice for later only where nobody can see it, and shows it only once its shader has come', () => {
     const fault = vi.spyOn(console, 'error').mockImplementation(() => {})
     const harp = createIceHarp({ harp: site, seed: family.plans.gathering!.seed, mobile: true, size: data.size, cell: data.cell, heightAt: (x, z) => sampler.heightAt(x, z) })
     const at = (metres: number) => new THREE.Vector3(site.x + metres, site.y, site.z)
@@ -142,8 +143,10 @@ describe.each([[526290, 8], [5, 9]])('playing the ice harp on %i', (seed, index)
       return harp.meshes.filter(m => m.visible).map(m => m.name)
     }
     try {
-      for (const metres of [0, 60, 87, 200]) expect(harp.far.unseenFrom([at(metres)]), `${metres} m`).toBe(false)
-      expect(harp.far.unseenFrom([at(300)])).toBe(true)
+      // A small thing is due only where it is first drawn, a solid one from 120 m: both leave the same way to drive until then (farGroup.ts).
+      const due = entryFarAway.value - (120 - harp.far['close'])
+      for (const metres of [0, 60, 87, due - 1]) expect(harp.far.unseenFrom([at(metres)]), `${metres} m`).toBe(false)
+      for (const metres of [due + 1, 300]) expect(harp.far.unseenFrom([at(metres)]), `${metres} m`).toBe(true)
       expect(shown(80), 'waited for: there at once').toContain('Ice harp frost')
       let come = () => {}
       harp.far.leave((_meshes, ready) => { come = ready; return () => {} })
@@ -151,6 +154,12 @@ describe.each([[526290, 8], [5, 9]])('playing the ice harp on %i', (seed, index)
       come()
       expect(shown(80)).toEqual(['Ice harp sled 0', 'Ice harp blades 0', 'Ice harp frost'])
       expect(fault).not.toHaveBeenCalled()
+      // Nobody drives that far in the second it takes. Somebody who is there all the same sees it a moment late.
+      harp.far.leave((_meshes, ready) => { come = ready; return () => {} })
+      expect(shown(80)).toEqual(['Ice harp sled 0', 'Ice harp blades 0'])
+      expect(fault).toHaveBeenCalledOnce()
+      come()
+      expect(shown(80)).toContain('Ice harp frost')
     } finally { harp.dispose(); fault.mockRestore() }
   })
 

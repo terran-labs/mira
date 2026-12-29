@@ -94,7 +94,7 @@ describe('animals sculpted while the shaders compile', () => {
       }
       expect(said).not.toHaveBeenCalled()
     } finally { family.dispose(); said.mockRestore() }
-  }, 30_000)
+  })
 
   it.each(['pad', 'circle'])('warms distant sand in play but covers close starts, entry at the %s', async start => {
     const s = stage(false, 'archipelago', true)
@@ -135,7 +135,7 @@ describe('animals sculpted while the shaders compile', () => {
       expect(circle.visible).toBe(true)
     } finally { family.dispose() }
     if (start === 'pad') expect(cancel).toHaveBeenCalledOnce()
-  }, 30_000)
+  })
 
   it('knows where the whales are before they have bodies, and says the same afterwards', async () => {
     const s = stage(), family = whalesOf(s)
@@ -150,7 +150,7 @@ describe('animals sculpted while the shaders compile', () => {
       expect(ask()).toEqual(early)
       expect(found()).toHaveLength(3)
     } finally { family.dispose() }
-  }, 30_000)
+  })
 
   it.each([['reef animals', reefOf], ['great whales', whalesOf], ['shore birds', birdsOf], ['mountain birds', eaglesOf]] as const)('still brings the %s when play opens without them', async (who, make) => {
     const s = stage(true, who === 'mountain birds' ? 'alpine' : 'archipelago'), family = make(s)
@@ -161,7 +161,7 @@ describe('animals sculpted while the shaders compile', () => {
       family.update(2)
     } finally { family.dispose() }
     expect(skins(s.game.scene).animals).toEqual([])
-  }, 30_000)
+  })
 
   it('shows no mountain bird before it has its place', async () => {
     const s = stage(true, 'alpine'), family = eaglesOf(s), camera = s.game.camera
@@ -197,7 +197,7 @@ describe('animals sculpted while the shaders compile', () => {
       family.update(1 + ++frame / 60)
       expect(look()).toBeGreaterThan(0)
     } finally { clock.mockRestore(); family.dispose() }
-  }, 30_000)
+  })
 
   it('stops work on a world that is left, and does each piece once whoever asks', async () => {
     const made: number[] = []

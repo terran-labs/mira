@@ -241,12 +241,14 @@ function keepPlan(data: TerrainData, key: string, plan: WhaleSharkPlan): void {
   byKey.set(key, plan)
 }
 
+/** The first question of the plan below: may whale sharks swim on this world at all? Cheap: its settings, not its sea bed. */
+export const whaleSharksLive = (data: TerrainData, s: WhaleSharkSea): boolean => s.seaKind === 1 && !s.frozen && data.settings.dry <= 0 && hasMarineEcosystem(data)
+  && isFeaturePermitted(resolveBiomeContext({ settings: data.settings, layout: data.layout, sea: s.sea, seaKind: s.seaKind, seaFrozen: s.frozen }), 'fauna:whale-sharks')
+
 /** The local swimmers and the migrating families consult the same settled chart. */
 export function* planWorldWhaleSharkSteps(data: TerrainData, s: WhaleSharkSea, o: WhaleSharkPlanOptions): Generator<SliceStep, WhaleSharkPlan> {
   data = unbuilt(data)
-  const live = s.seaKind === 1 && !s.frozen && data.settings.dry <= 0 && hasMarineEcosystem(data)
-    && isFeaturePermitted(resolveBiomeContext({ settings: data.settings, layout: data.layout, sea: s.sea, seaKind: s.seaKind, seaFrozen: s.frozen }), 'fauna:whale-sharks')
-  if (!live) {
+  if (!whaleSharksLive(data, s)) {
     const empty = emptyPlan({ seed: data.seed, size: data.size, sea: s.sea }, o)
     yield* chartPassages(data, empty)
     return empty

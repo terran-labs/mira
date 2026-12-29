@@ -342,8 +342,10 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     If(archOn.not().and(inside.greaterThan(0.001)), () => {
       const ny = normalGeometry.y
       const dampFloor = smoothstep(0.28, 0.92, ny)
-      const seepage = smoothstep(0.36, 0.87, sin(p.x.mul(3.7).add(p.z.mul(2.7)).add(sin(p.y.mul(0.45))))
-        .mul(cos(p.y.mul(0.18).sub(p.x.mul(0.85)))).mul(0.5).add(0.5))
+      // Seepage follows the steep faces of damp stone. The rock's own
+      // grain and dry partings break up the runs. A repeating mask
+      // draws stripes across the whole vault in reflected light (#1494).
+      const seepage = smoothstep(0.68, 0.86, stone.roughness.add(abs(ny).mul(0.24))).oneMinus()
       const frostGlint = biomeA.y.mul(0.42)
       const wetW = dayCover.mul(dampFloor).mul(0.55).add(seepage.mul(0.66)).add(waterBounce.mul(0.35)).add(frostGlint).clamp(0, 1).mul(biomeB.w).mul(inside)
       baseRough.assign(mix(baseRough, float(0.19), wetW))

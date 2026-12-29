@@ -1,6 +1,8 @@
 import { DoubleSide, Group, Vector4, type Vector3 } from 'three/webgpu'
 import { materialColor, mix, uniform, uv, vec3 } from 'three/tsl'
-import { nearestImage } from '../../../../../shared/wrap'
+import { faunaRange } from '../../../../../shared/faunaParams'
+import { nearestImage, wrapDistance } from '../../../../../shared/wrap'
+import { FarGroup } from '../../../../core/farGroup'
 import { retire } from '../../../../core/retire'
 import { LateJob, type SliceStep } from '../../../../core/sliced'
 import { markStaticCurveTree } from '../../../curve'
@@ -18,7 +20,7 @@ import { sealTrail } from '../sealTrail'
 import { ease, sizes, walrusBody, walrusSkeleton } from './body'
 import { place, walrusAt, walrusClock, type WalrusPlace } from './day'
 import { walrusMotion } from './pose'
-import { bankPoint, LANE, type HaulOut } from './site'
+import { bankPoint, LANE, WALRUS_ROOM, type HaulOut } from './site'
 import { glance, NOTICE, walrusVisitor } from './visitor'
 
 export interface IceShield {
@@ -142,9 +144,17 @@ export function walrusLife(
         yield trail
       }
   }
+  /** Metres to the edge of the room they haul out, shuffle and swim in. A world without a haul out has none. */
+  const away = (eye: { x: number; z: number }) => {
+    const h = home()
+    return h ? wrapDistance(h.x, h.z, eye.x, eye.z, h.size) - WALRUS_ROOM : Infinity
+  }
+  // Nobody else wears their skin, and their belly prints wear the shader of the seals' trail: both wait, or that one is asked for early after all (#1477).
+  const far = new FarGroup('Walruses', warmMeshes, away, (eye) => away(eye) < levels[2] * faunaRange.value, 'there')
   const warmUp = {
     precompileMeshes: warmMeshes,
     precompileQualityMeshes: warmMeshes,
+    farGroups: () => [far],
     warmCpuDuringBatch: (next: (label: string) => Promise<void>) => (home() ? job.covered(next, 'Walruses', 2) : Promise.resolve()),
     dispose() {},
   }
@@ -199,6 +209,7 @@ export function walrusLife(
         live = null
         return
       }
+      const open = far.mayDraw(eye)
       const cars = worldVehicles()
       // A braked visitor is a reason to wait. Only a moving vehicle
       // can meet the ordinary Glacial shield.
@@ -221,7 +232,7 @@ export function walrusLife(
           trail.visible = false
           trail.frustumCulled = true
         }
-        root.visible = d < (levels[2] * reach) ** 2
+        root.visible = open && d < (levels[2] * reach) ** 2
         if (!root.visible) {
           release(a)
           continue
@@ -250,6 +261,7 @@ export function walrusLife(
       previous = t
     },
     dispose() {
+      far.dispose()
       job.drop()
       if (typeof game.remove === 'function') game.remove(warmUp, false)
       for (const { a, trail } of animals) {

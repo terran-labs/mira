@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import { drain } from '../../../core/sliced'
 
 // One small, generated colour map for the whole school. The upper half
 // follows the fish in centimetres, the lower half follows the fin rays.
@@ -31,7 +32,24 @@ function freckles(x:number,y:number) {
 
 const parr=[11.1,13.9,16.6,19.4,22.5,25.3,28.1,30.5,33.2,35.6]
 export function troutPigment() {
-  const data=new Uint8ClampedArray(width*height*4).fill(255)
+  const map=troutMap()
+  drain(paintTrout(map))
+  return map
+}
+
+// Discovery needs the final sampler and texture size, but not the painted scales.
+export function troutMap() {
+  const map=new T.DataTexture(new Uint8Array(width*height*4).fill(255),width,height)
+  map.colorSpace=T.SRGBColorSpace
+  map.magFilter=T.LinearFilter
+  map.minFilter=T.LinearMipmapLinearFilter
+  map.generateMipmaps=true
+  map.needsUpdate=true
+  return map
+}
+
+export function* paintTrout(map:T.DataTexture) {
+  const data=new Uint8ClampedArray(map.image.data!.buffer)
   let r=0,g=0,b=0
   function wash(t:number,hex:number) {
     r=lerp(r,hex>>16,t)
@@ -40,6 +58,7 @@ export function troutPigment() {
   }
   for (const [panel,[left,top,w]] of Object.entries(panels)) {
     for (let j=0;j<128;j++) for (let i=0;i<w;i++) {
+      if (i===0 && j%8===0) yield
       const u=(i-3.5)/(w-8), v=(j-3.5)/120
       const grain=hash(i,j)-.5
       let light=grain*12
@@ -103,11 +122,5 @@ export function troutPigment() {
       data[off+2]=b+light
     }
   }
-  const map=new T.DataTexture(new Uint8Array(data.buffer),width,height)
-  map.colorSpace=T.SRGBColorSpace
-  map.magFilter=T.LinearFilter
-  map.minFilter=T.LinearMipmapLinearFilter
-  map.generateMipmaps=true
   map.needsUpdate=true
-  return map
 }

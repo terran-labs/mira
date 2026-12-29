@@ -237,5 +237,5 @@ describe('underwater meet link: Tropic whale shark (#1259)', () => {
       expect(Math.hypot(end.x, end.z), `${kind}: drifted laterally`).toBeLessThan(0.5)
       expect(Math.abs(end.y - startY), `${kind}: rose off seabed`).toBeLessThan(0.5)
     }
-  }, 30_000)
+  })
 })

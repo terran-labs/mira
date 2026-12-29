@@ -51,6 +51,8 @@ import { MOUNTAIN_GOATS_CAST, type MountainGoatsHandle } from './worldFauna/goat
 export interface CastMember {
   update(seconds: number): void
   dispose(): void
+  /** Finish a cut-short warm-up while the world is still covered. */
+  finishEntry?(): void
   /** Where one of its animals is at room time `t`, for a family a `?meet=` link can open beside (meet.ts). */
   whereabouts?(animal: string, t: number): Whereabouts | undefined
   /**

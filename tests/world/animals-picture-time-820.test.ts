@@ -101,4 +101,4 @@ it('shows two players the same animals at the same time, one at 60 pictures a se
     for (let i = 0; i < 60; i++) { now += 1 / 60; ann.again() }
     expect(places(ann)).toEqual(held)
   } finally { ann.animals.dispose(); ben.animals.dispose() }
-}, 30_000)
+})

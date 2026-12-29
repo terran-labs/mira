@@ -125,5 +125,5 @@ describe('Space Bases planet visits', () => {
       )
       expect(y, `${archetype} wheel ${side}, ${axle}`).toBeGreaterThan(terrain.sea)
     }
-  }, 30_000)
+  })
 })

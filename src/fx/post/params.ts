@@ -278,8 +278,6 @@ export const postCloudSoftEdge = defineParam({ id: 'post.cloudSoftEdge', label: 
  * With both at 0 the shader is the one without them, and over 0 the march is built with them.
  */
 export const postCloudThinEdge = defineParam({ id: 'post.cloudThinEdge', label: 'Cloud shape 0: see-through rim in a dense deck, in metres', group: g, scope: c, default: 0, min: 0, max: 60, step: 1, deferred: true })
-/** STUDY ONLY, to be a number in the shader once chosen: how much of that rim lies outside today's outline, so that cover holds. */
-export const postCloudThinOut = defineParam({ id: 'post.cloudThinOut', label: 'Cloud shape 0: share of the see-through rim outside the outline', group: g, scope: c, default: 0.5, min: 0, max: 1, step: 0.05 })
 export const postCloudThinAir = defineParam({ id: 'post.cloudThinAir', label: 'Cloud shape 0: how much of low, far cloud in a dense deck is lost in the air', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05, deferred: true })
 /** Tuning inside a build that has them, each a uniform: free to drag, and read by nothing while the shape is 0. */
 export const postCloudSelfShadow = defineParam({ id: 'post.cloudSelfShadow', label: 'Cloud shape 1 up: dark bases and folds, bright heads', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
@@ -443,6 +441,14 @@ export const postLook = defineParam({ id: 'post.look', label: 'Planet colour loo
 export const postContrast = defineParam({ id: 'post.contrast', label: 'Contrast', group: g, scope: c, default: 0, min: -0.5, max: 0.5, step: 0.01 })
 export const postSaturation = defineParam({ id: 'post.saturation', label: 'Saturation', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.01 })
 export const postWarmth = defineParam({ id: 'post.warmth', label: 'Warmth', group: g, scope: c, default: 0, min: -1, max: 1, step: 0.01 })
+/**
+ * How much of the slope at black the planet's grade takes away is given back by day (#1080). The S curve keeps
+ * 1 minus its contrast of a dark tone (0.18 on Fire, 0.34 on Alpine, 0.45 on Desert), so shaded slopes there turned
+ * black under a bright sky. Only the darkest tones ease, by the brightest channel, so lit rock, snow, sky and lava
+ * stay; none at dusk, by night or deep in a cave (looks.ts shadowToeNow). A world with little contrast of its own
+ * hardly changes. The default is the owner's "Medium", 27 December 2026. 0 builds the shader without it.
+ */
+export const postShadowToe = defineParam({ id: 'post.shadowToe', label: 'Readable shade by day (0 off)', group: g, scope: c, default: 0.7, min: 0, max: 1, step: 0.05, deferred: true })
 export const postVignette = defineParam({ id: 'post.vignette', label: 'Vignette', group: g, scope: c, default: 0.3, min: 0, max: 1, step: 0.01 })
 export const postGrain = defineParam({ id: 'post.grain', label: 'Film grain', group: g, scope: c, default: 0.35, min: 0, max: 2, step: 0.05 })
 

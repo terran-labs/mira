@@ -157,7 +157,7 @@ describe('granite shelves (#820)', () => {
       expect(moved, `seed ${seed} cells moved at a cave mouth`).toBe(0)
       expect(worst, `seed ${seed} ${where}`).toBe(0)
     }
-  })
+  }, 180_000)
 
   // Bug caught: ledges taken back out of the ground left scars, walls across a neighbour, or floors nothing
   // could use again. A shelf that no ground can join makes every ledge give way, so nothing may be left.

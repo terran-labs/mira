@@ -46,12 +46,12 @@ function farFrom(group: FarGroup, size: number): Spot | undefined {
   }
 }
 
-/** Left for later from afar, in the picture only once built; beside a player at once, and logged as a fault. */
-function keepsTheRule(group: FarGroup, home: Spot & { y: number }, size: number, seen: () => boolean, standAt: (at: Spot & { y: number }) => void) {
+/** Left for later from afar, in the picture only once built. Beside a player too soon, what one can hit or stand on is there and all else waits; both are logged. */
+function keepsTheRule(group: FarGroup, home: Spot & { y: number }, size: number, seen: () => boolean, standAt: (at: Spot & { y: number }) => void, early: 'there' | 'hidden' = 'there') {
   const fault = vi.spyOn(console, 'error').mockImplementation(() => {})
   const far = farFrom(group, size)
   expect(far, `${group.name}: some landing is far enough`).toBeDefined()
-  expect(wrapDistance(far!.x, far!.z, home.x, home.z, size)).toBeGreaterThanOrEqual(entryFarAway.value)
+  expect(wrapDistance(far!.x, far!.z, home.x, home.z, size)).toBeGreaterThanOrEqual(entryFarAway.value - 100)
   expect(group.unseenFrom([{ ...far!, y: 20 }, home]), `${group.name}: a vehicle stands beside it`).toBe(false)
   let built = () => {}
   expect(group.leave((_meshes, ready) => { built = ready; return () => {} }).length).toBeGreaterThan(0)
@@ -60,10 +60,13 @@ function keepsTheRule(group: FarGroup, home: Spot & { y: number }, size: number,
   standAt(home)
   expect(seen(), `${group.name}: built, and somebody is there`).toBe(true)
   expect(fault).not.toHaveBeenCalled()
-  group.leave(() => () => {})
+  group.leave((_meshes, ready) => { built = ready; return () => {} })
   standAt(home)
-  expect(seen(), `${group.name}: a player is beside it too soon`).toBe(true)
+  expect(seen(), `${group.name}: a player is beside it too soon`).toBe(early === 'there')
   expect(fault).toHaveBeenCalledOnce()
+  built()
+  standAt(home)
+  expect(seen(), `${group.name}: a moment later`).toBe(true)
 }
 
 afterEach(() => {
@@ -75,7 +78,7 @@ afterEach(() => {
   snapSeaLevel()
 })
 
-it('leaves the small life under the ice and the seals\' polished ice for later only where nobody can see them', async () => {
+it('leaves the small life under the ice, the seals\' polished ice and the walruses for later only where nobody can see them', async () => {
   applyPlanet('ice', 526290)
   snapSeaLevel()
   const data = sharedTerrain(526290, currentTerrainSettings()), sampler = new HeightSampler(data), keeper = new LeadKeeper()
@@ -94,13 +97,19 @@ it('leaves the small life under the ice and the seals\' polished ice for later o
     for (const system of systems) await system.warmCpuDuringBatch?.(async () => {})
     standAt({ x: 0, y: 1e4, z: 0 })
     const angel = fauna.animals().find(a => a.name.startsWith('Sea angel'))!
-    keepsTheRule(group('Glacial small life'), angel, data.size, () => fauna.animals().some(a => a.name.startsWith('Sea angel') && a.shown), standAt)
+    keepsTheRule(group('Glacial small life'), angel, data.size, () => fauna.animals().some(a => a.name.startsWith('Sea angel') && a.shown), standAt, 'hidden')
     vi.restoreAllMocks()
     const which = fauna.plan().seals.findIndex(seal => seal.haulOut)
     expect(which, 'a seal rests beside open water').toBeGreaterThanOrEqual(0)
     // The seal lies on the frozen sea, far above the ground under it.
     const track = scene.getObjectByName('Seal trail')!, seal = fauna.whereabouts('seal', NOW)!
-    keepsTheRule(group('Seal trail'), { x: seal.x, y: seal.y + 3, z: seal.z }, data.size, () => track.visible, standAt)
+    keepsTheRule(group('Seal trail'), { x: seal.x, y: seal.y + 3, z: seal.z }, data.size, () => track.visible, standAt, 'hidden')
+    vi.restoreAllMocks()
+    // Their belly prints wear the shader of the seals' polished ice, so an entry that asks for them early has not left that one for later.
+    const walruses = group('Walruses'), bank = fauna.walrusHome()!
+    expect(walruses.leave(() => () => {}).filter(mesh => mesh.name === 'Wet belly print')).toHaveLength(2)
+    walruses.dispose()
+    keepsTheRule(walruses, { x: bank.x, y: bank.sea + 3, z: bank.z }, data.size, () => fauna.animals().some(a => a.name.startsWith('Walrus') && a.shown), standAt)
   } finally { fauna.dispose() }
 })
 

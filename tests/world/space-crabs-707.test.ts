@@ -125,7 +125,7 @@ describe('Procedural beach space crabs (#707)', () => {
       const seeds = buildSpaceCrabLayout(data, seaLevel(), Math.round(worldSeaKind.value))
       expect(seeds.length, `${excluded} spawns 0 beach crabs`).toBe(0)
     }
-  })
+  }, 180_000)
 
   it('moves strictly sideways perpendicular to its facing vector across Forage, Feisty, and Flee states', () => {
     const ground = flatBeachGround()

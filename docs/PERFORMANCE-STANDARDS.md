@@ -288,6 +288,8 @@ Alpine lake shore granite (issue #762, 18 December 2026; reshaped as weathered g
 
 Alpine's mountain goats (issue #820, 25 December 2026; `src/world/creatures/worldFauna/goats.ts`, `mountainGoat.ts`, `goatFleece.ts`) are one band of four bodies that stands in for whichever band is nearest the camera, so a world costs the same to draw with one band or eight. A goat is two draws near, its coat and its eyes, and one draw further off, each one skin over a skeleton of its own with 32 joints. All of them are built behind the entry cover, so a goat walking into view builds nothing. The band of four is 41,240 triangles near, 10,598 at middle distance and 4,224 far in the desktop build, and 17,920, 10,560 and 4,160 in the phone build (counted from the built meshes, 25 December 2026). The near mesh is drawn within 9 m of the camera on desktop and 6 m on a phone, the middle one to 30 m and 18 m, and the far one to 220 m and 130 m, all times `fauna.range`. `fauna.goatsDrawn` draws two of the four at Minimal, three at Low and all from Medium; one that is not drawn makes no sound. Changing a goat setting in play plans the bands afresh on the main thread. Their frame cost has not been measured, on a desktop or on the reference phone.
 
+Animal shaders at entry (#863, #1477). Golden trout, Mire lily pools and tree frogs use the nearest reserved pool or occupied plant, including across a world seam. A nearby landing waits for the shaders. A distant landing can leave them for later. On Alpine the ordinary search for Bigfoot's hollow runs in play. The log and its obstacles wait for the same shaders as the hollow. A direct visit already has a site and prepares it under cover.
+
 Goat trails on Alpine hillsides (issue #820, 25 December 2026; `src/world/terrain/goatTrails/`) are one transparent material on thin ribbons draped on the collider's triangles with a depth offset: no texture, render target or pass of their own, no shadow casting, depth writes off, registered above the water (section 5). The material's pipeline is built at entry by a zero-area warm mesh. Trails are built with the world, and again when a goat, trail or height zone setting changes, from the goats' plan in 96 m chunks and drawn within `terrain.goatTrailReach` (110 m): 59 to 104 lines and 3,724 to 6,844 triangles over the whole of a world, in the twelve worlds counted on 25 December 2026. Each vertex also carries the share of snow the ground is drawn with there and how hard the ground is, worked out once on the main thread when the trails are built (14 to 46 ms on the M5 while it was busy, the map of the shelves included): on snow the same draw shows single hoof marks in place of the worn line, out to 34 m, and on bare granite or a shelf's tread only a faint rubbed streak in broken stretches. Their frame cost has not been measured.
 
 The Alpine lake's fine ripple streaks (issue #762, 19 December 2026; `surface.ts`, `water.lakeStreaks`, a PRESET_TABLE row) add one 3D noise and one sine per lake pixel within 140 m at a glancing sight line, at High and above on the desktop path only; the phone path never draws them. Their frame cost has not been measured.
@@ -728,6 +730,8 @@ colliders when the camera or a moving body approaches. Calls without a camera bu
 
 The terrain worker builds the great hall (#1383) with the near cave and transfers its
 stone, separate collision mesh and floor shading. The stone shares the dripstone draw.
+On Medium the worker splits twelve spans on the curtain's broad face. The extra
+384 triangles use the existing rock material and vertex layout.
 At an ordinary landing outside the hall's reach there is no hall wait. On an arrival
 near a hall the cover can wait up to two seconds alongside the existing settle step.
 A late reply waits until the hall is out of sight or beyond 60 m and the vehicle is
@@ -829,6 +833,11 @@ single-pass batch of ground strips and one instanced batch of ice crystals. Desk
 and above draw up to 49 strips and 960 crystals. Mobile Medium and above draw up to
 25 strips and 320 crystals. Lower presets skip both draws. Neither batch adds a terrain
 texture or a render pass. Sustained phone cost has not been measured.
+A strip checks snow and slope at all 15 of its points when it is laid (#1491). That adds
+about 5 to 6 microseconds of CPU time a strip, timed in Node on a busy Nexus on
+28 December 2026 and so only a guide. At 40 m/s desktop lays 62 strips a second and phones 43,
+which works out to about 6 microseconds a frame on desktop at 60 frames a second, and under
+0.1 ms in the frame that lays the most (14). The phone's share is worked out, not measured.
 
 Owner's decision, 3 December 2026 (`AGENTS.md`, water transparency and refraction draw order):
 every transparent mesh in the world takes part in the water surface draw order. Register it
@@ -854,12 +863,38 @@ The `vehicle.wetBounce` setting, on by default, uses per-vehicle values on share
 
 Showroom shaders have a budget of 15 user-defined fragment input locations across all four shading tiers. Double-sided materials also use `front_facing`, which counts toward the WebGPU limit of 16 on the tested device. An extra varying on the Buggy's stators exceeded that limit at tiers 2 and 3 during the stock desktop probe (8 December 2026, #443).
 
-- **Nothing is built in view.** During the first 26 seconds of play, the probe counts native
-  shader and pipeline creation on WebGPU and shader and program creation on WebGL 2.
-  Enforced by `tools/gl-error-probe.mjs`, one of the release
-  checks: on WebGPU and WebGL 2 it counts every node graph built and every pipeline requested
-  after entry, through play, a quality change down and back up, four bots arriving and a
-  vehicle switch, and fails on any. The production tier then runs it once more at Ultra on WebGPU,
+- **Nothing is built in view.** On WebGPU and WebGL 2, `tools/gl-error-probe.mjs` follows
+  native shader, program and pipeline creation and Three's graph and pipeline requests from
+  the 26 second entry dwell through play, a quality change down and back up, four bots
+  arriving and a vehicle switch. Keep synchronous builds under opaque cover.
+  After reveal, only an undrawn object excluded from the live scene may warm asynchronously
+  (#1130, #1477, 28 December 2026). Keep it hidden or detached until compilation succeeds.
+  Turning the camera must never expose it. The probe checks actual renderer submissions,
+  including draws that use a pending pipeline on another mesh. A name, distance or visibility
+  flag alone proves nothing. A hidden graph can reuse the exact pipeline of a proven
+  async request if it creates no new native shader or program. The probe follows that
+  promise and logs both ends of each late build, including requests made
+  under cover that finish in view. The entry hands deferred shaders to
+  `LateShaderList`. For a covered draw, `leaveMeshes` must return the same hidden
+  mesh with its path closed again. For `leaveHeld`, the render object that asks
+  must already have been excluded at handoff. The probe follows each part
+  through the queue, matches its pipeline and promise list at dispatch and
+  checks exclusion again through completion. A missing hook invalidates the run.
+  The probe reports `graph_only` when Three builds a node graph, returns the
+  exact ready pipeline and makes no new GPU request. The same visibility,
+  draw, async origin and frame checks still apply.
+  Allow at most one skipped 60 Hz refresh per spaced item. Each frame from one before
+  the request through one after completion must take at most 36 ms. Count an interval
+  over 25 ms as a skip. Two skips in one span fail even when separated. Consecutive
+  skips fail even across spans. Each record lists the intervals, their maximum and
+  the skip count (`over25`). The landing frame counts if it falls
+  inside a span. Otherwise its duration is informational.
+  WebGL checks errors after every call, then repeats the route without per-call polling
+  to measure time. Fewer late builds or undrawn async pipelines on the timing pass leave
+  timing unmeasured. If the one minute load exceeds the core count before or after a timing
+  run with late builds, the probe requires a quiet rerun. Zero late builds need no timing
+  sample. Build and error checks apply on every pass.
+  The production tier then runs it once more at Ultra on WebGPU,
   dropping the post effects and bringing them back as automatic quality does on a slow machine, and
   once more at High on a trip of its own: a hovercraft in Glacial, the lobby, down into Tropic and
   30 seconds of driving there. Both report what was built without failing the release (`#915`,

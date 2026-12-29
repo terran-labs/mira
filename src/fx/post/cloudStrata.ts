@@ -57,7 +57,7 @@ import { SKY_SUN_FROM, SKY_SUN_INV_SPAN, cloudGroundLight, skySunCurve } from '.
 import {
   postCloudBase, postCloudBaseSpread, postCloudBillow, postCloudBreakup, postCloudCirrusHeight, postCloudDepth, postCloudDetail, postCloudDetailFootprint, postCloudFill, postCloudUpsample,
   postCloudFogBridge, postCloudFromGround, postCloudFromSpace, postCloudGround, postCloudLimbRing, postCloudMidHeight, postCloudMultiScatter, postCloudPowder, postCloudSilver, postCloudStarlight, postCloudSun, postCloudSunriseGlow, postCloudSunset, postCloudWeather, postClouds,
-  postCloudBillowDomes, postCloudBillowLumps, postCloudBillowOutline, postCloudBody, postCloudBodySun, postCloudSelfShadow, postCloudSilverEdge, postCloudSoftEdge, postCloudThinAir, postCloudThinEdge, postCloudThinOut,
+  postCloudBillowDomes, postCloudBillowLumps, postCloudBillowOutline, postCloudBody, postCloudBodySun, postCloudSelfShadow, postCloudSilverEdge, postCloudSoftEdge, postCloudThinAir, postCloudThinEdge,
 } from './params'
 import {
   BASE_DARK, BLEED_LESS, CELL_FADE, CREASE_CUT, CREASE_FADE, CREASE_FROM, CREASE_TO, FILL_LESS, FOLD_FLAT, FOLD_FROM, FOLD_SKY, FOLD_SUN, FOLD_TO, FOLD_WEIGHTS, HEAD_GAIN,
@@ -843,8 +843,6 @@ export function cloudVolumeStrata(
   const softEdge: N = outlined && options.softEdge ? live(() => Math.max(1e-3, postCloudSoftEdge.value * SOFT_SLOPE)) : null
   /** How much wider the plain cloud's edge is, in the units its shape is cut in, for the eye and the sun taps alike (post.cloudThinEdge). */
   const thinEdge: N = vapour ? frameNumber(f => postCloudThinEdge.value * SOFT_SLOPE * solidShare(f.density)) : null
-  /** How far that edge starts outside the plain outline (post.cloudThinOut). */
-  const thinOut: N = vapour ? frameNumber(f => postCloudThinOut.value * postCloudThinEdge.value * SOFT_SLOPE * solidShare(f.density)) : null
   /** How much of a cloud at the horizon is lost in the air in front of it (post.cloudThinAir). */
   const thinAir: N = vapour ? frameNumber(f => postCloudThinAir.value * solidShare(f.density)) : null
   const billowOutline: N = outlined ? billowLight.mul(tuned(() => postCloudBillowOutline.value)) : null
@@ -923,7 +921,8 @@ export function cloudVolumeStrata(
         const placeXZ = horizontal.mul(tileScale).add(driftTile).add(moved).toVar()
         // A sheet's noise is flatter than a head's and a tower's taller: each kind has its own proportions.
         const upward = float(1).add(breakup.mul(sheet.mul(SHEET_FLATTEN).sub(tower.mul(TOWER_STRETCH)))).toVar()
-        const needUse = float(thinOut ? need.sub(thinOut) : need).toVar()
+        // Half of that edge lies outside the plain outline: all of it inside made Glacial's small clouds half as large.
+        const needUse = float(thinEdge ? need.sub(thinEdge.mul(0.5)) : need).toVar()
         If(mireMorph.x.greaterThan(0.001), () => {
           // Cross-horizon layered vapour shelves with gentle organic wave tearing (#1321).
           const invSt = float(1).div(mireExtras.z.max(0.5)).toVar()

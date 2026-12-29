@@ -338,21 +338,21 @@ export function parseBrowserChecks(output, exitCode, { expectedNames }) {
  */
 export function parseGlErrorProbe(output, exitCode) {
   const clean = stripAnsi(output)
-  const glClean = new Set([...clean.matchAll(/^(webgl|webgpu): GL errors by phase \{\}\s*$/gm)].map((m) => m[1]))
-  const builtZero = new Set(
-    [...clean.matchAll(/^(webgl|webgpu): built in play (\d+)\b/gm)]
-      .filter((m) => Number(m[2]) === 0)
-      .map((m) => m[1]),
-  )
-  const pageZero = new Set(
-    [...clean.matchAll(/^(webgl|webgpu): page errors (\d+)\b/gm)]
-      .filter((m) => Number(m[2]) === 0)
-      .map((m) => m[1]),
-  )
+  const lines = clean.split(/\r?\n/)
+  const passed = label => {
+    const rows = lines.filter(line => line.startsWith(label + ': ')).map(line => line.slice(label.length + 2))
+    return rows.includes('GL errors by phase {}') && rows.includes('built in play 0 {}') &&
+      rows.includes('page errors 0 []') && (label === 'webgl-errors'
+        ? rows.some(line => /^late builds .*; frames error pass only /.test(line))
+        : rows.some(line => /^late builds (?:0, .*; frames no late work|[1-9]\d*, .*; frames measured) /.test(line)))
+  }
   const marker = /^GL ERROR PROBE: clean$/m.test(clean)
-  const both = ['webgl', 'webgpu'].filter((b) => glClean.has(b) && builtZero.has(b) && pageZero.has(b))
+  const both = ['webgl', 'webgpu'].filter(b => passed(b) && (b !== 'webgl' || passed('webgl-errors')))
   const counted = `${both.length}/2 backends clean (0 GL errors, 0 built in play)`
   const problems = []
+  if (exitCode === 3 || /^(?:GL ERROR PROBE: |webgl: |webgpu: ).*UNMEASURED/m.test(clean)) {
+    problems.push('late shader timing not measured, run again on a quiet machine')
+  }
   if (exitCode !== 0) problems.push(`exit ${exitCode}`)
   if (both.length !== 2) {
     const missing = ['webgl', 'webgpu'].filter((b) => !both.includes(b))
@@ -681,6 +681,7 @@ export const TIER_FILES = Object.freeze([
   'tools/browser-checks.mjs',
   'tools/nexus/nexus-serve.mjs',
   'tools/gl-error-probe.mjs',
+  'tools/lib/shader-probe.mjs',
   'tools/quality-frame-cost.mjs',
   'tools/vehicle-switch-cost.mjs',
   'tools/net-smoke.mjs',

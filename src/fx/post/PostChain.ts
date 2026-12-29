@@ -112,7 +112,7 @@ import { type PostTier, antialiasFor, drawsEffects, lowSunAmount, rayDryness, po
 import { roomSeconds } from '../../core/clock'
 import {
   BLUE_HALO_DOM_HI, BLUE_HALO_DOM_LO, BLUE_HALO_LUM_HI, BLUE_HALO_LUM_LO, BLUE_HALO_RESTORE,
-  type Grade, type Look, blueHaloPreserveStrength, gradeFor, lookForScene,
+  type Grade, type Look, blueHaloPreserveStrength, gradeFor, lookForScene, shadowToeNow,
 } from './looks'
 import { skyMarsRealism } from '../../../shared/previewParams'
 import { RideHullOverlayPass, buildRideOverlayLayerNode, compositeRideOverlayLayer } from './rideHullOverlay'
@@ -141,6 +141,25 @@ fn gradeDisplayF16(col: vec3<f32>, gain: vec3<f32>, lift: vec3<f32>, contrast: f
   let c1 = c0 + vec3<f16>(lift) * inv * inv;
   let s = c1 * c1 * (vec3<f16>(3.0h) - c1 * 2.0h);
   let c2 = mix(c1, s, f16(contrast));
+  let lum = dot(c2, vec3<f16>(0.2126h, 0.7152h, 0.0722h));
+  let c3 = mix(vec3<f16>(lum), c2, f16(saturation));
+  return vec4<f32>(vec3<f32>(c3), f32(lum));
+}
+`)
+/**
+ * The same grade with its S curve eased in the darkest tones (post.shadowToe, #1080), used only while that is on.
+ * All of the ease at black, none from a third of the range up, by the brightest channel: lava, sky and snow stay
+ * exactly as above, and a dark hue gains colour the way more light on it would.
+ */
+const gradeDisplayToeF16 = wgslFn(`
+fn gradeDisplayToeF16(col: vec3<f32>, gain: vec3<f32>, lift: vec3<f32>, contrast: f32, saturation: f32, toe: f32) -> vec4<f32> {
+  let c0 = clamp(vec3<f16>(col), vec3<f16>(0.0h), vec3<f16>(1.0h)) * vec3<f16>(gain);
+  let inv = vec3<f16>(1.0h) - c0;
+  let c1 = c0 + vec3<f16>(lift) * inv * inv;
+  let s = c1 * c1 * (vec3<f16>(3.0h) - c1 * 2.0h);
+  let m = max(c1.x, max(c1.y, c1.z));
+  let e = 1.0h - min(9.0h * m * m, 1.0h);
+  let c2 = mix(c1, s, f16(contrast) * (1.0h - f16(toe) * e * e));
   let lum = dot(c2, vec3<f16>(0.2126h, 0.7152h, 0.0722h));
   let c3 = mix(vec3<f16>(lum), c2, f16(saturation));
   return vec4<f32>(vec3<f32>(c3), f32(lum));
@@ -384,6 +403,8 @@ export interface PostChainHost {
 }
 export interface SunSource {
   readonly sunDirection: THREE.Vector3
+  /** Open sky at the camera: 1 outdoors, falling to 0 deep in a cave. */
+  readonly openSky?: number
   readonly lightDirection?: THREE.Vector3
   readonly clouds?: CloudInputs
   setVolumetricCloudsActive?(active: boolean, volumeShare?: number): void
@@ -471,6 +492,8 @@ interface GraphSpec {
   light: THREE.DirectionalLight | null
   contactStubLight: THREE.DirectionalLight | null
   toneMap: THREE.ToneMapping
+  /** post.shadowToe above 0: the grade eases its darkest tones by day. */
+  toeOn: boolean
   debug: number
   giOn: boolean
   /** Ultra's effects shed: its lit shaders keep their indirect light slot, bound to SHED_GI_TEX. */
@@ -604,7 +627,7 @@ export class PostChain {
   private readonly rideOverlay = new RideHullOverlayPass()
   private readonly liveSpec: GraphSpec = {
     glassOnly: false, key: '', tier: 'off', glowOn: false, sunProbeOn: false, shaftsOn: false, shaftRework: false, flareOn: false, flareRework: false,
-    aoOn: false, aoStub: false, aoScale: 0.5, focusScale: 0.5, focusOn: false, light: null, contactStubLight: null, toneMap: THREE.ACESFilmicToneMapping,
+    aoOn: false, aoStub: false, aoScale: 0.5, focusScale: 0.5, focusOn: false, light: null, contactStubLight: null, toneMap: THREE.ACESFilmicToneMapping, toeOn: false,
     debug: 0, giOn: false, giStub: false, cloudsOn: false, cloudScale: 0.5, cloudSteps: 24, cloudLook: 0, paintedDeck: 0,
     cloudHighRes: false, cloudTemporal: false, cloudChromaClamp: false, cloudAdaptive: false, cloudSkySun: false, cloudGroundLight: false, cloudBeforeTaau: false, cloudLightTaps: 3, cloudShape: 0, cloudSoftEdge: false, cloudClock: '', fogSteps: 0, fogScale: 0.3, froxelSlices: 0, froxelSun: false, froxelMist: 0, beamSum: false, temporalOn: false, aaMode: 0, velocityMrt: false, taauScale: 1,
     sharpenOn: false, motionOn: false, composeOn: false,
@@ -723,6 +746,8 @@ export class PostChain {
     lift: uniform(new THREE.Vector3(0, 0, 0)),
     contrast: uniform(0),
     saturation: uniform(1),
+    /** post.shadowToe as it applies now: 0 at dusk, by night and deep in a cave. */
+    toe: uniform(0),
     /** Low-sun Mars highlight blue-chroma preservation weight (0 off Mars and at midday; #493). */
     blueHaloPreserve: uniform(0),
     vignette: uniform(0.3),
@@ -1140,6 +1165,8 @@ export class PostChain {
       liveGrade.lift = 0.2126 * g.lift[0] + 0.7152 * g.lift[1] + 0.0722 * g.lift[2]
       liveGrade.contrast = g.contrast
     }
+    // The minimums read the same curve as the screen, so a cave's stays at its setting while the toe is on (#1080).
+    u.toe.value = liveGrade.toe = spec.toeOn ? shadowToeNow(P.postShadowToe.value, this.sun.sunDirection.y, this.sun.openSky) : 0
     if (spec.glassOnly) this.plainLook()
     else liveTone.map = Math.max(0, TONE_MAPS.indexOf(spec.toneMap))
     u.vignette.value = P.postVignette.value
@@ -1552,6 +1579,7 @@ export class PostChain {
     const glassOnly = !vPostOn && !!this.glass && glassShaderSelected(webgpu, activeLevel)
     const flatGlass = !!this.glass && flatShaderSelected(webgpu, activeLevel)
     const toneMap = glassOnly ? renderer.toneMapping : TONE_MAPS[Math.round(vPostToneMap)] ?? renderer.toneMapping
+    const toeOn = !glassOnly && P.postShadowToe.value > 0
     const debug = Math.round(vPostDebug)
     // The upscaler is kept through a shed of the effects too (issue 445, gate.ts antialiasFor): it is the
     // level's anti-aliasing and its render scale. The same answer for the live frame and the shed graph
@@ -1571,13 +1599,13 @@ export class PostChain {
     // Motion blur and heat shimmer share one composite, built only if one is wanted.
     const motionOn = effects && vPostMotionBlur > 0
     const composeOn = effects && (motionOn || vPostHeat > 0)
-    const key = `${glassOnly ? 'glass-only|' : ''}${flatGlass ? 'gF|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${sunProbeOn ? 'p' : ''}${shaftsOn}${shaftRework ? 'r' : ''}|${flareOn}${flareRework ? 'r' : ''}|${aoOn}${aoStub ? 's' : ''}${aoScale !== 0.5 ? `@${aoScale}` : ''}|${giOn}${giStub ? 's' : ''}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}:${cloudHighRes}:${cloudTemporal}${cloudChromaClamp ? 'y' : ''}${cloudAdaptive ? 'a' : ''}${cloudSkySun ? 's' : ''}${cloudGroundLight ? 'r' : ''}${cloudBeforeTaau ? 'b' : ''}${cloudShape ? `s${cloudShape}` : ''}${cloudSoftEdge ? 'e' : ''}${cloudClock}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|fx${froxelSlices}${froxelSun ? 'sun' : ''}${froxelMist ? `m${froxelMist}` : ''}${beamSum ? 'b' : ''}|${temporalOn}|aa${aaMode}${velocityMrt && !rawVelocityMrt ? 'v' : ''}|sh${sharpenOn ? 1 : 0}|${light?.uuid ?? ''}${contactStubLight ? `s:${contactStubLight.uuid}` : ''}|${toneMap}|${renderer.outputColorSpace}${paintedDeckKey()}`
+    const key = `${glassOnly ? 'glass-only|' : ''}${flatGlass ? 'gF|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${sunProbeOn ? 'p' : ''}${shaftsOn}${shaftRework ? 'r' : ''}|${flareOn}${flareRework ? 'r' : ''}|${aoOn}${aoStub ? 's' : ''}${aoScale !== 0.5 ? `@${aoScale}` : ''}|${giOn}${giStub ? 's' : ''}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}:${cloudHighRes}:${cloudTemporal}${cloudChromaClamp ? 'y' : ''}${cloudAdaptive ? 'a' : ''}${cloudSkySun ? 's' : ''}${cloudGroundLight ? 'r' : ''}${cloudBeforeTaau ? 'b' : ''}${cloudShape ? `s${cloudShape}` : ''}${cloudSoftEdge ? 'e' : ''}${cloudClock}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|fx${froxelSlices}${froxelSun ? 'sun' : ''}${froxelMist ? `m${froxelMist}` : ''}${beamSum ? 'b' : ''}|${temporalOn}|aa${aaMode}${velocityMrt && !rawVelocityMrt ? 'v' : ''}|sh${sharpenOn ? 1 : 0}|${light?.uuid ?? ''}${contactStubLight ? `s:${contactStubLight.uuid}` : ''}|${toneMap}|${renderer.outputColorSpace}${paintedDeckKey()}${toeOn ? '|toe' : ''}`
     const paintedDeck = paintedDeckBuildId()
     if (!preset) {
       const s = this.liveSpec
       s.glassOnly = glassOnly; s.key = key; s.tier = tier; s.glowOn = glowOn; s.sunProbeOn = sunProbeOn; s.shaftsOn = shaftsOn; s.shaftRework = shaftRework
       s.flareOn = flareOn; s.flareRework = flareRework; s.aoOn = aoOn; s.aoStub = aoStub; s.aoScale = aoScale; s.focusOn = focusOn; s.focusScale = focusScale; s.light = light; s.contactStubLight = contactStubLight
-      s.toneMap = toneMap; s.debug = debug; s.giOn = giOn; s.giStub = giStub; s.cloudsOn = cloudsOn; s.cloudScale = cloudScale
+      s.toneMap = toneMap; s.toeOn = toeOn; s.debug = debug; s.giOn = giOn; s.giStub = giStub; s.cloudsOn = cloudsOn; s.cloudScale = cloudScale
       s.cloudSteps = cloudSteps; s.cloudLook = cloudLook; s.cloudLightTaps = cloudLightTaps; s.cloudHighRes = cloudHighRes; s.cloudTemporal = cloudTemporal; s.cloudChromaClamp = cloudChromaClamp; s.cloudAdaptive = cloudAdaptive; s.cloudSkySun = cloudSkySun; s.cloudGroundLight = cloudGroundLight; s.cloudBeforeTaau = cloudBeforeTaau; s.cloudShape = cloudShape; s.cloudSoftEdge = cloudSoftEdge; s.cloudClock = cloudClock
       s.fogSteps = fog.steps; s.fogScale = fog.scale; s.froxelSlices = froxelSlices; s.froxelSun = froxelSun; s.froxelMist = froxelMist; s.beamSum = beamSum; s.temporalOn = temporalOn; s.aaMode = aaMode; s.velocityMrt = velocityMrt
       s.taauScale = taauScale; s.sharpenOn = sharpenOn; s.motionOn = motionOn; s.composeOn = composeOn; s.paintedDeck = paintedDeck
@@ -1593,7 +1621,7 @@ export class PostChain {
       }
       return s
     }
-    return { glassOnly, key, tier, glowOn, sunProbeOn, shaftsOn, shaftRework, flareOn, flareRework, aoOn, aoStub, aoScale, focusOn, focusScale, light, contactStubLight, toneMap, debug, giOn, giStub, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudChromaClamp, cloudAdaptive, cloudSkySun, cloudGroundLight, cloudBeforeTaau, cloudLightTaps, cloudShape, cloudSoftEdge, cloudClock, fogSteps: fog.steps, fogScale: fog.scale, froxelSlices, froxelSun, froxelMist, beamSum, temporalOn, aaMode, velocityMrt, taauScale, sharpenOn, motionOn, composeOn, paintedDeck }
+    return { glassOnly, key, tier, glowOn, sunProbeOn, shaftsOn, shaftRework, flareOn, flareRework, aoOn, aoStub, aoScale, focusOn, focusScale, light, contactStubLight, toneMap, toeOn, debug, giOn, giStub, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudChromaClamp, cloudAdaptive, cloudSkySun, cloudGroundLight, cloudBeforeTaau, cloudLightTaps, cloudShape, cloudSoftEdge, cloudClock, fogSteps: fog.steps, fogScale: fog.scale, froxelSlices, froxelSun, froxelMist, beamSum, temporalOn, aaMode, velocityMrt, taauScale, sharpenOn, motionOn, composeOn, paintedDeck }
   }
 
   /**
@@ -1622,7 +1650,7 @@ export class PostChain {
     if (resolvedQualityProfile() !== this.latchedDropProfile) return false
     if (this.built?.key !== latched.key && !this.standby.has(latched.key)) return false
     if (activeLevel >= this.latchedDropLevel) return false
-    if (raw.glassOnly !== latched.glassOnly || raw.debug !== latched.debug || raw.toneMap !== latched.toneMap) return false
+    if (raw.glassOnly !== latched.glassOnly || raw.debug !== latched.debug || raw.toneMap !== latched.toneMap || raw.toeOn !== latched.toeOn) return false
     if (colorSpace !== this.latchedDropColorSpace) return false
     if (flatGlass && !this.latchedDropFlatGlass) return false
     // Ultra -> Cinematic (giOn true -> false) rebuilds once so heavy SSGI/Denoise does not stay wired.
@@ -2119,6 +2147,7 @@ export class PostChain {
     liveGrade.gain = 1
     liveGrade.lift = 0
     liveGrade.contrast = 0
+    liveGrade.toe = 0
     // The next graded frame writes its own grade again.
     this.lastGradeLook = NaN
   }
@@ -3825,9 +3854,8 @@ export class PostChain {
       let c3: N
       let lum: N
       if (useF16) {
-        const g = (gradeDisplayF16({
-          col: mappedRgb, gain: u.gain, lift: u.lift, contrast: u.contrast, saturation: u.saturation,
-        }) as N).toVar()
+        const inputs = { col: mappedRgb, gain: u.gain, lift: u.lift, contrast: u.contrast, saturation: u.saturation }
+        const g = ((spec.toeOn ? gradeDisplayToeF16({ ...inputs, toe: u.toe }) : gradeDisplayF16(inputs)) as N).toVar()
         c3 = g.xyz
         lum = g.w
       } else {
@@ -3835,7 +3863,13 @@ export class PostChain {
         const inv = float(1).sub(c0).toVar()
         const c1 = c0.add(u.lift.mul(inv).mul(inv)).toVar()
         const s = c1.mul(c1).mul(float(3).sub(c1.mul(2)))
-        const c2 = mix(c1, s, u.contrast).toVar()
+        let contrast: N = u.contrast
+        if (spec.toeOn) {
+          const m = max(c1.x, max(c1.y, c1.z)).toVar()
+          const e = float(1).sub(min(m.mul(m).mul(9), 1)).toVar()
+          contrast = contrast.mul(float(1).sub(u.toe.mul(e).mul(e)))
+        }
+        const c2 = mix(c1, s, contrast).toVar()
         lum = dot(c2, vec3(0.2126, 0.7152, 0.0722)).toVar()
         c3 = mix(vec3(lum), c2, u.saturation).toVar()
       }

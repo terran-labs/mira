@@ -101,7 +101,7 @@ describe('#514 gentle explosion-style bouncy physics flip', () => {
       expect(apexY).toBeGreaterThan(y0 + 0.35)
       expect(apexY).toBeLessThan(kind === 'jet' ? 16 : 8)
       expect(upYOf(v)).toBeGreaterThan(0.85)
-    }, 30_000)
+    })
   }
 
   it('dry-ground uprightRescue flips via physics impulse without teleporting', () => {
@@ -119,5 +119,5 @@ describe('#514 gentle explosion-style bouncy physics flip', () => {
     expect(rescued).toBe(true)
     expect(writes).toEqual([])
     expect(upYOf(v)).toBeGreaterThan(0.75)
-  }, 30_000)
+  })
 })

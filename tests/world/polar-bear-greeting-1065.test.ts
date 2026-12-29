@@ -202,4 +202,4 @@ it.each(['brake', 'pass', 'circle'] as const)('divides the fastest movement into
     setWorldVehicles(() => [])
     params.set(worldSeed.def.id, saved)
   }
-}, 30_000)
+})

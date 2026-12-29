@@ -1947,13 +1947,24 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const foot = footSq.sqrt().toVar()
       const keep = roadFade.mul(float(1).sub(padMaskNode))
       const causewayBranch = () => {
-        // 1 Causeway: fitted flagstones on desktop/high tiers; lean granite/slate aggregate on mobile <= High.
+        // 1 Causeway: fitted granite and slate. Both paths give each stone a single palette ID.
         const toneVal = float(0.38).toVar()
         const joint = float(0).toVar()
+        const stones = seen(foot, FLAG).toVar()
         if (leanMobileRoute) {
-          toneVal.assign(hermite(m.mul(0.8).add(f.mul(0.5)), -0.5, 1))
+          // Stagger the courses and skew the cuts with two triangular waves. The existing
+          // grain roughens the edges only. A continuous noise ID paints contour rings (#1506).
+          const skew = q.yx.mul(vec2(0.21, 0.17)).add(m.mul(0.4)).fract().sub(0.5).abs()
+          const bed = q.mul(vec2(0.82 / FLAG, 1.18 / FLAG)).add(skew.mul(0.94)).add(f.mul(0.042)).toVar()
+          const tile = vec2(bed.x.add(floor(bed.y).mul(0.5)), bed.y).toVar()
+          // Interleaved gradient noise per tile keeps adjacent stones distinct along both axes.
+          const id = floor(tile).dot(vec2(0.06711056, 0.00583715)).fract().mul(52.982).fract()
+          toneVal.assign(mix(float(0.38), id, stones))
+          const fromCentre = tile.fract().sub(0.5).abs().toVar()
+          const radius = max(fromCentre.x, fromCentre.y)
+          const aa = max(float(0.014), foot.mul(0.5 / FLAG)).toVar()
+          joint.assign(smoothstep(float(0.476).sub(aa), aa.add(0.476), radius).mul(stones))
         } else {
-          const stones = seen(foot, FLAG).toVar()
           // Skip 3x3 Voronoi cells() (18 sin + 2 sqrt) once flagstones fall below pixel size (~50 m).
           If(stones.greaterThan(0.001), () => {
             const flag = cells(q, FLAG).toVar()
@@ -2287,13 +2298,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const causewayCol = () => {
       const growthAmt = meadowAmt.mul(routeParams.x).clamp(0, 1.25).toVar()
       const moss = mix(routePal.vergeGrowthDark, routePal.vergeGrowthLight, hermite(m, -0.3, 1 / 0.7)).toVar()
-      const within = pat.x.mul(7.31).fract().toVar()
-      const warm = pat.x.mul(13.7).fract()
+      // Keep the mobile fade to aggregate smooth when the stones shrink below a pixel.
+      const within = leanMobileRoute ? pat.x : pat.x.mul(7.31).fract().toVar()
+      const warm = leanMobileRoute ? grainTone : pat.x.mul(13.7).fract()
       // Primary fitted stone in a natural mineral run; roughly one stone in four a darker accent stone.
       const primaryStone = mix(mix(routePal.stoneDark, routePal.stoneLight, within), routePal.stoneWarm, warm.mul(0.35))
       const accentStone = mix(routePal.accentDark, routePal.accentLight, within)
       // Weather blotches a metre across that ignore joints, plus fine mineral grit.
-      const blotch = hermite(m.mul(0.7).add(f.mul(0.9)), -0.45, 1)
+      const blotch = leanMobileRoute ? grainTone : hermite(m.mul(0.7).add(f.mul(0.9)), -0.45, 1)
       const stone = mix(primaryStone, accentStone, step(0.74, pat.x)).mul(blotch.mul(0.42).add(0.76)).mul(grit.mul(0.16).add(1)).toVar()
       // Each stone is worn round at its shoulder: darker toward the joint.
       stone.assign(stone.mul(float(1).sub(pat.y.mul(1 / 0.35).min(1).mul(0.2))))
@@ -2302,7 +2314,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const creep = growthAmt.mul(hermite(d.add(m.mul(1.3)), edge - 2.4, 1 / 2.2)).mul(hermite(f.add(m.mul(0.5)).add(grit.mul(0.5)), -0.1, 1 / 0.6)).mul(0.55)
       stone.assign(mix(stone, moss, creep.clamp(0, 0.85)))
       const jointCol = mix(routePal.joint, moss.mul(0.75), growthAmt.mul(0.7).clamp(0, 0.85))
-      stone.assign(mix(stone, jointCol, hermite(pat.y, 0.4, 2.5).mul(0.9)))
+      // Mobile already smooths the whole joint in the pattern, with no separate shoulder.
+      const mortar = leanMobileRoute ? pat.y : hermite(pat.y, 0.4, 2.5)
+      stone.assign(mix(stone, jointCol, mortar.mul(0.9)))
       const gravel = mix(routePal.passDark, routePal.passLight, grainTone).mul(grit.mul(0.2).add(1))
       const vergeCol = mix(gravel, moss, growthAmt.mul(hermite(m.add(f.mul(0.3)), -0.25, 1 / 0.7)).clamp(0, 0.9))
       outCol.assign(mix(outCol, vergeCol, aux.w.mul(0.8)))

@@ -87,7 +87,7 @@ describe('merged ground cover draw', () => {
         } finally { fresh.dispose() }
       }
     } finally { cover.dispose() }
-  }, 30_000)
+  })
 
   // On a planet with mushroom grottos each brush stroke in Build mode lays them out afresh, partway through
   // the ground's rebuild. The cover answered at once with a new material, whose program was built in view, and
@@ -151,7 +151,7 @@ describe('merged ground cover draw', () => {
         if (value === 0) expect(plants(cover)).not.toEqual(painted)
       }
     } finally { terrainBenchGround.value = was; cover.dispose() }
-  }, 30_000)
+  })
 
   // Behind the Applying cover it is all planted there: spread out, it thickened in view once the
   // cover had lifted.

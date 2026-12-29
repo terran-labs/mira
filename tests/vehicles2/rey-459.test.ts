@@ -154,6 +154,32 @@ describe('Rey (#459) on-foot, hoverboard, colours & Hovercraft wakeboarding', ()
     }
   })
 
+  it('moves along screen right and turns into travel after a camera orbit and reversal', () => {
+    const { h, rey, done } = spawnRey(1)
+    const camera = new THREE.PerspectiveCamera()
+    Object.assign(h.game, { camera })
+    rey.isLocal = true
+    try {
+      h.step(rey, 60)
+      for (const yaw of [Math.PI / 2, -Math.PI / 2, 0]) {
+        camera.rotation.set(-.6, yaw, 0, 'YXZ')
+        h.game.input.state.x = 1
+        h.step(rey, 35)
+        const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion)
+        const travel = new THREE.Vector3().copy(rey.body.linvel()).setY(0).normalize()
+        const facing = new THREE.Vector3(0, 0, -1).applyQuaternion(rey.body.rotation())
+        expect(travel.dot(right)).toBeGreaterThan(.98)
+        expect(facing.dot(right)).toBeGreaterThan(.96)
+      }
+      h.game.input.state.x = 0
+      h.step(rey, 45)
+      const still = new THREE.Quaternion().copy(rey.body.rotation())
+      camera.rotation.y += 1
+      h.step(rey, 30)
+      expect(still.angleTo(new THREE.Quaternion().copy(rey.body.rotation()))).toBeLessThan(.01)
+    } finally { done() }
+  })
+
   it('glides on energy hoverboard without flat-ground engine, exposes water wheels/cushion, and wakeboards behind a Hovercraft', () => {
     const { h, rey, done } = spawnRey(2.2)
     try {

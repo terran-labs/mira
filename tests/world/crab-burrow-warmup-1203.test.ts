@@ -122,7 +122,7 @@ describe('Beach crab burrow mark covered warm-up (#1203)', () => {
           expect(marks.beyond.count).toBe(0)
         },
       })
-      expect(dryDraws).toBe(1)
+      expect(dryDraws, 'no crab lives here: a look with nothing in it would be reported as not drawn').toBe(0)
 
       // Entering a water world changes the water-split key so both halves warm behind the veil.
       setWaterSplitSurface(true, 0, true)

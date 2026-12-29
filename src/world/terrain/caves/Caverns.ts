@@ -2127,7 +2127,7 @@ export class Caverns implements System {
   }
 
   /** What this level's entry leaves out. Called by the entry itself, for the end of its covered preparation, where gfx.lateShaders is on (#1477). */
-  queueLateShaders(warm: (meshes: THREE.Mesh[]) => () => void): void {
+  queueLateShaders(warm: (meshes: THREE.Mesh[], ready?: () => void, reach?: (eye: THREE.Vector3, mesh: THREE.Mesh) => number) => () => void): void {
     this.lateOwed = false
     this.lateLevel = qualityLevel.value
     this.lateWait = 0
@@ -2136,7 +2136,14 @@ export class Caverns implements System {
     // An entry prepares it only beside a pool, on any level: it shows from near by alone.
     if (this.poolEntered !== qualityLevel.value && this.sampler.data.caverns?.some(c => c.mineralPool)) meshes.push(this.springWarmMesh())
     this.cancelLate?.()
-    this.cancelLate = meshes.length ? warm(meshes) : null
+    // With them goes how far a driver is from seeing the first find or pool: what is reached soonest is prepared first (#1477).
+    const { caverns = [], size } = this.sampler.data
+    const metres = (eye: THREE.Vector3, x: number, z: number) => Math.hypot(wrapDelta(eye.x, x, size), wrapDelta(eye.z, z, size))
+    this.cancelLate = meshes.length ? warm(meshes, undefined, (eye, mesh) => caverns.reduce((least, c) => {
+      const p = c.mineralPool
+      if (mesh !== this.springWarm) return Math.min(least, metres(eye, c.centreX, c.centreZ) - c.clearRadius - PLAYER_RING)
+      return p ? Math.min(least, metres(eye, p.x, p.z) - POOL_SEEN) : least
+    }, Infinity)) : null
   }
 
   private springWarm: THREE.Mesh | null = null

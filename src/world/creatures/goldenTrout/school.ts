@@ -6,7 +6,7 @@ import { showroomLights } from '../../../vehicles/skins/showroomLights'
 import { surfaceOffsetNode } from '../../water/sideOfSurface'
 import { InstanceSkin } from '../instanceSkin'
 import { goldenTroutGeometry, goldenTroutRig } from './model'
-import { troutPigment } from './pigment'
+import { paintTrout, troutMap } from './pigment'
 import type { troutAt } from './motion'
 
 type Fish = NonNullable<ReturnType<typeof troutAt>>
@@ -38,7 +38,7 @@ function blossom() {
 
 export function school(capacity: number) {
   const rig = goldenTroutRig(), skin = new InstanceSkin(rig.root, rig.bones, capacity + 1)
-  const map = troutPigment()
+  const map = troutMap()
   const mat = new T.MeshStandardNodeMaterial({ map, vertexColors: true, metalness: .09 })
   mat.name = 'Golden trout'
   mat.userData.leanFog = 'underwater'
@@ -97,15 +97,18 @@ export function school(capacity: number) {
       },
     }
   }
+  // The floating petals already use every attribute and the same material as a trout.
+  // Let them warm the pipeline while the three levels of fish are still being made.
+  const petals = batch(blossom(), 'blossom')
   const batches: ReturnType<typeof batch>[] = []
   function* build() {
+    yield* paintTrout(map)
     for (const level of [0, 1, 2] as const) {
       batches.push(batch(goldenTroutGeometry(rig, level), ['near', 'middle', 'far'][level]))
       yield
     }
-    batches.push(batch(blossom(), 'blossom'))
   }
-  function* meshes() { for (const b of batches) yield b.mesh }
+  function* meshes() { for (const b of batches) yield b.mesh; yield petals.mesh }
   let count = 0
   return {
     build, meshes,
@@ -115,11 +118,12 @@ export function school(capacity: number) {
       batches[d < 4 ? 0 : d < 16 ? 1 : 2].write(x, p.y, z, p.length / .44, p.yaw, p.pitch, p.level, count++)
     },
     drift(x: number, y: number, z: number, angle: number) {
-      batches[3].write(x, y + .009, z, 1, angle, 0, y, capacity)
+      petals.write(x, y + .009, z, 1, angle, 0, y, capacity)
     },
     flush() {
       if (count) skin.upload()
       for (const b of batches) b.flush()
+      petals.flush()
       count = 0
     },
     dispose() {

@@ -163,6 +163,7 @@ import { coniferDeepCrowns } from './conifers/coniferForest'
 const CONIFER_PREP_WAIT_MS = 2500
 import { castSteps, hasCast, reshapeCast, type CastHandle } from '../creatures/cast'
 import { ALPINE_FAUNA_RECIPE, type WorldFaunaContext } from '../creatures/worldFauna'
+import { headlightAnimals } from '../creatures/worldFauna/coatLight'
 import { leadsMoveBears } from '../creatures/glacialFauna/habitat'
 import { Keepsakes } from '../creatures/keepsakes'
 import { hasGlacialBasin } from './worldTraits'
@@ -380,7 +381,7 @@ export class ProceduralTerrain implements Terrain {
     const at = this.game.time + share * FIXED_DT
     if (at >= this.animalsAt || at < this.animalsAt - FIXED_DT) this.animalsAt = at
     this.fauna?.update(this.animalsAt)
-    this.goatTrails?.update(this.fauna?.goats?.bands(), this.game.camera)
+    this.goatTrails?.update(this.fauna?.goats?.bands(), this.game.camera, this.game.worldInView)
   }
   private fauna?: CastHandle
   /**
@@ -636,7 +637,7 @@ export class ProceduralTerrain implements Terrain {
     }
     this.goatTrails ??= new GoatTrails(this.game.scene, this.sampler, { at: (x, z) => this.snowAt(x, z), sun: this.sunDirScratch })
     if (reshaped) this.goatTrails.snowMoved()
-    this.goatTrails.update(bands, this.game.camera)
+    this.goatTrails.update(bands, this.game.camera, reshaped || this.game.worldInView)
   }
 
   private dropFauna(): void {
@@ -928,6 +929,7 @@ export class ProceduralTerrain implements Terrain {
         await this.clip?.field.warmCavity(yieldFrame)
         if (this.disposed) return
         ensureStarBlooms()
+        await this.goatTrails?.warm(yieldFrame)
       },
       // The forest and its impostors can finish loading after the first world sweep.
       // Include them in discovery before the batch closes, alongside the obsidian grove.
@@ -1290,6 +1292,17 @@ export class ProceduralTerrain implements Terrain {
         else apply()
         return
       }
+      // It picks the animals' shader, so they are made again, where the room's clock has them (#1233).
+      if (id === headlightAnimals.def.id) {
+        const apply = () => {
+          if (this.disposed) return
+          this.mireFlora.rebuild() // the geckos come with the Mire's plants
+          this.refreshFauna()
+        }
+        if (game.quality) game.quality.preparePostChange('Lighting the animals', apply)
+        else apply()
+        return
+      }
       if (id === captureFarObjects.def.id) {
         if (this.lastRenderQuality) this.setRenderQuality(this.lastRenderQuality)
         return
@@ -1442,6 +1455,9 @@ export class ProceduralTerrain implements Terrain {
   }
 
   prepareArrivalColliders(x: number, z: number): void {
+    // If shader preparation timed out, finish the remaining slices before the cover lifts.
+    this.goatTrails?.finishEntry()
+    for (const { member } of this.fauna?.living ?? []) member.finishEntry?.()
     this.caverns.prepareArrival(x, z)
   }
 
