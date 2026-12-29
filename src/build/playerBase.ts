@@ -139,7 +139,7 @@ function foundation(c: MakeContext, radius: number, y = 0.25): ArchPrimitive[] {
 /** A paved floor under a structure that would otherwise stand on bare ground. */
 function floor(c: MakeContext, radius: number): ArchPrimitive[] {
   if (!c.grounded) return []
-  return [...foundation(c, radius), { kind: 'deck', x: 0, y: 0.25, z: 0, radius, sides: 16, thickness: 0.5, glowRim: true }]
+  return [...foundation(c, radius), { kind: 'deck', x: 0, y: 0.25, z: 0, radius, sides: 16, thickness: 0.5, apron: true, glowRim: true }]
 }
 
 function garden(c: MakeContext, radius: number): BiosphereSpec {
@@ -251,7 +251,7 @@ export const PIECE_KINDS: readonly PieceKind[] = [
     blurb: 'A paved circle with a lit rim. Seats itself on any slope.',
     icon: 'M3 15c0-2.2 4-4 9-4s9 1.800 9 4-4 4-9 4-9-1.800-9-4zM12 11V5',
     tops: [{ y: 0.25, r: 14 }],
-    make: c => [...foundation(c, 14 * c.s), { kind: 'deck', x: 0, y: 0.25, z: 0, radius: 14 * c.s, sides: 16, thickness: 0.5, glowRim: true }],
+    make: c => [...foundation(c, 14 * c.s), { kind: 'deck', x: 0, y: 0.25, z: 0, radius: 14 * c.s, sides: 16, thickness: 0.5, apron: true, glowRim: true }],
   },
   {
     id: 'plaza', name: 'Grand plaza', group: 'Foundations', radius: 26,
@@ -260,7 +260,7 @@ export const PIECE_KINDS: readonly PieceKind[] = [
     tops: [{ y: 0.25, r: 26 }],
     make: c => [
       ...foundation(c, 26 * c.s),
-      { kind: 'deck', x: 0, y: 0.25, z: 0, radius: 26 * c.s, sides: 24, thickness: 0.5, glowRim: true },
+      { kind: 'deck', x: 0, y: 0.25, z: 0, radius: 26 * c.s, sides: 24, thickness: 0.5, apron: true, glowRim: true },
       { kind: 'girih-rosette', x: 0, y: 0.34, z: 0, radius: 8 * c.s, points: 12, orientation: 'horizontal', glowCenter: true },
     ],
   },
@@ -334,14 +334,14 @@ export const PIECE_KINDS: readonly PieceKind[] = [
     id: 'spire', name: 'Beacon spire', group: 'Landmarks', radius: 6,
     blurb: 'A tall glowing needle with floating rings. Seen from far off.',
     icon: 'M12 2l2.500 18h-5zM8 9h8M9 14h6',
-    make: c => [{ kind: 'spire', x: 0, y: c.grounded ? 0.3 : 0, z: 0, baseRadius: 3.2 * c.s, height: 48 * c.s, fins: 5, haloRings: 4 }],
+    make: c => [{ kind: 'spire', x: 0, y: c.grounded ? 0.3 : 0, z: 0, baseRadius: 3.2 * c.s, height: 48 * c.s, fins: 5, haloRings: 4, terrainFooting: c.grounded }],
   },
   {
     id: 'minaret', name: 'Lantern minaret', group: 'Landmarks', radius: 5,
     blurb: 'A slender fluted tower with lantern balconies.',
     icon: 'M12 2v3M10 5h4l1 15H9zM8.500 10h7M8 15h8',
     make: c => [{
-      kind: 'minaret', x: 0, y: c.grounded ? 0.3 : 0, z: 0, baseRadius: 2.4 * c.s, height: 34 * c.s, flutes: 14, balconies: 2, haloRings: 2, finialHeight: 6 * c.s,
+      kind: 'minaret', x: 0, y: c.grounded ? 0.3 : 0, z: 0, baseRadius: 2.4 * c.s, height: 34 * c.s, flutes: 14, balconies: 2, haloRings: 2, finialHeight: 6 * c.s, terrainFooting: c.grounded,
     }],
   },
   {
@@ -354,8 +354,8 @@ export const PIECE_KINDS: readonly PieceKind[] = [
     id: 'ogee', name: 'Lantern gate', group: 'Landmarks', radius: 10, fixedSize: true,
     blurb: 'A pointed arch in a tall frame, with a lantern in its crown.',
     icon: 'M4 20V4h16v16M8 20v-7c0-3 2-5 4-7 2 2 4 4 4 7v7M12 9.500v2',
-    make: () => [{
-      kind: 'ogee-arch', x: 0, y: 0.3, z: 0, yaw: 0, halfSpan: 6.0, height: 10.4, depth: 3.2, frameWidth: 2.6, pishtaq: true, lantern: true, horseshoe: true,
+    make: c => [{
+      kind: 'ogee-arch', x: 0, y: 0.3, z: 0, yaw: 0, halfSpan: 6.0, height: 10.4, depth: 3.2, frameWidth: 2.6, pishtaq: true, lantern: true, horseshoe: true, terrainFooting: c.grounded,
     }],
   },
   // Details
@@ -382,7 +382,7 @@ export const PIECE_KINDS: readonly PieceKind[] = [
     blurb: 'A straight railed ramp that climbs exactly one storey.',
     icon: 'M3 19h6l12-9v9M9 19h12',
     make: c => [{
-      kind: 'ramp', ...RAMP, groundEntry: c.grounded,
+      kind: 'ramp', ...RAMP, groundEntry: c.grounded, terrainFooting: c.grounded,
       points: buildStraightRampPoints({ x0: 0, y0: c.grounded ? 0.1 : 0.02, z0: STRAIGHT_RAMP_RUN / 2, x1: 0, y1: STOREY + 0.02, z1: -STRAIGHT_RAMP_RUN / 2, steps: 12 }),
     }],
   },
@@ -391,7 +391,7 @@ export const PIECE_KINDS: readonly PieceKind[] = [
     blurb: 'A sweeping curve that climbs one storey in three quarters of a turn.',
     icon: 'M19 8c0-2.200-3.100-4-7-4S5 5.800 5 8s3.100 4 7 4 7 1.800 7 4-3.100 4-7 4-7-1.800-7-4',
     make: c => [{
-      kind: 'ramp', ...RAMP, groundEntry: c.grounded,
+      kind: 'ramp', ...RAMP, groundEntry: c.grounded, terrainFooting: c.grounded,
       points: buildArcRampPoints({
         cx: 0, cz: 0, rStart: SPIRAL_R, rEnd: SPIRAL_R, yStart: c.grounded ? 0.1 : 0.02, yEnd: STOREY + 0.02,
         aStart: 0, aEnd: Math.PI * 1.5, steps: 28,
@@ -410,7 +410,7 @@ export const PIECE_KINDS: readonly PieceKind[] = [
     blurb: 'A short ramp with an open lip. Take it at speed.',
     icon: 'M3 19h7l9-7M19 12v3M10 19h4M17 6l3-2M14 5l1-3',
     make: c => [{
-      kind: 'ramp', ...RAMP, supportEvery: 3, openTip: true, groundEntry: c.grounded,
+      kind: 'ramp', ...RAMP, supportEvery: 3, openTip: true, groundEntry: c.grounded, terrainFooting: c.grounded,
       points: buildStraightRampPoints({ x0: 0, y0: c.grounded ? 0.1 : 0.02, z0: 13, x1: 0, y1: 5.4, z1: -13, steps: 10 }),
     }],
   },
@@ -420,7 +420,7 @@ export const PIECE_KINDS: readonly PieceKind[] = [
     icon: 'M3 19h18L6 9v10M10 6l-3 1 1-3',
     make: c => [{
       kind: 'ramp', halfWidth: 7.6, thickness: 0.95, curbHeight: 0.25, supportEvery: 3, glowRails: true, guardRails: false,
-      openTip: true, groundEntry: c.grounded,
+      openTip: true, groundEntry: c.grounded, terrainFooting: c.grounded,
       points: buildStraightRampPoints({ x0: 0, y0: c.grounded ? 0.1 : 0.02, z0: 19, x1: 0, y1: 5.6, z1: -19, steps: 12 }),
     }],
   },
@@ -659,7 +659,7 @@ function spanPrimitive(p: BuildPiece, toLocal: (x: number, y: number, z: number)
     return { kind: 'skybridge', from, to: [to[0], from[1], to[2]], halfWidth: RAMP.halfWidth, thickness: 0.95, pylons: Math.round(run / 30), guardRails: true, glowRails: true }
   }
   return {
-    kind: 'ramp', ...RAMP, groundEntry: a.g === 1,
+    kind: 'ramp', ...RAMP, groundEntry: a.g === 1, terrainFooting: a.g === 1,
     points: buildStraightRampPoints({ x0: from[0], y0: from[1], z0: from[2], x1: to[0], y1: to[1], z1: to[2], steps: Math.max(8, Math.round(run / 3)) }),
   }
 }

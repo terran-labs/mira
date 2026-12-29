@@ -43,7 +43,7 @@ export function smallLife(ctx: IceFaunaContext, group: Group,
     }
     return nearest
   }
-  const far = new FarGroup('Glacial small life',() => meshes,away,eye => away(eye) < POLAR_SEEN*faunaRange.value,POLAR_SEEN)
+  const far = new FarGroup('Glacial small life',() => meshes,away,eye => away(eye) < POLAR_SEEN*faunaRange.value,'hidden',POLAR_SEEN)
   const warm = {
     // Start the slow mantle pipeline with the ground, before the fleet and hidden scenery.
     precompileLongestMeshes: () => angels.meshes.filter(mesh => mesh.material.transparent),

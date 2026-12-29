@@ -50,6 +50,7 @@ import {
 import { CRAB_FAR, CRAB_NEAR, crabShape, type CrabDetail } from './crabShape'
 import { nightVisNode } from './bioGlow'
 import { warmGear } from '../../gear/warm'
+import { FarGroup } from '../../core/farGroup'
 import { CrabBurrows } from './CrabBurrows'
 import { headlightsEnabled } from '../../vehicles/effects/headlights'
 import { headlightLevel } from '../headlightDaylight'
@@ -962,6 +963,8 @@ export class SpaceCrabs implements System {
   private readonly near: CrabBatch
   private readonly far: CrabBatch
   private readonly marks: CrabBurrows
+  /** Where the layout itself finds no place for a crab, such as a frozen sea, lava or the Moon, nobody asks for their shader (#1477). */
+  private readonly late = new FarGroup('Space crabs', () => [this.near, this.far], () => this.agents.length || this.marks.burrowsPrepared ? 0 : Infinity, () => false, 'there')
   private readonly unwarm: () => void
   private readonly unregisterPrepassSkip: (() => void)[] = []
   private readonly unsubscribeTerrain: (() => void) | undefined
@@ -1126,6 +1129,8 @@ export class SpaceCrabs implements System {
     this.marks.setCrabHabitat(habitat)
   }
 
+  farGroups(): Iterable<FarGroup> { return [this.late] }
+
   *precompileMeshes(): Iterable<THREE.Mesh> {
     yield this.near
     yield this.far
@@ -1188,7 +1193,7 @@ export class SpaceCrabs implements System {
     this.ownTime += safeDt
     this.marks.limit = MARK_CAPS[level] ?? 0
     this.marks.update(this.ownTime)
-    if (!enabled || cap <= 0 || this.agents.length === 0 || seaFrozen()) {
+    if (!enabled || cap <= 0 || this.agents.length === 0 || seaFrozen() || !this.late.mayDraw(this.game.camera.position)) {
       this.near.geometry.instanceCount = 0
       this.far.geometry.instanceCount = 0
       this.near.visible = this.far.visible = false
@@ -1274,6 +1279,7 @@ export class SpaceCrabs implements System {
   }
 
   dispose(): void {
+    this.late.dispose()
     this.unregisterWildlife()
     this.unsubscribeTerrain?.()
     this.unsubscribeParam()

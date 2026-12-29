@@ -258,7 +258,7 @@ export function mountFloes(game: Game, hooks: FloeGameHooks, start?: FloeStart):
   const far = new FarGroup('Ice floes', () => floes.precompileMeshes(), eye => floes.awayFrom(eye), eye => {
     const ground = hooks.data()?.heights
     return floes.drawnFrom(eye, ground ? lowestHeight(ground) : 0)
-  })
+  }, 'there')
   /** The slabs for a covered preparation: all of them on a world with open water, none on any other. */
   const prepare = (): Iterable<THREE.Mesh> => {
     prepared = !!hooks.leads()?.count
