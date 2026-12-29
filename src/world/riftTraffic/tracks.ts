@@ -14,7 +14,7 @@ export const offset = (p: Point, dx: number, dz: number, forward: number, side: 
 
 type Clearance = (x: number, z: number, r: number) => boolean
 
-export function pathfinder(ground: HeightSampler, clear: Clearance) {
+function pathfinder(ground: HeightSampler, clear: Clearance) {
   const {size}=ground.data
   const heap = new NodeHeap()
   return function path(start: Point, to: Point, step: number, margin: number, used: Set<number>, uphill: number) {
@@ -132,16 +132,16 @@ export function routes(ground: HeightSampler, start: Point, town: Point, port: P
 
 // Compare the swept lanes in periodic cells. A convoy cannot negotiate
 // a crossing with its own tail on the timetable alone.
-export function separated(path: Point[], size: number, closed=true) {
+export function separated(path: Point[], size: number) {
   const bins=new Map<number,Array<Point & {s:number}>>()
   const n=Math.ceil(size/8), cell=size/n
   const key=(x:number,z:number)=>((x%n+n)%n)+n*((z%n+n)%n)
-  const length=closed?path.reduce((sum,p,i)=>{
+  const length=path.reduce((sum,p,i)=>{
     const q=path[(i+1)%path.length]
     return sum+wrapDistance(p.x,p.z,q.x,q.z,size)
-  },0):Infinity
+  },0)
   let s=0
-  for(let i=0;i<(closed?path.length:path.length-1);i++){
+  for(let i=0;i<path.length;i++){
     const a=path[i],b=path[(i+1)%path.length]
     const dx=wrapDelta(a.x,b.x,size),dz=wrapDelta(a.z,b.z,size),len=Math.hypot(dx,dz)
     const count=Math.ceil(len/2)
@@ -165,7 +165,7 @@ export function separated(path: Point[], size: number, closed=true) {
   return true
 }
 
-export function smooth(line: Point[], passes: number) {
+function smooth(line: Point[], passes: number) {
   for (let j=0;j<passes;j++) {
     line = line.map((p,i) => {
       const a=line[i-1],b=line[i+1]
