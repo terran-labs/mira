@@ -18,7 +18,12 @@ export function convoyLights(root: Group, material: Material,
   const count = capacity * 3 * perGrid
   const position = new Float32BufferAttribute(new Float32Array(count * 3), 3).setUsage(DynamicDrawUsage)
   const uv = new Float32BufferAttribute(new Float32Array(count * 2), 2).setUsage(DynamicDrawUsage)
+  // Match the port planes even on the unlit path. Omitting the normal
+  // makes WebGPU compile a second pipeline for the same material.
+  const normal = new Float32BufferAttribute(new Float32Array(count * 3), 3)
+  for (let i = 0; i < count; i++) normal.setY(i, 1)
   geometry.setAttribute('position', position)
+  geometry.setAttribute('normal', normal)
   geometry.setAttribute('uv', uv)
   const indices: number[] = []
   for (let base = 0; base < count; base += perGrid) {
@@ -28,6 +33,7 @@ export function convoyLights(root: Group, material: Material,
     }
   }
   geometry.setIndex(indices)
+  geometry.setDrawRange(0, 0)
   const mesh = new Mesh(geometry, material)
   mesh.name = 'Convoy running lights'
   mesh.frustumCulled = false
@@ -42,10 +48,10 @@ export function convoyLights(root: Group, material: Material,
     const gain = night * Math.min(1, (320 - distance) / 80)
     // Subpixel strips disappear between samples. Widen only their glow
     // with distance, keeping the emitters on the stock Cyber lamp planes.
-    const spread = .22 + .005 * distance
+    const spread = .16 + .0028 * distance
     for (let side = -1; side <= 1; side += 2) {
       const front = side < 0
-      const power = gain * (front ? 5 : t.held > 0 ? 8 : 3.6)
+      const power = Math.sqrt(gain * (front ? 2.1 : t.held > 0 ? 6 : 2.9))
       const y = (front ? .98 : 1.315) - CYBER_SHAPE.ground
       for (let j = 0; j < rows; j++) for (let i = 0; i < columns; i++) {
         const x = acrossBar[i]
@@ -60,18 +66,18 @@ export function convoyLights(root: Group, material: Material,
 
     if (distance >= 145) return
     const p = t.pose
-    const light = night * .24 * Math.min(1, (145 - distance) / 40)
+    const light = Math.sqrt(night * .085 * Math.min(1, (145 - distance) / 40))
     // Sample across the lane as well as along it, using the truck's deck
     // height on the spiral so light cannot fall through to a lower turn.
     for (let j = 0; j < rows; j++) {
-      const v = j / (rows-1), forward = 2.8 + 14*v
+      const v = j / (rows-1), forward = 1.8 + 16*v
       for (let i = 0; i < columns; i++) {
-        const u = i / (columns-1)*2 - 1, side = u * (1.6 + 3.6*v)
+        const u = i / (columns-1)*2 - 1, side = u * (2.5 + 3*v)
         const x = p.x + forward*p.dx - side*p.dz, z = p.z + forward*p.dz + side*p.dx
         const y = height(x, z, p.y + forward*Math.tan(p.pitch))
         position.setXYZ(used, body.position.x + x-p.x, y+.065, body.position.z + z-p.z)
-        const falloff = (1-u*u)*4*v*(1-v)
-        uv.setXY(used++, -1 - light*falloff*falloff, .82)
+        const falloff = Math.max(0, 1-u*u-(2*v-1)**2)
+        uv.setXY(used++, -1 - light*falloff*falloff, .64)
       }
     }
   }

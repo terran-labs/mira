@@ -176,6 +176,7 @@ it('keeps a solid queue clear of an overturned chassis and releases every body o
     expect(fleet).toBeDefined()
     const lights=game.scene.getObjectByName('Convoy running lights') as Mesh
     expect(lights.material).toBe(spill)
+    expect(Object.keys(lights.geometry.attributes).sort()).toEqual(['normal','position','uv'])
     expect(lights.visible).toBe(false)
     game.scene.userData.headlightLevel=1
     fleet!.draw()

@@ -50,7 +50,9 @@ function spill(scene: T.Scene, site: PortSite, ground: Ground) {
     // The fleet borrows this additive pass. Negative U carries its own
     // falloff, independent of the rocket throttle. V selects red to white.
     const port = vec3(1, .47, .18).mul(r.mul(r)).mul(gain)
-    const road = mix(vec3(1, .012, .003), vec3(1, .93, .82), uv().y).mul(uv().x.negate().sub(1))
+    // Square after interpolation to feather the edge of the sparse road grid.
+    const intensity = uv().x.negate().sub(1)
+    const road = mix(vec3(1, .012, .003), vec3(1, .93, .82), uv().y).mul(intensity.mul(intensity))
     return uv().x.lessThan(0).select(road, port).mul(airTo(scene.fogNode).transmit)
   })()
   m.blending = T.AdditiveBlending
