@@ -378,27 +378,35 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
         })
       })
     }).ElseIf(sheet, () => {
-      // The vehicle splash's curved rim and stretched noise, on a fan narrow at the toes.
+      // Narrow at a toe, wider where the hull parted the surface. Use the
+      // same packed stretch that controls the length of a loose drop.
       const rise = uv().y
-      const flare = rise.mul(float(2).sub(rise)).mul(.86).add(.14)
+      const broad = rimGain ? smoothstep(1, 1.8, stretch) : null
+      const toe = rise.mul(float(2).sub(rise)).mul(.86).add(.14)
+      const flare = broad ? mix(toe, rise.mul(.42).add(.58), broad) : toe
       const lateral = q.x.div(flare).toVar()
       If(lateral.abs().lessThan(1), () => {
-        // Eight rounded fingers. Noise shifts their spacing and the seed picks one
-        // of the inner gaps where the sheet tears almost down to the toes.
+        // Space the tears further apart across the bow. A connected film
+        // carries the rounded lip until it thins into separate ligaments.
         const n = mx_fractal_noise_float(vec3(lateral.mul(6.55).add(seed.mul(26)), ageFrac.mul(.42), seed.mul(9)), 2, 2, .21).toVar()
-        const phase = lateral.mul(4).add(n.mul(.15))
+        const phase = lateral.mul(rimGain ? float(4).div(stretch.max(1)) : 4).add(n.mul(.15))
         const finger = float(.5).sub(cos(phase.mul(2 * Math.PI)).mul(.5)).toVar()
         const tip = sin(lateral.mul(9.96).add(seed.mul(42)).add(n)).mul(.225).add(.775)
         const gap = seed.mul(5).floor().sub(2).mul(.25)
         const base = smoothstep(.035, .185, lateral.sub(gap).abs()).mul(.30).add(.14).add(n.mul(.08))
-        const lip = mix(base, tip, finger)
+        const fingers = mix(base, tip, finger)
+        const lip = broad ? mix(fingers,
+          float(.85).sub(lateral.mul(lateral).mul(.32)).add(n.mul(.16)).add(finger.mul(.10))
+            .sub(ageFrac.mul(.35).mul(finger.oneMinus())).clamp(.12, 1), broad) : fingers
         const height = rise.div(lip).toVar()
         const film = float(1).sub(smoothstep(.90, 1, height.max(lateral.abs())))
         const rim = smoothstep(.74, .91, height)
         const threads = smoothstep(.23, .54, n).mul(finger)
         const foam = rim.max(threads.mul(.72)).toVar()
         const colour = mix(mix(tint, vec3(.45,.79,.93), .6), vec3(1.18,1.20,1.22), foam)
-        const alpha = film.mul(foam.mul(.82).add(.12)).mul(b.w).mul(smoothstep(0,.17,rise))
+        const density = foam.mul(.82).add(.12)
+        const broken = broad ? density.mul(mix(float(1), smoothstep(-.48,.32,n.add(rim.mul(.25))), broad)) : density
+        const alpha = film.mul(broken).mul(b.w).mul(smoothstep(0,.17,rise))
         // A thin flash follows the last connected film before its tips tear away.
         // Leave the sheet's coverage intact. Scene light and fog apply to the sum.
         const glint = rimGain ? rimGain.mul(rim).mul(finger).mul(ageFrac.oneMinus()).mul(.85) : null
