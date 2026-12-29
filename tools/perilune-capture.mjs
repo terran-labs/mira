@@ -152,8 +152,8 @@ async function run(line) {
           let steer = exiting ? .035*(dx-120)+.08*v.x : turn
           if (linked) {
             // A driver can line up on the straight before turning in.
-            steer = dz > 38 && dx < 0 ? (-120-dx)*.012-v.x*.027
-              : exiting ? .02*(dx-120)+.035*v.x : .3+.015*(radius-120)+.03*radial
+            steer = dz > 18 && dx < 0 ? (-116-dx)*.04-v.x*.035
+              : exiting ? .02*(dx-120)+.035*v.x : .7+.015*(radius-120)+.03*radial
           }
           input.x = Math.min(1,Math.max(-1,steer))
         }
@@ -178,8 +178,8 @@ async function run(line) {
           break
         }
       } else if (linked) {
-        if (a.x>centre && a.wheels) await once('link-apex', [a.x-16,a.y+6,a.z+12], [a.x+3,a.y,a.z], 50)
-        if ((a.x>centre+60 && a.z > -195) || a.z < -375 || a.y > 50) {
+        if (a.x>centre && a.wheels) await once('link-apex', [a.x-11,a.y+5,a.z+17], [a.x+2,a.y,a.z], 52)
+        if ((a.x>centre+60 && a.z > -195) || a.z < -375 || a.y > 56) {
           cleared = fired.has('link-apex') && a.wheels>0 && Math.abs(a.x-centre-120)<42 && a.up>.94
           break
         }
@@ -240,7 +240,7 @@ async function run(line) {
 }
 
 try {
-  for (const line of lines.length ? lines : ['loop','bank','low','medium','steep','phone']) await run(line)
+  for (const line of lines.length ? lines : ['loop','bank','low','medium','steep','phone','link']) await run(line)
   await writeFile(join(out,'report.json'),JSON.stringify(summary))
 } finally { await browser.close() }
 if (failures) process.exitCode=1

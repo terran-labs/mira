@@ -28,7 +28,7 @@ export function periluneSite(sampler: HeightSampler): SpaceBasePlacement | undef
     const x = ix * size/12, z = iz * size/12
     if (stayClear.some(p => {
       const u = wrapDelta(x, p.x, size), v = wrapDelta(z, p.z, size)
-      return u > -148-p.r && u < 316+p.r && v > landingEnd-16-p.r && v < 410+p.r
+      return u > -148-p.r && u < 346+p.r && v > landingEnd-16-p.r && v < 410+p.r
     })) continue
     let low = Infinity, high = -Infinity
     for (let a = -128; a <= 320; a += 32) for (let b = landingEnd; b <= 364; b += 32) {
@@ -47,8 +47,9 @@ export function periluneSite(sampler: HeightSampler): SpaceBasePlacement | undef
   if (!where) return
   // Refine the height against the actual terrain lattice, including bank edges.
   const cell = sampler.data.cell
-  for (let a = -128; a <= 304; a += cell) for (let b = landingEnd-cell; b <= 368; b += cell) {
-    where.y = Math.max(where.y, sampler.heightAt(where.x+a, where.z+b) + 15)
+  for (let a = -128; a <= 330; a += cell) for (let b = landingEnd-cell; b <= 368; b += cell) {
+    const belowTurn = a > 0 && b < -190 && b > -365
+    where.y = Math.max(where.y, sampler.heightAt(where.x+a, where.z+b) + (belowTurn ? 22 : 15))
   }
   const plan: SpaceBasePlan = {
     archetype: 'geodesic-overpass', title: 'Perilune', subtitle: 'Lunar aerodrome', seed, perilune: true,

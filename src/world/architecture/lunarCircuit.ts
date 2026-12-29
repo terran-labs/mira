@@ -113,8 +113,8 @@ function outerLane(bend: Section[], straight: Section[]) {
   rows.forEach((r, i) => {
     const angle = Math.PI * Math.min(1, i/last)
     const c = Math.cos(angle), s = Math.sin(angle)
-    const extra = 28*RAD * Math.min(1, i/30, Math.max(0, (last-i)/65))
-    const width = 24 * Math.min(1, i/16, (rows.length-1-i)/44)
+    const extra = 42*RAD * Math.min(1, i/30, Math.max(0, (last-i)/65))
+    const width = 32 * Math.min(1, i/16, (rows.length-1-i)/44)
     const roll = Math.asin(-r.right[1])
     let centre = offset(r, -r.half)
     r.rim = [{ centre, right: r.right, up: r.up, half: 0 }]
@@ -159,7 +159,7 @@ export function lunarCircuit(ground: Ground): Ribbon[] {
       ({ ...r, half: bankHalf + 8*smooth(Math.max(0, 1-i/40)), right: [-1,0,0] })), pier: 12 },
     { id: 'south', rows: bend(back/2, end, -1, back/2), pier: 24 },
   ]
-  outerLane(roads[3].rows, roads[4].rows)
+  outerLane(roads.find(r => r.id === 'north')!.rows, roads.find(r => r.id === 'return')!.rows)
   for (const { x, degrees, radius } of jumps) {
     roads.push({ id: 'jump' + degrees, rows: takeoff(x, degrees*RAD, radius), pier: 16 })
     const apron = straight(x, lip + 1, landingEnd, 152, 14)

@@ -64,6 +64,19 @@ it('keeps the same road under the wheels through both banks, the inversion and t
     for (const { rows, id } of lunarCircuit(ground)) {
       for (let i = 1; i < rows.length-1; i++) {
         const row = rows[i]
+        // Fire into the outer lane along its own normal, including the
+        // part that rolls past vertical. A downward ray would miss it.
+        if (row.rim && id === 'north' && i%8 === 0) {
+          const before = row.rim[5], after = row.rim[6]
+          const half = Math.hypot(...after.centre.map((c, j) => c - before.centre[j]))/2
+          const [rx, ry, rz] = offset(after, half, .7)
+          ray.origin.x = rx + (rows[i+1].centre[0]-row.centre[0])*.01
+          ray.origin.y = ry
+          ray.origin.z = rz + (rows[i+1].centre[2]-row.centre[2])*.01
+          ray.dir.x = -after.up[0]; ray.dir.y = -after.up[1]; ray.dir.z = -after.up[2]
+          const hit = world.castRayAndGetNormal(ray, 1, true)
+          if (!hit || Math.abs(hit.timeOfImpact-.7) > .05) throw Error('Missing outer bank at ' + i)
+        }
         const [x, y, z] = offset(row, 0, 0.7)
         ray.dir.x = -row.up[0]; ray.dir.y = -row.up[1]; ray.dir.z = -row.up[2]
         // Cast a full wheel right on the join and single rays to either side.
