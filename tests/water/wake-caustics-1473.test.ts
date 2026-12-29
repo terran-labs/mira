@@ -115,7 +115,9 @@ describe('wake and splash lighting', () => {
         return job.bend.value
       }
       const cinematic = update(4, 256)
+      const reach = job.reach.value / wake['patch'].value.z
       expect(update(5, 256)).toBeGreaterThanOrEqual(cinematic)
+      expect(job.reach.value / wake['patch'].value.z).toBeCloseTo(reach)
       expect(update(4, 256)).toBe(cinematic)
       update(4, 128)
       update(5, 256)

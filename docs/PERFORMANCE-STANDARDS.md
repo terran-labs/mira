@@ -609,7 +609,8 @@ percentile and 2.4 ms at worst over 2,500 redraws (Node on the Nexus Mac, an M3 
 `water.wakeCaustics` projects the central 128 by 128 cells of the moving ripple field.
 Both desktop presets have 256 cells across. The patch covers 64 m at Cinematic
 and 128 m at Ultra. The wider window keeps the same focusing strength per
-height difference. Two compute dispatches redistribute sunlight along rows and columns of one 32 KiB
+height difference and the same maximum displacement in metres.
+Two compute dispatches redistribute sunlight along rows and columns of one 32 KiB
 buffer of packed half floats. Sleeping and unchanged fields need no dispatch.
 The underwater shader reads the buffer before applying water and air. It adds no
 texture, sampler or draw. The link switch `?wakeCaustics=0` disables the effect

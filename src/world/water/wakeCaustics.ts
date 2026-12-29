@@ -38,6 +38,7 @@ function webgpu(renderer?: { backend: unknown }): boolean {
 function kernels(buffer: T.StorageBufferAttribute, initial: T.Texture) {
   const source = texture(initial)
   const bend = uniform(0)
+  const reach = uniform(0)
   const offset = uniform(0, 'int')
   const flux = storage(buffer, 'uint')
   // Two adjacent X cells per word. One workgroup owns both entire columns,
@@ -71,7 +72,7 @@ function kernels(buffer: T.StorageBufferAttribute, initial: T.Texture) {
       const at: N = vec2(float(axis.add(k))).add(vertical ? vec2(0) : vec2(0, 1))
       // Taper the displacement itself. Border cells keep their own light.
       const edge = at.min(vec2(SIDE - 1).sub(at))
-      const shift = h[i + 2].sub(h[i]).mul(bend).clamp(-RADIUS, RADIUS)
+      const shift = h[i + 2].sub(h[i]).mul(bend).clamp(reach.negate(), reach)
         .mul(smoothstep(vec2(RADIUS), vec2(12), edge))
       // Overlap of a shifted unit cell with this destination. The two
       // destination weights of every source sum to one, even at a fold.
@@ -93,7 +94,7 @@ function kernels(buffer: T.StorageBufferAttribute, initial: T.Texture) {
     node.dispatchSize = [PAIRS, 1, 1]
     return node
   }
-  return { source, bend, offset, passes: [pass(false), pass(true)] }
+  return { source, bend, reach, offset, passes: [pass(false), pass(true)] }
 }
 
 export class WakeCaustics {
@@ -132,6 +133,8 @@ export class WakeCaustics {
       // the field doubles in metres. Keep reach and filtering at native pitch.
       const focusScale = Math.max(scale, FOCUS_CELLS_PER_METRE)
       job.bend.value = 0.5 * focusScale * focusScale * WATER_BEND * FOCUS_DEPTH
+      // Keep the outermost fold within the same physical radius on both grids.
+      job.reach.value = RADIUS * scale / focusScale
       renderer.compute(job.passes)
       this.lastPass = rippleField.stats.passes
     }
@@ -151,7 +154,11 @@ export class WakeCaustics {
       If(distance.lessThan(SIDE / 2 - 1), () => {
         const pos = local.add(SIDE / 2 - 0.5).toVar()
         const cell = ivec2(pos)
-        const t = pos.fract()
+        // Ease the interpolation on the coarser grid to keep folds distinct.
+        // The two weights still sum to one and are symmetric about the midpoint.
+        const f = pos.fract().toVar()
+        const coarse = float(FOCUS_CELLS_PER_METRE).sub(patch.z).clamp(0, 1)
+        const t: N = mix(f, smoothstep(vec2(0), vec2(1), f), coarse).toVar()
         const x = cell.x.div(int(2))
         const odd = cell.x.mod(int(2)).equal(1)
         const sample = (dy: number) => {
