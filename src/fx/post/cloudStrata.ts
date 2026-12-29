@@ -57,7 +57,7 @@ import { SKY_SUN_FROM, SKY_SUN_INV_SPAN, cloudGroundLight, skySunCurve } from '.
 import {
   postCloudBase, postCloudBaseSpread, postCloudBillow, postCloudBreakup, postCloudCirrusHeight, postCloudDepth, postCloudDetail, postCloudDetailFootprint, postCloudFill, postCloudUpsample,
   postCloudFogBridge, postCloudFromGround, postCloudFromSpace, postCloudGround, postCloudLimbRing, postCloudMidHeight, postCloudMultiScatter, postCloudPowder, postCloudSilver, postCloudStarlight, postCloudSun, postCloudSunriseGlow, postCloudSunset, postCloudWeather, postClouds,
-  postCloudBillowDomes, postCloudBillowLumps, postCloudBillowOutline, postCloudBody, postCloudBodySun, postCloudSelfShadow, postCloudSilverEdge, postCloudSoftEdge, postCloudThinEdge, postCloudThinFade, postCloudThinOut,
+  postCloudBillowDomes, postCloudBillowLumps, postCloudBillowOutline, postCloudBody, postCloudBodySun, postCloudSelfShadow, postCloudSilverEdge, postCloudSoftEdge, postCloudThinAir, postCloudThinEdge, postCloudThinOut,
 } from './params'
 import {
   BASE_DARK, BLEED_LESS, CELL_FADE, CREASE_CUT, CREASE_FADE, CREASE_FROM, CREASE_TO, FILL_LESS, FOLD_FLAT, FOLD_FROM, FOLD_SKY, FOLD_SUN, FOLD_TO, FOLD_WEIGHTS, HEAD_GAIN,
@@ -845,8 +845,8 @@ export function cloudVolumeStrata(
   const thinEdge: N = vapour ? frameNumber(f => postCloudThinEdge.value * SOFT_SLOPE * solidShare(f.density)) : null
   /** How far that edge starts outside the plain outline (post.cloudThinOut). */
   const thinOut: N = vapour ? frameNumber(f => postCloudThinOut.value * postCloudThinEdge.value * SOFT_SLOPE * solidShare(f.density)) : null
-  /** The opacity from which a finished sight line is left as it is (post.cloudThinFade). */
-  const thinFade: N = vapour ? frameNumber(f => postCloudThinFade.value * solidShare(f.density)) : null
+  /** How much of a cloud at the horizon is lost in the air in front of it (post.cloudThinAir). */
+  const thinAir: N = vapour ? frameNumber(f => postCloudThinAir.value * solidShare(f.density)) : null
   const billowOutline: N = outlined ? billowLight.mul(tuned(() => postCloudBillowOutline.value)) : null
   const evShape = evolve.mul(0.004)
   const evDetail = evolve.mul(0.02)
@@ -1474,12 +1474,6 @@ export function cloudVolumeStrata(
           If(deckTauRaw.lessThan(0.045), () => {
             transmission.assign(deckTauRaw.mul(smoothstep(0.018, 0.045, deckTauRaw)))
           })
-          // Thin cloud fades out as a whole, its light with it (#1053): it keeps its colour and lets the sky through.
-          if (vapour) If(thinFade.greaterThan(0.001), () => {
-            const kept = smoothstep(0, thinFade, float(1).sub(transmission.clamp(0, 1))).toVar()
-            radiance.mulAssign(kept)
-            transmission.assign(mix(float(1), transmission, kept))
-          })
           // The silver edge (#954). Where a sight line passes through a body's thin rim with the sun behind it, the
           // light comes on toward the eye. It is strongest where the deck is half opaque and dies in the body. Narrower
           // than that it drew a ring round every small puff (Swamp at dusk). It has the light the cloud has, in the sun's colour and not the
@@ -1507,6 +1501,13 @@ export function cloudVolumeStrata(
           If(glacialDaylight.greaterThan(0.001), () => {
             const deckAlpha = float(1).sub(transmission.clamp(0, 1)).toVar()
             radiance.assign(glacialFill(radiance, deckAlpha, hazeColour, deckSun, deckNight, direction))
+          })
+          // Low in the sky nearly all of the glow behind a cloud is really air in front of it, which a cloud cannot block (#1053).
+          // So far cloud gives way to the sky there, light and shade alike, and does not stand in it as a grey stone.
+          if (vapour) If(thinAir.greaterThan(0.001), () => {
+            const kept = float(1).sub(smoothstep(0.1, 0.5, direction.y).oneMinus().mul(underDeck).mul(thinAir)).toVar()
+            radiance.mulAssign(kept)
+            transmission.assign(mix(float(1), transmission, kept))
           })
           // Apply the limb weight and ground/space visibility to the deck's premultiplied contribution.
           If(deckVisibility.lessThan(1), () => {
