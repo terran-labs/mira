@@ -87,10 +87,10 @@ export function dewOnFans(top: T.Group, fans: Fan[], seed: number, mobile: boole
   geometry.setAttribute('position',quad.attributes.position)
   geometry.setAttribute('uv',quad.attributes.uv)
   const bead = new T.InstancedBufferAttribute(new Float32Array(4*drops.length*drops[0].length),4)
-  bead.setUsage(T.DynamicDrawUsage)
+  bead.setUsage(T.StreamDrawUsage)
   geometry.setAttribute('bead',bead)
   const mineral = new T.InstancedBufferAttribute(new Float32Array(4*bead.count),4)
-  mineral.setUsage(T.DynamicDrawUsage)
+  mineral.setUsage(T.StreamDrawUsage)
   for (let i=0; i<fans.length; i++) {
     const c = jewel((seed+i*65521)>>>0)
     for (let j=0; j<drops[i].length; j++) mineral.setXYZW(i*drops[i].length+j,c.r,c.g,c.b,0)
