@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CLOSE_EJECTED, CLOSE_ROOM_UNAVAILABLE } from '../../shared/protocol'
 import { worldSeed } from '../../shared/params'
 import { NetClient, roomWsUrl } from '../../src/net'
+import { defaultReportTransport, setReportTransport } from '../../src/net/analytics'
 import { clearPublicWorldClaim, createPublicWorld, lookupPublicWorld, publicWorldClaim, resolvePublicWorldLink } from '../../src/net/publicWorlds'
 import { LobbyAddress } from '../../src/ui/LobbyAddress'
 
@@ -13,6 +14,7 @@ const world = { room, recipeId: 'alpine', ...proposal }
 const worldCode = 'alpine.843~world.nameSeed=6482'
 
 beforeEach(() => {
+  setReportTransport(() => {})
   const store = new Map<string, string>()
   vi.stubGlobal('sessionStorage', {
     getItem: (key: string) => store.get(key) ?? null,
@@ -21,6 +23,7 @@ beforeEach(() => {
   })
 })
 afterEach(() => {
+  setReportTransport(defaultReportTransport)
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
@@ -76,6 +79,8 @@ describe('retired public world links', () => {
   }
 
   it('reconnects a driver on the same seed without a fresh spawn and bounds replacement attempts', async () => {
+    const reports: string[] = []
+    setReportTransport(body => reports.push(body))
     const request = vi.fn(reserve)
     vi.stubGlobal('fetch', request)
     const net = connectedClient()
@@ -84,6 +89,8 @@ describe('retired public world links', () => {
     await vi.waitFor(() => expect(net.conn.open).toHaveBeenCalledOnce())
     expect(JSON.parse(String(request.mock.calls[0][1].body)).seed).toBe(worldSeed.value)
     expect(net.ctx.onPublicRoomRecovery).toHaveBeenCalledWith(replacement)
+    expect(reports.map(body => JSON.parse(body))).toEqual([expect.objectContaining({ kind: 'room_move', code: CLOSE_ROOM_UNAVAILABLE })])
+    expect(reports.join('')).not.toContain(room)
     expect(net.arrivalSpawnNeeded).toBe(false)
     expect(net.offlineArrival).toBe('waiting')
     net.onRoomRefused(CLOSE_ROOM_UNAVAILABLE)

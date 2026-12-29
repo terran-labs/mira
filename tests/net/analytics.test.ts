@@ -48,6 +48,33 @@ describe('what is written, and what never is', () => {
     for (const n of ['friends', 'lobby-2', 'p-short', 'public-', 'publicalpine', 'p-' + 'A'.repeat(22)]) expect(roomKind(n)).toBe('private')
   })
 
+  it('counts player-made worlds separately while preserving the room permissions sent in welcome', () => {
+    const name = 'public-alpine#1025~3dc0856d-e59d-4239-83c5-db296a418104'
+    const { room, rows } = analyticsRoom(name, { now: 1000 })
+    const guest = peer()
+    const sent: { type: string; roomKind?: string }[] = []
+    guest.send = data => { if (typeof data === 'string') sent.push(JSON.parse(data)) }
+    room.connect(guest)
+    room.receive(guest, hello('Visitor', { alpineRelief4: true }))
+    expect(sent.find(m => m.type === 'welcome')?.roomKind).toBe('private')
+    expect(by(rows, 'session_start')[0].blobs[4]).toBe('player-made')
+    expect(roomKind(name + 'x')).toBe('private')
+    expect(JSON.stringify(rows)).not.toContain(name)
+  })
+
+  it('preserves socket codes above the retry count limit and drops supplied identity and reason text', () => {
+    const post = (kind: string, code: unknown) => cleanClientPost({
+      type: 'event', kind, code, aid: AID, recipe: 'friends', reason: 'private text', room: 'private room',
+    }, AID, geoOf({}, 'beta'), 'beta')
+    for (const [kind, code] of [['room_move', 4007], ['room_stop', 4003], ['room_drop', 1006], ['room_stop', 0]] as const) {
+      const { event, common, extra } = post(kind, code)!.row
+      const point = dataPoint(event, common, extra)
+      expect(point.doubles[0]).toBe(code)
+      expect(point.blobs.filter(Boolean)).toEqual(['client', 'beta', kind])
+    }
+    for (const code of ['4007', -1, 999, 4007.1, 5000, undefined]) expect(post('room_stop', code)).toBeNull()
+  })
+
   // Bug: a hostile hello writing arbitrary text (a name, a URL) into the dataset.
   it('keeps only well-formed client facts and campaign tags', () => {
     expect(cleanFacts({ aid: AID, build: '26.11.2500', device: 'phone', backend: 'webgpu', quality: 3, ref: 'email' }))
