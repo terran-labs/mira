@@ -1920,12 +1920,17 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
   // Light scattered inside aerated water persists on the shaded side of the ravine.
   const sprayLight = aerationLight(foam, current, liquidDaylightNode)
   const contactLight = (gap: THREE.Node<'float'>) => {
-    const width = contactSpan.clamp(.012, .055)
-    const band = smoothstep(.001, width, gap).mul(smoothstep(.024, width.mul(2).add(.036), gap).oneMinus())
-    const fade = smoothstep(.04, .16, contactSpan).oneMinus()
+    // A narrow bright reflection just inside the wet edge with a wider
+    // shoulder on its water side. Keep both resolved on a grazing sight line.
+    const width = contactSpan.mul(1.35).clamp(.021, .065)
+    const d = gap.div(width).toVar()
+    const lip = smoothstep(.08, .85, d).mul(smoothstep(.85, 1.85, d).oneMinus())
+    const shoulder = smoothstep(.3, 1, d).mul(smoothstep(1, 3.4, d).oneMinus())
+    const fade = smoothstep(.06, .20, contactSpan).oneMinus()
     const sparkle = upNormal.dot(toEye).abs().oneMinus().clamp(0, 1)
     const day: THREE.Node<'float'> = daylightAt(p, float(1))
-    const gain = band.mul(fade).mul(meniscus).mul(sparkle.mul(.20).add(.10))
+    const band = lip.mul(.86).add(shoulder.mul(.24))
+    const gain = band.mul(fade).mul(meniscus).mul(sparkle.mul(.86).add(.57))
     return sunLightCol.mul(gain).mul(landLit).mul(waterCloudLit).mul(day)
   }
   const bankLight = Fn(() => {

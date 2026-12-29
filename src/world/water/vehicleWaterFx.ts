@@ -186,9 +186,10 @@ export class VehicleLiquidFx {
         const at=this.wheelAt.set(hx,this.wheelY[i]-radius*.68,hz)
           .addScaledVector(this.basisF,-spin*radius*.65).addScaledVector(this.basisS,side*this.wheelW[i]*.45)
         for(let j=0;j<3;j++){
-          const lateral=side*(.35+j*.42), back=spin*pace*(.24+j*.08)
-          this.sink.tyreDrop(at,vel.x*.7-this.basisF.x*back+this.basisS.x*lateral,
-            .7+pace*(.09+j*.055),vel.z*.7-this.basisF.z*back+this.basisS.z*lateral,(.042-j*.008)*size)
+          const lateral=side*(.38+j*.53), back=spin*pace*(.11+j*.15)
+          const lift=.55+pace*(.08+j*.072)+Math.max(0,vel.y)*.21
+          this.sink.tyreDrop(at,vel.x*.86-this.basisF.x*back+this.basisS.x*lateral,
+            lift,vel.z*.86-this.basisF.z*back+this.basisS.z*lateral,(.069-j*.016)*size)
         }
       }
       if(!(was>.02)||!(rel<-.02)||this.time-st.at[i]<WHEEL_STRIKE_GAP)continue

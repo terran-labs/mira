@@ -38,8 +38,8 @@ export function sprayCapacity(tier: number): SprayCapacity {
 
 // Droplet record layout: position, velocity, age, life, radius, floor, kind, seed, velocity stretch.
 const D = 13, DX = 0, DY = 1, DZ = 2, DVX = 3, DVY = 4, DVZ = 5, DAGE = 6, DLIFE = 7, DSIZE = 8, DFLOOR = 9, DKIND = 10, DSEED = 11, DSTRETCH = 12
-// Beyond the ordinary drop (0), mist (1) and wisp (2), two small forms share the same batch.
-const STREAK = 3, SHEET = 4
+// Footfall streaks and sheets and the vehicle crown share the drop, mist and wisp batch.
+const STREAK = 3, SHEET = 4, CROWN = 5
 // Wake point layout: position, outward drift velocity, age, life, starting half width, strength, linked to previous.
 const W = 12, WX = 0, WY = 1, WZ = 2, WVX = 3, WVZ = 4, WAGE = 5, WLIFE = 6, WWIDTH = 7, WSTRENGTH = 8, WLINK = 9, WSPREAD = 10, WRUN = 11
 // Ring layout.
@@ -430,7 +430,7 @@ export class SpraySim {
         if (kind === 0 || kind >= STREAK) {
           // Heavy drops (the majority) arc cleanly under gravity and light air drag.
           // A sheet stays connected to the print, so its horizontal span is velocity times age.
-          const drag = kind === SHEET ? 1 : dragDrop
+          const drag = kind >= SHEET ? 1 : dragDrop
           const vx = d[o + DVX] * drag
           const vy = d[o + DVY] - gDrop
           const vz = d[o + DVZ] * drag
@@ -791,6 +791,19 @@ export class SpraySim {
         const due = 125 * s.shedSize * dt * Math.min(1, scale) + s.shedCarry, n = Math.floor(due)
         s.shedCarry = due - n
         for (let i = 0; i < n; i++) {
+          if (this.splashSheets && this.liquid === 'water' && speed > 1) {
+            // Feed the two trailing corners as the hull rises. Drops near the
+            // tread retain more lift, then arch down through the slower ones.
+            const side = this.random() < .5 ? -1 : 1
+            const wetEdge = side * reach * (.48 + .32*this.random())
+            const stern = reach * (.64 + .26*this.random())
+            const carry = .36 + .48*this.random()
+            const flick = side * (.42 + 1.2*this.random())
+            const lift = Math.min(5, Math.max(0, vy)*carry*.72) - 1.35
+            this.drop(x - fx*stern + sx*wetEdge, Math.max(y + .12, topY - h*.78), z - fz*stern + sz*wetEdge,
+              vx*carry + sx*flick, lift, vz*carry + sz*flick, .023 + .032*this.random(), y, 0, scale)
+            continue
+          }
           const a = this.random() * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a)
           const r = (.35 + .65 * Math.sqrt(this.random())) * reach
           const isWisp = i % 5 === 0
@@ -1002,13 +1015,13 @@ export class SpraySim {
     }
   }
 
-  /** A water sheet stays rooted where the hull cut the surface. Each lip and
-   * its two faster beads replace three wisps in the existing spray budget. */
+  /** One rolling lip, froth at its root and three beads with different flight
+   * times replace five wisps. Their shared heading keeps each burst together. */
   private curtain(x: number, y: number, z: number, vx: number, vz: number, reach: number,
     up: number, outward: number, budget: number, exiting: boolean): number {
     const speed = Math.hypot(vx, vz), radial = speed < 2
     const fx = radial ? 1 : vx / speed, fz = radial ? 0 : vz / speed
-    const count = Math.min(16, Math.floor(budget / 3))
+    const count = Math.min(8, Math.floor(budget / 5))
     for (let i = 0; i < count; i++) {
       // Split an oblique impact around the bow. On exit the last fans
       // peel off the stern, carrying less forward momentum than the hull.
@@ -1017,20 +1030,23 @@ export class SpraySim {
       const ahead = Math.cos(angle) * (exiting ? -1 : 1), side = Math.sin(angle)
       const dx = fx*ahead - fz*side, dz = fz*ahead + fx*side
       const px = x + dx*reach, pz = z + dz*reach
-      const carry = exiting ? .32 : .24
-      const speedOut = outward * (.75 + .5 * hashUnit(i + 1))
+      const carry = exiting ? .14 : .16
+      const speedOut = outward * (.64 + .46 * this.random())
       const ux = vx*carry + dx*speedOut, uz = vz*carry + dz*speedOut
-      const lift = up * (.68 + .35*this.random())
-      // Stretch controls the vertical scale of the tears across a connected sheet.
-      this.drop(px, y + .03, pz, ux, lift, uz, .36 + reach*.32, y, SHEET, 1, !exiting,
-        1.8 + .55*t, Math.min(.52, lift / GRAVITY))
-      for (let j = 0; j < 2; j++) {
-        const drift = (this.random() - .5) * 2.4
-        this.drop(px, y + .05, pz, ux - dz*drift, lift*(1 + .32*this.random()), uz + dx*drift,
-          .022 + .032*this.random(), y, 0, 1, !exiting, 1.6)
+      const lift = up * (.51 + .36*this.random())
+      const width = Math.min(2.4, .63 + reach*(.43 + .27*this.random()))
+      this.drop(px, y + .03, pz, ux, lift, uz, width, y, CROWN, 1, !exiting,
+        1, Math.min(.48, lift / GRAVITY))
+      this.drop(px, y + .08, pz, ux*.44, lift*.43, uz*.44, width*.57, y, 2, 1, !exiting, 1, .68)
+      for (let j = 0; j < 3; j++) {
+        const drift = (this.random() - .5) * 3.2
+        const scatter = .82 + this.random()*.53
+        const rise = lift * (.86 + .24*j + this.random()*.28)
+        this.drop(px, y + .05, pz, ux*scatter - dz*drift, rise, uz*scatter + dx*drift,
+          (.061 - j*.017)*(.8 + this.random()*.45), y, 0, 1, !exiting, 1)
       }
     }
-    return count * 3
+    return count * 5
   }
 
   /**
@@ -1067,6 +1083,13 @@ export class SpraySim {
     // Mist that hangs over the hole about a second and a half and drifts on.
     for (let i = 0; i < e.mist; i++) {
       const a = this.random() * Math.PI * 2, r = reach * (.5 + this.random() * 1.1)
+      if (curtain && i % 2 === 0) {
+        // Fine spray rides up with the crest. Air drag holds it near the
+        // apex while the larger beads fall back through it.
+        this.mistAt(x + Math.cos(a)*r, y + .16, z + Math.sin(a)*r, vx*.18 + Math.cos(a)*e.out,
+          e.up*(.78 + .31*this.random()), vz*.18 + Math.sin(a)*e.out, (.42 + .38*this.random())*root, y, 1, 1.25)
+        continue
+      }
       this.mistAt(x + Math.cos(a) * r, y + .4 + this.random() * e.crownHeight * .4, z + Math.sin(a) * r, vx * .25 + Math.cos(a) * .6, .4 + this.random() * .6, vz * .25 + Math.sin(a) * .6, (.8 + this.random() * .7) * root, y, 1, 1.3 + this.random() * .8)
     }
   }
@@ -1566,7 +1589,7 @@ export class SpraySim {
         flaggedAlpha = alpha + 2
       } else if (kind >= STREAK) {
         // The usual 40 cm fade would swallow a whole footfall. Thin out just before landing.
-        const sheet = kind === SHEET
+        const sheet = kind >= SHEET
         const above = d[o + DY] - d[o + DFLOOR]
         const landing = d[o + DVY] < 0 ? Math.max(0, above * 16) : 1
         const remaining = Math.min(1, (1 - ageFrac) * 3)
@@ -1582,7 +1605,7 @@ export class SpraySim {
         flaggedAlpha = alpha + 4
       }
       a[o4] = d[o + DX]; a[o4 + 1] = d[o + DY]; a[o4 + 2] = d[o + DZ]; a[o4 + 3] = size
-      if (kind === SHEET) {
+      if (kind >= SHEET) {
         // Draw from the print to the moving lip. The velocity slot holds that span in metres.
         b[o4] = d[o + DVX] * age; b[o4 + 1] = d[o + DY] - d[o + DFLOOR]; b[o4 + 2] = d[o + DVZ] * age
       } else {
