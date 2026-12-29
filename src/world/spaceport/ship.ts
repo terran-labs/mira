@@ -11,21 +11,19 @@ export function buildShip(detail: Detail, lighting: PortLighting) {
       [2.82, 46], [2.15, 47.55], [1.42, 48.8], [.78, 49.6], [.4, 49.9], [0, 50]]
   const edge = tau * .3125
   m.turn(near ? 'coal' : 'tile', [[4.5, 1], ...nose], n * 3 / 8, edge, tau - 2 * edge)
-  const barrel: [number, number][] = [[4.5, 1]]
-  // Shallow relief rocks the reflected horizon at each weld without breaking the skin.
-  if (far) barrel.push([4.5, 8], [4.5, 16], [4.5, 24])
+  // Interpolate the warm bounce along long courses, independently of weld density.
+  // Otherwise the tightly spaced edges turn the light into a series of stripes.
+  const barrel: [number, number][] = [[4.5, 1], [4.5, 7], [4.5, 13], [4.5, 21], [4.5, 29]]
+  m.turn('steel', [...barrel, ...nose], n * 5 / 8, -edge, 2 * edge)
   if (!far) {
     for (let i = 1; i < 18; i++) {
       const y = 1 + 1.8 * i + .048 * Math.sin(2.6 * i)
       const bead = 4.505 + .0012 * Math.sin(i * 1.74)
-      barrel.push([4.5, y - .075], [bead, y], [4.5, y + .075])
-      if (near) {
-        barrel.push([4.5, y + .72])
-        m.turn(i % 3 ? 'weld' : 'satin', [[bead + .002, y - .021], [bead + .002, y + .021]], n * 5 / 8, -edge, 2 * edge)
-      }
+      const half = .023 + .006 * Math.sin(i * 1.37)
+      m.turn(i % 3 ? 'weld' : 'satin', [[4.499, y - half], [bead, y], [4.499, y + half]],
+        n * 5 / 8, -edge, 2 * edge)
     }
   }
-  m.turn('steel', [...barrel, ...nose], n * 5 / 8, -edge, 2 * edge)
   if (near) {
     const step = .49
     for (let row = 0; row < 74; row++) {

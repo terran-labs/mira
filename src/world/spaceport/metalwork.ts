@@ -43,12 +43,12 @@ export class PortLighting {
     let power = 0
     if (role === 'hull') {
       if (paint === 'steel') {
-        power = [.29, .19, .105, .06, .027, .009][band]
+        power = [.16, .116, .071, .037, .017, .006][band]
         lamp.color.multiply(new T.Color([0xe1aa8a, 0xe6c6af, 0xf0e0d1, 0xfff4e9, 0xffffff, 0xffffff][band]))
         lamp.roughness += [0, .03, -.008, .012, .018, 0][band]
-      } else if (paint === 'iron') power = band ? .018 : .21
-      else if (paint === 'satin') power = .065
-    } else if (role === 'rail') power = band ? .022 : .14
+      } else if (paint === 'iron') power = band ? .008 : .079
+      else if (paint === 'satin') power = .026
+    } else if (role === 'rail') power = band ? .007 : .045
     else power = 4.2
     lamp.emissive.setHex(0xffad68)
     lamp.emissiveIntensity = 0
