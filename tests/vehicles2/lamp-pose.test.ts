@@ -123,7 +123,7 @@ describe('one lamp pose for every view of a headlight', () => {
         expect(wide.spread - spread, 'no visible step').toBeLessThan(0.01)
         spread = wide.spread
         // Only the width: the light still leaves the same lamp for the same place on the road.
-        expect({ ...wide, spread: 0 }).toEqual({ ...pose, spread: 0 })
+        expect({ ...wide, spread: 0 }).toEqual({ ...pose, spread: 0, openSpread: pose.spread })
       }
       expect(spread).toBeCloseTo(CAVE_LAMP_SPREAD, 9)
       expect(spread).toBeLessThan(MAX_SPREAD)
