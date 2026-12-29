@@ -2656,7 +2656,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const ledge: GroundNode = Fn(() => {
       const out = float(0).toVar()
       const bedIn = vec4(bed).toVar()
-      const stateIn = state ? vec4(state).toVar() : null, jointIn = joint ? float(joint).toVar() : null
+      const stateIn = state ? vec4(state).toVar() : null
+      // On glass the narrow groove reflects a dotted line beside the joint.
+      // Keep its dark mark above and leave the glass surface intact (#1545).
+      const jointIn = joint && !glassWorld() ? float(joint).toVar() : null
       const foot = state ? worldFoot.toVar() : null
       const rockBase = state ? float(baseRock).toVar() : null
       If(bedIn.y.mul(bedIn.z).greaterThan(0.002), () => {
