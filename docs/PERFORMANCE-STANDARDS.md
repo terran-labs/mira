@@ -692,6 +692,13 @@ to the world's wrap boundary. The two parameters' own defaults are a radius of 3
 (`terrain.lodRadius`, `terrain.lodMaxStep` in `shared/params.ts`); each level sets its own in
 section 3.
 
+The arrival pool and flash share a grid (#1472). Where the terrain grid is finer,
+the light samples the intervening vertices and lifts the corners of the triangles that
+would cut through a crest. It reuses those heights while the patch and terrain stay
+fixed. Water and the beam still follow the surface at each refresh. In the fixed
+part of the innermost ring, an exact vertex query evaluates only that vertex.
+Frame cost on the reference phone has not been measured.
+
 The orbital outline ease (#607) lowers relief on distant land toward the sphere in the
 existing terrain draw. Static scenery and the terrain shadow ceiling follow the same
 drawn height. Local ground and physics retain their own heights.
