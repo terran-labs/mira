@@ -1,5 +1,5 @@
 import { BufferGeometry, Color, Float32BufferAttribute, Vector3 } from 'three/webgpu'
-import { slidePoint, stairPoint } from './geckoSocial'
+import { tidalSteps } from './tidalSteps'
 
 const { sin, cos, PI } = Math
 const tau = 2 * PI
@@ -151,26 +151,5 @@ export function* pulpit(out: Tissue, ground: Floor) {
     nautilus(out,side*.79)
     yield
   }
-  // Overlapping eroded ledges. Keep the upper surface where the feet land.
-  for (let k=1;k<=8;k++) {
-    const p = stairPoint(k/8).lerp(stairPoint((k-1)/8),.5)
-    p.y = stairPoint(k/8).y
-    const depth = Math.max(.3,p.y-ground(p.x,p.z)+.22)
-    out.rings(out.sample(26,13),6,(j,a) => {
-      const r = [.77,1,1,.91,.64,.001][j]*(1+.069*sin(5*a+k)+.038*sin(a*3))
-      const h = [-depth,-.21,-.095,-.022,0,0][j]
-      const w = .67*r*cos(a), d = -.26*r*sin(a)
-      out.vertex(v(p.x+(w+d)*.707,p.y+h,p.z+(w-d)*.707),j<2 ? 0x454147 : j===3 ? 0x669555 : 0xa6987f,
-        j===3 ? .14 : 0,voice.moss)
-    })
-    yield
-  }
-  const segments = out.sample(22,12)
-  out.rings(out.sample(22,12),segments+1,(j,a) => {
-    const p = slidePoint(j/segments)
-    const w = -.52*cos(a), rim = cos(a)**4
-    const h = .17*(sin(a)-1)+.21*rim
-    out.vertex(p.add(v(w*.707,h,-w*.707)),h<-.13 ? 0x463e36 : rim>.58 ? 0x98cf52 : 0x367545,
-      rim*.46,voice.moss)
-  })
+  yield* tidalSteps(out,ground,voice.moss)
 }

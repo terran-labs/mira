@@ -5,13 +5,18 @@ const { atan, atan2, cos, hypot, PI, sin } = Math
 const deck = 1.55, run = 2.1, length = run*Math.SQRT2
 const radius = hypot(3.7,2.9), arc = atan2(3.7,-2.9)
 
-/** Eight treads. The top of tread n ends at stairPoint(n/8).
- * The chute starts level with the deck and runs out flat on the floor. */
+// Bow out around the stalk, perpendicular to the original run. This keeps
+// the tread coordinate used by the feet and both landing points unchanged.
+const bow = .29
+const curve = (t:number) => bow*sin(PI*t)**2
+const heading = (t:number) => atan(bow*PI*sin(2*PI*t)/run)
 export function stairPoint(t:number,out=new Vector3()) {
-  return out.set(-3.7+run*t,deck*t,-2.9-run*t)
+  const d = curve(t)
+  return out.set(-3.7+run*t-d,deck*t,-2.9-run*t-d)
 }
 export function slidePoint(t:number,out=new Vector3()) {
-  return out.set(1.6+run*t,deck*(1-ease(t,0,1)),-5+run*t)
+  const d = curve(t)
+  return out.set(1.6+run*t+d,deck*(1-ease(t,0,1)),-5+run*t-d)
 }
 
 const spot = new Vector3()
@@ -29,18 +34,22 @@ function route(m:Matrix4,slot:number,t:number,size:number,ground:SocialArgs['gro
   if (slot===1) {
     const climb = ease(t,.75,6)
     stairPoint(climb,spot)
+    // Clear the raised noses while the pads plant on individual treads.
+    spot.y += deck/16*windowAt(climb,0,1,.12)
     const enter = ease(t,6,7.75)
     const left = -station*(1-ease(t,11,14))
-    const tilt = atan(deck/length)*windowAt(t,.65,6.25,.9)
+    const turn = heading(climb)
+    const tilt = atan(deck*cos(turn)/length)*windowAt(t,.65,6.25,.9)
     return place(m,spot.x+(left-spot.x)*enter,spot.y+ground(-3.7,-2.9)*(1-climb),spot.z-.14*enter,
-      size,PI/2-arc+(arc-PI/4)*ease(t,0,1)-3*PI/4*ease(t,5.75,7.75),tilt)
+      size,PI/2-arc+(arc-PI/4)*ease(t,0,1)-3*PI/4*ease(t,5.75,7.75)+turn,tilt)
   }
   const exit = ease(t,10.5,12.75)
   const slide = Math.min(1,Math.max(0,(t-12.75)/2.25))**1.55
   slidePoint(slide,spot)
-  const tilt = -atan(6*slide*(1-slide)*deck/length)
+  const turn = heading(slide)
+  const tilt = -atan(6*slide*(1-slide)*deck*cos(turn)/length)
   return place(m,station*ease(t,1,5)*(1-exit)+spot.x*exit,spot.y+ground(3.7,-2.9)*slide,
-    spot.z-.14*(1-exit),size,-PI/2+PI/4*exit+(arc-5*PI/4)*ease(t,15,15.75),tilt)
+    spot.z-.14*(1-exit),size,-PI/2+PI/4*exit+(arc-5*PI/4)*ease(t,15,15.75)+turn,tilt)
 }
 
 // Sub-Belly plays half time, Gecko-Tek chops twice a beat, Tidepool
