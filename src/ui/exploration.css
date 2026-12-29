@@ -178,7 +178,7 @@ html[data-cutout-side="right"] { --safe-left: 0px; }
 .mira-shell.exploration-ui.is-focus .focus-hud { opacity: 1; }
 /* :where keeps this rule's weight what it was, so the phone media rule below still dims it. */
 /* A finger driving on a laptop's desktop layout (data-touch-in-use, TouchControls.ts) has no capture either. */
-.mira-shell.exploration-ui.is-playing:where(.has-touch, [data-touch-in-use] :not(.has-inspector)) .focus-hud { opacity: 1; }
+.mira-shell.exploration-ui:is(.is-playing, [data-hud-ready]):where(.has-touch, [data-touch-in-use] :not(.has-inspector)) .focus-hud { opacity: 1; }
 /* Touch draws the reticle only while TAG is held: see touch-stick.css. */
 .mira-shell.exploration-ui:not(.is-focus, .has-touch, [data-touch-aim="on"] *) .focus-hud [data-reticle] { display: none; }
 .mira-shell.exploration-ui.is-focus .shell-minimap { opacity: .92; }
@@ -361,7 +361,7 @@ html[data-gfx="0"] .mira-shell.exploration-ui, .mira-shell.exploration-ui[data-u
 
 /* The gear drum and the accessory controls belong to play: hidden in the lobby, under the pause
    veil and while the exit question is up. Their place in the left column is hud-column.css. */
-.mira-shell:not(.is-playing) .gear-selector, .mira-shell:not(.is-playing) .gear-actions, .mira-shell:not(.is-playing) .hud-accessories, .mira-shell:not(.is-playing) .hud-chat, .mira-shell:not(.is-playing) .hud-help { display: none !important; }
+.mira-shell:not(.is-playing, [data-hud-ready]) .gear-selector, .mira-shell:not(.is-playing, [data-hud-ready]) .gear-actions, .mira-shell:not(.is-playing, [data-hud-ready]) .hud-accessories, .mira-shell:not(.is-playing, [data-hud-ready]) .hud-chat, .mira-shell:not(.is-playing, [data-hud-ready]) .hud-help { display: none !important; }
 
 /* The panel header is one line: the world's name, a search, Pause and the way back to
    driving. Leaving the world sits at the foot with the world actions. */

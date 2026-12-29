@@ -13,7 +13,7 @@ import '../../tools/lib/legacy-env.mjs' // legacy environment names, see docs/NA
 import { chromium } from 'playwright-core'
 import assert from 'node:assert/strict'
 
-const base = process.env.MIRA_URL ?? 'http://127.0.0.1:5213/'
+const base = process.env.MIRA_URL ?? process.env.NEXUS_URL ?? 'http://127.0.0.1:5213/'
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--use-angle=metal', '--ignore-gpu-blocklist'] })
 const GROUPS = '.fh-top, .gear-selector, .hud-accessories, .hud-chat, .world-inspector, .hud-navigation, .shell-minimap, .chat-strip, .focus-hud .fh-left, .focus-hud .fh-right, .spawn-help, .touch-controls button, .gear-actions button'
 const errors = []
@@ -34,8 +34,28 @@ async function enter(options, label) {
       // (the thumb buttons share theirs too: their label or place tells them apart).
       return { name: `${e.className.toString().trim().replace(/\s+/g, '.')}#${e.getAttribute('aria-label') ?? e.dataset.action ?? i}`, display: s.display, opacity: +s.opacity, visibility: s.visibility, translate: s.translate, box: [r.left, r.top, r.width, r.height].map((v) => +v.toFixed(2)), hit, thumb: !!e.closest('.touch-controls, .gear-actions') || (e.matches('.hud-navigation') && !!e.closest('.has-touch')) }
     }).filter((g) => g.display !== 'none' && g.box[2] > 0)
+    const covered = window.__covered = { frames: 0, leaks: [] }
     const tick = () => {
       const shell = document.querySelector('.mira-shell')
+      if (shell?.hasAttribute('data-hud-ready')) {
+        const cover = getComputedStyle(shell.querySelector('.shell-overlay'))
+        if (shell.classList.contains('is-playing') || cover.opacity !== '1' || cover.visibility !== 'visible' || cover.display === 'none')
+          covered.leaks.push('prepared outside opaque cover')
+        if (!covered.frames++) {
+          const controls = shell.querySelectorAll(groups)
+          for (const group of controls) {
+            if (group.matches('.lobby-settings')) continue
+            for (const child of [group, ...group.querySelectorAll('button, input, a[href], [tabindex]')]) {
+              const r = child.getBoundingClientRect()
+              if (!r.width || !r.height) continue
+              if (document.elementsFromPoint(r.x + r.width / 2, r.y + r.height / 2).includes(child))
+                covered.leaks.push('hit ' + child.className)
+              child.focus({ preventScroll: true })
+              if (document.activeElement === child) covered.leaks.push('focus ' + child.className)
+            }
+          }
+        }
+      }
       if (shell?.classList.contains('is-playing')) frames.push({ t: performance.now(), on: shell.hasAttribute('data-hud-reveal'), groups: look() })
       if (frames.length < 2000) requestAnimationFrame(tick)
     }
@@ -61,6 +81,8 @@ try {
     ['reduced', { viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' }],
   ]) {
     const { context, page, frames } = await enter(options, label)
+    const covered = await page.evaluate(() => window.__covered)
+    assert.deepEqual(covered.leaks, [], `${label}: prepared controls stay inert behind the lobby`)
     assert.ok(frames.some((f) => f.on), `${label}: the reveal ran on entry`)
     const end = final(frames)
     // After: no animation left on any group, and the last second's frames all equal the end.
@@ -84,8 +106,27 @@ try {
     await page.evaluate(() => { window.mira.shell.openMenu(); window.mira.shell.closeMenu() })
     await page.waitForTimeout(200)
     assert.equal(await page.evaluate(() => document.querySelector('.mira-shell').hasAttribute('data-hud-reveal')), false, `${label}: resuming does not replay the reveal`)
+    // Repeat entry with an interrupted handoff. Exercise the actual shell and cover,
+    // without rebuilding the same world or depending on a long shader wait.
+    const interrupted = await page.evaluate(async () => {
+      const { shell, game } = window.mira
+      shell.openMenu()
+      const root = document.querySelector('.mira-shell'), nav = root.querySelector('.hud-navigation')
+      let prepared = false
+      shell.waitForEntryWorld = async () => {}
+      game.precompile = async report => {
+        report('Compiling graphics pipelines')
+        await new Promise(requestAnimationFrame)
+        prepared = root.hasAttribute('data-hud-ready') && !nav.hidden
+      }
+      shell.onSettleWorldArrival = undefined
+      shell.onPrepareWorldArrival = () => { throw Error('interrupted arrival') }
+      const reason = await shell.enterWithoutFlight().catch(e => e.message)
+      return { prepared, reason, cleared: !root.hasAttribute('data-hud-ready') && nav.hidden, leaks: window.__covered.leaks }
+    })
+    assert.deepEqual(interrupted, { prepared: true, reason: 'interrupted arrival', cleared: true, leaks: [] }, `${label}: interrupted entry`)
     await context.close()
-    console.log(`${label}: ok (${frames.filter((f) => f.on).length} reveal frames)`)
+    console.log(`${label}: ok (${covered.frames} prepared frames, ${frames.filter((f) => f.on).length} reveal frames)`)
   }
   assert.deepEqual(errors, [], 'no page errors')
   console.log('hud-reveal: ok')
