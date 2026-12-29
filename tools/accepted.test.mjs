@@ -252,7 +252,7 @@ describe('the real tools on a small train', { concurrency: true }, () => {
     git('merge', '-q', '--no-ff', '-m', 'Merge 36', 'fix/36-reverted-left')
     git('revert', '--no-edit', '-m', '1', 'HEAD') // takes back 36
     git('merge', '-q', '--no-ff', '-m', 'Merge 37', 'fix/37-empty-reverted')
-    git('revert', '--no-edit', '--allow-empty', sha37) // takes back empty commit 37
+    git('commit', '-q', '--allow-empty', '-m', 'Revert "empty-37"', '-m', `This reverts commit ${sha37}.`) // takes back empty commit 37
     // Revert message naming a nonexistent commit must be ignored cleanly.
     git('commit', '-q', '--allow-empty', '-m', 'Ghost revert', '-m', `This reverts commit ${'0'.repeat(40)}.`)
     // Revert of the cherry-picked glob-filename commit on the train must catch fix/33-glob via literal pathspecs.
