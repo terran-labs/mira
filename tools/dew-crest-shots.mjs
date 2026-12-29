@@ -156,7 +156,7 @@ try {
     }
     window.looks=()=>fans.map(f=>{
       const neck=f.getObjectByName('neck'), head=f.getObjectByName('cheeks')
-      return [-(neck.rotation.y+head.rotation.y),neck.rotation.z+head.rotation.z]
+      return [-(neck.rotation.y+head.rotation.y),neck.rotation.z+head.rotation.z,head.getObjectByName('eyes').scale.y]
     })
     window.fanSeen=()=>{
       const c=game.camera, drawing=meshes.filter(m=>m.visible)
@@ -185,7 +185,8 @@ try {
   const takes = mode==='look' ? [
     ['turn',34,0,10,1.4,28],
     ['hello',23,0,2.99,1.1,27,0,0],
-    ['circle-visit',setup.day*.25,2.5*side,6.3,1.9,37,2.2*side,14],
+    ['circle-visit',setup.day*.25,3.4*side,6.35,2.65,37,2.65*side,14],
+    ['circle-reverse',setup.day*.25,4*side,21.8,2.25,37,2.7*side,14],
   ] : mode==='spark' ? [
     ['road-6',6,0,18,1.5,43],
     ['road-12',12,0,18,1.5,43],
@@ -240,11 +241,11 @@ try {
     const frame=await page.evaluate(t=>window.fanTake(t),take)
     const tick=await page.evaluate(()=>window.mira.game.tick)
     await page.waitForFunction(n=>window.mira.game.tick>=n,tick+(take[0]==='parked'?1400:report.length?140:265),{timeout:120000})
-    if(take[0]==='hello' || take[0]==='circle-visit') {
+    if(mode==='look' && take[0]!=='turn') {
       await page.waitForFunction(name=>{
         const looks=window.looks()
-        return name==='hello' ? looks[3][1]>0 && Math.abs(looks[3][0])>.5
-          : looks.some(([yaw,pitch])=>Math.abs(yaw)>.67 && pitch>.21)
+        return name==='hello' ? looks[3][1]>.05 && Math.abs(looks[3][0])>.75 && looks[3][2]>.99
+          : looks.some(([yaw,pitch,open])=>Math.abs(yaw)>.73 && pitch>.22 && open>.99)
       },take[0],{timeout:22000})
     }
     if(take[0]==='map') {
@@ -294,6 +295,13 @@ try {
       await sharp(png).extract({left:555,top:320,width:578,height:168}).png().toFile(out+'/'+name+'-crop.png')
     }
     report.push({...frame,...pose})
+    if(take[0]==='hello') {
+      const start=await page.evaluate(()=>window.mira.game.tick)
+      await page.waitForFunction(n=>window.mira.game.tick>=n,start+24)
+      const held=await page.evaluate(()=>window.fanSeen())
+      await page.screenshot({path:out+'/'+name+'-held.png'})
+      report.push({...frame,...held,name:'hello-held'})
+    }
     console.log(name,pose.triangles,pose.guide,pose.beads)
     if (pose.stats) console.log('Map',pose.stats,pose.map)
   }
