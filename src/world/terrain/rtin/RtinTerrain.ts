@@ -18,11 +18,12 @@ import * as THREE from 'three/webgpu'
 import type { System } from '../../../core/Game'
 import { startRatio, type QualityController } from '../../../core/quality'
 import { retire } from '../../../core/retire'
+import { drain, type SliceStep } from '../../../core/sliced'
 import { horizonState, markStaticCurveTree, overHorizon } from '../../curve'
 import { snapRing } from '../clipmapGrid'
 import { sameValue } from '../groundTiles'
 import type { HeightSampler } from '../sampler'
-import { insetHoleCells } from '../terrainInsets'
+import { insetHoleCellsSteps } from '../terrainInsets'
 import type { TerrainWorkerLike } from '../terrainWorkerClient'
 import { type RtinBuild, type RtinChunk, buildRtinChunks, chunkCellsFor, levelsDownTo, maxFinestCellsFor, skirtDepth } from './rtinMesh'
 import { rtinDrawn, rtinFinest, rtinOn, rtinPixels } from './rtinParams'
@@ -33,6 +34,8 @@ const finestWanted = () => Math.max(1, Number(rtinFinest.value) || 1)
 
 /** How far a chunk's vertices sink under the near rings (clipmapField.ts farSink), metres. */
 const FAR_SINK = 500
+/** How long a frame may look for the cells caves draw themselves, before another level's pieces are asked for (ms). */
+const CELLS_MS = 2
 /** Hysteresis factor when coarsening an already-shown chunk level (1.39x distance deadband). */
 const COARSEN_HYSTERESIS = 0.72
 
@@ -103,6 +106,8 @@ export class RtinTerrain implements System {
    * a game paused before that keeps what stands, where new pieces nobody had picked from left the horizon bare.
    */
   private arrived: { generation: number; putUp: () => void } | null = null
+  /** Another level's pieces, about to be asked for: the cells caves draw themselves are found a cave at a time (#1559). */
+  private asking: { generation: number; cells: Generator<SliceStep, Uint8Array | null>; ask: (holes: Uint8Array | null) => void } | null = null
   /** Chunks the terrain worker built with the world's heights (ProceduralTerrain.prepare), for rebuild. */
   private offered: { build: RtinBuild; finest: number; data: unknown } | null = null
   private readonly frustum = new THREE.Frustum()
@@ -193,10 +198,31 @@ export class RtinTerrain implements System {
   /** Ask for the chunks down to `finest`. What stands is drawn until they are here. */
   private build(finest: number): void {
     const data = this.sampler.data, levels = levelsDownTo(finest)
-    // The cells caves and other insets draw themselves, left out of the chunks (as the clipmap sinks them).
-    const holes = insetHoleCells(data)
     const generation = ++this.generation
     this.requested = finest
+    // The cells caves and other insets draw themselves, left out of the chunks (as the clipmap sinks them).
+    const cells = insetHoleCellsSteps(data)
+    const ask = (holes: Uint8Array | null) => this.ask(finest, generation, data, levels, holes)
+    // Finding them for all of a world's caves at once held a frame for 10 to 18 ms on a fast computer, in play.
+    if (this.built) this.asking = { generation, cells, ask }
+    else ask(drain(cells))
+  }
+
+  /** A little of what `build` left to do in play. */
+  private findCells(): void {
+    const asking = this.asking
+    if (!asking) return
+    if (asking.generation !== this.generation) { this.asking = null; return }
+    for (const start = performance.now(); performance.now() - start < CELLS_MS;) {
+      const step = asking.cells.next()
+      if (!step.done) continue
+      this.asking = null
+      asking.ask(step.value)
+      return
+    }
+  }
+
+  private ask(finest: number, generation: number, data: HeightSampler['data'], levels: number[], holes: Uint8Array | null): void {
     const worker = this.workerOf()
     const swap = (build: RtinBuild, made: boolean, waitMs = 0) => this.adopt(build, finest, made, waitMs, this.materialOf() ? this.entries.splice(0) : [])
     if (!worker) { swap(buildRtinChunks(data, levels, holes), false); return }
@@ -300,6 +326,7 @@ export class RtinTerrain implements System {
       // Back to what stands before the others came: those are not wanted any more.
       else { this.generation++; this.requested = finest }
     }
+    this.findCells()
     const arrived = this.arrived
     this.arrived = null
     if (arrived?.generation === this.generation) arrived.putUp()

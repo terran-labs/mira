@@ -1,16 +1,21 @@
 /** The far ground stays on screen while the game changes its own graphics level in play (#1511). */
 import * as THREE from 'three/webgpu'
-import { afterEach, expect, it } from 'vitest'
+import { afterAll, afterEach, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
+import { applyPlanet } from '../../src/world/planets'
+import { generateTerrain } from '../../src/world/terrain/generate'
 import { RtinTerrain } from '../../src/world/terrain/rtin/RtinTerrain'
 import { buildRtinChunks } from '../../src/world/terrain/rtin/rtinMesh'
 import { rtinDrawn, rtinFinest, rtinOn } from '../../src/world/terrain/rtin/rtinParams'
-import type { HeightSampler } from '../../src/world/terrain/sampler'
+import { sealSeam, type HeightSampler } from '../../src/world/terrain/sampler'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { insetHoleCells, terrainInsets } from '../../src/world/terrain/terrainInsets'
 
 const SIZE = 2048, N = 513, CELL = 4
 type Asked = { key: string; levels: number[]; holes: Uint8Array | null }
 
-afterEach(() => { for (const p of [rtinFinest, rtinOn]) params.set(p.def.id, p.def.default) })
+afterEach(() => { vi.restoreAllMocks(); for (const p of [rtinFinest, rtinOn]) params.set(p.def.id, p.def.default) })
+afterAll(() => applyPlanet('volcanic', 1, { nameSeed: 0 }))
 
 it('draws the far ground it has until the pieces of another level are here, and then only those', async () => {
   const heights = Float32Array.from({ length: N * N }, (_, k) => 60 * Math.sin((k % N % (N - 1)) / 33) * Math.cos((Math.floor(k / N) % (N - 1)) / 22))
@@ -47,3 +52,27 @@ it('draws the far ground it has until the pieces of another level are here, and 
     expect(pieces().filter(m => before.includes(m) || m.name === 'terrain-rtin-2m'), 'left over').toEqual([])
   } finally { far.dispose(); material.dispose() }
 })
+
+it('looks for the ground the caves draw themselves a cave at a time, while the driver goes on (#1559)', () => {
+  applyPlanet('volcanic', 982014, { nameSeed: 1, fresh: true })
+  const data = generateTerrain(982014, currentTerrainSettings()); sealSeam(data)
+  const caves = terrainInsets(data).filter(i => i.ownSurface(data)).length, asked: Asked[] = [], camera = new THREE.PerspectiveCamera(62, 1.6, 0.5, 6000), material = new THREE.MeshBasicMaterial()
+  expect(caves, 'a world with several caves').toBeGreaterThan(2)
+  let worker: { postMessage(m: unknown): void; addEventListener(): void; removeEventListener(): void } | null = null
+  params.set(rtinOn.def.id, 1); params.set(rtinFinest.def.id, 2)
+  const far = new RtinTerrain(new THREE.Scene(), { data } as unknown as HeightSampler, camera, () => material, () => 0, undefined, () => worker)
+  try {
+    far.rebuild(); far.update()
+    expect([rtinDrawn.ready, rtinDrawn.finest], 'made at once under the cover').toEqual([true, 2])
+    worker = { postMessage: m => { asked.push(m as Asked) }, addEventListener() {}, removeEventListener() {} }
+    // Every look at the clock finds a frame's share used up: one cave a frame.
+    let ms = 0
+    vi.spyOn(performance, 'now').mockImplementation(() => ms += 1.5)
+    params.set(rtinFinest.def.id, 4)
+    let frames = 0
+    while (!asked.length && frames < 200) { far.update(); frames++; expect([rtinDrawn.ready, rtinDrawn.finest]).toEqual([true, 2]) }
+    expect(frames, 'one frame a cave').toBeGreaterThanOrEqual(caves)
+    expect(asked.length).toBe(1)
+    expect(Buffer.from(asked[0].holes!).equals(Buffer.from(insetHoleCells(data)!)), 'all of their cells').toBe(true)
+  } finally { far.dispose(); material.dispose() }
+}, 30_000)
