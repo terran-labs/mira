@@ -66,7 +66,7 @@ export function spiralRoad() {
 export function colonyRoads(ground: Ground, spiral: boolean) {
   const pieces: ArchPrimitive[] = [
     { kind:'deck', x:0, y:roadY, z:0, radius:21, yaw:Math.PI/48, sides:48, thickness:1.5, guardRails:true, glowRim:true },
-    approach(ground,0,1,152), approach(ground,-1,0,120), approach(ground,1,0,120),
+    approach(ground,0,1,152), approach(ground,-1,0,92), approach(ground,1,0,96),
   ]
   if (spiral) {
     const { climb, top } = spiralRoad()

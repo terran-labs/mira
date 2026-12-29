@@ -6,8 +6,9 @@ import { planetById } from '../../planetRecipes'
 import { generateTerrain } from '../../terrain/generate'
 import { HeightSampler, sealSeam } from '../../terrain/sampler'
 import { applyRealHoleOpenings } from '../../terrain/caves/realHoles'
-import { auditStructureClearance, type RampSpec } from '../grammar'
+import { auditStructureClearance, type SpaceBasePlan } from '../grammar'
 import { attachSpaceBaseCollider, buildGlassBuffer, buildMergedSolidBuffer } from '../meshBuilder'
+import { resolveRoads } from '../roadLanding'
 import { harness } from '../../../../tests/vehicles2/harness'
 import { followRoute, resample, type P } from '../../../../tests/world/spaceBaseDriver'
 import { colonyStudy } from './masses'
@@ -53,7 +54,13 @@ function site(seed: number) {
   return { ground, cliff, attach, normalAt }
 }
 
-function routes(ramps: RampSpec[], ground: Ground) {
+function routes(plan: SpaceBasePlan, ground: Ground) {
+  const roads = resolveRoads(plan.primitives,1)
+  const ramps = plan.primitives.flatMap((p,i) => {
+    if (p.kind!=='ramp') return []
+    expect(p.halfWidth).toBeGreaterThanOrEqual(7)
+    return [roads.get(i)!]
+  })
   const approaches = ramps.slice(0,3).map(r => {
     const [x,,z] = r.points[0]
     const scale = 1+7/Math.hypot(x,z)
@@ -73,7 +80,7 @@ function checkTracks(world: RAPIER.World, route: P[], ground: Ground) {
     for (const side of [-1,1]) {
       const k = side*LEVIATHAN_CHASSIS.wheel.x/Math.hypot(dx,dz)
       const u = x+k*dz, v = z-k*dx
-      const surface = Math.max(y,ground(u,v))
+      const surface = i<35 && route[0]!==hub ? ground(u,v) : Math.max(y,ground(u,v))
       const ray = new RAPIER.Ray({x:u,y:surface+1,z:v},{x:0,y:-1,z:0})
       // A zero width query exactly on a shared triangle edge can miss both
       // faces. Check the contact patch one centimetre to either side as well.
@@ -115,10 +122,8 @@ for (const seed of [102488,558900]) describe('Rift '+seed, () => {
       const built = colonyStudy(look,terrain.ground,terrain.cliff,'near',true)
       expect(auditStructureClearance(built.plan)).toEqual([])
       expect(built.collider.vertices.every(Number.isFinite)).toBe(true)
-      const ramps = built.plan.primitives.filter((p): p is RampSpec => p.kind==='ramp')
-      expect(ramps.length).toBeGreaterThanOrEqual(look === 'spokes' ? 4 : 3)
-      for (const ramp of ramps) expect(ramp.halfWidth).toBeGreaterThanOrEqual(7)
-      const paths = routes(ramps,terrain.ground)
+      const paths = routes(built.plan,terrain.ground)
+      expect(paths.length).toBe(look === 'spokes' ? 4 : 3)
       for (const route of paths) {
         const h = harness(gravity,false)
         try {
