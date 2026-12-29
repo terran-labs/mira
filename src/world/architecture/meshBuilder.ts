@@ -141,10 +141,10 @@ function footingBottomY(
 }
 
 /**
- * The longest side a floor of a player's base is drawn with, m. The planet bends it only at its corners: with one triangle
- * from the middle to the edge of the largest plaza, the floor was drawn 0.36 m under the wheels halfway out (#1519).
+ * The longest level run a triangle of a player's base is drawn with, m. The planet bends it only at its corners: with one
+ * triangle from the middle to the edge of the largest plaza, the floor was drawn 0.36 m under the wheels halfway out (#1519).
  */
-const FLOOR_SIDE = 15
+const DRAWN_SIDE = 15
 
 class MeshCollector {
   private readonly pos: Record<ArchMaterialRole, number[]> = {
@@ -175,8 +175,8 @@ class MeshCollector {
   readonly clearance = new SupportClearance()
   readonly supports: Array<{ owner: number; emit: () => void }> = []
   collectFaces = true
-  /** Draw level floors in pieces no longer than FLOOR_SIDE. What is solid stays as it is. */
-  roundFloors = false
+  /** Draw everything in pieces that run no farther than DRAWN_SIDE. What is solid stays as it is. */
+  drawnRound = false
   roadDepth = 0
   elevatedFloor = false
   /** While set, everything is turned about this upright line: for the shapes that know no turn of their own. */
@@ -449,22 +449,13 @@ class MeshCollector {
       this.clearance.addFace(a, b, c, road ? this.roadDepth : 0, road)
     }
     if (this.clearanceOnly) return
-    const p = this.pos[role], id = this.idx[role]
-    const base = p.length / 3
-    if (this.roundFloors && role === 'deck' && !normals && a[1] === b[1] && b[1] === c[1]) this.drawFloor(a, b, c)
-    else {
-      p.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2])
-      id.push(base, base + 1, base + 2)
-    }
-    if (normals) {
-      const overrides = this.normalOverrides[role] ??= new Map()
-      for (let i = 0; i < normals.length; i++) overrides.set(base + i, normals[i])
-    }
+    const base = this.pos[role].length / 3
+    this.draw(role, a, b, c, normals)
     if (avenuePavement) {
-      const ranges = this.avenueRanges[role] ??= []
+      const ranges = this.avenueRanges[role] ??= [], end = this.pos[role].length / 3
       const last = ranges.at(-1)
-      if (last?.end === base) last.end += 3
-      else ranges.push({ start: base, end: base + 3 })
+      if (last?.end === base) last.end = end
+      else ranges.push({ start: base, end })
     }
     if (collide && this.buildCollider) {
       const pos = this.twoSided ? this.shellPos : this.colPos, idx = this.twoSided ? this.shellIdx : this.colIdx
@@ -474,20 +465,39 @@ class MeshCollector {
     }
   }
 
-  /** Halved at its longest side until none is too long. Two floors that share a side halve it at the same points, so no gap opens between them. */
-  private drawFloor(a: V3, b: V3, c: V3): void {
-    const side = (p: V3, q: V3) => Math.hypot(q[0] - p[0], q[2] - p[2])
-    const ab = side(a, b), bc = side(b, c), ca = side(c, a), most = Math.max(ab, bc, ca)
-    if (most <= FLOOR_SIDE) {
-      const p = this.pos.deck, base = p.length / 3
-      p.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2])
-      this.idx.deck.push(base, base + 1, base + 2)
-      return
+  /**
+   * One triangle, or while `drawnRound` is set its halves: cut at the side that runs farthest until none runs too far. Two
+   * triangles that share a side cut it at the same points, whatever their colour or tilt, so no gap opens between them.
+   */
+  private draw(role: ArchMaterialRole, a: V3, b: V3, c: V3, normals?: readonly [V3, V3, V3]): void {
+    if (this.drawnRound) {
+      const run = (p: V3, q: V3) => Math.hypot(q[0] - p[0], q[2] - p[2])
+      const ab = run(a, b), bc = run(b, c), ca = run(c, a), most = Math.max(ab, bc, ca)
+      if (most > DRAWN_SIDE) {
+        const middle = (p: V3, q: V3): V3 => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2, (p[2] + q[2]) / 2]
+        const [p, q, r] = most === ab ? [a, b, c] : most === bc ? [b, c, a] : [c, a, b]
+        const m = middle(p, q)
+        if (!normals) {
+          this.draw(role, p, m, r)
+          this.draw(role, m, q, r)
+          return
+        }
+        const [na, nb, nc] = normals
+        const [np, nq, nr] = most === ab ? [na, nb, nc] : most === bc ? [nb, nc, na] : [nc, na, nb]
+        const n = middle(np, nq), l = Math.hypot(n[0], n[1], n[2]) || 1
+        const nm: V3 = [n[0] / l, n[1] / l, n[2] / l]
+        this.draw(role, p, m, r, [np, nm, nr])
+        this.draw(role, m, q, r, [nm, nq, nr])
+        return
+      }
     }
-    const [p, q, r] = most === ab ? [a, b, c] : most === bc ? [b, c, a] : [c, a, b]
-    const middle: V3 = [(p[0] + q[0]) / 2, p[1], (p[2] + q[2]) / 2]
-    this.drawFloor(p, middle, r)
-    this.drawFloor(middle, q, r)
+    const pos = this.pos[role], base = pos.length / 3
+    pos.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2])
+    this.idx[role].push(base, base + 1, base + 2)
+    if (normals) {
+      const overrides = this.normalOverrides[role] ??= new Map()
+      for (let i = 0; i < normals.length; i++) overrides.set(base + i, normals[i])
+    }
   }
 
   /** Mark what `emit` adds to the collider as one convex piece, so that nothing can get inside it. */
@@ -2380,7 +2390,7 @@ export function* spaceBaseGeometrySteps(
   }
   const m = new MeshCollector(buildCollider)
   // Only a base a player built asks for this (fuseDecks). On the lowest graphics level tier 2 is what somebody stands on.
-  m.roundFloors = Boolean(plan.fuseDecks) && lod <= 2
+  m.drawnRound = Boolean(plan.fuseDecks) && lod <= 2
   yield* emitBasePrimitives(m, plan, lod, hasSupports && !choices, localGroundY)
   m.routeSurface = false
   yield

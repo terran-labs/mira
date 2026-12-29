@@ -24,6 +24,8 @@ it.each<[string, BuildPiece[], reach?: number]>([
   ['a row of pads', [0, 1, 2, 3].map(i => piece(i + 1, 'pad', i * 28, i * 0.4, 0))],
   ['two towers with a bridge between them', [piece(1, 'terrace', 0, 0, 0), piece(2, 'terrace', 120, 0, 0), bridge(STOREY, 12.5, 107.5)]],
   ['the largest plaza with a pad beside it', [{ ...piece(1, 'plaza', 0, 0, 0), s: MAX_SCALE }, piece(2, 'pad', 55, 0, 0)], 60],
+  // Its roof is paving beside glass, and both carry wheels.
+  ['a hangar', [piece(1, 'hangar', 0, 0, 0)], 15],
 ])('%s is drawn where its solids are', (_, pieces, reach = 80) => {
   const world = createWorld(-9.81), scene = new THREE.Scene()
   const system = new SpaceBaseSystem(scene, world, { data: { size: SIZE, spaceBases: [], settings: { look: 0, arrivalCourt: 0 } }, heightAt: () => 0 } as never)
@@ -56,8 +58,6 @@ it.each<[string, BuildPiece[], reach?: number]>([
         corners.forEach((c, k) => c.fromBufferAttribute(p, order.getX(i + k)).applyMatrix4(mesh.matrixWorld))
         const [a, b, c] = corners
         if (Math.abs(a.y - b.y) > 1e-3 || Math.abs(b.y - c.y) > 1e-3) continue
-        // An underside carries nobody.
-        if ((b.z - a.z) * (c.x - a.x) <= (b.x - a.x) * (c.z - a.z)) continue
         at.copy(a).add(b).add(c).divideScalar(3)
         curveOffsetAt(bend, at.x, at.y, at.z, off)
         off.add(at)
