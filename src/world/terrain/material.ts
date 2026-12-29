@@ -3622,7 +3622,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     // sky as a row of white dots (#898).
     const withGlass = (r: GroundNode): GroundNode => {
       if (!biomeKalraith && !biomeSeam) return r
-      const polish = curKalraithObs.mul(float(1).sub(max(curRoadPad.paved, max(curRoadPad.padMask, curRoadPad.padShoulder))))
+      const bands = curKalraithObs.mul(float(1).sub(max(curRoadPad.paved, max(curRoadPad.padMask, curRoadPad.padShoulder))))
+      // A cave's lip turns in smoothly, so at full polish the sun drew one long white streak along it (#1383).
+      const polish = clipmap ? bands.mul(mix(float(0.35), float(1), clipmap.open)) : bands
       const cut = curRift.w.sub(1).mul(0.33).add(biomeSeam ? 0.41 : 0.13)
       return float(r).sub(polish.mul(cut)).max(0.11)
     }
@@ -3973,6 +3975,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     if (!biomeDdgi) return
     // Five metres under its hill a cave's mouth has no outdoor light to throw back; its own stone further in has none either.
     const ddgi = sampleDdgiNode(p, surfaceNormal, true, clipmap ? float(1).sub(smoothstep(1.5, 5, clipmap.under)) : null).toVar()
+    // The cave's stone takes none at all, so a lip gives its own up by the time the stone begins: it ended in a hard line there.
+    if (clipmap) ddgi.assign(mix(ddgi, vec4(0, 0, 0, 1), clipmap.stone))
     const baseAo = (material.aoNode ?? float(1)) as GroundNode
     material.aoNode = skipInNormalsPrePass(baseAo.mul(ddgi.w), float(1))
     const baseEm = (material.emissiveNode ?? vec3(0)) as GroundNode

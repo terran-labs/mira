@@ -49,15 +49,17 @@ it('closes the Desert brow and keeps cave light off the shared terrain edge', ()
     for (const i of outer.getIndex()!.array) rim.set(key(outer, i), i)
     const frame = outer.getAttribute('insetFrame'), normal = inner.getAttribute('normal')
     let shared = 0, brightest = 0
+    const edge: { s: number; light: number; floor: boolean }[] = [], stone: { s: number; light: number }[] = []
     const p = inner.getAttribute('position')
     for (const i of new Set(inner.getIndex()!.array)) {
       const s = (p.getX(i) + c.centreX - c.x) * c.dirX + (p.getZ(i) + c.centreZ - c.z) * c.dirZ
       expect(s).toBeGreaterThanOrEqual(c.portal)
       const fill = inner.getAttribute('caveFill').getX(i)
       brightest = Math.max(brightest, fill)
-      const j = rim.get(key(inner, i))
-      if (j === undefined) continue
+      const j = rim.get(key(inner, i)), light = inner.getAttribute('cavernData').getY(i)
+      if (j === undefined) { stone.push({ s, light }); continue }
       shared++
+      edge.push({ s, light, floor: normal.getY(i) > 0.8 })
       expect([normal.getX(i), normal.getY(i), normal.getZ(i)]).toEqual([frame.getX(j), frame.getY(j), frame.getZ(j)])
       // The inset packs shade in 255ths above its one-bit atlas share, below zero where the hill's ash and road hold.
       expect(Math.abs(inner.getAttribute('cavernData').getY(i) + frame.getW(j) / 510)).toBeLessThan(1 / 255)
@@ -65,6 +67,15 @@ it('closes the Desert brow and keeps cave light off the shared terrain edge', ()
       expect(inner.getAttribute('caveMouth').getX(i)).toBe(0)
     }
     expect(shared).toBeGreaterThan(0)
+    // Daylight only falls on the way in. A darker value of its own on the edge drew a ring round the mouth, with the cave
+    // lighter again behind it, and an edge at one depth drew a straight line across the floor (#1364).
+    const mean = (list: number[]) => list.reduce((a, b) => a + b, 0) / list.length
+    const edgeAt = mean(edge.map(e => e.s)), behind = stone.filter(e => e.s > edgeAt + 1 && e.s < edgeAt + 5).map(e => e.light)
+    expect(behind.length).toBeGreaterThan(0)
+    expect(mean(edge.map(e => e.light))).toBeGreaterThan(mean(behind))
+    const floor = edge.filter(e => e.floor).map(e => e.s)
+    expect(floor.length).toBeGreaterThan(0)
+    expect(Math.max(...floor) - Math.min(...floor)).toBeGreaterThan(1)
     // The mouth's floor crosses the hill's ground in front of it. Where the two lie together in the open they are one
     // surface: the hill's ash, light and slope on both, or the crossing shows as a stepped slab (#1383).
     const hill = new HeightSampler(data), op = outer.getAttribute('position'), local = { s: 0, t: 0 }

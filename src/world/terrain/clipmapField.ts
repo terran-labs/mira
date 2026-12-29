@@ -890,7 +890,8 @@ export class ClipmapField {
     })()
     /**
      * What a surface over a cave's mouth still is of its hill, as one varying: the atlas's share, how open to the sky, how
-     * much steeper it stands, and how far it lies under the hill. All other land carries (1, 1, 0, 0).
+     * much steeper it stands, and how far it lies under the hill. All other land carries (1, 1, 0, 0). A land cave's lip has no
+     * share and carries below zero how far it has turned into the cave's own stone, -1 where that stone begins.
      */
     const lip = Fn(() => {
       const out = vec4(1, 1, 0, 0).toVar()
@@ -899,7 +900,7 @@ export class ClipmapField {
         const under = elevation.sub(positionGeometry.y).max(0).toVar()
         const steeper = shaded.y.sub(insetFrame.xyz.normalize().y).max(0).toVar()
         // The cave's piece of hill too: its cut edge turns in behind the lip, and what shows of it holds the hill's snow.
-        out.assign(select(insetFrame.w.lessThan(0), vec4(0, float(1).sub(smoothstep(0.1, 0.8, under)), steeper, under),
+        out.assign(select(insetFrame.w.lessThan(0), vec4(share.sub(1), float(1).sub(smoothstep(0.1, 0.8, under)), steeper, under),
           vec4(share, inset.greaterThan(2.5).select(share, float(1)), inset.lessThan(1.5).select(steeper.mul(share), float(0)), under)))
       })
       return out
@@ -948,7 +949,9 @@ export class ClipmapField {
        * How far the atlas describes the surface being drawn: 1, but 0 on a cave's hill surface over the pit carved under it,
        * and on a land cave's lip, which turns down into its mouth with a slope of its own (#1383).
        */
-      native: lip.x,
+      native: lip.x.max(0),
+      /** How far a land cave's lip has turned into the cave's own stone: 0 on all other land, 1 where that stone begins. */
+      stone: lip.x.negate().max(0),
       /** How much of its hill a cave's lip still is: 1 on all other land, near and far, and 0 where the lip has turned into the mouth. */
       open: lip.y,
       /** On a land cave's lip and the cut edge of its hill: how much steeper they stand than the hill, one minus the normal's y. */

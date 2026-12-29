@@ -450,6 +450,11 @@ const BANK_TILT = 0.6, BANK_REACH = 5
  */
 const LIP_TURN = 4, LIP_WANDER = 0.45
 /**
+ * How far the border between the hill's ground and the cave's stone wanders on its way in, as a share of the throat, and over
+ * how many metres. By the depth alone it ran dead straight across the floor of every mouth and round its arch (#1364).
+ */
+const FRONT_WANDER = 0.8, FRONT_SPAN = 5
+/**
  * Over the brow of any other mouth the light turns as over a worn edge: how often each corner's slope is mixed with its
  * neighbours', a metre away, and how far under the hill, metres. The mesh leaves the hill along a staircase of its own
  * cells, and every step of it caught the sun by itself, a row of glints on the brow of Fire's magma cave (#1383).
@@ -489,11 +494,6 @@ function* buildSplitRockGeometries(
   // tunnel daylight reaches farther past the crown than in a tight bore.
   const covered = (placement.exitPortal ?? placement.length) - placement.portal
   const throat = Math.min(placement.tunnelHalf * 1.25, Math.max(1, covered * 0.22))
-  // Bake one shade value at the handoff. The two materials normally
-  // estimate shelter differently (atlas above, depth below).
-  const throatShade = 0.12
-  // The light on the edge between the two: the throat's, or in the open the hill's own.
-  const edgeLight = new Float32Array(baseCount).fill(throatShade)
   const local = { s: 0, t: 0 }
   let anyOuter = false
   for (let i = 0; i < baseCount; i++) {
@@ -503,15 +503,15 @@ function* buildSplitRockGeometries(
       // A vertical or inverted face can still see daylight. Carry the same
       // terrain material around the whole arch until the roof covers it.
       toLocal(placement, rk.positions[i * 3] + wx, rk.positions[i * 3 + 2] + wz, local)
-      const depth = placement.through && placement.exitPortal !== undefined
+      let depth = placement.through && placement.exitPortal !== undefined
         ? Math.min(local.s - placement.portal, placement.exitPortal - local.s)
         : local.s - placement.portal
+      if (depth > 0) {
+        const x = rk.positions[i * 3] + wx, y = rk.positions[i * 3 + 1], z = rk.positions[i * 3 + 2] + wz
+        depth += throat * FRONT_WANDER * smoothstep(0, 0.6 * throat, depth) * perlin((x + 0.7 * y) / FRONT_SPAN, (z - 0.6 * y) / FRONT_SPAN, 1364)
+      }
       const open = OUTER_ROCK_ISO * (2 - Math.max(0, depth) / throat)
-      if (stoneWall) {
-        const roofed = 1 - smoothstep(OUTER_ROCK_ISO, 2 * OUTER_ROCK_ISO, open)
-        edgeLight[i] = rk.ao[i] * (1 - roofed) + throatShade * roofed
-        s = Math.max(s, Math.min(open, 2 * OUTER_ROCK_ISO * smoothstep(0.25, 0.7, rk.normals[i * 3 + 1])))
-      } else s = Math.max(s, open)
+      s = Math.max(s, stoneWall ? Math.min(open, 2 * OUTER_ROCK_ISO * smoothstep(0.25, 0.7, rk.normals[i * 3 + 1])) : open)
     } else s *= smoothstep(-0.28, 0.08, rk.normals[i * 3 + 1])
     outerScore[i] = s
     if (s >= OUTER_ROCK_ISO) anyOuter = true
@@ -539,7 +539,6 @@ function* buildSplitRockGeometries(
   const eFill: number[] = []
   const eMouth: number[] = []
   const eGlow: number[] = []
-  const eLight: number[] = []
 
   const edgeVerts = new Map<number, number>()
   let nextVert = baseCount
@@ -567,7 +566,6 @@ function* buildSplitRockGeometries(
     eFill.push(wrap ? 0 : bFill[u] * it + bFill[w] * t)
     eMouth.push(wrap ? 0 : bMouth[u] * it + bMouth[w] * t)
     eGlow.push(bGlow[u] * it + bGlow[w] * t)
-    eLight.push(edgeLight[u] * it + edgeLight[w] * t)
     const id = nextVert++
     edgeVerts.set(key, id)
     return id
@@ -621,8 +619,6 @@ function* buildSplitRockGeometries(
   mouthF.set(bMouth, 0); mouthF.set(eMouth, baseCount)
   const glowF = new Float32Array(total)
   glowF.set(bGlow, 0); glowF.set(eGlow, baseCount)
-  const lightF = new Float32Array(total)
-  lightF.set(edgeLight, 0); lightF.set(eLight, baseCount)
   if (wrap) {
     // The inset has no bounce. Ramp both sources of cave light up from
     // zero on that exact shared edge, with no new fragment instructions.
@@ -644,14 +640,9 @@ function* buildSplitRockGeometries(
   yield
   const rockGeo = rockGeometry(clippedVol, useCavityAO, submerged)
   yield
-  if (wrap) {
-    // Use the final light after rockGeometry combines depth and AO.
-    const data = rockGeo.getAttribute('cavernData')
-    for (let i = 0; i < total; i++) {
-      const edge = i < baseCount ? smoothstep(0, OUTER_ROCK_ISO, outerScore[i]) : 1
-      if (edge > 0) data.setY(i, data.getY(i) * (1 - edge) + lightF[i] * edge)
-    }
-  }
+  // The stone's own light, which falls with the depth, is the light on the edge for both. A darker value of its own there
+  // drew a ring round every mouth, with the cave lighter again behind it (#1364).
+  const stoneLight = rockGeo.getAttribute('cavernData')
 
   // Compact outer vertices so cavern-outer-rock carries only its own exterior rim geometry.
   const remap = new Int32Array(total).fill(-1)
@@ -700,7 +691,7 @@ function* buildSplitRockGeometries(
     // the roof. Interior rock already receives its own cave occlusion.
     oAo[i] = aoF[vi]
     if (cover) cover[i] = vi >= baseCount ? 1 : 1 - smoothstep(OUTER_ROCK_ISO, 2 * OUTER_ROCK_ISO, outerScore[vi])
-    if (oLight) oLight[i] = lightF[vi]
+    if (oLight) oLight[i] = stoneLight.getY(vi)
     if (rim.length && vi < baseCount) {
       const x = oPos[i3], y = oPos[i3 + 1], z = oPos[i3 + 2]
       let toRim = Infinity, toHem = Infinity, nx = 0, ny = 0, nz = 0
