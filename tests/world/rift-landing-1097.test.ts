@@ -114,7 +114,10 @@ it.runIf(LONG_SWEEPS)(sweepName(true, 'finds at least 30 canyons in 40 worlds an
       expect(parked.slice(0, i).every(b => flatDistXZ(q.x, q.z, b.x, b.z, data.size) >= HUMAN_CLEAR_RADIUS - 0.01), label).toBe(true)
     }
 
-    const dx = -Math.sin(p.heading), dz = -Math.cos(p.heading)
+    const dx = -Math.sin(p.axis), dz = -Math.cos(p.axis)
+    const turn = (p.heading - p.axis) / rad
+    expect(Math.abs(turn), label).toBeLessThanOrEqual(12 + 1e-9)
+    if (turn) expect(laneDrives(h, p, Math.sin(p.heading), Math.cos(p.heading), 80), label).toBe(true)
     const ground = (along: number, across: number) => h(p.x + dx * along - dz * across, p.z + dz * along + dx * across)
     const paired = (along: number) => [-1, 1].every(sign => {
       const top = ground(along, 0) + 30
@@ -142,7 +145,7 @@ it.runIf(LONG_SWEEPS)(sweepName(true, 'finds at least 30 canyons in 40 worlds an
     const radius = data.size / (2 * Math.sqrt(Math.PI) * curveParam.value)
     const eye = radius + ground(0, 0) + arrivalEyeHeight.value
     const sky = (angle: number, reach: number) => {
-      const u = Math.cos(angle * rad), v = Math.sin(angle * rad)
+      const u = Math.cos((angle - turn) * rad), v = Math.sin((angle - turn) * rad)
       let peak = -90
       for (let d = 1; d <= reach; d++) {
         const r = radius + ground(d * u, d * v)
@@ -163,7 +166,7 @@ it.runIf(LONG_SWEEPS)(sweepName(true, 'finds at least 30 canyons in 40 worlds an
     solarCoordinates(p.x, p.z, data.size, 1, DEFAULT_LATITUDE, local)
     const hour = SKY_PRESETS['Mars blue']['sun.timeOfDay'] + local.longitude * 12 / Math.PI
     const [x, y, z] = sunDirection(hour, local.latitude / rad, 0, undefined, SUMMER_DECLINATION)
-    if (y > 0 && y < 0.45) expect((dx * x + dz * z) / Math.hypot(x, z), label).toBeLessThanOrEqual(0.94)
+    if (y > 0 && y < 0.45) expect((-Math.sin(p.heading) * x - Math.cos(p.heading) * z) / Math.hypot(x, z), label).toBeLessThanOrEqual(0.94)
   }
   expect(seeds.length - fallback.length, 'Original pad on ' + fallback.join(', ')).toBeGreaterThanOrEqual(30)
 }, 180_000)

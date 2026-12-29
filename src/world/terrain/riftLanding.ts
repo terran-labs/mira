@@ -22,15 +22,14 @@ const directions = Array.from({ length: 24 }, (_, i) => [Math.sin(i * 7.5 * rad)
 const shoulders = [45, 40, 50].map(a => [Math.cos(a * rad), Math.sin(a * rad)])
 const bearing = (degrees: number) => [Math.cos(degrees * rad), Math.sin(degrees * rad)]
 const lane = 5
-// Four angular samples from the centre to either edge of the driving lane.
-const increment = lane / 4
-const rays = Array.from({ length: 360 / increment }, (_, i) => [-Math.sin(i * increment * rad), -Math.cos(i * increment * rad)])
 const centre = Array.from({ length: 21 }, (_, i) => bearing(i / 2 - lane))
 // Half-degree bins on each side of the lane, within a common 30 degree view.
-const edges = Array.from({ length: 20 }, (_, i) => bearing(14.75 - i / 2))
-type View = SpawnSpot & { ahead: number; flank: number; distance: number }
+const maxTurn = 12
+const outer = 15 + maxTurn
+const edges = Array.from({ length: outer * 4 }, (_, i) => bearing(i / 2 + 0.25 - outer))
+type View = SpawnSpot & { ahead: number; score: number; distance: number }
 
-export type RiftStart = SpawnSpot & { beside: { x: number; z: number }[] }
+export type RiftStart = SpawnSpot & { axis: number; beside: { x: number; z: number }[] }
 
 // The triangular grid has a 7/3 m pitch. Its squared distances are whole
 // multiples of 1/9 m². Recover that integer after rotation and wrapping so
@@ -70,18 +69,23 @@ export function riftLanding(data: TerrainData, sea: number): RiftStart | undefin
     const b = rise(12, d, 0)
     return { b, m: rise(12, d, 1) - b }
   })
-  function width(p: SpawnSpot, dx: number, dz: number, sign: number) {
+  // Count shared half-degree columns once for every possible turn here.
+  function columns(p: SpawnSpot, dx: number, dz: number) {
     const y = p.y - SPAWN_CLEARANCE
-    let count = 0
-    for (const [c, a] of edges) {
-      const u = dx * c - dz * sign * a, v = dz * c + dx * sign * a
+    const prefix = new Uint8Array(edges.length + 1)
+    for (let i = 0; i < edges.length; i++) {
+      const [c, a] = edges[i], u = dx * c + dz * a, v = dz * c - dx * a
+      prefix[i + 1] = prefix[i]
       for (let d = 30; d <= 250; d += 2) {
         if (h(p.x + d * u, p.z + d * v) < ceiling[d].m * y + ceiling[d].b) continue
-        count++
+        prefix[i + 1]++
         break
       }
     }
-    return count
+    return (turn: number) => {
+      const centre = 2 * (outer + turn)
+      return Math.max(prefix[centre - 10] - prefix[centre - 30], prefix[centre + 30] - prefix[centre + 10])
+    }
   }
   function open(x: number, y: number, z: number, dx: number, dz: number) {
     for (const r of stones) {
@@ -142,26 +146,26 @@ export function riftLanding(data: TerrainData, sea: number): RiftStart | undefin
   }
 
   const choices: View[] = []
-  const bends: { x: number; z: number; heading: number }[] = []
-  function consider(x: number, z: number, y: number, distance: number, dx: number, dz: number, survey = true) {
+  function shoulder(x: number, y: number, z: number, dx: number, dz: number, sign: number) {
+    let best = 0
+    for (const [c, a] of shoulders) best = Math.max(best, flank(x, y, z, c * dx + sign * a * dz, c * dz - sign * a * dx))
+    return best
+  }
+  function rank(left: number, right: number, y: number) {
+    // The lower wall matters twice as much. The air thins over a height
+    // of 120 m. Above the low plains charge one degree per four metres.
+    return (left + right + Math.min(left, right)) / 3 - Math.max(0, y - 40) / 4
+  }
+  function consider(x: number, z: number, y: number, distance: number, dx: number, dz: number) {
     if (!paired(x + 40 * dx, z + 40 * dz, dx, dz)) return
-    // An outcrop just beside a 45 degree ray still fills the shoulder of the view.
-    const shoulder = (sign: number) => {
-      let best = 0
-      for (const [c, a] of shoulders) best = Math.max(best, flank(x, y, z, c * dx + sign * a * dz, c * dz - sign * a * dx))
-      return best
-    }
-    const left = shoulder(1)
-    if (left < 16) return
-    const right = shoulder(-1)
-    if (right < 16 || !laneDrives(h, { x, z }, -dx, -dz, arrivalWaterNear.value)) return
+    const left = shoulder(x, y, z, dx, dz, 1)
+    if (left < 20) return
+    const right = shoulder(x, y, z, dx, dz, -1)
+    if (right < 20 || !laneDrives(h, { x, z }, -dx, -dz, arrivalWaterNear.value)) return
     const ahead = length(x, z, dx, dz, 200)
     if (ahead < 40 || ahead + length(x, z, -dx, -dz, 80 - ahead) < 80) return
-    const heading = Math.atan2(-dx, -dz), flankAngle = Math.min(left, right)
-    // A coarse bearing can skim the crest. Refine around these near misses
-    // too, but always require both walls to reach 20 degrees at the final site.
-    if (survey) bends.push({ x, z, heading })
-    if (flankAngle >= 20) choices.push({ x, y: y + SPAWN_CLEARANCE, z, heading, ahead, flank: flankAngle, distance })
+    const score = rank(left, right, y)
+    choices.push({ x, y: y + SPAWN_CLEARANCE, z, heading: Math.atan2(-dx, -dz), ahead, score, distance })
   }
 
   // On ungraded sand the regular spacing of a base can miss level ground by a metre.
@@ -209,11 +213,11 @@ export function riftLanding(data: TerrainData, sea: number): RiftStart | undefin
     return true
   }
 
-  function sample(tile: typeof cuts[number], i: number, j: number) {
+  function sample(tile: typeof cuts[number], i: number, j: number, low: boolean) {
     const distance = Math.hypot(tile.x + i - pad.x, tile.z + j - pad.z)
     if (distance > reach) return
     const x = wrapCoord(tile.x + i, size), z = wrapCoord(tile.z + j, size), y = h(x, z)
-    if (y <= sea + 0.5 || !standsLevel(h, { x, z }, y) || !dry(x, z) || busy.overlaps(x, z, 6.8) || nearCavern(data, x, z, 8)) return
+    if ((y <= 60) !== low || y <= sea + 0.5 || !standsLevel(h, { x, z }, y) || !dry(x, z) || busy.overlaps(x, z, 6.8) || nearCavern(data, x, z, 8)) return
     for (let axes = tile.axes; axes; axes &= axes - 1) {
       const [dx, dz] = directions[31 - Math.clz32(axes & -axes)]
       if (!across(x, z, dx, dz)) continue
@@ -222,86 +226,65 @@ export function riftLanding(data: TerrainData, sea: number): RiftStart | undefin
     }
   }
 
-  // A bend can lie between two coarse headings, or a few metres off the
-  // centre of a level patch. Refine only around stretches with paired walls.
-  function refine(step: number) {
-    choices.length = 0
-    const patches = new Map<number, { x: number; z: number; axes: number }>()
-    for (const p of bends) {
-      const axis = Math.round(p.heading / (7.5 * rad))
-      const mask = 1 << ((axis + 24) % 24)
-      for (let i = -step / 2; i <= step / 2; i += 2) for (let j = -step / 2; j <= step / 2; j += 2) {
-        const x = wrapCoord(p.x + i, size), z = wrapCoord(p.z + j, size), key = x * size + z
-        const patch = patches.get(key)
-        if (patch) patch.axes |= mask
-        else patches.set(key, { x, z, axes: mask })
-      }
+  function clearDrive(p: View, dx: number, dz: number) {
+    if (!laneDrives(h, p, -dx, -dz, 80)) return false
+    for (let d = 2; d <= 80; d += 2) {
+      const x = wrapCoord(p.x + d * dx, size), z = wrapCoord(p.z + d * dz, size)
+      if (!dry(x, z) || busy.overlaps(x, z, 1.5, 0, false) || nearCavern(data, x, z, 2)) return false
     }
-    // Adjacent headings share skyline rays. Check the lane edges and the
-    // middle of each side cheaply before testing every metre of the sightline.
-    const hits = new Int8Array(rays.length)
-    for (const { x, z, axes } of patches.values()) {
-      const distance = Math.hypot(wrapDelta(pad.x, x, size), wrapDelta(pad.z, z, size)), y = h(x, z)
-      if (distance > reach || y <= sea + 0.5 || !standsLevel(h, { x, z }, y) || !dry(x, z)
-        || busy.overlaps(x, z, 6.8) || nearCavern(data, x, z, 8)) continue
-      hits.fill(0)
-      const high = (i: number) => {
-        i = (i + rays.length) % rays.length
-        if (!hits[i]) {
-          const [dx, dz] = rays[i]
-          hits[i] = -1
-          for (let d = 32; d <= 250; d += 4) {
-            if (h(x + d * dx, z + d * dz) < ceiling[d].m * y + ceiling[d].b) continue
-            hits[i] = 1
-            break
-          }
-        }
-        return hits[i] > 0
-      }
-      for (let bits = axes; bits; bits &= bits - 1) {
-        const axis = 31 - Math.clz32(bits & -bits)
-        for (const sign of [0, rays.length / 2]) for (let k = -3; k <= 3; k++) {
-          const i = axis * 6 + sign + k
-          if ((!high(i - 8) && !high(i + 8)) || high(i - 4) || high(i + 4)) continue
-          const [dx, dz] = rays[(i + rays.length) % rays.length]
-          if (paired(x + 40 * dx, z + 40 * dz, dx, dz) && across(x, z, dx, dz)) consider(x, z, y, distance, dx, dz, false)
-        }
-      }
-    }
-    bends.length = 0
+    return true
   }
 
-  let best: RiftStart | undefined, bestWidth = -1
+  function welcome(p: View, heading: number) {
+    return !facesSun({ ...p, heading }, size)
+      && open(p.x, p.y - SPAWN_CLEARANCE, p.z, -Math.sin(heading), -Math.cos(heading))
+      && readArrivalView(s, p.x, p.z, heading, parts, sea, lane).kept
+  }
+
+  // The centreline establishes the width, paired walls, parking and exit.
+  // Turning the buggy must still leave a clear, drivable 80 m in front.
   function choose() {
-    choices.sort((a, b) => b.ahead - a.ahead || b.flank - a.flank || a.distance - b.distance)
+    choices.sort((a, b) => b.score - a.score || b.ahead - a.ahead || a.distance - b.distance)
+    let best: RiftStart | undefined, top = -Infinity, bestWidth = -1
     for (const p of choices) {
+      if (p.score < top - 3) break
       const dx = -Math.sin(p.heading), dz = -Math.cos(p.heading)
-      if (facesSun(p, size)) continue
-      const visible = Math.max(width(p, dx, dz, 1), width(p, dx, dz, -1))
-      if (visible <= bestWidth || !open(p.x, p.y - SPAWN_CLEARANCE, p.z, dx, dz)) continue
-      if (!exit(p.x, p.z, dx, dz) && !exit(p.x, p.z, -dx, -dz)) continue
+      if (!welcome(p, p.heading) || (!exit(p.x, p.z, dx, dz) && !exit(p.x, p.z, -dx, -dz))) continue
       const beside = places(p)
-      if (beside && readArrivalView(s, p.x, p.z, p.heading, parts, sea, lane).kept) {
-        best = { x: p.x, y: p.y, z: p.z, heading: p.heading, beside }
+      if (!beside) continue
+      top = Math.max(top, p.score)
+      const width = columns(p, dx, dz)
+      for (const turn of [0, 2, -2, 4, -4, 6, -6, 8, -8, 10, -10, maxTurn, -maxTurn]) {
+        const heading = p.heading + turn * rad, u = -Math.sin(heading), v = -Math.cos(heading)
+        const visible = width(turn)
+        if (visible <= bestWidth) continue
+        if (turn) {
+          const y = p.y - SPAWN_CLEARANCE
+          const left = shoulder(p.x, y, p.z, u, v, 1), right = shoulder(p.x, y, p.z, u, v, -1)
+          if (Math.min(left, right) < 20 || rank(left, right, y) < top - 3
+            || !clearDrive(p, u, v) || !welcome(p, heading)) continue
+        }
+        best = { x: p.x, y: p.y, z: p.z, heading, axis: p.heading, beside }
         bestWidth = visible
-        if (visible >= 16) return
+        if (visible >= 16) return best
       }
     }
+    return best
   }
 
-  for (const step of [8, 4, 2]) {
-    for (const tile of cuts) {
-      for (let i = -8; i < 8; i += step) for (let j = -8; j < 8; j += step) {
-        if (step < 8 && !(i % (2 * step)) && !(j % (2 * step))) continue
-        sample(tile, i, j)
+  // A high plateau can look excellent in portrait while hiding the low
+  // canyon. Exhaust the low floor search before considering the plateau.
+  for (const low of [true, false]) {
+    for (const step of [8, 4, 2]) {
+      for (const tile of cuts) {
+        for (let i = -8; i < 8; i += step) for (let j = -8; j < 8; j += step) {
+          if (step < 8 && !(i % (2 * step)) && !(j % (2 * step))) continue
+          sample(tile, i, j, low)
+        }
       }
+      const best = choose()
+      if (best) return best
+      choices.length = 0
     }
-    choose()
-    if (bestWidth < 16) {
-      refine(step)
-      choose()
-    }
-    if (best) return best
-    choices.length = 0
   }
 }
