@@ -1,4 +1,4 @@
-import { Fn, If, color, diffuseColor, dot, float, mix, normalView, positionView, positionViewDirection, smoothstep, vec3, vec4 } from 'three/tsl'
+import { Fn, If, color, diffuseColor, dot, float, mix, positionView, positionViewDirection, smoothstep, vec3, vec4 } from 'three/tsl'
 import { fastFractalNoise3, fastNoise3 } from '../../../core/shaderF16'
 import { nightFaceLight, nightGroundBounceTintU, nightUpU, openGroundMinimumRadiance, openGroundMinimumRise, openGroundMinimumShape } from '../caves/skyAccessNodes'
 import { CAVE_MIN_EDGE } from '../caves/skyAccessParams'
@@ -113,10 +113,10 @@ export function graniteSurfaceNodes(p: GroundNode, up: GroundNode, n: GroundNode
       // the eye even while its triangle still projects a small footprint.
       let height: GroundNode = fault.mul(0.071)
       if (!mobile) {
-        // Use the outcrop mesh here. Its lighting normal blends in the hill
-        // and would repeat the ground lookup inside this branch.
-        const facing = (dress ? normalView : n).dot(positionViewDirection)
-        const resolved = smoothstep(0.0035, 0.006, footprint).oneMinus().mul(smoothstep(0.6, 0.88, facing))
+        // The separate outcrop mesh already follows the face. Only the
+        // smooth ground needs the additional grazing angle test.
+        const detail = float(1).sub(smoothstep(0.0035, 0.006, footprint))
+        const resolved = dress ? detail : detail.mul(smoothstep(0.6, 0.88, n.dot(positionViewDirection)))
         height = height.add(grain.mul(0.012).sub(seam.mul(0.073)).mul(resolved))
       }
       const relief: GroundNode = height.mul(float(1).sub(snow.mul(0.84)))
