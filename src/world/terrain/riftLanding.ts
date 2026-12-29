@@ -22,6 +22,9 @@ const directions = Array.from({ length: 24 }, (_, i) => [Math.sin(i * 7.5 * rad)
 const shoulders = [45, 40, 50].map(a => [Math.cos(a * rad), Math.sin(a * rad)])
 const bearing = (degrees: number) => [Math.cos(degrees * rad), Math.sin(degrees * rad)]
 const lane = 5
+// Four angular samples from the centre to either edge of the driving lane.
+const increment = lane / 4
+const rays = Array.from({ length: 360 / increment }, (_, i) => [-Math.sin(i * increment * rad), -Math.cos(i * increment * rad)])
 const centre = Array.from({ length: 21 }, (_, i) => bearing(i / 2 - lane))
 // Half-degree bins on each side of the lane, within a common 30 degree view.
 const edges = Array.from({ length: 20 }, (_, i) => bearing(14.75 - i / 2))
@@ -92,7 +95,7 @@ export function riftLanding(data: TerrainData, sea: number): RiftStart | undefin
   // The two shoulders of the picture must actually rise above the horizon, even with the planet's bend.
   function flank(x: number, y: number, z: number, dx: number, dz: number) {
     let best = 0
-    for (let d = 32; d <= 140; d += 4) {
+    for (let d = 32; d <= 140; d += 2) {
       const height = h(x + d * dx, z + d * dz)
       if (height < y + 0.36 * d) continue
       const k = d / radius
@@ -132,7 +135,8 @@ export function riftLanding(data: TerrainData, sea: number): RiftStart | undefin
   }
 
   const choices: View[] = []
-  function consider(x: number, z: number, y: number, distance: number, dx: number, dz: number) {
+  const bends: { x: number; z: number; heading: number }[] = []
+  function consider(x: number, z: number, y: number, distance: number, dx: number, dz: number, survey = true) {
     if (!paired(x + 40 * dx, z + 40 * dz, dx, dz)) return
     // An outcrop just beside a 45 degree ray still fills the shoulder of the view.
     const shoulder = (sign: number) => {
@@ -141,12 +145,16 @@ export function riftLanding(data: TerrainData, sea: number): RiftStart | undefin
       return best
     }
     const left = shoulder(1)
-    if (left < 20) return
+    if (left < 16) return
     const right = shoulder(-1)
-    if (right < 20 || !laneDrives(h, { x, z }, -dx, -dz, arrivalWaterNear.value)) return
+    if (right < 16 || !laneDrives(h, { x, z }, -dx, -dz, arrivalWaterNear.value)) return
     const ahead = length(x, z, dx, dz, 200)
     if (ahead < 40 || ahead + length(x, z, -dx, -dz, 80 - ahead) < 80) return
-    choices.push({ x, y: y + SPAWN_CLEARANCE, z, heading: Math.atan2(-dx, -dz), ahead, flank: Math.min(left, right), distance })
+    const heading = Math.atan2(-dx, -dz), flankAngle = Math.min(left, right)
+    // A coarse bearing can skim the crest. Refine around these near misses
+    // too, but always require both walls to reach 20 degrees at the final site.
+    if (survey) bends.push({ x, z, heading })
+    if (flankAngle >= 20) choices.push({ x, y: y + SPAWN_CLEARANCE, z, heading, ahead, flank: flankAngle, distance })
   }
 
   // On ungraded sand the regular spacing of a base can miss level ground by a metre.
@@ -210,25 +218,50 @@ export function riftLanding(data: TerrainData, sea: number): RiftStart | undefin
   // A bend can lie between two coarse headings, or a few metres off the
   // centre of a level patch. Refine only around stretches with paired walls.
   function refine(step: number) {
-    const coarse = choices.splice(0)
-    const seen = new Set<number>()
-    for (const p of coarse) {
-      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
-        const x = wrapCoord(p.x + i * step / 2, size), z = wrapCoord(p.z + j * step / 2, size)
-        const distance = Math.hypot(wrapDelta(pad.x, x, size), wrapDelta(pad.z, z, size))
-        const y = h(x, z)
-        if (distance > reach || y <= sea + 0.5 || !standsLevel(h, { x, z }, y) || !dry(x, z)
-          || busy.overlaps(x, z, 6.8) || nearCavern(data, x, z, 8)) continue
-        for (let k = -3; k <= 3; k++) {
-          const index = (Math.round(p.heading / (3.75 * rad)) + k + 96) % 96
-          const key = ((x + size / 2) * size + z + size / 2) * 96 + index
-          if (seen.has(key)) continue
-          seen.add(key)
-          const dx = -Math.sin(index * 3.75 * rad), dz = -Math.cos(index * 3.75 * rad)
-          if (paired(x + 40 * dx, z + 40 * dz, dx, dz) && across(x, z, dx, dz)) consider(x, z, y, distance, dx, dz)
+    choices.length = 0
+    const patches = new Map<number, { x: number; z: number; axes: number }>()
+    for (const p of bends) {
+      const axis = Math.round(p.heading / (7.5 * rad))
+      const mask = 1 << ((axis + 24) % 24)
+      for (let i = -step / 2; i <= step / 2; i += 2) for (let j = -step / 2; j <= step / 2; j += 2) {
+        const x = wrapCoord(p.x + i, size), z = wrapCoord(p.z + j, size), key = x * size + z
+        const patch = patches.get(key)
+        if (patch) patch.axes |= mask
+        else patches.set(key, { x, z, axes: mask })
+      }
+    }
+    // Adjacent headings share skyline rays. Check the lane edges and the
+    // middle of each side cheaply before testing every metre of the sightline.
+    const hits = new Int8Array(rays.length)
+    for (const { x, z, axes } of patches.values()) {
+      const distance = Math.hypot(wrapDelta(pad.x, x, size), wrapDelta(pad.z, z, size)), y = h(x, z)
+      if (distance > reach || y <= sea + 0.5 || !standsLevel(h, { x, z }, y) || !dry(x, z)
+        || busy.overlaps(x, z, 6.8) || nearCavern(data, x, z, 8)) continue
+      hits.fill(0)
+      const high = (i: number) => {
+        i = (i + rays.length) % rays.length
+        if (!hits[i]) {
+          const [dx, dz] = rays[i]
+          hits[i] = -1
+          for (let d = 32; d <= 250; d += 4) {
+            if (h(x + d * dx, z + d * dz) < ceiling[d].m * y + ceiling[d].b) continue
+            hits[i] = 1
+            break
+          }
+        }
+        return hits[i] > 0
+      }
+      for (let bits = axes; bits; bits &= bits - 1) {
+        const axis = 31 - Math.clz32(bits & -bits)
+        for (const sign of [0, rays.length / 2]) for (let k = -3; k <= 3; k++) {
+          const i = axis * 6 + sign + k
+          if ((!high(i - 8) && !high(i + 8)) || high(i - 4) || high(i + 4)) continue
+          const [dx, dz] = rays[(i + rays.length) % rays.length]
+          if (paired(x + 40 * dx, z + 40 * dz, dx, dz) && across(x, z, dx, dz)) consider(x, z, y, distance, dx, dz, false)
         }
       }
     }
+    bends.length = 0
   }
 
   let best: RiftStart | undefined, bestWidth = -1
