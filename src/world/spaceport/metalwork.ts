@@ -12,13 +12,17 @@ function finish(color: number, roughness: number, metalness: number, emissive = 
 
 // Uniform data for the existing fleet palette. Each rigid assembly takes one draw.
 const paints = {
-  steel: finish(0xd3d9dd, .29, .78),
-  satin: finish(0xb5bcc4, .34, .72),
+  steel: finish(0xf5eadc, .205, .91),
+  satin: finish(0xd6c8b9, .32, .69),
   tile: finish(0x252830, .81, .07),
+  slate: finish(0x2c3036, .77, .09),
   coal: finish(0x161c24, .75, .08),
-  iron: finish(0x4d5a68, .51, .56),
-  frame: finish(0x87939c, .42, .51),
+  iron: finish(0x463c39, .48, .48),
+  frame: finish(0xaf5536, .46, .34),
   enamel: finish(0xeee9db, .4, .22),
+  sand: finish(0xad5d3b, .96, .01),
+  stone: finish(0x998275, .85, .04),
+  rib: finish(0x80503d, .51, .35),
   copper: finish(0xe07537, .39, .49),
   window: finish(0x163343, .16, .57, 0x092433),
   warm: finish(0xffd9a0, .35, .12, 0xffb764, 3),
@@ -73,6 +77,28 @@ export class Metalwork {
       bevelThickness: bevel, bevelSize: bevel, bevelSegments: 1 })
     this.append(g, paint, new T.Matrix4().makeTranslation(0, 0, z - thickness / 2 + bevel))
     g.dispose()
+  }
+
+  wheel(x: number, y: number, z: number, segments: number) {
+    const hub = new T.CylinderGeometry(1.18, 1.18, .84, segments)
+    this.append(hub, 'iron', new T.Matrix4().makeRotationZ(Math.PI / 2).setPosition(x, y, z))
+    hub.dispose()
+    const axle = new T.CylinderGeometry(.49, .49, 1.16, segments)
+    this.append(axle, 'copper', new T.Matrix4().makeRotationZ(Math.PI / 2).setPosition(x, y, z))
+    axle.dispose()
+  }
+
+  /** Flat, closely spaced ceramic faces over a continuous dark backing. */
+  tile(angle: number, y: number, radius: number, size: number, dark: boolean) {
+    const base = this.surface.length
+    const n = new T.Vector3(Math.sin(angle), 0, Math.cos(angle))
+    for (let i = 0; i < 6; i++) {
+      const a = i * tau / 6 + tau / 12
+      const dx = Math.cos(a) * size
+      const p = new T.Vector3(n.x * radius + n.z * dx, y + Math.sin(a) * size, n.z * radius - n.x * dx)
+      this.vertex(p, n, dark ? 'tile' : 'slate')
+    }
+    for (let i = 1; i <= 4; i++) this.indices.push(base, base + i, base + i + 1)
   }
 
   /** Follow the profile from bottom to top on the outside, top to bottom inside.

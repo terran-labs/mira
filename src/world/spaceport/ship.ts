@@ -10,8 +10,26 @@ export function buildShip(detail: Detail) {
     : [[4.5, 33], [4.46, 36], [4.29, 39], [3.98, 41.5], [3.46, 43.9],
       [2.82, 46], [2.15, 47.55], [1.42, 48.8], [.78, 49.6], [.4, 49.9], [0, 50]]
   const edge = tau * .3125
-  m.turn('tile', [[4.5, 1], ...nose], n * 3 / 8, edge, tau - 2 * edge)
-  m.turn('steel', [[4.5, 1], ...nose], n * 5 / 8, -edge, 2 * edge)
+  m.turn(near ? 'coal' : 'tile', [[4.5, 1], ...nose], n * 3 / 8, edge, tau - 2 * edge)
+  const barrel: [number, number][] = [[4.5, 1]]
+  // Shallow relief rocks the reflected horizon at each weld without breaking the skin.
+  if (!far) {
+    for (let i = 1; i < 18; i++) {
+      const y = 1 + 1.8 * i
+      barrel.push([4.5, y - .12], [4.513, y], [4.5, y + .12])
+      if (near) barrel.push([4.5, y + .72])
+    }
+  }
+  m.turn('steel', [...barrel, ...nose], n * 5 / 8, -edge, 2 * edge)
+  if (near) {
+    const step = .49
+    for (let row = 0; row < 74; row++) {
+      for (let col = 0; col < 21; col++) {
+        const angle = Math.PI + (col - 10.25 + .5 * (row % 2)) * step / 4.5
+        m.tile(angle, 1.35 + row * step * Math.sqrt(3) / 2, 4.51, .274, (row * 13 + col * 17) % 11 < 8)
+      }
+    }
+  }
   m.turn('iron', [[0, 1.35], [4.25, 1.35], [4.5, 1]], n)
   for (const side of [-1, 1]) {
     const bevel = near ? .09 : 0
@@ -21,7 +39,32 @@ export function buildShip(detail: Detail) {
       .map(([x, y]) => [x * side, y]), .84, .54, bevel)
     m.beam('iron', [side * 4.5, 1.55, 0], [side * 4.5, 15.3, 0], .77, .95)
     m.beam('iron', [side * 4.39, 37, .84], [side * 3.12, 45.1, .84], .6, .78)
+    if (!far) {
+      // Refractory backs, outboard seams and split hinge sleeves.
+      m.plate('tile', [[4.38, 1.74], [8.6, 1.74], [8.41, 6.22], [4.98, 14.93], [4.38, 14.93]]
+        .map(([x, y]) => [x * side, y]), -.343, .044, 0)
+      m.plate('tile', [[4.1, 37.5], [7.13, 37.5], [6.98, 39.52], [3.32, 44.9], [3.1, 44.9]]
+        .map(([x, y]) => [x * side, y]), .552, .046, 0)
+      for (let i = 0; i < 5; i++) {
+        m.box('steel', [side * 4.5, 2.8 + i * 2.72, 0], [.92, 2.12, 1.11])
+        m.beam('satin', [side * (4.38 - i * .25), 37.2 + i * 1.56, .84],
+          [side * (4.2 - i * .25), 38.36 + i * 1.56, .84], .73, .91)
+      }
+      m.beam('iron', [side * 8.45, 6.29, 0], [side * 5, 15, 0], .2, .74)
+      m.box('ice', [side * 8.61, 2.47, 0], [.17, .92, .69])
+      m.box('iron', [side * 4.49, PIN + .47, 0], [.55, 2.38, 1.55])
+      m.box('satin', [side * 4.01, 17.8, 1.99], [.28, 31.8, .29])
+    }
     m.box('iron', [side * 5.1, PIN + .36, 0], [2.2, .72, 1.22])
+  }
+  if (!far) {
+    for (const y of [1.3, 15.4, 33.35]) m.turn('satin', [[4.53, y], [4.53, y + .19]], n * 5 / 8, -edge, edge * 2)
+    // A wrap of recessed observation ports below the nose.
+    for (let i = -5; i <= 5; i++) {
+      const a = i * .195
+      m.turn('window', [[4.46, 36.75], [4.415, 37.54]], 4, a - .077, .154)
+      m.turn('warm', [[4.465, 36.8], [4.46, 36.9]], 4, a - .063, .126)
+    }
   }
   // Three wide expansion bells alternate with three shorter, inboard bells.
   for (let i = 0; i < 6; i++) {

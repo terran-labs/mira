@@ -3,7 +3,7 @@
 export const PIN = 35
 export const STAND = 9
 export const CATCH = 16
-export const HINGE_Z = -14
+export const HINGE_Z = -13.2
 export const HINGE_X = 5.6
 
 function ease(t: number, start: number, end: number) {
