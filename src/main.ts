@@ -18,7 +18,7 @@ import { PhysicsGate } from './core/physicsGate'
 import { initPhysics, RAPIER } from './core/physics'
 import { initializeFrozenResources } from './core/frozenResources'
 import { ResumeSession, RESUME_KEY } from './core/resume'
-import { applyStartWorld, refuseNewerLink } from './core/startWorld'
+import { applyStartWorld, isDirectSeededPlanetLink, refuseNewerLink } from './core/startWorld'
 import { createWorldEntry, freshVehicle, headingOf, seatAfterRebuild, settleAfterReshape, worldIdentity } from './core/worldEntry'
 import { applyPlanet, currentPlanet, currentWorldName, encodeWorld, freshAlpineWorldCode, randomSeed } from './world/planets'
 import { ALPINE_SIERRA_SETTINGS } from '../shared/alpineSierra'
@@ -292,8 +292,9 @@ async function main(): Promise<void> {
   setScatterKeepOutSource(() => keepOutFor(buildKey(), roomHumans(), roomBuild))
   // The world to open is known: have the terrain worker generate its ground while the renderer and
   // physics start, and build the rest behind the lobby a piece at a time (#866).
-  // A reload into a saved world and ?autoplay=1 enter as soon as they can: nobody uses the lobby.
-  const straightIn = Boolean(saved || recoveredRoom || query.has('autoplay'))
+  // A reload into a saved world, ?autoplay=1, or a direct ?planet=<id>&seed=<n> link (without ?room=, #1589)
+  // enters straight into that exact world without stopping at the generic planet lobby.
+  const straightIn = Boolean(saved || recoveredRoom || query.has('autoplay') || isDirectSeededPlanetLink(query))
   const firstWorld = new FirstWorld(straightIn && !localView && !query.has('forge'))
   if (firstWorld.standstill) bootLoading?.keep(firstWorld.standstill)
   // Keep the original entry/resume URL until all startup consumers have read it.
@@ -358,7 +359,7 @@ async function main(): Promise<void> {
   shell.hasWorldToResume = Boolean(saved)
   shell.linkGuest = recipe => linkStart.says(recipe)
   // A visit that goes straight into a world has no lobby to open the card in.
-  if (!saved && !localView && !showUpdates && !query.has('autoplay') && !query.has('forge')) shell.linkCard = linkStart.card
+  if (!straightIn && !localView && !showUpdates && !query.has('forge')) shell.linkCard = linkStart.card
   const pause = new PauseState()
   let forgeCovered = false
   shell.onForgeCover = covered => {
@@ -1514,7 +1515,7 @@ async function main(): Promise<void> {
   // The world can be entered now: an entry asked for while it was being built is made here, at
   // the point where ?autoplay=1 has always started (its timing unchanged).
   lobby.ready()
-  if (!forgeVisit && !localView && (saved || recoveredRoom || query.has('autoplay')) && !shell.playing && !shell.transitioning) shell.play(false, true)
+  if (!forgeVisit && !localView && straightIn && !shell.playing && !shell.transitioning) shell.play(false, true)
 
   const panel = new ParamPanel()
   shell.setParamPanel(panel)
