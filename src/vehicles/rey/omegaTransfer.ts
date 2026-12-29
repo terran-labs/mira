@@ -26,9 +26,13 @@ type Beat = {
   rightHand: Point
 }
 
-const DURATION = 1.85
+export const OMEGA_TRANSFER_SECONDS = 2.82
+const DURATION = OMEGA_TRANSFER_SECONDS
 const MIN_TRANSFER_UP = .94
-const STEP_X = -1.81, STEP_Z = -.24
+// Stand behind the latch's arc, then step into the wedge between door and seat.
+const STEP_X = -1.71, STEP_Z = .36
+const LEFT_MARK = [-1.64, .215], RIGHT_MARK = [-1.78, .505]
+const APPROACH = [-1.42, .045], SUPPORT = [-1.53, .185]
 const LANDING_SETTLE_SECONDS = .2
 const EXIT_WALK_SECONDS = 1
 const EXIT_JOIN_SECONDS = .32
@@ -48,27 +52,33 @@ const HEEL: Point = [-.32, -.49, -.14]
 const WHEEL_LEFT: Point = [-.62, .36, -.16]
 const WHEEL_RIGHT: Point = [-.28, .36, -.16]
 
-function transferBeats(groundLeft: number, groundRight: number): readonly Beat[] {
-  const leftGround: Point = [STEP_X, groundLeft, -.39]
-  const rightGround: Point = [STEP_X, groundRight, -.12]
-  const ground = (groundLeft + groundRight) / 2
+function transferBeats(leftGround: Point, rightGround: Point, approach: Point, support: Point): readonly Beat[] {
+  const ground = (leftGround[1] + rightGround[1]) / 2
   return [
-    { time: 0, hips: [STEP_X, ground + .84, STEP_Z], yaw: -1.35, duck: .04,
-      leftBoot: leftGround, rightBoot: rightGround, leftHand: [-1.7, ground + .81, -.54], rightHand: [-1.7, ground + .83, .02] },
-    { time: .33, hips: [STEP_X, ground + .78, -.21], yaw: -1.5, duck: .19,
-      leftBoot: leftGround, rightBoot: rightGround, leftHand: [-1.37, ground + 1.13, -.44], rightHand: [-1.53, ground + .92, .04] },
-    { time: .62, hips: [-1.43, ground + .69, -.24], yaw: -1.56, duck: .42,
-      leftBoot: ROCKER, rightBoot: rightGround, leftHand: [-.96, .29, -.66], rightHand: JAMB },
-    { time: .85, hips: [-1.13, -.07, -.25], yaw: -Math.PI / 2, duck: .46,
+    { time: 0, hips: [STEP_X, ground + .84, STEP_Z], yaw: -.45, duck: .04,
+      leftBoot: leftGround, rightBoot: rightGround, leftHand: [-1.83, ground + .81, .16], rightHand: [-1.45, ground + .83, .46] },
+    { time: .28, hips: [-1.51, ground + .79, .29], yaw: -1.20, duck: .31,
+      leftBoot: leftGround, rightBoot: rightGround, leftHand: [-1.04, .145, -.05], rightHand: [-1.28, ground + .83, .50] },
+    { time: .54, hips: [-1.74, ground + .79, .33], yaw: -.95, duck: .18,
+      leftBoot: leftGround, rightBoot: rightGround, leftHand: [-1.91, .15, -.15], rightHand: [-1.49, ground + .86, .38] },
+    { time: .83, hips: [-1.65, ground + .76, .26], yaw: -1.18, duck: .26,
+      leftBoot: approach, rightBoot: rightGround, leftHand: [-1.77, .22, -.18], rightHand: [-1.25, .17, .27] },
+    { time: 1.04, hips: [-1.47, support[1] + .75, .115], yaw: -1.37, duck: .34,
+      leftBoot: approach, rightBoot: support, leftHand: [-1.50, .26, -.20], rightHand: [-.96, .32, .18] },
+    { time: 1.25, hips: [-1.39, support[1] + .69, -.048], yaw: -1.51, duck: .42,
+      leftBoot: ROCKER, rightBoot: support, leftHand: [-1.17, .29, -.40], rightHand: JAMB },
+    { time: 1.48, hips: [-1.13, -.07, -.25], yaw: -Math.PI / 2, duck: .46,
       leftBoot: ROCKER, rightBoot: TRAILING, leftHand: [-.72, .31, -.44], rightHand: JAMB },
     // Lead with the hips once the head clears the rail. Sitting back before
     // squaring the shoulders keeps the neck and chin behind the steering rim.
-    { time: 1.05, hips: [-.935, -.075, -.235], yaw: -1.53, duck: .14,
+    { time: 1.68, hips: [-.935, -.075, -.235], yaw: -1.53, duck: .14,
       leftBoot: INSIDE, rightBoot: TRAILING, leftHand: WHEEL_LEFT, rightHand: JAMB },
-    { time: 1.28, hips: [-.46, -.09, -.22], yaw: -1.57, duck: -.47,
+    { time: 1.91, hips: [-.46, -.09, -.22], yaw: -1.57, duck: -.47,
       leftBoot: FLOOR_LEFT, rightBoot: HEEL, leftHand: WHEEL_LEFT, rightHand: [-.41, .27, -.12] },
-    { time: 1.48, hips: OMEGA_SEAT, yaw: 0, duck: .08,
-      leftBoot: FLOOR_LEFT, rightBoot: FLOOR_RIGHT, leftHand: WHEEL_LEFT, rightHand: WHEEL_RIGHT },
+    { time: 2.11, hips: OMEGA_SEAT, yaw: 0, duck: .08,
+      leftBoot: FLOOR_LEFT, rightBoot: FLOOR_RIGHT, leftHand: [-.90, .21, -.12], rightHand: WHEEL_RIGHT },
+    { time: 2.34, hips: OMEGA_SEAT, yaw: 0, duck: .1,
+      leftBoot: FLOOR_LEFT, rightBoot: FLOOR_RIGHT, leftHand: [-1.06, .16, -.1], rightHand: WHEEL_RIGHT },
     { time: DURATION, hips: OMEGA_SEAT, yaw: 0, duck: 0,
       leftBoot: FLOOR_LEFT, rightBoot: FLOOR_RIGHT, leftHand: WHEEL_LEFT, rightHand: WHEEL_RIGHT },
   ]
@@ -104,7 +114,7 @@ export function boardingPosition(pose: PlayerSwapPose, rotation: T.Quaternion, e
   if (entering && terrain.normalAt && !(terrain.normalAt(truck.x, truck.z, new T.Vector3()).y > MIN_TRANSFER_UP)) return null
   const sole = new T.Vector3()
   let last = entering ? start : ground
-  for (const [x, z] of [[STEP_X, -.39], [STEP_X, -.12]]) {
+  for (const [x, z] of [LEFT_MARK, RIGHT_MARK, APPROACH, SUPPORT]) {
     sole.set(x, 0, z).applyQuaternion(rotation).add(truck)
     const floor = boardingGround(terrain, sole.x, origin.y, sole.z)
     if (!Number.isFinite(floor) || Math.abs(floor - last) > .18) return null
@@ -148,6 +158,9 @@ export class OmegaTransfer {
   private readonly livePosition = new T.Vector3()
   private readonly liveFacing = new T.Quaternion()
   private readonly soleOffset = new T.Vector3()
+  private readonly normal = new T.Vector3()
+  private readonly contact = new T.Vector3()
+  private readonly groundRotation = new T.Quaternion()
   private readonly bootRotation = new T.Quaternion()
   private capeGather = 0
   private tailDeflection = 0
@@ -394,10 +407,13 @@ export class OmegaTransfer {
   }
 
   private sampleGround(requireReach: boolean): boolean {
-    const left = this.groundAt(STEP_X, -.39), right = this.groundAt(STEP_X, -.12)
-    if (!Number.isFinite(left + right) || Math.abs(left - right) > .18) return false
-    if (requireReach && (Math.min(left, right) < -1.62 || Math.max(left, right) > -.55)) return false
-    this.poses = transferBeats(left, right)
+    const mark = ([x, z]: number[]): Point => [x, this.groundAt(x, z), z]
+    const left = mark(LEFT_MARK), right = mark(RIGHT_MARK), approach = mark(APPROACH), support = mark(SUPPORT)
+    const heights = [left[1], right[1], approach[1], support[1]]
+    const low = Math.min(...heights), high = Math.max(...heights)
+    if (!Number.isFinite(low + high) || high - low > .24) return false
+    if (requireReach && (low < -1.62 || high > -.55)) return false
+    this.poses = transferBeats(left, right, approach, support)
     return true
   }
 
@@ -420,27 +436,43 @@ export class OmegaTransfer {
     const duck = T.MathUtils.lerp(from.duck, to.duck, t)
     // The shoulders tip toward the seat first. Leave the pelvis side-on
     // until the tail has passed the rear jamb, then unwind into the seat.
-    const lean = .50 * T.MathUtils.smoothstep(time, 1.05, 1.28) * (1 - T.MathUtils.smoothstep(time, 1.28, 1.48))
-    rig.torso.rotation.set(-duck, 0, -lean)
-    rig.head.rotation.set(.18 * duck, 0, .65 * lean)
-    const open = T.MathUtils.smoothstep(time, 0, .37) * (1 - T.MathUtils.smoothstep(time, 1.48, DURATION))
+    const ease = T.MathUtils.smoothstep
+    const pulse = (start: number, peak: number, end: number) => ease(time, start, peak) * (1 - ease(time, peak, end))
+    const lean = .50 * pulse(1.68, 1.91, 2.11)
+    const reach = pulse(2.07, 2.31, 2.65)
+    const weight = pulse(.56, .83, 1.04) - pulse(.83, 1.04, 1.29)
+    const look = pulse(0, .29, .76) - pulse(.78, 1.18, 1.46) + pulse(2.05, 2.38, 2.73)
+    rig.pelvis.rotation.z = .045 * weight
+    rig.torso.rotation.set(-duck, .14 * weight + .17 * reach, -lean - .1 * weight + .33 * reach)
+    rig.head.rotation.set(.18 * duck - .13 * pulse(.55, .94, 1.39), .33 * look, .65 * lean - .2 * reach)
+    // Take the handle before unlatching. Ease onto the check strap, hold
+    // through the trailing heel, then take up the last degrees at the latch.
+    const open = ease(time, .28, .69) * (1 - ease(time, 2.18, 2.62))
     this.omega.craft.setDriverDoor(open)
 
-    this.pole.set(-.2, 0, -1)
+    const seated = ease(time, 1.68, 2.11)
+    this.pole.set(-.2 * (1 - seated), 0, -1)
     this.foot(rig.leftLeg, from.leftBoot, to.leftBoot, t)
-    this.pole.set(.18, 0, -1)
+    this.pole.set(.18 * (1 - seated), 0, -1)
     this.foot(rig.rightLeg, from.rightBoot, to.rightBoot, t)
-    const seated = T.MathUtils.smoothstep(time, 1.05, 1.48)
     this.target(from.leftHand, to.leftHand, t)
+    const exterior = ease(time, .06, .28) * (1 - ease(time, .43, .59))
+    const interior = ease(time, 2.12, 2.33) * (1 - ease(time, 2.63, 2.8))
+    const door = this.omega.craft.driverDoorMatrix
+    if (door && (exterior || interior)) {
+      if (exterior) this.contact.set(-1.045, .145, -.05)
+      else this.contact.set(-.675, .17, -.13)
+      this.point.lerp(truck.localToWorld(this.contact.applyMatrix4(door)), exterior + interior)
+    }
     this.ik.solve(rig.leftArm.shoulder, rig.leftArm.elbow, this.point, elbowPole(this.pole, -1, seated), ELBOW_TO_PALM)
     this.target(from.rightHand, to.rightHand, t)
     this.ik.solve(rig.rightArm.shoulder, rig.rightArm.elbow, this.point, elbowPole(this.pole, 1, seated), ELBOW_TO_PALM)
     // Fold the cape against the spine. Trail the tail through the opening
     // above the rear heel, then curl it beside the seat before the door shuts.
-    this.capeGather = T.MathUtils.smoothstep(time, .34, .82)
-    this.tailDeflection = 1.32 * T.MathUtils.smoothstep(time, 1.17, 1.32)
-    this.tailLift = (1.6 * T.MathUtils.smoothstep(time, .57, .97) + .4 * T.MathUtils.smoothstep(time, 1.05, 1.2))
-      * (1 - T.MathUtils.smoothstep(time, 1.30, 1.46))
+    this.capeGather = ease(time, .93, 1.45)
+    this.tailDeflection = 1.32 * ease(time, 1.80, 1.95)
+    this.tailLift = (1.6 * ease(time, 1.20, 1.60) + .4 * ease(time, 1.68, 1.83))
+      * (1 - ease(time, 1.93, 2.09))
     if (this.entering && this.effect && time < .25) {
       // Turn toward the step while reaching for the ledge. At first contact
       // the IK pose owns both hands and the planted foot completely.
@@ -449,8 +481,8 @@ export class OmegaTransfer {
       rig.object.quaternion.slerp(this.liveFacing, rest)
       for (const { joint, rotation } of this.joints) joint.quaternion.slerp(rotation, rest)
     }
-    const holdSill = T.MathUtils.smoothstep(time, .35, .62) * (1 - seated)
-    rig.syncPose(dt, this.capeGather, this.tailDeflection, 0, Math.max(seated, holdSill * .65), this.tailLift)
+    const holdSill = ease(time, .98, 1.25) * (1 - seated)
+    rig.syncPose(dt, this.capeGather, this.tailDeflection, -look, Math.max(exterior, seated, holdSill * .65), this.tailLift, seated)
   }
 
   private target(from: Point, to: Point, blend: number, lift = 0): void {
@@ -467,6 +499,23 @@ export class OmegaTransfer {
     const swing = from === to ? 0 : (crossing || from === HEEL ? .045 : .16) * Math.sin(Math.PI * reach)
     this.target(from, to, reach, swing)
     this.bootRotation.copy(this.rig.object.quaternion)
+    // The chassis may still be pitched or settling. Match the terrain
+    // under the actual sole and release the ankle as the foot lifts.
+    const onGround = (p: Point) => p[0] < -1.3
+    const plant = from === to ? Number(onGround(from))
+      : (onGround(from) ? 1 - T.MathUtils.smoothstep(reach, 0, .35) : 0)
+        + (onGround(to) ? T.MathUtils.smoothstep(reach, .65, 1) : 0)
+    if (plant) {
+      const { x, z } = this.point
+      const ground = dryGround(this.terrain, x, z)
+      if (Number.isFinite(ground)) this.point.y += Math.max(0, ground - this.point.y) + (from === to ? Math.min(0, ground - this.point.y) : 0)
+      const normal = this.terrain.normalAt?.(x, z, this.normal) ?? UP
+      if (normal.y > .7) {
+        this.soleOffset.copy(UP).applyQuaternion(this.bootRotation)
+        this.groundRotation.setFromUnitVectors(this.soleOffset, normal).multiply(this.bootRotation)
+        this.bootRotation.slerp(this.groundRotation, plant)
+      }
+    }
     this.point.add(this.soleOffset.copy(SOLE_TO_ANKLE).applyQuaternion(this.bootRotation))
     this.ik.solve(leg.hip, leg.knee, this.point, this.pole, leg.ankle.position.length())
     leg.knee.getWorldQuaternion(this.inverse).invert()

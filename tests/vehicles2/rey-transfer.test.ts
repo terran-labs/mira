@@ -10,7 +10,7 @@ import { glassX } from '../../src/vehicles/omega/stockTrim'
 import { VEHICLE_KINDS } from '../../src/vehicles'
 import { PlayerSlot } from '../../src/vehicles/PlayerSlot'
 import { Rey } from '../../src/vehicles/rey/Rey'
-import { canTransfer } from '../../src/vehicles/rey/omegaTransfer'
+import { canTransfer, OMEGA_TRANSFER_SECONDS } from '../../src/vehicles/rey/omegaTransfer'
 import { capturePlayerSwap, createVehicleSwapper } from '../../src/vehicles/swap'
 import { harness } from './harness'
 
@@ -72,14 +72,14 @@ describe('local Rey / Omega transfer', () => {
       expect(rey.rig.object.position).toEqual(start)
       omega.wheelsGrounded = 4
       for (let i = 0; i < 4; i++) frame(.05)
-      frame(.85)
+      frame(1.48)
       expect(rey.rig.object.position.distanceTo(start)).toBeGreaterThan(.1)
       const sole = omega.object.worldToLocal(rey.rig.leftLeg.ankle.localToWorld(new T.Vector3(0, -.109, -.039)))
       const palm = omega.object.worldToLocal(rey.rig.rightArm.elbow.localToWorld(new T.Vector3(0, -.263, -.003)))
       expect(sole.distanceTo(new T.Vector3(-1.06, -.502, -.346))).toBeLessThan(.025)
       expect(palm.distanceTo(new T.Vector3(-.89, .40, .145))).toBeLessThan(.035)
       expect(omega.craft.driverDoorMatrix!.elements[8]).toBeLessThan(-.8)
-      frame(1.5)
+      frame(OMEGA_TRANSFER_SECONDS)
       expect(omega.craft.driverDoorMatrix!.equals(new T.Matrix4())).toBe(true)
       expect(rey.rig.object.parent).toBe(rey.object)
       expect(omega.craft.driver.object.visible).toBe(true)
@@ -100,7 +100,7 @@ describe('local Rey / Omega transfer', () => {
 
       frame(.50)
       expect(rey.rig.object.parent).toBe(game.scene)
-      frame(1.5)
+      frame(OMEGA_TRANSFER_SECONDS)
       expect(omega.object.parent).toBeNull()
       expect(omega.craft.driver.object.visible).toBe(true)
       expect(rey.rig.object.parent).toBe(game.scene)
@@ -244,11 +244,12 @@ describe('local Rey / Omega transfer', () => {
         findings[direction].set(group, { count: 1, lastStep: step, minClip: clip, maxClip: clip, witness: `${sample}: ${detail()}` })
       }
       const coordinates = (point: T.Vector3) => point.toArray().map(value => Number(value.toFixed(4)))
+      const steps = Math.ceil(OMEGA_TRANSFER_SECONDS / FIXED_DT) - 1
       const sweep = (direction: Direction) => {
-        for (let i = 0; i < 90; i++) {
+        for (let i = 0; i < steps; i++) {
           frame(FIXED_DT)
           const elapsed = (i + 1) * FIXED_DT
-          const climbTime = direction === 'entry' ? elapsed : 1.85 - elapsed
+          const climbTime = direction === 'entry' ? elapsed : OMEGA_TRANSFER_SECONDS - elapsed
           const fail = (group: Group, detail: () => string) => record(direction, group, i + 1, climbTime, detail)
           if (rey.rig.object.parent !== game.scene) {
             fail('transfer ended early', () => 'rider detached before the sweep finished')
@@ -259,6 +260,10 @@ describe('local Rey / Omega transfer', () => {
           truckInverse.copy(omega.object.matrixWorld).invert()
 
           rey.rig.object.updateMatrixWorld(true)
+          for (const joint of [rey.rig.pelvis, rey.rig.head, rey.rig.leftLeg.ankle, rey.rig.rightLeg.ankle,
+            rey.rig.leftArm.elbow, rey.rig.rightArm.elbow]) {
+            if (!joint.matrixWorld.elements.every(Number.isFinite)) throw Error(direction + ' ' + joint.name + ' at ' + elapsed)
+          }
           const toDoor = omega.craft.driverDoorMatrix!.clone().invert().multiply(truckInverse)
           for (const boot of boots) {
             poseBoot(boot)
@@ -344,7 +349,7 @@ describe('local Rey / Omega transfer', () => {
         }
         const lines = [
           'Affected poses and clip ranges per guard. Each contact class is counted independently.',
-          `Contact | Entry (${checked.entry}/90 poses) | Exit (${checked.exit}/90 poses)`,
+          `Contact | Entry (${checked.entry}/${steps} poses) | Exit (${checked.exit}/${steps} poses)`,
           ...groups.map(group => `${group} | ${stats(findings.entry.get(group))} | ${group === 'seated driver handoff' ? 'n/a' : stats(findings.exit.get(group))}`),
           'First witness per affected group',
         ]
@@ -412,7 +417,7 @@ describe('local Rey / Omega transfer', () => {
 
       frame(.49)
       expect(rey.rig.object.position.distanceTo(start)).toBeGreaterThan(.1)
-      frame(1.5)
+      frame(OMEGA_TRANSFER_SECONDS)
       expect(rey.rig.object.parent).toBe(rey.object)
       expect(omega.craft.driver.object.visible).toBe(true)
     } finally { materialize.dispose(); dispose() }

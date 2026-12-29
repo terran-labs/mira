@@ -25,6 +25,7 @@ export class ReyDriver {
   private readonly inverse = new T.Quaternion()
   private readonly facing = new T.Quaternion()
   private lean = 0
+  private breath = 0
   private readonly cloth: T.Object3D | undefined
   private clothWaits = false
 
@@ -56,8 +57,12 @@ export class ReyDriver {
       this.cloth.visible = !waits
     }
     if (!this.object.visible) return
-    this.rig.torso.rotation.set(this.lean, 0, -.04 * turn)
-    this.head.rotation.set(-.5 * this.lean, this.pose.head, 0)
+    // Follow the filtered wheel angle so an input reversal cannot snap
+    // the shoulders. Let the chest move subtly under a steady sight line.
+    this.breath = (this.breath + step * 1.55) % (2 * Math.PI)
+    const pitch = this.lean + .012 * Math.sin(this.breath)
+    this.rig.torso.rotation.set(pitch, .045 * this.pose.wheel, .036 * this.pose.wheel)
+    this.head.rotation.set(-.5 * pitch, this.pose.head - .045 * this.pose.wheel, -.018 * this.pose.wheel)
     this.object.getWorldQuaternion(this.facing)
     for (const side of [-1, 1]) {
       const arm = side < 0 ? this.rig.leftArm : this.rig.rightArm

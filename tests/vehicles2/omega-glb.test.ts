@@ -481,7 +481,7 @@ describe('Omega sculpted meshes mounted', () => {
             point.fromBufferAttribute(moving.attributes.position, i)
             if (point.z > 1.5) break
             normal.fromBufferAttribute(moving.attributes.normal, i)
-            const front = point.z < .16
+            const front = point.z < .22
             if (front && point.x < 0) {
               point.applyMatrix4(inverse)
               normal.transformDirection(inverse)
