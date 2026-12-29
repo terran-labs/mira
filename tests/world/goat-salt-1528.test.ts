@@ -1,5 +1,7 @@
 import { expect, it } from 'vitest'
-import { Raycaster, Vector3 } from 'three/webgpu'
+import { PerspectiveCamera, Raycaster, Scene, Vector3 } from 'three/webgpu'
+import type { Game } from '../../src/core/Game'
+import { createMountainGoats } from '../../src/world/creatures/worldFauna/goats'
 import { goatBands, goatLinger, goatMineral, goatPace, goatScurry } from '../../shared/faunaParams'
 import { BUGGY_EYE, BUGGY_REST } from '../../src/core/chaseStand'
 import { drain } from '../../src/core/sliced'
@@ -76,4 +78,31 @@ it('the same four turns fit the existing pause and yield to a parked vehicle', (
       for (const foot of pose.feet) expect(foot.y).toBeCloseTo(site.rock.height(foot.x, foot.z))
     }
   }
+
+  // Join with a hole already cut across the stop, undo it, then cut it again.
+  const heights = data.heights.slice()
+  const cell = (p: number) => Math.round((p + data.size / 2) / data.cell)
+  const r = Math.ceil(5 / data.cell)
+  for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) {
+    heights[(cell(site.z) + j) * data.resolution + cell(site.x) + i] -= 2
+  }
+  const cut = { ...data, made: data, heights }
+  const game = { scene: new Scene(), camera: new PerspectiveCamera(), isPaused: false } as unknown as Game
+  game.camera.position.set(site.park.x, eye, site.park.z)
+  const ctx = { game, data: cut, sampler: new HeightSampler(cut), clear, asMade: { clear }, liquidHeightAt: () => -Infinity }
+  const goats = createMountainGoats(ctx)
+  try {
+    expect(goats.bands().plan.groups).toHaveLength(plan.groups.length - 1)
+    ctx.sampler.data = data
+    goats.reseat!({ ...ctx, data })
+    goats.update(1)
+    const restored = goats.mineral(goats.bands().plan.groups[0])!
+    expect(restored.rock.y).toBeCloseTo(site.rock.y)
+    const stone = game.scene.getObjectByName('Goat mineral seam')!
+    expect(stone.visible && stone.parent!.visible).toBe(true)
+    ctx.sampler.data = cut
+    goats.reseat!(ctx)
+    goats.update(2)
+    expect(stone.visible && stone.parent!.visible).toBe(false)
+  } finally { goats.dispose() }
 }, 30000)

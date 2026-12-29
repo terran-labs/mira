@@ -46,7 +46,7 @@ import { FaunaBatch, type ShieldEllipsoid } from './batch'
 import type { DeerLook } from './deer'
 import { GOAT_MEMBERS, goatLedgesOf, goatPlanSteps, highLedgesOf, type GoatBands, type GoatTuning } from './goatHabitat'
 import { rankedHome } from '../returnHome'
-import { allOf, laidHomes, type Grounds, type HomeRecipe } from '../home'
+import { allOf, asItWasMade, laidHomes, type Grounds, type HomeRecipe } from '../home'
 import { ALPINE_FAUNA_RECIPE, type WorldFaunaContext } from './index'
 import { sculptGoat } from './mountainGoat'
 import { joint, materials, randomStream, type Ground } from './sculpt'
@@ -213,6 +213,14 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
   const shadeMaterial = footShade(mobile)
   const flock: Goat[] = []
   const sites = new Map<CreatureGroup, SaltVisit>()
+  // A player can join while a ledge is dug away, then see it restored. Prepare
+  // the seam against the same original surface as the circuit in laidHomes.
+  function laySeams() {
+    const made = asItWasMade(ctx)
+    return saltPlaces(made === ctx ? ctx : {
+      ...made, unbuilt: undefined, liquidHeightAt: made.stillWater ?? made.liquidHeightAt,
+    }, places.groups, sites)
+  }
   const stone = mineralMesh()
   top.add(stone)
   let seated: SaltVisit | undefined
@@ -260,7 +268,7 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
     markStaticCurveTree(top)
     yield
 
-    yield* saltPlaces(ctx, places.groups, sites)
+    yield* laySeams()
     yield* buggyDeckSteps()
     yield
 
@@ -399,7 +407,7 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
       places = homesFor(drain(laidHomes(ctx, goatHome(tuning)))!)
       bands = places.here()
       sites.clear()
-      drain(saltPlaces(ctx, places.groups, sites))
+      drain(laySeams())
       band = -1
     }
     let returned = false
