@@ -26,7 +26,10 @@ interface EntryPage {
 export class EntryWorld {
   /** Until the first entry, on a plain first visit. */
   firstVisit?: FirstVisit
-  /** The player's own room, drawn once: the tap connects to it and the entry joins it. */
+  /**
+   * The player's own room, drawn once: the tap connects to it and the entry joins it. Once is enough
+   * only because nothing asks after the page's first join; a second own world would need a new name.
+   */
   private own?: string
 
   constructor(private readonly page: EntryPage) { this.firstVisit = page.firstVisit }
