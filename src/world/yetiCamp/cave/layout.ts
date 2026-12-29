@@ -231,3 +231,7 @@ export function approachPosts(cavern: CavernPlacement) {
     sideSign, li, s: startS * remaining, t: startT * remaining - sideSign * halfWidth,
   })))
 }
+
+/** What the village takes from its cave, by value: all but the ground round it, which nobody in here reads (cavernShape.ts groundBefore).
+ * A brush by the fire changes that ground, and the village stays as it is (keepsakes.ts, #1504). */
+export const caveAlone = (cavern: CavernPlacement) => ({ ...cavern, ground: undefined })

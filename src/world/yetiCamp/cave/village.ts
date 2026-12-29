@@ -9,7 +9,7 @@ import { keepsake, shapeSteps } from '../../creatures/keepsakes'
 import { randomStream, scenery, type Ground } from '../../creatures/worldFauna/sculpt'
 import { rockField, FLOOR_LIFT, type CavernPlacement } from '../../terrain/caves/cavernShape'
 import { approachLightSteps } from './approachLights'
-import { planInteriorVillage, type InteriorHutPlan, type InteriorPostPlan, type InteriorVillagePlan } from './layout'
+import { caveAlone, planInteriorVillage, type InteriorHutPlan, type InteriorPostPlan, type InteriorVillagePlan } from './layout'
 import { VISITOR_SIGN } from '../../visitorSign'
 import { yetiGlyph } from '../language'
 import { ash, bark, Camp, cord, cos, fleece, path, PI, sin as mSin, V } from '../objects/surface'
@@ -643,12 +643,12 @@ function villagePaint(mobile: boolean) {
 
 /** The timber, the wool and the lanterns at each distance. Only the cave decides them, so they outlive a brush stroke outside it. */
 export function villageShapeSteps(cavern: CavernPlacement, seed: number, mobile: boolean, ground: Ground): Generator<SliceStep, THREE.BufferGeometry[][]> {
-  return shapeSteps('cave village shapes', [cavern, seed, mobile], ground, () => makeVillageShapes(cavern, seed, mobile, ground), levels => levels.flat())
+  return shapeSteps('cave village shapes', [caveAlone(cavern), seed, mobile], ground, () => makeVillageShapes(cavern, seed, mobile, ground), levels => levels.flat())
 }
 
 function* makeVillageShapes(cavern: CavernPlacement, seed: number, mobile: boolean, ground: Ground): Generator<SliceStep, THREE.BufferGeometry[][]> {
   const plan = planInteriorVillage(cavern)
-  if (!plan) return []
+  if (!plan || !cavern.yetiSanctuary) return []
   const phase = 2 * PI * randomStream(seed ^ 0x1272)()
   const glyphLines = yetiGlyph('visitor', seed ^ 0x1272)
   const signs = yield* wallSigns(cavern)

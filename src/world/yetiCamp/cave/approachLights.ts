@@ -9,7 +9,7 @@ import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSu
 import { prevailingWindHeading, prevailingWindStrength } from '../../weather/wind'
 import { bark, Camp, cord, cos, fleece, path, PI, sin, V } from '../objects/surface'
 import { planApproachLamps, type ApproachLamp } from './approachLamps'
-import { cavernOffsetToHearthLocal } from './layout'
+import { caveAlone, cavernOffsetToHearthLocal } from './layout'
 
 const cedar = new THREE.Color(0x945638)
 const tar = new THREE.Color(0x482921)
@@ -234,7 +234,7 @@ interface ApproachShapes { posts: THREE.BufferGeometry; pools: THREE.BufferGeome
 
 /** The posts at both distances and the light under them, on the snow as it lies. A stroke that leaves this bank alone leaves them too. */
 export function approachShapeSteps(cave: CavernPlacement, seed: number, mobile: boolean, heightAt: Ground): Generator<SliceStep, ApproachShapes> {
-  return shapeSteps('approach light shapes', [cave, seed, mobile], heightAt, height => makeApproachShapes(cave, seed, mobile, height), ({ posts, pools }) => [posts, pools])
+  return shapeSteps('approach light shapes', [caveAlone(cave), seed, mobile], heightAt, height => makeApproachShapes(cave, seed, mobile, height), ({ posts, pools }) => [posts, pools])
 }
 
 function* makeApproachShapes(cave: CavernPlacement, seed: number, mobile: boolean, heightAt: Ground): Generator<SliceStep, ApproachShapes> {

@@ -21,6 +21,7 @@ import { keeping, shapeSteps } from '../../creatures/keepsakes'
 import { createCampFire, hearthSteps } from '../fire'
 import { createChimneyPlume } from './chimneyPlume'
 import { approachShapeSteps } from './approachLights'
+import { caveAlone } from './layout'
 import { interiorVillageSteps, villageShapeSteps } from './village'
 
 export interface YetiCaveVillageHandle {
@@ -41,7 +42,7 @@ const floorOf = (cavern: CavernPlacement) => {
   return (_lx: number, lz: number) => floorAt(cavern, s.hearthS + lz) + FLOOR_LIFT - base
 }
 
-const stoneSteps = (cavern: CavernPlacement, seed: number) => shapeSteps('cave hearth stones', [cavern, seed], floorOf(cavern),
+const stoneSteps = (cavern: CavernPlacement, seed: number) => shapeSteps('cave hearth stones', [caveAlone(cavern), seed], floorOf(cavern),
   ground => hearthSteps({ seed: seed ^ 0x1272f, mobile: true, ground }), stones => stones)
 
 /** The shapes of the village as a stroke of a brush leaves it, made while the old one still stands (keepsakes.ts, #1504). Those that stay cost nothing. */

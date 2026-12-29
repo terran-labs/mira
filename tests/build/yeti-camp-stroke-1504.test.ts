@@ -67,6 +67,14 @@ it('has the camp and the shields that a late arrival has, and never two camps or
   const named = (name: string) => scene.children.filter(child => child.name === name).length
   const once = (when: string) => expect([named('Yeti camp'), named('Yeti cave civilization'), named('Glacial residents')], when).toEqual([1, 1, 1])
   once('at first')
+  /** The shapes of the village inside, which no stroke outside the cave changes, and of the lanterns on the bank before it. */
+  const shapes = (of: RegExp) => {
+    const found: THREE.BufferGeometry[] = []
+    scene.getObjectByName('Yeti cave civilization')!.traverse(node => { if (node instanceof THREE.Mesh && of.test(node.name)) found.push(node.geometry) })
+    return found
+  }
+  const village = shapes(/^Yeti cave village/)
+  expect([village.length, shapes(/^Lantern/).length]).toEqual([9, 2])
   const modelled = vi.spyOn(THREE.BufferGeometry.prototype, 'computeVertexNormals')
   const bearShore = () => cast.glacial!.plans.bears.find(home => home)!
   // Two beside the fire, where the camp stands on what they leave, and one where the bears live.
@@ -75,7 +83,7 @@ it('has the camp and the shields that a late arrival has, and never two camps or
     ['a hollow by the fire', () => cast.glacial!.plans.gathering!.hearth, 1],
     ['a hill on the shore', bearShore, 1.5],
   ] as const) {
-    const old = ground.data, before = cast.glacial, { x, z } = at()
+    const old = ground.data, before = cast.glacial, lanternsNow = shapes(/^Lantern/), { x, z } = at()
     ground.data = make({ sculpt: [{ t: a === 1 ? SCULPT.carve : SCULPT.raise, x: wrapCoord(x + 9, old.size), z: wrapCoord(z, old.size), r: 14, a }] } as unknown as GenerateOptions)
     ground.data.made = made
     const moved = changedGround(old, ground.data)!, steps = reshapeCastSteps(cast, context(scene), asked => !moved.meets(asked), keep)
@@ -91,6 +99,8 @@ it('has the camp and the shields that a late arrival has, and never two camps or
       if (step.done) { cast = step.value!; break }
     }
     expect(cast.glacial, `${what} has them made again`).not.toBe(before)
+    expect(shapes(/^Yeti cave village/).every((shape, i) => shape === village[i]), `${what}: the village in the cave stays`).toBe(true)
+    if (at === bearShore) expect(shapes(/^Lantern/).every((shape, i) => shape === lanternsNow[i]), 'far from the bank its lanterns stay').toBe(true)
     const theirs = new THREE.Scene(), late = createCast(context(theirs, new NotingSampler(ground.data)))!
     const mine = seen(scene), other = seen(theirs)
     expect(Object.keys(mine.shields).length, 'the family and the bears have shields').toBeGreaterThan(10)
