@@ -2,6 +2,11 @@
 # World arch placement (#993): the one batched check for this branch.
 # Run from a clean checkout after `npm ci`. Prints result lines; exits non-zero if a step fails.
 cd "$(dirname "$0")/../../.." || exit 2
+# Independent survey jobs. Report site misses without failing a batch of measurements.
+case ${1:-} in
+  --survey) shift; exec npx tsx tools/dev/world-arch/site-sight.ts --survey "$@" ;;
+  --part) exec npx tsx tools/dev/world-arch/site-sight.ts --survey "$@" ;;
+esac
 status=0
 # A time limit where the machine has one (coreutils); vitest and tsc end on their own otherwise.
 limit=""
