@@ -23,7 +23,7 @@ import { PortalGun } from '../../src/gear/portal/PortalGun'
 import { Caverns } from '../../src/world/terrain/caves/Caverns'
 import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
-import { floorAt, toWorld } from '../../src/world/terrain/caves/cavernShape'
+import { floorAt, toLocal, toWorld } from '../../src/world/terrain/caves/cavernShape'
 
 // Isolate the worker's stone on level ground so a cave wall cannot stop the buggy for it.
 async function driveAtColumn(object: CavernWondersObject, hall: NonNullable<ReturnType<typeof buildGreatHall>>) {
@@ -91,9 +91,27 @@ it('keeps the same rooted stones when a driver changes detail on the way to a ha
   const lod = wonderLodForCurrentQuality(), density = caveDripstoneDensity.value
   const volume = buildCavernVolume(data, cave, nearVoxel(cave))
   const plan = planCavernWonders(data, cave, volume)
+  // The worker and page place minerals on the same original rock. The
+  // rounded wall is the one that stops a car, with its floor left intact.
+  const attachments = volume.placementRock ?? volume.rock
+  expect(plan.rock).toBe(attachments)
+  const p = volume.rock.positions, before = attachments.positions
+  expect(volume.collider.vertices.every((n, i) => n === p[i])).toBe(true)
+  const local = { s: 0, t: 0 }
+  const ground = new HeightSampler(data)
+  let lowest = Infinity, cover = Infinity
+  for (let i = 0; i < p.length; i += 3) {
+    if (p[i] === before[i] && p[i + 1] === before[i + 1] && p[i + 2] === before[i + 2]) continue
+    toLocal(cave, before[i] + cave.centreX, before[i + 2] + cave.centreZ, local)
+    lowest = Math.min(lowest, before[i + 1] - floorAt(cave, local.s))
+    cover = Math.min(cover, ground.heightAt(p[i] + cave.centreX, p[i + 2] + cave.centreZ) - p[i + 1])
+  }
+  expect(Number.isFinite(lowest)).toBe(true)
+  expect(lowest).toBeGreaterThan(1)
+  expect(cover).toBeGreaterThanOrEqual(8.5)
   const bd = new WonderBuilder()
-  buildSpeleothems(bd, cave, plan.speleothems, plan.palette, lod, volume.rock, plan.ground)
-  const hall = buildGreatHall(bd, cave, plan.palette, lod, volume.rock, plan.ground!)!
+  buildSpeleothems(bd, cave, plan.speleothems, plan.palette, lod, attachments, plan.ground)
+  const hall = buildGreatHall(bd, cave, plan.palette, lod, attachments, plan.ground!)!
   expect(hall).toBeTruthy()
   const want = bd.data()
 
@@ -101,7 +119,7 @@ it('keeps the same rooted stones when a driver changes detail on the way to a ha
   // A longer fold must still fit above the drive and stay joined to the roof.
   for (const detail of [1, 2] as const) {
     const phone = new WonderBuilder()
-    const reduced = buildGreatHall(phone, cave, plan.palette, detail, volume.rock, plan.ground!)
+    const reduced = buildGreatHall(phone, cave, plan.palette, detail, attachments, plan.ground!)
     expect(reduced).toBeDefined()
     if (detail === 1) expect(reduced?.pleats).toBe(true)
     expect(verticesReachClearLane(cave, phone.pos, 0, 0.45, plan.ground)).toBe(false)

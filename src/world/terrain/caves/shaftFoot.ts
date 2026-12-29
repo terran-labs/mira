@@ -50,9 +50,23 @@ export function roundShaftFoot(data: TerrainData, c: CavernPlacement, volume: Ca
       w *= smoothstep(root, root + 4, distance)
     }
     if (!w) continue
-    p[i] += dx * w * WIDTH
-    p[i + 1] += reach * w * 1.6 * smoothstep(1, 5, h)
-    p[i + 2] += dz * w * WIDTH
+    // The hill can descend sharply in the direction of the outward turn.
+    // Check the actual packed destination, including the lift of the roof.
+    const lift = reach * 1.6 * smoothstep(1, 5, h)
+    while (w >= 1e-4) {
+      const px = Math.fround(p[i] + dx * w * WIDTH)
+      const py = Math.fround(y + w * lift)
+      const pz = Math.fround(p[i + 2] + dz * w * WIDTH)
+      const remaining = sampler.heightAt(c.centreX + px, c.centreZ + pz) - py
+      if (remaining >= 8.5) {
+        p[i] = px
+        p[i + 1] = py
+        p[i + 2] = pz
+        break
+      }
+      w *= 0.5
+    }
+    if (w < 1e-4) continue
     moved[i / 3] = 1
     changed = true
   }
