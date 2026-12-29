@@ -73,6 +73,21 @@ describe('twilight vehicle readability, headlights and metallic flake Option B (
     }
   })
 
+  it('raises the lamps deep in a cave by day only, and never lowers them on the way in (#1028)', () => {
+    for (const exposure of [0.1, 0.35, 0.6, 1, 1.19, 1.2, 1.4, 3.5, 8]) {
+      const open = twilightBeamBoost(1, exposure)
+      let last = open
+      for (let inCave = 0; inCave <= 1; inCave += 0.05) {
+        const boost = twilightBeamBoost(1, exposure, inCave)
+        expect(boost).toBeGreaterThanOrEqual(last)
+        if (exposure >= 1.2) expect(boost).toBe(open)
+        last = boost
+      }
+      expect(twilightBeamBoost(0, exposure, 1)).toBe(1)
+    }
+    expect(twilightBeamBoost(1, 0.35, 1)).toBeGreaterThan(twilightBeamBoost(1, 0.35))
+  })
+
   it('calibrates dusk beam lift without clipping under #659 high night exposure', () => {
     const dusk = twilightBeamBoost(1, 1.4)
     const mid = twilightBeamBoost(1, 3.5)

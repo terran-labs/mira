@@ -22,6 +22,7 @@
  * Only worlds with shelves (alpineShelves, link version 2) build it; every other world keeps
  * the shader's mask off and draws exactly as before.
  */
+import { drain, type SliceStep } from '../../../core/sliced'
 import type { GraniteShelf } from './shelves'
 
 /** Metres either side of the tread edge that R can represent. */
@@ -55,14 +56,19 @@ const baked = new WeakMap<object, { shelves: unknown, ledges: unknown, result: B
 
 /** Bake the bench ground, or null when the world has no shelves or ledges. */
 export function bakeBenchGround(grid: BenchGrid): BenchGround | null {
+  return drain(benchGroundSteps(grid))
+}
+
+/** `bakeBenchGround` in pieces, for ground reshaped under a player's eyes (#542). Whoever asks after it finds it baked. */
+export function* benchGroundSteps(grid: BenchGrid): Generator<SliceStep, BenchGround | null> {
   const hit = baked.get(grid)
   if (hit && hit.shelves === grid.graniteShelves && hit.ledges === grid.goatLedges) return hit.result
-  const result = bake(grid)
+  const result = yield* bake(grid)
   baked.set(grid, { shelves: grid.graniteShelves, ledges: grid.goatLedges, result })
   return result
 }
 
-function bake(grid: BenchGrid): BenchGround | null {
+function* bake(grid: BenchGrid): Generator<SliceStep, BenchGround | null> {
   const shelfCount = grid.graniteShelves?.length ?? 0
   const benches = [...(grid.graniteShelves ?? []), ...(grid.goatLedges ?? [])]
   if (benches.length === 0) return null
@@ -77,6 +83,7 @@ function bake(grid: BenchGrid): BenchGround | null {
   const groundAt = (x: number, z: number) => height(Math.round((x + half) / cell), Math.round((z + half) / cell))
 
   for (const [index, b] of benches.entries()) {
+    yield
     const p = b.path, count = p.length / 4
     // Which side of the path the wall stands on: the higher ground 6 m past the edges, over the whole ledge.
     const ledge = index >= shelfCount
@@ -121,6 +128,7 @@ function bake(grid: BenchGrid): BenchGround | null {
   // Keep the gradient rounded to the same precision as the heights.
   const grad = new Float32Array(n * n)
   for (let j = 0; j < n; j++) {
+    if ((j & 63) === 0) yield
     const row = j * res, above = wrap(j - 1) * res, below = wrap(j + 1) * res
     for (let i = 0; i < n; i++) {
       const gx = (h[row + wrap(i + 1)] - h[row + wrap(i - 1)]) / (2 * cell)
@@ -131,6 +139,7 @@ function bake(grid: BenchGrid): BenchGround | null {
   const r = Math.max(1, Math.round(CREST_REACH / cell))
   const data = new Uint8Array(n * n * 4)
   for (let j = 0; j < n; j++) {
+    if ((j & 15) === 0) yield
     for (let i = 0; i < n; i++) {
       const at = j * n + i
       const s = signed[at]

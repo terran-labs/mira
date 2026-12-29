@@ -46,6 +46,13 @@ import { MOBILE_CAPILLARY_OCTAVES, capillarySlope, waterCapillary } from './capi
 import { createCanopyBed } from './canopyBed'
 import { undersideRippleSlope, undersideShade } from './underside'
 import { caveSkyAccess } from '../terrain/caves/skyAccessNodes'
+import { flashSwitches } from '../../core/flashSwitches'
+import {
+  LEAN_AA_MAX, LEAN_MOBILE_WIND_ANISO, LEAN_SOLAR_VARIANCE, LEAN_SPEC_CAP, LEAN_SUN_WGSL_BODY,
+  LEAN_UNRES_FAR, LEAN_UNRES_NEAR, LEAN_WAVE_COV_SCALE,
+  leanMobilePack, leanMobileReflectFresnel, leanSunSpecular, leanWaveCovariance,
+  slopeAaCovariance,
+} from './leanGlitter'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -62,11 +69,19 @@ const bodyRatesScratch: [number, number, number] = [1, 1, 1]
 const fallbackEnvCube = new THREE.CubeTexture()
 ;(fallbackEnvCube as unknown as { isRenderTargetTexture: boolean }).isRenderTargetTexture = true
 
-function createMobileSeaSunF16(fineGlint: boolean) {
+function createMobileSeaSunF16(fineGlint: boolean, leanOn: boolean) {
   // Specialize only the Sierra graph so the shared ocean/river shader keeps its compact signature.
-  // Keep alpha^2 in f32 so glossy water (r = 0.05 -> a2 = 6.25e-6) never flushes to zero in f16 FTZ.
-  // f16 has no steps between 0.9995 and 1, so N.H taken there switches a glint on and off along a
-  // hard edge. `st` is the share of running stream: there both highlights take N.H in f32 (`nf`).
+  // Select LEAN vs legacy GGX+sunPath at build time from the once-at-start `?waterLean=0` switch
+  // so mobile WGSL stays strictly <= 50 KB without carrying dead specular code.
+  if (leanOn) {
+    // Pack per-pixel scalars into vec4s: a=(fm,cn,lo,ds), b=(sssK,spGain,glFloor,dist), sd=(dx,dy).
+    return wgslFn(`fn ${fineGlint ? 'mobileSierraSunF16' : 'mobileSeaSunF16'}(u:vec3<f32>,v:vec3<f32>,l:vec3<f32>,sc:vec3<f32>,sh:vec3<f32>,a:vec4<f32>,b:vec4<f32>,wd:vec2<f32>,sd:vec4<f32>${fineGlint ? ',gn:vec3<f32>,rc:vec2<f32>' : ''})->vec3<f32>{
+if(l.y<=.001){return vec3<f32>(0.);}
+let f=max(1.h-f16(a.x)*.85h,0.h);var o=vec3<f16>(0.h);
+let cl=a.z*${LEAN_WAVE_COV_SCALE.toFixed(2)};let da=cl*a.w*${LEAN_MOBILE_WIND_ANISO.toFixed(2)};let va=(cl-da)*.5;let ax=.5*(sd.x*sd.x+sd.z*sd.z);let az=.5*(sd.y*sd.y+sd.w*sd.w);let ak=min(1.,${LEAN_AA_MAX.toFixed(2)}/max(max(ax,az),1e-6));let uf=(${LEAN_UNRES_NEAR.toFixed(4)}+${LEAN_UNRES_FAR.toFixed(4)}*smoothstep(30.,500.,b.w))*${fineGlint ? 'rc.x' : '.65'}+b.z+a.x*a.x*.12;var c=vec3<f32>(va+da*wd.x*wd.x+ax*ak+uf,va+da*wd.y*wd.y+az*ak+uf,da*wd.x*wd.y+.5*(sd.x*sd.y+sd.z*sd.w)*ak);${fineGlint ? 'if(rc.y>0.){let ra=rc.y*rc.y;c*=min(1.,max(ra*ra*2.,.0002)/max(c.x+c.y,1e-6));}' : ''}let m=f32(f)*b.y;let s=vec2<f32>(${fineGlint ? '-gn.x,-gn.z)/max(gn.y' : '-u.x,-u.z)/max(u.y'},.05);let sm=max(max(sc.x,sc.y),max(sc.z,1e-4));${LEAN_SUN_WGSL_BODY}
+if(b.x>.001&&a.y>${SSS_CREST[0].toFixed(3)}){let ag=max(dot(vec3<f16>(v),-normalize(vec3<f16>(l)+vec3<f16>(u)*${SSS_NORMAL_BEND.toFixed(3)}h)),0.h);if(ag>.2h){let a2=ag*ag;o+=vec3<f16>(sh*sc)*(a2*a2*smoothstep(${SSS_CREST[0].toFixed(3)}h,${SSS_CREST[1].toFixed(3)}h,f16(a.y))*f16(b.x)*${SSS_GAIN.toFixed(3)}h*f);}}
+return vec3<f32>(o);}`)
+  }
   const sN = fineGlint ? 'G' : 'N', sV = fineGlint ? 'Gv' : 'Nv', sH = fineGlint ? 'Gh' : 'Nh'
   return wgslFn(`fn ${fineGlint ? 'mobileSierraSunF16' : 'mobileSeaSunF16'}(u:vec3<f32>,v:vec3<f32>,l:vec3<f32>,sc:vec3<f32>,sh:vec3<f32>,px:f32,pz:f32,t:f32,r:f32,fm:f32,cn:f32,sp:f32,gl:f32,pp:vec4<f32>,sl:f32,op:f32,da:f32,st:f32${fineGlint ? ',gn:vec3<f32>' : ''})->vec3<f32>{
 if(l.y<=0.001){return vec3<f32>(0.0);}
@@ -80,8 +95,10 @@ if(op>0.5&&sl>0.001&&cn>${SSS_CREST[0].toFixed(4)}){let ag=max(dot(V,-normalize(
 return vec3<f32>(o);}`)
 }
 
-const mobileSeaSunF16 = createMobileSeaSunF16(false)
-const mobileSierraSunF16 = createMobileSeaSunF16(true)
+const mobileSeaSunLeanF16 = createMobileSeaSunF16(false, true)
+const mobileSierraSunLeanF16 = createMobileSeaSunF16(true, true)
+const mobileSeaSunLegacyF16 = createMobileSeaSunF16(false, false)
+const mobileSierraSunLegacyF16 = createMobileSeaSunF16(true, false)
 
 export interface MobileSeaHelpers {
   hermite: (x: THREE.Node<'float'>, lo: number | THREE.Node<'float'>, invSpan: number | THREE.Node<'float'>) => THREE.Node<'float'>
@@ -172,13 +189,14 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
   const riverUv = vWaterRiverB.zw
   const inlandIce = uniform(new THREE.Vector2(0, 0)).setGroup(renderGroup)
 
+  const leanOn = !flashSwitches.waterLean0
   const material = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide, fog: true, toneMapped: true })
   material.lights = false
   material.envMap = null
   ;(material as unknown as { setupEnvironment: () => null }).setupEnvironment = () => null
   // Distinct node-builder cache key per mode prevents Ocean bindings from aliasing onto Inland water,
   // while identical WGSL/GLSL between 'sea' and 'river' hits Three's native GPURenderPipeline cache.
-  material.customProgramCacheKey = () => `water:${variant}:mobile${alpineAscentLake ? ':alpine-lake' : ''}${calmLake ? ':calm' : ''}${still ? ':still' : ''}`
+  material.customProgramCacheKey = () => `water:${variant}:mobile${alpineAscentLake ? ':alpine-lake' : ''}${calmLake ? ':calm' : ''}${still ? ':still' : ''}${leanOn ? '' : ':legacy'}`
   if (!alpineAscentLake) material.userData.noAlpineMist = true
   waterSurfaceMaterials.add(material)
   configureWaterBlending(material)
@@ -390,6 +408,16 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
   })
   const sunPathStrength = uniform(waterSunPath.value).setGroup(renderGroup).onRenderUpdate(() => waterSunPath.value)
   const sunLowShare = uniform(0).setGroup(renderGroup).onRenderUpdate(() => sssSunShare(sunDir.value.y))
+  const leanFrameVec = new THREE.Vector3()
+  // Frame-invariant LEAN terms packed once per frame (#743): x = optical SSS * daylight,
+  // y = sunPath scalar gain, z = solar disc + glitter variance floor.
+  const leanFrame = uniform(leanFrameVec).setGroup(renderGroup).onRenderUpdate(() => {
+    const sp = waterSunPath.value
+    const spClamp = Math.min(1, Math.max(0, sp))
+    const spGain = (0.25 + 0.75 * spClamp) * Math.max(sp, 1)
+    const sssK = waterOpticalLook.value > 0.5 ? sssSunShare(sunDir.value.y) * smooth01(0, 0.08, sunDir.value.y) : 0
+    return leanFrameVec.set(sssK, spGain, LEAN_SOLAR_VARIANCE + (1 - waterGlitter.value) * 0.035)
+  })
   const scatter = uniform(waterScatter.value).setGroup(renderGroup).onRenderUpdate(() => waterScatter.value)
   const opticalOn = uniform(0).setGroup(renderGroup).onRenderUpdate(() => (waterOpticalLook.value > 0.5 ? 1 : 0))
   const bodyRatesValue = new THREE.Vector3(1, 1, 1)
@@ -467,11 +495,11 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
         const u = waveArr.element(i).toConst() as N
         const wMeta = waveMetaArr.element(i).toConst() as N
         if (f16) {
-          const slot = swellSlotF16({
+          const slot = (swellSlotF16({
             px: p.x, pz: p.z, u, wMeta, sw: zeroVec2,
             shadeDistFade, fpGone, invFpSpan,
             swellKeep, breakOn: float(1), pushLo: float(0), pushMid: float(0), aboveWater,
-          }) as N
+          }) as N).toConst()
           sx.addAssign(slot.x)
           sz.addAssign(slot.y)
           crest.addAssign(slot.z)
@@ -498,8 +526,9 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
         }
       })
       const calmSwell = mix(detailShare, float(0.08), hanging).toConst()
-      sx.mulAssign(shoalHere.mul(calmSwell))
-      sz.mulAssign(shoalHere.mul(calmSwell))
+      const swellScale = shoalHere.mul(calmSwell).toConst()
+      sx.mulAssign(swellScale)
+      sz.mulAssign(swellScale)
       crest.mulAssign(calmSwell)
     })
 
@@ -546,8 +575,7 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
           const slope: THREE.Node<'float'> = chopShare.mul(cp.x).mul(weight)
           const keep: THREE.Node<'float'> = resolved(cg.x).mul(facet).mul(chopKeep)
           const warp = sharedNoise.mul(cp.y)
-          const slot = callChopSlot(along, across, cg.y, cg.z, cg.w, phase, slope, keep, warp)
-          const r = lakeRipple ? slot.toConst() : slot
+          const r = callChopSlot(along, across, cg.y, cg.z, cg.w, phase, slope, keep, warp).toConst()
           cAlong.addAssign(r.x); cAcross.addAssign(r.y); lost.addAssign(r.z.mul(detailShare))
           if (lakeRipple && rippleAmplitude && calm) {
             // Reuse the two shortest resolved chop phases. cos(2a) = 2 cos(a)^2 - 1:
@@ -609,6 +637,10 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
     const ripple = rippleField.rippleSlope(p.xz)
     sx.addAssign(ripple.x.mul(detailShare))
     sz.addAssign(ripple.y.mul(detailShare))
+    // Anisotropic screen-space slope derivatives (#1431), evaluated in uniform top-level flow.
+    const slVec = leanOn ? vec2(sx, sz) : null
+    const sdAa = leanOn && f16 ? vec4(dFdx(slVec!), dFdy(slVec!)).toConst() : null
+    const slopeAaCov = leanOn && !f16 ? slopeAaCovariance(sx, sz).toConst() : null
 
     const slopeSq = sx.mul(sx).add(sz.mul(sz)).toConst()
     const current = stream.mul(smoothstep(0.08, 0.58, steep)).toConst()
@@ -697,7 +729,6 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
       const reflectionRough = mirrorRough.max(stream.mul(riverChop.oneMinus()).mul(0.45)).toConst()
 
       // Sky reflection + hemisphere irradiance from the prefiltered SkyEnvironmentMap cubemap.
-      const NdotV = max(upNormal.dot(viewDir), float(0.002)).toConst()
       const lakeSlope = lakeRipple ? vec2(
         lakeRipple.x.mul(seaWindDir.x).sub(lakeRipple.y.mul(seaWindDir.y)),
         lakeRipple.x.mul(seaWindDir.y).add(lakeRipple.y.mul(seaWindDir.x)),
@@ -707,8 +738,13 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
       const capillary = calm ? capillarySlope(p.xz, vec2(seaWindDir.x, seaWindDir.y), seaNoiseTime, footprint, float(1),
         capillaryGainU, MOBILE_CAPILLARY_OCTAVES) : zeroVec2
       const lakeNormal = calm ? calm.reflectionNormal(upNormal, depth, lakeGust, lakeSlope.add(capillary)) : upNormal
-      const rawReflect = reflect(viewDir.negate(), lakeNormal)
-      const reflectDir = vec3(rawReflect.x, max(rawReflect.y, float(0.02)), rawReflect.z).toConst()
+      const unresW = calm ? float(0.25).add(lakeGust.mul(0.75)) : float(0.65)
+      const fusedReflect = (leanOn && !calm && !lead)
+        ? leanMobileReflectFresnel(upNormal, viewDir, reflectionRough, lost, seaWindDir, detailShare).toConst()
+        : null
+      const NdotV = fusedReflect ? null : max(upNormal.dot(viewDir), float(0.002)).toConst()
+      const rawReflect = fusedReflect ? null : reflect(viewDir.negate(), lakeNormal)
+      const reflectDir = fusedReflect ? fusedReflect.xyz : vec3(rawReflect!.x, max(rawReflect!.y, float(0.02)), rawReflect!.z).toConst()
       const mip = envMaxLodU.mul(reflectionRough).mul(float(2).sub(reflectionRough))
       const envSpec = vec3(0).toVar()
       const ambientSky = vec3(0).toVar()
@@ -722,21 +758,26 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
       })
 
       if (calm && glacialGravel) {
-        const land = calm.landscape(p, rawReflect, xz => {
+        const land = calm.landscape(p, rawReflect!, xz => {
           const packed = bedMap.sample(xz.mul(bedFrame.x).add(bedFrame.y.add(0.5))).level(float(0)).rg
           return packed.add(vec2(bedFrame.z, 0))
         }, sunDir, sunLightCol, true, glacialGravel, grazingHere.sub(viewDir.y), reflectDir.y, stream.mul(riverChop.oneMinus().mul(0.13).add(0.03)))
         envSpec.assign(envSpec.mul(land.w.mul(calm.skyGlare)).add(land.rgb.mul(envIntensityU)))
       }
       // Roughness-attenuated Schlick Fresnel (dielectric f0 = 0.04, keeps foam matte).
-      const f1 = float(1).sub(NdotV).toConst()
-      const f2 = f1.mul(f1).toConst()
-      const f90 = max(float(1).sub(reflectionRough), float(0.04))
-      const fresnel = (calm
-        // A stream's facet tilted past the eye is hidden behind the one in front, and a ray it would
-        // send down meets water or bank: neither is a full mirror of the horizon.
-        ? calm.fresnel(lakeNormal.dot(viewDir).max(stream.mul(0.2)), depth.add(stream), f90).mul(mix(float(1), smoothstep(-0.12, 0.2, rawReflect.y), stream))
-        : float(0.04).add(f90.sub(0.04).mul(f2.mul(f2).mul(f1)))).toConst()
+      let fresnel: THREE.Node<'float'>
+      if (fusedReflect) {
+        fresnel = fusedReflect.w
+      } else {
+        const f1 = float(1).sub(NdotV!).toConst()
+        const f2 = f1.mul(f1).toConst()
+        const f90 = max(float(1).sub(reflectionRough), float(0.04))
+        fresnel = (calm
+          // A stream's facet tilted past the eye is hidden behind the one in front, and a ray it would
+          // send down meets water or bank: neither is a full mirror of the horizon.
+          ? calm.fresnel(lakeNormal.dot(viewDir).max(stream.mul(0.2)), depth.add(stream), f90).mul(mix(float(1), smoothstep(-0.12, 0.2, rawReflect!.y), stream))
+          : float(0.04).add(f90.sub(0.04).mul(f2.mul(f2).mul(f1)))).toConst()
+      }
 
       // Direct sun diffuse + analytic GGX specular + sun-path shimmer + low-sun crest SSS.
       const NdotL = max(upNormal.dot(sunDir), float(0))
@@ -752,40 +793,71 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
       const glintNormal: THREE.Node<'vec3'> = resolvedGlint
         ? select(resolvedGlint, upNormal.sub(vec3(lakeSlope.x, 0, lakeSlope.y).mul(upNormal.y)).normalize(), upNormal)
         : upNormal
-      // A stream's glints soften with chop too fine to draw here.
-      const glintRoughness: THREE.Node<'float'> = (resolvedGlint ? select(resolvedGlint, reflectionRough, rough) : rough).max(stream.mul(0.1))
       let sunSpec: N
       if (f16) {
-        const sunInputs = {
-          u: upNormal, v: viewDir, l: sunDir, sc: sunLightCol, sh: shallowColour,
-          px: p.x, pz: p.z, t: time,
-          r: glintRoughness, fm: foam, cn: crestN,
-          sp: sunPathStrength, gl: glitter, pp: sunPathParams,
-          sl: sunLowShare, op: opticalOn, da: dayAt, st: stream,
+        if (leanOn) {
+          const baseInputs = {
+            u: upNormal, v: viewDir, l: sunDir, sc: sunLightCol, sh: shallowColour,
+            a: vec4(foam, crestN, lost, lead ? float(0) : detailShare),
+            b: vec4(leanFrame, dist),
+            wd: seaWindDir, sd: sdAa!,
+          }
+          if (resolvedGlint) {
+            const leanCeil = select(glacialGravel!.greaterThan(0.5), calmLakeOptics.roughnessCeiling(lakeGust), float(0))
+            sunSpec = mobileSierraSunLeanF16({ ...baseInputs, gn: glintNormal, rc: vec2(unresW, leanCeil) })
+          } else {
+            sunSpec = mobileSeaSunLeanF16(baseInputs)
+          }
+        } else {
+          // A stream's glints soften with chop too fine to draw here.
+          const glintRoughness: THREE.Node<'float'> = (resolvedGlint ? select(resolvedGlint, reflectionRough, rough) : rough).max(stream.mul(0.1))
+          const sunInputs = {
+            u: upNormal, v: viewDir, l: sunDir, sc: sunLightCol, sh: shallowColour,
+            px: p.x, pz: p.z, t: time,
+            r: glintRoughness, fm: foam, cn: crestN,
+            sp: sunPathStrength, gl: glitter, pp: sunPathParams,
+            sl: sunLowShare, op: opticalOn, da: dayAt, st: stream,
+          }
+          sunSpec = resolvedGlint ? mobileSierraSunLegacyF16({ ...sunInputs, gn: glintNormal }) : mobileSeaSunLegacyF16(sunInputs)
         }
-        sunSpec = resolvedGlint ? mobileSierraSunF16({ ...sunInputs, gn: glintNormal }) : mobileSeaSunF16(sunInputs)
       } else {
         const sp = vec3(0).toVar()
-        If(sunDir.y.greaterThan(0.001), () => {
-          const H = sunDir.add(viewDir).add(vec3(0, 1e-4, 0)).normalize().toConst()
-          const specDotL = resolvedGlint ? max(glintNormal.dot(sunDir), float(0)).toConst() : NdotL
-          const specDotV = resolvedGlint ? max(glintNormal.dot(viewDir), float(0.002)).toConst() : NdotV
-          const NdotH = max(glintNormal.dot(H), float(0)).toConst()
-          const foamMask = float(1).sub(foam.mul(0.85)).max(0)
-          If(specDotL.greaterThan(0.001).and(NdotH.greaterThan(0.001)), () => {
-            const a = glintRoughness.clamp(0.05, 1).mul(glintRoughness.clamp(0.05, 1))
-            const a2 = a.mul(a).toConst()
-            const dTerm = NdotH.mul(NdotH).mul(a2.sub(1)).add(1)
-            const D = a2.div(max(dTerm.mul(dTerm).mul(Math.PI), float(1e-7)))
-            const v1 = specDotL.mul(specDotV.mul(specDotV).mul(float(1).sub(a2)).add(a2).sqrt())
-            const v2 = specDotV.mul(specDotL.mul(specDotL).mul(float(1).sub(a2)).add(a2).sqrt())
-            const Vis = float(0.5).div(max(v1.add(v2), float(1e-6)))
-            const fv = float(1).sub(max(viewDir.dot(H), float(0))).toConst()
-            const fv2 = fv.mul(fv).toConst()
-            const F = float(0.04).add(fv2.mul(fv2).mul(fv).mul(0.96))
-            sp.addAssign(sunLightCol.mul(D.mul(Vis).mul(F).mul(specDotL).min(8).mul(foamMask)))
+        if (leanOn) {
+          const mobileAniso = lead ? float(0) : detailShare.mul(LEAN_MOBILE_WIND_ANISO)
+          const leanCeil = glacialGravel ? select(glacialGravel.greaterThan(0.5), calmLakeOptics.roughnessCeiling(lakeGust), float(0)) : float(0)
+          const daF = lost.mul(mobileAniso).toConst()
+          const vaF = lost.mul(0.5).sub(daF.mul(0.5)).toConst()
+          const anisoBase = vec3(vaF.add(daF.mul(seaWindDir.x).mul(seaWindDir.x)), vaF.add(daF.mul(seaWindDir.y).mul(seaWindDir.y)), daF.mul(seaWindDir.x).mul(seaWindDir.y))
+          const waveCov = leanWaveCovariance(anisoBase, slopeAaCov!, dist, unresW).toConst()
+          const leanPack = leanMobilePack(waveCov, glitter, foam, sunPathStrength, float(1), leanCeil).toConst()
+          const leanSlope = vec2(glintNormal.x.negate(), glintNormal.z.negate()).div(max(glintNormal.y, float(0.05)))
+          sp.addAssign(leanSunSpecular({
+            viewDir, sunDir, slope: leanSlope, cov: leanPack.xyz,
+            sunCol: sunLightCol, mask: leanPack.w, sunMax: sunPathParams.z, invSunMax: sunPathParams.w,
+          }))
+        } else {
+          const glintRoughness: THREE.Node<'float'> = (resolvedGlint ? select(resolvedGlint, reflectionRough, rough) : rough).max(stream.mul(0.1))
+          If(sunDir.y.greaterThan(0.001), () => {
+            const H = sunDir.add(viewDir).add(vec3(0, 1e-4, 0)).normalize().toConst()
+            const specDotL = resolvedGlint ? max(glintNormal.dot(sunDir), float(0)).toConst() : NdotL
+            const specDotV = resolvedGlint ? max(glintNormal.dot(viewDir), float(0.002)).toConst() : max(upNormal.dot(viewDir), float(0.002)).toConst()
+            const NdotH = max(glintNormal.dot(H), float(0)).toConst()
+            const foamMask = float(1).sub(foam.mul(0.85)).max(0)
+            If(specDotL.greaterThan(0.001).and(NdotH.greaterThan(0.001)), () => {
+              const a = glintRoughness.clamp(0.05, 1).mul(glintRoughness.clamp(0.05, 1))
+              const a2 = a.mul(a).toConst()
+              const dTerm = NdotH.mul(NdotH).mul(a2.sub(1)).add(1)
+              const D = a2.div(max(dTerm.mul(dTerm).mul(Math.PI), float(1e-7)))
+              const v1 = specDotL.mul(specDotV.mul(specDotV).mul(float(1).sub(a2)).add(a2).sqrt())
+              const v2 = specDotV.mul(specDotL.mul(specDotL).mul(float(1).sub(a2)).add(a2).sqrt())
+              const Vis = float(0.5).div(max(v1.add(v2), float(1e-6)))
+              const fv = float(1).sub(max(viewDir.dot(H), float(0))).toConst()
+              const fv2 = fv.mul(fv).toConst()
+              const F = float(0.04).add(fv2.mul(fv2).mul(fv).mul(0.96))
+              sp.addAssign(sunLightCol.mul(D.mul(Vis).mul(F).mul(specDotL).min(8).mul(foamMask)))
+            })
           })
-        })
+        }
         sunSpec = sp
       }
 
@@ -939,7 +1011,7 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
             cachedKx[i] = kx; cachedKz[i] = kz; cachedK[i] = k; cachedLen[i] = wLen
           }
           waveVecs[i].set(kx, kz, c.phase, geo)
-          waveMetaVecs[i].set(c.amplitude, k, wLen, 0)
+          waveMetaVecs[i].set(c.amplitude, k, wLen, k > 1e-4 ? 1 / k : 0)
           total += geo
           shadeTotal += c.amplitude
         } else {

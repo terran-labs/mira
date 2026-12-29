@@ -41,7 +41,7 @@ import { isSubmergedCavern } from './seaCaveLayout'
 import { type CavernVolume, type CavernVolumeStepper, buildCavernVolume, cavernVolumeSteps, createCavernVolumeStepper, nearestCavern, nearVoxel } from './cavernVolume'
 import type { WorkerCaves } from './caveWorkerClient'
 import { LOOK_GLACIAL } from '../glacialFields'
-import { createCaveFindMaterial, planCaveFinds } from './caveFinds'
+import { caveFindsSteps, createCaveFindMaterial } from './caveFinds'
 import { COARSE_TILE, CaveSurface } from './caveSurface'
 import { overlapsColumn, waitForHalls } from './formations/hallArrival'
 import type { HallVolume } from './formations/hallStone'
@@ -700,6 +700,21 @@ export class Caverns implements System {
     return true
   }
 
+  /**
+   * The rock at a cave's mouth that wears the outdoor ground, at the level on screen, for the headlights that light
+   * it (#1028). Metres from the placement's centre, heights of the world; `insetFrame` holds the normals.
+   */
+  mouthRock(c: CavernPlacement): THREE.BufferGeometry | null {
+    for (const e of this.entries) {
+      // By the cave's middle: a stroke hands over the same caves as new objects (#542).
+      if (e.placement.centreX !== c.centreX || e.placement.centreZ !== c.centreZ) continue
+      const rock = e.near?.rock.visible ? e.near.rock : e.far.rock.visible ? e.far.rock : null
+      if (rock) for (const mesh of outerOf(rock)) return mesh.geometry
+      return null
+    }
+    return null
+  }
+
   /** By the cave's middle: a stroke hands over the same caves as new objects (#542). */
   private readonly interiorFits = new Map<string, (rock: THREE.Mesh) => void>()
 
@@ -1050,7 +1065,9 @@ export class Caverns implements System {
     wx: number,
     wz: number,
   ): Generator<void, PreparedNearMeshes> {
-    const submerged = isSubmergedCavern(entry.placement)
+    const submerged = isSubmergedCavern(entry.placement), c = entry.placement
+    // Before any mesh is made: given up between two of them, nothing is left behind.
+    const finds = hasMinerals(c) ? yield* caveFindsSteps(this.sampler.data, c, volume) : []
     const near = yield* this.buildLevelMeshes(volume, entry.placement, nearVoxel(entry.placement), wx, wz, !this.lazyNear, submerged, false)
     this.interiorFits.get(middleOf(entry.placement))?.(near.rock)
     const sunShare = entry.far.ground.userData.caveSunShare
@@ -1064,9 +1081,6 @@ export class Caverns implements System {
       near.rock.userData.caveMouthSky = mouthSky
     }
     let wonders: CavernWondersObject | null = null
-    const c = entry.placement
-    const finds = hasMinerals(c)
-      ? planCaveFinds(this.sampler.data, c, volume) : []
     if (wondersPlan && (wondersPlan.ready || (this.fromWorker && wondersPlan.waiting) || wondersPlan.speleothems.length || finds.length || c.mineralPool)) {
       if (!this.findMat) this.findMat = createCaveFindMaterial()
       const builtWonders = new CavernWondersObject(wondersPlan, this.findMat, wx, wz, !this.lazyNear, undefined, finds, volume, near.rock, this.fromWorker)
@@ -1301,6 +1315,15 @@ export class Caverns implements System {
     return false
   }
 
+  /** Continue the same far volumes as a covered entry, including work already taken from the worker. */
+  *slowSteps(budgetMs = NON_URGENT_SLICE_BUDGET_MS): Generator<Promise<void> | undefined> {
+    const rev = this.warmRevision
+    while (this.pendingFar.length || this.farWork) {
+      yield this.onlyWaiting() ? new Promise<void>(resolve => setTimeout(resolve, WORKER_LOOK_MS)) : undefined
+      if (rev !== this.warmRevision || this.buildPendingFar(budgetMs)) return
+    }
+  }
+
   private onlyWaiting(): boolean {
     return this.farNow === null && this.pendingFar.length > 0 && this.pendingFar.every(c => this.isComing(c))
   }
@@ -1375,13 +1398,10 @@ export class Caverns implements System {
 
   /** Build the caves still to come while the entry's shaders compile, a piece at a time (#151, #904). */
   async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
-    if (!this.pendingFar.length && !this.farWork) return
-    const rev = this.warmRevision
-    do {
-      if (this.onlyWaiting()) await new Promise<void>(resolve => setTimeout(resolve, WORKER_LOOK_MS))
+    for (const waiting of this.slowSteps(FAR_WARM_BUDGET_MS)) {
+      if (waiting) await waiting
       await yieldFrame('Building caverns')
-      if (rev !== this.warmRevision) return
-    } while (!this.buildPendingFar(FAR_WARM_BUDGET_MS))
+    }
   }
 
   /**

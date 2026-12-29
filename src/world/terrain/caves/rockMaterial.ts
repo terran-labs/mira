@@ -12,7 +12,7 @@
  * set of pipelines however many caves there are.
  */
 import * as THREE from 'three/webgpu'
-import { abs, attribute, cameraPosition, clamp, color, cos, diffuseColor, dot, float, Fn, fract, If, inverseSqrt, max, min, mix, normalGeometry, normalView, normalViewGeometry, normalWorld, normalWorldGeometry, positionLocal, positionViewDirection, positionWorld, renderGroup, select, sin, smoothstep, uniform, varying, vec2, vec3 } from 'three/tsl'
+import { abs, attribute, cameraPosition, clamp, color, cos, diffuseColor, dot, float, Fn, fract, If, max, min, mix, normalGeometry, normalView, normalViewGeometry, normalWorldGeometry, positionLocal, positionWorld, renderGroup, select, sin, smoothstep, uniform, varying, vec2, vec3 } from 'three/tsl'
 import { fastNoise3 } from '../../../core/shaderF16'
 import { applyCurve } from '../../curve'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
@@ -25,23 +25,29 @@ import type { GroundNode as N, TerrainMaterial } from '../material'
 import { caveBounce, caveBounceGround, caveBounceKnee, caveMouthSky, caveMouthSkyGain } from './caveBounce'
 import { outdoorMinimum } from '../alpineCliffs/surface'
 import { caveFillFollowsAccess } from './skyAccessParams'
-import { caveInside, caveMinimumRadiance, caveSkyAccess } from './skyAccessNodes'
-import {
-  CAVE_HEADLIGHT_BEAM_B,
-  CAVE_HEADLIGHT_BEAM_G,
-  CAVE_HEADLIGHT_BEAM_R,
-  CAVE_HEADLIGHT_CORE,
-  CAVE_HEADLIGHT_REFERENCE,
-  HEADLIGHT_GRAZING_RELIEF_END,
-  LAMP_DARK_GAIN_MAX,
-  caveHeadlightAxis,
-  caveHeadlightDarkFloor,
-  caveHeadlightParams,
-  caveHeadlightPos,
-} from './caveHeadlight'
+import { caveInside, caveMinimumRadiance, caveSkyAccess, skyAccessLight } from './skyAccessNodes'
+import { addCaveHeadlight } from './caveHeadlight'
 
 /** Skin weight where the clipmap takes over the entire surface. */
 export const OUTER_ROCK_ISO = 0.14
+/**
+ * How much the ice's own blue light gains for each unit of sunlight on open ground (about 6.5 at noon, 0 at night), on walls and
+ * vault (#1028). The picture is exposed for the open sky, six times darker at noon than at midnight, so without this an ice hall
+ * was half as bright by day as by night. At 1.2 its vault is about a third brighter at noon than at midnight.
+ */
+export const ICE_DAYLIGHT = 1.2
+/** How much of the ice's own light on the floor one unit of sunlight makes up for. */
+const ICE_FLOOR_SUN = 0.8
+/**
+ * What the day adds to the ice's own light, as multiples of it: x on walls and vault, y on the floor. `sun` is the sunlight on open
+ * ground, `exposure` the picture's exposure now and `nightExposure` the one it has in full night. A low sun gives the ice little
+ * light while the sky still holds the exposure down, so both keep at least the brightness of the night. The floor asks for less the
+ * more sun it gets, and for next to none at noon, so a lamp stands out on it. Both are 0 in full night.
+ */
+export function iceDaylight(sun: number, exposure: number, nightExposure: number, out = new THREE.Vector2()): THREE.Vector2 {
+  const held = nightExposure / Math.max(exposure, 0.02) - 1
+  return out.set(Math.max(0, ICE_DAYLIGHT * sun, held), Math.max(0, held - ICE_FLOOR_SUN * sun))
+}
 
 /** Procedural cave-rock biome profile (#805). */
 export interface CaveRockBiomeProfile {
@@ -119,6 +125,9 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   const lavaGlow = uniform(1).setGroup(renderGroup), clock = uniform(0).setGroup(renderGroup)
   // Sunlight on the ground outside (#602, light.caveBounce), set once a frame for every cave.
   const sunOnGround = uniform(new THREE.Color(0, 0, 0)).setGroup(renderGroup)
+  const iceDayValue = new THREE.Vector2()
+  const iceDay = uniform(iceDayValue).setGroup(renderGroup).onRenderUpdate((frame) => iceDaylight(sunOnGround.value.g,
+    (frame.renderer as { toneMappingExposure?: number } | null)?.toneMappingExposure ?? 1, skyAccessLight.nightExposure, iceDayValue))
   const outsideGround = uniform(new THREE.Vector3(1, 1, 1)).setGroup(renderGroup)
   const skyLight = uniform(new THREE.Vector3(0, 0, 0)).setGroup(renderGroup)
   const groundShare = uniform(caveBounceGround.value).setGroup(renderGroup)
@@ -435,12 +444,15 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     out.addAssign(mix(openFloor, caveMinimumRadiance.mul(form), within))
     // Indirect daylight from the open galleries. Modulate the dim floor
     // by the actual bedding and surface orientation so the ribs stay legible.
+    // It comes in through the openings, so it fades with the distance to them (#1028).
     const facet = normalGeometry.x.mul(0.32).add(normalGeometry.z.mul(0.18)).add(0.68)
-    const indirect = sunOnGround.g.clamp(0, 1).mul(within).mul(fill).mul(facet)
+    const indirect = sunOnGround.g.clamp(0, 1).mul(within).mul(reach).mul(fill).mul(facet)
     out.addAssign(diffuseColor.rgb.div(light.max(0.32)).mul(vec3(.24, .29, .33)).mul(indirect))
     // Ice scatters cool skylight between the lantern pools, even where
     // their warm contribution cancels the blue of the shaft.
-    out.addAssign(vec3(.013, .022, .035).mul(frost).mul(fill).mul(inside).mul(form))
+    // By day the sun comes through the ice as well (#1028): on the walls and the vault, and nothing at night.
+    const throughIce = mix(iceDay.x, iceDay.y, normalGeometry.y.clamp(0, 1)).mul(within)
+    out.addAssign(vec3(.013, .022, .035).mul(frost).mul(fill).mul(inside).mul(form).mul(throughIce.add(1)))
     If(fill.greaterThan(0.001).and(bounce.greaterThan(0)).and(waterBounce.lessThan(0.5)), () => {
       // The rock's own colour, before the baked darkening with depth (`light`, down to 0.38): that
       // darkening stands for the direct light lost deep in, so keeping it would darken the bounce
@@ -478,50 +490,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     // Skipped on the first uniform branch in daylight, on arches, and whenever real SpotLights are on.
     // Lights tunnel floor, coves, curved walls, ribs, and vaults continuously with zero extra draws,
     // zero extra dynamic lights, and zero extra texture samplers.
-    If(archOn.not().and(caveHeadlightParams.x.greaterThan(1e-5)), () => {
-      const toLamp = caveHeadlightPos.xyz.sub(p).toVar()
-      const d2 = dot(toLamp, toLamp).toVar()
-      const dRatio2 = d2.mul(caveHeadlightAxis.w).toVar()
-      If(dRatio2.lessThan(float(1)), () => {
-        const invD = inverseSqrt(max(d2, float(1e-6))).toVar()
-        const l = toLamp.mul(invD).toVar()
-        const cosAng = dot(l.negate(), caveHeadlightAxis.xyz).toVar()
-        If(cosAng.greaterThan(caveHeadlightPos.w), () => {
-          const gNL = dot(normalWorldGeometry, l).toVar()
-          If(gNL.greaterThan(float(0)), () => {
-            const bNL = dot(normalWorld, l)
-            const reliefShare = smoothstep(float(0), float(HEADLIGHT_GRAZING_RELIEF_END), gNL)
-            const effNL = max(mix(gNL, bNL, reliefShare), float(0)).toVar()
-            If(effNL.greaterThan(float(0)), () => {
-              const spotT = clamp(cosAng.sub(caveHeadlightPos.w).mul(caveHeadlightParams.y), 0, 1).toVar()
-              const spot = spotT.mul(spotT).mul(float(3).sub(spotT.mul(2)))
-              const cutBase = float(1).sub(dRatio2.mul(dRatio2)).toVar()
-              const distAtten = cutBase.mul(cutBase).mul(min(invD, float(2)))
-              const dist = d2.mul(invD)
-              const nearFade = smoothstep(caveHeadlightParams.z, caveHeadlightParams.w, dist)
-              const strength = spot.mul(effNL).mul(distAtten).mul(1 / CAVE_HEADLIGHT_REFERENCE).toVar()
-              const shape = clamp(strength, 0, 1.5).toVar()
-              const albedo = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)).max(1e-4)
-              const darkGain = caveHeadlightDarkFloor.div(albedo).clamp(1, LAMP_DARK_GAIN_MAX)
-              const beam = vec3(CAVE_HEADLIGHT_BEAM_R, CAVE_HEADLIGHT_BEAM_G, CAVE_HEADLIGHT_BEAM_B)
-              // The white centre of the phone beam washes out wet flutes. Fade
-              // back to the ordinary beam where the dripstone meets the roof.
-              const wet = a0.negate().clamp(0, 1)
-              // Keep the change in brightness across a curved tip even where
-              // the flat surfaces have reached the beam's limit of 1.5.
-              If(a0.lessThan(0), () => {
-                const soft = strength.mul(inverseSqrt(strength.mul(strength).mul(1 / (1.5 * 1.5)).add(1)))
-                shape.assign(mix(shape, soft, wet))
-              })
-              const core = mix(float(CAVE_HEADLIGHT_CORE), float(CAVE_HEADLIGHT_CORE / 3), wet)
-              const lit = beam.mul(diffuseColor.rgb.mul(darkGain)).mul(shape)
-                .add(beam.mul(shape.mul(shape).mul(core)))
-              out.addAssign(lit.mul(caveHeadlightParams.x).mul(nearFade))
-            })
-          })
-        })
-      })
-    })
+    addCaveHeadlight(out, p, normalWorldGeometry, archOn.not())
     return out
   })(), vec3(0))
   material.customProgramCacheKey = () => `cave-rock${look.groundBiomeKey ?? (look.hasSnow ? '-snow' : '')}`

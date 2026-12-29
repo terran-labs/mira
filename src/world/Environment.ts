@@ -1,5 +1,5 @@
 import { caveToHeadlights, daylightToHeadlights } from './headlightDaylight'
-import { updateShowroomLightUniforms } from '../vehicles/skins/showroomLights'
+import { showroomLights, updateShowroomLightUniforms } from '../vehicles/skins/showroomLights'
 import { RIDE_HULL_LAYER } from '../vehicles/effects/rideOverlayState'
 import { lightTwilightReadability, skyFillSaturation } from '../../shared/previewParams'
 /**
@@ -12,11 +12,11 @@ import { lightTwilightReadability, skyFillSaturation } from '../../shared/previe
  * one never replaces a scene light. Higher cascade counts require a different shadow graph.
  */
 import { horizonSky } from './sky/horizonSky'
-import { localSolarHour } from './sky/localHour'
+import { localSolarHour, skyClock } from './sky/localHour'
 import * as THREE from 'three/webgpu'
 import { Fn, If, Loop, array, clamp, floor, ivec2, step, textureLoad, vec4, cameraPosition, context, cos, dot, float, getCurrentStack, interleavedGradientNoise, max, min, mix, normalWorld, normalize, positionWorld, pow, reference, renderGroup, screenCoordinate, setCurrentStack, sin, smoothstep as smoothstepNode, texture, uniform, vec2, vec3, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../core/shaderF16'
-import { AMBIENT_HEIGHTS, LIGHT_KEYS, ambientAt, brightestSunHeight, keyHeight, limbClearance, skyGradeHeight, starFrame, terminatorLive, terminatorSpread, duskLiftAtSun, SUN_SET_HEIGHT } from './sky/terminator'
+import { AMBIENT_HEIGHTS, LIGHT_KEYS, ambientAt, brightestSunHeight, keyHeight, limbClearance, planetStarFrame, skyGradeHeight, terminatorLive, terminatorSpread, duskLiftAtSun, SUN_SET_HEIGHT } from './sky/terminator'
 import { TerminatorSkyLight, TerminatorSunLight, caveFogFloorAt, fogScaleAt, shadowTrust } from './sky/terminatorNodes'
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js'
 import { captureShadowFar, effectiveShadowFar } from '../core/captureLimits'
@@ -30,6 +30,7 @@ import { PLANT_SHADOW_LAYER } from './terrain/plantShadows'
 import { usesGlacialDaylight } from './terrain/worldTraits'
 import { IBL_GROUND_BOUNCE_GAIN, SkyEnvironmentMap } from './sky/SkyEnvironmentMap'
 import { AlienSkyMesh } from './sky/AlienSkyMesh'
+import { lendPlanetMaps } from './sky/skyPlanetAtlas'
 import { registerNormalsOnlyPrePassSkip } from '../core/prePassSkip'
 import { SKY_PRESET_NAMES, applySkyPreset } from './sky/presets'
 import {
@@ -41,6 +42,7 @@ import { nightAmbient, starRadiance } from './sky/airlessLighting'
 import { addAirlessFloor, airlessFloorChanged, airlessFloorKey } from './sky/airlessFloorParams'
 import { VisualDayClock } from './sky/visualDayClock'
 import { bindDayClock, currentDeclination, currentHour, dayNow, planetDayLength, surfaceObserver } from './sky/dayCycle'
+import { setBodyDisc } from './sky/bodyDisc'
 import { MAX_CELESTIAL_BODIES, surfaceSky, type CelestialKind } from './sky/ephemeris'
 import { currentPlanet } from './planets'
 import { auroraConfluence, spaceWeather } from './sky/auroraConfluence'
@@ -74,6 +76,7 @@ import { createFogCloudBridge } from './weather/fogBridge'
 import { type SkyShade, createSkyShade } from './weather/skyShade'
 import { type TerrainShade, createTerrainShade, landShadow, landSkylightHere, landSunlightHere } from './weather/terrainShade'
 import { applyBounce, groundReference, lightSkyReflection, shadowSoftness, shadowStrength } from './lightRig'
+import { LightTurn, type Numbers } from './arch/crossingTurn'
 import { cascadeFar, cascadeNormalBias, casterHeight, lowSunShadow, shadowFloor, shadowLight, sunShadowFade } from './lowSunShadow'
 import { aerialDensityNow, aerialHeightNow, fogDir, fogLength, fogLighting, updateFogLighting, hazeNow, hazeTintAmount, hazeTintB, hazeTintG, hazeTintR, heightFog, weatherFog, type FogLayers } from './weather/fog'
 import { horizonHaze } from './weather/haze'
@@ -173,6 +176,12 @@ export interface Environment extends System {
   /** Current staged nocturnal act and per-night event state (#808 Phase 3). */
   readonly nocturnal: Readonly<NocturnalStage>
   resumeVisualClock(catchUp: boolean): void
+  /**
+   * World arch (#993), at a crossing. What lights the vehicle, which is `at`, stays as it was last drawn, whatever
+   * the settings now say. `null`: it has been moved by `turn`, or will not be, and the light goes over to this
+   * world's own in half a second. That does nothing with no hold before it.
+   */
+  holdLight(at: THREE.Vector3Like | null, turn?: THREE.Matrix4): void
   /** How many times its least brightness the night's ground and what stands on it show, for a player who is building (#542). 1 is the night as it is, and by day it does nothing. */
   workLight: number
   /** The world's fog banks (src/world/weather/fogBanks.ts), for tools and for local haze. */
@@ -516,7 +525,6 @@ const RAD_TO_HOURS = 12 / Math.PI
 const RAD_TO_DEG = 180 / Math.PI
 const EIGHT_INV_PI = 8 / Math.PI
 const INV_24 = 1 / 24
-const INV_255 = 1 / 255
 
 function capRGB(c: RGB, max: number): RGB {
   const m = Math.max(c[0], c[1], c[2])
@@ -557,6 +565,8 @@ export function createEnvironment(
   }
   adoptSharedWeather(); adoptSystemSpeed() // before anything of this world is built from them
   const sky = new AlienSkyMesh()
+  sky.skyPlanetAtlas.worker = () => _terrain.terrainWorker?.() ?? null
+  lendPlanetMaps(sky.skyPlanetAtlas)
   // Manual Settings level picks pin the governor level while leaving gfx.auto true; diagnostic
   // sweeps leave pinned=false and gfx.auto=true so Auto-drop latching still runs during sweeps (#408).
   const qInit = game.quality?.getQualityState?.()
@@ -939,6 +949,36 @@ export function createEnvironment(
     castForPreparation()
     prepareReflections()
   }
+  // World arch (#993): the light of a crossing under way, from `holdLight` until it is this world's own.
+  let crossing: LightTurn | null = null
+  const toLight = new THREE.Vector3()
+  // The ring's stone takes the night's least light and the dim-light rule (#1156); a vehicle has a night look of its own, which goes
+  // by the lamps. What the night gives already is read from the colours of the sky and the key, so it is on its way with them.
+  const nightSky: Numbers = { toArray: () => [skyAccessLight.sky, skyAccessLight.bounce], fromArray: ([sky, bounce]) => { skyAccessLight.sky = sky; skyAccessLight.bounce = bounce } }
+  const nightKey: Numbers = { toArray: () => [skyAccessLight.key], fromArray: ([key]) => { skyAccessLight.key = key } }
+  const litBy = (): Numbers[] => [light.color, hemi.color, hemi.groundColor, showroomLights.sunColor.value as THREE.Vector3, showroomLights.skyRimColor.value as THREE.Vector3, nightSky, nightKey]
+  /** The lamps, and that rule. */
+  const litTo = (): number[] => [scene.userData.headlightLevel ?? 0, skyAccessLight.night, dimLight.exponent, dimLight.reference]
+  const aimLight = (direction: THREE.Vector3) => {
+    light.position.copy(direction).multiplyScalar(500)
+    ;(showroomLights.sunDir.value as THREE.Vector3).copy(direction)
+    skyAccessLight.keyDir.copy(direction)
+  }
+  /** Over the game's own light, when all else in the frame has read that: the clouds and the fog follow the true sun. */
+  const showCrossing = (turn: LightTurn) => {
+    if (turn.held) game.renderer.toneMappingExposure = turn.exposure
+    const exposure = game.renderer.toneMappingExposure
+    litBy().forEach((colour, i) => { colour.fromArray(turn.colour(i, colour.toArray(), exposure)) })
+    // Round the camera the sun's colour is this one, not the light's own (terminatorNodes.ts).
+    light.color.toArray(terminatorLive.camLight)
+    aimLight(turn.toward(lightDirection, toLight))
+    skyAccessLight.groundLight = skyAccessLight.sky + skyAccessLight.key * NIGHT_SKY_DIR_Y
+    const [lamps, night, exponent, reference] = litTo().map((own, i) => turn.level(i, own))
+    scene.userData.headlightLevel = lamps
+    skyAccessLight.night = night; dimLight.exponent = exponent; dimLight.reference = reference
+    // The world's own reference is set only as the look changes: the next frame has to set it again, as it does all the rest.
+    dimLook = NaN
+  }
   const prepareReflections = () => {
     // Environment.update precedes the chase camera. Sample the finished
     // bend before drawing the sky LUT, including a paused camera redraw.
@@ -960,6 +1000,8 @@ export function createEnvironment(
     sky.updateViewLut(game.renderer)
     // Before the capture below, which may have cloud in it.
     weatherMap.draw(game.renderer)
+    // A light that is held keeps its reflections: the sky now is the one over the wrong place.
+    if (crossing?.held) return
     const elapsed = reflectionElapsed
     reflectionElapsed = 0
     reflections.update(elapsed, P.shadowQuality.value, snapReflections)
@@ -1142,8 +1184,6 @@ export function createEnvironment(
   const nightKeyDirScratch: Vec3 = [NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z]
   let sunKeysValid = false, lastTermK = NaN, lastTermWarmth = NaN, lastTermBx = NaN, lastTermBz = NaN
   let lastStarHour = NaN, lastStarLatDeg = NaN, lastStarAz = NaN
-  let starFrameLatDeg = 0, starFrameAz = 0
-  const starFrameDir = (h: number, declination: number, out: Vec3) => sunDirectionAt(h, starFrameLatDeg, starFrameAz, out, declination)
   // The pole side of the sky, by hemisphere alone: near the equator the season would
   // otherwise flip it from one day to the next. It turns over about twenty seconds when
   // the camera crosses the equator, and holds within a few degrees of it.
@@ -1172,13 +1212,21 @@ export function createEnvironment(
   const update = (rawDt: number) => {
     if (envDisposed) return
     const dt = Number.isFinite(rawDt) && rawDt > 0 ? rawDt : 0
+    // Where a crossing's hold ends, this world is exposed as eyes used to it would have it, and is in the reflections, at once:
+    // each on its own would pass through a glare. What lights the vehicle allows for the one, and goes over from what it was.
+    if (crossing?.next(dt)) {
+      adapted = Number.NaN
+      snapReflections = true
+    }
+    if (crossing && crossing.shown >= 1) crossing = null
     // Clouds drift downwind (src/world/weather/clouds.ts).
     advanceCloudDrift(sky.cloudOffset.value, P.cloudSpeed.value, dt, _terrain)
     const roomNow = dayNow()
     const wasCatchingUp = visualClock.catchingUp
     visualClock.update(roomNow, currentHour(roomNow), dt, P.skyResumeSeconds.value)
     if (visualClock.catchingUp !== wasCatchingUp) onVisualResuming?.(visualClock.catchingUp)
-    const now = visualClock.now
+    const now = skyClock.now = visualClock.now
+    skyClock.hour = visualClock.hour
     // With weather.shared cloud drifts on the room's clock, the same for every player (#954). Off, the drift above stands.
     weatherNow.update(roomNow)
     if (weatherNow.shared) sky.cloudOffset.value.set(weatherNow.drift.x / 1000, weatherNow.drift.z / 1000)
@@ -1203,17 +1251,14 @@ export function createEnvironment(
         const slot = sky.bodies[i]
         const body = bodies[i]
         if (!body) { slot.disk.value.w = 0; slot.color.value.setScalar(0); slot.meta.value.set(0, -1, 0, 0); continue }
-        const bd = body.direction, bl = body.light
+        const bd = body.direction
         const disc = discPool[i]
         disc.id = body.id
         disc.kind = body.kind
         disc.radius = body.radius
         disc.direction[0] = bd[0]; disc.direction[1] = bd[1]; disc.direction[2] = bd[2]
         celestialBodies[i] = disc
-        slot.disk.value.set(bd[0], bd[1], bd[2], Math.sin(body.radius))
-        slot.light.value.set(bl[0], bl[1], bl[2])
-        slot.phase.value = body.phase
-        slot.color.value.set((body.color >> 16 & 255) * INV_255, (body.color >> 8 & 255) * INV_255, (body.color & 255) * INV_255, body.kind === 'neighbour' ? 2 : Number(body.parent))
+        setBodyDisc(slot, body)
         sky.syncCelestialMeta(i, body.id, body.spin ?? 0, atlasBudget)
         const strength = Math.min(1, body.orbitalRadius * body.orbitalRadius * 25) * body.phase * smoothstep(0, 0.18, bd[1])
         if (strength > brightest) { brightest = strength; moonDirection = bd }
@@ -1228,6 +1273,8 @@ export function createEnvironment(
       celestialBodies.length = 0
       sunDirectionAt(hour, surfaceObserver.latitude * RAD_TO_DEG, P.sunAzimuth.value, sun, currentDeclination(now))
     }
+    // With no planets here too: the maps lent to the arch's picture grow old by it.
+    sky.skyPlanetAtlas.paintAhead()
     sunDirection.set(sun[0], sun[1], sun[2])
     if (moonDirection) sky.moonDirection.value.set(moonDirection[0], moonDirection[1], moonDirection[2])
     else sky.moonDirection.value.set(0, 1, 0)
@@ -1627,9 +1674,8 @@ export function createEnvironment(
     const vacuumStarlight = moon * (1 - airVis) * P.sunStarlight.value
     const skyFill = celestial ? moon * airVis * sunNightSkyFill.value : 0
     const starlight = vacuumStarlight + skyFill
-    const nightRefExp = starlightOn
-      ? P.skyExposure.value * autoExposure(cachedNightSky, P.skyAutoExposure.value) * (1 + 5 * (1 - airVis) * P.sunStarlight.value)
-      : 1
+    skyAccessLight.nightExposure = P.skyExposure.value * autoExposure(cachedNightSky, P.skyAutoExposure.value) * (1 + 5 * (1 - airVis) * P.sunStarlight.value)
+    const nightRefExp = starlightOn ? skyAccessLight.nightExposure : 1
     lightDirection.copy(sunDirection).multiplyScalar(moon > 0 ? -1 : 1)
     // The starlight key is sky light, darkened inside caves by their sky access; the sun is not (#715).
     skyAccessLight.keyIsSky = starlightOn && moon > 0 ? 1 : 0
@@ -1757,8 +1803,7 @@ export function createEnvironment(
       const starLatDeg = P.sunTilt.value, azimuth = P.sunAzimuth.value
       if (starHour !== lastStarHour || starLatDeg !== lastStarLatDeg || azimuth !== lastStarAz) {
         lastStarHour = starHour; lastStarLatDeg = starLatDeg; lastStarAz = azimuth
-        starFrameLatDeg = starLatDeg; starFrameAz = azimuth
-        starFrame(starFrameDir, starHour, tl.starFrame)
+        planetStarFrame(starHour, starLatDeg, azimuth, tl.starFrame)
       }
       // Two directions square to the sun's, for the pattern of its rays.
       // Up x sun, or east x sun with the sun overhead.
@@ -2223,7 +2268,11 @@ export function createEnvironment(
       }
     }
     // The land's shadow on surfaces follows the light that casts it; nothing is swept while it is off.
-    terrainShade.cast(lightDirection, starlightOn && moon > 0 ? 0 : lightHandover(sun[1]), snapLandShadow)
+    // A crossing's hold has it in the light it keeps, and there is none besides: the sun now is over the wrong place, and the fog
+    // has the shade swept for it. It comes in again with the far world's light, and never from quite nothing: the far ground is
+    // swept in the long frame the hold ends in, not in the driver's first.
+    const shaded = !crossing ? 1 : crossing.held ? 0 : Math.max(crossing.shown, 1e-6)
+    terrainShade.cast(lightDirection, starlightOn && moon > 0 ? 0 : lightHandover(sun[1]) * shaded, snapLandShadow)
     snapLandShadow = false
     const stabilize = lowSunShadow.value && moon <= 0
     const restoreBias = csm?.stabilizeSun && !stabilize
@@ -2273,6 +2322,7 @@ export function createEnvironment(
         sh.intensity = shadowInt
       }
     }
+    if (crossing) showCrossing(crossing)
   }
 
   let envDisposed = false
@@ -2317,6 +2367,17 @@ export function createEnvironment(
       snapLandShadow = true
       csm?.resetCadence()
     },
+    holdLight(at, turn) {
+      if (at) {
+        const colours = litBy().map(colour => colour.toArray()), left = terrainShade.lightLeft(at)
+        // The shine on a hull (showroom.ts) is drawn without the land's shade.
+        crossing = new LightTurn(game.renderer.toneMappingExposure, colours, [left.sun, left.sky, left.sky, 1, 1, left.sky, left.sun], litTo(), light.position.clone().normalize())
+        return
+      }
+      crossing?.land(turn)
+      // The vehicle may be drawn where it stands now before the next update.
+      if (crossing?.held) aimLight(crossing.toLight)
+    },
     update,
     async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
       if (envDisposed || !banks.pending) return
@@ -2326,6 +2387,7 @@ export function createEnvironment(
         banks.update(hour, game.camera.position, sun[1], cloudShadowFrame.base)
       }
     },
+    finishCovered: (turn: () => Promise<void>) => sky.skyPlanetAtlas.whole(turn),
     prepareClimb: () => { reflections.invalidate() },
     discoverCoveredHelpers: discoverReflections,
     prepareWorldDraw,
@@ -2362,6 +2424,7 @@ export function createEnvironment(
       horizonSky.valid = false
       localSolarHour.value = Number.NaN
       skyAccessLight.duskFloor = 0
+      skyAccessLight.nightExposure = 0
       skyAccessLight.nightLevel = 1
       skyAccessLight.workLight = 1
       delete scene.userData.headlightLevel

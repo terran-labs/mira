@@ -650,6 +650,8 @@ describe('Space Bases airtight geodesic domes, upward colliders, railings & mult
 
       // 3. Raising quality to High (quality=3 -> minLod=0) while within 95 m lazily builds LOD0 with identical materials.
       system.setRenderQuality({ detail: 1, drawDistance: 1600, quality: 3 })
+      // In front of a camera that stands still, a few milliseconds of every frame (#542).
+      for (let i = 0; i < 2000 && system.entryLods()[0] !== 0; i++) system.update(0.016)
       expect(system.entryLods()[0]).toBe(0)
       const lod0Solid = spaceBasesGroup.getObjectByName(`space-base-${target.archetype}-0-solid-lod0`) as THREE.Mesh
       const lod0Glass = spaceBasesGroup.getObjectByName(`space-base-${target.archetype}-0-glass-lod0`) as THREE.Mesh | undefined

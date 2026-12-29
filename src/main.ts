@@ -15,18 +15,18 @@ import { levelNumber, qualityLevel, resolvedQualityProfile } from './core/qualit
 import { deviceClassSync } from './core/device'
 import { physicsLoadEvents, setPhysicsRetryNotice } from './core/physicsWasm'
 import { PhysicsGate } from './core/physicsGate'
-import { initPhysics } from './core/physics'
+import { initPhysics, RAPIER } from './core/physics'
 import { initializeFrozenResources } from './core/frozenResources'
 import { ResumeSession, RESUME_KEY } from './core/resume'
 import { applyStartWorld, refuseNewerLink } from './core/startWorld'
-import { createWorldEntry, freshVehicle, headingOf, seatAfterRebuild, settleAfterReshape } from './core/worldEntry'
+import { createWorldEntry, freshVehicle, headingOf, seatAfterRebuild, settleAfterReshape, worldIdentity } from './core/worldEntry'
 import { applyPlanet, currentPlanet, currentWorldName, encodeWorld, freshAlpineWorldCode, randomSeed } from './world/planets'
 import { ALPINE_SIERRA_SETTINGS } from '../shared/alpineSierra'
 import { lobbyTwinsEnabled } from './core/twinPreview'
 import { privateTwinURL } from './ui/galaxy/privateTwinInvite'
 import { createNewWorldForMe } from './ui/galaxy/newWorldForMe'
-import { PublicPreviews, joinRoom, namesItsOwnWorld, proposesNamedAlpine, publicRoomFor } from './core/publicWorlds'
-import { createdPublicRoom, exactPublicRoom, publicRoomAddress } from '../shared/publicRooms'
+import { PublicPreviews, canonicalNameSeed, joinRoom, namesItsOwnWorld, proposesNamedAlpine, publicRoomFor } from './core/publicWorlds'
+import { type PublicPlanetSeeds, createdPublicRoom, exactPublicRoom, publicRoomAddress } from '../shared/publicRooms'
 import { createPublicWorld, publicWorldClaim, resolvePublicWorldLink } from './net/publicWorlds'
 import { twinWorldCode } from './ui/galaxy/twinActions'
 import { ParallelUniverses, gameOnScreen, holdVeil, moveVeilLine, nextPlanetLine } from './ui/parallelUniverse'
@@ -35,7 +35,7 @@ import { PauseState, type PauseControl } from './core/pause'
 import { cssGlassLine, glassShaderSelected, liquidEligible, liquidSelected, restoreGlassMaterial, liquidQualityHint, setGlassForVisit } from './ui/glassMaterial'
 import { glassStyle } from './ui/inspector/params'
 import { params, worldNameSeed, worldSeed } from '../shared/params'
-import { buildModeEnabled } from '../shared/previewParams'
+import { buildModeEnabled, worldSpaceBases } from '../shared/previewParams'
 import { BuildMode, buildWorkLight } from './build/BuildMode'
 import { STAND, WAY_CELL, WAY_REACH, WayOut, climbOf } from './build/wayOut'
 import { buildKey, landFor, landInPlay } from './build/landStore'
@@ -73,7 +73,7 @@ import { Game } from './core/Game'
 import { createNoticeAction } from './core/noticeAction'
 import { showStartFailure, startupTiming } from './core/diagnostics'
 import { canCreateWebGL2, startFailure } from './core/graphicsSupport'
-import { botColors, closePreconnectedSocket, net, preconnectRoom, ROOM_FULL_STATUS, startNetworking } from './net'
+import { botColors, closePreconnectedSocket, forgetPublicSeat, loadSavedPublicSeat, net, preconnectRoom, ROOM_FULL_STATUS, startNetworking } from './net'
 import { floeAuthority } from './net/floeSync'
 import { mountWhaleSharks } from './world/water/whaleSharks/mount'
 import { floeStartSteps, mountFloes, type FloeWorld } from './world/terrain/floes/mount'
@@ -85,6 +85,7 @@ import { setVehicleDeflector, setWorldPeople, setWorldVehicles, worldPeople, typ
 import { setActiveShots } from './world/disturbance'
 import { setCreatureRoom } from './world/creatures/events'
 import type { TerrainData } from './world/terrain/generate'
+import type { ProceduralTerrain } from './world/terrain/ProceduralTerrain'
 import { BOT_ID_BASE, DEFAULT_TRIM, isBotId } from '../shared/protocol'
 import { ChatCard } from './ui/chat/ChatCard'
 import { voiceSwitches } from './voice/switches'
@@ -113,6 +114,18 @@ import { beginWorldAtStart, type createTerrain, terrainSteps } from './world'
 import { FirstWorld } from './world/terrain/firstWorld'
 import { EntryWorld } from './core/entryWorld'
 import { FirstVisit } from './core/firstVisit'
+// World arch (#993): the crossing.
+import { archDestinationRoom, archHomeWorld, exitingArch, inArchDoorway } from './world/arch/archCrossing'
+import { archHour } from './world/arch/archClock'
+import { archWorldSea, archWorldSettings } from './world/arch/archGround'
+import { ARCH_DRIVE_SLICE_MS, ARCH_HOLD_SLICE_MS, ArchTransit, keepPicks, withoutVeil } from './world/arch/archTransit'
+import type { ArchDestination, ArchSite, PortalPose } from './world/arch/contract'
+import { ArchLink } from './world/arch/archLink'
+import { ArchSeats } from './world/arch/archSeats'
+import { ArchSlot } from './world/arch/archSlot'
+import { worldArch } from './world/arch/params'
+import { UnseenCars } from './world/arch/unseenCars'
+import { nearestImage } from '../shared/wrap'
 import * as planets from './world/planets'
 import { holdTerrainPbrPacks } from './world/terrain/pbrTerrainPacks'
 import { WaterEffects } from './world/water/WaterEffects'
@@ -124,8 +137,9 @@ import { Spindrift } from './world/weather/Spindrift'
 import { SpaceCrabs, type CrabVehicleThreat } from './world/terrain/SpaceCrabs'
 import { ChimePlates } from './world/chime/ChimePlates'
 import { applyWordmarkQuery } from './ui/brand/wordmarkFlags'
-import { dayNow, setDayClock } from './world/sky/dayCycle'
+import { dayNow, effectiveDayLength, hourAt, setDayClock } from './world/sky/dayCycle'
 import { wrapHour } from './world/sky/skyMath'
+import { sunDayEpoch, sunTimeOfDay } from './world/sky/skyParams'
 import { screenEdgesLine } from './ui/screenEdges'
 import type { Color } from 'three/webgpu'
 import { restoreHeadlightPreferences, headlightBrightness, headlightsEnabled } from './vehicles/effects/headlights'
@@ -258,6 +272,11 @@ async function main(): Promise<void> {
     query.set('autoplay', '1')
     query.set('vehicle', direct.vehicle)
   }
+  // ?arch=1 (#993): the arch is part of the first ground built, in a room this visit opens.
+  const archLink = new ArchLink(flashSwitches.arch)
+  archLink.start(query, currentPlanet().id, Boolean(saved))
+  // Whether this visit starts with an arch is known here, so the arch's own file loads beside the rest of the start.
+  const archSlot = new ArchSlot(() => import('./world/arch/WorldArch'), () => shell.playing && !shell.transitioning)
   // Prebuilding and playing must use the same draw, even when the tap beats the first build.
   const previews = new PublicPreviews()
   if (saved && !createdPublicRoom(saved.room)) {
@@ -365,9 +384,10 @@ async function main(): Promise<void> {
   const entry = new EntryWorld({ query, saved: Boolean(saved), freshAlpineSelection, shell, firstVisit, previews })
   shell.onRoomNamed = room => entry.firstVisit?.nameRoom(room)
   // An entry asked for before the first world is ready makes the world it is for the first one.
-  shell.chooseFirstWorld = (apply, own) => firstWorld.choose(() => {
+  shell.chooseFirstWorld = (apply, fromSave) => firstWorld.choose(() => {
     apply()
-    if (!own) entry.settle(entry.room().asked)
+    // A saved world is always the player's own.
+    archLink.choose(fromSave || entry.settle(entry.room().asked).target.recipe === null, fromSave)
   })
 
   let glass: import('./fx/post/GlassPost').GlassPost | undefined
@@ -457,7 +477,11 @@ async function main(): Promise<void> {
   let slot!: PlayerSlot
   let ddgi!: ToroidalDDGI
   let swapper!: ReturnType<typeof createVehicleSwapper>
-  let enteredWorld!: ReturnType<typeof createWorldEntry>
+  /** World arch (#993): the crossing between worlds, made once the room is joinable (below). */
+  let archTransit: ArchTransit | undefined
+  let enteredWorld: ReturnType<typeof createWorldEntry>
+  /** The far world's players while a crossing's picture hides them. */
+  const unseenCars = new UnseenCars(() => slot.current)
   let bots!: BotManager
   let camera!: ChaseCamera
   try {
@@ -542,7 +566,7 @@ async function main(): Promise<void> {
     // bury it (seatAfterRebuild, #945).
     enteredWorld = createWorldEntry()
     terrain.onRegenerate?.(() => {
-      const entered = enteredWorld()
+      const entered = enteredWorld(archTransit?.releasedHere)
       // The player's own brush, road, plants or pieces changed the ground (#542): the same world,
       // and they have gone nowhere. Nothing is seated or reset; only ground that rose through the
       // vehicle lifts it clear, motion and attitude kept (settleAfterReshape).
@@ -556,14 +580,19 @@ async function main(): Promise<void> {
       if (ufoSession && shell.playing) ufoSession.cancel()
       // A late welcome replaces the ground under a live drive. The network listener clears
       // the new surface in place, without starting a second arrival (#1234).
-      if (sessionNetwork?.rebuildingLateArrival) return
-      if (entered) freshVehicle(slot.current, game.input, { daydream: bots.daydream, materialize })
-      seatAfterRebuild(slot.current, terrain, entered, 0)
-      // A room can move the player to another planet without opening the galaxy.
-      if (entered && shell.playing && !shell.transitioning) {
-        shell.onPrepareWorldArrival?.()
-        shell.onWorldArrival?.()
+      if (sessionNetwork?.rebuildingLateArrival && !archTransit?.arriving) return
+      // World arch (#993): a vehicle that drove through the arch keeps its modes and is put at the
+      // far arch, held, by the crossing: no fresh vehicle, no pad, no cover and no arrival effect.
+      const byArch = archTransit?.arriving === true
+      if (entered && !byArch) freshVehicle(slot.current, game.input, { daydream: bots.daydream, materialize })
+      if (byArch) archTransit!.onGround()
+      else {
+        // One already let go is seated like any other when a room changes the ground under it.
+        archTransit?.onReplaced()
+        seatAfterRebuild(slot.current, terrain, entered, 0)
       }
+      // A room can move the player to another planet without opening the galaxy.
+      if (entered && !byArch && shell.playing) shell.arriveInPlay()
     })
 
     // Bots chase and ram the player. The 'bots.count' slider sets the requested fleet size.
@@ -754,7 +783,8 @@ async function main(): Promise<void> {
   // Bots arrive one at a time once the player has entered a world (never before first entry,
   // while transitioning, or behind the initial lobby where nobody sees or shares that world).
   game.isPreEntry = () => !shell.hasEnteredWorld
-  bots.setArrivalGate(() => shell.playing ? 'playing' : (shell.transitioning || !shell.hasEnteredWorld) ? 'closed' : 'idle')
+  // Nor while a crossing's picture covers the screen (#993): a bot met there would be solid and not seen.
+  bots.setArrivalGate(() => archTransit?.arriving || archTransit?.drivingOn ? 'closed' : shell.playing ? 'playing' : (shell.transitioning || !shell.hasEnteredWorld) ? 'closed' : 'idle')
   bots.setArrivalEffect(materialize)
   game.add(warmZorbShields(game), 'Zorb shields')
   const offZorbPulse = onZorbPulse((_ball, centre) => audio.zorbPulse(centre))
@@ -911,6 +941,7 @@ async function main(): Promise<void> {
   // pause from the shell. The loop stops while either holds.
   pause.subscribe((paused, reason, resumedFrom) => {
     if (paused) {
+      archTransit?.pauseClock()
       game.pause()
       shell.setVisualResuming(false)
     } else {
@@ -1017,6 +1048,7 @@ async function main(): Promise<void> {
     const { target, appliedPreset } = entry.settle(asked, freshTime)
     entry.firstVisit = undefined
     joinedRoom = target.room
+    archLink.join(target.recipe === null, shell.enteringSavedWorld)
     if (!appliedPreset && freshTime !== undefined && Number.isFinite(freshTime)) {
       params.set('sun.timeOfDay', wrapHour(freshTime), 'preset')
     }
@@ -1070,15 +1102,30 @@ async function main(): Promise<void> {
           shell.showRoomNotice(message === ROOM_FULL_STATUS ? 'That public world is full.' : message, actions)
         } else if (!universes.onJoinStatus(message)) shell.showRoomNotice(message, [])
       },
-      onWelcome: movedTo => {
+      onWelcome: (movedTo, roomEntry) => {
+        archTransit?.welcome(enteredWorld, roomEntry)
+        archLink.welcome()
         if (joinedRoom && (proposeAlpineCreation || createdPublicRoom(joinedRoom)?.recipeId === 'alpine')) {
           // Welcome carries the established room's version, even when an old invite omitted it.
           lobbyAddress.showPlay(joinedRoom, encodeWorld())
         }
         universes.onWelcome(nextPlanetLine(movedTo, currentPlanet(), currentWorldName(), worldNameSeed.value))
       },
-      restoreArrivalPose: offline => linkStart.orSaved(() => !preparedArrival && sessionResume?.restoreOnEntry(offline) === true),
+      // World arch (#993): an entry by the arch is placed by the arch, never on the pad.
+      restoreArrivalPose: offline => archTransit?.claimArrival() === true || linkStart.orSaved(() => !preparedArrival && sessionResume?.restoreOnEntry(offline) === true),
       arrivalStart,
+      arrivalHeld: () => archTransit?.arriving === true,
+      arrivalReleased: () => archTransit?.roomGround() === true,
+      arrivedByArch: (at, velocity) => exitingArch(archNear(at), at, velocity),
+      arrivalDrivesOn: () => archTransit?.drivingOn === true,
+      remoteUnseen: () => unseenCars.wait(),
+      remoteSeen: vehicle => unseenCars.shown(vehicle),
+      leftByArch: vehicle => {
+        const at = vehicle.body.translation(), arch = archNear(at)
+        if (!arch || !inArchDoorway(arch, at)) return false
+        archSlot.arch?.shimmer(at)
+        return true
+      },
       arrivalLook: (others, again = false) => again && game.worldInView ? undefined : linkStart.look(linkWorld(others, again), again !== false),
       onFreshArrival: () => freshVehicle(slot.current, game.input, { daydream: bots.daydream, materialize }),
       // Room voice (src/voice): mounts into the Chat card's Voice tab for rooms that offer it,
@@ -1204,9 +1251,11 @@ async function main(): Promise<void> {
     }), 'Session resume')
   }
   let preparedArrival = false
+  shell.onChooseWorld = () => archTransit?.cancel()
   shell.onLeaveWorld = () => {
     try { sessionStorage.removeItem(RESUME_KEY) } catch {}
     ufoSession?.cancel()
+    archTransit?.cancel()
   }
   // The place it will ask for is looked for beforehand, in pieces, while the cover is still down.
   shell.onSettleWorldArrival = () => {
@@ -1265,6 +1314,7 @@ async function main(): Promise<void> {
     if (created && (!preset || created.recipeId !== recipe)) return false
     const { seed, nameSeed } = preset ?? previews.get(next.room)
     ufoSession?.cancel()
+    archTransit?.cancel()
     joinedRoom = next.room
     const claiming = Boolean(created && publicWorldClaim(next.room))
     const createdCode = created ? twinWorldCode(created.recipeId, seed, nameSeed) : undefined
@@ -1281,6 +1331,173 @@ async function main(): Promise<void> {
     sessionResume?.resetForWorldSwitch(() => lobbyAddress.playURL().search)
     return true
   }
+  // ---- World arch (#993): the crossing. Everything below to the matching end mark. ----
+  // The private home world left by the arch, remembered across further crossings (archHomeWorld).
+  type ArchHome = ArchDestination & PublicPlanetSeeds
+  let archHome: ArchHome | null = null
+  let archSeats: ArchSeats | undefined
+  // That world's clock as it was read there: with it the hour in its room is known from anywhere.
+  let archHomeDay: { hour: number; epoch: number; length: number } | null = null
+  /** The hour of day a driver who crossed to `destination` now would find there, and brings to an empty room. */
+  const archHourNow = (destination: ArchDestination): number =>
+    archHome && archHomeDay && archHome.recipe === destination.recipe && archHome.seed === destination.seed
+      ? hourAt(archHomeDay.hour, archHomeDay.epoch, archHomeDay.length, dayNow())
+      : archHour(destination, dayNow())
+  const archHomeNow = (): ArchHome | null =>
+    joinedRoom ? archHomeWorld<ArchHome>(joinedRoom, { recipe: currentPlanet().id, seed: worldSeed.value, nameSeed: worldNameSeed.value, spaceBases: worldSpaceBases.value }, archHome) : null
+  // The arch itself: the monolith, its far view and which world it shows. With `world.arch` off there is none.
+  archSlot.make = ({ WorldArch }) => new WorldArch({
+    game, terrain,
+    world: () => ({ recipe: currentPlanet().id, name: currentWorldName(), seed: worldSeed.value }),
+    home: archHomeNow,
+    publicPreviews: () => {
+      const room = joinedRoom ?? saved?.room
+      if (!room || !(isDefaultRoom(room) || exactPublicRoom(room))) return undefined
+      return archSeats ??= new ArchSeats(previews, loadSavedPublicSeat, forgetPublicSeat)
+    },
+    hour: archHourNow,
+    prepare: destination => archTransit?.prepare(destination),
+    vehicle: () => slot.current,
+    playing: () => shell.playing && !shell.transitioning,
+  })
+  // Only a visit that starts with one waits here, for what is left of its file.
+  await archSlot.beforeEntry()
+  /** This world's arch in the wrap image nearest `at`, or null when it has none. */
+  function archNear(at: { x: number; z: number }): PortalPose | null {
+    const site = archSlot.arch?.standing
+    if (!site) return null
+    const size = terrain.wrapSize ?? 0
+    if (!(size > 0)) return site.pose
+    return { p: [nearestImage(site.pose.p[0], at.x, size), site.pose.p[1], nearestImage(site.pose.p[2], at.z, size)], n: site.pose.n, up: site.pose.up }
+  }
+  /** The room an arch crossing to `destination` joins, or null when it leads nowhere. */
+  const archRoom = (destination: ArchDestination): string | null => {
+    if (!joinedRoom) return null
+    const target = archDestinationRoom(joinedRoom, currentPlanet().id, destination.recipe)
+    if (!target) return null
+    const room = target.shared === 'public' ? joinRoom(DEFAULT_ROOM, destination.recipe).room : target.room
+    return room === joinedRoom ? null : room
+  }
+  /**
+   * A world an arch crossing creates is a new one, so an Alpine destination is today's Alpine
+   * (`ALPINE_SIERRA_SETTINGS`), as a new Alpine is anywhere else.
+   */
+  const archFresh = (destination: ArchDestination): boolean => destination.recipe === 'alpine'
+  let archStagedBefore: boolean | undefined
+  /** Any rebuild from here is made as it was before the crossing. One under way keeps its budget. */
+  const archUnstage = (): void => {
+    if (archStagedBefore === undefined) return
+    terrain.staged = archStagedBefore
+    archStagedBefore = undefined
+  }
+  // A staged rebuild does a few milliseconds of work a frame, to keep the lobby smooth over it.
+  // Under a held crossing the picture stands still and the time is the driver's.
+  archTransit = new ArchTransit({
+    now: () => performance.now(),
+    vehicle: () => (shell.playing && !shell.transitioning && !shell.veiled ? slot.current : undefined),
+    nearArch: () => archNear(slot.current.body.translation()),
+    destination: () => archSlot.arch?.destination() ?? null,
+    plates: () => archSlot.arch?.plates() ?? [],
+    pictureSite: () => archSlot.arch?.pictureSite() ?? null,
+    step: dir => archSlot.arch?.step(dir),
+    prepare: destination => {
+      const room = archRoom(destination)
+      if (room) preconnectRoom(room, false, destination.preferredRoom ?? null)
+      // The far ground's heights, off the main thread, ahead of the crossing: from the settings the
+      // switch below leaves in the registry, or the rebuild would not find them (archGround.ts).
+      const work = shell.handWorkOf?.(destination.recipe, destination.seed)
+      void (terrain as { prepare?: ProceduralTerrain['prepare'] }).prepare?.(destination.seed, archWorldSettings(destination), work && { ...work, arch: { recipe: destination.recipe, sea: archWorldSea(destination) } })
+    },
+    // The rooms share one server: while this room answers, the destination's can be reached.
+    open: destination => joined && sessionNetwork?.connected === true && navigator.onLine !== false && archRoom(destination) !== null,
+    begin: destination => {
+      const room = archRoom(destination)
+      if (!joined || !sessionNetwork || !room) return false
+      const nameSeed = destination.nameSeed ?? canonicalNameSeed(destination.recipe)
+      const settings = archWorldSettings(destination), found = archSlot.arch?.farSite()
+      // The far arch's place is known: the rebuild need not search for it again while the vehicle waits.
+      if (found) (terrain as { offerWorldArch?: ProceduralTerrain['offerWorldArch'] }).offerWorldArch?.(destination.recipe, destination.seed, settings, archWorldSea(destination), found)
+      const timeOfDay = archSlot.arch?.hourOf(destination)
+      ufoSession?.cancel()
+      // Those left behind last see the vehicle in the opening.
+      sessionNetwork.announceArchPose()
+      // Before the room and the world change: the seed this room truly holds.
+      const leaving = sessionNetwork.actualRoomName ?? joinedRoom
+      if (leaving) archSeats?.remember(currentPlanet().id, leaving, { seed: worldSeed.value, nameSeed: worldNameSeed.value }, roomHumans())
+      archHome = archHomeNow()
+      if (archHome?.recipe === currentPlanet().id) archHomeDay = { hour: sunTimeOfDay.value, epoch: sunDayEpoch.value, length: effectiveDayLength() }
+      joinedRoom = room
+      lobbyAddress.showPlay(joinedRoom)
+      // The rebuild runs in slices with worker heights while the far view covers it.
+      archStagedBefore = terrain.staged === true
+      terrain.staged = true
+      ;(terrain as { stagedAtOnce?: boolean }).stagedAtOnce = true
+      ;(terrain as { spreadSlowWork?: (on: boolean, covered: () => boolean) => void }).spreadSlowWork?.(true, () => archSlot.arch?.covers === true)
+      // Behind a held picture the time is the rebuild's, and once the driver is let go it is the driver's.
+      terrain.stagedBudgetMs = () => (archTransit?.arriving ? ARCH_HOLD_SLICE_MS : ARCH_DRIVE_SLICE_MS)
+      sessionNetwork.switchRoom(room, () => {
+        applyPlanet(destination.recipe, destination.seed, { nameSeed, source: 'preset', resetWorld: true, fresh: archFresh(destination), timeOfDay })
+        params.set(worldSpaceBases.def.id, settings.spaceBases, 'preset')
+        // The far world has its arch too, so the way back exists. An occupied room's own world still wins on welcome.
+        params.set(worldArch.def.id, true, 'preset')
+      }, true, destination.preferredRoom ?? null)
+      sessionResume?.resetForWorldSwitch(() => lobbyAddress.playURL().search)
+      return true
+    },
+    groundReady: () => terrain.ready !== false,
+    drawn: () => archSlot.arch?.farDrawn ?? true,
+    roomReady: () => sessionNetwork?.connected === true,
+    roomBuild,
+    arrivalSite: () => ({
+      pose: (terrain as { worldArchSite?: () => ArchSite | null }).worldArchSite?.()?.pose ?? null,
+      heightAt: (x, z) => terrain.heightAt(x, z),
+    }),
+    seatAtPad: () => seatAfterRebuild(slot.current, terrain, true, 0),
+    room: () => sessionNetwork?.room,
+    identity: worldIdentity,
+    // The far view fills the screen at the crossing and hands back to the real world on release.
+    fillView: (on, destination, front, atOnce) => {
+      const arch = archSlot.arch
+      arch?.fill(on, destination, front, atOnce)
+      // Over the picture the vehicle keeps the light it came with until it is at the far ring. With no picture the far world is on show at once, in its own.
+      if (!on) environment.holdLight(null)
+      else if (arch?.covers) environment.holdLight(slot.current.body.translation())
+      // A driver held to the end meets the others as they come, as ever.
+      unseenCars.cover(on && arch?.letDriveOn === true)
+      if (on) return
+      archUnstage()
+      terrain.stagedBudgetMs = undefined
+      ;(terrain as { stagedAtOnce?: boolean }).stagedAtOnce = false
+      ;(terrain as { spreadSlowWork?: (on: boolean) => void }).spreadSlowWork?.(false)
+    },
+    // Let go before the far world is drawn, where the picture can follow and shows the very ground
+    // that stands. Wait for welcome even in public rooms. Another visitor may have opened a different planet.
+    canDriveOn: () => archSlot.arch?.canDriveOn === true,
+    asPictured: () => (terrain as { worldArchAsOffered?: boolean }).worldArchAsOffered === true,
+    // A ground the room changes now is built in one go, under a paused frame, as when a host changes it in play.
+    driveOn: () => { archUnstage(); archSlot.arch?.driveOn() },
+    // The camera stands with the held vehicle and goes through the same turn, so it has nothing to catch up on.
+    holdCamera: on => camera.hold(on),
+    onCarry: (turn, exit) => {
+      camera.carry(turn, exit)
+      environment.holdLight(null, turn)
+      // Behind the far view the next frame is the last one again, in the new world's coordinates. With none over the screen it is a cut.
+      if (archSlot.arch?.covers) game.carryPostHistory(turn)
+      else game.invalidatePostHistory()
+    },
+    heldBodyType: RAPIER.RigidBodyType.KinematicPositionBased,
+  })
+  // No settings veil over a crossing: what the far room's settings need is built behind the picture, and waited for.
+  withoutVeil(game.quality, () => archTransit?.changingWorlds === true, () => archSlot.arch?.drawAgain())
+  // What the player picks meanwhile waits until that world is on show.
+  // A governor change may already have warmed the graph, or the player may have switched glass off again.
+  const keptPicks = keepPicks(game.quality, shell, () => archTransit?.changingWorlds === true,
+    () => driveGlassActive() && (!glass || !post?.selectedGlassPrepared))
+  game.add(unseenCars, 'World arch unseen players')
+  game.add(archTransit, 'World arch crossing')
+  game.add(keptPicks, 'World arch kept settings')
+  game.add(archSlot, 'World arch')
+  // ---- End of the world arch crossing (#993). ----
   // The Me settings' "Show my location" switch goes to the room joined now (join sets shareTo).
   const offShareLocation = params.onChange((id, value) => { if (id === shareLocation.def.id) shareTo?.(value !== false) })
   game.add({ dispose: offShareLocation }, 'Share location preference')
@@ -1331,8 +1548,10 @@ async function main(): Promise<void> {
   // Water effects follow their normal-entry defaults and explicit player controls.
   game.add(new WaterEffects(game, terrain, slot, bots), 'Water effects')
   // Whale shark families in liquid water oceans (issue 717): the same for every player in a room.
+  const awaitsGround = () => (terrain as { awaitsGround?: boolean }).awaitsGround === true
   const whaleSharks = mountWhaleSharks(game, {
     data: () => (terrain as unknown as { data?: TerrainData }).data ?? null,
+    awaitsGround,
     vehicle: out => { const p = slot.current.body.translation(); return out.set(p.x, p.y, p.z) },
     selfId: () => net?.id ?? 0,
     *others() {
@@ -1377,6 +1596,7 @@ async function main(): Promise<void> {
   // The whales' sky floor on the Tropic's deep bed (issue 1089): one stone for each world, under its light.
   const skyFloor = mountSkyFloor(game, {
     data: () => (terrain as unknown as { data?: TerrainData }).data ?? null,
+    awaitsGround,
     placed: site => terrain.setSkyFloor?.(site),
   })
   game.add(skyFloor, 'Sky floor')
@@ -1447,6 +1667,8 @@ async function main(): Promise<void> {
   const bounceSpin = { x: 0, y: 0, z: 0 }
   setVehicleDeflector((id, vx, vy, vz, wx, wy, wz) => {
     if (!Number.isFinite(vx + vy + vz + wx + wy + wz)) return false
+    // Behind the picture over a world arch crossing (#993) nobody sees the animal: a driver let go there would be thrown by nothing.
+    if ((terrain as ProceduralTerrain).unseen?.hiding) return false
     const v = id === (net?.id ?? 0) ? slot.current : isBotId(id) ? bots.vehicles[id - BOT_ID_BASE] : undefined
     if (!v || v.body.isKinematic()) return false
     const clampLin = (c: number) => Math.max(-32, Math.min(32, c))
@@ -1534,12 +1756,14 @@ async function main(): Promise<void> {
   // Far enough up and back that the cursor reaches the ground all round the vehicle, not only the horizon behind it.
   // An upright screen is narrow, so from twice as far: at 55 m the vehicles beside it filled its width (a Pixel, 28 December 2026).
   const overVehicle = () => { const p = vehicleAt(slot.current); camera.buildCameraAt(p.x, p.y, p.z, 55 * Math.max(1, Math.min(1.8, 1 / game.camera.aspect))) }
+  const botsNow = () => [...bots.vehicles.map(vehicleAt), ...[...(sessionNetwork?.remotes.values() ?? [])].filter(r => r.info.bot || isBotId(r.info.id)).map(r => vehicleAt(r.vehicle))]
   const build = new BuildMode({
     canvas: game.canvas,
     camera: game.camera,
     heightAt: (x, z) => terrain.heightAt(x, z),
     liquidHeightAt: (x, z) => terrain.liquidHeightAt?.(x, z) ?? -Infinity,
     groundHeld: (x, z) => { const data = (terrain as { data?: TerrainData }).data; return !!data && groundIsHeld(data, x, z) },
+    arch: () => (terrain as { worldArchSite?: () => ArchSite | null }).worldArchSite?.() ?? null,
     liquidKindAt: terrain.liquidKindAt ? (x, z) => terrain.liquidKindAt!(x, z) : undefined,
     liquidLevelAt: terrain.liquidLevelAt ? (x, z) => terrain.liquidLevelAt!(x, z) : undefined,
     liquidCrestAt: terrain.liquidCrestAt ? (x, z) => terrain.liquidCrestAt!(x, z) : undefined,
@@ -1549,7 +1773,12 @@ async function main(): Promise<void> {
     playing: () => buildModeEnabled.value && shell.playing && !shell.transitioning && !game.input.suspended,
     // A touch-first device keeps its sticks and taps to place. A laptop with a touchscreen builds with the mouse.
     touch: () => matchMedia('(pointer: coarse)').matches,
-    setPlayerBases: (placements, arrive) => terrain.setPlayerBases?.(placements, arrive),
+    // This player's own vehicle and the bots. Everybody else's game answers for theirs.
+    setPlayerBases: (placements, arrive) => terrain.setPlayerBases?.(placements, arrive, () => {
+      const { x, y, z } = slot.current.body.translation()
+      return [{ x, y, z, rest: slot.current.restHeight() }, ...botsNow().map(at => ({ ...at, rest: 0 }))]
+    }),
+    basesWait: () => terrain.basesWait?.() ?? false,
     setPreview: placement => terrain.setBasePreview?.(placement),
     movePreview: (x, y, z, yaw) => terrain.moveBasePreview?.(x, y, z, yaw),
     onWorldRebuilt: listener => terrain.onRegenerate?.(listener) ?? (() => {}),
@@ -1592,7 +1821,7 @@ async function main(): Promise<void> {
     },
     others: otherVehicles,
     // This browser's own, or the copies of the host's.
-    bots: () => [...bots.vehicles.map(vehicleAt), ...[...(sessionNetwork?.remotes.values() ?? [])].filter(r => r.info.bot || isBotId(r.info.id)).map(r => vehicleAt(r.vehicle))],
+    bots: botsNow,
     players: () => [...(sessionNetwork?.remotes.values() ?? [])].filter(r => !r.info.bot && !isBotId(r.info.id)).map(r => ({ x: r.vehicle.object.position.x, z: r.vehicle.object.position.z })),
     card: (body, summary) => { if (body) shell.addCard('build', 'Build', body, summary, { remember: false }); else shell.removeCard('build') },
     cardOpen: () => shell.cardShown('build'),
@@ -1655,7 +1884,7 @@ async function main(): Promise<void> {
       && !otherVehicles().some(o => Math.hypot(o.x - x, o.z - z) < 8) && !solidNear(x, z),
   })
   game.add({ update: (dt: number) => { wayOut.update(dt); slot.current.liftTo = wayOut.pocket }, dispose: () => offGround?.() }, 'Way out')
-  Object.assign(window, { mira: { planets, game, terrain, ddgi, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics, capture, build, captureLimits, whaleSharks: whaleSharks.sharks, iceFloes: iceFloes.floes, skyFloor, airVolume: airVolumeStats } })
+  Object.assign(window, { mira: { archTransit, get worldArch() { return archSlot.arch ?? archSlot }, planets, game, terrain, ddgi, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics, capture, build, captureLimits, whaleSharks: whaleSharks.sharks, iceFloes: iceFloes.floes, skyFloor, airVolume: airVolumeStats } })
   // Shell has captured invite/room state; quality, weather, resume and all other
   // startup URL readers have finished. Clean only the visible lobby, not a room
   // whose name happens to be "lobby". Autoplay is already in its intentional URL.

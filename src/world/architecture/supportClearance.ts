@@ -68,8 +68,9 @@ export class SupportClearance {
     })
   }
 
-  reserve(x: number, z: number, radius: number, bottom: number, top: number): boolean {
-    if (!this.isClear(x, z, radius, bottom, top)) return false
+  /** `standing`: on a floor at `bottom`, whose own headroom it is allowed to take. */
+  reserve(x: number, z: number, radius: number, bottom: number, top: number, standing = false): boolean {
+    if (!this.isClear(x, z, radius, bottom, top, standing)) return false
     for (const other of this.supports) {
       if (bottom >= other.top || top <= other.bottom) continue
       if (Math.hypot(x - other.x, z - other.z) < radius + other.radius) return false
@@ -78,7 +79,12 @@ export class SupportClearance {
     return true
   }
 
-  isClear(x: number, z: number, radius: number, bottom: number, top: number): boolean {
+  /** Nothing may stand in this circle from here on, however close to it something else is already kept free. */
+  keepFree(x: number, z: number, radius: number, bottom: number, top: number): void {
+    this.supports.push({ x, z, radius, bottom, top })
+  }
+
+  isClear(x: number, z: number, radius: number, bottom: number, top: number, standing = false): boolean {
     const reach = radius + 0.3
     for (const face of this.faces) {
       if (x + reach < face.min[0] || x - reach > face.max[0] ||
@@ -86,7 +92,7 @@ export class SupportClearance {
       // The shaft may enter its own slab at the mounting point. Every other slab, including
       // a lower turn of its own ribbon, still reserves the volume above its road surface.
       const high = top + (face.owner === this.owner ? 0 : face.depth)
-      const low = bottom - face.headroom
+      const low = bottom - (standing ? 0 : face.headroom)
       if (high < face.min[1] || low > face.max[1]) continue
       if (overlapsCylinder(face.points, x, z, reach, low, high, face.min[1], face.max[1])) return false
     }

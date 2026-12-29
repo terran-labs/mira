@@ -497,7 +497,7 @@ export function clearLaneDistance(c: CavernPlacement, s: number, t: number): num
 }
 
 /** Plan radius (m) of a chamber pillar's flared foot at the floor, with its noise and rounding. */
-const PILLAR_FOOT = 5.5
+export const PILLAR_FOOT = 5.5
 
 /**
  * Radius (m) of the turnaround room every dead-end chamber keeps clear round its centre (#705: a

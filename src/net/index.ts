@@ -136,7 +136,7 @@ import { flatDistXZ, HUMAN_CLEAR_RADIUS, resolveMaterializationSpot, STACK_RADIU
 import { TERRAIN_PARAM_IDS } from '../world/terrain/settings'
 import { setWaterClock, waterTime } from '../world/water/seaWaves'
 import { RaceBridge, type RaceBots, type RacePresentation } from './races'
-import { RemoteArrivals, bodyWait } from './arrivals'
+import { arrivalTurn, bodyWait, RemoteArrivals } from './arrivals'
 import { TintTransition, type TintPair } from '../vehicles/tints'
 import { onRescue } from '../core/rescueLog'
 import { CREATOR_KEY_EVENT, helloCreatorField, setLocalPortal } from '../core/creatorKey'
@@ -273,7 +273,7 @@ export interface NetContext {
    * the server chose because those before it were full; null when the player had that seat already,
    * asked for that very room, or is on the first planet.
    */
-  onWelcome?(movedTo: string | null): void
+  onWelcome?(movedTo: string | null, roomEntry: ReturnType<typeof createWorldEntry>): void
   /** Restore a valid in-play reload pose before publishing the first position. */
   restoreArrivalPose?(offline?: boolean): boolean
   /**
@@ -286,6 +286,32 @@ export interface NetContext {
   arrivalStart?(others: readonly { x: number; y: number; z: number }[], again?: boolean | 'lifting'): { position: THREE.Vector3; heading: number; beside?: readonly { x: number; z: number }[] } | null | undefined
   /** Look in pieces for the start `arrivalStart` is about to be asked for. Undefined where there is none to look for. */
   arrivalLook?(others: readonly { x: number; y: number; z: number }[], again?: boolean | 'lifting'): Promise<void> | undefined
+  /**
+   * World arch (#993): true while the player's vehicle is held between worlds. The arrival is
+   * not placed and no position is published until it is released, so a player on the far world
+   * first sees the vehicle as it leaves the arch, moving.
+   */
+  arrivalHeld?(): boolean
+  arrivalReleased?(): boolean
+  arrivedByArch?(at: THREE.Vector3, velocity: WireState['v']): boolean
+  /**
+   * World arch (#993): true while a driver let go drives on over the far ground before the rest of that
+   * world is built. The others there see them move, though the terrain is not `ready`.
+   */
+  arrivalDrivesOn?(): boolean
+  /**
+   * World arch (#993): a new remote vehicle came while a crossing's picture covers the screen. The
+   * promise settles when the world is shown: until then it is parked, neither drawn nor solid. Null at
+   * any other time, and in a world without the arch.
+   */
+  remoteUnseen?(vehicle: Vehicle): Promise<void> | null
+  /** World arch (#993): true for one that waited so, as it is shown. It was there all along: no arrival cloud. */
+  remoteSeen?(vehicle: Vehicle): boolean
+  /**
+   * World arch (#993): true when a remote vehicle that has just left was driving into this
+   * world's arch. It is removed without the departure effect: it went through a door.
+   */
+  leftByArch?(vehicle: Vehicle): boolean
   /** Snap camera and invalidate temporal history after a local Portal Gun transit (#37). */
   onPortalTransit?(exitRotation: THREE.Quaternion, exitPosition: THREE.Vector3): void
   /** Reset transient vehicle modes (Zorb, wings, flight, heat) before a fresh spawn arrival. */
@@ -490,8 +516,9 @@ export class NetClient implements System {
   readonly remotes = new Map<number, RemotePlayer>()
   /** New remotes are compiled before they show, people first and bots one at a time (arrivals.ts). */
   readonly arrivals = new RemoteArrivals(vehicle => {
+    if (this.ctx.remoteSeen?.(vehicle as Vehicle)) return
     this.ctx.onRemoteVehicleChanged?.(vehicle as Vehicle)
-  })
+  }, undefined, (vehicle, person) => this.ctx.remoteUnseen?.(vehicle as Vehicle) ?? arrivalTurn(vehicle, person))
   readonly players = new Map<number, PlayerInfo>()
   /** public, universe or private (welcome): who may moderate here (shared/moderation.ts). Unknown before welcome. */
   roomKind: RoomKind | null = null
@@ -693,7 +720,7 @@ export class NetClient implements System {
     this.trim = cleanColor(ctx.colors?.trim) ?? DEFAULT_TRIM
     this.bots = ctx.bots ?? null
     if (this.bots) this.bots.remote = true
-    this.assignedRoom = this.loadAssignedSeat(this.ctx.room)
+    this.assignedRoom = loadSavedPublicSeat(this.ctx.room)
     this.conn = new Connection(() => this.wsUrl())
     this.chat = new ChatChannel({
       selfId: () => this.id,
@@ -1218,7 +1245,7 @@ export class NetClient implements System {
    * Closes the current socket cleanly, tears down per-room state, runs `beforeOpen` so world
    * parameters apply before the new hello without leaking to the old room, and connects.
    */
-  switchRoom(nextRoom: string, beforeOpen?: () => void): void {
+  switchRoom(nextRoom: string, beforeOpen?: () => void, byArch = false, preferred?: string | null): void {
     this.closeRoom()
     this.chat?.clearPendingEcho()
     this.ctx.proposeAlpineCreation = false
@@ -1266,7 +1293,10 @@ export class NetClient implements System {
     this.refusedRoom = null
     this.overflowRetries = 0
     this.busyRetries = 0
-    this.clock.reset()
+    if (!byArch) this.clock.reset()
+    // Across the arch the room clock is kept: every room of a server runs on the same one. The new room's welcome is often
+    // read late, behind a page busy with the new world, and a clock set from it runs that much behind:
+    // everyone there then has this player's first states as old ones and runs the vehicle on ahead (#993).
     this.pingsSent = 0
     this.lastPingAt = -Infinity
     this.wasHost = false
@@ -1275,7 +1305,7 @@ export class NetClient implements System {
     this.ctx.room = nextRoom
     this.ctx.meet = false
     this.ctx.meetFallbackRoom = undefined
-    this.assignedRoom = this.loadAssignedSeat(nextRoom)
+    this.assignedRoom = preferred === undefined ? loadSavedPublicSeat(nextRoom) : preferred
     this.uiDirty = true
     this.resetLocalMatchState(true)
     beforeOpen?.()
@@ -1284,17 +1314,6 @@ export class NetClient implements System {
 
   private publicSeatKey(room: string): string {
     return `mira.publicSeat.${canonicalRoom(room)}`
-  }
-
-  private loadAssignedSeat(room: string): string | null {
-    if (!isDefaultRoom(room)) return null
-    const base = canonicalRoom(room)
-    try {
-      const saved = sessionStorage.getItem(this.publicSeatKey(base))
-      return saved && (saved === base || saved.startsWith(`${base}#`)) ? saved : null
-    } catch {
-      return null
-    }
   }
 
   private saveAssignedSeat(base: string, seat: string): void {
@@ -1732,6 +1751,7 @@ export class NetClient implements System {
         r.iceSeat = this.iceSeat
         r.iceShown = this.iceShown
         r.steer(now - r.delay, maxEx, lp, radius, blend)
+        r.arriving = false
       }
     }
     this.applyShoves()
@@ -1832,7 +1852,8 @@ export class NetClient implements System {
     this.cordHint()
     if (!this.connected) return
     if (this.arrivalSpawnNeeded) {
-      if (this.ctx.terrain.ready === false) return
+      // #993: an arch arrival is placed by the arch, on release (ctx.arrivalHeld).
+      if ((this.ctx.terrain.ready === false && !this.ctx.arrivalDrivesOn?.()) || this.ctx.arrivalHeld?.()) return
       this.placeArrivalAfterWelcome()
     }
     if (this.looking) {
@@ -2983,7 +3004,9 @@ export class NetClient implements System {
     const local = wrap > 0 ? this.ctx.player?.body?.translation?.() : null
     const sx = wrap > 0 && local ? nearestImage(s.p[0], local.x, wrap) : s.p[0]
     const sz = wrap > 0 && local ? nearestImage(s.p[2], local.z, wrap) : s.p[2]
-    const vehicle = this.makeReplica(info, new THREE.Vector3(sx, s.p[1], sz))
+    const at = new THREE.Vector3(sx, s.p[1], sz)
+    const byArch = s.teleported === true && !isBotId(info.id) && this.ctx.arrivedByArch?.(at, s.v) === true
+    const vehicle = this.makeReplica(info, at)
     vehicle.isLocal = false
     vehicle.body.setRotation({ x: s.q[0], y: s.q[1], z: s.q[2], w: s.q[3] }, true)
     this.ctx.game.add(vehicle)
@@ -2994,15 +3017,37 @@ export class NetClient implements System {
     r.groundAt = this.groundAt
     r.iceSince = this.iceSince
     r.disposeEffects = this.attachEffects(vehicle)
+    r.arriving = byArch
+    r.buffer.leadIn = byArch
     this.remotes.set(info.id, r)
     this.arrivals?.admit(info.id, vehicle, !isBotId(info.id))
     this.uiDirty = true
     // A paced arrival is heard when it is shown, with its cloud.
-    if (!this.arrivals?.isWaiting(info.id)) {
+    // A vehicle driving out of the ring is already in motion. Pad placements still materialize.
+    if (!this.arrivals?.isWaiting(info.id) && !byArch) {
       this.ctx.onRemoteArrival?.(vehicle)
       this.ctx.audio?.play('materialize', { x: sx, y: s.p[1], z: sz })
     }
     return r
+  }
+
+  /** World arch (#993): whether the remote player `id`, leaving now, was driving into the arch. Never a bot. */
+  private leftThroughArch(id: number): boolean {
+    if (isBotId(id)) return false
+    const r = this.remotes.get(id)
+    if (!r) return false
+    try { return this.ctx.leftByArch?.(r.vehicle) === true } catch { return false }
+  }
+
+  /**
+   * World arch (#993): publish the player's pose now, ahead of the send timer. The arch calls it
+   * as the vehicle passes the frame, so those left behind last see it in the opening.
+   */
+  announceArchPose(): void {
+    if (!this.connected || this.heartbeat.paused || this.arrivalSpawnNeeded || this.pendingPadStack) return
+    if (typeof document !== 'undefined' && document.hidden) return
+    this.sendTimer = 0
+    this.sendState()
   }
 
   /** `depart`: leave in the departure effect rather than vanish (one player or bot leaving). */
@@ -3192,12 +3237,13 @@ export class NetClient implements System {
   private portalWorldKey = worldIdentity()
 
   private onTerrainRegenerated(): void {
+    const entered = this.enteredWorld(this.ctx.arrivalReleased?.())
     // A reshape (#542: a brush, a road, plants, pieces) is the same world with edited ground:
     // gear, cords, rescue state, bots and every remote vehicle stay exactly as they are. Only the
     // hill is found again, since the summit may have moved; the player's own vehicle is seen to by
     // main.ts (settleAfterReshape), once.
     if (this.ctx.terrain.regeneratedByReshape?.()) {
-      if (!this.enteredWorld()) {
+      if (!entered) {
         this.zoneTimer = 0
         this.localZoneKey = ''
         return
@@ -3206,7 +3252,7 @@ export class NetClient implements System {
       this.rebuiltFor(true)
       return
     }
-    this.rebuiltFor(this.enteredWorld())
+    this.rebuiltFor(entered)
   }
 
   private rebuiltFor(entered: boolean): void {
@@ -3237,7 +3283,9 @@ export class NetClient implements System {
     // terrain) temporarily respawn local bots onto the new ground; keep requested slots alive on
     // the server so room trait/kind overrides survive.
     this.botRefillUntil = entered ? 0 : performance.now() + 4500
-    if (this.rebuildingLateArrival) {
+    if (this.ctx.arrivalHeld?.()) {
+      // The crossing places the held vehicle, including when the room answers before the ground arrives.
+    } else if (this.rebuildingLateArrival) {
       // The earlier world listener skipped its fresh spawn. Only lift out of new ground or
       // liquid. A teleport would also stop the vehicle and turn it upright.
       this.offlineArrival = null
@@ -3617,6 +3665,8 @@ export class NetClient implements System {
     const at = performance.now()
     const measure = at - this.frameAt < LOCAL_STALL_MS && at > this.stallUntil
     r.push(s, this.clock.now(), netSendRate.value, measure)
+    // Also when a frame is drawn before the next physics step: at its first state it would be ahead of itself.
+    if (r.arriving) r.steer(this.clock.now() - r.delay, netExtrapolate.value, this.ctx.player.body.translation(), netProxyRadius.value, netProxyBlend.value)
     this.stats.statesReceived++
     if (this.pendingPadStack) {
       const pending = this.pendingPadStack
@@ -3803,7 +3853,7 @@ export class NetClient implements System {
         this.ctx.proposeAlpineCreation = false
         this.mapTimer = 0
         if (this.everWelcomed && !this.welcomed) this.sessionRejoins++
-        try { this.ctx.onWelcome?.(movedTo) } catch (error) { console.error('Mira: the welcome hook failed', error) }
+        try { this.ctx.onWelcome?.(movedTo, this.enteredWorld) } catch (error) { console.error('Mira: the welcome hook failed', error) }
         this.welcomed = true
         this.syncBotPlayerCount()
         if (msg.voice) void this.enterVoiceRoom(msg.id, msg.room)
@@ -3814,7 +3864,7 @@ export class NetClient implements System {
         this.updateBotRole()
         this.applyHostBotOverrides()
         this.bounds.slot = msg.slot
-        if (this.arrivalSpawnNeeded && this.ctx.terrain.ready !== false) this.placeArrivalAfterWelcome()
+        if (this.arrivalSpawnNeeded && this.ctx.terrain.ready !== false && !this.ctx.arrivalHeld?.()) this.placeArrivalAfterWelcome()
         this.everWelcomed = true
         this.roomBatchesParams = msg.paramBatch === true
         this.resendUnsent()
@@ -3865,7 +3915,8 @@ export class NetClient implements System {
         this.botPlay?.delete(msg.id)
         this.players.delete(msg.id)
         this.syncBotPlayerCount()
-        this.removeRemote(msg.id, true)
+        // #993: a vehicle that drove into the world arch is gone through it, with no departure effect.
+        this.removeRemote(msg.id, !this.leftThroughArch(msg.id))
         if (this.pendingPadStack?.expected.delete(msg.id)) {
           this.pendingPadStack.seen.delete(msg.id)
           if (this.pendingPadStack.seen.size >= this.pendingPadStack.expected.size) this.finishPadStack()
@@ -4778,7 +4829,7 @@ function playerName(): string {
 /** The running client, for UI code (a lock button, a colour picker) and automated checks. */
 export let net: NetClient | null = null
 
-function loadSavedPublicSeat(room: string): string | null {
+export function loadSavedPublicSeat(room: string): string | null {
   if (!isDefaultRoom(room)) return null
   const base = canonicalRoom(room)
   try {
@@ -4808,8 +4859,8 @@ export function roomWsUrl(room: string, assignedRoom: string | null = loadSavedP
 }
 
 /** Start the room WebSocket handshake early after Play is clicked, overlapping the galaxy dive (#151). */
-export function preconnectRoom(room: string, meet = false): boolean {
-  return preconnectRoomSocket(roomWsUrl(room, undefined, null, meet))
+export function preconnectRoom(room: string, meet = false, preferred?: string | null): boolean {
+  return preconnectRoomSocket(roomWsUrl(room, preferred, null, meet))
 }
 
 export { closePreconnectedSocket }
