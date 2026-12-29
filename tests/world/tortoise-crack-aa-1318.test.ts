@@ -9,7 +9,56 @@ import { pillowBasalt, PLATE_U } from '../../src/world/creatures/volcanicFauna/m
 import { buildStages, countVertexBuffers, shaderScopeErrors } from '../lib/shaderScope'
 import { sumOf } from '../lib/shaderSum'
 
+// Read the two spine seams from the finished mesh. Two plates share a
+// sample along a seam, three meet at each rib. Sum the interpolated light
+// by arc length so an extra sample cannot make the seam appear brighter.
+function spineLight(shell: THREE.BufferGeometry, side: number) {
+  const { position, uv } = shell.attributes
+  const rim = new Map<string,{ p: THREE.Vector3, width: number, plates: number }>()
+  for (let i=0;i<position.count;i++) {
+    if (uv.getX(i) !== PLATE_U) continue
+    const p = new THREE.Vector3().fromBufferAttribute(position,i)
+    const up = p.y-.504-.092*(p.x/.84)**5
+    if (Math.abs(Math.atan2(side*p.z/.63,up/.543)-.408) > .06) continue
+    const key = p.toArray().join()
+    const sample = rim.get(key)
+    if (sample) sample.plates++
+    else rim.set(key,{p,width:uv.getY(i),plates:1})
+  }
+  const line = [...rim.values()].sort((a,b)=>a.p.x-b.p.x)
+  const sections: number[] = []
+  let light = 0, length = 0
+  for (let i=1;i<line.length;i++) {
+    const a = line[i-1], b = line[i], span = a.p.distanceTo(b.p)
+    length += span
+    light += span*(a.width+b.width)*.5
+    if (b.plates >= 3 || i === line.length-1) {
+      sections.push(light/length)
+      length = light = 0
+    }
+  }
+  return sections
+}
+
 describe('lava tortoise shell crack AA and emissive pre-filtering (#1318)', () => {
+  it('keeps the light per metre between each pair of ribs as the model changes', () => {
+    for (const variant of [0,1,2]) {
+      const shells: THREE.BufferGeometry[] = []
+      const batch = { add: (_: unknown, _gloss: boolean, levels: THREE.BufferGeometry[]) => shells.push(...levels) }
+      pillowBasalt({ batch } as unknown as Coat, new THREE.Group(), variant)
+      for (const side of [-1,1]) {
+        const [near,...others] = shells.map(shell=>spineLight(shell,side))
+        expect(near).toHaveLength(10)
+        expect(Math.max(...near)).toBeGreaterThan(0)
+        for (const other of others) {
+          expect(other).toHaveLength(near.length)
+          near.forEach((light,i)=>expect(Math.abs(other[i]-light)).toBeLessThanOrEqual(.1*light))
+        }
+      }
+      for (const shell of new Set(shells)) shell.dispose()
+    }
+  })
+
   it('lights both neighbouring pixels when a hot seam falls between their centres', () => {
     const shells: THREE.BufferGeometry[] = []
     const batch = { add: (_: unknown, _gloss: boolean, levels: THREE.BufferGeometry[]) => shells.push(...levels) }
