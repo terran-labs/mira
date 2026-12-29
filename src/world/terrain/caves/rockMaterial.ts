@@ -425,7 +425,9 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
         // Broader, fainter bounce farther from the water carries more
         // movement. At the foot the stronger negative weight steadies it.
         const drift = sin(time.add(pN.x).add(pN.z)).mul(glow.add(0.1)).add(1)
-        const bounce = mix(springLight.mul(drift), vec3(1.25, .28, .03), step(0, glow))
+        // A world with lava has no cold spring. There a negative glow is a magma pool's light on the rock (#1028).
+        const magma = vec3(1.25, .28, .03)
+        const bounce = hot() ? magma : mix(springLight.mul(drift), magma, step(0, glow))
         const glowHue = mix(bounce, ice, biomeA.y)
         const tint = mix(vec3(1), diffuseColor.rgb.mul(.7).add(.67), biomeA.y)
         const dusk = float(1).sub(smoothstep(.02, .35, sunOnGround.g).mul(biomeA.y).mul(.75))
