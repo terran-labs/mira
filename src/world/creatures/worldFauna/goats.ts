@@ -22,7 +22,7 @@ import { worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { dayNow } from '../../sky/dayCycle'
 import { freezeMatrix } from '../../staticMatrix'
 import { mineralMesh } from '../../terrain/goatTrails/mineral'
-import { blockedSalt, saltPlaces, saltPose, saltTime, type SaltVisit } from './goatSalt'
+import { blockedSalt, goatCircuit, saltPlaces, saltPose, saltTime, type SaltVisit } from './goatSalt'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
@@ -197,7 +197,7 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
         plan: { groups: indices.map(i => laid.plan.groups[i]) },
       }
     }
-    return { homes, here, slot: (g: number) => laid.homes.indexOf(bands.homes[g]) }
+    return { homes, here, groups: laid.plan.groups, slot: (g: number) => laid.homes.indexOf(bands.homes[g]) }
   }
   let places = homesFor((yield* laidHomes(ctx, goatHome(tuning)))!)
   let bands: GoatBands = places.here()
@@ -260,7 +260,7 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
     markStaticCurveTree(top)
     yield
 
-    yield* saltPlaces(ctx, bands.plan.groups, sites)
+    yield* saltPlaces(ctx, places.groups, sites)
     yield* buggyDeckSteps()
     yield
 
@@ -399,7 +399,7 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
       places = homesFor(drain(laidHomes(ctx, goatHome(tuning)))!)
       bands = places.here()
       sites.clear()
-      drain(saltPlaces(ctx, bands.plan.groups, sites))
+      drain(saltPlaces(ctx, places.groups, sites))
       band = -1
     }
     let returned = false
@@ -662,7 +662,17 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
       goat.gaze = followGaze(goat.gaze, curiosity > .02 || over ? direction : scan, .64, dt)
       const hold = salt && !up ? salt.hold : 0
       const feed = goat.feed.at * (1 - hold) + (salt?.feed ?? 0) * hold
-      const gaze = hold ? { ...goat.gaze, head: goat.gaze.head * (1 - hold), neck: goat.gaze.neck * (1 - hold), chest: goat.gaze.chest * (1 - hold) } : goat.gaze
+      const gaze = hold ? { ...goat.gaze } : goat.gaze
+      if (hold && site && walk) {
+        // While the billy takes his turn, the kid follows his nose, then tries the lower lip.
+        const male = site.walks[3].at
+        const watch = index === CURIOUS && at < walk.down
+          ? 1 - THREE.MathUtils.smoothstep(at, walk.down - .65, walk.down) : 0
+        const angle = Math.atan2(pose.hz * (male.x - pose.x) - pose.hx * (male.z - pose.z),
+          pose.hx * (male.x - pose.x) + pose.hz * (male.z - pose.z))
+        const toward = watch * THREE.MathUtils.clamp(angle, -.64, .64)
+        for (const key of ['eyes', 'head', 'neck', 'chest'] as const) gaze[key] += hold * (toward - gaze[key])
+      }
       goat.animate(shown % 3600 + phase, {
         feed, alert: goat.alert.at * (1 - hold), turn: gaze.head, gaze, rest: pose.rest,
         pace: (1 - hang) * Math.min(1, pose.speed / (species.walk.speed * scale)), stride: pose.stride, play,
@@ -733,23 +743,6 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
    * of her band, then the other bands on ledges, then the rest. The kid is met beside one of them, never by itself. A name says the
    * same goat for as long as the bands are these.
    */
-  // A visit can last several laps. Parking on a later crossing would lift the whole family
-  // over an untouched car. Use the actual paths, including the kid's turns between stops.
-  const routes = new WeakMap<CreaturePlan['groups'][number], { x: number; z: number }[]>()
-  const circuit = (group: CreaturePlan['groups'][number]) => {
-    const known = routes.get(group)
-    if (known) return known
-    const way: { x: number; z: number }[] = []
-    for (const member of group.members) {
-      if (!member.legs.length) way.push({ x: member.x, z: member.z })
-      for (const { path } of member.legs) {
-        const stride = Math.max(1, Math.floor(1 / path.ds))
-        for (let i = 0; i < path.n; i += stride) way.push({ x: path.x[i], z: path.z[i] })
-      }
-    }
-    routes.set(group, way)
-    return way
-  }
   let met: { bands: GoatBands; order: number[]; names: string[] } | undefined
   const whereabouts = (animal: string, t: number): Whereabouts | undefined => {
     const which = disposed ? undefined : memberOf(animal, 'goat')
@@ -762,7 +755,7 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
     const g = met.order[Math.floor(which / GOATS_PER_BAND)], at = g === undefined ? undefined : planWhereabouts(bands.plan, g, which % GOATS_PER_BAND, t, land)
     return at && {
       ...at, company: 1, lives: bands.homes[g], instead: which ? undefined : met.names,
-      about: () => ({ home: at.x, way: circuit(bands.plan.groups[g]), wayRoom: MEET_HERD }),
+      about: () => ({ home: at.x, way: goatCircuit(bands.plan.groups[g]), wayRoom: MEET_HERD }),
     }
   }
 

@@ -11,7 +11,7 @@ const U = 26, V = 18, stride = U + 1
 const { halfLength: a, halfWidth: b, rise, hollow, vein, polish } = mineral
 const { smoothstep } = T.MathUtils
 
-export function mineralMesh() {
+function mineralGeometry() {
   const geometry = new T.BufferGeometry()
   const n = stride * (V + 1)
   for (const [key, size] of [['position', 3], ['aStoneAo', 1], ['aStoneJoint', 4]] as const) {
@@ -23,6 +23,11 @@ export function mineralMesh() {
     index.push(k, k + stride, k + 1, k + 1, k + stride, k + stride + 1)
   }
   geometry.setIndex(index)
+  return geometry
+}
+
+export function mineralMesh() {
+  const geometry = mineralGeometry()
   geometry.computeVertexNormals()
   const mesh = new T.Mesh(geometry, graniteMaterial(false))
   mesh.name = 'Goat mineral seam'
@@ -34,8 +39,9 @@ export function mineralMesh() {
 export function mineralSurface(site: Rib, ground: Height) {
   const { x, z, hx, hz } = site
   const y = ground(x, z)
-  const points = new Float32Array(stride * (V + 1) * 3)
-  const ao = new Float32Array(stride * (V + 1)), joint = new Float32Array(ao.length * 4)
+  const geometry = mineralGeometry()
+  const points = geometry.getAttribute('position').array
+  const ao = geometry.getAttribute('aStoneAo').array, joint = geometry.getAttribute('aStoneJoint').array
   for (let j = 0; j <= V; j++) for (let i = 0; i <= U; i++) {
     const u = i * 2 / U - 1, v = j * 2 / V - 1, k = j * stride + i
     const dx = hx * a * u - hz * b * v, dz = hz * a * u + hx * b * v
@@ -51,17 +57,19 @@ export function mineralSurface(site: Rib, ground: Height) {
     ao[k] = .68 - .44 * lip + polish * worn
     joint.set([u + .13 * v, drift, .36 + .77 * worn, .93 - .43 * lip], k * 4)
   }
+  geometry.computeVertexNormals()
+  geometry.computeBoundingSphere()
   return {
     y,
     seat(mesh: ReturnType<typeof mineralMesh>) {
       const g = mesh.geometry
-      for (const [name, values] of [['position', points], ['aStoneAo', ao], ['aStoneJoint', joint]] as const) {
+      // Only copy into the already warm buffers when the nearest band changes.
+      for (const name of ['position', 'normal', 'aStoneAo', 'aStoneJoint']) {
         const attr = g.getAttribute(name)
-        attr.array.set(values)
+        attr.array.set(geometry.getAttribute(name).array)
         attr.needsUpdate = true
       }
-      g.computeVertexNormals()
-      g.computeBoundingSphere()
+      g.boundingSphere = geometry.boundingSphere
     },
     height(px: number, pz: number) {
       const dx = px - x, dz = pz - z
@@ -78,4 +86,3 @@ export function mineralSurface(site: Rib, ground: Height) {
     },
   }
 }
-

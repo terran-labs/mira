@@ -129,7 +129,7 @@ function inspect(seed: number) {
           const seam = around(centre, r, Math.PI * k / 24)
           if (room(seam) < .75 || !free.open(seam.x, seam.z, .8) || !clearRoad(seam) || local.some(q => dist(q, seam) < 1.1)) continue
           counts.firm++
-          if (hard(seam.x, h(seam), seam.z) < .5) continue
+          if (hard(seam.x, seam.z) < .5) continue
           counts.rock++
           // Direct approaches to a low seam. Each muzzle can reach over the last part of the stone.
           const feet = seats.map((p, i) => along(seam, p, (.35 + .75 * members[i].spec.scale) / dist(p, seam)))

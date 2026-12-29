@@ -5,7 +5,6 @@ import { drain } from '../../src/core/sliced'
 import { creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
 import { planGoats } from '../../src/world/creatures/worldFauna/goatHabitat'
 import { blockedSalt, saltPlaces, saltPose, saltTime, type SaltVisit } from '../../src/world/creatures/worldFauna/goatSalt'
-import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { applyPlanet } from '../../src/world/planets'
 import { forestOccupancy } from '../../src/world/terrain/forest'
 import { generateTerrain } from '../../src/world/terrain/generate'
@@ -36,7 +35,7 @@ it('the same four turns fit the existing pause and yield to a parked vehicle', (
   const { plan } = planGoats(data, sampler, { bands: goatBands.value, linger: goatLinger.value, pace: goatPace.value, scurry: goatScurry.value }, clear)
   const sites = new Map<typeof plan.groups[number], SaltVisit>()
   const group = plan.groups[0], cycle = group.cycle
-  drain(saltPlaces({ data, sampler, clear, liquidHeightAt: () => -Infinity } as WorldFaunaContext, [group], sites))
+  drain(saltPlaces({ data, sampler, clear, liquidHeightAt: () => -Infinity }, [group], sites))
   const site = sites.get(group)!
   expect(site).toBeDefined()
   expect(group.cycle).toBe(cycle)
@@ -65,4 +64,3 @@ it('the same four turns fit the existing pause and yield to a parked vehicle', (
     }
   }
 }, 30000)
-

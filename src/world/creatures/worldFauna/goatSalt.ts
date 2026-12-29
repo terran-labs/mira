@@ -106,12 +106,21 @@ export function blockedSalt(visit: SaltVisit, vehicles: readonly WorldPerson[], 
   return false
 }
 
-function circuitOf(group: CreatureGroup) {
-  const way: Point[] = []
-  for (const { legs } of group.members) for (const { path } of legs) {
-    const stride = Math.max(1, Math.floor(1 / path.ds))
-    for (let k = 0; k < path.n; k += stride) way.push({ x: path.x[k], z: path.z[k] })
+// A visit can last several laps. Parking on a later crossing would lift the whole family
+// over an untouched car. Use the actual paths, including the kid's turns between stops.
+const routes = new WeakMap<CreatureGroup, { x: number; z: number }[]>()
+export const goatCircuit = (group: CreatureGroup) => {
+  const known = routes.get(group)
+  if (known) return known
+  const way: { x: number; z: number }[] = []
+  for (const member of group.members) {
+    if (!member.legs.length) way.push({ x: member.x, z: member.z })
+    for (const { path } of member.legs) {
+      const stride = Math.max(1, Math.floor(1 / path.ds))
+      for (let i = 0; i < path.n; i += stride) way.push({ x: path.x[i], z: path.z[i] })
+    }
   }
+  routes.set(group, way)
   return way
 }
 
@@ -121,7 +130,8 @@ const bearings = Array.from({ length: 96 }, (_, k) => ({ x: Math.cos(k * Math.PI
 const offset = (p: Point, r: number, dir: Point) => ({ x: p.x + r * dir.x, z: p.z + r * dir.z })
 
 /** Nothing in the search depends on the current camera, quality, sun position or room time. */
-export function* saltPlaces(ctx: WorldFaunaContext, groups: CreatureGroup[], visits: Map<CreatureGroup, SaltVisit>): Generator<SliceStep> {
+export function* saltPlaces(ctx: Pick<WorldFaunaContext, 'data' | 'sampler' | 'open' | 'unbuilt' | 'clear' | 'liquidHeightAt'>, groups: CreatureGroup[], visits: Map<CreatureGroup, SaltVisit>): Generator<SliceStep> {
+  if (!groups.length) return
   const { data, sampler } = ctx, { size, resolution, cell, roadDist } = data
   const land = (x: number, z: number) => sampler.heightAt(x, z)
   const open = ctx.unbuilt?.open ?? ctx.open ?? ctx.clear ?? (() => true)
@@ -142,7 +152,7 @@ export function* saltPlaces(ctx: WorldFaunaContext, groups: CreatureGroup[], vis
   for (const group of groups) {
     const { members, stops, grid, cycle, phase } = group
     if (!grid || !members[0]?.legs.length || visits.has(group)) continue
-    const circuit = circuitOf(group)
+    const circuit = goatCircuit(group)
     const room = (q: Point, radius: number) => {
       const i = Math.floor((q.x - grid.corner[0]) / grid.cell), j = Math.floor((q.z - grid.corner[1]) / grid.cell)
       return i >= 0 && j >= 0 && i < grid.n && j < grid.n && grid.clearance[j * grid.n + i] >= .75
@@ -167,7 +177,7 @@ export function* saltPlaces(ctx: WorldFaunaContext, groups: CreatureGroup[], vis
         const dir = bearings[k]
         for (const r of [1, 1.5, 2, 2.5, 3, 3.5, 4]) {
           const site = { ...offset(centre, r, dir), hx: -dir.z, hz: dir.x }
-          if (!room(site, .85) || rock(site.x, height(site), site.z) < .5 || local.some(p => distance(p, site) < 1.1)) continue
+          if (!room(site, .85) || rock(site.x, site.z) < .5 || local.some(p => distance(p, site) < 1.1)) continue
           // Spread their noses along the same vein in the order they already stand.
           const goals = seats.map((p, i) => {
             const across = (p.x - site.x) * site.hx + (p.z - site.z) * site.hz
@@ -232,18 +242,18 @@ export function* saltPlaces(ctx: WorldFaunaContext, groups: CreatureGroup[], vis
   }
 }
 
-/** Check the four walks together including their pivots. No search or collision planning in play. */
 function sample(leg: CreatureLeg, elapsed: number, p: CreatureSeat) {
   seatOnPath(leg.path, legDistance(leg, elapsed - leg.pre), p)
 }
 
+/** Check the four walks together including their pivots. No search or collision planning in play. */
 function apart(group: CreatureGroup, walks: Walk[]) {
   const places = walks.map(() => blank())
   const radii = group.members.map(m => m.spec.scale * m.spec.species.radius)
   const end = Math.max(...walks.map(w => w.end))
   for (let t = Math.min(...walks.map(w => w.start)); t <= end; t += .1) {
-    for (const [i, walk] of walks.entries()) {
-      const { from, at, pivot, step, start } = walk
+    for (let i = 0; i < walks.length; i++) {
+      const walk = walks[i], { from, at, pivot, step, start } = walk
       const elapsed = Math.min(t - start, walk.end - t)
       const p = places[i]
       if (elapsed <= 0) Object.assign(p, from)
@@ -258,4 +268,3 @@ function apart(group: CreatureGroup, walks: Walk[]) {
   }
   return true
 }
-
