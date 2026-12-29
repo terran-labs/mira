@@ -20,23 +20,24 @@ const RAD = Math.PI / 180
 const smooth = (t: number) => t * t * (3 - 2 * t)
 const Y: Point = [0, 1, 0], X: Point = [1, 0, 0]
 export const jumps = [
-  { x: -44, degrees: 8, start: 157 }, { x: -76, degrees: 16, start: 157 }, { x: -108, degrees: 26, start: 144 },
+  { x: -44, degrees: 8, start: 143 }, { x: -76, degrees: 16, start: 157 }, { x: -108, degrees: 26, start: 146 },
 ] as const
-const lane = 12
+const lane = 11
+export const flatFraction = .8
 // Spread the descending lane into a runoff. Leave a clear slot between
 // the two feet even at full width.
-const runoff = 22
+const runoff = 17
 const end = 208
 const northRadius = 120
 const bankHalf = 16
 export const landingEnd = -532
 const lip = 76
-const ramp = 56, radius = 61
+const ramp = 46, radius = 50
 export const loopLength = TAU*radius + ramp
 const steps = 640
 
 export function offset({ centre: p, right: r, up: u, shoulder, half }: Section, side: number, lift = 0): Point {
-  if (shoulder) lift += shoulder * Math.max(0, 2*Math.abs(side)/half - 1)
+  if (shoulder) lift += shoulder * Math.max(0, (Math.abs(side)/half - flatFraction)/(1-flatFraction))
   return [p[0] + side*r[0] + lift*u[0], p[1] + side*r[1] + lift*u[1], p[2] + side*r[2] + lift*u[2]]
 }
 
@@ -75,7 +76,7 @@ export function loopRows(): Section[] {
       centre: [k * (s-run)/n, rise, -(run + k*k*s)/n],
       right: [(1+k*k*c)/(n*n), -k*h/n, k*(c-1)/(n*n)],
       up: [k*h/n, c, h/n],
-      shoulder: 1.44 * Math.min(1, i/24, (steps-i)/24),
+      shoulder: .8 * Math.min(1, i/24, (steps-i)/24),
       half: lane + (runoff-lane)*smooth(Math.min(1, Math.max(0, (i/steps-.52)/.34))),
     })
   }
@@ -94,7 +95,7 @@ function bend(x: number, z: number, dir: number, radius: number): Section[] {
     const roll = RAD * 54 * smooth(Math.min(1, t*arc/78, (1-t)*arc/125))
     const a = Math.cos(roll), b = Math.sin(roll)
     return {
-      centre: [x - radius*c, 0, z - radius*s], half: bankHalf,
+      centre: [x - radius*c, 0, z - radius*s], half: bankHalf + (dir > 0 ? 8*smooth(Math.max(0, 3*t-2)) : 0),
       right: [a*c, -b, a*s], up: [b*c, a, b*s],
     }
   })
@@ -127,12 +128,23 @@ export function lunarCircuit(ground: Ground): Ribbon[] {
     { id: 'exit', rows: sample(48, t => row(out, 0, exitZ - t*(end+exitZ),
       runoff - (runoff-bankHalf)*smooth(Math.max(0, (t-.3)/.7)))), pier: 12 },
     { id: 'north', rows: bend((back+out)/2, -end, 1, (back-out)/2), pier: 32 },
-    { id: 'return', rows: straight(back, -end, end, 96, bankHalf).map(r => ({ ...r, right: [-1,0,0] })), pier: 12 },
+    { id: 'return', rows: straight(back, -end, end, 96, bankHalf).map((r, i) =>
+      ({ ...r, half: bankHalf + 8*smooth(Math.max(0, 1-i/40)), right: [-1,0,0] })), pier: 12 },
     { id: 'south', rows: bend(back/2, end, -1, back/2), pier: 24 },
   ]
   for (const { x, degrees } of jumps) {
     roads.push({ id: 'jump' + degrees, rows: takeoff(x, degrees*RAD), pier: 16 })
-    roads.push({ id: 'land' + degrees, rows: straight(x, lip + 1, landingEnd, 152, 14), pier: 12 })
+    const apron = straight(x, lip + 1, landingEnd, 152, 14)
+    // Catch the long flight on the far face of a knuckle. Its tangent
+    // runs with the descending buggy before easing onto level ground.
+    if (degrees === 26) for (const r of apron) {
+      const phase = Math.PI * (-227-r.centre[2])/125
+      if (Math.abs(phase) >= Math.PI) continue
+      r.centre[1] = 14*(1+Math.cos(phase))
+      const pitch = Math.atan(-14*Math.PI*Math.sin(phase)/125)
+      r.up = [0, Math.cos(pitch), Math.sin(pitch)]
+    }
+    roads.push({ id: 'land' + degrees, rows: apron, pier: 12 })
   }
   // A level junction against the inside edge of the straight lets a driver
   // turn off the common launch apron and line up with the amber stripe.
@@ -160,14 +172,14 @@ export function roadMesh(roads: readonly Ribbon[]) {
     return id
   }
   for (const { rows, id } of roads) {
-    // Use the same quarter points at the seams between roads. The flat
-    // middle two panels share a normal, the outer pair lift at the loop.
-    const panels = ['approach', 'loop', 'exit', 'north', 'return', 'south'].includes(id) ? 4 : 1
+    // The centre is a single panel so a tyre following the stripe never
+    // tracks along a lengthwise seam. The two wings carry the shoulders.
+    const sides = id === 'loop' ? [-1, -flatFraction, flatFraction, 1] : [-1, 1]
     let prev: number[] = []
     for (const r of rows) {
       const curr: number[] = []
-      for (let j = 0; j <= panels; j++) {
-        curr.push(vertex(offset(r, r.half * (2*j/panels-1))))
+      for (let j = 0; j < sides.length; j++) {
+        curr.push(vertex(offset(r, r.half * sides[j])))
         if (prev.length && j > 0) indices.push(prev[j-1], prev[j], curr[j], prev[j-1], curr[j], curr[j-1])
       }
       prev = curr

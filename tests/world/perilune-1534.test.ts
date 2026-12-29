@@ -48,7 +48,7 @@ it('keeps the same road under the wheels through both banks, the inversion and t
     // Every loop seam shares actual Rapier vertex indices. A single ray
     // exactly on the edge can round outside both triangles in float32.
     const loop = built.collider.loop!
-    const stride = 4 * 6
+    const stride = 3 * 6
     for (let i = 0; i < loop.indices.length; i += 6) {
       if (i >= stride) {
         expect(loop.indices[i]).toBe(loop.indices[i-stride+5])

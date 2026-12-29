@@ -142,11 +142,13 @@ async function run(line) {
         const s = window.mira, input = s.game.input.external
         const p = window.sample()
         if (phone) input.y = 1
-        if (line === 'bank' && p.z < -205) {
+        if (line === 'bank' && (p.z < -205 || p.x > centre)) {
           const dx = p.x-centre, dz = p.z+208
           const v = s.player.body.linvel()
           const radius = Math.hypot(dx,dz), radial = (dx*v.x+dz*v.z)/radius
-          input.x = Math.min(1,Math.max(-1,.093 + .035*(radius-120) + .08*radial))
+          const exiting = dx > 0 && dz > 0
+          const turn = .093 + .035*(radius-120) + .08*radial
+          input.x = Math.min(1,Math.max(-1,exiting ? .035*(dx-120)+.08*v.x : turn))
         }
         s.capture.step(80)
         return window.sample()
@@ -174,8 +176,8 @@ async function run(line) {
           await once('bank-wide', [a.x-18,a.y+8,a.z+26], [a.x+5,a.y,a.z-6], 49)
         }
         if (a.x>centre && a.wheels) await once('bank-apex')
-        if ((a.x>centre+30 && a.z > -209) || a.z < -349) {
-          cleared = fired.has('bank-apex') && a.wheels>0 && Math.abs(a.x-centre-120)<15 && a.up>.94
+        if ((a.x>centre+30 && a.z > -197) || a.z < -349) {
+          cleared = fired.has('bank-apex') && a.wheels>0 && Math.abs(a.x-centre-120)<22 && a.up>.94
           break
         }
       } else {
@@ -187,7 +189,7 @@ async function run(line) {
             await once('crown-wide',[a.x+22,a.y-6,a.z-7],[a.x,a.y-6,a.z],41)
           }
         }
-        if (inverted && a.up>.98 && a.z < -55 && a.wheels >= 2 && !a.loop && Math.abs(a.x-36.73)<21) {
+        if (inverted && a.up>.98 && a.z < -55 && a.wheels >= 2 && !a.loop && Math.abs(a.x-30)<16) {
           cleared = true
           if (!phone) await once('exit')
           break

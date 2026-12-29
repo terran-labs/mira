@@ -2,7 +2,7 @@ import { worldIdForLook } from '../../../shared/recipes'
 import { wrapDelta } from '../../../shared/wrap'
 import type { HeightSampler } from '../terrain/sampler'
 import { ARCH_PALETTES, type ArchMaterialRole, type SpaceBasePlan } from './grammar'
-import { landingEnd, lunarCircuit, offset, roadMesh, type Ground, type Point, type Ribbon, type Section } from './lunarCircuit'
+import { flatFraction, landingEnd, lunarCircuit, offset, roadMesh, type Ground, type Point, type Ribbon, type Section } from './lunarCircuit'
 import type { BaseDetail, SpaceBaseLod } from './meshBuilder'
 import type { SpaceBasePlacement } from './spaceBaseLayout'
 
@@ -116,7 +116,7 @@ function drawRibbon(m: Builder, road: Ribbon, lod: SpaceBaseLod, ground: Ground)
   const rowsToDraw = rows.filter((_, i) => i % stride === 0 || i === rows.length-1)
   function strip(role: ArchMaterialRole, left: number, h1: number, right: number, h2: number, smooth = false) {
     const point = (r: Section, side: number, height: number) =>
-      offset(r, loop && Math.abs(side) === half/2 ? side*r.half/half : side + Math.sign(side)*(r.half-half), height)
+      offset(r, loop && Math.abs(side) === half*flatFraction ? side*r.half/half : side + Math.sign(side)*(r.half-half), height)
     let a = point(rowsToDraw[0], left, h1), b = point(rowsToDraw[0], right, h2)
     for (let i = 1; i < rowsToDraw.length; i++) {
       const r = rowsToDraw[i], prev = rowsToDraw[i-1]
@@ -127,7 +127,7 @@ function drawRibbon(m: Builder, road: Ribbon, lod: SpaceBaseLod, ground: Ground)
       b = c
     }
   }
-  const flat = loop ? half/2 : edge
+  const flat = loop ? half*flatFraction : edge
   strip('deck', -flat, 0, flat, 0, true)
   for (const side of [-1, 1]) {
     const l = side*edge, h = side*half
