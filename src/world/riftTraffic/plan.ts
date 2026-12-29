@@ -1,5 +1,6 @@
 import { wrapCoord, wrapDistance } from '../../../shared/wrap'
 import { drain } from '../../core/sliced'
+import { NodeHeap } from '../../bots/nav/heap'
 import { nearCavern } from '../terrain/caves/cavernLayout'
 import type { TerrainData } from '../terrain/generate'
 import { lavaSurfaceAt } from '../terrain/lava'
@@ -42,6 +43,44 @@ function roadPieces(points: RoadPoint[], size: number) {
   return roads.filter(r=>r.points.length>1)
 }
 
+// Two lanes in a bend can have very different profiles. Limit their
+// difference on the actual shared collider grid, including the seam.
+function joinLanes(data: TerrainData, heights: Float32Array, road: Float32Array) {
+  const n=data.resolution, period=n-1, maxRise=data.cell*MAX_GRADE
+  const heap=new NodeHeap()
+  const envelope=(sign:number)=>{
+    const best=new Float32Array(heights.length).fill(Infinity)
+    for(let i=0;i<best.length;i++) {
+      if(road[i]>8 || i%n===period || i>=period*n) continue
+      best[i]=sign*heights[i]
+      heap.push(i,best[i])
+    }
+    const done=new Uint8Array(best.length)
+    function visit(i:number,y:number) {
+      if (y>=best[i] || road[i]>8) return
+      best[i]=y
+      heap.push(i,y)
+    }
+    while(heap.size) {
+      const i=heap.pop()
+      if(done[i])continue
+      done[i]=1
+      const x=i%n, y=best[i]+maxRise
+      visit(x===0?i+period-1:i-1,y)
+      visit(x===period-1?i-period+1:i+1,y)
+      visit(i<n?i+(period-1)*n:i-n,y)
+      visit(i>=(period-1)*n?i-(period-1)*n:i+n,y)
+    }
+    return best
+  }
+  const upper=envelope(1),lower=envelope(-1)
+  for(let i=0;i<heights.length;i++){
+    if(road[i]>8) continue
+    const k=(i%n)%period+(Math.floor(i/n)%period)*n
+    if(Number.isFinite(upper[k])) heights[i]=(upper[k]-lower[k])/2
+  }
+}
+
 function grade(data: TerrainData, ground: HeightSampler, path: Point[], protect: (x:number,z:number)=>boolean) {
   const points=path.map(p=>({...p,y:ground.heightAt(p.x,p.z)}))
   // The tallest lower bound and lowest upper bound from either direction
@@ -63,13 +102,16 @@ function grade(data: TerrainData, ground: HeightSampler, path: Point[], protect:
   // otherwise every previous road without a new target is lowered to zero.
   const heights=data.heights.slice(), roadDist=new Float32Array(heights.length).fill(64)
   flattenRoads({...data,heights,roadDist},roads)
+  for(let i=0;i<heights.length;i++) if(roadDist[i]<64) {
+    const weight=Math.min(1,Math.max(0,(data.roadDist[i]-6)/10))
+    heights[i]=data.heights[i]+(heights[i]-data.heights[i])*weight
+  }
+  joinLanes(data,heights,roadDist)
   for(let i=0;i<heights.length;i++) {
     if(roadDist[i]>=64) continue
     const x=i%data.resolution*data.cell-data.size/2, z=Math.floor(i/data.resolution)*data.cell-data.size/2
     if(protect(x,z)) continue
-    const weight=Math.min(1,Math.max(0,(data.roadDist[i]-6)/10))
-    const change=heights[i]-data.heights[i]
-    data.heights[i]+=Math.max(-10,Math.min(10,change))*weight
+    data.heights[i]=heights[i]
     data.roadDist[i]=Math.min(data.roadDist[i],roadDist[i])
   }
   data.roads.push(...roads)
