@@ -533,32 +533,26 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
     return samplePatch(g, poolGround, cell, half, x, z, true)
   }
   const poolLocal = pool ? toLocal(c, pool.x, pool.z, { s: 0, t: 0 }) : null
-  /** The magma pool's view of its chamber: the metres to the rock in each direction from a metre over the lava. Built once, when the first corner asks. */
-  let poolView: Float32Array | null = null
-  let poolX = 0, poolY = 0, poolZ = 0
-  const lookFromPool = (): Float32Array => {
-    // Only now: the box the grid begins at is not known before the first stage.
-    poolX = (poolLocal!.s - s0) / voxel; poolY = (pool!.surface + 1 - y0) / voxel; poolZ = (poolLocal!.t - t0) / voxel
-    const view = new Float32Array(POOL_TURNS * (POOL_RISES + 1))
-    for (let r = 0, i = 0; r <= POOL_RISES; r++) {
-      const rise = POOL_LOWEST + (Math.PI / 2 - POOL_LOWEST) * r / POOL_RISES, up = Math.sin(rise) / voxel, out = Math.cos(rise) / voxel
-      for (let a = 0; a < POOL_TURNS; a++, i++) {
-        const turn = 2 * Math.PI * a / POOL_TURNS, dx = out * Math.cos(turn), dz = out * Math.sin(turn)
-        // The field is about the metres of air to the nearest rock, so in the open a step may be nearly that long.
-        let d = 1, step = 1, before = -1
-        view[i] = POOL_SIGHT
-        while (d < POOL_SIGHT) {
-          const rock = sampleField(field, nx, ny, nx - 1.001, ny - 1.001, nz - 1.001, nx, nx * ny, poolX + dx * d, poolY + up * d, poolZ + dz * d)
-          if (rock >= 0) { view[i] = d - step * rock / (rock - before); break }
-          before = rock; step = Math.max(0.8, -0.9 * rock); d += step
-        }
+  /** The magma pool's view of its chamber: the metres to the rock in each direction from a metre over the lava. Only where there is a pool that lights rock. */
+  const poolView = pool && volcanicGlow > 0 && (MAGMA_LIGHT as number) > 0 ? new Float32Array(POOL_TURNS * (POOL_RISES + 1)) : null
+  let poolRow = 0, poolX = 0, poolY = 0, poolZ = 0
+  /** One row of that view, all the way round at one height. */
+  const lookFromPool = (view: Float32Array, r: number): void => {
+    const rise = POOL_LOWEST + (Math.PI / 2 - POOL_LOWEST) * r / POOL_RISES, up = Math.sin(rise) / voxel, out = Math.cos(rise) / voxel
+    for (let a = 0, i = r * POOL_TURNS; a < POOL_TURNS; a++, i++) {
+      const turn = 2 * Math.PI * a / POOL_TURNS, dx = out * Math.cos(turn), dz = out * Math.sin(turn)
+      // The field is about the metres of air to the nearest rock, so in the open a step may be nearly that long.
+      let d = 1, step = 1, before = -1
+      view[i] = POOL_SIGHT
+      while (d < POOL_SIGHT) {
+        const rock = sampleField(field, nx, ny, nx - 1.001, ny - 1.001, nz - 1.001, nx, nx * ny, poolX + dx * d, poolY + up * d, poolZ + dz * d)
+        if (rock >= 0) { view[i] = d - step * rock / (rock - before); break }
+        before = rock; step = Math.max(0.8, -0.9 * rock); d += step
       }
     }
-    return view
   }
   /** How much of the magma pool a corner of the rock sees, 0 to 1. Behind a pillar or round a corner it is 0. */
-  const poolSeen = (gx: number, gy: number, gz: number): number => {
-    const view = poolView ??= lookFromPool()
+  const poolSeen = (view: Float32Array, gx: number, gy: number, gz: number): number => {
     // From a metre off the rock.
     const dx = (gx - poolX) * voxel - grad.x, dy = (gy - poolY) * voxel - grad.y, dz = (gz - poolZ) * voxel - grad.z
     const flat = Math.sqrt(dx * dx + dz * dz)
@@ -665,11 +659,19 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
         under = new Uint8Array(count)
         floorVertex = new Uint8Array(count)
         vCursor = 0
+        if (poolView) {
+          poolX = (poolLocal!.s - s0) / voxel; poolY = (pool!.surface + 1 - y0) / voxel; poolZ = (poolLocal!.t - t0) / voxel
+        }
         stage = 3
         if (deadline !== Infinity && performance.now() >= deadline) return null
       }
 
       if (stage === 3) {
+        // A row at a time, so a slice ends as soon with a pool's light as without.
+        while (poolView && poolRow <= POOL_RISES) {
+          lookFromPool(poolView, poolRow++)
+          if (deadline !== Infinity && performance.now() >= deadline) return null
+        }
         let vDone = 0
         for (; vCursor < count; vCursor++) {
           const v = vCursor
@@ -893,7 +895,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
                 // patches: bright only near a pool, faint embers elsewhere (#724 frames: the whole
                 // Volcanic 3 chamber floor read as one orange flood).
                 vGlow[v] = Math.min(1.25, volcanicGlow * depthFactor * (crack * (mp ? 0.05 + 0.95 * poolLight : 0.05) + hearth))
-              } else if (mp) {
+              } else if (mp && poolView) {
                 const dx = world.x - mp.x, dy = y - mp.surface, dz = world.z - mp.z
                 const d = Math.sqrt(dx * dx + dy * dy + dz * dz), r2 = mp.radius * mp.radius
                 const facing = -(dx * nX + dy * nY + dz * nZ) / Math.max(0.5, d)
@@ -904,7 +906,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
                   let light = facing * (0.5 + 0.5 * Math.max(0, dy) / Math.max(0.5, d)) * Math.max(
                     square * smoothstep(mp.radius * MAGMA_LIGHT_REACH[1], mp.radius * MAGMA_LIGHT_REACH[0], d),
                     Math.max(square, Math.sqrt(square * 0.1)) * smoothstep(mp.radius * MAGMA_LIGHT_HEIGHT[1], mp.radius * MAGMA_LIGHT_HEIGHT[0], dy))
-                  if (light > 0.002 && (light *= poolSeen(gx, gy, gz)) > 0) {
+                  if (light > 0.002 && (light *= poolSeen(poolView, gx, gy, gz)) > 0) {
                     // Hollows stay darker and ridges catch more, with patches of 2 to 4 m over both. Nothing
                     // narrower: there is one value per metre of rock. The rock's grain is the shader's. On the
                     // far wall the light is too dim to show more than the larger patches.
@@ -913,7 +915,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
                     light *= close === 0 ? dim : dim + close * (Math.min(1.5, Math.max(0.15, 0.85 - 1.1 * reliefAt(gx, gy, gz)))
                       * Math.max(0.2, patch + 0.3 * noise3(s * 0.52, y * 0.6, t * 0.52, c.seed + 1029)) - dim)
                     // Negative: light that falls on the rock, where a positive glow is the ground's own.
-                    if (MAGMA_LIGHT * light > 0) vGlow[v] = -Math.min(0.85, volcanicGlow * depthFactor * MAGMA_LIGHT * light)
+                    vGlow[v] = -Math.min(0.85, volcanicGlow * depthFactor * MAGMA_LIGHT * light)
                   }
                 }
               }
