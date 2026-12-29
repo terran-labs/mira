@@ -25,7 +25,7 @@ import { ALPINE_SIERRA_SETTINGS } from '../shared/alpineSierra'
 import { lobbyTwinsEnabled } from './core/twinPreview'
 import { privateTwinURL } from './ui/galaxy/privateTwinInvite'
 import { createNewWorldForMe } from './ui/galaxy/newWorldForMe'
-import { PublicPreviews, canonicalNameSeed, joinRoom, namesItsOwnWorld, proposesNamedAlpine, publicRoomFor } from './core/publicWorlds'
+import { PublicPreviews, canonicalNameSeed, joinRoom, proposesNamedAlpine, publicRoomFor } from './core/publicWorlds'
 import { type PublicPlanetSeeds, createdPublicRoom, exactPublicRoom, publicRoomAddress } from '../shared/publicRooms'
 import { createPublicWorld, publicWorldClaim, resolvePublicWorldLink } from './net/publicWorlds'
 import { twinWorldCode } from './ui/galaxy/twinActions'
@@ -1283,17 +1283,14 @@ async function main(): Promise<void> {
   shell.onWorldArrival = (lead?: number) => materialize.revealArrival(slot.current, lead)
   shell.onCancelWorldArrival = () => { materialize.cancel(slot.current); ufoSession?.cancel() }
   shell.onPlay = join
-  shell.onPreconnect = (galaxyId: string) => {
+  shell.onPreconnect = (galaxyId, seed) => {
     if (joined) return
     const player = slot.current
     // Vehicle swap reloads in join(); do not preconnect a socket that will be abandoned.
     const keepLinkVehicle = Boolean(linkVehicle && player.kind === linkVehicle && shell.vehicleKind === initialChoiceKind)
     if (!query.has('vehicle') && !keepLinkVehicle && shell.vehicleKind !== player.kind && !(shell.vehicleKind === 'buggy-syn3h' && player.kind === 'buggy')) return
-    const asked = shell.room || roomFromQuery(query)
-    // Saved worlds and seed-named links mint a fresh parallelRoomName() inside join().
-    if (isDefaultRoom(asked) && (shell.enteringSavedWorld || namesItsOwnWorld(query, worldSeed.value))) return
     const planetId = galaxyId.split('~')[0] || currentPlanet().id
-    const target = joinRoom(asked, planetId)
+    const target = joinRoom(entry.room(false, planetId, seed).asked, planetId)
     preconnectRoom(target.room, linkStart.asks)
   }
   shell.onCancelPreconnect = () => { closePreconnectedSocket() }

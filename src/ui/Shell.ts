@@ -416,7 +416,8 @@ export class Shell implements System {
   hasWorldToResume = false
   selectedFreshAlpine = false
   private alpineSwitchRoom?: string
-  onPreconnect?: (galaxyId: string) => void
+  /** A dive has begun: the planet, and the seed its landing will set if it sets one. */
+  onPreconnect?: (galaxyId: string, seed?: number) => void
   /** What this player has made by hand in a world they are not in yet (#542). */
   handWorkOf?: (planetId: string, seed: number) => HandWork
   onCancelPreconnect?: () => void
@@ -2269,7 +2270,7 @@ export class Shell implements System {
     const timeOfDay = automatic || this.invited ? undefined : (capturedTime ?? this.lobbySolarHour(currentPlanet().id))
     this.unlockAudio()
     const join = () => { this.begin(automatic); this.onPlay?.({ timeOfDay, automatic }) }
-    if (descend && this.galaxy?.live && this.menuVisible && !matchMedia('(prefers-reduced-motion: reduce)').matches) { void this.descent(galaxyId, join); return }
+    if (descend && this.galaxy?.live && this.menuVisible && !matchMedia('(prefers-reduced-motion: reduce)').matches) { void this.descent(galaxyId, join, undefined, undefined, false); return }
     const releaseAudio = this.audio.holdLoadingAudio()
     try {
       this.galaxy?.setSurfaceWorld(galaxyId)
@@ -2557,7 +2558,7 @@ export class Shell implements System {
    * into the follow camera's own place behind the vehicle, which takes over from there. A
    * player who has seen it before gets a quicker drop; a tap, click or key lands at once.
    */
-  private async descent(galaxyId: string, underLight?: () => void | boolean, exactSeed?: number, freshAlpine = this.isFreshAlpineSelection(galaxyId)): Promise<void> {
+  private async descent(galaxyId: string, underLight?: () => void | boolean, exactSeed?: number, freshAlpine = this.isFreshAlpineSelection(galaxyId), setsWorld = this.changesWorld(galaxyId)): Promise<void> {
     if (this.dropping) return
     const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
     const game = document.getElementById('game'), root = this.element, camera = this.cinematic, galaxy = this.galaxy!
@@ -2587,7 +2588,7 @@ export class Shell implements System {
     let preconnected = false, rejoined = false
     const targetPlanet = galaxyId.split('~')[0]
     if (exactSeed === undefined && !this.started) {
-      this.onPreconnect?.(galaxyId)
+      this.onPreconnect?.(galaxyId, setsWorld ? this.galaxyWorlds?.find(w => w.id === galaxyId)?.seed : undefined)
       preconnected = true
     } else if (exactSeed === undefined && this.leftWorld && targetPlanet === currentPlanet().id && !this.canSwitchPublicPlanet(targetPlanet)) {
       this.sessionNet?.()?.returnToWorld(true)

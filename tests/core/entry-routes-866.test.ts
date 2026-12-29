@@ -4,7 +4,7 @@ import { worldSpaceBases } from '../../shared/previewParams'
 import { exactPublicRoom } from '../../shared/publicRooms'
 import { EntryWorld } from '../../src/core/entryWorld'
 import { FirstVisit } from '../../src/core/firstVisit'
-import { PublicPreviews, isNamedWorldRoom } from '../../src/core/publicWorlds'
+import { PublicPreviews, isNamedWorldRoom, joinRoom } from '../../src/core/publicWorlds'
 import { DEFAULT_ROOM, isDefaultRoom, roomFromQuery } from '../../src/core/roomAddress'
 import { applyStartWorld } from '../../src/core/startWorld'
 import { isParallelRoom } from '../../src/net/parallel'
@@ -131,6 +131,33 @@ describe('a first visit enters', () => {
       })
     }
   }
+
+  // The dive connects to a room before the entry asks for one. Any other room than the one then
+  // joined costs the player a second connection, and an own room by another name is another room.
+  for (const [name, route] of Object.entries(routes)) {
+    it(`${name}: the tap connects to the room the entry joins`, () => {
+      reset()
+      const lobby = new Lobby(route.link ?? '', true)
+      route.lobby?.(lobby)
+      // A tap knows the planet and seed its landing will set; Play lands on the world in hand.
+      const planet = route.tap ? route.world[0] : currentPlanet().id, seed = route.tap ? route.world[1] : worldSeed.value
+      if (route.tap === saved) lobby.enteringSavedWorld = true
+      const early = () => joinRoom(lobby.entry.room(false, planet, seed).asked, planet).room
+      const first = early()
+      // Backed out of and tapped again.
+      expect(early()).toBe(first)
+      route.tap?.(lobby)
+      expect(lobby.entry.settle(lobby.entry.room().asked).target.room).toBe(first)
+    })
+  }
+
+  it('another planet than its link names, and connects to that planet\'s public room', () => {
+    const lobby = new Lobby('planet=desert&seed=5512', true)
+    const early = joinRoom(lobby.entry.room(false, 'ice', pub('ice')).asked, 'ice').room
+    card('ice')(lobby)
+    expect(lobby.entry.settle(lobby.entry.room().asked).target.room).toBe(early)
+    expect(early).toBe('public-ice')
+  })
 
   it('a room of the player\'s own keeps a world setting that was there before the first world was chosen', () => {
     const start = (ready: boolean) => {
