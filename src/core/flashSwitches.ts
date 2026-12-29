@@ -99,6 +99,7 @@ export interface FlashSwitches {
   arch: boolean
   /** ?waterLean=0: revert water sun glitter, grazing reflection tilt, and aged foam streaks to pre-LEAN shading (#1431). */
   waterLean0: boolean
+  seaIceGlint0: boolean
   /** Keep pipeline requests and hand them over at the tap (1), or not (0), whatever the setting says (#904, Game.ts). */
   tapPipes: 0 | 1 | null
   /** ?ddgi=0 / ?ddgi=1: disable or force 2-cascade toroidal DDGI outdoor GI (#1339). */
@@ -178,6 +179,7 @@ export function readFlashSwitches(search: string): FlashSwitches {
     pbrRocks0: on(q, 'pbrRocks', '0'),
     arch: on(q, 'arch'),
     waterLean0: on(q, 'waterLean', '0'),
+    seaIceGlint0: on(q, 'seaIceGlint', '0'),
     tapPipes: on(q, 'tapPipes') ? 1 : on(q, 'tapPipes', '0') ? 0 : null,
     ddgi0: on(q, 'ddgi', '0'),
     ddgi1: on(q, 'ddgi', '1'),
@@ -245,6 +247,7 @@ export function flashSwitchNames(s: FlashSwitches): string[] {
   if (s.pbrRocks0) out.push('pbrRocks=0')
   if (s.arch) out.push('arch=1')
   if (s.waterLean0) out.push('waterLean=0')
+  if (s.seaIceGlint0) out.push('seaIceGlint=0')
   if (s.tapPipes !== null) out.push('tapPipes=' + s.tapPipes)
   if (s.ddgi0) out.push('ddgi=0')
   if (s.ddgi1) out.push('ddgi=1')
