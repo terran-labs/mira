@@ -3624,7 +3624,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       if (!biomeKalraith && !biomeSeam) return r
       const bands = curKalraithObs.mul(float(1).sub(max(curRoadPad.paved, max(curRoadPad.padMask, curRoadPad.padShoulder))))
       // A cave's lip turns in smoothly, so at full polish the sun drew one long white streak along it (#1383).
-      const polish = clipmap ? bands.mul(mix(float(0.35), float(1), clipmap.open)) : bands
+      const polish = clipmap ? bands.mul(mix(float(0.12), float(1), clipmap.open)) : bands
       const cut = curRift.w.sub(1).mul(0.33).add(biomeSeam ? 0.41 : 0.13)
       return float(r).sub(polish.mul(cut)).max(0.11)
     }

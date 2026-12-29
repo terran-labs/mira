@@ -454,6 +454,8 @@ const LIP_TURN = 4, LIP_WANDER = 0.45
  * how many metres. By the depth alone it ran dead straight across the floor of every mouth and round its arch (#1364).
  */
 const FRONT_WANDER = 0.8, FRONT_SPAN = 5
+/** The least way behind that border over which the stone still takes on the hill's colour, metres. On a steep wall it changed within one triangle (#1364). */
+const FRONT_BLEND = 3
 /**
  * Over the brow of any other mouth the light turns as over a worn edge: how often each corner's slope is mixed with its
  * neighbours', a metre away, and how far under the hill, metres. The mesh leaves the hill along a staircase of its own
@@ -622,11 +624,21 @@ function* buildSplitRockGeometries(
   if (wrap) {
     // The inset has no bounce. Ramp both sources of cave light up from
     // zero on that exact shared edge, with no new fragment instructions.
+    // The way to that edge along the stone, so that colour and light take their time on a steep wall as well.
+    const toFront = new Float32Array(total).fill(FRONT_BLEND)
+    toFront.fill(0, baseCount)
+    for (let turn = 0; turn < 4; turn++) for (let k = 0; k < inner.length; k += 3) for (let e = 0; e < 3; e++) {
+      const a = inner[k + e], b = inner[k + (e + 1) % 3]
+      if (toFront[a] >= FRONT_BLEND && toFront[b] >= FRONT_BLEND) continue
+      const way = Math.hypot(positions[a * 3] - positions[b * 3], positions[a * 3 + 1] - positions[b * 3 + 1], positions[a * 3 + 2] - positions[b * 3 + 2])
+      if (toFront[a] + way < toFront[b]) toFront[b] = toFront[a] + way
+      else if (toFront[b] + way < toFront[a]) toFront[a] = toFront[b] + way
+    }
     for (let i = 0; i < baseCount; i++) {
-      const inside = 1 - smoothstep(0, OUTER_ROCK_ISO, outerScore[i])
+      skinF[i] = Math.min(OUTER_ROCK_ISO, Math.max(outerScore[i], OUTER_ROCK_ISO * (1 - toFront[i] / FRONT_BLEND)))
+      const inside = 1 - smoothstep(0, OUTER_ROCK_ISO, skinF[i])
       fillF[i] *= inside
       mouthF[i] *= inside
-      skinF[i] = Math.min(OUTER_ROCK_ISO, outerScore[i])
     }
   }
 
