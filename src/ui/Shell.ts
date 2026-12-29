@@ -199,7 +199,7 @@ import { nearestImage, wrapDelta } from '../../shared/wrap'
 import { controlTips, disableContextTips } from './help/params'
 import './help/help.css'
 import { FirstLook } from './firstLook'
-import { startHudReveal } from './hudReveal'
+import { clearHudReady, prepareHudReveal, startHudReveal } from './hudReveal'
 /** Set a property only when it differs: see the lobby block in Shell.update. */
 function assign<T extends object, K extends keyof T>(target: T, key: K, value: T[K]): void { if (target[key] !== value) target[key] = value }
 
@@ -2473,7 +2473,7 @@ export class Shell implements System {
     recordEntryStep('ground wait')
   }
 
-  private async warmEntryGraphics() {
+  private async warmEntryGraphics(prepareControls = false) {
     const progress = document.createElement('div')
     progress.className = 'entry-warm-progress liquid-glass'
     progress.setAttribute('role', 'status')
@@ -2484,6 +2484,11 @@ export class Shell implements System {
     try {
       await this.game.precompile(label => {
         if (progress.textContent !== label) progress.textContent = label
+        // After late shader discovery, while the pipeline batch is pending. A timed-out
+        // batch may still report progress after this entry has ended.
+        if (prepareControls && progress.isConnected && label === 'Compiling graphics pipelines') {
+          prepareHudReveal(this.element, this.overlay)
+        }
       })
       // The room may have changed the world since the tap: keep them for the one that was built.
       this.game.keepEntryPipelines?.(currentPlanet().id, worldSeed.value)
@@ -2510,7 +2515,7 @@ export class Shell implements System {
       if (!entering) return
       this.game.requestTapPipelines?.(currentPlanet().id, worldSeed.value, true)
       await this.waitForEntryWorld(switchingRoom)
-      await this.warmEntryGraphics()
+      await this.warmEntryGraphics(true)
       await this.onSettleWorldArrival?.()
       prepared = true
     } catch (error) {
@@ -2531,6 +2536,7 @@ export class Shell implements System {
           this.leftWorld = false
           this.closeMenu(); startHudReveal(this.element)
         } finally {
+          clearHudReady(this.element)
           if (!this.playing) setNativeGameState(false, 'none')
           releaseAudio()
         }
