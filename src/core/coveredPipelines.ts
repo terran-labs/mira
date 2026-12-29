@@ -209,17 +209,15 @@ export class CoveredPipelines {
 
   /** Which materials' pipelines are held back until leaveHeld(), by shaderName (#1477). Three leaves out what has no pipeline yet. */
   hold: ((material: string | undefined) => boolean) | null = null
-  private held: LatePart[] = []
-  /** Who takes what is held back, once leaveHeld() has said so. */
-  private leave: ((part: LatePart) => Promise<void>) | null = null
+  /** What was held back and not handed on yet. `done` tells whoever shares its pipeline. */
+  private held: { part: LatePart; done(): void }[] = []
 
   /** Keep this one back if its material is. Three draws a see-through two-sided thing twice, with a pipeline for each side: both or neither. */
   private keepBack(object: RenderObject): boolean {
     const name = this.hold && shaderName(object.object, object.material)
     if (!name || !this.hold!(name)) return false
     const part = this.part(name, object)
-    if (this.leave) void this.leaveOne(part, this.leave)
-    else this.held.push(part)
+    left.set(part.pipeline, new Promise<void>(done => this.held.push({ part, done })))
     return true
   }
 
@@ -307,16 +305,16 @@ export class CoveredPipelines {
   /**
    * Hand on what was held back. Those `needed` after all are asked for now and waited for like the rest. The others go to
    * `leave`, not asked for, and count neither towards ready() nor towards the confirmation draws. That holds for the rest
-   * of the batch: three may replace one side of a pane in any later draw, and it must not be built without the other.
+   * of the batch: three may replace one side of a pane in any later draw, and it must not be built without the other. What
+   * is held back after this call waits for the next one, never handed on inside a draw that shows a parked vehicle.
    */
   leaveHeld(leave: (part: LatePart) => Promise<void>, needed: (material: string) => boolean = () => false): void {
     const { held, hold } = this, first: Promise<unknown>[] = []
     this.hold = hold && (material => hold(material) && !needed(material!))
     this.held = []
-    this.leave = leave
-    for (const part of held) if (needed(part.material)) part.ask(first)
+    for (const { part, done } of held) if (needed(part.material)) { part.ask(first); done() }
     this.track(first)
-    for (const part of held) if (!needed(part.material)) void this.leaveOne(part, leave)
+    for (const { part, done } of held) if (!needed(part.material)) void this.leaveOne(part, leave).then(done, done)
   }
 
   /** Wait for these requests like for the batch's own. */

@@ -2113,10 +2113,13 @@ export class Game {
       }
     } finally {
       this.preparingWorld = false
-      // An entry cut short still owes what it held back. From here on the late list builds one at a time.
+      // What the last draws held back, and all of it when the entry was cut short. From here on the late list builds one at a time.
       const { holding } = this
       this.holding = null
-      if (holding) this.leaveHeldBack(holding)
+      if (holding) {
+        this.leaveHeldBack(holding)
+        holding.hold = null // Nobody would come for what is held back from here on.
+      }
       this.lateList.play()
       // A skin load or frame callback may settle after the overlay has gone.
       stop.abort()

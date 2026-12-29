@@ -217,7 +217,7 @@ function threeLike() {
     if (!known) { entries.set(key, item.pipeline); backend.createRenderPipeline(item, null) }
     return item
   }
-  return { batch, built, broken, refused, device, draw }
+  return { batch, scene, built, broken, refused, device, draw }
 }
 const cyberGlass = 'cyber-glass showroom 2', reyHead = 'rey-sculpt-head showroom 2'
 
@@ -249,11 +249,27 @@ it.each(['discovery', 'confirmation'] as const)('treats both sides of a see-thro
   batch.needsConfirmation = false
   batch.run(phase === 'discovery', () => { back.dispose(); draw(cyberGlass, 'glass back, new light') }, () => true, (_object, sent) => { reports.push(sent) })
   expect(built, 'no side of the panes is built under the cover').toEqual([reyHead, reyHead])
-  expect([later.map(part => part.material), reports, batch.needsConfirmation]).toEqual([[cyberGlass, cyberGlass, cyberGlass], [null], false])
+  expect([later.length, reports, batch.needsConfirmation], 'nor handed on while the draw still shows the parked vehicle').toEqual([2, [null], false])
   batch.run(phase === 'discovery', () => { head.dispose(); draw(reyHead, 'head back, new light') })
-  expect([built, later.length], 'and no side of what is waited for is left for later').toEqual([[reyHead, reyHead, reyHead], 3])
+  expect(built, 'both sides of what is waited for are').toEqual([reyHead, reyHead, reyHead])
+  batch.leaveHeld(leave)
+  expect(later.map(part => part.material), 'at the end of the entry').toEqual([cyberGlass, cyberGlass, cyberGlass])
   expect(later[2].ask([]), 'the new side can be asked for').toBe(true)
   expect(built.at(-1)).toBe(cyberGlass)
+})
+
+it('keeps a far thing hidden while it shares a shader that a later draw held back (#1477)', async () => {
+  const { batch, scene, draw } = threeLike(), far = new Mesh()
+  far.parent = scene as Mesh['parent']; far.visible = false
+  batch.hold = name => isLateVehiclePart(name, new Set(['buggy']))
+  batch.leaveHeld(() => Promise.resolve())
+  const { ready } = batch.leaveMeshes([far], () => { draw(cyberGlass, 'one shader'); draw('ice floe', 'one shader').object = far }, () => Promise.resolve())
+  let there = false
+  void ready.then(() => { there = true })
+  await new Promise(done => setTimeout(done))
+  expect(there, 'its shader is still to come').toBe(false)
+  batch.leaveHeld(() => Promise.resolve())
+  await ready
 })
 
 it('finds in the installed three the private list it looks for living wearers in (#1477)', () => {
