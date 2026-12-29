@@ -833,6 +833,11 @@ single-pass batch of ground strips and one instanced batch of ice crystals. Desk
 and above draw up to 49 strips and 960 crystals. Mobile Medium and above draw up to
 25 strips and 320 crystals. Lower presets skip both draws. Neither batch adds a terrain
 texture or a render pass. Sustained phone cost has not been measured.
+A strip checks snow and slope at all 15 of its points when it is laid (#1491). That adds
+about 5 to 6 microseconds of CPU time a strip, timed in Node on a busy Nexus on
+28 December 2026 and so only a guide. At 40 m/s desktop lays 62 strips a second and phones 43,
+which works out to about 6 microseconds a frame on desktop at 60 frames a second, and under
+0.1 ms in the frame that lays the most (14). The phone's share is worked out, not measured.
 
 Owner's decision, 3 December 2026 (`AGENTS.md`, water transparency and refraction draw order):
 every transparent mesh in the world takes part in the water surface draw order. Register it
@@ -869,7 +874,15 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   flag alone proves nothing. A hidden graph can reuse the exact pipeline of a proven
   async request if it creates no new native shader or program. The probe follows that
   promise and logs both ends of each late build, including requests made
-  under cover that finish in view.
+  under cover that finish in view. The entry hands deferred shaders to
+  `LateShaderList`. For a covered draw, `leaveMeshes` must return the same hidden
+  mesh with its path closed again. For `leaveHeld`, the render object that asks
+  must already have been excluded at handoff. The probe follows each part
+  through the queue, matches its pipeline and promise list at dispatch and
+  checks exclusion again through completion. A missing hook invalidates the run.
+  The probe reports `graph_only` when Three builds a node graph, returns the
+  exact ready pipeline and makes no new GPU request. The same visibility,
+  draw, async origin and frame checks still apply.
   Allow at most one skipped 60 Hz refresh per spaced item. Each frame from one before
   the request through one after completion must take at most 36 ms. Count an interval
   over 25 ms as a skip. Two skips in one span fail even when separated. Consecutive

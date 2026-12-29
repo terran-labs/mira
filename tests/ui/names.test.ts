@@ -20,7 +20,6 @@ describe('generated names', () => {
     }
   })
   // An unkind accidental word on a stranger's name plate is a bug a player would report.
-  // These two walk the whole name space: at load 25 to 40 (18 Nov) they took 6 s against a 5 s default.
   it('never spells a blocked word', () => {
     const hits: string[] = []
     for (let i = 0; i < 30000; i++) for (const kind of ['player', 'bot', 'world'] as const) { const name = generateName(`b:${i}`, kind); if (isBlockedName(name)) hits.push(name) }

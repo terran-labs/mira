@@ -65,11 +65,12 @@ it.each(['hidden', 'visible', 'drawn early', 'drawn previously', 'sync'] as cons
     let resolve!: () => void, tick!: () => void, now = 0
     const request = new Promise<void>(done => { resolve = done })
     const backend = {
-      device: {}, draw(_ro: object, stats: typeof info) { stats.render.drawCalls++ },
+      device: {}, createNodeBuilder() {}, draw(_ro: object, stats: typeof info) { stats.render.drawCalls++ },
       createRenderPipeline(_ro: object, promises: Promise<void>[] | null) { if (mode !== 'sync') promises?.push(request) },
     }
-    const renderer = { backend, _nodes: { nodeFrame: { frameId: 0 } }, _pipelines: {} }
-    const game = { scene, renderer, nextDistantMesh: () => object }
+    const renderer = { backend, _nodes: { nodeFrame: { frameId: 0 }, getForRender() {} },
+      _pipelines: { getForRender() {}, isReady: () => false }, compileAsync: async () => {} }
+    const game = Object.assign(Object.create(Game.prototype), { scene, renderer, nextDistantMesh: () => object })
     const page = {
       mira: { game, shell: { playing: false } }, __phase: 'loading',
       requestAnimationFrame(fn: () => void) { tick = fn }, performance: { now: () => now },

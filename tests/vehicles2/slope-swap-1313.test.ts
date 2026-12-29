@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, groups, initPhysics, markTerrainFloor, RAPIER } from '../../src/core/physics'
 import { Materialize } from '../../src/vehicles/effects/Materialize'
 import { Omega } from '../../src/vehicles/omega/Omega'
+import { OMEGA_SEAT } from '../../src/vehicles/omega/omegaBody'
 import { loadOmegaShape } from '../../src/vehicles/omega/stockBase'
 import { PlayerSlot } from '../../src/vehicles/PlayerSlot'
 import { Rey } from '../../src/vehicles/rey/Rey'
@@ -118,6 +119,8 @@ describe('switching from Rey on a bank (#1313)', () => {
   })
 
   it.each(['omega', 'cyber'] as const)('keeps the arriving %s within reach on a dry bank (#1011)', async kind => {
+    const seat = new T.Vector3(...OMEGA_SEAT)
+    const hips = new T.Vector3()
     for (const trunk of [false, true]) for (const heading of [Math.PI / 2, -Math.PI / 2, 0]) {
       const b = bank(19)
       try {
@@ -140,20 +143,31 @@ describe('switching from Rey on a bank (#1313)', () => {
         // Cyber and cross-slope arrivals use the ordinary switch without a climb.
         const climb = next instanceof Omega && heading !== 0
         if (climb) expect(next.boarding).toBe(true)
-        let travel = 0, reachedCab = false
+        const scenario = `trunk=${trunk}, heading=${heading}`
+        let travel = 0, crossedDoor = false, reachedSeat = false
         for (let i = 0; i < 6 / FIXED_DT; i++) {
           b.frame()
           const p = next.body.translation()
           travel = Math.max(travel, Math.hypot(p.x - start.x, p.z - start.z))
           if (next instanceof Omega && next.boarding && next.wheelsGrounded) {
-            const hips = next.object.worldToLocal(b.rey.rig.object.getWorldPosition(new T.Vector3()))
-            if (Math.abs(hips.x) < .8 && hips.y > 0) reachedCab = true
+            // Check the opening in the truck's frame, even when the tree forces a turn.
+            next.object.worldToLocal(b.rey.rig.object.getWorldPosition(hips))
+            if (hips.x > -1 && hips.x < -.8) {
+              expect(next.craft.driverDoorOffset!.z, scenario).toBeGreaterThan(1)
+              expect(hips.z, scenario).toBeGreaterThan(-.65)
+              expect(hips.z, scenario).toBeLessThan(.1)
+              expect(hips.y, scenario).toBeGreaterThan(-.405)
+              expect(hips.y, scenario).toBeLessThan(.05)
+              crossedDoor = true
+            }
+            if (crossedDoor && hips.distanceTo(seat) < .01) reachedSeat = true
           }
         }
-        expect(travel, `trunk=${trunk}, heading=${heading}`).toBeLessThan(.25)
+        expect(travel, scenario).toBeLessThan(.25)
         if (climb) {
-          // A cancelled transfer also clears boarding, but skips the climb itself.
-          expect(reachedCab).toBe(true)
+          // Cancellation also clears boarding. Observe both poses before the driver handoff.
+          expect(crossedDoor, scenario).toBe(true)
+          expect(reachedSeat, scenario).toBe(true)
           expect(next.boarding).toBe(false)
         }
         expect(next.wheelsGrounded).toBe(next.getWaterWheels().length)

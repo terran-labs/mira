@@ -159,7 +159,7 @@ describe('Connected mountain caves', () => {
       }
       const finds = planCaveFinds(data, c, vol)
       expect(finds.some(f => f.family === 'slab' && f.surface)).toBe(true)
-    }, 30000,
+    },
   )
 
   it('welds branching subterranean galleries and turnaround pockets cleanly into parent cavern meshes and colliders', () => {
