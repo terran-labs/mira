@@ -69,8 +69,9 @@ function broadsideYaws(s: HeightSampler, x: number, z: number, y: number): numbe
  * rules (src/bots/nav/grid.ts): cells two samples wide, climbing 0.45 at most, standing on 0.675 at most, 0.5 m over
  * liquid except at a marked ford. That pad always has a way to the mountain. A base picked for its shelf alone stood
  * on another isle or a high ledge in a third of worlds, and nobody could drive away from it (#1119).
+ * With `only`, the search heads for that place and ends as soon as it is met: the answer holds for that place alone.
  */
-function groundFromPad(data: TerrainData, sea: number) {
+export function groundFromPad(data: TerrainData, sea: number, only?: { x: number; z: number }) {
   const { size, cell, resolution: n, heights, lava, layout, roads } = data, sampler = new HeightSampler(data)
   const across = (v: number) => 2 * Math.floor((v + size / 2) / (2 * cell)) + 1
   const node = (x: number, z: number) => {
@@ -102,9 +103,13 @@ function groundFromPad(data: TerrainData, sea: number) {
   }
   const met = new Uint8Array(n * n), start = node(layout.spawns[0].x, layout.spawns[0].z), next = [start]
   met[start] = 1
-  for (let k = next.pop(); k !== undefined; k = next.pop()) {
+  const goal = only && node(only.x, only.z)
+  for (let k = next.pop(); k !== undefined && (goal === undefined || !met[goal]); k = next.pop()) {
     const i = k % n, j = (k - i) / n
-    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+    // The neighbour put down last is taken up first, so the one toward the goal goes last. The order never changes what is met.
+    const east = goal !== undefined && goal % n < i ? -1 : 1, south = goal !== undefined && goal < k ? -1 : 1
+    for (let v = -1; v <= 1; v++) for (let u = -1; u <= 1; u++) {
+      const dx = u * east, dz = v * south
       const to = k + 2 * (dz * n + dx)
       if (i + 2 * dx < 1 || i + 2 * dx > n - 2 || j + 2 * dz < 1 || j + 2 * dz > n - 2 || met[to]) continue
       if (!passes(k, dx, dz) || !passes(k + dz * n + dx, dx, dz)) continue
@@ -163,6 +168,8 @@ const LANE_RISE = 10
 /** How far (m) the ground may rise above the base under a road. Roads stand on tall columns, but cannot run through a hill. */
 const ROAD_RISE = 20
 
+type Turned = readonly [uCos: number, vSin: number, uSin: number, vCos: number]
+
 /**
  * Poses that keep the ground under the whole district nearest the base's own level: its roads, its
  * stations, and the lanes that lead off the base's own ramps. Best first. Like the shelves it favours uplands: the
@@ -176,24 +183,29 @@ function broadPoses(
   const roads = layDistrict(core, design).district.flatMap(p =>
     p.kind === 'overpass' ? p.points.filter((_, i) => i % 6 === 0).map(q => [q[0], q[2]])
       : p.kind === 'ramp' ? [[p.points[0][0], p.points[0][2]]] : p.kind === 'deck' ? [[p.x, p.z]] : [])
+  // Each point turned once for every heading, its two terms kept apart: added up before the shelf's own place is, they
+  // would round differently, and a base could stand elsewhere.
+  const turned = BROAD_YAWS.map(yaw => {
+    const cos = Math.cos(yaw), sin = Math.sin(yaw), turn = (points: number[][]) => points.map(([u, v]) => [u * cos, v * sin, u * sin, v * cos] as const)
+    return { yaw, lanes: turn(lanes), roads: turn(roads) }
+  })
   const poses: { x: number; z: number; yaw: number; score: number }[] = []
   for (const [i, { x, z }] of shelves.entries()) {
     if (i % 64 === 0) working?.()
     if (!reach(x, z)) continue
     const y = sampler.heightAt(x, z), here: typeof poses = []
-    for (const yaw of BROAD_YAWS) {
-      const cos = Math.cos(yaw), sin = Math.sin(yaw)
-      const at = ([u, v]: number[]): [number, number] => [x + u * cos + v * sin, z - u * sin + v * cos]
+    for (const { yaw, lanes, roads } of turned) {
       let over = 0, under = 0
-      const level = (p: number[], most: number, least: number) => {
-        const rise = sampler.heightAt(...at(p)) - y
+      const level = (p: Turned, most: number, least: number) => {
+        const rise = sampler.heightAt(x + p[0] + p[1], z - p[2] + p[3]) - y
         over = Math.max(over, rise)
         under = Math.max(under, -rise)
         return rise <= most && rise >= least
       }
       // Heights first: asking about roads and liquids costs far more.
       if (!lanes.every(p => level(p, LANE_RISE, -LANE_RISE)) || !roads.every(p => level(p, ROAD_RISE, -Infinity))) continue
-      if (lanes.every(p => clear(...at(p))) && roads.every(p => clear(...at(p)))) here.push({ x, z, yaw, score: toMillimetre(over + under * 0.5 + Math.max(0, -y)) })
+      const free = (p: Turned) => clear(x + p[0] + p[1], z - p[2] + p[3])
+      if (lanes.every(free) && roads.every(free)) here.push({ x, z, yaw, score: toMillimetre(over + under * 0.5 + Math.max(0, -y)) })
     }
     // A few from each place, or a hundred turns of one good shelf would crowd out the next.
     poses.push(...here.sort((a, b) => a.score - b.score).slice(0, 4))
@@ -267,7 +279,7 @@ export function fitFeaturedSite(
   const joins = ({ grade, at = grade.landing }: { grade: SiteGrade; at?: { x: number; z: number } }): boolean => {
     const graded = { ...data, heights: data.heights.slice() }
     applySiteGrade(graded, grade)
-    return !!at && groundFromPad(graded, sea)(at.x, at.z)
+    return !!at && groundFromPad(graded, sea, at)(at.x, at.z)
   }
   const seat = (
     core: SpaceBasePlan, placed: NonNullable<ReturnType<typeof planDistrictSite>>, yaw: number, joined: boolean,

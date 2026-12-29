@@ -518,6 +518,7 @@ html[data-glass-material="holodeck"] .mira-shell.exploration-ui {
 /* Biome-tinted Holodeck once inside a world (.is-playing): pulls --world-land, --world-sea,
    and --world-air on both the shell and its body-mounted touch sibling. */
 html[data-glass-material="holodeck"] .mira-shell.exploration-ui.is-playing,
+html[data-glass-material="holodeck"] .mira-shell.exploration-ui[data-hud-ready],
 html[data-glass-material="holodeck"] .mira-shell.exploration-ui.is-playing ~ .touch-controls {
   --holo-tint-land: var(--world-land, #8fb4c8);
   --holo-tint-sea: var(--world-sea, #58ecd8);

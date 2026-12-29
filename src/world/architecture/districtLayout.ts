@@ -188,6 +188,18 @@ function groundExit(plan: SpaceBasePlan, reach: number): GroundExit | undefined 
   return undefined
 }
 
+interface WayOut { readonly arrival: boolean; readonly reach: number; readonly dock?: Dock; readonly exit?: GroundExit }
+const waysOut = new WeakMap<SpaceBasePlan, WayOut>()
+/** Where a district leaves a base. No ground is asked, so one answer serves every place a base is tried (#1477). */
+function wayOut(plan: SpaceBasePlan, phase: number, arrival: boolean): WayOut {
+  let way = waysOut.get(plan)
+  if (way?.arrival !== arrival) {
+    const reach = coreReach(plan), dock = findDock(plan, phase, reach, arrival)
+    waysOut.set(plan, way = { arrival, reach, dock, exit: dock ? undefined : groundExit(plan, reach) })
+  }
+  return way
+}
+
 function straight(from: Point, to: Point, flatStart: number, flatEnd: number): Point[] {
   const length = Math.hypot(to[0] - from[0], to[2] - from[2])
   const n = Math.ceil(length / 2)
@@ -219,9 +231,7 @@ export function layDistrict(plan: SpaceBasePlan, style: DistrictStyle, terrainY?
   if (style === 'tropic-harbour') return { district: [], stations: [], footprintRadius: plan.footprintRadius }
   const shape = SHAPES[style]
   const next = archRng(plan.seed ^ 0x32bdf65)
-  const reach = coreReach(plan)
-  const dock = findDock(plan, range(next, -0.12, 0.12), reach, style === 'arrival-court')
-  const exit = dock ? undefined : groundExit(plan, reach)
+  const { reach, dock, exit } = wayOut(plan, range(next, -0.12, 0.12), style === 'arrival-court')
   const yaw = dock?.yaw ?? exit?.yaw ?? (style === 'arrival-court' ? Math.PI : range(next, -Math.PI, Math.PI))
   const axisX = Math.cos(yaw), axisZ = Math.sin(yaw)
   const origin: Point = dock?.start ?? exit?.point ?? [0, 0, 0]

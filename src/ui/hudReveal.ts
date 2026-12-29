@@ -41,11 +41,32 @@ export const hudRevealTotal = (): number => hudRevealMs.value + hudRevealStep.va
 
 const running = new WeakMap<HTMLElement, () => void>()
 
+/** Paint only behind the opaque lobby. Keep play, input and the reveal clock stopped. */
+export function prepareHudReveal(root: HTMLElement, cover: HTMLElement): void {
+  if (!hudRevealOn.value || hudRevealTotal() <= 0 || !cover.isConnected || cover.hidden ||
+      root.classList.contains('is-playing') || root.hasAttribute('data-hud-ready')) return
+  const style = getComputedStyle(cover)
+  if (style.display === 'none' || style.visibility !== 'visible' || style.opacity !== '1') return
+  const nav = root.querySelector<HTMLElement>('.hud-navigation')
+  root.setAttribute('data-hud-ready', nav?.hidden ? 'show-nav' : '')
+  if (nav) nav.hidden = false
+}
+
+export function clearHudReady(root: HTMLElement): void {
+  if (!root?.hasAttribute?.('data-hud-ready')) return
+  if (!root.classList.contains('is-playing') && root.getAttribute('data-hud-ready') === 'show-nav') {
+    const nav = root.querySelector<HTMLElement>('.hud-navigation')
+    if (nav) nav.hidden = true
+  }
+  root.removeAttribute('data-hud-ready')
+}
+
 /**
  * Play the reveal on the shell `root`, called just after play begins (Shell.closeMenu). Sets one attribute for the reveal's length
  * and clears it after, or at once if play stops first.
  */
 export function startHudReveal(root: HTMLElement): void {
+  clearHudReady(root)
   running.get(root)?.()
   // A reveal must never throw on entry: without a real shell element (a test's stand-in, or
   // anywhere without the DOM's observer) there is simply no reveal.
