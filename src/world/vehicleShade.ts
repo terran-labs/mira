@@ -2,12 +2,14 @@ import { BufferAttribute, BufferGeometry, Mesh, StreamDrawUsage, type Vector3 } 
 import { vehicleGroundShade, params } from '../../shared/params'
 import { wrapDelta } from '../../shared/wrap'
 import type { Game, System } from '../core/Game'
+import { flashSwitches } from '../core/flashSwitches'
 import { presetCell } from '../core/quality'
 import { activeVehicles, type WheelEffect } from '../vehicles/Vehicle'
 import { footShade } from './footShade'
 import type { Terrain } from './Terrain'
 import { skyAccessHere } from './terrain/caves/skyAccessNodes'
-import { padRise } from './terrain/MaterializationPad'
+import { padRise } from './terrain/padProfile'
+import { PAD_DECK_RADIUS } from './terrain/roadConstants'
 import { registerAcrossWater, unregisterAcrossWater } from './water/acrossSurface'
 
 /** A traffic renderer can supply the same footprint as a live Vehicle. */
@@ -139,7 +141,7 @@ export class VehicleShade implements System {
       const dx = size ? wrapDelta(pad.x, x, size) : x - pad.x
       const dz = size ? wrapDelta(pad.z, z, size) : z - pad.z
       const r2 = dx * dx + dz * dz
-      if (r2 < 49) y = Math.max(y, pad.y + padRise(Math.sqrt(r2)))
+      if (r2 < PAD_DECK_RADIUS ** 2) y = Math.max(y, pad.y + padRise(Math.sqrt(r2)))
     }
     if (land.floeTopAt) y = Math.max(y, land.floeTopAt(x, z))
     return y
@@ -229,7 +231,8 @@ export class VehicleShade implements System {
     const { game, mesh } = this
     mesh.visible = false
     this.strength = vehicleGroundShade.value * smooth(this.sun.y / .18)
-    if (!(this.strength > 0) || params.get('gfx.shadowQuality')?.value || params.get('post.contact')?.value ||
+    if (!(this.strength > 0) || flashSwitches.vehicleShade0 ||
+      params.get('gfx.shadowQuality')?.value || params.get('post.contact')?.value ||
       !presetCell('vehicle.groundShade', game.quality.governor.level, 'mobile')) return
     this.focal = game.renderer.domElement.height * game.camera.projectionMatrix.elements[5] * .5
     this.frame++

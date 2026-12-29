@@ -1,0 +1,164 @@
+import { afterEach, expect, it } from 'vitest'
+import { Object3D, PerspectiveCamera, Scene, Vector3 } from 'three/webgpu'
+import { params, vehicleGroundShade } from '../../shared/params'
+import type { Game } from '../../src/core/Game'
+import { presetCell } from '../../src/core/quality'
+import { postContact } from '../../src/fx/post/params'
+import { activeVehicles, type Vehicle } from '../../src/vehicles/Vehicle'
+import { shadowQuality } from '../../src/world/sky/skyParams'
+import type { Terrain } from '../../src/world/Terrain'
+import { setSkyAccessGrids } from '../../src/world/terrain/caves/skyAccessNodes'
+import { VehicleShade, type ShadeSource } from '../../src/world/vehicleShade'
+import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
+
+const saved = params.snapshot('all')
+const sun = new Vector3()
+let shade: VehicleShade
+const live: Vehicle[] = []
+afterEach(() => {
+  shade?.dispose()
+  for (const v of live.splice(0)) activeVehicles.delete(v)
+  params.applySnapshot(saved)
+  setSkyAccessGrids([], 0)
+})
+
+function car(x = 0): ShadeSource {
+  const object = new Object3D()
+  object.position.set(x, 1, 0)
+  return { object, restHeight: () => 1, standingPlan: () => ({ beam: 1, nose: 2, tail: 2, top: 1 }), isLocal: true }
+}
+
+function setup(cars: ShadeSource[], ground: Partial<Terrain> = {}) {
+  const camera = new PerspectiveCamera(60, 2, .1, 500)
+  camera.position.set(0, 4, 9)
+  const game = { scene: new Scene(), camera, renderer: { domElement: { height: 800 } }, quality: { governor: { level: 2 } } }
+  params.set(vehicleGroundShade.def.id, presetCell(vehicleGroundShade.def.id, 2, 'mobile')!)
+  params.set(shadowQuality.def.id, 0)
+  params.set(postContact.def.id, 0)
+  sun.set(0, 1, 0)
+  const terrain = { heightAt: () => 0, vehicleShadeSources: () => cars, ...ground }
+  shade = new VehicleShade(game as unknown as Game, terrain as Terrain, sun)
+  return game
+}
+
+it('uses the same covered draw for player, bots, remote vehicles and traffic', () => {
+  const traffic: ShadeSource[] = []
+  const game = setup(traffic)
+  const { mesh } = shade
+  expect([...shade.precompileMeshes()]).toEqual([mesh])
+  expect(trackedAcrossWater().has(mesh)).toBe(true)
+  expect(mesh.material.depthWrite).toBe(false)
+  expect(mesh.material.depthTest).toBe(true)
+  function add(x: number) {
+    const v = car(x) as Vehicle
+    game.scene.add(v.object)
+    live.push(v)
+    activeVehicles.add(v)
+  }
+  add(-3)
+  shade.renderUpdate()
+  const count = mesh.geometry.drawRange.count
+  expect(mesh.visible).toBe(true)
+  expect(count).toBeGreaterThan(0)
+  add(-6); add(-9)
+  for (let i = 0; i < 5; i++) traffic.push(car(i * 3))
+  shade.renderUpdate()
+  const g = shade.mesh.geometry
+  expect(g.drawRange.count).toBe(8 * count)
+  expect(g.groups).toHaveLength(0)
+  const p = g.getAttribute('position')
+  for (let i = 0; i < g.drawRange.count; i += 3) {
+    const a = g.index!.getX(i), b = g.index!.getX(i + 1), c = g.index!.getX(i + 2)
+    const up = (p.getZ(b) - p.getZ(a)) * (p.getX(c) - p.getX(a)) - (p.getX(b) - p.getX(a)) * (p.getZ(c) - p.getZ(a))
+    expect(up).toBeGreaterThan(0)
+  }
+  shade.dispose()
+  expect(trackedAcrossWater().has(mesh)).toBe(false)
+  expect(mesh.parent).toBeNull()
+})
+
+it('does not double a real shadow or draw outside phone Medium', () => {
+  const game = setup([car()])
+  for (const level of [0, 1, 2, 3, 4, 5] as const) {
+    expect(presetCell(vehicleGroundShade.def.id, level, 'desktop')).toBe(0)
+    game.quality.governor.level = level
+    shade.renderUpdate()
+    expect(shade.mesh.visible).toBe(level === 2)
+  }
+  game.quality.governor.level = 2
+  for (const p of [shadowQuality, postContact]) {
+    params.set(p.def.id, 1)
+    shade.renderUpdate()
+    expect(shade.mesh.visible).toBe(false)
+    params.set(p.def.id, 0)
+  }
+})
+
+it('keeps wheel contacts over a sloped deck above water, and clears the patch at takeoff', () => {
+  const v = car()
+  v.object.position.y += 10
+  const wheels = [-1, 1].map(x => ({ point: new Vector3(x, 10 + x / 4, 0), normal: new Vector3(-.25, 1, 0).normalize(), grounded: true, slip: 0 }))
+  v.getWheelEffects = () => wheels
+  setup([v], { liquidCrestAt: () => 1 })
+  shade.renderUpdate()
+  expect(shade.mesh.visible).toBe(true)
+  const p = shade.mesh.geometry.getAttribute('position')
+  for (let i = 0; i < shade.mesh.geometry.drawRange.count; i++) {
+    const j = shade.mesh.geometry.index!.getX(i)
+    expect(p.getY(j) - p.getX(j) / 4).toBeCloseTo(p.getY(0))
+  }
+  for (const w of wheels) w.grounded = false
+  shade.renderUpdate()
+  expect(shade.mesh.visible).toBe(false)
+})
+
+it('widens and softens in flight, fades at the edge, and stretches away from the sun', () => {
+  const v = car()
+  setup([v])
+  function read() {
+    shade.renderUpdate()
+    const g = shade.mesh.geometry, p = g.getAttribute('position'), a = g.getAttribute('color')
+    let left = 0, right = 0
+    for (let i = 0; i < g.drawRange.count; i++) {
+      const j = g.index!.getX(i)
+      left = Math.min(left, p.getX(j))
+      right = Math.max(right, p.getX(j))
+    }
+    return { alpha: a.getW(0), left, right }
+  }
+  const down = read()
+  expect(down.alpha).toBeGreaterThan(0)
+  expect(down.alpha).toBeLessThan(1)
+  v.object.position.y++
+  const up = read()
+  expect(up.alpha).toBeLessThan(down.alpha)
+  expect(up.left).toBeLessThan(down.left)
+  v.object.position.y--
+  sun.set(1, .2, 0).normalize()
+  const low = read()
+  expect(low.left).toBeLessThan(down.left)
+  expect(low.right).toBeCloseTo(down.right)
+})
+
+it('leaves night, enclosed ground, water, distant cars and high jumps clear', () => {
+  const v = car()
+  let water = -Infinity
+  setup([v], { liquidCrestAt: () => water })
+  function draws() { shade.renderUpdate(); return shade.mesh.visible }
+  expect(draws()).toBe(true)
+  sun.y = -1
+  expect(draws()).toBe(false)
+  sun.y = 1
+  v.object.position.x = 100
+  expect(draws()).toBe(false)
+  v.object.position.set(0, 7, 0)
+  expect(draws()).toBe(false)
+  v.object.position.set(0, 1, 0)
+  water = 1
+  expect(draws()).toBe(false)
+  water = -Infinity
+  expect(draws()).toBe(true)
+  setSkyAccessGrids([{ x: 0, z: 0, dirX: 1, dirZ: 0, ns: 2, nt: 2, baseY: 0, centreX: 0, centreZ: 0,
+    s0: 0, t0: 0, radius: 10, roof: new Float32Array(4).fill(10), d: new Float32Array(4).fill(100) }], 0)
+  expect(draws()).toBe(false)
+})
