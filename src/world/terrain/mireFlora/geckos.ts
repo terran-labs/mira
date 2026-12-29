@@ -404,6 +404,9 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
     *warm(matrix: T.Matrix4, camera: T.Camera) {
       if (wildlife.fields) yield* wildlife.fields.warm()
       if (compiled) yield* bandMeshes(matrix, camera)
+      // The toe discs use the same ground shade as the rest of the wildlife.
+      // Include their vertex layout with that shader during the covered draw.
+      else yield toes.mesh
       if (venue) yield* venue.warm()
     },
     update(dt: number, eye: Vec3Like, small: boolean, target = eye, frustum?: T.Frustum) {

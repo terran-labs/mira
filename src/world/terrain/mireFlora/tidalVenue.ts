@@ -1,5 +1,6 @@
 import { Matrix4, Mesh, Vector3, Vector4 } from 'three/webgpu'
 import type { Game } from '../../../core/Game'
+import { resolvedQualityProfile } from '../../../core/quality'
 import { LateJob } from '../../../core/sliced'
 import type { Pulse, djTime } from '../../../audio/geckoJam'
 import { faunaRange } from '../../../../shared/faunaParams'
@@ -75,7 +76,7 @@ export function createTidalVenue(site: Circle, game: Game, caves: Watch, seed: n
   function* prepare(rock: Mesh) {
     const contacts = yield* attachments(site,rock)
     for (const near of [true,false]) {
-      const mobile=game.quality?.governor?.mobile
+      const mobile=resolvedQualityProfile()==='mobile'
       const solid = new Tissue(near,mobile), glass = new Tissue(near,mobile)
       yield* pulpit(solid,ground)
       yield* spring(solid,glass,ground,sea)

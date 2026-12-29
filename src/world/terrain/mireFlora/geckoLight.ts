@@ -91,8 +91,8 @@ export function mossLight() {
       // A cave stays shaded at noon. The same five moss patches keep
       // their light inside it, while the bank follows the open sky.
       night.value = stage?.site.kind === 'cave' ? Math.max(2/3,skyAccessLight.night) : skyAccessLight.night
-      if (tint) ceiling.set(.37+tint.r*.5,.58+tint.g*.32,.77+tint.b*.3)
-      else ceiling.setScalar(0)
+      if (tint) ceiling.value.set(.37+tint.r*.5,.58+tint.g*.32,.77+tint.b*.3)
+      else ceiling.value.setScalar(0)
       mesh.count = count
       if (!stage || !night.value) {
         for (const source of sources) source.value.w = 0
