@@ -21,6 +21,7 @@
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
+import { canonicalNameSeed, canonicalSeed } from '../../shared/publicWorldIdentity'
 import { terrainCaves } from '../../shared/previewParams'
 import '../../src/world/terrain/settings'
 import { applyPlanet } from '../../src/world/planets'
@@ -65,6 +66,29 @@ function mireWorld(): TerrainData {
 }
 
 describe('real terrain openings and stacked crossing rollout (#705)', () => {
+  it('leaves the high Alpine skylight open through the terrain collider (#1364)', async () => {
+    await initPhysics()
+    const seed = canonicalSeed('alpine')
+    applyPlanet('alpine', seed, { nameSeed: canonicalNameSeed('alpine'), fresh: true })
+    params.set(terrainCaves.def.id, 1)
+    const data = generateTerrain(seed, currentTerrainSettings())
+    applyRealHoleOpenings(data)
+    const shafts = data.caverns!.flatMap(c => c.realHole ? c.skylights ?? [] : [])
+    expect(shafts.length).toBeGreaterThan(0)
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
+    try {
+      createTerrainColliders(world, data)
+      world.step()
+      for (const k of shafts) {
+        // The cave supplies the floor. The hill must not put a lid over it.
+        const ray = new RAPIER.Ray({ x: k.worldX, y: k.rimY + 2, z: k.worldZ }, { x: 0, y: -1, z: 0 })
+        expect(world.castRay(ray, k.rimY - k.floorY, true)).toBeNull()
+      }
+    } finally {
+      world.free()
+    }
+  })
+
   it('enables real openings by default across eligible dry caverns while preserving flooded/magma/spring caverns and opt-out', async () => {
     expect(realHoleTrial()).toBeNull()
     const base = mireWorld()
