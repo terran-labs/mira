@@ -965,11 +965,11 @@ export function inlandWaterFor(world: Parameters<typeof waterBodiesOf>[0], sea: 
 }
 
 /**
- * How steep Glacial's snow may find a land cave's lip (#1364, #1441): at least LIP_SNOW.edge and LIP_SNOW.metre more with
- * every metre under the hill, whatever the lip's own mesh says. It lets go of the snow through all that the cliffs behind
- * hold, powder on the shelves, then a cap on each bed, then bare slate, and LIP_SNOW.wander moves each of these borders.
+ * How steep Glacial's snow may find a land cave's lip (#1364, #1441), whatever the lip's own mesh says: LIP_SNOW.edge down to
+ * LIP_SNOW.deep metres under the hill, which covers the ledge over the arch, then a bare cliff within LIP_SNOW.turn metres.
+ * Let go slowly, the snow stood on every bed of the flanks as a row of teeth. LIP_SNOW.wander, metres, moves the border.
  */
-const LIP_SNOW = { edge: 0.13, metre: 0.14, wander: 0.9 } as const
+const LIP_SNOW = { edge: 0.13, bare: 0.62, deep: 3.4, turn: 0.7, wander: 0.5 } as const
 
 export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapField').ClipmapField['nodes']>, sharedRoadField?: RoadField): TerrainMaterial {
   const surfaceNormal = clipmap?.normal ?? normalGeometry
@@ -4231,7 +4231,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           if (clipmap) If(clipmap.steeper.greaterThan(0.001), () => {
             const hill = s.sub(leanMobile ? clipmap.steeper : clipmap.steeper.mul(float(1).sub(clipmap.native)))
             const under = clipmap.under.add(float(mid).add(float(fine).mul(0.35)).mul(LIP_SNOW.wander))
-            s.assign(min(s, max(hill, under.mul(LIP_SNOW.metre).add(LIP_SNOW.edge))))
+            s.assign(min(s, max(hill, smoothstep(LIP_SNOW.deep, LIP_SNOW.deep + LIP_SNOW.turn, under).mul(LIP_SNOW.bare - LIP_SNOW.edge).add(LIP_SNOW.edge))))
           })
           s.assign(max(s, tilt.mul(smoothstep(0.34, 0.50, tilt)).mul(smoothstep(60, 140, camDist))))
         })

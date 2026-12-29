@@ -824,9 +824,16 @@ export class ClipmapField {
       this.microInGraph = true
       return smoothNormal.sub(vec3(micro.y, 0, micro.z).mul(smoothNormal.y)).normalize()
     })().toVar()
+    // A land cave's lip leaves the hill along the outline of its own cells. It starts with the very slope the hill is drawn
+    // with and turns to its own within a metre under it: with its own from the edge on, each of those cells showed as the
+    // tooth of a saw (#1364).
+    const insetNormal = (): GroundNode => {
+      const own = insetFrame.xyz.normalize()
+      return select(insetFrame.w.lessThan(0), mix(shaded, own, smoothstep(0.1, 1.2, elevation.sub(positionGeometry.y))).normalize(), own)
+    }
     const normal = Fn(() => {
       const n = shaded.toVar()
-      If(isInset, () => { n.assign(insetFrame.xyz.normalize()) })
+      If(isInset, () => { n.assign(insetNormal()) })
       If(limbEaseUniform.x.greaterThan(0).and(raw.greaterThan(0)).and(isInset.not()), () => {
         const t = clampedWorld.sub(this.eye).length().mul(curveInverseRadius)
         const w = smoothstep(limbEaseUniform.y, limbEaseUniform.z, t).mul(limbEaseUniform.x)
@@ -898,7 +905,7 @@ export class ClipmapField {
       If(isInset, () => {
         const share = insetFrame.w.sub(insetFrame.w.mul(0.5).floor().mul(2)).clamp(0, 1).toVar()
         const under = elevation.sub(positionGeometry.y).max(0).toVar()
-        const steeper = shaded.y.sub(insetFrame.xyz.normalize().y).max(0).toVar()
+        const steeper = shaded.y.sub(insetNormal().y).max(0).toVar()
         // The cave's piece of hill too: its cut edge turns in behind the lip, and what shows of it holds the hill's snow.
         out.assign(select(insetFrame.w.lessThan(0), vec4(share.sub(1), float(1).sub(smoothstep(0.1, 0.8, under)), steeper, under),
           vec4(share, inset.greaterThan(2.5).select(share, float(1)), inset.lessThan(1.5).select(steeper.mul(share), float(0)), under)))
