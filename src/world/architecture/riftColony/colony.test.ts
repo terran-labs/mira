@@ -1,4 +1,7 @@
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { MeshStandardNodeMaterial, PerspectiveCamera, Scene } from 'three/webgpu'
+import * as builder from '../meshBuilder'
+import { makeTown } from './index'
 import { GROUP_ALL, GROUP_TERRAIN, groups, initPhysics, RAPIER } from '../../../core/physics'
 import { LEVIATHAN_CHASSIS } from '../../../vehicles/cyber/Cyber'
 import { settingsForRecipe } from '../../planetMap'
@@ -52,7 +55,8 @@ function site(seed: number) {
     out.z = s*nx+c*out.z
     return out
   }
-  return { ground, attach, normalAt, plots:surveyPlots({x:cx,z:cz,y:level,yaw},sampler) }
+  const town = {x:cx,z:cz,y:level,yaw}
+  return { ground, attach, normalAt, sampler, town, plots:surveyPlots(town,sampler) }
 }
 
 function routes(plan: SpaceBasePlan, ground: Ground) {
@@ -106,6 +110,37 @@ for (const seed of [102488,558900]) describe('Rift '+seed, () => {
   beforeAll(() => { terrain = site(seed) })
   const look = 'Spoke town'
   const run = seed===102488 ? 152 : 96
+  it.each([1,2,3])('drops an unfinished town after level %i when the player leaves', async count => {
+    const world = new RAPIER.World({x:0,y:gravity,z:0})
+    const game = { scene:new Scene(), camera:new PerspectiveCamera(), world }
+    const materials = { solid:new MeshStandardNodeMaterial(), glass:new MeshStandardNodeMaterial() }
+    const stop = vi.fn()
+    // Keep the painter in flight through cancellation, even on a fast machine.
+    vi.stubGlobal('Worker',class { postMessage() {} terminate = stop })
+    const glass = vi.spyOn(builder,'buildGlassBuffer')
+    const disposed = vi.fn()
+    try {
+      const part = await makeTown({ game, ground:terrain.sampler, plan:{town:terrain.town}, materials }, () => {
+        if (glass.mock.calls.length<count) return false
+        for (const result of glass.mock.results) {
+          if (result.type==='return') result.value?.addEventListener('dispose',disposed)
+        }
+        return true
+      })
+      expect(part).toBeUndefined()
+      expect(stop).toHaveBeenCalledTimes(1)
+      expect(disposed).toHaveBeenCalledTimes(count)
+      expect(world.colliders.len()).toBe(0)
+      expect(game.scene.children).toHaveLength(0)
+    } finally {
+      glass.mockRestore()
+      vi.unstubAllGlobals()
+      materials.solid.dispose()
+      materials.glass.dispose()
+      world.free()
+    }
+  })
+
   it(look+' has finite indexed meshes within the settlement budget', () => {
 
     for (const lod of ['near','middle','far'] as const) {
