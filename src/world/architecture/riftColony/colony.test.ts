@@ -13,7 +13,7 @@ import { harness } from '../../../../tests/vehicles2/harness'
 import { followRoute, resample, type P } from '../../../../tests/world/spaceBaseDriver'
 import { buildColonySolidBuffer } from './paint'
 import { buildTown } from './masses'
-import { roadY, type Ground } from './roads'
+import { colonyRoads, roadSampler, townRoutes, roadY, type Ground } from './roads'
 
 const recipe = planetById('ares')!
 const gravity = Number(recipe.values['world.gravity'])
@@ -160,4 +160,15 @@ for (const seed of [102488,558900]) describe('Rift '+seed, () => {
       } finally { h.world.free() }
     }
   })
+})
+
+it('keeps truck wheels on their own spiral turn across the world seam', () => {
+  const town = {x:1012,y:18,z:-1012,yaw:1.234}
+  const ground = {heightAt: () => town.y}
+  const height = roadSampler(town,ground,2048,colonyRoads(()=>0))
+  const routes = townRoutes(town,ground)
+  for (const path of Object.values(routes)) for (const {x,y,z} of path) {
+    expect(height(x-2048,z+2048,y)).toBeCloseTo(Math.max(town.y,y),4)
+  }
+  expect(height(town.x+410,town.z)).toBeUndefined()
 })
