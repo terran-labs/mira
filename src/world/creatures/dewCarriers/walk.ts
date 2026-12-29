@@ -21,11 +21,53 @@ function along(t: number, length: number) {
   return speed*(t-.5)
 }
 
+function clearance(car: WorldPerson) {
+  return max(car.hull || car.radius || 2,hypot(car.long??0,car.beam??0))+.85
+}
+
 export function walkingLine(site: Dune, seed: number, size: number, ground: Ground) {
   const tracks = procession(site,seed)
   let elapsed = 0, rate = 0, at = 0
   const { dx,dz } = site
   const crestHeight = ground(site.x,site.z)
+  // Compute a fixed detour once per parked hull. Apply it to every
+  // footprint at its own time, including the next one round a bend.
+  const parked: {x:number; z:number; nx:number; nz:number; shift:number; radius:number}[] = []
+  let count = 0
+  function lanes(cars: readonly WorldPerson[]) {
+    count = 0
+    for (const car of cars) {
+      if (hypot(car.vx??0,car.vz??0)>.6) continue
+      const radius = clearance(car)
+      const x = wrapDelta(site.x,car.x,size), z = wrapDelta(site.z,car.z,size)
+      if (hypot(x,z)>radius+26 || abs(car.y-crestHeight)>radius+6) continue
+      const down = x*dx+z*dz
+      const nx = down<2.4 ? dx : -dz, nz = down<2.4 ? dz : dx
+      // Move the circle together so two neighbours cannot be pressed
+      // into each other at the edge of a vehicle.
+      const circle = smooth(down,FOOT-6,FOOT-2)
+      const centre = down<2.4 ? 0 : crossing(down)*(1-circle)
+      const across = x*nx+z*nz-centre
+      const shift = max(0,radius+.48+1.48*circle-abs(across))*(across>0 ? -1 : 1)
+      if (!shift) continue
+      const gap = parked[count++] ??= { x:0,z:0,nx:0,nz:0,radius:0,shift:0 }
+      gap.x = x+site.x
+      gap.z = z+site.z
+      gap.nx = nx
+      gap.nz = nz
+      gap.shift = shift
+      gap.radius = radius
+    }
+  }
+  function bow(out: Trace) {
+    for (let i=0; i<count; i++) {
+      const g = parked[i]
+      const d = abs((out.x-g.x)*g.nz-(out.z-g.z)*g.nx)
+      const shift = g.shift*(1-smooth(d,g.radius,g.radius+6))
+      out.x += g.nx*shift
+      out.z += g.nz*shift
+    }
+  }
   const line = tracks.map((track,i) => {
     const { crest,rest,scale,phase } = track
     const length = rest-crest
@@ -40,50 +82,38 @@ export function walkingLine(site: Dune, seed: number, size: number, ground: Grou
     }
 
     const p = { x:0, z:0, angle:0 }
+    const detour = { ...p }
     const member = { ...p, y:0, scale, phase, raised:0, look:0, path,
       shiftX:0, shiftZ:0, vx:0, vz:0,
       update(dt: number, cars: readonly WorldPerson[]) {
         route(elapsed,p)
         const glance = .12*sin(at*.84+phase*17)+.045*cos(at*1.7+i)
-        let look = glance, nearest = NOTICE, sx = 0, sz = 0
+        detour.x = p.x
+        detour.z = p.z
+        bow(detour)
+        let look = glance, nearest = NOTICE, sx = detour.x-p.x, sz = detour.z-p.z
         for (const car of cars) {
           const x = wrapDelta(p.x,car.x,size), z = wrapDelta(p.z,car.z,size)
           const d = hypot(x,z)
-          const radius = max(car.hull || car.radius || 2,hypot(car.long??0,car.beam??0))+.85
+          const radius = clearance(car)
           if (d>radius+13 || abs(car.y-crestHeight)>radius+6) continue
           if (d<nearest) {
             nearest = d
             const side = z*cos(p.angle)-x*sin(p.angle)
             look = glance + .39*side/max(1,d)*(1-smooth(d,3,NOTICE))
           }
-          // Leave a lane beside the projected hull. A parked car bows
-          // the file on the same side for every walker, on both trips.
           const vx = car.vx??0, vz = car.vz??0, pace = hypot(vx,vz)
-          let nx: number, nz: number, lead = 0
-          if (pace>.6) {
-            nx = -vz/pace
-            nz = vx/pace
-            lead = max(0,min(4,-(x*vx+z*vz)/(pace*pace)))
-          } else {
-            const down = wrapDelta(site.x,car.x,size)*dx + wrapDelta(site.z,car.z,size)*dz
-            const cross = down<2.4
-            nx = cross ? dx : -dz
-            nz = cross ? dz : dx
-          }
+          if (pace<=.6) continue
+          const nx = -vz/pace, nz = vx/pace
+          const lead = max(0,min(6,-(x*vx+z*vz)/(pace*pace)))
           const ahead = abs((x+lead*vx)*nz-(z+lead*vz)*nx)
+          const across = nx*x+nz*z
           const ease = 1-smooth(ahead,radius,radius+6)
-          let across = nx*x+nz*z, margin = .48
-          if (pace<=.6) {
-            // Move the resting circle as a whole. Pushing each member
-            // to the nearest edge of a car would stack them there.
-            const u = wrapDelta(site.x,car.x,size), v = wrapDelta(site.z,car.z,size)
-            const down = u*dx+v*dz
-            const circle = smooth(down,FOOT-6,FOOT-2)
-            const centre = down<2.4 ? 0 : crossing(down)*(1-circle)
-            across = u*nx+v*nz-centre
-            margin += 1.48*circle
-          }
-          const shift = max(0,radius+margin-abs(across))*ease*(across>0 ? -1 : 1)
+          // Open an aisle. Taking every neighbour to the exact edge
+          // of the lane would put several pairs of feet on one spot.
+          const width = (car.beam || car.radius || 2)+.64
+          const give = width*(1-smooth(abs(across),.45,.45+3.5*width))
+          const shift = give*ease*(across>0 ? -1 : 1)
           sx += nx*shift
           sz += nz*shift
         }
@@ -94,8 +124,8 @@ export function walkingLine(site: Dune, seed: number, size: number, ground: Grou
         const k = dt<0 ? 1 : min(1,.44*dt/max(.001,hypot(mx,mz)))
         member.shiftX += mx*k
         member.shiftZ += mz*k
-        member.vx = dt>0 ? mx*k/dt : 0
-        member.vz = dt>0 ? mz*k/dt : 0
+        member.vx = dt>0 && k<1 ? mx*k/dt : 0
+        member.vz = dt>0 && k<1 ? mz*k/dt : 0
         member.look += (look-member.look)*(dt<0 ? 1 : 1-Math.exp(-dt*3.8))
         member.raised = 1-smooth(abs(elapsed),start-6,start-3)
         path(at,member)
@@ -105,8 +135,9 @@ export function walkingLine(site: Dune, seed: number, size: number, ground: Grou
     function path(time: number, out: Trace) {
       const ahead = time-at
       route(elapsed+ahead*rate,out)
-      out.x += member.shiftX+member.vx*ahead
-      out.z += member.shiftZ+member.vz*ahead
+      bow(out)
+      out.x += member.shiftX+member.vx*ahead-(detour.x-p.x)
+      out.z += member.shiftZ+member.vz*ahead-(detour.z-p.z)
     }
     return member
   })
@@ -115,6 +146,7 @@ export function walkingLine(site: Dune, seed: number, size: number, ground: Grou
       elapsed = morning.since
       rate = morning.rate
       at = now
+      lanes(cars)
       for (const m of line) m.update(dt,cars)
     },
     activity() {

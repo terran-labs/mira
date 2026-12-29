@@ -65,6 +65,26 @@ it('walks round a parked hull in both directions without crowding out another ca
   expect(maxStep).toBeLessThan(.05)
 })
 
+it('opens a lane for an approaching driver and returns without losing a neighbour',()=>{
+  const walk = build()
+  const car = { id:1,x:site.x+24,y:0,z:.3,radius:2,beam:1.1,long:1.8,vx:-2,vz:0 }
+  let gap = Infinity, room = Infinity, glance = 0
+  for (let n=0;n<=600;n++) {
+    car.x = site.x+24-n/15
+    car.y = ground(car.x)+1
+    walk.update(n/30,sun(n/30-14),n===0?-1:1/30,[car])
+    for (const [i,m] of walk.line.entries()) {
+      if (Math.abs(m.x-car.x)<car.long) room=Math.min(room,Math.abs(m.z-car.z)-car.beam)
+      if (i) gap=Math.min(gap,walk.line[i-1].z-m.z)
+      glance=Math.max(glance,Math.abs(m.look))
+    }
+  }
+  console.log({gap,room,glance})
+  expect(gap).toBeGreaterThan(.54)
+  expect(room).toBeGreaterThan(.38)
+  expect(glance).toBeGreaterThan(0)
+})
+
 it('keeps one real carrier on the Desert map and in Search even with the camera far away',()=>{
   const data = sharedTerrain(8021,settingsForRecipe(PLANETS.find(p=>p.id==='desert')!))
   const sampler = new HeightSampler(data), { stillWater } = faunaGround(sampler,0)
