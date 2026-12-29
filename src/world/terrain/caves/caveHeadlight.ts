@@ -7,26 +7,37 @@
  * behind a ragged floor cutoff.
  *
  * This module publishes the local player's single active headlight beam through three shared
- * `renderGroup` vec4 uniforms read by `cave-rock` (`rockMaterial.ts`). Zero extra draw calls,
+ * `renderGroup` vec4 uniforms read by `cave-rock` (`rockMaterial.ts`) and by what grows on it, the slabs, geodes and
+ * crystal clusters (`caveFinds.ts`, #1513). Zero extra draw calls,
  * zero extra dynamic lights, zero extra texture samplers, and zero per-frame allocations.
  *
  * When real-time SpotLights are enabled, in daylight, or when headlights are off, `params.x`
  * (strength) is 0 and `cave-rock` skips the entire cone evaluation on a single uniform branch.
  */
 import * as THREE from 'three/webgpu'
-import { renderGroup, uniform } from 'three/tsl'
+import { clamp, diffuseColor, dot, float, If, inverseSqrt, max, min, mix, normalWorld, renderGroup, smoothstep, uniform, vec3 } from 'three/tsl'
 import { headlightDarkGround, LAMP_DARK_GAIN_MAX, lampGroundGain } from '../../../vehicles/effects/lampDarkGround'
 import { HEADLIGHT_GRAZING_RELIEF_END, grazingHeadlightNormalFactor } from '../../../vehicles/effects/headlightSpot'
+import { POOL_BEAM_COLOUR, POOL_PEAK, POOL_REFERENCE } from '../../../vehicles/effects/poolLight'
 import { MAX_SPREAD } from '../../../vehicles/effects/lamps'
 import { RIDE_LAMP_OFF, rideNearFade } from '../../../vehicles/effects/rideLamp'
+import type { GroundNode as N } from '../material'
 
-/** Same peak, reference, core, and warm-white tint as `GroundPools` (pools.ts) so the tunnel floor meets outside ground seamlessly. */
-export const CAVE_HEADLIGHT_PEAK = 5
-export const CAVE_HEADLIGHT_REFERENCE = 0.067
-export const CAVE_HEADLIGHT_CORE = 0.6
-export const CAVE_HEADLIGHT_BEAM_R = 1
-export const CAVE_HEADLIGHT_BEAM_G = 0.9965517
-export const CAVE_HEADLIGHT_BEAM_B = 0.875
+/**
+ * The ground patch's own numbers (poolLight.ts), so a tunnel's floor meets the ground outside without a step. They were
+ * copies once: the patch lost its white centre in #1179 and the rock kept it, whitening the rock's own colour (#1028).
+ */
+export const CAVE_HEADLIGHT_PEAK = POOL_PEAK
+export const CAVE_HEADLIGHT_REFERENCE = POOL_REFERENCE
+/**
+ * Where the light on rock levels off. The patch's hard limit of 2.5 is reached 6 m before a wall, and all of the wall
+ * inside it was one flat disc with a sharp edge; without any limit one beam for both lamps burns a wall out at 3 m,
+ * where the real lamps each light their own half (#1028). This one keeps growing towards the lamp, ever more slowly.
+ */
+export const CAVE_HEADLIGHT_SOFT_SHAPE = 5
+export const CAVE_HEADLIGHT_BEAM_R = POOL_BEAM_COLOUR.r
+export const CAVE_HEADLIGHT_BEAM_G = POOL_BEAM_COLOUR.g
+export const CAVE_HEADLIGHT_BEAM_B = POOL_BEAM_COLOUR.b
 /** Reference distance (m) converting lateral dual-lamp half-spacing into an equivalent outer half-angle widening. */
 export const CAVE_HEADLIGHT_DUAL_REF_M = 12
 
@@ -44,6 +55,50 @@ export const caveHeadlightParams = uniform(paramsValue).setGroup(renderGroup).on
 export const caveHeadlightDarkFloor = uniform(headlightDarkGround.value)
   .setGroup(renderGroup)
   .onRenderUpdate(() => Math.max(0, headlightDarkGround.value))
+
+/**
+ * Adds that beam to `out`, for a surface at `p` in its own colour. Call it inside an `Fn`, after the colour is set. Without a
+ * beam it is one branch on a uniform. `smooth`: the rock's normal without its relief, which stands in for the bumped one where
+ * the light only grazes, as the real lamps do it on rock (#1278). `where` leaves a part of the surface out of it.
+ */
+export function addCaveHeadlight(out: N, p: N, smooth: N | null = null, where: N | null = null): void {
+  const on = caveHeadlightParams.x.greaterThan(1e-5)
+  If(where ? where.and(on) : on, () => {
+    const toLamp = caveHeadlightPos.xyz.sub(p).toVar()
+    const d2 = dot(toLamp, toLamp).toVar()
+    const dRatio2 = d2.mul(caveHeadlightAxis.w).toVar()
+    If(dRatio2.lessThan(float(1)), () => {
+      const invD = inverseSqrt(max(d2, float(1e-6))).toVar()
+      const l = toLamp.mul(invD).toVar()
+      const cosAng = dot(l.negate(), caveHeadlightAxis.xyz).toVar()
+      If(cosAng.greaterThan(caveHeadlightPos.w), () => {
+        const light = (facing: N) => If(facing.greaterThan(float(0)), () => {
+          const spotT = clamp(cosAng.sub(caveHeadlightPos.w).mul(caveHeadlightParams.y), 0, 1).toVar()
+          const spot = spotT.mul(spotT).mul(float(3).sub(spotT.mul(2)))
+          const cutBase = float(1).sub(dRatio2.mul(dRatio2)).toVar()
+          const distAtten = cutBase.mul(cutBase).mul(min(invD, float(2)))
+          const dist = d2.mul(invD)
+          const nearFade = smoothstep(caveHeadlightParams.z, caveHeadlightParams.w, dist)
+          const strength = spot.mul(facing).mul(distAtten).mul(1 / CAVE_HEADLIGHT_REFERENCE).toVar()
+          // Levels off softly, so that relief and the curve of a dripstone's tip still show close to the lamp.
+          const shape = strength.mul(inverseSqrt(strength.mul(strength).mul(1 / (CAVE_HEADLIGHT_SOFT_SHAPE * CAVE_HEADLIGHT_SOFT_SHAPE)).add(1)))
+          const albedo = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)).max(1e-4)
+          const darkGain = caveHeadlightDarkFloor.div(albedo).clamp(1, LAMP_DARK_GAIN_MAX)
+          const beam = vec3(CAVE_HEADLIGHT_BEAM_R, CAVE_HEADLIGHT_BEAM_G, CAVE_HEADLIGHT_BEAM_B)
+          const lit = beam.mul(diffuseColor.rgb.mul(darkGain)).mul(shape)
+          out.addAssign(lit.mul(caveHeadlightParams.x).mul(nearFade))
+        })
+        if (!smooth) return void light(max(dot(normalWorld, l), float(0)).toVar())
+        const gNL = dot(smooth, l).toVar()
+        If(gNL.greaterThan(float(0)), () => {
+          const bNL = dot(normalWorld, l)
+          const reliefShare = smoothstep(float(0), float(HEADLIGHT_GRAZING_RELIEF_END), gNL)
+          light(max(mix(gNL, bNL, reliefShare), float(0)).toVar())
+        })
+      })
+    })
+  })
+}
 
 /** Disable the analytical cave-rock headlight beam (daytime, zorbed, disposed, or real SpotLights active). */
 export function clearCaveHeadlight(): void {
@@ -126,7 +181,7 @@ export interface CaveHeadlightEvalInput {
 }
 
 /**
- * Pure JS twin of the analytical cave-rock headlight TSL evaluation in `rockMaterial.ts` (#1254).
+ * Pure JS twin of `addCaveHeadlight` on cave rock (#1254).
  * Returns linear HDR RGB contribution `[r, g, b]` matching the shader branch-for-branch.
  */
 export function evalCaveHeadlightCpu(
@@ -160,15 +215,15 @@ export function evalCaveHeadlightCpu(
   const distAtten = cutBase * cutBase * Math.min(invD, 2)
   const dist = d2 * invD
   const near = rideNearFade(dist, params.z, params.w)
-  const shape = Math.min(1.5, Math.max(0, (spot * effNL * distAtten) / CAVE_HEADLIGHT_REFERENCE))
+  const strength = (spot * effNL * distAtten) / CAVE_HEADLIGHT_REFERENCE
+  const shape = strength / Math.hypot(1, strength / CAVE_HEADLIGHT_SOFT_SHAPE)
   const albedoLum = 0.2126 * input.albedoR + 0.7152 * input.albedoG + 0.0722 * input.albedoB
   const darkGain = lampGroundGain(albedoLum, input.darkFloor ?? headlightDarkGround.value)
-  const core = shape * shape * CAVE_HEADLIGHT_CORE
-  const gain = st * near
+  const gain = st * near * darkGain * shape
   return [
-    (CAVE_HEADLIGHT_BEAM_R * input.albedoR * darkGain * shape + CAVE_HEADLIGHT_BEAM_R * core) * gain,
-    (CAVE_HEADLIGHT_BEAM_G * input.albedoG * darkGain * shape + CAVE_HEADLIGHT_BEAM_G * core) * gain,
-    (CAVE_HEADLIGHT_BEAM_B * input.albedoB * darkGain * shape + CAVE_HEADLIGHT_BEAM_B * core) * gain,
+    CAVE_HEADLIGHT_BEAM_R * input.albedoR * gain,
+    CAVE_HEADLIGHT_BEAM_G * input.albedoG * gain,
+    CAVE_HEADLIGHT_BEAM_B * input.albedoB * gain,
   ]
 }
 
