@@ -47,7 +47,7 @@ import { createCanopyBed } from './canopyBed'
 import { undersideRippleSlope, undersideShade } from './underside'
 import { caveSkyAccess } from '../terrain/caves/skyAccessNodes'
 import {
-  LEAN_SOLAR_VARIANCE, LEAN_UNRES_FAR, LEAN_UNRES_NEAR, leanReflectionNormal, leanSunSpecular,
+  leanMobilePack, leanReflectionNormal, leanSunSpecular, leanWaveCovariance,
   rotateWindCov, slopeAaCovariance, waterLeanActive,
 } from './leanGlitter'
 
@@ -547,10 +547,7 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
       const rippleShare = chopStrength.mul(rippleStrength).mul(float(0.18).add(patch.mul(0.82))).toConst()
       const fineVariance: THREE.Node<'float'> = rippleShare.mul(rippleShare).mul(chopLostBase.y).mul(detailShare)
       lost.addAssign(fineVariance)
-      const rs2 = rippleShare.mul(rippleShare).toConst()
-      const wAA = rs2.mul(chopCovFine.x).toVar()
-      const wRR = rs2.mul(chopCovFine.y).toVar()
-      const wAR = rs2.mul(chopCovFine.z).toVar()
+      const wCov = chopCovFine.xyz.mul(rippleShare.mul(rippleShare)).toVar()
       If(hasChop, () => {
         const cAlong = float(0).toVar(), cAcross = float(0).toVar()
         // Each harmonic may resolve up to 36% of the original fine-wave variance.
@@ -567,7 +564,7 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
           const warp = sharedNoise.mul(cp.y)
           const r = callChopSlot(along, across, cg.y, cg.z, cg.w, phase, slope, keep, warp).toConst()
           cAlong.addAssign(r.x); cAcross.addAssign(r.y); lost.addAssign(r.z.mul(detailShare))
-          wAA.addAssign(r.z.mul(cg.z).mul(cg.z)); wRR.addAssign(r.z.mul(cg.w).mul(cg.w)); wAR.addAssign(r.z.mul(cg.z).mul(cg.w))
+          wCov.addAssign(vec3(cg.z.mul(cg.z), cg.w.mul(cg.w), cg.z.mul(cg.w)).mul(r.z))
           if (lakeRipple && rippleAmplitude && calm) {
             // Reuse the two shortest resolved chop phases. cos(2a) = 2 cos(a)^2 - 1:
             // two crossed, wind-driven ripples with no extra wave or noise evaluation.
@@ -591,9 +588,9 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
       }).Else(() => {
         const cs2 = chopShare.mul(chopShare).toConst()
         lost.addAssign(cs2.mul(chopLostBase.x).mul(detailShare))
-        wAA.addAssign(cs2.mul(chopCovLong.x)); wRR.addAssign(cs2.mul(chopCovLong.y)); wAR.addAssign(cs2.mul(chopCovLong.z))
+        wCov.addAssign(chopCovLong.xyz.mul(cs2))
       })
-      cov.addAssign(rotateWindCov(wAA, wRR, wAR, windX, windZ).mul(detailShare))
+      cov.addAssign(rotateWindCov(wCov.x, wCov.y, wCov.z, windX, windZ).mul(detailShare))
     })
 
     const riverRipple = float(0).toVar()
@@ -733,9 +730,7 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
       const capillary = calm ? capillarySlope(p.xz, vec2(seaWindDir.x, seaWindDir.y), seaNoiseTime, footprint, float(1),
         capillaryGainU, MOBILE_CAPILLARY_OCTAVES) : zeroVec2
       const lakeNormal = calm ? calm.reflectionNormal(upNormal, depth, lakeGust, lakeSlope.add(capillary)) : upNormal
-      const unresFloor = float(LEAN_UNRES_NEAR).add(smoothstep(30, 500, dist).mul(LEAN_UNRES_FAR))
-        .mul(calm ? float(0.25).add(lakeGust.mul(0.75)) : float(0.65)).toConst()
-      const waveCov = cov.add(slopeAaCov).add(vec3(unresFloor, unresFloor, 0)).toConst()
+      const waveCov = leanWaveCovariance(cov, slopeAaCov, dist, calm ? float(0.25).add(lakeGust.mul(0.75)) : float(0.65)).toConst()
       const reflectNormal = calm ? lakeNormal : leanReflectionNormal(upNormal, viewDir, waveCov, detailShare.mul(waterLeanActive)).toConst()
       const rawReflect = reflect(viewDir.negate(), reflectNormal)
       const reflectDir = vec3(rawReflect.x, max(rawReflect.y, float(0.02)), rawReflect.z).toConst()
@@ -819,26 +814,13 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
         sunSpec = sp
       }
       // Phase 1A (#1431): compact analytical LEAN directional-sun specular on mobile (replaces legacy GGX + crossLobe).
-      If(waterLeanActive.greaterThan(0.5).and(sunDir.y.greaterThan(0.001)), () => {
-        const extraFloor = float(LEAN_SOLAR_VARIANCE).add(float(1).sub(glitter).mul(0.035)).add(foam.mul(foam).mul(0.12)).toConst()
-        const finalCov = waveCov.add(vec3(extraFloor, extraFloor, 0)).toVar()
-        if (glacialGravel) {
-          If(glacialGravel.greaterThan(0.5), () => {
-            const rCeil = calmLakeOptics.roughnessCeiling(lakeGust).toConst()
-            const aCeil = rCeil.mul(rCeil)
-            const maxTrace = max(aCeil.mul(aCeil).mul(2), float(0.0002))
-            const tr = max(finalCov.x.add(finalCov.y), float(1e-6))
-            finalCov.mulAssign(min(float(1), maxTrace.div(tr)))
-          })
-        }
-        const foamMask = float(1).sub(foam.mul(0.85)).max(0)
-        const sunGain = mix(float(0.25), float(1), sunPathStrength.clamp(0, 1)).mul(max(sunPathStrength, float(1)))
-        const leanSlope = vec2(glintNormal.x.negate(), glintNormal.z.negate()).div(max(glintNormal.y, float(0.05)))
-        sunSpec.addAssign(leanSunSpecular({
-          viewDir, sunDir, slope: leanSlope, cov: finalCov,
-          sunCol: sunLightCol, mask: foamMask.mul(sunGain), sunMax: sunPathParams.z, invSunMax: sunPathParams.w,
-        }))
-      })
+      const leanCeil = glacialGravel ? select(glacialGravel.greaterThan(0.5), calmLakeOptics.roughnessCeiling(lakeGust), float(0)) : float(0)
+      const leanPack = leanMobilePack(waveCov, glitter, foam, sunPathStrength, waterLeanActive, leanCeil).toConst()
+      const leanSlope = vec2(glintNormal.x.negate(), glintNormal.z.negate()).div(max(glintNormal.y, float(0.05)))
+      sunSpec.addAssign(leanSunSpecular({
+        viewDir, sunDir, slope: leanSlope, cov: leanPack.xyz,
+        sunCol: sunLightCol, mask: leanPack.w, sunMax: sunPathParams.z, invSunMax: sunPathParams.w,
+      }))
 
         const glint = calm ? sunSpec.mul(calm.glint(depth, lakeGust)) : clearLook ? sunSpec.mul(clearLook.glint) : sunSpec
         // Deep inside roofed sea-grottos and caves the water cannot see the open sky (#715, #724).

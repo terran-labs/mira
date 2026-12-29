@@ -10,11 +10,11 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, clamp, dFdx, dFdy, dot, exp, float, inverseSqrt, max, min, normalize, renderGroup,
-  smoothstep, sqrt, uniform, vec2, vec3, wgslFn,
+  Fn, If, clamp, dFdx, dFdy, dot, exp, float, inverseSqrt, max, min, mix, normalize, renderGroup,
+  select, smoothstep, sqrt, uniform, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { flashSwitches } from '../../core/flashSwitches'
-import { compact, enableF16, useShaderF16 } from '../../core/shaderF16'
+import { enableF16, useShaderF16 } from '../../core/shaderF16'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -40,6 +40,8 @@ export const LEAN_SPEC_CAP = 8.0
  */
 export const waterLeanActive = uniform(1).setGroup(renderGroup).onRenderUpdate(() => (flashSwitches.waterLean0 ? 0 : 1))
 
+const rotateWindCovWgsl = wgslFn(`fn rotWC(a:f32,r:f32,x:f32,wx:f32,wz:f32)->vec3<f32>{let x2=wx*wx;let z2=wz*wz;let xz=wx*wz;let t=2.0*xz*x;return vec3<f32>(x2*a-t+z2*r,z2*a+t+x2*r,xz*(a-r)+(x2-z2)*x);}`)
+
 /**
  * Rotate a 2x2 wind-frame slope covariance `(wAA, wRR, wAR)` into world XZ using unit wind vector
  * `(wx, wz)`. Preserves trace (`covXX + covZZ == wAA + wRR`) and positive semi-definiteness.
@@ -51,14 +53,68 @@ export function rotateWindCov(
   wx: THREE.Node<'float'>,
   wz: THREE.Node<'float'>,
 ): THREE.Node<'vec3'> {
-  const wx2 = wx.mul(wx).toConst()
-  const wz2 = wz.mul(wz).toConst()
-  const wxz = wx.mul(wz).toConst()
-  const twoWxzWAr = wxz.mul(wAR).mul(2).toConst()
-  const covXX = wx2.mul(wAA).sub(twoWxzWAr).add(wz2.mul(wRR))
-  const covZZ = wz2.mul(wAA).add(twoWxzWAr).add(wx2.mul(wRR))
-  const covXZ = wxz.mul(wAA.sub(wRR)).add(wx2.sub(wz2).mul(wAR))
-  return vec3(covXX, covZZ, covXZ)
+  return Fn((_: unknown[], builder: N) => {
+    if (useShaderF16(builder)) {
+      enableF16(builder)
+      return rotateWindCovWgsl({ a: wAA, r: wRR, x: wAR, wx, wz })
+    }
+    const wx2 = wx.mul(wx).toConst()
+    const wz2 = wz.mul(wz).toConst()
+    const wxz = wx.mul(wz).toConst()
+    const twoWxzWAr = wxz.mul(wAR).mul(2).toConst()
+    const covXX = wx2.mul(wAA).sub(twoWxzWAr).add(wz2.mul(wRR))
+    const covZZ = wz2.mul(wAA).add(twoWxzWAr).add(wx2.mul(wRR))
+    const covXZ = wxz.mul(wAA.sub(wRR)).add(wx2.sub(wz2).mul(wAR))
+    return vec3(covXX, covZZ, covXZ)
+  })() as unknown as THREE.Node<'vec3'>
+}
+
+const slopeAaCovWgsl = wgslFn(`fn slAa(a:vec2<f32>,b:vec2<f32>)->vec3<f32>{let x=0.5*(a.x*a.x+b.x*b.x);let z=0.5*(a.y*a.y+b.y*b.y);let k=min(1.0,${LEAN_AA_MAX.toFixed(4)}/max(max(x,z),1e-6));return vec3<f32>(x*k,z*k,0.5*(a.x*a.y+b.x*b.y)*k);}`)
+
+const leanWaveCovWgsl = wgslFn(`fn lCov(c:vec3<f32>,a:vec3<f32>,d:f32,w:f32)->vec3<f32>{let u=(${LEAN_UNRES_NEAR.toFixed(4)}+${LEAN_UNRES_FAR.toFixed(4)}*smoothstep(30.0,500.0,d))*w;return c+a+vec3<f32>(u,u,0.0);}`)
+
+/** Combine accumulated wave covariance, screen-space AA covariance, and distance capillary floor. */
+export function leanWaveCovariance(
+  cov: THREE.Node<'vec3'>,
+  aaCov: THREE.Node<'vec3'>,
+  dist: THREE.Node<'float'>,
+  weight: THREE.Node<'float'>,
+): THREE.Node<'vec3'> {
+  return Fn((_: unknown[], builder: N) => {
+    if (useShaderF16(builder)) {
+      enableF16(builder)
+      return leanWaveCovWgsl({ c: cov, a: aaCov, d: dist, w: weight })
+    }
+    const u = float(LEAN_UNRES_NEAR).add(smoothstep(30, 500, dist).mul(LEAN_UNRES_FAR)).mul(weight).toConst()
+    return cov.add(aaCov).add(vec3(u, u, 0))
+  })() as unknown as THREE.Node<'vec3'>
+}
+
+const leanMobilePackWgsl = wgslFn(`fn lMP(c:vec3<f32>,gl:f32,fm:f32,sp:f32,ln:f32,rc:f32)->vec4<f32>{let ef=${LEAN_SOLAR_VARIANCE.toFixed(5)}+(1.0-gl)*0.035+fm*fm*0.12;var q=c+vec3<f32>(ef,ef,0.0);if(rc>0.0){let a=rc*rc;q*=min(1.0,max(a*a*2.0,0.0002)/max(q.x+q.y,1e-6));}let m=max(1.0-fm*0.85,0.0)*mix(0.25,1.0,clamp(sp,0.0,1.0))*max(sp,1.0)*select(0.0,1.0,ln>0.5);return vec4<f32>(q,m);}`)
+
+/** Compactly pack final mobile LEAN covariance (xyz) and scalar mask (w), with optional calm-lake roughness ceiling (`rc <= 0` disables ceiling). */
+export function leanMobilePack(
+  waveCov: THREE.Node<'vec3'>,
+  glitter: THREE.Node<'float'>,
+  foam: THREE.Node<'float'>,
+  sunPath: THREE.Node<'float'>,
+  leanActive: THREE.Node<'float'>,
+  roughCeil: THREE.Node<'float'>,
+): THREE.Node<'vec4'> {
+  return Fn((_: unknown[], builder: N) => {
+    if (useShaderF16(builder)) {
+      enableF16(builder)
+      return leanMobilePackWgsl({ c: waveCov, gl: glitter, fm: foam, sp: sunPath, ln: leanActive, rc: roughCeil })
+    }
+    const ef = float(LEAN_SOLAR_VARIANCE).add(float(1).sub(glitter).mul(0.035)).add(foam.mul(foam).mul(0.12)).toConst()
+    const q = waveCov.add(vec3(ef, ef, 0)).toVar()
+    If(roughCeil.greaterThan(0), () => {
+      const a = roughCeil.mul(roughCeil)
+      q.mulAssign(min(float(1), max(a.mul(a).mul(2), float(0.0002)).div(max(q.x.add(q.y), float(1e-6)))))
+    })
+    const m = float(1).sub(foam.mul(0.85)).max(0).mul(mix(float(0.25), float(1), sunPath.clamp(0, 1)).mul(max(sunPath, float(1)))).mul(select(leanActive.greaterThan(0.5), float(1), float(0)))
+    return vec4(q, m)
+  })() as unknown as THREE.Node<'vec4'>
 }
 
 /**
@@ -67,14 +123,20 @@ export function rotateWindCov(
  */
 export function slopeAaCovariance(sx: THREE.Node<'float'>, sz: THREE.Node<'float'>): THREE.Node<'vec3'> {
   const sl = vec2(sx, sz)
-  const dsx = dFdx(sl).toConst()
-  const dsy = dFdy(sl).toConst()
-  const aaXX = dsx.x.mul(dsx.x).add(dsy.x.mul(dsy.x)).mul(0.5).toConst()
-  const aaZZ = dsx.y.mul(dsx.y).add(dsy.y.mul(dsy.y)).mul(0.5).toConst()
-  const aaXZ = dsx.x.mul(dsx.y).add(dsy.x.mul(dsy.y)).mul(0.5).toConst()
-  const peak = max(max(aaXX, aaZZ), float(1e-6))
-  const k = min(float(1), float(LEAN_AA_MAX).div(peak)).toConst()
-  return vec3(aaXX.mul(k), aaZZ.mul(k), aaXZ.mul(k))
+  const dsx = dFdx(sl)
+  const dsy = dFdy(sl)
+  return Fn((_: unknown[], builder: N) => {
+    if (useShaderF16(builder)) {
+      enableF16(builder)
+      return slopeAaCovWgsl({ a: dsx, b: dsy })
+    }
+    const a = dsx.toConst(), b = dsy.toConst()
+    const aaXX = a.x.mul(a.x).add(b.x.mul(b.x)).mul(0.5).toConst()
+    const aaZZ = a.y.mul(a.y).add(b.y.mul(b.y)).mul(0.5).toConst()
+    const aaXZ = a.x.mul(a.y).add(b.x.mul(b.y)).mul(0.5).toConst()
+    const k = min(float(1), float(LEAN_AA_MAX).div(max(max(aaXX, aaZZ), float(1e-6)))).toConst()
+    return vec3(aaXX.mul(k), aaZZ.mul(k), aaXZ.mul(k))
+  })() as unknown as THREE.Node<'vec3'>
 }
 
 /**
@@ -82,64 +144,7 @@ export function slopeAaCovariance(sx: THREE.Node<'float'>, sz: THREE.Node<'float
  * NDF Jacobian, and Smith lambda in f32 so calm lakes (det ~ 1e-8) never flush to zero in f16 FTZ,
  * while evaluating Fresnel and final radiance scaling in f16.
  */
-const leanSunSpecF16 = wgslFn(compact(`
-fn leanSunSpecF16(
-  viewDir : vec3<f32>, sunDir : vec3<f32>, slope : vec2<f32>, cov : vec3<f32>,
-  sunCol : vec3<f32>, mask : f32, sunMax : f32, invSunMax : f32, cap : f32
-) -> vec3<f32> {
-  if (sunDir.y <= 0.001 || mask <= 0.0001) { return vec3<f32>(0.0); }
-  let hr = sunDir + viewDir + vec3<f32>(0.0, 1e-4, 0.0);
-  let ih = inverseSqrt(max(dot(hr, hr), 1e-12));
-  let H = hr * ih;
-  if (H.y <= 0.002) { return vec3<f32>(0.0); }
-  let hs = vec2<f32>(-H.x, -H.z) / max(H.y, 0.002);
-  let dsl = hs - slope;
-  let cxx = max(cov.x, 1e-5);
-  let czz = max(cov.y, 1e-5);
-  let maxOff = sqrt(cxx * czz) * 0.98;
-  let cxz = clamp(cov.z, -maxOff, maxOff);
-  let det = max(cxx * czz - cxz * cxz, 1e-10);
-  let e = (dsl.x * dsl.x * czz - 2.0 * dsl.x * dsl.y * cxz + dsl.y * dsl.y * cxx) / det;
-  if (e > 24.0) { return vec3<f32>(0.0); }
-  let pdf = exp(-0.5 * e) / (6.2831853 * sqrt(det));
-  let hy2 = H.y * H.y;
-  let Dm = pdf / max(hy2 * hy2, 1e-6);
-  var lamV : f32 = 0.0;
-  {
-    let h2 = viewDir.x * viewDir.x + viewDir.z * viewDir.z;
-    var sig2 = 0.5 * (cxx + czz);
-    if (h2 > 1e-6) {
-      let invH = inverseSqrt(h2);
-      let ax = viewDir.x * invH;
-      let az = viewDir.z * invH;
-      sig2 = max(ax * ax * cxx + az * az * czz + 2.0 * ax * az * cxz, 1e-7);
-    }
-    let a = max(viewDir.y, 0.002) * inverseSqrt(max(2.0 * sig2, 1e-7));
-    if (a < 1.6) { lamV = (1.0 - 1.259 * a + 0.396 * a * a) / max(3.535 * a + 2.181 * a * a, 1e-5); }
-  }
-  var lamL : f32 = 0.0;
-  {
-    let h2 = sunDir.x * sunDir.x + sunDir.z * sunDir.z;
-    var sig2 = 0.5 * (cxx + czz);
-    if (h2 > 1e-6) {
-      let invH = inverseSqrt(h2);
-      let ax = sunDir.x * invH;
-      let az = sunDir.z * invH;
-      sig2 = max(ax * ax * cxx + az * az * czz + 2.0 * ax * az * cxz, 1e-7);
-    }
-    let a = max(sunDir.y, 0.002) * inverseSqrt(max(2.0 * sig2, 1e-7));
-    if (a < 1.6) { lamL = (1.0 - 1.259 * a + 0.396 * a * a) / max(3.535 * a + 2.181 * a * a, 1e-5); }
-  }
-  let G = 1.0 / (1.0 + lamV + lamL);
-  let vh = max(dot(viewDir, H), 0.0);
-  let f1 = 1.0h - f16(vh);
-  let f2 = f1 * f1;
-  let Fh = 0.02h + 0.98h * f2 * f2 * f1;
-  let raw = f32(Fh) * Dm * G / (4.0 * max(viewDir.y, 0.02)) * mask;
-  let gain = min(raw * sunMax, cap) * invSunMax;
-  return vec3<f32>(vec3<f16>(sunCol) * f16(gain));
-}
-`))
+const leanSunSpecF16 = wgslFn(`fn leanSunSpecF16(v:vec3<f32>,l:vec3<f32>,s:vec2<f32>,c:vec3<f32>,sc:vec3<f32>,m:f32,sm:f32,im:f32,cp:f32)->vec3<f32>{if(l.y<=0.001||m<=0.0001){return vec3<f32>(0.0);}let r=l+v+vec3<f32>(0.0,1e-4,0.0);let H=r*inverseSqrt(max(dot(r,r),1e-12));if(H.y<=0.002){return vec3<f32>(0.0);}let d=vec2<f32>(-H.x,-H.z)/max(H.y,0.002)-s;let x=max(c.x,1e-5);let z=max(c.y,1e-5);let mo=sqrt(x*z)*0.98;let q=clamp(c.z,-mo,mo);let dt=max(x*z-q*q,1e-10);let e=(d.x*d.x*z-2.0*d.x*d.y*q+d.y*d.y*x)/dt;if(e>24.0){return vec3<f32>(0.0);}let h2=H.y*H.y;let Dm=exp(-0.5*e)/(6.2831853*sqrt(dt)*max(h2*h2,1e-6));var lm:f32=1.0;for(var k:u32=0u;k<2u;k++){let u=select(l,v,k==0u);let w=u.x*u.x+u.z*u.z;var g=0.5*(x+z);if(w>1e-6){let i=inverseSqrt(w);let ax=u.x*i;let az=u.z*i;g=max(ax*ax*x+az*az*z+2.0*ax*az*q,1e-7);}let a=max(u.y,0.002)*inverseSqrt(max(2.0*g,1e-7));if(a<1.6){lm+=(1.0-1.259*a+0.396*a*a)/max(3.535*a+2.181*a*a,1e-5);}}let f1=1.0h-f16(max(dot(v,H),0.0));let f2=f1*f1;let Fh=0.02h+0.98h*f2*f2*f1;let gn=min(f32(Fh)*Dm/(lm*4.0*max(v.y,0.02))*m*sm,cp)*im;return vec3<f32>(vec3<f16>(sc)*f16(gn));}`)
 
 const smithLambdaTsl = (dir: N, cxx: N, czz: N, cxz: N): THREE.Node<'float'> => Fn(() => {
   const out = float(0).toVar()
@@ -217,8 +222,8 @@ export function leanSunSpecular(p: LeanSunSpecInputs): THREE.Node<'vec3'> {
     if (useShaderF16(builder)) {
       enableF16(builder)
       return leanSunSpecF16({
-        viewDir: p.viewDir, sunDir: p.sunDir, slope: p.slope, cov: p.cov,
-        sunCol: p.sunCol, mask: p.mask, sunMax: p.sunMax, invSunMax: p.invSunMax, cap: capNode,
+        v: p.viewDir, l: p.sunDir, s: p.slope, c: p.cov,
+        sc: p.sunCol, m: p.mask, sm: p.sunMax, im: p.invSunMax, cp: capNode,
       })
     }
     return leanSunSpecTsl(p.viewDir, p.sunDir, p.slope, p.cov, p.sunCol, p.mask, p.sunMax, p.invSunMax, capNode)
@@ -230,21 +235,7 @@ export function leanSunSpecular(p: LeanSunSpecInputs): THREE.Node<'vec3'> {
  * At grazing angles, wave troughs facing away from the eye are occluded by foreground crests, so
  * the mean visible reflection normal tilts gently toward the horizontal view direction `vh`.
  */
-const leanReflectTiltF16 = wgslFn(compact(`
-fn leanReflectTiltF16(normal : vec3<f32>, viewDir : vec3<f32>, cov : vec3<f32>, strength : f32) -> vec3<f32> {
-  if (strength <= 0.001) { return normal; }
-  let h2 = viewDir.x * viewDir.x + viewDir.z * viewDir.z;
-  if (h2 <= 1e-6) { return normal; }
-  let invH = inverseSqrt(h2);
-  let vhx = viewDir.x * invH;
-  let vhz = viewDir.z * invH;
-  let sig2 = max(vhx * vhx * max(cov.x, 1e-5) + vhz * vhz * max(cov.y, 1e-5) + 2.0 * vhx * vhz * cov.z, 1e-6);
-  let sigV = sqrt(sig2);
-  let aV = max(viewDir.y, 0.002) / (1.41421356 * sigV);
-  let tilt = ${LEAN_REFLECT_TILT.toFixed(4)} * sigV * (1.0 - smoothstep(0.0, 2.5, aV)) * strength;
-  return normalize(normal + vec3<f32>(vhx * tilt, 0.0, vhz * tilt));
-}
-`))
+const leanReflectTiltF16 = wgslFn(`fn leanReflectTiltF16(n:vec3<f32>,v:vec3<f32>,c:vec3<f32>,s:f32)->vec3<f32>{if(s<=0.001){return n;}let h=v.x*v.x+v.z*v.z;if(h<=1e-6){return n;}let i=inverseSqrt(h);let x=v.x*i;let z=v.z*i;let g=sqrt(max(x*x*max(c.x,1e-5)+z*z*max(c.y,1e-5)+2.0*x*z*c.z,1e-6));let t=${LEAN_REFLECT_TILT.toFixed(4)}*g*(1.0-smoothstep(0.0,2.5,max(v.y,0.002)/(1.41421356*g)))*s;return normalize(n+vec3<f32>(x*t,0.0,z*t));}`)
 
 const leanReflectTiltTsl = Fn(([normal, viewDir, cov, strength]: [N, N, N, N]) => {
   const out = vec3(normal).toVar()
@@ -275,7 +266,7 @@ export function leanReflectionNormal(
   return Fn((_: unknown[], builder: N) => {
     if (useShaderF16(builder)) {
       enableF16(builder)
-      return leanReflectTiltF16({ normal, viewDir, cov, strength })
+      return leanReflectTiltF16({ n: normal, v: viewDir, c: cov, s: strength })
     }
     return leanReflectTiltTsl(normal, viewDir, cov, strength)
   })() as unknown as THREE.Node<'vec3'>
