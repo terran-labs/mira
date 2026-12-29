@@ -2,6 +2,7 @@ import { DEFAULT_SKIN } from '../../../shared/protocol'
 import * as T from 'three/webgpu'
 import { retire } from '../../core/retire'
 import type { ReyPoseInput, ReyRig } from './ReyRig'
+import { REY_REST_HEIGHT, reyCapeDrag, reyTailWave } from './params'
 
 const LINEN = '#eee0c8'
 const COLLAR = { y: 0.451, z: 0.005, radiusX: 0.119, radiusZ: 0.113, halfArc: 2.13 }
@@ -50,6 +51,29 @@ const cubic = (a: number, b: number, c: number, d: number, t: number) => {
   return s * s * (s * a + 3 * t * b) + t * t * (3 * s * c + t * d)
 }
 
+// Shared physical samples, independent of render detail. Exact damped
+// oscillator for a target held over dt, with a little overshoot on release.
+class Spring {
+  value = 0
+  velocity = 0
+
+  step(target: number, dt: number, rate: number, reset: boolean): void {
+    if (reset) {
+      this.value = target
+      this.velocity = 0
+      return
+    }
+    const phase = rate * dt
+    const c = Math.cos(phase), s = Math.sin(phase), decay = Math.exp(-phase)
+    const x = this.value - target, v = this.velocity
+    this.value = target + decay * (x * c + (x + v / rate) * s)
+    this.velocity = decay * (v * c - (v + 2 * rate * x) * s)
+  }
+}
+
+const LINKS = 12
+const BANDS = 5
+
 /**
  * One indexed mesh combines a continuous, open-front cape and a closed tapered tail.
  * Mount under rig.object and update after ReyRig has posed its pelvis and torso.
@@ -72,6 +96,14 @@ export class ReyDrape {
   private readonly tangent = new T.Vector3()
   private readonly cross = new T.Vector3()
   private readonly up = new T.Vector3()
+  private readonly bands = Array.from({ length: BANDS }, () => ({
+    pitch: new Spring(), sweep: new Spring(), fall: 0, trail: 0,
+  }))
+  private readonly spine = Array.from({ length: LINKS + 1 }, () => new T.Vector3())
+  private readonly ground = { point: new T.Vector3(), normal: new T.Vector3() }
+  private readonly local = new T.Matrix4()
+  private readonly arc = new Spring()
+  private tailPhase = 0
   private phase = 0
   private lift = 0
   private drift = 0
@@ -82,7 +114,7 @@ export class ReyDrape {
   private tailRise = 0
   private lastSpeed = 0
 
-  constructor(private readonly rig: Pick<ReyRig, 'object' | 'pelvis' | 'torso'>, level: 0 | 1) {
+  constructor(private readonly rig: Pick<ReyRig, 'object' | 'pelvis' | 'torso'> & Partial<Pick<ReyRig, 'leftArm' | 'rightArm'>>, level: 0 | 1) {
     this.detail = DETAIL[level]
     this.capeFolds = CAPE_FOLDS[level]
     const { width, shoulder, drop, rings, sides } = this.detail
@@ -166,6 +198,12 @@ export class ReyDrape {
 
   /** Carry the current flutter and spring state to another sampling density. */
   copyMotionFrom(source: ReyDrape): void {
+    this.tailPhase = source.tailPhase
+    Object.assign(this.arc, source.arc)
+    for (let i = 0; i < BANDS; i++) {
+      Object.assign(this.bands[i].pitch, source.bands[i].pitch)
+      Object.assign(this.bands[i].sweep, source.bands[i].sweep)
+    }
     this.phase = source.phase
     this.lift = source.lift
     this.drift = source.drift
@@ -210,8 +248,11 @@ export class ReyDrape {
       this.turnVelocity += ((target - this.tailTurn) * 154 - 14 * this.turnVelocity) * h
       this.tailTurn += this.turnVelocity * h
     }
-    this.tailRise = clamp(this.tailRise * Math.exp(-7 * dt) + (speed - this.lastSpeed) * .034, -.16, .2)
-    this.lastSpeed = speed
+    if (dt > 0) {
+      this.tailRise = clamp(this.tailRise * Math.exp(-7 * dt) + (speed - this.lastSpeed) * .034, -.16, .2)
+      this.lastSpeed = speed
+    }
+    this.tailPhase = (this.tailPhase + dt * (1.82 + Math.min(4, speed * .37))) % (2 * Math.PI)
     this.phase = (this.phase + dt * (2.2 + Math.min(7, speed * 0.36))) % (2 * Math.PI)
 
     // Solve in torso/pelvis space, then write both surfaces into the same rig-local buffer.
@@ -224,8 +265,12 @@ export class ReyDrape {
     const safeGather = bounded(gather, 0, 1)
     const safeTail = bounded(tailDeflection, -1.5, 1.5)
     const safeLift = bounded(tailLift, 0, 2)
-    this.writeCape(speed, safeGather)
-    this.writeTail(speed, board, glide, safeTail, safeLift, flick)
+    const loose = p.transferring ? 0 : (1 - safeGather) * (1 - board) * (1 - glide) * (1 - this.tow)
+    const jump = p.grounded || p.swimming ? 0 : loose * (1 - .45 * Math.tanh(vertical / 5))
+    this.arc.step(jump, dt, 8, !!p.reset)
+    const clearance = loose ? this.tailChain(p, speed, bounded(flick, -1, 1)) : 0
+    this.writeTail(speed, board, glide, safeTail, safeLift, bounded(flick, -1, 1), loose)
+    this.writeCape(speed, safeGather, loose, clearance, dt, !!p.reset)
     if (safeGather && safeLift > 1.15) this.drapeOverTail(safeGather, safeLift, safeTail)
     if (seat || flight) this.foldIntoSeat(seat, flight)
     this.position.needsUpdate = true
@@ -287,19 +332,36 @@ export class ReyDrape {
     }
   }
 
-  private writeCape(speed: number, gather: number): void {
+  private writeCape(speed: number, gather: number, loose: number, clearance: number, dt: number, reset: boolean): void {
     const { width, shoulder, drop } = this.detail
     const columns = width + 1
     const { depth: foldDepth, hemRise, waveSin, waveCos } = this.capeFolds
     // Keep a rearward minimum against the moving limbs, including reverse motion.
     const reach = 0.18 * this.tow + this.clearance
     const pitch = clamp(0.27 + this.lift + 0.38 * this.gravity.z + reach, 0.23 + reach, 1.24)
-    const fall = Math.cos(pitch)
-    const trail = Math.sin(pitch)
     const drift = clamp(this.drift + this.gravity.x * 0.16, -0.25, 0.25)
-    const airflow = Math.min(1, speed / 22)
-    const flutter = 0.008 + airflow * 0.049
+    const airflow = Math.min(1, speed / 16)
+    // Integrate unit tangents down the linen. Each band follows its
+    // neighbour, so the shoulders catch a turn before the hem does.
+    const drag = Math.min(1, Math.max(0, this.lift) * 1.7) * reyCapeDrag.value
+    const base = clamp(pitch + .39 * drag + .28 * this.arc.value, .22, 1.53)
+    let fall = 0, trail = 0
+    for (let i = 0; i < BANDS; i++) {
+      const band = this.bands[i], prev = this.bands[i - 1]
+      const wave = Math.sin(this.phase * 2 - i * 1.3)
+      const goal = base + (.095 + .15 * airflow) * wave - .045 * i
+      band.pitch.step(prev ? lerp(prev.pitch.value, goal, .4) : goal, dt, 17, reset)
+      band.sweep.step(prev ? lerp(prev.sweep.value, drift, .24) : drift, dt, 15, reset)
+      const angle = lerp(pitch, clamp(Math.max(clearance, band.pitch.value), .19, 1.59), loose)
+      fall += Math.cos(angle) / BANDS
+      trail += Math.sin(angle) / BANDS
+      band.fall = fall
+      band.trail = trail
+    }
+    const flutter = 0.008 + airflow * 0.049 + loose * (.012 + .033 * airflow)
     const phaseSin = Math.sin(this.phase), phaseCos = Math.cos(this.phase)
+    const left = this.armClearance(this.rig.leftArm) * loose
+    const right = this.armClearance(this.rig.rightArm) * loose
     for (let col = 0; col <= width; col++) {
       const u = 2 * col / width - 1
       const edge = u * u
@@ -310,7 +372,10 @@ export class ReyDrape {
       const wrap = smoothstep(Math.abs(u), .56, 1)
       const shoulderX = 0.30 * u
       const shoulderY = 0.37 - 0.026 * edge
-      const shoulderZ = 0.245 - 0.034 * edge + 0.05 * this.tow
+      // Carry the yoke over a retreating elbow. Keep the central folds
+      // free and the outer seam behind the arm through the backswing.
+      const overArm = (u < 0 ? left : right) * smoothstep(Math.abs(u), .27, .75)
+      const shoulderZ = 0.245 - 0.034 * edge + 0.05 * this.tow + overArm
       for (let row = 0; row <= shoulder; row++) {
         const index = row * columns + col
         const t = row / shoulder
@@ -330,6 +395,12 @@ export class ReyDrape {
         const index = (shoulder + row) * columns + col
         const t = dropProgress(row, drop)
         const slack = 1 - t
+        const k = Math.min(BANDS - 1, Math.floor(t * BANDS))
+        const band = this.bands[k], prev = this.bands[k - 1]
+        const f = t * BANDS - k
+        const fall = lerp(prev?.fall ?? 0, band.fall, f) / t
+        const trail = lerp(prev?.trail ?? 0, band.trail, f) / t
+        const sweep = lerp(drift, 1.7 * lerp(prev?.sweep.value ?? 0, band.sweep.value, f), loose)
         let length = (0.91 - edge * (0.035 + 0.095 * edge * edge) + 0.031 * u) * t
         // Gather the free drop below the pinned yoke. Ease the compression in
         // without reversing the order of the rows along the hanging length.
@@ -339,25 +410,80 @@ export class ReyDrape {
         const fold = foldDepth[index]
         const waveWeight = flutter * t * (1 - 0.30 * t) * (1 - 0.30 * edge)
         const wave = waveWeight * (phaseSin * waveCos[index] + phaseCos * waveSin[index])
+          + loose * sweep * u * t * .34
         const belly = (0.049 + 0.047 * airflow) * (1 - 0.40 * edge) * fullness
         // The hem curls upward and trails behind the boots; the center gets more tail clearance.
         const hemCurl = hemRise[index] + .28 * (waveWeight + wave) * t * t
         const rearClearance = t * t * (.065 - .023 * edge)
         this.write(index, this.torsoMatrix,
-          shoulderX + (drift + .028 - edgeTuck + .36 * wave * edge) * t * t + u * widthChange,
+          shoulderX + (sweep + .028 - edgeTuck + .36 * wave * edge) * t * t + u * widthChange,
           shoulderY - length * fall + fold * (.55 * slack + trail * t) + (belly + wave) * trail - .060 * t * t * trail + hemCurl,
-          shoulderZ + length * trail + fold * (slack + fall * t) + (belly + wave) * fall + rearClearance)
+          shoulderZ - overArm * smoothstep(t, .22, .9) + length * trail + fold * (slack + fall * t) + (belly + wave) * fall + rearClearance)
       }
     }
   }
 
-  private writeTail(speed: number, board: number, glide: number, deflection: number, lift: number, flick: number): void {
+  private armClearance(arm?: ReyRig['leftArm']): number {
+    if (!arm) return 0
+    const elbow = this.point.copy(arm.elbow.position).applyQuaternion(arm.shoulder.quaternion)
+    const wrist = this.cross.copy(arm.wrist.position).applyQuaternion(arm.elbow.quaternion)
+      .applyQuaternion(arm.shoulder.quaternion).add(elbow)
+    return Math.max(0, elbow.z - .095, wrist.z - .14)
+  }
+
+  /** Constant length links. Integrate a travelling bend rather than moving
+   * just the end point. The tip continues to move when the hips stop. */
+  private tailChain(p: ReyPoseInput, speed: number, flick: number): number {
+    const run = smoothstep(speed, 1, 10)
+    const arch = .63 * run + .29 * this.arc.value + .65 * this.tailRise
+    this.spine[0].set(0, -.043, .115)
+    for (let i = 1; i <= LINKS; i++) {
+      const t = (i - .5) / LINKS
+      const phase = this.tailPhase - 4.5 * t
+      const sway = reyTailWave.value * (.23 + .44 * t) * Math.sin(phase)
+      const yaw = sway + t * (1.9 * this.tailTurn + .48 * flick) - this.rig.pelvis.rotation.y
+      const down = 1.28 - 1.58 * t ** 3 - arch * (1.15 - .55 * t)
+        + .15 * t * Math.cos(phase) - .24 * Math.abs(flick) * t
+      const back = Math.cos(down)
+      this.spine[i].set(back * Math.sin(yaw), -Math.sin(down), back * Math.cos(yaw))
+        .multiplyScalar(.91 / LINKS).add(this.spine[i - 1])
+    }
+    // Sample under the tip once and use the local support plane along
+    // the chain. Bend the last links gradually as they approach the snow.
+    const root = p.root ?? this.rig.object
+    const frame = this.tailMatrix.multiplyMatrices(root.matrixWorld, this.pelvisMatrix)
+    const tip = this.point.copy(this.spine[LINKS]).applyMatrix4(frame)
+    const y = root.matrixWorld.elements[13]
+    const { normal, point } = this.ground
+    if (!p.terrain?.(tip.x, tip.z, y, this.ground) || normal.y < .2) {
+      normal.set(0, 1, 0)
+      point.set(0, y - REY_REST_HEIGHT, 0)
+    }
+    const up = this.up.set(0, 1, 0).transformDirection(this.local.copy(frame).invert())
+    this.local.copy(this.rig.torso.matrix).invert()
+    let clearance = 0
+    for (let i = 1; i <= LINKS; i++) {
+      const joint = this.spine[i]
+      const gap = this.point.copy(joint).applyMatrix4(frame).sub(point).dot(normal) / normal.y
+      const offset = .015 + .065 * (1 - i / LINKS) - gap
+      joint.addScaledVector(up, .5 * (offset + Math.hypot(offset, .05)))
+      // Tangent from the yoke over the thickest part of the tail, in
+      // torso space. Reserve space for the deepest inward linen pleat.
+      const v = this.point.copy(joint).applyMatrix4(this.local)
+      if (Math.abs(v.x) < .42 && v.distanceToSquared(this.cross.set(0, .37, .245)) < 1.04) {
+        clearance = Math.max(clearance, Math.atan2(v.z - .245, .37 - v.y) + .11)
+      }
+    }
+    return clearance
+  }
+
+  private writeTail(speed: number, board: number, glide: number, deflection: number, lift: number, flick: number, loose: number): void {
     const { rings, sides } = this.detail
     const tipX = this.tailTurn + .19 * flick + Math.sin(this.phase - 1.5) * (0.043 + Math.min(0.04, speed * 0.005))
     const midX = this.tailTurn * 0.48 + Math.sin(this.phase) * 0.052
     // Let the tail stream behind the runner. Rotate the curve as a unit so
     // its length stays constant and the tip clears the recovering heel.
-    lift += (1 - board) * (1 - glide) * (1 - this.tow) * Math.min(.49, Math.max(0, speed - 2) * .072)
+    lift += (1 - loose) * (1 - board) * (1 - glide) * (1 - this.tow) * Math.min(.49, Math.max(0, speed - 2) * .072)
     const tipY = -.565 + .065 * Math.abs(flick) + .14 * glide + this.tailRise + .12 * this.lift
     const tipZ = .455 + .09 * board + .10 * glide + .13 * this.lift
     const rootY = -0.043, rootZ = 0.115
@@ -373,14 +499,20 @@ export class ReyDrape {
     for (let ring = 0; ring < rings; ring++) {
       const t = ring / rings
       const s = 1 - t
-      const x = cubic(0, 0, midX, tipX, t)
-      const y = cubic(rootY, -0.27, tipY - 0.047, tipY, t)
-      const z = cubic(rootZ, 0.174, tipZ - 0.17, tipZ, t)
+      const n = t * LINKS, i = Math.floor(n)
+      const center = this.point.lerpVectors(this.spine[i], this.spine[i + 1], n - i)
+      const x = lerp(cubic(0, 0, midX, tipX, t), center.x, loose)
+      const y = lerp(cubic(rootY, -0.27, tipY - 0.047, tipY, t), center.y, loose)
+      const z = lerp(cubic(rootZ, 0.174, tipZ - 0.17, tipZ, t), center.z, loose)
       this.tangent.set(
         2 * s * t * midX + t * t * (tipX - midX),
         -0.227 * s * s + 2 * s * t * (tipY + 0.223) + 0.047 * t * t,
         0.059 * s * s + 2 * s * t * (tipZ - 0.344) + 0.17 * t * t,
       ).normalize()
+      if (loose) {
+        this.cross.subVectors(this.spine[i + 1], this.spine[Math.max(0, i - 1)]).normalize()
+        this.tangent.lerp(this.cross, loose).normalize()
+      }
       this.cross.set(1, 0, 0).addScaledVector(this.tangent, -this.tangent.x).normalize()
       this.up.crossVectors(this.tangent, this.cross)
       const radius = 0.065 * (1 - t) ** 1.18
@@ -394,7 +526,8 @@ export class ReyDrape {
           z + this.cross.z * across + this.up.z * above)
       }
     }
-    this.write(this.position.count - 1, frame, tipX, tipY, tipZ)
+    const tip = this.spine[LINKS]
+    this.write(this.position.count - 1, frame, lerp(tipX, tip.x, loose), lerp(tipY, tip.y, loose), lerp(tipZ, tip.z, loose))
   }
 
   private write(index: number, matrix: T.Matrix4, x: number, y: number, z: number): void {

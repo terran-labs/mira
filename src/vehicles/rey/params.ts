@@ -47,6 +47,9 @@ export const reyTurnRate = defineParam({ id: 'rey.turnRate', label: 'Turn rate (
 export const reyGaitStep = defineParam({ id: 'rey.gaitStep', label: 'Minimum step length (m)', group: 'Rey', scope: 'world', default: 0.48, min: 0.30, max: 0.75, step: 0.01 })
 export const reyGaitLift = defineParam({ id: 'rey.gaitLift', label: 'Boot swing clearance (m)', group: 'Rey', scope: 'world', default: 0.11, min: 0.05, max: 0.24, step: 0.01 })
 
+export const reyTailWave = defineParam({ id: 'rey.tailWave', label: 'Tail sweep', group: 'Rey', scope: 'client', default: 1, min: 0, max: 1.4, step: .05 })
+export const reyCapeDrag = defineParam({ id: 'rey.capeDrag', label: 'Linen drag', group: 'Rey', scope: 'client', default: 1, min: .6, max: 1.4, step: .05 })
+
 // --- Energy Hoverboard (glide-only + grapple/wakeboard carving + snow/skate stunts) ---
 export const reyHoverHeight = defineParam({ id: 'rey.hoverHeight', label: 'Hoverboard ride height (m)', group: 'Rey', scope: 'world', default: 0.58, min: 0.25, max: 1.4, step: 0.02 })
 export const reyHoverCarve = defineParam({ id: 'rey.hoverCarve', label: 'Hoverboard carve turn authority', group: 'Rey', scope: 'world', default: 1.25, min: 0.3, max: 3, step: 0.05 })

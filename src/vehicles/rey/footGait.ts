@@ -32,6 +32,7 @@ export class ReyGaitFoot {
   readonly takeoff = new Vector3()
   phase = 0
   pitch = 0
+  swingStart = .5
   takeoffPhase: number | undefined
   takeoffDistance = 0
   takeoffRear = 0
@@ -147,13 +148,17 @@ export class ReyFootGait {
 
   private stepFoot(foot: ReyGaitFoot, phase: number, duty: number, span: number, travel: number, liftHeight: number,
     root: Vector3, rotation: Quaternion, probe?: ReyTerrainProbe): void {
-    const stance = phase < duty
+    // A widening duty cycle on braking cannot turn a swinging boot into
+    // support mid-step. Finish its arc before the next heel strike.
+    const wrapped = phase < foot.phase
+    const stance = phase < duty && (!foot.swung || wrapped)
     // A footfall is a boot that swung and has now come down: not a boot that was already
     // standing when the walk began, and not one every frame it stays down.
     let landed = false
-    if (!stance) foot.swung = true
-    else if (foot.swung) { foot.swung = false; this.footfalls++; landed = true }
-    const wrapped = phase < foot.phase
+    if (!stance) {
+      if (!foot.swung || wrapped) foot.swingStart = duty
+      foot.swung = true
+    } else if (foot.swung) { foot.swung = false; this.footfalls++; landed = true }
     foot.phase = phase
     // A lower speed can widen nominal stance. Only a new cycle can replant an early release.
     if (wrapped) foot.resetTakeoff()
@@ -164,12 +169,12 @@ export class ReyFootGait {
     // Roll around the heel, load the flat sole, then roll over the toe.
     // At sprint speed the entire brief contact belongs to the ball of the foot.
     const load = phase / duty
-    const roll = (1 - this.runBlend) * (1 - this.sideways) * Number(foot.sole.normal.y > .94)
+    const roll = (1 - this.runBlend) * (1 - this.sideways) * smooth(Math.max(0, Math.min(1, (foot.sole.normal.y - .92) / .06)))
     foot.pitch = stance && foot.takeoffPhase === undefined
       ? roll * (.16 * smooth(Math.max(0, 1 - load / .18)) - .32 * smooth(Math.max(0, (load - .76) / .24))) : 0
     if (stance && foot.planted) return
     const takeoff = foot.takeoffPhase
-    const start = takeoff ?? duty
+    const start = takeoff ?? foot.swingStart
     const supporting = stance && takeoff === undefined
     const u = supporting ? 0 : (phase - start) / (1 - start)
     const rear = takeoff === undefined ? -span * 0.5 : foot.takeoffRear

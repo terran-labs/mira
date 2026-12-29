@@ -12,6 +12,8 @@ export interface ReyPoseInput extends ReyMotionInput {
   /** Bearing in the rider frame, radians right and up from the eye line. */
   readonly look?: { right: number; up: number }
   readonly busy?: boolean
+  /** Cabin choreography supplies its own cloth envelope and tail lift. */
+  readonly transferring?: boolean
   readonly shield?: number
   readonly dt: number
   /** Horizontal ground speed (m/s). */
@@ -104,6 +106,7 @@ export class ReyRig {
   private transferTail = 0
   private transferLift = 0
   private readonly transferPose = {
+    transferring: true,
     dt: 0, speed: 0, forwardSpeed: 0, lateralSpeed: 0, verticalSpeed: 0,
     steer: 0, grounded: true, boardBlend: 0, bankRad: 0, glideBlend: 0,
     towed: false, crouch: 0, reset: true,
@@ -254,7 +257,9 @@ export class ReyRig {
     this.turn = lerp(this.turn, -right * .76 * interest, follow)
     this.nod = lerp(this.nod, up * .75 * interest, follow)
     const check = this.check
-    this.leftArm.wrist.rotation.set(.15 * check, -.46 * check, -.18 * check)
+    const hang = free && !p.waving && Number.isFinite(p.boardBlend + p.speed) ? (1 - p.boardBlend) * (1 - smoothstep(p.speed, 0, 2)) : 0
+    this.leftArm.wrist.rotation.set(.15 * check - .12 * hang, -.46 * check + .16 * hang, -.18 * check)
+    this.rightArm.wrist.rotation.set(-.12 * hang, -.16 * hang, 0)
     if (!free) return
     this.torso.rotation.y -= .38 * this.back
     // A sideways board stance already turns the rider beneath the head.
