@@ -255,7 +255,7 @@ describe('the entry', () => {
   it('asks for gear first of all that is late, and waits for what came near meanwhile', async () => {
     const e = entry(), meshes = ['ground', 'glass showroom 2', 'gear bungee tether', 'spark-batch-additive'].map(e.mesh)
     e.batch.hold = e.game.lateByName()
-    e.batch.run(true, () => { for (const object of meshes) e.backend.createRenderPipeline({ scene: e.scene, object, material: object.material } as never, null) })
+    e.batch.run(true, () => { for (const object of meshes) e.backend.createRenderPipeline({ scene: e.scene, object, material: object.material, pipeline: {} } as never, null) })
     expect(e.asked).toEqual(['ground'])
     e.game.systems.push({ nearGear: () => ['bungee'] })
     e.done.get('ground')!()

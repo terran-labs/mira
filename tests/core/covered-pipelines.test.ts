@@ -268,6 +268,8 @@ it('keeps a far thing hidden while it shares a shader that a later draw held bac
   void ready.then(() => { there = true })
   await new Promise(done => setTimeout(done))
   expect(there, 'its shader is still to come').toBe(false)
+  expect(await batch.ready(), 'and the entry does not wait for it').toBe(true)
+  expect(there).toBe(false)
   batch.leaveHeld(() => Promise.resolve())
   await ready
 })
