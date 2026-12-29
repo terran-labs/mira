@@ -288,6 +288,16 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
       const z = relZ >= -half && relZ < half ? rawZ : nearestImage(rawZ, eyeZ, size)
       const distance = Math.max(Math.abs(x - eyeX), Math.abs(z - eyeZ))
       if (finest === data.cell && distance < (field.morphBand.value.x - 1) * finest) return sampler.heightAt(x, z)
+      // Ground lights query whole runs of vertices. Inside the fixed part of the
+      // first ring the other three corners have zero weight at a lattice point.
+      if (ringCount && distance < (field.morphBand.value.x - 1) * finest) {
+        const origin = rings[0].position
+        const i = (x - origin.x) / finest, j = (z - origin.z) / finest
+        if (Number.isInteger(i) && Number.isInteger(j)) {
+          vertexInto(finest, origin.x, origin.z, i, j, vA)
+          return vA.y
+        }
+      }
       const halfR = radius * 0.5
       for (let level = 0; level < ringCount; level++) {
         const ring = rings[level]

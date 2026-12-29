@@ -199,6 +199,8 @@ export interface Terrain {
   railsNear?(x: number, z: number, radius: number): readonly RailLine[]
   /** Side length in metres. The terrain is centred on the origin. */
   readonly size: number
+  /** Increments when procedural terrain is rebuilt in place. */
+  readonly version?: number
   /**
    * Ground height in metres at a world position. Must match the physics collider. On a
    * wrapping terrain any x and z are accepted and the result repeats every `wrapSize`.
