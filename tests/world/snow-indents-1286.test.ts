@@ -30,6 +30,10 @@ import {
   SNOW_INDENT_KIND_RUT,
   SNOW_INDENT_MAX,
   SNOW_INDENT_SUPPORT,
+  SNOW_REFILL_RIM_END,
+  SNOW_REFILL_RIM_START,
+  SNOW_REFILL_TROUGH_END,
+  SNOW_REFILL_TROUGH_START,
   clearDynamicSnowIndents,
   recordSnowIndent,
   registerSnowFootprints,
@@ -40,9 +44,14 @@ import {
   shiftDynamicSnowIndents,
   snowIndentDebugState,
   snowIndentProfile,
+  snowTrackRefillRate,
+  snowTrackRimKeep,
+  snowTrackTroughKeep,
   syncSnowIndents,
   unregisterSnowFootprints,
 } from '../../src/world/terrain/snowIndents'
+import { RibbonBatch } from '../../src/vehicles/effects/RibbonBatch'
+import { tyreMarkAlpha } from '../../src/vehicles/effects/sprites'
 import { createCampFire } from '../../src/world/yetiCamp/fire'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 
@@ -195,6 +204,63 @@ describe('snow-indentation normal mapping (#1286)', () => {
     expect(recordSnowIndent(Number.NaN, 0, 1, 0, 0.2, 1, 10, 20)).toBe(-1)
     setSnowIndentClock(60)
     expect(syncSnowIndents(-1024, 0, 2048)).toBe(0)
+  })
+
+  it('slumps raised snow rims faster than troughs and couples weather refill across snowIndents and RibbonBatch (#1473)', () => {
+    // Rate stays 1 when calm or disabled, accelerates with wind/storminess, and stays bounded.
+    expect(snowTrackRefillRate(0, 0, 1)).toBe(1)
+    expect(snowTrackRefillRate(1, 1, 0)).toBe(1)
+    expect(snowTrackRefillRate(0.6, 0.5, 1)).toBeGreaterThan(2.5)
+    expect(snowTrackRefillRate(1, 1, 1)).toBeLessThanOrEqual(6)
+
+    // Raised rims slump (0.12..0.58) before troughs finish filling (0.30..1.0), and both hit 0 together.
+    expect(SNOW_REFILL_RIM_START).toBeLessThan(SNOW_REFILL_TROUGH_START)
+    expect(SNOW_REFILL_RIM_END).toBeLessThan(SNOW_REFILL_TROUGH_END)
+    expect(snowTrackRimKeep(0.45, true)).toBeLessThan(snowTrackTroughKeep(0.45))
+    expect(snowTrackRimKeep(0.60, true)).toBe(0)
+    expect(snowTrackTroughKeep(0.60)).toBeGreaterThan(0.5)
+    expect(snowTrackTroughKeep(1.0)).toBe(0)
+    expect(snowTrackRimKeep(0.45, false)).toBeCloseTo(snowTrackTroughKeep(0.45), 6)
+
+    // Live snowIndents buffer: at age 0.60, outer rim skirt slope drops to 0 while concave bowl stays visible.
+    clearDynamicSnowIndents()
+    recordSnowIndent(0, -1, 0, 1, 0.22, 1.0, 100, 0, SNOW_INDENT_KIND_RUT, -1, 1)
+    setSnowIndentClock(0, true)
+    expect(syncSnowIndents(0, 0, 2048)).toBe(1)
+    const freshRim = sampleSnowIndentAt(0.27, 0).dhdx
+    expect(freshRim).toBeLessThan(-0.08)
+
+    setSnowIndentClock(60, true)
+    expect(syncSnowIndents(0, 0, 2048)).toBe(1)
+    const agedBowl = sampleSnowIndentAt(0, 0).bowl
+    const agedRim = sampleSnowIndentAt(0.27, 0).dhdx
+    expect(agedBowl).toBeGreaterThan(0.45)
+    expect(Math.abs(agedRim)).toBeLessThan(1e-4)
+
+    // At age 1.0, indent vanishes completely so headlights never reveal a vanished tire track.
+    setSnowIndentClock(100, true)
+    expect(syncSnowIndents(0, 0, 2048)).toBe(0)
+
+    // RibbonBatch expires snow quads (tint=1) by snowClock while keeping rock quads (tint=0) on wall clock.
+    const batch = new RibbonBatch(16, tyreMarkAlpha, false, 1.2)
+    try {
+      const a = new T.Vector3(0, 0, 0), b = new T.Vector3(0, 0, 2), side = new T.Vector3(1, 0, 0), col = new T.Color(0.8, 0.85, 0.95)
+      batch.clock.value = 0
+      batch.snowClock.value = 0
+      batch.mark(a, b, side, 0.4, 20, 0.7, 0.7, col, col, 0.55, 0, 2, 0, -1, 1) // snow
+      batch.mark(a, b, side, 0.4, 20, 0.4, 0.4, col, col, 0.2, 0, 2, 0, -1, 0)  // rock
+      expect(batch.used).toBe(2)
+      // Simulate storm: wall clock +8 s, snowClock +24 s -> snow mark expires, rock mark survives.
+      batch.clock.value = 8
+      batch.snowClock.value = 24
+      batch.expire()
+      expect(batch.used).toBe(1)
+      batch.clock.value = 21
+      batch.expire()
+      expect(batch.used).toBe(0)
+    } finally {
+      batch.dispose()
+    }
   })
 
   it('compiles snowy terrain on desktop & mobile (WGSL f16/f32 & GLSL) with zero extra samplers and untouched Fire Ultra', () => {

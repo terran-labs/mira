@@ -70,6 +70,16 @@ export const tyreMarkWallShade = defineParam({
   default: 0.14, min: 0, max: 0.5, step: 0.01,
 })
 
+/**
+ * Weather-coupled snowfall track refill and rim slumping (#1473): 1 accelerates snow-track
+ * aging with wind and storminess while slumping raised rims faster than troughs across both
+ * RibbonBatch and snowIndents; 0 keeps fixed wall-clock fading. A quality level sets it.
+ */
+export const tyreMarkSnowRefill = defineParam({
+  id: 'gfx.tyreMarks.snowRefill', label: 'Snowfall track refill & rim slumping', group: 'Graphics', scope: 'client',
+  default: 1, min: 0, max: 1, step: 1,
+})
+
 /** Multiplies how often a submerged wheel raises a silt cloud from a soft bed (treads.ts SILT). 0 raises none. */
 export const seabedSilt = defineParam({
   id: 'gfx.tyreMarks.silt', label: 'Underwater wheel silt', group: 'Graphics', scope: 'client',

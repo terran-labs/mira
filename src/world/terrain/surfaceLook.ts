@@ -18,7 +18,7 @@
  * Plain numbers first (the tests hold them), then the same sums as shader nodes.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, diffuseColor, float, mix, normalView, positionViewDirection, renderGroup, uniform, vec3 } from 'three/tsl'
+import { Fn, If, diffuseColor, dot, float, mix, normalView, positionViewDirection, renderGroup, smoothstep, uniform, vec3 } from 'three/tsl'
 import { terrainSubsurfaceLook, terrainWetShores } from '../../../shared/previewParams'
 import { addPoolHeadlightDiffuse } from '../../vehicles/effects/poolLight'
 
@@ -154,6 +154,8 @@ export class SubsurfaceLighting extends THREE.PhysicalLightingModel {
     private readonly tint: readonly [number, number, number],
     private readonly grazing: boolean,
     private readonly highlights?: 'needles',
+    /** Optional sunlit microfacet snow glint reflectance added to directional-sun directSpecular (#1473). */
+    private readonly sunGlint: N | null = null,
   ) {
     super()
     this.hasPoolHeadlight = !grazing
@@ -165,6 +167,14 @@ export class SubsurfaceLighting extends THREE.PhysicalLightingModel {
       lightLeaf((leaf) => super.direct(leaf, builder), input, this.weight)
     } else {
       super.direct(input, builder)
+    }
+    if (this.sunGlint && input.lightNode?.light?.isDirectionalLight) {
+      // Compare shadowed sun against unshadowed key so crystals never flash under vehicle,
+      // tree, mountain, or cloud shadows (same zero-binding visibility ratio as IceLighting).
+      const key = input.lightNode.baseColorNode ?? input.lightNode.colorNode
+      const visible = smoothstep(0.4, 0.85, lightColor.g.div(key.g.max(0.001)))
+      const incidence = dot(normalView, lightDirection).max(0)
+      reflectedLight.directSpecular.addAssign(lightColor.mul(this.sunGlint).mul(visible).mul(incidence))
     }
     const weight = this.weight, tint = this.tint, grazing = this.grazing
     if (!weight) return
@@ -194,7 +204,7 @@ export class SubsurfaceLighting extends THREE.PhysicalLightingModel {
 }
 
 /** Give a material the lighting above. Call before its first build. */
-export function useSubsurfaceLighting(material: THREE.MeshStandardNodeMaterial, weight: N, tint: readonly [number, number, number], grazing: boolean, highlights?: 'needles'): void {
-  material.setupLightingModel = () => new SubsurfaceLighting(weight, tint, grazing, highlights)
+export function useSubsurfaceLighting(material: THREE.MeshStandardNodeMaterial, weight: N, tint: readonly [number, number, number], grazing: boolean, highlights?: 'needles', sunGlint: N | null = null): void {
+  material.setupLightingModel = () => new SubsurfaceLighting(weight, tint, grazing, highlights, sunGlint)
   ;(material as unknown as { __miraSubsurface?: { grazing: boolean; active: N } }).__miraSubsurface = { grazing, active: subsurfaceU }
 }

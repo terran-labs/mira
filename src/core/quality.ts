@@ -420,6 +420,11 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Tyre marks: none at Minimal, shorter lived at Low (src/vehicles/effects/markParams.ts).
   'gfx.tyreMarks.strength': [0, D, D, D, D, D],
   'gfx.tyreMarks.life': [0.4, 0.6, D, D, D, D],
+  // Weather-coupled snowfall track refill and rim slumping (#1473): Medium and above.
+  'gfx.tyreMarks.snowRefill': [0, 0, D, D, D, D],
+  // Sun-driven microfacet snow crystal glints (#1473, terrain/sastrugi.ts): Desktop High+ and
+  // Mobile Cinematic/Ultra (MOBILE_PRESET_OVERRIDES keeps lean mobile shaders compile-untouched).
+  'terrain.snowSunGlints': [0, 0, 0, D, D, D],
   // Dust devils on Mars (src/world/weather/dustDevils.ts, issue 486): at most this many, one
   // instanced draw for all of them. None at Minimal and Low.
   'weather.dustDevilCount': [0, 0, 2, 3, D, D],
@@ -503,6 +508,8 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   // On a Pixel 11 Pro with rock filling the picture (issue 898, 24 December 2026) the broken beds cost at least 1.06 ms of
   // GPU time at High and 0.30 ms at Medium. Not measured since each bed term came to be worked out once a pixel.
   'terrain.bedBreakup': [0, 0, 0, 0, D, D],
+  // Keep Mobile Minimal..High lean terrain shaders compile-untouched (#1473).
+  'terrain.snowSunGlints': [0, 0, 0, 0, D, D],
   'sky.atmoRaySteps': [4, 4, 4, 6, 8, 10],
   'sky.viewLut': [1, 1, 1, 1, 0, 0],
   'sky.ionoLayers': [0, 0, 3, 4, 6, 8],
