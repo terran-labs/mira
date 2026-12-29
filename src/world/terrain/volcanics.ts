@@ -1626,6 +1626,9 @@ export class Volcanics implements System {
         })
         if (!fell) for (const sheet of pieces.sheets) sheet.dispose()
         drawn.push({ ...pieces, width: r.width })
+        // On solid ice the bank is snow. Wet gravel drawn over it traces every
+        // triangle where the transparent margin meets the bed (#1470).
+        if (iceLine === -Infinity) { yield; continue }
         // The ribbon fades out in still water, which also ends its gravel field. Carry
         // the stones through the submerged first reach so turf cannot show in the pool.
         if (r.source && r.headwater && aboveSea(r.source.surface)) {
