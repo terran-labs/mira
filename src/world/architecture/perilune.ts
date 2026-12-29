@@ -86,10 +86,12 @@ function drawRibbon(m: Builder, road: Ribbon, lod: SpaceBaseLod, ground: Ground)
   const stride = [1, 2, 4, 8][lod]
   const rowsToDraw = rows.filter((_, i) => i % stride === 0 || i === rows.length-1)
   function strip(role: ArchMaterialRole, left: number, h1: number, right: number, h2: number, smooth = false) {
-    let a = offset(rowsToDraw[0], left, h1), b = offset(rowsToDraw[0], right, h2)
+    const point = (r: Section, side: number, height: number) =>
+      offset(r, side + Math.sign(side)*(r.half-half), height)
+    let a = point(rowsToDraw[0], left, h1), b = point(rowsToDraw[0], right, h2)
     for (let i = 1; i < rowsToDraw.length; i++) {
       const r = rowsToDraw[i], prev = rowsToDraw[i-1]
-      const c = offset(r, right, h2), d = offset(r, left, h1)
+      const c = point(r, right, h2), d = point(r, left, h1)
       m.addTri(role, a, b, c, false, smooth ? [prev.up, prev.up, r.up] : undefined)
       m.addTri(role, a, c, d, false, smooth ? [prev.up, r.up, r.up] : undefined)
       a = d
@@ -132,8 +134,8 @@ function drawRibbon(m: Builder, road: Ribbon, lod: SpaceBaseLod, ground: Ground)
         m.addQuad(loop || id === 'approach' ? 'accent' : 'shell', offset(a,-.22,.032), offset(a,.22,.032),
           offset(b,.22,.032), offset(b,-.22,.032))
         if (lod < 2) for (const side of [-1,1]) {
-          const x = side*(edge-1)
-          m.addQuad('glow', offset(a,x-.13,.032), offset(a,x+.13,.032), offset(b,x+.13,.032), offset(b,x-.13,.032))
+          const x = side*(a.half-2.1), end = side*(b.half-2.1)
+          m.addQuad('glow', offset(a,x-.13,.032), offset(a,x+.13,.032), offset(b,end+.13,.032), offset(b,end-.13,.032))
         }
       }
     }

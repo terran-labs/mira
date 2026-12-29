@@ -14,7 +14,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { emitSail } from './sail'
-import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, loopSurfaces } from '../../core/physics'
+import { GROUP_ALL, GROUP_TERRAIN, RAPIER, bankedSurfaces, groups, loopSurfaces } from '../../core/physics'
 import { drain, type SliceStep } from '../../core/sliced'
 import { RouteGuards } from './routeJoins'
 import { guardChains, type GuardChain } from './guardChains'
@@ -2610,6 +2610,7 @@ export function attachSpaceBaseCollider(
   const others: RAPIER.Collider[] = []
   const loop = built.collider.loop
   if (loop) {
+    bankedSurfaces.add(surface)
     const track = ground(mesh(loop.vertices, loop.indices))
     loopSurfaces.add(track)
     others.push(track)

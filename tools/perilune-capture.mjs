@@ -91,7 +91,7 @@ async function run(line) {
         const c = window.mira.capture
         if (eye) window.view(eye, target, fov)
         for (let i=0; i<4; i++) c.step(0)
-        c.step(0, { grab:true })
+        if (!c.step(0, { grab:true })) throw Error('Frame was not drawn')
         const frame = await c.frame()
         const canvas = document.createElement('canvas')
         const { width, height } = frame
@@ -105,16 +105,19 @@ async function run(line) {
       frames.push({id,at,width,height})
     }
     if (line === 'loop') {
-      await shot('hero', [-261,117,251], [51,48,-8], 48)
-      await shot('profile', [248,69,43], [9,60,0], 43)
-      await shot('runways', [-190,62,174], [-56,14,-10], 45)
+      await shot('hero', [-218,158,201], [21,-56,-3], 46)
+      await shot('profile', [204,52,68], [16,12,0], 44)
+      await shot('runways', [-190,62,174], [-56,-9,-10], 45)
+      await shot('orbital', [182,352,-153], [54,-114,0], 64)
+      await shot('apron', [-102,18,200], [-52,0,-10], 49)
+      await shot('east', [142,30,-112], [12,25,0], 53)
       await shot('approach')
     }
     if (phone) await shot('phone')
     const start = await page.evaluate(() => { window.trace.length=0; return window.sample() })
     const fired = new Set()
     const jump = ['low','medium','steep'].includes(line)
-    const throttle = jump ? .75 : line === 'bank' ? .55 : .55
+    const throttle = jump ? .75 : .55
     const once = async (id, ...args) => {
       if (fired.has(id)) return
       fired.add(id)
@@ -135,26 +138,36 @@ async function run(line) {
         s.capture.step(80)
         return window.sample()
       }, { throttle, line })
-      if (a.y < -2 || a.sequence !== start.sequence) break
+      if (a.y < (line === 'bank' ? -11 : -2) || a.sequence !== start.sequence) break
       if (jump) {
         if (a.z < 72 && !a.wheels) airborne = true
         if (airborne && a.vy < 1 && !a.wheels) {
-          await once(line, [a.x-10,a.y+3,a.z+7],[a.x,a.y,a.z-3],47)
+          const eye = line === 'steep' ? [a.x-13,a.y+10,a.z-11]
+            : line === 'medium' ? [a.x+14,a.y+1,a.z-6] : [a.x-10,a.y+3,a.z+7]
+          await once(line, eye, [a.x,a.y-1,a.z-1], 46)
+          await once(line+'-wide', [a.x-23,a.y+18,a.z+28],[a.x,a.y-7,a.z], 47)
         }
         if (airborne && a.wheels) { await once(line+'-touch'); cleared = Math.abs(a.x-start.x) < 13 && a.up > .65; break }
       } else if (line === 'bank') {
-        if (Math.abs(a.bank) > .56 && a.wheels) {
+        if (Math.abs(a.bank) > .73 && a.wheels) {
           await once('bank')
           await once('bank-wide', [a.x-18,a.y+8,a.z+26], [a.x+5,a.y,a.z-6], 49)
         }
-        if (a.x>130 || a.z < -314) { cleared = fired.has('bank') && a.wheels>0; break }
+        if (a.x>120 && a.wheels) await once('bank-apex')
+        if (a.x>150 && a.z > -209 || a.z < -314) {
+          cleared = fired.has('bank-apex') && a.wheels>0 && Math.abs(a.x-208)<12
+          break
+        }
       } else {
         if (a.loop && a.up < -.99 && a.wheels > 0 && a.y > 120) {
           inverted = true
           await once(phone ? 'phone-crown' : 'chase')
-          if (!phone) await once('crown',[a.x-9,a.y-3,a.z-6],[a.x,a.y,a.z+1],36)
+          if (!phone) {
+            await once('crown',[a.x-9,a.y-3,a.z-6],[a.x,a.y,a.z+1],36)
+            await once('crown-wide',[a.x+22,a.y-6,a.z-7],[a.x,a.y-6,a.z],41)
+          }
         }
-        if (inverted && a.up>.98 && a.z < -50 && a.wheels) {
+        if (inverted && a.up>.98 && a.z < -55 && a.wheels >= 2 && !a.loop && Math.abs(a.x-36.73)<21) {
           cleared = true
           if (!phone) await once('exit')
           break

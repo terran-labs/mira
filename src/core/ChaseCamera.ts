@@ -161,6 +161,7 @@ rememberSettings([
 
 export interface CameraVehicle extends Vehicle {
   readonly onLoop?: boolean
+  readonly onBank?: boolean
   readonly isHoverboarding?: boolean
   wingOpen?: boolean
   camSmooth?: boolean
@@ -3084,11 +3085,12 @@ export class ChaseCamera implements System {
     // World yaw is ambiguous when the nose points straight up. Carry the
     // chassis frame through both verticals, releasing it on loss of support.
     // Looking around, scoping and all detached cameras retain control.
+    const followDeck = vehicle?.onLoop || (first && vehicle?.onBank)
     if (reset || !autoFollow || this.scopeHeld || this.elapsed - this.lastManual <= autoDelay) this.loopWeight = 0
-    else if (vehicle?.onLoop || this.loopWeight > 0) {
+    else if (followDeck || this.loopWeight > 0) {
       const q = target.quaternion
       const tilt = 2 * (q.x*q.x + q.z*q.z)
-      const weight = vehicle?.onLoop ? THREE.MathUtils.smoothstep(tilt, 0.004, 0.16) : 0
+      const weight = followDeck ? THREE.MathUtils.smoothstep(tilt, 0.004, 0.16) : 0
       this.loopWeight = Math.max(weight, this.loopWeight - dt * 3)
       if (this.loopWeight > 0) {
         this.loopView.copy(q)

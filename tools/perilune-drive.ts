@@ -25,8 +25,8 @@ async function drive(x: number, z: number, throttle: number) {
   b.isLocal = false
   bed.run(2)
   b.input.y = throttle
-  let tick = 0, airborne = 0, highest = 0, last = '', grounded = 0, total = 0
-  let closest = 0, off = 0, highestZ = 0, topSpeed = 0
+  let tick = 0, highest = 0, last = '', grounded = 0, total = 0
+  let closest = 0, off = 0, highestZ = 0
   const marks: string[] = []
   const mark = (name: string) => {
     const p = b.body.translation(), v = b.body.linvel(), q = b.body.rotation()
@@ -49,7 +49,6 @@ async function drive(x: number, z: number, throttle: number) {
       }
       if (closest > 5 && dist > 13 && !off) off = closest
     }
-    if (up < -0.8) topSpeed = Math.max(topSpeed, -b.body.linvel().z * -1)
     if (x === 0) {
       if (!last && p.z < roads[1].rows[0].centre[2]) mark('entry')
       if (last === 'entry' && up < 0) mark('vertical')
@@ -61,7 +60,6 @@ async function drive(x: number, z: number, throttle: number) {
       if (!last && p.z < 80 && !b.wheelsGrounded) mark('lip')
       if (last === 'lip' && b.wheelsGrounded) { mark('land'); break }
     }
-    if (b.wheelsGrounded === 0) airborne++
   }
   if (!['clear', 'land', 'fell'].includes(last)) mark('timeout')
   console.log(x,z,throttle,'peak',highest.toFixed(1),'at',highestZ.toFixed(0),'off',off,'touch',grounded,total,marks.join(' / '))

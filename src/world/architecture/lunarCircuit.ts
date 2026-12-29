@@ -21,6 +21,9 @@ export const jumps = [
   { x: -44, degrees: 8 }, { x: -76, degrees: 16 }, { x: -108, degrees: 26 },
 ] as const
 const lane = 12
+// Spread the descending lane into a runoff. Leave a clear slot between
+// the two feet even at full width (36.73 m between centrelines).
+const runoff = 22
 const end = 208
 const back = 208
 const lip = 76
@@ -67,12 +70,12 @@ export function loopRows(): Section[] {
       centre: [k * (s-run)/n, rise, -(run + k*k*s)/n],
       right: [(1+k*k*c)/(n*n), -k*h/n, k*(c-1)/(n*n)],
       up: [k*h/n, c, h/n],
-      half: lane,
+      half: lane + (runoff-lane)*smooth(Math.min(1, Math.max(0, (i/steps-.52)/.34))),
     })
   }
   const middle = rows[steps].centre[2] / 2
   for (const r of rows) r.centre[2] -= middle
-  rows[steps] = row(rows[steps].centre[0], 0, middle, lane)
+  rows[steps] = row(rows[steps].centre[0], 0, middle, runoff)
   return rows
 }
 
@@ -110,7 +113,8 @@ export function lunarCircuit(ground: Ground): Ribbon[] {
   const roads: Ribbon[] = [
     { id: 'approach', rows: straight(0, end, -exitZ, 48), pier: 12 },
     { id: 'loop', rows: loop, pier: 0 },
-    { id: 'exit', rows: straight(out, exitZ, -end, 48), pier: 12 },
+    { id: 'exit', rows: sample(48, t => row(out, 0, exitZ - t*(end+exitZ),
+      runoff - (runoff-lane)*smooth(Math.max(0, (t-.3)/.7)))), pier: 12 },
     { id: 'north', rows: bend((back+out)/2, -end, 1, (back-out)/2), pier: 32 },
     { id: 'return', rows: straight(back, -end, end, 96).map(r => ({ ...r, right: [-1,0,0] })), pier: 12 },
     { id: 'south', rows: bend(back/2, end, -1, back/2), pier: 24 },
