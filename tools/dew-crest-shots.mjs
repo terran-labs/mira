@@ -48,6 +48,15 @@ try {
     const top=game.scene.getObjectByName('Desert dew carriers')
     const fans=top.children.filter(n=>/^Fan \d+$/.test(n.name))
     const meshes=top.children.filter(n=>n.isSkinnedMesh)
+    if(mode==='grey') for(const mesh of meshes) {
+      const m=mesh.material
+      m.colorNode=null
+      m.vertexColors=false
+      m.map=null
+      m.roughness=.67
+      m.color.setHex(0xc8c6c2)
+      m.needsUpdate=true
+    }
     const rise=daylightWindow(sunTilt.value,currentDeclination()).sunrise
     const day=effectiveDayLength(-1)
     const canvas=game.renderer.domElement ?? document.querySelector('canvas')
@@ -105,7 +114,13 @@ try {
     return {profile,site,seed:terrain.data.seed,rise,day,count:fans.length}
   },[phone,mode])
   console.log(setup)
-  const takes = mode==='map' ? [
+  const takes = mode==='grey' ? [
+    ['crest',-6,-.4,12,1.12,22],
+    ['approach',-6,-1,18,1.6,43],
+    ['low',-6,-.45,9.5,.6,25],
+    ['angled',-6,3.1,10.5,.72,24],
+    ['circle',setup.day*.25,-5.6,16,1.52,23,0,14],
+  ] : mode==='map' ? [
     ['map',-6,-1,11,1,26],
     ['search',setup.day*.25,-5.5,16,1.5,24,0,14],
   ] : [
