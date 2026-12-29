@@ -57,7 +57,7 @@ function kernels(buffer: T.StorageBufferAttribute, initial: T.Texture) {
     const base = ivec2(x, row).add(ivec2(offset))
     const last = ivec2(offset.mul(2).add(SIDE - 1))
     const height = (k: number): N => {
-      const p = base.add(step.mul(k))
+      const p: N = base.add(step.mul(k)) // Three omits integer clamp from its node declarations.
       // Exact texel loads, including both hull and splash waves, with no sampler.
       // A source as small as the patch has no halo for the outer taps.
       const a = source.load(p.clamp(ivec2(0), last)).r
