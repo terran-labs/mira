@@ -754,6 +754,11 @@ existing draw. With the fill enabled, the game updates the direct-sun share for 
 nearby cavern per frame, and measures again only after the sun has moved by a degree
 (`Caverns.setSun`, `sunReach.ts`).
 
+At a split cave mouth (#1364), one extra draw paints the first four to six metres
+of stone with the hill material. It uses the same vertex layout and render state
+as the outer lip. The stone draws over those triangles at the same depth and
+blends the two lit colours. Neither the collision mesh nor the shadow gains triangles.
+
 Cave planning (#1383) checks the distance to roads and the caldera before measuring
 the exact footprint. A descent also checks changed ground for other hazards. If a route hits
 a fixed obstacle or lacks rock overhead, raising its floor cannot save it. Excess rock can

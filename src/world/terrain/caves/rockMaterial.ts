@@ -235,7 +235,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   material.name = 'cave-rock'
   // The matching terrain inset below the stone already holds the hill's
   // complete lit colour. Interpolate the two answers at identical depth,
-  // keeping opaque depth writes and destination alpha. Unsplit rock and
+  // keeping opaque depth writes and opaque coverage. Unsplit rock and
   // arches have no inset and always replace the pixel.
   const painted = uniform(0).onObjectUpdate(({ object }) => object?.userData.mouthPaint ? 1 : 0)
   material.blending = THREE.CustomBlending
@@ -247,7 +247,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   // The snow itself still fades to ice across the full width below.
   // Keep the first fraction of a metre wholly on the hill's rule. Even a
   // little snow mixed into dark slate here made a bright stripe at noon.
-  const hill = smoothstep(lipSnow.mul(OUTER_ROCK_ISO * 0.55), OUTER_ROCK_ISO * 0.84, a0)
+  const hill = smoothstep(lipSnow.mul(OUTER_ROCK_ISO * 0.55), lipSnow.mul(0.09).add(0.75).mul(OUTER_ROCK_ISO), a0)
   material.outputNode = vec4(output.rgb, float(1).sub(painted.mul(hill)))
   material.userData.ownNightMinimum = true
   // Expose the unperturbed geometric normal so grazing vehicle headlights on flat tunnel floors
@@ -380,7 +380,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       })
       // The hill's ground gives way to the cave's along a ragged edge, not one even front (#1364).
       const front = inside.toVar()
-      If(inside.greaterThan(0.001).and(inside.lessThan(0.999)), () => {
+      If(overHill.not().and(inside.greaterThan(0.001)).and(inside.lessThan(0.999)), () => {
         const between = inside.mul(float(1).sub(inside)).toVar()
         front.assign(inside.add(fastNoise3(pN.mul(1.3)).mul(between).mul(2.4)).clamp(0, 1))
         // Glacial's snow thins out onto the ice: it holds longest on ledges and breaks up along the grain.
