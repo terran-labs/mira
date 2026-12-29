@@ -1,13 +1,22 @@
-import { Metalwork, tau, type Detail, type Point } from './metalwork'
+import { Metalwork, tau, type Detail, type Ground, type Point } from './metalwork'
 
 export const PAD_X = 22
 export const PAD_Z = 4
-export const PAD_Y = .65
+export const PAD_Y = .325
 
 /** A low, bevelled edge. Keep the markings in the tower batch when the hopper leaves. */
-export function landingPad(m: Metalwork, detail: Detail) {
+export function landingPad(m: Metalwork, detail: Detail, ground: Ground) {
   const n = detail === 'near' ? 64 : detail === 'middle' ? 32 : 16
-  m.turn('iron', [[7, -5], [7, 0], [5.5, PAD_Y], [0, PAD_Y]], n, 0, tau, PAD_X, PAD_Z)
+  m.turn('iron', [[5.5, PAD_Y], [0, PAD_Y]], n, 0, tau, PAD_X, PAD_Z)
+  // Feather the ramp into the actual soil. The inner disk stays level under all four feet.
+  function rim(i: number, r: number): Point {
+    const a = i * tau / n
+    const x = PAD_X + r * Math.sin(a), z = PAD_Z + r * Math.cos(a)
+    return [x, r === 5.5 ? PAD_Y : ground(x, z) - .08, z]
+  }
+  for (let i = 0; i < n; i++) {
+    m.face('stone', rim(i, 9.25), rim(i + 1, 9.25), rim(i + 1, 5.5), rim(i, 5.5))
+  }
   if (detail === 'far') return
   for (let i = 0; i < 8; i++) {
     const a = i * tau / 8

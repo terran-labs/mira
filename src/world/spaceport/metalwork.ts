@@ -1,7 +1,9 @@
 import * as T from 'three/webgpu'
-import { bindPackedSources, sharedPaletteMaterial } from '../../vehicles/skins/sharedPlain'
+import { bindPackedSources, PALETTE_SLOTS, sharedPaletteMaterial } from '../../vehicles/skins/sharedPlain'
 
 export type Detail = 'near' | 'middle' | 'far'
+/** Heights relative to the mount datum. The final site supplies its graded sampler. */
+export type Ground = (x: number, z: number) => number
 export type Point = [number, number, number]
 type Section = [radius: number, height: number]
 export const tau = 2 * Math.PI
@@ -20,7 +22,6 @@ const paints = {
   iron: finish(0x463c39, .48, .48),
   frame: finish(0xaf5536, .46, .34),
   enamel: finish(0xeee9db, .4, .22),
-  sand: finish(0x995134, .96, .01),
   weld: finish(0xada199, .34, .78),
   stone: finish(0x998275, .85, .04),
   rib: finish(0x80503d, .51, .35),
@@ -31,7 +32,34 @@ const paints = {
 }
 type Paint = keyof typeof paints
 const slots = Object.keys(paints) as Paint[]
-const palette = Object.values(paints)
+// The palette interpolates emission between vertices. Paint a few samples of
+// the falloff at build time, then change only their common gain at dusk.
+type Lighting = 'hull' | 'rail' | 'mast'
+export class PortLighting {
+  private samples: { lamp: T.MeshStandardMaterial; power: number; hull: boolean }[] = []
+
+  sample(role: Lighting, paint: Paint, band: number) {
+    const lamp = paints[paint].clone()
+    let power = 0
+    if (role === 'hull') {
+      if (paint === 'steel') {
+        power = [.29, .19, .105, .06, .027, .009][band]
+        lamp.color.multiply(new T.Color([0xe1aa8a, 0xe6c6af, 0xf0e0d1, 0xfff4e9, 0xffffff, 0xffffff][band]))
+        lamp.roughness += [0, .03, -.008, .012, .018, 0][band]
+      } else if (paint === 'iron') power = band ? .018 : .21
+      else if (paint === 'satin') power = .065
+    } else if (role === 'rail') power = band ? .022 : .14
+    else power = 4.2
+    lamp.emissive.setHex(0xffad68)
+    lamp.emissiveIntensity = 0
+    this.samples.push({ lamp, power, hull: role === 'hull' })
+    return lamp
+  }
+
+  set(night: number, proximity: number) {
+    for (const s of this.samples) s.lamp.emissiveIntensity = night * s.power * (s.hull ? proximity : 1)
+  }
+}
 const cube = new T.BoxGeometry()
 const up = new T.Vector3(0, 1, 0)
 
@@ -80,10 +108,12 @@ export class Metalwork {
     g.dispose()
   }
 
-  drift(x: number, z: number, length: number, height: number) {
-    const mound = new T.SphereGeometry(1, 18, 9)
-    this.append(mound, 'sand', new T.Matrix4().makeScale(2.16, height, length).setPosition(x, -.55, z))
-    mound.dispose()
+  face(paint: Paint, a: Point, b: Point, c: Point, d: Point) {
+    const first = this.surface.length
+    const p = new T.Vector3(...a)
+    const normal = new T.Vector3(...b).sub(p).cross(new T.Vector3(...d).sub(p)).normalize()
+    for (const point of [a, b, c, d]) this.vertex(p.set(...point), normal, paint)
+    this.indices.push(first, first + 1, first + 2, first, first + 2, first + 3)
   }
 
   wheel(x: number, y: number, z: number, segments: number) {
@@ -133,7 +163,30 @@ export class Metalwork {
     }
   }
 
-  mesh(name: string) {
+  mesh(name: string, lighting?: PortLighting, role?: Lighting) {
+    const palette: T.MeshStandardMaterial[] = []
+    const localSlots = new Map<number, number>()
+    for (let i = 0; i < this.surface.length; i++) {
+      const paint = slots[this.surface[i]], y = this.positions[i * 3 + 1]
+      let band = -1
+      if (role === 'hull') {
+        if (paint === 'steel') band = y < 4 ? 0 : y < 10 ? 1 : y < 17 ? 2 : y < 25 ? 3 : y < 33 ? 4 : 5
+        if (paint === 'iron') band = y < 16 ? 0 : 1
+        if (paint === 'satin') band = 0
+      }
+      if (role === 'rail' && (paint === 'frame' || paint === 'rib' || paint === 'iron')) band = y < -1 ? 0 : 1
+      if (role === 'mast' && paint === 'warm' && y > 84) band = 0
+      const key = this.surface[i] * 8 + band
+      let slot = localSlots.get(key)
+      if (slot === undefined) {
+        slot = palette.length
+        localSlots.set(key, slot)
+        palette.push(band < 0 || !role || !lighting ? paints[paint] : lighting.sample(role, paint, band))
+      }
+      this.surface[i] = slot
+    }
+    if (palette.length > PALETTE_SLOTS) throw new Error(name + ' exceeds the shared palette')
+
     const g = new T.BufferGeometry()
     g.setAttribute('position', new T.Float32BufferAttribute(this.positions, 3))
     g.setAttribute('normal', new T.Float32BufferAttribute(this.normals, 3))

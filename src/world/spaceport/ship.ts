@@ -1,7 +1,7 @@
-import { Metalwork, tau, type Detail } from './metalwork'
+import { Metalwork, PortLighting, tau, type Detail } from './metalwork'
 import { PIN } from './flight'
 
-export function buildShip(detail: Detail) {
+export function buildShip(detail: Detail, lighting: PortLighting) {
   const m = new Metalwork()
   const near = detail === 'near', far = detail === 'far'
   const n = near ? 80 : far ? 16 : 40
@@ -13,13 +13,15 @@ export function buildShip(detail: Detail) {
   m.turn(near ? 'coal' : 'tile', [[4.5, 1], ...nose], n * 3 / 8, edge, tau - 2 * edge)
   const barrel: [number, number][] = [[4.5, 1]]
   // Shallow relief rocks the reflected horizon at each weld without breaking the skin.
+  if (far) barrel.push([4.5, 8], [4.5, 16], [4.5, 24])
   if (!far) {
     for (let i = 1; i < 18; i++) {
-      const y = 1 + 1.8 * i
-      barrel.push([4.5, y - .075], [4.515, y], [4.5, y + .075])
+      const y = 1 + 1.8 * i + .048 * Math.sin(2.6 * i)
+      const bead = 4.505 + .0012 * Math.sin(i * 1.74)
+      barrel.push([4.5, y - .075], [bead, y], [4.5, y + .075])
       if (near) {
         barrel.push([4.5, y + .72])
-        m.turn('weld', [[4.518, y - .023], [4.518, y + .023]], n * 5 / 8, -edge, 2 * edge)
+        m.turn(i % 3 ? 'weld' : 'satin', [[bead + .002, y - .021], [bead + .002, y + .021]], n * 5 / 8, -edge, 2 * edge)
       }
     }
   }
@@ -85,5 +87,5 @@ export function buildShip(detail: Detail) {
     m.turn('iron', [[r, lip], [r * .62, 1.4]], sides, 0, tau, x, z)
     m.turn('coal', [[0, 1.31], [r * .57, 1.31], [r * .92, lip], [r, lip]], sides, 0, tau, x, z)
   }
-  return m.mesh('Orbital ferry')
+  return m.mesh('Orbital ferry', lighting, 'hull')
 }

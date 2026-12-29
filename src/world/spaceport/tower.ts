@@ -1,5 +1,6 @@
 import { Group } from 'three/webgpu'
-import { Metalwork, type Detail } from './metalwork'
+import { basesNightLights, nightLevel } from '../architecture/baseNight'
+import { Metalwork, PortLighting, type Detail, type Ground, type Point } from './metalwork'
 import { HINGE_X, HINGE_Z, STAND, portPose } from './flight'
 import { landingPad } from './shuttle'
 import { buildShip } from './ship'
@@ -22,7 +23,19 @@ function abutment(m: Metalwork, detail: Detail, s: number) {
   m.box('warm', [s * 5.2, 5.47, -10], [.34, .17, 30.1])
   if (detail === 'far') return
   m.box('iron', [x, 2.68, 6.14], [1.84, 3.92, .18])
-  m.box('frame', [x, 2.59, 6.26], [1.58, 3.66, .12])
+  if (s < 0) {
+    // The open service bay sits on the end of the abutment, outside the lane.
+    m.box('window', [x, 2.59, 6.25], [1.64, 3.65, .09])
+    for (const dx of sides) {
+      m.box('rib', [x + dx * .87, 2.59, 6.52], [.14, 3.72, .56])
+      m.box('warm', [x + dx * .72, 2.68, 6.33], [.09, 3.4, .08])
+    }
+    m.box('warm', [x, 4.32, 6.36], [1.55, .18, .27])
+    m.box('iron', [x, 4.58, 6.48], [2.06, .29, .87])
+    m.box('warm', [x, .95, 6.45], [1.49, .07, .35])
+  } else {
+    m.box('frame', [x, 2.59, 6.26], [1.58, 3.66, .12])
+  }
   m.box('warm', [x, 4.87, 6.25], [1.98, .2, .34])
   for (let i = 0; i < 5; i++) m.box('stone', [x, .85 - .13 * i - 1.6, 6.41 + .34 * i], [2.28, 3.2, .36])
   for (let i = 0; i < 6; i++) {
@@ -33,17 +46,13 @@ function abutment(m: Metalwork, detail: Detail, s: number) {
     m.box('warm', [s * 8.23, 5.96, z], [.09, .11, 2.96])
   }
   if (detail === 'near') {
-    // Sheltered pockets of windblown soil bank up along the service wall.
-    m.drift(s * 7.89, -20, 4.3, 1.6)
-    m.drift(s * 7.76, -10, 6.7, 1.94)
-    m.drift(s * 7.84, .7, 3.2, 1.42)
     for (let i = 0; i < 6; i++) {
       const z = 2 - 5 * i
       m.box('rib', [s * 5.125, 2.1, z], [.21, 2.4, 3.62])
       m.box('iron', [s * 5.08, 2.1, z], [.14, 2.2, 3.43])
       m.box('warm', [s * 5.05, 1.33, z], [.1, .08, 2.9])
     }
-    for (let i = 0; i < 10; i++) m.box('rib', [x, 1.19 + .29 * i, 6.33], [1.52, .05, .04])
+    if (s > 0) for (let i = 0; i < 10; i++) m.box('rib', [x, 1.19 + .29 * i, 6.33], [1.52, .05, .04])
     for (const z of [front, rear, -4, 4]) {
       m.box('frame', [s * 7.78, 6.79, z], [1.47, .43, 1.97])
       m.box('warm', [s * 8.53, 6.79, z], [.05, .13, 1.2])
@@ -72,7 +81,18 @@ function hoist(m: Metalwork, detail: Detail, s: number) {
   }
 }
 
-function frame(detail: Detail) {
+function laneStripes(m: Metalwork, ground: Ground) {
+  const at = (x: number, z: number): Point => [x, ground(x, z) + .045, z]
+  for (const side of sides) {
+    const x = side * 4
+    for (let z = -28; z < 10; z++) {
+      if (z % 4 === 0) continue
+      m.face('enamel', at(x - .1, z), at(x - .1, z + 1), at(x + .1, z + 1), at(x + .1, z))
+    }
+  }
+}
+
+function frame(detail: Detail, ground: Ground) {
   const m = new Metalwork()
   const far = detail === 'far', n = far ? 20 : detail === 'near' ? 72 : 40
   for (const s of sides) {
@@ -106,11 +126,12 @@ function frame(detail: Detail) {
       m.box('warm', [6.84 * Math.sin(a), 8.59, 6.84 * Math.cos(a)], [.58, .19, .14], a)
     }
   }
-  landingPad(m, detail)
+  if (!far) laneStripes(m, ground)
+  landingPad(m, detail, ground)
   return m
 }
 
-function arm(detail: Detail, side: number) {
+function arm(detail: Detail, side: number, lighting: PortLighting) {
   const m = new Metalwork()
   const far = detail === 'far'
   m.box('iron', [0, -2.86, 0], [2.65, 8.23, 3.38])
@@ -133,19 +154,22 @@ function arm(detail: Detail, side: number) {
     }
     m.box('ice', [0, -1.04, 21.72], [1.22, .48, .12])
   }
-  return m.mesh(side < 0 ? 'Left catch rail' : 'Right catch rail')
+  return m.mesh(side < 0 ? 'Left catch rail' : 'Right catch rail', lighting, 'rail')
 }
 
 /** One fixed batch and three moving ones. The caller owns the geometries,
  * the palette material stays in the fleet pool. */
-export function buildPort(detail: Detail) {
+export function buildPort(detail: Detail, ground: Ground = () => 0) {
   const root = new Group()
-  const tower = frame(detail).mesh('Lift tower and launch mount')
-  const ship = buildShip(detail)
-  const arms = sides.map(side => arm(detail, side))
+  const lighting = new PortLighting()
+  const tower = frame(detail, ground).mesh('Lift tower and launch mount', lighting, 'mast')
+  const ship = buildShip(detail, lighting)
+  const arms = sides.map(side => arm(detail, side, lighting))
   root.add(tower, ship, ...arms)
-  function pose(t: number) {
+  function pose(t: number, daylight = 1) {
     const p = portPose(t)
+    const distance = Math.hypot(p.y - STAND, p.z)
+    lighting.set(nightLevel(daylight) * basesNightLights.value, 1 / (1 + (distance / 17) ** 2))
     ship.position.set(0, p.y, p.z)
     ship.rotation.x = p.pitch
     arms.forEach((a, i) => {
