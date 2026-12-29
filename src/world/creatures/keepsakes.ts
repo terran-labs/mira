@@ -132,7 +132,15 @@ export function* keepsakeSteps<T extends Thing>(key: string, make: () => Generat
     dropNext(had)
   }
   const thing = yield* make(), kept: Kept = { thing, of, free: held(thing), wanted: true, late: inPlay }
-  if (ahead && had) { dropNext(had); had.next = kept } else own.set(key, kept)
+  // Between two pieces of a look ahead the family can finish the same thing in play, and the other way round. Of the two it wears that
+  // one, and the one made ahead takes its place later.
+  const now = own.get(key)
+  if (now) dropNext(now)
+  if (ahead && now) now.next = kept
+  else {
+    kept.next = now
+    own.set(key, kept)
+  }
   return thing
 }
 

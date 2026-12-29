@@ -193,7 +193,6 @@ export class RtinTerrain implements System {
       this.requested = offered.finest
       return
     }
-    for (const e of old) this.drop(e)
     this.build(finest)
   }
 
