@@ -235,11 +235,14 @@ export function volcanicRifts(
         // wall, seen from the owner's seat, it stays the dull ember of his card.
         // (There the light goes by the place across the opening alone, not by the skin: under the skin a stream that is
         // not at full heat kept a seventh of its light, a black river at noon. Its heat still dims it, further down.)
-        const glow: Signal = plated ? float(0) : mix(inner, smoothstep(0, LEAN.full, hot), wall)
-        const dim: Signal = plated ? float(0) : mix(float(LEAN.open.low), float(LEAN.low), wall)
+        // (Open ground is not told by the slope: a stream's own bed tilts the ground it lies in, and the slope read
+        // the whole bed as a wall, by probe on two seeds. Lava at the surface is open ground wherever it runs.)
+        const shut: Signal = plated ? wall : wall.mul(lava.oneMinus()).toVar()
+        const glow: Signal = plated ? float(0) : mix(inner, smoothstep(0, LEAN.full, hot), shut)
+        const dim: Signal = plated ? float(0) : mix(float(LEAN.open.low), float(LEAN.low), shut)
         const floor: Signal = plated ? mix(mix(tint(RIFT.ember).mul(0.1), mix(tint(RIFT.ember), tint(RIFT.molten), 0.5), smoothstep(0, 0.3, hot)), mix(tint(RIFT.molten), tint(RIFT.core).mul(1.15), smoothstep(0.6, 1, hot)), smoothstep(0.3, 0.6, hot))
-          : mix(tint(RIFT.ember), tint(RIFT.molten), glow.mul(wall.oneMinus()).mul(LEAN.open.hue - LEAN.hue).add(LEAN.hue)).mul(glow).mul(mix(glow, float(1), wall))
-            .mul(wide.mul(dim.oneMinus()).add(dim).max(lava)).mul(mix(float(LEAN.open.cap), float(LEAN.cap), wall))
+          : mix(tint(RIFT.ember), tint(RIFT.molten), glow.mul(shut.oneMinus()).mul(LEAN.open.hue - LEAN.hue).add(LEAN.hue)).mul(glow).mul(mix(glow, float(1), shut))
+            .mul(wide.mul(dim.oneMinus()).add(dim).max(lava)).mul(mix(float(LEAN.open.cap), float(LEAN.cap), shut))
         // The walls: rock going in, black at the top and dull red further down, lit from below. How far down the eye's
         // ray meets the wall is how far in from the lip it started, against how far it slips.
         // (Measured from the nearer lip, which is not the lip the ray came in over: so the wall is brightest along the
@@ -271,7 +274,7 @@ export function volcanicRifts(
           .mul(day.oneMinus()).mul(0.06)
         const breath = plated ? sin(time.mul(0.5).add(up.mul(0.05))).mul(0.07).add(0.93) : float(1)
         // By day the melt still reads as hot from 30 m, amber, at six tenths of the night's light.
-        out.xyz.assign(fire.mul(open).mul(mix(float(1), plated ? float(0.6) : mix(float(LEAN.open.dayGlow), float(LEAN.dayGlow), wall), day)).mul(smoothstep(NARROW_DARK[0], NARROW_DARK[1], halfWidth)).add(tint(RIFT.molten).mul(spill)).mul(thin).mul(heat.mul(0.6).add(0.55)).mul(breath))
+        out.xyz.assign(fire.mul(open).mul(mix(float(1), plated ? float(0.6) : mix(float(LEAN.open.dayGlow), float(LEAN.dayGlow), shut), day)).mul(smoothstep(NARROW_DARK[0], NARROW_DARK[1], halfWidth)).add(tint(RIFT.molten).mul(spill)).mul(thin).mul(heat.mul(0.6).add(0.55)).mul(breath))
       })
     })
     return out
