@@ -67,6 +67,7 @@ export class ReyEyes {
   private readonly normal = new T.Vector3()
   private blink = -1
   private gaze = 0
+  private elevation = 0
   private depth = 1
 
   constructor(private readonly offset: () => number) {}
@@ -127,10 +128,11 @@ export class ReyEyes {
     }
   }
 
-  update(head: T.BufferGeometry, blink: number, gaze: number, depth: number): void {
+  update(head: T.BufferGeometry, blink: number, gaze: number, depth: number, elevation = 0): void {
     blink = Number.isFinite(blink) ? clamp(blink, 0, 1) : 0
     gaze = Number.isFinite(gaze) ? clamp(gaze, -1, 1) : 0
-    if (blink === this.blink && gaze === this.gaze && depth === this.depth) return
+    elevation = Number.isFinite(elevation) ? clamp(elevation, -1, 1) : 0
+    if (blink === this.blink && gaze === this.gaze && elevation === this.elevation && depth === this.depth) return
     const { position, normal } = head.attributes
     const first = this.blink < 0
     const write = (span: Span, lid: boolean) => {
@@ -144,7 +146,7 @@ export class ReyEyes {
           if (i >= (span.fixed ?? 0)) {
             const lift = v.z + dome(v.x, v.y)
             v.x += dx
-            v.y -= .002
+            v.y += .005 * elevation - .002
             v.z = lift - dome(v.x, v.y)
           }
           n.set(v.x, v.y, v.z - centreDepth)
@@ -161,10 +163,11 @@ export class ReyEyes {
       this.shapeLid(lid.geometry, blink, lid.side)
       write(lid, true)
     }
-    if (first || gaze !== this.gaze || depth !== this.depth) for (const span of this.optics) write(span, false)
+    if (first || gaze !== this.gaze || elevation !== this.elevation || depth !== this.depth) for (const span of this.optics) write(span, false)
     position.needsUpdate = normal.needsUpdate = true
     this.blink = blink
     this.gaze = gaze
+    this.elevation = elevation
     this.depth = depth
   }
 }
