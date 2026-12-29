@@ -59,7 +59,9 @@ const EVENING = { [-1]: 9, [1]: 8 } as const
 const VISITS = [[7.6, -5.2], [-7.6, -5.2], [8.6, -4.8], [-8.6, -4.8], [9.8, -5], [-9.8, -5], [7.6, -7], [-7.6, -7]] as const
 
 /** How far from the fire a harp may stand, metres. The nearest place that fits is taken. */
-const RADII = [17, 19, 21.5, 24, 27, 30, 34, 38, 42, 45] as const, FARTHEST = 45
+/** Metres from the camp's fire at which the harp can stand. */
+export const HARP_RADII = [17, 19, 21.5, 24, 27, 30, 34, 38, 42, 45] as const
+const FARTHEST = 45
 
 export const harpPoint = (h: Pick<HarpSite, 'x' | 'z' | 'hx' | 'hz'>, x: number, z: number) =>
   ({ x: h.x - x * h.hz - z * h.hx, z: h.z + x * h.hx - z * h.hz })
@@ -174,7 +176,7 @@ export function* harpSteps(work: HarpWork): Generator<undefined, HarpSite | unde
       going: turning(out.turn) + span(out), coming: turning(back.turn) + span(back) + turning(face) }
   }
 
-  for (const r of RADII) for (const side of [-1, 1]) for (const angle of [1.31, 1.13, 1.49, 1.67, .97, 1.85, 2.03, 2.25, 2.5]) {
+  for (const r of HARP_RADII) for (const side of [-1, 1]) for (const angle of [1.31, 1.13, 1.49, 1.67, .97, 1.85, 2.03, 2.25, 2.5]) {
     yield
     const c = at(side, angle, r), o = { x: (c.x - h.x) / r, z: (c.z - h.z) / r }
     const place = { ...c, hx: o.x, hz: o.z }
