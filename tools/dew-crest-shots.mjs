@@ -152,10 +152,11 @@ try {
       const c=game.camera, drawing=meshes.filter(m=>m.visible)
       const found=s.shell.guide.find('dew carriers').find(f=>f.live==='dew-carriers')
       const beads=top.getObjectByName('Dew beads')
-      return {beads:beads?.visible ? beads.geometry.instanceCount : 0,
+      const drops=beads?.visible ? beads.geometry.instanceCount : 0
+      return {beads:drops,
         light:showroomLights.sunColor.value.toArray(),sky:showroomLights.skyRimColor.value.toArray(),
         visit:window.visit,player:s.player.body.translation(),map:window.realMark,stats:window.mapStats?.(),actual:c.position.toArray(), fov:c.fov, level:game.quality.governor.level,
-        draws:drawing.length,triangles:drawing.reduce((a,m)=>a+m.geometry.index.count/3,0),
+        draws:drawing.length+Number(!!drops),triangles:drawing.reduce((a,m)=>a+m.geometry.index.count/3,2*drops),
         actors:fans.map(f=>[...f.position.toArray(),f.userData.level,+f.visible]),
         guide:found && [found.name,found.activity?.(),found.x,found.z]}
     }
@@ -172,13 +173,12 @@ try {
   const moments = [['arrive',-100],['wait',-48],['notch',-6],['rise',0],['lit',20],['file',47]]
   const side = setup.site.hand
   const takes = mode==='visit' ? [
+    ['gold',24,-1,4,.85,29],
     ['night',-230,-5.6,16,1.52,23,0,14],
     ['climb',-140,-side,6,2.8,48,4*side,5.5],
     ['turn',34,0,10,1.4,28],
     ['parked',70,-6*side,5,4.2,42,3.3*side,8],
     ['passing',24,-8*side,6,3.05,46,0,2],
-  ] : mode==='sweep' ? [
-    ['gold',24,-1,4,.85,29],
   ] : mode==='dew' ? [
     ...moments.map(([label,t])=>['road-'+label,t,0,18,1.5,43]),
     ...moments.map(([label,t])=>['close-'+label,t,0,4,.76,18]),
@@ -186,6 +186,11 @@ try {
     ['bend',56,-2*setup.site.hand,5,3.5,40,4.6*setup.site.hand,2.4],
     ['slope',66,-1*setup.site.hand,6,1.84,53,4*setup.site.hand,5.5],
     ['rest',setup.day*.25,-5.6,16,1.26,24,0,14],
+  ] : mode==='desktop' ? [
+    ['rise',0,0,18,1.5,43],
+    ['wet',15,.2,4,.76,20],
+    ['bend',56,-2*side,5,3.5,46,4.6*side,2.4],
+    ['circle',setup.day*.25,-5.6,16,1.75,28,0,14],
   ] : mode==='grey' ? [
     ['approach-'+seed,-6,0,18,1.5,43],
     ['crest-'+seed,-6,0,13,1.25,21],
