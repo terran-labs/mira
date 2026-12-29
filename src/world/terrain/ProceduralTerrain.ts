@@ -33,7 +33,7 @@ import { localTerrainCeiling, updateGroundClearance } from './limbEase'
 import { AlienSkyMesh } from '../sky/AlienSkyMesh'
 import { geographyOf, type GeographyPlace } from '../guide/geography'
 import { isHotSpringExposed, resolveBiomeContext, riverDropExposure, worldHasMoltenLava } from '../biomeCanon'
-import type { FloraPick, MeetSoFar, MeetStart, SpawnPoint, Terrain, TerrainLandmark, TerrainRenderQuality, TerrainRoadPath, TerrainStaticObstacle, TerrainSummit, TerrainVent } from '../Terrain'
+import type { FloraPick, MeetSoFar, MeetStart, RailLine, SpawnPoint, Terrain, TerrainLandmark, TerrainRenderQuality, TerrainRoadPath, TerrainStaticObstacle, TerrainSummit, TerrainVent } from '../Terrain'
 import { BUILT_BASE_COLOR, LANDMARK_DEFAULT_COLORS } from '../../../shared/mapParams'
 import { DESERT_SANCTUARY_IDS } from '../architecture/grammar'
 import { GroundTiles, NotingSampler, changedGround, changedGroundSteps, movedShore, movedThings, movedWater, sameValue } from './groundTiles'
@@ -119,6 +119,7 @@ import { KIND_VOLCANIC, TERRAIN_PARAM_IDS, alpineRevision, currentTerrainSetting
 
 /** The sea of a world that has none, metres: under any ground or carve. */
 const NO_SEA = -10_000
+const NO_RAILS: readonly RailLine[] = []
 /** A road somebody built this far over the ground is driven under, m. The tallest vehicle is 4 m. */
 const DRIVE_UNDER = 6
 import { paletteFor } from './palettes'
@@ -162,6 +163,7 @@ import { coniferDeepCrowns } from './conifers/coniferForest'
 const CONIFER_PREP_WAIT_MS = 2500
 import { castSteps, hasCast, reshapeCast, type CastHandle } from '../creatures/cast'
 import { ALPINE_FAUNA_RECIPE, type WorldFaunaContext } from '../creatures/worldFauna'
+import { headlightAnimals } from '../creatures/worldFauna/coatLight'
 import { leadsMoveBears } from '../creatures/glacialFauna/habitat'
 import { Keepsakes } from '../creatures/keepsakes'
 import { hasGlacialBasin } from './worldTraits'
@@ -379,7 +381,7 @@ export class ProceduralTerrain implements Terrain {
     const at = this.game.time + share * FIXED_DT
     if (at >= this.animalsAt || at < this.animalsAt - FIXED_DT) this.animalsAt = at
     this.fauna?.update(this.animalsAt)
-    this.goatTrails?.update(this.fauna?.goats?.bands(), this.game.camera)
+    this.goatTrails?.update(this.fauna?.goats?.bands(), this.game.camera, this.game.worldInView)
   }
   private fauna?: CastHandle
   /**
@@ -635,7 +637,7 @@ export class ProceduralTerrain implements Terrain {
     }
     this.goatTrails ??= new GoatTrails(this.game.scene, this.sampler, { at: (x, z) => this.snowAt(x, z), sun: this.sunDirScratch })
     if (reshaped) this.goatTrails.snowMoved()
-    this.goatTrails.update(bands, this.game.camera)
+    this.goatTrails.update(bands, this.game.camera, reshaped || this.game.worldInView)
   }
 
   private dropFauna(): void {
@@ -927,6 +929,7 @@ export class ProceduralTerrain implements Terrain {
         await this.clip?.field.warmCavity(yieldFrame)
         if (this.disposed) return
         ensureStarBlooms()
+        await this.goatTrails?.warm(yieldFrame)
       },
       // The forest and its impostors can finish loading after the first world sweep.
       // Include them in discovery before the batch closes, alongside the obsidian grove.
@@ -1289,6 +1292,17 @@ export class ProceduralTerrain implements Terrain {
         else apply()
         return
       }
+      // It picks the animals' shader, so they are made again, where the room's clock has them (#1233).
+      if (id === headlightAnimals.def.id) {
+        const apply = () => {
+          if (this.disposed) return
+          this.mireFlora.rebuild() // the geckos come with the Mire's plants
+          this.refreshFauna()
+        }
+        if (game.quality) game.quality.preparePostChange('Lighting the animals', apply)
+        else apply()
+        return
+      }
       if (id === captureFarObjects.def.id) {
         if (this.lastRenderQuality) this.setRenderQuality(this.lastRenderQuality)
         return
@@ -1441,6 +1455,9 @@ export class ProceduralTerrain implements Terrain {
   }
 
   prepareArrivalColliders(x: number, z: number): void {
+    // If shader preparation timed out, finish the remaining slices before the cover lifts.
+    this.goatTrails?.finishEntry()
+    for (const { member } of this.fauna?.living ?? []) member.finishEntry?.()
     this.caverns.prepareArrival(x, z)
   }
 
@@ -2648,6 +2665,10 @@ export class ProceduralTerrain implements Terrain {
       if (scale < minScale) minScale = scale
     }
     return minScale
+  }
+
+  railsNear(x: number, z: number, radius: number): readonly RailLine[] {
+    return this.spaceBases?.railsNear(x, z, radius) ?? NO_RAILS
   }
 
   /**

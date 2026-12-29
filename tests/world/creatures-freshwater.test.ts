@@ -541,4 +541,4 @@ it.each([[6, true], [16, true], [33, false]] as const)('keeps the lake animals o
     fauna.dispose()
     applyPlanet('volcanic', 1, { nameSeed: 0 })
   }
-}, 30_000)
+})

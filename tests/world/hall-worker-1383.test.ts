@@ -234,4 +234,4 @@ it('keeps the same rooted stones when a driver changes detail on the way to a ha
     terrainMaterial.dispose()
     visit.world.free()
   }
-}, 30_000)
+})

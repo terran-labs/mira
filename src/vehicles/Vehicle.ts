@@ -377,6 +377,8 @@ export abstract class Vehicle implements System {
   get footfalls(): number { return 0 }
   /** Where the newest of those feet came down, in world space; undefined for anything that does not walk (#887). */
   get lastFootfall(): Footfall | undefined { return undefined }
+  /** World contact for the local rail sparks and sliding sound. */
+  get railContact(): THREE.Vector3 | undefined { return undefined }
   /** True on the fixed step the wheels touched down after being fully airborne. For effects. */
   landedThisStep = false
   /** Downward speed in m/s at the last touchdown (valid when `landedThisStep`). For effects. */

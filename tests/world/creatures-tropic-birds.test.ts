@@ -112,7 +112,7 @@ it.each([publicSeed, 373048, 4242])('keeps the blue feet dry and in sight of a p
     expect(start.pose).toBeDefined()
     expect(wrapDistance(start.position.x, start.position.z, ask().x, ask().z, data.size)).toBeLessThanOrEqual(25)
   }
-}, 30_000)
+})
 
 it('prepares the same beach for a covered visit and an ordinary arrival, even during a sea change', async () => {
   const ctx = world(publicSeed), data = { ...ctx.data }, sampler = new HeightSampler(data)
@@ -179,7 +179,7 @@ it('prepares the same beach for a covered visit and an ordinary arrival, even du
     snapSeaLevel()
     setSeaClock()
   }
-}, 30_000)
+})
 
 it('brings the birds to the water that came, when a link had asked for another', async () => {
   const ctx = world(publicSeed), level = worldLavaAltitude.value
@@ -210,7 +210,7 @@ it('brings the birds to the water that came, when a link had asked for another',
     snapSeaLevel()
     setSeaClock()
   }
-}, 30_000)
+})
 
 it('finds each bird before drawing, even across the seam, and holds the flying bird when paused', async () => {
   let now = day
@@ -351,7 +351,7 @@ it('finds each bird before drawing, even across the seam, and holds the flying b
   expect(wildlifeSourceCount()).toBe(sources)
   expect(birds.whereabouts('booby', now)).toBeUndefined()
   expect(game.scene.children).toHaveLength(0)
-}, 30_000)
+})
 
 /** A world changed in play: the driver stands at the arrival and looks ahead, from 9 m behind the car. */
 async function arriveInPlay(aspect: number) {
@@ -414,7 +414,7 @@ it.each([['a desktop', 1440 / 900], ['a phone held upright', 390 / 844]])('fills
     expect(Math.max(...came)).toBeLessThan(25)
     expect(fastest).toBeLessThan(sinking + .02)
   } finally { birds.dispose(); updateCurve(new Vector3(), size) }
-}, 30_000)
+})
 
 it('lets a frigatebird that is still coming down join its round when the driver looks away', async () => {
   let now = day
@@ -435,7 +435,7 @@ it('lets a frigatebird that is still coming down join its round when the driver 
     forEachWildlife((_x, _y, _z, _r, _b, id) => { if (id === 'booby') boobies++ })
     expect(boobies).toBe(2 * birds.plan()!.pairs.length)
   } finally { birds.dispose(); updateCurve(new Vector3(), size) }
-}, 30_000)
+})
 
 it('knows how high the trees are that the birds fly over', () => {
   for (const [kind, top] of [crownTop.sunscroll, crownTop['cathedral-fig']].entries()) {
