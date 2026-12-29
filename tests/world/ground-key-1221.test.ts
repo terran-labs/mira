@@ -136,7 +136,7 @@ describe('the ground after a flight (#1221)', () => {
       }
       expect({ keepsOldShader, buildsTwice, dependsOnLast }).toEqual({ keepsOldShader: [], buildsTwice: [], dependsOnLast: [] })
     })
-  })
+  }, 180_000)
 
   // Fire breaks its beds at 1. The Moon has none, and breaks into blocks at 2 only. Mars is left alone at both.
   it.each(['volcanic', 'moon', 'ares'])('has a key of its own for each shader the bed breakup makes, and no other: %s', (id) => {

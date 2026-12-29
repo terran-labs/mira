@@ -85,7 +85,7 @@ describe.each([['alpine', 42, 2], ['volcanic', 7, 1], ['archipelago', 5, 2]] as 
     const before = farTrees(plain), after = farTrees(shaped)
     expect([...after].filter(k => !before.has(k)), 'trees planted far from every edit').toEqual([])
     expect([...before].filter(k => !after.has(k)), 'trees lost far from every edit').toEqual([])
-  }, 30_000)
+  })
 
   it('leaves the ground under what stands, and the planet\'s rivers, where they were', () => {
     const structures = structureHold(plain), rivers = riverHold(plain)

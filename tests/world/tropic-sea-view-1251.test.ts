@@ -91,7 +91,7 @@ describe('Tropic landing sea sightline (#1251)', () => {
 
     const view = arrivalView(sampler, spot.x, spot.z, spot.heading, baseParts(sampler))
     expect(view.hemmed, `seed ${seed} not hemmed`).toBe(false)
-  }, 15_000)
+  })
 
   it('gives public seed 8526 and pictured seed 41 a clear, cliff-free ocean view (>= 2.2 deg) from the real chase camera', () => {
     for (const seed of [canonicalSeed('archipelago'), 41]) {
@@ -103,19 +103,19 @@ describe('Tropic landing sea sightline (#1251)', () => {
       expect(centerShown, `seed ${seed} centre sea degrees`).toBeGreaterThanOrEqual(2.2)
       expect(maxWideWall, `seed ${seed} open desktop horizon`).toBeLessThan(10)
     }
-  }, 20_000)
+  })
 
   it('produces identical landing coordinates and heading for every player in the same world', () => {
     const seed = canonicalSeed('archipelago')
     const a = materializationPointOf(new HeightSampler(generateTerrain(seed, TROPIC)))
     const b = materializationPointOf(new HeightSampler(generateTerrain(seed, TROPIC)))
     expect(b).toEqual(a)
-  }, 15_000)
+  })
 
   it('does not add a shore terrace to any non-Tropic planet', () => {
     for (const id of ['alpine', 'desert', 'ice'] as const) {
       const data = generateTerrain(canonicalSeed(id), settingsForRecipe(planetById(id)!))
       expect(data.spaceBases?.[0]?.featured?.terrace, id).toBeUndefined()
     }
-  }, 20_000)
+  })
 })
