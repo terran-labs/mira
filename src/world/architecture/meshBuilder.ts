@@ -145,6 +145,8 @@ function footingBottomY(
  * triangle from the middle to the edge of the largest plaza, the floor was drawn 0.36 m under the wheels halfway out (#1519).
  */
 const DRAWN_SIDE = 15
+/** Triangles the finishing of a shape takes in one piece (#1511). */
+const FINISH_PIECE = 1000
 
 class MeshCollector {
   private readonly pos: Record<ArchMaterialRole, number[]> = {
@@ -692,7 +694,8 @@ class MeshCollector {
     }
   }
 
-  finish(plan: SpaceBasePlan, lod: SpaceBaseLod): BuiltSpaceBase {
+  /** The finished shape, FINISH_PIECE triangles at a time (#1511). */
+  *finish(plan: SpaceBasePlan, lod: SpaceBaseLod): Generator<SliceStep, BuiltSpaceBase> {
     const meshes = {} as Record<ArchMaterialRole, RoleMeshData>
     let triCount = 0
     const min: [number, number, number] = [Infinity, Infinity, Infinity]
@@ -702,6 +705,7 @@ class MeshCollector {
       const iArr = new Uint32Array(this.idx[role])
       const nArr = new Float32Array(pArr.length)
       for (let i = 0; i < pArr.length; i += 3) {
+        if (i % (9 * FINISH_PIECE) === 0) yield
         if (pArr[i] < min[0]) min[0] = pArr[i]
         if (pArr[i] > max[0]) max[0] = pArr[i]
         if (pArr[i + 1] < min[1]) min[1] = pArr[i + 1]
@@ -710,6 +714,7 @@ class MeshCollector {
         if (pArr[i + 2] > max[2]) max[2] = pArr[i + 2]
       }
       for (let i = 0; i < iArr.length; i += 3) {
+        if (i % (3 * FINISH_PIECE) === 0) yield
         const a = iArr[i] * 3, b = iArr[i + 1] * 3, c = iArr[i + 2] * 3
         const ux = pArr[b] - pArr[a], uy = pArr[b + 1] - pArr[a + 1], uz = pArr[b + 2] - pArr[a + 2]
         const vx = pArr[c] - pArr[a], vy = pArr[c + 1] - pArr[a + 1], vz = pArr[c + 2] - pArr[a + 2]
@@ -720,10 +725,15 @@ class MeshCollector {
         nArr[b] = nx; nArr[b + 1] = ny; nArr[b + 2] = nz
         nArr[c] = nx; nArr[c + 1] = ny; nArr[c + 2] = nz
       }
-      for (const [vertex, normal] of this.normalOverrides[role] ?? []) nArr.set(normal, vertex * 3)
+      let set = 0
+      for (const [vertex, normal] of this.normalOverrides[role] ?? []) {
+        if (set++ % (3 * FINISH_PIECE) === 0) yield
+        nArr.set(normal, vertex * 3)
+      }
       triCount += iArr.length / 3
       meshes[role] = { positions: pArr, normals: nArr, indices: iArr, avenueRanges: this.avenueRanges[role], ...(role === 'trim' && this.glassRanges.length ? { glassRanges: this.glassRanges } : {}) }
     }
+    yield
     return {
       plan,
       lod,
@@ -1149,10 +1159,10 @@ function addGroundApproach(
   }
 }
 
-/** Draw a terrain decal as one ribbon. Its inlays never enter the base collider. */
-function emitAvenue(
+/** Draw a terrain decal as one ribbon, a row of it at a time (#1511). Its inlays never enter the base collider. */
+function* emitAvenue(
   m: MeshCollector, avenue: AvenueSpec, ground?: LocalGround, grid?: AvenueTerrainGrid,
-): void {
+): Generator<SliceStep, void> {
   const { points, halfWidth } = avenue
   const { left, right } = ribbonEdges(points, halfWidth, false)
   const bands = [0, 0.025, 0.037, 0.07, 0.28, 0.496, 0.504, 0.72, 0.93, 0.963, 0.975, 1]
@@ -1164,14 +1174,16 @@ function emitAvenue(
     if (m.collectFaces) m.clearance.addFace(a, b, c, 0, true)
   }
   const triangle = ground && grid ? terrainAvenueSurface(grid, ground, emit) : emit
-  const rows = points.map((point, i) => bands.map((t): V3 => {
+  const row = (i: number) => bands.map((t): V3 => {
     const x = left[i][0] + (right[i][0] - left[i][0]) * t
     const z = left[i][2] + (right[i][2] - left[i][2]) * t
-    return [x, (ground?.(x, z) ?? point[1]) + 0.025, z]
-  }))
+    return [x, (ground?.(x, z) ?? points[i][1]) + 0.025, z]
+  })
   let distance = 0
-  for (let i = 1; i < rows.length; i++) {
-    const a = rows[i - 1], b = rows[i]
+  let b = row(0)
+  for (let i = 1; i < points.length; i++) {
+    const a = b
+    b = row(i)
     const step = Math.hypot(points[i][0] - points[i - 1][0], points[i][2] - points[i - 1][2])
     const laneDash = (distance + step * 0.5) % 12 < 5
     for (let j = 1; j < bands.length; j++) {
@@ -1181,6 +1193,7 @@ function emitAvenue(
       triangle(a[j - 1], b[j], b[j - 1])
     }
     distance += step
+    yield
   }
 }
 
@@ -2402,7 +2415,7 @@ export function* spaceBaseGeometrySteps(
   yield* m.emitGuards(lod)
   detail?.(m, plan, lod)
   yield
-  return m.finish(plan, lod)
+  return yield* m.finish(plan, lod)
 }
 
 function* emitBasePrimitives(
@@ -2436,7 +2449,7 @@ function* emitBasePrimitives(
     switch (prim.kind) {
       case 'plinth': emitPlinth(m, prim, lod, localGroundY); break
       case 'deck': emitDeck(m, prim, lod, localGroundY, fused?.get(prim), plan.fuseDrawn !== false, floorUnder); break
-      case 'avenue': emitAvenue(m, prim, localGroundY, plan.avenueTerrainGrid); break
+      case 'avenue': yield* emitAvenue(m, prim, localGroundY, plan.avenueTerrainGrid); break
       case 'ramp': emitRamp(m, prim, lod, roads.get(index)!, localGroundY); break
       case 'overpass': emitOverpass(m, prim, lod, roads.get(index)!, localGroundY); break
       case 'skybridge': emitSkybridge(m, prim, lod, roads.get(index)!, localGroundY); break
@@ -2804,7 +2817,7 @@ export function exportSpaceBaseObj(built: BuiltSpaceBase, includeScaleVehicle = 
     }
     const [hx, hy, hz] = pt(0, 1.45, -LEVIATHAN_ENVELOPE.length * 0.49)
     vm.addBox('glow', hx, hy, hz, 0.9, 0.14, 0.08, pose.yaw)
-    const vBuilt = vm.finish(built.plan, 1)
+    const vBuilt = drain(vm.finish(built.plan, 1))
     for (const role of ALL_ARCH_ROLES) {
       const data = vBuilt.meshes[role]
       if (data.indices.length === 0) continue

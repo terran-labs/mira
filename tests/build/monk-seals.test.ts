@@ -62,4 +62,4 @@ it('keeps the monk seals and their trail through a distant hill, a lost beach an
       expect(mesh.material === material, mesh.name).toBe(true)
     }
   } finally { cast.dispose() }
-}, 40_000)
+})
