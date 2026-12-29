@@ -115,9 +115,10 @@ it("ends a wide mouth's hill ground in one line, with no loose piece of it on th
     const piece = Array.from({ length: lip.getAttribute('position').count }, (_, i) => i)
     const root = (i: number): number => { while (piece[i] !== i) i = piece[i] = piece[piece[i]]; return i }
     for (let i = 0; i < idx.count; i += 3) for (const k of [1, 2]) piece[root(idx.getX(i + k))] = root(idx.getX(i))
-    // Pieces wholly behind the portal: the lip itself and what broke off it. The hill's face outside has pieces of its own.
+    // Pieces wholly under the roof: the lip itself and what broke off it. The hill's face outside, at either end, has its own.
+    const depth = (s: number) => c.through && c.exitPortal !== undefined ? Math.min(s - c.portal, c.exitPortal - s) : s - c.portal
     const p = lip.getAttribute('position'), behind = new Set(piece.map((_, i) => root(i)))
-    piece.forEach((_, i) => { if (toLocal(c, p.getX(i) + c.centreX, p.getZ(i) + c.centreZ, local).s < c.portal + 0.2) behind.delete(root(i)) })
+    piece.forEach((_, i) => { if (depth(toLocal(c, p.getX(i) + c.centreX, p.getZ(i) + c.centreZ, local).s) < 0.2) behind.delete(root(i)) })
     expect(behind.size).toBe(1)
   } finally {
     caves.dispose(); clip.dispose(); rock.dispose(); look.dispose(); world.free()
