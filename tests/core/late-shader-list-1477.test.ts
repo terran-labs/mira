@@ -299,10 +299,27 @@ it('does not wait for ever for a target that never comes back', () => {
   l.away.add('a')
   l.add('far', 'a')
   l.list.play()
-  now += 1900; l.list.pump()
+  const frames = (ms: number) => { for (let t = 0; t < ms; t += 100) { now += 100; l.list.pump() } }
+  frames(1900)
   expect(l.asked).toEqual([])
-  now += 200; l.list.pump()
+  frames(200)
   expect(l.asked, 'its wearers start anew').toEqual(['a'])
+})
+
+it('counts one missing target anew after another shader was built, instead of throwing the whole line away', async () => {
+  const l = line()
+  l.add('far', 'a', 'b', 'c')
+  for (const name of ['a', 'b', 'c']) l.away.add(name)
+  l.list.play()
+  l.away.clear(); l.list.pump()
+  expect(l.building()).toEqual(['a'])
+  // Two and a half seconds later the first is there, just as a graphics step takes the targets away again.
+  now += 2500
+  for (const name of ['b', 'c']) l.away.add(name)
+  await l.done('a')
+  expect(l.asked, 'their targets were there in between').toEqual(['a'])
+  l.away.clear(); l.list.pump()
+  expect(l.building()).toEqual(['b'])
 })
 
 it('hands all that is left to the next entry, which waits for it', async () => {

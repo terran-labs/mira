@@ -16,15 +16,18 @@ export interface LatePart {
   /** False while what it is drawn into has no format yet, as between a resize and the next frame. Asked then, it would be refused. */
   askable?(): boolean
 }
-/** Milliseconds a part may wait for its target. After that it is asked all the same, and its wearers start anew. */
-const TARGET_WAIT_MS = 2000
+/**
+ * Milliseconds a part may wait for its target. After that it is asked all the same, and its wearers start anew. Only one
+ * stretch counts: nobody looks while another shader is built or the page is hidden, and the target may have been back since.
+ */
+const TARGET_WAIT_MS = 2000, TARGET_LOOK_MS = 500
 export type LateKind = 'vehicles' | 'gear' | 'far'
 /** Metres a driver still has before this far thing is needed, asked when a place comes free. Infinity: nobody can get to it. */
 export type Reach = () => number
 interface Waiting {
   part: LatePart; kind: LateKind; asked(inPlay: boolean): void; reach?: Reach; done(): void
-  /** Since when its turn has come and what it is drawn into was missing. */
-  stuck?: number
+  /** Since when its turn has come and what it is drawn into was missing, and when that was last seen. */
+  stuck?: { since: number; seen: number }
 }
 /** What play builds itself, outside this list: things asked for since the landing (Game.nextDistantMesh). */
 interface Elsewhere {
@@ -122,8 +125,9 @@ export class LateShaderList {
   /** Whether it can be asked for now. One that cannot keeps its place, lets the others pass, and is looked at again in the next frame. */
   private askable(item: Waiting): boolean {
     if (item.part.askable?.() ?? true) { item.stuck = undefined; return true }
-    const now = performance.now()
-    return now - (item.stuck ??= now) >= TARGET_WAIT_MS
+    const now = performance.now(), { stuck } = item
+    item.stuck = { since: stuck && now - stuck.seen <= TARGET_LOOK_MS ? stuck.since : now, seen: now }
+    return now - item.stuck.since >= TARGET_WAIT_MS
   }
 
   private next(): number {
