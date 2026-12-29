@@ -70,7 +70,7 @@ async function shoot(world, size) {
     await page.waitForFunction(() => {
       const { terrain, worldArch, game } = window.mira
       return terrain.ready && worldArch.standing && worldArch.view?.ready && !game.quality.isLoading
-    }, null, { timeout: 120000, polling: 250 })
+    }, null, { timeout: world === 'archipelago' && size === 'desktop' ? 300000 : 120000, polling: 250 })
     await page.evaluate(installShots)
     if (byDay) {
       // The hour with the sun nearest forty degrees up. After dark the scene's light is the moon, so the sun itself is asked.

@@ -35,9 +35,13 @@ import { currentTerrainSettings } from '../../../src/world/terrain/settings'
 import '../../../src/world/water/params'
 import { sharedTerrain } from '../../../tests/world/sharedTerrain'
 
+import { registerHooks } from 'node:module'
+import '../../../src/world/arch/params'
+import type { Ray } from './site-trees'
+
 const EYE = 3, STEP = 4, AT = [130, 160, 200, 260]
 const asked = process.argv.slice(2)
-if (asked[0] === '--survey') survey(asked.slice(1))
+if (asked[0] === '--survey') await survey(asked.slice(1))
 else for (const text of asked.length > 0 ? asked : ['ice:526290:2']) {
   const [recipe, seedText, bases] = text.split(':'), seed = Number(seedText)
   applyPlanet(recipe, seed, { source: 'preset', fresh: true })
@@ -103,7 +107,7 @@ function sight(g: ArchGround, site: ArchSite, cliff: ReturnType<typeof cliffs>) 
   const { landing: l, size } = g, { p, n } = site.pose
   const eye = g.heightAt(l.x, l.z) + EYE, radius = (ARCH_RING_RADIUS + ARCH_RING_OUTER_RADIUS) / 2
   const fall = 1 / (2 * 0.37613 * size), blocked = new Set<string>()
-  let visible = 0
+  const rays: Ray[] = []
   for (let i = -18; i <= 18; i++) {
     const angle = i * Math.PI / 36, across = Math.sin(angle) * radius
     const dx = wrapDelta(l.x, p[0] + n[2] * across, size), dz = wrapDelta(l.z, p[2] - n[0] * across, size)
@@ -116,9 +120,9 @@ function sight(g: ArchGround, site: ArchSite, cliff: ReturnType<typeof cliffs>) 
       if (hit) break
     }
     if (hit) blocked.add(hit)
-    else visible++
+    else rays.push({ dx, dz, distance, rise, eye, fall })
   }
-  return visible ? visible + '/37' : 'hidden-' + [...blocked].join('+')
+  return { rays, seen: rays.length ? rays.length + '/37' : 'hidden-' + [...blocked].join('+') }
 }
 
 // Check each panel seam across the road. Report the edges separately from the middle 3.5 m.
@@ -181,7 +185,7 @@ function nearest(g: ArchGround, site: ArchSite) {
   return Math.sqrt(best).toFixed(1) + 'm'
 }
 
-function survey(args: string[]) {
+async function survey(args: string[]) {
   const at = args.indexOf('--part'), split = at < 0 ? '1/1' : args.splice(at, 2)[1] ?? ''
   const [part, count] = split.split('/').map(Number)
   if (!/^[1-9]\d*\/[1-9]\d*$/.test(split) || part > count) throw Error('Use --part i/n with 1 <= i <= n')
@@ -201,29 +205,60 @@ function survey(args: string[]) {
     names.add(name)
   }
   if (count > names.size) throw Error('More parts than planets')
+  if (list) {
+    ;[...names].forEach((name, i) => { if (i % count === part - 1) console.log(name) })
+    return
+  }
+  // As in crossing-parts, the plant planners bring in the lobby's study shaders and CSS.
+  registerHooks({ load(url, context, next) {
+    if (/\.css(\?|$)/.test(url)) return { format: 'module', source: 'export {}', shortCircuit: true }
+    const got = next(url, context)
+    return got.source && /\/src\/.*\.ts/.test(url) ? { ...got, source: String(got.source).replaceAll('import.meta.env.DEV', 'false') } : got
+  } })
+  const { lane, standing } = await import('./site-trees')
+  const { probe, time, describe } = await import('./site-trial')
+  const cases = new Set(['desert:9', 'desert:14', 'alpine:812874', 'alpine:5', 'ice:16', 'moon:16', 'desert:16', 'moon:753131'])
   const totals = new Map<string, { worlds: number; outside: number; hidden: number; front: number; back: number; edgeOnly: number; misses: number }>()
   for (const [i, name] of [...names].entries()) {
     if (i % count !== part - 1) continue
-    if (list) { console.log(name); continue }
     const [recipe, n] = name.split(':'), seed = Number(n), world = { recipe, seed }
     applyPlanet(recipe, seed, { source: 'preset', fresh: true })
+    params.set('world.arch', true, 'preset')
     snapSeaLevel()
     const data = asPlayed(generateTerrain(seed, archWorldSettings(world))), sea = archWorldSea(world)
-    const g = archGroundOf(data, sea)
-    const { site, distance, pass, dirX, dirZ } = archSiteSearch(g, recipe, seed)
-    const bearing = Math.atan2(dirX, -dirZ) + g.landing.heading
-    const turn = Math.round(Math.atan2(Math.sin(bearing), Math.cos(bearing)) * 180 / Math.PI)
-    data.worldArch = site
-    if (sea.frozen) {
-      const leads = new LeadKeeper()
-      leads.sync(data, 1, true)
-      const tops = leads.tops, inland = g.liquidAt, ground = new HeightSampler(data)
-      if (tops) g.liquidAt = (x, z) => iceTopAt(data, tops, x, z) < sea.level - LEAD_WATER_EPS && ground.heightAt(x, z) < sea.level
-        ? Math.max(sea.level, inland(x, z)) : inland(x, z)
+    const ground = archGroundOf(data, sea)
+    const { result: found, ms: search } = time(() => archSiteSearch(ground, recipe, seed))
+    const { site, distance, pass } = found, current = describe(ground, found), { turn } = current
+    const control = probe(ground, recipe, seed, 'control')
+    if (JSON.stringify(control?.site) !== JSON.stringify(site)) throw Error('Search control differs on ' + name)
+    // Measure the same trial everywhere to identify unintended moves if the recipe guard were omitted.
+    const { result: ahead, ms: forward } = time(() => probe(ground, recipe, seed, 'forward'))
+    const next = cases.has(name) ? time(() => probe(ground, recipe, seed, 'next', site.pose.p)) : null
+    const moved = !!ahead && JSON.stringify(ahead.site.pose) !== JSON.stringify(site.pose)
+    function check(site: ArchSite, original = false) {
+      const local = { ...data, worldArch: site }, g = { ...ground }
+      if (sea.frozen) {
+        const leads = new LeadKeeper()
+        leads.sync(local, 1, true)
+        const tops = leads.tops, inland = g.liquidAt, ground = new HeightSampler(local)
+        if (tops) g.liquidAt = (x, z) => iceTopAt(local, tops, x, z) < sea.level - LEAD_WATER_EPS && ground.heightAt(x, z) < sea.level
+          ? Math.max(sea.level, inland(x, z)) : inland(x, z)
+      }
+      const cliff = cliffs(local, site)
+      const { result: { rays, seen }, ms: sightMs } = time(() => sight(g, site, cliff))
+      const start = performance.now(), plants = standing(recipe, local, sea.level)
+      const prepare = +(performance.now() - start).toFixed(2)
+      const { result: trees, ms: laneMs } = time(() => lane(g, plants, rays))
+      const { result: [front, back], ms: exitMs } = time(() => [exit(g, site, cliff, 1), exit(g, site, cliff, -1)])
+      return { seen, ...trees, prepare, laneMs, sightMs, exitMs, front, back,
+        water: original ? nearest(g, site) : undefined }
     }
-    const cliff = cliffs(data, site), seen = sight(g, site, cliff), water = nearest(g, site)
-    const front = exit(g, site, cliff, 1), back = exit(g, site, cliff, -1)
-    const hidden = seen.startsWith('hidden'), outside = distance < ARCH_NEAR || distance > ARCH_FAR
+    const now = check(site, true), { seen, front, back, water } = now
+    const alternative = next?.result
+    console.log('STUDY', JSON.stringify({ name, current, now, search, forward, moved,
+      ahead: ahead && describe(ground, ahead), aheadRoad: recipe === 'archipelago' && ahead ? moved ? check(ahead.site) : now : undefined,
+      next: alternative && { site: describe(ground, alternative), road: check(alternative.site), ms: next.ms } }))
+    const hidden = !now.visible, outside = distance < ARCH_NEAR || distance > ARCH_FAR
     const blocked = (status: string) => status !== 'clear' && status.split('+').some(reason => !reason.startsWith('edge-'))
     const edgeOnly = !blocked(front) && !blocked(back) && (front !== 'clear' || back !== 'clear')
     const miss = hidden || outside || blocked(front) || blocked(back) || edgeOnly
@@ -237,7 +272,8 @@ function survey(args: string[]) {
     if (miss) t.misses++
     totals.set(recipe, t)
     console.log(miss ? 'MISS' : 'PASS', name, 'landing=' + distance.toFixed(1) + 'm' + (outside ? '(outside)' : ''),
-      'turnDeg=' + turn, 'visible=' + seen, 'front=' + front, 'back=' + back, 'nearestLiquid=' + water, 'wet=' + site.wet, 'pass=' + pass)
+      'turnDeg=' + turn, 'beforeTrees=' + seen, 'visible=' + now.visible + '/37', 'treesToClear=' + now.cuts,
+      'front=' + front, 'back=' + back, 'nearestLiquid=' + water, 'wet=' + site.wet, 'pass=' + pass)
   }
   for (const [id, t] of totals) console.log('TOTAL', split, id, JSON.stringify(t))
 }
