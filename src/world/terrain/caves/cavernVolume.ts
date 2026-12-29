@@ -32,6 +32,7 @@ import { wrapDelta } from '../../../../shared/wrap'
 import { createSurfaceNetsStepper, fieldGradient, type NetMesh, type SurfaceNetsStepper } from './surfaceNets'
 import { borderStrip, realHoleOwnSurface, realHoleSkinFor } from './realHoles'
 import { roundShaftFoot } from './shaftFoot'
+import type { ShaftSupport } from './shaftSupport'
 
 export interface CavernGroundMesh {
   positions: Float32Array
@@ -113,6 +114,7 @@ export interface CavernVolume {
   rock: CavernRockMesh
   /** Unmoved attachment sites for the minerals and hall in a rounded shaft. */
   placementRock?: CavernRockMesh
+  shaft?: ShaftSupport
   collider: { vertices: Float32Array; indices: Uint32Array }
   /** A land cave's cut edge in its hill: corners of `ground`, two to an edge (realHoles.ts). */
   rim?: Uint32Array

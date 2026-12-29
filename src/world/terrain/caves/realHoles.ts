@@ -27,6 +27,7 @@
 import type { TerrainData } from '../generate'
 import { wrapDelta } from '../../../../shared/wrap'
 import { CAVERN_REACH, FLOOR_LIFT, type CavernPlacement, type RockSample, springBed, floorAt, planDistance, rockField, toLocal } from './cavernShape'
+import { shaftFloor } from './shaftSupport'
 import { isSeaCavern } from './seaCaveLayout'
 import type { InsetCells } from './cavernVolume'
 
@@ -799,6 +800,9 @@ export function buriedInCaveRock(data: TerrainData, x: number, y: number, z: num
     const c = data.caverns![i]
     const wx = c.centreX - wrapDelta(x, c.centreX, data.size)
     const wz = c.centreZ - wrapDelta(z, c.centreZ, data.size)
+    const support = c.skylights?.length ? shaftFloor(c, wx, y, wz) : undefined
+    if (support === null) continue
+    if (support !== undefined) return false
     const { s, t } = toLocal(c, wx, wz, supportLocal)
     if (rockField(c, s, t, y, ground, supportSample).value < CAVITY_WALL_ROCK_TOL) return false
   }
@@ -827,6 +831,13 @@ export function supportBelowAt(data: TerrainData, x: number, y: number, z: numbe
     const wx = c.centreX - dx, wz = c.centreZ - dz
     toLocal(c, wx, wz, supportLocal)
     const pd = planDistance(c, supportLocal.s, supportLocal.t)
+    if (c.skylights?.length && y < h - 6) {
+      const support = shaftFloor(c, wx, y, wz)
+      if (support != null) {
+        if (support > best) { best = support; kind = 'cave' }
+        continue
+      }
+    }
     if (pd > c.clearRadius) continue
     const floor = springBed(c, wx, wz, floorAt(c, supportLocal.s) + FLOOR_LIFT)
     let inCavity = pd <= 0

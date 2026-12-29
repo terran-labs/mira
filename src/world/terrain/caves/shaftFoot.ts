@@ -3,6 +3,7 @@ import { smoothstep } from '../noise'
 import { HeightSampler } from '../sampler'
 import { FLOOR_LIFT, floorAt, springBed, toLocal, type CavernPlacement } from './cavernShape'
 import type { CavernVolume } from './cavernVolume'
+import { attachShaftSupport, shaftSupport } from './shaftSupport'
 import { planCaveFinds } from './findGeometry'
 
 // The Leviathan can catch a tyre on the shoulder even with both ends of
@@ -137,4 +138,8 @@ export function roundShaftFoot(data: TerrainData, c: CavernPlacement, volume: Ca
   }
   if (near) volume.placementRock = rock
   volume.rock = { ...rock, positions: p, normals: n }
+  if (near) {
+    volume.shaft = shaftSupport(volume.rock, rock.positions)
+    attachShaftSupport(c, volume.shaft)
+  }
 }

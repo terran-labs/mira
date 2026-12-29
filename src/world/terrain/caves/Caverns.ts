@@ -31,6 +31,7 @@ import { wrapDelta } from '../../../../shared/wrap'
 import type { TerrainMaterial } from '../material'
 import type { GroundTiles } from '../groundTiles'
 import { cavernStands } from './cavernStands'
+import { retainShaftSupport } from './shaftSupport'
 import { nearOneCavern } from './cavernLayout'
 import type { HeightSampler } from '../sampler'
 import { worldSpringCaveGlow } from '../springCaveLayout'
@@ -1675,6 +1676,7 @@ export class Caverns implements System {
       const entry = [...old].find(e => e.placement.centreX === c.centreX && e.placement.centreZ === c.centreZ) ?? null
       if (entry) old.delete(entry)
       const still = entry && !waiting.has(entry) && cavernStands(entry.placement, c, data, changed)
+      if (still) retainShaftSupport(entry.placement, c)
       if (!still) redo.push({ entry, placement: c })
     }
     for (const entry of old) { this.entries.splice(this.entries.indexOf(entry), 1); this.removeEntry(entry) }

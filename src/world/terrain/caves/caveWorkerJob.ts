@@ -54,6 +54,7 @@ export function keepForCaves(data: TerrainData): TerrainData {
 
 function buffersOf(v: CavernVolume): ArrayBuffer[] {
   const out = new Set<ArrayBuffer>()
+  if (v.shaft) out.add(v.shaft.points.buffer as ArrayBuffer)
   if (v.placementRock) {
     out.add(v.placementRock.positions.buffer as ArrayBuffer)
     out.add(v.placementRock.normals.buffer as ArrayBuffer)

@@ -12,6 +12,7 @@ import type { CavernVolume } from './cavernVolume'
 import { caveDripstoneDensity, wonderLodForCurrentQuality } from './formations'
 import { canGrowHall, type HallSettings, type HallStone, type HallVolume } from './formations/hallStone'
 import type { CaveFull, CaveMessage, CavesFromPage, CavesOver } from './caveWorkerJob'
+import { attachShaftSupport } from './shaftSupport'
 import { realHoleState, serializeRealHoleState } from './realHoles'
 
 /** A worker that has said nothing at all for this long (ms) is not waited for. */
@@ -169,6 +170,7 @@ export class WorkerCaves {
   takeFull(ground: TerrainData, cave: CavernPlacement): HallVolume | undefined {
     const index = this.indexOf(ground, cave), volume = this.full.get(index)
     this.full.delete(index)
+    if (volume) attachShaftSupport(cave, volume.shaft)
     return volume
   }
 
