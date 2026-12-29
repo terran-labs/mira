@@ -15,7 +15,7 @@ import type { GlacialResidentsHandle } from '../../src/world/creatures/glacialFa
 import { createIceFauna, iceWorldOf } from '../../src/world/creatures/iceFauna'
 import { crossingPenguinAt, planLeadCrossings } from '../../src/world/creatures/iceFauna/leadPenguins'
 import { leadDepthAt, narwhalAt, narwhalShoreward, nextNarwhalBlow, nextNarwhalMeeting, planNarwhals } from '../../src/world/creatures/iceFauna/narwhals'
-import { planIce } from '../../src/world/creatures/iceFauna/plan'
+import { iceWays, planIce } from '../../src/world/creatures/iceFauna/plan'
 import { foxAt, newBody, newFoxPose, newPenguinPose, newSealPose, newWhalePose, penguinAt, sealAt } from '../../src/world/creatures/iceFauna/pose'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { planResidents } from '../../src/world/creatures/glacialFauna/residents'
@@ -26,6 +26,7 @@ import { NotingSampler } from '../../src/world/terrain/groundTiles'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { floeHomesSteps } from '../../src/world/terrain/floes/mount'
+import { onTongueWay } from '../../src/world/terrain/floes/plan'
 import { TONGUE } from '../../src/world/terrain/floes/shape'
 import { setSeaLeads } from '../../src/world/terrain/seaIce'
 import { emptyLeadPlan, iceTopAt, leadEdgeAt, leadPlanOf, LEAD_WATER_EPS, nearestLead, RAGGED_AMP } from '../../src/world/terrain/seaLeads'
@@ -151,7 +152,7 @@ it('keeps the penguins, seals and foxes on solid ice and off the bears\' and the
 }, 240_000)
 
 /** The bug this catches (#1019): a seal rests in the only way onto a moored slab, and its shield turns the car aside at the tongue. */
-it('keeps every resting seal off the way up to a moored slab, and moves nobody else, on forty frozen seas', () => {
+it('keeps seals and penguin routes off the approach to a moored slab on forty frozen seas', () => {
   const wrong: string[] = []
   let ways = 0
   for (const seed of [canonicalSeed('ice'), 1, 4242, 373048, ...Array.from({ length: 36 }, (_, k) => 7919 * (k + 3))]) {
@@ -162,7 +163,18 @@ it('keeps every resting seal off the way up to a moored slab, and moves nobody e
     const leads = keeper.plan, ice = iceWorldOf(data, sampler, seaLevel(), undefined, leads), crossings = planLeadCrossings(ice, leads)
     const { plan: floes } = drain(floeHomesSteps(leads, seed, data))
     const bare = planIce(ice, crossings), plan = planIce(ice, crossings, undefined, [], floes)
-    expect([plan.files, plan.foxes, plan.seals.length], `seed ${seed}`).toEqual([bare.files, bare.foxes, bare.seals.length])
+    // On seed 95028 a file used the approach. Foxes follow the penguins,
+    // so both routes can change when the original walk would block the driver.
+    const blocked = (files: typeof plan.files) => {
+      for (const { x, z, radius } of iceWays({ files, seals: [], foxes: [] })) {
+        if (onTongueWay(floes, x, z, radius)) return true
+      }
+      return false
+    }
+    expect(blocked(plan.files), `penguins on the approach, seed ${seed}`).toBe(false)
+    expect([plan.files.length, plan.foxes.length, plan.seals.length], `seed ${seed}`)
+      .toEqual([bare.files.length, bare.foxes.length, bare.seals.length])
+    if (!blocked(bare.files)) expect([plan.files, plan.foxes], `seed ${seed}`).toEqual([bare.files, bare.foxes])
     for (const m of floes.moorings ?? []) {
       ways++
       // Forty metres of firm ice and the tongue, as wide as the tongue and a seal's shield.

@@ -35,13 +35,13 @@ Ice slabs (#1019, `src/world/terrain/floes/`) drift on by the room's clock while
 - One step, once, never a rescue. Move nothing in the water, on the shore or in the air. If the slab is gone, the vehicle stays put and physics takes over. A reload whose slab is gone resumes on top of ground that has risen over the spot, else in the pose as saved. Held by `tests/vehicles2/no-reset.test.ts`.
 - The Factory coordinator accepted this as within the rule that only physics moves a player; the owner may overrule it.
 
-One large slab in each basin is moored (`sea.floes.moored`, `plan.ts` `moor`): it neither drifts nor turns, and a tongue of shelf ice reaches it from the firm ice, so a vehicle that cannot swim drives on.
+One moored slab per basin (`sea.floes.moored`, `moorSteps`) neither drifts nor turns. A tongue of shelf ice lets every vehicle drive on.
 
-- A tongue has no lean of its own. `tongueRide` lays it between the firm ice and its slab's rim, and `passToSlab` hands on what stands on it. Nothing about it is sent: whoever has the slab has the tongue. Its plates, cracks and rubble are for the eye (`tongue.ts`): what carries a tyre is one whole face. Ask `leadOf` whose six numbers count before reading `state` for a floe.
-- It is held on its shore side: it leans along the way out and not across it (`wayX` in `tilt.ts`), because its tongue lies level from side to side and any lean across is a step where the two join. Its nearest side lies square to the tongue (`moorSteps`).
-- With the world in view a changed sea or setting plans the slabs a few milliseconds a frame (`mount.ts`). The old ones stand till then, and whoever plans by the slabs waits for them (`floesUnderWay`).
-- It stays where it is, so nothing may live under it. The slabs give way where they would take the belugas' last home (`sharedFloesSteps`), and the sea angels and cod plan round it (`smallLife/nursery.ts`). A new animal of the open water asks `FloePlan.held` too.
-- Nobody rests in the way up to it: the seals ask `onTongueWay`, so the animals on the ice are planned after the slabs (`creatures/iceFauna/index.ts`). A new animal that lies still on the ice asks it too.
+- `tongueRide` joins firm ice to the slab rim. `passToSlab` transfers its load. Read `leadOf` before `state`. Only the slab sends its six numbers.
+- Face the nearest rim squarely. Lean only along the tongue (`wayX` in `tilt.ts`). Sideways lean makes a step. Keep the drawn mouth, bent collision face and shared outline together (`MOUTH`).
+- In play, `mount.ts` replans across frames. Keep old slabs until ready. Dependent plans wait for `floesUnderWay` to clear.
+- Keep open water animals clear of held ice (`FloePlan.held`, `smallLife/nursery.ts`). Preserve the last beluga home (`sharedFloesSteps`).
+- Plan ice animals after slabs. Check `onTongueWay` for seal rests, penguin routes, walrus banks and any new resting animal.
 
 ## Art style, creatures, and performance
 
