@@ -4674,7 +4674,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           // Alpine's hills wear photographed granite, more than twice as light as the plain rock deep in a cave. The stone next
           // to the hill has its mean tone, broken by noise: with its own it stood as a dark wall behind every lip (#1364).
           const hillRock = plantTurf()
-            ? vec3(0.42, 0.36, 0.3).mul(mix(0.4, 1.6, smoothstep(-0.4, 0.45, mid.mul(0.3).add(grit.mul(0.35)).add(mx_noise_float(at.mul(2.3)).mul(0.4)).add(mx_noise_float(at.mul(6.7)).mul(0.3))))).toVar()
+            ? vec3(0.45, 0.39, 0.325).mul(mix(0.5, 1.6, smoothstep(-0.4, 0.45, mid.mul(0.3).add(grit.mul(0.35)).add(mx_noise_float(at.mul(2.3)).mul(0.4)).add(mx_noise_float(at.mul(6.7)).mul(0.3))))).toVar()
             : rockInit
           const rockMix = select(cliff.greaterThanEqual(0.999), hillRock, mix(soilCol, hillRock, cliff)).toVar()
           groundInit.assign(rockMix)
