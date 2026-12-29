@@ -43,6 +43,7 @@
  *   ?frameCap=30        in play, draw at most every 30 ms: about 30 frames a second
  *   ?textures=16        hold the graphics device to the 16 textures per shader every device allows
  *                       (core/textureBudget.ts), so the ground's fallback shows: three sun cascades at Ultra
+ *                       on a computer, and lava worlds there without photographs; a phone looks the same
  *   ?shadowUpdate=once  sun shadow maps drawn once and then reused (and again on a level change)
  *   ?shadowUpdate=2     sun shadow maps drawn every second frame
  *   ?pbrRocks=0         procedural terrain and boulder rock shaders instead of KTX2 PBR packs (#762)
