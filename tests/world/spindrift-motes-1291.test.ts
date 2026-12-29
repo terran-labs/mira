@@ -177,6 +177,42 @@ describe('blowing snow (#1291)', () => {
     system.dispose()
   })
 
+  it('goes on through a brush stroke by the shore, and lies on the new ground once each gust has passed (#1505, #1508)', () => {
+    params.set(seaDrift.def.id, 1)
+    params.set(spindrift.def.id, 2)
+    let raised = false, stroke = true, tell = () => {}
+    const bank = (x: number) => raised && x > -20 && x < -8
+    const { system, move } = fixture({
+      ...frozen,
+      surfaceAt: (x: number) => bank(x) ? 'snow' : frozen.surfaceAt(x),
+      renderHeightAt: (x: number) => bank(x) ? 3 : frozen.renderHeightAt(x),
+      heightAt: (x: number) => bank(x) ? 3 : frozen.heightAt(x),
+      onRegenerate: (run: () => void) => { tell = run; return () => {} },
+      regeneratedByReshape: () => stroke,
+    })
+    for (let i = 0; i < 4; i++) move(0, 0)
+    const { position, strand } = system.ribbons.geometry.attributes, laid = position.array.slice()
+    raised = true
+    tell()
+    move(0, 0, 0)
+    expect(position.array).toEqual(laid)
+    for (let i = 0; i < 14; i++) move(0, 0, .5)
+    let onBank = 0
+    for (let i = 0; i < strand.count; i++) {
+      if (strand.getW(i) === 0 || !bank(position.getX(i))) continue
+      onBank++
+      expect(position.getY(i) + .1).toBeGreaterThan(3 - 1e-4)
+    }
+    expect(onBank).toBeGreaterThan(20)
+    // Another world begins with strips of its own.
+    raised = stroke = false
+    const last = position.array.slice()
+    tell()
+    move(0, 0, 0)
+    expect(position.array).not.toEqual(last)
+    system.dispose()
+  })
+
   it('leaves the strips on land and on an inland lake as they are (#1505)', () => {
     for (const kind of ['snow', 'ice'] as const) {
       const change = { iceSurfaceLevel: 0, surfaceAt: () => kind, heightAt: () => 7 }
