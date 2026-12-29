@@ -1,15 +1,17 @@
-import { DoubleSide, Group, Vector4, type Vector3 } from 'three/webgpu'
+import { DoubleSide, Group, Vector4, type Mesh, type Vector3 } from 'three/webgpu'
 import { materialColor, mix, uniform, uv, vec3 } from 'three/tsl'
-import { nearestImage } from '../../../../../shared/wrap'
+import { faunaRange } from '../../../../../shared/faunaParams'
+import { nearestImage, wrapDistance } from '../../../../../shared/wrap'
+import { flashSwitches } from '../../../../core/flashSwitches'
 import { retire } from '../../../../core/retire'
 import { LateJob, type SliceStep } from '../../../../core/sliced'
 import { markStaticCurveTree } from '../../../curve'
-import { worldVehicles, type WorldPerson } from '../../../people'
+import { worldPeople, worldVehicles, type WorldPerson } from '../../../people'
 import { rippleField } from '../../../water/ripples'
 import type { WildlifeVisitor } from '../../../wildlifeRegistry'
 import { keepsake } from '../../keepsakes'
 import { thinParts } from '../../thinParts'
-import { MEET_BIG, memberOf, type Whereabouts } from '../../meet'
+import { MEET_BIG, meetAnimal, memberOf, type Whereabouts } from '../../meet'
 import { createCreatureShieldState, type CreatureShieldState } from '../../shield'
 import type { CreatureShieldVisual } from '../../shieldVisual'
 import { FaunaBatch } from '../../worldFauna/batch'
@@ -19,7 +21,7 @@ import { sealTrail } from '../sealTrail'
 import { ease, faceScales, padRadius, sizes, straw, walrusBody, walrusSkeleton } from './body'
 import { place, walrusAt, walrusClock, type WalrusPlace } from './day'
 import { walrusMotion } from './pose'
-import { bankPoint, LANE, type HaulOut } from './site'
+import { bankPoint, LANE, WALRUS_ROOM, type HaulOut } from './site'
 import { glance, NOTICE, walrusVisitor } from './visitor'
 
 export interface IceShield {
@@ -139,8 +141,25 @@ export function walrusLife(
     yield* batch.buildSteps(top, skin, skin, !mobile, ground)
     markStaticCurveTree(top)
   }
-  const warmMeshes = function* () {
-    yield* batch.warmMeshes(game.camera)
+  // The batch has two stand-ins, but both wear exactly the same hide.
+  // Only an arrival within sight of the bank needs it in the first draw.
+  let ready = !game.warmHiddenMeshes || game.worldInView || meetAnimal(flashSwitches.meet) === 'walrus'
+  let cancelWarm: (() => void) | undefined
+  function untilVisible(eye: Pick<Vector3, 'x' | 'z'>) {
+    const h = home()
+    return h ? Math.max(0, wrapDistance(h.x, h.z, eye.x, eye.z, h.size) - levels[2] * faunaRange.value - WALRUS_ROOM) : Infinity
+  }
+  function* warmMeshes() {
+    const car = worldPeople()[0] ?? ctx.data.layout.spawns[0]
+    if (!cancelWarm && (!untilVisible(game.camera.position) || (car && !untilVisible(car)))) ready = true
+    let hide = ready
+    for (const mesh of batch.warmMeshes(game.camera)) {
+      if (mesh.material === skin) {
+        if (!hide) continue
+        hide = false
+      }
+      yield mesh
+    }
     for (const { trail } of animals)
       if (trail) {
         trail.frustumCulled = false
@@ -150,6 +169,13 @@ export function walrusLife(
   const warmUp = {
     precompileMeshes: warmMeshes,
     precompileQualityMeshes: warmMeshes,
+    queueLateShaders(request: (meshes: Mesh[], done: () => void, reach?: (eye: Vector3) => number) => () => void) {
+      if (ready || cancelWarm || !home()) return
+      for (const mesh of batch.warmMeshes(game.camera)) if (mesh.material === skin) {
+        cancelWarm = request([mesh], () => { ready = true }, untilVisible)
+        break
+      }
+    },
     warmCpuDuringBatch: (next: (label: string) => Promise<void>) => (home() ? job.covered(next, 'Walruses', 2) : Promise.resolve()),
     dispose() {},
   }
@@ -219,7 +245,7 @@ export function walrusLife(
         a.z = nearestImage(p.z, eye.z, h.size)
         // The covered job solves wrists relative to the origin, even if
         // one of its slices spills into the first frames of play.
-        if (!job.done) continue
+        if (!job.done || (cancelWarm && !ready)) continue
         root.position.set(a.x, p.y + lift, a.z)
         const d = root.position.distanceToSquared(eye)
         if (trail) {
@@ -255,6 +281,7 @@ export function walrusLife(
       previous = t
     },
     dispose() {
+      cancelWarm?.()
       job.drop()
       if (typeof game.remove === 'function') game.remove(warmUp, false)
       for (const { a, trail } of animals) {

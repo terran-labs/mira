@@ -33,8 +33,8 @@ export interface Coat {
   random: () => number
 }
 interface LoftOptions {
-  /** Keep a narrow phone limb continuous across the pixel grid. */
-  thinShin?: boolean
+  /** Mark a whole thin limb or only selected rings of a larger phone mesh. */
+  thin?: true | ((center: THREE.Vector3) => boolean)
   rings?: number
   /** Sides at the near level only, where a large round part shows its outline; the other levels keep `rings`. */
   nearRings?: number
@@ -266,6 +266,7 @@ export class Sculpt {
 
   // Section entries are [x, y, z, height radius, width radius]. Local +X is forward.
   loft(points: number[][], paint: THREE.ColorRepresentation | Paint, options: LoftOptions = {}) {
+    if (this.mobile && options.thin) thinParts(this.material, 'stroke')
     if (this.worn) return
     this.loftAt(0, points, paint, options)
     if (this.batch) {
@@ -282,13 +283,13 @@ export class Sculpt {
    * it, the limb follows its own bones; the rim keeps the body's.
    */
   limb(socket: Socket, points: number[][], paint: THREE.ColorRepresentation | Paint, options: LoftOptions = {}) {
-    if (this.mobile && options.thinShin) thinParts(this.material, 'shin')
+    if (this.mobile && options.thin) thinParts(this.material, 'stroke')
     if (this.worn) return
     for (const level of this.batch ? [0, 1, 2] : [0]) this.loftAt(level, points, paint, options, socket)
     this.b = this.builds[0]
   }
 
-  private loftAt(level: number, points: number[][], paint: THREE.ColorRepresentation | Paint, { rings = 12, nearRings = rings, farRings, steps = 2, coat: fur = 0, grain = 1, axis, direction = -1, near = false, shag = 0, shagDensity = 300, shagWidth = 1, sockets, fixedUp, thinShin }: LoftOptions, from?: Socket) {
+  private loftAt(level: number, points: number[][], paint: THREE.ColorRepresentation | Paint, { rings = 12, nearRings = rings, farRings, steps = 2, coat: fur = 0, grain = 1, axis, direction = -1, near = false, shag = 0, shagDensity = 300, shagWidth = 1, sockets, fixedUp, thin }: LoftOptions, from?: Socket) {
     const mid = level === 1, far = level === 2
     this.b = this.builds[level]
     // From a distance whiskers, lashes and toes are below a pixel: leave them out.
@@ -302,7 +303,7 @@ export class Sculpt {
     let profile = points.map(([x,y,z,h,w=h]) => [x,y,z,h,w])
     // At the far level the rows either side of a pink joint keep its
     // colour from interpolating down the entire length of a slate shin.
-    if (far && !(this.mobile && thinShin) && profile.length > 5) profile = profile.filter((_, i) => i % 2 === 0 || i === profile.length - 1)
+    if (far && !(this.mobile && thin === true) && profile.length > 5) profile = profile.filter((_, i) => i % 2 === 0 || i === profile.length - 1)
     const rows = []
     for (let j = 0; j < profile.length - 1; j++) {
       const a = profile[j-1] ?? profile[j]
@@ -329,6 +330,7 @@ export class Sculpt {
     const invCount = 1 / count
     for (let i = 0; i < rows.length; i++) {
       const center = centers[i]
+      const mark = this.mobile && (thin === true || thin?.(center))
       const prev = centers[i - 1] ?? center, next = centers[i + 1] ?? center
       sTangent.subVectors(next, prev).normalize()
       if (Math.abs(sSide.dot(sTangent)) > .995) sSide.set(0, 1, 0)
@@ -345,7 +347,7 @@ export class Sculpt {
         sPt.copy(center).addScaledVector(sUp, rh * top).addScaledVector(sSide, rw * flank)
         const shade = shadeAt(sPt, top, flank, along)
         this.vertex(sPt, shade, u, k * wraps * invCount)
-        if (thinShin && this.mobile) {
+        if (mark) {
           const red = this.b.colors.length - 3
           this.b.colors[red] = thinRed(this.b.colors[red], Math.min(rh, rw))
         }

@@ -5,7 +5,8 @@ import { wrapDistance } from '../../shared/wrap'
 import { resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
 import { glance, walrusVisitor } from '../../src/world/creatures/iceFauna/walrus/visitor'
 import { drain } from '../../src/core/sliced'
-import type { Game } from '../../src/core/Game'
+import type { Game, System } from '../../src/core/Game'
+import { walrusLife } from '../../src/world/creatures/iceFauna/walrus'
 import { createIceFauna } from '../../src/world/creatures/iceFauna'
 import { walrusSkeleton, walrusBody, sizes, tusk } from '../../src/world/creatures/iceFauna/walrus/body'
 import { place, walrusAt, walrusClock, ROUND } from '../../src/world/creatures/iceFauna/walrus/day'
@@ -23,6 +24,27 @@ import { forEachWildlifeMark } from '../../src/world/wildlifeMarks'
 import { sharedTerrain } from './sharedTerrain'
 
 const bank: HaulOut = { x: 0, z: 0, nx: 1, nz: 0, sea: 0, size: 2048, phase: 0, floor: (x) => Math.min(0, (x + 1) * 0.26) }
+
+it('queues a distant herd’s skin just once and withdraws it when leaving Glacial', () => {
+  let system: System | undefined
+  const camera = new PerspectiveCamera()
+  camera.position.x = 900
+  const game = { camera, add(s: System) { system = s }, warmHiddenMeshes() {}, remove() {} }
+  const ctx = { game, data: { layout: { spawns: [] } } } as unknown as Parameters<typeof walrusLife>[0]
+  const herd = walrusLife(ctx, new Group(), () => bank, true, [14, 46, 220], () => {}, () => {})
+  let asked = 0, cancelled = 0
+  try {
+    for (let i = 0; i < 2; i++) system?.queueLateShaders?.(meshes => {
+      asked += meshes.length
+      expect(meshes[0]).toBeInstanceOf(SkinnedMesh)
+      return () => { cancelled++ }
+    })
+    expect(asked).toBe(1)
+  } finally {
+    herd.dispose()
+  }
+  expect(cancelled).toBe(1)
+})
 
 it('keeps the high and low detail skins on the same joints through a climb', () => {
   const material = new MeshStandardMaterial()

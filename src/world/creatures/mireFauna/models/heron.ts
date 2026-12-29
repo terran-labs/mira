@@ -76,7 +76,7 @@ export function greatBlueHeron(ctx: Coat,root: Group): HeronModel {
       [hock.x+.005,hock.y+.021,z,.01],[hock.x,hock.y,z,.013],
       [hock.x+.006,hock.y-.023,z,.009],[pad.x,-.549,z,.008],[pad.x,-.56,z,.009],
     ],(_p,h,f,t)=>mix(mix(tan,reed,smooth(t,.13,.25)),ink,.21*smooth(-h,.1,.95)),
-    {rings:7,steps:2,grain:.21,fixedUp:[1,0,0]})
+    {rings:coat.mobile?10:7,farRings:coat.mobile?6:undefined,thin:true,steps:2,grain:.21,fixedUp:[1,0,0]})
     coat.over(fixed(root,foot))
     for (const toe of [-1,0,1,2]) {
       const x = toe===2 ? -.053 : .115-.027*Math.abs(toe)

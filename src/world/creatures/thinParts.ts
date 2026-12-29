@@ -13,9 +13,9 @@ export function thinRed(red: number, radius: number): number {
 
 const prepared = new WeakSet<MeshStandardNodeMaterial>()
 
-/** For a phone coat only. Both batches use ground shade on phones. The colour
+/** For a phone coat only. These animals use ground shade on phones. The colour
  * and depth draws share positionNode and the same perspective camera. */
-export function thinParts(skin: MeshStandardNodeMaterial, part: 'shin' | { padWidth: Node<'float'>; light: number; dark: number }) {
+export function thinParts(skin: MeshStandardNodeMaterial, part: 'stroke' | { padWidth: Node<'float'>; light: number; dark: number }) {
   if (prepared.has(skin)) return
   prepared.add(skin)
   function tint(hex: number) {
@@ -39,11 +39,11 @@ export function thinParts(skin: MeshStandardNodeMaterial, part: 'shin' | { padWi
       const pixel = max(depth.mul(2).div(focal.mul(screenSize.y)), .00001)
       const code = ink.r.negate()
       const radius = code.floor().mul(.0001).mul(scale)
-      const width = max(radius, pixel.mul(part === 'shin' ? .61 : .72))
+      const width = max(radius, pixel.mul(part === 'stroke' ? .61 : .72))
       const coverage = radius.div(width)
       const colour = vec3(code.fract().mul(4), ink.g.abs(), ink.b)
       const visible = width.toVar()
-      if (part === 'shin') {
+      if (part === 'stroke') {
         // A shin can cross both sand and blue water. Keep most of its own tone.
         paint.assign(mix(tint(0xafa797), colour, coverage.mul(.28).add(.72)))
       } else {

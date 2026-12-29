@@ -46,6 +46,7 @@ import { CREATURE_SOUND_HOOVES, CREATURE_SOUND_LOON, LOON_SLOT_SECONDS, emitCrea
 import { nearestImage, wrapDelta } from '../../../../shared/wrap'
 import { joint, materials, randomStream, scenery, type Ground } from './sculpt'
 import { FaunaBatch } from './batch'
+import { thinParts } from '../thinParts'
 import { keepsake } from '../keepsakes'
 import { faunaDetail, faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
 import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
@@ -415,6 +416,8 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
   const group = joint(scene,'Sierra wildlife')
   freezeMatrix(group)
   const palette = keepsake('coat', () => materials(mobile))
+  // The stand-in compiles before the buck and otter are sculpted.
+  if (mobile) thinParts(palette.fur, 'stroke')
   partial.drop = () => { group.removeFromParent(); palette.dispose() }
   yield
   // Every sculpted part of every animal goes into one shared draw per material.
