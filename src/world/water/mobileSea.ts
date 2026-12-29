@@ -39,13 +39,14 @@ import { waterOpticalLook } from '../../../shared/previewParams'
 import { cutCockpit } from './vehicleCutout'
 import { songLight } from '../creatures/seaFauna/songRings'
 import { ICE_WAVE_BLEND } from '../terrain/alpineIce'
-import { enableF16, useShaderF16 } from '../../core/shaderF16'
+import { enableF16, nineDigits, useShaderF16 } from '../../core/shaderF16'
 import type { WaterMode, WaterSurface, WaveSource } from './surface'
 import { calmLakeOptics, clearLakeOptics } from './calmOptics'
 import { MOBILE_CAPILLARY_OCTAVES, capillarySlope, waterCapillary } from './capillary'
 import { createCanopyBed } from './canopyBed'
 import { undersideRippleSlope, undersideShade } from './underside'
-import { caveSkyAccess } from '../terrain/caves/skyAccessNodes'
+import { caveMinimumRadiance, caveSkyAccess } from '../terrain/caves/skyAccessNodes'
+import { CAVE_MIN_EDGE } from '../terrain/caves/skyAccessParams'
 import { flashSwitches } from '../../core/flashSwitches'
 import {
   LEAN_AA_MAX, LEAN_MOBILE_WIND_ANISO, LEAN_SOLAR_VARIANCE, LEAN_SPEC_CAP, LEAN_SUN_WGSL_BODY,
@@ -435,10 +436,10 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
 
   const longCount = CHOP.findIndex(([length]) => length < RIPPLE_LENGTH)
   const longEnd = longCount >= 0 ? longCount : CHOP.length
-  const chopGeomArr = array(CHOP.slice(0, longEnd).map(([length, offset]) => vec4(length, (Math.PI * 2) / length, Math.cos(offset), Math.sin(offset)))).toConst() as N
+  const chopGeomArr = array(CHOP.slice(0, longEnd).map(([length, offset]) => vec4(length, nineDigits((Math.PI * 2) / length), nineDigits(Math.cos(offset)), nineDigits(Math.sin(offset))))).toConst() as N
   const chopParamArr = array(CHOP.slice(0, longEnd).map(([length, , steepness], i) => {
     const bend = Math.sqrt(CHOP[0][0] / length)
-    return vec4(steepness, WARP[i][0] * bend, WARP[i][1] * bend, 0)
+    return vec4(steepness, nineDigits(WARP[i][0] * bend), nineDigits(WARP[i][1] * bend), 0)
   })).toConst() as N
   const zeroVec2 = vec2(0, 0)
   const capillaryGainU = uniform(waterCapillary.value).setGroup(renderGroup).onRenderUpdate(() => Number(waterCapillary.value))
@@ -461,7 +462,7 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
     const invFootprint = inverseSqrt(footprintSq).toConst()
     const footprint = footprintSq.mul(invFootprint).toConst()
     const fpGone = footprint.mul(FOOTPRINT_GONE).toConst()
-    const invFpSpan = invFootprint.mul(1 / (FOOTPRINT_WHOLE - FOOTPRINT_GONE)).toConst()
+    const invFpSpan = invFootprint.mul(nineDigits(1 / (FOOTPRINT_WHOLE - FOOTPRINT_GONE))).toConst()
     const resolved = (length: THREE.Node<'float'> | number): THREE.Node<'float'> =>
       hermite(typeof length === 'number' ? float(length) : length, fpGone, invFpSpan)
 
@@ -784,7 +785,7 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
       const lakeBody = calm ? calm.body(aboveCol, depth, foam) : aboveCol
       const bodyWithGravel = calm && glacialGravel ? calm.gravel(lakeBody, p.xz, depth, path, viewDir, dist, foam, glacialGravel)
         : clearLook ? clearLook.gravel(lakeBody, p.xz, depth, path, viewDir, dist, foam) : aboveCol
-      const diffuse = bodyWithGravel.mul(sunLightCol.mul(NdotL.mul(1 / Math.PI)).add(ambientSky)).mul(float(1).sub(fresnel))
+      const diffuse = bodyWithGravel.mul(sunLightCol.mul(NdotL.mul(nineDigits(1 / Math.PI))).add(ambientSky)).mul(float(1).sub(fresnel))
       const dayAt = uniformTerms.w
       // Add only resolved fine slopes to the existing swell normal. As with the cube
       // reflection, that variance now lives in the normal instead of the GGX roughness.
@@ -867,7 +868,10 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
         // A lead is a hole in the open sea's ice: there is no roof over it and no air beaten into it.
         const skyOpen: THREE.Node<'float'> = lead ? float(1) : caveSkyAccess(p, 1).toConst()
         const shine = envSpec.mul(fresnel).add(glint).mul(skyOpen).toConst()
-        const body = (lead ? diffuse : diffuse.add(aerationLight(foam, current, liquidDaylightNode))).mul(skyOpen).toConst()
+        // Water deep in a cave never goes black: the rock's least light (light.caveMinimum, #1555) is its floor, lower at a flat view as on
+        // the rock, so that its edge still shows. A floor and not an addition, which greyed the water by day. Keep it this short: Fire's
+        // sea is close to the longest text a phone may get (mobile-cave-water-716.test.ts).
+        const body = (lead ? diffuse.mul(skyOpen) : max(caveMinimumRadiance.mul(mix(CAVE_MIN_EDGE, 1, grazingHere).mul(skyOpen.oneMinus())), diffuse.add(aerationLight(foam, current, liquidDaylightNode)).mul(skyOpen))).toConst()
         const foamOp = foam.mul(0.9).toConst()
         const opticalGrazing = clearLook ? clearLook.grazing(grazingHere, upNormal, viewDir) : grazingHere
         const waterOp = callWaterOpacity(float(0), foamOp, path, extinction, opticalGrazing)

@@ -64,7 +64,8 @@ import {
   rotateWindCov, slopeAaCovariance, windFoamStreakCoord,
 } from './leanGlitter'
 import { daylightAt } from '../sky/terminatorNodes'
-import { caveSkyAccess } from '../terrain/caves/skyAccessNodes'
+import { caveInside, caveMinimumRadiance, caveSkyAccess } from '../terrain/caves/skyAccessNodes'
+import { CAVE_MIN_EDGE } from '../terrain/caves/skyAccessParams'
 export { buildBedTexture, type WaterBed } from './bed'
 import { fogLayersOf } from '../weather/fog'
 import { airTo, applyAir } from '../weather/atmosphere'
@@ -2173,7 +2174,17 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
       return model
     } as typeof material.setupLightingModel
   }
-  material.emissiveNode = select(faceDirection.greaterThan(0), aboveLight.mul(caveSkyAccess(positionWorld)), below)
+  // The open sky this water sees, read once before its light is worked out and used twice.
+  const skyOpen = property('float', 'waterSkyOpen') as N
+  material.emissiveNode = select(faceDirection.greaterThan(0), aboveLight.mul(skyOpen), below)
+  // Water deep in a cave never goes black: the rock's least light (light.caveMinimum, #1555) is the floor of its finished light. Not an
+  // addition, which greyed the water by day. Nothing in the open, nor for the side seen from below.
+  const finishedLight = material.setupLighting
+  material.setupLighting = function caveFlooredLighting(this: THREE.NodeMaterial, builder) {
+    skyOpen.assign(caveSkyAccess(positionWorld))
+    const light = vec3(finishedLight.call(this, builder) as N)
+    return max(light, caveMinimumRadiance.mul(mix(CAVE_MIN_EDGE, 1, grazingHere).mul(caveInside(skyOpen)).mul(max(faceDirection, 0))))
+  }
   // The captured hull and sky already took the water column's extinction. Only the
   // interface contributes here; beyond the critical angle none of the captured sky transmits.
   // The underside only exists for a camera in the water; from above it would be the far sea
