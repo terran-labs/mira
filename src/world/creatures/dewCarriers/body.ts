@@ -64,9 +64,8 @@ function arm(frame: T.Group, chest: T.Group, shell: T.Group, side: number) {
   const goal = { at:V(), turn:new T.Quaternion(), pole:V(.83,-.67,side*.98), pad }
   const origin = V(), folded = new T.Quaternion().setFromAxisAngle(V(0,0,1),-1.91)
   const lap = V()
-  // The heel of the palm is a quarter turn below the fingertip.
-  // Lay it on the broad middle rib with the fingers angled clear.
-  const belly = shellContact(side,-1,.24)
+  // Aim for a vertex on both close meshes with the fingers angled clear.
+  const belly = shellContact(side,-1,Math.PI/8)
   const open = new T.Quaternion().setFromAxisAngle(V(1,0,0),side*.42)
   const grip = shellContact(side,0,.253)
   grip.z += side*.055
