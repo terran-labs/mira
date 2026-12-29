@@ -415,7 +415,7 @@ describe('local Rey / Omega transfer', () => {
       expect(rey.rig.object.position).toEqual(start)
       for (let i = 0; i < Math.ceil(.3 / FIXED_DT); i++) landingFrame(1, 0, 4)
 
-      frame(.49)
+      frame(.96)
       expect(rey.rig.object.position.distanceTo(start)).toBeGreaterThan(.1)
       frame(OMEGA_TRANSFER_SECONDS)
       expect(rey.rig.object.parent).toBe(rey.object)

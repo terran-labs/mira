@@ -482,7 +482,7 @@ export class OmegaTransfer {
       for (const { joint, rotation } of this.joints) joint.quaternion.slerp(rotation, rest)
     }
     const holdSill = ease(time, .98, 1.25) * (1 - seated)
-    rig.syncPose(dt, this.capeGather, this.tailDeflection, -look, Math.max(exterior, seated, holdSill * .65), this.tailLift, seated)
+    rig.syncPose(dt, this.capeGather, this.tailDeflection, -look, Math.max(exterior, seated, holdSill * .65), this.tailLift)
   }
 
   private target(from: Point, to: Point, blend: number, lift = 0): void {
@@ -508,7 +508,7 @@ export class OmegaTransfer {
     if (plant) {
       const { x, z } = this.point
       const ground = dryGround(this.terrain, x, z)
-      if (Number.isFinite(ground)) this.point.y += Math.max(0, ground - this.point.y) + (from === to ? Math.min(0, ground - this.point.y) : 0)
+      if (Number.isFinite(ground)) this.point.y = from === to ? ground : Math.max(ground, this.point.y)
       const normal = this.terrain.normalAt?.(x, z, this.normal) ?? UP
       if (normal.y > .7) {
         this.soleOffset.copy(UP).applyQuaternion(this.bootRotation)
