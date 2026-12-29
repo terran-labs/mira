@@ -28,6 +28,9 @@ const paints = {
   copper: finish(0xe07537, .39, .49),
   window: finish(0x163343, .16, .57, 0x092433),
   warm: finish(0xffd9a0, .35, .12, 0xffb764, 3),
+  paving: finish(0xb3bcc3, .62, .18, 0xb3bcc3, .038),
+  joint: finish(0x74696a, .78, .12),
+  edgeLight: finish(0xffc57a, .35, .12, 0xffc57a, 2),
   ice: finish(0xb6f4ff, .29, .1, 0x76eaff, 3),
 }
 type Paint = keyof typeof paints

@@ -29,6 +29,24 @@ export function landingPad(m: Metalwork, detail: Detail, ground: Ground, side: n
   }
 }
 
+/** The pad by the town follows its light paving and inset guidance strip.
+ * Same disk and slope as the port, including the buried outer edge. */
+export function townLandingPad() {
+  const m = new Metalwork()
+  const angle = tau / 16
+  m.turn('paving', [[2.35, PAD_Y], [0, PAD_Y]], 32)
+  m.turn('joint', [[2.4, PAD_Y], [2.35, PAD_Y]], 32)
+  for (let i = 0; i < 16; i++) {
+    const a = angle * i, gap = .012
+    m.turn('paving', [[PAD_DECK, PAD_Y], [2.4, PAD_Y]], 2, a, angle - gap)
+    m.turn('joint', [[PAD_DECK, PAD_Y], [2.4, PAD_Y]], 1, a + angle - gap, gap)
+    m.turn('paving', [[PAD_EDGE, -PAD_BURY], [PAD_DECK, PAD_Y]], 2, a, angle - gap)
+    m.turn('joint', [[PAD_EDGE, -PAD_BURY], [PAD_DECK, PAD_Y]], 1, a + angle - gap, gap)
+    m.turn('edgeLight', [[5.24, PAD_Y + .012], [5.08, PAD_Y + .012]], 2, a + .02, angle - .052)
+  }
+  return m.mesh('Town landing pad')
+}
+
 /** Four fixed struts brace the belly. Five pairs of passenger windows
  * sit above the service belt, with a continuous pilot visor above them. */
 export function buildShuttle(detail: Detail) {
