@@ -158,7 +158,7 @@ const terrainModules = new Set<string>()
 function sharedTerrainWorker(): Plugin {
   const entry = resolve('src/world/terrain/terrainWorker.ts')
   const url = /new URL\(\s*['"][^'"]*\/terrainWorker\.ts['"],\s*import\.meta\.url\s*\)/g
-  let ref: string | undefined
+  let ref: string
   return {
     name: 'mira-shared-terrain-worker',
     apply: 'build',
@@ -185,6 +185,15 @@ function sharedTerrainWorker(): Plugin {
         for (const child of info.dynamicallyImportedIds) visit(child)
       }
       visit(entry)
+    },
+    generateBundle: {
+      order: 'post',
+      handler(_options, bundle) {
+        const workers = Object.keys(bundle).filter(name => /\/terrainWorker-[^/]+\.js$/.test(name))
+        if (workers.length !== 1 || workers[0] !== this.getFileName(ref)) {
+          this.error('Expected one shared terrain worker. Check the terrain worker URLs.')
+        }
+      },
     },
   }
 }
@@ -286,12 +295,8 @@ export default defineConfig({
       resolveDependencies: (_url, deps, { hostId }) => hostId.includes('terrainWorker-') ? [] : deps,
     },
     target: 'es2022', sourcemap: true,
-    // The startup code in several files along its third-party seams (three, then the other
-    // libraries, each under half a megabyte) and the game's own code, instead of one 2.8 MB
-    // file: the loading view's megabyte count is what the browser has received, and it can
-    // only count files that have finished. Same bytes, fetched in parallel (each preloaded by
-    // the entry). The game's code stays one file: split by size, its modules' circular imports
-    // ran in the wrong order.
+    // The loading bar counts files as they finish. Split libraries by size but keep
+    // the game's circular imports together within each entry and its shared groups.
     // Unified multi-page build (#476): index.html, lab.html, and vehicle-lab.html share
     // compiled Three.js and game chunks once instead of shipping duplicate copies under assets/lab/.
     // tools/boot-bytes.mjs enforces that zero Lab modules ever enter index.html's startup chunk set.
