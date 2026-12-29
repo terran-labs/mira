@@ -12,7 +12,8 @@ import type { HeightSampler } from '../../src/world/terrain/sampler'
 
 const line=Array.from({length:201},(_,i)=>({x:i*5,z:0}))
 const path=circuit(line)
-const lane=new Lane({...path,town:line[0],port:line[200],townStop:path.town,portStop:path.port,rocks:[]})
+const lane=new Lane({...path,town:line[0],townPad:{x:120,y:0,z:32},port:{...line[200],y:0},
+  townStop:path.town,portStop:path.port,rocks:[]})
 const fleet=(now=0)=>traffic(lane,2048,()=>0,now)
 const dt=1/60
 

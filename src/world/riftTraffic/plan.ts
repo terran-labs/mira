@@ -12,11 +12,13 @@ import { hasMarsOceans } from '../terrain/settings'
 import { materializationPointOf } from '../terrain/spawn'
 import type { TerrainOutcropping } from '../terrain/TerrainOutcroppings'
 import { destinations } from './sites'
+import { apron, surface, townLanding, type Pad } from './apron'
 import { canonical, distance, offset, routes, type Point } from './tracks'
 
 export interface TrafficPlan {
   town: Point
-  port: Point
+  port: Pad
+  townPad: Pad
   solar: Point
   points: Point[]
   portStop: number
@@ -89,7 +91,8 @@ function joinLanes(data: TerrainData, heights: Float32Array, road: Float32Array)
   }
 }
 
-function grade(data: TerrainData, ground: HeightSampler, path: Point[], protect: (x:number,z:number)=>boolean) {
+function grade(data: TerrainData, ground: HeightSampler, path: Point[], protect: (x:number,z:number)=>boolean,
+  port: ReturnType<typeof surface>, townPad: ReturnType<typeof surface>) {
   const points=path.map(p=>({...p,y:ground.heightAt(p.x,p.z)}))
   // The tallest lower bound and lowest upper bound from either direction
   // have the same grade limit. Their mean splits a hill into cut and fill.
@@ -115,6 +118,7 @@ function grade(data: TerrainData, ground: HeightSampler, path: Point[], protect:
     heights[i]=data.heights[i]+(heights[i]-data.heights[i])*weight
   }
   joinLanes(data,heights,roadDist)
+  if(!apron(data,heights,roadDist,port,protect)||!apron(data,heights,roadDist,townPad,protect))return false
   for(let i=0;i<heights.length;i++) {
     if(roadDist[i]>=64) continue
     const x=i%data.resolution*data.cell-data.size/2, z=Math.floor(i/data.resolution)*data.cell-data.size/2
@@ -168,6 +172,7 @@ export function planTraffic(data: TerrainData, sea: number): TrafficPlan | undef
   }
   const targets=destinations(data,ground,start,(x,z,r)=>blocked(x,z,r,true))
   if(!targets)return
+  const port=surface(data,targets.port,76)
   const seats=[start,...start.beside]
   function occupied(x:number,z:number,r:number) {
     if(wrapDistance(x,z,start.x,start.z,size)>96) return false
@@ -193,7 +198,12 @@ export function planTraffic(data: TerrainData, sea: number): TrafficPlan | undef
     if (!clear(meet.x,meet.z,8)) continue
     const route=routes(ground,meet,targets.town,targets.port,clear,ahead<0)
     if (!route) continue
-    if(!grade(data,ground,route.points,(x,z)=>occupied(x,z,6)||blocked(x,z,1)))continue
-    return {...targets,solar:canonical(route.solar,size),points:route.points,portStop:route.port,townStop:route.town,rocks}
+    const pad=townLanding(ground,targets.town,route.points,clearanceBlocked)
+    if(!pad||!grade(data,ground,route.points,(x,z)=>occupied(x,z,6)||blocked(x,z,1),port,pad))continue
+    return {town:targets.town,port:port.centre,townPad:pad.centre,solar:canonical(route.solar,size),
+      points:route.points,portStop:route.port,townStop:route.town,rocks}
+  }
+  function clearanceBlocked(x:number,z:number,r:number) {
+    return occupied(x,z,r+8)||blocked(x,z,r,true)
   }
 }
