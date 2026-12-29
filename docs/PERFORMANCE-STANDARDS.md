@@ -1196,7 +1196,9 @@ The method that produced section 1 and 2, and the one a new measurement is compa
   it. Visits through the lobby are counted twice, from the reveal and from the first frame that can
   be driven, and both must hold. The longest frame passes at 55 ms or less when it misses no more
   refreshes than the longest frame on mira.cc, or is at most 3 ms longer than it. Where mira.cc itself
-  is over 55 ms, it passes at no more than mira.cc plus 3 ms.
+  is over 55 ms, it passes at no more than mira.cc plus 3 ms. The longest frame is read, the same way
+  for every version, in the first three seconds after the reveal for visits by link, and from the
+  reveal to one second after the first frame that can be driven for visits through the lobby.
 - **A release** is measured paired against the one before (`ops/RELEASE-PERFORMANCE.md`:
   `tools/perf-baseline.mjs`, AB, BA, AB rounds, medians with the spread) and the table goes in
   the notes under Performance. A single run hours apart on the shared machine reflects its load,
