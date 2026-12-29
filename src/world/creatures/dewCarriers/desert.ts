@@ -118,12 +118,12 @@ function* gather(made: { drop:()=>void }, ctx: WorldFaunaContext): Generator<Sli
     // reconstruct the feet and solve the skeletons within sight.
     morningAt(site,size,shown,morning)
     const cars = worldVehicles()
-    group.update(shown,morning,dt,cars)
     detail.begin()
     const eye = camera.position, range = reach(), zoom = lodViewFactor(camera.fov)
     // A phone can hear the circle beyond the last visible shell.
     // Keep the sound independent of the camera's zoom and mesh range.
     circle.start = range ? circleStart(site,size,shown,morning) : -Infinity
+    group.update(shown,morning,dt,cars,circle.start)
     if (Number.isFinite(circle.start)) {
       circle.x = circle.y = circle.z = 0
       for (const m of group.line) {
@@ -146,7 +146,7 @@ function* gather(made: { drop:()=>void }, ctx: WorldFaunaContext): Generator<Sli
       if (!fan.root.visible) continue
       any = true
       fan.root.userData.level = detail.step(i,metric/m.scale,Math.max(0,dt),reaches)
-      poseFan(fan,drawn,m.path,shown,m.phase,m.raised,m.look,m.rest,m.lift)
+      poseFan(fan,drawn,m.path,shown,m.phase,m.raised,m.look,m.rest,m.lift,m.hands)
     }
     if (!any) return hide()
     visible = true

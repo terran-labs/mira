@@ -2,6 +2,7 @@ import { wrapDelta } from '../../../../shared/wrap'
 import type { WorldPerson } from '../../people'
 import { smooth, type Ground } from '../worldFauna/sculpt'
 import { ARRIVE, LEAVE, type Morning } from './day'
+import { playerHands, standing } from './drumming'
 import { COUNT, FOOT, type Dune } from './dune'
 import { NOTICE } from './guide'
 import type { Trace } from './motion'
@@ -31,7 +32,7 @@ function clearance(car: WorldPerson) {
 
 export function walkingLine(site: Dune, seed: number, size: number, ground: Ground) {
   const tracks = procession(site,seed)
-  let elapsed = 0, rate = 0, at = 0
+  let elapsed = 0, rate = 0, at = 0, downbeat = -Infinity
   const { dx,dz,hand=1 } = site
   const crestHeight = ground(site.x,site.z)
   // Compute a fixed detour once per parked hull. Apply it to every
@@ -75,6 +76,7 @@ export function walkingLine(site: Dune, seed: number, size: number, ground: Grou
   const line = tracks.map((track,i) => {
     const { crest,rest,scale,phase } = track
     const seat = (i*3 + (seed>>>0))%COUNT
+    const playing = playerHands(i)
     const length = rest-crest
     const start = i*.58 + phase*.4
     const end = start+length/speed+1
@@ -88,12 +90,12 @@ export function walkingLine(site: Dune, seed: number, size: number, ground: Grou
 
     function settle(time: number, since: number) {
       const quiet = (time+seat*18)%(COUNT*18)
-      return smooth(travel(since),87,94)*smooth(quiet,0,4)*(1-smooth(quiet,45,49))
+      return smooth(travel(since),87,94)*smooth(quiet,0,4)*(1-smooth(quiet,45,49))*(1-standing(i,time-downbeat))
     }
 
     let shiftX = 0, shiftZ = 0, vx = 0, vz = 0
     let parkedX = 0, parkedZ = 0, distance = NOTICE, turn = 0
-    const member = { x:0, y:0, z:0, angle:0, scale, phase, raised:0, look:0, lift:0, rest:0, path,
+    const member = { x:0, y:0, z:0, angle:0, scale, phase, raised:0, look:0, lift:0, rest:0, path, hands:playing.hands,
       update(dt: number, cars: readonly WorldPerson[]) {
         route(elapsed,member)
         const { x:baseX,z:baseZ } = member
@@ -149,6 +151,7 @@ export function walkingLine(site: Dune, seed: number, size: number, ground: Grou
         // Two or three neighbours take their weight off their feet.
         // Everybody rises before the first one turns for the climb.
         member.rest = settle(at,elapsed)
+        playing.play(at-downbeat)
         // The current route is already known. Only sample it again for
         // the earlier and later footprints requested by the rig.
         member.x = baseX+shiftX
@@ -167,7 +170,7 @@ export function walkingLine(site: Dune, seed: number, size: number, ground: Grou
           distance = d
           turn = max(-.85,min(.85,yaw))
         }
-        return distance
+        return playing.attention()>.5 ? NOTICE : distance
       },
       watch(rank: number, dt: number) {
         // Neighbours take turns watching for a few seconds. Room time
@@ -192,7 +195,8 @@ export function walkingLine(site: Dune, seed: number, size: number, ground: Grou
     return member
   })
   return { line,
-    update(now: number, morning: Morning, dt: number, cars: readonly WorldPerson[]) {
+    update(now: number, morning: Morning, dt: number, cars: readonly WorldPerson[], start = -Infinity) {
+      downbeat = start
       elapsed = morning.since
       rate = morning.rate
       at = now

@@ -1,5 +1,7 @@
 import * as T from 'three/webgpu'
 import { expect, it } from 'vitest'
+import { rate, strokes } from '../../src/audio/song/sevenDrops'
+import { walkingLine } from '../../src/world/creatures/dewCarriers/walk'
 import { slotsOf } from './skinSlots'
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { createFans } from '../../src/world/creatures/dewCarriers'
@@ -103,5 +105,48 @@ it('keeps each sole planted through a turn and both hands on the rising shell', 
     expect(travel).toBeGreaterThan(0)
     expect(gap).toBeLessThan(1e-5)
     expect(drift).toBeLessThan(1e-5)
+  } finally { set.dispose() }
+})
+
+it('lands each audible stroke with its own hand, including simultaneous strikes and late joins', () => {
+  const group = walkingLine({ x:10,z:0,dx:1,dz:0 },263,1024,ground)
+  const set = createFans(new T.Scene(),ground,true,263,1)
+  const fan = set.fans[0]
+  const coat = set.top.getObjectByName('Fan 1, near coat') as T.SkinnedMesh
+  const bones: readonly T.Object3D[] = coat.skeleton.bones
+  const indices = fan.arms.map(hand => {
+    const slot = bones.indexOf(hand.palm)
+    const verts = []
+    for (let i=0; i<coat.geometry.attributes.position.count; i++) {
+      if (slotsOf(coat,i,true).includes(slot)) verts.push(i)
+    }
+    return verts
+  })
+  const clock = { since:240,rate:0,hour:8 }
+  const start = 180, world = new T.Matrix4(), point = new T.Vector3()
+  const gap = { Palm:0, Rib:0, Tap:0 }
+  let clearance = Infinity
+  try {
+    for (const hit of strokes) {
+      const m = group.line[hit.player-1]
+      const side = hit.type==='Rib' ? 0 : 1
+      const hand = fan.arms[side]
+      for (const offset of [-.18, -.025, 0, .025]) {
+        const now = start+hit.start/rate+offset
+        group.update(now,clock,-1,[],start)
+        expect(m.rest).toBe(0)
+        poseFan(fan,ground,m.path,now,m.phase,m.raised,m.look,m.rest,m.lift,m.hands)
+        fan.root.updateMatrixWorld(true)
+        const placed = skinPlacer(coat,world)
+        const target = (hit.type==='Palm' ? hand.belly : hand.rest).clone().applyMatrix4(fan.shell.matrixWorld)
+        let nearest = Infinity
+        for (const i of indices[side]) nearest = Math.min(nearest,placed(i,point).distanceTo(target))
+        if (offset<-.025) clearance = Math.min(clearance,nearest)
+        else gap[hit.type] = Math.max(gap[hit.type],nearest)
+      }
+    }
+    console.log({ strokes:strokes.length, gap, clearance })
+    expect(clearance).toBeGreaterThan(.012)
+    expect(Math.max(...Object.values(gap))).toBeLessThan(.006)
   } finally { set.dispose() }
 })
