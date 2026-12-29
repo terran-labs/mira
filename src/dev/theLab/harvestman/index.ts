@@ -6,7 +6,12 @@ import { walkingStudy, bank, RADIUS, type Study } from './walk'
 export function ridge(ground = bank) {
   const surface = new T.PlaneGeometry(12, 10, 240, 40).rotateX(-Math.PI/2)
   const at = surface.getAttribute('position')
-  for (let i=0; i<at.count; i++) at.setY(i,ground(at.getX(i),at.getZ(i)))
+  // Let the edges fall beyond the camera without coarsening the crossing.
+  const spread = (v: number, edge: number) => v + Math.sign(v) * 14 * Math.max(0, Math.abs(v) - edge) ** 2
+  for (let i = 0; i < at.count; i++) {
+    const x = spread(at.getX(i), 5), z = spread(at.getZ(i), 4)
+    at.setXYZ(i, x, ground(x,z), z)
+  }
   surface.computeVertexNormals()
   const floor = new T.Mesh(surface,new T.MeshStandardMaterial({color:0xadb8b8, roughness:1}))
   floor.receiveShadow = true

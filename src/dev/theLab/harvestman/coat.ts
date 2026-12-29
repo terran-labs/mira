@@ -62,8 +62,8 @@ class Skin {
 // The ribs fade into a single soft face at the front and disappear under the saddle.
 function shellPoint(a: number, b: number, extra = 0) {
   const y = sin(b), side = cos(b), x = side * cos(a)
-  const ribs = cos(16 * a - 3 * y) * side * (1 - smooth(x, .76, .96)) * (1 - smooth(y, .02, .58))
-  const r = side * (1 + .015 * ribs + .055 * y + extra)
+  const ribs = cos(16 * a - 3.5 * y) * side * (1 - smooth(x, .76, .96)) * (1 - smooth(y, .02, .58))
+  const r = side * (1 + .02 * ribs + .055 * y + extra)
   return new T.Vector3(.318 * r * cos(a), .219 * y * (1 + extra), .247 * r * sin(a))
 }
 
@@ -71,10 +71,10 @@ function shell(skin: Skin, detail: Detail) {
   skin.oval([96, 48, 20][detail], [28, 16, 10][detail], (a, b) => {
     const y = sin(b), x = cos(a) * cos(b)
     const edge = y - x * .15 + .028 * cos(8 * a) * cos(b)
-    const ribs = cos(16 * a - 3 * y) * cos(b) * (1 - smooth(x, .76, .96))
-    const c = colour(0xffdfa1).lerp(colour(0xe39436), smooth(y, -.98, -.28))
+    const ribs = cos(16 * a - 3.5 * y) * cos(b) * (1 - smooth(x, .76, .96))
+    const c = colour(0xffe4ae).lerp(colour(0xf3a440), smooth(y, -.93, -.15))
       .lerp(colour(0xffbc4c), smooth(y, -.3, .34))
-      .multiplyScalar(1 + .12 * ribs)
+      .multiplyScalar(1.09 + .15 * ribs + .28 * smooth(-y, .02, .88))
     c.lerp(colour(0x9c983b), smooth(edge, .14, .44))
       .lerp(colour(0x506533), smooth(edge, .36, .68))
       .lerp(colour(0x83923e), smooth(edge, .66, 1))
@@ -102,6 +102,7 @@ function shell(skin: Skin, detail: Detail) {
     }
     seed(a + d * .066, b + .245, .022, .038, d * .01)
     seed(a + .20, b + .07, .023, .023, 0)
+    if (detail < 2) seed(a + .23, b + .44 + .1 * sin(j), .035, .023, 0)
   }
 }
 
@@ -111,23 +112,21 @@ function eyes(skin: Skin, detail: Detail) {
     const normal = new T.Vector3(1, .13, side * .31).normalize()
     const right = new T.Vector3().crossVectors(normal, new T.Vector3(0, 1, 0)).normalize()
     const up = new T.Vector3().crossVectors(right, normal)
-    function bead(centre: V, radius: number, depth: number, kind: 'rim' | 'eye' | 'light') {
+    function bead(centre: V, radius: number, depth: number, kind: 'eye' | 'light') {
       const sides = kind === 'light' ? [8,6,4][detail] : [20,12,8][detail]
       skin.oval(sides, Math.ceil(sides / 2), (a,b) => {
         const v = centre.clone().addScaledVector(normal, cos(b) * cos(a) * depth)
           .addScaledVector(right, cos(b) * sin(a) * radius).addScaledVector(up, sin(b) * radius)
         const c = kind === 'light' ? colour(0xfffcdf).multiplyScalar(1.5)
-          : kind === 'rim' ? colour(0xcd7927).lerp(colour(0xffc367), .5 + .5 * sin(b))
           : colour(0x20170f).lerp(colour(0x664119), smooth(-sin(b), .1, .94))
-            .lerp(colour(0x467084), smooth(sin(b), .22, .93))
+            .lerp(colour(0x3f626e), smooth(sin(b), .22, .93))
         return skin.point(v, c)
       })
     }
-    bead(at, .042, .009, 'rim')
-    const eye = at.clone().addScaledVector(normal, .007)
-    bead(eye, .029, .021, 'eye')
+    const eye = at.clone().addScaledVector(normal, .002)
+    bead(eye, .027, .022, 'eye')
     bead(eye.clone().addScaledVector(normal, .017).addScaledVector(up, .012).addScaledVector(right, .009),
-      .0056, .004, 'light')
+      .0052, .003, 'light')
   }
 }
 
@@ -140,7 +139,7 @@ interface Station {
   mix: number
 }
 
-/** A continuous tapered leg. The three cream rings at the knee follow a
+/** A continuous tapered leg. The cream rings at the knee follow a
  * rounded corner, sharing the turn between upper and lower bones. */
 function leg(skin: Skin, study: Study, i: number, frame: T.Matrix4, detail: Detail) {
   const bones = study.limbs[i], base = 1 + 3 * i
@@ -157,10 +156,10 @@ function leg(skin: Skin, study: Study, i: number, frame: T.Matrix4, detail: Deta
   const thigh = (u: number) => hip.clone().lerp(knee, u)
   const shin = (u: number) => knee.clone().lerp(toe, u)
   add(socket, .025, amber, 0)
-  add(hip.clone().addScaledVector(outward, -.009), .041, sun, 0, base, .12)
-  if (detail < 2) add(thigh(.022), .036, 0xf1b560, 0, base, .65)
+  add(hip.clone().addScaledVector(outward, -.009), .034, sun, 0, base, .12)
+  if (detail < 2) add(thigh(.022), .031, 0xf1b560, 0, base, .65)
   add(thigh(.057), .024, amber, base)
-  if (!detail) add(thigh(.39), .021, sun, base)
+  if (detail < 2) add(thigh(.39).add(new T.Vector3(0, .013, 0)), .021, sun, base)
   add(thigh(.86), .018, amber, base)
   add(thigh(.88), .02, milk, base)
   const start = thigh(.94), end = shin(.043)
@@ -176,7 +175,8 @@ function leg(skin: Skin, study: Study, i: number, frame: T.Matrix4, detail: Deta
   add(shin(.48), .015, amber, base + 1)
   add(shin(.70), .013, 0xba7423, base + 1)
   add(shin(.82), .012, green, base + 1)
-  add(shin(.968), .0095, green, base + 1)
+  add(shin(.962), .01, green, base + 1)
+  add(shin(.991), .008, 0x233629, base + 1, base + 2, .5)
   // The last point, not a cap below the ankle, lands on the sampled plane.
   add(toe, 0, 0x233629, base + 2)
 

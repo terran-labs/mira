@@ -12,9 +12,9 @@ export function lantern() {
   const study = walkingStudy(), object = new T.Group(), ground = ridge()
   object.add(ground, study.root)
   const target = new T.Vector3()
-  const whole = { yaw:.73, pitch:.23, lens:30, at:target, across:3.55 }
-  const face = { yaw:1.45, pitch:.15, lens:22, at:target, across:.71 }
-  const path = { yaw:.28, pitch:.23, lens:32, at:target, across:3.9 }
+  const whole = { yaw:1.02, pitch:.15, lens:30, at:target, across:3.55 }
+  const face = { yaw:Math.PI / 2, pitch:.14, lens:22, at:target, across:.71 }
+  const path = { yaw:.46, pitch:.17, lens:32, at:target, across:3.9 }
   const first = study.member.legs[0]
   const end = first.pre + first.move + first.post
   let mode = 'standing', level: Detail = 0, time = 0
@@ -33,7 +33,7 @@ export function lantern() {
   }
   at(0)
   return {
-    object, dry:true, radius:2.3, study, at, end,
+    object, dry:true, radius:4.9, study, at, end,
     get skin() { return skin },
     get view() { return mode === 'face' ? face : mode === 'crossing' ? path : whole },
     own(node: T.Object3D) { return node !== ground },
