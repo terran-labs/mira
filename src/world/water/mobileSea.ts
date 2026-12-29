@@ -793,7 +793,7 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
           sp: sunPathStrength, gl: glitter, pp: sunPathParams,
           sl: sunLowShare, op: opticalOn, da: dayAt, st: stream, ln: waterLeanActive,
         }
-        sunSpec = (resolvedGlint ? mobileSierraSunF16({ ...sunInputs, gn: glintNormal }) : mobileSeaSunF16(sunInputs)).toVar()
+        sunSpec = ((resolvedGlint ? mobileSierraSunF16({ ...sunInputs, gn: glintNormal }) : mobileSeaSunF16(sunInputs)) as N).toVar()
       } else {
         const sp = vec3(0).toVar()
         If(waterLeanActive.lessThan(0.5).and(sunDir.y.greaterThan(0.001)), () => {

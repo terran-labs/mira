@@ -77,9 +77,10 @@ export class WaterLightingModel extends THREE.PhysicalLightingModel {
       const irradiance = dotNL.mul(input.lightColor).toVar()
       const halfDir = input.lightDirection.add(positionViewDirection).normalize()
       const dotVH = positionViewDirection.dot(halfDir).clamp()
-      const F = F_Schlick({ f0: specularColor, f90: specularF90, dotVH })
+      const F = F_Schlick({ f0: specularColor, f90: specularF90, dotVH }) as DirectInput
       const diffuseContribution = diffuseColor.rgb.mul(metalness.oneMinus())
-      input.reflectedLight.directDiffuse.addAssign(irradiance.mul(BRDF_Lambert({ diffuseColor: diffuseContribution })).mul(F.oneMinus()))
+      const diffuseBRDF = BRDF_Lambert({ diffuseColor: diffuseContribution }) as DirectInput
+      input.reflectedLight.directDiffuse.addAssign(irradiance.mul(diffuseBRDF).mul(F.oneMinus()))
       If(this.leanActive.greaterThan(0.5), () => {
         input.reflectedLight.directSpecular.addAssign(this.leanSunSpec!)
       }).Else(() => {

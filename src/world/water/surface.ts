@@ -2022,13 +2022,13 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
       const foamMask = float(1).sub(foam.mul(0.85)).max(0)
       const sunGain = mix(float(0.25), float(1), sunPathStrength.clamp(0, 1)).mul(max(sunPathStrength, float(1)))
       const lakeMod = calm ? calm.glint(depth, lakeGust) : clearLook ? float(clearLook.glint) : float(1)
-      const mask = foamMask.mul(depthMask).mul(sunGain).mul(lakeMod).mul(landLit.mul(landLit)).mul(waterCloudLit).mul(caveSkyAccess(positionWorld))
+      const mask = foamMask.mul(depthMask).mul(sunGain).mul(lakeMod).mul(landLit.mul(landLit)).mul(waterCloudLit)
       const glintNormal = calm ? lakeNormal : surfaceNormal
       const glintSlope = vec2(glintNormal.x.negate(), glintNormal.z.negate()).div(max(glintNormal.y, float(0.05)))
       out.assign(leanSunSpecular({
         viewDir: toEye, sunDir, slope: glintSlope, cov: finalCov,
         sunCol: sunLightCol, mask, sunMax: sunPathParams.z, invSunMax: sunPathParams.w,
-      }))
+      }).mul(caveSkyAccess(positionWorld)))
     })
     return out
   })()

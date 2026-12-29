@@ -200,7 +200,7 @@ export interface LeanSunSpecInputs {
   sunDir: THREE.Node<'vec3'>
   slope: THREE.Node<'vec2'>
   cov: THREE.Node<'vec3'>
-  sunCol: THREE.Node<'vec3'>
+  sunCol: THREE.Node<'vec3'> | THREE.Node<'color'>
   mask: THREE.Node<'float'>
   sunMax: THREE.Node<'float'>
   invSunMax: THREE.Node<'float'>
@@ -222,7 +222,7 @@ export function leanSunSpecular(p: LeanSunSpecInputs): THREE.Node<'vec3'> {
       })
     }
     return leanSunSpecTsl(p.viewDir, p.sunDir, p.slope, p.cov, p.sunCol, p.mask, p.sunMax, p.invSunMax, capNode)
-  })()
+  })() as unknown as THREE.Node<'vec3'>
 }
 
 /**
@@ -278,7 +278,7 @@ export function leanReflectionNormal(
       return leanReflectTiltF16({ normal, viewDir, cov, strength })
     }
     return leanReflectTiltTsl(normal, viewDir, cov, strength)
-  })()
+  })() as unknown as THREE.Node<'vec3'>
 }
 
 /**
