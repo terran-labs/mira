@@ -1,8 +1,9 @@
 import * as T from 'three/webgpu'
+import { float, materialColor, materialNormal, materialRoughness, mix as blend, normalViewGeometry, uv, vec3 } from 'three/tsl'
 import type { SliceStep } from '../../../core/sliced'
 import type { FreshwaterLook } from './freshwater'
 import { fixed, strand, growFrom, type Link } from './skin'
-import { color, joint, mix, sides, smooth, Sculpt, type Coat, type Socket } from './sculpt'
+import { color, joint, materials, mix, sides, smooth, Sculpt, type Coat, type Socket } from './sculpt'
 
 const V = T.Vector3
 
@@ -243,6 +244,31 @@ export function* divingLoonSteps(ctx: Coat, root: T.Group): Generator<SliceStep,
 const olive = color(0x293a32), amber = color(0xfac851), slate = color(0x202f28)
 const rim = color(0xd95124), moss = color(0x526149)
 
+// The eye draw disappears at middle distance. Keep horn and skin on the same
+// draw at every distance, using the texture coordinates the turtle doesn't need.
+// A negative U outside the lofts' seam allowance marks a smooth surface.
+export const TURTLE_U = -8
+function smoothSurface(roughness: number) {
+  return (surface: T.BufferGeometry) => {
+    const st = surface.attributes.uv
+    for (let i = 0; i < st.count; i++) st.setXY(i, TURTLE_U, roughness)
+  }
+}
+
+/** Set up the Alpine coat before the stand-in draws, even on a return visit
+ * that reuses the fitted skins and never calls the turtle builder. */
+export function alpineMaterials(mobile: boolean) {
+  const palette = materials(mobile)
+  const { fur } = palette
+  const st = uv(), turtle = float(st.x.lessThan(TURTLE_U + .5))
+  // Preserve the average tint of the old coat under the painted stripes and
+  // seams. Three multiplies this by the vertex paint after the colour node.
+  fur.colorNode = blend(materialColor.rgb, vec3(.68, .69, .715), turtle)
+  fur.roughnessNode = blend(materialRoughness, st.y, turtle)
+  if (fur.bumpMap) fur.normalNode = blend(materialNormal, normalViewGeometry, turtle)
+  return palette
+}
+
 /** The painted turtle has a rigid carapace and plastron. Its long S-shaped neck,
  * limbs and tail are a single pliable skin inside that bridge. */
 export function* pondTurtleSteps(ctx: Coat, root: T.Group, scale = 1): Generator<SliceStep,Drive> {
@@ -293,7 +319,7 @@ export function* pondTurtleSteps(ctx: Coat, root: T.Group, scale = 1): Generator
   yield
   sheath.loft([[0,.001,0,.06,.045],[0,.006,0,.112,.079],[0,.019,0,.132,.09],[0,.044,0,.141,.098]],
     (p,top)=>mix(color(0x77432a),color(0xe9a747),.5+.35*Math.abs(top)),{rings:15,nearRings:20,farRings:10,steps:1})
-  yield* sheath.finishSteps()
+  yield* sheath.finishSteps(false, smoothSurface(.39))
 
   const sockets = [1,-1].flatMap(end=>sides.map(s=>({
     at:new V(.084*end,.022,.072*s),way:new V(.28*end,-.23,s),
@@ -332,7 +358,7 @@ export function* pondTurtleSteps(ctx: Coat, root: T.Group, scale = 1): Generator
     flesh.over(fixed(root,head))
     flesh.loft([[.216,.035,.028*s,.0016],[.232,.035,.03*s,.0032],[.249,.035,.027*s,.0026],[.267,.034,.018*s,.0013]],amber,{rings:5,steps:1,near:'only'})
   }
-  yield* face.finishSteps()
+  yield* face.finishSteps(false, smoothSurface(ctx.palette.polished.roughness))
   const claw = color(0xf4ce73)
   const limbs: { s: number; fore: boolean; shoulder: T.Group; elbow: T.Group; wrist: T.Group }[] = []
   for(const socket of sockets){
@@ -367,7 +393,7 @@ export function* pondTurtleSteps(ctx: Coat, root: T.Group, scale = 1): Generator
     limbs.push({s,fore,shoulder,elbow,wrist})
     yield
   }
-  yield* flesh.finishSteps()
+  yield* flesh.finishSteps(false, smoothSurface(.56))
   return (t,look)=>{
     const rest=look.rest, paddle=1-rest
     const stretch=span(((t%52)+52)%52,6,10,17,21)*rest

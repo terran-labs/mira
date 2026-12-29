@@ -44,7 +44,8 @@ import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMar
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { CREATURE_SOUND_HOOVES, CREATURE_SOUND_LOON, LOON_SLOT_SECONDS, emitCreatureSound, loonCalls } from '../../creatureSounds'
 import { nearestImage, wrapDelta } from '../../../../shared/wrap'
-import { joint, materials, randomStream, scenery, type Ground } from './sculpt'
+import { joint, randomStream, scenery, type Ground } from './sculpt'
+import { alpineMaterials } from './lakeSkins'
 import { FaunaBatch } from './batch'
 import { keepsake } from '../keepsakes'
 import { faunaDetail, faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
@@ -414,7 +415,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
   const seed = worldSeed.value
   const group = joint(scene,'Sierra wildlife')
   freezeMatrix(group)
-  const palette = keepsake('coat', () => materials(mobile))
+  const palette = keepsake('coat', () => alpineMaterials(mobile))
   partial.drop = () => { group.removeFromParent(); palette.dispose() }
   yield
   // Every sculpted part of every animal goes into one shared draw per material.
