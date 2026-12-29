@@ -189,6 +189,15 @@ it('warms the band together after play except when a link opens on it', () => {
         if (meet) { expect(pending).toHaveLength(0); continue }
         expect(pending).toHaveLength(1)
         expect(requests(pending[0].meshes)).toEqual(names)
+        // Another actor shares this buffer after the first upload. A
+        // Uint16 bone attribute would change the WebGPU graph key then.
+        const geckoSkin = (m:T.Object3D) => {
+          if (m instanceof T.SkinnedMesh && !Array.isArray(m.material) && names.has(m.material.name)) {
+            expect(m.geometry.getAttribute('skinIndex').array).toBeInstanceOf(Uint32Array)
+          }
+        }
+        pending[0].meshes.forEach(geckoSkin)
+        scene.traverse(geckoSkin)
         expect(visible()).toEqual(new Set())
         pending[0].ready()
         band.update(.016,stage.site,true)

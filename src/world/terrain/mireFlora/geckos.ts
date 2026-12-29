@@ -137,7 +137,16 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
   scene.add(top)
   // The same small cast wears each visible circle and the nearby climbing paths.
   const cast: ReturnType<typeof sculptGecko> extends Generator<unknown,infer Actor> ? Actor[] : never = []
-  const firstSkin: T.SkinnedMesh[] = []
+  // On upload WebGPU widens bone indices to 32 bits. With a shared coat
+  // the next dancer would then need a different graph in plain sight.
+  // Choose the final layout once per geometry, including the stand-in.
+  function matchSkinLayout(mesh: T.Mesh) {
+    if (game?.backend !== 'webgpu') return
+    const slots = mesh.geometry.getAttribute('skinIndex')
+    if (slots?.array instanceof Uint16Array) {
+      mesh.geometry.setAttribute('skinIndex',new T.Uint32BufferAttribute(slots.array,slots.itemSize))
+    }
+  }
   let under = sites[0]
   const ground = (x: number,z: number) => under?.ground(x,z) ?? 0
   // Match the final skeleton's 24 matrices in both shader warm-ups.
@@ -172,9 +181,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
       if (!(mesh instanceof T.SkinnedMesh)) continue
       const actor = cast.find(a => mesh.skeleton.bones.some(b => b.id === a.hips.id))
       if (actor) {
-        // The stand-in shares pipelines, but the posed coat and eye layouts
-        // also need their own node graphs before this cast is revealed.
-        if (actor===cast[0] && hall) firstSkin.push(mesh)
+        matchSkinLayout(mesh)
         mesh.userData.geckoVoice = actor.root.userData.voice
         mesh.userData.geckoRoot = actor.root.userData
       }
@@ -352,7 +359,10 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
   let cancelWarm: (() => void) | undefined
   function* bandMeshes(matrix: T.Matrix4, camera: T.Camera) {
     yield moss.warm(matrix)
-    yield* batch.warmMeshes(camera)
+    for (const mesh of batch.warmMeshes(camera)) {
+      matchSkinLayout(mesh)
+      yield mesh
+    }
     yield toes.mesh
   }
   // These discs belong to this grove. Fade their original vertex alpha,
@@ -415,9 +425,9 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
       venue?.beforeFrame()
       if (!compiled) {
         wildlife.fields?.finishWarm()
-        if (!cancelWarm && game?.worldInView && (!hall || bodies.done)) {
+        if (!cancelWarm && game?.worldInView) {
           const matrix = new T.Matrix4().makeScale(.001,.001,.001)
-          cancelWarm = game.warmHiddenMeshes([...bandMeshes(matrix,game.camera),...firstSkin], () => { compiled = true })
+          cancelWarm = game.warmHiddenMeshes([...bandMeshes(matrix,game.camera)], () => { compiled = true })
         }
         return
       }
