@@ -36,7 +36,7 @@ export const HOLE_FLAG = 2 ** 22
 export const HOLE_SINK = 40
 interface PackedClipmap { rgba: Float32Array; relief: number; cells: ReturnType<typeof insetHoleCells> | null }
 
-// The lights and the rock cover read the same normal. Fit it across the
+// Fit the normal used for lighting across the
 // whole bank beside a deep cut, including the lip just beyond the excavation.
 // Run before adding the micro and inset bits. Welded vertices, flat ledges
 // and the road itself have no smoothing flag inside the road exclusion.
@@ -68,6 +68,33 @@ function shadeCuts(data: TerrainData, rgba: Float32Array, cuts: Uint32Array) {
     const half = (NORMAL_RANGE - 1) / 2
     const scale = half / (Math.abs(dx) + 128 * data.cell + Math.abs(dz))
     rgba[4 * k + 3] = SMOOTH_FLAG + Math.round(half + dx * scale) + NORMAL_RANGE * Math.round(half + dz * scale)
+  }
+}
+
+// A diagonal cut can have level triangles halfway up its face. Grow the
+// exposed bed from the excavated floor, independent of the lighting normals.
+// Treeless Rift uses the spare canopy fraction. Leave road steps untouched.
+function packCutCover(data: TerrainData, rgba: Float32Array, cuts: Uint32Array) {
+  const { heights, resolution: row, roadDist, cell } = data
+  const n = row - 1
+  const ease = (x: number) => x * x * (3 - 2 * x)
+  const reach = Math.ceil(28 / cell)
+  const kernel = []
+  for (let dz = -reach; dz <= reach; dz++) for (let dx = -reach; dx <= reach; dx++) {
+    const d = Math.hypot(dx, dz) * cell
+    if (d < 28) kernel.push({ dx, dz, weight: CANOPY_SCALE * ease(Math.min(1, (28 - d) / 6)) })
+  }
+  for (const k of cuts) {
+    if (roadDist[k] > 4) continue
+    const x = k % row, z = Math.floor(k / row)
+    for (const { dx, dz, weight } of kernel) {
+      const i = (x + dx + n) % n, j = (z + dz + n) % n
+      const b = 4 * (i + j * n) + 2
+      const rise = heights[i + j * row] - heights[k]
+      if (rise <= -2) continue
+      const fraction = rise >= 0 ? weight : weight * ease(1 + rise / 2)
+      rgba[b] = Math.max(rgba[b], Math.floor(rgba[b]) + fraction)
+    }
   }
 }
 
@@ -349,7 +376,10 @@ function* packClipmapSteps(data: TerrainData, cavity: boolean, holes: boolean): 
   for (let i = n * row, end = heights.length; i < end; i++) {
     if (heights[i] > top) top = heights[i]
   }
-  if (data.riftTraffic?.deepCuts?.length) shadeCuts(data, rgba, data.riftTraffic.deepCuts)
+  if (data.riftTraffic?.deepCuts?.length) {
+    shadeCuts(data, rgba, data.riftTraffic.deepCuts)
+    if (!canopy) packCutCover(data, rgba, data.riftTraffic.deepCuts)
+  }
   for (let i = 0, k = 3, len = excluded.length; i < len; i++, k += 4) if (!excluded[i]) rgba[k] += MICRO_FLAG
   yield
   const cells = holes ? insetHoleCells(data) : null
@@ -370,7 +400,7 @@ function* packClipmapSteps(data: TerrainData, cavity: boolean, holes: boolean): 
  * |----|-----------------------------------------------------|-----------------------------------|
  * | R  | height (metres, a plain float)                      |                                   |
  * | G  | cavity code (cavity.ts; 0 with `cavity` off)        | volcanic rock mask × 0.5          |
- * | B  | road distance × 16 (1/16 m steps, capped at 64 m)   | forest canopy × 0.999 (canopyCover.ts; 0 on treeless worlds) |
+ * | B  | road distance × 16 (1/16 m steps, capped at 64 m)   | forest canopy or exposed Rift cut × 0.999 |
  * | A  | octahedral normal nx + 1024·nz (below 2^20), smooth 2^20, micro 2^21, hole level 2^22 and 2^23 (0 to 3); no spare bit | none |
  *
  * Every packed channel is decoded per triangle corner before interpolation. With `cavity` the
@@ -422,7 +452,7 @@ const unpackNormal = (bits: GroundNode) => {
   const xz = vec2(lo, hi).mul(2 / (NORMAL_RANGE - 1)).sub(1).toVar()
   return vec3(xz.x, float(1).sub(xz.x.abs()).sub(xz.y.abs()).max(0), xz.y).normalize()
 }
-/** The forest canopy a packed texel carries as the fraction of its road distance (canopyCover.ts). */
+/** Forest canopy or Rift cut cover in the fractional part of the road channel. */
 const unpackCanopy = (p: GroundNode) => p.z.sub(p.z.floor()).mul(1 / CANOPY_SCALE)
 /** (volcanic share, occlusion, signed cavity) of one atlas texel, while the cavity bake is in it. */
 const unpackCavity = (p: GroundNode) => {
@@ -734,6 +764,8 @@ export class ClipmapField {
     const interpolateTri = (pCorner: GroundNode, pB: GroundNode, pC: GroundNode): GroundNode =>
       pCorner.mul(wCorner).add(pB.mul(wB)).add(pC.mul(wC))
     const sample = interpolateTri(corner, b, c).toVar()
+    const unpackRoad = (p: GroundNode) => p.z.floor().mul(1 / ROAD_STEPS)
+    const roadMetres = interpolateTri(unpackRoad(corner), unpackRoad(b), unpackRoad(c))
     // Unpack flags lazily inside their active LOD branches so outer clipmap rings skip smooth/micro
     // unpacking completely, and normal decoding only strips flags on the 3 active triangle corners.
     const unpackMicro = (p: GroundNode) => {
@@ -817,7 +849,7 @@ export class ClipmapField {
             const bicubicN: GroundNode = vec3(float(dSdx).negate(), float(1), float(dSdz).negate()).normalize()
             // Only Rift permits smoothing within 20 m. Retain the bank
             // normal there instead of reintroducing each triangle's slope.
-            const natural = hermite(sample.z, 14 * ROAD_STEPS, 1 / (5 * ROAD_STEPS))
+            const natural = hermite(roadMetres, 14, 1 / 5)
             n.assign(mix(n.normalize(), bicubicN, steep.mul(natural)))
           })
         })
@@ -897,9 +929,8 @@ export class ClipmapField {
     // stack instead of four separate stacks that each re-emit the triangle fetches.
     // B carries road distance in whole 1/16 m steps and the forest canopy as its fraction: take each
     // corner apart before interpolating, as with the cavity code (a mix of packed values means nothing).
-    const unpackRoad = (p: GroundNode) => p.z.floor().mul(1 / ROAD_STEPS)
     const clipAttrs = Fn(() => {
-      const out = vec4(sample.y, 1, 0, interpolateTri(unpackRoad(corner), unpackRoad(b), unpackRoad(c))).toVar()
+      const out = vec4(sample.y, 1, 0, roadMetres).toVar()
       If(this.cavity.greaterThan(0.5), () => {
         const cav = interpolateTri(unpackCavity(corner), unpackCavity(b), unpackCavity(c))
         out.xyz.assign(cav)
@@ -948,7 +979,7 @@ export class ClipmapField {
       cavity: clipAttrs.z,
       road: clipAttrs.w,
       /**
-       * Forest canopy over the ground, 0..1 on any forested world (0 when treeless). Its own
+       * Forest canopy over the ground or exposed rock on Rift, 0..1. Its own
        * varying, emitted only by a material that reads it, so treeless shaders keep lean slots.
        */
       canopy: Fn(() => interpolateTri(unpackCanopy(corner), unpackCanopy(b), unpackCanopy(c)))().toVarying('vClipCanopy'),

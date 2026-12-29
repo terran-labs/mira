@@ -2780,10 +2780,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   // The two swept lanes are 7.2 m apart. Keep the wind pattern outside
   // both lanes even where the colour of loose dust shows through the track.
   const marsLoose = smoothstep(3.9, 5.7, roadDist)
-  // Use the same broad slope for the light and the sandstone. The face
-  // derivative below only vetoes ripples, never chooses the rock colour.
-  const marsCut = smoothstep(0.024, 0.098, marsSurface.x.add(mid.mul(0.018)))
-    .mul(smoothstep(3.9, 5.7, roadDist)).mul(invHermite(roadDistVtx, 16, 1 / 8)).toVar()
+  // The grader exposes a continuous bed. Break up its foot with world
+  // noise, never with the slope of individual triangles on the bank.
+  const cutCover = float(clipmap?.canopy ?? 0).clamp(0, 1)
+  const marsCut = smoothstep(4.3, 6.1, roadDist.add(mid.clamp(-1, 1).mul(0.6))).mul(cutCover).toVar()
+  const exposedWall = (natural: GroundNode) => natural.mul(float(1).sub(cutCover)).add(marsCut)
   const makeMarsSignal = (curSnow: GroundNode | null, curRock: GroundNode, pavedNode: GroundNode): GroundNode => Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
     // An interpolated normal at a rim can point up on a steep triangle.
@@ -2794,7 +2795,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const notRoad = (curSnow ? float(1).sub(pavedNode).mul(float(1).sub(curSnow)) : float(1).sub(pavedNode)).toVar()
       const up = face.y.abs().div(face.length().max(1e-9))
       const flatW = invHermite(slope, MARS_RIPPLE_SLOPE_LO, 1 / (MARS_RIPPLE_SLOPE_HI - MARS_RIPPLE_SLOPE_LO))
-        .mul(smoothstep(0.95, 0.99, up)).mul(marsLoose).mul(notRoad).toVar()
+        .mul(smoothstep(0.95, 0.99, up)).mul(marsLoose).mul(notRoad).mul(float(1).sub(marsCut)).toVar()
       const warp = big.mul(0.75).add(mid.mul(0.35)).toVar()
       const across = pN.x.mul(MARS_CROSS[0]).add(pN.z.mul(MARS_CROSS[1])).toVar()
       const rippleH = float(0).toVar()
@@ -2829,8 +2830,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       })
       const sandPocket = marsSandDrift(across, surfaceNormal, big, mid, bakedCavity.max(0)).mul(flatW)
       // Exposed fractured dark basalt bedrock on steep crater walls, caldera rims, canyon scarps, and Mars buttes.
-      const wallMask = max(max(max(cliff, marsSurface.y), curRock.mul(0.88)).mul(notRoad), marsCut).toVar()
-      const basaltOutcrop = marsBasalt(marsBedPoint, big, mid, wallMask, curRock)
+      const wallMask = exposedWall(max(max(cliff, marsSurface.y), curRock.mul(0.88)).mul(notRoad)).toVar()
+      const basaltOutcrop = marsBasalt(marsBedPoint, big, mid, wallMask, mix(curRock, float(0), marsCut))
       out.assign(vec4(rippleH, crestTone, sandPocket, basaltOutcrop))
     })
     return out
@@ -3309,7 +3310,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const screeNoise = hermite(mid.mul(0.65).add(fine.mul(0.55)), -0.15, 1 / 0.75)
           out.assign(mix(out, basaltSandCol, talusBand.mul(screeNoise).mul(0.46)))
           // 3. Exposed Gale/Jezero layered sedimentary strata & angular fractured sandstone/basalt on walls & buttes.
-          const wall = max(max(max(cliff, marsSurface.y), withGeo ? curGeo.bed.z : float(0)).mul(notRoad), marsCut).toVar()
+          const wall = exposedWall(max(max(cliff, marsSurface.y), withGeo ? curGeo.bed.z : float(0)).mul(notRoad)).toVar()
+          // Strata tint the underlying soil, so replace the slope-selected
+          // sand under them as well as supplying the wall mask.
+          const bed = mix(color(MARS_COLORS.hematiteBed), color(MARS_COLORS.dustMantle), mid.mul(0.18).add(0.34))
+          out.assign(mix(out, bed, marsCut))
           marsWallColour(out, wall, camDist, { p: marsBedPoint, pN, big, mid, fine, ms, worldFoot, resolved })
         })
       }
@@ -3407,7 +3412,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           out.assign(ascentGraniteColour(out, stone))
         })
       }
-      if (clipmap?.canopy && !pbrAlpine && !(sierra && ascentStone && granitic)) {
+      if (clipmap?.canopy && !withMars && !pbrAlpine && !(sierra && ascentStone && granitic)) {
         // Core dappled forest-floor canopy shade on every forested planet (#762, zero extra
         // texture bindings: reads atlas channel B). Treeless worlds bake 0 and skip the branch.
         const can = float(clipmap.canopy).toVar()
@@ -3952,7 +3957,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           height.subAssign(groove.mul(0.025).mul(resolved(1.8)).mul(uDetail))
         }
         // Stepped sedimentary terrace ledges, vertical joints, and close-up fractured sandstone relief.
-        const wallRock = max(max(cliff, marsSurface.y), marsCut)
+        const wallRock = exposedWall(max(cliff, marsSurface.y))
         marsWallRelief(height, wallRock, dist, { p: marsBedPoint, pN, big, mid, fine, ms, worldFoot, resolved }, marsSurface.z)
       })
     }

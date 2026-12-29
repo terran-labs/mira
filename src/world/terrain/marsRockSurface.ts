@@ -90,6 +90,16 @@ export function marsRockGround(data: TerrainData, sampler: HeightSampler, blendW
   }
 }
 
+// The ice fraction is nonnegative. Reserve its sign for dry fragments
+// from a cut wall and strip the tag before dust, rime or drift reads it.
+export function packRockIce(ice: number, fallen: boolean): number {
+  return fallen ? -1 : ice
+}
+
+function unpackRockIce(packed: N) {
+  return { ice: packed.max(0), fallen: packed.lessThan(0).toFloat() }
+}
+
 /** Gives `mat` the wind-cut surface. Its meshes come from `pairForms`, with the instanced `marsGround` and `marsBend`. */
 export function dressWindRock(mat: THREE.MeshStandardNodeMaterial): void {
   mat.metalness = 0
@@ -130,12 +140,15 @@ export function dressWindRock(mat: THREE.MeshStandardNodeMaterial): void {
   const under = ground.x.add(ground.y.mul(local.x)).add(ground.z.mul(local.z))
     .add(bend.x.mul(local.x.mul(local.x).sub(local.z.mul(local.z)))).add(bend.y.mul(local.x).mul(local.z).mul(2))
   const clear = max(local.y.sub(under).toVarying('vMarsRockClear'), 0).toVar()
-  const ice = ground.w
+  const { ice, fallen } = unpackRockIce(ground.w)
   const lee = (normalWorld as N).x.mul(MARS_WIND[0]).add((normalWorld as N).z.mul(MARS_WIND[1])).toVar()
   const ragged = flute.sub(0.5).mul(0.5).add(broad.sub(0.5).mul(0.5)).add(grain.sub(0.5).mul(0.22)).toVar()
 
   const basalt = mix(color(0x40291d), color(0x715040), broad.mul(0.42).add(flute.mul(0.26)).add(grain.mul(0.32)))
-  const banded = mix(basalt, color(MARS_COLORS.hematiteBed), smoothstep(0.52, 0.88, strata).mul(0.3))
+  const band = smoothstep(0.52, 0.88, strata)
+  const iron = color(MARS_COLORS.hematiteBed)
+  const sandstone = mix(iron, color(MARS_COLORS.dustMantle), broad.mul(0.31).add(0.23))
+  const banded = mix(mix(basalt, iron, band.mul(0.3)), mix(sandstone, iron, band.mul(0.54)), fallen)
   // Pits and the troughs of the flutes see less sky.
   const stone = banded.mul(float(1).sub(pit.mul(0.45))).mul(smoothstep(0.1, 0.62, flute).mul(0.3).add(0.7))
 

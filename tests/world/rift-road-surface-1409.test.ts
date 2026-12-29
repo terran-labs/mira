@@ -4,6 +4,74 @@ import { roundedRutPoints } from '../../src/world/terrain/material'
 import type { TerrainData } from '../../src/world/terrain/generate'
 import { ROAD_WIDTH } from '../../src/world/terrain/roadConstants'
 import { RUT_HALF_TRACK } from '../../src/world/terrain/ruts'
+import { rockBatches } from '../../src/world/terrain/MarsRocks'
+import type { MarsRock } from '../../src/world/terrain/marsRockLayout'
+import { packRockIce } from '../../src/world/terrain/marsRockSurface'
+import { fallenRock } from '../../src/world/riftTraffic/talus'
+import { circuit } from '../../src/world/riftTraffic/tracks'
+import type { HeightSampler } from '../../src/world/terrain/sampler'
+import type { TrafficPlan } from '../../src/world/riftTraffic/plan'
+
+it('keeps the whole rock clear of both lanes and the turns when a cut crosses the seam', () => {
+  const path = circuit(Array.from({ length: 81 }, (_, i) => ({ x: 640 + 10 * i, z: 0 })))
+  const plan: TrafficPlan = {
+    points: path.points, townStop: path.town, portStop: path.port, solar: path.solar, rocks: [],
+    town: { x: 640, z: 0, y: 0, yaw: 0 }, townPad: { x: 768, z: 30, y: 0 }, port: { x: -608, z: 0, y: 0 },
+    deepCuts: Uint32Array.from({ length: 513 * 7 }, (_, i) => 513 * 253 + i),
+  }
+  const ground = {
+    data: { seed: 4, size: 2048, resolution: 513, cell: 4 },
+    heightAt: (_x: number, z: number) => Math.max(0, Math.abs(z) - 11),
+  } as HeightSampler
+  const fan = () => fallenRock(ground, plan, () => false)
+  const stones = fan()
+  expect(stones).toEqual(fan())
+  expect(stones.length).toBeGreaterThan(0)
+  expect(stones.length).toBeLessThanOrEqual(300)
+  for (const r of stones) {
+    const x = r.x < 0 ? r.x + 2048 : r.x
+    expect(x).toBeGreaterThan(800)
+    expect(x).toBeLessThan(1350)
+    expect(Math.abs(r.z) - Math.hypot(r.sx, r.sz) - 3.6).toBeGreaterThanOrEqual(4.5)
+    const base = ground.heightAt(r.x, r.z)
+    expect(r.y - 0.55 * r.sy).toBeLessThan(base)
+    expect(r.y + 0.82 * r.sy).toBeGreaterThan(base)
+  }
+})
+
+it('keeps the exposed bed across a tile seam without changing road distances or painting the valley below', () => {
+  const n = 32, row = n + 1
+  const roadDist = Float32Array.from({ length: row ** 2 }, (_, i) => Math.min(i % row, n - i % row) * 4)
+  const heights = roadDist.map((d, i) => d === 0 ? 10 : i % row < n / 2 ? 6 : 15 + (i % 3) * 8)
+  const data = { resolution: row, size: n * 4, cell: 4, heights, roadDist,
+    volcanic: new Float32Array(row ** 2), riftTraffic: {} } as TerrainData
+  const before = packClipmap(data)
+  data.riftTraffic!.deepCuts = Uint32Array.of(0)
+  const after = packClipmap(data)
+  for (let k = 2; k < after.length; k += 4) expect(Math.floor(after[k])).toBe(before[k])
+  for (const z of [n - 1, 0, 1]) {
+    const bank = after[4 * (n * z + n - 4) + 2]
+    expect(bank - Math.floor(bank)).toBeGreaterThan(0.99)
+    const valley = 4 * (n * z + 4) + 2
+    expect(after[valley]).toBe(before[valley])
+  }
+})
+
+it('adds fallen rocks only inside an existing draw without changing its bounds or the original instances', () => {
+  const r: MarsRock = { x: 32, z: 32, y: 0, footMinY: 0, radius: 1, sx: 1, sy: 1, sz: 1,
+    yaw: 0, pitch: 0, roll: 0, variant: 0, solid: true }
+  const nearby = Array.from({ length: 5 }, (_, i) => ({ ...r, fan: 0, x: 70, z: 25 + 3 * i }))
+  const original = [r]
+  const { rocks, blocks } = rockBatches(original, [
+    ...nearby, { ...r, fan: 0, variant: 1 }, { ...r, fan: 0, y: 80 }, { ...r, fan: 1, x: 60 },
+  ])
+  expect(original).toEqual([r])
+  expect(rocks).toEqual([r, ...nearby])
+  expect(blocks.size).toBe(1)
+  expect([...blocks.values()][0]).toEqual([expect.objectContaining({ low: 0, high: 1, indices: [0, 1, 2, 3, 4, 5] })])
+  expect(packRockIce(0.25, false)).toBe(0.25)
+  expect(packRockIce(0.25, true)).toBeLessThan(0)
+})
 
 it('keeps both painted wheel tracks inside the bend without moving the travel line or the seam ends', () => {
   const points = [{ x: 1016, y: 0, z: 0 }, { x: 1024, y: 0, z: 0 }, { x: 1032, y: 0, z: 4 }]

@@ -1122,7 +1122,9 @@ Beyond the packed strip and shoulder, steep banks can use the existing bicubic t
 Triangles under arrival seats retain their original smoothing, including across the map seam.
 The near-road exclusion for fine displacement stays in place.
 The grader retains the indices of deep cuts on Rift. The clipmap filters the normals there
-across five grid samples in each direction. Lighting and rock cover share that slope.
+across five grid samples in each direction for lighting. Rock cover follows the excavated
+floor and its height, using the canopy fraction of the road channel on treeless Rift.
+Up to 300 fallen stones fit inside existing rock draws and their culling bounds.
 The tracks use the existing road distance and close grain, with no extra texture or pass.
 
 The survey checks low floors first and ranks the two walls by their elevation. Among views within
