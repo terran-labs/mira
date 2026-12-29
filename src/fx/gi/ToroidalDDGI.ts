@@ -134,6 +134,7 @@ export interface DdgiWorldSource {
   readonly skyHorizon: readonly [number, number, number]
   readonly skyGround: readonly [number, number, number]
   heightAt(x: number, z: number): number
+  probeGroundAt?(x: number, y: number, z: number, surface: number): number
   liquidHeightAt?(x: number, z: number): number
   liquidKindAt?(x: number, z: number): 'lava' | 'water' | null
   readonly spaceBases?: readonly DdgiSpaceBaseProxy[]
@@ -530,7 +531,6 @@ export class ToroidalDDGI implements System {
   }
 
   private releaseCompute() {
-    ddgiGpuState.geometryReady = false
     this.build?.abort()
     this.build = undefined
     this.tracer?.dispose()
@@ -647,6 +647,9 @@ export class ToroidalDDGI implements System {
 
   /** Reset all probe grids and re-trigger fast camera-nearest warmup (e.g. after switching planets). */
   invalidateAll(): void {
+    // A scrolling BVH rebuild keeps the same world and its passage mask. Do not
+    // flash the outdoor sky back on while the next patch is being triangulated.
+    ddgiGpuState.geometryReady = false
     this.releaseCompute()
     for (const c of this.cascades) {
       c.anchorCell = null
@@ -984,7 +987,11 @@ export class ToroidalDDGI implements System {
     const gridX = c.anchor[0] + gx * sp
     const gridY = c.anchor[1] + gy * sp
     const gridZ = c.anchor[2] + gz * sp
-    const groundHere = src.heightAt(gridX, gridZ)
+    // The height field seals tunnels. Only the near triangle pass can see their walls.
+    const surface = src.heightAt(gridX, gridZ)
+    const groundHere = c.index === 0 && gridY + relocY < surface && src.probeGroundAt &&
+      (origins || this.hitBuffer) && this.tracer?.local.counts.caverns
+      ? src.probeGroundAt(gridX, gridY + relocY, gridZ, surface) : surface
     if (Number.isFinite(groundHere)) {
       const below = groundHere + 0.35 - (gridY + relocY)
       if (below > 0 && below <= maxReloc) {
@@ -1559,6 +1566,7 @@ export class ToroidalDDGI implements System {
 
   dispose(): void {
     this.disposed = true
+    ddgiGpuState.geometryReady = false
     this.releaseCompute()
     ddgiGpuState.global.x = 0
   }

@@ -167,6 +167,27 @@ describe('2-cascade toroidal DDGI math, budgets, and physical bounce (#1339)', (
     }
   })
 
+  it('keeps near probes in tunnel air active under a hill only with cave triangles', async () => {
+    for (const caverns of [0, 1]) {
+      const gi = new ToroidalDDGI()
+      const source = makeBaseSource({ heightAt: () => 100, probeGroundAt: () => 0 })
+      gi.step(0, 12, 0, source)
+      const near = gi.cascades[0]
+      const first = near.dirtyQueue[0] ?? near.rrCursor
+      const hits = Promise.resolve(new Float32Array(32 * 48 * 8))
+      Object.assign(gi, { tracer: {
+        x: 0, z: 0, local: { counts: { caverns } }, origins: new Float32Array(128),
+        trace: () => hits, dispose() {},
+      } })
+      gi.step(0, 12, 0, source)
+      await hits
+      gi.step(0, 12, 0, source, 0)
+      const state = ddgiGpuState.data[first * DDGI_PROBE_STRIDE_VEC4 * 4 + 3]
+      expect(state === DDGI_PROBE_STATE_INSIDE_SOLID).toBe(caverns === 0)
+      gi.dispose()
+    }
+  })
+
   it('discards delayed triangle hits when a planet changes during readback', async () => {
     const gi = new ToroidalDDGI()
     const source = makeBaseSource()

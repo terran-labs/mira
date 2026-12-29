@@ -609,6 +609,7 @@ async function main(): Promise<void> {
       sunDir: readonly [number, number, number]; sunColor: readonly [number, number, number]
       skyTop: readonly [number, number, number]; skyHorizon: readonly [number, number, number]; skyGround: readonly [number, number, number]
       heightAt: (x: number, z: number) => number
+      probeGroundAt?: DdgiWorldSource['probeGroundAt']
       liquidHeightAt?: (x: number, z: number) => number
       liquidKindAt?: (x: number, z: number) => 'lava' | 'water' | null
       spaceBases?: ReturnType<NonNullable<typeof terrain.ddgiSpaceBases>>
@@ -627,6 +628,7 @@ async function main(): Promise<void> {
       skyHorizon: ddgiSkyHoriz,
       skyGround: ddgiSkyGnd,
       heightAt: (x, z) => terrain.heightAt(x, z),
+      probeGroundAt: terrain.probeGroundAt?.bind(terrain),
       liquidHeightAt: terrain.liquidHeightAt ? (x, z) => terrain.liquidHeightAt!(x, z) : undefined,
       liquidKindAt: terrain.liquidKindAt ? (x, z) => terrain.liquidKindAt!(x, z) : undefined,
       spaceBases: undefined,

@@ -434,6 +434,18 @@ const inDimLight = (builder: NodeBuilder, light: N): N => followsDimLight(builde
  */
 export class TerminatorSunLight extends DirectionalLight {}
 
+// Wet rock can reflect the directional sun even with the environment removed.
+// Only trial materials supply a daylight mask. Starlight keeps its usual falloff.
+const caveSun = new WeakMap<object, N>()
+export function setCaveSunVisibility(material: object, visibility: N): void {
+  caveSun.set(material, visibility)
+}
+function caveKeyShare(builder: NodeBuilder, access: N): N {
+  const mask = builder.material && caveSun.get(builder.material)
+  const gpu = builder as NodeBuilder & { isAvailable(feature: string): boolean }
+  return mix(mask && gpu.isAvailable('storageBuffer') ? mask : float(1), access, keyIsSkyU)
+}
+
 /**
  * Ground draws its cracks and grain by tilting the normal, and three's light asks only that tilted normal. On a
  * wall turned away from the sun one edge of a crack leans back towards it, and shone (#1489). A material that
@@ -482,8 +494,7 @@ class TerminatorSunLightNode extends DirectionalLightNode {
     const plain = self.baseColorNode ?? self.colorNode
     const shadowed = self.colorNode !== plain
     if (!builder || (shadowed && self.shadowNode === null)) {
-      // The night's starlight key is sky light: caves darken it with depth (#715). The sun is untouched.
-      const keyed = builder ? base.lightColor.mul(mix(float(1), caveAccessHere(builder, litWorld(builder)), keyIsSkyU)) : base.lightColor
+      const keyed = builder ? base.lightColor.mul(caveKeyShare(builder, caveAccessHere(builder, litWorld(builder)))) : base.lightColor
       const share = builder ? sunOnWall(builder, this.viewDirNode) : null
       return { lightDirection: this.viewDirNode, lightColor: builder ? inDimLight(builder, share ? keyed.mul(share) : keyed) : keyed }
     }
@@ -522,8 +533,7 @@ class TerminatorSunLightNode extends DirectionalLightNode {
     const colour = Fn(() => {
       const out = vec3(plain).toVar()
       If(terminatorOn, () => { out.assign(lightFromSoftNear(terms.z, terms.y)) })
-      // The night's starlight key is sky light: caves darken it with depth (#715). The sun keeps its shadows.
-      return out.mul(mix(float(1), access, keyIsSkyU))
+      return out.mul(caveKeyShare(builder, access))
     })()
     const dirVar = direction.toVar()
     const onWall = sunOnWall(builder, dirVar)?.toVar() ?? null

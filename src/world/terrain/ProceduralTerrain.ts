@@ -40,7 +40,7 @@ import { GroundTiles, NotingSampler, changedGround, changedGroundSteps, movedSho
 import { LampCaves, type LampCave } from './caves/lampCave'
 import { LampIces, type LampIce } from './lampIce'
 import { createTerrainColliders, recenterTerrainColliders, reshapeTerrainColliders, terrainColliderSteps } from './collider'
-import { adoptRealHoleState, applyRealHoleOpenings, realHoleTrial, supportBelowAt } from './caves/realHoles'
+import { adoptRealHoleState, applyRealHoleOpenings, buriedInCaveRock, realHoleTrial, supportBelowAt } from './caves/realHoles'
 import { createSeaIceColliders, raiseSeaIceCollider, seaFrozen, seaLeadRevision, setSeaLeads, updateSeaLeadSlots } from './seaIce'
 import { LeadKeeper } from './leadKeeper'
 import { LEAD_WATER_EPS, NO_SEA_LEVEL, leadEdgeAt, leadWallTilesSteps, shelfGeometrySteps, iceTopAt, type LeadPlan, type WallTile } from './seaLeads'
@@ -2499,6 +2499,12 @@ export class ProceduralTerrain implements Terrain {
   /** See Terrain.supportBelow: on a real-hole trial world, a tunnel floor under its roof counts. */
   supportBelow(x: number, y: number, z: number): number {
     return supportBelowAt(this.data, x, y, z, this.heightAt(x, z)).y
+  }
+
+  probeGroundAt(x: number, y: number, z: number, surface: number): number {
+    const support = supportBelowAt(this.data, x, y, z, surface)
+    // The floor also lies below solid points above the vault. Check the carved volume.
+    return support.kind === 'cave' && !buriedInCaveRock(this.data, x, y, z, surface) ? support.y : surface
   }
 
   /** See Terrain.lampCave. */
