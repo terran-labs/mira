@@ -104,7 +104,7 @@ function checkTracks(world: RAPIER.World, route: P[], ground: Ground) {
 for (const seed of [102488,558900]) describe('Rift '+seed, () => {
   let terrain: ReturnType<typeof site>
   beforeAll(() => { terrain = site(seed) })
-  for (const look of ['glass','canyon','spokes'] as const) {
+  for (const look of ['glass','canyon','spokes','mix'] as const) {
     it(look+' has finite indexed meshes within the settlement budget', () => {
       const housingCounts = new Set<number>()
       for (const lod of ['near','middle','far'] as const) {
@@ -137,7 +137,7 @@ for (const seed of [102488,558900]) describe('Rift '+seed, () => {
         }
         expect(triangles).toBe(built.triangleCount)
         expect(triangles).toBeLessThanOrEqual(lod === 'near' ? 160000 : 60000)
-        expect(draws).toBeLessThanOrEqual(lod === 'near' ? 14 : 6)
+        expect(draws).toBe(2)
       }
       expect(housingCounts.size).toBe(1)
     })
@@ -147,7 +147,7 @@ for (const seed of [102488,558900]) describe('Rift '+seed, () => {
       expect(auditStructureClearance(built.plan)).toEqual([])
       expect(built.collider.vertices.every(Number.isFinite)).toBe(true)
       const paths = routes(built.plan,terrain.ground)
-      expect(paths.length).toBe(look === 'spokes' ? 4 : 3)
+      expect(paths.length).toBe(look === 'spokes' || look === 'mix' ? 4 : 3)
       for (const path of paths) for (const route of [path,[...path].reverse()]) {
         const h = harness(gravity,false)
         try {

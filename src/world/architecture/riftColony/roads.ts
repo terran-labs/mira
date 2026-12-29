@@ -63,13 +63,37 @@ export function spiralRoad() {
   return { climb: road(points), top: {x:u,y,z:v} }
 }
 
-export function colonyRoads(ground: Ground, spiral: boolean) {
+// Leave through the rear opening before turning. Mirror the approach and
+// climb together so the mast always stands on the side away from the rock.
+export function gardenRoad(side: number) {
+  const mast = { x: side*88, z: -39, height: 111 }
+  const points: Point[] = [[0,roadY,-15],[0,roadY,-36],[0,roadY,-52]]
+  const turn = 18, radius = 31
+  for (let i=1;i<=10;i++) {
+    const a = Math.PI*i/20
+    points.push([side*turn*(1-Math.cos(a)),roadY+3*i/10,-52-turn*Math.sin(a)])
+  }
+  for (let i=1;i<=10;i++) points.push([side*(turn+7*i),roadY+3+15*i/10,-70])
+
+  const sweep = 1.43*tau
+  for (let i=1;i<=84;i++) {
+    const a = sweep*i/84
+    points.push([mast.x+side*radius*Math.sin(a),roadY+18+62*i/84,mast.z-radius*Math.cos(a)])
+  }
+  const [x,y,z] = points[points.length-1]
+  const beyond = (d: number): Point => [x+side*d*Math.cos(sweep),y,z+d*Math.sin(sweep)]
+  points.push(beyond(6),beyond(13))
+  const [u,,v] = beyond(22)
+  return { climb: road(points), top: {x:u,y,z:v}, mast }
+}
+
+export function colonyRoads(ground: Ground, spiral: boolean, garden?: ReturnType<typeof gardenRoad>) {
   const pieces: ArchPrimitive[] = [
     { kind:'deck', x:0, y:roadY, z:0, radius:21, yaw:Math.PI/48, sides:48, thickness:1.5, guardRails:true, glowRim:true },
     approach(ground,0,1,152), approach(ground,-1,0,92), approach(ground,1,0,96),
   ]
-  if (spiral) {
-    const { climb, top } = spiralRoad()
+  if (spiral || garden) {
+    const { climb, top } = garden ?? spiralRoad()
     pieces.push(climb, { kind:'deck', ...top, radius:16, yaw:Math.PI/36, sides:36, thickness:1.7, guardRails:true, glowRim:true })
   }
   return pieces
