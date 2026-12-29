@@ -35,8 +35,8 @@ function memberFor(pairs: 3 | 4) {
 
 export interface Parked { x: number; z: number; radius: number }
 
-/** Refuse a blocked rehearsal lane before stepping off. Never move a parked vehicle.
- * Only bridge a narrow gap if all prints and every swing have a surface to use. */
+/** Refuse a blocked rehearsal lane before stepping off. The animal waits
+ * on the near side of a gap or a parked vehicle. */
 function clearLane(ground: CreatureGround, radius: number, car?: Parked) {
   if (car && Math.hypot(Math.max(0,Math.abs(car.x)-END),car.z) <= radius + car.radius) return false
   for (let i=-48; i<=48; i++) for (let j=-19; j<=19; j++) {
@@ -100,7 +100,8 @@ export function walkingStudy(pairs: 3 | 4 = 4, ground: CreatureGround = bank, ca
     return pose.y+a.y+(b.y-a.y)*t-ground(x,z)-RADIUS
   }
   function room(knee:T.Vector3) {
-    let free=gap(socket,knee,.5)
+    let free=gap(socket,knee,.25)
+    free=Math.min(free,gap(socket,knee,.5),gap(socket,knee,.75))
     for(let j=0;j<=10;j++) free=Math.min(free,gap(knee,goal.at,j*.094))
     return free
   }

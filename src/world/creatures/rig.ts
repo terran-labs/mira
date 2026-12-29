@@ -430,7 +430,9 @@ export function chooseLimbPole(spec: LimbSpec, socket: THREE.Vector3, target: TH
   joint.copy(target)
   bendTo(spec, centrePole.copy(direction))
   const room = clearance(knee)
-  const margin = .035
+  // Keep the allowance smaller than a toe. Measuring an extra few centimetres
+  // at the ankle would swivel a long knee just because the foot lifted.
+  const margin = .012
   if (room >= margin) return true
   // Rotate only the radius about the hip to ankle axis. No second solve per trial.
   const along = offset.subVectors(knee, hip).dot(line)

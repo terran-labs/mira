@@ -101,5 +101,5 @@ it.each([3,4] as const)('keeps %i pairs apart, in reach and planted across the r
   expect(slip).toBeLessThan(1e-6)
   expect(under).toBeLessThan(1e-6)
   expect(rejected).toBe(0)
-  expect(step).toBeLessThan(.12)
+  expect(step).toBeLessThan(.06)
 })
