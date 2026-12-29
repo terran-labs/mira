@@ -2007,6 +2007,9 @@ export class PostChain {
    */
   skipHandovers(): void { this.handoversSkipped = true }
 
+  /** Gather a whole cycle of shifted samples again, for a picture that is kept (Game.snapshot, #1556): how many draws that takes. */
+  startCycle(): number { return this.built?.temporalNode?.startCycle?.() ?? 1 }
+
   private resetHistory(graph: Built): void {
     graph.froxelFog?.resetHistory()
     graph.cloudHistory?.resetHistory()

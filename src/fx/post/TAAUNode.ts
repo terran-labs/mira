@@ -276,6 +276,13 @@ export class TAAUNode extends Node {
     this._stationary.value = 0
   }
 
+  /** Let go of a settled view's held phase, so that this many draws bring one of each shifted sample (#1556). */
+  startCycle(): number {
+    this._stillFrames = 0
+    this._jitterIndex = 1 // a settled view is held on phase 0, so that one comes last
+    return _haltonOffsets.length
+  }
+
   setSize(width: number, height: number): void {
     const w = Math.max(1, Math.round(width)), h = Math.max(1, Math.round(height))
     if (

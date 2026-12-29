@@ -1,0 +1,117 @@
+/**
+ * #1556: a photo was the screen's small picture, stretched. The photo camera does not pause, no animation
+ * frame passes between the shutter's draws, and the upscaler, which works once a frame, skipped all of them.
+ * Every draw of the shutter must be a new frame for it, and a whole cycle of its shifted samples must come in.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as T from 'three/webgpu'
+import { Game } from '../../src/core/Game'
+import { TAAUNode } from '../../src/fx/post/TAAUNode'
+
+const CSS = { w: 844, h: 390 }
+type Draw = { width: number; offset: string }
+
+/** A game whose draws go through three's own frame bookkeeping to the real upscaler; only the pixels are missing. */
+function studio({ paused, ratio, refuse }: { paused: boolean; ratio: number; refuse?: 'throws' | 'empty' }) {
+  const canvas = { width: CSS.w * ratio, height: CSS.h * ratio, style: {} }
+  const camera = new T.PerspectiveCamera(60, CSS.w / CSS.h, 0.1, 1000)
+  camera.updateMatrixWorld()
+  const fake = { build() {} }
+  const upscaler = new TAAUNode(fake, fake, null, camera, 0.75)
+  const inner = upscaler as unknown as { _validHistory: boolean; updateBefore: (frame: unknown) => undefined }
+  const nodeFrame = new T.NodeFrame()
+  nodeFrame.time = 42.5
+  const resolved: Draw[] = [], sizes: number[] = []
+  let offset = ''
+  inner.updateBefore = () => {
+    upscaler.setSize(canvas.width, canvas.height)
+    inner._validHistory = true
+    resolved.push({ width: canvas.width, offset })
+    return undefined
+  }
+  const stop = vi.fn()
+  const game = Object.assign(Object.create(Game.prototype), {
+    paused, started: true, canvas, systems: [], camera, scene: new T.Scene(), frames: 7, last: 0,
+    renderer: {
+      backend: {}, _nodes: { nodeFrame }, _animation: { stop },
+      getPixelRatio: () => canvas.width / CSS.w,
+      setPixelRatio(next: number) {
+        if (refuse === 'throws' && next > ratio) throw new Error('out of memory')
+        canvas.width = CSS.w * next; canvas.height = CSS.h * next; sizes.push(canvas.width)
+      },
+    },
+    postChain: { startCycle: () => upscaler.startCycle() },
+    drawPresentedWorld() {
+      upscaler.setViewOffset(canvas.width * 0.75, canvas.height * 0.75)
+      offset = `${camera.view!.offsetX} ${camera.view!.offsetY}`
+      nodeFrame.updateBeforeNode(upscaler as never)
+      upscaler.clearViewOffset()
+    },
+  }) as unknown as { snapshot(o: { full: boolean }): { width: number } | null; drawPresentedWorld(): void; frames: number; last: number }
+  /** One frame of play: the renderer counts it, then the world is drawn. */
+  const play = () => { nodeFrame.frameId++; game.drawPresentedWorld(); return resolved.at(-1)! }
+  for (let i = 0; i < 40; i++) play()
+  const held = play()
+  expect(play(), 'a camera that stands still is held on one phase before the shutter').toEqual(held)
+  resolved.length = 0
+  return { game, canvas, nodeFrame, resolved, sizes, stop, play, held, empty: refuse === 'empty', full: CSS.w * 2 }
+}
+
+let empty = false
+beforeEach(() => {
+  empty = false
+  vi.stubGlobal('devicePixelRatio', 2)
+  vi.stubGlobal('innerWidth', CSS.w)
+  vi.stubGlobal('innerHeight', CSS.h)
+  vi.stubGlobal('document', { createElement: () => {
+    const copy = { width: 0, height: 0, getContext: () => ({
+      drawImage() {}, getImageData: () => ({ data: [0, 0, 0, empty && copy.width === CSS.w * 2 ? 0 : 255] }),
+    }) }
+    return copy
+  } })
+})
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
+
+const different = (draws: Draw[]) => new Set(draws.map(d => d.offset)).size
+
+describe('a saved photo gathers the upscaler\'s whole cycle (#1556)', () => {
+  it.each([['photo camera', false], ['pause menu', true]] as const)('at full size, from the %s', (_from, paused) => {
+    const s = studio({ paused, ratio: 1 })
+    expect(s.game.snapshot({ full: true })!.width).toBe(s.full)
+    const kept = s.resolved.filter(d => d.width === s.full)
+    expect(kept).toHaveLength(16)
+    expect(different(kept)).toBe(16)
+    expect(s.sizes, 'one large canvas, then the old one again').toEqual([s.full, CSS.w])
+  })
+
+  it('gathers it too when play already draws at full size', () => {
+    const s = studio({ paused: false, ratio: 2 })
+    s.game.snapshot({ full: true })
+    expect(different(s.resolved)).toBe(16)
+    expect(s.sizes).toEqual([])
+  })
+
+  it.each([false, true])('leaves canvas, hold, frame count and clock as they were (paused %s)', paused => {
+    const s = studio({ paused, ratio: 1 }), before = performance.now()
+    s.game.snapshot({ full: true })
+    const back = s.resolved.filter(d => d.width === CSS.w)
+    expect(different(back), 'the view the player returns to is gathered whole').toBe(16)
+    expect(s.canvas.width).toBe(CSS.w)
+    expect(s.game.frames).toBe(7)
+    expect(s.nodeFrame.time).toBe(42.5)
+    // Play goes on from the end of the shutter; a paused game keeps its own clock until it resumes.
+    if (paused) expect(s.game.last).toBe(0)
+    else expect(s.game.last).toBeGreaterThanOrEqual(before)
+    expect(s.stop.mock.calls.length > 0, 'only a paused game keeps the animation loop stopped').toBe(paused)
+    expect(s.play()).toEqual(s.held)
+  })
+
+  it.each(['throws', 'empty'] as const)('keeps a whole picture at the play size when the large one %s', refuse => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const s = studio({ paused: false, ratio: 1, refuse })
+    empty = s.empty
+    expect(s.game.snapshot({ full: true })!.width).toBe(CSS.w)
+    expect(different(s.resolved.slice(-16))).toBe(16)
+    expect(s.canvas.width).toBe(CSS.w)
+  })
+})
