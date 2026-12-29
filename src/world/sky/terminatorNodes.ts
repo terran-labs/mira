@@ -527,8 +527,10 @@ class TerminatorSunLightNode extends DirectionalLightNode {
       // and where the rock throws none on this surface, the distance to an opening stands in for them (caveSunShare,
       // #1028): a surface that takes no shadows, and on phones every surface, because cave rock casts none there
       // (Caverns.ts). A car deep in a phone's cave stood in the noon sun (#1551).
-      const sun = shadowed && resolvedQualityProfile() !== 'mobile' ? float(1) : smoothstep(float(CAVE_SUN_GONE), float(CAVE_SUN_FULL), access)
-      return out.mul(mix(sun, access, keyIsSkyU))
+      // By night the key still came through the last stretch of rock, a pale sheen on the floor: it is gone where the sun is.
+      const fade = smoothstep(float(CAVE_SUN_GONE), float(CAVE_SUN_FULL), access)
+      const sun = shadowed && resolvedQualityProfile() !== 'mobile' ? float(1) : fade
+      return out.mul(mix(sun, min(access, fade), keyIsSkyU))
     })()
     const dirVar = direction.toVar()
     const onWall = sunOnWall(builder, dirVar)?.toVar() ?? null
