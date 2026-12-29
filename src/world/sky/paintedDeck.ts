@@ -62,7 +62,7 @@ import { nightClouds, sharedWeather } from '../weather/params'
 import { sharedTurn, sharedTurnKey } from '../weather/weatherStateNodes'
 import { neutralWeatherTexture } from '../weather/weatherMap'
 import { MIRE_SPORE_VEIL, mireSporeVeilActive } from '../weather/mireSporeVeil'
-import { skyPaintedDeck, skyPaintedDeckSoftness } from './skyParams'
+import { skyCloudMap, skyPaintedDeck, skyPaintedDeckSoftness } from './skyParams'
 import { drawnSunHeight, placeLight, terminatorOn } from './terminatorNodes'
 
 type N = any
@@ -325,6 +325,8 @@ export interface PaintedDeckSource {
   readonly lightDirection?: { readonly x: number; readonly y: number; readonly z: number }
   readonly sunColor?: { readonly r: number; readonly g: number; readonly b: number }
   readonly horizonColor?: { readonly r: number; readonly g: number; readonly b: number }
+  /** The player's eye, for the map of the sky (highCloudMap.ts). */
+  readonly eye?: { readonly x: number; readonly y: number; readonly z: number }
 }
 
 /** The deck's light this frame, linear: cloudStrata.ts `refresh`, look 2. */
@@ -464,11 +466,11 @@ export function paintedDeckLook(): 0 | 1 | 2 | 3 {
  * is on the room's clock or the page's by how its graph was built (sharedTurn), so a painted graph's key says
  * which, by slice A's sharedTurnKey(). Never by weatherShared.value itself, which moves before the veil is up.
  */
-export function paintedDeckKey(): string { const look = paintedDeckLook(); return look ? `|pd${look}${sharedTurnKey()}` : '' }
+export function paintedDeckKey(): string { const look = paintedDeckLook(); return `${look ? `|pd${look}${sharedTurnKey()}` : ''}${skyCloudMap.value ? '|cm' : ''}` }
 /** Whether painted graphs built now put the churn on the room's clock. False at look 0, which calls no sharedTurn of the deck's. */
 export function paintedDeckShared(): boolean { return paintedDeckLook() > 0 && sharedWeather() }
 /** The look and the clock together as one number, for the post chain to compare a kept graph by. */
-export function paintedDeckBuildId(): number { return paintedDeckLook() + (paintedDeckShared() ? 4 : 0) }
+export function paintedDeckBuildId(): number { return paintedDeckLook() + (paintedDeckShared() ? 4 : 0) + (skyCloudMap.value ? 8 : 0) }
 
 let domeDeck: PaintedDeck | null = null
 /** The sky's painted deck, for skyCloudField. One sky at a time, as the cloud shadows have one set of uniforms. */

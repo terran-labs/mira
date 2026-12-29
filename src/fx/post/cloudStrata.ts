@@ -35,6 +35,7 @@ import {
 } from 'three/tsl'
 import { cloudMarchJitter } from './cloudTemporal'
 import { cloudDeckRayLimit, cloudLimbVisibility, cloudOrbitBlend, cloudPlanetRayLimitNode, cloudVisibilityNode } from './cloudOrbit'
+import type { ParamValue } from '../../../shared/params'
 import { marchSetting } from './cloudHandover'
 import { curveFactor } from '../../world/curve'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../../world/weather/haze'
@@ -392,11 +393,19 @@ export interface CloudSharedView {
   ensureRay(): void
 }
 
+/**
+ * The march asked for by a map of the sky (issue 954, src/world/sky/highCloudMap.ts), and not for this frame's own view. Absent,
+ * the shader is the one it was. `sums` takes the height of the cloud met, in kilometres, times its weight, and the weight;
+ * `setting` reads what a level sets, for the level the map stands for; `pixelAngle` is the size of one of the map's pixels.
+ * The horizon's haze and post.cloudThinAir are left to whoever draws the map: both go by where a cloud stands in the sky.
+ */
+export interface CloudMapMarch { sums: N; setting: (param: { value: unknown; def: { id: string; default: ParamValue } }) => number; pixelAngle: N }
+
 export function cloudVolumeStrata(
   depth: N,
   camera: { projInv: N; camWorld: N; camPos: N },
   source: SunSource & { clouds: CloudInputs },
-  options: { scale: number; steps: number; lightTaps: number; look?: number; skipHighLayers?: boolean; temporalJitter?: boolean; reduced?: boolean; adaptive?: boolean; shape?: number; softEdge?: boolean; skySun?: boolean; groundLight?: boolean },
+  options: { scale: number; steps: number; lightTaps: number; look?: number; skipHighLayers?: boolean; temporalJitter?: boolean; reduced?: boolean; adaptive?: boolean; shape?: number; softEdge?: boolean; skySun?: boolean; groundLight?: boolean; map?: CloudMapMarch },
   inlineDeck?: N,
   _sharedView?: CloudSharedView,
   surfaceView?: N,
@@ -404,7 +413,7 @@ export function cloudVolumeStrata(
   // Zero-thickness 2D mid/cirrus spherical shells are retired in the volumetric path (#800).
   // Return the reconstructed 3D volumetric deck directly when called as an inline composite pass.
   if (inlineDeck) return inlineDeck
-  const marchSteps = options.steps
+  const marchSteps = options.steps, map = options.map, levelSetting = map?.setting ?? marchSetting
   // Uniform step count and temporal jitter selector let full and shed cloud passes share one
   // compiled 67 KB pipeline instead of compiling a duplicate pass during covered warm-up.
   const marchStepsU = uniform(marchSteps, 'int').setGroup(renderGroup)
@@ -512,7 +521,7 @@ export function cloudVolumeStrata(
       s.warp = warpTiles(tiles, s.breakup)
     }
     weatherNode.value = clouds.weatherMap?.texture ?? neutralWeatherTexture()
-    const postCloudVal = marchSetting(postClouds)
+    const postCloudVal = levelSetting(postClouds)
     const atmoCap = Math.min(1, clouds.atmosphere)
     s.planetCover = clouds.coverage
     s.cover = Math.min(1, clouds.coverage * s.strata.cumulus)
@@ -621,11 +630,11 @@ export function cloudVolumeStrata(
     // The Mire keeps the dark sky of its own cloud look (#1321): neither light there, read each frame as that look is.
     const keepsDark = mireSporeVeilActive(clouds.look)
     if (options.skySun) {
-      const strength = keepsDark ? 0 : marchSetting(postCloudSun)
+      const strength = keepsDark ? 0 : levelSetting(postCloudSun)
       if (sky && strength > 0) s.skySun.fromArray(skySunCurve(sky.params, sky.intensity, clouds.worldSize)).multiplyScalar(strength)
       else s.skySun.set(0, 0, 0, 0)
     }
-    if (options.groundLight) cloudGroundLight(s.base, sky && !keepsDark ? marchSetting(postCloudGround) : 0, s.ground)
+    if (options.groundLight) cloudGroundLight(s.base, sky && !keepsDark ? levelSetting(postCloudGround) : 0, s.ground)
     return s
   }
   type Frame = { renderId?: number }
@@ -1198,7 +1207,7 @@ export function cloudVolumeStrata(
 
       If(deckHits, () => {
         // The horizon's haze, which the volumetric deck fades into as the sky does.
-        const air = source.clouds.haze
+        const air = map ? undefined : source.clouds.haze
         const band = invHermite(direction.y, SKY_HAZE_TOP * 0.35, 1 / (SKY_HAZE_TOP * 0.65)).toVar()
         const hasHaze = air ? band.greaterThan(0.001).and(air.strength.greaterThan(0)) : band.greaterThan(0.001)
         const hazeColour = vec3(horizon).toVar()
@@ -1215,7 +1224,7 @@ export function cloudVolumeStrata(
         const marchLen = end.sub(start).sub(gap).toVar()
         const stride = options.adaptive ? cloudMarchStride(marchLen, thickness, invMarchStepsU).toVar() : invMarchStepsU
         const step = marchLen.mul(stride).toVar()
-          const jitter = select(temporalJitterU.greaterThan(0.5), cloudMarchJitter(), marchOffset())
+          const jitter = map ? float(0.5) : select(temporalJitterU.greaterThan(0.5), cloudMarchJitter(), marchOffset())
           // The light of the place the ray enters the deck (sky.orbitalTerminator); off, the camera's as it was.
           const sunDeck = float(0).toVar()
           // At the middle of the sight line's stretch through the deck, not where it enters: from the night
@@ -1292,7 +1301,7 @@ export function cloudVolumeStrata(
           const stepBlur = clamp(step.sub(30).mul(1 / 400), 0, 0.2).toVar()
           // Height of one march pixel at unit distance. screenSize follows the
           // actual cloud target, including resizes and fractional render scales.
-          const pixelAngle = camera.projInv.element(1).y.mul(2).div(screenSize.y).toVar()
+          const pixelAngle = map ? map.pixelAngle : camera.projInv.element(1).y.mul(2).div(screenSize.y).toVar()
           // The horizon's haze lies under the deck: none of it is in the way from above.
           const underDeck = invHermite(origin.y, base, invThickness)
           const deckHazeWeight = band.mul(underDeck).mul(mireExtras.y).toVar()
@@ -1464,6 +1473,7 @@ export function cloudVolumeStrata(
                 })
               }
               radiance.addAssign(shaded.mul(alpha).mul(transmission))
+              if (map) map.sums.addAssign(vec2(point.sub(centre).length().sub(radius).mul(0.001), 1).mul(alpha.mul(transmission)))
               transmission.mulAssign(float(1).sub(alpha))
             })
           })
@@ -1503,7 +1513,7 @@ export function cloudVolumeStrata(
           })
           // Low in the sky nearly all of the glow behind a cloud is really air in front of it, which a cloud cannot block (#1053).
           // So far cloud gives way to the sky there, light and shade alike, and does not stand in it as a grey stone.
-          if (vapour) If(thinAir.greaterThan(0.001), () => {
+          if (vapour && !map) If(thinAir.greaterThan(0.001), () => {
             const kept = float(1).sub(smoothstep(0.1, 0.5, direction.y).oneMinus().mul(underDeck).mul(thinAir)).toVar()
             radiance.mulAssign(kept)
             transmission.assign(mix(float(1), transmission, kept))

@@ -34,6 +34,7 @@ import {
 import { RAY_DARK, burstSwing, createBurstUniforms } from '../../fx/post/sunburst'
 import { FLAT_CLOUD_MOON, SIERRA_CLOUD_FILL } from '../../fx/post/cloudLook'
 import { CLOUD_SUN_TRIGGER_LO, cloudCompositeHdr, cloudSolarExcessTrans, sierraCloudEdgeRadiance } from '../../fx/post/sunGlare'
+import { HighCloudMap, domeHighCloudMap } from './highCloudMap'
 import { createPaintedDeck, domePaintedDeck, paintedDeckBuilt, paintedDeckLook, setDomePaintedDeck } from './paintedDeck'
 import { MIRE_SPORE_VEIL, mireSporeVeilActive } from '../weather/mireSporeVeil'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../weather/haze'
@@ -41,7 +42,7 @@ import type { FogLayers } from '../weather/fog'
 import { skyBankFactor, skyBankSeaLift, unifiedFogOn } from '../weather/unifiedFog'
 import { seaShieldOpenSoft } from '../water/seaShield'
 import { skyAuroraActivity, skyAuroraConfluence, skyBodyNightLift, skyBodyTerminatorSoftness, skyIonosphereAurora, skyLimbShafts, skyOrbitalStars, skyPlanetaryAtmo, skySunLook } from '../../../shared/previewParams'
-import { cloudSpeed, skyIonoLayers, skyPaintedDeck, skyUnderwaterSun, skyViewLut } from './skyParams'
+import { cloudSpeed, skyCloudMap, skyIonoLayers, skyPaintedDeck, skyUnderwaterSun, skyViewLut } from './skyParams'
 import { seaNoiseTime } from '../water/seaDetail'
 import { sharedWeather } from '../weather/params'
 import { sharedDomeTurn } from '../weather/weatherStateNodes'
@@ -406,6 +407,8 @@ export interface SkyCloudInputs {
   invFadeTop?: N; scaleOverElev?: N
   /** Optional Mire Bioluminescent Spore-Veil cloud stretch (0 off, > 0 layered horizontal vapour veils, #1321). */
   mireStretch?: N
+  /** The dome draws the map of High's clouds itself (sky.cloudMap): only its own layer is wanted here. */
+  ownOnly?: boolean
 }
 /**
  * The sky's cloud layer toward a unit world direction: its noise, the coverage threshold,
@@ -522,6 +525,9 @@ export function skyCloudField(direction: N, c: SkyCloudInputs, shell: { dir: N; 
       }
     })
   })
+  // The sun's mask and glare: covered where the map of High's clouds covers it (sky.cloudMap).
+  const high = !c.ownOnly && skyCloudMap.value ? domeHighCloudMap() : null
+  if (high) If(high.share.greaterThan(0).and(c.coverage.greaterThan(0.0)), () => { opacity.assign(mix(opacity, high.node(direction).a, high.share)) })
   return { noise: cloudNoise, threshold, mask, fade, opacity }
 }
 
@@ -1487,6 +1493,8 @@ export class AlienSkyMesh extends Mesh {
     }
 
     let viewLut: SkyViewLut | null = null
+    let highMap: HighCloudMap | null = null
+    const ensureHighMap = (): HighCloudMap => highMap ??= new HighCloudMap(() => this.paintedDeck.source)
     const ensureViewLut = (): SkyViewLut => {
       if (!viewLut) {
         viewLut = new SkyViewLut({
@@ -1518,6 +1526,7 @@ export class AlienSkyMesh extends Mesh {
       includeLegacyIceHalo: boolean,
       leanMilkyWay: boolean,
       paintedLook: 0 | 1 | 2 | 3,
+      highMap: boolean,
       volcanic: VolcanicSky,
       includeSkyBanks: boolean,
     ) => Fn(() => {
@@ -2068,7 +2077,23 @@ export class AlienSkyMesh extends Mesh {
             texColor.assign(mix(texColor, cloudCompositeHdr(texColor, deck), this.cloudVisibility))
           })
         })
-        else If(coverage.greaterThan(0.0).and(this.cloudVisibility.greaterThan(0)), () => {
+        else {
+        // High's clouds from the map of the sky (sky.cloudMap, issue 954), and the dome's own for what the map leaves near the deck.
+        const high = highMap ? ensureHighMap() : null
+        if (high) If(high.share.greaterThan(0).and(coverage.greaterThan(0.0)).and(this.cloudVisibility.greaterThan(0)), () => {
+          const deck = high.node(direction).toVar()
+          If(deck.a.greaterThan(0.0005), () => {
+            const daylight = this.cloudGlacialDaylight as N
+            If(daylight.greaterThan(0.001).and(deck.a.lessThan(0.60)).and(direction.y.greaterThan(0.015)).and(cosTheta.lessThan(0.9975)), () => {
+              If(max(texColor.r, max(texColor.g, texColor.b)).lessThanEqual(CLOUD_SUN_TRIGGER_LO), () => {
+                deck.rgb.assign(sierraCloudEdgeRadiance(deck.rgb, texColor.mul(deck.a), deck.a, daylight))
+              })
+            })
+            texColor.assign(mix(texColor, cloudCompositeHdr(texColor, deck), (this.cloudVisibility as N).mul(high.share)))
+          })
+        })
+        const ownShare: N = high ? (this.cloudVisibility as N).mul(high.share.oneMinus()).toVar() : this.cloudVisibility
+        If(coverage.greaterThan(0.0).and(ownShare.greaterThan(0)), () => {
           // The layer's shell round the planet (atmoNodes.cloudShellNode): in view wherever the ray meets it.
           const shell = cloudShellNode(direction)
           If(select(atmoOn, shell.fade, direction.y).greaterThan(0.0), () => {
@@ -2077,14 +2102,14 @@ export class AlienSkyMesh extends Mesh {
               speed: this.cloudSpeed, offset: this.cloudOffset,
               glacialSheets: this.cloudGlacialSheets,
               invFadeTop: this.cloudInvFadeTop, scaleOverElev: this.cloudScaleOverElev,
-              mireStretch: (this.mireDomeMorph as N).x,
+              mireStretch: (this.mireDomeMorph as N).x, ownOnly: true,
             }, shell)
             // The cloud's own opacity shapes its look; the share it is drawn at only scales how much of it
             // lands (#954). Shaped from the faded alpha, a cloud fading in was all thin edge, without its
             // cream body or white sheet, and at a low sun that bare colour is darker than the sky behind it:
             // the dome's clouds arrived as dark shapes and turned pale as the fade went on.
             const own = field.opacity
-            const alpha = own.mul(this.cloudVisibility).toVar()
+            const alpha = own.mul(ownShare).toVar()
             // Skip cloud lighting, Beer-Lambert exp, and silver-lining scatter on clear sky pixels.
             If(alpha.greaterThan(0.001), () => {
               const cloudNoise = field.noise, threshold = field.threshold, cloudMask = field.mask
@@ -2204,6 +2229,7 @@ export class AlienSkyMesh extends Mesh {
             })
           })
         })
+        }
 
         // Thin high ice wisps (Mars, sky.marsRealism, marsSky.ts): ultra-delicate. At a glance the sky is
         // clear; on a second look a few faint, soft, slightly curved fibres lie in one part of it. Fibres
@@ -2566,6 +2592,7 @@ export class AlienSkyMesh extends Mesh {
         volcanic,
         // Volcanic skies replace the painted deck. Its settings cannot change this graph.
         paintedLook: volcanic ? 0 as const : paintedDeckLook(),
+        highMap: !volcanic && paintedDeckLook() === 0 && skyCloudMap.value,
         // The clouds' noise turns over on the room's clock or the page's (weatherStateNodes.ts sharedTurn), the dome's own
         // and the painted deck's: another shader, so another key. It follows sharedWeather(), which moves only behind the
         // settings veil, and these flags are read again every frame. It changes nothing the builder is handed: both read
@@ -2593,6 +2620,7 @@ export class AlienSkyMesh extends Mesh {
       | (f.roomClock ? (1 << 22) : 0)
       | (f.volcanic << 23)
       | (f.includeSkyBanks ? (1 << 26) : 0)
+      | (f.highMap ? (1 << 27) : 0)
     const getSkyColorNode = (f: ReturnType<typeof wantSkyFlags>) => {
       const key = skyFlagKey(f)
       let cached = skyColorCache.get(key)
@@ -2600,11 +2628,12 @@ export class AlienSkyMesh extends Mesh {
         // Construct the LUT shader before entering the dome's TSL stack. Otherwise r188
         // appends the LUT raymarch to the very fragment shader it replaces.
         if (f.useViewLut) ensureViewLut()
+        if (f.highMap) ensureHighMap()
         cached = buildSkyColorNode(
           f.sunLookMode, f.includeIono, f.domeAuroraMask, f.includeLimbShafts, f.includeMarsCirrus, f.useViewLut,
           f.includePreethamFallback, f.includeLegacyStars, f.includeTexturedPlanets,
           f.milkyWayLookMode, f.skyLiquidMode,
-          f.includeIceHalo, f.includeLegacyIceHalo, f.leanMilkyWay, f.paintedLook, f.volcanic, f.includeSkyBanks,
+          f.includeIceHalo, f.includeLegacyIceHalo, f.leanMilkyWay, f.paintedLook, f.highMap, f.volcanic, f.includeSkyBanks,
         )
         skyColorCache.set(key, cached)
       }
@@ -2645,10 +2674,12 @@ export class AlienSkyMesh extends Mesh {
       syncSkyTier()
     }
     this.updateViewLut = (renderer: WebGPURenderer) => {
+      if (skyFlags.highMap) ensureHighMap().update(renderer)
       if (!skyFlags.useViewLut) return
       ensureViewLut().update(renderer)
     }
     this.discoverViewLut = (renderer: WebGPURenderer) => {
+      if (skyFlags.highMap) ensureHighMap().discover(renderer)
       if (!skyFlags.useViewLut) return
       ensureViewLut().discover(renderer)
     }
@@ -2687,6 +2718,7 @@ export class AlienSkyMesh extends Mesh {
         || id === 'terrain.snowLine'
         || id === 'post.clouds'
         || id === skyPaintedDeck.def.id
+        || id === skyCloudMap.def.id
       ) syncSkyTier()
     })
     const origDispose = material.dispose.bind(material)
@@ -2696,6 +2728,7 @@ export class AlienSkyMesh extends Mesh {
       disposed = true
       unlistenTier()
       this.paintedDeck.dispose()
+      highMap?.dispose()
       this.disposeViewLut()
       this.skyPlanetAtlas.dispose()
       deferTextureDispose(this.orbitMap)
