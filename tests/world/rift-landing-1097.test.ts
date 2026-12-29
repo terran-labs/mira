@@ -157,6 +157,16 @@ it.runIf(LONG_SWEEPS)(sweepName(true, 'finds at least 30 canyons in 40 worlds an
       expect(laneDrives(h, p, sign * dz, -sign * dx, 30), label).toBe(true)
       expect([40, 45, 50].some(a => sky(sign * a, 140) >= 20), label).toBe(true)
     }
+    if (turn) {
+      // Reproject the chosen heading independently. Steering the wrong way
+      // can leave the wall behind the driver even with a perfectly safe lane.
+      const width = (offset: number) => Math.max(...[-1, 1].map(sign => {
+        let count = 0
+        for (let a = 5.25; a < 15; a += 0.5) if (sky(offset + sign * a, 250) >= 12) count++
+        return count
+      }))
+      expect(width(0), label).toBeGreaterThanOrEqual(width(turn) - 1)
+    }
     let peak = -90
     for (let angle = -5; angle <= 5; angle += 0.5) peak = Math.max(peak, sky(angle, 250))
     expect(peak, label).toBeLessThan(12)

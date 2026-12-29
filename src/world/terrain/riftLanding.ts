@@ -25,7 +25,7 @@ const lane = 5
 const centre = Array.from({ length: 21 }, (_, i) => bearing(i / 2 - lane))
 // Half-degree bins on each side of the lane, within a common 30 degree view.
 const maxTurn = 12
-const outer = 15 + maxTurn
+const outer = 21 + maxTurn
 const edges = Array.from({ length: outer * 4 }, (_, i) => bearing(i / 2 + 0.25 - outer))
 type View = SpawnSpot & { ahead: number; score: number; distance: number }
 
@@ -83,8 +83,12 @@ export function riftLanding(data: TerrainData, sea: number): RiftStart | undefin
       }
     }
     return (turn: number) => {
-      const centre = 2 * (outer + turn)
-      return Math.max(prefix[centre - 10] - prefix[centre - 30], prefix[centre + 30] - prefix[centre + 10])
+      // Positive heading turns left. The rays above run from left to right.
+      const centre = 2 * (outer - turn)
+      const width = (n: number) => Math.max(prefix[centre - 10] - prefix[centre - n], prefix[centre + n] - prefix[centre + 10])
+      // If both walls miss the central 30°, favour one at the outer edge
+      // of the portrait camera. Even a single central bin ranks higher.
+      return width(30) || width(42) / 32
     }
   }
   function open(x: number, y: number, z: number, dx: number, dz: number) {
@@ -275,10 +279,10 @@ export function riftLanding(data: TerrainData, sea: number): RiftStart | undefin
   // A high plateau can look excellent in portrait while hiding the low
   // canyon. Exhaust the low floor search before considering the plateau.
   for (const low of [true, false]) {
-    for (const step of [8, 4, 2]) {
+    for (const step of low ? [4, 2] : [2]) {
       for (const tile of cuts) {
         for (let i = -8; i < 8; i += step) for (let j = -8; j < 8; j += step) {
-          if (step < 8 && !(i % (2 * step)) && !(j % (2 * step))) continue
+          if (low && step === 2 && !(i % 4) && !(j % 4)) continue
           sample(tile, i, j, low)
         }
       }
