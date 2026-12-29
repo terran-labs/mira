@@ -56,6 +56,8 @@ it.each<[string, BuildPiece[], reach?: number]>([
         corners.forEach((c, k) => c.fromBufferAttribute(p, order.getX(i + k)).applyMatrix4(mesh.matrixWorld))
         const [a, b, c] = corners
         if (Math.abs(a.y - b.y) > 1e-3 || Math.abs(b.y - c.y) > 1e-3) continue
+        // An underside carries nobody.
+        if ((b.z - a.z) * (c.x - a.x) <= (b.x - a.x) * (c.z - a.z)) continue
         at.copy(a).add(b).add(c).divideScalar(3)
         curveOffsetAt(bend, at.x, at.y, at.z, off)
         off.add(at)
