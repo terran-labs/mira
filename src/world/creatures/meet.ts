@@ -1809,7 +1809,7 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
     // The heads of the archerfish are only centimetres below a bright
     // reflection. Stay under it, including on a narrow screen.
     const closeRow = animal === 'glow-shrimp' && portrait
-    const back = lilies ? (animal === 'glow-shrimp' && !portrait ? 1.04 : 1.28) : portrait ? 6.1 : 2.95
+    const back = animal === 'glow-shrimp' ? (portrait ? 1.48 : 1.04) : lilies ? 1.28 : portrait ? 6.1 : 2.95
     const aim = first.y + (first.tall ?? 1) * .5
     // Look in from the calf's side first. Test the whole line to the
     // swimmer and keep the lens over the bed, clear of rocks and hulls.
@@ -1832,7 +1832,7 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
       const spot: MeetSpot = { ...park, heading, look: heading, distance: off(park, first), seen: false }
       // In portrait, look along the offset of the nearest stem so a
       // feeding shrimp has room for its fan as well as its antennae.
-      const side = closeRow ? 1.23 : 1.42
+      const side = closeRow ? 1.26 : 1.42
       for (const angle of lilies ? [side, -side, ...angles] : [...angles.filter(passes), ...angles]) {
         if (spot.pose) break
         const yaw = Math.atan2(first.hx, first.hz) + angle
@@ -1845,11 +1845,14 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
             off(park, eye) > LINK_POSE_FAR || off(park, eye) < CROWD_LENS ||
             others.some(p => off(p, eye) < CROWD_LENS) || ground.clear?.(x, z, LINK_POSE_GIRTH) === false ||
             !sight(ground, eye, first, aim - first.y, LINK_POSE_GIRTH)) continue
-        spot.pose = { ...eye, yaw, pitch: Math.atan2(aim - y, back), near: NEAR, still: 1, turn: { hx: first.hx, hz: first.hz } }
+        // The near row rises from the stems between bouts of grazing.
+        // Leave space above it when a trough pushes the lens down.
+        const pitch = Math.atan2(aim + (closeRow ? .09 : 0) - y, back)
+        spot.pose = { ...eye, yaw, pitch, near: NEAR, still: 1, turn: { hx: first.hx, hz: first.hz } }
         if (lilies) {
           spot.pose.under = true
           spot.pose.fov = animal === 'glow-shrimp' ? 42 : 44
-          spot.pose.uprightFov = animal === 'glow-shrimp' ? 65 : 76
+          spot.pose.uprightFov = animal === 'glow-shrimp' ? 72 : 76
         }
         spot.seen = true
         break
