@@ -2,7 +2,10 @@
 NODE_HOME="$HOME/toolchains/node-v24.18.0-darwin-arm64"
 [ -d "$NODE_HOME" ] || NODE_HOME="$HOME/.nvm/versions/node/v24.18.0"  # another Mac that lends a hand (nexus-away.py)
 RUNNER="$HOME/mira-runner"
-unset MIRA_HEAVY_ROOT MIRA_HEAVY_SLOTS MIRA_HEAVY_LANE MIRA_HEAVY_TIMEOUT_S NEXUS_INNER NEXUS_NESTED
+# Nested tools must not contend for the lane their parent already holds.
+if [ -n "${NEXUS_INNER:-}" ]; then unset MIRA_HEAVY_ROOT; fi
+export MIRA_HEAVY_ROOT="${NEXUS_JOB_HEAVY_ROOT:-${MIRA_HEAVY_ROOT:-$HOME/mira-locks/heavy}}"
+unset NEXUS_JOB_HEAVY_ROOT MIRA_HEAVY_SLOTS MIRA_HEAVY_LANE MIRA_HEAVY_TIMEOUT_S NEXUS_INNER NEXUS_NESTED
 export PATH="$NODE_HOME/bin:$HOME/toolchains/ffmpeg/bin:/usr/bin:/bin:/usr/sbin:/sbin" NO_COLOR=1
 export FFMPEG="$HOME/toolchains/ffmpeg/bin/ffmpeg"
 [ -x "$FFMPEG" ] || { FFMPEG=/opt/homebrew/bin/ffmpeg; PATH="$PATH:/opt/homebrew/bin"; }  # that other Mac's own

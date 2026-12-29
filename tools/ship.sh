@@ -42,7 +42,7 @@ GAP="${MIRA_SHIP_GAP_S:-900}"; LIMIT="${MIRA_GATE_LOAD:-12}"; HOLD_S="${MIRA_GAT
 TIMEOUT="${MIRA_GATE_TIMEOUT_S:-3600}"; POLL="${MIRA_GATE_POLL_S:-10}"
 RELEASE="${MIRA_SHIP_RELEASE:-tools/release.sh}"; OUT="${MIRA_SHIP_OUT:-${TMPDIR:-/tmp}}/mira-ship-$N"
 STABLE="${MIRA_SHIP_STABLE:-../Syn3h-stable}"
-HOLD_ROOT="${MIRA_HEAVY_ROOT:-${TMPDIR:-/tmp}/syn3h-heavy-v2}"; HOLD="$HOLD_ROOT/hold"
+HOLD_ROOT="${MIRA_HEAVY_ROOT:-/tmp/syn3h-heavy-v2}"; HOLD="$HOLD_ROOT/hold"
 rm -f "$OUT-dry.rc" "$OUT-release.rc" "$OUT.done"
 # The result carries how busy the machine was around each smoke test (tools/smoke-busy.py).
 READINGS=""

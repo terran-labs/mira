@@ -29,23 +29,31 @@ test('every runner Python file compiles', () => {
   }
 })
 
-test('the runner creates logs under job scratch and exports it to child processes', () => {
+test('the runner exports scratch for logs and a separate job lock after taking its lane', () => {
   const home = mkdtempSync(join(tmpdir(), 'runner-'))
   try {
     const temp = join(home, 'temporary disk')
-    for (const override of ['', join(home, 'worker disk')]) {
+    const locks = join(home, 'mira-locks', 'heavy'), custom = join(home, 'job locks')
+    const lane = { NEXUS_INNER: '1', MIRA_HEAVY_ROOT: join(home, 'mira-locks', 'suite') }
+    for (const [settings, expected] of [
+      [{}, locks],
+      [{ ...lane, MIRA_TMP_DIR: join(home, 'worker disk') }, locks],
+      [{ ...lane, NEXUS_JOB_HEAVY_ROOT: custom }, custom],
+      [{ MIRA_HEAVY_ROOT: custom }, custom],
+    ]) {
       const result = spawnSync('bash', ['-c', `
         iostat() { echo "0 0 100"; }
         sysctl() { echo 8; }
         . "$1"
         printenv TMPDIR
+        printenv MIRA_HEAVY_ROOT
         echo "$NEXUS_LOGS"
       `, 'runner', join(HERE, 'nexus-lib.sh')], {
-        encoding: 'utf8', env: { HOME: home, TMPDIR: temp, MIRA_TMP_DIR: override },
+        encoding: 'utf8', env: { HOME: home, TMPDIR: temp, ...settings },
       })
-      const scratch = override || temp, logs = join(scratch, 'mira-logs')
+      const scratch = settings.MIRA_TMP_DIR || temp, logs = join(scratch, 'mira-logs')
       assert.equal(result.status, 0, result.stderr)
-      assert.deepEqual(result.stdout.trim().split('\n'), [scratch, logs])
+      assert.deepEqual(result.stdout.trim().split('\n'), [scratch, expected, logs])
       assert.ok(existsSync(logs))
       assert.ok(!existsSync(join(home, 'mira-logs')))
     }
