@@ -1,3 +1,4 @@
+import { resolveRoads } from '../roadLanding'
 import { MAX_DRIVABLE_RAMP_TAN, type ArchPrimitive, type RampSpec } from '../grammar'
 
 export type Ground = (x: number, z: number) => number
@@ -34,7 +35,7 @@ function approach(ground: Ground, x: number, z: number, run: number) {
   }
   // Carry the toe just under the terrain using the grade still available.
   const last = samples[samples.length-1]
-  for (let r = run + 4; r <= run + 40; r += 4) {
+  for (let r = run + 4; r <= run + 8; r += 4) {
     const y = last[1] - (r-run)*grade
     samples.push([x*r,y,z*r])
     if ([-9,0,9].every(w => ground(x*r+z*w,z*r-x*w) >= y+0.1)) break
@@ -63,38 +64,34 @@ export function spiralRoad() {
   return { climb: road(points), top: {x:u,y,z:v} }
 }
 
-// Leave through the rear opening before turning. Mirror the approach and
-// climb together so the mast always stands on the side away from the rock.
-export function gardenRoad(side: number) {
-  const mast = { x: side*88, z: -39, height: 111 }
-  const points: Point[] = [[0,roadY,-15],[0,roadY,-36],[0,roadY,-52]]
-  const turn = 18, radius = 31
-  for (let i=1;i<=10;i++) {
-    const a = Math.PI*i/20
-    points.push([side*turn*(1-Math.cos(a)),roadY+3*i/10,-52-turn*Math.sin(a)])
-  }
-  for (let i=1;i<=10;i++) points.push([side*(turn+7*i),roadY+3+15*i/10,-70])
-
-  const sweep = 1.43*tau
-  for (let i=1;i<=84;i++) {
-    const a = sweep*i/84
-    points.push([mast.x+side*radius*Math.sin(a),roadY+18+62*i/84,mast.z-radius*Math.cos(a)])
-  }
-  const [x,y,z] = points[points.length-1]
-  const beyond = (d: number): Point => [x+side*d*Math.cos(sweep),y,z+d*Math.sin(sweep)]
-  points.push(beyond(6),beyond(13))
-  const [u,,v] = beyond(22)
-  return { climb: road(points), top: {x:u,y,z:v}, mast }
-}
-
-export function colonyRoads(ground: Ground, spiral: boolean, garden?: ReturnType<typeof gardenRoad>) {
+export function colonyRoads(ground: Ground, entryRun = 96) {
   const pieces: ArchPrimitive[] = [
     { kind:'deck', x:0, y:roadY, z:0, radius:21, yaw:Math.PI/48, sides:48, thickness:1.5, guardRails:true, glowRim:true },
-    approach(ground,0,1,152), approach(ground,-1,0,92), approach(ground,1,0,96),
+    approach(ground,0,1,entryRun), approach(ground,-1,0,92), approach(ground,1,0,96),
   ]
-  if (spiral || garden) {
-    const { climb, top } = garden ?? spiralRoad()
-    pieces.push(climb, { kind:'deck', ...top, radius:16, yaw:Math.PI/36, sides:36, thickness:1.7, guardRails:true, glowRim:true })
-  }
+  const { climb, top } = spiralRoad()
+  pieces.push(climb, { kind:'deck', ...top, radius:16, yaw:Math.PI/36, sides:36, thickness:1.7, guardRails:true, glowRim:true })
   return pieces
+}
+export interface TownSite { x: number; y: number; z: number; yaw: number }
+type Terrain = { heightAt(x: number, z: number): number }
+
+export function localGround(town: TownSite, ground: Terrain): Ground {
+  const c = Math.cos(town.yaw), s = Math.sin(town.yaw)
+  return (x,z) => ground.heightAt(town.x+c*x+s*z,town.z+c*z-s*x)-town.y
+}
+
+export function townRoutes(town: TownSite, ground: Terrain, entryRun = 96) {
+  const pieces = colonyRoads(localGround(town,ground),entryRun)
+  const paths = resolveRoads(pieces,1)
+  const c = Math.cos(town.yaw), s = Math.sin(town.yaw)
+  const world = ([x,y,z]: readonly number[]) =>
+    ({x:town.x+c*x+s*z, y:town.y+y, z:town.z+c*z-s*x})
+  const hub = world([0,roadY,0])
+  const approach = (index: number) => [hub,...paths.get(index)!.points.map(world).reverse()]
+  const {top} = spiralRoad()
+  return {
+    entry: approach(1), left: approach(2), right: approach(3),
+    climb: [hub,...paths.get(4)!.points.map(world),world([top.x,top.y,top.z])],
+  }
 }
