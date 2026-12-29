@@ -180,6 +180,8 @@ const STEP = 4
 export interface ArchGround {
   /** Side of the wrapping tile, metres. */
   readonly size: number
+  /** Spacing of the underlying terrain triangles, where the ground is a heightfield. */
+  readonly cell?: number
   /** The landing (the materialization pad): its place and the heading an arrival faces. */
   readonly landing: { readonly x: number; readonly z: number; readonly heading: number }
   /** The drivable surface at (x, z): the ground, or the ice sheet where the sea is frozen. */
@@ -400,7 +402,7 @@ export function archGroundOf(data: TerrainData, sea: ArchSea): ArchGround {
   const invCell = 1 / data.cell
   const roadDist = data.roadDist
   return {
-    size,
+    size, cell: data.cell,
     landing,
     standing,
     heightAt(x, z) {
@@ -605,7 +607,7 @@ function consider(
   if (road < roadNeed) { if (!last) return out_('road'); penalty += 120 + (roadNeed - road) }
   out.blocked = false
 
-  // Under the whole deck: the sill is its highest ground, so no ground stands through the deck.
+  // Estimate the sill for scoring. The chosen site gets the full deck measurement below.
   let hMin = Infinity, hMax = -Infinity, liquid = -Infinity, depth = 0
   for (let iu = -2; iu <= 2; iu++) {
     const u = iu * ARCH_DECK_HALF_WIDTH * 0.5
@@ -769,6 +771,47 @@ function consider(
 }
 
 /**
+ * Measure only the selected site. A metre grid alone can miss a pointed
+ * crest. On HeightSampler's triangles the highest point is a terrain vertex,
+ * a deck corner or where an edge cuts a grid line (including an anti-diagonal).
+ */
+function deckSill(g: ArchGround, { x, z, nx, nz, sill }: Candidate): number {
+  const w = ARCH_DECK_HALF_WIDTH, back = -ARCH_DECK_BACK, front = ARCH_DECK_FRONT
+  const read = (a: number, b: number) => {
+    const y = g.heightAt(a, b)
+    if (Number.isFinite(y) && y > sill) sill = y
+  }
+  for (let u = -w; u <= w; u++) for (let d = back; d <= front; d++)
+    read(x + nz * u + nx * d, z - nx * u + nz * d)
+
+  const cell = g.cell
+  if (!cell || cell < 0) return sill
+  const half = g.size / 2, reach = Math.hypot(w, Math.max(-back, front))
+  for (let i = Math.ceil((x - reach + half) / cell); i * cell <= x + reach + half; i++)
+    for (let j = Math.ceil((z - reach + half) / cell); j * cell <= z + reach + half; j++) {
+      const a = i * cell - half, b = j * cell - half
+      const u = (a - x) * nz - (b - z) * nx, d = (a - x) * nx + (b - z) * nz
+      if (Math.abs(u) <= w && d >= back && d <= front) read(a, b)
+    }
+  const edge = (u: number, d: number, dx: number, dz: number) => {
+    const a = x + nz * u + nx * d, b = z - nx * u + nz * d
+    const cut = (start: number, delta: number) => {
+      if (!delta) return
+      for (let k = Math.ceil(Math.min(start, start + delta) / cell); k * cell <= Math.max(start, start + delta); k++) {
+        const t = (k * cell - start) / delta
+        if (t > 0 && t < 1) read(a + t * dx, b + t * dz)
+      }
+    }
+    cut(a + half, dx)
+    cut(b + half, dz)
+    cut(a + b + g.size, dx + dz)
+  }
+  for (const u of [-w, w]) edge(u, back, nx * (front - back), nz * (front - back))
+  for (const d of [back, front]) edge(-w, d, nz * 2 * w, -nx * 2 * w)
+  return sill
+}
+
+/**
  * Find the arch's site and say how it was found. `recipe` and `seed` only vary the search
  * between worlds (the lattice's offset and the order of equal candidates); the ground decides.
  * Always returns a finite, canonical site.
@@ -843,6 +886,7 @@ export function* archSiteSteps(ground: ArchGround, recipe: string, seed: number,
     best.sill = best.wet ? l + ARCH_WET_FREEBOARD : base
     best.groundY = base
   }
+  best.sill = deckSill(ground, best)
   /** The ground so far straight out from the place chosen, in front of it (1) or behind it (-1), over its deck. */
   const outward = (sign: 1 | -1) => (out: number): number => {
     const h = ground.heightAt(best.x + best.nx * out * sign, best.z + best.nz * out * sign)

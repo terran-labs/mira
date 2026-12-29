@@ -14,6 +14,9 @@ import {
   ARCH_RUNOUT, ARCH_WALL_GRADE, ARCH_WALL_STEP, type ArchTally,
   archGroundOf, archHeading, archOpeningSky, archSillY, archSiteSearch,
 } from '../../src/world/arch/archLayout'
+import { archOnPlanet } from '../../src/world/arch/archGround'
+import { generateTerrain } from '../../src/world/terrain/generate'
+import { archSeaNow } from '../../src/world/terrain/handWork'
 import { archDestinations, worldArch } from '../../src/world/arch/params'
 import { LOBBY_ORBIT_HIDDEN, PLANETS } from '../../src/world/planetRecipes'
 import { applyPlanet } from '../../src/world/planets'
@@ -52,6 +55,23 @@ function search(recipe: string, seed: number) {
 }
 
 describe('world arch site (#993)', () => {
+  it.each([['ice', 7], ['desert', 5], ['archipelago', 8526]] as const)('%s %i keeps the paving over the ground through a rebuild', (recipe, seed) => {
+    applyPlanet(recipe, seed, { source: 'preset', fresh: true, resetWorld: true, nameSeed: 1 })
+    snapSeaLevel()
+    const sea = archSeaNow()
+    const data = generateTerrain(seed, currentTerrainSettings())
+    const workerSite = archOnPlanet({ recipe, sea }).find(data)
+    const ground = archGroundOf(data, sea)
+    const { site } = archSiteSearch(ground, recipe, seed)
+    expect(workerSite).toEqual(site)
+    const { p, n } = site.pose
+    let highest = -Infinity
+    for (let i = -ARCH_DECK_HALF_WIDTH * 10; i <= ARCH_DECK_HALF_WIDTH * 10; i++)
+      for (let j = -ARCH_DECK_BACK * 10; j <= ARCH_DECK_FRONT * 10; j++)
+        highest = Math.max(highest, ground.heightAt(p[0] + (n[2] * i + n[0] * j) / 10, p[2] + (n[2] * j - n[0] * i) / 10))
+    expect(highest - archSillY(site)).toBeLessThanOrEqual(0.05)
+  }, 60_000)
+
   it.each(cases)('%s seed %i: finite, canonical, dry or above the surface, clear of the landing, the same twice', (recipe, seed) => {
     const { data, ground, found, again, why, ms } = search(recipe, seed)
     const { site } = found
