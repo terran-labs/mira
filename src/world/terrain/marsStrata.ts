@@ -206,18 +206,27 @@ export function marsRockRoughness(
   return targetR.add(dustBoost).add(grainVar).clamp(MARS_ROUGHNESS_MIN, MARS_ROUGHNESS_MAX)
 }
 
+// The dark grains collect in narrow streaks along the wind. Let the broad
+// relief bend them, with more sand left in the lee of a rise.
+export function marsSandDrift(across: GroundNode, normal: GroundNode, big: GroundNode, mid: GroundNode, hollow: GroundNode) {
+  const lee = normal.x.mul(MARS_WIND[0]).add(normal.z.mul(MARS_WIND[1]))
+  const shelter = smoothstep(-0.12, 0.38, lee.add(hollow).add(big.mul(0.22)))
+  const band = sin(across.mul(0.36).add(big.mul(4)).add(mid.mul(0.45)))
+  const split = sin(across.mul(0.83).sub(big.mul(2.5)))
+  return smoothstep(-0.28, 1.22, band.add(split.mul(0.52))).mul(shelter).mul(0.32)
+}
+
 // The apron has no road or cavity map. Carry the ground's wind phases
 // over its exposed sand and lose them as the rubble takes over.
-export function marsTalusSignal(sand: GroundNode, dist: GroundNode, { p, pN, big, mid, resolved }: BedInputs) {
+export function marsTalusSignal(sand: GroundNode, dist: GroundNode, normal: GroundNode, { pN, big, mid, resolved }: BedInputs) {
   const signal = vec3(0).toVar()
   const wave = (phase: GroundNode) =>
     pow(sin(phase.add(sin(phase).mul(0.38))).mul(0.5).add(0.5).clamp(0, 1), float(1.55)).sub(0.5)
   If(sand.greaterThan(0.005), () => {
-    const hollow = invHermite(p.y, 18, 1 / 42).mul(0.32)
-    signal.z.assign(hermite(big.mul(0.72).sub(mid.mul(0.48)).add(hollow), 0.10, 1 / 0.56).mul(sand).mul(0.92))
+    const across = pN.x.mul(MARS_CROSS[0]).add(pN.z.mul(MARS_CROSS[1])).toVar()
+    signal.z.assign(marsSandDrift(across, normal, big, mid, float(0)).mul(sand))
     If(dist.lessThan(MARS_MEGA_REACH), () => {
       const along = pN.x.mul(MARS_WIND[0]).add(pN.z.mul(MARS_WIND[1])).toVar()
-      const across = pN.x.mul(MARS_CROSS[0]).add(pN.z.mul(MARS_CROSS[1])).toVar()
       const warp = big.mul(0.75).add(mid.mul(0.35)).toVar()
       const bend = sin(across.mul(0.15).add(warp.mul(3.4))).mul(1.85).add(sin(across.mul(0.065).sub(big.mul(2.8))).mul(2.35))
       const train = smoothstep(0.02, 0.64, big.mul(0.95).add(mid.mul(0.65))).mul(0.92).add(0.08)

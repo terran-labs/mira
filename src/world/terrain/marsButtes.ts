@@ -73,7 +73,7 @@ function createMaterial(mobile: boolean) {
   const resolved = (frequency: number) => float(1).sub(smoothstep(0.25, 0.75, worldFoot.mul(frequency)))
   const inputs = { p: bedPoint, pN, big, mid, fine, ms, worldFoot, resolved, jointedMesh: true }
   const sand = shallow.mul(float(1).sub(surface.x)).mul(float(1).sub(smoothstep(0.18, 0.84, surface.y))).toVar()
-  const drift = Fn(() => marsTalusSignal(sand, dist, inputs))().toVar()
+  const drift = Fn(() => marsTalusSignal(sand, dist, normalWorldGeometry, inputs))().toVar()
   const grain = Fn(() => {
     const grit = float(0).toVar()
     If(dist.lessThan(22), () => {
