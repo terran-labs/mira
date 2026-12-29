@@ -100,6 +100,29 @@ describe('Groves: plants gather with open ground between (#1056)', () => {
     }
   })
 
+  it('keeps the old plants up while the first stroke lays the new ones a few rows at a time, then shows what a reload shows (#1557)', () => {
+    const { data, sampler } = glacialWorld(OWNER_SEED)
+    const flora = new GlacialFlora(new T.Scene(), sampler, new T.PerspectiveCamera())
+    try {
+      flora.update()
+      const was = flora.placements
+      expect(was.length).toBeGreaterThan(0)
+      sampler.data = { ...data, heights: data.heights.map(h => h + 0.5), made: data }
+      const job = flora.reseatSteps()
+      let pieces = 0
+      while (!job.next().done) {
+        pieces++
+        expect(flora.active && flora.placements === was, `piece ${pieces}`).toBe(true)
+      }
+      expect(pieces).toBeGreaterThan(20)
+      expect(flora.active).toBe(true)
+      expect(flora.placements).not.toBe(was)
+      expect(flora.placements).toEqual(planGlacialFlora(new HeightSampler({ ...sampler.data })))
+    } finally {
+      flora.dispose()
+    }
+  })
+
   it('plans the same groves twice, inside the world, crowded at the heart and thin at the rim', () => {
     const size = 2048
     // Good ground in a diagonal band, none elsewhere: groves must follow it.

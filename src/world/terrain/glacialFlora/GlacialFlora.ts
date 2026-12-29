@@ -518,6 +518,19 @@ export class GlacialFlora implements System {
     this.restart()
   }
 
+  /**
+   * After a stroke: the old plants stand while the new planting is found a few rows at a time, and give way to it in one step. The first
+   * stroke in a world lays them all once more, which held the picture (#1557).
+   */
+  *reseatSteps(): Generator<SliceStep, void> {
+    if (!isGlacialWorld(this.sampler.data)) return this.rebuild()
+    const groves = glacialGroves.value
+    const plants = yield* glacialFloraPlanSteps(this.sampler, { grottos: this.grottos?.(), changed: this.onCampMoves })
+    this.plannedGroves = groves
+    this.planned = plants
+    this.restart()
+  }
+
   /** Clear what stands and plant again when it may be drawn. On the same ground the plan holds. */
   private restart(defer = false) {
     this.revision++
