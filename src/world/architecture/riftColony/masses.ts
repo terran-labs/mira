@@ -1,3 +1,4 @@
+import { housingLots } from './housingLots'
 import { Color } from 'three/webgpu'
 import { MARS_COLORS } from '../../terrain/marsRegolith'
 import type { ColonyGeometry, Spill } from './paint'
@@ -29,6 +30,7 @@ function point(x: number, z: number, angle: number) {
 
 function buildingKit(m: Builder, ground: Ground, detail: Detail, spill: Spill[]) {
   const near = detail === 'near', far = detail === 'far'
+  const lots = housingLots()
   const sides = near ? 24 : far ? 10 : 16
   function block(role: Role, x: number, y: number, z: number, width: number, height: number, depth: number, angle = 0) {
     const p = point(x, z, angle)
@@ -45,6 +47,7 @@ function buildingKit(m: Builder, ground: Ground, detail: Detail, spill: Spill[])
 
   // Each group has its own terrace. The foot goes below the lowest corner.
   function terrace(x: number, z: number, w: number, d: number, angle: number, lift = 0) {
+    lots.reserve(x,z,w,d,angle)
     const samples = [ground(x,z)]
     for (const u of [-w/2, w/2]) for (const v of [-d/2, d/2]) {
       const [i,j] = spin(angle,u,v)
@@ -81,7 +84,7 @@ function buildingKit(m: Builder, ground: Ground, detail: Detail, spill: Spill[])
   // each opening so the sill, lintel and jambs have real depth at street level.
   function homes(x: number, y: number, z: number, w: number, d: number, floors: number, angle = 0) {
     const key = Math.abs(Math.round(x*17+z*23+y*31))
-    const style = angle===0 && z>50 ? (Math.floor((x+150)/14)+Math.floor(z/20))%3 : (key ^ (key>>3))%3
+    const style = angle===0 && z>50 ? (Math.floor((x+150)/14)+Math.floor(z/20)+(x<0?1:0))%3 : (key ^ (key>>3))%3
     const wall = style===1 ? 'accent' : 'shell'
     const h = floors*storey, p = point(x,z,angle)
     const radius = Math.min(3.1,w*0.21,d*0.21)
@@ -125,6 +128,10 @@ function buildingKit(m: Builder, ground: Ground, detail: Detail, spill: Spill[])
         if (b<=a || high<=low) return
         m.addQuad(role,along(a,low,depth),along(b,low,depth),along(b,high,depth),along(a,high,depth),solid)
       }
+      if (near && y<12) {
+        panel('soil',-half,half,0,0.12,0.01)
+        for (const u of [-half+0.04,half-0.07]) panel('deck',u,u+0.026,0.12,h-roll,0.015)
+      }
       const face = (side-front+4)%4
       const entry = face===0 && y<12 && w>=9 && d>=9
       const garden = style===2 && face===0 && floors>1
@@ -133,7 +140,7 @@ function buildingKit(m: Builder, ground: Ground, detail: Detail, spill: Spill[])
         const bottom = floor*storey, top = Math.min(bottom+storey,h-roll)
         const door = entry && floor===0
         const blind = !door && !garden && ((row===1 && floor>0) || (face===2 && row%3!==1))
-        if (near && entry && floor>0) panel('deck',-half,half,bottom+0.01,bottom+0.048,0.01)
+        if (near && face===0 && floor>0) panel('deck',-half,half,bottom+0.01,bottom+0.048,0.01)
         if (blind) {
           if (near) panel(wall,-half,half,bottom,top,0,true)
           continue
@@ -237,7 +244,15 @@ function buildingKit(m: Builder, ground: Ground, detail: Detail, spill: Spill[])
     m.addCylinder('trim',x,y,z,r,r,0.34,ringSides)
     m.addCylinder('foliage',x,y+0.34,z,r*0.95,r*0.91,0.18,ringSides)
     function crown(u: number, h: number, v: number, radius: number, phase: number) {
-      const n = near && orchard ? 8 : far ? 4 : 5
+      const n = near && orchard ? 10 : far ? 4 : 6
+      function normal([x,y,z]: Point): Point {
+        const dx=x-u, dy=y-h, dz=z-v
+        const length=Math.hypot(dx,dy,dz)
+        return [dx/length,dy/length,dz/length]
+      }
+      function face(a: Point, b: Point, c: Point) {
+        m.addTri('foliage',a,b,c,false,[normal(a),normal(b),normal(c)])
+      }
       const bottom: Point = [u,h-radius*0.76,v]
       const top: Point = [u+radius*0.16,h+radius,v]
       const leaf = (j: number, lift: number): Point => {
@@ -248,27 +263,32 @@ function buildingKit(m: Builder, ground: Ground, detail: Detail, spill: Spill[])
       for (let j=0;j<n;j++) {
         const a = leaf(j,-0.17), b = leaf(j+1,-0.17)
         const c = near ? leaf(j,0.46) : a, d = near ? leaf(j+1,0.46) : b
-        m.addTri('foliage',bottom,a,b)
-        if (near) m.addQuad('foliage',a,c,d,b)
-        m.addTri('foliage',top,d,c)
+        face(bottom,a,b)
+        if (near) {
+          face(a,c,d)
+          face(a,d,b)
+        }
+        face(top,d,c)
       }
     }
     const trees = orchard ? 6 : 3
     for (let i=0;i<trees;i++) {
       const a = i*tau/trees+x*0.27
       const [u,v] = spin(a,0,r*0.53)
-      const height = Math.min(r,7)*(0.38+0.115*(i%4))
+      const tall = r===10 && Math.abs(x)===25 && i%3===0
+      const height = tall ? 14+i*1.6 : Math.min(r,7)*(0.38+0.115*(i%4))
       const base: Point = [x+u,y+0.46,z+v]
       const fork: Point = [x+u,y+0.46+height*0.58,z+v]
-      const size = Math.min(r*0.28,height*0.59)
-      if (!far) m.addBeam('soil',base,fork,orchard ? 0.2 : 0.09)
-      const branches = orchard && near ? 3 : 1
+      const size = tall ? 3.5 : Math.min(r*0.28,height*0.59)
+      if (!far || tall) m.addBeam('soil',base,fork,tall ? 0.35 : orchard ? 0.2 : 0.09)
+      const branches = tall && near ? 7 : orchard && near ? 4 : 1
       for (let j=0;j<branches;j++) {
         const [dx,dz] = spin(a+j*2.4,0,j===0 ? 0 : size*0.88)
         const end: Point = [x+u+dx,y+0.46+height-size*j*0.18,z+v+dz]
-        if (!far) m.addBeam('soil',fork,end,orchard ? 0.108 : 0.06)
+        if (!far || tall) m.addBeam('soil',fork,end,tall ? 0.21 : orchard ? 0.108 : 0.06)
         crown(...end,size*(j===0 ? 1 : 0.72),a+j)
       }
+      if (orchard) m.addCylinder('glow',x+u,y+0.54,z+v,0.36,0.3,0.26,6)
       if (!near || !orchard) continue
       const [du,dv] = spin(a+0.45,0,r*0.65)
       for (let leaf=0;leaf<7;leaf++) {
@@ -317,7 +337,7 @@ function buildingKit(m: Builder, ground: Ground, detail: Detail, spill: Spill[])
     m.addCylinder('accent',x,y+rise-0.5,z,radius*0.11,radius*0.09,0.94,sides)
     m.addTorusRing('glow',x,y+rise+0.2,z,radius*0.103,0.25,sides,4)
   }
-  return { block, terrace, homes, canopy, court, m, ground, near, far, sides, spill }
+  return { block, terrace, homes, canopy, court, m, ground, near, far, sides, spill, lots }
 }
 
 type Kit = ReturnType<typeof buildingKit>
@@ -621,6 +641,7 @@ export function colonyStudy(look: ColonyLook, ground: Ground, cliffAngle = Math.
   }
   const lod = detail === 'near' ? 1 : detail === 'middle' ? 2 : 3
   const spill: Spill[] = []
+  let addedHomes = 0
   const built = buildSpaceBaseGeometry(plan,lod,collider,ground,m => {
     const kit = buildingKit(m,ground,detail,spill)
     if (look === 'glass') glassCity(kit,byRailhead)
@@ -628,9 +649,14 @@ export function colonyStudy(look: ColonyLook, ground: Ground, cliffAngle = Math.
     if (look === 'spokes') spokeTown(kit,byRailhead)
     if (byRailhead) ridgeGarden(kit,look)
     outskirts(kit,byRailhead,look === 'canyon' ? cliffAngle : undefined)
+    kit.lots.infill(ground,look==='glass' ? 61 : look==='spokes' ? 92 : 44, ({x,z,w,d,angle},floors) => {
+      const y = kit.terrace(x,z,w,d,angle)
+      kit.homes(x,y,z,w-0.3,d-0.4,floors,angle)
+      addedHomes++
+    })
     lamps(kit,plan)
     if (kit.near) carts(kit)
     for (const patch of spill) m.addQuad('accent',...patch,true)
   })
-  return { ...built, spillQuads: spill.length }
+  return { ...built, spillQuads: spill.length, addedHomes }
 }
