@@ -54,7 +54,7 @@ test('dancers, roots and the spring land on drawn rock and disappear when it is 
   shell.geometry.translate(0,-40,0)
   expect(drain(attachments(site,shell))).toEqual({walls:[],roof:[],perches:[],source:undefined})
   shell.geometry.dispose()
-  shell.material.dispose()
+  for (const material of [shell.material].flat()) material.dispose()
 })
 
 test('the cave waits for both shader variants, switches rock and withdraws every translucent draw',async()=>{
