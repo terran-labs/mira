@@ -38,7 +38,12 @@ function kernels(buffer: T.StorageBufferAttribute, initial: T.Texture) {
   const flux = storage(buffer, 'uint')
   // Two adjacent X cells per word. One workgroup owns both entire columns,
   // so the vertical pass can finish all its reads before overwriting them.
-  const kernel = (vertical: boolean) => Fn(() => {
+  const kernel = (vertical: boolean) => Fn((builder) => {
+    // As in sharedSampler.ts, Three infers a sampler from linear filtering
+    // even for textureLoad. Only this compute builder reads the field unfiltered.
+    const wgsl = builder as unknown as { isUnfilterable(map: T.Texture): boolean }
+    const previous = wgsl.isUnfilterable.bind(wgsl)
+    wgsl.isUnfilterable = map => map === source.value || previous(map)
     const pair: N = int(workgroupId.x)
     const row: N = int(localId.x)
     const index = row.mul(PAIRS).add(pair)
