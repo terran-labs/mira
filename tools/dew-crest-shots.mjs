@@ -29,14 +29,16 @@ try {
     const s = window.mira, { game, terrain, params } = s
     const { resolvedQualityProfile } = await import('/src/core/quality.ts')
     const { across,FOOT } = await import('/src/world/creatures/dewCarriers/dune.ts')
-    const { daylightWindow } = await import('/src/world/sky/skyMath.ts')
+    const { daylightWindow, solarCoordinates } = await import('/src/world/sky/skyMath.ts')
     const { currentDeclination,effectiveDayLength } = await import('/src/world/sky/dayCycle.ts')
     const { sunTilt } = await import('/src/world/sky/skyParams.ts')
     const profile = resolvedQualityProfile()
     if (profile !== (phone ? 'mobile' : 'desktop')) throw Error('Unexpected profile '+profile)
     game.quality.setAuto(false)
     params.set('sun.dayLength',0)
-    params.set('sun.spatialScale',0)
+    const { sunSpatialScale } = await import('/shared/params.ts')
+    const { showroomLights } = await import('/src/vehicles/skins/showroomLights.ts')
+    if(mode==='grey' || mode==='map') params.set('sun.spatialScale',0)
     params.set('bots.keepCount',true)
     params.set('bots.count',0)
     params.set('hud.mapNorthUp',true)
@@ -60,7 +62,9 @@ try {
       m.color.setHex(0xc8c6c2)
       m.needsUpdate=true
     }
-    const rise=daylightWindow(sunTilt.value,currentDeclination()).sunrise
+    const sun = {}
+    solarCoordinates(x,z,terrain.data.size,sunSpatialScale.value,sunTilt.value,sun)
+    const rise=daylightWindow(sun.latitude*180/Math.PI,currentDeclination()).sunrise-sun.longitude*12/Math.PI
     const day=effectiveDayLength(-1)
     const canvas=game.renderer.domElement ?? document.querySelector('canvas')
     const chrome=[...document.body.children].filter(el=>!el.contains(canvas))
@@ -120,7 +124,10 @@ try {
     window.fanSeen=()=>{
       const c=game.camera, drawing=meshes.filter(m=>m.visible)
       const found=s.shell.guide.find('dew carriers').find(f=>f.live==='dew-carriers')
-      return {map:window.realMark,stats:window.mapStats?.(),actual:c.position.toArray(), fov:c.fov, level:game.quality.governor.level,
+      const beads=top.getObjectByName('Dew beads')
+      return {beads:beads?.visible ? beads.geometry.instanceCount : 0,
+        light:showroomLights.sunColor.value.toArray(),sky:showroomLights.skyRimColor.value.toArray(),
+        map:window.realMark,stats:window.mapStats?.(),actual:c.position.toArray(), fov:c.fov, level:game.quality.governor.level,
         draws:drawing.length,triangles:drawing.reduce((a,m)=>a+m.geometry.index.count/3,0),
         actors:fans.map(f=>[...f.position.toArray(),f.userData.level,+f.visible]),
         guide:found && [found.name,found.activity?.(),found.x,found.z]}
@@ -135,7 +142,14 @@ try {
     const ready=await page.evaluate(()=>window.mira.game.tick)
     await page.waitForFunction(n=>window.mira.game.tick>=n,ready+265,{timeout:120000})
   }
-  const takes = mode==='grey' ? [
+  const moments = [['arrive',-100],['wait',-48],['notch',-6],['rise',0],['lit',20],['file',53]]
+  const takes = mode==='dew' ? [
+    ...moments.map(([label,t])=>['road-'+label,t,0,18,1.5,43]),
+    ...moments.map(([label,t])=>['close-'+label,t,0,4,.76,18]),
+    ['beads',11,-.3,2,.52,13],
+    ['bend',59,-.4,6,1.38,39,4.6,4.4],
+    ['rest',setup.day*.25,-5.6,16,1.26,24,0,14],
+  ] : mode==='grey' ? [
     ['approach-'+seed,-6,0,18,1.5,43],
     ['crest-'+seed,-6,0,13,1.25,21],
     ...(seed===8021 ? [['circle',setup.day*.25,-5.6,16,2.15,24,0,14]] : []),
@@ -174,7 +188,7 @@ try {
     const name=(phone?'phone-':'desktop-')+take[0]
     await page.screenshot({path:out+'/'+name+'.png'})
     report.push({...frame,...pose})
-    console.log(name,pose.triangles,pose.guide)
+    console.log(name,pose.triangles,pose.guide,pose.beads)
     if (pose.stats) console.log('Map',pose.stats,pose.map)
   }
   await writeFile(out+'/frames.json',JSON.stringify({worlds,report,errors},null,2))

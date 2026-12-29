@@ -80,7 +80,7 @@ export function* fanMaterials(mobile: boolean) {
 // The study lays the channels out at 28 * atan2(a*(.43+.57*y),y+.106).
 // Trace that angle back through the shell, from the foot over the rim
 // and down the other side. Each groove gets a continuous row of vertices.
-function rib(channel: number) {
+export function rib(channel: number) {
   const slope = Math.tan(channel*tau/28)
   const across = (y: number) => slope*(y+.106)/(.43+.57*y)
   const width2 = (y: number) => 4*y*(1-y) - across(y)**2

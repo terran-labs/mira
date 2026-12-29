@@ -14,6 +14,7 @@ import { guardBodies } from '../volcanicFauna/guards'
 import type { WorldFaunaContext } from '../worldFauna'
 import { FAN_SCALE } from './body'
 import { morningAt } from './day'
+import { dewOnFans } from './dew'
 import { COUNT, DUNE_HOME, duneGrounds } from './dune'
 import { guideToCarriers } from './guide'
 import { fanLevels, fanSteps } from './index'
@@ -30,7 +31,8 @@ function* gather(made: { drop:()=>void }, ctx: WorldFaunaContext): Generator<Sli
   const mobile = resolvedQualityProfile()==='mobile'
   const set = yield* fanSteps(game.scene,drawn,mobile,seed,COUNT)
   const { top,batch,fans } = set
-  const drop = [set.dispose]
+  const dew = dewOnFans(top,fans,seed,mobile)
+  const drop = [dew.dispose,set.dispose]
   let disposed = false
   made.drop = () => {
     if (disposed) return
@@ -58,6 +60,7 @@ function* gather(made: { drop:()=>void }, ctx: WorldFaunaContext): Generator<Sli
   function* warm() {
     if (disposed) return
     yield* batch.warmMeshes(game.camera)
+    yield dew.mesh
     yield* guards.warm()
   }
   const cover = { precompileMeshes:warm, precompileQualityMeshes:warm, dispose(){} }
@@ -70,6 +73,7 @@ function* gather(made: { drop:()=>void }, ctx: WorldFaunaContext): Generator<Sli
   function hide() {
     if (!visible) return
     for (const fan of fans) fan.root.visible = false
+    dew.mesh.visible = false
     batch.sync()
     guards.update(0,shown,[],top.position)
     visible = false
@@ -113,6 +117,7 @@ function* gather(made: { drop:()=>void }, ctx: WorldFaunaContext): Generator<Sli
     }
     guards.update(Math.max(0,dt),seconds,cars,top.position)
     batch.sync(detail)
+    dew.update(morning.since)
   }
 
   function settle(now: WorldFaunaContext, untouched?: Parameters<typeof home.check>[1]) {
