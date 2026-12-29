@@ -118,6 +118,8 @@ describe('cloud relief (#954)', () => {
   it('draws billowed clouds with see-through edges at Cinematic and Ultra on computers, and plain ones everywhere else', () => {
     for (const profile of ['desktop', 'mobile'] as const) for (const level of [0, 1, 2, 3, 4, 5] as const) {
       const row = presetFor(level, profile), steps = Number(row['post.cloudSteps']), shape = cloudShapeStep(row['post.cloudShape']), at = `${profile} level ${level}`
+      // The plain cloud's soft rim is a computer's, and one value there: an automatic step down reads it live.
+      expect([row['post.cloudThinEdge'], row['post.cloudThinAir']], at).toEqual(profile === 'desktop' ? [params.get('post.cloudThinEdge')!.def.default, params.get('post.cloudThinAir')!.def.default] : [0, 0])
       expect(shape > 0, at).toBe(profile === 'desktop' && level >= 4)
       if (!shape) continue
       // Fewer steps only make the plain outline thicker.
