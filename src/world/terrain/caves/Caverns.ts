@@ -458,8 +458,8 @@ const LIP_TURN = 4, LIP_WANDER = 0.45
 const FRONT_WANDER = 0.8, FRONT_SPAN = 5
 /** The least way behind that border over which the stone still takes on the hill's colour, metres. On a steep wall it changed within one triangle (#1364). */
 const FRONT_BLEND = 3
-/** How far in from the portal a cave's floor has all of the light its walls throw back, metres. */
-const FLOOR_FILL = 12
+/** The same on a cave's floor: from dark grass to pale rock in three metres, it grew lighter by half on the way into Tropic's caves. */
+const FRONT_FLOOR = 7
 /**
  * Over the brow of any other mouth the light turns as over a worn edge: how often each corner's slope is mixed with its
  * neighbours', a metre away, and how far under the hill, metres. The mesh leaves the hill along a staircase of its own
@@ -500,7 +500,7 @@ function* buildSplitRockGeometries(
   // tunnel daylight reaches farther past the crown than in a tight bore.
   const covered = (placement.exitPortal ?? placement.length) - placement.portal
   const throat = Math.min(placement.tunnelHalf * 1.25, Math.max(1, covered * 0.22))
-  const local = { s: 0, t: 0 }, wayIn = new Float32Array(baseCount)
+  const local = { s: 0, t: 0 }
   let anyOuter = false
   for (let i = 0; i < baseCount; i++) {
     if (i % MESH_BATCH === 0) yield
@@ -512,7 +512,6 @@ function* buildSplitRockGeometries(
       let depth = placement.through && placement.exitPortal !== undefined
         ? Math.min(local.s - placement.portal, placement.exitPortal - local.s)
         : local.s - placement.portal
-      wayIn[i] = depth
       if (depth > 0) {
         const x = rk.positions[i * 3] + wx, y = rk.positions[i * 3 + 1], z = rk.positions[i * 3 + 2] + wz
         depth += throat * FRONT_WANDER * smoothstep(0, 0.6 * throat, depth) * perlin((x + 0.7 * y) / FRONT_SPAN, (z - 0.6 * y) / FRONT_SPAN, 1364)
@@ -630,21 +629,25 @@ function* buildSplitRockGeometries(
     // The inset has no bounce. Ramp both sources of cave light up from
     // zero on that exact shared edge, with no new fragment instructions.
     // The way to that edge along the stone, so that colour and light take their time on a steep wall as well.
-    const toFront = new Float32Array(total).fill(FRONT_BLEND)
+    const toFront = new Float32Array(total).fill(FRONT_FLOOR)
     toFront.fill(0, baseCount)
-    for (let turn = 0; turn < 4; turn++) for (let k = 0; k < inner.length; k += 3) for (let e = 0; e < 3; e++) {
-      const a = inner[k + e], b = inner[k + (e + 1) % 3]
-      if (toFront[a] >= FRONT_BLEND && toFront[b] >= FRONT_BLEND) continue
-      const way = Math.hypot(positions[a * 3] - positions[b * 3], positions[a * 3 + 1] - positions[b * 3 + 1], positions[a * 3 + 2] - positions[b * 3 + 2])
-      if (toFront[a] + way < toFront[b]) toFront[b] = toFront[a] + way
-      else if (toFront[b] + way < toFront[a]) toFront[a] = toFront[b] + way
+    for (let turn = 0, moved = true; moved && turn < 8; turn++) {
+      moved = false
+      yield
+      for (let k = 0; k < inner.length; k += 3) for (let e = 0; e < 3; e++) {
+        const a = inner[k + e], b = inner[k + (e + 1) % 3]
+        if (toFront[a] >= FRONT_FLOOR && toFront[b] >= FRONT_FLOOR) continue
+        const way = Math.hypot(positions[a * 3] - positions[b * 3], positions[a * 3 + 1] - positions[b * 3 + 1], positions[a * 3 + 2] - positions[b * 3 + 2])
+        if (toFront[a] + way < toFront[b]) { toFront[b] = toFront[a] + way; moved = true }
+        else if (toFront[b] + way < toFront[a]) { toFront[a] = toFront[b] + way; moved = true }
+      }
     }
     for (let i = 0; i < baseCount; i++) {
-      skinF[i] = Math.min(OUTER_ROCK_ISO, Math.max(outerScore[i], OUTER_ROCK_ISO * (1 - toFront[i] / FRONT_BLEND)))
+      const span = FRONT_BLEND + (FRONT_FLOOR - FRONT_BLEND) * smoothstep(0.5, 0.85, normals[i * 3 + 1])
+      skinF[i] = Math.min(OUTER_ROCK_ISO, Math.max(outerScore[i], OUTER_ROCK_ISO * (1 - toFront[i] / span)))
       const inside = 1 - smoothstep(0, OUTER_ROCK_ISO, skinF[i])
-      // Slower than the daylight goes, and slowest on the floor, which the bounce lights most: it grew lighter on the way in.
-      const late = 1 - smoothstep(0.5, 0.85, normals[i * 3 + 1]) * (1 - smoothstep(0, FLOOR_FILL, wayIn[i]))
-      fillF[i] *= inside * inside * late
+      // Slower than the daylight goes, so that the floor does not grow lighter on the way in.
+      fillF[i] *= inside * inside
       mouthF[i] *= inside * inside
     }
   }
