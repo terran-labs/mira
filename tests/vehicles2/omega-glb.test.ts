@@ -104,7 +104,7 @@ describe('Omega sculpted meshes mounted', () => {
       body.attachGlb(base, delta)
       const hull = body.object.getObjectByName('omega-body')!
       body.object.updateMatrixWorld(true)
-      const ray = new THREE.Raycaster(new THREE.Vector3(-1.38, .1, -.3), new THREE.Vector3(1, 0, 0), 0, 1.23)
+      const ray = new THREE.Raycaster(new THREE.Vector3(-2, .1, -.05), new THREE.Vector3(1, 0, 0), 0, 1.23)
       // The inside pull projects beyond the skin toward Rey's thigh.
       const pull = new THREE.Raycaster(new THREE.Vector3(-.75, .155, -.2), new THREE.Vector3(1, 0, 0), 0, .12)
       const roof = body.sculptedParts!.panels[0]
@@ -465,19 +465,21 @@ describe('Omega sculpted meshes mounted', () => {
     const body = new OmegaBody()
     try {
       body.attachGlb(base)
-      const moving = body.sculptedParts!.movingGlass!.mesh.geometry
+      const parts = body.sculptedParts!
+      const moving = parts.movingGlass!.mesh.geometry
+      const trailing = 3 * (triangles(parts.roof) + triangles(parts.fixedGlass))
       const point = new THREE.Vector3(), normal = new THREE.Vector3()
       const homeNormal = new THREE.Vector3()
       for (const open of [0, .35, .7, 1]) {
         body.setDriverDoor(open)
         const inverse = body.driverDoorMatrix!.clone().invert()
-        for (const t of [.001, .1, .3, .6, .8, 1, .6, .3, .001]) {
+        for (const t of [.001, .1, .3, .6, .9, 1, .6, .3, .001]) {
           body.setRoofOpen(t)
           const seen = new Set<string>()
           // The side windows precede the tailgate and roof in the moving batch.
-          for (let i = 0; i < moving.drawRange.count; i++) {
+          for (let i = 0; i < moving.drawRange.count - trailing; i++) {
             point.fromBufferAttribute(moving.attributes.position, i)
-            if (point.z > 1.5 || point.y > .9) break
+            if (point.z > 1.5) break
             normal.fromBufferAttribute(moving.attributes.normal, i)
             const front = point.z < .16
             if (front && point.x < 0) {
