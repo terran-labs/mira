@@ -68,7 +68,13 @@ function checkTracks(world: RAPIER.World, route: P[], ground: Ground) {
       const u = x+k*dz, v = z-k*dx
       const surface = Math.max(y,ground(u,v))
       const ray = new RAPIER.Ray({x:u,y:surface+1,z:v},{x:0,y:-1,z:0})
-      const hit = world.castRay(ray,1.3,true)
+      // A zero width query exactly on a shared triangle edge can miss both
+      // faces. Check the contact patch one centimetre to either side as well.
+      const hit = [0,0.01,-0.01].some(offset => {
+        ray.origin.x = u+offset
+        ray.origin.z = v+offset
+        return world.castRay(ray,1.3,true) !== null
+      })
       if (!hit) throw new Error(`No wheel support at ${u}, ${surface}, ${v}`)
     }
   }
