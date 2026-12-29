@@ -119,7 +119,8 @@ describe('Groves: plants gather with open ground between (#1056)', () => {
       expect(flora.placements).not.toBe(was)
       expect(flora.placements).toEqual(planGlacialFlora(new HeightSampler({ ...sampler.data })))
 
-      // The room's setting changes in the middle of the next stroke. The unfinished plan is of the old layout and may not win.
+      // The room's setting changes in the middle of a first stroke. The unfinished plan is of the old layout and may not win.
+      sampler.data = { ...sampler.data, made: { ...data } }
       const next = flora.reseatSteps()
       for (let i = 0; i < 5; i++) expect(next.next().done).toBe(false)
       params.set(glacialGroves.def.id, 0)
