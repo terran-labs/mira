@@ -6,13 +6,43 @@ import { Galaxy, siteMapRotation, siteObserver } from '../../src/ui/galaxy/Galax
 import { paintPlanetMap, settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS, type PlanetRecipe } from '../../src/world/planetRecipes'
 import { solarCoordinates } from '../../src/world/sky/skyMath'
-import { generateTerrain } from '../../src/world/terrain/generate'
+import { generateTerrain, landingPasses, passesForWorld, type TerrainData, type TerrainPass } from '../../src/world/terrain/generate'
+import { ALPINE_VALLEY_SEED } from '../../src/world/terrain/alpineValley'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { materializationPointOf } from '../../src/world/terrain/spawn'
 
+// The painter stops making a world once its base stands (#1477, landingPasses). From there on nothing may
+// move what the arrival is read from: a pass that writes to it throws here, and the stack names the pass.
+const settled: TerrainPass = {
+  name: 'settled',
+  run(data: TerrainData) {
+    const fix = (object: object, ...keys: string[]) => {
+      for (const key of keys) Object.defineProperty(object, key, { writable: false, configurable: false })
+    }
+    const bases = data.spaceBases!
+    for (const base of bases) {
+      fix(base, 'x', 'z', 'featured')
+      if (base.featured) fix(base.featured, 'x', 'z', 'joined')
+    }
+    Object.freeze(bases)
+    fix(data, 'spaceBases', 'layout')
+    fix(data.layout, 'spawns')
+    Object.freeze(data.layout.spawns)
+    fix(data.layout.spawns[0], 'x', 'z')
+  },
+}
+
+/** The whole world, made with the arrival held fast from the pass where the painter stops. */
+function wholeWorld(seed: number, settings: ReturnType<typeof settingsForRecipe>): TerrainData {
+  const world = { seed, settings }
+  const all = passesForWorld(world), first = landingPasses(world)
+  expect(all.slice(0, first.length).map(p => p.name)).toEqual(first.map(p => p.name))
+  return generateTerrain(seed, settings, { passes: first.length < all.length ? [...first, settled, ...all.slice(first.length)] : all })
+}
+
 function checkLanding(recipe: PlanetRecipe, seed: number, overrides: PlanetRecipe['values'] = {}) {
   const settings = settingsForRecipe({ ...recipe, values: { ...recipe.values, ...overrides } })
-  const terrain = generateTerrain(seed, settings)
+  const terrain = wholeWorld(seed, settings)
   const { x, z } = materializationPointOf(new HeightSampler(terrain))
   const { site } = paintPlanetMap(recipe.id, seed, 64, 32, overrides)
   const metres = terrain.size / Math.PI
@@ -42,8 +72,18 @@ it('keeps the ordinary pad when the same planet has no base', () => {
   expect(terrain.spaceBases).toHaveLength(0)
 })
 
-it('uses the new landing when a player rolls another seed', () => {
-  checkLanding(PLANETS.find(p => p.id === 'volcanic')!, 1)
+it.each(PLANETS)('$label has the same landing when a player rolls another seed', recipe => {
+  checkLanding(recipe, 1)
+})
+
+it('stops early for every world but the old Alpine, whose route is laid last', () => {
+  for (const recipe of PLANETS) {
+    const world = { seed: 1, settings: settingsForRecipe(recipe) }
+    expect(landingPasses(world).at(-1)?.name, recipe.id).toBe('spaceBases')
+  }
+  const old = settingsForRecipe(PLANETS.find(p => p.id === 'alpine')!)
+  const world = { seed: ALPINE_VALLEY_SEED, settings: { ...old, alpineAscent: 1, alpineRelief: 0 } }
+  expect(landingPasses(world)).toHaveLength(passesForWorld(world).length)
 })
 
 it('respects the terrain revision of a fresh Sierra world', () => {
