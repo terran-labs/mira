@@ -1618,7 +1618,7 @@ class Layer {
   }
 
   /** Take away what already grows where these stand. Everything else stays as it is, so nothing is seen to grow back. */
-  clearUnder(feet: SceneryOccupancy): void {
+  clearUnder(feet: Pick<SceneryOccupancy, 'overlaps'>): void {
     if (this.spec.motes) return
     // From the end: taking a slot out moves the last one into its place.
     for (let i = this.activeCount - 1; i >= 0; i--) {
@@ -4567,6 +4567,13 @@ export class GroundCover implements System {
   }
 
   /** The merged draw, for tests and the lab. */
+  /** The arrival can be chosen after planting. Clear just the fully trodden
+   * tufts now. Distant patches use the same map when their tiles come in. */
+  clearTread(map: TrailMap) {
+    const tread = { overlaps: (x: number, z: number) => map.wearAt(x, z) > .7 }
+    for (const layer of this.layers) layer.clearUnder(tread)
+  }
+
   get mergedDraw(): MergedCover | null { return this.merged }
 
   private updateLayers(dt: number): void {

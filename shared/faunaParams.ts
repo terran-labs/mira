@@ -109,7 +109,9 @@ export const goatBands = defineParam<number>({
 })
 /** The same low, worn rib at every graphics level. Dimensions in metres, timing in seconds. */
 export const goatMineral = {
-  halfLength: 1.32, halfWidth: .82, rise: .17, hollow: .033, lowLip: .072, runnelWidth: .21, runnelFall: .075, vein: .125, polish: 2.25,
+  halfLength: 1.32, halfWidth: .82, rise: .17, hollow: .033, lowLip: .072, runnelWidth: .21, runnelFall: .075, vein: .055, polish: 1.86,
+  graniteTint: [.56, .72, .96], jointDepth: .066, shoulder: .066, wornRadius: .175,
+  soilWidth: .37, soilWear: .85, threadWear: .38,
   turn: 2.35, hesitate: .48, approach: 1.04, bob: .076, lick: .055, reach: .76, setback: .34,
 } as const
 

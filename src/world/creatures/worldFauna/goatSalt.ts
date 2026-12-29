@@ -185,7 +185,7 @@ export function* saltPlaces(ctx: Pick<WorldFaunaContext, 'data' | 'sampler' | 'o
       const local = circuit.filter(q => distance(q, centre) < 8)
       const offers: { site: Rib; score: number; goals: CreatureSeat[] }[] = []
       for (let k = 0; k < bearings.length; k += 2) {
-        if (!(k % 24)) yield
+        if (!(k % 8)) yield
         const dir = bearings[k]
         for (const r of [1, 1.5, 2, 2.5, 3, 3.5, 4]) {
           const site = { ...offset(centre, r, dir), hx: -dir.z, hz: dir.x }
@@ -204,17 +204,7 @@ export function* saltPlaces(ctx: Pick<WorldFaunaContext, 'data' | 'sampler' | 'o
         }
       }
       if (!offers.length) continue
-      const places: Point[] = []
-      for (let r = 5; r <= 29; r++) {
-        if (!(r % 4)) yield
-        for (const dir of bearings) {
-          const p = offset(centre, r, dir)
-          if (level(p) < easy || !open(p.x, p.z, MEET_BERTH) || height(p) <= ctx.liquidHeightAt(p.x, p.z)) continue
-          if ([0, 24, 48, 72].some(k => Math.abs(height(offset(p, 3, bearings[k])) - height(p)) > 1.3)) continue
-          if (!circuit.some(q => distance(p, q) < MEET_HERD)) places.push(p)
-        }
-      }
-      if (!places.length) continue
+      let places: Point[] | undefined
       let tries = 0
       for (const { site, goals } of offers.sort((a, b) => a.score - b.score)) {
         if (!(tries++ % 6)) yield
@@ -239,9 +229,28 @@ export function* saltPlaces(ctx: Pick<WorldFaunaContext, 'data' | 'sampler' | 'o
         if (first === undefined) continue
         // A clear line over terrain can still put the billy between the driver and
         // the kid. Check their silhouettes halfway through each turn, including returns.
+        // Only search for parking once four walks actually fit. On each ring,
+        // only trail samples within a car's clearance of that radius can rule it out.
+        if (!places) {
+          places = []
+          const radii = circuit.map(q => distance(q, centre))
+          for (let r = 5; r <= 29; r++) {
+            yield
+            const near = circuit.filter((_, i) => Math.abs(radii[i] - r) <= MEET_HERD)
+            for (const dir of bearings) {
+              const p = offset(centre, r, dir)
+              if (level(p) < easy || near.some(q => (p.x - q.x) ** 2 + (p.z - q.z) ** 2 < MEET_HERD ** 2)) continue
+              if (!open(p.x, p.z, MEET_BERTH) || height(p) <= ctx.liquidHeightAt(p.x, p.z)) continue
+              if ([0, 24, 48, 72].some(k => Math.abs(height(offset(p, 3, bearings[k])) - height(p)) > 1.3)) continue
+              places.push(p)
+            }
+          }
+          if (!places.length) break
+        }
         const rows = walks.map(w => walks.map(other => seatAt(other, w.down + salt.turn / 2, blank())))
         let park: Point | undefined, best = Infinity
-        for (const p of places) {
+        for (const [i, p] of places.entries()) {
+          if (!(i % 128)) yield
           const d = distance(site, p)
           if (d < 8 || d > 25) continue
           const dx = (p.x - site.x) / d, dz = (p.z - site.z) / d
@@ -251,6 +260,7 @@ export function* saltPlaces(ctx: Pick<WorldFaunaContext, 'data' | 'sampler' | 'o
           best = cost; park = p
         }
         if (!park || best >= bestCost) continue
+        yield
         const rock = mineralSurface(site, land, lips[1], park, lips[3])
         if (rock.height(lips[1].x, lips[1].z) >= rock.height(lips[3].x, lips[3].z)) continue
         bestCost = best

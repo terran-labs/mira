@@ -11,6 +11,7 @@ import { blockedSalt, saltPlaces, saltPose, saltTime, type SaltVisit } from '../
 import { applyPlanet } from '../../src/world/planets'
 import { forestOccupancy } from '../../src/world/terrain/forest'
 import { generateTerrain } from '../../src/world/terrain/generate'
+import { GoatTrails } from '../../src/world/terrain/goatTrails/GoatTrails'
 import { mineralMesh, mineralSurface } from '../../src/world/terrain/goatTrails/mineral'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -80,6 +81,28 @@ it('the same four turns fit the existing pause and yield to a parked vehicle', (
       for (const foot of pose.feet) expect(foot.y).toBeCloseTo(site.rock.height(foot.x, foot.z))
     }
   }
+
+  // Only the arrival family is prepared under cover. Its visits extend the
+  // map held by the existing grass and the same ribbon draw, exactly once.
+  const covered = { scene: new Scene(), camera: new PerspectiveCamera(), isPaused: false, worldInView: false } as unknown as Game
+  const family = createMountainGoats({ game: covered, data, sampler, clear, liquidHeightAt: () => -Infinity })
+  const trails = new GoatTrails(covered.scene, sampler, { at: () => 0, sun: new Vector3(0, 1, 0) })
+  try {
+    trails.update(family.bands(), covered.camera, false)
+    trails.finishEntry()
+    const map = trails.map!, chunks = trails.group.children.length, triangles = trails.triangles()
+    expect(family.seams.size).toBe(0)
+    family.prepareSeam(site.park.x, site.park.z)
+    expect(family.seams.size).toBe(1)
+    trails.wearSeams(family)
+    expect(trails.map).toBe(map)
+    expect(trails.group.children.length).toBe(chunks)
+    expect(map.wearAt(site.x + site.hx * goatMineral.halfLength, site.z + site.hz * goatMineral.halfLength)).toBeGreaterThan(0)
+    const drawn = trails.triangles()
+    expect(drawn).toBeGreaterThan(triangles)
+    trails.wearSeams(family)
+    expect(trails.triangles()).toBe(drawn)
+  } finally { trails.dispose(); family.dispose() }
 
   // Join with a hole already cut across the stop, undo it, then cut it again.
   const heights = data.heights.slice()

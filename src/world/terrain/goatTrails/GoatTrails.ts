@@ -14,6 +14,10 @@
  */
 import * as T from 'three/webgpu'
 import { attribute, cameraPosition, cameraViewMatrix, float, hash, length, mix, normalWorld, normalize, positionWorld, smoothstep, step, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { goatMineral as mineral } from '../../../../shared/faunaParams'
+import type { SaltVisit } from '../../creatures/worldFauna/goatSalt'
+import type { MountainGoatsHandle } from '../../creatures/worldFauna/goats'
 import { defineParam } from '../../../../shared/params'
 import { nearestImage } from '../../../../shared/wrap'
 import { LateJob } from '../../../core/sliced'
@@ -68,7 +72,34 @@ export interface TrailSnow {
   readonly sun: T.Vector3
 }
 
+/** Run a broken tread around the buried foot, with faint threads back to each
+ * animal's actual place on the circuit. The centre is beneath the granite. */
+export function mineralLines(site: SaltVisit, width: number): TrailLine[] {
+  const { x, z, hx, hz } = site
+  const rim: number[] = [], along: number[] = []
+  for (let i = 0; i <= 40; i++) {
+    const t = i * Math.PI / 20
+    const a = Math.cos(t), b = Math.sin(t), irregular = 1 + .06 * Math.sin(5 * t) + .035 * Math.cos(9 * t)
+    const u = mineral.halfLength * a * (1 + .22 * b * b) * irregular
+    const v = mineral.halfWidth * b * (1 + .25 * a * a) * irregular
+    rim.push(x + hx * u - hz * v, z + hz * u + hx * v)
+    along.push(.82 + .13 * Math.cos(7 * t) + .05 * Math.sin(3 * t))
+  }
+  const lines: TrailLine[] = [{ pts: new Float32Array(rim), wear: mineral.soilWear, half: mineral.soilWidth, along: new Float32Array(along) }]
+  for (const { from, at } of site.walks) {
+    const pts = new Float32Array(16)
+    // Include the last half step to the forefeet, even when the billy only turns.
+    for (let i = 0; i < 8; i++) {
+      pts[2 * i] = from.x + (at.x + .35 * at.hx - from.x) * i / 7
+      pts[2 * i + 1] = from.z + (at.z + .35 * at.hz - from.z) * i / 7
+    }
+    lines.push({ pts, wear: mineral.threadWear, half: width * .78 })
+  }
+  return lines
+}
+
 export class GoatTrails {
+  private readonly worn = new Set<SaltVisit>()
   readonly group = new T.Group()
   /** The lines as a lookup for the grass, or undefined while there are none to draw. */
   map: TrailMap | undefined
@@ -167,6 +198,33 @@ export class GoatTrails {
     return m
   }
 
+  /** Called after the ordinary trails and each late seam are both ready.
+   * Use the nearest ribbon's draw and the same map the grass already reads.
+   * The treads carry soil even on a rocky shelf, hence no hardGround mask. */
+  wearSeams(goats?: MountainGoatsHandle) {
+    if (!this.map || !goats || this.worn.size === goats.seams.size || !this.bands || (this.ribbons && !this.ribbons.done)) return
+    for (const group of this.bands.plan.groups) {
+      const site = goats.mineral(group)
+      if (!site || this.worn.has(site)) continue
+      const lines = mineralLines(site, goatTrailWidth.value)
+      this.map.append(lines)
+      this.worn.add(site)
+      const ground = (x: number, z: number) => this.sampler.heightAt(x, z)
+      const patch = ribbon(lines, ground, undefined, .014, true, this.snow.at)
+      let nearest: Chunk | undefined, best = CHUNK * 1.25
+      for (const c of this.chunks) {
+        const d = Math.hypot(c.cx - site.x, c.cz - site.z)
+        if (d < best) { nearest = c; best = d }
+      }
+      if (nearest) {
+        const old = nearest.mesh.geometry
+        nearest.mesh.geometry = mergeGeometries([old, patch])
+        old.dispose()
+        patch.dispose()
+      } else this.addChunk(patch, site.x, site.z)
+    }
+  }
+
   /** The snow lies somewhere else: the trails ask again where they cross it. */
   snowMoved(): void { this.built = '' }
 
@@ -223,7 +281,6 @@ export class GoatTrails {
     if (!this.bands || !(goatTrailStrength.value > 0)) return
     const ground = (x: number, z: number) => this.sampler.heightAt(x, z)
     const lines = goatTrailLines(this.bands, trailLedges(data), ground, data.size, { half: goatTrailWidth.value, trees: data.trees })
-    if (!lines.length) return
     // Grass reads this map at planting. Only the drawing can wait for the shaders.
     this.map = new TrailMap(lines, data.size)
     this.ribbons = new LateJob(this.draw(lines, ground, camera))
@@ -243,22 +300,27 @@ export class GoatTrails {
     for (const [k, list] of byChunk) {
       const [cx, cz] = k.split(',').map(Number)
       const geometry = ribbon(list, ground, undefined, undefined, true, this.snow.at, hard)
-      const mesh = this.spare.pop() ?? new T.Mesh(geometry, this.material)
-      mesh.geometry = geometry
-      mesh.name = 'goat trail'
-      mesh.visible = false
-      mesh.receiveShadow = true
-      mesh.castShadow = false
-      mesh.frustumCulled = true
-      registerAcrossWater(mesh, 'above')
-      this.group.add(mesh)
-      this.chunks.push({ mesh, cx: (cx + 0.5) * CHUNK, cz: (cz + 0.5) * CHUNK })
+      this.addChunk(geometry, (cx + 0.5) * CHUNK, (cz + 0.5) * CHUNK)
       yield
     }
     this.place(camera)
   }
 
+  private addChunk(geometry: T.BufferGeometry, cx: number, cz: number) {
+    const mesh = this.spare.pop() ?? new T.Mesh(geometry, this.material)
+    mesh.geometry = geometry
+    mesh.name = 'goat trail'
+    mesh.visible = false
+    mesh.receiveShadow = true
+    mesh.castShadow = false
+    mesh.frustumCulled = true
+    registerAcrossWater(mesh, 'above')
+    this.group.add(mesh)
+    this.chunks.push({ mesh, cx, cz })
+  }
+
   private clear(): void {
+    this.worn.clear()
     this.ribbons?.drop()
     this.ribbons = undefined
     for (const c of this.chunks) {

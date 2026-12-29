@@ -7,7 +7,7 @@ type Height = (x: number, z: number) => number
 export interface Rib { x: number; z: number; hx: number; hz: number }
 
 // The same triangles tell the lips where the rock is. Rows run along the vein.
-const U = 26, V = 18, stride = U + 1
+const U = 44, V = 28, stride = U + 1
 const { halfLength: a, halfWidth: b, rise, hollow, vein, polish } = mineral
 const { smoothstep } = T.MathUtils
 
@@ -29,7 +29,7 @@ function mineralGeometry() {
 export function mineralMesh() {
   const geometry = mineralGeometry()
   geometry.computeVertexNormals()
-  const mesh = new T.Mesh(geometry, graniteMaterial(false))
+  const mesh = new T.Mesh(geometry, graniteMaterial(false, undefined, { amount: () => 1, tint: mineral.graniteTint }))
   mesh.name = 'Goat mineral seam'
   mesh.visible = false
   mesh.receiveShadow = true
@@ -55,10 +55,7 @@ export function mineralSurface(site: Rib, ground: Height, low: Point, edge: Poin
     const dx = hx * a * u - hz * b * v, dz = hz * a * u + hx * b * v
     const grain = Math.sin(u * 18 + v * 7) * Math.sin(11 * v - 5 * u)
     const drift = v + .14 * u + .06 * Math.sin(6 * u) + .034 * grain
-    const rim = u * u + (v + .1 * Math.sin(9 * u)) ** 2 + .1 * grain + .21 * u * v
-    const lip = smoothstep(rim, .35, .99)
-    const worn = (1 - smoothstep(Math.abs(drift) * b, vein * .43, vein * 1.7)) * (1 - lip)
-    const cups = .57 + .34 * Math.cos(10 * u + .7) + .09 * grain
+    const cup = 1 - smoothstep(Math.hypot(x + dx - high.x, z + dz - high.z), .08, mineral.wornRadius)
     // Open the kid's hollow into a shallow runnel. A closed rim hides her muzzle
     // at eye level. The edge faces the fixed parking place regardless of camera.
     const rx = x + dx - low.x, rz = z + dz - low.z
@@ -66,10 +63,28 @@ export function mineralSurface(site: Rib, ground: Height, low: Point, edge: Poin
     const across = Math.hypot(rx - along * ex, rz - along * ez)
     const trough = 1 - smoothstep(across, mineral.runnelWidth * .6, mineral.runnelWidth * 2)
     const lower = trough * (mineral.lowLip + along * mineral.runnelFall)
-    const thickness = rise * (1 - .42 * v * v + .07 * grain) - hollow * worn * cups - lower - lip * (rise + .12)
+    // Along the split the two sides break at different heights. Carve the
+    // fractures into the same grid the mouths and hooves sample.
+    const split = u - .18 * v + .025 * grain
+    const crack = Math.min(Math.abs(split + .59), Math.abs(split - .07), Math.abs(u + .28 * v - .65))
+    const fissure = 1 - smoothstep(crack, .006, .061)
+    const block = (split < -.59 ? -.32 : split < .07 ? .95 : split < .64 ? .2 : .69)
+    const rim = Math.max(Math.abs(u) + .13 * v * v, Math.abs(v) + .12 * u * u)
+      + .037 * grain + .085 * u * v - block * .042
+    const lip = smoothstep(rim, .69, .91)
+    const shoulder = smoothstep(rim, .31, .69) * (1 - trough) * (1 - cup)
+    const rock = mineral.shoulder * (block + .32 * grain) * shoulder
+    const veinMask = (1 - smoothstep(Math.abs(drift) * b, vein * .25, vein * 1.55)) * (1 - smoothstep(Math.abs(u), .46, .83))
+    const runnel = 1 - smoothstep(across, .042, mineral.wornRadius)
+    const worn = Math.max(veinMask, runnel, cup) * (1 - lip)
+    const fracture = fissure * (1 - worn) * smoothstep(rim, .22, .58)
+    // Keep the broad, shallow contact bed even where only a hairline is pale.
+    const bed = (1 - smoothstep(Math.abs(drift) * b, .054, .213)) * (.57 + .34 * Math.cos(10 * u + .7) + .09 * grain)
+    const thickness = rise * (1 - .42 * v * v + .07 * grain) + rock - lower
+      - hollow * bed - mineral.jointDepth * fracture - lip * (rise + .16)
     points.set([dx, ground(x + dx, z + dz) - y + thickness, dz], k * 3)
-    ao[k] = .47 - .39 * lip + polish * Math.max(worn, trough * (1 - lip))
-    joint.set([u + .13 * v, drift, .36 + .77 * worn, .93 - .43 * lip], k * 4)
+    ao[k] = Math.max(.04, .39 + .09 * grain - .32 * lip - .31 * fracture + polish * worn)
+    joint.set([.25 + split - .14 * v, v, .36 + .77 * worn, .83 - .51 * lip - .48 * fracture], k * 4)
   }
   geometry.computeVertexNormals()
   geometry.computeBoundingSphere()

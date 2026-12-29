@@ -133,6 +133,8 @@ export interface MountainGoatsHandle extends CastMember {
   /** The bands, planned afresh when a goat setting changes. */
   bands(): GoatBands
   mineral(group: CreatureGroup): SaltVisit | undefined
+  readonly seams: ReadonlyMap<CreatureGroup, SaltVisit>
+  prepareSeam(x: number, z: number): void
 }
 
 /** What its head is asked to do, on its way there: `at` goes after `on`, which goes after what is asked. */
@@ -215,11 +217,38 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
   const sites = new Map<CreatureGroup, SaltVisit>()
   // A player can join while a ledge is dug away, then see it restored. Prepare
   // the seam against the same original surface as the circuit in laidHomes.
-  function laySeams() {
+  function laySeams(groups: CreatureGroup[], target = sites) {
     const made = asItWasMade(ctx)
     return saltPlaces(made === ctx ? ctx : {
       ...made, unbuilt: undefined, liquidHeightAt: made.stillWater ?? made.liquidHeightAt,
-    }, places.groups, sites)
+    }, groups, target)
+  }
+  const standalone = !('worldInView' in game)
+  let background: LateJob | undefined
+  const ready = new Map<CreatureGroup, SaltVisit>()
+  function prepareSeam(x: number, z: number) {
+    if (background || standalone) return
+    // The final vehicle position is known here, including a resume or a meet link.
+    // The covered job has already warmed the mesh. Leave all other bands for play.
+    let closest = -1, best = Infinity
+    const range = (mobile ? 130 : 220) * faunaRange.value
+    for (const [g, home] of bands.homes.entries()) {
+      const d = apart(x, z, home.x, home.z)
+      if (d < best && d < Math.min(range, bands.sight[g]) + home.radius) { closest = g; best = d }
+    }
+    const first = bands.plan.groups[closest]
+    if (first) drain(laySeams([first]))
+    const others = places.groups.filter(group => group !== first)
+    background = new LateJob((function* () {
+      for (const group of others) {
+        // A partly searched site is never offered to the renderer.
+        const found = new Map<CreatureGroup, SaltVisit>()
+        yield* laySeams([group], found)
+        const site = found.get(group)
+        if (site) ready.set(group, site)
+        yield
+      }
+    })())
   }
   const stone = mineralMesh()
   top.add(stone)
@@ -268,7 +297,7 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
     markStaticCurveTree(top)
     yield
 
-    yield* laySeams()
+    if (standalone) yield* laySeams(places.groups)
     yield* buggyDeckSteps()
     yield
 
@@ -407,7 +436,10 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
       places = homesFor(drain(laidHomes(ctx, goatHome(tuning)))!)
       bands = places.here()
       sites.clear()
-      drain(laySeams())
+      ready.clear()
+      background?.drop()
+      background = undefined
+      if (standalone) drain(laySeams(places.groups))
       band = -1
     }
     let returned = false
@@ -462,7 +494,19 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
     // Each is drawn whole at one of three levels by distance. Metres, before the quality level's scale. They live
     // high and are seen from the valley: further off than the deer, in the plain version.
     const reach = faunaRange.value, range = (mobile ? 130 : 220) * reach, near = (mobile ? 6 : 9) * reach, mid = (mobile ? 18 : 30) * reach
-    if (!gather(eye, range, frozen)) return
+    const gathered = gather(eye, range, frozen)
+    if (!standalone && !frozen && game.worldInView && !game.isPreEntry?.()) {
+      if (!background) prepareSeam(eye.x, eye.z)
+      if (background && !background.done) void background.sliced(1)
+      for (const [group, site] of ready) {
+        // A fast flight can overtake the job. Keep the family on its ordinary
+        // circuit until neither the rib nor the worn ground could pop into view.
+        if (apart(eye.x, eye.z, site.x, site.z) <= Math.max(range, 210)) continue
+        sites.set(group, site)
+        ready.delete(group)
+      }
+    }
+    if (!gathered) return
     // Offline, in the lab and in tests there is nobody but the camera.
     let people = worldPeople()
     if (!people.length) {
@@ -784,6 +828,7 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
   function dispose() {
     if (disposed) return
     disposed = true
+    background?.drop()
     bodies.drop()
     unregisterMarks(); unregisterWildlife(); unhear()
     top.removeFromParent()
@@ -809,7 +854,7 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
   if (!warming || !('worldInView' in game)) yield* bodies.steps()
   update(0)
   return {
-    update, dispose, stays, reseat, bands: () => bands, mineral: group => sites.get(group), whereabouts,
+    update, dispose, stays, reseat, bands: () => bands, mineral: group => sites.get(group), seams: sites, prepareSeam, whereabouts,
     *grounds() { for (const home of places.homes) yield* home.grounds() },
     round: () => places.homes.map(home => home.reserved),
   }

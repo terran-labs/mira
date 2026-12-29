@@ -382,6 +382,7 @@ export class ProceduralTerrain implements Terrain {
     if (at >= this.animalsAt || at < this.animalsAt - FIXED_DT) this.animalsAt = at
     this.fauna?.update(this.animalsAt)
     this.goatTrails?.update(this.fauna?.goats?.bands(), this.game.camera, this.game.worldInView)
+    this.goatTrails?.wearSeams?.(this.fauna?.goats)
   }
   private fauna?: CastHandle
   /**
@@ -1457,6 +1458,12 @@ export class ProceduralTerrain implements Terrain {
   prepareArrivalColliders(x: number, z: number): void {
     // If shader preparation timed out, finish the remaining slices before the cover lifts.
     this.goatTrails?.finishEntry()
+    const goats = this.fauna?.goats
+    if (goats && this.goatTrails) {
+      goats.prepareSeam(x, z)
+      this.goatTrails.wearSeams(goats)
+      if (goats.seams.size && this.goatTrails.map) this.cover.clearTread(this.goatTrails.map)
+    }
     for (const { member } of this.fauna?.living ?? []) member.finishEntry?.()
     this.caverns.prepareArrival(x, z)
   }

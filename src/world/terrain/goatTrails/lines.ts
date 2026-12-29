@@ -402,9 +402,17 @@ export class TrailMap {
   /** Segments as x0, z0, x1, z1, wear, half. */
   private readonly segs: number[] = []
 
-  constructor(readonly lines: readonly TrailLine[], private readonly size: number) {
+  readonly lines: TrailLine[] = []
+
+  constructor(lines: readonly TrailLine[], private readonly size: number) {
     this.n = Math.max(1, Math.ceil(size / this.cell))
+    this.append(lines)
+  }
+
+  /** Keep the map held by the grass layers when another distant band is ready. */
+  append(lines: readonly TrailLine[]) {
     for (const line of lines) {
+      this.lines.push(line)
       const p = line.pts
       for (let i = 2; i < p.length; i += 2) {
         const s = this.segs.length / 6
