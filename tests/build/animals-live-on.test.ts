@@ -230,7 +230,7 @@ it('looks over the valley of the elk a little at a time once the deer have moved
   const { context, stroke } = world('alpine', 373048), scene = new THREE.Scene(), keep = new Keepsakes()
   let cast = createCast(context(scene), [ALPINE_FAUNA_RECIPE, ALPINE_BIG_CAST], keep)!, asks = 0
   try {
-    const deer = cast.alpine!, { x, z } = deer.creatures.groups[0].stops[0], moved = stroke(SCULPT.carve, { x, z }, 14, 6)
+    const deer = cast.alpine!, [{ x, z }] = cast.living[0].member.ways!(), moved = stroke(SCULPT.raise, { x, z }, 14, 3)
     const read = HeightSampler.prototype.heightAt
     const looks = vi.spyOn(HeightSampler.prototype, 'heightAt').mockImplementation(function (this: HeightSampler, ...at) {
       asks++
@@ -248,6 +248,7 @@ it('looks over the valley of the elk a little at a time once the deer have moved
     expect(cast.alpine).not.toBe(deer)
     const all = theirs.reduce((a, b) => a + b, 0), most = Math.max(...theirs)
     console.info(`the elk asked the ground ${all} times, at most ${most} in one of ${theirs.length} steps`)
+    expect(all, 'the deer live elsewhere now, so the elk look again').toBeGreaterThan(0)
     expect(most, 'asked of the ground in one step').toBeLessThan(all / 8)
     const joined = createCast(context(), [ALPINE_FAUNA_RECIPE, ALPINE_BIG_CAST])!
     expect(cast.elk!.valley, 'and they live where whoever joins now sees them').toEqual(joined.elk!.valley)
