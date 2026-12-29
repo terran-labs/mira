@@ -553,10 +553,7 @@ async function main(): Promise<void> {
       if (entered) freshVehicle(slot.current, game.input, { daydream: bots.daydream, materialize })
       seatAfterRebuild(slot.current, terrain, entered, 0)
       // A room can move the player to another planet without opening the galaxy.
-      if (entered && shell.playing && !shell.transitioning) {
-        shell.onPrepareWorldArrival?.()
-        shell.onWorldArrival?.()
-      }
+      if (entered && shell.playing) shell.arriveInPlay()
     })
 
     // Bots chase and ram the player. The 'bots.count' slider sets the requested fleet size.
