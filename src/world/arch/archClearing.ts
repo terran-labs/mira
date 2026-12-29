@@ -93,6 +93,7 @@ export function archClearingDiscs(site: ArchSite): { x: number; z: number; radiu
 export function withoutArchPlants(
   site: ArchSite, trees: Float32Array, slots: Uint16Array | undefined, stride: number, size: number,
   wrap: (v: number, size: number) => number, spread: (species: number) => number,
+  clearSight?: (keep: number[]) => void,
 ): { trees: Float32Array; slots: Uint16Array<ArrayBuffer> | undefined; keep: number[] } | null {
   const count = Math.floor(trees.length / stride)
   const px = site.pose.p[0], pz = site.pose.p[2]
@@ -101,6 +102,7 @@ export function withoutArchPlants(
     const dx = wrap(trees[i * stride] - px, size), dz = wrap(trees[i * stride + 2] - pz, size)
     if (!inArchClearing(site, dx, dz, spread(trees[i * stride + 4]))) keep.push(i)
   }
+  clearSight?.(keep)
   if (keep.length === count) return null
   const kept = new Float32Array(keep.length * stride)
   // A slot is 16 bits: a forest too large to number keeps the terrain's own ordering instead.

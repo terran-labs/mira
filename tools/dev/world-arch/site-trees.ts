@@ -3,6 +3,8 @@
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import '../../../src/world/terrain/conifers/rawGeometry'
 import { withoutArchPlants } from '../../../src/world/arch/archClearing'
+import { archForest } from '../../../src/world/arch/archForest'
+import { archWorldSea } from '../../../src/world/arch/archGround'
 import type { ArchGround } from '../../../src/world/arch/archLayout'
 import { ARCH_RING_OUTER_RADIUS } from '../../../src/world/arch/contract'
 import { buildDesertFloraLayout, desertPlantStack } from '../../../src/world/terrain/biomeFlora/desertLayout'
@@ -47,10 +49,11 @@ function profile(i: number) {
 }
 
 // Match Trees.plantConiferSteps on the public Sierra recipe, including its original slot after a clearing.
-function forest(sampler: HeightSampler) {
+function forest(sampler: HeightSampler, sight = false) {
   const data = sampler.data
   if (!forestKindsPlanted(data)) throw Error('Expected the public Alpine forest planted by kind')
-  const rows = withoutArchPlants(data.worldArch!, data.trees, data.treeOriginalSlots,
+  const rows = sight ? archForest(data, data.worldArch!, archWorldSea({ recipe: 'alpine', seed: data.seed }))
+    : withoutArchPlants(data.worldArch!, data.trees, data.treeOriginalSlots,
     TREE_STRIDE, data.size, wrapCoord, plantSpread)
   const trees = rows?.trees ?? data.trees, slots = rows?.slots ?? data.treeOriginalSlots
   const result: PlantStack[] = []
@@ -66,6 +69,18 @@ function forest(sampler: HeightSampler) {
     }))
   }
   return result
+}
+
+// Compare identities against the independent mesh survey, including worlds whose lane must stay untouched.
+export function checkLane(data: TerrainData, g: ArchGround, trees: PlantStack[], rays: Ray[]) {
+  const after = forest(new HeightSampler(data), true)
+  const kept = new Set(after.map(t => t.x + '/' + t.z))
+  const lost = trees.filter(t => !kept.has(t.x + '/' + t.z))
+  const view = lane(g, after, rays), before = lane(g, trees, rays)
+  const expected = rays.length === 37 && !before.visible && before.cuts <= 8 ? before.cuts : 0
+  console.log('LANE alpine:' + data.seed, 'lost', lost.length, 'expected', expected, 'rim', before.visible, 'to', view.visible)
+  if (lost.length !== expected || (lost.length && view.visible !== 37)) process.exitCode = 1
+  return after
 }
 
 export function standing(recipe: string, data: TerrainData, sea: number): PlantStack[] {

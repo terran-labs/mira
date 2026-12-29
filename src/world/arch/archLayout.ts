@@ -123,7 +123,7 @@ export const ARCH_WALL_GRADE = 0.3
 const WANTED = 130, METRE_COST = 0.1
 
 /** How high over the ground the approaching player's eye is taken to be, metres: the chase camera's, about. */
-const APPROACH_EYE = 3
+export const APPROACH_EYE = 3
 /** What a metre of ground standing in front of the plinth's foot costs a site, in points. A preference that outweighs the rest. */
 const CREST_COST = 25
 /** What a site with nothing at all over its horizon costs against one with a full view, in points. */
@@ -154,7 +154,7 @@ const OUTLOOK_THROUGH = OUTLOOK_FAN.map(k => {
 /** The round planet's radius over the tile's side at the default roundness (curve.ts): 1 / (2 sqrt(pi) 0.75). */
 const PLANET_SHARE = 0.37613
 /** How far level ground drops below a level sight line, per metre squared. */
-const planetFall = (size: number): number => 1 / (2 * PLANET_SHARE * size)
+export const planetFall = (size: number): number => 1 / (2 * PLANET_SHARE * size)
 
 /** Liquid deeper than this over the ground cannot be driven through on wheels, metres. */
 const WADE = 0.6

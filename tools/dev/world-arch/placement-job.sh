@@ -11,7 +11,7 @@ case ${1:-} in
     trap arch_stop EXIT
     trap 'exit 130' INT TERM
     arch_serve "$out" || exit 1
-    NEXUS_URL="$ARCH_URL" limit 2400 node tools/dev/world-arch/landing-view.mjs "$out" --only alpine,desert,ice,archipelago --day --arrival
+    NEXUS_URL="$ARCH_URL" limit 2400 node tools/dev/world-arch/landing-view.mjs "$out" --only "${2:-alpine,desert,ice,archipelago}" --day --arrival
     exit $?
     ;;
   --survey) shift; exec npx tsx tools/dev/world-arch/site-sight.ts --survey "$@" ;;

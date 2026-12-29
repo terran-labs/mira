@@ -215,7 +215,7 @@ async function survey(args: string[]) {
     const got = next(url, context)
     return got.source && /\/src\/.*\.ts/.test(url) ? { ...got, source: String(got.source).replaceAll('import.meta.env.DEV', 'false') } : got
   } })
-  const { lane, standing } = await import('./site-trees')
+  const { lane, standing, checkLane } = await import('./site-trees')
   const { probe, time, describe } = await import('./site-trial')
   const cases = new Set(['desert:9', 'desert:14', 'alpine:812874', 'alpine:5', 'ice:16', 'moon:16', 'desert:16', 'moon:753131'])
   const totals = new Map<string, { worlds: number; outside: number; hidden: number; front: number; back: number; edgeOnly: number; misses: number }>()
@@ -246,8 +246,9 @@ async function survey(args: string[]) {
       }
       const cliff = cliffs(local, site)
       const { result: { rays, seen }, ms: sightMs } = time(() => sight(g, site, cliff))
-      const start = performance.now(), plants = standing(recipe, local, sea.level)
+      const start = performance.now(), planted = standing(recipe, local, sea.level)
       const prepare = +(performance.now() - start).toFixed(2)
+      const plants = original && recipe === 'alpine' ? checkLane(local, g, planted, rays) : planted
       const { result: trees, ms: laneMs } = time(() => lane(g, plants, rays))
       const { result: [front, back], ms: exitMs } = time(() => [exit(g, site, cliff, 1), exit(g, site, cliff, -1)])
       return { seen, ...trees, prepare, laneMs, sightMs, exitMs, front, back,

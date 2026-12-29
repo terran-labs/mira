@@ -37,7 +37,8 @@ import { isHotSpringExposed, resolveBiomeContext, riverDropExposure, worldHasMol
 import type { FloraPick, MeetSoFar, MeetStart, RailLine, SpawnPoint, Terrain, TerrainLandmark, TerrainRenderQuality, TerrainRoadPath, TerrainStaticObstacle, TerrainSummit, TerrainVent } from '../Terrain'
 import { BUILT_BASE_COLOR, LANDMARK_DEFAULT_COLORS } from '../../../shared/mapParams'
 import { recipeIdForLook } from '../../../shared/recipes'
-import { archClearingDiscs, withoutArchPlants } from '../arch/archClearing'
+import { archClearingDiscs } from '../arch/archClearing'
+import { archForest } from '../arch/archForest'
 import { type ArchGround, type ArchSea, archGroundOf, archHeading, archSite, archSiteSteps } from '../arch/archLayout'
 import type { ArchSite } from '../arch/contract'
 import { worldArch } from '../arch/params'
@@ -175,7 +176,7 @@ interface SlowSystem { slowSteps(): Iterator<unknown> }
 import { leadsMoveBears } from '../creatures/glacialFauna/habitat'
 import { Keepsakes } from '../creatures/keepsakes'
 import { hasGlacialBasin } from './worldTraits'
-import { TREE_STRIDE, forestOccupancy, plannedTrees, plantSpread } from './forest'
+import { TREE_STRIDE, forestOccupancy, plannedTrees } from './forest'
 import { SceneryOccupancy } from './sceneryOccupancy'
 import { Volcanics } from './volcanics'
 import { activeVehicles, type Vehicle } from '../../vehicles/Vehicle'
@@ -3961,7 +3962,7 @@ export class ProceduralTerrain implements Terrain {
 
   private clearArchTrees(data: TerrainData, site: ArchSite): void {
     if (data.archTreeRows) return
-    const cleared = withoutArchPlants(site, data.trees, data.treeOriginalSlots, TREE_STRIDE, data.size, wrapCoord, plantSpread)
+    const cleared = archForest(data, site, this.worldArchSea!)
     if (!cleared) return
     // Keep the full plan for placement and site searches, and the standing trees' old
     // row numbers for walks. The renderer already has its own slots for their looks.
