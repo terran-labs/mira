@@ -5,6 +5,7 @@ import * as diagnostics from '../../src/core/diagnostics'
 import type { FarGroup } from '../../src/core/farGroup'
 import type { Game, System } from '../../src/core/Game'
 import { drain } from '../../src/core/sliced'
+import { groveFloor } from '../../src/world/terrain/groveFernSites'
 import { createForestWalker } from '../../src/world/creatures/bigfootAlpine'
 import { createCast } from '../../src/world/creatures/cast'
 import { GOLDEN_TROUT } from '../../src/world/creatures/goldenTrout'
@@ -25,7 +26,7 @@ function stage(planet: 'alpine' | 'swamp') {
   const data = sharedTerrain(seed, currentTerrainSettings(), { sealed: true })
   const sampler = new HeightSampler(data)
   const scene = new Scene(), camera = new PerspectiveCamera(), systems: System[] = []
-  const game = { scene, camera, worldInView: false, isPaused: false,
+  const game = { scene, camera, worldInView: false, landingSettled: true, isPaused: false,
     add: (s: System) => systems.push(s), remove() {} }
   const ctx = { data, sampler, game: game as unknown as Game, liquidHeightAt: () => 0 }
   const group = (name: string) => systems.flatMap(s => [...s.farGroups?.() ?? []]).find(g => g.name === name)!
@@ -125,17 +126,49 @@ it('keeps a site found in play private until the hollow can be drawn', async () 
     expect(hollow.from([game.camera.position])).toBeLessThan(Number.MAX_VALUE)
     const finish = hold(hollow)
     game.worldInView = true
+    game.landingSettled = false
+    walker.update(.5)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(walker.trail).toBeUndefined()
+    game.landingSettled = true
     walker.update(1)
     await vi.waitFor(() => expect(walker.trail).toBeDefined(), { timeout: 6000 })
     const { log } = walker.walker!.day!.site
-    game.camera.position.set(log.x + 50, log.y, log.z)
+    game.camera.position.set(log.x + 90, log.y + 3, log.z)
+    game.camera.lookAt(log.x, log.y, log.z)
+    game.camera.updateMatrixWorld()
     const issue = vi.spyOn(diagnostics, 'recordEntryWarmIssue')
-    walker.update(2)
+    // Start work after the first landing, then hand back the controls.
+    // The second pause must stop scheduled slices too, with no partial site.
+    const day = walker.walker!.day!
+    const clearing = game.scene.getObjectByName('Redwood hollow')!
+    vi.useFakeTimers()
+    try {
+      walker.update(2)
+      const work = walker.house.stage(day.site,day)
+      expect(work.steps().next().done).toBe(false)
+      game.landingSettled = false
+      await vi.advanceTimersByTimeAsync(50)
+      walker.update(2.1)
+      expect(work.done).toBe(false)
+      expect(clearing.visible).toBe(false)
+      expect(groveFloor(ctx.data)).toBeUndefined()
+      expect(walker.house.obstacles).toBeUndefined()
+      game.landingSettled = true
+      await vi.advanceTimersByTimeAsync(100)
+      expect(work.done).toBe(true)
+    } finally { vi.useRealTimers() }
     expect(issue).not.toHaveBeenCalled()
     expect(walker.home).toBeUndefined()
     expect(walker.house.obstacles).toBeUndefined()
     expect(walker.whereabouts('bigfoot-home', 2)).toBeUndefined()
     finish()
+    walker.update(2.5)
+    expect(walker.home).toBeUndefined()
+    expect(walker.house.obstacles).toBeUndefined()
+    expect(game.scene.getObjectByName('Redwood hollow')!.visible).toBe(false)
+    game.camera.lookAt(log.x + 180, log.y, log.z)
+    game.camera.updateMatrixWorld()
     walker.update(3)
     expect(walker.home?.log).toBe(log)
     expect(hollow.unseenFrom([log])).toBe(false)
