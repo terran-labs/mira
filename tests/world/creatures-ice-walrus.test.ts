@@ -5,7 +5,8 @@ import { wrapDistance } from '../../shared/wrap'
 import { resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
 import { glance, walrusVisitor } from '../../src/world/creatures/iceFauna/walrus/visitor'
 import { drain } from '../../src/core/sliced'
-import type { Game } from '../../src/core/Game'
+import type { Game, System } from '../../src/core/Game'
+import { walrusLife } from '../../src/world/creatures/iceFauna/walrus'
 import { createIceFauna } from '../../src/world/creatures/iceFauna'
 import { walrusSkeleton, walrusBody, sizes, tusk } from '../../src/world/creatures/iceFauna/walrus/body'
 import { place, walrusAt, walrusClock, ROUND } from '../../src/world/creatures/iceFauna/walrus/day'
@@ -24,6 +25,32 @@ import { sharedTerrain } from './sharedTerrain'
 
 const bank: HaulOut = { x: 0, z: 0, nx: 1, nz: 0, sea: 0, size: 2048, phase: 0, floor: (x) => Math.min(0, (x + 1) * 0.26) }
 
+it('queues a distant herd’s skin just once and withdraws it when leaving Glacial', () => {
+  let system: System | undefined
+  const camera = new PerspectiveCamera()
+  camera.position.x = 900
+  const game = { camera, add(s: System) { system = s }, remove() {} }
+  const ctx = { game } as unknown as Parameters<typeof walrusLife>[0]
+  const herd = walrusLife(ctx, new Group(), () => bank, true, [14, 46, 220], () => {}, () => {})
+  let asked = 0, cancelled = 0
+  try {
+    const far = [...(system?.farGroups?.() ?? [])][0]
+    const skins = far.leave(() => () => {}).filter(m => m instanceof SkinnedMesh)
+    expect(skins).toHaveLength(1)
+    for (let i = 0; i < 2; i++) system?.queueLateShaders?.((meshes, _ready, reach) => {
+      asked += meshes.length
+      expect(meshes[0]).toBe(skins[0])
+      expect(reach?.(new Vector3(), skins[0])).toBe(0)
+      expect(reach?.(camera.position, skins[0])).toBeGreaterThan(0)
+      return () => { cancelled++ }
+    })
+    expect(asked).toBe(1)
+  } finally {
+    herd.dispose()
+  }
+  expect(cancelled).toBe(1)
+})
+
 it('keeps the high and low detail skins on the same joints through a climb', () => {
   const material = new MeshStandardMaterial()
   try {
@@ -39,8 +66,17 @@ it('keeps the high and low detail skins on the same joints through a climb', () 
         const warm = new Set(batch.warmMeshes(new PerspectiveCamera()))
         const bodies = group.children.filter((c): c is SkinnedMesh => c instanceof SkinnedMesh && !warm.has(c))
         expect(bodies).toHaveLength(3)
+        // A change of detail must not scatter or replace the phone moustache.
+        let whiskers: number[] | undefined
         for (const body of bodies) {
-          const { skinIndex, skinWeight } = body.geometry.attributes
+          const { skinIndex, skinWeight, position, color } = body.geometry.attributes
+          const strands: number[] = []
+          for (let i = 0; i < color.count; i++) {
+            if (color.getX(i) < 0) strands.push(position.getX(i), position.getY(i), position.getZ(i))
+          }
+          expect(strands.length > 0).toBe(mobile)
+          if (whiskers) expect(strands).toEqual(whiskers)
+          whiskers = strands
           expect(body.skeleton.bones.length).toBeLessThanOrEqual(32)
           expect(body.skeleton.bones).toContain(m.ids.neck)
           for (let i = 0; i < skinWeight.count; i++) {

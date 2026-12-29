@@ -60,7 +60,7 @@ export const fennecFox: DrylandBuilder<FennecPose> = (ctx,root) => {
     fur.loft([[18.2,20.84,s*4.18,.13],[19,21.29,s*3.26,.32],
       [19.69,21.24,s*2.29,.08]],milk,{ rings:6, steps:2, near:'only', grain })
   }
-  whiskers(fur,21.4,17.43,2,4.9)
+  whiskers(fur,21.4,17.43,2,4.9,true)
   const restDrop = 7.32
   fur.finish(false,coatDetail(ctx,950,p => {
     if (p.x < -38) return 2.8

@@ -71,12 +71,16 @@ export function greatBlueHeron(ctx: Coat,root: Group): HeronModel {
       {bone:lower,at:hock,way:down,soft:.029},
       {bone:foot,at:point(pad.x,-.556),way:down,soft:.016},
     ]))
-    coat.limb(socket,[
+    const leg = [
       [-.036,-.123,z,.042,.035],[-.054,-.184,z,.024,.02],
       [hock.x+.005,hock.y+.021,z,.01],[hock.x,hock.y,z,.013],
       [hock.x+.006,hock.y-.023,z,.009],[pad.x,-.549,z,.008],[pad.x,-.56,z,.009],
-    ],(_p,h,f,t)=>mix(mix(tan,reed,smooth(t,.13,.25)),ink,.21*smooth(-h,.1,.95)),
-    {rings:7,steps:2,grain:.21,fixedUp:[1,0,0]})
+    ]
+    // At distance keep six sides for pixel coverage, with a ring only
+    // where the leg leaves the body, bends at the hock or meets the foot.
+    coat.limb(socket,leg,(_p,h,f,t)=>mix(mix(tan,reed,smooth(t,.13,.25)),ink,.21*smooth(-h,.1,.95)),
+    {rings:coat.mobile?10:7,farRings:coat.mobile?6:undefined,farPoints:coat.mobile?[leg[0],leg[3],leg[6]]:undefined,
+      thin:true,steps:2,grain:.21,fixedUp:[1,0,0]})
     coat.over(fixed(root,foot))
     for (const toe of [-1,0,1,2]) {
       const x = toe===2 ? -.053 : .115-.027*Math.abs(toe)

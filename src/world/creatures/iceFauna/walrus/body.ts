@@ -1,6 +1,7 @@
 /** A walrus is measured aft from the muzzle. The origin is at its ribs. */
 import * as T from 'three/webgpu'
 import type { SliceStep } from '../../../../core/sliced'
+import { thinRed } from '../../thinParts'
 import type { FaunaBatch } from '../../worldFauna/batch'
 import { restOf } from '../../worldFauna/skin'
 
@@ -23,6 +24,9 @@ const sample = (a: number[][], t: number) => {
 }
 
 export const sizes = [1, 0.815, 0.815, 0.414] as const
+export const faceScales = [1, 0.966, 1.21] as const
+export const padRadius = 0.251
+export const straw = { light: 0xd0bf9c, dark: 0xbcaa89 }
 export const CENTRE = 1.8
 // Distance along the paddle from the buried elbow to the load-bearing palm.
 export const PALM = 0.55
@@ -58,7 +62,7 @@ export function walrusSkeleton(index: number) {
   root.name = ['Walrus bull', 'Walrus cow', 'Walrus mother', 'Walrus calf'][index]
   root.scale.setScalar(sizes[index])
   const age = index === 0 ? 0 : index === 3 ? 2 : 1,
-    face = [1, 0.966, 1.21][age],
+    face = faceScales[age],
     girth = [1, 0.927, 0.91][age]
   const bones: T.Bone[] = [],
     ids: Record<string, T.Bone> = {}
@@ -118,7 +122,7 @@ export function tusk(m: Walrus, side: number, t: number) {
 }
 
 type Grip = [string, number][]
-function* sculpt(m: Walrus, lod: number): Generator<SliceStep, T.BufferGeometry> {
+function* sculpt(m: Walrus, lod: number, mobile: boolean): Generator<SliceStep, T.BufferGeometry> {
   const { age, face, girth, ids } = m,
     isCalf = age === 2,
     bull = age === 0
@@ -277,7 +281,7 @@ function* sculpt(m: Walrus, lod: number): Generator<SliceStep, T.BufferGeometry>
     return vec(
       0.15 - 0.188 * radi - 0.036 * bell(abs(a), 0.465, 0.33) * radi + 0.028 * bell(a, 0, 0.105) * ease(0.73, -0.08, t),
       face * (-0.005 + 0.156 * t - 0.024 * a * a + 0.026 * bell(a, 0, 0.128) * ease(0.64, -0.54, t)),
-      0.251 * face * a,
+      padRadius * face * a,
     )
   }
   const head = fix('head')
@@ -384,8 +388,11 @@ function* sculpt(m: Walrus, lod: number): Generator<SliceStep, T.BufferGeometry>
     }
   }
   // The whiskers grow in rows. The outer ones turn down around each tusk.
-  const rows = (isCalf ? [4, 3, 3, 2] : [6, 5, 4, 3])[lod],
-    cols = (isCalf ? [6, 5, 4, 3] : [10, 7, 5, 4])[lod]
+  const layout = mobile ? 2 : lod
+  const rows = (isCalf ? [4, 3, 3, 2] : [6, 5, 4, 3])[layout],
+    cols = (isCalf ? [6, 5, 4, 3] : [10, 7, 5, 4])[layout]
+  const firstBristle = verts.length
+  const bristles: { root: T.Vector3; radial: T.Vector3; radius: number }[] = []
   for (const s of [-1, 1])
     for (let j = 0; j < rows; j++)
       for (let i = 0; i < cols; i++) {
@@ -397,7 +404,7 @@ function* sculpt(m: Walrus, lod: number): Generator<SliceStep, T.BufferGeometry>
           w = lipw(a, t),
           k = abs(a)
         const len = (0.047 + 0.067 * ease(0.4, -0.86, t) + 0.093 * k * k + 0.014 * sin(j * 56 + i * 37)) * (isCalf ? 0.591 : 1)
-        const r = [0.0037, 0.0042, 0.0055, 0.007][lod] * face * (isCalf ? 0.85 : 1)
+        const r = [0.0037, 0.0042, 0.0055, 0.007][mobile ? 1 : lod] * face * (isCalf ? 0.85 : 1)
         const st = (i + j * 7) % 3 === 0 ? 11 : 6
         const across = vec(0.17 + 0.51 * k, 0, s).normalize(),
           other = vec(0.53, -0.75, -0.48 * s).normalize()
@@ -415,6 +422,27 @@ function* sculpt(m: Walrus, lod: number): Generator<SliceStep, T.BufferGeometry>
               ),
             )
           const span = r * (1 - 0.67 * f)
+          if (mobile) {
+            // A point at the end would still leave the last half of the hair
+            // dotted. Keep a fine ring there, square to the curve all the way.
+            const tangent = vec(
+              (f - .82) * (1 - .21 * k),
+              -arc - .41 * f,
+              s * (.59 * k + .068 * sin(i * 7 + j * 3)),
+            ).normalize()
+            other.crossVectors(tangent, across).normalize()
+            across.crossVectors(other, tangent)
+            const ring = Array.from({ length: 3 }, (_, u) => {
+              const radial = across.clone().multiplyScalar(sin(tau * u / 3)).addScaledVector(other, cos(tau * u / 3))
+              const index = vtx(p.clone().addScaledVector(radial, span), w)
+              bristles.push({ root: o, radial, radius: span })
+              return index
+            })
+            if (prevRing.length) bridge(prevRing, ring, st)
+            if (q === 2) seal(ring, st)
+            prevRing = ring
+            continue
+          }
           if (q === 2) {
             const tip = vtx(p, w)
             for (let u = 0; u < 3; u++) tri(prevRing[u], tip, prevRing[(u + 1) % 3], st)
@@ -607,14 +635,18 @@ function* sculpt(m: Walrus, lod: number): Generator<SliceStep, T.BufferGeometry>
   const muzzle = (x: number, patch: number) => ease(-0.012, 0.118, x + 0.012 * patch)
   const mottling = (x: number, y: number, z: number) =>
     sin(14 * x + 5 * y) * cos(9 * z + 21 * y) + 0.43 * cos(33 * z - 22 * x)
-  const pigments = [0, 0, 0x1d1716, 0x886955, 0x312322, 0xf5e2bf, 0xd0bf9c, 0x6a5145, 0, 0x563d32, 0x533c32, 0xbcaa89, 0xfff5de]
+  const pigments = [0, 0, 0x1d1716, 0x886955, 0x312322, 0xf5e2bf, straw.light, 0x6a5145, 0, 0x563d32, 0x533c32, straw.dark, 0xfff5de]
   for (let i = 0; i < verts.length; i++) {
     if (i % 512 === 0) yield
-    const { x, y, z } = verts[i],
-      style = styles[i]
-    pos[3 * i] = x - CENTRE
-    pos[3 * i + 1] = y
-    pos[3 * i + 2] = z
+    const p = verts[i]
+    pos[3 * i] = p.x - CENTRE
+    pos[3 * i + 1] = p.y
+    pos[3 * i + 2] = p.z
+    // A phone whisker carries the skin colour and warmth sampled at
+    // its own root, using the very same paint as the pad below.
+    const bristle = i >= firstBristle && i < firstBristle + bristles.length ? bristles[i - firstBristle] : undefined
+    const { x, y, z } = bristle?.root ?? p
+    const style = bristle ? 3 : styles[i]
     // The second coordinate is the warmth mask. Negative values mark polished eyes.
     const skin = style === 0 || style === 1 || style === 3
     const patch = mottling(x, y, z)
@@ -649,6 +681,14 @@ function* sculpt(m: Walrus, lod: number): Generator<SliceStep, T.BufferGeometry>
   geometry.setIndex(faces)
   geometry.computeVertexNormals()
   const normal = geometry.getAttribute('normal')
+  for (let j = 0; j < bristles.length; j++) {
+    const index = firstBristle + j
+    const { radial, radius } = bristles[j]
+    normal.setXYZ(index, radial.x, radial.y, radial.z)
+    colors[3 * index] = thinRed(colors[3 * index], radius)
+    // Green is positive on every pad. Its sign selects the straw shade.
+    if (styles[index] === 11) colors[3 * index + 1] *= -1
+  }
   // Blend the light across the rim too. The two lip pads are wound
   // from the cleft out, so their normals point into the face.
   const n = vec(),
@@ -677,7 +717,7 @@ function* sculpt(m: Walrus, lod: number): Generator<SliceStep, T.BufferGeometry>
 
 export function* walrusBody(batch: FaunaBatch, m: Walrus, mobile: boolean) {
   const levels: T.BufferGeometry[] = []
-  if (!batch.worn) for (const lod of [mobile ? 1 : 0, 2, 3]) levels.push(yield* sculpt(m, lod))
+  if (!batch.worn) for (const lod of [mobile ? 1 : 0, 2, 3]) levels.push(yield* sculpt(m, lod, mobile))
   const { root, bones, rests } = m
   batch.add(root, false, levels, { root, bones, rests, frame: new T.Matrix4() })
 }
