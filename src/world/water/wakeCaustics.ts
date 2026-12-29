@@ -39,6 +39,7 @@ function kernels(buffer: T.StorageBufferAttribute, initial: T.Texture) {
   const source = texture(initial)
   const bend = uniform(0)
   const reach = uniform(0)
+  const correction = uniform(0)
   const offset = uniform(0, 'int')
   const flux = storage(buffer, 'uint')
   // Two adjacent X cells per word. One workgroup owns both entire columns,
@@ -65,14 +66,19 @@ function kernels(buffer: T.StorageBufferAttribute, initial: T.Texture) {
       const b = source.load(p.add(ivec2(1, 0)).clamp(ivec2(0), last)).r
       return vec2(a, b).toVar()
     }
-    const h = Array.from({ length: 2 * RADIUS + 3 }, (_, i) => height(i - RADIUS - 1))
+    const h = Array.from({ length: 2 * RADIUS + 5 }, (_, i) => height(i - RADIUS - 2))
     const sum: N = vec2(0).toVar()
     for (let k = -RADIUS; k <= RADIUS; k++) {
       const i = k + RADIUS
       const at: N = vec2(float(axis.add(k))).add(vertical ? vec2(0) : vec2(0, 1))
       // Taper the displacement itself. Border cells keep their own light.
       const edge = at.min(vec2(SIDE - 1).sub(at))
-      const shift = h[i + 2].sub(h[i]).mul(bend).clamp(reach.negate(), reach)
+      // On coarse fields the two nearest samples flatten narrow crests.
+      // Fourth-order central differences recover slope from the outer pair.
+      const near = h[i + 3].sub(h[i + 1]).toVar()
+      const far = h[i + 4].sub(h[i])
+      const slope = near.add(near.mul(2).sub(far).mul(correction))
+      const shift = slope.mul(bend).clamp(reach.negate(), reach)
         .mul(smoothstep(vec2(RADIUS), vec2(12), edge))
       // Overlap of a shifted unit cell with this destination. The two
       // destination weights of every source sum to one, even at a fold.
@@ -94,7 +100,7 @@ function kernels(buffer: T.StorageBufferAttribute, initial: T.Texture) {
     node.dispatchSize = [PAIRS, 1, 1]
     return node
   }
-  return { source, bend, reach, offset, passes: [pass(false), pass(true)] }
+  return { source, bend, reach, correction, offset, passes: [pass(false), pass(true)] }
 }
 
 export class WakeCaustics {
@@ -135,6 +141,7 @@ export class WakeCaustics {
       job.bend.value = 0.5 * focusScale * focusScale * WATER_BEND * FOCUS_DEPTH
       // Keep the outermost fold within the same physical radius on both grids.
       job.reach.value = RADIUS * scale / focusScale
+      job.correction.value = Math.min(1, focusScale - scale) / 6
       renderer.compute(job.passes)
       this.lastPass = rippleField.stats.passes
     }
