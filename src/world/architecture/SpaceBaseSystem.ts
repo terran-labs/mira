@@ -35,6 +35,7 @@ import { onSeaSettled, seaLevel } from '../seaLevel'
 import { planCover } from './planCover'
 import { generateWorldSpaceBase } from './archetypes'
 import { gardenDesign } from './spaceBaseGardens'
+import { periluneDetail, periluneSite } from './perilune'
 import {
   applySpaceBaseHolidayPalette,
   createSpaceBaseHolidayUniforms,
@@ -684,7 +685,9 @@ export class SpaceBaseSystem implements System {
   *rebuildSteps(changed: GroundTiles | null = null): Generator<SliceStep, void> {
     const old = changed ? this.entries.splice(0) : []
     this.clear()
-    const secondary = this.sampler.data.spaceBases ?? []
+    const bases = this.sampler.data.spaceBases ?? []
+    const lunar = periluneSite(this.sampler)
+    const secondary = lunar ? [...bases, lunar] : bases
     const arrival = this.arrivalPlacement()
     const placements = arrival ? [...secondary, arrival] : secondary
     // Set before the early return: a world with no bases of its own must not keep the last
@@ -763,7 +766,8 @@ export class SpaceBaseSystem implements System {
       return h - p.y
     }
     const source = p.plan ?? (isArrival ? buildArrivalCourtPlan(p.look, p.seed, ground) : generateWorldSpaceBase(p.archetype, p.look, p.seed))
-    const { plan, detail } = p.featured ? gardenDesign(p.featured.biome, source) : { plan: source, detail: undefined }
+    const { plan, detail } = p.featured ? gardenDesign(p.featured.biome, source)
+      : { plan: source, detail: source.perilune ? periluneDetail(ground) : undefined }
     yield
     if (i === 0 && !player) this.glassTint.value.set(plan.palette.glass)
     // Anchor every ground-entry ramp toe smoothly to actual world terrain height (#552).
@@ -771,14 +775,14 @@ export class SpaceBaseSystem implements System {
     const localGroundY = isArrival ? undefined : ground
     const deferDistant = this.streamColliders && !isArrival && !player
     const root = new THREE.Group()
-    root.name = isArrival ? 'arrival-court' : player ? `player-base-${i}` : `space-base-${p.archetype}-${i}`
+    root.name = plan.perilune ? 'perilune' : isArrival ? 'arrival-court' : player ? `player-base-${i}` : `space-base-${p.archetype}-${i}`
     root.position.set(p.x, p.y, p.z)
     root.rotation.y = p.yaw
     // A rigid base lifts the rim by roughly distance² / (2R), leaving a board on
     // the physical guard riding through thin air. Bend guarded rings per vertex
     // like the featured road and pad, so the drawn rail meets the rider.
     const guardedRing = plan.primitives.some(part => part.kind === 'deck' && part.innerRadius && part.guardRails)
-    if (!p.featured && !guardedRing) root.userData.rigidCurveRoot = true
+    if (!p.featured && !guardedRing && !plan.perilune) root.userData.rigidCurveRoot = true
 
     const acrossMode = glassAcrossMode(p, isArrival)
     const solidList: [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null] = [null, null, null, null]

@@ -26,6 +26,7 @@ async function drive(x: number, z: number, throttle: number) {
   bed.run(2)
   b.input.y = throttle
   let tick = 0, airborne = 0, highest = 0, last = '', grounded = 0, total = 0
+  let closest = 0, off = 0, highestZ = 0, topSpeed = 0
   const marks: string[] = []
   const mark = (name: string) => {
     const p = b.body.translation(), v = b.body.linvel(), q = b.body.rotation()
@@ -37,7 +38,18 @@ async function drive(x: number, z: number, throttle: number) {
     bed.run(FIXED_DT)
     const p = b.body.translation(), q = b.body.rotation(), up = 1-2*(q.x*q.x+q.z*q.z)
     if (p.y < height-1) { mark('fell'); break }
-    highest = Math.max(highest, p.y-height)
+    if (p.y-height > highest) { highest = p.y-height; highestZ = p.z }
+    if (x === 0 && p.z < 32 && last !== 'down') {
+      let dist = Infinity
+      const path = roads[1].rows
+      for (let j = closest; j < Math.min(closest+12, path.length); j++) {
+        const [rx,ry,rz] = path[j].centre
+        const d = Math.hypot(rx-p.x, ry+height-p.y, rz-p.z)
+        if (d < dist) { dist = d; closest = j }
+      }
+      if (closest > 5 && dist > 13 && !off) off = closest
+    }
+    if (up < -0.8) topSpeed = Math.max(topSpeed, -b.body.linvel().z * -1)
     if (x === 0) {
       if (!last && p.z < roads[1].rows[0].centre[2]) mark('entry')
       if (last === 'entry' && up < 0) mark('vertical')
@@ -52,14 +64,16 @@ async function drive(x: number, z: number, throttle: number) {
     if (b.wheelsGrounded === 0) airborne++
   }
   if (!['clear', 'land', 'fell'].includes(last)) mark('timeout')
-  console.log({ x, z, throttle, highest, airborne, grounded, total, marks })
+  console.log(x,z,throttle,'peak',highest.toFixed(1),'at',highestZ.toFixed(0),'off',off,'touch',grounded,total,marks.join(' / '))
   b.dispose()
   world.free()
 }
 
 async function run() {
   console.log('seconds x y z speed upY wheels')
-  for (const z of [198, 152, 105]) await drive(0, z, 1)
-  for (const j of jumps) await drive(j.x, 180, 1)
+  for (const throttle of [1, 0.75, 0.55, 0.4, 0.3]) {
+    for (const z of [70, 86, 98, 110, 125, 145, 175, 200]) await drive(0, z, throttle)
+    for (const j of jumps) await drive(j.x, 156, throttle)
+  }
 }
 run().catch(e => { console.error(e); process.exitCode = 1 })

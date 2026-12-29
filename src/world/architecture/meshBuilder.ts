@@ -14,7 +14,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { emitSail } from './sail'
-import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
+import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, loopSurfaces } from '../../core/physics'
 import { drain, type SliceStep } from '../../core/sliced'
 import { RouteGuards } from './routeJoins'
 import { guardChains, type GuardChain } from './guardChains'
@@ -76,6 +76,8 @@ export interface GuardRail {
 }
 
 export interface ColliderMeshData extends TriangleMeshData {
+  /** A continuous driving surface through vertical, kept out of the wall split. */
+  readonly loop?: TriangleMeshData
   readonly guards?: TriangleMeshData
   /** Where each guard's top runs. Nothing is built from this; it only reports what was built. */
   readonly rails?: readonly GuardRail[]
@@ -201,6 +203,18 @@ class MeshCollector {
   }
 
   constructor(readonly buildCollider = true, readonly clearanceOnly = false) {}
+
+  private loop?: TriangleMeshData
+  addRoad(mesh: TriangleMeshData, inverted = false): void {
+    if (!this.buildCollider) return
+    if (inverted) {
+      this.loop = mesh
+      return
+    }
+    const start = this.colPos.length / 3
+    for (const p of mesh.vertices) this.colPos.push(p)
+    for (const i of mesh.indices) this.colIdx.push(start + i)
+  }
 
   addGuard(
     from: V3, to: V3, height: number, curb: number, glow: boolean, outwardX: number, outwardZ: number,
@@ -682,6 +696,7 @@ class MeshCollector {
       lod,
       meshes,
       collider: {
+        loop: this.loop,
         vertices: new Float32Array(this.colPos),
         indices: new Uint32Array(this.colIdx),
         guards: this.guardIdx.length ? { vertices: new Float32Array(this.guardPos), indices: new Uint32Array(this.guardIdx) } : undefined,
@@ -2223,7 +2238,7 @@ function emitOasisPool(m: MeshCollector, p: OasisPoolSpec, lod: SpaceBaseLod): v
 type LocalGround = (x: number, z: number) => number
 
 /** Optional detailing stays in the caller's bundle and uses the same material batches. */
-export type BaseDetail = (mesh: Pick<MeshCollector, 'addTri' | 'addQuad' | 'addBeam' | 'addTorusRing' | 'addCylinder'>,
+export type BaseDetail = (mesh: Pick<MeshCollector, 'addTri' | 'addQuad' | 'addBeam' | 'addTorusRing' | 'addCylinder' | 'addRoad' | 'buildCollider'>,
   plan: SpaceBasePlan, lod: SpaceBaseLod) => void
 
 const baseSupports = new WeakMap<SpaceBasePlan, { ground?: LocalGround; choices: readonly number[] }>()
@@ -2589,6 +2604,12 @@ export function attachSpaceBaseCollider(
   const { road, walls, solids } = split.road.length ? split : { road: indices, walls: new Uint32Array(0), solids: [] }
   const surface = ground(mesh(vertices, road))
   const others: RAPIER.Collider[] = []
+  const loop = built.collider.loop
+  if (loop) {
+    const track = ground(mesh(loop.vertices, loop.indices))
+    loopSurfaces.add(track)
+    others.push(track)
+  }
   let thin = walls
   solids.forEach((points, i) => {
     try {
