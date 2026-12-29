@@ -1314,8 +1314,8 @@ export class Underwater {
       this.columnLoss.value = loss
       this.columnAbsorbRate.value.set((hr - 1.25) * loss, (hg - 1.25) * loss, (hb - 1.25) * loss)
     }
-    // Ground details that multiply the picture (tyre marks) fade with the same water (sight.ts).
-    waterSight.extinction = this.extinction.value; waterSight.level = this.causticLevel.value
+    // Ground details that multiply the picture (tyre marks) and lamplight added to it fade with the same water (sight.ts).
+    waterSight.extinction = this.extinction.value; waterSight.level = this.causticLevel.value; this.tintHue.value.toArray(waterSight.hue)
     waterSight.columnLoss = this.columnLoss.value; waterSight.lava = this.lava.value
     if (sky) {
       sky.underwaterAmount = this.blend.value; sky.underwaterExtinction = this.extinction.value

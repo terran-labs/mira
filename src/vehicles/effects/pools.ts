@@ -54,7 +54,8 @@ import * as T from 'three/webgpu'
 import { Fn, If, attribute, clamp, dot, float, inverseSqrt, max, min, mix, positionGeometry, uniform, varying, vec3, vec4 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { applyCurve } from '../../world/curve'
-import { cameraInWaterNode } from '../../world/water/daylight'
+import { cameraInPocket, cameraInWater, cameraInWaterNode } from '../../world/water/daylight'
+import { lampLightThroughWater } from '../../world/water/sight'
 import type { LampCave } from '../../world/terrain/caves/lampCave'
 import { ICE_EDGE_FAR, type LampIce } from '../../world/terrain/lampIce'
 import { groundHit, lampAxis, lampHere, lampWetness, type LampPose } from './lamps'
@@ -171,6 +172,7 @@ const MOUTH_AT = 4
 /** A mouth's rock: what stays the same about each corner, the corners and triangles chosen last, and each corner's place among them. */
 interface Mouth { readonly rock: T.BufferGeometry; readonly corners: Float32Array; readonly at: Int32Array; readonly chosen: Int32Array; readonly triangles: Uint32Array }
 const inCave = { s: 0, t: 0, floor: 0 }
+const seen: [number, number, number] = [1, 1, 1]
 /**
  * How far along an axis a light gets that leans `along` it (a cosine), as a share of its reach. It ends at its reach in every
  * direction; the flat end of its cone lies further out, and where the lamps open wide (lampHere) would spread the same cells
@@ -412,6 +414,8 @@ export class GroundPools {
     let localUpdated = false
     const d = this.data, indices = this.indices
     const hasGroundAt = groundAt !== undefined
+    // A camera in the water sees the lit bed through it. From above, and from a seabed dome's air, the surface drawn over it does that.
+    const throughWater = cameraInWater.value > 0.5 && cameraInPocket.value === 0
     for (let si = 0; si < sources.length; si++) {
       const s = sources[si]
       if (n >= this.capacity) break
@@ -600,6 +604,10 @@ export class GroundPools {
               tintAt(x, z, this.tint, isUnder, false, onIce && iceEdge < 0)
               const lift = lampGroundGain(0.2126 * this.tint.r + 0.7152 * this.tint.g + 0.0722 * this.tint.b, darkGround)
               tr = this.tint.r * lift; tg = this.tint.g * lift; tb = this.tint.b * lift
+              if (throughWater && isUnder) {
+                lampLightThroughWater(Math.hypot(x - camera.x, y - camera.y, z - camera.z), distV * (1 - 1 / scale) * smooth01((distV - 3) / 9), seen)
+                tr *= seen[0]; tg *= seen[1]; tb *= seen[2]
+              }
             }
             d[o + TINT] = tr; d[o + TINT + 1] = tg; d[o + TINT + 2] = tb
             d[o + LAMP] = lx; d[o + LAMP + 1] = ly; d[o + LAMP + 2] = lz; d[o + LAMP + 3] = cosSpread
