@@ -7,13 +7,17 @@
  * line of sight sweep out an angle, and the light falling on them (inverse square, soft to the cone's edge)
  * has a closed form in that angle: one sum a lamp, to the exact depth of the surface behind it.
  *
+ * The ends of the swept angle are kept as directions seen from the lamp, so their sines and cosines are plain
+ * products and only the width of the sweep is ever taken as an angle: one arc tangent, one sine and one cosine a
+ * lamp. Lamps that cannot light the line are left out before that.
+ *
  * What has no closed form is read at two points of the swept angle: the end of the lamp's reach, the ease
  * away from the lens and the mist's change along the beam. The mist itself is worked out on the CPU, at the
  * lamp and BEAM_MIST_AT metres along it, by the painted cones' own rule (vehicles/effects/cones.ts), so a
  * beam answers to the same air at every graphics level.
  */
 import { Vector3, Vector4 } from 'three/webgpu'
-import { Break, Fn, If, Loop, acos, atan, clamp, cos, dot, float, inverseSqrt, max, min, mix, sin, smoothstep, sqrt, tan, uniform, uniformArray, vec3 } from 'three/tsl'
+import { Break, Fn, If, Loop, atan, clamp, cos, dot, float, inverseSqrt, max, min, mix, sin, smoothstep, sqrt, uniform, uniformArray, vec2, vec3 } from 'three/tsl'
 import { fogValleyFalloff, lightTwilightReadability } from '../../../shared/previewParams'
 import { curveOffset } from '../../world/curve'
 import { hazeNow } from '../../world/weather/fog'
@@ -53,15 +57,25 @@ export function beamAlong(l: BeamLamp, rx: number, ry: number, rz: number, stop:
   const p = (l.ax * cx + l.ay * cy + l.az * cz) / Math.sqrt(q + 1e-4), along = l.ax * rx + l.ay * ry + l.az * rz
   const r2 = p * p + along * along
   if (!(r2 > l.edge * l.edge)) return 0
-  const r = Math.sqrt(r2), h = Math.sqrt(q + l.soft), turn = Math.atan2(along, p), wide = Math.acos(Math.min(1, l.edge / r))
-  const from = Math.max(Math.atan(-s0 / h) - turn, -wide), to = Math.min(Math.atan((stop - s0) / h) - turn, wide)
-  if (!(to > from)) return 0
-  const sum = (r2 / 2 + l.edge * l.edge) * (to - from) + (r2 / 4) * (Math.sin(2 * to) - Math.sin(2 * from)) - 2 * l.edge * r * (Math.sin(to) - Math.sin(from))
+  // The two ends of the line seen from the lamp, as the cosine and sine of their angle from the aim.
+  const h = Math.sqrt(q + l.soft), turnCos = p / Math.sqrt(r2), turnSin = along / Math.sqrt(r2), rim = l.edge / Math.sqrt(r2), side = Math.sqrt(1 - rim * rim)
+  const a = -s0, b = stop - s0, near = Math.hypot(h, a), far = Math.hypot(h, b)
+  let ca = (h * turnCos + a * turnSin) / near, sa = (a * turnCos - h * turnSin) / near, cb = (h * turnCos + b * turnSin) / far, sb = (b * turnCos - h * turnSin) / far
+  const inA = ca > rim, inB = cb > rim
+  if (!inA && !inB && !(sa < 0 && sb > 0)) return 0
+  if (!inA) { ca = rim; sa = -side }
+  if (!inB) { cb = rim; sb = side }
+  const cross = ca * sb - sa * cb
+  if (!(cross > 0)) return 0
+  const span = Math.atan2(cross, ca * cb + sa * sb)
+  const sum = (r2 / 2 + l.edge * l.edge) * span + (r2 / 2) * (ca * cb - sa * sb) * cross - 2 * l.edge * Math.sqrt(r2) * (sb - sa)
+  // Half way along the sweep, turned back so its angle counts from the point of the line nearest the lamp.
+  const long = Math.hypot(ca + cb, sa + sb), mc = ((ca + cb) * turnCos - (sa + sb) * turnSin) / long, ms = ((sa + sb) * turnCos + (ca + cb) * turnSin) / long
   let fade = 0
-  for (const side of [-GAUSS, GAUSS]) {
-    const t = (from + to) / 2 + (to - from) * side + turn, away = h / Math.max(1e-3, Math.cos(t))
+  for (const share of [-GAUSS, GAUSS]) {
+    const c = Math.cos(span * share), d = Math.sin(span * share), away = h / Math.max(1e-3, mc * c - ms * d)
     const end = Math.max(0, 1 - away / l.reach)
-    fade += 0.5 * end * end * froxelLampEyeFade(s0 + h * Math.tan(t)) * (l.near + (l.far - l.near) * Math.min(1, away / BEAM_MIST_AT))
+    fade += 0.5 * end * end * froxelLampEyeFade(s0 + away * (ms * c + mc * d)) * (l.near + (l.far - l.near) * Math.min(1, away / BEAM_MIST_AT))
   }
   return Math.max(0, (sum / ((1 - l.edge) * (1 - l.edge) * h)) * (1 - BEAM_HEAD_ON * along * along) * fade)
 }
@@ -146,28 +160,38 @@ export class BeamSum {
         const along = dot(aim.xyz, ray).toVar()
         const r2 = p.mul(p).add(along.mul(along)).toVar()
         const edge = aim.w
-        // Most pixels stop here: their line of sight never enters this lamp's cone.
-        If(r2.greaterThan(edge.mul(edge)), () => {
+        // Many pixels stop here: their line of sight never enters this lamp's cone, or passes it out of reach.
+        If(r2.greaterThan(edge.mul(edge)).and(q.lessThan(place.w.mul(place.w))), () => {
           const air = this.rowsU.element(row.add(3)).toVar()
-          const r = sqrt(r2).toVar(), h = sqrt(q.add(air.z)).toVar()
-          const turn = atan(along, p).toVar(), wide = acos(min(edge.div(r), 1)).toVar()
-          const from = max(atan(s0.negate().div(h)).sub(turn), wide.negate()).toVar()
-          const to = min(atan(stop.sub(s0).div(h)).sub(turn), wide).toVar()
-          If(to.greaterThan(from), () => {
-            const span = to.sub(from).toVar(), middle = from.add(to).mul(0.5).add(turn).toVar()
+          const h = sqrt(q.add(air.z)).toVar(), invR = inverseSqrt(r2).toVar(), rim = edge.mul(invR).toVar()
+          // The two ends of the line seen from the lamp (x the eye, y the stop): the cosine and sine of their angle from the aim.
+          const turn = vec2(p, along).mul(invR).toVar(), ends = vec2(s0.negate(), stop.sub(s0)).toVar()
+          const far = inverseSqrt(ends.mul(ends).add(h.mul(h))).toVar()
+          const c = h.mul(turn.x).add(ends.mul(turn.y)).mul(far).toVar(), s = ends.mul(turn.x).sub(h.mul(turn.y)).mul(far).toVar()
+          const lit = c.x.greaterThan(rim).toVar(), stops = c.y.greaterThan(rim).toVar()
+          // The line is in the cone at one end, or goes in and comes out between them.
+          If(lit.or(stops).or(s.x.lessThan(0).and(s.y.greaterThan(0))), () => {
+            const side = sqrt(max(float(1).sub(rim.mul(rim)), 0)).toVar()
+            If(lit.not(), () => { c.x.assign(rim); s.x.assign(side.negate()) })
+            If(stops.not(), () => { c.y.assign(rim); s.y.assign(side) })
+            const cross = max(c.x.mul(s.y).sub(s.x.mul(c.y)), 0).toVar()
+            const span = atan(cross, c.x.mul(c.y).add(s.x.mul(s.y))).toVar()
             const sum = r2.mul(0.5).add(edge.mul(edge)).mul(span)
-              .add(r2.mul(0.25).mul(sin(to.mul(2)).sub(sin(from.mul(2)))))
-              .sub(edge.mul(r).mul(2).mul(sin(to).sub(sin(from))))
-            const fadeAt = (side: number): N => {
-              const t = middle.add(span.mul(side)).toVar()
-              const away = h.div(max(cos(t), 1e-3)).toVar()
-              const end = max(float(1).sub(away.div(place.w)), 0).toVar()
-              const lens = smoothstep(float(FROXEL_LAMP_EYE_FADE_NEAR), float(FROXEL_LAMP_EYE_FADE_FAR), s0.add(h.mul(tan(t))))
-              return end.mul(end).mul(lens).mul(mix(air.x, air.y, clamp(away.mul(1 / BEAM_MIST_AT), 0, 1)))
-            }
-            const fade = fadeAt(-GAUSS).add(fadeAt(GAUSS)).mul(0.5)
-            const rim = edge.oneMinus()
-            const amount = sum.div(rim.mul(rim).mul(h)).mul(along.mul(along).mul(BEAM_HEAD_ON).oneMinus()).mul(fade)
+              .add(r2.mul(0.5).mul(c.x.mul(c.y).sub(s.x.mul(s.y))).mul(cross))
+              .sub(edge.mul(r2).mul(invR).mul(2).mul(s.y.sub(s.x)))
+            // Half way along the sweep, turned back so its angle counts from the point of the line nearest the lamp.
+            const middle = vec2(c.x.add(c.y), s.x.add(s.y)).toVar()
+            middle.mulAssign(inverseSqrt(max(dot(middle, middle), 1e-12)))
+            const mid = vec2(middle.x.mul(turn.x).sub(middle.y.mul(turn.y)), middle.y.mul(turn.x).add(middle.x.mul(turn.y))).toVar()
+            // Both reading places at once: x the nearer, y the farther.
+            const step = span.mul(GAUSS).toVar(), over = vec2(-1, 1).mul(sin(step)).toVar(), on = cos(step).toVar()
+            const away = h.div(max(mid.x.mul(on).sub(mid.y.mul(over)), 1e-3)).toVar()
+            const end = max(float(1).sub(away.div(place.w)), 0).toVar()
+            const lens = smoothstep(float(FROXEL_LAMP_EYE_FADE_NEAR), float(FROXEL_LAMP_EYE_FADE_FAR), s0.add(away.mul(mid.y.mul(on).add(mid.x.mul(over)))))
+            const mist = mix(vec2(air.x), vec2(air.y), clamp(away.mul(1 / BEAM_MIST_AT), 0, 1))
+            const fade = dot(end.mul(end).mul(lens), mist).mul(0.5)
+            const width = edge.oneMinus()
+            const amount = sum.div(width.mul(width).mul(h)).mul(along.mul(along).mul(BEAM_HEAD_ON).oneMinus()).mul(fade)
             out.addAssign(this.rowsU.element(row.add(2)).xyz.mul(max(amount, 0)))
           })
         })

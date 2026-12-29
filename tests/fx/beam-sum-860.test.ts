@@ -61,6 +61,40 @@ describe('the sum of one beam (#860)', () => {
     for (const degrees of [5, 10, 20, 30]) expect(Math.abs(seen(ONCOMING, off(degrees)) - stepped(ONCOMING, off(degrees)))).toBeLessThan(0.05 * peak)
   })
 
+  it('is the light found by walking any line, through thin beams and far ones, and past them', () => {
+    let seed = 860, lit = 0
+    const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296
+    const unit = (v: number[]): V => { const l = Math.hypot(...v); return [v[0] / l, v[1] / l, v[2] / l] }
+    const dot = (a: V, b: V) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    const any = () => unit([rnd() - 0.5, rnd() - 0.5, rnd() - 0.5])
+    for (let k = 0; k < 400; k++) {
+      // A lamp `out` metres beside the line, `foot` metres along it, turned roughly toward it.
+      const ray = any(), foot = 30 + rnd() * 270, out = 3 + rnd() * 20, v = any(), side = unit(v.map((c, i) => c - ray[i] * dot(v, ray)))
+      const aim = unit(side.map((c, i) => -c + ray[i] * (rnd() - 0.5) * 6 + (rnd() - 0.5) * 0.4)), edge = Math.cos(0.03 + rnd() * 0.9)
+      const stop = rnd() < 0.5 ? 1e4 : foot + (rnd() - 0.3) * out * 4, along = dot(aim, ray), p = -dot(aim, side)
+      const at = ray.map((c, i) => c * foot + side[i] * out)
+      // Reach, mist and lens are held level: they are read at two places, and the sum of the cone's light is exact.
+      const got = beamAlong({ x: at[0], y: at[1], z: at[2], reach: 1e9, ax: aim[0], ay: aim[1], az: aim[2], edge, near: 1, far: 1, soft: 1e-6 }, ...ray, stop)
+      const n = 5000, from = Math.atan2(-foot, out), step = (Math.atan2(stop - foot, out) - from) / n
+      let walked = 0
+      for (let i = 0; i < n; i++) {
+        const t = from + step * (i + 0.5), c = Math.cos(t) * p + Math.sin(t) * along
+        if (c > edge) walked += ((c - edge) / (1 - edge)) ** 2 / out * step * (1 - 0.75 * along * along)
+      }
+      if (walked > 0) lit++
+      expect(Math.abs(got - walked) * out, `line ${k}: ${got} against ${walked}`).toBeLessThan(0.001)
+    }
+    expect(lit).toBeGreaterThan(100)
+  })
+
+  it('is nothing on a line that passes the lamp out of its reach', () => {
+    for (const reach of [20, 60]) for (const x of [-30, 0, 5, 30]) for (const past of [1e-3, 1, 200]) {
+      const lamp = { ...place([0, 1.05, 0], [x, 1.05, -(reach + past)]), reach }
+      expect(beamAlong(lamp, 1, 0, 0, 1e4)).toBe(0)
+      expect(beamAlong(lamp, -1, 0, 0, 1e4)).toBe(0)
+    }
+  })
+
   it('is brightest at the lamp from the side, and only fades from there', () => {
     let last = seen(SIDE, [2, 0.6, 0])
     expect(last).toBeGreaterThan(0.3 * peak)
@@ -126,7 +160,7 @@ describe('the frame\'s beams (#860)', () => {
     try {
       for (const [lang, Builder] of [['wgsl', THREE.WGSLNodeBuilder], ['glsl', THREE.GLSLNodeBuilder]] as const) {
         const { vertex, fragment } = buildStages(mesh, Builder)
-        expect(fragment).toMatch(/acos/)
+        expect(fragment).toMatch(/atan/)
         expect(shaderScopeErrors(vertex, fragment, lang)).toEqual([])
       }
     } finally { mesh.geometry.dispose(); material.dispose() }
