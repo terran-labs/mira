@@ -1,5 +1,5 @@
 import { wrapDelta } from '../../../shared/wrap'
-import { RIVER_WIDEN } from './lava'
+import { RIVER_WIDEN } from './riverConstants'
 import type { TerrainData } from './generate'
 import { distanceToPolylineCapped } from './raster'
 

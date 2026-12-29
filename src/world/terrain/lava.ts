@@ -197,8 +197,6 @@ export const RIVER_LAVA_DEPTH = 1.4
  * the carved bed (RIVER_LAVA_DEPTH) plus sampling slack. See falls.ts drapeRiver.
  */
 export const RIVER_DRAPE_DEPTH = 1.7
-/** Metres a drawn river may run past its own half width to meet the bank of a wider channel. */
-export const RIVER_WIDEN = 3
 const RIVER_STEP = 6
 /** Shorter stretches between roads are not worth a river. */
 const MIN_RIVER_LENGTH = 72

@@ -1,8 +1,9 @@
 import * as THREE from 'three/webgpu'
 import { Fn, If, attribute, float, materialColor, max, mix, positionView, smoothstep, time, uv, vec2, vec3 } from 'three/tsl'
 import { fastNoise3 } from '../../core/shaderF16'
-import { DROP_FALL, RIVER_DRAPE_DEPTH, RIVER_WIDEN, findDrops, riverSpeed, type LavaFeatures, type RiverDrop } from '../terrain/lava'
+import { DROP_FALL, RIVER_DRAPE_DEPTH, findDrops, riverSpeed, type LavaFeatures, type RiverDrop } from '../terrain/lava'
 import { distanceToPolyline } from '../terrain/raster'
+import { RIVER_WIDEN } from '../terrain/riverConstants'
 import { KIND_VOLCANIC } from '../terrain/settings'
 
 type Point = { x: number; y: number; z: number }
