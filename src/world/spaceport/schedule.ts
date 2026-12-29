@@ -61,7 +61,7 @@ const smooth = (u: number) => {
 
 /** First rise vertically, then cross at altitude, then set down feet first.
  * On the second leg use the next tower, so the watch boundary is a hold. */
-function hopperLeg(clock: number, site: FlightSite) {
+export function hopperLeg(clock: number, site: FlightSite) {
   let age = PERIOD, tower: Tower = 0
   for (let i = 0; i < catches.length; i++) {
     const d = mod(clock - catches[i])
