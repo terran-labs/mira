@@ -47,7 +47,7 @@ function roadPieces(points: RoadPoint[], size: number) {
       const {x,y,z}=points[i]
       if (Math.abs(x+u)>reach || Math.abs(z+v)>reach) { road=undefined; continue }
       if (!road) {
-        road={kind:'plain',closed:false,width:ROAD_WIDTH,points:[],fords:[]}
+        road={kind:'plain',closed:false,width:ROAD_WIDTH,roundedRuts:true,points:[],fords:[]}
         roads.push(road)
       }
       road.points.push({x:x+u,y,z:z+v})

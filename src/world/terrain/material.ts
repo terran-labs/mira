@@ -168,6 +168,34 @@ interface RoadTexBackend {
   get?(object: object): { texture?: GPUTexture }
 }
 
+// Round only the paint. A quadratic through the midpoints either side of
+// each kink stays inside the graded strip. Keep long segments straight
+// beyond 3 m from the corner and leave the extended seam endpoints alone.
+export function roundedRutPoints(points: Road['points']) {
+  const last = points.length - 1
+  if (last < 2) return points
+  const loop = points[0].x === points[last].x && points[0].z === points[last].z
+  const result: { x: number; z: number }[] = []
+  const end = loop ? last : last + 1
+  for (let i = 0; i < end; i++) {
+    const p = points[i]
+    if (!loop && (i === 0 || i === last)) { result.push(p); continue }
+    const a = points[i ? i - 1 : last - 1], b = points[i + 1]
+    const ax = a.x - p.x, az = a.z - p.z, bx = b.x - p.x, bz = b.z - p.z
+    const incoming = Math.hypot(ax, az), outgoing = Math.hypot(bx, bz)
+    const reach = Math.min(3, incoming / 2, outgoing / 2)
+    // Already straight to within three degrees.
+    if (!reach || ax * bx + az * bz < -0.9986 * incoming * outgoing) { result.push(p); continue }
+    const u = reach / incoming, v = reach / outgoing
+    for (let j = 0; j <= 4; j++) {
+      const t = j / 4, left = u * (1 - t) ** 2, right = v * t * t
+      result.push({ x: p.x + left * ax + right * bx, z: p.z + left * az + right * bz })
+    }
+  }
+  if (loop) result.push(result[0])
+  return result
+}
+
 /**
  * Rolling high-resolution toroidal DataTexture around the camera storing exact sub-metre
  * distance to the nearest road centreline (R) and seamless longitudinal phase (G=cos, B=sin).
@@ -342,7 +370,7 @@ export class RoadField {
     this.hasStyles = hasStyles
     const slices: RoadSlice[] = []
     for (const road of roads) {
-      const pts = road.points
+      const pts = road.roundedRuts ? roundedRutPoints(road.points) : road.points
       const segCount = road.closed ? pts.length : pts.length - 1
       if (segCount <= 0) continue
 
@@ -1939,7 +1967,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
    */
   const makeLookPat = (
     leanMobileRoute: boolean, includeDecking: boolean, padMaskNode: GroundNode, roadAlongNode: GroundNode,
-    roadWeather: GroundNode | null = null, skipCobbleDecals = false,
+    roadWeather: GroundNode | null = null, marsPass = false,
   ) => Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
     const d = roadDist.toVar()
@@ -2028,7 +2056,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         const slabNoise = mx_noise_float(vec3(q.x.mul(0.11), q.y.mul(0.11), 55.5))
         const slab = hermite(slabNoise.add(bg.mul(0.3)).add(m.mul(0.2)), 0.05, 1 / 0.45).toVar()
         const stoneShade = float(0).toVar()
-        if (!leanMobileRoute && !skipCobbleDecals) {
+        if (!leanMobileRoute && !marsPass) {
           const cobSeen = seen(foot, COBBLE * 0.7).toVar()
           // Skip 3x3 Voronoi cells() (18 sin + 2 sqrt) once loose 32 cm cobbles fall below pixel size (~15 m).
           If(cobSeen.greaterThan(0.001), () => {
@@ -2048,12 +2076,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         }
         const ruts = invHermite(d.sub(RUT_HALF_TRACK).add(m.mul(0.12)).abs(), 0.25, 1 / 0.45).mul(nearTex).mul(rutFade)
         const stone = roadWeather ? max(float(slab), float(roadWeather.x).mul(0.9)) : slab
-        const rutOnStone = ruts.mul(float(1).sub(slab.mul(0.6)))
+        const rutOnStone = marsPass ? ruts : ruts.mul(float(1).sub(slab.mul(0.6)))
         const tyreShade = roadWeather ? rutOnStone.mul(float(1).sub(roadWeather.x.mul(1.45).min(1))) : rutOnStone
         out.assign(vec4(
           stone,
           stoneShade,
-          invHermite(d.add(m.mul(1.9)).add(f.mul(0.55)), edge - 2.1, 1 / 2.8).mul(routeParams.y),
+          (marsPass
+            ? invHermite(d.add(m.mul(0.42)).add(f.mul(0.16)), 3.8, 1 / 1.8)
+            : invHermite(d.add(m.mul(1.9)).add(f.mul(0.55)), edge - 2.1, 1 / 2.8)).mul(routeParams.y),
           tyreShade,
         ))
       }
@@ -2292,7 +2322,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   /* eslint-disable @typescript-eslint/no-explicit-any */
   const lookColour = (
     c: any, pat: any, aux: any, lk: any, d: any, m: any, f: any, meadowAmt: any, zoneAmt: any, rib: any, foot: any, nearTex: any,
-    leanMobileRoute: boolean, includeDecking: boolean,
+    leanMobileRoute: boolean, includeDecking: boolean, marsPass: boolean,
   ) => {
     const outCol = vec3(c).toVar()
     const grainTone = hermite(f.mul(0.8).add(m.mul(0.45)), -0.5, 1).toVar()
@@ -2334,12 +2364,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const passCol = () => {
       const growthAmt = meadowAmt.mul(routeParams.x).clamp(0, 1.25).toVar()
       // Compacted biome mineral gravel: two tones of fines with lighter pebbles standing out.
-      const gravel = mix(routePal.passDark, routePal.passLight, grainTone).mul(grit.mul(0.2).add(1))
-        .add(hermite(grit, 0.25, 4).mul(0.035))
+      const fines = mix(routePal.passDark, routePal.passLight, grainTone).mul(grit.mul(0.2).add(1))
+      // The grey pebble highlights read as frost against Rift's red dust.
+      const gravel = marsPass ? fines : fines.add(hermite(grit, 0.25, 4).mul(0.035))
       // Where traffic has worn through: exposed underlying biome bedrock with soft edges.
       const bedrock = mix(routePal.bedrockDark, routePal.bedrockLight, hermite(m, -0.4, 1.25)).mul(grit.mul(0.07).add(1))
       const surface = mix(gravel, bedrock, pat.x.mul(0.85)).toVar()
-      surface.assign(surface.mul(float(1).sub(pat.w.mul(0.3))))
+      surface.assign(surface.mul(float(1).sub(pat.w.mul(marsPass ? 0.42 : 0.3))))
       // A strip of turf/moss between the ruts on vegetated worlds.
       const crown = invHermite(d.add(m.mul(0.25)), 0.3, 1 / 0.55).mul(nearTex).mul(growthAmt).mul(float(1).sub(pat.x))
         .mul(hermite(m.add(f.mul(0.6)).add(grit.mul(0.6)), -0.35, 1 / 0.6))
@@ -2733,12 +2764,22 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const marsSlab = marsFrameLength.sub(1).clamp(0, 1)
   const marsSurface = vec3(max(terrainSlope, marsSlab), marsSlab, marsFrameLength.sub(2).max(0)).toVarying()
   const marsBedPoint = p.add(vec3(0, marsSurface.z, 0))
+  // The two swept lanes are 7.2 m apart. Keep the wind pattern outside
+  // both lanes even where the colour of loose dust shows through the track.
+  const marsLoose = smoothstep(3.9, 5.7, roadDist)
+  const marsCut = smoothstep(0.055, 0.18, marsSurface.x)
+    .mul(invHermite(roadDist, 14, 1 / 10)).toVar()
   const makeMarsSignal = (curSnow: GroundNode | null, curRock: GroundNode, pavedNode: GroundNode): GroundNode => Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
+    // An interpolated normal at a rim can point up on a steep triangle.
+    // Take derivatives outside the branch and test the face as well.
+    const face = vec3(pDx).cross(vec3(pDy)).toVar()
     If(uMarsRealism.greaterThan(0.5), () => {
       const slope = marsSurface.x
       const notRoad = (curSnow ? float(1).sub(pavedNode).mul(float(1).sub(curSnow)) : float(1).sub(pavedNode)).toVar()
-      const flatW = invHermite(slope, MARS_RIPPLE_SLOPE_LO, 1 / (MARS_RIPPLE_SLOPE_HI - MARS_RIPPLE_SLOPE_LO)).mul(notRoad).toVar()
+      const up = face.y.abs().div(face.length().max(1e-9))
+      const flatW = invHermite(slope, MARS_RIPPLE_SLOPE_LO, 1 / (MARS_RIPPLE_SLOPE_HI - MARS_RIPPLE_SLOPE_LO))
+        .mul(smoothstep(0.95, 0.99, up)).mul(marsLoose).mul(notRoad).toVar()
       const warp = big.mul(0.75).add(mid.mul(0.35)).toVar()
       const across = pN.x.mul(MARS_CROSS[0]).add(pN.z.mul(MARS_CROSS[1])).toVar()
       const rippleH = float(0).toVar()
@@ -2773,7 +2814,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       })
       const sandPocket = marsSandDrift(across, surfaceNormal, big, mid, bakedCavity.max(0)).mul(flatW)
       // Exposed fractured dark basalt bedrock on steep crater walls, caldera rims, canyon scarps, and Mars buttes.
-      const wallMask = max(max(cliff, marsSurface.y), curRock.mul(0.88)).mul(notRoad).toVar()
+      const wallMask = max(max(max(cliff, marsSurface.y), curRock.mul(0.88)).mul(notRoad), marsCut).toVar()
       const basaltOutcrop = marsBasalt(marsBedPoint, big, mid, wallMask, curRock)
       out.assign(vec4(rippleH, crestTone, sandPocket, basaltOutcrop))
     })
@@ -3141,7 +3182,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
               return
             }
             const lFoot = lFootSq!.sqrt().toVar()
-            const coloured = lookColour(c, pat!, aux!, lk!, lD!, lM!, lF!, lMeadow!, lZone!, lRib!, lFoot, lNear!, isLeanMobile, withDecking)
+            const coloured = lookColour(c, pat!, aux!, lk!, lD!, lM!, lF!, lMeadow!, lZone!, lRib!, lFoot, lNear!, isLeanMobile, withDecking, withMars)
             const aggregate = mix(routePal.passDark, routePal.passLight, hermite(lF!, -0.5, 1))
             const join = mix(c, aggregate, invHermite(lD!, edge - 1, 0.5).mul(roadFade).mul(float(1).sub(padMask)).mul(routeParams.y))
             c.assign(mix(join, coloured, patternStrength))
@@ -3248,7 +3289,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const screeNoise = hermite(mid.mul(0.65).add(fine.mul(0.55)), -0.15, 1 / 0.75)
           out.assign(mix(out, basaltSandCol, talusBand.mul(screeNoise).mul(0.46)))
           // 3. Exposed Gale/Jezero layered sedimentary strata & angular fractured sandstone/basalt on walls & buttes.
-          const wall = max(max(cliff, marsSurface.y), withGeo ? curGeo.bed.z : float(0)).mul(notRoad).toVar()
+          const wall = max(max(max(cliff, marsSurface.y), withGeo ? curGeo.bed.z : float(0)).mul(notRoad), marsCut).toVar()
           marsWallColour(out, wall, camDist, { p: marsBedPoint, pN, big, mid, fine, ms, worldFoot, resolved })
         })
       }
@@ -3887,7 +3928,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         // Sharp-crested wind ripples and megaripples (pre-antialiased in marsSignal.x).
         height.addAssign(ms.x.mul(2.35))
         // Stepped sedimentary terrace ledges, vertical joints, and close-up fractured sandstone relief.
-        const wallRock = max(cliff, marsSurface.y)
+        const wallRock = max(max(cliff, marsSurface.y), marsCut)
         marsWallRelief(height, wallRock, dist, { p: marsBedPoint, pN, big, mid, fine, ms, worldFoot, resolved }, marsSurface.z)
       })
     }

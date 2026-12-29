@@ -1115,6 +1115,9 @@ This measures recovery only. Healthy entries run both searches in the terrain wo
 On Rift the cover stays up while the port, town and fleet load. Give the cover a frame to paint
 between builders and release finished pieces if the player leaves during a build. The port sound
 worker runs independently of the reveal.
+Rift keeps the truck lanes on the physics grid. The road texture rounds the bends independently.
+Beyond the packed strip and shoulder, steep banks can use the existing bicubic terrain surface.
+The near-road exclusion for fine displacement stays in place.
 
 The survey checks low floors first and ranks the two walls by their elevation. Among views within
 three degrees of the strongest score it favours a wall visible on a phone. A turn of up to twelve

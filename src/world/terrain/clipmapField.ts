@@ -15,6 +15,7 @@ import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START, reliefExclusions, reliefPro
 import { realHoleState } from './caves/realHoles'
 import { insetHoleCells, insetSinkLevels } from './terrainInsets'
 import { ROAD_DIST_CAP } from './generate'
+import { MAX_GRADE, ROAD_WIDTH } from './roadConstants'
 import { crownReach, hasGlassCrown } from './massif'
 import { drain, type SliceStep } from '../../core/sliced'
 
@@ -51,6 +52,13 @@ function* packClipmapSteps(data: TerrainData, cavity: boolean, holes: boolean): 
   const heights = data.heights, volcanic = data.volcanic, roadDist = data.roadDist
   const cell = data.cell, twoCell = 2 * cell, halfSize = data.size * 0.5
   const rangeM1 = NORMAL_RANGE - 1, halfOffset = 0.5 * rangeM1
+  // Each Rift lane has its own distance field. Keep the 2.5 m packed half
+  // strip and a 3 m shoulder linear. Let the steep cut beyond it use the
+  // normal bicubic path, without enabling micro displacement beside roads.
+  const bankStart = data.riftTraffic ? ROAD_WIDTH / 2 : 20
+  const gentle = (MAX_GRADE * twoCell) ** 2
+  const smoothRoadBank = (rd: number, nx: number, nz: number) =>
+    rd > 20 || (rd > bankStart && nx * nx + nz * nz > gentle)
   // Pre-mark grid cells inside cavern/cave rings, under Space Base avenues/plinths, on glass
   // crowns, and along waterways so bicubic smoothing and micro-displacement never poke through
   // paved surfaces (#542) or bend steep riverbanks away from linear water ribbons (#1352, #816).
@@ -239,9 +247,9 @@ function* packClipmapSteps(data: TerrainData, cavity: boolean, holes: boolean): 
       const nz = heights[zmRow] - heights[zpRow]
       const norm = (nx < 0 ? -nx : nx) + twoCell + (nz < 0 ? -nz : nz)
       const halfScale = (0.5 / norm) * rangeM1
-      const smooth = rd > 20 && (!weldedMask || weldedMask[zN] === 0)
+      const smooth = smoothRoadBank(rd, nx, nz) && (!weldedMask || weldedMask[zN] === 0)
       rgba[k + 3] = (((halfOffset + nx * halfScale) + 0.5) | 0) + NORMAL_RANGE * (((halfOffset + nz * halfScale) + 0.5) | 0) + (smooth ? SMOOTH_FLAG : 0)
-      if (!smooth) {
+      if (rd <= 20 || !smooth) {
         excluded[zmN + xm] = 1; excluded[zmN + x] = 1; excluded[zmN + xp] = 1
         excluded[zN + xm] = 1; excluded[zN + x] = 1; excluded[zN + xp] = 1
         excluded[zpN + xm] = 1; excluded[zpN + x] = 1; excluded[zpN + xp] = 1
@@ -259,9 +267,9 @@ function* packClipmapSteps(data: TerrainData, cavity: boolean, holes: boolean): 
       const nz = heights[zmRow + x] - heights[zpRow + x]
       const norm = (nx < 0 ? -nx : nx) + twoCell + (nz < 0 ? -nz : nz)
       const halfScale = (0.5 / norm) * rangeM1
-      const smooth = rd > 20 && (!weldedMask || weldedMask[cellIdx] === 0)
+      const smooth = smoothRoadBank(rd, nx, nz) && (!weldedMask || weldedMask[cellIdx] === 0)
       rgba[k + 3] = (((halfOffset + nx * halfScale) + 0.5) | 0) + NORMAL_RANGE * (((halfOffset + nz * halfScale) + 0.5) | 0) + (smooth ? SMOOTH_FLAG : 0)
-      if (!smooth) {
+      if (rd <= 20 || !smooth) {
         const xm = x - 1, xp = x + 1
         excluded[zmN + xm] = 1; excluded[zmN + x] = 1; excluded[zmN + xp] = 1
         excluded[zN + xm] = 1; excluded[zN + x] = 1; excluded[zN + xp] = 1
@@ -282,9 +290,9 @@ function* packClipmapSteps(data: TerrainData, cavity: boolean, holes: boolean): 
       const nz = heights[zmRow + x] - heights[zpRow + x]
       const norm = (nx < 0 ? -nx : nx) + twoCell + (nz < 0 ? -nz : nz)
       const halfScale = (0.5 / norm) * rangeM1
-      const smooth = rd > 20 && (!weldedMask || weldedMask[cellIdx] === 0)
+      const smooth = smoothRoadBank(rd, nx, nz) && (!weldedMask || weldedMask[cellIdx] === 0)
       rgba[k + 3] = (((halfOffset + nx * halfScale) + 0.5) | 0) + NORMAL_RANGE * (((halfOffset + nz * halfScale) + 0.5) | 0) + (smooth ? SMOOTH_FLAG : 0)
-      if (!smooth) {
+      if (rd <= 20 || !smooth) {
         excluded[zmN + xm] = 1; excluded[zmN + x] = 1; excluded[zmN + xp] = 1
         excluded[zN + xm] = 1; excluded[zN + x] = 1; excluded[zN + xp] = 1
         excluded[zpN + xm] = 1; excluded[zpN + x] = 1; excluded[zpN + xp] = 1
