@@ -12,7 +12,7 @@
  * set of pipelines however many caves there are.
  */
 import * as THREE from 'three/webgpu'
-import { abs, attribute, cameraPosition, clamp, color, cos, diffuseColor, dot, float, Fn, fract, If, max, min, mix, normalGeometry, normalView, normalViewGeometry, normalWorldGeometry, positionLocal, positionWorld, renderGroup, select, sin, smoothstep, uniform, varying, vec2, vec3 } from 'three/tsl'
+import { abs, attribute, cameraPosition, clamp, color, cos, diffuseColor, dot, float, Fn, fract, If, max, min, mix, normalGeometry, normalView, normalViewGeometry, normalWorldGeometry, positionLocal, positionWorld, renderGroup, select, sin, smoothstep, step, time, uniform, varying, vec2, vec3 } from 'three/tsl'
 import { fastNoise3 } from '../../../core/shaderF16'
 import { applyCurve } from '../../curve'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
@@ -20,6 +20,7 @@ import { resolvedQualityProfile } from '../../../core/quality'
 import { stoneLook } from '../BenthicReef'
 import { KALRAITH_OBSIDIAN_COLORS as glass } from '../regionalGeology'
 import { terrainLook } from '../settings'
+import { terminatorLive } from '../../sky/terminator'
 import { useAdaptiveRoughEnvironment } from '../vegBlend'
 import type { GroundNode as N, TerrainMaterial } from '../material'
 import { caveBounce, caveBounceGround, caveBounceKnee, caveMouthSky, caveMouthSkyGain } from './caveBounce'
@@ -94,6 +95,18 @@ export function caveRockBiomeProfile(look: number): CaveRockBiomeProfile {
   const idx = Math.max(0, Math.min(CAVE_ROCK_PROFILES.length - 1, Math.round(look)))
   return CAVE_ROCK_PROFILES[idx]
 }
+
+// Both materials read the same mineral colour. Glacial keeps the original
+// signed hearth and ice lighting on its rock. Let the sun subdue the glow.
+const springColour = new THREE.Vector3()
+export const springLight = uniform(springColour).setGroup(renderGroup).onRenderUpdate(() => {
+  const { moss, frost } = caveRockBiomeProfile(terrainLook.value)
+  if (moss === 1) springColour.set(0.075, 0.68, 0.36)
+  else if (moss > 0 || frost > 0) springColour.set(0.08, 0.42, 0.81)
+  else springColour.set(0.045, 0.64, 0.69)
+  const sun = terminatorLive.on ? terminatorLive.sun[1] : 0
+  return springColour.multiplyScalar(1 + 0.02 * THREE.MathUtils.smoothstep(sun, 0, 0.5))
+})
 
 export interface CaveRock {
   material: THREE.MeshStandardNodeMaterial
@@ -384,7 +397,12 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
         // Warm golden campfire bounce on Glacial Yeti home caverns (#1272); molten magma orange on hot worlds.
         const blend = smoothstep(-.04, .05, glow)
         const ice = mix(vec3(.36, .79, 1.44), vec3(1.58, .76, .36), blend)
-        const glowHue = mix(vec3(1.25, .28, .03), ice, biomeA.y)
+        // Outside Glacial only a cold spring can write negative cavernData.z.
+        // Broader, fainter bounce farther from the water carries more
+        // movement. At the foot the stronger negative weight steadies it.
+        const drift = sin(time.add(p.x).add(p.z)).mul(glow.add(0.1)).add(1)
+        const bounce = mix(springLight.mul(drift), vec3(1.25, .28, .03), step(0, glow))
+        const glowHue = mix(bounce, ice, biomeA.y)
         const tint = mix(vec3(1), diffuseColor.rgb.mul(.7).add(.67), biomeA.y)
         const dusk = float(1).sub(smoothstep(.02, .35, sunOnGround.g).mul(biomeA.y).mul(.75))
           .add(float(1).sub(dayCover).mul(blend).mul(2.1))

@@ -1130,7 +1130,7 @@ class VehicleEffects {
       }
       this.coneWater[k*2]=wet;this.coneWater[k*2+1]=sea?1:0
     }
-    return writeVehicleCones(batch,index,this.vehicle.object,this.lampPoints,CONE_COLOUR,brightness,this.lampMatrix,camera,pose,this.coneLengths,this.coneWater,this.coneDepths)
+    return writeVehicleCones(batch,index,this.vehicle.object,this.lampPoints,CONE_COLOUR,brightness,this.lampMatrix,camera,pose,this.coneLengths,this.coneWater,this.coneDepths,this.world.game.renderer.toneMappingExposure)
   }
   /** Write this vehicle's dry-air lamps into the froxel volume; true if any of its lamps is under water (its cone must draw). */
   writeFroxelLamps(night:number):boolean{

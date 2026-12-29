@@ -22,7 +22,9 @@ const span = (leg: CreatureLeg) => leg.pre + leg.move + leg.post
 const gap = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z)
 const mod = (x: number, n: number) => ((x % n) + n) % n
 
-export function* redwoodWalk(data: WorldFaunaContext['data'], ground: CreatureWorld, seed: number) {
+/** Rank before finding paths. A landing can rule out all twelve sites
+ * without building a single navigation grid. Keep the same survey for play. */
+export function* redwoodSurvey(data: WorldFaunaContext['data'], ground: CreatureWorld) {
   const shade = groveShade(data)
   if (!shade) return
   const { size, trees } = data
@@ -50,8 +52,6 @@ export function* redwoodWalk(data: WorldFaunaContext['data'], ground: CreatureWo
     for (let i = 0; i < path.n; i += 3) if (!clear(path.x[i], path.z[i], r + .05)) return false
     return clear(path.x[path.n-1], path.z[path.n-1], r)
   } }
-  const species = bigfootSpecies(), gait = species.walk
-  const spec = { species, scale: 1, side: 0, lag: 0 }
   // Prefer a sheltered stand within walking distance of fresh water. A lake's
   // bounding circle ranks sites only. A drink needs actual water beside it.
   const candidates: (Point & { score: number })[] = []
@@ -71,15 +71,27 @@ export function* redwoodWalk(data: WorldFaunaContext['data'], ground: CreatureWo
   const tried: Point[] = []
   for (const home of candidates) {
     // Bound grid construction on broken ground. The caller can still try the forest edge.
-    if (tried.length >= 12) return
-    if (tried.some(p => gap(p, home) < 9)) continue
+    if (tried.length >= 12) break
+    if (!tried.some(p => gap(p, home) < 9)) tried.push(home)
+  }
+  return { shade, size, lakes, giants, world, clear, tried }
+}
+
+export type RedwoodSurvey = ReturnType<typeof redwoodSurvey> extends Generator<unknown, infer T> ? T : never
+
+export function* redwoodWalk(data: WorldFaunaContext['data'], ground: CreatureWorld, seed: number, survey?: RedwoodSurvey) {
+  const ranked = survey ?? (yield* redwoodSurvey(data, ground))
+  if (!ranked) return
+  const { shade, size, lakes, giants, world, clear, tried } = ranked
+  const species = bigfootSpecies(), gait = species.walk
+  const spec = { species, scale: 1, side: 0, lag: 0 }
+  for (const [index, home] of tried.entries()) {
     const { x, z } = home
     const redwoods = giants.map(t => ({ ...t, x: x + wrapDelta(x,t.x,size), z: z + wrapDelta(z,t.z,size) }))
       .filter(t => gap(t, home) < 100)
     redwoods.sort((a,b) => gap(home,a)-gap(home,b))
     const nearest = redwoods[0]
     if (!nearest) continue
-    tried.push(home)
     const stops: CreatureStop[] = [{ x, z, activity: 'rest' }]
     const legs: CreatureLeg[] = []
     const member = { x, z, hx: 1, hz: 0, spec, seed, legs }
@@ -154,7 +166,7 @@ export function* redwoodWalk(data: WorldFaunaContext['data'], ground: CreatureWo
         break
       }
     }
-    if (!cover && tried.length < 6) continue
+    if (!cover && index + 1 < 6) continue
     const trips: { pair: readonly [CreatureLeg, CreatureLeg]; hour: number | 'dusk' }[] = []
     for (const kind of ['graze','drink','look'] as const) {
       const pair = yield* route(kind)

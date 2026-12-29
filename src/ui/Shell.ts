@@ -2628,6 +2628,7 @@ export class Shell implements System {
       lift(); stopFollowingWorld?.(); stopFollowingWorld = undefined
       // Through the air: the lobby fades off the top of the game, which arrives blurred and clears.
       const length = skip ? 0 : seen > 0 ? 1700 : 2400
+      this.game.flyIn?.(length)
       if (game) { game.style.transition = 'none'; game.style.filter = skip ? 'none' : 'blur(12px) brightness(1.3)' }
       this.overlay.style.transition = `opacity ${skip ? 0.2 : 0.6}s ease-out`
       if (this.started && recordStartupReveal()) markShaderReveal()

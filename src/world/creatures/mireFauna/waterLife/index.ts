@@ -189,7 +189,11 @@ export function* lilySteps(ctx: WorldFaunaContext) {
     const tall = small ? .37 : .22
     // Hold the middle of the cloud. Following one drifting member would
     // move the visitor's camera every time a shrimp feeds.
-    return {x:centre.x,y:centre.y-tall/2,z:centre.z,tall,hx:-p.dx,hz:-p.dz,
+    // The shrimp graze on stems at fixed depths. The trio rises with
+    // the wave at the school, which can be higher than the lens's wave.
+    const crest = small ? p.water : surface(centre.x,centre.z)
+    const lift = Number.isFinite(crest) ? crest-p.water : 0
+    return {x:centre.x,y:centre.y+lift-tall/2,z:centre.z,tall,hx:-p.dx,hz:-p.dz,
       about:()=>({home:p.x,hour:12,way:[],pool:{x:centre.x,z:centre.z,water:p.water}})}
   }
   function dispose() {

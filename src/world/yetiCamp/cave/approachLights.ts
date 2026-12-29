@@ -261,7 +261,8 @@ export function* approachLightSteps(group: THREE.Group, cave: CavernPlacement, s
     }
   }
   yield
-  const geometry = camp.frame.geometry()
+  const geometry = yield* camp.frame.geometrySteps()
+  yield
   const distantCount = geometry.index!.count - split
   geometry.setDrawRange(0, split)
   const positions = geometry.getAttribute('position')
@@ -269,7 +270,9 @@ export function* approachLightSteps(group: THREE.Group, cave: CavernPlacement, s
   // Resolve each pendant's phase into two weights once. Only the shared
   // clock changes in play. Both the cage and glass swing from the hook.
   const weights = new THREE.BufferAttribute(new Float32Array(positions.count * 4), 4)
-  for (const p of pendants) {
+  for (const [k, p] of pendants.entries()) {
+    // In play one step is one frame: all lanterns at once were the longest step of the village (#1477).
+    if (k % 4 === 3) yield
     const a = cos(p.phase), b = sin(p.phase)
     const vertex = new V(), normal = new V()
     for (let i = p.foot; i < p.end; i++) {
@@ -290,6 +293,7 @@ export function* approachLightSteps(group: THREE.Group, cave: CavernPlacement, s
       weights.setXYZW(i, drop * a, drop * b, glow, spill)
     }
   }
+  yield
   geometry.setAttribute('pendant', weights)
   geometry.computeBoundingSphere()
   geometry.boundingSphere!.radius += .2
@@ -300,6 +304,7 @@ export function* approachLightSteps(group: THREE.Group, cave: CavernPlacement, s
   posts.name = 'Lantern posts'
   posts.receiveShadow = !mobile
 
+  yield
   const surface = pools.frame.geometry()
   surface.deleteAttribute('normal')
   surface.setAttribute('facing', new THREE.Float32BufferAttribute(poolFacing, 1))

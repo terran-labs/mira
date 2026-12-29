@@ -4,6 +4,8 @@ import { applyCurve } from '../../curve'
 import { rng } from '../noise'
 import type { CavernPlacement } from './cavernShape'
 import type { CavernVolume } from './cavernVolume'
+import { poolDepthSampler, springSurface } from './springBed'
+import { springLight } from './rockMaterial'
 
 let shared: THREE.MeshStandardNodeMaterial | null = null
 /** One material for every spring, so its shader is built once and can be prepared before a pool is near (#1130). */
@@ -23,9 +25,46 @@ export function springStandIn(): THREE.Mesh {
   return mesh
 }
 
+/** Wet and dry patches each include contact darkening. Keep the stronger
+ * gain once, including when the worker replaces the provisional hall. */
+export function wetSpring(geometry: THREE.BufferGeometry, wet: Float32Array) {
+  const data = geometry.getAttribute('cavernData'), fill = geometry.getAttribute('caveFill')
+  if (!data || !fill) return (sand: Float32Array) => sand
+  for (let k = 0; k < wet.length; k += 3) {
+    const i = wet[k], gain = wet[k+1]
+    data.setXY(i, -wet[k+2], data.getY(i) * gain)
+    fill.setX(i, fill.getX(i) * gain)
+  }
+  data.needsUpdate = fill.needsUpdate = true
+  return (sand: Float32Array) => {
+    const dry = sand.slice()
+    let k = 0
+    for (let j = 0; j < dry.length; j += 2) {
+      while (k < wet.length && wet[k] < dry[j]) k += 3
+      if (wet[k] === dry[j]) dry[j+1] = Math.min(1, dry[j+1] / wet[k+1])
+    }
+    return dry
+  }
+}
+
 // One transparent surface for the basin, falling ribbons and fine spray.
 // Coordinates stay local to the cave so ripples survive world wrapping.
 export function mineralSpring(c: CavernPlacement, volume: CavernVolume) {
+  const { springPositions, springFlow, springNormals, springIndices } = volume.rock
+  if (springPositions && springFlow && springNormals && springIndices) {
+    const surface = springSurface(c)
+    if (springFlow[2] === -1.5) surface.depth = poolDepthSampler(springPositions, springFlow)
+    if (volume.rock.springFloor) surface.floor = volume.rock.springFloor
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.BufferAttribute(springPositions, 3))
+    geo.setAttribute('springFlow', new THREE.BufferAttribute(springFlow, 4))
+    geo.setAttribute('normal', new THREE.BufferAttribute(springNormals, 3))
+    geo.setIndex(new THREE.BufferAttribute(springIndices, 1))
+    const mesh = new THREE.Mesh(geo, springMaterial())
+    mesh.name = 'cavern-spring'
+    mesh.visible = false
+    return mesh
+  }
   const p = c.mineralPool!
   const x = p.x - c.centreX, z = p.z - c.centreZ
   const fx = p.fallX - c.centreX, fz = p.fallZ - c.centreZ
@@ -98,17 +137,28 @@ function createSpringMaterial(): THREE.MeshStandardNodeMaterial {
   mat.forceSinglePass = true
   const f = attribute('springFlow', 'vec4')
   const radius = f.xy.length()
-  const fall = f.z.clamp(0, 1)
+  // The wall spring shares this pipeline. Negative modes mark its pool
+  // (-1, or -1.5 for the Mire's tea water) and film (-2 minus height).
+  // A pool carries signed depth in metres instead of opacity.
+  const wall = f.z.negate().clamp(0, 1)
+  const height = mix(f.z, f.z.negate().sub(1), wall)
+  const fall = height.sub(wall.mul(0.5)).mul(wall.add(1)).clamp(0, 1)
+  const pool = wall.mul(fall.oneMinus())
+  const tea = f.z.lessThan(-1.25).select(pool, float(0))
+  const depth = f.w.max(0)
+  const deep = depth.div(depth.add(0.18)).mul(pool)
+  const film = wall.mul(fall)
   const swell = sin(f.x.mul(7).add(time).add(sin(f.y.mul(5).sub(time))))
   const cross = sin(f.y.mul(13).add(f.x.mul(4)).sub(time.mul(1.7)).add(swell))
-  const ripples = sin(radius.mul(18).sub(time.mul(5)).add(sin(f.x.mul(3).add(f.y.mul(2)))))
+  const rings = sin(radius.mul(12).sub(time.mul(4)).add(swell.mul(0.13))).mul(smoothstep(0.25, 4.8, radius).oneMinus())
+  const ripples = mix(sin(radius.mul(18).sub(time.mul(5)).add(sin(f.x.mul(3).add(f.y.mul(2))))), rings, pool)
   const spray = float(1).sub(smoothstep(0.1, 2.1, radius.add(swell.mul(0.25)))).mul(ripples.mul(0.13).add(0.5))
-  const streak = sin(f.x.mul(47).add(f.y.mul(31)).add(f.z.mul(3)).add(time.mul(17)))
-  const threads = sin(f.z.mul(7).add(f.y.mul(19)).add(time.mul(26)))
-  const foam = mix(spray, streak.mul(0.23).add(threads.mul(0.16)).add(0.61), fall)
+  const streak = sin(f.x.mul(47).add(f.y.mul(31)).add(height.mul(3)).add(time.mul(17)))
+  const threads = sin(height.mul(7).add(f.y.mul(19)).add(time.mul(26)))
+  const foam = mix(spray, streak.mul(0.23).add(threads.mul(0.16)).add(0.61), fall).mul(wall.oneMinus())
   const facing = abs(normalView.dot(positionViewDirection)).clamp(0, 1)
   const fresnel = pow(float(1).sub(facing), 4)
-  const slope = vec3(swell.add(ripples), cross.add(ripples), 0).mul(float(0.028).add(spray.mul(0.11)))
+  const slope = vec3(swell.add(ripples), cross.add(ripples), 0).mul(float(0.028).add(spray.mul(0.11))).mul(tea.mul(-0.74).add(1))
   mat.normalNode = normalView.add(slope).normalize()
   // Refract into a shallow bed of mineral silt. Project onto a plane at
   // the basin's maximum depth so this needs no screen copy on a phone.
@@ -118,12 +168,30 @@ function createSpringMaterial(): THREE.MeshStandardNodeMaterial {
   const lattice = sin(bed.x.mul(5).add(swell)).add(sin(bed.y.mul(8).add(cross))).mul(0.5)
   const caustic = pow(abs(lattice), 7).mul(float(1).sub(fall))
   const mineral = vec3(0.01, 0.035, 0.036).mul(caustic.mul(0.8).add(0.78))
-  mat.colorNode = mix(mineral, vec3(0.54, 0.68, 0.7), foam)
+  const silt = mix(mix(mineral, vec3(0.54, 0.68, 0.7), foam), mineral.mul(0.38), deep)
   // Pale rock reflected in the steep ripples under the falling water.
   const glint = pow(fresnel.add(slope.x).clamp(0, 1), 3)
-  mat.emissiveNode = vec3(0.12, 0.18, 0.22).mul(glint.mul(0.48).add(caustic.mul(0.09)).add(spray.mul(0.32)).add(foam.mul(0.24)))
-  mat.roughnessNode = foam.mul(0.28).add(ripples.mul(0.035)).add(0.11)
-  mat.opacityNode = mix(fresnel.mul(0.48).add(0.33).add(spray), foam.mul(0.52), fall).mul(f.w)
+  const reflected = vec3(0.12, 0.18, 0.22).mul(glint.mul(0.48).add(caustic.mul(0.09)).add(spray.mul(0.32)).add(foam.mul(0.24)))
+  const edge = smoothstep(0, 0.05, f.w)
+  const shore = edge.mul(pool)
+  // A broken warm reflection below the lip, visible at grazing angles.
+  // Only the flutes get travelling glints. No pale foam on the stone.
+  const mirror = smoothstep(0.1, 2.3, abs(f.y.add(cross.mul(0.27)).add(rings.mul(0.32)))).oneMinus()
+    .mul(smoothstep(-9, -1, f.x)).mul(fresnel).mul(rings.mul(0.26).add(swell.mul(0.08)).add(0.43))
+  const glints = smoothstep(0.58, 1, threads.mul(0.77).add(streak.mul(0.23)))
+  const shine = mirror.mul(shore).add(film.mul(glints).mul(0.22))
+  const seep = smoothstep(0.2, 4.2, radius).oneMinus()
+  mat.colorNode = mix(silt, vec3(0.014, 0.005, 0.0018), tea)
+    .add(springLight.mul(deep).mul(rings.mul(0.085).add(0.41)).mul(mix(float(1), seep.mul(0.31), tea)))
+  mat.emissiveNode = reflected.mul(wall.oneMinus())
+    .add(mix(vec3(0.79, 0.63, 0.41), vec3(0.045, 0.19, 0.1), tea).mul(shine))
+  mat.roughnessNode = foam.mul(0.28).add(ripples.mul(0.035)).add(0.11).sub(tea.mul(0.04))
+  const opacity = mix(fresnel.mul(0.48).add(0.33).add(spray), foam.mul(0.52), fall).mul(f.w)
+  const sheet = glints.mul(0.26).add(0.13).mul(f.w)
+  // The phone lights the rock under the pool directly. Let that beam
+  // through only at the shallow edge of the Mire's dark water.
+  const absorption = mix(float(0.42).add(deep.mul(0.62)), float(1), tea)
+  mat.opacityNode = mix(mix(opacity, sheet, film), edge.mul(absorption), pool)
   applyCurve(mat)
   return mat
 }
