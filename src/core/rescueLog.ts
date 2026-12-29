@@ -9,9 +9,16 @@ export type RescueCause = 'fell' | 'outside' | 'nonfinite' | 'underground'
 
 const listeners = new Set<(cause: RescueCause) => void>()
 
-/** A net just moved the local player's vehicle. */
-export function reportRescue(cause: RescueCause): void {
-  console.error('[mira] bug: a safety net moved the vehicle:', cause)
+interface GroundCorrection {
+  x: number; z: number; before: number; after: number; support: string; local: boolean
+}
+
+/** Log corrections to simulated vehicles, but only report the local player's to the room. */
+export function reportRescue(cause: RescueCause, guardGround?: GroundCorrection): void {
+  if (guardGround) {
+    console.error('[mira] bug: guardGround moved the vehicle:', cause, guardGround)
+    if (!guardGround.local) return
+  } else console.error('[mira] bug: a safety net moved the vehicle:', cause)
   for (const listener of [...listeners]) {
     try { listener(cause) } catch (err) { console.error('[mira] rescue listener failed:', err) }
   }
