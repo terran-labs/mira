@@ -2,9 +2,8 @@ import { Ray, Vector3, type BufferGeometry } from 'three/webgpu'
 import { hullMesh } from '../../grottoShapes'
 import { rng } from '../../noise'
 import type { FindGeometryData } from '../caveFinds'
-import { centreline, clearLaneDistance, CLEAR_LANE_HALF, floorAt, toLocal, type CavernPlacement } from '../cavernShape'
+import { centreline, clearLaneDistance, CLEAR_LANE_HALF, toLocal, type CavernPlacement } from '../cavernShape'
 import type { CavernRockMesh } from '../cavernVolume'
-import { rockSampler } from './surface'
 
 export interface ExitGrowth extends FindGeometryData {
   /** Original wall vertex, displacement in x and z, remaining light. */
@@ -13,7 +12,7 @@ export interface ExitGrowth extends FindGeometryData {
 
 const V = (x: number, y: number, z: number) => new Vector3(x, y, z)
 const clamp = (t: number) => Math.max(0, Math.min(t, 1))
-const joint = (y: number) => -5.5 - 0.42 * y - 0.14 * Math.sin(3 * y)
+const joint = (y: number) => -4.94 - 0.44 * y + 0.12 * Math.sin(6 * y)
 
 /** Follow the bend. The opposite wall is foreshortened on the approach. */
 export function exitSide(c: CavernPlacement) {
@@ -33,7 +32,7 @@ function exitWall(c: CavernPlacement, rock: CavernRockMesh, end: number, y0: num
     const z = s - end, t = side * lateral
     if (z < -13 || z > 5 || t < -3 || t > 16) continue
     const across = Math.abs(joint(y) - z)
-    const depth = 0.54 * clamp(1 - across * across / 1.32) * clamp(Math.min(y + 0.3, 4.8 - y))
+    const depth = 0.54 * clamp(1 - across * across / 0.84) * clamp(Math.min(y + 0.4, 2.6 - y) * 1.6)
     const cut = t > 4 && t < 11 && rock.skin[i / 3] < 0.01 ? depth : 0
     if (cut > 0) patch.push(i / 3, -side * cut * c.dirZ, side * cut * c.dirX, 1 - 1.35 * cut)
     points.set(i / 3, V(t + cut, y, z))
@@ -68,14 +67,28 @@ function exitWall(c: CavernPlacement, rock: CavernRockMesh, end: number, y0: num
     const span = wall(1.6, z) - side * centreline(c, end + z)
     if (span < 4.5 || span > 10) return
   }
-  return { wall, split: new Float32Array(patch) }
+  // Sample the opening from the two approach directions. The same piece of
+  // gypsum looks clearer against sky, warmer and duller against its host rock.
+  const approach = [15, 40].map(d => V(side * centreline(c, end - d), 1.6, -d))
+  function skyAt(p: Vector3) {
+    let open = 0
+    for (const eye of approach) {
+      if (distance(p.x, p.y, p.z, p.x - eye.x, p.y - eye.y, p.z - eye.z) > 13) open += 0.5
+    }
+    return open
+  }
+  return { wall, skyAt, split: new Float32Array(patch) }
 }
 
-const hex = [[-0.5, 0], [-0.31, -0.51], [0.27, -0.5], [0.5, 0.02], [0.285, 0.51], [-0.25, 0.48]]
-type Corner = { p: Vector3; light: number; milk: number }
+// The two narrow bevels catch the sky along the long sides of a blade.
+const bladeSection = [
+  [-0.5, 0], [-0.45, -0.23], [-0.376, -0.39], [-0.342, -0.41], [-0.22, -0.49], [0.25, -0.46],
+  [0.372, -0.39], [0.388, -0.36], [0.5, 0], [0.31, 0.43], [-0.25, 0.5], [-0.416, 0.31],
+]
+const chipSection = [[-0.5, 0], [-0.24, -0.5], [0.32, -0.48], [0.5, 0.05], [0.19, 0.49], [-0.36, 0.34]]
+type Corner = { p: Vector3; light: number; milk: number; phase: number }
 
-/** One solid envelope over the intergrown blades, so a wheel never
- * wedges in a fork. The fallen piece has its own low contact surface. */
+/** One solid envelope around the fan keeps a wheel out of the forks. */
 export function growSelenite(c: CavernPlacement, rock: CavernRockMesh) {
   const end = c.exitPortal, y0 = c.exitY
   if (end === undefined || y0 === undefined) return
@@ -84,15 +97,13 @@ export function growSelenite(c: CavernPlacement, rock: CavernRockMesh) {
   const side = exitSide(c)
   const random = rng(c.seed ^ 0x1e9ac)
   const positions: number[] = [], indices: number[] = [], normals: number[] = [], colors: number[] = [], attrs: number[] = []
-  const standing: [number, number, number][] = [], fallen: typeof standing = []
+  const standing: [number, number, number][] = []
   const point = (t: number, y: number, z: number) =>
     V(c.x - c.centreX + (end + z) * c.dirX - side * t * c.dirZ, y0 + y, c.z - c.centreZ + (end + z) * c.dirZ + side * t * c.dirX)
-  const far = (y: number) => V(site.wall(y, joint(y)), y, joint(y))
-  const heel = far(0.55), twin = far(1.22), roof = far(3.68), bud = far(0.32)
-  if ([heel, twin, roof, bud].some(p => p.x < 5.9 || p.x > 9)) return
-  const base = point(heel.x - 1.25, 0, -7.62)
-  const floor = rockSampler(rock)(base.x, base.z, floorAt(c, end - 7.62), true, 1.5)
-  if (!floor) return
+  const root = (y: number, z: number) => V(site.wall(y, z), y, z)
+  const heel = root(0.67, -5.14), fork = root(0.97, -5.46)
+  const spear = root(1.29, -5.83), low = root(0.45, -5.63)
+  if ([heel, fork, spear, low].some(p => p.x < 5.9 || p.x > 9)) return
   const normal = new Vector3(), edge = new Vector3()
   function facet(a: Corner, b: Corner, d: Corner, sheen: number) {
     if (side < 0) [b, d] = [d, b]
@@ -101,81 +112,92 @@ export function growSelenite(c: CavernPlacement, rock: CavernRockMesh) {
     for (const v of [a, b, d]) {
       positions.push(v.p.x, v.p.y, v.p.z)
       normals.push(normal.x, normal.y, normal.z)
-      const k = v.milk * (sheen === 1 ? 1.18 : 1)
-      colors.push(k, k * 0.988, k * 0.951)
-      attrs.push(-v.light, 0, sheen, 0)
+      const k = v.milk
+      colors.push(k, k * 0.985, k * 0.956)
+      attrs.push(-v.light, 0, sheen, v.phase)
     }
     indices.push(first, first + 1, first + 2)
   }
 
   let clear = true
   function blade(root: Vector3, axis: Vector3, length: number, width: number, thick: number,
-    spin: number, slope: number, milk: number, split = 0, broken = false) {
+    spin: number, bevel: number, split = 0) {
     const a = axis.normalize(), u = V(0, 0, 1).cross(a).normalize().applyAxisAngle(a, spin), n = a.clone().cross(u)
-    const small = length < 1
-    const burial = broken ? 0 : small ? 0.26 : 0.95
-    // A narrow, oblique growth veil across a face. Keep the six long
-    // planes continuous on the small points in the root bed.
-    const veil = 0.42 + 0.16 * random()
-    const spans = small ? [0, 1] : broken ? [0, 0.6, 1] : [0, 0.19, veil, veil + 0.045, 1]
+    const chip = length < 1, profile = chip ? chipSection : bladeSection
+    // Keep a single slant within each crystal. Only part of one face clouds
+    // at a cleavage plane and the colour softens into the next span.
+    const slant = split ? 0.35 : bevel > 0 ? -0.54 : 0.44
+    const veil = 0.34 + random() * 0.28
+    const spans = chip ? [0, 1] : [0, 0.07, 0.23, veil - 0.065, veil, veil + 0.024, 0.76, 0.87, 1]
+    const cloudySide = random() < 0.5 ? 1 : -1
     let previous: Corner[] | undefined
     for (const q of spans) {
-      const row = hex.map(([x, y], i) => {
-        const radius = width * (1.08 - 0.37 * Math.pow(q, 1.6))
-        let z = q * length - (q === 0 ? burial : 0)
-        if (q === 1) {
-          if (broken) z -= 0.16 * random()
-          else if (split) z += width * (split * x - 0.5) * (split > 0 ? 1.35 : 1.04) + thick * (0.45 * y - 0.27) - (split < 0 ? 0.16 : 0)
-          else z += Math.max(-length * 0.57, width * (slope * x - Math.abs(slope) * 0.5) + thick * (0.8 * y - 0.4))
-        } else if (q > 0 && !broken) z += 0.48 * x * width
-        const v = root.clone().addScaledVector(a, z).addScaledVector(u, radius * (x + split * 0.5))
-          .addScaledVector(n, y * thick * (1.1 - 0.37 * q))
+      const radius = width * (1.024 - 0.31 * q ** 1.6)
+      const centre = root.clone().addScaledVector(a, q * length)
+      const sky = chip || !q ? 0 : site!.skyAt(centre)
+      const row = profile.map(([x, y], i) => {
+        const tip = split
+          ? width * (split * x - 0.5) * (split > 0 ? 1.15 : 0.89) + thick * (0.46 * y - 0.28) - (split < 0 ? 0.09 : 0)
+          : width * (bevel * x - 0.5 * Math.abs(bevel)) + thick * (0.72 * y - 0.37)
+        const reach = length + Math.max(-0.49 * length, tip)
+        const along = q === 0 ? (chip ? -0.31 : -1.14)
+          : q * length + (reach - length) * clamp((q - 0.68) / 0.32)
+            + x * width * slant * clamp(q * 4) * clamp((0.87 - q) * 5)
+        const v = root.clone().addScaledVector(a, along).addScaledVector(u, radius * (x + split * 0.46))
+          .addScaledVector(n, y * thick * (1 - 0.39 * q))
         if (clearLaneDistance(c, end! + v.z, side * v.x) < CLEAR_LANE_HALF + 1) clear = false
         const p = point(v.x, v.y, v.z)
-        ;(broken ? fallen : standing).push([p.x, p.y, p.z])
-        const edge = i === 0 || i === 3
-        const light = (broken ? 0.09 : small ? 0.18 : edge ? 0.94 : 0.48) * clamp(q * 1.45) * clamp((v.z + 10) / 6)
-        return { p, light, milk: milk * (0.61 + 0.39 * clamp(q * 2)) }
+        standing.push([p.x, p.y, p.z])
+        const rim = (2 * Math.abs(x)) ** 2.35
+        const depth = clamp(thick * 2.9 * (1 - 0.22 * q) * (1 - rim))
+        const glint = !chip && (i === 2 || i === 7)
+        const cloud = !chip && q === veil ? clamp(0.38 + cloudySide * x * 2) * Math.abs(y) * 0.32 : 0
+        const milk = (0.61 + 0.28 * rim + 0.1 * depth + cloud + (glint ? 0.18 : 0)) * (0.62 + 0.38 * clamp(q * 3))
+        const light = chip ? 0.24 * q : clamp(q * 4) * clamp((v.z + 10) / 5)
+          * clamp(0.44 + 0.46 * sky + 0.4 * rim - 0.16 * depth + cloud)
+        // Turn the find material's existing fine lines along the growth axis.
+        return { p, milk, light, phase: x * width * 274 - p.y * 25 }
       })
-      // (across, up, along) reverses handedness when taken into world space.
-      const last = q === 1
-      if (previous) for (let i = 0; i < 6; i++) {
-        const j = (i + 1) % 6
-        const sheen = q === veil + 0.045 && i === 4 && (split > 0 || thick > 0.3) ? 1 : i === 1 || i === 4 ? 0.32 : 0.62
+      // Across, up, along reverses handedness when taken into world space.
+      if (previous) for (let i = 0; i < row.length; i++) {
+        const j = (i + 1) % row.length
+        const sheen = chip ? 0.38 : i === 2 || i === 6 ? 0.76 : 0.28
         facet(previous[i], row[j], previous[j], sheen)
         facet(previous[i], row[i], row[j], sheen)
       }
-      if (last || (!q && broken)) for (let i = 2; i < 6; i++) {
-        if (last) facet(row[0], row[i], row[i - 1], 0.8)
-        else facet(row[0], row[i - 1], row[i], 0.53)
-      }
+      if (q === 1) for (let i = 2; i < row.length; i++) facet(row[0], row[i], row[i - 1], 0.57)
       previous = row
     }
   }
 
-  const axis = V(3.42, 1.88, -0.78).sub(heel)
-  const length = Math.min(axis.length(), 6)
-  blade(heel, axis, length, 1.09, 0.39, 0.09, 0.83, 0.72)
-  blade(twin, V(-0.485, 0.83, 0.395), 4.34, 0.436, 0.163, -0.195, 0, 0.59, -1)
-  blade(twin, V(-0.485, 0.83, 0.395), 4.34, 0.51, 0.163, -0.315, 0, 0.59, 1)
-  blade(roof, V(-0.78, -0.417, 0.68), Math.min(4.06, (roof.x - 3.3) * 1.32), 0.59, 0.088, -0.4, -1.25, 0.55)
-  blade(bud, V(-0.92, 0.67, -0.48), 1.93, 0.405, 0.11, -0.26, -0.73, 0.74)
-  blade(V(heel.x - 1.25, floor.y - y0 - 0.015, -7.62), V(-0.78, 0.028, -0.61), 1.67, 0.61, 0.22, 1.56, -0.14, 0.53, 0, true)
+  const axis = V(3.35, 2.72, -1.58).sub(heel)
+  blade(heel, axis, Math.min(6, axis.length()), 0.8, 0.34, 0.17, 0.91)
+  const lean = V(-0.72, 0.76, 0.39)
+  const length = Math.min(5.48, (fork.x - 3.31) / 0.65)
+  blade(fork, lean, length, 0.382, 0.195, -0.115, 0, -1)
+  blade(fork, lean, length, 0.284, 0.167, -0.23, 0, 1)
+  blade(spear, V(-0.47, 0.92, 0.13), 3.16, 0.32, 0.084, 0.48, -1.38)
+  blade(low, V(-0.96, 0.14, 0.47), 2.78, 0.44, 0.19, -0.17, -1.16)
+
+  // A dense bed around the common split, tapering to single points
+  // on the undisturbed wall. Each root starts inside the actual rock.
+  let chips = 0
   for (let i = 0; i < 28; i++) {
-    const y = (i % 2 ? 3.63 : 0.86) + (random() + random() - 1) * 1.08
-    const z = joint(y) + (random() - 0.5) * 0.84
-    const t = site.wall(y, z)
-    if (t < 5 || t > 10) continue
-    const angle = i * 2.4 + random()
-    blade(V(t + 0.13 * random(), y, z), V(-1, Math.cos(angle), Math.sin(angle) - 0.55),
-      0.18 + 0.42 * random(), 0.09 + random() * 0.15, 0.12, angle, 0.75, 0.54)
+    const angle = i * 2.399 + 0.13 * random(), spread = ((i + 0.5) / 28) ** 0.72
+    const y = 1.02 + 0.99 * spread * Math.cos(angle), z = joint(y) + 0.8 * spread * Math.sin(angle)
+    const foot = root(y, z)
+    if (foot.x < 5 || foot.x > 10) continue
+    const scale = 1.14 - 0.45 * spread
+    blade(foot, V(-1, 0.4 + 1.03 * Math.cos(angle), 1.08 * Math.sin(angle) - 0.62),
+      (0.36 + 0.46 * random()) * scale, (0.15 + 0.15 * random()) * scale, 0.12, random() * 2.5 - 1.25, i % 2 ? 0.8 : -0.96)
+    chips++
   }
-  if (!clear) return
+  if (!clear || chips < 15) return
   const growth: ExitGrowth = {
     positions: new Float32Array(positions), indices: new Uint32Array(indices), normals: new Float32Array(normals),
     colors: new Float32Array(colors), attrs: new Float32Array(attrs), triangles: indices.length / 3, split: site.split,
   }
-  return { growth, hulls: [hullMesh(standing), hullMesh(fallen)] }
+  return { growth, hulls: [hullMesh(standing)] }
 }
 
 /** Match the worker's recess to the installed detail, including late replies. */

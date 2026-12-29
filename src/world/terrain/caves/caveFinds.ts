@@ -4,7 +4,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, attribute, float, mix, positionWorld, sin, uniform, vec3,
+  Fn, attribute, float, mix, normalView, positionViewDirection, positionWorld, sin, uniform, vec3,
 } from 'three/tsl'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { caveSurfaceMinimumAt } from '../../sky/terminatorNodes'
@@ -680,7 +680,8 @@ export function createCaveFindMaterial(exitSky = new THREE.Vector3()): THREE.Mes
     .mul(grain.gain.sub(1).mul(1.65).add(1).clamp(0.5, 1.55))
   // Nonnegative modes receive no daylight here. Cap the contribution
   // through a thin edge at the opening's own radiance.
-  const day = uniform(exitSky).mul(a.x.negate().max(0)).mul(col.mul(grain.gain).min(1))
+  const edge = normalView.dot(positionViewDirection).abs().mul(-0.18).add(1)
+  const day = uniform(exitSky).mul(a.x.negate().max(0)).mul(col.mul(grain.gain).min(1)).mul(edge)
   mat.emissiveNode = skipInNormalsPrePass(Fn(() => {
     // Where the lamps are no lights in the scene, as on phones: the beam that lights the rock round it (#1513).
     const lamp = vec3(0).toVar()

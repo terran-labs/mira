@@ -26,7 +26,7 @@ it('leaves every old find unchanged against a bright sky', () => {
   for (const level of [0, 1] as const) {
     const g = buildFindGeometry(finds, level)
     for (let i = 0; i < g.attrs.length; i += 4) {
-      // JS twin of the extra emissive term at full daylight and unit grain.
+      // The edge factor is largest at grazing incidence. Test that case at unit grain.
       const gain = Math.max(0, -g.attrs[i]) * Math.min(1, g.colors[i / 4 * 3])
       if (gain !== 0) throw new Error('Daylight reached an existing find')
     }
@@ -49,6 +49,14 @@ it('lets all five vehicles drive past a solid selenite growth and out of the mou
   const hall = structuredClone(made, { transfer: hallBuffers(made) })
   expect(made.exit!.positions.byteLength).toBe(0)
   const growth = hall.exit!
+  expect(growth.triangles).toBeLessThanOrEqual(1500)
+  expect(growth.attrs.every(Number.isFinite)).toBe(true)
+  // Transmission vanishes at the buried roots. Even a bright specular
+  // facet cannot transmit more than the sky through the opening.
+  const weights = growth.attrs.filter((_, i) => i % 4 === 0)
+  expect(weights.some(w => w === 0)).toBe(true)
+  expect(weights.some(w => w < 0)).toBe(true)
+  expect(weights.every(w => w >= -1 && w <= 0)).toBe(true)
   const { vertices, indices } = hall.solid
   expect(indices.length).toBeGreaterThan(original.solid.indices.length)
   let margin = Infinity
