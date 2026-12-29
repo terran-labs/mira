@@ -19,7 +19,7 @@ it('plants each timber on sloping snow and leaves the hearth and driving lane op
       const feet = drumFeet.map(f => ({ x: campX(f.x, f.z), z: campZ(f.x, f.z), low: Infinity }))
       for (let i = 0; i < p.count; i++) {
         const x = p.getX(i), z = p.getZ(i)
-        if (Math.hypot(x, z) <= 1.6 || x >= -1.1) throw Error('Drum obstructs the fire or lane')
+        if (Math.hypot(x, z) <= 1.6 || x >= -1.1) throw Error('Drum obstructs the fire or lane at ' + [x, z])
         for (const foot of feet) if (Math.hypot(x - foot.x, z - foot.z) < .13) {
           foot.low = Math.min(foot.low, p.getY(i) - ground(x, z))
         }
@@ -50,7 +50,8 @@ it.each([526290, 5])('keeps the felt in the hand and on the skin at every downbe
   try {
     const drum = family.drum!, harp = family.plans.harp!, group = family.plans.yetiPlan.groups[0]
     const { x, y, z } = drum.site
-    camera.position.set(x, y + 2, z + 3)
+    // With no world occupants the rig treats the eye as a parked vehicle.
+    camera.position.set(x, y + 2, z + 10)
     expect(Math.hypot(x - harp.x, z - harp.z)).toBeGreaterThan(3)
     const seat = family.plans.gathering!.seats[DRUM.player]
     for (const other of family.plans.gathering!.seats) {
@@ -69,7 +70,9 @@ it.each([526290, 5])('keeps the felt in the hand and on the skin at every downbe
       const pose = family.residents.yeti[DRUM.player].pose
       expect(Math.hypot(pose.x - seat.x, pose.z - seat.z)).toBeLessThan(.08)
       expect(drum.gesture.held).toBe(true)
-      expect(drum.at.distanceTo(drum.gesture.grip)).toBeLessThan(.01)
+      const miss = drum.at.distanceTo(drum.gesture.grip)
+      if (miss > .001) console.info('Grip miss', t, miss, drum.gesture.grip, drum.at, drum.along)
+      expect(miss).toBeLessThan(.01)
       expect(drum.along.dot(drum.gesture.along)).toBeGreaterThan(.999)
       return drum.at.clone().addScaledVector(drum.along, DRUM.shaft)
     }

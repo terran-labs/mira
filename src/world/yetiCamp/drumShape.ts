@@ -19,15 +19,15 @@ function cradle(c: Camp) {
     c.rod(path(c.steps(2, 3, 4, 6), leg), .089, tint(0x794028))
     const snow = c.ground(x, z)
     c.frame.panel(c.steps(5, 7, 9, 12), 3, (u, v) => {
-      const r = .21 * (1 - .8 * v) * (1 + .1 * sin(3 * u * TAU + z))
+      const r = .185 * (1 - .8 * v) * (1 + .1 * sin(3 * u * TAU + z))
       return new V(x + r * cos(u * TAU), snow - .065 + .164 * Math.sqrt(v), z + r * sin(u * TAU))
     }, (_, v) => tint(0xe5f6ff, .62 + .38 * v), true)
     if (c.detail) c.rod([leg(.63), leg(.75)], .098, tint(spruce))
   }
   for (const s of [-1, 1]) {
-    const rail = (t: number) => new V(.76 * t, base - .075 + .185 * t ** 6, .28 * s)
+    const rail = (t: number) => new V(.625 * t, base - .075 + .123 * t ** 6, .212 * s)
     c.rod(path(c.steps(4, 6, 8, 12), u => rail(2 * u - 1)), .098, tint(0x8e4427))
-    c.rod([new V(.36 * s, .36, -.35), new V(.36 * s, .36, .35)], .059, tint(knot))
+    c.rod([new V(.287 * s, .36, -.29), new V(.287 * s, .36, .29)], .059, tint(knot))
     for (const end of [-1, 1]) {
       const tip = rail(end)
       // End grain, a turquoise collar and a carved bone plug on each horn.
