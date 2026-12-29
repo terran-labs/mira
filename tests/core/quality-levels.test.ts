@@ -688,20 +688,21 @@ describe('levels, fine-tuning and the governor', () => {
     c.dispose()
   })
 
-  it('prepares a new choice of who draws the mist behind the veil, and only when it needs a build (#954)', async () => {
+  it.each([['who draws the mist (#954)', 'post.mistMatch', 1, 2], ['whether shaded haze darkens (#860)', 'post.fogShade', 1, 0]] as const)(
+    'prepares a new choice of %s behind the veil, and only when it needs a build', async (_, id, first, second) => {
     const { c } = await boot({ adapter: 'available' })
     const labels: string[] = []
     let cold = true
     c.needsPostWarm = () => cold
     c.preparePostChange = (label, apply) => { labels.push(label); apply() }
     try {
-      params.set('post.mistMatch', 1)
+      params.set(id, first)
       expect(labels).toEqual(['Updating post effects'])
       cold = false
-      params.set('post.mistMatch', 2)
+      params.set(id, second)
       expect(labels).toHaveLength(1)
     } finally {
-      params.set('post.mistMatch', 0)
+      params.set(id, 0)
       c.dispose()
     }
   })
