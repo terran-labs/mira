@@ -12,6 +12,10 @@
  * the horizon as that place sees it over the planet's curve. The way driven since is undone per cloud: with each map goes a
  * small one of how high its clouds stand, so a sight line finds the point of the sky it is really looking at.
  *
+ * A map is shown from one map's time after it was begun until three, strongest at two. It is begun where the eye will be at
+ * two if it goes on as it does: from where the eye is now, the clouds ahead of a hovercraft or a jet are still under a small
+ * planet's horizon, and were cut off along a straight line.
+ *
  * What depends on where a cloud stands in the sky and not on the cloud (the horizon's haze, post.cloudThinAir) is left out of
  * the map and put on when the dome is drawn. In the map it would jump in brightness as the player drives on.
  *
@@ -45,6 +49,8 @@ const HEIGHTS = 128
 const FADE_FROM = 90, FADE_TO = 30
 /** The horizon and a little more, so a climb during a map's life does not run off its rim (radians). */
 const RIM = 6 * Math.PI / 180
+/** Frames ahead a map is painted for: the middle of the time it is shown. */
+const AHEAD = 2 * HIGH_MAP_PARTS
 /** The level whose clouds the map holds. */
 const HIGH = 3
 
@@ -127,9 +133,13 @@ export class HighCloudMap {
     clouds: {} as Record<string, unknown>, sunDirection: new Vector3(0, 1, 0), lightDirection: new Vector3(0, 1, 0),
     sunColor: { r: 0, g: 0, b: 0 }, horizonColor: { r: 0, g: 0, b: 0 },
   }
+  /** The eye's way along the ground in a frame, evened out over a few. */
+  private readonly stride = new Vector2()
   private readonly last = { eye: new Vector3(), sun: new Vector3(), size: 0, weather: undefined as unknown, elevation: 0 }
   private part = 0
   private made = false
+  /** The last frame jumped, so the next step is the first of a new way. */
+  private fresh = true
   /** Only the newer of the two holds a sky yet. */
   private single = true
   private disposed = false
@@ -216,12 +226,17 @@ export class HighCloudMap {
     const lowest = p.base - p.spread * BASE_DIP * p.thickness, rise = Math.min(1, Math.max(0, (this.eye.y - lowest + FADE_FROM) / (FADE_FROM - FADE_TO)))
     const share = 1 - rise * rise * (3 - 2 * rise), l = this.last, sun = src.sunDirection
     if (!(share > 0)) { show.y = this.stats.share = 0; this.made = false; return }
+    const stepX = wrap(this.eye.x - l.eye.x, c.worldSize), stepZ = wrap(this.eye.z - l.eye.z, c.worldSize)
     // Another sky, not a drift: a new world, a jump across it, the clock set. Painted whole at once.
     const other = !this.made || l.size !== c.worldSize || l.weather !== c.weatherMap || l.elevation !== c.elevation
-      || Math.hypot(wrap(this.eye.x - l.eye.x, c.worldSize), wrap(this.eye.z - l.eye.z, c.worldSize)) > 60
+      || Math.hypot(stepX, stepZ) > 60
       || l.sun.x * sun.x + l.sun.y * sun.y + l.sun.z * sun.z < 0.9986
     l.eye.copy(this.eye); l.sun.set(sun.x, sun.y, sun.z); l.size = c.worldSize; l.weather = c.weatherMap; l.elevation = c.elevation
     this.usualU.value = (p.base + 0.35 * p.thickness) / 1000
+    // The first step after a jump is taken as it is: there is nothing before it to even out with.
+    if (other) this.stride.set(0, 0)
+    else { const k = this.fresh ? 1 : 0.1; this.stride.x += (stepX - this.stride.x) * k; this.stride.y += (stepZ - this.stride.y) * k }
+    this.fresh = other
     if (other) {
       for (const m of this.maps) { renderer.initRenderTarget(m.target); renderer.initRenderTarget(m.heights) }
       const newer = this.maps[1]
@@ -276,10 +291,10 @@ export class HighCloudMap {
       coverage: c.coverage, density: c.density, scale: c.scale, elevation: c.elevation, offset: { x: c.offset.x, y: c.offset.y },
       atmosphere: c.atmosphere, worldSize: c.worldSize, look: c.look, speed: c.speed, sky: c.sky, weatherMap: c.weatherMap,
     }
-    map.eye.copy(this.eye)
+    map.eye.set(this.eye.x + this.stride.x * AHEAD, this.eye.y, this.eye.z + this.stride.y * AHEAD)
     map.drift.set(p.driftX, p.driftZ)
     map.reach = mapReach(this.eye.y, radius)
-    this.paintEye.value.copy(this.eye)
+    this.paintEye.value.copy(map.eye)
     this.paintReach.value = map.reach
   }
 
