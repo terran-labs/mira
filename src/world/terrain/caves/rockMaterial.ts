@@ -28,7 +28,7 @@ import type { GroundNode as N, TerrainMaterial } from '../material'
 import { caveBounce, caveBounceGround, caveBounceKnee, caveMouthSky, caveMouthSkyGain } from './caveBounce'
 import { outdoorMinimum } from '../alpineCliffs/surface'
 import { caveFillFollowsAccess } from './skyAccessParams'
-import { caveInside, caveMinimumRadiance, caveSkyAccess, setSkyAccessShare, skyAccessLight } from './skyAccessNodes'
+import { caveInside, caveMinimumRadiance, caveSkyAccess, setSkyAccessShare, skyAccessHere, skyAccessLight } from './skyAccessNodes'
 import { addCaveHeadlight } from './caveHeadlight'
 
 /** Skin weight where the clipmap takes over the entire surface. */
@@ -116,14 +116,39 @@ export function caveRockBiomeProfile(look: number): CaveRockBiomeProfile {
 // Both materials read the same mineral colour. Glacial keeps the original
 // signed hearth and ice lighting on its rock. Let the sun subdue the glow.
 const springColour = new THREE.Vector3()
-export const springLight = uniform(springColour).setGroup(renderGroup).onRenderUpdate(() => {
+function springHue() {
   const { moss, frost } = caveRockBiomeProfile(terrainLook.value)
   if (moss === 1) springColour.set(0.075, 0.68, 0.36)
   else if (moss > 0 || frost > 0) springColour.set(0.08, 0.42, 0.81)
   else springColour.set(0.045, 0.64, 0.69)
   const sun = terminatorLive.on ? terminatorLive.sun[1] : 0
   return springColour.multiplyScalar(1 + 0.02 * THREE.MathUtils.smoothstep(sun, 0, 0.5))
-})
+}
+export const springLight = uniform(springColour).setGroup(renderGroup).onRenderUpdate(springHue)
+
+/** Sample the wet wall and bank once per visible spring. The water
+ * bounce and the ground hue follow the same light as the cave below. */
+export function reflectSpring(rock: CaveRock, pool: { fallX: number; fallZ: number; surface: number },
+  sample: { wall: THREE.Vector3; bank: THREE.Vector3; fill: number; glow: number; tea: boolean }) {
+  const { wall, bank, fill, glow } = sample
+  const access = skyAccessHere(pool.fallX, pool.surface + 2, pool.fallZ)
+  const reach = THREE.MathUtils.lerp(1, access, THREE.MathUtils.clamp(caveFillFollowsAccess.value, 0, 1))
+  const sun = rock.sunOnGround.value
+  const light = fill * reach * 0.55 / Math.PI
+  const tint = caveRockBiomeProfile(terrainLook.value).mineralTint
+  const sand = rock.outsideGround.value
+  wall.set(tint[0] * sun.r, tint[1] * sun.g, tint[2] * sun.b).multiplyScalar(light * 0.45)
+  const hue = springHue()
+  if (sample.tea) {
+    // Even grazing rays see the shaded green wall in Mire. Let the sand
+    // show through the shallows only. Keep the wall's own glow separate.
+    wall.multiply(hue).multiplyScalar(0.08)
+    bank.copy(wall)
+  } else {
+    bank.set(sun.r, sun.g, sun.b).multiply(sand).multiplyScalar(light / Math.max(0.001, sand.x, sand.y, sand.z))
+  }
+  wall.addScaledVector(hue, glow * rock.lavaGlow.value)
+}
 
 export interface CaveRock {
   material: THREE.MeshStandardNodeMaterial
