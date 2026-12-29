@@ -9,20 +9,31 @@ const { sin, cos } = Math
 export const shellRest = { bodyDrop: .218, shellDrop: .18, pitch: .092 } as const
 type Corner = [course:number, angle:number]
 
+// The plate has its own UV range. Its grain is projected from the unposed
+// position in the coat shader, leaving both coordinates for the seam.
+export const PLATE_U = 64
+
+// Integrate smoothstep(.4,.8,red-blue) from the hot edge down to the
+// dark lip. This is the width of an equally bright, fully lit strip in
+// units of one lip. A cooler edge contributes less light, even from afar.
+function litShare(rb: number) {
+  if (rb <= .4) return 0
+  if (rb >= .8) return 1 - .6/rb
+  const t = (rb-.4)/.4
+  return .4*t*t*t*(1-.5*t)/rb
+}
+
 // Five vertebral pillows, six costals per side and ten small marginal plates.
 // The two banks of each joint use the same edge. Extra rows on the inside of
 // each plate control its lip independently of the distance to the next joint.
 function carve(variant: number, level: number) {
   const xyz: number[] = [], normals: number[] = [], tint: number[] = [], uv: number[] = [], faces: number[] = []
   const near = level === 0, far = level === 2
-  const vertex = (p: Vector3, n: Vector3, c: Color) => {
+  const vertex = (p: Vector3, n: Vector3, c: Color, inset = 0, light = 0) => {
     xyz.push(p.x,p.y,p.z)
     normals.push(n.x,n.y,n.z)
     tint.push(c.r,c.g,c.b)
-    // Project from below the shell so the grain wraps the steep front
-    // and sides too. Shorten the coat's long axis into mineral grit.
-    const spread = 1.6/(.6+p.y)
-    uv.push((29*p.x+7*p.z)*spread,(10*p.z-3*p.x)*spread)
+    uv.push(PLATE_U+inset,light)
     return xyz.length/3-1
   }
   const strip = (a: number[], b: number[]) => {
@@ -83,6 +94,23 @@ function carve(variant: number, level: number) {
       const seat = start===12 && width===6
       const rise = (.037+.009*sin(19*left+start+variant))*(width===3 ? .58 : 1)*(.42+.58*cos((center[0]-15)*.102))
       let loop = corners.map(edge)
+      const scale = near ? 1 : far ? .56 : .72
+      const lip = (width===3 ? .115 : .068)*scale
+      // An inset runs from the rim to the centre of the plate. Keep the
+      // field going beyond the lip so adjacent pixels can see it too.
+      const span = .5*Math.min(.84*.102*width,.6*(right-left))
+      // Average along each segment as well as across it. Share its light
+      // between its two ends, including where three plates meet.
+      const redBlue = loop.map(i=>tint[3*i]-tint[3*i+2])
+      const segments = redBlue.map((r,i)=>{
+        const s = redBlue[(i+1)%loop.length]
+        return (litShare(r)+4*litShare(.5*(r+s))+litShare(s))/6
+      })
+      const light = loop.map((v,i)=>{
+        const area = .5*lip*span*(segments[i]+segments[(i+loop.length-1)%loop.length])
+        uv[2*v+1] = area
+        return area
+      })
       // Roll each face towards its narrow hot rim. Radial normals at
       // the shoulders keep even the smaller pillows smooth on a phone.
       if (seat) {
@@ -90,29 +118,25 @@ function carve(variant: number, level: number) {
         middle.n.set(0,1,0)
       }
       for (const shoulder of near || seat ? [false,true] : [false]) {
-        // Fewer samples spread a hot junction across a longer edge. Keep the recessed
-        // strip wide enough at middle and far LODs to span multiple pixels instead of
-        // collapsing into sub-pixel sparks (#1318), while preserving LOD area parity.
-        const scale = near ? 1 : far ? .56 : .72
-        const f = shoulder ? .42 : (width===3 ? .115 : .068)*scale
-        const inside = corners.map(([t,y])=>{
+        const f = shoulder ? .42 : lip
+        const inside = corners.map(([t,y],i)=>{
           // A worn oval under both moths. The same plane at every level
           // keeps their six feet at the height used by volcanicPose.
           if (seat && shoulder) {
             const x = (t-15)/3, z = y/a, r = Math.hypot(x,z)
-            return vertex(new Vector3(.193*x/r,1.06,.152*z/r),middle.n,stone)
+            return vertex(new Vector3(.193*x/r,1.06,.152*z/r),middle.n,stone,f*span,light[i])
           }
           const {p,n} = surface([t+(center[0]-t)*f,y+(center[1]-y)*f])
           const out = p.clone().sub(middle.p)
           out.addScaledVector(n,-out.dot(n)).normalize()
           p.addScaledVector(n,rise*(shoulder ? .77 : .105*scale))
           n.addScaledVector(out,shoulder ? .22 : .51).normalize()
-          return vertex(p,n,mix(basalt,stone,shoulder ? .94 : .29))
+          return vertex(p,n,mix(basalt,stone,shoulder ? .94 : .29),f*span,light[i])
         })
         strip(loop,inside)
         loop = inside
       }
-      fan(loop,vertex(middle.p.addScaledVector(middle.n,seat ? 0 : rise),middle.n,stone))
+      fan(loop,vertex(middle.p.addScaledVector(middle.n,seat ? 0 : rise),middle.n,stone,span))
     }
   }
   const marginal = near ? 2 : 1, costal = near ? 4 : 2

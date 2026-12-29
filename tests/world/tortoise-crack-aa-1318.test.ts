@@ -1,22 +1,52 @@
-/**
- * Issue #1318: Lava tortoise emissive shell crack pre-filtering and temporal AA stability.
- *
- * Verifies:
- *  - `volcanicMaterials` compiles cleanly in both WGSL (WebGPU) and GLSL (WebGL 2) with zero scope errors,
- *    using screen-space `fwidth` pre-filtering and night exposure compensation without extra texture samplers.
- *  - Basalt tortoises keep ordinary Zero-MRT TAAU accumulation (`articulatedFauna === false`) so their
- *    emissive seams retain temporal AA on High, while fast-flapping cinder moths stay opted into #1307
- *    (`articulatedFauna === true`).
- */
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { float } from 'three/tsl'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { joint, randomStream, type Coat } from '../../src/world/creatures/worldFauna/sculpt'
 import { basaltTortoise, cinderMoth, volcanicMaterials } from '../../src/world/creatures/volcanicFauna/models'
-import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
+import { seamLight } from '../../src/world/creatures/volcanicFauna/models/parts'
+import { pillowBasalt, PLATE_U } from '../../src/world/creatures/volcanicFauna/models/pillowBasalt'
+import { buildStages, countVertexBuffers, shaderScopeErrors } from '../lib/shaderScope'
+import { sumOf } from '../lib/shaderSum'
 
 describe('lava tortoise shell crack AA and emissive pre-filtering (#1318)', () => {
-  it('compiles volcanicMaterials cleanly in WGSL and GLSL with fwidth screen-space pre-filtering', () => {
+  it('lights both neighbouring pixels when a hot seam falls between their centres', () => {
+    const shells: THREE.BufferGeometry[] = []
+    const batch = { add: (_: unknown, _gloss: boolean, levels: THREE.BufferGeometry[]) => shells.push(...levels) }
+    pillowBasalt({ batch } as unknown as Coat, new THREE.Group(), 0)
+    expect(shells).toHaveLength(3)
+    for (const shell of shells) {
+      const { color, uv } = shell.attributes
+      // Take the actual painted rim. At a shallow angle one pixel easily
+      // spans the entire hot band. At the old dark lip the paint gives zero.
+      const hot = Array.from({length: color.count}, (_,i)=>i).filter(i=>color.getX(i)-color.getZ(i)>.88)
+      expect(hot.length).toBeGreaterThan(0)
+      for (const i of hot) {
+        const u = uv.getX(i), width = uv.getY(i)
+        expect(u).toBeCloseTo(PLATE_U)
+        expect(width).toBeGreaterThan(0)
+        for (const pixel of [.015, .03]) {
+          const light = seamLight(float(0),float(pixel))
+          const at = (d: number) => sumOf(light,new Map([['uv',[u+d,width]]]))[0]
+          expect(at(pixel*.5)).toBeGreaterThan(0)
+          // Integrated light across one bank must survive widening.
+          let area = 0
+          for (let j=0;j<24;j++) area += at((j+.5)*pixel/8)*pixel/8
+          expect(area/width).toBeCloseTo(1,2)
+        }
+      }
+      shell.dispose()
+    }
+  })
+
+  it('keeps the close paint and the moth lanterns intact', () => {
+    const at = (u: number,pixel: number) =>
+      sumOf(seamLight(float(.74),float(pixel)),new Map([['uv',[u,.3]]]))[0]
+    expect(at(PLATE_U,.005)).toBeCloseTo(.74)
+    expect(at(.25,.03)).toBeCloseTo(.74)
+  })
+
+  it('compiles the coat in WGSL and GLSL', () => {
     const palette = volcanicMaterials(false)
     const geom = new THREE.BoxGeometry(1, 1, 1)
     const count = geom.attributes.position.count
@@ -27,11 +57,9 @@ describe('lava tortoise shell crack AA and emissive pre-filtering (#1318)', () =
     try {
       const wgsl = buildStages(mesh, THREE.WGSLNodeBuilder)
       expect(shaderScopeErrors(wgsl.vertex, wgsl.fragment, 'wgsl')).toEqual([])
-      expect(wgsl.fragment).toMatch(/\bfwidth\s*\(/)
 
       const glsl = buildStages(mesh, THREE.GLSLNodeBuilder)
       expect(shaderScopeErrors(glsl.vertex, glsl.fragment, 'glsl')).toEqual([])
-      expect(glsl.fragment).toMatch(/\bfwidth\s*\(/)
     } finally {
       geom.dispose()
       palette.dispose()
@@ -57,6 +85,10 @@ describe('lava tortoise shell crack AA and emissive pre-filtering (#1318)', () =
       )
       expect(tortoiseMeshes.length).toBeGreaterThan(0)
       expect(mothMeshes.length).toBeGreaterThan(0)
+      expect(countVertexBuffers(tortoiseMeshes[0]).count).toBeLessThanOrEqual(8)
+      const { fragment } = buildStages(tortoiseMeshes[0], THREE.WGSLNodeBuilder)
+      const locations = Array.from(fragment.matchAll(/@location\(\s*(\d+)\s*\)/g), m=>Number(m[1]))
+      expect(Math.max(...locations)).toBeLessThan(16)
       expect(new Set(tortoiseMeshes.map(m => m.userData.articulatedFauna))).toEqual(new Set([false]))
       expect(new Set(mothMeshes.map(m => m.userData.articulatedFauna))).toEqual(new Set([true]))
     } finally {
