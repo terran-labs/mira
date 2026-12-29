@@ -15,10 +15,11 @@ import {
   archGroundOf, archHeading, archOpeningSky, archSillY, archSiteSearch, archSiteSteps,
 } from '../../src/world/arch/archLayout'
 import { ARCH_OPENING_HEIGHT } from '../../src/world/arch/contract'
-import { wayRoundSteps } from '../../src/world/arch/archWayRound'
+import { archGrade, wayRoundSteps } from '../../src/world/arch/archWayRound'
 import { archOnPlanet, archWorldSea, archWorldSettings, asPlayed } from '../../src/world/arch/archGround'
 import { generateTerrain } from '../../src/world/terrain/generate'
-import { archSeaNow } from '../../src/world/terrain/handWork'
+import { SCULPT } from '../../src/world/terrain/sculpt'
+import { archSeaNow, groundKey } from '../../src/world/terrain/handWork'
 import { archDestinations, worldArch } from '../../src/world/arch/params'
 import { LOBBY_ORBIT_HIDDEN, PLANETS } from '../../src/world/planetRecipes'
 import { applyPlanet } from '../../src/world/planets'
@@ -73,9 +74,26 @@ describe('world arch site (#993)', () => {
     expect(finish(archSiteSteps(ground, recipe, seed)).site).toEqual(site)
 
     // At the old winner the shortest climb round either side was too steep for the hovercraft.
-    expect(finish(wayRoundSteps(ground, -469, 576, 0.9631721185398331, -0.2688856077730638, 42.299001173607905 - ARCH_OPENING_HEIGHT / 2, false))).toBe(false)
+    expect(finish(wayRoundSteps(ground, -469, 576, 0.9631721185398331, -0.2688856077730638, 42.299001173607905 - ARCH_OPENING_HEIGHT / 2, false, archGrade()))).toBe(false)
     const { p, n } = site.pose
-    expect(finish(wayRoundSteps(ground, p[0], p[2], n[0], n[2], archSillY(site), site.wet))).toBe(true)
+    expect(finish(wayRoundSteps(ground, p[0], p[2], n[0], n[2], archSillY(site), site.wet, archGrade()))).toBe(true)
+  }, 60_000)
+
+  it('keeps the ring and shaped ground in place when a host changes gravity', () => {
+    const recipe = 'desert', seed = 16
+    applyPlanet(recipe, seed, { source: 'preset', fresh: true, resetWorld: true, nameSeed: 1 })
+    snapSeaLevel()
+    const prior = params.snapshot('world')
+    params.set(worldArch.def.id, true, 'preset')
+    const data = asPlayed(generateTerrain(seed, currentTerrainSettings()))
+    const site = () => archSiteSearch(archGroundOf(data, archSeaNow()), recipe, seed).site
+    const key = () => groundKey(seed, currentTerrainSettings(), [{ t: SCULPT.raise, x: 120, z: 100, r: 20, a: 3 }])
+    const before = site(), shaped = key()
+    try {
+      params.set('world.gravity', 1.62, 'preset')
+      expect(site()).toEqual(before)
+      expect(key()).toBe(shaped)
+    } finally { params.applySnapshot(prior, 'preset') }
   }, 60_000)
 
   it.each([

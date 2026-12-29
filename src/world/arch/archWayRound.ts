@@ -39,7 +39,7 @@ const moves = [-2, 2, -2 * width, 2 * width]
 
 /** A local way from the back approach to the front, outside the stone. Walk in 2 m steps,
  * checking each intervening metre. A longer detour may exist even when this fails. */
-export function* wayRoundSteps(g: ArchGround, x: number, z: number, nx: number, nz: number, sill: number, wet: boolean): Generator<void, boolean> {
+export function* wayRoundSteps(g: ArchGround, x: number, z: number, nx: number, nz: number, sill: number, wet: boolean, grade: number): Generator<void, boolean> {
   const bed: Bed = (u, d) => g.heightAt(x + u * nz + d * nx, z - u * nx + d * nz) - sill
   const front = ramp(bed, wet, 1)
   yield
@@ -69,7 +69,7 @@ export function* wayRoundSteps(g: ArchGround, x: number, z: number, nx: number, 
   }
 
   // Widen each obstacle by the car's two metres either side of its centre.
-  const limit = 2 * (g.grade ?? archGrade())
+  const limit = 2 * grade
   for (let row = 2; row < width - 2; row++) {
     if (row % 16 === 0) yield
     for (let col = 2; col < width - 2; col++) {

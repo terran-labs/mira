@@ -21,7 +21,6 @@ import type { GenerateOptions, TerrainData } from '../terrain/generate'
 import { sealSeam } from '../terrain/sampler'
 import { defaultTerrainSettings, TERRAIN_PARAMS, type TerrainSettings } from '../terrain/settings'
 import { type ArchSea, archGroundOf, archSite } from './archLayout'
-import { archGrade } from './archWayRound'
 import type { ArchDestination, ArchSite } from './contract'
 
 /**
@@ -60,8 +59,7 @@ export function archWorldSettings(world: ArchDestination): TerrainSettings {
 /** The sea that world opens with, as the search for its arch's place takes it: a room may have set another since. */
 export function archWorldSea(world: ArchDestination): ArchSea {
   const values = archWorldRecipe(world).values, level = values['world.lavaAltitude']
-  const gravity = values['world.gravity']
-  return { grade: archGrade(typeof gravity === 'number' ? gravity : undefined), level: typeof level === 'number' && Number.isFinite(level) ? level : 0, frozen: values['world.seaKind'] !== 0 && values['world.seaFrozen'] === true }
+  return { level: typeof level === 'number' && Number.isFinite(level) ? level : 0, frozen: values['world.seaKind'] !== 0 && values['world.seaFrozen'] === true }
 }
 
 /** What selects the site in addition to the seed and terrain settings. */
@@ -69,7 +67,7 @@ export interface ArchSeat {
   readonly recipe: string
   readonly sea: ArchSea
 }
-export const archSeatKey = ({ recipe, sea }: ArchSeat): string => `${recipe}:${sea.level}:${sea.frozen}:${sea.grade ?? archGrade()}`
+export const archSeatKey = ({ recipe, sea }: ArchSeat): string => `${recipe}:${sea.level}:${sea.frozen}`
 
 /** Find the site before any player passes. The worker receives only the recipe and sea. */
 export function archOnPlanet(seat: ArchSeat): NonNullable<GenerateOptions['arch']> {

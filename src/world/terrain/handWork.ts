@@ -5,10 +5,9 @@
  * the first world built behind the lobby (#866) all name a world by `terrainKey` in bootTerrain.ts,
  * which takes it in.
  */
-import { params, worldGravity, worldLavaAltitude } from '../../../shared/params'
+import { params, worldLavaAltitude } from '../../../shared/params'
 import { recipeIdForLook } from '../../../shared/recipes'
 import { archSeatKey, type ArchSeat } from '../arch/archGround'
-import { archGrade } from '../arch/archWayRound'
 import { worldArch } from '../arch/params'
 import { currentTerrainSettings, worldSeaKind, type TerrainSettings } from './settings'
 import { currentSculpt, sculptKey, type SculptStamp } from './sculpt'
@@ -27,7 +26,7 @@ export interface HandWork {
 /** A world as its seed makes it. */
 export const NO_HAND_WORK: HandWork = { sculpt: [], paths: NO_PATHS, scatter: [], keepOut: [] }
 /** Use the room setting, never the local sea animation. */
-export const archSeaNow = () => ({ grade: archGrade(worldGravity.value as number), level: worldLavaAltitude.value as number, frozen: params.get('world.seaFrozen')?.value === true && worldSeaKind.value === 1 })
+export const archSeaNow = () => ({ level: worldLavaAltitude.value as number, frozen: params.get('world.seaFrozen')?.value === true && worldSeaKind.value === 1 })
 const archSeatNow = (settings: TerrainSettings): ArchSeat | undefined => worldArch.value
   ? { recipe: recipeIdForLook(Math.round(settings.look)) ?? 'volcanic', sea: archSeaNow() } : undefined
 

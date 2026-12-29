@@ -38,6 +38,7 @@ import { wrapCoord } from '../../../shared/wrap'
 import type { ArchPrimitive } from '../architecture/grammar'
 import { districtFootprintClear } from '../architecture/siteFootprint'
 import type { SpaceBasePlacement } from '../architecture/spaceBaseLayout'
+import { planetById } from '../planetRecipes'
 import { ROAD_DIST_CAP, SPAWN_FLAT_RADIUS, type TerrainData } from '../terrain/generate'
 import { plannedTrees } from '../terrain/forest'
 import { lavaSurfaceAt } from '../terrain/lava'
@@ -46,7 +47,7 @@ import { HeightSampler } from '../terrain/sampler'
 import { isLandlocked } from '../terrain/settings'
 import { materializationPointOf } from '../terrain/spawn'
 import { ARCH_APPROACH, ARCH_FOOTPRINT_RADIUS, ARCH_RUNOUT, archFootprintRadiusFor } from './archClearing'
-import { wayRoundSteps } from './archWayRound'
+import { archGrade, wayRoundSteps } from './archWayRound'
 import {
   ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_OPENING_HEIGHT, ARCH_RAMP_MAX_LENGTH, ARCH_RAMP_SLOPE, ARCH_RING_CENTRE, ARCH_RING_RADIUS,
   archCausewayFoot, archShore, type ArchSite,
@@ -183,8 +184,6 @@ export interface ArchGround {
   readonly size: number
   /** Spacing of the underlying terrain triangles, where the ground is a heightfield. */
   readonly cell?: number
-  /** Steepest climb from rest for the way round. */
-  readonly grade?: number
   /** The landing (the materialization pad): its place and the heading an arrival faces. */
   readonly landing: { readonly x: number; readonly z: number; readonly heading: number }
   /** The drivable surface at (x, z): the ground, or the ice sheet where the sea is frozen. */
@@ -205,7 +204,6 @@ export interface ArchGround {
 export interface ArchSea {
   readonly level: number
   readonly frozen: boolean
-  readonly grade?: number
 }
 
 /** What the strict search of the nearer ring met, for reports and tests. Never read by the game. */
@@ -406,7 +404,7 @@ export function archGroundOf(data: TerrainData, sea: ArchSea): ArchGround {
   const invCell = 1 / data.cell
   const roadDist = data.roadDist
   return {
-    size, cell: data.cell, grade: sea.grade,
+    size, cell: data.cell,
     landing,
     standing,
     heightAt(x, z) {
@@ -886,11 +884,14 @@ export function* archSiteSteps(ground: ArchGround, recipe: string, seed: number,
     if (ranked.length) { found = stage; break }
   }
   // Prefer the original winner. If none has a short way round, keep it for the longer drive.
+  // The host can change gravity while a driver is on the deck. Only the planet sets its place.
+  const gravity = planetById(recipe)?.values['world.gravity']
+  const grade = archGrade(typeof gravity === 'number' ? gravity : undefined)
   let best = ranked[0] ?? { ...trial }
   for (const place of ranked) {
     yield
     place.sill = deckSill(ground, place)
-    if (yield* wayRoundSteps(ground, wrapCoord(place.x, size), wrapCoord(place.z, size), place.nx, place.nz, place.sill, place.wet)) {
+    if (yield* wayRoundSteps(ground, wrapCoord(place.x, size), wrapCoord(place.z, size), place.nx, place.nz, place.sill, place.wet, grade)) {
       best = place
       break
     }
