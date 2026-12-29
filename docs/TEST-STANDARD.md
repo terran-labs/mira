@@ -96,6 +96,17 @@ What the code enforces about these (`tools/release-tiers.mjs`, read 24 December 
   of the beta's commit (`release-tiers.mjs browser-core`). The production tier only reads their saved
   result, and refuses when it is missing, failed or for another commit. The six other production
   checks run on the frozen copy that ships.
+- The production `gl-error-probe` rejects page and graphics errors, synchronous builds in play
+  and builds for visible or previously drawn objects. An async warm-up can pass only when the
+  object stays excluded and undrawn until the promise resolves. A draw before completion fails.
+  The probe logs late requests and finishes, even across reveal. It reports node graphs
+  that reuse a ready pipeline as `graph_only` and checks their frames too. From one frame before
+  each request through one after completion, allow at most one interval over 25 ms and
+  none over 36 ms. Adjacent intervals over 25 ms fail even across spans. Landing frames
+  inside a span count. WebGL timing must cover at least as many late builds and undrawn
+  async pipelines as the separate error pass. Overloaded timing with late work blocks
+  the receipt until a quiet rerun. See section 6 of
+  `docs/PERFORMANCE-STANDARDS.md` and the decision of 28 December 2026 (#1130, #1477).
 - `quality-frame-cost` fails on a page error or a WebGL error, and when it has not drawn all six levels
   on both backends. Its timings are a report.
 - With `--receipt` and `--fingerprint`, the production tier saves each check as it passes, so a stopped
@@ -123,6 +134,8 @@ the tier still ran `browser-core` itself (median, with the range): the whole pro
 165 s; `vehicle-switch-cost` 158 s; `latency-smoke` 57 s; `runtime-assets` 40 s; `reconnect-check` 17 s.
 
 ## 4. The limits a run meets
+
+A test sets no timeout of its own below the ordinary 60 seconds.
 
 Generated from `vite.config.ts` and `tools/release-tiers.mjs`.
 

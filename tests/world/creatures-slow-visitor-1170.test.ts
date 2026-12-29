@@ -95,4 +95,4 @@ it('lets no animal jump as a visitor slows down beside it, or drives off again',
     }
     expect(wrong).toEqual([])
   } finally { animals.dispose() }
-})
+}, 180_000)

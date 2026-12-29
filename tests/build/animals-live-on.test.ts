@@ -7,9 +7,11 @@
  */
 import * as THREE from 'three/webgpu'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { worldLavaAltitude } from '../../shared/params'
+import { params, worldLavaAltitude } from '../../shared/params'
 import { wrapCoord, wrapDistance } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
+import { emptyInput } from '../../src/core/Input'
+import { createWorld, initPhysics } from '../../src/core/physics'
 import { ALPINE_BIG_CAST } from '../../src/world/creatures/alpineBig'
 import { Arrival } from '../../src/world/creatures/arrival'
 import type { BigfootTrail } from '../../src/world/creatures/bigfootTrail'
@@ -25,6 +27,7 @@ import { TROPIC_SHORE_BIRDS } from '../../src/world/creatures/tropicBirds'
 import type { Shore } from '../../src/world/creatures/tropicBirds/shore'
 import { TORTOISES } from '../../src/world/creatures/volcanicFauna/plan'
 import { ALPINE_FAUNA_RECIPE, type WorldFaunaContext } from '../../src/world/creatures/worldFauna'
+import { headlightAnimals } from '../../src/world/creatures/worldFauna/coatLight'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { setDayClock } from '../../src/world/sky/dayCycle'
@@ -35,9 +38,11 @@ import { generateTerrain, type GenerateOptions, type TerrainData } from '../../s
 import { NotingSampler, changedGround, type GroundTiles } from '../../src/world/terrain/groundTiles'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
+import type { MireFlora } from '../../src/world/terrain/mireFlora/MireFlora'
 import { mireLaid, mirePlants } from '../../src/world/terrain/mireFlora/planting'
 import { openGround } from './homeGround'
-import { SCULPT } from '../../src/world/terrain/sculpt'
+import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
+import { SCULPT, setSculptSource, type SculptStamp } from '../../src/world/terrain/sculpt'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { forEachWildlifeMark, type WildlifeMark } from '../../src/world/wildlifeMarks'
 
@@ -307,4 +312,58 @@ it('plans the homes on the Tropic sea bed again when the bed moves, between fram
   expect(meshes(scene).length).toBe(bodies.length)
   joined.dispose()
   next.dispose()
+}, 60_000)
+
+// By the names of what they are painted with: coats, the lizards' ledge and hammocks, the geckos.
+const LAMPLIT: [string, number, string[]][] = [
+  ['desert', 558900, ['Sierra wildlife coat', 'Sierra wildlife gloss', 'Lizard sandstone ledge', 'Lizard hammock weave']],
+  ['swamp', 562949, ['Mire scales', 'Gecko eyes']],
+]
+it.each(LAMPLIT)('lights those of %s %i in the headlights after a stroke as before it, and by the setting when that is changed then (#1233)', async (planet, seed, names) => {
+  await initPhysics()
+  setDayClock(() => NOON)
+  applyPlanet(planet, seed, { nameSeed: 1, resetWorld: true, fresh: true })
+  snapSeaLevel()
+  let strokes: SculptStamp[] = [], court: { precompileMeshes(): Iterator<unknown> } | undefined
+  setSculptSource(() => strokes)
+  const failed = vi.spyOn(console, 'warn'), scene = new THREE.Scene(), physics = createWorld(9.81), game = {
+    scene, camera: new THREE.PerspectiveCamera(), world: physics, canvas: {}, input: { state: emptyInput() },
+    renderer: { toneMappingExposure: 1, backend: {} }, time: 0, tick: 0, isPaused: false,
+    coveredIdle: false, worldDrawDue: () => false, remove() {},
+    add(system: typeof court, name?: string) { if (name === 'Desert lizards') court = system; return system },
+  } as unknown as Game
+  const terrain = new ProceduralTerrain(game, seed), { mireFlora } = terrain as unknown as { mireFlora: MireFlora }
+  /** The lighting each of them is drawn with. The renderer tells two shaders apart by this very text. */
+  const lit = async () => {
+    await mireFlora.warmCpuDuringBatch(async () => {})
+    // The ledge and the hammocks are there from the covered draw on.
+    court?.precompileMeshes().next()
+    const out = new Map<string, Set<string>>(names.map(name => [name, new Set()]))
+    for (const { material } of meshes(scene)) for (const m of [material].flat()) out.get(m.name)?.add(Object.hasOwn(m, 'setupLightingModel') ? String((m as THREE.NodeMaterial).setupLightingModel) : '')
+    for (const [name, found] of out) expect(found.size, `${name} in the world`).toBeGreaterThan(0)
+    return out
+  }
+  try {
+    const first = await lit()
+    // The band on the open bank: a cave keeps its ground under any brush.
+    const { x, z } = planet === 'swamp' ? mireFlora.geckos!.sites.find(site => site.kind === 'reef')! : (scene.getObjectByName('Desert Lizards')!.userData.fauna as { groups: { site: Spot }[] }).groups[0].site
+    const { heights } = terrain.data
+    strokes = [{ t: SCULPT.carve, x, z, r: 12, a: 5 }]
+    terrain.reshape()
+    await terrain.whenReady()
+    expect(terrain.data.heights.some((height, i) => height < heights[i] - .5), 'the ground went down').toBe(true)
+    expect(await lit(), 'after the stroke').toEqual(first)
+    params.set(headlightAnimals.def.id, false)
+    const off = await lit()
+    for (const name of names) for (const text of first.get(name)!) expect([...off.get(name)!], `${name}, switched off`).not.toContain(text)
+    params.set(headlightAnimals.def.id, true)
+    expect(await lit(), 'switched on again').toEqual(first)
+    expect(failed.mock.calls.filter(([what]) => /rebuild failed/.test(String(what)))).toEqual([])
+  } finally {
+    params.set(headlightAnimals.def.id, headlightAnimals.def.default)
+    setSculptSource(null)
+    failed.mockRestore()
+    terrain.dispose()
+    physics.free()
+  }
 }, 60_000)

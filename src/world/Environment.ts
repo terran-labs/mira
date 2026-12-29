@@ -153,6 +153,8 @@ export interface Environment extends System {
   readonly celestialLimb: number
   /** Unit vector pointing from the ground toward the sun. Other systems may read it. */
   readonly sunDirection: THREE.Vector3
+  /** Open sky at the camera: 1 outdoors, falling to 0 deep in a cave. */
+  readonly openSky: number
   /** Linear colour times intensity of the direct light (sun by day, moon by night). */
   readonly sunColor: THREE.Color
   /** Direction toward whichever light supplies sunColor: sun by day, moon by night. */
@@ -2285,6 +2287,7 @@ export function createEnvironment(
     terrainShade,
     skyShade,
     sunDirection,
+    get openSky() { return outdoor },
     sunColor,
     lightDirection,
     clouds,

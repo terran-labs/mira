@@ -434,6 +434,14 @@ export const postLook = defineParam({ id: 'post.look', label: 'Planet colour loo
 export const postContrast = defineParam({ id: 'post.contrast', label: 'Contrast', group: g, scope: c, default: 0, min: -0.5, max: 0.5, step: 0.01 })
 export const postSaturation = defineParam({ id: 'post.saturation', label: 'Saturation', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.01 })
 export const postWarmth = defineParam({ id: 'post.warmth', label: 'Warmth', group: g, scope: c, default: 0, min: -1, max: 1, step: 0.01 })
+/**
+ * How much of the slope at black the planet's grade takes away is given back by day (#1080). The S curve keeps
+ * 1 minus its contrast of a dark tone (0.18 on Fire, 0.34 on Alpine, 0.45 on Desert), so shaded slopes there turned
+ * black under a bright sky. Only the darkest tones ease, by the brightest channel, so lit rock, snow, sky and lava
+ * stay; none at dusk, by night or deep in a cave (looks.ts shadowToeNow). A world with little contrast of its own
+ * hardly changes. The default is the owner's "Medium", 27 December 2026. 0 builds the shader without it.
+ */
+export const postShadowToe = defineParam({ id: 'post.shadowToe', label: 'Readable shade by day (0 off)', group: g, scope: c, default: 0.7, min: 0, max: 1, step: 0.05, deferred: true })
 export const postVignette = defineParam({ id: 'post.vignette', label: 'Vignette', group: g, scope: c, default: 0.3, min: 0, max: 1, step: 0.01 })
 export const postGrain = defineParam({ id: 'post.grain', label: 'Film grain', group: g, scope: c, default: 0.35, min: 0, max: 2, step: 0.05 })
 

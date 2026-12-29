@@ -8,8 +8,8 @@
  *     constants so the ground patch and everything standing in it agree;
  *   - PlantLighting & MattePlantLighting (vegBlend.ts): lights grass blades and flowers in the
  *     headlight cone with the same Lambert + wrapped tip lighting as HeadlightSpot;
- *   - AnimalLighting (coatLight.ts, #1233): can call the same `withPoolHeadlight` helper with
- *     `asPainted: true` so animals standing in a meadow are lit like the grass around them.
+ *   - LampLitLighting (coatLight.ts, #1233): lights every animal with `asPainted: true`, so animals
+ *     standing in a meadow are lit like the grass around them and their eyes and noses stay dark.
  *
  * Uses three renderGroup vec4 uniforms (zero texture samplers, zero runtime shader builds when
  * lamps come on at dusk). When real SpotLights are active or lamps are off, `intensity` is 0

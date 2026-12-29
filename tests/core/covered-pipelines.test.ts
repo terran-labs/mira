@@ -11,6 +11,7 @@ import { startupReportLines } from '../../src/core/diagnostics'
 import { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
 import { SkyEnvironmentMap } from '../../src/world/sky/SkyEnvironmentMap'
 import { Ripples } from '../../src/world/water/ripples'
+import { installShaderProbe, shaderReport } from '../../tools/lib/shader-probe.mjs'
 import { tracksLobbyLook } from '../../src/core/lobbyWarm'
 
 /** Leave for later and then ask, one after the other, as a list with room for all would: never inside the draw that met them. */
@@ -54,6 +55,59 @@ it('warms only the hidden mesh without losing a live frame or revealing siblings
   expect(backend.draw).toBe(submit)
   expect(backend.createRenderPipeline).toBe(create)
 })
+
+it.each(['hidden', 'visible', 'drawn early', 'drawn previously', 'sync'] as const)(
+  'checks actual submissions during hidden pipeline discovery (%s)', async mode => {
+    const scene = new Scene(), object = new Mesh(), info = { render: { drawCalls: 0 } }
+    scene.add(object)
+    object.visible = mode === 'visible'
+    const ro = { scene, object, pipeline: {}, material: object.material }
+    let resolve!: () => void, tick!: () => void, now = 0
+    const request = new Promise<void>(done => { resolve = done })
+    const backend = {
+      device: {}, createNodeBuilder() {}, draw(_ro: object, stats: typeof info) { stats.render.drawCalls++ },
+      createRenderPipeline(_ro: object, promises: Promise<void>[] | null) { if (mode !== 'sync') promises?.push(request) },
+    }
+    const renderer = { backend, _nodes: { nodeFrame: { frameId: 0 }, getForRender() {} },
+      _pipelines: { getForRender() {}, isReady: () => false }, compileAsync: async () => {} }
+    const game = Object.assign(Object.create(Game.prototype), { scene, renderer, nextDistantMesh: () => object })
+    const page = {
+      mira: { game, shell: { playing: false } }, __phase: 'loading',
+      requestAnimationFrame(fn: () => void) { tick = fn }, performance: { now: () => now },
+      __shaderProbe: null as unknown as { attach(): void; snapshot(): unknown },
+    }
+    installShaderProbe(page)
+    page.__shaderProbe.attach()
+    page.mira.shell.playing = true
+    const frame = () => { now += 16; tick() }
+    frame(); frame(); frame()
+    if (mode === 'drawn previously') backend.draw(ro, info)
+    const batch = CoveredPipelines.forRenderer(renderer as unknown as WebGPURenderer, scene)!
+    batch.discoverHidden(game.nextDistantMesh(), () => {
+      backend.createRenderPipeline(ro, mode === 'visible' ? [] : null)
+      if (mode !== 'visible') backend.draw(ro, info)
+    })
+    if (mode === 'drawn early') backend.draw(ro, info)
+    frame()
+    resolve()
+    await batch.ready()
+    object.visible = true
+    backend.draw(ro, info)
+    frame(); frame()
+    const report = shaderReport(page.__shaderProbe.snapshot(), { before: 1, after: 1, cores: 8 })
+    expect(report.builds).toHaveLength(1)
+    if (mode === 'hidden') {
+      expect(report.failures).toHaveLength(0)
+      expect(report.lines.join('\n')).toContain('undrawn async warm-up')
+    } else {
+      expect(report.failures).toHaveLength(1)
+      expect(report.failures[0].problem).toBe({
+        visible: 'no hidden discovery or detached compile', 'drawn early': 'drawn before finish',
+        'drawn previously': 'already drawn', sync: 'sync or unpaired build',
+      }[mode])
+    }
+  },
+)
 
 it('asks for hidden meshes last without making the entry wait for them or draw them again (#1477)', async () => {
   const scene = new Scene(), cave = new Group(), finds = new Mesh(), pool = new Mesh(), sleeper = new Mesh(), ground = new Mesh(), late = new Mesh()
