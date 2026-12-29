@@ -177,7 +177,7 @@ export class ReyDrape {
     this.lastSpeed = source.lastSpeed
   }
 
-  update(p: ReyPoseInput, gather = 0, tailDeflection = 0, tailLift = 0, seat = 0, flight = 0): void {
+  update(p: ReyPoseInput, gather = 0, tailDeflection = 0, tailLift = 0, seat = 0, flight = 0, flick = 0): void {
     const dt = bounded(p.dt, 0, 0.1)
     const forward = bounded(p.forwardSpeed, -20, 60)
     const speed = bounded(p.speed, 0, 60)
@@ -225,7 +225,7 @@ export class ReyDrape {
     const safeTail = bounded(tailDeflection, -1.5, 1.5)
     const safeLift = bounded(tailLift, 0, 2)
     this.writeCape(speed, safeGather)
-    this.writeTail(speed, board, glide, safeTail, safeLift)
+    this.writeTail(speed, board, glide, safeTail, safeLift, flick)
     if (safeGather && safeLift > 1.15) this.drapeOverTail(safeGather, safeLift, safeTail)
     if (seat || flight) this.foldIntoSeat(seat, flight)
     this.position.needsUpdate = true
@@ -351,14 +351,14 @@ export class ReyDrape {
     }
   }
 
-  private writeTail(speed: number, board: number, glide: number, deflection: number, lift: number): void {
+  private writeTail(speed: number, board: number, glide: number, deflection: number, lift: number, flick: number): void {
     const { rings, sides } = this.detail
-    const tipX = this.tailTurn + Math.sin(this.phase - 1.5) * (0.043 + Math.min(0.04, speed * 0.005))
+    const tipX = this.tailTurn + .19 * flick + Math.sin(this.phase - 1.5) * (0.043 + Math.min(0.04, speed * 0.005))
     const midX = this.tailTurn * 0.48 + Math.sin(this.phase) * 0.052
     // Let the tail stream behind the runner. Rotate the curve as a unit so
     // its length stays constant and the tip clears the recovering heel.
     lift += (1 - board) * (1 - glide) * (1 - this.tow) * Math.min(.49, Math.max(0, speed - 2) * .072)
-    const tipY = -.565 + .14 * glide + this.tailRise + .12 * this.lift
+    const tipY = -.565 + .065 * Math.abs(flick) + .14 * glide + this.tailRise + .12 * this.lift
     const tipZ = .455 + .09 * board + .10 * glide + .13 * this.lift
     const rootY = -0.043, rootZ = 0.115
     let frame = this.pelvisMatrix

@@ -427,6 +427,7 @@ export class OmegaBody {
     if (this.driver instanceof ReyDriver) return
     const proxy = this.driver
     this.driver = new ReyDriver(OMEGA_SEAT)
+    this.driver.rig.setCollarLight(this.instrumentDarkness * .55)
     this.syncDriverColors()
     this.driver.object.userData.rideSuppressed = proxy.object.userData.rideSuppressed
     this.near = this.near.map(part => part === proxy.object ? this.driver.object : part)
@@ -863,6 +864,7 @@ export class OmegaBody {
     this.head.emissive.setHex(OMEGA_COLOURS.lamp).multiplyScalar(k)
     const dark = Math.max(safeNight, safeHead)
     this.instrumentDarkness = dark
+    if (this.driver instanceof ReyDriver) this.driver.rig.setCollarLight(dark * .55)
     this.updateInstrumentLight()
     const tailScale = braking ? TAIL_BRAKE : headlights ? TAIL_IDLE * (0.25 + 0.75 * dark) : 0
     this.tail.emissive.setHex(OMEGA_COLOURS.tail).multiplyScalar(tailScale)

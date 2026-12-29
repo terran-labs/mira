@@ -27,7 +27,8 @@ export interface ReySculpt {
   /** Mount at identity under the same rig root as pelvis. The near head mounts under joints.head. */
   readonly object: T.Group
   /** Copies joint matrices after animation. Call for the active LOD and when switching to a new one. */
-  update(boardBlend?: number, blink?: number, gaze?: number, grip?: number): void
+  update(boardBlend?: number, blink?: number, gaze?: number, grip?: number, elevation?: number): void
+  setCollarLight(strength: number): void
   /** Sets visibility of both the body and any separately mounted head. */
   setVisible(visible: boolean): void
   setColors(body: string, skinHex: string, trim?: string): void
@@ -189,6 +190,13 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
   const jawSlots: [Surface, T.MeshStandardMaterial][] = level === 2 ? []
     : (['jawBlend', 'jaw'] as const).map((surface): [Surface, T.MeshStandardMaterial] =>
       [surface, craftMaterial('trim', 0xffffff, { roughness: palette.skin.roughness })])
+  // The existing throat gradient feathers the reflection into the cheeks.
+  // Vary the source colour, keeping the shared showroom pipeline unchanged.
+  const setCollarLight = (strength: number) => {
+    for (let i = 0; i < jawSlots.length; i++) {
+      jawSlots[i][1].emissive.copy(palette.cyan.color).multiplyScalar(strength * (i ? .16 : .055))
+    }
+  }
   const cream = new T.Color(0xffe4b8)
   const tintJaw = () => {
     const skin = palette.skin.color
@@ -364,13 +372,13 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
   }
   const scale = new T.Vector3()
   let faceDepth = 1, fingerLength = 1, bootSize = 1, handGrip = 0
-  const update = (boardBlend = 0, blink = 0, gaze = 0, grip = 0) => {
+  const update = (boardBlend = 0, blink = 0, gaze = 0, grip = 0, elevation = 0) => {
     updateBones()
     if (faceDepth !== reyFaceDepth.value) {
       faceDepth = reyFaceDepth.value
       applyProportion(headMesh?.geometry ?? bodyGeometry, tunable.face, scale.set(1, 1, faceDepth))
     }
-    if (headMesh) eyes?.update(headMesh.geometry, blink, gaze, faceDepth)
+    if (headMesh) eyes?.update(headMesh.geometry, blink, gaze, faceDepth, elevation)
     if ((fingerLength !== reyFingerLength.value || grip !== handGrip) && tunable.fingers.length) {
       handGrip = grip
       fingerLength = reyFingerLength.value
@@ -389,7 +397,7 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
   update()
   let disposed = false
   return {
-    object, update, setColors,
+    object, update, setColors, setCollarLight,
     setVisible(visible) {
       object.visible = visible
       if (headMesh) headMesh.visible = visible

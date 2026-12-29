@@ -96,6 +96,29 @@ describe('a slow climb still counts its steps', () => {
 describe('the audio engine plays a step when a boot comes down', () => {
   beforeEach(() => vi.clearAllMocks())
 
+  it('sounds a wave once and never plays back muted greetings or breaths', () => {
+    const { vehicle, audio } = fixture()
+    const rider = Object.assign(vehicle, { waving: false, jumps: 0, landings: 0, greetings: 0 })
+    audio.fixedUpdate()
+    rider.waving = true
+    audio.fixedUpdate()
+    audio.fixedUpdate()
+    audio.enabled = false
+    rider.greetings++
+    rider.jumps++
+    audio.fixedUpdate()
+    audio.enabled = true
+    audio.context.currentTime++
+    audio.fixedUpdate()
+    expect(audio.cue.mock.calls.map(([cue]: string[]) => cue)).toEqual(['reyHello'])
+    rider.jumps++
+    audio.fixedUpdate()
+    audio.context.currentTime++
+    rider.landings++
+    audio.fixedUpdate()
+    expect(audio.cue.mock.calls.map(([cue]: string[]) => cue)).toEqual(['reyHello', 'reyJump', 'reyLand'])
+  })
+
   it('plays one step per footfall, on the surface underfoot', () => {
     const { audio, vehicle } = fixture()
     audio.fixedUpdate()
