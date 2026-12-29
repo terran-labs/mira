@@ -25,6 +25,8 @@ it('builds the ground and the cave stone of every world without a logged shader 
   const stone = caveRockGeometry('stone', { positions: new Float32Array(9), normals: new Float32Array(9), volcanic: three, skin: three, light: three, glow: three, indices: new Uint32Array([0, 1, 2]) })
   const hill = new THREE.PlaneGeometry(), corners = hill.getAttribute('position').count
   for (const name of ['volcanic', 'road']) hill.setAttribute(name, new THREE.BufferAttribute(new Float32Array(corners), 1))
+  // The clipmap's rings and the cave mouths' pieces of the hill carry it, and the lip's share comes from it.
+  hill.setAttribute('insetFrame', new THREE.BufferAttribute(new Float32Array(corners * 4), 4))
   let built = 0
   try {
     for (const [kind, profile, level] of [['computer', 2, 3], ['phone', 1, 2]] as [string, number, QualityLevel][]) {
