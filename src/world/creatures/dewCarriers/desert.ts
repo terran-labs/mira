@@ -117,7 +117,7 @@ function* gather(made: { drop:()=>void }, ctx: WorldFaunaContext): Generator<Sli
     }
     guards.update(Math.max(0,dt),seconds,cars,top.position)
     batch.sync(detail)
-    dew.update(morning.since)
+    dew.update(morning.since,eye)
   }
 
   function settle(now: WorldFaunaContext, untouched?: Parameters<typeof home.check>[1]) {

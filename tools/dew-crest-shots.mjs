@@ -158,7 +158,7 @@ try {
       const beads=top.getObjectByName('Dew beads')
       const drops=beads?.visible ? beads.geometry.instanceCount : 0
       return {beads:drops,
-        light:showroomLights.sunColor.value.toArray(),sky:showroomLights.skyRimColor.value.toArray(),
+        sun:showroomLights.sunDir.value.toArray(),light:showroomLights.sunColor.value.toArray(),sky:showroomLights.skyRimColor.value.toArray(),
         visit:window.visit,player:s.player.body.translation(),map:window.realMark,stats:window.mapStats?.(),actual:c.position.toArray(), fov:c.fov, level:game.quality.governor.level,
         draws:drawing.length+Number(!!drops),triangles:drawing.reduce((a,m)=>a+m.geometry.index.count/3,2*drops),
         actors:fans.map(f=>[...f.position.toArray(),f.userData.level,+f.visible]),
@@ -176,7 +176,14 @@ try {
   }
   const moments = [['arrive',-100],['wait',-48],['notch',-6],['rise',0],['lit',20],['file',47]]
   const side = setup.site.hand
-  const takes = mode==='visit' ? [
+  const takes = mode==='spark' ? [
+    ['road-6',6,0,18,1.5,43],
+    ['road-12',12,0,18,1.5,43],
+    ['road-12-side',12,.5,18,1.5,43],
+    ['road-20',20,0,18,1.5,43],
+    ['beads',11,-.3,2,.52,13],
+    ['close-lit',20,0,4,.76,18],
+  ] : mode==='visit' ? [
     ['gold',24,-1,4,.85,29],
     ['night',-230,-5.6,16,1.52,23,0,14],
     ['climb',-140,-side,6,2.8,48,4*side,5.5],
@@ -264,7 +271,11 @@ try {
     }
     const pose=await page.evaluate(()=>window.fanSeen())
     const name=(phone?'phone-':'desktop-')+take[0]
-    await page.screenshot({path:out+'/'+name+'.png'})
+    const png=await page.screenshot({path:out+'/'+name+'.png'})
+    if(mode==='spark' && name.startsWith('phone-road-')) {
+      const { default:sharp }=await import('sharp')
+      await sharp(png).extract({left:555,top:320,width:578,height:168}).png().toFile(out+'/'+name+'-crop.png')
+    }
     report.push({...frame,...pose})
     console.log(name,pose.triangles,pose.guide,pose.beads)
     if (pose.stats) console.log('Map',pose.stats,pose.map)

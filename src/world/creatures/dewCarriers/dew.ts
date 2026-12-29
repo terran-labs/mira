@@ -16,9 +16,10 @@ function water(mobile: boolean) {
   const anchor = attribute('bead','vec4')
   const world = modelWorldMatrix.mul(vec4(anchor.xyz,1)).xyz
   const sight = cameraPosition.sub(world)
-  const far = smoothstep(4,18,sight.length())
+  const far = smoothstep(5,17,sight.length())
   const tint = attribute('mineral','vec4')
-  const radius = anchor.w.mul(far.mul(tint.w.mul(2.1).sub(.25)).add(1))
+  const flash = tint.w
+  const radius = anchor.w.mul(far.mul(flash.mul(4.7).sub(.2)).add(1))
   mat.positionNode = anchor.xyz.add(cameraWorldMatrix.mul(vec4(positionGeometry.xy.mul(radius),0,0)).xyz)
   const xy = uv().mul(2).sub(1)
   const r2 = xy.dot(xy)
@@ -39,11 +40,13 @@ function water(mobile: boolean) {
   const glint = xy.sub(vec3(-.32,.42,0).xy)
   const spark = smoothstep(.006,.07,glint.dot(glint)).oneMinus()
   const sparkle = alignment.pow(22).mul(4).add(spark.mul(.66))
-  // A bead narrower than the reflection still returns a fraction of
-  // the incident light. A dark sky and dark sun always give black.
-  const fleck = sunColor.mul(.6).add(skyRimColor.mul(2.9)).mul(r2.oneMinus().clamp())
-  mat.colorNode = through.add(sky).add(skyRimColor.mul(spark.mul(2.3)))
-    .add(sunColor.mul(sparkle)).add(fleck.mul(far).mul(tint.w))
+  const close = through.add(sky).add(skyRimColor.mul(spark.mul(2.3))).add(sunColor.mul(sparkle))
+  // Below a pixel, resolve the bright centre and its softer shoulder
+  // together. Leave the other beads quiet even against a bright sky.
+  const centre = r2.oneMinus().clamp()
+  const beam = sunColor.mul(18).add(skyRimColor.mul(3.2))
+  const point = beam.mul(centre.pow(3)).mul(flash).add(through.mul(.5)).add(sky.mul(.14))
+  mat.colorNode = close.mul(far.oneMinus()).add(point.mul(far))
   mat.outputNode = animalOutput
   return mat
 }
@@ -52,6 +55,7 @@ function water(mobile: boolean) {
 // points once in the shell's own coordinates so they move with its hinge.
 function onStone(seed: number) {
   const random = randomStream(seed)
+  const offset = (seed>>>0)%191/191
   return Array.from({length:22},(_,i)=>{
     const side = i%2 ? -1 : 1
     const groove = i<10
@@ -62,7 +66,11 @@ function onStone(seed: number) {
     const size = (.75+.5*random())*(groove ? .032 : .024)
     at.z += side*size*.54
     at.y += Math.cos(angle)*size*.5
-    return { at,size,start:random()*.39, catchLight:groove && Math.abs(q)!==1 ? .94 : .24+random()*.14 }
+    // Stagger the contact angles on each cheek across the rib slopes.
+    const slope = offset+Math.floor(i/2)*4/11
+    const start = random()*.39
+    const clarity = groove && Math.abs(q)!==1 ? 1 : .85+random()*.15
+    return { at,size,start,slope,clarity }
   })
 }
 
@@ -77,9 +85,10 @@ export function dewOnFans(top: T.Group, fans: Fan[], seed: number, mobile: boole
   bead.setUsage(T.DynamicDrawUsage)
   geometry.setAttribute('bead',bead)
   const mineral = new T.InstancedBufferAttribute(new Float32Array(4*bead.count),4)
+  mineral.setUsage(T.DynamicDrawUsage)
   for (let i=0; i<fans.length; i++) {
     const c = jewel((seed+i*65521)>>>0)
-    for (let j=0; j<drops[i].length; j++) mineral.setXYZW(i*drops[i].length+j,c.r,c.g,c.b,drops[i][j].catchLight)
+    for (let j=0; j<drops[i].length; j++) mineral.setXYZW(i*drops[i].length+j,c.r,c.g,c.b,0)
   }
   geometry.setAttribute('mineral',mineral)
   geometry.instanceCount = 1
@@ -89,24 +98,36 @@ export function dewOnFans(top: T.Group, fans: Fan[], seed: number, mobile: boole
   mesh.frustumCulled = mesh.visible = false
   top.add(mesh)
   const point = new T.Vector3()
-  function update(since: number) {
+  const half = new T.Vector3(), axis = new T.Vector3()
+  function update(since: number, eye: T.Vector3) {
     const wet = smooth(since,-ARRIVE+5,0)*(1-smooth(since,LEAVE+8,LEAVE+65))
     mesh.visible = false
     if (!wet) return
+    const direct = smooth(since,0,8)*(1-smooth(since,LEAVE,LEAVE+15))
     let n = 0
     for (let i=0; i<fans.length; i++) {
       const {root,shell,frame} = fans[i]
       if (root.visible) shell.updateWorldMatrix(true,false)
+      // Project the sun and eye bisector onto a rib that moves with the
+      // hinge. A small change of view or tilt favours a different drop.
+      point.setFromMatrixPosition(shell.matrixWorld)
+      half.subVectors(eye,point).normalize().add(showroomLights.sunDir.value)
+      axis.set(.45,.89,0).transformDirection(shell.matrixWorld)
+      const angle = half.dot(axis)/Math.max(.4,half.length())/.18
       for (const drop of drops[i]) {
         const growth = smooth(wet,drop.start,1)
         if (!growth || !root.visible) { bead.setXYZW(n++,0,0,0,0); continue }
         point.copy(drop.at).applyMatrix4(shell.matrixWorld).sub(top.position)
+        const arc = angle-drop.slope
+        const delta = Math.abs(arc-Math.round(arc))
+        const catchLight = 1-smooth(delta,.012,.092)
+        mineral.setW(n,direct*drop.clarity*(.84*catchLight+.16*(1-smooth(delta,.07,.24))))
         bead.setXYZW(n++,point.x,point.y,point.z,drop.size*growth*frame.scale.x)
       }
     }
     if (!n) return
     geometry.instanceCount = n
-    bead.needsUpdate = mesh.visible = true
+    mineral.needsUpdate = bead.needsUpdate = mesh.visible = true
   }
   return {mesh,update,dispose() { mesh.removeFromParent(); geometry.dispose(); mat.dispose() }}
 }
