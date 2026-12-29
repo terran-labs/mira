@@ -524,10 +524,13 @@ export class GlacialFlora implements System {
    */
   *reseatSteps(): Generator<SliceStep, void> {
     if (!isGlacialWorld(this.sampler.data)) return this.rebuild()
-    const groves = glacialGroves.value
+    const groves = glacialGroves.value, before = this.planned
     const plants = yield* glacialFloraPlanSteps(this.sampler, { grottos: this.grottos?.(), changed: this.onCampMoves })
-    this.plannedGroves = groves
-    this.planned = plants
+    // A room's own setting that came between two pieces has laid them out anew already (`relayout`): that plan is the newer one.
+    if (this.planned === before) {
+      this.plannedGroves = groves
+      this.planned = plants
+    }
     this.restart()
   }
 

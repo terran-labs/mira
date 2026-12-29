@@ -4,7 +4,7 @@ import { RAPIER } from '../../src/core/physics'
 import { avenueNormalSampler } from '../../src/world/architecture/avenueSurface'
 import { ARCH_PALETTES, type SpaceBasePlan } from '../../src/world/architecture/grammar'
 import { paintOf } from './basePaint'
-import { buildMergedSolidBuffer, buildSpaceBaseGeometry, mergedSolidBufferSteps, OPAQUE_ARCH_ROLES, SPACE_BASE_FINISH, spaceBaseGeometrySteps } from '../../src/world/architecture/meshBuilder'
+import { buildMergedSolidBuffer, buildSpaceBaseGeometry, FINISH_PIECE, mergedSolidBufferSteps, OPAQUE_ARCH_ROLES, SPACE_BASE_FINISH, spaceBaseGeometrySteps } from '../../src/world/architecture/meshBuilder'
 import { heightfieldDesc } from '../../src/world/terrain/collider'
 import { packClipmap, SMOOTH_FLAG } from '../../src/world/terrain/clipmapField'
 import { MICRO_FLAG } from '../../src/world/terrain/clipmapMicro'
@@ -172,13 +172,13 @@ it('makes a long avenue in small pieces, so a base made ahead of a driver never 
     // One piece reads the ground for a few metres of the road, not for all 400, and puts together a share of its triangles.
     expect(most).toBeLessThan(asked / 50)
     expect(step.value.triangleCount).toBeGreaterThan(5000)
-    expect(after).toBeGreaterThan(step.value.triangleCount / 1000)
+    expect(after).toBeGreaterThan(step.value.triangleCount / FINISH_PIECE)
     const merging = mergedSolidBufferSteps(step.value)
     let pieces = 0, merged = merging.next()
     for (; !merged.done; pieces++) merged = merging.next()
     merged.value.dispose()
     // Its corners and its faces, each a share at a time.
-    expect(pieces).toBeGreaterThan(2 * step.value.triangleCount / 1000)
+    expect(pieces).toBeGreaterThan(2 * step.value.triangleCount / FINISH_PIECE)
     return
   }
 })

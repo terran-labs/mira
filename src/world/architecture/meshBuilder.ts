@@ -146,7 +146,7 @@ function footingBottomY(
  */
 const DRAWN_SIDE = 15
 /** Triangles the finishing and the merging of a shape take in one piece (#1511). */
-const FINISH_PIECE = 1000
+export const FINISH_PIECE = 1000
 
 class MeshCollector {
   private readonly pos: Record<ArchMaterialRole, number[]> = {
