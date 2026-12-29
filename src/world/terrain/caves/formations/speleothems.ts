@@ -67,7 +67,7 @@ interface Cell {
   passage?: boolean
   fold?: boolean
   neighbour?: boolean
-  priority?: number
+  threshold: number
 }
 
 const ROOF_GAP = 4.2
@@ -114,7 +114,7 @@ function candidateCells(c: CavernPlacement, allBranches: readonly CavernBranch[]
         const overLane = lane < CLEAR_LANE_HALF + 0.9
         if (d > -3 && lane >= CLEAR_LANE_HALF + 1.25) {
           const seed = hash2(i, j, salt ^ 0x6c8e9cf5)
-          feet.push({ x, z, floor, overLane, gallery, seed, rank: fraction(seed, 2) + Math.abs(d + 1.4) * 0.45 })
+          feet.push({ x, z, floor, overLane, gallery, seed, threshold: seed, rank: fraction(seed, 2) + Math.abs(d + 1.4) * 0.45 })
         }
         if (d > -1.8 || c.skylights?.some(sk => (s - sk.s) ** 2 + (t - sk.t) ** 2 <= (sk.radius + 2) ** 2)) continue
         // Give the middle of every vaulted room first pick of the ceiling,
@@ -129,7 +129,7 @@ function candidateCells(c: CavernPlacement, allBranches: readonly CavernBranch[]
         }
         const seed = hash2(i, j, salt ^ 0x51e107a)
         const rank = fraction(seed, 2) - (vault >= 0 ? 1 : 0)
-        roofs.push({ x, z, floor, overLane, gallery, seed, rank, vault, passage })
+        roofs.push({ x, z, floor, overLane, gallery, seed, threshold: seed, rank, vault, passage })
       }
     }
   }
@@ -175,6 +175,13 @@ export function planSpeleothems(c: CavernPlacement, rock: CavernRockMesh, densit
     take(-1, limit)
   }
   reserve(roofs, false, maxStalactites)
+  groupVaults(chosen, vaults)
+  const roofCount = chosen.length
+  reserve(feet, true, maxStalagmites)
+  return attachToRock(rock, chosen, roofCount, density)
+}
+
+function groupVaults(chosen: Cell[], vaults: readonly { radiusLong: number; radiusWide: number }[]) {
   // Give the middle one priority site per two spacing squares. Trade
   // density thresholds with narrow passages, leaving the total unchanged
   // at every density. Only the plan participates, never the rock hits.
@@ -191,15 +198,18 @@ export function planSpeleothems(c: CavernPlacement, rock: CavernRockMesh, densit
       a.neighbour = i > 0 && (a.x - lead.x) ** 2 + (a.z - lead.z) ** 2 < (1.65 * ROOF_GAP) ** 2
       const p = passages[donor]
       if (i < share && p && p.seed < a.seed) {
-        a.priority = p.seed
-        p.priority = a.seed
+        a.threshold = p.seed
+        p.threshold = a.seed
         donor++
+      }
+      // Even at low density the fold appears before its neighbours.
+      if (a.threshold < lead.threshold) {
+        const later = lead.threshold
+        lead.threshold = a.threshold
+        a.threshold = later
       }
     }
   })
-  const roofCount = chosen.length
-  reserve(feet, true, maxStalagmites)
-  return attachToRock(rock, chosen, roofCount, density)
 }
 
 function attachToRock(rock: CavernRockMesh, chosen: Cell[], roofCount: number, density: number): SpeleothemSite[] {
@@ -216,7 +226,7 @@ function attachToRock(rock: CavernRockMesh, chosen: Cell[], roofCount: number, d
   }
   const sites: SpeleothemSite[] = []
   for (const [i, a] of chosen.entries()) {
-    if ((a.priority ?? a.seed) / 0x100000000 >= density) continue
+    if (a.threshold / 0x100000000 >= density) continue
     const up = i >= roofCount
     const { x, z, seed, overLane } = a
     const reach = up ? 3 : 2

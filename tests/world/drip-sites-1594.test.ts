@@ -7,7 +7,8 @@ import { generateTerrain } from '../../src/world/terrain/generate'
 import { sealSeam } from '../../src/world/terrain/sampler'
 import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
 import { buildCavernVolume, nearVoxel } from '../../src/world/terrain/caves/cavernVolume'
-import { chamberCentreS, centreline, toWorld } from '../../src/world/terrain/caves/cavernShape'
+import { chamberCentreS, centreline, toLocal } from '../../src/world/terrain/caves/cavernShape'
+import { caveDripstoneDensity } from '../../src/world/terrain/caves/formations'
 import { planStone } from '../../src/world/terrain/caves/formations/hallStone'
 
 it('keeps the ice hall roof populated and distant drips identical after local rock edits', () => {
@@ -22,10 +23,16 @@ it('keeps the ice hall roof populated and distant drips identical after local ro
   const { rock } = volume
   const original = planStone(data, c, volume, 1).speleothems
   const s = chamberCentreS(c)
-  const centre = toWorld(c, s, centreline(c, s), { x: 0, z: 0 })
   const drips = original.filter(a => a.kind !== 'stalagmite')
-  const radius = 0.55 * Math.min(c.chamberLong, c.chamberWide)
-  expect(drips.filter(a => Math.hypot(a.x + c.centreX - centre.x, a.z + c.centreZ - centre.z) < radius).length).toBeGreaterThan(0)
+  const density = caveDripstoneDensity.def.default
+  const visible = planStone(data, c, volume, density).speleothems
+  const middle = visible.filter(a => {
+    if (a.kind === 'stalagmite') return false
+    const p = toLocal(c, a.x + c.centreX, a.z + c.centreZ, { s: 0, t: 0 })
+    return ((p.s - s) / c.chamberLong) ** 2 + ((p.t - centreline(c, s)) / c.chamberWide) ** 2 < 0.3
+  })
+  expect(middle.some(a => a.kind === 'curtain')).toBe(true)
+  expect(middle.some(a => a.kind === 'stalactite')).toBe(true)
 
   // Excise one patch, add points to a second, then reverse the entire point list.
   const from = drips[0]
@@ -48,4 +55,6 @@ it('keeps the ice hall roof populated and distant drips identical after local ro
   expect(original.filter(far).some(p => p.kind === 'stalagmite')).toBe(true)
   expect(original.filter(far).some(p => p.kind !== 'stalagmite')).toBe(true)
   expect(after.filter(far)).toEqual(original.filter(far))
+  const thinned = planStone(data, c, { ...volume, rock: edited }, density).speleothems
+  expect(thinned.filter(far)).toEqual(visible.filter(far))
 })
