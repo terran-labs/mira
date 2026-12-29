@@ -18,6 +18,12 @@ it('keeps both lanes clear and never closes a stationary hull around a passing v
   try {
     port.update(1199)
     world.step()
+    for (const pad of [...site.pads, site.town]) {
+      const top = at(pad, .5)
+      const hit = world.castRay(new RAPIER.Ray(top, { x: 0, y: -1, z: 0 }), 2, true,
+        RAPIER.QueryFilterFlags.ONLY_FIXED)
+      expect(hit?.timeOfImpact).toBeCloseTo(.5, 2)
+    }
     expect(solid(a, 22)).toBe(false)
     expect(solid(b, 22)).toBe(true)
     expect(solid(site.pads[0], 3)).toBe(true)

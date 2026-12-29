@@ -1,4 +1,5 @@
 import { GROUP_ALL, GROUP_TERRAIN, groups, RAPIER } from '../../core/physics'
+import { PAD_BURY, PAD_DECK, PAD_EDGE, PAD_Y } from './shuttle'
 import { CATCH, STAND } from './flight'
 import { parkedHeight, parkedPad, type SitePoint } from './schedule'
 import { canonical, towers, type PortSite } from './site'
@@ -31,7 +32,16 @@ export function portCollision(world: RAPIER.World, site: PortSite) {
       })
     }
   }
+  // The graded disk is level. One continuous convex surface carries wheels
+  // across the bevel without a lip or cracks between ramp panels.
+  const rim = new Float32Array(32 * 6)
+  for (let i = 0; i < 32; i++) {
+    const a = Math.PI * i / 16
+    const x = Math.sin(a), z = Math.cos(a)
+    rim.set([x * PAD_DECK, 0, z * PAD_DECK, x * PAD_EDGE, -PAD_Y - PAD_BURY, z * PAD_EDGE], i * 6)
+  }
   for (const p of [...site.pads, site.town]) {
+    place(p, D.convexHull(rim)!, 0, 0, 0, true)
     berths.push({
       occupied: clock => parkedPad(clock, site) === p,
       shapes: [place(p, D.cylinder(3, 2.55), 0, 3.85, 0)],

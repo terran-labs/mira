@@ -9,7 +9,12 @@ import { portCollision } from './collision'
 import { batchDistant, details, distanceLevels } from './distance'
 import type { Ground } from './metalwork'
 import { flightAt, hopperAt, PERIOD, portTime } from './schedule'
-import { canonical, type PortSite } from './site'
+import type { HeightSampler } from '../terrain/sampler'
+import type { AlienSkyMesh } from '../sky/AlienSkyMesh'
+import type { SitePoint } from './schedule'
+import { Metalwork } from './metalwork'
+import { landingPad, PAD_Y } from './shuttle'
+import { canonical, portSite, type PortSite } from './site'
 import { buildWatch } from './watch'
 
 export { portSite, type PortSite } from './site'
@@ -100,6 +105,67 @@ export function createSpaceport(game: Pick<Game, 'camera' | 'scene' | 'world'>, 
       collision.dispose()
       effects.dispose()
       levels.dispose()
+    },
+  }
+}
+
+interface PortPlan {
+  port: SitePoint
+  solar: Pick<SitePoint, 'x' | 'z'>
+  townPad: SitePoint
+}
+
+/** Entry point for the Rift traffic owner. Both surveyed pads have ground
+ * elevations. The hopper lands on the upper face of the raised disk. */
+export function makeSpaceport({ game, ground, plan }: {
+  game: Game
+  ground: HeightSampler
+  plan: PortPlan
+}) {
+  const { port, solar, townPad } = plan
+  const { size, seed } = ground.data
+  const yaw = Math.atan2(wrapDelta(solar.x, port.x, size), wrapDelta(solar.z, port.z, size))
+  const landing = { ...townPad, y: townPad.y + PAD_Y }
+  const site = portSite(port, yaw, size, landing, Math.max(port.y, townPad.y) + 115)
+  function height(x: number, z: number) {
+    const p = canonical(site, { x, y: 0, z })
+    return ground.heightAt(p.x, p.z) - port.y
+  }
+  for (const pad of site.pads) {
+    const dx = site.town.x - pad.x, dz = site.town.z - pad.z
+    const n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 4))
+    for (let i = 0; i <= n; i++) {
+      site.cruiseY = Math.max(site.cruiseY, height(pad.x + dx * i / n, pad.z + dz * i / n) + 65)
+    }
+  }
+  const light = new T.Vector3()
+  let sky: AlienSkyMesh | undefined
+  function daylight() {
+    if (sky?.parent !== game.scene) {
+      sky = game.scene.children.find(o => 'sunDirection' in o) as AlienSkyMesh | undefined
+    }
+    const sun = sky?.sunDirection.value
+    return sun ? T.MathUtils.clamp(light.copy(sun).normalize().y * 5, 0, 1) : 1
+  }
+  const runtime = createSpaceport(game, site, seed, height, daylight)
+  const deck = new Metalwork()
+  landingPad(deck, 'middle', () => 0, 0, 0)
+  const pad = deck.mesh('Town landing pad')
+  pad.rotation.y = yaw
+  game.scene.add(pad)
+  const meshes = [...runtime.precompileMeshes(), pad]
+  return {
+    fixedUpdate: (_dt: number) => runtime.fixedUpdate(),
+    draw(dt: number) {
+      const eye = game.camera.position
+      pad.position.set(nearestImage(townPad.x, eye.x, size), townPad.y, nearestImage(townPad.z, eye.z, size))
+      runtime.renderUpdate(dt)
+    },
+    meshes: () => meshes,
+    dispose() {
+      pad.removeFromParent()
+      pad.geometry.dispose()
+      runtime.dispose()
     },
   }
 }
