@@ -1092,8 +1092,8 @@ export class GameAudio implements System {
     this.song?.update(songStage.circles, this.position, hear, now, room, worldVolume.value, transmission, size)
     this.chime?.update(this.position, hear && !this.silenced, now, room, worldVolume.value, transmission, size, this.motion.throttle)
     this.harp?.update(this.position, hear && !this.silenced, now, room, worldVolume.value, transmission, size)
-    const level = hear && !this.silenced ? songVolume.value * worldVolume.value * transmission : 0
-    this.drops?.update(this.position, level, room, size)
+    const level = hear && !this.silenced ? songVolume.value * worldVolume.value : 0
+    this.drops?.update(this.position, level, room, size, transmission)
     this.followFireSong(now, !!this.song?.nearby || !!this.chime?.nearby || !!this.harp?.nearby || !!this.drops?.nearby)
   }
 

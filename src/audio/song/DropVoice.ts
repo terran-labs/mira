@@ -2,9 +2,9 @@ import { nearestImage } from '../../../shared/wrap'
 import { dropStage, duration, rate, strokes } from './sevenDrops'
 import { songLevel } from './SongVoice'
 
-// The study is mastered at -22 LUFS. Match the other world voices
-// through the singer and world controls, including the local air.
-const BASE = 3.55
+// The study is mastered at -22 LUFS. Keep the level heard on the
+// high dune in denser air too, leaving room for both volume sliders.
+const BASE = 1.11
 const CLOSE = 4, RANGE = 80
 
 type Position = { x: number; y: number; z: number }
@@ -53,9 +53,10 @@ export class DropVoice {
     }
   }
 
-  update(listener: Position, level: number, room: number, size: number) {
+  update(listener: Position, level: number, room: number, size: number, transmission = 1) {
     const circle = dropStage.circle
-    if (!circle || !(level > 0) || !Number.isFinite(level + room)) return this.dispose()
+    const voice = Math.min(BASE, 3.55 * transmission) * level
+    if (!circle || !(voice > 0) || !Number.isFinite(voice + room)) return this.dispose()
     const x = size > 0 ? nearestImage(circle.x, listener.x, size) : circle.x
     const z = size > 0 ? nearestImage(circle.z, listener.z, size) : circle.z
     const distance = Math.hypot(x - listener.x, circle.y - listener.y, z - listener.z)
@@ -78,7 +79,7 @@ export class DropVoice {
     const open = dropLevel(distance)
     // The loudest unison peaks at -2.6 dBTP. Leave room before the
     // shared limiter even with both volume controls at maximum.
-    const gain = Math.min(1.2, BASE * level) * open
+    const gain = Math.min(1.2, voice) * open
     const cutoff = ctx.sampleRate * .5
     const hz = Math.min(cutoff, 900 + open * (cutoff - 900))
     if (!this.source) {

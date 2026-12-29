@@ -47,9 +47,9 @@ describe('Seven Drops', () => {
 
   it('joins the playing bar through the world seam, then stops on mute or departure', () => {
     const starts: number[][] = []
-    const param = { value: 0, setTargetAtTime() {} }
+    const param = { value: 0, setTargetAtTime(value: number) { this.value = value } }
     const node = { connect() { return node }, disconnect() {}, stop() {}, start(...args: number[]) { starts.push(args) },
-      gain: param, frequency: param, Q: param }
+      gain: param, frequency: { ...param }, Q: { ...param } }
     const ctx = { currentTime: 4, createGain: () => node, createBiquadFilter: () => node, createBufferSource: () => node, sampleRate: 48000 }
     const voice = new DropVoice(ctx as unknown as AudioContext, node as unknown as AudioNode)
     const here = { x: 511, y: 0, z: 1 }
@@ -57,8 +57,10 @@ describe('Seven Drops', () => {
     try {
       dropStage.circle = { x: -511, y: 0, z: 0, start: 180 }
       Object.assign(voice, { sound: {} })
-      voice.update(here, 1, 191, 1024)
-      voice.update(here, 1, 191, 1024)
+      voice.update(here, .45, 191, 1024)
+      const normal = param.value
+      voice.update(here, .45 * Math.SQRT2, 191, 1024)
+      expect(param.value).toBeGreaterThan(normal)
       expect(starts).toEqual([[4, 11]])
       expect(voice.nearby).toBe(true)
       voice.update(here, 0, 191, 1024)
@@ -69,6 +71,8 @@ describe('Seven Drops', () => {
       Object.assign(voice, { sound: {} })
       voice.update(here, 1, 195, 1024)
       expect(starts[1]).toEqual([4, 15])
+      voice.update(here, 1, 195, 1024, 0)
+      expect(voice.nodeCount).toBe(0)
       dropStage.circle = undefined
       voice.update(here, 1, 196, 1024)
       expect(voice.nodeCount).toBe(0)
