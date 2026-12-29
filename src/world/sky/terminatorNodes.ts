@@ -23,7 +23,7 @@ import { MOON_RISE } from './skyMath'
 import { AMBIENT_HEIGHTS, AMBIENT_SCALE_MAX, LIGHT_KEYS, NEAR_BAND, SUN_SET_HEIGHT, terminatorLive } from './terminator'
 import { landShadeHere, landSkylightHere } from '../weather/terrainShade'
 import { caveInside, caveMinimumRadiance, caveSkySample, keyIsSkyU } from '../terrain/caves/skyAccessNodes'
-import { CAVE_FOG_FAR, CAVE_FOG_NEAR, CAVE_MIN_EDGE } from '../terrain/caves/skyAccessParams'
+import { CAVE_FOG_FAR, CAVE_FOG_NEAR, CAVE_MIN_EDGE, CAVE_SUN_FULL, CAVE_SUN_GONE } from '../terrain/caves/skyAccessParams'
 import { dimGainHere, dimMinimumLight, followsDimLight } from './dimLightNodes'
 import { isSelfLit } from './selfLit'
 
@@ -522,8 +522,10 @@ class TerminatorSunLightNode extends DirectionalLightNode {
     const colour = Fn(() => {
       const out = vec3(plain).toVar()
       If(terminatorOn, () => { out.assign(lightFromSoftNear(terms.z, terms.y)) })
-      // The night's starlight key is sky light: caves darken it with depth (#715). The sun keeps its shadows.
-      return out.mul(mix(float(1), access, keyIsSkyU))
+      // The night's starlight key is sky light: caves darken it with depth (#715). The sun keeps its shadows,
+      // and where this surface takes none, the distance to an opening stands in for them (caveSunShare, #1028).
+      const sun = shadowed ? float(1) : smoothstep(float(CAVE_SUN_GONE), float(CAVE_SUN_FULL), access)
+      return out.mul(mix(sun, access, keyIsSkyU))
     })()
     const dirVar = direction.toVar()
     const onWall = sunOnWall(builder, dirVar)?.toVar() ?? null

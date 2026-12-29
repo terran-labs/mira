@@ -1,18 +1,18 @@
 import * as THREE from 'three/webgpu'
+import { drain, type SliceStep } from '../../../core/sliced'
 import { weatheredGranite, type GraniteForm } from '../../terrain/graniteBoulders/weathered'
-import { drain } from '../../../core/sliced'
 import { perlin, rng, smoothstep } from '../../terrain/noise'
 
 export type Ground = (x: number, z: number) => number
 export type Detail = 0 | 1 | 2
 const turn = Math.PI * 2
 
-export function hearth(seed: number, ground: Ground, detail: Detail, mobile: boolean) {
-  return drain(hearthShapeSteps(seed, ground, detail, mobile))
+export function hearth(...args: Parameters<typeof hearthShapeSteps>): THREE.BufferGeometry {
+  return drain(hearthShapeSteps(...args))
 }
 
 /** One solid draw. A separate stream for each craft keeps the same arrangement across LODs. In pieces, for a fire lit in play (#1477). */
-export function* hearthShapeSteps(seed: number, ground: Ground, detail: Detail, mobile: boolean): Generator<void, THREE.BufferGeometry> {
+export function* hearthShapeSteps(seed: number, ground: Ground, detail: Detail, mobile: boolean): Generator<SliceStep, THREE.BufferGeometry> {
   const positions: number[] = [], colors: number[] = [], heat: number[] = [], indices: number[] = []
   const p = new THREE.Vector3(), color = new THREE.Color()
   const close = detail === 2, fine = close && !mobile
@@ -69,9 +69,9 @@ export function* hearthShapeSteps(seed: number, ground: Ground, detail: Detail, 
       .145 + .105 * ring() + Math.max(0, -z) * .105, .19 + .082 * ring(),
       mid + Math.PI * .5 + (ring() - .5) * .45, .76 + ring() * .52)
     angle += arc
+    yield
   }
 
-  yield
   // The char bed is a low mound with an irregular lip buried in the snow.
   const sides = fine ? 32 : 16
   const layer = (start: number, count: number, inward = false) => {
@@ -99,6 +99,7 @@ export function* hearthShapeSteps(seed: number, ground: Ground, detail: Detail, 
     const a = i * 2.4, r = .13 + bed() * .52, size = .079 + bed() * .079
     stone(i % 4 as GraniteForm, Math.cos(a) * r, Math.sin(a) * r, size, size * .8, size * .76,
       a, .42 + bed() * .83, true)
+    if (i % 8 === 7) yield
   }
   for (const template of templates.values()) template.dispose()
   yield
@@ -135,6 +136,7 @@ export function* hearthShapeSteps(seed: number, ground: Ground, detail: Detail, 
       indices.push(first, first + i, first + i + 1, last, last + i + 1, last + i)
     }
   }
+  yield
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))

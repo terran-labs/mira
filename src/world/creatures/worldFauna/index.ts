@@ -56,6 +56,7 @@ import { SIERRA_DEER_FAMILY, homeIn, identityFaunaFrame, multiLakeFaunaFrame, pa
 import { worldFaunaCover } from './cover'
 import type { Arrival } from '../arrival'
 import { memberOf, type Whereabouts } from '../meet'
+import { planAhead, planned } from '../ahead'
 import { roundsOf, roundThePieces, waysOf, type Way } from '../ways'
 import { GLACIAL_RESIDENTS_RECIPE } from '../glacialFauna'
 export { worldFaunaCover } from './cover'
@@ -347,6 +348,8 @@ export interface WorldFaunaContext {
 export interface WorldFaunaRecipe {
   readonly id: string
   matches(data: Pick<TerrainData, 'settings'>): boolean
+  /** The long part of `create`, done while those it takes the place of still live there (cast.ts). */
+  ahead?(ctx: WorldFaunaContext): Generator<SliceStep, void>
   create(ctx: WorldFaunaContext): Generator<SliceStep, WorldFaunaHandle>
 }
 
@@ -386,8 +389,48 @@ export function createAlpineFauna(...args: AlpineFaunaArgs): WorldFaunaHandle {
 type AlpineFaunaArgs = [game: Game, ground: Ground, water?: Ground, glacialContacts?: boolean,
   clear?: (x: number, z: number, radius: number) => boolean, frame?: FaunaFrame,
   cover?: (x: number, z: number) => number, lakeHabitat?: FreshwaterHabitatAnchors, wrapSize?: number, pieces?: Pieces]
-/** What a player has built, and the ground without it. */
-type Pieces = Pick<WorldFaunaContext, 'data' | 'unbuilt'>
+/** What a player has built, and the ground without it. A family that was planned ahead is known by it too. */
+type Pieces = Pick<WorldFaunaContext, 'data' | 'unbuilt'> & Partial<Pick<WorldFaunaContext, 'sampler'>>
+
+/** The settled lake's level, so that every plan stays relative to it on worlds with raised lakes, and 0 on the older basin worlds. */
+function lakeLevel(frame: FaunaFrame, lakeHabitat?: FreshwaterHabitatAnchors): number {
+  const level = frame.waterY ?? (frame.lake as { waterY?: number }).waterY
+  return lakeHabitat?.waterY !== undefined && Number.isFinite(lakeHabitat.waterY) ? lakeHabitat.waterY
+    : level !== undefined && Number.isFinite(level) ? level : 0
+}
+
+/** Where all of them live and walk, before any body is made. */
+function* valleySteps(land: Ground, clear: Room | undefined, frame: FaunaFrame, cover: ((x: number, z: number) => number) | undefined,
+  lakeHabitat: FreshwaterHabitatAnchors | undefined, wrapSize: number, pieces?: Pieces) {
+  const seed = worldSeed.value, water = lakeLevel(frame, lakeHabitat), pad = padKeepOut(frame), lane = swimHome(land, frame, water)
+  const freshwater = resolveFreshwaterHabitat(land, frame, lane, lakeHabitat, wrapSize), wraps = wrapSize > 0 && Number.isFinite(wrapSize)
+  const from = (a: number, b: number) => wraps ? wrapDelta(a, b, wrapSize) : b - a
+  return { lane, freshwater, ...yield* roundThePieces({
+    data: pieces?.data ?? { size: wrapSize }, clear, unbuilt: pieces?.unbuilt,
+  }, function* ({ clear }, built) {
+    const offPad: Room = (x,z,r) => Math.hypot(from(x,pad.x),from(z,pad.z)) > pad.radius+r && (clear?.(x,z,r) ?? true)
+    const { plan } = yield* housedSteps({ seed, ground: land, water, clear: offPad }, homeIn(frame,SIERRA_DEER_FAMILY), built)
+    yield
+    // The small residents: their own plan, on the same clock and the same rules as the deer.
+    // Each group keeps within a few metres of home, so a group out of range skips its pose work.
+    const smallSpecs = smallGroupsIn(frame), smallPlan: CreaturePlan = { groups: [] }
+    const smallWorld = { seed, ground: land, water, cover, clear: offPad }
+    for (const g of [0, 1]) {
+      const { spec, plan: { groups: [home] } } = yield* housedSteps(smallWorld, smallSpecs[g], built)
+      smallSpecs[g] = spec
+      smallPlan.groups.push(home)
+    }
+    const bankSpace = yield* besideDeer(plan.groups[0], smallSpecs[2], wrapSize)
+    const bank = yield* beaverSteps(smallWorld, smallSpecs[2], bankSpace)
+    smallSpecs[2].home = bank.home
+    smallPlan.groups.push(bank.group)
+    plan.groups[0].tripNeighbours = bank.group
+    // The swimmer's plan: open water round its cove and beaver lodge, on the room clock like everything else.
+    const cove = lane ? yield* beaverSteps({ seed, ground: land, water, clear },
+      swimmingBeaverGroup(lane), besideOtters(freshwater, wrapSize)) : undefined
+    return { plan, smallSpecs, smallPlan, bank, swimPlan: cove && { groups: [cove.group] } }
+  }, ({ plan, smallPlan, swimPlan }) => waysOf(plan, smallPlan, swimPlan)) }
+}
 
 /** `createAlpineFauna`, a piece at a time. Closed early, it takes back the animals it had made. */
 function* alpineFaunaSteps(...args: AlpineFaunaArgs): Generator<SliceStep, WorldFaunaHandle> {
@@ -438,12 +481,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
   const ctx = { mobile, palette, batch, random:randomStream(seed ^ 0x72beaf) }
   const actors: Actor[] = []
   const poses = randomStream(seed ^ 0x7139)
-  // Resolve settled lake elevation first so every land & aquatic creature plan stays surface-relative
-  // on elevated multi-lake worlds (rev >= 2) while keeping 0 on rev 0-1 basin worlds.
-  const frameWaterY = frame.waterY ?? (frame.lake as { waterY?: number }).waterY
-  const lakeWaterY = lakeHabitat?.waterY !== undefined && Number.isFinite(lakeHabitat.waterY)
-    ? lakeHabitat.waterY
-    : (frameWaterY !== undefined && Number.isFinite(frameWaterY) ? frameWaterY : 0)
+  const lakeWaterY = lakeLevel(frame, lakeHabitat)
   // The deer family: one plan for the world, the same in every client, sampled on the room clock.
   const pad = padKeepOut(frame)
   const shadeMaterial = keepsake('shade', () => footShade(mobile))
@@ -460,34 +498,8 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     shadeMaterial.dispose()
     group.clear()
   }
-  const lane = swimHome(land, frame, lakeWaterY)
-  const freshwater = resolveFreshwaterHabitat(land, frame, lane, lakeHabitat, wrapSize)
-  // Where all of them live and walk, before any body is made.
-  const { plan: { plan, smallSpecs, smallPlan, bank, swimPlan }, displaced } = yield* roundThePieces({
-    data: pieces?.data ?? { size: wrapSize }, clear, unbuilt: pieces?.unbuilt,
-  }, function* ({ clear }, built) {
-    const offPad: Room = (x,z,r) => distW(x,z,pad.x,pad.z) > pad.radius+r && (clear?.(x,z,r) ?? true)
-    const { plan } = yield* housedSteps({ seed, ground: land, water: lakeWaterY, clear: offPad }, homeIn(frame,SIERRA_DEER_FAMILY), built)
-    yield
-    // The small residents: their own plan, on the same clock and the same rules as the deer.
-    // Each group keeps within a few metres of home, so a group out of range skips its pose work.
-    const smallSpecs = smallGroupsIn(frame), smallPlan: CreaturePlan = { groups: [] }
-    const smallWorld = { seed, ground: land, water: lakeWaterY, cover, clear: offPad }
-    for (const g of [0, 1]) {
-      const { spec, plan: { groups: [home] } } = yield* housedSteps(smallWorld, smallSpecs[g], built)
-      smallSpecs[g] = spec
-      smallPlan.groups.push(home)
-    }
-    const bankSpace = yield* besideDeer(plan.groups[0], smallSpecs[2], wrapSize)
-    const bank = yield* beaverSteps(smallWorld, smallSpecs[2], bankSpace)
-    smallSpecs[2].home = bank.home
-    smallPlan.groups.push(bank.group)
-    plan.groups[0].tripNeighbours = bank.group
-    // The swimmer's plan: open water round its cove and beaver lodge, on the room clock like everything else.
-    const cove = lane ? yield* beaverSteps({ seed, ground: land, water: lakeWaterY, clear },
-      swimmingBeaverGroup(lane), besideOtters(freshwater, wrapSize)) : undefined
-    return { plan, smallSpecs, smallPlan, bank, swimPlan: cove && { groups: [cove.group] } }
-  }, ({ plan, smallPlan, swimPlan }) => waysOf(plan, smallPlan, swimPlan))
+  const find = () => valleySteps(land, clear, frame, cover, lakeHabitat, wrapSize, pieces)
+  const { lane, freshwater, plan: { plan, smallSpecs, smallPlan, bank, swimPlan }, displaced } = yield* pieces ? planned(pieces, VALLEY, find) : find()
   yield
   const shade = shadeGeometry()
   for (const [i,member] of plan.groups[0].members.entries()) {
@@ -1776,26 +1788,28 @@ export function faunaFrameOf(data: TerrainData, sampler: HeightSampler): FaunaFr
   return usesGlacialBasinPasses(data) ? sierraBasinFrame(data) : multiLakeFaunaFrame(data.made ?? data, madeWorld(sampler))
 }
 
+/** The name their plan is found ahead by. */
+const VALLEY = 'valley'
+
+/** The ground they plan on, the same for the search ahead and for the making. */
+const valleyOf = ({ data, sampler, clear }: WorldFaunaContext) => ({
+  ground: (x: number, z: number) => sampler.heightAt(x, z), clear, frame: faunaFrameOf(data, sampler),
+  cover: usesGlacialBasinPasses(data) ? worldFaunaCover(sampler) : undefined,
+})
+
 /** Alpine valley deer herd & lakeside residents recipe for `createWorldFauna`. */
 export const ALPINE_FAUNA_RECIPE: WorldFaunaRecipe = {
   id: 'alpine-valley-fauna',
   matches: (data) =>
     isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'fauna:alpine-valley-fauna') &&
     (hasAlpineFaunaHabitat(data) || (hasGlacialBasin(data) && alpineRevision(data.settings) >= 2)),
+  *ahead(ctx) {
+    const { ground, clear, frame, cover } = valleyOf(ctx)
+    yield* planAhead(ctx, VALLEY, () => valleySteps(ground, clear, frame, cover, ctx.lakeHabitat, ctx.data.size, ctx))
+  },
   create(ctx) {
-    const basin = usesGlacialBasinPasses(ctx.data)
-    return alpineFaunaSteps(
-      ctx.game,
-      (x, z) => ctx.sampler.heightAt(x, z),
-      ctx.liquidHeightAt,
-      hasGlacialBasin(ctx.data),
-      ctx.clear,
-      faunaFrameOf(ctx.data, ctx.sampler),
-      basin ? worldFaunaCover(ctx.sampler) : undefined,
-      ctx.lakeHabitat,
-      ctx.data.size,
-      ctx,
-    )
+    const { ground, clear, frame, cover } = valleyOf(ctx)
+    return alpineFaunaSteps(ctx.game, ground, ctx.liquidHeightAt, hasGlacialBasin(ctx.data), clear, frame, cover, ctx.lakeHabitat, ctx.data.size, ctx)
   },
 }
 

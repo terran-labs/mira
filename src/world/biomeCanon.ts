@@ -117,6 +117,7 @@ export type FaunaFeatureId =
   | 'fauna:volcanic-cast'
   | 'fauna:fire-glass-birds'
   | 'fauna:desert-flamingos'
+  | 'fauna:dew-carriers'
   | 'fauna:drylands-cast'
   | 'fauna:mire-cast'
   | 'fauna:mire-geckos'
@@ -275,6 +276,7 @@ export const BIOME_CANON: Readonly<Record<RecipeId, BiomeCanonRow>> = {
     ]),
     fauna: set([
       'fauna:desert-flamingos',
+      'fauna:dew-carriers',
       'fauna:drylands-cast',
       'fauna:abyssal-fauna',
       'fauna:whale-sharks',
@@ -1018,6 +1020,7 @@ export function defaultCanonPolicy(
       break
 
     case 'fauna:desert-flamingos':
+    case 'fauna:dew-carriers':
     case 'fauna:mire-cast':
     case 'fauna:mire-geckos':
     case 'fauna:waft':
@@ -1206,6 +1209,7 @@ export const CANON_CAST_FEATURES: Readonly<Record<string, FaunaFeatureId>> = {
   'fire-glass-birds': 'fauna:fire-glass-birds',
   'drylands-cast': 'fauna:drylands-cast',
   'desert-flamingos': 'fauna:desert-flamingos',
+  'dew-carriers': 'fauna:dew-carriers',
   'desert-lizards': 'fauna:drylands-cast',
   'mire-cast': 'fauna:mire-cast',
   manatees: 'fauna:mire-cast',
@@ -1266,6 +1270,7 @@ export const ALL_CANON_FEATURES: readonly BiomeCanonFeatureId[] = [
   'fauna:volcanic-cast',
   'fauna:fire-glass-birds',
   'fauna:desert-flamingos',
+  'fauna:dew-carriers',
   'fauna:drylands-cast',
   'fauna:mire-cast',
   'fauna:mire-geckos',
