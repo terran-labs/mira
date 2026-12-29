@@ -4,7 +4,7 @@
  *
  *   on Nexus: add capture <commit> <name> -- 'node tools/fire-fissure-shots.mjs "$NEXUS_OUT"'
  *   options:  [--seeds=333581,805284,982014] [--sizes=desktop,phone] [--hours=22.97,12] [--poses=owner,far,near,above]
- *             [--set=id:value,...]
+ *             [--set=id:value,...] [--gfx=3]
  *
  * Poses:
  *   owner   seed 333581 only: the Omega at 284.1, 20.0, 28.9 and the camera at 286.5, 21.5, 20.9, as in his report
@@ -44,6 +44,8 @@ const poses = flag('poses', 'owner,lip,foot,cliff,steep,grand,far,near,above').s
 // `--floor=off` draws no fissures at all (the field switch ?fissureFloor=off).
 const floorLook = flag('floor', '')
 const localHours = process.argv.includes('--local')
+// The level a computer draws at: 4 is Cinematic, `--gfx=3` is High. A phone page is always at Medium.
+const desktopLevel = Number(flag('gfx', '4'))
 const overrides = flag('set', '').split(',').filter(Boolean).map((pair) => pair.split(':'))
 await mkdir(out, { recursive: true })
 setTimeout(() => { console.log('fire-fissure-shots: deadline reached, giving up'); process.exit(2) }, 25 * 60 * 1000).unref()
@@ -254,7 +256,7 @@ const browser = await chromium.launch({ channel: 'chrome', headless: true, args:
 const report = []
 try {
   for (const seed of seeds) for (const size of sizes) {
-    const phone = size === 'phone', gfx = phone ? 2 : 4
+    const phone = size === 'phone', gfx = phone ? 2 : desktopLevel
     const page = await browser.newPage(phone
       ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, userAgent: PHONE_AGENT }
       : { viewport: { width: 1432, height: 746 }, deviceScaleFactor: 1 })
