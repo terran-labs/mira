@@ -2223,7 +2223,8 @@ function emitOasisPool(m: MeshCollector, p: OasisPoolSpec, lod: SpaceBaseLod): v
 type LocalGround = (x: number, z: number) => number
 
 /** Optional detailing stays in the caller's bundle and uses the same material batches. */
-export type BaseDetail = (mesh: Pick<MeshCollector, 'addTri' | 'addQuad' | 'addBeam' | 'addTorusRing' | 'addCylinder'>,
+export type BaseDetail = (mesh: Pick<MeshCollector, 'addTri' | 'addQuad' | 'addBeam' | 'addTorusRing' | 'addCylinder'
+  | 'addBox' | 'solid' | 'buildCollider' | 'addFloorCollider'>,
   plan: SpaceBasePlan, lod: SpaceBaseLod) => void
 
 const baseSupports = new WeakMap<SpaceBasePlan, { ground?: LocalGround; choices: readonly number[] }>()
