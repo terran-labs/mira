@@ -1135,6 +1135,22 @@ bundle and a bitmap is a separate request and megabytes on a phone. What the bui
   phone or tablet, whose levels compile two sun cascades (`lavaPackTextures`,
   `src/core/textureBudget.ts`): a device that grants fewer keeps the generated ground there and
   fetches nothing. Every WebGPU device grants 16, so Fire on phones has no texture to spare. The About images load only after a deliberate About entry.
+  What the five new packs cost on a Pixel 11 Pro (#926, 29 December 2026; Chrome, WebGPU, Medium at 0.9
+  scale, 120 blocks of 6 s, with and without by turns inside one load, two loads a world). Graphics time
+  added, as read / worked out at one graphics clock, which is the upper bound:
+
+  | World | Facing its dearest wall | Ordinary view after landing | Graphics clock at the wall |
+  |---|---|---|---|
+  | Tropic | 0.72 / 1.38 ms | -0.13 / 0.02 ms | 7.6 percent faster |
+  | Fire | 0.33 / 1.29 ms | 0.21 / 0.57 ms | 8.8 percent faster |
+  | Mars | 0.28 / 1.05 ms | 0.43 / 0.93 ms | 6.6 percent faster |
+  | Desert | 0.15 / 0.62 ms | 0.40 / 0.53 ms | 4.0 percent faster |
+  | Mire | 0.17 / 0.43 ms | 0.10 / 0.24 ms | 2.7 percent faster |
+
+  60 frames a second held everywhere (slowest block 59.94). A frame over 20 ms fell in 5 of 50 blocks with
+  the photographs and in 14 of 70 without. The faster clock is the price in heat. Three walls lie between
+  1.0 and 1.5 ms at one clock; they were accepted by decision, not by the 1.0 ms limit. One phone was
+  measured, and it says nothing about a weaker one.
 
 No byte or first-frame budget is set beyond these. `tools/startup-profile.mjs` measures where
 the time to the first frame goes (cold runs, empty cache, optional CPU and network throttling):
