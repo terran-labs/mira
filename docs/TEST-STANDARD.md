@@ -134,6 +134,8 @@ the tier still ran `browser-core` itself (median, with the range): the whole pro
 
 ## 4. The limits a run meets
 
+A test sets no timeout of its own below the ordinary 60 seconds.
+
 Generated from `vite.config.ts` and `tools/release-tiers.mjs`.
 
 <!-- generated:testLimits -->

@@ -303,7 +303,7 @@ it.each([canonicalSeed('archipelago'), 7, 1009])('shows the sea to whoever lands
     return seaFromChaseCamera((u, v) => sampler.heightAt(u, v), x, z, floor, carDx, carDz, 0, bend, false, undefined, -Math.sin(a), -Math.cos(a))?.shown ?? 0
   })
   expect(turns.reduce((sum, shown) => sum + shown, 0) / turns.length, 'degrees of sea ahead from chase camera').toBeGreaterThan(1.6)
-}, 15000)
+})
 
 /** The foot of the ramp a landing stands before, in the world, and the way there. */
 function rampAhead(site: NonNullable<ReturnType<typeof generateTerrain>['spaceBases']>[number]) {
