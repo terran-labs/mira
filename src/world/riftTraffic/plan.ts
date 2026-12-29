@@ -117,12 +117,37 @@ function grade(data: TerrainData, ground: HeightSampler, path: Point[], protect:
   for(let i=0;i<heights.length;i++) {
     if(roadDist[i]>=64) continue
     const x=i%data.resolution*data.cell-data.size/2, z=Math.floor(i/data.resolution)*data.cell-data.size/2
-    if(protect(x,z)) continue
-    data.heights[i]=heights[i]
-    data.roadDist[i]=Math.min(data.roadDist[i],roadDist[i])
+    if(protect(x,z)) {
+      heights[i]=data.heights[i]
+      roadDist[i]=64
+    }
   }
+  // A protected patch can leave a step beside a bend. Check both wheel
+  // tracks against the finished collider before committing any changes.
+  const staged={...data,heights,roadDist}
+  sealSeam(staged)
+  const check=new HeightSampler(staged)
+  for(let i=1;i<points.length;i++) {
+    const a=points[i-1],b=points[i],len=distance(a,b)
+    if(len<.01) return false
+    const dx=(b.x-a.x)/len,dz=(b.z-a.z)/len
+    const steps=Math.ceil(len/2),step=len/steps
+    for(const side of [-1,0,1]){
+      let x=a.x-side*dz,z=a.z+side*dx,y=check.heightAt(x,z)
+      for(let j=0;j<steps;j++){
+        x+=dx*step
+        z+=dz*step
+        const next=check.heightAt(x,z)
+        if(Math.abs(next-y)>step*(MAX_GRADE+.001))return false
+        y=next
+      }
+    }
+  }
+  data.heights.set(heights)
+  for(let i=0;i<heights.length;i++)if(roadDist[i]<64)data.roadDist[i]=Math.min(data.roadDist[i],roadDist[i])
   data.roads.push(...roads)
   sealSeam(data)
+  return true
 }
 
 /** Run only in the terrain worker after the arrival, cave roofs and pads
@@ -150,13 +175,13 @@ export function planTraffic(data: TerrainData, sea: number): TrafficPlan | undef
   // Leave room for simultaneous arrivals. The road passes the group
   // beyond its seats, never between two of them.
   const dx=-Math.sin(start.heading),dz=-Math.cos(start.heading)
-  for (const ahead of [56,72,40,-48]) {
+  for (const ahead of [56,72,40,-48,88,104,-72]) {
     const meet=canonical(offset(start,dx,dz,ahead,0),size)
     if (!clear(meet.x,meet.z,8)) continue
     const line=routes(ground,meet,targets.town,targets.port,clear)
     if (!line) continue
     const route=circuit(line)
-    grade(data,ground,route.points,(x,z)=>occupied(x,z,6)||blocked(x,z,1))
+    if(!grade(data,ground,route.points,(x,z)=>occupied(x,z,6)||blocked(x,z,1)))continue
     return {...targets,solar:canonical(route.solar,size),points:route.points,portStop:route.port,townStop:route.town,rocks}
   }
 }
