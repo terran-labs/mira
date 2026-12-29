@@ -2969,7 +2969,7 @@ export class Galaxy {
   private reliefCloseIndex = -1
   private reliefFrame: ReliefFrame = NO_RELIEF
   /** The job the worker is painting now (shifted off the queue), so a request for it is not queued again. */
-  private paintingJob?: { key: string; relief: boolean }
+  private paintingJob?: Galaxy['queue'][number]
   /** Maps whose worker reply came without usable relief though it was asked for: never asked again. */
   private readonly reliefRefused = new Set<string>()
   /** Which small map each texture array layer holds, and which map the close texture holds. */
@@ -2985,7 +2985,7 @@ export class Galaxy {
   private target2: WebGLTexture | null = null
   private close: WebGLTexture | null = null
   private worker: Worker | null = null
-  private readonly queue: { key: string; worldId: string; id: string; seed: number; width: number; height: number; overrides?: Record<string, ParamValue>; relief?: boolean }[] = []
+  private readonly queue: { key: string; worldId: string; id: string; seed: number; width: number; height: number; overrides?: Record<string, ParamValue>; relief?: boolean; site?: [number, number, number] }[] = []
   private painting = false
   private frame = 0
   private last = 0
@@ -3241,7 +3241,7 @@ export class Galaxy {
     this.syncPresence()
     // Each showing of the lobby fades the logo in afresh (a context restore, below, does not),
     // and counts as handling the view, so the resting tilt waits its few seconds again.
-    if (!value) { this.releaseRevealHold(); this.release(); return }
+    if (!value) { this.releaseRevealHold(); this.release(); this.mapsFor = undefined; return }
     this.logoSeen = false; this.handled = performance.now()
     // The time in play is not lobby time: the orbits carry on from where they were left.
     this.present.resume(performance.now())
@@ -3479,11 +3479,14 @@ export class Galaxy {
   /** For tests: true while returnHome's ease runs. */
   get returningHome(): boolean { return this.returnTo !== null && !this.returnTo.framing }
   home(fadeDive = false): void { this.handled = performance.now(); this.wake = 2; this.chosen = -1
+    this.drawAgain()
     this.finishDivePresentation(false)
     this.finishAscend()
     // Back in the lobby with the name gone (a choice cancelled, or the reverse flight out of a
     // world landing, perf/smooth-entry's ascend): it kindles again, once, from here.
     if (this.leaving !== null && !this.reduced?.matches) this.returning = this.present.now
+    // A dive that ends in the lobby after all.
+    if (this.diving) this.resumeMaps()
     const keepDive = fadeDive && !this.reduced?.matches && this.dive > 0
     this.leaving = null; this.arriving = 0; this.arrived = false; this.diving = false; if (!keepDive) { this.dive = 0; this.diveLook = null }; this.flight = undefined; this.flightDone = false; this.blur = 0
     if (this.away) this.startReturn() }
@@ -3506,6 +3509,7 @@ export class Galaxy {
   }
   /** True after the full atmospheric frame has had a chance to paint. A cancelled flight never grants entry. */
   descend(id: string, quick = false): Promise<boolean> {
+    this.drawAgain()
     this.finishDivePresentation(false)
     const targetWorld = this.options.worlds.find(w => w.id === id)
     if (!this.active || !this.live || !targetWorld) return Promise.resolve(false)
@@ -3514,11 +3518,34 @@ export class Galaxy {
     this.returnTo = null; this.pendingEase = undefined; this.selectionPose = undefined
     this.diveLook = this.lookOf(targetWorld)
     this.choose(id); this.arrived = true; this.diving = true; this.wake = 2; this.away = true
+    this.stopMaps(id)
     // One timed path from wherever the view is now, so a slow frame never makes it lurch:
     // across the system to the world, round to its lit side, and down into its air.
     this.flightDone = false
     this.flight = { start: this.present.now, duration: quick ? 1700 : 2400, from: [...this.target], reach: this.reach, yaw: this.yaw, pitch: this.pitch, last: this.reach, at: this.present.now }
     return new Promise(resolve => { this.divePresentation = { resolve } })
+  }
+  /** Faded out over the game, by the shell: nothing of the galaxy is on screen until home() or the next flight. */
+  private unseen = false
+  /** Whether a frame drawn now could be seen. */
+  private get drawn(): boolean { return this.active && !document.hidden && !this.unseen }
+  /**
+   * The shell has faded the galaxy out completely over the world it flew down to (Shell.descent). It
+   * stays whole, ready for home() if the fall is interrupted, but it is no longer drawn: it used to be
+   * drawn unseen until the player had the controls (#904).
+   */
+  restUnseen(): void {
+    if (!this.active || !this.diving) return
+    this.unseen = true
+    cancelAnimationFrame(this.frame)
+  }
+  /** Back on the next frame, from now: the clocks do not make up the time it was not drawn. */
+  private drawAgain(): void {
+    if (!this.unseen) return
+    this.unseen = false; this.last = -Infinity
+    this.present.resume(performance.now())
+    // Not at once: the caller is still setting the view that frame shows. Hidden, the page draws on return.
+    if (this.drawn) { cancelAnimationFrame(this.frame); this.frame = requestAnimationFrame(this.loop) }
   }
   /** A skip still draws the last frame before the shell can prepare the world. */
   skipDescent(): void {
@@ -3529,6 +3556,8 @@ export class Galaxy {
     const presentation = this.divePresentation
     if (!presentation) return
     this.divePresentation = undefined
+    // Under the cover nothing of the lobby is seen: the last map ends too, and the world is prepared alone.
+    if (covered) this.stopMaps()
     if (presentation.frame !== undefined) cancelAnimationFrame(presentation.frame)
     presentation.resolve(covered)
   }
@@ -3557,6 +3586,7 @@ export class Galaxy {
    * to the whole view at the resting tilt, and lets go there. `done` resolves when it has.
    */
   ascend(id: string, quick = false, look?: Pick<LobbyLook, 'air' | 'airDepth'>): { launch(): void; done: Promise<void> } {
+    this.drawAgain()
     this.finishDivePresentation(false)
     this.finishAscend()
     const index = this.options.worlds.findIndex(world => world.id === id)
@@ -3895,6 +3925,30 @@ export class Galaxy {
     this.array = this.close = null; this.paintingJob = undefined; this.reliefArray = this.reliefClose = null; this.reliefLayers = []; this.reliefCloseKey = undefined; this.reliefCloseIndex = -1; this.reliefFrame = NO_RELIEF; this.fbo = null; this.target2 = null; this.target2Size = ''; this.program = null; this.blurProgram = null; this.vao = null
     gl?.getExtension('WEBGL_lose_context')?.loseContext(); this.gl = null; this.canvas.remove(); this.pointers.clear(); this.drag = null
   }
+  /** Whose maps may be painted: every world's (undefined), one world's, or none (null). */
+  private mapsFor?: string | null
+  /**
+   * A world is being entered, so nobody sees the other planets until the lobby is back. A map costs a terrain of
+   * its own and, for a rolled seed, a whole world more to find its landing: on a phone that ran beside the entry
+   * and made all of it slower (#1477). The painter's worker hears nothing in the middle of a map, so it is ended,
+   * and the map it was at goes back to the front of the queue. `keep`: the planet a dive flies to. It is on screen
+   * until the cover, and the dive takes its aim from its map.
+   */
+  stopMaps(keep: string | null = null): void {
+    this.mapsFor = keep
+    const job = this.paintingJob
+    if (this.painting && job && job.worldId !== keep) {
+      this.worker?.terminate(); this.worker = null; this.painting = false; this.paintingJob = undefined
+      // It may already wait there a second time, asked again with relief.
+      if (!this.queue.some(waiting => waiting.key === job.key)) this.queue.unshift(job)
+    }
+    this.next()
+  }
+  /** The lobby stays, or is back: paint what is still missing. Harmless when nothing was stopped. */
+  resumeMaps(): void {
+    this.mapsFor = undefined
+    if (this.active) this.next()
+  }
   /** Each world's small map, painted off the main thread, one after another. */
   private paintMaps(): void {
     for (const world of this.options.worlds.slice(0, MAX)) if (!world.forming) this.request(world, SMALL)
@@ -3914,13 +3968,16 @@ export class Galaxy {
     if (painting && painting.key === key && (painting.relief || !relief)) return
     const queued = this.queue.find(job => job.key === key)
     if (queued) { if (relief) queued.relief = true; return }
-    const job = { kind: 'planetMap' as const, key, worldId: world.id, id: world.recipe ?? world.id, seed: world.seed, width: size[0], height: size[1], overrides: world.overrides, relief }
+    // The landing its other map already carries, so that a rolled world is not generated once more to find it.
+    const site = this.maps.get(this.mapKey(world, size === SMALL ? CLOSE : SMALL))?.site
+    const job = { kind: 'planetMap' as const, key, worldId: world.id, id: world.recipe ?? world.id, seed: world.seed, width: size[0], height: size[1], overrides: world.overrides, relief, ...(site ? { site } : {}) }
     if (first) this.queue.unshift(job); else this.queue.push(job)
     this.next()
   }
   private next(): void {
     if (this.painting || typeof Worker !== 'function') return
-    const job = this.queue.shift()
+    const at = this.mapsFor === undefined ? 0 : this.queue.findIndex(job => job.worldId === this.mapsFor)
+    const job = at < 0 ? undefined : this.queue.splice(at, 1)[0]
     if (!job) { this.worker?.terminate(); this.worker = null; return }
     try {
       if (!this.worker) {
@@ -3954,7 +4011,7 @@ export class Galaxy {
         }
         worker.onerror = () => { if (this.worker !== worker) return; worker.terminate(); this.worker = null; this.painting = false; this.paintingJob = undefined; this.queue.length = 0 }
       }
-      this.painting = true; this.paintingJob = { key: job.key, relief: !!job.relief }; this.worker.postMessage(job)
+      this.painting = true; this.paintingJob = job; this.worker.postMessage(job)
     } catch { this.worker = null; this.painting = false; this.paintingJob = undefined }
   }
   /** Upload what has been painted: small maps into their layers, the chosen world's close map. */
@@ -4381,7 +4438,7 @@ export class Galaxy {
   /** One animation frame; `force` draws it even inside the frame budget (a resize, see the constructor). */
   private loop = (now: number, force = false, snapBannerFit = false): void => {
     this.syncPresence()
-    if (!this.active || document.hidden) return
+    if (!this.drawn) return
     this.frame = requestAnimationFrame(this.loop)
     const policy = this.options.quality?.()
     if (policy) setQualityFloor(policy.ladderFloor)

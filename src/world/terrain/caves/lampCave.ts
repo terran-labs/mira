@@ -9,7 +9,7 @@
  * floor, how much of the light gets there, and where the mouth is cut out of the hill. Both change
  * smoothly as a lamp drives through the mouth, so nothing jumps there.
  *
- * Caverns whose floor is the height grid itself (sea caves, spring outlets, magma chambers) have one
+ * Caverns whose floor is the height grid itself (sea caves, magma chambers) have one
  * ground and need none of this. Plain numbers, no renderer; a query allocates nothing.
  */
 import { wrapDelta } from '../../../../shared/wrap'

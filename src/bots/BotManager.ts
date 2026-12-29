@@ -2,13 +2,16 @@ import { MAX_WORLD_VEHICLES, params, worldSeed } from '../../shared/params'
 import { uniqueBotName } from '../ui/data/names'
 import { attachVehicleEffects } from '../vehicles/effects'
 import { Vector3, type Mesh, type Object3D } from 'three/webgpu'
+import { vehiclePartsWait } from '../core/lateVehicleParts'
 import { longFrames } from '../core/longFrames'
+import { settleAfterReshape } from '../core/worldEntry'
 import type { CoveredWarm, Game, System } from '../core/Game'
 import { qualityBudget } from '../core/quality'
 import { canonicalVehicleKind, type VehicleKind } from '../vehicles'
 import { swapPlacement } from '../vehicles/swap'
 import { VehicleHidden, type Vehicle } from '../vehicles/Vehicle'
 import { RoundCull } from '../vehicles/roundCull'
+import { settled } from '../vehicles/unseenBody'
 import { BotBrain, isSafeGround, type BotMatch, type BotTerrain } from './BotBrain'
 import { BotRenderWarm } from './BotRenderWarm'
 import { botCount, botsKeepCount, botsSpawnNearPlayer, fleet, spawnRadius } from './params'
@@ -16,8 +19,7 @@ import { flatDistXZ, HUMAN_CLEAR_RADIUS, resolveMaterializationSpot, SPAWN_CLEAR
 import { Daydream } from './Daydream'
 import { Mind } from './mind/Mind'
 import { createPilot } from './pilot'
-import { createNavigator, pointsOfInterest, type PointOfInterest } from './nav'
-import type { Navigator } from './pilot/types'
+import { createNavigator, pointsOfInterest, type PointOfInterest, type GridNavigator } from './nav'
 import type { BotGearHooks } from './gear'
 import { BotRaces, type BotRaceHooks } from './races'
 import type { RaceState } from '../../shared/protocol'
@@ -252,7 +254,7 @@ export class BotManager implements System {
     this.raceUnderway = state?.phase === 'countdown' || state?.phase === 'running'
     this.races.apply(state)
   }
-  readonly navigator: Navigator & { dispose?(): void }
+  readonly navigator: GridNavigator
   /** Places worth driving to, found once per world and shared by every mind. */
   private sights: PointOfInterest[] | null = null
   private readonly places = () => this.sights ??= pointsOfInterest(this.terrain)
@@ -266,9 +268,16 @@ export class BotManager implements System {
     // Owned here so the composition root needs no extra wiring: this manager already holds
     // the player, the terrain and every vehicle a daydreaming driver might tail.
     // One route planner per terrain, shared by every mind: its caches are megabytes.
-    this.navigator = createNavigator(terrain)
+    this.navigator = createNavigator(terrain, { sliced: this.paced })
     this.races = new BotRaces(terrain, this.navigator, this.places)
     this.offWorld = terrain.onRegenerate?.(() => {
+      // A reshape (#542) edits the ground of the same world: the bots stay, each where it is.
+      // Ground that rose through one lifts it clear, as for the player (settleAfterReshape).
+      if (terrain.regeneratedByReshape?.()) {
+        this.sights = null
+        for (const bot of this.bots) settleAfterReshape(bot, terrain)
+        return
+      }
       this.sights = null; this.races.cancel('world-changed')
       // A new world: the bots of the old one go (the world is rebuilt under cover), and the
       // new world's arrive one at a time near the player once they can drive.
@@ -1015,6 +1024,12 @@ export class BotManager implements System {
    */
   private async arrive(index: number): Promise<boolean> {
     if (this.bots.length >= this.roomBotCap) return false
+    // In the first second of a visit its kind's own shaders may still be on their way (gfx.lateShaders, #1477): never in parts.
+    const parts = vehiclePartsWait(this.kindFor(index)), world = this.world
+    if (parts) {
+      await settled(parts)
+      if (this.disposed || this.world !== world || this.bots.length !== index || index >= this.roomBotCap) return false
+    }
     const built = this.build(index)
     if (!built) return false
     this.enter(built.bot, built.place, index)
@@ -1032,6 +1047,7 @@ export class BotManager implements System {
   /** Reconcile outside the physics iterator so removing bots cannot skip another body's step. */
   update(dt = 0) {
     if (this.disposed) return
+    this.navigator.advanceRoutes()
     this.daydream.update(dt)
     if (this.remote || this.suspendDiagnosticPacing) return
     // The host's count is an upper bound; the level's budget and what this device was measured

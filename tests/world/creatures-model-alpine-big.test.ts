@@ -14,7 +14,9 @@ const seeds = [373048,1,4242,90210]
 class Sample extends FaunaBatch {
   readonly pieces: Parameters<FaunaBatch['add']>[] = []
   override add(...part: Parameters<FaunaBatch['add']>) {
-    this.pieces.push(part)
+    // A list of its own: the batch empties the one it was given once the parts are merged.
+    const [anchor, glossy, levels, bend] = part
+    this.pieces.push([anchor, glossy, levels.slice(), bend])
     super.add(...part)
   }
 }

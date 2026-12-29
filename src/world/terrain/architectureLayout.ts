@@ -20,7 +20,7 @@ import { PALETTES } from './palettes'
 import { isLegacyAlpineSave } from './alpineValley'
 import { nearCavern } from './caves/cavernLayout'
 import { DiscGrid } from './discGrid'
-import { spaceBaseDiscs } from '../architecture/baseFootprint'
+import { spaceBaseDiscs, spaceBaseRoadClear } from '../architecture/baseFootprint'
 import { finalizeRoads, recordBaselineTerrain, type Road, type RoadPoint } from './roads'
 import { HeightSampler } from './sampler'
 
@@ -1020,13 +1020,7 @@ function rampLandmarkTest(data: TerrainData): (x: number, z: number) => boolean 
   const grid = new DiscGrid<{ x: number; z: number; r2: number; cavity: boolean }>(size)
   const keepOut = (x: number, z: number, r: number, cavity = false) => grid.add(x, z, r, { x, z, r2: r * r, cavity })
 
-  for (const sb of data.spaceBases ?? []) {
-    for (const d of spaceBaseDiscs(sb)) keepOut(d.x, d.z, d.r + reach + 14)
-    if (sb.featured) {
-      keepOut(sb.featured.x, sb.featured.z, 32 + reach)
-      for (const sp of sb.featured.spots) keepOut(sp.x, sp.z, 28 + reach)
-    }
-  }
+  for (const sb of data.spaceBases ?? []) for (const d of spaceBaseRoadClear(sb, reach)) keepOut(d.x, d.z, d.r)
   for (const c of data.caverns ?? []) {
     const yeti = c.yetiSanctuary
     keepOut(c.centreX, c.centreZ, c.clearRadius + reach + (yeti ? 36 : 20), !yeti)
@@ -1180,7 +1174,7 @@ function planRampConnector(
       if (x < b.minX - lim || x > b.maxX + lim || z < b.minZ - lim || z > b.maxZ + lim) return false
       return withinPolyline(r.points, false, x, z, lim)
     })) return false
-    // Keep well clear of spring caves so cavernPass can carve spring-outlet caves cleanly.
+    // Keep well clear of the springs' hollows.
     for (let ci = 0; ci < caves.length; ci++) {
       const c = caves[ci]
       const lim = c.clearRadius + reach + 20

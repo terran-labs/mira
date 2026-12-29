@@ -394,7 +394,7 @@ const D = 0.7071067811865476
 const DIRS = [[1, 0], [D, D], [0, 1], [-D, D], [-1, 0], [-D, -D], [0, -1], [D, -D]] as const
 
 /** True if open liquid (ground below the sea surface) is within `r` metres. */
-function nearSea(s: HeightSampler, x: number, z: number, r: number, threshold = 0.5): boolean {
+export function nearSea(s: HeightSampler, x: number, z: number, r: number, threshold = 0.5): boolean {
   const halfR = r * 0.5
   for (let i = 0; i < DIRS.length; i++) {
     const dir = DIRS[i], dx = dir[0], dz = dir[1]
@@ -434,15 +434,23 @@ export function onCliffFace(heightAt: (x: number, z: number) => number, x: numbe
 /** Distance from (x, z) to the nearest lava river edge, or Infinity if none is near. */
 export function riverEdgeDistance(data: TerrainData, x: number, z: number, within: number): number {
   let best = Infinity
-  const rivers = data.lava.rivers
+  const rivers = data.lava.rivers, size = data.size, half = size / 2
   for (let i = 0; i < rivers.length; i++) {
     const r = rivers[i]
-    const b = r.bounds
-    if (x < b.minX - within || x > b.maxX + within || z < b.minZ - within || z > b.maxZ + within) continue
-    const halfW = r.width * 0.5
-    const cap = (best < within ? best : within) + halfW
-    const d = distanceToPolylineCapped(r.points, false, x, z, cap) - halfW
-    if (d < best) best = d
+    const b = r.bounds, halfW = r.width * 0.5
+    // The box holds the river's middle line, so its outermost bend reaches half a width past it, and a drawn river may
+    // run on past the tile's edge, where it is asked one tile over, as its water is (lavaSurfaceAt) (#542). The world's
+    // own rivers are asked as they always were: a tree that answer let grow stays in the worlds people already have.
+    const reach = r.player ? within + halfW : within
+    const overX = r.player && (b.minX - reach < -half || b.maxX + reach > half) ? 1 : 0
+    const overZ = r.player && (b.minZ - reach < -half || b.maxZ + reach > half) ? 1 : 0
+    for (let ix = -overX; ix <= overX; ix++) for (let iz = -overZ; iz <= overZ; iz++) {
+      const px = x + ix * size, pz = z + iz * size
+      if (px < b.minX - reach || px > b.maxX + reach || pz < b.minZ - reach || pz > b.maxZ + reach) continue
+      const cap = (best < within ? best : within) + halfW
+      const d = distanceToPolylineCapped(r.points, false, px, pz, cap) - halfW
+      if (d < best) best = d
+    }
   }
   return best
 }
@@ -1533,6 +1541,12 @@ export const forestPass = {
     const keptSlots = new Uint16Array(out.length / TREE_STRIDE)
     for (let i = 0, at = 0; at < out.length; i++, at += TREE_STRIDE) {
       if (onCliffFace(groundAt, out[at], out[at + 1], out[at + 2])) continue
+      // The original planting ground predates the shelves. Cull on the finished map after
+      // assigning slots so trees elsewhere keep their position and species.
+      if (target.graniteShelfClear) {
+        const i = Math.round((out[at] + half) * invCell), j = Math.round((out[at + 2] + half) * invCell)
+        if (target.graniteShelfClear[j * target.resolution + i]) continue
+      }
       if (finished) {
         const x = out[at], z = out[at + 2], scale = out[at + 3], sp = out[at + 4]
         if (nearCavern(target, planned[at], planned[at + 2], CAVERN_REACH)) continue

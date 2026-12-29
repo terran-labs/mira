@@ -33,7 +33,7 @@ import type { GroundReading } from './clipmapField'
 import { acrossWind, sastrugi } from './sastrugi'
 import { setSnowIndentWorldSize, snowIndentSlopeNode } from './snowIndents'
 import { applyFireHistory } from './fireHistoryShading'
-import { exposedGlass, volcanicRifts } from './volcanicRifts'
+import { exposedGlass, openGlassLighting, volcanicRifts } from './volcanicRifts'
 import { PAD_SURFACE_RADIUS, ROAD_WIDTH } from './roadConstants'
 import { PLANET_ROAD_SURFACES, rasterCauseway, roadSurfacePaletteFor, volcanicMasonry } from './routeSurface'
 import type { Road } from './roads'
@@ -72,7 +72,7 @@ import {
   BUTTRESS_HEIGHT, CRAG_FREQUENCY, CRAG_HEIGHT, MACRO_FADE, MACRO_FROM, MACRO_FULL, MACRO_GAIN, MACRO_TO, SPECULAR_AA_CAP, SPECULAR_AA_GAIN,
   STRATA_BIG, STRATA_FREQUENCY, STRATA_HEIGHT, STRATA_MID, STRATA_RATE,
 } from './macroRelief'
-import { caveAccessAt, daylightAt } from '../sky/terminatorNodes'
+import { caveAccessAt, daylightAt, setSunWall } from '../sky/terminatorNodes'
 import { caveInside, caveMinimumRadiance, setTerrainSkyHeight } from './caves/skyAccessNodes'
 import { graniteSurfaceNodes, outdoorMinimum } from './alpineCliffs/surface'
 import { SNOW_SHARE, SNOW_TINT, subsurfaceU, WET_FEATHER, WET_FULL_SHARE, WET_GAIN, WET_POWER, WET_REACH, WET_REACH_LEAST, WET_ROUGHNESS, WET_UNDER_FROM, WET_UNDER_GONE, useSubsurfaceLighting, wetShoresActive, wetShoresSetting } from './surfaceLook'
@@ -2627,11 +2627,15 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           // for nothing would put a step, drawn as a row of dots, along every parting between the two.
           if (foot) nose = mix(float(0.4).sub(edge.mul(stateIn.w).mul(0.4)), nose, bedFade)
           if (jointIn && foot) nose = nose.sub(jointIn.mul(0.6).mul(invHermite(foot, JOINT_PIXELS.cut, 1 / (JOINT_PIXELS.dark - JOINT_PIXELS.cut))))
+          // What is left still dips at every open parting, and glass mirrors that groove as a string of beads. There the
+          // whole relief leaves for one flat height, by a measure all beds share, so no step stands between two of them.
+          const whole: GroundNode = foot && glassWorld() ? invHermite(foot.div(bedWidth), 0.045, 1 / 0.1).toVar() : float(1)
+          if (foot && glassWorld()) nose = mix(float(0.4), nose, whole)
           // On gentler slopes where hard beds protrude as ribs (bedIn.z > rockBase), bedIn.z jumps across bed
           // boundaries from hard to soft beds. Keep the non-zero healed plateau on continuous rockBase only, while
           // the rib-only relief returns to 0 at x = +-1 so dFdx/dFdy never sees a step across a healed parting (#898).
           const ribExtra = bedIn.z.sub(rockBase).max(0)
-          out.assign(nose.mul(rockBase).add(ribNose.mul(ribExtra)).mul(NOSE_HEIGHT).mul(bedWidth).mul(bedIn.y))
+          out.assign(nose.mul(rockBase).add(ribNose.mul(whole).mul(ribExtra)).mul(NOSE_HEIGHT).mul(bedWidth).mul(bedIn.y))
         } else {
           out.assign(nose.mul(NOSE_HEIGHT).mul(bedWidth).mul(bedIn.y).mul(bedIn.z))
         }
@@ -2851,10 +2855,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const obsCliffRaw = mix(color(KALRAITH_OBSIDIAN_COLORS.rockDark), color(KALRAITH_OBSIDIAN_COLORS.rockLight), shadeT)
       // Deepen sheared vertical obsidian cleavage faces and pick out crisp fracture bands (#690).
       // With the bed breakup (#898) a band is one of the beds and ends with it: a massive bed pale, a run of thin ones
-      // deep. Without it the bands are an even wave of height, 11 m apart, right round a headland.
+      // deep. Without it the bands are an even wave of height, 11 m apart, right round a headland: at a third of their
+      // strength they are a hint of layers, at full strength a hill of stripes (#898).
       const facetBand: GroundNode = bedTone
         ? smoothstep(0.1, 0.5, bedTone).mul(cliff)
-        : smoothstep(0.58, 0.90, sin(y.mul(0.55).add(big.mul(4.5)).add(mid.mul(2.4))).mul(0.5).add(0.5)).mul(cliff)
+        : smoothstep(0.58, 0.90, sin(y.mul(0.55).add(big.mul(4.5)).add(mid.mul(2.4))).mul(0.5).add(0.5)).mul(cliff).mul(0.35)
       const deep: GroundNode = bedTone ? smoothstep(0.1, 0.5, bedTone.negate()).mul(0.4).add(0.38) : float(0.38)
       const obsCliffDeep = mix(obsCliffRaw, color(KALRAITH_OBSIDIAN_COLORS.facetDeep), cliff.mul(deep))
       const obsCliff = mix(obsCliffDeep, color(KALRAITH_OBSIDIAN_COLORS.facetEdge), facetBand.mul(0.50))
@@ -3372,13 +3377,19 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   // or Mobile Cinematic/Ultra; snowless worlds and Mobile <= High keep standard PhysicalLightingModel
   // (retaining bright snow albedo + blue shadow tint via curSnowShadowAmt).
   const useSnowSss = () => biomeSnow && !leanMobile
+  // The land's own smooth normal, before any relief: what the headlights (#1278) and the sun (#1489) ask first.
+  const baseHeadlightNormal: GroundNode = clipmap?.viewNormal ?? normalViewGeometry
   const applyLightingModel = () => {
     if (useSnowSss()) {
-      useSubsurfaceLighting(material, base.snow.mul(float(1).sub(curRoadPad.paved)).mul(SNOW_SHARE), SNOW_TINT, true)
+      const snow = base.snow.mul(float(1).sub(curRoadPad.paved))
+      useSubsurfaceLighting(material, snow.mul(SNOW_SHARE), SNOW_TINT, true)
+      setSunWall(material, { normal: baseHeadlightNormal, keeps: snow })
     } else {
       const glowing = rich && curGlacial && !leanMobile
+      setSunWall(material, { normal: baseHeadlightNormal, keeps: glowing ? curGlacial!.held : null })
       material.setupLightingModel = rich && curGlacial
         ? curGlacial.setupLightingModel
+        : biomeKalraith || biomeSeam ? openGlassLighting(vec3(surfaceNormal).y, curKalraithObs, curRoadPad.paved)
         : THREE.MeshStandardNodeMaterial.prototype.setupLightingModel
       const lit = material as unknown as { __miraSubsurface?: { grazing: boolean; active: GroundNode } }
       if (glowing) lit.__miraSubsurface = { grazing: true, active: subsurfaceU }
@@ -3460,7 +3471,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   material.userData.ownNightMinimum = true
   // Expose the unperturbed geometric normal so grazing vehicle headlights blend cleanly without
   // screen-space bump-normal zebra/diffractive streaks (#1278).
-  const baseHeadlightNormal: GroundNode = clipmap?.viewNormal ?? normalViewGeometry
   ;(material as unknown as { headlightBaseNormal?: GroundNode }).headlightBaseNormal = baseHeadlightNormal
   const caveGroundMinimum: GroundNode = Fn(() => {
     const out = vec3(0).toVar()
@@ -3508,10 +3518,23 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const distVis = invHermite(dCam, 6, 1 / 29)
           const amount = lse.mul(grainVisibility).mul(distVis).mul(uResponse).toVar()
           If(amount.greaterThan(0.001), () => {
-            const cellAt = pN.mul(45).floor().mul(0.731)
-            const sn = mx_noise_float(cellAt.add(0.37)).toVar()
+            // One round point to a lit column of ground 22 mm wide (#1430). A column and not a cube, which a slope
+            // cuts at a corner and leaves a sliver of.
+            const at = pN.xz.mul(45).toVar(), cell = at.floor().toVar()
+            const sn = mx_noise_float(vec3(cell.x, 0, cell.y).mul(0.731).add(0.37)).toVar()
             If(sn.greaterThan(0.42), () => {
-              s.assign(hermite(sn, 0.42, 12.5).mul(amount))
+              // A grain of 3 mm, never much under a pixel: it grows with the pixel, and fills its column by
+              // the distance where the glitter fades out. Its place in the column is its own.
+              const foot = footSq.sqrt().mul(45).toVar()
+              const radius = foot.mul(foot.mul(2.4).add(0.6)).max(0.14).toVar()
+              const place = cell.mul(0.7549).add(cell.yx.mul(0.5698)).fract().sub(0.5).mul(float(1).sub(radius.mul(2)).max(0))
+              // Along the ground, so it is round on a slope too.
+              const d = at.sub(cell).sub(0.5).sub(place).toVar()
+              const rise = d.dot(surfaceNormal.xz).div(surfaceNormal.y.max(0.2)).toVar()
+              const inside = radius.sub(d.dot(d).add(rise.mul(rise)).sqrt()).div(foot).add(0.5).clamp(0, 1)
+              // What it lost in size it gets back in strength, but never past 0.4: a grain smoother than that sends
+              // the sun past the eye, and its middle goes darker than its rim.
+              s.assign(hermite(sn, 0.42, 12.5).mul(amount).div(radius.mul(radius).mul(Math.PI).min(1)).min(0.4).mul(inside))
             })
           })
         })
@@ -3845,7 +3868,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         height.addAssign(ms.x.mul(2.35))
         // Stepped sedimentary terrace ledges, vertical joints, and close-up fractured sandstone relief.
         const wallRock = max(cliff, marsSurface.y)
-        marsWallRelief(height, wallRock, dist, { p: marsBedPoint, pN, big, mid, fine, ms, worldFoot, resolved })
+        marsWallRelief(height, wallRock, dist, { p: marsBedPoint, pN, big, mid, fine, ms, worldFoot, resolved }, marsSurface.z)
       })
     }
     // Cliff geology's ledges (issue 448) tilt the light at their own strength, apart from the grain's: a bed's

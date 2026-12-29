@@ -16,7 +16,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { bootSetScript, countedTotal, fillSlot, startupFiles } from '../../tools/boot-bytes.mjs'
-import { LATE_MIN_MS, earliestLift } from '../../src/ui/LoadingScreen'
+import { KEEP_MOST_MS, LATE_MIN_MS, earliestLift, mayLift } from '../../src/ui/LoadingScreen'
 
 const chunk = (fileName: string, code: string, imports: string[] = [], extra: object = {}) => ({ type: 'chunk', fileName, code, imports, dynamicImports: [], isEntry: false, viteMetadata: { importedCss: new Set<string>() }, ...extra })
 const asset = (fileName: string, source: string | Uint8Array) => ({ type: 'asset', fileName, source })
@@ -190,6 +190,14 @@ describe('the veil\'s progress', () => {
     expect(earliestLift(3100)).toBe(3100 + LATE_MIN_MS); expect(LATE_MIN_MS).toBeGreaterThanOrEqual(400 + 300)
     const body = scripts.find(s => s.includes('w.textContent = numbers'))!
     expect(body).toMatch(/now >= 3000 && root\.dataset\.boot === "loading" && !root\.hasAttribute\("data-boot-late"\)\) \{ root\.dataset\.bootLate = ""; window\.__bootLateAt = now; \}/)
+  })
+
+  // Bugs caught: the lobby on screen while the page stands still for its first ground, and a player
+  // left behind the veil for good when that ground never comes (graphics that do not start).
+  it('stays over a page that stands still for its ground, but never for good', () => {
+    const at = (ms: number, kept: boolean) => mayLift(1000 + ms, 1000, true, kept, undefined)
+    expect(at(5000, true)).toBe(false); expect(at(5000, false)).toBe(true)
+    expect(at(KEEP_MOST_MS, true)).toBe(true)
   })
 
   it('keeps the seconds and megabytes: as the bar\'s title with a total, as the line itself without', () => {

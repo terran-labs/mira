@@ -525,6 +525,18 @@ export const alpineGeomorph = defineParam<number>({
 })
 
 /**
+ * Granite shelves (#820). 1 carves drivable shelves into a revision 2 Alpine world's ordinary granite
+ * hillsides, each with an approach a vehicle can climb and leave by (src/world/terrain/alpineGeo/shelves.ts).
+ * Better in every way, so it carries no link row (#1054): every revision 2 Alpine world, saved or new,
+ * opens with it on, and the pass gates on biome and revision. 0 is kept for tuning only.
+ * The same default on beta and production (#680).
+ */
+export const alpineShelves = defineParam<number>({
+  id: 'terrain.alpineShelves', label: 'Granite shelves (#820)',
+  group: 'Terrain', scope: 'world', deferred: true, default: 1, min: 0, max: 1, step: 1,
+})
+
+/**
  * Alpine river banks (#816). 1 cuts a revision 2 Alpine world's steep river reaches deeper and gives
  * them shoulders, so cascades sit in the rock instead of on it. It moves the ground beside rivers by
  * metres, so fresh Alpine worlds stamp it on and every world made before it stays at 0.
@@ -1204,6 +1216,8 @@ export const lavaBankBounce = defineParam<number>({ id: 'lava.bankBounce', label
 export const lavaBankMargin = defineParam<number>({ id: 'lava.bankMargin', label: 'Lava banks: plant-free margin', group: 'Lava', scope: 'client', default: 1, min: 0, max: 2, step: 0.05, deferred: true })
 /** Cooled lobes and clinker along the banks: 0 none. The level's row in PRESET_TABLE scales it. */
 export const lavaBankRocks = defineParam<number>({ id: 'lava.bankRocks', label: 'Lava banks: levee lobes and clinker', group: 'Lava', scope: 'client', default: 1, min: 0, max: 1, step: 0.05, deferred: true })
+/** Thin the ground cover along granite shelves and goat ledges (#820). */
+export const terrainBenchGround = defineParam<number>({ id: 'terrain.benchGround', label: 'Alpine shelves and ledges: bench ground', group: 'Terrain', scope: 'client', default: 1, min: 0, max: 1, step: 0.05 })
 /**
  * Alpine lake shore granite (issue 762): the share of cobbles, wading stones and small boulders
  * that draw, 0..1. Solid boulders always draw. The level's row in PRESET_TABLE scales it.
@@ -1317,6 +1331,17 @@ export const weatherSystemSpeed = defineParam<number>({
   default: 0, min: 0, max: 8, step: 0.25, hidden: true,
 })
 /**
+ * How often the picture of weather that travels (#954, src/world/weather/weatherPass.ts) is drawn: this many times for each cell
+ * of the map its systems cross, 8 m on a planet of the usual size. At 64 it is every step they take. At 16 the clouds, their
+ * shade and the air's shafts hold the last one for up to four times as long. Each player's own, for it is how the sky is drawn and
+ * not what the weather is: mist, rain and wet ground do not come from the picture. Hidden with weather.systemSpeed, without which it
+ * does nothing.
+ */
+export const weatherPictureSteps = defineParam<number>({
+  id: 'weather.pictureSteps', label: 'Travelling weather drawn (times a cell, preview)', group: 'Weather', scope: 'client',
+  default: 64, min: 16, max: 64, step: 48, choices: [16, 64], hidden: true,
+})
+/**
  * While systems travel: seconds for the ground to take up most of the rain that falls on it, and to dry of it.
  * Hidden until wet ground is something a player can see.
  */
@@ -1328,9 +1353,30 @@ export const weatherDrying = defineParam<number>({
   id: 'weather.drying', label: 'Ground dries in (s, host only, preview)', group: 'Weather', scope: 'world',
   default: 240, min: 10, max: 1200, step: 10, hidden: true,
 })
+/**
+ * Cap cloud (#954): the most cover the low deck gains where the land lifts the air, however little the planet has of
+ * its own. Over 0 rain and snow answer to the cloud over the place (weatherState.ts FALL_COVER) and no longer to the
+ * planet's cover, so a fair world has weather on its peaks and none on its flats. It goes with the planet's own low
+ * cloud (cloudLook.ts liftShare): Mars and the moon get none, the desert about half. 0 is the sky and the rain as they were.
+ * Hidden until snow may fall from inside a cap: a build without that rule must never show one (#954).
+ */
+export const weatherCapCloud = defineParam<number>({
+  id: 'weather.capCloud', label: 'Cap cloud on high ground (cover, host only, preview)', group: 'Weather', scope: 'world',
+  default: 0, min: 0, max: 0.6, step: 0.05, hidden: true,
+})
+/**
+ * Storm cloud (#954): while weather systems travel, how much of such a cap a low, a front or a storm cell carries with it, so
+ * that its passing is seen and it rains under it on low ground too. Read only with weather.capCloud and weather.systemSpeed over 0,
+ * and hidden with them.
+ */
+export const weatherStormCloud = defineParam<number>({
+  id: 'weather.stormCloud', label: 'Passing storms bring cloud (share of a cap, host only, preview)', group: 'Weather', scope: 'world',
+  default: 0, min: 0, max: 1, step: 0.05, hidden: true,
+})
 /** The host's alone (shared/chat.ts): changing one lays the weather out again for everyone in the room. */
 export const WEATHER_HOST_ONLY_PARAM_IDS: readonly string[] = [
   weatherShared.def.id, weatherWindTerrain.def.id, weatherSystemSpeed.def.id, weatherWetting.def.id, weatherDrying.def.id,
+  weatherCapCloud.def.id, weatherStormCloud.def.id,
 ]
 
 /**
@@ -1578,6 +1624,23 @@ export const skyMarsCirrusScale = defineParam<number>({
 export const worldSpaceBases = defineParam<number>({
   id: 'world.spaceBases', label: 'Space bases (0 off, 1 overlooks, 2 planet arrival)',
   group: 'World', scope: 'world', deferred: true, default: 2, min: 0, max: 2, step: 1,
+})
+
+/**
+ * Issue 542. Build mode: a player places pieces from a curated library and they become part of
+ * the world, saved in the browser per world (src/build/). Off hides the Build panel.
+ */
+export const buildModeEnabled = defineParam<boolean>({
+  id: 'build.enabled', label: 'Build mode', group: 'World', scope: 'client', default: true,
+})
+
+/**
+ * Issue 877 (the owner chose it from the Factory ideas card, 23 December 2026): a built base
+ * as a link. The Build card copies one, and a base that arrives in a link is in the card to be set
+ * down (src/build/shareBase.ts).
+ */
+export const buildShareLinks = defineParam<boolean>({
+  id: 'build.shareLinks', label: 'Build mode: share a base as a link', group: 'World', scope: 'client', default: true,
 })
 
 /**

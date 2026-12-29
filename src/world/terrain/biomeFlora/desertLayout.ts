@@ -3,6 +3,7 @@ import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { archPierPositions } from '../archLayout'
 import { nearCavern } from '../caves/cavernLayout'
 import { SPAWN_BLEND_RADIUS, type TerrainData } from '../generate'
+import { laidOnceSteps, madeGround, standing, type WaterIn } from '../madeGround'
 import { hash2, smoothstep, subSeed } from '../noise'
 import { distanceToPolylineCapped } from '../raster'
 import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from '../roadConstants'
@@ -37,6 +38,14 @@ export interface DesertGroveCenter {
   readonly corridorAngle: number
   readonly kind: 'arrival' | 'oasis' | 'bench'
 }
+
+const targetGroves = 18, shoreGroves = 9
+const plantsPerGrove = { arrival: 28, oasis: 24, bench: 20 }
+
+// One arrival grove at most. Oases fill the remaining shore slots, then benches fill the gaps.
+const shore = Math.max(plantsPerGrove.oasis, plantsPerGrove.bench)
+export const MAX_DESERT_PLANTS = Math.max(plantsPerGrove.arrival, shore)
+  + (shoreGroves - 1) * shore + (targetGroves - shoreGroves) * plantsPerGrove.bench
 
 export interface DesertFloraLayout {
   readonly sites: readonly DesertFloraSite[]
@@ -83,20 +92,45 @@ function riverEdgeDistance(data: TerrainData, x: number, z: number, within: numb
   return best
 }
 
+/** `unfiltered` keeps the plants that cut through one another. `space` is the plants already standing; these are seated into it. */
+interface DesertOptions { unfiltered?: boolean; space?: PlantSpace }
+type WetIn = (x: number, z: number, world: TerrainData) => boolean
+
+/** What was laid on the world as it was made, as the ground now carries it. */
+function carriedDesert(now: HeightSampler, laid: DesertFloraLayout, water?: WaterIn): DesertFloraLayout {
+  const sites = standing(now, 'desert', water ?? (() => 0), laid.sites as DesertFloraSite[], () => ({ radius: 2.2, up: 0.78, dry: 1.1, road: ROAD_CLEAR }))
+  return sites === laid.sites ? laid : { ...laid, sites }
+}
+
+function layOnMade(now: HeightSampler, water?: WaterIn, wet?: WetIn, options?: DesertOptions) {
+  const ground = madeGround(now), made = ground.data
+  return layDesertFlora(made, ground, water && ((x, z) => water(x, z, made)), wet && ((x, z) => wet(x, z, made)), options)
+}
+
+/** The plants and the room they took as the world was made, which the mushrooms are laid round (madeGround.ts). */
+export function* settleDesertFlora(now: HeightSampler, water?: WaterIn, wet?: WetIn): Generator<SliceStep, { space: PlantSpace; layout: DesertFloraLayout }> {
+  const laid = yield* laidOnceSteps(now, 'desert', function* () {
+    const space = new PlantSpace(now.data.size)
+    return { space, layout: yield* layOnMade(now, water, wet, { space }) }
+  })
+  return { space: laid.space, layout: carriedDesert(now, laid.layout, water) }
+}
+
+/** A Desert world's plants, on its ground as it now is (madeGround.ts). */
+export function buildDesertFloraLayout(_data: TerrainData, now: HeightSampler, water?: WaterIn, wet?: WetIn, options?: DesertOptions): DesertFloraLayout {
+  return options ? carriedDesert(now, drain(layOnMade(now, water, wet, options)), water) : drain(settleDesertFlora(now, water, wet)).layout
+}
+
 /**
  * Compute deterministic Desert vegetation groves and drivable-corridor plant sites.
  * Returns an empty layout immediately for any non-Desert biome (`look !== LOOK_DESERT`).
  */
-export function buildDesertFloraLayout(...args: Parameters<typeof desertLayoutSteps>): DesertFloraLayout {
-  return drain(desertLayoutSteps(...args))
-}
-
-export function* desertLayoutSteps(
+function* layDesertFlora(
   data: TerrainData,
   sampler: HeightSampler,
   liquidTop?: (x: number, z: number) => number,
   wet?: (x: number, z: number) => boolean,
-  options: { unfiltered?: boolean; space?: PlantSpace } = {},
+  options: DesertOptions = {},
 ): Generator<SliceStep, DesertFloraLayout> {
   if (!isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'flora:desert-flora')) return EMPTY_LAYOUT
 
@@ -237,7 +271,7 @@ export function* desertLayoutSteps(
       })
     }
   }
-  for (let pi = 0; pi < pools.length && groves.length < 9; pi++) {
+  for (let pi = 0; pi < pools.length && groves.length < shoreGroves; pi++) {
     const pool = pools[pi]
     for (let k = 0; k < 10; k++) {
       const h = hash2(pi, 37 + k, seed)
@@ -259,7 +293,6 @@ export function* desertLayoutSteps(
   }
 
   // 3. Sandstone-Bench / Rock-Margin & Dune-Valley Groves (respecting #763 open dune spaces)
-  const targetGroves = 18
   const candidates: { x: number; z: number; score: number; angle: number }[] = []
   const ringSteps = 180
   for (let i = 0; i < ringSteps; i++) {
@@ -299,7 +332,7 @@ export function* desertLayoutSteps(
     const g = groves[gIdx]
     const cosC = Math.cos(g.corridorAngle)
     const sinC = Math.sin(g.corridorAngle)
-    const targetPlants = g.kind === 'arrival' ? 28 : g.kind === 'oasis' ? 24 : 20
+    const targetPlants = plantsPerGrove[g.kind]
     const placedInGrove: { x: number; z: number; minR: number }[] = []
 
     for (let attempt = 0; attempt < targetPlants * 6 && placedInGrove.length < targetPlants; attempt++) {

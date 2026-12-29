@@ -18,8 +18,8 @@
  *
  * Families, and what each declares today:
  *
- *  - `cavern` (`data.caverns`: hillside caverns, through tunnels, volcano chambers, burrows,
- *    spring outlets and sea caves): every part. The plan test is `nearOneCavern`, the roof is the
+ *  - `cavern` (`data.caverns`: hillside caverns, through tunnels, volcano chambers, burrows
+ *    and sea caves): every part. The plan test is `nearOneCavern`, the roof is the
  *    uncarved hill (`cavernRoofAt`), the own surface is `cavernOwnSurface`.
  *  - `spring-cave` (`data.caves`): footprint and plan test of an open spring's hollow. It is carved
  *    ground under open sky (#819), so it declares no own surface and no roof (NaN).
@@ -101,7 +101,7 @@ function cavernInset(c: CavernPlacement): TerrainInset {
   }
 }
 
-/** Distance in plan from (dx, dz), relative to the mouth, to a spring outlet and pool. */
+/** Distance in plan from (dx, dz), relative to the mouth, to a spring's hollow and pool. */
 function springCavePlan(c: SpringCavePlacement, dx: number, dz: number): number {
   // Along the stream: from the rear chamber wall (depthBack upstream) to the brow (depthFront down).
   const along = dx * c.dirX + dz * c.dirZ

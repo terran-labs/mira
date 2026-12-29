@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { CLOUD_HANDOVER_WARM_FRAMES, CloudHandover, marchSetting, newStepHold, steppedCloudShadows, steppedLimbShafts } from '../../src/fx/post/cloudHandover'
-import { postClouds } from '../../src/fx/post/params'
+import { postClouds, postCloudGround, postCloudSun } from '../../src/fx/post/params'
 
 // A graphics level step must never show as a cut in the clouds (#954). These hold what a player would
 // see as one: a pass switched off while it still shows,
@@ -105,6 +105,23 @@ describe('cloud handover between the dome and the march (#954)', () => {
       live(h, true)
       expect(marchSetting(postClouds)).toBe(0.5)
     } finally { postClouds.value = before }
+  })
+
+  it("keeps the clouds' two lights through the fade, so a step down never dims them at once (#1053)", () => {
+    const lights = [postCloudSun, postCloudGround], before = lights.map(p => p.value)
+    try {
+      const h = new CloudHandover()
+      for (const p of lights) p.value = 0.4
+      settle(h, true)
+      for (const p of lights) p.value = 0
+      let s = live(h, false)
+      for (let i = 0; i < 10000 && s.draw; i++) {
+        for (const p of lights) expect(marchSetting(p)).toBe(0.4)
+        s = live(h, false)
+      }
+      expect(s.draw).toBe(false)
+      for (const p of lights) expect(marchSetting(p)).toBe(0)
+    } finally { lights.forEach((p, i) => { p.value = before[i] }) }
   })
 
   it('leaves what the clouds hold alone when the mist crosses beside them', () => {

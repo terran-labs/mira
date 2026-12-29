@@ -8,7 +8,8 @@ import type { TerrainData } from './generate'
 import type { GroundNode } from './material'
 import { MORPH_START, MORPH_END } from './clipmapGrid'
 import { curveInverseRadius, limbEaseUniform } from '../curve'
-import { AO_LEAST, CAVITY_UNPACK, type CavityField, cachedShade, packCavity } from './cavity'
+import { AO_LEAST, CAVITY_UNPACK, type CavityField, cachedCavitySteps, cachedShade, packCavity, shadeSteps } from './cavity'
+import { wideSkyOn } from '../weather/skyReach'
 import { CANOPY_SCALE, ROAD_STEPS, canopyCoverSteps, packRoadCanopy } from './canopyCover'
 import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START, reliefExclusions, reliefProfile, reliefHarmonics } from './clipmapMicro'
 import { realHoleState } from './caves/realHoles'
@@ -211,6 +212,7 @@ function* packClipmapSteps(data: TerrainData, cavity: boolean, holes: boolean): 
       }
     }
   }
+  yield
   let top = 0
   const nM1 = n - 1
   for (let z = 0; z < n; z++) {
@@ -435,7 +437,7 @@ export class ClipmapField {
   private revision = 0
   private disposed = false
   /** An atlas packed ahead by `prepareSteps`, for the next `update` of the same ground. */
-  private prepared: { data: TerrainData; holes: boolean; packed: PackedClipmap } | null = null
+  private prepared: { data: TerrainData; cavity: boolean; holes: boolean; packed: PackedClipmap } | null = null
   constructor() {
     this.atlas.wrapS = this.atlas.wrapT = T.RepeatWrapping
     this.atlas.minFilter = this.atlas.magFilter = T.NearestFilter
@@ -446,10 +448,18 @@ export class ClipmapField {
     return this._cavityPending
   }
 
-  /** Pack this ground's atlas, without its cavity light, a piece at a time ahead of `update`. */
-  *prepareSteps(data: TerrainData): Generator<SliceStep, void> {
-    const holes = this.holes.value > 0.5
-    this.prepared = { data, holes, packed: yield* packClipmapSteps(data, false, holes) }
+  /**
+   * Pack `data` a piece at a time ahead of `update`, which then only hands it over: the first world behind the
+   * lobby (#866), and the ground a stroke has shaped before it is the ground (#542). `light` false leaves the
+   * land's own shade out, for a start that bakes it later.
+   */
+  *prepareSteps(data: TerrainData, light = true): Generator<SliceStep, void> {
+    const cavity = light && (this.cavity.value > 0.5 || this._cavityPending), holes = this.holes.value > 0.5
+    yield* canopyCoverSteps(data)
+    yield
+    if (cavity) { yield* cachedCavitySteps(data); yield }
+    if (cavity || (light && wideSkyOn())) yield* shadeSteps(data)
+    this.prepared = { data, cavity, holes, packed: yield* packClipmapSteps(data, cavity, holes) }
   }
 
   update(data: TerrainData, options?: ClipmapUpdateOptions) {
@@ -464,7 +474,7 @@ export class ClipmapField {
     this.cavity.value = wantCavity ? 1 : 0
     const holes = this.holes.value > 0.5, ready = this.prepared
     this.prepared = null
-    const packed = ready && !wantCavity && ready.data === data && ready.holes === holes
+    const packed = ready && ready.data === data && ready.cavity === wantCavity && ready.holes === holes
       ? ready.packed : packClipmapWithRelief(data, wantCavity, holes)
     this.shade = wantCavity ? cachedShade(data) : null
     this.cutCells = realHoleState(data) ? packed.cells : null

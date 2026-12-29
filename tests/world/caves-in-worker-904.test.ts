@@ -13,8 +13,8 @@ import '../../src/core/quality'
 import { applyPlanet } from '../../src/world/planets'
 import { CAVES_SILENT_MS, WorkerCaves } from '../../src/world/terrain/caves/caveWorkerClient'
 import { Caverns } from '../../src/world/terrain/caves/Caverns'
-import { type CavernVolume, buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
-import { adoptRealHoleState } from '../../src/world/terrain/caves/realHoles'
+import { type CavernVolume, buildCavernVolume, nearVoxel } from '../../src/world/terrain/caves/cavernVolume'
+import { adoptRealHoleState, realHoleState } from '../../src/world/terrain/caves/realHoles'
 import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -83,6 +83,34 @@ function open(ground: TerrainResult, caves: WorkerCaves | null) {
 }
 
 describe('caves from the terrain worker', () => {
+  it('a reload keeps the cut mouth and collision of the page, then releases the old ground', async () => {
+    const worker = new RealWorker()
+    const { data, caves } = await ask(worker, 'alpine', 4)
+    caves.close()
+    const i = realHoleState(data)!.skins.keys().next().value!
+    const cave = data.caverns![i]
+    const first = WorkerCaves.forGround(worker, data)!
+    first.wantFull(data, cave, null)
+    first.close()
+    const reload = WorkerCaves.forGround(worker, data)!
+    expect(data.caverns!.some(c => reload.expects(data, c))).toBe(false)
+    reload.wantFull(data, cave, null)
+    await until(() => reload.hasFull(data, cave))
+    const id = worker.said.find(m => m.voxel === 1)!.caves
+    expect(worker.said.some(m => m.caves === id && m.voxel === 2)).toBe(false)
+    expect(first.takeFull(data, cave)).toBeUndefined()
+    expectSame(reload.takeFull(data, cave)!, buildCavernVolume(data, cave, nearVoxel(cave)), 'reload')
+    reload.close()
+  }, 60_000)
+
+  it('a failed handoff leaves the page free to make the cave', async () => {
+    const { data, caves } = await ask(new RealWorker(), 'alpine', 4)
+    caves.close()
+    const worker = new Listeners()
+    worker.postMessage = () => { throw new Error('unavailable') }
+    expect(WorkerCaves.forGround(worker, data)).toBeNull()
+  }, 60_000)
+
   it.each([['alpine', 4], ['archipelago', 751482]])('%s %i: the ground comes first, then every cave as the page would build it', async (planet, seed) => {
     const worker = new RealWorker(), { data, caves } = await ask(worker, planet, seed), all = data.caverns!
     expect(all.length).toBeGreaterThan(2)

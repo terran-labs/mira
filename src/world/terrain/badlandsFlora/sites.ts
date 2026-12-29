@@ -11,12 +11,15 @@
  * 1/4096 before use, which removes any last digit two browsers might disagree on.
  */
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
+import { drain, type SliceStep } from '../../../core/sliced'
 import { nearEnclosurePlan } from '../caves/enclosurePlan'
 import { forestOccupancy, onCliffFace } from '../forest'
 import { SEA_LEVEL, type TerrainData } from '../generate'
 import { lavaSurfaceAt } from '../lava'
 import { clamp01, fbm, hash2, smoothstep, subSeed } from '../noise'
+import { keepPlants, laidOnceSteps, madeGround, standing } from '../madeGround'
 import { distanceToPolylineCapped } from '../raster'
+import { ROAD_FLAT_HALF } from '../roadConstants'
 import { LOOK_BADLANDS } from '../routeSurface'
 import type { HeightSampler } from '../sampler'
 import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
@@ -112,8 +115,45 @@ function stream(a: number, b: number, seed: number) {
  * and any animal homes the world gives. Empty on every other world.
  */
 export function badlandsPlantSites(data: TerrainData, sampler: HeightSampler, keepOut: readonly Disc[] = []): PlantSite[] {
+  return drain(badlandsSiteSteps(data, sampler, keepOut)).sites
+}
+
+/**
+ * `badlandsPlantSites`, a little at a time, on the ground as it now is: the plants were laid out on the ground the world was
+ * made with (madeGround.ts), so a player's brush moves the plants it reaches and no others. `laid`: all of those, the most
+ * that can ever stand.
+ */
+export function* badlandsSiteSteps(data: TerrainData, now: HeightSampler, keepOut: readonly Disc[] = []): Generator<SliceStep, { sites: PlantSite[]; laid: readonly PlantSite[] }> {
+  if (Math.round(data.settings.look) !== LOOK_BADLANDS) return { sites: [], laid: [] }
+  const made = madeGround(now), own = made === now
+  const laid = yield* laidOnceSteps(now, `badlands plants ${keepOut.map(d => `${d.x},${d.z},${d.radius}`).join()}`, () => lay(own ? data : made.data, made, keepOut))
+  // Here too, or a world nobody has shaped yet would hold a piece with a juniper through its floor.
+  keepPlants(data, 'badlands', laid, p => p.radius + WATER_CLEAR)
+  if (own) return { sites: laid, laid }
+  const sites = standing(now, 'badlands', (x, z, world) => lavaSurfaceAt(world.lava, x, z, SEA_LEVEL), laid, p => ({
+    radius: p.radius + WATER_CLEAR, up: SHAPE[p.kind].level, dry: DRY_HEIGHT, road: ROAD_FLAT_HALF + p.radius + data.cell + (SHAPE[p.kind].tall ? 3 : .5),
+  }))
+  // One that was carried stands on another slope: its foot is cut again.
+  const normal = { x: 0, y: 1, z: 0 }, kept = new Set(laid)
+  return { laid, sites: sites.map(p => {
+    if (kept.has(p)) return p
+    now.normalAt(p.x, p.z, normal)
+    const { gap, tiltX, tiltZ } = foot(now, p.kind, p.girth, p.x, now.heightAt(p.x, p.z), p.z, normal)
+    return { ...p, y: now.heightAt(p.x, p.z) - SHAPE[p.kind].sink * p.scale - gap, tiltX, tiltZ }
+  }) }
+}
+
+/** The cut of a plant's foot to the slope, and the widest gap that is left anywhere round it. */
+function foot(sampler: HeightSampler, kind: Kind, girth: number, x: number, y: number, z: number, normal: { x: number; y: number; z: number }) {
+  const shape = SHAPE[kind], reach = shape.trunk ? shape.trunk.radius * girth * 1.6 : shape.radius * girth * .55
+  const tiltX = -normal.x / normal.y * shape.foot, tiltZ = -normal.z / normal.y * shape.foot
+  let gap = 0
+  for (const [dx, dz] of RING) gap = Math.max(gap, y + (tiltX * dx + tiltZ * dz) * reach - sampler.heightAt(x + dx * reach, z + dz * reach))
+  return { gap, tiltX, tiltZ }
+}
+
+function* lay(data: TerrainData, sampler: HeightSampler, keepOut: readonly Disc[]): Generator<SliceStep, PlantSite[]> {
   const sites: PlantSite[] = []
-  if (Math.round(data.settings.look) !== LOOK_BADLANDS) return sites
   const { size } = data, seed = subSeed(data.seed, 0x864b)
   const arrival = arrivalFrame(sampler)
   // Pads are left out of the shared table, whose 80 m is the ground's grading and not a clearance.
@@ -182,10 +222,7 @@ export function badlandsPlantSites(data: TerrainData, sampler: HeightSampler, ke
     for (const cave of data.caves ?? []) if (inside(cave, x, z, cave.clearRadius + radius + 3)) return false
     if (shape.tall && onCliffFace(heightAt, x, y, z)) return false
     // The foot is cut to the slope, and then lowered by the widest gap that is left anywhere round it.
-    const tiltX = -normal.x / normal.y * shape.foot, tiltZ = -normal.z / normal.y * shape.foot
-    const foot = shape.trunk ? shape.trunk.radius * girth * 1.6 : shape.radius * girth * .55
-    let gap = 0
-    for (const [dx, dz] of RING) gap = Math.max(gap, y + (tiltX * dx + tiltZ * dz) * foot - heightAt(x + dx * foot, z + dz * foot))
+    const { gap, tiltX, tiltZ } = foot(sampler, kind, girth, x, y, z, normal)
     // A kink in the ground would bury one side to hide the other: nothing grows there.
     if (gap > shape.height * scale * .1) return false
     planted.register({ x, z, radius, clearance: 0, category: 'Badlands flora' })
@@ -222,6 +259,7 @@ export function badlandsPlantSites(data: TerrainData, sampler: HeightSampler, ke
     return n
   }
 
+  yield
   // 1. The first view (#864). On each side of the lane a juniper stands 40 to 60 m from the pad, with
   // soapweed and pears before it, and sage drifts lead from 20 m out on down the lane. Trees choose
   // their ground first. Roads often run beside the lane, so each thing takes the nearest band that is
@@ -259,6 +297,7 @@ export function badlandsPlantSites(data: TerrainData, sampler: HeightSampler, ke
     return true
   })
 
+  yield
   // 2. Around them: up to six clumps, 12 to 45 degrees either side of the open lane,
   // taken in turn left and right, and a thinner scatter behind.
   const tans = [.34, .62, .9, .46, .76, .28] as const
@@ -286,6 +325,7 @@ export function badlandsPlantSites(data: TerrainData, sampler: HeightSampler, ke
     drift(arrival.x + d[0] * r, arrival.z + d[1] * r, 12, 4.5, 12, next)
   }
 
+  yield
   // 3. Cottonwoods along every river, in stands with gaps, some on both banks. Where the banks are
   // too steep the line breaks and picks up again at the next flat.
   data.lava.rivers.forEach((river, ri) => {
@@ -315,16 +355,20 @@ export function badlandsPlantSites(data: TerrainData, sampler: HeightSampler, ke
     }
   })
 
+  yield
   // 4. Junipers on the ledges: flat footing with a real drop within ten metres.
   const half = size / 2
-  const cells = (step: number, row: number, visit: (x: number, z: number, next: () => number) => void) => {
+  function* cells(step: number, row: number, visit: (x: number, z: number, next: () => number) => void): Generator<SliceStep, void> {
     const n = Math.floor(size / step), pitch = size / n
-    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-      const next = stream(j * n + i, row, seed)
-      visit(-half + (i + next()) * pitch, -half + (j + next()) * pitch, next)
+    for (let j = 0; j < n; j++) {
+      yield
+      for (let i = 0; i < n; i++) {
+        const next = stream(j * n + i, row, seed)
+        visit(-half + (i + next()) * pitch, -half + (j + next()) * pitch, next)
+      }
     }
   }
-  cells(30, 3, (x, z, next) => {
+  yield* cells(30, 3, (x, z, next) => {
     if (next() > .62) return
     const y = heightAt(x, z)
     if (y < SEA_LEVEL + DRY_HEIGHT) return
@@ -337,14 +381,14 @@ export function badlandsPlantSites(data: TerrainData, sampler: HeightSampler, ke
   })
 
   // 5. A few groups of soapweed and prickly pear, before the sage fills the flats.
-  cells(74, 4, (x, z, next) => {
+  yield* cells(74, 4, (x, z, next) => {
     if (next() > .34) return
     const pear = next() < .5
     group(pear ? 'pear' : 'soapweed', x, z, 3 + Math.floor(next() * 4), pear ? 4.2 : 6, next)
   })
 
   // 6. Sage drifts over the open flats, gathered by a slow noise into sage country and bare country.
-  cells(46, 5, (x, z, next) => {
+  yield* cells(46, 5, (x, z, next) => {
     const country = smoothstep(-.16, .24, fbm(x * .0042 + 3.7, z * .0042 - 9.1, seed, 3))
     if (next() > country * .8 || heightAt(x, z) < SEA_LEVEL + DRY_HEIGHT) return
     sampler.normalAt(x, z, normal)

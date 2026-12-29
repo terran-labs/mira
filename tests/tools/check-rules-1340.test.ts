@@ -62,7 +62,7 @@ describe('repository rules', () => {
   })
 
   it.each([
-    ['AGENTS.md', 12288],
+    ['AGENTS.md', 4 * 1024],
     ['src/ui/AGENTS.md', 8192],
     ['llms.txt', 8192],
   ] as const)('accepts %s at its byte limit and rejects one byte more', (file, limit) => {

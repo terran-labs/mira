@@ -10,6 +10,7 @@ import { forestOccupancy, SPECIES, TREE_STRIDE } from '../terrain/forest'
 import { ALPINE_CROWN_RADIUS } from '../terrain/alpineCanopy'
 import { freshwaterLakesOf, SIERRA_WILLOW_RADIUS } from '../terrain/forestLayout'
 import { lavaSurfaceAt } from '../terrain/lava'
+import { sameWorld } from '../terrain/madeGround'
 import { hash2 } from '../terrain/noise'
 import { ROAD_FLAT_HALF } from '../terrain/roadConstants'
 import { SceneryOccupancy, type Footprint } from '../terrain/sceneryOccupancy'
@@ -37,6 +38,11 @@ const slope = .29
 // Current Alpine is landlocked. Older revisions can still have a coast.
 function forestWater({ data }: Habitat) {
   return isLandlocked(data.settings) || data.settings.dry > 0 ? 0 : worldLavaAltitude.value
+}
+
+/** A log can stand beyond a saved walking grid. Check its bank on the current ground. */
+export function bigfootGround(ctx: Habitat) {
+  return groundAt(ctx, forestWater(ctx)).world
 }
 
 function groundAt({ data, sampler, clear }: Habitat, water: number) {
@@ -89,7 +95,7 @@ interface Meadow {
   views: number[]; cover: Footprint[]; grove: Footprint[]
 }
 
-function crownRadius(kind: number, scale: number) {
+export function crownRadius(kind: number, scale: number) {
   return scale * (kind === SPECIES.bush ? SIERRA_WILLOW_RADIUS : kind >= SPECIES.alpineFir ? ALPINE_CROWN_RADIUS : 3.3)
 }
 
@@ -454,16 +460,16 @@ function* chooseWalk(ctx: Habitat, water: number) {
   yield
   planAside(group, 0, creatureOrigin(group, 0, undefined, middle), middle, aside.x, aside.z, { until: middle + 6 })
   yield
-  return { redwoods: undefined, ...edge, length, plan, member, group, sync, crossing, get dusk() { return dusk() }, visitHour, beyond: yield* continuation(group, edge) }
+  return { redwoods: undefined, again: undefined, ...edge, length, plan, member, group, sync, crossing, get dusk() { return dusk() }, visitHour, beyond: yield* continuation(group, edge) }
 }
 
 /** The sampler changes worlds before the old cast is disposed. Leave the
  * next world to its own cast. A changed shore needs a fresh search. */
 export function* bigfootPlacement(ctx: Habitat) {
-  while (ctx.sampler.data === ctx.data) {
+  while (sameWorld(ctx.sampler.data, ctx.data)) {
     const water = forestWater(ctx)
     const search = chooseWalk(ctx, water)
-    while (ctx.sampler.data === ctx.data && forestWater(ctx) === water) {
+    while (sameWorld(ctx.sampler.data, ctx.data) && forestWater(ctx) === water) {
       const step = search.next()
       if (step.done) return step.value
       yield

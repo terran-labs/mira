@@ -87,6 +87,7 @@ export function whaleIntensity(seconds: number, daylight: number, offset: number
 }
 
 export interface WhaleWater {
+  song?: THREE.Node<'float'>
   height: THREE.Node<'float'>
   runoff: THREE.Node<'float'>
   sun: THREE.Node<'vec3'>
@@ -247,6 +248,15 @@ export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.Me
     albedo = materialColor.rgb.mul(mix(float(1), float(.72), damp)).mul(mix(float(1), shade, above.sqrt()))
     const wetSlate = vec3(.58, .60, .81).mul(patch.mul(.27).add(1).sub(cut.mul(.22)))
     albedo = albedo.mul(mix(vec3(1), wetSlate, day.mul(sunlit)))
+    // The lit water is a broad reflector. The pale jaw takes more
+    // colour than the crown. Below the water, light falls from above.
+    if (water.song) {
+      const reach = air.abs().mul(.19).add(1).reciprocal()
+      const facing = normalWorld.y.mul(contact.mul(2).sub(1)).mul(.33).add(.54)
+      const reflectedSea = albedo.sqrt().mul(vec3(.033, .17, .19))
+        .mul(water.song).mul(reach).mul(facing).mul(detail).mul(film)
+      fill = fill.add(reflectedSea)
+    }
     // Only the film in air reflects a distinct sun. Underwater the
     // flippers and crown take the broad sky light across their surface.
     const wetRoughness = mix(float(SEA_SKIN_ROUGHNESS), float(.29), damp)

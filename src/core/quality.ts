@@ -188,6 +188,12 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // High read one drawn texture of all three instead.
   'water.riverStones': [1, 2, D, D, D, D],
   'water.caustics': [0, D, D, D, D, D],
+  // How the caustics are worked out (#1469). Low reads the surface's focus straight above each pixel;
+  // from Medium each pixel steps once back along its ray, which sharpens the folds. From High a desktop
+  // on WebGPU with a texture to spare traces the light into a map every frame (water/causticMap.ts);
+  // a phone never does (MOBILE_PRESET_OVERRIDES), and neither does WebGL 2.
+  'water.causticRefine': [0, 0, 1, 1, 1, 1],
+  'water.causticMap': [0, 0, 0, 1, 1, 1],
   // The shade under decks and ice in the caustics (#1085, water/sunCover.ts): one filtered read per
   // wet pixel with caustics on it, and only near something registered as cover.
   'water.causticCover': [0, 0, D, D, D, D],
@@ -207,6 +213,8 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // one must be for its full coat (tufts and wet eyes, two draws) and where the plain distant form begins.
   'fauna.residentNear': [0, 0, 8, 16, 20, 26],
   'fauna.residentMid': [14, 20, 32, 55, 70, 90],
+  // Mountain goats of the nearest band (issue 820): fewer goats at the lowest levels, never plainer ones.
+  'fauna.goatsDrawn': [2, 3, 4, 4, 4, 4],
   // The Badlands' plants (#864, src/world/terrain/badlandsFlora/): most triangles drawn, and how far.
   'flora.badlandsTriangles': [12000, 18000, 45000, 85000, 130000, 180000],
   'flora.badlandsReach': [0.5, 0.6, 0.8, 1, 1.15, 1.3],
@@ -284,6 +292,11 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // for each one its ray crosses. Read only with sky.ionosphereAurora on and only on a night with
   // an aurora. Minimal and Low draw no aurora at all (AURORA_MIN_LEVEL, src/world/sky/aurora.ts).
   'sky.ionoLayers': [0, 0, 4, 6, 8, 8],
+  // The volcanic skies over Fire (src/world/sky/volcanicNodes.ts, issue 1373): the plume's march steps,
+  // each two or three 3D noise reads on the sky pixels the column covers. Minimal and Low take the flat
+  // plume with none, and drop the forks, the fine lanes, the curls and the shafts. From Medium up the
+  // counts are the ones the first version borrowed from sky.atmoRaySteps, so no level pays more.
+  'sky.volcanicSteps': [0, 0, 6, 8, 10, 12],
   // Shafts in the planet's air (src/world/sky/atmoNodes.ts, issue 387): each step of a sky ray
   // under the cloud deck reads the land's shade at its two ends and, under cloud, the weather map
   // once: at most three texture reads a step on sky pixels (8 to 12 steps at High to Ultra on
@@ -312,6 +325,12 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // The cloud strata preview (post.cloudLook, issue 327): shadow samples a lit step takes toward
   // the sun. High takes two, as its clouds are the frame's dearest pass on the reference phone.
   'post.cloudLightTaps': [2, 2, 2, 2, 3, 3],
+  // Cloud shape and self-shadow (#954, src/fx/post/cloudRelief.ts): only where a march has the steps to draw a shape in
+  // the outline (OUTLINE_STEPS). In fewer it only makes today's outline thicker. The row also puts a change by hand,
+  // which rebuilds the cloud pass, behind the settings veil.
+  'post.cloudShape': [0, 0, 0, 0, D, D],
+  // The see-through edge of a shaped cloud (#859): a row for the same reason, and read by nothing where there is no shape.
+  'post.cloudSoftEdge': [D, D, D, D, D, D],
   // Full-resolution high cloud layers inline +47 KB / +92 branches into the native fullscreen
   // composite shader; keep them in the sub-resolution cloud pass below Cinematic on desktop
   // and below Ultra on mobile (MOBILE_PRESET_OVERRIDES).
@@ -324,6 +343,10 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // When Auto reduces post effects, smooth the quarter-resolution clouds (#709).
   'post.cloudUpsample': [0, 0, 0, 1, 1, 1],
   'post.cloudDetailFootprint': [0, 0, 0, 1, 1, 1],
+  // The sky's own sun and the sunlit ground's light on the clouds (#1053, src/fx/post/cloudSun.ts): wherever a computer draws
+  // the volumetric clouds. A change by hand rebuilds the cloud pass, so it is made behind the settings veil.
+  'post.cloudSun': [0, 0, 0, D, D, D],
+  'post.cloudGround': [0, 0, 0, D, D, D],
   // Cloud shadows on the ground (issue 386) follow the volumetric clouds they are cut from.
   'weather.cloudShadows': highOn,
   'post.flare': highOn,
@@ -343,6 +366,9 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // the view per slab. 0 is off. High is 0 until it is measured on the reference phone, where High
   // is already over its GPU budget (docs/PERFORMANCE-STANDARDS.md).
   'post.froxelSlices': [0, 0, 0, 0, 48, 64],
+  // Headlight beams summed along the line of sight (src/fx/post/beamSum.ts, issue 860): one strength at every
+  // level, drawn only where the froxel volume is. Its phone row below holds them at 0.
+  'post.beamSum': [D, D, D, D, D, D],
   // Land shadows (src/world/weather/terrainShade.ts, issue 357): mountains and volcanoes shade
   // the ground, the sea and what stands on them, one texture read in each lit surface. Off at
   // Minimal and Low, which draw no sun shadows at all. Default is 1.
@@ -365,6 +391,8 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // the reach of the fine boulder form. Both set instance counts and block levels, so a change of
   // level builds nothing.
   'terrain.sierraShoreStones': [0.3, 0.5, 0.75, D, D, D],
+  // Thin the cover near the granite shelf edges. No extra terrain shader.
+  'terrain.benchGround': [0, 0, D, D, D, D],
   'terrain.sierraShoreNear': [15, 25, 40, D, D, D],
   // Ground cover. The numbers are Vegetation's COVER_LEVELS rows (src/world/terrain/groundcover.ts);
   // the shared amount, terrain.groundCover, is a world parameter and is not touched.
@@ -423,6 +451,8 @@ export const PRESET_IDS: readonly string[] = Object.freeze(Object.keys(PRESET_TA
  * raymarched clouds at Cinematic and Ultra.
  */
 const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
+  // A phone keeps the per-pixel caustics at every level: no extra pass, no extra texture (#1469).
+  'water.causticMap': [0, 0, 0, 0, 0, 0],
   // A phone keeps its glow worms at every level: a thinner sky, reflected in water from Medium
   // as on a desktop (half the picture is in the water), with less silk.
   'gfx.glowWormShare': [0.2, 0.3, 0.45, 0.6, 0.8, D],
@@ -476,6 +506,8 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'sky.atmoRaySteps': [4, 4, 4, 6, 8, 10],
   'sky.viewLut': [1, 1, 1, 1, 0, 0],
   'sky.ionoLayers': [0, 0, 3, 4, 6, 8],
+  // A phone's plume never took more than 8 steps (issue 1373).
+  'sky.volcanicSteps': [0, 0, 4, 6, 8, 8],
   // Minimal has the chain on a phone, for its upscaler (#1041).
   'post.on': [true, true, true, true, true, true],
   'post.temporal': [false, false, false, false, false, true],
@@ -489,6 +521,8 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'post.cloudScale': [0.25, 0.25, 0.25, 0.25, 0.25, 0.35],
   'post.cloudSteps': [12, 12, 12, 12, 12, 16],
   'post.cloudLightTaps': [2, 2, 2, 2, 2, 3],
+  // No phone level takes the steps a cloud's shape needs (OUTLINE_STEPS).
+  'post.cloudShape': [0, 0, 0, 0, 0, 0],
   'post.cloudHighRes': [false, false, false, false, false, D],
   'post.cloudChromaClamp': [false, false, false, false, D, D],
   'post.cloudAdaptive': [false, false, false, false, D, D],
@@ -499,6 +533,9 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   // Keep the current phone filters until measured on the reference device.
   'post.cloudUpsample': [0, 0, 0, 0, 0, 0],
   'post.cloudDetailFootprint': [0, 0, 0, 0, 0, 0],
+  // The clouds' two lights (#1053) are for computers: their cost on a phone has not been measured.
+  'post.cloudSun': [0, 0, 0, 0, 0, 0],
+  'post.cloudGround': [0, 0, 0, 0, 0, 0],
   'weather.cloudShadows': [0, 0, 0, 0, D, D],
   'post.motionBlur': [0, 0, 0, 0, 0, D],
   // Underwater murk focus: off on Mobile High so High drops 3 focus passes and shares
@@ -508,6 +545,8 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   // Mobile froxel volume budget: 32 slices (64x36x32 = 73k cells) at Cinematic and 40 at Ultra,
   // 3.4x lighter than Desktop's 48-slice atlas while keeping smooth volumetric headlight beams.
   'post.froxelSlices': [0, 0, 0, 0, 32, 40],
+  // Phones and tablets keep the volume's own beams: the owner chose the summed ones from desktop pictures (#860).
+  'post.beamSum': [0, 0, 0, 0, 0, 0],
   // Mobile real-time player headlights: Cinematic and Ultra only (SpotLights detached from scene
   // at Minimal, Low, Medium and High so mobile cold-entry shaders and pixels stay lean).
   'light.headlights': [false, false, false, false, true, true],
@@ -760,14 +799,23 @@ export const entryTapPipelines = defineParam<boolean>({
   id: 'gfx.entryTapPipelines', label: 'Start building a world\'s shaders at the tap (after a reload)', group: 'Graphics',
   scope: 'client', default: false,
 })
+/** Whether every entry works as `entryLateShaders` says, on both channels: the one place to turn it off (#1477). */
+export const LATE_SHADERS = true
 /**
- * #819. Move numbers that many places of the ground's shader share to neighbouring ones, by a few parts in a million, so a
- * phone builds that shader sooner (ownNumbers.ts). Read once at start; ?ownNumbers=1 turns it on for a visit. Off on both
- * channels while it is measured.
+ * #1477. Shaders of things nobody sees from the landing (finds and pools deep in caves, the thinning edge of far plants and
+ * stones) are asked for last under the entry's cover, and the entry does not wait for them. Off, they are asked for during
+ * play, one at a time. The owner allowed it on 28 December 2026 within these bounds: nothing visible is ever built in play, a
+ * warm-up costs at most one skipped refresh (36 ms), and never two in adjacent frames.
+ * Read at each entry; ?lateShaders=0 and ?lateShaders=1 decide it for a visit.
  */
-export const groundOwnNumbersOn = defineParam<boolean>({
-  id: 'gfx.ownNumbers', label: 'Ground shader with a number of its own in each place (after a reload)', group: 'Graphics',
-  scope: 'client', default: false,
+export const entryLateShaders = defineParam<boolean>({
+  id: 'gfx.lateShaders', label: 'Build shaders nobody sees at the landing last, without waiting', group: 'Graphics',
+  scope: 'client', default: LATE_SHADERS,
+})
+/** #1477. Metres: things that stand this far from the landing, and are not in the picture there, are prepared last too. Two seconds at the fastest vehicle's 112 m/s. */
+export const entryFarAway = defineParam({
+  id: 'gfx.lateFar', label: 'Distance from which unseen things are prepared last (m)', group: 'Graphics',
+  scope: 'client', default: 224, min: 150, max: 2000, step: 1,
 })
 const MANUAL_POST_IDS = ['post.bloom', 'post.shafts', 'post.flare', 'post.ao', 'post.contact', 'post.clouds', 'post.motionBlur', 'post.gi', 'post.heat', 'post.temporal'] as const
 
@@ -1778,7 +1826,7 @@ export class QualityGovernor {
   }
 }
 
-export interface QualityTerrain { setRenderQuality?(options: { level: 0 | 1 | 2; quality: QualityLevel; drawDistance: number; detail: number; groundCover: boolean }): void; onRegenerate?(listener: () => void): () => void }
+export interface QualityTerrain { setRenderQuality?(options: { level: 0 | 1 | 2; quality: QualityLevel; drawDistance: number; detail: number; groundCover: boolean }): void; onRegenerate?(listener: () => void): () => void; regeneratedByReshape?(): boolean }
 export interface FrameMetrics { fps: number; frameMs: number; physicsMs: number; drawCalls: number; triangles: number; firstFrameMs: number | null
   /** World draws so far, and whether a frame-rate cap is pacing play: then frameMs is the interval between draws, not between animation frames (Game.step). */
   draws?: number; paced?: boolean

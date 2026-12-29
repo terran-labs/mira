@@ -1,6 +1,6 @@
 import type * as THREE from 'three/webgpu'
 import { faunaDetail, faunaRange } from '../../../../shared/faunaParams'
-import { defineParam, worldLavaAltitude } from '../../../../shared/params'
+import { defineParam } from '../../../../shared/params'
 import { nearestImage, wrapDelta } from '../../../../shared/wrap'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
@@ -22,7 +22,10 @@ import { FaunaBatch } from '../worldFauna/batch'
 import { joint, randomStream } from '../worldFauna/sculpt'
 import { guardResidents, type Resident } from './guards'
 import { basaltTortoise, cinderMoth, volcanicMaterials } from './models'
-import { planVolcanicSteps, TORTOISE_SIZE } from './plan'
+import { homeSteps, staysHome } from '../home'
+import { roundsOf } from '../ways'
+import { keepsake } from '../keepsakes'
+import { TORTOISES, TORTOISE_SIZE } from './plan'
 import { newFamilyPose, volcanicPose, type FamilyPose, type Visitor } from './pose'
 
 const cosmetic = { scope: 'client' as const, group: 'World: Animals', default: 1, step: .05 }
@@ -42,6 +45,8 @@ interface FamilyHandle {
   update(seconds: number): void
   dispose(): void
   whereabouts?(animal: string, t: number): Whereabouts | undefined
+  stays(ctx: WorldFaunaContext): true | undefined
+  round(): unknown
 }
 
 function notice(frame: FamilyPose, visitor: Visitor, vehicles: readonly WorldPerson[], size: number,
@@ -71,14 +76,15 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   const { game, sampler, data } = ctx
   const { scene, camera } = game
   const land = (x: number, z: number) => sampler.heightAt(x, z)
-  const plan = yield* planVolcanicSteps(data, land, worldLavaAltitude.value, ctx.clear, ctx.arrival, ctx.plants)
-  if (!plan) return { update() {}, dispose() {} }
+  const living = yield* homeSteps(ctx, TORTOISES), { plan } = living, stays = (now: WorldFaunaContext) => staysHome(now, TORTOISES, living)
+  const round = () => plan && roundsOf(plan)
+  if (!plan) return { update() {}, dispose() {}, stays, round }
   yield
   const group = plan.groups[0], home = group.stops[0], firstSight = ctx.arrival?.firstSight('basalt tortoises') ?? 0
   const mobile = resolvedQualityProfile() === 'mobile'
   const top = joint(scene, 'Volcanic wildlife')
   freezeMatrix(top)
-  const palette = volcanicMaterials(mobile), batch = new FaunaBatch()
+  const palette = keepsake('coat', () => volcanicMaterials(mobile)), batch = new FaunaBatch()
   const coat = { mobile, batch, palette, random: randomStream(data.seed ^ 0x863) }
   // Until `dispose` can take it all back.
   made.drop = () => {
@@ -91,7 +97,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   const tortoise = (member: CreatureMember, i: number) => {
     const root = joint(top, 'Basalt tortoise ' + (i + 1))
     root.scale.setScalar(member.spec.scale)
-    const model = basaltTortoise(coat, root, i)
+    const model = batch.alike(`tortoise ${i}`, () => basaltTortoise(coat, root, i))
     model.rig.tread = land
     const frame = newFamilyPose(), visitor: Visitor = { attention: 0, side: 0 }
     root.userData.stance = frame.body
@@ -99,9 +105,9 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     return { root, model, member, frame, visitor, light }
   }
   const moth = (pose: FamilyPose['moths'][number], n: number) => {
-    const wing = joint(top, 'Cinder moth ' + (n + 1))
+    const wing = joint(top, 'Cinder moth ' + (n + 1)), variant = n % 4
     wing.scale.setScalar(pose.scale)
-    const model = cinderMoth(coat, wing, n % 4)
+    const model = batch.alike(`moth ${variant}`, () => cinderMoth(coat, wing, variant))
     return { root: wing, model, pose, light: fireLightFor(wing, sampler, 0, game.renderer, ctx.lavaBanks, top.position) }
   }
   const families: (ReturnType<typeof tortoise> & { moths: ReturnType<typeof moth>[] })[] = []
@@ -221,7 +227,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     const which = disposed ? undefined : memberOf(animal, 'tortoise'), at = which === undefined ? undefined : planWhereabouts(plan, 0, which, t, land)
     return at && { ...at, tall: TORTOISE_TALL * group.members[which!].spec.scale, about: () => ({ home: at.x, way: planWay(plan!, 0, t, land) }) }
   }
-  const handle = { update, dispose, plan, frames: families.map(f => f.frame), whereabouts }
+  const handle = { update, dispose, plan, frames: families.map(f => f.frame), whereabouts, stays, round }
   top.userData.fauna = handle
   return handle
 }

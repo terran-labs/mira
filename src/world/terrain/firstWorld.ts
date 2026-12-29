@@ -9,6 +9,12 @@
  * A tap on another world, or a setting that reshapes this one, replaces the build: the worker's
  * request is ended, what was made is taken back, and the world that was asked for is built as the
  * first one. Nothing of a dropped build can reach the next: each has a request of its own.
+ *
+ * A page that starts play by itself (a reload into a saved world, ?autoplay=1) has nobody in its
+ * lobby to keep it moving for. There the ground is made here, in one go once the renderer is up,
+ * and the rest follows in pieces: driving 0.7 s sooner than with the worker's ground (Pixel 11 Pro,
+ * 27 December 2026, medians of three: Alpine 13.9 s against 14.6 s). The page stands still for that
+ * ground, 1.9 s there, so the loading veil stays until it is made (`standstill`).
  */
 import type { Game } from '../../core/Game'
 import { recordStartupPhase, startupTiming } from '../../core/diagnostics'
@@ -50,10 +56,10 @@ async function afterFrame(): Promise<void> {
 
 export class FirstWorld {
   private key = keyNow()
-  private boot: BootTerrain | null = startBootTerrain(worldSeed.value)
+  private boot: BootTerrain | null
   /** Counts the builds begun; a build whose number has passed is dropped. */
   private turn = 0
-  private waiting = false
+  private waiting: boolean
   private built = false
   private settling?: ReturnType<typeof setTimeout>
   /** The world settings from before the first tap, for a tap that changes its mind. */
@@ -65,6 +71,17 @@ export class FirstWorld {
     clearTimeout(this.settling)
     this.settling = setTimeout(() => this.follow(), SETTLE_MS)
   })
+
+  /** On a page that makes its own ground: settled once that is done and the page can move again. */
+  readonly standstill?: Promise<void>
+  private moving?: () => void
+
+  /** `selfStart`: play starts by itself on this page, and nobody uses the lobby meanwhile. */
+  constructor(private readonly selfStart = false) {
+    this.waiting = selfStart
+    if (selfStart) this.standstill = new Promise(resolve => { this.moving = resolve })
+    this.boot = selfStart ? null : startBootTerrain(worldSeed.value)
+  }
 
   /** Somebody waits to enter: finish fast. */
   hurry(): void { this.waiting = true }
@@ -101,13 +118,16 @@ export class FirstWorld {
     try {
       for (;;) {
         this.follow()
-        const turn = this.turn
+        const turn = this.turn, boot = this.boot, waitStart = performance.now()
         const ground = await this.ground()
         // A setting changed while this ground was on its way: ask again, do not generate it here.
         this.follow()
         if (turn === this.turn) {
           const made = await this.inPieces(steps(game, worldSeed.value, ground), turn)
           if (made) {
+            // Count only the request used by the finished world. A lobby tap can discard an earlier one.
+            startupTiming.initialTerrainWaitStartMs = ground?.result ? waitStart : undefined
+            startupTiming.initialTerrainReadyMs = ground?.result ? boot?.readyMs : undefined
             recordStartupPhase('first world behind the lobby', start,
               `${made.pieces} pieces, longest ${made.longest.toFixed(1)} ms, ${dropped} dropped; slowest steps: ${made.slowest.map(s => `${s.part} ${s.ms.toFixed(0)}`).join(', ')}`)
             return made.world
@@ -129,6 +149,7 @@ export class FirstWorld {
     if (this.built || key === this.key) return
     this.key = key
     this.turn++
+    if (this.selfStart) return
     const worker = this.boot?.release()
     // Null: a worker cannot run on this page, and the next world must be told so too.
     if (this.boot && worker === null) this.boot = { ...this.boot, key, result: Promise.resolve(null) }
@@ -168,6 +189,8 @@ export class FirstWorld {
           slowest.sort((a, b) => b.ms - a.ms)
           slowest.length = Math.min(slowest.length, 5)
           if (spent > longest) longest = spent
+          // The ground is in the first step of every world (ProceduralTerrain.buildSteps).
+          this.moving?.()
           if (step.done) return { world: step.value, pieces, longest, slowest }
         } while (spent < budget)
       }

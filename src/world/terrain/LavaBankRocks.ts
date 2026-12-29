@@ -11,7 +11,7 @@
  *
  * A look only: no collider, and the ground under them is untouched.
  *
- * Every stone is planted once for a world. Each has a rank in 0..1 and draws while that is under
+ * Every stone is planted once for a world; a brush stroke plants the banks it reached again. Each has a rank in 0..1 and draws while that is under
  * the look's share times lava.bankRocks, so the three looks and the quality levels differ by a
  * number and build nothing. A stone out of view, past its reach or over the share is not
  * submitted at all. Near and far stones are two shapes, chosen stone by stone for its own size on
@@ -23,6 +23,7 @@ import { fastNoise3 } from '../../core/shaderF16'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { qualityBudget, resolvedQualityProfile } from '../../core/quality'
 import { retire } from '../../core/retire'
+import { drain, type SliceStep } from '../../core/sliced'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { lavaBankRocks } from '../../../shared/previewParams'
 import { nearestImage } from '../../../shared/wrap'
@@ -31,8 +32,11 @@ import { lodDitherKeep } from '../lod/lodFadeNode'
 import { LodRing } from '../lod/lodRing'
 import { lodLevelMesh, type LodLevelMesh, placeLod, uploadLod } from '../lod/lodInstances'
 import { lodEdge, LodField, lodViewFactor, registerLodKind, solidMask } from '../lod/lodTransitions'
+import type { TerrainData } from './generate'
+import { builtOn, keepPlants } from './madeGround'
 import { hash2 } from './noise'
-import { BANK_LOOKS, type BankSources, bankGround, bankStyleNow } from './lavaBanks'
+import { type GroundTiles, sameValue } from './groundTiles'
+import { BANK_LOOKS, type BankDisc, type BankSources, type BankStrip, bankGround, bankStyleNow } from './lavaBanks'
 import { freezeMatrix } from '../staticMatrix'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
 
@@ -65,6 +69,8 @@ export interface BankGround {
   roadDistanceAt(x: number, z: number): number
   /** True where no stone may lie, such as in a cave's mouth or lane (#705). */
   blocked?(x: number, z: number): boolean
+  /** The world the banks are in, where a player's pieces may stand on them. */
+  world?: TerrainData
 }
 
 /** One stone: where it stands, how it is turned and sized, and its rank (it draws while rank < share). */
@@ -92,13 +98,43 @@ export function bankContact(ground: BankGround, x: number, z: number, nx: number
   return -1
 }
 
+/** What a bank draws its numbers by: where its lava is, so another river or pool in the world shifts none of them. */
+const laneAt = (x: number, z: number, side: number): number => hash2(Math.round(x * 4), Math.round(z * 4), 7331 + side) >>> 8
+
 /**
  * Every stone of a world's banks. Deterministic in the sources and the seed: the same world
- * plants the same stones. `out` is appended to and returned.
+ * plants the same stones.
+ *
+ * A stone's numbers come from its own bank and its step along it, never from how many were laid before
+ * it (#542): a hollow dug at one river must not turn over the stones of every other. A stone one of the
+ * player's pieces stands on is left out.
  */
-export function plantBankStones(sources: BankSources, ground: BankGround, seed: number, out: BankStone[] = []): BankStone[] {
-  let serial = 0
-  const place = (x: number, z: number, nx: number, nz: number, surface: number, start: number, reach: number, along: number, lane: number, edge: number) => {
+export function plantBankStones(sources: BankSources, ground: BankGround, seed: number): BankStone[] {
+  const out: BankStone[] = []
+  for (const bank of [...sources.strips, ...sources.discs]) drain(plantBank(bank, ground, seed, out))
+  if (ground.world) keepPlants(ground.world, 'lava stones', out, lies)
+  return out.filter(stone => !underPiece(ground.world, stone))
+}
+
+/** A river's banks or a pool's. */
+type Bank = BankStrip | BankDisc
+
+/** How far a bank's stones, and the ground that places them, reach past the edge of its lava, metres. */
+const BANK_REACH = 8
+
+/** True where the ground under this bank's stones may have moved. */
+function bankMoved(bank: Bank, moved: GroundTiles): boolean {
+  if ('radius' in bank) return moved.touches(bank.x, bank.z, bank.radius + BANK_REACH)
+  const { points } = bank, reach = bank.half + BANK_REACH
+  return points.some((a, i) => {
+    const b = points[Math.min(i + 1, points.length - 1)]
+    return moved.touchesBox(Math.min(a.x, b.x) - reach, Math.min(a.z, b.z) - reach, Math.max(a.x, b.x) + reach, Math.max(a.z, b.z) + reach)
+  })
+}
+
+/** The stones of one river or pool, a few steps along it at a time. */
+function* plantBank(bank: Bank, ground: BankGround, seed: number, out: BankStone[]): Generator<SliceStep, void> {
+  const place = (x: number, z: number, nx: number, nz: number, surface: number, start: number, reach: number, along: number, nth: number, lane: number, edge: number) => {
     let contact = bankContact(ground, x, z, nx, nz, surface, start, reach)
     if (contact < 0) {
       // No channel here: the lava stands on the ground as a low slab, its edge draped down onto
@@ -113,7 +149,7 @@ export function plantBankStones(sources: BankSources, ground: BankGround, seed: 
     // A bank steeper than a scree slope carries nothing: the lava runs against a wall there.
     const rise = ground.heightAt(bx + nx * 1.2, bz + nz * 1.2) - ground.heightAt(bx, bz)
     if (rise > 1.5) return
-    const h = hash2(serial++, lane, seed)
+    const h = hash2(nth, lane, seed)
     const levee = run(along * 0.11, lane * 7 + seed)
     // A levee lobe: long along the bank, low, in runs that break (rank low where the run is strong).
     if (levee > 0.42) {
@@ -135,7 +171,7 @@ export function plantBankStones(sources: BankSources, ground: BankGround, seed: 
     // Clinker: a few small stones scattered behind the contact, more where the levee is not.
     const count = 1 + Math.floor(unit(h, 7) * 3)
     for (let i = 0; i < count; i++) {
-      const g = hash2(serial++, lane + 31, seed)
+      const g = hash2(nth * 3 + i, lane + 31, seed)
       const back = 0.5 + 2.6 * unit(g, 0) * unit(g, 10), side = (unit(g, 20) - 0.5) * STEP * 1.6
       const px = bx + nx * back - nz * side, pz = bz + nz * back + nx * side
       if (ground.roadDistanceAt(px, pz) < ROAD_CLEAR) continue
@@ -148,10 +184,12 @@ export function plantBankStones(sources: BankSources, ground: BankGround, seed: 
       })
     }
   }
-  let lane = 0
-  for (const strip of sources.strips) {
-    const pts = strip.points
-    let along = 0, carry = 0
+  if ('points' in bank) {
+    const strip = bank, pts = strip.points
+    if (!pts.length) return
+    // Both banks, each its own lane of hashes so they do not mirror one another.
+    const left = laneAt(pts[0].x, pts[0].z, 0), right = laneAt(pts[0].x, pts[0].z, 1)
+    let along = 0, carry = 0, nth = 0
     for (let i = 0; i + 1 < pts.length; i++) {
       const a = pts[i], c = pts[i + 1]
       const dx = c.x - a.x, dz = c.z - a.z, len = Math.sqrt(dx * dx + dz * dz)
@@ -164,29 +202,33 @@ export function plantBankStones(sources: BankSources, ground: BankGround, seed: 
         along += len
         continue
       }
-      for (let s = carry; s < len; s += STEP) {
+      for (let s = carry; s < len; s += STEP, nth++) {
         const t = s * invLen, x = a.x + dx * t, z = a.z + dz * t, y = a.y + (c.y - a.y) * t
-        // Both banks, each its own lane of hashes so they do not mirror one another.
-        place(x, z, -uz, ux, y, 0, strip.half + 3.5, along + s, lane, strip.half)
-        place(x, z, uz, -ux, y, 0, strip.half + 3.5, along + s, lane + 1, strip.half)
+        place(x, z, -uz, ux, y, 0, strip.half + 3.5, along + s, nth, left, strip.half)
+        place(x, z, uz, -ux, y, 0, strip.half + 3.5, along + s, nth, right, strip.half)
+        if (nth % 16 === 15) yield
       }
       carry = (carry + Math.ceil((len - carry) / STEP) * STEP) - len
       along += len
     }
-    lane += 2
-  }
-  for (const disc of sources.discs) {
+  } else {
+    const disc = bank
     const steps = Math.max(8, Math.floor(disc.radius * 2 * Math.PI / STEP))
     const stepA = (Math.PI * 2) / steps
-    const fromD = Math.max(0, disc.radius - 4), reachD = disc.radius + 3.5
+    const fromD = Math.max(0, disc.radius - 4), reachD = disc.radius + 3.5, lane = laneAt(disc.x, disc.z, 2)
     for (let i = 0; i < steps; i++) {
       const a = i * stepA, nx = Math.cos(a), nz = Math.sin(a)
-      place(disc.x, disc.z, nx, nz, disc.surface, fromD, reachD, i * STEP, lane, disc.radius)
+      place(disc.x, disc.z, nx, nz, disc.surface, fromD, reachD, i * STEP, i, lane, disc.radius)
+      if (i % 32 === 31) yield
     }
-    lane += 1
   }
-  return out
 }
+
+/** How far a stone reaches over the ground. */
+const lies = (stone: BankStone): number => Math.max(stone.sx, stone.sz)
+
+/** Whether one of the player's pieces stands where this stone would lie. */
+const underPiece = (world: TerrainData | undefined, stone: BankStone): boolean => !!world?.built && builtOn(world, stone.x, stone.z, lies(stone))
 
 /** A smooth welded blob: an icosphere pushed about by a few broad lumps, flat underneath. */
 export function bankStoneGeometry(detail: number): THREE.BufferGeometry {
@@ -226,11 +268,18 @@ interface Block { x: number; y: number; z: number; radius: number; first: number
 export class LavaBankRocks {
   readonly group = new THREE.Group()
   private readonly material: THREE.MeshStandardNodeMaterial
+  /** The same surface behind a screen mask, for stones thinning out at the end of their reach. Kept through every rebuild (#1477). */
+  private readonly edgeMaterial: THREE.MeshStandardNodeMaterial
   /** Whether stones hand over through a screen mask; the material is built once, so this is settled with it. */
   private readonly masked = solidMask(resolvedQualityProfile() === 'mobile')
   private levels: LodLevelMesh[] = []
   private field = new LodField(LAVA_STONE_LOD, 0)
   private blocks: Block[] = []
+  /** Every bank with its own stones, so a brush stroke plants only the banks it reached again. */
+  private banks: { bank: Bank; stones: BankStone[] }[] = []
+  /** The two shapes of a stone, and how many stones their meshes hold. */
+  private shapes?: THREE.BufferGeometry[]
+  private room = 0
   /** Every stone, block by block, and its pose in the world. */
   private stones: BankStone[] = []
   private poses = new Float32Array(0)
@@ -245,6 +294,7 @@ export class LavaBankRocks {
   private readonly sphere = new THREE.Sphere()
   private readonly matrix = new THREE.Matrix4()
   private readonly ring = new LodRing()
+  private edges: LodLevelMesh[] = []
   /** Stones planted for the world now drawn, whatever share of them shows. */
   planted = 0
 
@@ -254,6 +304,7 @@ export class LavaBankRocks {
     freezeMatrix(this.group)
     parent.add(this.group)
     this.material = this.stoneMaterial(false)
+    this.edgeMaterial = this.stoneMaterial(true)
   }
 
   private stoneMaterial(masked: boolean) {
@@ -309,10 +360,27 @@ export class LavaBankRocks {
   /** Throw away the stones and plant them for a world. */
   rebuild(sources: BankSources, ground: BankGround, seed: number): void {
     this.clear()
-    this.size = ground.size
-    const planted = plantBankStones(sources, ground, seed)
-    this.planted = planted.length
-    if (!planted.length) return
+    drain(this.rebuildSteps(sources, ground, seed, null))
+  }
+
+  /**
+   * The same in the same world, a piece at a time while the old stones stand, for ground that moved only where `moved`
+   * says. The banks elsewhere keep their stones. One stroke anywhere planted every bank in the world again, 0.6 s of
+   * one frame on a phone (#542).
+   */
+  *rebuildSteps(sources: BankSources, ground: BankGround, seed: number, moved: GroundTiles | null): Generator<SliceStep, void> {
+    const banks: typeof this.banks = []
+    let planted: BankStone[] = []
+    for (const bank of [...sources.strips, ...sources.discs]) {
+      let now = moved && !bankMoved(bank, moved) ? this.banks.find(b => sameValue(b.bank, bank)) : undefined
+      if (!now) yield* plantBank(bank, ground, seed, (now = { bank, stones: [] }).stones)
+      banks.push(now)
+      for (const stone of now.stones) planted.push(stone)
+      yield
+    }
+    // The banks keep every stone, so one comes back when the piece over it is taken down.
+    if (ground.world) keepPlants(ground.world, 'lava stones', planted, lies)
+    if (ground.world?.built) planted = planted.filter(stone => !underPiece(ground.world, stone))
     const byBlock = new Map<number, { bx: number; bz: number; list: BankStone[] }>()
     for (const s of planted) {
       const bx = Math.floor(s.x * INV_ROCK_BLOCK), bz = Math.floor(s.z * INV_ROCK_BLOCK)
@@ -322,40 +390,69 @@ export class LavaBankRocks {
       bucket.list.push(s)
     }
     const m = this.matrix, q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), sc = new THREE.Vector3()
-    this.poses = new Float32Array(planted.length * 16)
+    const poses = new Float32Array(planted.length * 16), blocks: Block[] = [], stones: BankStone[] = []
+    yield
     for (const { bx, bz, list } of byBlock.values()) {
-      const first = this.stones.length
+      const first = stones.length
       let low = Infinity, high = -Infinity, widest = 0
       for (const s of list) {
         q.setFromEuler(e.set(s.tilt, s.yaw, s.tilt * 0.6, 'YXZ'))
-        m.compose(v.set(s.x, s.y, s.z), q, sc.set(s.sx, s.sy, s.sz)).toArray(this.poses, this.stones.length * 16)
-        this.stones.push(s)
+        m.compose(v.set(s.x, s.y, s.z), q, sc.set(s.sx, s.sy, s.sz)).toArray(poses, stones.length * 16)
+        stones.push(s)
         low = Math.min(low, s.y)
         high = Math.max(high, s.y)
         widest = Math.max(widest, stoneRadius(s))
       }
-      this.blocks.push({
+      blocks.push({
         x: (bx + 0.5) * ROCK_BLOCK, y: (low + high) / 2, z: (bz + 0.5) * ROCK_BLOCK, first, count: list.length,
         radius: Math.hypot(ROCK_BLOCK * Math.SQRT1_2, (high - low) / 2) + widest * ROCK_BOUND,
       })
+      yield
+    }
+    if (planted.length > this.room) this.shapes ??= [3, 1].map(bankStoneGeometry)
+    yield
+    // From here on in one piece: the stones drawn are all the old ones or all the new.
+    if (planted.length > this.room || (!planted.length && !moved)) this.clear()
+    else if (!moved) this.ring.leave()
+    this.size = ground.size
+    this.banks = banks
+    this.blocks = blocks
+    this.stones = stones
+    this.poses = poses
+    this.planted = planted.length
+    this.lastShare = -1
+    if (!planted.length) {
+      // A stroke can drain the last pool. Keep both levels for undo.
+      for (const { mesh } of this.levels) { mesh.visible = false; mesh.count = 0 }
+      this.ring.hide()
+      this.lastDrawn = 0
+      return
     }
     this.field = new LodField(LAVA_STONE_LOD, planted.length)
-    this.levels = [3, 1].map((detail, k) =>
-      lodLevelMesh(bankStoneGeometry(detail), this.material, planted.length, `Lava bank stones ${LAVA_STONE_LOD.levels[k]}`, { tinted: false, masked: false }))
-    const edgeMaterial = () => this.stoneMaterial(true)
+    if (this.levels.length) return
+    // Some to spare, so a river somebody pours or a bank they shape does not make the meshes again.
+    this.room = Math.ceil(planted.length * 1.1) + 64
+    this.levels = this.shapes!.map((shape, k) =>
+      lodLevelMesh(shape.clone(), this.material, this.room, `Lava bank stones ${LAVA_STONE_LOD.levels[k]}`, { tinted: false, masked: false }))
     for (const level of this.levels) {
       const { mesh } = level
       mesh.receiveShadow = resolvedQualityProfile() !== 'mobile'
       freezeMatrix(mesh)
-      this.group.add(mesh)
-      freezeMatrix(this.ring.add(level, edgeMaterial, this.masked).mesh)
+      const edge = this.ring.add(level, this.edgeMaterial, this.masked) // Takes over the level's shadow flag.
+      freezeMatrix(edge.mesh)
+      this.edges.push(edge)
+      this.group.add(mesh, edge.mesh)
     }
     markStaticCurveTree(this.group)
   }
 
-  /** Both levels, for the covered preparation. One with no stone in reach gets a stone to draw; the next update puts back what is really there. */
+  /**
+   * Both levels and one masked edge, for the covered preparation: the first stones in sight can be thinning out
+   * already. One with no stone in reach gets a stone to draw; the next update puts back what is really there.
+   */
   *precompileMeshes(): Iterable<THREE.Mesh> {
-    for (const { mesh } of this.levels) {
+    if (!this.planted) return
+    for (const { mesh } of [...this.levels, ...this.edges.slice(0, 1)]) {
       if (!mesh.count) {
         mesh.setMatrixAt(0, this.matrix.fromArray(this.poses))
         mesh.count = 1
@@ -370,7 +467,7 @@ export class LavaBankRocks {
   /** Choose each stone's level for the camera. Returns the stones drawn. */
   update(dt: number, camera: THREE.Camera): number {
     const { x, y, z } = camera.position
-    if (!this.levels.length || !Number.isFinite(x + y + z)) return this.lastDrawn
+    if (!this.planted || !Number.isFinite(x + y + z)) return this.lastDrawn
     this.elapsed += Math.max(0, Math.min(0.1, dt))
     const { field, view, frustum, sphere, matrix, size } = this
     const share = rockShareNow(), reaches = LAVA_STONE_LOD.reaches()
@@ -428,6 +525,9 @@ export class LavaBankRocks {
       retire(mesh)
     }
     this.levels = []
+    this.edges = []
+    this.room = 0
+    this.banks = []
     this.blocks = []
     this.stones = []
     this.lastShare = -1
@@ -437,7 +537,9 @@ export class LavaBankRocks {
 
   dispose(): void {
     this.clear()
+    for (const shape of this.shapes ?? []) shape.dispose()
     this.material.dispose()
+    this.edgeMaterial.dispose()
     this.group.parent?.remove(this.group)
   }
 }

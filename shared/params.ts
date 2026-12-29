@@ -292,6 +292,52 @@ export const volcanicSkyRegime = defineParam<number>({
   label: 'Volcanic sky (0 Auto, 1 Ion ring, 2 Lenticular anvil, 3 Dry lightning, 4 Ash rays)',
   default: 0, min: 0, max: 4, step: 1, choices: [0, 1, 2, 3, 4], deferred: true,
 })
+/**
+ * The volcanic skies' own settings (#1373, second pass). All are uniforms: a change builds no shader.
+ * They belong to the world, so a room sees one sky, and reset with the recipe like the sky's choice.
+ */
+export const volcanicSkySeed = defineParam<number>({
+  id: 'weather.volcanicSkySeed', group: 'Weather', scope: 'world',
+  label: 'Volcanic sky seed (0 follows the world)', default: 0, min: 0, max: 9999, step: 1,
+})
+export const volcanicSkyLight = defineParam<number>({
+  id: 'weather.volcanicSkyLight', group: 'Weather', scope: 'world',
+  label: 'Volcanic sky: sun and moon light on cloud and ash', default: 1, min: 0, max: 3, step: 0.05,
+})
+export const volcanicSkyGlow = defineParam<number>({
+  id: 'weather.volcanicSkyGlow', group: 'Weather', scope: 'world',
+  label: 'Volcanic sky: vent glow and embers', default: 1, min: 0, max: 3, step: 0.05,
+})
+export const volcanicSkyDensity = defineParam<number>({
+  id: 'weather.volcanicSkyDensity', group: 'Weather', scope: 'world',
+  label: 'Volcanic sky: cloud, ash and plume density', default: 1, min: 0.25, max: 2, step: 0.05,
+})
+export const volcanicRingTilt = defineParam<number>({
+  id: 'weather.volcanicRingTilt', group: 'Weather', scope: 'world',
+  label: 'Ion ring: tilt (degrees)', default: 0, min: -35, max: 35, step: 1,
+})
+export const volcanicRingBrightness = defineParam<number>({
+  id: 'weather.volcanicRingBrightness', group: 'Weather', scope: 'world',
+  label: 'Ion ring: brightness', default: 1, min: 0, max: 3, step: 0.05,
+})
+export const volcanicLenticularCaps = defineParam<number>({
+  id: 'weather.volcanicLenticularCaps', group: 'Weather', scope: 'world',
+  label: 'Lenticular anvil: caps in the stack', default: 3, min: 1, max: 3, step: 1,
+})
+export const volcanicStormRate = defineParam<number>({
+  id: 'weather.volcanicStormRate', group: 'Weather', scope: 'world',
+  // No faster than 2: the thunder of a stroke must arrive inside its own window (WorldAudio.thunder).
+  label: 'Dry lightning: strokes (1 is one every 12 s)', default: 1, min: 0.25, max: 2, step: 0.05,
+})
+export const volcanicAshRays = defineParam<number>({
+  id: 'weather.volcanicAshRays', group: 'Weather', scope: 'world',
+  label: 'Ash layers: light shafts', default: 1, min: 0, max: 3, step: 0.05,
+})
+/** Every setting above, for the lists that reset or share a world's sky. */
+export const VOLCANIC_SKY_SETTINGS: readonly string[] = [
+  volcanicSkySeed, volcanicSkyLight, volcanicSkyGlow, volcanicSkyDensity, volcanicRingTilt,
+  volcanicRingBrightness, volcanicLenticularCaps, volcanicStormRate, volcanicAshRays,
+].map(p => p.def.id)
 
 export const spindrift = defineParam<number>({
   id: 'weather.spindrift', label: 'Blowing snow and ice crystals (0 off, 1 light, 2 full)', group: 'Weather', scope: 'client',
@@ -326,6 +372,14 @@ export const snowGlints = defineParam({ ...snowFinish, id: 'terrain.snowGlints',
 export const worldSeed = defineParam({
   id: 'world.seed', label: 'Seed', group: 'World', scope: 'world',
   default: 1, min: 1, max: 999999, step: 1, deferred: true,
+})
+
+/** Seconds from room time to the Desert families' timetable. A visitor
+ * opening a world on a ride sets it once. Later arrivals read the same
+ * value without moving the sun or any other animal's clock. */
+export const lizardOffset = defineParam<number>({
+  id: 'fauna.lizardOffset', label: 'Desert lizard clock (s)', group: 'World: Animals', scope: 'world',
+  default: 0, min: -288, max: 288, hidden: true,
 })
 
 /**

@@ -471,7 +471,7 @@ describe('every cave keeps a clear lane for the widest vehicle (#705)', () => {
   // Without this a blocking run would pass on worlds that had lost their caves.
   it('the worlds that ran hold caves', () => { expect(kinds.size).toBeGreaterThan(0) })
   it.runIf(LONG_SWEEPS)(sweepName(true, 'the worlds above hold every cave kind'), () => {
-    for (const k of ['cavern', 'through-tunnel', 'spring-outlet', 'submarine cave', 'coastal grotto', 'volcano-chamber', 'branch']) {
+    for (const k of ['cavern', 'through-tunnel', 'submarine cave', 'coastal grotto', 'volcano-chamber', 'branch']) {
       expect([...kinds], k).toContain(k)
     }
   })

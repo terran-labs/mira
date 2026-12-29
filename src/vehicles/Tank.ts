@@ -269,6 +269,7 @@ export class Tank extends Vehicle {
       const w1=hit!.witness1,px=w1.x,py=w1.y,pz=w1.z
       const rx=f(f(px)-comX),ry=f(f(py)-comY),rz=f(f(pz)-comZ)
       const target = supportingVehicle(hit!.collider)
+      if (target) this.wheelSupportBody = target
       const surface = target?.velocityAtPoint(w1)
       const pvX=f(vxF+f(f(wy*rz)-f(wz*ry))) - (surface?.x ?? 0)
       const pvY=f(vyF+f(f(wz*rx)-f(wx*rz))) - (surface?.y ?? 0)

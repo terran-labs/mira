@@ -81,11 +81,16 @@ describe('matte terrain dielectric specular attenuation (#1322)', () => {
     expect(matteDielectricSpecular(Number.NaN)).toBe(0)
   })
 
-  it('wires matte dielectric specular damping without altering standard lightingModel or adding texture bindings', () => {
+  it('wires matte dielectric specular damping while the sun keeps its fast path, without adding texture bindings', () => {
     const terrain = createTerrainMaterial()
     try {
-      // Standard lighting model stays intact on snowless terrain so TerminatorSunLightNode keeps its fast path.
+      // TerminatorSunLightNode skips the shadow work on ground turned from the sun for the standard lighting, and for
+      // lighting that says it adds nothing there. Fire's glass has its own (#898) and has to say so.
       terrain.setLook(0, true, true, 1e6)
+      expect(terrain.material.setupLightingModel).toHaveProperty('frontFacesOnly', true)
+      expect(terrain.material.setupSpecular).not.toBe(T.MeshStandardNodeMaterial.prototype.setupSpecular)
+      // Desert has no glass: after a visit to Fire the same ground is back on the standard lighting.
+      terrain.setLook(1, false, false, 1e6)
       expect(terrain.material.setupLightingModel).toBe(T.MeshStandardNodeMaterial.prototype.setupLightingModel)
       expect(terrain.material.setupSpecular).not.toBe(T.MeshStandardNodeMaterial.prototype.setupSpecular)
     } finally {

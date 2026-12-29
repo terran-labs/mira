@@ -14,6 +14,7 @@
  */
 import { drivableReach, reachable } from '../../src/world/creatures/glacialFauna/yetiVista'
 import { MAX_ROOM_PLAYERS } from '../../shared/protocol'
+import { wrapDistance } from '../../shared/wrap'
 import { meetCampApproach, campArrivalSlots, type MeetGround } from '../../src/world/creatures/meet'
 import { yetiHallAccess } from '../../src/world/yetiCamp/cave/access'
 import * as THREE from 'three/webgpu'
@@ -182,6 +183,16 @@ describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
     for (const p of [...starts, camp.parking, camp.hearth]) {
       expect(reachable(reach, data.size, p.x, p.z), JSON.stringify(p)).toBe(true)
     }
+  })
+
+  // Each of these cut its yard off from the world by levelling it, and the family camped up to 900 m from its own cave (#542).
+  it.each([58, 91, 254408, 333598])('levels a yard that can still be driven to, with the camp in it, on seed %i', seed => {
+    const data = generateTerrain(seed, settingsForRecipe(planetById('ice')!)), sampler = new HeightSampler(data)
+    const yard = findYetiHomeCavern(data)!.yetiSanctuary!
+    expect(reachable(drivableReach(data, sampler), data.size, yard.terraceX, yard.terraceZ)).toBe(true)
+    sealSeam(data)
+    const home = yetiHome(data, sampler, surveyResidents(data, sampler), (x, z) => yetiGroup({ x, z }, 1))!
+    expect(wrapDistance(home.x, home.z, yard.terraceX, yard.terraceZ, data.size)).toBeLessThan(YETI_HOME_RADIUS)
   })
 
   it.each([526290, 1, 4, 7, 8, 25, 30, 44, 58, 64, 91, 200, 373048])('anchors Yetis to the largest Glacial cave opening with grand hall and natural rock chimney on seed %i', seed => {

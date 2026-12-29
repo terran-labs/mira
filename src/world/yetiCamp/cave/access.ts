@@ -6,11 +6,13 @@ import {
 } from '../../terrain/caves/cavernShape'
 import { findYetiHomeCavern } from '../../terrain/caves/yetiHomeCave'
 import { planCaveVillagers } from '../../creatures/glacialFauna/caveVillagers'
+import { dry } from '../life/site'
 import { approachPosts, planInteriorVillage } from './layout'
 
 /** Available to resident planning before the scenery or physics bodies exist.
- * Use inside and floorAt only along the approach and within this hall. */
-export function yetiHallAccess(data: TerrainData, sampler: Pick<HeightSampler, 'heightAt'>) {
+ * Use inside and floorAt only along the approach and within this hall.
+ * `built`: only while planning round a player's pieces, whether one reaches a disc (ways.ts). */
+export function yetiHallAccess(data: TerrainData, sampler: Pick<HeightSampler, 'heightAt'>, built?: (x: number, z: number, r: number) => boolean) {
   const c = findYetiHomeCavern(data)
   if (!c?.yetiSanctuary) return
   const home = c.yetiSanctuary
@@ -77,6 +79,11 @@ export function yetiHallAccess(data: TerrainData, sampler: Pick<HeightSampler, '
     if (seats.length === 3) break
   }
   seats.sort((a, b) => b.offset - a.offset)
-  return { lane, sillIndex, sill: lane[sillIndex], halfWidth: CLEAR_LANE_HALF,
+  // Only the open approach crosses a player's water or pieces. A river or a house above the hall is on its roof.
+  const rivers = data.lava.rivers.filter(r => r.player), pools = data.lava.pools.filter(p => p.player)
+  const poured = { size: data.size, lava: { rivers, pools, lake: null } }
+  const bank = rivers.length || pools.length || built ? (x: number, z: number, r: number) =>
+    inside(x, z) || (dry(poured, x, z, r) && !built?.(x, z, r)) : undefined
+  return { bank, lane, sillIndex, sill: lane[sillIndex], halfWidth: CLEAR_LANE_HALF,
     headroom: CLEAR_LANE_TOP - FLOOR_LIFT, hearth, seats, inside, floorAt, clear }
 }

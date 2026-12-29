@@ -139,6 +139,11 @@ export const camHorizonSmoothing = number('horizonSmoothing', 'Horizon smoothing
 export const camSensitivity = number('sensitivity', 'Mouse rotation multiplier', 4, 0.1, 10)
 export const camScope = number('scope', 'Scope magnification', 3.25, 1.5, 5, 0.25)
 export const camRoamSpeed = number('roamSpeed', 'Roam speed', 2, 0.25, 25)
+/** Roam speed at full deflection of a touch stick (build mode on a phone, #542), m/s. */
+export const camRoamTouchSpeed = number('roamTouchSpeed', 'Roam speed with a touch stick (m/s)', 18, 2, 60, 1)
+/** The build camera's held buttons (#542): degrees a second round what it looks at, and how much nearer or farther a second. */
+export const camBuildTurn = number('buildTurn', 'Build camera turn speed (degrees/s)', 75, 10, 240, 5)
+export const camBuildZoom = number('buildZoom', 'Build camera closer and farther speed', 1.1, 0.2, 4, 0.1)
 export const camRideHeight = number('rideHeight', 'Fallback ride height', 0.95, 0, 5)
 /** Seconds to ease from a director shot into the chase view when the player takes the controls back. */
 export const DIRECTOR_HANDBACK_SECONDS = 1.2
@@ -655,6 +660,8 @@ const ease = (dt: number, rate: number) => 1 - Math.exp(-Math.max(0, dt) * rate)
 const LINK_ARM_EASE = 1.5
 /** How long the view takes to ease back from a link's lens of its own to the chase camera, seconds; and the nearest that lens's near plane comes, metres. */
 const LINK_POSE_EASE = 1.1, LINK_POSE_NEAR = 0.1
+/** A lens of its own further than this from the vehicle's camera, metres, is left by a cut. */
+const LINK_POSE_CUT = 60
 const clamp = THREE.MathUtils.clamp
 
 type CameraTerrain = Pick<Terrain, 'heightAt' | 'liquidHeightAt'> & Partial<Pick<Terrain, 'liquidKindAt' | 'viewHeightAt' | 'supportBelow' | 'hasLava' | 'isInsideCavernAt'>>
@@ -905,6 +912,11 @@ function ringHeight(terrain: CameraTerrain, x: number, z: number, radius: number
 
 /** Seconds ChaseCamera holds manual scenic orbit/zoom during Daydream before gently resuming director shots. */
 export const DAYDREAM_ORBIT_HOLD_SECONDS = 11
+/** The build camera (#542): its slant down at what it looks at, radians, and how near and far it goes, m. */
+const BUILD_PITCH = -0.6
+const BUILD_NEAR = 8
+const BUILD_FAR = 420
+
 /** Keep view-relative controls steady over the pauses between small mouse corrections. */
 const MOUSE_LOOK_CONTROL_SECONDS = .4
 const ESCAPE_PITCHES = [0.1, -0.1, 0.23, -0.23, 0.42, -0.42, 0.7, -0.7, -1, -1.28, -1.53]
@@ -1005,6 +1017,14 @@ export class ChaseCamera implements System {
   private readonly euler = new THREE.Euler(0, 0, 0, 'YXZ')
   private readonly direction = new THREE.Vector3()
   private readonly keys = new Set<string>()
+  /** A touch stick moving the roam camera: x right, y forward, each -1 to 1 (roamMove). */
+  private readonly roamStick = { x: 0, y: 0 }
+  /** Set while the roam camera is the build camera: how far off the ground it looks at is, m, and where on the screen that ground is (buildCamera). */
+  private roamReach: (() => number) | null = null
+  private roamMiddle: () => number = () => 0
+  /** What the build camera turns about, `d` metres off and `m` up the screen, until the player flies or looks somewhere else. */
+  private readonly roamFocus = { on: false, x: 0, y: 0, z: 0, d: 0, m: 0, aspect: 0 }
+  private readonly roamHeld = { turn: 0, zoom: 0 }
   private readonly unbind: (() => void)[] = []
   /** Smoothed copies: the car's height without its suspension bounce, its velocity without the bumps. */
   private pivotY = NaN
@@ -1076,7 +1096,7 @@ export class ChaseCamera implements System {
    * (creatures/meet.ts, held by core/linkCamera.ts): ordinary play never meets this pose. `own` is the chase
    * camera's own last pose, kept apart so that its smoothing runs on its own values while the lens stands elsewhere.
    */
-  private linkPose: { x: number; y: number; z: number; yaw: number; pitch: number; near: number; own: { position: THREE.Vector3; turn: THREE.Quaternion; fov: number } | null } | null = null
+  private linkPose: (MeetPose & { own: { position: THREE.Vector3; turn: THREE.Quaternion; fov: number } | null }) | null = null
   private readonly linkPoseTurn = new THREE.Euler(0, 0, 0, 'YXZ')
   private readonly linkPoseAt = new THREE.Vector3()
   private readonly linkPoseQuat = new THREE.Quaternion()
@@ -1138,7 +1158,7 @@ export class ChaseCamera implements System {
     }) as EventListener, { capture: true })
     listen(window, 'keyup', ((event: KeyboardEvent) => { this.keys.delete(event.code); if (event.code === 'KeyT') this.scopeHeld = false }) as EventListener)
     const clearCameraInputs = () => {
-      this.keys.clear(); this.scopeHeld = false; this.dragging = false
+      this.keys.clear(); this.scopeHeld = false; this.dragging = false; this.roamStick.x = this.roamStick.y = 0
       if (typeof document !== 'undefined' && document.pointerLockElement === game.canvas) document.exitPointerLock?.()
     }
     listen(window, 'blur', clearCameraInputs)
@@ -1238,6 +1258,77 @@ export class ChaseCamera implements System {
   }
 
   /**
+   * Move the roam camera from a touch stick (build mode on a phone, #542): `x` right, `y` forward,
+   * each -1 to 1, held until changed; 0, 0 stops it. Only the roam camera reads it.
+   */
+  roamMove(x: number, y: number): void {
+    this.roamStick.x = Number.isFinite(x) ? Math.max(-1, Math.min(1, x)) : 0
+    this.roamStick.y = Number.isFinite(y) ? Math.max(-1, Math.min(1, y)) : 0
+  }
+
+  /**
+   * Make the roam camera the build camera (#542), or with null hand it back. The build camera can turn
+   * about the ground it looks at and go closer to it, for which `reach` says how far off that ground is, m.
+   * `middle` is how high on the screen it is looked at, -1 the bottom to 1 the top: a phone's Build card covers
+   * the top half, and what is being built belongs in the middle of the rest.
+   */
+  buildCamera(reach: (() => number) | null, middle: () => number = () => 0): void {
+    this.roamReach = reach
+    this.roamMiddle = middle
+    this.roamFocus.on = false
+    this.roamHeld.turn = this.roamHeld.zoom = 0
+  }
+
+  /** A held button on the build camera: `turn` right 1 or left -1, `zoom` farther 1 or closer -1; 0, 0 on release. */
+  buildCameraMove(turn: number, zoom: number): void {
+    if ((turn || zoom) && !this.holdFocus()) return
+    this.roamHeld.turn = clamp(turn, -1, 1)
+    this.roamHeld.zoom = clamp(zoom, -1, 1)
+  }
+
+  /** Look straight down on what the build camera looks at, or from there back at a slant. */
+  buildCameraAbove(): void {
+    if (!this.holdFocus()) return
+    this.pitch = this.pitch < -1.2 ? BUILD_PITCH : -Math.PI * 0.49
+  }
+
+  /** Put the build camera `d` metres from a place, looking down at it at a slant, from the side it is on now. */
+  buildCameraAt(x: number, y: number, z: number, d: number): void {
+    const camera = this.game.camera, dx = camera.position.x - x, dz = camera.position.z - z
+    this.yaw = this.shownYaw = Math.hypot(dx, dz) < 0.5 ? this.yaw : Math.atan2(dx, dz)
+    this.pitch = this.shownPitch = BUILD_PITCH
+    this.lastRotPitch = NaN
+    this.blend = null
+    Object.assign(this.roamFocus, { on: true, x, y, z, d, m: this.roamMiddle(), aspect: camera.aspect })
+    this.rotation.setFromEuler(this.euler.set(BUILD_PITCH, this.yaw, 0, 'YXZ'))
+    this.fromFocus(this.desired)
+    // Straight there: a sweep from where it stood would stop at the first hill between.
+    const cx = x + this.desired.x, cz = z + this.desired.z
+    camera.position.set(cx, Math.max(y + this.desired.y, surfaceHeight(this.terrain, cx, cz) + camClearance.value), cz)
+  }
+
+  /** Take hold of the ground straight ahead, so turning and coming closer go round it. The view does not move. */
+  private holdFocus(): boolean {
+    const f = this.roamFocus
+    if (f.on) return true
+    if (!this.roamReach || normalizeCameraMode(camMode.value) !== CAMERA_MODE.roam) return false
+    const reach = this.roamReach(), p = this.game.camera.position
+    f.d = clamp(Number.isFinite(reach) ? reach : 60, BUILD_NEAR, BUILD_FAR)
+    f.m = this.roamMiddle()
+    this.fromFocus(this.direction)
+    f.x = p.x - this.direction.x; f.y = p.y - this.direction.y; f.z = p.z - this.direction.z
+    f.on = true
+    f.aspect = this.game.camera.aspect
+    return true
+  }
+
+  /** From what the build camera turns about to where the camera stands, for the way it faces now. */
+  private fromFocus(out: THREE.Vector3): THREE.Vector3 {
+    const f = this.roamFocus
+    return out.set(0, -f.m * Math.tan(this.game.camera.fov * Math.PI / 360), 1).setLength(f.d).applyQuaternion(this.rotation)
+  }
+
+  /**
    * Snap the view to look along a heading (radians about +Y, 0 facing -Z, as a spawn heading),
    * whichever way the target has come to face: for a start chosen for what is in front of it (#1065).
    * `tip` turns the view down by that many radians as well, which lifts the camera on its arm: for a
@@ -1297,14 +1388,26 @@ export class ChaseCamera implements System {
    * Stand the lens at a pose of its own, apart from the vehicle, each frame until it is let go: for a link's first picture
    * (#1065). The chase camera goes on underneath with its held line and arm, and
    * the view eases back to it when the pose is let go: by `releaseArm`, the pointer and the wheel. Under reduced motion it cuts.
-   * Called again, it moves the lens (it goes with an animal that walks). Only `?meet=` asks for this; nothing is saved.
+   * Called again, it moves the lens (it goes with an animal that walks). With `along`, a fall or an ease that is still on its way to the
+   * lens is carried with it: it trailed an eagle by five metres, and she was out of the first picture (27 December 2026). Only `?meet=` asks for this; nothing is saved.
    */
-  holdPose(pose: MeetPose | undefined): void {
+  holdPose(pose: MeetPose | undefined, along = false): void {
     if (!pose || !Number.isFinite(pose.x + pose.y + pose.z + pose.yaw + pose.pitch)) { this.dropPose(false); return }
     const near = Number.isFinite(pose.near) ? clamp(pose.near, 0.04, 0.5) : LINK_POSE_NEAR
     const held = this.linkPose
-    if (held) { held.x = pose.x; held.y = pose.y; held.z = pose.z; held.yaw = pose.yaw; held.pitch = pose.pitch; held.near = near }
-    else this.linkPose = { x: pose.x, y: pose.y, z: pose.z, yaw: pose.yaw, pitch: pose.pitch, near, own: null }
+    if (held && along) this.carry(pose.x - held.x, pose.y - held.y, pose.z - held.z)
+    const angle = (fov?: number) => fov !== undefined && fov > 0 && fov < 180 ? fov : undefined, fov = angle(pose.fov), uprightFov = angle(pose.uprightFov)
+    if (held) { held.x = pose.x; held.y = pose.y; held.z = pose.z; held.yaw = pose.yaw; held.pitch = pose.pitch; held.near = near; held.fov = fov; held.uprightFov = uprightFov }
+    else this.linkPose = { x: pose.x, y: pose.y, z: pose.z, yaw: pose.yaw, pitch: pose.pitch, near, fov, uprightFov, own: null }
+    this.linkPose!.under = pose.under
+  }
+  /** Move the camera on its way to a link's lens as far as that lens has just gone. */
+  private carry(dx: number, dy: number, dz: number): void {
+    const size = this.terrain.wrapSize, shot = this.cinematic
+    if (size) { dx -= Math.round(dx / size) * size; dz -= Math.round(dz / size) * size }
+    const by = this.linkPoseAt.set(dx, dy, dz)
+    if (shot) { this.game.camera.position.add(by); shot.position.add(by); shot.target.add(by); shot.look.add(by) }
+    else this.blend?.from.add(by)
   }
 
   /** Let the lens's own pose go: eased back to the chase camera from where it stands, or cut where motion is reduced or it was never shown. */
@@ -1316,18 +1419,27 @@ export class ChaseCamera implements System {
     // Under a shot (the fall into a world) it was not on screen: the shot goes on, and hands over to the chase camera.
     if (!own || this.cinematic) return
     const calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
-    if (eased && !calm) {
+    // Out at sea or in the air beside an animal, with the vehicle on shore: a second's flight back over all that is no ease.
+    const far = camera.position.distanceTo(own.position) > LINK_POSE_CUT
+    if (eased && !calm && !far) {
       // From where the lens stands, as low as it stands: the floor of the ease rises with it (`update`).
       const low = Math.max(0, camera.position.y - surfaceHeight(this.terrain, camera.position.x, camera.position.z))
       this.blend = { from: camera.position.clone(), turn: camera.quaternion.clone(), fov: camera.fov, time: 0, length: LINK_POSE_EASE, own, linkClearance: low }
     } else {
       this.blend = null
       camera.position.copy(own.position); camera.quaternion.copy(own.turn); camera.fov = own.fov
+      if (pose.fov !== undefined || pose.uprightFov !== undefined) camera.updateProjectionMatrix()
     }
   }
 
   /** The lens a link's picture is held at, for the fall into a world to end there (Shell `descentPose`); null on every other visit. */
-  get linkLens(): { x: number; y: number; z: number; yaw: number; pitch: number } | null { return this.linkPose }
+  get linkLens(): { x: number; y: number; z: number; yaw: number; pitch: number; under?: true } | null { return this.linkPose }
+
+  /**
+   * The field of view a link's picture borrows on this screen, one for a wide screen and one for an upright one; undefined
+   * where it keeps the player's. Read afresh each time, since a phone may be turned.
+   */
+  get linkFov(): number | undefined { return this.game.camera.aspect >= 1 ? this.linkPose?.fov : this.linkPose?.uprightFov }
 
   /** Let a link's picture go: the view follows the vehicle again, and the camera eases back to the player's distance. */
   releaseArm(): void {
@@ -1344,6 +1456,7 @@ export class ChaseCamera implements System {
   /** Turn by pointer travel in CSS px. Driving resumes yaw follow but preserves an upward look. */
   look(dx: number, dy: number): void {
     if (this.game.input.suspended || this.game.input.typing || !Number.isFinite(dx) || !Number.isFinite(dy)) return
+    this.roamFocus.on = false
     if (this.director.active) this.yieldDirector(true)
     this.releaseArm()
     const sensitivity = camSensitivity.value * (normalizeCameraMode(camMode.value) === CAMERA_MODE.ride ? 1 / Math.max(1, opticalZoom(this.game.camera.fov) * 0.7) : this.scopeHeld ? 0.75 / 4 : 1) * Math.PI / 180 * 0.1
@@ -1957,6 +2070,11 @@ export class ChaseCamera implements System {
     if (this.director.active) this.yieldDirector(true)
     this.releaseArm()
     const mode = normalizeCameraMode(camMode.value)
+    // The build camera goes closer and farther; a roam camera changes how fast it flies.
+    if (!this.scopeHeld && mode === CAMERA_MODE.roam && this.holdFocus()) {
+      this.roamFocus.d = clamp(this.roamFocus.d * 1.12 ** cameraWheelNotches(deltaY, deltaMode), BUILD_NEAR, BUILD_FAR)
+      return
+    }
     const param = this.scopeHeld ? camScope : mode === CAMERA_MODE.ride ? camRideFov : mode === CAMERA_MODE.roam ? camRoamSpeed : camDistance
     if (param === camRideFov) {
       const octaves = -cameraWheelNotches(deltaY, deltaMode) / 8
@@ -2314,6 +2432,7 @@ export class ChaseCamera implements System {
     // under a shot, such as the fall into a world, and the blend out of that shot ends at it: the picture never goes to the
     // vehicle first and then jumps to the animal.
     const pose = this.linkPose
+    const borrowed = this.linkFov
     // Nearby speech stays at the vehicle through the ease back from the animal.
     const animalLens = !!pose || this.blend?.linkClearance !== undefined
     camera.userData.animalLens = animalLens
@@ -2326,6 +2445,7 @@ export class ChaseCamera implements System {
         camera.quaternion.setFromEuler(this.linkPoseTurn.set(pose.pitch, pose.yaw, 0, 'YXZ'))
         // As near as the first person's: the lens stands a hand over the ground. The chase camera sets its own again when it follows.
         camera.near = pose.near; this.lastProjNear = Number.NaN
+        if (borrowed !== undefined) camera.fov = borrowed
         camera.updateProjectionMatrix()
         return
       }
@@ -2359,7 +2479,7 @@ export class ChaseCamera implements System {
     camera.quaternion.slerpQuaternions(blend.turn, turned, w)
     // And the near plane stays as near as the lens had it until the ease is done, or it would cut the ground beside the animal.
     if (animalLens) { camera.near = Math.min(camera.near, pose?.near ?? LINK_POSE_NEAR); this.lastProjNear = Number.NaN }
-    camera.fov = THREE.MathUtils.lerp(blend.fov, blend.own.fov, w); camera.updateProjectionMatrix()
+    camera.fov = THREE.MathUtils.lerp(blend.fov, borrowed ?? blend.own.fov, w); camera.updateProjectionMatrix()
     if (t >= 1) this.blend = null
   }
   private follow(dt: number): void {
@@ -2369,16 +2489,22 @@ export class ChaseCamera implements System {
     // so the world is bent about this frame's camera, not the last one's.
     this.direct(dt)
     if (this.cinematic) {
-      const camera = this.game.camera, c = this.cinematic, k = ease(dt, 2)
+      const camera = this.game.camera, c = this.cinematic, lens = this.linkPose
+      // Down to a link's lens it is where the fall is: it trailed that by up to 28 m, and made up for it once the cover had lifted (#1065).
+      const k = lens ? 1 : ease(dt, 2)
+      // And may come as low as that lens stands, or a small animal is under the picture until the handover.
+      const rest = lens ? Math.min(camClearance.value, Math.max(0, lens.y - surfaceHeight(this.terrain, lens.x, lens.z))) : camClearance.value
       this.restoreVisibility()
       // Keep the shot above the ground even if the script asks for a point inside a hill.
-      const y = Math.max(c.position.y, surfaceHeight(this.terrain, c.position.x, c.position.z) + camClearance.value + 1)
+      const y = Math.max(c.position.y, surfaceHeight(this.terrain, c.position.x, c.position.z) + rest + (lens ? 0 : 1))
       camera.position.lerp(this.desired.set(c.position.x, y, c.position.z), k)
-      camera.position.y = Math.max(camera.position.y, surfaceHeight(this.terrain, camera.position.x, camera.position.z) + camClearance.value)
+      camera.position.y = Math.max(camera.position.y, surfaceHeight(this.terrain, camera.position.x, camera.position.z) + rest)
       c.look.lerp(c.target, k)
       // A far subject is drawn round the curve of the planet, below and nearer than its flat
       // position: aim at where it appears. No effect on a flat world or on close shots.
-      curveOffset(c.look.x, c.look.y, c.look.z, this.bend)
+      // Nor for a link's lens, which is held along the straight line: the picture slid up by 2 degrees after the landing (#1065).
+      if (lens) this.bend.x = this.bend.y = this.bend.z = 0
+      else curveOffset(c.look.x, c.look.y, c.look.z, this.bend)
       camera.up.set(0, 1, 0); camera.lookAt(this.lookAt.set(c.look.x + this.bend.x, c.look.y + this.bend.y, c.look.z + this.bend.z))
       camera.fov = THREE.MathUtils.lerp(camera.fov, c.fov ?? 55, k); camera.updateProjectionMatrix()
       return
@@ -2654,6 +2780,25 @@ export class ChaseCamera implements System {
       const rz = -(Number(this.keys.has('KeyW')) - Number(this.keys.has('KeyS')))
       this.direction.set(rx, ry, rz).applyQuaternion(this.rotation)
       this.desired.copy(camera.position).addScaledVector(this.direction, dt * camRoamSpeed.value * (this.keys.has('ShiftLeft') ? 10 : 1))
+      // A thumb on a touch stick glides over the ground: level, along the view's heading, so a
+      // camera looking down does not dive into the ground when pushed forward.
+      const sx = this.roamStick.x, sy = this.roamStick.y
+      const focus = this.roamFocus
+      if (rx || ry || rz || sx || sy) focus.on = false
+      if (focus.on) {
+        // A phone turned upright puts the card over what was in the middle: bring that to where it can be seen.
+        if (focus.aspect !== camera.aspect) { focus.aspect = camera.aspect; focus.m = this.roamMiddle() }
+        this.yaw += this.roamHeld.turn * camBuildTurn.value * Math.PI / 180 * dt
+        focus.d = clamp(focus.d * Math.exp(this.roamHeld.zoom * camBuildZoom.value * dt), BUILD_NEAR, BUILD_FAR)
+        this.fromFocus(this.desired)
+        this.desired.x += focus.x; this.desired.y += focus.y; this.desired.z += focus.z
+      }
+      if (sx || sy) {
+        const yaw = this.euler.setFromQuaternion(this.rotation, 'YXZ').y
+        const c = Math.cos(yaw), s = Math.sin(yaw), step = dt * camRoamTouchSpeed.value
+        this.desired.x += (sx * c - sy * s) * step
+        this.desired.z += (-sx * s - sy * c) * step
+      }
       // A roaming camera stays on the player's copy of a wrapping world, as a cinematic pose does
       // (writeCinematicPose, issue 637): every other vehicle is kept at its image nearest the player,
       // so a camera roamed more than half a tile away would look at a copy without them. Past half a
@@ -2663,7 +2808,7 @@ export class ChaseCamera implements System {
       if (size && size > 0) {
         const ox = nearestImage(this.desired.x, target.position.x, size) - this.desired.x
         const oz = nearestImage(this.desired.z, target.position.z, size) - this.desired.z
-        if (ox || oz) { this.desired.x += ox; this.desired.z += oz; camera.position.x += ox; camera.position.z += oz }
+        if (ox || oz) { this.desired.x += ox; this.desired.z += oz; camera.position.x += ox; camera.position.z += oz; focus.x += ox; focus.z += oz }
       }
     } else if (corridor && this.lookingUp && this.shownPitch > 0) {
       this.lookUpBoom(corridor, distance, allowUnderwater)
