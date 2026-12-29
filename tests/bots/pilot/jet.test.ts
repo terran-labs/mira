@@ -260,7 +260,7 @@ it('a planned long leg actually uses forward flight', () => {
     expect(flipped).toBe(0)
     expect(worst).toBeLessThan(8)
   } finally { params.set('bots.jetForwardFlight', before); navigator.dispose(); w.free() }
-}, 30000)
+})
 
 
 it('commands the same torque for equivalent principal inertia bases', () => {
