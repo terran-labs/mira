@@ -129,9 +129,10 @@ describe('blowing snow (#1291)', () => {
       const { system, move } = fixture(frozen)
       for (let i = 0; i < 4; i++) move(0, 0)
       expect(system.ribbons.visible).toBe(true)
-      const { position, strand } = system.ribbons.geometry.attributes, drawn = system.ribbons.geometry.drawRange.count / 84 * 30
+      const { position, strand } = system.ribbons.geometry.attributes, { start, count } = system.ribbons.geometry.drawRange
+      const drawn = [...new Set(system.ribbons.geometry.index!.array.slice(start, start + count))]
       let shown = 0
-      for (let i = 0; i < drawn; i++) {
+      for (const i of drawn) {
         if (strand.getW(i) === 0) continue
         shown++
         const x = position.getX(i)
@@ -139,7 +140,7 @@ describe('blowing snow (#1291)', () => {
         // The shader lifts every point by at least 0.1 m.
         expect(position.getY(i) + .1).toBeGreaterThan(frozen.heightAt(x) - 1e-4)
       }
-      expect(shown).toBeGreaterThan(drawn / 5)
+      expect(shown).toBeGreaterThan(drawn.length / 5)
       system.dispose()
     }
   })

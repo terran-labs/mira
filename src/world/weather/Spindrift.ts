@@ -32,12 +32,15 @@ type Ground = Pick<Terrain, 'heightAt' | 'renderHeightAt' | 'surfaceAt' | 'liqui
  * The shader draws the same number of threads on every piece from end to end, so a strip is laid as short veils, not as one
  * long ribbon. Lengths, widths, `spread`, `rise` of the high edge and `clear` in metres. `thin` is the least share of its
  * weight a veil may have, and `hole` the least a place along it may have. `noon` is how much stronger the drift is under a
- * high sun, when it is white on white. */
+ * high sun, when it is white on white. What a veil costs is the pixels it covers, seen or not, so phones lay fewer of them
+ * and leave out their tips, before `from` and after `to` along them, and the share `trim` of their width at either side:
+ * the shader draws next to nothing there. */
 const snake = {
   pitch: 10, phonePitch: 8, lane: 5, front: 63, bend: 1.5, turns: .24, veils: 3, hurry: 2.6, length: 10, width: 2.8, spread: 2,
-  rise: .4, thin: .6, hole: .4, clear: 6, strength: 2.2, phoneStrength: 3, noon: 1.9,
+  rise: .4, thin: .6, hole: .4, clear: 6, strength: 2.2, noon: 1.9,
+  phoneVeils: 2, phoneWidth: 2.8, phoneStrength: 3.6, from: .05, to: .93, trim: .05,
 }
-const veil = (steps + 1) / snake.veils, swell = [.6, .9, 1, .95, .7]
+const swell = [.6, .9, 1, .95, .7], veil = swell.length
 
 /** Metres between slots. Phones have fewer strips, so their low drift stands closer together. */
 function spacing(side: number, snakes: boolean) {
@@ -106,6 +109,14 @@ class Gusts {
         indices.push(k, k + 1, k + 2, k + 2, k + 1, k + 3)
       }
     }
+    // The same strips again as veils, without the faces between one veil and the next. Those would draw nothing and cost
+    // as much as the rest.
+    for (let i = 0; i < this.slots.length; i++) {
+      for (let j = 0; j < steps; j++) {
+        const k = i * vertices + 2 * j
+        if (j % veil < veil - 1) indices.push(k, k + 1, k + 2, k + 2, k + 1, k + 3)
+      }
+    }
     this.geometry.setIndex(indices)
     this.geometry.setAttribute('position', this.points.setUsage(T.StreamDrawUsage))
     this.geometry.setAttribute('strand', this.shapes.setUsage(T.StreamDrawUsage))
@@ -121,8 +132,10 @@ class Gusts {
   }
 
   /** One strip of low drift, laid as short thin veils that cross and part again. Strips of a lane share one winding line
-   * for a whole gust, so they join into a train. The faces between two veils are clear at all four corners. */
-  private snake(ground: Ground, alpine: boolean, index: number, x: number, z: number, pitch: number, heading: number, seconds: number) {
+   * for a whole gust, so they join into a train. */
+  private snake(ground: Ground, alpine: boolean, index: number, x: number, z: number, side: number, heading: number, seconds: number) {
+    const phone = side !== full.side, pitch = spacing(side, true), veils = phone ? snake.phoneVeils : snake.veils
+    const from = phone ? snake.from : 0, to = phone ? snake.to : 1, trim = phone ? snake.trim : 0
     const slot = this.slots[index], h = Math.round(heading * 16) / 16, dx = Math.cos(h), dz = Math.sin(h)
     const s0 = (x * dx + z * dz) * pitch, lane = Math.round((z * dx - x * dz) * pitch / snake.lane)
     const start = rng(worldSeed.value ^ Math.imul(lane, 73856093))() - s0 / snake.front
@@ -137,9 +150,9 @@ class Gusts {
     const middle = s0 + (own() - .5) * 7, reach = 18 + own() * 10, line = this.line
     const winding = (s: number) => across + snake.bend * Math.sin(s * snake.turns + bend) + .25 * Math.sin(s * .483 + twist)
     const cx = middle * dx - winding(middle) * dz, cz = middle * dz + winding(middle) * dx, snowy = loose(ground, alpine, cx, cz)
-    for (let n = 0; n < snake.veils; n++) {
-      const centre = middle + reach * ((n + .5) / snake.veils - .5 + (own() - .5) * .2), length = snake.length * (.7 + own() * .6)
-      const width = snake.width * (.6 + own() * .8), height = .1 + own() * snake.rise
+    for (let n = 0; n < veils; n++) {
+      const centre = middle + reach * ((n + .5) / veils - .5 + (own() - .5) * .2), length = snake.length * (.7 + own() * .6)
+      const width = (phone ? snake.phoneWidth : snake.width) * (.6 + own() * .8), height = .1 + own() * snake.rise
       const aside = (own() - .5) * 2 * snake.spread, lean = (own() - .5) * .16, thick = force * T.MathUtils.lerp(snake.thin, 1, own())
       const at = (s: number) => winding(s) + aside + lean * (s - centre)
       // Thin places along the veil, and nothing at its ends.
@@ -148,12 +161,12 @@ class Gusts {
       const moment = mod(phase + (n - 1) * .012, 1)
       for (let edge = 0; edge < 2; edge++) {
         for (let j = 0; j < veil; j++) {
-          const s = centre + length * (j / (veil - 1) - .5), t = at(s) + (edge - .5) * width * swell[j]
+          const s = centre + length * (T.MathUtils.lerp(from, to, j / (veil - 1)) - .5), t = at(s) + (edge - .5) * (1 - 2 * trim) * width * swell[j]
           const px = line[3 * j] = s * dx - t * dz, pz = line[3 * j + 2] = s * dz + t * dx
           line[3 * j + 1] = surface(ground, px, pz)
         }
         for (let j = 0; j < veil; j++) {
-          const u = j / (veil - 1), i = 3 * j, px = line[i], y = line[i + 1], pz = line[i + 2], s = centre + length * (u - .5)
+          const u = T.MathUtils.lerp(from, to, j / (veil - 1)), i = 3 * j, px = line[i], y = line[i + 1], pz = line[i + 2], s = centre + length * (u - .5)
           const steep = Math.max(j > 0 ? this.climb(i - 3, i) : 0, j < veil - 1 ? this.climb(i, i + 3) : 0)
           const rest = 1 - T.MathUtils.smoothstep(steep, lies, hangs)
           const dry = snowy && rest > 0 && y >= (ground.liquidHeightAt?.(px, pz) ?? -Infinity) && loose(ground, alpine, px, pz, true)
@@ -161,13 +174,18 @@ class Gusts {
           const slope = snake.bend * snake.turns * Math.cos(s * snake.turns + bend) + .25 * .483 * Math.cos(s * .483 + twist) + lean
           // The shader lifts every strip by 0.1 to 0.27 m; take the least of it back, so that the low edge lies on the ice.
           this.points.setXYZ(k, px, Number.isFinite(y) ? y - .1 + (dry ? edge * height : 0) : 0, pz)
-          this.shapes.setXYZW(k, u, edge, moment, dry ? thick * body[j] * rest : 0)
+          this.shapes.setXYZW(k, u, edge ? 1 - trim : trim, moment, dry ? thick * body[j] * rest : 0)
           // It fades by the distance of its slot, so it is clear at the moment the grid lays it or takes it away. It lies nearly
           // flat and may be seen from almost any side: the long normal lets the fade for a sheet seen edge on begin only within
           // a few degrees.
           this.planes.setXYZW(k, x * pitch, z * pitch, -(dz + dx * slope) * 6, (dx - dz * slope) * 6)
         }
       }
+    }
+    // The points of a veil that is not laid lie in one place, where they draw nothing.
+    for (let k = index * vertices + 2 * veils * veil; k < (index + 1) * vertices; k++) {
+      this.points.setXYZ(k, cx, 0, cz)
+      this.shapes.setXYZW(k, 0, 0, 0, 0)
     }
     return true
   }
@@ -180,7 +198,7 @@ class Gusts {
       const index = mod(x, side) + side * mod(z, side)
       const slot = this.slots[index]
       if (snakes) {
-        changed = this.snake(ground, alpine, index, x, z, pitch, heading, seconds) || changed
+        changed = this.snake(ground, alpine, index, x, z, side, heading, seconds) || changed
         continue
       }
       const seed = worldSeed.value ^ Math.imul(x, 73856093) ^ Math.imul(z, 19349663)
@@ -223,7 +241,8 @@ class Gusts {
       changed = true
     }
     if (changed) this.planes.needsUpdate = this.points.needsUpdate = this.shapes.needsUpdate = true
-    this.geometry.setDrawRange(0, side * side * steps * 6)
+    if (snakes) this.geometry.setDrawRange(this.slots.length * steps * 6, side * side * snake.veils * (veil - 1) * 6)
+    else this.geometry.setDrawRange(0, side * side * steps * 6)
   }
 }
 
