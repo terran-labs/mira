@@ -272,6 +272,9 @@ export class FaunaBatch {
   /** Triangles in the near, middle and far levels, all animals, for the record. */
   readonly triangles = [0, 0, 0]
 
+  /** Optionally give each covered draw its own geometry with the same vertex layout. */
+  constructor(private readonly warmGeometry?: () => THREE.BufferGeometry) {}
+
   add(anchor: THREE.Object3D, glossy: boolean, levels: (THREE.BufferGeometry | undefined)[], bend?: Bend): void {
     const mould = this.mould
     if (mould?.sculpted) levels = mould.parts[this.next++]
@@ -447,7 +450,7 @@ export class FaunaBatch {
         const mesh = animal.meshes[level * 2 + glossy]
         if (mesh && (!pick || mesh.geometry.index!.count < pick.geometry.index!.count)) pick = mesh
       }
-      if (pick) this.addWarm(top, pick.geometry, pick.material, shadows)
+      if (pick) this.addWarm(top, this.warmGeometry?.() ?? pick.geometry, pick.material, shadows)
     }
     for (const part of this.parts) {
       for (const geometry of part.levels) geometry?.dispose()

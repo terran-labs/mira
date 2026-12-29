@@ -18,7 +18,19 @@ it.each([true,false])('binds every level of Fan to an articulated skeleton (mobi
     const meshes = set.top.children.filter((m): m is T.SkinnedMesh => m instanceof T.SkinnedMesh && m.name.startsWith('Fan 1,'))
     console.log({ mobile, triangles:set.batch.triangles, vertices:meshes.map(m => m.geometry.attributes.position.count),bones:set.batch.bones })
     expect(meshes.length).toBe(4)
+    const warm = [...set.batch.warmMeshes(new T.PerspectiveCamera())]
+      .filter((m): m is T.SkinnedMesh => m instanceof T.SkinnedMesh)
+    // WebGPU replaces the index array during upload. The first visible
+    // draw must still have the exact layout compiled under cover.
+    const layout = (m: T.SkinnedMesh) => Object.entries(m.geometry.attributes)
+      .map(([name,a]) => [name,a.itemSize,a.normalized,a.array.constructor.name])
+    const slots = warm.map(m=>m.geometry.attributes.skinIndex)
+    expect(new Set(slots).size).toBe(warm.length)
     for (const mesh of meshes) {
+      const ready = warm.find(w=>w.material===mesh.material)
+      expect(ready?.skeleton.bones.length).toBe(mesh.skeleton.bones.length)
+      expect(layout(ready!)).toEqual(layout(mesh))
+      expect(slots).not.toContain(mesh.geometry.attributes.skinIndex)
       const { position, normal, color, uv } = mesh.geometry.attributes
       for (const attr of [position,normal,color,uv]) expect(attr.array.every(Number.isFinite)).toBe(true)
       const soft = new Set<string>()

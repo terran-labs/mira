@@ -3,7 +3,7 @@ import { faunaDetail, faunaRange } from '../../../../shared/faunaParams'
 import { drain, orTakenBack } from '../../../core/sliced'
 import { lodHysteresis, lodViewFactor, registerLodKind, wantedLevel } from '../../lod/lodTransitions'
 import { keepsakeSteps } from '../keepsakes'
-import { FaunaBatch } from '../worldFauna/batch'
+import { FaunaBatch, skinSpeck } from '../worldFauna/batch'
 import { joint, randomStream, type Ground } from '../worldFauna/sculpt'
 import { fanBody, type Fan } from './body'
 import { fanMaterials } from './shell'
@@ -35,7 +35,9 @@ export function fanSteps(scene: T.Scene, ground: Ground, mobile: boolean, seed: 
   return orTakenBack(function* (made) {
     const palette = yield* keepsakeSteps('Fan stone',()=>fanMaterials(mobile),mobile)
     const top = joint(scene,'Desert dew carriers')
-    const batch = new FaunaBatch()
+    // WebGPU widens skinIndex on upload. Sharing that buffer with a
+    // live coat changes its graph key before the first visible draw.
+    const batch = new FaunaBatch(skinSpeck)
     const fans: Fan[] = []
     made.drop = () => {
       batch.dispose()
