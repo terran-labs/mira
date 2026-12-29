@@ -18,7 +18,8 @@ try {
   page.on('pageerror', e => { errors.push(e.message); console.error(e.message) })
   page.on('console', m => { if (m.type()==='error') console.log(m.text().slice(0,350)) })
   if (phone) await page.addInitScript(() => localStorage.setItem('mira.graphics.profile','1'))
-  await page.goto(base+'?world=desert.8021&autoplay=1&vehicle=buggy&gfx=4&daydream=0&room=fan'+Date.now().toString(36))
+  await page.goto(base+'?world=desert.8021&autoplay=1&vehicle=buggy&gfx=4&daydream=0&room=fan'+Date.now().toString(36),
+    {waitUntil:'commit',timeout:120000})
   await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning,null,{timeout:240000})
   const setup = await page.evaluate(async phone => {
     const s = window.mira, { game, terrain, params } = s
