@@ -31,7 +31,10 @@ export function seamLight(paint: THREE.Node<'float'>, pixel: THREE.Node<'float'>
   const field = uv()
   // Two sloping banks share the line. Allow for the foreshortening of
   // the crown, then pay for every extra pixel out of the same light.
-  const radius = pixel.mul(1.5).max(.001)
+  // Once the lip is subpixel, a hot junction can fit between samples
+  // along the bank as well as across it. Spread the same light over a
+  // broader footprint there, without widening the close model.
+  const radius = pixel.mul(mix(float(1.5),float(2.2),smoothstep(.008,.012,pixel))).max(.001)
   const d = field.x.sub(PLATE_U).div(radius)
   const coverage = smoothstep(.67,1.33,d).oneMinus().mul(field.y.div(radius))
   // Leave the modelled lip alone while it covers several samples.
