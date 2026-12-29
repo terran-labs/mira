@@ -1,0 +1,100 @@
+import { PerspectiveCamera, Scene } from 'three/webgpu'
+import { expect, it } from 'vitest'
+import type { Game } from '../../src/core/Game'
+import { drain } from '../../src/core/sliced'
+import { createCast } from '../../src/world/creatures/cast'
+import { DEW_CARRIERS } from '../../src/world/creatures/dewCarriers/desert'
+import { COUNT, dunes, FOOT } from '../../src/world/creatures/dewCarriers/dune'
+import { walkingLine } from '../../src/world/creatures/dewCarriers/walk'
+import { Waypoint } from '../../src/world/guide/waypoint'
+import { creatureFinds, searchFinds } from '../../src/world/guide/worldIndex'
+import { settingsForRecipe } from '../../src/world/planetMap'
+import { PLANETS } from '../../src/world/planetRecipes'
+import { faunaGround } from '../../src/world/terrain/faunaGround'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { forEachWildlifeMark } from '../../src/world/wildlifeMarks'
+import { forEachWildlife } from '../../src/world/wildlifeRegistry'
+import { sharedTerrain } from './sharedTerrain'
+
+const site = { x:10,z:0,dx:1,dz:0 }
+const ground = (x: number) => 3-.16*(x-10)
+const build = () => walkingLine(site,263,1024,ground)
+const sun = (since: number) => ({ since,rate:1,hour:since/30 })
+
+it('puts late arrivals on the same part of the climb, crest, file and circle',()=>{
+  const walk = build()
+  for (const seconds of [-83,-69,-44,-14,1,22,38,63,81,100]) {
+    walk.update(seconds,sun(seconds),.05,[])
+    const joined = build()
+    joined.update(seconds,sun(seconds),-1,[])
+    const places = (group: typeof walk) => group.line.map(({x,z,angle,raised,scale})=>[x,z,angle,raised,scale])
+    expect(places(joined)).toEqual(places(walk))
+    if (seconds===-14) for (const m of walk.line) {
+      expect(m.x).toBeCloseTo(site.x)
+      expect(m.raised).toBe(1)
+    }
+    if (seconds===100) for (const m of walk.line) {
+      const dx = site.x+FOOT-m.x, dz = site.z-m.z
+      expect(dx*Math.cos(m.angle)+dz*Math.sin(m.angle)).toBeGreaterThan(0)
+      expect(m.raised).toBe(0)
+    }
+  }
+})
+
+it('walks round a parked hull in both directions without crowding out another carrier',()=>{
+  const walk = build()
+  const car = { id:1, x:site.x+8,y:ground(site.x+8),z:3.2,radius:2 }
+  let minGap = Infinity, minRoom = Infinity, maxStep = 0
+  const before = walk.line.map(()=>({x:0,z:0}))
+  for (let n=-2100; n<=2100; n++) {
+    walk.update(n/20,sun(n/20),n===-2100?-1:.05,[car])
+    for (const [i,m] of walk.line.entries()) {
+      if (n>-2100) maxStep = Math.max(maxStep,Math.hypot(m.x-before[i].x,m.z-before[i].z))
+      before[i].x=m.x
+      before[i].z=m.z
+      minRoom = Math.min(minRoom,Math.hypot(m.x-car.x,m.z-car.z)-car.radius)
+      for (let j=0;j<i;j++) {
+        const other=walk.line[j]
+        minGap=Math.min(minGap,Math.hypot(m.x-other.x,m.z-other.z))
+      }
+    }
+  }
+  console.log({ minGap,minRoom,maxStep })
+  expect(minRoom).toBeGreaterThan(.38)
+  expect(minGap).toBeGreaterThan(.54)
+  expect(maxStep).toBeLessThan(.05)
+})
+
+it('keeps one real carrier on the Desert map and in Search even with the camera far away',()=>{
+  const data = sharedTerrain(8021,settingsForRecipe(PLANETS.find(p=>p.id==='desert')!))
+  const sampler = new HeightSampler(data), { stillWater } = faunaGround(sampler,0)
+  const game = { scene:new Scene(),camera:new PerspectiveCamera() } as Game
+  const ctx = { data,sampler,game,stillWater,liquidHeightAt:stillWater }
+  const choices = drain(dunes(ctx))
+  console.log({ crest:choices[0], choices:choices.length })
+  expect(choices.length).toBeGreaterThan(0)
+  const cast = createCast(ctx,[DEW_CARRIERS])!
+  const from = {x:0,y:0,z:0}
+  const members = () => {
+    const spots: number[][] = []
+    forEachWildlife((x,_y,z,_r,_b,id)=>{ if (id==='dew-carriers') spots.push([x,z]) })
+    return spots
+  }
+  try {
+    const all = creatureFinds([forEachWildlife],from,data.size)
+    const found = searchFinds(all,'dew carriers',from,data.size)
+    expect(found).toHaveLength(1)
+    const point = new Waypoint(()=>{})
+    point.toggle(found[0],data.size)
+    for (const t of [0,1]) {
+      cast.update(t)
+      const points = members(), marks: number[][] = []
+      forEachWildlifeMark(p=>{ if (p.kind==='dew-carriers') marks.push([p.x,p.z]) })
+      expect(points.length).toBe(COUNT)
+      expect(marks).toEqual([points[COUNT>>1]])
+      point.update(.05,from,data.size)
+      expect([point.at.x,point.at.z]).toEqual(marks[0])
+    }
+  } finally { cast.dispose() }
+  expect(members()).toEqual([])
+},30_000)

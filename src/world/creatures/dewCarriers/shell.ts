@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu'
-import { attribute, materialColor, mix as blend, smoothstep, texture, uv, vec2, vec3 } from 'three/tsl'
+import { attribute, materialColor, mix as blend, smoothstep, texture, uniform, uv, vec2, vec3 } from 'three/tsl'
+import { lodDitherKeep } from '../../lod/lodFadeNode'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { color, materials, mix, smooth } from '../worldFauna/sculpt'
 
@@ -12,10 +13,10 @@ export const plainUV = .5 / coatSize
 /** Store band depth, inclusions and gold separately from the seed colour.
  * The horizontal texture coordinate counts channels, so inlay stays in
  * the groove through the lift and across all three mesh resolutions. */
-export function fanMaterials(mobile: boolean) {
-  const palette = materials(mobile, true)
+export function* fanMaterials(mobile: boolean) {
   const size = 256, pixels = new Uint8Array(size * size * 4).fill(255)
   for (let y=0; y<size; y++) for (let x=0; x<size; x++) {
+    if (!x && y%12===0) yield
     const u = (x+.5)/size, v = (y+.5)/size
     const fold = 1.5*sin(12*u+8*v) + .65*sin(24*u-14*v) + .28*sin(47*v+38*u)
     const bed = 27*v + 7*u + fold + .12*sin(88*u-54*v) + .052*cos(170*u+34*v)
@@ -33,6 +34,9 @@ export function fanMaterials(mobile: boolean) {
     pixels[off+1] = 255*(.56*vein + .10*thread)*smooth(v,.14,.48)
     pixels[off+2] = 255*gold
   }
+  const palette = materials(mobile, true)
+  const fade = uniform(1).onObjectUpdate(({object}) => object?.userData.lodFade ?? 1)
+  palette.polished.maskNode = palette.fur.maskNode = lodDitherKeep(fade)
   const stone = new T.DataTexture(pixels, size, size)
   stone.generateMipmaps = true
   stone.minFilter = T.LinearMipmapLinearFilter

@@ -16,6 +16,8 @@
  */
 import * as THREE from 'three/webgpu'
 import { retire } from '../../../core/retire'
+import { lodFadeValue } from '../../lod/lodFadeNode'
+import type { LodField } from '../../lod/lodTransitions'
 import { drain, type SliceStep } from '../../../core/sliced'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { overHorizon, setCurveOwner } from '../../curve'
@@ -473,7 +475,7 @@ export class FaunaBatch {
    * driver's seat that is most of them past about 100 m, and nothing on a round world is culled by the view.
    * A family says each frame which of its animals are near enough, then calls this.
    */
-  sync(): void {
+  sync(fades?: LodField): void {
     const at = this.top?.position
     this.shade?.begin()
     for (let n = 0; n < this.animals.length; n++) {
@@ -483,7 +485,16 @@ export class FaunaBatch {
       const shown = animal.root.visible, level = animal.root.userData.level ?? 0
       for (let i = 0; i < animal.meshes.length; i++) {
         const mesh = animal.meshes[i]
-        if (mesh) mesh.visible = shown && (i >> 1) === level
+        if (!mesh) continue
+        const slot = i >> 1
+        mesh.visible = shown && slot === level
+        // Only families whose materials use the complementary LOD masks
+        // pass a field. Both coats of a walker share the same skeleton.
+        if (fades && shown) {
+          const leaving = slot !== level && fades.mix[n] < 1 && slot === fades.from[n]
+          if (leaving) mesh.visible = true
+          if (mesh.visible) mesh.userData.lodFade = lodFadeValue(fades.mix[n],leaving)
+        }
       }
       if (!shown) continue
       for (const part of animal.parts) {

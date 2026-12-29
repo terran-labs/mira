@@ -44,7 +44,7 @@ export function poseFan(fan: Fan, ground: Ground, path: Journey, seconds: number
   root.position.set(x,y,z)
   root.rotation.y = -angle
   hips.position.y = .464 - .244*sin(slope) - .034*raised - .012*weight*cos(beat*4*PI)
-  hips.position.z = .028*weight*sin(beat*2*PI)
+  hips.position.z = .028*weight*sin(beat*2*PI)+.012*(1-weight)*(1-raised)*sin(seconds*.94+phase*9)
   hips.rotation.set(roll,0,slope-.065*raised,'ZXY')
   ribs.rotation.z = .018*breath - .076*raised
   ribs.position.y = .018 + .008*breath
@@ -60,7 +60,13 @@ export function poseFan(fan: Fan, ground: Ground, path: Journey, seconds: number
     const l = fan.legs[i]
     const t = beat + (i===0 || i===3 ? 0 : .5)
     const u = t-floor(t), start = seconds - u*stride
-    print(path,start + still*.5*stride,l.foot,scale,last)
+    // A driver can steer after a foot has landed. Hold that footprint
+    // until lift, even as the route of the next step bends round the car.
+    const last = l.print
+    if (floor(t)!==l.plantBeat || Math.hypot(last.x-x,last.z-z)>.58) {
+      print(path,start + still*.5*stride,l.foot,scale,last)
+      l.plantBeat = floor(t)
+    }
     print(path,start + (1+still*.5)*stride,l.foot,scale,next)
     const f = smooth(u,still,1)
     const px = last.x + (next.x-last.x)*f, pz = last.z + (next.z-last.z)*f
