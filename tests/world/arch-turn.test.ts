@@ -6,7 +6,7 @@
  * a vehicle or a ring whose light changes in one frame, or that is left lit as no world lights it.
  */
 import { DirectionalLight, HemisphereLight, Matrix4, PerspectiveCamera, Scene, Vector3 } from 'three/webgpu'
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
 import { RECIPE_IDS } from '../../shared/recipes'
 import type { Game } from '../../src/core/Game'
@@ -63,6 +63,9 @@ describe('the ring over the picture at a crossing', () => {
 
 describe('the light on a vehicle and the ring over the picture at a crossing', () => {
   const TILE = 2048
+  // Two crossings are compared, and the night sky's light follows the room's clock: both at one moment.
+  beforeEach(() => { vi.spyOn(Date, 'now').mockReturnValue(Date.now()) })
+  afterEach(() => { vi.restoreAllMocks() })
   /** All that lights it, as it comes to the screen: it stands where the camera does. */
   const lit = ({ scene, camera, renderer }: { scene: Scene; camera: PerspectiveCamera; renderer: { toneMappingExposure: number } }, env: Environment) => {
     const exposure = renderer.toneMappingExposure, left = env.terrainShade.lightLeft(camera.position)
