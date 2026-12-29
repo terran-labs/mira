@@ -1,7 +1,32 @@
 import type { Vector3 } from 'three/webgpu'
-import { type Tissue, v, voice, type Floor } from './tidalShapes'
+import { type Tissue, v, voice, type Floor, type Surface } from './tidalShapes'
 
 const { sin, cos, max, min } = Math
+
+/** An eroded joint in the back wall feeds the top pool. The outer beds
+ * tuck behind the rock. Inside the lip the wet stone darkens into a slit. */
+export function springMouth(out:Tissue, {point,normal}:Surface) {
+  const across=v(normal.z,0,-normal.x).normalize()
+  const up=normal.clone().cross(across)
+  const p=point.clone()
+  const beds=[
+    [1.3,1.6,-.31,0x39463d],[1.17,1.27,.012,0x446046],[1.04,1,.13,0x739553],
+    [1,.91,.205,0xa4a273],[.97,.76,.16,0x79624b],[.88,.69,.22,0xbca47a],
+    [.8,.61,.14,0x475b49],[.74,.49,.073,0x17403b],[.53,.35,.048,0x0a2829],
+    [.003,.001,.042,0x041619],
+  ]
+  out.rings(out.sample(36,20),beds.length,(j,a)=>{
+    const [width,height,d,tint]=beds[j]
+    const fold=.71*sin(4*a)+.38*cos(7*a)+.18*sin(13*a)
+    const x=.84*width*cos(a)*(1+.074*fold)
+    const y=height*(.46+.105*fold)*sin(a)
+    const apron=max(0,sin(a))**4
+    const z=d+.041*width*fold+(j<7 ? .17*apron : 0)
+    p.copy(point).addScaledVector(across,x).addScaledVector(up,-y+.085*x)
+      .addScaledVector(normal,z)
+    out.vertex(p,tint,j<7 ? .06+.054*fold+.14*apron : 0,voice.moss)
+  })
+}
 
 // Distance from the centre, height relative to standing water, calcite and glow.
 // Each ledge rolls back under itself to leave a shadow below the next seam.

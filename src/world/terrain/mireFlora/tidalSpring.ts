@@ -1,6 +1,6 @@
 import { CatmullRomCurve3, type Vector3 } from 'three/webgpu'
 import { type Tissue, v, voice, type Floor, type Surface } from './tidalShapes'
-import { bank, basin, type Section } from './tidalTravertine'
+import { bank, basin, springMouth, type Section } from './tidalTravertine'
 
 const { sin, cos, PI, max, min } = Math
 
@@ -140,6 +140,7 @@ export function* spring(out: Tissue, glass: Tissue, ground: Floor, sea: number, 
   const path = springCourse(ground,sea)
   const head = path[0]
   if (source && source.point.y>head.y && source.point.z<head.z) {
+    springMouth(out,source)
     const start = source.point.clone().addScaledVector(source.normal,-.23)
     yield* waterfall(glass,start,head,0,sea)
   } else {
