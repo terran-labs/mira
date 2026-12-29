@@ -26,8 +26,8 @@ import { TerrainOutcroppings, type TerrainOutcropping } from '../../src/world/te
 import { worldReefLayout } from '../../src/world/terrain/benthic'
 import { Caverns } from '../../src/world/terrain/caves/Caverns'
 import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
-import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
-import { createTerrainColliders, reshapeTerrainColliders } from '../../src/world/terrain/collider'
+import { adoptRealHoleState, applyRealHoleOpenings, realHoleState, serializeRealHoleState } from '../../src/world/terrain/caves/realHoles'
+import { createTerrainColliders, reshapeAheadSteps, reshapeTerrainColliders } from '../../src/world/terrain/collider'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
 import { GroundTiles, changedGround, movedThings, sameValue } from '../../src/world/terrain/groundTiles'
 import type { PlayerPaths } from '../../src/world/terrain/playerPaths'
@@ -277,6 +277,52 @@ describe.each(['alpine', 'ares', 'volcanic'])('a stroke on %s', planet => {
       if (two === undefined) { holes++; expect(one).toBeUndefined() } else expect(one).toBeCloseTo(two, 4)
     }
     expect(holes).toBeLessThan(15)
+    shaped.free(); fresh.free()
+  })
+
+  /** Every chunk of the ground driven on, as text: where it lies and its shape. */
+  const chunks = (physics: RAPIER.World): string[] => {
+    const out: string[] = []
+    physics.forEachCollider(c => {
+      const at = c.translation()
+      out.push(`${c.shapeType()} ${at.x} ${at.z} ${digest(c.vertices() ?? [])} ${digest(c.heightfieldHeights() ?? [])}`)
+    })
+    return out.sort()
+  }
+
+  // The bug this catches (#1582): the picture stops for the working out of every chunk, in the step that swaps the ground.
+  it('looks over the ground to be driven on a little at a time, and has only the swap left to do', () => {
+    const next = world(strokes[0][1]), heights = next.heights
+    const shaped = new RAPIER.World({ x: 0, y: -9.81, z: 0 }), before = createTerrainColliders(shaped, old, 40, -60)
+    // Without a cave the ground is one height field, and there is nothing to look over.
+    if (before.length === 1) { expect([...reshapeAheadSteps(before, next)]).toEqual([]); return shaped.free() }
+    const stood = chunks(shaped)
+    let reads = 0
+    next.heights = new Proxy(heights, { get: (of, key) => { reads++; const v = Reflect.get(of, key, of) as unknown; return typeof v === 'function' ? (v.bind(of) as unknown) : v } })
+    const steps: number[] = [], job = reshapeAheadSteps(before, next)
+    for (let done = false; !done; reads = 0) { done = job.next().done!; steps.push(reads) }
+    const all = steps.reduce((a, b) => a + b), most = Math.max(...steps)
+    expect(chunks(shaped), 'the ground before the next one stands').toEqual(stood)
+    // The game gives the ground its cave openings once more as it puts it down.
+    adoptRealHoleState(next, serializeRealHoleState(realHoleState(next)!))
+    reshapeTerrainColliders(shaped, before, next, 40, -60)
+    console.info(`${planet} read the ground ${all} times ahead, at most ${most} in one of ${steps.length} steps, and ${reads} times in the swap`)
+    expect(most, 'read of the ground in one step').toBeLessThan(all / 8)
+    expect(reads, 'read of the ground in the swap').toBeLessThan(all / 8)
+    shaped.free()
+  })
+
+  it('never keeps a chunk for looking like one that has gone since', () => {
+    const next = world(strokes[0][1]), other = world(strokes[1][1])
+    const shaped = new RAPIER.World({ x: 0, y: -9.81, z: 0 }), fresh = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
+    const before = createTerrainColliders(shaped, old, 40, -60)
+    // Left half way by the stroke that overtakes it, and then looked over against ground that is gone when its turn comes.
+    reshapeAheadSteps(before, next).next()
+    drain(reshapeAheadSteps(before, next))
+    const between = reshapeTerrainColliders(shaped, before, other, 40, -60)
+    reshapeTerrainColliders(shaped, between, next, 40, -60)
+    createTerrainColliders(fresh, next, 40, -60)
+    expect(chunks(shaped)).toEqual(chunks(fresh))
     shaped.free(); fresh.free()
   })
 })

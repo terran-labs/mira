@@ -175,9 +175,11 @@ interface ChunkGridMeta {
 const skinCellCache = new WeakMap<object, Map<number, SkinTri[]>>()
 const chunkSpecsCache = new WeakMap<object, ChunkSpec[]>()
 const chunkMetaCache = new WeakMap<RAPIER.Collider[], ChunkGridMeta>()
+/** By a coming ground's chunks: which of them stand the same in the ground of `meta`, found before the two change places. */
+const keptChunks = new WeakMap<ChunkSpec[], { meta: ChunkGridMeta; same: boolean[] }>()
 let scratchChunkCols = new Float32Array(0)
 
-function getSkinByCell(data: TerrainData, state: NonNullable<ReturnType<typeof realHoleState>>): Map<number, SkinTri[]> {
+function* skinByCellSteps(data: TerrainData, state: NonNullable<ReturnType<typeof realHoleState>>): Generator<SliceStep, Map<number, SkinTri[]>> {
   const cached = skinCellCache.get(state)
   if (cached) return cached
   const period = data.resolution - 1, cell = data.cell, half = data.size / 2
@@ -186,6 +188,7 @@ function getSkinByCell(data: TerrainData, state: NonNullable<ReturnType<typeof r
   for (const skin of state.skins.values()) {
     const P = skin.positions, I = skin.indices
     for (let k = 0; k < I.length; k += 3) {
+      if (k % 6144 === 6141) yield
       const a = I[k] * 3, b = I[k + 1] * 3, d = I[k + 2] * 3
       const cxw = (P[a] + P[b] + P[d]) / 3, czw = (P[a + 2] + P[b + 2] + P[d + 2]) / 3
       const key = wrap(Math.floor((czw + half) / cell)) * period + wrap(Math.floor((cxw + half) / cell))
@@ -198,12 +201,13 @@ function getSkinByCell(data: TerrainData, state: NonNullable<ReturnType<typeof r
   return skinByCell
 }
 
-function getChunkSpecs(data: TerrainData, state: NonNullable<ReturnType<typeof realHoleState>>): ChunkSpec[] {
+/** The chunks of a ground, a few at a time: those beside a cave are triangles, worked out here. */
+function* chunkSpecSteps(data: TerrainData, state: NonNullable<ReturnType<typeof realHoleState>>): Generator<SliceStep, ChunkSpec[]> {
   const cached = chunkSpecsCache.get(state)
   if (cached) return cached
   const n = data.resolution, period = n - 1, cell = data.cell, half = data.size / 2
   const holeChunk = holeChunkFor(cell)
-  const skinByCell = getSkinByCell(data, state)
+  const skinByCell = yield* skinByCellSteps(data, state)
   const specs: ChunkSpec[] = []
   for (let bz = 0; bz < period; bz += holeChunk) {
     for (let bx = 0; bx < period; bx += holeChunk) {
@@ -220,6 +224,7 @@ function getChunkSpecs(data: TerrainData, state: NonNullable<ReturnType<typeof r
       }
       if (!anyOwned) {
         specs.push({ bx, bz, cx, cz, baseX, baseZ, halfX, halfZ, trimesh: null })
+        if (specs.length % 16 === 0) yield
         continue
       }
       const verts: number[] = [], idx: number[] = []
@@ -254,6 +259,7 @@ function getChunkSpecs(data: TerrainData, state: NonNullable<ReturnType<typeof r
         bx, bz, cx, cz, baseX, baseZ, halfX, halfZ,
         trimesh: { verts: new Float32Array(verts), idx: new Uint32Array(idx) },
       })
+      yield
     }
   }
   chunkSpecsCache.set(state, specs)
@@ -432,6 +438,32 @@ function sameChunk(a: ChunkSpec, b: ChunkSpec, old: TerrainData, next: TerrainDa
   return true
 }
 
+/** The chunks of `specs` that stand the same in `meta`'s ground, or null where the two are not cut alike. */
+function* keptChunkSteps(meta: ChunkGridMeta, specs: ChunkSpec[], data: TerrainData): Generator<SliceStep, boolean[] | null> {
+  if (meta.specs.length !== specs.length || meta.data.resolution !== data.resolution || meta.data.size !== data.size) return null
+  const known = keptChunks.get(specs)
+  if (known?.meta === meta) return known.same
+  const same: boolean[] = []
+  for (const [s, spec] of specs.entries()) {
+    same.push(sameChunk(meta.specs[s], spec, meta.data, data))
+    if (s % 8 === 7) yield
+  }
+  return same
+}
+
+/**
+ * What `reshapeTerrainColliders` has to know of a coming ground, a few chunks at a time while the old one
+ * still stands: working it out in the step that swaps them took a slowed phone 25 to 100 ms a stroke (#1582).
+ * Nothing is put in the world, so a job left half way leaves nothing behind.
+ */
+export function* reshapeAheadSteps(colliders: RAPIER.Collider[], data: TerrainData): Generator<SliceStep, void> {
+  const meta = chunkMetaCache.get(colliders), state = realHoleState(data)
+  if (!meta || !state) return
+  const specs = yield* chunkSpecSteps(data, state)
+  const same = yield* keptChunkSteps(meta, specs, data)
+  if (same) keptChunks.set(specs, { meta, same })
+}
+
 /**
  * The ground's colliders after a brush moved some of it, around the same centre (#542). Where the world
  * is held in chunks, those whose ground did not move keep the body they have, with whatever rests on it;
@@ -441,13 +473,16 @@ export function reshapeTerrainColliders(
   world: RAPIER.World, colliders: RAPIER.Collider[], data: TerrainData, centreX: number, centreZ: number,
 ): RAPIER.Collider[] {
   const meta = chunkMetaCache.get(colliders), state = realHoleState(data)
-  const specs = state && getChunkSpecs(data, state)
-  if (!meta || !specs || meta.specs.length !== specs.length || meta.data.resolution !== data.resolution || meta.data.size !== data.size) {
+  const specs = state && drain(chunkSpecSteps(data, state))
+  const same = meta && specs && drain(keptChunkSteps(meta, specs, data))
+  if (!meta || !specs || !same) {
     for (const c of colliders) world.removeCollider(c, true)
     return createTerrainColliders(world, data, centreX, centreZ)
   }
-  const active = specs.map((spec, s) => {
-    if (sameChunk(meta.specs[s], spec, meta.data, data)) return meta.active[s]
+  // It names the ground now going, which would be held for as long as this one stands.
+  keptChunks.delete(specs)
+  const active = specs.map((_, s) => {
+    if (same[s]) return meta.active[s]
     for (const c of meta.active[s].values()) if (c.isValid()) world.removeCollider(c, true)
     return new Map<number, RAPIER.Collider>()
   })
@@ -462,7 +497,7 @@ export function reshapeTerrainColliders(
 export function* terrainColliderSteps(world: RAPIER.World, data: TerrainData, cx = 0, cz = 0, parked = false): Generator<SliceStep, RAPIER.Collider[]> {
   const state = realHoleState(data)
   if (!state) return [createTerrainCollider(world, data, cx, cz)]
-  const specs = getChunkSpecs(data, state)
+  const specs = yield* chunkSpecSteps(data, state)
   yield
   const active = specs.map(() => new Map<number, RAPIER.Collider>())
   const out: RAPIER.Collider[] = []
