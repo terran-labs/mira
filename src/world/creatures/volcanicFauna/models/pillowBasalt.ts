@@ -9,9 +9,10 @@ const { sin, cos } = Math
 export const shellRest = { bodyDrop: .218, shellDrop: .18, pitch: .092 } as const
 type Corner = [course:number, angle:number]
 
-// The plate has its own UV range. Its grain is projected from the unposed
-// position in the coat shader, leaving both coordinates for the seam.
-export const PLATE_U = 64
+// Moth combs sculpted in millimetres use large positive U values. Keep the
+// shell below the other coats' range. The shader projects its grain from
+// the unposed position, leaving both coordinates for the seam.
+export const PLATE_U = -64
 
 // Integrate smoothstep(.4,.8,red-blue) from the hot edge down to the
 // dark lip. This is the width of an equally bright, fully lit strip in

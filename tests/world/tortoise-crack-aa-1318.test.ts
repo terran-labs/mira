@@ -99,6 +99,9 @@ describe('lava tortoise shell crack AA and emissive pre-filtering (#1318)', () =
       sumOf(seamLight(float(.74),float(pixel)),new Map([['uv',[u,.3]]]))[0]
     expect(at(PLATE_U,.005)).toBeCloseTo(.74)
     expect(at(.25,.03)).toBeCloseTo(.74)
+    // The moth's comb is sculpted in millimetres. Even a short shaft
+    // passes through this positive U range before its tip.
+    expect(at(100,.03)).toBeCloseTo(.74)
   })
 
   it('compiles the coat in WGSL and GLSL', () => {
