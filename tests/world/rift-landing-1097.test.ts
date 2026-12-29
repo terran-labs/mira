@@ -18,6 +18,7 @@ import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { riftLanding, riftSlotsOverlap } from '../../src/world/terrain/riftLanding'
 import { plantMarsButtes } from '../../src/world/terrain/marsButtes'
+import { planTraffic } from '../../src/world/riftTraffic/plan'
 import { currentTerrainSettings, hasMarsOceans } from '../../src/world/terrain/settings'
 import { baseParts, flatDistXZ, HUMAN_CLEAR_RADIUS, materializationPointOf, resolveMaterializationSpot, type MaterializationOccupant } from '../../src/world/terrain/spawn'
 
@@ -177,6 +178,19 @@ it.runIf(LONG_SWEEPS)(sweepName(true, 'finds at least 30 canyons in 40 worlds an
     const hour = SKY_PRESETS['Mars blue']['sun.timeOfDay'] + local.longitude * 12 / Math.PI
     const [x, y, z] = sunDirection(hour, local.latitude / rad, 0, undefined, SUMMER_DECLINATION)
     if (y > 0 && y < 0.45) expect((-Math.sin(p.heading) * x - Math.cos(p.heading) * z) / Math.hypot(x, z), label).toBeLessThanOrEqual(0.94)
+
+    // Reuse the finished height field for the road pass. A pad that
+    // shares a grid cell with the road can cost a world its whole fleet.
+    const seatHeights = parked.map(q => h(q.x, q.z))
+    data.riftStart = p
+    const route = planTraffic(data, sea)
+    expect(route, label).toBeDefined()
+    expect(parked.map(q => h(q.x, q.z)), label).toEqual(seatHeights)
+    for (const [pad, radius] of [[route!.port, 76], [route!.townPad, 10]] as const) {
+      for (let angle = 0; angle < 360; angle += 5) {
+        expect(h(pad.x + radius * Math.sin(angle * rad), pad.z + radius * Math.cos(angle * rad)), label).toBeCloseTo(pad.y, 5)
+      }
+    }
   }
   expect(seeds.length - fallback.length, 'Original pad on ' + fallback.join(', ')).toBeGreaterThanOrEqual(30)
 }, 180_000)

@@ -182,7 +182,11 @@ export function circuit(line: Point[]) {
     const points:Point[]=[]
     for (let i=1;i<40;i++) {
       const t=i*Math.PI/40
-      points.push(offset(p,dx,dz,length*Math.sin(t), Math.cos(t)*(lane+length*.7*Math.sin(t)**2)))
+      // Open the town turn earlier to pass the truck parked on the hub.
+      // The curve still meets the ramp parallel to its rails.
+      const s=Math.sin(t),s2=s*s
+      const flare=length===16 ? 12*s2*(2-s2) : length*.7*s2
+      points.push(offset(p,dx,dz,length*s, Math.cos(t)*(lane+flare)))
     }
     return points
   }

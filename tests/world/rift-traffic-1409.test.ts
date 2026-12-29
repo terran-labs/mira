@@ -20,6 +20,14 @@ const fleet=(now=0)=>traffic(lane,2048,()=>0,now)
 const dt=1/60
 
 describe('Rift traffic',()=>{
+  it('leaves room to pass the parked Cyber on the town deck',()=>{
+    const bay=fleet().trucks[10].pose
+    for(let d=-30;d<=30;d+=.25){
+      const p=lane.sample(lane.at[path.town]+d)
+      expect(Math.hypot(p.x-bay.x,p.z-bay.z)).toBeGreaterThan(2*Math.hypot(2.8,1.06))
+    }
+  })
+
   it('keeps a convoy and two parked trucks on a common room clock',()=>{
     const sim=fleet()
     const parked=sim.trucks.filter(t=>t.parked).map(t=>t.pose)
@@ -55,6 +63,25 @@ describe('Rift traffic',()=>{
     for(let i=2;i<=300;i++)sim.tick(20+i*dt,dt,[])
     expect(c.s).toBeGreaterThan(115)
     expect(c.speed).toBeGreaterThan(0)
+  })
+
+  it('settles on the same stop when a second client sees the obstruction slightly later',()=>{
+    const a=fleet(),b=fleet()
+    const car={id:5,x:115,z:3.6,y:.4,beam:1.2,long:3}
+    for(let i=1;i<=600;i++){
+      a.tick(i*dt,dt,i>=180?[car]:[])
+      b.tick(i*dt,dt,i>=189?[car]:[])
+    }
+    const lead=a.trucks[2],peer=b.trucks[2]
+    expect([lead.speed,peer.speed]).toEqual([0,0])
+    expect(Math.abs(lead.s-peer.s)).toBeLessThan(1)
+    for(let i=1;i<=120;i++){
+      const before=peer.s
+      a.tick(10+i*dt,dt,[])
+      b.tick(10+i*dt,dt,[])
+      expect(peer.s-before).toBeLessThan(.25)
+    }
+    expect(Math.abs(lead.s-peer.s)).toBeLessThan(1)
   })
 
   it('checks the lane through a turn and resumes after a long interruption',()=>{
