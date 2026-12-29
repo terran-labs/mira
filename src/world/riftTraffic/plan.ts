@@ -2,6 +2,7 @@ import { wrapCoord, wrapDistance } from '../../../shared/wrap'
 import { drain } from '../../core/sliced'
 import { NodeHeap } from '../../bots/nav/heap'
 import { nearCavern } from '../terrain/caves/cavernLayout'
+import { MAX_CUT_FILL } from '../architecture/siteGrading'
 import type { TerrainData } from '../terrain/generate'
 import { lavaSurfaceAt } from '../terrain/lava'
 import { layMarsSites } from '../terrain/marsSites'
@@ -58,19 +59,24 @@ function roadPieces(points: RoadPoint[], size: number) {
 
 // Two lanes in a bend can have very different profiles. Limit their
 // difference on the actual shared collider grid, including the seam.
-function joinLanes(data: TerrainData, heights: Float32Array, road: Float32Array) {
-  const n=data.resolution, period=n-1, maxRise=data.cell*MAX_GRADE/Math.SQRT2
+function joinLanes(data: TerrainData, heights: Float32Array, road: Float32Array, grades: Float32Array) {
+  const n=data.resolution, period=n-1, maxGrade=MAX_GRADE/Math.SQRT2
+  // Carry the road shoulder into the adjacent lots. Grading the two
+  // independently can leave a step through a house beside a ramp.
+  const slope=(i:number)=>road[i]<=8?Math.min(grades[i]||maxGrade,maxGrade):grades[i]
   const heap=new NodeHeap()
   const envelope=(sign:number)=>{
     const best=new Float32Array(heights.length).fill(Infinity)
     for(let i=0;i<best.length;i++) {
-      if(road[i]>8 || i%n===period || i>=period*n) continue
+      if(!slope(i) || i%n===period || i>=period*n) continue
       best[i]=sign*heights[i]
       heap.push(i,best[i])
     }
     const done=new Uint8Array(best.length)
-    function visit(i:number,y:number) {
-      if (y>=best[i] || road[i]>8) return
+    function visit(i:number,from:number) {
+      if(!slope(i))return
+      const y=best[from]+data.cell*Math.min(slope(i),slope(from))
+      if (y>=best[i]) return
       best[i]=y
       heap.push(i,y)
     }
@@ -78,19 +84,22 @@ function joinLanes(data: TerrainData, heights: Float32Array, road: Float32Array)
       const i=heap.pop()
       if(done[i])continue
       done[i]=1
-      const x=i%n, y=best[i]+maxRise
-      visit(x===0?i+period-1:i-1,y)
-      visit(x===period-1?i-period+1:i+1,y)
-      visit(i<n?i+(period-1)*n:i-n,y)
-      visit(i>=(period-1)*n?i-(period-1)*n:i+n,y)
+      const x=i%n
+      visit(x===0?i+period-1:i-1,i)
+      visit(x===period-1?i-period+1:i+1,i)
+      visit(i<n?i+(period-1)*n:i-n,i)
+      visit(i>=(period-1)*n?i-(period-1)*n:i+n,i)
     }
     return best
   }
   const upper=envelope(1),lower=envelope(-1)
   for(let i=0;i<heights.length;i++){
-    if(road[i]>8) continue
+    if(!slope(i)) continue
     const k=(i%n)%period+(Math.floor(i/n)%period)*n
-    if(Number.isFinite(upper[k])) heights[i]=(upper[k]-lower[k])/2
+    if(!Number.isFinite(upper[k]))continue
+    const y=(upper[k]-lower[k])/2, h=data.heights[k]
+    heights[i]=grades[i]?Math.max(h-MAX_CUT_FILL,Math.min(h+MAX_CUT_FILL,y)):y
+    if(heights[i]!==h)road[i]=Math.min(road[i],24)
   }
 }
 
@@ -144,8 +153,8 @@ function grade(data: TerrainData, ground: HeightSampler, path: Point[], protect:
     const weight=Math.min(1,Math.max(0,(data.roadDist[i]-6)/10))
     heights[i]=data.heights[i]+(heights[i]-data.heights[i])*weight
   }
-  terraces(data,town,yaw,heights,roadDist,protect)
-  joinLanes(data,heights,roadDist)
+  const grades=terraces(data,town,yaw,heights,roadDist,protect)
+  joinLanes(data,heights,roadDist,grades)
   if(!apron(data,heights,roadDist,port,protect)||!apron(data,heights,roadDist,townPad,protect))return false
   for(let i=0;i<heights.length;i++) {
     if(roadDist[i]>=64) continue
