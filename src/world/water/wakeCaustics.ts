@@ -20,6 +20,9 @@ const SIDE = 128
 const PAIRS = SIDE / 2
 const WORDS = SIDE * PAIRS
 const FOCUS_DEPTH = 4
+// Half-metre ripples resolve the narrow folds. A wider simulation window
+// still needs that optical strength, even where a texel covers a metre.
+const FOCUS_CELLS_PER_METRE = 2
 const RADIUS = 3
 
 /** Consult the preset as well as the visit's value. A link cannot opt a lower tier in. */
@@ -35,6 +38,7 @@ function webgpu(renderer?: { backend: unknown }): boolean {
 function kernels(buffer: T.StorageBufferAttribute, initial: T.Texture) {
   const source = texture(initial)
   const bend = uniform(0)
+  const offset = uniform(0, 'int')
   const flux = storage(buffer, 'uint')
   // Two adjacent X cells per word. One workgroup owns both entire columns,
   // so the vertical pass can finish all its reads before overwriting them.
@@ -50,12 +54,14 @@ function kernels(buffer: T.StorageBufferAttribute, initial: T.Texture) {
     const x = pair.mul(2)
     const axis = vertical ? row : x
     const step = vertical ? ivec2(0, 1) : ivec2(1, 0)
-    const base = ivec2(x, row).add((rippleField.cells - SIDE) / 2)
+    const base = ivec2(x, row).add(ivec2(offset))
+    const last = ivec2(offset.mul(2).add(SIDE - 1))
     const height = (k: number): N => {
       const p = base.add(step.mul(k))
       // Exact texel loads, including both hull and splash waves, with no sampler.
-      const a = source.load(p).r
-      const b = source.load(p.add(ivec2(1, 0))).r
+      // A source as small as the patch has no halo for the outer taps.
+      const a = source.load(p.clamp(ivec2(0), last)).r
+      const b = source.load(p.add(ivec2(1, 0)).clamp(ivec2(0), last)).r
       return vec2(a, b).toVar()
     }
     const h = Array.from({ length: 2 * RADIUS + 3 }, (_, i) => height(i - RADIUS - 1))
@@ -87,7 +93,7 @@ function kernels(buffer: T.StorageBufferAttribute, initial: T.Texture) {
     node.dispatchSize = [PAIRS, 1, 1]
     return node
   }
-  return { source, bend, passes: [pass(false), pass(true)] }
+  return { source, bend, offset, passes: [pass(false), pass(true)] }
 }
 
 export class WakeCaustics {
@@ -115,11 +121,17 @@ export class WakeCaustics {
     if (!job || !this.ready || !lit || !waterWakeCaustics.value || !wakeTier(renderer)) return
     const field = rippleField.causticSource
     if (!field.active) return
-    const scale = rippleField.cells / field.extent
-    if (this.lastPass !== rippleField.stats.passes) {
+    const cells = field.texture.width
+    if (cells < SIDE) return
+    const offset = Math.floor((cells - SIDE) / 2)
+    const scale = cells / field.extent
+    if (this.lastPass !== rippleField.stats.passes || job.offset.value !== offset) {
       job.source.value = field.texture
-      // Central difference in metres, then refracted travel back in cells.
-      job.bend.value = 0.5 * scale * scale * WATER_BEND * FOCUS_DEPTH
+      job.offset.value = offset
+      // Using the coarse pitch twice would quarter the displacement when
+      // the field doubles in metres. Keep reach and filtering at native pitch.
+      const focusScale = Math.max(scale, FOCUS_CELLS_PER_METRE)
+      job.bend.value = 0.5 * focusScale * focusScale * WATER_BEND * FOCUS_DEPTH
       renderer.compute(job.passes)
       this.lastPass = rippleField.stats.passes
     }

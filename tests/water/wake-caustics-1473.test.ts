@@ -4,7 +4,7 @@ import { Fn, float, vec2, vec3, vec4 } from 'three/tsl'
 import { waterWakeCaustics } from '../../shared/params'
 import { pinnedParams, readFlashSwitches } from '../../src/core/flashSwitches'
 import { fieldSwitchNames } from '../../src/core/fieldSwitches'
-import { qualityLevel, qualityProfile } from '../../src/core/quality'
+import { presetCell, qualityLevel, qualityProfile } from '../../src/core/quality'
 import { rippleField } from '../../src/world/water/ripples'
 import { WakeCaustics, wakeTier } from '../../src/world/water/wakeCaustics'
 
@@ -46,7 +46,8 @@ describe('wake and splash lighting', () => {
     const renderer = desktop()
     const compile = vi.spyOn(renderer, 'compileComputeAsync').mockResolvedValue(undefined)
     const dispatch = vi.spyOn(renderer, 'compute').mockReturnValue(undefined)
-    const source = { ...rippleField.causticSource, active: false }
+    const target = new T.RenderTarget(rippleField.cells, rippleField.cells)
+    const source = { ...rippleField.causticSource, texture: target.texture, active: false }
     vi.spyOn(rippleField, 'causticSource', 'get').mockReturnValue(source)
     const wake = new WakeCaustics()
     try {
@@ -84,7 +85,46 @@ describe('wake and splash lighting', () => {
       source.active = true
       wake.update(renderer, true)
       expect(dispatch).toHaveBeenCalledTimes(2)
-    } finally { wake.dispose() }
+    } finally { wake.dispose(); target.dispose() }
+  })
+
+  it('keeps the patch centered across preset changes and live source resizes', async () => {
+    const renderer = desktop()
+    const compile = vi.spyOn(renderer, 'compileComputeAsync').mockResolvedValue(undefined)
+    vi.spyOn(renderer, 'compute').mockReturnValue(undefined)
+    const target = new T.RenderTarget(256, 256)
+    const source = { ...rippleField.causticSource, active: true, texture: target.texture,
+      center: new T.Vector2(31, -47) }
+    vi.spyOn(rippleField, 'causticSource', 'get').mockReturnValue(source)
+    const wake = new WakeCaustics()
+    try {
+      wake.prepare(renderer)
+      await Promise.resolve()
+      const job = wake['job']!
+      const width = Math.sqrt(wake['buffer'].array.byteLength / 2)
+      const update = (level: 4 | 5, cells: number) => {
+        qualityLevel.value = level
+        source.extent = Number(presetCell('water.rippleSize', level, 'desktop'))
+        target.setSize(cells, cells)
+        rippleField.stats.passes++
+        wake.update(renderer, true)
+        const patch = wake['patch'].value
+        expect([patch.x, patch.y]).toEqual([source.center.x, source.center.y])
+        expect(job.offset.value + width / 2).toBe(cells / 2)
+        expect(patch.z * source.extent).toBe(cells)
+        return job.bend.value
+      }
+      const cinematic = update(4, 256)
+      expect(update(5, 256)).toBeGreaterThanOrEqual(cinematic)
+      expect(update(4, 256)).toBe(cinematic)
+      update(4, 128)
+      update(5, 256)
+      update(4, 128)
+      expect(compile).toHaveBeenCalledTimes(1)
+    } finally {
+      wake.dispose()
+      target.dispose()
+    }
   })
 
   it('reads only one packed 32 KiB storage buffer on a receiver', () => {
