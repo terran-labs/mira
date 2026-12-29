@@ -1,6 +1,7 @@
 import * as T from 'three/webgpu'
 import { expect, it, onTestFinished } from 'vitest'
 import { ReyRig, type ReyPoseInput } from '../../src/vehicles/rey/ReyRig'
+import { ReyFootGait } from '../../src/vehicles/rey/footGait'
 import { REY_REST_HEIGHT, reyJumpSpeed, reyRunSpeed } from '../../src/vehicles/rey/params'
 
 const idle: ReyPoseInput = {
@@ -141,3 +142,19 @@ it('keeps the loaded edge still while rolling through a walking plant', () => {
   expect(toeFrames).toBeGreaterThan(0)
 })
 
+it('does not count a second touchdown when braking widens stance under a swinging foot', () => {
+  const gait = new ReyFootGait()
+  const root = new T.Vector3(0, REY_REST_HEIGHT, 0)
+  const rotation = new T.Quaternion()
+  const step = (speed: number) => {
+    root.z -= speed * idle.dt
+    gait.update(idle.dt, speed, root, rotation, undefined, speed, 0)
+  }
+  step(reyRunSpeed.value)
+  for (let i = 0; i < 60 && !gait.left.swung; i++) step(reyRunSpeed.value)
+  expect(gait.left.swung).toBe(true)
+  const count = gait.footfalls
+  step(1)
+  expect(gait.footfalls).toBe(count)
+  expect(gait.left.planted).toBe(false)
+})
