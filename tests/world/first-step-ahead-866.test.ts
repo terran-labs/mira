@@ -139,7 +139,8 @@ describe('the lobby while the first step is built', () => {
 
 describe('the first step, built ahead of the tap', () => {
   // Where a tap stops it: halfway through one part or another, spread over the worlds, since each stop builds a world.
-  for (const [id, stops] of [['alpine', [0.2, 0.55, 0.9]], ['archipelago', [0.45, 0.65, 0.75]], ['desert', [0.35]], ['swamp', [0.8]]] as const) {
+  // A name stops it as soon as such a mesh stands: that part is half planted then, and has to be cleared, not doubled.
+  for (const [id, stops] of [['alpine', [0.2, 0.55, 0.9]], ['archipelago', ['benthic-rock', 'seabed-cobbles', 0.65, 0.75]], ['desert', [0.35]], ['swamp', [0.8]]] as const) {
     it(`${id}: is the step built at once, wherever a tap stops it`, () => {
       const plain = world(id)
       const before = contents(plain)
@@ -162,7 +163,12 @@ describe('the first step, built ahead of the tap', () => {
 
       for (const share of stops) {
         const part = world(id), cut = part.ahead()
-        for (let i = 0; i < count * share; i++) cut.next()
+        if (typeof share === 'number') for (let i = 0; i < count * share; i++) cut.next()
+        else {
+          const stands = () => part.game.scene.getObjectByName(share) !== undefined
+          expect(stands(), `${share} before anything is built ahead`).toBe(false)
+          while (!stands()) expect(cut.next().done, `${share} never stood`).toBeFalsy()
+        }
         cut.return(undefined)
         part.step()
         expect(plants(part), `plants, stopped at ${share}`).toEqual(grown)
