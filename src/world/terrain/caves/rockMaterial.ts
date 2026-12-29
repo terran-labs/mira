@@ -284,7 +284,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       // lips match surrounding stratified cliffs and grassy hillsides 1:1 (#662, #705).
       const cliffW = float(1).sub(smoothstep(0.52, 0.84, ny)).mul(landLip.mul(0.35).add(0.45)).mul(exteriorStoneFade)
       const groundShaded = groundCol.mul(mix(vec3(1), stoneGain, cliffW)).toVar()
-      If(lipSnow.greaterThan(0.5), () => { groundShaded.assign(vec3(.78, .87, .94).mul(fastNoise3(p.mul(2.6)).mul(.12).add(.94))) })
+      If(lipSnow.greaterThan(0.5), () => { groundShaded.assign(vec3(.64, .71, .77).mul(fastNoise3(p.mul(2.6)).mul(.12).add(.94))) })
       const rockCol = rockBase.mul(mix(vec3(1), stoneGain, inside)).toVar()
       // Procedural rock stratification, canyon banding, damp moss, mineral veins, and glacial frost (#805).
       If(inside.greaterThan(0.001), () => {
@@ -565,7 +565,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
 export const LAND_LIP = 2
 
 /** How level the stone behind a lip counts on the green worlds: where rock and turf mix (rockCover.ts, cliffStart). */
-const LIP_MOSS = 0.71
+const LIP_MOSS = 0.67
 
 /** A geometry for the cave rock material from plain arrays. `fill` is the cavity fill, 0 where absent. */
 export function caveRockGeometry(name: string, a: {
