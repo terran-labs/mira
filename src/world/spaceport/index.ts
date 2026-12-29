@@ -1,0 +1,97 @@
+import * as T from 'three/webgpu'
+import { nearestImage, wrapDelta } from '../../../shared/wrap'
+import type { Game } from '../../core/Game'
+import { resolvedQualityProfile } from '../../core/quality'
+import { lodViewFactor } from '../lod/lodTransitions'
+import { dayNow } from '../sky/dayCycle'
+import { portCollision } from './collision'
+import { batchDistant, details, distanceLevels } from './distance'
+import type { Ground } from './metalwork'
+import { flightAt, hopperAt, PERIOD, portTime } from './schedule'
+import { canonical, type PortSite } from './site'
+import { buildWatch } from './watch'
+
+export { portSite, type PortSite } from './site'
+
+/** Build before the covered world sweep. Heights are relative to the port
+ * centre, with the ground sampler in port axes. Forward these system hooks
+ * from the terrain owner and dispose before releasing its physics world. */
+export function createSpaceport(game: Pick<Game, 'camera' | 'scene' | 'world'>, site: PortSite,
+  seed: number, ground: Ground, daylight: () => number, now = dayNow) {
+  const { origin, size } = site
+  const { camera, scene, world } = game
+  const mobile = resolvedQualityProfile() === 'mobile'
+  const watches = details.map(detail => buildWatch(site, detail, ground))
+  const writeArms = batchDistant(watches[2])
+  const levels = distanceLevels(watches, mobile)
+  const collision = portCollision(world, site)
+  const port = new T.Group(), shuttle = new T.Group()
+  port.name = 'Arrival towers'
+  shuttle.name = 'Town shuttle'
+  for (const w of watches) {
+    port.add(w.root)
+    shuttle.add(w.hopper)
+  }
+  port.rotation.y = shuttle.rotation.y = site.yaw
+  port.visible = shuttle.visible = false
+  scene.add(port, shuttle)
+
+  const view = new T.Frustum(), clip = new T.Matrix4(), corridor = new T.Box3()
+  const eye = camera.position, sphere = new T.Sphere(new T.Vector3(), 9)
+  const time = () => portTime(now(), seed)
+  // Every coordinate on a leg is monotone. A sphere spanning the one-second
+  // box covers every sub-frame, including turns at the ends of a crossing.
+  // Prepare the bounds once so an invisible route needs no pose evaluation.
+  const bounds = Array.from({ length: PERIOD }, (_, second) => {
+    const a = hopperAt(second, site), b = hopperAt(second + 1, site)
+    const centre = canonical(site, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2 })
+    return { ...centre, radius: 9 + .5 * Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) }
+  })
+  function fixedUpdate() {
+    collision.update(time())
+  }
+  function renderUpdate(dt: number) {
+    const clock = time()
+    levels.begin()
+    view.setFromProjectionMatrix(clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+      camera.coordinateSystem, camera.reversedDepth)
+    const x = nearestImage(origin.x, eye.x, size), z = nearestImage(origin.z, eye.z, size)
+    const reach = camera.far
+    // Keep the vertical approach visible even to a pilot far above the mount.
+    corridor.min.set(x - 126, origin.y - 5, z - 126)
+    corridor.max.set(x + 126, origin.y + 4000, z + 126)
+    port.visible = corridor.distanceToPoint(eye) <= reach && view.intersectsBox(corridor)
+    if (port.visible) {
+      port.position.set(x, origin.y, z)
+      const ships = [flightAt(clock, 0), flightAt(clock, 1)]
+      const sun = daylight()
+      levels.show(0, eye.distanceTo(port.position) * lodViewFactor(camera.fov), dt)
+      for (const w of watches) if (w.root.visible) w.fly(ships, sun)
+      if (watches[2].root.visible) writeArms()
+    }
+
+    const q = bounds[Math.floor(clock)]
+    sphere.radius = q.radius
+    sphere.center.set(eye.x + wrapDelta(eye.x, q.x, size), q.y, eye.z + wrapDelta(eye.z, q.z, size))
+    const distance = eye.distanceTo(sphere.center)
+    shuttle.visible = distance <= reach + sphere.radius && view.intersectsSphere(sphere)
+    if (!shuttle.visible) return
+    const p = hopperAt(clock, site)
+    const exact = canonical(site, p)
+    sphere.center.set(nearestImage(exact.x, eye.x, size), exact.y, nearestImage(exact.z, eye.z, size))
+    shuttle.position.set(-p.x, -p.y, -p.z).applyQuaternion(shuttle.quaternion).add(sphere.center)
+    levels.show(1, distance * lodViewFactor(camera.fov), dt)
+    for (const w of watches) if (w.hopper.visible) w.cross(p)
+  }
+
+  const precompileMeshes = () => levels.meshes
+  return {
+    fixedUpdate, renderUpdate, precompileMeshes, precompileFirstMeshes: precompileMeshes,
+    precompileQualityMeshes: precompileMeshes,
+    dispose() {
+      scene.remove(port, shuttle)
+      collision.dispose()
+      levels.dispose()
+    },
+  }
+}

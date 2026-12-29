@@ -2,7 +2,7 @@ import { CATCH, portPose, STAND } from './flight'
 
 /** Seconds on the synchronized room clock. Watch two exchanges the towers.
  * A ship stays for five minutes. The approach starts above the draw range. */
-const PERIOD = 1200
+export const PERIOD = 1200
 const catches = [0, 180, 390, 600, 780, 990] as const
 const mod = (t: number) => ((t % PERIOD) + PERIOD) % PERIOD
 export type Tower = 0 | 1
