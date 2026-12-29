@@ -5,18 +5,20 @@ import { forestKindsPlanted, plantSpread, SPECIES, TREE_STRIDE } from '../terrai
 import { FOOT_SINK } from '../terrain/forestWood'
 import type { TerrainData } from '../terrain/generate'
 import { hash2 } from '../terrain/noise'
-import { PAINTED_SLOT } from '../terrain/scatter'
-import { withoutArchPlants } from './archClearing'
+import { inArchClearing, withoutArchPlants } from './archClearing'
 import { APPROACH_EYE, archGroundOf, archSillY, planetFall, type ArchSea } from './archLayout'
 import { ARCH_RING_CENTRE, ARCH_RING_OUTER_RADIUS, ARCH_RING_RADIUS, type ArchSite } from './contract'
 
-/** One cut for the road and the view, after the player's work, preserving original rows and slots. */
+// The made world is kept for one site. Remember its slots before cutting either forest.
+const lanes = new WeakMap<TerrainData, Set<number> | undefined>()
 export function archForest(data: TerrainData, site: ArchSite, sea: ArchSea) {
-  return withoutArchPlants(site, data.trees, data.treeOriginalSlots, TREE_STRIDE, data.size, wrapCoord, plantSpread,
-    forestKindsPlanted(data) ? keep => clearSight(data, site, sea, keep) : undefined)
+  const made = data.made ?? data
+  if (!lanes.has(made)) lanes.set(made, sightLane(made, site, sea))
+  return withoutArchPlants(site, data.trees, data.treeOriginalSlots, TREE_STRIDE, data.size, wrapCoord, plantSpread, lanes.get(made))
 }
 
-function clearSight(data: TerrainData, site: ArchSite, sea: ArchSea, keep: number[]) {
+export function sightLane(data: TerrainData, site: ArchSite, sea: ArchSea) {
+  if (!forestKindsPlanted(data)) return
   const g = archGroundOf(data, sea), { landing, size } = g, { p, n } = site.pose
   const eye = g.heightAt(landing.x, landing.z) + APPROACH_EYE, fall = planetFall(size)
   const radius = (ARCH_RING_RADIUS + ARCH_RING_OUTER_RADIUS) / 2
@@ -28,13 +30,13 @@ function clearSight(data: TerrainData, site: ArchSite, sea: ArchSea, keep: numbe
     return { x: dx / length, z: dz / length, length, y, hidden: false }
   })
   const cuts = new Set<number>(), t = data.trees, centre = rays[18]
-  for (const row of keep) {
+  for (let row = 0; row * TREE_STRIDE < t.length; row++) {
     const i = row * TREE_STRIDE, species = t[i + 4], scale = t[i + 3], slot = data.treeOriginalSlots?.[row] ?? row
     const x = wrapDelta(landing.x, t[i], size), z = wrapDelta(landing.z, t[i + 2], size)
-    if (slot >= PAINTED_SLOT || Math.abs(x * centre.z - z * centre.x) > radius + 6 * scale) continue
+    if (Math.abs(x * centre.z - z * centre.x) > radius + 6 * scale) continue
     const kind = species === SPECIES.alpineFir ? 'fir' : species === SPECIES.alpineHemlock ? 'pine'
       : species === SPECIES.alpinePine ? 'sierraPine' : null
-    if (!kind) continue
+    if (!kind || inArchClearing(site, wrapCoord(t[i] - p[0], size), wrapCoord(t[i + 2] - p[2], size), plantSpread(species))) continue
     const hash = hash2(slot, 7, data.seed), girth = scale * (0.85 + 0.3 * ((hash >>> 8) & 255) / 255)
     const def = CONIFER_VARIANTS[plantedConiferVariant(kind, scale, hash >>> 20, t[i + 1])]
     const { form } = def
@@ -49,7 +51,7 @@ function clearSight(data: TerrainData, site: ArchSite, sea: ArchSea, keep: numbe
       const reach = h < spec.crownBase ? spec.stem.radius : 0.85 * spec.radius * spec.profile((h - spec.crownBase) / (1 - spec.crownBase))
       if (Math.abs(x * ray.z - z * ray.x) > reach * girth) continue
       ray.hidden = true
-      cuts.add(row)
+      cuts.add(slot)
       if (cuts.size > 8) return
     }
   }
@@ -62,5 +64,5 @@ function clearSight(data: TerrainData, site: ArchSite, sea: ArchSea, keep: numbe
     g.buildingsAt(x, z, (bottom, top) => { if (bottom <= y && y <= top) blocked = true })
     if (blocked) return
   }
-  for (let i = keep.length - 1; i >= 0; i--) if (cuts.has(keep[i])) keep.splice(i, 1)
+  return cuts
 }

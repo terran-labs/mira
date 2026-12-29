@@ -84,7 +84,7 @@ const CAVERN_CLEAR = 17
 const POOL_CLEAR = 4
 const RIVER_CLEAR = 4
 /** Slot ids for painted trees start here (data.treeOriginalSlots), clear of every generated slot. */
-export const PAINTED_SLOT = 20000
+const PAINTED_SLOT = 20000
 /** Painted trees keep this far beyond the edge of a piece the player built, m. */
 const KEEP_OUT_CLEAR = 3
 

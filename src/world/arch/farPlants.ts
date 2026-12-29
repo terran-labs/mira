@@ -77,12 +77,13 @@ export function overSkyline(site: ArchSite, radius: number, ground: (x: number, 
  * Gives back where the plants stand that are in the mesh, and only those: x and z of each, exactly as
  * the generator has them. A bush too far off for its shape is not among them.
  */
-export function addFarPlants(m: FarStandingBuilder, data: Pick<TerrainData, 'trees' | 'treeOriginalSlots' | 'seed' | 'settings' | 'size'>, site: ArchSite, radius: number, ground: (x: number, z: number) => number): Float32Array {
+export function addFarPlants(m: FarStandingBuilder, data: Pick<TerrainData, 'trees' | 'treeOriginalSlots' | 'seed' | 'settings' | 'size'>, site: ArchSite, radius: number, ground: (x: number, z: number) => number, lane?: ReadonlySet<number>): Float32Array {
   const { trees, size } = data, [px, , pz] = site.pose.p, [nx, , nz] = site.pose.n
   const desert = Math.round(data.settings.look) === LOOK_DESERT, sierra = sierraForestActive(data), shows = overSkyline(site, radius, ground)
   const picked: { i: number; x: number; z: number; rank: number }[] = []
   for (let i = 0; (i + 1) * TREE_STRIDE <= trees.length; i++) {
     const at = i * TREE_STRIDE, species = trees[at + 4]
+    if (lane?.has(data.treeOriginalSlots?.[i] ?? i)) continue
     if (desert && (species === SPECIES.cactus || species === SPECIES.palm)) continue
     const x = wrapDelta(px, trees[at], size), z = wrapDelta(pz, trees[at + 2], size), far = Math.hypot(x, z)
     if (far > (lies(species) ? LYING_REACH : REACH) || inArchClearing(site, x, z, plantSpread(species)) || !shows(x, z, trees[at + 1] + farPlantHeight(species) * trees[at + 3])) continue

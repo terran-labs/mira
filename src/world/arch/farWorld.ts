@@ -34,6 +34,7 @@ import { SKY_PRESETS } from '../sky/presets'
 import { autoExposure, DEFAULT_LATITUDE, horizonColors, lowSunGrade, luminance, moonAmount, nightAmount, skyRadiance, solarCoordinates, SUMMER_DECLINATION, sunDirection, wrapHour, type RGB, type SkyParams, type Vec3 } from '../sky/skyMath'
 import { archWorldRecipe, archWorldSea, archWorldSettings, asPlayed } from './archGround'
 import { farHourOf, farLight, own, type FarLight } from './farLight'
+import { sightLane } from './archForest'
 import { addFarPlants } from './farPlants'
 import { FarStandingBuilder, addFarBases, type FarStanding } from './farStanding'
 import { archGroundOf, archSite } from './archLayout'
@@ -499,7 +500,7 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
   const bases = things.triangles
   // The ground as it is drawn: where the ring gives way to the copy it may lie lower than the real one, and a tree goes down with it.
   const drawn = (x: number, z: number): number => (Math.max(Math.abs(wrapDelta(fine.cx, x, full.size)), Math.abs(wrapDelta(fine.cz, z, full.size))) < reach - FAR_FINE_EASE ? farHeightAt(ground, x, z) : farHeightAt(data, x, z))
-  const plants = addFarPlants(things, full, site, farPlanetRadius(recipe), drawn)
+  const plants = addFarPlants(things, full, site, farPlanetRadius(recipe), drawn, sightLane(full, site, archWorldSea(dest)))
   const standing = things.finish(bases)
   timings.standing = now() - t
   yield 'standing'

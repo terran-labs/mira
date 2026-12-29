@@ -186,7 +186,8 @@ describe('world arch ground (#993)', () => {
       resident.seatWorldArch()
       expect(firs(resident.data)).toEqual([false, false])
       expect(rebuild(resident, moved, false)).toEqual([true, true])
-      expect(rebuild(resident, site, true)).toEqual([false, true]) // The remaining tree no longer hides the whole rim.
+      expect(rebuild(resident, site, true)).toEqual([false, false])
+      expect(rebuild(visitor, site, true)).toEqual([false, false])
       expect(rebuild(resident, moved, true)).toEqual([false, true])
       expect(rebuild(visitor, moved, true)).toEqual([false, true])
       expect(firs(resident.data.made!)).toEqual([true, true])
