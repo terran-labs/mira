@@ -3,6 +3,7 @@ import { expect, it } from 'vitest'
 import { drumImpulse, drumPhrase, DRUM_RATE } from '../../src/audio/song/drumVoice'
 import { roomSeconds } from '../../src/core/clock'
 import { createGlacialResidents } from '../../src/world/creatures/glacialFauna'
+import { misses } from '../../src/world/creatures/glacialFauna/yetiForage'
 import { harpStayAt } from '../../src/world/creatures/glacialFauna/yetiHarpWalk'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { DRUM, drumFeet } from '../../src/world/yetiCamp/drumSite'
@@ -56,6 +57,9 @@ it.each([526290, 5])('keeps the felt in the hand and on the skin at every downbe
     const seat = family.plans.gathering!.seats[DRUM.player]
     for (const other of family.plans.gathering!.seats) {
       expect(Math.hypot(x - other.x, z - other.z)).toBeGreaterThan(DRUM.radius + .74)
+    }
+    for (const member of group.members) for (const { path } of member.legs) {
+      expect(misses(path, drum.site, DRUM.radius + member.spec.scale * member.spec.species.radius)).toBe(true)
     }
     let first = NaN
     for (let t = now; t < now + group.cycle; t += 3) {
