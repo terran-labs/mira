@@ -19,6 +19,7 @@ try {
   page.on('pageerror', e => { errors.push(e.message); console.error(e.message) })
   page.on('console', m => { if (m.type()==='error') console.log(m.text().slice(0,350)) })
   if (phone) await page.addInitScript(() => localStorage.setItem('mira.graphics.profile','1'))
+  await page.routeWebSocket(/\/ws/, socket => socket.close())
   const worlds=[]
   for (const seed of mode==='grey' ? [8021,558900,7,17] : [8021]) {
   await page.goto(base+'?world=desert.'+seed+'&autoplay=1&vehicle=buggy&gfx=4&daydream=0&room=fan'+Date.now().toString(36),
@@ -69,13 +70,18 @@ try {
       s.player.teleport(new V(pos.x,ground(pos.x,pos.z)+1,pos.z),Math.atan2(site.dx,site.dz))
     }
     if(mode==='map') {
-      park(-terrain.data.size*.115,0)
+      const { mapWildlife } = await import('/src/ui/minimapLayers.ts')
       const map=s.shell.minimap
       const draw=map.drawWildlife.bind(map)
       map.drawWildlife=(ctx,kind,at,m,fade)=>{
-        if(kind==='dew-carriers') window.realMark={...at,m,fade,width:map.width}
+        if(ctx.canvas===map.marks && kind==='dew-carriers') window.realMark={...at,m,fade,width:map.width}
         return draw(ctx,kind,at,m,fade)
       }
+      window.mapStats=()=>({
+        size:terrain.data.size, enabled:mapWildlife.value, player:s.player.body.translation(),
+        origin:[map.drawnX,map.drawnZ],
+        marks:map.wildlifeMarks.points.slice(0,map.wildlifeMarks.count).map(p=>[p.kind,p.x,p.z]),
+      })
       const key=document.createElement('canvas')
       key.width=700;key.height=104
       key.style.cssText='position:fixed;left:210px;bottom:8px;width:350px;height:52px;z-index:200000;background:#17212bed;border-radius:12px;pointer-events:none'
@@ -100,6 +106,7 @@ try {
       const target=new V(aim.x,ground(aim.x,aim.z)+.28,aim.z)
       const dir=target.clone().sub(eye).normalize()
       s.camera.holdPose({x:eye.x,y:eye.y,z:eye.z,yaw:Math.atan2(-dir.x,-dir.z),pitch:Math.asin(dir.y),fov})
+      if(name==='map') park(-terrain.data.size*.18,0)
       if(name==='parked') park(3.2,8)
       if(name==='search') {
         window.fanKey.remove()
@@ -113,7 +120,7 @@ try {
     window.fanSeen=()=>{
       const c=game.camera, drawing=meshes.filter(m=>m.visible)
       const found=s.shell.guide.find('dew carriers').find(f=>f.live==='dew-carriers')
-      return {map:window.realMark,actual:c.position.toArray(), fov:c.fov, level:game.quality.governor.level,
+      return {map:window.realMark,stats:window.mapStats?.(),actual:c.position.toArray(), fov:c.fov, level:game.quality.governor.level,
         draws:drawing.length,triangles:drawing.reduce((a,m)=>a+m.geometry.index.count/3,0),
         actors:fans.map(f=>[...f.position.toArray(),f.userData.level,+f.visible]),
         guide:found && [found.name,found.activity?.(),found.x,found.z]}
@@ -155,8 +162,10 @@ try {
     await page.screenshot({path:out+'/'+name+'.png'})
     report.push({...frame,...pose})
     console.log(name,pose.triangles,pose.guide)
+    if (pose.stats) console.log('Map',pose.stats,pose.map)
   }
   await writeFile(out+'/frames.json',JSON.stringify({worlds,report,errors},null,2))
   }
+  if(mode==='map' && !report[0].map) throw Error('Dew carriers did not draw on the live map')
   if (errors.length || report.some(p=>!p.draws || !p.guide)) throw Error('Missing family, Search result or browser error '+errors.join('\n'))
 } finally { await browser.close() }
