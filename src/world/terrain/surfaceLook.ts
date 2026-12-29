@@ -149,8 +149,8 @@ export class SubsurfaceLighting extends THREE.PhysicalLightingModel {
   /** Foliage (grazing = false) samples the shared phone headlight pool; terrain snow and sea ice (grazing = true) already have GroundPools. */
   readonly hasPoolHeadlight: boolean
   constructor(
-    /** Null leaves the extra light out of the shader. */
-    private readonly weight: N | null,
+    /** Null leaves the extra light out of the shader; a plain number (above 0, at most 1) is written in as it is. */
+    private readonly weight: N | number | null,
     private readonly tint: readonly [number, number, number],
     private readonly grazing: boolean,
     /** Or a normal for the lights' own highlights alone. */
@@ -187,8 +187,9 @@ export class SubsurfaceLighting extends THREE.PhysicalLightingModel {
       const out = vec3(0).toVar()
       // One uniform skips all of it while the preview is off: nothing is added to the light.
       If(subsurfaceU.greaterThan(0.5), () => {
-        const w = weight.clamp().toVar()
-        If(w.greaterThan(0.001).and(lightColor.r.add(lightColor.g).add(lightColor.b).greaterThan(1e-5)), () => {
+        const fixed = typeof weight === 'number', w = fixed ? float(weight) : weight.clamp().toVar()
+        const lit = lightColor.r.add(lightColor.g).add(lightColor.b).greaterThan(1e-5)
+        If(fixed ? lit : w.greaterThan(0.001).and(lit), () => {
           const nl = normalView.dot(lightDirection).toVar()
           const wrap = nl.add(SUBSURFACE_WRAP).mul(1 / (1 + SUBSURFACE_WRAP)).clamp().sub(nl.clamp())
           const behind = lightDirection.dot(positionViewDirection).negate().clamp().toVar()
@@ -209,7 +210,7 @@ export class SubsurfaceLighting extends THREE.PhysicalLightingModel {
 }
 
 /** Give a material the lighting above. Call before its first build. */
-export function useSubsurfaceLighting(material: THREE.MeshStandardNodeMaterial, weight: N, tint: readonly [number, number, number], grazing: boolean, highlights?: 'needles' | (() => N)): void {
+export function useSubsurfaceLighting(material: THREE.MeshStandardNodeMaterial, weight: N | number, tint: readonly [number, number, number], grazing: boolean, highlights?: 'needles' | (() => N)): void {
   material.setupLightingModel = () => new SubsurfaceLighting(weight, tint, grazing, highlights)
   ;(material as unknown as { __miraSubsurface?: { grazing: boolean; active: N } }).__miraSubsurface = { grazing, active: subsurfaceU }
 }
