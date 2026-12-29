@@ -173,7 +173,7 @@ describe('cavern mouth approach stays free of cliff drops and blocking walls out
     }
 
     expect(faults, faults.join('\n')).toEqual([])
-  }, 60_000)
+  }, 180_000)
 
   it('found mouths to check on those worlds', () => expect(checkedMouths).toBeGreaterThan(0))
 

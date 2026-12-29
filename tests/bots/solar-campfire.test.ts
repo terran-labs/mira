@@ -402,7 +402,7 @@ describe('SolarCampfireDirector integration', () => {
       }
       w.free()
     }
-  }, 30_000)
+  })
 
   it('tells multi-beat space ghost stories with listener reactions, handles chat requests, and aborts cleanly if storyteller unhooks', () => {
     params.set(cyberSolarArray.def.id, 1)
@@ -573,5 +573,5 @@ describe('SolarCampfireDirector integration', () => {
       }
       w.free()
     }
-  }, 45_000)
+  })
 })

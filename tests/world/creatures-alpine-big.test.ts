@@ -289,7 +289,7 @@ it('keeps both cubs folded continuously through their whole round', () => {
       expect.soft(small).toBeLessThan(step / 2)
     }
   } finally { batch.dispose(); palette.dispose() }
-}, 20000)
+})
 
 it('keeps each cub paw on the same slope as it starts to slide off the mother', () => {
   const ctx = habitat(373048), v = planValley(ctx, true), group = v.plan.groups[v.bears]
@@ -450,7 +450,7 @@ it('keeps every elk facing and moving continuously through a day and repeated me
     cast.dispose()
     vi.restoreAllMocks()
   }
-}, 30000)
+})
 
 // Check real skinned vertices, independently of the boxes used by the runtime.
 function enclosed(top: THREE.Object3D, root: THREE.Object3D) {
@@ -662,7 +662,7 @@ it('keeps the herd clear of the whole valley at every step', async () => {
       }
     }
   }
-}, 20000)
+})
 
 // A car parked between the tree and the den must stop all three. A cub
 // climbing where its mother would have stood is just as visible as a crossing.
@@ -906,7 +906,7 @@ it('keeps every elk within its gait and clear of cars, including across a room r
     resetCreatureEvents()
     setCreatureRoom(source)
   }
-}, 30000)
+})
 
 // A flash alone used to let the Buggy drive straight through a standing elk.
 it.each(['calf', 'cow', 'bull', 'adult', 'cub'] as const)('turns a Buggy away before its nose enters a standing %s', async kind => {
