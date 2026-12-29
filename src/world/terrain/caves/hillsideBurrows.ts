@@ -21,7 +21,8 @@ import { WAVE_MAX_AMPLITUDE } from '../../../../shared/water/waves'
 import { wrapDelta } from '../../../../shared/wrap'
 import { caveKeepOut, clearOfBase } from '../../architecture/baseFootprint'
 import {
-  CAVERN_REACH, PIT_EDGE, type CavernBranch, type CavernChamber, type CavernLoop, type CavernPlacement, type CavernSkylight,
+  CAVERN_REACH, PILLAR_FOOT, PIT_EDGE, TURN_ROOM_RADIUS,
+  type CavernBranch, type CavernChamber, type CavernLoop, type CavernPlacement, type CavernSkylight,
   branchPlanDistance, centreline, chamberCentreS, chamberPillarLocal, deriveOpeningParams, floorAt, hasChamber, isVolcanoChamber,
   loopPlanDistance, outsidePlanReach, planDistance, planReachBoxes, planReachSpan, planReachWindow, toLocal, toWorld, tunnelEndS, clearOfCaves
 } from './cavernShape'
@@ -1138,9 +1139,13 @@ export function attachCavernNetworkEnhancements(
     }
     if (!ok) continue
     if (minCov >= 24) ch.height = Math.min(20.5, Math.floor((minCov - 5.5) * 2) / 2)
-    // Add an off-lane rock pillar on the outer wall away from the loop path.
+    // The outer wall of a loop can cross another gallery's turnaround (#1485).
+    // Keep the chamber but leave out the pillar if its flared foot reaches into the room.
     const side = Math.sign(ch.t - centreline(c, Math.max(0, Math.min(c.length, ch.s))) || 1)
-    ch.pillar = { s: ch.s, t: ch.t + side * (ch.radiusWide * 0.62), radius: 2.2 }
+    const pillar = { s: ch.s, t: ch.t + side * (ch.radiusWide * 0.62), radius: 2.2 }
+    const blocksTurn = primaryBranches.some(b =>
+      Math.hypot(endSOf(b) - pillar.s, endTOf(b) - pillar.t) < TURN_ROOM_RADIUS + PILLAR_FOOT)
+    if (!blocksTurn) ch.pillar = pillar
     const prevCh = c.chambers
     const prevCX = c.centreX, prevCZ = c.centreZ, prevR = c.clearRadius
     c.chambers = [ch]
