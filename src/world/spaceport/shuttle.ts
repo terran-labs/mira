@@ -5,13 +5,14 @@ export const PAD_Z = 4
 export const PAD_Y = .325
 
 /** A low, bevelled edge. Keep the markings in the tower batch when the hopper leaves. */
-export function landingPad(m: Metalwork, detail: Detail, ground: Ground) {
+export function landingPad(m: Metalwork, detail: Detail, ground: Ground, side: number) {
+  const cx = side * PAD_X
   const n = detail === 'near' ? 64 : detail === 'middle' ? 32 : 16
-  m.turn('iron', [[5.5, PAD_Y], [0, PAD_Y]], n, 0, tau, PAD_X, PAD_Z)
+  m.turn('iron', [[5.5, PAD_Y], [0, PAD_Y]], n, 0, tau, cx, PAD_Z)
   // Feather the ramp into the actual soil. The inner disk stays level under all four feet.
   function rim(i: number, r: number): Point {
     const a = i * tau / n
-    const x = PAD_X + r * Math.sin(a), z = PAD_Z + r * Math.cos(a)
+    const x = cx + r * Math.sin(a), z = PAD_Z + r * Math.cos(a)
     return [x, r === 5.5 ? PAD_Y : ground(x, z) - .08, z]
   }
   for (let i = 0; i < n; i++) {
@@ -20,8 +21,8 @@ export function landingPad(m: Metalwork, detail: Detail, ground: Ground) {
   if (detail === 'far') return
   for (let i = 0; i < 8; i++) {
     const a = i * tau / 8
-    m.turn('enamel', [[5.12, PAD_Y + .015], [4.89, PAD_Y + .015]], n / 8, a + .05, tau / 8 - .1, PAD_X, PAD_Z)
-    m.box('ice', [PAD_X + 5 * Math.sin(a), PAD_Y, PAD_Z + 5 * Math.cos(a)], [.23, .07, .17], a)
+    m.turn('enamel', [[5.12, PAD_Y + .015], [4.89, PAD_Y + .015]], n / 8, a + .05, tau / 8 - .1, cx, PAD_Z)
+    m.box('ice', [cx + 5 * Math.sin(a), PAD_Y, PAD_Z + 5 * Math.cos(a)], [.23, .07, .17], a)
   }
 }
 

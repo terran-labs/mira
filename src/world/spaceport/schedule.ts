@@ -61,7 +61,7 @@ const smooth = (u: number) => {
 
 /** First rise vertically, then cross at altitude, then set down feet first.
  * On the second leg use the next tower, so the watch boundary is a hold. */
-export function hopperAt(clock: number, site: FlightSite) {
+function hopperLeg(clock: number, site: FlightSite) {
   let age = PERIOD, tower: Tower = 0
   for (let i = 0; i < catches.length; i++) {
     const d = mod(clock - catches[i])
@@ -71,12 +71,22 @@ export function hopperAt(clock: number, site: FlightSite) {
   const a = outbound ? site.pads[tower] : site.town
   const b = outbound ? site.town : site.pads[1 - tower]
   const t = age - (outbound ? 42 : 124)
+  return { a, b, t }
+}
+
+export function parkedPad(clock: number, site: FlightSite) {
+  const { a, b, t } = hopperLeg(clock, site)
+  return t < 0 ? a : t >= 28 ? b : null
+}
+
+export function hopperAt(clock: number, site: FlightSite) {
+  const { a, b, t } = hopperLeg(clock, site)
   const lift = smooth(t / 6), across = smooth((t - 5) / 18), land = smooth((t - 22) / 6)
   return {
     x: a.x + (b.x - a.x) * across, z: a.z + (b.z - a.z) * across,
     y: a.y + (site.cruiseY - a.y) * lift + (b.y - site.cruiseY) * land,
     thrust: smooth(t / 2) * smooth((28 - t) / 2) * (1 - .65 * smooth((t - 3) / 5) * smooth((25 - t) / 5)),
-    parked: t <= 0 || t >= 28,
+    parked: t < 0 || t >= 28,
   }
 }
 
@@ -86,5 +96,5 @@ export function parkedHeight(clock: number, tower: Tower) {
 }
 
 function restHeight(t: number) {
-  return t >= 0 && t <= 5 ? CATCH : t >= 17 && t <= 300 ? STAND : null
+  return t >= 0 && t < 5 ? CATCH : t >= 17 && t < 300 ? STAND : null
 }

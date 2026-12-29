@@ -92,7 +92,7 @@ function laneStripes(m: Metalwork, ground: Ground) {
   }
 }
 
-function frame(detail: Detail, ground: Ground) {
+function frame(detail: Detail, ground: Ground, padSide: number) {
   const m = new Metalwork()
   const far = detail === 'far', n = far ? 20 : detail === 'near' ? 72 : 40
   for (const s of sides) {
@@ -127,7 +127,7 @@ function frame(detail: Detail, ground: Ground) {
     }
   }
   if (!far) laneStripes(m, ground)
-  landingPad(m, detail, ground)
+  landingPad(m, detail, ground, padSide)
   return m
 }
 
@@ -159,15 +159,17 @@ function arm(detail: Detail, side: number, lighting: PortLighting) {
 
 /** One fixed batch and three moving ones. The caller owns the geometries,
  * the palette material stays in the fleet pool. */
-export function buildPort(detail: Detail, ground: Ground = () => 0) {
+export function buildPort(detail: Detail, ground: Ground = () => 0, padSide = 1) {
   const root = new Group()
   const lighting = new PortLighting()
-  const tower = frame(detail, ground).mesh('Lift tower and launch mount', lighting, 'mast')
+  const tower = frame(detail, ground, padSide).mesh('Lift tower and launch mount', lighting, 'mast')
   const ship = buildShip(detail, lighting)
   const arms = sides.map(side => arm(detail, side, lighting))
   root.add(tower, ship, ...arms)
   function pose(t: number, daylight = 1) {
-    const p = portPose(t)
+    applyPose(portPose(t), daylight)
+  }
+  function applyPose(p: ReturnType<typeof portPose>, daylight: number) {
     const distance = Math.hypot(p.y - STAND, p.z)
     lighting.set(nightLevel(daylight) * basesNightLights.value, 1 / (1 + (distance / 17) ** 2))
     ship.position.set(0, p.y, p.z)
@@ -178,5 +180,5 @@ export function buildPort(detail: Detail, ground: Ground = () => 0) {
     })
   }
   pose(.48)
-  return { root, tower, ship, arms, pose }
+  return { root, tower, ship, arms, pose, applyPose }
 }
