@@ -42,8 +42,9 @@ export function worldGrade(kind: number, look: number, plain = false, out: Grade
   if (unposted(plain)) { copyGrade(NONE, out); return out }
   sliders.contrast = own('post.contrast', 0); sliders.saturation = own('post.saturation', 1); sliders.warmth = own('post.warmth', 0)
   gradeFor(lookForScene(kind, look, own('post.biomeLooks', 1)), own('post.look', 1), sliders, out)
-  // A tenth changes the darkest shade by about one display level. Don't rebuild the cube every frame.
-  out.toe = Math.round(toe * 10) / 10
+  // Each side keeps its last tenth a little past halfway. A flicker of sky under a ledge
+  // should not rebuild the colour cube on every frame.
+  if (Math.abs(toe - out.toe) > 0.07) out.toe = Math.round(toe * 10) / 10
   return out
 }
 
