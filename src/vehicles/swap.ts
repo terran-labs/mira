@@ -370,7 +370,7 @@ export function createVehicleSwapper(
       if (vehicle === slot.current) return null
       const key = cacheKey(kind, cfg)
       // Its own head or panes may still be on their way in the first second of play (gfx.lateShaders, #1477).
-      const parts = vehiclePartsWait(canonicalVehicleKind(kind))
+      const parts = vehiclePartsWait(canonicalVehicleKind(kind), true)
       if (!vehicle.mountsUnseen || vehicle.bodyReady) return parts && parts.then(() => !disposed && cache.get(key) === vehicle)
       return Promise.all([vehicle.waitForCoveredBody(), parts]).then(([ok]) => {
         if (disposed || cache.get(key) !== vehicle) return false
