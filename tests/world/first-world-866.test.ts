@@ -12,6 +12,7 @@ import { applyPlanet, currentPlanet } from '../../src/world/planets'
 import { createTerrain, terrainSteps } from '../../src/world'
 import type { BootGround } from '../../src/world/terrain/bootTerrain'
 import { FirstWorld } from '../../src/world/terrain/firstWorld'
+import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
 
 /**
  * The first world is built in pieces behind a lobby that can already be used (#866). What a player
@@ -237,6 +238,24 @@ describe('the world built in pieces', () => {
     } as unknown as Game
     return { game, systems }
   }
+  it('keeps the Rift landing and the colony when the first terrain worker fails', async () => {
+    vi.stubGlobal('Worker', FakeWorker)
+    applyPlanet('ares', 102488, { nameSeed: canonicalNameSeed('ares'), source: 'preset', fresh: true })
+    const first = new FirstWorld(true)
+    latest().fail()
+    vi.stubGlobal('Worker', undefined)
+    const { game } = stage()
+    const terrain = await first.build(game, ProceduralTerrain.build)
+    try {
+      expect(terrain.data.riftStart).toBeDefined()
+      expect(terrain.data.riftTraffic?.town).toMatchObject({ x: -588, z: -736 })
+      expect(terrain.data.riftTraffic?.port).toMatchObject({ x: -656, z: 564 })
+    } finally {
+      terrain.dispose()
+      game.world.free()
+    }
+  }, 30_000)
+
   const digest = (values: ArrayLike<number>) => {
     const bits = values instanceof Float32Array ? new Uint32Array(values.buffer, values.byteOffset, values.length) : values
     let h = 2166136261

@@ -115,7 +115,8 @@ import { HeightSampler, sealSeam } from './sampler'
 import { currentSculpt, type SculptStamp } from './sculpt'
 import { currentKeepOut, currentScatter } from './scatter'
 import { currentPaths, hasPaths, pathTuning, type PlayerPaths } from './playerPaths'
-import { KIND_VOLCANIC, TERRAIN_PARAM_IDS, alpineRevision, currentTerrainSettings, isLandlocked, terrainRoadStyle, worldSeaKind } from './settings'
+import { KIND_VOLCANIC, TERRAIN_PARAM_IDS, alpineRevision, currentTerrainSettings, hasMarsOceans, isLandlocked, terrainRoadStyle, worldSeaKind } from './settings'
+import { finishRiftFallback, prepareRiftFallback } from '../riftTraffic/fallback'
 
 /** The sea of a world that has none, metres: under any ground or carve. */
 const NO_SEA = -10_000
@@ -839,6 +840,7 @@ export class ProceduralTerrain implements Terrain {
       this.data = this.generate()
       this.useWorkerCaves(null)
       applyRealHoleOpenings(this.data)
+      finishRiftFallback(this.data, worldLavaAltitude.value)
       if (!boot && !realHoleTrial()) WorkerCaves.afterReload(this.data, ground => {
         if (this.disposed || ground !== this.data || this.preparing.size || this.prepared.size) return
         const worker = this.terrainWorker()
@@ -2133,7 +2135,7 @@ export class ProceduralTerrain implements Terrain {
     this.pending = true
     queueMicrotask(() => {
       this.pending = false
-      if (this.staged) this.regenerateStaged()
+      if (this.staged || hasMarsOceans(currentTerrainSettings())) this.regenerateStaged()
       else this.regenerate()
     })
   }
@@ -2197,6 +2199,10 @@ export class ProceduralTerrain implements Terrain {
     }
     const old = this.data
     const ready = this.prepared.get(key)
+    if (!ready && token && hasMarsOceans(settings)) {
+      yield prepareRiftFallback()
+      if (superseded()) return
+    }
     const asked = token !== 0 && token === this.reshapeToken
     let compared: { tiles: GroundTiles | null } | null = null
     if (asked && ready && !realHoleTrial() && this.clip && old.seed === ready.data.seed && old.size === ready.data.size && old.resolution === ready.data.resolution) {
@@ -2235,6 +2241,7 @@ export class ProceduralTerrain implements Terrain {
       this.data = this.generate()
       this.useWorkerCaves(null)
       applyRealHoleOpenings(this.data)
+      finishRiftFallback(this.data, worldLavaAltitude.value)
     }
     // A reshape of the same world is told apart from a rebuild: what it left alone stays (#542).
     const reshaping = asked && old.seed === this.data.seed && old.size === this.data.size

@@ -14,7 +14,6 @@ import type { ParamValue } from '../../../shared/params'
 import { paintPlanetMap } from '../planetMap'
 import { generateTerrain } from './generate'
 import { sealSeam } from './sampler'
-import { riftLanding } from './riftLanding'
 import type { TerrainSettings } from './settings'
 import { buildRtinChunks } from './rtin/rtinMesh'
 import { type RtinRequest, rtinTransfers } from './rtin/rtinWorkerClient'
@@ -97,17 +96,7 @@ scope.onmessage = async event => {
     const seam = sealSeam(data)
     const holeState = applyRealHoleOpenings(data)
     const realHoles = holeState ? serializeRealHoleState(holeState) : null
-    if (event.data.arrivalSea !== undefined) {
-      const started = performance.now()
-      data.riftStart = riftLanding(data, event.data.arrivalSea)
-      data.timings.riftLanding = performance.now() - started
-      if (traffic && !data.shaped && !data.built?.length) {
-        working('traffic')
-        const began = performance.now()
-        data.riftTraffic = traffic.planTraffic(data, event.data.arrivalSea)
-        data.timings.riftTraffic = performance.now() - began
-      }
-    }
+    if (event.data.arrivalSea !== undefined) traffic?.finishRift(data, event.data.arrivalSea, working)
     const ms = performance.now() - start
     // The far chunks in the same job, before the heights are transferred away: the world arrives with
     // them, so entry never waits on a second request (#762, RtinTerrain.offer). A failure here costs

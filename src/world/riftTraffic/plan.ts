@@ -10,6 +10,7 @@ import { flattenRoads, MAX_GRADE, ROAD_WIDTH, type Road, type RoadPoint } from '
 import { HeightSampler, sealSeam } from '../terrain/sampler'
 import { structuralOccupancy } from '../terrain/sceneryOccupancy'
 import { hasMarsOceans } from '../terrain/settings'
+import { riftLanding } from '../terrain/riftLanding'
 import { materializationPointOf } from '../terrain/spawn'
 import type { TerrainOutcropping } from '../terrain/TerrainOutcroppings'
 import { destinations } from './sites'
@@ -189,8 +190,19 @@ function grade(data: TerrainData, ground: HeightSampler, path: Point[], protect:
   return true
 }
 
-/** Run only in the terrain worker after the arrival, cave roofs and pads
- * are final. All clients use the same sites regardless of the room hour. */
+/** After the cave roofs and pads are final, use exactly the same ground
+ * for the worker and a page recovering from a worker failure. */
+export function finishRift(data: TerrainData, sea: number, progress?: (stage: string) => void) {
+  const started = performance.now()
+  data.riftStart = riftLanding(data, sea)
+  data.timings.riftLanding = performance.now() - started
+  if (data.shaped || data.built?.length) return
+  progress?.('traffic')
+  const began = performance.now()
+  data.riftTraffic = planTraffic(data, sea)
+  data.timings.riftTraffic = performance.now() - began
+}
+
 export function planTraffic(data: TerrainData, sea: number): TrafficPlan | undefined {
   if (!hasMarsOceans(data.settings) || data.shaped || data.built?.length) return
   const { size }=data, ground=new HeightSampler(data)
