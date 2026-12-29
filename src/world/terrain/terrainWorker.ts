@@ -101,7 +101,7 @@ scope.onmessage = event => {
       const started = performance.now()
       data.riftStart = riftLanding(data, event.data.arrivalSea)
       data.timings.riftLanding = performance.now() - started
-      if (data.riftStart) {
+      if (!data.shaped && !data.built?.length) {
         working('traffic')
         const began = performance.now()
         data.riftTraffic = planTraffic(data, event.data.arrivalSea)

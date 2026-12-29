@@ -9,6 +9,7 @@ import { flattenRoads, MAX_GRADE, ROAD_WIDTH, type Road, type RoadPoint } from '
 import { HeightSampler, sealSeam } from '../terrain/sampler'
 import { structuralOccupancy } from '../terrain/sceneryOccupancy'
 import { hasMarsOceans } from '../terrain/settings'
+import { materializationPointOf } from '../terrain/spawn'
 import type { TerrainOutcropping } from '../terrain/TerrainOutcroppings'
 import { destinations } from './sites'
 import { canonical, distance, offset, routes, type Point } from './tracks'
@@ -153,9 +154,10 @@ function grade(data: TerrainData, ground: HeightSampler, path: Point[], protect:
 /** Run only in the terrain worker after the arrival, cave roofs and pads
  * are final. All clients use the same sites regardless of the room hour. */
 export function planTraffic(data: TerrainData, sea: number): TrafficPlan | undefined {
-  const start=data.riftStart
-  if (!start || !hasMarsOceans(data.settings) || data.shaped || data.built?.length) return
+  if (!hasMarsOceans(data.settings) || data.shaped || data.built?.length) return
   const { size }=data, ground=new HeightSampler(data)
+  // A seed without a safe canyon still gets a road by its original pad.
+  const start=data.riftStart ?? {...materializationPointOf(ground),beside:[]}
   const busy=structuralOccupancy(data)
   const rocks=(data.settings.marsButtes??1)>0 ? drain(layMarsSites(data,ground)) : []
   for(const r of [...rocks,...data.marsRocks??[]]) busy.register({x:r.x,z:r.z,radius:r.radius,clearance:0,category:'stone'})
@@ -168,7 +170,7 @@ export function planTraffic(data: TerrainData, sea: number): TrafficPlan | undef
   if(!targets)return
   const seats=[start,...start.beside]
   function occupied(x:number,z:number,r:number) {
-    if(wrapDistance(x,z,start!.x,start!.z,size)>96) return false
+    if(wrapDistance(x,z,start.x,start.z,size)>96) return false
     return seats.some(p=>wrapDistance(x,z,p.x,p.z,size)<r)
   }
   // Routes share a four metre sampling grid. Remember tested clearances
@@ -184,8 +186,10 @@ export function planTraffic(data: TerrainData, sea: number): TrafficPlan | undef
   // Leave room for simultaneous arrivals. The road passes the group
   // beyond its seats, never between two of them.
   const dx=-Math.sin(start.heading),dz=-Math.cos(start.heading)
-  for (const ahead of [56,-56,88,128,-104,40,72,160,-144]) {
-    const meet=canonical(offset(start,dx,dz,ahead,0),size)
+  // Where the centre is blocked, try a shoulder before giving up.
+  for (const [ahead,side] of [[56,0],[-56,0],[88,0],[128,0],[-104,0],[40,0],[72,0],
+    [72,24],[72,-24],[104,32],[104,-32],[-72,24],[-72,-24],[160,0],[-144,0]]) {
+    const meet=canonical(offset(start,dx,dz,ahead,side),size)
     if (!clear(meet.x,meet.z,8)) continue
     const route=routes(ground,meet,targets.town,targets.port,clear,ahead<0)
     if (!route) continue
