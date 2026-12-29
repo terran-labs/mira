@@ -455,7 +455,7 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
     const sz = float(0).toVar()
     const crest = float(0).toVar()
     const lost = float(0).toVar()
-    const cov = vec3(0, 0, 0).toVar()
+    const cov = lead ? null : vec3(0, 0, 0).toVar()
     const lakeRipple = calm ? vec3(0).toVar() : null
 
     // Wind raises no swell on a running stream. Its slopes laid the dark hillside across the water in
@@ -484,7 +484,7 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
           sz.addAssign(slot.y)
           crest.addAssign(slot.z)
           lost.addAssign(slot.w)
-          If(slot.w.greaterThan(1e-7), () => {
+          if (cov) If(slot.w.greaterThan(1e-7), () => {
             const nxW = u.x.mul(wMeta.w).toConst(), nzW = u.y.mul(wMeta.w).toConst()
             cov.addAssign(vec3(nxW.mul(nxW), nzW.mul(nzW), nxW.mul(nzW)).mul(slot.w))
           })
@@ -498,8 +498,10 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
             const ak = a.mul(k).toConst() as N
             const dl = ak.mul(ak).mul(0.5).mul(float(1).sub(wk.mul(wk))).toConst()
             lost.addAssign(dl)
-            const nxW = u.x.mul(wMeta.w).toConst(), nzW = u.y.mul(wMeta.w).toConst()
-            cov.addAssign(vec3(nxW.mul(nxW), nzW.mul(nzW), nxW.mul(nzW)).mul(dl))
+            if (cov) {
+              const nxW = u.x.mul(wMeta.w).toConst(), nzW = u.y.mul(wMeta.w).toConst()
+              cov.addAssign(vec3(nxW.mul(nxW), nzW.mul(nzW), nxW.mul(nzW)).mul(dl))
+            }
             const arg = u.x.mul(p.x).add(u.y.mul(p.z)).add(u.z).toConst() as N
             If(wk.greaterThan(0.0001), () => {
               const c = cos(arg).mul(a).mul(wk).toConst() as N
@@ -517,7 +519,7 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
       sx.mulAssign(swellScale)
       sz.mulAssign(swellScale)
       crest.mulAssign(calmSwell)
-      cov.mulAssign(swellScale.mul(swellScale))
+      if (cov) cov.mulAssign(swellScale.mul(swellScale))
     })
 
     // One shared 3D Simplex noise evaluated only when still/sea chop is resolved or shoreline/whitecap foam needs it.
@@ -549,7 +551,7 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
       const rippleShare = chopStrength.mul(rippleStrength).mul(float(0.18).add(patch.mul(0.82))).toConst()
       const fineVariance: THREE.Node<'float'> = rippleShare.mul(rippleShare).mul(chopLostBase.y).mul(detailShare)
       lost.addAssign(fineVariance)
-      const wCov = chopCovFine.xyz.mul(rippleShare.mul(rippleShare)).toVar()
+      const wCov = cov ? chopCovFine.xyz.mul(rippleShare.mul(rippleShare)).toVar() : null
       If(hasChop, () => {
         const cAlong = float(0).toVar(), cAcross = float(0).toVar()
         // Each harmonic may resolve up to 36% of the original fine-wave variance.
@@ -566,7 +568,7 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
           const warp = sharedNoise.mul(cp.y)
           const r = callChopSlot(along, across, cg.y, cg.z, cg.w, phase, slope, keep, warp).toConst()
           cAlong.addAssign(r.x); cAcross.addAssign(r.y); lost.addAssign(r.z.mul(detailShare))
-          wCov.addAssign(vec3(cg.z.mul(cg.z), cg.w.mul(cg.w), cg.z.mul(cg.w)).mul(r.z))
+          if (wCov) wCov.addAssign(vec3(cg.z.mul(cg.z), cg.w.mul(cg.w), cg.z.mul(cg.w)).mul(r.z))
           if (lakeRipple && rippleAmplitude && calm) {
             // Reuse the two shortest resolved chop phases. cos(2a) = 2 cos(a)^2 - 1:
             // two crossed, wind-driven ripples with no extra wave or noise evaluation.
@@ -590,9 +592,9 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
       }).Else(() => {
         const cs2 = chopShare.mul(chopShare).toConst()
         lost.addAssign(cs2.mul(chopLostBase.x).mul(detailShare))
-        wCov.addAssign(chopCovLong.xyz.mul(cs2))
+        if (wCov) wCov.addAssign(chopCovLong.xyz.mul(cs2))
       })
-      cov.addAssign(rotateWindCov(wCov.x, wCov.y, wCov.z, windX, windZ).mul(detailShare))
+      if (cov && wCov) cov.addAssign(rotateWindCov(wCov.x, wCov.y, wCov.z, windX, windZ).mul(detailShare))
     })
 
     const riverRipple = float(0).toVar()
@@ -625,7 +627,7 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
       sz.addAssign(rzR.mul(sMag).mul(wKeep))
       const rLost = sMag.mul(sMag).mul(0.5).mul(float(1).sub(wKeep.mul(wKeep))).toConst()
       lost.addAssign(rLost)
-      cov.addAssign(vec3(rLost.mul(0.5), rLost.mul(0.5), 0))
+      if (cov) cov.addAssign(vec3(rLost.mul(0.5), rLost.mul(0.5), 0))
     })
 
     // Vehicle wakes and splashes (only on sea, still lakes, and settled river mouths).
@@ -736,8 +738,9 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
         capillaryGainU, MOBILE_CAPILLARY_OCTAVES) : zeroVec2
       const lakeNormal = calm ? calm.reflectionNormal(upNormal, depth, lakeGust, lakeSlope.add(capillary)) : upNormal
       const unresW = calm ? float(0.25).add(lakeGust.mul(0.75)) : float(0.65)
-      const waveCov = f16 ? cov : leanWaveCovariance(cov, slopeAaCov!, dist, unresW).toConst()
-      const reflectNormal = calm ? lakeNormal : leanReflectionNormal(upNormal, viewDir, waveCov, detailShare.mul(waterLeanActive)).toConst()
+      const baseCov: THREE.Node<'vec3'> = cov ?? vec3(lost.mul(0.5), lost.mul(0.5), 0)
+      const waveCov = f16 ? baseCov : leanWaveCovariance(baseCov, slopeAaCov!, dist, unresW).toConst()
+      const reflectNormal = (calm || lead) ? lakeNormal : leanReflectionNormal(upNormal, viewDir, waveCov, detailShare.mul(waterLeanActive)).toConst()
       const rawReflect = reflect(viewDir.negate(), reflectNormal)
       const reflectDir = vec3(rawReflect.x, max(rawReflect.y, float(0.02)), rawReflect.z).toConst()
       const mip = envMaxLodU.mul(reflectionRough).mul(float(2).sub(reflectionRough))
@@ -794,7 +797,7 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
           r: glintRoughness, fm: foam, cn: crestN,
           sp: sunPathStrength, gl: glitter, pp: sunPathParams,
           sl: sunLowShare, op: opticalOn, da: dayAt, st: stream, ln: waterLeanActive,
-          cv: cov, dx: sDx!, dy: sDy!, ds: dist, uw: unresW, rc: leanCeil,
+          cv: baseCov, dx: sDx!, dy: sDy!, ds: dist, uw: unresW, rc: leanCeil,
         }
         sunSpec = resolvedGlint ? mobileSierraSunF16({ ...sunInputs, gn: glintNormal }) : mobileSeaSunF16(sunInputs)
       } else {
