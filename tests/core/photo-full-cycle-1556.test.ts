@@ -94,8 +94,8 @@ describe('a saved photo gathers the upscaler\'s whole cycle (#1556)', () => {
   it.each([false, true])('leaves canvas, hold, frame count and clock as they were (paused %s)', paused => {
     const s = studio({ paused, ratio: 1 }), before = performance.now()
     s.game.snapshot({ full: true })
-    const back = s.resolved.filter(d => d.width === CSS.w)
-    expect(different(back), 'the view the player returns to is gathered whole').toBe(16)
+    // Nothing draws after a paused shutter, so it gathers the view itself; in the photo camera the loop does.
+    expect(s.resolved.filter(d => d.width === CSS.w)).toHaveLength(paused ? 16 : 1)
     expect(s.canvas.width).toBe(CSS.w)
     expect(s.game.frames).toBe(7)
     expect(s.nodeFrame.time).toBe(42.5)
@@ -103,7 +103,11 @@ describe('a saved photo gathers the upscaler\'s whole cycle (#1556)', () => {
     if (paused) expect(s.game.last).toBe(0)
     else expect(s.game.last).toBeGreaterThanOrEqual(before)
     expect(s.stop.mock.calls.length > 0, 'only a paused game keeps the animation loop stopped').toBe(paused)
-    expect(s.play()).toEqual(s.held)
+    if (!paused) for (let i = 0; i < 15; i++) s.play()
+    const back = s.resolved.filter(d => d.width === CSS.w)
+    expect(back, 'the view the player returns to').toHaveLength(16)
+    expect(different(back), 'is gathered whole').toBe(16)
+    expect(s.play(), 'and held as before').toEqual(s.held)
   })
 
   it.each(['throws', 'empty'] as const)('keeps a whole picture at the play size when the large one %s', refuse => {

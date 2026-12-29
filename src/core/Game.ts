@@ -865,7 +865,7 @@ export class Game {
    * render scale goes back in a finally, and the view is drawn again at the old size so it is
    * not left blank. If the larger frame cannot be made, the frame is taken at the size play uses.
    * For the pause screen and the photo camera. A picture is kept, so the upscaler gathers its
-   * whole cycle of shifted samples for it, and again for the view play goes on with (#1556).
+   * whole cycle of shifted samples for it, and again for a paused view (#1556).
    * Null before the first frame or with a lost device.
    */
   snapshot(options: { full?: boolean; maxSide?: number } = {}): HTMLCanvasElement | null {
@@ -882,8 +882,9 @@ export class Game {
       } catch (error) { console.warn('A full-size screenshot could not be made; taking it at the play size.', error) }
       finally {
         this.renderer.setPixelRatio(before)
-        // The resize cleared the canvas and what the upscaler had gathered: draw the view again.
-        try { this.drawWorldCapture(cycle()) } catch { /* The copy below draws too. */ }
+        // The resize cleared the canvas and what the upscaler had gathered: draw the view again. A paused
+        // view gets no frame after this one, so it is gathered whole here; the photo camera's loop does that itself.
+        try { this.drawWorldCapture(this.paused ? cycle() : 1) } catch { /* The copy below draws too. */ }
       }
     }
     return this.copyFrame(cycle())
