@@ -101,6 +101,23 @@ export function lampPoseFor(kind: string): LampPose {
   return kind === 'hovercraft' || kind === 'jet' || kind === 'tank' || kind === 'cyber' || kind === 'omega' || kind === 'rey' ? LAMP_POSES[kind] : LAMP_POSES.buggy
 }
 
+/**
+ * In a cave the lamps are the only light there is, so there they open wider at the same strength (#1028): both walls can be
+ * read 20 to 25 m ahead. No wider: the lamps cast no shadow, so the wider they open, the more light falls behind a pillar.
+ */
+export const CAVE_LAMP_SPREAD = 55 * Math.PI / 180
+const cavePosed: { -readonly [K in keyof LampPose]: LampPose[K] } = { ...LAMP_POSES.buggy }
+/**
+ * The player's lamp in a cave. `inCave` is 0 in the open, where nothing changes, and near 1 deep in (cavernDepthCue).
+ * One shape for the rock, a mouth, the ground patch and the real spot lights, so none ends beside another. Reuses one object.
+ */
+export function caveLampPose(pose: LampPose, inCave: number): LampPose {
+  if (!(inCave > 0) || pose.spread >= CAVE_LAMP_SPREAD) return pose
+  Object.assign(cavePosed, pose)
+  cavePosed.spread = pose.spread + (CAVE_LAMP_SPREAD - pose.spread) * Math.min(1, inCave)
+  return cavePosed
+}
+
 /** The axis's angle below the vehicle's forward direction, radians. */
 export function lampPitch(pose: LampPose, scale = 1): number { return Math.atan2(pose.restHeight, Math.max(.5, pose.landing * scale)) }
 

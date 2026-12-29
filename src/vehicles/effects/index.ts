@@ -6,7 +6,7 @@ import {hotExposureDim} from '../skins/hotExposure'
 import {HeadlightFade,headlightScale,headlightsEnabled,headlightBrightness,headlightDrl} from './headlights'
 import {beginFroxelLamps,froxelBeamKeep,froxelBeamShare,froxelBeamsCross,isFroxelVolumeEnabled} from '../../fx/post/froxelLamps'
 import {type ConeHaze,MAX_CONES,beamFactorFor,createConeBatch,createConeHaze,hasCone,headlightCones,hideUnusedCones,setConeHandoff,writeVehicleCones,writeVehicleFroxelLamps} from './cones'
-import {MAX_SPREAD,SPOT_MATCH,groundHit,lampAxis,lampDepth,lampPoseFor,lampRangeScale,lampWetness,poseSpot,underwaterAmount,underwaterBeam,type LampPose} from './lamps'
+import {MAX_SPREAD,SPOT_MATCH,caveLampPose,groundHit,lampAxis,lampDepth,lampPoseFor,lampRangeScale,lampWetness,poseSpot,underwaterAmount,underwaterBeam,type LampPose} from './lamps'
 import {HeadlightSpot} from './headlightSpot'
 import {rideLampPose,rideLampView} from './rideLamp'
 import {CAMERA_MODE,normalizeCameraMode} from '../../core/cameraModes'
@@ -1049,10 +1049,13 @@ class VehicleEffects {
     coneOrigin.set(0,pose.y*this.size,pose.z*this.size).applyQuaternion(o.quaternion).add(o.position)
     return lampWetness(this.lampWaterDepth(coneOrigin.x,coneOrigin.y,coneOrigin.z))
   }
-  /** The player's lamps against the picture's exposure: one answer for the real spots, the ground patch and cave rock. The caves are asked only while the picture is exposed for daylight. */
+  /** How deep in a cave the player's lit lamps are: 0 in the open, near 1 far in. Asked once a frame (update). */
+  private inCave=0
+  /** The same for the width of the lamps: a lamp under water is wide already and stays as it is (underwaterBeam). */
+  private wideLamp=0
+  /** The player's lamps against the picture's exposure and in a cave: one answer for the real spots, the ground patch and cave rock. */
   lampBoost():number {
-    const exposure=this.world.game.renderer.toneMappingExposure, p=this.vehicle.object.position
-    return twilightBeamBoost(lightTwilightReadability.value,exposure,exposure<1.2?cavernDepthCue(skyAccessHere(p.x,p.y,p.z)):0)
+    return twilightBeamBoost(lightTwilightReadability.value,this.world.game.renderer.toneMappingExposure,this.inCave)
   }
   poolSource(night:number,allowLocal=false):PoolSource|null{
     if((this.local&&!allowLocal)||this.vehicle.zorbed)return null
@@ -1061,7 +1064,7 @@ class VehicleEffects {
     const isRide=this.local&&inRideCamera(this.world.game.camera)
     const ride=rideLampView(isRide,undefined,isRide?this.lampSubmergence(basePose):0)
     this.pool.strength=night*(this.buggy?headlightScale().beam:1)*beamFactorFor(this.vehicle.kind)*ride.gain
-    this.pool.pose=rideLampPose(basePose,ride)
+    this.pool.pose=caveLampPose(rideLampPose(basePose,ride),allowLocal?this.wideLamp:0)
     this.pool.near0=ride.near0;this.pool.near1=ride.near1
     this.pool.farRatio=ride.farRatio;this.pool.graze=ride.graze
     const isLocalPool=this.local&&allowLocal
@@ -1347,6 +1350,8 @@ class VehicleEffects {
     const fade=this.fade.value
     const coneFade=this.coneFade.value
     this.coneLevel=v.zorbed?0:coneFade??night
+    this.inCave=this.local&&(this.coneLevel>0||(fade??night)>0)?cavernDepthCue(skyAccessHere(p.x,p.y,p.z)):0
+    this.wideLamp=this.inCave>0?this.inCave*(1-this.lampSubmergence(lampPoseFor(v.kind))):0
     if(this.headlightRig){
       const wantAttached=headlightsEnabled.value||(fade!==undefined&&fade>0)
       const isAttached=this.headlightRig.parent===w.game.scene
@@ -1371,7 +1376,7 @@ class VehicleEffects {
         spot.rideFar.set(ride.farRatio,ride.graze)
       }
       if(intensity>0){
-        const pose=rideLampPose(basePose,ride)
+        const pose=caveLampPose(rideLampPose(basePose,ride),this.wideLamp)
         const setting=underwaterReachScale.value
         const changed=pose.landing!==this.lastSpotLanding||pose.reach!==this.lastSpotReach||pose.spread!==this.lastSpotSpread||setting!==this.lastRangeSetting
         if(setting>1||changed){
