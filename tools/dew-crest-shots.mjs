@@ -48,8 +48,9 @@ try {
     const family=terrain.fauna.living.find(f=>f.family.id==='dew-carriers')?.member
     const home=family?.round()
     if(!home) throw Error('Missing family on '+terrain.data.seed+' '+terrain.fauna.ids)
-    const [[x,z],,[bx,bz]]=home
+    const [[x,z],[rx,rz],[bx,bz]]=home
     const site={x,z,dx:(bx-x)/FOOT,dz:(bz-z)/FOOT}
+    site.hand = Math.sign((rz-z)*site.dx-(rx-x)*site.dz)
     const top=game.scene.getObjectByName('Desert dew carriers')
     const fans=top.children.filter(n=>/^Fan \d+$/.test(n.name))
     const meshes=top.children.filter(n=>n.isSkinnedMesh)
@@ -111,7 +112,7 @@ try {
       const dir=target.clone().sub(eye).normalize()
       s.camera.holdPose({x:eye.x,y:eye.y,z:eye.z,yaw:Math.atan2(-dir.x,-dir.z),pitch:Math.asin(dir.y),fov})
       if(name==='map') park(-terrain.data.size*.12,terrain.data.size*.11)
-      if(name==='parked') park(3.2,8)
+      if(name==='parked') park(3.2*site.hand,8)
       if(name==='search') {
         window.fanKey.remove()
         s.shell.showPanels()
@@ -142,12 +143,13 @@ try {
     const ready=await page.evaluate(()=>window.mira.game.tick)
     await page.waitForFunction(n=>window.mira.game.tick>=n,ready+265,{timeout:120000})
   }
-  const moments = [['arrive',-100],['wait',-48],['notch',-6],['rise',0],['lit',20],['file',53]]
+  const moments = [['arrive',-100],['wait',-48],['notch',-6],['rise',0],['lit',20],['file',47]]
   const takes = mode==='dew' ? [
     ...moments.map(([label,t])=>['road-'+label,t,0,18,1.5,43]),
     ...moments.map(([label,t])=>['close-'+label,t,0,4,.76,18]),
     ['beads',11,-.3,2,.52,13],
-    ['bend',59,-.4,6,1.38,39,4.6,4.4],
+    ['bend',56,-2*setup.site.hand,5,3.5,40,4.6*setup.site.hand,2.4],
+    ['slope',66,-1*setup.site.hand,6,1.84,53,4*setup.site.hand,5.5],
     ['rest',setup.day*.25,-5.6,16,1.26,24,0,14],
   ] : mode==='grey' ? [
     ['approach-'+seed,-6,0,18,1.5,43],

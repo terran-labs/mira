@@ -21,11 +21,11 @@ const ground = (x:number,z:number)=>sampler.heightAt(x,z)
 // Pass x, z, dx, dz from a mounted world's frames when plants or other
 // families have the first choice of the bare height field's best crest.
 const coords = process.argv.slice(3).map(Number)
-const [x,z,dx,dz] = coords
-const site = coords.length===4 && coords.every(Number.isFinite)
-  ? {x,z,dx,dz} : drain(dunes({ data,sampler,stillWater,liquidHeightAt:stillWater }))[0]
+const [x,z,dx,dz,hand=1] = coords
+const site = coords.length>=4 && coords.every(Number.isFinite)
+  ? {x,z,dx,dz,hand} : drain(dunes({ data,sampler,stillWater,liquidHeightAt:stillWater }))[0]
 if (!site) throw Error('No dune')
-const point = across(site,3.2,8)
+const point = across(site,3.2*(site.hand??1),8)
 const car = { id:1, ...point, radius:2, y:ground(point.x,point.z)+1 }
 const day = 720, epoch = 1800000000
 console.log({seed:data.seed,site,car,day})

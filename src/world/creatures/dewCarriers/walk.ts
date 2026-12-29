@@ -32,7 +32,7 @@ function clearance(car: WorldPerson) {
 export function walkingLine(site: Dune, seed: number, size: number, ground: Ground) {
   const tracks = procession(site,seed)
   let elapsed = 0, rate = 0, at = 0
-  const { dx,dz } = site
+  const { dx,dz,hand=1 } = site
   const crestHeight = ground(site.x,site.z)
   // Compute a fixed detour once per parked hull. Apply it to every
   // footprint at its own time, including the next one round a bend.
@@ -50,7 +50,7 @@ export function walkingLine(site: Dune, seed: number, size: number, ground: Grou
       // Move the circle together so two neighbours cannot be pressed
       // into each other at the edge of a vehicle.
       const circle = smooth(down,FOOT-6,FOOT-2)
-      const centre = down<2.4 ? 0 : crossing(down)*(1-circle)
+      const centre = down<2.4 ? 0 : hand*crossing(down)*(1-circle)
       const across = x*nx+z*nz-centre
       const shift = max(0,radius+.48+1.48*circle-abs(across))*(across>0 ? -1 : 1)
       if (!shift) continue
@@ -83,7 +83,7 @@ export function walkingLine(site: Dune, seed: number, size: number, ground: Grou
       const stand = 1-smooth(time,start-3,start)
       const seated = smooth(time,end,end+2.7)
       track.place(crest+along(time-start,length),stand,seated,out)
-      if (since<0) out.angle -= PI*(1-stand-seated)
+      if (since<0) out.angle -= hand*PI*(1-stand-seated)
     }
 
     function settle(time: number, since: number) {

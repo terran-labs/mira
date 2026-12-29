@@ -10,14 +10,15 @@ import { randomStream } from '../worldFauna/sculpt'
 
 export const COUNT = 7, FOOT = 14
 /** The middle of the crest and the downhill direction on the oasis side. */
-export interface Dune { x: number; z: number; dx: number; dz: number }
+export interface Dune { x: number; z: number; dx: number; dz: number; hand?: number }
 
 export function across({ x,z,dx,dz }: Dune, along: number, down: number) {
   return { x:x+dx*down-dz*along, z:z+dz*down+dx*along }
 }
 
 export function duneGrounds(site: Dune): Grounds {
-  return [[0,0,7],[3,6,6],[0,FOOT,6],[-6,FOOT,4]].map(([u,v,r]) => {
+  const hand = site.hand ?? 1
+  return [[0,0,7],[3*hand,6,6],[0,FOOT,6],[-6*hand,FOOT,4]].map(([u,v,r]) => {
     const p = across(site,u,v)
     return [p.x,p.z,r]
   })
@@ -57,11 +58,28 @@ export function* dunes({ data,sampler,clear,stillWater,liquidHeightAt,desertPlan
     const side = ax*Math.cos(direction)+az*Math.sin(direction)>0 ? 1 : -1
     const dx = side*Math.cos(direction), dz = side*Math.sin(direction)
     if (ax*dx+az*dz < .31*Math.hypot(ax,az)) continue
-    const site = { x,z,dx,dz }
+    const site: Dune = { x,z,dx,dz }
     const h = (u: number,v: number) => height(x+dx*v-dz*u,z+dz*v+dx*u)
     const y = h(0,0), fall = y-h(0,FOOT)
     if (fall<.45 || fall>5 || y<h(0,-6)+.15 || y<h(0,4)) continue
     if (sampleGrid(data,data.roadDist,x,z)<ROAD_FLAT_HALF+10) continue
+    // The turn rounds the end of the line at 5.15 m. Look past
+    // the last pair of feet so the file never turns over a cliff.
+    const canTurn = (side: number) => {
+      for (let d=0; d<=10; d++) {
+        let last=h(3*side,d)
+        for (let u=4; u<=6; u++) {
+          const here=h(u*side,d)
+          if (Math.abs(here-last)>.43 || Math.abs(here-h(u*side,d+1))>.43) return false
+          last=here
+        }
+      }
+      return true
+    }
+    if (!canTurn(1)) {
+      if (!canTurn(-1)) continue
+      site.hand = -1
+    }
     const discs = duneGrounds(site)
     if (!discs.every(([a,b,r]) => sampleGrid(data,data.roadDist,a,b)>ROAD_FLAT_HALF+r+cell &&
         !built.overlaps(a,b,r) && clear?.(a,b,r)!==false && bare?.(a,b,r)!==false &&

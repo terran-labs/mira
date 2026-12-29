@@ -16,6 +16,7 @@ export function crossing(down: number) {
  * The leader walks furthest round it. On the return the last leads. */
 export function procession(site: Dune, seed: number) {
   const random = randomStream(seed^0x391b)
+  const hand = site.hand ?? 1
   const down = Math.atan2(site.dz,site.dx)
   function point(distance: number, out: Trace) {
     let u = distance, v = 0, angle = PI/2
@@ -37,9 +38,10 @@ export function procession(site: Dune, seed: number) {
       v = bend*(1-cos(a))
       angle -= a
     }
+    u *= hand
     out.x = site.x+site.dx*v-site.dz*u
     out.z = site.z+site.dz*v+site.dx*u
-    out.angle = down+angle
+    out.angle = down+hand*angle
   }
   const pair = 1+Math.floor(random()*(COUNT-3))
   return Array.from({ length:COUNT },(_,i) => {
@@ -51,7 +53,7 @@ export function procession(site: Dune, seed: number) {
     return { crest,rest,phase,scale,
       place(distance: number, stand: number, seated: number, out: Trace) {
         point(distance,out)
-        out.angle += (face-PI/2)*stand - (PI/2)*seated
+        out.angle += hand*((face-PI/2)*stand - (PI/2)*seated)
       },
     }
   })
