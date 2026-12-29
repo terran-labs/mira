@@ -31,7 +31,7 @@
  *    night is the ground's night, and nothing is tuned twice.
  *  - A body in the sky is hidden by the planet's sphere and by nothing else: `planetBlocks`.
  */
-import { CUTOFF_ANGLE, MOON_RISE, clamp, smoothstep, type RGB, type Vec3 } from './skyMath'
+import { CUTOFF_ANGLE, MOON_RISE, clamp, smoothstep, sunDirection, type RGB, type Vec3 } from './skyMath'
 
 /** The sun's height (sine of elevation) at which its direct light reaches zero: Preetham's cutoff. */
 export const SUN_SET_HEIGHT = Math.cos(CUTOFF_ANGLE)
@@ -336,6 +336,17 @@ export function starFrame(direction: (hour: number, declination: number, out: Ve
   out[3] = _b[0]; out[4] = _b[1]; out[5] = _b[2]
   out[6] = _c[0]; out[7] = _c[1]; out[8] = _c[2]
   return out
+}
+
+let _tilt = 0, _azimuth = 0
+const bodyOverPole = (hour: number, declination: number, out: Vec3): Vec3 => sunDirection(hour, _tilt, _azimuth, out, declination)
+/**
+ * The turn of a planet's stars at its own hour: round its pole, the same for every place on it, so
+ * that driving does not whip them round (#1335). The sky's own, and what a view of another world asks for.
+ */
+export function planetStarFrame(planetHour: number, tilt: number, azimuth: number, out: number[] = []): number[] {
+  _tilt = tilt; _azimuth = azimuth
+  return starFrame(bodyOverPole, planetHour, out)
 }
 const _a: Vec3 = [0, 0, 0], _b: Vec3 = [0, 0, 0], _c: Vec3 = [0, 0, 0]
 

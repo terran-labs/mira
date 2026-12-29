@@ -55,6 +55,9 @@ it('keeps the drivable surface within a centimetre through moving fine-ring tran
       params.set(clipmapSpacing.def.id, spacing)
       for (const cx of [-255.99, -33.1, 0.01, 255.99, 512.33]) {
         meshes.updateLod(new Vector3(cx,4,1.2))
+        // A light on a lattice point must see the same surface as a point just inside its triangle.
+        const gridX = Math.round(cx / spacing) * spacing
+        expect(meshes.heightAt(gridX, 0)).toBeCloseTo(meshes.heightAt(gridX + 1e-7, 1e-7), 5)
         for (let offset = -22.3; offset < 23; offset += 0.47) {
           const x = cx+offset, z = offset*0.79
           const y = meshes.heightAt(x,z)

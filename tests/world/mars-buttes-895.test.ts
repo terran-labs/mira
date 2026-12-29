@@ -130,6 +130,31 @@ it.each(['buried', 'sheltered'])('handles a %s saved buggy on Ares 4 via clearOf
   }
 })
 
+it('keeps all four fitted Mars meshes aligned when the arch removes a prepared butte', () => {
+  applyPlanet('ares', 4, { fresh: true })
+  const data = generateTerrain(4, { ...currentTerrainSettings(), marsButtes: 1 })
+  const sampler = new HeightSampler(data), world = createWorld(3.71)
+  const rocks = new TerrainOutcroppings(new THREE.Scene(), world, sampler, new THREE.PerspectiveCamera(), [mars], true, true)
+  try {
+    const prepared = rocks.prepareSites(data)!
+    const butte = prepared.items.find(it => it.archetype !== 2)!
+    data.worldArch = { pose: { p: [butte.x, butte.y, butte.z], n: [1, 0, 0], up: [0, 1, 0] }, groundY: butte.y, wet: false }
+    const positions = () => rocks.group.children.filter((m): m is OutcropBatch => m instanceof OutcropBatch)
+      .map(m => m.geometry.getAttribute('position').array.slice())
+    rocks.rebuild(prepared)
+    const fitted = positions()
+    expect(fitted).toHaveLength(4)
+    expect(rocks.obstacles().some(it => it.x === butte.x && it.z === butte.z)).toBe(false)
+    rocks.rebuild()
+    const fresh = positions()
+    expect(fresh).toHaveLength(4)
+    fitted.forEach((points, i) => expect(points.length === fresh[i].length && points.every((v, j) => v === fresh[i][j])).toBe(true))
+  } finally {
+    rocks.dispose()
+    world.free()
+  }
+})
+
 it('stops a driven buggy solidly against a Mars butte wall without tunnelling through', () => {
   applyPlanet('ares', 4, { fresh: true })
   const data = generateTerrain(4, { ...currentTerrainSettings(), marsButtes: 1 })

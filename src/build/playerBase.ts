@@ -110,6 +110,8 @@ export interface PieceKind {
   readonly archetype?: SpaceBaseArchetypeId
   /** Size is fixed for pieces whose proportions carry clearances. */
   readonly fixedSize?: boolean
+  /** Stands on columns, which come down to the next floor under it or to the ground, however far that is. */
+  readonly columns?: boolean
   /** Stands on the sea floor, under the water, rather than on its surface. */
   readonly seabed?: boolean
   make?(c: MakeContext): ArchPrimitive[]
@@ -137,7 +139,7 @@ function foundation(c: MakeContext, radius: number, y = 0.25): ArchPrimitive[] {
 /** A paved floor under a structure that would otherwise stand on bare ground. */
 function floor(c: MakeContext, radius: number): ArchPrimitive[] {
   if (!c.grounded) return []
-  return [...foundation(c, radius), { kind: 'deck', x: 0, y: 0.25, z: 0, radius, sides: 16, thickness: 0.5, glowRim: true }]
+  return [...foundation(c, radius), { kind: 'deck', x: 0, y: 0.25, z: 0, radius, sides: 16, thickness: 0.5, apron: true, glowRim: true }]
 }
 
 function garden(c: MakeContext, radius: number): BiosphereSpec {
@@ -249,7 +251,7 @@ export const PIECE_KINDS: readonly PieceKind[] = [
     blurb: 'A paved circle with a lit rim. Seats itself on any slope.',
     icon: 'M3 15c0-2.2 4-4 9-4s9 1.800 9 4-4 4-9 4-9-1.800-9-4zM12 11V5',
     tops: [{ y: 0.25, r: 14 }],
-    make: c => [...foundation(c, 14 * c.s), { kind: 'deck', x: 0, y: 0.25, z: 0, radius: 14 * c.s, sides: 16, thickness: 0.5, glowRim: true }],
+    make: c => [...foundation(c, 14 * c.s), { kind: 'deck', x: 0, y: 0.25, z: 0, radius: 14 * c.s, sides: 16, thickness: 0.5, apron: true, glowRim: true }],
   },
   {
     id: 'plaza', name: 'Grand plaza', group: 'Foundations', radius: 26,
@@ -258,7 +260,7 @@ export const PIECE_KINDS: readonly PieceKind[] = [
     tops: [{ y: 0.25, r: 26 }],
     make: c => [
       ...foundation(c, 26 * c.s),
-      { kind: 'deck', x: 0, y: 0.25, z: 0, radius: 26 * c.s, sides: 24, thickness: 0.5, glowRim: true },
+      { kind: 'deck', x: 0, y: 0.25, z: 0, radius: 26 * c.s, sides: 24, thickness: 0.5, apron: true, glowRim: true },
       { kind: 'girih-rosette', x: 0, y: 0.34, z: 0, radius: 8 * c.s, points: 12, orientation: 'horizontal', glowCenter: true },
     ],
   },
@@ -266,7 +268,7 @@ export const PIECE_KINDS: readonly PieceKind[] = [
     id: 'terrace', name: 'Sky terrace', group: 'Foundations', radius: 13,
     blurb: 'A railed deck one storey up, on slender columns. Stack them.',
     icon: 'M3 9c0-1.700 4-3 9-3s9 1.300 9 3-4 3-9 3-9-1.300-9-3zM6 11.500V20M18 11.500V20M12 12v8',
-    tops: [{ y: STOREY, r: 13 }],
+    tops: [{ y: STOREY, r: 13 }], columns: true,
     make: c => [{
       kind: 'deck', x: 0, y: STOREY, z: 0, radius: 13 * c.s, sides: 20, thickness: 1.0, columns: 5, guardRails: true, glowRim: true,
     }],
@@ -275,7 +277,7 @@ export const PIECE_KINDS: readonly PieceKind[] = [
     id: 'ring', name: 'Halo deck', group: 'Foundations', radius: 21,
     blurb: 'A railed ring road one storey up, open to the sky in the middle.',
     icon: 'M2 10c0-2.200 4.500-4 10-4s10 1.800 10 4-4.500 4-10 4-10-1.800-10-4zM8 10c0-.800 1.800-1.500 4-1.500s4 .700 4 1.500-1.800 1.500-4 1.500-4-.700-4-1.500zM5 13v7M19 13v7',
-    tops: [{ y: STOREY, r: 21, inner: 12 }],
+    tops: [{ y: STOREY, r: 21, inner: 12 }], columns: true,
     make: c => [{
       kind: 'deck', x: 0, y: STOREY, z: 0, radius: 21 * c.s, innerRadius: 12 * c.s, sides: 24, thickness: 1.0, columns: 8, guardRails: true, glowRim: true,
     }],
@@ -332,14 +334,14 @@ export const PIECE_KINDS: readonly PieceKind[] = [
     id: 'spire', name: 'Beacon spire', group: 'Landmarks', radius: 6,
     blurb: 'A tall glowing needle with floating rings. Seen from far off.',
     icon: 'M12 2l2.500 18h-5zM8 9h8M9 14h6',
-    make: c => [{ kind: 'spire', x: 0, y: c.grounded ? 0.3 : 0, z: 0, baseRadius: 3.2 * c.s, height: 48 * c.s, fins: 5, haloRings: 4 }],
+    make: c => [{ kind: 'spire', x: 0, y: c.grounded ? 0.3 : 0, z: 0, baseRadius: 3.2 * c.s, height: 48 * c.s, fins: 5, haloRings: 4, terrainFooting: c.grounded }],
   },
   {
     id: 'minaret', name: 'Lantern minaret', group: 'Landmarks', radius: 5,
     blurb: 'A slender fluted tower with lantern balconies.',
     icon: 'M12 2v3M10 5h4l1 15H9zM8.500 10h7M8 15h8',
     make: c => [{
-      kind: 'minaret', x: 0, y: c.grounded ? 0.3 : 0, z: 0, baseRadius: 2.4 * c.s, height: 34 * c.s, flutes: 14, balconies: 2, haloRings: 2, finialHeight: 6 * c.s,
+      kind: 'minaret', x: 0, y: c.grounded ? 0.3 : 0, z: 0, baseRadius: 2.4 * c.s, height: 34 * c.s, flutes: 14, balconies: 2, haloRings: 2, finialHeight: 6 * c.s, terrainFooting: c.grounded,
     }],
   },
   {
@@ -352,8 +354,8 @@ export const PIECE_KINDS: readonly PieceKind[] = [
     id: 'ogee', name: 'Lantern gate', group: 'Landmarks', radius: 10, fixedSize: true,
     blurb: 'A pointed arch in a tall frame, with a lantern in its crown.',
     icon: 'M4 20V4h16v16M8 20v-7c0-3 2-5 4-7 2 2 4 4 4 7v7M12 9.500v2',
-    make: () => [{
-      kind: 'ogee-arch', x: 0, y: 0.3, z: 0, yaw: 0, halfSpan: 6.0, height: 10.4, depth: 3.2, frameWidth: 2.6, pishtaq: true, lantern: true, horseshoe: true,
+    make: c => [{
+      kind: 'ogee-arch', x: 0, y: 0.3, z: 0, yaw: 0, halfSpan: 6.0, height: 10.4, depth: 3.2, frameWidth: 2.6, pishtaq: true, lantern: true, horseshoe: true, terrainFooting: c.grounded,
     }],
   },
   // Details
@@ -380,7 +382,7 @@ export const PIECE_KINDS: readonly PieceKind[] = [
     blurb: 'A straight railed ramp that climbs exactly one storey.',
     icon: 'M3 19h6l12-9v9M9 19h12',
     make: c => [{
-      kind: 'ramp', ...RAMP, groundEntry: c.grounded,
+      kind: 'ramp', ...RAMP, groundEntry: c.grounded, terrainFooting: c.grounded,
       points: buildStraightRampPoints({ x0: 0, y0: c.grounded ? 0.1 : 0.02, z0: STRAIGHT_RAMP_RUN / 2, x1: 0, y1: STOREY + 0.02, z1: -STRAIGHT_RAMP_RUN / 2, steps: 12 }),
     }],
   },
@@ -389,7 +391,7 @@ export const PIECE_KINDS: readonly PieceKind[] = [
     blurb: 'A sweeping curve that climbs one storey in three quarters of a turn.',
     icon: 'M19 8c0-2.200-3.100-4-7-4S5 5.800 5 8s3.100 4 7 4 7 1.800 7 4-3.100 4-7 4-7-1.800-7-4',
     make: c => [{
-      kind: 'ramp', ...RAMP, groundEntry: c.grounded,
+      kind: 'ramp', ...RAMP, groundEntry: c.grounded, terrainFooting: c.grounded,
       points: buildArcRampPoints({
         cx: 0, cz: 0, rStart: SPIRAL_R, rEnd: SPIRAL_R, yStart: c.grounded ? 0.1 : 0.02, yEnd: STOREY + 0.02,
         aStart: 0, aEnd: Math.PI * 1.5, steps: 28,
@@ -408,7 +410,7 @@ export const PIECE_KINDS: readonly PieceKind[] = [
     blurb: 'A short ramp with an open lip. Take it at speed.',
     icon: 'M3 19h7l9-7M19 12v3M10 19h4M17 6l3-2M14 5l1-3',
     make: c => [{
-      kind: 'ramp', ...RAMP, supportEvery: 3, openTip: true, groundEntry: c.grounded,
+      kind: 'ramp', ...RAMP, supportEvery: 3, openTip: true, groundEntry: c.grounded, terrainFooting: c.grounded,
       points: buildStraightRampPoints({ x0: 0, y0: c.grounded ? 0.1 : 0.02, z0: 13, x1: 0, y1: 5.4, z1: -13, steps: 10 }),
     }],
   },
@@ -418,7 +420,7 @@ export const PIECE_KINDS: readonly PieceKind[] = [
     icon: 'M3 19h18L6 9v10M10 6l-3 1 1-3',
     make: c => [{
       kind: 'ramp', halfWidth: 7.6, thickness: 0.95, curbHeight: 0.25, supportEvery: 3, glowRails: true, guardRails: false,
-      openTip: true, groundEntry: c.grounded,
+      openTip: true, groundEntry: c.grounded, terrainFooting: c.grounded,
       points: buildStraightRampPoints({ x0: 0, y0: c.grounded ? 0.1 : 0.02, z0: 19, x1: 0, y1: 5.6, z1: -19, steps: 12 }),
     }],
   },
@@ -570,17 +572,26 @@ export function parseSave(raw: unknown, size = buildTileSize()): BuildSave {
 
 const round = (v: number, places = 2): number => { const f = 10 ** places; return Math.round(v * f) / f }
 
+function roundedPiece(p: BuildPiece): BuildPiece {
+  return {
+    id: p.id, k: p.k, x: round(p.x), y: round(p.y), z: round(p.z), r: round(p.r, 4), s: round(p.s, 3), g: p.g,
+    ...(p.x2 !== undefined ? { x2: round(p.x2), y2: round(p.y2!), z2: round(p.z2!), g2: p.g2 ?? 1 } : {}),
+    ...(p.seed !== undefined ? { seed: p.seed } : {}),
+    ...(p.c ? { c: p.c } : {}),
+  }
+}
+
+/** Use the same numbers on either side of a reload. parseSave wraps a yaw of one turn or more. */
+export function pieceAsSaved(p: BuildPiece): BuildPiece {
+  const saved = roundedPiece(p), turn = Math.PI * 2
+  if (Math.abs(saved.r) < turn) return saved
+  const r = round(saved.r % turn, 4)
+  return { ...saved, r: Math.abs(r) < turn ? r : 0 }
+}
+
 /** The save as compact JSON, positions to the centimetre. */
 export function serializeSave(save: BuildSave): string {
-  return JSON.stringify({
-    v: 1, n: save.n,
-    pieces: save.pieces.map(p => ({
-      id: p.id, k: p.k, x: round(p.x), y: round(p.y), z: round(p.z), r: round(p.r, 4), s: round(p.s, 3), g: p.g,
-      ...(p.x2 !== undefined ? { x2: round(p.x2), y2: round(p.y2!), z2: round(p.z2!), g2: p.g2 ?? 1 } : {}),
-      ...(p.seed !== undefined ? { seed: p.seed } : {}),
-      ...(p.c ? { c: p.c } : {}),
-    })),
-  })
+  return JSON.stringify({ v: 1, n: save.n, pieces: save.pieces.map(roundedPiece) })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -614,9 +625,9 @@ function movePrimitive(p: ArchPrimitive, dx: number, dy: number, dz: number, yaw
     case 'skybridge': return { ...p, from: point(p.from), to: point(p.to) }
     default: {
       const [x, y, z] = point([p.x, p.y, p.z])
-      return 'yaw' in p || p.kind === 'deck' || p.kind === 'plinth' || p.kind === 'onion-dome' || p.kind === 'girih-rosette'
-        ? { ...p, x, y, z, yaw: ((p as { yaw?: number }).yaw ?? 0) + yaw } as ArchPrimitive
-        : { ...p, x, y, z } as ArchPrimitive
+      // The corners and columns of a round floor are counted from x towards z (meshBuilder.ts emitDeck), the other way from a turn.
+      const by = p.kind === 'deck' || p.kind === 'plinth' ? -yaw : yaw
+      return { ...p, x, y, z, yaw: ((p as { yaw?: number }).yaw ?? 0) + by } as ArchPrimitive
     }
   }
 }
@@ -648,7 +659,7 @@ function spanPrimitive(p: BuildPiece, toLocal: (x: number, y: number, z: number)
     return { kind: 'skybridge', from, to: [to[0], from[1], to[2]], halfWidth: RAMP.halfWidth, thickness: 0.95, pylons: Math.round(run / 30), guardRails: true, glowRails: true }
   }
   return {
-    kind: 'ramp', ...RAMP, groundEntry: a.g === 1,
+    kind: 'ramp', ...RAMP, groundEntry: a.g === 1, terrainFooting: a.g === 1,
     points: buildStraightRampPoints({ x0: from[0], y0: from[1], z0: from[2], x1: to[0], y1: to[1], z1: to[2], steps: Math.max(8, Math.round(run / 3)) }),
   }
 }
@@ -673,6 +684,11 @@ function openRails(primitives: ArchPrimitive[], nearest: Nearest): ArchPrimitive
   })
 }
 
+/** Does the foot of a piece meet a level top? Use the same allowance for joining and for support. */
+export function onPieceTop(tops: ReturnType<typeof pieceTops>, x: number, y: number, z: number, size: number, slack: number): boolean {
+  return tops.some(t => Math.abs(y - t.y) < 0.8 && Math.hypot(tileDelta(x, t.x, size), tileDelta(z, t.z, size)) < t.r + slack)
+}
+
 /** Shelves whose pieces make a place worth finding again. A ramp, a race gate or a fountain by itself does not. */
 const WORTH_FINDING: ReadonlySet<string> = new Set(['Foundations', 'Structures', 'Landmarks', 'Whole bases'])
 
@@ -691,7 +707,7 @@ function islands(pieces: readonly BuildPiece[], bridged = false): number[] {
   const tops = pieces.map(p => solid(p) ? pieceTops(p) : [])
   const size = buildTileSize()
   const onTop = (x: number, y: number, z: number, j: number, slack: number) =>
-    tops[j].some(t => Math.abs(y - t.y) < 0.8 && Math.hypot(tileDelta(x, t.x, size), tileDelta(z, t.z, size)) < t.r + slack)
+    onPieceTop(tops[j], x, y, z, size, slack)
 
   for (let i = 0; i < pieces.length; i++) {
     const a = pieces[i]
@@ -742,6 +758,11 @@ export class PlacementCache {
     }
     this.known = next
     return out
+  }
+
+  /** Geometry for the room's arch clearance, including a dome this client does not draw. */
+  static geometry(piece: BuildPiece, world: BuildWorld): SpaceBasePlacement | null {
+    return new PlacementCache().island([piece], world)?.make() ?? null
   }
 
   private island(members: BuildPiece[], world: BuildWorld): { key: string; make(): SpaceBasePlacement } | null {

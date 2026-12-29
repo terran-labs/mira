@@ -9,6 +9,10 @@ import { pickReyEnergyHex } from './params'
 import { buildSculpt } from './sculpt'
 
 export interface ReyPoseInput extends ReyMotionInput {
+  /** Bearing in the rider frame, radians right and up from the eye line. */
+  readonly look?: { right: number; up: number }
+  readonly busy?: boolean
+  readonly shield?: number
   readonly dt: number
   /** Horizontal ground speed (m/s). */
   readonly speed: number
@@ -32,6 +36,10 @@ export interface ReyPoseInput extends ReyMotionInput {
   readonly towed: boolean
   /** Landing/ollie vertical crouch pulse (0..1). */
   readonly crouch: number
+}
+
+function pulse(time: number, start: number, hold: number, end: number) {
+  return T.MathUtils.smoothstep(time, start, hold) * (1 - T.MathUtils.smoothstep(time, end - .53, end))
 }
 
 function joint(parent: T.Object3D, name: string, x: number, y: number, z: number): T.Group {
@@ -80,7 +88,17 @@ export class ReyRig {
   private grip = 0
   private blinkTime = 2.8
   private lookTime = 0
+  readonly rideEye = new T.Vector3()
   private gaze = 0
+  private elevation = 0
+  private turn = 0
+  private nod = 0
+  private curiosity = 0
+  private calm = 0
+  private flick = 0
+  private check = 0
+  private back = 0
+  private light = 0
   private blink = 0
   private transferGather = 0
   private transferTail = 0
@@ -130,10 +148,10 @@ export class ReyRig {
     this.show(next, true)
     // A distance change can arrive after the pose update on the same frame.
     const { sculpt, drape } = this.views[next]
-    sculpt.update(this.lastPose?.boardBlend, this.blink, this.gaze, this.grip)
+    sculpt.update(this.lastPose?.boardBlend, this.blink, this.gaze, this.grip, this.elevation)
     if (this.lastPose && drape) {
       if (previousDrape) drape.copyMotionFrom(previousDrape)
-      drape.update({ ...this.lastPose, dt: 0, reset: !previousDrape }, this.transferGather, this.transferTail, this.transferLift)
+      drape.update({ ...this.lastPose, dt: 0, reset: !previousDrape }, this.transferGather, this.transferTail, this.transferLift, 0, 0, this.flick)
     }
   }
 
@@ -170,6 +188,13 @@ export class ReyRig {
     return pickReyEnergyHex(accent, trim === undefined ? [body] : [body, trim])
   }
 
+  setCollarLight(value: number): void {
+    const strength = Number.isFinite(value) ? T.MathUtils.clamp(value, 0, 1) : 0
+    if (strength === this.light) return
+    this.light = strength
+    for (const { sculpt } of this.views) sculpt.setCollarLight(strength)
+  }
+
   /** A switch can happen halfway through a blink. Carry the clock and
    * actual eye pose across the cache boundary at the seat. */
   copyExpression(source: ReyRig): void {
@@ -177,10 +202,11 @@ export class ReyRig {
     this.lookTime = source.lookTime
     this.gaze = source.gaze
     this.blink = source.blink
-    this.views[this.level].sculpt.update(0, this.blink, this.gaze, this.grip)
+    this.elevation = source.elevation
+    this.views[this.level].sculpt.update(0, this.blink, this.gaze, this.grip, this.elevation)
   }
 
-  private expression(dt: number, steer: number): void {
+  private expression(dt: number, steer: number, p?: ReyPoseInput): void {
     const step = Number.isFinite(dt) ? T.MathUtils.clamp(dt, 0, .1) : 0
     this.lookTime += step
     this.blinkTime -= step
@@ -189,10 +215,57 @@ export class ReyRig {
     const t = -this.blinkTime
     this.blink = T.MathUtils.smoothstep(t, 0, .073) * (1 - T.MathUtils.smoothstep(t, .093, .21))
     const glance = Math.sin(this.lookTime * 1.6)
+    const { clamp, lerp, smoothstep } = T.MathUtils
+    // Glide eases asymptotically to zero after landing.
+    const free = p && !p.towed && !p.swimming && p.glideBlend < .02
+    const look = free && p.look && Number.isFinite(p.look.right + p.look.up) ? p.look : undefined
+    const idle = free && !p.boardActive && !p.boardBlend && p.grounded && !p.busy &&
+      !p.waving && !p.crouch && p.speed < .14 && Math.abs(steer) < .05
+    if (p?.reset || !p) {
+      this.calm = this.flick = this.check = this.back = 0
+      this.turn = this.nod = this.curiosity = 0
+    }
+    // Let a little quiet accumulate before each gesture. The arm and tail
+    // keep their own release so a step can interrupt even the peak pose.
+    this.calm = idle ? (this.calm + step) % 18.7 : 0
+    const tIdle = this.calm
+    const release = 1 - Math.exp(-17 * step)
+    this.flick = lerp(this.flick, pulse(tIdle, 2.6, 2.9, 3.8) * Math.sin((tIdle - 2.6) * 7.4), release)
+    this.back = lerp(this.back, look ? 0 : pulse(tIdle, 7.1, 7.75, 8.9), release)
+    this.check = lerp(this.check, look ? 0 : pulse(tIdle, 13.3, 13.86, 15.35), release)
+
     const target = Number.isFinite(steer) && Math.abs(steer) > .05 ? steer
       : Math.sign(glance) * .45 * T.MathUtils.smoothstep(Math.abs(glance), .86, .95)
-    this.gaze += (target - this.gaze) * (1 - Math.exp(-18 * step))
-    if (Math.abs(target - this.gaze) < .001) this.gaze = target
+    const interest = look && p && Number.isFinite(p.speed) ? (p.waving ? 1 : .87 * (1 - smoothstep(p.speed, 1, 7))) : 0
+    const right = clamp(look?.right ?? 0, -1.2, 1.2)
+    const up = clamp(look?.up ?? 0, -.7, .55)
+    const eyes = clamp(lerp(target, right * 1.6, interest) + this.back - .55 * this.check, -1, 1)
+    const high = clamp(up * 2 * interest - this.check, -1, 1)
+    this.gaze = lerp(this.gaze, eyes, release)
+    this.elevation = lerp(this.elevation, high, release)
+    if (Math.abs(eyes - this.gaze) < .001) this.gaze = eyes
+    if (Math.abs(high - this.elevation) < .001) this.elevation = high
+    if (!p) return
+
+    // Eyes arrive before the head. Split the long look over the shoulder
+    // between chest and neck, leaving the pelvis and planted feet alone.
+    const follow = 1 - Math.exp(-6 * step)
+    this.curiosity = lerp(this.curiosity, interest, follow)
+    this.turn = lerp(this.turn, -right * .76 * interest, follow)
+    this.nod = lerp(this.nod, up * .75 * interest, follow)
+    const check = this.check
+    this.leftArm.wrist.rotation.set(.15 * check, -.46 * check, -.18 * check)
+    if (!free) return
+    this.torso.rotation.y -= .38 * this.back
+    // A sideways board stance already turns the rider beneath the head.
+    const straight = -this.pelvis.rotation.y - this.torso.rotation.y
+    this.head.rotation.y = lerp(this.head.rotation.y, straight, this.curiosity) + this.turn - .93 * this.back + .29 * check
+    this.head.rotation.x += this.nod - .46 * check + .1 * this.back
+    this.head.rotation.z += -.16 * this.turn + .12 * this.back - .09 * check
+    this.leftArm.shoulder.rotation.x += .84 * check
+    this.leftArm.shoulder.rotation.z -= .32 * check
+    this.leftArm.elbow.rotation.x += 1.58 * check
+    this.leftArm.elbow.rotation.z += .84 * check
   }
 
   update(p: ReyPoseInput): void {
@@ -201,8 +274,14 @@ export class ReyRig {
     const { sculpt, drape } = this.views[this.level]
     const boardBlend = Number.isFinite(p.boardBlend) ? p.boardBlend : 0
     this.grip = 0
-    this.expression(p.dt, p.steer)
-    sculpt.update(boardBlend, this.blink, this.gaze)
+    // Keep the camera on the locomotion pose, before the cosmetic offsets.
+    this.rideEye.set(0, .255, -.14)
+      .applyQuaternion(this.head.quaternion).add(this.head.position)
+      .applyQuaternion(this.torso.quaternion).add(this.torso.position)
+      .applyQuaternion(this.pelvis.quaternion).add(this.pelvis.position)
+    this.expression(p.dt, p.steer, p)
+    this.setCollarLight(p.shield ?? 0)
+    sculpt.update(boardBlend, this.blink, this.gaze, 0, this.elevation)
     if (this.transferGather > 0 || this.transferTail !== 0 || this.transferLift > 0) {
       // Ease the cloth and tail back to their live shapes after an interrupted exit.
       const dt = Number.isFinite(p.dt) && p.dt > 0 ? p.dt : 0
@@ -214,7 +293,7 @@ export class ReyRig {
       if (this.transferLift < .005) this.transferLift = 0
       if (Math.abs(this.transferTail) < .005) this.transferTail = 0
     }
-    drape?.update(p, this.transferGather, this.transferTail, this.transferLift)
+    drape?.update(p, this.transferGather, this.transferTail, this.transferLift, 0, 0, this.flick)
   }
 
   /** Transfers pose the joints directly while vehicle physics stays in the active slot. */
@@ -225,7 +304,7 @@ export class ReyRig {
     const { sculpt, drape } = this.views[this.level]
     this.expression(safeDt, gaze)
     this.grip = Number.isFinite(grip) ? T.MathUtils.clamp(grip, 0, 1) : 0
-    sculpt.update(0, this.blink, this.gaze, this.grip)
+    sculpt.update(0, this.blink, this.gaze, this.grip, this.elevation)
     this.transferGather = safeGather
     this.transferTail = safeTail
     this.transferLift = Number.isFinite(tailLift) ? T.MathUtils.clamp(tailLift, 0, 2) : 0
