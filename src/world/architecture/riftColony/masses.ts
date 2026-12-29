@@ -113,9 +113,9 @@ function buildingKit(m: Builder, ground: Ground, detail: Detail, spill: Spill[],
       for (let floor=0;floor<floors;floor++) {
         const row = (key+side*7+floor*13)%17
         const bottom = floor*storey, top = Math.min(bottom+storey,h-roll)
-        if (!near && (side===2 || (side!==0 && floors<20 && (far || (!street && side===3))))) continue
+        if (!near && side%2===1 && floors<20 && (far || (!street && side===3))) continue
         const door = entry && floor===0
-        const blind = !door && !garden && ((row===1 && floor>0) || (side===2 && row%3!==1))
+        const blind = !door && !garden && ((row===1 && floor>0) || (side===2 && row%7===0))
         if (near && side===0 && floor>0) panel('deck',-half,half,bottom+0.01,bottom+0.048,0.01)
         if (blind) {
           if (near) panel(wall,-half,half,bottom,top)
@@ -127,7 +127,7 @@ function buildingKit(m: Builder, ground: Ground, detail: Detail, spill: Spill[],
         const low = bottom+(door ? 0.05 : garden ? 0.38 : 1.05)
         const high = Math.min(top-0.12,low+(door ? 2.24 : garden ? 2.23 : style===1 ? 1.22 : 0.88))
         const depth = near ? -0.33 : 0.065
-        const lit = door || row%5!==1
+        const lit = door || (side===2 ? row%3===0 : row%5!==1)
         if (near) {
           panel(wall,-half,a,bottom,top)
           panel(wall,b,half,bottom,top)
@@ -346,17 +346,37 @@ function neighbourhood(kit: Kit) {
       const [u,,v]=p(0,0,3.54)
       block('trim',u,roof+0.44,v,5.8,0.9,0.1,angle)
     } else {
-      // Most roofs are pressure vaults. A narrow glazed end faces the walk.
+      // Most roofs are pressure vaults. Both glazed ends catch the evening light.
       const n = near ? 8 : far ? 3 : 4
       const end = d/2-0.56
       const rim = (i:number,v:number) => p((w/2-0.6)*Math.cos(i*Math.PI/n),roof+3.1*Math.sin(i*Math.PI/n),v)
       m.solid(()=>{
         for (let i=0;i<n;i++) {
-          m.addQuad('shell',rim(i,-end),rim(i+1,-end),rim(i+1,end),rim(i,end),true)
-          for (const v of [-end,end]) m.addTri(v>0?'trim':'accent',p(0,roof,v),rim(i,v),rim(i+1,v),true)
+          m.addQuad(style===1 ? 'accent' : 'shell',rim(i,-end),rim(i+1,-end),rim(i+1,end),rim(i,end),true)
+          m.addTri('trim',p(0,roof,end),rim(i,end),rim(i+1,end),true)
+          m.addTri('trim',p(0,roof,-end),rim(i+1,-end),rim(i,-end),true)
           if (near && avenue) m.addBeam('accent',rim(i,end),rim(i+1,end),0.18)
         }
       })
+      // Keep the panels on the vault facets, with the roof visible between strips.
+      if (!far) {
+        const span = n/2
+        const panel = (j: number, v: number): Point => {
+          const [a,b,c] = rim(j,v)
+          return [a,b+0.07,c]
+        }
+        if (style!==1) {
+          for (const i of [span-1,span]) for (const start of [-end+1,0.16]) {
+            const stop = start+end-1.2
+            m.addQuad('trim',panel(i,start),panel(i+1,start),panel(i+1,stop),panel(i,stop))
+          }
+        }
+        if (near && style===1) {
+          const [u,,v] = p(0,0,1.7)
+          m.addCylinder('deck',u,roof+2.84,v,0.77,0.77,0.58,6)
+          block('trim',u,roof+3.42,v,0.86,0.06,0.46,angle)
+        }
+      }
       if (index%3!==0) m.addBeam('glow',p(-2.7,roof+0.44,end+0.06),p(2.7,roof+0.44,end+0.06),0.13)
     }
 
