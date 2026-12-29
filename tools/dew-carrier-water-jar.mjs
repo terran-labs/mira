@@ -148,7 +148,7 @@ const shells = [
 
 function closeBy() {
   const song = sevenDropsPulse()
-  song.name = 'Seven-Drops-Near'
+  song.name = 'Seven-Drops-Clay'
   for (const hit of song.strokes) {
     hit.shell = shells[hit.player - 1]
     const pass = Math.floor(hit.beat / 8)
@@ -166,7 +166,7 @@ function closeBy() {
 }
 
 function throughSand() {
-  const song = score('Seven-Drops-Sand', 50, 4, 9.8)
+  const song = score('Seven-Drops-Sand-Clay', 50, 4, 9.8)
   // Take the last full phrase. A soft stroke on the belly travels with
   // each rib. The slow call has no separate pulse.
   for (const hit of closeBy().strokes) {
@@ -212,18 +212,23 @@ function wetClay(hit, mode, brush, random) {
 
   const high = (f - hz.D4) / (hz.D5 - hz.D4)
   const bend = -.082 * pressure + .013 * random()
-  const length = .216 * hold * (1.04 - .075 * high)
+  const length = .216 * hold * (1.04 - .075 * high) * (1 - .21 * high ** 2)
   // Wet clay damps the bright modes first. The two sides of the rib
   // continue to flex at slightly different rates as the water settles.
   mode(f, .85, length, pad * 1.10, bend)
-  mode(f * (1 + .0045 * brightness), .25, length * .88, pad * 1.95, bend * .93)
-  // D4 sits just under 300 Hz. Let its second and third partials carry
-  // the implied low note together on small speakers.
+  // Let the pair beat more slowly over the longer distant decay.
+  const split = (far ? 1.38 : 1.85) * brightness
+  mode(f + split, .36, length * .92, pad * 1.95, bend * .93)
+  // Shell size shifts the wall modes. Let them rise behind the pad.
+  const size = (body - 210) / 210
+  const bloom = pad * 1.85 + .007
+  // D4 is below 300 Hz. Give its octave and twelfth more weight through sand.
   const lowD = far && f === hz.D4
-  mode(f * 2.006, (lowD ? .75 : .38) * edge, (.129 - .051 * high) * (far ? 1.56 : 1), pad * .94, bend * .65)
-  mode(f * 2.74, .12 * edge, .036 - .014 * high, pad * .73, -.022)
-  if (lowD) mode(f * 3.008, .48 * edge, .145, pad * .97, -.038)
-  else mode(f * 3.032, .12 * edge, .064 - .035 * high, pad * .84, -.038)
+  mode(f * (lowD ? 2.003 : 2.008 + .03 * size), (lowD ? .91 : .56) * edge,
+    length * .83, pad * 1.15, bend * .65)
+  mode(f * (.704 + .15 * size), .19 * breath, length * .62, bloom, -.045)
+  if (lowD) mode(f * 3.004, .61 * edge, .187, pad, -.038)
+  else mode(f * (2.57 - .16 * size), .245 * edge, length * .47, bloom * .82, -.038)
   mode(cup, .61, .089, pad * .89, -.15, .026)
   mode(cup * wall, .19 * edge, .042, pad * .86, -.081)
   // Air pushed out of the mouth and grain at the contact surface.
@@ -231,6 +236,24 @@ function wetClay(hit, mode, brush, random) {
   brush(f * 1.08, 7, .16 * breath, .125, pad * 1.94)
   brush(cup * wall, 3.4, .37 * breath, .034, pad * 1.33)
   brush(cup * 5.94, 2.5, .21 * edge, .031, pad * 1.03)
+  // Keep the mouth breathing as the last vibration dies away.
+  brush(cup * .97, 3.8, .178 * breath, length * 1.03, bloom * 1.42)
+  brush(f * 1.56, 3, .072 * breath, length * .96, bloom * 1.6)
+}
+
+// Small changes in pressure as the water settles. Interpolate between
+// irregularly spaced levels so there is no periodic tremolo.
+function settleWater(sound, random) {
+  let previous = 1
+  for (let i = frames(.026); i < sound.length;) {
+    const n = frames(.074 + .036 * random())
+    const next = 1 + .115 * random()
+    for (let j = 0; j < n && i < sound.length; j++, i++) {
+      const u = j / n
+      sound[i] *= previous + (next - previous) * u * u * (3 - 2 * u)
+    }
+    previous = next
+  }
 }
 
 // Modal synthesis. The vibrating tongue, the clay walls and the enclosed air
@@ -279,6 +302,7 @@ function jar(hit) {
 
   if (hit.shell) {
     wetClay(hit, mode, brush, random)
+    if (type === 'Rib') settleWater(sound, random)
   } else if (tap) {
     brush(960 + 75 * random(), 2.4, 1, .016)
     brush(1870, 2.8, .45, .011)
@@ -561,7 +585,7 @@ function compare() {
     ...original.strokes.map(hit => 'Before,' + measure(hit, original)),
     ...near.strokes.map(hit => 'After,' + measure(hit, near, shift)),
   ]
-  writeTake('Seven-Drops-Before-After', both, rows, true)
+  writeTake('Seven-Drops-Clay-Comparison', both, rows, true)
 }
 
 mkdirSync(out, { recursive: true })
