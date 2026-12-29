@@ -28,14 +28,14 @@ export function wakeTier(renderer?: T.WebGPURenderer): boolean {
     && deviceClassSync() === 'desktop'
 }
 
-function webgpu(renderer?: T.WebGPURenderer): boolean {
+function webgpu(renderer?: { backend: unknown }): boolean {
   return (renderer?.backend as { isWebGPUBackend?: boolean } | undefined)?.isWebGPUBackend === true
 }
 
 function kernels(buffer: T.StorageBufferAttribute, initial: T.Texture) {
   const source = texture(initial)
   const bend = uniform(0)
-  const flux = storage(buffer, 'uint', WORDS)
+  const flux = storage(buffer, 'uint')
   // Two adjacent X cells per word. One workgroup owns both entire columns,
   // so the vertical pass can finish all its reads before overwriting them.
   const kernel = (vertical: boolean) => Fn(() => {
@@ -87,7 +87,7 @@ function kernels(buffer: T.StorageBufferAttribute, initial: T.Texture) {
 
 export class WakeCaustics {
   private readonly buffer = new T.StorageBufferAttribute(new Uint32Array(WORDS), 1)
-  private readonly read = storage(this.buffer, 'uint', WORDS).toReadOnly()
+  private readonly read = storage(this.buffer, 'uint').toReadOnly()
   // Centre in simulation coordinates, cells per metre (zero asleep), world width.
   private readonly patch = uniform(new T.Vector4(0, 0, 0, 0)).setGroup(renderGroup)
   private job?: ReturnType<typeof kernels>
@@ -123,7 +123,7 @@ export class WakeCaustics {
 
   /** Use the physical surface entry point. Shading's seam offset and river
    * drift belong to the repeating wave pattern, never to a world-space hit. */
-  apply(renderer: T.WebGPURenderer, entry: N, depth: N, footprint: N, light: N) {
+  apply(renderer: { backend: unknown }, entry: N, depth: N, footprint: N, light: N) {
     if (!webgpu(renderer)) return
     const patch: N = this.patch
     If(patch.z.greaterThan(0).and(depth.lessThan(12)), () => {
