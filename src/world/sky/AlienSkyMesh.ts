@@ -70,6 +70,7 @@ import { drawnSunHeight, terminatorOn, terminatorU } from './terminatorNodes'
 import { terminatorLive } from './terminator'
 import { createIonoUniforms, ionoAuroraNode } from './ionoNodes'
 import { CUTOFF_ANGLE, STEEPNESS, SUN_E_MAX, BETA_EPSILON, GLOW_CAP_COS, GLOW_SHARE_FROM, GLOW_SHARE_TO, GLOW_DESAT, GLOW_KNEE, GLOW_POWER, MIE_ZENITH_LENGTH, SAT_LEAN, SUN_DESAT, RAYLEIGH_ZENITH_LENGTH, SKY_FLOOR, SKY_SCALE, METEOR_LANE_PERIODS, METEOR_NIGHT_LANES, meteorLaneChance } from './skyMath'
+import { ECLIPSE_ZENITH_TINT } from './eclipse'
 
 type N = any // TSL node; the published types are too strict for shader code written like this
 
@@ -1106,6 +1107,12 @@ export class AlienSkyMesh extends Mesh {
   readonly nightColor = uniform(new Vector3(0, 0, 0))
   /** Twilight glow colour (already scaled by twilight amount), see skyMath.twilightShape. */
   readonly twilightColor = uniform(new Vector3(0, 0, 0))
+  /**
+   * Solar eclipse uniforms (#1596): (fraction, coronaGain, occulterRadius, zenithDeepen), and
+   * omnidirectional 360-degree warm horizon ring radiance. All strictly zero when no eclipse.
+   */
+  readonly eclipse = uniform(new Vector4(0, 0, 0, 0))
+  readonly eclipseHorizon = uniform(new Vector3(0, 0, 0))
   /** Star and moon brightness (already scaled by night amount). */
   readonly starBrightness = uniform(0)
   readonly starFieldGain = uniform(0)
@@ -1748,6 +1755,32 @@ export class AlienSkyMesh extends Mesh {
           })
         })
 
+        // Pearly solar-eclipse corona (#1596): slow pearly streamers, fine radial filaments, and an
+        // inner chromospheric ring radiating cleanly from the occulting disc's limb. Uniform-guarded
+        // behind eclipse.y > 0.0005 so normal midday pays zero ALU cost and compiles zero extra shaders.
+        const eclipseU = this.eclipse as N
+        If(eclipseU.y.greaterThan(0.0005).and(cosTheta.greaterThan(SUN_LOOK_GONE_COS)).and(open.greaterThan(0.5)), () => {
+          const ang = sqrt(max(float(2.0).sub(cosTheta.mul(2.0)), 0.0)).toVar() as N
+          const rimR = max(eclipseU.z, float(0.0093)).toVar() as N
+          const limbDist = max(ang.sub(rimR), float(0.0)).toVar() as N
+          const dNorm = limbDist.div(max(rimR, float(0.008))).toVar() as N
+          const across = vec2(dot(direction, terminatorU.sunRight), dot(direction, terminatorU.sunUp)).toVar() as N
+          const round = across.mul(inverseSqrt(max(dot(across, across), 1e-10))).toVar() as N
+          const cWave = (scale: number, shift: number, rate: number): N =>
+            clamp(noise(round.mul(scale).add(vec2(time.mul(rate).add(shift), time.mul(-rate * 0.6).add(shift * 1.7)))).mul(0.45).add(0.5), 0.0, 1.0)
+          const innerRing = exp(dNorm.mul(-3.2)).mul(2.2).add(exp(dNorm.mul(-1.1)).mul(0.55))
+          const eqBias = round.x.mul(round.x).mul(0.65).add(0.35)
+          const petal = cWave(1.6, 5.0, 0.025).toVar()
+          const streamers = exp(dNorm.mul(-0.48)).mul(petal.mul(petal).mul(1.4).add(0.28)).mul(eqBias).mul(0.85)
+          const fine = cWave(12.0, 2.0, 0.05).toVar()
+          const filaments = fine.mul(fine).mul(fine).mul(exp(dNorm.mul(-1.25))).mul(0.95)
+          const reach = smoothstep(SUN_LOOK_GONE_COS, SUN_LOOK_FULL_COS, cosTheta)
+          const coronaCol = vec3(0.94, 0.96, 1.0).mul(innerRing)
+            .add(vec3(0.86, 0.92, 1.0).mul(streamers))
+            .add(vec3(0.96, 0.97, 1.0).mul(filaments))
+          sundiscColor.addAssign(coronaCol.mul(eclipseU.y).mul(Fex).mul(reach))
+        })
+
         // Moonlit night + twilight: skip completely during bright daylight when both uniforms are zero.
         const nColor = this.nightColor as N
         const twiColor = this.twilightColor as N
@@ -1766,6 +1799,17 @@ export class AlienSkyMesh extends Mesh {
             nightBase.addAssign(twiColor.mul(c.mul(c).mul(c).mul(twiFall)))
           })
           night.assign(nightBase.mul(air))
+        })
+
+        // Solar-eclipse twilight zenith deepening & 360-degree warm horizon band (#1596).
+        // Evaluated identically across per-pixel raymarch, Mobile Sky-View LUT, and Preetham fallback;
+        // skipped entirely at midday when eclipse.w === 0.
+        If(eclipseU.w.greaterThan(0.0005), () => {
+          const upMask = smoothstep(0.02, 0.55, skyY)
+          const zenithTint = mix(vec3(1.0), vec3(...ECLIPSE_ZENITH_TINT), eclipseU.w.mul(upMask))
+          graded.mulAssign(zenithTint)
+          const hRing = exp(max(skyY, 0.0).mul(-7.5)).mul(smoothstep(-0.06, 0.015, skyY))
+          night.addAssign((this.eclipseHorizon as N).mul(hRing).mul(air))
         })
 
         If(optics.y.greaterThan(0).and(openSky), () => {
@@ -2105,6 +2149,12 @@ export class AlienSkyMesh extends Mesh {
                 dayFactor.assign(dfT.mul(dfT).mul(float(3.0).sub(dfT.mul(2.0))))
                 const ngT = clamp(sunHere.add(0.2).mul(5.0), 0.0, 1.0).toVar() as N
                 nightGlow.assign(float(1.0).sub(ngT.mul(ngT).mul(float(3.0).sub(ngT.mul(2.0)))).mul(this.cloudNightGlow))
+              })
+              // Dim flat dome clouds smoothly in lockstep with volumetric clouds during solar eclipse (#1596).
+              If((this.eclipse as N).x.greaterThan(0.0005), () => {
+                const eclOpen = float(1.0).sub((this.eclipse as N).x).max(0.0)
+                sunEHere.mulAssign(eclOpen.mul(eclOpen).mul(0.985).add(0.015))
+                dayFactor.mulAssign(eclOpen.mul(0.75).add(0.25))
               })
               // Sunlit cloud takes the graded sun and sky too (skyMath.sunlightColor, gradeGlow).
               const rawSun = sunEHere.mul(Fex).mul(0.22 * 0.04).toVar() as N
