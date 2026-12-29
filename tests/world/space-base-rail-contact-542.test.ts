@@ -339,7 +339,7 @@ describe('Space-base guardrails (#542)', () => {
       }
     }
     expect(faults, faults.join('\n')).toEqual([])
-  }, 30_000)
+  })
 })
 
 type BrushScene = {

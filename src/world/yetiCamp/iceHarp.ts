@@ -119,6 +119,8 @@ function bladeIce(mobile: boolean, fire: N) {
 export interface IceHarp {
   readonly root: THREE.Group
   readonly meshes: readonly THREE.Mesh[]
+  /** The sled and the mallet: with the camp's fire on them they wear the shader of the camp's own timber (#1477). */
+  readonly timber: readonly THREE.Mesh[]
   /** The swept ice with its frost, for an entry to leave for later. */
   readonly far: FarGroup
   /** Triangles of the harp near by, and of the patch. */
@@ -163,7 +165,7 @@ function harpFrame(mobile: boolean, seed: number, g: THREE.PlaneGeometry, fire?:
 
   const meshes = [...levels.flat(), patch]
   return {
-    root, meshes, levels, patch, ice, swept,
+    root, meshes, levels, patch, ice, swept, wood: levels.flat().filter(mesh => mesh.material === timber),
     dispose() {
       for (const mesh of meshes) mesh.geometry.dispose()
       timber.dispose(); ice.material.dispose(); swept.material.dispose()
@@ -194,7 +196,7 @@ export function createIceHarp({ harp, seed, mobile, size, cell, drawnGround, hei
   }
   g.setIndex(kept)
   const frame = keepsake(`ice harp ${seed}`, () => harpFrame(mobile, seed, g, fire), fire)
-  const { root, meshes, levels, patch, ice, swept } = frame
+  const { root, meshes, levels, patch, ice, swept, wood } = frame
   const { figures } = harpTuning(seed)
   if (patch.geometry !== g) {
     patch.geometry.dispose()
@@ -208,9 +210,9 @@ export function createIceHarp({ harp, seed, mobile, size, cell, drawnGround, hei
   let figure: HarpNote | undefined, grown = 0, lies = 0, before = NaN
   const light = [0, 0, 0, 0, 0]
   const away = (eye: { x: number; z: number }) => Math.hypot(nearestImage(harp.x, eye.x, size) - eye.x, nearestImage(harp.z, eye.z, size) - eye.z)
-  const frostFar = new FarGroup('Ice harp frost', () => [patch], away, eye => away(eye) < FADE[1], FADE[1])
+  const frostFar = new FarGroup('Ice harp frost', () => [patch], away, eye => away(eye) < FADE[1], 'hidden', FADE[1])
   return {
-    root, meshes, far: frostFar,
+    root, meshes, timber: wood, far: frostFar,
     triangles: { harp: levels[2].reduce((sum, m) => sum + m.geometry.index!.count / 3, 0), patch: kept.length / 3 },
     update(seconds, eye, held, answers) {
       const nextX = nearestImage(harp.x, eye.x, size), nextZ = nearestImage(harp.z, eye.z, size)

@@ -21,6 +21,8 @@ import type { BigfootHomeSite } from './bigfootHomeSite'
 import { homeSolids } from './bigfootHomeSolids'
 import type { WorldFaunaContext } from './worldFauna'
 
+export const HOLLOW_RANGE = 220
+
 const levels = registerLodKind({
   id:'alpine.redwoodHollow', levels:['near','middle','far'], transition:'dither', shadow:'none',
   reaches: () => [32*faunaRange.value,80*faunaRange.value],
@@ -173,7 +175,7 @@ export function redwoodHome({ game, data, sampler, grove, groveAtlas }: WorldFau
       const eye = camera.position, log = place.log
       root.position.set(nearestImage(log.x,eye.x,data.size),log.y,nearestImage(log.z,eye.z,data.size))
       const distance = root.position.distanceTo(eye)
-      root.visible = distance < 220*faunaRange.value
+      root.visible = distance < HOLLOW_RANGE*faunaRange.value
       field.begin()
       if (!root.visible) return
       const level = field.step(0,distance*lodViewFactor(camera.fov),dt)

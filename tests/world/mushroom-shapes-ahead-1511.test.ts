@@ -43,14 +43,18 @@ it('has every mushroom solid before the driver is there, and never makes two sha
     expect(made.length).toBeGreaterThan(1)
     expect(most).toBe(1)
 
-    // Somebody who stops with one shape made gets the others where they stand, still one at a time.
+    // Somebody who stops with one shape made gets the others where they stand, still one at a time. A stand by itself:
+    // others in reach on the way there have shapes in common with it.
+    const from = (s: { x: number; z: number }, a: number, d: number) => ({ x: wrap(s.x + d * Math.cos(a)), z: wrap(s.z + d * Math.sin(a)) })
+    const out = (p: { x: number; z: number }, but = -1) => stands.every((s, i) => i === but || apart(s, p.x, p.z) > s.boundRadius + 165)
+    const lone = stands.flatMap((s, i) => Array.from({ length: 36 }, (_, k) => ({ i, far: from(s, k * Math.PI / 18, s.boundRadius + 170), stop: from(s, k * Math.PI / 18, s.boundRadius + 110) })))
+      .find(p => out(p.far) && out(p.stop, p.i))
+    expect(lone, 'a stand by itself').toBeDefined()
     grottos.dispose(); grottos = planted()
-    const waited = (grottos as unknown as Inside).stands[0], stop = goal.boundRadius + 110
-    const to = (away: number) => grottos.syncColliders(wrap(goal.x + (start.x - goal.x) * away / way), wrap(goal.z + (start.z - goal.z) * away / way))
-    for (let away = way; away > goal.boundRadius + 165; away -= 40) to(away)
-    to(stop)
+    const waited = (grottos as unknown as Inside).stands[lone!.i], to = (p: { x: number; z: number }) => grottos.syncColliders(p.x, p.z)
+    to(lone!.far); to(lone!.stop)
     expect(waited.physicsBuilt, 'on the way').toBe(false)
-    for (let i = 0, before = made.length; i < 900 && !waited.physicsBuilt; i++, before = made.length) { to(stop); expect(made.length - before).toBeLessThanOrEqual(1) }
+    for (let i = 0, before = made.length; i < 900 && !waited.physicsBuilt; i++, before = made.length) { to(lone!.stop); expect(made.length - before).toBeLessThanOrEqual(1) }
     expect(waited.physicsBuilt, 'standing there').toBe(true)
 
     // A jump to the edge of its reach is behind a cover, and waits for nothing.

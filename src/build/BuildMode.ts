@@ -378,6 +378,8 @@ export class BuildMode {
   private heldAt = 0
   /** A line the card shows in place of the tool's hint for a moment: why something was refused. */
   private notice: { text: string; until: number } | null = null
+  /** The notice above while it says what a change waits for. */
+  private waitNotice: BuildMode['notice'] = null
   /** The redo steps the last remember() discarded, handed back if that step turns out empty. */
   private redoBefore: Build[] = []
   private readonly ray = new THREE.Raycaster()
@@ -904,6 +906,13 @@ export class BuildMode {
     this.notice = { text, until: performance.now() + 4500 }
   }
 
+  /** What a change waits for, for as long as it does. Any other line has its time first: said over it, nobody learnt why a piece was refused. */
+  private waitsFor(text: string): void {
+    if (this.notice && this.notice !== this.waitNotice) return
+    this.refuse(text)
+    this.waitNotice = this.notice
+  }
+
   private restore(state: Build): void {
     const before = this.now.p
     this.paths.close()
@@ -1277,7 +1286,7 @@ export class BuildMode {
   private watchHeld(): void {
     // Ten times a second is soon enough: somebody who parks on a deck may stay there all evening.
     if (!this.held.size && !this.kept.length) {
-      if (this.opened && this.host.basesWait?.()) this.refuse('A column would come down on a vehicle. The change goes through once it has driven off.')
+      if (this.opened && this.host.basesWait?.()) this.waitsFor('A column would come down on a vehicle. The change goes through once it has driven off.')
       return
     }
     if (performance.now() - this.heldAt < 100) return
@@ -1285,9 +1294,9 @@ export class BuildMode {
     const now = this.waiting(), keep = this.keeping()
     if ([...this.held].some(id => !now.has(id)) || this.kept.some(p => !keep.includes(p))) this.apply()
     if (!this.held.size && !this.kept.length || !this.opened) return
-    if (this.keeping([]).length) this.refuse('That floor stays until your vehicle has driven out from under it.')
+    if (this.keeping([]).length) this.waitsFor('That floor stays until your vehicle has driven out from under it.')
     else if (this.waiting([]).size) {
-      this.refuse('Some pieces are waiting for your vehicle to drive clear of where they stand.')
+      this.waitsFor('Some pieces are waiting for your vehicle to drive clear of where they stand.')
     } else if (this.held !== this.toldHeld) {
       this.refuse(this.kept.length ? 'That floor stays until the bot under it has driven off.' : 'A bot is where some pieces go. They appear once it has driven off.')
     }

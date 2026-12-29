@@ -964,9 +964,10 @@ export class SpaceBaseSystem implements System {
     root.rotation.y = p.yaw
     // A rigid base lifts the rim by roughly distance² / (2R), leaving a board on
     // the physical guard riding through thin air. Bend guarded rings per vertex
-    // like the featured road and pad, so the drawn rail meets the rider.
+    // like the featured road and pad, so the drawn rail meets the rider. What a player
+    // builds has no size: 84 m from its lowest piece a floor was drawn 4.6 m over the wheels on it.
     const guardedRing = plan.primitives.some(part => part.kind === 'deck' && part.innerRadius && part.guardRails)
-    if (!p.featured && !guardedRing) root.userData.rigidCurveRoot = true
+    if (!p.featured && !guardedRing && !player) root.userData.rigidCurveRoot = true
 
     const acrossMode = glassAcrossMode(p, isArrival)
     const solidList: [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null] = [null, null, null, null]
