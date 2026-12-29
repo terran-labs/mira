@@ -7,7 +7,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpat
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { parseLeftBehind } from './accepted.mjs'
+import { checkTrain, parseLeftBehind } from './accepted.mjs'
 
 const HERE = fileURLToPath(new URL('.', import.meta.url))
 
@@ -225,5 +225,69 @@ describe('the real tools on a small train', { concurrency: true }, () => {
     git('checkout', '-q', 'fix/7-other'); const local = commit('not-pushed')
     assert.match(await refused('fix/7-other', local), /is not on fix\/7-other on origin/)
     assert.equal((await accepted('accept', 'fix/7-other', other)).status, 0)
+  }))
+
+  // Batched ref/graph verification (#1588): valid trains, missing refs, left-behind trailers, and excluded/reverted commits.
+  test('batched checkTrain matches exact verdicts on valid, missing, left-behind, and reverted refs', inFolder(async ({ repo, beta, git, commit, accepted }) => {
+    const start = (name, from = beta) => git('checkout', '-q', '-b', name, from)
+    assert.deepEqual(checkTrain(repo, 'HEAD', []), { missing: [], left: [], carried: [] })
+
+    // 1. Direct merged ancestor branch, cherry-picked branch, and a branch touching a glob-metacharacter filename.
+    start('fix/31-merged'); const sha31 = commit('merged-31')
+    start('fix/32-picked'); const sha32 = commit('picked-32')
+    start('fix/33-glob'); const sha33 = commit('[id].txt')
+    // 2. Unmerged branch (missing) and a branch with an internal merge commit whose individual commit was cherry-picked.
+    start('fix/34-unmerged'); const sha34 = commit('unmerged-34')
+    start('fix/35-side'); const side35 = commit('side-35')
+    start('fix/35-has-merge'); git('merge', '-q', '--no-ff', '-m', 'Merge side 35', 'fix/35-side'); const sha35 = git('rev-parse', 'HEAD')
+    // 3. Reverted branch that will be excused by Left-behind, and an empty commit branch reverted on the train.
+    start('fix/36-reverted-left'); const sha36 = commit('reverted-left-36')
+    start('fix/37-empty-reverted'); git('commit', '-q', '--allow-empty', '-m', 'empty-37'); const sha37 = git('rev-parse', 'HEAD')
+
+    git('checkout', '-q', 'train')
+    git('merge', '-q', '--no-ff', '-m', 'Merge 31', 'fix/31-merged')
+    git('cherry-pick', sha32)
+    git('cherry-pick', sha33); const picked33 = git('rev-parse', 'HEAD')
+    git('cherry-pick', side35) // carries side35's patch, but fix/35-has-merge has a merge commit in rev..sha -> NOT carried
+    git('merge', '-q', '--no-ff', '-m', 'Merge 36', 'fix/36-reverted-left')
+    git('revert', '--no-edit', '-m', '1', 'HEAD') // takes back 36
+    git('merge', '-q', '--no-ff', '-m', 'Merge 37', 'fix/37-empty-reverted')
+    git('revert', '--no-edit', '--allow-empty', sha37) // takes back empty commit 37
+    // Revert message naming a nonexistent commit must be ignored cleanly.
+    git('commit', '-q', '--allow-empty', '-m', 'Ghost revert', '-m', `This reverts commit ${'0'.repeat(40)}.`)
+    // Revert of the cherry-picked glob-filename commit on the train must catch fix/33-glob via literal pathspecs.
+    git('revert', '--no-edit', picked33)
+    // Two empty Left-behind commits naming fix/36-reverted-left: the newer reason wins and excuses the reverted ref.
+    git('commit', '-q', '--allow-empty', '-m', 'Leave 36 older', '-m', 'Left-behind: fix/36-reverted-left (older reason)')
+    git('commit', '-q', '--allow-empty', '-m', 'Leave 36 newer', '-m', 'Left-behind: fix/36-reverted-left (waits for rework)')
+
+    const list = [
+      { branch: 'fix/31-merged', sha: sha31, issue: 31 },
+      { branch: 'fix/32-picked', sha: sha32, issue: 32 },
+      { branch: 'fix/33-glob', sha: sha33, issue: 33 },
+      { branch: 'fix/34-unmerged', sha: sha34, issue: 34 },
+      { branch: 'fix/35-has-merge', sha: sha35, issue: 35 },
+      { branch: 'fix/36-reverted-left', sha: sha36, issue: 36 },
+      { branch: 'fix/37-empty-reverted', sha: sha37, issue: 37 },
+      { branch: 'fix/38-absent-object', sha: 'deadbeef'.repeat(5), issue: 38 },
+    ]
+    const res = checkTrain(repo, 'HEAD', list)
+    assert.deepEqual(res.carried.map((a) => a.branch), ['fix/31-merged', 'fix/32-picked'])
+    assert.deepEqual(res.left.map((a) => [a.branch, a.why]), [['fix/36-reverted-left', 'waits for rework']])
+    assert.deepEqual(
+      res.missing.map((a) => [a.branch, Boolean(a.back)]),
+      [['fix/33-glob', true], ['fix/34-unmerged', false], ['fix/35-has-merge', false], ['fix/37-empty-reverted', true], ['fix/38-absent-object', false]],
+    )
+    assert.equal(res.missing.find((a) => a.branch === 'fix/33-glob').back, picked33)
+    assert.equal(res.missing.find((a) => a.branch === 'fix/37-empty-reverted').back, sha37)
+
+    // Pushing only the carried + left-behind refs gives exit 0 on CLI check.
+    for (const [b, s] of [['fix/31-merged', sha31], ['fix/32-picked', sha32], ['fix/36-reverted-left', sha36]]) {
+      git('push', '-q', 'origin', `${s}:refs/accepted/${b}`)
+    }
+    const ok = await accepted('check')
+    assert.equal(ok.status, 0, ok.stdout + ok.stderr)
+    assert.match(ok.stdout, /left behind by name: fix\/36-reverted-left .*waits for rework/)
+    assert.match(ok.stdout, /TRAIN CHECK: OK, 2 accepted in the train, 1 left behind by name, 0 missing/)
   }))
 })
