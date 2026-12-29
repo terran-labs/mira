@@ -542,11 +542,12 @@ export function createVehicleSwapper(
     shapeEntryFleet() {
       if (disposed) return
       const kinds = entryWarmKinds(), wanted = (kind: 'cyber' | 'omega') => kinds.includes(kind) && !cache.has(cacheKey(kind, 0))
+      const whole = (kind: string) => { performance.mark(`mira:truck shape ${kind}`) }
       workBesideMotion(true)
-      if (wanted('cyber')) void loadCyberShape(0).catch(() => {})
+      if (wanted('cyber')) void loadCyberShape(0).then(() => whole('cyber')).catch(() => {})
       // Only once its files are here: without them it would make its stand-in, in one go. A failed file is left to
       // the truck's own load, which asks again.
-      if (wanted('omega')) void downloadOmegaShape(0).then(() => loadOmegaShape(0)).catch(() => {})
+      if (wanted('omega')) void downloadOmegaShape(0).then(() => loadOmegaShape(0)).then(() => whole('omega')).catch(() => {})
     },
     prefetchEntryFleet() {
       if (disposed) return
