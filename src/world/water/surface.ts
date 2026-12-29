@@ -1982,6 +1982,15 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
             })
           })
         })
+        // The rolled side of a stream can face us even when the ripples on
+        // its top face away. Seen from below, reflecting the valley there
+        // paints a bright strip with holes wherever a ripple finds a cliff.
+        if (calm) {
+          const facing = lakeNormal.dot(toEye)
+          const up = lakeNormal.y.mul(facing).mul(2).sub(toEye.y)
+          const visible = smoothstep(0, 0.2, facing).mul(smoothstep(-0.12, 0.2, up))
+          indirectSpecular.mulAssign(mix(float(1), visible, running))
+        }
       }
       return model
     } as typeof material.setupLightingModel
