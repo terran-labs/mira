@@ -177,7 +177,12 @@ async function main(): Promise<void> {
     const start = linkStart[again ? 'again' : 'take'](linkWorld(others, again))
     // No room for one more beside it: the first answer's picture goes, and the visit begins as any other does.
     if (start === null) { camera.releaseArm(); linkHold = linkFollows = undefined; bots.daydream.waitsForDriver = false; return null }
-    if (!start) return undefined
+    if (!start) {
+      // A world code names an existing world. Explicit planet creation may choose a new first view.
+      if (again || preparedArrival || saved || shell.enteringSavedWorld || others.length || linkStart.asks
+        || query.has('room') || query.has('world') || query.has('forge') || (sessionNetwork?.connected && !sessionNetwork.isHost)) return
+      return terrain.canyonStart?.()
+    }
     const lens = start.pose
     const submerged = Boolean(lens && terrain.liquidKindAt?.(lens.x, lens.z) !== 'lava' &&
       (lens.under || lens.y < (terrain.liquidHeightAt?.(lens.x, lens.z) ?? -Infinity) && lens.y > terrain.heightAt(lens.x, lens.z)))

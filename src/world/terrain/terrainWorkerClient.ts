@@ -8,7 +8,8 @@ import type { SculptStamp } from './sculpt'
 import type { KeepOut, ScatterStamp } from './scatter'
 import { hasPaths, pathTuning, type PlayerPaths } from './playerPaths'
 import type { TerrainData } from './generate'
-import type { TerrainSettings } from './settings'
+import { hasMarsOceans, type TerrainSettings } from './settings'
+import { worldLavaAltitude } from '../../../shared/params'
 import type { RtinBuild } from './rtin/rtinMesh'
 import type { SerializedRealHoleState } from './caves/realHoles'
 import { WorkerCaves, nextCaveRequest } from './caves/caveWorkerClient'
@@ -113,6 +114,7 @@ export function requestTerrain(worker: TerrainWorkerLike, key: string, seed: num
     const onError = (event: Event) => finish({ broken: (event as ErrorEvent).message || event.type, dead: 'error' })
     worker.addEventListener('message', onMessage); worker.addEventListener('error', onError); worker.addEventListener('messageerror', onError)
     listen()
-    try { worker.postMessage({ key, seed: seed | 0, settings, ...(rtinLevels?.length ? { rtinLevels: [...rtinLevels] } : {}), ...(caves !== undefined ? { caves } : {}), ...(sculpt?.length ? { sculpt: [...sculpt] } : {}), ...(hasPaths(paths) ? { paths, pathTuning: pathTuning() } : {}), ...(scatter?.length ? { scatter: [...scatter] } : {}), ...(keepOut?.length ? { scatterKeepOut: [...keepOut] } : {}), ...(made ? { made } : {}) }) } catch (error) { finish({ broken: String(error), dead: 'error' }) }
+    const arrival = hasMarsOceans(settings) ? { arrivalSea: worldLavaAltitude.value } : {}
+    try { worker.postMessage({ key, seed: seed | 0, settings, ...arrival, ...(rtinLevels?.length ? { rtinLevels: [...rtinLevels] } : {}), ...(caves !== undefined ? { caves } : {}), ...(sculpt?.length ? { sculpt: [...sculpt] } : {}), ...(hasPaths(paths) ? { paths, pathTuning: pathTuning() } : {}), ...(scatter?.length ? { scatter: [...scatter] } : {}), ...(keepOut?.length ? { scatterKeepOut: [...keepOut] } : {}), ...(made ? { made } : {}) }) } catch (error) { finish({ broken: String(error), dead: 'error' }) }
   })
 }

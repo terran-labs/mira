@@ -152,12 +152,11 @@ const turn = (a: number, b: number): number => Math.abs(Math.atan2(Math.sin(a - 
  * `base` is every solid part of the base an arrival stands beside, if it does.
  * Not cached: `arrivalView` is the cached entry.
  */
-export function readArrivalView(sampler: HeightSampler, x: number, z: number, designed: number, base?: readonly Standing[]): ArrivalView {
+export function readArrivalView(sampler: HeightSampler, x: number, z: number, designed: number, base?: readonly Standing[], sea = worldLavaAltitude.value): ArrivalView {
   const data = sampler.data, size = data.size
   const eyeUp = arrivalEyeHeight.value, wallReach = arrivalWallReach.value, wallAngle = arrivalWallAngle.value
   const waterNear = arrivalWaterNear.value, farReach = Math.max(arrivalFarReach.value, wallReach)
   const cone = Math.round(arrivalViewCone.value * DEG / (TAU / ARRIVAL_RING)), baseRoom = arrivalBaseRoom.value
-  const sea = worldLavaAltitude.value
   const curve = curveParam.value
   // 1 / (2 R) for the radius the world is drawn at (world/curve.ts planetRadius): ground d metres off is drawn d * d * bend lower.
   const bend = curve > 0 && size > 0 ? curve * Math.sqrt(Math.PI) / size : 0

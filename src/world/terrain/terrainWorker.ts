@@ -14,6 +14,7 @@ import type { ParamValue } from '../../../shared/params'
 import { paintPlanetMap } from '../planetMap'
 import { generateTerrain } from './generate'
 import { sealSeam } from './sampler'
+import { riftLandings } from './riftLanding'
 import type { TerrainSettings } from './settings'
 import { buildRtinChunks } from './rtin/rtinMesh'
 import { type RtinRequest, rtinTransfers } from './rtin/rtinWorkerClient'
@@ -40,7 +41,7 @@ interface PlanetMapRequest {
  * `caves`: also mesh the caves, once the ground is sent, under this number (caves/caveWorkerJob.ts, #904).
  * The rest is what a player made by hand (#542); `made`: send the unshaped world too.
  */
-interface Request { kind?: undefined; key: string; seed: number; settings: TerrainSettings; rtinLevels?: number[]; caves?: number; sculpt?: SculptStamp[]; paths?: unknown; pathTuning?: PathTuning; scatter?: ScatterStamp[]; scatterKeepOut?: KeepOut[]; made?: boolean }
+interface Request { kind?: undefined; key: string; seed: number; settings: TerrainSettings; arrivalSea?: number; rtinLevels?: number[]; caves?: number; sculpt?: SculptStamp[]; paths?: unknown; pathTuning?: PathTuning; scatter?: ScatterStamp[]; scatterKeepOut?: KeepOut[]; made?: boolean }
 const scope = self as unknown as { onmessage: ((event: MessageEvent<Request | LabTerrainRequest | RtinRequest | PlanetMapRequest | CavesFromPage | CavesOver | CaveFull>) => void) | null; postMessage(message: unknown, transfer?: Transferable[]): void }
 const caveJob = new CaveJob((message, transfer) => scope.postMessage(message, transfer))
 scope.onmessage = event => {
@@ -95,6 +96,11 @@ scope.onmessage = event => {
     const seam = sealSeam(data)
     const holeState = applyRealHoleOpenings(data)
     const realHoles = holeState ? serializeRealHoleState(holeState) : null
+    if (event.data.arrivalSea !== undefined) {
+      const started = performance.now()
+      data.riftStarts = riftLandings(data, event.data.arrivalSea)
+      data.timings.riftLanding = performance.now() - started
+    }
     const ms = performance.now() - start
     // The far chunks in the same job, before the heights are transferred away: the world arrives with
     // them, so entry never waits on a second request (#762, RtinTerrain.offer). A failure here costs
