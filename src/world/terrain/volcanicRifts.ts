@@ -60,10 +60,11 @@ const FLOOR = { skin: 0.9, lift: -0.25, depth: 4.5, narrow: 2.4, tears: 0.4, wal
  * owner's seat). `soft` is
  * the edge's softness in pixels (half of it to either side), a pixel wider than on the full ground. `dayWall` is how
  * much of its colour the opening keeps by day outside the melt: with no wall to catch the light the crack itself
- * must be the dark thing, darker than the rock beside it. `dayGlow` is the melt's light by day against the night's
+ * must be the dark thing, darker than the rock beside it; that is its middle, and at the lip it keeps `dayLip`, half
+ * as dark, since one flat tone from lip to lip read as a stain. `dayGlow` is the melt's light by day against the night's
  * (0.6 on the full ground, where most of it is hidden behind the near wall): at most a dull red deep inside.
  */
-const LEAN = { lift: 0.35, soft: 1, dayWall: 0.25, dayGlow: 0.2, cap: 0.3, core: [0.5, 0.75] } as const
+const LEAN = { lift: 0.35, soft: 1, dayWall: 0.25, dayLip: 0.62, dayGlow: 0.2, cap: 0.3, core: [0.35, 0.9] } as const
 /**
  * Where a rift narrows its heat goes with its width: none below the first half width in metres, all of it from the
  * second. A thin end is a dark crack. Lit, the thin tail of a rift drew its corners as a lightning sign.
@@ -245,7 +246,8 @@ export function volcanicRifts(
         // By night the opening and its lip are black. By day the far wall catches the light, most at its top, the
         // floor keeps a little, and the lip is only shaded: a crack by day is rock with depth, never black ink.
         // The crust of a stream at the surface is rock in daylight: the lava ends, then a hand's width of scorched lip.
-        const inDay = mix(plated ? down.oneMinus().mul(0.5).add(0.1) : float(LEAN.dayWall), mix(float(0.3), float(0.75), lava), smoothstep(0, 0.3, floorAt))
+        const inDay = plated ? mix(down.oneMinus().mul(0.5).add(0.1), mix(float(0.3), float(0.75), lava), smoothstep(0, 0.3, floorAt))
+          : mix(mix(float(LEAN.dayLip), float(LEAN.dayWall), floorAt), float(0.75), lava)
         // A cold opening is shaded rock, not a void: on a wall a wide cold arm read as a hole in the mountain. At every
         // hour: in the shade at noon the ground counts as dark, and the arm was as black as at night.
         out.w.mulAssign(float(1).sub(thin.mul(mix(float(COLD_DARK), float(1), smoothstep(0.1, 0.45, heat))).mul(open.mul(mix(float(0.93), inDay.oneMinus(), day)).add(lip.sub(open).max(0).mul(mix(float(0.93), float(0.55), day))))))
