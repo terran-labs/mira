@@ -1,12 +1,13 @@
 import * as T from 'three/webgpu'
-import { attribute, cameraPosition, cameraWorldMatrix, modelWorldMatrix, positionGeometry, smoothstep, uv, vec3, vec4 } from 'three/tsl'
+import { attribute, cameraPosition, cameraWorldMatrix, modelWorldMatrix, positionGeometry, smoothstep, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { animalOutput } from '../../../fx/post/animalHistory'
 import { showroomLights } from '../../../vehicles/skins/showroomLights'
+import { V } from '../drylandFauna/models/skeleton'
 import { keepsake } from '../keepsakes'
 import { randomStream, scenery, smooth } from '../worldFauna/sculpt'
 import type { Fan } from './body'
 import { ARRIVE, LEAVE, type Morning } from './day'
-import { jewel, rib } from './shell'
+import { rib } from './shell'
 
 // A spherical cap in a depth tested disc. Near the eye the reflection
 // crosses the bead. Further away the same highlight covers a few samples
@@ -37,10 +38,10 @@ function water(mobile: boolean) {
   const rim = smoothstep(.52,1,r2)
   const arc = smoothstep(.48,1,reflected.y)
   const sky = skyRimColor.mul(arc.mul(.32).add(rim.mul(.54)).add(.018)).mul(vec3(.65,.86,1))
-  const lens = xy.sub(vec3(.05,-.51,0).xy)
+  const lens = xy.sub(vec2(.05,-.51))
   const focus = smoothstep(.01,.28,lens.dot(lens)).oneMinus()
   const through = skyRimColor.add(sunColor).mul(tint.rgb).mul(focus.mul(.52).add(.085))
-  const glint = xy.sub(vec3(-.32,.42,0).xy)
+  const glint = xy.sub(vec2(-.32,.42))
   const spark = smoothstep(.006,.07,glint.dot(glint)).oneMinus()
   const sparkle = alignment.pow(22).mul(4).add(spark.mul(.66))
   const close = through.add(sky).add(skyRimColor.mul(spark.mul(2.3))).add(sunColor.mul(sparkle))
@@ -64,15 +65,16 @@ function onStone(seed: number) {
   return Array.from({length:22},(_,i)=>{
     const side = i%2 ? -1 : 1
     const groove = i<10
-    const q = Math.floor(i/2) - (groove ? 2 : 7.5)
+    const pair = Math.floor(i/2)
+    const q = pair - (groove ? 2 : 7.5)
     const angle = side*((groove ? .83 : .28) + random()*.84)
-    const at = new T.Vector3()
+    const at = V()
     rib(q)(angle,at)
     const size = (.75+.5*random())*(groove ? .032 : .024)
     at.z += side*size*.54
     at.y += Math.cos(angle)*size*.5
     // Stagger the contact angles on each cheek across the rib slopes.
-    const slope = offset+Math.floor(i/2)*4/11
+    const slope = offset+pair*4/11
     const start = random()*.39
     const clarity = groove && Math.abs(q)!==1 ? 1 : .85+random()*.15
     return { at,size,start,slope,clarity }
@@ -93,24 +95,24 @@ export function dewOnFans(top: T.Group, fans: Fan[], seed: number, mobile: boole
   geometry.setIndex(quad.index)
   geometry.setAttribute('position',quad.attributes.position)
   geometry.setAttribute('uv',quad.attributes.uv)
-  const bead = new T.InstancedBufferAttribute(new Float32Array(4*drops.length*drops[0].length),4)
-  bead.setUsage(T.StreamDrawUsage)
-  geometry.setAttribute('bead',bead)
-  const mineral = new T.InstancedBufferAttribute(new Float32Array(4*bead.count),4)
-  mineral.setUsage(T.StreamDrawUsage)
-  for (let i=0; i<fans.length; i++) {
-    const c = jewel((seed+i*65521)>>>0)
-    for (let j=0; j<drops[i].length; j++) mineral.setXYZW(i*drops[i].length+j,c.r,c.g,c.b,0)
+  const count = drops[0].length
+  function stream(name: string) {
+    const data = new T.InstancedBufferAttribute(new Float32Array(4*count*fans.length),4)
+    geometry.setAttribute(name,data.setUsage(T.StreamDrawUsage))
+    return data
   }
-  geometry.setAttribute('mineral',mineral)
+  const bead = stream('bead'), mineral = stream('mineral')
+  for (let i=0; i<fans.length; i++) {
+    const c = fans[i].tint
+    for (let j=0; j<count; j++) mineral.setXYZ(i*count+j,c.r,c.g,c.b)
+  }
   geometry.instanceCount = 1
   const mat = keepsake('Fan dew',()=>water(mobile),mobile)
   const mesh = new T.Mesh(geometry,mat)
   mesh.name = 'Dew beads'
   mesh.frustumCulled = mesh.visible = false
   top.add(mesh)
-  const point = new T.Vector3()
-  const half = new T.Vector3(), axis = new T.Vector3()
+  const point = V(), half = V(), axis = V()
   function update(since: number, eye: T.Vector3) {
     const wet = smooth(since,first,0)*(1-smooth(since,LEAVE+8,last))
     mesh.visible = false
@@ -137,7 +139,6 @@ export function dewOnFans(top: T.Group, fans: Fan[], seed: number, mobile: boole
         bead.setXYZW(n++,point.x,point.y,point.z,drop.size*growth*frame.scale.x)
       }
     }
-    if (!n) return
     geometry.instanceCount = n
     mineral.needsUpdate = bead.needsUpdate = mesh.visible = true
   }

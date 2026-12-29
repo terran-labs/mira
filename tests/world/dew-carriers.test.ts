@@ -34,19 +34,18 @@ it.each([true,false])('binds every level of Fan to an articulated skeleton (mobi
       const { position, normal, color, uv } = mesh.geometry.attributes
       for (const attr of [position,normal,color,uv]) expect(attr.array.every(Number.isFinite)).toBe(true)
       const soft = new Set<string>()
+      const glossy = new Set<string>()
       for (let i=0; i<position.count; i++) {
         const slots = slotsOf(mesh,i,true)
         if (slots.length > 1) for (const slot of slots) soft.add(mesh.skeleton.bones[slot].name)
+        if (uv.getX(i)<-2 && uv.getY(i)<0) for (const slot of slots) glossy.add(mesh.skeleton.bones[slot].name)
       }
       expect(soft.has('neck')).toBe(true)
       expect(soft.has('elbow')).toBe(true)
       expect(soft.has('left hind lower')).toBe(true)
-      // A smooth eye stays distinct from a freckle and the shell keeps
-      // its original finish when a level changes.
-      const glossy = new Set<string>()
-      for (let i=0; i<uv.count; i++) if (uv.getY(i)<0)
-        glossy.add(uv.getX(i)<-4 ? 'shell' : uv.getX(i)===-1 ? 'eyes' : 'skin')
-      expect(glossy).toEqual(new Set(mesh===meshes[0] ? ['shell','eyes'] : []))
+      // A socket can wrap below zero. Check the actual joints to
+      // catch a patch of a limb taking on the shell's finish.
+      expect(glossy).toEqual(new Set(mesh===meshes[0] ? ['fan hinge','eyes'] : []))
     }
   } finally { set.dispose() }
 })

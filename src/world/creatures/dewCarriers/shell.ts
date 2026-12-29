@@ -5,7 +5,7 @@ import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { useAdaptiveRoughEnvironment } from '../../terrain/vegBlend'
 import { color, materials, mix, smooth } from '../worldFauna/sculpt'
 
-const { sin, cos, PI } = Math
+const { sin, cos, PI, abs, sign } = Math
 const tau = 2 * PI
 const coatSize = 128
 // A neutral texel for eyes and ear fans on the combined distance mesh.
@@ -25,10 +25,10 @@ export function* fanMaterials(mobile: boolean) {
     const vein = (.5+.5*cos(4*bed))**18 * (.47+.35*sin(bed+6*u)**2)
     const thread = (.5+.5*sin(8*bed+.33))**24
     const q = 9*u-4.5
-    const distance = Math.abs(q-Math.round(q))
+    const distance = abs(q-Math.round(q))
     // The two short end channels meet the spine below the taper.
     // Leave them stone to avoid a hazy gold arc above the head and tail.
-    const taper = Math.abs(q)>3.5 ? 0 : smooth(v,.21,.57)
+    const taper = abs(q)>3.5 ? 0 : smooth(v,.21,.57)
     const gold = taper * (1-smooth(distance,.016*taper,.041+.019*taper))
     const off = 4*(x+size*y)
     pixels[off] = 255*band
@@ -61,9 +61,9 @@ export function* fanMaterials(mobile: boolean) {
   }
   fur.name = 'Fan skin and stone'
   fur.bumpMap = null
-  // Only the near shell and eyes are polished. Their negative V keeps
-  // the original roughness at every distance without another draw.
-  const gloss = uv().y.lessThan(0)
+  // A welded limb can have negative V too. Only read the sign in
+  // the reserved strips for eyes (U = -3) and stone (U below -4).
+  const gloss = uv().x.lessThan(-2).and(uv().y.lessThan(0))
   const shell = uv().x.lessThan(-4)
   const layer = texture(stone,vec2(uv().x.add(8),uv().y.abs()))
   const paint = attribute('color','vec3')
@@ -101,9 +101,9 @@ export function rib(channel: number) {
   const wave = (.5 + .5*cos(tau*channel))**2.6
   return (angle: number, p: T.Vector3) => {
     // Put a few more rings near the rim, where the folds are deepest.
-    const t = .5 + .5*cos(angle) + .12*sin(angle)**2
+    const s = sin(angle), t = .5 + .5*cos(angle) + .12*s**2
     const y = bottom + (top-bottom)*t, a = across(y)
-    const z = Math.abs(sin(angle))<1e-6 ? 0 : Math.sign(sin(angle))*Math.sqrt(Math.max(0,width2(y)))
+    const z = abs(s)<1e-6 ? 0 : sign(s)*Math.sqrt(Math.max(0,width2(y)))
     const flute = wave*smooth(y,.04,.66)
     p.set(
       -.33*y + .59*a*(.46+.54*y),
@@ -136,7 +136,7 @@ export function fanShell(tint: T.Color, mobile: boolean) {
     const p = new T.Vector3()
     const end = 4*steps+1
     for (let j=-end; j<=end; j++) {
-      const channel = Math.abs(j)===end ? Math.sign(j)*4.2 : j/steps
+      const channel = abs(j)===end ? sign(j)*4.2 : j/steps
       const trace = rib(channel)
       for (let i=0; i<cols; i++) {
         const flute = trace(tau*i/cols,p)
@@ -155,9 +155,10 @@ export function fanShell(tint: T.Color, mobile: boolean) {
       else faces.push(0,i+1,i)
     }
     const g = new T.BufferGeometry()
-    g.setAttribute('position', new T.Float32BufferAttribute(positions,3))
-    g.setAttribute('color', new T.Float32BufferAttribute(colors,3))
-    g.setAttribute('uv', new T.Float32BufferAttribute(uvs,2))
+    const bind = (name: string, values: number[], size: number) => g.setAttribute(name,new T.Float32BufferAttribute(values,size))
+    bind('position',positions,3)
+    bind('color',colors,3)
+    bind('uv',uvs,2)
     g.setIndex(faces)
     g.computeVertexNormals()
     return g

@@ -29,6 +29,7 @@ function* gather(made: { drop:()=>void }, ctx: WorldFaunaContext): Generator<Sli
   if (!choices?.length) return { update(){},dispose(){},stays:()=>true,reseat(){},round:()=>undefined }
   const home = rankedHome(ctx,choices,duneGrounds)
   const { game,data:{ size,seed } } = ctx
+  const { camera } = game
   const ground = (x: number,z: number) => ctx.sampler.heightAt(x,z)
   const drawn = (x: number,z: number) => ctx.drawnGround?.heightAt(x,z) ?? ground(x,z)
   const mobile = resolvedQualityProfile()==='mobile'
@@ -47,13 +48,13 @@ function* gather(made: { drop:()=>void }, ctx: WorldFaunaContext): Generator<Sli
     p.angle = p.x = p.z = 0
   },0,0,raised,0)
   const bounds = batch.fitEllipsoid(first.root,[fit(0),fit(1)],.015)!
-  let site = home.here
-  let group = walkingLine(site??choices[0],seed,size,ground)
+  const gatherLine = () => walkingLine(home.here??choices[0],seed,size,ground)
+  let group = gatherLine()
   const guards = guardBodies(game,fans.map((fan,i)=>{
     const s = group.line[i].scale
     fan.frame.scale.setScalar(s*FAN_SCALE)
-    const b = { offsetX:bounds.offsetX*s, offsetY:bounds.offsetY*s, rx:bounds.rx*s,
-      ry:bounds.ry*s, rz:bounds.rz*s, radius:bounds.radius*s }
+    const b = { ...bounds }
+    for (const axis of Object.keys(b) as (keyof typeof b)[]) b[axis] *= s
     fan.root.userData.shieldBounds = b
     return { root:fan.root,bounds:b }
   }),size,mobile)
@@ -63,15 +64,18 @@ function* gather(made: { drop:()=>void }, ctx: WorldFaunaContext): Generator<Sli
   // Entry asks about both the vehicle and the lens before the first update.
   const morning = { since:0,rate:0,hour:0 }
   const reach = () => (mobile ? 64 : 96)*faunaRange.value
-  const away = (eye: Eye) => site ? wrapDistance(site.x,site.z,eye.x,eye.z,size)-24 : Infinity
-  const skins = () => batch.warmMeshes(game.camera)
-  const inSight = (distance: (eye: Eye)=>number) => (eye: Eye) => distance(eye)<reach()/lodViewFactor(game.camera.fov)
+  const away = (eye: Eye) => {
+    const site = home.here
+    return site ? wrapDistance(site.x,site.z,eye.x,eye.z,size)-24 : Infinity
+  }
+  const skins = () => batch.warmMeshes(camera)
+  const inSight = (distance: (eye: Eye)=>number) => (eye: Eye) => distance(eye)<reach()/lodViewFactor(camera.fov)
   const far = new FarGroup('Dew carriers',skins,away,inSight(away),'there')
   // A finite distance asks for the shader last even beside a dry shell.
   // Infinity would put it to sleep until the first drop was already due.
   const dewAway = (eye: Eye) => {
-    if (!site) return Infinity
-    morningAt(site,size,dayNow(),morning)
+    if (!home.here) return Infinity
+    morningAt(home.here,size,dayNow(),morning)
     return dewDue(morning) ? away(eye) : Number.MAX_SAFE_INTEGER
   }
   const beads = new FarGroup('Fan dew',()=>[dew.mesh],dewAway,inSight(dewAway),'there')
@@ -84,7 +88,7 @@ function* gather(made: { drop:()=>void }, ctx: WorldFaunaContext): Generator<Sli
   const cover = { precompileMeshes:warm, precompileQualityMeshes:warm, farGroups:()=>[far,beads], dispose(){} }
   game.add?.(cover,'Dew carriers')
   drop.push(()=>{ far.dispose(); beads.dispose(); game.remove?.(cover) })
-  drop.push(guideToCarriers(()=>site && group.line,()=>group.activity()))
+  drop.push(guideToCarriers(()=>home.here && group.line,()=>group.activity()))
   const detail = new LodField(fanLevels,COUNT)
   let last = -Infinity, shown = 0, visible = true
   function hide() {
@@ -99,37 +103,39 @@ function* gather(made: { drop:()=>void }, ctx: WorldFaunaContext): Generator<Sli
     if (disposed || !Number.isFinite(seconds)) return
     guards.finishWarm()
     if (home.arrive()) {
-      site = home.here
-      group = walkingLine(site!,seed,size,ground)
+      group = gatherLine()
       last = -Infinity
     }
+    const site = home.here
     if (!site) return hide()
     const fresh = !Number.isFinite(last)
     const dt = fresh ? -1 : game.isPaused ? 0 : Math.max(0,Math.min(.1,seconds-last))
     if (fresh || dt>0) shown = dayNow()
     last = seconds
-    const eye = game.camera.position, range = reach()
-    const { x,z } = site
-    top.position.set(nearestImage(x,eye.x,size)-x,0,nearestImage(z,eye.z,size)-z)
-    const ex = eye.x-top.position.x, ez = eye.z-top.position.z
-    const zoom = lodViewFactor(game.camera.fov)
     // Keep Search current even on the other side of the world. Only
     // reconstruct the feet and solve the skeletons within sight.
     morningAt(site,size,shown,morning)
     const cars = worldVehicles()
     group.update(shown,morning,dt,cars)
     detail.begin()
-    if (!far.mayDraw(eye) || !range || Math.hypot(ex-x,ez-z,eye.y-ground(x,z))>=range/zoom+24) return hide()
-    visible = true
+    const eye = camera.position, range = reach(), zoom = lodViewFactor(camera.fov)
+    if (!far.mayDraw(eye) || !range || away(eye)>=range/zoom) return hide()
+    const { x,z } = site
+    top.position.set(nearestImage(x,eye.x,size)-x,0,nearestImage(z,eye.z,size)-z)
+    const ex = eye.x-top.position.x, ez = eye.z-top.position.z
+    let any = false
     const reaches = fanLevels.reaches()
     for (let i=0; i<COUNT; i++) {
       const fan = fans[i], m = group.line[i]
       const metric = Math.hypot(ex-m.x,ez-m.z,eye.y-m.y)*zoom
       fan.root.visible = metric<range
       if (!fan.root.visible) continue
+      any = true
       fan.root.userData.level = detail.step(i,metric/m.scale,Math.max(0,dt),reaches)
       poseFan(fan,drawn,m.path,shown,m.phase,m.raised,m.look,m.rest,m.lift)
     }
+    if (!any) return hide()
+    visible = true
     guards.update(Math.max(0,dt),seconds,cars,top.position)
     batch.sync(detail)
     if (beads.mayDraw(eye)) dew.update(morning.since,eye)
@@ -138,7 +144,7 @@ function* gather(made: { drop:()=>void }, ctx: WorldFaunaContext): Generator<Sli
 
   function settle(now: WorldFaunaContext, untouched?: Parameters<typeof home.check>[1]) {
     ctx = now
-    if (home.check(now,untouched)) { site = undefined; hide() }
+    if (home.check(now,untouched)) hide()
     return true
   }
   update(0)
