@@ -55,7 +55,8 @@ export function mineralSpring(c: CavernPlacement, volume: CavernVolume) {
   const { springPositions, springFlow, springNormals, springIndices } = volume.rock
   if (springPositions && springFlow && springNormals && springIndices) {
     const surface = springSurface(c)
-    if (springFlow[2] === -1.5) surface.depth = poolDepthSampler(springPositions, springFlow)
+    const tea = springFlow[2] === -1.5
+    if (tea) surface.depth = poolDepthSampler(springPositions, springFlow)
     if (volume.rock.springFloor) surface.floor = volume.rock.springFloor
     const geo = new THREE.BufferGeometry()
     geo.setAttribute('position', new THREE.BufferAttribute(springPositions, 3))
@@ -76,7 +77,7 @@ export function mineralSpring(c: CavernPlacement, volume: CavernVolume) {
       count++
     }
     mesh.userData.reflection = {
-      wall: new THREE.Vector3(), bank: new THREE.Vector3(),
+      wall: new THREE.Vector3(), bank: new THREE.Vector3(), tea,
       fill: bounce / Math.max(1, count), glow: emission / Math.max(1, count),
     }
     mesh.visible = false

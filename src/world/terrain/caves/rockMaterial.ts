@@ -112,7 +112,7 @@ export const springLight = uniform(springColour).setGroup(renderGroup).onRenderU
 /** Sample the wet wall and bank once per visible spring. The water
  * bounce and the ground hue follow the same light as the cave below. */
 export function reflectSpring(rock: CaveRock, pool: { fallX: number; fallZ: number; surface: number },
-  sample: { wall: THREE.Vector3; bank: THREE.Vector3; fill: number; glow: number }) {
+  sample: { wall: THREE.Vector3; bank: THREE.Vector3; fill: number; glow: number; tea: boolean }) {
   const { wall, bank, fill, glow } = sample
   const access = skyAccessHere(pool.fallX, pool.surface + 2, pool.fallZ)
   const reach = THREE.MathUtils.lerp(1, access, THREE.MathUtils.clamp(caveFillFollowsAccess.value, 0, 1))
@@ -120,9 +120,17 @@ export function reflectSpring(rock: CaveRock, pool: { fallX: number; fallZ: numb
   const light = fill * reach * 0.55 / Math.PI
   const tint = caveRockBiomeProfile(terrainLook.value).mineralTint
   const sand = rock.outsideGround.value
-  bank.set(sun.r, sun.g, sun.b).multiply(sand).multiplyScalar(light / Math.max(0.001, sand.x, sand.y, sand.z))
   wall.set(tint[0] * sun.r, tint[1] * sun.g, tint[2] * sun.b).multiplyScalar(light * 0.45)
-  wall.addScaledVector(springHue(), glow * rock.lavaGlow.value)
+  const hue = springHue()
+  if (sample.tea) {
+    // Even grazing rays see the shaded green wall in Mire. Let the sand
+    // show through the shallows only. Keep the wall's own glow separate.
+    wall.multiply(hue).multiplyScalar(0.08)
+    bank.copy(wall)
+  } else {
+    bank.set(sun.r, sun.g, sun.b).multiply(sand).multiplyScalar(light / Math.max(0.001, sand.x, sand.y, sand.z))
+  }
+  wall.addScaledVector(hue, glow * rock.lavaGlow.value)
 }
 
 export interface CaveRock {
