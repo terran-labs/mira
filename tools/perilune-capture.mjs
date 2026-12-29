@@ -1,0 +1,194 @@
+/** Nexus capture lane. One fresh, private local room per entry. Nothing
+ * writes a vehicle pose or velocity. The only driving inputs are pedals
+ * and steering through the same external axes as the touch controls. */
+import { chromium } from 'playwright-core'
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+
+const out = process.env.NEXUS_OUT
+const base = process.env.NEXUS_URL
+if (!out || !base) throw Error('Run in the Nexus capture queue')
+const browser = await chromium.launch({ channel: 'chrome', headless: true,
+  args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
+const summary = []
+const lines = process.argv.slice(2)
+let failures = 0
+
+async function run(line) {
+  const phone = line === 'phone'
+  const page = await browser.newPage({ viewport: phone ? { width: 430, height: 932 } : { width: 1600, height: 900 }, deviceScaleFactor: 1 })
+  const errors = [], gpu = [], frames = []
+  page.on('pageerror', e => errors.push(e.message))
+  page.on('console', m => {
+    if (m.type() === 'error') errors.push(m.text())
+    if (m.type() === 'warning' && /GPUValidation|uncaptured|GPUDevice|validation error|shader error/i.test(m.text())) gpu.push(m.text())
+  })
+  await page.addInitScript(() => {
+    window.deviceErrors = []
+    if (!globalThis.GPUAdapter) return
+    const old = GPUAdapter.prototype.requestDevice
+    GPUAdapter.prototype.requestDevice = async function (...args) {
+      const d = await old.apply(this, args)
+      d.addEventListener('uncapturederror', e => window.deviceErrors.push(e.error.message))
+      d.lost.then(e => window.deviceErrors.push(e.reason))
+      return d
+    }
+  })
+  try {
+    const url = new URL(base)
+    const name = line === 'loop' || phone ? 'perilune' : 'perilune-' + line
+    url.search = new URLSearchParams({ autoplay: 1, capture: 1, planet: 'moon', vehicle: 'buggy',
+      seed: 42, meet: name, gfx: phone ? 2 : 4, daydream: 0, time: 10, room: 'perilune' + Date.now() })
+    await page.goto(url.href)
+    await page.waitForFunction(() => window.mira?.game.tick > 30 && window.mira?.player?.object.visible &&
+      !window.mira.shell.transitioning && !window.mira.materialize.isMaterializing(window.mira.player), null, { timeout: 150000 })
+    const setup = await page.evaluate(async ({ phone, line }) => {
+      const s = window.mira, g = s.game
+      s.shell.play()
+      document.activeElement?.blur()
+      const b = s.terrain.spaceBases
+      const site = b.lunarSite
+      if (!site) throw Error('No Perilune site ' + JSON.stringify([s.terrain.data.settings.look,s.terrain.data.seed,s.terrain.data.settings.spaceBases]))
+      const device = g.renderer.backend?.device
+      if (!device || g.backend !== 'webgpu') throw Error('Expected WebGPU')
+      const adapter = await navigator.gpu.requestAdapter()
+      const info = adapter.info
+      if (/swiftshader|llvmpipe/i.test(info.description + info.architecture) || info.isFallbackAdapter) throw Error('Software renderer')
+      for (const [id, value] of Object.entries({ 'gfx.auto': false, 'gfx.quality': phone ? 2 : 4,
+        'bots.count': 0, 'daydream.seconds': 0, 'sun.dayLength': 0, 'sun.spatialScale': 0,
+        'sun.timeOfDay': 10, 'hud.mode': 2, 'camera.mode': line === 'bank' ? 1 : 0 })) s.params.set(id, value)
+      s.bots.setCapture({ count: 0 })
+      await s.capture.begin({ seed: 1534, epochMs: Date.now() })
+      const entry = b.entries.find(e => e.plan.perilune)
+      b.lodTriangleCounts(b.entries.indexOf(entry))
+      const levels = entry.solidMeshes.map((m, lod) => ({ lod, triangles: m.geometry.index.count/3,
+        vertices: m.geometry.attributes.position.count, draws: m.geometry.groups.length || 1, material: m.material.name }))
+      const p = s.player
+      const trace = window.trace = []
+      const sample = () => {
+        const t = p.body.translation(), v = p.body.linvel(), q = p.body.rotation(), lens = g.camera.quaternion
+        return { tick: g.tick, x: t.x-site.x, y: t.y-site.y, z: t.z-site.z,
+          speed: Math.hypot(v.x,v.y,v.z), vy:v.y, up: 1-2*(q.x*q.x+q.z*q.z), bank: 2*(q.x*q.y+q.z*q.w),
+          wheels: p.wheelsGrounded, loop: p.onLoop, sequence: p.teleportSeq, throttle:p.input.y, steer:p.input.x,
+          cameraUp: 1-2*(lens.x*lens.x+lens.z*lens.z) }
+      }
+      g.add({ postPhysics() { trace.push(sample()) } }, 'Perilune observations')
+      window.sample = sample
+      window.view = (eye, target, fov) => {
+        if (!eye) { s.camera.holdPose(undefined); return }
+        const [x,y,z] = eye, dx = x-target[0], dz = z-target[2]
+        s.camera.holdPose({ x:x+site.x, y:y+site.y, z:z+site.z, yaw:Math.atan2(dx,dz),
+          pitch:Math.atan2(target[1]-y,Math.hypot(dx,dz)), fov, near:0.15 })
+      }
+      for (let i = 0; i < 45; i++) s.capture.step(60)
+      return { backend:g.backend, adapter:[info.vendor, info.architecture, info.description], seed:s.terrain.data.seed,
+        gravity:g.world.gravity.y, site:[site.x,site.y,site.z], levels, first:trace.slice(0,50), initial: sample() }
+    }, { phone, line })
+    console.log(line, JSON.stringify({ ...setup, first:setup.first.length }))
+    if (setup.initial.wheels < 2 || Math.abs(setup.initial.y) > 2) throw Error('Entry missed the road')
+    async function shot(id, eye, target, fov) {
+      const { png, at, width, height } = await page.evaluate(async ({eye,target,fov}) => {
+        const c = window.mira.capture
+        if (eye) window.view(eye, target, fov)
+        for (let i=0; i<4; i++) c.step(0)
+        c.step(0, { grab:true })
+        const frame = await c.frame()
+        const canvas = document.createElement('canvas')
+        const { width, height } = frame
+        canvas.width = width
+        canvas.height = height
+        canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(frame.pixels),width,height),0,0)
+        if (eye) window.view()
+        return { png:canvas.toDataURL('image/png').split(',')[1], width, height, at:window.sample() }
+      }, {eye,target,fov})
+      await writeFile(join(out, id+'.png'), Buffer.from(png, 'base64'))
+      frames.push({id,at,width,height})
+    }
+    if (line === 'loop') {
+      await shot('hero', [-261,117,251], [51,48,-8], 48)
+      await shot('profile', [248,69,43], [9,60,0], 43)
+      await shot('runways', [-190,62,174], [-56,14,-10], 45)
+      await shot('approach')
+    }
+    if (phone) await shot('phone')
+    const start = await page.evaluate(() => { window.trace.length=0; return window.sample() })
+    const fired = new Set()
+    const jump = ['low','medium','steep'].includes(line)
+    const throttle = jump ? .75 : line === 'bank' ? .55 : .55
+    const once = async (id, ...args) => {
+      if (fired.has(id)) return
+      fired.add(id)
+      await shot(id, ...args)
+    }
+    let inverted = false, cleared = false, airborne = false
+    for (let i=0; i<550; i++) {
+      const a = await page.evaluate(({throttle, line}) => {
+        const s = window.mira, input = s.game.input.external
+        const p = window.sample()
+        input.y = throttle
+        if (line === 'bank' && p.z < -205) {
+          const dx = p.x-122.3, dz = p.z+208
+          const v = s.player.body.linvel()
+          const radius = Math.hypot(dx,dz), radial = (dx*v.x+dz*v.z)/radius
+          input.x = Math.min(1,Math.max(-1,.13 + .035*(radius-85.7) + .08*radial))
+        }
+        s.capture.step(80)
+        return window.sample()
+      }, { throttle, line })
+      if (a.y < -2 || a.sequence !== start.sequence) break
+      if (jump) {
+        if (a.z < 72 && !a.wheels) airborne = true
+        if (airborne && a.vy < 1 && !a.wheels) {
+          await once(line, [a.x-10,a.y+3,a.z+7],[a.x,a.y,a.z-3],47)
+        }
+        if (airborne && a.wheels) { await once(line+'-touch'); cleared = Math.abs(a.x-start.x) < 13 && a.up > .65; break }
+      } else if (line === 'bank') {
+        if (Math.abs(a.bank) > .56 && a.wheels) {
+          await once('bank')
+          await once('bank-wide', [a.x-18,a.y+8,a.z+26], [a.x+5,a.y,a.z-6], 49)
+        }
+        if (a.x>130 || a.z < -314) { cleared = fired.has('bank') && a.wheels>0; break }
+      } else {
+        if (a.loop && a.up < -.99 && a.wheels > 0 && a.y > 120) {
+          inverted = true
+          await once(phone ? 'phone-crown' : 'chase')
+          if (!phone) await once('crown',[a.x-9,a.y-3,a.z-6],[a.x,a.y,a.z+1],36)
+        }
+        if (inverted && a.up>.98 && a.z < -50 && a.wheels) {
+          cleared = true
+          if (!phone) await once('exit')
+          break
+        }
+      }
+    }
+    const data = await page.evaluate(async () => {
+      const s=window.mira
+      s.game.input.external.x = s.game.input.external.y = 0
+      await s.game.renderer.backend.device.queue.onSubmittedWorkDone()
+      return {trace:window.trace,deviceErrors:window.deviceErrors}
+    })
+    const trace = data.trace
+    gpu.push(...data.deviceErrors)
+    const on = trace.findIndex(p => p.loop)
+    const section = on < 0 ? [] : trace.slice(on)
+    const top = section.reduce((a,p) => !a || p.y>a.y ? p : a, null)
+    const report = {line, cleared, inverted, throttle, errors, gpu, frames, setup, samples:trace.length, entry:section[0], top,
+      final:trace.at(-1), grounded:section.filter(p=>p.wheels>0).length, section:section.length,
+      allFour:section.filter(p=>p.wheels===4).length, peak:Math.max(...trace.map(p=>p.y)),
+      sequences:[...new Set(trace.map(p=>p.sequence))], firstSecond:trace.slice(0,50) }
+    await writeFile(join(out,line+'.json'), JSON.stringify({...report, trace}))
+    summary.push(report)
+    console.log(JSON.stringify({ ...report,setup:undefined,frames:frames.map(f=>f.id), firstSecond:undefined }))
+    if (!cleared || !trace.length || errors.length || gpu.length || report.sequences.length !== 1) failures++
+    await page.evaluate(() => window.mira.capture.end())
+  } catch (e) {
+    failures++
+    console.log(line, String(e), errors.slice(0,4), gpu.slice(0,4))
+  } finally { await page.close() }
+}
+
+try {
+  for (const line of lines.length ? lines : ['loop','bank','low','medium','steep','phone']) await run(line)
+  await writeFile(join(out,'report.json'),JSON.stringify(summary))
+} finally { await browser.close() }
+if (failures) process.exitCode=1
