@@ -3,6 +3,7 @@ import { atan, cos, float, mix, positionGeometry, sin, smoothstep, uniform, uv, 
 import { residentMid, residentNear } from '../../../shared/faunaParams'
 import { drumStage } from '../../audio/song/harpStage'
 import type { DrumPlay } from '../creatures/glacialFauna/yetiDrumPlay'
+import { keepsake } from '../creatures/keepsakes'
 import { scenery, type Ground } from '../creatures/worldFauna/sculpt'
 import { lodDitherKeep, lodFadeValue } from '../lod/lodFadeNode'
 import { LodField, lodViewFactor, registerLodKind } from '../lod/lodTransitions'
@@ -60,21 +61,27 @@ export function createDrum(play: DrumPlay, mobile: boolean, shapes: ReturnType<t
   root.name = 'Solstice drum'
   const field = new LodField(kind, 1)
   const parts = shapes.map(({ geometry, shake }, i) => {
-    const fade = uniform(1)
-    const material = scenery(new THREE.MeshStandardNodeMaterial({
-      name: 'Solstice cedar', side: THREE.DoubleSide, vertexColors: true, roughness: .93,
-    }), mobile)
-    material.colorNode = finish()
-    // The frost island sits below the wood UVs. Feather each disc with
-    // the LOD pixel threshold so it still writes depth in the opaque pass.
-    const grain = uv().add(vec2(0, 4))
-    const cover = float(.88).mul(float(1).sub(smoothstep(.025, 1, grain.dot(grain))))
-    material.maskNode = lodDitherKeep(fade).and(uv().y.greaterThan(-2).or(lodDitherKeep(cover)))
+    // A terrain stroke moves the feet. Keep the original material so the
+    // hearth can reuse its lit copy, including the fade bound to its mask.
+    const paint = keepsake(`Solstice drum ${kind.levels[i]}`, () => {
+      const fade = uniform(1)
+      const material = scenery(new THREE.MeshStandardNodeMaterial({
+        name: 'Solstice cedar', side: THREE.DoubleSide, vertexColors: true, roughness: .93,
+      }), mobile)
+      material.colorNode = finish()
+      // The frost island sits below the wood UVs. Feather each disc with
+      // the LOD pixel threshold so it still writes depth in the opaque pass.
+      const grain = uv().add(vec2(0, 4))
+      const cover = float(.88).mul(float(1).sub(smoothstep(.025, 1, grain.dot(grain))))
+      material.maskNode = lodDitherKeep(fade).and(uv().y.greaterThan(-2).or(lodDitherKeep(cover)))
+      return { material, fade, dispose() { material.dispose() } }
+    }, mobile)
+    const { material, fade } = paint
     const mesh = new THREE.Mesh(geometry, material)
     mesh.name = 'Solstice drum ' + kind.levels[i]
     mesh.receiveShadow = !mobile
     root.add(mesh)
-    return { mesh, material, fade, shake }
+    return { mesh, material, fade, shake, paint }
   })
   const grip = new THREE.Group()
   grip.position.set(DRUM.x, ground(DRUM.x, DRUM.z), DRUM.z)
@@ -111,7 +118,7 @@ export function createDrum(play: DrumPlay, mobile: boolean, shapes: ReturnType<t
     dispose() {
       quiet()
       striker.geometry.dispose()
-      for (const { mesh, material } of parts) { mesh.geometry.dispose(); material.dispose() }
+      for (const { mesh, paint } of parts) { mesh.geometry.dispose(); paint.dispose() }
       root.removeFromParent()
     },
   }
