@@ -289,6 +289,11 @@ export class SpaceBaseSystem implements System {
     this.place()
   }
 
+  /** First entry for a shared lunar course link, if this world has room for it. */
+  get lunarSite(): SpaceBasePlacement | undefined {
+    return this.entries.find(e => e.plan.perilune)?.placement
+  }
+
   /** Current active visual LOD (`0..3`) for each placed station independently. */
   entryLods(): readonly SpaceBaseLod[] {
     return this.entries.map(e => e.currentLod)

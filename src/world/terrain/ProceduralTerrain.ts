@@ -57,6 +57,7 @@ import { monumentForceAt } from './monumentLayout'
 import { Monument } from './MonumentSystem'
 import { type BaseDisc, spaceBaseOverhangs, spaceBaseSolids, spaceBaseSteerSolids, spaceBaseTop } from '../architecture/baseFootprint'
 import { SpaceBaseSystem, type BaseArrivalCue } from '../architecture/SpaceBaseSystem'
+import { jumps, loopRows } from '../architecture/lunarCircuit'
 import { builtSolidAt } from '../../build/builtSolid'
 import { builtPassage, type Passage } from '../../build/builtPassage'
 import type { SpaceBasePlacement } from '../architecture/spaceBaseLayout'
@@ -3299,6 +3300,18 @@ export class ProceduralTerrain implements Terrain {
 
   /** The same, a view at a time: for a look that no frame waits for. One that the land changes under begins again on the new. */
   *meetSteps(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number, mine?: { x: number; z: number }, soFar?: (one: MeetSoFar) => void): Generator<SliceStep, MeetReply | undefined> {
+    if (animal.startsWith('perilune')) {
+      const site = this.spaceBases?.lunarSite
+      if (!site) return
+      const line = animal.split('-')[1]
+      const jump = jumps[['low', 'medium', 'steep'].indexOf(line)]
+      const x = site.x + (jump?.x ?? (line === 'bank' ? loopRows().at(-1)!.centre[0] : 0))
+      const z = site.z + (jump ? 156 : line === 'bank' ? -112 : 86)
+      const position = new THREE.Vector3(x, site.y + 1.15, z)
+      if (others?.some(p => Math.hypot(wrapDelta(x, p.x, this.wrapSize), wrapDelta(z, p.z, this.wrapSize)) < 8)) return
+      return { position, heading: 0, look: 0, animal: { x: site.x, y: site.y, z: site.z },
+        home: site.x, hour: 10, beside: [], note: 'Perilune ' + (line ?? 'loop') }
+    }
     for (;;) {
       // Fire's animals can be planned anew a piece at a time. Meanwhile there are none to ask, and a link would end at the pad.
       if (this.fireRefresh) yield* this.fireRefresh.steps()
