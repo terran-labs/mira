@@ -883,8 +883,9 @@ export class Game {
       finally {
         this.renderer.setPixelRatio(before)
         // The resize cleared the canvas and what the upscaler had gathered: draw the view again. A paused
-        // view gets no frame after this one, so it is gathered whole here; the photo camera's loop does that itself.
-        try { this.drawWorldCapture(this.paused ? cycle() : 1) } catch { /* The copy below draws too. */ }
+        // view gets no frame after this one, so its new cycle is drawn whole here; the photo camera's loop
+        // draws the rest of its own.
+        try { const whole = cycle(); this.drawWorldCapture(this.paused ? whole : 1) } catch { /* The copy below draws too. */ }
       }
     }
     return this.copyFrame(cycle())
