@@ -842,7 +842,9 @@ Over Glacial's frozen sea the same strips lie on the ice as low, short veils (#1
 `weather.seaDrift`): three veils a strip on desktop and two on phones, with no new shader, texture,
 pass or draw call. On a Pixel 11 Pro at Medium, in the driving view, the dearest one known, they add
 about 0.15 to 0.2 ms of GPU time at equal clock (29 December 2026, commit `1b26ff4d0`, six blocks of
-300 frames each way; single pairs ran from 0.3 ms less to 0.5 ms more).
+300 frames each way; single pairs ran from 0.3 ms less to 0.5 ms more). On an M3 Ultra at High and
+1280 by 720 they add at most about 0.13 ms (29 December 2026, 30 sets, 95 percent range 0.00 to
+0.16 ms), taken on the older commit `e65f29293`, which also drew the empty faces between veils.
 
 Owner's decision, 3 December 2026 (`AGENTS.md`, water transparency and refraction draw order):
 every transparent mesh in the world takes part in the water surface draw order. Register it
