@@ -1627,9 +1627,8 @@ export function createEnvironment(
     const vacuumStarlight = moon * (1 - airVis) * P.sunStarlight.value
     const skyFill = celestial ? moon * airVis * sunNightSkyFill.value : 0
     const starlight = vacuumStarlight + skyFill
-    const nightRefExp = starlightOn
-      ? P.skyExposure.value * autoExposure(cachedNightSky, P.skyAutoExposure.value) * (1 + 5 * (1 - airVis) * P.sunStarlight.value)
-      : 1
+    skyAccessLight.nightExposure = P.skyExposure.value * autoExposure(cachedNightSky, P.skyAutoExposure.value) * (1 + 5 * (1 - airVis) * P.sunStarlight.value)
+    const nightRefExp = starlightOn ? skyAccessLight.nightExposure : 1
     lightDirection.copy(sunDirection).multiplyScalar(moon > 0 ? -1 : 1)
     // The starlight key is sky light, darkened inside caves by their sky access; the sun is not (#715).
     skyAccessLight.keyIsSky = starlightOn && moon > 0 ? 1 : 0
@@ -2362,6 +2361,7 @@ export function createEnvironment(
       horizonSky.valid = false
       localSolarHour.value = Number.NaN
       skyAccessLight.duskFloor = 0
+      skyAccessLight.nightExposure = 0
       skyAccessLight.nightLevel = 1
       skyAccessLight.workLight = 1
       delete scene.userData.headlightLevel

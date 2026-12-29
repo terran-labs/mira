@@ -13,6 +13,8 @@ import {CAMERA_MODE,normalizeCameraMode} from '../../core/cameraModes'
 import {HeadlampBatch,headlampGlow,headlampMounts,headlampOptics,type HeadlampMount} from './headlampOptics'
 import { fishLamp } from '../../world/water/fishLamp'
 import { clearCaveHeadlight, setCaveHeadlight } from '../../world/terrain/caves/caveHeadlight'
+import { skyAccessHere } from '../../world/terrain/caves/skyAccessNodes'
+import { cavernDepthCue } from '../../world/terrain/caves/skyAccessParams'
 import {seaLevel} from '../../world/seaLevel'
 import {GroundPools,groundPools,type PoolSource} from './pools'
 import {clearActivePoolLight} from './poolLight'
@@ -27,16 +29,21 @@ import {activeFogBanks} from '../../world/weather/fogBanks'
  * dusk beams (exposure 1.2..2.0) by 1.45x, compensates smoothly when a bright twilight horizon
  * pulls exposure below 1.2 (up to 3.5x at pre-dawn exposure ~0.4), and tapers down to 1.15x at
  * deep #659 starlight night exposure (>= 5.0) to prevent clipping.
+ *
+ * `inCave` (0 in the open, near 1 deep in a cave, #1028): there the picture is still exposed for the day
+ * outside, while the lamps are the only light. The rise against a low exposure counts once more, so at noon a
+ * beam 30 m in is about 2.3 times as strong. In the open, and once the picture is exposed for the night, nothing changes.
  */
-export function twilightBeamBoost(twilightReadability: number, exposure: number): number {
+export function twilightBeamBoost(twilightReadability: number, exposure: number, inCave = 0): number {
   const t = twilightReadability > 0 ? Math.min(1, twilightReadability) : 0
   if (t <= 0) return 1
   const exp = Number.isFinite(exposure) ? exposure : 1
   const u = Math.min(1, Math.max(0, (exp - 2.0) / 3.0))
   const s = u * u * (3 - 2 * u)
-  const target = exp < 1.2
+  let target = exp < 1.2
     ? Math.min(3.5, 1.45 * Math.pow(1.2 / Math.max(0.35, exp), 0.72))
     : 1.45 - 0.30 * s
+  if (inCave > 0 && exp < 1.2) target *= Math.pow(target / 1.45, Math.min(1, inCave))
   return 1 + (target - 1) * t
 }
 
@@ -627,14 +634,13 @@ class EffectWorld implements System {
     // Zero-SpotLight ground-pool fallback for the player on tiers where real-time SpotLights are
     // off (Desktop Medium and Mobile Low..High), gated independently of mist cones (#549).
     const localPoolFallback=!enabled && twilightOn>0 && lvl>0 && this.maxConeLevel>0 && headlightBrightness.value>0
-    const localBoost=localPoolFallback?twilightBeamBoost(twilightOn,this.game.renderer.toneMappingExposure):1
     clearCaveHeadlight()
     const terrain=this.terrain
     if(this.maxConeLevel>0&&(poolGain>0||localPoolFallback))for(let i=0;i<list.length;i++){
       const item=list[i]
       if(item.isLocal){
         if(localPoolFallback&&item.coneLevel>0){
-          const pool=item.poolSource(item.coneLevel*headlightBrightness.value*localBoost,true)
+          const pool=item.poolSource(item.coneLevel*headlightBrightness.value*item.lampBoost(),true)
           if(pool){
             sources.push(pool)
             if(pool.strength>0.002&&pool.object.visible){
@@ -1043,6 +1049,11 @@ class VehicleEffects {
     coneOrigin.set(0,pose.y*this.size,pose.z*this.size).applyQuaternion(o.quaternion).add(o.position)
     return lampWetness(this.lampWaterDepth(coneOrigin.x,coneOrigin.y,coneOrigin.z))
   }
+  /** The player's lamps against the picture's exposure: one answer for the real spots, the ground patch and cave rock. The caves are asked only while the picture is exposed for daylight. */
+  lampBoost():number {
+    const exposure=this.world.game.renderer.toneMappingExposure, p=this.vehicle.object.position
+    return twilightBeamBoost(lightTwilightReadability.value,exposure,exposure<1.2?cavernDepthCue(skyAccessHere(p.x,p.y,p.z)):0)
+  }
   poolSource(night:number,allowLocal=false):PoolSource|null{
     if((this.local&&!allowLocal)||this.vehicle.zorbed)return null
     // Your own pool from the Ride camera takes the driver's lamp look (#858, #912); everyone else's is as built.
@@ -1378,8 +1389,7 @@ class VehicleEffects {
           }
         }
       }
-      const beamBoost=twilightBeamBoost(lightTwilightReadability.value,w.game.renderer.toneMappingExposure)
-      this.headlightRig.beamIntensity=intensity*headlightBrightness.value*beamBoost
+      this.headlightRig.beamIntensity=intensity>0?intensity*headlightBrightness.value*this.lampBoost():0
     }
     const far=p.distanceToSquared(w.game.camera.position)>drawDistSq
     // Share one liquidKindAt + liquidHeightAt(p.x, p.z) sample between lavaFire, splash detection, and dry checks;

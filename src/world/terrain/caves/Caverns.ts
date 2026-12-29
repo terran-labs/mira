@@ -700,6 +700,21 @@ export class Caverns implements System {
     return true
   }
 
+  /**
+   * The rock at a cave's mouth that wears the outdoor ground, at the level on screen, for the headlights that light
+   * it (#1028). Metres from the placement's centre, heights of the world; `insetFrame` holds the normals.
+   */
+  mouthRock(c: CavernPlacement): THREE.BufferGeometry | null {
+    for (const e of this.entries) {
+      // By the cave's middle: a stroke hands over the same caves as new objects (#542).
+      if (e.placement.centreX !== c.centreX || e.placement.centreZ !== c.centreZ) continue
+      const rock = e.near?.rock.visible ? e.near.rock : e.far.rock.visible ? e.far.rock : null
+      if (rock) for (const mesh of outerOf(rock)) return mesh.geometry
+      return null
+    }
+    return null
+  }
+
   /** By the cave's middle: a stroke hands over the same caves as new objects (#542). */
   private readonly interiorFits = new Map<string, (rock: THREE.Mesh) => void>()
 
