@@ -1,6 +1,8 @@
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { PAD_X, PAD_Y, PAD_Z } from './shuttle'
-import type { FlightSite, SitePoint } from './schedule'
+import { crossingPoint, type FlightSite, type SitePoint } from './schedule'
+import type { HeightSampler } from '../terrain/sampler'
+import { skyHeight } from '../riftTraffic/skyline'
 
 export interface PortSite extends FlightSite {
   origin: SitePoint
@@ -9,6 +11,41 @@ export interface PortSite extends FlightSite {
 }
 
 export const towers = [0, 1] as const
+
+export function canyonCrossing(site: PortSite, ground: HeightSampler) {
+  const pad=ground.data.riftStart
+  if (!pad) return
+  const {size,yaw,origin}=site
+  const c=Math.cos(yaw), s=Math.sin(yaw)
+  const local=(x:number,z:number,y=0)=>({x:c*x-s*z,z:s*x+c*z,y})
+  const d=280, a=pad.heading+.075
+  const x=pad.x-d*Math.sin(a), z=pad.z-d*Math.cos(a)
+  const height=skyHeight(ground,a,d,.19)
+  if (!Number.isFinite(height)) return
+  const gate=local(wrapDelta(origin.x,x,size),wrapDelta(origin.z,z,size),Math.max(site.cruiseY,height-origin.y))
+  const landing=canonical(site,site.town)
+  const back=local(wrapDelta(x,landing.x,size),wrapDelta(z,landing.z,size))
+  const town={x:gate.x+back.x,y:site.town.y,z:gate.z+back.z}
+  const tangent=local(165*Math.cos(a),-165*Math.sin(a))
+  if (tangent.x*town.x+tangent.z*town.z>0) { tangent.x*=-1; tangent.z*=-1 }
+  site.crossing={town,gate,tangent}
+  // Sample both return routes before preparing the visibility bounds.
+  for (const destination of site.pads) {
+    const n=Math.ceil((Math.hypot(back.x,back.z)+Math.hypot(gate.x,gate.z)+240)/2)
+    for (let i=0;i<=n;i++) {
+      const q=canonical(site,{...crossingPoint(site,destination,i/n),y:0})
+      gate.y=Math.max(gate.y,ground.heightAt(q.x,q.z)+65-origin.y)
+    }
+  }
+  // Higher and farther out than the shuttle. The nose points downrange
+  // at the port, including when the shortest approach crosses a tile edge.
+  const reach=350
+  const high=skyHeight(ground,pad.heading,reach,.19)-origin.y
+  if (Number.isFinite(high)) site.entry=local(
+    wrapDelta(origin.x,pad.x-reach*Math.sin(pad.heading),size),
+    wrapDelta(origin.z,pad.z-reach*Math.cos(pad.heading),size),
+    Math.max(high,gate.y+48))
+}
 
 /** Local +Z faces the arriving road. The turning loop continues down the
  * middle. Both pads sit outboard so a hopper never parks in traffic. */

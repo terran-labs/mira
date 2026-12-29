@@ -15,11 +15,13 @@ import { materializationPointOf } from '../terrain/spawn'
 import type { TerrainOutcropping } from '../terrain/TerrainOutcroppings'
 import { destinations } from './sites'
 import { fallenRock } from './talus'
+import { skyline, type Beacon } from './skyline'
 import { terraces } from './terraces'
 import { apron, surface, townLanding, type Pad } from './apron'
 import { canonical, distance, offset, routes, type Point } from './tracks'
 
 export interface TrafficPlan {
+  beacon?: Beacon
   /** Original grid indices where grading removed at least two metres of rock. */
   deepCuts?: Uint32Array
   fallen?: ReturnType<typeof fallenRock>
@@ -250,6 +252,7 @@ export function planTraffic(data: TerrainData, sea: number): TrafficPlan | undef
     const plan: TrafficPlan = {town,deepCuts,port:port.centre,townPad:pad.centre,solar:canonical(route.solar,size),
       points:route.points,portStop:route.port,townStop:route.town,rocks}
     plan.fallen = fallenRock(ground, plan, (x,z,r) => occupied(x,z,r+30) || blocked(x,z,r))
+    plan.beacon = skyline(ground,plan,clearanceBlocked)
     return plan
   }
   function clearanceBlocked(x:number,z:number,r:number) {

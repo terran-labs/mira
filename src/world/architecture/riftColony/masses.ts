@@ -1,5 +1,6 @@
 import { drain, type SliceStep } from '../../../core/sliced'
 import type { Plot } from './plots'
+import type { Beacon } from '../../riftTraffic/skyline'
 import { ribbonEdges } from '../roadRibbon'
 import { orchard, type Planting } from './alder'
 import { Color } from 'three/webgpu'
@@ -262,8 +263,7 @@ function ridgeGarden({homes,terrace,court,canopy,m,sides}: Kit, lot: Plot) {
   m.addTorusRing('blossom',x,roof+19,z,3.5,0.46,sides,5)
 }
 
-function hub({m,canopy,court,sides}: Kit) {
-  const height = 151
+function hub({m,canopy,court,sides}: Kit, height = 151) {
   for (let i=0;i<4;i++) {
     const [x,z] = spin((i+0.5)*tau/4,0,18)
     m.addBeam('accent',[x,roadY,z],[x,22,z],1.2,true)
@@ -295,6 +295,22 @@ function hub({m,canopy,court,sides}: Kit) {
   m.addBeam('shell',[0,top.y-16,0],[top.x,top.y-2,top.z],1.8)
   m.addTorusRing('glow',0,height-2,0,2.2,0.6,sides,5)
   m.addCylinder('blossom',0,height,0,1.2,0.4,3,sides)
+}
+
+// A small family of tuning forks repeats the warm rings of the town hub.
+function relay({m,ground,far}: Kit, {x,z,height}: Beacon) {
+  const n=far?8:12
+  const y=ground(x,z)
+  m.addCylinder('trim',x,y-5,z,4.6,3.4,7,n,true)
+  for (const side of [-1,0,1]) {
+    const h=height*(side<0?.67:side>0?.81:1)
+    const u=x+side*2.65
+    m.addCylinder('shell',u,y+1,z,side?.87:1.45,.52,h-5,n,true)
+    m.addCylinder('trim',u,y+h-5,z,.66,1.05,1,n)
+    m.addCylinder('glow',u,y+h-4,z,.91,.58,3,n)
+    m.addCylinder('shell',u,y+h-1,z,.7,.12,1.6,n)
+    if (!side) m.addTorusRing('glow',u,y+h-6,z,2.36,.22,n,4)
+  }
 }
 
 function neighbourhood(kit: Kit, plots: readonly Plot[]) {
@@ -447,7 +463,7 @@ export function buildTown(ground: Ground, plots: readonly Plot[], detail: Detail
 
 export function* townGeometrySteps(
   ground: Ground, plots: readonly Plot[], detail: Detail, entryRun: number, collider: boolean,
-  primitives = colonyRoads(ground,entryRun),
+  primitives = colonyRoads(ground,entryRun), beacon?: Beacon,
 ): Generator<SliceStep, ColonyGeometry> {
   const plan: SpaceBasePlan = {
     archetype:'ares-railhead', title:'Spoke town', subtitle:'', seed:1409, primitives,
@@ -459,7 +475,9 @@ export function* townGeometrySteps(
   const lod = detail==='near' ? 1 : detail==='middle' ? 2 : 3
   const built = yield* spaceBaseGeometrySteps(plan,lod,collider,ground,m=>{
     const kit = buildingKit(m,ground,detail,spill,trees)
-    hub(kit)
+    const ridge=beacon && (beacon.x!==0 || beacon.z!==0)
+    hub(kit,ridge?undefined:beacon?.height)
+    if (ridge) relay(kit,beacon)
     neighbourhood(kit,plots)
     lamps(kit,plan)
     for (const patch of spill) m.addQuad('accent',...patch,true)

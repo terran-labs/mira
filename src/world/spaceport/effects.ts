@@ -90,7 +90,7 @@ function spill(scene: T.Scene, site: PortSite, ground: Ground) {
 
 // The same additive ribbon as a wingtip. A short column of hot air follows
 // the tiled belly on entry and the exhaust on ascent. A late join needs no
-// flight history. On these high, vertical legs the wake is straight.
+// flight history. Sample the same trajectory backwards for a curved entry.
 function wake(scene: T.Scene, port: T.Group, site: PortSite) {
   const batch = new RibbonBatch(12, undefined, true, 1, { facing: true })
   batch.fadeIn.value = 0
@@ -103,21 +103,28 @@ function wake(scene: T.Scene, port: T.Group, site: PortSite) {
   const hot = new T.Color(5.2, 2.25, .85)
   return {
     root,
-    draw(i: Tower, f: Flight) {
+    draw(i: Tower, f: Flight, clock: number) {
       const entering = f.age < 0
       const heat = f.present ? Math.min(1, (f.y - 95) / 145, (1750 - f.y) / 650) : 0
       if (heat <= 0 || (!entering && f.age < 300)) return 0
       const mount = site.mounts[i]
       root.visible = true
       batch.clear()
-      a.set(mount.x, mount.y + f.y, mount.z + f.z + (entering ? 25 * Math.sin(f.pitch) : 0))
+      a.set(mount.x+f.x, mount.y + f.y, mount.z + f.z)
         .applyQuaternion(port.quaternion).add(port.position)
       const stride = Math.min(26, 6 + f.y * .027) * (entering ? 1 : -1)
       const width = entering ? 19 : 12
+      const original=entering && site.entry ? flightAt(clock,i,site) : f
       for (let j = 0; j < batch.capacity; j++) {
         const head = 1 - j / batch.capacity, tail = 1 - (j + 1) / batch.capacity
-        b.copy(a)
-        b.y += stride
+        if (entering && site.entry) {
+          const prev=flightAt(clock-(j+1)*.32,i,site)
+          b.set(mount.x+prev.x+f.x-original.x,mount.y+prev.y,mount.z+prev.z+f.z-original.z)
+            .applyQuaternion(port.quaternion).add(port.position)
+        } else {
+          b.copy(a)
+          b.y += stride
+        }
         batch.trail(a, 0, heat * head ** 2, b, heat * tail ** 2, width, 1, hot)
         a.copy(b)
       }
@@ -184,10 +191,10 @@ export function landingEffects(scene: T.Scene, port: T.Group, shuttle: T.Group, 
       dust.clock.value = elapsed
       for (const i of towers) {
         const f = flights[i], p = site.mounts[i], jet = heavy[i]
-        const heat = trail.draw(i, f)
+        const heat = trail.draw(i, f, clock)
         jet.fire(f.present ? Math.max(f.thrust, .4 * heat) : 0, f.y)
-        jet.root.position.set(p.x, p.y + f.y, p.z + f.z)
-        jet.root.rotation.x = f.pitch
+        jet.root.position.set(p.x + f.x, p.y + f.y, p.z + f.z)
+        jet.root.rotation.set(f.pitch,f.yaw,0,'YXZ')
         const strength = f.thrust * Math.max(0, 1 - f.y / 46)
         glow.pools[i].visible = strength > .01 && distance < 340
         if (glow.pools[i].visible) glow.gain.value = strength * 5.2

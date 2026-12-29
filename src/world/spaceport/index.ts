@@ -15,7 +15,7 @@ import type { HeightSampler } from '../terrain/sampler'
 import type { AlienSkyMesh } from '../sky/AlienSkyMesh'
 import type { SitePoint } from './schedule'
 import { PAD_Y, townLandingPad } from './shuttle'
-import { canonical, portSite, type PortSite } from './site'
+import { canonical, canyonCrossing, portSite, type PortSite } from './site'
 import { buildWatch } from './watch'
 
 export { portSite, type PortSite } from './site'
@@ -47,18 +47,21 @@ export function createSpaceport(game: Pick<Game, 'camera' | 'scene' | 'world'>, 
   const view = new T.Frustum(), clip = new T.Matrix4(), corridor = new T.Box3()
   const eye = camera.position, sphere = new T.Sphere(new T.Vector3(), 9)
   const time = () => portTime(now(), seed)
-  // Every coordinate on a leg is monotone. A sphere spanning the one-second
-  // box covers every sub-frame, including turns at the ends of a crossing.
+  // Bound each second of flight, including the curve across the canyon.
   // Prepare the bounds once so an invisible route needs no pose evaluation.
   const sound = prepareSound(), { ship, hopper } = sound.state
   const mounts = site.mounts.map(p => canonical(site, p))
+  const c=Math.cos(site.yaw), s=Math.sin(site.yaw)
   const bounds = Array.from({ length: PERIOD }, (_, second) => {
     const a = hopperAt(second, site), b = hopperAt(second + 1, site)
     const centre = canonical(site, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2 })
+    // The return switches to a different wrapped town image while parked.
+    if (a.parked && b.parked) Object.assign(centre,canonical(site,a))
     return {
       ...centre, leg: hopperLeg(second, site).t,
       ages: [sinceCatch(second, 0), sinceCatch(second, 1)],
-      radius: 9 + .5 * Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z),
+      radius: a.parked && b.parked ? 9 : 9 + .5 * Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)
+        + (site.crossing && hopperLeg(second,site).a===site.town ? 22 : 0),
     }
   })
   function fixedUpdate() {
@@ -86,16 +89,32 @@ export function createSpaceport(game: Pick<Game, 'camera' | 'scene' | 'world'>, 
     corridor.min.set(x - 126, origin.y - 5, z - 126)
     corridor.max.set(x + 126, origin.y + 4000, z + 126)
     port.visible = corridor.distanceToPoint(eye) <= reach && view.intersectsBox(corridor)
+    // A descending ship can be in front of the camera with the towers
+    // behind it. Follow its own nearest image until it joins the mount.
+    const inbound=site.entry ? q.ages.findIndex(age=>age+fraction < -13) : -1
     effects.hide()
-    if (port.visible) {
+    if (port.visible || inbound>=0) {
       port.position.set(x, origin.y, z)
-      const ships = [flightAt(clock, 0), flightAt(clock, 1)]
+      const ships = [flightAt(clock, 0, site), flightAt(clock, 1, site)]
+      if (inbound>=0) {
+        const f=ships[inbound], mount=site.mounts[inbound]
+        const a=mount.x+f.x, b=mount.z+f.z
+        const px=x+c*a+s*b, pz=z-s*a+c*b
+        const dx=nearestImage(px,eye.x,size)-px, dz=nearestImage(pz,eye.z,size)-pz
+        f.x+=c*dx-s*dz
+        f.z+=s*dx+c*dz
+        sphere.center.set(px+dx,origin.y+f.y,pz+dz)
+        sphere.radius=180
+        port.visible ||= eye.distanceTo(sphere.center)<=reach+sphere.radius && view.intersectsSphere(sphere)
+      }
+      if (port.visible) {
       const sun = daylight()
       const metres = eye.distanceTo(port.position)
       effects.ships(clock, ships, metres)
       levels.show(0, metres * lodViewFactor(camera.fov), dt)
       for (const w of watches) if (w.root.visible) w.fly(ships, sun)
       if (watches[2].root.visible) writeArms()
+      }
     }
 
     sphere.radius = q.radius
@@ -156,6 +175,7 @@ export function makeSpaceport({ game, ground, plan }: {
       site.cruiseY = Math.max(site.cruiseY, height(pad.x + dx * i / n, pad.z + dz * i / n) + 65)
     }
   }
+  canyonCrossing(site,ground)
   const light = new T.Vector3()
   let sky: AlienSkyMesh | undefined
   function daylight() {

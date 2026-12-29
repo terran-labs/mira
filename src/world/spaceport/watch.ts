@@ -26,6 +26,8 @@ export function buildWatch(site: PortSite, detail: Detail, ground: Ground) {
       for (const i of towers) {
         rigs[i].ship.visible = ships[i].present
         rigs[i].applyPose(ships[i], daylight)
+        rigs[i].ship.position.x=ships[i].x
+        rigs[i].ship.rotation.set(ships[i].pitch,ships[i].yaw,0,'YXZ')
       }
     },
     cross(p: Hopper) {

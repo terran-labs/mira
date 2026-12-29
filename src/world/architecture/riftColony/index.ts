@@ -11,6 +11,7 @@ import {
 } from '../meshBuilder'
 import { gardenMaterial, startGardenPaint } from './alder'
 import { surveyPlots } from './plots'
+import type { Beacon } from '../../riftTraffic/skyline'
 import { townGeometrySteps, type Detail } from './masses'
 import { paintColony, type ColonyGeometry } from './paint'
 import { colonyRoads, localGround, roadSampler, routesFromPaths, type TownSite } from './roads'
@@ -20,7 +21,7 @@ export { townRoutes } from './roads'
 interface Site {
   game: Pick<Game, 'scene' | 'camera' | 'world'>
   ground: HeightSampler
-  plan: { town: TownSite }
+  plan: { town: TownSite; beacon?: Beacon }
   materials: { solid: MeshStandardNodeMaterial; glass: MeshStandardNodeMaterial }
 }
 
@@ -64,7 +65,7 @@ export async function makeTown(site: Site, cancelled = () => false) {
     for (const detail of ['near','middle','far'] as const) {
       await nextFrame()
       if (cancelled()) return
-      const built = await assemble(townGeometrySteps(terrain,plots,detail,run,detail==='near',pieces),cancelled)
+      const built = await assemble(townGeometrySteps(terrain,plots,detail,run,detail==='near',pieces,site.plan.beacon),cancelled)
       if (!built) return
       if (detail==='near') near = built
       if (built.garden) buffers.push(built.garden)

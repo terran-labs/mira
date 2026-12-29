@@ -2,6 +2,29 @@
 import { expect, it } from 'vitest'
 import { flightAt, hopperAt, parkedHeight, portTime, type FlightSite } from './schedule'
 import { CATCH, STAND } from './flight'
+import { canonical, portSite } from './site'
+import { wrapDelta } from '../../../shared/wrap'
+
+it('takes the canyon turn across the seam without moving the parked shuttle or the catch', () => {
+  const route=portSite({x:0,y:0,z:0},0,2048,{x:0,y:0,z:750},130)
+  route.crossing={town:{...route.town,z:750-2048},gate:{x:260,y:180,z:-600},tangent:{x:140,y:0,z:0}}
+  route.entry={x:290,y:260,z:-640}
+  for (const catchTime of [180,390]) {
+    const tower=catchTime===180?1:0
+    const begin=catchTime===180?124:304
+    const before=canonical(route,hopperAt(begin-.01,route))
+    const after=canonical(route,hopperAt(begin,route))
+    expect(wrapDelta(before.z,after.z,route.size)).toBeCloseTo(0)
+    expect(hopperAt(begin+14,route)).toMatchObject(route.crossing.gate)
+    expect(hopperAt(begin+28,route)).toMatchObject(route.pads[tower])
+    expect(flightAt(catchTime,tower,route)).toEqual(flightAt(catchTime,tower))
+    for(const age of [-36,-13]){
+      const a=flightAt(catchTime+age-.000001,tower,route)
+      const b=flightAt(catchTime+age+.000001,tower,route)
+      expect(Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z)).toBeLessThan(.001)
+    }
+  }
+})
 
 const site: FlightSite = {
   mounts: [{ x: -28, y: 0, z: 0 }, { x: 28, y: 0, z: 0 }],
