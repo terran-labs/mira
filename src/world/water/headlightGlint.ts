@@ -29,10 +29,7 @@ type DirectInput = any
 export interface WaterLightingOptions {
   /** World-space analytical LEAN directional-sun specular radiance (#1431). */
   leanSunSpec?: THREE.Node<'vec3'>
-  /** Runtime switch uniform (1 = LEAN active, 0 = legacy GGX + sunPath fallback). */
-  leanActive?: THREE.Node<'float'>
   /**
-   * Un-tilted surface normal, tilted reflection normal, and unit view direction in world space.
    * Restores un-tilted grazing Fresnel on `indirectSpecular` after EnvironmentNode samples the sky
    * along the tilted visible-facet reflection direction (matching Noniv/web-ocean's decoupled nV/nF).
    */
@@ -44,21 +41,19 @@ const sharedGlint = uniform(waterHeadlightGlint.value).setGroup(renderGroup).onR
 /** The standard physical lighting, with spot lights reduced to their reflection and directional sun unified with LEAN specular. */
 export class WaterLightingModel extends THREE.PhysicalLightingModel {
   private readonly leanSunSpec?: THREE.Node<'vec3'>
-  private readonly leanActive?: THREE.Node<'float'>
   private readonly fresnelComp?: THREE.Node<'float'>
 
   constructor(options?: WaterLightingOptions) {
     super()
     this.leanSunSpec = options?.leanSunSpec
-    this.leanActive = options?.leanActive
     this.fresnelComp = options?.fresnelComp
   }
 
   override indirect(builder: THREE.NodeBuilder): void {
     super.indirect(builder)
-    if (this.fresnelComp && this.leanActive) {
+    if (this.fresnelComp) {
       const { indirectSpecular } = (builder.context as { reflectedLight: { indirectSpecular: DirectInput } }).reflectedLight
-      If(this.leanActive.greaterThan(0.5).and(faceDirection.greaterThan(0)), () => {
+      If(faceDirection.greaterThan(0), () => {
         indirectSpecular.mulAssign(this.fresnelComp!)
       })
     }
@@ -88,7 +83,7 @@ export class WaterLightingModel extends THREE.PhysicalLightingModel {
       })
       return
     }
-    if (this.leanSunSpec && this.leanActive && input.lightNode?.light?.isDirectionalLight === true) {
+    if (this.leanSunSpec && input.lightNode?.light?.isDirectionalLight === true) {
       // Preserve Three.js PhysicalLightingModel glTF fresnel_mix direct diffuse, while replacing
       // isotropic GGX directional-sun specular with unified analytical LEAN specular (no double-counting).
       const dotNL = normalView.dot(input.lightDirection).clamp()
@@ -99,19 +94,7 @@ export class WaterLightingModel extends THREE.PhysicalLightingModel {
       const diffuseContribution = diffuseColor.rgb.mul(metalness.oneMinus())
       const diffuseBRDF = BRDF_Lambert({ diffuseColor: diffuseContribution }) as DirectInput
       input.reflectedLight.directDiffuse.addAssign(irradiance.mul(diffuseBRDF).mul(F.oneMinus()))
-      If(this.leanActive.greaterThan(0.5), () => {
-        input.reflectedLight.directSpecular.addAssign(this.leanSunSpec!)
-      }).Else(() => {
-        const specularBRDF = BRDF_GGX({
-          lightDirection: input.lightDirection,
-          f0: specularColorBlended,
-          f90: specularF90,
-          roughness,
-        }) as DirectInput
-        input.reflectedLight.directSpecular.addAssign(
-          irradiance.mul(specularBRDF).mul((this as unknown as { multiScatteringCompensation: DirectInput }).multiScatteringCompensation),
-        )
-      })
+      input.reflectedLight.directSpecular.addAssign(this.leanSunSpec)
       return
     }
     super.direct(input, builder)

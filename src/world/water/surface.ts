@@ -58,9 +58,10 @@ import { waterLakeStreaks, waterOpticalLook, weatherCloudShadows } from '../../.
 import { cutCockpit } from './vehicleCutout'
 import { songLight } from '../creatures/seaFauna/songRings'
 import { useWaterLighting, WaterLightingModel, type WaterLightingOptions } from './headlightGlint'
+import { flashSwitches } from '../../core/flashSwitches'
 import {
   LEAN_SOLAR_VARIANCE, LEAN_UNRES_FAR, LEAN_UNRES_NEAR, LEAN_WAVE_COV_SCALE, leanReflectionNormal, leanSunSpecular,
-  rotateWindCov, slopeAaCovariance, waterLeanActive, windFoamStreakCoord,
+  rotateWindCov, slopeAaCovariance, windFoamStreakCoord,
 } from './leanGlitter'
 import { daylightAt } from '../sky/terminatorNodes'
 import { caveSkyAccess } from '../terrain/caves/skyAccessNodes'
@@ -790,6 +791,7 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
   // Keep separate bindings but identical shader text for the sea and its rivers.
   // The uniform below limits the song to the ocean.
   const mode = variant === 'singing-sea' ? 'sea' : variant === 'singing-river' ? 'river' : variant
+  const leanOn = !flashSwitches.waterLean0
   // The level, waves and shoaling are one body's, the same for every mesh and pass that draws
   // it, and update() writes them once a frame. In the shared render group they are uploaded once
   // per pass; in the default per-object group every water mesh re-uploaded its own copy of the
@@ -1619,8 +1621,8 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
   const unresFloor = float(LEAN_UNRES_NEAR).add(smoothstep(30, 500, dist).mul(LEAN_UNRES_FAR))
     .mul(calm ? float(0.25).add(lakeGust.mul(0.75)) : float(0.35).add(seaWindStrength.mul(0.65))).toVar()
   const waveCov = cov.mul(LEAN_WAVE_COV_SCALE).add(slopeAaCov).add(vec3(unresFloor, unresFloor, 0)).toVar()
-  const reflectTiltStrength = calm ? float(0) : detailShare.mul(waterLeanActive).mul(select(faceDirection.greaterThan(0), float(1), float(0)))
-  const tiltedNormal = leanReflectionNormal(surfaceNormal, toEye, waveCov, reflectTiltStrength).toVar()
+  const reflectTiltStrength = (!leanOn || calm) ? float(0) : detailShare.mul(select(faceDirection.greaterThan(0), float(1), float(0)))
+  const tiltedNormal = (!leanOn || calm) ? surfaceNormal : leanReflectionNormal(surfaceNormal, toEye, waveCov, reflectTiltStrength).toVar()
   // Decouple tilted reflection direction from grazing Fresnel (matching Noniv/web-ocean nV vs nF):
   // tilting material.normalNode lifts the sky reflection ray cleanly above the horizon, while
   // fresnelComp restores the exact un-tilted dielectric Fresnel reflectance on indirectSpecular.
@@ -1744,12 +1746,10 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
           const rough = hermite(ampTotal.mul(2), 0.45, 1 / 1.55).mul(windCap)
           const steepness = slopeSq.sqrt()
           const capBreakup = hermite(breakup, capParams.z, capParams.w).toVar()
-          if (!calm) {
+          if (!calm && leanOn) {
             // Phase 1C (#1431): elongate open-sea wind whitecaps into downwind Langmuir streaks.
-            If(waterLeanActive.greaterThan(0.5), () => {
-              const streakN = waterNoise3DFn(windFoamStreakCoord(p.xz, vec2(seaWindDir.x, seaWindDir.y), seaSeedOffset, seaDrift.mul(0.35))).mul(0.5).add(0.5).clamp(0, 1)
-              capBreakup.mulAssign(float(0.45).add(streakN.mul(0.75)))
-            })
+            const streakN = waterNoise3DFn(windFoamStreakCoord(p.xz, vec2(seaWindDir.x, seaWindDir.y), seaSeedOffset, seaDrift.mul(0.35))).mul(0.5).add(0.5).clamp(0, 1)
+            capBreakup.mulAssign(float(0.45).add(streakN.mul(0.75)))
           }
           const gustBoost = float(0.6).add(gustBandsAt(p.xz).mul(0.4))
           sFoam.assign(max(sFoam, capCrest.mul(max(rough, hermite(steepness, 0.11, 1 / 0.11).mul(windCap))).mul(capBreakup).mul(gustBoost).mul(visual.min(1.2))))
@@ -1782,7 +1782,7 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
     // whitecap reduction would apply a second attenuation to even a hull wake.
     if (foamInGraph && localFoam) {
       const lace = () => waterNoise3DFn(vec3(p.x.mul(4.2), p.z.mul(4.2), time.mul(.62)))
-      const streak = calm ? undefined : () => waterNoise3DFn(windFoamStreakCoord(p.xz, vec2(seaWindDir.x, seaWindDir.y), seaSeedOffset, seaDrift.mul(0.4)))
+      const streak = (!leanOn || calm) ? undefined : () => waterNoise3DFn(windFoamStreakCoord(p.xz, vec2(seaWindDir.x, seaWindDir.y), seaSeedOffset, seaDrift.mul(0.4)))
       outFoam.assign(max(outFoam, localFoam.foam(p.xz, lace, streak).mul(shoreFoam.min(1).sqrt())))
     }
     return vec4(outClear, outFoam, outRiverFade, outMargin)
@@ -1922,13 +1922,13 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
     If(faceDirection.greaterThan(0), () => { out.assign(vec3(above).mul(landLit.oneMinus().mul(LAND_SHADE_SEA - 1).add(1)).mul(float(1).sub(float(1).sub(waterCloudLit).mul(WATER_BODY_SUN)))) })
     return out
   })()
-  // Legacy sun-path glow: active only when `?waterLean=0` falls back to pre-LEAN shading.
+  // Legacy sun-path glow: compiled only when `?waterLean=0` selects pre-LEAN fallback.
   // When LEAN is active (default), sun specular is unified inside WaterLightingModel.direct()
   // with zero double-counting and zero 3D Simplex noise calls (`gWave1`, `gWave2`).
-  const sunPathGlow = Fn((_: unknown[], builder: N) => {
+  const sunPathGlow = leanOn ? vec3(0) : Fn((_: unknown[], builder: N) => {
     const out = vec3(0).toVar()
     // sunDir is already unit-length on CPU; also skip underwater back-face pixels completely.
-    If(waterLeanActive.lessThan(0.5).and(faceDirection.greaterThan(0)).and(sunDir.y.greaterThan(0.001)).and(sunPathStrength.greaterThan(0.001)).and(glitter.greaterThan(0.001)), () => {
+    If(faceDirection.greaterThan(0).and(sunDir.y.greaterThan(0.001)).and(sunPathStrength.greaterThan(0.001)).and(glitter.greaterThan(0.001)), () => {
       const viewDir = toCam.mul(invDist).toVar()
       const hRaw = sunDir.add(viewDir).add(vec3(0, 1e-4, 0)).toVar()
       const vhX = viewDir.x.add(1e-4).toVar(), vhZ = viewDir.z.add(1e-5).toVar()
@@ -2044,7 +2044,9 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
     })
     return out
   })()
-  const lightingOptions: WaterLightingOptions = { leanSunSpec, leanActive: waterLeanActive, fresnelComp: calm ? undefined : fresnelComp }
+  const lightingOptions: WaterLightingOptions = leanOn
+    ? { leanSunSpec, fresnelComp: calm ? undefined : fresnelComp }
+    : {}
   useWaterLighting(material, lightingOptions)
   if (calm && glacialGravel) {
     const cosine = lakeNormal.dot(toEye).clamp(0, 1).toVar()

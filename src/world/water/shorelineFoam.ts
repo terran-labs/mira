@@ -9,7 +9,6 @@ import type { WaterBed } from './bed'
 import type { CanopyWorld } from './canopyBed'
 import { currentSeaDetailSnapshot } from './seaDetail'
 import { waterTime } from './seaWaves'
-import { waterLeanActive } from './leanGlitter'
 
 export const waterShoreFoamTile = defineParam({
   id: 'water.shoreFoamTile', label: 'Local breaking foam', group: 'Water', scope: 'client',
@@ -344,11 +343,9 @@ export function createShoreFoam(level: { readonly value: number } | null) {
             if (streak) {
               // Phase 1C (#1431): keep fresh dense breakers solid while breaking aged advected
               // foam trails into downwind Langmuir streaks. Zero cost when data.x <= 0.01.
-              If(waterLeanActive.greaterThan(0.5), () => {
-                const freshK = smoothstep(0.42, 0.82, data.x)
-                const streakBand = float(0.35).add(streak().mul(0.5).add(0.5).clamp(0, 1).mul(0.65))
-                mask.mulAssign(mix(streakBand, float(1), freshK))
-              })
+              const freshK = smoothstep(0.42, 0.82, data.x)
+              const streakBand = float(0.35).add(streak().mul(0.5).add(0.5).clamp(0, 1).mul(0.65))
+              mask.mulAssign(mix(streakBand, float(1), freshK))
             }
             const wet = smoothstep(.49, .54, data.y)
             result.assign(mask.mul(wet).mul(smoothstep(24, 32, edge).oneMinus()))
