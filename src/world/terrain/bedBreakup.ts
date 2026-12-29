@@ -99,7 +99,7 @@ export const JOINT_PIXELS = { cut: 0.064, dark: 0.107, gone: 0.32 } as const
  * instead); how deep it is, metres, and the spans over which its depth leaves
  * (later than this its lower wall is a pixel wide, turns from one pixel to the next, and hangs as a row of pale dots); and how far down its walls the beds still show.
  */
-export const FAULT_CRACK = { dark: 0.72, shade: 0.9, seenFrom: 0.13, seenGone: 0.4, deep: 0, deepFrom: 0.02, deepGone: 0.08, bedsTo: 0.12, bedsGone: 0.5 } as const
+export const FAULT_CRACK = { dark: 0.72, shade: 0.9, seenFrom: 0.13, seenGone: 0.4, deep: 0.55, deepFrom: 0.02, deepGone: 0.08, bedsTo: 0.12, bedsGone: 0.5 } as const
 
 /**
  * The worlds whose ground has been looked at with broken beds and signed off (terrain.look): where the near beds are

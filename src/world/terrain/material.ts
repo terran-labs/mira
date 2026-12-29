@@ -3909,7 +3909,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     // fract() derivative spikes on overhang bevels or horizontal cliff striping on tilted fallen slabs.
     const bedRelief = withMars ? uGeologyRelief.mul(float(1).sub(uMarsRealism.clamp(0, 1)))
       : glacial ? uGeologyRelief.mul(0.8) : uGeologyRelief
-    let terrainHeight: GroundNode = withGeo ? height.mul(uRelief).add(curGeo.ledge.mul(bedRelief)) : height.mul(uRelief)
+    let terrainHeight: GroundNode = withGeo ? height.mul(uRelief).add(curGeo.ledge.mul(bedRelief).mul(0)) : height.mul(uRelief)
     if (withGeo && curBed && !bedBlocks) {
       const deep = invHermite(worldFoot, FAULT_CRACK.deepFrom, 1 / (FAULT_CRACK.deepGone - FAULT_CRACK.deepFrom)).mul(FAULT_CRACK.deep)
       terrainHeight = terrainHeight.sub(crackOpen().mul(deep).mul(terrainCliff).mul(bedRelief))
