@@ -42,7 +42,9 @@ import { ICE_WAVE_BLEND } from '../terrain/alpineIce'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import type { WaterMode, WaterSurface, WaveSource } from './surface'
 import { calmLakeOptics, clearLakeOptics } from './calmOptics'
-import { MOBILE_CAPILLARY_OCTAVES, MOBILE_CAPILLARY_REACH, capillarySlope, mobileOceanSlope, waterCapillary } from './capillary'
+import {
+  MOBILE_CAPILLARY_MAX_FOOTPRINT, MOBILE_CAPILLARY_OCTAVES, capillarySlope, mobileOceanSlope, waterCapillary,
+} from './capillary'
 import { createCanopyBed } from './canopyBed'
 import { undersideLighting, undersideRippleSlope, undersideShade } from './underside'
 import { caveSkyAccess } from '../terrain/caves/skyAccessNodes'
@@ -603,7 +605,7 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
           }
         })
         // Break up the reflection, Fresnel and sun together before computing their slope derivatives (#1584).
-        if (!calm && !lead) If(uIsSea.and(frontFacing).and(footprint.lessThan(MOBILE_CAPILLARY_REACH)), () => {
+        if (!calm && !lead) If(uIsSea.and(frontFacing).and(footprint.lessThan(MOBILE_CAPILLARY_MAX_FOOTPRINT)), () => {
           windSlope.addAssign(mobileOceanSlope(along, across, seaNoiseTime, sharedNoise, invFootprint, capillaryGainU))
         })
         sx.addAssign(windSlope.x.mul(seaWindDir.x).sub(windSlope.y.mul(seaWindDir.y)).mul(detailShare))
@@ -744,8 +746,7 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
         lakeRipple.x.mul(seaWindDir.x).sub(lakeRipple.y.mul(seaWindDir.y)),
         lakeRipple.x.mul(seaWindDir.y).add(lakeRipple.y.mul(seaWindDir.x)),
       ) : zeroVec2
-      // One capillary octave (capillary.ts, #762 pass 2) breaks the calm lake's reflection into
-      // horizontal streaks on phones too.
+      // Two gentle ripples break the calm lake's reflection into streaks on phones (#762).
       const capillary = calm ? capillarySlope(p.xz, vec2(seaWindDir.x, seaWindDir.y), seaNoiseTime, footprint, float(1),
         capillaryGainU, MOBILE_CAPILLARY_OCTAVES) : zeroVec2
       const lakeNormal = calm ? calm.reflectionNormal(upNormal, depth, lakeGust, lakeSlope.add(capillary)) : upNormal

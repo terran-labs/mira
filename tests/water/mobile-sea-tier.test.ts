@@ -12,7 +12,7 @@ import { apronGeometry, createLeadWater } from '../../src/world/terrain/volcanic
 import { buildBedTexture, createWaterSurface } from '../../src/world/water/surface'
 import { openWaterLight, submergedColour, submergedContrast, Underwater } from '../../src/world/water/underwater'
 import { underwaterLook, waterTransmission } from '../../src/world/water/waterEffectsMath'
-import { MOBILE_CAPILLARY_REACH, mobileOceanSlope } from '../../src/world/water/capillary'
+import { MOBILE_CAPILLARY_MAX_FOOTPRINT, mobileOceanSlope } from '../../src/world/water/capillary'
 import { runShader, sumOf } from '../lib/shaderSum'
 import { heightFog, weatherFog } from '../../src/world/weather/fog'
 import { shaderScopeErrors } from '../lib/shaderScope'
@@ -55,10 +55,10 @@ function buildWithFog(
 it('resolves mobile ocean facets near the eye and fades them before the distant branch skips them (#1584)', () => {
   const slope = (x: number, footprint: number, gain = 1) => runShader(() =>
     mobileOceanSlope(float(x), float(0), float(0), float(0), float(1 / footprint), float(gain)))
-  const near = MOBILE_CAPILLARY_REACH / 20
+  const near = MOBILE_CAPILLARY_MAX_FOOTPRINT / 20
   expect(slope(0, near)).not.toEqual(slope(near, near))
   for (const x of [0, 1, 100]) {
-    for (const value of [...slope(x, near, 0), ...slope(x, MOBILE_CAPILLARY_REACH)]) expect(value).toBeCloseTo(0, 7)
+    for (const value of [...slope(x, near, 0), ...slope(x, MOBILE_CAPILLARY_MAX_FOOTPRINT)]) expect(value).toBeCloseTo(0, 7)
   }
 })
 
