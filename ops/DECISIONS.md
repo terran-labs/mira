@@ -2,6 +2,14 @@
 
 One entry per owner decision: date, what was decided, why, and what it changes.
 
+## Monday 28 December 2026 (about 2:02 PM PST): four of the seven new animals may go to production (`#1065`)
+
+**Decided** by the owner on question card `ec6a200a`, "Which of the seven new animals may go to production?": "Black bears, Walruses, Monk seals, Flamingos". The owner accepted the animals lead's recommendation.
+
+**Why.** Golden trout, glow shrimp and archerfish are still hard to make out from their own links (`#1516`), so they were not proposed for a yes yet.
+
+**What it changes.** Black bears, walruses, monk seals and flamingos are approved by name for production. Golden trout, glow shrimp and archerfish stay on the beta until `#1516` is repaired, the owner has seen new pictures and has approved each by name. A beta that holds an animal without that approval is not promoted to production. This decision approves no production release.
+
 ## Monday 28 December 2026 at 5:05 AM PST. Hidden async shader warm-ups (#1130, #1477)
 
 **Decided** by the owner on question card `0e324a7c`. After reveal, allow async shader
