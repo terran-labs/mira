@@ -137,6 +137,16 @@ export function defineParam<T extends ParamValue>(def: ParamDef<T>): Param<T> {
   return param
 }
 
+export const waterRippleIsotropic = defineParam<boolean>({
+  id: 'water.rippleIsotropic', label: 'Round splash waves', group: 'Water', scope: 'client', default: false,
+})
+export const waterMeniscus = defineParam({
+  id: 'water.meniscus', label: 'Contact and spray highlights', group: 'Water', scope: 'client', default: 0, min: 0, max: 2, step: .05,
+})
+export const waterSplashSheets = defineParam<boolean>({
+  id: 'water.splashSheets', label: 'Vehicle splash curtains and tyre flicks', group: 'Water', scope: 'client', default: false,
+})
+
 export const voiceVolume = defineParam<number>({
   id: 'audio.voice', label: 'Voice volume', group: 'Audio', scope: 'client',
   default: 0.85, min: 0, max: 1, step: 0.01,
@@ -357,6 +367,11 @@ export const thermalClimb = defineParam<number>({
   default: 5, min: 1, max: 8, step: 0.1,
 })
 
+export const waterWakeCaustics = defineParam<number>({
+  id: 'water.wakeCaustics', label: 'Wake and splash caustics', group: 'Water', scope: 'client',
+  default: 0, min: 0, max: 1, step: 1,
+})
+
 /** Altitude of the lava or sea surface in metres. */
 export const worldLavaAltitude = defineParam({
   id: 'world.lavaAltitude', label: 'Sea level (m)', group: 'World', scope: 'world',
@@ -367,6 +382,15 @@ const snowFinish = { group: 'Terrain', scope: 'client', default: 1, min: 0, max:
 export const snowRidges = defineParam({ ...snowFinish, id: 'terrain.snowRidges', label: 'Snow ridge relief' })
 export const snowGlaze = defineParam({ ...snowFinish, id: 'terrain.snowGlaze', label: 'Snow glaze in hollows' })
 export const snowGlints = defineParam({ ...snowFinish, id: 'terrain.snowGlints', label: 'Snow crystal glints' })
+/**
+ * Sun-driven microfacet snow glints (#1473): 1 evaluates seeded crystal facets against the sun
+ * half-vector inside direct lighting so crystals flash with sun motion and vanish in shadows;
+ * 0 keeps the earlier view-only glints. A quality level sets it (src/core/quality.ts).
+ */
+export const snowSunGlints = defineParam({
+  id: 'terrain.snowSunGlints', label: 'Sunlit snow crystal glints', group: 'Terrain', scope: 'client',
+  default: 1, min: 0, max: 1, step: 1,
+})
 
 /** Shared terrain seed. A world is a seed plus a parameter set. */
 export const worldSeed = defineParam({

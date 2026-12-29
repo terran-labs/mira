@@ -19,7 +19,7 @@ import { sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { isVolcanoChamber } from '../../src/world/terrain/caves/cavernShape'
-import { FIND_FAMILIES_PLACED, FIND_SPACING, buildFindGeometry, findCount, planCaveFinds } from '../../src/world/terrain/caves/caveFinds'
+import { FIND_FAMILIES_PLACED, FIND_SPACING, buildFindGeometry, caveFindsSteps, findCount, planCaveFinds } from '../../src/world/terrain/caves/caveFinds'
 
 function world(planet: string, seed: number): TerrainData {
   applyPlanet(planet, seed, { nameSeed: 1 })
@@ -76,9 +76,13 @@ describe('cave light comes from something visible; finds are few and varied (#72
     for (const [planet, seed] of [['alpine', 373048], ['volcanic', 3], ['desert', 1], ['archipelago', 7], ['moon', 1]] as const) {
       const data = world(planet, seed)
       for (const c of (data.caverns ?? []).filter(c => c.hasCrystals)) {
-        const finds = planCaveFinds(data, c, buildCavernVolume(data, c, 1))
+        const volume = buildCavernVolume(data, c, 1), finds = planCaveFinds(data, c, volume)
         const label = `${planet} ${seed} ${c.kind ?? c.archetype}`
         expect(finds.length, `${label} count`).toBeLessThanOrEqual(findCount(c))
+        // A driver on the way waits for one of them a frame, never for all.
+        let pieces = 0
+        for (const _ of caveFindsSteps(data, c, volume)) pieces++
+        expect(pieces, `${label} a find at a time`).toBeGreaterThanOrEqual(finds.length)
         if (finds.length >= 2) expect(new Set(finds.map(f => f.family)).size, `${label} families`).toBeGreaterThanOrEqual(Math.min(2, FIND_FAMILIES_PLACED.length))
         for (const f of finds) for (const g of finds) {
           if (f !== g) expect(Math.hypot(f.x - g.x, f.y - g.y, f.z - g.z), `${label} spacing`).toBeGreaterThanOrEqual(FIND_SPACING)

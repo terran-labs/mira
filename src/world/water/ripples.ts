@@ -7,7 +7,8 @@ const vec2Hermite0 = (x: any, invSpan: number): any => {
   const u = x.mul(invSpan).clamp(0, 1).toVar()
   return u.mul(u).mul(vec2(3).sub(u.mul(2)))
 }
-import { defineParam } from '../../../shared/params'
+import { defineParam, waterRippleIsotropic } from '../../../shared/params'
+import { resolvedQualityProfile } from '../../core/quality'
 import { deferTextureDispose, stampSwappableTexture } from '../../core/textureLifecycle'
 import { DisturbanceQueue, RipplePulses, RippleSleep, snappedOrigin } from './rippleMath'
 
@@ -62,6 +63,7 @@ export class Ripples {
   private active = uniform(0)
   private wakeSheen = uniform(1).setGroup(renderGroup).onRenderUpdate(()=>waterWakeLook.value === 1 ? .018 : 1)
   private stepWave = uniform(0)
+  private isotropic = uniform(0)
   private coeff = uniform(0.01)
   private keep = uniform(.992)
   private lastPersistence = -1
@@ -231,6 +233,7 @@ export class Ripples {
     // render into targets[0] while sampling it.
     this.source.value=this.targets[0].texture;this.index=0
     const material=new T.MeshBasicNodeMaterial()
+    const desktop = resolvedQualityProfile() === 'desktop'
     material.fragmentNode=Fn(()=>{
       const uvCur=uv().toVar()
       const p=uvCur.add(this.shift).toVar(), d=1/this.cells
@@ -241,7 +244,14 @@ export class Ripples {
         const state=this.source.sample(p).level(float(0)).toVar(), h=state.rb, previous=state.ga
         If(this.stepWave.greaterThan(0),()=>{
           const sample=(offset:any)=>this.source.sample(p.add(offset)).level(float(0)).rb
-          const lap=sample(vec2(d,0)).add(sample(vec2(-d,0))).add(sample(vec2(0,d))).add(sample(vec2(0,-d))).sub(h.mul(4))
+          const sides=sample(vec2(d,0)).add(sample(vec2(-d,0))).add(sample(vec2(0,d))).add(sample(vec2(0,-d)))
+          const axial=sides.sub(h.mul(4))
+          const lap=desktop ? axial.toVar() : axial
+          // Mehrstellen on both wave fields. Only a live desktop wave step can read the diagonals.
+          if (desktop) If(this.isotropic.greaterThan(0), () => {
+            const diag=sample(vec2(d,d)).add(sample(vec2(-d,d))).add(sample(vec2(d,-d))).add(sample(vec2(-d,-d)))
+            lap.assign(sides.mul(4).add(diag).sub(h.mul(20)).mul(1/6))
+          })
           // Bounded whatever is poured in, so the field can never run away.
           baseCur.assign(h.mul(2).sub(previous).mul(this.keep).add(lap.mul(this.coeff)).clamp(-RIPPLE_HEIGHT_MAX,RIPPLE_HEIGHT_MAX))
           basePrior.assign(h)
@@ -352,10 +362,13 @@ export class Ripples {
     }
     const size=waterRippleSize.value
     const speed=waterRippleSpeed.value
-    if(speed!==this.lastSpeed||size!==this.lastSizeForCoeff){
+    const isotropic = waterRippleIsotropic.value ? 1 : 0
+    if(speed!==this.lastSpeed||size!==this.lastSizeForCoeff||isotropic!==this.isotropic.value){
+      this.isotropic.value=isotropic
       this.lastSpeed=speed;this.lastSizeForCoeff=size
       const cfl=(speed*(this.cells/120))/size
-      this.coeff.value=Math.min(.5,cfl*cfl)
+      // The coefficient is CFL squared. Keep the original axial tuning for lower presets.
+      this.coeff.value=Math.min(isotropic ? .25 : .5,cfl*cfl)
     }
     if(persistence!==this.lastPersistence){this.lastPersistence=persistence;this.keep.value=Math.exp(-1/(120*persistence))}
     if(size!==this.extent.value){
@@ -405,6 +418,14 @@ export class Ripples {
       }
     } finally {this.renderer.setRenderTarget(saved)}
   }
+  /** Borrow the latest ping-pong target. A sleeping field has no light to project. */
+  get causticSource() {
+    return {
+      texture: this.source.value, active: this.active.value > 0,
+      center: this.center.value as Readonly<T.Vector2>, extent: this.extent.value, wrap: this.tileSize.value,
+    } as const
+  }
+
   dispose(){this.source.value=EMPTY_RIPPLE_TEX;for(const t of this.targets)deferTextureDispose(t);this.targets=[];(this.quad?.material as T.Material | undefined)?.dispose();this.quad?.dispose();this.quad=null;this.coveredDiscovered=false;this.coveredConfirmed=false;this.resetField()}
 }
 

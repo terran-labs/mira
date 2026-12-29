@@ -1,6 +1,6 @@
 /** A local history of breakers. Positive distances are in the water, in metres. */
 import * as T from 'three/webgpu'
-import { abs, faceDirection, float, Fn, If, max, renderGroup, smoothstep, texture, uniform } from 'three/tsl'
+import { abs, faceDirection, float, Fn, If, max, mix, renderGroup, smoothstep, texture, uniform } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { qualityLevel } from '../../core/quality'
 import { isLandlocked } from '../terrain/settings'
@@ -322,7 +322,7 @@ export function createShoreFoam(level: { readonly value: number } | null) {
     setBed(value: WaterBed) { bed = value; coast = false; tile = undefined },
     setWorld(world: CanopyWorld) { coast = hasCoast(world.settings) },
     dispose() { map?.dispose(); tile = undefined; bed = undefined },
-    foam(at: T.Node<'vec2'>, lace: () => T.Node<'float'>) {
+    foam(at: T.Node<'vec2'>, lace: () => T.Node<'float'>, streak?: () => T.Node<'float'>) {
       if (!map) {
         const size = level ? N : 1
         map = new T.DataTexture(new Uint8Array(size * size * 2), size, size, T.RGFormat)
@@ -339,7 +339,14 @@ export function createShoreFoam(level: { readonly value: number } | null) {
           const data = sampler.sample(delta.div(SPAN).add(.5)).level(float(0)).rg.toVar()
           If(data.x.greaterThan(.01), () => {
             // Tear openings in the advancing edge. The fine noise cannot light a dry texel.
-            const mask = smoothstep(.06, .36, data.x.sub(abs(lace()).mul(.54)))
+            const mask = smoothstep(.06, .36, data.x.sub(abs(lace()).mul(.54))).toVar()
+            if (streak) {
+              // Phase 1C (#1431): keep fresh dense breakers solid while breaking aged advected
+              // foam trails into downwind Langmuir streaks. Zero cost when data.x <= 0.01.
+              const freshK = smoothstep(0.42, 0.82, data.x)
+              const streakBand = float(0.35).add(streak().mul(0.5).add(0.5).clamp(0, 1).mul(0.65))
+              mask.mulAssign(mix(streakBand, float(1), freshK))
+            }
             const wet = smoothstep(.49, .54, data.y)
             result.assign(mask.mul(wet).mul(smoothstep(24, 32, edge).oneMinus()))
           })
