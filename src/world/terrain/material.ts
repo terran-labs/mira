@@ -4054,7 +4054,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     biomeKalraith, biomeBadlands, biomeGlacial, biomeGranitic && resolvedQualityProfile() === 'mobile', bedBreakOn, bedBlocks, biomeDdgi,
     biomeLayeredPack ? 1 + TERRAIN_PBR_PACK_IDS.indexOf(biomeLayeredPack) : 0,
   ]
-  const surfaceKey = () => switches().map(Number).join('') + (includeBasalt ? ':basalt' : '') + (CRACK.old ? ':crack' : '')
+  const surfaceKey = () => switches().map(Number).join('') + (includeBasalt ? ':basalt' : '') + `:crack-${CRACK.form}`
   /** Have three look at the material again, under the key of what it is built from now. */
   const redraw = () => {
     programKey = `terrain:${surfaceKey()}${clipmap?.hasMicro?.() ? ':micro' : ''}${biomeGranitic && biomePbrRocks ? `:pbr${pbrPackVersion('alpine')}` : ''}${biomeLayeredPack ? `:${biomeLayeredPack}${pbrPackVersion(biomeLayeredPack)}` : ''}`
