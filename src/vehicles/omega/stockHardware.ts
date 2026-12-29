@@ -1,4 +1,5 @@
 import { ShapeUtils, Vector2, Vector3 } from 'three/webgpu'
+import { doorFront, doorBack } from './driverDoor'
 import { StockParts, type Point } from './stockGeometry'
 import { dIn, hermite, quarterBulge, stockSpec, xPlan } from './stockShell'
 import { CARGO_SAIL_BELT_Y, fixedRoofZ, glassX, planSweep, SCREEN_CORNER_Y, stockCrown } from './stockTrim'
@@ -404,8 +405,16 @@ function greenhouse(p: StockParts, hybrid: boolean) {
       Math.atan2(dx, dz),
       0,
     ])
+    // Close the jamb, sill and belt between the cut skins. Keep a small
+    // inset from the painted face and a clear slot for the descending pane.
+    p.rings('matte', [-.374, -.30, -.20, -.10, .03, .20, .30, .4, .45].map(height => {
+      const outer = 1.002 - dIn(height), inner = .773
+      const edge = (width: number, front: boolean): Point => [side * width,
+        front ? -doorFront(height, width) - .004 : -doorBack(width) + .004, height]
+      return [edge(inner, false), edge(outer, false), edge(outer, true), edge(inner, true)]
+    }), 36)
     if (!hybrid) {
-      for (const y of [0.05, -0.81]) p.box('paint', [0.014, 0.19, 0.034], [side * (1.025 - dIn(0.145)), y, 0.145], 0.004)
+      for (const y of [0.069, -0.81]) p.box('paint', [0.014, 0.19, 0.034], [side * (1.025 - dIn(.335)), y, .335], .004)
     }
   }
 }

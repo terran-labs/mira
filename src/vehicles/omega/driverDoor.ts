@@ -3,11 +3,19 @@ import * as T from 'three/webgpu'
 export type DoorSide = -1 | 1
 // Just outside the widest section of the skin, below the foot of the A-post.
 // The leading edge stays behind the fixed wheel flare even on the track build.
-export const HINGE_X = 1.035, HINGE_Z = -.84
+export const HINGE_X = 1.035, HINGE_Z = -.97
 const SWING = T.MathUtils.degToRad(67)
-const shell = { front: HINGE_Z, rear: .16, sill: -.405, belt: .48, inner: .755 }
+const shell = { front: HINGE_Z, rear: .16, sill: -.377, belt: .48, inner: .755 }
 // Take the armrest and pull, stopping above the fixed seat cushion.
 const lining = { front: -.55, rear: .20, sill: -.05, belt: .48, inner: .64 }
+
+// The forward jamb skirts the track pod, then turns in around the dash.
+// These planes are also the mould lines of the door's edge returns.
+const pod = (height: number) => -.675 - .72 * height
+const dash = (width: number) => -.495 - 2.1 * (width - .79)
+const rebate = (width: number) => .38 * (HINGE_X - width)
+export const doorFront = (height: number, width: number) => Math.max(shell.front, pod(height), dash(width))
+export const doorBack = (width: number) => shell.rear - rebate(width)
 
 /** The baked hull is triangle soup. Cut long faces (especially the inner tub)
  * on the actual jambs, preserving UVs, normals and paint IDs at the cuts.
@@ -52,9 +60,11 @@ export function cutFrontDoors(group: T.Group, part: 'shell' | 'lining'): void {
       (i: number) => value(i, 1) - sill,
       (i: number) => belt - value(i, 1),
       (i: number) => value(i, 2) - front,
+      (i: number) => value(i, 2) - pod(value(i, 1)),
+      (i: number) => value(i, 2) - dash(Math.abs(value(i, 0))),
       // Rebate the latch edge. The inside corner swings aft during the
       // first few degrees and needs room to pass the stationary rear door.
-      (i: number) => rear - value(i, 2) - .38 * (HINGE_X - Math.abs(value(i, 0))),
+      (i: number) => rear - value(i, 2) - rebate(Math.abs(value(i, 0))),
     ]
     const cut = (poly: number[], moving: number[]) => {
       for (const plane of jambs) {
