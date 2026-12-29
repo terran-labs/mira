@@ -71,6 +71,10 @@ export function part(ctx: Coat, pivot: T.Group, name: string, hold: Hold,
   groom?: (geometry: T.BufferGeometry, tier: Tier) => void) {
   const { root, bones } = hold
   const frame = restOf(pivot, root)
+  if (!ctx.batch) throw new Error('A bird needs the wildlife skin batch')
+  const bend = { root, frame, bones, rests: bones.map(b => restOf(b, root)) }
+  // A bird of this shape has been sculpted: this one wears its feathers and needs only the bones (#542).
+  if (ctx.batch.worn) { ctx.batch.add(pivot, glossy, [], bend); return }
   const local = { ...ctx, batch: undefined, mobile: false }
   const geometry = (tier: Tier) => {
     const s = new Sculpt(local, pivot, name, glossy)
@@ -89,7 +93,5 @@ export function part(ctx: Coat, pivot: T.Group, name: string, hold: Hold,
     g.setAttribute('skinWeight', new T.Float32BufferAttribute(weights, 4))
     return g
   }
-  if (!ctx.batch) throw new Error('A bird needs the wildlife skin batch')
-  ctx.batch.add(pivot, glossy, [geometry(0), levels > 1 ? geometry(1) : undefined, levels > 2 ? geometry(2) : undefined],
-    { root, frame, bones, rests: bones.map(b => restOf(b, root)) })
+  ctx.batch.add(pivot, glossy, [geometry(0), levels > 1 ? geometry(1) : undefined, levels > 2 ? geometry(2) : undefined], bend)
 }

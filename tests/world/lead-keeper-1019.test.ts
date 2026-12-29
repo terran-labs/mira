@@ -6,6 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { params, worldLavaAltitude } from '../../shared/params'
 import { seaLeadWidth } from '../../shared/seaLeadParams'
+import type { ArchSite } from '../../src/world/arch/contract'
 import { applyPlanet } from '../../src/world/planets'
 import { GLIDE_SECONDS, seaLevel, seaSettled, setSeaClock, snapSeaLevel } from '../../src/world/seaLevel'
 import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
@@ -42,6 +43,23 @@ describe('the leads while the sea moves', () => {
     expect(seaSettled()).toBe(true)
     expect(keeper.plan.sea).toBe(to)
     expect(keeper.lift).toBe(0)
+  })
+
+  it('leave the same solid ice under a moved arch for a driver here and one arriving', () => {
+    const site = (x: number, z: number): ArchSite => ({ pose: { p: [x, 12, z], n: [0, 0, 1], up: [0, 1, 0] }, groundY: 0, wet: false })
+    const made = { ...sharedTerrain(SEED, currentTerrainSettings()), worldArch: site(0, 0) }
+    const here = new LeadKeeper(), arriving = new LeadKeeper()
+    here.sync({ ...made, made }, 1, true)
+    const [x, z] = here.plan.caps
+    expect(leadEdgeAt(here.plan, x, z)).toBeLessThan(0)
+    // The terrain reuses the unshaped ground and writes the new site onto it.
+    made.worldArch = site(x, z)
+    const next = { ...made, made }
+    here.sync(next, 2, true)
+    arriving.sync(next, 2, true)
+    expect(leadEdgeAt(here.plan, x, z)).toBeGreaterThan(0)
+    expect(here.plan.caps).toEqual(arriving.plan.caps)
+    expect(Buffer.from(here.tops!.buffer).equals(Buffer.from(arriving.tops!.buffer))).toBe(true)
   })
 
   it('are planned at once for a new world or a new shape', () => {

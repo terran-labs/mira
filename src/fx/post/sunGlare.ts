@@ -24,14 +24,19 @@ type N = any
 
 /**
  * Post-extinction base sky radiance floor inside solar-disc occlusion (#699).
- * Direct solar-disc extinction activates smoothly above `CLOUD_SUN_TRIGGER_LO`..`CLOUD_SUN_TRIGGER_HI`
- * so ordinary daylight skies, bright horizon mist, and sunlit snow (typically 1.2..4.5 linear HDR)
- * always use exact linear `(1 - cloud.a)` with zero dark outline rings on cloud edges (#438).
+ * Direct solar-disc extinction activates smoothly above `CLOUD_SUN_TRIGGER_LO`..`CLOUD_SUN_TRIGGER_HI`,
+ * which only the sun's disc may reach. Everything else behind a cloud uses exact linear `(1 - cloud.a)`:
+ * below the start a cloud's edge gets no dark outline (#438) and a cloud before a bright horizon no
+ * grey body (#1562).
+ *
+ * Measured in the scene's light without clouds, at noon and with the sun at 15 and 5 degrees, in all ten
+ * worlds (seed 7, #1562): the sky, its haze and what stands in it reach 28.7 at most, ground and water 21.4.
+ * The disc is about 60,800, and at its dimmest there 416, through Mars's evening dust.
  */
 export const CLOUD_SUN_HDR_CEIL = 1.1
-/** Lower/upper linear HDR thresholds separating bright daylight sky from the direct solar disc (~60,800). */
-export const CLOUD_SUN_TRIGGER_LO = 6.0
-export const CLOUD_SUN_TRIGGER_HI = 12.0
+/** Lower/upper linear HDR thresholds separating the brightest sky, haze and ground from the direct solar disc (~60,800). */
+export const CLOUD_SUN_TRIGGER_LO = 60.0
+export const CLOUD_SUN_TRIGGER_HI = 120.0
 /** Cloud opacity up to which thin veils (cirrus/mid) keep linear transmittance so the sun shows softly. */
 export const CLOUD_SUN_THIN = 0.20
 /** Cumulus opacity at which direct solar-disc HDR excess is fully extinguished. */

@@ -515,6 +515,10 @@ export function buildSeabedLifeLayout(
   return drain(buildSeabedLifeLayoutSteps(data, sea, seaKind, frozen, ventsOn))
 }
 
+/** The layout of the world as it was made, which every stroke in it starts from: laid once, and kept. */
+const laidLifeSteps = (now: HeightSampler, made: TerrainData, sea: number, seaKind: number, frozen: boolean, ventsOn: boolean) =>
+  laidOnceSteps(now, `seabed ${sea} ${seaKind} ${frozen} ${ventsOn}`, () => buildSeabedLifeLayoutSteps(made, sea, seaKind, frozen, ventsOn))
+
 /** `buildSeabedLifeLayout`, a few rows of the sea at a time. */
 export function* buildSeabedLifeLayoutSteps(
   data: TerrainData, sea: number, seaKind: number, frozen: boolean, ventsOn = false,
@@ -522,7 +526,7 @@ export function* buildSeabedLifeLayoutSteps(
   const made = data.made
   if (made) {
     const now = new HeightSampler(data)
-    return standingLife(now, sea, yield* laidOnceSteps(now, `seabed ${sea} ${seaKind} ${frozen} ${ventsOn}`, () => buildSeabedLifeLayoutSteps(made, sea, seaKind, frozen, ventsOn)))
+    return standingLife(now, sea, yield* laidLifeSteps(now, made, sea, seaKind, frozen, ventsOn))
   }
   const cobbles: SeabedCobbleItem[] = []
   const grass: SeabedGrassItem[] = []
@@ -3624,6 +3628,12 @@ export class SeabedLife implements System {
     if (this.disposed || this.rebuilding) return
     this.rebuilding = true
     try { this.plant() } finally { this.rebuilding = false }
+  }
+
+  /** Lay out the sea as the world was made, for the `rebuild` that follows a player's first stroke (#542). Later ones find it kept. */
+  *planSteps(): Generator<SliceStep, void> {
+    const { made } = this.sampler.data
+    if (made && !this.disposed) yield* laidLifeSteps(this.sampler, made, seaLevel(), worldSeaKind.value as number, seaFrozen(), true)
   }
 
   private plant(): void {
