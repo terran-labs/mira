@@ -1,3 +1,4 @@
+import type { ColonyGeometry, Spill } from './paint'
 import { ARES_PALETTE } from '../aresRailhead'
 import type { ArchMaterialRole as Role, SpaceBasePlan } from '../grammar'
 import { buildSpaceBaseGeometry, type BaseDetail } from '../meshBuilder'
@@ -23,7 +24,7 @@ function point(x: number, z: number, angle: number) {
   }
 }
 
-function buildingKit(m: Builder, ground: Ground, detail: Detail) {
+function buildingKit(m: Builder, ground: Ground, detail: Detail, spill: Spill[]) {
   const near = detail === 'near', far = detail === 'far'
   const sides = near ? 24 : far ? 10 : 16
   function block(role: Role, x: number, y: number, z: number, width: number, height: number, depth: number, angle = 0) {
@@ -52,85 +53,135 @@ function buildingKit(m: Builder, ground: Ground, detail: Detail) {
     return y
   }
 
-  // The long faces stay planar for their inset windows. Only the narrow
-  // corner panels turn, then the last shoulder rolls back under the roof.
-  function shell(x: number, y: number, z: number, w: number, d: number, h: number, a: number, role: Role) {
-    const p = point(x,z,a)
-    const radius = Math.min(2.7,w*0.17,d*0.17)
+  // The pressure shell turns at the corners. Straight wall bays stop at
+  // each opening so the sill, lintel and jambs have real depth at street level.
+  function homes(x: number, y: number, z: number, w: number, d: number, floors: number, angle = 0) {
+    const key = Math.abs(Math.round(x*17+z*23+y*31))
+    const style = (key ^ (key>>3))%3
+    const wall = style===1 ? 'accent' : 'shell'
+    const h = floors*storey, p = point(x,z,angle)
+    const radius = Math.min(3.1,w*0.21,d*0.21)
+    const roll = Math.min(radius*0.57,0.8)
     const n = near ? 4 : far ? 1 : 2
-    const profile = (height: number, trim: number) => {
+    const profile = (height: number, inset: number) => {
       const ring: Point[] = []
-      for (let k = 0; k < 4; k++) {
-        const u = (k === 0 || k === 3 ? 1 : -1)*(w/2-radius)
-        const v = (k < 2 ? 1 : -1)*(d/2-radius)
-        for (let j = 0; j <= n; j++) {
-          const angle = (k+j/n)*tau/4
-          ring.push(p(u+(radius-trim)*Math.cos(angle),height,v+(radius-trim)*Math.sin(angle)))
+      for (let k=0;k<4;k++) {
+        const u = (k===0 || k===3 ? 1 : -1)*(w/2-radius)
+        const v = (k<2 ? 1 : -1)*(d/2-radius)
+        for (let j=0;j<=n;j++) {
+          const a = (k+j/n)*tau/4
+          ring.push(p(u+(radius-inset)*Math.cos(a),height,v+(radius-inset)*Math.sin(a)))
         }
       }
       return ring
     }
-    const base = profile(y,0), rim = profile(y+h-0.48,0), roof = profile(y+h,0.57)
+    const base = profile(y,0), rim = profile(y+h-roll,0)
+    const lip = near ? profile(y+h-roll*0.29,roll*0.29) : rim
+    const roof = profile(y+h,roll)
     const center = p(0,y+h,0)
-    for (let i=0; i<base.length; i++) {
+    for (let i=0;i<base.length;i++) {
       const j = (i+1)%base.length
-      m.addQuad(role,base[i],rim[i],rim[j],base[j],true)
-      m.addQuad('shell',rim[i],roof[i],roof[j],rim[j])
+      if (!near || i%(n+1)!==n) m.addQuad(wall,base[i],rim[i],rim[j],base[j],true)
+      if (near) m.addQuad(wall,rim[i],lip[i],lip[j],rim[j])
+      m.addQuad('shell',lip[i],roof[i],roof[j],lip[j])
       m.addTri('shell',center,roof[j],roof[i])
     }
-  }
 
-  function homes(x: number, y: number, z: number, w: number, d: number, floors: number, angle = 0) {
-    const key = Math.abs(Math.round(x*17+z*23+y*31))
-    const h = floors*storey
-    const p = point(x,z,angle)
-    shell(x,y,z,w,d,h,angle,key%4 === 0 ? 'accent' : 'shell')
-    for (let side = 0; side < 4; side++) {
-      const span = (side%2 ? d : w)/2, edge = (side%2 ? w : d)/2
-      const along = (u: number, v: number, offset: number): Point => {
+    // Put the pressure door on the long face nearest a street.
+    const [lx,lz] = spin(-angle,-x,-z)
+    const front = Math.abs(lx)>Math.abs(lz) ? lx>0 ? 1 : 3 : lz>0 ? 0 : 2
+    for (let side=0;side<4;side++) {
+      const half = (side%2 ? d : w)/2-radius
+      const edge = (side%2 ? w : d)/2
+      const along = (u: number, v: number, offset=0): Point => {
         const [a,b] = spin(side*tau/4,u,edge+offset)
         return p(a,y+v,b)
       }
-      function panel(role: Role, u: number, v: number, width: number, height: number, depth: number) {
-        m.addQuad(role, along(u,v,depth),along(u+width,v,depth),along(u+width,v+height,depth),along(u,v+height,depth))
+      function panel(role: Role, a: number, b: number, low: number, high: number, depth=0, solid=false) {
+        if (b<=a || high<=low) return
+        m.addQuad(role,along(a,low,depth),along(b,low,depth),along(b,high,depth),along(a,high,depth),solid)
       }
-      const width = span*1.26
-      if (near) {
-        for (let u = -width/2; u <= width/2; u += 3.4) panel('deck',u,0,0.037,h-0.5,0.018)
-        panel('soil',-width/2,0,width,0.34,0.025)
-      }
-      if (side === 2 && key%3 !== 0) continue
-      if ((key+side)%5 === 0 && floors >= 3) {
-        // A glazed winter garden covers just one bay of this face.
-        panel('trim',-width*0.48,0.6,width*0.96,h-1.4,0.05)
-        for (let k = 0; k < floors; k++) {
-          panel(k%3 ? 'foliage' : 'glow', -width*0.4,k*storey+1,width*0.8,0.7,0.11)
-          panel('accent',-width*0.49,k*storey+0.7,width*0.98,0.22,0.32)
+      const face = (side-front+4)%4
+      const entry = face===0 && y<12 && w>=9 && d>=9
+      const garden = style===2 && face===0 && floors>1
+      for (let floor=0;floor<floors;floor++) {
+        const row = (key+side*7+floor*13)%17
+        const bottom = floor*storey, top = Math.min(bottom+storey,h-roll)
+        const door = entry && floor===0
+        const blind = !door && !garden && (row===1 || (face===2 && row%3!==1))
+        if (blind) {
+          if (near) panel(wall,-half,half,bottom,top,0,true)
+          continue
         }
-        panel('glass',-width*0.5,0.45,width,h-1,0.42)
-        continue
-      }
-      for (let k = 0; k < floors; k++) {
-        const row = (key+side*7+k*13)%17
-        if (row === 1 || row === 6) continue
-        const v = k*storey+1.02
-        const u = -0.5*width + (row%3)*width*0.075
-        const len = width*(0.57+(row%4)*0.085)
-        panel('trim',u,v,len,1.15,0.07)
-        const panes = near ? Math.max(2,Math.floor(len/2.1)) : far ? 1 : 2
-        for (let j = 0; j < panes; j++) {
-          if ((row+3*j)%7 >= 4) continue
-          panel((row+j)%7 === 2 ? 'blossom' : 'glow',u+j*len/panes+0.16,v+0.17,len/panes-0.32,0.76,0.086)
-        }
+        const width = door ? 1.65 : half*(garden ? 1.82 : style===1 ? 1.05 : 1.48)
+        const a = door ? -width/2 : -width/2+(garden ? 0 : (row%3-1)*half*0.14)
+        const b = a+width
+        const low = bottom+(door ? 0.05 : garden ? 0.38 : 1.05)
+        const high = Math.min(top-0.12,low+(door ? 2.24 : garden ? 2.23 : style===1 ? 1.22 : 0.88))
+        const depth = near ? -0.33 : 0.065
+        const lit = door || row%5!==1
         if (near) {
-          m.addQuad('accent',along(u,v+1.16,0),along(u+len,v+1.16,0),along(u+len,v+1.09,0.25),along(u,v+1.09,0.25))
-          if (row%4 === 0) panel('glass',u,v,len,1.16,0.22)
+          panel(wall,-half,a,bottom,top,0,true)
+          panel(wall,b,half,bottom,top,0,true)
+          panel(wall,a,b,high,top,0,true)
+          if (lit) spill.push([along(a,low),along(b,low),along(b,bottom),along(a,bottom)])
+          else panel(wall,a,b,bottom,low,0,true)
+          const corners = [[a,low],[b,low],[b,high],[a,high]]
+          for (let j=0;j<4;j++) {
+            const [u,v] = corners[j], [s,t] = corners[(j+1)%4]
+            m.addQuad(j===0 ? 'accent' : 'trim',along(u,v),along(s,t),along(s,t,depth),along(u,v,depth))
+          }
         }
+        panel('trim',a,b,low,high,depth,near)
+        if (door && near) {
+          panel('accent',a+0.09,b-0.09,low+0.04,high-0.1,depth+0.05)
+          panel('deck',-0.024,0.024,low+0.04,high-0.1,depth+0.08)
+          panel('trim',-0.48,0.48,1.22,1.78,depth+0.09)
+          panel('glow',-0.42,0.42,1.29,1.71,depth+0.1)
+          const awning = along(0,high,0.65)
+          const yaw = angle+side*tau/4
+          block('trim',awning[0],awning[1],awning[2],3.1,0.15,1.48,yaw)
+          block('accent',awning[0],y-0.16,awning[2],3.5,0.22,1.6,yaw)
+          m.addBeam('glow',along(-1.1,high-0.05,1.24),along(1.1,high-0.05,1.24),0.068)
+          for (const s of [-1,1]) m.addBeam('accent',along(1.34*s,1.55),along(1.34*s,high,1.31),0.075)
+          continue
+        }
+        const count = near ? Math.min(5,Math.ceil(width/1.7)) : 1
+        for (let j=0;j<count;j++) {
+          const u = a+j*width/count, v = u+width/count
+          if (lit && (j===0 || (row+j)%4!==1)) {
+            panel(garden && j%2 ? 'foliage' : row%7===0 ? 'blossom' : 'glow',
+              u+0.09,v-0.09,low+0.1,high-0.1,depth+0.025)
+          }
+        }
+        if (garden && !far) panel('glass',a,b,low,high,depth+0.13)
       }
-    }
-    if (near && w>9 && d>9) {
-      block('accent',x,y+h,z,w*0.4,0.46,d*0.5,angle)
-      block('trim',x,y+h+0.45,z,w*0.34,0.05,d*0.41,angle)
+      if (!near || face!==0 || !entry) continue
+      const u = half-0.45
+      // A service ladder, paired pipes or a shaded balcony mark each type.
+      if (style===0 && half>2.2) {
+        const height = Math.min(h,10)
+        for (const t of [u-0.52,u]) m.addBeam('trim',along(t,0.35,0.28),along(t,height,0.28),0.05)
+        for (let t=0.5;t<height;t+=0.39) m.addBeam('accent',along(u-0.53,t,0.28),along(u,t,0.28),0.045)
+      } else if (style===1) {
+        for (const t of [-u,-u+0.33]) {
+          m.addBeam('deck',along(t,0,0.2),along(t,h-0.84,0.2),0.13)
+          m.addBeam('accent',along(t,h-0.84,0.2),along(t,h,-0.94),0.13)
+        }
+      } else if (floors>1) {
+        const [u,v,t] = along(0,storey,0.68)
+        block('shell',u,v-0.28,t,half*2,0.28,1.44,angle+side*tau/4)
+        panel('glass',-half,half,storey,storey+1.02,1.36)
+        m.addBeam('trim',along(-half,4.22,1.36),along(half,4.22,1.36),0.056)
+      }
+      if (style===1) {
+        const [tx,ty,tz] = p(-w*0.21,y+h,-d*0.18)
+        m.addCylinder('accent',tx,ty,tz,0.93,0.93,1.8,10)
+        m.addCylinder('trim',tx,ty+1.8,tz,0.95,0.64,0.28,10)
+      } else {
+        block('accent',x,y+h,z,w*0.4,0.46,d*0.5,angle)
+        block('trim',x,y+h+0.45,z,w*0.34,0.05,d*0.41,angle)
+      }
     }
   }
 
@@ -188,7 +239,7 @@ function buildingKit(m: Builder, ground: Ground, detail: Detail) {
     m.addCylinder('accent',x,y+rise-0.5,z,radius*0.11,radius*0.09,0.94,sides)
     m.addTorusRing('glow',x,y+rise+0.2,z,radius*0.103,0.25,sides,4)
   }
-  return { block, terrace, homes, canopy, court, m, ground, near, far, sides, shell }
+  return { block, terrace, homes, canopy, court, m, ground, near, far, sides, spill }
 }
 
 type Kit = ReturnType<typeof buildingKit>
@@ -416,7 +467,32 @@ function outskirts({m,block,ground,terrace,homes,near,far,sides}: Kit, byRailhea
   }
 }
 
-function lamps({m,ground,far,block}: Kit, plan: SpaceBasePlan) {
+function carts({m,ground,block}: Kit) {
+  // Unoccupied utility carts parked on the sand outside the travel lane.
+  for (const [x,z] of [[13,94],[-13,102],[14,119]]) {
+    const y = ground(x,z)
+    block('trim',x,y+0.36,z,1.9,0.32,3.4)
+    block('shell',x,y+0.68,z,1.85,0.42,3.34)
+    block('trim',x,y+1.1,z-0.56,1.63,0.78,1.7)
+    block('accent',x,y+1.88,z-0.56,1.86,0.17,1.94)
+    block('deck',x,y+1.1,z+0.98,1.54,0.06,1.18)
+    for (const side of [-1,1]) {
+      m.addBeam('shell',[x+side*0.8,y+1,z-1.49],[x+side*0.8,y+1.9,z-1.37],0.069)
+      for (const axle of [-1.08,1.08]) {
+        const center: Point = [x+side*1.11,y+0.47,z+axle]
+        const wheel = (i: number, offset: number): Point => [
+          center[0]+side*offset,center[1]+0.47*Math.sin(i*tau/10),center[2]+0.47*Math.cos(i*tau/10),
+        ]
+        for (let i=0;i<10;i++) {
+          m.addQuad('trim',wheel(i,0),wheel(i,-0.4),wheel(i+1,-0.4),wheel(i+1,0))
+          m.addTri('deck',center,wheel(i,0),wheel(i+1,0))
+        }
+      }
+    }
+  }
+}
+
+function lamps({m,ground,far,block,near,spill}: Kit, plan: SpaceBasePlan) {
   for (const p of plan.primitives) {
     if (p.kind !== 'ramp' || p.points[0][1] === roadY) continue
     for (let i=1;i<p.points.length;i++) {
@@ -443,6 +519,12 @@ function lamps({m,ground,far,block}: Kit, plan: SpaceBasePlan) {
         m.addBeam('accent',start,tip,0.18)
         m.addBeam('glow',tip,over,0.3)
         if (!far) block('trim',u,y+0.25,v,0.6,1.5,0.6)
+        if (near) {
+          // Light fades down the angled face of each lamp pedestal.
+          const foot = (d: number, h: number, w: number): Point =>
+            [u+(w*x-side*d*z)/length,y+h,v+(w*z+side*d*x)/length]
+          spill.push([foot(0.34,1.72,-0.31),foot(0.34,1.72,0.31),foot(0.88,0.14,0.62),foot(0.88,0.14,-0.62)])
+        }
       }
     }
   }
@@ -451,21 +533,25 @@ function lamps({m,ground,far,block}: Kit, plan: SpaceBasePlan) {
 /** Coordinates are local to the site, with +Z facing the canyon approach.
  * Build under cover. The caller supplies ground in that same coordinate frame. */
 export function colonyStudy(look: ColonyLook, ground: Ground, cliffAngle = Math.PI,
-  detail: Detail = 'middle', collider = false, byRailhead = false) {
+  detail: Detail = 'middle', collider = false, byRailhead = false): ColonyGeometry {
   const plan: SpaceBasePlan = {
     archetype: 'ares-railhead', title: look, subtitle: '', seed: 1409, primitives: colonyRoads(ground,look === 'spokes'),
     palette: { ...ARES_PALETTE, shell: '#f3eee7', deck: '#74696a', trim: '#233846', accent: '#b3bcc3',
-      soil: '#ad6745', foliage: '#51bd62', glow: '#ffbc63', blossom: '#ff708a' },
+      soil: '#955e43', foliage: '#477c48', glow: '#ffc57a', blossom: '#ffa875' },
     footprintRadius: 208, scaleVehiclePose: { x: 0, y: 0, z: 67, yaw: 0 },
   }
   const lod = detail === 'near' ? 1 : detail === 'middle' ? 2 : 3
-  return buildSpaceBaseGeometry(plan,lod,collider,ground,m => {
-    const kit = buildingKit(m,ground,detail)
+  const spill: Spill[] = []
+  const built = buildSpaceBaseGeometry(plan,lod,collider,ground,m => {
+    const kit = buildingKit(m,ground,detail,spill)
     if (look === 'glass') glassCity(kit,byRailhead)
     if (look === 'canyon') canyonCity(kit,cliffAngle)
     if (look === 'spokes') spokeTown(kit,byRailhead)
     if (byRailhead) ridgeGarden(kit,look)
     outskirts(kit,byRailhead,look === 'canyon' ? cliffAngle : undefined)
     lamps(kit,plan)
+    if (kit.near) carts(kit)
+    for (const patch of spill) m.addQuad('accent',...patch)
   })
+  return { ...built, spillQuads: spill.length }
 }

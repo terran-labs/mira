@@ -7,10 +7,11 @@ import { generateTerrain } from '../../terrain/generate'
 import { HeightSampler, sealSeam } from '../../terrain/sampler'
 import { applyRealHoleOpenings } from '../../terrain/caves/realHoles'
 import { auditStructureClearance, type SpaceBasePlan } from '../grammar'
-import { attachSpaceBaseCollider, buildGlassBuffer, buildMergedSolidBuffer } from '../meshBuilder'
+import { attachSpaceBaseCollider, buildGlassBuffer } from '../meshBuilder'
 import { resolveRoads } from '../roadLanding'
 import { harness } from '../../../../tests/vehicles2/harness'
 import { followRoute, resample, type P } from '../../../../tests/world/spaceBaseDriver'
+import { buildColonySolidBuffer } from './paint'
 import { colonyStudy } from './masses'
 import { roadY, type Ground } from './roads'
 
@@ -107,7 +108,7 @@ for (const seed of [102488,558900]) describe('Rift '+seed, () => {
     it(look+' has finite indexed meshes within the settlement budget', () => {
       for (const lod of ['near','middle','far'] as const) {
         const built = colonyStudy(look,terrain.ground,terrain.cliff,lod,false,seed===102488)
-        const buffers = [buildMergedSolidBuffer(built),buildGlassBuffer(built)!]
+        const buffers = [buildColonySolidBuffer(built),buildGlassBuffer(built)!]
         let triangles = 0, draws = 0
         for (const buffer of buffers) {
           const position = buffer.getAttribute('position')
@@ -119,7 +120,7 @@ for (const seed of [102488,558900]) describe('Rift '+seed, () => {
           buffer.dispose()
         }
         expect(triangles).toBe(built.triangleCount)
-        expect(triangles).toBeLessThanOrEqual(lod === 'near' ? 180000 : 60000)
+        expect(triangles).toBeLessThanOrEqual(lod === 'near' ? 160000 : 60000)
         expect(draws).toBeLessThanOrEqual(lod === 'near' ? 14 : 6)
       }
     })
