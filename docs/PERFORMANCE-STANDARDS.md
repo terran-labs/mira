@@ -1117,6 +1117,7 @@ between builders and release finished pieces if the player leaves during a build
 worker runs independently of the reveal.
 Rift keeps the truck lanes on the physics grid. The road texture rounds the bends independently.
 Beyond the packed strip and shoulder, steep banks can use the existing bicubic terrain surface.
+Triangles under arrival seats retain their original smoothing, including across the map seam.
 The near-road exclusion for fine displacement stays in place.
 
 The survey checks low floors first and ranks the two walls by their elevation. Among views within

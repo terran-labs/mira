@@ -73,9 +73,10 @@ function* packClipmapSteps(data: TerrainData, cavity: boolean, holes: boolean): 
     || (data.lava?.pools && data.lava.pools.length > 0)
     || (data.inlandLakes && data.inlandLakes.length > 0),
   )
-  if (hasCaves || hasBases || crown || hasWater) {
+  const arrival = data.riftTraffic && (data.riftStart ?? data.layout?.spawns?.[0])
+  if (hasCaves || hasBases || crown || hasWater || arrival) {
     weldedMask = new Uint8Array(n * n)
-    const stampWeldedDisk = (wx: number, wz: number, radius: number) => {
+    const stampWeldedDisk = (wx: number, wz: number, radius: number, bankOnly = false) => {
       const cx = (wx + halfSize) * invCell, cz = (wz + halfSize) * invCell
       const r = radius * invCell, r2 = r * r
       const iz0 = Math.floor(cz - r), iz1 = Math.ceil(cz + r)
@@ -89,7 +90,7 @@ function* packClipmapSteps(data: TerrainData, cavity: boolean, holes: boolean): 
           const dx = ix - cx
           if (dx * dx + dz2 <= r2) {
             const x = isPow2 ? (ix & mask) : (((ix % n) + n) % n)
-            weldedMask![zRow + x] = 1
+            if (!bankOnly || roadDist[z * row + x] <= 20) weldedMask![zRow + x] = 1
           }
         }
       }
@@ -119,6 +120,13 @@ function* packClipmapSteps(data: TerrainData, cavity: boolean, holes: boolean): 
           if (qx * qx + qz * qz <= r2) weldedMask![idx] = 1
         }
       }
+    }
+    if (arrival) {
+      // Cover every triangle touching a car's 3 m footprint, including across
+      // the seam. Beyond the old road exclusion keep the original smoothing.
+      const radius = 3 + Math.SQRT2 * cell
+      stampWeldedDisk(arrival.x, arrival.z, radius, true)
+      for (const seat of data.riftStart?.beside ?? []) stampWeldedDisk(seat.x, seat.z, radius, true)
     }
     if (crown) {
       // Keep the sharp breaks on Rapier's triangles, without bicubic or micro offsets.

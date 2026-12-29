@@ -46,4 +46,13 @@ it('smooths the exposed bank without shifting the road, its shoulder or the coll
   }
   expect(banks).toBeGreaterThan(0)
   expect(heights).toEqual(original)
+
+  // The second arrival straddles the seam. The last one already had smoothing.
+  const riftStart = { x: 12, y: 0, z: 0, heading: 0, axis: 0, beside: [{ x: -12, z: 31 }, { x: 24, z: 0 }] }
+  const seated = packClipmap({ ...data, riftStart, riftTraffic: {} as TerrainData['riftTraffic'] })
+  for (const [x, z] of [[12, 0], [-12, -32], [24, 0]]) {
+    const k = 4 * ((x + 32) / 4 + n * ((z + 32) / 4)) + 3
+    expect(seated[k]).toBe(before[k])
+    if (Math.abs(x) <= 20) expect(after[k]).not.toBe(before[k])
+  }
 })
