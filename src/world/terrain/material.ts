@@ -30,7 +30,7 @@ import {
   glacialHoldNode, glacialInhomogeneity, glacialLand, glacialMilkyIce, glacialRock, glacialSignals, glacialSnowColour, glacialSurface,
 } from './glacialMaterial'
 import type { GroundReading } from './clipmapField'
-import { acrossWind, sastrugi } from './sastrugi'
+import { acrossWind, sastrugi, snowSunGlint } from './sastrugi'
 import { setSnowIndentWorldSize, snowIndentSlopeNode } from './snowIndents'
 import { applyFireHistory } from './fireHistoryShading'
 import { exposedGlass, openGlassLighting, volcanicRifts } from './volcanicRifts'
@@ -2972,6 +2972,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   let includeBasalt = false
   let curGlacial: ReturnType<typeof glacialSurface> | null = null
   let curDrift: GroundNode | null = null
+  let curSnowGlint: GroundNode | null = null
   let curSnowIndent: GroundNode | null = null
 
   let glacialSlope: GroundNode = terrainSlope
@@ -3414,13 +3415,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const applyLightingModel = () => {
     if (useSnowSss()) {
       const snow = base.snow.mul(float(1).sub(curRoadPad.paved))
-      useSubsurfaceLighting(material, snow.mul(SNOW_SHARE), SNOW_TINT, true)
+      useSubsurfaceLighting(material, snow.mul(SNOW_SHARE), SNOW_TINT, true, undefined, curSnowGlint)
       setSunWall(material, { normal: baseHeadlightNormal, keeps: snow })
     } else {
       const glowing = rich && curGlacial && !leanMobile
       setSunWall(material, { normal: baseHeadlightNormal, keeps: glowing ? curGlacial!.held : null })
       material.setupLightingModel = rich && curGlacial
-        ? curGlacial.setupLightingModel
+        ? (curSnowGlint && !leanMobile ? curGlacial.lightingModel(curSnowGlint) : curGlacial.setupLightingModel)
         : biomeKalraith || biomeSeam ? openGlassLighting(vec3(surfaceNormal).y, curKalraithObs, curRoadPad.paved)
         : THREE.MeshStandardNodeMaterial.prototype.setupLightingModel
       const lit = material as unknown as { __miraSubsurface?: { grazing: boolean; active: GroundNode } }
@@ -4100,6 +4101,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     curGlacial,
     glacialSlope,
     curDrift,
+    curSnowGlint,
     curSnowIndent,
     curKerbMarkerEmissive,
     curSpark,
@@ -4152,6 +4154,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       curGlacial = saved.curGlacial
       glacialSlope = saved.glacialSlope
       curDrift = saved.curDrift
+      curSnowGlint = saved.curSnowGlint
       curSnowIndent = saved.curSnowIndent
       curKerbMarkerEmissive = saved.curKerbMarkerEmissive
       curSpark = saved.curSpark
@@ -4255,7 +4258,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       // Glacial's snow follows slope, not altitude, and its ridges run on over the opal ice (#727, #1441).
       // Alpine uses the same snow cover as tyre marks, including Sierra's scoured slopes.
       const cover = curGlacial ? curGlacial.held.mul(natural) : biomeAlpine && curSnowNode ? curSnowNode.mul(bareGround) : null
-      curDrift = cover ? sastrugi(pN.xz, cover, surfaceNormal.y, cameraPosition.sub(p), camDist, worldFoot, mid, fine, sunDaylight) : null
+      const glintCover = curGlacial ? curGlacial.snow.mul(natural) : cover
+      const compileSunGlints = !leanMobile && Boolean(glintCover)
+      curDrift = cover ? sastrugi(pN.xz, cover, surfaceNormal.y, cameraPosition.sub(p), camDist, worldFoot, mid, fine, sunDaylight, compileSunGlints) : null
+      // Sunlit microfacet crystal glints (#1473): skipped on leanMobile so Mobile Minimal..High keep
+      // identical shader size and compile time.
+      curSnowGlint = compileSunGlints && glintCover
+        ? snowSunGlint(pN.xz, glintCover, surfaceNormal, cameraPosition.sub(p), sunDir, camDist, worldFoot)
+        : null
       // Skip 8-slot unrolled snow-indent storage shader on lean mobile tiers (Minimal..High)
       // to avoid ~17 KB / +50 branch WGSL bloat that regresses mobile cold-load compile time (#1286).
       curSnowIndent = cover && !leanMobile ? snowIndentSlopeNode(p, cover, surfaceNormal.y, camDist, worldFoot, uWorldSize) : null

@@ -12,8 +12,8 @@ import { fastNoise3 } from '../../core/shaderF16'
 // `held` is the share of snow and ice, which take light a little past the terminator and glow
 // where a low sun skims them (#430), or null where that is left out (a phone up to High).
 class IceLighting extends SubsurfaceLighting {
-  constructor(private readonly reflection: GroundNode, held: GroundNode | null, private readonly fill: GroundNode) {
-    super(held ? held.mul(SNOW_SHARE) : null, SNOW_TINT, true)
+  constructor(private readonly reflection: GroundNode, held: GroundNode | null, private readonly fill: GroundNode, snowGlint: GroundNode | null = null) {
+    super(held ? held.mul(SNOW_SHARE) : null, SNOW_TINT, true, undefined, snowGlint)
   }
 
   /** Only the sky's light takes the dusk's blue: the sun's own light was added in `direct`. */
@@ -345,6 +345,10 @@ export function glacialSurface(
     setupLightingModel: Object.assign(
       () => new IceLighting(flecks.xyz.mul(ice), lean ? null : ice.add(snow), fill),
       // true only if direct() adds nothing where NdotL <= 0: the snow's glow does.
+      { frontFacesOnly: lean },
+    ),
+    lightingModel: (snowGlint: GroundNode | null = null) => Object.assign(
+      () => new IceLighting(flecks.xyz.mul(ice), lean ? null : ice.add(snow), fill, lean ? null : snowGlint),
       { frontFacesOnly: lean },
     ),
   }
