@@ -1,12 +1,13 @@
-// Water Jar, second Desert dew carrier listening round (#1101).
-// Node 24 and FFmpeg. Run node tools/dew-carrier-water-jar.mjs [output directory].
+// Desert dew carriers, Water Jar (#1101). Requires Node 24 and FFmpeg.
+// Run node tools/dew-carrier-water-jar.mjs [output directory] for the three original scores.
+// Append seven after the directory for the near, sand and comparison takes.
 // Each stereo WAV has a matching CSV. No recordings, game imports or live playback.
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const out = process.argv[2] ?? process.env.NEXUS_OUT ?? '.runtime/1101-water-jar-scores'
-const rate = 48000, target = -22, lead = .14
+const rate = 48000, lead = .14
 const { cos, sin, exp, PI, round, sqrt, log10 } = Math
 const tau = 2 * PI
 const hz = { D3: 146.83, D4: 293.7, F4: 349.2, G4: 392, A4: 440, C5: 523.3, D5: 587.3 }
@@ -132,6 +133,106 @@ function walkingHome() {
   return song
 }
 
+// Fixed shell and hand properties, in the order the seven carriers enter.
+// Cavity resonance in Hz, wet pad rise in ms, rim brightness, breath,
+// and the frequency ratio of the upper wall resonance to the cavity.
+const shells = [
+  [184, 5.6, .94, .94, 2.72],
+  [229, 6.7, .83, 1.10, 3.12],
+  [212, 8.3, .69, 1.24, 3.61],
+  [241, 4.8, 1.08, .83, 2.98],
+  [195, 7.4, .88, 1.12, 3.46],
+  [221, 5.3, 1.04, .92, 2.87],
+  [175, 7.8, .81, 1.18, 3.13],
+]
+
+function closeBy() {
+  const song = sevenDropsPulse()
+  song.name = 'Seven-Drops-Near'
+  for (const hit of song.strokes) {
+    hit.shell = shells[hit.player - 1]
+    const pass = Math.floor(hit.beat / 8)
+    if (hit.type === 'Rib') {
+      // Lean into G on the second pass. Echo that falling pair on F and D.
+      hit.force *= [1, .94, .94, 1.02, 1.08, 1.08, 1.09][hit.player - 1]
+      if (pass === 1 && hit.player === 5) hit.force *= 1.08
+    } else if (hit.type === 'Tap') {
+      hit.force *= [.86, .66, .80, .54][Math.floor(hit.beat % 8 / 2)]
+    } else if (hit.beat % 8 === 4) {
+      hit.force *= .84
+    }
+  }
+  return song
+}
+
+function throughSand() {
+  const song = score('Seven-Drops-Sand', 50, 4, 9.8)
+  // Take the last full phrase. A soft stroke on the belly travels with
+  // each rib. The slow call has no separate pulse.
+  for (const hit of closeBy().strokes) {
+    if (hit.type !== 'Rib' || hit.beat < 24) continue
+    const beat = hit.beat - 24, pan = hit.pan * .25
+    const force = hit.force * (hit.note === 'D4' ? .84 : 1)
+    song.play(beat, hit.note, hit.player, pan, force, 1.39 * hit.hold)
+    song.play(beat, 'D3', hit.player, pan, force * .46, 1.35)
+  }
+  for (const hit of song.strokes) {
+    hit.shell = shells[hit.player - 1]
+    hit.far = true
+  }
+  return song
+}
+
+// The air and clay belong to the carrier. Pressure varies a little with
+// each touch. The cavity keeps its pitch when the rib changes note.
+function wetClay(hit, mode, brush, random) {
+  const { f, type, force, hold, shell, far } = hit
+  const [body, padMs, brightness, breath, wall] = shell
+  const pressure = .90 + .15 * force + .09 * random()
+  const pad = padMs * (far ? 2.2 : 1) * (1 + .095 * random()) / (1000 * pressure)
+  const cup = body * (1 + .009 * random())
+  const edge = brightness * pressure
+  if (type === 'Tap') {
+    // The pad stays in contact. The cavity exhales under a short rub.
+    brush(cup * 1.89, 2.2, .31 * breath, .041, pad * 1.02)
+    brush(cup * wall * 1.17, 2.7, .17 * edge, .033, pad * 1.84)
+    mode(cup, .42, .046, pad, -.12)
+    mode(cup * 1.78, .29, .032, pad * 1.45, .056)
+    return
+  }
+  if (type === 'Palm') {
+    mode(f, .99, far ? .188 : .173, pad, .045 * pressure)
+    mode(f * 2.001, .53, .102 * hold, pad * 1.19, .027)
+    mode(f * 3.004, .35 * edge, far ? .123 : .071, pad * .73, .023)
+    mode(cup, .52, .058, pad * .91, -.116, .023)
+    brush(cup * 1.67, 2.8, .42 * breath, .032, pad)
+    brush(cup * wall, 2, .39 * edge, .016, pad * .64)
+    return
+  }
+
+  const high = (f - hz.D4) / (hz.D5 - hz.D4)
+  const bend = -.082 * pressure + .013 * random()
+  const length = .216 * hold * (1.04 - .075 * high)
+  // Wet clay damps the bright modes first. The two sides of the rib
+  // continue to flex at slightly different rates as the water settles.
+  mode(f, .85, length, pad * 1.10, bend)
+  mode(f * (1 + .0045 * brightness), .25, length * .88, pad * 1.95, bend * .93)
+  // D4 sits just under 300 Hz. Let its second and third partials carry
+  // the implied low note together on small speakers.
+  const lowD = far && f === hz.D4
+  mode(f * 2.006, (lowD ? .75 : .38) * edge, (.129 - .051 * high) * (far ? 1.56 : 1), pad * .94, bend * .65)
+  mode(f * 2.74, .12 * edge, .036 - .014 * high, pad * .73, -.022)
+  if (lowD) mode(f * 3.008, .48 * edge, .145, pad * .97, -.038)
+  else mode(f * 3.032, .12 * edge, .064 - .035 * high, pad * .84, -.038)
+  mode(cup, .61, .089, pad * .89, -.15, .026)
+  mode(cup * wall, .19 * edge, .042, pad * .86, -.081)
+  // Air pushed out of the mouth and grain at the contact surface.
+  brush(cup * 1.36, 4, .32 * breath, .092, pad * 2.8)
+  brush(f * 1.08, 7, .16 * breath, .125, pad * 1.94)
+  brush(cup * wall, 3.4, .37 * breath, .034, pad * 1.33)
+  brush(cup * 5.94, 2.5, .21 * edge, .031, pad * 1.03)
+}
+
 // Modal synthesis. The vibrating tongue, the clay walls and the enclosed air
 // start together, but couple to the fingertip and shed energy at different rates.
 function jar(hit) {
@@ -160,14 +261,15 @@ function jar(hit) {
   }
 
   // The wet pad excites a broad band of the clay during the first few ms.
-  function brush(freq, q, amp, decay) {
+  function brush(freq, q, amp, decay, rise = .002) {
     const w = tau * freq / rate, a = sin(w) / (2 * q)
     const drive = sqrt(a) / (1 + a), fb = 2 * cos(w) / (1 + a), damp = (1 - a) / (1 + a)
     let n1 = 0, n2 = 0, y1 = 0, y2 = 0
-    for (let i = 0; i < frames(9 * decay); i++) {
+    const nSamples = Math.min(sound.length, frames(9 * decay))
+    for (let i = 0; i < nSamples; i++) {
       const t = i / rate, n = random()
       const y = drive * (n - n2) + fb * y1 - damp * y2
-      sound[i] += amp * y * exp(-t / decay) * (1 - exp(-t / .002)) ** 2
+      sound[i] += amp * y * exp(-t / decay) * (1 - exp(-t / rise)) ** 2
       n2 = n1
       n1 = n
       y2 = y1
@@ -175,7 +277,9 @@ function jar(hit) {
     }
   }
 
-  if (tap) {
+  if (hit.shell) {
+    wetClay(hit, mode, brush, random)
+  } else if (tap) {
     brush(960 + 75 * random(), 2.4, 1, .016)
     brush(1870, 2.8, .45, .011)
     mode(459 + 24 * random(), .58, .018, .002)
@@ -213,6 +317,17 @@ function jar(hit) {
 // The farthest returns lose their high frequencies. No repeating echo.
 function place(hit, capacity) {
   const x = jar(hit)
+  if (hit.far) {
+    // Two low pass stages soften the impact. Let enough of the middle
+    // register through for the call to keep its shape on a small speaker.
+    const k = 1 - exp(-tau * 985 / rate)
+    let a = 0, b = 0
+    for (let i = 0; i < x.length; i++) {
+      a += k * (x[i] - a)
+      b += k * (a - b)
+      x[i] = b
+    }
+  }
   const length = Math.min(capacity, x.length + frames(.31))
   const stem = new Float32Array(2 * length)
   const random = stream(hit.player * 331)
@@ -361,7 +476,7 @@ function peakHz(x, start, duration) {
 
 // Onsets are the first crossings of 1% of the isolated stroke peak. Read
 // the pitch after the initial 60 ms. Muted taps have only a spectral peak.
-function measure(hit, song) {
+function measure(hit, song, shift = 0) {
   const { start, stem, beat, written, type, note, player, f } = hit
   const mono = new Float64Array(stem.length / 2)
   let peak = 0
@@ -379,11 +494,11 @@ function measure(hit, song) {
   }
   const bar = Math.floor(beat / song.beats) + 1
   return [bar, +(beat % song.beats + 1).toFixed(4), player, type, f ? note : 'unpitched',
-    written.toFixed(6), onset.toFixed(6), delta.toFixed(3), f ?? '', pitch?.toFixed(3) ?? '',
+    (written + shift).toFixed(6), (onset + shift).toFixed(6), delta.toFixed(3), f ?? '', pitch?.toFixed(3) ?? '',
     cents?.toFixed(2) ?? '', f ? '' : peakHz(mono, 0, .05).toFixed(1)].join(',')
 }
 
-function render(song) {
+function render(song, { target = -22, save = true } = {}) {
   const { name, seconds, strokes } = song
   const mix = new Float32Array(2 * frames(seconds))
   strokes.sort((a, b) => a.beat - b.beat || a.player - b.player)
@@ -417,11 +532,42 @@ function render(song) {
   if (Math.abs(lufs - target) > .02 || truePeak > -1) throw Error('Check levels')
   const phone = meter(above300(mix))
   console.log('Above 300 Hz', phone.lufs, 'LUFS')
-  const rows = strokes.map(hit => measure(hit, song))
-  const header = 'Bar,Beat,Carrier,Stroke,Note,Written_s,Measured_s,Offset_ms,Written_Hz,Measured_Hz,Cents,Tap_peak_Hz'
+  if (save) {
+    const rows = strokes.map(hit => measure(hit, song))
+    writeTake(name, pcm, rows)
+  }
+  return pcm
+}
+
+function writeTake(name, pcm, rows, comparison = false) {
+  const columns = 'Bar,Beat,Carrier,Stroke,Note,Written_s,Measured_s,Offset_ms,Written_Hz,Measured_Hz,Cents,Tap_peak_Hz'
+  const header = comparison ? 'Take,' + columns : columns
   writeFileSync(join(out, name + '.csv'), [header, ...rows].join('\n') + '\n')
   writeFileSync(join(out, name + '.wav'), encode(pcm))
 }
 
+function compare() {
+  const original = sevenDropsPulse(), near = closeBy()
+  const before = render(original, { save: false })
+  const after = render(near)
+  // Copy the matched PCM without a second gain pass. Leave one second
+  // of zero samples on both channels between the complete performances.
+  const start = before.length + 2 * rate
+  const both = new Int32Array(start + after.length)
+  both.set(before)
+  both.set(after, start)
+  const shift = start / (2 * rate)
+  const rows = [
+    ...original.strokes.map(hit => 'Before,' + measure(hit, original)),
+    ...near.strokes.map(hit => 'After,' + measure(hit, near, shift)),
+  ]
+  writeTake('Seven-Drops-Before-After', both, rows, true)
+}
+
 mkdirSync(out, { recursive: true })
-for (const song of [sevenDropsPulse(), callAndAnswer(), walkingHome()]) render(song)
+if (process.argv[3] === 'seven') {
+  compare()
+  render(throughSand(), { target: -28 })
+} else {
+  for (const song of [sevenDropsPulse(), callAndAnswer(), walkingHome()]) render(song)
+}
