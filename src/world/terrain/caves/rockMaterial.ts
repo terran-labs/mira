@@ -376,6 +376,9 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     // Mire reserves negative glow on mossy rock for the reflected light
     // of the garden. Glacial ice has no moss and keeps its signed blend.
     const garden = glow.lessThan(0).and(biomeA.x.greaterThan(.99))
+    // Reuse the existing stone sample. A constant glow fills the seams
+    // between the beds and makes a wall look flat behind a bright shelf.
+    const relief = stone.gain.toVar()
     const g = caveLight.z.mul(garden.select(float(1),lavaGlow)).toVar()
     If(g.greaterThan(0.001), () => {
       // Fade interior magma bounce past 120..260 m so distant mountain caves never
@@ -391,7 +394,8 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
         const tint = mix(vec3(1), diffuseColor.rgb.mul(.7).add(.67), biomeA.y)
         const dusk = float(1).sub(smoothstep(.02, .35, sunOnGround.g).mul(biomeA.y).mul(.75))
           .add(float(1).sub(dayCover).mul(blend).mul(2.1))
-        const jade = vec3(.43,.88,.82).mul(diffuseColor.rgb.mul(3.1).add(.51))
+        const grain = relief.mul(relief).mul(.85).add(.085)
+        const jade = vec3(.31,.68,.66).mul(grain).mul(diffuseColor.rgb.mul(3.4).add(.49))
         out.assign(garden.select(jade,glowHue).mul(g).mul(pulse).mul(distFade).mul(tint).mul(dusk))
       })
     })

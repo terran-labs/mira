@@ -45,7 +45,8 @@ export class Tissue {
     band: number, bend = 0, alpha = 1, taper = .18, rootBend = 0) {
     const axis = v(0,0,0), across = v(1,0,0), along = v(0,0,0), p = v(0,0,0)
     const last = path.length-1
-    this.rings(this.sample(7,4),path.length,(j,a) => {
+    const sides=radius<.05 ? this.sample(5,3) : this.sample(7,4)
+    this.rings(sides,path.length,(j,a) => {
       if (!a) {
         axis.subVectors(path[Math.min(last,j+1)],path[Math.max(0,j-1)]).normalize()
         if (Math.abs(across.dot(axis))>.98) across.set(0,0,1)
@@ -59,7 +60,7 @@ export class Tissue {
   }
   pearl(c: Vector3, r: number, colour: number, light: number, band: number, bend = 0, aspect = 1) {
     const small = r<.08
-    const n = small ? this.sample(4,2) : this.sample(5,3)
+    const n = small ? this.sample(3,2) : this.sample(5,3)
     this.rings(small ? this.sample(7,4) : this.sample(8,6),n+1,(j,a) => {
       const t = PI*(.001+.998*j/n), w = r*sin(t)
       this.vertex(v(c.x+w*cos(a),c.y-r*aspect*cos(t),c.z+w*sin(a)),colour,light,band,bend)

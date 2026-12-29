@@ -1,4 +1,4 @@
-import { type Vector3 } from 'three/webgpu'
+import type { Vector3 } from 'three/webgpu'
 import { rng } from '../noise'
 import { bracket, Tissue, v, voice, type Floor } from './tidalShapes'
 import type { Contacts, Patch } from './tidalRock'
@@ -57,6 +57,33 @@ function pipe(out: Tissue, base: Vector3, height: number, angle: number) {
   })
 }
 
+/** A wet seam of flowstone runs from each shelf down into the bank.
+ * The crown turns into the actual wall, behind the mushroom's heel. */
+function rib(out:Tissue, patch:Patch, ground:Floor, r:number, seed:number) {
+  const {point,normal}=patch
+  const inward=normal.clone().setY(0).normalize()
+  const across=v(inward.z,0,-inward.x)
+  const level=ground(point.x+.25*inward.x,point.z+.25*inward.z)-.24
+  const crown=point.y+.57
+  const steps=out.sample(16,8)
+  const p=point.clone()
+  out.rings(out.sample(15,8),steps+1,(j,a)=>{
+    const t=j/steps, bed=sin(28*t+seed+.38*cos(a*3))
+    const fade=1-Math.max(0,t-.72)/.28
+    const fold=cos(4*a+seed+t)+.42*sin(7*a-t*3)
+    const width=r*(.85+.38*(1-t)**3+.14*fold+.08*bed)
+    const depth=.25+.042*bed+.045*fold+.16*(1-t)**3
+    const drift=.13*sin(7*t+seed)
+    p.copy(point).addScaledVector(across,(width*cos(a)+drift)*fade)
+      .addScaledVector(inward,(depth*sin(a)+.02)*fade-.24*(1-fade))
+    p.y=level+(crown-level)*t+.089*fold+.04*cos(a*3+seed)
+    if (!j) p.y=Math.min(ground(p.x,p.z)-.18,p.y)
+    const moss=sin(a*3+seed+t)+sin(5*t+fold)>.95
+    const tint=moss ? 0x4a7744 : bed>.47 ? 0x819278 : bed<-.41 ? 0x364f49 : 0x526860
+    out.vertex(p,tint,.071+.048*bed+.037*fold,voice.moss)
+  })
+}
+
 function* gardens(solid: Tissue, glass: Tissue, contacts: Contacts, ground: Floor, seed: number) {
   for (const [i,patch] of contacts.perches.entries()) {
     lichen(solid,patch,1.41,i*gold,true)
@@ -93,15 +120,11 @@ function* gardens(solid: Tissue, glass: Tissue, contacts: Contacts, ground: Floo
     const random = rng((seed ^ 1581)+i*281)
     const {point,normal}=patch
     const p=point.clone().addScaledVector(normal,-.19)
-    if (!contacts.perches.some(s=>s.point.distanceTo(point)<1.26)) {
+    if (!contacts.perches.some(s=>s.point.distanceTo(point)<1.39)) {
       lichen(solid,patch,1.09,i*gold)
       if (i%3!==1) {
         const r=.54+.6*random()
-        // Bury the back of the fan and grow a thick heel into the wall.
-        const heel=point.clone().addScaledVector(normal,.14)
-        heel.y-=.17
-        solid.stem([p.clone().addScaledVector(normal,-.12),heel,heel.clone().addScaledVector(normal,.2)],
-          .32,0x775337,0xb8603c,.15,voice.moss,0,1,.29)
+        rib(solid,patch,ground,r,i*gold)
         bracket(solid,p,r,.38,r*.81,voice.snap)
       }
     }
@@ -148,7 +171,7 @@ function anemone(out:Tissue, glass:Tissue, base:Vector3, sea:number, seed:number
   out.pearl(base,.23,0x376c62,.16,voice.fan,0,.87)
   for (let k=0;k<count;k++) {
     const a=gold*k+seed, outer=k%3!==0
-    const h=(outer ? .52 : .68)+.14*sin(2*a+seed)
+    const h=(outer ? .59 : .74)+.16*sin(2*a+seed)
     const first=base.y+.064
     const tint=warm ? 0xff9971 : 0x54ebc6
     const tip=warm ? 0xffd48d : 0x8edfff
@@ -197,8 +220,9 @@ function* carpets(out: Tissue, ground: Floor) {
     const p=v(r*sin(a),0,r*cos(a))
     for (let j=0;j<5;j++) {
       const path=[]
-      for (let i=0;i<=9;i++) {
-        const t=i*.117, angle=a+j*1.26+.24*sin(k+t*5)
+      const n=out.sample(8,5)
+      for (let i=0;i<=n;i++) {
+        const t=i*1.053/n, angle=a+j*1.26+.24*sin(k+t*5)
         const x=p.x+1.29*t*sin(angle), z=p.z+.83*t*cos(angle)
         path.push(v(x,ground(x,z)+.038,z))
       }
