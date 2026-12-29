@@ -55,7 +55,7 @@ import { Fn, If, attribute, clamp, dot, float, inverseSqrt, max, min, mix, posit
 import { defineParam } from '../../../shared/params'
 import { applyCurve } from '../../world/curve'
 import { cameraInPocket, cameraInWater, cameraInWaterNode } from '../../world/water/daylight'
-import { lampLightThroughWater } from '../../world/water/sight'
+import { lampLightThroughWater, waterSight } from '../../world/water/sight'
 import type { LampCave } from '../../world/terrain/caves/lampCave'
 import { ICE_EDGE_FAR, type LampIce } from '../../world/terrain/lampIce'
 import { groundHit, lampAxis, lampHere, lampWetness, type LampPose } from './lamps'
@@ -604,8 +604,10 @@ export class GroundPools {
               tintAt(x, z, this.tint, isUnder, false, onIce && iceEdge < 0)
               const lift = lampGroundGain(0.2126 * this.tint.r + 0.7152 * this.tint.g + 0.0722 * this.tint.b, darkGround)
               tr = this.tint.r * lift; tg = this.tint.g * lift; tb = this.tint.b * lift
-              if (throughWater && isUnder) {
-                lampLightThroughWater(Math.hypot(x - camera.x, y - camera.y, z - camera.z), distV * (1 - 1 / scale) * smooth01((distV - 3) / 9), seen)
+              if (throughWater) {
+                // A bank that rises out of the water is seen through it too, up to where the sight line leaves the surface.
+                const level = waterSight.level, wet = y > level && camera.y < level ? (level - camera.y) / (y - camera.y) : 1
+                lampLightThroughWater(Math.hypot(x - camera.x, y - camera.y, z - camera.z) * wet, distV * (1 - 1 / scale) * smooth01((distV - 3) / 9), seen)
                 tr *= seen[0]; tg *= seen[1]; tb *= seen[2]
               }
             }

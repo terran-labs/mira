@@ -26,6 +26,22 @@ it('leaves light at the eye whole, and takes red first and then all of it with d
   for (const c of at(200)) expect(c).toBeLessThan(1e-4)
 })
 
+it('takes red from a bank that rises out of the water as from the bed at its foot', () => {
+  teal(); waterSight.level = 0; cameraInWater.value = 1
+  // Tropic's sea: a sandbank ahead whose top stands 2 m out of the water stayed bright sand over a green foot.
+  const object = new T.Object3D(); object.position.set(0, -5, 0); object.updateMatrixWorld(true)
+  const camera = new T.Vector3(0, -3, 8), ground = (_x: number, z: number) => Math.min(2, -6 - z * .25)
+  const pools = new GroundPools(1)
+  pools.update([{ object, pose: LAMP_POSES.buggy, size: 1, strength: .125, local: true }], camera, (x, z) => Math.max(0, ground(x, z)), (_x, _z, out) => { out.r = out.g = out.b = .2 }, 4, 0, ground)
+  const g = pools.mesh.geometry, tint = g.getAttribute('poolTint'), at = g.getAttribute('position'), index = g.getIndex()!
+  // Corners outside the beam keep the ground's own colour.
+  const lit = Array.from({ length: g.drawRange.count }, (_, k) => index.getX(k)).map(i => ({ y: at.getY(i), z: at.getZ(i), red: tint.getX(i) / tint.getZ(i) })).filter(c => c.red < .999)
+  pools.dispose()
+  const dry = lit.filter(c => c.y > .1), foot = lit.filter(c => c.y < -.1 && c.z < -12)
+  expect(dry.length).toBeGreaterThan(0); expect(foot.length).toBeGreaterThan(0)
+  expect(Math.max(...dry.map(c => c.red))).toBeLessThan(Math.max(...foot.map(c => c.red)))
+})
+
 it('colours the lit bed only for a camera in that water', () => {
   teal()
   const object = new T.Object3D(); object.position.set(0, 1, 0); object.updateMatrixWorld(true)
