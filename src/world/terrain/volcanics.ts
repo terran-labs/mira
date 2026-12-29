@@ -39,7 +39,7 @@ import { sampleMagmaGeyser, type MagmaGeyserState } from './geysers'
 import { LEAD_SHELF_MESH, createLeadEdgeMaterial, createSeaIceMaterial, currentSeaLeads, seaFrozen, seaLeadEdgeAt, seaLeadEdgeHere, seaLeadIceDepth, leadLipDepth, seaLeadRevision, seaLeadShelf, seaLeadWalls, seaLeadsPresent, INLAND_ICE_FRICTION } from './seaIce'
 import { openWaterInSight, WALL_LIP_MAX, WALL_RANGE, wallTileImage, type ShelfTile, type WallTile } from './seaLeads'
 import { bakeIceShore } from './iceShore'
-import { AlpineIceGround, alpineIceLine, liquidFallSheetAtIceLine, splitWaterAtIceLine, thinPoolIce, tuckStreamIce } from './alpineIce'
+import { AlpineIceGround, alpineIceLine, liquidFallSheetAtIceLine, splitWaterAtIceLineSteps, thinPoolIce, tuckStreamIce } from './alpineIce'
 import { alpineAscentActive } from './alpineValley'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, markTerrainFloor } from '../../core/physics'
 import type { HeightSampler } from './sampler'
@@ -56,7 +56,7 @@ import { Clipmap, clipmapLayoutFor, clipmapReach } from '../water/clipmap'
 import { qualityLevel, resolvedQualityProfile } from '../../core/quality'
 import { liquidWaves, type LiquidBody } from '../water/liquidWaves'
 import { surfMaxAmplitude } from '../../../shared/water/surfBreaks'
-import { VISUAL_DETAIL_MAX, buildBedTexture, buildRiverSurface, buildStillSurface, createWaterSurface, shoal, type WaterBed } from '../water/surface'
+import { VISUAL_DETAIL_MAX, buildBedTexture, buildRiverSurface, buildStillSurface, createWaterSurface, riverSurfaceSteps, shoal, type WaterBed } from '../water/surface'
 import { LENS_BAND, updateDrawnSea } from '../water/drawnSurface'
 import { setSeaShield } from '../water/seaShield'
 import { WaterfallMist, cascadeSpraySources, fallsFromRivers } from '../water/mist'
@@ -501,9 +501,9 @@ function frozenRiverMaterial(): THREE.MeshStandardNodeMaterial {
   return ice
 }
 
-function waterRibbon(ground: Ground, cell: number, seaLevel: number, seated: boolean, v2: boolean, item: PendingWaterRiver): THREE.BufferGeometry {
+function* waterRibbonSteps(ground: Ground, cell: number, seaLevel: number, seated: boolean, v2: boolean, item: PendingWaterRiver): Generator<SliceStep, THREE.BufferGeometry> {
   const { river: r, riverLine, riverBlendAt, spacing, carvedHead, halfWidths } = item
-  return buildRiverSurface(
+  return yield* riverSurfaceSteps(
     ground, riverLine, r.width + (v2 ? 2.5 : 1.5),
     slope => riverSpeed(slope, waterRiverMaxSpeed.value), spacing,
     {
@@ -1133,7 +1133,7 @@ export class Volcanics implements System {
 
   private buildPendingWaterRiver(p: PendingInland, item: PendingWaterRiver): void {
     const { spacing } = item
-    const ribbon = waterRibbon(p.ground, p.data.cell, p.seaLevel, p.seated, p.v2, item)
+    const ribbon = drain(waterRibbonSteps(p.ground, p.data.cell, p.seaLevel, p.seated, p.v2, item))
     drain(this.lay(item.name, true, () => this.addMesh(ribbon, p.riverMaterial ?? this.newRiver.material, false, spacing, p.seated ? RIVER_OVER_STILL : 0, false)))
     this.hasRiverMesh = true
   }
@@ -1481,7 +1481,7 @@ export class Volcanics implements System {
       // the actual ribbon elevation at each point, so high and low reaches share a boundary.
       const { ice, water } = worldUv
         ? (geometry.getAttribute('position').getY(0) >= iceLine ? { ice: geometry, water: undefined } : { ice: undefined, water: geometry })
-        : splitWaterAtIceLine(geometry, iceLine)
+        : yield* splitWaterAtIceLineSteps(geometry, iceLine)
       yield
       // Clipping creates new vertices on the snowline. The terrain below
       // an intersection is not necessarily on the interpolated bed plane.
@@ -1681,7 +1681,7 @@ export class Volcanics implements System {
           // side (they were sorted by distance, and whichever came second covered the other where
           // the water composites what is behind it). Still below everything drawn over the water.
           yield* this.lay(name, touched, function* () {
-            const ribbon = waterRibbon(ground, data.cell, seaLevel, seated, v2, item)
+            const ribbon = yield* waterRibbonSteps(ground, data.cell, seaLevel, seated, v2, item)
             yield
             yield* add(ribbon, riverMaterial ?? bodies.newRiver.material, false, spacing, seated ? RIVER_OVER_STILL : 0)
           })
