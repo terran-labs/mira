@@ -20,7 +20,7 @@
 // steps (#961). It prints what each step built in view, and only reports. Every other pass names a
 // level, which stops Auto, so none could see the grass and mist rebuild at a level change (#943).
 import { availableParallelism, loadavg } from 'node:os'
-import { installShaderProbe, probeVerdict, shaderReport } from './lib/shader-probe.mjs'
+import { installShaderProbe, probeVerdict, shaderReport, waitForProbeEntry } from './lib/shader-probe.mjs'
 import { chromium } from 'playwright-core'
 import { serveStable } from './serve-stable.mjs'
 import { checkProfile, PHONE } from './lib/phone-page.mjs'
@@ -38,7 +38,8 @@ const second = process.env.MIRA_PROBE_SECOND
 const planets = (process.env.MIRA_PROBE_PLANET || (second ? 'ice' : 'alpine')).split(',').map((s) => s.trim()).filter(Boolean)
 const seed = second ? 406384 : 4, vehicle = second ? 'hovercraft' : 'buggy'
 // The whole run is bounded: a page that stops answering must not hold a release or a heavy slot.
-const LIMIT_MIN = process.env.MIRA_PROBE_AUTO ? 4 : 40
+// Leave room for the Auto steps and diagnostics after the four minute entry wait.
+const LIMIT_MIN = process.env.MIRA_PROBE_AUTO ? 6 : 40
 setTimeout(() => { console.log(`GL ERROR PROBE: gave up after ${LIMIT_MIN} minutes`); process.exit(2) }, LIMIT_MIN * 60 * 1000).unref()
 let failed = false, unmeasured = false
 const app = await serveStable({ dir, port: 0 })
@@ -123,7 +124,7 @@ if (fromLobby) {
   await page.waitForFunction(() => window.mira.game.startupFrames >= 3 && !window.mira.game.startupWarm && !window.mira.game.quality.isLoading, null, { timeout: 90000 })
   await page.evaluate(() => window.mira.shell.play(false, true))
 }
-await page.waitForFunction(() => window.mira.shell.playing && !window.mira.shell.transitioning, null, { timeout: 90000 })
+await waitForProbeEntry(page, label, errors)
 const entry = await page.evaluate(() => ({ frame: window.mira.game.frames, t: Math.round(performance.now()) }))
 const preparation = await page.evaluate(() => {
   const report = window.mira.shell.performanceSource.diagnosticReport()
@@ -265,7 +266,7 @@ async function autoPass() {
     requestAnimationFrame(tick)
   })
   await page.goto(`http://${host}:${app.server.address().port}/?planet=archipelago&seed=4&autoplay=1&vehicle=buggy&daydream=0&room=auto-${Date.now().toString(36)}`)
-  await page.waitForFunction(() => window.mira?.shell?.playing && !window.mira.shell.transitioning && window.mira.game.renderer.backend, null, { timeout: 90000 })
+  await waitForProbeEntry(page, 'auto', errors)
   await page.evaluate(() => {
     const { game } = window.mira, b = game.renderer.backend, builder = b.createNodeBuilder, veil = () => !!document.querySelector('.quality-change-veil')
     window.__step = { built: [], cover: false }

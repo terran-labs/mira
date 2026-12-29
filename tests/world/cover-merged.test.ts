@@ -151,7 +151,7 @@ describe('merged ground cover draw', () => {
         if (value === 0) expect(plants(cover)).not.toEqual(painted)
       }
     } finally { terrainBenchGround.value = was; cover.dispose() }
-  }, 30_000)
+  })
 
   // Behind the Applying cover it is all planted there: spread out, it thickened in view once the
   // cover had lifted.

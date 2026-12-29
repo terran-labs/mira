@@ -170,6 +170,7 @@ import { coniferDeepCrowns } from './conifers/coniferForest'
 const CONIFER_PREP_WAIT_MS = 2500
 import { castSteps, hasCast, reshapeCastSteps, type CastHandle } from '../creatures/cast'
 import { ALPINE_FAUNA_RECIPE, type WorldFaunaContext } from '../creatures/worldFauna'
+import { headlightAnimals } from '../creatures/worldFauna/coatLight'
 
 interface SlowSystem { slowSteps(): Iterator<unknown> }
 import { leadsMoveBears } from '../creatures/glacialFauna/habitat'
@@ -1349,6 +1350,17 @@ export class ProceduralTerrain implements Terrain {
         if (!this.glacialFlora.layoutChanged) return
         const apply = () => { if (!this.disposed && this.glacialFlora.relayout()) this.refreshFauna() }
         if (game.quality) game.quality.preparePostChange('Moving the Glacial plants', apply)
+        else apply()
+        return
+      }
+      // It picks the animals' shader, so they are made again, where the room's clock has them (#1233).
+      if (id === headlightAnimals.def.id) {
+        const apply = () => {
+          if (this.disposed) return
+          this.mireFlora.rebuild() // the geckos come with the Mire's plants
+          this.refreshFauna()
+        }
+        if (game.quality) game.quality.preparePostChange('Lighting the animals', apply)
         else apply()
         return
       }

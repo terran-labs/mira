@@ -89,7 +89,7 @@ describe('Playful bot Zorb mode', () => {
       player.dispose()
       w.free()
     }
-  }, 30_000)
+  })
 
   it('never triggers playful Zorb on water approach for wheeled bots, while hovercrafts still do and respect bots.playfulZorb', () => {
     const w = testWorld(() => 0, 800, 8, (_x, z) => (z < 0 ? 1 : -10))
