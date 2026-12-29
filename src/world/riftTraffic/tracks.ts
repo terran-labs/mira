@@ -132,13 +132,13 @@ export function routes(ground: HeightSampler, start: Point, town: Point, port: P
 
 // Compare the swept lanes in periodic cells. A convoy cannot negotiate
 // a crossing with its own tail on the timetable alone.
-export function separated(path: Point[], size: number) {
+export function separated(path: Point[], size: number, closed=true) {
   const bins=new Map<number,Array<Point & {s:number}>>()
   const n=Math.ceil(size/8), cell=size/n
   const key=(x:number,z:number)=>((x%n+n)%n)+n*((z%n+n)%n)
-  const length=path.reduce((sum,p,i)=>sum+distance(p,path[(i+1)%path.length]),0)
+  const length=closed?path.reduce((sum,p,i)=>sum+distance(p,path[(i+1)%path.length]),0):Infinity
   let s=0
-  for(let i=0;i<path.length;i++){
+  for(let i=0;i<(closed?path.length:path.length-1);i++){
     const a=path[i],b=path[(i+1)%path.length],len=distance(a,b)
     const count=Math.ceil(len/2)
     for(let j=0;j<count;j++){

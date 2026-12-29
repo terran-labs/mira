@@ -14,6 +14,7 @@ import { materializationPointOf } from '../terrain/spawn'
 import type { TerrainOutcropping } from '../terrain/TerrainOutcroppings'
 import { destinations } from './sites'
 import { portRoad, type PortRoad } from './portRoad'
+import { portLane } from './tour'
 import { terraces } from './terraces'
 import { apron, surface, townLanding, type Pad } from './apron'
 import { canonical, distance, offset, routes, type Point } from './tracks'
@@ -171,6 +172,7 @@ function grade(data: TerrainData, ground: HeightSampler, path: Point[], protect:
   const check=new HeightSampler(staged)
   if(!drivable(check,points)|| (link && !drivable(check,link.points)))return false
   if(link) {
+    if(!drivable(check,portLane(link,path,data.size)))return false
     for(const p of link.points) {
       if(Math.abs(ground.heightAt(p.x,p.z)-check.heightAt(p.x,p.z))>6)return false
     }

@@ -1,6 +1,7 @@
 import { wrapDelta, wrapDistance } from '../../../shared/wrap'
 import type { townRoutes } from '../architecture/riftColony/roads'
 import type { TrafficPlan } from './plan'
+import type { PortRoad } from './portRoad'
 import { distance, offset, type Point } from './tracks'
 
 export type Streets = ReturnType<typeof townRoutes>
@@ -42,6 +43,19 @@ export function lookout(streets: Streets): Course {
   return {points,townStop:0,portStop:0}
 }
 
+/** The worker checks the offset lane, including the turn into the port.
+ * Keep the endpoint in the same image for the grade and clearance tests. */
+export function portLane(link:PortRoad, road:Point[], size:number) {
+  const points=sideOf(link.points,lane).slice(0,-3)
+  const a=points[points.length-1],m=road[link.join],b=road[link.join+3]
+  for(let i=1;i<=10;i++){
+    const f=i/10,g=1-f
+    points.push({x:a.x+2*f*g*wrapDelta(a.x,m.x,size)+f*f*wrapDelta(a.x,b.x,size),
+      z:a.z+2*f*g*wrapDelta(a.z,m.z,size)+f*f*wrapDelta(a.z,b.z,size)})
+  }
+  return points
+}
+
 /** From the solar court, follow the old canyon road into town. Leave by
  * the side avenue when a saddle to the nearer side of the port exists. */
 export function townCircuit(plan: TrafficPlan, streets: Streets, size: number): Course {
@@ -76,16 +90,8 @@ export function townCircuit(plan: TrafficPlan, streets: Streets, size: number): 
     points.push(local(side*(16-radius*Math.cos(angle)),16-radius*Math.sin(angle)))
   }
   points.push(...out)
-  const exit=sideOf(link.points,lane).filter(p=>at(p)>at(out[out.length-1])+1)
-  // Round the merge into the existing lane before the port gates.
-  const n=Math.min(3,exit.length-1)
-  points.push(...exit.slice(0,-n))
-  const a=points[points.length-1],m=road[join],b=road[join+3]
-  for(let i=1;i<10;i++){
-    const f=i/10,g=1-f
-    points.push({x:a.x+2*f*g*wrapDelta(a.x,m.x,size)+f*f*wrapDelta(a.x,b.x,size),
-      z:a.z+2*f*g*wrapDelta(a.z,m.z,size)+f*f*wrapDelta(a.z,b.z,size)})
-  }
-  points.push(...road.slice(join+3,plan.portStop))
+  const exit=portLane(link,road,size)
+  const first=exit.findIndex(p=>at(p)>at(out[out.length-1])+1)
+  points.push(...exit.slice(first),...road.slice(join+4,plan.portStop))
   return {points,townStop,portStop:0,bay:local(-side*12,-5)}
 }
