@@ -43,20 +43,21 @@ function sample() {
 
 /** The landing can settle twice, once for the view and again when control
  * returns. Check each slice, including jobs already running at handover. */
-export function homeJob(game: WorldFaunaContext['game'], work: Generator<SliceStep,void>) {
-  return new LateJob((function* () {
-    try {
-      for (;;) {
-        if (game.worldInView && game.landingSettled === false) {
-          yield nextFrame()
-          continue
-        }
-        const step = work.next()
-        if (step.done) return
-        yield step.value
-      }
-    } finally { work.return() }
-  })())
+export class HomeJob extends LateJob {
+  constructor(private readonly game: WorldFaunaContext['game'], work: Generator<SliceStep,void>) {
+    super(work)
+  }
+
+  // LateJob consumes each work yield as a step. Only its outer iterator
+  // passes promises through to runSliced, so pause here, outside the work.
+  override *steps(): Generator<SliceStep,void> {
+    const work = super.steps()
+    while (!this.done) {
+      if (this.game.worldInView && this.game.landingSettled === false) yield nextFrame()
+      else if (work.next().done) return
+      else yield
+    }
+  }
 }
 
 export function redwoodHome({ game, data, sampler, grove, groveAtlas }: WorldFaunaContext) {
@@ -135,8 +136,8 @@ export function redwoodHome({ game, data, sampler, grove, groveAtlas }: WorldFau
         bounds.union(geometry.boundingBox!)
       }
     }
-    const entry = homeJob(game,carve(first))
-    const more = homeJob(game,(function* () {
+    const entry = new HomeJob(game,carve(first))
+    const more = new HomeJob(game,(function* () {
       for (let i=0;i<views.length;i++) if (i!==first) {
         yield* carve(i)
         mount(i,parts[i]!)

@@ -17,7 +17,7 @@ import { keepGroveFloor, type GroveFloor } from '../terrain/groveFernSites'
 import { hasAlpineFaunaHabitat } from '../terrain/worldTraits'
 import { bigfootMaterials, bigfootSpecies, bigfootSteps } from './bigfoot'
 import { redwoodSurvey, type RedwoodSurvey } from './bigfootGrove'
-import { HOLLOW_RANGE, homeJob, redwoodHome } from './bigfootHome'
+import { HOLLOW_RANGE, HomeJob, redwoodHome } from './bigfootHome'
 import { bigfootHomeSite, type BigfootHomeSite } from './bigfootHomeSite'
 import { guardWalker } from './bigfootShield'
 import { bigfootGround, bigfootPlacement, bigfootSeed, bigfootSliceMs, forestView, type BigfootTrail } from './bigfootTrail'
@@ -292,7 +292,7 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
     const settled = game.worldInView && game.landingSettled !== false
     if (!started && settled && !game.isPaused) {
       started = true
-      planning = homeJob(game,search())
+      planning = new HomeJob(game,search())
       void planning.sliced(bigfootSliceMs)
     }
     if (!trail || !walker) {
