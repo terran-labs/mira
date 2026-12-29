@@ -100,7 +100,7 @@ import { type TerrainData, generateTerrain } from './generate'
 import { type GlacialFieldPhases, LOOK_GLACIAL, glacialFieldPhases, sampleGlacialField } from './glacialFields'
 import { type SliceStep, drain, LateJob, runSliced } from '../../core/sliced'
 import type { TerrainSettings } from './settings'
-import { type TerrainResult, requestTerrain } from './terrainWorkerClient'
+import { type TerrainResult, requestTerrain, riftPlanningSea } from './terrainWorkerClient'
 import { WorkerCaves } from './caves/caveWorkerClient'
 import { type BootGround, terrainKey } from './bootTerrain'
 import { groundKey, handWork } from './handWork'
@@ -822,7 +822,7 @@ export class ProceduralTerrain implements Terrain {
   private finishRiftFallback() {
     if (!this.riftPlanner || !hasMarsOceans(this.data.settings)) return
     const start = performance.now()
-    this.riftPlanner(this.data, worldLavaAltitude.value)
+    this.riftPlanner(this.data, riftPlanningSea())
     try { performance.measure('mira:terrain Rift fallback', { start }) } catch { /* Older engines. */ }
   }
 

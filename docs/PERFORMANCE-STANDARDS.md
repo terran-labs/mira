@@ -1107,6 +1107,8 @@ the lobby still, and every other caller runs the same steps at once. A tap on an
 build and makes the tapped world the first one. A plain first visit builds the public world it enters.
 A fresh automatic Rift entry also uses the terrain worker, which picks a canyon and room for the
 other drivers while generating the ground (#1097). Saved positions and invites keep their destinations.
+Both the worker and its fallback plan Rift's landing and roads at the recipe's sea level.
+Raising the water can flood the road, but keeps the same ground for drivers joining later.
 If the worker fails, the page plans the landing and colony together behind the cover. In a forced
 failure on Nexus with Chrome's page CPU slowed fourfold (29 December 2026, seed 102488, #1409,
 job `1229-001545-capture-3f9b329e5`), the landing took 1,359 ms and the roads and town took

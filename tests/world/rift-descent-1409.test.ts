@@ -1,0 +1,69 @@
+import { isDeepStrictEqual } from 'node:util'
+import { afterEach, expect, it, vi } from 'vitest'
+import { params, worldLavaAltitude } from '../../shared/params'
+import { settingsForRecipe } from '../../src/world/planetMap'
+import { applyPlanet, PLANETS } from '../../src/world/planets'
+import { terrainKey } from '../../src/world/terrain/bootTerrain'
+import { currentTerrainSettings, TERRAIN_PARAM_IDS } from '../../src/world/terrain/settings'
+import { requestTerrain } from '../../src/world/terrain/terrainWorkerClient'
+
+afterEach(() => vi.unstubAllGlobals())
+
+it('leaves other recipes and their terrain keys alone during a Rift tap', async () => {
+  const worker = Object.assign(new EventTarget(), {
+    postMessage(message: { key: string }) {
+      expect(message).not.toHaveProperty('arrivalSea')
+      worker.dispatchEvent(new MessageEvent('message', { data: { key: message.key, data: {} } }))
+    },
+  })
+  for (const recipe of PLANETS) {
+    if (recipe.id === 'ares') continue
+    const settings = settingsForRecipe(recipe)
+    const key = terrainKey(4, settings)
+    expect(settings).not.toHaveProperty('arrivalSea')
+    const result = await requestTerrain(worker, key, 4, settings)
+    expect(result).toHaveProperty('data')
+    expect(terrainKey(4, settings)).toBe(key)
+  }
+})
+
+it('builds identical Rift roads before descent and after the host floods a lane', async () => {
+  const seed = 102488
+  const scope = {
+    onmessage: null as null | ((event: MessageEvent) => void),
+    postMessage(data: unknown) { worker.dispatchEvent(new MessageEvent('message', { data })) },
+  }
+  const worker = Object.assign(new EventTarget(), {
+    postMessage(data: unknown) { scope.onmessage!(new MessageEvent('message', { data })) },
+  })
+  vi.stubGlobal('self', scope)
+  await import('../../src/world/terrain/terrainWorker')
+  const select = (id: string) => applyPlanet(id, seed, { fresh: true, resetWorld: true })
+  select('ares')
+  const rift = currentTerrainSettings()
+  const key = terrainKey(seed, rift)
+  async function build(settings = rift) {
+    const reply = await requestTerrain(worker, key, seed, settings)
+    if (!('data' in reply)) throw Error(JSON.stringify(reply))
+    const { heights, riftStart, riftTraffic } = reply.data
+    expect(riftTraffic).toBeDefined()
+    return { heights, riftStart, riftTraffic }
+  }
+  const direct = await build()
+  for (const origin of ['volcanic', 'alpine']) {
+    select(origin)
+    expect(isDeepStrictEqual(await build(), direct), origin).toBe(true)
+  }
+  select('ares')
+  const originalSea = worldLavaAltitude.value
+  try {
+    params.set(worldLavaAltitude.def.id, 30)
+    expect(worldLavaAltitude.value).toBeGreaterThan(direct.riftTraffic!.port.y)
+    expect(TERRAIN_PARAM_IDS.has(worldLavaAltitude.def.id)).toBe(false)
+    const joining = currentTerrainSettings()
+    expect(terrainKey(seed, joining)).toBe(key)
+    expect(isDeepStrictEqual(await build(joining), direct)).toBe(true)
+  } finally {
+    params.set(worldLavaAltitude.def.id, originalSea)
+  }
+}, 30_000)
