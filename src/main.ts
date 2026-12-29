@@ -59,6 +59,7 @@ import { botCount, botsKeepCount } from './bots/params'
 import { CAMERA_MODE, camMode, ChaseCamera, normalizeCameraMode } from './core/ChaseCamera'
 import { linkCameraHold, type LinkCameraHold } from './core/linkCamera'
 import { readLinkStart, settleGeckoView, settleVisitLight } from './world/linkStart'
+import { LandingHour, linkNamesHour } from './world/landingHour'
 import { canEditWorld, hostControls } from './ui/worldPermissions'
 import { flashSwitches, sunShadowsLine } from './core/flashSwitches'
 import { recordBlankFrames } from './core/blankFrames'
@@ -1001,6 +1002,12 @@ async function main(): Promise<void> {
   /** The player's camera while build mode flies its own; null otherwise. */
   let cameraBeforeBuild: number | null = null
   let sessionResume: ResumeSession | undefined
+  // A new world's opening hour, by the sun at its landing (#1550). Only a visitor with nobody else there sets it.
+  const landingHour = new LandingHour(terrain, () => {
+    const room = hostControls()
+    return (!room || room.connected === false || room.isHost) && canEditWorld() && roomHumans() === 0
+  })
+  terrain.onRegenerate?.(() => { landingHour.grounded() })
   const join = (request?: { timeOfDay?: number; automatic?: boolean }) => {
     // Launch analytics: how this page ran, measured from the first entry into a world.
     if (!perfFrom) { perfFrom = { at: performance.now(), level: levelNumber(qualityLevel.value) }; installPerfReporting(() => perfFacts(game, perfFrom!.level, (performance.now() - perfFrom!.at) / 1000), () => (performance.now() - perfFrom!.at) / 1000) }
@@ -1052,6 +1059,8 @@ async function main(): Promise<void> {
     if (!appliedPreset && freshTime !== undefined && Number.isFinite(freshTime)) {
       params.set('sun.timeOfDay', wrapHour(freshTime), 'preset')
     }
+    // A saved world keeps its hour, a tap its globe's, a link the one it names, and an animal's link sets its own.
+    if (!saved && !shell.enteringSavedWorld && freshTime === undefined && !linkStart.asks && !linkNamesHour(query.get('world'))) landingHour.begin()
     const name = shell.playerName
     player.name = name
     const tint = { ...shell.entryTint(), skin: shell.skinColor }
@@ -1105,6 +1114,7 @@ async function main(): Promise<void> {
       onWelcome: (movedTo, roomEntry) => {
         archTransit?.welcome(enteredWorld, roomEntry)
         archLink.welcome()
+        landingHour.welcomed()
         if (joinedRoom && (proposeAlpineCreation || createdPublicRoom(joinedRoom)?.recipeId === 'alpine')) {
           // Welcome carries the established room's version, even when an old invite omitted it.
           lobbyAddress.showPlay(joinedRoom, encodeWorld())
@@ -1276,6 +1286,7 @@ async function main(): Promise<void> {
       if (linkStart.geckoVisit) settleGeckoView(camera, environment, terrain)
       else settleVisitLight(camera, environment)
     }
+    if (landingHour.lift()) settleVisitLight(camera, environment)
     preparedArrival = true
     const restored = first && linkStart.orSaved(() => sessionResume?.restoreOnEntry(true) === true)
     const arrival = slot.current.body.translation()
@@ -1327,6 +1338,7 @@ async function main(): Promise<void> {
         resetWorld: true,
         ...(timeOfDay !== undefined ? { timeOfDay } : {}),
       })
+      landingHour.begin()
     })
     sessionResume?.resetForWorldSwitch(() => lobbyAddress.playURL().search)
     return true
