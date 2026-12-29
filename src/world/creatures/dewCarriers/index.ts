@@ -1,8 +1,21 @@
 import type * as T from 'three/webgpu'
+import { faunaDetail, faunaRange } from '../../../../shared/faunaParams'
+import { lodHysteresis, lodViewFactor, wantedLevel } from '../../lod/lodTransitions'
 import { FaunaBatch } from '../worldFauna/batch'
 import { joint, randomStream, type Ground } from '../worldFauna/sculpt'
-import { fanBody } from './body'
+import { fanBody, type Fan } from './body'
 import { fanMaterials } from './shell'
+
+// Match the Desert lizards' ranges. A zoomed view holds the finer mesh
+// until the carrier covers the same angle as it does in the chase camera.
+const reaches = [0,0]
+export function selectFanDetail(fan: Fan, distance: number, fov: number) {
+  const { userData } = fan.root
+  reaches[0] = (faunaDetail.value ? 6 : 4)*faunaRange.value
+  reaches[1] = 16*faunaRange.value
+  userData.level = wantedLevel(distance*lodViewFactor(fov),reaches,userData.level ?? -1,lodHysteresis.value)
+  return userData.level
+}
 
 /** Build the complete set under cover. The caller owns placement and time. */
 export function createFans(scene: T.Scene, ground: Ground, mobile: boolean, seed: number, count: number) {

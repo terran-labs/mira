@@ -22,7 +22,7 @@ try {
   await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning,null,{timeout:240000})
   const setup = await page.evaluate(async phone => {
     const s = window.mira, { game, terrain, params } = s
-    const { createFans } = await import('/src/world/creatures/dewCarriers/index.ts')
+    const { createFans, selectFanDetail } = await import('/src/world/creatures/dewCarriers/index.ts')
     const { poseFan } = await import('/src/world/creatures/dewCarriers/motion.ts')
     const { resolvedQualityProfile } = await import('/src/core/quality.ts')
     const profile = resolvedQualityProfile()
@@ -57,7 +57,7 @@ try {
       hide()
       for(const [i,fan] of group.fans.entries()) {
         fan.root.visible=i<count
-        fan.root.userData.level=detail
+        fan.root.userData.level=detail<0 ? undefined : detail
         const path=(time,p)=>{
           p.angle=Math.PI*.48*Math.min(1,Math.max(0,(time-5)/2))
           p.x=x+Math.max(time-7,0)*.32*Math.cos(p.angle)
@@ -66,13 +66,30 @@ try {
         const raised=Math.min(1,Math.max(0,1.5-Math.abs(t-3.6)))
         poseFan(fan,ground,path,t,.21+i*.31,raised,.16*Math.sin(t*1.82+i))
       }
+      const eye = new V(x+dist*Math.cos(az),y+up,z+dist*Math.sin(az))
+      if(detail<0) for(const fan of group.fans) {
+        selectFanDetail(fan,eye.distanceTo(fan.root.position),fov)
+      }
       group.batch.sync()
       const target=group.fans[0].root.position.clone()
       target.y+=.241
-      const eye = new V(x+dist*Math.cos(az),y+up,z+dist*Math.sin(az))
+      // The final close view isolates the shell in the same daylight.
+      if(name==='shell') {
+        const fan=group.fans[0]
+        fan.root.updateMatrixWorld(true)
+        target.copy(fan.shell.localToWorld(new V(-.16,.53,0)))
+        for(const mesh of group.top.children) if(mesh.isSkinnedMesh && mesh.visible) {
+          const slot=mesh.skeleton.bones.indexOf(fan.shell)
+          const g=mesh.geometry
+          const start=g.index.array.findIndex(v=>g.attributes.skinIndex.getX(v)===slot)
+          if(start<0) mesh.visible=false
+          else g.setDrawRange(start,g.index.count-start)
+        }
+        if(group.batch.groundMesh) group.batch.groundMesh.visible=false
+      }
       const dir=target.clone().sub(eye).normalize()
       s.camera.holdPose({x:eye.x,y:eye.y,z:eye.z,yaw:Math.atan2(-dir.x,-dir.z),pitch:Math.asin(dir.y),fov})
-      return {name,t,detail,count,eye:eye.toArray(),target:target.toArray()}
+      return {name,t,detail:group.fans[0].root.userData.level,count,eye:eye.toArray(),target:target.toArray()}
     }
     window.fanClear = () => group.dispose()
     return {profile,site,cost,triangles:group.batch.triangles,bones:group.batch.bones}
@@ -91,6 +108,11 @@ try {
     ['far',1.47,3.3,-1.02,.51,13,1,2],
     ['turn',6,3.4,1.64,.6,14],
     ['walk',7.73,3.3,2.7,.48,14],
+    ['far-side',1.25,3.2,1.57,.33,14,1,2],
+    ['far-vehicle',1.14,8,.83,1.53,44,3,2],
+    ['far-drift',1.14,8.04,.836,1.53,44,3,2],
+    ['range',1.14,18,.83,1.53,80,3,-1],
+    ['shell',1.25,3.2,-1.38,.61,8.8],
   ]
   for (const take of takes) {
     const frame=await page.evaluate(t=>window.fanTake(t),take)
