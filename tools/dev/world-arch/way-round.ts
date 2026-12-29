@@ -1,6 +1,7 @@
 /**
  * Paths round the world arch. Run one recipe per job, e.g.
  * node --import tsx tools/dev/world-arch/way-round.ts archipelago
+ * Append --gentle to measure the flagged cases at the least possible maximum grade.
  * Append a seed for one planet, or --part 1/2 for half of a slow recipe.
  * Each WAY gives the shortest grid routes after allowing low or gentle banks. Strict
  * (all paving closed except the straight approach) is included only on a difference.
@@ -172,7 +173,7 @@ function routes(t: ProceduralTerrain, extent: number) {
       if (kind[top] === deck && floor[top] - floor[bottom] > 0.3) mask[top] = 1
     }
     // A low bank is crossable even when its short bevel exceeds the pilot's grade.
-    if (!mask[i] && grade[i] > limit) {
+    if (!gentle && !mask[i] && grade[i] > limit) {
       const low = (k: number) => kind[k] === ramp && floor[k] - heights[k] <= 0.3
       const beside = !kind[i] && (low(i + 1) || low(i - 1) || low(i + size) || low(i - size))
       if (!low(i) && !(beside && Math.hypot(heights[i + 1] - heights[i - 1], heights[i + size] - heights[i - size]) <= limit)) mask[i] = 2
@@ -201,7 +202,14 @@ function routes(t: ProceduralTerrain, extent: number) {
     const high = (1 - a) * squared(i + size) + a * squared(i + size + 1)
     return Math.sqrt(Math.max(0, (1 - b) * low + b * high - pitch ** 2 * (a * (1 - a) + b * (1 - b))))
   }
-  function find(radius: number) {
+  const fits = (a: number, b: number, radius: number) => {
+    if (Math.min(space[a], space[b]) >= radius + pitch) return true
+    const span = distance(a, b) ** 2
+    const f = Math.max(0, Math.min(1, (squared(a) - squared(b) + span) / (2 * span)))
+    return squared(a) * (1 - f) + squared(b) * f - span * f * (1 - f) >= radius ** 2
+  }
+  function find(radius: number, startAt = start, endAt = goal, need?: Float32Array, cap = Infinity) {
+    const start = startAt, goal = endAt
     const blocked = (why: string) => ({ blocked: why, path: [] as Point[] })
     if (space[start] < radius) return blocked('back approach: ' + cause[start])
     if (space[goal] < radius) return blocked('front approach: ' + cause[goal])
@@ -217,15 +225,12 @@ function routes(t: ProceduralTerrain, extent: number) {
       if (a < size || a >= count - size || !((a + 1) % size) || !(a % size)) { barriers.add('survey edge'); continue }
       for (const step of steps) {
         const b = a + step
-        if (closed[b]) continue
+        if (closed[b] || (need && need[b] > cap)) continue
         if (space[b] < radius) { barriers.add(cause[b]); continue }
         const diagonal = Math.abs(step) !== size && Math.abs(step) !== 1
         if (diagonal && (space[a + Math.sign(step) * size] < radius || space[b - Math.sign(step) * size] < radius)) continue
-        if (Math.min(space[a], space[b]) < radius + pitch) {
-          const span = pitch ** 2 * (diagonal ? 2 : 1)
-          const f = Math.max(0, Math.min(1, (squared(a) - squared(b) + span) / (2 * span)))
-          if (squared(a) * (1 - f) + squared(b) * f - span * f * (1 - f) < radius ** 2) continue
-        }
+        if (diagonal && need && (need[a + Math.sign(step) * size] > cap || need[b - Math.sign(step) * size] > cap)) continue
+        if (!fits(a, b, radius)) continue
         const g = cost[a] + (diagonal ? Math.SQRT2 : 1) * pitch
         if (g >= cost[b]) continue
         cost[b] = g
@@ -248,7 +253,7 @@ function routes(t: ProceduralTerrain, extent: number) {
     let a = start
     while (chain.length) {
       let i = 0
-      while (i < chain.length - 1 && !line(a, chain[i], (d, x) => clearance(d, x) >= radius)) i++
+      while (i < chain.length - 1 && !line(a, chain[i], (d, x) => clearance(d, x) >= radius && (!need || need[index(d, x)] <= cap))) i++
       const b = chain[i]
       line(a, b, (d, x, ds) => {
         narrow = Math.min(narrow, clearance(d, x))
@@ -267,6 +272,74 @@ function routes(t: ProceduralTerrain, extent: number) {
       a = b
     }
     return { length: round(length), gap: round(2 * narrow), grade: round(steep), depth: round(deep), wet: round(wet), lava: round(lava), path }
+  }
+  // Minimax Dijkstra from all the possible starts. The cost of a metre is the
+  // steepest metre under the full width, including the two cells beside a diagonal.
+  // Resolve ties by taking the nearest connected centreline endpoints, then
+  // finding the shortest path at the winning grade, without rounding it first.
+  function gentlest(radius: number) {
+    const need = new Float32Array(count)
+    const disc = offsets.filter(([, , r]) => r < radius).map(([dx, dd]) => dx * size + dd)
+    const edge = Math.ceil(radius / pitch) + 1
+    for (let k = 0; k < count; k++) {
+      const col = k % size, row = Math.floor(k / size)
+      if (space[k] < radius || Math.min(col, row, size - 1 - col, size - 1 - row) < edge) { need[k] = Infinity; continue }
+      let g = 0
+      for (const delta of disc) g = Math.max(g, grade[k + delta])
+      need[k] = g
+    }
+    const ends = (sign: number) => {
+      const result = []
+      for (let out = 12; out <= 40; out += pitch) {
+        const k = index(out * sign, 0)
+        if (isFinite(need[k]) && kind[k] !== deck && kind[k] !== causeway) result.push(k)
+      }
+      return result
+    }
+    const back = ends(-1), front = ends(1)
+    if (!back.length || !front.length) return { blocked: 'no clear ground at ' + (!back.length ? 'back' : 'front') }
+    // A long ramp can occupy the whole 12 to 40 m interval. Its surface counts
+    // as ground here as it does for the tyres. The deck and causeway do not.
+    const best = new Float32Array(count), done = new Uint8Array(count), heap = new NodeHeap()
+    function flood(starts: number[]) {
+      best.fill(Infinity); done.fill(0); heap.clear()
+      for (const i of starts) { best[i] = need[i]; heap.push(i, need[i]) }
+      while (heap.size) {
+        const a = heap.pop()
+        if (done[a]) continue
+        done[a] = 1
+        for (const step of steps) {
+          const b = a + step
+          let g = Math.max(best[a], need[b])
+          if (g >= best[b]) continue
+          if (Math.abs(step) !== size && Math.abs(step) !== 1)
+            g = Math.max(g, need[a + Math.sign(step) * size], need[b - Math.sign(step) * size])
+          if (g >= best[b] || !fits(a, b, radius)) continue
+          best[b] = g
+          heap.push(b, g)
+        }
+      }
+    }
+    flood(front)
+    const minimum = Math.min(...back.map(i => best[i]))
+    if (!isFinite(minimum)) return { blocked: 'solids or survey edge' }
+    const fromFront = back.map(i => best[i])
+    let last = -1
+    function at(cap: number) {
+      const a = back[fromFront.findIndex(g => g <= cap)]
+      if (a === undefined) return null
+      if (last !== a) { flood([a]); last = a }
+      const b = front.find(i => best[i] <= cap)
+      if (b === undefined) throw Error('Lost the minimax route')
+      const route = find(radius, a, b, need, cap)
+      if ('blocked' in route) throw Error(route.blocked)
+      return { length: route.length, ends: [point(a)[0], point(b)[0]] }
+    }
+    return { grade: round(minimum), ...at(minimum), at60: at(.6)?.length ?? null, at70: at(.7)?.length ?? null }
+  }
+  if (gentle) {
+    console.log('GENTLE ' + JSON.stringify({ recipe, seed: t.data.seed, buggy: gentlest(2), large: gentlest(3.5) }))
+    return
   }
   const buggy = find(2), large = find(3.5)
   // Strict comparison: no shortcuts over any paving. Where an endpoint lies on the
@@ -290,7 +363,9 @@ const extra: Record<string, number> = { volcanic: 309732, desert: 587483, alpine
 const [recipe, seedText, fraction] = process.argv.slice(2)
 if (!Object.hasOwn(extra, recipe)) throw Error('Choose a recipe: ' + Object.keys(extra).join(', '))
 const [part, parts] = (fraction ?? '1/1').split('/').map(Number)
-const seeds = seedText && seedText !== '--part' ? [Number(seedText)] :
+const flagged: Record<string, number[]> = { volcanic: [8], desert: [1, 3, 5, 8, 11, 13, 15, 16, 18, 587483], moon: [9, 11, 16, 18, 753131], ice: [10], swamp: [562949] }
+const gentle = seedText === '--gentle'
+const seeds = gentle ? (fraction ? [Number(fraction)] : flagged[recipe] ?? []) : seedText && seedText !== '--part' ? [Number(seedText)] :
   [...Array.from({ length: 20 }, (_, i) => i + 1), canonicalSeed(recipe), extra[recipe]].filter((_, i) => i % parts === part - 1)
 if (!seeds.length || !seeds.every(Number.isInteger)) throw Error('Expected a seed or --part i/n')
 await initPhysics()
@@ -311,12 +386,13 @@ for (const seed of seeds) {
   const terrain = new Terrain(game, seed)
   try {
     if (!terrain.worldArchSite()) throw Error('No ring on ' + recipe + ' ' + seed)
-    let result = routes(terrain, 64)
+    if (gentle) { routes(terrain, 128); continue }
+    const result = routes(terrain, 64)!
     // A path leaving the square costs at least twice its radius. Retry long detours
     // or a search that ran out of map before calling a route closed.
-    if ([result.buggy, result.large, result.strict?.buggy, result.strict?.large].some(r =>
-      r && ('blocked' in r ? r.blocked.includes('survey edge') : r.length >= 128))) result = routes(terrain, 128)
-    const row = { recipe, seed, ...result, ms: Math.round(performance.now() - start) }
+    const expand = [result.buggy, result.large, result.strict?.buggy, result.strict?.large].some(r =>
+      r && ('blocked' in r ? r.blocked.includes('survey edge') : r.length >= 128))
+    const row = { recipe, seed, ...(expand ? routes(terrain, 128)! : result), ms: Math.round(performance.now() - start) }
     console.log('WAY ' + JSON.stringify(row))
     rows.push(row)
   } finally {
@@ -324,9 +400,11 @@ for (const seed of seeds) {
     game.world.free()
   }
 }
-const worst = rows.reduce((a, b) => a.paving.percent > b.paving.percent ? a : b)
-console.log('SUMMARY ' + JSON.stringify({
-  recipe, worlds: rows.length, buggyBlocked: rows.filter(r => !r.buggy.path.length).map(r => r.seed),
-  largeBlocked: rows.filter(r => !r.large.path.length).map(r => r.seed),
-  changed: rows.filter(r => r.strict).length, over5: rows.filter(r => r.paving.percent > 5).length, worst: { seed: worst.seed, ...worst.paving },
-}))
+if (!gentle) {
+  const worst = rows.reduce((a, b) => a.paving.percent > b.paving.percent ? a : b)
+  console.log('SUMMARY ' + JSON.stringify({
+    recipe, worlds: rows.length, buggyBlocked: rows.filter(r => !r.buggy.path.length).map(r => r.seed),
+    largeBlocked: rows.filter(r => !r.large.path.length).map(r => r.seed),
+    changed: rows.filter(r => r.strict).length, over5: rows.filter(r => r.paving.percent > 5).length, worst: { seed: worst.seed, ...worst.paving },
+  }))
+}
