@@ -1706,10 +1706,11 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
     const facing = lakeNormal.dot(toEye)
     const up = lakeNormal.y.mul(facing).mul(2).sub(toEye.y)
     const mirror = smoothstep(0, 0.2, facing).mul(smoothstep(-0.12, 0.2, up))
-    // Seen from below, the thin upper shoulder can lie several metres
-    // inside the ribbon. A level mirror never faces an eye below it.
-    const below = smoothstep(0, 0.025, toEye.y.negate())
-    return running.mul(side.mul(mirror.oneMinus()).max(below))
+    // At grazing angles the valley trace persists over the top of the
+    // shoulder, even where the lip has rolled back towards horizontal.
+    const shoulder = smoothstep(0.02, 0.08, tilt.max(steep))
+    const grazing = smoothstep(0.045, 0.105, toEye.y).oneMinus()
+    return running.mul(side.mul(mirror.oneMinus()).max(shoulder.mul(grazing)))
   })().toVar() : null
   const negInvClarity1 = uniform(-CLARITY_TENTH / Math.max(1e-4, waterClarity.value))
     .setGroup(renderGroup)
