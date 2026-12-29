@@ -138,4 +138,21 @@ describe('the world seam (#784)', () => {
     }
     expect(offenders).toEqual([])
   })
+
+  it("reads every pattern of a cave's stone and of its crystals at the shifted position too", () => {
+    // The bug: in a cave near the seam the stone's bands, veins, grain and frost, and the ribs of its crystals, all changed
+    // at the crossing, while the hill round the mouth held still. A coordinate or a multiple of the raw position is a
+    // pattern; distances and light take it whole.
+    const offenders: string[] = []
+    for (const [file, shifted] of [['rockMaterial.ts', 'const pN = shadeAt(p)'], ['caveFinds.ts', 'const pN = shadeAt(positionWorld)']]) {
+      const text = readFileSync(resolve(import.meta.dirname, '../../src/world/terrain/caves', file), 'utf8')
+      expect(text).toContain(shifted)
+      // Only the material reads the shader's position; the builders above it have points of their own called `p`.
+      const from = text.search(/export function (?:createCaveRock|createCaveFindMaterial)\(/)
+      text.slice(from, text.indexOf('\n}\n', from)).split('\n').forEach(line => {
+        if (/(?<![\w.])(?:p|positionWorld)\.(?:[xyz]\b|mul\()|(?:stoneLook|fastNoise3|mx_noise_float)\((?:p|positionWorld)\b/.test(line)) offenders.push(`${file}: ${line.trim().slice(0, 80)}`)
+      })
+    }
+    expect(offenders).toEqual([])
+  })
 })

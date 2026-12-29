@@ -21,6 +21,7 @@ import {
 } from './cavernShape'
 import { isSeaCavern } from './seaCaveLayout'
 import type { CavernVolume } from './cavernVolume'
+import { shadeAt } from '../seamShift'
 import { addCaveHeadlight } from './caveHeadlight'
 
 export type FindFamily = 'cluster' | 'geode' | 'slab'
@@ -676,10 +677,11 @@ export function createCaveFindMaterial(): THREE.MeshStandardNodeMaterial {
   useAdaptiveRoughEnvironment(mat, 0.9)
   const col = attribute('color', 'vec3')
   const a = attribute('findAttr', 'vec4')
-  const p = positionWorld
-  const grain = stoneLook(p, { scale: 2.8, relief: 0.54, bedding: 0, silt: 0 })
-  const ripple = sin(p.x.mul(9).add(p.z.mul(5))).add(sin(p.z.mul(14).sub(p.x.mul(3))))
-  const layers = sin(p.y.mul(25).add(ripple).add(a.w)).mul(0.5).add(0.5)
+  // Every pattern is read at the shifted position, as the stone's round it are (seamShift.ts, #784).
+  const pN = shadeAt(positionWorld)
+  const grain = stoneLook(pN, { scale: 2.8, relief: 0.54, bedding: 0, silt: 0 })
+  const ripple = sin(pN.x.mul(9).add(pN.z.mul(5))).add(sin(pN.z.mul(14).sub(pN.x.mul(3))))
+  const layers = sin(pN.y.mul(25).add(ripple).add(a.w)).mul(0.5).add(0.5)
   const wet = a.z.mul(layers.mul(0.28).add(0.72))
   mat.colorNode = skipInNormalsPrePass(col.mul(grain.gain).mul(layers.mul(0.12).add(0.93)).add(grain.anchor), vec3(0.5))
   mat.normalNode = grain.normal()

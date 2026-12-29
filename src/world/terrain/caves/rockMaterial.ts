@@ -191,7 +191,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   const modeU = uniform(new THREE.Vector2(isArch ? 1 : 0, 0.85)).setGroup(renderGroup)
   const archOn = modeU.x.greaterThan(0.5)
   const p = positionWorld
-  // Where the hill's surface runs into the stone, its edge holds still across the world's seam as the hill does (#784).
+  // Where every pattern of the stone is read, so that a crossing of the world's seam changes none (seamShift.ts, #784).
   const pN = shadeAt(p)
   // Pack per-vertex rock attributes into one vec4:
   //   cave: (skin, light, glow, volcanic)
@@ -221,7 +221,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   // Fade the relief of the host beds along with their colour. The
   // sandstone seams otherwise catch the beam across a smooth wet tip.
   const bedShare = float(1).sub(a0.negate().clamp(0, 1))
-  const stone = stoneLook(p, { scale: stoneU.x.add(frost.mul(.64)), relief: stoneU.y,
+  const stone = stoneLook(pN, { scale: stoneU.x.add(frost.mul(.64)), relief: stoneU.y,
     bedding: stoneU.z.mul(float(1).sub(frost.mul(.92))).mul(bedShare), silt: stoneU.w })
   // The split edge must reach full ground albedo, roughness and relief together.
   const inside = select(archOn, float(1).sub(a0.mul(0.67)), float(1).sub(smoothstep(0, OUTER_ROCK_ISO, a0))).toVar()
@@ -304,11 +304,11 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       const rockCol = rockBase.mul(mix(vec3(1), stoneGain, inside)).toVar()
       // Procedural rock stratification, canyon banding, damp moss, mineral veins, and glacial frost (#805).
       If(inside.greaterThan(0.001), () => {
-        const strataCoord = p.y.mul(0.62)
-          .add(sin(p.x.mul(0.085).add(p.z.mul(0.07))).mul(1.15))
-          .add(sin(p.x.mul(0.23).sub(p.z.mul(0.19))).mul(0.35))
+        const strataCoord = pN.y.mul(0.62)
+          .add(sin(pN.x.mul(0.085).add(pN.z.mul(0.07))).mul(1.15))
+          .add(sin(pN.x.mul(0.23).sub(pN.z.mul(0.19))).mul(0.35))
         const bandBroad = sin(strataCoord.mul(1.8)).mul(0.5).add(0.5)
-        const bandFine = sin(strataCoord.mul(5.7).add(sin(p.z.mul(0.4)).mul(0.7))).mul(0.5).add(0.5)
+        const bandFine = sin(strataCoord.mul(5.7).add(sin(pN.z.mul(0.4)).mul(0.7))).mul(0.5).add(0.5)
         const parting = smoothstep(0.09, 0.0, abs(fract(strataCoord.mul(0.55)).sub(0.5)))
         // Universal subtle sedimentary bedding contrast + recessed parting lines.
         const strataGain = float(0.81).add(bandBroad.mul(0.25)).add(bandFine.mul(0.11)).sub(parting.mul(0.22))
@@ -334,24 +334,24 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
         const mossW = biomeA.x.mul(inside).toVar()
         If(mossW.greaterThan(0.001), () => {
           const ledge = smoothstep(-0.15, 0.72, ny)
-          const dampPatch = smoothstep(0.38, 0.88, sin(p.x.mul(0.41).add(sin(p.z.mul(0.29)).mul(1.8))).mul(cos(p.y.mul(0.53).sub(p.z.mul(0.37)))).mul(0.5).add(0.5))
+          const dampPatch = smoothstep(0.38, 0.88, sin(pN.x.mul(0.41).add(sin(pN.z.mul(0.29)).mul(1.8))).mul(cos(pN.y.mul(0.53).sub(pN.z.mul(0.37)))).mul(0.5).add(0.5))
           const mossMask = ledge.mul(dampPatch).mul(light.clamp(0.35, 1)).mul(mossW).mul(0.52)
           rockCol.assign(mix(rockCol, biomeB.xyz, mossMask))
         })
         // Delicate broken calcite and quartz mineral hairlines on steep walls catching headlights deep in passages.
         const veinWall = float(1).sub(smoothstep(0.58, 0.88, abs(ny)))
-        const veinWarp = sin(p.x.mul(0.95).sub(p.z.mul(0.83))).mul(0.7).add(cos(p.y.mul(1.35).add(p.x.mul(0.47))).mul(0.45))
-        const veinPhase = abs(sin(p.x.mul(0.73).add(p.y.mul(1.45)).sub(p.z.mul(0.61)).add(veinWarp)))
-        const veinPatch = smoothstep(0.52, 0.90, sin(p.x.mul(0.29).add(p.z.mul(0.23))).mul(cos(p.y.mul(0.37).sub(p.x.mul(0.17)))).mul(0.5).add(0.5))
+        const veinWarp = sin(pN.x.mul(0.95).sub(pN.z.mul(0.83))).mul(0.7).add(cos(pN.y.mul(1.35).add(pN.x.mul(0.47))).mul(0.45))
+        const veinPhase = abs(sin(pN.x.mul(0.73).add(pN.y.mul(1.45)).sub(pN.z.mul(0.61)).add(veinWarp)))
+        const veinPatch = smoothstep(0.52, 0.90, sin(pN.x.mul(0.29).add(pN.z.mul(0.23))).mul(cos(pN.y.mul(0.37).sub(pN.x.mul(0.17)))).mul(0.5).add(0.5))
         const calcite = smoothstep(0.976, 0.996, veinPhase).mul(veinPatch).mul(veinWall).mul(inside).mul(0.085)
         rockCol.assign(mix(rockCol, vec3(0.80, 0.82, 0.85), calcite))
         // Organic crystalline rime frost and blue-ice glazing on Glacial caves (lit only, never self-luminous).
         const frostW = biomeA.y.mul(inside).toVar()
         If(frostW.greaterThan(0.001), () => {
-          const chips = fastNoise3(p.mul(2.6)).toVar()
+          const chips = fastNoise3(pN.mul(2.6)).toVar()
           // Long, gently dipping ice sheets. Fine fractures stop at the
           // snow line rather than stretching across the floor.
-          const layer = fastNoise3(p.mul(vec3(.106, .45, .13))).add(chips.mul(.064)).toVar()
+          const layer = fastNoise3(pN.mul(vec3(.106, .45, .13))).add(chips.mul(.064)).toVar()
           const seam = float(1).sub(smoothstep(.002, .019, abs(layer))).mul(veinPatch)
           const ledge = smoothstep(.53, .95, ny)
           const glass = mix(vec3(.27, .42, .54), vec3(.36, .55, .69), smoothstep(-.42, .45, layer))
@@ -417,14 +417,14 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       const dCam = p.sub(cameraPosition)
       const distFade = float(1).sub(smoothstep(120 * 120, 260 * 260, dCam.dot(dCam))).toVar()
       If(distFade.greaterThan(0.001), () => {
-        const pulse = sin(clock.mul(1.5).add(p.x.mul(0.22)).add(p.z.mul(0.19))).mul(0.12).add(0.94)
+        const pulse = sin(clock.mul(1.5).add(pN.x.mul(0.22)).add(pN.z.mul(0.19))).mul(0.12).add(0.94)
         // Warm golden campfire bounce on Glacial Yeti home caverns (#1272); molten magma orange on hot worlds.
         const blend = smoothstep(-.04, .05, glow)
         const ice = mix(vec3(.36, .79, 1.44), vec3(1.58, .76, .36), blend)
         // Outside Glacial only a cold spring can write negative cavernData.z.
         // Broader, fainter bounce farther from the water carries more
         // movement. At the foot the stronger negative weight steadies it.
-        const drift = sin(time.add(p.x).add(p.z)).mul(glow.add(0.1)).add(1)
+        const drift = sin(time.add(pN.x).add(pN.z)).mul(glow.add(0.1)).add(1)
         const bounce = mix(springLight.mul(drift), vec3(1.25, .28, .03), step(0, glow))
         const glowHue = mix(bounce, ice, biomeA.y)
         const tint = mix(vec3(1), diffuseColor.rgb.mul(.7).add(.67), biomeA.y)
