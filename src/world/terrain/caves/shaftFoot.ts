@@ -1,20 +1,25 @@
 import type { TerrainData } from '../generate'
 import { smoothstep } from '../noise'
 import { HeightSampler } from '../sampler'
-import { floorAt, toLocal, type CavernPlacement } from './cavernShape'
+import { FLOOR_LIFT, floorAt, springBed, toLocal, type CavernPlacement } from './cavernShape'
 import type { CavernVolume } from './cavernVolume'
 import { planCaveFinds } from './findGeometry'
 
 // The Leviathan can catch a tyre on the shoulder even with both ends of
 // its hull clear. Allow one full diagonal from the foot of the shaft.
-const WIDTH = 2.51
-const TURN = Math.hypot(7.2, WIDTH, 2.05)
+const LENGTH = 7.2, WIDTH = 2.51
+const TURN = Math.hypot(LENGTH, WIDTH, 2.05)
+// A shelf with less than the missing clearance in rise over a car length
+// can brace the upper end. A sloping wall can shed it.
+const SHELF = -LENGTH / Math.hypot(LENGTH, TURN - LENGTH)
+const REACH = TURN + 2 * WIDTH
 
 /** Stretch the existing broken rock instead of cutting a new funnel.
  * The floor, thin roofs and patches supporting a find stay where they were.
  * Keep the original vertex order and attachment surface for the hall. */
 export function roundShaftFoot(data: TerrainData, c: CavernPlacement, volume: CavernVolume, near: boolean): void {
   if (!c.skylights?.length || !c.realHole) return
+  const shafts = c.skylights
   const sampler = new HeightSampler(data)
   const rock = volume.rock
   const finds = near && c.hasCrystals && !c.yetiSanctuary && !c.volcanicGlow && !c.magmaPool
@@ -26,9 +31,9 @@ export function roundShaftFoot(data: TerrainData, c: CavernPlacement, volume: Ca
   for (let i = 0; i < p.length; i += 3) {
     const x = p[i] + c.centreX, y = p[i + 1], z = p[i + 2] + c.centreZ
     let reach = 0, dx = 0, dz = 0
-    for (const sk of c.skylights) {
+    for (const sk of shafts) {
       const a = x - sk.worldX, b = z - sk.worldZ
-      const outer = sk.radius + TURN + 2 * WIDTH
+      const outer = sk.radius + REACH
       if (a * a + b * b >= outer * outer) continue
       const r = Math.hypot(a, b)
       const weight = 1 - smoothstep(TURN, TURN + 2 * WIDTH, r - sk.radius)
@@ -87,16 +92,47 @@ export function roundShaftFoot(data: TerrainData, c: CavernPlacement, volume: Ca
       n[k + 2] += bx * dy - by * dx
     }
   }
+  const keep = new Set<typeof shafts[number]>()
   for (let i = 0; i < n.length; i += 3) {
     const length = moved[i / 3] ? Math.hypot(n[i], n[i + 1], n[i + 2]) : 0
     if (length > 1e-8) {
       n[i] /= length
       n[i + 1] /= length
       n[i + 2] /= length
+      if (n[i + 1] > SHELF) continue
+      const x = c.centreX + p[i], z = c.centreZ + p[i + 2]
+      const height = p[i + 1] - springBed(c, x, z, floorAt(c, toLocal(c, x, z, local).s) + FLOOR_LIFT)
+      // Only a gap that admits the upright chassis but not its turning
+      // diagonal can form a new end stop. Include the outboard wheel.
+      if (height < LENGTH || height >= TURN) continue
+      for (const sk of shafts) {
+        if (Math.hypot(x - sk.worldX, z - sk.worldZ) <= sk.radius + TURN + WIDTH / 2) keep.add(sk)
+      }
     } else {
       n[i] = rock.normals[i]
       n[i + 1] = rock.normals[i + 1]
       n[i + 2] = rock.normals[i + 2]
+    }
+  }
+  if (keep.size) {
+    // Restore overlapping patches together. Splitting a shared patch
+    // would leave a step in both the drawn wall and the collider.
+    for (const a of keep) for (const b of shafts) {
+      if (Math.hypot(a.worldX - b.worldX, a.worldZ - b.worldZ) < a.radius + b.radius + 2 * REACH) keep.add(b)
+    }
+    if (keep.size === shafts.length) {
+      p.set(rock.positions)
+      return
+    }
+    for (let i = 0; i < p.length; i += 3) {
+      if (!moved[i / 3]) continue
+      const x = c.centreX + rock.positions[i], z = c.centreZ + rock.positions[i + 2]
+      for (const sk of keep) {
+        if (Math.hypot(x - sk.worldX, z - sk.worldZ) > sk.radius + REACH) continue
+        p.set(rock.positions.subarray(i, i + 3), i)
+        n.set(rock.normals.subarray(i, i + 3), i)
+        break
+      }
     }
   }
   if (near) volume.placementRock = rock
