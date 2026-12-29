@@ -71,7 +71,7 @@ function broadsideYaws(s: HeightSampler, x: number, z: number, y: number): numbe
  * on another isle or a high ledge in a third of worlds, and nobody could drive away from it (#1119).
  * With `only`, the search heads for that place and ends as soon as it is met: the answer holds for that place alone.
  */
-function groundFromPad(data: TerrainData, sea: number, only?: { x: number; z: number }) {
+export function groundFromPad(data: TerrainData, sea: number, only?: { x: number; z: number }) {
   const { size, cell, resolution: n, heights, lava, layout, roads } = data, sampler = new HeightSampler(data)
   const across = (v: number) => 2 * Math.floor((v + size / 2) / (2 * cell)) + 1
   const node = (x: number, z: number) => {
