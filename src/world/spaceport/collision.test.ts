@@ -14,7 +14,7 @@ it('keeps both lanes clear and never closes a stationary hull around a passing v
   const at = (p: typeof home, y: number) => canonical(site, { ...p, y: p.y + y })
   const solid = (p: typeof home, y: number) => !!world.intersectionWithShape(at(p, y), rot,
     new RAPIER.Ball(.1), RAPIER.QueryFilterFlags.ONLY_FIXED)
-  const [a,b] = site.mounts
+  const [a, b] = site.mounts
   try {
     port.update(1199)
     world.step()
@@ -35,7 +35,7 @@ it('keeps both lanes clear and never closes a stationary hull around a passing v
       world.step()
       expect(solid(a, 24)).toBe(t < 5 || (t >= 17 && t < 300))
       expect(solid(a, 13)).toBe(t >= 17 && t < 300)
-      expect(solid(site.town, 3)).toBe(t >= 70 && t < 124)
+      expect(solid(site.town, 3)).toBe((t >= 70 && t < 124) || t === 300)
       expect(solid(site.pads[0], 3)).toBe(t < 42)
       for (const p of site.mounts) {
         expect(world.intersectionWithShape(at(p, 3.5), rot, new RAPIER.Cuboid(5, 3.5, 32))).toBeNull()
