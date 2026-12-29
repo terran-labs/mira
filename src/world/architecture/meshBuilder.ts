@@ -140,6 +140,12 @@ function footingBottomY(
     localGroundY(x + radius, z) - 4, localGroundY(x, z - radius) - 4, localGroundY(x, z + radius) - 4)
 }
 
+/**
+ * The longest side a floor of a player's base is drawn with, m. The planet bends it only at its corners: with one triangle
+ * from the middle to the edge of the largest plaza, the floor was drawn 0.36 m under the wheels halfway out (#1519).
+ */
+const FLOOR_SIDE = 15
+
 class MeshCollector {
   private readonly pos: Record<ArchMaterialRole, number[]> = {
     shell: [], deck: [], glass: [], glow: [], trim: [], accent: [], foliage: [], soil: [], blossom: [],
@@ -169,6 +175,8 @@ class MeshCollector {
   readonly clearance = new SupportClearance()
   readonly supports: Array<{ owner: number; emit: () => void }> = []
   collectFaces = true
+  /** Draw level floors in pieces no longer than FLOOR_SIDE. What is solid stays as it is. */
+  roundFloors = false
   roadDepth = 0
   elevatedFloor = false
   /** While set, everything is turned about this upright line: for the shapes that know no turn of their own. */
@@ -443,8 +451,11 @@ class MeshCollector {
     if (this.clearanceOnly) return
     const p = this.pos[role], id = this.idx[role]
     const base = p.length / 3
-    p.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2])
-    id.push(base, base + 1, base + 2)
+    if (this.roundFloors && role === 'deck' && !normals && a[1] === b[1] && b[1] === c[1]) this.drawFloor(a, b, c)
+    else {
+      p.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2])
+      id.push(base, base + 1, base + 2)
+    }
     if (normals) {
       const overrides = this.normalOverrides[role] ??= new Map()
       for (let i = 0; i < normals.length; i++) overrides.set(base + i, normals[i])
@@ -461,6 +472,22 @@ class MeshCollector {
       pos.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2])
       idx.push(cb, cb + 1, cb + 2)
     }
+  }
+
+  /** Halved at its longest side until none is too long. Two floors that share a side halve it at the same points, so no gap opens between them. */
+  private drawFloor(a: V3, b: V3, c: V3): void {
+    const side = (p: V3, q: V3) => Math.hypot(q[0] - p[0], q[2] - p[2])
+    const ab = side(a, b), bc = side(b, c), ca = side(c, a), most = Math.max(ab, bc, ca)
+    if (most <= FLOOR_SIDE) {
+      const p = this.pos.deck, base = p.length / 3
+      p.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2])
+      this.idx.deck.push(base, base + 1, base + 2)
+      return
+    }
+    const [p, q, r] = most === ab ? [a, b, c] : most === bc ? [b, c, a] : [c, a, b]
+    const middle: V3 = [(p[0] + q[0]) / 2, p[1], (p[2] + q[2]) / 2]
+    this.drawFloor(p, middle, r)
+    this.drawFloor(middle, q, r)
   }
 
   /** Mark what `emit` adds to the collider as one convex piece, so that nothing can get inside it. */
@@ -2352,6 +2379,8 @@ export function* spaceBaseGeometrySteps(
     yield
   }
   const m = new MeshCollector(buildCollider)
+  // Only a base a player built asks for this (fuseDecks).
+  m.roundFloors = Boolean(plan.fuseDecks) && lod <= 1
   yield* emitBasePrimitives(m, plan, lod, hasSupports && !choices, localGroundY)
   m.routeSurface = false
   yield
