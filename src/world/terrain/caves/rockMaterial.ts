@@ -373,7 +373,10 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     const out = vec3(0).toVar()
     // Interpolate intensity separately from the signed colour. A triangle
     // spanning firelit snow and blue ice otherwise has a black seam.
-    const g = caveLight.z.mul(lavaGlow).toVar()
+    // Mire reserves negative glow on mossy rock for the reflected light
+    // of the garden. Glacial ice has no moss and keeps its signed blend.
+    const garden = glow.lessThan(0).and(biomeA.x.greaterThan(.99))
+    const g = caveLight.z.mul(garden.select(float(1),lavaGlow)).toVar()
     If(g.greaterThan(0.001), () => {
       // Fade interior magma bounce past 120..260 m so distant mountain caves never
       // read as a bright floating disc across a dark valley at night (#615).
@@ -388,7 +391,8 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
         const tint = mix(vec3(1), diffuseColor.rgb.mul(.7).add(.67), biomeA.y)
         const dusk = float(1).sub(smoothstep(.02, .35, sunOnGround.g).mul(biomeA.y).mul(.75))
           .add(float(1).sub(dayCover).mul(blend).mul(2.1))
-        out.assign(glowHue.mul(g).mul(pulse).mul(distFade).mul(tint).mul(dusk))
+        const jade = vec3(.43,.88,.82).mul(diffuseColor.rgb.mul(3.1).add(.51))
+        out.assign(garden.select(jade,glowHue).mul(g).mul(pulse).mul(distFade).mul(tint).mul(dusk))
       })
     })
     if (hot()) {

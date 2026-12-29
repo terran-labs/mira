@@ -6,49 +6,39 @@ import type { Contacts, Patch } from './tidalRock'
 const { sin, cos, PI } = Math
 const gold = 2.39996323
 
-/** A scalloped mat follows the local relief. Its rim curls back into
- * stone. Recess the centre under a dancer so pads still touch rock. */
+/** Soft bosses at the silk roots and branching lichen across the rock.
+ * Keep the irregular bedding visible beneath the dancer's feet. */
 function lichen(out:Tissue, rock:Patch, radius:number, seed:number, perch=false) {
   const {point,normal} = rock
   const u = Math.abs(normal.y)>.8 ? v(1,0,0) : v(0,1,0)
   u.projectOnPlane(normal).normalize()
   const w = u.clone().cross(normal)
-  const small = radius<.7
-  const n = small ? 4 : perch ? 10 : 6
-  const p=point.clone()
-  out.rings(small ? out.sample(10,7) : out.sample(perch ? 42 : 24,14),n+1,(j,a)=>{
-    const f = 1-j/n
-    const lobes = .12*sin(5*a+seed)+.07*cos(9*a)+.065*sin(3*a-seed)
-    const r = radius*(.003+f*(1+lobes*f))
-    p.copy(point).addScaledVector(u,r*cos(a)).addScaledVector(w,r*sin(a))
-    const found = rock.project(p)
-    const ridges = .5+.31*sin(16*f+3*a+seed)+.19*cos(12*a+seed)
-    const h = perch && r<.74 ? .006 : .028+.073*ridges
-    if (!found) p.lerp(point,.48)
-    p.addScaledVector(normal,!j || !found ? -.14 : h)
-    const colour = j===0 ? 0x172529 : small ? (j===1 ? 0x234552 : 0x4e989e)
-      : perch ? (f>.52 ? 0x28675b : 0x749681) : (ridges>.61 ? 0x66934c : 0x356340)
-    out.vertex(p,colour,(.22+.36*ridges)*(1-f*f)*(perch ? 1.45 : .84),voice.moss)
-  })
-
-  if (small) return
-  // Each tendril has a velvet root underneath a thin luminous vein.
-  // Stop at holes or abrupt folds instead of bridging empty space.
-  for (let arm=0;arm<(perch ? 9 : 4);arm++) {
+  if (radius<.7) {
+    out.pearl(point.clone().addScaledVector(normal,-.092),radius*.52,0x49837b,.25,voice.moss,0,.84)
+    return
+  }
+  for (let arm=0;arm<(perch ? 7 : 3);arm++) {
     const path:Vector3[] = []
-    const n = out.sample(12,7)
+    const n = out.sample(10,6)
     for (let k=0;k<=n;k++) {
-      const t=k/n, r=perch ? .76+t*.57 : .05+t*.96
+      const t=k/n, r=perch ? .81+t*.52 : .05+t*.91
       const a=seed+arm*gold+.19*sin(5*t+arm)+.26*t
       const q=point.clone().addScaledVector(u,r*cos(a)).addScaledVector(w,r*sin(a))
       if (!rock.project(q) || (k && path[k-1].distanceTo(q)>.34)) break
       path.push(q)
     }
     if (path.length<3) continue
-    for (const [j,q] of path.entries()) q.addScaledVector(normal,j===0 || j===path.length-1 ? -.13 : .064)
-    out.stem(path,.028,0x61985b,0x8de7a2,.63,voice.moss,0,1,.22)
-    for (const q of path) q.addScaledVector(normal,-.093)
-    out.stem(path,.124,0x324c35,0x448652,.18,voice.moss,0,1,.31)
+    for (const [j,q] of path.entries()) q.addScaledVector(normal,j===0 || j===path.length-1 ? -.13 : .024)
+    out.stem(path,.027,0x7ca64c,0xa2ef7a,.83,voice.moss,0,1,.17)
+    for (let i=2;i<path.length-1;i+=2) {
+      const p=path[i]
+      const leaf=p.clone().addScaledVector(w,.085*sin(i+arm)).addScaledVector(u,.12*cos(i-arm))
+      if (rock.project(leaf) && p.distanceTo(leaf)<.2) {
+        leaf.addScaledVector(normal,.023)
+        const mid=p.clone().lerp(leaf,.48).addScaledVector(normal,.048)
+        out.stem([p,mid,leaf],.037,0x41612f,0x95e560,.47,voice.moss)
+      }
+    }
   }
 }
 
@@ -158,7 +148,7 @@ function anemone(out:Tissue, glass:Tissue, base:Vector3, sea:number, seed:number
   out.pearl(base,.23,0x376c62,.16,voice.fan,0,.87)
   for (let k=0;k<count;k++) {
     const a=gold*k+seed, outer=k%3!==0
-    const h=(outer ? .48 : .59)+.13*sin(2*a+seed)
+    const h=(outer ? .52 : .68)+.14*sin(2*a+seed)
     const first=base.y+.064
     const tint=warm ? 0xff9971 : 0x54ebc6
     const tip=warm ? 0xffd48d : 0x8edfff
@@ -168,7 +158,7 @@ function anemone(out:Tissue, glass:Tissue, base:Vector3, sea:number, seed:number
         const reach=(outer ? .15 : .06)+(.31+.08*cos(4*a))*t*t*(outer ? 1 : .5)
         const turn=a+.47*sin(3.6*t+seed)+.32*t
         const curl=.082*sin(5*t+a)*t
-        const r=(.046-.033*t+.009*cos(t*7))*(1-.92*t**14)
+        const r=(.053-.037*t+.007*cos(t*7)+.008*t**5)*(1-.90*t**18)
         const x=reach*cos(turn)-curl*sin(a), z=reach*sin(turn)+curl*cos(a)
         const y=first+h*t+.18*t*(1-t)-.054*t**5+.025*sin(6*t+a)*t
         const p=v(base.x+x+r*cos(b),y-.42*r*t*cos(b-turn),base.z+z+r*sin(b))
@@ -192,7 +182,7 @@ function* rim(out:Tissue,glass:Tissue,ground:Floor,sea:number) {
     while (z<18 && ground(x,z)>sea+.06) z+=.18
     if (z>=18 || Math.abs(x-3)<2.4) continue
     const base=v(x,ground(x,z)-.055,z)
-    if (i%2) fan(out,base,.9+.16*sin(i),i)
+    if (i%2) fan(out,base,1.03+.11*sin(i),i)
     anemone(out,glass,base,sea,i)
     yield
   }

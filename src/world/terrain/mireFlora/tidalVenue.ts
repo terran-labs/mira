@@ -9,7 +9,7 @@ import { lodFadeValue } from '../../lod/lodFadeNode'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { worldPeople } from '../../people'
 import { headlightsEnabled } from '../../../vehicles/effects/headlights'
-import { attachments, shoreFrame, type Contacts } from './tidalRock'
+import { attachments, bounce, shoreFrame, type Contacts } from './tidalRock'
 import { garden } from './tidalGarden'
 import { Tissue, pulpit } from './tidalShapes'
 import { spring } from './tidalSpring'
@@ -58,6 +58,7 @@ export function createTidalVenue(site: Circle, game: Game, caves: Watch, seed: n
   const sea = site.tidal!.tidalHall!.sea-site.y
   let splashed = -Infinity, waiting = true, lastBeat = -Infinity
   let perches: Contacts['perches'] = []
+  let reflect: ((active:boolean)=>void) | undefined
   let live: Mesh[] = [], warming: Mesh[] = [], cancel: (()=>void) | undefined
   let work: LateJob | undefined, rockId = -1, arrival = 0
   function retire(meshes: Mesh[]) {
@@ -76,6 +77,7 @@ export function createTidalVenue(site: Circle, game: Game, caves: Watch, seed: n
   }
   function* prepare(rock: Mesh) {
     const contacts = yield* attachments(site,rock)
+    const light = yield* bounce(site,rock,contacts)
     for (const near of [true,false]) {
       const mobile=resolvedQualityProfile()==='mobile'
       const solid = new Tissue(near,mobile), glass = new Tissue(near,mobile)
@@ -101,6 +103,9 @@ export function createTidalVenue(site: Circle, game: Game, caves: Watch, seed: n
       retire(live)
       live=warming
       warming=[]
+      reflect?.(false)
+      reflect=light
+      reflect?.(true)
       perches=contacts.perches
       cancel=undefined
     })
@@ -178,6 +183,7 @@ export function createTidalVenue(site: Circle, game: Game, caves: Watch, seed: n
     },
     dispose() {
       stop()
+      reflect?.(false)
       withdraw()
       retire(live)
       lights.dispose()

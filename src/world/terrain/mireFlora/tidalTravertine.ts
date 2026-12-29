@@ -75,7 +75,7 @@ export function bank(out: Tissue, ground: Floor, rows: Section[], side: number, 
     // Keep the flank up against the water even if the shoreline moves.
     // The sheet fades in its last three rows. Sink the bank only at the tide.
     const y = p.y+.025+.16*mound-.28*max(0,1-(p.y-sea)/.09)
-    q.y = h+(y-h)*up**.58*min(1,j*.5)
+    q.y = h+(y-h)*up**.58
     const moss = sin(1.9*t+cos(a))+cos(3*t-.4)
     const tint = moss>.52 ? 0x6a9e45 : up>.78 ? 0xe5c589 : 0x947b58
     out.vertex(q,tint,.06+up*.16,voice.moss)

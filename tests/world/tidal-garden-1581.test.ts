@@ -1,12 +1,12 @@
 import { expect, test } from 'vitest'
-import { BoxGeometry, Mesh, Scene, Vector3 } from 'three/webgpu'
+import { BoxGeometry, BufferAttribute, Mesh, Scene, Vector3 } from 'three/webgpu'
 import type { Game } from '../../src/core/Game'
 import { roomSeconds, scores, djTime, pulse } from '../../src/audio/geckoJam'
 import { socialSteps } from '../../src/world/terrain/mireFlora/geckoDance'
 import { type Circle } from '../../src/world/terrain/mireFlora/geckoSites'
 import { Invitation, createTidalVenue } from '../../src/world/terrain/mireFlora/tidalVenue'
 import { drain } from '../../src/core/sliced'
-import { attachments } from '../../src/world/terrain/mireFlora/tidalRock'
+import { attachments, bounce } from '../../src/world/terrain/mireFlora/tidalRock'
 import { bank } from '../../src/world/terrain/mireFlora/tidalTravertine'
 import { Tissue, voice } from '../../src/world/terrain/mireFlora/tidalShapes'
 import { springCourse } from '../../src/world/terrain/mireFlora/tidalSpring'
@@ -56,6 +56,26 @@ test('dancers, roots and the spring land on drawn rock and disappear when it is 
   expect(drain(attachments(site,shell))).toEqual({walls:[],roof:[],perches:[],source:undefined})
   shell.geometry.dispose()
   for (const material of [shell.material].flat()) material.dispose()
+})
+
+test('only interior stone near the garden picks up light and it clears on departure',()=>{
+  const site={x:0,y:1,z:0,tidal:{centreX:0,centreZ:0,dirX:0,dirZ:-1}} as Circle
+  const rock=new Mesh(new BoxGeometry(30,12,34,8,8,8).translate(0,3,0))
+  const data=new BufferAttribute(new Float32Array(rock.geometry.attributes.position.count*4),4)
+  rock.geometry.setAttribute('cavernData',data)
+  data.setX(0,1)
+  data.setZ(1,.8)
+  const original=data.array.slice()
+  const light=drain(bounce(site,rock,drain(attachments(site,rock))))!
+  expect(data.array).toEqual(original)
+  light(true)
+  expect(data.getZ(0)).toBe(0)
+  expect(data.getZ(1)).toBeCloseTo(.8)
+  expect(data.array.some(x=>x<0)).toBe(true)
+  light(false)
+  expect(data.array).toEqual(original)
+  rock.geometry.dispose()
+  for (const material of [rock.material].flat()) material.dispose()
 })
 
 test('the stream stays supported until it reaches the tide even on a steep shore',()=>{

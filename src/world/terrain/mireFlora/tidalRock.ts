@@ -133,3 +133,36 @@ export function* attachments(site: Circle, rock: Mesh) {
   }
 }
 export type Contacts = ReturnType<typeof attachments> extends Generator<unknown,infer T> ? T : never
+
+/** Return light to the stone itself. Bake the falloff once at approach
+ * using the rock's spare glow channel, never a second layer over the wall.
+ * Its existing grain, fog, highlights and silhouette remain intact. */
+export function* bounce(site:Circle, mesh:Mesh, contacts:Contacts) {
+  const {position,cavernData} = mesh.geometry.attributes
+  if (!cavernData) return
+  const {centreX,centreZ,dirX,dirZ} = site.tidal!
+  const p=v(0,0,0)
+  const lamps=[...contacts.walls,...contacts.roof.filter((_,i)=>i%3===0)]
+  const accents:Surface[]=[...contacts.perches]
+  if (contacts.source) accents.push(contacts.source)
+  const indices:number[]=[], amounts:number[]=[]
+  for (let i=0;i<position.count;i++) {
+    if (i%256===0) yield
+    if (cavernData.getX(i)>.05 || cavernData.getZ(i)!==0) continue
+    const x=position.getX(i)+centreX-site.x, z=position.getZ(i)+centreZ-site.z
+    p.set(-dirZ*x+dirX*z,position.getY(i)-site.y,-dirX*x-dirZ*z)
+    if (p.y<-.4 || p.z>13 || p.z< -18 || Math.abs(p.x)>19) continue
+    let power=0
+    for (const lamp of lamps) power=Math.max(power,.079*(1-lamp.point.distanceToSquared(p)/20))
+    for (const lamp of accents) power=Math.max(power,.185*(1-lamp.point.distanceToSquared(p)/17))
+    if (power<=0) continue
+    indices.push(i)
+    amounts.push(-power*(.78+.12*Math.sin(3*p.y+p.x)+.1*Math.cos(p.x-1.8*p.z)))
+  }
+  // Change one existing buffer only when its matching decor is ready.
+  // Retire the light if a rebuild or departure takes the music away.
+  return (active:boolean)=>{
+    for (let k=0;k<indices.length;k++) cavernData.setZ(indices[k],active ? amounts[k] : 0)
+    cavernData.needsUpdate=true
+  }
+}

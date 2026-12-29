@@ -61,6 +61,8 @@ function hang(args:SocialArgs,i:number,perch:SocialArgs['perches'][number]) {
   const wave = sin(PI*b)
   dance(steps,actor,i,b,wave,.036*hit(b),.16+.18*hit(b/2),.23*wave)
   actor.neck.rotation.z += .38
+  // A soft amber rim separates the back from the cooler stone.
+  actor.root.userData.voice.set(1,.63,.26,1.68+.12*sin(.5*PI*b))
   for (const leg of actor.legs) {
     const {toe,normal,lift}=pad(leg.end,leg.side)
     reach(actor,leg,toe.dot(front),toe.dot(up)+.038*lift,toe.dot(side))
