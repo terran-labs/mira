@@ -4,7 +4,8 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { installShaderProbe, probeVerdict, shaderReport } from './lib/shader-probe.mjs'
+import { runInNewContext } from 'node:vm'
+import { installShaderProbe, probeVerdict, shaderReport, waitForProbeEntry } from './lib/shader-probe.mjs'
 import { serveStable } from './serve-stable.mjs'
 import {
   MIN_PRODUCTION_TIMEOUT_S,
@@ -198,6 +199,29 @@ test('parseGlErrorProbe requires both webgl and webgpu clean lines and marker', 
   assert.equal(parseGlErrorProbe(missingWebGpu, 0).ok, false)
   assert.equal(parseGlErrorProbe(clean.replace('webgl: built in play 0 {}', 'webgl: built in play 1 {"play":["p"]}'), 0).ok, false)
   assert.equal(parseGlErrorProbe(clean.replace('webgl: GL errors by phase {}', 'webgl: GL errors by phase {\n "play: err": {}\n}'), 0).ok, false)
+})
+
+test('entry timeout reports state and snapshot errors without hiding the timeout', async t => {
+  const lines = [], timeout = new Error('entry timed out')
+  t.mock.method(console, 'error', line => lines.push(line))
+  const window = { mira: { shell: { playing: false, transitioning: true }, game: { frames: 7 } },
+    miraStartup: { phases: [{ name: 'first' }, { name: 'fleet' }] } }
+  const page = {
+    waitForFunction(_ready, _arg, options) { assert.equal(options.timeout, 240_000); throw timeout },
+    evaluate(fn) { return runInNewContext(`(${fn})()`, { window }) },
+  }
+  for (const snapshot of [() => ({ rows: ['late request'] }), () => { throw new Error('incompatible hook') }, null]) {
+    window.__shaderProbe = snapshot ? { snapshot } : undefined
+    await assert.rejects(waitForProbeEntry(page, 'test', ['page error']), e => e === timeout)
+  }
+  const reports = lines.map(line => JSON.parse(line.slice('test: entry failed '.length)))
+  assert.deepEqual(reports[0].snapshot.rows, ['late request'])
+  assert.equal(reports[1].snapshotError, 'incompatible hook')
+  assert.equal(reports[2].snapshot, 'not installed')
+  for (const report of reports) {
+    assert.deepEqual(report.state, { playing: false, transitioning: true, frames: 7, lastPhase: 'fleet' })
+    assert.deepEqual(report.errors, ['page error'])
+  }
 })
 
 // Use the same name for every case. A camera turn could expose a mounted mesh

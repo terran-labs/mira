@@ -171,6 +171,31 @@ it.each(['visible while waiting', 'visible at request', 'draw while waiting', 'd
   },
 )
 
+it.each([false, true])('keeps the prior draw and deferred origin on both failed rows (exposed %s)', async exposed => {
+  const e = entry()
+  const draw = () => e.backend.draw({ ...e.a, material: { name: 'prior pass', side: 0 }, pipeline: {} }, e.info)
+  draw()
+  e.hold()
+  if (exposed) {
+    e.page.mira.shell.playing = true
+    e.page.__phase = 'entry dwell'
+    e.frame()
+    draw()
+  } else {
+    e.list.cover(() => 1)
+  }
+  e.reveal()
+  const report = await e.finish()
+  expect(report.failures).toHaveLength(2)
+  for (const row of report.failures) {
+    expect(row.problem).toBe('already drawn')
+    expect(row.via).toBe('leaveHeld')
+    expect(row.priorDraw).toMatchObject({ exposed, phase: exposed ? 'entry dwell' : 'loading',
+      frame: exposed ? 3 : 2, worldScene: true, material: 'prior pass' })
+    expect(row.priorDraw?.pipelineId).not.toBe(row.pipelineId)
+  }
+})
+
 it('reports an incompatible game even if entry catches the hook error', () => {
   const e = entry()
   Object.defineProperty(e.batch, 'leaveMeshes', { value: undefined })

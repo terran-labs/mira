@@ -1,15 +1,18 @@
 // Playwright serializes this function into the page. Keep all renderer state in that page.
 export function installShaderProbe(w = window) {
-  const events = [], frames = [], pending = new Set(), drawn = new WeakSet()
+  const events = [], frames = [], pending = new Set(), drawn = new WeakMap()
   const groups = new WeakMap(), compiling = new WeakMap()
   const asyncPipelines = new WeakMap()
   // Equal material names need not share a GPU pipeline. IDs are per page.
   const pipelineIds = new WeakMap()
   let serial = 0
-  function identify(rows, pipeline) {
+  function pipelineId(pipeline) {
     if (!pipeline) return
     if (!pipelineIds.has(pipeline)) pipelineIds.set(pipeline, ++serial)
-    for (const row of rows) row.pipelineId = pipelineIds.get(pipeline)
+    return pipelineIds.get(pipeline)
+  }
+  function identify(rows, pipeline) {
+    for (const row of rows) row.pipelineId = pipelineId(pipeline)
   }
   const openings = []
   let current, discovery, last, opening, world, replay, mismatch
@@ -62,14 +65,13 @@ export function installShaderProbe(w = window) {
   function watch(rows, ro, promises, deferred) {
     const object = ro?.object
     const outer = compiling.get(object)
-    const batch = { object, pipeline: ro?.pipeline }
+    const batch = { object, pipeline: ro?.pipeline, via: deferred?.origin.via, priorDraw: drawn.get(object) }
     for (const row of rows) row.batch = batch
     if (!object) batch.problem = 'unattributed async build'
     else if (drawn.has(object)) batch.problem = 'already drawn'
     else if (deferred) {
       const { origin, matches, selected } = deferred
       const guard = origin.wearers.get(ro)
-      batch.via = origin.via
       if (!selected || !matches || ro.pipeline !== origin.pipeline ||
           !guard || guard.object !== object) batch.problem = 'unverified deferred request'
       else if (guard.problem || !excluded(object)) batch.problem = guard.problem || 'mounted before request'
@@ -221,7 +223,13 @@ export function installShaderProbe(w = window) {
       const before = info.render.drawCalls
       const result = draw.call(this, ro, info, ...args)
       if (info.render.drawCalls > before) {
-        drawn.add(ro.object)
+        // Prefer the first submission in play. Keep a covered submission if
+        // that is all we saw. A later draw cannot rewrite a request's record.
+        const prior = drawn.get(ro.object)
+        if (!prior || (!prior.exposed && exposed())) {
+          drawn.set(ro.object, { ...stamp(), worldScene: ro.scene === game.scene,
+            material: ro.material?.name || ro.material?.type, pipelineId: pipelineId(ro.pipeline) })
+        }
         for (const batch of pending) {
           if (batch.object === ro.object || (batch.pipeline && batch.pipeline === ro.pipeline)) batch.problem = 'drawn before finish'
         }
@@ -306,7 +314,7 @@ export function installShaderProbe(w = window) {
         : kind === 'graph_only' && !batch ? 'graph reuse lacks verified async origin'
         : sync || !batch ? 'sync or unpaired build'
         : batch.problem || (!finish ? 'unfinished build' : '')
-      rows.push({ kind, what, pipelineId, request, finish, nativeFinish, via: batch?.via, problem })
+      rows.push({ kind, what, pipelineId, request, finish, nativeFinish, via: batch?.via, priorDraw: batch?.priorDraw, problem })
     }
     return { rows, frames, openings, covered: events.filter(e => !e.request.exposed && !['loading', 'second world'].includes(e.request.phase)).length }
   }
@@ -349,7 +357,7 @@ export function shaderReport({ rows, frames, openings = [] }, { before, after, c
     }
     if (!errorPass && !unmeasured && hitch) problem ||= 'frame hitch'
     const span = { firstFrame, lastFrame, intervalsMs, longestMs, over25, hitch }
-    return { kind: row.kind, via: row.via, pipelineId: row.pipelineId, what: row.what, request, finish,
+    return { kind: row.kind, via: row.via, pipelineId: row.pipelineId, priorDraw: row.priorDraw, what: row.what, request, finish,
       ...(nativeFinish && { nativeFinish }), span, problem }
   })
   const failures = builds.filter(b => b.problem)
@@ -373,4 +381,31 @@ export function probeVerdict(failed, unmeasured) {
   if (failed) return { marker: 'GL ERROR PROBE: FAILED', code: 1 }
   if (unmeasured) return { marker: 'GL ERROR PROBE: UNMEASURED, run again on a quiet machine', code: 3 }
   return { marker: 'GL ERROR PROBE: clean', code: 0 }
+}
+
+// A cold WebGL visit can spend 90 s on scenery alone. This is a hang
+// deadline. It does not change the frame budget or turn a timeout into a pass.
+export async function waitForProbeEntry(page, label, errors) {
+  try {
+    await page.waitForFunction(() => window.mira?.shell?.playing && !window.mira.shell.transitioning &&
+      !!window.mira.game?.renderer?.backend, null, { timeout: 240_000 })
+  } catch (error) {
+    let timer
+    try {
+      const evidence = await Promise.race([
+        page.evaluate(() => {
+          const { shell, game } = window.mira ?? {}
+          const state = { playing: shell?.playing ?? null, transitioning: shell?.transitioning ?? null,
+            frames: game?.frames ?? null, lastPhase: window.miraStartup?.phases?.at(-1)?.name ?? null }
+          try { return { state, snapshot: window.__shaderProbe?.snapshot() ?? 'not installed' } }
+          catch (e) { return { state, snapshotError: e.message } }
+        }),
+        new Promise(resolve => { timer = setTimeout(() => resolve({ unavailable: 'page unresponsive' }), 5000) }),
+      ])
+      console.error(`${label}: entry failed ${JSON.stringify({ ...evidence, errors })}`)
+    } catch (e) {
+      console.error(`${label}: entry diagnostics unavailable ${e.message}`)
+    } finally { clearTimeout(timer) }
+    throw error
+  }
 }
