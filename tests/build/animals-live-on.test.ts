@@ -36,6 +36,7 @@ import { fireFootprint } from '../../src/world/terrain/fireFlora/plantFootprints
 import { forestOccupancy } from '../../src/world/terrain/forest'
 import { generateTerrain, type GenerateOptions, type TerrainData } from '../../src/world/terrain/generate'
 import { NotingSampler, changedGround, type GroundTiles } from '../../src/world/terrain/groundTiles'
+import { HeightSampler } from '../../src/world/terrain/sampler'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
 import type { MireFlora } from '../../src/world/terrain/mireFlora/MireFlora'
@@ -221,6 +222,40 @@ it('keeps every elk and bear on the map while a distant deer meadow is reshaped'
     keep.dispose()
   }
   expect(marks()).toEqual([])
+}, 60_000)
+
+// The bug this catches: the elk and the bears only plan again beside the deer, with the bodies they have, and looked over their whole
+// valley in one step for it: a tenth of a second on a fast computer (#1580).
+it('looks over the valley of the elk a little at a time once the deer have moved', () => {
+  const { context, stroke } = world('alpine', 373048), scene = new THREE.Scene(), keep = new Keepsakes()
+  let cast = createCast(context(scene), [ALPINE_FAUNA_RECIPE, ALPINE_BIG_CAST], keep)!, asks = 0
+  try {
+    const deer = cast.alpine!, { x, z } = deer.creatures.groups[0].stops[0], moved = stroke(SCULPT.carve, { x, z }, 14, 6)
+    const read = HeightSampler.prototype.heightAt
+    const looks = vi.spyOn(HeightSampler.prototype, 'heightAt').mockImplementation(function (this: HeightSampler, ...at) {
+      asks++
+      return read.apply(this, at)
+    })
+    const steps = reshapeCastSteps(cast, context(scene), asked => !moved.meets(asked), keep), theirs: number[] = []
+    for (;;) {
+      const settled = cast.living[0].member !== deer
+      asks = 0
+      const step = steps.next()
+      if (settled) theirs.push(asks)
+      if (step.done) { cast = step.value!; break }
+    }
+    looks.mockRestore()
+    expect(cast.alpine).not.toBe(deer)
+    const all = theirs.reduce((a, b) => a + b, 0), most = Math.max(...theirs)
+    console.info(`the elk asked the ground ${all} times, at most ${most} in one of ${theirs.length} steps`)
+    expect(most, 'asked of the ground in one step').toBeLessThan(all / 8)
+    const joined = createCast(context(), [ALPINE_FAUNA_RECIPE, ALPINE_BIG_CAST])!
+    expect(cast.elk!.valley, 'and they live where whoever joins now sees them').toEqual(joined.elk!.valley)
+    joined.dispose()
+  } finally {
+    cast.dispose()
+    keep.dispose()
+  }
 }, 60_000)
 
 // The bug this catches: the search for new homes ran in the step the old family left, and one frame of the first stroke by the deer

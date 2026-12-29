@@ -97,7 +97,7 @@ export interface CastFamily {
   matches(data: Pick<TerrainData, 'settings'>): boolean
   /** A family that takes long is made in pieces (#866). Closed early, it takes back what it had made. */
   create(ctx: WorldFaunaContext): CastMember | Generator<SliceStep, CastMember>
-  /** The long part of its planning, for a family made again in view: run first, with the context `create` is given next (ahead.ts). */
+  /** The long part of its planning, for a family made or planned again in view: run first, with the context `create` or `reseat` is given next (ahead.ts). */
   ahead?(ctx: WorldFaunaContext): Generator<SliceStep, void>
   /** For a family that can live in sight of the start (arrival.ts): the length or height of its largest animal, metres. */
   readonly arrival?: number
@@ -347,7 +347,13 @@ function* mount(ctx: WorldFaunaContext, suited: readonly CastFamily[], keep: Kee
       let one = here.get(family), gone = reshape?.leaving.get(family)
       try {
         const habitat = habitatOf(family), { beside } = habitat
+        const lookAhead = function* () {
+          if (!family.ahead) return
+          ground?.settle()
+          yield* keep ? keep.aheadSteps(family.id, () => family.ahead!(habitat)) : family.ahead(habitat)
+        }
         if (one?.member.reseat && (unsettled(one) || !sameValue(one.beside, beside))) {
+          yield* lookAhead()
           if (reshape) reshape.old.halfway = true
           one.asked = ground?.ask()
           one.beside = beside
@@ -357,11 +363,8 @@ function* mount(ctx: WorldFaunaContext, suited: readonly CastFamily[], keep: Kee
           } else if (first) one.asked?.add(first)
         }
         if (!one) {
-          if (gone && family.ahead) {
-            ground?.settle()
-            yield* keep ? keep.aheadSteps(family.id, () => family.ahead!(habitat)) : family.ahead(habitat)
-          }
           if (gone) {
+            yield* lookAhead()
             if (reshape) reshape.old.halfway = true
             const seals = family === TROPIC_SEA_FAMILY && reshape?.leaving.get(MONK_SEALS)
             if (seals && !away.has(seals)) { away.add(seals); seals.member.dispose() }
