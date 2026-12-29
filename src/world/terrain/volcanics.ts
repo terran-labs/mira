@@ -1441,6 +1441,15 @@ export class Volcanics implements System {
       else if (ice && !worldUv) laid = tuckStreamIce(ice, lakeIce(), ground, IN_STILL)
       if (ice && !laid) ice.dispose()
       if (ice && laid) {
+        // At a frozen mouth the other surface is the sea ice, not the seabed.
+        // Feed that clearance to the existing depth fade so the last row
+        // disappears into the sheet without moving the river or its collider.
+        if (!worldUv && bodies.builtFrozen && !data.settings.dry) {
+          const bed = ice.getAttribute('groundHeight')
+          for (let i = 0; i < bed.count; i++) {
+            if (bed.getX(i) < bodies.builtSea) bed.setX(i, bodies.builtSea)
+          }
+        }
         bakeIceShore(ice, worldUv && !spring ? bodies.sampler : undefined)
         if (!bodies.replacement) yield
         // Lake ice is flat and needs none. With them it would compile a shader of its own, apart from the sea's (#1019).

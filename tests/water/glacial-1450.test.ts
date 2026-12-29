@@ -4,7 +4,7 @@ import { params } from '../../shared/params'
 import { RAPIER, createWorld, initPhysics } from '../../src/core/physics'
 import { gripAt, surfaceGrip } from '../../src/vehicles/surfaceGrip'
 import { applyPlanet } from '../../src/world/planets'
-import { snapSeaLevel } from '../../src/world/seaLevel'
+import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
 import { alpineIceLine } from '../../src/world/terrain/alpineIce'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -40,6 +40,14 @@ it('keeps Glacial rivers solid below the snow line, with no running water or spr
     expect(view.hasFalls).toBe(false)
     expect(view.meshes.some(({ mesh }) => mesh.material === view.riverIce)).toBe(true)
     expect(view.meshes.every(({ mesh }) => mesh.material === view.riverIce || mesh.material === view.seaIce)).toBe(true)
+    // At the mouth a submerged bed must not leave an opaque last row across the sea ice.
+    let lowestContact = Infinity
+    for (const { mesh } of view.meshes) {
+      if (mesh.material !== view.riverIce) continue
+      const contact = mesh.geometry.getAttribute('groundHeight')
+      for (let i = 0; i < contact.count; i++) lowestContact = Math.min(lowestContact, contact.getX(i))
+    }
+    expect(lowestContact).toBe(Math.fround(seaLevel()))
     const checkIce = (x: number, z: number) => {
       const y = terrain.heightAt(x, z)
       expect(terrain.surfaceAt(x, z)).toBe('ice')
