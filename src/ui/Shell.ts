@@ -2482,6 +2482,9 @@ export class Shell implements System {
     // bottom-centre stack (bottom-stack.css).
     ;(this.bottomStack?.isConnected ? this.bottomStack : this.element).append(progress)
     try {
+      // Before any shader is built, because the ground's own files decide its shader.
+      await this.ground?.entryGround?.()
+      recordEntryStep('ground files')
       await this.game.precompile(label => {
         if (progress.textContent !== label) progress.textContent = label
         // After late shader discovery, while the pipeline batch is pending. A timed-out
@@ -2514,6 +2517,7 @@ export class Shell implements System {
       entering = changeWorld?.() !== false
       if (!entering) return
       this.game.requestTapPipelines?.(currentPlanet().id, worldSeed.value, true)
+      this.ground?.beginEntry?.()
       await this.waitForEntryWorld(switchingRoom)
       await this.warmEntryGraphics(true)
       await this.onSettleWorldArrival?.()
@@ -5881,7 +5885,11 @@ export class Shell implements System {
     const targetSeed = exactSeed ?? world.seed
     if (typeof targetSeed !== 'number' || !Number.isFinite(targetSeed)) return
     const targetId = galaxyId.split('~')[0]
-    if (targetId === currentPlanet().id && targetSeed === worldSeed.value && !sierra) return
+    if (targetId === currentPlanet().id && targetSeed === worldSeed.value && !sierra) {
+      // Already built behind the lobby: only its own files are still to come.
+      this.ground?.beginEntry?.()
+      return
+    }
     const recipe = planetById(targetId)
     if (!recipe) return
     const leavingAlpine = hasAlpineWorldSettings()
@@ -5893,6 +5901,7 @@ export class Shell implements System {
         target[field] = typeof value === 'number' ? value : param.def.default
       }
     }
+    this.ground?.beginEntry?.(target as TerrainSettings)
     // Its own hills, roads and plants, never those of the world left behind: made with those, it is made a second time under the dive.
     const work = this.handWorkOf?.(targetId, targetSeed)
     // A waiting tap has already built this world.

@@ -209,7 +209,7 @@ Volumetric fog (`post.volumetricFogSteps`, setting `post.volumetricFog`, issue #
 
 Land shadows (`light.landShadow`, issue #357, 5 December 2026; graduated to default 9 December 2026) are on at Medium and above on desktops and High and above on phones and tablets (`MOBILE_PRESET_OVERRIDES`), and off at Minimal and Low, which draw no sun shadows. Where on, every lit surface reads the terrain shade once (one bilinear four-channel half-float sample and two smoothsteps): the sun's shadow node takes the lesser of it and the cascades, and the hemisphere light's sky colour is scaled by the same read. The read is part of the light graph from the first time the setting is on in a page, and stays: that first time makes the sun's shadow node and the hemisphere light anew and rebuilds the lit materials behind the settings veil, as a change of `gfx.shadowQuality` does. After it, off is a uniform at 0, so a change between Low and Medium builds nothing for it; the cost is that a page which has had it on keeps the one read in its lit shaders at Minimal and Low, where its result is multiplied out (6 December 2026: making the lights anew at every crossing rebuilt every lit material, about 50 programs a crossing on WebGL 2 in desktop Chrome, some of them after the veil had lifted). A page that never has it on has it in no shader. The sea reads it at every level behind a uniform that is 0 while the setting is off, so the read is skipped. Each sweep also smooths two 256 by 256 fields on the main thread.
 
-The land shadow glides between sweeps (issue #416, 7 December 2026; `src/world/weather/terrainShade.ts`). The one terrain shade texture holds two sweeps, the one before in red and green and the latest in blue and alpha, and every reader mixes them by one uniform: no second texture and no extra sampler, because the Volcanic ground's shader at Ultra already uses all 16. The light must turn 0.33 degrees before the next sweep under a high sun, down to 0.085 degrees under a low one, with at least 200 ms down to 60 ms between sweeps. A sweep is done in six stages, one a frame (the sweep, four smoothing passes, the packing), and the new texture is copied in whole when the shadow has arrived at the latest sweep. Measured once in headless desktop Chrome (M2 Max, WebGPU, Cinematic, Alpine seed 4, built bundle, sun 8.6 to 7.8 degrees and sinking, 7 December 2026, `state.work` of the terrain shade): 12.8 ms of shade work over 171 frames, 0.075 ms a frame on average, 1.3 ms at most in one frame, 5 sweeps. Under a loaded machine the same run read 0.45 to 1.1 ms a frame, which is the machine and not evidence. Not measured on the reference phone.
+The land shadow glides between sweeps (issue #416, 7 December 2026; `src/world/weather/terrainShade.ts`). The one terrain shade texture holds two sweeps, the one before in red and green and the latest in blue and alpha, and every reader mixes them by one uniform: no second texture and no extra sampler, because the Volcanic ground's shader at Ultra already used all 16. The light must turn 0.33 degrees before the next sweep under a high sun, down to 0.085 degrees under a low one, with at least 200 ms down to 60 ms between sweeps. A sweep is done in six stages, one a frame (the sweep, four smoothing passes, the packing), and the new texture is copied in whole when the shadow has arrived at the latest sweep. Measured once in headless desktop Chrome (M2 Max, WebGPU, Cinematic, Alpine seed 4, built bundle, sun 8.6 to 7.8 degrees and sinking, 7 December 2026, `state.work` of the terrain shade): 12.8 ms of shade work over 171 frames, 0.075 ms a frame on average, 1.3 ms at most in one frame, 5 sweeps. Under a loaded machine the same run read 0.45 to 1.1 ms a frame, which is the machine and not evidence. Not measured on the reference phone.
 
 The volcanic skies over Fire and its obsidian country (`weather.volcanicSkyRegime`, issue #1373, 26 and 27 December 2026; `src/world/sky/volcanicNodes.ts`) are drawn in the sky's own shader: no draw, pass, render target, texture or sampler. Only the chosen sky's branch is in the graph, so choosing another rebuilds the dome behind the cover, and no other world's sky carries any of it. Everything else is a uniform and builds nothing: the level's detail (`sky.volcanicSteps`, a `PRESET_TABLE` row), the sky's settings and seed (`weather.volcanicSky*`, `weather.volcanicRing*`, `weather.volcanicLenticularCaps`, `weather.volcanicStormRate`, `weather.volcanicAshRays`), and the light, which is the land's own key, sky fill and ground bounce handed over once a frame on the CPU. The dry lightning plume marches the level's steps on the sky pixels its column covers, two 3D noise reads a step and three above 6 steps, and stops where the column is opaque. Minimal and Low take 0 steps: one flat layer with no 3D noise, a stroke with no forks, and the ring, the caps and the ash without their fine noise and shafts. From Medium up the step counts are the ones the first version took from `sky.atmoRaySteps`, and a phone takes 8 at most. The lighting adds a few multiplies a covered sky pixel. Its frame cost has not been measured on the reference phone or on an idle desktop.
 
@@ -234,6 +234,8 @@ Fog continuity (#647, #652) uses the existing fog evaluation. The bank depth ski
 One atmosphere for land and every water (#631, 11 December 2026; `src/world/weather/atmosphere.ts`, `src/world/weather/fog.ts`): land, the sea, lakes, rivers and pools take the air between the camera and a point from one evaluation of the existing fog sums (height haze, aerial scattering, the Balanced horizon veil and the fog banks), as a per-channel transmit and in-scatter pair. Water applies it to its own surface once, and takes the same evaluation at the bed point out of the refracted scene, so air is counted once. The open-water horizon melt and the fog banks are terms inside that one evaluation: no texture, sampler or pass is added for them. The melt reads only the sea's height and the sight line, and fades out between 3 and 15 m above the sea on what stands there (`SEA_MELT_SHORE`). The fog banks apply in full on land and water alike. The full unified build has no frame-cost measurement. Four shared-air runs of `tools/quality-frame-cost.mjs` (Apple M2 Max, Chrome 158, 1280 by 720 at DPR 1, Alpine seed 4 at 23:00, 11 to 12 December 2026, beta v26.12.1104 against the shared-air branch at `9928381f2`, alternating builds) were each taken while the machine's load rose above its 12 cores (sampled peaks 29.3, 17.8, 15.5 and 12.6). The two beta runs at WebGPU Cinematic measured 22.5 and 14.9 ms total p50. In one pair WebGL 2 was slower with the change at every level (Cinematic 24.8 against 17.8 ms), and in the other it was not. This leaves the WebGL 2 cost unresolved. It has not been measured on the reference phone.
 
 Open water in a frozen sea (#892, #1026, 24 December 2026; `src/world/terrain/seaLeads.ts`, `src/world/terrain/seaIce.ts`): cracks and pools are cut through the ice by a mask the ice material reads. The water under them is a set of rings that follow the camera, and the shelf and the walls are one mesh for each tile of the world (`src/world/terrain/volcanics.ts`); a ring or a tile is drawn only when open water it covers is in sight and above the horizon. Drawing them wherever the camera looked cost 2 to 3 ms on open ice with no crack in view. The ice receives sun shadows. The sea's ice, the wide apron of it beyond the detailed ground and the ice on lakes are one pipeline; every lit material reads one shared graph for the sun's cascades (`QualitySunShadow` in `src/world/Environment.ts`), because a graph made anew for each gave the first material drawn a shader of its own. On a Pixel 11 Pro (Chrome, beta `e8bf00e71` against `ee7454d30`, warm phone, median GPU milliseconds of four runs a cell, 24 December 2026) driving over cracked ice went from 11.0 to 14.3 at High and from 8.6 to 10.1 at Medium, and parked beside a crack from 9.5 to 10.2 at High (the runs overlap) and from 7.6 to 8.7 at Medium. Driving at High held 57.8 frames a second against 59.7. These phone figures are of `ee7454d30`, taken before the ice's shader was cut down (#1019), and describe that build. On an Apple M5 Max (Chrome, phone page at High, 24 December 2026), leaving parts out of the same drive put the hole in the ice at 0.4 ms, the ice's sun shadows at up to 0.5 ms and the animals at 0.1 ms, of 4.2 ms in all; single builds of that rig vary by up to 1 ms.
+
+Sea ice highlights (#1509, 29 December 2026). On a Pixel 11 Pro at Medium facing the low sun on Glacial, the tilted highlights cost 0.41 ms per frame across four pairs. The limit was 0.2 ms. Phones and tablets build the level ice shader at every quality level. Computers keep the tilted highlights. Open `?seaIceGlint=0` on a computer to compare level ice after a reload.
 
 The air volume (#771, 19 December 2026; `src/world/weather/airVolume.ts`) carries the shared air to the small things in the picture. #743 had given vehicles, sprites, ribbons, beams, points, lava particles and the props tagged for the cheap fog tiers the land's full air graph. Shader and pipeline counts stayed the same, but each of those shaders grew by about 18 KB of WGSL, and a Pixel 11 Pro's Medium to High preparation doubled (#771). Those materials now read the air from one half-float atlas of 32 x 18 cells by 40 slices (256 x 180 texels, the froxel atlas layout and logarithmic slice spacing from 4 m to 16 km). One full-screen draw fills the atlas with the scene's own `airAt` at each cell's centre, using the camera that is rendering. That is one fill a frame in chase view and two in ride view, where the hull pass draws the vehicle again. A reader takes four filtered reads from that one texture, in place of the fog bank map it bound before, so no reader's texture count changed. The land, cave walls (`userData.airVolume = false`) and liquid surfaces keep the per-pixel air and gain no binding. The fill material is a covered post quad: its pipeline is requested during covered preparation. `?airVolume=0` puts every reader back on the per-pixel graph for a visit. In headless Chrome on the M2 Max (default world, Medium entry then High; built bundles, 19 December 2026), shader modules and pipelines were unchanged apart from the fill. Entry WGSL fell from 4,509,908 to 3,631,953 bytes and the High change from 5,265,190 to 4,648,927 bytes against beta `85571e2f6`. With a phone user agent (mobile profile) entry fell from 4,509,013 to 3,478,491 bytes and the High change from 3,654,411 to 2,940,645 bytes. Shaders carrying the air graph fell from 67 to 17 on desktop and from 67 to 7 on the phone profile, the fill included. A fill measured 0.05 to 0.33 ms of wall time including submission, at a machine load of 17 to 31, which is not evidence of its cost. It has not been measured on the reference phone or on an idle desktop.
 
@@ -1137,8 +1139,35 @@ bundle and a bitmap is a separate request and megabytes on a phone. What the bui
   finish. Group game code by which entries use it. Splitting circular imports by size caused
   initialization to run in the wrong order.
 - **Few binary assets in ordinary play.** Today's exceptions are Omega's five model files in
-  section 6 and two Alpine texture packs (#762), 1.26 MiB for desktops and 477 KiB for phones. The
-  About images load only after a deliberate About entry.
+  section 6 and the biome ground packs (#762, #926): a world with a pack fetches one file on
+  entry, at most 600 KiB on phones and 1.5 MiB on desktops, the lobby fetches none, and one pack
+  is in graphics memory at a time. It is fetched from the tap on, alongside the ground's
+  build, with its unpacker beside it; a page that goes straight into the world its address or its
+  saved session names asks for both at the start, at low priority. Once the world is built and the
+  room has answered, the cover waits at most 1 s more for it (`ENTRY_WAIT_MS`, `pbrTerrainPacks.ts`),
+  and a later one is left out of the visit, so the ground's shader is never built again in view.
+  That is settled before the ground's shader is asked for, so a late entry builds one shader too:
+  Alpine, which has nothing under its photographs, is then built as its generated ground.
+  A lava world's ground with its pack needs 18 textures in one shader on a computer and 16 on a
+  phone or tablet, whose levels compile two sun cascades (`lavaPackTextures`,
+  `src/core/textureBudget.ts`): a device that grants fewer keeps the generated ground there and
+  fetches nothing. Every WebGPU device grants 16, so Fire on phones has no texture to spare. The About images load only after a deliberate About entry.
+  What the five new packs cost on a Pixel 11 Pro (#926, 29 December 2026; Chrome, WebGPU, Medium at 0.9
+  scale, 120 blocks of 6 s, with and without by turns inside one load, two loads a world). Graphics time
+  added, as read / worked out at one graphics clock, which is the upper bound:
+
+  | World | Facing its dearest wall | Ordinary view after landing | Graphics clock at the wall |
+  |---|---|---|---|
+  | Tropic | 0.72 / 1.38 ms | -0.13 / 0.02 ms | 7.6 percent faster |
+  | Fire | 0.33 / 1.29 ms | 0.21 / 0.57 ms | 8.8 percent faster |
+  | Mars | 0.28 / 1.05 ms | 0.43 / 0.93 ms | 6.6 percent faster |
+  | Desert | 0.15 / 0.62 ms | 0.40 / 0.53 ms | 4.0 percent faster |
+  | Mire | 0.17 / 0.43 ms | 0.10 / 0.24 ms | 2.7 percent faster |
+
+  60 frames a second held everywhere (slowest block 59.94). A frame over 20 ms fell in 5 of 50 blocks with
+  the photographs and in 14 of 70 without. The faster clock is the price in heat. Three walls lie between
+  1.0 and 1.5 ms at one clock; they were accepted by decision, not by the 1.0 ms limit. One phone was
+  measured, and it says nothing about a weaker one.
 
 No byte or first-frame budget is set beyond these. `tools/startup-profile.mjs` measures where
 the time to the first frame goes (cold runs, empty cache, optional CPU and network throttling):
@@ -1182,7 +1211,8 @@ The method that produced section 1 and 2, and the one a new measurement is compa
 - **The rig.** `tools/device-bench.mjs` holds fixed everything that can be held fixed: a named
   scene (planet, seed, stopped sun clock), a cast with bots absent or parked with their brains
   removed, the governor off and each level set directly, the player teleported to a fixed pad
-  (or to the place a scene names) and driven by a scripted input plan keyed on the physics step. Targets: desktop Chrome,
+  (or to the place a scene names) and driven by a scripted input plan keyed on the physics step,
+  or the camera held still at a view the scene names. Targets: desktop Chrome,
   Android Chrome over the DevTools socket, and the Mira app.
 - **Matched thermal state.** Numbers are taken at the sustained clocks after a minute of play.
   Comparisons across loads run as arms in ABBA order; within a load a feature is toggled base,
@@ -1244,14 +1274,18 @@ Enforced today, so a change need not re-prove it:
   is the one place the numbers live, and the table is copied from it. The two totals were raised
   from 21.0 MiB raw and 8.2 MiB gzip to 23.5 and 10.5 on 20 December 2026 for the terrain texture
   packs and their decoder (`f05390542`, #762), and the owner set the gzip total to a round 10 MiB
-  on 24 December 2026 (#1000, `ops/DECISIONS.md`). Welcome/About stills stay lightweight WebP files loaded only
+  on 24 December 2026 (#1000, `ops/DECISIONS.md`).
+  Both count everything except the biome ground packs, whose total is printed and not capped, because
+  the owner answered on 23 December 2026 (#926) that the cap could go if each world's pack loads on
+  entry and stays lean, so each download has its own limit.
+  Welcome/About stills stay lightweight WebP files loaded only
   after deliberate entry, and external reference meshes stay outside git in `/tmp/`.
 
 <!-- generated:buildSize (from LIMITS in tools/build-size-check.mjs; do not edit, run: node tools/living-docs.mjs sync) -->
 | In deployed `dist/` (excluding `.map` and frozen `v/`) | Limit | In `tools/build-size-check.mjs` |
 |---|---|---|
-| Everything deployed, raw | `<= 23.5 MiB` | `LIMITS.maxTotalRawBytes` |
-| Everything deployed, gzip | `<= 10 MiB` | `LIMITS.maxTotalGzipBytes` |
+| Everything deployed except biome ground packs, raw | `<= 23.5 MiB` | `LIMITS.maxTotalRawBytes` |
+| Everything deployed except biome ground packs, gzip | `<= 10 MiB` | `LIMITS.maxTotalGzipBytes` |
 | Video and animation binaries (`.mp4`, `.mov`, `.webm`, `.avi`, `.gif`) | `0` | `VIDEO_RE` |
 | Any other GLB, or one that is uncompressed, Draco or textured | `0` | `inspectVehicleGlb` |
 | A model file that no deployed script names, or that an HTML page names | `0` | `MODEL_LOADERS`, #1025 |
@@ -1259,9 +1293,8 @@ Enforced today, so a change need not re-prove it:
 | Any other image | `<= 250 KiB` | `LIMITS.maxImageBytes` |
 | One vehicle GLB under `assets/vehicles/` | `<= 250 KiB` | `LIMITS.maxVehicleGlbBytes` |
 | All vehicle GLBs together | `<= 1.2 MiB` | `LIMITS.maxTotalVehicleGlbBytes` |
-| One mobile (512 px) terrain KTX2 pack | `<= 600 KiB` | `LIMITS.maxTerrainKtx2MobileBytes` |
-| One desktop (1024 px) terrain KTX2 pack | `<= 1.5 MiB` | `LIMITS.maxTerrainKtx2DesktopBytes` |
-| All terrain KTX2 packs together | `<= 2.5 MiB` | `LIMITS.maxTotalTerrainKtx2Bytes` |
+| One mobile (512 px) terrain KTX2 pack (one world entry) | `<= 600 KiB` | `LIMITS.maxTerrainKtx2MobileBytes` |
+| One desktop (1024 px) terrain KTX2 pack (one world entry) | `<= 1.5 MiB` | `LIMITS.maxTerrainKtx2DesktopBytes` |
 <!-- /generated:buildSize -->
 
 Done, for a change that adds, moves or removes cost (each from a rule above or in `AGENTS.md`):

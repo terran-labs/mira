@@ -17,6 +17,7 @@ import { FrameCanary } from './frameCanary'
 import { FrameProbe } from './frameProbe'
 import { refractionState } from '../world/water/refraction'
 import { curveParam } from '../world/curve'
+import { groundGeneratedForVisit } from '../world/terrain/pbrTerrainPacks'
 import { installLongFrameRenderer } from './longFrameRenderer'
 import { installShaderModuleCache } from './shaderModuleCache'
 import { skyOwnVariables } from './skyVariables'
@@ -2166,7 +2167,7 @@ export class Game {
   stopTapPipelines(): void { this.kept?.stop() }
   /** The entry's pipelines are all built. Keep its requests for the next one, unless it was cut short or changed level. */
   keepEntryPipelines(planet: string, seed: number): void {
-    if (this.incompleteEntryLevel === undefined && this.entryQualityLevel === this.quality?.governor.level) this.kept?.entered(this.keptLevel(), planet, String(seed))
+    if (this.incompleteEntryLevel === undefined && this.entryQualityLevel === this.quality?.governor.level) this.kept?.entered(this.keptLevel(), planet, String(seed), !groundGeneratedForVisit())
   }
 
   /** Start non-GPU entry fleet downloads (Cyber/Omega GLBs and tread modules) after Play is clicked. */

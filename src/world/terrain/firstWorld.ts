@@ -76,8 +76,11 @@ export class FirstWorld {
   readonly standstill?: Promise<void>
   private moving?: () => void
 
-  /** `selfStart`: play starts by itself on this page, and nobody uses the lobby meanwhile. */
-  constructor(private readonly selfStart = false) {
+  /**
+   * `selfStart`: play starts by itself on this page, and nobody uses the lobby meanwhile.
+   * `fetchGround`: start on the files of the ground the settings now describe (#926). Only for a world somebody waits to enter.
+   */
+  constructor(private readonly selfStart = false, private readonly fetchGround: () => void = () => {}) {
     this.waiting = selfStart
     if (selfStart) this.standstill = new Promise(resolve => { this.moving = resolve })
     this.boot = selfStart ? null : startBootTerrain(worldSeed.value)
@@ -100,6 +103,7 @@ export class FirstWorld {
       apply()
     } finally { this.choosing = false }
     this.follow()
+    this.fetchGround()
   }
 
   /** A frame for the lobby between two parts of the start. None once somebody waits. */
@@ -115,6 +119,8 @@ export class FirstWorld {
   async build<T>(game: Game, steps: WorldSteps<T>): Promise<T> {
     const start = performance.now()
     let dropped = 0
+    // Again for a lava world: only now has the device said how many textures it gives.
+    if (this.waiting) this.fetchGround()
     try {
       for (;;) {
         this.follow()
