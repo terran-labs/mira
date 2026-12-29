@@ -412,12 +412,9 @@ it('requests each shader of the gardeners once, first among Mire animals, and ke
     const mantles = ctx.game.scene.getObjectsByProperty('name', 'Waft folded mantle')
     expect(early[0]?.name).toBe('Waft folded mantle')
     expect(early.filter(mesh => mantles.includes(mesh))).toHaveLength(1)
-    // Every shader two gardeners wear has started, and none is asked for twice (#1477).
-    const skins = mantles.flatMap(mesh => mesh.parent!.children.filter(o => o instanceof SkinnedMesh)).map(mesh => (mesh as SkinnedMesh).material)
-    expect(new Set(skins).size).toBe(2)
-    const started = early.map(mesh => mesh.material).filter(material => skins.includes(material))
-    expect(started).toHaveLength(2)
-    expect(new Set(started)).toEqual(new Set(skins))
+    // Each surface of a gardener has started once: both gardeners' materials of a name build the same shader (#1477).
+    const surfaces = mantles.flatMap(mesh => mesh.parent!.children.filter(o => o instanceof SkinnedMesh)).map(mesh => mesh.name)
+    expect(early.map(mesh => mesh.name).filter(name => surfaces.includes(name)).sort()).toEqual([...new Set(surfaces)].sort())
     expect(mantles.map(mesh => mesh.visible)).toEqual([false, false])
     expect(view()).toEqual(before)
 
