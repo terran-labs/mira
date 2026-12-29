@@ -7,6 +7,8 @@ import { defineParam } from '../../../shared/params'
 
 /** Standing body origin height above level ground (metres), matched to Rey's capsule & boots. */
 export const REY_REST_HEIGHT = 0.92
+/** Shoulder anchor before the resting pose settles into the linen. */
+export const REY_SHOULDER_Y = .38
 /** Default luminous energy tint fallback if all vehicle colour channels are black. */
 export const REY_DEFAULT_ENERGY = '#49e6ff'
 

@@ -8,6 +8,7 @@ export interface ReyGroundContact {
 
 export type ReyTerrainProbe = (x: number, z: number, referenceY: number, out: ReyGroundContact) => boolean
 
+const UP = new Vector3(0, 1, 0)
 const contact = (): ReyGroundContact => ({ point: new Vector3(), normal: new Vector3(0, 1, 0) })
 const smooth = (u: number) => u * u * (3 - 2 * u)
 /** Horizontal distance that a planted boot can travel relative to the hip before toe-off. */
@@ -220,11 +221,20 @@ export class ReyFootGait {
     foot.stance = false
     foot.resetTakeoff()
     if (foot.planted) return
-    const hasSurface = this.sample(foot, root, rotation, 0, probe)
+    // Stagger the next free boot only. Once planted, a weight shift
+    // must never move it. Keep the compact stance on steep ground.
+    let hasSurface = this.sample(foot, root, rotation, 0, probe)
+    const stagger = foot.side * .103 * smooth(Math.max(0, Math.min(1, (this.terrain.normal.y - .94) / .05)))
+    if (hasSurface && stagger) {
+      const { x, z } = this.terrain.point
+      hasSurface = this.sampleAt(x - this.forward.x * stagger, z - this.forward.z * stagger, root.y, probe)
+      if (!hasSurface) hasSurface = this.sampleAt(x, z, root.y, probe)
+    }
     const alpha = snap ? 1 : 1 - Math.exp(-18 * dt)
     foot.sole.point.lerp(this.terrain.point, alpha)
     foot.sole.normal.lerp(this.terrain.normal, alpha).normalize()
-    foot.facing.lerp(this.forward, alpha).normalize()
+    const turnout = this.offset.copy(this.forward).applyAxisAngle(UP, -foot.side * .21)
+    foot.facing.lerp(turnout, alpha).normalize()
     foot.planted = hasSurface && foot.sole.point.distanceToSquared(this.terrain.point) < 0.000025
     if (foot.planted) foot.sole.point.copy(this.terrain.point)
   }

@@ -26,6 +26,7 @@ it('breathes and changes support without moving either resting boot', () => {
   const legs = [rig.leftLeg, rig.rightLeg]
   rig.update(idle)
   const plants = legs.map(leg => sole(leg.ankle))
+  expect(plants[0].z).not.toBeCloseTo(plants[1].z)
   const lean = new Set<number>(), breath = new Set<number>()
   for (let i = 0; i < 100; i++) {
     rig.update({ ...idle, dt: .1 })
@@ -35,6 +36,21 @@ it('breathes and changes support without moving either resting boot', () => {
   }
   expect(lean.size).toBeGreaterThan(1)
   expect(breath.size).toBeGreaterThan(1)
+})
+
+it('hides the resting tail cap inside the hip while the linen hangs above the moving tip', () => {
+  const { rig, position, tail } = fixture()
+  const point = new T.Vector3()
+  for (let i = 0; i < 50; i++) {
+    rig.update({ ...idle, dt: .1, reset: i === 0 })
+    // The hip suit is an oval centred just below the belt in pelvis space.
+    for (let side = 0; side < 10; side++) {
+      point.fromBufferAttribute(position, tail + side)
+      rig.pelvis.worldToLocal(rig.object.localToWorld(point))
+      expect((point.x / .18) ** 2 + ((point.y + .017) / .132) ** 2 + (point.z / .123) ** 2).toBeLessThan(1)
+    }
+    expect(position.getY(tail - 14)).toBeGreaterThan(position.getY(position.count - 1))
+  }
 })
 
 it('passes the sideways bend down the tail before the tip reverses', () => {
@@ -97,7 +113,7 @@ it('keeps the loose linen off the elbows and tail while accelerating into a turn
   for (let frame = 0; frame < 90; frame++) {
     const speed = reyRunSpeed.value * Math.sin(Math.PI * frame / 90)
     rig.object.position.z -= speed * idle.dt
-    rig.update({ ...idle, speed, forwardSpeed: speed, steer: Math.sin(frame * .09) })
+    rig.update({ ...idle, speed, forwardSpeed: speed, steer: Math.sin(frame * .09), reset: frame === 0 })
     centers.forEach((center, ring) => {
       center.set(0, 0, 0)
       for (let j = 0; j < 10; j++) center.add(sample.fromBufferAttribute(position, tail + 10 * ring + j))
