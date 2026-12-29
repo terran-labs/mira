@@ -31,21 +31,36 @@ it('keeps the same road under the wheels through both banks, the inversion and t
     world.step()
     const origin = { x: 0, y: 0, z: 0 }, dir = { x: 0, y: 0, z: 0 }
     const ray = new RAPIER.Ray(origin, dir)
+    // Every loop seam shares actual Rapier vertex indices. A single ray
+    // exactly on the edge can round outside both triangles in float32.
+    const loop = built.collider.loop!
+    for (let i = 6; i < loop.indices.length; i += 6) {
+      expect(loop.indices[i]).toBe(loop.indices[i-1])
+      expect(loop.indices[i+1]).toBe(loop.indices[i-2])
+    }
+    const misses: string[] = []
     for (const { rows, id } of lunarCircuit(ground)) {
       for (let i = 1; i < rows.length-1; i++) {
         const row = rows[i]
         const [x, y, z] = offset(row, 0, 0.7)
-        ray.origin.x = x; ray.origin.y = y; ray.origin.z = z
         ray.dir.x = -row.up[0]; ray.dir.y = -row.up[1]; ray.dir.z = -row.up[2]
-        const hit = world.castRayAndGetNormal(ray, 1, true)
-        if (!hit || Math.abs(hit.timeOfImpact-0.7) > 0.03) throw Error('Broken road on ' + id + ' at ' + i)
-        if (id === 'loop') {
-          expect(loopSurfaces.has(hit.collider)).toBe(true)
-          const n = hit.normal
-          expect(n.x*row.up[0] + n.y*row.up[1] + n.z*row.up[2]).toBeGreaterThan(0.99)
+        for (const side of [-1, 0, 1]) {
+          const next = rows[i+side].centre
+          ray.origin.x = x + (next[0]-row.centre[0])*.01
+          ray.origin.y = y + (next[1]-row.centre[1])*.01
+          ray.origin.z = z + (next[2]-row.centre[2])*.01
+          const hit = world.castRayAndGetNormal(ray, 1, true)
+          if (!side && !hit) { misses.push(id + ' ' + i); continue }
+          if (!hit || Math.abs(hit.timeOfImpact-0.7) > 0.03) throw Error('Broken road on ' + id + ' at ' + i + ' side ' + side + ' distance ' + hit?.timeOfImpact)
+          if (id === 'loop') {
+            expect(loopSurfaces.has(hit.collider)).toBe(true)
+            const n = hit.normal
+            expect(n.x*row.up[0] + n.y*row.up[1] + n.z*row.up[2]).toBeGreaterThan(0.99)
+          }
         }
       }
     }
+    console.log('Exact edge misses', misses)
     removeSpaceBaseCollider(world, deck)
     expect(world.colliders.len()).toBe(0)
   } finally {

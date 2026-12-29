@@ -59,7 +59,10 @@ export function periluneSite(sampler: HeightSampler): SpaceBasePlacement | undef
 }
 
 function pier(m: Builder, r: Section, ground: Ground, lod: SpaceBaseLod, shift = 0) {
-  const [x, y, z] = offset(r, shift, -1.25)
+  // A level cap pokes through a high bank. Recess its full radius below
+  // the lower edge, then join the tilted soffit with two angled braces.
+  const [x, top, z] = offset(r, shift, -1.35)
+  const y = top - 3.6 * Math.hypot(r.up[0], r.up[2]) / r.up[1]
   const bottom = Math.min(ground(x-3, z), ground(x+3, z), ground(x, z-3), ground(x, z+3)) - 2
   if (y <= bottom) return
   const sides = [12, 8, 6, 5][lod]
@@ -67,9 +70,9 @@ function pier(m: Builder, r: Section, ground: Ground, lod: SpaceBaseLod, shift =
   if (lod < 3) {
     m.addCylinder('shell', x, y-3.1, z, 1.55, 3.4, 3.2, sides, false)
     m.addCylinder('accent', x, y-3.6, z, 1.65, 1.65, 0.4, sides, false)
-    if (lod < 2) for (const side of [-1, 1]) {
-      m.addBeam('shell', [x, y-6, z], offset(r, shift+side*7, -1.1), 0.62)
-    }
+  }
+  if (lod < 2 || y < top-0.5) for (const side of [-1, 1]) {
+    m.addBeam('shell', [x, y-6, z], offset(r, shift+side*7, -1.1), 0.62)
   }
 }
 

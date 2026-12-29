@@ -78,6 +78,8 @@ export interface GuardRail {
 export interface ColliderMeshData extends TriangleMeshData {
   /** A continuous driving surface through vertical, kept out of the wall split. */
   readonly loop?: TriangleMeshData
+  /** Leading indices explicitly swept as road, including banks steeper than 45 degrees. */
+  readonly roadEnd?: number
   readonly guards?: TriangleMeshData
   /** Where each guard's top runs. Nothing is built from this; it only reports what was built. */
   readonly rails?: readonly GuardRail[]
@@ -205,15 +207,17 @@ class MeshCollector {
   constructor(readonly buildCollider = true, readonly clearanceOnly = false) {}
 
   private loop?: TriangleMeshData
+  private roadEnd = 0
   addRoad(mesh: TriangleMeshData, inverted = false): void {
     if (!this.buildCollider) return
     if (inverted) {
       this.loop = mesh
       return
     }
-    const start = this.colPos.length / 3
+    if (this.colIdx.length) throw Error('Emit the road before its supports')
     for (const p of mesh.vertices) this.colPos.push(p)
-    for (const i of mesh.indices) this.colIdx.push(start + i)
+    for (const i of mesh.indices) this.colIdx.push(i)
+    this.roadEnd = mesh.indices.length
   }
 
   addGuard(
@@ -696,7 +700,7 @@ class MeshCollector {
       lod,
       meshes,
       collider: {
-        loop: this.loop,
+        loop: this.loop, roadEnd: this.roadEnd,
         vertices: new Float32Array(this.colPos),
         indices: new Uint32Array(this.colIdx),
         guards: this.guardIdx.length ? { vertices: new Float32Array(this.guardPos), indices: new Uint32Array(this.guardIdx) } : undefined,
@@ -2533,7 +2537,7 @@ const solidOnes = new WeakMap<RAPIER.Collider, readonly RAPIER.Collider[]>()
  * A base's faces by how a vehicle meets them, over the same vertices: driven on, a thin wall, or part of a solid piece.
  * The flat top of a solid piece is driven on as well: a kerb, a step or a roof is ground to a wheel.
  */
-export function splitCollider({ vertices, indices, solids = [] }: ColliderMeshData): { road: Uint32Array; walls: Uint32Array; solids: Float32Array[] } {
+export function splitCollider({ vertices, indices, solids = [], roadEnd = 0 }: ColliderMeshData): { road: Uint32Array; walls: Uint32Array; solids: Float32Array[] } {
   const road: number[] = [], walls: number[] = [], height = (at: number) => vertices[indices[at] * 3 + 1]
   let piece = 0, middle = 0
   for (let i = 0; i < indices.length; i += 3) {
@@ -2549,7 +2553,7 @@ export function splitCollider({ vertices, indices, solids = [] }: ColliderMeshDa
     const ux = vertices[b] - vertices[a], uy = vertices[b + 1] - vertices[a + 1], uz = vertices[b + 2] - vertices[a + 2]
     const vx = vertices[c] - vertices[a], vy = vertices[c + 1] - vertices[a + 1], vz = vertices[c + 2] - vertices[a + 2]
     const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx
-    const steep = ny < WALL_NORMAL_Y * Math.hypot(nx, ny, nz)
+    const steep = i >= roadEnd && ny < WALL_NORMAL_Y * Math.hypot(nx, ny, nz)
     if (solid && (steep || (height(i) + height(i + 1) + height(i + 2)) / 3 <= middle)) continue
     const list = steep ? walls : road
     list.push(indices[i], indices[i + 1], indices[i + 2])
