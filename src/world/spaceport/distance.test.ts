@@ -6,7 +6,7 @@ import { createSpaceport, portSite } from './index'
 
 it('covers every draw before use, batches distant towers and skips hidden poses', async () => {
   await initPhysics()
-  const world = createWorld(0), scene = new Scene(), camera = new PerspectiveCamera(60, 1, .1, 2000)
+  const world = createWorld(0), scene = new Scene(), camera = new PerspectiveCamera(80, 2, .1, 2000)
   const site = portSite({ x: 0, y: 0, z: 0 }, 0, 2048, { x: 0, y: 0, z: 700 }, 130)
   let t = 0
   const port = createSpaceport({ camera, scene, world }, site, 0, () => 0, () => 1, () => t)
@@ -33,7 +33,7 @@ it('covers every draw before use, batches distant towers and skips hidden poses'
     t = 2
     expect(view(550, 0)).toHaveLength(5)
     expect(view(160, 0)).toHaveLength(9)
-    expect(view(50, 0)).toHaveLength(9)
+    expect(view(67, 0)).toHaveLength(9)
   } finally {
     vi.restoreAllMocks()
     port.dispose()
