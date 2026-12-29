@@ -442,7 +442,11 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
     return vec4(steepness, WARP[i][0] * bend, WARP[i][1] * bend, 0)
   })).toConst() as N
   const zeroVec2 = vec2(0, 0)
-  const capillaryGainU = uniform(waterCapillary.value).setGroup(renderGroup).onRenderUpdate(() => Number(waterCapillary.value))
+  const capillaryGainU = uniform(waterCapillary.value).setGroup(renderGroup).onRenderUpdate(() => {
+    if (calm) return waterCapillary.value
+    // Desktop's calm-sea weighting, once per draw.
+    return waterCapillary.value * Math.max(0.2, 1 - smooth01(0.35, 0.85, currentSeaDetailSnapshot().windStrength))
+  })
 
   // One sequential fragment Fn returning vec4(rgb, alpha) so intermediate wave, bed, foam,
   // reflection, and specular registers die immediately instead of spanning separate material hooks.
@@ -464,7 +468,7 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
     const fpGone = footprint.mul(FOOTPRINT_GONE).toConst()
     const invFpSpan = invFootprint.mul(1 / (FOOTPRINT_WHOLE - FOOTPRINT_GONE)).toConst()
     const resolved = (length: THREE.Node<'float'> | number): THREE.Node<'float'> =>
-      hermite(typeof length === 'number' ? float(length) : length, fpGone, invFpSpan)
+      smoothstep(FOOTPRINT_GONE, FOOTPRINT_WHOLE, invFootprint.mul(length))
 
     // Single bilinear bed fetch (no 4-tap triangle split, no 8-tap curvature raymarch).
     const depth = vWaterSurfY.sub(bedAt(p.xz)).toConst()
@@ -546,7 +550,7 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
       sharedNoise.assign(waterNoise3DFn(vec3(p.x.mul(0.18).add(seaSeedOffset.x), p.z.mul(0.18).add(seaSeedOffset.y), seaNoiseTime.mul(0.32))))
     })
 
-    // Long wind chop CHOP[0..3] with cheap trigonometric gust envelope; fine ripples folded into Toksvig variance.
+    // Long wind chop CHOP[0..3]. Unresolved chop contributes to roughness.
     If(detailOn.greaterThan(0.5).and(needStill), () => {
       const windX: THREE.Node<'float'> = seaWindDir.x
       const windZ: THREE.Node<'float'> = seaWindDir.y
@@ -563,7 +567,7 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
       const fineVariance: THREE.Node<'float'> = rippleShare.mul(rippleShare).mul(chopLostBase.y).mul(detailShare)
       lost.addAssign(fineVariance)
       If(hasChop, () => {
-        const cAlong = float(0).toVar(), cAcross = float(0).toVar()
+        const windSlope = vec2(0).toVar()
         // Each harmonic may resolve up to 36% of the original fine-wave variance.
         const rippleAmplitude = lakeRipple ? fineVariance.mul(0.72).sqrt().toConst() : null
         const chopKeep = mix(float(1), float(0.25), smoothstep(70, 320, dist)).toConst()
@@ -577,7 +581,8 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
           const keep: THREE.Node<'float'> = resolved(cg.x).mul(facet).mul(chopKeep)
           const warp = sharedNoise.mul(cp.y)
           const r = callChopSlot(along, across, cg.y, cg.z, cg.w, phase, slope, keep, warp).toConst()
-          cAlong.addAssign(r.x); cAcross.addAssign(r.y); lost.addAssign(r.z.mul(detailShare))
+          windSlope.addAssign(r.xy)
+          lost.addAssign(r.z.mul(detailShare))
           if (lakeRipple && rippleAmplitude && calm) {
             // Reuse the two shortest resolved chop phases. cos(2a) = 2 cos(a)^2 - 1:
             // two crossed, wind-driven ripples with no extra wave or noise evaluation.
@@ -596,8 +601,18 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
             })
           }
         })
-        sx.addAssign(cAlong.mul(seaWindDir.x).sub(cAcross.mul(seaWindDir.y)).mul(detailShare))
-        sz.addAssign(cAlong.mul(seaWindDir.y).add(cAcross.mul(seaWindDir.x)).mul(detailShare))
+        // Two crossed capillary waves bend the same reflection and sun normal.
+        // Reuse the foam noise for phase warp. Each train vanishes at four pixels
+        // per wavelength, before the grazing reflection can alias (#1584).
+        if (!calm && !lead) If(uIsSea.and(frontFacing).and(footprint.lessThan(0.275)), () => {
+          const phase = along.mul(vec2(5.69, 13.56)).add(across.mul(vec2(0.46, -3.32)))
+            .sub(seaNoiseTime.mul(vec2(7.49, 11.71))).add(sharedNoise.mul(vec2(2.2, -3.1)))
+          const keep = smoothstep(vec2(4), vec2(8), invFootprint.mul(vec2(1.1, 0.45)))
+          const wave = cos(phase).mul(keep).mul(capillaryGainU).toConst()
+          windSlope.addAssign(vec2(dot(wave, vec2(0.11, 0.097)), dot(wave, vec2(0.009, -0.024))))
+        })
+        sx.addAssign(windSlope.x.mul(seaWindDir.x).sub(windSlope.y.mul(seaWindDir.y)).mul(detailShare))
+        sz.addAssign(windSlope.x.mul(seaWindDir.y).add(windSlope.y.mul(seaWindDir.x)).mul(detailShare))
       }).Else(() => {
         lost.addAssign(chopShare.mul(chopShare).mul(chopLostBase.x).mul(detailShare))
       })
