@@ -39,7 +39,7 @@ import { waterOpticalLook } from '../../../shared/previewParams'
 import { cutCockpit } from './vehicleCutout'
 import { songLight } from '../creatures/seaFauna/songRings'
 import { ICE_WAVE_BLEND } from '../terrain/alpineIce'
-import { enableF16, useShaderF16 } from '../../core/shaderF16'
+import { enableF16, nineDigits, useShaderF16 } from '../../core/shaderF16'
 import type { WaterMode, WaterSurface, WaveSource } from './surface'
 import { calmLakeOptics, clearLakeOptics } from './calmOptics'
 import { MOBILE_CAPILLARY_OCTAVES, capillarySlope, waterCapillary } from './capillary'
@@ -435,10 +435,10 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
 
   const longCount = CHOP.findIndex(([length]) => length < RIPPLE_LENGTH)
   const longEnd = longCount >= 0 ? longCount : CHOP.length
-  const chopGeomArr = array(CHOP.slice(0, longEnd).map(([length, offset]) => vec4(length, (Math.PI * 2) / length, Math.cos(offset), Math.sin(offset)))).toConst() as N
+  const chopGeomArr = array(CHOP.slice(0, longEnd).map(([length, offset]) => vec4(length, nineDigits((Math.PI * 2) / length), nineDigits(Math.cos(offset)), nineDigits(Math.sin(offset))))).toConst() as N
   const chopParamArr = array(CHOP.slice(0, longEnd).map(([length, , steepness], i) => {
     const bend = Math.sqrt(CHOP[0][0] / length)
-    return vec4(steepness, WARP[i][0] * bend, WARP[i][1] * bend, 0)
+    return vec4(steepness, nineDigits(WARP[i][0] * bend), nineDigits(WARP[i][1] * bend), 0)
   })).toConst() as N
   const zeroVec2 = vec2(0, 0)
   const capillaryGainU = uniform(waterCapillary.value).setGroup(renderGroup).onRenderUpdate(() => Number(waterCapillary.value))
@@ -461,7 +461,7 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
     const invFootprint = inverseSqrt(footprintSq).toConst()
     const footprint = footprintSq.mul(invFootprint).toConst()
     const fpGone = footprint.mul(FOOTPRINT_GONE).toConst()
-    const invFpSpan = invFootprint.mul(1 / (FOOTPRINT_WHOLE - FOOTPRINT_GONE)).toConst()
+    const invFpSpan = invFootprint.mul(nineDigits(1 / (FOOTPRINT_WHOLE - FOOTPRINT_GONE))).toConst()
     const resolved = (length: THREE.Node<'float'> | number): THREE.Node<'float'> =>
       hermite(typeof length === 'number' ? float(length) : length, fpGone, invFpSpan)
 
@@ -784,7 +784,7 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
       const lakeBody = calm ? calm.body(aboveCol, depth, foam) : aboveCol
       const bodyWithGravel = calm && glacialGravel ? calm.gravel(lakeBody, p.xz, depth, path, viewDir, dist, foam, glacialGravel)
         : clearLook ? clearLook.gravel(lakeBody, p.xz, depth, path, viewDir, dist, foam) : aboveCol
-      const diffuse = bodyWithGravel.mul(sunLightCol.mul(NdotL.mul(1 / Math.PI)).add(ambientSky)).mul(float(1).sub(fresnel))
+      const diffuse = bodyWithGravel.mul(sunLightCol.mul(NdotL.mul(nineDigits(1 / Math.PI))).add(ambientSky)).mul(float(1).sub(fresnel))
       const dayAt = uniformTerms.w
       // Add only resolved fine slopes to the existing swell normal. As with the cube
       // reflection, that variance now lives in the normal instead of the GGX roughness.
