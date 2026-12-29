@@ -24,7 +24,9 @@ export function fanMaterials(mobile: boolean) {
     const thread = (.5+.5*sin(8*bed+.33))**24
     const q = 9*u-4.5
     const distance = Math.abs(q-Math.round(q))
-    const taper = smooth(v,.21,.57)
+    // The two short end channels meet the spine below the taper.
+    // Leave them stone to avoid a hazy gold arc above the head and tail.
+    const taper = Math.abs(q)>3.5 ? 0 : smooth(v,.21,.57)
     const gold = taper * (1-smooth(distance,.016*taper,.041+.019*taper))
     const off = 4*(x+size*y)
     pixels[off] = 255*band

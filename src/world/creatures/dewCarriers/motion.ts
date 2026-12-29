@@ -1,7 +1,7 @@
 import * as T from 'three/webgpu'
 import { padTurn, solveLimb } from '../rig'
 import { smooth, type Ground } from '../worldFauna/sculpt'
-import { FAN_SCALE, type Fan } from './body'
+import type { Fan } from './body'
 
 export interface Trace {
   x: number
@@ -18,9 +18,9 @@ const up = new T.Vector3(), ahead = new T.Vector3()
 const goal = { at:new T.Vector3(), turn:new T.Quaternion(), pole:new T.Vector3() }
 const stride = .48, still = .59, feel = .022
 
-function print(path: Journey, t: number, foot: T.Vector3, out: Trace) {
+function print(path: Journey, t: number, foot: T.Vector3, scale: number, out: Trace) {
   path(t,out)
-  const c = cos(out.angle)*FAN_SCALE, s = sin(out.angle)*FAN_SCALE
+  const c = cos(out.angle)*scale, s = sin(out.angle)*scale
   out.x += foot.x*c - foot.z*s
   out.z += foot.x*s + foot.z*c
 }
@@ -40,6 +40,7 @@ export function poseFan(fan: Fan, ground: Ground, path: Journey, seconds: number
   const weight = Math.min(1,Math.hypot(next.x-last.x,next.z-last.z,.18*(next.angle-last.angle))*15)
   const breath = sin(seconds*2.61 + phase*8)
   const { root,hips,ribs,shell,neck,head,frame } = fan
+  const scale = frame.scale.x
   root.position.set(x,y,z)
   root.rotation.y = -angle
   hips.position.y = .464 - .244*sin(slope) - .034*raised - .012*weight*cos(beat*4*PI)
@@ -59,8 +60,8 @@ export function poseFan(fan: Fan, ground: Ground, path: Journey, seconds: number
     const l = fan.legs[i]
     const t = beat + (i===0 || i===3 ? 0 : .5)
     const u = t-floor(t), start = seconds - u*stride
-    print(path,start + still*.5*stride,l.foot,last)
-    print(path,start + (1+still*.5)*stride,l.foot,next)
+    print(path,start + still*.5*stride,l.foot,scale,last)
+    print(path,start + (1+still*.5)*stride,l.foot,scale,next)
     const f = smooth(u,still,1)
     const px = last.x + (next.x-last.x)*f, pz = last.z + (next.z-last.z)*f
     const yaw = last.angle + Math.atan2(sin(next.angle-last.angle),cos(next.angle-last.angle))*f - angle
@@ -70,7 +71,7 @@ export function poseFan(fan: Fan, ground: Ground, path: Journey, seconds: number
     up.set(-sx*c-sz*s,1,sx*s-sz*c)
     ahead.set(cos(yaw),0,sin(yaw))
     padTurn(up,ahead,goal.turn)
-    goal.at.set((px-x)*c+(pz-z)*s,ground(px,pz)+lift-y,(pz-z)*c-(px-x)*s).divideScalar(FAN_SCALE)
+    goal.at.set((px-x)*c+(pz-z)*s,ground(px,pz)+lift-y,(pz-z)*c-(px-x)*s).divideScalar(scale)
     goal.pole.set(l.fore ? -.36 : .36,.24,l.side)
     solveLimb(l.joints,frame,l.spec,goal)
   }

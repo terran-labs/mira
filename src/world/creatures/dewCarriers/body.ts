@@ -23,11 +23,11 @@ function walkingLeg(body: Sculpt, back: Hold, l: Leg, hole: Socket) {
   body.over(limbSkin(back,l,.095)).limb(hole,[
     at(mid,.115),at(knee.clone().lerp(mid,.34),.108),at(knee,.098),
     at(knee.clone().lerp(low,.29),.092),at(low,.074),at(ankle,.069),
-    pad(.052,0,.092,.084),pad(.021,.005,.081,.079),pad(.001,.011,.045,.051),
+    pad(.052,.021,.114,.084),pad(.021,.033,.111,.079),pad(.001,.043,.079,.059),
   ],p => mix(clay,apricot,smooth(p.y,.03,.52)),{rings:9,nearRings:12,grain:.57})
   body.over(fixed(back.root,paw))
   for (const s of sides) {
-    body.oval([foot.x+.115,.032,foot.z+.039*s],[.066,.035,.041],apricot,0,6,'only')
+    body.oval([foot.x+.111,.032,foot.z+.039*s],[.066,.035,.041],apricot,0,6,'only')
   }
 }
 
