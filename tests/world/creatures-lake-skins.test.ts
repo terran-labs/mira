@@ -61,9 +61,16 @@ for (const mobile of [false, true]) for (const bird of [true, false]) {
         expect(palette.fur.colorNode).toBeTruthy()
         expect(palette.fur.roughnessNode).toBeTruthy()
         if (!mobile) expect(palette.fur.normalNode).toBeTruthy()
-        let smooth = 0
-        for (let i = 0; i < uv.count; i++) if (uv.getX(i) < TURTLE_U + .5) smooth++
+        let smooth = 0, dome = 0
+        for (let i = 0; i < uv.count; i++) {
+          if (uv.getX(i) < TURTLE_U + .5) smooth++
+          if (uv.getX(i) < TURTLE_U) dome++
+        }
         expect(smooth).toBe(bird ? 0 : uv.count)
+        if (!bird) {
+          expect(dome).toBeGreaterThan(0)
+          expect(dome).toBeLessThan(smooth)
+        }
         const bends = new Set<string>()
         for (let i = 0; i < skinWeight.count; i++) {
           if (skinWeight.getY(i) <= 0) continue

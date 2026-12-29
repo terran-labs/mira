@@ -1234,25 +1234,26 @@ export function buildBeaverLodgeGeometry(
 // half precision loses centimetres at the world coordinates of the perch.
 function fallenBark(wood: THREE.Node<'vec3'>, dry: THREE.Node<'float'>, damp: THREE.Node<'float'>) {
   const p = positionGeometry
-  const weather = fastNoise3(p.mul(vec3(2.2, 7, 7))).toVar()
-  const along = p.mul(vec3(4, 54, 54)).add(weather.mul(.85))
+  const weather = fastNoise3(p.mul(10)).toVar()
+  const along = p.mul(vec3(13, 76, 76)).add(weather.mul(1.65))
   const ridges = fastNoise3(along).toVar()
-  const fibre = fastNoise3(along.mul(vec3(3, 4.7, 4.7))).toVar()
+  const flecks = fastNoise3(p.mul(227).add(ridges)).toVar()
   const pixel = fwidth(p).length()
   const close = nodeSmoothstep(.002, .012, pixel).oneMinus()
   const relief = nodeSmoothstep(.009, .047, pixel).oneMinus()
-  const split = nodeSmoothstep(.15, .34, ridges.add(fibre.mul(close).mul(.13)))
-  const worn = ridges.mul(-.42).sub(split.mul(.42)).mul(relief).add(fibre.mul(close).mul(.36))
-  const bark = mix(wood, color(0xbab1a2), dry.mul(.35))
-    .mul(weather.mul(.26).add(.99).add(worn).max(.16)).mul(damp.mul(.22).oneMinus())
+  const grit = flecks.mul(close)
+  const split = nodeSmoothstep(.13, .29, ridges.add(grit.mul(.18)))
+  const worn = ridges.mul(-.52).sub(split.mul(.34)).mul(relief).add(grit.mul(.48))
+  const bark = mix(wood, color(0xbab1a2), dry.mul(.42))
+    .mul(weather.mul(.32).add(.91).add(worn).max(.16)).mul(damp.mul(.22).oneMinus())
 
   // Moss gathers on the damp upper face, breaking into small islands at
   // the edge. Filter the fine torn edge before it shrinks below a pixel.
-  const fringe = weather.add(ridges.mul(relief).mul(.32)).add(fibre.mul(close).mul(.23))
-  const moss = nodeSmoothstep(.01, .16, fringe.add(damp.mul(.19)).sub(dry.mul(.08)))
+  const fringe = weather.add(ridges.mul(relief).mul(.17)).add(grit.mul(.42))
+  const moss = nodeSmoothstep(.03, .13, fringe.add(damp.mul(.15)).sub(dry.mul(.055)))
     .mul(nodeSmoothstep(.12, .84, normalWorld.y))
-  const velvet = mix(color(0x415524), color(0x96a750), fibre.mul(close).mul(.62).add(weather).add(.38).clamp())
-  return mix(bark, velvet, moss.mul(.88))
+  const velvet = mix(color(0x283e1d), color(0x8abc63), grit.mul(.87).add(weather).add(.32).clamp())
+  return mix(bark, velvet, moss.mul(.93))
 }
 
 /** Shared procedural wet timber, driftwood and moss material (zero extra textures). */
