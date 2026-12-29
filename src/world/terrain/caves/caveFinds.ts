@@ -7,6 +7,7 @@ import {
   Fn, attribute, float, mix, positionWorld, sin, vec3,
 } from 'three/tsl'
 import { resolvedQualityProfile } from '../../../core/quality'
+import { drain } from '../../../core/sliced'
 import { caveSurfaceMinimumAt } from '../../sky/terminatorNodes'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
 import { applyCurve } from '../../curve'
@@ -596,6 +597,11 @@ export function findCount(c: CavernPlacement): number {
  * will see, apart from one another and clear of every lane, turning room and magma pool.
  */
 export function planCaveFinds(data: TerrainData, c: CavernPlacement, volume: CavernVolume): CaveFind[] {
+  return drain(caveFindsSteps(data, c, volume))
+}
+
+/** `planCaveFinds`, a place at a time: for a driver on the way to the cave, all of them held one frame for 77 ms at a phone's speed (#542). */
+export function* caveFindsSteps(data: TerrainData, c: CavernPlacement, volume: CavernVolume): Generator<void, CaveFind[]> {
   const palette = isSeaCavern(c) ? SEA_PALETTE : (PALETTES[data.settings.look] ?? PALETTES[0])
   const rand = rng((c.seed ^ 0x724f1d5) >>> 0)
   const rock = volume.rock
@@ -638,6 +644,7 @@ export function planCaveFinds(data: TerrainData, c: CavernPlacement, volume: Cav
       if (ny < -0.55 && c.skylights?.some(sk => Math.hypot(local.s - sk.s, local.t - sk.t) <= sk.radius + 1.8)) continue
       if (finds.some(f => Math.hypot(f.x - x, f.y - y, f.z - z) < FIND_SPACING)) continue
       if (c.magmaPool && Math.hypot(x + c.centreX - c.magmaPool.x, z + c.centreZ - c.magmaPool.z) < c.magmaPool.radius + 3) continue
+      yield
       const ci = (colourStart + k) % palette.length
       const size = family === 'cluster'
         ? (inCathedral ? 0.65 + rand() * 0.45 : 0.32 + rand() * 0.38)

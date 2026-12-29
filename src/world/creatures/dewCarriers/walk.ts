@@ -1,0 +1,214 @@
+import { wrapDelta } from '../../../../shared/wrap'
+import type { WorldPerson } from '../../people'
+import { smooth, type Ground } from '../worldFauna/sculpt'
+import { ARRIVE, LEAVE, type Morning } from './day'
+import { COUNT, FOOT, type Dune } from './dune'
+import { NOTICE } from './guide'
+import type { Trace } from './motion'
+import { crossing, procession } from './trail'
+
+const speed = .33
+const { abs,cos,sin,hypot,min,max,PI } = Math
+
+/** Ease into and out of a constant pace without ever changing a
+ * multiplier on absolute room time. The return follows the same path. */
+function along(t: number, length: number) {
+  const end = length/speed+1
+  if (t<=0) return 0
+  if (t>=end) return length
+  if (t<1) return speed*t*t*.5
+  if (end-t<1) return length-speed*(end-t)**2*.5
+  return speed*(t-.5)
+}
+
+function travel(since: number) {
+  return since<0 ? -since-ARRIVE : since-LEAVE
+}
+
+function clearance(car: WorldPerson) {
+  return max(car.hull || car.radius || 2,hypot(car.long??0,car.beam??0))+.85
+}
+
+export function walkingLine(site: Dune, seed: number, size: number, ground: Ground) {
+  const tracks = procession(site,seed)
+  let elapsed = 0, rate = 0, at = 0
+  const { dx,dz,hand=1 } = site
+  const crestHeight = ground(site.x,site.z)
+  // Compute a fixed detour once per parked hull. Apply it to every
+  // footprint at its own time, including the next one round a bend.
+  const parked: {x:number; z:number; nx:number; nz:number; shift:number; radius:number}[] = []
+  let count = 0
+  function lanes(cars: readonly WorldPerson[]) {
+    count = 0
+    for (const car of cars) {
+      if (hypot(car.vx??0,car.vz??0)>.6) continue
+      const radius = clearance(car)
+      const x = wrapDelta(site.x,car.x,size), z = wrapDelta(site.z,car.z,size)
+      if (hypot(x,z)>radius+26 || abs(car.y-crestHeight)>radius+6) continue
+      const down = x*dx+z*dz
+      const nx = down<2.4 ? dx : -dz, nz = down<2.4 ? dz : dx
+      // Move the circle together so two neighbours cannot be pressed
+      // into each other at the edge of a vehicle.
+      const circle = smooth(down,FOOT-6,FOOT-2)
+      const centre = down<2.4 ? 0 : hand*crossing(down)*(1-circle)
+      const across = x*nx+z*nz-centre
+      const shift = max(0,radius+.48+1.48*circle-abs(across))*(across>0 ? -1 : 1)
+      if (!shift) continue
+      const gap = parked[count++] ??= { x:0,z:0,nx:0,nz:0,radius:0,shift:0 }
+      gap.x = x+site.x
+      gap.z = z+site.z
+      gap.nx = nx
+      gap.nz = nz
+      gap.shift = shift
+      gap.radius = radius
+    }
+  }
+  function bow(out: Trace) {
+    for (let i=0; i<count; i++) {
+      const g = parked[i]
+      const d = abs((out.x-g.x)*g.nz-(out.z-g.z)*g.nx)
+      const shift = g.shift*(1-smooth(d,g.radius,g.radius+6))
+      out.x += g.nx*shift
+      out.z += g.nz*shift
+    }
+  }
+  const line = tracks.map((track,i) => {
+    const { crest,rest,scale,phase } = track
+    const seat = (i*3 + (seed>>>0))%COUNT
+    const length = rest-crest
+    const start = i*.58 + phase*.4
+    const end = start+length/speed+1
+    function route(since: number, out: Trace) {
+      const time = travel(since)
+      const stand = 1-smooth(time,start-3,start)
+      const seated = smooth(time,end,end+2.7)
+      track.place(crest+along(time-start,length),stand,seated,out)
+      if (since<0) out.angle -= hand*PI*(1-stand-seated)
+    }
+
+    function settle(time: number, since: number) {
+      const quiet = (time+seat*18)%(COUNT*18)
+      return smooth(travel(since),87,94)*smooth(quiet,0,4)*(1-smooth(quiet,45,49))
+    }
+
+    const p = { x:0, z:0, angle:0 }
+    const detour = { ...p }
+    const member = { ...p, y:0, scale, phase, raised:0, look:0, lift:0, rest:0, path,
+      distance:NOTICE, turn:0,
+      shiftX:0, shiftZ:0, vx:0, vz:0,
+      update(dt: number, cars: readonly WorldPerson[]) {
+        route(elapsed,p)
+        detour.x = p.x
+        detour.z = p.z
+        bow(detour)
+        let sx = detour.x-p.x, sz = detour.z-p.z
+        for (const car of cars) {
+          const x = wrapDelta(p.x,car.x,size), z = wrapDelta(p.z,car.z,size)
+          const d = hypot(x,z)
+          const radius = clearance(car)
+          if (d>radius+13 || abs(car.y-crestHeight)>radius+6) continue
+          const vx = car.vx??0, vz = car.vz??0, pace = hypot(vx,vz)
+          if (pace<=.6) continue
+          const nx = -vz/pace, nz = vx/pace
+          const lead = max(0,min(6,-(x*vx+z*vz)/(pace*pace)))
+          const ahead = abs((x+lead*vx)*nz-(z+lead*vz)*nx)
+          const across = nx*x+nz*z
+          const ease = 1-smooth(ahead,radius,radius+6)
+          // Open an aisle. Taking every neighbour to the exact edge
+          // of the lane would put several pairs of feet on one spot.
+          const width = (car.beam || car.radius || 2)+.64
+          let give = width*(1-smooth(abs(across),.45,.45+7*width))
+          // At the crest a broad sideways shove can send the last walker
+          // over the lip. Open just enough space for each neighbour between
+          // this carrier and the lane, leaving the outer feet on firm sand.
+          const normal = hand*(nz*dx-nx*dz)
+          if (abs(normal)>.7 && travel(elapsed)<start) {
+            let inside = 0
+            for (const other of tracks) {
+              const offset = (other.crest-crest)*normal
+              if (offset*across>0 && abs(offset)<abs(across)) inside++
+            }
+            const room = max(0,width+.64*inside-abs(across))
+            const onCrest = smooth(abs(normal),.7,.95)*smooth(start-travel(elapsed),0,3)
+            give += (room-give)*onCrest
+          }
+          const shift = give*ease*(across>0 ? -1 : 1)
+          sx += nx*shift
+          sz += nz*shift
+        }
+        // A moving visitor may change course. Walk into the new gap.
+        // First placement, including a late join beside a parked car,
+        // already accounts for the space it occupies.
+        const mx = sx-member.shiftX, mz = sz-member.shiftZ
+        const k = dt<0 ? 1 : min(1,.44*dt/max(.001,hypot(mx,mz)))
+        member.shiftX += mx*k
+        member.shiftZ += mz*k
+        member.vx = dt>0 && k<1 ? mx*k/dt : 0
+        member.vz = dt>0 && k<1 ? mz*k/dt : 0
+        member.raised = 1-smooth(travel(elapsed),start-6,start-3)
+        // Two or three neighbours take their weight off their feet.
+        // Everybody rises before the first one turns for the climb.
+        member.rest = settle(at,elapsed)
+        path(at,member)
+        member.y = ground(member.x,member.z)+.28*scale
+        // Use the actual place after making room. A car behind a shell
+        // is better seen by the neighbour facing it across the circle.
+        member.distance = NOTICE
+        for (const car of cars) {
+          const x = wrapDelta(member.x,car.x,size), z = wrapDelta(member.z,car.z,size)
+          const d = hypot(x,z)
+          if (d>=member.distance || abs(car.y-member.y)>4) continue
+          const c = cos(member.angle), s = sin(member.angle)
+          const turn = Math.atan2(z*c-x*s,x*c+z*s)
+          if (abs(turn)>2.24) continue
+          member.distance = d
+          member.turn = max(-.85,min(.85,turn))
+        }
+      },
+      watch(rank: number, dt: number) {
+        // Neighbours take turns watching for a few seconds. Room time
+        // keeps the handover the same for someone who just arrived.
+        const t = (at+rank*4.5)%9
+        const attention = rank<2 ? smooth(t,0,1.15)*(1-smooth(t,4.1,5.6))*(1-smooth(member.distance,5.5,NOTICE)) : 0
+        const glance = .12*sin(at*.84+phase*17)+.045*cos(at*1.7+i)
+        const ease = dt<0 ? 1 : 1-Math.exp(-dt*3.8)
+        member.lift += (attention-member.lift)*ease
+        member.look += (glance+(member.turn-glance)*attention-member.look)*ease
+      },
+    }
+    function path(time: number, out: Trace) {
+      const ahead = time-at
+      const since = elapsed+ahead*rate
+      route(since,out)
+      out.tuck = settle(time,since)
+      bow(out)
+      out.x += member.shiftX+member.vx*ahead-(detour.x-p.x)
+      out.z += member.shiftZ+member.vz*ahead-(detour.z-p.z)
+    }
+    return member
+  })
+  return { line,
+    update(now: number, morning: Morning, dt: number, cars: readonly WorldPerson[]) {
+      elapsed = morning.since
+      rate = morning.rate
+      at = now
+      lanes(cars)
+      let first = -1, second = -1
+      for (let i=0;i<line.length;i++) {
+        const m = line[i]
+        m.update(dt,cars)
+        if (m.distance>=NOTICE) continue
+        if (first<0 || m.distance<line[first].distance) {
+          second = first
+          first = i
+        } else if (second<0 || m.distance<line[second].distance) second = i
+      }
+      for (let i=0;i<line.length;i++) line[i].watch(i===first ? 0 : i===second ? 1 : 2,dt)
+    },
+    activity() {
+      if (line.every(m=>m.raised>.98)) return 'Catching dew'
+      if (travel(elapsed)>87) return 'Resting'
+      return elapsed<0 ? 'Climbing the dune' : 'Walking down'
+    },
+  }
+}

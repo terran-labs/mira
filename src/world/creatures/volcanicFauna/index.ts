@@ -22,7 +22,7 @@ import { FaunaBatch } from '../worldFauna/batch'
 import { joint, randomStream } from '../worldFauna/sculpt'
 import { guardResidents, type Resident } from './guards'
 import { basaltTortoise, cinderMoth, volcanicMaterials } from './models'
-import { homeSteps, staysHome } from '../home'
+import { homeAhead, homeSteps, staysHome } from '../home'
 import { roundsOf } from '../ways'
 import { keepsake } from '../keepsakes'
 import { TORTOISES, TORTOISE_SIZE } from './plan'
@@ -240,5 +240,6 @@ export const VOLCANIC_CAST = {
   matches: ({ settings }: Pick<TerrainData, 'settings'>) =>
     isFeaturePermitted(resolveBiomeContext({ settings }), 'fauna:volcanic-cast'),
   create: volcanicFaunaSteps,
+  ahead: homeAhead(TORTOISES),
   arrival: TORTOISE_SIZE,
 } as const

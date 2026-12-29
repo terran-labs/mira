@@ -439,6 +439,8 @@ const WORLDS: readonly [string, number][] = [
   ['badlands', 6],
   ['archipelago', 7], ['alpine', 7], ['volcanic', 3], ['volcanic', 4], ['volcanic', 7],
   ['ice', 7], ['desert', 7], ['swamp', 7], ['ares', 1],
+  // A loop junction pillar stood inside the fifth gallery's turnaround (#1485).
+  ['ice', 2], ['ice', 5], ['ice', 23],
 ]
 /** The first row blocks a beta; the rest run with the long sweeps, with the every-kind check (#1103). */
 const BLOCKING_WORLDS = 6
