@@ -5,6 +5,7 @@ import { roomSeconds, scores, djTime, pulse } from '../../src/audio/geckoJam'
 import { socialSteps } from '../../src/world/terrain/mireFlora/geckoDance'
 import { type Circle } from '../../src/world/terrain/mireFlora/geckoSites'
 import { Invitation, createTidalVenue } from '../../src/world/terrain/mireFlora/tidalVenue'
+import { climbingLane } from '../../src/world/terrain/mireFlora/tidalGarden'
 import { drain } from '../../src/core/sliced'
 import { attachments, bounce } from '../../src/world/terrain/mireFlora/tidalRock'
 import { bank } from '../../src/world/terrain/mireFlora/tidalTravertine'
@@ -76,6 +77,12 @@ test('only interior stone near the garden picks up light and it clears on depart
   expect(data.array).toEqual(original)
   rock.geometry.dispose()
   for (const material of [rock.material].flat()) material.dispose()
+})
+
+test('an overhanging bracket cannot descend into the wall dancer’s lane',()=>{
+  const perch={point:new Vector3(-12,2,0),normal:new Vector3(1,0,0)}
+  expect(climbingLane(new Vector3(-11,4,0),[perch])).toBe(true)
+  expect(climbingLane(new Vector3(11,4,0),[perch])).toBe(false)
 })
 
 test('the stream stays supported until it reaches the tide even on a steep shore',()=>{

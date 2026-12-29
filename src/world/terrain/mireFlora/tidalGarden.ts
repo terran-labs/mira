@@ -1,6 +1,6 @@
 import type { Vector3 } from 'three/webgpu'
 import { rng } from '../noise'
-import { bracket, Tissue, v, voice, type Floor } from './tidalShapes'
+import { bracket, Tissue, v, voice, type Floor, type Surface } from './tidalShapes'
 import type { Contacts, Patch } from './tidalRock'
 
 const { sin, cos, PI } = Math
@@ -57,31 +57,35 @@ function pipe(out: Tissue, base: Vector3, height: number, angle: number) {
   })
 }
 
-/** A wet seam of flowstone runs from each shelf down into the bank.
- * The crown turns into the actual wall, behind the mushroom's heel. */
-function rib(out:Tissue, patch:Patch, ground:Floor, r:number, seed:number) {
+/** Flowstone clings to the slope beneath a bracket. Turn its top and
+ * tapered foot back into the wall, even where it overhangs the floor. */
+function rib(out:Tissue, patch:Patch, r:number, seed:number) {
   const {point,normal}=patch
-  const inward=normal.clone().setY(0).normalize()
-  const across=v(inward.z,0,-inward.x)
-  const level=ground(point.x+.25*inward.x,point.z+.25*inward.z)-.24
-  const crown=point.y+.57
-  const steps=out.sample(16,8)
+  const across=v(normal.z,0,-normal.x).normalize()
+  const rise=normal.clone().cross(across)
+  const steps=out.sample(13,8)
   const p=point.clone()
-  out.rings(out.sample(15,8),steps+1,(j,a)=>{
-    const t=j/steps, bed=sin(28*t+seed+.38*cos(a*3))
-    const fade=1-Math.max(0,t-.72)/.28
+  out.rings(out.sample(16,9),steps+1,(j,a)=>{
+    const t=j/steps, bed=sin(24*t+seed+.38*cos(a*3))
+    const width=r*(.22+.57*t+.087*bed)
     const fold=cos(4*a+seed+t)+.42*sin(7*a-t*3)
-    const width=r*(.85+.38*(1-t)**3+.14*fold+.08*bed)
-    const depth=.25+.042*bed+.045*fold+.16*(1-t)**3
-    const drift=.13*sin(7*t+seed)
-    p.copy(point).addScaledVector(across,(width*cos(a)+drift)*fade)
-      .addScaledVector(inward,(depth*sin(a)+.02)*fade-.24*(1-fade))
-    p.y=level+(crown-level)*t+.089*fold+.04*cos(a*3+seed)
-    if (!j) p.y=Math.min(ground(p.x,p.z)-.18,p.y)
-    const moss=sin(a*3+seed+t)+sin(5*t+fold)>.95
-    const tint=moss ? 0x4a7744 : bed>.47 ? 0x819278 : bed<-.41 ? 0x364f49 : 0x526860
-    out.vertex(p,tint,.071+.048*bed+.037*fold,voice.moss)
+    const h=(t-1)*(1.16+.16*sin(seed))+.14+.064*fold
+    p.copy(point).addScaledVector(across,width*cos(a)+.16*sin(5*t+seed)*(1-t))
+      .addScaledVector(rise,h)
+    const seated=patch.project(p)
+    const depth=(.11+.19*t+.046*bed+.022*fold)*sin(a)
+    if (!seated) p.lerp(point,.66)
+    p.addScaledVector(normal,!seated || !j || j===steps ? -.18 : depth-.068)
+    const moss=sin(a*3+seed+t)+sin(5*t+fold)>.91
+    const tint=moss ? 0x638143 : bed>.47 ? 0x94a088 : bed<-.41 ? 0x394d45 : 0x56665b
+    out.vertex(p,tint,.083+.046*bed+.032*fold,voice.moss)
   })
+}
+
+/** A wall climber needs the whole vertical strip. A growth above its
+ * head can otherwise descend in front of every planted foot. */
+export function climbingLane(p:Vector3, perches:readonly Surface[]) {
+  return perches.some(s=>Math.abs(s.normal.y)<.8 && s.point.x*p.x>0 && Math.abs(s.point.z-p.z)<1.64)
 }
 
 function* gardens(solid: Tissue, glass: Tissue, contacts: Contacts, ground: Floor, seed: number) {
@@ -122,9 +126,9 @@ function* gardens(solid: Tissue, glass: Tissue, contacts: Contacts, ground: Floo
     const p=point.clone().addScaledVector(normal,-.19)
     if (!contacts.perches.some(s=>s.point.distanceTo(point)<1.39)) {
       lichen(solid,patch,1.09,i*gold)
-      if (i%3!==1) {
+      if (i%3!==1 && !climbingLane(point,contacts.perches)) {
         const r=.54+.6*random()
-        rib(solid,patch,ground,r,i*gold)
+        rib(solid,patch,r,i*gold)
         bracket(solid,p,r,.38,r*.81,voice.snap)
       }
     }
