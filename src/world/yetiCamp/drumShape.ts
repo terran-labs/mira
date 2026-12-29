@@ -42,11 +42,11 @@ function shell(c: Camp) {
   // A rolled lip over each cut stave. The darker edge of the stave lies in
   // its shallow groove, with grain running from there to the opposite hoop.
   // Turn the hoops, bindings and staves in one section. This saves six
-  // long sweeps per drum, and the laces still pass over the top binding.
+  // long sweeps per drum. Recess the closing cap below the deepest recoil.
   const bands = c.detail === 0 ? [[.58, 0, knot], [.61, .5, cedar], [.61, .98, skin]] :
     [[.54, 0, knot], [.635, .05, cut], [.637, .115, cut], [.605, .15, knot],
       [.616, .2, gold], [.607, .23, cedar], [.616, .51, cedar], [.607, .77, cedar],
-      [.616, .8, gold], [.61, .85, knot], [.635, .9, skin], [.637, .96, skin], [.596, .994, skin]]
+      [.616, .8, gold], [.61, .85, knot], [.635, .9, skin], [.637, .96, skin], [.596, .994, skin], [.59, .93, knot]]
   const columns = c.steps(14, 28, 28, 42)
   const row = (v: number) => bands[Math.round(v * (bands.length - 1))]
   const joint = (u: number) => Math.round(u * columns) % (columns / 14) === 0

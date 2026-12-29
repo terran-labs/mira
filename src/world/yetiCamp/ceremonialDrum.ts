@@ -21,7 +21,7 @@ function finish() {
   const ray = cos(angle.mul(7)).toVar()
   const sun = radius.sub(ray.mul(.046)).toVar()
   const wave = radius.add(sin(angle.mul(7)).mul(.031)).add(ray.mul(.02))
-  const line = (distance: typeof radius, width: number) =>
+  const line = (distance: THREE.Node<'float'>, width: number) =>
     float(1).sub(smoothstep(float(width).sub(edge), edge.add(width), distance.abs()))
   const blue = vec3(.025, .27, .36), red = vec3(.62, .12, .046), amber = vec3(.99, .57, .105)
   const disc = mix(amber, vec3(1), smoothstep(.11, .14, sun))
