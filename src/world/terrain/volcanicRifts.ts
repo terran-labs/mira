@@ -116,7 +116,7 @@ const tint = (hex: number): Signal => color(hex)
 /** RGB is emitted light, W the reflectance of the striated crust and its chipped lip. */
 export function volcanicRifts(
   p: Signal, at: Signal, normal: Signal, glass: Signal, natural: Signal,
-  big: Signal, mid: Signal, grit: Signal, footprint: Signal, camDist: Signal, daylight: () => Signal, plated = true,
+  big: Signal, mid: Signal, grit: Signal, footprint: Signal, daylight: () => Signal, plated = true, phoneDistance: Signal = null,
 ): Signal {
   return Fn(() => {
     const out = vec4(0, 0, 0, 1).toVar()
@@ -228,16 +228,23 @@ export function volcanicRifts(
           streak.assign(flow.mul(0.15).add(0.15).mul(near))
         })
         // Dark where the skin is whole, hot where there is none, and every red and orange between.
-        const hot = skin.oneMinus().clamp(0, 1).mul(streak.oneMinus()).toVar()
+        const uncovered = skin.oneMinus().clamp(0, 1)
+        const hot = (phoneDistance ? uncovered : uncovered.mul(streak.oneMinus())).toVar()
         // At the foot of a cliff the opening is a crack in a steep face, with no
         // surface lava. Use the resolved core up close and fade to the dim wall
         // ember in the distance. Keep the wall's shape at every distance.
-        const shut: Signal = plated ? wall : wall.mul(lava.oneMinus()).mul(smoothstep(32, 60, camDist)).toVar()
-        const glow: Signal = plated ? float(0) : mix(inner, smoothstep(0, LEAN.full, hot), shut)
+        const closed: Signal = wall.mul(lava.oneMinus())
+        const shut: Signal = plated ? wall : (phoneDistance ? closed.mul(smoothstep(32, 60, phoneDistance)) : closed).toVar()
+        const glow: Signal = plated ? float(0) : mix(phoneDistance ? floorAt : inner, smoothstep(0, LEAN.full, hot), shut)
         const dim: Signal = plated ? float(0) : mix(float(LEAN.open.low), float(LEAN.low), shut)
+        // The linear position across a resolved opening leaves room for a narrow
+        // amber centre. The softened wall mask flattens out across the middle.
+        const leanTint = phoneDistance
+          ? mix(mix(tint(RIFT.ember), tint(RIFT.molten), LEAN.hue), tint(RIFT.core), smoothstep(0.72, 1, glow).mul(shut.oneMinus()))
+          : mix(tint(RIFT.ember), tint(RIFT.molten), glow.mul(shut.oneMinus()).mul(LEAN.open.hue - LEAN.hue).add(LEAN.hue))
         const floor: Signal = plated ? mix(mix(tint(RIFT.ember).mul(0.1), mix(tint(RIFT.ember), tint(RIFT.molten), 0.5), smoothstep(0, 0.3, hot)), mix(tint(RIFT.molten), tint(RIFT.core).mul(1.15), smoothstep(0.6, 1, hot)), smoothstep(0.3, 0.6, hot))
-          : mix(tint(RIFT.ember), tint(RIFT.molten), glow.mul(shut.oneMinus()).mul(LEAN.open.hue - LEAN.hue).add(LEAN.hue)).mul(glow).mul(mix(glow, float(1), shut))
-            .mul(wide.mul(dim.oneMinus()).add(dim).max(lava)).mul(mix(float(LEAN.open.cap), float(LEAN.cap), shut))
+          : leanTint.mul(glow).mul(mix(glow, float(1), shut))
+            .mul(wide.mul(dim.oneMinus()).add(dim).max(lava)).mul(mix(float(phoneDistance ? 1.6 : LEAN.open.cap), float(LEAN.cap), shut))
         // The walls: rock going in, black at the top and dull red further down, lit from below. How far down the eye's
         // ray meets the wall is how far in from the lip it started, against how far it slips.
         // (Measured from the nearer lip, which is not the lip the ray came in over: so the wall is brightest along the
