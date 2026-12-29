@@ -14,11 +14,11 @@ export function fanMaterials(mobile: boolean) {
     const u = x / size, v = y / size
     const fold = 3 * sin(7*u + 3*v) + .93 * sin(19*u - 11*v) + .34 * sin(45*v + 27*u)
     const bed = 17*v + 4*u + fold + .084 * sin(93*u - 54*v)
-    const light = .55 + .21 * sin(bed) + .12 * sin(3*bed) + .12 * cos(7*bed) ** 12
+    const light = .43 + .23 * sin(bed) + .115 * sin(3*bed) + .21 * cos(7*bed) ** 10
     const off = 4*(x + size*y)
-    pixels[off] = 256 * light
-    pixels[off + 1] = 50 + 203 * light
-    pixels[off + 2] = 88 + 167 * light
+    pixels[off] = 255 * light
+    pixels[off + 1] = 14 + 238 * light
+    pixels[off + 2] = 26 + 222 * light
   }
   const stone = new T.DataTexture(pixels, size, size)
   stone.generateMipmaps = true
@@ -34,15 +34,15 @@ export function fanMaterials(mobile: boolean) {
   coat.image = { data, width:w, height:w }
   for (let y=0; y<w; y++) for (let x=0; x<w; x++) {
     const u = x*tau/w, v = y*tau/w
-    const fleck = smooth(cos(9*u + 1.7*cos(4*v)) + cos(7*v - 2*sin(6*u)) + .45*sin(6*u+v),1.64,1.96)
+    const fleck = smooth(cos(7*u + 1.7*cos(4*v)) + cos(6*v - 2*sin(6*u)) + .38*sin(6*u+v),1.67,1.94)
     const k = (y*w+x)*4
-    data[k] = 202 + 53*fleck
-    data[k+1] = 179 + 76*fleck
-    data[k+2] = 168 + 87*fleck
+    data[k] = 135 + 120*fleck
+    data[k+1] = 61 + 194*fleck
+    data[k+2] = 28 + 227*fleck
   }
   palette.fur.bumpMap = null
   palette.polished.map = stone
-  palette.polished.roughness = .36
+  palette.polished.roughness = .32
   return { ...palette, dispose() { deferTextureDispose(stone); palette.dispose() } }
 }
 
@@ -50,10 +50,10 @@ export function fanMaterials(mobile: boolean) {
 // the rim, the second crosses from the left cheek of the shell to the right.
 function surface(angle: number, side: number, p: T.Vector3) {
   const span = cos(side), high = .5 + .5 * span * cos(angle)
-  const flute = (.5 + .5*cos(14*angle)) ** 2 * span * span * smooth(high,.12,.61)
+  const flute = (.5 + .5*cos(14*angle)) ** 1.6 * span * smooth(high,.095,.493)
   const x = -.33*high + .79*span*sin(angle)*(.5 + .5*high)
-  const y = .983*high - .052*flute
-  const z = sin(side)*(.426 - .11*high)*(1 - .21*flute)
+  const y = .983*high - .082*flute
+  const z = sin(side)*(.426 - .11*high)*(1 - .36*flute)
   p.set(x, y, z)
   return flute
 }
@@ -66,13 +66,13 @@ export function shellContact(side: number) {
   return p
 }
 
-const jewels = [0x9350ff, 0x00d8b3, 0xf5476c, 0x358dff, 0xe29121, 0x60c749]
+const jewels = [0x8419ca, 0x009f85, 0xc51744, 0x358dff, 0xe29121, 0x60c749]
 
 export function fanShell(seed: number, mobile: boolean) {
   const gem = color(jewels[seed % jewels.length])
   const tint = gem.clone().offsetHSL(((seed >>> 8) % 101 - 50) * .0006, 0, 0)
-  const rim = color(0xffc46b), ink = tint.clone().multiplyScalar(.18)
-  const sizes = [mobile ? [60,12] : [96,24], [48,12], [32,6]]
+  const rim = color(0xffc46b), ink = tint.clone().multiplyScalar(.044)
+  const sizes = [mobile ? [72,12] : [96,24], [48,12], [32,6]]
   return sizes.map(([cols, rows]) => {
     const positions: number[] = [], colors: number[] = [], uvs: number[] = [], faces: number[] = []
     const p = new T.Vector3()
@@ -80,9 +80,9 @@ export function fanShell(seed: number, mobile: boolean) {
       const lat = PI*(j/rows - .5)
       for (let i=0; i<cols; i++) {
         const a = tau*i/cols, flute = surface(a,lat,p)
-        const shell = mix(ink,tint, .4 + .65*p.y + .16*sin(6*p.x + p.y) - .42*flute)
-        const vein = smooth(flute,.62,.97)
-        const c = mix(shell,rim, vein*.73 + .42*(1-smooth(p.y,.05,.19)))
+        const shell = mix(ink,tint, .02 + .58*p.y + .16*sin(6*p.x + p.y) - .38*flute)
+        const vein = smooth(flute,.77,.967)
+        const c = mix(shell,rim, vein*.48 + .21*(1-smooth(p.y,.05,.19)))
         positions.push(p.x,p.y,p.z)
         colors.push(c.r,c.g,c.b)
         uvs.push(.66 + .68*p.x,.1 + .85*p.y)

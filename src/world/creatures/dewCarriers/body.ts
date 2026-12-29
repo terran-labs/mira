@@ -1,14 +1,51 @@
 import * as T from 'three/webgpu'
 import { placeOf } from '../chain'
-import { eyes, leg, paw, socket, V } from '../drylandFauna/models/skeleton'
+import { leg, limbSkin, socket, V, type Leg } from '../drylandFauna/models/skeleton'
 import { solveLimb } from '../rig'
 import { color, joint, mix, Sculpt, sides, smooth, type Coat, type Socket } from '../worldFauna/sculpt'
 import { fixed, strand, type Hold } from '../worldFauna/skin'
 import { fanShell, shellContact } from './shell'
 
 export const FAN_SCALE = .365
-const apricot = color(0xf5994b), clay = color(0xb44f25), sand = color(0xffd08c)
+const apricot = color(0xf8b37a), clay = color(0xb9624a), sand = color(0xffe8c9)
 const at = (p: T.Vector3, r: number) => [p.x,p.y,p.z,r]
+
+// Cross sections ease over the knee before the toe pad broadens.
+function walkingLeg(body: Sculpt, back: Hold, l: Leg, hole: Socket) {
+  const { pivot, knee, foot, paw } = l
+  const ankle = foot.clone()
+  ankle.y += l.ankle
+  const mid = pivot.clone().lerp(knee,.5)
+  const low = knee.clone().lerp(ankle,.72)
+  const pad = (y: number, x: number, length: number, width: number) =>
+    [foot.x+x,y,foot.z,length,width]
+  body.over(limbSkin(back,l,.095)).limb(hole,[
+    at(mid,.115),at(knee.clone().lerp(mid,.34),.108),at(knee,.098),
+    at(knee.clone().lerp(low,.29),.092),at(low,.074),at(ankle,.069),
+    pad(.061,.022,.092,.082),pad(.029,.039,.114,.086),pad(0,.042,.083,.061),
+  ],p => mix(clay,apricot,smooth(p.y,.03,.52)),{rings:9,nearRings:12,grain:.57})
+  body.over(fixed(back.root,paw))
+  for (const s of sides) {
+    body.oval([foot.x+.115,.032,foot.z+.039*s],[.066,.035,.041],apricot,0,6,'only')
+  }
+}
+
+// The rim and the iris share one profile. Separate intersecting ellipsoids
+// can put the lid through the middle of the cornea during a sideways look.
+function fanEyes(ctx: Coat, frame: T.Group, head: T.Group) {
+  const lids = joint(head,'eyes',.264,.071)
+  const glass = new Sculpt(ctx,lids,'Fan eyes',true,fixed(frame,lids))
+  for (const s of sides) {
+    const rings = [[-.108,.043],[-.055,.107],[-.018,.119],[.004,.114],
+      [.012,.099],[.025,.096],[.044,.086],[.069,.061],[.083,.034],[.087,.004]]
+    glass.loft(rings.map(([d,r]) => [.72*d,0,s*(.201+d*.694),r]),
+      (_,h,z,t) => t<.41 ? color(0xa95632) : t<.6 ? color(0x67351f) : color(0x100c21),
+      {rings:11,nearRings:18,steps:1,fixedUp:[0,1,0]})
+    glass.oval([.071,.042,s*.24],[.011,.012,.011],0xfff3e0,0,6,'only')
+  }
+  glass.finish(false, geometry => { geometry.attributes.uv.array.fill(0) })
+  return (amount: number) => { lids.scale.y = 1-.94*amount }
+}
 
 /** The centre fingertip rides a particular rib through the shell's lift.
  * Solve back from there to the shoulder, leaving the elbow outside the leg. */
@@ -41,9 +78,9 @@ function arm(frame: T.Group, chest: T.Group, shell: T.Group, side: number) {
     ])
     const base = wrist.clone().addScaledVector(pad,.28)
     body.over(skin).limb(hole,[
-      at(shoulder.clone().lerp(elbow,.41),.076), at(shoulder.clone().lerp(elbow,.8),.069),
-      at(elbow,.065), at(elbow.clone().lerp(wrist,.18),.054),
-      at(elbow.clone().lerp(wrist,.68),.043), at(wrist,.058), at(base,.064),
+      at(shoulder.clone().lerp(elbow,.41),.076), at(shoulder.clone().lerp(elbow,.78),.074),
+      at(elbow,.073), at(elbow.clone().lerp(wrist,.19),.065),
+      at(elbow.clone().lerp(wrist,.68),.055), at(wrist,.058), at(base,.064),
       at(wrist.clone().lerp(base,1.8),.024),
     ],(_,h,s,t) => mix(clay,apricot,smooth(t,.37,.97)),{ rings:9,axis:[1,0,0] })
     body.over(fixed(frame,foot))
@@ -97,8 +134,7 @@ export function fanBody(ctx: Coat, root: T.Group, seed: number) {
     [1.013,.639,0,.086,.119],[1.038,.637,0,.027,.04],
   ],(p,h) => mix(mix(clay,apricot,smooth(p.x,-.25,.84)),sand,smooth(-h,-.08,.54)),
   { rings:14,nearRings:22,farRings:7,fixedUp:[0,1,0],sockets:[...holes,...arms.map(a => a.hole)],grain:.6 })
-  for (const [i,l] of legs.entries()) paw(skin,back,l,holes[i],.113,.147,
-    p => mix(clay,apricot,smooth(p.y,.14,.44)),sand)
+  for (const [i,l] of legs.entries()) walkingLeg(skin,back,l,holes[i])
   for (const a of arms) a.sculpt(skin,back)
   const ears = sides.map(s => {
     const ear = joint(head,'ear fan',-.014,.087,s*.144)
@@ -107,19 +143,18 @@ export function fanBody(ctx: Coat, root: T.Group, seed: number) {
       skin.loft([[.652,.735,s*.143,.046,.04],[.543,.801-.041*j,s*.227,.079,.041],
         [.411,.899-.113*j,s*.295,.076,.036],[.314,.966-.158*j,s*.323,.047,.024],
         [.223,1.014-.186*j,s*.319,.004,.003]],
-      (_,h,z,t) => mix(mix(clay,apricot,t),color(0x522275),smooth(t,.64,.94)),{rings:9})
+      (_,h,z,t) => mix(mix(clay,apricot,t),color(0x522275),smooth(t,.45,.79)),{rings:9})
     }
     return ear
   })
   skin.over(fixed(frame,head))
   for (const s of sides) {
-    skin.oval([.888,.717,.198*s],[.113,.12,.098],0xa54728,0,10)
     skin.oval([1.017,.665,.059*s],[.018,.012,.012],0x522526,0,6,'only')
   }
   skin.loft([[1.01,.602,-.096,.003],[1.024,.591,-.06,.006],[1.035,.584,0,.006],
     [1.024,.591,.06,.006],[1.01,.602,.096,.003]],0x512024,{axis:[0,1,0],near:true,rings:5,steps:1})
   skin.finish()
-  const blink = eyes(ctx,frame,head,.305,.079,.216,.108,color(0x572418))
+  const blink = fanEyes(ctx,frame,head)
   ctx.batch!.add(shell,true,fanShell(seed,ctx.mobile))
   return { root,frame,hips,ribs,neck,head,shell,arms,legs,blink,ears }
 }
