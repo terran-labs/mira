@@ -19,8 +19,11 @@ export class Tissue {
   private response: number[] = []
   private indices: number[] = []
   private tint = new Color()
-  constructor(readonly near: boolean) {}
-  sample(fine: number, coarse: number) { return this.near ? fine : coarse }
+  constructor(readonly near: boolean, private readonly mobile=false) {}
+  sample(fine: number, coarse: number) {
+    if (!this.near) return coarse
+    return this.mobile ? Math.max(coarse,Math.round(.72*fine)) : fine
+  }
   vertex(p: Vector3, colour: number, light: number, band: number, bend = 0, alpha = 1) {
     this.xyz.push(p.x,p.y,p.z)
     this.tint.setHex(colour).toArray(this.rgb,this.rgb.length)
@@ -56,8 +59,8 @@ export class Tissue {
   }
   pearl(c: Vector3, r: number, colour: number, light: number, band: number, bend = 0, aspect = 1) {
     const small = r<.08
-    const n = small ? this.sample(3,2) : this.sample(5,3)
-    this.rings(small ? this.sample(5,4) : this.sample(8,6),n+1,(j,a) => {
+    const n = small ? this.sample(4,2) : this.sample(5,3)
+    this.rings(small ? this.sample(7,4) : this.sample(8,6),n+1,(j,a) => {
       const t = PI*(.001+.998*j/n), w = r*sin(t)
       this.vertex(v(c.x+w*cos(a),c.y-r*aspect*cos(t),c.z+w*sin(a)),colour,light,band,bend)
     })
@@ -102,7 +105,7 @@ export class Tissue {
 /** The bright hem covers a pleated underside. A shallow saddle at the
  * crown keeps the performer level while the growth front curls down. */
 export function bracket(out: Tissue, centre: Vector3, x: number, y: number, z: number, band: number, bell = false) {
-  const ribs = out.sample(16,8)
+  const ribs = out.sample(bell || x<1.4 ? 8 : 16,6)
   const profile = [
     [.02,-1.2,0x38203c,.01],[.38,-.81,0x894251,.04],[.76,-.64,0xdf785e,.17],
     [.97,-.55,0xffbd74,.34],[1,-.4,0xffdf8a,1.8],[.97,-.24,0xf38851,.16],
@@ -122,7 +125,7 @@ export function bracket(out: Tissue, centre: Vector3, x: number, y: number, z: n
 
 function nautilus(out: Tissue, x: number) {
   const c = v(x,1.82,-4.47)
-  const n = out.sample(28,15)
+  const n = out.sample(24,15)
   // A pearl spiral on a scalloped, spinning pad. The sign of x selects
   // the pivot in the vertex shader, so both decks stay in the stage draw.
   out.rings(out.sample(72,40),n+2,(j,a) => {
@@ -130,7 +133,7 @@ function nautilus(out: Tissue, x: number) {
     const r = .54*Math.min(1,u+.002)*(1+.035*sin(a*9))
     const whorl = (.5+.5*cos(26*u-a))**4
     const edge = j===1 || j===2, h = j===0 ? -.088 : .022*whorl+.045*(1-u)**2
-    out.vertex(v(x+r*cos(a),c.y+h,c.z+r*sin(a)),edge ? 0xc7ff9d : whorl>.48 ? 0xffe8b0 : 0x197b75,
+    out.vertex(v(x+r*cos(a),c.y+h,c.z+r*sin(a)),edge ? 0xc7ff9d : whorl>.48 ? 0xffe8b0 : 0x249b87,
       edge ? 1 : .04+whorl*.74,voice.deck)
   })
 }

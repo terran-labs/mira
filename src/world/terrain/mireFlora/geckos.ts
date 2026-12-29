@@ -137,6 +137,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
   scene.add(top)
   // The same small cast wears each visible circle and the nearby climbing paths.
   const cast: ReturnType<typeof sculptGecko> extends Generator<unknown,infer Actor> ? Actor[] : never = []
+  const firstSkin: T.SkinnedMesh[] = []
   let under = sites[0]
   const ground = (x: number,z: number) => under?.ground(x,z) ?? 0
   // Match the final skeleton's 24 matrices in both shader warm-ups.
@@ -171,6 +172,9 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
       if (!(mesh instanceof T.SkinnedMesh)) continue
       const actor = cast.find(a => mesh.skeleton.bones.some(b => b.id === a.hips.id))
       if (actor) {
+        // The stand-in shares pipelines, but the posed coat and eye layouts
+        // also need their own node graphs before this cast is revealed.
+        if (actor===cast[0] && hall) firstSkin.push(mesh)
         mesh.userData.geckoVoice = actor.root.userData.voice
         mesh.userData.geckoRoot = actor.root.userData
       }
@@ -408,9 +412,9 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
       venue?.beforeFrame()
       if (!compiled) {
         wildlife.fields?.finishWarm()
-        if (!cancelWarm && game?.worldInView) {
+        if (!cancelWarm && game?.worldInView && (!hall || bodies.done)) {
           const matrix = new T.Matrix4().makeScale(.001,.001,.001)
-          cancelWarm = game.warmHiddenMeshes([...bandMeshes(matrix,game.camera)], () => { compiled = true })
+          cancelWarm = game.warmHiddenMeshes([...bandMeshes(matrix,game.camera),...firstSkin], () => { compiled = true })
         }
         return
       }
@@ -453,6 +457,11 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
         const centre = stage.pads.position
         gaze.set(nearestImage(target.x,centre.x,size),target.y,nearestImage(target.z,centre.z,size))
         const fade = arrival*(1-T.MathUtils.smoothstep(nearest,reach*.8,reach))
+        // Send a slow moving wash through the five existing pools beside
+        // the feet, including in daylight when the cave screens the sun.
+        const phase=(roomBeat%2)*PI
+        stage.pads.userData.fade=fade
+        moss.wave.value.set(.32,.26*cos(phase),.26*sin(phase))
         under = stage.site
         const still = {sway:0,lift:0}
         venue.play(game?.isPaused ? 0 : dt,centre,gaze,nearest*zoom,fade,music,beat,seconds,cast.length,
@@ -550,7 +559,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
       if (dancers.length && !game?.isPaused) wildlife.approach(dt)
       wildlife.contact(dt, seconds)
       batch.sync()
-      lightBank(cast.length,stage?.site.tidal ? undefined : stage,moss.centres,moss.wave.value)
+      lightBank(cast.length,stage,moss.centres,moss.wave.value,stage?.site.tidal ? venue?.colour : undefined)
       footShadows()
     },
     dispose() {

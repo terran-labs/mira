@@ -75,7 +75,8 @@ export function createTidalVenue(site: Circle, game: Game, caves: Watch, seed: n
   function* prepare(rock: Mesh) {
     const contacts = yield* attachments(site,rock)
     for (const near of [true,false]) {
-      const solid = new Tissue(near), glass = new Tissue(near)
+      const mobile=game.quality?.governor?.mobile
+      const solid = new Tissue(near,mobile), glass = new Tissue(near,mobile)
       yield* pulpit(solid,ground)
       yield* spring(solid,glass,ground,sea)
       yield* garden(solid,glass,contacts,ground,sea,seed)
@@ -111,6 +112,7 @@ export function createTidalVenue(site: Circle, game: Game, caves: Watch, seed: n
   const response = { x:0,z:0,strength:0 }
   return {
     get ready() { return live.length>0 },
+    colour: lights.colour,
     warm() { return warming.length ? warming : live },
     async cover(yieldFrame: (label:string)=>Promise<void>, visit=false) {
       // The near rock can replace a coarse shell during a yield.

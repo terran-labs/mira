@@ -4,6 +4,7 @@ import type { Game } from '../../src/core/Game'
 import { roomSeconds, scores, djTime, pulse } from '../../src/audio/geckoJam'
 import { type Circle } from '../../src/world/terrain/mireFlora/geckoSites'
 import { Invitation, createTidalVenue } from '../../src/world/terrain/mireFlora/tidalVenue'
+import { voice } from '../../src/world/terrain/mireFlora/tidalShapes'
 import { springCourse } from '../../src/world/terrain/mireFlora/tidalSpring'
 import { mossHz } from '../../src/world/terrain/mireFlora/tidalLight'
 import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
@@ -60,7 +61,15 @@ test('the cave waits for both shader variants, switches rock and withdraws every
     for (const obj of first) {
       const mesh=obj as Mesh
       for (const attr of Object.values(mesh.geometry.attributes)) expect(attr.array.every(Number.isFinite)).toBe(true)
-      if (!Array.isArray(mesh.material) && mesh.material.transparent) expect(seen.get(mesh)).toBe('above')
+      if (!Array.isArray(mesh.material) && mesh.material.transparent) {
+        expect(seen.get(mesh)).toBe('above')
+        // A ceiling pipe alone can hide a missing organ on the left bank.
+        const {position,response}=mesh.geometry.attributes
+        const heights=[]
+        for (let i=0;i<response.count;i++) if (response.getX(i)===voice.bass) heights.push(position.getY(i))
+        expect(heights.some(y=>y<=0)).toBe(true)
+        expect(heights.some(y=>y>site.y)).toBe(true)
+      }
     }
     expect(seen.size).toBeGreaterThan(count)
     warmed()

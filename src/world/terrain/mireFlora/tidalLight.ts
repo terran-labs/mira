@@ -1,5 +1,5 @@
 import { Color, MeshStandardNodeMaterial, Vector3, Vector4 } from 'three/webgpu'
-import { attribute, cos, mix, positionGeometry, sin, uniform, varying, vec3 } from 'three/tsl'
+import { attribute, cos, mix, normalGeometry, positionGeometry, sin, uniform, varying, vec3 } from 'three/tsl'
 import type { Pulse, djTime } from '../../../audio/geckoJam'
 import { applyCurve } from '../../curve'
 import { lodDitherKeep } from '../../lod/lodFadeNode'
@@ -44,9 +44,14 @@ export function tidalLight() {
       band.equal(voice.bass).select(spectrum.x,
       band.equal(voice.snap).select(spectrum.y,
       band.equal(voice.hat).select(spectrum.z,wave))))
-    const glow = varying(channels.z.mul(energy.mul(.85).add(.42)))
+    // Shape the dim sides as well as the luminous tips. The long sides
+    // of the stream and the mushroom gills otherwise vanish at dusk.
+    const diffuse = normalGeometry.dot(vec3(-.48,.79,.37)).mul(.5).add(.5)
+    const base = diffuse.mul(.20).add(.064)
+    const lit = channels.z.mul(energy.mul(1.16).add(.52)).mul(diffuse.mul(.64).add(.72))
+    const glow = varying(base.add(lit))
     const pigment = attribute<'vec3'>('color','vec3')
-    const light = mix(pigment,tint,.23)
+    const light = mix(pigment,tint,.13)
     mat.emissiveNode = light.mul(glow).mul(hotExposureNode())
     mat.maskNode = lodDitherKeep(uniform(1).onObjectUpdate(({object})=>Number(object?.userData.fade ?? 1)))
     if (glass) mat.opacityNode = channels.w
@@ -57,7 +62,7 @@ export function tidalLight() {
   }
   const solid = skin(false), glass = skin(true)
   return {
-    solid,glass,
+    solid,glass,colour:tint.value,
     update(clock: ReturnType<typeof djTime>, beat: Pulse, wake: Vector4, reply: number) {
       const {dj,next,mix,beat:b} = clock
       tint.value.copy(hues[dj]).lerp(hues[next],mix)

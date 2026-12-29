@@ -41,7 +41,7 @@ export function* spring(out: Tissue, glass: Tissue, ground: Floor, sea: number) 
         const w = (1+.051*cos(3*a+i)+.026*sin(7*a))*[.95,1.09,1,.92,.8,.68,.002][j]
         const rise = [-h,-.18,.042,.094,.063,-.11,-.17][j]-.18*spill
         out.vertex(v(p.x+1.34*w*cos(a),p.y+rise,p.z+1.23*w*sin(a)),
-          j<2 ? 0x676455 : j===3 ? 0xc9be8c : 0x869672,j===4 ? .18 : 0,voice.moss)
+          j<2 ? 0x807560 : j===3 ? 0xf5d995 : 0x9aa572,j===4 ? .38 : .10,voice.moss)
       })
       glass.rings(out.sample(40,20),6,(j,a) => {
         const d = [1,.9,.75,.56,.4,.001][j]
@@ -51,7 +51,10 @@ export function* spring(out: Tissue, glass: Tissue, ground: Floor, sea: number) 
     }
     const prev = path[i-1]
     if (!prev) continue
-    const axis = p.clone().sub(prev).setY(0).normalize()
+    // Neighbouring segments share one cross section at each bend.
+    const first=path[i].clone().sub(path[Math.max(i-2,0)]).setY(0).normalize()
+    const last=path[Math.min(i+1,path.length-1)].clone().sub(prev).setY(0).normalize()
+    const axis=first.clone()
     const width = i<4 ? .41 : .54
     const n = out.sample(15,8)
     // The upper pools hold flat water, then a thin sheet turns over the rim.
@@ -59,12 +62,13 @@ export function* spring(out: Tissue, glass: Tissue, ground: Floor, sea: number) 
     glass.rings(out.sample(18,10),n+1,(j,a) => {
       const u=j/n, fall=i<4 ? Math.max(0,(u-.34)/.66)**2 : u
       const q = prev.clone().lerp(p,u)
-      const w = width*cos(a)*(1+.08*sin(8*u))
+      axis.lerpVectors(first,last,u).normalize()
+      const w = (i===4 ? .41+u*.13 : width)*cos(a)*(1+.08*sin(2*PI*u))
       // The translucent sheet ends at the tide. Below this line only the
       // opaque ribbons continue, seen through the real refracting surface.
       q.y = Math.max(sea+.008,prev.y+(p.y-prev.y)*fall + .042*sin(a)-.043)
       const glint = (.5+.5*cos(22*w+sin(q.z*5)+i))**5
-      glass.vertex(q.add(v(-axis.z*w,0,axis.x*w)),0x38d5dc,.09+.58*glint,voice.water,0,.61)
+      glass.vertex(q.add(v(-axis.z*w,0,axis.x*w)),0x38d5dc,.14+.78*glint,voice.water,0,.61)
     })
     if (i<4) for (let k=0;k<15;k++) {
       const d=(k/14-.5)*.88

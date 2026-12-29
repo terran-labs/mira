@@ -83,15 +83,15 @@ function pipe(out: Tissue, base: Vector3, height: number, angle: number) {
 }
 
 function* gardens(solid: Tissue, glass: Tissue, contacts: Contacts, ground: Floor, seed: number) {
-  const random = rng(seed ^ 1581)
   for (const [i,{point,normal}] of contacts.roof.entries()) {
+    const random = rng((seed ^ 1581)+i*149)
     const top = point.clone().addScaledVector(normal,-.08)
     const height = Math.min(top.y-2.7,1.1+random()*2.85)
     if (height<.5) continue
     const path = Array.from({length:7},(_,j)=>top.clone().add(v(.078*sin(i+j*.55)*j/6,-height*j/6,.03*j/6)))
-    glass.stem(path,.015,0x9dbaaf,0x52b9e7,.54,voice.silk,.12,.41,.45)
+    glass.stem(path,.015,0x9dbaaf,0x52b9e7,.94,voice.silk,.12,.54,.45)
     for (let j=solid.near ? 2 : 3;j<=6;j+=solid.near ? 2 : 3) {
-      solid.pearl(path[j],j===6 ? .046 : .021, j%2 ? 0x4ae2ff : 0x4e91ff,1.3+random(),voice.silk,.12*j/6,1.46)
+      solid.pearl(path[j],j===6 ? .046 : .021, j%4 ? 0x33dcff : 0x609dff,2.4+random(),voice.silk,.12*j/6,1.46)
     }
     if (i%12===0) pipe(glass,top,-height*.84,i)
     if (i%12===10) {
@@ -106,24 +106,42 @@ function* gardens(solid: Tissue, glass: Tissue, contacts: Contacts, ground: Floo
     }
     yield
   }
+  let organs = 0
   for (const [i,{point,normal}] of contacts.walls.entries()) {
-    const p = point.clone().addScaledVector(normal,-.11)
+    const random = rng((seed ^ 1581)+i*281)
+    const p = point.clone().addScaledVector(normal,-.09)
     const tangent = v(-normal.z,0,normal.x).normalize()
     if (i%3!==1) {
       const r=.46+.67*random()
       bracket(solid,p,r,.38,r*.81,voice.snap)
     }
-    // Dark velvet in lobes round the luminous seam. Let bare stone
-    // separate the colonies, especially in the paths of the climbers.
-    for (let j=0;j<8;j+=solid.near ? 1 : 2) {
-      const q = p.clone().addScaledVector(tangent,.16*sin(j*gold)).add(v(0,(j-4)*.16,0))
-      solid.pearl(q,.23+.1*sin(j),0x407345,.058,voice.moss,0,1.32)
-      q.addScaledVector(normal,.24)
-      solid.pearl(q,.069,0x8efe96,.56,voice.moss,0,1.72)
+    // Branch across the stone in the plane of each triangle. The thicker
+    // velvet stays behind the vein and catches its light along the edge.
+    const vertical = normal.clone().cross(tangent).normalize()
+    const at = (x:number,y:number,d:number) => point.clone().addScaledVector(normal,d)
+      .addScaledVector(vertical,y).addScaledVector(tangent,x)
+    for (let arm=0;arm<3;arm++) {
+      const angle = arm*2.09+i*gold
+      const vine = []
+      for (let j=0;j<9;j++) {
+        const t = .133*j
+        const a = angle+.23*sin(j*.74+i)+.14*t
+        const q=at(t*cos(a),t*sin(a),.065)
+        vine.push(q)
+        if (j===3 || j===6) {
+          const leaf=at(t*cos(a)+.14*sin(a),t*sin(a)-.14*cos(a),.08)
+          solid.stem([q,leaf],.044,0x509633,0xbfff70,.56,voice.moss)
+        }
+      }
+      solid.stem(vine,.042,0x4e9741,0x7dffbe,.91,voice.moss,0,1,.43)
+      for (const q of vine) q.addScaledVector(normal,-.135)
+      solid.stem(vine,.194,0x315832,0x70af3b,.29,voice.moss,0,1,.55)
     }
-    if (i%6===2 && p.x<0) {
+    // The rays interleave both walls. Count clusters on the left bank
+    // only, so a missing or additional right bank ray cannot silence them.
+    if (p.x<0 && organs++%7===1) {
       for (let j=0;j<7;j++) {
-        const x=p.x+1.25+random()*.74, z=p.z+(j-3)*.29
+        const x=p.x*.68+random()*.49, z=p.z+(j-3)*.39
         pipe(glass,v(x,ground(x,z),z),.83+2.1*sin((j+.5)*PI/7),gold*j)
       }
     }
@@ -163,7 +181,30 @@ function* rim(out: Tissue, ground: Floor, sea: number) {
   }
 }
 
+/** Small mats grow into the dry shelves and follow the terrain. Keep
+ * the centre bare so the two lead dancers can cross toe to toe. */
+function* carpets(out: Tissue, ground: Floor) {
+  for (let k=0;k<21;k++) {
+    const a=k*gold, r=3.4+.48*sin(7*a)+(k%3)*1.6
+    if (cos(a)<-.53 || (sin(a)>.79 && r>6)) continue
+    const p=v(r*sin(a),0,r*cos(a))
+    for (let j=0;j<5;j++) {
+      const path=[]
+      for (let i=0;i<=9;i++) {
+        const t=i*.117, angle=a+j*1.26+.24*sin(k+t*5)
+        const x=p.x+1.29*t*sin(angle), z=p.z+.83*t*cos(angle)
+        path.push(v(x,ground(x,z)+.038,z))
+      }
+      out.stem(path,.028,0x458c43,j%2 ? 0x7dffa3 : 0x93eb4d,.85,voice.moss,0,1,.57)
+      for (const q of path) q.y-=.095
+      out.stem(path,.147,0x215535,0x578435,.19,voice.moss,0,1,.59)
+    }
+    yield
+  }
+}
+
 export function* garden(solid: Tissue, glass: Tissue, contacts: Contacts, ground: Floor, sea: number, seed: number) {
+  yield* carpets(solid,ground)
   yield* gardens(solid,glass,contacts,ground,seed)
   yield* rim(solid,ground,sea)
 }
