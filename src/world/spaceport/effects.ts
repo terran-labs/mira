@@ -2,6 +2,7 @@ import * as T from 'three/webgpu'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { Fn, uniform, uv, vec3 } from 'three/tsl'
 import { JetPlume } from '../../vehicles/jetgen/JetPlume'
+import { RibbonBatch } from '../../vehicles/effects/RibbonBatch'
 import { ParticleBatch } from '../../vehicles/effects/ParticleBatch'
 import { dustSprite } from '../../vehicles/effects/sprites'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
@@ -85,8 +86,51 @@ function spill(scene: T.Scene, site: PortSite, ground: Ground) {
   }
 }
 
+// The same additive ribbon as a wingtip. A short column of hot air follows
+// the tiled belly on entry and the exhaust on ascent. A late join needs no
+// flight history. On these high, vertical legs the wake is straight.
+function wake(scene: T.Scene, port: T.Group, site: PortSite) {
+  const batch = new RibbonBatch(12, undefined, true, 1, { facing: true })
+  batch.fadeIn.value = 0
+  const root = new T.Group()
+  root.name = 'Upper air wake'
+  root.visible = false
+  root.add(batch.mesh, batch.beyond)
+  scene.add(root)
+  const a = new T.Vector3(), b = new T.Vector3()
+  const hot = new T.Color(5.2, 2.25, .85)
+  return {
+    root,
+    draw(i: Tower, f: Flight) {
+      const entering = f.age < 0
+      const heat = f.present ? Math.min(1, (f.y - 95) / 145, (1750 - f.y) / 650) : 0
+      if (heat <= 0 || (!entering && f.age < 300)) return 0
+      const mount = site.mounts[i]
+      root.visible = true
+      batch.clear()
+      a.set(mount.x, mount.y + f.y, mount.z + f.z + (entering ? 25 * Math.sin(f.pitch) : 0))
+        .applyQuaternion(port.quaternion).add(port.position)
+      const stride = Math.min(26, 6 + f.y * .027) * (entering ? 1 : -1)
+      const width = entering ? 19 : 12
+      for (let j = 0; j < batch.capacity; j++) {
+        const head = 1 - j / batch.capacity, tail = 1 - (j + 1) / batch.capacity
+        b.copy(a)
+        b.y += stride
+        batch.trail(a, 0, heat * head ** 2, b, heat * tail ** 2, width, 1, hot)
+        a.copy(b)
+      }
+      return heat
+    },
+    dispose() {
+      root.removeFromParent()
+      batch.dispose()
+    },
+  }
+}
+
 export function landingEffects(scene: T.Scene, port: T.Group, shuttle: T.Group, site: PortSite,
   ground: Ground, mobile: boolean) {
+  const trail = wake(scene, port, site)
   const heavy = towers.map(() => engines(mobile))
   const light = engines(true, true)
   const glow = spill(scene, site, ground)
@@ -138,7 +182,8 @@ export function landingEffects(scene: T.Scene, port: T.Group, shuttle: T.Group, 
       dust.clock.value = elapsed
       for (const i of towers) {
         const f = flights[i], p = site.mounts[i], jet = heavy[i]
-        jet.fire(f.present ? f.thrust : 0)
+        const heat = trail.draw(i, f)
+        jet.fire(f.present ? Math.max(f.thrust, .4 * heat) : 0)
         jet.root.position.set(p.x, p.y + f.y, p.z + f.z)
         jet.root.rotation.x = f.pitch
         const strength = f.thrust * Math.max(0, 1 - f.y / 46)
@@ -150,12 +195,12 @@ export function landingEffects(scene: T.Scene, port: T.Group, shuttle: T.Group, 
       }
       cloud.visible = elapsed < until
     },
-    hide() { cloud.visible = false },
+    hide() { cloud.visible = trail.root.visible = false },
     hopper(p: Hopper) {
       light.root.position.set(p.x, p.y, p.z)
       light.fire(p.thrust)
     },
-    meshes: [cloud, ...heavy.map(j => j.root), light.root, ...glow.pools].flatMap(group => {
+    meshes: [cloud, trail.root, ...heavy.map(j => j.root), light.root, ...glow.pools].flatMap(group => {
       const meshes: T.Mesh[] = []
       group.traverse(o => { if (o instanceof T.Mesh) meshes.push(o) })
       return meshes
@@ -163,6 +208,7 @@ export function landingEffects(scene: T.Scene, port: T.Group, shuttle: T.Group, 
     dispose() {
       for (const jet of heavy) jet.dispose()
       light.dispose()
+      trail.dispose()
       glow.dispose()
       cloud.removeFromParent()
       dust.dispose()
