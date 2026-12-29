@@ -19,7 +19,7 @@
 import { SHAFT_REACH, underwaterShafts } from '../water/shafts'
 import { mediumHere } from '../water/drawnSurface'
 import { cameraInLavaNode } from '../water/daylight'
-import { scatteredWater } from '../water/underwater'
+import { openWaterLight, SNELL_EDGE_HI, SNELL_EDGE_LO } from '../water/underwater'
 import { callLavaMediumGlow } from '../water/lavaMedium'
 import { BackSide, BoxGeometry, LessEqualDepth, Mesh, NodeMaterial, Vector2, Vector3, Vector4, type Camera, type Node, type WebGPURenderer } from 'three/webgpu'
 import { DataTexture, LinearFilter, RepeatWrapping, SRGBColorSpace } from 'three/webgpu'
@@ -75,9 +75,6 @@ type N = any // TSL node; the published types are too strict for shader code wri
 
 /** Water's refractive index (#648): a sight line from under water leaves the surface bent by this. */
 const WATER_INDEX = 1.333
-/** Snell's window, as the height of a sight line in the water: total internal reflection below the first, the full sky above the second (the sharp edge is cos 48.6 degrees, 0.661). */
-const SNELL_EDGE_LO = 0.62
-const SNELL_EDGE_HI = 0.7
 /** How far the waves tip a sight line through the window (radians, about), and how much more per metre down (scattering). */
 const UNDER_WOBBLE = 0.008
 const UNDER_WOBBLE_DEPTH = 0.0003
@@ -1526,7 +1523,7 @@ export class AlienSkyMesh extends Mesh {
       const sunAngularDiameterCos = (this.sunDisc as N).x
 
       const direction = normalize((positionWorld as N).sub(cameraPosition)).toVar() as N
-      // Underwater outside Snell's window (medium >= 0.999 and direction.y <= 0.45), transmission is
+      // Underwater outside Snell's window (medium >= 0.999 and direction.y <= SNELL_EDGE_LO), transmission is
       // identically 0 so the final pixel is pure water scatter: skip sky scattering, clouds, and haze.
       // 2-bit skyLiquidMode mask: bit 0 = lava medium, bit 1 = water medium (0 = dry, 1 = lava-only,
       // 2 = water-only, 3 = water+lava). Prunes dead lavaMediumGlow on water worlds and Snell/water
@@ -2389,20 +2386,15 @@ export class AlienSkyMesh extends Mesh {
             sunPatch.assign(min(select(atmoOn, atmoU.extra.z, vSunE).mul(Fex), 80.0).mul(colour).mul(lobe).mul(shimmer).mul(keep).mul(peak).mul(fade))
           })
           const mediumCol = vec3(0).toVar()
-          // Downwelling daylight brightens water viewed upward toward Snell's window instead of
-          // forming a flat dark ceiling (#1328); zero at night and under lava.
-          const upWaterGlow = smoothstep(float(-0.15), float(SNELL_EDGE_HI), viewDir.y)
-            .mul(0.55)
-            .mul(smoothstep(0.0, 0.25, sunDir.y))
-          const litWaterTint = this.underwaterTint.mul(float(1).add(upWaterGlow))
+          const open = this.underwaterTint.mul(openWaterLight(viewDir.y, sunDir.y, shafts))
           if (inLava) {
             If(inLava, () => {
               mediumCol.assign(callLavaMediumGlow(cameraPosition, viewDir, this.underwaterTint, time))
             }).Else(() => {
-              mediumCol.assign(scatteredWater(litWaterTint, shafts))
+              mediumCol.assign(open)
             })
           } else {
-            mediumCol.assign(scatteredWater(litWaterTint, shafts))
+            mediumCol.assign(open)
           }
           outColor.assign(mix(baseOut, mediumCol, medium.mul(float(1).sub(transmission))).add(sunPatch.mul(medium)))
         }

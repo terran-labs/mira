@@ -44,7 +44,7 @@ import type { WaterMode, WaterSurface, WaveSource } from './surface'
 import { calmLakeOptics, clearLakeOptics } from './calmOptics'
 import { MOBILE_CAPILLARY_OCTAVES, capillarySlope, waterCapillary } from './capillary'
 import { createCanopyBed } from './canopyBed'
-import { undersideRippleSlope, undersideShade } from './underside'
+import { undersideLighting, undersideRippleSlope, undersideShade } from './underside'
 import { caveSkyAccess } from '../terrain/caves/skyAccessNodes'
 import { flashSwitches } from '../../core/flashSwitches'
 import {
@@ -111,6 +111,7 @@ export interface MobileSeaHelpers {
   callChopSlot: (along: N, across: N, k: N, cOff: N, sOff: N, phase: N, slope: N, keep: N, warp: N) => THREE.Node<'vec3'>
   swellSlotF16: N
   waterBodyLiftedF16: N
+  waterBodyColour: (grade: N, shallow: N, deep: N, rates: N, opticalOn: N) => N
   chopLostBase: THREE.Node<'vec2'>
   configureWaterBlending: (material: THREE.MeshStandardNodeMaterial | THREE.MeshBasicNodeMaterial) => void
   filteredRoughness: (base: THREE.Node<'float'>, lost: THREE.Node<'float'>) => THREE.Node<'float'>
@@ -123,7 +124,7 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
   const mode = variant === 'singing-sea' ? 'sea' : variant === 'singing-river' ? 'river' : variant
   const {
     hermite, invHermite, sightPath, callWaterOpacity, waterNoise3DFn,
-    callChopSlot, swellSlotF16, waterBodyLiftedF16,
+    callChopSlot, swellSlotF16, waterBodyLiftedF16, waterBodyColour,
     chopLostBase, configureWaterBlending, filteredRoughness,
   } = helpers
 
@@ -711,7 +712,7 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
         }) as N).toConst()
       } else {
         const grade = hermite(path, 1.5, 1 / 7.5).mul(LAGOON_BAND).add(hermite(path, 9, 1 / 21).mul(1 - LAGOON_BAND))
-        const body = mix(shallowColour, deepColour, grade)
+        const body = waterBodyColour(grade, shallowColour, deepColour, bodyRates, opticalOn)
         const lifted = mix(body, shallowColour.mul(1.15), hermite(crestN, 0.2, 1.25).mul(0.25).mul(visual.min(1.5))).mul(scatter)
         aboveCol = mix(lifted, color(FOAM), foam.mul(0.9)).toConst()
       }
@@ -873,6 +874,13 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
         const waterOp = callWaterOpacity(float(0), foamOp, path, extinction, opticalGrazing)
         const alpha = max(waterOp.mul(shoreClear), foamOp).mul(riverFade.x).mul(inAirSurface).toConst()
         out.assign(vec4(body.add(shine), alpha))
+        // The bed transmits through shallow water, but the reflection is at
+        // the surface. Keep its Fresnel share until the wet edge itself ends.
+        if (!lead) If(uIsSea.and(alpha.lessThan(0.999)), () => {
+          const cover = shoreClear.mul(inAirSurface).toConst()
+          const whole = mix(alpha, max(cover, alpha), fresnel).toConst()
+          out.assign(vec4(body.mul(alpha).add(shine.mul(max(cover, alpha))).div(whole.max(0.002)), whole))
+        })
         // Clear shallow water has little body to blend, and its shine is not body: fading both
         // together left a stream over its stones with no surface at all. Keep the shine whole.
         if (!lead) If(uIsRiver.and(settle.lessThan(0.99)), () => {
@@ -897,7 +905,7 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
         const under = (undersideShade({
           lookUp: viewDir.negate(), normal: underNormal,
           critCos: underTirCos, minEdge: underMinEdge, pixelCos: footprint.mul(invDist).add(rip.z),
-          sunDir, sunCol: sunLightCol, shallow: shallowColour, deep: deepColour, dayLight: liquidDaylightNode,
+          sunDir, sunCol: sunLightCol, ...undersideLighting(shallowColour, deepColour, !!(calm || clearLook)),
         }) as N).toConst()
         out.assign(vec4(under.rgb, mix(float(1), underWindowOpacity, under.w).mul(inUndersideSurface)))
       })
