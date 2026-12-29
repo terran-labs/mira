@@ -4,9 +4,9 @@ import { ContactIK } from '../rey/contactIK'
 import { ReyRig } from '../rey/ReyRig'
 import { vehiclePartsMissing } from '../../core/lateVehicleParts'
 
-/** Elbows hang below and outside the rim when the hands take hold. */
+/** Tuck the elbows under the rim so the left sleeve clears the door card. */
 export function elbowPole(target: T.Vector3, side: number, seated: number): T.Vector3 {
-  return target.set(.10 * side * seated, -seated, 1 - .96 * seated).normalize()
+  return target.set(-.07 * side * seated, -seated, 1 - seated).normalize()
 }
 const front = new T.Vector3(0, 0, -1)
 const pivot = new T.Vector3(...STEERING_PIVOT)
