@@ -80,7 +80,9 @@ function checkTracks(world: RAPIER.World, route: P[], ground: Ground) {
     for (const side of [-1,1]) {
       const k = side*LEVIATHAN_CHASSIS.wheel.x/Math.hypot(dx,dz)
       const u = x+k*dz, v = z-k*dx
-      const surface = i<35 && route[0]!==hub ? ground(u,v) : Math.max(y,ground(u,v))
+      // Before the road starts, follow the terrain on either side of the centreline.
+      const offRoad = route[0]!==hub && Math.hypot(x,z)>Math.hypot(route[1][0],route[1][2])
+      const surface = offRoad ? ground(u,v) : Math.max(y,ground(u,v))
       const ray = new RAPIER.Ray({x:u,y:surface+1,z:v},{x:0,y:-1,z:0})
       // A zero width query exactly on a shared triangle edge can miss both
       // faces. Check the contact patch one centimetre to either side as well.
@@ -100,7 +102,7 @@ for (const seed of [102488,558900]) describe('Rift '+seed, () => {
   for (const look of ['glass','canyon','spokes'] as const) {
     it(look+' has finite indexed meshes within the settlement budget', () => {
       for (const lod of ['near','middle','far'] as const) {
-        const built = colonyStudy(look,terrain.ground,terrain.cliff,lod)
+        const built = colonyStudy(look,terrain.ground,terrain.cliff,lod,false,seed===102488)
         const buffers = [buildMergedSolidBuffer(built),buildGlassBuffer(built)!]
         let triangles = 0, draws = 0
         for (const buffer of buffers) {
@@ -119,24 +121,20 @@ for (const seed of [102488,558900]) describe('Rift '+seed, () => {
     })
 
     it(look+' carries the Leviathan from every approach to the hub and up any lookout', () => {
-      const built = colonyStudy(look,terrain.ground,terrain.cliff,'near',true)
+      const built = colonyStudy(look,terrain.ground,terrain.cliff,'near',true,seed===102488)
       expect(auditStructureClearance(built.plan)).toEqual([])
       expect(built.collider.vertices.every(Number.isFinite)).toBe(true)
       const paths = routes(built.plan,terrain.ground)
       expect(paths.length).toBe(look === 'spokes' ? 4 : 3)
-      for (const route of paths) {
+      for (const path of paths) for (const route of [path,[...path].reverse()]) {
         const h = harness(gravity,false)
         try {
           Object.assign(h.terrain,{ heightAt: terrain.ground, normalAt: terrain.normalAt })
           terrain.attach(h.world)
           attachSpaceBaseCollider(h.world,built,origin,0)
           h.world.step()
-          checkTracks(h.world,route,terrain.ground)
+          if (route===path) checkTracks(h.world,path,terrain.ground)
           const error = followRoute(h,route,look,'cyber',3,gravity)
-          if (error) {
-            h.world.forEachRigidBody(body => console.log('last pose',body.translation()))
-            console.log('route',JSON.stringify(route.slice(0,12)))
-          }
           expect.soft(error,look+' from '+route[0]).toBeNull()
         } finally { h.world.free() }
       }
