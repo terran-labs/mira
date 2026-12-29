@@ -159,9 +159,10 @@ export function* riverOtterSteps(ctx: Coat, root: THREE.Group, scale = 1):
     for (let w = 0; w < 5; w++) {
       const y = .022 + .0047 * w
       const x = snout - .011 - .005 * w
-      fur.tube([[x, y, .032 * s, .00093], [x + .003, y + .003, .049 * s, .0008],
+      fur.loft([[x, y, .032 * s, .00093], [x + .003, y + .003, .049 * s, .0008],
         [x - .004 * w, y + .0025 * w, .071 * s, .00061],
-        [x - .011 * w, y - .023 + .009 * w, (.091 + .006 * w) * s, .00014]], honey, 5, 3)
+        [x - .011 * w, y - .023 + .009 * w, (.091 + .006 * w) * s, .00014]], honey,
+        { rings: fur.mobile ? 9 : 5, steps: 3, thin: true })
     }
   }
   wet.oval([snout - .009, .05, 0], [.015, .0105, .024], otterNose, -.18, 14)

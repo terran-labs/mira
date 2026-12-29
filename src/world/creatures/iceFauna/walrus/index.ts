@@ -2,6 +2,7 @@ import { DoubleSide, Group, Vector4, type Vector3 } from 'three/webgpu'
 import { materialColor, mix, uniform, uv, vec3 } from 'three/tsl'
 import { faunaRange } from '../../../../../shared/faunaParams'
 import { nearestImage, wrapDistance } from '../../../../../shared/wrap'
+import type { System } from '../../../../core/Game'
 import { FarGroup } from '../../../../core/farGroup'
 import { retire } from '../../../../core/retire'
 import { LateJob, type SliceStep } from '../../../../core/sliced'
@@ -10,6 +11,7 @@ import { worldVehicles, type WorldPerson } from '../../../people'
 import { rippleField } from '../../../water/ripples'
 import type { WildlifeVisitor } from '../../../wildlifeRegistry'
 import { keepsake } from '../../keepsakes'
+import { thinParts } from '../../thinParts'
 import { MEET_BIG, memberOf, type Whereabouts } from '../../meet'
 import { createCreatureShieldState, type CreatureShieldState } from '../../shield'
 import type { CreatureShieldVisual } from '../../shieldVisual'
@@ -17,7 +19,7 @@ import { FaunaBatch } from '../../worldFauna/batch'
 import type { IceFaunaContext } from '..'
 import { iceSkin } from '../skin'
 import { sealTrail } from '../sealTrail'
-import { ease, sizes, walrusBody, walrusSkeleton } from './body'
+import { ease, faceScales, padRadius, sizes, straw, walrusBody, walrusSkeleton } from './body'
 import { place, walrusAt, walrusClock, type WalrusPlace } from './day'
 import { walrusMotion } from './pose'
 import { bankPoint, LANE, WALRUS_ROOM, type HaulOut } from './site'
@@ -76,6 +78,10 @@ function walrusSkin(mobile: boolean) {
   const warm = index.lessThan(0.5).select(heat.x, index.lessThan(1.5).select(heat.y, index.lessThan(2.5).select(heat.z, heat.w)))
   const flush = mix(vec3(0.78, 0.92, 1.11), vec3(1.18, 1.025, 0.998), warm)
   skin.colorNode = materialColor.rgb.mul(mix(vec3(1), flush, mask.max(0)))
+  if (mobile) {
+    const face = index.lessThan(.5).select(faceScales[0], index.lessThan(2.5).select(faceScales[1], faceScales[2]))
+    thinParts(skin, { ...straw, padWidth: face.mul(2 * padRadius) })
+  }
   skin.roughnessNode = mask.lessThan(0).select(0.16, warm.mul(0.19).add(0.44))
   return { skin, heat, dispose: () => palette.dispose() }
 }
@@ -136,8 +142,16 @@ export function walrusLife(
     yield* batch.buildSteps(top, skin, skin, !mobile, ground)
     markStaticCurveTree(top)
   }
-  const warmMeshes = function* () {
-    yield* batch.warmMeshes(game.camera)
+  // The batch's fur and gloss stand-ins both wear the same skin.
+  function* warmMeshes() {
+    let sentSkin = false
+    for (const mesh of batch.warmMeshes(game.camera)) {
+      if (mesh.material === skin) {
+        if (sentSkin) continue
+        sentSkin = true
+      }
+      yield mesh
+    }
     for (const { trail } of animals)
       if (trail) {
         trail.frustumCulled = false
@@ -151,10 +165,21 @@ export function walrusLife(
   }
   // Nobody else wears their skin, and their belly prints wear the shader of the seals' trail: both wait, or that one is asked for early after all (#1477).
   const far = new FarGroup('Walruses', warmMeshes, away, (eye) => away(eye) < levels[2] * faunaRange.value, 'there')
-  const warmUp = {
+  let cancelWarm: (() => void) | undefined
+  const warmUp: System = {
     precompileMeshes: warmMeshes,
     precompileQualityMeshes: warmMeshes,
     farGroups: () => [far],
+    // The skin is visible before the driver reaches the herd. Prioritise
+    // that same queued mesh by sight distance. FarGroup still owns visibility.
+    queueLateShaders(request) {
+      if (far.ready || cancelWarm || !home()) return
+      for (const mesh of batch.warmMeshes(game.camera)) if (mesh.material === skin) {
+        cancelWarm = request([mesh], () => { cancelWarm = undefined },
+          eye => Math.max(0, away(eye) - levels[2] * faunaRange.value))
+        break
+      }
+    },
     warmCpuDuringBatch: (next: (label: string) => Promise<void>) => (home() ? job.covered(next, 'Walruses', 2) : Promise.resolve()),
     dispose() {},
   }
@@ -261,6 +286,7 @@ export function walrusLife(
       previous = t
     },
     dispose() {
+      cancelWarm?.()
       far.dispose()
       job.drop()
       if (typeof game.remove === 'function') game.remove(warmUp, false)

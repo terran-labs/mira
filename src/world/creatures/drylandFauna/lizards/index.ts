@@ -1,8 +1,9 @@
 import * as T from 'three/webgpu'
-import { uniform } from 'three/tsl'
+import { attribute, uniform } from 'three/tsl'
 import { faunaDetail, faunaRange } from '../../../../../shared/faunaParams'
 import { nearestImage, wrapDistance } from '../../../../../shared/wrap'
 import { flashSwitches } from '../../../../core/flashSwitches'
+import type { System } from '../../../../core/Game'
 import { resolvedQualityProfile } from '../../../../core/quality'
 import { retire } from '../../../../core/retire'
 import { LateJob, orTakenBack, type SliceStep } from '../../../../core/sliced'
@@ -642,7 +643,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     standIns=courtStandIns(top,mobile,materials)
     // For as long as anybody may ride here, though the slope be dug away today.
     if (laid.slides.size) {
-      sand=edgeSand(top,materials.stone,drawn,mobile)
+      sand=edgeSand(top,materials.pieces,drawn,mobile)
       tracks=surfTrail(top,drawn,mobile,ctx.drawnGround)
       tracks.mesh.material.opacity=1
       drop.push(sand.dispose,tracks.dispose)
@@ -651,7 +652,9 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     for (const g of groups) g.batch.standIn(top,palette.fur,palette.polished,!mobile,32,drawn)
     if (!compiled) {
       const mask=lodDitherKeep(arrival)
-      for (const m of [palette.fur,palette.polished,materials.stone,materials.wood,...paddles.meshes.map(m=>m.material)])
+      // Stone fades already include arrival. Other pieces carry a steady 1.
+      materials.pieces.maskNode=lodDitherKeep(attribute<'float'>('lodFade','float').min(arrival))
+      for (const m of [palette.fur,palette.polished,...paddles.meshes.map(m=>m.material)])
         m.maskNode=mask
       for (const mesh of [sand?.shade,...groups.map(g=>g.batch.groundMesh)]) {
         if (!mesh) continue
@@ -691,7 +694,9 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   // A reload can place the car after the survey. Decide at the covered
   // draw, using the same two positions as the CPU preparation below.
   function coverArrival() {
-    if (!compiled && !cancelWarm && (arriving || groups.some(nearby))) {
+    if (compiled || cancelWarm) return compiled
+    const car=worldPeople()[0] ?? ctx.data.layout.spawns[0]
+    if (arriving || groups.some(nearby) || paddles.untilClose(game.camera.position)<=0 || (car && paddles.untilClose(car)<=0)) {
       compiled=true
       arrival.value=1
       reveal()
@@ -701,8 +706,19 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   function* warm() {
     if (!disposed && coverArrival()) yield* meshes()
   }
+  // The courts, both sizes of lizard and their shields already have their
+  // shader inputs. Only the models themselves need the work in play.
+  const queueLateShaders: NonNullable<System['queueLateShaders']> = request => {
+    if (disposed || compiled || cancelWarm) return
+    cancelWarm=request([...meshes()],()=>{ compiled=true },eye=>{
+      let left=paddles.untilClose(eye)
+      const reach=courtReach()/lodViewFactor(game.camera.fov)
+      for (const {site} of groups) left=Math.min(left,wrapDistance(eye.x,eye.z,site.x,site.z,size)-reach)
+      return Math.max(0,left)
+    })
+  }
   const cover={
-    precompileMeshes:warm,precompileQualityMeshes:warm,dispose(){},
+    precompileMeshes:warm,precompileQualityMeshes:warm,queueLateShaders,dispose(){},
     async warmCpuDuringBatch(yieldFrame:(label:string)=>Promise<void>) {
       if (disposed || !coverArrival()) return
       const asked=arriving
@@ -823,8 +839,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       for (const g of groups) if (!g.bodies.done) void g.bodies.sliced(2)
     }
     if (!compiled) {
-      if (!cancelWarm && playing)
-        cancelWarm=game.warmHiddenMeshes([...meshes()],()=>{ compiled=true })
+      if (!cancelWarm && playing) queueLateShaders(game.warmHiddenMeshes.bind(game))
       return
     }
     guards.finishWarm()

@@ -41,10 +41,14 @@ export function registerCoveredPassNode(node: object | null | undefined) {
   }
 }
 
-interface RenderObject { object: { isQuadMesh?: boolean } & object; material?: { name?: string; type?: string; userData?: Record<string, unknown> } & object; pipeline: object; geometry: object; scene: object; dispose?(): void }
+/** What a render object is drawn into: three's render context. Its textures are null on the canvas itself. */
+interface Target { depth?: boolean; depthTexture?: object | null; textures?: readonly object[] | null }
+interface RenderObject { object: { isQuadMesh?: boolean } & object; material?: { name?: string; type?: string; userData?: Record<string, unknown> } & object; pipeline: object; geometry: object; scene: object; dispose?(): void; context?: Target }
 interface CoveredBackend {
   device?: GPUDevice
   parallel?: unknown
+  /** What three keeps about a texture or a pipeline on the device. */
+  get?(key: object): { format?: unknown; error?: boolean }
   createRenderPipeline(object: RenderObject, promises: Promise<unknown>[] | null): void
   destroyPipeline?(pipeline: object): void
   draw(object: RenderObject, ...args: unknown[]): void
@@ -209,7 +213,8 @@ export class CoveredPipelines {
 
   private part(material: string, object: RenderObject): LatePart {
     const { pipeline } = object, { side } = object.material as { side?: number }
-    return { material, pipeline, ask: requests => this.askOne(material, object, pipeline, side, requests) }
+    return { material, pipeline, ask: requests => this.askOne(material, object, pipeline, side, requests),
+      askable: () => { const wearer = this.wearer(object, pipeline); return !wearer || this.hasFormats(wearer) } }
   }
 
   private leaveOne(part: LatePart, leave: (part: LatePart) => Promise<void>): Promise<void> {
@@ -224,34 +229,66 @@ export class CoveredPipelines {
   }
 
   /**
+   * Whether three knows the formats of what this one is drawn into. It reads them at the moment of the request, and they
+   * are gone from a resize or a graphics step until the next draw into that target, for good if another took its place
+   * (#1477). Without them the device refuses the pipeline, and three never draws its wearers again.
+   */
+  private hasFormats({ context }: RenderObject): boolean {
+    const { backend } = this
+    if (!context || !backend.device || !backend.get) return true
+    const known = (texture: object | undefined) => !!texture && backend.get!(texture).format !== undefined
+    return (context.textures ?? []).every(known) && (!context.depth || !context.depthTexture || known(context.depthTexture))
+  }
+
+  /** Who can ask for this pipeline: the one met first, or another that wears it, rather one whose target is there. */
+  private wearer(first: RenderObject, pipeline: object): RenderObject | undefined {
+    const { drawn } = this, here = !drawn || (drawn.has(first) && first.pipeline === pipeline)
+    if (here && this.hasFormats(first)) return first
+    let any = here ? first : undefined
+    for (const other of drawn ?? []) if (other.pipeline === pipeline) {
+      if (this.hasFormats(other)) return other
+      any ??= other
+    }
+    return any
+  }
+
+  /** Three would leave these wearers out for good. Thrown away, they are asked for anew when they are next drawn. */
+  private startAnew(material: string, pipeline: object, why: unknown): void {
+    recordEntryWarmIssue('Late shader request failed')
+    console.warn('Late shader request failed', material, why)
+    this.needsConfirmation = true
+    for (const other of [...this.drawn ?? []]) if (other.pipeline === pipeline) try { other.dispose?.() } catch { /* It is asked for anew all the same. */ }
+  }
+
+  /**
    * Ask for one held pipeline, on its own: whatever goes wrong here must never end an entry. Three replaces a render
    * object when another look or graphics level changes its cache key, so the one met first may be gone. Another one may
    * share its pipeline, and three never asks twice for one it has an entry for: then that one asks. Returns false when
    * nobody has it any more. What replaced it has a pipeline of its own, which was held or built when it was drawn.
    */
   private askOne(material: string, first: RenderObject, pipeline: object, side: number | undefined, requests: Promise<unknown>[]): boolean {
-    const { drawn } = this
-    let wearer: RenderObject | undefined = first
-    if (drawn && !(drawn.has(first) && first.pipeline === pipeline)) {
-      wearer = undefined
-      for (const other of drawn) if (other.pipeline === pipeline) { wearer = other; break }
-    }
+    const wearer = this.wearer(first, pipeline)
     if (!wearer) {
       droppedShaders.push(material)
       if (droppedShaders.length > 200) droppedShaders.shift()
       return false
     }
+    if (!this.hasFormats(wearer)) {
+      this.startAnew(material, pipeline, 'its target is gone')
+      return false
+    }
     // Three turns a two-sided transparent material's side for each of its two passes, and the request reads it.
-    const worn = wearer.material as { side?: number }, now = worn.side
+    const worn = wearer.material as { side?: number }, now = worn.side, from = requests.length
     worn.side = side
     try { requestPipeline(this.backend, this.backend.createRenderPipeline, wearer, requests) } catch (error) {
-      recordEntryWarmIssue('Late shader request failed')
-      console.warn('Late shader request failed', material, error)
-      // Three would leave its wearers out for good. Thrown away, they are asked for anew when they are next drawn.
-      this.needsConfirmation = true
-      for (const other of [...drawn ?? []]) if (other.pipeline === pipeline) try { other.dispose?.() } catch { /* It is asked for anew all the same. */ }
+      this.startAnew(material, pipeline, error)
       return false
     } finally { worn.side = now }
+    // Three answers a refused request as if it were built, and only marks the pipeline.
+    for (let i = from; i < requests.length; i++) requests[i] = requests[i].then(answer => {
+      if (this.backend.get?.(pipeline).error) this.startAnew(material, pipeline, 'the device refused it')
+      return answer
+    })
     return true
   }
 

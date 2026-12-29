@@ -292,7 +292,7 @@ Alpine lake shore granite (issue #762, 18 December 2026; reshaped as weathered g
 
 Alpine's mountain goats (issue #820, 25 December 2026; `src/world/creatures/worldFauna/goats.ts`, `mountainGoat.ts`, `goatFleece.ts`) are one band of four bodies that stands in for whichever band is nearest the camera, so a world costs the same to draw with one band or eight. A goat is two draws near, its coat and its eyes, and one draw further off, each one skin over a skeleton of its own with 32 joints. All of them are built behind the entry cover, so a goat walking into view builds nothing. The band of four is 41,240 triangles near, 10,598 at middle distance and 4,224 far in the desktop build, and 17,920, 10,560 and 4,160 in the phone build (counted from the built meshes, 25 December 2026). The near mesh is drawn within 9 m of the camera on desktop and 6 m on a phone, the middle one to 30 m and 18 m, and the far one to 220 m and 130 m, all times `fauna.range`. `fauna.goatsDrawn` draws two of the four at Minimal, three at Low and all from Medium; one that is not drawn makes no sound. Changing a goat setting in play plans the bands afresh on the main thread. Their frame cost has not been measured, on a desktop or on the reference phone.
 
-Animal shaders at entry (#863, #1477). Golden trout, Mire lily pools and tree frogs use the nearest reserved pool or occupied plant, including across a world seam. A nearby landing waits for the shaders. A distant landing can leave them for later. On Alpine the ordinary search for Bigfoot's hollow runs in play. The log and its obstacles wait for the same shaders as the hollow. A direct visit already has a site and prepares it under cover.
+Animal shaders at entry (#863, #1477, #1517). Golden trout, Mire lily pools and tree frogs use the nearest reserved pool or occupied plant, including across a world seam. A nearby landing waits for the shaders. A distant landing can leave them for later. On Alpine the ranked redwood sites rule out distant arrivals before the path search. Nearby visitors get the first visible shape of Bigfoot's home under cover. At a distance, the search and carving wait for the landing to settle. For a distant start, deferred shaders wait until the camera comes within 600 m of the log. The complete distant view goes first. Each closer mesh waits a second after the previous one finishes, and each level appears only when both its parts are ready. The hollow, log, obstacles and clearing appear together, out of sight or beyond drawing range, once their shaders are ready. On Mire the first covered draw requests one folded mantle for both Wafts. Their eyes, hands and ground lights stay in the ordinary warm-up.
 
 Goat trails on Alpine hillsides (issue #820, 25 December 2026; `src/world/terrain/goatTrails/`) are one transparent material on thin ribbons draped on the collider's triangles with a depth offset: no texture, render target or pass of their own, no shadow casting, depth writes off, registered above the water (section 5). The material's pipeline is built at entry by a zero-area warm mesh. Trails are built with the world, and again when a goat, trail or height zone setting changes, from the goats' plan in 96 m chunks and drawn within `terrain.goatTrailReach` (110 m): 59 to 104 lines and 3,724 to 6,844 triangles over the whole of a world, in the twelve worlds counted on 25 December 2026. Each vertex also carries the share of snow the ground is drawn with there and how hard the ground is, worked out once on the main thread when the trails are built (14 to 46 ms on the M5 while it was busy, the map of the shelves included): on snow the same draw shows single hoof marks in place of the worn line, out to 34 m, and on bare granite or a shelf's tread only a faint rubbed streak in broken stretches. Their frame cost has not been measured.
 
@@ -774,6 +774,11 @@ near a hall the cover can wait up to two seconds alongside the existing settle s
 A late reply waits until the hall is out of sight or beyond 60 m and the vehicle is
 clear before the columns and their collision appear together.
 
+The spring refines the near rock before copying it to the collider. Both quality
+profiles share the same floor. Splitting up to 1,100 edges adds up to 2,200 faces.
+The pool, terraces, film and reflected lights share a further 1,300 triangles.
+The pool uses 352 of these. In the Mire, up to 60 reflected lights use two each.
+
 Cave mineral finds (#724, 15 December 2026; `caveFinds.ts`) replace the #662 shard scatter: two to
 five finds a cave (`FINDS_PER_CAVE`), one draw a cave in one shared pipeline (`cave-finds`), built
 with the cave's near detail. The pipeline is warmed with the cave materials through
@@ -1196,6 +1201,14 @@ The method that produced section 1 and 2, and the one a new measurement is compa
   five frames when available. The GPU queue probe measures time until JavaScript observes
   completion. It includes scheduling delays. Players can add `?hitchTrace=1` and export
   the same frame evidence from Settings > Diagnostics.
+- Missed refreshes: for every gap between frames that ends within the window after the reveal,
+  Math.round(gap in ms * 60 / 1000) - 1, never below 0, added up. The gap that crosses the reveal
+  counts whole. Windows: the first second and the first three seconds. Allowed over the version on
+  mira.cc, average of at least two visits each: 2 and 3. Print the number of gaps over 25 ms beside
+  it. Visits through the lobby are counted twice, from the reveal and from the first frame that can
+  be driven, and both must hold. The longest frame passes at 55 ms or less when it misses no more
+  refreshes than the longest frame on mira.cc, or is at most 3 ms longer than it. Where mira.cc itself
+  is over 55 ms, it passes at no more than mira.cc plus 3 ms.
 - **A release** is measured paired against the one before (`ops/RELEASE-PERFORMANCE.md`:
   `tools/perf-baseline.mjs`, AB, BA, AB rounds, medians with the spread) and the table goes in
   the notes under Performance. A single run hours apart on the shared machine reflects its load,

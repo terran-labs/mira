@@ -161,16 +161,16 @@ function* excursion(group: CreatureGroup, index: number, home: CreatureSeat, sta
 /** Check both walks and the entire stop. The others can arrive or leave
  * during the visit. Use their timetables, even for a visitor joining late
  * or a family out of view. A blocked walk tries a shorter visit or waits. */
-function* tripFits(herd: CreatureGroup, neighbours: CreatureGroup, trip: CreatureVisit, timetable: CreatureSeat[]): Generator<void, boolean> {
+function* tripFits(herd: CreatureGroup, neighbours: CreatureGroup | undefined, trip: CreatureVisit, timetable: CreatureSeat[]): Generator<void, boolean> {
   const visitor = herd.members[trip.member].spec
   const a = { ...trip.home }
   const launch = trip.halt?.leg, off = launch ? span(launch) : 0
   const left = off + span(trip.out) + trip.hold, home = left + span(trip.back)
   const reach = (m: MemberSpec) => 1.1 * m.scale * m.species.radius + .06
   const front = .18 * visitor.scale
-  const around = [herd, neighbours]
+  const around = neighbours ? [herd, neighbours] : [herd]
   const departure = trip.start + (trip.delay ?? 0)
-  const stride = herd.members.length + neighbours.members.length
+  const stride = herd.members.length + (neighbours?.members.length ?? 0)
   for (let i = 0; i <= Math.ceil((trip.end - departure) * 10); i++) {
     if (i % 16 === 0) yield
     const elapsed = Math.min(i / 10, trip.end - departure)
@@ -201,6 +201,11 @@ function* tripFits(herd: CreatureGroup, neighbours: CreatureGroup, trip: Creatur
     }
   }
   return true
+}
+
+/** A short turn near home can take the visitor into another member of the same family. */
+export function clearsHerd(herd: CreatureGroup, trip: CreatureVisit): boolean {
+  return drain(tripFits(herd, undefined, trip, []))
 }
 
 /**
