@@ -59,7 +59,7 @@ import { cutCockpit } from './vehicleCutout'
 import { songLight } from '../creatures/seaFauna/songRings'
 import { useWaterLighting, WaterLightingModel, type WaterLightingOptions } from './headlightGlint'
 import {
-  LEAN_SOLAR_VARIANCE, LEAN_UNRES_FAR, LEAN_UNRES_NEAR, leanReflectionNormal, leanSunSpecular,
+  LEAN_SOLAR_VARIANCE, LEAN_UNRES_FAR, LEAN_UNRES_NEAR, LEAN_WAVE_COV_SCALE, leanReflectionNormal, leanSunSpecular,
   rotateWindCov, slopeAaCovariance, waterLeanActive, windFoamStreakCoord,
 } from './leanGlitter'
 import { daylightAt } from '../sky/terminatorNodes'
@@ -784,7 +784,7 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
     return createMobileSeaSurface(variant, {
       hermite, invHermite, waterPath, sightPath, callWaterOpacity, waterNoise3DFn,
       callChopSlot, swellSlotF16, waterBodyLiftedF16,
-      chopLostBase, chopCovLong, chopCovFine, configureWaterBlending, filteredRoughness,
+      chopLostBase, configureWaterBlending, filteredRoughness,
     }, alpineAscentLake, calmLake, still, sunk)
   }
   // Keep separate bindings but identical shader text for the sea and its rivers.
@@ -1614,13 +1614,25 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
   const lakeNormal = calm ? calm.reflectionNormal(upNormal, depth, lakeGust, reflectionRipples.add(capillary)) : upNormal
   const skySlope = (lakeRipples ? upNormal.xz.sub(reflectionRipples.mul(upNormal.y)) : upNormal.xz).sub(capillary.mul(upNormal.y))
   const surfaceNormal = select(faceDirection.greaterThan(0), vec3(skySlope.x, upNormal.y, skySlope.y).normalize(), upNormal)
-  // Phase 1A+1B (#1431): unresolved sub-capillary floor + visible-facet grazing reflection tilt.
+  // Phase 1A+1B (#1431): calibrated Cox-Munk slope covariance + visible-facet grazing reflection tilt.
   // Bypass tilt on calm Alpine lakes so traced shore and SSR silhouettes stay aligned to banks.
   const unresFloor = float(LEAN_UNRES_NEAR).add(smoothstep(30, 500, dist).mul(LEAN_UNRES_FAR))
     .mul(calm ? float(0.25).add(lakeGust.mul(0.75)) : float(0.35).add(seaWindStrength.mul(0.65))).toVar()
-  const waveCov = cov.add(slopeAaCov).add(vec3(unresFloor, unresFloor, 0)).toVar()
+  const waveCov = cov.mul(LEAN_WAVE_COV_SCALE).add(slopeAaCov).add(vec3(unresFloor, unresFloor, 0)).toVar()
   const reflectTiltStrength = calm ? float(0) : detailShare.mul(waterLeanActive).mul(select(faceDirection.greaterThan(0), float(1), float(0)))
   const tiltedNormal = leanReflectionNormal(surfaceNormal, toEye, waveCov, reflectTiltStrength).toVar()
+  // Decouple tilted reflection direction from grazing Fresnel (matching Noniv/web-ocean nV vs nF):
+  // tilting material.normalNode lifts the sky reflection ray cleanly above the horizon, while
+  // fresnelComp restores the exact un-tilted dielectric Fresnel reflectance on indirectSpecular.
+  const fresnelComp = Fn(() => {
+    const nvU = surfaceNormal.dot(toEye).clamp(0.002, 1)
+    const nvT = tiltedNormal.dot(toEye).clamp(0.002, 1)
+    const fu1 = float(1).sub(nvU), fu2 = fu1.mul(fu1)
+    const ft1 = float(1).sub(nvT), ft2 = ft1.mul(ft1)
+    const frU = float(0.04).add(fu2.mul(fu2).mul(fu1).mul(0.96))
+    const frT = float(0.04).add(ft2.mul(ft2).mul(ft1).mul(0.96))
+    return frU.div(max(frT, float(0.04))).clamp(1, 1.85)
+  })()
   // cameraViewMatrix is orthonormal, so the view-space normal needs no further normalization.
   material.normalNode = cameraViewMatrix.mul(vec4(tiltedNormal.mul(faceDirection), 0)).xyz
   const opticalGrazing = clearLook ? clearLook.grazing(grazingHere, upNormal, toEye) : grazingHere
@@ -2032,7 +2044,7 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
     })
     return out
   })()
-  const lightingOptions: WaterLightingOptions = { leanSunSpec, leanActive: waterLeanActive }
+  const lightingOptions: WaterLightingOptions = { leanSunSpec, leanActive: waterLeanActive, fresnelComp: calm ? undefined : fresnelComp }
   useWaterLighting(material, lightingOptions)
   if (calm && glacialGravel) {
     const cosine = lakeNormal.dot(toEye).clamp(0, 1).toVar()

@@ -168,6 +168,21 @@ describe('analytical LEAN sun glitter, reflection tilt, and aged foam streaks (#
     const mobileLead = createLeadWater()
 
     try {
+      // Compare Mobile Sea and Mobile River first on fresh materials so TSL node IDs match 1:1.
+      const mSeaF16 = buildWater(new THREE.Mesh(geo, mobileSea.material), THREE.WGSLNodeBuilder, true)
+      const mRivF16 = buildWater(new THREE.Mesh(geo, mobileRiver.material), THREE.WGSLNodeBuilder, true)
+      const mSeaF32 = buildWater(new THREE.Mesh(geo, mobileSea.material), THREE.WGSLNodeBuilder, false)
+      const mRivF32 = buildWater(new THREE.Mesh(geo, mobileRiver.material), THREE.WGSLNodeBuilder, false)
+      const mSeaGlsl = buildWater(new THREE.Mesh(geo, mobileSea.material), THREE.GLSLNodeBuilder, false)
+      const mRivGlsl = buildWater(new THREE.Mesh(geo, mobileRiver.material), THREE.GLSLNodeBuilder, false)
+      expect(mSeaF16.vertex).toBe(mRivF16.vertex)
+      expect(mSeaF16.fragment).toBe(mRivF16.fragment)
+      expect(mSeaF32.vertex).toBe(mRivF32.vertex)
+      expect(mSeaF32.fragment).toBe(mRivF32.fragment)
+      expect(mSeaGlsl.vertex).toBe(mRivGlsl.vertex)
+      expect(mSeaGlsl.fragment).toBe(mRivGlsl.fragment)
+      expect(mSeaF16.fragment.length, 'Mobile Sea WGSL <= 50 KB').toBeLessThanOrEqual(50_000)
+
       for (const [label, surf] of [['Desktop Sea', desktopSea], ['Desktop Calm', desktopCalm], ['Mobile Sea', mobileSea], ['Mobile Lead', mobileLead]] as const) {
         const mesh = new THREE.Mesh(geo, surf.material)
         const f16 = buildWater(mesh, THREE.WGSLNodeBuilder, true)
@@ -184,21 +199,11 @@ describe('analytical LEAN sun glitter, reflection tilt, and aged foam streaks (#
         if (label !== 'Mobile Lead') {
           expect(f16.fragment, `${label} emits reflection tilt`).toContain('leanReflectTiltF16')
         }
-        if (label === 'Mobile Lead') {
-          expect(f16.fragment.length, 'Mobile Lead WGSL <= 50 KB').toBeLessThanOrEqual(50_000)
+        if (label === 'Mobile Sea' || label === 'Mobile Lead') {
+          expect(f16.fragment.length, `${label} WGSL <= 50 KB`).toBeLessThanOrEqual(50_000)
         }
         console.log(`[lean-1431] ${label}: FS_f16=${f16.fragment.length} B, UBO_V=${uboV}, UBO_F=${uboF}`)
       }
-
-      // Mobile sea and river must keep byte-identical WGSL/GLSL to share one native GPURenderPipeline.
-      const mSeaF16 = buildWater(new THREE.Mesh(geo, mobileSea.material), THREE.WGSLNodeBuilder, true)
-      const mRivF16 = buildWater(new THREE.Mesh(geo, mobileRiver.material), THREE.WGSLNodeBuilder, true)
-      const mSeaGlsl = buildWater(new THREE.Mesh(geo, mobileSea.material), THREE.GLSLNodeBuilder, false)
-      const mRivGlsl = buildWater(new THREE.Mesh(geo, mobileRiver.material), THREE.GLSLNodeBuilder, false)
-      expect(mSeaF16.vertex).toBe(mRivF16.vertex)
-      expect(mSeaF16.fragment).toBe(mRivF16.fragment)
-      expect(mSeaGlsl.vertex).toBe(mRivGlsl.vertex)
-      expect(mSeaGlsl.fragment).toBe(mRivGlsl.fragment)
     } finally {
       geo.dispose()
       desktopSea.material.dispose()

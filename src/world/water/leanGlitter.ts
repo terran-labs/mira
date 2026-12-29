@@ -25,6 +25,19 @@ export const LEAN_SOLAR_VARIANCE = 0.00004
 export const LEAN_AA_MAX = 0.03
 /** Visible-facet grazing reflection tilt scale (matches Noniv/web-ocean ocean.js). */
 export const LEAN_REFLECT_TILT = 0.32
+/**
+ * Calibrates Mira's synthetic visual-boosted wave slope variance (where water.ripple defaults to 2)
+ * to empirical Cox-Munk ocean slope variance (0.004 to 0.024 across moderate wind speeds).
+ */
+export const LEAN_WAVE_COV_SCALE = 0.22
+/**
+ * Bridges Mira's diffuse-calibrated directional sun radiance (1.9 to 4.0) to direct solar glint
+ * radiance (comparable to Noniv/web-ocean's sunIlluminance = 14) with a smooth low-sun horizon lift.
+ */
+export const LEAN_SUN_GAIN = 2.2
+export const LEAN_LOW_SUN_BOOST = 1.75
+/** Along-wind anisotropy of CHOP slope variance (0.71 along wind / 0.29 across wind) for mobile sea. */
+export const LEAN_MOBILE_WIND_ANISO = 0.42
 /** Unresolved sub-capillary slope variance floor (near, far ramp 30 m to 500 m). */
 export const LEAN_UNRES_NEAR = 0.0014
 export const LEAN_UNRES_FAR = 0.0032
@@ -71,9 +84,9 @@ export function rotateWindCov(
 
 const slopeAaCovWgsl = wgslFn(`fn slAa(a:vec2<f32>,b:vec2<f32>)->vec3<f32>{let x=0.5*(a.x*a.x+b.x*b.x);let z=0.5*(a.y*a.y+b.y*b.y);let k=min(1.0,${LEAN_AA_MAX.toFixed(4)}/max(max(x,z),1e-6));return vec3<f32>(x*k,z*k,0.5*(a.x*a.y+b.x*b.y)*k);}`)
 
-const leanWaveCovWgsl = wgslFn(`fn lCov(c:vec3<f32>,a:vec3<f32>,d:f32,w:f32)->vec3<f32>{let u=(${LEAN_UNRES_NEAR.toFixed(4)}+${LEAN_UNRES_FAR.toFixed(4)}*smoothstep(30.0,500.0,d))*w;return c+a+vec3<f32>(u,u,0.0);}`)
+const leanWaveCovWgsl = wgslFn(`fn lCov(c:vec3<f32>,a:vec3<f32>,d:f32,w:f32)->vec3<f32>{let u=(${LEAN_UNRES_NEAR.toFixed(4)}+${LEAN_UNRES_FAR.toFixed(4)}*smoothstep(30.0,500.0,d))*w;return c*${LEAN_WAVE_COV_SCALE.toFixed(4)}+a+vec3<f32>(u,u,0.0);}`)
 
-/** Combine accumulated wave covariance, screen-space AA covariance, and distance capillary floor. */
+/** Combine scaled wave covariance, screen-space AA covariance, and distance capillary floor. */
 export function leanWaveCovariance(
   cov: THREE.Node<'vec3'>,
   aaCov: THREE.Node<'vec3'>,
@@ -86,7 +99,7 @@ export function leanWaveCovariance(
       return leanWaveCovWgsl({ c: cov, a: aaCov, d: dist, w: weight })
     }
     const u = float(LEAN_UNRES_NEAR).add(smoothstep(30, 500, dist).mul(LEAN_UNRES_FAR)).mul(weight).toConst()
-    return cov.add(aaCov).add(vec3(u, u, 0))
+    return cov.mul(LEAN_WAVE_COV_SCALE).add(aaCov).add(vec3(u, u, 0))
   })() as unknown as THREE.Node<'vec3'>
 }
 
@@ -144,7 +157,7 @@ export function slopeAaCovariance(sx: THREE.Node<'float'>, sz: THREE.Node<'float
  * NDF Jacobian, and Smith lambda in f32 so calm lakes (det ~ 1e-8) never flush to zero in f16 FTZ,
  * while evaluating Fresnel and final radiance scaling in f16.
  */
-const leanSunSpecF16 = wgslFn(`fn leanSunSpecF16(v:vec3<f32>,l:vec3<f32>,s:vec2<f32>,c:vec3<f32>,sc:vec3<f32>,m:f32,sm:f32,im:f32,cp:f32)->vec3<f32>{if(l.y<=0.001||m<=0.0001){return vec3<f32>(0.0);}let r=l+v+vec3<f32>(0.0,1e-4,0.0);let H=r*inverseSqrt(max(dot(r,r),1e-12));if(H.y<=0.002){return vec3<f32>(0.0);}let d=vec2<f32>(-H.x,-H.z)/max(H.y,0.002)-s;let x=max(c.x,1e-5);let z=max(c.y,1e-5);let mo=sqrt(x*z)*0.98;let q=clamp(c.z,-mo,mo);let dt=max(x*z-q*q,1e-10);let e=(d.x*d.x*z-2.0*d.x*d.y*q+d.y*d.y*x)/dt;if(e>24.0){return vec3<f32>(0.0);}let h2=H.y*H.y;let Dm=exp(-0.5*e)/(6.2831853*sqrt(dt)*max(h2*h2,1e-6));var lm:f32=1.0;for(var k:u32=0u;k<2u;k++){let u=select(l,v,k==0u);let w=u.x*u.x+u.z*u.z;var g=0.5*(x+z);if(w>1e-6){let i=inverseSqrt(w);let ax=u.x*i;let az=u.z*i;g=max(ax*ax*x+az*az*z+2.0*ax*az*q,1e-7);}let a=max(u.y,0.002)*inverseSqrt(max(2.0*g,1e-7));if(a<1.6){lm+=(1.0-1.259*a+0.396*a*a)/max(3.535*a+2.181*a*a,1e-5);}}let f1=1.0h-f16(max(dot(v,H),0.0));let f2=f1*f1;let Fh=0.02h+0.98h*f2*f2*f1;let gn=min(f32(Fh)*Dm/(lm*4.0*max(v.y,0.02))*m*sm,cp)*im;return vec3<f32>(vec3<f16>(sc)*f16(gn));}`)
+const leanSunSpecF16 = wgslFn(`fn leanSunSpecF16(v:vec3<f32>,l:vec3<f32>,s:vec2<f32>,c:vec3<f32>,sc:vec3<f32>,m:f32,sm:f32,im:f32,cp:f32)->vec3<f32>{if(l.y<=0.001||m<=0.0001){return vec3<f32>(0.0);}let r=l+v+vec3<f32>(0.0,1e-4,0.0);let H=r*inverseSqrt(max(dot(r,r),1e-12));if(H.y<=0.002){return vec3<f32>(0.0);}let d=vec2<f32>(-H.x,-H.z)/max(H.y,0.002)-s;let x=max(c.x,1e-5);let z=max(c.y,1e-5);let mo=sqrt(x*z)*0.98;let q=clamp(c.z,-mo,mo);let dt=max(x*z-q*q,1e-10);let e=(d.x*d.x*z-2.0*d.x*d.y*q+d.y*d.y*x)/dt;if(e>24.0){return vec3<f32>(0.0);}let h2=H.y*H.y;let Dm=exp(-0.5*e)/(6.2831853*sqrt(dt)*max(h2*h2,1e-6));var lm:f32=1.0;for(var k:u32=0u;k<2u;k++){let u=select(l,v,k==0u);let w=u.x*u.x+u.z*u.z;var g=0.5*(x+z);if(w>1e-6){let i=inverseSqrt(w);let ax=u.x*i;let az=u.z*i;g=max(ax*ax*x+az*az*z+2.0*ax*az*q,1e-7);}let a=max(u.y,0.002)*inverseSqrt(max(2.0*g,1e-7));if(a<1.6){lm+=(1.0-1.259*a+0.396*a*a)/max(3.535*a+2.181*a*a,1e-5);}}let f1=1.0h-f16(max(dot(v,H),0.0));let f2=f1*f1;let Fh=0.02h+0.98h*f2*f2*f1;let lb=${LEAN_SUN_GAIN.toFixed(3)}*mix(1.0,${LEAN_LOW_SUN_BOOST.toFixed(3)},smoothstep(0.48,0.08,l.y));let gn=min(f32(Fh)*Dm/(lm*4.0*max(v.y,0.02))*m*lb*sm,cp)*im;return vec3<f32>(vec3<f16>(sc)*f16(gn));}`)
 
 const smithLambdaTsl = (dir: N, cxx: N, czz: N, cxz: N): THREE.Node<'float'> => Fn(() => {
   const out = float(0).toVar()
@@ -187,7 +200,8 @@ const leanSunSpecTsl = Fn(([viewDir, sunDir, slope, cov, sunCol, mask, sunMax, i
         const f1 = float(1).sub(max(dot(viewDir, H), float(0))).toConst()
         const f2 = f1.mul(f1).toConst()
         const Fh = float(0.02).add(f2.mul(f2).mul(f1).mul(0.98)).toConst()
-        const raw = Fh.mul(Dm).mul(G).div(max(viewDir.y, float(0.02)).mul(4)).mul(mask)
+        const lowBoost = mix(float(1), float(LEAN_LOW_SUN_BOOST), smoothstep(0.48, 0.08, sunDir.y)).mul(LEAN_SUN_GAIN)
+        const raw = Fh.mul(Dm).mul(G).div(max(viewDir.y, float(0.02)).mul(4)).mul(mask).mul(lowBoost)
         const gain = min(raw.mul(sunMax), cap).mul(invSunMax)
         out.assign(sunCol.mul(gain))
       })
@@ -238,7 +252,31 @@ export function leanSunSpecular(p: LeanSunSpecInputs): THREE.Node<'vec3'> {
 const leanReflectTiltF16 = wgslFn(`fn leanReflectTiltF16(n:vec3<f32>,v:vec3<f32>,c:vec3<f32>,s:f32)->vec3<f32>{if(s<=0.001){return n;}let h=v.x*v.x+v.z*v.z;if(h<=1e-6){return n;}let i=inverseSqrt(h);let x=v.x*i;let z=v.z*i;let g=sqrt(max(x*x*max(c.x,1e-5)+z*z*max(c.y,1e-5)+2.0*x*z*c.z,1e-6));let t=${LEAN_REFLECT_TILT.toFixed(4)}*g*(1.0-smoothstep(0.0,2.5,max(v.y,0.002)/(1.41421356*g)))*s;return normalize(n+vec3<f32>(x*t,0.0,z*t));}`)
 
 /** Shared WGSL LEAN sun-glitter body snippet reused by both leanSunSpecF16 and mobileSeaSunF16. */
-export const LEAN_SUN_WGSL_BODY = `let r=l+v+vec3<f32>(0.0,1e-4,0.0);let H=r*inverseSqrt(max(dot(r,r),1e-12));if(H.y>0.002){let d=vec2<f32>(-H.x,-H.z)/max(H.y,0.002)-s;let x=max(c.x,1e-5);let z=max(c.y,1e-5);let mo=sqrt(x*z)*0.98;let q=clamp(c.z,-mo,mo);let dt=max(x*z-q*q,1e-10);let e=(d.x*d.x*z-2.0*d.x*d.y*q+d.y*d.y*x)/dt;if(e<=24.0){let h2=H.y*H.y;let Dm=exp(-0.5*e)/(6.2831853*sqrt(dt)*max(h2*h2,1e-6));var lm:f32=1.0;for(var k:u32=0u;k<2u;k++){let u=select(l,v,k==0u);let w=u.x*u.x+u.z*u.z;var g=0.5*(x+z);if(w>1e-6){let i=inverseSqrt(w);let ax=u.x*i;let az=u.z*i;g=max(ax*ax*x+az*az*z+2.0*ax*az*q,1e-7);}let a=max(u.y,0.002)*inverseSqrt(max(2.0*g,1e-7));if(a<1.6){lm+=(1.0-1.259*a+0.396*a*a)/max(3.535*a+2.181*a*a,1e-5);}}let f1=1.0h-f16(max(dot(v,H),0.0));let f2=f1*f1;let Fh=0.02h+0.98h*f2*f2*f1;let gn=min(f32(Fh)*Dm/(lm*4.0*max(v.y,0.02))*m*sm,cp)*im;o+=vec3<f16>(sc)*f16(gn);}}`
+export const LEAN_SUN_WGSL_BODY = `let r=l+v+vec3<f32>(0.0,1e-4,0.0);let H=r*inverseSqrt(max(dot(r,r),1e-12));if(H.y>0.002){let d=vec2<f32>(-H.x,-H.z)/max(H.y,0.002)-s;let x=max(c.x,1e-5);let z=max(c.y,1e-5);let mo=sqrt(x*z)*0.98;let q=clamp(c.z,-mo,mo);let dt=max(x*z-q*q,1e-10);let e=(d.x*d.x*z-2.0*d.x*d.y*q+d.y*d.y*x)/dt;if(e<=24.0){let h2=H.y*H.y;let Dm=exp(-0.5*e)/(6.2831853*sqrt(dt)*max(h2*h2,1e-6));var lm:f32=1.0;for(var k:u32=0u;k<2u;k++){let u=select(l,v,k==0u);let w=u.x*u.x+u.z*u.z;var g=0.5*(x+z);if(w>1e-6){let i=inverseSqrt(w);let ax=u.x*i;let az=u.z*i;g=max(ax*ax*x+az*az*z+2.0*ax*az*q,1e-7);}let a=max(u.y,0.002)*inverseSqrt(max(2.0*g,1e-7));if(a<1.6){lm+=(1.0-1.259*a+0.396*a*a)/max(3.535*a+2.181*a*a,1e-5);}}let f1=1.0h-f16(max(dot(v,H),0.0));let f2=f1*f1;let Fh=0.02h+0.98h*f2*f2*f1;let lb=${LEAN_SUN_GAIN.toFixed(3)}*mix(1.0,${LEAN_LOW_SUN_BOOST.toFixed(3)},smoothstep(0.48,0.08,l.y));let gn=min(f32(Fh)*Dm/(lm*4.0*max(v.y,0.02))*m*lb*sm,cp)*im;o+=vec3<f16>(sc)*f16(gn);}}`
+
+/** Compact mobile grazing reflection tilt taking scalar lost variance + wind direction directly. */
+const mobileReflectTiltF16 = wgslFn(`fn leanReflectTiltF16(n:vec3<f32>,v:vec3<f32>,lo:f32,wd:vec2<f32>,an:f32,s:f32)->vec3<f32>{if(s<=0.001){return n;}let h=v.x*v.x+v.z*v.z;if(h<=1e-6){return n;}let i=inverseSqrt(h);let x=v.x*i;let z=v.z*i;let cl=lo*${LEAN_WAVE_COV_SCALE.toFixed(4)}+${LEAN_UNRES_NEAR.toFixed(4)};let da=cl*an;let va=cl*0.5-da*0.5;let g=sqrt(max(va+da*pow(x*wd.x+z*wd.y,2.0),1e-6));let t=${LEAN_REFLECT_TILT.toFixed(4)}*g*(1.0-smoothstep(0.0,2.5,max(v.y,0.002)/(1.41421356*g)))*s;return normalize(n+vec3<f32>(x*t,0.0,z*t));}`)
+
+export function leanMobileReflectionNormal(
+  normal: THREE.Node<'vec3'>,
+  viewDir: THREE.Node<'vec3'>,
+  lost: THREE.Node<'float'>,
+  windDir: THREE.Node<'vec2'>,
+  aniso: THREE.Node<'float'>,
+  strength: THREE.Node<'float'>,
+): THREE.Node<'vec3'> {
+  return Fn((_: unknown[], builder: N) => {
+    if (useShaderF16(builder)) {
+      enableF16(builder)
+      return mobileReflectTiltF16({ n: normal, v: viewDir, lo: lost, wd: windDir, an: aniso, s: strength })
+    }
+    const cl = lost.mul(LEAN_WAVE_COV_SCALE).add(LEAN_UNRES_NEAR).toConst()
+    const da = cl.mul(aniso).toConst()
+    const va = cl.mul(0.5).sub(da.mul(0.5)).toConst()
+    const c = vec3(va.add(da.mul(windDir.x).mul(windDir.x)), va.add(da.mul(windDir.y).mul(windDir.y)), da.mul(windDir.x).mul(windDir.y))
+    return leanReflectTiltTsl(normal, viewDir, c, strength)
+  })() as unknown as THREE.Node<'vec3'>
+}
 
 const leanReflectTiltTsl = Fn(([normal, viewDir, cov, strength]: [N, N, N, N]) => {
   const out = vec3(normal).toVar()
@@ -367,7 +405,10 @@ export function leanSunSpecularCpu(
   const vh = Math.max(viewDir[0] * hx + viewDir[1] * hy + viewDir[2] * hz, 0)
   const f1 = 1 - vh
   const Fh = 0.02 + 0.98 * f1 * f1 * f1 * f1 * f1
-  const raw = Fh * Dm * G / (4 * Math.max(viewDir[1], 0.02)) * mask
+  const lt = Math.max(0, Math.min(1, (0.48 - sunDir[1]) / (0.48 - 0.08)))
+  const ls = lt * lt * (3 - 2 * lt)
+  const lowBoost = LEAN_SUN_GAIN * (1 + (LEAN_LOW_SUN_BOOST - 1) * ls)
+  const raw = Fh * Dm * G / (4 * Math.max(viewDir[1], 0.02)) * mask * lowBoost
   const sMax = Math.max(sunMax, 1e-4)
   return Math.min(raw * sMax, cap) / sMax
 }

@@ -31,6 +31,12 @@ export interface WaterLightingOptions {
   leanSunSpec?: THREE.Node<'vec3'>
   /** Runtime switch uniform (1 = LEAN active, 0 = legacy GGX + sunPath fallback). */
   leanActive?: THREE.Node<'float'>
+  /**
+   * Un-tilted surface normal, tilted reflection normal, and unit view direction in world space.
+   * Restores un-tilted grazing Fresnel on `indirectSpecular` after EnvironmentNode samples the sky
+   * along the tilted visible-facet reflection direction (matching Noniv/web-ocean's decoupled nV/nF).
+   */
+  fresnelComp?: THREE.Node<'float'>
 }
 
 const sharedGlint = uniform(waterHeadlightGlint.value).setGroup(renderGroup).onRenderUpdate(() => waterHeadlightGlint.value)
@@ -39,11 +45,23 @@ const sharedGlint = uniform(waterHeadlightGlint.value).setGroup(renderGroup).onR
 export class WaterLightingModel extends THREE.PhysicalLightingModel {
   private readonly leanSunSpec?: THREE.Node<'vec3'>
   private readonly leanActive?: THREE.Node<'float'>
+  private readonly fresnelComp?: THREE.Node<'float'>
 
   constructor(options?: WaterLightingOptions) {
     super()
     this.leanSunSpec = options?.leanSunSpec
     this.leanActive = options?.leanActive
+    this.fresnelComp = options?.fresnelComp
+  }
+
+  override indirect(builder: THREE.NodeBuilder): void {
+    super.indirect(builder)
+    if (this.fresnelComp && this.leanActive) {
+      const { indirectSpecular } = (builder.context as { reflectedLight: { indirectSpecular: DirectInput } }).reflectedLight
+      If(this.leanActive.greaterThan(0.5).and(faceDirection.greaterThan(0)), () => {
+        indirectSpecular.mulAssign(this.fresnelComp!)
+      })
+    }
   }
 
   override direct(input: DirectInput, builder: THREE.NodeBuilder): void {
