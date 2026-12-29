@@ -15,6 +15,8 @@ export const MARS_SITE_LIMIT = 14
 export const MARS_SKIRT = -0.26
 
 export function* layMarsSites(data: TerrainData, sampler: HeightSampler): Generator<SliceStep, TerrainOutcropping[]> {
+  // Keep the original sites the colony road was routed around.
+  if (data.riftTraffic) return data.riftTraffic.rocks
   const sites: TerrainOutcropping[] = []
   // Includes space bases, monuments, architecture, arches, insets and pads.
   const occupied = structuralOccupancy(data)

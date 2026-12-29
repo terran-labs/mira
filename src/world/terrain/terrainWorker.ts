@@ -15,6 +15,7 @@ import { paintPlanetMap } from '../planetMap'
 import { generateTerrain } from './generate'
 import { sealSeam } from './sampler'
 import { riftLanding } from './riftLanding'
+import { planTraffic } from '../riftTraffic/plan'
 import type { TerrainSettings } from './settings'
 import { buildRtinChunks } from './rtin/rtinMesh'
 import { type RtinRequest, rtinTransfers } from './rtin/rtinWorkerClient'
@@ -100,6 +101,12 @@ scope.onmessage = event => {
       const started = performance.now()
       data.riftStart = riftLanding(data, event.data.arrivalSea)
       data.timings.riftLanding = performance.now() - started
+      if (data.riftStart) {
+        working('traffic')
+        const began = performance.now()
+        data.riftTraffic = planTraffic(data, event.data.arrivalSea)
+        data.timings.riftTraffic = performance.now() - began
+      }
     }
     const ms = performance.now() - start
     // The far chunks in the same job, before the heights are transferred away: the world arrives with

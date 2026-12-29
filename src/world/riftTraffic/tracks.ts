@@ -1,0 +1,118 @@
+import { NodeHeap } from '../../bots/nav/heap'
+import { wrapCoord, wrapDelta, wrapDistance } from '../../../shared/wrap'
+import type { HeightSampler } from '../terrain/sampler'
+
+export interface Point { x: number; z: number }
+export const distance = (a: Point, b: Point) => Math.hypot(b.x-a.x, b.z-a.z)
+export const offset = (p: Point, dx: number, dz: number, forward: number, side: number) =>
+  ({ x:p.x + forward*dx - side*dz, z:p.z + forward*dz + side*dx })
+
+/** Search the periodic grid in metres. The heap and tie breaks are shared
+ * with bot navigation. Both halves depart the same point near the canyon. */
+export function routes(ground: HeightSampler, start: Point, town: Point, port: Point,
+  clear: (x: number, z: number, r: number) => boolean) {
+  const {size} = ground.data
+  const heap = new NodeHeap()
+  function path(to: Point, step: number, margin: number, used: Set<number>) {
+    const n = Math.round(size / step), half = size / 2
+    const index = (x: number, z: number) => ((z+n)%n)*n + (x+n)%n
+    const key = (p: Point) => index(Math.round((p.x+half)/step), Math.round((p.z+half)/step))
+    const first = key(start), last = key(to)
+    const prev = new Int32Array(n*n).fill(-1)
+    const cost = new Int32Array(n*n).fill(2147483647)
+    const closed = new Uint8Array(n*n)
+    const xAt = (i: number) => i%n*step-half
+    const zAt = (i: number) => Math.floor(i/n)*step-half
+    const yAt = (i: number) => Math.round(ground.heightAt(xAt(i),zAt(i))*100)
+    heap.clear()
+    heap.push(first,0)
+    cost[first] = 0
+    while (heap.size) {
+      const k = heap.pop()
+      if (closed[k]) continue
+      closed[k] = 1
+      if (k === last) {
+        const points: Point[] = []
+        for (let t=k; t!==-1; t=prev[t]) {
+          points.push({ x:xAt(t),z:zAt(t) })
+          for (let v=-1;v<=1;v++) for(let u=-1;u<=1;u++) used.add(index(t%n+u, Math.floor(t/n)+v))
+        }
+        return points.reverse()
+      }
+      const y = yAt(k)
+      for (let j=-1; j<=1; j++) for (let i=-1; i<=1; i++) {
+        const b = index(k%n+i, Math.floor(k/n)+j)
+        if (closed[b]) continue
+        const run = (i*j ? 141 : 100)*step
+        const rise = Math.abs(yAt(b)-y)
+        if (rise > run*.48) continue
+        const next = cost[k] + run + rise*2 + Math.max(0,rise*5-run)*6 + (used.has(b)?run*7:0)
+        if (next >= cost[b]) continue
+        const x=xAt(b), z=zAt(b)
+        if (!clear(x,z,margin)) { closed[b]=1; continue }
+        if (!clear(x-i*step/2,z-j*step/2,margin)) continue
+        cost[b]=next
+        prev[b]=k
+        heap.push(b,next+Math.round(110*wrapDistance(x,z,to.x,to.z,size)))
+      }
+    }
+  }
+  for (const [step,margin] of [[8,12],[8,8],[4,6]]) {
+    const used = new Set<number>()
+    const a = path(town,step,margin,used)
+    if (!a) continue
+    const b = path(port,step,margin,used)
+    if (!b) continue
+    const line = a.reverse().concat(b.slice(1))
+    // Lift the path into a single image so bends at the seam stay local.
+    for (let i=1;i<line.length;i++) {
+      const p=line[i-1], q=line[i]
+      q.x=p.x+wrapDelta(p.x,q.x,size)
+      q.z=p.z+wrapDelta(p.z,q.z,size)
+    }
+    return smooth(line, step===4 ? 12 : 4)
+  }
+}
+
+function smooth(line: Point[], passes: number) {
+  for (let j=0;j<passes;j++) {
+    line = line.map((p,i) => {
+      const a=line[i-1],b=line[i+1]
+      if (!a||!b) return p
+      return {x:(a.x+2*p.x+b.x)/4, z:(a.z+2*p.z+b.z)/4}
+    })
+  }
+  return line
+}
+
+/** Widen a pair of lanes into a turning circle inside town and a longer
+ * solar field circuit behind the port. Each truck drives the whole line. */
+export function circuit(line: Point[]) {
+  const forward: Point[]=[], back: Point[]=[]
+  const lane=3.6
+  for(let i=0;i<line.length;i++) {
+    const a=line[Math.max(0,i-2)], b=line[Math.min(line.length-1,i+2)]
+    const d=distance(a,b)
+    if (d<.01) continue
+    const dx=(b.x-a.x)/d,dz=(b.z-a.z)/d
+    forward.push(offset(line[i],dx,dz,0,lane))
+    back.push(offset(line[i],dx,dz,0,-lane))
+  }
+  const loop = (p: Point,from: Point, length: number) => {
+    const d=distance(from,p), dx=(p.x-from.x)/d, dz=(p.z-from.z)/d
+    const points:Point[]=[]
+    for (let i=1;i<40;i++) {
+      const t=i*Math.PI/40
+      points.push(offset(p,dx,dz,length*Math.sin(t), Math.cos(t)*(lane+length*.7*Math.sin(t)**2)))
+    }
+    return points
+  }
+  const end=line.length-1
+  const solar=loop(line[end],line[end-3],58), town=loop(line[0],line[3],34)
+  return { points:[...forward,...solar,...back.reverse(),...town], port:forward.length+19, town:2*forward.length+58,
+    solar:solar[19] }
+}
+
+export function canonical(p: Point,size:number) {
+  return { x:wrapCoord(p.x,size),z:wrapCoord(p.z,size) }
+}

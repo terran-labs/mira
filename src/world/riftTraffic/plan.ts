@@ -1,0 +1,113 @@
+import { wrapCoord, wrapDistance } from '../../../shared/wrap'
+import { drain } from '../../core/sliced'
+import { nearCavern } from '../terrain/caves/cavernLayout'
+import type { TerrainData } from '../terrain/generate'
+import { lavaSurfaceAt } from '../terrain/lava'
+import { layMarsSites } from '../terrain/marsSites'
+import { flattenRoads, MAX_GRADE, ROAD_WIDTH, type Road, type RoadPoint } from '../terrain/roads'
+import { HeightSampler, sealSeam } from '../terrain/sampler'
+import { structuralOccupancy } from '../terrain/sceneryOccupancy'
+import { hasMarsOceans } from '../terrain/settings'
+import type { TerrainOutcropping } from '../terrain/TerrainOutcroppings'
+import { destinations } from './sites'
+import { canonical, circuit, distance, offset, routes, type Point } from './tracks'
+
+export interface TrafficPlan {
+  town: Point
+  port: Point
+  solar: Point
+  points: Point[]
+  portStop: number
+  townStop: number
+  rocks: TerrainOutcropping[]
+}
+
+// Split only the drawing and grading at the seam. Each end continues
+// outside the tile for the road shoulder. Never join across the map.
+function roadPieces(points: RoadPoint[], size: number) {
+  const roads: Road[] = []
+  for (const u of [-size,0,size]) for (const v of [-size,0,size]) {
+    let road: Road | undefined
+    const reach = size/2 + 32
+    for (let i=0; i<points.length; i++) {
+      const {x,y,z}=points[i]
+      if (Math.abs(x+u)>reach || Math.abs(z+v)>reach) { road=undefined; continue }
+      if (!road) {
+        road={kind:'plain',closed:false,width:ROAD_WIDTH,points:[],fords:[]}
+        roads.push(road)
+      }
+      road.points.push({x:x+u,y,z:z+v})
+    }
+  }
+  return roads.filter(r=>r.points.length>1)
+}
+
+function grade(data: TerrainData, ground: HeightSampler, path: Point[], protect: (x:number,z:number)=>boolean) {
+  const points=path.map(p=>({...p,y:ground.heightAt(p.x,p.z)}))
+  // The tallest lower bound and lowest upper bound from either direction
+  // have the same grade limit. Their mean splits a hill into cut and fill.
+  const lo=points.map(p=>p.y),hi=lo.slice()
+  function trim(i:number,j:number) {
+    const limit=distance(points[i],points[j])*MAX_GRADE
+    lo[i]=Math.max(lo[i],lo[j]-limit)
+    hi[i]=Math.min(hi[i],hi[j]+limit)
+  }
+  for(let pass=0;pass<2;pass++){
+    for(let i=0;i<points.length;i++)trim(i,(i+points.length-1)%points.length)
+    for(let i=points.length-1;i>=0;i--)trim(i,(i+1)%points.length)
+  }
+  for(let i=0;i<points.length;i++) points[i].y=(lo[i]+hi[i])/2
+  points.push(points[0])
+  const roads=roadPieces(points,data.size)
+  // flattenRoads owns the distance buffer. Give it only the new tracks,
+  // otherwise every previous road without a new target is lowered to zero.
+  const heights=data.heights.slice(), roadDist=new Float32Array(heights.length).fill(64)
+  flattenRoads({...data,heights,roadDist},roads)
+  for(let i=0;i<heights.length;i++) {
+    if(roadDist[i]>=64) continue
+    const x=i%data.resolution*data.cell-data.size/2, z=Math.floor(i/data.resolution)*data.cell-data.size/2
+    if(protect(x,z)) continue
+    const weight=Math.min(1,Math.max(0,(data.roadDist[i]-6)/10))
+    const change=heights[i]-data.heights[i]
+    data.heights[i]+=Math.max(-10,Math.min(10,change))*weight
+    data.roadDist[i]=Math.min(data.roadDist[i],roadDist[i])
+  }
+  data.roads.push(...roads)
+  sealSeam(data)
+}
+
+/** Run only in the terrain worker after the arrival, cave roofs and pads
+ * are final. All clients use the same sites regardless of the room hour. */
+export function planTraffic(data: TerrainData, sea: number): TrafficPlan | undefined {
+  const start=data.riftStart
+  if (!start || !hasMarsOceans(data.settings) || data.shaped || data.built?.length) return
+  const { size }=data, ground=new HeightSampler(data)
+  const busy=structuralOccupancy(data)
+  const rocks=(data.settings.marsButtes??1)>0 ? drain(layMarsSites(data,ground)) : []
+  for(const r of [...rocks,...data.marsRocks??[]]) busy.register({x:r.x,z:r.z,radius:r.radius,clearance:0,category:'stone'})
+  const blocked=(x:number,z:number,r:number,site=false)=>{
+    x=wrapCoord(x,size); z=wrapCoord(z,size)
+    return busy.overlaps(x,z,r,0,site) || nearCavern(data,x,z,r) ||
+      ground.heightAt(x,z)<lavaSurfaceAt(data.lava,x,z,sea)+(site?5:1)
+  }
+  const targets=destinations(data,ground,start,(x,z,r)=>blocked(x,z,r,true))
+  if(!targets)return
+  const seats=[start,...start.beside]
+  function occupied(x:number,z:number,r:number) {
+    if(wrapDistance(x,z,start!.x,start!.z,size)>96) return false
+    return seats.some(p=>wrapDistance(x,z,p.x,p.z,size)<r)
+  }
+  const clear=(x:number,z:number,r:number)=>!occupied(x,z,15)&&!blocked(x,z,r)
+  // Leave room for simultaneous arrivals. The road passes the group
+  // beyond its seats, never between two of them.
+  const dx=-Math.sin(start.heading),dz=-Math.cos(start.heading)
+  for (const ahead of [56,72,40,-48]) {
+    const meet=canonical(offset(start,dx,dz,ahead,0),size)
+    if (!clear(meet.x,meet.z,8)) continue
+    const line=routes(ground,meet,targets.town,targets.port,clear)
+    if (!line) continue
+    const route=circuit(line)
+    grade(data,ground,route.points,(x,z)=>occupied(x,z,10)||blocked(x,z,3))
+    return {...targets,solar:canonical(route.solar,size),points:route.points,portStop:route.port,townStop:route.town,rocks}
+  }
+}
