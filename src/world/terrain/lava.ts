@@ -35,6 +35,7 @@ import {
 } from './generate'
 import { perlin, rng, smoothstep, subSeed } from './noise'
 import { KIND_ALPINE, KIND_VOLCANIC, LOOK_ALPINE } from './settings'
+import { LOOK_GLACIAL } from './glacialFields'
 import { isHotSpringExposed, resolveBiomeContext } from '../biomeCanon'
 import { ALPINE_VALLEY_SEED } from './alpineValley'
 import { canyonOffset } from './massifCanyon'
@@ -888,6 +889,7 @@ function carveRiverChannelV2(
   // Volcanic lava chutes incise into steep flanks and build natural containment levees (#1319).
   const volcanicBanks = data.settings.kind === KIND_VOLCANIC
   const steepBanks = alpineBanks || volcanicBanks
+  const snowBanks = !volcanicBanks && data.settings.look === LOOK_GLACIAL
   const bankCrestOuter = wetHalf + Math.max(5.5, cell * 1.45)
   const maxReach = bankCrestOuter + 28
   const bankSeed = subSeed(data.seed, 91)
@@ -981,17 +983,27 @@ function carveRiverChannelV2(
     // Leave room for the crossfall between the sampled bed and the two banks.
     const incision = steepBanks ? steepExtra * (volcanicBanks ? 0.75 : 0.65) * roadProtect : 0
     const bedTarget = surface - floor - steepExtra - incision + CHANNEL_DEPTH * out * out
+    // A bed cut and a crest less than a metre apart leave an entire four metre
+    // grid cell on one side or the other. Give the ice a continuous crossing
+    // instead. Use the same grade for cutting and filling, including the flare
+    // at the mouth. Leave the floor under falls and road crossings alone.
+    const margin = d - localWetHalf
+    const grade = RIVER_LAVA_DEPTH / wetHalf
+    const snow = snowBanks ? (1 - onRoad) * (1 - smoothstep(0, 0.45, slope)) : 0
+    const graded = surface + grade * margin
     if (d <= localWetHalf + 0.65) {
       let cutTarget = surface <= 0 ? Math.min(bedTarget, h[i]) : bedTarget
+      if (snow) cutTarget += (Math.max(bedTarget, graded) - cutTarget) * snow
       // A ford on a road carriageway stays shallow (never trenching deeper than FORD_DEPTH).
       if (onRoad > 0.2) cutTarget = Math.max(cutTarget, h[i] - FORD_DEPTH * onRoad)
       if (cutTarget < h[i]) {
         const wBed = fording ? 1 : roadProtect
         h[i] += (cutTarget - h[i]) * wBed
       }
-    } else if (h[i] > surface + 1.6) {
+    } else if (h[i] > surface + 1.6 || (snow && h[i] > graded)) {
       // Natural ~30 deg V-canyon slope when breaching a hillside saddle.
-      const canyonTarget = surface + 0.25 + (d - localWetHalf) * 0.58
+      let canyonTarget = surface + 0.25 + margin * 0.58
+      if (snow) canyonTarget += (graded - canyonTarget) * snow * (1 - smoothstep(cell, cell * 2, margin))
       if (canyonTarget < h[i]) {
         const wCut = roadProtect * (1 - smoothstep(localCrestOuter, maxReach, d))
         h[i] += (canyonTarget - h[i]) * wCut
@@ -1031,7 +1043,8 @@ function carveRiverChannelV2(
     if (containMask <= 0) { finishSeam(); continue }
 
     const bankNoise = 0.5 + 0.5 * perlin(vx * 0.045, vz * 0.045, bankSeed)
-    const bankCrest = surface + 1.2 + 0.35 * bankNoise
+    let bankCrest = surface + 1.2 + 0.35 * bankNoise
+    if (snow) bankCrest += (Math.min(graded, bankCrest) - bankCrest) * snow
     const deficit = steepBanks ? Math.min(2 * cell, bankCrest - h[i]) : bankCrest - h[i]
     if (deficit <= 0) { finishSeam(); continue }
 
