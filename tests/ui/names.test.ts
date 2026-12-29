@@ -20,12 +20,11 @@ describe('generated names', () => {
     }
   })
   // An unkind accidental word on a stranger's name plate is a bug a player would report.
-  // These two walk the whole name space: at load 25 to 40 (18 Nov) they took 6 s against a 5 s default.
   it('never spells a blocked word', () => {
     const hits: string[] = []
     for (let i = 0; i < 30000; i++) for (const kind of ['player', 'bot', 'world'] as const) { const name = generateName(`b:${i}`, kind); if (isBlockedName(name)) hits.push(name) }
     expect(hits).toEqual([])
-  }, 20000)
+  })
   it('the blocklist catches words hidden across a space and in any case', () => {
     expect(isBlockedName('Kil Lantern')).toBe(true)
     expect(isBlockedName('SHOTwick')).toBe(true)
@@ -38,5 +37,5 @@ describe('generated names', () => {
     for (let i = 0; i < 50000; i++) { people.add(generateName(`d:${i}`, 'player')); bots.add(generateName(`d:${i}`, 'bot')) }
     expect(people.size).toBeGreaterThan(25000)
     expect(bots.size).toBeGreaterThan(25000)
-  }, 20000)
+  })
 })

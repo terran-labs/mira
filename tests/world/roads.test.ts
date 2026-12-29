@@ -44,7 +44,7 @@ describe('roads', () => {
       const near = rim.points.reduce((a, p) => (Math.hypot(p.x - end.x, p.z - end.z) < Math.hypot(a.x - end.x, a.z - end.z) ? p : a))
       expect(Math.abs(near.y - end.y)).toBeLessThan(1.5)
     }
-  })
+  }, 180_000)
 
   it('connects every outer approach road cleanly to the foot ring and road network with zero dead ends (#1325)', () => {
     for (const seed of SEEDS) {

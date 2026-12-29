@@ -8,6 +8,7 @@ import { lodDitherKeep, lodFadeValue } from '../../../lod/lodFadeNode'
 import { lodLevelMesh } from '../../../lod/lodInstances'
 import { LodField, registerLodKind } from '../../../lod/lodTransitions'
 import type { WorldFaunaContext } from '../../worldFauna'
+import { useHeadlightsOnly } from '../../worldFauna/coatLight'
 import { joint, scenery, type Ground } from '../../worldFauna/sculpt'
 import { contact, restingPieces, square } from './board'
 import type { Match } from './games'
@@ -56,7 +57,10 @@ export function courtMaterials(mobile:boolean,look?:WorldFaunaContext['look']) {
   rock.colorNode=layer.gain.add(layer.anchor)
   rock.roughnessNode=layer.roughness
   rock.normalNode=layer.normal()
-  for (const m of [bed,rock,pebble]) m.maskNode=lodDitherKeep(attribute<'float'>('lodFade','float'))
+  for (const m of [bed,rock,pebble]) {
+    m.maskNode=lodDitherKeep(attribute<'float'>('lodFade','float'))
+    useHeadlightsOnly(m)
+  }
   return {sand,stone,wood,rock,bed,pebble,dispose(){ sand.dispose(); stone.dispose(); wood.dispose(); rock.dispose(); bed.dispose(); pebble.dispose() }}
 }
 
