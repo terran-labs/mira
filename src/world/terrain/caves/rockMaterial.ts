@@ -48,7 +48,9 @@ const ICE_FLOOR_NIGHT = 1.05
 /** Share of that light the floor gets. With more of it a lamp no longer stands out there (28 December 2026: a half takes 12 % off the beam on a phone). */
 const ICE_FLOOR_SHARE = 1 / 3
 /** The colour of the light that comes through the ice, on the ice's own blue: a step towards turquoise at the same brightness (the owner, 28 December 2026). */
-const ICE_TURQUOISE = [0.55, 1.08, 1] as const
+export const ICE_TURQUOISE = [0.55, 1.08, 1] as const
+/** Base linear blue-ice ambient radiance scattered inside Glacial halls (shared by cave-rock and cave-finds, #1606). */
+export const ICE_HALL_BASE_RGB = [0.013, 0.022, 0.035] as const
 /** How that light falls: less in hollows, more where the ice bulges out, and most by far through the thin ice of icicles. */
 const ICE_HOLLOW = 0.75, ICE_BULGE = 1.15, ICE_ICICLE = 0.6
 /**
@@ -564,7 +566,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     const throughIce = mix(iceDay.x, iceDay.y, normalGeometry.y.clamp(0, 1)).mul(within)
     const iceForm = mix(float(ICE_HOLLOW), float(ICE_BULGE), smoothstep(0.38, 0.75, light)).add(a0.negate().clamp(0, 1).mul(ICE_ICICLE))
     const iceHue = mix(vec3(1), vec3(...ICE_TURQUOISE), iceDay.z).mul(max(iceDay.w, mix(float(1), iceForm, iceDay.z)))
-    out.addAssign(vec3(.013, .022, .035).mul(frost).mul(fill).mul(inside).mul(form).mul(iceHue.mul(throughIce).add(1)))
+    out.addAssign(vec3(...ICE_HALL_BASE_RGB).mul(frost).mul(fill).mul(inside).mul(form).mul(iceHue.mul(throughIce).add(1)))
     If(fill.greaterThan(0.001).and(bounce.greaterThan(0)).and(waterBounce.lessThan(0.5)), () => {
       // The rock's own colour, before the baked darkening with depth (`light`, down to 0.38): that
       // darkening stands for the direct light lost deep in, so keeping it would darken the bounce
