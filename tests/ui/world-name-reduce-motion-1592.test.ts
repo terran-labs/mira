@@ -160,7 +160,8 @@ describe('world name (.fh-top) HUD entrance horizontal alignment (#1592)', () =>
       revealRules,
       vp,
       '--reveal-far',
-      sel => sel.includes('.mira-shell[data-hud-reveal]') && !sel.includes('.fh-top'),
+      // During the reveal, the shell matches both its base and active rules.
+      sel => sel === '.mira-shell' || sel === '.mira-shell[data-hud-reveal]',
     )
     expect(revealFar).toBe(vp.reducedMotion ? '0px' : '24px')
   })

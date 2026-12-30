@@ -98,6 +98,8 @@ export interface PlumeShape {
   ports: 'cone' | 'frustum'
   /** A frustum's width at the port and at its far end, in port radii. */
   portWidth?: readonly [number, number]
+  /** Wide exhaust viewed side on at the Rift launch mount. */
+  softExhaust?: boolean
 }
 
 /**
@@ -109,8 +111,8 @@ const JET_SHAPE: PlumeShape = { main: MAIN_LENGTH, port: 2.2, ports: 'frustum', 
 /** The soft outer sheath round each rear cone: its width against the core, and its length. */
 const SHEATH_WIDTH = 1.8, SHEATH_LENGTH = .8
 
-/** The one plume material: both water halves draw it (waterHalfWeight 'auto', set by attachWaterHalf). */
-let shared: { both?: THREE.Material } = {}
+/** Both water halves share a program. Only Rift builds the second variant. */
+const shared: { both?: THREE.Material; soft?: THREE.Material } = {}
 /** How far a cone bends with its nozzle, as a share of the nozzle's angle. */
 const BEND = .5
 /** Scale of the added light, before jet.plumeBrightness. */
@@ -238,8 +240,9 @@ const PORT_LOAD_WIDTH = .15
  * accent colour at the nozzle. No texture; the bubbles that rise off it are the water's own
  * (world/water/bubbles.ts, fed through thrusterOutlets.ts).
  */
-function plumeMaterial(): THREE.Material {
-  const cached = shared.both
+function plumeMaterial(softExhaust = false): THREE.Material {
+  const key = softExhaust ? 'soft' : 'both'
+  const cached = shared[key]
   if (cached) return cached
   const material = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide })
   material.name = 'thruster'; material.fog = false; material.forceSinglePass = true
@@ -551,6 +554,8 @@ function plumeMaterial(): THREE.Material {
         waterOut.assign(vec4(waterColour, waterAlpha))
       })
       out.assign(mix(airOut, waterOut, s).mul(hw))
+      // Thin the entire premultiplied column at grazing angles and at its foot.
+      if (softExhaust) out.mulAssign(facing.mul(facing).mul(float(1).sub(smoothstep(.45, 1, along))))
     })
     return out
   })(w, rearView).toVar()
@@ -560,7 +565,7 @@ function plumeMaterial(): THREE.Material {
   material.colorNode = shaded.xyz
   material.opacityNode = shaded.w
   // Unfogged (premultiplied): dims with the water as the hull does (issue 501).
-  return (shared.both = applyInlineRideFade(fadeGlowWithWater(material, 'premultiplied'), 'premultiplied'))
+  return (shared[key] = applyInlineRideFade(fadeGlowWithWater(material, 'premultiplied'), 'premultiplied'))
 }
 
 /** Core radius along a rear cone, as a share of the nozzle's: wider at the root, then to a point. */
@@ -724,9 +729,10 @@ export class JetPlume implements ThrusterOutletSource {
       ? (mk2PlumeGeometry ??= createPlumeGeometry(fittings))
       : createPlumeGeometry(fittings, shape)
     this.ownsGeometry = geometry !== mk2PlumeGeometry && !shareable.has(geometry)
-    this.mesh = new THREE.Mesh(geometry, plumeMaterial())
+    const material = plumeMaterial(shape.softExhaust)
+    this.mesh = new THREE.Mesh(geometry, material)
     this.mesh.name = 'jet-plume'; this.mesh.castShadow = false; this.mesh.receiveShadow = false; this.mesh.renderOrder = 2
-    this.beyond = new THREE.Mesh(geometry, plumeMaterial())
+    this.beyond = new THREE.Mesh(geometry, material)
     for (const mesh of [this.mesh, this.beyond]) Object.assign(mesh.userData, {
       plume: this.state, plumeColor: this.colour, plumeVector: this.vector, thrusterLook: this.look, thrusterShape: this.shape,
       thrusterPorts: this.ports, thrusterPortFade: this.portFade, thrusterBob: this.bob, thrusterRear: this.rearView, thrusterPush: this.push,

@@ -108,7 +108,7 @@ export function shiftBotOverrides<T>(overrides: Map<number, T>, removed: number)
 export const VEHICLE_KINDS = ['buggy', 'buggy-classic', 'buggy-syn3h', 'jet', 'hovercraft', 'tank', 'cyber', 'omega', 'rey'] as const
 export type WireVehicleKind = (typeof VEHICLE_KINDS)[number]
 /** Player-selectable vehicle kinds usable by bots in a room. */
-export const BOT_VEHICLE_KINDS = ['buggy', 'hovercraft', 'jet'] as const
+export const BOT_VEHICLE_KINDS = ['buggy', 'hovercraft', 'jet', 'cyber'] as const
 export type BotVehicleKind = (typeof BOT_VEHICLE_KINDS)[number]
 export const DEFAULT_COLORS: [string, string] = ['#7a1838', '#e9a6e0']
 /**
@@ -156,7 +156,7 @@ export function cleanVehicleConfig(raw: unknown): number {
 /** Normalize a requested bot vehicle kind to a selectable pool kind, rejecting hidden kinds like tank. */
 export function cleanBotKind(raw: unknown): BotVehicleKind | null {
   if (raw === 'buggy' || raw === 'buggy-syn3h' || raw === 'buggy-classic') return 'buggy'
-  if (raw === 'hovercraft' || raw === 'jet') return raw
+  if (raw === 'hovercraft' || raw === 'jet' || raw === 'cyber') return raw
   return null
 }
 
