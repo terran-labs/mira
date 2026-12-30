@@ -174,7 +174,7 @@ export class BubbleField {
       const poolDepth=top-bed
       const maxPen=plungeEntrainmentDepth(dropHeight,poolDepth,gravity)
       if(maxPen<=0.1)continue
-      const radius=0.014+this.random()*this.random()*0.062
+      const radius=0.020+Math.pow(this.random(),1.35)*0.068
       // Seed bubbles along the upper third of the submerged plunging plume so downward momentum drives them deeper.
       const depthBias=0.14+this.random()*Math.min(maxPen*0.55,2.2)
       const py=Math.max(bed+radius+0.05,Math.min(top-radius-0.06,top-depthBias))
@@ -532,7 +532,7 @@ export class UnderwaterBubbles {
       const po=i*3,lo=i*4
       const axes=capillarySpheroidAxes(p.radius,p.age,p.phase,p.speed)
       const baseGlint=bubbleGlint(depth,p.vent===true)
-      const glint=p.plunge?Math.min(1,Math.max(baseGlint,0.22+0.58*Math.exp(-depth*0.35))):baseGlint
+      const glint=p.plunge?Math.min(1,Math.max(baseGlint,0.42+0.55*Math.exp(-depth*0.28))):baseGlint
       posArr[po]=p.x;posArr[po+1]=p.y;posArr[po+2]=p.z
       lookArr[lo]=p.radius*2*axes.x
       lookArr[lo+1]=p.radius*2*axes.y
