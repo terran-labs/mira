@@ -290,6 +290,8 @@ export interface System {
   queueLateShaders?(warm: (meshes: THREE.Mesh[], ready?: () => void, reach?: (eye: THREE.Vector3, mesh: THREE.Mesh) => number) => () => void): void
   /** Gear that somebody could use near the player now. Its shaders belong to what an entry waits for (#1477). */
   nearGear?(): Iterable<GearPiece>
+  /** Vehicle materials visible on approach even before their models join the scene. */
+  entryVehicleParts?(): readonly string[]
   /** Things that stand together and can be prepared after the landing when nobody sees them from there (#1477). */
   farGroups?(): Iterable<FarGroup>
   /** A saved landing still to come after graphics preparation if no room answered. */
@@ -1238,9 +1240,13 @@ export class Game {
   /** Whether nobody can see this shader's wearer at the landing, by who and what is there now. */
   private lateByName(): (material: string | undefined) => boolean {
     const seen = this.vehiclesSeen(), near = new Set<GearPiece>()
-    for (const system of this.systems) for (const piece of system.nearGear?.() ?? []) near.add(piece)
+    const required = new Set<string>()
+    for (const system of this.systems) {
+      for (const piece of system.nearGear?.() ?? []) near.add(piece)
+      for (const part of system.entryVehicleParts?.() ?? []) required.add(part)
+    }
     gearAtWork(this.scene, near)
-    return material => isLateVehiclePart(material, seen) || isLateGear(material, near)
+    return material => isLateVehiclePart(material, seen, required) || isLateGear(material, near)
   }
   /** Leave the shaders of far things nobody sees from this landing for the end of the entry's list, the nearest first. Returns whose they are. */
   private leaveFar(): Set<THREE.Object3D> {

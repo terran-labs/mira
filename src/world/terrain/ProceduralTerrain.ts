@@ -818,6 +818,9 @@ export class ProceduralTerrain implements Terrain {
     // before the base releases either material, even during a partial boot.
     if (plan && !this.colonyLifetime) {
       this.colonyLifetime = this.game.add({
+        // Both descents show traffic. Even the distant bodies have windows.
+        // The car can still be on the pad when the entry checks nearby vehicles.
+        entryVehicleParts: () => this.data.riftTraffic ? ['cyber-glass'] : [],
         warmAfterScenery: async warm => {
           // A cancelled entry can return to the same ground without a rebuild.
           if (!this.colonyReady && this.data.riftTraffic && !this.disposed) this.prepareColony()

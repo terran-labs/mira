@@ -1237,7 +1237,9 @@ cold liquid state. During entry, expose the running lights separately. The
 truck poses cover every detail level without forcing the hidden levels and
 idle thrusters of every truck into the world confirmation draw.
 Discovery submits one standard truck and one knobby truck per detail level.
-Confirmation draws all twelve before reveal. The port sound worker starts
+Confirmation draws all twelve before reveal. Where the road plan includes traffic,
+both sides of the truck windows compile under cover. The canyon and pad flights
+can show those windows even on the most distant model. The port sound worker starts
 when the world comes into view, or when a muted player turns sound on.
 Buttes keep the original normals for the standalone material. While wearing the
 clipmap material they use the packed inset normals and the ring's vertex layout.

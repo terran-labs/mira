@@ -1,5 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
+import { Scene, Vector3 } from 'three/webgpu'
 import { afterEach, expect, it, vi } from 'vitest'
+import { Game } from '../../src/core/Game'
 import { params, worldLavaAltitude } from '../../shared/params'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { applyPlanet, PLANETS } from '../../src/world/planets'
@@ -29,6 +31,23 @@ it('releases the previous colony without requesting a builder for a world with n
   } finally {
     vi.doUnmock('../../src/world/riftTraffic/colony')
   }
+})
+
+it('covers the windows of approaching trucks even before the convoy joins the scene', async () => {
+  const game = Object.assign(Object.create(Game.prototype), {
+    scene: new Scene(), camera: { position: new Vector3() }, systems: [] as unknown[],
+    add(system: unknown) { this.systems.push(system); return system },
+  })
+  const terrain = Object.assign(Object.create(ProceduralTerrain.prototype), { data: { riftTraffic: {} }, game })
+  terrain.prepareColony()
+  const building = terrain.colonyReady
+  const late = game.lateByName()
+  terrain.data = {}
+  terrain.prepareColony()
+  await building
+  expect(late('cyber-glass showroom 2')).toBe(false)
+  expect(late('instanced vehicle surface')).toBe(true)
+  expect(game.lateByName()('cyber-glass showroom 2'), 'switched to a world without traffic').toBe(true)
 })
 
 it('discards a replaced build and warms only the second visit, even with the same ground', async () => {
