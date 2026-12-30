@@ -751,7 +751,7 @@ export class ProceduralTerrain implements Terrain {
   /** Keep each vehicle's wheel and hull footprint for foliage contact. */
   private readonly partVehicles: SeamVehicle[] = []
   /** Snapshot of the live ?snowDeform=1 toroidal buffer state for diagnostics & captures (#1576). */
-  snowDeformStats() { return this.snowDeform.stats() }
+  snowDeformStats() { return this.snowDeform?.stats() ?? null }
 
   /** Field-switched (?snowDeform=1) 512x512 toroidal snow-rut deformation buffer (#1576). */
   private readonly snowDeform = new SnowDeformSystem()
@@ -1053,7 +1053,7 @@ export class ProceduralTerrain implements Terrain {
           this.fireFlora?.update(dt, game.camera, seaLevel())
         }
         if (!isCoveredIdle()) {
-          this.snowDeform.update(
+          this.snowDeform?.update(
             game.renderer,
             dt,
             game.camera.position.x,
@@ -1624,7 +1624,7 @@ export class ProceduralTerrain implements Terrain {
       // The ground cover follows the camera: carry it too rather than replant it, and move the
       // ground's shading patterns back by the tile so none of them changes (#784).
       this.cover.shiftTile(dx, dz)
-      this.snowDeform.shiftTile(dx, dz)
+      this.snowDeform?.shiftTile(dx, dz)
       if (carrySeamShift(dx, dz, size)) longFrames.event('terrain.seam.shadeReset')
     }
     const px = p.x + dx
@@ -2585,8 +2585,8 @@ export class ProceduralTerrain implements Terrain {
     // After the version moves on, or the leads would be planned again at the next step.
     parked?.publishIce?.()
     if (!reshaping) {
-      if (this.data.settings.look === LOOK_GLACIAL || this.data.settings.look === LOOK_ALPINE) this.snowDeform.clear()
-      else this.snowDeform.releaseTargets()
+      if (this.data.settings.look === LOOK_GLACIAL || this.data.settings.look === LOOK_ALPINE) this.snowDeform?.clear()
+      else this.snowDeform?.releaseTargets()
     }
     this.syncIce()
     console.info(`terrain regenerated: seed ${this.seed}, ${this.lastGenerateMs.toFixed(0)} ms${ready ? ' off the main thread' : ''}`)
@@ -4661,7 +4661,7 @@ export class ProceduralTerrain implements Terrain {
     remove(this.glacialFlora)
     remove(this.marsPebbles)
     remove(this.cover)
-    this.snowDeform.dispose()
+    this.snowDeform?.dispose()
     this.listeners.clear()
     this.builders.clear()
     this.pictures.clear()
