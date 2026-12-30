@@ -15,7 +15,7 @@ export class DynamicMeshBatch extends THREE.Mesh {
   private readonly srcNor: Float32Array | null
   private readonly posAttr: THREE.BufferAttribute
   private readonly norAttr: THREE.BufferAttribute | null
-  private readonly matrices: Float32Array
+  private readonly matrices: Float64Array
   private readonly written: Uint8Array
   private dirty = false
 
@@ -95,7 +95,7 @@ export class DynamicMeshBatch extends THREE.Mesh {
     this.srcNor = srcNor
     this.posAttr = posAttr
     this.norAttr = norAttr
-    this.matrices = new Float32Array(count * 16)
+    this.matrices = new Float64Array(count * 16)
     this.written = new Uint8Array(count)
     for (let slot = 0; slot < count; slot++) {
       const o = slot * 16
@@ -172,7 +172,8 @@ export class DynamicMeshBatch extends THREE.Mesh {
           const ox = c00 * nx + c01 * ny + c02 * nz
           const oy = c10 * nx + c11 * ny + c12 * nz
           const oz = c20 * nx + c21 * ny + c22 * nz
-          const invLen = 1 / (Math.hypot(ox, oy, oz) || 1)
+          const lenSq = ox * ox + oy * oy + oz * oz
+          const invLen = lenSq > 0 ? 1 / Math.sqrt(lenSq) : 1
           dstNor[d] = ox * invLen
           dstNor[d + 1] = oy * invLen
           dstNor[d + 2] = oz * invLen
