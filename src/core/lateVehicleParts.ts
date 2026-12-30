@@ -49,6 +49,9 @@ function seenVehicleKind(object: Object3D): string | undefined {
 export function vehiclesSeen(scene: Object3D, own: Object3D | undefined, at: { x: number; z: number }, size: number, within = SEEN): Set<string> {
   const seen = new Set<string>(), away = (d: number) => size > 0 ? Math.abs(d - size * Math.round(d / size)) : Math.abs(d)
   for (const object of scene.children) {
+    // A convoy's origin is not a vehicle position. It supplies its entry
+    // materials separately. Still give its remaining parts priority in play.
+    if (within !== Infinity && object.userData.vehicleFleet) continue
     const kind = seenVehicleKind(object)
     if (kind && (object === own || Math.hypot(away(object.position.x - at.x), away(object.position.z - at.z)) < within)) seen.add(kind)
   }

@@ -5,6 +5,7 @@ import { MeshBasicNodeMaterial, PerspectiveCamera, Scene } from 'three/webgpu'
 import { createWorld, groups, GROUP_ALL, GROUP_VEHICLE, initPhysics, RAPIER, FIXED_DT } from '../../src/core/physics'
 import type { Game } from '../../src/core/Game'
 import { HiddenMeshes } from '../../src/core/hiddenMeshes'
+import { vehiclePartsAsked, vehiclePartsWait, vehiclesSeen } from '../../src/core/lateVehicleParts'
 import { setWorldVehicles, type WorldPerson } from '../../src/world/people'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { roomSeconds } from '../../src/core/clock'
@@ -192,6 +193,10 @@ it('keeps a solid queue clear of an overturned chassis and releases every body o
     const masks=trucks.map(m=>m.layers.mask)
     const passes:number[]=[]
     const roots=game.scene.getObjectByName('Rift road traffic')!.children.slice(0,12)
+    // The container is at (0,0), just inside the range from the canyon.
+    const eye={x:4,z:-298}
+    expect(vehiclesSeen(game.scene,undefined,eye,2048).has('cyber')).toBe(false)
+    expect(vehiclesSeen(game.scene,undefined,eye,2048,Infinity).has('cyber')).toBe(true)
     // Without this owner the showroom builds separate paint, trim and tyre
     // programs for the convoy, delaying the first frame on a cold phone.
     for (const truck of roots) expect(truck.userData.vehicleHeat).toMatchObject({heat:0,hullWet:0})
@@ -218,6 +223,16 @@ it('keeps a solid queue clear of an overturned chassis and releases every body o
     expect([...fleet!.meshes()]).toHaveLength(trucks.length)
     fleet!.draw()
     expect(trucks.map(m=>m.layers.mask)).toEqual(masks)
+    game.camera.position.copy(roots[0].position)
+    vehiclePartsAsked(['instanced vehicle surface'],Promise.resolve())
+    const ready=vehiclePartsWait('cyber')
+    fleet!.draw()
+    expect(roots[0].visible).toBe(true)
+    expect(roots[0].getObjectByName('cyber-lod1')?.visible).toBe(true)
+    expect(roots[0].getObjectByName('cyber-wheels')?.visible).toBe(false)
+    await ready
+    fleet!.draw()
+    expect(roots[0].getObjectByName('cyber-wheels')?.visible).toBe(true)
     for(let i=0;i<1000;i++){
       now+=FIXED_DT
       fleet!.fixedUpdate(FIXED_DT)

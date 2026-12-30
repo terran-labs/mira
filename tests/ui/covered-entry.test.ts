@@ -73,6 +73,30 @@ function flight() {
   return { shell, galaxy, page, input }
 }
 
+it.each([false, true])('warms the canyon flight over the same spot it reveals (connected %s)', async connected => {
+  const { shell, galaxy } = flight()
+  vi.spyOn(galaxy, 'descend').mockResolvedValue(true)
+  const camera = shell.game.camera = new PerspectiveCamera()
+  const start = { position: camera.position.clone().set(4, 125, -298), heading: 1 }
+  const x = start.position.x + (connected ? 8 : 0)
+  let placed = false
+  shell.canyonArrival = () => start
+  shell.sessionNet = () => ({ connected })
+  shell.waitForEntryWorld = async () => { placed = connected }
+  shell.onPrepareWorldArrival = () => { placed = true }
+  shell.arrivalVehicle = () => placed ? { x, z: -298, heading: 1, altitude: 1 } : { x: -340, z: -887, heading: 0, altitude: 1 }
+  shell.ground.heightAt = () => 124
+  shell.cinematic = { clearCinematicPose: vi.fn(), setCinematicPose: vi.fn() }
+  delete shell.descentPose
+  const covered = camera.position.clone()
+  shell.warmEntryGraphics = async () => { covered.copy(camera.position) }
+  const entering = shell.descent('ares', () => { shell.started = true })
+  await vi.runAllTimersAsync()
+  await entering
+  expect(covered).toEqual(camera.position)
+  expect(covered.x).toBeGreaterThan(x)
+})
+
 it('gives a deferred cinematic flight the first loading hold for its warp', async () => {
   const { shell, galaxy } = flight()
   const descend = vi.spyOn(galaxy, 'descend').mockResolvedValue(true)

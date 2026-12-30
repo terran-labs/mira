@@ -45,7 +45,7 @@ import type { Game, System } from '../core/Game'
 import type { NetClient } from '../net'
 import { botCount, botsKeepCount, botsSpawnNearPlayer } from '../bots/params'
 import { vehicleDetail, type Vehicle } from '../vehicles/Vehicle'
-import type { Terrain } from '../world/Terrain'
+import type { SpawnPoint, Terrain } from '../world/Terrain'
 import { MAX_WORLD_BOTS, params, worldNameSeed, worldSeed, type Param } from '../../shared/params'
 import { GameAudio } from '../audio'
 // Registers the audio settings the lobby's Sound card shows.
@@ -2624,11 +2624,16 @@ export class Shell implements System {
       // game camera over the latest spawn while both the terrain and its draws settle.
       const view = (this.game as unknown as { camera?: { position: Vector3 } }).camera
       let pose: (progress: number) => void
-      const lift = () => { pose = this.descentPose(); if (this.descentStill) camera?.clearCinematicPose(); pose(0); if (view && this.descentTop) view.position.copy(this.descentTop) }
+      const lift = (start?: SpawnPoint) => {
+        pose = this.descentPose(start)
+        if (this.descentStill) camera?.clearCinematicPose()
+        pose(0)
+        if (view && this.descentTop) view.position.copy(this.descentTop)
+      }
       lift()
       // The main world listener has already moved the vehicle. Update in that same
       // turn, before the renderer can expose a frame over the previous spawn.
-      stopFollowingWorld = this.ground?.onRegenerate?.(lift)
+      stopFollowingWorld = this.ground?.onRegenerate?.(() => lift())
       const ground = this.ground
       if (ground) ground.staged = true
       entering = underLight?.() !== false
@@ -2637,6 +2642,14 @@ export class Shell implements System {
       preconnected = false
       const prepareStart = performance.now()
       await this.waitForEntryWorld(rejoined || exactSeed !== undefined)
+      // Regeneration can precede the room's move from the pad to the canyon.
+      // Aim the existing covered draws at the actual start, including a spot
+      // beside another driver. Offline, placement only happens at reveal.
+      const canyon = this.canyonArrival?.()
+      if (canyon) {
+        camera?.clearCinematicPose()
+        lift(this.sessionNet()?.connected ? undefined : canyon)
+      }
       await this.warmEntryGraphics()
       await this.onSettleWorldArrival?.()
       try { performance.measure('mira:descent preparation', { start: prepareStart, end: performance.now() }) } catch { /* Older engines. */ }
@@ -2830,6 +2843,7 @@ export class Shell implements System {
   /** The vehicle's arrival starts. `lead` is seconds before the camera lands, when it starts early (issue 423). */
   onWorldArrival?: (lead?: number) => void
   arrivalVehicle?: () => { x: number; z: number; heading: number; altitude: number }
+  canyonArrival?: () => SpawnPoint | undefined
   private descentTop?: Vector3
   /** The view opens where it is to stay: at a link's lens under water. */
   private descentStill = false
@@ -2839,8 +2853,9 @@ export class Shell implements System {
    * raised by its height ratio, looking level along the vehicle's heading). It falls fast at
    * first, carrying on the dive's speed, and slows into place.
    */
-  private descentPose(): (t: number) => void {
-    const live = this.arrivalVehicle?.(), ground = this.ground, camera = this.cinematic
+  private descentPose(start?: SpawnPoint): (t: number) => void {
+    const ground = this.ground, camera = this.cinematic
+    const live = start ? { x: start.position.x, z: start.position.z, heading: start.heading, altitude: 0 } : this.arrivalVehicle?.()
     const self = live ?? this.self
     if (!self || !camera) { this.descentTop = undefined; this.descentStill = false; return () => {} }
     // A link's first picture is where the fall ends, in the copy of a repeating world that the vehicle stands in.

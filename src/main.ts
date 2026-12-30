@@ -194,6 +194,7 @@ async function main(): Promise<void> {
   const useCanyonStart = () => preparedArrival
     ? sessionNetwork?.room !== preparedRoom
     : !linkStart.asks && entry.freshLanding()
+  const canyonArrival = () => useCanyonStart() ? terrain.canyonStart?.() : undefined
   const arrivalStart = (others: readonly { x: number; y: number; z: number }[], again: boolean | 'lifting' = false) => {
     // Nobody is moved once they can see the world.
     if (again && game.worldInView) return undefined
@@ -202,7 +203,7 @@ async function main(): Promise<void> {
     if (start === null) { camera.releaseArm(); linkHold = linkFollows = undefined; bots.daydream.waitsForDriver = false; return null }
     if (!start) {
       if (again) return
-      return useCanyonStart() ? terrain.canyonStart?.() : undefined
+      return canyonArrival()
     }
     const lens = start.pose
     const submerged = Boolean(lens && terrain.liquidKindAt?.(lens.x, lens.z) !== 'lava' &&
@@ -1285,6 +1286,7 @@ async function main(): Promise<void> {
     ufoSession?.cancel()
     archTransit?.cancel()
   }
+  shell.canyonArrival = canyonArrival
   // The place it will ask for is looked for beforehand, in pieces, while the cover is still down.
   shell.onSettleWorldArrival = () => {
     const link = !preparedArrival && linkHold ? sessionNetwork?.settleAsCoverLifts() : undefined

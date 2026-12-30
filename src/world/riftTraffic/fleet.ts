@@ -2,6 +2,7 @@ import { Group, Mesh, Quaternion, Vector3, Euler, type Material } from 'three/we
 import { nearestImage, wrapDelta, wrapDistance } from '../../../shared/wrap'
 import type { CoveredWarm, Game } from '../../core/Game'
 import { nextTask } from '../../core/sliced'
+import { vehiclePartsMissing } from '../../core/lateVehicleParts'
 import { groups, GROUP_VEHICLE, RAPIER } from '../../core/physics'
 import { CYBER_WHEELS } from '../../vehicles/cyber/Cyber'
 import { createLiquidState } from '../../vehicles/lava'
@@ -31,6 +32,7 @@ const pos=new Vector3()
 export async function prepareTrucks(cancelled:()=>boolean) {
   const root=new Group()
   root.name='Rift road traffic'
+  root.userData.vehicleFleet=true
   function model(id:number) {
     const config=id%4===1?CYBER_CONFIG.knobby:CYBER_CONFIG.standard
     const skin=new CyberSkin(CYBER_WHEELS,CYBER_SHAPE,config)
@@ -131,9 +133,12 @@ export async function makeFleet(game: Game, ground: HeightSampler, plan: Traffic
       m.distance=pos.distanceTo(camera.position)
     }
     order.sort((a,b)=>models[a.id].distance-models[b.id].distance)
+    // Only the close model needs instanced running gear. The middle one has
+    // its own wheels and the same windows, even if a driver skips the dive.
+    const detailReady=!vehiclePartsMissing('cyber')
     for(const [rank,t] of order.entries()){
       const {skin,select,distance}=models[t.id]
-      const near=rank===0&&distance<55
+      const near=detailReady&&rank===0&&distance<55
       select(near?0:rank<4&&distance<150?middle:2000)
       const on=!t.blink&&!t.parked
       skin.setLights(t.held>0,on,night)
