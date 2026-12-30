@@ -57,6 +57,10 @@ export function tidalLight() {
     const scale = hotExposureNode()
     if (glass) {
       const q = varying(p)
+      const fog = varying(band.equal(voice.mist).select(1,0))
+      const curl = sin(q.x.mul(2.1).add(q.z).sub(phase.y))
+      const billow = sin(q.z.mul(2.4).add(q.y.mul(5)).add(curl.mul(2)).add(phase.z))
+      mat.opacityNode = channels.w.mul(fog.greaterThan(.5).select(billow.mul(.42).add(.58),1))
       const water = varying(band.equal(voice.water).select(1,0))
       mat.emissiveNode = Fn(()=>{
         const colour = emission.toVar()
@@ -74,7 +78,6 @@ export function tidalLight() {
       })()
     } else mat.emissiveNode = emission.mul(scale)
     mat.maskNode = lodDitherKeep(uniform(1).onObjectUpdate(({object})=>Number(object?.userData.fade ?? 1)))
-    if (glass) mat.opacityNode = channels.w
     // Standard node materials take the world's shared atmosphere fog hook,
     // including the normal-alpha coverage of the silk.
     applyCurve(mat)
