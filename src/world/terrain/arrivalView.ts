@@ -345,27 +345,32 @@ export function readArrivalView(sampler: HeightSampler, x: number, z: number, de
     for (let k = -cone; k <= cone; k++) ends.push(reach[(i + k + ARRIVAL_RING) % ARRIVAL_RING])
     return ends.sort((a, b) => a - b)
   }
+  // Ring rays fan out from the pad. Confirm a crest from the actual chase eye,
+  // where even a few metres of parallax can reveal a view beside it. Check both
+  // shapes at the standard 80 degree vertical lens, regardless of the visitor's device.
+  function screenDepth(heading: number, portrait: boolean) {
+    const x0 = x + behind * Math.sin(heading), z0 = z + behind * Math.cos(heading)
+    const half = Math.tan(40 * DEG) * (portrait ? 390 / 844 : 16 / 9)
+    const ends = []
+    for (let column = -8; column <= 8; column++) {
+      const a = heading + Math.atan(column / 8 * half)
+      const u = -Math.sin(a), v = -Math.cos(a)
+      let high = -Infinity, end = 0
+      for (let r = 2; r <= farReach; r += Math.max(2, r * .04)) {
+        const y = sampler.heightAt(x0 + r * u, z0 + r * v)
+        const slope = (y - chaseEye) / r - r * bend
+        if (slope > high) { high = slope; end = r }
+      }
+      ends.push(end)
+    }
+    // Three quarters of the narrow view must end nearby. Preserve the median in widescreen.
+    return ends.sort((a, b) => a - b)[portrait ? 12 : 8]
+  }
   let kept = clear(ring[nearest])
   let chosen = kept ? nearest : pick(clear)
-  if (chosen >= 0 && depth(chosen)[Math.floor(1.5 * cone)] <= short && !subject(chosen)) {
-    // Check the wider picture from a single eye. Ring bearings fan out from the pad,
-    // which understates how much country a driver can see beside a close rise.
-    const wideDepth = (i: number) => {
-      const dx = dxs[i], dz = dzs[i], ends = []
-      for (let column = -8; column <= 8; column++) {
-        const a = ring[i].heading + Math.atan(column / 8 * Math.tan(40 * DEG) * 16 / 9)
-        const u = -Math.sin(a), v = -Math.cos(a)
-        let high = -Infinity, end = 0
-        for (let r = behind; r <= farReach; r += Math.max(2, r * .04)) {
-          const y = sampler.heightAt(x - behind * dx + r * u, z - behind * dz + r * v)
-          const slope = (y - chaseEye) / r - r * bend
-          if (slope > high) { high = slope; end = r }
-        }
-        ends.push(end)
-      }
-      return ends.sort((a, b) => a - b)[8]
-    }
-    const before = wideDepth(chosen)
+  const original = chosen < 0 || kept ? designed : ring[chosen].heading
+  if (chosen >= 0 && depth(chosen)[Math.floor(1.5 * cone)] <= short && screenDepth(original, true) <= short && !subject(chosen)) {
+    const before = screenDepth(original, false)
     // A valley framed by distant hills is a last choice. Keep the centre open and the
     // whole cone clear of buildings and close walls. Always keep a dry, drivable exit.
     const valleys = ring.map((b, i) => {
@@ -376,18 +381,23 @@ export function readArrivalView(sampler: HeightSampler, x: number, z: number, de
         const j = (i + k + ARRIVAL_RING) % ARRIVAL_RING
         if (blockedSide[j] || (Math.abs(k) <= cone / 2 && ring[j].closed)) return false
       }
-      if (wideDepth(i) < before) return false
       b.score += wFar * (1 - short / middle[cone])
       return true
     })
-    const wide = ring.some((b, i) => valleys[i] && b.coneOpen)
-    const open = (b: ArrivalBearing, i: number) => valleys[i] && (!wide || b.coneOpen)
-    const space = Math.min(baseRoom, Math.max(...ring.filter(open).map(b => b.clearance)) - 1)
-    const better = pick((b, i) => open(b, i) && b.clearance >= space)
-    if (better >= 0) {
+    // Only trace widescreen rays for the best remaining candidate.
+    while (valleys.includes(true)) {
+      const wide = ring.some((b, i) => valleys[i] && b.coneOpen)
+      const open = (b: ArrivalBearing, i: number) => valleys[i] && (!wide || b.coneOpen)
+      const space = Math.min(baseRoom, Math.max(...ring.filter(open).map(b => b.clearance)) - 1)
+      const better = pick((b, i) => open(b, i) && b.clearance >= space)
+      if (screenDepth(ring[better].heading, false) < before) {
+        valleys[better] = false
+        continue
+      }
       chosen = better
       kept = false
       if (!wide) tier = 3
+      break
     }
   }
 
