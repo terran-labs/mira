@@ -43,6 +43,12 @@ export class FarGroup {
   /** Whether their shaders are there, or were never left for later. */
   get ready(): boolean { return !this.waiting }
 
+  // Residents can first come into sight a metre after landing. Allow at
+  // least half their sight range for the queue before forcing a draw.
+  private get urgentDistance(): number {
+    return this.resident ? Math.min(this.close, this.resident.sight() / 2) : this.close
+  }
+
   /** Asked by their owner in every frame that could draw them. */
   mayDraw(eye: Place): boolean {
     if (this.asleep && this.away(eye) < Infinity) {
@@ -51,7 +57,7 @@ export class FarGroup {
       this.told = true
       this.ask(warm)
     }
-    if (this.waiting && !this.told && this.away(eye) < (this.resident?.sight() ?? this.close)) {
+    if (this.waiting && !this.told && this.away(eye) < this.urgentDistance) {
       this.told = true
       recordEntryWarmIssue('Far scenery not ready in time')
       console.error('[mira] bug: somebody is near far scenery before its shaders are there:', this.name)
@@ -76,7 +82,7 @@ export class FarGroup {
 
   /** Metres somebody at one of these places can still go before they are too early. The least goes first. */
   reach(eyes: readonly Place[]): number {
-    return Math.min(Infinity, ...eyes.map(this.away)) - (this.resident?.sight() ?? this.close)
+    return Math.min(Infinity, ...eyes.map(this.away)) - this.urgentDistance
   }
 
   private ask(warm: Warm, meshes = [...this.meshes()]): void {

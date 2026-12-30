@@ -231,9 +231,6 @@ export function walrusLife(
         : [],
     update(t: number, dt: number, now: number, eye: Vector3, reach: number, lift: number) {
       const h = home()
-      if (h && !job.done && game.worldInView) {
-        buildResident(job, game, away, eye, levels[2] * reach, () => Boolean(home()))
-      }
       if (!h || !Number.isFinite(lift) || !(reach > 0)) {
         for (const { m, trail, a } of animals) {
           m.root.visible = false
@@ -245,6 +242,9 @@ export function walrusLife(
         return
       }
       const open = far.mayDraw(eye)
+      if (!job.done && game.worldInView) {
+        buildResident(job, game, away, eye, levels[2] * reach, { canDraw: open, allowed: () => Boolean(home()) })
+      }
       const cars = worldVehicles()
       // A braked visitor is a reason to wait. Only a moving vehicle
       // can meet the ordinary Glacial shield.

@@ -357,15 +357,17 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
 
   function update(seconds: number) {
     if (disposed || !Number.isFinite(seconds)) return
+    const eye = camera.position
+    if (!Number.isFinite(eye.x + eye.y + eye.z)) return
+    const reach = faunaRange.value
+    const canDraw = reach > 0 && (ready || game.worldInView) && far.mayDraw(eye)
     if (!ready) {
       last = seconds
       if (game.worldInView) {
-        buildResident(bodies, game, away, camera.position, sight())
+        buildResident(bodies, game, away, eye, sight(), { canDraw })
       }
       if (!ready) return
     }
-    const eye = camera.position
-    if (!Number.isFinite(eye.x + eye.y + eye.z)) return
     if (shieldWarmPending) {
       shieldWarmPending = false
       for (const pooled of shieldPool) pooled.resetForPool()
@@ -383,8 +385,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
     const dt = frozen ? 0 : rawDt
     const simTime = frozen ? last : seconds
     if (!frozen) last = seconds
-    const reach = faunaRange.value
-    const inReach = reach > 0 && far.mayDraw(eye) && dist2W(eye.x, eye.z, site.x, site.z) < sight() ** 2
+    const inReach = canDraw && dist2W(eye.x, eye.z, site.x, site.z) < sight() ** 2
     top.visible = inReach
     if (!inReach) {
       if (!frozen) shown = NaN

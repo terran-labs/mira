@@ -4,6 +4,11 @@ import { worldPeople } from '../people'
 
 type Point = { x: number; z: number }
 type Distance = (point: Point) => number
+interface BuildOptions {
+  canDraw?: boolean
+  allowed?: () => boolean
+  vertical?: number
+}
 const RESIDENT_APPROACH = 60
 const approaching = new WeakSet<LateJob>()
 
@@ -31,12 +36,12 @@ export function nearArrival(game: Game, away: Distance, sight: number | ((fov: n
   return false
 }
 
-/** Only the eye can require a whole build. A driver ahead of the camera
- * moves the work to the front of the queue, still in short pieces. */
+/** Only a drawable resident can require a whole build. While its shaders
+ * are pending the body keeps its priority, still in short pieces. */
 export function buildResident(job: LateJob, game: Partial<Game>, away: Distance, eye: Point | undefined,
-  sight: number, allowed?: () => boolean, vertical = 0) {
+  sight: number, { canDraw = true, allowed, vertical = 0 }: BuildOptions = {}) {
   const distance = eye ? away(eye) : Infinity
-  if (distance < sight && (!vertical || Math.hypot(distance, vertical) < sight)) { job.now(); return }
+  if (canDraw && distance < sight && (!vertical || Math.hypot(distance, vertical) < sight)) { job.now(); return }
   const driver = worldPeople()[0]
   const close = approaching.has(job) || distance <= sight + RESIDENT_APPROACH || !!driver && away(driver) <= sight + RESIDENT_APPROACH
   if (close) approaching.add(job)

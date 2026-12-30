@@ -183,14 +183,14 @@ export class GreatWhales {
     for (const a of this.family) { a.root.visible = false; a.batch.sync() }
   }
 
-  update(water: SwimSea, t: number, dt: number, eye: THREE.Vector3, range: number, vehicles: readonly WorldPerson[]) {
+  update(water: SwimSea, t: number, dt: number, eye: THREE.Vector3, range: number, vehicles: readonly WorldPerson[], canDraw = true) {
     this.settle(water)
     const game = this.game as Partial<Game> | undefined
     if (!this.bodies.done && game?.worldInView) {
       const home = this.site
       if (home && range > 0) {
         buildResident(this.bodies, game, p => wrapDistance(home.x, home.z, p.x, p.z, this.data.size),
-          eye, 360 * range + WHALE_REACH * home.scale)
+          eye, 360 * range + WHALE_REACH * home.scale, { canDraw })
       }
     }
     if (!this.bodies.done) return
@@ -224,7 +224,7 @@ export class GreatWhales {
       const detail = THREE.MathUtils.lerp(distance, Math.min(distance, head.distanceTo(eye)), watch.lift)
       const lift = Math.max(0, WHALE_REACH * scale - HORIZON_ROOM)
       pos.y += lift
-      root.visible = watch.clear && distance < 360 * range
+      root.visible = canDraw && watch.clear && distance < 360 * range
       if (root.visible) {
         this.skins[watch.index].water.song.value = this.song?.singer === watch.index ? glow : 0
         runoff.value = watch.runoff
@@ -374,8 +374,7 @@ export function* greatWhales(stage: SeaStage, plan: TropicSeaPlan): Generator<Sl
   return {
     update({ t, dt, view, vehicles }, current) {
       eye.set(view.x, view.y, view.z)
-      far.mayDraw(eye)
-      family.update(current.sea, t, dt, eye, view.reach, vehicles)
+      family.update(current.sea, t, dt, eye, view.reach, vehicles, far.mayDraw(eye))
     },
     visit: visit => family.wildlife(visit),
     whereabouts: (animal, t, current) => family.whereabouts(animal, t, current.sea),

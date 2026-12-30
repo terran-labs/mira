@@ -269,8 +269,6 @@ describe('Sea fauna (reef and great whales) (#1512)', () => {
     const nearMock = makeMockGame()
     const sea2 = createTropicSea({ data, game: nearMock.game }, [reef])
     try {
-      const target = sea2.plan().puffers.dwellers[0]
-      expect(target).toBeDefined()
       const reefSites: { x: number; z: number }[] = []
       forEachWildlife((x, _y, z) => { reefSites.push({ x, z }) })
       const band = reefSites.map(p => ({ x: p.x + 100, z: p.z }))
@@ -282,15 +280,21 @@ describe('Sea fauna (reef and great whales) (#1512)', () => {
       sea2.update(.05)
       expect(builtAnimalSkins(nearMock.scene).length).toBe(0)
       await expect.poll(() => builtAnimalSkins(nearMock.scene).length).toBeGreaterThan(0)
-      nearMock.camera.position.set(target.x + 20, 10, target.z)
-      nearMock.camera.updateMatrixWorld(true)
-      nearMock.game.worldInView = true
-      nearMock.game.landingSettled = false
-      sea2.update(0.1)
-      expect(builtAnimalSkins(nearMock.scene).length, 'reef skins finished immediately on approach').toBeGreaterThan(0)
     } finally {
       sea2.dispose()
     }
+
+    // Another animal can need the shared coat at this spot. Start with fresh skins.
+    const approach = makeMockGame()
+    const sea3 = createTropicSea({ data, game: approach.game }, [reef])
+    try {
+      const target = sea3.plan().puffers.dwellers[0]
+      approach.camera.position.set(target.x + 80, 10, target.z)
+      approach.game.worldInView = true
+      expect(builtAnimalSkins(approach.scene)).toHaveLength(0)
+      sea3.update(.1)
+      expect(builtAnimalSkins(approach.scene).length).toBeGreaterThan(0)
+    } finally { sea3.dispose() }
   }, 60_000)
 })
 
@@ -324,11 +328,10 @@ describe('Desert lizards (#1512)', () => {
     } finally { system.dispose() }
   })
 
-  it('keeps distant desert lizard courts off the first second, covers saved resumes, and builds on approach or after landing settles', async () => {
+  it('keeps distant desert lizard courts off the first second and builds on approach or after landing settles', async () => {
     const data = sharedTerrain(558900, settingsForRecipe(PLANETS.find(p => p.id === 'desert')!))
     const sampler = new HeightSampler(data), { stillWater } = faunaGround(sampler, 0)
     const mock = makeMockGame()
-    mock.camera.fov = 80
     const pad = data.layout.spawns[0]
     mock.camera.position.set(pad.x, 10, pad.z)
     setWorldPeople(() => [{ id: 1, x: pad.x, y: 10, z: pad.z, radius: 2 }])
@@ -346,10 +349,12 @@ describe('Desert lizards (#1512)', () => {
       expect(groups.every((g: { bodies: { done: boolean } }) => !g.bodies.done), 'distant courts idle during first second').toBe(true)
 
       const s0 = groups[0].site
+      const originalFov = mock.camera.fov
       mock.camera.fov = 64
       mock.camera.position.set(s0.x + 225, s0.y + 4, s0.z)
       system.update(.4)
       expect(groups[0].bodies.done, 'approach must leave work for the queue').toBe(false)
+      mock.camera.fov = originalFov
       mock.camera.position.set(s0.x + 120, s0.y + 4, s0.z)
       system.update(0.5)
       expect(groups[0].bodies.done, 'approached court built immediately').toBe(true)
@@ -405,30 +410,34 @@ describe('Mars Ares fauna (#1512)', () => {
       fauna2.dispose()
     }
 
-    // Approach during first second finishes immediately.
-    const approach = makeMockGame()
-    const fauna3 = createAresFauna({ data, game: approach.game, sampler, liquidHeightAt: () => sea })
-    try {
-      const site = fauna3.plan!.site
-      approach.camera.position.set(site.x + data.size * 0.45, 10, site.z + data.size * 0.45)
-      approach.game.worldInView = true
-      approach.game.landingSettled = false
-      fauna3.update(0.1)
-      expect(builtAnimalSkins(approach.scene)).toHaveLength(0)
-      const reach = resolvedQualityProfile() === 'mobile' ? 90 : 160
-      approach.camera.position.set(site.x + site.radius + 12 + reach * 1.5 + 30, 10, site.z)
-      approach.game.worldInView = false
-      for (const sys of approach.systems) await sys.warmCpuDuringBatch?.(async () => {})
-      expect(builtAnimalSkins(approach.scene)).toHaveLength(0)
-      approach.game.worldInView = true
-      fauna3.update(.15)
-      expect(builtAnimalSkins(approach.scene).length).toBe(0)
-      await expect.poll(() => builtAnimalSkins(approach.scene).length).toBeGreaterThan(0)
-      approach.camera.position.set(site.x + 100, 10, site.z)
-      fauna3.update(0.2)
-      expect(builtAnimalSkins(approach.scene).length, 'Mars fauna finished immediately on approach').toBeGreaterThan(0)
-    } finally {
-      fauna3.dispose()
+    // Try a direct approach and one where the queue has time to finish.
+    for (const slow of [false, true]) {
+      const approach = makeMockGame()
+      const fauna3 = createAresFauna({ data, game: approach.game, sampler, liquidHeightAt: () => sea })
+      try {
+        const site = fauna3.plan!.site
+        approach.camera.position.set(site.x + data.size * 0.45, 10, site.z + data.size * 0.45)
+        approach.game.worldInView = true
+        approach.game.landingSettled = false
+        fauna3.update(0.1)
+        expect(builtAnimalSkins(approach.scene)).toHaveLength(0)
+        if (slow) {
+          const reach = resolvedQualityProfile() === 'mobile' ? 90 : 160
+          approach.camera.position.set(site.x + site.radius + 12 + reach * 1.5 + 30, 10, site.z)
+          approach.game.worldInView = false
+          for (const sys of approach.systems) await sys.warmCpuDuringBatch?.(async () => {})
+          expect(builtAnimalSkins(approach.scene)).toHaveLength(0)
+          approach.game.worldInView = true
+          fauna3.update(.15)
+          expect(builtAnimalSkins(approach.scene).length).toBe(0)
+          await expect.poll(() => builtAnimalSkins(approach.scene).length).toBeGreaterThan(0)
+        }
+        approach.camera.position.set(site.x + 100, 10, site.z)
+        fauna3.update(0.2)
+        expect(builtAnimalSkins(approach.scene).length, 'Mars fauna finished immediately on approach').toBeGreaterThan(0)
+      } finally {
+        fauna3.dispose()
+      }
     }
   }, 60_000)
 })

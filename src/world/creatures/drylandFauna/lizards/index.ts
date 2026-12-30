@@ -843,7 +843,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       if (coming && !coming.done && game.landingSettled !== false) void coming.queued(2, canDefer)
       for (const g of groups) {
         if (!g.bodies.done) buildResident(g.bodies, game, g.distance, game.camera.position, g.sight(game.camera.fov),
-          () => !disposed && !game.isPreEntry?.(), game.camera.position.y - g.site.y)
+          { allowed: () => !disposed && !game.isPreEntry?.(), vertical: game.camera.position.y - g.site.y })
       }
     }
     if (!compiled) {
