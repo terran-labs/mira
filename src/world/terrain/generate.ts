@@ -30,6 +30,7 @@ import { playerRiversPass, playerRoadsPass, type PathTuning, type PlayerPaths } 
 import { createPfbmRow, createPperlinRow, fillPperlinRow, hash2, perlin, pfbm, pfbmAtX, phash2, pperlin, pperlinAtX, preparePfbmRow, preparePperlinRow, pridged, ridged, rng, smoothstep, subSeed, type PperlinRow } from './noise'
 import { type LavaFeatures, type Vent, summitLakeDepth, LAKE_DEPTH, lavaPass, ventsPass } from './lava'
 import { forestKindsPlanted, forestPass, onCliffFace, TREE_STRIDE } from './forest'
+import { streamCutPass } from './streamCut'
 import type { ArchSite } from '../arch/contract'
 import { sierraBasinPass } from './glacialBasin'
 import { usesGlacialBasinPasses } from './worldTraits'
@@ -2043,7 +2044,7 @@ function reseatTrees(data: TerrainData, before: Float32Array): void {
  * import this one: resolving at call time keeps the import cycle harmless.
  */
 export function defaultPasses(): TerrainPass[] {
-  return [shapePass, alpineGeomorphPass, ridgeSmoothSnapshotPass, roadsPass, ridgeSmoothPostRoadSnapshotPass, lavaPass, inlandLakesPass, archipelagoCascadesPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, spaceBasesPass, cavernPass, seaCavesPass, connectRampRoadsPass, alpineTurnoutPass, alpineAscentPass, alpineLandformPass, forestPass, ridgeSmoothPass, graniteShelvesPass, benchPatchesPass, fireFissuresPass]
+  return [shapePass, alpineGeomorphPass, ridgeSmoothSnapshotPass, roadsPass, ridgeSmoothPostRoadSnapshotPass, lavaPass, inlandLakesPass, archipelagoCascadesPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, spaceBasesPass, cavernPass, seaCavesPass, connectRampRoadsPass, alpineTurnoutPass, alpineAscentPass, alpineLandformPass, forestPass, ridgeSmoothPass, graniteShelvesPass, benchPatchesPass, fireFissuresPass, streamCutPass]
 }
 
 /**
@@ -2111,6 +2112,10 @@ export function terrainPassRunner(data: TerrainData): (pass: TerrainPass, workin
       const before = data.heights.slice()
       pass.run(data)
       if (data.graniteShelves?.length || data.goatLedges?.length) reseatTrees(data, before)
+    } else if (pass === streamCutPass && data.trees.length && data.lava.rivers.length) {
+      const before = data.heights.slice()
+      pass.run(data)
+      reseatTrees(data, before)
     } else if (pass === forestPass && forestGround) forestPass.plant(forestGround, data)
     else pass.run(data, working)
   }
