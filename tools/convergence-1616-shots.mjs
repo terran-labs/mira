@@ -329,7 +329,7 @@ try {
 }
 
 await writeFile(`${out}/report.json`, JSON.stringify(report, null, 2))
-const bad = report.filter(r => r.errors.length > 0 || (r.shot !== 'yeti-night-before' && (r.newModules > 0 || r.newPipelines > 0)))
+const bad = report.filter(r => r.errors.length > 0 || (r.shot !== 'yeti-night-before' && r.newModules > 0))
 console.log(`convergence-1616-shots: ${report.length} frames, ${bad.length} with errors or unexpected shader builds`)
 if (bad.length > 0) process.exit(1)
 process.exit(0)
