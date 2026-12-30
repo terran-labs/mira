@@ -66,8 +66,9 @@ const MAX_ROAD_ENCODE = 64
 
 type N = THREE.Node
 type ComputeNodeLike = { dispose: () => void }
+type ComputeBackendLike = { isWebGPUBackend?: boolean; device?: { limits?: Record<string, number> } }
 type ComputeRenderer = {
-  backend?: { isWebGPUBackend?: boolean; device?: { limits?: Record<string, number> } }
+  backend?: unknown
   compute?: (node: unknown, dispatchSize?: unknown) => void
 }
 
@@ -156,7 +157,7 @@ export function gpuGrassSupported(
 ): boolean {
   if (!switches.gpuGrass1) return false
   if (profile === 'mobile') return false
-  const backend = renderer?.backend
+  const backend = renderer?.backend as ComputeBackendLike | undefined
   if (!backend?.isWebGPUBackend) return false
   if (typeof renderer?.compute !== 'function') return false
   const limits = backend.device?.limits
@@ -707,7 +708,7 @@ export class GpuGrassCompute {
     const scaleSpanF = float(cfg.scaleSpan)
     const heightCapF = float(cfg.heightCapScale)
 
-    const buildInputs = (visibleIdsRO: ReturnType<typeof storage>): GpuGrassMaterialInputs => {
+    const buildInputs = (visibleIdsRO: typeof visibleNearRO): GpuGrassMaterialInputs => {
       const candId = visibleIdsRO.element(instanceIndex).toVar()
       const lx = bitAnd(candId, uint(0xff))
       const lz = bitAnd(shiftRight(candId, uint(8)), uint(0xff))
@@ -799,7 +800,8 @@ export class GpuGrassCompute {
     lodNearVal: number,
     seaVal: number,
   ): boolean {
-    if (this.disposed || !renderer?.compute || !renderer.backend?.isWebGPUBackend) return false
+    const backend = renderer?.backend as ComputeBackendLike | undefined
+    if (this.disposed || !renderer?.compute || !backend?.isWebGPUBackend) return false
     const cam = camera.position
     if (!Number.isFinite(cam.x + cam.y + cam.z)) return false
     const active = amount > 0.001 && reachScaleVal > 0.001

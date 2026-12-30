@@ -1,9 +1,11 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { uniform } from 'three/tsl'
+import { params } from '../../shared/params'
 import { FIELD_SWITCHES } from '../../src/core/fieldSwitches'
 import { flashSwitchNames, readFlashSwitches } from '../../src/core/flashSwitches'
-import { generateTerrain } from '../../src/world/terrain/generate'
+import { applyPlanet } from '../../src/world/planets'
+import { snapSeaLevel } from '../../src/world/seaLevel'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { GroundCover } from '../../src/world/terrain/groundcover'
 import {
@@ -17,8 +19,21 @@ import {
   gpuGrassSupported,
   hashGrassCellCpu,
 } from '../../src/world/terrain/gpuGrassCompute'
-import { ALPINE_SETTINGS } from '../../src/world/terrain/settings'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { floraForLook } from '../../src/world/terrain/flora'
+import { sharedTerrain } from './sharedTerrain'
+
+const saved = params.snapshot('all')
+afterEach(() => {
+  params.applySnapshot(saved)
+  snapSeaLevel()
+})
+
+function alpineTerrain() {
+  applyPlanet('alpine', 373048, { fresh: true, nameSeed: 1 })
+  snapSeaLevel()
+  return sharedTerrain(373048, currentTerrainSettings())
+}
 
 function mockWebGpuRenderer() {
   const calls: { node: unknown; dispatch: unknown }[] = []
@@ -40,7 +55,8 @@ describe('WebGPU compute grass tile culling and 4-byte drawIndirect (#1659)', ()
   it('registers ?gpuGrass=1 as an opt-in diagnostic switch off by default', () => {
     const row = FIELD_SWITCHES.find((s) => s.key === 'gpuGrass1')
     expect(row).toBeDefined()
-    expect(row?.query).toBe('gpuGrass=1')
+    expect(row?.name).toBe('gpuGrass')
+    expect(row?.value).toBe('1')
     expect(row?.row).toBe(true)
 
     const off = readFlashSwitches('')
@@ -66,7 +82,7 @@ describe('WebGPU compute grass tile culling and 4-byte drawIndirect (#1659)', ()
   })
 
   it('keeps zero extra GPU grass buffers on GroundCover when ?gpuGrass=1 is off', { timeout: 60_000 }, () => {
-    const data = generateTerrain(373048, ALPINE_SETTINGS, { resolution: 129 })
+    const data = alpineTerrain()
     const sampler = new HeightSampler(data)
     const scene = new THREE.Scene()
     const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.2, 2000)
@@ -93,7 +109,7 @@ describe('WebGPU compute grass tile culling and 4-byte drawIndirect (#1659)', ()
   })
 
   it('packs deterministic worldField height/road/allow/volcanic and respects exclusion masks', { timeout: 60_000 }, () => {
-    const data = generateTerrain(373048, ALPINE_SETTINGS, { resolution: 129 })
+    const data = alpineTerrain()
     const spawn = data.layout.spawns[0]
     const baked = bakeGpuGrassWorldField(data, {
       allowAt(wx, wz, y, rd) {
@@ -103,25 +119,28 @@ describe('WebGPU compute grass tile culling and 4-byte drawIndirect (#1659)', ()
       },
     })
 
-    expect(baked.res).toBe(129)
-    expect(baked.packed.length).toBe(129 * 129 * 2)
-    expect(baked.allowBytes.length).toBe(129 * 129)
+    const expectedRes = data.resolution > 513 ? ((data.resolution - 1) >> 1) + 1 : data.resolution
+    const stride = data.resolution > 513 ? 2 : 1
+    expect(baked.res).toBe(expectedRes)
+    expect(baked.packed.length).toBe(expectedRes * expectedRes * 2)
+    expect(baked.allowBytes.length).toBe(expectedRes * expectedRes)
 
     // Spawn vertex must be masked to 0 allow.
     const half = data.size * 0.5
-    const sx = Math.round((spawn.x + half) / data.cell)
-    const sz = Math.round((spawn.z + half) / data.cell)
-    const si = sz * baked.res + sx
-    expect(baked.allowBytes[si]).toBe(0)
-    expect((baked.packed[si * 2 + 1] >>> 16) & 0xff).toBe(0)
+    const sx = Math.round((spawn.x + half) / (data.cell * stride))
+    const sz = Math.round((spawn.z + half) / (data.cell * stride))
+    const di = sz * baked.res + sx
+    const si = Math.min(data.resolution - 1, sz * stride) * data.resolution + Math.min(data.resolution - 1, sx * stride)
+    expect(baked.allowBytes[di]).toBe(0)
+    expect((baked.packed[di * 2 + 1] >>> 16) & 0xff).toBe(0)
 
     // Height float32 round-trip must be bit-exact.
-    const f32 = new Float32Array(new Uint32Array([baked.packed[si * 2]]).buffer)[0]
+    const f32 = new Float32Array(new Uint32Array([baked.packed[di * 2]]).buffer)[0]
     expect(f32).toBeCloseTo(data.heights[si], 5)
   })
 
   it('dispatches 3 compute passes (3rd indirect), syncs coverMap, and disposes all compute nodes cleanly', { timeout: 60_000 }, () => {
-    const data = generateTerrain(373048, ALPINE_SETTINGS, { resolution: 129 })
+    const data = alpineTerrain()
     const sampler = new HeightSampler(data)
     const flora = floraForLook(data.settings.look)
     const spec = flora.layers(140, true).find((s) => s.shade && !s.motes)!
@@ -129,7 +148,8 @@ describe('WebGPU compute grass tile culling and 4-byte drawIndirect (#1659)', ()
     const farGeo = spec.far ?? null
     const { renderer, calls } = mockWebGpuRenderer()
     const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.2, 2000)
-    camera.position.set(data.layout.spawns[0].x, data.layout.spawns[0].y + 4, data.layout.spawns[0].z)
+    const sp = data.layout.spawns[0]
+    camera.position.set(sp.x, sampler.heightAt(sp.x, sp.z) + 4, sp.z)
     camera.updateMatrixWorld()
 
     const gpu = new GpuGrassCompute({

@@ -4246,12 +4246,12 @@ export class GroundCover implements System {
           if (gpuHasCavern && nearCavern(data, wx, wz, 21)) return 0
           for (let ci = 0; ci < gpuClearCircles.length; ci++) {
             const c = gpuClearCircles[ci]
-            const cdx = wrapDelta(wx - c.x, gpuWorldSize), cdz = wrapDelta(wz - c.z, gpuWorldSize)
+            const cdx = wrapDelta(c.x, wx, gpuWorldSize), cdz = wrapDelta(c.z, wz, gpuWorldSize)
             if (cdx * cdx + cdz * cdz < c.r2) return 0
           }
           for (let ai = 0; ai < gpuArchSites.length; ai++) {
             const site = gpuArchSites[ai]
-            const dx = wrapDelta(wx - site.x, gpuWorldSize), dz = wrapDelta(wz - site.z, gpuWorldSize)
+            const dx = wrapDelta(site.x, wx, gpuWorldSize), dz = wrapDelta(site.z, wz, gpuWorldSize)
             const along = dx * site.dirX + dz * site.dirZ
             const across = dx * site.dirZ - dz * site.dirX
             if (Math.abs(along) < site.alongHalf && Math.abs(across) < site.acrossHalf) return 0
@@ -4271,12 +4271,12 @@ export class GroundCover implements System {
           if (gpuBankMargin > 0 && gpuHasLava) {
             const lake = data.lava.lake
             if (lake) {
-              const d = Math.hypot(wrapDelta(wx - lake.x, gpuWorldSize), wrapDelta(wz - lake.z, gpuWorldSize)) - lake.radius
+              const d = Math.hypot(wrapDelta(lake.x, wx, gpuWorldSize), wrapDelta(lake.z, wz, gpuWorldSize)) - lake.radius
               if (d <= gpuBankMargin * 0.85) return 0
             }
             for (let pi = 0; pi < data.lava.pools.length; pi++) {
               const p = data.lava.pools[pi]
-              const d = Math.hypot(wrapDelta(wx - p.x, gpuWorldSize), wrapDelta(wz - p.z, gpuWorldSize)) - p.radius
+              const d = Math.hypot(wrapDelta(p.x, wx, gpuWorldSize), wrapDelta(p.z, wz, gpuWorldSize)) - p.radius
               if (d <= gpuBankMargin * 0.85) return 0
             }
             for (let ri = 0; ri < data.lava.rivers.length; ri++) {
