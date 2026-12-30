@@ -117,7 +117,7 @@ export const launchRise = defineParam({ id: 'audio.launchRise', label: 'Launch n
 
 export const worldVolume = mix('world', 'World ambience', 0.45)
 /** Procedural fire and lava combustion audio (dQ/dt whump, roar AM, clustered crackles and pops, #1577/#1355). 0 silences it. */
-export const combustionVolume = defineParam({ id: 'audio.combustion', label: 'Fire and lava combustion volume', group: 'Audio', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
+export const combustionVolume = defineParam({ id: 'audio.combustion', label: 'Hearth and lava combustion volume', group: 'Audio', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
 export const cuesVolume = mix('cues', 'Game and UI cues', 0.5)
 export const remoteVolume = mix('remote', 'Other vehicles', 0.65)
 /** The water entry splash against the other cues (src/audio/Cues.ts, splash). Added 30 November 2026 with the synthesised splash. */
