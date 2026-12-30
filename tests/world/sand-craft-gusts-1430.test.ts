@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import { params, sandGusts } from '../../shared/params'
 import { flashSwitches, readFlashSwitches } from '../../src/core/flashSwitches'
-import { presetCell } from '../../src/core/quality'
+import { presetFor } from '../../src/core/quality'
 import {
   DESERT_RIPPLE_FREQ, DESERT_WIND, LOOK_DESERT_SAND, RIPPLE_FOOTPRINT_HI, RIPPLE_FOOTPRINT_LO,
   SAND_CRUST_ROUGHNESS, SAND_POWDER_ROUGHNESS, SAND_ROUGHNESS_MAX, SAND_ROUGHNESS_MIN,
@@ -121,17 +121,17 @@ describe('Bufferless instanceIndex wind-transport SandGusts (#1430)', () => {
 
   it('gates Desktop and Mobile preset tiers cleanly with zero cost on Mobile Medium', () => {
     // Desktop: off at Minimal/Low, light (1) at Medium, full (2) at High..Ultra.
-    expect(presetCell('weather.sandGusts', 0, 'desktop')).toBe(0)
-    expect(presetCell('weather.sandGusts', 1, 'desktop')).toBe(0)
-    expect(presetCell('weather.sandGusts', 2, 'desktop')).toBe(1)
-    expect(presetCell('weather.sandGusts', 3, 'desktop')).toBe(2)
-    expect(presetCell('weather.sandGusts', 5, 'desktop')).toBe(2)
+    expect(presetFor(0, 'desktop')['weather.sandGusts']).toBe(0)
+    expect(presetFor(1, 'desktop')['weather.sandGusts']).toBe(0)
+    expect(presetFor(2, 'desktop')['weather.sandGusts']).toBe(1)
+    expect(presetFor(3, 'desktop')['weather.sandGusts']).toBe(2)
+    expect(presetFor(5, 'desktop')['weather.sandGusts']).toBe(2)
     // Mobile: strictly 0 at Minimal..Medium, light (1) at High/Cinematic, full (2) at Ultra.
-    expect(presetCell('weather.sandGusts', 0, 'mobile')).toBe(0)
-    expect(presetCell('weather.sandGusts', 1, 'mobile')).toBe(0)
-    expect(presetCell('weather.sandGusts', 2, 'mobile')).toBe(0)
-    expect(presetCell('weather.sandGusts', 3, 'mobile')).toBe(1)
-    expect(presetCell('weather.sandGusts', 5, 'mobile')).toBe(2)
+    expect(presetFor(0, 'mobile')['weather.sandGusts']).toBe(0)
+    expect(presetFor(1, 'mobile')['weather.sandGusts']).toBe(0)
+    expect(presetFor(2, 'mobile')['weather.sandGusts']).toBe(0)
+    expect(presetFor(3, 'mobile')['weather.sandGusts']).toBe(1)
+    expect(presetFor(5, 'mobile')['weather.sandGusts']).toBe(2)
   })
 
   it('uses bufferless instancing with zero per-frame JS buffer uploads, zero fragment samplers, and clean lifecycle', () => {
@@ -156,7 +156,7 @@ describe('Bufferless instanceIndex wind-transport SandGusts (#1430)', () => {
     const gusts = new SandGusts({ scene, camera }, ground, sky)
     try {
       // Water transparency sort registration (#736) and shared atmosphere fog.
-      expect(waterSortOf(gusts.mesh)).toBe('above')
+      expect(waterSortOf(gusts.mesh)).toBe('tracked')
       expect(gusts.mesh.material.fog).toBe(true)
 
       // Bufferless geometry: ONLY static quad position + uv, ZERO per-instance vertex buffers.
