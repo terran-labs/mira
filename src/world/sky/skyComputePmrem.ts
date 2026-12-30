@@ -56,7 +56,103 @@ export interface SkyComputePmremOptions {
   readonly groundBounceReplace: ReturnType<typeof uniform<'float'>>
 }
 
-type ComputeNode = ReturnType<ReturnType<typeof Fn>['computeKernel']>
+function buildSkyComputeNode(
+  options: SkyComputePmremOptions,
+  storageMips: readonly THREE.StorageArrayTexture[],
+  dispatchSize: [number, number, number],
+) {
+  const {
+    size, lastLod, samples, source, target, kernels, kernelInvWeights,
+    share, groundBounce, groundBounceGain, groundBounceReplace,
+  } = options
+  const radiance = cubeTexture(source)
+  const prevCube = cubeTexture(target.texture)
+  const tapUniforms = kernels.slice(1).map(taps => uniformArray<'vec4'>([...taps], 'vec4'))
+  const storeTargets = storageMips.map(t => t as unknown as THREE.StorageTexture)
+
+  const node = Fn(() => {
+    const gxU = globalId.x
+    const gyU = globalId.y
+    const faceU = globalId.z
+    const coord = uvec2(gxU, gyU)
+    const gxF = float(gxU)
+    const gyF = float(gyU)
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const faceDir = (s: any, t: any) => {
+      const raw = vec3(s, t.negate(), float(-1)).toVar()
+      If(faceU.equal(uint(0)), () => {
+        raw.assign(vec3(float(-1), t.negate(), s.negate()))
+      }).ElseIf(faceU.equal(uint(1)), () => {
+        raw.assign(vec3(float(1), t.negate(), s))
+      }).ElseIf(faceU.equal(uint(2)), () => {
+        raw.assign(vec3(s.negate(), float(1), t))
+      }).ElseIf(faceU.equal(uint(3)), () => {
+        raw.assign(vec3(s.negate(), float(-1), t.negate()))
+      }).ElseIf(faceU.equal(uint(4)), () => {
+        raw.assign(vec3(s.negate(), t.negate(), float(1)))
+      })
+      return raw.normalize()
+    }
+
+    // Identical lower-hemisphere ground bounce fold as fragment skyFilter (#549).
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const sampleEnv = (dir: any, mip: any) => {
+      const skyCol = radiance.sample(dir).level(mip).rgb
+      const groundMask = float(1).sub(smoothstep(float(-0.22), float(0.16), dir.y))
+      const groundCol = groundBounce.mul(groundBounceGain)
+      const nadirShade = float(0.72).add(dir.y.negate().clamp(0, 1).mul(0.38))
+      const bounced = mix(max(skyCol, groundCol), groundCol.mul(nadirShade), groundBounceReplace)
+      return mix(skyCol, bounced, groundMask)
+    }
+
+    // Cloud-handover easing blends against the previous persistent target cubemap only when share < 1.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const blendPrev = (col: any, dir: any, lodLevel: number) => {
+      const out = col.toVar()
+      If(share.lessThan(0.999), () => {
+        const prev = prevCube.sample(dir).level(float(lodLevel)).rgb
+        out.assign(mix(prev, out, share))
+      })
+      return out
+    }
+
+    // Mip 0 (64x64): sharp mirror reflection, 1 sample per texel, every invocation participates.
+    const invHalf0 = 2 / size
+    const n0 = faceDir(gxF.add(0.5).mul(invHalf0).sub(1), gyF.add(0.5).mul(invHalf0).sub(1)).toVar()
+    const col0 = blendPrev(sampleEnv(n0, float(0)), n0, 0)
+    textureStore(storeTargets[0], coord, vec4(col0, float(1))).depth(faceU).toWriteOnly()
+
+    // Mips 1..LAST_LOD (32x32, 16x16, 8x8): GGX importance filter, aligned to 8x8 workgroup tiles
+    // so entire workgroups pass or skip each mip without intra-warp divergence.
+    for (let lod = 1; lod <= lastLod; lod++) {
+      const w = size >> lod
+      const taps = tapUniforms[lod - 1]
+      const invW = float(kernelInvWeights[lod])
+      const invHalf = 2 / w
+      const targetTex = storeTargets[lod]
+      If(gxU.lessThan(uint(w)).and(gyU.lessThan(uint(w))), () => {
+        const n = faceDir(gxF.add(0.5).mul(invHalf).sub(1), gyF.add(0.5).mul(invHalf).sub(1)).toVar()
+        const up = n.z.abs().lessThan(0.999).select(vec3(0, 0, 1), vec3(1, 0, 0))
+        const tangent = up.cross(n).normalize().toVar()
+        const bitangent = n.cross(tangent).toVar()
+        const acc = vec3(0).toVar()
+        Loop(samples, ({ i }) => {
+          const tap = taps.element(i)
+          const direction = tangent.mul(tap.x).add(bitangent.mul(tap.y)).add(n.mul(tap.z))
+          acc.addAssign(sampleEnv(direction, tap.w).mul(tap.z))
+        })
+        acc.mulAssign(invW)
+        const col = blendPrev(acc, n, lod)
+        textureStore(targetTex, coord, vec4(col, float(1))).depth(faceU).toWriteOnly()
+      })
+    }
+  })().computeKernel([WORKGROUP_SIZE, WORKGROUP_SIZE, 1])
+
+  node.name = 'Sky reflection GGX compute prefilter'
+  node.dispatchSize = dispatchSize
+  return node
+}
 
 /**
  * Single-pass WebGPU compute GGX cubemap prefilter for SkyEnvironmentMap (#1658).
@@ -68,7 +164,7 @@ type ComputeNode = ReturnType<ReturnType<typeof Fn>['computeKernel']>
  */
 export class SkyComputePmrem {
   readonly storageMips: THREE.StorageArrayTexture[]
-  readonly computeNode: ComputeNode
+  readonly computeNode: ReturnType<typeof buildSkyComputeNode>
   readonly dispatchSize: [number, number, number]
   readonly vramBytes: number
   private readonly copyRegions: THREE.Box3[]
@@ -77,10 +173,7 @@ export class SkyComputePmrem {
   private disposed = false
 
   constructor(options: SkyComputePmremOptions) {
-    const {
-      size, lastLod, samples, source, target, kernels, kernelInvWeights,
-      share, groundBounce, groundBounceGain, groundBounceReplace,
-    } = options
+    const { size, lastLod, target } = options
     this.target = target
     this.storageMips = []
     this.copyRegions = []
@@ -103,94 +196,7 @@ export class SkyComputePmrem {
     }
     this.vramBytes = bytes
     this.dispatchSize = [size / WORKGROUP_SIZE, size / WORKGROUP_SIZE, CUBE_FACES]
-
-    const radiance = cubeTexture(source)
-    const prevCube = cubeTexture(target.texture)
-    const tapUniforms = kernels.slice(1).map(taps => uniformArray<'vec4'>([...taps], 'vec4'))
-    const storeTargets = this.storageMips.map(t => t as unknown as THREE.StorageTexture)
-
-    const node = Fn(() => {
-      const gxU = globalId.x
-      const gyU = globalId.y
-      const faceU = globalId.z
-      const coord = uvec2(gxU, gyU)
-      const gxF = float(gxU)
-      const gyF = float(gyU)
-
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const faceDir = (s: any, t: any) => {
-        const raw = vec3(s, t.negate(), float(-1)).toVar()
-        If(faceU.equal(uint(0)), () => {
-          raw.assign(vec3(float(-1), t.negate(), s.negate()))
-        }).ElseIf(faceU.equal(uint(1)), () => {
-          raw.assign(vec3(float(1), t.negate(), s))
-        }).ElseIf(faceU.equal(uint(2)), () => {
-          raw.assign(vec3(s.negate(), float(1), t))
-        }).ElseIf(faceU.equal(uint(3)), () => {
-          raw.assign(vec3(s.negate(), float(-1), t.negate()))
-        }).ElseIf(faceU.equal(uint(4)), () => {
-          raw.assign(vec3(s.negate(), t.negate(), float(1)))
-        })
-        return raw.normalize()
-      }
-
-      // Identical lower-hemisphere ground bounce fold as fragment skyFilter (#549).
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const sampleEnv = (dir: any, mip: any) => {
-        const skyCol = radiance.sample(dir).level(mip).rgb
-        const groundMask = float(1).sub(smoothstep(float(-0.22), float(0.16), dir.y))
-        const groundCol = groundBounce.mul(groundBounceGain)
-        const nadirShade = float(0.72).add(dir.y.negate().clamp(0, 1).mul(0.38))
-        const bounced = mix(max(skyCol, groundCol), groundCol.mul(nadirShade), groundBounceReplace)
-        return mix(skyCol, bounced, groundMask)
-      }
-
-      // Cloud-handover easing blends against the previous persistent target cubemap only when share < 1.
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const blendPrev = (col: any, dir: any, lodLevel: number) => {
-        const out = col.toVar()
-        If(share.lessThan(0.999), () => {
-          const prev = prevCube.sample(dir).level(float(lodLevel)).rgb
-          out.assign(mix(prev, out, share))
-        })
-        return out
-      }
-
-      // Mip 0 (64x64): sharp mirror reflection, 1 sample per texel, every invocation participates.
-      const invHalf0 = 2 / size
-      const n0 = faceDir(gxF.add(0.5).mul(invHalf0).sub(1), gyF.add(0.5).mul(invHalf0).sub(1)).toVar()
-      const col0 = blendPrev(sampleEnv(n0, float(0)), n0, 0)
-      textureStore(storeTargets[0], coord, vec4(col0, float(1))).depth(faceU).toWriteOnly()
-
-      // Mips 1..LAST_LOD (32x32, 16x16, 8x8): GGX importance filter, aligned to 8x8 workgroup tiles
-      // so entire workgroups pass or skip each mip without intra-warp divergence.
-      for (let lod = 1; lod <= lastLod; lod++) {
-        const w = size >> lod
-        const taps = tapUniforms[lod - 1]
-        const invW = float(kernelInvWeights[lod])
-        const invHalf = 2 / w
-        const targetTex = storeTargets[lod]
-        If(gxU.lessThan(uint(w)).and(gyU.lessThan(uint(w))), () => {
-          const n = faceDir(gxF.add(0.5).mul(invHalf).sub(1), gyF.add(0.5).mul(invHalf).sub(1)).toVar()
-          const up = n.z.abs().lessThan(0.999).select(vec3(0, 0, 1), vec3(1, 0, 0))
-          const tangent = up.cross(n).normalize().toVar()
-          const bitangent = n.cross(tangent).toVar()
-          const acc = vec3(0).toVar()
-          Loop(samples, ({ i }) => {
-            const tap = taps.element(i)
-            const direction = tangent.mul(tap.x).add(bitangent.mul(tap.y)).add(n.mul(tap.z))
-            acc.addAssign(sampleEnv(direction, tap.w).mul(tap.z))
-          })
-          acc.mulAssign(invW)
-          const col = blendPrev(acc, n, lod)
-          textureStore(targetTex, coord, vec4(col, float(1))).depth(faceU).toWriteOnly()
-        })
-      }
-    })().computeKernel([WORKGROUP_SIZE, WORKGROUP_SIZE, 1])
-
-    node.name = 'Sky reflection GGX compute prefilter'
-    node.dispatchSize = this.dispatchSize
-    this.computeNode = node
+    this.computeNode = buildSkyComputeNode(options, this.storageMips, this.dispatchSize)
   }
 
   private ensureTargetInitialized(renderer: THREE.WebGPURenderer): void {
