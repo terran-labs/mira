@@ -12,6 +12,7 @@ import { createVehicle } from '../../src/vehicles'
 import { PlayerSlot } from '../../src/vehicles/PlayerSlot'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { WaterEffects } from '../../src/world/water/WaterEffects'
+import { registerAcrossWater, unregisterAcrossWater } from '../../src/world/water/acrossSurface'
 import { VehicleLiquidFx, type LiquidFxSink } from '../../src/world/water/vehicleWaterFx'
 import { waterTyreSpray } from '../../src/world/water/spray'
 import { snapSeaLevel } from '../../src/world/seaLevel'
@@ -307,6 +308,70 @@ describe('WaterEffects & VehicleLiquidFx lossless dry/idle fast-path (#954)', ()
       h.camera.updateMatrixWorld(true)
       h.stepFrame()
       expect(glass.renderOrder).toBe(4)
+
+      // Hidden-child edge case: a transparent child marked far=true underwater, hidden before
+      // resurfacing, and re-shown above water must still restore to its exact base renderOrder
+      // on both dry vehicles and non-leaf tracked above/below groups.
+      const hiddenHeadlight = new THREE.Mesh(
+        new THREE.BoxGeometry(0.5, 0.5, 0.5),
+        new THREE.MeshBasicMaterial({ transparent: true }),
+      )
+      hiddenHeadlight.renderOrder = 6
+      v0.object.add(hiddenHeadlight)
+
+      const aboveGroup = new THREE.Group()
+      const aboveChild = new THREE.Mesh(
+        new THREE.BoxGeometry(1, 1, 1),
+        new THREE.MeshBasicMaterial({ transparent: true }),
+      )
+      aboveChild.renderOrder = 7
+      aboveGroup.add(aboveChild)
+      h.game.scene.add(aboveGroup)
+      registerAcrossWater(aboveGroup, 'above')
+
+      const belowGroup = new THREE.Group()
+      const belowChild = new THREE.Mesh(
+        new THREE.BoxGeometry(1, 1, 1),
+        new THREE.MeshBasicMaterial({ transparent: true }),
+      )
+      belowChild.renderOrder = 5
+      belowGroup.add(belowChild)
+      h.game.scene.add(belowGroup)
+      registerAcrossWater(belowGroup, 'below')
+
+      try {
+        // Above water: belowChild is on the far side (5 - 32); aboveChild and hiddenHeadlight stay at base.
+        h.stepFrame()
+        expect(hiddenHeadlight.renderOrder).toBe(6)
+        expect(aboveChild.renderOrder).toBe(7)
+        expect(belowChild.renderOrder).toBe(5 - 32)
+
+        // Hide belowChild before diving underwater, then dive: one-time settle must still reset belowChild.
+        belowChild.visible = false
+        h.camera.position.set(0, -2, -20)
+        h.camera.updateMatrixWorld(true)
+        h.stepFrame()
+        expect(hiddenHeadlight.renderOrder).toBe(6 - 32)
+        expect(aboveChild.renderOrder).toBe(7 - 32)
+        belowChild.visible = true
+        h.stepFrame()
+        expect(belowChild.renderOrder).toBe(5)
+
+        // Hide both vehicle headlight and aboveGroup child before resurfacing, then resurface and re-show.
+        hiddenHeadlight.visible = false
+        aboveChild.visible = false
+        h.camera.position.set(0, 8, 12)
+        h.camera.updateMatrixWorld(true)
+        h.stepFrame()
+        hiddenHeadlight.visible = true
+        aboveChild.visible = true
+        h.stepFrame()
+        expect(hiddenHeadlight.renderOrder).toBe(6)
+        expect(aboveChild.renderOrder).toBe(7)
+      } finally {
+        unregisterAcrossWater(aboveGroup)
+        unregisterAcrossWater(belowGroup)
+      }
     } finally {
       h.waterFx.dispose()
     }

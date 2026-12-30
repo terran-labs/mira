@@ -712,8 +712,11 @@ export class WaterEffects implements System {
         // When camera is above water and this dry vehicle has already settled with far=false in this
         // acrossEpoch, every transparent mesh under obj is already at its base order (new meshes start far=false).
         if(!this.lastAcrossBelow&&dryState&&dryState.acrossEpoch===this.acrossEpoch)return
-        this.across.treeFixed(obj,p.y,-Infinity)
-        if(!this.lastAcrossBelow&&dryState)dryState.acrossEpoch=this.acrossEpoch
+        // On the one-time settle walk before caching above water, visit hidden children too so a
+        // child marked far=true while underwater and hidden before resurfacing cannot keep stale far=true.
+        const settleCache=!this.lastAcrossBelow&&Boolean(dryState)
+        this.across.treeFixed(obj,p.y,-Infinity,settleCache)
+        if(settleCache)dryState!.acrossEpoch=this.acrossEpoch
         return
       }
       if(dryState)dryState.acrossEpoch=-1
@@ -762,11 +765,11 @@ export class WaterEffects implements System {
           across.place(o,1,0);syncedStatic.add(o)
         }
       }else if(!this.lastAcrossBelow&&!camInRiver){
-        if(!syncedStatic.has(o)){o.traverseVisible(this.placeAbove);syncedStatic.add(o)}
+        if(!syncedStatic.has(o)){o.traverse(this.placeAbove);syncedStatic.add(o)}
       }else o.traverseVisible(this.placeAbove)
     }else if(mode==='below'){
       if((o as THREE.Mesh).isMesh&&o.children.length===0){if(!syncedStatic.has(o)){across.place(o,-1,0);syncedStatic.add(o)}}
-      else if(this.lastAcrossBelow){if(!syncedStatic.has(o)){o.traverseVisible(this.placeBelow);syncedStatic.add(o)}}
+      else if(this.lastAcrossBelow){if(!syncedStatic.has(o)){o.traverse(this.placeBelow);syncedStatic.add(o)}}
       else o.traverseVisible(this.placeBelow)
     }else if(mode==='origin'){if(this.near(o,camX,camZ,size,halfSize,invSize)){o.updateWorldMatrix(true,true);across.visitOrigin(o)}}
     else if(this.near(o,camX,camZ,size,halfSize,invSize)){o.updateWorldMatrix(true,true);across.tree(o)}

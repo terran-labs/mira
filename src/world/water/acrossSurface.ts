@@ -135,20 +135,22 @@ export class AcrossSurface {
     mesh.renderOrder = part.applied = part.base - BELOW_WATER_SHIFT
   }
 
-  /** Sort all visible transparent meshes under `root` against a pre-sampled `(y, surface)`. */
-  treeFixed(root: THREE.Object3D, y: number, surface: number): void {
+  /** Sort all visible transparent meshes under `root` against a pre-sampled `(y, surface)`. Pass `includeHidden = true` on a one-time settle walk so hidden children never retain stale `far = true`. */
+  treeFixed(root: THREE.Object3D, y: number, surface: number, includeHidden = false): void {
     const refSurface = Number.isFinite(surface) ? surface : (this.cameraBelow ? this.cameraSurface : -Infinity)
     const hasSurface = Number.isFinite(refSurface)
     const delta = hasSurface ? y - refSurface : 0
     if (!hasSurface || delta > SIDE_HYSTERESIS || delta < -SIDE_HYSTERESIS) {
       this.fixedFar = hasSurface && (this.cameraBelow ? delta > SIDE_HYSTERESIS : delta < -SIDE_HYSTERESIS)
-      if (root.children.length === 0) { if (root.visible) this.placeFixed(root) }
+      if (root.children.length === 0) { if (includeHidden || root.visible) this.placeFixed(root) }
+      else if (includeHidden) root.traverse(this.placeFixed)
       else root.traverseVisible(this.placeFixed)
       return
     }
     this.originY = y
     this.originSurface = surface
-    if (root.children.length === 0) { if (root.visible) this.placeOrigin(root) }
+    if (root.children.length === 0) { if (includeHidden || root.visible) this.placeOrigin(root) }
+    else if (includeHidden) root.traverse(this.placeOrigin)
     else root.traverseVisible(this.placeOrigin)
   }
 
