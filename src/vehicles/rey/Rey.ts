@@ -87,6 +87,7 @@ import {
   computePrecipiceGlide,
   computeWakeboardCarve,
   sampleCraftWake,
+  WakeGrab,
 } from './wakeboarding'
 
 /** How long one wave lasts, seconds (#889). */
@@ -202,6 +203,8 @@ export class Rey extends Vehicle {
   private energyHex = '#49e6ff'
 
   // Active wakeboarding tow signal (updated via `onWakeboardTow` from Bungee)
+  private readonly grab = new WakeGrab()
+  get wakeGrab(): number { return this.grab.weight }
   private towTimer = 0
   private readonly towCraftPos = new THREE.Vector3()
   private readonly towCraftVel = new THREE.Vector3()
@@ -502,6 +505,7 @@ export class Rey extends Vehicle {
     }
     if (kinematic || this.zorbed) {
       this.ledge.reset()
+      this.grab.reset()
       this.resetGrind()
       resetAirGyroState(this.boardArming)
       if (this.zorbed) {
@@ -583,6 +587,8 @@ export class Rey extends Vehicle {
     const wasGrounded = this.groundedNow
     this.groundedNow = this.boardActive ? supportCount > 0 : clearance <= 0.24 && v.y < 6.5
     this.wheelsGrounded = this.boardActive ? Math.min(2, supportCount) : this.groundedNow ? 2 : 0
+    this.grab.step(dt, this.isWakeboarding && !this.groundedNow && this.tmpUp.y > .45,
+      clearance - reyHoverHeight.value - .55, v.y - surfaceVy, g)
     // Jump again or pull back to let go. Preserve the on-foot camera
     // heading and turn the body to the wall underneath it.
     const cancel = this.boardActive || this.towTimer > 0 || this.rig.object.parent !== this.object ||
@@ -1258,6 +1264,8 @@ export class Rey extends Vehicle {
     const pose = {
       look: this.climbing ? undefined : look,
       climb: this.climbing ? this.ledge : undefined,
+      grab: this.grab.weight,
+      sweep: this.grab.sweep,
       busy: this.zorbed || this.input.brakes || this.input.fire ||
         Math.max(Math.abs(this.input.x), Math.abs(this.input.y), Math.abs(this.input.z), Math.abs(this.input.w)) > .01,
       shield: this.shieldIntensity,
@@ -1303,6 +1311,7 @@ export class Rey extends Vehicle {
 
   protected override onTeleportPose(_linvel: THREE.Vector3): void {
     this.ledge.reset()
+    this.grab.reset()
     this.resetGrind()
     this.grindBlend = 0
     resetAirGyroState(this.boardArming)
@@ -1314,6 +1323,7 @@ export class Rey extends Vehicle {
     this.onBoardingReset?.()
     super.resetForWorld()
     this.ledge.reset()
+    this.grab.reset()
     this.resetGrind()
     this.grindBlend = 0
     resetAirGyroState(this.boardArming)
@@ -1349,6 +1359,7 @@ export class Rey extends Vehicle {
     this.detachShowroom?.()
     this.detachShowroom = undefined
     this.ledge.reset()
+    this.grab.reset()
     this.ray.dispose()
     this.detachDetail()
     this.hoverboard.dispose()

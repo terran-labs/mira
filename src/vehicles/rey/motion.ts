@@ -230,6 +230,15 @@ export class ReyMotion {
     const shoulderY = REY_SHOULDER_Y - idle * .018 + breath * .004
     rig.leftArm.shoulder.position.y = shoulderY + balance * .007
     rig.rightArm.shoulder.position.y = shoulderY - balance * .007
+    if (p.grab && Number.isFinite(p.grab)) {
+      const grab = MathUtils.clamp(p.grab, 0, 1)
+      // Load the rear hip and bow diagonally between the knees. Solve
+      // the boots against the original board after changing the pelvis.
+      rig.pelvis.position.lerp(this.target.set(.055, -.505, .035), grab)
+      rig.pelvis.rotation.x = mix(rig.pelvis.rotation.x, -.27, grab)
+      rig.torso.rotation.set(mix(rig.torso.rotation.x, -1.07, grab),
+        mix(rig.torso.rotation.y, -.22, grab), mix(rig.torso.rotation.z, .77, grab))
+    }
     if (p.climb) {
       const pull = ease(t, .32, .93)
       const push = ease(t, .99, 1.37)

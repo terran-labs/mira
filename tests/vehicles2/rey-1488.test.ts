@@ -1,6 +1,8 @@
 import { Vector3 } from 'three/webgpu'
 import { beforeAll, expect, it, onTestFinished, vi } from 'vitest'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, groups, initPhysics, RAPIER } from '../../src/core/physics'
+import { boardWidthAt, REY_BOARD_WIDTH } from '../../src/vehicles/rey/boardContact'
+import { WakeGrab } from '../../src/vehicles/rey/wakeboarding'
 import { Rey } from '../../src/vehicles/rey/Rey'
 import { harness } from './harness'
 
@@ -76,4 +78,67 @@ it.each(['jump','back','obstruction','lost support','reset'])('releases the edge
   for (let i = 0; i < 8; i++) tick()
   expect(rey.climbing).toBe(false)
   expect(rey.body.translation().z).toBeGreaterThan(0)
+})
+
+it('grabs the actual edge only on a towed ollie and releases for the landing', () => {
+  const { rey, input, terrain, tick } = scene()
+  terrain.liquidHeightAt = () => .25
+  terrain.liquidKindAt = () => 'water'
+  input.special = true
+  rey.body.setLinvel({ x: 0, y: 0, z: -13 }, true)
+  const { boardAnchor, leftArm, rightArm } = rey.rig
+  let held = 0, previous = 0
+  for (let frame = -80; frame < 170; frame++) {
+    const p = rey.body.translation()
+    rey.onWakeboardTow(p.x, 1.5, p.z - 18, 0, 0, -13, 180, true)
+    input.brakes = frame === 0
+    tick()
+    const grab = rey.wakeGrab
+    if (!Number.isFinite(grab + p.y) || Math.abs(grab - previous) > .2) throw Error('Grab snapped')
+    previous = grab
+    if (grab === 1) {
+      const cuff = boardAnchor.worldToLocal(leftArm.wrist.getWorldPosition(new Vector3()))
+      const other = boardAnchor.worldToLocal(rightArm.wrist.getWorldPosition(new Vector3()))
+      if (!held) console.info(frame, cuff.toArray(), other.toArray(), boardAnchor.worldToLocal(leftArm.shoulder.getWorldPosition(new Vector3())).toArray())
+      if (Math.abs(cuff.x + boardWidthAt(0, REY_BOARD_WIDTH)) > .08 || Math.hypot(cuff.y,cuff.z) > .075 ||
+        other.z > -.3 || rey.wheelsGrounded) throw Error('Missed edge grab or balance arm')
+      held++
+    }
+  }
+  expect(held).toBeGreaterThan(1)
+  expect(rey.wheelsGrounded).toBeGreaterThan(0)
+  expect(rey.wakeGrab).toBe(0)
+  expect(rey.getWaterWheels()).toHaveLength(2)
+})
+
+it('ignores short skips and untowed flight, then eases out on tow loss and resets on bad data', () => {
+  const grab = new WakeGrab()
+  for (let i = 0; i < 45; i++) {
+    grab.step(.02, false, 5, 3, 9.81)
+    grab.step(.02, true, .14, -2, 9.81)
+    expect(grab.weight).toBe(0)
+  }
+  for (let i = 0; i < 45; i++) grab.step(.02, true, 3, 2, 9.81)
+  expect(grab.weight).toBe(1)
+  grab.step(.02, false, 3, 2, 9.81)
+  expect(grab.weight).toBeGreaterThan(0)
+  for (const dt of [0,.001,.1, NaN]) grab.step(dt, true, 1, 2, 9.81)
+  expect(grab.weight).toBe(0)
+  expect(grab.sweep).toBe(0)
+})
+
+it('drops the catch and releases its collider when disposed mid climb', () => {
+  const { game, terrain, world, step } = harness()
+  const rey = new Rey(game, terrain, new Vector3(0, 1, .4))
+  try {
+    world.createCollider(RAPIER.ColliderDesc.cuboid(3, 1.75, 3).setTranslation(0, 1.75, -3))
+    step(rey, 60)
+    game.input.state.brakes = true
+    for (let n = 0; n < 30 && !rey.climbing; n++) step(rey)
+    expect(rey.climbing).toBe(true)
+    const handle = rey.body.handle
+    rey.dispose()
+    expect(rey.climbing).toBe(false)
+    expect(world.getRigidBody(handle)).toBeFalsy()
+  } finally { world.free() }
 })

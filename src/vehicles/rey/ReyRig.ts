@@ -3,6 +3,7 @@ import { retire } from '../../core/retire'
 import { DEFAULT_SKIN, DEFAULT_TRIM } from '../../../shared/protocol'
 import { SIGNATURE_TINTS } from '../tints'
 import type { ReyDetail } from './detail'
+import { REY_BOARD_WIDTH, boardWidthAt } from './boardContact'
 import { ContactIK } from './contactIK'
 import type { LedgeCatch } from './ledge'
 import { ReyDrape } from './drape'
@@ -12,6 +13,8 @@ import { buildSculpt } from './sculpt'
 
 export interface ReyPoseInput extends ReyMotionInput {
   /** Bearing in the rider frame, radians right and up from the eye line. */
+  readonly grab?: number
+  readonly sweep?: number
   readonly climb?: Pick<LedgeCatch, 'lip' | 'forward' | 'time'>
   readonly look?: { right: number; up: number }
   readonly busy?: boolean
@@ -313,6 +316,17 @@ export class ReyRig {
     }
   }
 
+  private edgeGrab(weight: number) {
+    // The left palm cups the toe edge between the boots. The right arm
+    // still follows the tow line as the chest folds into the grab.
+    const deck = this.boardAnchor
+    deck.localToWorld(this.contact.set(-boardWidthAt(0, REY_BOARD_WIDTH) + .042, .032, 0))
+    deck.getWorldQuaternion(this.turnHand).multiply(this.frame.set(-.5, -.5, -.5, .5))
+    this.pole.set(-1, .14, -.55)
+    this.plant(this.leftArm, weight)
+    this.grip = weight * .86
+  }
+
   update(p: ReyPoseInput): void {
     this.lastPose = p
     this.motion.update(p, this)
@@ -326,8 +340,9 @@ export class ReyRig {
       .applyQuaternion(this.pelvis.quaternion).add(this.pelvis.position)
     this.expression(p.dt, p.steer, p)
     if (p.climb) this.palms(p.climb)
+    else if (p.grab && Number.isFinite(p.grab)) this.edgeGrab(T.MathUtils.clamp(p.grab, 0, 1))
     this.setCollarLight(p.shield ?? 0)
-    sculpt.update(boardBlend, this.blink, this.gaze, 0, this.elevation)
+    sculpt.update(boardBlend, this.blink, this.gaze, this.grip, this.elevation)
     if (this.transferGather > 0 || this.transferTail !== 0 || this.transferLift > 0) {
       // Ease the cloth and tail back to their live shapes after an interrupted exit.
       const dt = Number.isFinite(p.dt) && p.dt > 0 ? p.dt : 0

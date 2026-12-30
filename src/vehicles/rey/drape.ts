@@ -277,8 +277,10 @@ export class ReyDrape {
     const jump = p.grounded || p.swimming ? 0 : loose * (1 - .45 * Math.tanh(vertical / 5))
     this.arc.step(jump, dt, 8, !!p.reset)
     const clearance = loose ? this.tailChain(p, speed, bounded(flick, -1, 1)) : 0
-    this.writeTail(speed, board, glide, safeTail, safeLift, bounded(flick, -1, 1), loose)
-    this.writeCape(speed, safeGather, loose, clearance, dt, !!p.reset)
+    const grab = bounded(p.grab ?? 0, 0, 1)
+    const sweep = bounded(p.sweep ?? 0, -1, 1)
+    this.writeTail(speed, board, glide, safeTail + grab * sweep, safeLift + .81 * grab, bounded(flick, -1, 1), loose)
+    this.writeCape(speed, safeGather, Math.max(loose, grab), clearance, dt, !!p.reset)
     if (safeGather && safeLift > 1.15) this.drapeOverTail(safeGather, safeLift, safeTail)
     if (seat || flight) this.foldIntoSeat(seat, flight)
     this.position.needsUpdate = true
@@ -464,7 +466,8 @@ export class ReyDrape {
    * just the end point. The tip continues to move when the hips stop. */
   private tailChain(p: ReyPoseInput, speed: number, flick: number): number {
     const run = smoothstep(speed, 1, 10)
-    const arch = .63 * run + (.45 - .17 * run) * this.arc.value + .65 * this.tailRise
+    const brace = p.climb ? .46 * smoothstep(p.climb.time, .12, .72) * (1 - smoothstep(p.climb.time, 1, 1.56)) : 0
+    const arch = brace + .63 * run + (.45 - .17 * run) * this.arc.value + .65 * this.tailRise
     // Bury the first ring under the belt and sweep out of the hip
     // before hanging down. The cap must stay inside the suit.
     const rest = this.rest
