@@ -453,8 +453,11 @@ export function* bakeImpostorSteps(renderer: THREE.WebGPURenderer, count: number
     const packedNormal = vec3(octEncode(attribute('normal', 'vec3')).mul(0.5).add(0.5) as any, attribute('leaf', 'float'))
     if (useMrt) {
       // Single-pass MRT bake (#1495): write albedo to attachment 0 ('output') and packed crown
-      // normal + leaf weight + alpha/lights to attachment 1 ('normal') in one geometry pass.
-      colour.mrtNode = mrt({ normal: vec4(packedNormal, lights ?? tex.a) })
+      // normal + leaf weight + opaque coverage/lights to attachment 1 ('normal') in one geometry
+      // pass. Fragments failing `alphaTest` are already discarded and Three.js forces opaque
+      // `output.a = 1.0`, so `normal.a` must also write `1.0` (never raw `tex.a`) when `lights`
+      // is absent, keeping `normalTex.a` identical to `colorTex.a` for close twig-edge blending.
+      colour.mrtNode = mrt({ normal: vec4(packedNormal, lights ?? float(1)) })
       return { colour, normals: null as THREE.MeshBasicNodeMaterial | null }
     }
     const normals = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide })

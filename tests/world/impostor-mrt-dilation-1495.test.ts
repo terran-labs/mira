@@ -160,6 +160,46 @@ describe('Conifer impostor MRT baking, [1, 2, 4, 8] edge dilation, and phone 3-w
     }
   })
 
+  it('writes opaque coverage 1.0 into MRT normal.a when lights are absent so twig-edge normalTex.a matches colorTex.a', () => {
+    let compiled: { vs: string; fs: string } | null = null
+    let curRt: THREE.RenderTarget | null = null
+    let curMrt: unknown = null
+    let curClear = new THREE.Color(0)
+    let curAlpha = 1
+    const mockRenderer = {
+      autoClear: true,
+      getRenderTarget: () => curRt,
+      setRenderTarget: (rt: THREE.RenderTarget | null) => { curRt = rt },
+      getMRT: () => curMrt,
+      setMRT: (m: unknown) => { curMrt = m },
+      getClearColor: (out: THREE.Color) => out.copy(curClear),
+      getClearAlpha: () => curAlpha,
+      setClearColor: (c: number | THREE.Color, a = 1) => { curClear = new THREE.Color(c); curAlpha = a },
+      render: (scene: THREE.Scene) => {
+        if (!compiled && scene.children.length > 0 && curRt) {
+          compiled = buildMrtWgsl(scene.children[0], curRt, curMrt, false)
+        }
+      },
+    } as unknown as THREE.WebGPURenderer
+
+    const geo = sampleConiferGeometry()
+    const sprays = dummyTex(true)
+    const atlas = bakeImpostors(mockRenderer, [geo], sprays, 64, [true], undefined, [true])
+    try {
+      expect(compiled).not.toBeNull()
+      expect(wgslSyntaxErrors(compiled!.vs, 'vertex')).toEqual([])
+      expect(wgslSyntaxErrors(compiled!.fs, 'fragment')).toEqual([])
+      // Must write both MRT locations and assign opaque 1.0 alpha to normal output (not raw texture .w).
+      expect(compiled!.fs).toContain('@location( 0 )')
+      expect(compiled!.fs).toContain('@location( 1 )')
+      expect(compiled!.fs).toMatch(/\.normal\s*=\s*vec4<f32>\([^;]+,\s*1\.0\s*\)/)
+    } finally {
+      atlas.dispose()
+      geo.dispose()
+      sprays.dispose()
+    }
+  })
+
   it('falls back cleanly to two-pass baking when a renderer lacks MRT hooks', () => {
     const renders: (THREE.RenderTarget | null)[] = []
     let curRt: THREE.RenderTarget | null = null
