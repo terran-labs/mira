@@ -74,7 +74,7 @@ const catmull = (p0: number, p1: number, p2: number, p3: number, t: number) => {
 /** Natural cape drop length at normalised horizontal coordinate u in [-1, 1]. */
 function capeLengthAt(u: number): number {
   const edge = u * u
-  return 0.885 - edge * (0.035 + 0.095 * edge * edge) + 0.031 * u
+  return 0.855 - edge * (0.035 + 0.095 * edge * edge) + 0.031 * u
 }
 
 // Shared physical samples, independent of render detail. Exact damped
@@ -748,12 +748,22 @@ export class ReyDrape {
           pos[i3 + 2] = target[i3 + 2]
         }
 
-        // Structural vertical constraints (inextensible linen along warp).
+        // Structural vertical constraints (top-down inextensible linen warp eliminates rubbery sag).
         for (let r = 0; r < SIM_ROWS - 1; r++) {
           for (let c = 0; c < SIM_COLS; c++) {
             const i = r * SIM_COLS + c
             const j = (r + 1) * SIM_COLS + c
-            this.satisfyDistance(i, j, this.segV[i], r === 0 ? 1 : 0.92, r === 0)
+            this.satisfyDistance(i, j, this.segV[i], r === 0 ? 1 : 0.96, r === 0)
+          }
+        }
+        // Final top-down max-length clamp so gravity never stretches the hem past its authored drop.
+        if (iter === SIM_ITERS - 1) {
+          for (let r = 0; r < SIM_ROWS - 1; r++) {
+            for (let c = 0; c < SIM_COLS; c++) {
+              const i = r * SIM_COLS + c
+              const j = (r + 1) * SIM_COLS + c
+              this.satisfyMaxDistance(i, j, this.segV[i] * 1.01, true)
+            }
           }
         }
 
@@ -807,6 +817,30 @@ export class ReyDrape {
     const dist = Math.hypot(dx, dy, dz)
     if (dist < 1e-6 || !Number.isFinite(dist)) return
     const diff = (dist - restLen) / dist * stiffness
+    if (pinI) {
+      pos[j3] -= dx * diff
+      pos[j3 + 1] -= dy * diff
+      pos[j3 + 2] -= dz * diff
+    } else {
+      const half = 0.5 * diff
+      pos[i3] += dx * half
+      pos[i3 + 1] += dy * half
+      pos[i3 + 2] += dz * half
+      pos[j3] -= dx * half
+      pos[j3 + 1] -= dy * half
+      pos[j3 + 2] -= dz * half
+    }
+  }
+
+  private satisfyMaxDistance(i: number, j: number, maxLen: number, pinI: boolean): void {
+    const pos = this.clothPos
+    const i3 = i * 3, j3 = j * 3
+    const dx = pos[j3] - pos[i3]
+    const dy = pos[j3 + 1] - pos[i3 + 1]
+    const dz = pos[j3 + 2] - pos[i3 + 2]
+    const dist = Math.hypot(dx, dy, dz)
+    if (dist <= maxLen || dist < 1e-6 || !Number.isFinite(dist)) return
+    const diff = (dist - maxLen) / dist
     if (pinI) {
       pos[j3] -= dx * diff
       pos[j3 + 1] -= dy * diff
@@ -894,12 +928,12 @@ export class ReyDrape {
           }
         }
 
-        // 4. Live elbow & full tail spine clearance (reserve room for deep linen pleats too).
+        // 4. Live elbow & full tail capsule clearance (reserve room for deep linen pleats & chord cuts).
         if (!seat && this.hasElbows) {
           for (let e = 0; e < 2; e++) {
             const elbow = e === 0 ? this.leftElbowTorso : this.rightElbowTorso
             const dx = x - elbow.x, dy = y - elbow.y, dz = z - elbow.z
-            const rad = 0.105
+            const rad = 0.118
             const d2 = dx * dx + dy * dy + dz * dz
             if (d2 < rad * rad) {
               if (d2 > 1e-6) {
@@ -916,22 +950,24 @@ export class ReyDrape {
             }
           }
         }
-        if (!seat && y < 0.22 && Math.abs(x) < 0.44) {
-          for (let s = 0; s <= LINKS; s++) {
-            const link = this.spineTorso[s]
-            const dx = x - link.x
-            const dy = y - link.y
-            const dz = z - link.z
-            const rad = 0.065 * Math.pow(1 - s / LINKS, 1.18) + 0.068
+        if (!seat) {
+          for (let s = 0; s < LINKS; s++) {
+            const a = this.spineTorso[s], b = this.spineTorso[s + 1]
+            const abx = b.x - a.x, aby = b.y - a.y, abz = b.z - a.z
+            const ab2 = abx * abx + aby * aby + abz * abz
+            const proj = ab2 > 1e-8 ? clamp(((x - a.x) * abx + (y - a.y) * aby + (z - a.z) * abz) / ab2, 0, 1) : 0
+            const cx = a.x + abx * proj, cy = a.y + aby * proj, cz = a.z + abz * proj
+            const dx = x - cx, dy = y - cy, dz = z - cz
+            const frac = (s + proj) / LINKS
+            const rad = 0.065 * Math.pow(1 - frac, 1.18) + 0.088
             const d2 = dx * dx + dy * dy + dz * dz
             if (d2 < rad * rad) {
               if (d2 > 1e-6) {
                 const d = Math.sqrt(d2)
                 const push = rad - d
-                // Bias push rearward (+z) and upward (+y) so the cape rides cleanly over the tail.
                 const nx = dx / d
-                const ny = Math.max(dy / d, 0.22)
-                const nz = Math.max(dz / d, 0.62)
+                const ny = Math.max(dy / d, 0.25)
+                const nz = Math.max(dz / d, 0.65)
                 const nl = Math.hypot(nx, ny, nz)
                 x += (nx / nl) * push
                 y += (ny / nl) * push
@@ -1122,11 +1158,28 @@ export class ReyDrape {
         const pleat = foldDepth[index] * t * t
         // The open edges turn forward onto the yoke, over the shoulder and then rearward.
         // The back of the collar hangs rearward from its first row.
-        this.write(index, this.torsoMatrix,
-          cubic(rootX, shoulderControl, shoulderX + .012 * u, shoulderX, t),
-          cubic(COLLAR.y, .451 - .026 * wrap, shoulderY + .117 - .06 * tension, shoulderY, t) + crest + .55 * pleat,
-          cubic(rootZ, lerp(rootZ + .045 + .055 * tension, -.182, wrap), lerp(shoulderZ - .055, -.062, wrap), shoulderZ, t)
-            + pleat * (1 - 1.45 * wrap * roll))
+        let sx = cubic(rootX, shoulderControl, shoulderX + .012 * u, shoulderX, t)
+        let sy = cubic(COLLAR.y, .451 - .026 * wrap, shoulderY + .117 - .06 * tension, shoulderY, t) + crest + .55 * pleat
+        let sz = cubic(rootZ, lerp(rootZ + .045 + .055 * tension, -.182, wrap), lerp(shoulderZ - .055, -.062, wrap), shoulderZ, t)
+          + pleat * (1 - 1.45 * wrap * roll)
+        if (row > 0 && !seat && gather < 0.2 && this.hasElbows) {
+          for (let e = 0; e < 2; e++) {
+            const elbow = e === 0 ? this.leftElbowTorso : this.rightElbowTorso
+            const dx = sx - elbow.x, dy = sy - elbow.y, dz = sz - elbow.z
+            const rad = 0.082
+            const d2 = dx * dx + dy * dy + dz * dz
+            if (d2 < rad * rad && d2 > 1e-6) {
+              const d = Math.sqrt(d2)
+              const push = rad - d
+              const nz = Math.max(dz / d, 0.55)
+              const nl = Math.hypot(dx / d, dy / d, nz)
+              sx += (dx / d / nl) * push
+              sy += (dy / d / nl) * push
+              sz += (nz / nl) * push
+            }
+          }
+        }
+        this.write(index, this.torsoMatrix, sx, sy, sz)
       }
       for (let row = 1; row <= drop; row++) {
         // Spend the last strip on the binding without adding a row or a separate draw.
@@ -1158,18 +1211,18 @@ export class ReyDrape {
           this.write(index, this.torsoMatrix, v.x, v.y, v.z)
         } else {
           if (!seat && gather < 0.2) {
-            // Post-pleat clearance guarantees deep inward linen folds never touch the elbows or tail.
+            // Post-pleat clearance guarantees deep inward linen folds & triangle chords never touch elbows or tail.
             if (this.hasElbows) {
               for (let e = 0; e < 2; e++) {
                 const elbow = e === 0 ? this.leftElbowTorso : this.rightElbowTorso
                 const dx = x - elbow.x, dy = y - elbow.y, dz = z - elbow.z
-                const rad = 0.068
+                const rad = 0.088
                 const d2 = dx * dx + dy * dy + dz * dz
                 if (d2 < rad * rad) {
                   if (d2 > 1e-6) {
                     const d = Math.sqrt(d2)
                     const push = rad - d
-                    const nz = Math.max(dz / d, 0.5)
+                    const nz = Math.max(dz / d, 0.55)
                     const nl = Math.hypot(dx / d, dy / d, nz)
                     x += (dx / d / nl) * push
                     y += (dy / d / nl) * push
@@ -1180,25 +1233,28 @@ export class ReyDrape {
                 }
               }
             }
-            if (y < 0.22 && Math.abs(x) < 0.44) {
-              for (let s = 0; s <= LINKS; s++) {
-                const link = this.spineTorso[s]
-                const dx = x - link.x, dy = y - link.y, dz = z - link.z
-                const rad = 0.065 * Math.pow(1 - s / LINKS, 1.18) + 0.024
-                const d2 = dx * dx + dy * dy + dz * dz
-                if (d2 < rad * rad) {
-                  if (d2 > 1e-6) {
-                    const d = Math.sqrt(d2)
-                    const push = rad - d
-                    const ny = Math.max(dy / d, 0.2)
-                    const nz = Math.max(dz / d, 0.55)
-                    const nl = Math.hypot(dx / d, ny, nz)
-                    x += (dx / d / nl) * push
-                    y += (ny / nl) * push
-                    z += (nz / nl) * push
-                  } else {
-                    z += rad
-                  }
+            for (let s = 0; s < LINKS; s++) {
+              const a = this.spineTorso[s], b = this.spineTorso[s + 1]
+              const abx = b.x - a.x, aby = b.y - a.y, abz = b.z - a.z
+              const ab2 = abx * abx + aby * aby + abz * abz
+              const proj = ab2 > 1e-8 ? clamp(((x - a.x) * abx + (y - a.y) * aby + (z - a.z) * abz) / ab2, 0, 1) : 0
+              const cx = a.x + abx * proj, cy = a.y + aby * proj, cz = a.z + abz * proj
+              const dx = x - cx, dy = y - cy, dz = z - cz
+              const frac = (s + proj) / LINKS
+              const rad = 0.065 * Math.pow(1 - frac, 1.18) + 0.056
+              const d2 = dx * dx + dy * dy + dz * dz
+              if (d2 < rad * rad) {
+                if (d2 > 1e-6) {
+                  const d = Math.sqrt(d2)
+                  const push = rad - d
+                  const ny = Math.max(dy / d, 0.25)
+                  const nz = Math.max(dz / d, 0.62)
+                  const nl = Math.hypot(dx / d, ny, nz)
+                  x += (dx / d / nl) * push
+                  y += (ny / nl) * push
+                  z += (nz / nl) * push
+                } else {
+                  z += rad
                 }
               }
             }
