@@ -192,6 +192,10 @@ it('keeps a solid queue clear of an overturned chassis and releases every body o
     const masks=trucks.map(m=>m.layers.mask)
     const passes:number[]=[]
     const roots=game.scene.getObjectByName('Rift road traffic')!.children.slice(0,12)
+    // Without this owner the showroom builds separate paint, trim and tyre
+    // programs for the convoy, delaying the first frame on a cold phone.
+    for (const truck of roots) expect(truck.userData.vehicleHeat).toMatchObject({heat:0,hullWet:0})
+    expect(new Set(roots.map(truck=>truck.userData.vehicleHeat)).size).toBe(roots.length)
     const cover={
       yieldFrame:async()=>{},
       draw(){

@@ -4,6 +4,7 @@ import type { CoveredWarm, Game } from '../../core/Game'
 import { nextTask } from '../../core/sliced'
 import { groups, GROUP_VEHICLE, RAPIER } from '../../core/physics'
 import { CYBER_WHEELS } from '../../vehicles/cyber/Cyber'
+import { createLiquidState } from '../../vehicles/lava'
 import { CyberSkin } from '../../vehicles/cyber/CyberSkin'
 import { loadCyberShape } from '../../vehicles/cyber/stockBase'
 import { CYBER_CONFIG } from '../../vehicles/cyber/params'
@@ -33,6 +34,10 @@ export async function prepareTrucks(cancelled:()=>boolean) {
   function model(id:number) {
     const config=id%4===1?CYBER_CONFIG.knobby:CYBER_CONFIG.standard
     const skin=new CyberSkin(CYBER_WHEELS,CYBER_SHAPE,config)
+    // Bind the same heat and wet surface inputs as a driven vehicle before
+    // the async skin attaches. These trucks stay dry. Omitting the owner
+    // gives the same paint, trim and tyres three different shader graphs.
+    skin.object.userData.vehicleHeat=createLiquidState()
     let detail: (d:number,remote:boolean)=>void=()=>{}
     skin.object.userData.registerVehicleDetail=(fn:typeof detail)=>{
       detail=fn
