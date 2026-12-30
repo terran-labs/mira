@@ -1,4 +1,4 @@
-import { BufferGeometry, DynamicDrawUsage, Float32BufferAttribute, Mesh, Vector3 } from 'three/webgpu'
+import { BufferGeometry, Float32BufferAttribute, Mesh, Vector3 } from 'three/webgpu'
 import type { Group, Material, Object3D } from 'three/webgpu'
 import { CYBER_SHAPE } from '../../vehicles/cyber/shape'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
@@ -16,8 +16,8 @@ export function convoyLights(root: Group, material: Material,
   height: (x: number, z: number, referenceY: number) => number, capacity: number) {
   const geometry = new BufferGeometry()
   const count = capacity * 3 * perGrid
-  const position = new Float32BufferAttribute(new Float32Array(count * 3), 3).setUsage(DynamicDrawUsage)
-  const uv = new Float32BufferAttribute(new Float32Array(count * 2), 2).setUsage(DynamicDrawUsage)
+  const position = new Float32BufferAttribute(new Float32Array(count * 3), 3)
+  const uv = new Float32BufferAttribute(new Float32Array(count * 2), 2)
   // Match the port planes even on the unlit path. Omitting the normal
   // makes WebGPU compile a second pipeline for the same material.
   const normal = new Float32BufferAttribute(new Float32Array(count * 3), 3)
