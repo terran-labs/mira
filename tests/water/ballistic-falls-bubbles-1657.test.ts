@@ -21,10 +21,12 @@ import {
 } from '../../src/world/water/bubbles'
 import { applyPlanet } from '../../src/world/planets'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
+import { liquidFallSheetAtIceLine } from '../../src/world/terrain/alpineIce'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { trackedAcrossWater, unsortedTransparent, waterSortOf } from '../../src/world/water/acrossSurface'
+import { buildRiverSurface } from '../../src/world/water/surface'
 import { buildStages, countVertexBuffers, shaderScopeErrors, WEBGPU_MAX_VERTEX_BUFFERS } from '../lib/shaderScope'
 import { params } from '../../shared/params'
 import { shaderF16Enabled } from '../../src/core/shaderF16'
@@ -297,5 +299,97 @@ describe('#1657 Stage A plunge-pool bubble entrainment and capillary spheroids',
     expect(plungeCount).toBeGreaterThan(20)
     expect(plungeCount).toBeLessThanOrEqual(maxPlunge)
     expect(vehicleCount).toBeGreaterThanOrEqual(40)
+  })
+
+  it('remaps flight to [0, 1] on ice-line-clipped waterfall sheets and feathers steep cliffside river margins', () => {
+    const full = buildFallSheet({ heightAt: () => -20 }, { x: 0, y: 20, z: 0 }, { x: 6, y: 0, z: 0 }, 5, 9.81, 8)!
+    const clipped = liquidFallSheetAtIceLine(full, 10)!
+    expect(clipped).not.toBeNull()
+    expect(clipped).not.toBe(full)
+    const flight = clipped.getAttribute('flight')
+    const uv = clipped.getAttribute('uv')
+    let minF = Infinity, maxF = -Infinity, minUvY = Infinity
+    for (let i = 0; i < flight.count; i++) {
+      minF = Math.min(minF, flight.getX(i))
+      maxF = Math.max(maxF, flight.getX(i))
+      minUvY = Math.min(minUvY, uv.getY(i))
+    }
+    expect(minF).toBeCloseTo(0, 5)
+    expect(maxF).toBeCloseTo(1, 5)
+    // Physical fall age uv.y remains preserved above 0 after clipping.
+    expect(minUvY).toBeGreaterThan(1)
+    clipped.dispose()
+    full.dispose()
+
+    // Steep cliffside waterBanks margin at ~1 cm clearance tapers smoothly instead of popping to full edge.
+    const steepPoints = Array.from({ length: 6 }, (_, i) => ({ x: i * 1.5, y: 20 - i * 3, z: 0 }))
+    const cliffGround = {
+      heightAt: (x: number, z: number) => {
+        const y = 20 - x * 2
+        return Math.abs(z) > 2.2 ? y - 0.01 : y - 1.5
+      },
+    }
+    const ribbon = buildRiverSurface(cliffGround, steepPoints, 10, () => 4, 1, {
+      alongSurface: true,
+      bankTucked: true,
+      waterBanks: { cell: 4, carvedHead: false },
+    })
+    const pos = ribbon.getAttribute('position'), edge = ribbon.getAttribute('edge'), rUv = ribbon.getAttribute('uv')
+    let shallowOuterCount = 0
+    for (let i = 0; i < pos.count; i++) {
+      const absU = Math.abs(rUv.getX(i))
+      const depth = pos.getY(i) - cliffGround.heightAt(pos.getX(i), pos.getZ(i))
+      if (absU > 2.3 && absU < 3.6 && depth > 0 && depth < 0.05) {
+        expect(edge.getX(i)).toBeLessThan(0.05)
+        shallowOuterCount++
+      }
+    }
+    expect(shallowOuterCount).toBeGreaterThan(0)
+    ribbon.dispose()
+  })
+
+  it('isolates plunge shading via signed fade and reuses nearbyPool without per-frame allocation', () => {
+    const water = { heightAt: () => -10, liquidKindAt: () => 'water' as const, liquidHeightAt: () => 0 }
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera()
+    camera.position.set(0, -2, 0)
+    const stubData = { lava: { rivers: [{}], pools: [], lake: null }, settings: { kind: 0, dry: 0 } }
+    const bubbles = new UnderwaterBubbles(scene, { ...water, size: 100, data: stubData as never }, camera)
+    try {
+      bubbles.update(0, true, false, 0)
+      bubbles.field.emit(0, -2, 0, 6, 0.4, water, 112, false, 1.25, true)
+      bubbles.field.emitPlunge(0, 0, 0, 14, 5, 1, 0, 6, water, 112)
+      bubbles.update(0.05, true, false, 0)
+      const look = bubbles.mesh.geometry.getAttribute('bubbleLook')
+      let negCount = 0, posCount = 0
+      for (let i = 0; i < bubbles.mesh.geometry.instanceCount; i++) {
+        const z = look.getZ(i)
+        if (z < 0) negCount++
+        else if (z > 0) posCount++
+      }
+      expect(negCount).toBeGreaterThan(0)
+      expect(posCount).toBeGreaterThan(0)
+
+      // Inject 3 synthetic plunge sites and verify nearbyPool slots are reused across repeated ticks.
+      const internal = bubbles as unknown as {
+        plungeSites: { x: number; y: number; z: number; height: number; width: number; dirX: number; dirZ: number }[]
+        plungeSource: unknown
+        nearbyPool: unknown[]
+      }
+      internal.plungeSites = [
+        { x: 10, y: 0, z: 0, height: 10, width: 4, dirX: 1, dirZ: 0 },
+        { x: 2, y: 0, z: 0, height: 12, width: 4, dirX: 1, dirZ: 0 },
+        { x: 6, y: 0, z: 0, height: 8, width: 4, dirX: 1, dirZ: 0 },
+      ]
+      internal.plungeSource = stubData
+      bubbles.plungePools(0.05)
+      const slotRefs = internal.nearbyPool.slice()
+      expect(slotRefs.length).toBe(3)
+      for (let t = 0; t < 10; t++) bubbles.plungePools(0.05)
+      expect(internal.nearbyPool.length).toBe(3)
+      for (const s of internal.nearbyPool) expect(slotRefs).toContain(s)
+    } finally {
+      bubbles.dispose()
+    }
   })
 })

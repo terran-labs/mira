@@ -2892,7 +2892,15 @@ export function* riverSurfaceSteps(
             const target = Number.isFinite(level) ? level : Math.min(p.y, Math.max(g, seatY))
             vy += (target - vy) * (1 - held)
           }
-          if (Math.fround(vy) <= g) edgeVal = 0
+          const depth = Math.fround(vy) - g
+          if (depth <= 0) {
+            edgeVal = 0
+          } else if (slope > 0.35 && onLand && absOff > 0) {
+            // Smoothly feather steep cliffside river margins as depth approaches rock instead of
+            // popping discontinuously from edge = 0 to full opacity at 1 cm clearance (#1657).
+            const cliffFade = Math.min(1, depth / 0.55)
+            edgeVal *= cliffFade * cliffFade
+          }
         }
       }
       const onLavaLand = Boolean(lavaBanks) && seatY < p.y - 0.15

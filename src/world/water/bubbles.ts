@@ -2,7 +2,7 @@ import { registerAcrossWater, unregisterAcrossWater } from './acrossSurface'
 import { cachedDrapedRivers, drapedRivers } from './falls'
 import { cutCockpit, isInsideActiveCockpit, outsideCockpit, syncCutout } from './vehicleCutout'
 import * as T from 'three/webgpu'
-import { Fn, If, attribute, float, positionWorld, smoothstep, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, attribute, float, positionWorld, select, smoothstep, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { worldGravity } from '../../../shared/params'
 import { graphicsLevel } from '../../core/quality'
 import { seaLevel } from '../seaLevel'
@@ -322,6 +322,7 @@ export class UnderwaterBubbles {
   private plungeSites: PlungePoolSite[] | null = null
   private plungeSource: PlungeTerrainData | null = null
   private plungeCarry = 0
+  private readonly nearbyPool: { site: PlungePoolSite | null; wx: number; wz: number; d2: number }[] = []
   constructor(private scene:T.Scene,private terrain:Water & Pick<Terrain,"onRegenerate"|"regeneratedByReshape"|"thermalVentSites"|"size"|"wrapSize"> & { data?: PlungeTerrainData },private camera:T.Camera){
     this.unsubscribe=terrain.onRegenerate?.(()=>{
       this.plungeSites=null;this.plungeSource=null
@@ -336,16 +337,18 @@ export class UnderwaterBubbles {
     g.setAttribute('bubblePosition',this.posAttr)
     g.setAttribute('bubbleLook',this.lookAttr)
     g.instanceCount=0
-    // scaleX, scaleY, fade, glint. Glint is 1 at the surface and falls with depth: bubbles near
-    // the top catch the light through the surface, deep ones are dim rims.
-    // Hoist per-bubble glint/fade gains into one vertex varying and guard both sqrt()s behind r^2 < 1.
+    // scaleX, scaleY, signedFade (< 0 marks waterfall plunge bubbles), glint.
+    // Non-plunge bubbles (vehicle trails, breath, vents, ambient) keep bit-for-bit original shading
+    // with zero extra vertex buffers, varyings, or samplers (#1657).
     const look=attribute('bubbleLook','vec4')
-    const glint=look.w.max(0).toVar(),fade=look.z
+    const glint=look.w.max(0).toVar(),rawFade=look.z,fade=rawFade.abs().toVar()
+    const isPlunge=rawFade.lessThan(0)
+    const tintGain=select(isPlunge,glint.mul(.62).add(.42).negate(),glint.mul(.6).add(.4))
     const vGain=vec4(
-      glint.mul(.62).add(.42),
-      glint.mul(.95).add(.20),
-      glint.mul(.50).add(.32).mul(fade),
-      glint.mul(.62).add(.28).mul(fade),
+      tintGain,
+      select(isPlunge,glint.mul(.95).add(.20),glint.mul(.9).add(.15)),
+      select(isPlunge,glint.mul(.50).add(.32),glint.mul(.35).add(.3)).mul(fade),
+      select(isPlunge,glint.mul(.62).add(.28),glint.mul(.5).add(.25)).mul(fade),
     ).toVarying('vBubbleGain')
     const hermite = (x: T.Node<'float'>, lo: number, invSpan: number): T.Node<'float'> => smoothstep(lo, lo + 1 / invSpan, x)
     const invHermite = (x: T.Node<'float'>, hi: number, invSpan: number): T.Node<'float'> => float(1).sub(smoothstep(hi - 1 / invSpan, hi, x))
@@ -375,10 +378,10 @@ export class UnderwaterBubbles {
               highlight.assign(invHermite(hlD2.sqrt(),0.3,1/0.28))
             })
           })
-          const sheen=float(1).sub(d2).mul(0.22)
+          const sheen=select(vGain.x.lessThan(0),float(1).sub(d2).mul(0.22),float(0))
           const body=ring.add(sheen)
           If(body.add(highlight).greaterThan(0),()=>{
-            const rgb=vec3(...BUBBLE_TINT).mul(vGain.x).add(highlight.mul(vGain.y))
+            const rgb=vec3(...BUBBLE_TINT).mul(vGain.x.abs()).add(highlight.mul(vGain.y))
             const alpha=body.mul(vGain.z).add(highlight.mul(vGain.w)).min(0.95)
             out.assign(vec4(rgb,alpha))
           })
@@ -517,7 +520,8 @@ export class UnderwaterBubbles {
     const remaining=maxPlunge-livePlunge
     if(remaining<=0){this.plungeCarry=0;return}
     const size=this.terrain.wrapSize??this.terrain.size,halfSize=size*0.5,invSize=size>0&&Number.isFinite(size)?1/size:0
-    const nearby:{site:PlungePoolSite;wx:number;wz:number;d2:number}[]=[]
+    const pool=this.nearbyPool
+    let nearbyCount=0
     for(let i=0;i<sites.length;i++){
       const site=sites[i]
       const dsx=site.x-eye.x,dsz=site.z-eye.z
@@ -525,25 +529,36 @@ export class UnderwaterBubbles {
       const wz=!(invSize>0)||(dsz<halfSize&&dsz>=-halfSize)?site.z:site.z-size*Math.floor(dsz*invSize+0.5)
       const dx=eye.x-wx,dz=eye.z-wz,dy=eye.y-site.y
       const d2=dx*dx+dz*dz+dy*dy
-      if(d2<=1764)nearby.push({site,wx,wz,d2}) // 42 m active plunge-pool reach
+      if(d2<=1764){
+        let slot=pool[nearbyCount]
+        if(!slot)pool[nearbyCount]=slot={site:null,wx:0,wz:0,d2:0}
+        slot.site=site;slot.wx=wx;slot.wz=wz;slot.d2=d2
+        nearbyCount++
+      }
     }
-    if(nearby.length===0)return
+    if(nearbyCount===0)return
     const rate=Math.max(14,maxPlunge*0.55)
     this.plungeCarry+=Math.min(.1,dt)*rate
     const wanted=Math.floor(this.plungeCarry)
     if(wanted<=0)return
     this.plungeCarry-=wanted
     const budget=Math.min(wanted,remaining)
-    if(nearby.length>1)nearby.sort((a,b)=>a.d2-b.d2)
+    // In-place insertion sort on persistent scratch slots (typically 1..4 falls): zero per-frame allocation.
+    for(let i=1;i<nearbyCount;i++){
+      const cur=pool[i]
+      let j=i-1
+      while(j>=0&&pool[j].d2>cur.d2){pool[j+1]=pool[j];j--}
+      pool[j+1]=cur
+    }
     const g=worldGravity.value
-    const basePerFall=Math.floor(budget/nearby.length)
-    let extra=budget-basePerFall*nearby.length
-    for(let i=0;i<nearby.length;i++){
+    const basePerFall=Math.floor(budget/nearbyCount)
+    let extra=budget-basePerFall*nearbyCount
+    for(let i=0;i<nearbyCount;i++){
       const share=basePerFall+(extra>0?1:0)
       if(extra>0)extra--
       if(share<=0)continue
-      const {site,wx,wz}=nearby[i]
-      this.field.emitPlunge(wx,site.y,wz,site.height,site.width,site.dirX,site.dirZ,share,this.terrain,capacity,g)
+      const {site,wx,wz}=pool[i]
+      if(site)this.field.emitPlunge(wx,site.y,wz,site.height,site.width,site.dirX,site.dirZ,share,this.terrain,capacity,g)
     }
   }
   update(dt:number,enabled=true,split=false,knownSurface?:number){
@@ -573,10 +588,11 @@ export class UnderwaterBubbles {
       const axes=capillarySpheroidAxes(p.radius,p.age,p.phase,p.speed)
       const baseGlint=bubbleGlint(depth,p.vent===true)
       const glint=p.plunge?Math.min(1,Math.max(baseGlint,0.72+0.28*Math.exp(-depth*0.22))):baseGlint
+      const fade=Math.max(0,Math.min(1,p.age*4,(p.life-p.age)*2.5))
       posArr[po]=p.x;posArr[po+1]=p.y;posArr[po+2]=p.z
       lookArr[lo]=p.radius*2*axes.x
       lookArr[lo+1]=p.radius*2*axes.y
-      lookArr[lo+2]=Math.min(1,p.age*4,(p.life-p.age)*2.5)
+      lookArr[lo+2]=p.plunge?-Math.max(1e-4,fade):fade
       lookArr[lo+3]=glint
     }
     pos.clearUpdateRanges();pos.addUpdateRange(0,n*3);pos.needsUpdate=true
