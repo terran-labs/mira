@@ -49,6 +49,26 @@ describe('LateJob.queued sequential scheduling (#1512)', () => {
     expect(order).toEqual(['near', 'far'])
   })
 
+  it('yields between approaching slices and stops if the world was left during the yield', async () => {
+    const steps: number[] = []
+    let open = true
+    const job = new LateJob((function* () { steps.push(1); yield; steps.push(2) })())
+    const pause = vi.fn(async () => { open = false })
+    vi.stubGlobal('scheduler', { yield: pause })
+    try {
+      const pending = job.queued(.001, () => open, true)
+      expect(steps).toEqual([])
+      await expect.poll(() => pause.mock.calls.length).toBe(1)
+      expect(steps).toEqual([1])
+      job.drop()
+      await pending
+      expect(steps).toEqual([1])
+    } finally {
+      job.drop()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('runs queued jobs strictly one after another, pauses when gated off, and advances past urgent .now()/.drop()', async () => {
     const order: string[] = []
     let open = false
