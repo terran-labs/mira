@@ -353,6 +353,10 @@ export const spindrift = defineParam<number>({
   id: 'weather.spindrift', label: 'Blowing snow and ice crystals (0 off, 1 light, 2 full)', group: 'Weather', scope: 'client',
   default: 2, min: 0, max: 2, step: 1,
 })
+export const seaDrift = defineParam<number>({
+  id: 'weather.seaDrift', label: 'Low winding snow drift over a frozen sea (0 off, 1 on)', group: 'Weather', scope: 'client',
+  default: 1, min: 0, max: 1, step: 1,
+})
 
 export const localizedThermals = defineParam<number>({
   id: 'weather.localizedThermals', label: 'Localized thermals', group: 'Weather', scope: 'world',
@@ -395,6 +399,11 @@ export const snowGlints = defineParam({ ...snowFinish, id: 'terrain.snowGlints',
  */
 export const snowSunGlints = defineParam({
   id: 'terrain.snowSunGlints', label: 'Sunlit snow crystal glints', group: 'Terrain', scope: 'client',
+  default: 1, min: 0, max: 1, step: 1,
+})
+
+export const seaIceGlint = defineParam<number>({
+  id: 'terrain.seaIceGlint', label: 'Sea ice highlight facets', group: 'Terrain', scope: 'client',
   default: 1, min: 0, max: 1, step: 1,
 })
 
@@ -593,4 +602,21 @@ export const surfaceSeaIceGrip = defineParam({
 export const surfaceSeaIceFriction = defineParam({
   id: 'surface.friction.seaIce', label: 'Collider friction on the frozen sea', group: 'Surfaces', scope: 'world',
   default: 0.06, min: 0.05, max: 1.0, step: 0.01,
+})
+
+/**
+ * Multi-planet celestial convergence / syzygy grand-arc alignment (#1616).
+ * 0 is OFF (default, strictly zero-delta normal orbital ephemeris and identical channel parity).
+ * Values in (0, 1] smoothly gather 3 to 5 vibrant neighbouring worlds along a sweeping celestial
+ * arc above the horizon with clean angular separation and coherent crescent-to-gibbous lighting.
+ */
+export const skyConvergence = defineParam({
+  id: 'sky.convergence',
+  label: 'Multi-planet celestial convergence (0 off, 1 grand arc)',
+  group: 'Sky',
+  scope: 'client',
+  default: 0,
+  min: 0,
+  max: 1,
+  step: 0.005,
 })

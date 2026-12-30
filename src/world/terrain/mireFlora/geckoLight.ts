@@ -51,7 +51,15 @@ export function mossLight() {
     const c = colours[i]
     return vec3(c.x,c.y,c.z).mul(diffuse).mul(fall.mul(fall)).mul(source.w)
   }).reduce((sum,c) => sum.add(c))
-  const light = reflected.mul(hotExposureNode()).mul(night)
+  // Silk above the cave and light reflected from the fungus give the
+  // suspended dancers a cool key and a warm edge beyond the floor pools.
+  // A black uniform leaves the original banks and tree climbers alone.
+  const ceiling = uniform(new T.Vector3())
+  const key = normalWorld.dot(vec3(-.54,.64,.55)).mul(.5).add(.5)
+  const edge = normalWorld.dot(vec3(.73,.24,-.64)).max(0)
+  const scatter = ceiling.mul(key.mul(.56).add(.19))
+    .add(vec3(.48,.19,.06).mul(ceiling.z).mul(edge.mul(edge)))
+  const light = reflected.add(scatter).mul(hotExposureNode()).mul(night)
 
   // Use spare instances in this grove's existing body shadows.
   function ground(mesh: T.InstancedMesh) {
@@ -79,10 +87,12 @@ export function mossLight() {
     const matrix = new T.Matrix4(), point = new T.Vector3()
     const phase = new T.Vector3()
     type Stage = {site: Circle, pads: T.InstancedMesh, pools: T.Matrix4[]}
-    return (count: number, stage: Stage | undefined, centres: number[], wave: T.Vector3) => {
+    return (count: number, stage: Stage | undefined, centres: number[], wave: T.Vector3, tint?: T.Color) => {
       // A cave stays shaded at noon. The same five moss patches keep
       // their light inside it, while the bank follows the open sky.
       night.value = stage?.site.kind === 'cave' ? Math.max(2/3,skyAccessLight.night) : skyAccessLight.night
+      if (tint) ceiling.value.set(.37+tint.r*.5,.58+tint.g*.32,.77+tint.b*.3)
+      else ceiling.value.setScalar(0)
       mesh.count = count
       if (!stage || !night.value) {
         for (const source of sources) source.value.w = 0
@@ -99,7 +109,7 @@ export function mossLight() {
         matrix.copy(pools[i])
         point.setFromMatrixPosition(matrix)
         const slot = mesh.count++, c = colours[i]
-        if (stage.site.kind === 'cave') footprint.setXYZ(slot,point.x,point.z,matrix.elements[0])
+        if (stage.site.kind === 'cave' && !stage.site.tidal) footprint.setXYZ(slot,point.x,point.z,matrix.elements[0])
         else footprint.setXYZ(slot,0,0,0)
         mesh.setMatrixAt(slot,matrix.setPosition(point.add(pads.position)))
         colour.setXYZW(slot,c.x*.48,c.y*.48,c.z*.48,night.value*level*.26)

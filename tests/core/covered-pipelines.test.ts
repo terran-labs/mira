@@ -26,6 +26,37 @@ function askAll(leaving: (leave: (part: LatePart) => Promise<void>) => void) {
 }
 const askHeld = (batch: CoveredPipelines, needed?: (material: string) => boolean) => askAll(leave => batch.leaveHeld(leave, needed))
 
+it('prepares a late arrival under cover and leaves unrelated scenery in the distance queue', async () => {
+  const scene = new Scene(), stage = new Mesh(), far = new Mesh()
+  stage.visible = far.visible = false
+  scene.add(stage, far)
+  let finish!: () => void
+  const ticket = new Promise<void>(done => { finish = done })
+  const backend = {
+    device: {}, draw() {},
+    createRenderPipeline(_object: object, requests: Promise<void>[] | null) { requests?.push(ticket) },
+  }
+  const renderer = { backend, _nodes: { nodeFrame: { frameId: 0 } }, render() {
+    expect([stage.visible, stage.frustumCulled, far.visible]).toEqual([true, false, false])
+    backend.createRenderPipeline({ scene, object: stage }, null)
+  } }
+  const game = Object.assign(Object.create(Game.prototype), { scene, renderer, distantMeshes: new Map(), drawsHeld: false })
+  const arrived = vi.fn(), unrelated = vi.fn()
+  game.warmHiddenMeshes([stage], arrived)
+  game.warmHiddenMeshes([far], unrelated)
+  await game.warmArrivalMeshes([stage])
+  expect(arrived).not.toHaveBeenCalled()
+  game.drawsHeld = true
+  const pending = game.warmArrivalMeshes([stage])
+  expect([stage.visible, stage.frustumCulled]).toEqual([false, true])
+  expect(arrived).not.toHaveBeenCalled()
+  finish()
+  await pending
+  expect(arrived).toHaveBeenCalledOnce()
+  expect(unrelated).not.toHaveBeenCalled()
+  expect([...game.distantMeshes.keys()]).toEqual([far])
+})
+
 it('warms only the hidden mesh without losing a live frame or revealing siblings', async () => {
   const scene = new Scene(), court = new Group(), drum = new Mesh(), sibling = new Mesh(), live = new Mesh()
   scene.add(court, live)
@@ -217,7 +248,7 @@ function threeLike() {
     if (!known) { entries.set(key, item.pipeline); backend.createRenderPipeline(item, null) }
     return item
   }
-  return { batch, built, broken, refused, device, draw }
+  return { batch, scene, built, broken, refused, device, draw }
 }
 const cyberGlass = 'cyber-glass showroom 2', reyHead = 'rey-sculpt-head showroom 2'
 
@@ -235,6 +266,43 @@ it('asks for a held shader whose first wearer three has thrown away, and never e
   expect(built, 'each once').toEqual([cyberGlass, reyHead])
   expect(asked.map(part => part.material)).toEqual([cyberGlass, reyHead])
   expect(droppedShaders.slice(before), 'the first glass, which nobody wears').toEqual([cyberGlass])
+})
+
+it.each(['discovery', 'confirmation'] as const)('treats both sides of a see-through part alike when three replaces one of them after the hold, in a %s draw (#1477)', phase => {
+  const { batch, built, draw } = threeLike(), later: LatePart[] = [], reports: (boolean | null)[] = []
+  const leave = (part: LatePart) => { later.push(part); return new Promise<void>(() => {}) }
+  batch.hold = name => isLateVehiclePart(name, new Set(['buggy']))
+  let back!: ReturnType<typeof draw>, head!: ReturnType<typeof draw>
+  batch.run(true, () => { back = draw(cyberGlass, 'glass back'); draw(cyberGlass, 'glass front'); head = draw(reyHead, 'head back'); draw(reyHead, 'head front') })
+  // An Omega came near: its rider is waited for, both sides of it. The Cyber's panes are not, neither side.
+  batch.leaveHeld(leave, name => !isLateVehiclePart(name, new Set(['omega'])))
+  expect([built, later.map(part => part.material)]).toEqual([[reyHead, reyHead], [cyberGlass, cyberGlass]])
+  batch.needsConfirmation = false
+  batch.run(phase === 'discovery', () => { back.dispose(); draw(cyberGlass, 'glass back, new light') }, () => true, (_object, sent) => { reports.push(sent) })
+  expect(built, 'no side of the panes is built under the cover').toEqual([reyHead, reyHead])
+  expect([later.length, reports, batch.needsConfirmation], 'nor handed on while the draw still shows the parked vehicle').toEqual([2, [null], false])
+  batch.run(phase === 'discovery', () => { head.dispose(); draw(reyHead, 'head back, new light') })
+  expect(built, 'both sides of what is waited for are').toEqual([reyHead, reyHead, reyHead])
+  batch.leaveHeld(leave)
+  expect(later.map(part => part.material), 'at the end of the entry').toEqual([cyberGlass, cyberGlass, cyberGlass])
+  expect(later[2].ask([]), 'the new side can be asked for').toBe(true)
+  expect(built.at(-1)).toBe(cyberGlass)
+})
+
+it('keeps a far thing hidden while it shares a shader that a later draw held back (#1477)', async () => {
+  const { batch, scene, draw } = threeLike(), far = new Mesh()
+  far.parent = scene as Mesh['parent']; far.visible = false
+  batch.hold = name => isLateVehiclePart(name, new Set(['buggy']))
+  batch.leaveHeld(() => Promise.resolve())
+  const { ready } = batch.leaveMeshes([far], () => { draw(cyberGlass, 'one shader'); draw('ice floe', 'one shader').object = far }, () => Promise.resolve())
+  let there = false
+  void ready.then(() => { there = true })
+  await new Promise(done => setTimeout(done))
+  expect(there, 'its shader is still to come').toBe(false)
+  expect(await batch.ready(), 'and the entry does not wait for it').toBe(true)
+  expect(there).toBe(false)
+  batch.leaveHeld(() => Promise.resolve())
+  await ready
 })
 
 it('finds in the installed three the private list it looks for living wearers in (#1477)', () => {

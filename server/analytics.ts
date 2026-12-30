@@ -7,7 +7,7 @@
  * Privacy, by construction:
  *  - No IP address is read, kept or logged anywhere here. Geography is request.cf's country
  *    and continent codes, taken by the Worker at the socket upgrade.
- *  - No room name: a room is written as its kind (public, universe, private).
+ *  - No room name: a room is written as its kind (public, player-made, universe, private).
  *  - No player name, chat or other typed text. The anonymous id is random, made in the
  *    browser, tied to nothing, and only ever sent to our own server.
  *  - Crash rows carry a truncated message and file:line frames with query strings removed.
@@ -28,11 +28,12 @@
  *   backend, blob8 country, blob9 continent, blob10 anonymous id, blob11 vehicle or kind,
  *   blob12 message, blob13 stack hash, blob14 top frames, blob15 vehicle (crash), blob16 ref,
  *   blob17 error name (shared/crashText.ts: crash rows are structured, never free text).
- *   double1 seconds, double2 active seconds, double3 quality level, double4 count,
+ *   double1 seconds (socket code for room stop, move or drop), double2 active seconds, double3 quality level, double4 count,
  *   double5 players, double6 active players, double7 rooms.
  * Every count must be read as sum(_sample_interval) (Analytics Engine samples under load).
  */
 import { inviteEvents } from '../shared/inviteEvents'
+import { createdPublicRoom } from '../shared/publicRooms'
 import { VEHICLE_KINDS } from '../shared/protocol'
 import { cleanFrames, errorName, reduceMessage } from '../shared/crashText'
 import { cleanFeatureCodes, GPU_VENDORS, MODEL_PATTERN } from '../shared/gpu'
@@ -143,10 +144,15 @@ export class RowBudget {
  * ("lobby#2" ...) and per-planet public rooms ("public-<recipe>"). Universe: a parallel
  * universe ("p-" and 22 base-36 characters, src/net/parallel.ts). Anything else is private.
  */
-export function roomKind(name: string): 'public' | 'universe' | 'private' {
+export function moderationRoomKind(name: string): 'public' | 'universe' | 'private' {
   if (name === 'lobby' || /^lobby#\d{1,2}$/.test(name) || /^public-[a-z0-9-]{1,24}(?:#\d{1,2})?$/.test(name)) return 'public'
   if (/^p-[a-z0-9]{22}$/.test(name)) return 'universe'
   return 'private'
+}
+
+/** A player-made planet has its own analytics bucket. Its host keeps the same permissions. */
+export function roomKind(name: string): 'public' | 'player-made' | 'universe' | 'private' {
+  return createdPublicRoom(name) ? 'player-made' : moderationRoomKind(name)
 }
 
 /** Beta on beta.* and any workers.dev address (the staging Worker); production elsewhere: shared/channel.ts, the one rule. */
@@ -321,7 +327,7 @@ export const PRESENCE_SNAPSHOT_MS = 60_000
 // ---------------------------------------------------------------------------------------------
 // Client posts: crashes and health events (POST /e).
 
-export const CLIENT_EVENTS = ['arrive', 'physics_retry', 'physics_fail', 'ws_fail', 'entry_done', 'entry_giveup'] as const
+export const CLIENT_EVENTS = ['arrive', 'physics_retry', 'physics_fail', 'ws_fail', 'room_stop', 'room_move', 'room_drop', 'entry_done', 'entry_giveup'] as const
 export const ENTRY_MAX_SECONDS = 999
 export const CRASH_TYPES = ['device_lost', 'error', 'rejection', 'physics_wasm', 'ws_connect'] as const
 /** Per key (the anonymous id, or the page's own random key) per isolate, per minute. */
@@ -371,6 +377,12 @@ export function cleanClientPost(body: unknown, rawKey: unknown, geo: Geo, channe
     if (kind === 'arrive') {
       if (!facts.ref) return null
       return { key, row: { event: 'client', common, extra: { vehicle: kind, ref: facts.ref } } }
+    }
+    if (kind === 'room_stop' || kind === 'room_move' || kind === 'room_drop') {
+      const code = b.code
+      if (typeof code !== 'number' || !Number.isInteger(code) || (code !== 0 && (code < 1000 || code > 4999))) return null
+      const room = { ...EMPTY_COMMON, channel, build: facts.build, device: facts.device }
+      return { key, row: { event: 'client', common: room, extra: { vehicle: kind, seconds: code } } }
     }
     if (kind === 'entry_done' || kind === 'entry_giveup') {
       // Only human entries with a usable device and renderer belong in the breakdown.

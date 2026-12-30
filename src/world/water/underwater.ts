@@ -80,9 +80,25 @@ export const waterUnderVisibility = defineParam({ id: 'water.underVisibility', l
 /** Caustics and light shafts under water. 0 turns both off. */
 export const waterCaustics = defineParam({ id: 'water.caustics', label: 'Caustics and light shafts', group: 'Water', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
 
-/** Scattered water radiance shared by the sea fog and the open water behind it (#667: no static screen-locked grit). */
-export function scatteredWater(tint: T.Node<'vec3'>, shafts: T.Node<'float'>) {
-  return tint.mul(shafts.add(1))
+/** Snell's window in cosine space, softened around the critical angle (cos 48.6 degrees). */
+export const SNELL_EDGE_LO = 0.62
+export const SNELL_EDGE_HI = 0.7
+
+// The sky, distant land and the wave underside must agree even when no light from
+// the object survives. Use the drawn ray before refraction on all three (#1584).
+export function openWaterLight(viewY: T.Node<'float'>, sunY: T.Node<'float'>, shafts: T.Node<'float'>) {
+  const downwelling = smoothstep(-0.15, SNELL_EDGE_HI, viewY).mul(0.55).mul(smoothstep(0, 0.25, sunY))
+  return downwelling.add(1).mul(shafts.add(1))
+}
+
+/** Surface contrast remaining after the water column, including the soft last tenth. */
+export function submergedContrast(kept: T.Node<'float'>) {
+  return kept.mul(smoothstep(0, 0.1, kept))
+}
+
+export function submergedColour(incident: T.Node<'vec3'>, open: T.Node<'vec3'>, kept: T.Node<'float'>, emerges?: T.Node<'bool'>) {
+  const residual = submergedContrast(kept)
+  return mix(open, incident, emerges ? select(emerges, kept, residual) : residual)
 }
 
 // Post effects run after scene fog. Share its eased amount by camera so they can fade
@@ -468,6 +484,7 @@ const callMireWaterGlow = (camPos: N, view: N, waterDist: N, cLevel: N, kept: N,
 /** Installed after Environment, before the first frame. Crossings change uniforms only. */
 export class Underwater {
   private tint = uniform(new T.Color())
+  private farGlow = uniform(new T.Vector3())
   private tintHue = uniform(new T.Vector3(1, 1, 1))
   private extinction = uniform(0.06)
   private blend = uniform(0)
@@ -545,7 +562,7 @@ export class Underwater {
       this.pocket, this.inPocket, this.tint, this.tintHue, this.extinction, this.blend, this.lava, this.causticLevel, this.bedSeaLevel,
       this.causticDisc, this.riverSegCount, ...this.riverSegA, ...this.riverSegD, this.causticGain,
       this.sunDirection, this.causticSunShift, this.causticPath, this.causticShare, this.causticRefine, this.causticClock, this.seaHue, this.columnLoss,
-      this.columnAbsorbRate, this.pixelTransmission,
+      this.columnAbsorbRate, this.pixelTransmission, this.farGlow,
     ]) {
       (u as unknown as { setGroup(g: unknown): { onRenderUpdate(f: () => unknown): void } }).setGroup(renderGroup).onRenderUpdate(() => u.value)
     }
@@ -571,6 +588,13 @@ export class Underwater {
       return depths
     })
     this.installFogNode = (includeWater: boolean, includeLava: boolean, includeMire: boolean) => {
+      const columnLight = (view: N, distance: N) => {
+        const shafts = float(0).toVar()
+        If(causticGain.greaterThan(0.001), () => {
+          shafts.assign(underwaterShafts(view, distance, causticLevel, sunDirection, causticGain.mul(float(1).sub(lava))))
+        })
+        return openWaterLight(view.y, sunDirection.y, shafts)
+      }
       const node = Fn((builder) => {
       const mat = builder.material as T.Material & { isSpriteNodeMaterial?: boolean; isMeshBasicNodeMaterial?: boolean; isMeshBasicMaterial?: boolean; isPointsNodeMaterial?: boolean }
       // Air is shared even when a material uses the simpler liquid model.
@@ -580,10 +604,23 @@ export class Underwater {
       if (leanLiquid) {
         const source = vec4(output).toVar()
         const weather = fogLayersOf(this.savedFog)
+        if (includeWater && waterSurfaceMaterials.has(mat)) {
+          // The phone sheet already masks both faces against the split lens.
+          // Its background carries the water column, including shafts and Mire
+          // glow. Leave that light in place as the wave loses contrast.
+          If(source.a.greaterThan(0), () => {
+            If(faceDirection.greaterThan(0), () => {
+              source.assign(weather?.airAt ? fogSource(source, materialAir(weather, mat, false), mat) : air)
+            }).Else(() => {
+              const keep = exp(positionView.length().mul(extinction).negate()).toVar()
+              source.rgb.mulAssign(mix(tintHue, vec3(1), keep))
+              source.a.mulAssign(submergedContrast(keep))
+            })
+          })
+          return source
+        }
         return scaleSourceFog(source, mat, () => {
-          const wet = waterSurfaceMaterials.has(mat)
-            ? select(faceDirection.greaterThan(0), blend, float(1))
-            : mediumHere(blend).toVar()
+          const wet = mediumHere(blend).toVar()
           const result = vec4(source).toVar()
           If(wet.lessThan(1), () => {
             result.assign(weather?.airAt
@@ -797,8 +834,8 @@ export class Underwater {
         let kept: N
         if (includeWater) {
           const window = float(1).toVar()
-          If(airPath.greaterThan(0.001).and(view.y.lessThan(0.72)), () => {
-            window.assign(mix(float(1), smoothstep(0.45, 0.72, view.y), smoothstep(0, 12, airPath)))
+          If(airPath.greaterThan(0.001).and(view.y.lessThan(SNELL_EDGE_HI)), () => {
+            window.assign(mix(float(1), smoothstep(SNELL_EDGE_LO, SNELL_EDGE_HI, view.y), smoothstep(0, 12, airPath)))
           })
           kept = exp(waterDist.mul(extinction).negate()).mul(window).toVar()
         } else {
@@ -811,14 +848,9 @@ export class Underwater {
           const emerges = emergesFlag.greaterThan(0.5).toVar()
           const incident = select(emerges, airRes.rgb, lit)
           const absorbed = incident.mul(mix(tintHue, vec3(1), kept))
-          const shafts = float(0).toVar()
-          // Skip underwater shaft march at night or when caustics/shafts are disabled.
-          If(causticGain.greaterThan(0.001), () => {
-            shafts.assign(underwaterShafts(view, waterDist, causticLevel, sunDirection, causticGain.mul(float(1).sub(lava))))
-          })
-          // The last tenth of a submerged ridge dissolves over a visibility length.
-          const residual = kept.mul(smoothstep(0, 0.1, kept))
-          water.assign(mix(scatteredWater(tint.rgb, shafts), absorbed, select(emerges, kept, residual)))
+          const light = columnLight(view, waterDist).toVar()
+          const open = tint.rgb.mul(light)
+          water.assign(submergedColour(absorbed, open, kept, emerges))
           // The Mire by night: the water's own light along the sight line.
           if (includeMire) If(mire.greaterThan(0.001), () => {
             const isSurf = float(builder.material && waterSurfaceMaterials.has(builder.material) ? 1 : 0)
@@ -838,7 +870,7 @@ export class Underwater {
               }
               glow.addAssign(mireVentCol.mul(ventSum))
             })
-            water.addAssign(glow.mul(mire))
+            water.addAssign(mix(this.farGlow.mul(light), glow.mul(mire), smoothstep(0, 0.1, kept)))
           })
         })
         // Lava: incandescent all round, cells of brighter melt drifting through it and darker
@@ -903,12 +935,8 @@ export class Underwater {
           const water = vec3(0).toVar()
           If(lava.lessThan(0.999), () => {
             const absorbed = lit.mul(mix(tintHue, vec3(1), kept))
-            const shafts = float(0).toVar()
-            If(causticGain.greaterThan(0.001), () => {
-              shafts.assign(underwaterShafts(view, waterDist, causticLevel, sunDirection, causticGain.mul(float(1).sub(lava))))
-            })
-            const residual = kept.mul(smoothstep(0, 0.1, kept))
-            water.assign(mix(scatteredWater(tint.rgb, shafts), absorbed, residual))
+            const light = columnLight(view, waterDist).toVar()
+            water.assign(submergedColour(absorbed, tint.rgb.mul(light), kept))
             if (includeMire) If(mire.greaterThan(0.001), () => {
               const glow = callMireWaterGlow(cameraPosition, view, waterDist, causticLevel, kept, extinction, float(0), float(1), time).toVar()
               let anyVent: N = mireGlowUniforms.vents[0].w
@@ -924,7 +952,7 @@ export class Underwater {
                 }
                 glow.addAssign(mireVentCol.mul(ventSum))
               })
-              water.addAssign(glow.mul(mire))
+              water.addAssign(mix(this.farGlow.mul(light), glow.mul(mire), smoothstep(0, 0.1, kept)))
             })
           })
           const mediumColor = vec3(water).toVar()
@@ -1317,9 +1345,11 @@ export class Underwater {
     // Ground details that multiply the picture (tyre marks) fade with the same water (sight.ts).
     waterSight.extinction = this.extinction.value; waterSight.level = this.causticLevel.value
     waterSight.columnLoss = this.columnLoss.value; waterSight.lava = this.lava.value
+    const lift = glow > 0 ? mireSkyGlow(glow, mDepth, this.extinction.value, this.skyGlow) : NO_GLOW
+    this.farGlow.value.set(lift[0], lift[1], lift[2])
     if (sky) {
       sky.underwaterAmount = this.blend.value; sky.underwaterExtinction = this.extinction.value
-      const c = this.tint.value, lift = glow > 0 ? mireSkyGlow(glow, mDepth, this.extinction.value, this.skyGlow) : NO_GLOW
+      const c = this.tint.value
       sky.underwaterTint.value.set(c.r + lift[0], c.g + lift[1], c.b + lift[2])
     }
     // Per pixel at a surface: the fog node dims the pixels below the line, the lights stay whole.

@@ -292,6 +292,16 @@ export function setTerrainSkyHeight(material: Material, nativeHeight: (xz: N) =>
   terrainSkyHeight.set(material, nativeHeight)
 }
 
+const skyAccessShare = new WeakMap<Material, N>()
+
+/**
+ * How much of the cave's own shade a material takes, 0 to 1 per pixel. A land cave's lip is the hill's surface and always
+ * has the open sky, so the stone that goes on from it starts with the same and takes on its shade over the next metres (#1364).
+ */
+export function setSkyAccessShare(material: Material, share: N): void {
+  skyAccessShare.set(material, share)
+}
+
 /**
  * Sky access at a world position (flat world, before curve.ts bends it), 0 to 1. Exactly 1 with no
  * cavern near the camera or anywhere outside a cave.
@@ -357,6 +367,8 @@ export const caveSkySample = (world: N, maxSlots = ACCESS_SLOTS): N => Fn((_: un
       if (k === 0) evalSlot()
       else If(countU.greaterThan(k + 0.5), evalSlot)
     }
+    const share = builder.material && skyAccessShare.get(builder.material)
+    if (share) out.x.assign(mix(float(1), out.x, share))
   })
   return out
 })()

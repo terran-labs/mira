@@ -73,6 +73,7 @@ export const MEET_ANIMALS = Object.keys(MEET) as MeetAnimal[]
 /** The animal a link names, however it is typed, or undefined when it names none we know. */
 export function meetAnimal(raw: string | null | undefined): MeetAnimal | undefined {
   const name = raw?.trim().toLowerCase().replace(/[\s_]+/g, '-') ?? ''
+  if (name === 'gecko') return 'mire-gecko'
   return MEET_ANIMALS.find(animal => animal === name)
 }
 

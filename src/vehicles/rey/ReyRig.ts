@@ -5,13 +5,15 @@ import { SIGNATURE_TINTS } from '../tints'
 import type { ReyDetail } from './detail'
 import { ReyDrape } from './drape'
 import { ReyMotion, type ReyMotionInput } from './motion'
-import { pickReyEnergyHex } from './params'
+import { pickReyEnergyHex, REY_SHOULDER_Y } from './params'
 import { buildSculpt } from './sculpt'
 
 export interface ReyPoseInput extends ReyMotionInput {
   /** Bearing in the rider frame, radians right and up from the eye line. */
   readonly look?: { right: number; up: number }
   readonly busy?: boolean
+  /** Cabin choreography supplies its own cloth envelope and tail lift. */
+  readonly transferring?: boolean
   readonly shield?: number
   readonly dt: number
   /** Horizontal ground speed (m/s). */
@@ -58,7 +60,7 @@ function leg(parent: T.Group, side: -1 | 1) {
 }
 
 function arm(parent: T.Group, side: -1 | 1) {
-  const shoulder = joint(parent, 'rey-shoulder', side * 0.23, 0.38, 0.005)
+  const shoulder = joint(parent, 'rey-shoulder', side * 0.23, REY_SHOULDER_Y, 0.005)
   const elbow = joint(shoulder, 'rey-elbow', 0, -0.26, 0)
   const wrist = joint(elbow, 'rey-wrist', 0, -.236, 0)
   return { shoulder, elbow, wrist }
@@ -104,6 +106,7 @@ export class ReyRig {
   private transferTail = 0
   private transferLift = 0
   private readonly transferPose = {
+    transferring: true,
     dt: 0, speed: 0, forwardSpeed: 0, lateralSpeed: 0, verticalSpeed: 0,
     steer: 0, grounded: true, boardBlend: 0, bankRad: 0, glideBlend: 0,
     towed: false, crouch: 0, reset: true,
@@ -254,7 +257,10 @@ export class ReyRig {
     this.turn = lerp(this.turn, -right * .76 * interest, follow)
     this.nod = lerp(this.nod, up * .75 * interest, follow)
     const check = this.check
-    this.leftArm.wrist.rotation.set(.15 * check, -.46 * check, -.18 * check)
+    const hang = free && !p.busy && !p.waving && Number.isFinite(p.boardBlend + p.speed)
+      ? (1 - p.boardBlend) * (1 - smoothstep(p.speed, 0, 2)) : 0
+    this.leftArm.wrist.rotation.set(.15 * check - .28 * hang, -.46 * check + .21 * hang, -.18 * check + .11 * hang)
+    this.rightArm.wrist.rotation.set(-.31 * hang, -.25 * hang, -.11 * hang)
     if (!free) return
     this.torso.rotation.y -= .38 * this.back
     // A sideways board stance already turns the rider beneath the head.
@@ -302,6 +308,7 @@ export class ReyRig {
     const safeGather = Number.isFinite(gather) ? Math.max(0, Math.min(1, gather)) : 0
     const safeTail = Number.isFinite(tailDeflection) ? Math.max(-1.5, Math.min(1.5, tailDeflection)) : 0
     const { sculpt, drape } = this.views[this.level]
+    this.leftArm.shoulder.position.y = this.rightArm.shoulder.position.y = REY_SHOULDER_Y
     this.expression(safeDt, gaze)
     this.grip = Number.isFinite(grip) ? T.MathUtils.clamp(grip, 0, 1) : 0
     sculpt.update(0, this.blink, this.gaze, this.grip, this.elevation)

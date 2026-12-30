@@ -38,6 +38,7 @@ import { hash2 } from '../../src/world/terrain/noise'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
 import { sharedTerrain } from './sharedTerrain'
+import { LONG_SWEEPS } from '../longSweeps'
 
 // A steering or pickup check must not accidentally watch a sleeping family.
 beforeEach(()=>{
@@ -571,13 +572,15 @@ describe('Desert lizards',()=>{
         if(sampler.heightAt(q.x,q.z)<=ctx.stillWater(q.x,q.z)) break
         edge+=.1
       }
-      for(const [u,v,heading] of [[10,3.6,.4],[0,0,1.1],[edge,0,-.74]]) {
+      for(const [posIdx,[u,v,heading]] of [[10,3.6,.4],[0,0,1.1],[edge,0,-.74]].entries()) {
         const q=world(bank,u,v)
         const parked={id:1,...plan,...q,heading,y:Math.max(ctx.stillWater(q.x,q.z),sampler.heightAt(q.x,q.z))+.7}
         setWorldVehicles(()=>[parked])
         camera.position.set(q.x,parked.y+2,q.z+4)
         const c=Math.cos(heading),s=Math.sin(heading)
-        for (const hz of [20,30,60]) {
+        // Check all three positions at the coarsest step (20 Hz, largest per-tick travel), plus 30 and 60 Hz at the water-edge spot.
+        const rates = LONG_SWEEPS || posIdx === 2 ? [20,30,60] : [20]
+        for (const hz of rates) {
           let least=Infinity
           for (let n=0;n<period*hz;n++) {
             clock+=1/hz

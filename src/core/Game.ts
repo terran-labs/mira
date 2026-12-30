@@ -17,9 +17,11 @@ import { FrameCanary } from './frameCanary'
 import { FrameProbe } from './frameProbe'
 import { refractionState } from '../world/water/refraction'
 import { curveParam } from '../world/curve'
+import { groundGeneratedForVisit } from '../world/terrain/pbrTerrainPacks'
 import { installLongFrameRenderer } from './longFrameRenderer'
 import { installShaderModuleCache } from './shaderModuleCache'
 import { skyOwnVariables } from './skyVariables'
+import { mobileSeaWgsl } from './mobileSeaWgsl'
 import { installRenderPipelineCache } from './renderPipelineCache'
 import { installOpaqueShadowStrip } from './shadowNodeStrip'
 import { installLightingSkip } from './lightingSkip'
@@ -286,6 +288,8 @@ export interface System {
   nearGear?(): Iterable<GearPiece>
   /** Things that stand together and can be prepared after the landing when nobody sees them from there (#1477). */
   farGroups?(): Iterable<FarGroup>
+  /** A saved landing still to come after graphics preparation if no room answered. */
+  pendingResume?(): { p: number[]; v: number[] } | undefined
   /** World-space fixtures that depend on the vehicle currently being prepared. */
   precompileVehicleMeshes?(vehicleRoot?: THREE.Object3D): Iterable<THREE.Mesh>
   /** Already-planted scenery a live quality change can reveal at this camera. */
@@ -555,7 +559,12 @@ export class Game {
     installWebGPUWriteCoalescer(this.renderer)
     installUniformBufferSkip(this.renderer)
     installEmptyDrawSkip(this.renderer)
-    installShaderModuleCache(this.renderer, flashSwitches.skyVars0 ? undefined : skyOwnVariables)
+    const skyRewrite = !flashSwitches.skyVars0
+    installShaderModuleCache(this.renderer, (code, stage, name) => {
+      if (stage !== 'fragment') return code
+      if (name === 'sky-dome') return skyRewrite ? skyOwnVariables(code, stage, name) : code
+      return mobileSeaWgsl(code)
+    })
     installRenderPipelineCache(this.renderer)
     // Over the two caches: a request handed over at the tap and the entry's own are then one (#904).
     if (flashSwitches.tapPipes === null ? entryTapPipelines.value : flashSwitches.tapPipes === 1) {
@@ -1169,6 +1178,43 @@ export class Game {
     }
   }
 
+  /** A link can choose its destination after the world sweep. While the cover still
+   * holds the draw loop, prepare just its queued meshes on the actual world targets.
+   * Keep the normal queue intact on cancellation, device loss or a missed deadline. */
+  async warmArrivalMeshes(meshes: readonly THREE.Mesh[]): Promise<void> {
+    if (!this.holdDraws || this.disposed) return
+    const queued = meshes.filter(m => m.parent && !m.visible && this.distantMeshes.has(m))
+    if (!queued.length) return
+    const hidden = new HiddenMeshes(this.scene)
+    const batch = CoveredPipelines.forRenderer(this.renderer, this.scene)
+    const draw = () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16)
+    let submitted = false
+    try {
+      this.postChain?.setCovered?.(true)
+      hidden.show(queued, true)
+      runGuarded(this.renderer as unknown as GuardedRenderer, () => {
+        if (batch) batch.run(true, draw)
+        else draw()
+        submitted = true
+      })
+    } finally {
+      hidden.restore()
+      this.postChain?.setCovered?.(false)
+    }
+    if (!submitted) return
+    if (batch) {
+      const ready = await withDeadline(batch.ready(), MANUAL_PREPARE_HARD_MS)
+      if (!ready.ok || !ready.value) return
+    }
+    if (this.disposed || !this.holdDraws || (this.renderer as unknown as GuardedRenderer)._isDeviceLost) return
+    for (const m of queued) {
+      const listeners = this.distantMeshes.get(m)
+      if (!listeners) continue
+      this.distantMeshes.delete(m)
+      for (const complete of listeners) complete()
+    }
+  }
+
   private get lateShaders(): boolean { return this.backend === 'webgpu' && (flashSwitches.lateShaders === null ? entryLateShaders.value : flashSwitches.lateShaders === 1) }
   /** For browser checks: what was asked for unseen, and whether it was. */
   get unseenShaders(): readonly UnseenShader[] { return unseenShaders }
@@ -1192,6 +1238,12 @@ export class Game {
     const eyes = this.eyes(), left = new Set<THREE.Object3D>()
     // A reload gives a jet its speed back, and a new level can be prepared at full speed: far is then a second away. The entry waits for all of it.
     if (this.ownSpeed() > FAST_LANDING) return left
+    // Offline, the vehicle still stands on the pad. Keep both possible landings
+    // covered until the room and the terrain have settled the restore.
+    for (const at of this.pendingResumes()) {
+      if (Math.hypot(...at.v) > FAST_LANDING) return left
+      eyes.push(new THREE.Vector3(...at.p))
+    }
     const groups = this.systems.flatMap(system => [...system.farGroups?.() ?? []]).filter(group => group.unseenFrom(eyes)).map(group => ({ group, metres: group.from(eyes) }))
     for (const { group, metres } of groups.sort((a, b) => a.metres - b.metres)) {
       const reach = () => group.reach(this.eyes())
@@ -1201,6 +1253,13 @@ export class Game {
       }
     }
     return left
+  }
+  /** Saved poses still to be restored: a second possible landing beside the one the vehicle stands on. */
+  *pendingResumes(): Iterable<{ p: number[]; v: number[] }> {
+    for (const system of this.systems) {
+      const at = system.pendingResume?.()
+      if (at) yield at
+    }
   }
   /** Metres a second of the own vehicle. */
   private ownSpeed(): number {
@@ -2113,10 +2172,13 @@ export class Game {
       }
     } finally {
       this.preparingWorld = false
-      // An entry cut short still owes what it held back. From here on the late list builds one at a time.
+      // What the last draws held back, and all of it when the entry was cut short. From here on the late list builds one at a time.
       const { holding } = this
       this.holding = null
-      if (holding) this.leaveHeldBack(holding)
+      if (holding) {
+        this.leaveHeldBack(holding)
+        holding.hold = null // Nobody would come for what is held back from here on.
+      }
       this.lateList.play()
       // A skin load or frame callback may settle after the overlay has gone.
       stop.abort()
@@ -2148,7 +2210,7 @@ export class Game {
   stopTapPipelines(): void { this.kept?.stop() }
   /** The entry's pipelines are all built. Keep its requests for the next one, unless it was cut short or changed level. */
   keepEntryPipelines(planet: string, seed: number): void {
-    if (this.incompleteEntryLevel === undefined && this.entryQualityLevel === this.quality?.governor.level) this.kept?.entered(this.keptLevel(), planet, String(seed))
+    if (this.incompleteEntryLevel === undefined && this.entryQualityLevel === this.quality?.governor.level) this.kept?.entered(this.keptLevel(), planet, String(seed), !groundGeneratedForVisit())
   }
 
   /** Start non-GPU entry fleet downloads (Cyber/Omega GLBs and tread modules) after Play is clicked. */

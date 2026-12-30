@@ -7,7 +7,7 @@
 # MIRA_CRASH_CAP (default 2) is how many crashes that budget allows.
 run_smoke() {
   _url=$1 _log=$2 _evidence=$3 _attempt=0
-  : "${MIRA_CRASH_COUNT:=$(mktemp /tmp/syn3h-crash-count.XXXXXX)}"
+  : "${MIRA_CRASH_COUNT:=$(mktemp "${TMPDIR:-/tmp}/syn3h-crash-count.XXXXXX")}"
   export MIRA_CRASH_COUNT
   while :; do
     _attempt=$((_attempt + 1))

@@ -1,6 +1,6 @@
-import { faunaRange } from '../../../../shared/faunaParams'
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
+import { COUNT } from './dune'
 
 export const NOTICE = 9
 type Member = { x: number; y: number; z: number; scale: number }
@@ -9,10 +9,7 @@ type Member = { x: number; y: number; z: number; scale: number }
  * Keep the individual positions for steering and gear clearance. */
 export function guideToCarriers(family: () => readonly Member[] | undefined, activity: () => string) {
   const mark: WildlifeMark = { kind:'dew-carriers', x:0, z:0 }
-  const middle = () => {
-    const line = faunaRange.value ? family() : undefined
-    return line?.[line.length>>1]
-  }
+  const middle = () => family()?.[COUNT>>1]
   const unmark = registerWildlifeMarkSource(emit => {
     const p = middle()
     if (!p) return
@@ -21,7 +18,7 @@ export function guideToCarriers(family: () => readonly Member[] | undefined, act
     emit(mark)
   })
   const remove = registerWildlifeSource(visit => {
-    const line = faunaRange.value ? family() : undefined
+    const line = family()
     if (!line) return
     for (const p of line) visit(p.x,p.y,p.z,.38*p.scale,4,'dew-carriers','Dew carriers',true,NOTICE,middle,activity)
   })

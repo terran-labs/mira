@@ -43,7 +43,8 @@ import { addAirlessFloor, airlessFloorChanged, airlessFloorKey } from './sky/air
 import { VisualDayClock } from './sky/visualDayClock'
 import { bindDayClock, currentDeclination, currentHour, dayNow, planetDayLength, surfaceObserver } from './sky/dayCycle'
 import { setBodyDisc } from './sky/bodyDisc'
-import { MAX_CELESTIAL_BODIES, surfaceSky, type CelestialKind } from './sky/ephemeris'
+import { MAX_CELESTIAL_BODIES, createSolarEclipseState, getConvergenceFramingVersion, skyConvergence, solarOccultation, sunAngularRadius, surfaceSky, updateSkyConvergenceLive, type CelestialKind } from './sky/ephemeris'
+import { ECLIPSE_AURORA_ACTIVITY, ECLIPSE_ZENITH_TINT, eclipseHorizonColor, eclipseLive, eclipseTwilightAmbientFill, evaluateSolarEclipse, resetEclipseLive, type EclipseResponse } from './sky/eclipse'
 import { currentPlanet } from './planets'
 import { auroraConfluence, spaceWeather } from './sky/auroraConfluence'
 import { createNocturnalEffects, createNocturnalStage, evaluateNocturnalStage, followNocturnalStage, nocturnalNightIndex, type NocturnalStage } from './sky/nocturnalEvents'
@@ -175,6 +176,8 @@ export interface Environment extends System {
   readonly hour: number
   /** Current staged nocturnal act and per-night event state (#808 Phase 3). */
   readonly nocturnal: Readonly<NocturnalStage>
+  /** Live planetary solar-eclipse occultation and totality state (#1596). */
+  readonly solarEclipse: Readonly<EclipseResponse>
   resumeVisualClock(catchUp: boolean): void
   /**
    * World arch (#993), at a crossing. What lights the vehicle, which is `at`, stays as it was last drawn, whatever
@@ -609,7 +612,7 @@ export function createEnvironment(
     const [levelCascades, levelSize] = table[Math.max(1, Math.round(quality))]
     // ?shadowCascades=1 and ?shadowMap= (core/flashSwitches.ts) override the level for the visit.
     // Within what the device grants per fragment shader (#772, core/textureBudget.ts): a device held
-    // to 16 draws Ultra with three cascades, as Cinematic, so the lit ground never exceeds its limit.
+    // to 16 draws Ultra with three cascades, as Cinematic (a phone its own two), so the lit ground never exceeds its limit.
     const cascades = flashSwitches.shadowCascades ?? sunCascadesWithin(levelCascades), size = flashSwitches.shadowMap ?? levelSize
     const setMap = (shadow: THREE.DirectionalLightShadow, active = true) => {
       const on = enabled && active
@@ -1176,6 +1179,14 @@ export function createEnvironment(
   }
   const hcZenithSan: RGB = [0, 0, 0], hcMeanSan: RGB = [0, 0, 0], hcTowardSan: RGB = [0, 0, 0]
   const hcFogToward: RGB = [0, 0, 0], hcFogAway: RGB = [0, 0, 0], hcFogSide: RGB = [0, 0, 0]
+  const solarEclipseRaw = createSolarEclipseState()
+  const eclipseHorizonScratch: RGB = [0, 0, 0]
+  const eclipseAmbScratch: RGB = [0, 0, 0]
+  const eclZenithScratch: RGB = [0, 0, 0], eclMeanScratch: RGB = [0, 0, 0], eclTowardScratch: RGB = [0, 0, 0], eclSideScratch: RGB = [0, 0, 0]
+  const eclFogTowardScratch: RGB = [0, 0, 0], eclFogAwayScratch: RGB = [0, 0, 0], eclFogSideScratch: RGB = [0, 0, 0]
+  let lastEclipseFraction = 0
+  let lastConvergenceStrength = 0
+  let lastConvergenceFraming = getConvergenceFramingVersion()
   let cachedSunXzX = 1, cachedSunXzZ = 0
   let lastExpCamAbove = NaN, lastExpHazeH = NaN, lastExpAerH = NaN
   let cachedHazeExp = 1, cachedAerExp = 1
@@ -1243,8 +1254,10 @@ export function createEnvironment(
     let moonDirection: typeof sun | undefined
     // The brightest neighbour for the night-side glow's planetshine (#607): its weight, colour and direction.
     let shineWeight = 0
+    let liveSkyBodies: ReturnType<typeof surfaceSky> | null = null
     if (celestial) {
       const bodies = surfaceSky(currentPlanet().id, now, hour, surfaceObserver.latitude * RAD_TO_DEG, P.sunAzimuth.value, sun, surfaceObserver.longitude)
+      liveSkyBodies = bodies
       celestialBodies.length = bodies.length
       const atlasBudget = { remaining: 1 }
       for (let i = 0; i < sky.bodies.length; i++) {
@@ -1273,6 +1286,16 @@ export function createEnvironment(
       celestialBodies.length = 0
       sunDirectionAt(hour, surfaceObserver.latitude * RAD_TO_DEG, P.sunAzimuth.value, sun, currentDeclination(now))
     }
+    updateSkyConvergenceLive(liveSkyBodies)
+    const convNow = skyConvergence.value
+    const convFrameNow = getConvergenceFramingVersion()
+    if (Math.abs(convNow - lastConvergenceStrength) > 0.02
+      || ((convNow === 0) !== (lastConvergenceStrength === 0))
+      || (convNow > 0 && convFrameNow !== lastConvergenceFraming)) {
+      reflections.invalidate()
+      lastConvergenceStrength = convNow
+      lastConvergenceFraming = convFrameNow
+    }
     // With no planets here too: the maps lent to the arch's picture grow old by it.
     sky.skyPlanetAtlas.paintAhead()
     sunDirection.set(sun[0], sun[1], sun[2])
@@ -1290,6 +1313,13 @@ export function createEnvironment(
     const sunScale = marsSunScale(marsSky, skyMarsSunSize.value)
     sunDiscShape(sunScale, discShape)
     sky.sunDisc.value.set(discShape[0], discShape[1])
+    if (liveSkyBodies && liveSkyBodies.length > 0 && P.skySunDisc.value) {
+      solarOccultation(sun, liveSkyBodies, sunAngularRadius(discShape[0]), solarEclipseRaw)
+    } else {
+      solarEclipseRaw.fraction = 0
+      solarEclipseRaw.occulterRadius = 0
+      solarEclipseRaw.bodyId = undefined
+    }
     sky.marsCirrus.value.set(marsSky && skyMarsWispsDrawn.value > 0 ? skyMarsCirrus.value : 0, skyMarsCirrusStreak.value, skyMarsCirrusScale.value, sun[1] + MARS_CIRRUS_SUN_LIFT)
     sky.marsGlowClear.value.x = marsGlowClear(marsSky, sun[1], skyMarsGlowClear.value)
     sky.marsDiscDim.value = marsSunsetDisc(marsSky, sun[1], skyMarsSunsetDepth.value)
@@ -1370,11 +1400,39 @@ export function createEnvironment(
       atmoLive.tauM[0] = atmo.tauM[0]; atmoLive.tauM[1] = atmo.tauM[1]; atmoLive.tauM[2] = atmo.tauM[2]
     }
 
+    // Real planetary solar-eclipse occultation (#1596): gated cleanly by Sun limb clearance so
+    // night-side alignments behind the planet never trigger eclipse effects. Strictly zero at midday.
+    const sunClearanceNow = planetary
+      ? limbClearance(sun[1], atmoLive.altitude, atmo.shape.radius)
+      : Math.asin(Math.max(-1, Math.min(1, sun[1])))
+    const ecl = evaluateSolarEclipse(
+      solarEclipseRaw.fraction,
+      sunClearanceNow,
+      solarEclipseRaw.occulterRadius,
+      solarEclipseRaw.bodyId,
+      eclipseLive,
+    )
+    if (Math.abs(ecl.fraction - lastEclipseFraction) > 0.015) {
+      if (Math.abs(ecl.fraction - lastEclipseFraction) > 0.1) snapReflections = true
+      reflections.invalidate()
+      lastEclipseFraction = ecl.fraction
+    } else if (ecl.fraction === 0 && lastEclipseFraction !== 0) {
+      snapReflections = true
+      reflections.invalidate()
+      lastEclipseFraction = 0
+    }
+    if (planetary && ecl.fraction > 0) {
+      atmoLive.sunScale *= ecl.skyScale
+    }
+
     // Aerial perspective (issue 427): the same air between the camera and the land. With the
     // planetary sky off the air's state is still brought up to date for it.
     const aerialWanted = aerialScattering.value > 0.5
     if (aerialWanted && !planetary) updateAtmoState(atmo, sp, atmoRadius(curveFactor()), P.skyAtmoHeight.value, P.skyAtmoDensity.value, P.skyAtmoRaySteps.value, skyAtmoSunPath.value)
     updateAerialLive(atmo, sp, sun[1], game.camera.position.y, aerialWanted, aerialRayleigh.value, aerialMie.value, terminator)
+    if (ecl.fraction > 0 && aerialLive.on) {
+      aerialLive.sunScale *= ecl.skyScale
+    }
 
     // Orbital Sky Phase 2 (issue 387). Shafts in the planet's air: the sky's march reads the land's
     // shadow and the weather map (atmoNodes.ts). Only with the planet's air and the sun up, and
@@ -1386,7 +1444,7 @@ export function createEnvironment(
     // builds nothing.
     // Only where there is a fade: with post.cloudHandover 0 the strength is the level's own on every frame.
     const limb = steppedLimbShafts(stepHold, Math.max(0, Math.min(1, skyLimbShafts.value)), volumetricClouds, postClouds.value > 0, cloudVolumeShare, postCloudHandover.value)
-    const shafts = planetary && atmo.air > 0 && sun[1] > 0.004 ? limb * Math.min(1, sun[1] / 0.03) : 0
+    const shafts = planetary && atmo.air > 0 && sun[1] > 0.004 ? limb * Math.min(1, sun[1] / 0.03) * ecl.glareScale : 0
     atmoShade.strength = shafts
     atmoShade.skyFloor = shaftSkyFloorAt(sun[1], skyShaftSkyFloor.value, skyShaftSkyFloorLow.value)
     atmoShade.cloudMost = Math.max(0, Math.min(1, skyShaftCloudShade.value))
@@ -1436,7 +1494,7 @@ export function createEnvironment(
       midFlatValid = false
       sunlightValid = false
     }
-    sky.sunE.value = sunE(sun[1])
+    sky.sunE.value = sunE(sun[1]) * ecl.skyScale
     sky.sunDirection.value.copy(sunDirection)
     const night = nightAmount(sun[1])
     // Night level (#715): sky.starlightBrightness scales the night's ambient on every surface family:
@@ -1459,6 +1517,11 @@ export function createEnvironment(
     const air = Math.max(0, atmosphereValue())
     const airVis = air > 1 ? 1 : air
     const nightVis = Math.max(night, Math.min(1, twAmt * 0.55))
+    eclipseHorizonColor(ecl.horizonRing, airVis, cachedTwilightTint, eclipseHorizonScratch)
+    sky.eclipseHorizon.value.set(eclipseHorizonScratch[0], eclipseHorizonScratch[1], eclipseHorizonScratch[2])
+    if (ecl.horizonRing > 0 && aerialLive.on) {
+      for (let i = 0; i < 3; i++) aerialLive.ambient[i] += eclipseHorizonScratch[i] * 0.45
+    }
     if (!terrainLookParam) terrainLookParam = params.get('terrain.look')
     const lookIdx = Math.round(Number(terrainLookParam?.value ?? 2))
     const regime = volcanicSky(lookIdx)
@@ -1503,14 +1566,15 @@ export function createEnvironment(
     const { sunrise, sunset } = daylightWindow(surfaceObserver.latitude * RAD_TO_DEG, currentDeclination(now))
     evaluateNocturnalStage(lookIdx, worldSeed.value, nightIdx, hour, airVis, nocturnalStage, auroraStaged, sunrise, sunset)
     followNocturnalStage(nocturnal, nocturnalStage, dt)
-    sky.starBrightness.value = night * P.skyStars.value
+    const starNight = Math.max(night, ecl.starReveal)
+    sky.starBrightness.value = starNight * P.skyStars.value
     const effectiveAir = planetary ? atmoLive.air : airVis
     const starAir = skyOrbitalStars.value > 0 ? effectiveAir : airVis
     sky.starCellRadius.value = 0.24 - 0.12 * starAir
     sky.starTwinkle.value = P.skyStarTwinkle.value * starAir
     sky.orbitalStars.value = skyOrbitalStars.value
     // By day the band's glow is a share of the night's (sky.milkyWayByDay, issue 556); the stars are not.
-    const milkyWayDay = skyMilkyWayByDay.value + (1 - skyMilkyWayByDay.value) * night
+    const milkyWayDay = skyMilkyWayByDay.value + (1 - skyMilkyWayByDay.value) * starNight
     sky.milkyWay.value = skyOrbitalStars.value > 0 ? skyMilkyWay.value * milkyWayDay : 0
     sky.orbitalStarBoost.value = skyOrbitalStarBoost.value
     sky.spaceClarity.value = 1 - effectiveAir
@@ -1537,18 +1601,18 @@ export function createEnvironment(
       const clarity = regime === 1 ? 0.85 : 0.48
       sky.daylightStarGain.value = Math.max(sky.daylightStarGain.value, P.skyStars.value * clarity * sky.volcanicVent.value.w)
     }
-    sky.auroraStrength.value = nightVis * P.skyAurora.value * airVis * nocturnal.auroraBoost
+    sky.auroraStrength.value = Math.max(nightVis, ecl.auroraReveal) * P.skyAurora.value * airVis * nocturnal.auroraBoost
     const days = dayLength > 0 ? (now - sunDayEpoch.value) / dayLength + P.sunTimeOfDay.value * INV_24 : 0
     const sunDogDays = dayLength > 0 ? days : P.sunTimeOfDay.value * INV_24
     const sunDogGate = sunDogOccurrence(lookIdx, worldSeed.value, sunDogDays, sun[1], sunDogFrequency.value)
     const optics = sky.optics.value
     if (skyAtmoOptics.value > 0 && airVis > 0) {
-      const halo = iceHaloWeight(sun[1])
+      const halo = iceHaloWeight(sun[1]) * ecl.glareScale
       const cold = lookIdx === 2 || lookIdx === 4
       const cirrus = halo > 0 && !cold && volumetricClouds && postCloudLook.value > 0 && clouds.coverage > 0 && clouds.density > 0
         ? strataFor(lookIdx, air).cirrus * postCloudCirrus.value * Math.min(1, marchSetting(postClouds))
         : 0
-      optics.set(airVis, twilightOpticsWeight(sun[1]), halo * (cold ? 1 : Math.min(1, cirrus)) * sunDogGate, nightVis)
+      optics.set(airVis, twilightOpticsWeight(sun[1]), halo * (cold ? 1 : Math.min(1, cirrus)) * sunDogGate, Math.max(nightVis, ecl.starReveal))
     } else optics.set(0, 0, 0, 0)
     // The physical sun (sky.sunLook 4, issue 470): the sun's corona, shafts and ice optics from this
     // world's live air (sunOptics.ts). It draws its own halo, so the optics preview's halo steps aside.
@@ -1570,6 +1634,14 @@ export function createEnvironment(
       si.ice = Math.max(rawIce, sunDogForceFloor(sunDogFrequency.value)) * sunDogGate
       si.tint = cachedGlowTint
       const so = sunOptics(si, sunOpticsLive.optics)
+      if (ecl.fraction > 0) {
+        so.corona *= ecl.glareScale
+        so.lobe *= ecl.glareScale
+        so.halo *= ecl.glareScale
+        so.parhelic *= ecl.glareScale
+        so.sundogs *= ecl.glareScale
+        so.shafts *= ecl.glareScale
+      }
       const halo = so.halo * skySunHalo.value, aur = skySunAureole.value
       // The air's corona keeps its width in angle when the sun is drawn smaller (Mars): the
       // look's distances shrink with the sun (tl.sunSize below), so its width scale shrinks too.
@@ -1594,6 +1666,9 @@ export function createEnvironment(
     const auroraNight = nightNumber(days)
     const auroraAllowed = Math.round(qualityLevel.value) >= AURORA_MIN_LEVEL
     const aurora = auroraStyleFor(lookIdx, skyAuroraStyle.value, qualityLevel.value, worldSeed.value, auroraNight, auroraResult)
+    if (ecl.auroraReveal > 0 && night < 0.5 && Math.round(skyAuroraStyle.value) === 4 && aurora.style === 1 && (lookIdx === 2 || lookIdx === 4)) {
+      aurora.style = 2
+    }
     sky.aurora.style.value = aurora.style
     // In the ionosphere's shell: with the planet's air on, and where this device's level draws it.
     // Minimal (0) and Low (1) omit all aurora consistently across cold entry and Auto drops (#408).
@@ -1606,12 +1681,15 @@ export function createEnvironment(
       auroraLit = 0
       sky.aurora.gate.value = 0
     } else if (confluence) {
-      const activity = skyAuroraActivity.value < 0
+      const naturalActivity = skyAuroraActivity.value < 0
         ? Math.max(spaceWeather(now, worldSeed.value, auroraFrequency.value), nocturnal.auroraActivityFloor)
         : skyAuroraActivity.value
+      const activity = ecl.auroraReveal > 0
+        ? Math.max(naturalActivity, ECLIPSE_AURORA_ACTIVITY * ecl.auroraReveal)
+        : naturalActivity
       const polarLimit = Math.abs(P.sunTilt.value) / RAD_TO_DEG
       const latitude = polarLimit > 0 ? Math.max(-1, Math.min(1, surfaceObserver.latitude / polarLimit)) : 0
-      const gate = auroraConfluence(lookIdx, activity, latitude, sun[1], sky.cloudCoverage.value)
+      const gate = auroraConfluence(lookIdx, activity, latitude, sun[1], sky.cloudCoverage.value, ecl.auroraReveal)
       // Airless worlds (airVis === 0, e.g. Moon) have no upper atmosphere for auroral curtains (#808).
       sky.auroraStrength.value = P.skyAurora.value * airVis * nocturnal.auroraBoost
       auroraLit = aurora.drawn ? gate * sky.auroraStrength.value : 0
@@ -1629,7 +1707,11 @@ export function createEnvironment(
       const out = aurora.drawn && (stagedAurora || auroraTonight(worldSeed.value, auroraNight, auroraFrequency.value)) ? 1 : 0
       // A night's aurora comes and goes over about ten seconds, never between two frames.
       auroraOut += (out - auroraOut) * Math.min(1, dt * 0.1)
-      auroraLit = night * P.skyAurora.value * nocturnal.auroraBoost * (AURORA_STYLE_STRENGTH[aurora.style] ?? 1) * airVis * auroraOut * auroraWeatherFade(starlightOn ? 0 : moon, sky.cloudCoverage.value)
+      const nightAurora = night * P.skyAurora.value * nocturnal.auroraBoost * (AURORA_STYLE_STRENGTH[aurora.style] ?? 1) * airVis * auroraOut * auroraWeatherFade(starlightOn ? 0 : moon, sky.cloudCoverage.value)
+      const eclipseAurora = ecl.auroraReveal > 0 && aurora.drawn && (lookIdx === 2 || lookIdx === 4)
+        ? ecl.auroraReveal * P.skyAurora.value * (AURORA_STYLE_STRENGTH[aurora.style] ?? 1) * airVis * auroraWeatherFade(0, sky.cloudCoverage.value) * 0.85
+        : 0
+      auroraLit = Math.max(nightAurora, eclipseAurora)
       sky.aurora.gate.value = auroraLit
       if (auroraLit > 0 || !Number.isFinite(poleHeading)) {
         const ah = skyAuroraHeight.value
@@ -1645,7 +1727,10 @@ export function createEnvironment(
     } else {
       auroraOut = 0
       curtainSeconds += dt
-      sky.aurora.gate.value = rareSkyEnvelope(curtainSeconds, AURORA_CYCLE_SECONDS, auroraFrequency.value, 91.7, 1.23)
+      sky.aurora.gate.value = Math.max(
+        rareSkyEnvelope(curtainSeconds, AURORA_CYCLE_SECONDS, auroraFrequency.value, 91.7, 1.23),
+        ecl.auroraReveal * (lookIdx === 2 || lookIdx === 4 ? 0.85 : 0),
+      )
       auroraLit = sky.auroraStrength.value * sky.aurora.gate.value
     }
     // The same aurora, the same night and the same strength, placed in the shell.
@@ -1655,6 +1740,9 @@ export function createEnvironment(
       const pole = sky.aurora.pole.value
       updateIonoState(iono, aurora.style, aurora.drawn ? auroraLit : 0, skyAuroraHeight.value, P.skyIonoLayers.value,
         atmo.shape.radius, skyIonosphereBase.value, skyIonosphereTop.value, pole.x, pole.y, auroraSeed(worldSeed.value), camera.x, camera.z, atmoLive.altitude)
+      if (ecl.auroraReveal > 0 && night < 0.5) {
+        iono.pole *= 1 - 0.65 * ecl.auroraReveal * (1 - night * 2)
+      }
       ionoDepth = ionoInside(atmoLive.altitude, iono)
     }
     if (ionoOn || lastIonoOn) {
@@ -1681,8 +1769,8 @@ export function createEnvironment(
     skyAccessLight.keyIsSky = starlightOn && moon > 0 ? 1 : 0
     // How far the light has gone: the open ground's night minimum (#715) and the dim-light rule (#1156)
     // come in with it, before sunset. Tied to the night they came after it, and dusk was the darkest hour.
-    skyAccessLight.night = dimAmount(sun[1])
-    skyAccessLight.duskFloor = duskGroundFloor(sun[1], airVis)
+    skyAccessLight.night = Math.max(dimAmount(sun[1]), ecl.twilightFloor * 0.75)
+    skyAccessLight.duskFloor = Math.max(duskGroundFloor(sun[1], airVis), ecl.twilightFloor * airVis)
     dimLight.exponent = skyAccessLight.night * Math.max(0, lightDimContrast.value)
     if (lookIdx !== dimLook) {
       dimLook = lookIdx
@@ -1693,7 +1781,7 @@ export function createEnvironment(
         sanitizeRGB(sunlightColor(sun, sp, cachedSunlight), 1)
         sunlightValid = true
       }
-      const k = P.sunIntensity.value
+      const k = P.sunIntensity.value * ecl.directScale
       sunColor.setRGB(cachedSunlight[0] * k, cachedSunlight[1] * k, cachedSunlight[2] * k, THREE.LinearSRGBColorSpace)
       light.position.copy(sunDirection).multiplyScalar(500)
     } else if (starlightOn) {
@@ -1746,7 +1834,7 @@ export function createEnvironment(
       tl.camLight[0] = sunColor.r; tl.camLight[1] = sunColor.g; tl.camLight[2] = sunColor.b
       const bearing = Math.sqrt(sun[0] * sun[0] + sun[2] * sun[2])
       if (bearing > 1e-6) { const invB = 1 / bearing; termBx = sun[0] * invB; termBz = sun[2] * invB }
-      const k = P.sunIntensity.value, warmth = skyTerminatorWarmth.value - 1
+      const k = P.sunIntensity.value * ecl.directScale, warmth = skyTerminatorWarmth.value - 1
       if (!sunKeysValid || k !== lastTermK || warmth !== lastTermWarmth || termBx !== lastTermBx || termBz !== lastTermBz) {
         sunKeysValid = true; lastTermK = k; lastTermWarmth = warmth; lastTermBx = termBx; lastTermBz = termBz
         for (let i = 0; i < LIGHT_KEYS; i++) {
@@ -1814,6 +1902,15 @@ export function createEnvironment(
       tl.sunUp[0] = sun[1] * tl.sunRight[2] - sun[2] * tl.sunRight[1]
       tl.sunUp[1] = sun[2] * tl.sunRight[0] - sun[0] * tl.sunRight[2]
       tl.sunUp[2] = sun[0] * tl.sunRight[1] - sun[1] * tl.sunRight[0]
+    } else if (ecl.coronaStrength > 0) {
+      const tl = terminatorLive
+      const level = Math.abs(sun[1]) < 0.98
+      const rx = level ? sun[2] : 0, ry = level ? 0 : -sun[2], rz = level ? -sun[0] : sun[1]
+      const rl = 1 / Math.max(Math.sqrt(rx * rx + ry * ry + rz * rz), 1e-9)
+      tl.sunRight[0] = rx * rl; tl.sunRight[1] = ry * rl; tl.sunRight[2] = rz * rl
+      tl.sunUp[0] = sun[1] * tl.sunRight[2] - sun[2] * tl.sunRight[1]
+      tl.sunUp[1] = sun[2] * tl.sunRight[0] - sun[0] * tl.sunRight[2]
+      tl.sunUp[2] = sun[0] * tl.sunRight[1] - sun[1] * tl.sunRight[0]
     }
 
     // Ambient and fog from the sky's own colours.
@@ -1842,9 +1939,23 @@ export function createEnvironment(
       if (hl > 1e-6) { const invHl = 1 / hl; cachedSunXzX = sun[0] * invHl; cachedSunXzZ = sun[2] * invHl }
     }
     const amb = Math.PI * P.sunAmbient.value
-    const z = hcZenithSan
-    const m = hcMeanSan
-    const towardSan = hcTowardSan
+    let z = hcZenithSan
+    let m = hcMeanSan
+    let towardSan = hcTowardSan
+    let sideRaw = hcCached.side
+    if (ecl.fraction > 0) {
+      const ss = ecl.skyScale, ez = ecl.zenithDeepen, eh = eclipseHorizonScratch
+      for (let i = 0; i < 3; i++) {
+        eclZenithScratch[i] = hcZenithSan[i] * ss * (1 + (ECLIPSE_ZENITH_TINT[i] - 1) * ez)
+        eclMeanScratch[i] = hcMeanSan[i] * ss + eh[i]
+        eclTowardScratch[i] = hcTowardSan[i] * ss + eh[i]
+        eclSideScratch[i] = hcCached.side[i] * ss + eh[i]
+      }
+      z = eclZenithScratch
+      m = eclMeanScratch
+      towardSan = eclTowardScratch
+      sideRaw = eclSideScratch
+    }
     // Low sun fill: the sky light takes some of the horizon's glow (see LOW_SUN_FILL).
     const low = lowSunGrade(sun[1])
     const fill = low * LOW_SUN_FILL * amb
@@ -1853,7 +1964,7 @@ export function createEnvironment(
     // darken the whole scene.
     // At a low sun the (graded, bounded) glow toward it gets a small share too: adapting only
     // to the dark sky overhead turned the sunward horizon into a white wall.
-    const sideRaw = hcCached.side, glowShare = low * SUNWARD_ADAPT
+    const glowShare = low * SUNWARD_ADAPT
     for (let i = 0; i < 3; i++) avgSky[i] = (1 - glowShare) * (0.5 * z[i] + 0.5 * sideRaw[i]) + glowShare * towardSan[i]
     if (terminator) {
       // Above the air the eye meters the brightest ground in view: over a night side with the day
@@ -1864,7 +1975,17 @@ export function createEnvironment(
         keySun[0] = termBx * c; keySun[1] = meter; keySun[2] = termBz * c
         horizonColors(keySun, sp, hcKey, lightRadiance)
         const share = lowSunGrade(meter) * SUNWARD_ADAPT, kt = sanitizeRGB(hcKey.toward, 50), kz = sanitizeRGB(hcKey.zenith, 50)
-        for (let i = 0; i < 3; i++) avgSky[i] = (1 - share) * (0.5 * kz[i] + 0.5 * hcKey.side[i]) + share * kt[i]
+        if (ecl.fraction > 0) {
+          const ss = ecl.skyScale, ez = ecl.zenithDeepen, eh = eclipseHorizonScratch
+          for (let i = 0; i < 3; i++) {
+            const kzE = kz[i] * ss * (1 + (ECLIPSE_ZENITH_TINT[i] - 1) * ez)
+            const ksE = hcKey.side[i] * ss + eh[i]
+            const ktE = kt[i] * ss + eh[i]
+            avgSky[i] = (1 - share) * (0.5 * kzE + 0.5 * ksE) + share * ktE
+          }
+        } else {
+          for (let i = 0; i < 3; i++) avgSky[i] = (1 - share) * (0.5 * kz[i] + 0.5 * hcKey.side[i]) + share * kt[i]
+        }
       }
     }
     // With no atmospheric glow to meter, eyes adapt as the sun falls below the horizon.
@@ -1902,7 +2023,7 @@ export function createEnvironment(
       // Shade's sky light keeps only part of the sky's colour by day (sky.fillSaturation, #762);
       // ease back to full saturation into night so nocturnal indigo fill stays rich (#808).
       const rawFillSat = skyFillSaturation.value
-      const fillSat = rawFillSat + (1 - rawFillSat) * night
+      const fillSat = rawFillSat + (1 - rawFillSat) * Math.max(night, ecl.zenithDeepen)
       if (fillSat < 1) {
         const lum = luminance(natHemiScratch), keep = Math.max(0, fillSat), lean = 1 - keep
         natHemiScratch[0] = lum * (1 + 0.04 * lean) + (natHemiScratch[0] - lum) * keep
@@ -1938,6 +2059,20 @@ export function createEnvironment(
     // Without air nothing lights a shadow: a floor of starlight, regolith bounce and the light
     // of a body in the sky keeps it very dark but never black (#510, light.airlessFloor).
     // Under uniform starlight night (#808), hand off smoothly before twilight so Moon is never double-filled.
+    if (ecl.twilightFloor > 0) {
+      const curHemiLum = 0.2126 * hemi.color.r + 0.7152 * hemi.color.g + 0.0722 * hemi.color.b
+      const curDirectY = moon <= 0 ? Math.max(0, sunDirection.y) : NIGHT_SKY_DIR_Y
+      const curDirectLum = 0.2126 * sunColor.r + 0.7152 * sunColor.g + 0.0722 * sunColor.b
+      const curExposed = liveExposure * (curDirectLum * curDirectY + curHemiLum)
+      eclipseTwilightAmbientFill(ecl.twilightFloor, liveExposure, curExposed, sunNightSkyFill.value, eclipseAmbScratch)
+      hemi.color.r += eclipseAmbScratch[0]
+      hemi.color.g += eclipseAmbScratch[1]
+      hemi.color.b += eclipseAmbScratch[2]
+      const gt = starlightGroundTint(lookIdx)
+      skyGround.r += eclipseAmbScratch[0] * 0.35 * gt[0]
+      skyGround.g += eclipseAmbScratch[1] * 0.35 * gt[1]
+      skyGround.b += eclipseAmbScratch[2] * 0.35 * gt[2]
+    }
     const airlessNightFade = starlightOn ? Math.max(moon, smoothstep(0.15, -0.045, sun[1])) : moon
     addAirlessFloor(hemi.color, skyGround, airVis, sun[1], sunColor, airlessNightFade, starlightOn ? 0 : (celestial ? brightest : 0))
     // Warm bounce off the ground and the sky reflection strength (src/world/lightRig.ts);
@@ -2019,6 +2154,12 @@ export function createEnvironment(
       for (let i = 1; i < AMBIENT_HEIGHTS.length; i++) tl.ambientKeys[i] = cachedAmbientRaw[i]
       keyRgb[0] = hemi.color.r; keyRgb[1] = hemi.color.g; keyRgb[2] = hemi.color.b
       tl.camAmbient = luminance(keyRgb)
+      if (ecl.fraction > 0) {
+        const floor = Math.max(tl.ambientKeys[0], tl.camAmbient * 0.65)
+        for (let i = 1; i < AMBIENT_HEIGHTS.length; i++) {
+          tl.ambientKeys[i] = Math.max(floor, tl.ambientKeys[0] + (tl.ambientKeys[i] - tl.ambientKeys[0]) * ecl.skyScale)
+        }
+      }
       // At twilight the three-key curve already mixes in daylight where the camera's
       // actual sky is still dark (#1457). Dividing that estimate by the measured fill
       // amplified even a ridge with its sun below the cutoff. Meter both ends on the
@@ -2042,15 +2183,16 @@ export function createEnvironment(
     } else ambientKeysReady = false
     // What the cloud strata light themselves with (src/fx/post/cloudStrata.ts).
     cloudSky.params = sp
-    cloudSky.intensity = P.sunIntensity.value
+    cloudSky.intensity = P.sunIntensity.value * ecl.directScale
     syncCloudShadow()
     for (let i = 0; i < 3; i++) { cloudSky.zenith[i] = z[i]; cloudSky.toward[i] = towardSan[i] }
     // What lights the land at night lights the cloud tops too (issue 434): the hemisphere light's own
     // colour and half its ground bounce, as radiance, by the night's share. Nothing by day.
+    const cloudNight = Math.max(night, ecl.twilightFloor * 0.85)
     const fillNight = cloudSky.nightFill ?? (cloudSky.nightFill = [0, 0, 0])
-    fillNight[0] = night * (hemi.color.r + 0.5 * hemi.groundColor.r) * (1 / Math.PI)
-    fillNight[1] = night * (hemi.color.g + 0.5 * hemi.groundColor.g) * (1 / Math.PI)
-    fillNight[2] = night * (hemi.color.b + 0.5 * hemi.groundColor.b) * (1 / Math.PI)
+    fillNight[0] = cloudNight * (hemi.color.r + 0.5 * hemi.groundColor.r) * (1 / Math.PI)
+    fillNight[1] = cloudNight * (hemi.color.g + 0.5 * hemi.groundColor.g) * (1 / Math.PI)
+    fillNight[2] = cloudNight * (hemi.color.b + 0.5 * hemi.groundColor.b) * (1 / Math.PI)
     // The flat layer takes the same fill plus gentle indirect starlight (#614), by the share of the sky's light a night cloud takes (cloudLook.ts).
     const flatShare = FLAT_CLOUD_FILL * nightAmbientShare(nightClouds.value)
     cloudStarlightFill(night, nightClouds.value * postCloudStarlight.value * airVis, 0, cachedStarFlat)
@@ -2089,7 +2231,9 @@ export function createEnvironment(
       caveToHeadlights(cameraAccess),
     )
     // Airless daylight leaves the space background black even under fixed ground exposure.
-    sky.starFieldGain.value = starRadiance(P.skyStars.value, night, airVis, game.renderer.toneMappingExposure) * marsStarsByDay
+    sky.starFieldGain.value = starRadiance(P.skyStars.value, starNight, airVis, game.renderer.toneMappingExposure) * marsStarsByDay
+    const eclipseCoronaGain = ecl.coronaStrength > 0 ? ecl.coronaStrength * (2.3 / Math.max(liveExposure, 0.15)) : 0
+    sky.eclipse.value.set(ecl.fraction, eclipseCoronaGain, ecl.occulterRadius, ecl.zenithDeepen)
     if (planetary) {
       // Above the air the sky is dark by day and the stars are out, raised to what a night's
       // exposure shows of them: the exposure stays the sunlit ground's.
@@ -2100,8 +2244,10 @@ export function createEnvironment(
       const tl = terminatorLive
       const gain = terminator ? (0.45 + 0.55 * (1 - atmoLive.air)) / Math.max(game.renderer.toneMappingExposure, 0.02) : 0
       tl.sunLook = terminator && P.skySunDisc.value ? skySunLook.value : 0
-      tl.sunGlow = skySunGlow.value * gain
-      tl.sunRays = skySunRays.value * gain
+      const eclGlowScale = Math.max(ecl.glareScale, ecl.diamondRing * 0.95)
+      const eclRayScale = Math.max(ecl.glareScale, ecl.diamondRing * 0.65)
+      tl.sunGlow = skySunGlow.value * gain * eclGlowScale
+      tl.sunRays = skySunRays.value * gain * eclRayScale
       // The core and bloom round the disc are the eye's and the lens's view of it: they shrink with it (Mars).
       tl.sunSize = skySunSize.value * marsSunScale(marsSky, skyMarsSunSize.value)
       // The planet behind the terrain: the horizon's light off dull ground, as the hemisphere light's ground has it.
@@ -2151,6 +2297,17 @@ export function createEnvironment(
       a = hcFogAway
       s = hcFogSide
     }
+    if (ecl.fraction > 0) {
+      const ss = ecl.skyScale, eh = eclipseHorizonScratch
+      for (let i = 0; i < 3; i++) {
+        eclFogTowardScratch[i] = t[i] * ss + eh[i] * 0.85
+        eclFogAwayScratch[i] = a[i] * ss + eh[i] * 0.85
+        eclFogSideScratch[i] = s[i] * ss + eh[i] * 0.85
+      }
+      t = capRGB(eclFogTowardScratch, FOG_MAX)
+      a = capRGB(eclFogAwayScratch, FOG_MAX)
+      s = capRGB(eclFogSideScratch, FOG_MAX)
+    }
     fogState.lobe = FOG_LOBE_DAY + (FOG_LOBE_LOW_SUN - FOG_LOBE_DAY) * low
     fogState.toward.set(t[0], t[1], t[2]).add(fogLighting.scatter)
     fogState.away.set(a[0], a[1], a[2]).add(fogLighting.scatter)
@@ -2187,6 +2344,13 @@ export function createEnvironment(
         for (let i = 0; i < 3; i++) {
           const midAtmo = groundWarmMix > 0 ? cachedMidAtmo[i] + (cachedMidAtmoWarm[i] - cachedMidAtmo[i]) * groundWarmMix : cachedMidAtmo[i]
           mid[i] += (midAtmo - mid[i]) * leftAir
+        }
+      }
+      if (ecl.fraction > 0) {
+        const ss = ecl.skyScale, ez = ecl.zenithDeepen
+        const midUp = smoothstep(0.02, 0.55, 0.35)
+        for (let i = 0; i < 3; i++) {
+          mid[i] = mid[i] * ss * (1 + (ECLIPSE_ZENITH_TINT[i] - 1) * ez * midUp)
         }
       }
       hz.mid.value.set(mid[0], mid[1], mid[2]).add(fogLighting.scatter)
@@ -2272,7 +2436,7 @@ export function createEnvironment(
     // has the shade swept for it. It comes in again with the far world's light, and never from quite nothing: the far ground is
     // swept in the long frame the hold ends in, not in the driver's first.
     const shaded = !crossing ? 1 : crossing.held ? 0 : Math.max(crossing.shown, 1e-6)
-    terrainShade.cast(lightDirection, starlightOn && moon > 0 ? 0 : lightHandover(sun[1]) * shaded, snapLandShadow)
+    terrainShade.cast(lightDirection, starlightOn && moon > 0 ? 0 : lightHandover(sun[1]) * shaded * (moon <= 0 ? ecl.shadowScale : 1), snapLandShadow)
     snapLandShadow = false
     const stabilize = lowSunShadow.value && moon <= 0
     const restoreBias = csm?.stabilizeSun && !stabilize
@@ -2283,7 +2447,7 @@ export function createEnvironment(
     if (sf !== lastShadowFloor) { lastShadowFloor = sf; cachedSinShadowFloor = Math.sin(THREE.MathUtils.degToRad(sf * 2)) }
     const grazing = stabilize ? 1 - smoothstep(0, cachedSinShadowFloor, sun[1]) : 0
     const shadowRad = shadowSoftness.value
-    const shadowInt = shadowStrength.value * horizonFade
+    const shadowInt = shadowStrength.value * horizonFade * (moon <= 0 ? ecl.shadowScale : 1)
     const wantShadows = shouldRenderSunShadows(shadowsPrefEnabled, shadowInt)
     light.shadow.radius = shadowRad
     light.shadow.intensity = shadowInt
@@ -2359,6 +2523,7 @@ export function createEnvironment(
     get hemiGround() { return hemi.groundColor },
     get hour() { return hour },
     nocturnal: nocturnalStage,
+    solarEclipse: eclipseLive,
     resumeVisualClock(catchUp) {
       visualClock.resume(catchUp)
       if (catchUp) return
@@ -2421,6 +2586,7 @@ export function createEnvironment(
       aerialLive.on = 0
       terminatorLive.on = 0
       sunOpticsLive.on = 0
+      resetEclipseLive()
       horizonSky.valid = false
       localSolarHour.value = Number.NaN
       skyAccessLight.duskFloor = 0

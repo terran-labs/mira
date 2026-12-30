@@ -59,6 +59,7 @@ import { resolveVehicleConfig, vehicleConfigs, type VehicleConfig } from '../veh
 import { SlidingPanels } from './SlidingPanels'
 import { activePlayersLabel, populationLabel, type Populations } from './galaxy/presence'
 import { BiomeBanner } from './galaxy/BiomeBanner'
+import { setBannerHologramPaused } from './brand/hologramReveal'
 import { mountLobbyTotals } from './galaxy/LobbyTotals'
 import type { LobbyPopulationSnapshot } from '../../shared/lobbyPopulation'
 import { createdPublicRoom, exactPublicBase, exactPublicRoom, MEET_ROOM_SOFT_CAP, PUBLIC_EMPTY_MS, publicRoomAddress, publicRoomId, type PublicRoomRow } from '../../shared/publicRooms'
@@ -199,7 +200,7 @@ import { nearestImage, wrapDelta } from '../../shared/wrap'
 import { controlTips, disableContextTips } from './help/params'
 import './help/help.css'
 import { FirstLook } from './firstLook'
-import { startHudReveal } from './hudReveal'
+import { clearHudReady, prepareHudReveal, startHudReveal } from './hudReveal'
 /** Set a property only when it differs: see the lobby block in Shell.update. */
 function assign<T extends object, K extends keyof T>(target: T, key: K, value: T[K]): void { if (target[key] !== value) target[key] = value }
 
@@ -501,7 +502,7 @@ export class Shell implements System {
   /** Installed after main's startup URL readers, including this constructor. */
   setLobbyAddress(address: LobbyAddress): void {
     this.lobbyAddress = address
-    if (!this.menuVisible) address.showPlay(this.room)
+    if (!this.menuVisible) address.showPlay(this.sessionNet()?.room ?? this.room)
     else if (!this.creationOpen || !address.playURL().searchParams.has('forge')) address.arriveInLobby()
     this.updateInvite()
   }
@@ -782,6 +783,7 @@ export class Shell implements System {
     preventPanelZoom(this.element, signal)
     this.followPointer(signal)
     this.menuVisible = true; this.overlay.hidden = false; this.overlay.inert = false; if (this.galaxy) this.galaxy.enabled = true
+    setBannerHologramPaused(this.straightIn)
     setNativeGameState(false, 'none')
     this.releaseCursor()
     // The world inspector and the display for when the cursor is captured (inspector/).
@@ -2421,6 +2423,8 @@ export class Shell implements System {
     const enter = this.element.querySelector<HTMLButtonElement>('.shell-play')
     if (enter) enter.textContent = this.returnIsGone ? 'Enter World ›' : 'Return to Game ›'
     this.menuVisible = true; this.overlay.hidden = false; this.overlay.inert = false; if (this.galaxy) this.galaxy.enabled = true
+    setBannerHologramPaused(false)
+    this.biomeBanner?.prepareHologram()
     setNativeGameState(false, 'none')
     this.releaseCursor()
     this.game.input.suspended = true; this.game.input.mouseFire = false; this.game.input.poll(); this.touch.enabled = false
@@ -2473,7 +2477,7 @@ export class Shell implements System {
     recordEntryStep('ground wait')
   }
 
-  private async warmEntryGraphics() {
+  private async warmEntryGraphics(prepareControls = false) {
     const progress = document.createElement('div')
     progress.className = 'entry-warm-progress liquid-glass'
     progress.setAttribute('role', 'status')
@@ -2482,8 +2486,16 @@ export class Shell implements System {
     // bottom-centre stack (bottom-stack.css).
     ;(this.bottomStack?.isConnected ? this.bottomStack : this.element).append(progress)
     try {
+      // Before any shader is built, because the ground's own files decide its shader.
+      await this.ground?.entryGround?.()
+      recordEntryStep('ground files')
       await this.game.precompile(label => {
         if (progress.textContent !== label) progress.textContent = label
+        // After late shader discovery, while the pipeline batch is pending. A timed-out
+        // batch may still report progress after this entry has ended.
+        if (prepareControls && progress.isConnected && label === 'Compiling graphics pipelines') {
+          prepareHudReveal(this.element, this.overlay)
+        }
       })
       // The room may have changed the world since the tap: keep them for the one that was built.
       this.game.keepEntryPipelines?.(currentPlanet().id, worldSeed.value)
@@ -2509,8 +2521,9 @@ export class Shell implements System {
       entering = changeWorld?.() !== false
       if (!entering) return
       this.game.requestTapPipelines?.(currentPlanet().id, worldSeed.value, true)
+      this.ground?.beginEntry?.()
       await this.waitForEntryWorld(switchingRoom)
-      await this.warmEntryGraphics()
+      await this.warmEntryGraphics(true)
       await this.onSettleWorldArrival?.()
       prepared = true
     } catch (error) {
@@ -2531,6 +2544,7 @@ export class Shell implements System {
           this.leftWorld = false
           this.closeMenu(); startHudReveal(this.element)
         } finally {
+          clearHudReady(this.element)
           if (!this.playing) setNativeGameState(false, 'none')
           releaseAudio()
         }
@@ -2570,6 +2584,7 @@ export class Shell implements System {
     const releaseAudio = this.audio.holdLoadingAudio({ descentSeconds: seen > 0 ? DESCENT_AUDIO_QUICK : DESCENT_AUDIO_FIRST })
     this.game.holdDraws = true
     this.dropping = true; root.classList.add('is-descending'); this.overlay.inert = true
+    setBannerHologramPaused(true)
     setNativeGameState(true, 'content')
     // Overlap non-GPU entry fleet fetches (Omega/Cyber GLBs + tread modules) and off-thread
     // terrain worker preparation (when switching planets/seeds) with the galaxy dive.
@@ -2869,6 +2884,7 @@ export class Shell implements System {
     if (this.menuVisible && recordStartupReveal()) markShaderReveal()
     if (this.twins) this.closeTwinChooser()
     this.menuVisible = false; this.overlay.hidden = true; this.overlay.inert = true; if (this.galaxy) this.galaxy.enabled = false
+    setBannerHologramPaused(true)
     setNativeGameState(false, 'gameplay')
     this.lobbySettings.close(); for (const sheet of this.lobbySheets) sheet.close()
     clearTimeout(this.mobileNudgeTimer); this.mobileNudgeTimer = undefined
@@ -5010,6 +5026,7 @@ export class Shell implements System {
     this.abort.signal.addEventListener('abort', () => { this.directoryFeed?.setActive(false); clearTimeout(this.previewExpiry) }, { once: true })
     let redrawClosedBanner: (() => void) | undefined
     const banner = this.biomeBanner = new BiomeBanner(this.overlay, this.abort.signal, {
+      deferHologram: this.straightIn,
       // The drawn logo's height, from the box its last frame projected (Distance included); none while hidden.
       markHeight: () => this.galaxy?.markShown ? this.galaxy.wordmarkScreenBox()?.height : undefined,
       name: row => this.publicPlanetName(row),
@@ -5875,7 +5892,11 @@ export class Shell implements System {
     const targetSeed = exactSeed ?? world.seed
     if (typeof targetSeed !== 'number' || !Number.isFinite(targetSeed)) return
     const targetId = galaxyId.split('~')[0]
-    if (targetId === currentPlanet().id && targetSeed === worldSeed.value && !sierra) return
+    if (targetId === currentPlanet().id && targetSeed === worldSeed.value && !sierra) {
+      // Already built behind the lobby: only its own files are still to come.
+      this.ground?.beginEntry?.()
+      return
+    }
     const recipe = planetById(targetId)
     if (!recipe) return
     const leavingAlpine = hasAlpineWorldSettings()
@@ -5887,6 +5908,7 @@ export class Shell implements System {
         target[field] = typeof value === 'number' ? value : param.def.default
       }
     }
+    this.ground?.beginEntry?.(target as TerrainSettings)
     // Its own hills, roads and plants, never those of the world left behind: made with those, it is made a second time under the dive.
     const work = this.handWorkOf?.(targetId, targetSeed)
     // A waiting tap has already built this world.

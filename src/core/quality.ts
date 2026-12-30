@@ -431,6 +431,7 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Sun-driven microfacet snow crystal glints (#1473, terrain/sastrugi.ts): Desktop High+ and
   // Mobile Cinematic/Ultra (MOBILE_PRESET_OVERRIDES keeps lean mobile shaders compile-untouched).
   'terrain.snowSunGlints': [0, 0, 0, D, D, D],
+  'terrain.seaIceGlint': [1, 1, 1, 1, 1, 1],
   // Dust devils on Mars (src/world/weather/dustDevils.ts, issue 486): at most this many, one
   // instanced draw for all of them. None at Minimal and Low.
   'weather.dustDevilCount': [0, 0, 2, 3, D, D],
@@ -511,10 +512,9 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'water.skyFloor': [0, 0, 1, 1, 1, 1],
   'water.skyFloorDetail': [0, 0, 0, 1, 1, 1],
   'water.skyFloorLights': [80, 110, 140, 180, D, D],
-  // Phase 3 (#1352): with Phases 1 & 2 supplying real C1 curvature inside every 4 m cell, Mobile
-  // High tightens clipmapSpacing 2 -> 1 at lodRadius 32 (+6k tris, microGain stays 0 for zero WGSL
-  // compile regression), while Mobile Medium keeps lean 2 m bicubic near rings and tighter RTIN silhouettes.
-  'terrain.clipmapSpacing': [4, 4, 2, 1, 1, 0.5],
+  // Phone Cinematic takes phone High's grid spacing (#1047, owner 24 December 2026): the finer grid cost
+  // a Pixel 11 Pro about 3.2 ms a frame, and a drive on High's terrain values showed no pop.
+  'terrain.clipmapSpacing': [4, 4, 2, 2, 2, 0.5],
   'terrain.lodRadius': [32, 32, 32, 32, 48, 80],
   'terrain.lodMaxStep': [0, 0, 64, 64, 32, 16],
   // Phones keep 1 m finest far terrain from Medium upward so mountains never pop at the 120 m
@@ -529,6 +529,8 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'terrain.bedBreakup': [0, 0, 0, 0, D, D],
   // Keep Mobile Minimal..High lean terrain shaders compile-untouched (#1473).
   'terrain.snowSunGlints': [0, 0, 0, 0, D, D],
+  // The tilted highlight costs 0.41 ms per frame on the Pixel (#1509).
+  'terrain.seaIceGlint': [0, 0, 0, 0, 0, 0],
   'sky.atmoRaySteps': [4, 4, 4, 6, 8, 10],
   'sky.viewLut': [1, 1, 1, 1, 0, 0],
   'sky.ionoLayers': [0, 0, 3, 4, 6, 8],

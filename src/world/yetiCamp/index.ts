@@ -25,6 +25,7 @@ import { fireLight } from './fire/warmth'
 import { SIDE, paintCampSteps } from './contactMap'
 import { createContactShadows } from './contactShadows'
 import { harpStage, type HarpPart } from '../../audio/song/harpStage'
+import { createDrum, drumSteps } from './ceremonialDrum'
 import { createIceHarp } from './iceHarp'
 import { harpTuning } from './life/harpTune'
 import { HarpAnswer } from './life/harpAnswer'
@@ -36,7 +37,8 @@ import { campObjectSteps, createCampObjects } from './objects'
 import { campCelebrationSteps, createCampCelebration } from './celebration'
 import { createCampAir } from './coldAir'
 import { keystoneCelebrationFor } from '../creatures/celebrations'
-import { caveVillageReach, caveVillageSteps, type YetiCaveVillageHandle } from './cave'
+import { caveVillageAhead, caveVillageReach, caveVillageSteps, type YetiCaveVillageHandle } from './cave'
+import type { YetiCaveSanctuary } from '../terrain/caves/cavernShape'
 import { findYetiHomeCavern } from '../terrain/caves/yetiHomeCave'
 import { sameValue } from '../terrain/groundTiles'
 import { glacialDeclinationAt } from './sky'
@@ -54,7 +56,7 @@ const LEFT_TO_CAVES = 60
 export type Camp = Pick<WorldFaunaHandle, 'update' | 'dispose'>
 const empty: Camp = { update() {}, dispose() {} }
 
-/** Metres the fire's light reaches on the harp's timber: nearer than any harp stands. Its value is the camp's own, so that both wear one shader (#1477). */
+/** Metres of firelight on the harp timber. Match the camp furniture to share its shader (#1477). */
 export const HARP_WARMTH = 13
 export function createYetiCamp(ctx: WorldFaunaContext, family?: GlacialResidentsHandle): Camp {
   return drain(yetiCampSteps(ctx, family))
@@ -71,18 +73,36 @@ const groundAt = ({ sampler }: WorldFaunaContext, { hearth, approach }: NonNulla
 function* campShapeSteps(ctx: WorldFaunaContext, plans: ResidentPlans) {
   const plan = plans.gathering!, { seed } = plan, mobile = resolvedQualityProfile() === 'mobile', ground = groundAt(ctx, plan)
   const cycle = keystoneCelebrationFor('glacial-yeti')
+  const drum = yield* drumSteps(ground, mobile)
   const stones = yield* hearthSteps({ seed, mobile, ground })
   const objects = yield* campObjectSteps({ seed, mobile, ground, glyph: yetiGlyph })
   const festive = yield* campCelebrationSteps({ seed, mobile, ground }, cycle)
   const { knit, frame, glow } = festive[2] ?? {}, shade = new Uint8Array(SIDE * SIDE)
-  yield* paintCampSteps(shade, [stones[2], ...objects[2], ...[knit, frame, glow].filter(g => !!g)], ground)
+  yield* paintCampSteps(shade, [stones[2], drum[0].geometry, ...objects[2], ...[knit, frame, glow].filter(g => !!g)], ground)
   const tracks = yield* footprintSteps(ctx, plan, plans.yeti?.group?.members ?? [], plans)
-  return { of: [plan, mobile, cycle?.id], stones, objects, cycle, festive, shade, tracks }
+  return { of: [plan, mobile, cycle?.id], stones, drum, objects, cycle, festive, shade, tracks }
 }
 
 /** The shapes of the camp a family is about to have, made while the old one still stands (ahead.ts, #1504). */
 export function* yetiCampAhead(ctx: WorldFaunaContext, plans: ResidentPlans): Generator<SliceStep, void> {
-  if (plans.gathering && plans.yeti) yield* planAhead(ctx, 'yeti camp', () => campShapeSteps(ctx, plans))
+  if (!plans.gathering || !plans.yeti) return
+  yield* planAhead(ctx, 'yeti camp', () => campShapeSteps(ctx, plans))
+  if (hallNear(ctx)) yield* caveVillageAhead(ctx)
+}
+
+/** The village is built under the cover wherever it can be drawn from the landing: its smoke stands over the ridge by day
+ * and its lanterns by night, 850 m off on a computer (#1477). Further off it is built in play, before a driver sees it. */
+const nearHall = (sanctuary: YetiCaveSanctuary, x: number, z: number, size: number, within: number) => Math.hypot(
+  nearestImage(sanctuary.hearthX, x, size) - x, nearestImage(sanctuary.hearthZ, z, size) - z,
+) < within
+
+/** Whether the village is made with the camp: whoever looks is near it, or nobody can tell where they are. */
+function hallNear({ data, game }: WorldFaunaContext): boolean {
+  const sanctuary = findYetiHomeCavern(data)?.yetiSanctuary, eye = game.camera?.position, pad = data.layout?.spawns?.[0]
+  const placed = eye && (eye.x !== 0 || eye.z !== 0)
+  const x = placed ? eye.x : (pad?.x ?? 0), z = placed ? eye.z : (pad?.z ?? 0)
+  const reach = Math.max(AT_ONCE, caveVillageReach(resolvedQualityProfile() === 'mobile'))
+  return !!sanctuary && (!game.add || !Number.isFinite(x + z) || nearHall(sanctuary, x, z, data.size, reach))
 }
 
 /** `createYetiCamp` in pieces. Until its last one there is nothing to take down (#866). */
@@ -101,16 +121,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
   if (!sameValue(shapes.of, [plan, mobile, keystoneCelebrationFor('glacial-yeti')?.id])) shapes = yield* make()
   const homeCavern = findYetiHomeCavern(data)
   const sanctuary = homeCavern?.yetiSanctuary
-  // The village is built under the cover wherever it can be drawn from the landing: its smoke stands over the ridge by day
-  // and its lanterns by night, 850 m off on a computer (#1477). Further off it is built in play, before a driver sees it.
-  const nearHall = (x: number, z: number, within = Math.max(AT_ONCE, caveVillageReach(mobile))) => sanctuary && Math.hypot(
-    nearestImage(sanctuary.hearthX, x, size) - x, nearestImage(sanctuary.hearthZ, z, size) - z,
-  ) < within
   let leftToCaves = 0
-  const initialEye = game.camera?.position
-  const pad = data.layout?.spawns?.[0]
-  const refX = initialEye && (initialEye.x !== 0 || initialEye.z !== 0) ? initialEye.x : (pad?.x ?? 0)
-  const refZ = initialEye && (initialEye.x !== 0 || initialEye.z !== 0) ? initialEye.z : (pad?.z ?? 0)
   const caveLight = sanctuary ? fireLight(new THREE.Group(), size, 'cave') : undefined
   // Built in play, the village keeps its things for the next making as if it had been built with the rest.
   const later = holding()
@@ -118,7 +129,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
   let caveVillage: YetiCaveVillageHandle | null = null
   // Link placement can move the camera only as the cover lifts.
   const meeting = !game.worldInView && meetAnimal(flashSwitches.meet) === 'yeti'
-  if (caveVillageWork && (meeting || !game.add || !Number.isFinite(refX + refZ) || nearHall(refX, refZ))) {
+  if (caveVillageWork && (meeting || hallNear(ctx))) {
     caveVillage = yield* caveVillageWork
     caveVillageWork = null
   }
@@ -140,9 +151,11 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
       markStaticCurveTree(rebuilt)
     },
   })
+  const drum = family.drum && createDrum(family.drum, mobile, shapes.drum, ground, fire.tint)
+  if (drum) { camp.add(drum.root); fire.warm(drum.root, 13) }
   const shade = createContactShadows(ground, surface, family, game.scene, size)
   let holiday = celebration.stats.activeId
-  const paint = (painted?: Uint8Array) => shade.rebuild([fire.stones, ...objects.contactGeometry, ...celebration.contactGeometry], painted)
+  const paint = (painted?: Uint8Array) => shade.rebuild([fire.stones, shapes.drum[0].geometry, ...objects.contactGeometry, ...celebration.contactGeometry], painted)
   paint(shapes.shade)
   const air = createCampAir(ground)
   camp.add(objects.root, celebration.root, fire.root, shade.mesh, air.mesh)
@@ -163,7 +176,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
     fire: fire.tint,
   })
   if (harp) {
-    // Too far off for the fire to reach it, so it looks the same. But unlit its timber would need a shader of its own (#1477).
+    // Share the timber shader even on outlying sites where the firelight falls to zero.
     for (const mesh of harp.timber) fire.warm(mesh, HARP_WARMTH)
     game.scene.add(harp.root)
   }
@@ -195,6 +208,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
   // With nobody at it, it answers the vehicles that roll past and their horns.
   const answer = harpSite && new HarpAnswer(harpSite, size), deaf = answer && onWildlifeHorn(at => answer.horn(at))
   const hideHarp = () => {
+    drum?.quiet()
     if (harp) harp.root.visible = false
     if (harpStage.part === tune) harpStage.part = undefined
   }
@@ -225,9 +239,10 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
     if (caveVillageWork && residentsOn.value > 0) {
       // Handle a close arrival immediately. Otherwise build one slice per update in play, once the landing has settled and
       // in frames without cave work (#1477), then discover hidden surfaces across frames.
-      const close = game.worldInView ? nearHall(eye.x, eye.z, AT_ONCE) : nearHall(eye.x, eye.z)
+      const reach = Math.max(AT_ONCE, caveVillageReach(mobile))
+      const close = !!sanctuary && nearHall(sanctuary, eye.x, eye.z, size, game.worldInView ? AT_ONCE : reach)
       const mayBuild = () => {
-        if (game.landingSettled === false && !nearHall(eye.x, eye.z, Math.max(AT_ONCE, caveVillageReach(mobile)) + HEAD_START)) return false
+        if (game.landingSettled === false && (!sanctuary || !nearHall(sanctuary, eye.x, eye.z, size, reach + HEAD_START))) return false
         return !(leftToCaves < LEFT_TO_CAVES && ctx.cavesAtWork?.() && ++leftToCaves)
       }
       if (close || (game.worldInView && seconds > 0 && mayBuild())) {
@@ -291,6 +306,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
 
     const shown = family.shownSeconds
     const state = family.gatheringState
+    drum?.update(seconds, game.camera, !game.isPaused && state === 'present' && family.group.visible)
     if (harp && family.harp) {
       harp.root.visible = true
       const clock = Number.isFinite(shown) ? shown : room, { turn } = family.harp
@@ -349,6 +365,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
       if (harp) { harp.root.removeFromParent(); retire(harp.root); harp.dispose() }
       shade.dispose()
       fire.dispose()
+      drum?.dispose()
       air.dispose()
       celebration.dispose()
       objects.dispose()

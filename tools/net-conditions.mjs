@@ -15,7 +15,7 @@
  * `--rtt` is each player's round trip, so a state takes about that long from one screen to
  * the other. `--set id=value` applies a parameter on both pages (repeatable). The proxy is
  * started and stopped by this script. A screenshot of B's view during the cruise goes to
- * /tmp/syn3h-cond-<label>.png.
+ * $TMPDIR/syn3h-cond-<label>.png.
  *
  * Scenarios, on the flattest dry 80 m line near the origin:
  *   cruise    A shuttles forward and back for 24 s while B, parked 8 m to the side, watches.
@@ -50,6 +50,7 @@
  *   settleA, settleB  the two ghost distances 2.5 s later, once everything is at rest
  *   itMs              ms from first contact until "it" changed hands (null if it did not)
  */
+import { tmpdir } from 'node:os'
 import { spawn } from 'node:child_process'
 import { chromium } from 'playwright-core'
 
@@ -279,7 +280,7 @@ try {
       await begin()
       for (let i = 0; i < 3; i++) {
         await drive(a, 1); await wait(4000)
-        if (i === 1) await b.screenshot({ path: `/tmp/syn3h-cond-${label}.png` })
+        if (i === 1) await b.screenshot({ path: `${tmpdir()}/syn3h-cond-${label}.png` })
         await drive(a, -1); await wait(4000)
       }
       await drive(a, 0)

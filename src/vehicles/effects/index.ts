@@ -6,7 +6,7 @@ import {hotExposureDim} from '../skins/hotExposure'
 import {HeadlightFade,headlightScale,headlightsEnabled,headlightBrightness,headlightDrl} from './headlights'
 import {beginFroxelLamps,froxelBeamKeep,froxelBeamShare,froxelBeamsCross,isFroxelVolumeEnabled} from '../../fx/post/froxelLamps'
 import {type ConeHaze,MAX_CONES,beamFactorFor,createConeBatch,createConeHaze,hasCone,headlightCones,hideUnusedCones,setConeHandoff,writeVehicleCones,writeVehicleFroxelLamps} from './cones'
-import {MAX_SPREAD,SPOT_MATCH,groundHit,lampAxis,lampDepth,lampPoseFor,lampRangeScale,lampWetness,poseSpot,underwaterAmount,underwaterBeam,type LampPose} from './lamps'
+import {MAX_SPREAD,SPOT_MATCH,caveLampPose,groundHit,lampAxis,lampDepth,lampPoseFor,lampRangeScale,lampWetness,poseSpot,underwaterAmount,underwaterBeam,type LampPose} from './lamps'
 import {HeadlightSpot} from './headlightSpot'
 import {rideLampPose,rideLampView} from './rideLamp'
 import {CAMERA_MODE,normalizeCameraMode} from '../../core/cameraModes'
@@ -453,7 +453,7 @@ class EffectWorld implements System {
   /** The edge of the sea's ice by a lamp: its light ends there, and never lies on the open water (#1233). */
   private readonly poolIce=(x:number,y:number,z:number,reach:number):LampIce|null=>this.terrain?.lampIce?.(x,y,z,reach)??null
   /** The colour a pool's light takes: the ground's own (groundTone.ts), or a dim grey on water. */
-  private readonly poolTint=(x:number,z:number,out:{r:number;g:number;b:number},beneath=false,inCave=false,onIce=false)=>{
+  private readonly poolTint=(x:number,z:number,out:{r:number;g:number;b:number},beneath=false,inCave=false,onIce=false,bankRock=0)=>{
     const t=this.terrain! as Terrain & {liquidKindAt?(x:number,z:number):string|null}
     // A cave's floor is dry rock, whatever the hill over it is (#724, #1227).
     // Its light ends on the ice before it gets to a place past the edge, so it has the ice's colour.
@@ -461,7 +461,14 @@ class EffectWorld implements System {
     const wet=!beneath&&(!t.liquidKindAt||t.liquidKindAt(x,z))&&(t.liquidHeightAt?.(x,z)??-Infinity)>t.heightAt(x,z)
     const slab=wet&&(t.floeTopAt?.(x,z)??-Infinity)>-Infinity
     if(wet&&!slab){out.r=out.g=out.b=.12;return}
-    const c=groundColour(t.lookIndex?.()??0,(slab?'ice':t.surfaceAt?.(x,z)??'dust') as SurfaceKind);out.r=c[0];out.g=c[1];out.b=c[2]
+    const kind=slab?'ice':t.surfaceAt?.(x,z)??'dust'
+    const look=t.lookIndex?.()??0, c=groundColour(look,kind as SurfaceKind)
+    out.r=c[0];out.g=c[1];out.b=c[2]
+    // The meadow can still have grass grip where the cut exposes stone.
+    if(bankRock>0&&kind==='grass'){
+      const stone=groundColour(look,'rock')
+      out.r+=(stone[0]-out.r)*bankRock;out.g+=(stone[1]-out.g)*bankRock;out.b+=(stone[2]-out.b)*bankRock
+    }
   }
   private readonly coneHaze:ConeHaze
   private readonly coneHazeState={density:0,height:40,sea:0}
@@ -922,6 +929,7 @@ class VehicleEffects {
       // originates at the two wing windows. Unfitted vehicles keep the central beam.
       for(const [i,x] of ((sharedSpots||this.buggy||jet)?[-width,width]:[0]).entries()){
         const spot=sharedSpots?.[i]??new HeadlightSpot(new T.Color(1,.9965517,.875),0,50,Math.PI/6,.45,2)
+        spot.intensity=0
         spot.name=this.buggy?(x<0?'Left headlight':'Right headlight'):'Headlight'
         poseSpot(spot,pose,x,s);spot.castShadow=false
         this.spots.push(spot);this.spotX.push(x);this.headlightRig.add(spot,spot.target)
@@ -1069,19 +1077,20 @@ class VehicleEffects {
     coneOrigin.set(0,pose.y*this.size,pose.z*this.size).applyQuaternion(o.quaternion).add(o.position)
     return lampWetness(this.lampWaterDepth(coneOrigin.x,coneOrigin.y,coneOrigin.z))
   }
-  /** The player's lamps against the picture's exposure: one answer for the real spots, the ground patch and cave rock. The caves are asked only while the picture is exposed for daylight. */
+  /** How deep in a cave the player's lit lamps are: 0 in the open, near 1 far in. Asked once a frame (update). */
+  private inCave=0
+  /** The player's lamps against the picture's exposure and in a cave: one answer for the real spots, the ground patch and cave rock. */
   lampBoost():number {
-    const exposure=this.world.game.renderer.toneMappingExposure, p=this.vehicle.object.position
-    return twilightBeamBoost(lightTwilightReadability.value,exposure,exposure<1.2?cavernDepthCue(skyAccessHere(p.x,p.y,p.z)):0)
+    return twilightBeamBoost(lightTwilightReadability.value,this.world.game.renderer.toneMappingExposure,this.inCave)
   }
   poolSource(night:number,allowLocal=false):PoolSource|null{
-    if((this.local&&!allowLocal)||this.vehicle.zorbed)return null
+    if((this.local&&!allowLocal)||this.vehicle.zorbed||this.vehicle.object.userData.transferring===true)return null
     // Your own pool from the Ride camera takes the driver's lamp look (#858, #912); everyone else's is as built.
     const basePose=lampPoseFor(this.vehicle.kind)
     const isRide=this.local&&inRideCamera(this.world.game.camera)
     const ride=rideLampView(isRide,undefined,isRide?this.lampSubmergence(basePose):0)
     this.pool.strength=night*(this.buggy?headlightScale().beam:1)*beamFactorFor(this.vehicle.kind)*ride.gain
-    this.pool.pose=rideLampPose(basePose,ride)
+    this.pool.pose=caveLampPose(rideLampPose(basePose,ride),allowLocal?this.inCave:0)
     this.pool.near0=ride.near0;this.pool.near1=ride.near1
     this.pool.farRatio=ride.farRatio;this.pool.graze=ride.graze
     const isLocalPool=this.local&&allowLocal
@@ -1368,6 +1377,7 @@ class VehicleEffects {
     const fade=this.fade.value
     const coneFade=this.coneFade.value
     this.coneLevel=v.zorbed?0:coneFade??night
+    this.inCave=this.local&&(this.coneLevel>0||(fade??night)>0)?cavernDepthCue(skyAccessHere(p.x,p.y,p.z)):0
     if(this.headlightRig){
       const wantAttached=headlightsEnabled.value||(fade!==undefined&&fade>0)
       const isAttached=this.headlightRig.parent===w.game.scene
@@ -1378,21 +1388,24 @@ class VehicleEffects {
         for(const spot of this.spots){spot.intensity=0;spot.castShadow=false}
         this.headlightRig.beamIntensity=0
       }
-      const level=v.zorbed?0:fade??(headlightsEnabled.value?night:0)
+      const transferring=v.object.userData.transferring===true
+      const level=v.zorbed||transferring?0:fade??(headlightsEnabled.value?night:0)
       // The buggy's beam follows the headlight setting (headlights.ts); other kinds are unchanged.
       // Decay 0 within the reach (lamps.ts): SPOT_MATCH keeps the old brightness near the car.
       // The Jet's two spots share the same total intensity as its former single spot.
+      // Rey on foot carries a restrained chest-core lantern rather than dual 1600-cd truck beams (#1613).
       // From the Ride camera the driver's own lamps take the look in rideLamp.ts (#858).
       const basePose=lampPoseFor(v.kind)
       const isRide=inRideCamera(w.game.camera)
       const ride=rideLampView(isRide,undefined,isRide?this.lampSubmergence(basePose):0)
-      const intensity=level*(v.kind==='jet'?600:1600)/this.spots.length*(this.buggy?headlightScale().beam:1)*SPOT_MATCH*ride.gain
+      const baseCandela=v.kind==='rey'?240:v.kind==='jet'?600:1600
+      const intensity=level*baseCandela/this.spots.length*(this.buggy?headlightScale().beam:1)*SPOT_MATCH*ride.gain
       for(const spot of this.spots)if(spot instanceof HeadlightSpot){
         spot.rideNear.set(ride.near0,ride.near1)
         spot.rideFar.set(ride.farRatio,ride.graze)
       }
       if(intensity>0){
-        const pose=rideLampPose(basePose,ride)
+        const pose=caveLampPose(rideLampPose(basePose,ride),this.inCave)
         const setting=underwaterReachScale.value
         const changed=pose.landing!==this.lastSpotLanding||pose.reach!==this.lastSpotReach||pose.spread!==this.lastSpotSpread||setting!==this.lastRangeSetting
         if(setting>1||changed){

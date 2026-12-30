@@ -7,6 +7,7 @@
  * bots drive their real physics. This does not claim a human completed the climb.
  */
 import './lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
+import { tmpdir } from 'node:os'
 import { chromium } from 'playwright-core';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -18,7 +19,7 @@ const port=Number(process.env.QA_PORT??5186),targetSpeed=Number(process.env.TARG
 if(!Number.isInteger(port)||port<1024||port>65535||!Number.isFinite(targetSpeed)||targetSpeed<=0||targetSpeed>30)throw new Error('Invalid QA port or target speed');
 const count=Number(process.env.BOTS??4),roadStart=Number(process.env.ROAD_START??0),climbSeconds=Number(process.env.CLIMB_SECONDS??240);
 if(!Number.isInteger(count)||count<1||count>4||!Number.isFinite(roadStart)||roadStart<0||roadStart>1||!Number.isFinite(climbSeconds)||climbSeconds<=0||climbSeconds>600)throw new Error('Use 1 to 4 bots, road start 0 to 1 and climb duration up to 600 seconds');
-const out=process.argv[2]??'/tmp/syn3h-island-bots';await mkdir(out,{recursive:true});
+const out=process.argv[2]??`${tmpdir()}/syn3h-island-bots`;await mkdir(out,{recursive:true});
 process.env.MIRA_NO_ROOM_SERVER='1';process.env.VITE_SERVER_URL=`ws://127.0.0.1:${port}`;
 const room=await serveStable({dir:process.cwd(),port:0});
 const vite=await createServer({define:{'import.meta.env.VITE_SERVER_URL':JSON.stringify(`ws://127.0.0.1:${port}`)},server:{host:'127.0.0.1',port,strictPort:true,proxy:{'/ws':{target:`ws://127.0.0.1:${room.server.address().port}`,ws:true}}}});

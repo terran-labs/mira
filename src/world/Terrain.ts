@@ -19,6 +19,7 @@ import type { SpringCavePlacement } from './terrain/springCaveLayout'
 import type { CavernKind, CavernPlacement } from './terrain/caves/cavernShape'
 import type { MapSurface } from './terrain/mapColours'
 import type { SurfaceKind } from './terrain/surface'
+import type { TerrainSettings } from './terrain/settings'
 import type { SculptStamp } from './terrain/sculpt'
 import type { PlayerPaths } from './terrain/playerPaths'
 import type { SurfBreak } from '../../shared/water/surfBreaks'
@@ -222,6 +223,8 @@ export interface Terrain {
    * real holes (the #705 trial, caves/realHoles.ts), where a tunnel's floor under its roof counts.
    */
   supportBelow?(x: number, y: number, z: number): number
+  /** Swept chassis check. A missing support in open air must never lift a vehicle. */
+  guardSupport?(x: number, y: number, z: number): { y: number; kind: 'exterior' | 'cave' | 'none' }
   /**
    * The cave a lamp at (x, y, z) is in, or whose mouth it is by or faces along (dirX, dirZ) within `reach` metres
    * (caves/lampCave.ts, #1227): the floor its light falls on, which `heightAt` cannot name under a whole
@@ -440,6 +443,16 @@ export interface Terrain {
   readonly ready?: boolean
   /** Resolves when the current staged rebuild (if any) has finished. */
   whenReady?(): Promise<void>
+  /**
+   * A player has asked to enter the world these settings describe (without them, the one in the
+   * parameters), built or not: downloads kept out of the lobby start now, alongside the build.
+   */
+  beginEntry?(settings?: TerrainSettings): void
+  /**
+   * Resolves when nothing more will change the ground in view. The entry's cover asks last, once the
+   * world is built and the room has answered: a file still on its way gets a moment more, not a minute.
+   */
+  entryGround?(): Promise<void>
   /**
    * Road centrelines of the current world, identical on every client. The arrays are
    * replaced on regeneration, so read them again in an `onRegenerate` listener.

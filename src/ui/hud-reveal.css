@@ -1,9 +1,8 @@
 /* The HUD's entry reveal (hudReveal.ts): while the shell carries data-hud-reveal, just after a
    world is entered, each group of the play interface fades up from nothing and slides a short
    way in from its own edge, group by group (--reveal-at), decelerating with no overshoot.
-   Each animation has only a starting keyframe, so it ends on the element's own opacity and
+   Each fade specifies only its starting opacity and position, so it ends on the element's own opacity and
    translate, whatever its rules say then (a focused minimap's .92, the top label's centring).
-   Only opacity and translate animate.
 
    Order, from the moment play begins:
      0  the thumb controls (touch): fade only, from a third, so a control that takes a tap can
@@ -21,19 +20,43 @@
   --reveal-ease: cubic-bezier(.16, 1, .3, 1);
   --reveal-far: 24px;
 }
-/* Hidden as well as clear at the start: a control cannot take a tap or a click while it cannot
-   be seen. It is visible from the animation's first frame on. */
-@keyframes hud-reveal { from { opacity: 0; visibility: hidden; translate: var(--reveal-from, 0 0); } }
+/* The lobby sits at 30. Paint beneath it while the graphics pipelines finish. Keep
+   the layers through the entrance, without touching the lobby settings card. */
+.mira-shell:is([data-hud-ready], [data-hud-reveal]) :is(
+  .fh-top, .gear-selector, .hud-accessories, .hud-chat, .world-inspector:where(:not(.lobby-settings)),
+  .hud-navigation, .shell-minimap, .chat-strip, .focus-hud .fh-left, .focus-hud .fh-right, .spawn-help
+) { will-change: opacity, translate; }
+.mira-shell[data-hud-ready] :is(
+  .fh-top, .gear-selector, .gear-actions, .hud-accessories, .hud-chat, .hud-help,
+  .world-inspector:where(:not(.lobby-settings)), .hud-navigation, .shell-minimap, .chat-strip,
+  .focus-hud .fh-left, .focus-hud .fh-right, .spawn-help
+) {
+  opacity: .01 !important;
+  transition: none !important;
+  pointer-events: none !important;
+  interactivity: inert;
+  z-index: 20 !important;
+}
+/* A separate timer can start a frame before the compositor starts the fade.
+   Keep taps and Tab on the fade's clock, including the delay before it starts. */
+@keyframes hud-reveal {
+  from { opacity: 0; translate: var(--reveal-from, 0 0); interactivity: inert; }
+  1% { interactivity: auto; }
+}
+@supports not (interactivity: inert) {
+  .mira-shell[data-hud-ready] > :is(.gear-selector, .gear-actions, .hud-accessories, .hud-chat, .hud-help,
+    .world-inspector:not(.lobby-settings), .hud-navigation, .shell-minimap, .chat-strip, .focus-hud, .spawn-help) { visibility: hidden; }
+  @keyframes hud-reveal { from { opacity: 0; translate: var(--reveal-from, 0 0); visibility: hidden; } }
+}
 @keyframes hud-reveal-thumb { from { opacity: .35; } }
 .mira-shell[data-hud-reveal].is-playing :is(
   .fh-top, .gear-selector, .hud-accessories, .hud-chat, .world-inspector, .hud-navigation,
   .shell-minimap, .chat-strip, .focus-hud .fh-left, .focus-hud .fh-right, .focus-hud > svg, .spawn-help
 ) {
-  /* Hidden through its wait (backwards fill): nothing can be pointed at before it shows. */
-  animation: hud-reveal var(--reveal-ms, 750ms) var(--reveal-ease) calc(var(--reveal-at, 0) * var(--reveal-step, 110ms)) backwards;
+  --reveal-delay: calc(var(--reveal-at, 0) * var(--reveal-step, 110ms));
+  animation: hud-reveal var(--reveal-ms, 750ms) var(--reveal-ease) var(--reveal-delay) backwards;
 }
 .mira-shell[data-hud-reveal].is-playing .fh-top { --reveal-at: 1; --reveal-from: -50% calc(-1 * var(--reveal-far)); }
-.mira-shell[data-hud-reveal].is-playing.has-touch .fh-top { --reveal-from: 0 calc(-1 * var(--reveal-far)); }
 .mira-shell[data-hud-reveal].is-playing :is(.gear-selector, .hud-accessories, .hud-chat) { --reveal-at: 2; --reveal-from: calc(-1 * var(--reveal-far)) 0; }
 .mira-shell[data-hud-reveal].is-playing :is(.world-inspector, .hud-navigation) { --reveal-at: 3; --reveal-from: var(--reveal-far) 0; }
 .mira-shell[data-hud-reveal].is-playing :is(.shell-minimap, .chat-strip) { --reveal-at: 4; --reveal-from: 0 var(--reveal-far); }
@@ -43,6 +66,11 @@
    there at once, faint, and come up to full; they never slide. */
 .mira-shell[data-hud-reveal].is-playing.has-touch :is(.touch-controls, .gear-actions, .hud-navigation) {
   animation: hud-reveal-thumb var(--reveal-ms, 750ms) var(--reveal-ease) backwards;
+}
+/* Only portrait phones anchor the label to an edge and omit the crescents (focus-readouts.css). */
+@media (max-width: 700px) and (orientation: portrait) {
+  .mira-shell[data-hud-reveal].is-playing.has-touch .fh-top { --reveal-from: 0 calc(-1 * var(--reveal-far)); }
+  html:not([data-touch-aim="on"]) .mira-shell[data-hud-reveal].is-playing.has-touch .focus-hud > svg { animation: none; }
 }
 /* Important: it must win over every group's own reveal rule above, whatever their weight. */
 .mira-shell[data-hud-reveal] [data-reveal-skip] { animation: none !important; }

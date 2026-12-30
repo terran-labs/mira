@@ -10,6 +10,7 @@
  *
  * No browser or Node dependencies: the client, the Node server and the Worker share it.
  */
+import type { CloudRecord } from './cloudMotion'
 import { MAX_WORLD_VEHICLES, params } from './params'
 import type { ReportReasonId, ReportStatus } from './report'
 import type { BuildHalf, BuildRefusal, WireLift } from './buildState'
@@ -49,6 +50,8 @@ export function cleanHornHz(value: unknown): number | null {
 export function releaseOf(value: string | null | undefined): string | null {
   return value ? (/^v?(\d{1,4}\.\d{1,4}\.\d{1,6})$/.exec(value.trim())?.[1] ?? null) : null
 }
+/** The room sends 'room is full' immediately before this close. */
+export const CLOSE_FULL = 4001
 /** Close code: this player's place was taken over by a newer connection with its secret. */
 export const CLOSE_REPLACED = 4003
 /**
@@ -945,6 +948,8 @@ export type ServerMessage =
       params: Record<string, ParamWireValue>
       game: GameState
       serverTime: number
+      /** Where the room's clouds are (#871): its record, or null while nobody has moved their sliders. Absent from older rooms. */
+      clouds?: CloudRecord | null
       race?: RaceState | null
       /** This room understands a ram reported for a bot (`ram.bot`). Absent from older rooms. */
       botRams?: true
@@ -1013,6 +1018,11 @@ export type ServerMessage =
   /** Player `from` let go of a horn sent with `hold`, `end` ms after it began (#1039). The room sends it for them if they cannot. */
   | { type: 'horn'; from: number; end: number }
   | { type: 'race'; race: RaceState | null }
+  /**
+   * Somebody moved a slider that moves the clouds (#871): where they were at that moment, and what moves them since. Null: by the
+   * plain formula from here on, after a reset whose settings had to come one by one.
+   */
+  | { type: 'clouds'; record: CloudRecord | null }
   /** One part of a half of the room's build for world `w` (#542), at revision `rev`, with each item's number and author. Only to clients whose hello said `buildSync`. */
   | { type: 'build'; h: BuildHalf; w: string; rev: number; i: number; n: number; d: unknown[]; ns: number[]; as: number[] }
   /**

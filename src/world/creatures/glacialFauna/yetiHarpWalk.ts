@@ -10,6 +10,7 @@
  * as it was. Everything here follows from the camp's own plan, so a camp that moves takes its harp along.
  */
 import { glacialFissure } from '../../flora/glacialFissure'
+import { hearthHarp } from '../../yetiCamp/life/hearthHarp'
 import { glacialFieldPhases } from '../../terrain/glacialFields'
 import { legOn, turnOnSpot, type CreatureGroup, type CreatureLeg, type CreaturePath } from '../plan'
 import { pathSeat } from '../pose'
@@ -22,17 +23,17 @@ type Point = { x: number; z: number }
 type Free = (x: number, z: number, radius: number) => boolean
 
 /** The middle of the frost, metres before the harp, and half the side of the plate under it. */
-export const FROST_AHEAD = 2.95, FROST_HALF = 2.4
+export const FROST_AHEAD = .78, FROST_HALF = .8
 /** Where the player stands in the harp's frame: a little to the low side, a step behind the blades. */
 export const PLAYER_ACROSS = -.4, PLAYER_BEHIND = 1.05
 /** Walkers and side trips keep this far from the cradle's middle, and from the middle of the frost. */
 export const CRADLE = 1.75
-const FROST = 2.9
+const FROST = 1.14
 
 export interface HarpSite {
   /** Under the middle of the cradle. */
   x: number; y: number; z: number
-  /** The way the player faces, over the blades and the frost and away from the fire. Harp -Z. */
+  /** The way the player faces over the blades. Harp -Z. */
   hx: number; hz: number
   /** Who plays it in the evening. */
   player: HarpPlayer
@@ -58,8 +59,7 @@ const EVENING = { [-1]: 9, [1]: 8 } as const
 /** Places for a visitor in the harp's frame, the wanted one first: 9 to 11 m off, and past the end of the swept ice. */
 const VISITS = [[7.6, -5.2], [-7.6, -5.2], [8.6, -4.8], [-8.6, -4.8], [9.8, -5], [-9.8, -5], [7.6, -7], [-7.6, -7]] as const
 
-/** How far from the fire a harp may stand, metres. The nearest place that fits is taken. */
-/** Metres from the camp's fire at which the harp can stand. */
+/** Outlying sites in metres when the opening beside the fire is blocked. */
 export const HARP_RADII = [17, 19, 21.5, 24, 27, 30, 34, 38, 42, 45] as const
 const FARTHEST = 45
 
@@ -175,6 +175,9 @@ export function* harpSteps(work: HarpWork): Generator<undefined, HarpSite | unde
     return { index, x: mark.x, z: mark.z, hx: mark.hx, hz: mark.hz, out, back, face,
       going: turning(out.turn) + span(out), coming: turning(back.turn) + span(back) + turning(face) }
   }
+
+  const near = hearthHarp(work, PLAYER_ACROSS, PLAYER_BEHIND, walkable)
+  if (near) return { ...near.place, player: player(near.index, near.path, site.seats[near.index]) }
 
   for (const r of HARP_RADII) for (const side of [-1, 1]) for (const angle of [1.31, 1.13, 1.49, 1.67, .97, 1.85, 2.03, 2.25, 2.5]) {
     yield

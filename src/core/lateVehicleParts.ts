@@ -32,11 +32,24 @@ export function shaderName(object: object, material: { name?: string; userData?:
 /** The vehicles that wear this material, when it is one of these parts. */
 export const lateVehiclePartOwners = (material: string): readonly string[] => partOf(material) ?? []
 
+const VEHICLE_KIND_RE = /^(omega|cyber|rey)/
+
+function seenVehicleKind(object: Object3D): string | undefined {
+  const direct = VEHICLE_KIND_RE.exec(object.name)?.[1]
+  if (direct) return direct
+  // Real Vehicle roots are unnamed Groups whose direct child carries the skin/rig name (`omega`, `omega-6x6`, `rey-rig`, `cyber`).
+  for (let i = 0; i < object.children.length; i++) {
+    const child = VEHICLE_KIND_RE.exec(object.children[i].name)?.[1]
+    if (child) return child
+  }
+  return undefined
+}
+
 /** The player's own vehicle and every other one near `at`, by the name its model carries. Parked models are not in the scene. */
 export function vehiclesSeen(scene: Object3D, own: Object3D | undefined, at: { x: number; z: number }, size: number, within = SEEN): Set<string> {
   const seen = new Set<string>(), away = (d: number) => size > 0 ? Math.abs(d - size * Math.round(d / size)) : Math.abs(d)
   for (const object of scene.children) {
-    const kind = /^(omega|cyber|rey)/.exec(object.name)?.[1]
+    const kind = seenVehicleKind(object)
     if (kind && (object === own || Math.hypot(away(object.position.x - at.x), away(object.position.z - at.z)) < within)) seen.add(kind)
   }
   return seen

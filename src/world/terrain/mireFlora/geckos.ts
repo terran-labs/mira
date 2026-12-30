@@ -4,9 +4,9 @@ import type { Game, System } from '../../../core/Game'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { LOD_REFERENCE_FOV, lodFadeSeconds, lodViewFactor } from '../../lod/lodTransitions'
 import { faunaRange } from '../../../../shared/faunaParams'
-import { bandSeat, bandSize, coat, fanCount } from './geckoCompany'
+import { audienceAngle, audienceRadius, bandSeat, bandSize, coat, fanCount } from './geckoCompany'
 import { neutral } from './geckoPoses'
-import { danceTime } from './geckoDance'
+import { danceTime, socialSteps } from './geckoDance'
 import { crowdPlayers, invite, takeSolo } from './geckoCrowd'
 import { geckoResident, geckoWildlife } from './geckoWildlife'
 import * as T from 'three/webgpu'
@@ -16,7 +16,7 @@ import { geckoPalette, sculptGecko } from './geckoModel'
 import { nearestImage, wrapDistance } from '../../../../shared/wrap'
 import { LateJob, type SliceStep } from '../../../core/sliced'
 import { GeckoConcert } from '../../../audio/GeckoBand'
-import { isBelly, pulse, roles, type Pulse, type Role } from '../../../audio/geckoJam'
+import { djTime, isBelly, pulse, roles, type Pulse, type Role } from '../../../audio/geckoJam'
 import { composeTiltedMatrix } from '../astraFloraPhysics'
 import { rng } from '../noise'
 import type { HeightSampler, Vec3Like } from '../sampler'
@@ -85,14 +85,30 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
   prepared: { circles: Circle[]; searchMs: number }, water: Water,
   caves?: Pick<import('../caves/Caverns').Caverns, 'watchInterior'>, game?: Game) {
   const { size, seed } = sampler.data
-  const { circles: sites, searchMs } = prepared
+  const { circles, searchMs } = prepared
+  // A stand-alone grove has no cave mesh to hang from and no renderer
+  // to prepare the garden. Its map and Meet link must lead to a live band.
+  const sites = caves && game?.warmHiddenMeshes ? circles : circles.filter(site=>!site.tidal)
   const concert = new GeckoConcert(sites, size, dayNow)
-  const stop = sites.flatMap(site => site.wall && caves
+  const hall = sites.find(site=>site.tidal)
+  let venue: ReturnType<typeof import('./tidalVenue').createTidalVenue> | undefined
+  let loading: Promise<void> | undefined, disposed = false, retryAfter = 0, visitingHall = false
+  function prepareHall() {
+    if (!hall || !game?.warmHiddenMeshes || !caves || performance.now()<retryAfter) return
+    return loading ??= import('./tidalVenue').then(({createTidalVenue})=>{
+      if (!disposed) venue=createTidalVenue(hall,game,caves,seed,socialSteps())
+    }).catch(error=>{
+      loading=undefined
+      retryAfter=performance.now()+5000
+      console.warn('Unable to prepare the tidal garden',error)
+    })
+  }
+  const stop = sites.flatMap(site => site.wall && caves && !site.tidal
     ? [caves.watchInterior(site.wall.cave, rock => fitWall(site, rock, water))] : [])
   const random = rng(seed ^ 1388)
   const hosts: Host[] = laid.map(h => ({ ...h, p: h.laid, tilt: new T.Quaternion(), gone: false }))
   const pathsByHost: { perch: Perch; host?: Host; site?: Circle; phase: number }[] = []
-  for (const site of sites) if (site.wall) pathsByHost.push({ site, perch: site.wall, phase: random() * tau })
+  for (const site of sites) if (site.wall && !site.tidal) pathsByHost.push({ site, perch: site.wall, phase: random() * tau })
   const plant = new T.Matrix4(), start = new T.Vector3(), end = new T.Vector3()
   for (const host of hosts) {
     const paths = host.tiers[0].mesh.geometry.userData.perches as Perch[] | undefined
@@ -127,6 +143,16 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
   scene.add(top)
   // The same small cast wears each visible circle and the nearby climbing paths.
   const cast: ReturnType<typeof sculptGecko> extends Generator<unknown,infer Actor> ? Actor[] : never = []
+  // On upload WebGPU widens bone indices to 32 bits. With a shared coat
+  // the next dancer would then need a different graph in plain sight.
+  // Choose the final layout once per geometry, including the stand-in.
+  function matchSkinLayout(mesh: T.Mesh) {
+    if (game?.backend !== 'webgpu') return
+    const slots = mesh.geometry.getAttribute('skinIndex')
+    if (slots?.array instanceof Uint16Array) {
+      mesh.geometry.setAttribute('skinIndex',new T.Uint32BufferAttribute(slots.array,slots.itemSize))
+    }
+  }
   let under = sites[0]
   const ground = (x: number,z: number) => under?.ground(x,z) ?? 0
   // Match the final skeleton's 24 matrices in both shader warm-ups.
@@ -161,6 +187,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
       if (!(mesh instanceof T.SkinnedMesh)) continue
       const actor = cast.find(a => mesh.skeleton.bones.some(b => b.id === a.hips.id))
       if (actor) {
+        matchSkinLayout(mesh)
         mesh.userData.geckoVoice = actor.root.userData.voice
         mesh.userData.geckoRoot = actor.root.userData
       }
@@ -203,7 +230,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
   const base = new T.Vector3(), parent = new T.Matrix4(), gaze = new T.Vector3()
   const bounds = new T.Sphere(), accent = new T.Color()
   let shown: ReturnType<typeof concert.clock> | undefined
-  let used = 0, zoom = 1
+  let used = 0, zoom = 1, roomBeat = 0
   function faceVehicle(turn: number, visitor: typeof residents[number]['close']) {
     if (!visitor) return turn
     base.setFromMatrixPosition(root)
@@ -247,7 +274,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
     actor.jaw.rotation.z = solo || fan ? 0 : -action.jaw*2.25
     accent.setHex(colors[i])
     body.userData.voice.set(accent.r,accent.g,accent.b,hit)
-    for (let j=0;j<actor.tail.length;j++) actor.tail[j].rotation.set(0,.19*sway+.09*sin((solo ? time*4 : time*PI/(4*beat.step))-j*.62),0)
+    for (let j=0;j<actor.tail.length;j++) actor.tail[j].rotation.set(0,.19*sway+.09*sin((solo ? time*4 : roomBeat*PI)-j*.62),0)
     for (let k=0;k<actor.legs.length;k++) {
       const leg = actor.legs[k], {side,end} = leg
       const pair = feet?.[k]
@@ -311,10 +338,23 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
     }
     const hanging = climbs.find(c=>c.site===site && c.perch.start.distanceTo(base.set(site.x,site.y,site.z))<8)
       ?? climbs.find(c=>c.host && wrapDistance(c.host.p.x,c.host.p.z,site.x,site.z,size)<5)
-    const fans = invite(site,index,seed,mobile,moss,!!hanging)
+    const fans = site.tidal ? [] : invite(site,index,seed,mobile,moss,!!hanging)
     return { index, site, pads, players, fans, hanging, pools: moss.pools[index], followGround }
   })
-  const residents = [...stages.flatMap(s => [...s.players,...s.fans].map(p => p.resident)), ...climbs.map(c => c.resident)]
+  // A moving dancer owns one shield, including while climbing onto the stage.
+  // Seat the audience before a saved driver or Meet visitor arrives. Once
+  // the show starts, retain their actual places when the camera turns away.
+  const fans = fanCount(mobile)
+  const dancers = hall ? Array.from({length:roles.length+fans},(_,i)=>{
+    if (i<roles.length) return geckoResident(hall.x,hall.y,hall.z,.68)
+    const {dirX,dirZ} = hall.tidal!
+    const a = audienceAngle(i-roles.length,fans), r = audienceRadius(i)
+    const x = hall.x-dirZ*r*sin(a)-dirX*r*cos(a), z = hall.z+dirX*r*sin(a)-dirZ*r*cos(a)
+    return geckoResident(x,hall.ground(x,z),z,.68,hall)
+  }) : []
+  for (const resident of dancers) resident.gone=true
+  const residents = [...stages.flatMap(s => s.site.tidal ? dancers : [...s.players,...s.fans].map(p => p.resident)),
+    ...climbs.map(c => c.resident)]
   let here: readonly Circle[] = sites
   /** Everybody whose bank or plant is gone waits out of sight, and nothing meets them. */
   function settle() {
@@ -334,7 +374,10 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
   let cancelWarm: (() => void) | undefined
   function* bandMeshes(matrix: T.Matrix4, camera: T.Camera) {
     yield moss.warm(matrix)
-    yield* batch.warmMeshes(camera)
+    for (const mesh of batch.warmMeshes(camera)) {
+      matchSkinLayout(mesh)
+      yield mesh
+    }
     yield toes.mesh
   }
   const bandRange = () => (mobile ? 78 : 69)*faunaRange.value
@@ -376,16 +419,22 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
       }
       settle()
     },
-    get ready() { return compiled && bodies.done && band.done },
+    get ready() { return compiled && bodies.done && band.done && (!visitingHall || !!venue?.ready) },
     finish() {
       remaining.now()
       for (const c of climbs) fitFeet(c)?.now()
     },
-    async cover(eye: Vec3Like, yieldFrame: (label: string) => Promise<void>) {
+    async cover(eye: Vec3Like, yieldFrame: (label: string) => Promise<void>, visit=false) {
       const camera = game?.camera?.position ?? eye
       const distance = (p: Vec3Like) => Math.min(wrapDistance(p.x,p.z,eye.x,eye.z,size),
         wrapDistance(p.x,p.z,camera.x,camera.z,size))
-      const atBand = here.some(p => distance(p) <= Math.max(approach,bandRange()))
+      const nearby = (p: Vec3Like) => distance(p) <= Math.max(approach,bandRange())
+      const atBand = here.some(nearby)
+      visitingHall = !!hall && (visit || distance(hall) <= bandRange())
+      if (hall && nearby(hall)) {
+        await prepareHall()
+        await venue?.cover(yieldFrame,visit)
+      }
       const fromEye = (c: typeof climbs[number]) => distance(c.host?.p ?? c.perch.start)
       const local = climbs.filter(c => !c.resident.gone && fromEye(c) <= Math.max(approach,climbRange()))
         .sort((a,b) => fromEye(a)-fromEye(b))
@@ -397,6 +446,11 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
       // Only the actual host shapes beside the arrival need their contact rays now.
       for (const c of local) await fitFeet(c)?.covered(yieldFrame,'Climbing geckos',4)
     },
+    // A saved driver or the opening camera can see the hall. Its meshes
+    // join the queue during CPU work, after the entry shader sweep.
+    async finishCovered(turn: () => Promise<void>) {
+      if (visitingHall) await venue?.cover(turn,true)
+    },
     *warm(matrix: T.Matrix4, camera: T.Camera, driver?: Vec3Like) {
       // A saved car can be beside a band even when the opening camera is elsewhere.
       if (!compiled && !cancelWarm && (untilShown(camera.position) === 0 || (driver && untilShown(driver) === 0))) {
@@ -405,6 +459,10 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
       }
       if (wildlife.fields) yield* wildlife.fields.warm()
       if (compiled) yield* bandMeshes(matrix, camera)
+      // The toe discs use the same ground shade as the rest of the wildlife.
+      // Include their vertex layout with that shader during the covered draw.
+      else yield toes.mesh
+      if (venue) yield* venue.warm()
     },
     update(dt: number, eye: Vec3Like, small: boolean, target = eye, frustum?: T.Frustum) {
       if (!remaining.done && game?.worldInView) {
@@ -412,6 +470,8 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
         else if (!bodies.done && untilShown(eye) === 0) bodies.now()
         else if (game.landingSettled !== false) void remaining.sliced(2)
       }
+      if (hall && !loading && game?.worldInView && wrapDistance(hall.x,hall.z,eye.x,eye.z,size)<175) void prepareHall()
+      venue?.beforeFrame()
       if (!compiled) {
         wildlife.fields?.finishWarm()
         if (!cancelWarm && game?.worldInView) queueLateShaders(game.warmHiddenMeshes.bind(game))
@@ -432,7 +492,9 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
       for (const actor of cast) actor.root.visible = false
       if (!shown || !game?.isPaused) shown = concert.clock()
       const { seconds, cheering } = shown
-      if (!game?.isPaused) wildlife.approach(dt)
+      const music = djTime(seconds)
+      roomBeat = music.beat
+      if (!game?.isPaused && !dancers.length) wildlife.approach(dt)
       // Mobile Medium already scales animal range by .6. Do not shorten it twice.
       const reach = band.done ? bandRange() : 0
       let nearest = reach, stage: typeof stages[number] | undefined
@@ -440,16 +502,40 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
         if (!item) continue
         const {site,pads} = item
         pads.visible = false
-        if (site.gone) continue
+        if (site.gone || (site.tidal && !venue?.ready)) continue
         const x = nearestImage(site.x,eye.x,size), z = nearestImage(site.z,eye.z,size)
         const distance = Math.hypot(x-eye.x,z-eye.z,site.y-eye.y)
-        if (distance >= nearest || (frustum && !frustum.intersectsSphere(bounds.set(base.set(x,site.y,z),6)))) continue
+        if (distance >= nearest || (frustum && !frustum.intersectsSphere(bounds.set(base.set(x,site.y,z),site.tidal ? 23 : 6)))) continue
         nearest = distance
         stage = item
         pads.position.set(x,site.y,z)
       }
       const beat = pulse(seconds, cheering)
-      if (stage) {
+      for (const resident of dancers) resident.gone=true
+      if (stage?.site.tidal && venue) {
+        const centre = stage.pads.position
+        gaze.set(nearestImage(target.x,centre.x,size),target.y,nearestImage(target.z,centre.z,size))
+        const fade = arrival*(1-T.MathUtils.smoothstep(nearest,reach*.8,reach))
+        // Send a slow moving wash through the five existing pools beside
+        // the feet, including in daylight when the cave screens the sun.
+        const phase=(roomBeat%2)*PI
+        stage.pads.userData.fade=fade
+        moss.wave.value.set(.32,.26*cos(phase),.26*sin(phase))
+        under = stage.site
+        const still = {sway:0,lift:0}
+        venue.play(game?.isPaused ? 0 : dt,centre,gaze,nearest*zoom,fade,music,beat,seconds,cast.length,
+          ()=>concert.honk(),(i,local,airborne)=>{
+            root.copy(local)
+            const actor=perform(roles.indexOf('dancer'),beat,seconds,0,0,undefined,0,airborne,eye,fade,still)
+            if (actor) {
+              const resident=dancers[i]
+              resident.gone=false
+              resident.root.position.copy(actor.root.position)
+              resident.root.quaternion.copy(actor.root.quaternion)
+            }
+            return actor
+          })
+      } else if (stage) {
         if (!game?.isPaused) stage.followGround(nearest)
         mossWave(beat, moss.wave.value)
         const {site,pads,players} = stage, {x,z} = pads.position
@@ -551,12 +637,15 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
         const job = fitFeet(next)
         if (job) for (const _ of job.steps()) if (performance.now() >= until) break
       }
+      if (dancers.length && !game?.isPaused) wildlife.approach(dt)
       wildlife.contact(dt, seconds)
       batch.sync()
-      lightBank(cast.length,stage,moss.centres,moss.wave.value)
+      lightBank(cast.length,stage,moss.centres,moss.wave.value,stage?.site.tidal ? venue?.colour : undefined)
       footShadows()
     },
     dispose() {
+      disposed=true
+      venue?.dispose()
       cancelWarm?.()
       remaining.drop()
       bodies.drop()

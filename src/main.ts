@@ -18,7 +18,7 @@ import { PhysicsGate } from './core/physicsGate'
 import { initPhysics, RAPIER } from './core/physics'
 import { initializeFrozenResources } from './core/frozenResources'
 import { ResumeSession, RESUME_KEY } from './core/resume'
-import { applyStartWorld, refuseNewerLink } from './core/startWorld'
+import { applyStartWorld, isDirectSeededPlanetLink, refuseNewerLink } from './core/startWorld'
 import { createWorldEntry, freshVehicle, headingOf, seatAfterRebuild, settleAfterReshape, worldIdentity } from './core/worldEntry'
 import { applyPlanet, currentPlanet, currentWorldName, encodeWorld, freshAlpineWorldCode, randomSeed } from './world/planets'
 import { ALPINE_SIERRA_SETTINGS } from '../shared/alpineSierra'
@@ -111,7 +111,7 @@ import type { Vehicle } from './vehicles/Vehicle'
 import { createEnvironment } from './world/Environment'
 import { VehicleShade } from './world/vehicleShade'
 import { PostChain } from './fx/post/PostChain'
-import { type createTerrain, terrainSteps } from './world'
+import { beginWorldAtStart, type createTerrain, terrainSteps } from './world'
 import { FirstWorld } from './world/terrain/firstWorld'
 import { EntryWorld } from './core/entryWorld'
 import { FirstVisit } from './core/firstVisit'
@@ -128,6 +128,7 @@ import { worldArch } from './world/arch/params'
 import { UnseenCars } from './world/arch/unseenCars'
 import { nearestImage } from '../shared/wrap'
 import * as planets from './world/planets'
+import { holdTerrainPbrPacks } from './world/terrain/pbrTerrainPacks'
 import { WaterEffects } from './world/water/WaterEffects'
 import { ThermalPlumes } from './world/weather/ThermalPlumes'
 import { WeatherSystem, applyWeatherQuery, setWeatherClock } from './world/weather'
@@ -293,9 +294,10 @@ async function main(): Promise<void> {
   setScatterKeepOutSource(() => keepOutFor(buildKey(), roomHumans(), roomBuild))
   // The world to open is known: have the terrain worker generate its ground while the renderer and
   // physics start, and build the rest behind the lobby a piece at a time (#866).
-  // A reload into a saved world and ?autoplay=1 enter as soon as they can: nobody uses the lobby.
-  const straightIn = Boolean(saved || recoveredRoom || query.has('autoplay'))
-  const firstWorld = new FirstWorld(straightIn && !localView && !query.has('forge'))
+  // A reload into a saved world, ?autoplay=1, or a direct ?planet=<id>&seed=<n> link (without ?room=, #1589)
+  // enters straight into that exact world without stopping at the generic planet lobby.
+  const straightIn = Boolean(saved || recoveredRoom || query.has('autoplay') || isDirectSeededPlanetLink(query))
+  const firstWorld = new FirstWorld(straightIn && !localView && !query.has('forge'), beginWorldAtStart)
   if (firstWorld.standstill) bootLoading?.keep(firstWorld.standstill)
   // Keep the original entry/resume URL until all startup consumers have read it.
   // Record an invite/room-link arrival before LobbyAddress cleans ?room=lobby from the bar (#252).
@@ -359,7 +361,7 @@ async function main(): Promise<void> {
   shell.hasWorldToResume = Boolean(saved)
   shell.linkGuest = recipe => linkStart.says(recipe)
   // A visit that goes straight into a world has no lobby to open the card in.
-  if (!saved && !localView && !showUpdates && !query.has('autoplay') && !query.has('forge')) shell.linkCard = linkStart.card
+  if (!straightIn && !localView && !showUpdates && !query.has('forge')) shell.linkCard = linkStart.card
   const pause = new PauseState()
   let forgeCovered = false
   shell.onForgeCover = covered => {
@@ -368,6 +370,11 @@ async function main(): Promise<void> {
     else if (!pause.paused && !document.hidden) game.resume(true)
   }
   const forgeVisit = query.has('forge') && shell.openForgeLink(lobbyAddress)
+  // Direct links also know their ground at startup. Only lobby visits wait for a choice (#926).
+  const entersAtOnce = !forgeVisit && !localView && straightIn
+  if (!entersAtOnce) holdTerrainPbrPacks()
+  // A world drawn at random is only a proposal, which the room may replace: its files wait for the engine.
+  if (entersAtOnce && source !== 'fresh') beginWorldAtStart()
   shell.onNewWorldForMe = createNewWorldForMe({ roomURL: room => universes.roomURL(room), navigate: navigateToUniverse, claim: createPublicWorld })
   if (lobbyTwinsEnabled()) {
     shell.onPrivateTwin = (recipe, world) => navigateToUniverse(privateTwinURL(recipe, world, room => universes.roomURL(room)))
@@ -713,12 +720,12 @@ async function main(): Promise<void> {
       ddgiHeadlights.length = 0
       if (slot.current) {
         pushVehicleProxy(slot.current, camPos.x, camPos.z)
-        // Active player headlights create warm indirect bounce at dusk/night.
-        if (night > 0.05 && (headlightsEnabled.value || headlightBrightness.value > 0)) {
+        // Active player headlights create warm indirect bounce at dusk/night, respecting brightness and transfer state (#1613).
+        if (night > 0.05 && headlightsEnabled.value && headlightBrightness.value > 0 && !slot.current.zorbed && slot.current.object.userData.transferring !== true) {
           const obj = slot.current.object
           ddgiFwd.set(0, 0, -1).applyQuaternion(obj.quaternion)
           // Most Mira vehicles face -Z or +Z in local space; align with forward heading from velocity/chassis.
-          const hlScale = Math.max(0.35, headlightBrightness.value * 4.0)
+          const hlScale = headlightBrightness.value * (slot.current.kind === 'rey' ? 0.6 : 4.0)
           const p = obj.position
           const fx = ddgiFwd.x, fy = Math.min(-0.08, ddgiFwd.y - 0.09), fz = ddgiFwd.z
           const invL = 1 / Math.max(1e-4, Math.hypot(fx, fy, fz))
@@ -1515,7 +1522,7 @@ async function main(): Promise<void> {
   // The world can be entered now: an entry asked for while it was being built is made here, at
   // the point where ?autoplay=1 has always started (its timing unchanged).
   lobby.ready()
-  if (!forgeVisit && !localView && (saved || recoveredRoom || query.has('autoplay')) && !shell.playing && !shell.transitioning) shell.play(false, true)
+  if (!forgeVisit && !localView && straightIn && !shell.playing && !shell.transitioning) shell.play(false, true)
 
   const panel = new ParamPanel()
   shell.setParamPanel(panel)

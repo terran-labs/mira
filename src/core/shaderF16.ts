@@ -45,6 +45,9 @@ export const compact = (code: string): string => {
   return code.slice(0, body) + code.slice(body).replace(/\s+/g, ' ').replace(/ ?([-+*/=(){},;<>&|!:^]) ?/g, '$1')
 }
 
+/** The same 32 bit number in nine digits, which is all it takes: JavaScript would write up to 17 into a shader. */
+export const nineDigits = (x: number): number => Number(Math.fround(x).toPrecision(9))
+
 /**
  * Written out corner by corner on purpose. The same arithmetic on vec4s is half as long, and cost a Pixel
  * 11 Pro 1.1 ms a frame at Medium (#816, 23 December 2026).

@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu'
-import { bedZones } from '../water/sediment'
+import { bedLies, bedZones } from '../water/sediment'
 import { GRUS, HIGH_ROCK, PBR_ROCK, TALUS } from './rockCover'
 import { deferTextureDispose, stampSwappableTexture } from '../../core/textureLifecycle'
 import {
@@ -9,10 +9,20 @@ import { defineParam, params } from '../../../shared/params'
 import { onFieldSwitches } from '../../core/fieldSwitches'
 import { flashSwitches } from '../../core/flashSwitches'
 import { resolvedQualityProfile } from '../../core/quality'
+import { setGroundReport } from '../../core/groundReport'
+import { grantedSampledTextures, lavaPackTextures } from '../../core/textureBudget'
 import type { GroundNode } from './material'
 import { shadeAt } from './seamShift'
 import { rockSnowColour, rockSnowCover } from './alpineRockSnow'
 import { fastNoise3 } from '../../core/shaderF16'
+import { createPackResidency, type PackLoadTicket } from './pbrPackResidency'
+import type { TranscodedTerrainPack } from './pbrTerrainPackLoad'
+import { TERRAIN_PBR_PACKS, type TerrainPbrPackId } from './pbrTerrainPackRegistry'
+
+export {
+  TERRAIN_PBR_PACKS, terrainPbrPackFor,
+  type TerrainPbrPackId, type TerrainPbrPackSpec,
+} from './pbrTerrainPackRegistry'
 
 /**
  * Biome KTX2 PBR terrain pack switch (#762).
@@ -60,25 +70,27 @@ const turfGrainU: GroundNode = uniform(turfGrain).setGroup(renderGroup).onRender
 })
 
 /**
- * Registered 8-layer KTX2 PBR terrain packs, keyed by biome/pack ID.
- * Each pack occupies strictly 1 sampled texture binding (`texture_2d_array<f32>` with 8 layers:
- * layers 0..3 sRGB albedo, layers 4..7 linear tangent-space normal XY + roughness B) so every
- * biome fits within #772's 16/17-texture budget and future biomes plug in with zero engine rework.
+ * How many samples one read of a ground pack may take where the ground is seen at a low angle (#926).
+ * 0 follows the device: 8 on desktops, 2 on phones, 4 for Alpine's granite there. Beside 4, a phone's beach at 2
+ * is a little softer far off and the same near by. A change shows at once and builds no shader.
  */
-export type TerrainPbrPackId = 'alpine'
+export const packAnisotropy = defineParam({
+  group: 'Graphics',
+  scope: 'client',
+  id: 'gfx.packAnisotropy',
+  label: 'Ground photographs: samples at a low angle (0 by device)',
+  default: 0,
+  min: 0,
+  max: 16,
+  step: 1,
+})
+const packSamples = (packId: TerrainPbrPackId, tier: 'mobile' | 'desktop'): number =>
+  packAnisotropy.value >= 1 ? Math.round(packAnisotropy.value)
+    : tier === 'desktop' ? 8 : TERRAIN_PBR_PACKS[packId].ground.kind === 'layered' ? 2 : 4
 
-export interface TerrainPbrPackSpec {
-  readonly id: TerrainPbrPackId
-  readonly layers: readonly [string, string, string, string]
-}
-
-export const TERRAIN_PBR_PACKS: Readonly<Record<TerrainPbrPackId, TerrainPbrPackSpec>> = {
-  alpine: {
-    id: 'alpine',
-    layers: ['granite-cliff', 'weathered-boulder', 'river-cobble', 'alpine-turf'],
-  },
-}
-
+// The registry of packs and the worlds they belong to is data in pbrTerrainPackRegistry.ts (#926).
+// Alpine's names for the four roles every pack fills (wall rock, loose rock, shore or bed,
+// ground cover): layers 0..3 albedo, 4..7 normal and roughness.
 const LAYER_CLIFF_ALBEDO = 0
 const LAYER_BOULDER_ALBEDO = 1
 const LAYER_COBBLE_ALBEDO = 2
@@ -87,6 +99,9 @@ const LAYER_CLIFF_NORM = 4
 const LAYER_BOULDER_NORM = 5
 const LAYER_COBBLE_NORM = 6
 const LAYER_TURF_NORM = 7
+
+/** The stand-in's meadow, sRGB: as bright on average as the photographed turf (`TURF_MEAN_LUMA`), so grass is the same green while the file is on its way. */
+export const STAND_IN_TURF = [92, 107, 63] as const
 
 function createPlaceholderPack(): THREE.DataArrayTexture {
   const size = 4
@@ -97,7 +112,7 @@ function createPlaceholderPack(): THREE.DataArrayTexture {
     [164, 162, 158, 255],
     [136, 134, 128, 255],
     [82, 82, 74, 255],
-    [76, 88, 52, 255],
+    [...STAND_IN_TURF, 255],
     [128, 128, 224, 255],
     [128, 128, 226, 255],
     [128, 128, 180, 255],
@@ -115,6 +130,7 @@ function createPlaceholderPack(): THREE.DataArrayTexture {
     }
   }
   const tex = new THREE.DataArrayTexture(data, size, size, layers)
+  tex.name = 'Ground photographs (not here yet)'
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping
   tex.magFilter = THREE.LinearFilter
   tex.minFilter = THREE.LinearMipmapLinearFilter
@@ -140,6 +156,7 @@ export interface TerrainPbrPackStats {
   layers: number
   levels: number
   format: number
+  anisotropy: number
   error?: string
 }
 
@@ -157,10 +174,31 @@ interface PackRuntime {
 
 const placeholderPack = createPlaceholderPack()
 const runtimes = new Map<TerrainPbrPackId, PackRuntime>()
+/**
+ * One pack in graphics memory at a time (#926): entering a world releases every other world's
+ * pack, and a download that lands after the player has left is disposed instead of installed.
+ */
+const residency = createPackResidency<TerrainPbrPackId, THREE.CompressedArrayTexture>({
+  discard: tex => { deferTextureDispose(tex) },
+  released: (packId) => {
+    const rt = runtimes.get(packId)
+    if (!rt) return
+    rt.loadedTexture = null
+    rt.node.value = placeholderPack
+    rt.loadedU.value = 0
+    rt.activeTier = null
+    rt.activeLoad = null
+    rt.version++
+    if (rt.stats) rt.stats.ready = false
+  },
+})
 const pendingPackIds = new Set<TerrainPbrPackId>()
 const readyListeners = new Set<(packId: TerrainPbrPackId) => void>()
 const stateListeners = new Set<() => void>()
 let activeRenderer: THREE.WebGPURenderer | null = null
+let rendererAttached!: (renderer: THREE.WebGPURenderer) => void
+/** A pack's file may be fetched before there is a renderer to unpack it for. */
+const firstRenderer = new Promise<THREE.WebGPURenderer>(resolve => { rendererAttached = resolve })
 
 function runtimeFor(packId: TerrainPbrPackId): PackRuntime {
   let rt = runtimes.get(packId)
@@ -189,13 +227,41 @@ function notifyStateChange(): void {
 onFieldSwitches(() => { notifyStateChange() })
 params.onChange((id) => {
   if (id === terrainPbrRocks.def.id) notifyStateChange()
+  if (id === packAnisotropy.def.id) refilterPacks()
 })
 
-/** True when KTX2 PBR terrain packs are enabled for `packId` and have not fallen back on load failure. */
+/** Give the pack in memory the filtering now asked for. three.js renews a sampler only with its texture, so the pack is uploaded again. */
+function refilterPacks(): void {
+  for (const [packId, { loadedTexture: tex, activeTier, stats }] of runtimes) {
+    if (!tex || !activeTier || tex.anisotropy === packSamples(packId, activeTier)) continue
+    tex.anisotropy = packSamples(packId, activeTier)
+    if (stats) stats.anisotropy = tex.anisotropy
+    stampSwappableTexture(tex)
+  }
+}
+
+/** Whether `packId` may be fetched: the packs are switched on and this one has not failed to load. */
+function packWanted(packId: TerrainPbrPackId): boolean {
+  return !flashSwitches.pbrRocks0 && terrainPbrRocks.value > 0.5 && !runtimeFor(packId).failed
+}
+
+/** The pack left out of this visit because its file came too late for the entry. */
+let lateFor: TerrainPbrPackId | null = null
+
+/**
+ * True when the ground is built to wear `packId`: it may be fetched, and it is not left out of this visit. A layered
+ * pack lies over a generated ground, which shows alone while the file is missing, so being late changes nothing in how
+ * it is built. The granite ground has nothing under its photographs but flat stand-in colours: late, it is built as the
+ * generated ground.
+ */
 export function pbrRocksActive(packId: TerrainPbrPackId = 'alpine'): boolean {
-  if (flashSwitches.pbrRocks0) return false
-  if (terrainPbrRocks.value <= 0.5) return false
-  return !runtimeFor(packId).failed
+  return packWanted(packId) && !(lateFor === packId && TERRAIN_PBR_PACKS[packId].ground.kind === 'granite')
+}
+
+function setLate(packId: TerrainPbrPackId | null): void {
+  if (packId === lateFor) return
+  lateFor = packId
+  notifyStateChange()
 }
 
 /** Monotonic version bumped whenever `packId` finishes transcoding, for material cache keys. */
@@ -221,17 +287,168 @@ export function onTerrainPbrStateChange(listener: () => void): () => void {
 }
 
 /**
+ * World entry (#926): `packId` is the entered world's ground pack, or null for a world that has
+ * none. Every other pack leaves graphics memory, and the world's own pack is fetched when it is
+ * enabled. Called by the ground material on every world it is given (material.ts setLook).
+ * `withheld` is a pack the world owns and this device has no texture to spare for; it is only reported.
+ */
+export function setResidentTerrainPbrPack(packId: TerrainPbrPackId | null, withheld: TerrainPbrPackId | null = null): void {
+  entered = { packId, withheld }
+  residency.enter(packId)
+  for (const queued of [...pendingPackIds]) if (queued !== packId) pendingPackIds.delete(queued)
+  if (packId && packWanted(packId)) void ensureTerrainPbrPackLoaded(packId)
+}
+
+/**
+ * The game builds a world behind the lobby before anyone has chosen one (main.ts). Its pack is over a
+ * megabyte and the player may well pick another world, so it is held until an entry begins.
+ */
+export function holdTerrainPbrPacks(): void { residency.hold() }
+
+interface PackFile {
+  readonly packId: TerrainPbrPackId
+  readonly tier: 'mobile' | 'desktop'
+  readonly abort: AbortController
+  readonly file: Promise<TranscodedTerrainPack>
+  /** Left out of its visit. It may finish into the browser's cache, but nothing takes it any more. */
+  late: boolean
+}
+/** The one pack file on its way. Asking for another world's ends it. */
+let coming: PackFile | null = null
+
+const packTier = (): 'mobile' | 'desktop' => (resolvedQualityProfile() === 'mobile' ? 'mobile' : 'desktop')
+
+function dropPackFile(): void {
+  if (!coming) return
+  coming.abort.abort()
+  // At once, not when the file notices: its world may be chosen again straight away.
+  const rt = runtimeFor(coming.packId)
+  rt.activeLoad = null
+  rt.activeTier = null
+  coming = null
+}
+
+function packFile(packId: TerrainPbrPackId, tier: 'mobile' | 'desktop', priority: RequestPriority = 'auto'): PackFile {
+  if (coming?.packId === packId && coming.tier === tier) {
+    if (!coming.late) return coming
+  } else dropPackFile()
+  const abort = new AbortController()
+  const renderer = activeRenderer ?? firstRenderer
+  const file = import('./pbrTerrainPackLoad').then(m => m.fetchAndTranscodeTerrainPack(packId, tier, renderer, abort.signal, priority))
+  // Whoever takes the file hears of a failure; one that nobody takes is not an error.
+  file.catch(() => {})
+  return (coming = { packId, tier, abort, file, late: false })
+}
+
+/**
+ * A player is entering a world whose ground wears `packId` (null for none), and that world may still be
+ * being built: fetch and unpack its file alongside. It stays out of graphics memory, and off the
+ * ground of the world being left, until the new ground asks for it. A page that goes straight into its
+ * world asks at `low` priority, before the engine and the renderer have come.
+ */
+export function fetchTerrainPbrPackAhead(packId: TerrainPbrPackId | null, priority: RequestPriority = 'auto'): void {
+  if (coming && coming.packId !== packId) dropPackFile()
+  if (!packId || !packWanted(packId)) return
+  if (packId === residency.resident()) void openTerrainPbrPacks()
+  else if (typeof window !== 'undefined') packFile(packId, packTier(), priority)
+}
+
+/** A player is entering the world as it is now built: fetch its pack, if it is not here already. */
+function openTerrainPbrPacks(): Promise<void> {
+  const packId = residency.open()
+  return packId && packWanted(packId) ? ensureTerrainPbrPackLoaded(packId) : Promise.resolve()
+}
+
+/**
+ * The longest an entry waits for its ground's photographs once the world is built and the room has answered.
+ * The file has been on its way since the tap or the page's start, so on an ordinary line it is already here
+ * and nothing is waited for. On a slow one the player would rather drive on the generated ground now than
+ * look at a cover for seconds more: the photographs are there at the next entry.
+ */
+const ENTRY_WAIT_MS = 1000
+
+/**
+ * Resolves when the entered world's ground is the one the player will see. The cover waits for it: a
+ * pack that lands in play changes the ground in one step and builds the ground's shader again in view.
+ * One that is later than the limit is left out of this visit, and the next entry asks for it again.
+ * Call it when nothing else is left to wait for, and before the ground's shader is asked for: the limit
+ * runs from here, and the outcome decides which shader that is, so only one is ever built.
+ */
+export async function terrainPbrPackForEntry(): Promise<void> {
+  const loading = openTerrainPbrPacks()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = await Promise.race([
+    loading.then(() => false),
+    new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(true), ENTRY_WAIT_MS) }),
+  ])
+  clearTimeout(timer)
+  const packId = residency.resident()
+  if (coming && coming.packId !== packId) dropPackFile()
+  if (!late || !packId) { setLate(null); return }
+  residency.hold()
+  if (coming) coming.late = true
+  const rt = runtimeFor(packId)
+  rt.activeLoad = null
+  rt.activeTier = null
+  setLate(packId)
+}
+
+let entered: { packId: TerrainPbrPackId | null; withheld: TerrainPbrPackId | null } | null = null
+
+/**
+ * True when this visit's ground is built without the photographs this world normally has here, because their file
+ * failed or, on Alpine, came too late. The next entry will most likely ask for a different ground shader, so nothing
+ * learned about shaders on this visit is worth keeping (#904). False when the player has them switched off or the device
+ * has no texture for them: that is how the ground is every time. Settled once the entry's wait is over.
+ */
+export function groundGeneratedForVisit(): boolean {
+  const packId = entered?.packId
+  return !!packId && !flashSwitches.pbrRocks0 && terrainPbrRocks.value > 0.5 && !pbrRocksActive(packId)
+}
+
+/** Which ground the entered world is wearing and why, for the copied Diagnostics report. */
+setGroundReport(() => {
+  const granted = `${grantedSampledTextures()} textures per shader granted`
+  if (!entered) return 'no world built yet'
+  const { packId, withheld } = entered
+  if (withheld) return `generated; the ${withheld} photographs need ${lavaPackTextures()} textures per shader and this device granted ${grantedSampledTextures()}, so they were not downloaded`
+  if (!packId) return `generated; this world has no photographs; ${granted}`
+  const { stats } = runtimeFor(packId)
+  if (flashSwitches.pbrRocks0 || terrainPbrRocks.value <= 0.5) return `generated; the ${packId} photographs are switched off; ${granted}`
+  if (runtimeFor(packId).failed) return `generated; the ${packId} photographs failed to load (${stats?.error ?? 'no reason given'}); ${granted}`
+  if (lateFor === packId) return `generated for this visit; the ${packId} photographs came too late: not here ${ENTRY_WAIT_MS / 1000} s after the rest of the world; ${granted}`
+  if (!stats?.ready) return `${TERRAIN_PBR_PACKS[packId].ground.kind === 'granite' ? 'flat stand-in colours' : 'generated'} until the ${packId} photographs arrive; ${granted}`
+  return `${packId} photographs, ${stats.tier} file, ${(stats.wireBytes / 1024).toFixed(0)} KiB; ${granted}`
+})
+
+/** The pack the entered world holds in graphics memory, or null. */
+export function residentTerrainPbrPack(): TerrainPbrPackId | null {
+  return residency.resident()
+}
+
+/** 1 while `packId` is resident, else 0: a ground weighted by it stays generated until the pack is there. */
+export function terrainPbrPackReady(packId: TerrainPbrPackId): GroundNode {
+  return runtimeFor(packId).loadedU
+}
+
+/** The one sampled 8-layer binding of `packId`: a 4x4 stand-in until its pack is resident. */
+export function terrainPbrPackNode(packId: TerrainPbrPackId): GroundNode {
+  return runtimeFor(packId).node
+}
+
+/**
  * Register the active renderer so KTX2Loader can detect native BC7/ASTC/ETC2 hardware support.
  * Never starts a download on its own; only drains packs already requested by an entered biome.
  */
 export function attachTerrainPbrRenderer(renderer: THREE.WebGPURenderer | null | undefined): void {
   if (!renderer) return
   activeRenderer = renderer
+  rendererAttached(renderer)
   if (pendingPackIds.size === 0) return
   const queued = [...pendingPackIds]
   pendingPackIds.clear()
   for (const packId of queued) {
-    if (pbrRocksActive(packId)) void ensureTerrainPbrPackLoaded(packId)
+    if (packWanted(packId)) void ensureTerrainPbrPackLoaded(packId)
   }
 }
 
@@ -241,18 +458,21 @@ export function attachTerrainPbrRenderer(renderer: THREE.WebGPURenderer | null |
  * Falls back cleanly to procedural shading if the network fetch or Basis transcode fails.
  */
 export function ensureTerrainPbrPackLoaded(packId: TerrainPbrPackId = 'alpine'): Promise<void> {
-  if (typeof window === 'undefined' || !pbrRocksActive(packId)) return Promise.resolve()
+  if (typeof window === 'undefined' || !packWanted(packId)) return Promise.resolve()
+  // A pack that is not the entered world's never loads, and none does in the lobby (#926).
+  if (!residency.admits(packId)) return Promise.resolve()
   if (!activeRenderer) {
     pendingPackIds.add(packId)
     return Promise.resolve()
   }
   const rt = runtimeFor(packId)
-  const tier: 'mobile' | 'desktop' = resolvedQualityProfile() === 'mobile' ? 'mobile' : 'desktop'
+  const tier = packTier()
   if (rt.loadedTexture && rt.activeTier === tier) return Promise.resolve()
   if (rt.activeLoad && rt.activeTier === tier) return rt.activeLoad
 
+  const ticket: PackLoadTicket<TerrainPbrPackId> | null = residency.begin(packId)
+  if (!ticket) return Promise.resolve()
   rt.activeTier = tier
-  const renderer = activeRenderer
   const stats: TerrainPbrPackStats = {
     packId,
     tier,
@@ -268,6 +488,7 @@ export function ensureTerrainPbrPackLoaded(packId: TerrainPbrPackId = 'alpine'):
     layers: 0,
     levels: 0,
     format: 0,
+    anisotropy: packSamples(packId, tier),
   }
   rt.stats = stats
   ;(globalThis as Record<string, unknown>).__miraPbrRocksStats = stats
@@ -277,22 +498,25 @@ export function ensureTerrainPbrPackLoaded(packId: TerrainPbrPackId = 'alpine'):
     stats: rt.stats,
   })
 
+  const own = packFile(packId, tier)
   const job = (async () => {
     try {
-      const { fetchAndTranscodeTerrainPack } = await import('./pbrTerrainPackLoad')
-      const res = await fetchAndTranscodeTerrainPack(packId, tier, renderer)
+      const res = await own.file
+      if (coming === own) coming = null
       const tex = res.texture
+      tex.anisotropy = stats.anisotropy = packSamples(packId, tier)
       stats.url = res.url
       stats.wireBytes = res.wireBytes
       stats.fetchMs = res.fetchMs
       stats.transcodeMs = res.transcodeMs
       stats.totalMs = res.totalMs
-      const prev = rt.loadedTexture && rt.loadedTexture !== tex ? rt.loadedTexture : null
       stampSwappableTexture(tex)
+      // The player left this world while the pack was on its way: residency has disposed it.
+      if (!residency.settle(ticket, tex)) return
       rt.loadedTexture = tex
+      tex.name = `Ground photographs (${packId})`
       rt.node.value = tex
       rt.loadedU.value = 1
-      deferTextureDispose(prev)
       rt.version++
       stats.width = tex.image?.width ?? 0
       stats.height = tex.image?.height ?? 0
@@ -303,8 +527,15 @@ export function ensureTerrainPbrPackLoaded(packId: TerrainPbrPackId = 'alpine'):
       console.info('[terrainPbr]', JSON.stringify(stats))
       for (const fn of readyListeners) fn(packId)
     } catch (err) {
+      if (coming === own) coming = null
+      const current = residency.current(ticket)
+      residency.abandon(ticket)
+      // Ended for another world's file, which is not a failure.
+      if (own.abort.signal.aborted) return
       stats.failed = true
       stats.error = String(err)
+      // A failure that lands after the player left must not undo the next visit's load.
+      if (!current) return
       rt.failed = true
       rt.activeLoad = null
       rt.activeTier = null
@@ -317,7 +548,7 @@ export function ensureTerrainPbrPackLoaded(packId: TerrainPbrPackId = 'alpine'):
   return job
 }
 
-const sampleAlbedoGrad = (packNode: GroundNode, uv: GroundNode, dx: GroundNode, dy: GroundNode, layer: GroundNode) =>
+export const sampleAlbedoGrad = (packNode: GroundNode, uv: GroundNode, dx: GroundNode, dy: GroundNode, layer: GroundNode) =>
   pow(max(packNode.sample(uv).depth(layer).grad(dx, dy).xyz, vec3(0.0001)), vec3(2.2))
 
 /**
@@ -329,7 +560,7 @@ const MEAN_MIP = 6
 const sampleAlbedoMean: typeof sampleAlbedoGrad = (packNode, uv, _dx, _dy, layer) =>
   pow(max(packNode.sample(uv).depth(layer).level(float(MEAN_MIP)).xyz, vec3(0.0001)), vec3(2.2))
 
-const sampleNormRoughGrad = (packNode: GroundNode, uv: GroundNode, dx: GroundNode, dy: GroundNode, layer: GroundNode) =>
+export const sampleNormRoughGrad = (packNode: GroundNode, uv: GroundNode, dx: GroundNode, dy: GroundNode, layer: GroundNode) =>
   packNode.sample(uv).depth(layer).grad(dx, dy).xyz
 
 const sampleAlbedo2D = (packNode: GroundNode, uv: GroundNode, layer: GroundNode) =>
@@ -338,7 +569,7 @@ const sampleAlbedo2D = (packNode: GroundNode, uv: GroundNode, layer: GroundNode)
 const sampleNormRough2D = (packNode: GroundNode, uv: GroundNode, layer: GroundNode) =>
   packNode.sample(uv).depth(layer).xyz
 
-const triWeights = (n: GroundNode) => {
+export const triWeights = (n: GroundNode) => {
   const a = vec3(n).abs()
   const a2 = a.mul(a)
   const w2 = a2.mul(a2)
@@ -404,7 +635,7 @@ const triNormalRoughFn = (packNode: GroundNode, pos: GroundNode, n: GroundNode, 
   return vec4(dx.add(dy).add(dz), rough)
 }
 
-const luma = (c: GroundNode) => dot(vec3(c), vec3(0.27, 0.54, 0.19))
+export const luma = (c: GroundNode) => dot(vec3(c), vec3(0.27, 0.54, 0.19))
 
 /** Calibrate rock texture into cool weathered high-Alpine granite. */
 // #807: Sierra and San Juan granite is a pale warm grey (feldspar cream, quartz, flecks of
@@ -414,7 +645,7 @@ const toGranite = (c: GroundNode) => mix(vec3(c), vec3(luma(c)), 0.70).mul(vec3(
 
 // Terrain pixels supply measured texture luminance. Plant vertices use the mean
 // of the turf layer after the same 2.2 conversion (0.11718 at 1k, 0.11735 at 512).
-const TURF_MEAN_LUMA = 0.1173
+export const TURF_MEAN_LUMA = 0.1173
 
 // --- Stochastic simplex/hex anti-tiling (#1323) ---
 // Equilateral triangle lattice (dual Voronoi hexagons, 3 vertices per fragment) with a
@@ -1046,7 +1277,7 @@ export function pbrAlpineSurface(
           .mul(mix(float(0.32), float(1.04), smoothstep(0.03, 0.24, cobTone)))
         const submerged = float(1).sub(smoothstep(-0.20, 0.04, edge))
         const bankCobble = shorePebble.mul(smoothstep(-0.25, 0.50, float(fine).mul(0.6).add(cobTone.mul(2.2)))).mul(0.65)
-        const cobMask = max(submerged, bankCobble).clamp(0, 1)
+        const cobMask = max(submerged, bankCobble).clamp(0, 1).mul(bedLies(slope, rockMask))
         const zones = bedZones(yW.negate(), slope, float(broad), float(mid))
         const fines = mix(vec3(0.156, 0.127, 0.082), vec3(0.035, 0.043, 0.033), zones.silt)
           .mul(float(fine).mul(0.24).add(float(mid).mul(0.32)).add(cobTone.mul(0.46)).add(0.92))
@@ -1181,7 +1412,7 @@ export function pbrAlpineSurface(
         const nCobXY = mix(nSmall.xy.mul(2).sub(1), nRotXY, cobBlend)
         const cobDelta = vec3(nCobXY.x, 0, nCobXY.y).mul(1.15).mul(detailFade)
         const submerged = float(1).sub(smoothstep(-0.20, 0.04, edge))
-        const cobMask = max(submerged, shorePebble.mul(0.52)).clamp(0, 1)
+        const cobMask = max(submerged, shorePebble.mul(0.52)).clamp(0, 1).mul(bedLies(slope, rockMask))
         const cobRough = mix(float(0.68), mix(nSmall.z, nLarge.z, cobBlend).mul(0.78).clamp(0.46, 0.72), submerged)
         outNorm.assign(mix(outNorm, cobDelta, cobMask))
         outRough.assign(mix(outRough, cobRough, cobMask))
@@ -1204,12 +1435,12 @@ export function pbrAlpineSurface(
  * Shares the Alpine 8-layer KTX2 binding (Layers 0/1 albedo + 4/5 normal/roughness) with
  * seam-shifted UVs (#784) and zero extra downloads or VRAM.
  */
-export function pbrBoulderSurface(p: GroundNode, normal: GroundNode, shore: boolean): {
+export function pbrBoulderSurface(p: GroundNode, normal: GroundNode, shore: boolean, packId: TerrainPbrPackId = 'alpine'): {
   colour: GroundNode
   normalDelta: GroundNode
   roughness: GroundNode
 } {
-  const packNode = runtimeFor('alpine').node
+  const packNode = runtimeFor(packId).node
   const colour = Fn(() => {
     const pS = shadeAt(p)
     const up = vec3(normal).normalize()
@@ -1260,12 +1491,12 @@ export function pbrBoulderSurface(p: GroundNode, normal: GroundNode, shore: bool
  * (Layers 0/1/4/5 + subtle Layer 3 lichen) with `#784` seam-shifted UVs while preserving
  * per-vertex base contact AO (`aStoneAo`), dark glossy wet waterline collar, and capillary-damp zone.
  */
-export function pbrShoreBoulderSurface(p: GroundNode, normal: GroundNode, stoneAo: GroundNode): {
+export function pbrShoreBoulderSurface(p: GroundNode, normal: GroundNode, stoneAo: GroundNode, packId: TerrainPbrPackId = 'alpine'): {
   colour: GroundNode
   normalDelta: GroundNode
   roughness: GroundNode
 } {
-  const packNode = runtimeFor('alpine').node
+  const packNode = runtimeFor(packId).node
   const colour = Fn(() => {
     const pS = shadeAt(p)
     const up = vec3(normal).normalize()
@@ -1339,12 +1570,13 @@ export function pbrOutcropSurface(
   outcropAo: GroundNode,
   snowLine: GroundNode,
   zoneTopU: GroundNode,
+  packId: TerrainPbrPackId = 'alpine',
 ): {
   colour: GroundNode
   normalDelta: GroundNode
   roughness: GroundNode
 } {
-  const packNode = runtimeFor('alpine').node
+  const packNode = runtimeFor(packId).node
   // #807 pass 2: the snow cover once per fragment, shared by colour and roughness (it was built in
   // both, about nine noise taps twice). Both read it at the material's top level, never inside a
   // branch, so the one declaration is in scope for both.

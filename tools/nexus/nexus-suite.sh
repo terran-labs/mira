@@ -14,7 +14,7 @@ fi
 trap drop_tree EXIT; trap 'exit 143' TERM INT
 START=$SECONDS
 make_tree "$1"
-LOG="$HOME/mira-logs/suite-${SHA:0:9}-$(date +%m%d-%H%M%S)"
+LOG="$NEXUS_LOGS/suite-${SHA:0:9}-$(date +%m%d-%H%M%S)"
 say "suite ${SHA:0:9} ($(git log -1 --format=%s | cut -c1-80)), ready after $((SECONDS - START)) s, $FREE cores idle so $WORKERS workers, load $(sysctl -n vm.loadavg)"
 step() { # <name> <seconds> <command...>
   local name="$1" max="$2" rc at=$SECONDS; shift 2

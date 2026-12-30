@@ -88,6 +88,7 @@ import { atmoLive } from '../../world/sky/planetaryAtmo'
 import { BURST_CORE, RAY_DARK, burstReach, burstSwing, createBurstUniforms, writeBurstFrame } from './sunburst'
 import { rayGlowShare } from '../../world/sky/skyMath'
 import { sunOpticsLive } from '../../world/sky/sunOptics'
+import { eclipseLive } from '../../world/sky/eclipse'
 import { CLOUD_AIR_SHARE, SHADE_CORE_COS, SHADE_GONE_COS, type GodRayFrame, type GodRayTuning, createGodRayUniforms, godRayBlur, godRayCloudOpen, godRayEmitter, godRayFrame, godRayShade, godRayStyle, godRayTaps, shaftAir, writeGodRayFrame } from './godRays'
 import { cameraMediumFor, underwaterAmountForCamera } from '../../world/water/underwater'
 import { waterHalfWeight } from '../../world/water/sideOfSurface'
@@ -1095,7 +1096,9 @@ export class PostChain {
     const reworkAir = spec.shaftRework ? shaftAir(atmoLive.on > 0 ? atmoLive.air : this.sun.clouds?.atmosphere ?? 1) : 1
     const physicalAir = spec.shaftRework && sunOpticsLive.on > 0 ? sunOpticsLive.optics : null
     const airLit = reworkAir > 0 && (!physicalAir || physicalAir.shafts > 0)
-    const shaftAmount = shaftsOn && airLit ? P.postShafts.value * shaftShare * dry : 0
+    const eclOpen = eclipseLive.glareScale
+    const eclDiamond = Math.max(eclOpen, eclipseLive.diamondRing * 0.6)
+    const shaftAmount = shaftsOn && airLit ? P.postShafts.value * shaftShare * dry * eclOpen : 0
     u.shafts.value = shaftAmount
     u.shaftLength.value = P.postShaftLength.value
     u.shaftHaze.value = P.postShaftHaze.value
@@ -1122,11 +1125,11 @@ export class PostChain {
       writeGodRayFrame(this.godRays, godRayFrame(godRayStyle(P.postShaftStyle.value), this.sun.sunDirection.y, gt, this.godRayFrameBuf), godRayTaps(spec.tier))
     }
     // Ghosts and streak belong to a low sun; overhead they read as smudges on the ground.
-    u.flare.value = P.postFlare.value * fade * dry * (0.25 + 0.75 * lowSunAmount(this.sun.sunDirection.y))
+    u.flare.value = P.postFlare.value * fade * dry * (0.25 + 0.75 * lowSunAmount(this.sun.sunDirection.y)) * eclDiamond
     // The glare's disc reading is only redrawn while the sun is lit (below), so it fades with
     // the same visibility the shafts use and is never read stale.
     const air = this.sun.clouds ? Math.min(1.5, Math.max(0, this.sun.clouds.atmosphere)) : 1
-    u.glare.value = P.postSunGlare.value * air * fade * dry * this.screenFade * smooth01(0.001, 0.05, sunVis)
+    u.glare.value = P.postSunGlare.value * air * fade * dry * this.screenFade * smooth01(0.001, 0.05, sunVis) * eclDiamond
     const glareReachVal = Math.max(1e-4, P.postSunGlareReach.value)
     if (glareReachVal !== this.lastGlareReach) {
       this.lastGlareReach = glareReachVal
@@ -3400,7 +3403,7 @@ export class PostChain {
         // Guard each 12-tap loop to a generous cone around the sun (56.6 deg for pass 1, 51.7 deg for pass 2)
         // because godRayShade only reads within 45 deg and all taps march toward the sun.
         const raysFirst: N = shaftRework
-          ? rtt(godRayBlur(maskTex, u.sunUv, this.godRays.march.x, this.godRays.march.z, this.godRays.norm.x, taps, u.aspect, u.invAspect, null, dot(skyDirectionVarying('vGodRayBlur1Dir'), this.burst.sun).greaterThan(0.55), u.ditherOffset), null, null, { resolutionScale: 0.25, type: THREE.HalfFloatType, depthBuffer: false })
+          ? rtt(godRayBlur(maskTex, u.sunUv, this.godRays.march.x, this.godRays.march.z, this.godRays.norm.x, taps, u.aspect, u.invAspect, this.godRays.shape.z, dot(skyDirectionVarying('vGodRayBlur1Dir'), this.burst.sun).greaterThan(0.55), u.ditherOffset), null, null, { resolutionScale: 0.25, type: THREE.HalfFloatType, depthBuffer: false })
           : null
         if (raysFirst) { disposables.push(raysFirst); raysFirstRef = raysFirst }
         // How open the way to the sun is, judged near the sun: the march averages the mask's
@@ -3442,7 +3445,7 @@ export class PostChain {
           return vec4(open.mul(open), edged, 0, 1)
         })
         raysTex = shaftRework
-          ? rtt(godRayBlur(raysFirst, u.sunUv, this.godRays.march.y, this.godRays.march.w, this.godRays.norm.y, taps, u.aspect, u.invAspect, this.godRays.shape.z, dot(skyDirectionVarying('vGodRayBlur2Dir'), this.burst.sun).greaterThan(0.62), u.ditherOffset), null, null, { resolutionScale: 0.25, type: THREE.HalfFloatType, depthBuffer: false })
+          ? rtt(godRayBlur(raysFirst, u.sunUv, this.godRays.march.y, this.godRays.march.w, this.godRays.norm.y, taps, u.aspect, u.invAspect, null, dot(skyDirectionVarying('vGodRayBlur2Dir'), this.burst.sun).greaterThan(0.62)), null, null, { resolutionScale: 0.25, type: THREE.HalfFloatType, depthBuffer: false })
           : rtt(rays(), null, null, { resolutionScale: tier === 'full' ? 0.5 : 0.25, depthBuffer: false })
         disposables.push(raysTex)
         raysRef = raysTex

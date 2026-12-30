@@ -123,8 +123,8 @@ describe('the rolling field', () => {
     field.setSources(sources)
     params.set(lavaBankStyle.def.id, 1)
     const whole = field.update(0, 0, 1)
-    // The initial upload populates both bank resolutions in the shared 3-layer array binding (layer 2 holds optional Fire history, #685/#772).
-    expect(field.texture.image.depth).toBe(3)
+    // The initial upload populates both bank resolutions in the shared 5-layer array binding (layer 2 holds optional Fire history, #685/#772; layers 3 and 4 Fire's fissures, #898).
+    expect(field.texture.image.depth).toBe(5)
     expect([...field.texture.layerUpdates]).toEqual([0, 1])
     field.texture.clearLayerUpdates()
     expect(field.update(1, 1, 1)).toBe(0)

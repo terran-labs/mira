@@ -121,6 +121,7 @@ scope.onmessage = event => {
       transfer.push(world.heights.buffer, world.volcanic.buffer, world.roadDist.buffer, world.trees.buffer)
       if (world.treeOriginalSlots) transfer.push(world.treeOriginalSlots.buffer)
       if (world.treePlan) transfer.push(world.treePlan.buffer)
+      if (world.fireFissures) transfer.push(world.fireFissures.field.buffer)
     }
     if (realHoles) transfer.push(...realHoleTransfers(realHoles))
     if (rtin) transfer.push(...rtinTransfers(rtin))
