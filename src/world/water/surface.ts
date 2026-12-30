@@ -2892,7 +2892,16 @@ export function* riverSurfaceSteps(
             const target = Number.isFinite(level) ? level : Math.min(p.y, Math.max(g, seatY))
             vy += (target - vy) * (1 - held)
           }
-          if (Math.fround(vy) <= g) edgeVal = 0
+          const depth = Math.fround(vy) - g
+          if (depth <= 0) {
+            edgeVal = 0
+          } else if (slope > 1.2 && onLand && absOff > 0) {
+            // Smoothly ramp cliffside margin feathering only on near-vertical cliff rows (slope 1.2 -> 2.0),
+            // leaving ordinary rapids (slope <= 1.2) bit-for-bit untouched (#1657).
+            const cliffSlope = Math.min(1, (slope - 1.2) / 0.8)
+            const cliffFade = Math.min(1, depth / 0.55)
+            edgeVal *= 1 - cliffSlope * (1 - cliffFade * cliffFade)
+          }
         }
       }
       const onLavaLand = Boolean(lavaBanks) && seatY < p.y - 0.15
