@@ -1229,6 +1229,7 @@ Beyond the packed strip and shoulder, steep banks can use the existing bicubic t
 Triangles under arrival seats retain their original smoothing, including across the map seam.
 The near-road exclusion for fine displacement stays in place.
 The grader rounds steep shoulders outside the lanes and retains the indices of deep cuts on Rift.
+It skips this smoothing within 96 m of the landing so vehicles can cross the original shoulder.
 The clipmap filters the normals at excavations and steep embankments
 across five grid samples in each direction for lighting. Rock cover follows the excavated
 floor and its height, using the canopy fraction of the road channel on treeless Rift.

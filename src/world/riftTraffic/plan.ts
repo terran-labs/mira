@@ -121,6 +121,10 @@ function roundBanks(data: TerrainData, heights: Float32Array, road: Float32Array
   for(let z=0;z<n;z++) for(let x=0;x<n;x++){
     const i=x+z*row
     if(road[i]<=8 || road[i]>22 || grades[i] || data.roadDist[i]<=8)continue
+    // Vehicles approach the road across the shoulder around the landing.
+    // Keep the original grade there, including on the other side of a seam.
+    const pad=data.riftStart
+    if(pad && wrapDistance(x*data.cell-data.size/2,z*data.cell-data.size/2,pad.x,pad.z,data.size)<96)continue
     const l=x ? i-1 : i+n-1, r=x===n-1 ? i-n+1 : i+1
     const u=z ? i-row : i+(n-1)*row, d=z===n-1 ? i-(n-1)*row : i+row
     const y=heights[i]
