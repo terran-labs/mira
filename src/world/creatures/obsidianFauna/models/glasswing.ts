@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu'
+import { drain, type SliceStep } from '../../../../core/sliced'
 import { trimSockets } from '../../drylandFauna/models/skeleton'
 import { Sculpt, color, joint, mix, sides, type Coat } from '../../worldFauna/sculpt'
 import { fixed, grip, restOf, strand, type Hold, type Shares } from '../../worldFauna/skin'
@@ -162,7 +163,15 @@ function wing(root: THREE.Group, trunk: THREE.Group, side: number, skin: Sculpt)
 // Legs pivot about the hip. When hanging, turn the whole body about the
 // captured ankle midpoint rather than swinging the feet through the perch.
 const hip = -.145, limb = Math.hypot(.065,.31)
-export const glasswing: GlasswingBuilder = (ctx,root,variant) => {
+export const glasswing: GlasswingBuilder = (ctx, root, variant) =>
+  drain(glasswingSteps(ctx, root, variant))
+
+/** `glasswing`, a piece at a time so deferred Fire builds stay within a 4 ms slice (#1512). */
+export function* glasswingSteps(
+  ctx: Parameters<GlasswingBuilder>[0],
+  root: Parameters<GlasswingBuilder>[1],
+  variant: Parameters<GlasswingBuilder>[2],
+): Generator<SliceStep, ReturnType<GlasswingBuilder>> {
   const body = joint(root,'Glasswing')
   const neck = joint(body,'Ruff',.126,.018)
   const head = joint(neck,'Head',.248,.03)
@@ -207,18 +216,21 @@ export const glasswing: GlasswingBuilder = (ctx,root,variant) => {
     crown.loft([[-.055,.023,side*.045,.003],[-.014,.035,side*.064,.007],[.036,.034,side*.059,.003]],
       pearl,{ rings:6,steps:2,near:'only' })
   }
-  crown.finish()
+  yield
+  yield* crown.finishSteps()
   const face = new Sculpt(ctx,eyes,'Glossy eyes',true,fixed(root,eyes))
   for (const side of sides) {
     face.oval([0,0,side*.063],[.029,.029,.013],wine,0,8,true)
     face.oval([.003,.001,side*.068],[.025,.025,.015],0x110e19,0,9)
     face.oval([.013,.012,side*.081],[.005,.005,.004],0xfffbff,0,5,'only')
   }
-  face.finish()
+  yield
+  yield* face.finishSteps()
   const bill = new Sculpt(ctx,jaw,'Lower beak',false,fixed(root,jaw))
   bill.loft([[0,0,0,.022,.047],[.082,-.014,0,.018,.031],[.23,-.009,0,.011,.019],[.36,.001,0,.004,.007]],
     (p,h) => mix(ink,pearl,-h),{ rings:6,nearRings:8,steps:2,near:true })
-  bill.finish()
+  yield* bill.finishSteps()
+  yield
   skin.over(strand(root,body,[{ bone:tail,at:tail.position,way:new V(-1,0,0),soft:.044 }]))
   skin.loft([[-.164,0,0,.032,.043],[-.218,.002,0,.022,.03],[-.279,.012,0,.004,.01]],
     pearl,{ rings:6,steps:2 })
@@ -245,7 +257,8 @@ export const glasswing: GlasswingBuilder = (ctx,root,variant) => {
   })
 
   const wings = sides.map(side => wing(root,body,side,skin))
-  skin.finish(false,g => {
+  yield
+  yield* skin.finishSteps(false,g => {
     trimSockets(g)
     // Reserve negative V for glass while retaining the loft coordinates
     // for the rows of feathers around the neck and breast.
@@ -255,7 +268,11 @@ export const glasswing: GlasswingBuilder = (ctx,root,variant) => {
   // Film follows the solid body in the same draw, so the chest and
   // fingers already mask anything on the far side of the animal.
   for (const { hold,side } of wings) {
-    const levels = [0,1,2].map(level => membrane(hold,side,level,variant))
+    const levels: THREE.BufferGeometry[] = []
+    for (const level of [0,1,2]) {
+      yield
+      levels.push(membrane(hold,side,level,variant))
+    }
     ctx.batch!.add(body,false,levels,{
       root,frame:new THREE.Matrix4(),bones:hold.bones,rests:hold.bones.map(b => restOf(b,root)),
     })
