@@ -149,3 +149,93 @@ it('asks in one turn for all that wear one shader (#1477)', async () => {
   expect(perTurn).toEqual([1, 3, 3])
   expect(e.game.distantMeshes.size).toBe(0)
 })
+
+/** Two rings with different materials. Three caches the pipeline on the first visit, before the driver gets it. */
+async function twins() {
+  const scene = new Scene(), first = new Mesh(), twin = new Mesh(), pipeline = {}
+  first.visible = twin.visible = false
+  scene.add(first, twin)
+  const target = {}, drawn = new Set<object>(), asked = vi.fn(), other = vi.fn()
+  let available = true, refused = false, finish!: () => void, answer!: () => void
+  const backend = {
+    device: {}, draw() {},
+    get: (key: object) => key === target ? { format: available ? 'rgba8unorm' : undefined } : { error: refused },
+    createRenderPipeline(item: object, requests: Promise<void>[] | null) {
+      asked(item)
+      requests!.push(new Promise<void>(resolve => { finish = resolve }))
+    },
+  }
+  const renderer = {
+    backend, _objects: { _renderObjects: drawn }, _nodes: { nodeFrame: { frameId: 0 } },
+    render() {
+      for (const object of [first, twin]) if (object.visible) {
+        const item = { scene, object, material: object.material, pipeline, context: { textures: [target] }, dispose: () => drawn.delete(item) }
+        if (!drawn.size) backend.createRenderPipeline(item, null)
+        drawn.add(item)
+      }
+    },
+  }
+  const game = Object.assign(Object.create(Game.prototype), {
+    scene, renderer, backend: 'webgpu', systems: [], camera: { position: { x: 0, z: 0 } },
+    distantMeshes: new Map(), distantGoing: 0, distantVisibleMs: 1000, distantGap: 0,
+  })
+  const shown = [vi.fn(), vi.fn()]
+  game.warmHiddenMeshes([first], shown[0])
+  game.warmHiddenMeshes([twin], shown[1])
+  const batch = CoveredPipelines.forRenderer(renderer as unknown as WebGPURenderer, scene)!
+  const needed = new Promise<void>(done => { answer = done })
+  batch.track([needed])
+  // Fill the two spare lanes under cover. Another far shader is ahead of the shared one in line.
+  for (let i = 0; i < 3; i++) game.lateList.add('far', { material: 'other', pipeline: {}, ask(requests: Promise<void>[]) {
+    if (i === 2) other()
+    requests.push(needed)
+    return true
+  } })
+  let turns = 0
+  await game.askLateShaders(batch, async () => { if (++turns === 2) { answer(); await batch.ready() } })
+  await game.lateList.finished()
+  expect([...game.distantMeshes.keys()]).toEqual([twin])
+  expect(asked).not.toHaveBeenCalled()
+  game.lateList.play()
+  const settle = () => new Promise(done => setTimeout(done))
+  const draw = async () => { game.drawPresentedWorld(16, 16); await settle() }
+  return { game, draw, settle, shown, asked, other, drawn, target: (on: boolean) => { available = on },
+    finish: (fail = false) => { refused = fail; finish() } }
+}
+
+it("asks for the shared pipeline on the second ring's turn and shows neither ring before it is built (#1130)", async () => {
+  const e = await twins()
+  await e.draw()
+  expect(e.asked).toHaveBeenCalledTimes(1)
+  expect(e.other).not.toHaveBeenCalled()
+  for (const listener of e.shown) expect(listener).not.toHaveBeenCalled()
+  await e.draw()
+  e.finish()
+  await e.settle()
+  expect(e.asked).toHaveBeenCalledTimes(1)
+  for (const listener of e.shown) expect(listener).toHaveBeenCalledTimes(1)
+  expect(e.other).toHaveBeenCalledTimes(1)
+  expect(e.game.lateList.busy).toBe(false)
+})
+
+it.each(['restored', 'dropped', 'refused'])('keeps pumping while the shared target is missing, then releases both rings when %s (#1130)', async outcome => {
+  const e = await twins()
+  e.target(false)
+  await e.draw()
+  expect(e.asked).not.toHaveBeenCalled()
+  expect(e.shown[1]).not.toHaveBeenCalled()
+  await e.draw()
+  expect(e.other).toHaveBeenCalledTimes(1)
+  if (outcome === 'dropped') e.drawn.clear()
+  else e.target(true)
+  await e.draw()
+  expect(e.asked).toHaveBeenCalledTimes(outcome === 'dropped' ? 0 : 1)
+  if (outcome !== 'dropped') {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    e.finish(outcome === 'refused')
+    await e.settle()
+    if (outcome === 'refused') expect(warn).toHaveBeenCalledOnce()
+  }
+  for (const listener of e.shown) expect(listener).toHaveBeenCalledTimes(1)
+  expect(e.game.lateList.busy).toBe(false)
+})
