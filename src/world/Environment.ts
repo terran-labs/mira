@@ -43,7 +43,7 @@ import { addAirlessFloor, airlessFloorChanged, airlessFloorKey } from './sky/air
 import { VisualDayClock } from './sky/visualDayClock'
 import { bindDayClock, currentDeclination, currentHour, dayNow, planetDayLength, surfaceObserver } from './sky/dayCycle'
 import { setBodyDisc } from './sky/bodyDisc'
-import { MAX_CELESTIAL_BODIES, createSolarEclipseState, getConvergenceFramingVersion, skyConvergence, solarOccultation, sunAngularRadius, surfaceSky, updateSkyConvergenceLive, type CelestialKind } from './sky/ephemeris'
+import { MAX_CELESTIAL_BODIES, createSolarEclipseState, getConvergenceFramingVersion, skyConvergence, skyConvergenceStyle, solarOccultation, sunAngularRadius, surfaceSky, updateSkyConvergenceLive, type CelestialKind } from './sky/ephemeris'
 import { ECLIPSE_AURORA_ACTIVITY, ECLIPSE_ZENITH_TINT, eclipseHorizonColor, eclipseLive, eclipseTwilightAmbientFill, evaluateSolarEclipse, resetEclipseLive, type EclipseResponse } from './sky/eclipse'
 import { currentPlanet } from './planets'
 import { auroraConfluence, spaceWeather } from './sky/auroraConfluence'
@@ -1272,7 +1272,7 @@ export function createEnvironment(
         disc.direction[0] = bd[0]; disc.direction[1] = bd[1]; disc.direction[2] = bd[2]
         celestialBodies[i] = disc
         setBodyDisc(slot, body)
-        sky.syncCelestialMeta(i, body.id, body.spin ?? 0, atlasBudget)
+        sky.syncCelestialMeta(i, body.id, body.spin ?? 0, atlasBudget, body.ringStrength ?? 0)
         const strength = Math.min(1, body.orbitalRadius * body.orbitalRadius * 25) * body.phase * smoothstep(0, 0.18, bd[1])
         if (strength > brightest) { brightest = strength; moonDirection = bd }
         const shine = planetshineWeight(Math.sin(body.radius), body.phase, [slot.color.value.x, slot.color.value.y, slot.color.value.z])
@@ -1288,7 +1288,7 @@ export function createEnvironment(
     }
     updateSkyConvergenceLive(liveSkyBodies)
     const convNow = skyConvergence.value
-    const convFrameNow = getConvergenceFramingVersion()
+    const convFrameNow = getConvergenceFramingVersion() * 4 + Math.round(skyConvergenceStyle.value)
     if (Math.abs(convNow - lastConvergenceStrength) > 0.02
       || ((convNow === 0) !== (lastConvergenceStrength === 0))
       || (convNow > 0 && convFrameNow !== lastConvergenceFraming)) {

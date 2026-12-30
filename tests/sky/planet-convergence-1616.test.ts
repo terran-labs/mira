@@ -73,12 +73,12 @@ describe('multi-planet celestial convergence (#1616)', () => {
     }
   })
 
-  it('gathers 5 vibrant worlds in a sweeping non-overlapping arc well above the Glacial horizon at dusk and night', () => {
+  it('gathers an organic asymmetric triad plus glacial moonlet well above the Glacial horizon at dusk and night', () => {
     params.set(skyConvergence.def.id, 1)
     for (const hour of [19.5, 22.5, 1.5]) {
       const sun: Vec3 = [0, 0, 0]
       const bodies = surfaceSky('ice', 1800, hour, 50, 0, sun, 0)
-      expect(bodies.length).toBe(5)
+      expect(bodies.length).toBe(4)
 
       const radii: number[] = []
       for (const b of bodies) {
@@ -89,40 +89,41 @@ describe('multi-planet celestial convergence (#1616)', () => {
         expect(Number.isFinite(lightLen)).toBe(true)
         expect(lightLen).toBeCloseTo(1, 5)
         expect(Number.isFinite(b.radius)).toBe(true)
-        expect(b.radius).toBeGreaterThan(0.014)
+        expect(b.radius).toBeGreaterThan(0.012)
         // Every aligned world stands well clear above the Glacial horizon (> 10 deg).
         expect(b.direction[1]).toBeGreaterThan(Math.sin(10 * Math.PI / 180))
         // Crisp crescent-to-gibbous sculptural lighting (neither pitch-black nor flat full sticker).
-        expect(b.phase).toBeGreaterThan(0.25)
+        expect(b.phase).toBeGreaterThan(0.20)
         expect(b.phase).toBeLessThan(0.85)
         radii.push(b.radius)
       }
 
-      // Varied apparent sizes: hero centerpiece clearly dominates outer jewels.
+      // Varied apparent sizes: hero world clearly dominates delicate glacial moonlet.
       const maxR = Math.max(...radii)
       const minR = Math.min(...radii)
-      expect(maxR / minR).toBeGreaterThan(2.0)
+      expect(maxR / minR).toBeGreaterThan(3.0)
 
-      // Clean pairwise angular separation with zero overlapping muddy blobs.
+      // Clean pairwise angular separation with zero overlapping blobs and organic non-collinearity (#1671).
       const align = convergenceAlignment(bodies)
-      expect(align.visibleCount).toBe(5)
-      expect(align.minLimbGap).toBeGreaterThan(0.04) // > 2.3 deg clear sky between limbs
-      expect(align.minSeparation).toBeGreaterThan(0.11) // > 6.3 deg center-to-center
-      expect(align.minElevation * RAD_TO_DEG).toBeGreaterThan(12)
+      expect(align.visibleCount).toBe(4)
+      expect(align.minLimbGap).toBeGreaterThan(0.045) // > 2.6 deg clear sky between limbs
+      expect(align.minSeparation).toBeGreaterThan(0.12) // > 6.8 deg center-to-center
+      expect(align.minElevation * RAD_TO_DEG).toBeGreaterThan(14)
       expect(align.maxElevation * RAD_TO_DEG).toBeLessThan(48)
-      expect(align.arcRMS * RAD_TO_DEG).toBeLessThan(4.5)
-      expect(align.score).toBeGreaterThan(0.7)
+      expect(align.arcRMS * RAD_TO_DEG).toBeGreaterThan(4.5)
+      expect(align.score).toBeGreaterThan(0.55)
     }
   })
 
-  it('smoothly transitions from normal ephemeris to grand convergence across (0, 1] with zero NaNs or abrupt jumps', () => {
+  it('smoothly transitions from normal ephemeris to organic convergence across (0, 1] with zero NaNs or abrupt jumps', () => {
     const sun: Vec3 = [0, 0, 0]
     const steps = [0.01, 0.05, 0.15, 0.3, 0.5, 0.75, 0.9, 1.0]
-    let prevR5 = 0
+    let prevMoonletR = 0
     for (const s of steps) {
       params.set(skyConvergence.def.id, s)
       const bodies = surfaceSky('ice', 900, 22.0, 50, 0, sun, 0)
-      expect(bodies.length).toBe(5)
+      expect(bodies.length).toBeGreaterThanOrEqual(4)
+      if (s >= 0.3) expect(bodies.length).toBe(4)
       for (const b of bodies) {
         for (const c of [...b.direction, ...b.light, b.radius, b.phase]) {
           expect(Number.isFinite(c)).toBe(true)
@@ -131,11 +132,13 @@ describe('multi-planet celestial convergence (#1616)', () => {
         expect(b.phase).toBeGreaterThanOrEqual(0)
         expect(b.phase).toBeLessThanOrEqual(1)
       }
-      // The 5th supplemented world eases smoothly up from tiny radius near 0+ (zero pop).
-      expect(bodies[4].radius).toBeGreaterThanOrEqual(prevR5 - 1e-9)
-      prevR5 = bodies[4].radius
+      // The glacial moonlet eases smoothly up from tiny radius near 0+ (zero pop).
+      const moonlet = bodies.find(b => b.id?.endsWith(':convergenceMoonlet'))
+      expect(moonlet).toBeDefined()
+      expect(moonlet!.radius).toBeGreaterThanOrEqual(prevMoonletR - 1e-9)
+      prevMoonletR = moonlet!.radius
     }
-    expect(prevR5).toBeGreaterThan(0.015)
+    expect(prevMoonletR).toBeGreaterThan(0.012)
 
     // Antipodal starting direction must stay unit-length and finite at every midpoint.
     const antipodal = [
@@ -152,7 +155,7 @@ describe('multi-planet celestial convergence (#1616)', () => {
   })
 
   it('supports runtime cinematographer aiming via miraSkyApi and updates live telemetry', () => {
-    const bearing = miraSkyApi.aimConvergenceAlong([0.6, 0.1, -0.8], 27, 26)
+    const bearing = miraSkyApi.aimConvergenceAlong([0.6, 0.1, -0.8], 25, 0)
     expect(bearing).toBeCloseTo(Math.atan2(0.6, 0.8) * RAD_TO_DEG, 4)
     miraSkyApi.setConvergence(1)
 
@@ -161,10 +164,11 @@ describe('multi-planet celestial convergence (#1616)', () => {
     updateSkyConvergenceLive(bodies)
 
     expect(miraSkyApi.convergence.strength).toBe(1)
-    expect(miraSkyApi.convergence.visibleCount).toBe(5)
-    expect(miraSkyApi.bodies.length).toBe(5)
-    expect(miraSkyApi.convergence.minLimbGapDeg).toBeGreaterThan(2.0)
-    expect(miraSkyApi.convergence.minElevationDeg).toBeGreaterThan(12)
+    expect(miraSkyApi.convergence.style).toBe('organic-triad')
+    expect(miraSkyApi.convergence.visibleCount).toBe(4)
+    expect(miraSkyApi.bodies.length).toBe(4)
+    expect(miraSkyApi.convergence.minLimbGapDeg).toBeGreaterThan(2.5)
+    expect(miraSkyApi.convergence.minElevationDeg).toBeGreaterThan(14)
 
     const center = miraSkyApi.convergence.center
     const actualBearing = ((Math.atan2(center[0], -center[2]) * RAD_TO_DEG) % 360 + 360) % 360
