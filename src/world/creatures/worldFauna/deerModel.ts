@@ -92,7 +92,12 @@ function deerLeg(ctx: Coat, body: Sculpt, socket: Socket, root: THREE.Group, spe
     const wool = mix(coat, cream, .42*inside)
     const joint = 1-smooth(Math.abs(p.y-w),.01,.074)
     return mix(mix(sock,wool,smooth(p.y,.11,.585)),chocolate,.42*joint)
-  }, { rings: 10, nearRings: ctx.mobile ? 10 : 12, steps: 2, fixedUp: [1,0,0], thin: center => center.y <= w + .081 })
+  }, {
+    // During a long step the rear leg turns diagonally just above the
+    // hock. Carry the stroke up to the stifle and keep a fifth side there.
+    rings: 10, nearRings: ctx.mobile ? 10 : 12, farRings: ctx.mobile && !fore ? 5 : undefined,
+    steps: 2, fixedUp: [1,0,0], thin: center => center.y <= e,
+  })
 
   const hoof = new Sculpt(ctx, foot, 'Cloven hoof', false, fixed(root, foot))
   for (const s of sides) {
