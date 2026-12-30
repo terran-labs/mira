@@ -98,6 +98,8 @@ export interface FlashSwitches {
   pbrRocks0: boolean
   /** No glowing fissures on Fire and Seam ground: tells a fault of theirs from one of the ground under them (#898). */
   fissures0: boolean
+  /** ?snowDeform=1: 512x512 toroidal snow-rut deformation buffer and snow shading probe on Desktop High/Ultra Glacial and Alpine (#1576). */
+  snowDeform1: boolean
   /** ?arch=1 (#993): the world arch stands from the start, in a room of this visit's own (world/arch/archLink.ts). */
   arch: boolean
   /** ?waterLean=0: revert water sun glitter, grazing reflection tilt, and aged foam streaks to pre-LEAN shading (#1431). */
@@ -183,6 +185,7 @@ export function readFlashSwitches(search: string): FlashSwitches {
     airVolume0: on(q, 'airVolume', '0'),
     pbrRocks0: on(q, 'pbrRocks', '0'),
     fissures0: on(q, 'fissureFloor', 'off'),
+    snowDeform1: on(q, 'snowDeform', '1'),
     arch: on(q, 'arch'),
     waterLean0: on(q, 'waterLean', '0'),
     seaIceGlint0: on(q, 'seaIceGlint', '0'),
@@ -253,6 +256,7 @@ export function flashSwitchNames(s: FlashSwitches): string[] {
   if (s.airVolume0) out.push('airVolume=0')
   if (s.pbrRocks0) out.push('pbrRocks=0')
   if (s.fissures0) out.push('fissureFloor=off')
+  if (s.snowDeform1) out.push('snowDeform=1')
   if (s.arch) out.push('arch=1')
   if (s.waterLean0) out.push('waterLean=0')
   if (s.seaIceGlint0) out.push('seaIceGlint=0')
