@@ -276,11 +276,11 @@ export class ReyDrape {
     if (this.rest < .001) this.rest = 0
     const jump = p.grounded || p.swimming ? 0 : loose * (1 - .45 * Math.tanh(vertical / 5))
     this.arc.step(jump, dt, 8, !!p.reset)
-    const clearance = loose ? this.tailChain(p, speed, bounded(flick, -1, 1)) : 0
     const grab = bounded(p.grab ?? 0, 0, 1)
-    const sweep = bounded(p.sweep ?? 0, -1, 1)
-    this.writeTail(speed, board, glide, safeTail + grab * sweep, safeLift + .81 * grab, bounded(flick, -1, 1), loose)
-    this.writeCape(speed, safeGather, Math.max(loose, grab), clearance, dt, !!p.reset)
+    const free = Math.max(loose, grab)
+    const clearance = free ? this.tailChain(p, speed, bounded(flick, -1, 1)) : 0
+    this.writeTail(speed, board, glide, safeTail, safeLift, bounded(flick, -1, 1), free)
+    this.writeCape(speed, safeGather, free, clearance, dt, !!p.reset, grab)
     if (safeGather && safeLift > 1.15) this.drapeOverTail(safeGather, safeLift, safeTail)
     if (seat || flight) this.foldIntoSeat(seat, flight)
     this.position.needsUpdate = true
@@ -342,7 +342,7 @@ export class ReyDrape {
     }
   }
 
-  private writeCape(speed: number, gather: number, loose: number, clearance: number, dt: number, reset: boolean): void {
+  private writeCape(speed: number, gather: number, loose: number, clearance: number, dt: number, reset: boolean, grab: number): void {
     const { width, shoulder, drop } = this.detail
     const columns = width + 1
     const { depth: foldDepth, hemRise, waveSin, waveCos } = this.capeFolds
@@ -364,7 +364,8 @@ export class ReyDrape {
       band.sweep.step(prev ? lerp(prev.sweep.value, drift, .24) : drift, dt, 15, reset)
       const blown = clamp(Math.max(clearance, band.pitch.value), .19, 1.59)
       const hang = Math.atan2(this.gravity.z, -this.gravity.y) + .022 * wave
-      const angle = lerp(pitch, lerp(blown, hang, this.rest), loose)
+      // Let the cloth trail behind the rider as the chest folds down.
+      const angle = lerp(pitch, lerp(blown, hang, this.rest), loose) - grab * (.86 + .05 * i)
       fall += Math.cos(angle) / BANDS
       trail += Math.sin(angle) / BANDS
       band.fall = fall
@@ -467,7 +468,9 @@ export class ReyDrape {
   private tailChain(p: ReyPoseInput, speed: number, flick: number): number {
     const run = smoothstep(speed, 1, 10)
     const brace = p.climb ? .46 * smoothstep(p.climb.time, .12, .72) * (1 - smoothstep(p.climb.time, 1, 1.56)) : 0
-    const arch = brace + .63 * run + (.45 - .17 * run) * this.arc.value + .65 * this.tailRise
+    const sweep = bounded(p.sweep ?? 0, -1, 1)
+    const grab = bounded(p.grab ?? 0, 0, 1)
+    const arch = brace + grab * (.29 + .26 * sweep) + .63 * run + (.45 - .17 * run) * this.arc.value + .65 * this.tailRise
     // Bury the first ring under the belt and sweep out of the hip
     // before hanging down. The cap must stay inside the suit.
     const rest = this.rest
@@ -476,7 +479,7 @@ export class ReyDrape {
       const t = (i - .5) / LINKS
       const phase = this.tailPhase - (4.5 + 1.1 * rest) * t
       const sway = reyTailWave.value * (.23 + .44 * t) * Math.sin(phase)
-      const yaw = sway + t * (1.9 * this.tailTurn + .48 * flick) - this.rig.pelvis.rotation.y
+      const yaw = sway + t * (1.9 * this.tailTurn + .48 * flick - 1.14 * grab * sweep) - this.rig.pelvis.rotation.y
       const down = 1.28 - 1.58 * t ** 3 - arch * (1.15 - .55 * t)
         + .15 * t * Math.cos(phase) - .24 * Math.abs(flick) * t
       const back = Math.cos(down)

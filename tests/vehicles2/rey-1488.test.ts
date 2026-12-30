@@ -1,4 +1,5 @@
-import { Vector3 } from 'three/webgpu'
+import { ChaseCamera } from '../../src/core/ChaseCamera'
+import { PerspectiveCamera, Vector3 } from 'three/webgpu'
 import { beforeAll, expect, it, onTestFinished, vi } from 'vitest'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, groups, initPhysics, RAPIER } from '../../src/core/physics'
 import { boardWidthAt, REY_BOARD_WIDTH } from '../../src/vehicles/rey/boardContact'
@@ -23,24 +24,38 @@ function scene(z = .4) {
 }
 
 it('uses the jump to catch with both palms and plants on the deck without writing the body position', () => {
-  const { rey, solid, jump, tick } = scene()
+  const { rey, solid, jump, tick, game, terrain } = scene()
+  const camera = new PerspectiveCamera()
+  Object.assign(game, { camera })
+  const chase = new ChaseCamera(game, terrain)
+  chase.setVehicle(rey)
+  onTestFinished(() => chase.dispose())
+  tick()
+  chase.update(FIXED_DT)
+  const eye = camera.position.clone()
   solid(3.5)
   const set = vi.spyOn(rey.body, 'setTranslation')
   const last = new Vector3().copy(rey.body.translation())
   jump()
-  let frames = 0, held = 0
+  let frames = 0, held = 0, braced = false
   for (let i = 0; i < 145; i++) {
     tick()
     const p = rey.body.translation()
     if (!Number.isFinite(p.x + p.y + p.z) || last.distanceTo(p) > .42 || Math.abs(p.x) > .05) throw Error('Body jumped')
     last.copy(p)
+    chase.update(FIXED_DT)
+    if (!(camera.position.distanceTo(eye) < .6) || Math.abs(camera.position.x - eye.x) > .1) throw Error('Camera jumped')
+    eye.copy(camera.position)
     if (!rey.climbing) continue
     frames++
     const wrists = [rey.rig.leftArm, rey.rig.rightArm].map(a => a.wrist.getWorldPosition(new Vector3()))
+    const sole = rey.rig.leftLeg.ankle.localToWorld(new Vector3(0, -.109, -.039))
+    if (sole.z < -.08 && Math.abs(sole.y - 3.5) < .025 && wrists.some(v => Math.abs(v.z) < .07 && Math.abs(v.y - 3.53) < .07)) braced = true
     if (wrists.every(v => Math.abs(v.z) < .06 && Math.abs(v.y - 3.53) < .05)) held++
   }
   expect(frames).toBeGreaterThan(0)
   expect(held).toBeGreaterThan(5)
+  expect(braced).toBe(true)
   expect(set).not.toHaveBeenCalled()
   expect(rey.climbing).toBe(false)
   expect(last.z).toBeLessThan(-.35)

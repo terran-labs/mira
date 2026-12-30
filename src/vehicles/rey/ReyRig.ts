@@ -12,10 +12,10 @@ import { pickReyEnergyHex, REY_SHOULDER_Y } from './params'
 import { buildSculpt } from './sculpt'
 
 export interface ReyPoseInput extends ReyMotionInput {
-  /** Bearing in the rider frame, radians right and up from the eye line. */
   readonly grab?: number
   readonly sweep?: number
   readonly climb?: Pick<LedgeCatch, 'lip' | 'forward' | 'time'>
+  /** Bearing in the rider frame, radians right and up from the eye line. */
   readonly look?: { right: number; up: number }
   readonly busy?: boolean
   /** Cabin choreography supplies its own cloth envelope and tail lift. */
@@ -303,7 +303,7 @@ export class ReyRig {
   private palms({ lip, forward: f, time }: NonNullable<ReyPoseInput['climb']>) {
     for (const side of [-1, 1]) {
       const weight = T.MathUtils.smoothstep(time, 0, .14) *
-        (1 - T.MathUtils.smoothstep(time, .74 + side * .045, .94 + side * .045))
+        (1 - T.MathUtils.smoothstep(time, .994 + side * .07, 1.20 + side * .07))
       if (!weight) continue
       this.contact.copy(lip).addScaledVector(f, .012)
       this.contact.x -= .23 * f.z * side
