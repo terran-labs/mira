@@ -111,7 +111,7 @@ import { terrainBenchGround } from '../../../shared/previewParams'
 import { onCaptureClock } from '../../core/clock'
 import { floraAt, type FloraHere } from './scatter'
 import { GroundTiles, markPainted } from './groundTiles'
-import { GpuGrassCompute, GPU_GRASS_MIN_DENSITY, gpuGrassSupported, type GpuGrassStats } from './gpuGrassCompute'
+import { GpuGrassCompute, GPU_GRASS_MIN_DENSITY, gpuGrassSupported, type ComputeRendererLike, type GpuGrassStats } from './gpuGrassCompute'
 export const groundCover = terrainGroundCover
 
 export const groundCoverShade = defineParam({
@@ -3339,7 +3339,7 @@ export class GroundCover implements System {
   private merged: MergedCover | null = null
   /** Opt-in WebGPU compute tile-culling + drawIndirect primary grass layer (?gpuGrass=1, #1659). */
   private gpuGrass: GpuGrassCompute | null = null
-  private rendererOf: (() => { backend?: unknown; compute?: (node: unknown, dispatchSize?: unknown) => void } | null | undefined) | null = null
+  private rendererOf: (() => ComputeRendererLike | null | undefined) | null = null
   private readonly scare = new FireflyScare()
   private disposed = false
   private amount = -1
@@ -3573,7 +3573,7 @@ export class GroundCover implements System {
   }
 
   /** Provide the live WebGPU renderer for the opt-in `?gpuGrass=1` compute path (#1659). */
-  setRenderer(renderer: (() => { backend?: unknown; compute?: (node: unknown, dispatchSize?: unknown) => void } | null | undefined) | null): void {
+  setRenderer(renderer: (() => ComputeRendererLike | null | undefined) | null): void {
     this.rendererOf = renderer
   }
 

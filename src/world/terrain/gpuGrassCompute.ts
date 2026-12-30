@@ -68,9 +68,10 @@ const MAX_ROAD_ENCODE = 64
 type N = any
 type ComputeNodeLike = { dispose: () => void }
 type ComputeBackendLike = { isWebGPUBackend?: boolean; device?: { limits?: Record<string, number> } }
-type ComputeRenderer = {
+export type ComputeRendererLike = {
   backend?: unknown
-  compute?: (node: unknown, dispatchSize?: unknown) => void
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  compute?: (node: any, dispatchSize?: any) => unknown
 }
 
 /**
@@ -152,7 +153,7 @@ export interface GpuGrassStats {
  * and the renderer is WebGPU with compute + sufficient storage buffers.
  */
 export function gpuGrassSupported(
-  renderer: ComputeRenderer | null | undefined,
+  renderer: ComputeRendererLike | null | undefined,
   switches = flashSwitches,
   profile: string = resolvedQualityProfile(),
 ): boolean {
@@ -371,16 +372,16 @@ export class GpuGrassCompute {
       + this.drawIndirectFarAttr.array.byteLength
 
     // Storage nodes: atomic for indirect counters, read-write for compaction, read-only for vertex/reads.
-    const worldRO = storage(this.worldFieldAttr, 'uint', baked.packed.length).toReadOnly()
-    const activeTilesRW = storage(this.activeTilesAttr, 'uint', GPU_GRASS_TILE_COUNT)
-    const activeTilesRO = storage(this.activeTilesAttr, 'uint', GPU_GRASS_TILE_COUNT).toReadOnly()
-    const dispatchAtomic = storage(this.dispatchIndirectAttr, 'uint', 3).toAtomic()
-    const drawNearAtomic = storage(this.drawIndirectNearAttr, 'uint', nearArgs.length).toAtomic()
-    const drawFarAtomic = storage(this.drawIndirectFarAttr, 'uint', farArgs.length).toAtomic()
-    const visibleNearRW = storage(this.visibleNearAttr, 'uint', GPU_GRASS_MAX_NEAR)
-    const visibleFarRW = storage(this.visibleFarAttr, 'uint', GPU_GRASS_MAX_FAR)
-    const visibleNearRO = storage(this.visibleNearAttr, 'uint', GPU_GRASS_MAX_NEAR).toReadOnly()
-    const visibleFarRO = storage(this.visibleFarAttr, 'uint', GPU_GRASS_MAX_FAR).toReadOnly()
+    const worldRO = storage(this.worldFieldAttr, 'uint').toReadOnly()
+    const activeTilesRW = storage(this.activeTilesAttr, 'uint')
+    const activeTilesRO = storage(this.activeTilesAttr, 'uint').toReadOnly()
+    const dispatchAtomic = storage(this.dispatchIndirectAttr, 'uint').toAtomic()
+    const drawNearAtomic = storage(this.drawIndirectNearAttr, 'uint').toAtomic()
+    const drawFarAtomic = storage(this.drawIndirectFarAttr, 'uint').toAtomic()
+    const visibleNearRW = storage(this.visibleNearAttr, 'uint')
+    const visibleFarRW = storage(this.visibleFarAttr, 'uint')
+    const visibleNearRO = storage(this.visibleNearAttr, 'uint').toReadOnly()
+    const visibleFarRO = storage(this.visibleFarAttr, 'uint').toReadOnly()
 
     const res = baked.res
     const maxIdx = res - 1
@@ -412,11 +413,11 @@ export class GpuGrassCompute {
       const base = uint(cz.mul(int(res)).add(cx)).mul(uint(2))
       const w0 = worldRO.element(base)
       const w1 = worldRO.element(base.add(uint(1)))
-      const h = bitcast(w0, 'float')
+      const h = bitcast(w0, 'float') as N
       const road = float(bitAnd(w1, uint(0xffff))).mul(1 / ROAD_SCALE_MULT)
       const allow = float(bitAnd(shiftRight(w1, uint(16)), uint(0xff))).mul(1 / 255)
       const volc = float(bitAnd(shiftRight(w1, uint(24)), uint(0xff))).mul(1 / 255)
-      return vec4(h, road, allow, volc)
+      return vec4(h, road, allow, volc) as N
     }
 
     /** Bilinear sample of worldField at world (x, z) -> vec4(height, roadDist, allow, volcanic). */
@@ -792,7 +793,7 @@ export class GpuGrassCompute {
    * Must be called outside any render pass (e.g. from `GroundCover.renderUpdate` / `prepareWorldCapture`).
    */
   dispatch(
-    renderer: ComputeRenderer | null | undefined,
+    renderer: ComputeRendererLike | null | undefined,
     camera: THREE.Camera,
     amount: number,
     reachScaleVal: number,
