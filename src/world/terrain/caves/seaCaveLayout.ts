@@ -16,6 +16,7 @@
  *
  * Pure TypeScript with zero Three.js, DOM, or Rapier imports; deterministic across workers/tests.
  */
+import { club } from './tidalClub'
 import { defineParam } from '../../../../shared/params'
 import { wrapDelta } from '../../../../shared/wrap'
 import { clearOfBase } from '../../architecture/baseFootprint'
@@ -1143,14 +1144,13 @@ export function placeExcavatedSeaCaves(data: TerrainData, sea: number = SEA_LEVE
   const grotto = findCoastalGrotto(data, placed, sea)
   if (grotto) {
     if (Math.round(data.settings.look) === 8 && isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'fauna:mire-geckos')) {
-      // Keep the surveyed dome and its exclusion zone. End the bore in a
-      // smaller flooded turning room at its seaward edge. Both vaults use
-      // the usual rock field, so the arch and its collider share one skin.
+      // Preserve the surveyed entrance, exclusion zone and overburden.
+      // Pull the dome forward and use the freed depth for the back wall.
+      const end = grotto.length - grotto.chamberLong
       const hall = {
-        s: grotto.length, t: grotto.bend, radiusLong: grotto.chamberLong,
-        radiusWide: grotto.chamberWide, height: grotto.chamberHeight, floorY: sea + .875, sea,
+        s: end + club.vault, t: grotto.bend, radiusLong: club.vault, radiusWide: club.vault,
+        height: grotto.chamberHeight, floorY: sea + club.top, sea,
       }
-      const end = hall.s - hall.radiusLong
       grotto.bend = centreline(grotto, end)
       grotto.length = end
       grotto.profile = 'arch'

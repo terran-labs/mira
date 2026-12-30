@@ -1,3 +1,4 @@
+import { club } from '../caves/tidalClub'
 import { drain } from '../../../core/sliced'
 import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 import type { Whereabouts } from '../../creatures/meet'
@@ -30,8 +31,8 @@ export function geckoVisit({ data, grove, sampler }: Pick<WorldFaunaContext,'dat
     const {x,y,z} = site
     if (site.tidal) {
       const face = { hx:-site.tidal.dirX, hz:-site.tidal.dirZ }
-      return { x,y,z,...face,best:face,aside:[0,.21,-.21],tall:1.12,keep:6.8,lensUp:2.45,lensDistance:5.2,
-        fixedLens:true,within:8,about:()=>({home:x,hour:19,parkAcross:true,way:[{x,z}]}) }
+      return { x,y,z,...face,best:face,aside:[0,.21,-.21],tall:1.28,keep:club.road,lensUp:2.3,lensDistance:7.15,
+        fixedLens:true,within:12,about:()=>({home:x,hour:19,parkAcross:true,way:[{x,z}]}) }
     }
     // Look between two tails towards the three singers on the far arc.
     // The spot search still rejects occupied or submerged camera positions.

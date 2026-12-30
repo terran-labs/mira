@@ -29,6 +29,12 @@ export class Tissue {
     this.tint.setHex(colour).toArray(this.rgb,this.rgb.length)
     this.response.push(band,bend,light,alpha)
   }
+  quad(a: Vector3,b: Vector3,c: Vector3,d: Vector3, colour: number, light: number, band: number) {
+    const k=this.xyz.length/3
+    for (const p of [a,b,c,d]) this.vertex(p,colour,light,band)
+    if (!a.equals(b)) this.indices.push(k,k+2,k+1)
+    this.indices.push(k,k+3,k+2)
+  }
   /** Rings go from foot to crown, clockwise as seen from above. */
   rings(sides: number, rows: number, emit: (row: number, a: number) => void) {
     const first = this.xyz.length/3

@@ -10,6 +10,7 @@ import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSu
 import { worldPeople } from '../../people'
 import { headlightsEnabled } from '../../../vehicles/effects/headlights'
 import { attachments, bounce, shoreFrame, type Contacts } from './tidalRock'
+import { tidalStone } from '../caves/tidalClub'
 import { garden } from './tidalGarden'
 import { Tissue, pulpit } from './tidalShapes'
 import { spring } from './tidalSpring'
@@ -81,6 +82,14 @@ export function createTidalVenue(site: Circle, game: Game, caves: Watch, seed: n
     for (const near of [true,false]) {
       const mobile=resolvedQualityProfile()==='mobile'
       const solid = new Tissue(near,mobile), glass = new Tissue(near,mobile)
+      tidalStone((a,b,c,d,i,layer)=>{
+        const wet = layer===4
+        const stone = [0x324162,0x43516d,0x314961,0x444566,0x405977]
+        const point = ([x,y,z]:number[])=>new Vector3(x,y+sea,z)
+        solid.quad(point(a),point(b),point(c),point(d),
+          wet ? 0x35faff : stone[(7*i+layer)%5],wet ? 1.4 : layer===2 ? .45 : .12,wet ? 1 : 0)
+      })
+      yield
       yield* pulpit(solid,ground)
       yield* spring(solid,glass,ground,sea,contacts.source)
       yield* garden(solid,glass,contacts,ground,sea,seed)

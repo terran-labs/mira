@@ -5,6 +5,7 @@ import { drain } from '../../src/core/sliced'
 import { applyPlanet } from '../../src/world/planets'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import { centreline, CLEAR_LANE_HALF, CLEAR_LANE_TOP, toWorld } from '../../src/world/terrain/caves/cavernShape'
+import { club } from '../../src/world/terrain/caves/tidalClub'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { isCoastalGrotto } from '../../src/world/terrain/caves/seaCaveLayout'
 import { createTerrainColliders } from '../../src/world/terrain/collider'
@@ -16,17 +17,17 @@ import { sharedTerrain } from './sharedTerrain'
 beforeAll(initPhysics)
 afterEach(() => { applyPlanet('volcanic', 1); snapSeaLevel() })
 
-it('connects one dry Mire circle to the open sea under a solid vault', () => {
-  applyPlanet('swamp', 1)
+it.each([1,326029])('keeps the full water circuit between solid raised curbs on Mire %i', seed => {
+  applyPlanet('swamp', seed)
   snapSeaLevel()
   const sea = seaLevel()
-  const data = sharedTerrain(1, currentTerrainSettings(), { sealed: true })
+  const data = sharedTerrain(seed, currentTerrainSettings(), { sealed: true })
   const sampler = new HeightSampler(data)
   const circles = (water: number) => drain(circleSteps(sampler, () => water, [], [], []))
   const sites = circles(sea)
   const tidal = sites.filter(site => site.tidal)
   expect(tidal).toHaveLength(1)
-  expect(sites.some(site => site.kind === 'cave' && !site.tidal)).toBe(true)
+  expect(sites.some(site => site.kind === 'cave' && !site.tidal)).toBe(false)
   const site = tidal[0], c = site.tidal!, hall = c.tidalHall!
   expect(isCoastalGrotto(c)).toBe(true)
   expect(circles(site.y).some(s => s.tidal)).toBe(false)
@@ -55,8 +56,26 @@ it('connects one dry Mire circle to the open sea under a solid vault', () => {
       const roof = world.castRay(new RAPIER.Ray({ x, y: y + .1, z }, { x: 0, y: 1, z: 0 }), hall.height, true)
       expect(roof?.timeOfImpact).toBeGreaterThan(CLEAR_LANE_TOP)
     }
+    for (let i=0;i<72;i++) {
+      const a=i*Math.PI/36, dx=Math.sin(a), dz=Math.cos(a)
+      for (const r of [club.road-2.4,club.road,club.road+2.4]) {
+        const p = toWorld(c,hall.s-r*dz,hall.t+r*dx,{x:0,z:0})
+        const y = floor(p.x,p.z)
+        expect(y).toBeLessThan(sea)
+        expect(y).toBeGreaterThan(sea-.4)
+      }
+      const p = toWorld(c,hall.s-club.road*dz,hall.t+club.road*dx,{x:0,z:0})
+      for (const side of [-1,1]) {
+        if (side>0 && dz>Math.cos(club.gate)) continue
+        const dir={x:-side*(c.dirX*dz+c.dirZ*dx),y:0,z:side*(c.dirX*dx-c.dirZ*dz)}
+        const ray=new RAPIER.Ray({...p,y:sea+.6},dir)
+        const hit=world.castRay(ray,4,true)
+        expect(hit?.timeOfImpact).toBeGreaterThan(2.4)
+        expect(hit?.timeOfImpact).toBeLessThan(3)
+      }
+    }
     for (const offset of [-CLEAR_LANE_HALF, 0, CLEAR_LANE_HALF]) {
-      for (let s = -c.apron; s <= hall.s; ++s) {
+      for (let s = -c.apron; s <= hall.s-club.road; ++s) {
         const t = s <= c.length ? centreline(c, s) : c.bend + (hall.t - c.bend) * (s - c.length) / (hall.s - c.length)
         const { x, z } = toWorld(c, s, t + offset, { x: 0, z: 0 })
         const y = floor(x, z)

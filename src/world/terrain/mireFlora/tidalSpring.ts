@@ -7,7 +7,8 @@ const { sin, cos, PI, max, min } = Math
 /** Depth of a short runnel is measured from the same terrain the buggy
  * drives on. Work back from the tide so no lip pours uphill. */
 export function springCourse(ground: Floor, sea: number) {
-  const path = [[7,-9,1.65],[7.5,-7,1.12],[8,-4,.63],[8.5,0,.18],[8,3,.12],[6.5,6,.07],[4,9,-.22],[2,12,sea]]
+  // Follow the back wall. Even the broadest travertine lip stays on the shelf.
+  const path = [[6,-12,1.22],[8.4,-10.65,.86],[10.5,-8.63,.57],[12.1,-6,.28],[13.2,-3,.22],[13.35,-1,.1],[12.65,.1,.07],[12.03,.4,sea]]
   const points = path.map(([x,z,height],i)=>v(x,i===path.length-1 ? sea : max(height,ground(x,z)+.077),z))
   // Reserve headroom over both banks as well as the centre of the sheet.
   // Coarse heightfield diagonals can put the highest point between pools.

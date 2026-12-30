@@ -60,8 +60,9 @@ it('anchors climbers to actual plants and cave rock and makes every band searcha
     if (c.host) expect(c.host.tiers[0].mesh.geometry.userData.perches).toContain(c.perch)
     else expect(sites.some(s => s.wall === c.perch)).toBe(true)
   }
-  expect(sites.some(s => s.kind === 'cave' && s.wall)).toBe(true)
-  const site = sites.find(s => s.wall)!
+  // Without a cavern renderer only outdoor bands can be visited.
+  expect(sites.every(s => s.kind === 'reef')).toBe(true)
+  const site = drain(circleSteps(sampler,()=>0,[],[],[])).find(s=>s.tidal)!
   const wall = site.wall!, c = wall.cave
   const out = wall.normal.clone()
   const rock = new T.Mesh(new T.PlaneGeometry(10, 10), new T.MeshBasicMaterial({ side: T.DoubleSide }))
@@ -133,7 +134,7 @@ it('anchors climbers to actual plants and cave rock and makes every band searcha
   expect(scene.children).toHaveLength(0)
 })
 
-it('keeps moss pools in shaded caves at noon and leaves none on the sunny bank', () => {
+it('keeps outdoor moss pools on the night side of the bank', () => {
   const scene = new T.Scene(), before = skyAccessLight.night
   const grove = createGrove(scene,terrain('swamp'),()=>0,[])!
   const g = grove.geckos, site = g.sites.find(s=>s.kind==='reef')!, shade = g.batch.groundMesh!
@@ -154,9 +155,7 @@ it('keeps moss pools in shaded caves at noon and leaves none on the sunny bank',
     skyAccessLight.night = 0
     g.update(.016,site,true)
     expect(shade.count).toBe(day)
-    const cave = g.sites.find(s=>s.kind==='cave')!
-    g.update(.016,cave,true)
-    expect(shade.count).toBeGreaterThan(day)
+    expect(g.sites.some(s=>s.kind==='cave')).toBe(false)
   } finally { skyAccessLight.night = before; grove.dispose() }
 })
 
