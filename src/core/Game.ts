@@ -1,7 +1,7 @@
 import { lodRings, lodWarmers } from '../world/lod/lodWarm'
 import { CoveredPipelines } from './coveredPipelines'
 import type { FarGroup } from './farGroup'
-import { LateShaderList, residentReach, type Reach } from './lateShaderList'
+import { LateShaderList, residentReach, SHADER_LANES, type Reach } from './lateShaderList'
 import { gearAsked, gearAtWork, gearWearing, isLateGear, type GearPiece } from './lateGear'
 import { isLateVehiclePart, lateVehiclePartOwners, vehiclePartsAsked, vehiclesSeen, wantVehicle } from './lateVehicleParts'
 import { droppedShaders, noteUnseen, noteUnseenMesh, unseenShaders, wearsSame, type UnseenShader } from './unseenShaders'
@@ -1327,7 +1327,11 @@ export class Game {
       }
       return this.warmHiddenMeshes(meshes, ready)
     })
-    for (const mesh of [...this.distantMeshes.keys()]) {
+    // Use spare covered turns for wildlife graphs first. The pipeline
+    // requests themselves wait for the reveal.
+    const pending = [...this.distantMeshes.keys()]
+    pending.sort((a, b) => Number(!!this.reaches.get(b)?.resident) - Number(!!this.reaches.get(a)?.resident))
+    for (const mesh of pending) {
       if (!this.distantMeshes.has(mesh)) continue // Asked for with one before it: no turn is spent on it.
       if (!batch.answered) await turn()
       if (batch.answered) return
@@ -1386,6 +1390,13 @@ export class Game {
     return this.ownSpeed() > FAST_LANDING
   }
   private nextDistantMesh(sinceDraw: number): THREE.Mesh | undefined {
+    // Check every waiting mesh on the first draw. The lens may already
+    // have widened by the time the next shader lane becomes available.
+    let approaching: THREE.Mesh | undefined
+    if (this.distantMeshes?.size) for (const mesh of this.distantMeshes.keys()) {
+      const reach = this.reaches.get(mesh)
+      if (reach?.resident && reach() === 0) approaching ??= mesh
+    }
     // The first draw can include the entire time spent behind the cover.
     if (this.distantVisibleMs == null) {
       this.distantVisibleMs = 0
@@ -1398,12 +1409,7 @@ export class Game {
     } else if (this.distantVisibleMs < SETTLED_AT_LAST) this.distantVisibleMs += sinceDraw
     // The covered batch can finish before every graph reaches the late list.
     // Give approaching wildlife the same turn here, one graph per draw.
-    if (this.distantMeshes?.size && !this.distantGoing && !this.lateList.building) {
-      for (const mesh of this.distantMeshes.keys()) {
-        const reach = this.reaches.get(mesh)
-        if (reach?.resident && reach() === 0) return mesh
-      }
-    }
+    if (approaching && this.distantGoing + this.lateList.active < SHADER_LANES) return approaching
     if (this.quietLanding) return
     // One at a time: not beside another, and after what the entry left for later that stands nearer or that somebody waits for.
     if (this.lateShaders && (this.lateList.ahead || this.distantGoing)) return

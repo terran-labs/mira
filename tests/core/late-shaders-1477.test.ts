@@ -63,6 +63,20 @@ function entry() {
   return { game, batch, built, ground, hidden, shown, settle, run: (turn: () => Promise<void>, far?: Mesh[]) => game.askLateShaders(batch, turn, far) as Promise<void> }
 }
 
+it('keeps the rest of a nearby family first when covered discovery ran out of time', () => {
+  const e = entry()
+  let distance = 55
+  e.game.distantGoing = 0
+  for (const mesh of e.hidden.slice(1)) e.game.reaches.set(mesh, residentReach(() => distance, () => true))
+  expect(e.game.nextDistantMesh(16)).toBeUndefined()
+  distance = 100
+  for (const mesh of e.hidden.slice(1)) {
+    expect(e.game.nextDistantMesh(16)).toBe(mesh)
+    e.game.distantMeshes.delete(mesh)
+  }
+  expect(e.game.nextDistantMesh(16)).toBeUndefined()
+})
+
 it('builds every late graph while the entry still waits for others, one a turn, and asks for no more shaders than the phone builds at a time (#1477)', async () => {
   const e = entry(), perTurn: number[] = [], before = unseenShaders.length
   await e.run(async () => { perTurn.push(e.built.size) })

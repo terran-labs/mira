@@ -1,9 +1,8 @@
 import { FarGroup } from '../../../core/farGroup'
-import { faunaRange } from '../../../../shared/faunaParams'
 import { buildResident, nearArrival } from '../residentBuild'
 import * as THREE from 'three/webgpu'
 import { positionWorld, uniform } from 'three/tsl'
-import { tropicWhaleLength } from '../../../../shared/faunaParams'
+import { faunaRange, tropicWhaleLength } from '../../../../shared/faunaParams'
 import { nearestImage, wrapCoord, wrapDistance } from '../../../../shared/wrap'
 import type { Game } from '../../../core/Game'
 import { drain, LateJob, orTakenBack, type SliceStep } from '../../../core/sliced'
@@ -374,7 +373,9 @@ export function* greatWhales(stage: SeaStage, plan: TropicSeaPlan): Generator<Sl
     { inSight: () => nearArrival(stage.game, away, sight()), sight })
   return {
     update({ t, dt, view, vehicles }, current) {
-      family.update(current.sea, t, dt, eye.set(view.x, view.y, view.z), view.reach, vehicles)
+      eye.set(view.x, view.y, view.z)
+      far.mayDraw(eye)
+      family.update(current.sea, t, dt, eye, view.reach, vehicles)
     },
     visit: visit => family.wildlife(visit),
     whereabouts: (animal, t, current) => family.whereabouts(animal, t, current.sea),

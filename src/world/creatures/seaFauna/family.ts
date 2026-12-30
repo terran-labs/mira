@@ -1,4 +1,3 @@
-import { FarGroup } from '../../../core/farGroup'
 /**
  * Sea families (issue #863): what every one of them does the same way.
  *
@@ -11,6 +10,7 @@ import { FarGroup } from '../../../core/farGroup'
  * or a redraw comes with no time passing (Ultra Shot, #796). `dt` is 0 on such a frame, and
  * anything a client eases on its own must not move then.
  */
+import { FarGroup } from '../../../core/farGroup'
 import { buildResident, nearArrival } from '../residentBuild'
 import * as THREE from 'three/webgpu'
 import { retire } from '../../../core/retire'
@@ -406,6 +406,7 @@ function* mount<P extends SeaPlan>(
     if (!coats.done && game.worldInView) {
       buildResident(coats, game, untilCoat, eye.x || eye.y || eye.z ? eye : undefined, 0)
     }
+    far.mayDraw(eye)
     fields.settle()
     const initialized = Number.isFinite(shown)
     const rawDt = seconds - last
