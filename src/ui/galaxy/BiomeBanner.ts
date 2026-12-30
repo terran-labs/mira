@@ -290,7 +290,7 @@ export class BiomeBanner {
       if (document.hidden) {
         this.clearInput()
         this.cancelAvailability()
-      } else if (this.open && this.mode === 'directory' && !this.request) {
+      } else if (this.open && this.mode !== 'destination' && !this.request) {
         if (!this.extended) void this.load(null)
         else {
           void this.refreshAvailability()
@@ -315,7 +315,7 @@ export class BiomeBanner {
   }
 
   get open(): boolean { return !this.element.hidden }
-  get isDirectory(): boolean { return this.mode === 'directory' }
+  get isDirectory(): boolean { return this.mode !== 'destination' }
   get destinationId(): string | undefined { return this.mode === 'destination' ? this.destination?.id : undefined }
   get selectedRecipe(): RecipeId | undefined { return this.recipe }
 
@@ -365,7 +365,7 @@ export class BiomeBanner {
 
   private revealOpen(first: boolean, holdReveal?: (release: () => void) => boolean): void {
     this.element.hidden = false
-    this.element.classList.add('is-shown')
+    this.element.classList?.add('is-shown')
     this.scrollBody.scrollTop = 0
     this.facts.parentElement!.scrollTop = 0
     if (!this.reducedMotion.matches) {
@@ -392,14 +392,18 @@ export class BiomeBanner {
     this.retirePane()
     this.mode = 'directory'
     this.destination = undefined
-    this.element.classList.remove('is-destination')
-    this.destinationEnter.hidden = true
-    this.destinationEnter.classList.remove('pc-enter')
-    this.destinationNote.hidden = true
-    this.destinationNote.textContent = ''
-    this.meet.classList.add('pc-enter')
-    this.village.classList.add('pc-enter')
-    this.newWorld.classList.add('pc-enter')
+    this.element.classList?.remove('is-destination')
+    if (this.destinationEnter) {
+      this.destinationEnter.hidden = true
+      this.destinationEnter.classList?.remove('pc-enter')
+    }
+    if (this.destinationNote) {
+      this.destinationNote.hidden = true
+      this.destinationNote.textContent = ''
+    }
+    this.meet.classList?.add('pc-enter')
+    this.village.classList?.add('pc-enter')
+    this.newWorld.classList?.add('pc-enter')
     this.newWorld.hidden = false
     this.suggestion.textContent = suggestedName ?? ''
     this.resetDirectory()
@@ -599,16 +603,21 @@ export class BiomeBanner {
     if (!this.open) return
     const opener = this.opener
     this.element.hidden = true
-    this.element.classList.remove('is-shown', 'is-destination')
+    this.element.classList?.remove('is-shown')
+    this.element.classList?.remove('is-destination')
     this.clearFade()
     this.mode = 'directory'
     this.destination = undefined
     this.recipe = undefined
     this.opener = undefined
-    this.destinationEnter.hidden = true
-    this.destinationEnter.classList.remove('pc-enter')
-    this.destinationNote.hidden = true
-    this.destinationNote.textContent = ''
+    if (this.destinationEnter) {
+      this.destinationEnter.hidden = true
+      this.destinationEnter.classList?.remove('pc-enter')
+    }
+    if (this.destinationNote) {
+      this.destinationNote.hidden = true
+      this.destinationNote.textContent = ''
+    }
     this.resetDirectory()
     this.options.close()
     if (restoreFocus && opener?.isConnected && !opener.closest('[hidden], [inert]')) opener.focus({ preventScroll: true })
@@ -803,7 +812,7 @@ export class BiomeBanner {
   }
 
   private render(): void {
-    if (this.mode !== 'directory') return
+    if (this.mode === 'destination') return
     this.nameMeet()
     const active = document.activeElement
     const focused = active instanceof HTMLButtonElement && this.list.contains(active) ? active : undefined
