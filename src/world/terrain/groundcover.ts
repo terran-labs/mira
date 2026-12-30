@@ -3582,6 +3582,12 @@ export class GroundCover implements System {
     return this.gpuGrass?.stats ?? null
   }
 
+  /** Diagnostic-only GPU readback of live indirect tile & instance counts (never called during play). */
+  readbackGpuGrassCounts(): Promise<{ activeTiles: number; nearInstances: number; farInstances: number } | null> {
+    if (!this.gpuGrass) return Promise.resolve(null)
+    return this.gpuGrass.readbackIndirectCounts(this.rendererOf?.() as Parameters<GpuGrassCompute['readbackIndirectCounts']>[0])
+  }
+
   private wantsGpuGrass(density = this.budget.density): boolean {
     return density >= GPU_GRASS_MIN_DENSITY && gpuGrassSupported(this.rendererOf?.())
   }

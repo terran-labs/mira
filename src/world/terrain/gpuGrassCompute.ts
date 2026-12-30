@@ -202,12 +202,15 @@ export function bakeGpuGrassWorldField(
   const roadDist = data.roadDist
   const volcanic = data.volcanic
 
-  for (let iz = 0; iz < res; iz++) {
+  // Evaluate expensive world exclusion masks on a 2x stride when res > 257 (~66k vs ~263k samples,
+  // 4x faster world build) while keeping exact 513x513 terrain heights, roadDist, and volcanic channels.
+  const allowStep = res > 257 ? 2 : 1
+  for (let iz = 0; iz < res; iz += allowStep) {
     const sz = Math.min(srcRes - 1, iz * stride)
     const wz = iz * cell - half
     const srcRow = sz * srcRes
     const dstRow = iz * res
-    for (let ix = 0; ix < res; ix++) {
+    for (let ix = 0; ix < res; ix += allowStep) {
       const sx = Math.min(srcRes - 1, ix * stride)
       const si = srcRow + sx
       const di = dstRow + ix
@@ -215,8 +218,38 @@ export function bakeGpuGrassWorldField(
       const y = heights[si]
       const rd = roadDist[si]
       const allow = Math.max(0, Math.min(1, maskSampler.allowAt(wx, wz, y, rd)))
-      const allowU8 = Math.round(allow * 255) & 0xff
-      allowBytes[di] = allowU8
+      allowBytes[di] = Math.round(allow * 255) & 0xff
+    }
+  }
+  if (allowStep === 2) {
+    // Fill odd columns on even rows, then odd rows; conservative zero if any neighbor is hard-excluded (0).
+    for (let iz = 0; iz < res; iz += 2) {
+      const row = iz * res
+      for (let ix = 1; ix < res - 1; ix += 2) {
+        const a = allowBytes[row + ix - 1], b = allowBytes[row + ix + 1]
+        allowBytes[row + ix] = a === 0 || b === 0 ? 0 : (a + b) >> 1
+      }
+    }
+    for (let iz = 1; iz < res - 1; iz += 2) {
+      const r0 = (iz - 1) * res, r1 = iz * res, r2 = (iz + 1) * res
+      for (let ix = 0; ix < res; ix++) {
+        const a = allowBytes[r0 + ix], b = allowBytes[r2 + ix]
+        allowBytes[r1 + ix] = a === 0 || b === 0 ? 0 : (a + b) >> 1
+      }
+    }
+  }
+
+  for (let iz = 0; iz < res; iz++) {
+    const sz = Math.min(srcRes - 1, iz * stride)
+    const srcRow = sz * srcRes
+    const dstRow = iz * res
+    for (let ix = 0; ix < res; ix++) {
+      const sx = Math.min(srcRes - 1, ix * stride)
+      const si = srcRow + sx
+      const di = dstRow + ix
+      const y = heights[si]
+      const rd = roadDist[si]
+      const allowU8 = allowBytes[di]
       const roadU16 = Math.round(Math.max(0, Math.min(MAX_ROAD_ENCODE, rd)) * ROAD_SCALE_MULT) & 0xffff
       const volcU8 = Math.round(Math.max(0, Math.min(1, volcanic[si] ?? 0)) * 255) & 0xff
       f32View[0] = y
@@ -917,6 +950,23 @@ export class GpuGrassCompute {
     const cz = Math.round(dz / this.spacing)
     if (Number.isFinite(this.lastCoverLowX)) this.lastCoverLowX += cx
     if (Number.isFinite(this.lastCoverLowZ)) this.lastCoverLowZ += cz
+  }
+
+  /** Diagnostic-only async GPU readback of live indirect tile & instance counts (never called during play). */
+  async readbackIndirectCounts(
+    renderer: ComputeRendererLike & { getArrayBufferAsync?: (attr: THREE.BufferAttribute) => Promise<ArrayBuffer> } | null | undefined,
+  ): Promise<{ activeTiles: number; nearInstances: number; farInstances: number } | null> {
+    if (this.disposed || !renderer?.getArrayBufferAsync) return null
+    const [dBuf, nBuf, fBuf] = await Promise.all([
+      renderer.getArrayBufferAsync(this.dispatchIndirectAttr),
+      renderer.getArrayBufferAsync(this.drawIndirectNearAttr),
+      renderer.getArrayBufferAsync(this.drawIndirectFarAttr),
+    ])
+    return {
+      activeTiles: new Uint32Array(dBuf)[0] ?? 0,
+      nearInstances: new Uint32Array(nBuf)[1] ?? 0,
+      farInstances: this.hasFar ? (new Uint32Array(fBuf)[1] ?? 0) : 0,
+    }
   }
 
   get stats(): GpuGrassStats {
