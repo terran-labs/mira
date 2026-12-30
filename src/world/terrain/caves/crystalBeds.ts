@@ -82,15 +82,16 @@ export function raiseCrystalBeds(rock: THREE.BufferGeometry, finds: readonly Cav
           pos.setXYZ(next, pos.getX(next) + rise * up.x, pos.getY(next) + rise * up.y, pos.getZ(next) + rise * up.z)
           n.fromBufferAttribute(normal, next).addScaledVector(d, 0.42).normalize()
           normal.setXYZ(next, n.x, n.y, n.z)
-          // Existing wet mineral channel. Ice transmits more sky at the crest.
-          data.setX(next, -0.24)
+          // A raised shoulder catches more of the wall's light. Leave the
+          // outer cut untouched, including its skin, grain and cave fill.
+          data.setY(next, THREE.MathUtils.lerp(data.getY(next), 1, 0.24 + 0.06 * lobe))
         }
         next++
       }
     }
     const h = f.size * 0.16
     pos.setXYZ(root, f.x + h * up.x, f.y + h * up.y, f.z + h * up.z)
-    data.setX(root, -0.55)
+    data.setY(root, THREE.MathUtils.lerp(data.getY(root), 1, 0.56))
     for (let i = 0; i < faces.length; i += 3) {
       const face = faces[i], a = faces[i + 1], b = faces[i + 2]
       let u = cuts.get(a)!, v = cuts.get(b)!

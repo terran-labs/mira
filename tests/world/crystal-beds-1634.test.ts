@@ -38,7 +38,10 @@ it.each([6, 11])('welds a crystal bed to all %i wall faces without moving collis
   }
   expect([...edges.values()].filter(v => v === 1)).toHaveLength(count)
   expect(Math.max(...edges.values())).toBe(2)
-  for (let i = 0; i < p.count; i++) expect(rock.getAttribute('caveFill').getX(i)).toBe(fill[0])
+  for (let i = 0; i < p.count; i++) {
+    expect(rock.getAttribute('caveFill').getX(i)).toBe(fill[0])
+    expect(rock.getAttribute('cavernData').getX(i)).toBeGreaterThanOrEqual(0)
+  }
   for (const lod of [0, 1] as const) {
     const prism = buildFindGeometry([cluster], lod)
     // No opaque stone disc from the mineral draw competing with the wall.
