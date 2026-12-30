@@ -339,7 +339,7 @@ export class VehicleShade implements System {
     }
     // A convex patch rises above the wheel plane between contacts. Use
     // the six rim offsets to lift just the body, leaving the tyres planted.
-    const sheet = contact ? base + Math.min(.13, crown * .60) : base
+    const sheet = contact ? base + Math.min(.13, crown) : base
     p.setXYZ(start, x, sheet, z)
     const body = ball ? dark * .65 : dark
     c.setW(start, body)
