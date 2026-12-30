@@ -113,6 +113,10 @@ function makeWaterEffectsHarness(opts?: {
       game.frames++
       waterFx.renderUpdate(dt)
       waterFx.prepareWorldDraw()
+      // Simulate Three.js invoking onBeforeRender on visible spray batches during the frame draw so Spray.pack() settles.
+      for (const m of waterFx.spray.meshes) {
+        if (m.visible) m.onBeforeRender(renderer as never, scene, camera, m.geometry, m.material as never, null as never)
+      }
     },
   }
 }
