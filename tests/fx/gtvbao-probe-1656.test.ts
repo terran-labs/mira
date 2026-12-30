@@ -284,8 +284,10 @@ describe('PreparedGTVBAONode #667 suppression and disposal lifecycle (#1656)', (
       expect(wgslReservedKeywordErrors(wgslGtvbao)).toEqual([])
       expect(wgslGtvbao).toMatch(/>\s*0\.001/)
       expect(wgslGtvbao).toMatch(/=\s*1\.0\s*;/)
-      expect(wgslGtvbao).toMatch(/textureSampleLevel\s*\(/)
-      expect(wgslGtvbao).not.toMatch(/textureSample\s*\(/)
+      // Every texture read inside the `scale > 0.001` branch must use textureSampleLevel (Dawn uniformity).
+      const guardBody = wgslGtvbao.slice(wgslGtvbao.indexOf('0.001'))
+      expect(guardBody).toMatch(/textureSampleLevel\s*\(/)
+      expect(guardBody).not.toMatch(/textureSample\s*\(/)
 
       const glslGtvbao = compileFilteredAlpha(ultraGtvbao.giTex!, GLSLNodeBuilder, true)
       expect(glslGtvbao).toMatch(/>\s*0\.001/)
