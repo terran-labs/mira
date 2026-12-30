@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Room, type Peer } from '../../server/room'
 import { params } from '../../shared/params'
 import { PROTOCOL_VERSION, type ServerMessage } from '../../shared/protocol'
+import { Shell } from '../../src/ui/Shell'
 import { applyRoomWorld } from '../../src/net/params'
 import { LandingHour, linkNamesHour, openingHour } from '../../src/world/landingHour'
 import { applyPlanet, applyWorldLink, encodeWorld, freshAlpineSettings } from '../../src/world/planets'
@@ -47,6 +48,39 @@ describe('the opening hour of a new world', () => {
       const wanted = openingHour(), { hour } = visit(x)
       hour.begin()
       expect(apart(local(x), wanted), `${id} landing at ${x}`).toBeLessThan(0.05)
+    }
+  })
+
+  it.each(lobbyOrbitPlanets().map(p => p.id))('opens %s in its own light on a lobby tap and a private switch', id => {
+    vi.stubGlobal('window', {})
+    vi.stubGlobal('matchMedia', () => ({ matches: false }))
+    try {
+      for (const started of [false, true]) {
+        applyPlanet(id === 'ice' ? 'desert' : 'ice', 45)
+        const { hour } = visit(730)
+        const shell = Object.assign(Object.create(Shell.prototype), {
+          started, menuVisible: true, roomInput: { value: 'solo' }, sessionNet: () => undefined,
+          galaxyWorlds: [{ id, seed: 2345 }], galaxy: { live: true, solarHour: () => 1 },
+          stopAttract() {}, unlockAudio() {}, requestEntryCursor() {}, syncWorldBiome() {}, begin() {},
+          descent: (_id: string, covered: () => void) => covered(),
+          onPlay: () => hour.begin(), onNewWorld: () => hour.begin(),
+        })
+        shell.tapWorld(id)
+        expect(apart(local(730), openingHour())).toBeLessThan(0.05)
+      }
+    } finally { vi.unstubAllGlobals() }
+  })
+
+  it('keeps the chosen clock even when a save or a link happens to name the recipe hour', () => {
+    applyPlanet('ice', 5)
+    for (const [saved, animal, search] of [
+      [true, false, ''], [false, true, 'meet=yeti'], [false, false, 'world=ice.5~sun.timeOfDay=16'], [false, false, 'time=16'],
+    ] as const) {
+      const { hour } = visit(800)
+      const previous = local(800)
+      hour.begin({ saved, animal, query: new URLSearchParams(search) })
+      expect(hour.lift()).toBe(false)
+      expect(local(800)).toBe(previous)
     }
   })
 

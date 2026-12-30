@@ -234,7 +234,7 @@ it('takes gesture-only input immediately and joins from the lobby form once the 
   vi.stubGlobal('matchMedia', () => ({ matches: false }))
   Object.assign(shell, { menuVisible: true, stopAttract: vi.fn(), requestEntryCursor: vi.fn(), unlockAudio: vi.fn(),
     begin: vi.fn(), onPlay: vi.fn(), descent: vi.fn() })
-  shell.play(true, false, 13, 'desert')
+  shell.play(true, false, 'desert')
   expect(shell.requestEntryCursor).toHaveBeenCalledOnce()
   expect(shell.unlockAudio).toHaveBeenCalledOnce()
   expect(shell.begin).not.toHaveBeenCalled()
@@ -243,7 +243,7 @@ it('takes gesture-only input immediately and joins from the lobby form once the 
   expect(destination).toBe('desert')
   covered()
   expect(shell.begin).toHaveBeenCalledOnce()
-  expect(shell.onPlay).toHaveBeenCalledWith({ timeOfDay: 13, automatic: false })
+  expect(shell.onPlay).toHaveBeenCalledWith({ automatic: false })
 })
 
 it('uses the covered entry when returning after Exit World', () => {
@@ -343,7 +343,7 @@ it.each([false, true])('keeps deferred direct entry muted and only cues a manual
   const sessionNet = vi.fn(() => ({ connected: true, arrivalPlacementPending: false, joinStatus: '' }))
   Object.assign(shell, {
     menuVisible: true, closeMenu: () => { shell.menuVisible = false },
-    stopAttract: vi.fn(), unlockAudio: vi.fn(), requestEntryCursor: vi.fn(), lobbySolarHour: () => 13,
+    stopAttract: vi.fn(), unlockAudio: vi.fn(), requestEntryCursor: vi.fn(),
     begin: () => { shell.started = true }, sessionNet,
     onPlay: () => {
       expect(holds).toBe(2)
@@ -353,7 +353,7 @@ it.each([false, true])('keeps deferred direct entry muted and only cues a manual
     onWorldArrival: vi.fn(() => expect.soft(holds).toBe(0)),
   })
   const releasePending = shell.audio.holdLoadingAudio()
-  shell.resumeDeferredEntry(() => shell.play(false, automatic, undefined, 'desert'), releasePending)
+  shell.resumeDeferredEntry(() => shell.play(false, automatic, 'desert'), releasePending)
   expect(holds).toBe(1)
   expect(shell.game.holdDraws).toBe(true)
   await vi.runAllTimersAsync()
