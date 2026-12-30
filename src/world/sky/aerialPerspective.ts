@@ -335,14 +335,16 @@ fn aerialLightF16(
   let eA = f16(pts.x);
   let eB = f16(pts.y);
   let e0 = f16(grade.w);
-  let eA2 = eA * eA; let mA = eA2 * eA2;
-  let eB2 = eB * eB; let mB = eB2 * eB2;
-  let e02 = e0 * e0; let m0 = e02 * e02;
+  let density = vec3<f16>(eA, eB, e0);
+  let squared = density * density;
+  let mie = squared * squared;
+  let mA = mie.x; let mB = mie.y; let m0 = mie.z;
   let unitR = f16(min(pts.z * shape.z, 512.0));
   let unitM = unitR * ${ MIE_PER_RAYLEIGH.toFixed(1) }h;
+  let sumR = eA + eB;
   let cAR = unitR * ${ (AERIAL_GAUSS_A * 0.5).toFixed(7) }h * (e0 + eA);
-  let cBR = cAR + unitR * ${ (GAUSS_GAP * 0.5).toFixed(7) }h * (eA + eB);
-  let totR = unitR * 0.5h * (eA + eB);
+  let cBR = cAR + unitR * ${ (GAUSS_GAP * 0.5).toFixed(7) }h * sumR;
+  let totR = unitR * 0.5h * sumR;
   let cAM = unitM * ${ (AERIAL_GAUSS_A * 0.5).toFixed(7) }h * (m0 + mA);
   let cBM = cAM + unitM * ${ (GAUSS_GAP * 0.5).toFixed(7) }h * (mA + mB);
   let c = f16(cosTheta) * 0.5h + 0.5h;
@@ -355,10 +357,9 @@ fn aerialLightF16(
   let tM = vec3<f16>(tauM);
   let srcR = tR * (rPhase * unitR * 0.5h);
   let srcM = tM * (mPhase * unitM * 0.5h);
-  let sunX = f16(sun.x);
-  let sunY = f16(sun.y);
-  let atA = (srcR * eA + srcM * mA) * exp(max(-(tR * (cAR + sunX * eA) + tM * (cAM + sunY * mA)), vec3<f16>(-20.0h)));
-  let atB = (srcR * eB + srcM * mB) * exp(max(-(tR * (cBR + sunX * eB) + tM * (cBM + sunY * mB)), vec3<f16>(-20.0h)));
+  let sunXY = vec2<f16>(sun.xy);
+  let atA = aerialPointF16(srcR, srcM, tR, tM, vec2<f16>(cAR, cAM), sunXY, vec2<f16>(eA, mA));
+  let atB = aerialPointF16(srcR, srcM, tR, tM, vec2<f16>(cBR, cBM), sunXY, vec2<f16>(eB, mB));
   let raw = max(atA + atB, vec3<f16>(0.0h));
   let deepIn = totR * f16(grade.y);
   let scattered = raw * sqrt(raw) * f16(sun.w) * (vec3<f16>(1.0h) + vec3<f16>(warm) * min(deepIn * ${ (1 / ATMO_DUSK_COLUMN).toFixed(6) }h, 1.0h));
@@ -366,6 +367,12 @@ fn aerialLightF16(
   let grey = dot(scattered, vec3<f16>(0.2126h, 0.7152h, 0.0722h));
   let graded = (scattered + (vec3<f16>(grey) - scattered) * (f16(grade.x) * deep)) * (deep * ${ (ATMO_DEEP_GAIN - 1).toFixed(4) }h + 1.0h);
   return vec3<f32>((graded + vec3<f16>(ambient) * (vec3<f16>(1.0h) - vec3<f16>(through))) * f16(place));
+}
+
+fn aerialPointF16(srcR : vec3<f16>, srcM : vec3<f16>, tR : vec3<f16>, tM : vec3<f16>,
+                  column : vec2<f16>, sunXY : vec2<f16>, density : vec2<f16>) -> vec3<f16> {
+  let depth = column + sunXY * density;
+  return (srcR * density.x + srcM * density.y) * exp(max(-(tR * depth.x + tM * depth.y), vec3<f16>(-20.0h)));
 }
 `)
 

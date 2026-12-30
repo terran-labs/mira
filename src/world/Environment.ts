@@ -280,6 +280,17 @@ const VOGEL_RADII = array([
   float(Math.sqrt(0.1)), float(Math.sqrt(0.3)), float(Math.sqrt(0.5)),
   float(Math.sqrt(0.7)), float(Math.sqrt(0.9)),
 ]).toConst() as N
+// Each cascade supplies its own offset and radius, but the disk and
+// successive rotations are identical. Keep both filter backends in step.
+const vogelStart = Fn(([pixel]: [N]) => {
+  const phi = interleavedGradientNoise(pixel).mul(6.28318530718).toVar()
+  return vec2(cos(phi), sin(phi))
+}, { pixel: 'vec2', return: 'vec2' })
+const vogelNext = Fn(([dir]: [N]) => vec2(
+  dir.x.mul(VOGEL_COS_STEP).sub(dir.y.mul(VOGEL_SIN_STEP)),
+  dir.x.mul(VOGEL_SIN_STEP).add(dir.y.mul(VOGEL_COS_STEP)),
+), { dir: 'vec2', return: 'vec2' })
+
 const shadowFilterUniforms = new WeakMap<THREE.LightShadow, {
   mapSize: N
   radius: N
@@ -310,7 +321,7 @@ const loopedPcfShadowFilter = Fn(({ depthTexture, shadowCoord, shadow, depthLaye
     }
     shadowFilterUniforms.set(shadow, u)
   }
-  const phi = interleavedGradientNoise(screenCoordinate.xy.add(u.ditherOffset)).mul(6.28318530718).toVar()
+  const start = vogelStart(screenCoordinate.xy.add(u.ditherOffset))
   const sum = float(0).toVar()
   const isArray = Boolean((depthTexture as unknown as { isArrayTexture?: boolean }).isArrayTexture)
   const hasCompare = builder?.renderer?.hasCompatibility?.('depthTextureCompare') !== false
@@ -319,7 +330,7 @@ const loopedPcfShadowFilter = Fn(({ depthTexture, shadowCoord, shadow, depthLaye
     const mapSize = u.mapSize.toVar()
     const maxTexel = mapSize.sub(1).toVar()
     const baseTexel = shadowCoord.xy.mul(mapSize).toVar()
-    const dir = vec2(cos(phi), sin(phi)).mul(u.radius).toVar()
+    const dir = start.mul(u.radius).toVar()
     const cmpFn = depthTexture.compareFunction
     const greater = cmpFn === THREE.GreaterCompare || cmpFn === THREE.GreaterEqualCompare
     Loop(5, ({ i }) => {
@@ -327,12 +338,10 @@ const loopedPcfShadowFilter = Fn(({ depthTexture, shadowCoord, shadow, depthLaye
       const texel = clamp(floor(baseTexel.add(dir.mul(r))), vec2(0), maxTexel)
       const sampled = textureLoad(depthTexture, ivec2(texel)).r
       sum.addAssign(greater ? step(sampled, shadowCoord.z) : step(shadowCoord.z, sampled))
-      const nx = dir.x.mul(VOGEL_COS_STEP).sub(dir.y.mul(VOGEL_SIN_STEP))
-      const ny = dir.x.mul(VOGEL_SIN_STEP).add(dir.y.mul(VOGEL_COS_STEP))
-      dir.assign(vec2(nx, ny))
+      dir.assign(vogelNext(dir))
     })
   } else {
-    const dir = vec2(cos(phi), sin(phi)).toVar()
+    const dir = start.toVar()
     const radiusScaled = u.radiusScaled.toVar()
     Loop(5, ({ i }) => {
       const r = VOGEL_RADII.element(i)
@@ -340,9 +349,7 @@ const loopedPcfShadowFilter = Fn(({ depthTexture, shadowCoord, shadow, depthLaye
       let depthSample: N = texture(depthTexture, sampleUv)
       if (isArray) depthSample = depthSample.depth(depthLayer)
       sum.addAssign(depthSample.compare(shadowCoord.z))
-      const nx = dir.x.mul(VOGEL_COS_STEP).sub(dir.y.mul(VOGEL_SIN_STEP))
-      const ny = dir.x.mul(VOGEL_SIN_STEP).add(dir.y.mul(VOGEL_COS_STEP))
-      dir.assign(vec2(nx, ny))
+      dir.assign(vogelNext(dir))
     })
   }
   return sum.mul(1 / 5)

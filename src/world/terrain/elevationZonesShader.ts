@@ -107,8 +107,9 @@ export function zoneSnow(p: GroundNode, normal: GroundNode, summit: GroundNode, 
       const hollow = max(cav, float(0))
       const crest = max(cav.negate(), float(0))
       // Windward: the face the prevailing wind blows onto. Lee: the face it blows away from.
-      const windward = max(float(0), up.x.mul(-ZONE_WIND[0]).add(up.z.mul(-ZONE_WIND[1]))).toVar()
-      const lee = max(float(0), up.x.mul(ZONE_WIND[0]).add(up.z.mul(ZONE_WIND[1])))
+      const along = up.x.mul(ZONE_WIND[0]).add(up.z.mul(ZONE_WIND[1])).toVar()
+      const windward = max(float(0), along.negate()).toVar()
+      const lee = max(float(0), along)
       const scour = min(float(1), crest.mul(1.6).add(windward.mul(smoothstep(0.06, 0.3, slope)).mul(0.7)))
         .mul(float(scourAmount)).mul(smoothstep(0.35, 0.75, float(broad).mul(0.5).add(float(mid).mul(0.3)).add(0.55))).toVar()
       // The line, shifted by aspect, shelter, lee drifting, and noise.
@@ -117,7 +118,8 @@ export function zoneSnow(p: GroundNode, normal: GroundNode, summit: GroundNode, 
       const band = smoothstep(float(line).sub(soft), float(line).add(soft), shifted).toVar()
       // Holding: full on gentle ground and ledges, thinning on steeper faces, none on cliffs. Hollows hold steeper.
       const holdLimit = float(hold).add(hollow.mul(0.12)).toVar()
-      const held = float(1).sub(smoothstep(holdLimit.mul(0.7), holdLimit.add(0.12), slope)).toVar()
+      const startHold = holdLimit.mul(0.7).toVar()
+      const held = float(1).sub(smoothstep(startHold, holdLimit.add(0.12), slope)).toVar()
       // Soft drift edges broken by fine noise; full cover deep inside the band.
       const raw = band.mul(held).sub(scour.mul(0.85)).toVar()
       // Wind-shaped margins: drift lines stretched across the prevailing wind scallop the edge every ten to thirty
@@ -131,7 +133,7 @@ export function zoneSnow(p: GroundNode, normal: GroundNode, summit: GroundNode, 
       // wider where the lip is wider, on faces too steep for full cover but short of sheer. Inside the snow band only,
       // thinned by scour. The sheet joints carry no snow: their contours close into loops on rounded faces and read
       // as chalk scribbles. A shelf under about five pixels tall fades out: thinner, the wandering lip reads as a scrawl.
-      const face = smoothstep(holdLimit.mul(0.7), holdLimit.add(0.08), slope).mul(float(1).sub(smoothstep(0.74, 0.9, slope))).toVar()
+      const face = smoothstep(startHold, holdLimit.add(0.08), slope).mul(float(1).sub(smoothstep(0.74, 0.9, slope))).toVar()
       const ledge = float(0).toVar()
       If(face.mul(band).mul(float(ledges)).greaterThan(0.01), () => {
         // graniteLedge: t runs from 0 at a band's foot to 1 at its lip, the lip a share of the band.
@@ -153,9 +155,9 @@ export function zoneSnow(p: GroundNode, normal: GroundNode, summit: GroundNode, 
       // height, only on faces the cover cannot hold, inside the band, thinned by scour. Like the ledges it is not
       // driveable cover, so snowCover.ts (the gentle cover's CPU mirror) is unchanged.
       const runnel = float(0).toVar()
-      const steepish = smoothstep(holdLimit.mul(0.7), holdLimit.add(0.06), slope).mul(float(1).sub(smoothstep(0.6, 0.82, slope))).toVar()
+      const steepish = smoothstep(startHold, holdLimit.add(0.06), slope).mul(float(1).sub(smoothstep(0.6, 0.82, slope))).toVar()
       If(steepish.mul(band).greaterThan(0.01), () => {
-        const n = mx_noise_float(vec3(float(p.x).mul(0.3), float(p.y).mul(0.014), float(p.z).mul(0.3)).add(vec3(1.7, 0.3, 4.1)))
+        const n = mx_noise_float(vec3(p).mul(vec3(0.3, 0.014, 0.3)).add(vec3(1.7, 0.3, 4.1)))
         const streak = smoothstep(0.15, 0.5, n.add(float(fine).mul(0.2)).add(float(mid).mul(0.1)))
         runnel.assign(smoothstep(0.35, 0.55, streak.mul(steepish).mul(band).mul(float(1).sub(scour.mul(0.7)))))
         // Dusting (#807 pass 2b): on coarse ground a facet just past the hold limit stayed bare, so the snow's edge

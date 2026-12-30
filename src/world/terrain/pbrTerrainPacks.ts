@@ -1030,7 +1030,6 @@ export function pbrAlpineSurface(
   // at 0) or, inside an inland lake, height over that lake's surface (#762).
   const yW = inlandWater ? mix(y, vec2(inlandWater).y, vec2(inlandWater).x).toVar() : y
   const hollow = float(cavity).max(0).toVar()
-  const w = triWeights(up).toVar()
   const camD = cameraPosition.sub(p).length().toVar()
   const closeGroundFade = float(1).sub(smoothstep(16, 56, camD)).toVar()
   const detailFade = float(1).sub(smoothstep(120, 320, camD)).toVar()
@@ -1071,12 +1070,35 @@ export function pbrAlpineSurface(
   const cellToUv = float(HEX_TILING.turfUvScale / HEX_TILING.turfLatticeScale)
   const cellToMicro = float(HEX_TILING.turfMicroScale / HEX_TILING.turfLatticeScale)
   const turfUvB = leanMobile ? vec2(xz.x.mul(0.39).sub(xz.y.mul(0.16)), xz.x.mul(0.16).add(xz.y.mul(0.39))).add(warp2.mul(0.28)).toVar() : null
-  const turfDxB = leanMobile ? vec2(dxzX.x.mul(0.39).sub(dxzX.y.mul(0.16)), dxzX.x.mul(0.16).add(dxzX.y.mul(0.39))) : null
-  const turfDyB = leanMobile ? vec2(dxzY.x.mul(0.39).sub(dxzY.y.mul(0.16)), dxzY.x.mul(0.16).add(dxzY.y.mul(0.39))) : null
+  const turfDxB = leanMobile ? vec2(dxzX.x.mul(0.39).sub(dxzX.y.mul(0.16)), dxzX.x.mul(0.16).add(dxzX.y.mul(0.39))).toVar() : null
+  const turfDyB = leanMobile ? vec2(dxzY.x.mul(0.39).sub(dxzY.y.mul(0.16)), dxzY.x.mul(0.16).add(dxzY.y.mul(0.39))).toVar() : null
+
+  // Colour and normal use the same triplanar projection. Keep the math
+  // behind the cliff test. The mean tone path has no normal or preparation.
+  const useCliff = rockMask.greaterThan(0.002).and(graniteWeight.lessThan(1)).toVar()
+  const projection = [
+    vec3(pN).mul(0.0135).add(vec3(warp2.x, warp2.y, warp2.x.negate()).mul(0.05)),
+    vec3(pN).mul(0.068).add(vec3(warp2.y, warp2.x.negate(), warp2.y).mul(0.12)),
+    gx.mul(0.0135), gy.mul(0.0135), gx.mul(0.068), gy.mul(0.068), triWeights(up),
+  ]
+  const shared = projection.map(term => meanTone ? term.toVar() : vec3(0).toVar())
+  const [pMacro, pMed, macroX, macroY, medX, medY, w] = shared
 
   const prepareMasks = () => {
     rockMask.toStack()
     talusAmt.toStack()
+    // The mobile normal always uses the rotated turf lookup. Prepare the
+    // common coordinates above the colour gate, never the samples or mip bias.
+    if (turfUvB && turfDxB && turfDyB && !meanTone) {
+      for (const term of [warp2, camD, yW, turfUvB, turfDxB, turfDyB]) term.toStack()
+    }
+    if (!meanTone) {
+      useCliff.toStack()
+      for (const term of shared) term.toStack()
+      If(useCliff, () => {
+        shared.forEach((term, i) => { term.assign(projection[i]) })
+      })
+    }
   }
   const colour = Fn(() => {
     const outCol = vec3(0.12, 0.19, 0.09).toVar()
@@ -1194,11 +1216,9 @@ export function pbrAlpineSurface(
     })
 
     // 2. Layer 0 + Layer 1: Fractured vertical granite cliffs and weathered granite rock faces.
-    If(rockMask.greaterThan(0.002).and(graniteWeight.lessThan(1)), () => {
-      const pMacro = vec3(pN).mul(0.0135).add(vec3(warp2.x, warp2.y, warp2.x.negate()).mul(0.05)).toVar()
-      const pMed = vec3(pN).mul(0.068).add(vec3(warp2.y, warp2.x.negate(), warp2.y).mul(0.12)).toVar()
-      const faceMacro = triAlbedoGradFn(packNode, pMacro, gx.mul(0.0135), gy.mul(0.0135), w, int(LAYER_CLIFF_ALBEDO), albedo).toVar()
-      const faceMed = triAlbedoGradFn(packNode, pMed, gx.mul(0.068), gy.mul(0.068), w, int(LAYER_CLIFF_ALBEDO), albedo).toVar()
+    If(useCliff, () => {
+      const faceMacro = triAlbedoGradFn(packNode, pMacro, macroX, macroY, w, int(LAYER_CLIFF_ALBEDO), albedo).toVar()
+      const faceMed = triAlbedoGradFn(packNode, pMed, medX, medY, w, int(LAYER_CLIFF_ALBEDO), albedo).toVar()
       const boulderDetail = rich
         ? triAlbedoGradFn(packNode, vec3(pN).mul(0.24), gx.mul(0.24), gy.mul(0.24), w, int(LAYER_BOULDER_ALBEDO), albedo).toVar()
         : faceMed
@@ -1378,11 +1398,9 @@ export function pbrAlpineSurface(
       })
     }
 
-    If(rockMask.greaterThan(0.002).and(graniteWeight.lessThan(1)), () => {
-      const pMacro = vec3(pN).mul(0.0135).add(vec3(warp2.x, warp2.y, warp2.x.negate()).mul(0.05)).toVar()
-      const pMed = vec3(pN).mul(0.068).add(vec3(warp2.y, warp2.x.negate(), warp2.y).mul(0.12)).toVar()
-      const nMacro = triNormalRoughGradFn(packNode, pMacro, gx.mul(0.0135), gy.mul(0.0135), up, w, int(LAYER_CLIFF_NORM)).toVar()
-      const nMed = triNormalRoughGradFn(packNode, pMed, gx.mul(0.068), gy.mul(0.068), up, w, int(LAYER_CLIFF_NORM)).toVar()
+    If(useCliff, () => {
+      const nMacro = triNormalRoughGradFn(packNode, pMacro, macroX, macroY, up, w, int(LAYER_CLIFF_NORM)).toVar()
+      const nMed = triNormalRoughGradFn(packNode, pMed, medX, medY, up, w, int(LAYER_CLIFF_NORM)).toVar()
       const cliffDelta = nMacro.xyz.mul(1.10).add(nMed.xyz.mul(1.15)).toVar()
       if (rich) {
         const nClose = triNormalRoughGradFn(packNode, vec3(pN).mul(0.24), gx.mul(0.24), gy.mul(0.24), up, w, int(LAYER_BOULDER_NORM))

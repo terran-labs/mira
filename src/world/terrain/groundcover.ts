@@ -3457,15 +3457,15 @@ export class GroundCover implements System {
     t.mipmaps = this.coverMips as any
     t.needsUpdate = true
     activeCoverUpload = this.boundCoverUpload
-    look?.setCoverShade((at: GroundNode, col: GroundNode) => {
-      // One hardware trilinear mip read over the CPU-mipmapped 176x176 coverage texture
-      // (matching coverMaterial's level(1.5) root lookup): eliminates 4 extra texture fetches
-      // per foreground terrain pixel while keeping the same ~3-cell soft meadow floor shade.
-      return Fn((_: unknown[], builder: GroundNode) => {
-        const useF16 = useShaderF16(builder)
-        if (useF16) enableF16(builder)
-        const baseCol = vec3(col).toVar()
-        const out = vec3(baseCol).toVar()
+    // Alpine colours both the generated ground and the photograph at the same
+    // position. Share the two guarded reads, keeping the original colour math
+    // (including the half precision conversion) on each side of the blend.
+    const samples = new WeakMap<GroundNode, GroundNode>()
+    const coverAt = (at: GroundNode) => {
+      const cached = samples.get(at)
+      if (cached) return cached
+      const sample = Fn(() => {
+        const shade = vec2(0).toVar()
         // Uniform guard skips distance checks on worlds/levels with cover shade off;
         // squared-distance pre-check skips sqrt() + smoothstep() on ~80% of terrain pixels past ~62 m.
         If(shadeStrength.greaterThan(0.001), () => {
@@ -3493,23 +3493,35 @@ export class GroundCover implements System {
             })
             const uv = vec2(at.x, at.z).mul(1 / (SHADE_N * SHADE_SPACING)).add(coverShift)
             const d = texture(t, uv).level(mip).r.toVar()
-            // Bare ground/roads/rocks (d <= 0.1) have zero cover shade: skip Hermite, mix, and vec3 multiply.
-            If(d.greaterThan(0.1), () => {
-              if (useF16) {
-                out.assign(coverTerrainShadeF16({ baseCol, dIn: d, nearIn: near, shadeTint, shadeStrength }) as GroundNode)
-              } else {
-                const shadeW = float(1).toVar()
-                If(d.lessThan(0.8), () => {
-                  shadeW.assign(hermite(d, 0.1, 1 / 0.7))
-                })
-                out.assign(baseCol.mul(mix(vec3(1), shadeTint, shadeW.mul(near).mul(shadeStrength).mul(0.75))))
-              }
-            })
+            shade.assign(vec2(d, near))
           })
         })
-        // The soft shade a plant leaves at its foot (terrain.vegBlend): one read, none while it is off.
-        out.mulAssign(float(1).sub(puddleShadeNode(at.x, at.z)))
-        return out
+        return vec3(shade, puddleShadeNode(at.x, at.z))
+      })().toVar()
+      samples.set(at, sample)
+      return sample
+    }
+    look?.setCoverShade((at: GroundNode, col: GroundNode) => {
+      const sample = coverAt(at)
+      return Fn((_: unknown[], builder: GroundNode) => {
+        const useF16 = useShaderF16(builder)
+        if (useF16) enableF16(builder)
+        const baseCol = vec3(col).toVar()
+        const out = vec3(baseCol).toVar()
+        const d = sample.x, near = sample.y
+        // Bare ground/roads/rocks (d <= 0.1) have zero cover shade: skip Hermite, mix, and vec3 multiply.
+        If(d.greaterThan(0.1), () => {
+          if (useF16) {
+            out.assign(coverTerrainShadeF16({ baseCol, dIn: d, nearIn: near, shadeTint, shadeStrength }) as GroundNode)
+          } else {
+            const shadeW = float(1).toVar()
+            If(d.lessThan(0.8), () => {
+              shadeW.assign(hermite(d, 0.1, 1 / 0.7))
+            })
+            out.assign(baseCol.mul(mix(vec3(1), shadeTint, shadeW.mul(near).mul(shadeStrength).mul(0.75))))
+          }
+        })
+        return out.mul(float(1).sub(sample.z))
       })()
     })
     this.budget = { ...this.budget, density: -1 }

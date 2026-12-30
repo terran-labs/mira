@@ -25,7 +25,7 @@
  * waterline instead of switching for the whole frame.
  */
 import * as THREE from 'three/webgpu'
-import { abs, cameraNear, cameraProjectionMatrix, cameraWorldMatrix, float, floor, Fn, fract, getViewPosition, If, max, mix, positionView, renderGroup, select, smoothstep, step, uniform, uniformArray, vec2, vec4 } from 'three/tsl'
+import { abs, cameraNear, cameraProjectionMatrix, cameraWorldMatrix, float, floor, Fn, fract, getViewPosition, If, max, mix, positionView, renderGroup, select, smoothstep, step, uniform, uniformArray, vec2, vec3, vec4 } from 'three/tsl'
 import { defineParam, worldGravity } from '../../../shared/params'
 import { waterSurfBreaks, waterSurfHeight } from '../../../shared/water/surfParams'
 import { SURF_SHOAL_MIN, evalSurfVertexHeight, getActiveSurfBreaks, surfBreaksActive, surfMaxAmplitude } from '../../../shared/water/surfBreaks'
@@ -657,9 +657,16 @@ export function drawnSeaHeight(xz: N): N {
   const off0x = mix(float(1).sub(evenUpperF), oddFlip, oddF).toVar()
   const off0y = mix(evenUpperF, oddFlip, oddF).toVar()
   const off2x = float(1).sub(oddF).toVar()
-  const h0 = sampleGrid(rel.x.add(off0x), rel.y.add(off0y))
-  const h1 = sampleGrid(rel.x.add(oddF), rel.y)
-  const h2 = sampleGrid(rel.x.add(off2x), rel.y.add(1))
+  // The same patch addressing for the three active corners. Keep the
+  // heights and barycentric sum in triangle order.
+  const cx = vec3(rel.x).add(vec3(off0x, oddF, off2x)).clamp(0, PATCH_N - 1)
+  const cz = vec3(rel.y).add(vec3(off0y, 0, 1)).clamp(0, PATCH_N - 1)
+  const idx = cz.mul(PATCH_N).add(cx).toVar()
+  const slot = floor(idx.add(0.5).mul(0.25)).toVar()
+  const lane = idx.sub(slot.mul(4)).toVar()
+  const corner = (axis: 'x' | 'y' | 'z') =>
+    (gridPacked.element(slot[axis].toInt()) as N).element(lane[axis].toInt())
+  const h0 = corner('x'), h1 = corner('y'), h2 = corner('z')
   const w0 = mix(abs(u.sub(v)), abs(float(1).sub(u).sub(v)), oddF).toVar()
   const w1 = mix(mix(float(1).sub(u), float(1).sub(v), evenUpperF), mix(float(1).sub(v), u, oddLowerF), oddF).toVar()
   const w2 = float(1).sub(w0).sub(w1)

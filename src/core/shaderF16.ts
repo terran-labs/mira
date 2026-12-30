@@ -49,6 +49,8 @@ export const compact = (code: string): string => {
 export const nineDigits = (x: number): number => Number(Math.fround(x).toPrecision(9))
 
 /**
+ * The two middle corners choose one of the same two hashed coordinates per axis.
+ * Gradient indices 12 and 14 differ only in bit 1, so mask that bit in the X test.
  * Written out corner by corner on purpose. The same arithmetic on vec4s is half as long, and cost a Pixel
  * 11 Pro 1.1 ms a frame at Medium (#816, 23 December 2026).
  */
@@ -68,17 +70,15 @@ fn simplex3F16(p : vec3<f32>) -> f32 {
   let x2 = x0 - i2 + vec3<f16>(0.33333333h);
   let x3 = x0 - vec3<f16>(0.5h);
 
-  let ip = vec3<i32>(i);
-  let i1i = vec3<i32>(i1);
-  let i2i = vec3<i32>(i2);
-  let ux = bitcast<u32>(ip.x);
-  let uy = bitcast<u32>(ip.y);
-  let uz = bitcast<u32>(ip.z);
-
-  let h0 = (ux * 374761393u) ^ (uy * 668265263u) ^ (uz * 2147483647u);
-  let h1 = ((ux + bitcast<u32>(i1i.x)) * 374761393u) ^ ((uy + bitcast<u32>(i1i.y)) * 668265263u) ^ ((uz + bitcast<u32>(i1i.z)) * 2147483647u);
-  let h2 = ((ux + bitcast<u32>(i2i.x)) * 374761393u) ^ ((uy + bitcast<u32>(i2i.y)) * 668265263u) ^ ((uz + bitcast<u32>(i2i.z)) * 2147483647u);
-  let h3 = ((ux + 1u) * 374761393u) ^ ((uy + 1u) * 668265263u) ^ ((uz + 1u) * 2147483647u);
+  let stride = vec3<u32>(374761393u, 668265263u, 2147483647u);
+  let lo = bitcast<vec3<u32>>(vec3<i32>(i)) * stride;
+  let hi = lo + stride;
+  let mid1 = select(lo, hi, i1 > vec3<f16>(0.0h));
+  let mid2 = select(lo, hi, i2 > vec3<f16>(0.0h));
+  let h0 = lo.x ^ lo.y ^ lo.z;
+  let h1 = mid1.x ^ mid1.y ^ mid1.z;
+  let h2 = mid2.x ^ mid2.y ^ mid2.z;
+  let h3 = hi.x ^ hi.y ^ hi.z;
 
   let k0 = (h0 ^ (h0 >> 13u)) * 1274126177u;
   let k1 = (h1 ^ (h1 >> 13u)) * 1274126177u;
@@ -158,19 +158,19 @@ fn simplex3F32(p : vec3<f32>) -> f32 {
   let b3 = (k3 ^ (k3 >> 16u)) & 15u;
 
   let u0 = select(x0.y, x0.x, b0 < 8u);
-  let v0 = select(select(x0.z, x0.x, b0 == 12u || b0 == 14u), x0.y, b0 < 4u);
+  let v0 = select(select(x0.z, x0.x, (b0 & 13u) == 12u), x0.y, b0 < 4u);
   let d0 = select(u0, -u0, (b0 & 1u) != 0u) + select(v0, -v0, (b0 & 2u) != 0u);
 
   let u1 = select(x1.y, x1.x, b1 < 8u);
-  let v1 = select(select(x1.z, x1.x, b1 == 12u || b1 == 14u), x1.y, b1 < 4u);
+  let v1 = select(select(x1.z, x1.x, (b1 & 13u) == 12u), x1.y, b1 < 4u);
   let d1 = select(u1, -u1, (b1 & 1u) != 0u) + select(v1, -v1, (b1 & 2u) != 0u);
 
   let u2 = select(x2.y, x2.x, b2 < 8u);
-  let v2 = select(select(x2.z, x2.x, b2 == 12u || b2 == 14u), x2.y, b2 < 4u);
+  let v2 = select(select(x2.z, x2.x, (b2 & 13u) == 12u), x2.y, b2 < 4u);
   let d2 = select(u2, -u2, (b2 & 1u) != 0u) + select(v2, -v2, (b2 & 2u) != 0u);
 
   let u3 = select(x3.y, x3.x, b3 < 8u);
-  let v3 = select(select(x3.z, x3.x, b3 == 12u || b3 == 14u), x3.y, b3 < 4u);
+  let v3 = select(select(x3.z, x3.x, (b3 & 13u) == 12u), x3.y, b3 < 4u);
   let d3 = select(u3, -u3, (b3 & 1u) != 0u) + select(v3, -v3, (b3 & 2u) != 0u);
 
   let m = max(vec4<f32>(0.6) - vec4<f32>(dot(x0, x0), dot(x1, x1), dot(x2, x2), dot(x3, x3)), vec4<f32>(0.0));

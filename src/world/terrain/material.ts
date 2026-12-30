@@ -1736,6 +1736,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   // Fade wheel ruts smoothly as roads enter the circular pad apron so no circular rut ring forms.
   const rutPadFade = smoothstep(float(11.0), float(17.5), padDist).toVar()
   const uLookOn = uniform(0)
+  // Rise [4.15, 4.85] and fall [5.05, 5.65] never overlap; outside (4.15, 5.65) shoulder bevel is 0.
+  const shoulderBevelNode = () => hermite(roadDist, 4.15, 1 / 0.7).mul(invHermite(roadDist, 5.05, 1 / 0.6)).mul(nearRoadFade)
 
   // Compile-time split of made-road (isTrack=false) vs natural-track (isTrack=true) pad and road signals
   // so every world compiles only its active road/pad path (pruning the unused branch and wobble noise).
@@ -1861,13 +1863,20 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const slabJoint = roadAlongWave.x
     const ribWave = roadAlongWave.y
     const roadAlong = roadAlongWave.zw
-    return { padSignals, padMask, padShoulder, padCollar, padSeam, roadSignals, roadPaved, made, rut, guideChannel, paved, legacyPaved, roadAlongWave, slabJoint, ribWave, roadAlong }
+    // Colour and roughness use the same edge, only on paved pixels.
+    const hasRoad = (withRouteLook ? legacyPaved : paved).greaterThan(0.001).toVar()
+    const bevel = Fn(() => {
+      const amount = float(0).toVar()
+      If(hasRoad, () => { amount.assign(shoulderBevelNode()) })
+      return amount
+    })().toVar()
+    // paved already includes the pad mask.
+    const naturalLand = float(1).sub(max(paved, padShoulder)).clamp(0, 1).toVar()
+    return { bevel, hasRoad, naturalLand, padSignals, padMask, padShoulder, padCollar, padSeam, roadSignals, roadPaved, made, rut, guideChannel, paved, legacyPaved, roadAlongWave, slabJoint, ribWave, roadAlong }
   }
   const LOOK_REACH = edge + 4
+  const nearLook = uLookOn.greaterThan(0.5).and(roadDist.lessThan(LOOK_REACH)).and(camDist.lessThan(505)).toVar()
   let curRoadPad = makeRoadPadNodes(false, false)
-
-  // Rise [4.15, 4.85] and fall [5.05, 5.65] never overlap; outside (4.15, 5.65) shoulder bevel is 0.
-  const shoulderBevelNode = () => hermite(roadDist, 4.15, 1 / 0.7).mul(invHermite(roadDist, 5.05, 1 / 0.6)).mul(nearRoadFade)
 
   // Skip sun dot + snow shadow smoothstep on all snowless worlds, lowlands, and sunlit faces.
   const makeSnowShadowAmt = (curSnow: GroundNode, pavedNode: GroundNode) => Fn(() => {
@@ -1994,8 +2003,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   ) => Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
     const d = roadDist.toVar()
-    const dCam = camDist.toVar()
-    const footSq = worldFootprintSq.toVar()
     const q = vec2(pN.x, pN.z).toVar()
     const m = mid.toVar()
     const f = fine.toVar()
@@ -2003,8 +2010,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const along = roadAlongNode.toVar()
     const nearTex = texBlend.toVar()
     const rutFade = rutPadFade.toVar()
-    If(uLookOn.greaterThan(0.5).and(d.lessThan(LOOK_REACH)).and(dCam.lessThan(505)), () => {
-      const foot = footSq.sqrt().toVar()
+    If(nearLook, () => {
+      const foot = worldFoot
       const keep = roadFade.mul(float(1).sub(padMaskNode))
       const causewayBranch = () => {
         // 1 Causeway: fitted granite and slate. Both paths give each stone a single palette ID.
@@ -2168,10 +2175,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const basaltPattern = (pad: GroundNode, along: GroundNode) => Fn(() => {
     const out = vec4(0).toVar()
     const d = roadDist.toVar()
-    const footSq = worldFootprintSq.toVar()
     const phase = along.toVar()
     If(d.lessThan(LOOK_REACH).and(camDist.lessThan(505)), () => {
-      const foot = footSq.sqrt().toVar()
+      const foot = worldFoot
       const aa = foot.clamp(0.005, 0.46).toVar()
       // Reuse the local geology down to hand-sized inclusions. Finer aggregate
       // breaks up both the polish and the cuts only while it spans several pixels.
@@ -2259,7 +2265,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   ) => Fn(() => {
     const out = vec4(0.8, 0, 0, 0).toVar()
     const d = roadDist.toVar()
-    const dCam = camDist.toVar()
     const pat = lookPatNode.toVar()
     const m = mid.toVar()
     const f = fine.toVar()
@@ -2268,8 +2273,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const along = roadAlongNode.toVar()
     const nearTex = texBlend.toVar()
     const rutFade = rutPadFade.toVar()
-    const footSq = worldFootprintSq.toVar()
-    If(uLookOn.greaterThan(0.5).and(d.lessThan(LOOK_REACH)).and(dCam.lessThan(505)), () => {
+    If(nearLook, () => {
       const keep = roadFade.mul(float(1).sub(padMaskNode)).toVar()
       // Stone holds damp in patches a few tens of metres across: that is what catches the sun.
       const damp = hermite(bg.add(m.mul(0.35)), -0.1, 1 / 0.6)
@@ -2307,7 +2311,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         out.assign(vec4(rough, snow, 0, scree))
       }
       if (includeDecking) {
-        const foot = footSq.sqrt().toVar()
+        const foot = worldFoot
         If(uLook.lessThan(1.5), causewayAux).ElseIf(uLook.lessThan(2.5), () => {
           const trough = invHermite(d.sub(RUT_HALF_TRACK).abs(), 0.34, 1 / 0.32).mul(nearTex).mul(rutFade).toVar()
           const polished = hermite(pat.x, 0.7, 1 / 0.16)
@@ -3067,7 +3071,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     withKalraith = biomeKalraith, withBadlands = biomeBadlands,
   ) => {
     const basalt = includeBasalt
-    const { padSignals, padMask, padShoulder, padCollar, padSeam, roadSignals, rut, guideChannel, paved, legacyPaved, roadAlongWave, slabJoint, ribWave } = curRoadPad
+    const { bevel, hasRoad, naturalLand, padSignals, padMask, padShoulder, padCollar, padSeam, roadSignals, rut, guideChannel, paved, legacyPaved, roadAlongWave, slabJoint, ribWave } = curRoadPad
     const legacyObsidian = biomeSeam
     const glacial = curGlacial
     const drift = curDrift
@@ -3154,11 +3158,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const lMeadow = withRouteLook ? meadow.toVar() : null
       const lZone = withRouteLook ? curZone.toVar() : null
       const lRib = withRouteLook ? ribWave.toVar() : null
-      const lFootSq = withRouteLook ? worldFootprintSq.toVar() : null
       const lNear = withRouteLook ? texBlend.toVar() : null
       const roadOrLook = withRouteLook
-        ? pAmt.greaterThan(0.001).or(shAmt.greaterThan(0.001)).or(lookAmt!.greaterThan(0.001))
-        : pAmt.greaterThan(0.001).or(shAmt.greaterThan(0.001))
+        ? hasRoad.or(shAmt.greaterThan(0.001)).or(lookAmt!.greaterThan(0.001))
+        : hasRoad.or(shAmt.greaterThan(0.001))
       If(roadOrLook, () => {
         // Procedural road & pad aggregate base colour: dark slate-basalt composite on Alpine/made roads,
         // biome-matched compacted mineral earth/sand/ash/regolith on track worlds (Kalraith volcanic
@@ -3170,11 +3173,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         ).toVar()
         const baseCol = mix(baseG, mix(baseG.mul(0.82), rawPacked, 0.42), shAmt).toVar()
         c.assign(baseCol)
-        If(pAmt.greaterThan(0.001), () => {
+        If(hasRoad, () => {
           // Compile-time split of made-road (withTrack=false) vs natural-track (withTrack=true) shading.
           let roadShade: GroundNode
           if (!withTrack) {
-            const shoulderBevel = shoulderBevelNode()
+            const shoulderBevel = bevel
             const slateComposite = mix(color(0x282d34), color(0x414752), hermite(mid.mul(0.6).add(fine.mul(0.55)), -0.55, 1 / 1.1))
             const madeSurface = mix(rawPacked, slateComposite, roadProfile.x).toVar()
             // Subtle sci-fi infrastructure detail on made roads (zero white edge stripes).
@@ -3210,7 +3213,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
               c.assign(basaltColour(c, pat!, aux!, lF!))
               return
             }
-            const lFoot = lFootSq!.sqrt().toVar()
+            const lFoot = worldFoot
             const coloured = lookColour(c, pat!, aux!, lk!, lD!, lM!, lF!, lMeadow!, lZone!, lRib!, lFoot, lNear!, isLeanMobile, withDecking)
             const aggregate = mix(routePal.passDark, routePal.passLight, hermite(lF!, -0.5, 1))
             const join = mix(c, aggregate, invHermite(lD!, edge - 1, 0.5).mul(roadFade).mul(float(1).sub(padMask)).mul(routeParams.y))
@@ -3243,6 +3246,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       if (withWetShore) anchor(shoreWet)
       if (withSnow) anchor(curSnow)
       if (withRouteLook) for (const field of [weight, uLook, patternStrength, uLookSmooth, legacyPaved]) anchor(field)
+      anchor(hasRoad)
+      if (!withTrack) anchor(bevel)
       const out: GroundNode = vec3(dry).toVar()
       if (withGeo) {
         const gMark = curGeo.mark.toVar()
@@ -3324,7 +3329,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         out.assign(applyFireHistory(out, p, cliff, paved, mid, fine, curKalraithObs))
       }
       if (legacyObsidian) {
-        const natural = float(1).sub(max(paved, max(padMask, padShoulder))).clamp(0, 1)
+        const natural = naturalLand
         paintObsidian(out, curKalraithObs.mul(natural), { y: p.y, big, mid, fine, cliff, rockAmount: base.rockAmount })
       }
       if (withBadlands) {
@@ -3341,7 +3346,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       if (pbrAlpine) {
         // The normal needs both masks even on pavement. Keep the photographs inside the gate.
         pbrAlpine.prepareMasks()
-        const natural = float(1).sub(max(paved, max(padMask, padShoulder))).clamp(0, 1).toVar()
+        const natural = naturalLand
         If(natural.greaterThan(0.002), () => {
           const basePbr = pbrAlpine.colour
           out.assign(mix(out, shadeCover ? shadeCover(p, basePbr) : basePbr, natural))
@@ -3362,7 +3367,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           }
         })
       } else if (sierra && ascentStone) {
-        const natural = float(1).sub(max(paved, max(padMask, padShoulder))).clamp(0, 1).toVar()
+        const natural = naturalLand
         // Build the shared face outside the branch below so the normal can read it too.
         const face = granitic && curGraniteFace ? vec4(curGraniteFace).toVar() : undefined
         If(natural.greaterThan(0.002), () => {
@@ -3390,7 +3395,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
               // Talus and scree below the walls, and the stony fell-field of the alpine band (zones.talus 0 skips it).
               If(talusAmount.greaterThan(0.002), () => {
                 const talus = vec4(zoneTalus(p, cameraPosition, weights, surfaceNormal, bakedCavity, mid, fine, !leanMobile, windScoured,
-                  worldFootprintSq.sqrt()))
+                  worldFoot))
                 out.assign(mix(out, talus.xyz, talus.w.mul(talusAmount)))
               })
             })
@@ -3410,7 +3415,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         // Core dappled forest-floor canopy shade on every forested planet (#762, zero extra
         // texture bindings: reads atlas channel B). Treeless worlds bake 0 and skip the branch.
         const can = float(clipmap.canopy).toVar()
-        const natural = float(1).sub(max(paved, max(padMask, padShoulder))).clamp(0, 1)
+        const natural = naturalLand
         paintForestFloor(out, can, smoothstep(0.08, 0.72, can)
           .mul(float(1).sub(base.cliff.clamp(0, 1))).mul(natural).toVar(), mid, fine)
       }
@@ -3669,7 +3674,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   })()
   const buildRoughness = (shadedNormal: GroundNode, withGeo = geologyOn, withRouteLook = biomeRouteLook, withGlint = biomeSnow || biomeSparkle, withMars = biomeMars, withLava = biomeLava, withSnow = biomeSnow, withTrack = biomeTrack, withWetShore = biomeWetShore, withGeoTier2 = geoTier2, withKalraith = biomeKalraith, withBadlands = biomeBadlands) => {
     const basalt = includeBasalt
-    const { rut, guideChannel, paved, legacyPaved } = curRoadPad
+    const { rut, guideChannel, paved, legacyPaved, bevel, hasRoad } = curRoadPad
     const curRock = base.rockAmount
     const curSnow = withSnow ? base.snow : float(0)
     const grainMix: GroundNode = curCloseGrain.y
@@ -3754,10 +3759,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const zoned = Fn(() => {
       const z = baseZoned.toVar()
       const pAmt = (withRouteLook ? legacyPaved : paved).toVar()
-      If(pAmt.greaterThan(0.001), () => {
+      If(hasRoad, () => {
         const roadBaseRough = float(0.74).add(roadProfile.z)
         const rutPolish = (withTrack ? rut : guideChannel).mul(0.14)
-        const roadRough = max(float(0.34), roadBaseRough.sub(rutPolish).add(shoulderBevelNode().mul(0.14)))
+        const roadRough = max(float(0.34), roadBaseRough.sub(rutPolish).add((withTrack ? shoulderBevelNode() : bevel).mul(0.14)))
         z.assign(mix(z, roadRough, pAmt))
       })
       if (withRouteLook) {
@@ -4125,7 +4130,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     if (!banks || !biomeLava) {
       if ((biomeAlpine || biomeGlacial) && !biomeLava) {
         const snow = biomeGlacial ? float(1) : curZoneSnow ? max(base.snow, curZoneSnow.x) : base.snow
-        const clear = float(1).sub(max(curRoadPad.paved, max(curRoadPad.padMask, curRoadPad.padShoulder))).clamp(0, 1)
+        const clear = curRoadPad.naturalLand
         const glaze = Fn(() => {
           const h = select(frozenSea.greaterThan(0.5), p.y.sub(sea).abs(), float(10000)).toVar()
           If(frozenBasin.z.greaterThan(0), () => {
@@ -4296,7 +4301,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       // tiers that omit close normal detail. Fine octaves keep the tier gate.
       curCloseGrain = usePbrAlpine ? vec3(0, 0, 0) : makeCloseGrain(!leanMobile, biomeGranitic)
       curRoadPad = makeRoadPadNodes(biomeTrack, biomeRouteLook)
-      const natural = float(1).sub(max(curRoadPad.paved, max(curRoadPad.padMask, curRoadPad.padShoulder))).clamp(0, 1)
+      const natural = curRoadPad.naturalLand
       const bareGround = smoothstep(0, 1, aboveSea).mul(natural)
       curZoneSnow = null
       if (biomeGranitic && biomeSnow) {
@@ -4304,7 +4309,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         // ground and ledges, scoured off crests, with glacial ice in high bowls. Replaces the shelf snow.
         // A world made before zones (zOn 0), or with zones.snow off, keeps the earlier shelf snow exactly and computes
         // no zoned snow: the switch is a uniform, so the branch is skipped in uniform control flow.
-        const foot = worldFootprintSq.sqrt()
+        const foot = worldFoot
         const zoned = Fn(() => {
           const cover = vec4(0).toVar()
           If(zSnowOn.greaterThan(0.5), () => {
