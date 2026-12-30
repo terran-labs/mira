@@ -1,3 +1,5 @@
+// Two friends must leave their own seats, keep both musicians playing,
+// plant each foot beside the truck and sit back down without a jump.
 import { expect, it } from 'vitest'
 import type { WorldPerson } from '../../src/world/people'
 import { Residents } from '../../src/world/creatures/glacialFauna/residents'
@@ -70,12 +72,12 @@ it.each([[526290, true, 0], [5, true, 0], [526290, false, 0], [5, false, 0], [52
       for (const [i, f] of p.feet.entries()) {
         const was = footprints[index][i]
         if (!Number.isFinite(p.y + p.yaw + f.y) || f.stance && (Math.abs(f.y - one.ground(f.x,f.z)) > 1e-5 ||
-          was.stance && gap(f,was) > 1e-5)) throw Error(`Walker ${index} lost a plant at ${t} s`)
+          was.stance && gap(f,was) > 1e-5)) throw Error(`Walker ${index} lost a plant at ${t} s, ground ${f.y - one.ground(f.x,f.z)} stride ${gap(f,was)}`)
         Object.assign(was, f)
       }
     }
     if (frame === 1 && playing) expect(family.harp!.player).toBe(harp.player.index)
-    if (frame % Math.round(3/dt) === 0) console.info(t, pair().map(o=>[o.index,o.greeting?.stage,gap(o.pose, rey),gap(o.pose,seats[o.index])]))
+    if (frame % Math.round(3/dt) === 0) console.info(t, pair().map(o=>[o.index,o.greeting?.stage,gap(o.pose, rey),gap(o.pose,seats[o.index]), gap(o.pose, o.greeting!.mark)]))
   }
   expect(welcomed.size).toBe(2)
   expect(rising).toEqual(welcomed)

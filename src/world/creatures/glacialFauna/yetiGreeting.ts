@@ -113,9 +113,9 @@ export class Greeting {
     const free = (q: Point) => {
       if (gap(q, h) < 2 + radius) return false
       const u = across(q), v = along(q)
-      if (v < 6.9 && (u < -4.75 || u > 4.5 ||
+      if ((v < 6.9 && (u < -4.75 || u > 4.5)) ||
         hypot(u - railX(-.84), v - railZ(-.84)) < radius + .14 ||
-        hypot(abs(u) - 4.98, v - 5.94) < radius + .26)) return false
+        hypot(abs(u) - 4.98, v - 5.94) < radius + .26) return false
       for (const other of family) {
         if (other !== one && gap(q, other.pose) < radius + coatRadius(other.index)) return false
       }
@@ -184,14 +184,15 @@ export class Greeting {
     pose.sway.led = undefined
     for (let i = 0; i < 2; i++) {
       const foot = pose.feet[i], a = this.feet[i], b = i === this.step % 2 ? this.landing : a
-      const swing = a !== b && gap(a,b) > .001 ? min(1, max(0,(f - .1) / .8)) : 0
+      const length = gap(a, b)
+      const swing = length > 1e-8 ? min(1, max(0, (f - .1) / .8)) : 0
       const u = smooth(swing, 0, 1)
       foot.stance = swing > 0 && swing < 1 ? 0 : 1
       foot.swing = foot.stance ? 0 : swing
       foot.x = mix(a.x,b.x,u); foot.z = mix(a.z,b.z,u)
       const turn = atan2(mix(a.hz,b.hz,u), mix(a.hx,b.hx,u))
       foot.hx = cos(turn); foot.hz = sin(turn)
-      foot.lift = .16 * member.spec.scale * sin(PI * foot.swing)
+      foot.lift = min(.16 * member.spec.scale, length * .52) * sin(PI * foot.swing)
       foot.y = ground(foot.x, foot.z) + foot.lift
     }
     pose.sway.bob = .026 * sin(2*PI*f) * pose.speed
