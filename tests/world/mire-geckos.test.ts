@@ -10,7 +10,7 @@ import { snapSeaLevel } from '../../src/world/seaLevel'
 import { planetHourFor, readLinkStart, settleGeckoView } from '../../src/world/linkStart'
 import { VisualDayClock } from '../../src/world/sky/visualDayClock'
 import { geckoVisit } from '../../src/world/terrain/mireFlora/geckoMeet'
-import { createGrove } from '../../src/world/terrain/mireFlora/grove'
+import { createGrove, prepareGrove } from '../../src/world/terrain/mireFlora/grove'
 import { secondsPerBeat } from '../../src/world/terrain/mireFlora/geckoDance'
 import { createGeckos, performanceAt } from '../../src/world/terrain/mireFlora/geckos'
 import { circleSteps, type Circle } from '../../src/world/terrain/mireFlora/geckoSites'
@@ -185,8 +185,9 @@ it('prepares the band once and covers a saved start or direct link beside it', a
           return () => pending.pop()
         } }
       const defer = mode === 'late' || mode === 'camera' || mode === 'saved'
+      const basePrepared = drain(prepareGrove(sampler, () => 0, []))!
       const prepared = {
-        sites: [], lobes: [], laid: { plants: [], lobes: [] }, enabled: true, searchMs: 0,
+        ...basePrepared,
         circles: [{ kind: 'reef' as const, x: 400, y: 0, z: 400, ground: () => 0 }],
       }
       const grove = createGrove(scene,sampler,()=>0,[],undefined,undefined,prepared,game as unknown as import('../../src/core/Game').Game,defer)!
