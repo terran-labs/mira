@@ -8,11 +8,11 @@ import { MARS_COLORS } from '../../terrain/marsRegolith'
 import type { ColonyGeometry, Spill } from './paint'
 import { ARES_PALETTE } from '../aresRailhead'
 import type { ArchMaterialRole as Role, SpaceBasePlan } from '../grammar'
-import { spaceBaseGeometrySteps, type BaseDetail } from '../meshBuilder'
+import { spaceBaseGeometrySteps, type SolidDetail } from '../meshBuilder'
 import { colonyRoads, roadY, spiralRoad, type Ground, type Point } from './roads'
 
 export type Detail = 'near' | 'middle' | 'far'
-type Builder = Parameters<BaseDetail>[0]
+type Builder = Parameters<SolidDetail>[0]
 const tau = 2 * Math.PI
 const storey = 3.2
 const sand = '#'+new Color(MARS_COLORS.basaltSand).lerp(new Color(MARS_COLORS.dustMantle),0.41).getHexString()

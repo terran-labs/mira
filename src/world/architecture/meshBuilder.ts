@@ -2360,8 +2360,11 @@ function emitOasisPool(m: MeshCollector, p: OasisPoolSpec, lod: SpaceBaseLod): v
 type LocalGround = (x: number, z: number) => number
 
 /** Optional detailing stays in the caller's bundle and uses the same material batches. */
-export type BaseDetail = (mesh: Pick<MeshCollector, 'addTri' | 'addQuad' | 'addBeam' | 'addTorusRing' | 'addCylinder'
-  | 'addBox' | 'solid' | 'buildCollider' | 'addFloorCollider'>,
+export type BaseDetail = (mesh: Pick<MeshCollector, 'addTri' | 'addQuad' | 'addBeam' | 'addTorusRing' | 'addCylinder'>,
+  plan: SpaceBasePlan, lod: SpaceBaseLod) => void
+
+/** Only the full geometry builder can add walking surfaces and solid walls. */
+export type SolidDetail = (mesh: Parameters<BaseDetail>[0] & Pick<MeshCollector, 'addBox' | 'solid' | 'buildCollider' | 'addFloorCollider'>,
   plan: SpaceBasePlan, lod: SpaceBaseLod) => void
 
 const baseSupports = new WeakMap<SpaceBasePlan, { ground?: LocalGround; choices: readonly number[] }>()
@@ -2386,7 +2389,7 @@ export function* spaceBaseGeometrySteps(
   lod: SpaceBaseLod = 1,
   buildCollider = true,
   localGroundY?: (lx: number, lz: number) => number,
-  detail?: BaseDetail,
+  detail?: SolidDetail,
 ): Generator<SliceStep, BuiltSpaceBase> {
   const hasSupports = plan.primitives.some(p =>
     p.kind === 'overpass' || (p.kind === 'ramp' && (p.supportEvery ?? 4) > 0) ||

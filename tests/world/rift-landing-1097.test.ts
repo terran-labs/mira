@@ -35,9 +35,9 @@ it('keeps the twelfth place when engines round a seven metre gap in opposite dir
   }
 })
 
-it('keeps the existing landing on every other recipe, including the Badlands', () => {
+it('uses the canyon landing only for Rift, keeping the Badlands landing intact', () => {
   for (const planet of [...lobbyOrbitPlanets(), planetById('badlands')!]) {
-    expect(hasMarsOceans(settingsForRecipe(planet)), planet.id).toBe(false)
+    expect(hasMarsOceans(settingsForRecipe(planet)), planet.id).toBe(planet.id === 'ares')
   }
 })
 

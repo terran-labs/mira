@@ -543,7 +543,6 @@ export class MarsRocks implements System {
     const original = recipe ? recipe.plant(data, this.sampler) : []
     yield
     const stones = yield* shoreBoulderSteps(data, this.sampler, original)
-    const granite = recipe === GLACIAL_ERRATIC_ROCK_RECIPE
     const debris = data.riftTraffic?.fallen
     const { rocks, blocks } = recipe === MARS_BASALT_ROCK_RECIPE
       ? rockBatches(original, debris?.length ? settled(this.sampler, 'cut fragments', debris, 4.5) : [])
@@ -551,7 +550,7 @@ export class MarsRocks implements System {
     const laid = { rocks, stones, recipe: recipe?.groupName, snow: snowKey(data) }
     if (changed && this.laid && this.size === data.size && sameValue(this.laid, laid, true)
       && ![...rocks, ...stones].some(r => changed.touches(r.x, r.z, r.radius + 8))) return
-    const making = this.makeSteps(data, recipe, rocks, stones, laid, !!changed)
+    const making = this.makeSteps(data, recipe, rocks, stones, laid, !!changed, blocks, original.length)
     if (!inPlace) { yield* making; return }
     yield
     if (!this.disposed) drain(making)
@@ -559,7 +558,7 @@ export class MarsRocks implements System {
 
   /** Take away the rocks that stand and make these. */
   private *makeSteps(data: TerrainData, recipe: TerrainRockRecipe | undefined, rocks: MarsRock[], stones: readonly ShoreBoulder[],
-    laid: NonNullable<MarsRocks['laid']>, reshape: boolean): Generator<SliceStep, void> {
+    laid: NonNullable<MarsRocks['laid']>, reshape: boolean, blocks: Map<number, RockBatch[]>, originalCount: number): Generator<SliceStep, void> {
     this.clear(reshape)
     this.laid = laid
     this.size = data.size
@@ -568,6 +567,7 @@ export class MarsRocks implements System {
     this.planted = rocks.length
     this.lastActive = Boolean(recipe || stones.length)
     this.group.name = recipe?.groupName ?? (stones.length ? 'shore-boulders' : 'mars-basalt-rocks')
+    const granite = recipe === GLACIAL_ERRATIC_ROCK_RECIPE
     yield
     if (stones.length || (granite && rocks.length)) {
       if (!this.shoreBoulders) {
@@ -637,7 +637,7 @@ export class MarsRocks implements System {
           // Block coordinates: the block moves whole when the world wraps.
           const g = grounds[list[i]], x = r.x - cx, z = r.z - cz
           ground.setXYZW(i, g.y - g.gx * x - g.gz * z + g.bx * (x * x - z * z) + g.bz * 2 * x * z,
-            g.gx - 2 * (g.bx * x + g.bz * z), g.gz + 2 * (g.bx * z - g.bz * x), packRockIce(g.ice, list[i] >= original.length))
+            g.gx - 2 * (g.bx * x + g.bz * z), g.gz + 2 * (g.bx * z - g.bz * x), packRockIce(g.ice, list[i] >= originalCount))
           bend.setXYZ(i, g.bx, g.bz, picks[list[i]])
         }
         fine.instanceMatrix.needsUpdate = true
