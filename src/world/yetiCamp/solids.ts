@@ -9,7 +9,7 @@ import type { TerrainStaticObstacle } from '../Terrain'
 import { activeFestiveStructures, FESTIVE_CAMP_LAYOUT } from './celebration'
 import { DRUM } from './drumSite'
 import { HARP_SIZE, HARP_TOPS } from './iceHarpShape'
-import { rackEnds, rackX, railX, railZ, shelterBack, shelterFront, sleds, stakes, stoneX, stoneZ } from './layout'
+import { rackEnds, rackX, railX, railZ, shelterBack, shelterFront, signHeight, sleds, stakes, stoneX, stoneZ } from './layout'
 
 /** Local +Z points out of the arch toward the visitor. The planner reserves
  * the centre 1.6 m for the fire and the outer 5.6 to 9.5 m for furniture. */
@@ -124,7 +124,7 @@ export function campSolids(world: RAPIER.World, site: YetiGathering, size: numbe
     add(RAPIER.ColliderDesc.cylinder(1.14, .065), rackX + side * .27, .97, z, 0, 0, side * .27)
   }
   for (const side of [-1, 1]) {
-    post(railX(side * .84), railZ(side * .84), 2.43, .07)
+    post(railX(side * .84), railZ(side * .84), signHeight + .15, .07)
     post(stoneX(side), stoneZ(side), 1.40 - side * .16, .40)
   }
   if (harp) {

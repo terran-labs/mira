@@ -176,7 +176,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
     fire: fire.tint,
   })
   if (harp) {
-    // Too far off for the fire to reach it, so it looks the same. But unlit its timber would need a shader of its own (#1477).
+    // Share the timber shader even on outlying sites where the firelight falls to zero.
     for (const mesh of harp.timber) fire.warm(mesh, HARP_WARMTH)
     game.scene.add(harp.root)
   }
