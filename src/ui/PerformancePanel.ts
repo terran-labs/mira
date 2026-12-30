@@ -245,7 +245,9 @@ export class PerformancePanel {
     if (noticeStack) {
       this.recommendationSize = new ResizeObserver(([entry]) => {
         const height = entry.borderBoxSize[0]?.blockSize ?? noticeStack.offsetHeight
-        parent.style.setProperty('--notice-stack-height', height + 'px')
+        // Only the play inspector needs the available height. When the entry
+        // notice leaves, avoid invalidating the shell and every HUD layer.
+        inspector?.element.style.setProperty('--notice-stack-height', height + 'px')
       })
       this.recommendationSize.observe(noticeStack)
     }
