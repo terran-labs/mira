@@ -3227,35 +3227,17 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       // texture fetches, 60-line camFades, padDist, roadSignals, padSignals, and fine noise.
       // Never anchor curLookPat/curLookAux at root scope so off-road pixels never hold road-look
       // registers live across ground/cliff/snow evaluation.
-      let anchorNode: GroundNode = camDist
-        .add(camFades.x)
-        .add(mid)
-        .add(fine)
-        .add(worldFootprintSq)
-        .add(worldFoot)
-        .add(roadSample.x)
-        .add(roadDist)
-        .add(padDist)
-        .add(padSignals.x)
-        .add(roadSignals.x)
-        .add(paved)
-        .add(roadAlongWave.x)
+      // Stack each dependency directly. A dummy sum times zero still emits every add.
+      const anchor = (field: GroundNode) => field.isVarNode ? field.toStack() : field.toConst()
+      for (const field of [camDist, camFades, mid, fine, worldFootprintSq, worldFoot, roadSample,
+        roadDist, padDist, padSignals, roadSignals, paved, roadAlongWave]) anchor(field)
       // Anchor the shared grain before the natural-ground branch so colour
       // and the other material outputs can reference it in the same scope.
-      if (sierraCloseGrain) anchorNode = anchorNode.add(sierraCloseGrain)
-      if (withWetShore) anchorNode = anchorNode.add(shoreWet)
-      if (withSnow) anchorNode = anchorNode.add(curSnow)
-      if (withRouteLook) {
-        anchorNode = anchorNode
-          .add(weight)
-          .add(uLook)
-          .add(patternStrength)
-          .add(uLookSmooth)
-          .add(legacyPaved)
-      }
-      const sharedAnchor = anchorNode.mul(0).toVar()
-      const out: GroundNode = vec3(sharedAnchor, sharedAnchor, sharedAnchor).toVar()
-      out.addAssign(dry)
+      if (sierraCloseGrain) anchor(sierraCloseGrain)
+      if (withWetShore) anchor(shoreWet)
+      if (withSnow) anchor(curSnow)
+      if (withRouteLook) for (const field of [weight, uLook, patternStrength, uLookSmooth, legacyPaved]) anchor(field)
+      const out: GroundNode = vec3(dry).toVar()
       if (withGeo) {
         const gMark = curGeo.mark.toVar()
         if (withGeoTier2) {

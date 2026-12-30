@@ -13,7 +13,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { output, vec4 } from 'three/tsl'
-import { abs, attribute, cameraPosition, clamp, color, cos, diffuseColor, dot, float, Fn, fract, If, max, min, mix, normalGeometry, normalView, normalViewGeometry, normalWorldGeometry, positionLocal, positionWorld, renderGroup, select, sin, smoothstep, step, time, uniform, varying, vec2, vec3 } from 'three/tsl'
+import { abs, attribute, bool, cameraPosition, clamp, color, cos, diffuseColor, dot, float, Fn, fract, If, max, min, mix, normalGeometry, normalView, normalViewGeometry, normalWorldGeometry, positionLocal, positionWorld, renderGroup, sin, smoothstep, step, time, uniform, varying, vec2, vec3 } from 'three/tsl'
 import { fastNoise3 } from '../../../core/shaderF16'
 import { applyCurve } from '../../curve'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
@@ -231,8 +231,6 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     isArch ? 1 : 0.55,
     isArch ? 0.35 : 0.15,
   )).setGroup(renderGroup)
-  const modeU = uniform(new THREE.Vector2(isArch ? 1 : 0, 0.85)).setGroup(renderGroup)
-  const archOn = modeU.x.greaterThan(0.5)
   const p = positionWorld
   // Where every pattern of the stone is read, so that a crossing of the world's seam changes none (seamShift.ts, #784).
   const pN = shadeAt(p)
@@ -260,14 +258,14 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   const fill = caveLight.x, mouthW = caveLight.y
   // Frost fills sediment seams. Sample the same rock at metre scale
   // in all three world axes so the flat floor has grain without stripes.
-  const frost = biomeA.y.mul(archOn.select(float(0), float(1)))
+  const frost = isArch ? float(0) : biomeA.y
   // Fade the relief of the host beds along with their colour. The
   // sandstone seams otherwise catch the beam across a smooth wet tip.
   const bedShare = float(1).sub(a0.negate().clamp(0, 1))
   const stone = stoneLook(pN, { scale: stoneU.x.add(frost.mul(.64)), relief: stoneU.y,
     bedding: stoneU.z.mul(float(1).sub(frost.mul(.92))).mul(bedShare), silt: stoneU.w })
   // The split edge must reach full ground albedo, roughness and relief together.
-  const inside = select(archOn, float(1).sub(a0.mul(0.67)), float(1).sub(smoothstep(0, OUTER_ROCK_ISO, a0))).toVar()
+  const inside = (isArch ? float(1).sub(a0.mul(0.67)) : float(1).sub(smoothstep(0, OUTER_ROCK_ISO, a0))).toVar()
   // Behind a land cave's lip its walls keep their grain and relief up to the hill, which has both. Without them the first metres
   // of Tropic's stone stood round the mouth as one smooth pale crescent (#1364).
   // Glacial's have snow there instead.
@@ -337,20 +335,22 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   const buildColorNode = () => skipInNormalsPrePass(Fn(() => {
     const ny = normalGeometry.y.toVar()
     const stoneGain = stone.gain.toVar()
-    const rockVol = select(archOn, volcanic, volcanic.max(0.55))
+    const rockVol = isArch ? volcanic : volcanic.max(0.55)
     const outCol = vec3(stone.anchor, stone.anchor, stone.anchor).toVar()
     const overHill = painted.greaterThan(0.5).and(lipSnow.lessThan(0.5))
-    const wantRock = archOn.or(inside.greaterThan(0.001)).or(overHill)
-    const wantGround = archOn.not().and(inside.lessThan(0.999)).and(overHill.not())
+    const wantRock = isArch ? bool(true) : inside.greaterThan(0.001).or(overHill)
+    const wantGround = isArch ? bool(false) : inside.lessThan(0.999).and(overHill.not())
     // On the green worlds the hill's turf climbs the rock beside a mouth in patches. The stone behind the lip is asked at the slope
     // where the two mix, so the same noise paints it; Alpine's has its granite.
     const mossy = isArch || look.activeGroundBiomes?.alpine ? null : biomeA.x.mul(landLip).mul(float(1).sub(inside))
     const { rockBase, groundCol } = look.groundColourPair(p, mossy ? mix(ny, max(ny, LIP_MOSS), mossy) : ny, rockVol, volcanic, wantRock, wantGround)
-    If(archOn, () => {
+    // An arch already has a different vertex layout. Its ice tint and a cave's
+    // interior never share a draw, so build only the applicable colour path.
+    if (isArch) {
       outCol.assign(rockBase.mul(stoneGain))
       If(a0.greaterThan(0.001), () => {
         const tinted = vec3(rockBase).toVar()
-        const iceW = a0.mul(modeU.y).toVar()
+        const iceW = a0.mul(0.85).toVar()
         If(iceW.greaterThan(0.001), () => {
           const iceTint = mix(vec3(0.54, 0.78, 0.94), rockBase, float(0.35).add(ny.max(0).mul(0.65)))
           tinted.assign(mix(rockBase, iceTint, iceW))
@@ -358,7 +358,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
         outCol.assign(tinted.mul(mix(vec3(1), stoneGain, inside)))
       })
       outCol.mulAssign(light)
-    }).Else(() => {
+    } else {
       // Fade exterior stone-grain relief smoothly to 0 at the split so outer cavern collar
       // lips match surrounding stratified cliffs and grassy hillsides 1:1 (#662, #705).
       const cliffW = float(1).sub(smoothstep(0.52, 0.84, ny)).mul(landLip.mul(0.35).add(0.45)).mul(exteriorStoneFade)
@@ -409,7 +409,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
         const calcite = smoothstep(0.976, 0.996, veinPhase).mul(veinPatch).mul(veinWall).mul(inside).mul(0.085)
         rockCol.assign(mix(rockCol, vec3(0.80, 0.82, 0.85), calcite))
         // Organic crystalline rime frost and blue-ice glazing on Glacial caves (lit only, never self-luminous).
-        const frostW = biomeA.y.mul(inside).toVar()
+        const frostW = biomeA.y.mul(inside)
         if (iceCave()) If(frostW.greaterThan(0.001), () => {
           const chips = fastNoise3(pN.mul(2.6)).toVar()
           // Long, gently dipping ice sheets. Fine fractures stop at the
@@ -440,15 +440,15 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       // cave depth occlusion `light` as before (#662, #762).
       const exteriorWeathered = float(1).sub(float(1).sub(light).mul(0.24))
       outCol.assign(blended.mul(mix(exteriorWeathered, light, inside)).mul(dayCover))
-    })
+    }
     return outCol
   })(), vec3(0.5))
-  material.aoNode = skipInNormalsPrePass(select(archOn, float(1), mix(light, float(1), inside)), float(1))
+  material.aoNode = skipInNormalsPrePass(isArch ? float(1) : mix(light, float(1), inside), float(1))
   const buildRoughness = () => skipInNormalsPrePass(Fn(() => {
-    const baseRough = select(archOn, mix(float(0.42), stone.roughness, inside), mix(float(0.92), stone.roughness, inside)).toVar()
+    const baseRough = mix(float(isArch ? 0.42 : 0.92), stone.roughness, inside).toVar()
     // Wet-floor mineral sheen, damp seepage streaks, and glacial ice glints inside caves (#805):
     // lowers roughness so headlights and crystals catch rich specular highlights without breaking #715 darkness.
-    If(archOn.not().and(inside.greaterThan(0.001)), () => {
+    if (!isArch) If(inside.greaterThan(0.001), () => {
       const ny = normalGeometry.y
       const dampFloor = smoothstep(0.28, 0.92, ny)
       // Seepage follows the steep faces of damp stone. The rock's own
@@ -468,7 +468,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     }
     return baseRough
   })(), float(1))
-  material.normalNode = stone.normal(select(archOn, inside, max(inside, float(1).sub(smoothstep(0.52, 0.84, normalGeometry.y)).mul(0.5).mul(exteriorStoneFade))))
+  material.normalNode = stone.normal(isArch ? inside : max(inside, float(1).sub(smoothstep(0.52, 0.84, normalGeometry.y)).mul(0.5).mul(exteriorStoneFade)))
   const buildEmission = () => skipInNormalsPrePass(Fn(() => {
     const out = vec3(0).toVar()
     // Interpolate intensity separately from the signed colour. A triangle
@@ -497,9 +497,9 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
         // A world with lava has no cold spring. There a negative glow is a magma pool's light on the rock (#1028).
         const magma = vec3(1.25, .28, .03)
         const bounce = hot() ? magma : mix(springLight.mul(drift), magma, step(0, glow))
-        const glowHue = mix(bounce, ice, biomeA.y)
-        const tint = mix(vec3(1), diffuseColor.rgb.mul(.7).add(.67), biomeA.y)
-        const dusk = float(1).sub(smoothstep(.02, .35, sunOnGround.g).mul(biomeA.y).mul(.75))
+        const glowHue = iceCave() ? mix(bounce, ice, biomeA.y) : bounce
+        const tint = iceCave() ? mix(vec3(1), diffuseColor.rgb.mul(.7).add(.67), biomeA.y) : vec3(1)
+        const dusk = (iceCave() ? float(1).sub(smoothstep(.02, .35, sunOnGround.g).mul(biomeA.y).mul(.75)) : float(1))
           .add(float(1).sub(dayCover).mul(blend).mul(2.1))
         const grain = relief.mul(relief).mul(.85).add(.085)
         const jade = vec3(.31,.68,.66).mul(grain).mul(diffuseColor.rgb.mul(3.4).add(.49))
@@ -554,7 +554,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     // the rock faces the eye so the passage keeps its shape. In open air (sky access 1) it gives way to
     // the open ground's, as on the terrain beside it (terrain/material.ts), and arches stand in the open:
     // this material adds its own minimum, so the sky's light adds none for it (#1156).
-    const within = caveInside(access).mul(select(archOn, float(0), float(1)))
+    const within = isArch ? float(0) : caveInside(access)
     const { form, floor: openFloor } = outdoorMinimum(normalView)
     out.addAssign(mix(openFloor, caveMinimumRadiance.mul(form), within))
     // Indirect daylight from the open galleries. Modulate the dim floor
@@ -607,10 +607,10 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     // Skipped on the first uniform branch in daylight, on arches, and whenever real SpotLights are on.
     // Lights tunnel floor, coves, curved walls, ribs, and vaults continuously with zero extra draws,
     // zero extra dynamic lights, and zero extra texture samplers.
-    addCaveHeadlight(out, p, normalWorldGeometry, archOn.not())
+    if (!isArch) addCaveHeadlight(out, p, normalWorldGeometry)
     return out
   })(), vec3(0))
-  material.customProgramCacheKey = () => `cave-rock${look.groundBiomeKey ?? (look.hasSnow ? '-snow' : '')}${iceCave() ? '-ice' : ''}`
+  material.customProgramCacheKey = () => `cave-rock${look.groundBiomeKey ?? (look.hasSnow ? '-snow' : '')}${isArch ? '-arch' : iceCave() ? '-ice' : ''}`
   const refresh = () => {
     material.colorNode = buildColorNode()
     material.roughnessNode = buildRoughness()

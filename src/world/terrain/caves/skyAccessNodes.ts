@@ -333,22 +333,26 @@ export const caveSkySample = (world: N, maxSlots = ACCESS_SLOTS): N => Fn((_: un
       if (candidate) roofs.push(candidate)
       const evalSlot = () => {
         const a = aU[k], b = bU[k], c = cU[k]
-        if (compactWgsl) {
-          const hit = skyAccessUvWgsl({ p: world, a, b, c, s: skyParamsU }).toConst()
-          If(hit.z.greaterThan(0.5), () => {
-            const cell = atlasNode.sample(hit.xy).level(0).toConst()
-            if (candidate && underRoof) collect(cell)
-            else out.assign(min(out, skyAccessEvalWgsl({ y: world.y, v: cell.xy, b, s: skyParamsU })))
-          })
-          return
-        }
-        function collect(cell: N) {
+        const collect = (cell: N) => {
+          if (!candidate || !underRoof) {
+            If(world.y.lessThan(cell.y.add(b.z).sub(ROOF_SKIN)), () => apply(cell.x, b.w))
+            return
+          }
           // Uncovered texels are zero. Recover the crown height at a filtered edge.
           const roof = cell.z.div(max(cell.w, 0.5)).add(b.z).toConst()
           If(world.y.lessThan(roof).and(cell.w.greaterThan(0.5)), () => {
             candidate.assign(vec2(roof, cell.x))
             underRoof.assign(true)
           })
+        }
+        if (compactWgsl) {
+          const hit = skyAccessUvWgsl({ p: world, a, b, c, s: skyParamsU }).toConst()
+          If(hit.z.greaterThan(0.5), () => {
+            const cell = atlasNode.sample(hit.xy).level(0)
+            if (sampleNative) collect(cell.toConst())
+            else out.assign(min(out, skyAccessEvalWgsl({ y: world.y, v: cell.xy, b, s: skyParamsU })))
+          })
+          return
         }
         const dx = world.x.sub(a.x), dz = world.z.sub(a.y)
         const fi = gridIndex(dx.mul(a.z).add(dz.mul(a.w)).sub(b.x))
@@ -359,8 +363,7 @@ export const caveSkySample = (world: N, maxSlots = ACCESS_SLOTS): N => Fn((_: un
           const uv = vec2(c.x.add(fi).add(0.5), c.y.add(fj).add(0.5)).mul(skyParamsU.xy)
           // An explicit level: a filtered read inside a branch that differs between pixels must not need derivatives.
           const cell = atlasNode.sample(uv).level(0).toConst()
-          if (candidate && underRoof) collect(cell)
-          else If(world.y.lessThan(cell.y.add(b.z).sub(ROOF_SKIN)), () => apply(cell.x, b.w))
+          collect(cell)
         })
       }
       if (k === 0) evalSlot()

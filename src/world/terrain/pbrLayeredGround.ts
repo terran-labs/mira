@@ -227,11 +227,15 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
       const laid = vec3(0).toVar(), laidTilt = vec4(0).toVar()
       // The three low layers turn the same coordinates and gradients. Their scales
       // differ, but the rotation and the broad tile's shift are common to all three.
-      const shareFlat = !look.coverToWater
-      const turned = shareFlat ? [at, gx, gy].map(v => TURNED.on(v).toConst()) : null
-      const flatStart = shareFlat && !rich
-        ? warp.mul(0.3).add(sin(copies.x.mul(vec2(3, 7)).add(vec2(1, 2))).mul(0.5)).toConst()
-        : null
+      const broadStart = () => warp.mul(0.3).add(sin(copies.x.mul(vec2(3, 7)).add(vec2(1, 2))).mul(0.5))
+      const turned = !look.coverToWater ? [at, gx, gy].map(() => vec2(0).toVar()) : null
+      const flatStart = turned && !rich ? vec2(0).toVar() : null
+      if (turned) If(wall.lessThan(1), () => {
+        turned[0].assign(TURNED.on(at))
+        turned[1].assign(TURNED.on(gx))
+        turned[2].assign(TURNED.on(gy))
+        if (flatStart) If(near.lessThan(1), () => { flatStart.assign(broadStart()) })
+      })
 
       /** One read of a role on a plane: its colour added to `colour` where `seen`, its tilt and roughness to `tilt` where `tilts`, each times `share`. */
       const read = (role: Role, plane: Plane, scale: number, start: GroundNode, to: { colour: GroundNode; seen?: GroundNode; tilt?: GroundNode; share?: GroundNode; tilts?: GroundNode }) => {
@@ -310,8 +314,7 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
               })
             } else {
               If(near.lessThan(1), () => {
-                const start = flatStart ?? warp.mul(0.3).add(sin(copies.x.mul(vec2(3, 7)).add(vec2(1, 2))).mul(0.5))
-                read(role, FLAT, broad, start, { colour: first })
+                read(role, FLAT, broad, flatStart ?? broadStart(), { colour: first })
               })
               read(role, TURNED, close, warp.mul(0.12), { colour: second, seen: near.greaterThan(0), tilt: secondTilt })
               detail = mix(first, second, near).mul(even).toVar()
