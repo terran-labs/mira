@@ -14,7 +14,6 @@ export * from './wind'
 export * from './drag'
 export * from './clouds'
 export { WeatherSystem, type WindVehicle } from './WeatherSystem'
-export { SandGusts } from './SandGusts'
 
 /**
  * Applies weather URL overrides for testing and diagnostics:
