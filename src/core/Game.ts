@@ -2180,7 +2180,7 @@ export class Game {
    * too. three's compileAsync is not used: in r187 it built shared uniform bind groups for its
    * own render context, and materials it built read camera uniforms that never updated.
    */
-  async precompile(progress?: (label: string) => void): Promise<void> {
+  async precompile(progress?: (label: string) => void, beforeConfirmation?: () => void): Promise<void> {
     if (this.lobbyWarm?.pending) {
       this.lobbyWarm.cancel()
       await this.lobbyWarm.pending
@@ -2215,7 +2215,7 @@ export class Game {
       const work = this.warmEntry(stop.signal, () => deadline, phase, () => {
         hardDeadline = performance.now() + sceneryBudget
         phase()
-      })
+      }, beforeConfirmation)
       let result = await withDeadline(work, limit)
       while (!result.ok && result.reason === 'timeout' && performance.now() < deadline) {
         result = await withDeadline(work, Math.max(1, deadline - performance.now()))
@@ -2282,7 +2282,8 @@ export class Game {
     for (const system of this.systems) system.prefetchEntryFleet?.()
   }
 
-  private async warmEntry(signal: AbortSignal, deadline: () => number, progress?: (label?: string) => void, beginScenery?: () => void): Promise<boolean> {
+  private async warmEntry(signal: AbortSignal, deadline: () => number, progress?: (label?: string) => void, beginScenery?: () => void,
+    beforeConfirmation?: () => void): Promise<boolean> {
     // Traverse the game passes with the cover opaque. The first sweep issues pipelines
     // with the live light set, geometry, material side and render target. After they
     // settle the second sweep exercises the real draws for those same configurations.
@@ -2850,6 +2851,9 @@ export class Game {
       const startup = this.startupWarm
       if (startup) await wait(startup)
       recordEntryStep('startup wait')
+      check()
+      // Count the landing hour after the wait, before the first real sky capture (#1667).
+      beforeConfirmation?.()
       discover = false
       if (drewPriority) drawPriority()
       recordEntryStep('priority confirmation')

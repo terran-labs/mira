@@ -21,7 +21,6 @@ import { ResumeSession, RESUME_KEY } from './core/resume'
 import { applyStartWorld, isDirectSeededPlanetLink, refuseNewerLink } from './core/startWorld'
 import { createWorldEntry, freshVehicle, headingOf, seatAfterRebuild, settleAfterReshape, worldIdentity } from './core/worldEntry'
 import { applyPlanet, currentPlanet, currentWorldName, encodeWorld, freshAlpineWorldCode, randomSeed } from './world/planets'
-import { ALPINE_SIERRA_SETTINGS } from '../shared/alpineSierra'
 import { lobbyTwinsEnabled } from './core/twinPreview'
 import { privateTwinURL } from './ui/galaxy/privateTwinInvite'
 import { createNewWorldForMe } from './ui/galaxy/newWorldForMe'
@@ -59,7 +58,7 @@ import { botCount, botsKeepCount } from './bots/params'
 import { CAMERA_MODE, camMode, ChaseCamera, normalizeCameraMode } from './core/ChaseCamera'
 import { linkCameraHold, type LinkCameraHold } from './core/linkCamera'
 import { readLinkStart, settleGeckoView, settleVisitLight } from './world/linkStart'
-import { LandingHour, linkNamesHour, openingHour } from './world/landingHour'
+import { LandingHour } from './world/landingHour'
 import { canEditWorld, hostControls } from './ui/worldPermissions'
 import { flashSwitches, sunShadowsLine } from './core/flashSwitches'
 import { recordBlankFrames } from './core/blankFrames'
@@ -141,7 +140,6 @@ import { SpaceCrabs, type CrabVehicleThreat } from './world/terrain/SpaceCrabs'
 import { ChimePlates } from './world/chime/ChimePlates'
 import { applyWordmarkQuery } from './ui/brand/wordmarkFlags'
 import { dayNow, effectiveDayLength, hourAt, setDayClock } from './world/sky/dayCycle'
-import { wrapHour } from './world/sky/skyMath'
 import { sunDayEpoch, sunTimeOfDay } from './world/sky/skyParams'
 import { screenEdgesLine } from './ui/screenEdges'
 import type { Color } from 'three/webgpu'
@@ -1021,7 +1019,7 @@ async function main(): Promise<void> {
     return (!room || room.connected === false || room.isHost) && canEditWorld() && roomHumans() === 0
   }, useCanyonStart)
   terrain.onRegenerate?.(() => { landingHour.grounded() })
-  const join = (request?: { timeOfDay?: number; automatic?: boolean }) => {
+  const join = (request?: { automatic?: boolean }) => {
     // Launch analytics: how this page ran, measured from the first entry into a world.
     if (!perfFrom) { perfFrom = { at: performance.now(), level: levelNumber(qualityLevel.value) }; installPerfReporting(() => perfFacts(game, perfFrom!.level, (performance.now() - perfFrom!.at) / 1000), () => (performance.now() - perfFrom!.at) / 1000) }
     // Also restore after returning from an already joined galaxy menu.
@@ -1060,25 +1058,12 @@ async function main(): Promise<void> {
       return
     }
     joined = true
-    // The lobby proposes its preview. An occupied room sends its own world on welcome.
-    const sierraHour = currentPlanet().id === 'alpine' && ALPINE_SIERRA_SETTINGS['sun.timeOfDay'] !== undefined
-      && params.get('terrain.alpineRelief')?.value === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
-    const freshTime = !(request?.automatic && saved) && !claiming && !sierraHour
-      && !query.has('world') && !query.has('time') && !query.has('autoplay') ? request?.timeOfDay : undefined
-    // The globe supplies a planet hour even for a plain tap. Rift opens at its
-    // designed local hour instead, once the canyon longitude is known.
-    const canyonTap = freshTime !== undefined && currentPlanet().id === 'ares' && useCanyonStart()
-    const proposedHour = canyonTap ? openingHour() : freshTime
-    const { target, appliedPreset } = entry.settle(asked, proposedHour)
+    // The recipe already proposes its opening hour. Count it at the landing before offering it to the room.
+    const { target } = entry.settle(asked)
     entry.firstVisit = undefined
     joinedRoom = target.room
     archLink.join(target.recipe === null, shell.enteringSavedWorld)
-    if (!appliedPreset && proposedHour !== undefined && Number.isFinite(proposedHour)) {
-      params.set('sun.timeOfDay', wrapHour(proposedHour), 'preset')
-    }
-    // Keep the hour of saves, named hours, animal links and other planets' globe taps.
-    if (!saved && !shell.enteringSavedWorld && (freshTime === undefined || canyonTap)
-        && !query.has('time') && !linkStart.asks && !linkNamesHour(query.get('world'))) landingHour.begin()
+    landingHour.begin({ saved: Boolean(saved) || shell.enteringSavedWorld, animal: linkStart.asks, query })
     const name = shell.playerName
     player.name = name
     const tint = { ...shell.entryTint(), skin: shell.skinColor }
@@ -1297,6 +1282,9 @@ async function main(): Promise<void> {
     if (preparedArrival || !linkStart.geckoVisit) return placed
     return Promise.resolve(placed).then(() => terrain.prepareGeckoVisit?.())
   }
+  shell.onSettleLandingHour = () => {
+    if (landingHour.lift()) settleVisitLight(camera, environment)
+  }
   shell.onPrepareWorldArrival = () => {
     const first = !preparedArrival
     sessionNetwork?.finishArrivalPlacement()
@@ -1306,12 +1294,8 @@ async function main(): Promise<void> {
       if (linkStart.geckoVisit) settleGeckoView(camera, environment, terrain)
       else settleVisitLight(camera, environment)
     }
-    if (landingHour.lift()) {
-      settleVisitLight(camera, environment)
-      // Resetting the clock invalidates all six reflection faces. Finish
-      // that capture with the canyon camera still under the cover.
-      if (game.arrivalView && canyonArrival()) environment.prepareWorldCapture?.()
-    }
+    // A warm-up without a pipeline batch, or one that timed out, can still settle here. lift() runs once.
+    shell.onSettleLandingHour?.()
     preparedArrival = true
     preparedRoom = sessionNetwork?.room
     const restored = first && linkStart.orSaved(() => sessionResume?.restoreOnEntry(true) === true)
@@ -1338,7 +1322,8 @@ async function main(): Promise<void> {
     preconnectRoom(target.room, linkStart.asks)
   }
   shell.onCancelPreconnect = () => { closePreconnectedSocket() }
-  shell.onSwitchPublicWorld = (recipe, timeOfDay, address, preset, currentGround): boolean => {
+  shell.onNewWorld = () => landingHour.begin()
+  shell.onSwitchPublicWorld = (recipe, address, preset, currentGround): boolean => {
     if (!joined || !sessionNetwork || !joinedRoom || (!isDefaultRoom(joinedRoom) && !exactPublicRoom(joinedRoom))) return false
     const next = joinRoom(address ?? DEFAULT_ROOM, recipe)
     if (address && (next.recipe !== recipe || !exactPublicRoom(next.room))) return false
@@ -1359,7 +1344,6 @@ async function main(): Promise<void> {
         fresh: claiming,
         currentGround,
         resetWorld: true,
-        ...(timeOfDay !== undefined && !(recipe === 'ares' && useCanyonStart()) ? { timeOfDay } : {}),
       })
       landingHour.begin()
     })
