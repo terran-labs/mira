@@ -181,6 +181,10 @@ export async function makeFleet(game: Game, ground: HeightSampler, plan: Traffic
   function* meshes(){
     if(waiting)return
     if(lamps)yield lamps.mesh
+    // Entry poses a pair at every detail below. Forcing hidden children
+    // into the world sweep would also submit all three bodies, the wheels
+    // and idle jets of every distant truck. Quality changes have no such poses.
+    if(game.holdDraws && !game.isApplyingQuality)return
     for(const m of models){
       const list:Mesh[]=[]
       m.skin.object.traverse(o=>{if(o instanceof Mesh)list.push(o)})

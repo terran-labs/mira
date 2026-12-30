@@ -211,8 +211,11 @@ it('keeps a solid queue clear of an overturned chassis and releases every body o
     await fleet!.warm(cover)
     expect(passes).toEqual([0,6,12])
     expect(convoy.visible).toBe(true)
-    expect([...fleet!.meshes()]).toHaveLength(trucks.length)
+    // Only the night lights need forcing on. Hidden truck levels stay hidden
+    // during entry, including the world confirmation between the two poses.
+    expect([...fleet!.meshes()]).toEqual([lights])
     Object.assign(game,{holdDraws:false,worldInView:true})
+    expect([...fleet!.meshes()]).toHaveLength(trucks.length)
     fleet!.draw()
     expect(trucks.map(m=>m.layers.mask)).toEqual(masks)
     for(let i=0;i<1000;i++){

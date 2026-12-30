@@ -1230,6 +1230,10 @@ port and town still have to be built. Scenery and fleet discovery run independen
 the colony joins before the pipeline batch closes. For its first draw, mask the convoy meshes
 off every camera layer. The covered renderer restores hidden parents during discovery.
 Yield a task before discovering truck materials.
+Convoy trucks use the driven vehicles' paint, trim and tyre programs with dry,
+cold liquid state. During entry, expose the running lights separately. The
+truck poses cover every detail level without forcing the hidden levels and
+idle thrusters of every truck into the world confirmation draw.
 Discovery submits one standard truck and one knobby truck per detail level.
 Confirmation draws all twelve before reveal. The port sound worker starts
 when the world comes into view, or when a muted player turns sound on.
