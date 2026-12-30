@@ -27,7 +27,7 @@ import type { HeightSampler } from '../sampler'
 import { PALETTES } from '../palettes'
 import { pbrRocksActive } from '../pbrTerrainPacks'
 import { seamShift } from '../seamShift'
-import { hardGround } from './hardGround'
+import { hardGroundSteps } from './hardGround'
 import { TRAIL_EDGE, TrailMap, goatTrailLines, trailLedges, type TrailLine } from './lines'
 
 type N = any // TSL's arithmetic nodes are dynamically typed.
@@ -286,7 +286,7 @@ export class GoatTrails {
 
   private *draw(lines: TrailLine[], ground: (x: number, z: number) => number, camera: T.Camera): Generator<SliceStep, void> {
     const data = this.sampler.data
-    const hard = hardGround(data, ground, seaLevel(), { pbr: pbrRocksActive(), useF16: shaderF16Enabled.value, shift: seamShift.value })
+    const hard = yield* hardGroundSteps(data, ground, seaLevel(), { pbr: pbrRocksActive(), useF16: shaderF16Enabled.value, shift: seamShift.value })
     const byChunk = new Map<string, TrailLine[]>()
     for (const line of lines) {
       const cx = Math.floor(line.pts[0] / CHUNK), cz = Math.floor(line.pts[1] / CHUNK), k = `${cx},${cz}`

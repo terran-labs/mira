@@ -61,7 +61,7 @@ import { roundsOf, roundThePieces, waysOf, type Way } from '../ways'
 import { GLACIAL_RESIDENTS_RECIPE } from '../glacialFauna'
 export { worldFaunaCover } from './cover'
 import { ValleyPassage, parkedHulls, type Parked } from './valleyTraffic'
-import { beaverBody, chipmunk, cottontail, type SmallAnimal, type SmallLook } from './small'
+import { beaverBody, chipmunkSteps, cottontailSteps, type SmallAnimal, type SmallLook } from './small'
 import { beaverSteps, besideDeer, besideOtters } from './lakeTraffic'
 import { BEAVER_RISE, lookout, smallGroupsIn, swimHome, swimmingBeaverGroup } from './speciesSmall'
 import {
@@ -554,8 +554,8 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       const legs = member.spec.species.legs, hips = trunkHeight(member)
       const model = later(`${name} ${seed}`, function* () {
         if (kind === 'beaver') return yield* beaverBody(shaped,root,false)
-        return kind === 'chipmunk' ? chipmunk(shaped,root,legs,hips)
-          : cottontail(shaped,root,kind === 'kit',legs,hips)
+        return kind === 'chipmunk' ? yield* chipmunkSteps(shaped,root,legs,hips)
+          : yield* cottontailSteps(shaped,root,kind === 'kit',legs,hips)
       })
       const patch = new THREE.Mesh(shade,shadeMaterial)
       patch.name = `${name} shade`
@@ -1710,8 +1710,8 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
   // near-detail silhouette (including buck antlers, raised heads, turned necks, sitting-up
   // ears, tails, fins, and hooves) plus a comfortable visible margin, independent of where
   // the camera starts (#797).
-  const applyFittedShield = (target: Shielded, root: THREE.Object3D, poses?: readonly (() => void)[]) => {
-    const fitted = batch.fitEllipsoid(root, poses)
+  const applyFittedShieldSteps = function* (target: Shielded, root: THREE.Object3D, poses?: readonly (() => void)[]): Generator<SliceStep, void> {
+    const fitted = yield* batch.fitEllipsoidSteps(root, poses)
     if (!fitted) return
     target.shieldOffsetX = fitted.offsetX
     target.shieldOffsetY = fitted.offsetY
@@ -1738,7 +1738,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
         [{ feed: .5 }], [{ feed: .5 }, 5.7], [{ feed: .5 }, 11.5], [{ feed: 1 }],
         [{ feed: 1, drink: 1, waterY: -.15 }],
       ]
-      applyFittedShield(deer, deer.root, samples.map(([look, time = 0]) => () => {
+      yield* applyFittedShieldSteps(deer, deer.root, samples.map(([look, time = 0]) => () => {
         fitting = look.waterY ?? 0
         deer.animate(time, { ...still, ...look })
         applyCreatureLegs(deer.rig, deer.member, deer.pose)
@@ -1759,7 +1759,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
         model.animate(0, look)
         applyCreatureLegs(model.rig, animal.member, animal.pose)
       }
-      applyFittedShield(animal, animal.root, [
+      yield* applyFittedShieldSteps(animal, animal.root, [
         () => poseFor({ feed: 0, alert: 1, turn: 0, rest: 0, pace: 0, stride: 0, play: 0 }),
         () => poseFor({ feed: 0, alert: 1, turn: .64, rest: 0, pace: 0, stride: 0, play: 0 }),
         () => poseFor({ feed: 0, alert: 1, turn: -.64, rest: 0, pace: 0, stride: 0, play: 0 }),
@@ -1780,7 +1780,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
         samples.push(() => { shown = t; actor.animate(t, cur, turn, t, 0) })
       }
       if (actor.furthest) samples.push(...actor.furthest)
-      applyFittedShield(actor, actor.root, samples)
+      yield* applyFittedShieldSteps(actor, actor.root, samples)
       yield
     }
     shown = Number.NaN

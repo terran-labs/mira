@@ -300,7 +300,7 @@ describe('Whale sharks (#1512)', () => {
     applyPlanet('archipelago', 8526, { nameSeed: 1, fresh: true })
     snapSeaLevel()
     const data = sharedTerrain(8526, currentTerrainSettings(), { sealed: true })
-    const plan = drain(planWorldWhaleSharkSteps(data, { sea: seaLevel(), seaKind: 0, frozen: false }, whaleSharkOptions()))
+    const plan = drain(planWorldWhaleSharkSteps(data, { sea: seaLevel(), seaKind: 1, frozen: false }, whaleSharkOptions()))
     expect(plan.families.length).toBeGreaterThan(0)
 
     const mock = makeMockGame()

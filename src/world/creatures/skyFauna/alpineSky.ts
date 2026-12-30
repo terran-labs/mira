@@ -315,7 +315,10 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       root.visible = false // until `update` has given it its place
       root.rotation.order = 'YZX'
       root.scale.setScalar(kind.scale)
-      const model = batch.alike(shapes[i], () => kind.build({ mobile, palette, batch, random: randomStream(seed ^ (0x5c1 + i * 977)) }, root))
+      const coat = { mobile, palette, batch, random: randomStream(seed ^ (0x5c1 + i * 977)) }
+      const model = yield* batch.alikeSteps(shapes[i], () => kind.build.steps
+        ? kind.build.steps(coat, root)
+        : (function* () { return kind.build(coat, root) })())
       model.pose(newBirdPose(), 0) // sitting: the shade under it is cut to this shape
       flock.push({ root, model, kind, glance: perchedGlance(kind, i), flight: newFlightPose(), seed: ((seed ^ (i * 2654435761)) >>> 0) % 997 / 997 })
     }
@@ -360,7 +363,8 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>) {
       if (bodies.done) return
       ctx.game.camera.getWorldPosition(eye)
-      if (!nearBird(eye, 160 * faunaRange.value)) return
+      const eyePlaced = eye.x !== 0 || eye.y !== 0 || eye.z !== 0
+      if (eyePlaced && !nearBird(eye, 160 * faunaRange.value)) return
       await bodies.covered(yieldFrame, 'Building mountain birds', 2)
       // Pose them as they were last, so that one by the arrival is drawn and uploaded under the cover too.
       update(last)

@@ -525,6 +525,10 @@ export class FaunaBatch {
    * outermost points: a few hundred of its tens of thousands (#1113, #1065).
    */
   fitEllipsoid(root: THREE.Object3D, poses?: readonly (() => void)[], margin?: number): ShieldEllipsoid | undefined {
+    return drain(this.fitEllipsoidSteps(root, poses, margin))
+  }
+
+  *fitEllipsoidSteps(root: THREE.Object3D, poses?: readonly (() => void)[], margin?: number): Generator<SliceStep, ShieldEllipsoid | undefined> {
     const animal = this.animals.find(a => a.root === root)
     if (!animal) return undefined
     const near = [animal.meshes[0], animal.meshes[1]].filter((m): m is THREE.SkinnedMesh => Boolean(m))
@@ -557,6 +561,7 @@ export class FaunaBatch {
           if (wz < minZ) minZ = wz; if (wz > maxZ) maxZ = wz
         }
       }
+      if (poseList.length > 1) yield
     }
     if (!samples.length || !Number.isFinite(minX + maxX + minY + maxY + minZ + maxZ)) return undefined
 

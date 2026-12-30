@@ -58,7 +58,7 @@ export function* paintTrout(map:T.DataTexture) {
   }
   for (const [panel,[left,top,w]] of Object.entries(panels)) {
     for (let j=0;j<128;j++) for (let i=0;i<w;i++) {
-      if (i===0 && j%8===0) yield
+      if (i===0 && j%2===0) yield
       const u=(i-3.5)/(w-8), v=(j-3.5)/120
       const grain=hash(i,j)-.5
       let light=grain*12
