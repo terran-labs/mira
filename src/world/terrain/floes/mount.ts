@@ -7,6 +7,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { worldGravity } from '../../../../shared/params'
+import { wrapDistance } from '../../../../shared/wrap'
 import {
   seaFloeDamping, seaFloeDrift, seaFloeGiant, seaFloeMassShare, seaFloePeriod, seaFloeRefMass, seaFloesPerBasin, seaFloesPerLead, seaFloeTipAtRim, seaFloeTipSmall,
 } from '../../../../shared/seaFloeParams'
@@ -15,6 +16,8 @@ import type { Game, System } from '../../../core/Game'
 import { drain, type SliceStep } from '../../../core/sliced'
 import { lowestHeight } from '../../curve'
 import { waterTime } from '../../water/seaWaves'
+import { COVER_CELL, registerSunCover, type SunCoverSource } from '../../water/sunCover'
+import { COVER_BLOCK } from '../caves/skyAccessNodes'
 import { seaLevel } from '../../seaLevel'
 import { seaLeadRevision } from '../seaIce'
 import { LEAD_KIND, leadEdgeAt, leadOpenAt, type LeadPlan } from '../seaLeads'
@@ -25,7 +28,8 @@ import { planNarwhalsSteps, type NarwhalPod } from '../../creatures/iceFauna/nar
 import type { IceWorld } from '../../creatures/iceFauna/plan'
 import { Floes, type FloeRider, type FloeView } from './Floes'
 import { floeBuildSteps, type FloeMeshData } from './geometry'
-import { emptyFloePlan, planFloesSteps, type FloePlan, type FloeSite } from './plan'
+import { FLOE_FREEBOARD, FLOE_THICKNESS, emptyFloePlan, planFloesSteps, type FloePlan, type FloeSite } from './plan'
+import { floeOutline } from './shape'
 
 /** The world the slabs are planned for. */
 export interface FloeWorld {
@@ -204,6 +208,24 @@ function changed(was: number[], k: number, now: number): boolean {
 /** `start`: that work, made ahead of time. A plan made for another world or other settings than those in play is made again. */
 export function mountFloes(game: Game, hooks: FloeGameHooks, start?: FloeStart): System & { floes: Floes } {
   let plan: FloePlan = start?.plan ?? emptyFloePlan()
+  let releaseCover: (() => void) | undefined
+  const cover: SunCoverSource = {
+    pieces(add) {
+      const eye = game.camera.position
+      const bottom = plan.sea + FLOE_FREEBOARD - FLOE_THICKNESS
+      // Wake the 4 Hz redraw only where a slab can drift into the lit area, even
+      // if the camera stays still. Allow for refraction and the camera's cell.
+      const reach = COVER_BLOCK * COVER_CELL / 2 + FLOE_THICKNESS + COVER_CELL
+      cover.moves = false
+      let view: FloeView | undefined
+      for (let i = 0; i < plan.count; i++) {
+        if (wrapDistance(eye.x, eye.z, plan.homeX[i], plan.homeZ[i], plan.size) > reach + plan.radius[i] + plan.amp[i]) continue
+        cover.moves = true
+        view ??= floes.view()
+        add(floeOutline(view.shape[i]), 0, bottom, view.x[i], view.z[i], view.heading[i], view.radius[i])
+      }
+    },
+  }
   let revision = 0
   // Whether the last covered preparation built the slabs' shader, and whether one has been asked for.
   let prepared = false, asked = false
@@ -223,6 +245,10 @@ export function mountFloes(game: Game, hooks: FloeGameHooks, start?: FloeStart):
     // The slabs ride the sea as it is now. While the level glides the lead plan keeps its old water
     // (it is planned again once the sea settles), so the height is taken live, never from the plan's making.
     if (plan.count) plan.sea = seaLevel()
+    if (anew || (plan.count && !releaseCover)) {
+      releaseCover?.()
+      releaseCover = plan.count ? registerSunCover(cover) : undefined
+    }
     let retuned = false
     for (let k = 0; k < TUNED_BY.length; k++) if (changed(tuned, k, TUNED_BY[k].value)) retuned = true
     if (retuned) revision++
@@ -280,6 +306,7 @@ export function mountFloes(game: Game, hooks: FloeGameHooks, start?: FloeStart):
     renderUpdate: () => { floes.update() },
     dispose: () => {
       if (active === floes) active = null
+      releaseCover?.()
       far.dispose()
       floes.dispose()
     },

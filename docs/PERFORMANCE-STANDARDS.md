@@ -622,14 +622,15 @@ version and 1,300 far. Some animals in the game are over this today and come ins
 rebuilt. A creature the owner names as a hero may have up to 35,000 near, inside a scene budget
 (`#1012`).
 
-**Caustic shade (#1085, 25 December 2026).** The raised decks, roads and bridges of bases over water take the
+**Caustic shade (#1085, 29 December 2026).** Floating ice and the raised decks, roads and bridges of bases over water take the
 caustics off the bed in their shade (`src/world/water/sunCover.ts`, `water.causticCover`, from Medium). It adds no texture to
 any material: its 64 by 64 map is a corner of the cave sky access texture. A wet pixel with caustics on it
 near something registered reads that map once; elsewhere it is one uniform test. The map is sent as a block,
 never with the whole texture. Measured in headless Chrome on the Nexus Mac, main
 thread per send, 24 December 2026: 0.018 ms on WebGPU and 0.003 ms on WebGL 2, against 0.79 ms and 0.19 ms
 for the whole texture. Redrawing the map comes before that send, on the main thread, each time the camera crosses into
-another 2 m cell. Beside Trade Wind Harbour's 58 pieces it takes 0.09 ms at the median, 0.15 ms at the 95th
+another 2 m cell. Where a floe can drift into range, a stationary view also redraws every quarter second
+using the slab's current position, heading and outline. Beside Trade Wind Harbour's 58 pieces it takes 0.09 ms at the median, 0.15 ms at the 95th
 percentile and 2.4 ms at worst over 2,500 redraws (Node on the Nexus Mac, an M3 Ultra busy with other jobs,
 25 December 2026). The read's cost under water, and any of this on a phone, is not measured yet.
 
