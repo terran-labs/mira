@@ -1,10 +1,12 @@
 import * as THREE from 'three/webgpu'
 import { Fn, If, Loop, cubeTexture, float, max, mix, positionWorldDirection, smoothstep, uniform, uniformArray, vec3, vec4 } from 'three/tsl'
+import { flashSwitches } from '../../core/flashSwitches'
 import { longFrames } from '../../core/longFrames'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import { postCloudHandover } from '../../fx/post/params'
 import type { AlienSkyMesh } from './AlienSkyMesh'
 import { evenClouds, paintedCloudsHidden } from './evenClouds'
+import { SkyComputePmrem, isWebGpuComputeCapable } from './skyComputePmrem'
 
 /** Lower-hemisphere terrain ground bounce gain folded into SkyEnvironmentMap IBL (#549 Option B, calibrated for #659). */
 export const IBL_GROUND_BOUNCE_GAIN = 1.15
@@ -174,10 +176,8 @@ export class SkyEnvironmentMap {
   private readonly groundBounce = uniform(new THREE.Vector3())
   private readonly groundBounceGain = uniform(0)
   private readonly groundBounceReplace = uniform(0)
-  private readonly filter = new THREE.Mesh(
-    new THREE.BoxGeometry(5, 5, 5),
-    skyFilter(this.source.texture, this.taps, this.sharp, this.share, this.invWeight, this.groundBounce, this.groundBounceGain, this.groundBounceReplace),
-  )
+  private readonly filter: THREE.Mesh<THREE.BoxGeometry, THREE.NodeMaterial> | null = null
+  private readonly computePmrem: SkyComputePmrem | null = null
   private readonly capturedSun = new THREE.Vector3()
   private readonly capturedBounce = new THREE.Vector3()
   private capturedBounceGain = 0
@@ -193,7 +193,14 @@ export class SkyEnvironmentMap {
   private discovered = false
   private elapsed = Infinity
   private nextLod = -1
-  readonly stats = { captures: 0, lastCpuMs: 0, totalCpuMs: 0, size: SIZE }
+  readonly stats = {
+    captures: 0,
+    lastCpuMs: 0,
+    totalCpuMs: 0,
+    size: SIZE,
+    mode: 'fragment' as 'fragment' | 'compute',
+    computeDispatches: 0,
+  }
 
   constructor(private readonly scene: THREE.Scene, private readonly renderer: THREE.WebGPURenderer, private readonly sky: AlienSkyMesh) {
     this.previousStats = scene.userData.skyEnvironment
@@ -209,6 +216,27 @@ export class SkyEnvironmentMap {
       name: 'Filtered sky reflections', isPMREMTexture: true,
       mipmaps: this.kernels.map((_, lod) => ({ width: SIZE >> lod, height: SIZE >> lod })),
     })
+    if (flashSwitches.skyComputePmrem1 && isWebGpuComputeCapable(renderer)) {
+      this.computePmrem = new SkyComputePmrem({
+        size: SIZE,
+        lastLod: LAST_LOD,
+        samples: SAMPLES,
+        source: this.source.texture,
+        target: this.target,
+        kernels: this.kernels,
+        kernelInvWeights: this.kernelInvWeights,
+        share: this.share,
+        groundBounce: this.groundBounce,
+        groundBounceGain: this.groundBounceGain,
+        groundBounceReplace: this.groundBounceReplace,
+      })
+      this.stats.mode = 'compute'
+    } else {
+      this.filter = new THREE.Mesh(
+        new THREE.BoxGeometry(5, 5, 5),
+        skyFilter(this.source.texture, this.taps, this.sharp, this.share, this.invWeight, this.groundBounce, this.groundBounceGain, this.groundBounceReplace),
+      )
+    }
     scene.userData.skyEnvironment = this.stats
   }
 
@@ -265,17 +293,24 @@ export class SkyEnvironmentMap {
       this.sky.cloudLayerVisible = true
       this.sky.showSunDisc.value = 0
       if (this.sky.skyBankOn) this.sky.skyBankOn.value = 0
-      for (const [cubeCam, rt, obj] of [
-        [this.skyCamera, this.source, this.capture],
-        [this.filterCamera, this.target, this.filter],
-      ] as const) {
-        if (cubeCam.parent === null) cubeCam.updateMatrixWorld()
-        if (cubeCam.coordinateSystem !== renderer.coordinateSystem) {
-          cubeCam.coordinateSystem = renderer.coordinateSystem
-          cubeCam.updateCoordinateSystem()
+      if (this.skyCamera.parent === null) this.skyCamera.updateMatrixWorld()
+      if (this.skyCamera.coordinateSystem !== renderer.coordinateSystem) {
+        this.skyCamera.coordinateSystem = renderer.coordinateSystem
+        this.skyCamera.updateCoordinateSystem()
+      }
+      renderer.setRenderTarget(this.source, 0, 0)
+      renderer.render(this.capture, this.skyCamera.children[0] as THREE.Camera)
+      if (this.computePmrem) {
+        renderer.setRenderTarget(null)
+        this.computePmrem.discover(renderer)
+      } else if (this.filter) {
+        if (this.filterCamera.parent === null) this.filterCamera.updateMatrixWorld()
+        if (this.filterCamera.coordinateSystem !== renderer.coordinateSystem) {
+          this.filterCamera.coordinateSystem = renderer.coordinateSystem
+          this.filterCamera.updateCoordinateSystem()
         }
-        renderer.setRenderTarget(rt, 0, 0)
-        renderer.render(obj, cubeCam.children[0] as THREE.Camera)
+        renderer.setRenderTarget(this.target, 0, 0)
+        renderer.render(this.filter, this.filterCamera.children[0] as THREE.Camera)
       }
       this.discovered = true
     } finally {
@@ -354,35 +389,55 @@ export class SkyEnvironmentMap {
         this.elapsed = 0
         this.dirty = false
         this.nextLod = 0
-        if (this.ready && !immediate) return
+        if (!this.computePmrem && this.ready && !immediate) return
       }
-      // Before first presentation, initialize every mip and warm the one reusable filter
-      // pipeline. Subsequent draws change only uniforms and never expose an unfilled mip.
-      do {
-        const lod = this.nextLod
-        if (lod === 0) {
-          // Each round takes its part of the time still left, so the mix moves evenly and the last round ends it.
-          this.share.value = this.easeLeft > this.sinceRound ? this.sinceRound / this.easeLeft : 1
-          this.easeLeft = Math.max(0, this.easeLeft - this.sinceRound)
-          this.sinceRound = 0
+      if (this.computePmrem) {
+        // Single-pass WebGPU compute prefilter (#1658): filter all 4 mips and all 6 faces in the
+        // same frame as the sky capture, eliminating the 5-frame twilight slice lag while preserving
+        // cloud-handover easing (`share < 1`) and persistent `this.target.texture` identity.
+        this.share.value = this.easeLeft > this.sinceRound ? this.sinceRound / this.easeLeft : 1
+        this.easeLeft = Math.max(0, this.easeLeft - this.sinceRound)
+        this.sinceRound = 0
+        this.computePmrem.dispatch(renderer)
+        this.stats.computeDispatches++
+        if (this.easeLeft > 0) {
+          this.nextLod = 0
+          const sun = this.sky.sunDirection.value
+          this.dirty = skyRefreshDue(this.capturedSun.dot(sun), sun.y, this.elapsed, quality)
+        } else {
+          this.nextLod = -1
+          if (!this.ready) this.scene.environment = this.target.texture
+          this.stats.captures++
         }
-        renderer.autoClear = renderer.autoClearColor = this.share.value === 1
-        this.taps.array = this.kernels[lod]
-        this.sharp.value = Number(lod === 0)
-        this.invWeight.value = this.kernelInvWeights[lod]
-        this.filterCamera.activeMipmapLevel = lod
-        this.filterCamera.update(renderer, this.filter)
-        this.nextLod++
-      } while ((immediate || !this.ready) && this.nextLod <= LAST_LOD)
-      if (this.nextLod > LAST_LOD && this.easeLeft > 0) {
-        // The next round. A sun on the move is followed during an ease as at any other time.
-        this.nextLod = 0
-        const sun = this.sky.sunDirection.value
-        this.dirty = skyRefreshDue(this.capturedSun.dot(sun), sun.y, this.elapsed, quality)
-      } else if (this.nextLod > LAST_LOD) {
-        this.nextLod = -1
-        if (!this.ready) this.scene.environment = this.target.texture
-        this.stats.captures++
+      } else if (this.filter) {
+        // Before first presentation, initialize every mip and warm the one reusable filter
+        // pipeline. Subsequent draws change only uniforms and never expose an unfilled mip.
+        do {
+          const lod = this.nextLod
+          if (lod === 0) {
+            // Each round takes its part of the time still left, so the mix moves evenly and the last round ends it.
+            this.share.value = this.easeLeft > this.sinceRound ? this.sinceRound / this.easeLeft : 1
+            this.easeLeft = Math.max(0, this.easeLeft - this.sinceRound)
+            this.sinceRound = 0
+          }
+          renderer.autoClear = renderer.autoClearColor = this.share.value === 1
+          this.taps.array = this.kernels[lod]
+          this.sharp.value = Number(lod === 0)
+          this.invWeight.value = this.kernelInvWeights[lod]
+          this.filterCamera.activeMipmapLevel = lod
+          this.filterCamera.update(renderer, this.filter)
+          this.nextLod++
+        } while ((immediate || !this.ready) && this.nextLod <= LAST_LOD)
+        if (this.nextLod > LAST_LOD && this.easeLeft > 0) {
+          // The next round. A sun on the move is followed during an ease as at any other time.
+          this.nextLod = 0
+          const sun = this.sky.sunDirection.value
+          this.dirty = skyRefreshDue(this.capturedSun.dot(sun), sun.y, this.elapsed, quality)
+        } else if (this.nextLod > LAST_LOD) {
+          this.nextLod = -1
+          if (!this.ready) this.scene.environment = this.target.texture
+          this.stats.captures++
+        }
       }
     } catch (error) {
       // CubeCamera restores these on success; also restore them if a draw threw mid-face.
@@ -412,8 +467,9 @@ export class SkyEnvironmentMap {
     this.scene.environmentIntensity = this.previousIntensity
     deferTextureDispose(this.source)
     deferTextureDispose(this.target)
-    this.filter.material.dispose()
-    this.filter.geometry.dispose()
+    this.computePmrem?.dispose()
+    this.filter?.material.dispose()
+    this.filter?.geometry.dispose()
     this.capture.clear()
     if (this.scene.userData.skyEnvironment === this.stats) {
       if (this.previousStats === undefined) delete this.scene.userData.skyEnvironment
