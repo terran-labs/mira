@@ -303,9 +303,10 @@ export class Sculpt {
   private loftAt(level: number, points: number[][], paint: THREE.ColorRepresentation | Paint, { rings = 12, nearRings = rings, farRings, steps = 2, coat: fur = 0, grain = 1, axis, direction = -1, near = false, shag = 0, shagDensity = 300, shagWidth = 1, sockets, fixedUp, thin }: LoftOptions, from?: Socket) {
     const mid = level === 1, far = level === 2
     this.b = this.builds[level]
-    // From a distance whiskers, lashes and toes are below a pixel: leave them out.
+    // Phone strokes keep a screen width even when their model radius is
+    // tiny. Dropping them here would make the whole fringe blink off.
     const widest = Math.max(...points.map(p => Math.max(p[3], p[4] ?? p[3])))
-    if ((far && (near || widest < .011)) || (mid && (near === 'only' || widest < .0035))) return
+    if (!(this.mobile && thin) && ((far && (near || widest < .011)) || (mid && (near === 'only' || widest < .0035)))) return
     const turn = far && farRings ? .5 : 0
     const count = far ? farRings ?? Math.max(4, Math.round(rings * .34)) : mid ? Math.max(5, Math.round(rings * .6))
       : this.mobile ? Math.max(5, Math.round(nearRings * .7)) : nearRings

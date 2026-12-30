@@ -39,23 +39,22 @@ export function thinParts(skin: MeshStandardNodeMaterial, part: 'stroke' | { pad
       const pixel = max(depth.mul(2).div(focal.mul(screenSize.y)), .00001)
       const code = ink.r.negate()
       const radius = code.floor().mul(.0001).mul(scale)
-      const width = max(radius, pixel.mul(part === 'stroke' ? .61 : .72))
+      // A diagonal needs at least sqrt(2) pixels across to connect edge to
+      // edge. A hexagon presents as little as sqrt(3) radii, a triangle 1.5.
+      const width = max(radius, pixel.mul(part === 'stroke' ? 1 : 1.15))
       const coverage = radius.div(width)
       const colour = vec3(code.fract().mul(4), ink.g.abs(), ink.b)
-      const visible = width.toVar()
       if (part === 'stroke') {
         // A shin can cross both sand and blue water. Keep most of its own tone.
         paint.assign(mix(tint(0xafa797), colour, coverage.mul(.28).add(.72)))
       } else {
-        // The tips must already match the pad before they become subpixel.
-        // Close them early enough to leave both tusks clear of the fringe.
+        // Fade the straw into its own root colour, never pinch the shaft
+        // into disconnected dots while the pad is still visible.
         const dots = part.padWidth.mul(scale).div(pixel)
         const straw = ink.g.lessThan(0).select(tint(part.dark), tint(part.light))
-        paint.assign(mix(colour, straw, coverage.mul(smoothstep(24.5, 26, dots))))
-        const open = smoothstep(13, 26, dots)
-        visible.mulAssign(open.mul(open))
+        paint.assign(mix(colour, straw, coverage.sqrt().mul(smoothstep(8, 32, dots))))
       }
-      p.addAssign(normalLocal.mul(visible.sub(radius).div(scale)))
+      p.addAssign(normalLocal.mul(width.sub(radius).div(scale)))
     })
     return p
   })()

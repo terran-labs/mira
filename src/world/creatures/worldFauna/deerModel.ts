@@ -92,7 +92,7 @@ function deerLeg(ctx: Coat, body: Sculpt, socket: Socket, root: THREE.Group, spe
     const wool = mix(coat, cream, .42*inside)
     const joint = 1-smooth(Math.abs(p.y-w),.01,.074)
     return mix(mix(sock,wool,smooth(p.y,.11,.585)),chocolate,.42*joint)
-  }, { rings: 10, nearRings: 12, steps: 2, fixedUp: [1,0,0] })
+  }, { rings: 10, nearRings: 12, steps: 2, fixedUp: [1,0,0], thin: center => center.y <= w + .081 })
 
   const hoof = new Sculpt(ctx, foot, 'Cloven hoof', false, fixed(root, foot))
   for (const s of sides) {
