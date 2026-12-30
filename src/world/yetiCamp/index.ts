@@ -56,7 +56,7 @@ const LEFT_TO_CAVES = 60
 export type Camp = Pick<WorldFaunaHandle, 'update' | 'dispose'>
 const empty: Camp = { update() {}, dispose() {} }
 
-/** Metres the fire's light reaches on the harp's timber: nearer than any harp stands. Its value is the camp's own, so that both wear one shader (#1477). */
+/** Metres of firelight on the harp timber. Match the camp furniture to share its shader (#1477). */
 export const HARP_WARMTH = 13
 export function createYetiCamp(ctx: WorldFaunaContext, family?: GlacialResidentsHandle): Camp {
   return drain(yetiCampSteps(ctx, family))
@@ -151,7 +151,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
       markStaticCurveTree(rebuilt)
     },
   })
-  const drum = family.drum && createDrum(family.drum, mobile, shapes.drum, ground)
+  const drum = family.drum && createDrum(family.drum, mobile, shapes.drum, ground, fire.tint)
   if (drum) { camp.add(drum.root); fire.warm(drum.root, 13) }
   const shade = createContactShadows(ground, surface, family, game.scene, size)
   let holiday = celebration.stats.activeId
@@ -176,7 +176,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
     fire: fire.tint,
   })
   if (harp) {
-    // Too far off for the fire to reach it, so it looks the same. But unlit its timber would need a shader of its own (#1477).
+    // Share the timber shader even on outlying sites where the firelight falls to zero.
     for (const mesh of harp.timber) fire.warm(mesh, HARP_WARMTH)
     game.scene.add(harp.root)
   }

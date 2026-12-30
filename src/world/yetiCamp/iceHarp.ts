@@ -1,16 +1,10 @@
 /**
- * The ice harp near the camp (#1437), drawn: the sled and its five blades (iceHarpShape.ts), the mallet
- * in its rest or in a Yeti's hand, and the ice the Yetis have swept clear before it, with the snow they
- * pushed aside lying round it. Under each
- * note frost gathers on that ice along the lines that stand still in it, one figure at a time.
- *
- * Cost: four draws near by, the patch about 6 by 6 m. Its shader computes the figure from four sines in
- * each pixel, so there is no texture and no buffer to fill when a note is struck. Everything is built with
- * the camp and drawn once under the loading cover, but the patch, which is seen from near by only: a landing
- * far from it asks for its shader last and does not wait (#1477).
+ * The five cut blades, their cradle and mallet share three draws. The fourth
+ * sits on the snow under the runners. A note briefly traces its standing
+ * wave in the powder. This small detail can wait at a distant landing (#1477).
  */
 import * as THREE from 'three/webgpu'
-import { attribute, exp, float, floor, fract, max, mix, normalGeometry, positionGeometry, sin, smoothstep, transformNormalToView, uniform, uv, varying, vec2, vec3 } from 'three/tsl'
+import { attribute, exp, float, max, mix, normalGeometry, normalView, positionGeometry, sin, smoothstep, uniform, uv, varying, vec2, vec3 } from 'three/tsl'
 import { FarGroup } from '../../core/farGroup'
 import { fastNoise3 } from '../../core/shaderF16'
 import { nearestImage } from '../../../shared/wrap'
@@ -28,8 +22,8 @@ import { harpTuning } from './life/harpTune'
 
 type N = any // TSL node
 
-/** The swept ice ends about here, metres from the middle of the frost, and its bank of powder here. */
-const SWEPT = 2.72, BANK = 3.35
+/** Reach of the runners' shade, including the two feet. */
+const BANK = 2.05
 /** Metres at which the patch begins to fade into the snow, and is gone. */
 const FADE = [62, 88] as const
 /** Seconds for the frost to gather, and to let go before the next stroke. Between quick strokes it takes these shares of the time. */
@@ -50,17 +44,8 @@ function sweptIce(mobile: boolean, seed: number) {
     polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
   }), mobile)
   const p: N = (varying((positionGeometry as N).xz) as N).toVar()
-  const turn = turnOf(seed)
-  // A square with round corners, and an edge no broom ever kept straight.
-  const p2: N = p.mul(p).toVar(), round: N = p2.dot(p2).sqrt().sqrt().toVar()
-  const edge = round.add(sin(p.x.mul(1.9).add(turn)).mul(.11)).add(sin(p.y.mul(2.7).add(p.x.mul(1.1)).add(turn * 2)).mul(.09)).toVar()
-  // Long across the sweep and short along it: the marks of the broom, and the crumbs in the bank.
-  const strokes: N = fastNoise3(vec3(p.x.mul(1.1).add(p.y.mul(.5)), p.y.mul(8), turn)).mul(.5).add(.5).toVar()
-  const ice = float(1).sub(smoothstep(SWEPT - .07, SWEPT + .06, edge.add(strokes.mul(.1)))).toVar()
-  const powder = smoothstep(SWEPT - .16, SWEPT + .1, edge.add(strokes.mul(.14))).mul(float(1).sub(smoothstep(BANK - .4, BANK, edge)))
-    .add(smoothstep(.62, .95, strokes).mul(ice).mul(.2)).toVar()
 
-  // The plate is the square in the middle. It moves as a sum of two waves, and frost stays where it does not.
+  // Beyond the shade of the feet, snow only changes along the still lines of a note.
   const q = p.div(2 * FROST_HALF).add(.5).mul(Math.PI).toVar()
   const wave = sin(q.x.mul(figure.x)).mul(sin(q.y.mul(figure.y))).add(figure.z.mul(sin(q.x.mul(figure.y))).mul(sin(q.y.mul(figure.x)))).toVar()
   const reach = p.length()
@@ -68,33 +53,21 @@ function sweptIce(mobile: boolean, seed: number) {
     // Held along its edge the plate is still there too. Let the figure run out before it draws the square.
     .mul(float(1).sub(smoothstep(FROST_HALF - .34, FROST_HALF - .04, max(p.x.abs(), p.y.abs()))))
     .mul(float(1).sub(smoothstep(front.sub(.5), front, reach)))
-  // Grains a centimetre and a half wide, each at its own angle, as far off as an eye can part them.
-  const at: N = p.mul(68).toVar(), cell: N = floor(at), from: N = fract(at).sub(.5)
-  const one = fract(sin(cell.dot(vec2(12.9898, 78.233))).mul(43758.5453)).toVar()
-  const fine = float(1).sub(smoothstep(.3, 1.1, at.x.fwidth().add(at.y.fwidth()))).toVar()
-  const grain = mix(float(.62), one.mul(.75).add(.35).mul(float(1).sub(smoothstep(.09, .27, from.dot(from)))), fine)
-  const frost = lines.mul(figure.w).mul(grain).clamp(0, 1).toVar()
-
-  // The sled stands at the near edge and keeps the sky off the ice under it.
-  const under = p.sub(vec2(0, FROST_AHEAD)).div(vec2(HARP_SIZE.width * .52, HARP_SIZE.depth * .62)).toVar()
-  const shade = exp(under.dot(under).negate().mul(1.1)).toVar()
-  const snow = vec3(.84, .89, .93)
-  m.colorNode = mix(mix(mix(vec3(.07, .2, .27), vec3(.2, .4, .47), strokes), snow, powder.div(powder.add(ice).max(.001)).clamp()), snow.mul(1.06), frost)
-    .mul(float(1).sub(shade.mul(.68)))
-  m.opacityNode = max(max(ice.mul(.95), powder.mul(.92)).clamp(), shade.mul(.5)).mul(fade)
-  m.roughnessNode = mix(mix(float(.13), float(.9), powder.clamp()), float(.42), frost)
-  // The bank is a low swell of powder, and each grain lies its own way.
-  const swell = edge.sub(SWEPT - .16).div(BANK - SWEPT + .16).clamp(), rise = sin(swell.mul(Math.PI * 2)).mul(-.38).mul(powder)
-  const out = p.mul(p2).div(round.mul(round).mul(round).max(.01))
-  const lie = vec2(one.sub(.5), fract(one.mul(57)).sub(.5)).mul(frost).mul(fine).mul(.9)
-  m.normalNode = transformNormalToView(vec3(out.x.mul(rise).add(lie.x), 1, out.y.mul(rise).add(lie.y)).normalize())
+  const fleck = fastNoise3(vec3(p.mul(65), turnOf(seed))).mul(.42).add(.62)
+  const frost = lines.mul(figure.w).mul(fleck).clamp(0, 1)
+  // Snow stays matte and undisturbed between notes. Cast most of the
+  // shade directly under the timber where it bites into the powder.
+  const under = p.sub(vec2(0, FROST_AHEAD)).toVar()
+  const foot = vec2(under.x.abs().sub(1.1), under.y).div(vec2(.22, .41)).toVar()
+  const rail = under.div(vec2(HARP_SIZE.width * .42, .35)).toVar()
+  const shade = exp(rail.dot(rail).negate()).mul(.29).add(exp(foot.dot(foot).negate()).mul(.47))
+  m.colorNode = mix(vec3(.055, .063, .078), vec3(.78, .85, .91), frost)
+  m.opacityNode = max(shade, frost.mul(.085)).mul(fade)
+  m.roughness = .96
   return { material: m, figure, front, fade }
 }
 
-/**
- * Lake ice: pale cut edges from the shape's own colours, bubbles caught in it, and the light of a stroke. The camp's
- * fire always lies on the player's side, so what of its light goes into a blade is gathered at the edges on that side.
- */
+/** Cloudy inclusions, clear facets and a thin, firelit edge on the cut ice. */
 function bladeIce(mobile: boolean, fire: N) {
   // The light in each of the five, so that a quick run leaves them all glowing and none goes out at the next.
   const first = uniform(new THREE.Vector4()), last = uniform(0)
@@ -107,12 +80,18 @@ function bladeIce(mobile: boolean, fire: N) {
   // Where a slow noise crosses zero there is a thin sheet of white: a crack that runs up through the ice, seen from either side.
   const sheet: N = fastNoise3(vec3(at.x.mul(6).add(cloud.mul(.25)), at.y.mul(2.6), blade.mul(3.1).add(9)))
   const crack = float(1).sub(smoothstep(.012, .05, sheet.abs())).mul(.55).toVar()
-  m.colorNode = vec3(float(.88).add(smoothstep(.22, .5, cloud).mul(.75)).add(cloud.mul(.12)).add(crack))
-  m.roughnessNode = float(.12).add(smoothstep(.22, .5, cloud).mul(.3))
   const edge = smoothstep(.055, .125, at.x.abs()).toVar()
-  // The fire is twenty metres off and more. With more of it than this the whole face was brown, and the ice looked like boards.
-  const warm = vec3(fire).mul(normalGeometry.z.mul(.5).add(.5)).mul(edge.mul(edge).mul(edge).mul(.06).add(crack.mul(.012)))
-  m.emissiveNode = vec3(.2, .62, .72).mul(lit).mul(exp(at.dot(at).mul(-7)).mul(.7).add(edge.mul(.2)).add(.2)).add(warm) as unknown as THREE.Node<'vec3'>
+  // Looking along the cut, light travels farther through the blue core.
+  // Cloudy seams diffuse the reflection. Keep the clear faces polished.
+  const grazing = float(1).sub(normalView.z.abs()).clamp().toVar()
+  const rime = smoothstep(.19, .48, cloud).add(crack).clamp().toVar()
+  const vein = sin(sheet.mul(19).add(at.y.mul(4))).mul(.08)
+  m.colorNode = mix(vec3(.62, .84, .92), vec3(1.3, 1.21, 1.13), rime).add(vein).add(grazing.mul(.34))
+  m.roughnessNode = float(.16).add(rime.mul(.43))
+  const warm = vec3(fire).mul(normalGeometry.z.mul(-.46).add(.54)).mul(edge.mul(.072).add(rime.mul(.012)))
+  const glint = vec3(.12, .44, .56).mul(edge.mul(grazing).mul(.31).add(crack.mul(.13)))
+  const strike = vec3(.16, .46, .57).mul(lit).mul(exp(at.dot(at).mul(-7)).mul(.51).add(edge.mul(.27)).add(.07))
+  m.emissiveNode = strike.add(warm).add(glint) as unknown as THREE.Node<'vec3'>
   return { material: m, first, last }
 }
 
@@ -187,7 +166,7 @@ export function createIceHarp({ harp, seed, mobile, size, cell, drawnGround, hei
   const frost = harpPoint(harp, 0, -FROST_AHEAD)
   const surface = drawnGround && { ...drawnGround, hearth: { x: frost.x, y: harp.y, z: frost.z }, approach: { x: -harp.hx, z: -harp.hz }, cell }
   const { g, p, followSnow } = snowGrid((x, z) => land(x, z - FROST_AHEAD), BANK, surface)
-  // Only the cells the bank can reach.
+  // Keep the cells touched by the feet or the frost.
   const grid = g.index!, kept: number[] = []
   for (let i = 0; i < grid.count; i += 6) {
     const a = grid.getX(i + 1), b = grid.getX(i + 2)
@@ -197,6 +176,15 @@ export function createIceHarp({ harp, seed, mobile, size, cell, drawnGround, hei
   g.setIndex(kept)
   const frame = keepsake(`ice harp ${seed}`, () => harpFrame(mobile, seed, g, fire), fire)
   const { root, meshes, levels, patch, ice, swept, wood } = frame
+  // Refit only the underside of each runner after a terrain stroke.
+  // Keep the original timber, materials and strike points.
+  for (const [sled] of levels) {
+    const feet = sled.geometry.getAttribute('position')
+    for (let i = 0; i < feet.count; i++) if (feet.getY(i) < 0) {
+      feet.setY(i, Math.min(0, land(feet.getX(i), feet.getZ(i))) - .06)
+    }
+    feet.needsUpdate = true
+  }
   const { figures } = harpTuning(seed)
   if (patch.geometry !== g) {
     patch.geometry.dispose()
@@ -252,7 +240,7 @@ export function createIceHarp({ harp, seed, mobile, size, cell, drawnGround, hei
       if (figure) {
         const { m, n, s } = figures[figure.blade]
         swept.figure.value.set(m, n, s, lies * (.75 + .25 * figure.force))
-        swept.front.value = 6 * grown
+        swept.front.value = 2 * grown
       } else swept.figure.value.w = 0
 
       const mallet = levels[detail][2]

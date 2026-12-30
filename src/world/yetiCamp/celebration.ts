@@ -32,7 +32,7 @@ import { createFestiveKnitMaterial } from '../creatures/festiveKnit'
 import { keepsake } from '../creatures/keepsakes'
 import { useAnimalLight } from '../creatures/worldFauna/coatLight'
 import { randomStream, scenery, type Ground } from '../creatures/worldFauna/sculpt'
-import { railX, railZ, shelterFront, sleds, stakes, stoneX, stoneZ } from './layout'
+import { railX, railZ, shelterFront, signHeight, sleds, stakes, stoneX, stoneZ } from './layout'
 import { ash, bark, cord, cos, PI, sin, V } from './objects/surface'
 
 /** Single source of truth shared by festive visuals (`celebration.ts`) and solid colliders (`solids.ts`). */
@@ -41,7 +41,7 @@ export const FESTIVE_CAMP_LAYOUT = {
   leftTent: { x: -4.85, z: -7.25, doorYaw: .62, radius: 1.30, height: 2.35 },
   rightTent: { x: 6.95, z: -5.25, doorYaw: -.95, radius: 1.30, height: 2.35 },
   starTree: { x: -6.18, z: -.65, radius: .52, height: 1.66 },
-  snowYeti: { x: 6.37, z: 1.81, facing: -2.15, radius: .42, height: 1.50 },
+  snowYeti: { x: 8.92, z: -4.24, facing: -2.15, radius: .42, height: 1.50 },
 } as const
 
 export type FestiveSolidKind = keyof typeof FESTIVE_CAMP_LAYOUT
@@ -829,8 +829,8 @@ function* festiveShapeSteps({ seed, mobile, ground }: Pick<CampCelebrationOption
       addGarlandSpan(knit, frame, glow, sRight, rStone, .28, 4, cycle, phase + 3.2)
       addGarlandSpan(knit, frame, glow, rStone, rTent, .26, 4, cycle, phase + 4.3)
       // Visitor sign welcome bunting!
-      const signL = new V(railX(-.84), ground(railX(-.84), railZ(-.84)) + 2.26, railZ(-.84))
-      const signR = new V(railX(.84), ground(railX(.84), railZ(.84)) + 2.26, railZ(.84))
+      const signL = new V(railX(-.84), ground(railX(-.84), railZ(-.84)) + signHeight - .02, railZ(-.84))
+      const signR = new V(railX(.84), ground(railX(.84), railZ(.84)) + signHeight - .02, railZ(.84))
       addGarlandSpan(knit, frame, glow, signL, signR, .18, 5, cycle, phase + 5.1)
     }
   }
@@ -845,7 +845,7 @@ function* festiveShapeSteps({ seed, mobile, ground }: Pick<CampCelebrationOption
         [-4.98, 5.94], [4.98, 5.94],
         ...(activeSet.has('presentHut') ? [[-5.95, 2.86], [-7.56, 5.14]] as [number, number][] : []),
         [-3.15, -5.92], [3.15, -5.92],
-        [6.45, .65], [-6.28, .84],
+        [6.02, .39], [-6.28, .84],
       ]
     for (let i = 0; i < lampSpots.length; i++) {
       addCulturalLamp(frame, glow, ground, lampSpots[i][0], lampSpots[i][1], cycle, phase + i * 1.7)

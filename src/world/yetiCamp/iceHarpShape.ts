@@ -22,7 +22,7 @@ export const MALLET_HEAD = new V(.48, 0, 0)
 export const HARP_MALLET_REST = { at: new V(.72, .79, .28), along: new V(1, 0, 0) }
 
 const shaft = .03
-const red = 0xb63c32, gold = 0xe09b40, spruce = 0x227681
+const red = 0x983c23, gold = 0xb36a31, spruce = 0x216571
 const cream = 0xffe6af, rope = cord.getHex(), wood = bark.getHex()
 const driftwood = (wear: number, light = 1) => bark.clone().lerp(ash, wear).multiplyScalar(light)
 const cuffs = [red, gold, spruce, gold, red]
@@ -39,11 +39,11 @@ const middleEdge = bladeEdge.filter(([x]) => Math.abs(x) !== .97)
 // The shoulders start this far below the crown on the two sides. The thin
 // edge catches the sky farther down the blade than the thick, cloudy edge.
 const cuts = [
-  { left: .085, right: .286, lean: -.039, bow: .024, belly: .142, thin: 1 },
+  { left: .085, right: .286, lean: -.063, bow: .032, belly: .142, thin: 1 },
   { left: .418, right: .123, lean: .043, bow: -.022, belly: .129, thin: -1 },
   { left: .164, right: .18, lean: -.009, bow: .012, belly: .166, thin: 1 },
   { left: .09, right: .488, lean: -.05, bow: .032, belly: .128, thin: -1 },
-  { left: .295, right: .103, lean: .035, bow: -.043, belly: .135, thin: 1 },
+  { left: .295, right: .103, lean: .066, bow: -.05, belly: .135, thin: 1 },
 ]
 
 function ice(c: Camp) {
@@ -83,7 +83,7 @@ function ice(c: Camp) {
       const h = (y - HARP_SIZE.rail) / (top.y - HARP_SIZE.rail)
       // At a distance the whole face spans two rows. Use the mean blues
       // of the slab there so that the pale lip cannot wash out the face.
-      const body = tint(0x155365).lerp(tint(0x76b9d4), h)
+      const body = tint(0x154753).lerp(tint(0x89d4de), h)
       if (!c.detail) return body.lerp(tint(0xbdeaf5), .09 + .065 * h + .035 * x * thin)
       const edge = Math.abs(x) ** 4 * (x * thin > 0 ? .93 : .42)
       const lip = THREE.MathUtils.smoothstep(h, .89, 1)
@@ -124,18 +124,16 @@ function binding(c: Camp, i: number) {
     return
   }
 
-  // Three raised coils below the wool. Alternate a sunlit ridge and a dark
-  // groove, with the last tuck crossing the turns on the front and back.
+  // Paired sinew coils with a crossed tuck on either side of the blade.
   const groove = 0x89512f
   const rings = [
-    [.376, .158, .059, groove], [.394, .17, .07, rope],
-    [.41, .158, .059, groove], [.426, .17, .07, rope],
-    [.442, .158, .059, groove], [.458, .17, .07, rope],
+    [.376, .158, .059, groove], [.399, .17, .07, rope],
+    [.424, .158, .059, groove], [.454, .17, .07, rope],
     [.474, .159, .061, groove], [.486, .17, .075, dye],
     [.646, .17, .075, dye], [.66, .157, .059, cream],
   ]
   const close = c.detail === 2
-  const rows = close ? rings : [rings[0], rings[5], rings[7], rings[8]]
+  const rows = close ? rings : [rings[0], rings[3], rings[5], rings[6]]
   const section = close ? bevel : square
   c.frame.panel(section.length, rows.length - 1, (u, v) => {
     const [a, b] = section[index(u, section.length)]
@@ -148,8 +146,9 @@ function binding(c: Camp, i: number) {
     return
   }
   for (const side of [-1, 1]) {
-    c.frame.panel(1, 1, (u, v) => new V(x + side * (.094 + .032 * u - .045 * v),
-      .384 + .094 * v, side * .071), u => tint(u ? rope : cream))
+    for (const dir of [-1, 1]) c.frame.panel(1, 1, (u, v) =>
+      new V(x + dir * (.116 + .031 * u - .25 * v), .39 + .094 * v, side * (.073 + .002 * dir)),
+    u => tint(u ? rope : cream))
     for (const offset of [-.088, 0, .088]) diamond(c, side, x + offset, .566, .075, .038, .049, dye)
     diamond(c, side, x, .275, .17, .053, .033, wood)
   }
@@ -180,19 +179,27 @@ function sled(c: Camp) {
   const end = [
     [1.04, HARP_SIZE.rail - .105, 0, .105, .17],
     [1.15, .293, .37, .098, .165], [1.229, .35, .77, .09, .155],
-    [1.289, .433, 1.13, .079, .142], [1.316, .518, 1.33, .071, .137],
-    [1.337, .607, 1.49, .063, .13], [1.34, .64, PI / 2, .038, .099],
+    [1.284, .433, 1.13, .079, .142], [1.313, .535, 1.33, .071, .137],
+    // Matched antler sockets on the upturned runners. The tips curl
+    // back towards the outer blades, clear of the player's hands.
+    [1.321, .61, 1.49, .069, .122], [1.323, .655, 1.53, .076, .125],
+    [1.324, .688, 1.56, .068, .105], [1.33, .93, 1.57, .06, .082],
+    [1.315, 1.13, 1.73, .049, .058], [1.275, 1.3, 1.94, .032, .041],
+    [1.209, 1.418, 2.2, .009, .015],
   ]
-  const tip = c.detail === 2 ? end : [end[0], end[2], end[6]]
+  const tip = c.detail === 2 ? end : c.detail ? [end[0], end[2], end[6], end[8], end[11]] : [end[0], end[2], end[6]]
   const rail = [...tip.slice().reverse().map(([x, y, a, h, d]) => [-x, y, -a, h, d]), ...tip]
-  const section = c.detail === 0 ? square : bevel
+  const section = c.detail === 2 ? bevel : square
   c.frame.panel(section.length, rail.length - 1, (u, v) => {
     const [a, b] = section[index(u, section.length)]
     const [x, y, bend, height, depth] = rail[index(v, rail.length - 1)]
     return new V(x - a * height * sin(bend), y + a * height * cos(bend), b * depth)
   }, (u, v) => {
     const [a] = section[index(u, section.length)]
-    return driftwood(.43 + .33 * a, .93 + .22 * a + .07 * cos(4 * PI * v))
+    const y = rail[index(v, rail.length - 1)][1]
+    if (y > .67) return tint(cream, .46 + .37 * y + .15 * a)
+    if (y > .6) return tint(y > .63 ? rope : spruce, 1 + .17 * a)
+    return driftwood(.27 + .25 * a, .86 + .29 * a + .08 * cos(4 * PI * v))
   }, true)
 
   const foot = c.detail === 2 ? bevel : square
