@@ -113,8 +113,8 @@ describe('Yeti Ice Harp active-player glow gating & campfire jam-session proximi
 
       // 1. Unmanned harp (no Yeti playing): even if a horn/vehicle creates HarpAnswer notes, glow and frost stay strictly zero.
       const answer = new HarpAnswer(site, data.size)
-      answer.horn({ x: site.x, y: site.y, z: site.z })
       answer.update(now, [], false)
+      answer.horn({ x: site.x, y: site.y, z: site.z })
       answer.update(now + .5, [], false)
       answer.update(now + 1.0, [], false)
       expect(answer.notes.length).toBeGreaterThan(0)

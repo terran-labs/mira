@@ -264,8 +264,8 @@ function buildGongFrame(c: Camp, centerY: number) {
     // Heavy grounded sled runner shoe running front-to-back in Z.
     c.frame.panel(c.steps(6, 10, 10, 14), c.steps(3, 5, 6, 8), (u, v) => {
       const a = u * TAU
-      const z = -.33 + .66 * v
-      const w = .16 * (1 - .14 * Math.abs(2 * v - 1))
+      const z = -.29 + .58 * v
+      const w = .145 * (1 - .14 * Math.abs(2 * v - 1))
       const x = sx + w * cos(a)
       const g = c.ground(x, z)
       const h = .20 * (.86 + .14 * cos(PI * (2 * v - 1)))
@@ -273,20 +273,20 @@ function buildGongFrame(c: Camp, centerY: number) {
       return new V(x, y, z)
     }, (u, v) => tint(darkCedar, .82 + .18 * sin(u * TAU + v * 4)), true)
     // Weathered glacial anchor stones wedged beside each timber shoe.
-    const stonePts = [[-.15, -.24], [.02, .25]] as const
+    const stonePts = [[-.14, -.22], [-.06, .23]] as const
     for (const [ox, oz] of stonePts) {
       const px = sx + side * ox, pz = oz
       const g = c.ground(px, pz)
       c.frame.panel(c.steps(6, 8, 8, 12), 4, (u, v) => {
         const a = u * TAU, phi = (v - .5) * PI
-        const r = (.16 + .02 * sin(3 * a)) * cos(phi)
-        return new V(px + r * cos(a), g - .09 + .15 * (sin(phi) + 1) * .5, pz + .14 * cos(phi) * sin(a))
+        const r = (.14 + .018 * sin(3 * a)) * cos(phi)
+        return new V(px + r * cos(a), g - .09 + .15 * (sin(phi) + 1) * .5, pz + .13 * cos(phi) * sin(a))
       }, (_, v) => new Color(slate).lerp(new Color(slateHi), .25 + .45 * v), true)
     }
     // Organic snow bank collar around each shoe.
     c.frame.panel(c.steps(8, 10, 12, 16), 2, (u, v) => {
       const a = u * TAU
-      const rx = (.18 + .12 * v) * cos(a), rz = (.34 + .10 * v) * sin(a)
+      const rx = (.15 + .07 * v) * cos(a), rz = (.29 + .06 * v) * sin(a)
       const x = sx + rx, z = rz
       return new V(x, c.ground(x, z) - .05 + .08 * (1 - v), z)
     }, (_, v) => tint(snowCol, .76 + .24 * (1 - v)), true)
