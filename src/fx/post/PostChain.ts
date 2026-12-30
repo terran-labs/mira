@@ -851,6 +851,7 @@ export class PostChain {
    * (FOCUS_SUBJECT_RADIUS). Unset, or returning null, nothing is guarded.
    */
   focusSubject: (() => THREE.Object3D | null) | null = null
+  playerVehicle: (() => import('../../vehicles/Vehicle').Vehicle) | null = null
   /** The liquid the lens was last in was lava: the murk focus is water's alone. */
   private lensInLava = false
   private readonly reducedMotion = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null
@@ -2306,6 +2307,7 @@ export class PostChain {
       // Use zero-copy ping-pong TAAUNode for both native 1.0x Cinematic/Ultra (with Velocity MRT)
       // and sub-resolution TAAU, avoiding Three TRAANode's two full-screen copyTextureToTexture blits.
       temporalNode = taau(color, depth, velocity ? scenePass.getTextureNode('velocity') : null, camera, isTaau ? taauScale : 1)
+      if (isTaau && !velocity) temporalNode.playerVehicle = this.playerVehicle
       color = temporalNode.getTextureNode()
       disposables.push(temporalNode)
     }

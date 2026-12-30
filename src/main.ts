@@ -546,6 +546,7 @@ async function main(): Promise<void> {
     slot = new PlayerSlot(player)
     // The murk focus keeps the watched vehicle's glass and effects sharp (PostChain.focusSubject).
     post.focusSubject = () => slot.current.object
+    if (!flashSwitches.ownEdges0) post.playerVehicle = () => slot.current
     shell.hornVehicle = () => slot.current
     if (linkStart.asks) shell.firstLook.stands = () => linkHold?.held === true
     // The sea is not drawn inside the cockpit of whichever vehicle is being driven (vehicleCutout.ts).

@@ -1,8 +1,57 @@
 import { describe, expect, it } from 'vitest'
-import { PerspectiveCamera, Vector2, Vector3 } from 'three/webgpu'
+import { Group, Matrix4, PerspectiveCamera, Vector2, Vector3, Vector4 } from 'three/webgpu'
+import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { TAAUNode } from '../../src/fx/post/TAAUNode'
 
 describe('TAAU', () => {
+  it('tracks a rigid turn, excludes the contact plane and drops history on reseats and swaps', () => {
+    const cam = new PerspectiveCamera(60, 1, .1, 100)
+    const node = new TAAUNode({}, {}, null, cam, .75)
+    const car = { object: new Group(), teleportSeq: 0, reseatSeq: 0, restHeight: () => .7,
+      standingPlan: () => ({ beam: 1, nose: 2, tail: 2, top: 1 }) }
+    node.playerVehicle = () => car as unknown as Vehicle
+    const state = node as unknown as {
+      _validHistory: boolean, clipToBody: { value: Matrix4 }, oldBodyToClip: { value: Matrix4 },
+      boxCenter: { value: Vector3 }, boxRadius: { value: Vector3 }
+      bodyRect: { value: Vector4 }
+    }
+    const draw = () => {
+      cam.updateMatrixWorld()
+      node.setViewOffset(600, 600)
+      node.clearViewOffset()
+    }
+    car.object.position.z = -10
+    draw()
+    const corner = new Vector3(1, 1, 2)
+    const old = corner.clone().applyMatrix4(car.object.matrixWorld).project(cam)
+    state._validHistory = true
+    cam.position.x = 1
+    car.object.position.z = -12
+    car.object.rotation.y = .2
+    draw()
+    expect(state._validHistory).toBe(true)
+    const screen = corner.clone().applyMatrix4(car.object.matrixWorld).project(cam)
+    const rect = state.bodyRect.value
+    expect(rect.x).toBeLessThan(.5 + screen.x / 2)
+    expect(rect.z).toBeGreaterThan(.5 + screen.x / 2)
+    expect(rect.y).toBeLessThan(.5 - screen.y / 2)
+    expect(rect.w).toBeGreaterThan(.5 - screen.y / 2)
+    const local = screen.applyMatrix4(state.clipToBody.value)
+    expect(local.distanceTo(corner)).toBeLessThan(1e-8)
+    expect(local.applyMatrix4(state.oldBodyToClip.value).distanceTo(old)).toBeLessThan(1e-8)
+    expect(state.boxCenter.value.y - state.boxRadius.value.y).toBeGreaterThan(-car.restHeight())
+    car.object.visible = false
+    draw()
+    expect(rect.x).toBeGreaterThan(rect.z)
+    for (const change of [() => car.reseatSeq++, () => car.teleportSeq++, () => { car.object = new Group() }]) {
+      state._validHistory = true
+      change()
+      draw()
+      expect(state._validHistory).toBe(false)
+    }
+    node.dispose()
+  })
+
   it('clamps TAAU render scale, resizes both ping-pong targets, and applies Halton view offsets', () => {
     const cam = new PerspectiveCamera(60, 16 / 9, 0.1, 1000)
     cam.updateMatrixWorld()
