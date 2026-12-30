@@ -13,6 +13,7 @@
  * peer out. A skimmer may fly a short arc beside a passing car, following
  * the dust trail the room agreed on.
  */
+import { buildResident, nearArrival } from '../residentBuild'
 import * as THREE from 'three/webgpu'
 import { drain, LateJob, type SliceStep } from '../../../core/sliced'
 import { Arrival } from '../arrival'
@@ -269,17 +270,9 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
   }
   const range = mobile ? 90 : 160, near = mobile ? 5 : 8, mid = mobile ? 16 : 26
   const reachOut = site.radius + 12
-  const nearSite = (margin = 0): boolean => {
-    const limit = reachOut + range * 1.5 * faunaRange.value + margin
-    const eye = camera.position
-    if (dist2W(eye.x, eye.z, site.x, site.z) < limit * limit) return true
-    const driver = worldPeople()[0]
-    if (driver && dist2W(driver.x, driver.z, site.x, site.z) < limit * limit) return true
-    for (const { p } of game.pendingResumes?.() ?? []) {
-      if (dist2W(p[0], p[2], site.x, site.z) < limit * limit) return true
-    }
-    return false
-  }
+  const away = (p: { x: number; z: number }) => Math.sqrt(dist2W(p.x, p.z, site.x, site.z))
+  const sight = () => reachOut + range * 1.5 * faunaRange.value
+  const nearSite = () => nearArrival(game, away, sight())
   const warmUp = {
     precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes,
     async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>) {
@@ -363,10 +356,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
     if (!ready) {
       last = seconds
       if (game.worldInView) {
-        if (nearSite(60)) bodies.now()
-        else if (game.landingSettled !== false) {
-          void bodies.queued(2, () => !disposed && game.worldInView && game.landingSettled !== false)
-        }
+        buildResident(bodies, game, away, camera.position, sight())
       }
       if (!ready) return
     }
@@ -390,7 +380,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
     const simTime = frozen ? last : seconds
     if (!frozen) last = seconds
     const reach = faunaRange.value
-    const inReach = reach > 0 && dist2W(eye.x, eye.z, site.x, site.z) < (reachOut + range * 1.5 * reach) ** 2
+    const inReach = reach > 0 && dist2W(eye.x, eye.z, site.x, site.z) < sight() ** 2
     top.visible = inReach
     if (!inReach) {
       if (!frozen) shown = NaN

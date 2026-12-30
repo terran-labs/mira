@@ -10,6 +10,7 @@
  * or a redraw comes with no time passing (Ultra Shot, #796). `dt` is 0 on such a frame, and
  * anything a client eases on its own must not move then.
  */
+import { buildResident } from '../residentBuild'
 import * as THREE from 'three/webgpu'
 import { retire } from '../../../core/retire'
 import { worldLavaAltitude } from '../../../../shared/params'
@@ -352,23 +353,10 @@ function* mount<P extends SeaPlan>(
     if (cast.meshes) yield* cast.meshes()
     yield* fields.warm(camera)
   }
-  const nearResident = (eyePos: { x: number; y: number; z: number }, reach: number, margin = 0): boolean => {
-    if (!cast.visit || !(reach > 0)) return false
-    const eyePlaced = eyePos.x !== 0 || eyePos.y !== 0 || eyePos.z !== 0
-    const driver = worldPeople()[0]
-    const resumes = [...(game.pendingResumes?.() ?? [])]
-    if (!eyePlaced && !driver && resumes.length === 0) return false
-    const limit = 140 * reach + margin
-    let close = false
-    cast.visit((x, _y, z) => {
-      if (close) return
-      if (eyePlaced && wrapDistance(x, z, eyePos.x, eyePos.z, data.size) < limit) { close = true; return }
-      if (driver && wrapDistance(x, z, driver.x, driver.z, data.size) < limit) { close = true; return }
-      for (const { p } of resumes) {
-        if (wrapDistance(x, z, p[0], p[2], data.size) < limit) { close = true; return }
-      }
-    })
-    return close
+  const away = (p: { x: number; z: number }) => {
+    let distance = Infinity
+    cast.visit?.((x, _y, z) => { distance = Math.min(distance, wrapDistance(x, z, p.x, p.z, data.size)) })
+    return distance
   }
   const warmUp = {
     precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes, queueLateShaders: cast.queueLateShaders,
@@ -399,10 +387,7 @@ function* mount<P extends SeaPlan>(
     const reach = faunaRange.value
     // Play that opened without their skins, after an entry that ran out of time.
     if (!coats.done && game.worldInView) {
-      if (nearResident(eye, reach, 60)) coats.now()
-      else if (game.landingSettled !== false) {
-        void coats.queued(2, () => !disposed && game.worldInView && game.landingSettled !== false)
-      }
+      buildResident(coats, game, away, eye.x || eye.y || eye.z ? eye : undefined, 140 * reach)
     }
     fields.settle()
     const initialized = Number.isFinite(shown)

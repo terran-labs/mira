@@ -1,8 +1,9 @@
 /** The caller and the singers gathered around the master ash drum. */
+import { buildResident, nearArrival } from '../residentBuild'
 import { Group, Vector3 } from 'three/webgpu'
 import { VISIT_FAR } from '../../../../shared/creatureEvents'
 import { faunaDetail, faunaRange } from '../../../../shared/faunaParams'
-import { nearestImage, wrapDelta } from '../../../../shared/wrap'
+import { nearestImage, wrapDelta, wrapDistance } from '../../../../shared/wrap'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { ChimePart } from '../../../audio/song/chimeStage'
 import { LateJob, type SliceStep } from '../../../core/sliced'
@@ -101,7 +102,8 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
   // caller walking towards a camera or a saved vehicle during arrival.
   const drawReach = (range: number) => Math.max(70, (mobile ? 70 : 120) * range)
   const tribeReach = () => drawReach(faunaRange.value) + 2*CHIME_STEP*CHIME_STRIDES
-  const tribeInView = () => nearChime(game, place, size, tribeReach())
+  const away = (p: { x: number; z: number }) => wrapDistance(place.x, place.z, p.x, p.z, size)
+  const tribeInView = () => nearArrival(game, away, tribeReach())
   let callerCovered = false
   const caller = new LateJob((function* (): Generator<SliceStep, void> {
     singer = yield* chimeSteps(mobile)
@@ -151,7 +153,7 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
   const precompile = {
     precompileMeshes: warm, precompileQualityMeshes: warm,
     prepareCoveredDraw() {
-      if (!caller.done && (nearChime(game, place, size) || tribeInView())) caller.now()
+      if (!caller.done && (nearArrival(game, away, 240) || tribeInView())) caller.now()
     },
     async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>) {
       if (!bodies.done && tribeInView()) await bodies.covered(yieldFrame, 'Building the Chime tribe', 4)
@@ -187,13 +189,8 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
   function update(seconds: number) {
     if (disposed || !Number.isFinite(seconds)) return
     if (!bodies.done && game.worldInView) {
-      if (nearChime(game, place, size, tribeReach() + 60)) bodies.now()
-      else {
-        if (!caller.done && nearChime(game, place, size, 240)) caller.now()
-        if (game.landingSettled !== false) {
-          void bodies.queued(2, () => game.worldInView && game.landingSettled !== false)
-        }
-      }
+      if (!caller.done && nearChime(game, place, size, 240)) caller.now()
+      buildResident(bodies, game, away, game.camera.position, tribeReach())
     }
     // At the landing the caller is audible before the other bodies are visible.
     if (!singer) return
