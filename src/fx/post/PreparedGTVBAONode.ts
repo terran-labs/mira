@@ -83,8 +83,8 @@ export function gtvbaoCosineHorizonCdf(horizonCos: number, normalAngle: number, 
  * Fast polynomial `acos(x) / PI` for a vec2 pair of horizon cosines (MIT, norio/three-gtvbao).
  */
 const fastAcosNorm = /*@__PURE__*/ Fn(([value]: [N]) => {
-  const a = abs(value)
-  const outVal = a.mul(float(-0.156583 / Math.PI)).add(0.5).mul(sqrt(max(a.oneMinus(), float(0)))).toVar()
+  const a: N = abs(value)
+  const outVal: N = a.mul(float(-0.156583 / Math.PI)).add(0.5).mul(sqrt(max(a.oneMinus(), float(0)))).toVar()
   const x = value.x.greaterThanEqual(0).select(outVal.x, outVal.x.oneMinus())
   const y = value.y.greaterThanEqual(0).select(outVal.y, outVal.y.oneMinus())
   return vec2(x, y)
@@ -156,8 +156,8 @@ function buildGtvbaoFragment(
     const uvNode = uv()
     const depthResolution = vec2(textureSize(depthNode, 0)).toConst()
     const depthTexelSize = vec2(1).div(depthResolution).toConst()
-    const maxDepthTexel = ivec2(depthResolution).sub(ivec2(1)).toConst()
-    const surfaceTexel = clamp(ivec2(floor(uvNode.mul(depthResolution))), ivec2(0), maxDepthTexel).toConst()
+    const maxDepthCoord = depthResolution.sub(vec2(1)).toConst()
+    const surfaceTexel = ivec2(clamp(floor(uvNode.mul(depthResolution)), vec2(0), maxDepthCoord)).toConst()
     const surfaceUv = vec2(surfaceTexel).add(0.5).mul(depthTexelSize).toConst()
 
     const loadProjDepth = (texel: N): N => projectionDepth(depthNode.load(texel).r, cameraNear, cameraFar)
@@ -170,8 +170,8 @@ function buildGtvbaoFragment(
     If(isBackgroundDepth(centerDepth).not(), () => {
       const viewPosition = getViewPosition(surfaceUv, centerDepth, cameraProjectionMatrixInverse).toConst()
       const normalRes = vec2(textureSize(normalNode, 0)).toConst()
-      const maxNormalTexel = ivec2(normalRes).sub(ivec2(1)).toConst()
-      const normalTexel = clamp(ivec2(floor(surfaceUv.mul(normalRes))), ivec2(0), maxNormalTexel)
+      const maxNormalCoord = normalRes.sub(vec2(1)).toConst()
+      const normalTexel = ivec2(clamp(floor(surfaceUv.mul(normalRes)), vec2(0), maxNormalCoord))
       const rawNormal = normalNode.load(normalTexel).rgb
       const normalLenSq = dot(rawNormal, rawNormal)
       const viewNormal = rawNormal.mul(inverseSqrt(max(normalLenSq, float(1e-6)))).toConst()
@@ -187,7 +187,7 @@ function buildGtvbaoFragment(
         int(floor(screenCoordinate.y)).sub(int(floor(screenCoordinate.x))).bitAnd(int(3)),
       ))
       const initialRayStep = fract(
-        spatialNoise.add(temporalOffset).add(rand(uvNode.add(temporalDirection.mul(0.02)).mul(2).sub(1))),
+        spatialNoise.add(temporalOffset).add(rand(uvNode.add(vec2(temporalDirection.mul(0.02))).mul(2).sub(1))),
       ).toConst()
 
       const sliceFrame = createViewVectorFrame(viewDir)
@@ -241,7 +241,7 @@ function buildGtvbaoFragment(
             const offsetBase = float(i).add(initialRayStep).mul(invStepSpan).toConst()
             const offset = offsetBase.mul(offsetBase).mul(radiusVS).toConst()
             const uvOffset = slideDirTexelSize.mul(max(offset, float(i).add(1))).toConst()
-            const stepUv = surfaceUv.add(uvOffset.mul(uvDirection)).toConst()
+            const stepUv: N = surfaceUv.add(uvOffset.mul(uvDirection)).toConst()
             If(
               stepUv.x.lessThanEqual(0)
                 .or(stepUv.y.lessThanEqual(0))
@@ -249,7 +249,7 @@ function buildGtvbaoFragment(
                 .or(stepUv.y.greaterThanEqual(1)),
               () => { Break() },
             )
-            const sampleTexel = clamp(ivec2(floor(stepUv.mul(depthResolution))), ivec2(0), maxDepthTexel).toConst()
+            const sampleTexel = ivec2(clamp(floor(stepUv.mul(depthResolution)), vec2(0), maxDepthCoord)).toConst()
             const sampleDepth = loadProjDepth(sampleTexel).toConst()
             If(isBackgroundDepth(sampleDepth).not(), () => {
               const sampleCenterUv = vec2(sampleTexel).add(0.5).mul(depthTexelSize)
@@ -280,7 +280,7 @@ function buildGtvbaoFragment(
           })
         }
 
-        const sliceOcclusion = float(countOneBits(occludedBitfield)).div(float(MAX_RAY))
+        const sliceOcclusion = float(countOneBits(occludedBitfield) as N).div(float(MAX_RAY))
         const sliceWeight = projectedNormalLength.mul(remapCosN.add(normalAngle.mul(sinN))).toConst()
         occlusion.addAssign(sliceOcclusion.mul(sliceWeight))
         sliceWeightSum.addAssign(sliceWeight)
