@@ -12,7 +12,7 @@ import { loadOmegaShape } from '../../src/vehicles/omega/stockBase'
 import { PlayerSlot } from '../../src/vehicles/PlayerSlot'
 import { Rey } from '../../src/vehicles/rey/Rey'
 import { ReyRig } from '../../src/vehicles/rey/ReyRig'
-import { boardingPosition } from '../../src/vehicles/rey/omegaTransfer'
+import { boardingPosition, OMEGA_TRANSFER_SECONDS } from '../../src/vehicles/rey/omegaTransfer'
 import { reyBootSize } from '../../src/vehicles/rey/params'
 import { DEFAULT_SKIN } from '../../shared/protocol'
 import { mergedSurfaces } from '../../src/vehicles/skins/mergeStatic'
@@ -412,20 +412,29 @@ describe('Rey in the cabin and on foot', () => {
       }
       expect(climbed && !omega.boarding && omega.craft.driver.object.visible).toBe(true)
       exit()
-      expect(omega.body.isEnabled() && omega.body.isFixed()).toBe(true)
+      expect(omega.object.parent).toBe(game.scene)
+      expect(omega.body.isEnabled()).toBe(false)
+      expect(rey.parkedSupport?.length).toBeGreaterThan(0)
       expect(materialize.isMaterializing(rey)).toBe(false)
       expect(materialize.isMaterializing(omega)).toBe(false)
-      for (let i = 0; i < 150 && !materialize.isMaterializing(omega); i++) { frame(); clearance() }
-      expect(materialize.isMaterializing(omega)).toBe(true)
+      const exitSteps = Math.ceil(OMEGA_TRANSFER_SECONDS / FIXED_DT)
+      for (let i = 0; i < exitSteps; i++) {
+        frame()
+        if (i < exitSteps - 1) clearance()
+      }
+      // Parked Omega remains physically in-world with closed door, empty cab, and zero dematerialization beam (#1613).
+      expect(materialize.isMaterializing(omega)).toBe(false)
       for (const leg of [rey.rig.leftLeg, rey.rig.rightLeg]) {
         const sole = leg.ankle.localToWorld(new T.Vector3(0, -.109, -.039))
         expect(Math.abs(sole.y)).toBeLessThan(.025)
         expect(omega.object.worldToLocal(sole).x).toBeLessThan(-1.1)
       }
-      for (let i = 0; i < 200; i++) materialize.fixedUpdate(FIXED_DT)
-      await Promise.resolve()
-      expect(omega.body.isEnabled()).toBe(false)
-      expect(omega.object.parent).toBeNull()
+      for (let i = 0; i < 60; i++) frame()
+      expect(rey.rig.object.parent).toBe(rey.object)
+      expect(omega.object.parent).toBe(game.scene)
+      expect(omega.craft.driverDoorMatrix!.equals(new T.Matrix4())).toBe(true)
+      expect(omega.craft.driver.object.visible).toBe(false)
+      expect(rey.parkedSupport?.length).toBeGreaterThan(0)
     } finally { params.set(reyBootSize.def.id, original); dispose() }
   })
 
@@ -471,7 +480,7 @@ describe('Rey in the cabin and on foot', () => {
     } finally { dispose() }
   })
 
-  it('unwinds the rider and solid hull on a second switch, even during a pending departure', async () => {
+  it('unwinds the rider and solid hull on a second switch during exit', async () => {
     const { rey, omega, game, frame, enter, land, exit, materialize, dispose, swapper } = await fixture()
     try {
       enter()
@@ -482,14 +491,15 @@ describe('Rey in the cabin and on foot', () => {
       expect(rey.rig.object.parent).toBe(rey.object)
       swapper.swap('omega')
       exit()
-      for (let i = 0; i < 150 && !materialize.isMaterializing(omega); i++) frame()
-      expect(materialize.isMaterializing(omega)).toBe(true)
+      for (let i = 0; i < 40; i++) frame()
+      expect(omega.object.parent).toBe(game.scene)
+      expect(rey.parkedSupport?.length).toBeGreaterThan(0)
       swapper.swap('omega')
-      await Promise.resolve()
       expect(materialize.isMaterializing(omega)).toBe(false)
       expect(omega.object.parent).toBe(game.scene)
       expect(omega.body.isDynamic() && omega.body.isEnabled()).toBe(true)
       expect(omega.craft.driver.object.visible).toBe(true)
+      expect(rey.parkedSupport).toBeUndefined()
     } finally { dispose() }
   })
 })

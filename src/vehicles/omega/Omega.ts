@@ -1536,7 +1536,10 @@ export class Omega extends Vehicle {
     if (parked) this.resetTransientState()
   }
 
+  onBoardingReset?: () => void
+
   override resetForWorld(): void {
+    this.onBoardingReset?.()
     super.resetForWorld()
     this.resetTransientState(true)
     this.tyre = this.build.tyre * omegaTireScale.value
@@ -1551,6 +1554,7 @@ export class Omega extends Vehicle {
   }
 
   override dispose(): void {
+    this.onBoardingReset = undefined
     this.gone = true
     this.detachDetail()
     detachOverlays(this.object)

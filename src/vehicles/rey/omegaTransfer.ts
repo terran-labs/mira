@@ -1,7 +1,8 @@
 /** Coordinates are in Omega's body frame. The player slot stays authoritative. */
 import * as T from 'three/webgpu'
+import { wrapDelta } from '../../../shared/wrap'
 import { ContactIK } from './contactIK'
-import { RAPIER } from '../../core/physics'
+import { RAPIER, WALKER_ONLY_GROUPS } from '../../core/physics'
 import type { Materialize } from '../effects/Materialize'
 import type { Terrain } from '../../world/Terrain'
 import type { Omega } from '../omega/Omega'
@@ -35,7 +36,10 @@ const LEFT_MARK = [-1.64, .215], RIGHT_MARK = [-1.702, .462]
 const APPROACH = [-1.42, .045], SUPPORT = [-1.53, .185]
 const LANDING_SETTLE_SECONDS = .2
 const EXIT_WALK_SECONDS = 1
+const EXIT_TURN_SECONDS = .32
 const EXIT_JOIN_SECONDS = .32
+const PARKED_OMEGA_REENTER_RANGE = 6
+const PARKED_OMEGA_DOOR_STEP_RANGE = 1.5
 const ELBOW_TO_PALM = .263
 const SOLE_TO_ANKLE = new T.Vector3(0, .109, .039)
 const UP = new T.Vector3(0, 1, 0)
@@ -140,6 +144,144 @@ export function canTransfer(pose: PlayerSwapPose, vehicle: Vehicle, terrain: Ter
     && Math.abs(position.y - vehicle.restHeight() - boardingGround(terrain, position.x, position.y, position.z)) <= .5
 }
 
+/** Keeps an exited Omega physically visible, solid to walkers, and empty-cabbed while Rey is on foot (#1613). */
+export class ParkedOmega {
+  readonly boundary: RAPIER.Collider[]
+  readonly position: T.Vector3
+  readonly rotation: T.Quaternion
+  private readonly supportMarks: { x: number; y: number; z: number }[] = []
+  private disposed = false
+
+  constructor(
+    readonly omega: Omega,
+    private readonly world: RAPIER.World,
+    scene: T.Scene,
+    private readonly rey: Rey,
+    private readonly terrain: TerrainSample,
+  ) {
+    this.position = new T.Vector3().copy(omega.body.translation())
+    this.rotation = new T.Quaternion().copy(omega.body.rotation())
+    omega.object.position.copy(this.position)
+    omega.object.quaternion.copy(this.rotation)
+    omega.object.updateMatrixWorld(true)
+    scene.add(omega.object)
+    omega.craft.setTransferDriverHidden(true)
+
+    const markAt = (wx: number, wz: number) => {
+      const h = boardingGround(terrain, wx, this.position.y, wz)
+      if (Number.isFinite(h)) this.supportMarks.push({ x: wx, y: h, z: wz })
+    }
+    markAt(this.position.x, this.position.z)
+    const wheelPos = new T.Vector3()
+    for (const w of omega.getWaterWheels()) {
+      wheelPos.set(w.x, 0, w.z).applyQuaternion(this.rotation).add(this.position)
+      markAt(wheelPos.x, wheelPos.z)
+    }
+
+    const pos = new T.Vector3()
+    const rot = new T.Quaternion()
+    const localRot = new T.Quaternion()
+    this.boundary = []
+    for (let i = 0; i < omega.body.numColliders(); i++) {
+      const part = omega.body.collider(i)
+      if (part.isSensor()) continue
+      const offset = part.translationWrtParent()
+      const local = part.rotationWrtParent()
+      pos.set(0, 0, 0)
+      if (offset) pos.copy(offset).applyQuaternion(this.rotation)
+      pos.add(this.position)
+      rot.copy(this.rotation)
+      if (local) rot.multiply(localRot.set(local.x, local.y, local.z, local.w))
+      this.boundary.push(world.createCollider(
+        new RAPIER.ColliderDesc(part.shape)
+          .setTranslation(pos.x, pos.y, pos.z)
+          .setRotation(rot)
+          .setCollisionGroups(WALKER_ONLY_GROUPS),
+      ))
+    }
+    rey.parkedSupport = this.boundary
+  }
+
+  /** False once the ground or liquid underneath the parked truck has shifted away. */
+  supported(): boolean {
+    if (this.disposed || this.omega.detached || this.omega.object.parent === null || this.supportMarks.length === 0) return false
+    for (const m of this.supportMarks) {
+      const h = boardingGround(this.terrain, m.x, this.position.y, m.z)
+      if (!Number.isFinite(h) || Math.abs(h - m.y) > .35) return false
+    }
+    return true
+  }
+
+  /** Whether Rey is close enough to re-enter this parked truck in place (climbing in when by the driver door). */
+  canReenter(pose: PlayerSwapPose, wrapSize = 0): 'climb' | 'instant' | null {
+    if (!this.supported()) return null
+    const dx = wrapSize > 0 ? wrapDelta(this.position.x, pose.position.x, wrapSize) : pose.position.x - this.position.x
+    const dy = pose.position.y - this.position.y
+    const dz = wrapSize > 0 ? wrapDelta(this.position.z, pose.position.z, wrapSize) : pose.position.z - this.position.z
+    if (!Number.isFinite(dx + dy + dz) || dx * dx + dz * dz > PARKED_OMEGA_REENTER_RANGE ** 2 || Math.abs(dy) > 3.5) return null
+    const local = new T.Vector3(dx, dy, dz).applyQuaternion(this.rotation.clone().invert())
+    if (local.x <= -1.05 && Math.hypot(local.x - STEP_X, local.z - STEP_Z) <= PARKED_OMEGA_DOOR_STEP_RANGE && Math.abs(dy) <= .9) {
+      return 'climb'
+    }
+    return 'instant'
+  }
+
+  shiftBy(dx: number, dz: number): void {
+    if (this.disposed) return
+    this.position.x += dx
+    this.position.z += dz
+    this.omega.object.position.x += dx
+    this.omega.object.position.z += dz
+    this.omega.object.updateMatrixWorld(true)
+    if (!this.omega.detached && this.omega.body.isValid()) {
+      const t = this.omega.body.translation()
+      this.omega.body.setTranslation({ x: t.x + dx, y: t.y, z: t.z + dz }, false)
+    }
+    for (const m of this.supportMarks) {
+      m.x += dx
+      m.z += dz
+    }
+    for (const part of this.boundary) {
+      if (!part.isValid() || this.world.getCollider(part.handle) !== part) continue
+      const t = part.translation()
+      part.setTranslation({ x: t.x + dx, y: t.y, z: t.z + dz })
+    }
+  }
+
+  private removeBoundary(): void {
+    if (this.rey.parkedSupport === this.boundary) this.rey.parkedSupport = undefined
+    for (const part of this.boundary) {
+      if (part.isValid() && this.world.getCollider(part.handle) === part) this.world.removeCollider(part, false)
+    }
+  }
+
+  /** Hand the parked mesh back to the live Omega without removing it from the scene. */
+  releaseForEntry(): void {
+    if (this.disposed) return
+    this.disposed = true
+    this.removeBoundary()
+  }
+
+  /** Fully stow the left-behind Omega, freeing walker colliders and restoring cab state. */
+  dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
+    this.removeBoundary()
+    if (!this.omega.detached) {
+      this.omega.craft.setDriverDoor(0)
+      this.omega.craft.setTransferDriverHidden(false)
+    }
+    this.omega.object.removeFromParent()
+  }
+}
+
+export interface OmegaTransferOptions {
+  /** Re-entering an Omega that is already grounded and parked in-world (skip arrival landing wait). */
+  alreadyParked?: boolean
+  /** Keep the exited Omega visible and empty-cabbed in-world after Rey steps out. */
+  keepParked?: boolean
+}
+
 /** The cached truck or rider is still owned by the swapper throughout the pose. */
 export class OmegaTransfer {
   private readonly ik = new ContactIK()
@@ -169,6 +311,7 @@ export class OmegaTransfer {
   private tailLift = 0
   private exitRootHeight = 0
   private walkTime = 0
+  private walkDuration = EXIT_WALK_SECONDS
   private settleTime = 0
   private joinTime = 0
   private exitWalk = false
@@ -179,39 +322,42 @@ export class OmegaTransfer {
   private waiting = 0
   private settled = 0
   private closed = false
-  private parkedType?: RAPIER.RigidBodyType
-  private departing = false
-  private departed = false
+  private readonly alreadyParked: boolean
+  private readonly keepParked: boolean
 
-  static start(scene: T.Scene, rey: Rey, omega: Omega, entering: boolean, terrain: TerrainSample, effect?: TransferEffect): OmegaTransfer | null {
+  static start(
+    scene: T.Scene,
+    rey: Rey,
+    omega: Omega,
+    entering: boolean,
+    terrain: TerrainSample,
+    effect?: TransferEffect,
+    options?: OmegaTransferOptions,
+  ): OmegaTransfer | null {
     if (!omega.craft.sculpted || omega.craft.level !== 0 || omega.underwaterSeal || (!entering && !omega.object.visible)) return null
-    const transfer = new OmegaTransfer(rey, omega, entering, terrain, effect)
-    // Validate both foot positions now. Check rocker reach once an arriving truck has landed.
-    if (!transfer.sampleGround(!entering)) return null
+    const alreadyParked = entering && Boolean(options?.alreadyParked)
+    const keepParked = !entering && (options?.keepParked ?? true)
+    const transfer = new OmegaTransfer(rey, omega, entering, terrain, effect, alreadyParked, keepParked)
+    // Validate both foot positions now. Check rocker reach immediately for exit or an already-parked truck.
+    if (!transfer.sampleGround(!entering || alreadyParked)) return null
     if (!entering) {
       scene.add(omega.object)
-      if (effect) {
-        // Its controller is parked. A static hull can still support contacts
-        // while Rey crosses the sill, without an unsprung truck falling away.
-        transfer.parkedType = omega.body.bodyType()
-        omega.body.setBodyType(RAPIER.RigidBodyType.Fixed, false)
-        omega.body.setEnabled(true)
-      }
-    } else if (effect) {
+    } else if (effect || alreadyParked) {
       omega.boarding = true
       omega.standHold = true
     }
     // The independent arrival cloud stays on the active slot. Keep the actual
     // climber out of its scan so a second rider never appears beside the truck.
-    if (entering && effect) scene.attach(rey.rig.object)
+    if (entering && (effect || alreadyParked)) scene.attach(rey.rig.object)
     else scene.add(rey.rig.object)
     rey.rig.boardAnchor.visible = false
     omega.craft.setTransferDriverHidden(true)
     if (!entering && omega.craft.driver instanceof ReyDriver) {
       rey.rig.copyExpression(omega.craft.driver.rig)
     }
-    // Keep Rey in the last playable pose throughout the arriving scan.
-    if (!entering || !effect) transfer.draw(0, 0)
+    if (alreadyParked) transfer.started = true
+    // Keep Rey in the last playable pose throughout an arriving scan; begin immediately on exit or parked re-entry.
+    if (!entering || !effect || alreadyParked) transfer.draw(0, 0)
     return transfer
   }
 
@@ -220,8 +366,12 @@ export class OmegaTransfer {
     readonly omega: Omega,
     readonly entering: boolean,
     private readonly terrain: TerrainSample,
-    private readonly effect?: TransferEffect,
+    private readonly effect: TransferEffect | undefined,
+    alreadyParked: boolean,
+    keepParked: boolean,
   ) {
+    this.alreadyParked = alreadyParked
+    this.keepParked = keepParked
     const { pelvis, torso, head, leftLeg, rightLeg, leftArm, rightArm } = this.rig
     this.joints = [pelvis, torso, head, leftLeg.hip, leftLeg.knee, leftLeg.ankle, rightLeg.hip, rightLeg.knee,
       rightLeg.ankle, leftArm.shoulder, leftArm.elbow, rightArm.shoulder, rightArm.elbow]
@@ -231,7 +381,7 @@ export class OmegaTransfer {
     this.rootRotation = this.rig.object.quaternion.clone()
     this.boardVisible = this.rig.boardAnchor.visible
     this.launchPosition = new T.Vector3().copy(this.active.body.translation())
-    if (entering && effect) {
+    if (entering && (effect || alreadyParked)) {
       this.rig.object.getWorldPosition(this.livePosition)
       this.rig.object.getWorldQuaternion(this.liveFacing)
     }
@@ -313,36 +463,29 @@ export class OmegaTransfer {
       return true
     }
     this.exitWalk = true
-    if (this.effect) {
-      this.departing = true
-      void this.effect.depart(this.omega).then(() => {
-        if (this.closed) return
-        this.departing = false
-        this.departed = true
-        this.parkTruckLook()
-      })
-    } else this.parkTruckLook()
+    this.livePosition.copy(this.rootPosition)
+    this.rey.object.localToWorld(this.livePosition)
+    const walkDist = Math.hypot(this.livePosition.x - this.exitStart.x, this.livePosition.z - this.exitStart.z)
+    this.walkDuration = walkDist < .08 ? EXIT_TURN_SECONDS : EXIT_WALK_SECONDS
+    this.parkTruckLook()
     return false
   }
 
   private parkTruckLook(): void {
     this.omega.boarding = false
-    if (this.parkedType !== undefined && !this.omega.detached) {
-      this.omega.body.setEnabled(false)
-      this.omega.body.setBodyType(this.parkedType, false)
-      this.parkedType = undefined
-    }
-    if (!this.entering) this.omega.object.removeFromParent()
     this.omega.craft.setDriverDoor(0)
-    this.omega.craft.setTransferDriverHidden(false)
+    if (this.entering || !this.keepParked) {
+      if (!this.entering) this.omega.object.removeFromParent()
+      this.omega.craft.setTransferDriverHidden(false)
+    }
   }
 
   private walkToRey(dt: number, arrivalHeld: boolean): boolean {
     const rig = this.rig, root = rig.object
-    const previous = this.walkTime / EXIT_WALK_SECONDS
-    const walkDt = Math.min(dt, EXIT_WALK_SECONDS - this.walkTime)
+    const previous = this.walkTime / this.walkDuration
+    const walkDt = Math.min(dt, this.walkDuration - this.walkTime)
     this.walkTime += walkDt
-    const progress = this.walkTime / EXIT_WALK_SECONDS
+    const progress = this.walkTime / this.walkDuration
     const blend = T.MathUtils.smoothstep(progress, 0, 1)
 
     // Follow the drawn pose through the ordinary arrival and suspension drop. Walk on
@@ -367,7 +510,7 @@ export class OmegaTransfer {
     }
     const join = T.MathUtils.smoothstep(this.joinTime, 0, EXIT_JOIN_SECONDS)
     root.position.set(x, T.MathUtils.lerp(walkY, this.livePosition.y, join), z)
-    if (this.effect) this.walkFacing.copy(this.liveFacing)
+    if (this.effect || Math.hypot(dx, dz) < .08) this.walkFacing.copy(this.liveFacing)
     else this.walkFacing.setFromAxisAngle(UP, Math.atan2(-dx, -dz))
     root.quaternion.copy(this.exitFacing)
       .slerp(this.walkFacing, T.MathUtils.smoothstep(progress, 0, .22))
@@ -385,7 +528,7 @@ export class OmegaTransfer {
       for (const { joint, landing } of this.joints) joint.quaternion.slerp(landing, planted)
       rig.syncPose(0)
     }
-    if (join < 1 || this.departing) return false
+    if (join < 1) return false
     this.cancel()
     return true
   }
@@ -393,8 +536,7 @@ export class OmegaTransfer {
   cancel(): void {
     if (this.closed) return
     this.closed = true
-    if (this.departing) this.effect?.cancel(this.omega)
-    if (!this.departed && (!this.exitWalk || this.effect)) this.parkTruckLook()
+    this.parkTruckLook()
     this.rey.object.add(this.rig.object)
     this.rig.object.position.copy(this.rootPosition)
     this.rig.object.quaternion.copy(this.rootRotation)
@@ -493,7 +635,7 @@ export class OmegaTransfer {
     this.tailDeflection = 1.32 * ease(time, 1.80, 1.95)
     this.tailLift = (1.6 * ease(time, 1.20, 1.60) + .4 * ease(time, 1.68, 1.83))
       * (1 - ease(time, 1.93, 2.09))
-    if (this.entering && this.effect && time < .25) {
+    if (this.entering && (this.effect || this.alreadyParked) && time < .25) {
       // Turn toward the step while reaching for the ledge. At first contact
       // the IK pose owns both hands and the planted foot completely.
       const rest = 1 - T.MathUtils.smoothstep(time, 0, .25)

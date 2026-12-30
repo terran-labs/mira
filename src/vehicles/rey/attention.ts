@@ -55,7 +55,7 @@ export class ReyAttention {
       this.wait = .125
       this.score = Infinity
       for (const other of vehicles) {
-        if (other === rider || other.object.parent !== rider.object.parent || !other.object.visible) continue
+        if (other === rider || other.object.parent !== rider.object.parent || !other.object.visible || (other.body && !other.body.isEnabled())) continue
         const at = other.object.position
         this.consider(at.x, at.y + (other.kind === 'rey' ? .83 : .32), at.z, other.waving)
       }
