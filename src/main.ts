@@ -59,7 +59,7 @@ import { botCount, botsKeepCount } from './bots/params'
 import { CAMERA_MODE, camMode, ChaseCamera, normalizeCameraMode } from './core/ChaseCamera'
 import { linkCameraHold, type LinkCameraHold } from './core/linkCamera'
 import { readLinkStart, settleGeckoView, settleVisitLight } from './world/linkStart'
-import { LandingHour, linkNamesHour } from './world/landingHour'
+import { LandingHour, linkNamesHour, openingHour } from './world/landingHour'
 import { canEditWorld, hostControls } from './ui/worldPermissions'
 import { flashSwitches, sunShadowsLine } from './core/flashSwitches'
 import { recordBlankFrames } from './core/blankFrames'
@@ -189,6 +189,11 @@ async function main(): Promise<void> {
       lifting: again === 'lifting',
     }
   }
+  // The room clock and the vehicle must use the same landing. The original URL
+  // belongs to the first room only. A return to the same room keeps its pad.
+  const useCanyonStart = () => preparedArrival
+    ? sessionNetwork?.room !== preparedRoom
+    : !linkStart.asks && entry.freshLanding()
   const arrivalStart = (others: readonly { x: number; y: number; z: number }[], again: boolean | 'lifting' = false) => {
     // Nobody is moved once they can see the world.
     if (again && game.worldInView) return undefined
@@ -197,9 +202,7 @@ async function main(): Promise<void> {
     if (start === null) { camera.releaseArm(); linkHold = linkFollows = undefined; bots.daydream.waitsForDriver = false; return null }
     if (!start) {
       if (again) return
-      // A lobby switch on the same page starts a new visit. The original URL belongs to the first room.
-      if (preparedArrival ? sessionNetwork?.room === preparedRoom : linkStart.asks || !entry.freshLanding()) return
-      return terrain.canyonStart?.()
+      return useCanyonStart() ? terrain.canyonStart?.() : undefined
     }
     const lens = start.pose
     const submerged = Boolean(lens && terrain.liquidKindAt?.(lens.x, lens.z) !== 'lava' &&
@@ -1015,7 +1018,7 @@ async function main(): Promise<void> {
   const landingHour = new LandingHour(terrain, () => {
     const room = hostControls()
     return (!room || room.connected === false || room.isHost) && canEditWorld() && roomHumans() === 0
-  })
+  }, useCanyonStart)
   terrain.onRegenerate?.(() => { landingHour.grounded() })
   const join = (request?: { timeOfDay?: number; automatic?: boolean }) => {
     // Launch analytics: how this page ran, measured from the first entry into a world.
@@ -1061,15 +1064,20 @@ async function main(): Promise<void> {
       && params.get('terrain.alpineRelief')?.value === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
     const freshTime = !(request?.automatic && saved) && !claiming && !sierraHour
       && !query.has('world') && !query.has('time') && !query.has('autoplay') ? request?.timeOfDay : undefined
-    const { target, appliedPreset } = entry.settle(asked, freshTime)
+    // The globe supplies a planet hour even for a plain tap. Rift opens at its
+    // designed local hour instead, once the canyon longitude is known.
+    const canyonTap = freshTime !== undefined && currentPlanet().id === 'ares' && useCanyonStart()
+    const proposedHour = canyonTap ? openingHour() : freshTime
+    const { target, appliedPreset } = entry.settle(asked, proposedHour)
     entry.firstVisit = undefined
     joinedRoom = target.room
     archLink.join(target.recipe === null, shell.enteringSavedWorld)
-    if (!appliedPreset && freshTime !== undefined && Number.isFinite(freshTime)) {
-      params.set('sun.timeOfDay', wrapHour(freshTime), 'preset')
+    if (!appliedPreset && proposedHour !== undefined && Number.isFinite(proposedHour)) {
+      params.set('sun.timeOfDay', wrapHour(proposedHour), 'preset')
     }
-    // A saved world keeps its hour, a tap its globe's, a link the one it names, and an animal's link sets its own.
-    if (!saved && !shell.enteringSavedWorld && freshTime === undefined && !linkStart.asks && !linkNamesHour(query.get('world'))) landingHour.begin()
+    // Keep the hour of saves, named hours, animal links and other planets' globe taps.
+    if (!saved && !shell.enteringSavedWorld && (freshTime === undefined || canyonTap)
+        && !query.has('time') && !linkStart.asks && !linkNamesHour(query.get('world'))) landingHour.begin()
     const name = shell.playerName
     player.name = name
     const tint = { ...shell.entryTint(), skin: shell.skinColor }
@@ -1344,7 +1352,7 @@ async function main(): Promise<void> {
         fresh: claiming,
         currentGround,
         resetWorld: true,
-        ...(timeOfDay !== undefined ? { timeOfDay } : {}),
+        ...(timeOfDay !== undefined && !(recipe === 'ares' && useCanyonStart()) ? { timeOfDay } : {}),
       })
       landingHour.begin()
     })
