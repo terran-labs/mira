@@ -14,7 +14,8 @@ export function installShaderProbe(w = window) {
   function identify(rows, pipeline) {
     for (const row of rows) row.pipelineId = pipelineId(pipeline)
   }
-  const openings = []
+  const openings = [], dwell = []
+  let inDwell = false
   let current, discovery, last, opening, world, replay, mismatch
   function incompatible(key) {
     mismatch = new Error('Shader probe does not fit this game: missing or incompatible ' + key)
@@ -45,7 +46,12 @@ export function installShaderProbe(w = window) {
     const now = w.performance.now()
     if (last !== undefined) frames.push(now - last)
     last = now
-    exposed() // Mark the opening frame even if it built nothing.
+    // Call exposed even on empty frames. Compare only intervals with both ends
+    // in visible first-world play after the opening, before interactions start.
+    const playing = exposed() && w.__phase === 'entry dwell' && world === 1 && frames.length > opening &&
+      w.mira.shell.playing && !w.mira.shell.transitioning
+    if (inDwell && playing) dwell.push(frames.length - 1)
+    inDwell = playing
     for (const batch of pending) inspect(batch)
     w.requestAnimationFrame(frame)
   }
@@ -336,13 +342,14 @@ export function installShaderProbe(w = window) {
         : batch.problem || (!finish ? 'unfinished build' : '')
       rows.push({ kind, what, pipelineId, request, finish, nativeFinish, via: batch?.via, priorDraw: batch?.priorDraw, problem })
     }
-    return { rows, frames, openings, covered: events.filter(e => !e.request.exposed && !['loading', 'second world'].includes(e.request.phase)).length }
+    return { rows, frames, openings, dwell: w.mira?.game?.renderer?.backend?.device ? dwell : undefined,
+      covered: events.filter(e => !e.request.exposed && !['loading', 'second world'].includes(e.request.phase)).length }
   }
   w.__shaderProbe = { attach, native, snapshot }
 }
 
 // The error pass polls GL after every call. Its frame intervals are diagnostic only.
-export function shaderReport({ rows, frames, openings = [] }, { before, after, cores }, errorPass = false, expected) {
+export function shaderReport({ rows, frames, openings = [], dwell }, { before, after, cores }, errorPass = false, expected) {
   const warm = rows.filter(r => r.kind === 'pipeline' && !r.problem).length
   const counts = { builds: rows.length, pipelines: warm }
   const incomplete = expected && (counts.builds < expected.builds || counts.pipelines < expected.pipelines)
@@ -361,6 +368,12 @@ export function shaderReport({ rows, frames, openings = [] }, { before, after, c
   }
   // Halfway between one and two 60 Hz refreshes catches a rounded 33.3 ms interval.
   const long = i => covered.has(i) && frames[i] > 25
+  function share(inside) {
+    const indices = dwell.filter(i => covered.has(i) === inside)
+    const skips = indices.filter(i => frames[i] > 25).length
+    const rate = indices.length ? (100 * skips / indices.length).toFixed(2) + '%' : 'n/a'
+    return `${skips}/${indices.length} (${rate})`
+  }
   const builds = rows.map(row => {
     const request = timing(row.request), finish = timing(row.finish), nativeFinish = timing(row.nativeFinish)
     const firstFrame = request.frame - 1
@@ -392,6 +405,7 @@ export function shaderReport({ rows, frames, openings = [] }, { before, after, c
     ...(graphOnly ? [`graph_only ${graphOnly}`] : []),
     ...builds.map(b => `${b.problem || (b.kind === 'graph_only' ? 'graph_only' : 'undrawn async warm-up')} ${JSON.stringify(b)}`),
     ...openings.map((i, index) => `landing ${index + 1} opening frame ${i}: ${frames[i]} ms, within late span ${covered.has(i)}`),
+    ...(dwell ? [`entry dwell >25 ms inside late spans ${share(true)}, outside ${share(false)}`] : []),
     `built in play ${failures.length} ${JSON.stringify(byPhase)}`,
   ]
   return { builds, failures, lines, unmeasured, counts }

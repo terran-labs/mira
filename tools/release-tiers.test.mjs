@@ -494,6 +494,34 @@ test('a late request or finish fails on a quiet frame hitch, with overloaded sam
   }
 })
 
+test('WebGPU compares complete entry dwell intervals once across overlapping spans without changing the verdict', () => {
+  let tick, now = 0
+  const shell = { playing: false }, backend = { device: {} }
+  const page = { mira: { shell, game: { renderer: { backend } } }, __phase: 'loading',
+    requestAnimationFrame(fn) { tick = fn }, performance: { now: () => now } }
+  installShaderProbe(page)
+  const frame = ms => { now += ms; tick() }
+  frame(0)
+  shell.playing = true
+  page.__phase = 'entry dwell'
+  frame(50) // crosses into play
+  frame(45) // opening
+  for (const ms of [16, 26, 25, 16, 40, 16]) frame(ms)
+  page.__phase = 'second world'
+  shell.playing = false
+  frame(60)
+  const sample = page.__shaderProbe.snapshot()
+  sample.rows = [3, 4].map(frame => ({ request: { frame }, finish: { frame }, problem: '' }))
+  const machine = { before: 1, after: 1, cores: 8 }
+  const report = shaderReport(sample, machine)
+  assert.deepEqual(report.lines.filter(s => s.startsWith('entry dwell')), [
+    'entry dwell >25 ms inside late spans 1/4 (25.00%), outside 1/2 (50.00%)',
+  ])
+  assert.equal(report.failures.length, 0)
+  delete backend.device
+  assert.ok(!shaderReport(page.__shaderProbe.snapshot(), machine).lines.some(s => s.startsWith('entry dwell')))
+})
+
 test('late spans include both neighbours, every intermediate frame and adjacent pairs across builds', () => {
   const row = (first, last) => ({ request: { frame: first }, finish: { frame: last }, problem: '' })
   const sample = { rows: [row(1, 6)], frames: [16, 16, 16, 42, 16, 16, 16, 16] }

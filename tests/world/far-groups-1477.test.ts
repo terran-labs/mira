@@ -115,9 +115,9 @@ it('asks for the nearest far thing first, whatever order the world keeps them in
 it('takes in play what the player can reach soonest, by where they are now, not in the order it was left', () => {
   const group = (name: string, x: number, close?: number) => new FarGroup(name, () => [Object.assign(new THREE.Mesh(), { name })], eye => Math.abs(eye.x - x), () => false, 'there', close)
   const game = Object.assign(Object.create(Game.prototype), { backend: 'webgpu', scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), distantMeshes: new Map(),
-    distantVisibleMs: 1000, distantGap: 0, distantGoing: 0, systems: [{ farGroups: () => [group('floes', 300), group('walrus', -310), group('tracks', 260, 44)] }] })
+    distantVisibleMs: 1000, distantGoing: 0, systems: [{ farGroups: () => [group('floes', 300), group('walrus', -310), group('tracks', 260, 44)] }] })
   game.leaveFar()
-  const next = () => { game.distantGap = 0; const mesh = game.nextDistantMesh(16); game.distantMeshes.delete(mesh); return mesh.name }
+  const next = () => { const mesh = game.nextDistantMesh(16); game.distantMeshes.delete(mesh); return mesh.name }
   expect(next(), 'seen from 120 m, where tracks show from 44').toBe('floes')
   game.camera.position.x = -200
   expect(next(), 'turned round').toBe('walrus')

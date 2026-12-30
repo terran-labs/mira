@@ -78,6 +78,9 @@ it('keeps unseen wildlife out of the first second, then asks one shader at a tim
     await e.settle()
   }
   expect(ready).toHaveBeenCalledTimes(1)
+  e.game.drawPresentedWorld(16, 16)
+  e.game.drawPresentedWorld(16, 16)
+  expect(e.game.distantMeshes.has(far)).toBe(true)
   expect(e.game.nextDistantMesh(16)).toBe(far)
   await finish(e)
 })
@@ -155,6 +158,28 @@ it('stops as soon as the entry has all it waits for, and leaves the rest to play
   expect(e.shown).toHaveBeenCalledTimes(1)
 })
 
+it('draws two frames after a late answer before analysing another hidden graph in play (#1130)', async () => {
+  const e = entry()
+  let turns = 0
+  await e.run(async () => { if (++turns === 2) { e.built.get(e.ground)!(); await e.settle() } })
+  Object.assign(e.game, { backend: 'webgpu', drawsHeld: false, distantGoing: 0, distantVisibleMs: 1000 })
+  e.game.lateList.play()
+  const draw = () => e.game.drawPresentedWorld(16, 16)
+  draw()
+  expect(e.built.has(e.hidden[1]), 'the first is still building').toBe(false)
+  e.built.get(e.hidden[0])!()
+  await e.settle()
+  e.game.lateList.pump()
+  e.game.drawPresentedWorld(16) // A covered draw does not count.
+  draw()
+  draw()
+  expect(e.built.has(e.hidden[1])).toBe(false)
+  draw()
+  expect(e.built.has(e.hidden[1])).toBe(true)
+  for (let i = 0; i < 6; i++) draw()
+  expect(e.built.has(e.hidden[2]), 'play itself still has a request in flight').toBe(false)
+})
+
 it('costs an entry nothing when the browser already has every shader (#1477)', async () => {
   const e = entry(), turn = vi.fn(async () => {})
   e.built.get(e.ground)!()
@@ -218,7 +243,7 @@ async function twins() {
   }
   const game = Object.assign(Object.create(Game.prototype), {
     scene, renderer, backend: 'webgpu', systems: [], camera: { position: { x: 0, z: 0 } },
-    distantMeshes: new Map(), distantGoing: 0, distantVisibleMs: 1000, distantGap: 0,
+    distantMeshes: new Map(), distantGoing: 0, distantVisibleMs: 1000,
   })
   const shown = [vi.fn(), vi.fn()]
   game.warmHiddenMeshes([first], shown[0])

@@ -1364,10 +1364,8 @@ export class Game {
     }
   }
 
-  // Three builds the material graph synchronously even when the GPU compiles
-  // asynchronously. Leave the first second and four intervening draws free.
+  // Leave the first second free. The late list spaces graph discovery after that.
   private distantVisibleMs: number | null = null
-  private distantGap = 0
   private distantGoing = 0
   /** When the flight in from the galaxy should give the player the controls. Null without a flight: a link gives picture and controls at once. */
   private flightEnds: number | null = null
@@ -1396,7 +1394,7 @@ export class Game {
     // The first draw can include the entire time spent behind the cover.
     if (this.distantVisibleMs == null) {
       this.distantVisibleMs = 0
-      this.distantGap = 0
+      this.lateList.startLanding()
       return
     }
     if (this.flightEnds != null && this.view() === 'playing') {
@@ -1405,13 +1403,8 @@ export class Game {
     } else if (this.distantVisibleMs < SETTLED_AT_LAST) this.distantVisibleMs += sinceDraw
     if (this.quietLanding) return
     // One at a time: not beside another, and after what the entry left for later that stands nearer or that somebody waits for.
-    if (this.lateShaders && (this.lateList.ahead || this.distantGoing)) return
-    if (this.distantGap > 0) {
-      this.distantGap--
-      return
-    }
     if (!this.distantMeshes?.size) return
-    this.distantGap = 4
+    if (!this.lateList.canDiscover || (this.lateShaders && this.lateList.ahead)) return
     let next: THREE.Mesh | undefined, least = Infinity
     const known = new Map<() => number, number>()
     for (const mesh of this.distantMeshes.keys()) {
@@ -1457,6 +1450,7 @@ export class Game {
       }
     } else drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs)
     if (!this.postChain) renderRideHullDirectFallback(this.renderer, this.scene, this.camera)
+    if (presentedMs !== undefined) this.lateList.presented(!!hidden)
     this.presentedWorldSurface = this.postChain?.drawnSceneTarget?.() ?? this.canvas
   }
 
