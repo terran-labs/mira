@@ -86,15 +86,15 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
   caves?: Pick<import('../caves/Caverns').Caverns, 'watchInterior'>, game?: Game) {
   const { size, seed } = sampler.data
   const { circles, searchMs } = prepared
-  // A stand-alone grove has no cave mesh to hang from and no renderer
-  // to prepare the garden. Its map and Meet link must lead to a live band.
-  const sites = caves && game?.warmHiddenMeshes ? circles : circles.filter(site=>!site.tidal)
+  // A stand-alone grove has no cave to visit. In a world with caverns the
+  // band belongs to the shore even before a renderer can warm its meshes.
+  const sites = caves ? circles : circles.filter(site=>!site.tidal)
   const concert = new GeckoConcert(sites, size, dayNow)
-  const hall = sites.find(site=>site.tidal)
+  const hall = game?.warmHiddenMeshes ? sites.find(site=>site.tidal) : undefined
   let venue: ReturnType<typeof import('./tidalVenue').createTidalVenue> | undefined
   let loading: Promise<void> | undefined, disposed = false, retryAfter = 0, visitingHall = false
   function prepareHall() {
-    if (!hall || !game?.warmHiddenMeshes || !caves || performance.now()<retryAfter) return
+    if (!hall || !game || !caves || performance.now()<retryAfter) return
     return loading ??= import('./tidalVenue').then(({createTidalVenue})=>{
       if (!disposed) venue=createTidalVenue(hall,game,caves,seed,socialSteps())
     }).catch(error=>{

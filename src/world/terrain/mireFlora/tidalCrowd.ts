@@ -1,4 +1,4 @@
-import { Color, DynamicDrawUsage, Float32BufferAttribute, InstancedBufferAttribute, InstancedMesh, Matrix4, MeshStandardNodeMaterial, Sphere, SphereGeometry } from 'three/webgpu'
+import { Color, StreamDrawUsage, Float32BufferAttribute, InstancedBufferAttribute, InstancedMesh, Matrix4, MeshStandardNodeMaterial, Sphere, SphereGeometry } from 'three/webgpu'
 import { attribute, cos as cosine, normalGeometry, uniform, vec3 } from 'three/tsl'
 import { faunaRange } from '../../../../shared/faunaParams'
 import { hotExposureNode } from '../../../vehicles/skins/hotExposure'
@@ -84,6 +84,15 @@ export function raveSkin() {
   return { material,light }
 }
 
+// Only the active prefix changes. A culled batch may miss a draw, so
+// replace any pending range before publishing the next pose.
+function upload(attribute:InstancedBufferAttribute, count:number) {
+  attribute.clearUpdateRanges()
+  if (!count) return
+  attribute.addUpdateRange(0,count*attribute.itemSize)
+  attribute.needsUpdate=true
+}
+
 const tint=new Color(), pose=new Matrix4(), local=new Matrix4(), parent=new Matrix4()
 export function* clubCast(near:boolean,mobile:boolean,roof:Surface[],sea:number,skin:ReturnType<typeof raveSkin>) {
   const seats=tidalSeats(roof,sea)
@@ -104,9 +113,9 @@ export function* clubCast(near:boolean,mobile:boolean,roof:Surface[],sea:number,
   const white=new Float32Array(3*cut.attributes.position.count).fill(1)
   cut.setAttribute('color',new Float32BufferAttribute(white,3))
   cut.setAttribute('response',new Float32BufferAttribute(response,4))
-  cut.setAttribute('raveTint',jewels.setUsage(DynamicDrawUsage))
+  cut.setAttribute('raveTint',jewels.setUsage(StreamDrawUsage))
   for (const m of [bodies,gems]) {
-    m.instanceMatrix.setUsage(DynamicDrawUsage)
+    m.instanceMatrix.setUsage(StreamDrawUsage)
     m.boundingSphere=new Sphere(v(0,3,0),21)
     m.name=m===bodies?'Tidal dancers':'Tidal shades and cuffs'
   }
@@ -126,7 +135,7 @@ export function* clubCast(near:boolean,mobile:boolean,roof:Surface[],sea:number,
       if(seat.parent>=0) bodies.getMatrixAt(seat.parent,parent)
       bodies.setMatrixAt(i,danceAt(seat,beat,seat.parent>=0?parent:undefined))
     }
-    bodies.instanceMatrix.needsUpdate=true
+    upload(bodies.instanceMatrix,bodies.count)
     inverse.copy(frame).invert()
     gems.count=0
     let index=0
@@ -148,8 +157,8 @@ export function* clubCast(near:boolean,mobile:boolean,roof:Surface[],sea:number,
       }
       index++
     }
-    gems.instanceMatrix.needsUpdate=true
-    jewels.needsUpdate=true
+    upload(gems.instanceMatrix,gems.count)
+    upload(jewels,gems.count)
   }
   return { bodies,gems,update }
 }
