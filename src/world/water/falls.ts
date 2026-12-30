@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu'
-import { Fn, If, attribute, float, materialColor, max, mix, positionView, smoothstep, time, uv, vec2, vec3 } from 'three/tsl'
+import { Fn, If, attribute, clamp, float, materialColor, max, mix, positionView, select, sin, smoothstep, time, uv, vec2, vec3 } from 'three/tsl'
 import { fastNoise3 } from '../../core/shaderF16'
 import { DROP_FALL, RIVER_DRAPE_DEPTH, findDrops, riverSpeed, waterStrips, type LavaFeatures, type RiverDrop } from '../terrain/lava'
 import { distanceToPolyline } from '../terrain/raster'
@@ -631,6 +631,67 @@ export function riverPieces(
   return { points: draped, drops, sheets }
 }
 
+/**
+ * Analytical free-fall speed (m/s) along a ballistic waterfall arc launched horizontally at `v0`
+ * under `gravity` after flight time `age` (seconds). Monotonically increasing for positive gravity.
+ */
+export function ballisticSheetSpeed(v0: number, gravity: number, age: number): number {
+  const launch = Number.isFinite(v0) && v0 > 0 ? v0 : 0
+  const g = Number.isFinite(gravity) && gravity > 0 ? gravity : 0
+  const t = Number.isFinite(age) && age > 0 ? age : 0
+  const vy = g * t
+  return Math.sqrt(launch * launch + vy * vy)
+}
+
+/**
+ * Volume-conserving relative sheet thickness `h(t) / h0 = Q / (h0 * v(t)) = v0 / v(t)` in `(0, 1]`.
+ * Equals `1` at the lip (`age = 0`) and decreases monotonically as gravity accelerates the sheet.
+ */
+export function ballisticSheetThickness(v0: number, gravity: number, age: number): number {
+  const launch = Number.isFinite(v0) && v0 > 1e-4 ? v0 : 1e-4
+  const speed = ballisticSheetSpeed(launch, gravity, age)
+  return speed > launch ? launch / speed : 1
+}
+
+/**
+ * Parabolic free-fall elevation `y(age) = lipY - age * (vDown + 0.5 * gravity * age)`.
+ */
+export function ballisticSheetHeight(lipY: number, gravity: number, age: number, vDown = 0): number {
+  const g = Number.isFinite(gravity) && gravity > 0 ? gravity : 0
+  const t = Number.isFinite(age) && age > 0 ? age : 0
+  const vd = Number.isFinite(vDown) && vDown > 0 ? vDown : 0
+  return lipY - t * (vd + 0.5 * g * t)
+}
+
+/**
+ * Carved weir lip-notch discharge weight in `[0, 1]` across normalized cross-stream coordinate `u`.
+ * Smoothly zeroes at both banks (`u = 0`, `u = 1`) and forms coherent jets across the lip width.
+ */
+export function lipNotchProfile(u: number, width = 6): number {
+  if (!Number.isFinite(u) || u <= 0 || u >= 1) return 0
+  const w = Number.isFinite(width) ? Math.max(2.5, Math.min(9.0, width * 0.85)) : 5.1
+  const edge = Math.min(u, 1 - u)
+  const bankT = Math.min(1, Math.max(0, edge / 0.16))
+  const bankMask = bankT * bankT * (3 - 2 * bankT)
+  const phase = u * w
+  const n1 = Math.sin(phase * Math.PI + 0.45) * 0.5 + 0.5
+  const n2 = Math.sin(phase * Math.PI * 2.13 + 1.7) * 0.5 + 0.5
+  return (n1 * 0.68 + n2 * 0.32) * bankMask
+}
+
+/**
+ * Volume-conserving horizontal width multiplier in `(0, 1]` for a falling curtain row.
+ * Stays at `1` at the lip (`t = 0`), contracts smoothly as the accelerating sheet thins under
+ * gravity, and stays strictly inside the bank-cleared launch width so rock flanks are never pierced.
+ */
+export function ballisticWidthFactor(v0: number, gravity: number, age: number, duration: number, tapered = false): number {
+  const t = duration > 1e-6 ? Math.min(1, Math.max(0, age / duration)) : 0
+  const thin = ballisticSheetThickness(v0, gravity, age)
+  const waist = tapered ? 0.28 : 0.22
+  const arch = Math.sin(Math.PI * Math.pow(t, 0.82))
+  return Math.max(0.55, Math.min(1, 1 - waist * (0.45 + 0.55 * (1 - thin)) * arch))
+}
+
 /** A horizontal launch under gravity, joining the lip to the receiving stream.
  * Reject shallow runs, impossible launch speeds and arcs that cut through a bank.
  * Terrain and liquid queries remain unchanged: this is a thin visual sheet above a cascade.
@@ -645,22 +706,24 @@ export function buildFallSheet(
   if (!Number.isFinite(run) || !Number.isFinite(drop) || !Number.isFinite(width) || !Number.isFinite(gravity) || !Number.isFinite(maxSpeed) ||
       run < .1 || drop < 2 || drop / run < .8 || width <= 0 || gravity <= 0) return null
   const duration = Math.sqrt(2 * drop / gravity)
-  if (run / duration > maxSpeed) return null
+  const launchSpeed = run / duration
+  if (launchSpeed > maxSpeed) return null
   const invRun = 1 / run
   const sx = -dz * invRun, sz = dx * invRun
   const segments = Math.min(96, Math.max(12, Math.ceil(Math.sqrt(run * run + drop * drop) * 2)))
   const positions = new Float32Array((segments + 1) * 6)
   const uvs = new Float32Array((segments + 1) * 4)
   const flight = new Float32Array((segments + 1) * 2)
+  const ballistics = new Float32Array((segments + 1) * 8)
   const indices = new Uint16Array(segments * 6)
   const invSegments = 1 / segments
-  const waist = tapered ? 0.25 : 0.2
-  let pOff = 0, uOff = 0, iOff = 0
+  let pOff = 0, uOff = 0, bOff = 0, iOff = 0
   for (let i = 0; i <= segments; i++) {
     const t = i * invSegments
-    const x = lip.x + dx * t, z = lip.z + dz * t, y = lip.y - drop * t * t
-    // A slight narrowing suggests acceleration without opening holes at either end.
-    const half = width * .5 * (1 - waist * Math.sin(Math.PI * t))
+    const vCoord = t * duration
+    const x = lip.x + dx * t, z = lip.z + dz * t, y = ballisticSheetHeight(lip.y, gravity, vCoord)
+    // Volume-conserving narrowing along the accelerating ballistic drop, strictly within the bank envelope.
+    const half = width * .5 * ballisticWidthFactor(launchSpeed, gravity, vCoord, duration, tapered)
     // A ridge inside the channel can clear both banks and still pierce the sheet.
     const intervals = Math.max(2, 2 * Math.ceil(half))
     const invIntervals = 2 / intervals
@@ -669,12 +732,14 @@ export function buildFallSheet(
       if (ground.heightAt(x + sx * offset, z + sz * offset) > y - .05) return null
     }
     flight[i * 2] = flight[i * 2 + 1] = t
-    const yOut = y + .04, vCoord = t * duration
+    const yOut = y + .04
     const sxh = sx * half, szh = sz * half
     positions[pOff++] = x - sxh; positions[pOff++] = yOut; positions[pOff++] = z - szh
     positions[pOff++] = x + sxh; positions[pOff++] = yOut; positions[pOff++] = z + szh
     uvs[uOff++] = 0; uvs[uOff++] = vCoord
     uvs[uOff++] = 1; uvs[uOff++] = vCoord
+    ballistics[bOff++] = launchSpeed; ballistics[bOff++] = gravity; ballistics[bOff++] = duration; ballistics[bOff++] = width
+    ballistics[bOff++] = launchSpeed; ballistics[bOff++] = gravity; ballistics[bOff++] = duration; ballistics[bOff++] = width
     if (i < segments) {
       const a = i * 2
       indices[iOff++] = a; indices[iOff++] = a + 2; indices[iOff++] = a + 1
@@ -686,22 +751,29 @@ export function buildFallSheet(
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
   geometry.setAttribute('flight', new THREE.BufferAttribute(flight, 1))
   geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
+  geometry.setAttribute('fallBallistics', new THREE.BufferAttribute(ballistics, 4))
   geometry.setIndex(new THREE.BufferAttribute(indices, 1))
   geometry.computeVertexNormals()
   return geometry
 }
 
-/** Procedural streaks move in flight-time coordinates, accelerating as the sheet falls. */
+/**
+ * Analytical ballistic waterfall sheet material (#1657 Stage A, zero added samplers).
+ * Models free-fall acceleration (`v(t) = sqrt(v0^2 + (g*t)^2)`), volume-conserving sheet thinning
+ * (`h(t)/h0 = v0 / v(t)`), carved weir lip notches, chevron sheet folding, and depth-sheared
+ * aerated breakup while preserving shared `leanFog = 'fx'` atmosphere parity.
+ */
 export function createFallMaterial(): THREE.MeshStandardNodeMaterial {
   const material = new THREE.MeshStandardNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, roughness: .3 })
   material.userData.leanFog = 'fx'
   const flight = attribute<'float'>('flight', 'float').toVarying('vFlight')
+  const rawBall = attribute<'vec4'>('fallBallistics', 'vec4').toVarying('vFallBallistics')
   const p = uv()
   const hermite = (x: THREE.Node<'float'>, e0: number, invSpan: number): THREE.Node<'float'> => smoothstep(e0, e0 + 1 / invSpan, x)
   const invHermite = (x: THREE.Node<'float'>, e1: number, invSpan: number): THREE.Node<'float'> =>
     float(1).sub(hermite(x, e1, invSpan))
   const rope = (n: THREE.Node<'float'>) => smoothstep(-0.18, 0.58, n)
-  // Pack linear travel coordinate and distance fade for the fine 17/m rope octave into one vertex varying.
+  // Pack flight-time advection coordinate and distance fade for the fine lace octave into one varying.
   const vFall = Fn(() => {
     const d2 = positionView.dot(positionView).toVar()
     const f = float(0).toVar()
@@ -709,25 +781,60 @@ export function createFallMaterial(): THREE.MeshStandardNodeMaterial {
       If(d2.lessThanEqual(6400), () => { f.assign(1) })
         .Else(() => { f.assign(invHermite(d2.sqrt(), 80, 1 / 70)) })
     })
-    return vec2(p.y.sub(time.mul(1.2)), f)
+    return vec2(p.y.sub(time.mul(1.18)), f)
   })().toVarying('vFall')
+  // Safe ballistic fallbacks when compiled on stub PlaneGeometry lacking fallBallistics.
+  const v0 = select(rawBall.x.greaterThan(0.05), rawBall.x, float(2.2))
+  const grav = select(rawBall.y.greaterThan(0.1), rawBall.y, float(9.81))
+  const sheetW = select(rawBall.w.greaterThan(0.2), rawBall.w, float(6.0))
+  const age = max(p.y, float(0))
+  const vy = grav.mul(age)
+  const speed = v0.mul(v0).add(vy.mul(vy)).sqrt().toVar()
+  const thin = clamp(v0.div(max(speed, float(0.25))), 0.12, 1.0).toVar()
+  const speedRatio = clamp(speed.div(max(v0, float(0.25))), 1.0, 8.0).toVar()
+  // Carved weir lip notches concentrate thicker glassy jets and leave lacy translucent veils between them.
+  const side = p.x.min(float(1).sub(p.x))
+  const bankMask = smoothstep(0.0, 0.16, side)
+  const notchFreq = clamp(sheetW.mul(0.85), 2.5, 9.0)
+  const notchPhase = p.x.mul(notchFreq)
+  const n1 = sin(notchPhase.mul(Math.PI).add(0.45)).mul(0.5).add(0.5)
+  const n2 = sin(notchPhase.mul(Math.PI * 2.13).add(1.7)).mul(0.5).add(0.5)
+  const notch = n1.mul(0.68).add(n2.mul(0.32)).mul(bankMask).toVar()
+  // Volume-conserving local sheet thickness and depth-sheared eddy breakup: thin inter-notch sheets
+  // shear into fine spray early, while thick notch jets advance slightly ahead in curved chevron folds.
+  const localThin = clamp(thin.mul(float(0.56).add(notch.mul(0.54))), 0.08, 1.0).toVar()
+  const shear = float(1).sub(localThin).mul(smoothstep(0.04, 0.72, flight)).toVar()
   const travel = vFall.x
-  const drift = fastNoise3(vec3(p.x.mul(5), travel.mul(2.3), time.mul(0.36))).toVar()
-  const air = smoothstep(0.06, 0.86, flight).toVar()
-  const across = p.x.add(drift.mul(0.045).mul(air))
-  const coarse = rope(fastNoise3(vec3(across.mul(9), travel.mul(1.5), time.mul(0.65))))
+  const foldedTravel = travel.sub(notch.mul(0.28).mul(smoothstep(0.05, 0.65, flight)))
+  const drift = fastNoise3(vec3(p.x.mul(5.2).add(notch.mul(0.3)), foldedTravel.mul(2.15), time.mul(0.38))).toVar()
+  const air = smoothstep(0.05, 0.84, flight).toVar()
+  const across = p.x.add(drift.mul(0.055).mul(shear.add(0.16)))
+  const coarseFreq = clamp(sheetW.mul(1.3), 6.5, 16.0)
+  const coarse = rope(fastNoise3(vec3(across.mul(coarseFreq), foldedTravel.mul(1.45).add(speedRatio.mul(0.14)), time.mul(0.62))))
   const fine = Fn(() => {
     const out = float(0).toVar()
     If(vFall.y.greaterThan(0.001), () => {
-      out.assign(rope(fastNoise3(vec3(across.mul(34), p.y.sub(time).mul(9), time.mul(0.5)))).mul(vFall.y))
+      const fineFreq = clamp(sheetW.mul(4.4), 22.0, 44.0)
+      out.assign(rope(fastNoise3(vec3(across.mul(fineFreq), p.y.sub(time.mul(1.04)).mul(8.6), time.mul(0.52)))).mul(vFall.y))
     })
     return out
   })().toVar()
-  const side = p.x.min(float(1).sub(p.x))
-  const taper = smoothstep(0, 0.14, flight).mul(invHermite(flight, 0.81, 1 / 0.19))
-  const edge = smoothstep(0.01, 0.3, side.mul(drift.mul(0.6).add(fine.mul(0.28)).add(1))).mul(taper)
-  const foam = coarse.mul(0.64).add(fine.mul(0.52)).add(air.mul(0.24)).mul(air).min(1)
-  material.colorNode = mix(materialColor.rgb.mul(vec3(.16, .45, .49)), vec3(.9, .97, 1), foam)
-  material.opacityNode = edge.mul(foam.mul(.55).add(.3))
+  const lipGlassy = smoothstep(0.0, 0.08, flight).mul(invHermite(flight, 0.08, 1 / 0.24)).mul(localThin)
+  const plungeSurge = smoothstep(0.72, 0.98, flight)
+  const jetWeight = notch.mul(0.36).add(0.64)
+  const taper = smoothstep(0, 0.11, flight).mul(invHermite(flight, 0.83, 1 / 0.17))
+  const edge = smoothstep(0.01, 0.25, side.mul(drift.mul(0.56).add(fine.mul(0.28)).add(notch.mul(0.36)).add(0.84))).mul(taper)
+  const foam = clamp(
+    coarse.mul(0.56).add(fine.mul(0.48)).add(shear.mul(0.30)).add(plungeSurge.mul(0.34))
+      .mul(air.mul(0.82).add(0.18)).mul(jetWeight),
+    0, 1,
+  ).toVar()
+  const foldShade = clamp(notch.mul(0.30).add(coarse.mul(0.22)).add(lipGlassy.mul(0.34)), 0, 1)
+  const deepAqua = materialColor.rgb.mul(vec3(.12, .38, .45))
+  const crestAqua = materialColor.rgb.mul(vec3(.24, .60, .66))
+  material.colorNode = mix(mix(deepAqua, crestAqua, foldShade), vec3(.92, .98, 1), foam)
+  material.roughnessNode = mix(float(0.16), float(0.68), foam)
+  const sheetDensity = clamp(localThin.mul(0.32).add(foam.mul(0.64)).add(lipGlassy.mul(0.20)), 0, 0.96)
+  material.opacityNode = edge.mul(sheetDensity)
   return material
 }
