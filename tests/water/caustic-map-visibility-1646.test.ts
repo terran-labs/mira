@@ -21,8 +21,8 @@ import { pinnedParams, readFlashSwitches } from '../../src/core/flashSwitches'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import { Underwater, waterCaustics, waterUnderwater } from '../../src/world/water/underwater'
 import {
-  CAUSTIC_FRUSTUM_BASE_PAD_RAD, CAUSTIC_VISIBILITY_HOLD_S, CAUSTIC_VISIBILITY_REACH,
-  WetBedGrid, causticBedVisible, waterCausticMap, type CausticBedVisibilityInput,
+  CAUSTIC_FRUSTUM_BASE_PAD_RAD, CAUSTIC_MAX_COLD_CELLS_PER_FRAME, CAUSTIC_VISIBILITY_HOLD_S, CAUSTIC_VISIBILITY_REACH,
+  WetBedGrid, causticBedVisibilityState, causticBedVisible, waterCausticMap, type CausticBedVisibilityInput,
 } from '../../src/world/water/causticMap'
 import { CAUSTIC_NO_LEVEL } from '../../src/world/water/waterEffectsMath'
 import { resetDrawnSea } from '../../src/world/water/drawnSurface'
@@ -132,7 +132,7 @@ describe('#1646 causticBedVisible pure frustum visibility and WetBedGrid', () =>
   it('never misses narrow 4 m creeks or Mire 5.55 m shallow lanes while moving smoothly', () => {
     const cam = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 2000)
     const grid = new WetBedGrid()
-    grid.sync(2048, 0, 1, false)
+    grid.sync(2048, 0, 1)
     // Narrow 4.0 m creek running along x = 16 (right on a coarse 16 m cell boundary!) from z = -160 to z = -20.
     const narrowCreek = (x: number, z: number) => (Math.abs(x - 16) < 2.0 && z <= -20 && z >= -160 ? -1.5 : 8.0)
 
@@ -154,7 +154,7 @@ describe('#1646 causticBedVisible pure frustum visibility and WetBedGrid', () =>
 
     // Mire-style 5.55 m shallow lane running diagonally at 37 deg, 75 m ahead.
     const mireGrid = new WetBedGrid()
-    mireGrid.sync(2048, 0, 1, false)
+    mireGrid.sync(2048, 0, 1)
     const ca = Math.cos(0.65), sa = Math.sin(0.65)
     const mireLane = (x: number, z: number) => {
       const along = x * ca + (z + 75) * sa
@@ -163,27 +163,34 @@ describe('#1646 causticBedVisible pure frustum visibility and WetBedGrid', () =>
     }
     cam.position.set(0, 8, 0)
     cam.lookAt(0, 0, -75)
-    expect(causticBedVisible({
-      ...cameraBasis(cam),
-      underwater: false,
-      bedSeaLevel: 0,
-      disc: null,
-      riverSegs: [],
-      heightAt: mireLane,
-      wetGrid: mireGrid,
-      wrapSize: 2048,
-    })).toBe(true)
+    // Warm up through cold budget; every frame stays true (unknown then wet) and ends confirmed wet.
+    let state: string = 'dry'
+    for (let f = 0; f < 40; f++) {
+      state = causticBedVisibilityState({
+        ...cameraBasis(cam),
+        underwater: false,
+        bedSeaLevel: 0,
+        disc: null,
+        riverSegs: [],
+        heightAt: mireLane,
+        wetGrid: mireGrid,
+        wrapSize: 2048,
+      })
+      expect(state).not.toBe('dry')
+      if (state === 'wet') break
+    }
+    expect(state).toBe('wet')
   })
 
-  it('caches dry cells with zero re-evaluations on steady frames and invalidates on version change', () => {
+  it('bounds cold cell evals to <= 8/frame on a 180-deg dry turn, turns dry once known, and invalidates on version change', () => {
     const cam = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 2000)
     const grid = new WetBedGrid()
-    grid.sync(2048, 0, 1, false)
+    grid.sync(2048, 0, 1)
     let pondDug = false
     const terrainFn = (x: number, z: number) => (pondDug && Math.hypot(x, z + 45) < 3.5 ? -2.0 : 12.0)
 
     cam.position.set(0, 18, 0)
-    cam.lookAt(0, 14, -100)
+    cam.rotation.order = 'YXZ'
     const baseInput = () => ({
       ...cameraBasis(cam),
       underwater: false,
@@ -195,19 +202,44 @@ describe('#1646 causticBedVisible pure frustum visibility and WetBedGrid', () =>
       wrapSize: 2048,
     })
 
-    // Cold frame evaluates visible cells once and returns false.
-    expect(causticBedVisible(baseInput())).toBe(false)
-    const evalsAfterCold = grid.evals
-    expect(evalsAfterCold).toBeGreaterThan(0)
+    // Cold 180-deg turn on dry terrain: never exceeds CAUSTIC_MAX_COLD_CELLS_PER_FRAME (8) per frame.
+    let maxPerFrame = 0
+    for (let step = 0; step < 30; step++) {
+      cam.rotation.set(0, (step / 29) * Math.PI, 0)
+      const prev = grid.evals
+      causticBedVisibilityState(baseInput())
+      const delta = grid.evals - prev
+      if (delta > maxPerFrame) maxPerFrame = delta
+    }
+    expect(CAUSTIC_MAX_COLD_CELLS_PER_FRAME).toBeLessThanOrEqual(8)
+    expect(maxPerFrame).toBeLessThanOrEqual(CAUSTIC_MAX_COLD_CELLS_PER_FRAME)
+    expect(maxPerFrame).toBeGreaterThan(0)
+
+    // Hold heading looking -Z until every visible cell is warm, then confirm dry with 0 further evals.
+    cam.rotation.set(0, 0, 0)
+    let finalState = causticBedVisibilityState(baseInput())
+    for (let f = 0; f < 60 && finalState === 'unknown'; f++) {
+      const prev = grid.evals
+      finalState = causticBedVisibilityState(baseInput())
+      expect(grid.evals - prev).toBeLessThanOrEqual(CAUSTIC_MAX_COLD_CELLS_PER_FRAME)
+    }
+    expect(finalState).toBe('dry')
+    const evalsAfterWarm = grid.evals
 
     // Subsequent steady frames perform zero new cell evaluations.
-    for (let i = 0; i < 10; i++) expect(causticBedVisible(baseInput())).toBe(false)
-    expect(grid.evals).toBe(evalsAfterCold)
+    for (let i = 0; i < 10; i++) expect(causticBedVisibilityState(baseInput())).toBe('dry')
+    expect(grid.evals).toBe(evalsAfterWarm)
 
-    // Build Mode digs a pond and increments terrain version -> grid invalidates and sees water immediately.
+    // Build Mode digs a pond and increments terrain version -> grid invalidates and draws safely (unknown/wet -> wet).
     pondDug = true
-    grid.sync(2048, 0, 2, false)
-    expect(causticBedVisible(baseInput())).toBe(true)
+    grid.sync(2048, 0, 2)
+    let sawWet = false
+    for (let f = 0; f < 40; f++) {
+      const s = causticBedVisibilityState(baseInput())
+      expect(s).not.toBe('dry')
+      if (s === 'wet') { sawWet = true; break }
+    }
+    expect(sawWet).toBe(true)
   })
 
   it('widens visibility margin dynamically during fast camera turns before water enters the frame', () => {
@@ -331,25 +363,39 @@ describe('#1646 Underwater integration, 2 s hold, Build Mode edits, and zero rec
       expect(underwater.causticMapDraws).toBe(drawsAfterWarmup)
       expect(underwater.causticMapActive).toBe(false)
 
-      // 2. Dry inland view looking away from sea (jump > 8 m clears hold): 0 draws.
+      // 2. Dry inland view looking away from sea (jump > 8 m clears hold):
+      // Unknown cells warm safely within the 8 cells/frame budget WITHOUT arming the 2.0 s hold, then drop immediately to OFF.
       camera.position.set(0, 16, -20)
       camera.lookAt(0, 16, -120)
       camera.updateMatrixWorld()
-      for (let i = 0; i < 5; i++) underwater.update(1 / 60)
-      expect(underwater.causticMapDraws).toBe(drawsAfterWarmup)
+      for (let i = 0; i < 35; i++) {
+        const prevEvals = underwater.causticWetGrid.evals
+        underwater.update(1 / 60)
+        expect(underwater.causticWetGrid.evals - prevEvals).toBeLessThanOrEqual(CAUSTIC_MAX_COLD_CELLS_PER_FRAME)
+        expect(underwater.causticHoldRemaining).toBe(0)
+        if (!underwater.causticMapActive) break
+      }
       expect(underwater.causticMapActive).toBe(false)
+      expect(underwater.causticHoldRemaining).toBe(0)
+      const drawsOnceDry = underwater.causticMapDraws
+      for (let i = 0; i < 5; i++) underwater.update(1 / 60)
+      expect(underwater.causticMapDraws).toBe(drawsOnceDry)
 
-      // 2b. Build Mode digs a pond ahead in previously cached dry terrain -> onRegenerate clears cache -> draws immediately.
+      // 2b. Build Mode digs a pond ahead in previously cached dry terrain -> onRegenerate clears cache -> draws immediately and confirms wet.
       pondDug = true
       version++
       hooks.regen?.()
-      underwater.update(1 / 60)
-      expect(underwater.causticMapActive).toBe(true)
+      for (let i = 0; i < 35; i++) {
+        underwater.update(1 / 60)
+        expect(underwater.causticMapActive).toBe(true)
+        if (underwater.causticHoldRemaining > 0) break
+      }
+      expect(underwater.causticHoldRemaining).toBe(CAUSTIC_VISIBILITY_HOLD_S)
       pondDug = false
       version++
       hooks.regen?.()
 
-      // 3. Hysteresis hold: after pond disappears without a jump, bedLit stays active for ~2.0 s, then turns off.
+      // 3. Hysteresis hold: after pond disappears without a jump, bedLit stays active for ~2.0 s (unknown warmup does NOT refresh hold), then turns off.
       for (let i = 0; i < 90; i++) underwater.update(1 / 60) // 1.5 s < 2.0 s
       expect(underwater.causticMapActive).toBe(true)
       expect(underwater.causticHoldRemaining).toBeGreaterThan(0.3)
@@ -419,7 +465,7 @@ describe('#1646 Underwater integration, 2 s hold, Build Mode edits, and zero rec
     }
   })
 
-  it('keeps raised Alpine lakes active from 140 m down to 0 m with zero switches and drops after 2 s looking away', () => {
+  it('keeps raised Alpine lakes active within the 45 m disc activation range and skips dry landlocked terrain verbatim', () => {
     const { scene, camera, renderer } = setupSceneAndRenderer()
     const pool = { x: 0, z: -20, radius: 14, surface: 95 }
     const settings = { ...defaultTerrainSettings(), landlocked: true, look: 3, kind: 1, dry: 0 }
@@ -443,8 +489,15 @@ describe('#1646 Underwater integration, 2 s hold, Build Mode edits, and zero rec
 
     const underwater = new Underwater({ scene, camera, renderer } as unknown as Game, terrain)
     try {
-      // Approach the raised lake continuously from z = 120 (140 m away) down to z = 0 (20 m away): 0 switches!
-      for (let z = 120; z >= 0; z -= 4) {
+      // Far outside the 45 m disc range on a dry landlocked world: hasWaterCaustics stays false (matching 57cab498f verbatim).
+      camera.position.set(0, 102, 120)
+      camera.lookAt(0, 95, -20)
+      camera.updateMatrixWorld()
+      underwater.update(1 / 60)
+      expect(underwater.causticMapActive).toBe(false)
+
+      // Approach the raised lake continuously inside the 45 m disc activation radius (z = 36 down to 0): 0 switches!
+      for (let z = 36; z >= 0; z -= 4) {
         camera.position.set(0, 102, z)
         camera.lookAt(0, 95, -20)
         camera.updateMatrixWorld()
