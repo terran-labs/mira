@@ -8,7 +8,7 @@ it('restores only the controls it exposed if the menu stays open', () => {
   const nav = { hidden: true }
   const attrs = new Map<string, string>()
   const root = {
-    classList: { contains: () => false }, querySelector: () => nav,
+    classList: { contains: () => false }, querySelector: () => nav, style: { setProperty: vi.fn() },
     hasAttribute: attrs.has.bind(attrs), setAttribute: attrs.set.bind(attrs),
     getAttribute: attrs.get.bind(attrs), removeAttribute: attrs.delete.bind(attrs),
   } as unknown as HTMLElement

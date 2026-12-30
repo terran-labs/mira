@@ -242,6 +242,8 @@ export interface System {
   finishCovered?(turn: () => Promise<void>): Promise<void>
   warmEntryFleet?(warm: CoveredWarm): Promise<void>
   warmCovered?(warm: CoveredWarm): Promise<void>
+  /** Join a concurrent build after independent scenery and fleet discovery, before closing the batch. */
+  warmAfterScenery?(warm: CoveredWarm): Promise<void>
   /** This session retains the real vehicle or equipment that this system prepares. */
   readonly warmInLobby?: boolean
   /** One visible piece of the ground, whose shader is the longest of an entry. It is asked for before everything else (#1477). */
@@ -288,6 +290,8 @@ export interface System {
   queueLateShaders?(warm: (meshes: THREE.Mesh[], ready?: () => void, reach?: (eye: THREE.Vector3, mesh: THREE.Mesh) => number) => () => void): void
   /** Gear that somebody could use near the player now. Its shaders belong to what an entry waits for (#1477). */
   nearGear?(): Iterable<GearPiece>
+  /** Vehicle materials visible on approach even before their models join the scene. */
+  entryVehicleParts?(): readonly string[]
   /** Things that stand together and can be prepared after the landing when nobody sees them from there (#1477). */
   farGroups?(): Iterable<FarGroup>
   /** A saved landing still to come after graphics preparation if no room answered. */
@@ -1236,9 +1240,13 @@ export class Game {
   /** Whether nobody can see this shader's wearer at the landing, by who and what is there now. */
   private lateByName(): (material: string | undefined) => boolean {
     const seen = this.vehiclesSeen(), near = new Set<GearPiece>()
-    for (const system of this.systems) for (const piece of system.nearGear?.() ?? []) near.add(piece)
+    const required = new Set<string>()
+    for (const system of this.systems) {
+      for (const piece of system.nearGear?.() ?? []) near.add(piece)
+      for (const part of system.entryVehicleParts?.() ?? []) required.add(part)
+    }
     gearAtWork(this.scene, near)
-    return material => isLateVehiclePart(material, seen) || isLateGear(material, near)
+    return material => isLateVehiclePart(material, seen, required) || isLateGear(material, near)
   }
   /** Leave the shaders of far things nobody sees from this landing for the end of the entry's list, the nearest first. Returns whose they are. */
   private leaveFar(): Set<THREE.Object3D> {
@@ -2592,6 +2600,14 @@ export class Game {
       signal.addEventListener('abort', abort, { once: true })
       work.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort))
     })
+    const warmAfterScenery = async () => {
+      for (const system of [...this.systems]) {
+        if (!system.warmAfterScenery) continue
+        check()
+        await system.warmAfterScenery({ draw: (kind, root) => draw(kind, 'all', root), yieldFrame, wait })
+        check()
+      }
+    }
     // Track poses staged during near-fleet discovery so the distant-fleet sweep skips duplicates
     // even when both sweeps overlap into one WebGPU async batch.
     const directNear = new Set<string>()
@@ -2786,8 +2802,14 @@ export class Game {
         await this.askLateShaders(batch, async () => { await nextFrame(); check() }, far)
         phaseAt = markPhase('late shaders', phaseAt)
       }
-      progress?.('Compiling graphics pipelines')
-      const [batchOk] = await Promise.all([wait(batch.ready()), runCpuWarm(true)])
+      // CPU preparation can run while the last sites finish. Keep the batch open
+      // for their real materials, including when they missed the first sweep.
+      const closeBatch = async () => {
+        if (this.systems.some(system => system.warmAfterScenery)) await warmAfterScenery()
+        progress?.('Compiling graphics pipelines')
+        return wait(batch!.ready())
+      }
+      const [batchOk] = await Promise.all([closeBatch(), runCpuWarm(true)])
       if (!batchOk) recordEntryWarmIssue('Pipeline compilation failed')
       recordEntryStep('pipeline wait')
       check()
@@ -2804,7 +2826,10 @@ export class Game {
       if (batch.needsConfirmation) await warmCurrentWorld()
       recordEntryStep('world confirmation')
       phaseAt = markPhase('world', phaseAt, true)
-      if (batch.needsConfirmation) await warmAlternates()
+      if (batch.needsConfirmation) {
+        await warmAlternates()
+        await warmAfterScenery()
+      }
       phaseAt = markPhase('alternates', phaseAt)
     } else {
       // Ensure world liquid media (`scene.fogNode`) and sky reflections (`scene.environment`)
@@ -2821,6 +2846,7 @@ export class Game {
       await warmFleet(false)
       phaseAt = markPhase('fleetFar', phaseAt)
       await runSweep(warmAlternates)
+      await warmAfterScenery()
       phaseAt = markPhase('alternates', phaseAt)
     }
     if (!cpuWarmDone) await runCpuWarm(false)

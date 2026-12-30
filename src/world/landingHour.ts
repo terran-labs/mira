@@ -37,7 +37,11 @@ export class LandingHour {
   private answered = false
 
   /** `opens`: the visitor hosts the room or plays alone, with nobody else there. */
-  constructor(private readonly terrain: Pick<Terrain, 'materializationPoint' | 'spawnPoint' | 'wrapSize' | 'size' | 'ready'>, private readonly opens: () => boolean) {}
+  constructor(
+    private readonly terrain: Pick<Terrain, 'canyonStart' | 'materializationPoint' | 'spawnPoint' | 'wrapSize' | 'size' | 'ready'>,
+    private readonly opens: () => boolean,
+    private readonly useCanyonStart: () => boolean = () => false,
+  ) {}
 
   /** Before the room is asked, so that it takes the hour with the world. An hour somebody chose is left alone. */
   begin(): void {
@@ -72,7 +76,9 @@ export class LandingHour {
 
   private set(source: 'preset' | 'local'): boolean {
     if (this.wanted === undefined) return false
-    const { x } = (this.terrain.materializationPoint?.() ?? this.terrain.spawnPoint(0)).position, size = this.terrain.wrapSize ?? this.terrain.size
+    const canyon = this.useCanyonStart() ? this.terrain.canyonStart?.() : undefined
+    const { x } = (canyon ?? this.terrain.materializationPoint?.() ?? this.terrain.spawnPoint(0)).position
+    const size = this.terrain.wrapSize ?? this.terrain.size
     const off = (hourWhere(x, size) - this.wanted + 36) % 24 - 12
     if (Math.abs(off) < CLOSE) return false
     // Two decimals: a link to this world names the hour, and is short enough for its QR code.

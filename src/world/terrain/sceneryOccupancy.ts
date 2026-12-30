@@ -99,8 +99,8 @@ export class SceneryOccupancy<T extends Footprint = Footprint> {
   /** The world whose granite shelves keep scenery out (#820), set from the terrain at construction. */
   private shelfWorld: ShelfMaskWorld | undefined
 
-  overlaps(x: number, z: number, radius: number, clearance = 0): boolean {
-    const roadDist = this.terrainRoadDist
+  overlaps(x: number, z: number, radius: number, clearance = 0, avoidRoads = true): boolean {
+    const roadDist = avoidRoads && this.terrainRoadDist
     if (roadDist) {
       const half = this.terrainHalf
       const size = this.terrainSize

@@ -9,9 +9,15 @@ import { Room, type Peer } from '../../server/room'
 import { params } from '../../shared/params'
 import { PROTOCOL_VERSION, type ServerMessage } from '../../shared/protocol'
 import { applyRoomWorld } from '../../src/net/params'
+import { freshLanding } from '../../src/core/entryWorld'
+import { settingsForRecipe } from '../../src/world/planetMap'
+import { generateTerrain } from '../../src/world/terrain/generate'
+import { riftLanding } from '../../src/world/terrain/riftLanding'
+import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
+import { materializationPointOf } from '../../src/world/terrain/spawn'
 import { LandingHour, linkNamesHour, openingHour } from '../../src/world/landingHour'
 import { applyPlanet, applyWorldLink, encodeWorld, freshAlpineSettings } from '../../src/world/planets'
-import { lobbyOrbitPlanets } from '../../src/world/planetRecipes'
+import { lobbyOrbitPlanets, planetById } from '../../src/world/planetRecipes'
 import { bindDayClock, setDayClock } from '../../src/world/sky/dayCycle'
 import { hourWhere } from '../../src/world/sky/hourWhere'
 import { knownParams } from './known-params'
@@ -22,11 +28,12 @@ beforeEach(() => { before = params.snapshot(); now = START; setDayClock(() => no
 afterEach(() => { stop?.(); params.applySnapshot(before, 'preset'); setDayClock(() => Date.now() / 1000) })
 
 /** A visit whose world lands at x. `ready` false: its ground is still being made. */
-function visit(x: number, alone = true) {
+function visit(x: number, alone = true, canyon?: { x: number; fresh: boolean }, size = SIZE) {
   const ground = { x, ready: true }, state = { alone }
-  const terrain = { size: SIZE, wrapSize: SIZE, get ready() { return ground.ready }, spawnPoint: () => { throw Error('the pad is known') },
-    materializationPoint: () => ({ position: { x: ground.x, y: 0, z: 0 }, heading: 0 }) }
-  return { ground, state, hour: new LandingHour(terrain as never, () => state.alone) }
+  const terrain = { size, wrapSize: size, get ready() { return ground.ready }, spawnPoint: () => { throw Error('the pad is known') },
+    materializationPoint: () => ({ position: { x: ground.x, y: 0, z: 0 }, heading: 0 }),
+    canyonStart: () => canyon && { position: { x: canyon.x, y: 0, z: 0 }, heading: 0, beside: [] } }
+  return { ground, state, hour: new LandingHour(terrain as never, () => state.alone, () => canyon?.fresh ?? false) }
 }
 const apart = (a: number, b: number) => Math.abs((a - b + 36) % 24 - 12)
 const local = (x: number) => hourWhere(x, SIZE, now)
@@ -41,6 +48,27 @@ function told(room: Room): Record<string, unknown> {
 }
 
 describe('the opening hour of a new world', () => {
+  it.each([102488, 373048, 558900, 836017, 98131, 5])('opens Rift %i at the canyon for a tap and at the pad for a world link', seed => {
+    const recipe = planetById('ares')!
+    const data = generateTerrain(seed, settingsForRecipe(recipe))
+    sealSeam(data)
+    const pad = materializationPointOf(new HeightSampler(data))
+    const canyon = riftLanding(data, Number(recipe.values['world.lavaAltitude']))!
+    for (const query of ['', 'world=ares.' + seed]) {
+      applyPlanet('ares', seed, { source: 'preset' })
+      const fresh = freshLanding(new URLSearchParams(query), false)
+      const { hour, ground } = visit(pad.x, true, { x: canyon.x, fresh }, data.size)
+      ground.ready = seed !== 373048
+      hour.begin()
+      hour.welcomed()
+      ground.ready = true
+      hour.grounded()
+      now += 15
+      hour.lift()
+      expect(apart(hourWhere(query ? pad.x : canyon.x, data.size, now), 15.5)).toBeLessThan(0.05)
+    }
+  })
+
   it.each(lobbyOrbitPlanets().map(p => p.id))('is the one %s was designed for, wherever its landing lies', id => {
     for (const x of [-1000, -400, 0, 350, 900]) {
       applyPlanet(id, 77, { source: 'preset', fresh: id === 'alpine' })
@@ -76,7 +104,7 @@ describe('the opening hour of a new world', () => {
 })
 
 describe('two visitors in one room', () => {
-  it.each(['ice', 'alpine', 'swamp'])('see one sky over %s, by the clock of the room', async id => {
+  it.each(['ice', 'alpine', 'swamp', 'ares'])('see one sky over %s, by the clock of the room', async id => {
     const enter = () => applyPlanet(id, 77, { source: 'preset', fresh: id === 'alpine' })
     enter()
     const wanted = openingHour(), room = new Room('ridge-friends', { now: () => now * 1000 }), first = visit(800)
@@ -90,7 +118,7 @@ describe('two visitors in one room', () => {
     now += 60
     const opened = { sky: local(800), room: room.snapshot().params }
     enter()
-    const second = visit(800, false)
+    const second = visit(800, false, id === 'ares' ? { x: -350, fresh: true } : undefined)
     second.hour.begin()
     now += 0.2
     applyRoomWorld(told(room))

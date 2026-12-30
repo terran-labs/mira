@@ -37,7 +37,7 @@ import { daylightWhere, hourWhere } from '../../sky/hourWhere'
 import { createYetiSpeechCue, yetiSpeechAt, type YetiSpeechCue } from '../../yetiCamp/language/timing'
 import { createSingingPose } from '../../yetiCamp/life/singing'
 import { freezeMatrix } from '../../staticMatrix'
-import { skyAccessLight } from '../../terrain/caves/skyAccessNodes'
+import { footShade } from '../../footShade'
 import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 import { isGlacialWorld } from '../../terrain/glacialFlora/glacialPlacement'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
@@ -252,9 +252,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
   const poses = randomStream(seed ^ 0x1012b)
   const shade = shadeGeometry()
   const haunches = groundDisc(r => .43 * (1 - r * r) ** 2)
-  const shadeMaterial = keepsake('shade', () => scenery(new THREE.MeshBasicNodeMaterial({
-    vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
-  }), mobile))
+  const shadeMaterial = keepsake('shade', () => footShade(mobile))
   const homes = [plans.yeti, ...plans.bears].map(home => home ? { x: home.x, z: home.z, radius: home.spec.home.radius } : undefined)
   const cavern = findYetiHomeCavern(data)
   const cavePlan = gathering && planCaveVillagers(cavern)
@@ -788,8 +786,6 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
       celebrationWardrobe.sync(keystoneCelebrationFor('glacial-yeti'))
       return
     }
-    // The shade's blue is painted, not lit. As bright as by day it would glow on the night's snow.
-    shadeMaterial.color.setScalar(1 - .95 * skyAccessLight.night)
     let people = worldPeople()
     if (!people.length) {
       if (!frozen || !selfReady) { self.x = eye.x; self.y = eye.y; self.z = eye.z; selfReady = true }

@@ -128,6 +128,9 @@ export class Murmur {
     g.setAttribute('murmurArrow', new THREE.InstancedBufferAttribute(new Float32Array(MURMUR_CAPACITY * 3), 3))
     g.instanceCount = 0
     this.mesh = new THREE.Mesh(g, this.material())
+    // Seed before the covered draw uploads the buffers. Direct links can stay
+    // paused until play, so waiting for update uploaded 440,000 bytes twice.
+    this.reseed(hooks.home().seed)
     this.mesh.name = 'murmur'
     // For captures and diagnosis: what the flock is doing, read from the scene.
     this.mesh.userData.frame = this.frame
