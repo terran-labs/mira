@@ -13,7 +13,7 @@
  *  - Attenuates ripples cleanly by pixel footprint (`1 - smoothstep(0.42, 1.36, footprint)`) so
  *    distant dunes stay calm and never shimmer or moire.
  */
-import { Fn, If, dot, float, max, mix, pow, renderGroup, sin, smoothstep, uniform, vec3, vec4 } from 'three/tsl'
+import { Fn, If, cos, dot, float, max, mix, renderGroup, sin, smoothstep, uniform, vec3, vec4 } from 'three/tsl'
 import { flashSwitches } from '../../core/flashSwitches'
 import type { GroundNode } from './material'
 
@@ -28,9 +28,9 @@ export const DESERT_CROSS: readonly [number, number] = [-0.5736, 0.8192]
 export const DESERT_RIPPLE_FREQ = 2.65
 export const DESERT_WAVE_FREQ = 0.74
 
-/** Normal-height amplitudes (metres) before `uRelief` (0.2 default) scaling. */
-export const DESERT_RIPPLE_AMP = 0.044
-export const DESERT_WAVE_AMP = 0.078
+/** Analytical peak normal slopes (`dh/d(along)`) for fine ripples and broader dune waves. */
+export const DESERT_RIPPLE_SLOPE = 0.62
+export const DESERT_WAVE_SLOPE = 0.36
 
 /** Exact #1430 pixel-footprint Nyquist fade band (cycles per pixel): 1 below 0.42, 0 past 1.36. */
 export const RIPPLE_FOOTPRINT_LO = 0.42
@@ -83,9 +83,21 @@ export function aeolianRippleConfidence(worldFoot: number, frequency = DESERT_RI
  */
 export function aeolianWaveCrest(phase: number): number {
   if (!Number.isFinite(phase)) return 0.5
-  const skewed = Math.sin(phase + 0.36 * Math.sin(phase))
+  const skewed = Math.sin(phase - 0.36 * Math.sin(phase))
   const u = clamp01(skewed * 0.5 + 0.5)
-  return Math.pow(u, 1.45)
+  return u * Math.sqrt(u)
+}
+
+/**
+ * Exact analytical phase derivative `d(crest)/d(phase)` of `aeolianWaveCrest(phase)`:
+ * gentle positive slope on the windward climb (~+0.34), steeper negative slip-face on
+ * the leeward side (~-0.63).
+ */
+export function aeolianWaveSlope(phase: number): number {
+  if (!Number.isFinite(phase)) return 0
+  const inner = phase - 0.36 * Math.sin(phase)
+  const u = clamp01(Math.sin(inner) * 0.5 + 0.5)
+  return 0.75 * Math.sqrt(u) * Math.cos(inner) * (1 - 0.36 * Math.cos(phase))
 }
 
 /**
@@ -130,14 +142,21 @@ export interface AeolianSandInputs {
   richRipples: boolean
 }
 
-const aeolianCrestNode = (phase: GroundNode): GroundNode => {
-  const skewed = sin(phase.add(sin(phase).mul(0.36)))
-  return pow(skewed.mul(0.5).add(0.5).clamp(0, 1), float(1.45))
+const aeolianWaveSample = (phase: GroundNode): { crest: GroundNode; slope: GroundNode } => {
+  const sp = sin(phase)
+  const cp = cos(phase)
+  const inner = phase.sub(sp.mul(0.36))
+  const u = sin(inner).mul(0.5).add(0.5).clamp(0, 1)
+  const su = u.sqrt()
+  return {
+    crest: u.mul(su),
+    slope: su.mul(0.75).mul(cos(inner)).mul(float(1).sub(cp.mul(0.36))),
+  }
 }
 
 /**
  * Compute Desert analytical aeolian sand signal once per fragment (`vec4`):
- *  - `x`: footprint-filtered asymmetric aeolian ripple height perturbation (m)
+ *  - `x`: footprint-filtered analytical aeolian ripple slope `dh/d(along)` along `DESERT_WIND`
  *  - `y`: signed crest/trough albedo contrast (`-0.5..0.5`)
  *  - `z`: wind exposure (`0` sheltered matte powder trough .. `1` wind-scoured ripple crest)
  *  - `w`: dry off-road loose sand mask (`0..1`), `0` when `?sandCraft=0`
@@ -156,7 +175,7 @@ export function makeAeolianSandSignal(inp: AeolianSandInputs): GroundNode {
         const ridgeBias = inp.bakedCavity.negate().mul(0.55)
         const scourNoise = inp.big.mul(0.18).add(inp.mid.mul(0.12))
         const exposure = smoothstep(-0.32, 0.42, windFace.mul(0.85).add(ridgeBias).add(scourNoise)).toVar()
-        const rippleH = float(0).toVar()
+        const rippleSlope = float(0).toVar()
         const crestTone = float(0).toVar()
         const dCam = inp.camDist.toVar()
         If(dCam.lessThan(DESERT_WAVE_FADE_END), () => {
@@ -171,10 +190,10 @@ export function makeAeolianSandSignal(inp: AeolianSandInputs): GroundNode {
             .mul(float(1).sub(smoothstep(DESERT_WAVE_FADE_START, DESERT_WAVE_FADE_END, dCam))).toVar()
           If(waveConf.greaterThan(0.002), () => {
             const waveBif = sin(across.mul(0.16).add(inp.big.mul(2.4))).mul(1.55)
-            const waveC = aeolianCrestNode(along.mul(Math.PI * 2 * DESERT_WAVE_FREQ).add(warp.mul(4.8)).add(waveBif))
-            const signedW = waveC.sub(0.5).mul(waveConf).mul(scourScale)
-            rippleH.addAssign(signedW.mul(DESERT_WAVE_AMP))
-            crestTone.addAssign(signedW.mul(0.55))
+            const wave = aeolianWaveSample(along.mul(Math.PI * 2 * DESERT_WAVE_FREQ).add(warp.mul(4.8)).add(waveBif))
+            const weightW = waveConf.mul(scourScale)
+            rippleSlope.addAssign(wave.slope.mul(DESERT_WAVE_SLOPE).mul(weightW))
+            crestTone.addAssign(wave.crest.sub(0.42).mul(weightW).mul(0.65))
           })
 
           // Fine close-up aeolian sand ripples (~0.38 m spacing), bifurcating cross-wind.
@@ -186,15 +205,15 @@ export function makeAeolianSandSignal(inp: AeolianSandInputs): GroundNode {
               If(fineConf.greaterThan(0.002), () => {
                 const fineBif = sin(across.mul(0.42).add(inp.mid.mul(3.1))).mul(1.15)
                 const fineAlong = along.mul(0.97).add(across.mul(0.24))
-                const fineC = aeolianCrestNode(fineAlong.mul(Math.PI * 2 * DESERT_RIPPLE_FREQ).add(warp.mul(3.2)).add(fineBif))
-                const signedF = fineC.sub(0.5).mul(fineConf).mul(scourScale)
-                rippleH.addAssign(signedF.mul(DESERT_RIPPLE_AMP))
-                crestTone.addAssign(signedF.mul(0.75))
+                const fine = aeolianWaveSample(fineAlong.mul(Math.PI * 2 * DESERT_RIPPLE_FREQ).add(warp.mul(3.2)).add(fineBif))
+                const weightF = fineConf.mul(scourScale)
+                rippleSlope.addAssign(fine.slope.mul(DESERT_RIPPLE_SLOPE).mul(weightF))
+                crestTone.addAssign(fine.crest.sub(0.42).mul(weightF).mul(0.85))
               })
             })
           }
         })
-        out.assign(vec4(rippleH.mul(dryMask), crestTone.mul(dryMask), exposure, dryMask))
+        out.assign(vec4(rippleSlope.mul(dryMask), crestTone.mul(dryMask), exposure, dryMask))
       })
     })
     return out

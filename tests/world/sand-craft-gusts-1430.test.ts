@@ -6,7 +6,7 @@ import { presetFor } from '../../src/core/quality'
 import {
   DESERT_RIPPLE_FREQ, DESERT_WIND, LOOK_DESERT_SAND, RIPPLE_FOOTPRINT_HI, RIPPLE_FOOTPRINT_LO,
   SAND_CRUST_ROUGHNESS, SAND_POWDER_ROUGHNESS, SAND_ROUGHNESS_MAX, SAND_ROUGHNESS_MIN,
-  aeolianRippleConfidence, aeolianWaveCrest, sandCraftEnabled, sandPowderCrustRoughness, sandWindExposure,
+  aeolianRippleConfidence, aeolianWaveCrest, aeolianWaveSlope, sandCraftEnabled, sandPowderCrustRoughness, sandWindExposure,
 } from '../../src/world/terrain/aeolianSand'
 import { LOOK_GLACIAL } from '../../src/world/terrain/glacialFields'
 import { LOOK_MARS } from '../../src/world/terrain/marsRegolith'
@@ -72,14 +72,27 @@ describe('Aeolian sand ripples and powder vs crust roughness craft (#1430)', () 
     expect(aeolianRippleConfidence(-1, DESERT_RIPPLE_FREQ)).toBe(0)
   })
 
-  it('produces smooth bounded asymmetric aeolian crests across all phases', () => {
+  it('produces smooth bounded asymmetric aeolian crests and exact analytical slopes across all phases', () => {
+    let maxPosSlope = 0
+    let minNegSlope = 0
+    const eps = 1e-4
     for (let i = 0; i < 64; i++) {
-      const c = aeolianWaveCrest((i / 64) * Math.PI * 2)
+      const phase = (i / 64) * Math.PI * 2
+      const c = aeolianWaveCrest(phase)
+      const s = aeolianWaveSlope(phase)
+      const fd = (aeolianWaveCrest(phase + eps) - aeolianWaveCrest(phase - eps)) / (2 * eps)
       expect(Number.isFinite(c)).toBe(true)
+      expect(Number.isFinite(s)).toBe(true)
       expect(c).toBeGreaterThanOrEqual(0)
       expect(c).toBeLessThanOrEqual(1)
+      expect(s).toBeCloseTo(fd, 3)
+      if (s > maxPosSlope) maxPosSlope = s
+      if (s < minNegSlope) minNegSlope = s
     }
+    // Leeward slip-face is steeper than the windward climb.
+    expect(Math.abs(minNegSlope)).toBeGreaterThan(maxPosSlope * 1.4)
     expect(aeolianWaveCrest(Number.NaN)).toBe(0.5)
+    expect(aeolianWaveSlope(Number.NaN)).toBe(0)
   })
 
   it('splits sheltered matte powder troughs from wind-scoured ripple crests above #1322 matte floor', () => {

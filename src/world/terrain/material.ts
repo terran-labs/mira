@@ -34,7 +34,7 @@ import { acrossWind, sastrugi, snowSunGlint } from './sastrugi'
 import { setSnowIndentWorldSize, snowIndentSlopeNode } from './snowIndents'
 import { snowDeformCompiled, snowDeformFragmentNode, type SnowDeformFragmentResult } from './snowDeform'
 import {
-  LOOK_DESERT_SAND, applyAeolianSandColor, applyAeolianSandRoughness, makeAeolianSandSignal, uSandCraft,
+  DESERT_WIND, LOOK_DESERT_SAND, applyAeolianSandColor, applyAeolianSandRoughness, makeAeolianSandSignal, uSandCraft,
 } from './aeolianSand'
 import { applyFireHistory } from './fireHistoryShading'
 import { exposedGlass, openGlass, openGlassLighting, volcanicRifts } from './volcanicRifts'
@@ -3991,11 +3991,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       height.addAssign(layers.add(crags).mul(cliffAmount).mul(float(1).sub(paved)).mul(share).mul(MACRO_GAIN))
     })
     }
-    if (desertSand) {
-      // Footprint-filtered analytical aeolian dune waves and wind ripples (#1430): fades by
-      // 1 - smoothstep(0.42, 1.36, footprint) so distant dunes stay shimmer-free.
-      height.addAssign(desertSand.x.mul(2.15).mul(uDetail))
-    }
     if (withMars) {
       If(uMarsRealism.greaterThan(0.5), () => {
         const ms = curMarsSignal.toVar()
@@ -4080,6 +4075,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         .mul(vec4(ascentStone).w).mul(uCliffRelief.div(0.35)).toVar()
       const tangent = lean.sub(nW.mul(nW.dot(lean)))
       out.assign(out.sub(cameraViewMatrix.mul(vec4(tangent, 0)).xyz).normalize())
+    }
+    if (desertSand) {
+      // Exact analytical footprint-filtered aeolian ripple gradient along DESERT_WIND (#1430):
+      // bypasses uRelief (0.2) and dFdx/dFdy quad artifacts, fading cleanly to 0 past footprint 1.36.
+      const nW = vec3(surfaceNormal).normalize()
+      const rippleTilt = vec3(DESERT_WIND[0], 0, DESERT_WIND[1]).mul(desertSand.x.mul(uDetail))
+      const rippleTangent = rippleTilt.sub(nW.mul(nW.dot(rippleTilt)))
+      out.assign(out.sub(cameraViewMatrix.mul(vec4(rippleTangent, 0)).xyz).normalize())
     }
     if (drift) {
       const tilt = acrossWind.mul(drift.x.mul(drift.z))
@@ -4494,7 +4497,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           material.roughnessNode = curDesertAeolian
             ? applyAeolianSandRoughness(laid.roughness, curDesertAeolian, curSpark)
             : laid.roughness
-          material.normalNode = shadedNormal = vec3(shadedNormal).add(cameraViewMatrix.mul(vec4(tangent, 0)).xyz.mul(0.55)).normalize()
+          const pbrNormalWeight = curDesertAeolian
+            ? mix(float(0.55), float(0.32), curDesertAeolian.w.mul(curDesertAeolian.z))
+            : float(0.55)
+          material.normalNode = shadedNormal = vec3(shadedNormal).add(cameraViewMatrix.mul(vec4(tangent, 0)).xyz.mul(pbrNormalWeight)).normalize()
         }
       }
       applyBank()
