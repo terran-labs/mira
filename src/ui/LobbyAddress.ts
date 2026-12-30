@@ -1,6 +1,6 @@
 import { isDefaultRoom, writeRoom } from '../core/roomAddress'
 import { recipeOfWorld } from '../core/publicWorlds'
-import { createdPublicRoom } from '../../shared/publicRooms'
+import { createdPublicRoom, exactPublicBase } from '../../shared/publicRooms'
 
 /**
  * The address bar. Keeps what the page was opened with (the entry URL, needed to resume or
@@ -73,8 +73,17 @@ export class LobbyAddress {
     this.replace(this.retained)
   }
 
-  /** The lobby this page opened on: a link to somewhere stays in the bar until it has been used (#984). */
+  /**
+   * The lobby this page opened on: a private or planet invite stays in the bar until it has been
+   * used (#984). Created or exact public room parameters (`public-<biome>#...`) never stay in the
+   * lobby bar after a reload or refresh (#1668).
+   */
   arriveInLobby(): void {
+    const room = this.retained.searchParams.get('room')
+    if (room !== null && exactPublicBase(room) !== null) {
+      this.showLobby()
+      return
+    }
     if (INVITES.some(key => this.retained.searchParams.has(key))) return
     this.showLobby()
   }

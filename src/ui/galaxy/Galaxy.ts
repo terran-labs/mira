@@ -5804,9 +5804,8 @@ export class Galaxy {
   }
   /** Which world a pointer is over (on its disc, or just off it as a tap would pick), told to the labels when it changes. */
   private pointed: string | undefined
-  /** The world whose detail card is open, if any. */
-  private pinned: string | undefined
   private selectedBiome: string | undefined
+  get selectedWorld(): string | undefined { return this.selectedBiome }
   selectBiome(id: string | undefined): void {
     if (id === this.selectedBiome) return
     this.releaseRevealHold()
@@ -6037,14 +6036,7 @@ export class Galaxy {
     this.sceneBottomKey = sceneBottomKeyOf(width, height, framing, compression)
     this.options.onSceneBottom?.(this.sceneBottom)
   }
-  get pinnedWorld(): string | undefined { return this.pinned }
-  pin(id: string): void {
-    if (this.pinned === id) return
-    this.pinned = id; this.wake = 2; this.pointAt(id)
-  }
-  /** Let the held card go. */
-  unpin(): void { if (this.pinned !== undefined) { this.pinned = undefined; this.wake = 2; this.pointAt(undefined) } }
-  private pointAt(id: string | undefined): void { const to = this.pinned ?? id; if (to !== this.pointed) { this.pointed = to; this.wake = 2; this.options.onPoint?.(to) } }
+  private pointAt(id: string | undefined): void { if (id !== this.pointed) { this.pointed = id; this.wake = 2; this.options.onPoint?.(id) } }
   private point(event: PointerEvent, caption?: string): void {
     // A mouse hovers; a finger only points while it is down. A drag is not pointing.
     if (event.pointerType !== 'mouse' && event.type !== 'pointerdown' && !this.pointers.has(event.pointerId)) return
@@ -6133,7 +6125,6 @@ export class Galaxy {
     const udx = event.clientX - drag.x, udy = event.clientY - drag.y
     if (drag.moved || !tap || udx * udx + udy * udy > 49) {
       this.skipped = null
-      if (drag.moved) this.unpin()
       return
     }
     const twin = drag.caption ? undefined : this.twinTarget(event, 22)
@@ -6148,7 +6139,6 @@ export class Galaxy {
       else this.activate(found, true)
     }
     else if (!drag.caption) {
-      this.unpin()
       this.options.onEmptyTap?.()
       if (this.chosen >= 0 && !this.flight) this.home()
     }
