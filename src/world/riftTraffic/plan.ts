@@ -158,7 +158,7 @@ function drivable(check:HeightSampler,points:Point[]) {
   return true
 }
 
-function grade(data: TerrainData, ground: HeightSampler, path: Point[], protect: (x:number,z:number,fill?:boolean)=>boolean,
+function grade(data: TerrainData, ground: HeightSampler, path: Point[], protectedAt: (x:number,z:number,fill:boolean)=>boolean,
   port: ReturnType<typeof surface>, townPad: ReturnType<typeof surface>, town: Point, yaw: number) {
   const points=path.map(p=>({...p,y:ground.heightAt(p.x,p.z)}))
   // The tallest lower bound and lowest upper bound from either direction
@@ -184,6 +184,7 @@ function grade(data: TerrainData, ground: HeightSampler, path: Point[], protect:
     const weight=Math.min(1,Math.max(0,(data.roadDist[i]-6)/10))
     heights[i]=data.heights[i]+(heights[i]-data.heights[i])*weight
   }
+  const protect = (x:number,z:number) => protectedAt(x,z,false)
   const grades=terraces(data,town,yaw,heights,roadDist,protect)
   joinLanes(data,heights,roadDist,grades)
   roundBanks(data,heights,roadDist,grades)
@@ -194,7 +195,7 @@ function grade(data: TerrainData, ground: HeightSampler, path: Point[], protect:
     // Keep the road's tapered fill down to its toe. Clipping it at
     // the shoreline leaves the whole rise in a single grid cell.
     const fill = roadDist[i] < 22 && heights[i] > data.heights[i] && !grades[i]
-    if(protect(x,z,fill)) {
+    if(protectedAt(x,z,fill)) {
       heights[i]=data.heights[i]
       roadDist[i]=64
     }
