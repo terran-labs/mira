@@ -310,6 +310,9 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   // Keep volcanic glass out of the shader graph entirely on cold worlds.
   // Local metres preserve fine striae across wrapped copies of a ridge.
   const hot = () => !isArch && !!look.activeGroundBiomes?.lava
+  // Glacial's bare ground and an ordinary snowless world can have the same ground key.
+  // Only Glacial has a nonzero frost profile. Keep the uniform path for an unspecified look.
+  const iceCave = () => look.activeGroundBiomes?.glacial !== false
   const q = positionLocal
   const shear = sin(q.x.mul(0.54).add(q.z.mul(0.36))).add(q.y.mul(1.34))
   const facets = fastNoise3(q.mul(vec3(.45, 1.9, .38)))
@@ -361,7 +364,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       // lips match surrounding stratified cliffs and grassy hillsides 1:1 (#662, #705).
       const cliffW = float(1).sub(smoothstep(0.52, 0.84, ny)).mul(landLip.mul(0.35).add(0.45)).mul(exteriorStoneFade)
       const groundShaded = groundCol.mul(mix(vec3(1), stoneGain, cliffW)).toVar()
-      If(lipSnow.greaterThan(0.5), () => { groundShaded.assign(vec3(.64, .71, .77).mul(fastNoise3(pN.mul(2.6)).mul(.12).add(.94))) })
+      if (iceCave()) If(lipSnow.greaterThan(0.5), () => { groundShaded.assign(vec3(.64, .71, .77).mul(fastNoise3(pN.mul(2.6)).mul(.12).add(.94))) })
       const rockCol = rockBase.mul(mix(vec3(1), stoneGain, inside)).toVar()
       // Procedural rock stratification, canyon banding, damp moss, mineral veins, and glacial frost (#805).
       If(inside.greaterThan(0.001), () => {
@@ -407,8 +410,8 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
         const calcite = smoothstep(0.976, 0.996, veinPhase).mul(veinPatch).mul(veinWall).mul(inside).mul(0.085)
         rockCol.assign(mix(rockCol, vec3(0.80, 0.82, 0.85), calcite))
         // Organic crystalline rime frost and blue-ice glazing on Glacial caves (lit only, never self-luminous).
-        const frostW = biomeA.y.mul(inside).toVar()
-        If(frostW.greaterThan(0.001), () => {
+        const frostW = biomeA.y.mul(inside)
+        if (iceCave()) If(frostW.greaterThan(0.001), () => {
           const chips = fastNoise3(pN.mul(2.6)).toVar()
           // Long, gently dipping ice sheets. Fine fractures stop at the
           // snow line rather than stretching across the floor.
@@ -427,7 +430,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
         const between = inside.mul(float(1).sub(inside)).toVar()
         front.assign(inside.add(fastNoise3(pN.mul(1.3)).mul(between).mul(2.4)).clamp(0, 1))
         // Glacial's snow thins out onto the ice: it holds longest on ledges and breaks up along the grain.
-        If(lipSnow.greaterThan(0.5), () => {
+        if (iceCave()) If(lipSnow.greaterThan(0.5), () => {
           front.assign(smoothstep(.25, .75, front.sub(ny.mul(.5).add(fastNoise3(pN.mul(4.3)).mul(.6)).mul(between).mul(1.6))))
         })
       })
@@ -495,9 +498,9 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
         // A world with lava has no cold spring. There a negative glow is a magma pool's light on the rock (#1028).
         const magma = vec3(1.25, .28, .03)
         const bounce = hot() ? magma : mix(springLight.mul(drift), magma, step(0, glow))
-        const glowHue = mix(bounce, ice, biomeA.y)
-        const tint = mix(vec3(1), diffuseColor.rgb.mul(.7).add(.67), biomeA.y)
-        const dusk = float(1).sub(smoothstep(.02, .35, sunOnGround.g).mul(biomeA.y).mul(.75))
+        const glowHue = iceCave() ? mix(bounce, ice, biomeA.y) : bounce
+        const tint = iceCave() ? mix(vec3(1), diffuseColor.rgb.mul(.7).add(.67), biomeA.y) : vec3(1)
+        const dusk = (iceCave() ? float(1).sub(smoothstep(.02, .35, sunOnGround.g).mul(biomeA.y).mul(.75)) : float(1))
           .add(float(1).sub(dayCover).mul(blend).mul(2.1))
         const grain = relief.mul(relief).mul(.85).add(.085)
         const jade = vec3(.31,.68,.66).mul(grain).mul(diffuseColor.rgb.mul(3.4).add(.49))
@@ -566,7 +569,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     const throughIce = mix(iceDay.x, iceDay.y, normalGeometry.y.clamp(0, 1)).mul(within)
     const iceForm = mix(float(ICE_HOLLOW), float(ICE_BULGE), smoothstep(0.38, 0.75, light)).add(a0.negate().clamp(0, 1).mul(ICE_ICICLE))
     const iceHue = mix(vec3(1), vec3(...ICE_TURQUOISE), iceDay.z).mul(max(iceDay.w, mix(float(1), iceForm, iceDay.z)))
-    out.addAssign(vec3(...ICE_HALL_BASE_RGB).mul(frost).mul(fill).mul(inside).mul(form).mul(iceHue.mul(throughIce).add(1)))
+    if (iceCave()) out.addAssign(vec3(...ICE_HALL_BASE_RGB).mul(frost).mul(fill).mul(inside).mul(form).mul(iceHue.mul(throughIce).add(1)))
     If(fill.greaterThan(0.001).and(bounce.greaterThan(0)).and(waterBounce.lessThan(0.5)), () => {
       // The rock's own colour, before the baked darkening with depth (`light`, down to 0.38): that
       // darkening stands for the direct light lost deep in, so keeping it would darken the bounce
@@ -607,7 +610,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     addCaveHeadlight(out, p, normalWorldGeometry, archOn.not())
     return out
   })(), vec3(0))
-  material.customProgramCacheKey = () => `cave-rock${look.groundBiomeKey ?? (look.hasSnow ? '-snow' : '')}`
+  material.customProgramCacheKey = () => `cave-rock${look.groundBiomeKey ?? (look.hasSnow ? '-snow' : '')}${iceCave() ? '-ice' : ''}`
   const refresh = () => {
     material.colorNode = buildColorNode()
     material.roughnessNode = buildRoughness()

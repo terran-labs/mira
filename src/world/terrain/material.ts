@@ -709,7 +709,7 @@ export interface TerrainMaterial {
   /** Active biome flags for ground helpers (`''`, `'-snow'`, `'-alpine'`, `'-lava'`). */
   readonly groundBiomeKey: string
   /** Active ground-helper biome flags for subscribing consumers (GroundCover, cave-rock). */
-  readonly activeGroundBiomes: { readonly alpine: boolean; readonly snow: boolean; readonly lava: boolean; readonly turf?: boolean }
+  readonly activeGroundBiomes: { readonly alpine: boolean; readonly snow: boolean; readonly lava: boolean; readonly turf?: boolean; readonly glacial?: boolean }
   /** Subscribe to biome snow flag transitions (for dependent materials such as cave-rock). */
   onSnowChange(listener: () => void): () => void
   /** Subscribe to ground-helper biome flag transitions (snow, alpine, lava). */
@@ -3233,35 +3233,17 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       // texture fetches, 60-line camFades, padDist, roadSignals, padSignals, and fine noise.
       // Never anchor curLookPat/curLookAux at root scope so off-road pixels never hold road-look
       // registers live across ground/cliff/snow evaluation.
-      let anchorNode: GroundNode = camDist
-        .add(camFades.x)
-        .add(mid)
-        .add(fine)
-        .add(worldFootprintSq)
-        .add(worldFoot)
-        .add(roadSample.x)
-        .add(roadDist)
-        .add(padDist)
-        .add(padSignals.x)
-        .add(roadSignals.x)
-        .add(paved)
-        .add(roadAlongWave.x)
+      // Stack each dependency directly. A dummy sum times zero still emits every add.
+      const anchor = (field: GroundNode) => field.isVarNode ? field.toStack() : field.toConst()
+      for (const field of [camDist, camFades, mid, fine, worldFootprintSq, worldFoot, roadSample,
+        roadDist, padDist, padSignals, roadSignals, paved, roadAlongWave]) anchor(field)
       // Anchor the shared grain before the natural-ground branch so colour
       // and the other material outputs can reference it in the same scope.
-      if (sierraCloseGrain) anchorNode = anchorNode.add(sierraCloseGrain)
-      if (withWetShore) anchorNode = anchorNode.add(shoreWet)
-      if (withSnow) anchorNode = anchorNode.add(curSnow)
-      if (withRouteLook) {
-        anchorNode = anchorNode
-          .add(weight)
-          .add(uLook)
-          .add(patternStrength)
-          .add(uLookSmooth)
-          .add(legacyPaved)
-      }
-      const sharedAnchor = anchorNode.mul(0).toVar()
-      const out: GroundNode = vec3(sharedAnchor, sharedAnchor, sharedAnchor).toVar()
-      out.addAssign(dry)
+      if (sierraCloseGrain) anchor(sierraCloseGrain)
+      if (withWetShore) anchor(shoreWet)
+      if (withSnow) anchor(curSnow)
+      if (withRouteLook) for (const field of [weight, uLook, patternStrength, uLookSmooth, legacyPaved]) anchor(field)
+      const out: GroundNode = vec3(dry).toVar()
       if (withGeo) {
         const gMark = curGeo.mark.toVar()
         if (withGeoTier2) {
@@ -3299,8 +3281,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         })
       }
       if (withMars) {
+        // makeMarsSignal already gates itself. Its result must dominate all three uses or
+        // Three emits the ripple and basalt calculation again for roughness and relief.
+        const ms = curMarsSignal.toVar()
         If(uMarsRealism.greaterThan(0.5), () => {
-          const ms = curMarsSignal.toVar()
           const notRoad = float(1).sub(paved).mul(float(1).sub(curSnow)).toVar()
           const slopeM = marsSurface.x
           // 1. Directional aeolian ripples: warm sunlit ochre dust crests vs deeper oxidized hematite troughs.
@@ -3355,6 +3339,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const crack = crackDark()
       if (crack) out.mulAssign(float(1).sub(crack.mul(FAULT_CRACK.dark)))
       if (pbrAlpine) {
+        // The normal needs both masks even on pavement. Keep the photographs inside the gate.
+        pbrAlpine.prepareMasks()
         const natural = float(1).sub(max(paved, max(padMask, padShoulder))).clamp(0, 1).toVar()
         If(natural.greaterThan(0.002), () => {
           const basePbr = pbrAlpine.colour
@@ -3796,8 +3782,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       return Fn(() => {
         const r = float(rNode).toVar()
         if (withMars) {
+          const ms = curMarsSignal.toVar()
           If(uMarsRealism.greaterThan(0.5), () => {
-            const ms = curMarsSignal.toVar()
             const notRoad = float(1).sub(paved).mul(float(1).sub(curSnow))
             r.assign(mix(r, marsRockRoughness(ms, mid, fine, marsSurface.y), notRoad))
           })
@@ -3992,8 +3978,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     })
     }
     if (withMars) {
+      const ms = curMarsSignal.toVar()
       If(uMarsRealism.greaterThan(0.5), () => {
-        const ms = curMarsSignal.toVar()
         // Sharp-crested wind ripples and megaripples (pre-antialiased in marsSignal.x).
         height.addAssign(ms.x.mul(2.35))
         // Stepped sedimentary terrace ledges, vertical joints, and close-up fractured sandstone relief.
@@ -4776,7 +4762,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const nextVolcanicBands = uVolcanicAccentBands.value > 0
       const nextWetShore = wantWetShore(nextLava)
       const snowChanged = nextSnow !== biomeSnow
-      const groundBiomeChanged = snowChanged || nextAlpine !== biomeAlpine || nextLava !== biomeLava
+      const groundBiomeChanged = snowChanged || nextAlpine !== biomeAlpine || nextLava !== biomeLava || nextGlacial !== biomeGlacial
         || plantTurf() !== (nextAlpine && nextGranitic && biomePbrRocks)
       biomeLava = nextLava
       biomeSeam = nextSeam
@@ -5221,7 +5207,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       return `${biomeSnow ? '-snow' : ''}${biomeAlpine ? '-alpine' : ''}${biomeLava ? '-lava' : ''}${plantTurf() ? '-turf' : ''}`
     },
     get activeGroundBiomes() {
-      return { alpine: biomeAlpine, snow: biomeSnow, lava: biomeLava, turf: plantTurf() }
+      return { alpine: biomeAlpine, snow: biomeSnow, lava: biomeLava, turf: plantTurf(), glacial: biomeGlacial }
     },
     onSnowChange(listener) {
       snowListeners.add(listener)
