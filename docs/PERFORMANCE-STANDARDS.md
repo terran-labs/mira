@@ -985,7 +985,9 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   meshes alone. Full-detail seating uses those hulls in place of a whole-tyre vertex scan.
   Independent player
   vehicles, bot models, gear
-  registrations and shield materials share a covered draw. A change of gear or detail on
+  registrations and shield materials share a covered draw. Entry waits for all
+  Zorb shield variants because wildlife contact can trigger a pulse immediately.
+  A change of gear or detail on
   the same model gets a separate draw. Each look's own material must submit before its
   preparation can be reused. Covered models use the retained scene target and its
   normals and depth prepass where present. Ordinary covered world
