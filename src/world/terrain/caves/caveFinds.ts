@@ -4,17 +4,19 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, attribute, float, mix, positionWorld, sin, vec3,
+  Fn, If, abs, attribute, dot, float, mix, normalViewGeometry, normalWorldGeometry,
+  positionViewDirection, positionWorld, renderGroup, sin, uniform, vec3,
 } from 'three/tsl'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { drain } from '../../../core/sliced'
-import { caveSurfaceMinimumAt } from '../../sky/terminatorNodes'
+import { caveAccessAt, caveSurfaceMinimumAt } from '../../sky/terminatorNodes'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
 import { applyCurve } from '../../curve'
 import { freezeMatrix } from '../../staticMatrix'
 import type { TerrainData } from '../generate'
 import { rng } from '../noise'
 import { stoneLook } from '../BenthicReef'
+import { terrainLook } from '../settings'
 import { useAdaptiveRoughEnvironment } from '../vegBlend'
 import {
   CLEAR_LANE_HALF, CLEAR_LANE_TOP, type CavernPlacement, branchPlanDistance, clearLaneDistance, floorAt, hasChamber, isBurrow, toLocal,
@@ -23,6 +25,8 @@ import { isSeaCavern } from './seaCaveLayout'
 import type { CavernVolume } from './cavernVolume'
 import { shadeAt } from '../seamShift'
 import { addCaveHeadlight } from './caveHeadlight'
+import { ICE_HALL_BASE_RGB, ICE_TURQUOISE, caveRockBiomeProfile, iceDaylight } from './rockMaterial'
+import { caveInside, skyAccessLight } from './skyAccessNodes'
 
 export type FindFamily = 'cluster' | 'geode' | 'slab'
 
@@ -668,8 +672,42 @@ export function* caveFindsSteps(data: TerrainData, c: CavernPlacement, volume: C
   return finds
 }
 
-/** Calcite laminae catch the headlights. The only fill is the host rock's night floor. */
-export function createCaveFindMaterial(): THREE.MeshStandardNodeMaterial {
+const _iceDayScratch = new THREE.Vector4()
+
+/**
+ * Ambient blue-turquoise ice-hall light available to cave finds on Glacial (#1606):
+ * matches `cave-rock`'s scattered ice radiance (`rockMaterial.ts`) while attenuating
+ * at full night so crystals reflect surrounding ice without glowing in darkness.
+ * Strictly zero on every non-Glacial biome (`frost === 0`).
+ */
+export function glacialIceHallAmbient(
+  look: number,
+  sunG: number,
+  exposure: number,
+  nightExposure: number,
+  out = new THREE.Vector3(),
+): THREE.Vector3 {
+  const { frost } = caveRockBiomeProfile(look)
+  if (!(frost > 0)) return out.set(0, 0, 0)
+  const safeSun = Number.isFinite(sunG) ? Math.max(0, sunG) : 0
+  const safeExp = Number.isFinite(exposure) && exposure > 0.02 ? exposure : 1
+  const safeNight = Number.isFinite(nightExposure) && nightExposure > 0 ? nightExposure : 1
+  const d = iceDaylight(safeSun, safeExp, safeNight, _iceDayScratch)
+  // Subdued at full night (`d.z = 0`) so finds reflect the surrounding blue ice rather than glowing;
+  // full strength by day (`d.z = 1`) as transmitted sunlight fills the Glacial vault.
+  const k = frost * (0.72 + 0.28 * d.z)
+  const rx = (1 + (ICE_TURQUOISE[0] - 1) * d.z) * d.x + 1
+  const ry = (1 + (ICE_TURQUOISE[1] - 1) * d.z) * d.x + 1
+  const rz = (1 + (ICE_TURQUOISE[2] - 1) * d.z) * d.x + 1
+  return out.set(
+    ICE_HALL_BASE_RGB[0] * k * rx,
+    ICE_HALL_BASE_RGB[1] * k * ry,
+    ICE_HALL_BASE_RGB[2] * k * rz,
+  )
+}
+
+/** Calcite laminae catch the headlights. Fill comes from the host rock's night floor and, in Glacial halls, the blue ice around it (#1606). */
+export function createCaveFindMaterial(sunOnGround?: { value: THREE.Color }): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.55, metalness: 0 })
   mat.name = 'cave-finds'
   mat.userData.ownNightMinimum = true
@@ -689,11 +727,38 @@ export function createCaveFindMaterial(): THREE.MeshStandardNodeMaterial {
   // Preserve the wall's ambient gradient across the pale ribs and dark roots.
   const reflected = col.mul(layers.mul(1.3).add(3.3)).add(0.64)
     .mul(grain.gain.sub(1).mul(1.65).add(1).clamp(0.5, 1.55))
+  const iceHallVal = new THREE.Vector3()
+  const iceHall = uniform(iceHallVal).setGroup(renderGroup).onRenderUpdate((frame) => {
+    const exp = (frame.renderer as { toneMappingExposure?: number } | null)?.toneMappingExposure ?? 1
+    return glacialIceHallAmbient(terrainLook.value, sunOnGround?.value.g ?? 0, exp, skyAccessLight.nightExposure, iceHallVal)
+  })
   mat.emissiveNode = skipInNormalsPrePass(Fn(() => {
     // Where the lamps are no lights in the scene, as on phones: the beam that lights the rock round it (#1513).
     const lamp = vec3(0).toVar()
     addCaveHeadlight(lamp, positionWorld)
-    return caveSurfaceMinimumAt(positionWorld).mul(reflected).add(lamp)
+    // Glacial ice halls glow blue-turquoise with transmitted skylight (`rockMaterial.ts`); let hanging
+    // crystal clusters and their stone bases pick up that ambient hall light with crisp per-facet shading (#1606).
+    const iceFill = vec3(0).toVar()
+    If(iceHall.z.greaterThan(1e-5), () => {
+      const within = caveInside(caveAccessAt(positionWorld))
+      const ndotv = abs(dot(normalViewGeometry, positionViewDirection)).clamp(0, 1)
+      const fresnel = float(1).sub(ndotv).pow(2.2)
+      const facetDir = normalWorldGeometry.x.mul(0.38)
+        .sub(normalWorldGeometry.y.mul(0.18))
+        .add(normalWorldGeometry.z.mul(0.26))
+        .add(0.68).clamp(0.30, 1.25)
+      const tint = col.mul(1.9).add(0.35)
+      const baseWeight = ndotv.mul(0.55).add(0.45)
+        .mul(facetDir.mul(0.45).add(0.55))
+        .mul(grain.gain.clamp(0.7, 1.25))
+        .mul(0.85)
+      const prismWeight = facetDir.mul(a.z.mul(0.45).add(0.75))
+        .add(fresnel.mul(0.65))
+        .add(a.y.mul(0.25))
+      const weight = mix(baseWeight, prismWeight, a.x)
+      iceFill.assign(iceHall.mul(tint).mul(weight).mul(within))
+    })
+    return caveSurfaceMinimumAt(positionWorld).mul(reflected).add(iceFill).add(lamp)
   })(), vec3(0))
   applyCurve(mat)
   return mat
