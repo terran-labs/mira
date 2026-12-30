@@ -100,6 +100,8 @@ export interface FlashSwitches {
   fissures0: boolean
   /** ?snowDeform=1: 512x512 toroidal snow-rut deformation buffer and snow shading probe on Desktop High/Ultra Glacial and Alpine (#1576). */
   snowDeform1: boolean
+  /** ?sandCraft=0: revert Desert aeolian sand ripples, powder/crust roughness split, and bufferless sand gusts (#1430). */
+  sandCraft0: boolean
   /** ?arch=1 (#993): the world arch stands from the start, in a room of this visit's own (world/arch/archLink.ts). */
   arch: boolean
   /** ?waterLean=0: revert water sun glitter, grazing reflection tilt, and aged foam streaks to pre-LEAN shading (#1431). */
@@ -191,6 +193,7 @@ export function readFlashSwitches(search: string): FlashSwitches {
     pbrRocks0: on(q, 'pbrRocks', '0'),
     fissures0: on(q, 'fissureFloor', 'off'),
     snowDeform1: on(q, 'snowDeform', '1'),
+    sandCraft0: on(q, 'sandCraft', '0'),
     arch: on(q, 'arch'),
     waterLean0: on(q, 'waterLean', '0'),
     vehicleShade0: on(q, 'vehicleShade', '0'),
@@ -265,6 +268,7 @@ export function flashSwitchNames(s: FlashSwitches): string[] {
   if (s.pbrRocks0) out.push('pbrRocks=0')
   if (s.fissures0) out.push('fissureFloor=off')
   if (s.snowDeform1) out.push('snowDeform=1')
+  if (s.sandCraft0) out.push('sandCraft=0')
   if (s.arch) out.push('arch=1')
   if (s.waterLean0) out.push('waterLean=0')
   if (s.vehicleShade0) out.push('vehicleShade=0')
