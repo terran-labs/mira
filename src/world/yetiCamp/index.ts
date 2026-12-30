@@ -25,6 +25,7 @@ import { fireLight } from './fire/warmth'
 import { SIDE, paintCampSteps } from './contactMap'
 import { createContactShadows } from './contactShadows'
 import { harpStage, type HarpPart } from '../../audio/song/harpStage'
+import { createDrum, drumSteps } from './ceremonialDrum'
 import { createIceHarp } from './iceHarp'
 import { harpTuning } from './life/harpTune'
 import { HarpAnswer } from './life/harpAnswer'
@@ -71,13 +72,14 @@ const groundAt = ({ sampler }: WorldFaunaContext, { hearth, approach }: NonNulla
 function* campShapeSteps(ctx: WorldFaunaContext, plans: ResidentPlans) {
   const plan = plans.gathering!, { seed } = plan, mobile = resolvedQualityProfile() === 'mobile', ground = groundAt(ctx, plan)
   const cycle = keystoneCelebrationFor('glacial-yeti')
+  const drum = yield* drumSteps(ground, mobile)
   const stones = yield* hearthSteps({ seed, mobile, ground })
   const objects = yield* campObjectSteps({ seed, mobile, ground, glyph: yetiGlyph })
   const festive = yield* campCelebrationSteps({ seed, mobile, ground }, cycle)
   const { knit, frame, glow } = festive[2] ?? {}, shade = new Uint8Array(SIDE * SIDE)
-  yield* paintCampSteps(shade, [stones[2], ...objects[2], ...[knit, frame, glow].filter(g => !!g)], ground)
+  yield* paintCampSteps(shade, [stones[2], drum[0].geometry, ...objects[2], ...[knit, frame, glow].filter(g => !!g)], ground)
   const tracks = yield* footprintSteps(ctx, plan, plans.yeti?.group?.members ?? [], plans)
-  return { of: [plan, mobile, cycle?.id], stones, objects, cycle, festive, shade, tracks }
+  return { of: [plan, mobile, cycle?.id], stones, drum, objects, cycle, festive, shade, tracks }
 }
 
 /** The shapes of the camp a family is about to have, made while the old one still stands (ahead.ts, #1504). */
@@ -140,9 +142,11 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
       markStaticCurveTree(rebuilt)
     },
   })
+  const drum = family.drum && createDrum(family.drum, mobile, shapes.drum, ground)
+  if (drum) { camp.add(drum.root); fire.warm(drum.root, 13) }
   const shade = createContactShadows(ground, surface, family, game.scene, size)
   let holiday = celebration.stats.activeId
-  const paint = (painted?: Uint8Array) => shade.rebuild([fire.stones, ...objects.contactGeometry, ...celebration.contactGeometry], painted)
+  const paint = (painted?: Uint8Array) => shade.rebuild([fire.stones, shapes.drum[0].geometry, ...objects.contactGeometry, ...celebration.contactGeometry], painted)
   paint(shapes.shade)
   const air = createCampAir(ground)
   camp.add(objects.root, celebration.root, fire.root, shade.mesh, air.mesh)
@@ -195,6 +199,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
   // With nobody at it, it answers the vehicles that roll past and their horns.
   const answer = harpSite && new HarpAnswer(harpSite, size), deaf = answer && onWildlifeHorn(at => answer.horn(at))
   const hideHarp = () => {
+    drum?.quiet()
     if (harp) harp.root.visible = false
     if (harpStage.part === tune) harpStage.part = undefined
   }
@@ -291,6 +296,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
 
     const shown = family.shownSeconds
     const state = family.gatheringState
+    drum?.update(seconds, game.camera, !game.isPaused && state === 'present' && family.group.visible)
     if (harp && family.harp) {
       harp.root.visible = true
       const clock = Number.isFinite(shown) ? shown : room, { turn } = family.harp
@@ -349,6 +355,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
       if (harp) { harp.root.removeFromParent(); retire(harp.root); harp.dispose() }
       shade.dispose()
       fire.dispose()
+      drum?.dispose()
       air.dispose()
       celebration.dispose()
       objects.dispose()

@@ -220,7 +220,7 @@ export const harpTurnOf = (harp: Pick<HarpSite, 'hx' | 'hz'>, out: THREE.Quatern
  * Close the right hand on the shaft. Returns how far short of the grip the arm stopped, metres. With
  * the mallet in the hand, `out` gets where the hand really carries it, in the harp's frame.
  */
-export function harpHand(b: YetiSkeleton, harp: HarpSite, g: HarpGesture, out: { at: THREE.Vector3; along: THREE.Vector3 }): number {
+export function harpHand(b: YetiSkeleton, harp: Pick<HarpSite, 'x' | 'y' | 'z' | 'hx' | 'hz'>, g: HarpGesture, out: { at: THREE.Vector3; along: THREE.Vector3 }): number {
   if (!g.arm) return 0
   const { root } = b, scale = root.scale.x
   const arm = b.arms.find(one => one.s > 0)!

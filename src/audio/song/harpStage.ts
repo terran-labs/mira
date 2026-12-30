@@ -12,3 +12,5 @@ export interface HarpPart {
 export const BLADE_RINGS = 3.6
 
 export const harpStage = { part: undefined as HarpPart | undefined }
+/** Separate location and schedule. The drum uses one pitch from the same tuning. */
+export const drumStage: typeof harpStage = { part: undefined }

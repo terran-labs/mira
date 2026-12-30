@@ -1,3 +1,4 @@
+import { DRUM } from '../../yetiCamp/drumSite'
 import { wrapDelta } from '../../../../shared/wrap'
 import type { WorldPerson } from '../../people'
 import { LEVIATHAN_ENVELOPE } from '../../architecture/grammar'
@@ -58,7 +59,7 @@ function step(site: YetiGathering, member: CreatureMember, index: number) {
   const leg = legOn(path, species.walk, scale, species.walk.speed * scale, 0)
   const spare = { ...seat }
   pathSeat(path, true, spare)
-  return { leg, seat, spare, rear: along < 0, time: 0, duration: leg.pre + leg.move + leg.post,
+  return { leg, seat, spare, index, rear: along < 0, time: 0, duration: leg.pre + leg.move + leg.post,
     side, near: false, atSeat: false, arrived: false, until: 0, deadline: 0, detour: 0 }
 }
 
@@ -100,7 +101,9 @@ function bend(p: Step, point: { x: number; z: number; hx: number; hz: number }) 
   const x = point.x - seat.x, z = point.z - seat.z
   const d = Math.hypot(x, z)
   if (d >= 4.5) return
-  const t = Math.min(1, (4.5 - d) / 4)
+  // The drummer already walks outside the hoop. Start turning back sooner
+  // on the parked route to leave the festive hut its full sleeve clearance.
+  const t = p.index === DRUM.player ? Math.min(1, Math.max(0, (3.3 - d) / 3.2)) : Math.min(1, (4.5 - d) / 4)
   const w = t * t * (3 - 2 * t) * p.detour
   const angle = w * Math.atan2(seat.hx * spare.hz - seat.hz * spare.hx, seat.hx * spare.hx + seat.hz * spare.hz)
   const c = Math.cos(angle), s = Math.sin(angle)
