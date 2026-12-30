@@ -114,7 +114,29 @@ export function liquidFallSheetAtIceLine(geometry: BufferGeometry, line: number)
   if (!Number.isFinite(line)) return geometry
   const { ice, water } = splitWaterAtIceLine(geometry, line)
   if (ice && ice !== geometry) ice.dispose()
-  return water ?? null
+  if (!water) return null
+  // When clipped at the ice line, remap `flight` from 0 at the cut edge to 1 at the foot while
+  // keeping physical `uv.y` fall age intact so the sheet feathers smoothly out from under the ice
+  // instead of exposing a hard horizontal cut edge (#1657).
+  if (water !== geometry) {
+    const flight = water.getAttribute('flight')
+    if (flight && flight.count > 0) {
+      let minF = Infinity, maxF = -Infinity
+      for (let i = 0; i < flight.count; i++) {
+        const f = flight.getX(i)
+        if (f < minF) minF = f
+        if (f > maxF) maxF = f
+      }
+      const span = maxF - minF
+      if (minF > 1e-4 && span > 1e-4) {
+        for (let i = 0; i < flight.count; i++) {
+          flight.setX(i, Math.min(1, Math.max(0, (flight.getX(i) - minF) / span)))
+        }
+        flight.needsUpdate = true
+      }
+    }
+  }
+  return water
 }
 
 const CELL = 4
