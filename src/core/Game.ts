@@ -1171,6 +1171,43 @@ export class Game {
     }
   }
 
+  /** A link can choose its destination after the world sweep. While the cover still
+   * holds the draw loop, prepare just its queued meshes on the actual world targets.
+   * Keep the normal queue intact on cancellation, device loss or a missed deadline. */
+  async warmArrivalMeshes(meshes: readonly THREE.Mesh[]): Promise<void> {
+    if (!this.holdDraws || this.disposed) return
+    const queued = meshes.filter(m => m.parent && !m.visible && this.distantMeshes.has(m))
+    if (!queued.length) return
+    const hidden = new HiddenMeshes(this.scene)
+    const batch = CoveredPipelines.forRenderer(this.renderer, this.scene)
+    const draw = () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16)
+    let submitted = false
+    try {
+      this.postChain?.setCovered?.(true)
+      hidden.show(queued, true)
+      runGuarded(this.renderer as unknown as GuardedRenderer, () => {
+        if (batch) batch.run(true, draw)
+        else draw()
+        submitted = true
+      })
+    } finally {
+      hidden.restore()
+      this.postChain?.setCovered?.(false)
+    }
+    if (!submitted) return
+    if (batch) {
+      const ready = await withDeadline(batch.ready(), MANUAL_PREPARE_HARD_MS)
+      if (!ready.ok || !ready.value) return
+    }
+    if (this.disposed || !this.holdDraws || (this.renderer as unknown as GuardedRenderer)._isDeviceLost) return
+    for (const m of queued) {
+      const listeners = this.distantMeshes.get(m)
+      if (!listeners) continue
+      this.distantMeshes.delete(m)
+      for (const complete of listeners) complete()
+    }
+  }
+
   private get lateShaders(): boolean { return this.backend === 'webgpu' && (flashSwitches.lateShaders === null ? entryLateShaders.value : flashSwitches.lateShaders === 1) }
   /** For browser checks: what was asked for unseen, and whether it was. */
   get unseenShaders(): readonly UnseenShader[] { return unseenShaders }
