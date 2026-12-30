@@ -15,8 +15,8 @@ export function hearthHarp(work: HarpWork, across: number, behind: number,
   const baseYaw = Math.atan2(a.x, a.z)
 
   const candidates: readonly { side: -1 | 1; u: number; v: number; angle: number; rimRadii: readonly number[] }[] = [
-    // Primary jam-session stage: camp-left beside the drum (-1.82, -2.02), blades facing the drummer and fire.
-    { side: -1, u: -6.5, v: -.75, angle: baseYaw + Math.PI / 2 + .42, rimRadii: [10.85, 10.35, 9.56] },
+    // Primary jam-session stage: camp-left beside the drum (-1.82, -2.02), blades fanned open to the fire, drummer, and arrival lane.
+    { side: -1, u: -6.45, v: .15, angle: baseYaw + Math.PI / 2 - .30, rimRadii: [9.56] },
     // Fallback right-side bay if terrain slopes steeply on the left rim.
     { side: 1, u: 7.15, v: 1.34, angle: baseYaw - Math.PI / 2 + .42, rimRadii: [9.56] },
   ]
@@ -46,7 +46,7 @@ export function hearthHarp(work: HarpWork, across: number, behind: number,
         const route = work.approach(index).slice(0, -1)
         if (onOtherSide) route.push(point(0, 7.28), point(cand.side * 2.4, 7.24))
         // Arc cleanly outside the entrance lantern and festive present hut spillover before curving behind the blades.
-        const endT = cand.side < 0 ? 1.56 : 1.2
+        const endT = cand.side < 0 ? 1.60 : 1.2
         const startT = cand.side < 0 ? .42 : .46
         for (let i = 0; i <= 12; i++) {
           const t = startT + (endT - startT) * (i / 12)

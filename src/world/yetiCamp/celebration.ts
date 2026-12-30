@@ -37,7 +37,7 @@ import { ash, bark, cord, cos, PI, sin, V } from './objects/surface'
 
 /** Single source of truth shared by festive visuals (`celebration.ts`) and solid colliders (`solids.ts`). */
 export const FESTIVE_CAMP_LAYOUT = {
-  presentHut: { x: -6.72, z: 4.12, angle: .86, halfW: 1.15, halfD: .88, height: 1.72 },
+  presentHut: { x: -5.95, z: 3.95, angle: .42, halfW: 1.15, halfD: .88, height: 1.72 },
   leftTent: { x: -4.85, z: -7.25, doorYaw: .62, radius: 1.30, height: 2.35 },
   rightTent: { x: 6.95, z: -5.25, doorYaw: -.95, radius: 1.30, height: 2.35 },
   starTree: { x: 7.05, z: 4.65, radius: .52, height: 1.66 },

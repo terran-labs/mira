@@ -44,11 +44,11 @@ const SPECS: Record<DrumStyle, DrumStyleSpec> = {
   },
   'ceremonial-gong': {
     style: 'ceremonial-gong',
-    head: 1.20,
-    headRadius: .48,
+    head: 1.14,
+    headRadius: .50,
     strikeMode: 'front',
-    sweet: [.04, 1.20, .095 + DRUM.felt],
-    rest: [.54, 1.08, .18],
+    sweet: [.04, 1.14, .112 + DRUM.felt],
+    rest: [.58, 1.04, .18],
     laid: [-.22, .90, .37],
   },
 }

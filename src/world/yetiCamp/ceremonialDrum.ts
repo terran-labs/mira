@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu'
-import { atan, cos, float, mix, positionGeometry, sin, smoothstep, uniform, uv, vec2, vec3 } from 'three/tsl'
+import { atan, cameraPosition, cos, float, mix, normalView, normalWorld, positionGeometry, positionWorld, pow, sin, smoothstep, uniform, uv, vec2, vec3 } from 'three/tsl'
 import { residentMid, residentNear } from '../../../shared/faunaParams'
 import { drumStage } from '../../audio/song/harpStage'
 import { fastNoise3 } from '../../core/shaderF16'
@@ -45,21 +45,24 @@ function finish() {
     .add(sewing).add(fibreNoise.mul(.16))
   const rawhideCol = mix(vec3(.88, .85, .78), band.mul(hideShade), fine)
 
-  // Hammered weathered bronze gong: burnished warm gold-bronze boss, hand-hammered concentric patina dish, dark verdigris outer rim.
-  const dimpleA = fastNoise3(vec3(p.mul(36), 1.7))
-  const dimpleB = fastNoise3(vec3(p.mul(74), 4.3))
-  const hammer = dimpleA.mul(.65).add(dimpleB.mul(.35)).toVar()
-  const latheRing = sin(radius.mul(135).add(hammer.mul(2.4))).mul(.055)
-  const bossMask = float(1).sub(smoothstep(.12, .185, radius))
-  const rimGroove = smoothstep(.36, .45, radius)
-  const castBronze = vec3(.72, .52, .25)
-  const bossGold = vec3(1.06, .82, .44)
-  const darkPatina = vec3(.24, .29, .26)
+  // Hammered weathered bronze gong: deep oxidized antique umber outer border, hand-hammered bronze dish with lathe rings, burnished copper-gold dome boss.
+  const dimpleA = fastNoise3(vec3(p.mul(34), 1.7))
+  const dimpleB = fastNoise3(vec3(p.mul(72), 4.3))
+  const hammer = dimpleA.mul(.62).add(dimpleB.mul(.38)).toVar()
+  const latheRing = sin(radius.mul(145).add(hammer.mul(2.8))).mul(.09)
+  const bossMask = float(1).sub(smoothstep(.125, .185, radius)).toVar()
+  const rimBand = smoothstep(.37, .465, radius).toVar()
+  const outerBorder = smoothstep(.43, .495, radius)
+  const castBronze = vec3(.44, .27, .10)
+  const bossGold = vec3(.78, .50, .17)
+  const darkBronze = vec3(.14, .10, .06)
+  const verdigris = vec3(.15, .25, .22)
   const bronzeBase = mix(castBronze, bossGold, bossMask).toVar()
-  const bronzeWeathered = mix(bronzeBase, darkPatina, rimGroove.mul(.62).add(hammer.mul(-.18).clamp(0, .25)).clamp())
-  const bronzeRing = line(radius.sub(.175), .008).add(line(radius.sub(.375), .010)).clamp()
-  const bronzeCol = mix(bronzeWeathered, vec3(.18, .15, .11), bronzeRing.mul(.55))
-    .mul(float(.96).add(hammer.mul(.16)).add(latheRing))
+  const bronzeRim = mix(bronzeBase, darkBronze, rimBand.mul(.68).add(outerBorder.mul(.32)).clamp())
+  const bronzePatina = mix(bronzeRim, verdigris, rimBand.mul(hammer.mul(.5).add(.5)).mul(.42))
+  const bronzeRing = line(radius.sub(.175), .011).add(line(radius.sub(.365), .012)).add(line(radius.sub(.44), .008)).clamp()
+  const bronzeCol = mix(bronzePatina, vec3(.08, .05, .03), bronzeRing.mul(.72))
+    .mul(float(.92).add(hammer.mul(.24)).add(latheRing))
 
   // Carved timber stave grain, hoop cuts, and weathered stone grain.
   const y = positionGeometry.y
@@ -71,11 +74,11 @@ function finish() {
   const wear = wood.mul(fibre.mul(.18).sub(cutLine)).add(hoop.mul(notch)).add(fibreNoise.mul(.16))
   const timberCol = vec3(float(.93).add(wear.mul(fine)))
 
-  const color = isBronze.select(mix(vec3(.78, .58, .32), bronzeCol, fine), isHide.select(rawhideCol, timberCol))
-  const bronzeRough = mix(float(.46), float(.22), bossMask).add(rimGroove.mul(.18)).add(hammer.mul(.09)).clamp(.18, .72)
+  const color = isBronze.select(mix(vec3(.42, .26, .11), bronzeCol, fine), isHide.select(rawhideCol, timberCol))
+  const bronzeRough = mix(float(.38), float(.16), bossMask).add(rimBand.mul(.26)).add(hammer.mul(.08)).clamp(.14, .74)
   const roughness = isBronze.select(bronzeRough, isHide.select(float(.84), float(.92)))
-  const metalness = isBronze.select(float(.82), float(0))
-  return { color, roughness, metalness, isBronze, isHide, radius, bossMask }
+  const metalness = isBronze.select(float(.88), float(0))
+  return { color, roughness, metalness, isBronze, isHide, radius, bossMask, rimBand, hammer }
 }
 
 const kind = registerLodKind({
@@ -109,17 +112,26 @@ export function createDrum(play: DrumPlay, mobile: boolean, shapes: ReturnType<t
       material.colorNode = surf.color
       material.roughnessNode = surf.roughness
       material.metalnessNode = surf.metalness
-      // Grazing firelight catches the hearth-facing rim or the burnished bronze gong boss.
+      // Grazing firelight catches the hearth-facing rim or specularly gleams off the hammered bronze gong boss.
       const face = positionGeometry.xz.sub(vec2(DRUM.x, DRUM.z)).dot(vec2(.67, .74))
       const facing = smoothstep(.18, .62, face)
+      const viewDir = cameraPosition.sub(positionWorld).normalize()
+      const nDotV = normalWorld.dot(viewDir).abs().clamp(0, 1)
+      const fresnel = pow(float(1).sub(nDotV), 3)
+      // View-dependent metallic firelight glint across the curved dome boss and hammered facets.
+      const domeGlint = pow(normalView.z.abs().clamp(0, 1), mix(float(5), float(14), surf.bossMask))
+      const hammerSpark = surf.hammer.mul(.5).add(.5).mul(float(1).sub(surf.rimBand.mul(.75)))
+      const bronzeSpec = domeGlint.mul(surf.bossMask.mul(.62).add(.16)).mul(hammerSpark.mul(.55).add(.55))
+        .add(fresnel.mul(float(1).sub(surf.rimBand.mul(.4))).mul(.24))
       const rim = surf.isBronze.select(
-        surf.bossMask.mul(.14).add(smoothstep(.16, .46, surf.radius).mul(.05)),
+        bronzeSpec,
         surf.isHide.select(
           smoothstep(.42, .56, surf.radius).mul(.09),
           smoothstep(.58, .62, surf.radius).mul(float(1).sub(smoothstep(.63, .65, surf.radius))).mul(.04),
         ),
       )
-      material.emissiveNode = vec3(fire).mul(surf.isBronze.select(facing.mul(.7).add(.3), facing)).mul(rim)
+      const specTint = surf.isBronze.select(vec3(1.15, .74, .28), vec3(1))
+      material.emissiveNode = vec3(fire).mul(specTint).mul(surf.isBronze.select(facing.mul(.55).add(.45), facing)).mul(rim)
       // The frost island sits below the wood UVs. Feather each disc with
       // the LOD pixel threshold so it still writes depth in the opaque pass.
       const grain = uv().add(vec2(0, 4))
