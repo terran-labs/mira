@@ -3,10 +3,11 @@ import { drapedRivers } from './falls'
 import { cutCockpit, isInsideActiveCockpit, outsideCockpit, syncCutout } from './vehicleCutout'
 import * as T from 'three/webgpu'
 import { Fn, If, attribute, float, positionWorld, smoothstep, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { worldGravity } from '../../../shared/params'
 import { graphicsLevel } from '../../core/quality'
 import { seaLevel } from '../seaLevel'
 import { findDrops, type LavaFeatures } from '../terrain/lava'
-import { KIND_VOLCANIC, worldGravity } from '../terrain/settings'
+import { KIND_VOLCANIC } from '../terrain/settings'
 import type { Terrain } from '../Terrain'
 
 /** A bubble's one colour, linear: pale water-blue air. Its rim takes this, its highlight is white. */
