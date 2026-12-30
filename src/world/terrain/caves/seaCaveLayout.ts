@@ -1149,7 +1149,7 @@ export function placeExcavatedSeaCaves(data: TerrainData, sea: number = SEA_LEVE
       const end = grotto.length - grotto.chamberLong
       const hall = {
         s: end + club.vault, t: grotto.bend, radiusLong: club.vault, radiusWide: club.vault,
-        height: grotto.chamberHeight, floorY: sea + club.top, sea,
+        height: grotto.chamberHeight + .76, floorY: sea + club.top, sea,
       }
       grotto.bend = centreline(grotto, end)
       grotto.length = end

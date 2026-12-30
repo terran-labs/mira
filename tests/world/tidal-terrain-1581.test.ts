@@ -43,7 +43,7 @@ it.each([1,326029])('keeps the full water circuit between solid raised curbs on 
     function floor(x: number, z: number) {
       const y = site.ground(x, z)
       const ray = new RAPIER.Ray({ x, y: y + CLEAR_LANE_TOP, z }, { x: 0, y: -1, z: 0 })
-      expect(world.castRay(ray, CLEAR_LANE_TOP + 1, true)?.timeOfImpact).toBeCloseTo(CLEAR_LANE_TOP, 2)
+      expect(world.castRay(ray, CLEAR_LANE_TOP + 1, true)?.timeOfImpact, JSON.stringify({x:x-site.x,z:z-site.z,y})).toBeCloseTo(CLEAR_LANE_TOP, 2)
       return y
     }
     expect(floor(site.x, site.z)).toBe(site.y)

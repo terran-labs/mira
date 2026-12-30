@@ -258,11 +258,12 @@ it.each(['driver','camera'])('finishes the tidal stage under cover when the %s s
   const link = readLinkStart(query)
   expect(link.geckoVisit).toBe(true)
   const start = link.take({opens:true,setHour() {},terrain:{size,meetStart:name=>meetReply(name,find,0,{
-    size, heightAt:site.ground, liquidHeightAt:()=>0, lavaAt:()=>false,
+    size, heightAt:(x,z)=>sampler.heightAt(x,z), liquidHeightAt:()=>0, lavaAt:()=>false,
     upAt:(x,z)=>sampler.normalAt(x,z,new T.Vector3()).y,
   })}})!
   expect(start.animal).toMatchObject({x:site.x,z:site.z})
   const parked = start.position
+  expect(Math.hypot(parked.x-site.x,parked.z-site.z)).toBeCloseTo(9.3,0)
   const company = () => wildlifeCompanyAt(parked.x,parked.z,size)
   expect(company()).toBe(false)
   const far = new T.Vector3(sampler.data.size/3,1,0)

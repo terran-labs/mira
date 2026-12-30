@@ -3,7 +3,7 @@ import { toWorld, type CavernPlacement } from './cavernShape'
 // Shore coordinates in metres. +z looks out to sea. Both meshes use the
 // same chords, including where the outside shelf breaks at the inlet.
 export const club = {
-  vault: 15.25, island: 6.55, bank: 12.1, crown: 3.42, step: 5.06,
+  vault: 15.68, island: 6.55, bank: 12.1, crown: 3.42, step: 5.06,
   top: 1.38, middle: 1.08, skirt: .82, curb: 1.28, ledge: 1.04,
   road: 9.3, archZ: 8.05, gate: .39,
 } as const
