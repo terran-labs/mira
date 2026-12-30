@@ -436,7 +436,7 @@ export class GpuGrassCompute {
       const s11 = sampleVertex(ix.add(int(1)), iz.add(int(1))).toVar()
       const a = mix(s00, s10, tx)
       const b = mix(s01, s11, tx)
-      const res = mix(a, b, tz).toVar()
+      const res: N = mix(a, b, tz).toVar()
       // Hard-excluded grid corners (allow === 0: rivers, raised lakes, lava banks, boulders, caves,
       // monuments, space base, tree trunks) never bleed grass across a cell boundary.
       const hardBlock = min(min(s00.z, s10.z), min(s01.z, s11.z))
