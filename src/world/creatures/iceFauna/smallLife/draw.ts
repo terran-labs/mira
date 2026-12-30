@@ -14,7 +14,7 @@ import { lodDitherKeep, lodFadeValue } from '../../../lod/lodFadeNode'
 import { LodField, registerLodKind } from '../../../lod/lodTransitions'
 import { nightVisNode } from '../../../terrain/bioGlow'
 import { registerAcrossWater, unregisterAcrossWater } from '../../../water/acrossSurface'
-import { polarForm, type PolarRig, type Species } from './forms'
+import { polarForm, polarFormSteps, type PolarRig, type Species } from './forms'
 import type { Swimmer } from './motion'
 
 const lamp = () => uniform(new T.Color(1,.236,.043))
@@ -110,10 +110,17 @@ export function swimmerMaterial(species: Species, glass: boolean, strength = lam
 
 type Slot = { start:number; count:number; indices: Uint16Array; bones: ArrayLike<number>; owner:number; fade:number }
 
+type PackedPiece = {
+  geo: T.BufferGeometry
+  add(tier: number, member: number, weight: number): void
+  commit(): boolean
+  triangles: number[]
+}
+
 /** All three distances share one draw and skeleton. Each distance has a fixed
  * set of vertex slots. Change only the index list when the membership changes,
  * and only the fading vertices while two outlines trade pixels. */
-function pack(forms: T.BufferGeometry[], count: number, stride: number) {
+function* packSteps(forms: T.BufferGeometry[], count: number, stride: number): Generator<SliceStep, PackedPiece> {
   const geo = new T.BufferGeometry()
   const capacities = [CLOSE,count,count]
   const total = forms.reduce((n,g,i) => n+g.attributes.position.count*capacities[i],0)
@@ -132,18 +139,25 @@ function pack(forms: T.BufferGeometry[], count: number, stride: number) {
       }
     })
     geo.setAttribute(key,new T.BufferAttribute(array,attr.itemSize))
+    yield
   }
   const skin = geo.getAttribute('skinIndex') as T.BufferAttribute
   skin.setUsage(T.StreamDrawUsage)
   const fade = new T.BufferAttribute(new Float32Array(total).fill(1),1).setUsage(T.StreamDrawUsage)
   geo.setAttribute('lodFade',fade)
   let start = 0
-  const slots = forms.map((form,tier) => Array.from({length:capacities[tier]},(): Slot => {
-    const slot = {start, count:form.attributes.position.count, indices:Uint16Array.from(form.index!.array, i => start+i),
-      bones:form.attributes.skinIndex.array, owner:-1, fade:1}
-    start += slot.count
-    return slot
-  }))
+  const slots: Slot[][] = []
+  for (let tier = 0; tier < forms.length; tier++) {
+    const form = forms[tier], tierSlots: Slot[] = []
+    for (let j = 0; j < capacities[tier]; j++) {
+      const slot = {start, count:form.attributes.position.count, indices:Uint16Array.from(form.index!.array, i => start+i),
+        bones:form.attributes.skinIndex.array, owner:-1, fade:1}
+      start += slot.count
+      tierSlots.push(slot)
+      if (j % 8 === 7) yield
+    }
+    slots.push(tierSlots)
+  }
   let dirty = true, previous = -1, length = 0
   const used = [0,0,0]
   function add(tier: number, member: number, weight: number) {
@@ -222,6 +236,7 @@ export const POLAR_SEEN = 48
 type SwimRig = Omit<PolarRig, 'pose'> & { pose(phase: number, turn: number, act: number): void }
 interface SwimSkin {
   form(level?: number): SwimRig
+  formSteps?(level?: number): Generator<SliceStep, SwimRig>
   name: string
   centimetres: number
   levels: typeof levels
@@ -238,7 +253,7 @@ export class SwimDraw {
   private readonly rigs: SwimRig[] = []
   private readonly skeleton: T.Skeleton
   private readonly field: LodField
-  private readonly pieces: ReturnType<typeof pack>[] = []
+  private readonly pieces: PackedPiece[] = []
   private readonly distances: Float32Array
   private readonly order: number[]
   private readonly close: Uint8Array
@@ -270,7 +285,10 @@ export class SwimDraw {
   *build(): Generator<SliceStep,void> {
     const shapes: SwimRig[] = []
     try {
-      for (let l = 0; l < 3; l++) { shapes.push(this.skin.form(l)); yield }
+      for (let l = 0; l < 3; l++) {
+        shapes.push(this.skin.formSteps ? yield* this.skin.formSteps(l) : this.skin.form(l))
+        yield
+      }
       let b = 0
       for (let i = 0; i < this.count; i++) {
         const rig = i < 3 ? shapes[i] : this.skin.form()
@@ -281,7 +299,7 @@ export class SwimDraw {
       }
       this.skeleton.calculateInverses()
       for (let i = 0; i < this.meshes.length; i++) {
-        const piece = pack(shapes.map(s => s.parts[i]),this.count,this.rigs[0].bones.length)
+        const piece = yield* packSteps(shapes.map(s => s.parts[i]),this.count,this.rigs[0].bones.length)
         this.pieces.push(piece)
         this.meshes[i].geometry.dispose()
         this.meshes[i].geometry = piece.geo
@@ -374,6 +392,7 @@ export class PolarDraw extends SwimDraw {
   constructor(species: Species, count: number, group: T.Group) {
     const glass = species === 'angel'
     super({ name: glass ? 'Sea angels' : 'Silver cod', centimetres: glass ? 16.82 : 28,
-      form: level => polarForm(species, level), glass, levels }, count, group)
+      form: level => polarForm(species, level),
+      formSteps: level => polarFormSteps(species, level), glass, levels }, count, group)
   }
 }

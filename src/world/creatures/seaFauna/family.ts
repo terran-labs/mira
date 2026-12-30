@@ -352,16 +352,19 @@ function* mount<P extends SeaPlan>(
     if (cast.meshes) yield* cast.meshes()
     yield* fields.warm(camera)
   }
-  const nearResident = (eyePos: { x: number; z: number }, reach: number, margin = 0): boolean => {
+  const nearResident = (eyePos: { x: number; y: number; z: number }, reach: number, margin = 0): boolean => {
     if (!cast.visit || !(reach > 0)) return false
-    const limit = 240 * reach + margin
+    const eyePlaced = eyePos.x !== 0 || eyePos.y !== 0 || eyePos.z !== 0
     const driver = worldPeople()[0]
+    const resumes = [...(game.pendingResumes?.() ?? [])]
+    if (!eyePlaced && !driver && resumes.length === 0) return false
+    const limit = 140 * reach + margin
     let close = false
     cast.visit((x, _y, z) => {
       if (close) return
-      if (wrapDistance(x, z, eyePos.x, eyePos.z, data.size) < limit) { close = true; return }
+      if (eyePlaced && wrapDistance(x, z, eyePos.x, eyePos.z, data.size) < limit) { close = true; return }
       if (driver && wrapDistance(x, z, driver.x, driver.z, data.size) < limit) { close = true; return }
-      for (const { p } of game.pendingResumes?.() ?? []) {
+      for (const { p } of resumes) {
         if (wrapDistance(x, z, p[0], p[2], data.size) < limit) { close = true; return }
       }
     })

@@ -31,6 +31,7 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { setSeaLeads } from '../../src/world/terrain/seaIce'
 import { leadEdgeAt } from '../../src/world/terrain/seaLeads'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { forEachWildlife } from '../../src/world/wildlifeRegistry'
 import { sharedTerrain } from './sharedTerrain'
 
 const NOW = 1_800_000_000
@@ -183,9 +184,13 @@ describe('Sea fauna (reef and great whales) (#1512)', () => {
     const mock = makeMockGame()
     const sea = createTropicSea({ data, game: mock.game }, [reef, greatWhales])
     try {
-      const homes = sea.plan().puffers.dwellers
-      const far = [-.45, -.25, -.05, .15, .35].flatMap(x => [-.45, -.25, -.05, .15, .35].map(z => ({ x: x * data.size, z: z * data.size })))
-        .find(p => homes.every(h => wrapDistance(p.x, p.z, h.x, h.z, data.size) > 450))!
+      const residents: { x: number; z: number }[] = []
+      forEachWildlife((x, _y, z) => { residents.push({ x, z }) })
+      expect(residents.length).toBeGreaterThan(0)
+      const far = [-.45, -.35, -.25, -.15, -.05, .05, .15, .25, .35, .45]
+        .flatMap(x => [-.45, -.35, -.25, -.15, -.05, .05, .15, .25, .35, .45].map(z => ({ x: x * data.size, z: z * data.size })))
+        .find(p => residents.every(r => wrapDistance(p.x, p.z, r.x, r.z, data.size) > 450))!
+      expect(far, 'an archipelago point far from every sea resident').toBeDefined()
       mock.camera.position.set(far.x, 20, far.z)
       mock.camera.updateMatrixWorld(true)
       mock.game.worldInView = true
@@ -199,6 +204,22 @@ describe('Sea fauna (reef and great whales) (#1512)', () => {
       await expect.poll(() => builtAnimalSkins(mock.scene).length, { timeout: 20_000, interval: 10 }).toBeGreaterThan(5)
     } finally {
       sea.dispose()
+    }
+
+    // Approaching a reef resident during the first second completes immediately.
+    const nearMock = makeMockGame()
+    const sea2 = createTropicSea({ data, game: nearMock.game }, [reef])
+    try {
+      const target = sea2.plan().puffers.dwellers[0]
+      expect(target).toBeDefined()
+      nearMock.camera.position.set(target.x + 80, 10, target.z)
+      nearMock.camera.updateMatrixWorld(true)
+      nearMock.game.worldInView = true
+      nearMock.game.landingSettled = false
+      sea2.update(0.1)
+      expect(builtAnimalSkins(nearMock.scene).length, 'reef skins finished immediately on approach').toBeGreaterThan(0)
+    } finally {
+      sea2.dispose()
     }
   }, 60_000)
 })
