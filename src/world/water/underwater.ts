@@ -65,7 +65,10 @@ import {
   causticSunPath, causticSunShare,
 } from './causticOptics'
 import { WakeCaustics, wakeTier } from './wakeCaustics'
-import { CausticMap, causticMapCompiled, causticMapLight, causticMapOn } from './causticMap'
+import {
+  CAUSTIC_FRUSTUM_TURN_PAD_MAX_RAD, CausticMap, type CausticBedVisibilityInput, type CausticVisibilityCavern,
+  causticBedVisible, causticMapCompiled, causticMapLight, causticMapOn,
+} from './causticMap'
 import { alpineIceLine } from '../terrain/alpineIce'
 import { KIND_VOLCANIC, isLandlocked } from '../terrain/settings'
 import { nearestImage, wrapCoord } from '../../../shared/wrap'
@@ -1061,6 +1064,12 @@ export class Underwater {
   /** Current fog blend, for tests and evidence. */
   get amount() { return this.blend.value }
 
+  /** Traced caustic map draws since creation, for tests and frame-cost checks (#1646). */
+  get causticMapDraws(): number { return this.causticMap.draws }
+
+  /** Whether shaders are reading the traced caustic map on the current frame (#1646). */
+  get causticMapActive(): boolean { return this.causticMap.on }
+
   /** Current bed-caustic mask state, for tests and diagnostics (#1315). */
   get causticMask() {
     const d = this.causticDisc.value
@@ -1134,6 +1143,25 @@ export class Underwater {
   private lastCamX = 0
   private lastCamY = 0
   private lastCamZ = 0
+  private hasLastCamDir = false
+  private lastCamFx = 0
+  private lastCamFy = 0
+  private lastCamFz = -1
+  private readonly sampleTerrainHeight = (x: number, z: number) => this.terrain.heightAt(x, z)
+  private readonly visDisc = { cx: 0, cz: 0, radiusSq: 0, surface: CAUSTIC_NO_LEVEL }
+  private readonly visRiverPool = Array.from({ length: CAUSTIC_RIVER_SLOTS }, () => ({
+    ax: 0, ay: 0, az: 0, hwSq: 0, dx: 0, dy: 0, dz: 0, invLenSq: 0,
+  }))
+  private readonly visRiverSegs: typeof this.visRiverPool = []
+  private readonly visInput: CausticBedVisibilityInput = {
+    camX: 0, camY: 0, camZ: 0,
+    rx: 1, ry: 0, rz: 0,
+    ux: 0, uy: 1, uz: 0,
+    fx: 0, fy: 0, fz: -1,
+    fovDeg: 60, aspect: 16 / 9, turnPadRad: 0,
+    underwater: false, bedSeaLevel: CAUSTIC_NO_LEVEL,
+    disc: null, riverSegs: [],
+  }
   /**
    * How deep under the sea the camera is while it stands in a seabed dome's air pocket, or in the
    * lens's waterline band just under its moonpool's water, else 0, and the fog node's pocket
@@ -1324,9 +1352,9 @@ export class Underwater {
     this.causticShare.value = causticSunShare(sd.y, waterCausticSky.value)
     this.causticRefine.value = waterCausticRefine.value
     this.causticClock.value = (this.causticClock.value + Math.max(0, dt) * waterCausticSpeed.value) % CAUSTIC_LOOP_SECONDS
-    // The traced map is drawn only while some bed near the lens is lit through water.
+    // The traced map is drawn only while some sunlit water bed can be seen (or turned into) by the camera (#1646).
     const bedLit = this.causticGain.value * this.causticShare.value > 0.002
-      && (this.causticLevel.value > -1e8 || this.causticDisc.value.z > 0 || this.riverSegCount.value > 0.5 || p.y < this.bedSeaLevel.value + 80)
+      && this.isSunlitWaterBedVisible(p, jumped, lensInWater, pocketDepth, kind, surface, nearSea, terrainData, wrap)
     this.wake?.update(this.game.renderer, bedLit)
     this.causticMap.draw(this.game.renderer, this.causticClock.value, bedLit)
     syncSunCover(this.game.renderer, dt, p.x, p.z, this.causticGain.value > 0.002 ? this.causticLevel.value : -1e9, sd, wrap)
@@ -1616,6 +1644,78 @@ export class Underwater {
     this.riverSegCount.value = segCount
   }
 
+  /**
+   * Generous camera-frustum visibility test for whether any sunlit underwater bed is in view
+   * or close enough to enter on a fast turn (#1646). Zero per-frame allocations.
+   */
+  private isSunlitWaterBedVisible(
+    p: T.Vector3,
+    jumped: boolean,
+    lensInWater: boolean,
+    pocketDepth: number,
+    kind: 'water' | 'lava' | null,
+    surface: number,
+    nearSea: boolean,
+    terrainData: TerrainData | undefined,
+    wrap: number,
+  ): boolean {
+    const camera = this.game.camera
+    camera.updateMatrixWorld?.()
+    const e = camera.matrixWorld.elements
+    const rLen = Math.hypot(e[0], e[1], e[2]) || 1
+    const uLen = Math.hypot(e[4], e[5], e[6]) || 1
+    const fLen = Math.hypot(e[8], e[9], e[10]) || 1
+    const rx = e[0] / rLen, ry = e[1] / rLen, rz = e[2] / rLen
+    const ux = e[4] / uLen, uy = e[5] / uLen, uz = e[6] / uLen
+    const fx = -e[8] / fLen, fy = -e[9] / fLen, fz = -e[10] / fLen
+
+    let turnPadRad = 0
+    if (this.hasLastCamDir && !jumped) {
+      const dot = Math.max(-1, Math.min(1, fx * this.lastCamFx + fy * this.lastCamFy + fz * this.lastCamFz))
+      turnPadRad = Math.min(CAUSTIC_FRUSTUM_TURN_PAD_MAX_RAD, Math.acos(dot) * 1.5)
+    }
+    this.hasLastCamDir = true
+    this.lastCamFx = fx; this.lastCamFy = fy; this.lastCamFz = fz
+
+    const underwater = lensInWater
+      || pocketDepth > 0
+      || (kind === 'water' && Number.isFinite(surface) && p.y < surface + LENS_BAND)
+      || (nearSea && this.lava.value === 0)
+    if (underwater) return true
+
+    const d = this.causticDisc.value
+    const hasDisc = d.z > 0
+    if (hasDisc) {
+      this.visDisc.cx = d.x; this.visDisc.cz = d.y; this.visDisc.radiusSq = d.z; this.visDisc.surface = d.w
+    }
+    const segCount = Math.max(0, Math.min(CAUSTIC_RIVER_SLOTS, Math.round(this.riverSegCount.value)))
+    this.visRiverSegs.length = 0
+    for (let i = 0; i < segCount; i++) {
+      const a = this.riverSegA[i].value, dv = this.riverSegD[i].value
+      const slot = this.visRiverPool[i]
+      slot.ax = a.x; slot.ay = a.y; slot.az = a.z; slot.hwSq = a.w
+      slot.dx = dv.x; slot.dy = dv.y; slot.dz = dv.z; slot.invLenSq = dv.w
+      this.visRiverSegs.push(slot)
+    }
+
+    const v = this.visInput
+    v.camX = p.x; v.camY = p.y; v.camZ = p.z
+    v.rx = rx; v.ry = ry; v.rz = rz
+    v.ux = ux; v.uy = uy; v.uz = uz
+    v.fx = fx; v.fy = fy; v.fz = fz
+    v.fovDeg = camera.fov ?? 60
+    v.aspect = camera.aspect || 16 / 9
+    v.turnPadRad = turnPadRad
+    v.underwater = false
+    v.bedSeaLevel = this.bedSeaLevel.value
+    v.disc = hasDisc ? this.visDisc : null
+    v.riverSegs = this.visRiverSegs
+    v.heightAt = typeof this.terrain.heightAt === 'function' ? this.sampleTerrainHeight : undefined
+    v.caverns = terrainData?.caverns as readonly CausticVisibilityCavern[] | undefined
+    v.wrapSize = wrap > 0 ? wrap : (terrainData?.size ?? 0)
+    return causticBedVisible(v)
+  }
+
   /** Clear per-world liquid state on terrain regeneration while keeping the fog graph and lens camera bound. */
   reset() {
     this.wake?.reset()
@@ -1639,6 +1739,7 @@ export class Underwater {
       this.riverSegD[i].value.set(0, 0, 0, 0)
     }
     this.hasLastCam = false
+    this.hasLastCamDir = false
     this.look = -1
     this.fresh = false
     this.body = null

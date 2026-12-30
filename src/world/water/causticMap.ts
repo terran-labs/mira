@@ -37,8 +37,335 @@ import {
   CAUSTIC_LOOP_SECONDS, CAUSTIC_MAP_BLUR, CAUSTIC_MAP_DEEP, CAUSTIC_MAP_SHALLOW, CAUSTIC_MAP_SOFT, CAUSTIC_MAP_TILE, CAUSTIC_MAP_WAVES, CAUSTIC_PEAK,
   WATER_BEND, WATER_DISPERSION, causticFilter,
 } from './causticOptics'
+import {
+  CAUSTIC_FADE_TO, CAUSTIC_NO_LEVEL, type CausticDiscMask, type CausticRiverSegmentMask,
+} from './waterEffectsMath'
+import { nearestImage } from '../../../shared/wrap'
 
 type N = any // TSL node
+
+/** Shader caustic cutoff is 160 m (`distSq < 25600` in underwater.ts); pad by 20 m for motion and waves. */
+export const CAUSTIC_VISIBILITY_REACH = 180
+/** Static angular padding (radians, 8 degrees) outside every viewport edge so water never pops in. */
+export const CAUSTIC_FRUSTUM_BASE_PAD_RAD = (8 * Math.PI) / 180
+/** Additional angular padding cap (radians, +12 degrees) added dynamically during fast camera turns. */
+export const CAUSTIC_FRUSTUM_TURN_PAD_MAX_RAD = (12 * Math.PI) / 180
+/** Vertical padding (metres) around elevated water surfaces and caustic bed depths. */
+const SURFACE_PAD = 4
+/** Shoreline elevation tolerance (metres) above sea level when scanning terrain for coastal shallows. */
+const SHORE_MARGIN = 0.5
+/** Half-angle clamp (radians, ~86.4 degrees) keeping frustum tangents finite. */
+const MAX_HALF_ANGLE = Math.PI * 0.48
+
+export interface CausticVisibilityCavern {
+  centreX: number
+  centreZ: number
+  clearRadius: number
+  y: number
+  exitY?: number
+  submerged?: boolean
+  coastalGrotto?: boolean
+}
+
+export interface CausticBedVisibilityInput {
+  /** Camera world position. */
+  camX: number
+  camY: number
+  camZ: number
+  /** Camera world orthonormal basis: right (R), up (U), forward (F). */
+  rx: number; ry: number; rz: number
+  ux: number; uy: number; uz: number
+  fx: number; fy: number; fz: number
+  /** Vertical field of view in degrees, and viewport width / height. */
+  fovDeg: number
+  aspect: number
+  /** Extra angular pad in radians for fast camera turns (>= 0). */
+  turnPadRad?: number
+  /** True when the lens is submerged, in a waterline split band, or inside a seabed dome pocket. */
+  underwater: boolean
+  /** Active sea surface height for bed caustics, or CAUSTIC_NO_LEVEL when sea has no open water. */
+  bedSeaLevel: number
+  /** Active elevated lake/tarn/pool/cave-pool caustic disc, or null. */
+  disc: Readonly<CausticDiscMask> | null
+  /** Active local elevated river capsule segments (0..CAUSTIC_RIVER_SLOTS). */
+  riverSegs: readonly Readonly<CausticRiverSegmentMask>[]
+  /** Optional terrain height query to distinguish open sea from waterless inland terrain. */
+  heightAt?: (x: number, z: number) => number
+  /** Optional caverns list so submerged sea caves and coastal tide-grottos keep the map live. */
+  caverns?: readonly CausticVisibilityCavern[]
+  /** World tile wrap size in metres (0 when non-wrapping). */
+  wrapSize?: number
+}
+
+// Reusable scratch buffers for zero-allocation per-frame visibility checks.
+const PLANE_NX = new Float64Array(5)
+const PLANE_NY = new Float64Array(5)
+const PLANE_NZ = new Float64Array(5)
+
+function evalRayY(fy: number, ry: number, uy: number, u: number, v: number): number {
+  return (fy + u * ry + v * uy) / Math.hypot(1, u, v)
+}
+
+function aabbInPaddedFrustum(
+  minX: number, minY: number, minZ: number,
+  maxX: number, maxY: number, maxZ: number,
+  camX: number, camY: number, camZ: number,
+  minFrustumY: number, maxFrustumY: number,
+  reachSq: number, wide: boolean,
+): boolean {
+  const cx = camX < minX ? minX : camX > maxX ? maxX : camX
+  const cy = camY < minY ? minY : camY > maxY ? maxY : camY
+  const cz = camZ < minZ ? minZ : camZ > maxZ ? maxZ : camZ
+  const dx = cx - camX, dy = cy - camY, dz = cz - camZ
+  if (dx * dx + dy * dy + dz * dz > reachSq) return false
+  if (maxY < minFrustumY || minY > maxFrustumY) return false
+  if (wide) return true
+  for (let i = 0; i < 5; i++) {
+    const nx = PLANE_NX[i], ny = PLANE_NY[i], nz = PLANE_NZ[i]
+    const px = nx >= 0 ? minX : maxX
+    const py = ny >= 0 ? minY : maxY
+    const pz = nz >= 0 ? minZ : maxZ
+    if ((px - camX) * nx + (py - camY) * ny + (pz - camZ) * nz > 0) return false
+  }
+  return true
+}
+
+function verticalSegmentInPaddedFrustum(
+  x: number, z: number, y0: number, y1: number,
+  camX: number, camY: number, camZ: number,
+  reachSq: number, wide: boolean,
+): boolean {
+  const dx = x - camX, dz = z - camZ
+  const cy = camY < y0 ? y0 : camY > y1 ? y1 : camY
+  const dy = cy - camY
+  if (dx * dx + dy * dy + dz * dz > reachSq) return false
+  if (wide) return true
+  let lo = y0, hi = y1
+  for (let i = 0; i < 5; i++) {
+    const nx = PLANE_NX[i], ny = PLANE_NY[i], nz = PLANE_NZ[i]
+    const a = dx * nx + dz * nz - camY * ny
+    if (Math.abs(ny) < 1e-9) {
+      if (a > 0) return false
+    } else if (ny > 0) {
+      const lim = -a / ny
+      if (lim < hi) hi = lim
+    } else {
+      const lim = -a / ny
+      if (lim > lo) lo = lim
+    }
+    if (lo > hi) return false
+  }
+  return true
+}
+
+/**
+ * Generous visibility check for whether any sunlit underwater bed can appear in (or turn into)
+ * the current frame (#1646). Returns true conservatively whenever the camera is underwater or
+ * when any active sea bed, elevated lake/pool/cave-pool, river reach, or sea cavern intersects
+ * the generously padded camera frustum within CAUSTIC_VISIBILITY_REACH.
+ */
+export function causticBedVisible(input: CausticBedVisibilityInput): boolean {
+  if (input.underwater) return true
+
+  const hasSea = input.bedSeaLevel > CAUSTIC_NO_LEVEL * 0.5
+  const hasDisc = input.disc !== null && input.disc.radiusSq > 0
+  const hasRivers = input.riverSegs.length > 0
+  if (!hasSea && !hasDisc && !hasRivers) return false
+
+  const { camX, camY, camZ, rx, ry, rz, ux, uy, uz, fx, fy, fz } = input
+  const fovDeg = Number.isFinite(input.fovDeg) && input.fovDeg > 1 ? input.fovDeg : 60
+  const aspect = Number.isFinite(input.aspect) && input.aspect > 0.05 ? input.aspect : 16 / 9
+  const extraTurn = Number.isFinite(input.turnPadRad) && (input.turnPadRad as number) > 0
+    ? Math.min(CAUSTIC_FRUSTUM_TURN_PAD_MAX_RAD, input.turnPadRad as number)
+    : 0
+  const padRad = CAUSTIC_FRUSTUM_BASE_PAD_RAD + extraTurn
+
+  const halfV = (fovDeg * Math.PI) / 360
+  const halfH = Math.atan(Math.tan(halfV) * aspect)
+  const rawPadV = halfV + padRad
+  const rawPadH = halfH + padRad
+  const wide = rawPadV >= MAX_HALF_ANGLE || rawPadH >= MAX_HALF_ANGLE
+  const padV = Math.min(MAX_HALF_ANGLE, rawPadV)
+  const padH = Math.min(MAX_HALF_ANGLE, rawPadH)
+  const cosV = Math.cos(padV), sinV = Math.sin(padV), tanV = sinV / cosV
+  const cosH = Math.cos(padH), sinH = Math.sin(padH), tanH = sinH / cosH
+
+  // Five outward-facing frustum planes passing through the camera origin.
+  PLANE_NX[0] = -fx; PLANE_NY[0] = -fy; PLANE_NZ[0] = -fz
+  PLANE_NX[1] = rx * cosH - fx * sinH; PLANE_NY[1] = ry * cosH - fy * sinH; PLANE_NZ[1] = rz * cosH - fz * sinH
+  PLANE_NX[2] = -rx * cosH - fx * sinH; PLANE_NY[2] = -ry * cosH - fy * sinH; PLANE_NZ[2] = -rz * cosH - fz * sinH
+  PLANE_NX[3] = ux * cosV - fx * sinV; PLANE_NY[3] = uy * cosV - fy * sinV; PLANE_NZ[3] = uz * cosV - fz * sinV
+  PLANE_NX[4] = -ux * cosV - fx * sinV; PLANE_NY[4] = -uy * cosV - fy * sinV; PLANE_NZ[4] = -uz * cosV - fz * sinV
+
+  // Exact minimum and maximum Y slope of unit rays inside the padded frustum.
+  let minRayY = 1, maxRayY = -1
+  let nadirInside = false
+  if (wide) {
+    minRayY = -1; maxRayY = 1; nadirInside = true
+  } else {
+    const pushY = (val: number) => {
+      if (val < minRayY) minRayY = val
+      if (val > maxRayY) maxRayY = val
+    }
+    if (fy < 0 && Math.abs(ry) <= -fy * tanH && Math.abs(uy) <= -fy * tanV) {
+      minRayY = -1; nadirInside = true
+    }
+    if (fy > 0 && Math.abs(ry) <= fy * tanH && Math.abs(uy) <= fy * tanV) {
+      maxRayY = 1
+    }
+    pushY(evalRayY(fy, ry, uy, -tanH, -tanV))
+    pushY(evalRayY(fy, ry, uy, tanH, -tanV))
+    pushY(evalRayY(fy, ry, uy, -tanH, tanV))
+    pushY(evalRayY(fy, ry, uy, tanH, tanV))
+    // Edge extrema along top/bottom (v = +/-tanV) and left/right (u = +/-tanH).
+    for (let s = -1; s <= 1; s += 2) {
+      const v = s * tanV
+      const aV = fy + v * uy, cV = 1 + v * v
+      pushY(evalRayY(fy, ry, uy, 0, v))
+      if (Math.abs(aV) > 1e-8) {
+        const uOpt = Math.max(-tanH, Math.min(tanH, (ry * cV) / aV))
+        pushY(evalRayY(fy, ry, uy, uOpt, v))
+      }
+      const u = s * tanH
+      const aU = fy + u * ry, cU = 1 + u * u
+      pushY(evalRayY(fy, ry, uy, u, 0))
+      if (Math.abs(aU) > 1e-8) {
+        const vOpt = Math.max(-tanV, Math.min(tanV, (uy * cU) / aU))
+        pushY(evalRayY(fy, ry, uy, u, vOpt))
+      }
+    }
+  }
+
+  const reach = CAUSTIC_VISIBILITY_REACH
+  const reachSq = reach * reach
+  const minFrustumY = camY + (minRayY < 0 ? minRayY * reach : 0)
+  const maxFrustumY = camY + (maxRayY > 0 ? maxRayY * reach : 0)
+
+  // 1. Elevated lake, tarn, pond, pool, river-source pool, or elevated cave spring pool.
+  if (hasDisc) {
+    const d = input.disc!
+    const r = Math.sqrt(d.radiusSq) + 2
+    const surfTop = d.surface + Math.min(SURFACE_PAD, camY > d.surface ? Math.max(0.25, (camY - d.surface) * 0.5) : SURFACE_PAD)
+    if (aabbInPaddedFrustum(
+      d.cx - r, d.surface - CAUSTIC_FADE_TO - SURFACE_PAD, d.cz - r,
+      d.cx + r, surfTop, d.cz + r,
+      camX, camY, camZ, minFrustumY, maxFrustumY, reachSq, wide,
+    )) return true
+  }
+
+  // 2. Local elevated river / stream capsule segments.
+  for (let i = 0; i < input.riverSegs.length; i++) {
+    const s = input.riverSegs[i]
+    if (!(s.hwSq > 0)) continue
+    const hw = Math.sqrt(s.hwSq) + 2
+    const bx = s.ax + s.dx, by = s.ay + s.dy, bz = s.az + s.dz
+    const topY = Math.max(s.ay, by)
+    const surfTop = topY + Math.min(SURFACE_PAD, camY > topY ? Math.max(0.25, (camY - topY) * 0.5) : SURFACE_PAD)
+    if (aabbInPaddedFrustum(
+      Math.min(s.ax, bx) - hw, Math.min(s.ay, by) - CAUSTIC_FADE_TO - SURFACE_PAD, Math.min(s.az, bz) - hw,
+      Math.max(s.ax, bx) + hw, surfTop, Math.max(s.az, bz) + hw,
+      camX, camY, camZ, minFrustumY, maxFrustumY, reachSq, wide,
+    )) return true
+  }
+
+  // 3. Sea water (open ocean, shorelines, bays, and submerged/coastal sea caves).
+  if (!hasSea) return false
+  const sl = input.bedSeaLevel
+  const seaTop = sl + (camY > sl ? Math.min(2.0, Math.max(0.25, (camY - sl) * 0.5)) : 2.0)
+  const seaBot = sl - CAUSTIC_FADE_TO - SURFACE_PAD
+  if (minFrustumY > seaTop || maxFrustumY < seaBot) return false
+
+  // 3a. Sea caves and coastal tide-grottos whose carved floor drops under sea level beneath a dry roof.
+  const caverns = input.caverns
+  if (caverns && caverns.length > 0) {
+    const wrap = input.wrapSize && input.wrapSize > 0 ? input.wrapSize : 0
+    for (let i = 0; i < caverns.length; i++) {
+      const c = caverns[i]
+      if (!c.submerged && !c.coastalGrotto && !(c.y < sl) && !(c.exitY !== undefined && c.exitY < sl)) continue
+      const wx = wrap > 0 ? nearestImage(c.centreX, camX, wrap) : c.centreX
+      const wz = wrap > 0 ? nearestImage(c.centreZ, camZ, wrap) : c.centreZ
+      const cr = Math.max(4, c.clearRadius) + 4
+      if (aabbInPaddedFrustum(
+        wx - cr, seaBot, wz - cr,
+        wx + cr, seaTop, wz + cr,
+        camX, camY, camZ, minFrustumY, maxFrustumY, reachSq, wide,
+      )) return true
+    }
+  }
+
+  // 3b. Horizontal radial bounds where the padded frustum intersects [seaBot, seaTop] within reach.
+  let dMin = 0
+  if (camY > seaTop) {
+    if (!(minRayY < -1e-4)) return false
+    const hSlope = minRayY <= -0.9999 ? 0 : Math.sqrt(Math.max(0, 1 - minRayY * minRayY)) / -minRayY
+    dMin = Math.max(0, (camY - seaTop) * hSlope - 4)
+    if (dMin > reach) return false
+  }
+  let dMax = reach
+  if (maxRayY < -1e-4 && camY > seaBot) {
+    const hSlope = maxRayY <= -0.9999 ? 0 : Math.sqrt(Math.max(0, 1 - maxRayY * maxRayY)) / -maxRayY
+    dMax = Math.min(reach, (camY - seaBot) * hSlope + 4)
+  }
+
+  const heightAt = input.heightAt
+  if (!heightAt) return true
+
+  const wetCut = sl + SHORE_MARGIN
+  if (dMin <= 4 && verticalSegmentInPaddedFrustum(camX, camZ, seaBot, seaTop, camX, camY, camZ, reachSq, wide)) {
+    if (heightAt(camX, camZ) < wetCut) return true
+  }
+
+  // Determine the azimuthal sweep of the padded frustum in XZ.
+  const hLen = Math.hypot(fx, fz)
+  let fullCircle = wide || nadirInside || hLen < 0.15
+  let fwdX = 0, fwdZ = -1, rtX = 1, rtZ = 0
+  let azMin = -Math.PI, azMax = Math.PI
+  if (!fullCircle) {
+    fwdX = fx / hLen; fwdZ = fz / hLen
+    rtX = -fwdZ; rtZ = fwdX
+    azMin = Infinity; azMax = -Infinity
+    // Project the 4 corners + 4 edge midpoints to bound the horizontal azimuth sweep.
+    const testAz = (u: number, v: number) => {
+      const dx = fx + u * rx + v * ux
+      const dz = fz + u * rz + v * uz
+      const fComp = dx * fwdX + dz * fwdZ
+      if (fComp <= 0.05 * Math.hypot(dx, dz)) { fullCircle = true; return }
+      const rComp = dx * rtX + dz * rtZ
+      const ang = Math.atan2(rComp, fComp)
+      if (ang < azMin) azMin = ang
+      if (ang > azMax) azMax = ang
+    }
+    testAz(-tanH, -tanV); testAz(tanH, -tanV); testAz(-tanH, tanV); testAz(tanH, tanV)
+    testAz(0, -tanV); testAz(0, tanV); testAz(-tanH, 0); testAz(tanH, 0)
+    if (!fullCircle && azMax - azMin >= Math.PI * 1.85) fullCircle = true
+  }
+
+  const startD = Math.max(8, dMin)
+  const endD = Math.max(startD, dMax)
+  const rings = Math.max(2, Math.min(10, Math.ceil((endD - startD) / 20) + 1))
+  const azSpan = fullCircle ? Math.PI * 2 : azMax - azMin
+
+  for (let ri = 0; ri < rings; ri++) {
+    const d = rings === 1 ? startD : startD + ((endD - startD) * ri) / (rings - 1)
+    if (d > reach) break
+    const nAng = fullCircle
+      ? Math.max(8, Math.min(16, Math.ceil((Math.PI * 2 * d) / 28)))
+      : Math.max(5, Math.min(13, Math.ceil((azSpan * d) / 22) + 1))
+    for (let ai = 0; ai < nAng; ai++) {
+      const ang = fullCircle
+        ? (Math.PI * 2 * ai) / nAng
+        : (nAng === 1 ? (azMin + azMax) * 0.5 : azMin + (azSpan * ai) / (nAng - 1))
+      const ca = Math.cos(ang), sa = Math.sin(ang)
+      const dirX = fullCircle ? ca : fwdX * ca + rtX * sa
+      const dirZ = fullCircle ? sa : fwdZ * ca + rtZ * sa
+      const qx = camX + dirX * d
+      const qz = camZ + dirZ * d
+      if (!verticalSegmentInPaddedFrustum(qx, qz, seaBot, seaTop, camX, camY, camZ, reachSq, wide)) continue
+      if (heightAt(qx, qz) < wetCut) return true
+    }
+  }
+  return false
+}
 
 /** The traced map on a device that can carry it: 1 draws it, 0 keeps the per-pixel form. A level sets it (core/quality.ts). */
 export const waterCausticMap = defineParam({ id: 'water.causticMap', label: 'Traced caustic map (desktop, WebGPU)', group: 'Water', scope: 'client', default: 1, min: 0, max: 1, step: 1 })
