@@ -24,6 +24,7 @@ import {
   RendererUtils,
   Vector2,
   Vector3,
+  Vector4,
   WebGPUCoordinateSystem,
   type Camera,
   type Texture,
@@ -233,6 +234,8 @@ export class TAAUNode extends Node {
   private readonly oldBodyToClip = uniform(new Matrix4())
   private readonly boxCenter = uniform(new Vector3())
   private readonly boxRadius = uniform(new Vector3())
+  private readonly bodyRect = uniform(new Vector4())
+  private readonly corner = new Vector4()
   private readonly bodyToClip = new Matrix4()
   private previousBody = -1
   private previousJump = -1
@@ -346,7 +349,7 @@ export class TAAUNode extends Node {
 
   // Project with the drawn pose, including interpolation. The old clip transform already
   // includes the old camera. A depth behind glass or between wheels stays in world space.
-  private followBody(v: Vehicle): void {
+  private followBody(v: Vehicle, width: number, height: number): void {
     const obj = v.object, jump = v.teleportSeq + v.reseatSeq
     if (this.previousBody !== obj.id || this.previousJump !== jump) this.resetHistory()
     this.previousBody = obj.id
@@ -359,14 +362,30 @@ export class TAAUNode extends Node {
     // Leave clearance for suspension compression. Ignore hidden vehicles and native resolution.
     const low = -0.6 * v.restHeight(), high = top + 0.12
     this.boxCenter.value.set(0, (high + low) / 2, (tail - nose) / 2)
-    if (!obj.visible || this.renderScale >= 0.999 || !beam) this.boxRadius.value.setScalar(-1)
-    else this.boxRadius.value.set(beam + 0.06, (high - low) / 2, (tail + nose) / 2 + 0.08)
+    const rect = this.bodyRect.value
+    if (!obj.visible || this.renderScale >= 0.999 || !beam) {
+      rect.set(1, 1, 0, 0)
+      return
+    }
+    const r = this.boxRadius.value.set(beam + 0.06, (high - low) / 2, (tail + nose) / 2 + 0.08)
+    const c = this.boxCenter.value
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity
+    for (let i = 0; i < 8; i++) {
+      const p = this.corner.set(i & 1 ? r.x : -r.x, c.y + (i & 2 ? r.y : -r.y),
+        c.z + (i & 4 ? r.z : -r.z), 1).applyMatrix4(this.bodyToClip)
+      // A box crossing the eye has no bounded projection. Leave the cockpit alone.
+      if (p.w <= 0) { rect.set(1, 1, 0, 0); return }
+      const x = .5 + .5 * p.x / p.w, y = .5 - .5 * p.y / p.w
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x)
+      y0 = Math.min(y0, y); y1 = Math.max(y1, y)
+    }
+    rect.set(x0 - 3 / width, y0 - 3 / height, x1 + 3 / width, y1 + 3 / height)
   }
 
   setViewOffset(renderWidth: number, renderHeight: number): void {
     this.camera.updateProjectionMatrix?.()
     this._originalProjectionMatrix.copy(this.camera.projectionMatrix)
-    if (this.playerVehicle) this.followBody(this.playerVehicle())
+    if (this.playerVehicle) this.followBody(this.playerVehicle(), renderWidth, renderHeight)
     this._velocityCtx?.setProjectionMatrix(this._originalProjectionMatrix)
     // Pre-multiply prevProj * prevView * curCamWorld * curProjInv once per frame on CPU so
     // Zero-MRT reprojection runs 1 mat4*vec4 + 1 divide per pixel instead of 4 mat4*vec4 + 2 divides.
@@ -589,12 +608,37 @@ export class TAAUNode extends Node {
               : vec4(vec3(uvNode.x, uvNode.y.oneMinus(), centerDepth).mul(2.0).sub(1.0), 1.0)
             const hUv = getScreenPositionFromClip(this._reprojMatrix.mul(clipPos)).toVar()
             if (this.playerVehicle) {
-              // Compare homogeneous coordinates directly. Only matching depths need the
-              // second projection, and stationary cameras skip this whole branch.
-              const local = this.clipToBody.mul(clipPos).toVar()
-              const outside = abs(local.xyz.sub(this.boxCenter.mul(local.w))).sub(this.boxRadius.mul(local.w)).toVar()
-              If(max(outside.x, max(outside.y, outside.z)).lessThan(0), () => {
-                hUv.assign(getScreenPositionFromClip(this.oldBodyToClip.mul(local)))
+              const rect = this.bodyRect
+              const excess = max(rect.xy.sub(uvNode), uvNode.sub(rect.zw))
+              If(max(excess.x, excess.y).lessThanEqual(0), () => {
+                const inside = (local: N) => {
+                  const d = abs(local.xyz.sub(this.boxCenter.mul(local.w))).sub(this.boxRadius.mul(local.w)).toVar()
+                  return max(d.x, max(d.y, d.z)).lessThan(0)
+                }
+                const local = this.clipToBody.mul(clipPos).toVar()
+                If(inside(local), () => {
+                  hUv.assign(getScreenPositionFromClip(this.oldBodyToClip.mul(local)))
+                }).Else(() => {
+                  // A silhouette pixel may have sampled the background. Check the closest
+                  // corner at its own texel centre, then move the output ray at that depth.
+                  const best = float(centerDepth).toVar()
+                  const at = ivec2(baseTexel).toVar()
+                  for (const dx of [-1, 1]) for (const dy of [-1, 1]) {
+                    const pos = baseTexel.add(ivec2(dx, dy)).max(ivec2(0)).min(lowMaxI).toVar()
+                    const z = this.depthNode.load(pos).r.toVar()
+                    If(builder.renderer.reversedDepthBuffer ? z.greaterThan(best) : z.lessThan(best), () => {
+                      best.assign(z)
+                      at.assign(pos)
+                    })
+                  }
+                  const sampleUv = vec2(at).add(.5).div(lowSize).sub(this._sceneOffsetUv)
+                  const z = useZeroToOneDepth ? best : best.mul(2).sub(1)
+                  const ray = vec4(vec2(sampleUv.x, sampleUv.y.oneMinus()).mul(2).sub(1), z, 1)
+                  If(inside(this.clipToBody.mul(ray).toVar()), () => {
+                    const rim = this.clipToBody.mul(vec4(clipPos.xy, z, 1))
+                    hUv.assign(getScreenPositionFromClip(this.oldBodyToClip.mul(rim)))
+                  })
+                })
               })
             }
             historyUv.assign(hUv)
