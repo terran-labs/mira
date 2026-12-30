@@ -48,6 +48,20 @@ it('uses the jump to catch with both palms and plants on the deck without writin
   expect(rey.wheelsGrounded).toBeGreaterThan(0)
 })
 
+it('takes a running jump onto a thin deck and stays there when the controls go neutral', () => {
+  const { rey, solid, input, tick, jump } = scene(4.9)
+  solid(4, .12)
+  input.y = 1
+  jump()
+  for (let i = 0; i < 50 && !rey.climbing; i++) tick()
+  expect(rey.climbing).toBe(true)
+  input.y = 0
+  for (let i = 0; i < 115; i++) tick()
+  expect(rey.climbing).toBe(false)
+  expect(rey.body.translation().z).toBeLessThan(0)
+  expect(rey.body.translation().y - rey.restHeight()).toBeCloseTo(4, 1)
+})
+
 it.each(['roof','narrow','water','lava','sensor','distant','no jump'])('refuses an unsafe catch or missing input (%s)', kind => {
   const { rey, solid, terrain, jump, tick } = scene(kind === 'distant' ? 1.9 : .4)
   const edge = solid(3.5, 1.75, kind === 'narrow' ? .1 : 3)
@@ -99,7 +113,6 @@ it('grabs the actual edge only on a towed ollie and releases for the landing', (
     if (grab === 1) {
       const cuff = boardAnchor.worldToLocal(leftArm.wrist.getWorldPosition(new Vector3()))
       const other = boardAnchor.worldToLocal(rightArm.wrist.getWorldPosition(new Vector3()))
-      if (!held) console.info(frame, cuff.toArray(), other.toArray(), boardAnchor.worldToLocal(leftArm.shoulder.getWorldPosition(new Vector3())).toArray())
       if (Math.abs(cuff.x + boardWidthAt(0, REY_BOARD_WIDTH)) > .08 || Math.abs(cuff.z) > .18 || Math.abs(cuff.y) > .05 ||
         other.z > -.3 || rey.wheelsGrounded) throw Error('Missed edge grab or balance arm')
       held++
