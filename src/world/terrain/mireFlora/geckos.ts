@@ -24,7 +24,7 @@ import type { Perch } from './flora'
 import type { Plant, Water } from './sites'
 import { createMoss, mossWave } from './geckoMoss'
 import { dayNow } from '../../sky/dayCycle'
-import { dryPath, fitWall, type Circle } from './geckoSites'
+import { dryPath, type Circle } from './geckoSites'
 
 const { sin, cos, PI } = Math
 const tau = PI * 2
@@ -103,12 +103,9 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
       console.warn('Unable to prepare the tidal garden',error)
     })
   }
-  const stop = sites.flatMap(site => site.wall && caves && !site.tidal
-    ? [caves.watchInterior(site.wall.cave, rock => fitWall(site, rock, water))] : [])
   const random = rng(seed ^ 1388)
   const hosts: Host[] = laid.map(h => ({ ...h, p: h.laid, tilt: new T.Quaternion(), gone: false }))
-  const pathsByHost: { perch: Perch; host?: Host; site?: Circle; phase: number }[] = []
-  for (const site of sites) if (site.wall && !site.tidal) pathsByHost.push({ site, perch: site.wall, phase: random() * tau })
+  const pathsByHost: { perch: Perch; host: Host; phase: number }[] = []
   const plant = new T.Matrix4(), start = new T.Vector3(), end = new T.Vector3()
   for (const host of hosts) {
     const paths = host.tiers[0].mesh.geometry.userData.perches as Perch[] | undefined
@@ -130,10 +127,10 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
     readonly feet?: number[][]; resident: ReturnType<typeof geckoResident>
   })[] = []
   for (const c of pathsByHost) {
-    const origin = c.host?.p ?? c.perch.start
+    const origin = c.host.p
     climbs.push({ ...c, selected:false, rank:0, dart:0, reveal:1, matrix:new T.Matrix4(),
       get feet() { return contacts.get(c.perch) },
-      resident: geckoResident(origin.x, origin.y, origin.z, .68*(c.host?.p.scale ?? 1)) })
+      resident: geckoResident(origin.x, origin.y, origin.z, .68*c.host.p.scale) })
   }
   const candidates: typeof climbs = []
   const mobile = resolvedQualityProfile() === 'mobile'
@@ -194,7 +191,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
     }
   })()))
   function fitFeet({host,perch}: typeof climbs[number]) {
-    if (!host || contacts.has(perch)) return
+    if (contacts.has(perch)) return
     let job = fitting.get(perch)
     if (!job) {
       const mesh = host.tiers[0].mesh
@@ -336,8 +333,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
       seat()
       moss.seat(index)
     }
-    const hanging = climbs.find(c=>c.site===site && c.perch.start.distanceTo(base.set(site.x,site.y,site.z))<8)
-      ?? climbs.find(c=>c.host && wrapDistance(c.host.p.x,c.host.p.z,site.x,site.z,size)<5)
+    const hanging = climbs.find(c=>wrapDistance(c.host.p.x,c.host.p.z,site.x,site.z,size)<5)
     const fans = site.tidal ? [] : invite(site,index,seed,mobile,moss,!!hanging)
     return { index, site, pads, players, fans, hanging, pools: moss.pools[index], followGround }
   })
@@ -359,7 +355,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
   /** Everybody whose bank or plant is gone waits out of sight, and nothing meets them. */
   function settle() {
     for (const s of stages) for (const { resident } of [...s.players,...s.fans]) resident.gone = !!s.site.gone
-    for (const c of climbs) c.resident.gone = !!(c.host ? c.host.gone : c.site?.gone)
+    for (const c of climbs) c.resident.gone = c.host.gone
     for (const r of residents) if (r.gone) { r.root.visible = false; r.close = undefined }
     // The guide asks for its places again only when the list is another one.
     const now = sites.filter(s => !s.gone)
@@ -385,7 +381,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
   function untilShown(eye: Vec3Like) {
     let left = Infinity
     for (const p of here) left = Math.min(left,wrapDistance(eye.x,eye.z,p.x,p.z,size)-bandRange())
-    for (const {host,resident} of climbs) if (host && !resident.gone) {
+    for (const {host,resident} of climbs) if (!resident.gone) {
       left = Math.min(left,wrapDistance(eye.x,eye.z,host.p.x,host.p.z,size)-climbRange())
     }
     return Math.max(0,left)
@@ -435,7 +431,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
         await prepareHall()
         await venue?.cover(yieldFrame,visit)
       }
-      const fromEye = (c: typeof climbs[number]) => distance(c.host?.p ?? c.perch.start)
+      const fromEye = (c: typeof climbs[number]) => distance(c.host.p)
       const local = climbs.filter(c => !c.resident.gone && fromEye(c) <= Math.max(approach,climbRange()))
         .sort((a,b) => fromEye(a)-fromEye(b))
       if (atBand || local.length) await bodies.covered(yieldFrame,'Mire geckos',4)
@@ -570,12 +566,10 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
           c.selected = false
           continue
         }
-        const origin = host?.p ?? perch.start
+        const origin = host.p
         const x = nearestImage(origin.x,eye.x,size), z = nearestImage(origin.z,eye.z,size)
-        if (host) {
-          const {scale:s,yaw,y} = host.p
-          composeTiltedMatrix(parent,x,y,z,yaw,s,s,s,host.tilt)
-        } else parent.makeTranslation(x-origin.x,0,z-origin.z)
+        const {scale:s,yaw,y} = host.p
+        composeTiltedMatrix(parent,x,y,z,yaw,s,s,s,host.tilt)
         const v = resident.close
         if (!game?.isPaused) {
           if (v) {
@@ -593,7 +587,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
         const visible = d < range && (!frustum || frustum.intersectsSphere(bounds.set(base,1.3)))
         // A jump can skip the approach. Keep moving on the room clock while
         // fitting the closest visible perch ahead of any offscreen work.
-        if (host && !c.feet) {
+        if (!c.feet) {
           c.reveal = visible ? 0 : 1
           if (visible === urgent ? d < closest : visible) {
             next = c
@@ -614,14 +608,12 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
         c.selected = true
         base.copy(resident.root.position)
         forward.subVectors(perch.end,perch.start).transformDirection(matrix)
-        if (c.site) forward.negate() // Wall spectators face down towards the ring.
         normal.copy(perch.normal).transformDirection(matrix)
         right.crossVectors(normal,forward).normalize()
         normal.crossVectors(forward,right)
-        const s = (host?.p.scale ?? 1)*.68
+        const s = host.p.scale*.68
         root.makeBasis(forward,normal,right.negate()).scale(scale.setScalar(s)).setPosition(base)
         gaze.set(nearestImage(target.x,base.x,size),target.y,nearestImage(target.z,base.z,size)).sub(base)
-        if (c.site) gaze.set(nearestImage(c.site.x,base.x,size),c.site.y,nearestImage(c.site.z,base.z,size)).sub(base)
         const t = seconds+phase
         const turn = gaze.lengthSq()<225 ? -.83*gaze.normalize().dot(right) : .17*sin(t)
         const distance = Math.hypot(base.x-eye.x,base.y-eye.y,base.z-eye.z)
@@ -652,7 +644,6 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
       band.drop()
       for (const job of fitting.values()) job.drop()
       fitting.clear()
-      for (const off of stop) off()
       concert.dispose()
       wildlife.dispose()
       moss.dispose()

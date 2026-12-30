@@ -13,7 +13,9 @@ import { geckoVisit } from '../../src/world/terrain/mireFlora/geckoMeet'
 import { createGrove } from '../../src/world/terrain/mireFlora/grove'
 import { secondsPerBeat } from '../../src/world/terrain/mireFlora/geckoDance'
 import { createGeckos, performanceAt } from '../../src/world/terrain/mireFlora/geckos'
-import { circleSteps, fitWall, type Circle } from '../../src/world/terrain/mireFlora/geckoSites'
+import { circleSteps, type Circle } from '../../src/world/terrain/mireFlora/geckoSites'
+import { attachments } from '../../src/world/terrain/mireFlora/tidalRock'
+import { club } from '../../src/world/terrain/caves/tidalClub'
 import { drain } from '../../src/core/sliced'
 import { meetReply } from '../../src/world/creatures/meet'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -57,24 +59,24 @@ it('anchors climbers to actual plants and cave rock and makes every band searcha
   expect(mapped).toBe(sites.length)
   expect(climbs.some(c => c.host)).toBe(true)
   for (const c of climbs) {
-    if (c.host) expect(c.host.tiers[0].mesh.geometry.userData.perches).toContain(c.perch)
-    else expect(sites.some(s => s.wall === c.perch)).toBe(true)
+    expect(c.host.tiers[0].mesh.geometry.userData.perches).toContain(c.perch)
   }
   // Without a cavern renderer only outdoor bands can be visited.
   expect(sites.every(s => s.kind === 'reef')).toBe(true)
   const site = drain(circleSteps(sampler,()=>0,[],[],[])).find(s=>s.tidal)!
-  const wall = site.wall!, c = wall.cave
-  const out = wall.normal.clone()
+  const c = site.tidal!
+  const out = new T.Vector3(-c.dirZ,0,c.dirX)
   const rock = new T.Mesh(new T.PlaneGeometry(10, 10), new T.MeshBasicMaterial({ side: T.DoubleSide }))
   rock.position.set(c.centreX + sampler.data.size, 0, c.centreZ)
   rock.geometry.lookAt(out)
   rock.geometry.translate(site.x - c.centreX - 4 * out.x, site.y + 2, site.z - c.centreZ - 4 * out.z)
   rock.updateMatrixWorld()
-  fitWall(site, rock)
-  for (const point of [wall.start, wall.end]) {
-    const depth = (site.x - point.x) * out.x + (site.z - point.z) * out.z
-    expect(depth).toBeCloseTo(4, 1)
-    expect(depth).toBeLessThan(4)
+  const {perches}=drain(attachments(site,rock))
+  expect(perches.length).toBeGreaterThan(0)
+  for (const perch of perches) {
+    expect(perch.point.x).toBeCloseTo(-4,3)
+    expect(perch.normal.x).toBeCloseTo(1,3)
+    expect(perch.supportsFeet()).toBe(true)
   }
   rock.geometry.dispose()
   rock.material.dispose()
@@ -263,7 +265,9 @@ it.each(['driver','camera'])('finishes the tidal stage under cover when the %s s
   })}})!
   expect(start.animal).toMatchObject({x:site.x,z:site.z})
   const parked = start.position
-  expect(Math.hypot(parked.x-site.x,parked.z-site.z)).toBeCloseTo(9.3,0)
+  const radius=Math.hypot(parked.x-site.x,parked.z-site.z)
+  expect(radius-club.island).toBeGreaterThan(2.4)
+  expect(club.bank-radius).toBeGreaterThan(2.4)
   const company = () => wildlifeCompanyAt(parked.x,parked.z,size)
   expect(company()).toBe(false)
   const far = new T.Vector3(sampler.data.size/3,1,0)
