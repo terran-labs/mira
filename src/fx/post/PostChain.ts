@@ -68,6 +68,8 @@ import { glowMarked, markGlow, marksWanted } from './glowMark'
 import { CLOUD_SUN_TRIGGER_LO, cloudCompositeHdr, cloudHdrBackgroundScale, coveredSunGlare, coveredSunKept, coveredSunStep, easedDiscSeen, shaftShadeShareCpu, sierraCloudEdgeRadiance, sunProbeCloudOpen } from './sunGlare'
 import { effectiveAoScale, effectiveCloudScale } from '../../core/captureLimits'
 import { PreparedGTAONode } from './PreparedGTAONode'
+import { PreparedGTVBAONode } from './PreparedGTVBAONode'
+import { flashSwitches } from '../../core/flashSwitches'
 import { BilateralAONode, bilateralAoSample, heatShimmerFactor, setTemporalDitherActive, submergedAoFactor, temporalDitherOffset } from './aoFilter'
 import { contactShadow, type ContactShadowNode } from './ContactShadowNode'
 import { ssgi } from 'three/addons/tsl/display/SSGINode.js'
@@ -490,6 +492,7 @@ interface GraphSpec {
   flareRework: boolean
   aoOn: boolean
   aoStub: boolean
+  aoGtvbao: boolean
   aoScale: number
   focusScale: number
   focusOn: boolean
@@ -628,7 +631,7 @@ export class PostChain {
   private readonly rideOverlay = new RideHullOverlayPass()
   private readonly liveSpec: GraphSpec = {
     glassOnly: false, key: '', tier: 'off', glowOn: false, glowMarks: false, sunProbeOn: false, shaftsOn: false, shaftRework: false, flareOn: false, flareRework: false,
-    aoOn: false, aoStub: false, aoScale: 0.5, focusScale: 0.5, focusOn: false, light: null, contactStubLight: null, toneMap: THREE.ACESFilmicToneMapping, toeOn: false,
+    aoOn: false, aoStub: false, aoGtvbao: false, aoScale: 0.5, focusScale: 0.5, focusOn: false, light: null, contactStubLight: null, toneMap: THREE.ACESFilmicToneMapping, toeOn: false,
     debug: 0, giOn: false, giStub: false, cloudsOn: false, cloudScale: 0.5, cloudSteps: 24, cloudLook: 0, paintedDeck: 0,
     cloudHighRes: false, cloudTemporal: false, cloudChromaClamp: false, cloudAdaptive: false, cloudSkySun: false, cloudGroundLight: false, cloudBeforeTaau: false, cloudLightTaps: 3, cloudShape: 0, cloudSoftEdge: false, cloudClock: '', fogSteps: 0, fogScale: 0.3, froxelSlices: 0, froxelSun: false, froxelMist: 0, beamSum: false, temporalOn: false, aaMode: 0, velocityMrt: false, taauScale: 1,
     sharpenOn: false, motionOn: false, composeOn: false,
@@ -1534,6 +1537,7 @@ export class PostChain {
     const shaftRework = shaftsOn && Number(vPostShaftRework) > 0
     const flareRework = flareOn && Number(vPostShaftRework) > 0
     const aoOn = effects && vPostAO > 0
+    const aoGtvbao = aoOn && flashSwitches.aoGtvbao
     const focusScale = Number(vPostUnderwaterFocusScale)
     const focusOn = effects && vPostUnderwaterFocus > 0
     const giOn = effects && vPostGI > 0
@@ -1608,12 +1612,12 @@ export class PostChain {
     // Motion blur and heat shimmer share one composite, built only if one is wanted.
     const motionOn = effects && vPostMotionBlur > 0
     const composeOn = effects && (motionOn || vPostHeat > 0)
-    const key = `${glassOnly ? 'glass-only|' : ''}${flatGlass ? 'gF|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}${glowMarks ? 'm' : ''}|${sunProbeOn ? 'p' : ''}${shaftsOn}${shaftRework ? 'r' : ''}|${flareOn}${flareRework ? 'r' : ''}|${aoOn}${aoStub ? 's' : ''}${aoScale !== 0.5 ? `@${aoScale}` : ''}|${giOn}${giStub ? 's' : ''}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}:${cloudHighRes}:${cloudTemporal}${cloudChromaClamp ? 'y' : ''}${cloudAdaptive ? 'a' : ''}${cloudSkySun ? 's' : ''}${cloudGroundLight ? 'r' : ''}${cloudBeforeTaau ? 'b' : ''}${cloudShape ? `s${cloudShape}` : ''}${cloudSoftEdge ? 'e' : ''}${cloudClock}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|fx${froxelSlices}${froxelSun ? 'sun' : ''}${froxelMist ? `m${froxelMist}` : ''}${beamSum ? 'b' : ''}|${temporalOn}|aa${aaMode}${velocityMrt && !rawVelocityMrt ? 'v' : ''}|sh${sharpenOn ? 1 : 0}|${light?.uuid ?? ''}${contactStubLight ? `s:${contactStubLight.uuid}` : ''}|${toneMap}|${renderer.outputColorSpace}${paintedDeckKey()}${toeOn ? '|toe' : ''}`
+    const key = `${glassOnly ? 'glass-only|' : ''}${flatGlass ? 'gF|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}${glowMarks ? 'm' : ''}|${sunProbeOn ? 'p' : ''}${shaftsOn}${shaftRework ? 'r' : ''}|${flareOn}${flareRework ? 'r' : ''}|${aoOn}${aoStub ? 's' : ''}${aoGtvbao ? 'v' : ''}${aoScale !== 0.5 ? `@${aoScale}` : ''}|${giOn}${giStub ? 's' : ''}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}:${cloudHighRes}:${cloudTemporal}${cloudChromaClamp ? 'y' : ''}${cloudAdaptive ? 'a' : ''}${cloudSkySun ? 's' : ''}${cloudGroundLight ? 'r' : ''}${cloudBeforeTaau ? 'b' : ''}${cloudShape ? `s${cloudShape}` : ''}${cloudSoftEdge ? 'e' : ''}${cloudClock}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|fx${froxelSlices}${froxelSun ? 'sun' : ''}${froxelMist ? `m${froxelMist}` : ''}${beamSum ? 'b' : ''}|${temporalOn}|aa${aaMode}${velocityMrt && !rawVelocityMrt ? 'v' : ''}|sh${sharpenOn ? 1 : 0}|${light?.uuid ?? ''}${contactStubLight ? `s:${contactStubLight.uuid}` : ''}|${toneMap}|${renderer.outputColorSpace}${paintedDeckKey()}${toeOn ? '|toe' : ''}`
     const paintedDeck = paintedDeckBuildId()
     if (!preset) {
       const s = this.liveSpec
       s.glassOnly = glassOnly; s.key = key; s.tier = tier; s.glowOn = glowOn; s.glowMarks = glowMarks; s.sunProbeOn = sunProbeOn; s.shaftsOn = shaftsOn; s.shaftRework = shaftRework
-      s.flareOn = flareOn; s.flareRework = flareRework; s.aoOn = aoOn; s.aoStub = aoStub; s.aoScale = aoScale; s.focusOn = focusOn; s.focusScale = focusScale; s.light = light; s.contactStubLight = contactStubLight
+      s.flareOn = flareOn; s.flareRework = flareRework; s.aoOn = aoOn; s.aoStub = aoStub; s.aoGtvbao = aoGtvbao; s.aoScale = aoScale; s.focusOn = focusOn; s.focusScale = focusScale; s.light = light; s.contactStubLight = contactStubLight
       s.toneMap = toneMap; s.toeOn = toeOn; s.debug = debug; s.giOn = giOn; s.giStub = giStub; s.cloudsOn = cloudsOn; s.cloudScale = cloudScale
       s.cloudSteps = cloudSteps; s.cloudLook = cloudLook; s.cloudLightTaps = cloudLightTaps; s.cloudHighRes = cloudHighRes; s.cloudTemporal = cloudTemporal; s.cloudChromaClamp = cloudChromaClamp; s.cloudAdaptive = cloudAdaptive; s.cloudSkySun = cloudSkySun; s.cloudGroundLight = cloudGroundLight; s.cloudBeforeTaau = cloudBeforeTaau; s.cloudShape = cloudShape; s.cloudSoftEdge = cloudSoftEdge; s.cloudClock = cloudClock
       s.fogSteps = fog.steps; s.fogScale = fog.scale; s.froxelSlices = froxelSlices; s.froxelSun = froxelSun; s.froxelMist = froxelMist; s.beamSum = beamSum; s.temporalOn = temporalOn; s.aaMode = aaMode; s.velocityMrt = velocityMrt
@@ -1630,7 +1634,7 @@ export class PostChain {
       }
       return s
     }
-    return { glassOnly, key, tier, glowOn, glowMarks, sunProbeOn, shaftsOn, shaftRework, flareOn, flareRework, aoOn, aoStub, aoScale, focusOn, focusScale, light, contactStubLight, toneMap, toeOn, debug, giOn, giStub, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudChromaClamp, cloudAdaptive, cloudSkySun, cloudGroundLight, cloudBeforeTaau, cloudLightTaps, cloudShape, cloudSoftEdge, cloudClock, fogSteps: fog.steps, fogScale: fog.scale, froxelSlices, froxelSun, froxelMist, beamSum, temporalOn, aaMode, velocityMrt, taauScale, sharpenOn, motionOn, composeOn, paintedDeck }
+    return { glassOnly, key, tier, glowOn, glowMarks, sunProbeOn, shaftsOn, shaftRework, flareOn, flareRework, aoOn, aoStub, aoGtvbao, aoScale, focusOn, focusScale, light, contactStubLight, toneMap, toeOn, debug, giOn, giStub, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudChromaClamp, cloudAdaptive, cloudSkySun, cloudGroundLight, cloudBeforeTaau, cloudLightTaps, cloudShape, cloudSoftEdge, cloudClock, fogSteps: fog.steps, fogScale: fog.scale, froxelSlices, froxelSun, froxelMist, beamSum, temporalOn, aaMode, velocityMrt, taauScale, sharpenOn, motionOn, composeOn, paintedDeck }
   }
 
   /**
@@ -1672,7 +1676,7 @@ export class PostChain {
     if (raw.flareOn && (!latched.flareOn || raw.flareRework !== latched.flareRework)) return false
     if (raw.motionOn && !latched.motionOn) return false
     if (raw.composeOn && !latched.composeOn) return false
-    if (raw.aoOn && (!latched.aoOn || raw.aoScale > latched.aoScale + 1e-4)) return false
+    if (raw.aoOn && (!latched.aoOn || raw.aoScale > latched.aoScale + 1e-4 || raw.aoGtvbao !== latched.aoGtvbao)) return false
     if (raw.light && latched.light !== raw.light) return false
     if (raw.focusOn && (!latched.focusOn || raw.focusScale > latched.focusScale + 1e-4)) return false
     // A drop that parks every atmospheric effect can reuse either order.
@@ -2261,7 +2265,7 @@ export class PostChain {
   }
 
   private buildGraph(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.Camera, spec: GraphSpec): Built {
-    const { key, tier, glowOn, glowMarks, sunProbeOn, shaftsOn, shaftRework, flareOn, flareRework, aoOn, aoStub, aoScale, focusOn, focusScale, light, contactStubLight, toneMap, debug, giOn, giStub, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudChromaClamp, cloudAdaptive, cloudSkySun, cloudGroundLight, cloudBeforeTaau, cloudLightTaps, cloudShape, cloudSoftEdge, fogSteps, fogScale, froxelSlices, froxelSun, froxelMist, beamSum, temporalOn, aaMode, velocityMrt, taauScale, sharpenOn, motionOn, composeOn } = spec
+    const { key, tier, glowOn, glowMarks, sunProbeOn, shaftsOn, shaftRework, flareOn, flareRework, aoOn, aoStub, aoGtvbao, aoScale, focusOn, focusScale, light, contactStubLight, toneMap, debug, giOn, giStub, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudChromaClamp, cloudAdaptive, cloudSkySun, cloudGroundLight, cloudBeforeTaau, cloudLightTaps, cloudShape, cloudSoftEdge, fogSteps, fogScale, froxelSlices, froxelSun, froxelMist, beamSum, temporalOn, aaMode, velocityMrt, taauScale, sharpenOn, motionOn, composeOn } = spec
     if (aoOn && !giOn) this.aoStubEverOn = true
     if (light) this.contactStubEverOn = true
     if (velocityMrt) this.velocityMrtEverOn = true
@@ -2401,17 +2405,26 @@ export class PostChain {
       // SSGINode also outputs AO in the same half-res raymarch pass; pack denoised GI (.rgb)
       // and SSGI AO (.a) into one half-res rgba16float RTT so scenePass samples both in a
       // single fetch and never binds SSGI.AO directly (preventing a WebGPU read/write hazard).
+      // When `?ao=gtvbao` is active (#1656), feed GT-VBAO into `.a` instead of SSGI.AO.
       giNode.useTemporalFiltering = false
       giNode.resolutionScale = aoScale
       giNode.sliceCount.value = 2
       giNode.stepCount.value = 6
+      if (aoOn && aoGtvbao) {
+        aoNode = new PreparedGTVBAONode(sourceDepth, normals, camera)
+        aoNode.resolutionScale = aoScale
+        aoNode.useTemporalFiltering = !!temporalNode
+        aoNode.covered = () => this.covered
+        disposables.push(aoNode)
+      }
       const filter = denoise(giNode.getGINode(), { depth: sourceDepth, normal: normals, camera, quality: 'fast' })
       const camNear = reference('near', 'float', camera)
       const camFar = reference('far', 'float', camera)
+      const aoSource = aoNode ? texture(aoNode.getTextureNode().value) : giNode.getAONode()
       const filtered: N = rtt(
         vec4(
           (filter as N).rgb,
-          aoOn ? bilateralAoSample(giNode.getAONode(), sourceDepth, normals, camNear, camFar, u.invScreenSize) : float(1),
+          aoOn ? bilateralAoSample(aoSource, sourceDepth, normals, camNear, camFar, u.invScreenSize) : float(1),
         ),
         null,
         null,
@@ -2423,9 +2436,11 @@ export class PostChain {
     if (giOn || giStub || aoOn || aoStub || light || contactStubLight) {
       if (aoOn && !giOn) {
         const preDepth = prePass!.getTextureNode('depth')
-        aoNode = new PreparedGTAONode(preDepth, normals, camera)
+        aoNode = aoGtvbao
+          ? new PreparedGTVBAONode(preDepth, normals, camera)
+          : new PreparedGTAONode(preDepth, normals, camera)
         aoNode.resolutionScale = aoScale
-        aoNode.samples.value = 8
+        if (!aoGtvbao) aoNode.samples.value = 8
         aoNode.useTemporalFiltering = !!temporalNode
         aoNode.covered = () => this.covered
         aoFilterNode = new BilateralAONode(texture(aoNode.getTextureNode().value), preDepth, normals, camera, u.invScreenSize, u.aoActive, () => this.covered)
@@ -2515,9 +2530,10 @@ export class PostChain {
       if (giFilteredRef || aoNode || sssNode) {
         const origSetup = (scenePass as N).setup.bind(scenePass)
         ;(scenePass as N).setup = (builder: N) => {
-          if (giFilteredRef) giFilteredRef.build(builder)
+          // Build aoNode before giFilteredRef so Ultra `?ao=gtvbao` renders GT-VBAO before filtered packs `.a`.
           if (aoNode) aoNode.build(builder)
           if (aoFilterNode) aoFilterNode.build(builder)
+          if (giFilteredRef) giFilteredRef.build(builder)
           if (sssNode) sssNode.build(builder)
           return origSetup(builder)
         }
@@ -3984,8 +4000,8 @@ export class PostChain {
     const glass = this.glass && this.preparesGlass(renderer) && !debug
       ? this.glass.build(out, color, renderer, toneMap, velocity, temporalNode, scenePass, disposables, flatMode) : undefined
     // Debug views: the denoised occlusion or contact shadow buffers, white is unoccluded.
-    const aoDebugTex: N = aoFilterNode ? aoFilterNode.getTextureNode() : (aoNode ? aoNode.getTextureNode() : (giFilteredRef && aoOn ? giFilteredRef : null))
-    if (debug === 1 && aoDebugTex) out = vec4(vec3(aoFilterNode || aoNode ? aoDebugTex.sample(uv()).r : aoDebugTex.sample(uv()).a), 1)
+    const aoDebugTex: N = aoFilterNode ? aoFilterNode.getTextureNode() : (giFilteredRef && aoOn ? giFilteredRef : (aoNode ? aoNode.getTextureNode() : null))
+    if (debug === 1 && aoDebugTex) out = vec4(vec3(aoFilterNode || (!giFilteredRef && aoNode) ? aoDebugTex.sample(uv()).r : aoDebugTex.sample(uv()).a), 1)
     // 4 to 9 are the contact march's own diagnostics (ContactShadowNode CONTACT_DEBUG), seen the same way.
     if ((debug === 2 || debug >= 4) && contactTex) out = vec4(vec3(contactTex), 1)
     if (debug === 3 && raysRef && maskRef && sunSeenRef) out = vec4(raysRef.sample(uv()).r, maskRef.sample(uv()).a, sunSeenRef.sample(vec2(SUN_PROBE_SEEN_U, 0.5)).r, 1)
