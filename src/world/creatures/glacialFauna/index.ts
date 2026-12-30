@@ -79,6 +79,7 @@ import { DRUM } from '../../yetiCamp/drumSite'
 import { HARP_REACH, harpBody, harpGaze, harpGesture, harpHand, newHarpGesture, type HarpHeld } from './yetiHarpPlay'
 import { FROST_AHEAD, harpPoint } from './yetiHarpWalk'
 import { atFire, cueFor, gatheringWeight, newYetiCue, type YetiContext } from './yetiLife'
+import { welcomeCue } from './yetiGreeting'
 import { YETI_FAMILY, YETI_RIDER, type YetiAge } from './yetiSpecies'
 import { keystoneCelebrationFor } from '../celebrations'
 import { createYetiCelebrationWardrobe, type YetiWardrobeTarget } from './yetiCelebration'
@@ -533,7 +534,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
       const person = people.find(p => p.id === one.visitor)
       if (person) turn = turnTo(b, person.x, person.z)
       alert = Math.max(alert, one.visiting); tilt = one.play * Math.sin(t * .9); play = Math.max(play * (1 - one.visiting), .5 * one.play)
-    } else if (target > .3 && !pose.moving) {
+    } else if (target > .3 && !pose.moving && !one.greeting) {
       // A grown one, the nearest to a vehicle that has stopped a while, raises an arm to it.
       // The young tip their heads at it instead.
       const parked = residents.parkedFor(guest.id, now) > WAVE_AFTER && Math.hypot(guest.x - pose.x, guest.z - pose.z) < WAVE_NEAR
@@ -585,7 +586,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
       // A detour can be booked while both hands are still at the fire.
       // Ease the whole gesture from its current weight, including the lean
       // and gaze, so a change of plan also works halfway through the rise.
-      const settled = seated && !one.trip && one.visiting < 0 ? smooth(time, ready, ready + 2.8)
+      const settled = seated && !one.trip && !one.greeting && one.visiting < 0 ? smooth(time, ready, ready + 2.8)
         * (1 - look.wave) * (1 - warmth) * (1 - look.huddle) : 0
       const weight = b.campWeight ?? settled
       const step = dt / .75
@@ -605,6 +606,14 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
           turn = THREE.MathUtils.lerp(turn, way, heard * (1 - smooth(Math.abs(way), 1.7, 2.1)))
         }
       }
+    }
+    if (one.greeting && look.cue) {
+      const g = one.greeting, attention = welcomeCue(g, look.cue, shown)
+      look.wave *= 1 - attention
+      look.alert = Math.max(look.alert, attention)
+      const glance = shown - g.since
+      const aside = g.stage === 'welcome' ? smooth(glance, 2.4, 3) * (1 - smooth(glance, 3.33, 4)) : 0
+      if (attention > 0) turn = turnTo(b, g.guest.x, g.guest.z) - .52 * g.side * aside
     }
     attend(look, turn, .7)
     // A piece cut short, as by somebody who moves the sun, leaves the arms in the air. They come down from there.
@@ -875,7 +884,10 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
   function syncShield(b: Body, o: { x: number; z: number }, dt: number, now: number, vehicles: readonly WorldPerson[], cheap: boolean) {
     if (!(faunaShield.value > 0)) { hideShield(b); return }
     placeShield(b)
-    if (b.yeti && gathering && (b.pose.x - gathering.hearth.x) ** 2 + (b.pose.z - gathering.hearth.z) ** 2 < 36) {
+    // A welcome at arm's length needs the same hull check as the aisle.
+    // The broad wildlife shield alone can knock a stationary guest away.
+    if (b.yeti && gathering && (b.one?.greeting ||
+      (b.pose.x - gathering.hearth.x) ** 2 + (b.pose.z - gathering.hearth.z) ** 2 < 36)) {
       const { species, scale } = b.member.spec
       touching.length = 0
       const height = b.shield.offsetY + b.shield.ry
