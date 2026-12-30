@@ -218,7 +218,7 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
       game.quality.preparePostChange('Preparing glass wings',applied)
     }
     if (!bodies.done && game.worldInView) {
-      buildResident(bodies, game, away, camera.position, drawReach())
+      buildResident(bodies, game, away, camera.position, drawReach(), { canDraw: open })
     }
     if (!bodies.done) return
     if (!guards || !coats.drawn || !open) return hide()
