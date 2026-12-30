@@ -88,6 +88,9 @@ export class LateShaderList {
   /** Only synchronous graph discovery waits. Already prepared requests, including presses, can still start. */
   get canDiscover(): boolean { return !this.graphGap && !this.building && !this.elsewhere.building() }
 
+  /** The first second of a new landing replaces the previous world's gap. */
+  startLanding(): void { this.graphGap = 0 }
+
   /** Count actual play draws, never pumps. Keep four free draws after a graph found in play,
    * even if the driver takes several frames to answer its own request. */
   presented(discovered: boolean): void {
@@ -104,7 +107,7 @@ export class LateShaderList {
   }
 
   /** An entry begins. `needed` says how many shaders it is waiting for now. */
-  cover(needed: () => number): void { this.graphGap = 0; this.needed = needed; this.pump() }
+  cover(needed: () => number): void { this.needed = needed; this.pump() }
   /** The entry is over. */
   play(): void { this.needed = null; this.pump() }
 

@@ -1371,6 +1371,7 @@ export class Game {
     // The first draw can include the entire time spent behind the cover.
     if (this.distantVisibleMs == null) {
       this.distantVisibleMs = 0
+      this.lateList.startLanding()
       return
     }
     if (this.flightEnds != null && this.view() === 'playing') {
