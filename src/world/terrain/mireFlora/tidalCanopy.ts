@@ -90,10 +90,10 @@ function* shafts(out:Tissue,glass:Tissue,roof:readonly Surface[],sea:number) {
 function* vapour(glass:Tissue,sea:number) {
   for(let k=0;k<14;k++) {
     const inner=k%3===0, r=inner?5.1:7.38+3.74*(k%2)
-    const base=sea+(inner?1.06:.11), n=glass.sample(22,13)
+    const base=sea+(inner?1.06:.11), n=glass.sample(22,14)
     glass.rings(n,5,(j,a)=>{
-      const t=k*2.4+.88*cos(a)+.073*j
-      const width=sin(a)*(.54+.24*sin(j)), d=r+width+.44*cos(6*t)
+      const t=k*2.4+.88*cos(a)+.035*j
+      const width=sin(a)*(.48+.12*sin(j)), d=r+width+.24*cos(5*t)
       const rise=(.94+.21*sin(t*4)+.24*cos(k+6*t))*j*.25
       const mist=sin(j*PI*.25)*Math.abs(sin(a))
       glass.vertex(v(d*sin(t),base+rise,d*cos(t)),light[k%4],.86,voice.mist,.33,mist*(inner?.28:.47))

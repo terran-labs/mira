@@ -62,11 +62,12 @@ export function tidalLight() {
       const curl = sin(q.x.mul(2.1).add(q.z).sub(phase.y))
       const billow = sin(q.z.mul(2.4).add(q.y.mul(5)).add(curl.mul(2)).add(phase.z))
       const beam = varying(band.equal(voice.beam).select(1,0))
-      // Feather the edge of each shaft at grazing incidence. Inside the
-      // mist the same view direction catches drifting, denser pockets.
+      // Fade the mist at grazing angles so the curved sheets never draw
+      // a hard silhouette beside a vehicle. Keep their cores denser than the beams.
       const rim = normalViewGeometry.dot(positionViewDirection).abs().clamp()
       const shaft = rim.mul(rim).mul(billow.mul(.14).add(.86))
-      mat.opacityNode = channels.w.mul(fog.greaterThan(.5).select(billow.mul(.42).add(.58),
+      const mist = rim.mul(rim).mul(3.4).min(1).mul(billow.mul(.42).add(.58))
+      mat.opacityNode = channels.w.mul(fog.greaterThan(.5).select(mist,
         beam.greaterThan(.5).select(shaft,1)))
       const water = varying(band.equal(voice.water).select(1,0))
       mat.emissiveNode = Fn(()=>{
