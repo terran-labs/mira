@@ -309,6 +309,43 @@ it('reuses parked dry samples but follows the deck, steering, terrain edits and 
   expect(shade.mesh.visible).toBe(false)
 })
 
+it('checks the rim before the centre reaches a pool after a dry drive or an edit', () => {
+  const v = car()
+  v.isLocal = false
+  v.object.position.set(0, 15, -12)
+  const hits = [-1, 1].map(x => ({
+    point: new Vector3(x, 14, -12), normal: new Vector3(0, 1, 0), grounded: true, slip: 0,
+  }))
+  v.getWheelEffects = () => hits
+  const pool = { x: 0, z: -32, radius: 1 }
+  const data = {
+    size: 128, cell: 4,
+    lava: { pools: [pool], rivers: [] },
+  }
+  const land = {
+    updateGroundPatch: (_x: number, _z: number, _r: number, patch: { spacing: number; finest?: number }) => {
+      patch.spacing = patch.finest = 2
+      return false
+    },
+    data, version: 1, heightAt: () => 14,
+    liquidCrestAt: (x: number, z: number) => Math.hypot(x - pool.x, z - pool.z) < pool.radius ? 14.2 : -Infinity,
+  }
+  const { terrain } = setup([v], land)
+  const draw = (z: number) => {
+    v.object.position.z = z
+    for (const hit of hits) hit.point.z = z
+    shade.renderUpdate()
+    return shade.mesh.visible
+  }
+  expect(draw(-12)).toBe(true)
+  expect(draw(-13)).toBe(true)
+  expect(draw(-29)).toBe(false)
+  expect(draw(-12)).toBe(true)
+  pool.z = -15
+  Object.assign(terrain, { version: 2 })
+  expect(draw(-12)).toBe(false)
+})
+
 it('reuses high remote flight probes and resamples on landing at a new place', () => {
   const v = car()
   v.isLocal = false
