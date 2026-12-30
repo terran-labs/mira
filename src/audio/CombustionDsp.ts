@@ -260,10 +260,10 @@ export class CombustionDsp {
     this.hissL.set(hissBase, 0.85, this.sampleRate)
     this.hissR.set(hissBase * 1.09, 0.85, this.sampleRate)
 
-    this.cWhumpGain = (isVolcanic ? 0.42 : 0.34) * (0.35 + 0.65 * inten)
-    this.cRoarGain = (isVolcanic ? 0.24 : 0.21) * (0.3 + 0.7 * inten) * (0.85 + 0.35 * wind)
-    this.cHissGain = (isVolcanic ? 0.055 : 0.072) * (0.25 + 0.75 * inten) * (0.75 + 0.55 * wind)
-    this.cMaster = inten > 1e-4 ? gain * this.distAtten * 0.72 : 0
+    this.cWhumpGain = (isVolcanic ? 0.58 : 0.46) * (0.35 + 0.65 * inten)
+    this.cRoarGain = (isVolcanic ? 0.34 : 0.30) * (0.3 + 0.7 * inten) * (0.85 + 0.35 * wind)
+    this.cHissGain = (isVolcanic ? 0.08 : 0.105) * (0.25 + 0.75 * inten) * (0.75 + 0.55 * wind)
+    this.cMaster = inten > 1e-4 ? gain * this.distAtten * 1.15 : 0
 
     // Cluster & pop rate scheduling (in control ticks).
     if (inten > 0.03) {
@@ -387,8 +387,8 @@ export class CombustionDsp {
       this.airLpR = ftz(this.airLpR + (sumR - this.airLpR) * this.airCoeff)
       const mid = 0.5 * (this.airLpL + this.airLpR)
       const side = 0.5 * (this.airLpL - this.airLpR) * this.stereoWidth
-      const outL = Math.tanh((mid + side) * this.cMaster) * 0.72
-      const outR = Math.tanh((mid - side) * this.cMaster) * 0.72
+      const outL = Math.tanh((mid + side) * this.cMaster) * 0.74
+      const outR = Math.tanh((mid - side) * this.cMaster) * 0.74
       leftOut[i] = Number.isFinite(outL) ? outL : 0
       rightOut[i] = Number.isFinite(outR) ? outR : 0
     }
