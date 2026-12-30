@@ -170,13 +170,13 @@ export class BubbleField {
     const ux=dLen>1e-4?dirX/dLen:1,uz=dLen>1e-4?dirZ/dLen:0
     const perpX=-uz,perpZ=ux
     const span=Math.max(1.2,Math.min(12,width))
-    const coreWidth=Math.min(span*0.52,3.2)
-    const coreLength=Math.min(2.5,span*0.35+1.0)
+    const coreWidth=Math.min(span*0.48,2.8)
+    const coreLength=Math.min(2.2,span*0.30+0.9)
     const impactSpeed=plungeImpactSpeed(dropHeight,gravity)
     let emitted=0
     for(let i=0;i<budget&&this.particles.length<capacity&&livePlunge+emitted<maxPlunge;i++){
       const across=(this.random()-.5)*coreWidth
-      const forward=0.35+this.random()*coreLength
+      const forward=0.3+this.random()*coreLength
       const px=x+perpX*across+ux*forward,pz=z+perpZ*across+uz*forward
       if(water.liquidKindAt?.(px,pz)!=='water')continue
       const top=water.liquidHeightAt?.(px,pz)??surfaceY
@@ -185,7 +185,7 @@ export class BubbleField {
       const poolDepth=top-bed
       const maxPen=plungeEntrainmentDepth(dropHeight,poolDepth,gravity)
       if(maxPen<=0.1)continue
-      const radius=0.032+Math.pow(this.random(),1.25)*0.076
+      const radius=0.042+Math.pow(this.random(),1.15)*0.095
       // Seed bubbles right inside the churning vertical impact column below the waterfall foot.
       const depthBias=0.12+this.random()*Math.min(maxPen*0.65,2.4)
       const py=Math.max(bed+radius+0.05,Math.min(top-radius-0.06,top-depthBias))
@@ -342,10 +342,10 @@ export class UnderwaterBubbles {
     const look=attribute('bubbleLook','vec4')
     const glint=look.w.max(0).toVar(),fade=look.z
     const vGain=vec4(
-      glint.mul(.6).add(.4),
-      glint.mul(.9).add(.15),
-      glint.mul(.35).add(.3).mul(fade),
-      glint.mul(.5).add(.25).mul(fade),
+      glint.mul(.62).add(.42),
+      glint.mul(.95).add(.20),
+      glint.mul(.50).add(.32).mul(fade),
+      glint.mul(.62).add(.28).mul(fade),
     ).toVarying('vBubbleGain')
     const hermite = (x: T.Node<'float'>, lo: number, invSpan: number): T.Node<'float'> => smoothstep(lo, lo + 1 / invSpan, x)
     const invHermite = (x: T.Node<'float'>, hi: number, invSpan: number): T.Node<'float'> => float(1).sub(smoothstep(hi - 1 / invSpan, hi, x))
@@ -375,9 +375,11 @@ export class UnderwaterBubbles {
               highlight.assign(invHermite(hlD2.sqrt(),0.3,1/0.28))
             })
           })
-          If(ring.add(highlight).greaterThan(0),()=>{
+          const sheen=float(1).sub(d2).mul(0.22)
+          const body=ring.add(sheen)
+          If(body.add(highlight).greaterThan(0),()=>{
             const rgb=vec3(...BUBBLE_TINT).mul(vGain.x).add(highlight.mul(vGain.y))
-            const alpha=ring.mul(vGain.z).add(highlight.mul(vGain.w))
+            const alpha=body.mul(vGain.z).add(highlight.mul(vGain.w)).min(0.95)
             out.assign(vec4(rgb,alpha))
           })
         }
@@ -526,7 +528,7 @@ export class UnderwaterBubbles {
       if(d2<=1764)nearby.push({site,wx,wz,d2}) // 42 m active plunge-pool reach
     }
     if(nearby.length===0)return
-    const rate=Math.max(10,maxPlunge*0.38)
+    const rate=Math.max(14,maxPlunge*0.55)
     this.plungeCarry+=Math.min(.1,dt)*rate
     const wanted=Math.floor(this.plungeCarry)
     if(wanted<=0)return
