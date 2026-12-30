@@ -352,11 +352,13 @@ export function readArrivalView(sampler: HeightSampler, x: number, z: number, de
     const x0 = x + behind * Math.sin(heading), z0 = z + behind * Math.cos(heading)
     const half = Math.tan(40 * DEG) * (portrait ? 390 / 844 : 16 / 9)
     const ends = []
-    for (let column = -8; column <= 8; column++) {
-      const a = heading + Math.atan(column / 8 * half)
+    // Use the finer survey spacing for the one decision that can turn a good view.
+    const n = portrait ? 16 : 8
+    for (let column = -n; column <= n; column++) {
+      const a = heading + Math.atan(column / n * half)
       const u = -Math.sin(a), v = -Math.cos(a)
       let high = -Infinity, end = 0
-      for (let r = 2; r <= farReach; r += Math.max(2, r * .04)) {
+      for (let r = 2; r <= farReach; r += portrait ? Math.max(1, r * .018) : Math.max(2, r * .04)) {
         const y = sampler.heightAt(x0 + r * u, z0 + r * v)
         const slope = (y - chaseEye) / r - r * bend
         if (slope > high) { high = slope; end = r }
@@ -364,7 +366,7 @@ export function readArrivalView(sampler: HeightSampler, x: number, z: number, de
       ends.push(end)
     }
     // Three quarters of the narrow view must end nearby. Preserve the median in widescreen.
-    return ends.sort((a, b) => a - b)[portrait ? 12 : 8]
+    return ends.sort((a, b) => a - b)[portrait ? 24 : 8]
   }
   let kept = clear(ring[nearest])
   let chosen = kept ? nearest : pick(clear)
