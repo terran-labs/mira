@@ -43,7 +43,7 @@ import { addAirlessFloor, airlessFloorChanged, airlessFloorKey } from './sky/air
 import { VisualDayClock } from './sky/visualDayClock'
 import { bindDayClock, currentDeclination, currentHour, dayNow, planetDayLength, surfaceObserver } from './sky/dayCycle'
 import { setBodyDisc } from './sky/bodyDisc'
-import { MAX_CELESTIAL_BODIES, createSolarEclipseState, solarOccultation, sunAngularRadius, surfaceSky, type CelestialKind } from './sky/ephemeris'
+import { MAX_CELESTIAL_BODIES, createSolarEclipseState, getConvergenceFramingVersion, skyConvergence, solarOccultation, sunAngularRadius, surfaceSky, updateSkyConvergenceLive, type CelestialKind } from './sky/ephemeris'
 import { ECLIPSE_AURORA_ACTIVITY, ECLIPSE_ZENITH_TINT, eclipseHorizonColor, eclipseLive, eclipseTwilightAmbientFill, evaluateSolarEclipse, resetEclipseLive, type EclipseResponse } from './sky/eclipse'
 import { currentPlanet } from './planets'
 import { auroraConfluence, spaceWeather } from './sky/auroraConfluence'
@@ -1185,6 +1185,8 @@ export function createEnvironment(
   const eclZenithScratch: RGB = [0, 0, 0], eclMeanScratch: RGB = [0, 0, 0], eclTowardScratch: RGB = [0, 0, 0], eclSideScratch: RGB = [0, 0, 0]
   const eclFogTowardScratch: RGB = [0, 0, 0], eclFogAwayScratch: RGB = [0, 0, 0], eclFogSideScratch: RGB = [0, 0, 0]
   let lastEclipseFraction = 0
+  let lastConvergenceStrength = 0
+  let lastConvergenceFraming = getConvergenceFramingVersion()
   let cachedSunXzX = 1, cachedSunXzZ = 0
   let lastExpCamAbove = NaN, lastExpHazeH = NaN, lastExpAerH = NaN
   let cachedHazeExp = 1, cachedAerExp = 1
@@ -1283,6 +1285,16 @@ export function createEnvironment(
     } else {
       celestialBodies.length = 0
       sunDirectionAt(hour, surfaceObserver.latitude * RAD_TO_DEG, P.sunAzimuth.value, sun, currentDeclination(now))
+    }
+    updateSkyConvergenceLive(liveSkyBodies)
+    const convNow = skyConvergence.value
+    const convFrameNow = getConvergenceFramingVersion()
+    if (Math.abs(convNow - lastConvergenceStrength) > 0.02
+      || ((convNow === 0) !== (lastConvergenceStrength === 0))
+      || (convNow > 0 && convFrameNow !== lastConvergenceFraming)) {
+      reflections.invalidate()
+      lastConvergenceStrength = convNow
+      lastConvergenceFraming = convFrameNow
     }
     // With no planets here too: the maps lent to the arch's picture grow old by it.
     sky.skyPlanetAtlas.paintAhead()
