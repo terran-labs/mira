@@ -183,6 +183,9 @@ it.each([0, 1] as const)('keeps the grab clear of the collar and chest at detail
     for (let j = seam; j < tail; j++) {
       v.fromBufferAttribute(xyz, j).applyMatrix4(local)
       if (v.y > .49 && Math.hypot(v.x, v.z - .005) < .12) throw Error('Fabric inside the collar')
+      // The upper chest in torsoForms encloses this ellipse down to the shoulders.
+      if (v.y >= .404 && v.y <= .445 && Math.hypot(v.x / .157, (v.z - .009) / .109) < 1)
+        throw Error('Loose fabric inside the upper chest')
       if (v.y < .41 && Math.abs(v.x) < .18 && v.z < .1) throw Error('Fabric across the chest')
       if (grab >= .65 && v.z < -.025) throw Error('Shoulder fold ahead of the neck')
     }

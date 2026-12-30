@@ -392,6 +392,9 @@ export class ReyDrape {
       const rootX = COLLAR.radiusX * Math.sin(angle)
       const rootZ = COLLAR.z + COLLAR.radiusZ * Math.cos(angle)
       const wrap = smoothstep(Math.abs(u), .56, 1) * (1 - tension)
+      // Round the shoulder before drawing the edges inward. The seam is
+      // tucked into the suit, but the first loose row must clear its shell.
+      const shoulderControl = rootX + (.066 + .087 * tension) * u
       const shoulderX = (.30 - .065 * tension) * u
       const shoulderY = .37 - .064 * tension - (.026 + .022 * rest) * edge
       // Carry the yoke over a retreating elbow. Keep the central folds
@@ -407,7 +410,7 @@ export class ReyDrape {
         // The open edges turn forward onto the yoke, over the shoulder and then rearward.
         // The back of the collar hangs rearward from its first row.
         this.write(index, this.torsoMatrix,
-          cubic(rootX, rootX + .066 * u, shoulderX + .012 * u, shoulderX, t),
+          cubic(rootX, shoulderControl, shoulderX + .012 * u, shoulderX, t),
           cubic(COLLAR.y, .451 - .026 * wrap, shoulderY + .117 - .06 * tension, shoulderY, t) + crest + .55 * pleat,
           cubic(rootZ, lerp(rootZ + .045 + .055 * tension, -.182, wrap), lerp(shoulderZ - .055, -.062, wrap), shoulderZ, t)
             + pleat * (1 - 1.45 * wrap * roll))
