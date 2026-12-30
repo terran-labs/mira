@@ -100,7 +100,8 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
   // The caller alone warms both surfaces for every age. Allow for the
   // caller walking towards a camera or a saved vehicle during arrival.
   const drawReach = (range: number) => Math.max(70, (mobile ? 70 : 120) * range)
-  const tribeInView = () => nearChime(game, place, size, drawReach(faunaRange.value) + 2*CHIME_STEP*CHIME_STRIDES)
+  const tribeReach = () => drawReach(faunaRange.value) + 2*CHIME_STEP*CHIME_STRIDES
+  const tribeInView = () => nearChime(game, place, size, tribeReach())
   let callerCovered = false
   const caller = new LateJob((function* (): Generator<SliceStep, void> {
     singer = yield* chimeSteps(mobile)
@@ -134,6 +135,7 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
       yield
       residents.push({ root: field, bounds: actor.shieldBounds() })
     }
+    yield
     guard = guardBodies(game, residents, size, mobile)
     for (const [i, { actor }] of ensemble.entries()) attach(actor, i + 1)
     // All ages share the caller's skin and crest pipelines.
@@ -149,12 +151,14 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
   const precompile = {
     precompileMeshes: warm, precompileQualityMeshes: warm,
     prepareCoveredDraw() {
-      if (!caller.done && nearChime(game, place, size)) caller.now()
-      // Only nearby arrivals need the other four bodies on the first frame.
-      if (caller.done && !bodies.done && tribeInView()) void bodies.sliced()
+      if (!caller.done && (nearChime(game, place, size) || tribeInView())) caller.now()
     },
     async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>) {
-      if (caller.done && !bodies.done && tribeInView()) await bodies.covered(yieldFrame, 'Building the Chime tribe')
+      if (!bodies.done && tribeInView()) await bodies.covered(yieldFrame, 'Building the Chime tribe', 4)
+    },
+    prepareWorldCapture() {
+      if (!bodies.done && tribeInView()) bodies.now()
+      else if (!caller.done && nearChime(game, place, size)) caller.now()
     },
     dispose() {},
   }
@@ -182,7 +186,15 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
   let last = NaN, room = NaN, disposed = false, audible = false
   function update(seconds: number) {
     if (disposed || !Number.isFinite(seconds)) return
-    if (!bodies.done && game.worldInView) void bodies.sliced()
+    if (!bodies.done && game.worldInView) {
+      if (nearChime(game, place, size, tribeReach() + 60)) bodies.now()
+      else {
+        if (!caller.done && nearChime(game, place, size, 240)) caller.now()
+        if (game.landingSettled !== false) {
+          void bodies.queued(2, () => game.worldInView && game.landingSettled !== false)
+        }
+      }
+    }
     // At the landing the caller is audible before the other bodies are visible.
     if (!singer) return
     const { object, bones } = singer

@@ -95,24 +95,74 @@ export function* finished<T>(made: T | Generator<SliceStep, T>): Generator<Slice
   return typeof (made as Partial<Generator> | undefined)?.next === 'function' ? yield* made as Generator<SliceStep, T> : made as T
 }
 
+interface QueuedLateJob {
+  job: LateJob
+  budgetMs: number
+  canRun?: () => boolean
+}
+
+const queuedLateJobs: QueuedLateJob[] = []
+let queuedPumpRunning = false
+
+function pruneQueuedLateJobs(): void {
+  for (let i = queuedLateJobs.length - 1; i >= 0; i--) {
+    if (queuedLateJobs[i].job.done) queuedLateJobs.splice(i, 1)
+  }
+}
+
+async function pumpQueuedLateJobs(): Promise<void> {
+  try {
+    for (;;) {
+      await nextFrame()
+      pruneQueuedLateJobs()
+      const next = queuedLateJobs.find(entry => !entry.canRun || entry.canRun())
+      if (!next) return
+      const budget = Number.isFinite(next.budgetMs) && next.budgetMs > 0 ? next.budgetMs : 2
+      const start = performance.now()
+      // Run pieces of one resident at a time within this frame's slice budget.
+      while (next.job.advanceOnce()) {
+        if (performance.now() - start >= budget) break
+      }
+      if (next.job.done) pruneQueuedLateJobs()
+    }
+  } catch (error) {
+    console.error('A queued late job failed', error)
+  } finally {
+    queuedPumpRunning = false
+    pruneQueuedLateJobs()
+  }
+}
+
 /**
  * A job left for later, that whoever needs it first does (#1113): a covered entry while its shaders compile, a few
  * milliseconds a frame in play, or `now`, all at once. The others find it done.
  */
 export class LateJob {
   private inPlay?: Promise<void>
+  private waiters?: (() => void)[]
   constructor(private job: Iterator<SliceStep, void> | undefined) {}
 
   get done(): boolean { return !this.job }
+
+  private finish(): void {
+    this.job = undefined
+    const waiting = this.waiters
+    if (!waiting) return
+    this.waiters = undefined
+    for (const resolve of waiting) resolve()
+  }
 
   /** One piece. False once there is none left. A job that throws is given up, not tried again. */
   private step(): boolean {
     const job = this.job
     if (!job) return false
     let more = false
-    try { more = !job.next().done } finally { if (!more) this.job = undefined }
+    try { more = !job.next().done } finally { if (!more) this.finish() }
     return more
   }
+
+  /** Internal single-step hook for the sequential late-job queue. */
+  advanceOnce(): boolean { return this.step() }
 
   /** What is left of it, inside another job. */
   *steps(): Generator<SliceStep, void> { while (this.step()) yield }
@@ -134,10 +184,34 @@ export class LateJob {
     return this.inPlay ??= runSliced(this.steps(), budgetMs).catch(error => { console.error('A late job failed', error) })
   }
 
+  /**
+   * Like `sliced`, but runs queued jobs strictly one after another (never overlapping two deferred
+   * builders on the same frame) and pauses cleanly whenever `canRun` returns false (#1512).
+   */
+  queued(budgetMs = 2, canRun?: () => boolean): Promise<void> {
+    if (this.done) return Promise.resolve()
+    let entry = queuedLateJobs.find(item => item.job === this)
+    if (entry) {
+      entry.budgetMs = budgetMs
+      entry.canRun = canRun
+    } else {
+      entry = { job: this, budgetMs, canRun }
+      queuedLateJobs.push(entry)
+    }
+    if (!queuedPumpRunning && (!canRun || canRun())) {
+      queuedPumpRunning = true
+      void pumpQueuedLateJobs()
+    }
+    return this.inPlay ??= new Promise<void>(resolve => {
+      if (this.done) { resolve(); return }
+      (this.waiters ??= []).push(resolve)
+    })
+  }
+
   /** It is no longer wanted. */
   drop(): void {
     const job = this.job
-    this.job = undefined
+    this.finish()
     job?.return?.()
   }
 }
