@@ -23,21 +23,13 @@ export function geckoVisit({ data, grove, sampler }: Pick<WorldFaunaContext,'dat
       // supplies the provider, even before it has live seats to return.
       early = grove.geckos ? found : found.filter(site=>!site.tidal)
     }
-    // The visitor stays on dry land, away from the dancing feet. Aim at
-    // the ring itself, so the lens stays still when a solo changes hands.
+    // Always route ?meet=gecko straight to the single vaulted Tidal Cathedral sea cave (#1680).
     const places = live ?? early
-    const site = places?.find(s=>s.tidal && !s.gone) ?? places?.find(s=>s.kind==='reef' && !s.gone)
-    if (!site) return
-    const {x,y,z} = site
-    if (site.tidal) {
-      const face = { hx:-site.tidal.dirX, hz:-site.tidal.dirZ }
-      return { x,y,z,...face,best:face,aside:[0,.21,-.21],tall:1.28,keep:club.road,lensUp:1.43,lensDistance:4.7,
-        fixedLens:true,within:12,about:()=>({home:x,hour:19,parkAcross:true,way:[{x,z}]}) }
-    }
-    // Look between two tails towards the three singers on the far arc.
-    // The spot search still rejects occupied or submerged camera positions.
-    const face = { hx:Math.sin(.19), hz:Math.cos(.19) }
-    return { x,y,z,...face,best:face,aside:[0,.24,-.24],tall:.62,keep:6.8,lensUp:2.16,lensDistance:4.22,
-      fixedLens:true,within:8,about:()=>({home:x,hour:22,parkAcross:true,way:[{x,z}]}) }
+    const site = places?.find(s => s.tidal && !s.gone)
+    if (!site?.tidal) return
+    const { x, y, z } = site
+    const face = { hx: -site.tidal.dirX, hz: -site.tidal.dirZ }
+    return { x, y, z, ...face, best: face, aside: [0, .21, -.21], tall: 1.28, keep: club.road, lensUp: 1.43, lensDistance: 4.7,
+      fixedLens: true, within: 12, about: () => ({ home: x, hour: 19, parkAcross: true, way: [{ x, z }] }) }
   }
 }

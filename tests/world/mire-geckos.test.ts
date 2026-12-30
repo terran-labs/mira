@@ -44,26 +44,29 @@ it.each(['alpine', 'ice'] as const)('does not create geckos or moss materials on
   expect(scene.children).toHaveLength(0)
 })
 
-it('anchors climbers to actual plants and cave rock and makes every band searchable', () => {
+it('anchors climbers to actual plants and cave rock and makes the single Tidal Cathedral searchable', () => {
   const sources = wildlifeSourceCount(), marks = wildlifeMarkSourceCount()
   const scene = new T.Scene(), sampler = terrain('swamp')
   const game = { scene, isPaused: false }
-  const grove = createGrove(scene, sampler, () => 0, [], undefined, undefined, undefined, game as import('../../src/core/Game').Game)!
+  const caves = { watchInterior: () => () => {} }
+  const grove = createGrove(scene, sampler, () => 0, [], undefined, caves, undefined, game as import('../../src/core/Game').Game)!
   const { climbs, sites, stages } = grove.geckos
   let registered = 0, mapped = 0
   forEachWildlife((_x,_y,_z,r,buffer,id) => {
     if (id === 'mire-gecko' && r > 0 && buffer) registered++
   })
   forEachWildlifeMark(mark => { if (mark.kind === 'gecko') mapped++ })
-  expect(registered).toBe(climbs.length + stages.reduce((n,s)=>n+s.players.length+s.fans.length,0))
+  expect(registered).toBe(climbs.length)
   expect(mapped).toBe(sites.length)
   expect(climbs.some(c => c.host)).toBe(true)
   for (const c of climbs) {
     expect(c.host.tiers[0].mesh.geometry.userData.perches).toContain(c.perch)
   }
-  // Without a cavern renderer only outdoor bands can be visited.
-  expect(sites.every(s => s.kind === 'reef')).toBe(true)
-  const site = drain(circleSteps(sampler,()=>0,[],[],[])).find(s=>s.tidal)!
+  // Every Mire world exposes exactly one vaulted Tidal Cathedral rave and zero bare-beach reef raves (#1680).
+  expect(sites).toHaveLength(1)
+  expect(sites[0].kind).toBe('cave')
+  expect(sites[0].tidal).toBeDefined()
+  const site = sites[0]
   const c = site.tidal!
   const out = new T.Vector3(-c.dirZ,0,c.dirX)
   const rock = new T.Mesh(new T.PlaneGeometry(10, 10), new T.MeshBasicMaterial({ side: T.DoubleSide }))
@@ -80,28 +83,26 @@ it('anchors climbers to actual plants and cave rock and makes every band searcha
   }
   rock.geometry.dispose()
   rock.material.dispose()
-  expect(sites.some(s => s.kind === 'reef')).toBe(true)
   const size = sampler.data.size
   const finds = placeFinds({ size, heightAt: (x, z) => sampler.heightAt(x, z), geckoRaves: sites })
-  for (const { site, players, pads } of stages) {
-    expect(players.map(p => p.role)).toEqual(roles)
-    expect(site.ground(site.x, site.z)).toBe(site.y)
-    for (const query of ['Geckos', 'Gecko Rave']) {
-      const result = searchFinds(finds, query, site, size)
-      expect(result[0]).toMatchObject({ x: site.x, y: site.y, z: site.z })
-    }
-    grove.update(1 / 60, site, 1)
-    expect(pads.visible).toBe(true)
-    expect(pads.count).toBeGreaterThan(0)
-    expect(validateShaderMesh(pads)).toEqual([])
-    const version = pads.instanceMatrix.version
-    grove.update(.12, site, 1)
-    expect(pads.instanceMatrix.version).toBe(version)
+  expect(stages).toHaveLength(1)
+  expect(stages[0].players.map(p => p.role)).toEqual(roles)
+  expect(site.ground(site.x, site.z)).toBe(site.y)
+  for (const query of ['Geckos', 'Gecko Rave', 'Tidal Cathedral', 'dj']) {
+    const result = searchFinds(finds, query, site, size)
+    expect(result[0]).toMatchObject({ name: 'Gecko Rave', kind: 'Tidal Cathedral', x: site.x, y: site.y, z: site.z })
   }
-  // Put the second gig just down the road and aim at it. List order must never steal the stage.
-  const [first,second] = stages
-  Object.assign(first.site,{x:second.site.x+12,y:second.site.y,z:second.site.z})
-  const { concert, cast } = grove.geckos
+  expect(validateShaderMesh(stages[0].pads)).toEqual([])
+  grove.dispose()
+
+  // Verify pause/resume and belly inflation on two synthetic circles (list order must never steal the active stage).
+  const flat: Circle['ground'] = () => 0
+  const synth = createGrove(scene, sampler, () => 0, [], undefined, undefined, {
+    sites: [], lobes: [], laid: { plants: [], lobes: [] }, enabled: true, searchMs: 0,
+    circles: [{ kind: 'reef', x: 12, y: 0, z: 0, ground: flat }, { kind: 'reef', x: 0, y: 0, z: 0, ground: flat }],
+  }, game as import('../../src/core/Game').Game)!
+  const [first, second] = synth.geckos.stages
+  const { concert, cast } = synth.geckos
   const opening = song.notes.find(h=>h.role==='low')!.at
   let seconds = opening + 2*song.step
   concert.clock = () => ({seconds,cheering:false})
@@ -109,37 +110,43 @@ it('anchors climbers to actual plants and cave rock and makes every band searcha
   // the same whole pose as arriving at that instant without a pause.
   const pose = () => [cast[0].sac.scale.x, cast[0].chest.rotation.z,
     cast[0].root.position.x, cast[0].root.position.z, cast[roles.length].chest.rotation.z]
-  grove.geckos.update(.016,second.site,true)
+  synth.geckos.update(.016,second.site,true)
   const uninterrupted = pose()
   seconds = opening
-  grove.geckos.update(.016,second.site,true)
+  synth.geckos.update(.016,second.site,true)
   expect(first.pads.visible).toBe(false)
   expect(second.pads.visible).toBe(true)
+  const version = second.pads.instanceMatrix.version
+  synth.geckos.update(.12, second.site, true)
+  expect(second.pads.instanceMatrix.version).toBe(version)
   const downbeat = pose()
   expect(uninterrupted).not.toEqual(downbeat)
   game.isPaused = true
   seconds += 2*song.step
-  grove.geckos.update(.12,second.site,true)
+  synth.geckos.update(.12,second.site,true)
   expect(pose()).toEqual(downbeat)
   game.isPaused = false
-  grove.geckos.update(.016,second.site,true)
+  synth.geckos.update(.016,second.site,true)
   expect(pose()).toEqual(uninterrupted)
   for (const h of score.filter(h=>isBelly(h.role))) {
     seconds = h.at
-    grove.geckos.update(1/30,second.site,true)
+    synth.geckos.update(1/30,second.site,true)
     const full = bellies.filter(role=>cast[roles.indexOf(role)].root.userData.pressure >= 1-1e-6)
     expect(full).toEqual([h.role])
   }
-  grove.dispose()
+  synth.dispose()
   expect(wildlifeSourceCount()).toBe(sources)
   expect(wildlifeMarkSourceCount()).toBe(marks)
   expect(scene.children).toHaveLength(0)
 })
 
-it('keeps outdoor moss pools on the night side of the bank', () => {
+it('keeps moss pools on the night side of a stage', () => {
   const scene = new T.Scene(), before = skyAccessLight.night
-  const grove = createGrove(scene,terrain('swamp'),()=>0,[])!
-  const g = grove.geckos, site = g.sites.find(s=>s.kind==='reef')!, shade = g.batch.groundMesh!
+  const grove = createGrove(scene,terrain('swamp'),()=>0,[],undefined,undefined,{
+    sites: [], lobes: [], laid: { plants: [], lobes: [] }, enabled: true, searchMs: 0,
+    circles: [{ kind: 'reef', x: 0, y: 0, z: 0, ground: () => 0 }],
+  })!
+  const g = grove.geckos, site = g.sites[0], shade = g.batch.groundMesh!
   try {
     skyAccessLight.night = 0
     g.update(.016,site,true)
@@ -157,7 +164,6 @@ it('keeps outdoor moss pools on the night side of the bank', () => {
     skyAccessLight.night = 0
     g.update(.016,site,true)
     expect(shade.count).toBe(day)
-    expect(g.sites.some(s=>s.kind==='cave')).toBe(false)
   } finally { skyAccessLight.night = before; grove.dispose() }
 })
 
@@ -179,9 +185,13 @@ it('prepares the band once and covers a saved start or direct link beside it', a
           return () => pending.pop()
         } }
       const defer = mode === 'late' || mode === 'camera' || mode === 'saved'
-      const grove = createGrove(scene,sampler,()=>0,[],undefined,undefined,undefined,game as unknown as import('../../src/core/Game').Game,defer)!
+      const prepared = {
+        sites: [], lobes: [], laid: { plants: [], lobes: [] }, enabled: true, searchMs: 0,
+        circles: [{ kind: 'reef' as const, x: 0, y: 0, z: 0, ground: () => 0 }],
+      }
+      const grove = createGrove(scene,sampler,()=>0,[],undefined,undefined,prepared,game as unknown as import('../../src/core/Game').Game,defer)!
       try {
-        const band = grove.geckos, stage = band.stages.find(s => s.site.kind === 'reef')!
+        const band = grove.geckos, stage = band.stages[0]
         const visible = () => {
           const drawn: T.Mesh[] = []
           scene.traverseVisible(m => { if (m instanceof T.Mesh) drawn.push(m) })
@@ -321,14 +331,17 @@ it.each(['driver','camera'])('finishes the tidal stage under cover when the %s s
   expect(company()).toBe(false)
 })
 
-it('keeps sites searchable before sculpting and seats a nearby band before uncovering it', async () => {
+it('keeps the Tidal Cathedral searchable before sculpting and settles its evening hour before uncovering it', async () => {
   const scene = new T.Scene()
   const sampler = terrain('swamp')
-  const grove = createGrove(scene, sampler, () => 0, [], undefined, undefined, undefined, undefined, true)!
+  const caves = { watchInterior: () => () => {} }
+  const grove = createGrove(scene, sampler, () => 0, [], undefined, caves, undefined, undefined, true)!
   const { geckos } = grove
   try {
-    const site = geckos.sites.find(s => s.kind === 'reef')!
-    expect(site).toBeDefined()
+    expect(geckos.sites).toHaveLength(1)
+    const site = geckos.sites[0]
+    expect(site.kind).toBe('cave')
+    expect(site.tidal).toBeDefined()
     expect(geckos.cast).toHaveLength(0)
     const warm = new Set([...grove.precompileMeshes(new T.PerspectiveCamera())].map(m => m.material))
     const find = geckoVisit({ sampler, data:sampler.data, grove:{ geckos:()=>geckos.sites, waterAt:()=>0, grottos:[] } })
@@ -342,7 +355,7 @@ it('keeps sites searchable before sculpting and seats a nearby band before uncov
     expect(link.geckoVisit && !!start).toBe(true)
     await geckos.cover(site, async () => {})
     // The old camera is far inland at noon. The very first draw must
-    // already have the reef's local hour and bodies, without a second tick.
+    // already have the cathedral's local hour and bodies, without a second tick.
     const eye = new T.Vector3(site.x+size/3,site.y,site.z)
     const clock = new VisualDayClock()
     clock.update(0,12,0,1)
@@ -357,8 +370,6 @@ it('keeps sites searchable before sculpting and seats a nearby band before uncov
     }})
     expect(litAt).toBeCloseTo(about.hour!,2)
     expect(litAt>18 || litAt<6).toBe(true)
-    expect(geckos.cast.filter(a => a.root.visible).length).toBeGreaterThanOrEqual(roles.length)
-    expect(geckos.stages.find(s => s.site === site)?.pads.visible).toBe(true)
     geckos.finish()
     scene.traverse(m => { if (m instanceof T.Mesh) expect(warm.has(m.material)).toBe(true) })
   } finally { grove.dispose() }

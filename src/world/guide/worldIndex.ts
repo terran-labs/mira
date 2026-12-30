@@ -248,8 +248,9 @@ export type FindTerrain = Pick<Terrain, 'size' | 'heightAt'> & Partial<Pick<Terr
 export function placeFinds(terrain: FindTerrain & Pick<Terrain, 'geckoRaves'>): WorldFind[] {
   const out: WorldFind[] = []
   for (const { x, y, z, kind } of terrain.geckoRaves ?? []) {
-    out.push({ id: 'geckos:' + x + ':' + z, name: 'Gecko Rave', kind: kind === 'reef' ? 'Gecko reef' : 'Cave jam',
-      group: 'creature', words: CREATURE_WORDS + ' geckos lizard music dancing beatbox moss ' + kind, x, y, z, radius: 8 })
+    if (kind !== 'cave') continue
+    out.push({ id: 'geckos:' + x + ':' + z, name: 'Gecko Rave', kind: 'Tidal Cathedral',
+      group: 'creature', words: CREATURE_WORDS + ' tidal cathedral geckos lizard music dj dancing beatbox moss cave rave', x, y, z, radius: 8 })
   }
   for (const g of terrain.geography?.() ?? []) {
     const [kind, group, words] = GEOGRAPHY[g.kind]

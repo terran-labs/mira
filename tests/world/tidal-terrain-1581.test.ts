@@ -17,7 +17,7 @@ import { sharedTerrain } from './sharedTerrain'
 beforeAll(initPhysics)
 afterEach(() => { applyPlanet('volcanic', 1); snapSeaLevel() })
 
-it.each([1,326029])('keeps the full water circuit between solid raised curbs on Mire %i', seed => {
+it.each([1, 326029, 517214])('keeps the full water circuit between solid raised curbs on Mire %i', seed => {
   applyPlanet('swamp', seed)
   snapSeaLevel()
   const sea = seaLevel()
@@ -26,7 +26,9 @@ it.each([1,326029])('keeps the full water circuit between solid raised curbs on 
   const circles = (water: number) => drain(circleSteps(sampler, () => water, [], [], []))
   const sites = circles(sea)
   const tidal = sites.filter(site => site.tidal)
+  expect(sites).toHaveLength(1)
   expect(tidal).toHaveLength(1)
+  expect(sites.some(site => site.kind === 'reef')).toBe(false)
   expect(sites.some(site => site.kind === 'cave' && !site.tidal)).toBe(false)
   const site = tidal[0], c = site.tidal!, hall = c.tidalHall!
   expect(isCoastalGrotto(c)).toBe(true)
