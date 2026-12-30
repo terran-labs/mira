@@ -1,6 +1,6 @@
 import { Group, Mesh, type BufferGeometry, type MeshStandardNodeMaterial } from 'three/webgpu'
 import { nearestImage } from '../../../../shared/wrap'
-import { nextTask } from '../../../core/sliced'
+import { nextTask, type SliceStep } from '../../../core/sliced'
 import { resolveRoads } from '../roadLanding'
 import type { Game } from '../../../core/Game'
 import { lodViewFactor } from '../../lod/lodTransitions'
@@ -48,7 +48,7 @@ export async function makeTown(site: Site, cancelled = () => false) {
   steps.return(undefined)
 }
 
-function* townSteps(site: Site) {
+function* townSteps(site: Site): Generator<SliceStep | 'paint', ReturnType<typeof mount> | undefined> {
   const {ground, plan:{town}} = site
   const run = ground.data.seed===102488 ? 152 : 96
   const paint = startGardenPaint()
