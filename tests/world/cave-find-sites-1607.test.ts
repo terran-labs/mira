@@ -7,7 +7,7 @@ import { generateTerrain } from '../../src/world/terrain/generate'
 import { sealSeam } from '../../src/world/terrain/sampler'
 import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
 import { buildCavernVolume, nearVoxel } from '../../src/world/terrain/caves/cavernVolume'
-import { planCaveFinds } from '../../src/world/terrain/caves/caveFinds'
+import { findCount, planCaveFinds } from '../../src/world/terrain/caves/caveFinds'
 
 it.each(PLANETS.map(p => p.id))('keeps distant %s finds fixed after two local rock edits', id => {
   const seed = canonicalSeed(id)
@@ -21,7 +21,7 @@ it.each(PLANETS.map(p => p.id))('keeps distant %s finds fixed after two local ro
   const volume = buildCavernVolume(data, c, nearVoxel(c))
   const { rock } = volume
   const before = planCaveFinds(data, c, volume)
-  expect(before.length).toBeGreaterThanOrEqual(2)
+  expect(before).toHaveLength(findCount(c))
   const first = before[0]
   const p = rock.positions
   // Move the first anchor and split a corner off a distant face. Reverse the
@@ -49,6 +49,7 @@ it.each(PLANETS.map(p => p.id))('keeps distant %s finds fixed after two local ro
   const after = planCaveFinds(data, c, { ...volume, rock: edited })
   const far = (f: typeof first) => Math.hypot(f.x - first.x, f.y - first.y, f.z - first.z) > 6.3 &&
     distance(f, rock.indices[corner]) > 6.1
+  expect(before.filter(far).length).toBeGreaterThan(0)
   expect(after.filter(far)).toEqual(before.filter(far))
   expect(after).not.toContainEqual(first)
 }, 30000)

@@ -20,7 +20,7 @@ import { terrainLook } from '../settings'
 import { useAdaptiveRoughEnvironment } from '../vegBlend'
 import {
   CLEAR_LANE_HALF, CLEAR_LANE_TOP, type CavernPlacement, branchPlanDistance, clearLaneDistance, floorAt, hasChamber, isBurrow, toLocal,
-  centreline, chamberCentreS, planDistance, planReachBoxes, toWorld, tunnelEndS,
+  centreline, chamberCentreS, groundBefore, planDistance, planReachBoxes, rockField, toWorld, tunnelEndS,
 } from './cavernShape'
 import { isSeaCavern } from './seaCaveLayout'
 import type { CavernVolume } from './cavernVolume'
@@ -610,9 +610,9 @@ export function findCount(c: CavernPlacement): number {
 // Each site owns a separate patch of wall. No fallback outside it: changing
 // the mesh here can neither move nor displace a find in another gallery.
 const SNAP = 3
-interface FindCell { x: number; z: number; floor: number; seed: number; rank: number; gallery: number }
+interface FindCell { s: number; t: number; x: number; z: number; floor: number; seed: number; rank: number; gallery: number }
 
-function reserveFinds(c: CavernPlacement, order: FindFamily[]): FindCell[] {
+function reserveFinds(data: TerrainData, c: CavernPlacement, order: FindFamily[]): FindCell[] {
   const cells: FindCell[] = []
   const pitch = 3
   const boxes = planReachBoxes(c, pitch)
@@ -639,20 +639,40 @@ function reserveFinds(c: CavernPlacement, order: FindFamily[]): FindCell[] {
         const gallery = branches.findIndex(p => branchPlanDistance(p, s, t) <= 1)
         const seed = hash2(i, j, c.seed)
         const hall = hasChamber(c) && ((s - s0) / c.chamberLong) ** 2 + ((t - t0) / c.chamberWide) ** 2 < 1.25
-        cells.push({ x: point.x - c.centreX, z: point.z - c.centreZ, seed, gallery, floor: floorAt(c, Math.min(s, c.length)),
+        cells.push({ s, t, x: point.x - c.centreX, z: point.z - c.centreZ, seed, gallery, floor: floorAt(c, Math.min(s, c.length)),
           rank: hash2(i, j, c.seed ^ 0x724) / 0x100000000 + (wall - 0.5) ** 2 - (hall ? 1 : 0) })
       }
     }
+  }
+  // At a fork the outline can run through air. Check the planned cross
+  // section at the intended height before reserving, without consulting the mesh.
+  const sample = { value: 0, skin: 0 }
+  function supported({ s, t, floor }: FindCell, family: FindFamily) {
+    const ds = planDistance(c, s + 1, t) - planDistance(c, s - 1, t)
+    const dt = planDistance(c, s, t + 1) - planDistance(c, s, t - 1)
+    const size = Math.hypot(ds, dt)
+    if (size < 0.5) return false
+    const y = floor + (family === 'cluster' ? 3 : 1.55)
+    for (const side of [-1, 1]) {
+      const u = s + side * 1.4 * ds / size, v = t + side * 1.4 * dt / size
+      toWorld(c, u, v, point)
+      const ground = groundBefore(c, data.cell, data.size / 2, point.x, point.z)
+      for (const h of family === 'cluster' ? [y] : [y - 0.55, y + 0.55]) {
+        rockField(c, u, v, h, ground, sample)
+        if (side * sample.value < 0.1) return false
+      }
+    }
+    return true
   }
   cells.sort((a, b) => a.rank - b.rank)
   // Favour the hall for clusters and spread the other families across galleries.
   // Even two attachments at the closest edges of their cells must stay apart.
   const sites: FindCell[] = []
-  const want = findCount(c)
-  for (let k = 0; k < want; k++) {
-    const apart = (a: FindCell) => sites.every(p => (p.x - a.x) ** 2 + (p.z - a.z) ** 2 >= (FIND_SPACING + 2 * SNAP) ** 2)
-    const a = cells.find(a => (order[k % order.length] === 'cluster' ? a.gallery < 0 : !sites.some(p => p.gallery === a.gallery)) && apart(a))
-      ?? cells.find(apart)
+  for (const family of order) {
+    const fits = (a: FindCell) => sites.every(p => (p.x - a.x) ** 2 + (p.z - a.z) ** 2 >= (FIND_SPACING + 2 * SNAP) ** 2) &&
+      supported(a, family)
+    const a = cells.find(a => (family === 'cluster' || !sites.some(p => p.gallery === a.gallery)) && fits(a))
+      ?? cells.find(fits)
     if (!a) break
     sites.push(a)
   }
@@ -721,12 +741,17 @@ export function* caveFindsSteps(data: TerrainData, c: CavernPlacement, volume: C
   // Give the first headlight-height site to a vein, then vary the others.
   const seam = order.indexOf('slab')
   if (seam > 0) [order[0], order[seam]] = [order[seam], order[0]]
-  const sites = reserveFinds(c, order)
+  // Once there is room for repeats, give the first high cluster its choice
+  // of vault wall. In smaller caves favour the narrower headlight band.
+  const families = Array.from({ length: findCount(c) }, (_, i) => order[i % order.length])
+  const high = families.indexOf('cluster')
+  if (families.length > order.length && high > 0) families.unshift(...families.splice(high, 1))
+  const sites = reserveFinds(data, c, families)
   const finds: CaveFind[] = []
   const colourStart = c.crystalTheme ?? Math.floor(rand() * palette.length)
   for (const [k, site] of sites.entries()) {
     yield
-    const family = order[k % order.length]
+    const family = families[k]
     for (const { x, y, z, nx, ny, nz, inCathedral } of attachments(c, rock, site, family)) {
       const rand = rng(site.seed)
       const ci = (colourStart + k) % palette.length
