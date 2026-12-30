@@ -28,6 +28,7 @@ Follow every matching guide, even for reviews and changes outside its directory.
 - Rendering, startup, living docs and budgets in `.claude/skills/mira-performance/SKILL.md` and `docs/PERFORMANCE-STANDARDS.md`
 - Issues, pushes and reviews in `.claude/skills/mira-github-story/SKILL.md` and `ops/PROTOCOL.md` sections 2, 3 and 5
 - Releases and weekly updates in `ops/RELEASE.md` and `.claude/skills/mira-release-notes/SKILL.md`
+- Video production, reels and documentaries in `.claude/skills/mira-video-production/SKILL.md`
 
 ## Distance fog and occlusion
 
