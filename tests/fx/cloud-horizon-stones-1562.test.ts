@@ -138,12 +138,13 @@ describe('cloud compositing over bright daylight horizons (#1562, preserving #69
     const sun = sunDirection(14, 50, 0, [0, 0, 0], (17 * Math.PI) / 180)
     const horizLen = Math.hypot(sun[0], sun[2])
     const sunwardHorizon: Vec3 = [sun[0] / horizLen, 0.02, sun[2] / horizLen]
-    const awayHorizon: Vec3 = [-sun[0] / horizLen, 0.02, -sun[2] / horizLen]
+    const sideHorizon: Vec3 = [-sun[2] / horizLen, 0.02, sun[0] / horizLen]
+    const awayLowHorizon: Vec3 = [-sun[0] / horizLen, 0.0035, -sun[2] / horizLen]
 
-    for (const dir of [sunwardHorizon, awayHorizon]) {
+    for (const dir of [sunwardHorizon, sideHorizon, awayLowHorizon]) {
       const sky = planetarySkyRadiance(dir, sun, 3, atmo, sp)
-      // Verify this test genuinely exercises the > 6.0 HDR horizon regime that caused #1562.
-      expect(maxChan(sky)).toBeGreaterThan(9.0)
+      // Verify every tested horizon sightline exceeds the old 6.0 trigger that caused #1562.
+      expect(maxChan(sky)).toBeGreaterThan(6.5)
       for (let op = 0; op <= 1.0001; op += 0.02) {
         const a = Math.min(1, op)
         const scale = cloudHdrBackgroundScaleCpu(sky[0], sky[1], sky[2], a)
