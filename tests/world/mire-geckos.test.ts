@@ -187,7 +187,7 @@ it('prepares the band once and covers a saved start or direct link beside it', a
       const defer = mode === 'late' || mode === 'camera' || mode === 'saved'
       const prepared = {
         sites: [], lobes: [], laid: { plants: [], lobes: [] }, enabled: true, searchMs: 0,
-        circles: [{ kind: 'reef' as const, x: 0, y: 0, z: 0, ground: () => 0 }],
+        circles: [{ kind: 'reef' as const, x: 400, y: 0, z: 400, ground: () => 0 }],
       }
       const grove = createGrove(scene,sampler,()=>0,[],undefined,undefined,prepared,game as unknown as import('../../src/core/Game').Game,defer)!
       try {

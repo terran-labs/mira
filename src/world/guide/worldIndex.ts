@@ -486,7 +486,7 @@ export function findRank(find: Pick<WorldFind, 'name' | 'kind' | 'words'> & Part
   if (!words.length) return -1
   const name = fold(find.name), typed = words.join(' ')
   if (singular(name) === singular(typed)) return 0
-  if (typed.length < 3 && typed !== 'ai') return -1
+  if (typed.length < 3 && typed !== 'ai' && typed !== 'dj') return -1
   if (name.startsWith(singular(typed))) return 1
   // Every word must begin a word of the find, so "base" is not "Basement" nor "ray" an "array".
   // A bot's kind is not part of its name: "dr" is on the way to a setting more often than to a driver.
