@@ -56,7 +56,7 @@ const LEFT_TO_CAVES = 60
 export type Camp = Pick<WorldFaunaHandle, 'update' | 'dispose'>
 const empty: Camp = { update() {}, dispose() {} }
 
-/** Metres the fire's light reaches on the harp's timber: nearer than any harp stands. Its value is the camp's own, so that both wear one shader (#1477). */
+/** Metres of firelight on the harp timber. Match the camp furniture to share its shader (#1477). */
 export const HARP_WARMTH = 13
 export function createYetiCamp(ctx: WorldFaunaContext, family?: GlacialResidentsHandle): Camp {
   return drain(yetiCampSteps(ctx, family))

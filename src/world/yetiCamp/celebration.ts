@@ -41,7 +41,7 @@ export const FESTIVE_CAMP_LAYOUT = {
   leftTent: { x: -4.85, z: -7.25, doorYaw: .62, radius: 1.30, height: 2.35 },
   rightTent: { x: 6.95, z: -5.25, doorYaw: -.95, radius: 1.30, height: 2.35 },
   starTree: { x: -6.18, z: -.65, radius: .52, height: 1.66 },
-  snowYeti: { x: 6.37, z: 1.81, facing: -2.15, radius: .42, height: 1.50 },
+  snowYeti: { x: 5.95, z: 3.44, facing: -2.15, radius: .42, height: 1.50 },
 } as const
 
 export type FestiveSolidKind = keyof typeof FESTIVE_CAMP_LAYOUT
