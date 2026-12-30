@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { attribute, positionLocal, sin, vec2, vec3 } from 'three/tsl'
 import { fireNoise } from '../../../vehicles/effects/sprites'
+import { blackbodySootHdrNode, fireBlackbodyActiveNode } from '../../../fx/blackbody'
 import { keepsake } from '../../creatures/keepsakes'
 import type { SliceStep } from '../../../core/sliced'
 import { applyCurve } from '../../curve'
@@ -58,9 +59,13 @@ function burning(gas: Pick<ReturnType<typeof livePlume>, 'clock' | 'look'>, warm
   const fissure = grain.sub(.46).abs().mul(-16).add(1).clamp()
   fuel.colorNode = vec3(grain.mul(.42).add(.79))
   const breath = sin(gas.clock.mul(3.9).add(coal.y)).mul(.22).add(.84)
-  // A black crust between seams. The hottest parts of a split turn yellow.
+  // A black crust between seams. The hottest parts of a split turn yellow (or follow CIE 1931 Planck blackbody, #1577).
   const hot = coal.x.mul(breath).mul(gas.look.w.mul(.65).add(1)).mul(fissure).clamp()
-  fuel.emissiveNode = warmth.add(vec3(hot.mul(2.25), hot.mul(hot.mul(.99).add(.42)), hot.mul(.008)))
+  const coalGlow = fireBlackbodyActiveNode().greaterThan(0.5).select(
+    blackbodySootHdrNode(hot.mul(.84)).mul(.95),
+    vec3(hot.mul(2.25), hot.mul(hot.mul(.99).add(.42)), hot.mul(.008)),
+  )
+  fuel.emissiveNode = warmth.add(coalGlow)
   return fuel
 }
 
