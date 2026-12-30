@@ -1338,8 +1338,12 @@ export const miraSkyApi = {
     skyConvergenceLive.strength = skyConvergence.value
     return skyConvergenceLive
   },
-  /** Aim the convergence grand arc at a compass bearing (deg, 0=N/-Z, 90=E/+X), elevation (deg), and tilt (deg). */
+  /** Aim the convergence grand arc at a compass bearing (deg, 0=N/-Z, 90=E/+X), elevation (deg), and tilt (deg). Pass null alone to restore default framing. */
   aimConvergence(azimuthDeg: number | null, elevationDeg?: number, tiltDeg?: number): void {
+    if (azimuthDeg === null && elevationDeg === undefined && tiltDeg === undefined) {
+      setConvergenceFraming(null)
+      return
+    }
     const next: PlanetaryConvergenceOptions = { azimuthDeg }
     if (elevationDeg !== undefined) next.elevationDeg = elevationDeg
     if (tiltDeg !== undefined) next.tiltDeg = tiltDeg

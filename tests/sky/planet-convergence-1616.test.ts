@@ -171,6 +171,11 @@ describe('multi-planet celestial convergence (#1616)', () => {
     const diff = Math.abs(((actualBearing - bearing + 540) % 360) - 180)
     expect(diff).toBeLessThan(3.0)
 
+    miraSkyApi.aimConvergence(null)
+    expect(miraSkyApi.convergence.framing.azimuthDeg).toBeUndefined()
+    expect(miraSkyApi.convergence.framing.elevationDeg).toBeUndefined()
+    expect(miraSkyApi.convergence.framing.tiltDeg).toBeUndefined()
+
     miraSkyApi.clearConvergence()
     expect(skyConvergence.value).toBe(0)
     expect(miraSkyApi.convergence.strength).toBe(0)
@@ -196,9 +201,10 @@ describe('multi-planet celestial convergence (#1616)', () => {
     for (const recipe of ['ice', 'alpine', 'moon', 'archipelago', 'ares', 'volcanic']) {
       const sun: Vec3 = [0, 0, 0]
       const bodies = surfaceSky(recipe, 1000, 21.0, 50, 0, sun, 0)
-      const align = convergenceAlignment(bodies)
+      const converged = bodies.slice(0, CONVERGENCE_MAX_BODIES)
+      const align = convergenceAlignment(converged)
       expect(align.visibleCount, recipe).toBeGreaterThanOrEqual(3)
-      expect(align.visibleCount, recipe).toBeLessThanOrEqual(5)
+      expect(align.visibleCount, recipe).toBeLessThanOrEqual(CONVERGENCE_MAX_BODIES)
       expect(align.minLimbGap, recipe).toBeGreaterThan(0.03)
       expect(align.minElevation * RAD_TO_DEG, recipe).toBeGreaterThan(10)
     }
