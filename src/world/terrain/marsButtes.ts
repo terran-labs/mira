@@ -164,6 +164,16 @@ export function refreshMarsGround(outcrops: TerrainOutcroppings, ground: THREE.M
       }
       mesh.geometry.setAttribute('insetFrame', frame)
     }
+    // Three builds a second terrain program when it finds a normal attribute.
+    // The clipmap already reads the packed normal. Keep the original under a
+    // different name for the standalone material when the clipmap is disabled.
+    const from = ground ? 'normal' : 'marsNormal'
+    const to = ground ? 'marsNormal' : 'normal'
+    const original = mesh.geometry.getAttribute(from)
+    if (original) {
+      mesh.geometry.setAttribute(to, original)
+      mesh.geometry.deleteAttribute(from)
+    }
     mesh.material = material
     mesh.userData.clipmapInset = ground ? 1 : 0
     mesh.receiveShadow = true

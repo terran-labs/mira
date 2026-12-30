@@ -2,8 +2,7 @@ import { params } from '../../../shared/params'
 import { muted } from '../../audio/params'
 import { beginPortSound, clearPortSound } from './portSound'
 
-/** Start during covered construction. Never hold up the reveal or open an
- * audio context here. A muted player only needs samples after unmuting. */
+/** Keep synthesis off the entry path. A muted player only needs samples after unmuting. */
 export function prepareSound() {
   const state = beginPortSound()
   let worker: Worker | undefined
@@ -23,17 +22,21 @@ export function prepareSound() {
     }
     worker.onerror = stop
   }
-  if (muted.value) {
-    unsubscribe = params.onChange(id => {
-      if (id === muted.def.id && !muted.value) {
-        unsubscribe?.()
-        unsubscribe = undefined
-        start()
-      }
-    })
-  } else start()
+  let requested = false
   return {
     state,
+    revealed() {
+      if (requested || !state.present) return
+      requested = true
+      if (!muted.value) return start()
+      unsubscribe = params.onChange(id => {
+        if (id === muted.def.id && !muted.value) {
+          unsubscribe?.()
+          unsubscribe = undefined
+          start()
+        }
+      })
+    },
     dispose() {
       unsubscribe?.()
       stop()

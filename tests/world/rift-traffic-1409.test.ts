@@ -186,20 +186,22 @@ it('keeps a solid queue clear of an overturned chassis and releases every body o
     expect(lights.geometry.drawRange.count).toBeLessThanOrEqual(lights.geometry.index!.count)
     const trucks=[...fleet!.meshes()]
     const masks=trucks.map(m=>m.layers.mask)
-    const passes:boolean[]=[]
+    const passes:number[]=[]
+    const roots=game.scene.getObjectByName('Rift road traffic')!.children.slice(0,12)
     const cover={
       yieldFrame:async()=>{},
       draw(){
         const shown=new HiddenMeshes(game.scene)
         try {
           shown.show(trucks)
-          passes.push(trucks.some(m=>m.layers.test(game.camera.layers)))
+          passes.push(roots.filter(root=>root.getObjectsByProperty('isMesh',true)
+            .some(m=>m.layers.test(game.camera.layers))).length)
         } finally {shown.restore()}
       },
     }
     await fleet!.warm(cover)
     await fleet!.warm(cover)
-    expect(passes).toEqual([false,true,true])
+    expect(passes).toEqual([0,6,12])
     expect(trucks.map(m=>m.layers.mask)).toEqual(masks)
     for(let i=0;i<1000;i++){
       now+=FIXED_DT

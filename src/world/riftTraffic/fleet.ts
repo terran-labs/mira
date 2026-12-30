@@ -149,21 +149,34 @@ export async function makeFleet(game: Game, ground: HeightSampler, plan: Traffic
       yield* list
     }
   }
-  let sceneryReady=false
-  async function warm(cover:CoveredWarm){
-    // Discover the scenery once without compiling the trucks in the same
-    // task. Restore visibility before yielding, even on an aborted entry.
-    if(!sceneryReady){
-      // HiddenMeshes makes every precompile mesh and its parents visible.
-      // Exclude each mesh by layer so the draw cannot reopen the convoy.
-      const saved: [Mesh,number][]=[]
-      root.traverse(o=>{
+  // Discovery needs one truck of each tread at each distance. Confirmation
+  // still submits all twelve with their own paint and wheel transforms.
+  function drawMasked(cover: CoveredWarm, scenery: boolean) {
+    const saved: [Mesh,number][]=[]
+    if (scenery && lamps) {
+      saved.push([lamps.mesh,lamps.mesh.layers.mask])
+      lamps.mesh.layers.disableAll()
+    }
+    for (const [i,model] of models.entries()) {
+      if (!scenery && i%4 < 2) continue
+      model.skin.object.traverse(o=>{
         if(o instanceof Mesh){
           saved.push([o,o.layers.mask])
           o.layers.disableAll()
         }
       })
-      try{cover.draw()}finally{for(const [o,mask] of saved)o.layers.mask=mask}
+    }
+    try{cover.draw()}finally{for(const [o,mask] of saved)o.layers.mask=mask}
+  }
+  let sceneryReady=false
+  async function warm(cover:CoveredWarm){
+    // Discover the scenery once without compiling the trucks in the same
+    // task. Restore visibility before yielding, even on an aborted entry.
+    const discovering = !sceneryReady
+    if(discovering){
+      // HiddenMeshes makes every precompile mesh and its parents visible.
+      // Exclude each mesh by layer so the draw cannot reopen the convoy.
+      drawMasked(cover,true)
       await nextFrame()
       await nextTask()
       if(cancelled())return
@@ -181,7 +194,8 @@ export async function makeFleet(game: Game, ground: HeightSampler, plan: Traffic
           m.skin.object.position.copy(aim)
         }
       }
-      cover.draw()
+      if (discovering) drawMasked(cover,false)
+      else cover.draw()
     } finally {if(!presented)sim.sync(dayNow());draw()}
   }
   function dispose(){

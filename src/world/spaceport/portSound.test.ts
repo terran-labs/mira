@@ -1,9 +1,29 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { prepareSound } from './prepareSound'
 import { PortVoice } from '../../audio/portVoice'
 import { renderRumble } from './rumble'
 import { clearPortSound, PORT_RATE, cueEngine, HOPPER_RATE, portSound } from './portSound'
 
 describe('Rift engine sound', () => {
+  it('starts synthesis only once after reveal and cancels it on departure', () => {
+    const started = vi.fn(), stopped = vi.fn()
+    vi.stubGlobal('Worker', class {
+      constructor() { started() }
+      terminate() { stopped() }
+    })
+    try {
+      const sound = prepareSound()
+      expect(started).not.toHaveBeenCalled()
+      sound.revealed()
+      sound.revealed()
+      expect(started).toHaveBeenCalledTimes(1)
+      sound.dispose()
+      sound.revealed()
+      expect(stopped).toHaveBeenCalledTimes(1)
+      expect(started).toHaveBeenCalledTimes(1)
+    } finally { vi.unstubAllGlobals() }
+  })
+
   it('keeps each second of the approved 37 m landing and reverses it for departure', () => {
     // RMS dBFS measured in consecutive one-second blocks of the approved PCM16 WAV.
     const reference = [-39.5374, -26.7218, -21.1296, -20.2145, -20.7569, -20.3524, -19.8133, -19.8204, -19.3959, -19.0145,

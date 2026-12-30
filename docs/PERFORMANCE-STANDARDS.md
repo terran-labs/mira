@@ -1223,8 +1223,11 @@ are ready. Give the cover a frame to paint between builders and release finished
 if the player leaves during a build. For the scenery draw, mask the convoy meshes
 off every camera layer. The covered renderer restores hidden parents during discovery.
 Yield through a frame and a separate task before discovering truck materials.
-Both convoy draws and the pipeline waits finish under cover. The port sound
-worker runs independently of the reveal.
+Discovery submits one standard truck and one knobby truck per detail level.
+Confirmation draws all twelve before reveal. The port sound worker starts
+when the world comes into view, or when a muted player turns sound on.
+Buttes keep the original normals for the standalone material. While wearing the
+clipmap material they use the packed inset normals and the ring's vertex layout.
 Rift keeps the truck lanes on the physics grid. The road texture rounds the bends independently.
 Beyond the packed strip and shoulder, steep banks can use the existing bicubic terrain surface.
 Triangles under arrival seats retain their original smoothing, including across the map seam.
