@@ -10,7 +10,8 @@ import { harpWorld } from './harpWorld'
 
 const gap = (a: { x: number; z: number }, b: typeof a) => Math.hypot(a.x - b.x, a.z - b.z)
 
-it.each([526290, 5])('keeps the music playing as friends cross the snow and return on Glacial %i', seed => {
+it.each([[526290, true], [5, true], [526290, false], [5, false]] as const)(
+  'walks out and back on Glacial %i with harp playing = %s', (seed, playing) => {
   const { data, sampler, plans } = harpWorld(seed)
   const { hearth: h, approach: a, seats } = plans.gathering!
   const harp = plans.harp!, group = plans.yetiPlan.groups[0]
@@ -39,7 +40,7 @@ it.each([526290, 5])('keeps the music playing as friends cross the snow and retu
   }
   // A bot, the driver still in the truck, and a hoverboard must all leave the seats alone.
   let before = -24
-  start += 3
+  start = (playing ? start : dusk) + 3
   for (const vehicle of [{ ...rey, id: 77 }, { ...parked, id: 17 }, { ...rey, long: .86 }]) {
     for (let i = 0; i < 8; i++) tick(before++ * dt, [vehicle])
     expect(pair()).toHaveLength(0)
@@ -72,7 +73,7 @@ it.each([526290, 5])('keeps the music playing as friends cross the snow and retu
         Object.assign(was, f)
       }
     }
-    if (frame === 1) expect(family.harp!.player).toBe(harp.player.index)
+    if (frame === 1 && playing) expect(family.harp!.player).toBe(harp.player.index)
     if (frame % Math.round(3/dt) === 0) console.info(t, pair().map(o=>[o.index,o.greeting?.stage,gap(o.pose, rey),gap(o.pose,seats[o.index])]))
   }
   expect(welcomed.size).toBe(2)

@@ -884,7 +884,10 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
   function syncShield(b: Body, o: { x: number; z: number }, dt: number, now: number, vehicles: readonly WorldPerson[], cheap: boolean) {
     if (!(faunaShield.value > 0)) { hideShield(b); return }
     placeShield(b)
-    if (b.yeti && gathering && (b.pose.x - gathering.hearth.x) ** 2 + (b.pose.z - gathering.hearth.z) ** 2 < 36) {
+    // A welcome at arm's length needs the same hull check as the aisle.
+    // The broad wildlife shield alone can knock a stationary guest away.
+    if (b.yeti && gathering && (b.one?.greeting ||
+      (b.pose.x - gathering.hearth.x) ** 2 + (b.pose.z - gathering.hearth.z) ** 2 < 36)) {
       const { species, scale } = b.member.spec
       touching.length = 0
       const height = b.shield.offsetY + b.shield.ry
