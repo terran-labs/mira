@@ -3298,12 +3298,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           })())
         })
       }
-      if (desertSand) {
-      // Footprint-filtered analytical aeolian dune waves and wind ripples (#1430): fades by
-      // 1 - smoothstep(0.42, 1.36, footprint) so distant dunes stay shimmer-free.
-      height.addAssign(desertSand.x.mul(2.15).mul(uDetail))
-    }
-    if (withMars) {
+      if (withMars) {
         If(uMarsRealism.greaterThan(0.5), () => {
           const ms = curMarsSignal.toVar()
           const notRoad = float(1).sub(paved).mul(float(1).sub(curSnow)).toVar()
@@ -3800,12 +3795,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       if (!withMars && !withKalraith && !withBadlands) return rNode
       return Fn(() => {
         const r = float(rNode).toVar()
-        if (desertSand) {
-      // Footprint-filtered analytical aeolian dune waves and wind ripples (#1430): fades by
-      // 1 - smoothstep(0.42, 1.36, footprint) so distant dunes stay shimmer-free.
-      height.addAssign(desertSand.x.mul(2.15).mul(uDetail))
-    }
-    if (withMars) {
+        if (withMars) {
           If(uMarsRealism.greaterThan(0.5), () => {
             const ms = curMarsSignal.toVar()
             const notRoad = float(1).sub(paved).mul(float(1).sub(curSnow))
