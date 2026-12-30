@@ -38,6 +38,31 @@ afterEach(() => {
 })
 
 describe('LateJob.queued sequential scheduling (#1512)', () => {
+  it('allows only one priority slice per animation frame even when scheduler.yield resolves immediately', async () => {
+    const frames: FrameRequestCallback[] = []
+    const steps: number[] = []
+    let elapsed = 0
+    vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) => frames.push(frame))
+    vi.stubGlobal('scheduler', { yield: () => Promise.resolve() })
+    vi.spyOn(performance, 'now').mockImplementation(() => elapsed)
+    const job = new LateJob((function* () { steps.push(1); elapsed += 3; yield; steps.push(2) })())
+    try {
+      const pending = job.queued(2, undefined, true)
+      expect(steps).toEqual([])
+      frames.shift()!(elapsed)
+      // Allow all continuations of an immediate yield to run without painting.
+      await waitTicks(2)
+      expect(steps).toEqual([1])
+      frames.shift()!(elapsed)
+      await pending
+      expect(steps).toEqual([1, 2])
+    } finally {
+      job.drop()
+      frames.shift()?.(elapsed)
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('promotes an approaching resident ahead of older deferred work', async () => {
     const order: string[] = []
     const job = (name: string) => new LateJob((function* () { order.push(name); yield })())
@@ -47,29 +72,6 @@ describe('LateJob.queued sequential scheduling (#1512)', () => {
     expect(order).toEqual([])
     await Promise.all([first, second])
     expect(order).toEqual(['near', 'far'])
-  })
-
-  it('yields between approaching slices and stops if the world was left during the yield', async () => {
-    const steps: number[] = []
-    let open = true
-    let elapsed = 0
-    const clock = vi.spyOn(performance, 'now').mockImplementation(() => elapsed)
-    const job = new LateJob((function* () { steps.push(1); elapsed += 3; yield; steps.push(2) })())
-    const pause = vi.fn(async () => { open = false })
-    vi.stubGlobal('scheduler', { yield: pause })
-    try {
-      const pending = job.queued(2, () => open, true)
-      expect(steps).toEqual([])
-      await expect.poll(() => pause.mock.calls.length).toBe(1)
-      expect(steps).toEqual([1])
-      job.drop()
-      await pending
-      expect(steps).toEqual([1])
-    } finally {
-      job.drop()
-      clock.mockRestore()
-      vi.unstubAllGlobals()
-    }
   })
 
   it('runs queued jobs strictly one after another, pauses when gated off, and advances past urgent .now()/.drop()', async () => {
