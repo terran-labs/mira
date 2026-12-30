@@ -23,6 +23,7 @@ import {
   RenderTarget,
   RendererUtils,
   Vector2,
+  Vector3,
   WebGPUCoordinateSystem,
   type Camera,
   type Texture,
@@ -53,6 +54,7 @@ import {
   wgslFn,
 } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
+import type { Vehicle } from '../../vehicles/Vehicle'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import type { CloudBackdrop } from './CloudBackdrop'
 import { animalHistoryTargets, isAnimal } from './animalHistory'
@@ -226,6 +228,14 @@ export class TAAUNode extends Node {
   private readonly _outputSizeOver64 = uniform(new Vector2(1 / 64, 1 / 64))
   private readonly _hasHistory = uniform(0)
   private readonly _stationary = uniform(0)
+  playerVehicle: (() => Vehicle) | null = null
+  private readonly clipToBody = uniform(new Matrix4())
+  private readonly oldBodyToClip = uniform(new Matrix4())
+  private readonly boxCenter = uniform(new Vector3())
+  private readonly boxRadius = uniform(new Vector3())
+  private readonly bodyToClip = new Matrix4()
+  private previousBody = -1
+  private previousJump = -1
   private readonly _resolveMaterial: NodeMaterial
   private readonly _textureNode: N
 
@@ -296,6 +306,7 @@ export class TAAUNode extends Node {
 
   /** Set the gathered picture aside, with its sample and camera, and go on with an empty one. What it returns brings all of it back (#1556). */
   setAside(): () => void {
+    const body = this.bodyToClip.clone(), { previousBody, previousJump } = this
     const { _targets, _readIndex, _jitterIndex, _stillFrames, _validHistory } = this
     const view = this._savedView.clone(), proj = this._savedProj.clone(), shown = this._textureNode.value, read = this._historyTexNode.value
     const { aspect } = this.camera
@@ -305,6 +316,8 @@ export class TAAUNode extends Node {
       for (const target of this._targets) deferTextureDispose(target)
       Object.assign(this, { _targets, _readIndex, _jitterIndex, _stillFrames, _validHistory })
       this._savedView.copy(view); this._savedProj.copy(proj)
+      this.bodyToClip.copy(body)
+      Object.assign(this, { previousBody, previousJump })
       // Three takes the camera's shape from the size a shifted sample is drawn at. Rounded pixels make the photo's differ by a hair, which reads as a moved camera.
       if (aspect !== undefined) { this.camera.aspect = aspect; this.camera.updateProjectionMatrix?.() }
       this._textureNode.value = shown; this._historyTexNode.value = read // no pass may read a target that is gone
@@ -331,9 +344,29 @@ export class TAAUNode extends Node {
     this._invOutputSize2.value.set(invW * 2, invH * 2)
   }
 
+  // Project with the drawn pose, including interpolation. The old clip transform already
+  // includes the old camera. A depth behind glass or between wheels stays in world space.
+  private followBody(v: Vehicle): void {
+    const obj = v.object, jump = v.teleportSeq + v.reseatSeq
+    if (this.previousBody !== obj.id || this.previousJump !== jump) this.resetHistory()
+    this.previousBody = obj.id
+    this.previousJump = jump
+    this.oldBodyToClip.value.copy(this.bodyToClip)
+    obj.updateWorldMatrix(true, false)
+    this.bodyToClip.copy(this._originalProjectionMatrix).multiply(this.camera.matrixWorldInverse).multiply(obj.matrixWorld)
+    this.clipToBody.value.copy(this.bodyToClip).invert()
+    const { beam, top, nose, tail } = v.standingPlan()
+    // Leave clearance for suspension compression. Ignore hidden vehicles and native resolution.
+    const low = -0.6 * v.restHeight(), high = top + 0.12
+    this.boxCenter.value.set(0, (high + low) / 2, (tail - nose) / 2)
+    if (!obj.visible || this.renderScale >= 0.999 || !beam) this.boxRadius.value.setScalar(-1)
+    else this.boxRadius.value.set(beam + 0.06, (high - low) / 2, (tail + nose) / 2 + 0.08)
+  }
+
   setViewOffset(renderWidth: number, renderHeight: number): void {
     this.camera.updateProjectionMatrix?.()
     this._originalProjectionMatrix.copy(this.camera.projectionMatrix)
+    if (this.playerVehicle) this.followBody(this.playerVehicle())
     this._velocityCtx?.setProjectionMatrix(this._originalProjectionMatrix)
     // Pre-multiply prevProj * prevView * curCamWorld * curProjInv once per frame on CPU so
     // Zero-MRT reprojection runs 1 mat4*vec4 + 1 divide per pixel instead of 4 mat4*vec4 + 2 divides.
@@ -555,6 +588,15 @@ export class TAAUNode extends Node {
               ? vec4(vec2(uvNode.x, uvNode.y.oneMinus()).mul(2.0).sub(1.0), centerDepth, 1.0)
               : vec4(vec3(uvNode.x, uvNode.y.oneMinus(), centerDepth).mul(2.0).sub(1.0), 1.0)
             const hUv = getScreenPositionFromClip(this._reprojMatrix.mul(clipPos)).toVar()
+            if (this.playerVehicle) {
+              // Compare homogeneous coordinates directly. Only matching depths need the
+              // second projection, and stationary cameras skip this whole branch.
+              const local = this.clipToBody.mul(clipPos).toVar()
+              const outside = abs(local.xyz.sub(this.boxCenter.mul(local.w))).sub(this.boxRadius.mul(local.w)).toVar()
+              If(max(outside.x, max(outside.y, outside.z)).lessThan(0), () => {
+                hUv.assign(getScreenPositionFromClip(this.oldBodyToClip.mul(local)))
+              })
+            }
             historyUv.assign(hUv)
             velUv.assign(uvNode.sub(hUv))
             const hOff = abs(hUv.sub(0.5)).toVar()

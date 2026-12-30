@@ -37,6 +37,7 @@ export type SwitchKey = 'blank' | 'shadows0' | 'shadows1' | 'shading0' | 'postBa
   | 'hitchTrace' | 'frameCanary' | 'frameProbe' | 'canvasOpaque' | 'presentHold' | 'canvasBackdrop' | 'shadowCascades' | 'shadowMap512' | 'shadowMap1024' | 'shadowMap2048' | 'shadowColor0' | 'shadowHard' | 'shadowFade0'
   | 'presentLate' | 'frameCap30' | 'shadowOnce' | 'shadowEvery2' | 'textures16' | 'airVolume0' | 'pbrRocks0' | 'fissures0' | 'snowDeform1' | 'waterLean0' | 'seaIceGlint0' | 'tapPipes1' | 'tapPipes0' | 'ddgi0' | 'ddgi1' | 'causticMap0' | 'causticMap1' | 'wakeCaustics0' | 'wakeCaustics1' | 'gridStep2' | 'gridStep4' | 'skyVars0' | 'lateShaders1' | 'lateShaders0' | 'capture' | 'meet'
   | 'cameraCaves0'
+  | 'ownEdges0'
 
 /** How the rows group the switches; a group is a sub-heading. */
 export type SwitchGroup = 'Graphics' | 'Sun shadows' | 'Renderer' | 'Interface' | 'Governor' | 'Recorder'
@@ -124,6 +125,7 @@ export const FIELD_SWITCHES: readonly FieldSwitch[] = [
   { key: 'gridStep4', name: 'gridStep', value: '4', values: '`4`', label: '4 m', note: 'Force the standard 4 m physical heightfield (513x513 on a 2048 m world) for this visit.', live: false, group: 'Graphics', row: true, choice: 'Heightfield grid step' },
   { key: 'skyVars0', name: 'skyVars', value: '0', values: '`0`', label: 'Sky shader as three writes it', note: 'Leave the variables of the sky\'s shader outside its main function, which takes some phones longer to build.', live: false, group: 'Renderer', row: true },
   { key: 'cameraCaves0', name: 'cameraCaves', value: '0', values: '`0`', label: 'Full chase camera checks', note: 'Check distant caves and every candidate camera angle to compare frame times.', live: true, group: 'Renderer', row: true },
+  { key: 'ownEdges0', name: 'ownEdges', value: '0', values: '`0`', label: 'Camera motion only', note: 'Ignore vehicle motion when upscaling the player’s vehicle.', live: true, group: 'Renderer', row: true },
   { key: 'lateShaders1', name: 'lateShaders', value: '1', values: '`1`', label: 'On', note: 'Ask for the shaders of things nobody sees at the landing after all others, and enter without waiting for them.', live: false, group: 'Renderer', row: true, choice: 'Unseen shaders last at the entry' },
   { key: 'lateShaders0', name: 'lateShaders', value: '0', values: '`0`', label: 'Off', note: 'Leave the shaders of things nobody sees at the landing to the first seconds of play, one at a time.', live: false, group: 'Renderer', row: true, choice: 'Unseen shaders last at the entry' },
   { key: 'frameCanary', name: 'frameCanary', value: '1', values: '`1`', label: 'Dropped frame counter on screen', note: 'Count WebGPU command buffers the browser accepted but never ran, which shows on screen as a black frame and which Safari reports nowhere, in the same on-screen counter as ?blank=1 and in the report. It starts with the renderer.', live: false, group: 'Recorder', row: true },
