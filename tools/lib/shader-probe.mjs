@@ -2,7 +2,7 @@
 export function installShaderProbe(w = window) {
   const events = [], frames = [], pending = new Set(), drawn = new WeakMap()
   const groups = new WeakMap(), compiling = new WeakMap()
-  const asyncPipelines = new WeakMap()
+  const asyncPipelines = new WeakMap(), waitingGraphs = new WeakMap()
   // Equal material names need not share a GPU pipeline. IDs are per page.
   const pipelineIds = new WeakMap()
   let serial = 0
@@ -79,10 +79,25 @@ export function installShaderProbe(w = window) {
     pending.add(batch)
     // discoverHidden temporarily opens a hidden path within this synchronous traversal.
     queueMicrotask(() => inspect(batch))
+    // The hidden twin can find a cached pipeline before the first wearer asks
+    // for it. Guard this owner from now on, including the gap before the ask.
+    if (!promises) {
+      if (!waitingGraphs.has(batch.pipeline)) waitingGraphs.set(batch.pipeline, [])
+      waitingGraphs.get(batch.pipeline).push(batch)
+      return
+    }
     const finish = () => {
       inspect(batch)
+      // Three can resolve the request after marking the pipeline as refused.
+      if (batch.graphs && w.mira.game.renderer.backend.get?.(batch.pipeline)?.error) batch.problem ||= 'compile rejected'
       batch.finish = stamp()
       pending.delete(batch)
+      for (const graph of batch.graphs ?? []) {
+        inspect(graph)
+        graph.problem ||= batch.problem
+        graph.finish = batch.finish
+        pending.delete(graph)
+      }
     }
     let remaining = promises.length + (outer ? 1 : 0)
     const done = () => { if (--remaining === 0) finish() }
@@ -259,6 +274,8 @@ export function installShaderProbe(w = window) {
               if (source && !source.batch.problem) {
                 for (const row of rows) row.what += ' (async cache hit from ' + source.what + ')'
                 watch(rows, ro, source.promises)
+              } else if (!source && ro.object === discovery && rows[0].kind === 'graph' && !compiling.has(ro.object)) {
+                watch(rows, ro, null)
               }
             }
           }
@@ -294,10 +311,13 @@ export function installShaderProbe(w = window) {
       const rows = groups.get(ro)
       identify(rows, ro.pipeline)
       groups.delete(ro)
+      const graphs = waitingGraphs.get(ro.pipeline)
+      waitingGraphs.delete(ro.pipeline)
       const added = promises?.slice(start)
       if (added?.length && added.every(p => typeof p?.then === 'function') && (b.device || b.parallel)) {
         watch(rows, ro, added, deferred)
         if (ro.pipeline && !rows.some(row => row.sync)) {
+          event.batch.graphs = graphs
           asyncPipelines.set(ro.pipeline, { promises: added, batch: event.batch, what: event.what })
         }
       }
