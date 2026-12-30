@@ -123,6 +123,17 @@ export function* canopy(out:Tissue,glass:Tissue,roof:readonly Surface[],sea:numb
     const p=v(s*(.22+k*.51),sea+.79,-6.16+.094*k)
     prism(out,p,.28,2.77+1.63*cos(.81*k)**2,light[(k+(s>0?2:0))%4],s*.3)
   }
+  // Catch the overhead light in a cluster on the actual vault. The
+  // broad shaft stops at the altar, behind the performers' hands.
+  const lens=roof.find(({point})=>Math.abs(point.x)<.05 && Math.abs(point.z+5.84)<.05)
+  if (lens) {
+    const p=lens.point
+    for (let k=0;k<9;k++) {
+      const a=2*PI*k/9
+      prism(out,v(p.x+.51*cos(a),p.y+.16,p.z+.44*sin(a)),.29,-.98-.35*sin(k*3.42),0x65faff,-.27*cos(a))
+    }
+    glass.stem([p,v(0,sea+3.22,-5.86)],.44,0xa3fff8,0x73f9ff,1.31,voice.beam,0,.24,2.12)
+  }
   yield* flutes(out,sea)
   yield* shafts(out,glass,roof,sea)
   yield* vapour(glass,sea)

@@ -36,13 +36,15 @@ export class Tissue {
     this.indices.push(k,k+3,k+2)
   }
   /** Rings go from foot to crown, clockwise as seen from above. */
-  rings(sides: number, rows: number, emit: (row: number, a: number) => void) {
+  rings(sides: number, rows: number, emit: (row: number, a: number) => void, poles=false) {
     const first = this.xyz.length/3
     for (let j=0;j<rows;j++) for (let k=0;k<sides;k++) {
       emit(j,tau*k/sides)
       if (!j) continue
       const here = first + j*sides+k, next = here+1-(k+1===sides ? sides : 0)
-      this.indices.push(here-sides,here,next,here-sides,next,next-sides)
+      // At a closed pole only one triangle per rib has area.
+      if (!poles || j<rows-1) this.indices.push(here-sides,here,next)
+      if (!poles || j>1) this.indices.push(here-sides,next,next-sides)
     }
   }
   /** Tapered stem with a transported cross section. Keep the same winding

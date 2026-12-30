@@ -15,7 +15,7 @@ type Seat = { frame:Matrix4; scale:number; phase:number; parent:number; climb:bo
 export function tidalSeats(roof:readonly Surface[], sea:number) {
   const seats:Seat[]=[]
   function add(p:Vector3,front:Vector3,normal:Vector3,scale:number,parent=-1,climb=false) {
-    const forward=front.projectOnPlane(normal).normalize()
+    const forward=front.projectOnPlane(normal).normalize() // tangent to this patch
     const frame=new Matrix4().makeBasis(forward,normal,v(0,0,0).crossVectors(forward,normal)).setPosition(p)
     seats.push({frame,scale,phase:seats.length*2.4,parent,climb})
   }
@@ -60,6 +60,7 @@ export function tidalSeats(roof:readonly Surface[], sea:number) {
 const motion=new Matrix4(), scale=new Vector3()
 export function danceAt(seat:Seat,beat:number,parent?:Matrix4) {
   const {phase,climb,frame}=seat
+  const grip=climb || frame.elements[5]<0
   const wave=sin(PI*(beat%2)+phase)
   const step=cos(2*PI*(beat%1)+phase)
   const swing=climb ? .08 : .21
@@ -68,6 +69,11 @@ export function danceAt(seat:Seat,beat:number,parent?:Matrix4) {
   // with a slide down the crystal rather than a free flight from the wall.
   motion.elements[6]=wave*.2
   motion.elements[4]=.09*step
+  if(grip) {
+    // Lean in from the hind pads so the chest follows the hanging feet.
+    motion.elements[1]=-.42
+    motion.elements[13]=-.065*seat.scale
+  }
   motion.scale(scale.set(seat.scale,seat.scale*(1+.14*step),seat.scale))
   motion.elements[12]=climb ? .18*sin(PI*(beat%8)/4+phase) : 0
   motion.premultiply(frame)

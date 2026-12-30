@@ -31,11 +31,11 @@ function* miniature(near:boolean,mobile:boolean) {
   })
   function oval(x:number,y:number,z:number,w:number,h:number,d:number,col:number,l:number,band=1,tilt=0) {
     const rows=w>.14 ? t.sample(7,4) : 3
-    t.rings(w>.1 ? n : t.sample(7,5),rows+1,(j,a)=>{
-      const u=.002+3.137*j/rows
-      const r=sin(u), dx=w*cos(a)*r, dz=d*sin(a)*r
+    t.rings(w>.1 ? n : t.sample(6,4),rows+1,(j,a)=>{
+      const u=Math.PI*j/rows
+      const r=j===rows ? 0 : sin(u), dx=w*cos(a)*r, dz=d*sin(a)*r
       t.vertex(v(x+dx*cos(tilt)+dz*sin(tilt),y-h*cos(u),z+dz*cos(tilt)-dx*sin(tilt)),col,l,band)
-    })
+    },true)
   }
   oval(.238,.577,0,.284,.162,.23,0xffffff,.55,0)
   oval(.348,.524,0,.187,.08,.19,0xffcd83,.4)
@@ -45,10 +45,10 @@ function* miniature(near:boolean,mobile:boolean) {
   for(const s of [-1,1]) {
     const a=-s*.67
     t.stem([v(.493,.53,0),v(.46,.535,.099*s),v(.393,.549,.15*s)],.011,ink,ink,.06,1,0,1,.59)
-    if (near) oval(.482,.594,.056*s,.014,.01,.011,ink,.1)
+    if (near && !mobile) oval(.482,.594,.056*s,.014,.01,.011,ink,.1)
     oval(.33,.667,s*.174,.052,.116,.157,0x0e1131,.12,1,a)
     oval(.357,.671,s*.201,.034,.105,.135,0x352180,.67,1,a)
-    oval(.385,.704,s*.216,.018,.013,.104,0x20cbea,1.51,2,a)
+    oval(.385,.704,s*.216,.018,.013,.104,0x20cbea,1.55,2,a)
     if (near) oval(.397,.71,s*.231,.012,.031,.012,ice,3,2)
     for(const e of [-1,1]) {
       const hand=e>0
@@ -60,7 +60,7 @@ function* miniature(near:boolean,mobile:boolean) {
       t.stem([wrist.clone().lerp(elbow,.15),wrist,foot.clone().lerp(elbow,.15)],
         .066,ink,cuffs[(hand?2:0)+(s>0?1:0)],4.3,2,0,1,1)
       oval(foot.x,foot.y,foot.z,.093,.045,.065,0xf2fff1,.56,0)
-      if (near&&!mobile) for(const i of [-1,0,1]) {
+      if (near && !mobile) for(const i of [-1,0,1]) {
         const tip=foot.clone().add(v(.133-.022*i*i,hand?.068:-.02,i*.068))
         t.stem([foot,tip],.022,0xffffff,0xefffff,.48,0,0,1,.65)
       }
