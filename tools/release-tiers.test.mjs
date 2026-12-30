@@ -340,6 +340,101 @@ test('the production receipt accepts logged, undrawn async work only through its
   assert.ok(TIER_FILES.includes('tools/lib/shader-probe.mjs'))
 })
 
+// A hidden twin finds the pipeline before the original wearer asks for it.
+async function graphFirst(mode) {
+  let tick, now = 0
+  const scene = {}, shell = { playing: false }, info = { render: { drawCalls: 0 } }
+  const gpu = Promise.withResolvers()
+  const twin = { object: { parent: scene, visible: false }, pipeline: {}, material: {} }
+  const first = { object: { parent: scene, visible: false }, pipeline: twin.pipeline, material: {} }
+  const backend = {
+    device: {}, draw() { info.render.drawCalls++ }, createNodeBuilder() { return { build() {} } },
+    createRenderPipeline(ro, requests) {
+      if (mode === 'sync') page.__shaderProbe.native('createRenderPipeline')
+      else {
+        page.__shaderProbe.native('createRenderPipelineAsync', 'stage', gpu.promise)
+        requests.push(gpu.promise)
+      }
+    },
+  }
+  const renderer = {
+    backend, _nodes: { getForRender() { backend.createNodeBuilder().build() } },
+    _pipelines: { isReady: () => false, getForRender: ro => ro.pipeline },
+    compileAsync() {},
+  }
+  const game = { renderer, scene, nextDistantMesh: o => o,
+    lateList: { add() {}, pump() {} }, askLateShaders() {}, leaveHeldBack() {} }
+  const page = { mira: { game, shell }, __phase: 'loading',
+    requestAnimationFrame(fn) { tick = fn }, performance: { now: () => now } }
+  installShaderProbe(page)
+  page.__shaderProbe.attach()
+  const frame = (ms = 16) => { now += ms; tick() }
+  frame(); frame()
+  shell.playing = true
+  frame()
+  game.nextDistantMesh(twin.object)
+  renderer._nodes.getForRender(twin)
+  renderer._pipelines.getForRender(twin)
+  await Promise.resolve()
+  if (mode === 'mount') twin.object.visible = true
+  if (mode === 'draw owner') backend.draw({ object: twin.object, pipeline: {} }, info)
+  if (mode === 'draw pipeline') backend.draw({ object: {}, pipeline: twin.pipeline }, info)
+  frame()
+  twin.object.visible = false
+  frame(mode === 'hitch' ? 37 : 16)
+  frame(); frame()
+  game.nextDistantMesh(first.object)
+  if (mode === 'other') first.pipeline = {}
+  if (mode !== 'missing') backend.createRenderPipeline(first, [])
+  frame()
+  if (mode === 'draw pending') backend.draw(twin, info)
+  if (mode === 'reject') gpu.reject(new Error('refused'))
+  else gpu.resolve()
+  await gpu.promise.catch(() => {})
+  if (mode === 'hidden') {
+    twin.object.visible = true
+    backend.draw(twin, info)
+  }
+  frame(); frame()
+  return shaderReport(page.__shaderProbe.snapshot(), { before: 1, after: 1, cores: 8 })
+}
+
+test('a withheld graph follows its exact later async request through completion', async () => {
+  const report = await graphFirst('hidden')
+  assert.deepEqual(report.failures, [])
+  const [graph, request] = report.builds
+  assert.equal(graph.kind, 'graph')
+  assert.equal(graph.pipelineId, request.pipelineId)
+  assert.ok(graph.request.frame < request.request.frame)
+  assert.deepEqual(graph.finish, request.finish)
+  assert.ok(graph.finish.frame > request.request.frame)
+  assert.equal((await graphFirst('mount')).builds[0].problem, 'mounted before finish')
+})
+
+test('a graph without a matching request fails even if another pipeline was built', async () => {
+  for (const mode of ['missing', 'other']) assert.ok((await graphFirst(mode)).builds[0].problem)
+})
+
+test('a later synchronous request cannot validate a graph', async () => {
+  assert.ok((await graphFirst('sync')).builds[0].problem)
+})
+
+test('a refused later request fails its graph', async () => {
+  assert.equal((await graphFirst('reject')).builds[0].problem, 'compile rejected')
+})
+
+test('drawing the graph owner or a shared wearer before completion fails the graph', async () => {
+  for (const mode of ['draw owner', 'draw pipeline', 'draw pending']) {
+    assert.equal((await graphFirst(mode)).builds[0].problem, 'drawn before finish')
+  }
+})
+
+test('a hitch between graph discovery and the later request fails the span', async () => {
+  const report = await graphFirst('hitch')
+  assert.equal(report.builds[0].problem, 'frame hitch')
+  assert.equal(report.builds[1].problem, '')
+})
+
 test('a hidden graph can reuse only its exact async pipeline without a fresh native build', async () => {
   const report = await lateBuild('cache')
   assert.equal(report.ok, true)
