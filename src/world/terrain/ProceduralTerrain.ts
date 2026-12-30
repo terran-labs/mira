@@ -801,9 +801,16 @@ export class ProceduralTerrain implements Terrain {
     if (plan && !this.colonyLifetime) {
       this.colonyLifetime = this.game.add({
         warmAfterScenery: async warm => {
+          // A cancelled entry can return to the same ground without a rebuild.
+          if (!this.colonyReady && this.data.riftTraffic && !this.disposed) this.prepareColony()
           const ready = this.colonyReady
           if (!ready) return
-          await (warm.wait ? warm.wait(ready) : ready)
+          try {
+            await (warm.wait ? warm.wait(ready) : ready)
+          } catch (error) {
+            if (ready === this.colonyReady) this.dropColony()
+            throw error
+          }
           if (ready === this.colonyReady) await this.colony?.warm?.(warm)
         },
         dispose: () => {

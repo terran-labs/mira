@@ -10,7 +10,7 @@ import {
   attachSpaceBaseCollider, buildGlassBuffer, mergedSolidBufferSteps, removeSpaceBaseCollider, translateSpaceBaseCollider,
 } from '../meshBuilder'
 import { gardenMaterial, startGardenPaint } from './alder'
-import { bounds, surveyPlots } from './plots'
+import { bounds, surveyPlots, type Plot } from './plots'
 import type { Beacon } from '../../riftTraffic/skyline'
 import { townGeometrySteps, type Detail } from './masses'
 import { paintColony, type ColonyGeometry } from './paint'
@@ -21,7 +21,7 @@ export { townRoutes } from './roads'
 interface Site {
   game: Pick<Game, 'scene' | 'camera' | 'world'>
   ground: HeightSampler
-  plan: { town: TownSite; beacon?: Beacon }
+  plan: { town: TownSite; plots?: Plot[]; beacon?: Beacon }
   materials: { solid: MeshStandardNodeMaterial; glass: MeshStandardNodeMaterial }
 }
 
@@ -55,7 +55,7 @@ function* townSteps(site: Site): Generator<SliceStep | 'paint', ReturnType<typeo
   const buffers: BufferGeometry[] = []
   let mounted = false
   try {
-    const plots = surveyPlots(town,ground)
+    const plots = site.plan.plots ?? surveyPlots(town,ground)
     yield
     const mast = site.plan.beacon
     // The square encloses every polygonal foot, including the far model.

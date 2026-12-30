@@ -5,6 +5,7 @@ import { nextTask } from '../../core/sliced'
 import { groups, GROUP_VEHICLE, RAPIER } from '../../core/physics'
 import { CYBER_WHEELS } from '../../vehicles/cyber/Cyber'
 import { CyberSkin } from '../../vehicles/cyber/CyberSkin'
+import { loadCyberShape } from '../../vehicles/cyber/stockBase'
 import { CYBER_CONFIG } from '../../vehicles/cyber/params'
 import { CYBER_SHAPE } from '../../vehicles/cyber/shape'
 import { detailDistances } from '../../vehicles/skins/mergeStatic'
@@ -54,9 +55,19 @@ export async function makeFleet(game: Game, ground: HeightSampler, plan: Traffic
   const models:ReturnType<typeof model>[]=[]
   let ready=false
   try {
+    // A cold first truck otherwise builds the shared stock geometry and
+    // batches all three detail levels in one task. The skins reuse these shapes.
+    if(typeof window!=='undefined'){
+      for(const config of [CYBER_CONFIG.standard,CYBER_CONFIG.knobby]){
+        await nextTask()
+        if(cancelled())return
+        await loadCyberShape(config)
+      }
+      await nextTask()
+    }
     let start=performance.now()
     for(let i=0;i<12;i++){
-      if(performance.now()-start>=6){
+      if(i===1||i===2||performance.now()-start>=6){
         await nextTask()
         start=performance.now()
       }

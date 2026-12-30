@@ -3,6 +3,7 @@ import { drain } from '../../core/sliced'
 import { NodeHeap } from '../../bots/nav/heap'
 import { nearCavern } from '../terrain/caves/cavernLayout'
 import { MAX_CUT_FILL } from '../architecture/siteGrading'
+import { surveyPlots, type Plot } from '../architecture/riftColony/plots'
 import type { TerrainData } from '../terrain/generate'
 import { lavaSurfaceAt } from '../terrain/lava'
 import { layMarsSites } from '../terrain/marsSites'
@@ -26,6 +27,7 @@ export interface TrafficPlan {
   deepCuts?: Uint32Array
   fallen?: ReturnType<typeof fallenRock>
   town: Pad & { yaw: number }
+  plots?: Plot[]
   port: Pad
   townPad: Pad
   solar: Point
@@ -287,6 +289,9 @@ export function planTraffic(data: TerrainData, sea: number): TrafficPlan | undef
       points:route.points,portStop:route.port,townStop:route.town,rocks}
     plan.fallen = fallenRock(ground, plan, (x,z,r) => occupied(x,z,r+30) || blocked(x,z,r))
     plan.beacon = skyline(ground,plan,clearanceBlocked)
+    // The roads have their final grade. Survey the lots here in the terrain worker
+    // while it still owns the heights, before it transfers the world to the page.
+    plan.plots = surveyPlots(town, ground)
     return plan
   }
   function clearanceBlocked(x:number,z:number,r:number) {

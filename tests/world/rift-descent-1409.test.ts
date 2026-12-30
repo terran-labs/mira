@@ -4,6 +4,8 @@ import { params, worldLavaAltitude } from '../../shared/params'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { applyPlanet, PLANETS } from '../../src/world/planets'
 import { terrainKey } from '../../src/world/terrain/bootTerrain'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { surveyPlots } from '../../src/world/architecture/riftColony/plots'
 import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
 import { currentTerrainSettings, TERRAIN_PARAM_IDS } from '../../src/world/terrain/settings'
 import { requestTerrain } from '../../src/world/terrain/terrainWorkerClient'
@@ -44,7 +46,9 @@ it('discards a replaced build and warms only the second visit, even with the sam
     await vi.waitFor(() => expect(makeColony).toHaveBeenCalledOnce())
     const lifetime = terrain.colonyLifetime
     const first = lifetime.warmAfterScenery({})
-    terrain.prepareColony()
+    const interrupted = new Error('Left the dive')
+    await expect(lifetime.warmAfterScenery({ wait: () => Promise.reject(interrupted) })).rejects.toBe(interrupted)
+    expect(terrain.colonyReady).toBeUndefined()
     await lifetime.warmAfterScenery({})
     release()
     await first
@@ -98,6 +102,7 @@ it('builds identical Rift roads before descent and after the host floods a lane'
     if (!('data' in reply)) throw Error(JSON.stringify(reply))
     const { heights, riftStart, riftTraffic } = reply.data
     expect(riftTraffic).toBeDefined()
+    expect(riftTraffic!.plots).toEqual(surveyPlots(riftTraffic!.town, new HeightSampler(reply.data)))
     return { heights, riftStart, riftTraffic }
   }
   const direct = await build()

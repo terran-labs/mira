@@ -1217,7 +1217,8 @@ failure on Nexus with Chrome's page CPU slowed fourfold (29 December 2026, seed 
 job `1229-001545-capture-3f9b329e5`), the landing took 1,359 ms and the roads and town took
 1,206 ms within an 11,893 ms gap between frames. All twelve trucks and the town appeared.
 This measures recovery only. Healthy entries run both searches in the terrain worker.
-On a lobby descent into Rift, the colony starts loading as soon as the sampler uses the new
+The terrain worker surveys town lots and entrance slabs after grading the road, before
+handing the heights to the page. On a lobby descent, the colony starts as soon as the sampler uses the new
 ground, alongside terrain preparation. The cover stays up until the port, town and fleet
 are ready. Builders yield a task after about six milliseconds of work. Leaving during a
 build releases its partial meshes. Scenery and fleet discovery run independently, then
