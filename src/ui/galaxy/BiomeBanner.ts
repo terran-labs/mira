@@ -36,6 +36,8 @@ export interface BiomeBannerOptions {
   village?(recipe: RecipeId, rows: readonly RankedPublicRoom[]): void
   /** The lobby logo's height on screen in CSS px, so the card's hologram grain matches it (#747). */
   markHeight?(): number | undefined
+  /** Skip eager hologram worker baking during straight-in world entry until the lobby opens (#1553). */
+  deferHologram?: boolean
 }
 
 interface RoomControl {
@@ -261,11 +263,8 @@ export class BiomeBanner {
       }
     }, listeners)
     // Generate the original hologram's frames in idle time for the pane this screen will show, so the
-    // first reveal already moves (#747). Reduced motion never plays them.
-    if (!this.reducedMotion.matches) {
-      const phone = innerWidth <= 650
-      prepareBannerHologram((phone ? innerHeight * .45 : 390) / this.markUnit())
-    }
+    // first reveal already moves (#747). Reduced motion never plays them; straight-in entry defers until lobby open (#1553).
+    if (!options.deferHologram) this.prepareHologram()
     // A held card is laid out and focused but not yet drawn (#747), and takes no pointer input
     // (.is-reveal-held). Keyboard or assistive input on it shows it whole at once; an activating key
     // or click is withheld so nothing unseen is acted on. Other keys (Tab, Escape) keep their meaning.
@@ -280,6 +279,13 @@ export class BiomeBanner {
   }
 
   get open(): boolean { return !this.element.hidden }
+
+  /** Prepare the lobby card hologram band for the current viewport if motion is allowed. */
+  prepareHologram(): void {
+    if (this.reducedMotion.matches) return
+    const phone = innerWidth <= 650
+    prepareBannerHologram((phone ? innerHeight * .45 : 390) / this.markUnit())
+  }
 
   /**
    * `holdReveal`, for a first opening only: asks the galaxy to hold the reveal while the selected globe

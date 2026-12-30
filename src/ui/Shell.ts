@@ -59,6 +59,7 @@ import { resolveVehicleConfig, vehicleConfigs, type VehicleConfig } from '../veh
 import { SlidingPanels } from './SlidingPanels'
 import { activePlayersLabel, populationLabel, type Populations } from './galaxy/presence'
 import { BiomeBanner } from './galaxy/BiomeBanner'
+import { setBannerHologramPaused } from './brand/hologramReveal'
 import { mountLobbyTotals } from './galaxy/LobbyTotals'
 import type { LobbyPopulationSnapshot } from '../../shared/lobbyPopulation'
 import { createdPublicRoom, exactPublicBase, exactPublicRoom, MEET_ROOM_SOFT_CAP, PUBLIC_EMPTY_MS, publicRoomAddress, publicRoomId, type PublicRoomRow } from '../../shared/publicRooms'
@@ -782,6 +783,7 @@ export class Shell implements System {
     preventPanelZoom(this.element, signal)
     this.followPointer(signal)
     this.menuVisible = true; this.overlay.hidden = false; this.overlay.inert = false; if (this.galaxy) this.galaxy.enabled = true
+    setBannerHologramPaused(this.straightIn)
     setNativeGameState(false, 'none')
     this.releaseCursor()
     // The world inspector and the display for when the cursor is captured (inspector/).
@@ -2421,6 +2423,8 @@ export class Shell implements System {
     const enter = this.element.querySelector<HTMLButtonElement>('.shell-play')
     if (enter) enter.textContent = this.returnIsGone ? 'Enter World ›' : 'Return to Game ›'
     this.menuVisible = true; this.overlay.hidden = false; this.overlay.inert = false; if (this.galaxy) this.galaxy.enabled = true
+    setBannerHologramPaused(false)
+    this.biomeBanner?.prepareHologram()
     setNativeGameState(false, 'none')
     this.releaseCursor()
     this.game.input.suspended = true; this.game.input.mouseFire = false; this.game.input.poll(); this.touch.enabled = false
@@ -2576,6 +2580,7 @@ export class Shell implements System {
     const releaseAudio = this.audio.holdLoadingAudio({ descentSeconds: seen > 0 ? DESCENT_AUDIO_QUICK : DESCENT_AUDIO_FIRST })
     this.game.holdDraws = true
     this.dropping = true; root.classList.add('is-descending'); this.overlay.inert = true
+    setBannerHologramPaused(true)
     setNativeGameState(true, 'content')
     // Overlap non-GPU entry fleet fetches (Omega/Cyber GLBs + tread modules) and off-thread
     // terrain worker preparation (when switching planets/seeds) with the galaxy dive.
@@ -2875,6 +2880,7 @@ export class Shell implements System {
     if (this.menuVisible && recordStartupReveal()) markShaderReveal()
     if (this.twins) this.closeTwinChooser()
     this.menuVisible = false; this.overlay.hidden = true; this.overlay.inert = true; if (this.galaxy) this.galaxy.enabled = false
+    setBannerHologramPaused(true)
     setNativeGameState(false, 'gameplay')
     this.lobbySettings.close(); for (const sheet of this.lobbySheets) sheet.close()
     clearTimeout(this.mobileNudgeTimer); this.mobileNudgeTimer = undefined
@@ -5016,6 +5022,7 @@ export class Shell implements System {
     this.abort.signal.addEventListener('abort', () => { this.directoryFeed?.setActive(false); clearTimeout(this.previewExpiry) }, { once: true })
     let redrawClosedBanner: (() => void) | undefined
     const banner = this.biomeBanner = new BiomeBanner(this.overlay, this.abort.signal, {
+      deferHologram: this.straightIn,
       // The drawn logo's height, from the box its last frame projected (Distance included); none while hidden.
       markHeight: () => this.galaxy?.markShown ? this.galaxy.wordmarkScreenBox()?.height : undefined,
       name: row => this.publicPlanetName(row),
