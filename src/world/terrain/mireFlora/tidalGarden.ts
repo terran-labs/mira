@@ -136,8 +136,9 @@ function* gardens(solid: Tissue, glass: Tissue, contacts: Contacts, ground: Floo
     // only, so a missing or additional right bank ray cannot silence them.
     if (p.x<0 && organs++%7===1) {
       for (let j=0;j<7;j++) {
-        const x=p.x*.68+random()*.49, z=p.z+(j-3)*.39
-        pipe(glass,v(x,ground(x,z),z),.83+2.1*sin((j+.5)*PI/7),gold*j)
+        const a=Math.atan2(p.z,-p.x)+(j-3)*.033, r=12.86+random()*.36
+        const x=-r*cos(a), z=r*sin(a)
+        pipe(glass,v(x,Math.max(ground(x,z),-.42),z),.83+2.1*sin((j+.5)*PI/7),gold*j)
       }
     }
     yield
@@ -201,13 +202,10 @@ function anemone(out:Tissue, glass:Tissue, base:Vector3, sea:number, seed:number
   }
 }
 
-/** Search outward to where the sloping rock actually touches the tide. */
+/** Clumps root behind the curb, leaving the road and inlet clear. */
 function* rim(out:Tissue,glass:Tissue,ground:Floor,sea:number) {
   for (let i=0;i<10;i++) {
-    const x=-3+i*1.38
-    let z=6
-    while (z<18 && ground(x,z)>sea+.06) z+=.18
-    if (z>=18 || Math.abs(x-3)<2.4) continue
+    const a=.51+i*.54, x=12.63*sin(a), z=12.63*cos(a)
     const base=v(x,ground(x,z)-.055,z)
     if (i%2) fan(out,base,1.03+.11*sin(i),i)
     anemone(out,glass,base,sea,i)
@@ -219,7 +217,7 @@ function* rim(out:Tissue,glass:Tissue,ground:Floor,sea:number) {
  * the centre bare so the two lead dancers can cross toe to toe. */
 function* carpets(out: Tissue, ground: Floor) {
   for (let k=0;k<21;k++) {
-    const a=k*gold, r=3.4+.48*sin(7*a)+(k%3)*1.6
+    const a=k*gold, r=3.5+.16*sin(7*a)+(k%3)*.95
     if (cos(a)<-.53 || (sin(a)>.79 && r>6)) continue
     const p=v(r*sin(a),0,r*cos(a))
     for (let j=0;j<5;j++) {

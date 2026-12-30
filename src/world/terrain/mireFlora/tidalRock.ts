@@ -69,6 +69,7 @@ export function* attachments(site: Circle, rock: Mesh) {
   for (const [x,z] of [[-4,-3],[4,-5],[2,4],[-3,5],[6,1]]) {
     for (let i=0;i<12;i++) roof.push(ask(x+.32*(i-6),2,z+.57*Math.sin(.58*i),up,.72))
   }
+  roof.push(ask(0,2,-5.84,up,.72))
   const spring = ask(7,3.4,-9,v(0,0,-1),0)
   const {attributes:{position},index} = rock.geometry
   const a = v(0,0,0), b = a.clone(), c = a.clone(), hit = a.clone()

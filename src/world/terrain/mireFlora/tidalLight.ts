@@ -1,5 +1,5 @@
 import { Color, MeshStandardNodeMaterial, Vector3, Vector4 } from 'three/webgpu'
-import { Fn, If, attribute, cos, mix, normalGeometry, positionGeometry, sin, uniform, varying, vec3 } from 'three/tsl'
+import { Fn, If, attribute, cos, mix, normalGeometry, normalViewGeometry, positionViewDirection, positionView, positionGeometry, sin, smoothstep, uniform, varying, vec3 } from 'three/tsl'
 import type { Pulse, djTime } from '../../../audio/geckoJam'
 import { applyCurve } from '../../curve'
 import { lodDitherKeep } from '../../lod/lodFadeNode'
@@ -39,10 +39,11 @@ export function tidalLight() {
     const distance = p.xz.sub(splash.xy).length()
     const wake = distance.sub(splash.z).abs().mul(1.8).oneMinus().max(0).mul(splash.w)
     const current = wake.mul(2).add(phase.w).add(.65)
-    const energy = band.equal(voice.water).select(current,
+    const energy = band.equal(voice.beam).select(spectrum.x.mul(.65).add(wave.mul(.35)),
+      band.equal(voice.water).select(current,
       band.equal(voice.bass).select(spectrum.x,
       band.equal(voice.snap).select(spectrum.y,
-      band.equal(voice.hat).select(spectrum.z,wave))))
+      band.equal(voice.hat).select(spectrum.z,wave)))))
     // Shape the dim sides as well as the luminous tips. The long sides
     // of the stream and the mushroom gills otherwise vanish at dusk.
     const diffuse = normalGeometry.dot(vec3(-.48,.79,.37)).mul(.5).add(.5)
@@ -50,13 +51,25 @@ export function tidalLight() {
     const lit = channels.z.mul(energy.mul(1.16).add(.52)).mul(diffuse.mul(.64).add(.72))
     const glow = varying(base.add(lit))
     const pigment = attribute<'vec3'>('color','vec3')
-    const light = mix(pigment,tint,.13)
+    const light = mix(pigment,tint,.065)
     // Evaluate the fine current after interpolation. Sampling its crests at
     // the corners of the sheet turns every diagonal into a visible crease.
     const emission = light.mul(glow)
     const scale = hotExposureNode()
     if (glass) {
       const q = varying(p)
+      const fog = varying(band.equal(voice.mist).select(1,0))
+      const curl = sin(q.x.mul(2.1).add(q.z).sub(phase.y))
+      const billow = sin(q.z.mul(2.4).add(q.y.mul(5)).add(curl.mul(2)).add(phase.z))
+      const beam = varying(band.equal(voice.beam).select(1,0))
+      // A sheet can cut across the chase camera as the buggy turns.
+      // Fade it both at grazing angles and over the first few metres.
+      const rim = normalViewGeometry.dot(positionViewDirection).abs().clamp()
+      const shaft = rim.mul(rim).mul(billow.mul(.14).add(.86))
+      const depth = smoothstep(2.7,5.4,positionView.z.negate())
+      const mist = rim.mul(rim).mul(3.4).min(1).mul(billow.mul(.42).add(.58)).mul(depth)
+      mat.opacityNode = channels.w.mul(fog.greaterThan(.5).select(mist,
+        beam.greaterThan(.5).select(shaft,1)))
       const water = varying(band.equal(voice.water).select(1,0))
       mat.emissiveNode = Fn(()=>{
         const colour = emission.toVar()
@@ -72,9 +85,25 @@ export function tidalLight() {
         })
         return colour.mul(scale)
       })()
-    } else mat.emissiveNode = emission.mul(scale)
+    } else {
+      const rock=varying(band.equal(voice.stone).select(1,0))
+      const q=varying(p)
+      mat.emissiveNode=Fn(()=>{
+        const colour=emission.toVar()
+        If(rock.greaterThan(.5),()=>{
+          // Rippled mineral strata and moving reflected colours, evaluated
+          // on the wet stone only. No extra light, texture or scene tap.
+          const fold=sin(q.z.mul(3).add(q.x.mul(1.9)))
+          const seam=sin(q.y.mul(32).add(fold.mul(1.53)).add(sin(q.x.mul(8))))
+          const hue=cos(q.x.mul(.86).add(q.z.mul(.61)).sub(phase.y)).mul(.5).add(.5)
+          const wash=mix(vec3(.63,.05,.4),vec3(.02,.59,.92),hue)
+          const pool=cos(q.x.mul(2.2).add(q.z.mul(1.38)).add(phase.z).add(fold.mul(.4))).mul(.5).add(.5)
+          colour.addAssign(wash.mul(pool.pow(3).mul(.25).add(.055)).mul(seam.mul(.24).add(.8)))
+        })
+        return colour.mul(scale)
+      })()
+    }
     mat.maskNode = lodDitherKeep(uniform(1).onObjectUpdate(({object})=>Number(object?.userData.fade ?? 1)))
-    if (glass) mat.opacityNode = channels.w
     // Standard node materials take the world's shared atmosphere fog hook,
     // including the normal-alpha coverage of the silk.
     applyCurve(mat)
