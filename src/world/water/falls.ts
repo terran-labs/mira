@@ -160,6 +160,14 @@ export function drapedRivers(lava: LavaFeatures, ground: Ground, sea: number, se
 }
 
 /**
+ * Return already-computed draped river lines for `lava` at `(sea, seated)` when cached by
+ * `waterRiverLines` / `drapedRivers`, avoiding redundant terrain sampling on first underwater dive.
+ */
+export function cachedDrapedRivers(lava: LavaFeatures, sea: number, seated = false): readonly (readonly Point[])[] | undefined {
+  return draped.get(lava)?.find((k) => k.sea === sea && k.seated === seated)?.rivers
+}
+
+/**
  * The river lines liquid is drawn and floated at, for anything that asks where a world's liquid
  * is (physics, the minimap's colours, where grass grows): the draped lines for water rivers, and
  * for lava rivers too once rivers are seated (previewParams.ts riverSeating); else undefined,
@@ -671,7 +679,7 @@ export function lipNotchProfile(u: number, width = 6): number {
   if (!Number.isFinite(u) || u <= 0 || u >= 1) return 0
   const w = Number.isFinite(width) ? Math.max(2.5, Math.min(9.0, width * 0.85)) : 5.1
   const edge = Math.min(u, 1 - u)
-  const bankT = Math.min(1, Math.max(0, edge / 0.16))
+  const bankT = Math.min(1, Math.max(0, edge / 0.24))
   const bankMask = bankT * bankT * (3 - 2 * bankT)
   const phase = u * w
   const n1 = Math.sin(phase * Math.PI + 0.45) * 0.5 + 0.5
@@ -793,8 +801,9 @@ export function createFallMaterial(): THREE.MeshStandardNodeMaterial {
   const thin = clamp(v0.div(max(speed, float(0.25))), 0.12, 1.0).toVar()
   const speedRatio = clamp(speed.div(max(v0, float(0.25))), 1.0, 8.0).toVar()
   // Carved weir lip notches concentrate thicker glassy jets and leave lacy translucent veils between them.
+  // Wide bank roll-off keeps outer edges feathered cleanly into cliff walls with no detached edge ribbons.
   const side = p.x.min(float(1).sub(p.x))
-  const bankMask = smoothstep(0.0, 0.14, side)
+  const bankMask = smoothstep(0.0, 0.24, side)
   const notchFreq = clamp(sheetW.mul(0.95), 3.0, 9.5)
   const notchPhase = p.x.mul(notchFreq)
   const n1 = sin(notchPhase.mul(Math.PI).add(0.45)).mul(0.5).add(0.5)
@@ -819,11 +828,11 @@ export function createFallMaterial(): THREE.MeshStandardNodeMaterial {
     })
     return out
   })().toVar()
-  const lipGlassy = smoothstep(0.0, 0.07, flight).mul(invHermite(flight, 0.07, 1 / 0.28)).mul(localThin)
+  const lipGlassy = smoothstep(0.0, 0.08, flight).mul(invHermite(flight, 0.08, 1 / 0.28)).mul(localThin)
   const plungeSurge = smoothstep(0.66, 0.97, flight)
   const jetWeight = notch.mul(0.58).add(0.42)
-  const taper = smoothstep(0, 0.09, flight).mul(invHermite(flight, 0.84, 1 / 0.16))
-  const edge = smoothstep(0.01, 0.22, side.mul(drift.mul(0.58).add(fine.mul(0.32)).add(notch.mul(0.52)).add(0.74))).mul(taper)
+  const taper = smoothstep(0, 0.14, flight).mul(invHermite(flight, 0.83, 1 / 0.17))
+  const edge = smoothstep(0.01, 0.30, side.mul(drift.mul(0.56).add(fine.mul(0.28)).add(notch.mul(0.22)).add(0.88))).mul(taper)
   const foam = clamp(
     coarse.mul(0.64).add(fine.mul(0.54)).add(shear.mul(0.34)).add(plungeSurge.mul(0.42))
       .mul(air.mul(0.84).add(0.16)).mul(jetWeight),

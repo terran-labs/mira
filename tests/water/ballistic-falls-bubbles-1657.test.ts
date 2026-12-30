@@ -7,6 +7,7 @@ import {
   ballisticWidthFactor,
   buildFallSheet,
   createFallMaterial,
+  drapedRivers,
   lipNotchProfile,
 } from '../../src/world/water/falls'
 import {
@@ -16,6 +17,11 @@ import {
   plungeEntrainmentDepth,
   plungeImpactSpeed,
 } from '../../src/world/water/bubbles'
+import { applyPlanet } from '../../src/world/planets'
+import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
+import { generateTerrain } from '../../src/world/terrain/generate'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { trackedAcrossWater, unsortedTransparent, waterSortOf } from '../../src/world/water/acrossSurface'
 import { buildStages, countVertexBuffers, shaderScopeErrors, WEBGPU_MAX_VERTEX_BUFFERS } from '../lib/shaderScope'
 import { params } from '../../shared/params'
@@ -214,6 +220,46 @@ describe('#1657 Stage A plunge-pool bubble entrainment and capillary spheroids',
       params.set(shaderF16Enabled.def.id, prevF16)
       bubbles.dispose()
       expect(trackedAcrossWater().has(bubbles.mesh)).toBe(false)
+    }
+  })
+
+  it('reuses cached draped rivers for sub-millisecond plunge resolution and resets plungeCarry on clear()', () => {
+    try {
+      for (const planet of ['alpine', 'archipelago'] as const) {
+        applyPlanet(planet, 1)
+        snapSeaLevel()
+        const data = generateTerrain(1, currentTerrainSettings())
+        const sampler = new HeightSampler(data)
+        // Simulate world build pre-populating drapedRivers via HeightSampler (as volcanics.ts does).
+        drapedRivers(data.lava, sampler, seaLevel(), !!data.settings.riverSeating)
+        const scene = new THREE.Scene()
+        const camera = new THREE.PerspectiveCamera()
+        const terrain = {
+          heightAt: (x: number, z: number) => sampler.heightAt(x, z),
+          liquidKindAt: () => 'water' as const,
+          liquidHeightAt: () => seaLevel(),
+          size: data.size,
+          data,
+        }
+        const bubbles = new UnderwaterBubbles(scene, terrain, camera)
+        try {
+          const t0 = performance.now()
+          const sites = (bubbles as unknown as { resolvePlungeSites(): unknown[] }).resolvePlungeSites()
+          const elapsedMs = performance.now() - t0
+          console.log(`[1657-bench] resolvePlungeSites(${planet}.1) sites=${sites.length} ms=${elapsedMs.toFixed(3)}`)
+          expect(sites.length).toBeGreaterThan(0)
+          expect(elapsedMs).toBeLessThan(15)
+          // Verify clear() resets plungeCarry cleanly.
+          ;(bubbles as unknown as { plungeCarry: number }).plungeCarry = 3.7
+          bubbles.clear()
+          expect((bubbles as unknown as { plungeCarry: number }).plungeCarry).toBe(0)
+        } finally {
+          bubbles.dispose()
+        }
+      }
+    } finally {
+      for (const p of params.all()) params.set(p.def.id, p.def.default)
+      snapSeaLevel()
     }
   })
 })

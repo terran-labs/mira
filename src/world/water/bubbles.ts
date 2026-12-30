@@ -1,5 +1,5 @@
 import { registerAcrossWater, unregisterAcrossWater } from './acrossSurface'
-import { drapedRivers } from './falls'
+import { cachedDrapedRivers, drapedRivers } from './falls'
 import { cutCockpit, isInsideActiveCockpit, outsideCockpit, syncCutout } from './vehicleCutout'
 import * as T from 'three/webgpu'
 import { Fn, If, attribute, float, positionWorld, smoothstep, uv, vec2, vec3, vec4 } from 'three/tsl'
@@ -380,7 +380,7 @@ export class UnderwaterBubbles {
     registerAcrossWater(this.mesh, "below")
     this.scene.add(this.mesh)
   }
-  clear(){this.field.clear();this.mesh.geometry.instanceCount=0;if(this.warmed)this.mesh.visible=false}
+  clear(){this.field.clear();this.plungeCarry=0;this.mesh.geometry.instanceCount=0;if(this.warmed)this.mesh.visible=false}
   /** Trail from a submerged vehicle: denser the faster it moves. */
   /** A breath let out at a point: a few bubbles in a tight cluster, only near enough to the eye to be seen. */
   breath(x:number,y:number,z:number,count:number){
@@ -459,7 +459,8 @@ export class UnderwaterBubbles {
     if(!data||!data.lava||data.settings.dry>0||data.settings.kind===KIND_VOLCANIC||data.lava.rivers.length===0)return []
     if(this.plungeSites&&this.plungeSource===data)return this.plungeSites
     const sea=seaLevel()
-    const draped=drapedRivers(data.lava,this.terrain,sea,!!data.settings.riverSeating)
+    const seated=!!data.settings.riverSeating
+    const draped=cachedDrapedRivers(data.lava,sea,seated)??drapedRivers(data.lava,this.terrain,sea,seated)
     const sites:PlungePoolSite[]=[]
     for(let ri=0;ri<draped.length;ri++){
       const pts=draped[ri],river=data.lava.rivers[ri]
