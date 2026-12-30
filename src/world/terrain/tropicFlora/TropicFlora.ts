@@ -33,7 +33,7 @@ import {
   TROPIC_SHADOWS,
   TROPIC_UNIFORMS,
 } from './tropicMaterial'
-import { grow, species } from './tropicSpecies'
+import { grow, growShadow, species } from './tropicSpecies'
 import { FloatingPads, newPad, type Pad, type PadMover } from '../floatingPads'
 import { padMovers } from '../padMovers'
 import { structuralOccupancy, type SceneryOccupancy } from '../sceneryOccupancy'
@@ -291,14 +291,11 @@ export class TropicFlora implements System {
   }
 
   /**
-   * The mid shape for a shadow caster, whole. It shares the drawn mesh's vertices but not its
-   * `lodFade`: that one holds the drawn plants' hand-overs slot by slot, and a caster reading
-   * it would dither its shadow by some other plant's level change (#1015, #1007).
+   * Dedicated silhouette-matched shadow caster for PlantShadows (#1007, #954). Shares the exact
+   * wind-sway attributes and rng layout as the drawn canopy without sub-texel trunk scars,
+   * croziers, or hanging vine threads, and binds a constant full-visibility `lodFade` stream.
    */
-  private casterShape(drawn: THREE.BufferGeometry): THREE.BufferGeometry {
-    const shape = new THREE.BufferGeometry()
-    shape.setIndex(drawn.index)
-    for (const [name, attribute] of Object.entries(drawn.attributes)) if (name !== 'lodFade') shape.setAttribute(name, attribute)
+  private casterShape(shape: THREE.BufferGeometry): THREE.BufferGeometry {
     shape.setAttribute('lodFade', new THREE.InstancedBufferAttribute(new Float32Array(MAX_TROPIC_CANOPY).fill(LOD_FADE_SHOWN), 1))
     this.casters.push(shape)
     return shape
@@ -350,11 +347,11 @@ export class TropicFlora implements System {
       bucket.push(item)
       return item
     })
-    // One mid shape for each canopy tree at every distance. Phones never cast these.
+    // Dedicated silhouette-matched shadow caster for each canopy tree. Phones never cast these.
     this.shadows.clear()
     this.dropCasters()
     if (!this.mobile)
-      for (const kind of [0, 1]) this.shadows.kind(species[kind], this.casterShape(this.batches[kind][1].mesh.geometry), this.materials[0])
+      for (const kind of [0, 1] as const) this.shadows.kind(species[kind], this.casterShape(growShadow(kind, 802 + kind)), this.materials[0])
     const trunks: SolidTrunkSite[] = []
     const springs: SpringPlantSite[] = []
     const pads: Pad[] = []
