@@ -1759,8 +1759,13 @@ let cachedKelpForms: { plain: KelpForm; full: KelpForm } | null = null
 
 /** Kelp in its two forms, each with its way to the plain one (immutable, cached once per session). */
 export function buildKelpForms(): { plain: KelpForm; full: KelpForm } {
+  return drain(buildKelpFormsSteps())
+}
+
+function* buildKelpFormsSteps(): Generator<SliceStep, { plain: KelpForm; full: KelpForm }> {
   if (cachedKelpForms) return cachedKelpForms
   const plain = buildKelpBase(false), full = buildKelpBase(true)
+  yield
   const none = (): Float32Array => new Float32Array(plain.pos.length)
   cachedKelpForms = {
     plain: { pos: plain.pos, nor: plain.nor, col: plain.col, surf: plain.surf, morph: { pos: none(), nor: none(), col: none() } },
@@ -2808,15 +2813,17 @@ export class SeabedLife implements System {
   private fishBase: IndexedBase | null = null
 
   /** Lazily build seabed base geometries only on worlds that actually plant seabed items (#151). */
-  private ensureBaseShapes(): void {
+  private *baseShapeSteps(): Generator<SliceStep, void> {
     if (this.cobbleGeo) return
-    this.cobbleGeo = buildCobbleGeometry()
     this.grassBase = buildSeagrassBase()
-    this.kelpForms = buildKelpForms()
+    this.kelpForms = yield* buildKelpFormsSteps()
     this.kelpBase = this.kelpForms.plain
     this.kelpDetailBase = this.kelpForms.full
+    yield
     this.seaweedBase = buildSeaweedBase()
     this.lanternBase = buildLanternPlumeBase()
+    // Last: with this one, all of them are there.
+    this.cobbleGeo = buildCobbleGeometry()
   }
   private readonly cobbleMat: THREE.MeshStandardNodeMaterial
   /** Single shared material across grass, kelp, seaweed, and lantern plumes (species params read per mesh). */
@@ -3627,7 +3634,7 @@ export class SeabedLife implements System {
   rebuild(): void {
     if (this.disposed || this.rebuilding) return
     this.rebuilding = true
-    try { this.plant() } finally { this.rebuilding = false }
+    try { drain(this.plantSteps()) } finally { this.rebuilding = false; this.built = true }
   }
 
   /** Lay out the sea as the world was made, for the `rebuild` that follows a player's first stroke (#542). Later ones find it kept. */
@@ -3636,7 +3643,16 @@ export class SeabedLife implements System {
     if (made && !this.disposed) yield* laidLifeSteps(this.sampler, made, seaLevel(), worldSeaKind.value as number, seaFrozen(), true)
   }
 
-  private plant(): void {
+  /**
+   * The first planting, a piece at a time, before an entry needs it (ProceduralTerrain.aheadSteps).
+   * Stopped halfway it leaves `built` false, so update() clears what there is and plants anew.
+   */
+  *aheadSteps(): Generator<SliceStep, void> {
+    const job = this.plantSteps()
+    while (!this.built && !this.disposed && !job.next().done) yield
+  }
+
+  private *plantSteps(): Generator<SliceStep, void> {
     // Another sea: the plants the wake remembered are not these.
     seaWake.clear(); this.movers.clear(); this.told.clear()
     this.clear()
@@ -3645,12 +3661,13 @@ export class SeabedLife implements System {
     const sea = seaLevel()
     const seaKind = worldSeaKind.value as number
     const frozen = seaFrozen()
-    this.built = true
+    this.built = false
     this.builtSea = sea
     this.builtSeaKind = seaKind
     this.builtFrozen = frozen
 
-    const layout = buildSeabedLifeLayout(data, sea, seaKind, frozen, true)
+    const layout = yield* buildSeabedLifeLayoutSteps(data, sea, seaKind, frozen, true)
+    yield
     const hadVents = this.sites.length > 0
     this.sites = layout.vents
     if (hadVents && !this.sites.length && this.camera) {
@@ -3666,9 +3683,11 @@ export class SeabedLife implements System {
     this.fishCount = layout.fish.length
     if (!this.cobbleCount && !this.grassCount && !this.kelpCount && !this.seaweedCount && !this.lanternCount && !this.fishCount) {
       this.group.visible = false
+      this.built = true
       return
     }
-    this.ensureBaseShapes()
+    yield* this.baseShapeSteps()
+    yield
 
     const half = data.size / 2
     const cell = data.size / PATCHES
@@ -3715,6 +3734,7 @@ export class SeabedLife implements System {
       this.group.add(mesh)
     }
 
+    yield
     // 2. Seagrass meadows (InstancedBufferGeometry sharing the unified flora interleaved layout)
     const grassBuckets = bucketizePatch(layout.grass, patchIdx, subSeed(data.seed, 912))
     const { buffer: grassBuf, index: grassIdx } = this.floraBuffer(this.grassBase!)
@@ -3776,6 +3796,7 @@ export class SeabedLife implements System {
       this.group.add(mesh)
     }
 
+    yield
     // 3. Alien kelp forests, exotic seaweeds, and lantern plumes (InstancedBufferGeometry per patch)
     // Draw density selects a prefix of each deterministically shuffled patch bucket (#600).
     // Reuse the exact same bucket order for collision and shaft contact so reducing underwater
@@ -3794,8 +3815,10 @@ export class SeabedLife implements System {
       for (const bucket of buckets) bucket.forEach((plant, index) => shafts.add({ x: plant.x, y: plant.y, z: plant.z, height: plant.height, scale: plant.scaleXZ, kind, from: (index + 0.5) / bucket.length }))
     }
     this.buildFloraPatches(kelpBuckets, this.kelpBase!, FLORA_SPECIES.kelp, 'seabed-kelp', item => item.girth, 14, this.kelpDetailBase!)
+    yield
     this.buildFloraPatches(seaweedBuckets, this.seaweedBase!, FLORA_SPECIES.seaweed, 'seabed-seaweed', item => item.scaleXZ, 10)
     this.buildFloraPatches(lanternBuckets, this.lanternBase!, FLORA_SPECIES.lantern, 'seabed-lanterns', item => item.scaleXZ, 9)
+    yield
 
     // 4. On the reef cull each school separately but draw each species once.
     const schools = REEF_FISH.map((): THREE.Mesh<THREE.InstancedBufferGeometry>[] => [])
@@ -3874,7 +3897,10 @@ export class SeabedLife implements System {
     }
 
     markStaticCurveTree(this.group)
-    this.update()
+    this.built = true
+    const within = this.rebuilding
+    this.rebuilding = true
+    try { this.update() } finally { this.rebuilding = within }
   }
 
   *precompileMeshes(): Iterable<THREE.Mesh> {

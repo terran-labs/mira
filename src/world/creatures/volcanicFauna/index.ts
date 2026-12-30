@@ -94,6 +94,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     retire(top)
     top.clear()
   }
+  yield
   const tortoise = (member: CreatureMember, i: number) => {
     const root = joint(top, 'Basalt tortoise ' + (i + 1))
     root.scale.setScalar(member.spec.scale)
