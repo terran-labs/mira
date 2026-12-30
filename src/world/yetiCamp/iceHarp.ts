@@ -89,8 +89,10 @@ function bladeIce(mobile: boolean, fire: N) {
   const vein = sin(sheet.mul(19).add(at.y.mul(4))).mul(.08)
   m.colorNode = mix(vec3(.62, .84, .92), vec3(1.3, 1.21, 1.13), rime).add(vein).add(grazing.mul(.34))
   m.roughnessNode = float(.16).add(rime.mul(.43))
-  const warm = vec3(fire).mul(normalGeometry.z.mul(-.46).add(.54)).mul(edge.mul(.085).add(rime.mul(.021)))
-  m.emissiveNode = vec3(.16, .46, .57).mul(lit).mul(exp(at.dot(at).mul(-7)).mul(.51).add(edge.mul(.27)).add(.07)).add(warm) as unknown as THREE.Node<'vec3'>
+  const warm = vec3(fire).mul(normalGeometry.z.mul(-.46).add(.54)).mul(edge.mul(.072).add(rime.mul(.012)))
+  const glint = vec3(.12, .44, .56).mul(edge.mul(grazing).mul(.31).add(crack.mul(.13)))
+  const strike = vec3(.16, .46, .57).mul(lit).mul(exp(at.dot(at).mul(-7)).mul(.51).add(edge.mul(.27)).add(.07))
+  m.emissiveNode = strike.add(warm).add(glint) as unknown as THREE.Node<'vec3'>
   return { material: m, first, last }
 }
 

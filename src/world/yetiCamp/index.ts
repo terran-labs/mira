@@ -151,7 +151,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
       markStaticCurveTree(rebuilt)
     },
   })
-  const drum = family.drum && createDrum(family.drum, mobile, shapes.drum, ground)
+  const drum = family.drum && createDrum(family.drum, mobile, shapes.drum, ground, fire.tint)
   if (drum) { camp.add(drum.root); fire.warm(drum.root, 13) }
   const shade = createContactShadows(ground, surface, family, game.scene, size)
   let holiday = celebration.stats.activeId
