@@ -124,15 +124,15 @@ describe('ProceduralTerrain.afterCamera lossless fast-path (#954)', () => {
 
   it('ClipmapCuts row-occupancy fast-path skips empty rings and produces exact cut index buffers over caves', () => {
     const lattice = createClipmapLattice()
-    const n = 64
+    const n = 128
     const cells = new Uint8Array(n * n)
-    // Place a small cave cut cluster only around grid cell (50, 50).
-    cells[50 * n + 50] = 1
-    cells[50 * n + 51] = 1
-    cells[51 * n + 50] = 1
-    cells[51 * n + 51] = 1
+    // Place a small cave cut cluster only around grid cell (100, 100) -> world (+144, +144) on size=512.
+    cells[100 * n + 100] = 1
+    cells[100 * n + 101] = 1
+    cells[101 * n + 100] = 1
+    cells[101 * n + 101] = 1
 
-    const data = { resolution: n + 1, size: 256, cell: 4 } as TerrainData
+    const data = { resolution: n + 1, size: 512, cell: 4 } as TerrainData
     const range = lattice.rings.get(APRON_ANCHOR)![4]
 
     const geomFar = new THREE.BufferGeometry()
@@ -140,20 +140,20 @@ describe('ProceduralTerrain.afterCamera lossless fast-path (#954)', () => {
     geomFar.setIndex(lattice.index)
     const cutsFar = new ClipmapCuts()
 
-    // Ring centered far from cell (50, 50) (e.g. cell (10, 10) -> world (-88, -88)) must keep full shared index.
-    cutsFar.place(geomFar, lattice, data, cells, -88, -88, 1, 2, range.start, range.count)
+    // Ring (radius 96 m) centered at (-144, -144) spans [-240, -48], strictly clear of (+144, +144).
+    cutsFar.place(geomFar, lattice, data, cells, -144, -144, 1, 2, range.start, range.count)
     expect(geomFar.index).toBe(lattice.index)
     expect(geomFar.drawRange).toEqual({ start: range.start, count: range.count })
 
-    // Ring centered directly over cell (50, 50) -> world (72, 72) must carve out cut cells cleanly.
-    cutsFar.place(geomFar, lattice, data, cells, 72, 72, 1, 2, range.start, range.count)
+    // Ring centered directly over cell (100, 100) -> world (+144, +144) must carve out cut cells cleanly.
+    cutsFar.place(geomFar, lattice, data, cells, 144, 144, 1, 2, range.start, range.count)
     expect(geomFar.index).not.toBe(lattice.index)
     expect(geomFar.drawRange.start).toBe(0)
     expect(geomFar.drawRange.count).toBeGreaterThan(0)
     expect(geomFar.drawRange.count).toBeLessThan(range.count)
 
     // Moving back far from the cave restores the shared lattice index cleanly.
-    cutsFar.place(geomFar, lattice, data, cells, -88, -88, 1, 2, range.start, range.count)
+    cutsFar.place(geomFar, lattice, data, cells, -144, -144, 1, 2, range.start, range.count)
     expect(geomFar.index).toBe(lattice.index)
     expect(geomFar.drawRange).toEqual({ start: range.start, count: range.count })
     geomFar.dispose()
