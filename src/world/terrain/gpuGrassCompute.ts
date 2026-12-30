@@ -64,7 +64,8 @@ const PAD_FEATHER_2 = PAD_VEGETATION_FEATHER * PAD_VEGETATION_FEATHER
 const ROAD_SCALE_MULT = 1000
 const MAX_ROAD_ENCODE = 64
 
-type N = THREE.Node
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type N = any
 type ComputeNodeLike = { dispose: () => void }
 type ComputeBackendLike = { isWebGPUBackend?: boolean; device?: { limits?: Record<string, number> } }
 type ComputeRenderer = {
