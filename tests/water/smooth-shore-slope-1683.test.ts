@@ -75,14 +75,21 @@ describe('smooth shore slope across terrain grid lines (#1683)', () => {
   })
 
   it('produces the exact same toShore on an even slope, respects the 0.01 floor, and blends smoothly over 3 to 4 m', () => {
-    // Constant gradient (0.12, 0.16) -> true slope = 0.20 everywhere.
-    const even = makeBed((x, z) => 0.12 * x + 0.16 * z - 1.5)
+    // Exact binary-fraction gradient (0.125, 0.125) avoids HalfFloat rounding so central and cell slopes match exactly.
+    const exactEven = makeBed((x, z) => 0.125 * x + 0.125 * z - 1.5)
     const evalShore = (surfaceMod as unknown as {
       shoreDistanceAt?: (bed: ReturnType<typeof buildBedTexture>, x: number, z: number, surfaceY: number, fromAbove?: boolean) => number
     }).shoreDistanceAt ?? legacyToShore
 
     for (const [x, z, sy] of [[0, 0, 0], [3.1, -2.7, 0.5], [-4.2, 5.4, 2.2], [1.5, 1.5, 3.5]] as const) {
-      expect(evalShore(even, x, z, sy)).toBeCloseTo(legacyToShore(even, x, z, sy), 3)
+      expect(evalShore(exactEven, x, z, sy)).toBeCloseTo(legacyToShore(exactEven, x, z, sy), 5)
+    }
+
+    // Non-dyadic constant gradient (0.12, 0.16) agrees within HalfFloat quantization (< 0.5%).
+    const even = makeBed((x, z) => 0.12 * x + 0.16 * z - 1.5)
+    for (const [x, z, sy] of [[0, 0, 0], [3.1, -2.7, 0.5], [-4.2, 5.4, 2.2], [1.5, 1.5, 3.5]] as const) {
+      const a = evalShore(even, x, z, sy), b = legacyToShore(even, x, z, sy)
+      expect(Math.abs(a - b) / Math.max(a, b, 1e-6)).toBeLessThan(0.005)
     }
 
     // 0.01 floor on a flat bed.
