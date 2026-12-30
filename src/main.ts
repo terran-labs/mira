@@ -109,6 +109,7 @@ import { Materialize, worldEntryMaterializeOptions } from './vehicles/effects/Ma
 import { onZorbPulse, warmZorbShields } from './vehicles/zorb'
 import type { Vehicle } from './vehicles/Vehicle'
 import { createEnvironment } from './world/Environment'
+import { VehicleShade } from './world/vehicleShade'
 import { PostChain } from './fx/post/PostChain'
 import { beginWorldAtStart, type createTerrain, terrainSteps } from './world'
 import { FirstWorld } from './world/terrain/firstWorld'
@@ -1547,6 +1548,7 @@ async function main(): Promise<void> {
 
   // Water effects follow their normal-entry defaults and explicit player controls.
   game.add(new WaterEffects(game, terrain, slot, bots), 'Water effects')
+  if (deviceClassSync() === 'phone') game.add(new VehicleShade(game, terrain, environment.sunDirection), 'Vehicle shade')
   // Whale shark families in liquid water oceans (issue 717): the same for every player in a room.
   const awaitsGround = () => (terrain as { awaitsGround?: boolean }).awaitsGround === true
   const whaleSharks = mountWhaleSharks(game, {
