@@ -170,7 +170,7 @@ describe('Rey face-to-face Yeti greeting (#1672)', () => {
     expect(rey.socialState.greetWeight).toBeGreaterThan(0.3)
 
     // Player movement input cancels greeting immediately on the next step.
-    rey.input.y = 1
+    h.game.input.state.y = 1
     h.step(rey)
     rey.update(FIXED_DT, 1)
     expect(rey.socialState.mode).toBe('none')
@@ -241,7 +241,7 @@ describe('Rey integrated Yeti campfire circle participation (#1673)', () => {
     expect(rey.rig.rightArm.elbow.rotation.x).toBeGreaterThan(0.55)
 
     // Leaving the hearth on movement input transitions smoothly back to walking.
-    rey.input.y = 1
+    h.game.input.state.y = 1
     for (let i = 0; i < 45; i++) {
       h.step(rey)
       rey.update(FIXED_DT, 1)

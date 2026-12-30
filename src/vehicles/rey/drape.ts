@@ -74,7 +74,7 @@ const catmull = (p0: number, p1: number, p2: number, p3: number, t: number) => {
 /** Natural cape drop length at normalised horizontal coordinate u in [-1, 1]. */
 function capeLengthAt(u: number): number {
   const edge = u * u
-  return 0.91 - edge * (0.035 + 0.095 * edge * edge) + 0.031 * u
+  return 0.885 - edge * (0.035 + 0.095 * edge * edge) + 0.031 * u
 }
 
 // Shared physical samples, independent of render detail. Exact damped
@@ -135,6 +135,9 @@ export class ReyDrape {
   }))
   private readonly spine = Array.from({ length: LINKS + 1 }, () => new T.Vector3())
   private readonly spineTorso = Array.from({ length: LINKS + 1 }, () => new T.Vector3())
+  private readonly leftElbowTorso = new T.Vector3()
+  private readonly rightElbowTorso = new T.Vector3()
+  private hasElbows = false
   private readonly ground = { point: new T.Vector3(), normal: new T.Vector3() }
   private readonly local = new T.Matrix4()
   private readonly arc = new Spring()
@@ -367,12 +370,19 @@ export class ReyDrape {
     const grab = bounded(p.grab ?? 0, 0, 1)
     const free = Math.max(loose, grab)
     const clearance = free ? this.tailChain(p, speed, bounded(flick, -1, 1), hearth) : this.sampleFallbackGround(p)
-    // Cache tail spine points in torso space for cloth-tail collision avoidance.
+    // Cache tail spine points and elbows in torso space for solid cloth clearance.
     for (let i = 0; i <= LINKS; i++) {
       this.spineTorso[i].copy(this.spine[i]).applyMatrix4(this.invTorsoLocal)
     }
-    // Transform ground support plane into torso space so hem pools smoothly over snow.
     this.invTorsoWorld.copy(this.torsoWorld).invert()
+    if (this.rig.leftArm && this.rig.rightArm) {
+      this.rig.leftArm.elbow.getWorldPosition(this.leftElbowTorso).applyMatrix4(this.invTorsoWorld)
+      this.rig.rightArm.elbow.getWorldPosition(this.rightElbowTorso).applyMatrix4(this.invTorsoWorld)
+      this.hasElbows = true
+    } else {
+      this.hasElbows = false
+    }
+    // Transform ground support plane into torso space so hem pools smoothly over snow.
     this.groundPointTorso.copy(this.ground.point).applyMatrix4(this.invTorsoWorld)
     this.groundNormalTorso.copy(this.ground.normal).transformDirection(this.invTorsoWorld).normalize()
 
@@ -884,24 +894,44 @@ export class ReyDrape {
           }
         }
 
-        // 4. Live tail spine clearance (first two thirds of tail curve smoothly under the cape).
-        if (!seat && y < 0.18 && Math.abs(x) < 0.36) {
-          const tailLimit = Math.floor(LINKS * 2 / 3)
-          for (let s = 0; s <= tailLimit; s++) {
-            const link = this.spineTorso[s]
-            const dx = x - link.x
-            const dy = y - link.y
-            const dz = z - link.z
-            const rad = 0.088 - 0.036 * (s / LINKS)
+        // 4. Live elbow & full tail spine clearance (reserve room for deep linen pleats too).
+        if (!seat && this.hasElbows) {
+          for (let e = 0; e < 2; e++) {
+            const elbow = e === 0 ? this.leftElbowTorso : this.rightElbowTorso
+            const dx = x - elbow.x, dy = y - elbow.y, dz = z - elbow.z
+            const rad = 0.105
             const d2 = dx * dx + dy * dy + dz * dz
             if (d2 < rad * rad) {
               if (d2 > 1e-6) {
                 const d = Math.sqrt(d2)
                 const push = rad - d
-                // Bias push rearward (+z) and upward (+y) so the cape rides over the tail cleanly.
+                const nx = dx / d, ny = dy / d, nz = Math.max(dz / d, 0.55)
+                const nl = Math.hypot(nx, ny, nz)
+                x += (nx / nl) * push
+                y += (ny / nl) * push
+                z += (nz / nl) * push
+              } else {
+                z += rad
+              }
+            }
+          }
+        }
+        if (!seat && y < 0.22 && Math.abs(x) < 0.44) {
+          for (let s = 0; s <= LINKS; s++) {
+            const link = this.spineTorso[s]
+            const dx = x - link.x
+            const dy = y - link.y
+            const dz = z - link.z
+            const rad = 0.065 * Math.pow(1 - s / LINKS, 1.18) + 0.068
+            const d2 = dx * dx + dy * dy + dz * dz
+            if (d2 < rad * rad) {
+              if (d2 > 1e-6) {
+                const d = Math.sqrt(d2)
+                const push = rad - d
+                // Bias push rearward (+z) and upward (+y) so the cape rides cleanly over the tail.
                 const nx = dx / d
-                const ny = Math.max(dy / d, 0.15)
-                const nz = Math.max(dz / d, 0.55)
+                const ny = Math.max(dy / d, 0.22)
+                const nz = Math.max(dz / d, 0.62)
                 const nl = Math.hypot(nx, ny, nz)
                 x += (nx / nl) * push
                 y += (ny / nl) * push
@@ -1127,6 +1157,52 @@ export class ReyDrape {
           const v = this.point.set(x, y, z).lerp(hem, grab)
           this.write(index, this.torsoMatrix, v.x, v.y, v.z)
         } else {
+          if (!seat && gather < 0.2) {
+            // Post-pleat clearance guarantees deep inward linen folds never touch the elbows or tail.
+            if (this.hasElbows) {
+              for (let e = 0; e < 2; e++) {
+                const elbow = e === 0 ? this.leftElbowTorso : this.rightElbowTorso
+                const dx = x - elbow.x, dy = y - elbow.y, dz = z - elbow.z
+                const rad = 0.068
+                const d2 = dx * dx + dy * dy + dz * dz
+                if (d2 < rad * rad) {
+                  if (d2 > 1e-6) {
+                    const d = Math.sqrt(d2)
+                    const push = rad - d
+                    const nz = Math.max(dz / d, 0.5)
+                    const nl = Math.hypot(dx / d, dy / d, nz)
+                    x += (dx / d / nl) * push
+                    y += (dy / d / nl) * push
+                    z += (nz / nl) * push
+                  } else {
+                    z += rad
+                  }
+                }
+              }
+            }
+            if (y < 0.22 && Math.abs(x) < 0.44) {
+              for (let s = 0; s <= LINKS; s++) {
+                const link = this.spineTorso[s]
+                const dx = x - link.x, dy = y - link.y, dz = z - link.z
+                const rad = 0.065 * Math.pow(1 - s / LINKS, 1.18) + 0.024
+                const d2 = dx * dx + dy * dy + dz * dz
+                if (d2 < rad * rad) {
+                  if (d2 > 1e-6) {
+                    const d = Math.sqrt(d2)
+                    const push = rad - d
+                    const ny = Math.max(dy / d, 0.2)
+                    const nz = Math.max(dz / d, 0.55)
+                    const nl = Math.hypot(dx / d, ny, nz)
+                    x += (dx / d / nl) * push
+                    y += (ny / nl) * push
+                    z += (nz / nl) * push
+                  } else {
+                    z += rad
+                  }
+                }
+              }
+            }
+          }
           this.write(index, this.torsoMatrix, x, y, z)
         }
       }
