@@ -613,7 +613,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
       look.alert = Math.max(look.alert, attention)
       const glance = shown - g.since
       const aside = g.stage === 'welcome' ? smooth(glance, 2.4, 3) * (1 - smooth(glance, 3.33, 4)) : 0
-      turn = turnTo(b, g.guest.x, g.guest.z) - .52 * g.side * aside
+      if (attention > 0) turn = turnTo(b, g.guest.x, g.guest.z) - .52 * g.side * aside
     }
     attend(look, turn, .7)
     // A piece cut short, as by somebody who moves the sun, leaves the arms in the air. They come down from there.

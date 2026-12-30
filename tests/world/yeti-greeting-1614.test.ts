@@ -14,7 +14,7 @@ const gap = (a: { x: number; z: number }, b: typeof a) => Math.hypot(a.x - b.x, 
 
 const worlds = new Map<number, ReturnType<typeof harpWorld>>()
 
-it.each([[526290, true, 0], [5, true, 0], [526290, false, 0], [5, false, 0], [526290, true, 2.45], [5, true, -2.45]] as const)(
+it.each([[526290, true, 0], [5, true, 0], [526290, false, 0], [5, false, 0], [526290, true, 2.45], [5, true, -2.45], [526290, true, 'walk']] as const)(
   'walks out and back on Glacial %i with harp playing = %s and offset %s', (seed, playing, offset) => {
   if (!worlds.has(seed)) worlds.set(seed, harpWorld(seed))
   const { data, sampler, plans } = worlds.get(seed)!
@@ -29,9 +29,10 @@ it.each([[526290, true, 0], [5, true, 0], [526290, false, 0], [5, false, 0], [52
     const x = h.x + a.z*u + a.x*v, z = h.z - a.x*u + a.z*v
     return { x, z, y: sampler.heightAt(x, z) + .92 }
   }
-  const rey: WorldPerson = { id: 17, vehicle: 'rey', ...at(offset, 11.3), long: .36, beam: .36, radius: 1.25 }
-  const parked: WorldPerson = { id: 11, vehicle: 'omega', ...at(offset ? 0 : 3.7, offset ? 12 : 12.8), beam: 1.2, long: 2.25, heading: Math.atan2(a.x, a.z) }
-  const people = [{ id: 17, ...at(offset, 11.3) }]
+  const u = offset === 'walk' ? 0 : offset
+  const rey: WorldPerson = { id: 17, vehicle: 'rey', ...at(u, 11.3), long: .36, beam: .36, radius: 1.25 }
+  const parked: WorldPerson = { id: 11, vehicle: 'omega', ...at(u ? 0 : 3.7, u ? 12 : 12.8), beam: 1.2, long: 2.25, heading: Math.atan2(a.x, a.z) }
+  const people = [{ id: 17, ...at(u, 11.3) }]
   const dt = seed === 5 ? .1 : 1 / 30
   const footprints = family.yeti.map(one => one.pose.feet.map(f => ({ ...f, stance: 0 as number })))
   const last = seats.map(s => ({ ...s }))
@@ -52,8 +53,11 @@ it.each([[526290, true, 0], [5, true, 0], [526290, false, 0], [5, false, 0], [52
   }
   for (let frame = 0; frame < 45 / dt; frame++) {
     const t = frame * dt
+    if (offset === 'walk') Object.assign(rey, at(0, Math.max(11.3, 16 - 1.4*t)))
     if (t >= 21) Object.assign(rey, at(0, 24))
+    Object.assign(people[0], rey)
     tick(t, [rey, parked])
+    if (offset === 'walk' && t < .7) expect(pair()).toHaveLength(0)
     for (const one of pair()) {
       const { index, pose: p, greeting: g } = one
       if (index === harp.player.index || index === DRUM.player) throw Error('A musician left the performance')

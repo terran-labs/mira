@@ -78,7 +78,8 @@ export class Greeting {
   constructor(readonly one: Resident, readonly side: number, readonly start: number, readonly site: YetiGathering) {
     const seat = site.seats[one.index]
     this.since = start
-    this.mark = this.from = this.to = this.home = { x: seat.x, z: seat.z, yaw: atan2(seat.hz, seat.hx) }
+    this.home = { x: seat.x, z: seat.z, yaw: atan2(seat.hz, seat.hx) }
+    this.mark = this.from = this.to = this.home
     // The preceding drawn pose may already have its heels forward for
     // sitting. The skeleton adds that offset once, after the crowd solve.
     standPose(one.member, seat, one.ground, one.pose)
