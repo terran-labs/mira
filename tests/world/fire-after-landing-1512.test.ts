@@ -38,6 +38,42 @@ afterEach(() => {
 })
 
 describe('LateJob.queued sequential scheduling (#1512)', () => {
+  it('allows only one priority slice per animation frame even when scheduler.yield resolves immediately', async () => {
+    const frames: FrameRequestCallback[] = []
+    const steps: number[] = []
+    let elapsed = 0
+    vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) => frames.push(frame))
+    vi.stubGlobal('scheduler', { yield: () => Promise.resolve() })
+    vi.spyOn(performance, 'now').mockImplementation(() => elapsed)
+    const job = new LateJob((function* () { steps.push(1); elapsed += 3; yield; steps.push(2) })())
+    try {
+      const pending = job.queued(2, undefined, true)
+      expect(steps).toEqual([])
+      frames.shift()!(elapsed)
+      // Allow all continuations of an immediate yield to run without painting.
+      await waitTicks(2)
+      expect(steps).toEqual([1])
+      frames.shift()!(elapsed)
+      await pending
+      expect(steps).toEqual([1, 2])
+    } finally {
+      job.drop()
+      frames.shift()?.(elapsed)
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('promotes an approaching resident ahead of older deferred work', async () => {
+    const order: string[] = []
+    const job = (name: string) => new LateJob((function* () { order.push(name); yield })())
+    const far = job('far'), near = job('near')
+    const first = far.queued(), second = near.queued()
+    void near.queued(2, undefined, true)
+    expect(order).toEqual([])
+    await Promise.all([first, second])
+    expect(order).toEqual(['near', 'far'])
+  })
+
   it('runs queued jobs strictly one after another, pauses when gated off, and advances past urgent .now()/.drop()', async () => {
     const order: string[] = []
     let open = false
@@ -191,7 +227,7 @@ describe('Fire residents deferred off the first second after landing (#1512)', (
     }
   }, 60_000)
 
-  it('builds immediately on approach before entering sight and on prepareWorldCapture, even during the first second', () => {
+  it('slices approaching animals, keeps the caller audible and finishes in sight or on capture', async () => {
     const s = stageFire()
     try {
       s.camera.position.set(s.far.x, 10, s.far.z)
@@ -211,14 +247,31 @@ describe('Fire residents deferred off the first second after landing (#1512)', (
 
       // Drive into approach range of Chime sanctuary (150 m, outside ~132 m draw reach, inside ~192 m approach reach).
       s.camera.position.set(s.home.x + 150, s.home.y + 2, s.home.z)
+      s.game.worldInView = false
+      for (const sys of s.systems) sys.prepareCoveredDraw?.()
+      for (const sys of s.systems) await sys.warmCpuDuringBatch?.(async () => {})
+      expect(s.scene.children.filter(o => o.name.startsWith('Chime '))).toHaveLength(1)
+      s.game.worldInView = true
       s.chime.update(0.2)
       expect(s.chime.singer, 'Chime caller built before entering draw reach').toBeDefined()
+      expect(s.scene.children.filter(o => o.name.startsWith('Chime '))).toHaveLength(1)
+      await expect.poll(() => s.scene.children.filter(o => o.name.startsWith('Chime ')).length).toBe(s.choir.seats.length)
+      s.camera.position.x = s.home.x
+      s.chime.update(0.3)
       expect(s.scene.children.filter(o => o.name.startsWith('Chime '))).toHaveLength(s.choir.seats.length)
 
       // Drive into approach range of Glass Birds / Emberlings (200 m, outside 185 m draw reach, inside 245 m approach reach).
       s.camera.position.set(s.bank.x + 200, 5, s.bank.z)
+      s.game.worldInView = false
+      for (const sys of s.systems) await sys.warmCpuDuringBatch?.(async () => {})
+      expect(s.birds.skins.bodies.done).toBe(false)
+      s.game.worldInView = true
       s.birds.update(0.2)
-      expect(s.birds.skins.bodies.done, 'Glass Birds/Emberlings built before entering draw reach').toBe(true)
+      expect(s.birds.skins.bodies.done).toBe(false)
+      await expect.poll(() => s.birds.skins.bodies.done).toBe(true)
+      s.camera.position.x = s.bank.x
+      s.birds.update(0.3)
+      expect(s.birds.skins.bodies.done).toBe(true)
     } finally {
       s.dispose()
     }

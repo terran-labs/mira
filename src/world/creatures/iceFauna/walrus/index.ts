@@ -1,3 +1,4 @@
+import { buildResident, nearArrival } from '../../residentBuild'
 import { DoubleSide, Group, Vector4, type Vector3 } from 'three/webgpu'
 import { materialColor, mix, uniform, uv, vec3 } from 'three/tsl'
 import { faunaRange } from '../../../../../shared/faunaParams'
@@ -7,7 +8,7 @@ import { FarGroup } from '../../../../core/farGroup'
 import { retire } from '../../../../core/retire'
 import { LateJob, type SliceStep } from '../../../../core/sliced'
 import { markStaticCurveTree } from '../../../curve'
-import { worldPeople, worldVehicles, type WorldPerson } from '../../../people'
+import { worldVehicles, type WorldPerson } from '../../../people'
 import { rippleField } from '../../../water/ripples'
 import type { WildlifeVisitor } from '../../../wildlifeRegistry'
 import { keepsake } from '../../keepsakes'
@@ -163,20 +164,10 @@ export function walrusLife(
     const h = home()
     return h ? wrapDistance(h.x, h.z, eye.x, eye.z, h.size) - WALRUS_ROOM : Infinity
   }
-  const nearHome = (margin = 0) => {
-    const h = home()
-    if (!h) return false
-    const limit = levels[2] * faunaRange.value + margin
-    if (away(game.camera.position) < limit) return true
-    const driver = worldPeople()[0]
-    if (driver && away(driver) < limit) return true
-    for (const { p } of game.pendingResumes?.() ?? []) {
-      if (wrapDistance(h.x, h.z, p[0], p[2], h.size) - WALRUS_ROOM < limit) return true
-    }
-    return false
-  }
+  const nearHome = () => nearArrival(game, away, levels[2] * faunaRange.value)
   // Nobody else wears their skin, and their belly prints wear the shader of the seals' trail: both wait, or that one is asked for early after all (#1477).
-  const far = new FarGroup('Walruses', warmMeshes, away, (eye) => away(eye) < levels[2] * faunaRange.value, 'there')
+  const far = new FarGroup('Walruses', warmMeshes, away, (eye) => away(eye) < levels[2] * faunaRange.value, 'there', undefined,
+    { inSight: nearHome, sight: () => levels[2] * faunaRange.value })
   let cancelWarm: (() => void) | undefined
   const warmUp: System = {
     precompileMeshes: warmMeshes,
@@ -188,7 +179,7 @@ export function walrusLife(
       if (far.ready || cancelWarm || !home()) return
       for (const mesh of batch.warmMeshes(game.camera)) if (mesh.material === skin) {
         cancelWarm = request([mesh], () => { cancelWarm = undefined },
-          eye => Math.max(0, away(eye) - levels[2] * faunaRange.value))
+          eye => Math.max(0, away(eye) - levels[2] * faunaRange.value), true)
         break
       }
     },
@@ -240,12 +231,6 @@ export function walrusLife(
         : [],
     update(t: number, dt: number, now: number, eye: Vector3, reach: number, lift: number) {
       const h = home()
-      if (h && !job.done && game.worldInView) {
-        if (away(eye) < levels[2] * reach + 60 || nearHome(60)) job.now()
-        else if (game.landingSettled !== false) {
-          void job.queued(2, () => Boolean(home()) && game.worldInView && game.landingSettled !== false)
-        }
-      }
       if (!h || !Number.isFinite(lift) || !(reach > 0)) {
         for (const { m, trail, a } of animals) {
           m.root.visible = false
@@ -257,6 +242,9 @@ export function walrusLife(
         return
       }
       const open = far.mayDraw(eye)
+      if (!job.done && game.worldInView) {
+        buildResident(job, game, away, eye, levels[2] * reach, { canDraw: open, allowed: () => Boolean(home()) })
+      }
       const cars = worldVehicles()
       // A braked visitor is a reason to wait. Only a moving vehicle
       // can meet the ordinary Glacial shield.

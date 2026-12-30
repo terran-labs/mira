@@ -12,13 +12,16 @@ import { params } from '../../shared/params'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { wrapDistance } from '../../shared/wrap'
 import type { Game, System } from '../../src/core/Game'
+import { resolvedQualityProfile } from '../../src/core/quality'
 import { drain } from '../../src/core/sliced'
 import { createAresFauna } from '../../src/world/creatures/aresFauna'
 import { LIZARDS } from '../../src/world/creatures/drylandFauna/lizards'
-import { createIceFauna } from '../../src/world/creatures/iceFauna'
+import { WALRUS_ROOM } from '../../src/world/creatures/iceFauna/walrus/site'
+import { WHALE_REACH } from '../../src/world/creatures/seaFauna/whaleSite'
+import { createIceFauna, SEAL_LEVELS } from '../../src/world/creatures/iceFauna'
 import { createTropicSea } from '../../src/world/creatures/seaFauna'
 import { reef } from '../../src/world/creatures/seaFauna/reef'
-import { greatWhales } from '../../src/world/creatures/seaFauna/whales'
+import { activeTropicWhales, greatWhales } from '../../src/world/creatures/seaFauna/whales'
 import { setWorldPeople } from '../../src/world/people'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planets'
@@ -104,6 +107,40 @@ describe('Glacial walruses and small life (#1512)', () => {
     return { ...mock, data, fauna, bank, angel, far }
   }
 
+  it('slices walruses outside sight even while landing', async () => {
+    const s = stageGlacial()
+    try {
+      s.camera.position.set(s.bank.x + WALRUS_ROOM + SEAL_LEVELS[2] + 30, s.bank.sea + 2, s.bank.z)
+      for (const sys of s.systems) await sys.warmCpuDuringBatch?.(async () => {})
+      const herd = () => builtAnimalSkins(s.scene.getObjectByName('Walrus haul out')!).length
+      expect(herd()).toBe(0)
+      s.game.worldInView = true
+      s.fauna.update(.1)
+      expect(herd()).toBe(0)
+      await expect.poll(herd).toBeGreaterThan(0)
+    } finally { s.fauna.dispose() }
+  })
+
+  it('finishes the nursery in slices before it comes into sight', async () => {
+    const s = stageGlacial()
+    try {
+      const mesh = s.scene.getObjectByName('Sea angels') as THREE.Mesh
+      const before = mesh.geometry
+      const swimmers = s.fauna.animals().filter(a => /Sea angel|Silver cod/.test(a.name))
+      const outer = swimmers.reduce((a, b) => a.x > b.x ? a : b)
+      s.camera.position.set(outer.x + 78, outer.y, outer.z)
+      for (const sys of s.systems) await sys.warmCpuDuringBatch?.(async () => {})
+      expect(mesh.geometry === before).toBe(true)
+      s.game.worldInView = true
+      s.fauna.update(.1)
+      expect(mesh.geometry === before).toBe(true)
+      await expect.poll(() => mesh.geometry !== before).toBe(true)
+      s.camera.position.x = outer.x
+      s.fauna.update(.2)
+      expect(mesh.geometry === before).toBe(false)
+    } finally { s.fauna.dispose() }
+  })
+
   it('keeps distant walruses and small life off the first second, then builds sequentially once settled', async () => {
     const s = stageGlacial()
     try {
@@ -176,6 +213,28 @@ describe('Glacial walruses and small life (#1512)', () => {
 })
 
 describe('Sea fauna (reef and great whales) (#1512)', () => {
+  it('slices great whales outside sight even while landing', async () => {
+    const seed = canonicalSeed('archipelago')
+    applyPlanet('archipelago', seed, { nameSeed: 1, fresh: true })
+    snapSeaLevel()
+    const data = sharedTerrain(seed, currentTerrainSettings())
+    const { camera, game, systems } = makeMockGame()
+    const sea = createTropicSea({ data, game }, [greatWhales])
+    try {
+      const whales = activeTropicWhales()!, site = whales.site!
+      camera.position.set(site.x + 360 + WHALE_REACH * site.scale + 30, 10, site.z)
+      for (const sys of systems) await sys.warmCpuDuringBatch?.(async () => {})
+      expect(whales.bodies.done).toBe(false)
+      game.worldInView = true
+      sea.update(.1)
+      expect(whales.bodies.done).toBe(false)
+      await expect.poll(() => whales.bodies.done).toBe(true)
+      camera.position.x = site.x
+      sea.update(.2)
+      expect(whales.bodies.done).toBe(true)
+    } finally { sea.dispose() }
+  })
+
   it('keeps deferred sea fauna off the first second when play opens before covered build finishes, and finishes on approach or settle', async () => {
     const seed = canonicalSeed('archipelago')
     applyPlanet('archipelago', seed, { nameSeed: 1, fresh: true })
@@ -206,26 +265,70 @@ describe('Sea fauna (reef and great whales) (#1512)', () => {
       sea.dispose()
     }
 
-    // Approaching a reef resident during the first second completes immediately.
+    // Close enough to queue the coat, still outside every animal's sight.
     const nearMock = makeMockGame()
     const sea2 = createTropicSea({ data, game: nearMock.game }, [reef])
     try {
-      const target = sea2.plan().puffers.dwellers[0]
-      expect(target).toBeDefined()
-      nearMock.camera.position.set(target.x + 80, 10, target.z)
-      nearMock.camera.updateMatrixWorld(true)
+      const reefSites: { x: number; z: number }[] = []
+      forEachWildlife((x, _y, z) => { reefSites.push({ x, z }) })
+      const band = reefSites.map(p => ({ x: p.x + 100, z: p.z }))
+        .find(p => reefSites.every(r => wrapDistance(p.x, p.z, r.x, r.z, data.size) > 80))!
+      nearMock.camera.position.set(band.x, 10, band.z)
+      for (const sys of nearMock.systems) await sys.warmCpuDuringBatch?.(async () => {})
+      expect(builtAnimalSkins(nearMock.scene)).toHaveLength(0)
       nearMock.game.worldInView = true
-      nearMock.game.landingSettled = false
-      sea2.update(0.1)
-      expect(builtAnimalSkins(nearMock.scene).length, 'reef skins finished immediately on approach').toBeGreaterThan(0)
+      sea2.update(.05)
+      expect(builtAnimalSkins(nearMock.scene).length).toBe(0)
+      await expect.poll(() => builtAnimalSkins(nearMock.scene).length).toBeGreaterThan(0)
     } finally {
       sea2.dispose()
     }
+
+    // Another animal can need the shared coat at this spot. Start with fresh skins.
+    const approach = makeMockGame()
+    const sea3 = createTropicSea({ data, game: approach.game }, [reef])
+    try {
+      const target = sea3.plan().puffers.dwellers[0]
+      approach.camera.position.set(target.x + 80, 10, target.z)
+      approach.game.worldInView = true
+      expect(builtAnimalSkins(approach.scene)).toHaveLength(0)
+      sea3.update(.1)
+      expect(builtAnimalSkins(approach.scene).length).toBeGreaterThan(0)
+    } finally { sea3.dispose() }
   }, 60_000)
 })
 
 describe('Desert lizards (#1512)', () => {
-  it('keeps distant desert lizard courts off the first second, covers saved resumes, and builds on approach or after landing settles', async () => {
+  it.each([true, false])('prepares only a court in sight during the dive (visible %s)', async visible => {
+    const data = sharedTerrain(558900, settingsForRecipe(PLANETS.find(p => p.id === 'desert')!))
+    const sampler = new HeightSampler(data), { stillWater } = faunaGround(sampler, 0)
+    const { camera, scene, game, systems } = makeMockGame()
+    camera.fov = 80
+    const system = drain(LIZARDS.create({ data, sampler, stillWater, liquidHeightAt: stillWater, game }))
+    try {
+      const { groups } = scene.getObjectByName('Desert Lizards')!.userData.fauna
+      const { site, bodies } = groups[0]
+      camera.position.set(site.x + 265, site.y + 520, site.z)
+      game.arrivalView = { top: camera.position.clone(), end: new THREE.Vector3(site.x + (visible ? 170 : 225), site.y + 3, site.z), startFov: 80, endFov: 64 }
+      for (const sys of systems) await sys.warmCpuDuringBatch?.(async () => {})
+      expect(bodies.done).toBe(visible)
+      expect(groups[1].bodies.done).toBe(false)
+      if (visible) return
+      expect(systems.flatMap(sys => [...sys.precompileMeshes?.() ?? []])).toHaveLength(0)
+      camera.position.copy(game.arrivalView.end)
+      camera.fov = 64
+      system.update(.01)
+      game.worldInView = true
+      system.update(.02)
+      expect(bodies.done).toBe(false)
+      camera.fov = 80
+      system.update(.03)
+      await expect.poll(() => bodies.done).toBe(true)
+      expect(groups[1].bodies.done).toBe(false)
+    } finally { system.dispose() }
+  })
+
+  it('keeps distant desert lizard courts off the first second and builds on approach or after landing settles', async () => {
     const data = sharedTerrain(558900, settingsForRecipe(PLANETS.find(p => p.id === 'desert')!))
     const sampler = new HeightSampler(data), { stillWater } = faunaGround(sampler, 0)
     const mock = makeMockGame()
@@ -245,8 +348,13 @@ describe('Desert lizards (#1512)', () => {
       await waitTicks(6)
       expect(groups.every((g: { bodies: { done: boolean } }) => !g.bodies.done), 'distant courts idle during first second').toBe(true)
 
-      // Drive into approach range of court 0 during the first second -> builds immediately!
       const s0 = groups[0].site
+      const originalFov = mock.camera.fov
+      mock.camera.fov = 64
+      mock.camera.position.set(s0.x + 225, s0.y + 4, s0.z)
+      system.update(.4)
+      expect(groups[0].bodies.done, 'approach must leave work for the queue').toBe(false)
+      mock.camera.fov = originalFov
       mock.camera.position.set(s0.x + 120, s0.y + 4, s0.z)
       system.update(0.5)
       expect(groups[0].bodies.done, 'approached court built immediately').toBe(true)
@@ -302,21 +410,34 @@ describe('Mars Ares fauna (#1512)', () => {
       fauna2.dispose()
     }
 
-    // Approach during first second finishes immediately.
-    const approach = makeMockGame()
-    const fauna3 = createAresFauna({ data, game: approach.game, sampler, liquidHeightAt: () => sea })
-    try {
-      const site = fauna3.plan!.site
-      approach.camera.position.set(site.x + data.size * 0.45, 10, site.z + data.size * 0.45)
-      approach.game.worldInView = true
-      approach.game.landingSettled = false
-      fauna3.update(0.1)
-      expect(builtAnimalSkins(approach.scene)).toHaveLength(0)
-      approach.camera.position.set(site.x + 100, 10, site.z)
-      fauna3.update(0.2)
-      expect(builtAnimalSkins(approach.scene).length, 'Mars fauna finished immediately on approach').toBeGreaterThan(0)
-    } finally {
-      fauna3.dispose()
+    // Try a direct approach and one where the queue has time to finish.
+    for (const slow of [false, true]) {
+      const approach = makeMockGame()
+      const fauna3 = createAresFauna({ data, game: approach.game, sampler, liquidHeightAt: () => sea })
+      try {
+        const site = fauna3.plan!.site
+        approach.camera.position.set(site.x + data.size * 0.45, 10, site.z + data.size * 0.45)
+        approach.game.worldInView = true
+        approach.game.landingSettled = false
+        fauna3.update(0.1)
+        expect(builtAnimalSkins(approach.scene)).toHaveLength(0)
+        if (slow) {
+          const reach = resolvedQualityProfile() === 'mobile' ? 90 : 160
+          approach.camera.position.set(site.x + site.radius + 12 + reach * 1.5 + 30, 10, site.z)
+          approach.game.worldInView = false
+          for (const sys of approach.systems) await sys.warmCpuDuringBatch?.(async () => {})
+          expect(builtAnimalSkins(approach.scene)).toHaveLength(0)
+          approach.game.worldInView = true
+          fauna3.update(.15)
+          expect(builtAnimalSkins(approach.scene).length).toBe(0)
+          await expect.poll(() => builtAnimalSkins(approach.scene).length).toBeGreaterThan(0)
+        }
+        approach.camera.position.set(site.x + 100, 10, site.z)
+        fauna3.update(0.2)
+        expect(builtAnimalSkins(approach.scene).length, 'Mars fauna finished immediately on approach').toBeGreaterThan(0)
+      } finally {
+        fauna3.dispose()
+      }
     }
   }, 60_000)
 })

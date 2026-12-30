@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { Group, Mesh, Scene, type WebGPURenderer } from 'three/webgpu'
 import { CoveredPipelines } from '../../src/core/coveredPipelines'
 import { flashSwitches, readFlashSwitches } from '../../src/core/flashSwitches'
-import { Game } from '../../src/core/Game'
+import { Game, type System } from '../../src/core/Game'
 import { entryLateShaders, LATE_SHADERS } from '../../src/core/quality'
 import { unseenShaders } from '../../src/core/unseenShaders'
 
@@ -31,7 +31,7 @@ function entry() {
     if ((object as Mesh).isMesh && !built.has(object)) backend.createRenderPipeline({ scene, object, material: (object as Mesh).material } as never, null)
   })
   const game = Object.assign(Object.create(Game.prototype), {
-    scene, renderer: Object.assign(renderer, { render: draw }), camera: { position: { x: 0, z: 0 } }, systems: [], distantMeshes: new Map(), drawsHeld: true,
+    scene, renderer: Object.assign(renderer, { render: draw }), camera: { position: { x: 0, z: 0 } }, systems: [], distantMeshes: new Map(), distantGoing: 0, drawsHeld: true,
   })
   const batch = CoveredPipelines.forRenderer(renderer, scene)!
   batch.run(true, draw)
@@ -40,6 +40,47 @@ function entry() {
   const settle = () => new Promise(done => setTimeout(done))
   return { game, batch, built, ground, hidden, shown, settle, run: (turn: () => Promise<void>, far?: Mesh[]) => game.askLateShaders(batch, turn, far) as Promise<void> }
 }
+
+it('keeps unseen wildlife out of the first second, then asks one shader at a time in distance order (#1663)', async () => {
+  const e = entry()
+  const [far, court, scales, veins] = e.hidden
+  e.game.backend = 'webgpu'
+  const ready = vi.fn()
+  let metres = 50
+  const queueLateShaders: NonNullable<System['queueLateShaders']> = ask => {
+    ask([far], undefined, () => 150, true)
+    ask([court, scales, veins], ready, () => metres, true)
+  }
+  e.game.systems.push({ queueLateShaders })
+  let turns = 0
+  await e.run(async () => {
+    if (++turns === 4) {
+      e.built.get(e.ground)!()
+      await e.settle()
+    }
+  })
+  expect([...e.game.distantMeshes.keys()]).toEqual([far])
+  expect([...e.built.keys()]).toEqual([e.ground])
+  e.game.lateList.play()
+  e.game.nextDistantMesh(0)
+  metres = 0 // A changing lens must not open a second lane or interrupt the reveal.
+  e.game.nextDistantMesh(999)
+  e.game.lateList.pump()
+  expect([...e.built.keys()]).toEqual([e.ground])
+  expect(e.game.nextDistantMesh(1)).toBeUndefined()
+  e.game.lateList.pump()
+  const order = [e.ground]
+  for (const mesh of [court, scales, veins]) {
+    expect(ready).not.toHaveBeenCalled()
+    order.push(mesh)
+    expect([...e.built.keys()]).toEqual(order)
+    e.built.get(mesh)!()
+    await e.settle()
+  }
+  expect(ready).toHaveBeenCalledTimes(1)
+  expect(e.game.nextDistantMesh(16)).toBe(far)
+  await finish(e)
+})
 
 it('builds every late graph while the entry still waits for others, one a turn, and asks for no more shaders than the phone builds at a time (#1477)', async () => {
   const e = entry(), perTurn: number[] = [], before = unseenShaders.length

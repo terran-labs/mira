@@ -1,11 +1,13 @@
+import { FarGroup } from '../../../core/farGroup'
+import { buildResident, nearArrival } from '../residentBuild'
 import * as THREE from 'three/webgpu'
 import { positionWorld, uniform } from 'three/tsl'
-import { tropicWhaleLength } from '../../../../shared/faunaParams'
+import { faunaRange, tropicWhaleLength } from '../../../../shared/faunaParams'
 import { nearestImage, wrapCoord, wrapDistance } from '../../../../shared/wrap'
 import type { Game } from '../../../core/Game'
 import { drain, LateJob, orTakenBack, type SliceStep } from '../../../core/sliced'
 import { markStaticCurveTree } from '../../curve'
-import { worldPeople, type WorldPerson } from '../../people'
+import type { WorldPerson } from '../../people'
 import { seaSettled } from '../../seaLevel'
 import { dayNow } from '../../sky/dayCycle'
 import type { TerrainData } from '../../terrain/generate'
@@ -181,26 +183,14 @@ export class GreatWhales {
     for (const a of this.family) { a.root.visible = false; a.batch.sync() }
   }
 
-  private nearSite(eye: { x: number; z: number }, range: number, margin = 0): boolean {
-    const site = this.site
-    if (!site || !(range > 0)) return false
-    const limit = 360 * range + WHALE_REACH * site.scale + margin
-    if (wrapDistance(site.x, site.z, eye.x, eye.z, this.data.size) < limit) return true
-    const driver = worldPeople()[0]
-    if (driver && wrapDistance(site.x, site.z, driver.x, driver.z, this.data.size) < limit) return true
-    for (const { p } of (this.game as Partial<Game> | undefined)?.pendingResumes?.() ?? []) {
-      if (wrapDistance(site.x, site.z, p[0], p[2], this.data.size) < limit) return true
-    }
-    return false
-  }
-
-  update(water: SwimSea, t: number, dt: number, eye: THREE.Vector3, range: number, vehicles: readonly WorldPerson[]) {
+  update(water: SwimSea, t: number, dt: number, eye: THREE.Vector3, range: number, vehicles: readonly WorldPerson[], canDraw = true) {
     this.settle(water)
     const game = this.game as Partial<Game> | undefined
     if (!this.bodies.done && game?.worldInView) {
-      if (this.nearSite(eye, range, 60)) this.bodies.now()
-      else if (game.landingSettled !== false) {
-        void this.bodies.queued(2, () => Boolean(game.worldInView) && game.landingSettled !== false)
+      const home = this.site
+      if (home && range > 0) {
+        buildResident(this.bodies, game, p => wrapDistance(home.x, home.z, p.x, p.z, this.data.size),
+          eye, 360 * range + WHALE_REACH * home.scale, { canDraw })
       }
     }
     if (!this.bodies.done) return
@@ -234,7 +224,7 @@ export class GreatWhales {
       const detail = THREE.MathUtils.lerp(distance, Math.min(distance, head.distanceTo(eye)), watch.lift)
       const lift = Math.max(0, WHALE_REACH * scale - HORIZON_ROOM)
       pos.y += lift
-      root.visible = watch.clear && distance < 360 * range
+      root.visible = canDraw && watch.clear && distance < 360 * range
       if (root.visible) {
         this.skins[watch.index].water.song.value = this.song?.singer === watch.index ? glow : 0
         runoff.value = watch.runoff
@@ -375,15 +365,22 @@ export function* greatWhales(stage: SeaStage, plan: TropicSeaPlan): Generator<Sl
   const eye = new THREE.Vector3()
   quietSea()
   setActiveTropicWhales(family)
+  const away = (p: { x: number; z: number }) => family.site
+    ? wrapDistance(family.site.x, family.site.z, p.x, p.z, stage.data.size) : Infinity
+  const sight = () => 360 * faunaRange.value + WHALE_REACH * (family.site?.scale ?? 0)
+  const meshes = () => family.warmMeshes(stage.game.camera)
+  const far = new FarGroup('Great whales', meshes, away, p => away(p) < sight(), 'there', undefined,
+    { inSight: () => nearArrival(stage.game, away, sight()), sight })
   return {
     update({ t, dt, view, vehicles }, current) {
-      family.update(current.sea, t, dt, eye.set(view.x, view.y, view.z), view.reach, vehicles)
+      eye.set(view.x, view.y, view.z)
+      family.update(current.sea, t, dt, eye, view.reach, vehicles, far.mayDraw(eye))
     },
     visit: visit => family.wildlife(visit),
     whereabouts: (animal, t, current) => family.whereabouts(animal, t, current.sea),
-    meshes: () => family.warmMeshes(stage.game.camera),
-    later: [family.bodies],
+    meshes,
+    later: [{ job: family.bodies, far }],
     hide: () => family.hide(),
-    dispose: () => family.dispose(),
+    dispose() { far.dispose(); family.dispose() },
   }
 }

@@ -1,3 +1,4 @@
+import { FarGroup } from '../../../core/farGroup'
 /**
  * Ares residents (issue #863): the Rust tumblers and Dust skimmers, drawn.
  *
@@ -13,6 +14,7 @@
  * peer out. A skimmer may fly a short arc beside a passing car, following
  * the dust trail the room agreed on.
  */
+import { buildResident, nearArrival } from '../residentBuild'
 import * as THREE from 'three/webgpu'
 import { drain, LateJob, type SliceStep } from '../../../core/sliced'
 import { Arrival } from '../arrival'
@@ -269,18 +271,13 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
   }
   const range = mobile ? 90 : 160, near = mobile ? 5 : 8, mid = mobile ? 16 : 26
   const reachOut = site.radius + 12
-  const nearSite = (margin = 0): boolean => {
-    const limit = reachOut + range * 1.5 * faunaRange.value + margin
-    const eye = camera.position
-    if (dist2W(eye.x, eye.z, site.x, site.z) < limit * limit) return true
-    const driver = worldPeople()[0]
-    if (driver && dist2W(driver.x, driver.z, site.x, site.z) < limit * limit) return true
-    for (const { p } of game.pendingResumes?.() ?? []) {
-      if (dist2W(p[0], p[2], site.x, site.z) < limit * limit) return true
-    }
-    return false
-  }
+  const away = (p: { x: number; z: number }) => Math.sqrt(dist2W(p.x, p.z, site.x, site.z))
+  const sight = () => reachOut + range * 1.5 * faunaRange.value
+  const nearSite = () => nearArrival(game, away, sight())
+  const far = new FarGroup('Mars wildlife', warmMeshes, away, eye => away(eye) < sight(), 'there', undefined,
+    { inSight: nearSite, sight })
   const warmUp = {
+    farGroups: () => [far],
     precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes,
     async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>) {
       const placed = camera.position.x !== 0 || camera.position.z !== 0 || worldPeople().length > 0 || [...game.pendingResumes?.() ?? []].length > 0
@@ -360,18 +357,17 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
 
   function update(seconds: number) {
     if (disposed || !Number.isFinite(seconds)) return
+    const eye = camera.position
+    if (!Number.isFinite(eye.x + eye.y + eye.z)) return
+    const reach = faunaRange.value
+    const canDraw = reach > 0 && (ready || game.worldInView) && far.mayDraw(eye)
     if (!ready) {
       last = seconds
       if (game.worldInView) {
-        if (nearSite(60)) bodies.now()
-        else if (game.landingSettled !== false) {
-          void bodies.queued(2, () => !disposed && game.worldInView && game.landingSettled !== false)
-        }
+        buildResident(bodies, game, away, eye, sight(), { canDraw })
       }
       if (!ready) return
     }
-    const eye = camera.position
-    if (!Number.isFinite(eye.x + eye.y + eye.z)) return
     if (shieldWarmPending) {
       shieldWarmPending = false
       for (const pooled of shieldPool) pooled.resetForPool()
@@ -389,8 +385,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
     const dt = frozen ? 0 : rawDt
     const simTime = frozen ? last : seconds
     if (!frozen) last = seconds
-    const reach = faunaRange.value
-    const inReach = reach > 0 && dist2W(eye.x, eye.z, site.x, site.z) < (reachOut + range * 1.5 * reach) ** 2
+    const inReach = canDraw && dist2W(eye.x, eye.z, site.x, site.z) < sight() ** 2
     top.visible = inReach
     if (!inReach) {
       if (!frozen) shown = NaN
@@ -610,6 +605,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
     unregisterWildlife()
     unhear()
     top.removeFromParent()
+    far.dispose()
     if (warming) game.remove(warmUp)
     batch.dispose()
     seen.clear()

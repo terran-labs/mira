@@ -1,3 +1,4 @@
+import { buildResident, nearArrival } from '../../residentBuild'
 import * as T from 'three/webgpu'
 import { attribute, uniform } from 'three/tsl'
 import { faunaDetail, faunaRange } from '../../../../../shared/faunaParams'
@@ -301,6 +302,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     const slide=ridden(site)
     const games=schedule(site.seed,site,size,slide?.harvest,plan.shared,clock)
     const crew=slide ? surfCrew(site,slide,games,ground,size,height,paddles.harvest) : undefined
+    const animalReach = (range: number) => (mobile ? 48 : 78) * range + (crew ? 70 : 24)
     const animals=games.pack.map((self,i)=>{
       const root=joint(top,'Desert lizard '+i)
       const rig=basilisk(root,site.slot===boards)
@@ -389,7 +391,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       reaches[1]=16*range
       const zoom=lodViewFactor(game.camera.fov)
       const reach=(mobile ? 48 : 78)*range
-      const shown=range>0 && (arriving || d<reach+(crew ? 70 : 24))
+      const shown=range>0 && (arriving || d<animalReach(range))
       arena.group.visible=arriving || d*zoom<courtReach()
       arena.group.position.set(offsetX,0,offsetZ)
       arena.view(d*zoom,arrival.value)
@@ -609,7 +611,9 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       if (arena) retire(arena.group)
       for (const fn of own.splice(0)) fn()
     }
-    return {site,slide,animals,batch,bodies,worn,games,crew,get arena(){return arena},update,locate,leave}
+    const distance = (p: { x: number; z: number }) => wrapDistance(site.x, site.z, p.x, p.z, size)
+    const sight = (fov: number) => Math.max(courtReach() / lodViewFactor(fov), animalReach(faunaRange.value))
+    return {site,slide,animals,batch,bodies,worn,games,crew,distance,sight,get arena(){return arena},update,locate,leave}
   }
   // The car and eye may still be at the pad when the cover asks for
   // bodies. A solo fallback may even finish placing the car after warmup.
@@ -685,23 +689,15 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     }
     yield* guards.warm()
   }
-  function nearby({site}:typeof groups[number]) {
-    const local=worldPeople()[0] ?? ctx.data.layout.spawns[0]
-    const eye=game.camera.position
-    if (wrapDistance(site.x,site.z,eye.x,eye.z,size)<200 ||
-      (local && wrapDistance(site.x,site.z,local.x,local.z,size)<200)) return true
-    for (const { p } of game.pendingResumes?.() ?? []) {
-      if (wrapDistance(site.x,site.z,p[0],p[2],size)<200) return true
-    }
-    return false
+  type Court = typeof groups[number]
+  function nearby(g: Court) {
+    return nearArrival(game, g.distance, g.sight, ctx.data.layout.spawns[0])
   }
   // A reload can place the car after the survey. Decide at the covered
   // draw, using the same two positions as the CPU preparation below.
   function coverArrival() {
     if (compiled || cancelWarm) return compiled
-    const car=worldPeople()[0] ?? ctx.data.layout.spawns[0]
-    const resumeClose=[...game.pendingResumes?.() ?? []].some(({p})=>paddles.untilClose({x:p[0],z:p[2]})<=0)
-    if (arriving || groups.some(nearby) || paddles.untilClose(game.camera.position)<=0 || (car && paddles.untilClose(car)<=0) || resumeClose) {
+    if (arriving || groups.some(nearby) || nearArrival(game,paddles.untilClose,0,ctx.data.layout.spawns[0])) {
       compiled=true
       arrival.value=1
       reveal()
@@ -717,10 +713,9 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     if (disposed || compiled || cancelWarm) return
     cancelWarm=request([...meshes()],()=>{ compiled=true },eye=>{
       let left=paddles.untilClose(eye)
-      const reach=courtReach()/lodViewFactor(game.camera.fov)
-      for (const {site} of groups) left=Math.min(left,wrapDistance(eye.x,eye.z,site.x,site.z,size)-reach)
+      for (const g of groups) left=Math.min(left,g.distance(eye)-g.sight(game.camera.fov))
       return Math.max(0,left)
-    })
+    },true)
   }
   const cover={
     precompileMeshes:warm,precompileQualityMeshes:warm,queueLateShaders,dispose(){},
@@ -846,14 +841,9 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     if (playing) {
       const canDefer = () => !disposed && game.worldInView && game.landingSettled !== false && !game.isPreEntry?.()
       if (coming && !coming.done && game.landingSettled !== false) void coming.queued(2, canDefer)
-      const approach = courtReach() / lodViewFactor(game.camera.fov) + 60
-      const eye = game.camera.position, driver = worldPeople()[0]
       for (const g of groups) {
-        if (g.bodies.done) continue
-        const close = wrapDistance(g.site.x, g.site.z, eye.x, eye.z, size) < approach ||
-          (driver && wrapDistance(g.site.x, g.site.z, driver.x, driver.z, size) < approach)
-        if (close) g.bodies.now()
-        else if (game.landingSettled !== false) void g.bodies.queued(2, canDefer)
+        if (!g.bodies.done) buildResident(g.bodies, game, g.distance, game.camera.position, g.sight(game.camera.fov),
+          { allowed: () => !disposed && !game.isPreEntry?.(), vertical: game.camera.position.y - g.site.y })
       }
     }
     if (!compiled) {
@@ -863,7 +853,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     guards.finishWarm()
     if (arrival.value<1) {
       if (!top.visible) {
-        if (!playing || dt<=0 || groups.some(g=>!g.bodies.done)) return
+        if (!playing || dt<=0 || !groups.some(g=>g.bodies.done)) return
         // A fast driver can beat a busy queue. Never create a rock
         // through their chassis, even if the last shader just finished.
         const car=worldPeople()[0]

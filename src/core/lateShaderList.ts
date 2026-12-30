@@ -23,7 +23,7 @@ export interface LatePart {
 const TARGET_WAIT_MS = 2000, TARGET_LOOK_MS = 500
 export type LateKind = 'vehicles' | 'gear' | 'far'
 /** Metres a driver still has before this far thing is needed, asked when a place comes free. Infinity: nobody can get to it. */
-export type Reach = () => number
+export type Reach = (() => number) & { afterLanding?: boolean }
 interface Waiting {
   part: LatePart; kind: LateKind; asked(inPlay: boolean): void; reach?: Reach; done(): void
   /** Since when its turn has come and what it is drawn into was missing, and when that was last seen. */
@@ -143,6 +143,9 @@ export class LateShaderList {
     const within = covered ? Infinity : this.elsewhere.within()
     let best = -1, turn = Infinity
     this.line.forEach((item, i) => {
+      // Out-of-sight wildlife waits through the cover and the quiet first second,
+      // even if a wider lens brings its distance to zero during the dive.
+      if (item.reach?.afterLanding && (covered || within < Infinity)) return
       const finger = press(item)
       if (beside && finger < 0) return
       if (within < Infinity && finger < 0 && !(item.kind === 'vehicles' ? vehicleAwaited(item.part.material) : (item.reach?.() ?? Infinity) <= within)) return
