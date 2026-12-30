@@ -383,9 +383,9 @@ export function snowDeformFragmentNode(
           // A padded sole compacts more than it digs. Recover the narrow hollow's
           // sky occlusion from the existing taps even when the sun is below the rim.
           // A rolling rut is deeper for the same compression and keeps its sun shading.
-          const pad = smoothstep(.025, .12, c.z.sub(c.x.mul(1.48)))
-          const hollow = smoothstep(.001, .017, hC.sub(heightOf(c)))
-          const occlusion = pad.mul(hollow).mul(falloff).mul(.88)
+          const pad = smoothstep(.025, .12, float(c.z.sub(c.x.mul(1.48))))
+          const hollow = smoothstep(.001, .017, float(hC.sub(heightOf(c))))
+          const occlusion = pad.mul(hollow).mul(float(falloff)).mul(.88)
           res.assign(vec3(sx, sz, sh.mul(float(1).sub(occlusion))))
         })
       })
