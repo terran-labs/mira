@@ -16,8 +16,8 @@ export function hearthHarp(work: HarpWork, across: number, behind: number,
 
   const candidates: readonly { side: -1 | 1; u: number; v: number; angle: number; rimProfiles: readonly [number, number][] }[] = [
     // Primary jam-session stage: camp-left beside the drum (-1.82, -2.02), blades facing the drummer and hearth.
-    // Second rim profile tapers inward past the entrance lantern to stay clear of outer cave-approach lamps on tight seeds.
-    { side: -1, u: -6.50, v: -.75, angle: baseYaw + Math.PI / 2 + .42, rimProfiles: [[9.56, 9.56], [9.56, 8.85]] },
+    // Primary rim profile tapers cleanly inward past the entrance lantern so outer cave-approach lamps stay clear on every seed.
+    { side: -1, u: -6.50, v: -.75, angle: baseYaw + Math.PI / 2 + .42, rimProfiles: [[9.56, 8.80], [9.56, 9.56]] },
     // Fallback right-side bay if terrain slopes steeply or outer approach lamps crowd the left rim.
     { side: 1, u: 7.15, v: 1.34, angle: baseYaw - Math.PI / 2 + .42, rimProfiles: [[9.56, 9.56]] },
   ]
