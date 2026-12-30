@@ -50,12 +50,21 @@ export const CAUSTIC_VISIBILITY_REACH = 180
 export const CAUSTIC_FRUSTUM_BASE_PAD_RAD = (8 * Math.PI) / 180
 /** Additional angular padding cap (radians, +12 degrees) added dynamically during fast camera turns. */
 export const CAUSTIC_FRUSTUM_TURN_PAD_MAX_RAD = (12 * Math.PI) / 180
+/** Seconds to keep CausticMap.draw alive after sunlit water leaves the padded frustum (#1646). */
+export const CAUSTIC_VISIBILITY_HOLD_S = 2.0
+/** World-fixed coarse wet/dry cell size in metres (evaluated lazily at 2 m sub-sampling). */
+export const CAUSTIC_GRID_CELL = 16
+/** Sub-samples per axis inside each coarse cell (8 x 8 = 2 m spacing, guaranteed hit for strips >= 4 m). */
+const GRID_SUBSAMPLES = 8
 /** Vertical padding (metres) around elevated water surfaces and caustic bed depths. */
 const SURFACE_PAD = 4
 /** Shoreline elevation tolerance (metres) above sea level when scanning terrain for coastal shallows. */
 const SHORE_MARGIN = 0.5
 /** Half-angle clamp (radians, ~86.4 degrees) keeping frustum tangents finite. */
 const MAX_HALF_ANGLE = Math.PI * 0.48
+/** Grid half-extent in cells when terrain does not wrap (covers [-1024, +1024] m). */
+const NON_WRAP_COLS = 128
+const NON_WRAP_HALF = NON_WRAP_COLS >> 1
 
 export interface CausticVisibilityCavern {
   centreX: number
@@ -65,6 +74,92 @@ export interface CausticVisibilityCavern {
   exitY?: number
   submerged?: boolean
   coastalGrotto?: boolean
+}
+
+/**
+ * World-fixed coarse wet/dry cell cache (#1646). Each cell (~16 m) is evaluated lazily once at
+ * 2 m sub-sampling so narrow creeks, coastal coves, and Mire's shallow lane (~5.55 m) cannot fall
+ * between camera-relative sample points, while steady dry-land frames pay one byte read per cell.
+ */
+export class WetBedGrid {
+  private cols = 0
+  private cellSize = CAUSTIC_GRID_CELL
+  private wraps = false
+  private sea = NaN
+  private version = -1
+  private hasInland = false
+  private state = new Uint8Array(0)
+  private topY = new Float32Array(0)
+  private botY = new Float32Array(0)
+  /** Number of cold cell evaluations performed since last clear (for tests and telemetry). */
+  evals = 0
+
+  /** Sync grid dimensions and invalidate when world wrap, sea level, inland flag, or terrain version changes. */
+  sync(wrapSize: number, sea: number, version: number, hasInland = false): void {
+    const wraps = wrapSize > 0 && Number.isFinite(wrapSize)
+    const cols = wraps ? Math.max(1, Math.round(wrapSize / CAUSTIC_GRID_CELL)) : NON_WRAP_COLS
+    const cellSize = wraps ? wrapSize / cols : CAUSTIC_GRID_CELL
+    const seaChanged = (Number.isFinite(sea) !== Number.isFinite(this.sea))
+      || (Number.isFinite(sea) && Math.abs(sea - this.sea) > 1e-4)
+    if (cols !== this.cols || wraps !== this.wraps) {
+      this.cols = cols
+      this.wraps = wraps
+      this.cellSize = cellSize
+      this.state = new Uint8Array(cols * cols)
+      this.topY = new Float32Array(cols * cols)
+      this.botY = new Float32Array(cols * cols)
+      this.sea = sea
+      this.version = version
+      this.hasInland = hasInland
+      this.evals = 0
+      return
+    }
+    if (seaChanged || version !== this.version || hasInland !== this.hasInland) {
+      this.cellSize = cellSize
+      this.sea = sea
+      this.version = version
+      this.hasInland = hasInland
+      this.state.fill(0)
+      this.evals = 0
+    }
+  }
+
+  /** Clear cached cell states (called on world reset and Build Mode terrain reshapes). */
+  clear(): void {
+    if (this.state.length > 0) this.state.fill(0)
+    this.evals = 0
+  }
+
+  get spacing(): number { return this.cellSize > 0 ? this.cellSize : CAUSTIC_GRID_CELL }
+
+  /** Flat slot index for world cell (ix, iz), or -1 if outside the non-wrapping cache window. */
+  slot(ix: number, iz: number): number {
+    const cols = this.cols
+    if (cols <= 0) return -1
+    if (this.wraps) {
+      const wx = ((ix % cols) + cols) % cols
+      const wz = ((iz % cols) + cols) % cols
+      return wz * cols + wx
+    }
+    const ox = ix + NON_WRAP_HALF
+    const oz = iz + NON_WRAP_HALF
+    if (ox < 0 || ox >= cols || oz < 0 || oz >= cols) return -1
+    return oz * cols + ox
+  }
+
+  peekState(slot: number): number { return this.state[slot] }
+  peekTopY(slot: number): number { return this.topY[slot] }
+  peekBotY(slot: number): number { return this.botY[slot] }
+
+  storeDry(slot: number): void {
+    this.state[slot] = 1
+  }
+
+  storeWet(slot: number, minSurf: number, maxSurf: number): void {
+    this.state[slot] = 2
+    this.topY[slot] = maxSurf
+    this.botY[slot] = minSurf - CAUSTIC_FADE_TO - SURFACE_PAD
+  }
 }
 
 export interface CausticBedVisibilityInput {
@@ -91,19 +186,51 @@ export interface CausticBedVisibilityInput {
   riverSegs: readonly Readonly<CausticRiverSegmentMask>[]
   /** Optional terrain height query to distinguish open sea from waterless inland terrain. */
   heightAt?: (x: number, z: number) => number
+  /** Optional elevated inland water surface query (> CAUSTIC_NO_LEVEL where wet, else CAUSTIC_NO_LEVEL). */
+  inlandWaterAt?: (x: number, z: number) => number
+  /** Upper bound on elevated inland water surface height in this world (CAUSTIC_NO_LEVEL when none). */
+  maxInlandSurface?: number
+  /** Optional persistent world-fixed wet/dry grid cache (synced by caller). */
+  wetGrid?: WetBedGrid
   /** Optional caverns list so submerged sea caves and coastal tide-grottos keep the map live. */
   caverns?: readonly CausticVisibilityCavern[]
   /** World tile wrap size in metres (0 when non-wrapping). */
   wrapSize?: number
 }
 
-// Reusable scratch buffers for zero-allocation per-frame visibility checks.
+// Reusable module-level scratch buffers for zero-allocation, zero-closure per-frame visibility checks.
 const PLANE_NX = new Float64Array(5)
 const PLANE_NY = new Float64Array(5)
 const PLANE_NZ = new Float64Array(5)
+const RAY_BOUNDS = { minY: 1, maxY: -1, minX: 0, maxX: 0, minZ: 0, maxZ: 0 }
+const CELL_EVAL = { wet: false, minSurf: Infinity, maxSurf: -Infinity }
 
 function evalRayY(fy: number, ry: number, uy: number, u: number, v: number): number {
   return (fy + u * ry + v * uy) / Math.hypot(1, u, v)
+}
+
+function updateRayY(y: number): void {
+  if (y < RAY_BOUNDS.minY) RAY_BOUNDS.minY = y
+  if (y > RAY_BOUNDS.maxY) RAY_BOUNDS.maxY = y
+}
+
+function updateFrustumRayXZ(
+  camX: number, camZ: number, reach: number,
+  fx: number, fy: number, fz: number,
+  rx: number, ry: number, rz: number,
+  ux: number, uy: number, uz: number,
+  u: number, v: number,
+): void {
+  const dx = fx + u * rx + v * ux
+  const dy = fy + u * ry + v * uy
+  const dz = fz + u * rz + v * uz
+  const invLen = reach / (Math.hypot(dx, dy, dz) || 1)
+  const px = camX + dx * invLen
+  const pz = camZ + dz * invLen
+  if (px < RAY_BOUNDS.minX) RAY_BOUNDS.minX = px
+  if (px > RAY_BOUNDS.maxX) RAY_BOUNDS.maxX = px
+  if (pz < RAY_BOUNDS.minZ) RAY_BOUNDS.minZ = pz
+  if (pz > RAY_BOUNDS.maxZ) RAY_BOUNDS.maxZ = pz
 }
 
 function aabbInPaddedFrustum(
@@ -130,39 +257,51 @@ function aabbInPaddedFrustum(
   return true
 }
 
-function verticalSegmentInPaddedFrustum(
-  x: number, z: number, y0: number, y1: number,
-  camX: number, camY: number, camZ: number,
-  reachSq: number, wide: boolean,
-): boolean {
-  const dx = x - camX, dz = z - camZ
-  const cy = camY < y0 ? y0 : camY > y1 ? y1 : camY
-  const dy = cy - camY
-  if (dx * dx + dy * dy + dz * dz > reachSq) return false
-  if (wide) return true
-  let lo = y0, hi = y1
+function cardinalInFrustum(dx: number, dz: number): boolean {
   for (let i = 0; i < 5; i++) {
-    const nx = PLANE_NX[i], ny = PLANE_NY[i], nz = PLANE_NZ[i]
-    const a = dx * nx + dz * nz - camY * ny
-    if (Math.abs(ny) < 1e-9) {
-      if (a > 0) return false
-    } else if (ny > 0) {
-      const lim = -a / ny
-      if (lim < hi) hi = lim
-    } else {
-      const lim = -a / ny
-      if (lim > lo) lo = lim
-    }
-    if (lo > hi) return false
+    if (dx * PLANE_NX[i] + dz * PLANE_NZ[i] > 0) return false
   }
   return true
 }
 
+function evaluateCoarseCell(
+  x0: number, z0: number, cellSize: number,
+  hasSea: boolean, sl: number, wetCut: number,
+  heightAt: ((x: number, z: number) => number) | undefined,
+  inlandWaterAt: ((x: number, z: number) => number) | undefined,
+): void {
+  CELL_EVAL.wet = false
+  CELL_EVAL.minSurf = Infinity
+  CELL_EVAL.maxSurf = -Infinity
+  const step = cellSize / GRID_SUBSAMPLES
+  const half = step * 0.5
+  for (let j = 0; j < GRID_SUBSAMPLES; j++) {
+    const sz = z0 + half + j * step
+    for (let i = 0; i < GRID_SUBSAMPLES; i++) {
+      const sx = x0 + half + i * step
+      if (hasSea && heightAt && heightAt(sx, sz) < wetCut) {
+        CELL_EVAL.wet = true
+        if (sl < CELL_EVAL.minSurf) CELL_EVAL.minSurf = sl
+        if (sl > CELL_EVAL.maxSurf) CELL_EVAL.maxSurf = sl
+        if (!inlandWaterAt) return
+      }
+      if (inlandWaterAt) {
+        const ly = inlandWaterAt(sx, sz)
+        if (ly > CAUSTIC_NO_LEVEL * 0.5) {
+          CELL_EVAL.wet = true
+          if (ly < CELL_EVAL.minSurf) CELL_EVAL.minSurf = ly
+          if (ly > CELL_EVAL.maxSurf) CELL_EVAL.maxSurf = ly
+        }
+      }
+    }
+  }
+}
+
 /**
  * Generous visibility check for whether any sunlit underwater bed can appear in (or turn into)
- * the current frame (#1646). Returns true conservatively whenever the camera is underwater or
- * when any active sea bed, elevated lake/pool/cave-pool, river reach, or sea cavern intersects
- * the generously padded camera frustum within CAUSTIC_VISIBILITY_REACH.
+ * the current frame (#1646). Uses a world-fixed coarse wet/dry grid lazily evaluated at 2 m
+ * sub-sampling so narrow creeks and Mire's shallow lane never slip between samples, with zero
+ * per-frame allocations or closures.
  */
 export function causticBedVisible(input: CausticBedVisibilityInput): boolean {
   if (input.underwater) return true
@@ -170,7 +309,8 @@ export function causticBedVisible(input: CausticBedVisibilityInput): boolean {
   const hasSea = input.bedSeaLevel > CAUSTIC_NO_LEVEL * 0.5
   const hasDisc = input.disc !== null && input.disc.radiusSq > 0
   const hasRivers = input.riverSegs.length > 0
-  if (!hasSea && !hasDisc && !hasRivers) return false
+  const hasInlandGrid = input.inlandWaterAt !== undefined
+  if (!hasSea && !hasDisc && !hasRivers && !hasInlandGrid) return false
 
   const { camX, camY, camZ, rx, ry, rz, ux, uy, uz, fx, fy, fz } = input
   const fovDeg = Number.isFinite(input.fovDeg) && input.fovDeg > 1 ? input.fovDeg : 60
@@ -197,51 +337,47 @@ export function causticBedVisible(input: CausticBedVisibilityInput): boolean {
   PLANE_NX[3] = ux * cosV - fx * sinV; PLANE_NY[3] = uy * cosV - fy * sinV; PLANE_NZ[3] = uz * cosV - fz * sinV
   PLANE_NX[4] = -ux * cosV - fx * sinV; PLANE_NY[4] = -uy * cosV - fy * sinV; PLANE_NZ[4] = -uz * cosV - fz * sinV
 
-  // Exact minimum and maximum Y slope of unit rays inside the padded frustum.
-  let minRayY = 1, maxRayY = -1
+  // Exact minimum and maximum Y slope of unit rays inside the padded frustum (zero closures).
+  RAY_BOUNDS.minY = 1
+  RAY_BOUNDS.maxY = -1
   let nadirInside = false
   if (wide) {
-    minRayY = -1; maxRayY = 1; nadirInside = true
+    RAY_BOUNDS.minY = -1; RAY_BOUNDS.maxY = 1; nadirInside = true
   } else {
-    const pushY = (val: number) => {
-      if (val < minRayY) minRayY = val
-      if (val > maxRayY) maxRayY = val
-    }
     if (fy < 0 && Math.abs(ry) <= -fy * tanH && Math.abs(uy) <= -fy * tanV) {
-      minRayY = -1; nadirInside = true
+      RAY_BOUNDS.minY = -1; nadirInside = true
     }
     if (fy > 0 && Math.abs(ry) <= fy * tanH && Math.abs(uy) <= fy * tanV) {
-      maxRayY = 1
+      RAY_BOUNDS.maxY = 1
     }
-    pushY(evalRayY(fy, ry, uy, -tanH, -tanV))
-    pushY(evalRayY(fy, ry, uy, tanH, -tanV))
-    pushY(evalRayY(fy, ry, uy, -tanH, tanV))
-    pushY(evalRayY(fy, ry, uy, tanH, tanV))
-    // Edge extrema along top/bottom (v = +/-tanV) and left/right (u = +/-tanH).
+    updateRayY(evalRayY(fy, ry, uy, -tanH, -tanV))
+    updateRayY(evalRayY(fy, ry, uy, tanH, -tanV))
+    updateRayY(evalRayY(fy, ry, uy, -tanH, tanV))
+    updateRayY(evalRayY(fy, ry, uy, tanH, tanV))
     for (let s = -1; s <= 1; s += 2) {
       const v = s * tanV
       const aV = fy + v * uy, cV = 1 + v * v
-      pushY(evalRayY(fy, ry, uy, 0, v))
+      updateRayY(evalRayY(fy, ry, uy, 0, v))
       if (Math.abs(aV) > 1e-8) {
         const uOpt = Math.max(-tanH, Math.min(tanH, (ry * cV) / aV))
-        pushY(evalRayY(fy, ry, uy, uOpt, v))
+        updateRayY(evalRayY(fy, ry, uy, uOpt, v))
       }
       const u = s * tanH
       const aU = fy + u * ry, cU = 1 + u * u
-      pushY(evalRayY(fy, ry, uy, u, 0))
+      updateRayY(evalRayY(fy, ry, uy, u, 0))
       if (Math.abs(aU) > 1e-8) {
         const vOpt = Math.max(-tanV, Math.min(tanV, (uy * cU) / aU))
-        pushY(evalRayY(fy, ry, uy, u, vOpt))
+        updateRayY(evalRayY(fy, ry, uy, u, vOpt))
       }
     }
   }
 
   const reach = CAUSTIC_VISIBILITY_REACH
   const reachSq = reach * reach
-  const minFrustumY = camY + (minRayY < 0 ? minRayY * reach : 0)
-  const maxFrustumY = camY + (maxRayY > 0 ? maxRayY * reach : 0)
+  const minFrustumY = camY + (RAY_BOUNDS.minY < 0 ? RAY_BOUNDS.minY * reach : 0)
+  const maxFrustumY = camY + (RAY_BOUNDS.maxY > 0 ? RAY_BOUNDS.maxY * reach : 0)
 
-  // 1. Elevated lake, tarn, pond, pool, river-source pool, or elevated cave spring pool.
+  // 1. Active elevated lake, tarn, pond, pool, river-source pool, or elevated cave spring pool.
   if (hasDisc) {
     const d = input.disc!
     const r = Math.sqrt(d.radiusSq) + 2
@@ -253,7 +389,7 @@ export function causticBedVisible(input: CausticBedVisibilityInput): boolean {
     )) return true
   }
 
-  // 2. Local elevated river / stream capsule segments.
+  // 2. Active local elevated river / stream capsule segments.
   for (let i = 0; i < input.riverSegs.length; i++) {
     const s = input.riverSegs[i]
     if (!(s.hwSq > 0)) continue
@@ -268,100 +404,123 @@ export function causticBedVisible(input: CausticBedVisibilityInput): boolean {
     )) return true
   }
 
-  // 3. Sea water (open ocean, shorelines, bays, and submerged/coastal sea caves).
-  if (!hasSea) return false
-  const sl = input.bedSeaLevel
-  const seaTop = sl + (camY > sl ? Math.min(2.0, Math.max(0.25, (camY - sl) * 0.5)) : 2.0)
-  const seaBot = sl - CAUSTIC_FADE_TO - SURFACE_PAD
-  if (minFrustumY > seaTop || maxFrustumY < seaBot) return false
+  if (!hasSea && !hasInlandGrid) return false
+
+  const sl = hasSea ? input.bedSeaLevel : CAUSTIC_NO_LEVEL
+  const seaTop = hasSea ? sl + (camY > sl ? Math.min(2.0, Math.max(0.25, (camY - sl) * 0.5)) : 2.0) : CAUSTIC_NO_LEVEL
+  const seaBot = hasSea ? sl - CAUSTIC_FADE_TO - SURFACE_PAD : CAUSTIC_NO_LEVEL
+  const maxInland = hasInlandGrid && input.maxInlandSurface !== undefined && input.maxInlandSurface > CAUSTIC_NO_LEVEL * 0.5
+    ? input.maxInlandSurface + SURFACE_PAD
+    : CAUSTIC_NO_LEVEL
+  const upperSlabY = hasInlandGrid ? Math.max(seaTop, maxInland) : seaTop
+  const lowerSlabY = hasSea ? seaBot : (hasInlandGrid ? -1e4 : seaBot)
+
+  // Fast sky-only / high-altitude rejection before touching any grid cell.
+  if (minFrustumY > upperSlabY || maxFrustumY < lowerSlabY) return false
 
   // 3a. Sea caves and coastal tide-grottos whose carved floor drops under sea level beneath a dry roof.
-  const caverns = input.caverns
-  if (caverns && caverns.length > 0) {
-    const wrap = input.wrapSize && input.wrapSize > 0 ? input.wrapSize : 0
-    for (let i = 0; i < caverns.length; i++) {
-      const c = caverns[i]
-      if (!c.submerged && !c.coastalGrotto && !(c.y < sl) && !(c.exitY !== undefined && c.exitY < sl)) continue
-      const wx = wrap > 0 ? nearestImage(c.centreX, camX, wrap) : c.centreX
-      const wz = wrap > 0 ? nearestImage(c.centreZ, camZ, wrap) : c.centreZ
-      const cr = Math.max(4, c.clearRadius) + 4
-      if (aabbInPaddedFrustum(
-        wx - cr, seaBot, wz - cr,
-        wx + cr, seaTop, wz + cr,
-        camX, camY, camZ, minFrustumY, maxFrustumY, reachSq, wide,
-      )) return true
+  if (hasSea && minFrustumY <= seaTop && maxFrustumY >= seaBot) {
+    const caverns = input.caverns
+    if (caverns && caverns.length > 0) {
+      const wrap = input.wrapSize && input.wrapSize > 0 ? input.wrapSize : 0
+      for (let i = 0; i < caverns.length; i++) {
+        const c = caverns[i]
+        if (!c.submerged && !c.coastalGrotto && !(c.y < sl) && !(c.exitY !== undefined && c.exitY < sl)) continue
+        const wx = wrap > 0 ? nearestImage(c.centreX, camX, wrap) : c.centreX
+        const wz = wrap > 0 ? nearestImage(c.centreZ, camZ, wrap) : c.centreZ
+        const cr = Math.max(4, c.clearRadius) + 4
+        if (aabbInPaddedFrustum(
+          wx - cr, seaBot, wz - cr,
+          wx + cr, seaTop, wz + cr,
+          camX, camY, camZ, minFrustumY, maxFrustumY, reachSq, wide,
+        )) return true
+      }
     }
-  }
-
-  // 3b. Horizontal radial bounds where the padded frustum intersects [seaBot, seaTop] within reach.
-  let dMin = 0
-  if (camY > seaTop) {
-    if (!(minRayY < -1e-4)) return false
-    const hSlope = minRayY <= -0.9999 ? 0 : Math.sqrt(Math.max(0, 1 - minRayY * minRayY)) / -minRayY
-    dMin = Math.max(0, (camY - seaTop) * hSlope - 4)
-    if (dMin > reach) return false
-  }
-  let dMax = reach
-  if (maxRayY < -1e-4 && camY > seaBot) {
-    const hSlope = maxRayY <= -0.9999 ? 0 : Math.sqrt(Math.max(0, 1 - maxRayY * maxRayY)) / -maxRayY
-    dMax = Math.min(reach, (camY - seaBot) * hSlope + 4)
   }
 
   const heightAt = input.heightAt
-  if (!heightAt) return true
+  const inlandWaterAt = input.inlandWaterAt
+  if (!heightAt && !inlandWaterAt) return hasSea && minFrustumY <= seaTop && maxFrustumY >= seaBot
 
+  // 3b. Conservative XZ bounding box of the padded frustum within reach.
+  if (wide || nadirInside) {
+    RAY_BOUNDS.minX = camX - reach
+    RAY_BOUNDS.maxX = camX + reach
+    RAY_BOUNDS.minZ = camZ - reach
+    RAY_BOUNDS.maxZ = camZ + reach
+  } else {
+    RAY_BOUNDS.minX = camX; RAY_BOUNDS.maxX = camX
+    RAY_BOUNDS.minZ = camZ; RAY_BOUNDS.maxZ = camZ
+    updateFrustumRayXZ(camX, camZ, reach, fx, fy, fz, rx, ry, rz, ux, uy, uz, 0, 0)
+    updateFrustumRayXZ(camX, camZ, reach, fx, fy, fz, rx, ry, rz, ux, uy, uz, -tanH, -tanV)
+    updateFrustumRayXZ(camX, camZ, reach, fx, fy, fz, rx, ry, rz, ux, uy, uz, tanH, -tanV)
+    updateFrustumRayXZ(camX, camZ, reach, fx, fy, fz, rx, ry, rz, ux, uy, uz, -tanH, tanV)
+    updateFrustumRayXZ(camX, camZ, reach, fx, fy, fz, rx, ry, rz, ux, uy, uz, tanH, tanV)
+    updateFrustumRayXZ(camX, camZ, reach, fx, fy, fz, rx, ry, rz, ux, uy, uz, 0, -tanV)
+    updateFrustumRayXZ(camX, camZ, reach, fx, fy, fz, rx, ry, rz, ux, uy, uz, 0, tanV)
+    updateFrustumRayXZ(camX, camZ, reach, fx, fy, fz, rx, ry, rz, ux, uy, uz, -tanH, 0)
+    updateFrustumRayXZ(camX, camZ, reach, fx, fy, fz, rx, ry, rz, ux, uy, uz, tanH, 0)
+    if (cardinalInFrustum(1, 0)) RAY_BOUNDS.maxX = camX + reach
+    if (cardinalInFrustum(-1, 0)) RAY_BOUNDS.minX = camX - reach
+    if (cardinalInFrustum(0, 1)) RAY_BOUNDS.maxZ = camZ + reach
+    if (cardinalInFrustum(0, -1)) RAY_BOUNDS.minZ = camZ - reach
+  }
+
+  // 3c. World-fixed coarse wet/dry cell traversal (zero allocations, 1 byte check for warm dry cells).
+  const grid = input.wetGrid
+  const cellSize = grid ? grid.spacing : CAUSTIC_GRID_CELL
+  const invCell = 1 / cellSize
+  const ix0 = Math.floor(RAY_BOUNDS.minX * invCell)
+  const ix1 = Math.floor(RAY_BOUNDS.maxX * invCell)
+  const iz0 = Math.floor(RAY_BOUNDS.minZ * invCell)
+  const iz1 = Math.floor(RAY_BOUNDS.maxZ * invCell)
   const wetCut = sl + SHORE_MARGIN
-  if (dMin <= 4 && verticalSegmentInPaddedFrustum(camX, camZ, seaBot, seaTop, camX, camY, camZ, reachSq, wide)) {
-    if (heightAt(camX, camZ) < wetCut) return true
-  }
 
-  // Determine the azimuthal sweep of the padded frustum in XZ.
-  const hLen = Math.hypot(fx, fz)
-  let fullCircle = wide || nadirInside || hLen < 0.15
-  let fwdX = 0, fwdZ = -1, rtX = 1, rtZ = 0
-  let azMin = -Math.PI, azMax = Math.PI
-  if (!fullCircle) {
-    fwdX = fx / hLen; fwdZ = fz / hLen
-    rtX = -fwdZ; rtZ = fwdX
-    azMin = Infinity; azMax = -Infinity
-    // Project the 4 corners + 4 edge midpoints to bound the horizontal azimuth sweep.
-    const testAz = (u: number, v: number) => {
-      const dx = fx + u * rx + v * ux
-      const dz = fz + u * rz + v * uz
-      const fComp = dx * fwdX + dz * fwdZ
-      if (fComp <= 0.05 * Math.hypot(dx, dz)) { fullCircle = true; return }
-      const rComp = dx * rtX + dz * rtZ
-      const ang = Math.atan2(rComp, fComp)
-      if (ang < azMin) azMin = ang
-      if (ang > azMax) azMax = ang
-    }
-    testAz(-tanH, -tanV); testAz(tanH, -tanV); testAz(-tanH, tanV); testAz(tanH, tanV)
-    testAz(0, -tanV); testAz(0, tanV); testAz(-tanH, 0); testAz(tanH, 0)
-    if (!fullCircle && azMax - azMin >= Math.PI * 1.85) fullCircle = true
-  }
+  for (let iz = iz0; iz <= iz1; iz++) {
+    const z0 = iz * cellSize
+    const z1 = z0 + cellSize
+    for (let ix = ix0; ix <= ix1; ix++) {
+      const slot = grid ? grid.slot(ix, iz) : -1
+      const cached = slot >= 0 ? grid!.peekState(slot) : 0
+      if (cached === 1) continue
 
-  const startD = Math.max(8, dMin)
-  const endD = Math.max(startD, dMax)
-  const rings = Math.max(2, Math.min(10, Math.ceil((endD - startD) / 20) + 1))
-  const azSpan = fullCircle ? Math.PI * 2 : azMax - azMin
+      const x0 = ix * cellSize
+      const x1 = x0 + cellSize
 
-  for (let ri = 0; ri < rings; ri++) {
-    const d = rings === 1 ? startD : startD + ((endD - startD) * ri) / (rings - 1)
-    if (d > reach) break
-    const nAng = fullCircle
-      ? Math.max(8, Math.min(16, Math.ceil((Math.PI * 2 * d) / 28)))
-      : Math.max(5, Math.min(13, Math.ceil((azSpan * d) / 22) + 1))
-    for (let ai = 0; ai < nAng; ai++) {
-      const ang = fullCircle
-        ? (Math.PI * 2 * ai) / nAng
-        : (nAng === 1 ? (azMin + azMax) * 0.5 : azMin + (azSpan * ai) / (nAng - 1))
-      const ca = Math.cos(ang), sa = Math.sin(ang)
-      const dirX = fullCircle ? ca : fwdX * ca + rtX * sa
-      const dirZ = fullCircle ? sa : fwdZ * ca + rtZ * sa
-      const qx = camX + dirX * d
-      const qz = camZ + dirZ * d
-      if (!verticalSegmentInPaddedFrustum(qx, qz, seaBot, seaTop, camX, camY, camZ, reachSq, wide)) continue
-      if (heightAt(qx, qz) < wetCut) return true
+      if (cached === 2) {
+        const surf = grid!.peekTopY(slot)
+        const cTop = surf + (camY > surf ? Math.min(2.0, Math.max(0.25, (camY - surf) * 0.5)) : SURFACE_PAD)
+        if (aabbInPaddedFrustum(
+          x0, grid!.peekBotY(slot), z0,
+          x1, cTop, z1,
+          camX, camY, camZ, minFrustumY, maxFrustumY, reachSq, wide,
+        )) return true
+        continue
+      }
+
+      // Cold cell: only evaluate its 2 m sub-grid if the cell intersects the padded frustum.
+      if (!aabbInPaddedFrustum(
+        x0, lowerSlabY, z0,
+        x1, upperSlabY, z1,
+        camX, camY, camZ, minFrustumY, maxFrustumY, reachSq, wide,
+      )) continue
+
+      evaluateCoarseCell(x0, z0, cellSize, hasSea, sl, wetCut, heightAt, inlandWaterAt)
+      if (grid && slot >= 0) {
+        grid.evals++
+        if (CELL_EVAL.wet) grid.storeWet(slot, CELL_EVAL.minSurf, CELL_EVAL.maxSurf)
+        else grid.storeDry(slot)
+      }
+      if (CELL_EVAL.wet) {
+        const surf = CELL_EVAL.maxSurf
+        const cTop = surf + (camY > surf ? Math.min(2.0, Math.max(0.25, (camY - surf) * 0.5)) : SURFACE_PAD)
+        const cBot = CELL_EVAL.minSurf - CAUSTIC_FADE_TO - SURFACE_PAD
+        if (aabbInPaddedFrustum(
+          x0, cBot, z0,
+          x1, cTop, z1,
+          camX, camY, camZ, minFrustumY, maxFrustumY, reachSq, wide,
+        )) return true
+      }
     }
   }
   return false

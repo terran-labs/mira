@@ -66,7 +66,8 @@ import {
 } from './causticOptics'
 import { WakeCaustics, wakeTier } from './wakeCaustics'
 import {
-  CAUSTIC_FRUSTUM_TURN_PAD_MAX_RAD, CausticMap, type CausticBedVisibilityInput, type CausticVisibilityCavern,
+  CAUSTIC_FRUSTUM_TURN_PAD_MAX_RAD, CAUSTIC_VISIBILITY_HOLD_S, CausticMap, WetBedGrid,
+  type CausticBedVisibilityInput, type CausticVisibilityCavern,
   causticBedVisible, causticMapCompiled, causticMapLight, causticMapOn,
 } from './causticMap'
 import { alpineIceLine } from '../terrain/alpineIce'
@@ -986,6 +987,10 @@ export class Underwater {
     this.installFogNode(this.waterInGraph, this.lavaInGraph, this.mireInGraph)
     // The sky's reflection is drawn under an entry's cover before this system's own turn there.
     if (liquidsAhead.water || liquidsAhead.lava) this.findSky()?.ensureLiquidMedia?.(this.waterInGraph, this.lavaInGraph)
+    this.unsubRegen = terrain.onRegenerate?.(() => {
+      this.wetGrid.clear()
+      this.inlandMetaVer = -1
+    })
     setLensCamera(game.camera)
   }
 
@@ -1070,6 +1075,12 @@ export class Underwater {
   /** Whether shaders are reading the traced caustic map on the current frame (#1646). */
   get causticMapActive(): boolean { return this.causticMap.on }
 
+  /** Remaining hysteresis hold time in seconds (for tests and diagnostics, #1646). */
+  get causticHoldRemaining(): number { return this.causticHoldLeft }
+
+  /** World-fixed coarse wet/dry visibility cache (for tests and diagnostics, #1646). */
+  get causticWetGrid(): WetBedGrid { return this.wetGrid }
+
   /** Current bed-caustic mask state, for tests and diagnostics (#1315). */
   get causticMask() {
     const d = this.causticDisc.value
@@ -1147,7 +1158,24 @@ export class Underwater {
   private lastCamFx = 0
   private lastCamFy = 0
   private lastCamFz = -1
+  private causticHoldLeft = 0
+  private readonly wetGrid = new WetBedGrid()
+  private unsubRegen?: () => void
+  private inlandMetaVer = -1
+  private inlandMetaSea = NaN
+  private inlandMetaDry = false
+  private inlandMetaFrozen = false
+  private hasInlandWater = false
+  private maxInlandSurface = CAUSTIC_NO_LEVEL
+  private inlandIceLine = Infinity
   private readonly sampleTerrainHeight = (x: number, z: number) => this.terrain.heightAt(x, z)
+  private readonly sampleInlandWater = (x: number, z: number): number => {
+    if (this.terrain.liquidKindAt?.(x, z) !== 'water') return CAUSTIC_NO_LEVEL
+    const ly = this.terrain.liquidLevelAt?.(x, z) ?? this.terrain.liquidHeightAt?.(x, z)
+    if (ly === undefined || !Number.isFinite(ly) || !(ly > this.bedSeaLevel.value + 0.05)) return CAUSTIC_NO_LEVEL
+    if (ly >= this.inlandIceLine) return CAUSTIC_NO_LEVEL
+    return this.terrain.heightAt(x, z) < ly + 0.5 ? ly : CAUSTIC_NO_LEVEL
+  }
   private readonly visDisc = { cx: 0, cz: 0, radiusSq: 0, surface: CAUSTIC_NO_LEVEL }
   private readonly visRiverPool = Array.from({ length: CAUSTIC_RIVER_SLOTS }, () => ({
     ax: 0, ay: 0, az: 0, hwSq: 0, dx: 0, dy: 0, dz: 0, invLenSq: 0,
@@ -1345,16 +1373,31 @@ export class Underwater {
     } else {
       setWaterSplitSurface(false, -1e9, false)
     }
+    this.syncInlandWaterMeta(dry || seaKind !== 1, this.seaFrozenParam?.value === true, terrainData)
     // Zero causticGain when no water surface exists so Volcanic/Desert/Ice Moon/dry landlocked skip dFdx/dFdy.
-    const hasWaterCaustics = this.bedSeaLevel.value > -1e8 || this.causticDisc.value.z > 0 || this.riverSegCount.value > 0.5 || this.causticLevel.value > -1e8
+    const hasWaterCaustics = this.bedSeaLevel.value > -1e8 || this.causticDisc.value.z > 0 || this.riverSegCount.value > 0.5 || this.causticLevel.value > -1e8 || this.hasInlandWater
     this.causticGain.value = hasWaterCaustics ? waterCaustics.value * lighting.direct : 0
     // A low sun gives the bed little light of its own to focus: the pattern quietens and never glares.
     this.causticShare.value = causticSunShare(sd.y, waterCausticSky.value)
     this.causticRefine.value = waterCausticRefine.value
     this.causticClock.value = (this.causticClock.value + Math.max(0, dt) * waterCausticSpeed.value) % CAUSTIC_LOOP_SECONDS
-    // The traced map is drawn only while some sunlit water bed can be seen (or turned into) by the camera (#1646).
-    const bedLit = this.causticGain.value * this.causticShare.value > 0.002
-      && this.isSunlitWaterBedVisible(p, jumped, lensInWater, pocketDepth, kind, surface, nearSea, terrainData, wrap)
+    // The traced map is drawn only while some sunlit water bed is in (or within 2 s of) the padded frustum (#1646).
+    const sunLightsBed = this.causticGain.value * this.causticShare.value > 0.002 && this.lava.value < 0.5
+    let bedLit = false
+    if (!sunLightsBed) {
+      this.causticHoldLeft = 0
+    } else {
+      if (jumped) this.causticHoldLeft = 0
+      const visibleNow = this.isSunlitWaterBedVisible(p, jumped, lensInWater, pocketDepth, kind, surface, nearSea, terrainData, wrap)
+      if (visibleNow) {
+        this.causticHoldLeft = CAUSTIC_VISIBILITY_HOLD_S
+        bedLit = true
+      } else if (this.causticHoldLeft > 0) {
+        const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(0.25, dt) : 0
+        this.causticHoldLeft = Math.max(0, this.causticHoldLeft - safeDt)
+        bedLit = this.causticHoldLeft > 0
+      }
+    }
     this.wake?.update(this.game.renderer, bedLit)
     this.causticMap.draw(this.game.renderer, this.causticClock.value, bedLit)
     syncSunCover(this.game.renderer, dt, p.x, p.z, this.causticGain.value > 0.002 ? this.causticLevel.value : -1e9, sd, wrap)
@@ -1644,9 +1687,48 @@ export class Underwater {
     this.riverSegCount.value = segCount
   }
 
+  /** Cache whether the current terrain carries unfrozen elevated inland water bodies and their max height. */
+  private syncInlandWaterMeta(noWater: boolean, frozen: boolean, data: TerrainData | undefined): void {
+    const ver = this.terrain.version ?? 0
+    const sea = this.bedSeaLevel.value
+    if (ver === this.inlandMetaVer && sea === this.inlandMetaSea && noWater === this.inlandMetaDry && frozen === this.inlandMetaFrozen) return
+    this.inlandMetaVer = ver
+    this.inlandMetaSea = sea
+    this.inlandMetaDry = noWater
+    this.inlandMetaFrozen = frozen
+    this.hasInlandWater = false
+    this.maxInlandSurface = CAUSTIC_NO_LEVEL
+    this.inlandIceLine = Infinity
+    if (noWater || frozen || !data?.lava || data.settings.kind === KIND_VOLCANIC) return
+    const iceLine = data.layout ? alpineIceLine(data) : Infinity
+    this.inlandIceLine = iceLine
+    let maxS = CAUSTIC_NO_LEVEL
+    const note = (s: number) => {
+      if (Number.isFinite(s) && s > sea + 0.05 && s < iceLine && s > maxS) maxS = s
+    }
+    const lava = data.lava
+    if (lava.lake) note(lava.lake.surface)
+    for (let i = 0; i < lava.pools.length; i++) note(lava.pools[i].surface)
+    for (let i = 0; i < lava.rivers.length; i++) {
+      const r = lava.rivers[i]
+      if (r.source) note(r.source.surface)
+      for (let j = 0; j < r.points.length; j++) note(r.points[j].y)
+    }
+    const caves = data.caves
+    if (caves) {
+      for (let i = 0; i < caves.length; i++) {
+        if (caves[i].poolRadius > 0) note(caves[i].surfaceY)
+      }
+    }
+    if (maxS > CAUSTIC_NO_LEVEL * 0.5) {
+      this.hasInlandWater = true
+      this.maxInlandSurface = maxS
+    }
+  }
+
   /**
-   * Generous camera-frustum visibility test for whether any sunlit underwater bed is in view
-   * or close enough to enter on a fast turn (#1646). Zero per-frame allocations.
+   * Generous camera-frustum visibility test backed by the world-fixed coarse wet/dry grid (#1646).
+   * Zero per-frame allocations or closures.
    */
   private isSunlitWaterBedVisible(
     p: T.Vector3,
@@ -1698,6 +1780,13 @@ export class Underwater {
       this.visRiverSegs.push(slot)
     }
 
+    const wrapSize = wrap > 0 ? wrap : (terrainData?.size ?? 0)
+    const hasHeight = typeof this.terrain.heightAt === 'function'
+    const useInlandGrid = this.hasInlandWater && hasHeight && typeof this.terrain.liquidKindAt === 'function'
+    if (hasHeight) {
+      this.wetGrid.sync(wrapSize, this.bedSeaLevel.value, this.terrain.version ?? 0, useInlandGrid)
+    }
+
     const v = this.visInput
     v.camX = p.x; v.camY = p.y; v.camZ = p.z
     v.rx = rx; v.ry = ry; v.rz = rz
@@ -1710,9 +1799,12 @@ export class Underwater {
     v.bedSeaLevel = this.bedSeaLevel.value
     v.disc = hasDisc ? this.visDisc : null
     v.riverSegs = this.visRiverSegs
-    v.heightAt = typeof this.terrain.heightAt === 'function' ? this.sampleTerrainHeight : undefined
+    v.heightAt = hasHeight ? this.sampleTerrainHeight : undefined
+    v.inlandWaterAt = useInlandGrid ? this.sampleInlandWater : undefined
+    v.maxInlandSurface = useInlandGrid ? this.maxInlandSurface : CAUSTIC_NO_LEVEL
+    v.wetGrid = hasHeight ? this.wetGrid : undefined
     v.caverns = terrainData?.caverns as readonly CausticVisibilityCavern[] | undefined
-    v.wrapSize = wrap > 0 ? wrap : (terrainData?.size ?? 0)
+    v.wrapSize = wrapSize
     return causticBedVisible(v)
   }
 
@@ -1740,6 +1832,9 @@ export class Underwater {
     }
     this.hasLastCam = false
     this.hasLastCamDir = false
+    this.causticHoldLeft = 0
+    this.wetGrid.clear()
+    this.inlandMetaVer = -1
     this.look = -1
     this.fresh = false
     this.body = null
@@ -1757,6 +1852,8 @@ export class Underwater {
   }
 
   dispose() {
+    this.unsubRegen?.()
+    this.unsubRegen = undefined
     this.reset()
     this.wake?.dispose()
     this.causticMap.dispose()

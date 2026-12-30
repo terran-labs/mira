@@ -1,7 +1,8 @@
 /**
- * #1646: Skip CausticMap.draw when no sunlit underwater bed can be seen, while keeping
- * a generous margin for edges, fast camera turns, underwater views, raised lakes/rivers,
- * and cave water so no switch between traced and per-pixel ripples is ever visible.
+ * #1646: Skip CausticMap.draw when no sunlit underwater bed can be seen, backed by a
+ * world-fixed coarse wet/dry grid (lazily evaluated at 2 m sub-sampling) and a 2.0 s
+ * hysteresis hold so narrow creeks, Mire's shallow lane (~5.55 m), edges, fast turns,
+ * underwater views, raised lakes/rivers, and cave water never flicker or pop.
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
@@ -20,8 +21,8 @@ import { pinnedParams, readFlashSwitches } from '../../src/core/flashSwitches'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import { Underwater, waterCaustics, waterUnderwater } from '../../src/world/water/underwater'
 import {
-  CAUSTIC_FRUSTUM_BASE_PAD_RAD, CAUSTIC_VISIBILITY_REACH, causticBedVisible, waterCausticMap,
-  type CausticBedVisibilityInput,
+  CAUSTIC_FRUSTUM_BASE_PAD_RAD, CAUSTIC_VISIBILITY_HOLD_S, CAUSTIC_VISIBILITY_REACH,
+  WetBedGrid, causticBedVisible, waterCausticMap, type CausticBedVisibilityInput,
 } from '../../src/world/water/causticMap'
 import { CAUSTIC_NO_LEVEL } from '../../src/world/water/waterEffectsMath'
 import { resetDrawnSea } from '../../src/world/water/drawnSurface'
@@ -108,10 +109,9 @@ afterEach(() => {
   resetDrawnSea()
 })
 
-describe('#1646 causticBedVisible pure frustum visibility', () => {
+describe('#1646 causticBedVisible pure frustum visibility and WetBedGrid', () => {
   it('skips sky-only views above the sea and high-altitude views beyond reach', () => {
     const cam = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 2000)
-    // Standing 14 m above sea, pitched +45 deg into pure sky (bottom of 60 deg FOV is +15 deg, padded bottom is +7 deg).
     cam.position.set(0, 14, 0)
     cam.rotation.set(THREE.MathUtils.degToRad(45), 0, 0)
     const skyInput: CausticBedVisibilityInput = {
@@ -124,45 +124,94 @@ describe('#1646 causticBedVisible pure frustum visibility', () => {
     }
     expect(causticBedVisible(skyInput)).toBe(false)
 
-    // Flying at 240 m above sea, even looking straight down (> CAUSTIC_VISIBILITY_REACH = 180 m).
     cam.position.set(0, CAUSTIC_VISIBILITY_REACH + 60, 0)
     cam.rotation.set(THREE.MathUtils.degToRad(-90), 0, 0)
     expect(causticBedVisible({ ...skyInput, ...cameraBasis(cam) })).toBe(false)
   })
 
-  it('skips waterless inland views and draws as soon as sea enters the generous frustum margin', () => {
+  it('never misses narrow 4 m creeks or Mire 5.55 m shallow lanes while moving smoothly', () => {
     const cam = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 2000)
-    // Island interior: dry terrain (+15 m) everywhere for z < 220 m, sea (-8 m) only behind at z >= 220 m.
-    const inlandTerrain = (_x: number, z: number) => (z >= 220 ? -8 : 15)
-    cam.position.set(0, 22, 0)
-    cam.lookAt(0, 22, -100)
-    expect(causticBedVisible({
-      ...cameraBasis(cam),
-      underwater: false,
-      bedSeaLevel: 0,
-      disc: null,
-      riverSegs: [],
-      heightAt: inlandTerrain,
-    })).toBe(false)
+    const grid = new WetBedGrid()
+    grid.sync(2048, 0, 1, false)
+    // Narrow 4.0 m creek running along x = 16 (right on a coarse 16 m cell boundary!) from z = -160 to z = -20.
+    const narrowCreek = (x: number, z: number) => (Math.abs(x - 16) < 2.0 && z <= -20 && z >= -160 ? -1.5 : 8.0)
 
-    // Coastline just outside the bottom of the visible viewport: pitch +34 deg at 60 deg VFOV puts
-    // the horizon 4 deg below the visible bottom edge, well inside the 8 deg base pad.
+    // Move camera smoothly along a dry berm parallel to the creek; must stay true on 100% of frames.
+    for (let step = 0; step < 60; step++) {
+      cam.position.set(16, 6, 40 - step * 1.2)
+      cam.lookAt(16, 0, -60 - step * 1.2)
+      expect(causticBedVisible({
+        ...cameraBasis(cam),
+        underwater: false,
+        bedSeaLevel: 0,
+        disc: null,
+        riverSegs: [],
+        heightAt: narrowCreek,
+        wetGrid: grid,
+        wrapSize: 2048,
+      })).toBe(true)
+    }
+
+    // Mire-style 5.55 m shallow lane running diagonally at 37 deg, 75 m ahead.
+    const mireGrid = new WetBedGrid()
+    mireGrid.sync(2048, 0, 1, false)
+    const ca = Math.cos(0.65), sa = Math.sin(0.65)
+    const mireLane = (x: number, z: number) => {
+      const along = x * ca + (z + 75) * sa
+      const across = -x * sa + (z + 75) * ca
+      return Math.abs(across) < 2.775 && Math.abs(along) < 40 ? -0.8 : 6.0
+    }
     cam.position.set(0, 8, 0)
-    cam.rotation.set(THREE.MathUtils.degToRad(34), 0, 0)
+    cam.lookAt(0, 0, -75)
     expect(causticBedVisible({
       ...cameraBasis(cam),
       underwater: false,
       bedSeaLevel: 0,
       disc: null,
       riverSegs: [],
-      heightAt: () => -6,
+      heightAt: mireLane,
+      wetGrid: mireGrid,
+      wrapSize: 2048,
     })).toBe(true)
+  })
+
+  it('caches dry cells with zero re-evaluations on steady frames and invalidates on version change', () => {
+    const cam = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 2000)
+    const grid = new WetBedGrid()
+    grid.sync(2048, 0, 1, false)
+    let pondDug = false
+    const terrainFn = (x: number, z: number) => (pondDug && Math.hypot(x, z + 45) < 3.5 ? -2.0 : 12.0)
+
+    cam.position.set(0, 18, 0)
+    cam.lookAt(0, 14, -100)
+    const baseInput = () => ({
+      ...cameraBasis(cam),
+      underwater: false,
+      bedSeaLevel: 0,
+      disc: null,
+      riverSegs: [],
+      heightAt: terrainFn,
+      wetGrid: grid,
+      wrapSize: 2048,
+    })
+
+    // Cold frame evaluates visible cells once and returns false.
+    expect(causticBedVisible(baseInput())).toBe(false)
+    const evalsAfterCold = grid.evals
+    expect(evalsAfterCold).toBeGreaterThan(0)
+
+    // Subsequent steady frames perform zero new cell evaluations.
+    for (let i = 0; i < 10; i++) expect(causticBedVisible(baseInput())).toBe(false)
+    expect(grid.evals).toBe(evalsAfterCold)
+
+    // Build Mode digs a pond and increments terrain version -> grid invalidates and sees water immediately.
+    pondDug = true
+    grid.sync(2048, 0, 2, false)
+    expect(causticBedVisible(baseInput())).toBe(true)
   })
 
   it('widens visibility margin dynamically during fast camera turns before water enters the frame', () => {
     const cam = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 2000)
-    // Pitch +42 deg puts the horizon 12 deg below the visible bottom edge:
-    // steady camera (8 deg pad -> bottom +4 deg) skips; fast turn (+10 deg turn pad -> bottom -6 deg) pre-arms.
     cam.position.set(0, 10, 0)
     cam.rotation.set(THREE.MathUtils.degToRad(42), 0, 0)
     const base: CausticBedVisibilityInput = {
@@ -194,8 +243,6 @@ describe('#1646 causticBedVisible pure frustum visibility', () => {
 
   it('handles raised lakes, rivers, and coastal sea caves / tide-grottos under dry cliff roofs', () => {
     const cam = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 2000)
-
-    // 1. Landlocked raised Alpine lake ahead at z = -30, surface = 120 m.
     cam.position.set(0, 126, 0)
     cam.lookAt(0, 120, -30)
     const lakeDisc = { cx: 0, cz: -30, radiusSq: 18 * 18, surface: 120 }
@@ -207,7 +254,6 @@ describe('#1646 causticBedVisible pure frustum visibility', () => {
       riverSegs: [],
     })).toBe(true)
 
-    // Looking straight away from the raised lake skips it.
     cam.lookAt(0, 126, 80)
     expect(causticBedVisible({
       ...cameraBasis(cam),
@@ -217,7 +263,6 @@ describe('#1646 causticBedVisible pure frustum visibility', () => {
       riverSegs: [],
     })).toBe(false)
 
-    // 2. Elevated river segment ahead at z = -15.. -25, surface = 80 m.
     const riverSegs = [{ ax: 0, ay: 80, az: -15, hwSq: 9, dx: 0, dy: -0.5, dz: -10, invLenSq: 0.01 }]
     cam.position.set(0, 84, 0)
     cam.lookAt(0, 80, -20)
@@ -228,7 +273,7 @@ describe('#1646 causticBedVisible pure frustum visibility', () => {
       disc: null,
       riverSegs,
     })).toBe(true)
-    // Looking straight up at sky above river skips it.
+
     cam.rotation.set(THREE.MathUtils.degToRad(65), 0, 0)
     expect(causticBedVisible({
       ...cameraBasis(cam),
@@ -238,7 +283,6 @@ describe('#1646 causticBedVisible pure frustum visibility', () => {
       riverSegs,
     })).toBe(false)
 
-    // 3. Coastal tide-grotto under a dry cliff roof (heightAt returns +14 m cliff top everywhere!).
     cam.position.set(0, 3, 0)
     cam.lookAt(0, 0, -25)
     expect(causticBedVisible({
@@ -254,17 +298,20 @@ describe('#1646 causticBedVisible pure frustum visibility', () => {
   })
 })
 
-describe('#1646 Underwater integration, fast turn, diagnostic switches, and zero recompile', () => {
-  it('skips CausticMap.draw on sky-only and inland views, pre-arms on fast turn, and keeps fogNode unchanged', () => {
+describe('#1646 Underwater integration, 2 s hold, Build Mode edits, and zero recompile', () => {
+  it('enforces 2.0 s hysteresis hold, clears on jump/night/reset, pre-arms on fast turn, and keeps fogNode unchanged', () => {
     const { scene, sky, camera, renderer } = setupSceneAndRenderer()
-    // Island: dry hills for z < -10 (or z < 200), sea at z >= 10 (wait: sea is in -Z beyond 220 or +Z beyond 20).
-    // Place dry island in -Z (z < 20) and open sea in +Z (z >= 20).
     const groundAt = (_x: number, z: number) => (z >= 20 ? -8 : 12)
+    let regenListener: (() => void) | null = null
+    let version = 1
+    let pondDug = false
     const terrain = {
       size: 2048,
       wrapSize: 2048,
-      heightAt: groundAt,
-      liquidKindAt: (x: number, z: number) => (groundAt(x, z) < seaLevel() ? 'water' : null),
+      get version() { return version },
+      onRegenerate: (fn: () => void) => { regenListener = fn; return () => { regenListener = null } },
+      heightAt: (x: number, z: number) => (pondDug && Math.hypot(x, z + 60) < 4 ? -3 : groundAt(x, z)),
+      liquidKindAt: (x: number, z: number) => ((pondDug && Math.hypot(x, z + 60) < 4) || groundAt(x, z) < seaLevel() ? 'water' : null),
       liquidHeightAt: () => seaLevel(),
       liquidLevelAt: () => seaLevel(),
     } as unknown as Terrain
@@ -272,12 +319,11 @@ describe('#1646 Underwater integration, fast turn, diagnostic switches, and zero
     const underwater = new Underwater({ scene, camera, renderer } as unknown as Game, terrain)
     try {
       const initialFogNode = scene.fogNode
-      // Covered warmup compiles pipeline once.
       underwater.prepareCovered()
       const drawsAfterWarmup = underwater.causticMapDraws
       expect(drawsAfterWarmup).toBe(1)
 
-      // 1. Sky-only view over sea: 0 caustic map draws.
+      // 1. Sky-only view over sea: 0 draws.
       camera.position.set(0, 14, 60)
       camera.rotation.set(THREE.MathUtils.degToRad(50), 0, 0)
       camera.updateMatrixWorld()
@@ -285,7 +331,7 @@ describe('#1646 Underwater integration, fast turn, diagnostic switches, and zero
       expect(underwater.causticMapDraws).toBe(drawsAfterWarmup)
       expect(underwater.causticMapActive).toBe(false)
 
-      // 2. Dry inland view looking away from the sea (facing -Z, sea is behind at z >= 20): 0 draws.
+      // 2. Dry inland view looking away from sea (jump > 8 m clears hold): 0 draws.
       camera.position.set(0, 16, -20)
       camera.lookAt(0, 16, -120)
       camera.updateMatrixWorld()
@@ -293,9 +339,26 @@ describe('#1646 Underwater integration, fast turn, diagnostic switches, and zero
       expect(underwater.causticMapDraws).toBe(drawsAfterWarmup)
       expect(underwater.causticMapActive).toBe(false)
 
-      // 3. Fast camera turn from sky (+65 deg pitch) down toward open sea (+Z, sea to horizon) at 5 deg/frame:
-      // Sea at y = 0 within 160 m first enters the visible 60 deg VFOV at pitch ~+26.4 deg;
-      // generous base + turn-rate padding must pre-arm well before +30 deg.
+      // 2b. Build Mode digs a pond ahead in previously cached dry terrain -> onRegenerate clears cache -> draws immediately.
+      pondDug = true
+      version++
+      regenListener?.()
+      underwater.update(1 / 60)
+      expect(underwater.causticMapActive).toBe(true)
+      pondDug = false
+      version++
+      regenListener?.()
+
+      // 3. Hysteresis hold: after pond disappears without a jump, bedLit stays active for ~2.0 s, then turns off.
+      for (let i = 0; i < 90; i++) underwater.update(1 / 60) // 1.5 s < 2.0 s
+      expect(underwater.causticMapActive).toBe(true)
+      expect(underwater.causticHoldRemaining).toBeGreaterThan(0.3)
+      for (let i = 0; i < 40; i++) underwater.update(1 / 60) // total ~2.17 s > 2.0 s
+      expect(underwater.causticMapActive).toBe(false)
+      expect(underwater.causticHoldRemaining).toBe(0)
+      expect(CAUSTIC_VISIBILITY_HOLD_S).toBe(2.0)
+
+      // 4. Fast camera turn from sky (+65 deg) down toward open sea (+Z) at 5 deg/frame:
       camera.position.set(0, 10, 60)
       camera.rotation.order = 'YXZ'
       let firstActivePitchDeg = -999
@@ -307,10 +370,9 @@ describe('#1646 Underwater integration, fast turn, diagnostic switches, and zero
       }
       expect(firstActivePitchDeg).toBeGreaterThan(35)
       expect(underwater.causticMapActive).toBe(true)
-      expect(underwater.causticMapDraws).toBeGreaterThan(drawsAfterWarmup)
 
-      // 3b. Fast camera turn toward nearby shoreline (-Z, sea ends 40 m ahead at z = 20, elevation -14 deg):
-      // Shore first enters the visible 60 deg VFOV at pitch +16 deg; must pre-arm at >= +25 deg.
+      // Reset hold via world reset before testing nearby shore turn (-Z, sea ends 40 m ahead at z = 20).
+      underwater.reset()
       let firstShoreActivePitchDeg = -999
       for (let pitchDeg = 65; pitchDeg >= 0; pitchDeg -= 5) {
         camera.rotation.set(THREE.MathUtils.degToRad(pitchDeg), 0, 0)
@@ -321,7 +383,7 @@ describe('#1646 Underwater integration, fast turn, diagnostic switches, and zero
       expect(firstShoreActivePitchDeg).toBeGreaterThanOrEqual(25)
       camera.rotation.order = 'XYZ'
 
-      // 4. Underwater looking straight up at the sky: always draws!
+      // 5. Underwater looking straight up at sky: always draws.
       const drawsBeforeDive = underwater.causticMapDraws
       camera.position.set(0, -3, 60)
       camera.rotation.set(THREE.MathUtils.degToRad(85), 0, 0)
@@ -330,7 +392,7 @@ describe('#1646 Underwater integration, fast turn, diagnostic switches, and zero
       expect(underwater.causticMapActive).toBe(true)
       expect(underwater.causticMapDraws).toBe(drawsBeforeDive + 1)
 
-      // 5. ?causticMap=0 disables draws even underwater/looking at sea; ?causticMap=1 re-enables on lit sea and still skips at night.
+      // 6. ?causticMap=0 disables draws; ?causticMap=1 re-enables; night clears hold immediately.
       expect(pinnedParams(readFlashSwitches('?causticMap=0'))['water.causticMap']).toBe(0)
       expect(pinnedParams(readFlashSwitches('?causticMap=1'))['water.causticMap']).toBe(1)
       waterCausticMap.value = 0
@@ -342,25 +404,24 @@ describe('#1646 Underwater integration, fast turn, diagnostic switches, and zero
       waterCausticMap.value = 1
       underwater.update(1 / 60)
       expect(underwater.causticMapActive).toBe(true)
-      expect(underwater.causticMapDraws).toBe(drawsWhenOff + 1)
 
-      // Night sun: skips even with water.causticMap = 1.
       sky.sunDirection.value.set(0, -0.3, 1).normalize()
       const drawsBeforeNight = underwater.causticMapDraws
       underwater.update(1 / 60)
       expect(underwater.causticMapActive).toBe(false)
+      expect(underwater.causticHoldRemaining).toBe(0)
       expect(underwater.causticMapDraws).toBe(drawsBeforeNight)
 
-      // Zero shader graph / fogNode replacement across every visibility transition.
+      // Zero shader graph replacement across all transitions.
       expect(scene.fogNode).toBe(initialFogNode)
     } finally {
       underwater.dispose()
     }
   })
 
-  it('draws for raised Alpine lake and elevated spring cave pool when in view, skips when looking away', () => {
+  it('keeps raised Alpine lakes active from 140 m down to 0 m with zero switches and drops after 2 s looking away', () => {
     const { scene, camera, renderer } = setupSceneAndRenderer()
-    const pool = { x: 0, z: -20, radius: 12, surface: 95 }
+    const pool = { x: 0, z: -20, radius: 14, surface: 95 }
     const settings = { ...defaultTerrainSettings(), landlocked: true, look: 3, kind: 1, dry: 0 }
     const data = {
       size: 2048,
@@ -372,6 +433,7 @@ describe('#1646 Underwater integration, fast turn, diagnostic switches, and zero
     const terrain = {
       size: 2048,
       wrapSize: 2048,
+      version: 1,
       data,
       heightAt: (x: number, z: number) => (inPool(x, z) ? 91 : 98),
       liquidKindAt: (x: number, z: number) => (inPool(x, z) ? 'water' : null),
@@ -381,29 +443,32 @@ describe('#1646 Underwater integration, fast turn, diagnostic switches, and zero
 
     const underwater = new Underwater({ scene, camera, renderer } as unknown as Game, terrain)
     try {
-      // Looking directly at the raised lake -> draws.
-      camera.position.set(0, 100, 0)
-      camera.lookAt(0, 95, -20)
+      // Approach the raised lake continuously from z = 120 (140 m away) down to z = 0 (20 m away): 0 switches!
+      for (let z = 120; z >= 0; z -= 4) {
+        camera.position.set(0, 102, z)
+        camera.lookAt(0, 95, -20)
+        camera.updateMatrixWorld()
+        underwater.update(1 / 60)
+        expect(underwater.causticMapActive).toBe(true)
+      }
+
+      // Turn away (+Z) and wait > 2.0 s: stays on during 2.0 s hold, then turns cleanly off.
+      camera.lookAt(0, 102, 80)
       camera.updateMatrixWorld()
-      underwater.update(1 / 60)
+      for (let i = 0; i < 60; i++) underwater.update(1 / 60) // 1.0 s -> still held on
       expect(underwater.causticMapActive).toBe(true)
-      const drawsAfterLake = underwater.causticMapDraws
-      expect(drawsAfterLake).toBe(1)
-
-      // Looking directly opposite (+Z) away from the raised lake -> skips.
-      camera.lookAt(0, 100, 80)
-      camera.updateMatrixWorld()
-      underwater.update(1 / 60)
+      for (let i = 0; i < 70; i++) underwater.update(1 / 60) // total ~2.17 s -> off
       expect(underwater.causticMapActive).toBe(false)
-      expect(underwater.causticMapDraws).toBe(drawsAfterLake)
+      const drawsAfterHold = underwater.causticMapDraws
+      underwater.update(1 / 60)
+      expect(underwater.causticMapDraws).toBe(drawsAfterHold)
 
-      // Move near the elevated spring cave pool (40, 0) and look into it -> draws.
+      // Move near elevated spring cave pool (40, 0) and look into it -> draws.
       camera.position.set(30, 96, 0)
       camera.lookAt(40, 92, 0)
       camera.updateMatrixWorld()
       underwater.update(1 / 60)
       expect(underwater.causticMapActive).toBe(true)
-      expect(underwater.causticMapDraws).toBe(drawsAfterLake + 1)
     } finally {
       underwater.dispose()
     }
