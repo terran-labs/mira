@@ -47,7 +47,7 @@ import { ICE_WAVE_BLEND } from '../terrain/alpineIce'
 import { cameraInPocketNode, cameraInWaterNode, liquidDaylightNode } from './daylight'
 import { airFogOf, waterFogComposerOf, waterSurfaceMaterials } from './underwater'
 import { mediumHere, seaUnderAtLensVar, undersideVisibility, undersideVisibilityCpu, useLensSeaVertex, waterlineProbe } from './drawnSurface'
-import { REFRACT_DEPTH, refractThrough, refractionOn, sceneCopyNodes, waterSceneCopy } from './refraction'
+import { REFRACT_DEPTH, refractThrough, sceneCopyNodes, waterSceneCopy } from './refraction'
 import { traceReflection, waterSsr } from './ssr'
 import { capillarySlope, waterCapillary } from './capillary'
 import { CONTACT_DEPTH, CONTACT_FLOOR } from './caustics'
@@ -903,7 +903,6 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
   const riverUv = vWaterRiverB.zw
   // Refraction reconstructs the receiver, but still blends the result over the lake
   // with coverage alpha. Let the confluence thin that second draw on every backend.
-  const whole = uniform(0).setGroup(renderGroup).onRenderUpdate(({ renderer }) => (refractionOn(renderer as never) ? 1 : 0))
   const thin: THREE.Node<'float'> = select(uIsRiver, thinAttr, float(1))
 
   const shoreFade = uniform(waterShoreFade.value).setGroup(renderGroup).onRenderUpdate(() => waterShoreFade.value)
@@ -1711,7 +1710,7 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
   const shoreFoamState = Fn(() => {
     const outClear = float(1).toVar()
     const outFoam = float(0).toVar()
-    const outRiverFade = float(1).toVar(), outMargin = float(1).toVar()
+    const outRiverFade = float(1).toVar()
     const isSea = uIsSea
     const isSeaF = waterModeU.x
     const isRiverF = waterModeU.y
@@ -1783,10 +1782,9 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
       outFoam.assign(mix(sFoam, sFoam.mul(settle), isRiverF))
     })
     If(uIsRiver, () => {
-      const flow = riverFlow(waterNoise3DFn, riverUv, depth, edge, steep, flowSpeed, churn, riverSlope.w, settle, whole, calm ? 0.4 : 1.4).toVar()
+      const flow = riverFlow(waterNoise3DFn, riverUv, depth, edge, steep, flowSpeed, churn, riverSlope.w, settle).toVar()
       outFoam.assign(max(outFoam, flow.x))
       outRiverFade.assign(flow.y.mul(thin))
-      outMargin.assign(flow.z.mul(thin))
     })
     // On Sierra V4, the combined amount is a coverage fraction for the optical terms.
     // Keep full breaking whitewater on flowing rivers (settle = 0) and ease to the calm
@@ -1802,7 +1800,7 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
       const streak = (!leanOn || calm) ? undefined : () => waterNoise3DFn(windFoamStreakCoord(p.xz, vec2(seaWindDir.x, seaWindDir.y), seaSeedOffset, seaDrift.mul(0.4)))
       outFoam.assign(max(outFoam, localFoam.foam(p.xz, lace, streak).mul(shoreFoam.min(1).sqrt())))
     }
-    return vec4(outClear, outFoam, outRiverFade, outMargin)
+    return vec3(outClear, outFoam, outRiverFade)
   })().toVar()
   const shoreClear = shoreFoamState.x
   const foam: Sum = shoreFoamState.y
@@ -2052,7 +2050,7 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
       const day: THREE.Node<'float'> = daylightAt(p, float(1))
       const glints = smoothstep(-.35, .42, wave).mul(.98).add(.25)
       const band = lip.mul(glints).add(shoulder.mul(.14))
-      const gain = band.mul(fade).mul(meniscus).mul(running.oneMinus()).mul(sparkle.mul(.86).add(.57))
+      const gain = band.mul(fade).mul(meniscus).mul(waterModeU.y.oneMinus()).mul(sparkle.mul(.86).add(.57))
       reflected.assign(sunLightCol.mul(gain).mul(landLit).mul(waterCloudLit).mul(day))
     })
     return reflected
@@ -2801,6 +2799,17 @@ export function* riverSurfaceSteps(
   for (let i = 0; i < pathLen; i++) {
     if (i % rows === 0) yield
     const prev = path[i > 0 ? i - 1 : 0]
+    // A loop can collapse several outside vertices onto one joint. Compare
+    // each shoulder with the actual centre of this row, once per side.
+    let leftBank = false, rightBank = false
+    if (banks) {
+      const cx = Math.fround(path[i].x), cz = Math.fround(path[i].z)
+      const centre = Math.fround(riverSectionY(path[i].y, ground.heightAt(cx, cz), seatFn?.(cx, cz) ?? -Infinity,
+        0, inner, true, rowSlope[i] > 0.3 && !banks.carvedHead ? 0.45 : 0))
+      const left = i * cols, right = left + cols - 1
+      leftBank = ground.heightAt(Math.fround(xs[left]), Math.fround(zs[left])) >= centre
+      rightBank = ground.heightAt(Math.fround(xs[right]), Math.fround(zs[right])) >= centre
+    }
     for (let ci = 0; ci < cols; ci++) {
       const row = from ? from[vi] : i
       const p = path[row]
@@ -2852,9 +2861,8 @@ export function* riverSurfaceSteps(
           if (onLand) vy = Math.min(p.y, g - 0.35)
         } else {
           const side = offset < 0 ? p.leftHalf : p.rightHalf
-          const outer = i * cols + (offset < 0 ? 0 : cols - 1)
-          const bank = ground.heightAt(Math.fround(xs[outer]), Math.fround(zs[outer]))
-          vy = riverSectionY(p.y, g, seatY, absOff, side, bank, slope > 0.3 && !banks.carvedHead ? 0.45 : 0)
+          vy = riverSectionY(p.y, g, seatY, absOff, side, offset < 0 ? leftBank : rightBank,
+            slope > 0.3 && !banks.carvedHead ? 0.45 : 0)
           if (Math.fround(vy) <= g) edgeVal = 0
         }
       }

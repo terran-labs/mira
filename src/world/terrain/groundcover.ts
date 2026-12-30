@@ -2490,7 +2490,7 @@ class Layer {
         if (rx < bounds.minX - half || rx > bounds.maxX + half || rz < bounds.minZ - half || rz > bounds.maxZ + half) continue
         if (riverStripAt(rivers[i], near, rx, rz) >= y - BANK_RISE) return false
         // The water may run on to the bank of a wider channel: nothing grows on ground under it.
-        if (riverStripAt(rivers[i], half, rx, rz) >= y + 0.1) return false
+        if (riverStripAt(rivers[i], width * 0.5, rx, rz) >= y + 0.1) return false
       }
     }
     // The hot margin beside lava grows nothing (issue 401, lavaBanks.ts): its edge is ragged over
