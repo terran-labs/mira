@@ -10,11 +10,13 @@
  */
 import * as THREE from 'three/webgpu'
 import { tropicWhaleLength } from '../../../../shared/faunaParams'
+import { whaleSharkFar } from '../../../../shared/whaleSharkParams'
 import { FarGroup } from '../../../core/farGroup'
 import { drain, runSliced, type SliceStep } from '../../../core/sliced'
 import { worldLavaAltitude } from '../../../../shared/params'
 import { isBotId } from '../../../../shared/protocol'
 import type { Game, System } from '../../../core/Game'
+import { nearArrival } from '../../creatures/residentBuild'
 import type { TerrainData } from '../../terrain/generate'
 import { sameValue } from '../../terrain/groundTiles'
 import { seaFrozen } from '../../terrain/seaIce'
@@ -114,18 +116,32 @@ export function mountWhaleSharks(game: Game, hooks: WhaleSharkGameHooks): System
   // Where the plan can put none (a frozen sea, a lake, lava, the Moon) nobody asks for their shaders (#1477). Its own rule is
   // asked, not the plan: at an entry that may still be the last world's.
   const swim = () => { const data = hooks.data(); return !data || whaleSharksLive(data, seaNow()) }
-  const late = new FarGroup('Whale sharks', () => sharks.meshes, () => swim() ? 0 : Infinity, () => false, 'there')
+  const sight = () => whaleSharkFar.value
+  const away = (p: { x: number; z: number }): number => {
+    if (!swim()) return Infinity
+    if (hooks.quiet?.()) return 0
+    const data = hooks.data()
+    if (!data || data !== lastData) return 0
+    return sharks.distanceToNearest(p, plan, waterTime())
+  }
+  const nearShark = () => swim() && (hooks.quiet?.() === true || nearArrival(game, away, sight()))
+  const late = new FarGroup('Whale sharks', () => sharks.meshes, away, eye => away(eye) <= sight(), 'there', undefined,
+    { inSight: nearShark, sight })
   return {
     sharks,
     farGroups: () => [late],
     // Plan the world's families under the covered entry, not in the first frame of play: it
     // reads the seabed, reef and cave layouts and searches routes (measured 0.5 to 1.4 s on a
-    // loaded shared desktop, 15 December 2026, alpine and archipelago seed 7).
+    // loaded shared desktop, 15 December 2026, alpine and archipelago seed 7). Only sculpt
+    // bodies under cover when a shark is within sight of the arrival (#1512, #1663).
     warmCpuDuringBatch: async (yieldFrame: (label: string) => Promise<void>) => {
       await yieldFrame('whale sharks')
-      await sharks.shapeJob.covered(yieldFrame, 'whale shark bodies')
       await runSliced(prepare())
       if (plan.families.length) await runSliced(warmSharkPoses(plan, waterTime()))
+      if (!sharks.shapeJob.done && nearShark()) await sharks.shapeJob.covered(yieldFrame, 'whale shark bodies', 2)
+    },
+    prepareWorldCapture: () => {
+      if (!sharks.shapeJob.done && nearShark()) sharks.shapeJob.now()
     },
     fixedUpdate: (dt: number) => {
       if (game.isPaused) return

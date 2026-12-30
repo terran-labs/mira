@@ -15,6 +15,7 @@
  *  - The ravens go about in a gang between seats, and roll over in the air for no reason.
  */
 import * as THREE from 'three/webgpu'
+import { FarGroup } from '../../../core/farGroup'
 import type { Game } from '../../../core/Game'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { drain, LateJob, orTakenBack, type SliceStep } from '../../../core/sliced'
@@ -22,6 +23,8 @@ import { faunaRange } from '../../../../shared/faunaParams'
 import { worldLavaAltitude, worldSeed } from '../../../../shared/params'
 import { nearestImage, wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { curveDrop, markStaticCurveTree } from '../../curve'
+import { worldPeople } from '../../people'
+import { buildResident, nearArrival } from '../residentBuild'
 import { dayNow } from '../../sky/dayCycle'
 import { freezeMatrix } from '../../staticMatrix'
 import type { TerrainData } from '../../terrain/generate'
@@ -314,7 +317,10 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       root.visible = false // until `update` has given it its place
       root.rotation.order = 'YZX'
       root.scale.setScalar(kind.scale)
-      const model = batch.alike(shapes[i], () => kind.build({ mobile, palette, batch, random: randomStream(seed ^ (0x5c1 + i * 977)) }, root))
+      const coat = { mobile, palette, batch, random: randomStream(seed ^ (0x5c1 + i * 977)) }
+      const model = yield* batch.alikeSteps(shapes[i], () => kind.build.steps
+        ? kind.build.steps(coat, root)
+        : (function* () { return kind.build(coat, root) })())
       model.pose(newBirdPose(), 0) // sitting: the shade under it is cut to this shape
       flock.push({ root, model, kind, glance: perchedGlance(kind, i), flight: newFlightPose(), seed: ((seed ^ (i * 2654435761)) >>> 0) % 997 / 997 })
     }
@@ -325,12 +331,47 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   })())
   const worn = batch.expect(shapes)
 
+  const pose = newBirdPose(), asked = newFlightPose()
+  const eye = new THREE.Vector3()
+  let shown = Number.NaN, last = 0, disposed = false
+
+  const away = (p: { x: number; z: number }): number => {
+    let nearest = Infinity
+    const t = Number.isFinite(shown) ? shown : dayNow()
+    for (let i = 0; i < ALPINE_SKY_CAST.length; i++) {
+      if (!present(i)) continue
+      const f = flightPose(plan.paths[i], t, asked)
+      const dx = size > 0 && Number.isFinite(size) ? wrapDelta(p.x, f.x, size) : f.x - p.x
+      const dz = size > 0 && Number.isFinite(size) ? wrapDelta(p.z, f.z, size) : f.z - p.z
+      const d = Math.hypot(dx, dz)
+      if (d < nearest) nearest = d
+    }
+    return nearest
+  }
+  const sight = () => 160 * faunaRange.value
+  const nearSky = () => nearArrival(game, away, sight())
+  const isPlaced = () => {
+    ctx.game.camera.getWorldPosition(eye)
+    return eye.x !== 0 || eye.y !== 0 || eye.z !== 0 || Boolean(game.arrivalView) || worldPeople().length > 0 || [...game.pendingResumes?.() ?? []].length > 0
+  }
+
   const warmMeshes = function* (): Iterable<THREE.Mesh> { yield* batch.warmMeshes(ctx.game.camera) }
+  const far = new FarGroup('Alpine sky birds', warmMeshes, away, p => away(p) < sight(), 'hidden', 160,
+    { inSight: nearSky, sight })
   const warmUp = {
+    farGroups: () => [far],
     precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes,
     async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>) {
-      await bodies.covered(yieldFrame, 'Building mountain birds')
+      if (bodies.done) return
+      if (isPlaced() && !nearSky()) return
+      await bodies.covered(yieldFrame, 'Building mountain birds', 2)
       // Pose them as they were last, so that one by the arrival is drawn and uploaded under the cover too.
+      update(last)
+    },
+    prepareWorldCapture() {
+      if (bodies.done) return
+      if (isPlaced() && !nearSky()) return
+      bodies.now()
       update(last)
     },
     dispose() {},
@@ -358,10 +399,6 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
         bird.model.span * bird.kind.scale * .5, undefined, speciesId(bird.kind.name), bird.kind.name, true, bird.glance.notices)
     }
   })
-
-  const pose = newBirdPose(), asked = newFlightPose()
-  const eye = new THREE.Vector3()
-  let shown = Number.NaN, last = 0, disposed = false
 
   const clip = new THREE.Matrix4(), view = new THREE.Frustum(), wings = new THREE.Sphere()
   function inView({ x, y, z }: FlightPose) {
@@ -406,10 +443,13 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       if (!initialized || !(Math.abs(room - shown) < 20) || !(dt > 0 && dt < .6)) shown = room
       else shown += dt * (1 + Math.max(-.5, Math.min(.5, (room - shown - dt) * .5)))
     }
-    // Play that opened without them, after an entry that ran out of time.
-    if (!bodies.done && ctx.game.worldInView) void bodies.sliced()
     const reach = faunaRange.value
-    group.visible = reach > 0
+    const open = far.mayDraw(eye)
+    // Play that opened without them: one 2 ms slice per frame via buildResident; whole build only when already in range (#1512, #1663).
+    if (!bodies.done && ctx.game.worldInView) {
+      buildResident(bodies, ctx.game, away, eye, 160 * reach, () => !disposed)
+    }
+    group.visible = reach > 0 && open
     if (!group.visible) return
     // The world wraps: draw the birds in the copy of it nearest the eye.
     if (size > 0 && Number.isFinite(size)) {
@@ -471,6 +511,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   function dispose(): void {
     if (disposed) return
     disposed = true
+    far.dispose()
     bodies.drop()
     unregisterWildlife()
     if (warming) game.remove(warmUp)

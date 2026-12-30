@@ -3,6 +3,7 @@ import { nearestImage, wrapDistance } from '../../../../shared/wrap'
 import { FarGroup } from '../../../core/farGroup'
 import { LateJob, orTakenBack } from '../../../core/sliced'
 import { worldPeople, worldVehicles } from '../../people'
+import { buildResident, nearArrival } from '../residentBuild'
 import { dayNow } from '../../sky/dayCycle'
 import { daylightWhere, hourWhere } from '../../sky/hourWhere'
 import { alpineRevision } from '../../terrain/settings'
@@ -50,7 +51,9 @@ function* build(ctx: WorldFaunaContext, made: { drop(): void }) {
     }
     return nearest
   }
-  const far = new FarGroup('Golden trout', fishSkin.meshes, away, eye => away(eye) <= RANGE, 'hidden', RANGE)
+  const nearPool = () => nearArrival(game, away, RANGE)
+  const far = new FarGroup('Golden trout', fishSkin.meshes, away, eye => away(eye) <= RANGE, 'hidden', RANGE,
+    { inSight: nearPool, sight: () => RANGE })
   cleanup.push(() => far.dispose())
   // The petals carry the full shader. Fish made later in the CPU batch
   // must not bring it back into the covered draw while it is waiting.
@@ -59,8 +62,13 @@ function* build(ctx: WorldFaunaContext, made: { drop(): void }) {
     farGroups: () => [far],
     precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes,
     async warmCpuDuringBatch(next: (label: string) => Promise<void>) {
-      if (bodies.done) return
-      await bodies.covered(next, 'Golden trout')
+      if (bodies.done || !nearPool()) return
+      await bodies.covered(next, 'Golden trout', 2)
+      if (cleanup.length) update(frame)
+    },
+    prepareWorldCapture() {
+      if (bodies.done || !nearPool()) return
+      bodies.now()
       if (cleanup.length) update(frame)
     },
     dispose() {},
@@ -84,8 +92,10 @@ function* build(ctx: WorldFaunaContext, made: { drop(): void }) {
   const at = new Vector3()
   let last = -Infinity, frame = -Infinity
   function update(seconds: number) {
-    // Returning from the galaxy after a hidden rebuild can skip entry preparation.
-    if (!bodies.done && game.worldInView) void bodies.sliced()
+    // Unseen pools wait until landing settles, then build one 2 ms slice per frame via buildResident (#1512, #1663).
+    if (!bodies.done && game.worldInView) {
+      buildResident(bodies, game, away, game.camera.position, RANGE, () => cleanup.length > 0)
+    }
     let arrived = false
     for (const home of homes) if (home.arrive()) arrived = true
     if (arrived) { schools = here(); last = -Infinity }
@@ -178,7 +188,7 @@ function* build(ctx: WorldFaunaContext, made: { drop(): void }) {
   return {
     update, dispose, stays, reseat, whereabouts,
     finishEntry() {
-      if (bodies.done) return
+      if (bodies.done || !nearPool()) return
       bodies.now()
       update(frame)
     },

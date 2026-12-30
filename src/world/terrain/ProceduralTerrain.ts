@@ -724,7 +724,7 @@ export class ProceduralTerrain implements Terrain {
       this.goatTrails = undefined
       return
     }
-    this.goatTrails ??= new GoatTrails(this.game.scene, this.sampler, { at: (x, z) => this.snowAt(x, z), sun: this.sunDirScratch })
+    this.goatTrails ??= new GoatTrails(this.game.scene, this.sampler, { at: (x, z) => this.snowAt(x, z), sun: this.sunDirScratch }, this.game)
     if (reshaped) this.goatTrails.snowMoved()
     this.goatTrails.update(bands, this.game.camera, reshaped || this.game.worldInView)
   }

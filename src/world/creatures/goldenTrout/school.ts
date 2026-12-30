@@ -5,7 +5,7 @@ import { animalOutput } from '../../../fx/post/animalHistory'
 import { showroomLights } from '../../../vehicles/skins/showroomLights'
 import { surfaceOffsetNode } from '../../water/sideOfSurface'
 import { InstanceSkin } from '../instanceSkin'
-import { goldenTroutGeometry, goldenTroutRig } from './model'
+import { goldenTroutGeometrySteps, goldenTroutRig } from './model'
 import { paintTrout, troutMap } from './pigment'
 import type { troutAt } from './motion'
 
@@ -104,7 +104,8 @@ export function school(capacity: number) {
   function* build() {
     yield* paintTrout(map)
     for (const level of [0, 1, 2] as const) {
-      batches.push(batch(goldenTroutGeometry(rig, level), ['near', 'middle', 'far'][level]))
+      const geo = yield* goldenTroutGeometrySteps(rig, level)
+      batches.push(batch(geo, ['near', 'middle', 'far'][level]))
       yield
     }
   }
