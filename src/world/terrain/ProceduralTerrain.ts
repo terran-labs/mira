@@ -56,7 +56,7 @@ import type { FloeView } from './floes/Floes'
 import type { IcePlace, IcePose, IceSeat, Quat, Vec3 } from './floes/place'
 import { alpineIceLine, alpineIceWaveScale, terrainSnowHeight } from './alpineIce'
 import { RIVER_WIDEN } from './riverConstants'
-import { lavaSurfaceAt, liquidFlowAt } from './lava'
+import { lavaSurfaceAt, liquidFlowAt, riverSurfaceRevision } from './lava'
 import { magmaGeyserForce } from './geysers'
 import { chimePlates } from '../chime/params'
 import { chimeObstacles, chimeSearchSteps, singerClearings } from '../chime/sites'
@@ -3265,6 +3265,7 @@ export class ProceduralTerrain implements Terrain {
   private liquidCacheHead = 0
   private liquidCacheSea = Number.NaN
   private liquidCacheVer = -1
+  private liquidCacheRibbon = -1
   private liquidCacheKind = -1
   private liquidCacheFrozen = false
   private liquidCacheSeated = false
@@ -3361,10 +3362,11 @@ export class ProceduralTerrain implements Terrain {
     if (
       sea === this.liquidCacheSea && this.version === this.liquidCacheVer
       && seaKind === this.liquidCacheKind && seaFrozen === this.liquidCacheFrozen
-      && seated === this.liquidCacheSeated
+      && seated === this.liquidCacheSeated && this.liquidCacheRibbon === riverSurfaceRevision
     ) return
     this.liquidCacheSea = sea
     this.liquidCacheVer = this.version
+    this.liquidCacheRibbon = riverSurfaceRevision
     this.liquidCacheKind = seaKind
     this.liquidCacheFrozen = seaFrozen
     this.liquidCacheSeated = seated

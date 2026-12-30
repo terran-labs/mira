@@ -1566,6 +1566,9 @@ export function riverSectionY(level: number, bed: number, seat: number, across: 
   return y - Math.max(0, y - bed - 0.045) * thin
 }
 
+/** Invalidate cached probes when a deferred ribbon arrives or is tessellated again. */
+export let riverSurfaceRevision = 0
+
 /** A trimmed bend can span the gap between two narrow cross sections. Index
  * the actual triangles in small squares. Keep only vertex offsets and the
  * existing position array, never a mesh or one object per triangle. */
@@ -1577,7 +1580,8 @@ export function indexRiverSurface(points: readonly RiverPoint[], positions: Floa
   for (let i = 0; i < indices.length; i += 3) {
     const a = indices[i] * 3, b = indices[i + 1] * 3, c = indices[i + 2] * 3
     const ax = positions[a], az = positions[a + 2], bx = positions[b], bz = positions[b + 2], cx = positions[c], cz = positions[c + 2]
-    if ((bx - ax) * (cz - az) === (bz - az) * (cx - ax)) continue
+    // A collapsed fan can have a vertical face, with no footprint to float on.
+    if (Math.abs((bx - ax) * (cz - az) - (bz - az) * (cx - ax)) < 1e-9) continue
     const right = Math.floor(Math.max(ax, bx, cx) / cell), bottom = Math.floor(Math.max(az, bz, cz) / cell)
     for (let z = Math.floor(Math.min(az, bz, cz) / cell); z <= bottom; z++) {
       for (let x = Math.floor(Math.min(ax, bx, cx) / cell); x <= right; x++) {
@@ -1588,6 +1592,7 @@ export function indexRiverSurface(points: readonly RiverPoint[], positions: Floa
       }
     }
   }
+  riverSurfaceRevision++
   strip.drawn = (x, z) => {
     const list = cells.get(Math.floor(z / cell) * stride + Math.floor(x / cell))
     if (!list) return -Infinity
@@ -1599,7 +1604,7 @@ export function indexRiverSurface(points: readonly RiverPoint[], positions: Floa
       const vx = positions[c] - ax, vz = positions[c + 2] - az
       const area = ux * vz - uz * vx
       const u = (dx * vz - dz * vx) / area, v = (ux * dz - uz * dx) / area
-      if (u < -1e-7 || v < -1e-7 || u + v > 1 + 1e-7) continue
+      if (u < -1e-6 || v < -1e-6 || u + v > 1 + 1e-6) continue
       const ay = positions[a + 1]
       y = Math.max(y, ay + u * (positions[b + 1] - ay) + v * (positions[c + 1] - ay))
     }
@@ -1799,11 +1804,8 @@ function compileRiverPoints(pts: readonly RiverPoint[]): RiverPointsIndex {
 }
 
 /**
- * A draped water river's surface at (x, z), the way its ribbon is drawn (surface.ts
- * buildRiverSurface): each stretch covers the strip between the cross-sections at its ends, which
- * at a joint halve the turn, out to `half` the river's width either side of its line, and the
- * height runs linearly between the two cross-sections. Where strips overlap on the inside of a
- * bend the stretch the point is nearest across wins. Square at both ends; -Infinity outside.
+ * Float on the highest triangle at a bend. Before the ribbon exists, and
+ * for lava and wider vegetation setbacks, use the planned sections.
  */
 export function riverStripAt(pts: readonly RiverPoint[], half: number, x: number, z: number, seatGround?: number): number {
   const strip = waterStrips.get(pts)
