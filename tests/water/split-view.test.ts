@@ -19,7 +19,17 @@ function setup(kind: 'water' | 'lava' = 'water') {
   return { camera, sun, effect, at }
 }
 
-describe('split view at a lake surface', () => {
+describe('split view at the liquid surface', () => {
+  it('follows the stream downhill without tipping the lens toward the bank', () => {
+    const stream = {
+      liquidFlowAt: () => ({ x: 3, z: 4 }),
+      liquidHeightAt: (x: number, z: number) => LAKE - 0.2 * (0.6 * x + 0.8 * z) + 0.5 * (0.8 * x - 0.6 * z),
+    }
+    const { sx, sz } = liquidSurfaceSlope(stream, 0, 0, LAKE, 'water')
+    expect(0.6 * sx + 0.8 * sz).toBeCloseTo(-0.2)
+    expect(0.8 * sx - 0.6 * sz).toBeCloseTo(0)
+  })
+
   it('decides the medium per pixel near the surface and keeps the lights whole there', () => {
     const s = setup(), previous = waterUnderwater.value
     waterUnderwater.value = true

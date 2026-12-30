@@ -19,6 +19,7 @@ import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { caveMinimumRadiance } from '../../src/world/terrain/caves/skyAccessNodes'
 import { HeightSampler } from '../../src/world/terrain/sampler'
+import { createSeaIceMaterial } from '../../src/world/terrain/seaIce'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { apronGeometry, Volcanics } from '../../src/world/terrain/volcanics'
 import { createWaterSurface } from '../../src/world/water/surface'
@@ -69,6 +70,18 @@ function buildWithFog(
 }
 
 describe('mobileSea cave sky-access darkening (#715, #724)', () => {
+  it('keeps the cave minimum on frozen hall pools without relying on fog (#1555)', () => {
+    const geo = new THREE.PlaneGeometry(10, 10)
+    geo.setAttribute('iceShore', new THREE.BufferAttribute(new Float32Array(8), 2))
+    try {
+      for (const profile of [1, 2]) {
+        params.set(qualityProfile.def.id, profile)
+        const ice = createSeaIceMaterial()
+        try { expect(buildWithFog(new THREE.Mesh(geo, ice), THREE.WGSLNodeBuilder, false, false).least, `profile ${profile}`).toBe(true) } finally { ice.dispose() }
+      }
+    } finally { geo.dispose() }
+  })
+
   it('leaves a pool deep in a cave the least light the rock round it has, on phones and computers (#1555)', () => {
     const geo = apronGeometry({ size: 200, heightAt: () => -20 }, 100)
     try {

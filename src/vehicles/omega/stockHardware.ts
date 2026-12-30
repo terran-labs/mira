@@ -1,4 +1,5 @@
-import { ShapeUtils, Vector2, Vector3 } from 'three/webgpu'
+import { ShapeUtils, Vector2, Vector3, type Group } from 'three/webgpu'
+import { drain, type SliceStep } from '../../core/sliced'
 import { StockParts, type Point } from './stockGeometry'
 import { dIn, hermite, quarterBulge, stockSpec, xPlan } from './stockShell'
 import { CARGO_SAIL_BELT_Y, fixedRoofZ, glassX, planSweep, SCREEN_CORNER_Y, stockCrown } from './stockTrim'
@@ -560,14 +561,17 @@ function interior(p: StockParts, dashboard: StockParts, structure: StockParts) {
   }
 }
 
-function buildStockFront(hybrid: boolean, tracks: boolean) {
+function* stockFrontSteps(hybrid: boolean, tracks: boolean): Generator<SliceStep, Group[]> {
   const parts = new StockParts(true)
   const dashboard = new StockParts(true)
   const structure = new StockParts(true)
   lights(parts, hybrid, tracks)
+  yield
   greenhouse(parts, hybrid)
+  yield
   if (hybrid) interiorMirror(parts)
   else interior(parts, dashboard, structure)
+  yield
   const group = parts.build()
   group.name = 'omega-shared-front'
   if (hybrid) return [group]
@@ -1008,5 +1012,12 @@ function rearReceiver(p: StockParts, rear: number, hybrid: boolean) {
 }
 
 export function buildStockHardware(hybrid = false, tracks = false) {
-  return [...buildStockFront(hybrid, hybrid && tracks), buildStockRear(hybrid)]
+  return drain(stockHardwareSteps(hybrid, tracks))
+}
+
+/** The front and the rear hardware, a piece at a time (#866). */
+export function* stockHardwareSteps(hybrid = false, tracks = false): Generator<SliceStep, Group[]> {
+  const front = yield* stockFrontSteps(hybrid, hybrid && tracks)
+  yield
+  return [...front, buildStockRear(hybrid)]
 }

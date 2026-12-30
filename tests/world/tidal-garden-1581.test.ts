@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { BoxGeometry, BufferAttribute, Mesh, Scene, Vector3 } from 'three/webgpu'
+import { BoxGeometry, BufferAttribute, InstancedMesh, Mesh, Scene, Vector3 } from 'three/webgpu'
 import type { Game } from '../../src/core/Game'
 import { roomSeconds, scores, djTime, pulse } from '../../src/audio/geckoJam'
 import { socialSteps } from '../../src/world/terrain/mireFlora/geckoDance'
@@ -125,6 +125,10 @@ test('the cave waits for both shader variants, switches rock and withdraws every
     expect(venue.ready).toBe(false)
     expect(scene.children.length).toBeGreaterThan(0)
     const first=[...scene.children]
+    const batches=first.filter(m=>m instanceof InstancedMesh)
+    expect(batches.length).toBeGreaterThan(0)
+    const retired=new Set<InstancedMesh>()
+    for(const m of batches) m.addEventListener('dispose',()=>retired.add(m))
     for (const obj of first) {
       const mesh=obj as Mesh
       for (const attr of Object.values(mesh.geometry.attributes)) expect(attr.array.every(Number.isFinite)).toBe(true)
@@ -159,6 +163,7 @@ test('the cave waits for both shader variants, switches rock and withdraws every
     await venue.cover(async()=>{})
     warmed()
     expect(first.some(m=>seen.has(m) || m.parent)).toBe(false)
+    expect(retired.size).toBe(batches.length)
   } finally {
     venue.dispose()
     rock.geometry.dispose()

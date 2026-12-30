@@ -82,6 +82,68 @@ export async function runSliced(job: Iterator<SliceStep, unknown>, budgetMs: num
   }
 }
 
+/** Let the page take a turn: a frame that is due is drawn first. A nested timer would wait at least 4 ms each time. */
+const nextTurn = (): Promise<void> => new Promise(resolve => {
+  const { port1, port2 } = new MessageChannel()
+  port1.onmessage = () => { port1.close(); resolve() }
+  port2.postMessage(0)
+})
+
+let turnStart = -Infinity, hurried = 0, moving = false, usedFrame = -Infinity
+
+/** How much of one frame `breathe` takes while something moves on screen, and how old a frame may be to give any. */
+const besideMs = 4, fullFrameMs = 8
+
+/**
+ * Whether something moves on screen that must stay smooth, as the dive to a planet does (#866). Until told otherwise,
+ * work that breathes then takes at most 4 ms of a frame, and nothing of a frame that others have used for 8 ms already.
+ */
+export function workBesideMotion(on: boolean): void { moving = on }
+
+/** Wait for a frame with room to spare which nobody has taken a piece of yet. Ends at once when nothing moves any more. */
+async function frameWithRoom(): Promise<void> {
+  while (moving && !hurried) {
+    await nextFrame()
+    // Nobody sees a hidden page, and its frames do not count on.
+    if (typeof document !== 'undefined' && document.hidden) return
+    const began = typeof document === 'undefined' ? performance.now() : Number(document.timeline?.currentTime ?? performance.now())
+    // Behind everything this frame does itself, its drawing included.
+    await nextTurn()
+    if (usedFrame === began || performance.now() - began > fullFrameMs) continue
+    usedFrame = began
+    return
+  }
+}
+
+/**
+ * Give the page a turn if work has held it for `budgetMs` since it last had one. For work under a cover or behind
+ * other waits, where waiting for the next animation frame would be idle time. See `workBesideMotion` for the rest.
+ */
+export async function breathe(budgetMs = 8): Promise<void> {
+  if (hurried || performance.now() - turnStart < (moving ? Math.min(budgetMs, besideMs) : budgetMs)) return
+  await (moving ? frameWithRoom() : nextTurn())
+  turnStart = performance.now()
+}
+
+/**
+ * Someone waits for `work` now: until it settles, nothing takes further turns (`breathe`). Should it never settle, as
+ * when a download hangs for good, the pauses stay off and later work is done in one go. That is slower, never wrong.
+ */
+export function hurry(work: Promise<unknown>): void {
+  hurried++
+  const done = () => { hurried-- }
+  work.then(done, done)
+}
+
+/** Run `job` to the end with a turn for the page between its pieces (`breathe`), and give back what it returns. */
+export async function runBreathing<T>(job: Iterator<SliceStep, T>, budgetMs = 8): Promise<T> {
+  for (;;) {
+    await breathe(budgetMs)
+    const step = job.next()
+    if (step.done) return step.value
+  }
+}
+
 /** Run `job` to the end now and give back what it returns. Promises it yields are not waited for. */
 export function drain<T>(job: Iterator<SliceStep, T>): T {
   for (;;) {

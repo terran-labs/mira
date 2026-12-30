@@ -229,6 +229,8 @@ export interface System {
   beforeEntry?(): Promise<void>
   /** Select world-specific materials under cover before gear checks its warm keys. */
   prepareEntryMaterials?(): void
+  /** Fetch the entry fleet's files and make its shapes in the spare time of the dive's frames. No vehicle yet (#866). */
+  shapeEntryFleet?(): void
   /** Prepare the nearest real body of each available kind before the remaining distance poses. */
   prefetchEntryFleet?(): void
   /** Pure CPU warm-up (such as alternate tread convex hulls) that can overlap async GPU pipeline compilation. */
@@ -873,29 +875,34 @@ export class Game {
    *
    * `full` draws at the device's own pixel ratio whatever Auto resolution chose for play, the
    * long side capped at `maxSide` so a phone is not asked for more memory than it has. The
-   * render scale goes back in a finally, and one frame is drawn at the old size so the paused
-   * view is not left blank. If the larger frame cannot be made, the frame is taken at the size
-   * play uses. Only for the pause screen, where the loop is stopped and nothing is on time.
+   * render scale goes back in a finally, and the view is drawn again at the old size so it is
+   * not left blank: from the picture play had gathered, which was set aside, so nothing in the
+   * view changes. If the larger frame cannot be made, the frame is taken at the size play uses.
+   * For the pause screen and the photo camera. A picture is kept, so the upscaler gathers its
+   * whole cycle of shifted samples for it (#1556).
    * Null before the first frame or with a lost device.
    */
   snapshot(options: { full?: boolean; maxSide?: number } = {}): HTMLCanvasElement | null {
     if (this.holdDraws || !this.started || (this.renderer as unknown as GuardedRenderer)._isDeviceLost) return null
     const before = this.renderer.getPixelRatio()
     const target = options.full ? snapshotPixelRatio(before, devicePixelRatio || 1, Math.max(innerWidth, innerHeight), options.maxSide ?? 3840) : before
-    if (target !== before) {
-      try {
-        this.renderer.setPixelRatio(target)
-        // Twice: anything that blends with the frame before it settles at the new size.
-        const copy = this.copyFrame(2, true)
-        if (copy) return copy
-      } catch (error) { console.warn('A full-size screenshot could not be made; taking it at the play size.', error) }
-      finally {
-        this.renderer.setPixelRatio(before)
-        // The resize cleared the canvas; the loop is stopped, so draw the paused view again.
-        try { this.drawWorldCapture(1) } catch { /* The copy below draws too. */ }
+    const cycle = () => this.postChain?.startCycle?.() ?? 1
+    const putBack = this.postChain?.setAside?.()
+    try {
+      if (target !== before) {
+        try {
+          this.renderer.setPixelRatio(target)
+          // Twice: anything that blends with the frame before it settles at the new size.
+          const copy = this.copyFrame(Math.max(2, cycle()), true)
+          if (copy) return copy
+        } catch (error) { console.warn('A full-size screenshot could not be made; taking it at the play size.', error) }
+        finally { this.renderer.setPixelRatio(before) }
       }
+      return this.copyFrame(cycle())
+    } finally {
+      putBack?.()
+      if (putBack || target !== before) try { this.drawWorldCapture(1) } catch { /* The next frame draws too. */ }
     }
-    return this.copyFrame(1)
   }
   /**
    * Draw `draws` frames and copy the last into a new 2D canvas, all in this task. `verify` reads
@@ -1455,11 +1462,12 @@ export class Game {
     let drawn = false
     runGuarded(this.renderer as unknown as GuardedRenderer, () => {
       for (const system of this.systems) system.prepareWorldCapture?.()
-      // pause() stops Three's animation bookkeeping too. Invalidate per-frame
-      // pass caches without advancing shader time, physics or the camera (#796).
+      // pause() stops Three's animation bookkeeping too, and in the photo camera no animation frame
+      // passes between these draws. Invalidate per-frame pass caches, or the upscaler skips every
+      // draw (#1556), without advancing shader time, physics or the camera (#796).
       type NodeFrameClock = { frameId: number; time?: number; deltaTime?: number; lastTime?: number; update?: () => void }
       const clock = (this.renderer as unknown as { _nodes?: { nodeFrame?: NodeFrameClock } })._nodes?.nodeFrame
-      const freezeClock = Boolean(this.paused && clock)
+      const freezeClock = Boolean(clock)
       const savedTime = freezeClock ? clock!.time : undefined
       const savedDelta = freezeClock ? clock!.deltaTime : undefined
       const savedUpdate = freezeClock ? clock!.update : undefined
@@ -1473,7 +1481,7 @@ export class Game {
       }
       try {
         for (let i = 0; i < draws; i++) {
-          if (this.paused && clock) clock.frameId++
+          if (clock) clock.frameId++
           this.drawPresentedWorld(16)
         }
       } finally {
@@ -1489,6 +1497,8 @@ export class Game {
           if (savedDelta !== undefined) clock.deltaTime = savedDelta
           clock.lastTime = performance.now()
         }
+        // The world stood still meanwhile, so play goes on from here with no catch-up step.
+        if (!this.paused) this.last = performance.now()
       }
       drawn = true
     })
@@ -1519,14 +1529,23 @@ export class Game {
   }
 
   /**
+   * True while nobody has entered a world and the galaxy owns the picture: in the lobby, and on the
+   * dive from the tap until the cloud covers the view (every entry joins right after that, Shell.descent).
+   * The world does not step then. It used to on the dive, 5 times a second, so its first tick fell in the
+   * dive's first frame: on a phone about a second of planting, cave building and physics (#904), often
+   * for a world the tap was about to replace.
+   */
+  private worldAsleep(): boolean {
+    return !!this.isPreEntry?.() && (this.holdDraws || (this.view() === 'covered' && !lobbyWorldPreload.value))
+  }
+
+  /**
    * Run lightweight audio and lobby-UI ticks (~15 Hz) while pre-entry defers world physics and
    * WebGPU draws (#505), keeping the adaptive lobby score scheduled well inside its 0.35 s
    * lookahead without running Rapier or scene rendering.
    */
   private stepLobbyTick(): void {
-    if (this.paused) return
-    const deferLobby = this.view() === 'covered' && !!this.isPreEntry?.() && !lobbyWorldPreload.value
-    if (!deferLobby) return
+    if (this.paused || !this.worldAsleep()) return
     // coveredTickSkipped() bypasses step() throughout pre-entry deferLobby, so clear the startup
     // load flag and hide the unseen world canvas here just as 3a858055b intended (#745).
     if (this.quality?.isLoading) this.quality.finishLobbyLoad?.()
@@ -1552,17 +1571,15 @@ export class Game {
   isPreEntry?: () => boolean
 
   private coveredTickSkipped(rafTime?: DOMHighResTimeStamp): boolean {
+    // Nobody sees or shares this world yet: no tick at all, so neither the lobby nor the dive stalls on one.
+    if (this.worldAsleep()) return true
     // The galaxy owns the moving picture throughout a held flight, even though its
-    // descent class normally means the world is visible. Cold startup must also wait
-    // unless world shader compilation is deferred to first world entry.
-    const deferLobby = this.view() === 'covered' && !!this.isPreEntry?.() && !lobbyWorldPreload.value
-    if (!this.holdDraws && !deferLobby && (this.view() !== 'covered' || this.startupFrames < 3 || this.quality.isLoading || this.startupWarm)) return false
+    // descent class normally means the world is visible.
+    if (!this.holdDraws && (this.view() !== 'covered' || this.startupFrames < 3 || this.quality.isLoading || this.startupWarm)) return false
     const now = rafTime !== undefined && Number.isFinite(rafTime) && rafTime > 0 ? rafTime : performance.now()
     const elapsed = Math.max(0, now - this.last)
-    // Before first world entry nobody sees or shares this world: while the galaxy lobby covers
-    // the screen, skip simulation ticks completely so Rapier WASM never stalls lobby drag frames.
-    // During held flights (`holdDraws` with `view === 'lobby'`), keep 5 Hz pacing.
-    if (this.isPreEntry?.()) return deferLobby ? true : elapsed < 200
+    // The lobby with its world preloading (gfx.lobbyWorldPreload), once that has settled.
+    if (this.isPreEntry?.()) return elapsed < 200
     return !coveredTickDue(elapsed, flashSwitches.frameCap30 ? 30 : frameCapMs())
   }
 
@@ -2215,7 +2232,12 @@ export class Game {
     if (this.incompleteEntryLevel === undefined && this.entryQualityLevel === this.quality?.governor.level) this.kept?.entered(this.keptLevel(), planet, String(seed), !groundGeneratedForVisit())
   }
 
-  /** Start non-GPU entry fleet downloads (Cyber/Omega GLBs and tread modules) after Play is clicked. */
+  /** At the tap: the files and shapes of the entry fleet, and no vehicle built while the dive is on screen (#866). */
+  shapeEntryFleet(): void {
+    for (const system of this.systems) system.shapeEntryFleet?.()
+  }
+
+  /** Under the cover: build the parked Cyber and Omega, and fetch what is not here yet. */
   prefetchEntryFleet(): void {
     for (const system of this.systems) system.prefetchEntryFleet?.()
   }
@@ -2909,6 +2931,8 @@ export class Game {
     carryHistory?(turn: THREE.Matrix4): void
     restartHistory?(): void
     skipHandovers?(): void
+    startCycle?(): number
+    setAside?(): (() => void) | undefined
     drawCoveredVehicle?(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera): boolean
     withoutGlass?<T>(draw: () => T): T
     warmCovered?(warm: CoveredWarm, preset: AdjacentRenderPreset): Promise<void>

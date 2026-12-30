@@ -150,6 +150,9 @@ export function nightLightOnFace(up: number, toKey: number, sky: number, bounce:
   return Math.max(0, (sky + bounce) / 2 + up * (sky - bounce) / 2) + key * Math.max(0, toKey)
 }
 
+/** Linear blue light shared by Glacial hall rock, hanging crystals and frozen pools (#1606, #1555). */
+export const ICE_HALL_BASE_RGB = [0.013, 0.022, 0.035] as const
+
 /** Cool tint of the minimum (about unit luminance): moonlit rather than warm, so it never reads as a lamp. */
 export const CAVE_MIN_TINT: readonly [number, number, number] = [0.86, 0.98, 1.16]
 /** Share of the facing-on minimum that rock seen edge-on gets, as radiance; edge-on is the one held to the setting. */

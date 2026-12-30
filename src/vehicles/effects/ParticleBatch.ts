@@ -7,6 +7,7 @@ import {cutCockpit,outsideCockpit} from '../../world/water/vehicleCutout'
 import {HeightEnvelope} from '../../world/water/heightEnvelope'
 import { markRange } from '../../fx/updateRanges'
 import { createSoftDepthTexture, dustScaleNode, particleLightingNodes, softParticleDepthFactor } from '../../fx/softDepth'
+import { fireBlackbodyActiveNode, MAX_SPARK_STREAK_ASPECT, MIN_SPARK_STREAK_WIDTH } from '../../fx/blackbody'
 import { midPassCopyAllowed } from '../../core/midPassCopy'
 import { vertexStageOnly } from './vertexStage'
 
@@ -209,13 +210,36 @@ function buildPooledParticleMaterial(
     return w
   })().toVar()
   const visible = aliveBool.and(halfWeight.greaterThan(0.001)).toVar()
+  const bbOn = fireBlackbodyActiveNode()
+  const flightLen = flight ? Fn(() => {
+    const len = float(0).toVar()
+    If(visible, () => { len.assign(flight.length()) })
+    return len
+  })().toVar() : null
+  // Energy-conserving spark streak metrics (#1577): when blackbody mode is active, stretching a
+  // fast spark along its projected velocity narrows width slightly and scales radiance by
+  // 1 / (aspectRatio * widthScale) so integrated radiant flux stays constant.
+  const streakMetrics = flightLen ? Fn(() => {
+    const out = vec3(1, aspectU.add(flightLen.mul(streakU)), 1).toVar()
+    If(bbOn.greaterThan(0.5), () => {
+      const safeAspect = aspectU.max(1e-4)
+      const ratio = out.y.div(safeAspect).clamp(1, MAX_SPARK_STREAK_ASPECT).toVar()
+      const stretchT = ratio.sub(1).div(float(MAX_SPARK_STREAK_ASPECT - 1)).clamp(0, 1)
+      const wScale = mix(float(1), float(MIN_SPARK_STREAK_WIDTH), stretchT).toVar()
+      out.x.assign(wScale)
+      out.y.assign(safeAspect.mul(ratio))
+      out.z.assign(float(1).div(ratio.mul(wScale)))
+    })
+    return out
+  })().toVar() : null
   // Pack per-instance tint*lighting and life*opacity*waterHalf into one vec4 varying inside one
   // visible guard so both dead slots and the inactive water-half clone skip exposure/unlit lighting,
   // sin(unit*PI)/smoothsteps, flight length, and atan rotation ALU.
   const partVal = Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
     If(visible, () => {
-      const c = isDust ? attribute('fxTint', 'vec3') : attribute('fxTint', 'vec3').mul(hotExposureNode())
+      const baseC = isDust ? attribute('fxTint', 'vec3') : attribute('fxTint', 'vec3').mul(hotExposureNode())
+      const c = streakMetrics ? baseC.mul(streakMetrics.z) : baseC
       let a: T.Node<'float'>
       if (fire) {
         const env = float(1).toVar()
@@ -255,12 +279,7 @@ function buildPooledParticleMaterial(
   const vPartSize = visibleSize.toVarying('vPartSize')
   const depthTex = midPassCopyAllowed() ? createSoftDepthTexture() : undefined
   const dustLight = isDust ? particleLightingNodes() : null
-  const flightLen = flight ? Fn(() => {
-    const len = float(0).toVar()
-    If(drawn, () => { len.assign(flight.length()) })
-    return len
-  })() : null
-  m.scaleNode = vertexStageOnly(flightLen ? vec2(visibleSize, visibleSize.mul(aspectU.add(flightLen.mul(streakU)))) : vec2(visibleSize, visibleSize.mul(aspectU)), vec2(0))
+  m.scaleNode = vertexStageOnly(streakMetrics ? vec2(visibleSize.mul(streakMetrics.x), visibleSize.mul(streakMetrics.y)) : vec2(visibleSize, visibleSize.mul(aspectU)), vec2(0))
   // The quad's own up axis turned onto the flight direction (a tiny bias keeps atan defined at rest).
   if (flight) m.rotationNode = vertexStageOnly(Fn(() => {
     const rot = float(0).toVar()

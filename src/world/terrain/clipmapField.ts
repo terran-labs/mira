@@ -18,6 +18,7 @@ import { ROAD_DIST_CAP } from './generate'
 import { MAX_GRADE, ROAD_WIDTH } from './roadConstants'
 import { crownReach, hasGlassCrown } from './massif'
 import { drain, type SliceStep } from '../../core/sliced'
+import { snowDeformCompiled, snowDeformVertexDispNode } from './snowDeform'
 
 // Two 10-bit octahedral normal coordinates and one smoothing flag fit exactly in a float.
 const NORMAL_RANGE = 1024
@@ -719,7 +720,7 @@ export class ClipmapField {
     }
   }
 
-  nodes() {
+  nodes(snowDeformOn = snowDeformCompiled()) {
     const model: GroundNode = modelWorldMatrix
     const step = model.element(0).x.toVar()
     const invStep = float(1).div(step).toVar()
@@ -921,10 +922,19 @@ export class ClipmapField {
       })
       return relief
     })().toVar()
+    const unpackRoad = (p: GroundNode) => p.z.floor().mul(1 / ROAD_STEPS)
     const raw = Fn((_: unknown[], _builder: unknown) => {
-      if (!this.microInGraph && this.microGain.value <= 0) return elevation
-      this.microInGraph = true
-      return elevation.add(micro.x)
+      let baseY: GroundNode = elevation
+      if (this.microInGraph || this.microGain.value > 0) {
+        this.microInGraph = true
+        baseY = elevation.add(micro.x)
+      }
+      if (snowDeformOn && snowDeformCompiled()) {
+        const roadAt = interpolateTri(unpackRoad(corner), unpackRoad(b), unpackRoad(c))
+        const snowDisp = snowDeformVertexDispNode(clampedWorld, step, baseNormal.y, sample.x.sub(this.sea), roadAt)
+        return baseY.add(snowDisp)
+      }
+      return baseY
     })().toVar()
     const shaded = Fn((_: unknown[], _builder: unknown) => {
       if (!this.microInGraph && this.microGain.value <= 0) return smoothNormal.normalize()

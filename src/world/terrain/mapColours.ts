@@ -8,7 +8,7 @@ import { Vector3 } from 'three/webgpu'
 import type { TerrainData } from './generate'
 import { glacialFieldPhases, LOOK_GLACIAL, sampleGlacialField } from './glacialFields'
 import { glacialGroundColour, glacialTones, type RGB } from './glacialGround'
-import { lavaSurfaceAt } from './lava'
+import { lavaSurfaceAt, riverProfileAt } from './lava'
 import { paletteFor, SEA_ICE } from './palettes'
 import {
   BADLANDS_PROVINCE_COLORS, KALRAITH_OBSIDIAN_COLORS, LOOK_BADLANDS, LOOK_KALRAITH,
@@ -163,7 +163,7 @@ export function* mapColourSteps(data: TerrainData, sampler: Pick<HeightSampler, 
           }
         }
         // Lake, pools and rivers above the sea: lava on a volcano's world, else water.
-        if (inland && lavaSurfaceAt(lavaData, x, z, -Infinity, rivers) > h - 0.5) c = lakeColor
+        if (inland && lavaSurfaceAt(lavaData, x, z, -Infinity, rivers, undefined, riverProfileAt) > h - 0.5) c = lakeColor
       }
       out[rowOffset + ix] = c
     }

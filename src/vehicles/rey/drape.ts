@@ -276,9 +276,11 @@ export class ReyDrape {
     if (this.rest < .001) this.rest = 0
     const jump = p.grounded || p.swimming ? 0 : loose * (1 - .45 * Math.tanh(vertical / 5))
     this.arc.step(jump, dt, 8, !!p.reset)
-    const clearance = loose ? this.tailChain(p, speed, bounded(flick, -1, 1)) : 0
-    this.writeTail(speed, board, glide, safeTail, safeLift, bounded(flick, -1, 1), loose)
-    this.writeCape(speed, safeGather, loose, clearance, dt, !!p.reset)
+    const grab = bounded(p.grab ?? 0, 0, 1)
+    const free = Math.max(loose, grab)
+    const clearance = free ? this.tailChain(p, speed, bounded(flick, -1, 1)) : 0
+    this.writeTail(speed, board, glide, safeTail, safeLift, bounded(flick, -1, 1), free)
+    this.writeCape(speed, safeGather, free, clearance, dt, !!p.reset, grab)
     if (safeGather && safeLift > 1.15) this.drapeOverTail(safeGather, safeLift, safeTail)
     if (seat || flight) this.foldIntoSeat(seat, flight)
     this.position.needsUpdate = true
@@ -340,7 +342,7 @@ export class ReyDrape {
     }
   }
 
-  private writeCape(speed: number, gather: number, loose: number, clearance: number, dt: number, reset: boolean): void {
+  private writeCape(speed: number, gather: number, loose: number, clearance: number, dt: number, reset: boolean, grab: number): void {
     const { width, shoulder, drop } = this.detail
     const columns = width + 1
     const { depth: foldDepth, hemRise, waveSin, waveCos } = this.capeFolds
@@ -371,6 +373,15 @@ export class ReyDrape {
     const flutter = 0.008 + airflow * 0.049 + loose * (.012 + .033 * airflow)
     const phaseSin = Math.sin(this.phase), phaseCos = Math.cos(this.phase)
     const rest = this.rest * loose
+    // Tension draws the two forward folds back before the shoulders turn.
+    // Leave the collar stitches fixed. Resolve the air stream in the same
+    // torso frame so it cannot drag a loose row back through the rider.
+    const tension = smoothstep(grab, 0, .58)
+    if (grab) {
+      this.local.copy(this.torsoMatrix).invert()
+      this.tangent.set(0, 0, 1).transformDirection(this.local)
+      this.up.set(0, 1, 0).transformDirection(this.local)
+    }
     const left = this.armClearance(this.rig.leftArm) * loose
     const right = this.armClearance(this.rig.rightArm) * loose
     for (let col = 0; col <= width; col++) {
@@ -380,9 +391,12 @@ export class ReyDrape {
       const angle = u * COLLAR.halfArc
       const rootX = COLLAR.radiusX * Math.sin(angle)
       const rootZ = COLLAR.z + COLLAR.radiusZ * Math.cos(angle)
-      const wrap = smoothstep(Math.abs(u), .56, 1)
-      const shoulderX = 0.30 * u
-      const shoulderY = 0.37 - (0.026 + .022 * rest) * edge
+      const wrap = smoothstep(Math.abs(u), .56, 1) * (1 - tension)
+      // Round the shoulder before drawing the edges inward. The seam is
+      // tucked into the suit, but the first loose row must clear its shell.
+      const shoulderControl = rootX + (.066 + .087 * tension) * u
+      const shoulderX = (.30 - .065 * tension) * u
+      const shoulderY = .37 - .064 * tension - (.026 + .022 * rest) * edge
       // Carry the yoke over a retreating elbow. Keep the central folds
       // free and the outer seam behind the arm through the backswing.
       const overArm = (u < 0 ? left : right) * smoothstep(Math.abs(u), .27, .75)
@@ -396,9 +410,9 @@ export class ReyDrape {
         // The open edges turn forward onto the yoke, over the shoulder and then rearward.
         // The back of the collar hangs rearward from its first row.
         this.write(index, this.torsoMatrix,
-          cubic(rootX, rootX + .066 * u, shoulderX + .012 * u, shoulderX, t),
-          cubic(COLLAR.y, .451 - .026 * wrap, shoulderY + .117, shoulderY, t) + crest + .55 * pleat,
-          cubic(rootZ, lerp(rootZ + .045, -.182, wrap), lerp(shoulderZ - .055, -.062, wrap), shoulderZ, t)
+          cubic(rootX, shoulderControl, shoulderX + .012 * u, shoulderX, t),
+          cubic(COLLAR.y, .451 - .026 * wrap, shoulderY + .117 - .06 * tension, shoulderY, t) + crest + .55 * pleat,
+          cubic(rootZ, lerp(rootZ + .045 + .055 * tension, -.182, wrap), lerp(shoulderZ - .055, -.062, wrap), shoulderZ, t)
             + pleat * (1 - 1.45 * wrap * roll))
       }
       for (let row = 1; row <= drop; row++) {
@@ -429,7 +443,14 @@ export class ReyDrape {
         const x = shoulderX + (sweep + .028 - edgeTuck + .36 * wave * edge) * t * t + u * widthChange
         const y = shoulderY - length * fall + fold * (.55 * slack + trail * t) + (belly + wave) * trail - .060 * t * t * trail + hemCurl
         const z = shoulderZ - overArm * smoothstep(t, .22, .9) + length * trail + fold * (slack + fall * t) + (belly + wave) * fall + rearClearance
-        if (rest < .001) this.write(index, this.torsoMatrix, x, y, z)
+        if (grab) {
+          const hem = this.cross.set(x, shoulderY, shoulderZ + fold)
+            .addScaledVector(this.tangent, length * .94)
+            .addScaledVector(this.up, length * .25 + belly + wave + hemCurl)
+          hem.z = Math.max(hem.z, shoulderZ)
+          const v = this.point.set(x, y, z).lerp(hem, grab)
+          this.write(index, this.torsoMatrix, v.x, v.y, v.z)
+        } else if (rest < .001) this.write(index, this.torsoMatrix, x, y, z)
         else {
           // Only the folds over the tail need to lift. A soft envelope
           // in pelvis space lets the outer edges hang past it freely.
@@ -464,7 +485,10 @@ export class ReyDrape {
    * just the end point. The tip continues to move when the hips stop. */
   private tailChain(p: ReyPoseInput, speed: number, flick: number): number {
     const run = smoothstep(speed, 1, 10)
-    const arch = .63 * run + (.45 - .17 * run) * this.arc.value + .65 * this.tailRise
+    const brace = p.climb ? .46 * smoothstep(p.climb.time, .12, .72) * (1 - smoothstep(p.climb.time, 1, 1.56)) : 0
+    const sweep = bounded(p.sweep ?? 0, -1, 1)
+    const grab = bounded(p.grab ?? 0, 0, 1)
+    const arch = brace + grab * (.24 + .22 * sweep) + .63 * run + (.45 - .17 * run) * this.arc.value + .65 * this.tailRise
     // Bury the first ring under the belt and sweep out of the hip
     // before hanging down. The cap must stay inside the suit.
     const rest = this.rest
@@ -473,7 +497,7 @@ export class ReyDrape {
       const t = (i - .5) / LINKS
       const phase = this.tailPhase - (4.5 + 1.1 * rest) * t
       const sway = reyTailWave.value * (.23 + .44 * t) * Math.sin(phase)
-      const yaw = sway + t * (1.9 * this.tailTurn + .48 * flick) - this.rig.pelvis.rotation.y
+      const yaw = sway * (1 - .56 * grab) + t * (1.9 * this.tailTurn + .48 * flick - .72 * grab * sweep) - this.rig.pelvis.rotation.y
       const down = 1.28 - 1.58 * t ** 3 - arch * (1.15 - .55 * t)
         + .15 * t * Math.cos(phase) - .24 * Math.abs(flick) * t
       const back = Math.cos(down)

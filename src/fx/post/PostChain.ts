@@ -851,6 +851,7 @@ export class PostChain {
    * (FOCUS_SUBJECT_RADIUS). Unset, or returning null, nothing is guarded.
    */
   focusSubject: (() => THREE.Object3D | null) | null = null
+  playerVehicle: (() => import('../../vehicles/Vehicle').Vehicle) | null = null
   /** The liquid the lens was last in was lava: the murk focus is water's alone. */
   private lensInLava = false
   private readonly reducedMotion = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null
@@ -2010,6 +2011,11 @@ export class PostChain {
    */
   skipHandovers(): void { this.handoversSkipped = true }
 
+  /** Gather a whole cycle of shifted samples again, for a picture that is kept (Game.snapshot, #1556): how many draws that takes. */
+  startCycle(): number { return this.built?.temporalNode?.startCycle?.() ?? 1 }
+  /** Set the picture play has gathered aside while another is drawn; what it returns puts it back (Game.snapshot, #1556). */
+  setAside(): (() => void) | undefined { return this.built?.temporalNode?.setAside?.() }
+
   private resetHistory(graph: Built): void {
     graph.froxelFog?.resetHistory()
     graph.cloudHistory?.resetHistory()
@@ -2301,6 +2307,7 @@ export class PostChain {
       // Use zero-copy ping-pong TAAUNode for both native 1.0x Cinematic/Ultra (with Velocity MRT)
       // and sub-resolution TAAU, avoiding Three TRAANode's two full-screen copyTextureToTexture blits.
       temporalNode = taau(color, depth, velocity ? scenePass.getTextureNode('velocity') : null, camera, isTaau ? taauScale : 1)
+      if (isTaau && !velocity) temporalNode.playerVehicle = this.playerVehicle
       color = temporalNode.getTextureNode()
       disposables.push(temporalNode)
     }

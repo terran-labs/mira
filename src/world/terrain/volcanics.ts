@@ -60,7 +60,7 @@ import { VISUAL_DETAIL_MAX, buildBedTexture, buildRiverSurface, buildStillSurfac
 import { LENS_BAND, updateDrawnSea } from '../water/drawnSurface'
 import { setSeaShield } from '../water/seaShield'
 import { WaterfallMist, cascadeSpraySources, fallsFromRivers } from '../water/mist'
-import { type ConfluencePoint, type ContainedHalfWidth, blendCascadeShelves, clipRiverAboveLevel, computeContainedHalfWidths, confluenceLine, createFallMaterial, drapedRivers, IN_STILL, receivingWater, riverCrossing, riverPieces, seatLevel, waterRiverLines } from '../water/falls'
+import { type ConfluencePoint, type ContainedHalfWidth, waterRibbon, clipRiverAboveLevel, computeContainedHalfWidths, confluenceLine, createFallMaterial, IN_STILL, receivingWater, riverCrossing, riverPieces, seatLevel, waterRiverLines } from '../water/falls'
 import { paletteFor } from './palettes'
 import { retire } from '../../core/retire'
 import { drain, LateJob, type SliceStep } from '../../core/sliced'
@@ -475,6 +475,7 @@ interface PendingStillBody {
 }
 
 interface PendingWaterRiver {
+  strip: readonly { x: number; y: number; z: number }[]
   name: string
   river: TerrainData['lava']['rivers'][number]
   riverLine: readonly (ConfluencePoint | { x: number; y: number; z: number })[]
@@ -511,7 +512,7 @@ function* waterRibbonSteps(ground: Ground, cell: number, seaLevel: number, seate
       minY: seaLevel,
       alongSurface: true,
       bankTucked: v2,
-      waterBanks: { cell, carvedHead },
+      waterBanks: { cell, carvedHead, strip: item.strip, half: r.width / 2 },
       halfWidths,
     },
   )
@@ -1547,13 +1548,16 @@ export class Volcanics implements System {
       // Water: still surfaces with the bed under them, rivers at their true surface.
       // Skip inland pool or lake discs submerged at/below ocean sea level (#518).
       const still = this.newStill.material
-      const queueStill = function* (x: number, y: number, z: number, radius: number, useLip: boolean, calm: boolean, material: THREE.Material = still, spring = false): Generator<SliceStep, void> {
+      const queueStill = function* (x: number, y: number, z: number, radius: number, useLip: boolean, calm: boolean, material: THREE.Material = still, spring?: 'hall' | 'stream'): Generator<SliceStep, void> {
         const name = bodies.nameBody('still', { x, z }, radius)
         if (defer && material === still) {
           pendingStills.push({ name, x, y, z, radius, spacing: stillSpacing, useLip, calm, minY: seaLevel })
         } else {
-          yield* bodies.lay(name, poolTouched(x, z, radius), () =>
-            add(buildStillSurface(ground, x, y, z, radius, stillSpacing, useLip ? lip : undefined, calm, seaLevel), material, true, stillSpacing, 0, spring))
+          yield* bodies.lay(name, poolTouched(x, z, radius), () => {
+            const disc = buildStillSurface(ground, x, y, z, radius, stillSpacing, useLip ? lip : undefined, calm, seaLevel)
+            if (spring === 'hall') disc.userData.hallIce = true
+            return add(disc, material, true, stillSpacing, 0, spring === 'stream')
+          })
           bodies.hasStillMesh = true
         }
       }
@@ -1612,7 +1616,7 @@ export class Volcanics implements System {
       // Keep the carved basin and give it the same solid lid as an outdoor pool.
       if (this.builtFrozen) for (const c of data.caverns ?? []) {
         const p = c.mineralPool
-        if (p && aboveSea(p.surface)) yield* queueStill(p.x, p.surface, p.z, p.radius, false, false)
+        if (p && aboveSea(p.surface)) yield* queueStill(p.x, p.surface, p.z, p.radius, false, false, still, 'hall')
       }
       const caves = data.caves ?? []
       for (const c of caves) {
@@ -1620,14 +1624,14 @@ export class Volcanics implements System {
           // Tuck the flat disc into the bank. Alpine springs reflect the cliff with the
           // same still-water material as the tarns they feed.
           const discR = v2 ? c.poolRadius + 0.85 : c.poolRadius
-          yield* queueStill(c.poolX, c.surfaceY, c.poolZ, discR, false, v2 && !calmLakes, calmLakes ? calmLake() : still, true)
+          yield* queueStill(c.poolX, c.surfaceY, c.poolZ, discR, false, v2 && !calmLakes, calmLakes ? calmLake() : still, 'stream')
           yield
         }
       }
       for (const { source: p } of lava.rivers) {
         if (!p || !aboveSea(p.surface)) continue
         if (caves.some(c => c.poolRadius > 0 && c.poolX === p.x && c.poolZ === p.z)) continue
-        yield* queueStill(p.x, p.surface, p.z, p.radius, true, false, calmLakes ? calmLake() : still, true)
+        yield* queueStill(p.x, p.surface, p.z, p.radius, true, false, calmLakes ? calmLake() : still, 'stream')
         yield
       }
       // On landlocked mountain-lake worlds (#212, #762), rivers feed calm-lake pools and must share
@@ -1635,19 +1639,12 @@ export class Volcanics implements System {
       // A pending ribbon takes the active river material when it is built.
       const riverMaterial = calmLakes ? calmLake() : undefined
       const waterAt = receivingWater(lava, seaLevel)
-      const blendAt = receivingWater(lava, seaLevel, true)
       const poolAndSea = receivingWater({ lake: null, rivers: lava.rivers, pools: lava.pools }, seaLevel)
-      // The lake and inland pools above sea level alone: what a river's mouth is carried on over (confluenceLine).
-      const bodyAt = receivingWater({
-        lake: lava.lake && aboveSea(lava.lake.surface) ? lava.lake : null,
-        rivers: lava.rivers,
-        pools: lava.pools.filter((p) => aboveSea(p.surface)),
-      }, -Infinity)
       const drawn: { points: { x: number; y: number; z: number }[]; width: number; drops: RiverDrop[] }[] = []
       const pendingRivers: PendingWaterRiver[] = []
       const beds: Parameters<typeof setRiverBed>[1][number][] = []
       // The drape physics floats on (ProceduralTerrain.waterRivers): one line for both.
-      const lines = drapedRivers(lava, this.sampler, seaLevel, seated)
+      const lines = waterRiverLines(data, this.sampler, seaLevel)!
       yield
       for (const [ri, r] of lava.rivers.entries()) {
         if (r.points.length < 2) continue
@@ -1655,25 +1652,13 @@ export class Volcanics implements System {
         const pieces = riverPieces(ground, r.points, r.width, r.overflow ? poolAndSea : waterAt, worldGravity.value, waterRiverMaxSpeed.value, lines[ri], v2, !!r.cascade)
         if (pieces.points.length < 2) continue
         const spacing = pieces.drops.length ? Math.min(riverStep, 1) : riverStep
-        const riverBlendAt = r.tributary
-          ? (x: number, z: number) => {
-            const dx = x - r.pool.x, dz = z - r.pool.z
-            const base = blendAt(x, z)
-            return dx * dx + dz * dz < r.pool.radius * r.pool.radius ? Math.max(base, r.pool.surface) : base
-          }
-          : blendAt
-        // Seated: the mouth runs on over the water it reaches and thins away there, and the
-        // lake is still water for an overflow river's head (it is only draped past it).
-        const confluence = seated || r.cascade ? confluenceLine(pieces.points, riverBlendAt, bodyAt) : undefined
-        const rawLine = confluence && r.cascade ? blendCascadeShelves(confluence, lava) : confluence ?? pieces.points
-        const riverLine = clipRiverAboveLevel(rawLine, seaLevel)
+        const { riverLine, riverBlendAt, halfWidths } = waterRibbon(lines[ri])
         if (riverLine.length < 2) continue
         // A cleft's sides are real cliff banks. Raising the water vertices to their height
         // makes spikes above the waterline at its throat (#572, #705).
         const carvedHead = r.headwater?.kind === 'cleft'
         const name = this.nameBody('stream', r.points[0], r.width), touched = !moved || streamOn(moved, r)
-        const item = { name, river: r, riverLine, riverBlendAt: v2 ? riverBlendAt : blendAt, spacing, carvedHead,
-          halfWidths: v2 ? computeContainedHalfWidths(ground, riverLine, r.width * 0.5, riverBlendAt, true) : undefined }
+        const item = { name, river: r, strip: lines[ri], riverLine, riverBlendAt, spacing, carvedHead, halfWidths }
         if (defer) {
           pendingRivers.push(item)
         } else {

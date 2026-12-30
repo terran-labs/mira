@@ -131,8 +131,12 @@ effect at once or after a reload). This table is written from the switch list in
 | `?airVolume=0` | `0` | Vehicles, smoke, sparks and small props work out the distance haze, aerial light and fog banks in their own shaders, as the land does, instead of reading them from the shared air volume. Slower to prepare and to draw; for finding a fault in the volume. | after a reload |
 | `?pbrRocks=0` | `0` | Use the procedural granite, talus, lakebed and boulder shaders instead of the lazy-loaded KTX2 PBR terrain packs. | at once |
 | `?fissureFloor=off` | `off` | Draw no glowing fissures on Fire and Seam ground, to tell a fault of theirs from one of the ground under them. | after a reload |
+| `?snowDeform=1` | `1` | Enable the 512x512 toroidal snow-rut deformation buffer and snow shading probe on Desktop High/Ultra Glacial and Alpine. | after a reload |
+| `?sandCraft=0` | `0` | Revert Desert aeolian ripples, powder vs crust roughness split, and bufferless wind-transport sand gusts to the previous shading. | at once |
 | `?waterLean=0` | `0` | Revert water sun glitter, grazing reflection tilt and wind-aligned aged foam streaks to the legacy sun-path shading. | at once |
+| `?vehicleShade=0` | `0` | Hide the soft vehicle shadows on phones at Medium. | at once |
 | `?seaIceGlint=0` | `0` | Use a flat surface for sea ice highlights on computers, as on phones. | after a reload |
+| `?fireBlackbody=0` | `0` | Revert lava melt, flames, Yeti campfires and embers to legacy RGB fire ramps and unscaled sparks. | at once |
 | `?tapPipes=1` | `1` | World shaders built at the tap: Keep each planet's shader requests on this device and hand them to the browser at the next tap on it, so they are built during the flight down. The first entry to a planet still builds them after it. | after a reload |
 | `?tapPipes=0` | `0` | World shaders built at the tap: Never keep or hand over shader requests: every entry builds its shaders after the flight down. | after a reload |
 | `?ddgi=0` | `0` | Outdoor GI (DDGI): Disable 2-cascade toroidal DDGI outdoor global illumination at every level (zero DDGI shader code compiled). | after a reload |
@@ -145,6 +149,7 @@ effect at once or after a reload). This table is written from the switch list in
 | `?gridStep=4` | `4` | Heightfield grid step: Force the standard 4 m physical heightfield (513x513 on a 2048 m world) for this visit. | after a reload |
 | `?skyVars=0` | `0` | Leave the variables of the sky's shader outside its main function, which takes some phones longer to build. | after a reload |
 | `?cameraCaves=0` | `0` | Check distant caves and every candidate camera angle to compare frame times. | at once |
+| `?ownEdges=0` | `0` | Ignore vehicle motion when upscaling the player’s vehicle. | at once |
 | `?lateShaders=1` | `1` | Unseen shaders last at the entry: Ask for the shaders of things nobody sees at the landing after all others, and enter without waiting for them. | after a reload |
 | `?lateShaders=0` | `0` | Unseen shaders last at the entry: Leave the shaders of things nobody sees at the landing to the first seconds of play, one at a time. | after a reload |
 | `?frameCanary=1` | `1` | Count WebGPU command buffers the browser accepted but never ran, which shows on screen as a black frame and which Safari reports nowhere, in the same on-screen counter as ?blank=1 and in the report. It starts with the renderer. | after a reload |

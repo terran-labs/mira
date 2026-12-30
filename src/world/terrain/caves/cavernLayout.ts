@@ -810,28 +810,16 @@ function easeLips(data: TerrainData, s: HeightSampler, c: CavernPlacement): void
   }
 }
 
-/** The sea enters between two low spurs. Two curving limestone benches
- * wrap the back of the dry floor, with a saddle for the spring on the right.
- * The steps are rounded over a grid cell so wheels can take them both ways. */
+/** Keep coarse terrain diagonals below the fitted stone. The shallow
+ * approach is also the parking place for a direct visit to the band. */
 function tidalBed(c: CavernPlacement, s: number, t: number, bed: number): number {
   const hall = c.tidalHall!
-  const x = t - hall.t, z = hall.s - s
-  if (z >= hall.radiusLong + 5) return bed
-  const phase = (c.seed & 255) * Math.PI / 128
-  const ripple = .65 * Math.sin(.42 * x + phase) + .48 * Math.sin(.53 * z - phase)
-  const r = Math.hypot(x, z)
-  const shore = z - .035 * x * x + ripple
-  const apron = smoothstep(7, 12, r)
-  const bank = r + ripple - .28 * z
-  const steps = .74 * smoothstep(8, 11, bank) + .91 * smoothstep(12, 15, bank)
-  // The pool lips are scenery. Grade the underlying shelf down the
-  // right bank so the runnel can meet open water without a steep cut.
-  const spill = smoothstep(4, 6.5, x) * smoothstep(14, 10.5, x)
-  const runnel = 1.35 * smoothstep(-1, -11, z) - .36 * smoothstep(-3, 6, z)
-  const shelves = (steps + (runnel - steps) * spill) * smoothstep(9, 3, z)
-  const shallows = hall.floorY + apron * (shelves - 1.83 * smoothstep(6, 12, shore))
-  const channel = smoothstep(10, hall.radiusLong + 3, z)
-  return shallows + (bed - shallows) * channel
+  const z = hall.s - s
+  if (z >= hall.radiusLong + 3) return bed
+  // Keep the footprint of the dry upper tier above sea level for the
+  // Meet lens. Leave a full cell between its shoulder and the water lane.
+  const shallows = hall.sea - .105 + .165*smoothstep(6.3,4.7,Math.hypot(t-hall.t,z))
+  return shallows + (bed - shallows)*smoothstep(hall.radiusLong-1,hall.radiusLong+3,z)
 }
 
 /** Keep the ground under the cavern, then cut the cavern's floor and the ring round it. */

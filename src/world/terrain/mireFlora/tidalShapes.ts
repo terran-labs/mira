@@ -9,7 +9,7 @@ export type Floor = (x: number, z: number) => number
 
 // Packed with the colour of the tissue. The first component selects a sound
 // band or a moving surface, the second is the tip's freedom to bend.
-export const voice = { moss:0, bass:1, snap:2, hat:3, silk:4, water:5, fan:6, deck:7 } as const
+export const voice = { moss:0, bass:1, snap:2, hat:3, silk:4, water:5, fan:6, deck:7, mist:8, beam:9, stone:10 } as const
 
 /** Shared rings, including the wrap from the last rib to the first. A whole
  * colony takes one pair of draws, for solid tissue and translucent membranes. */
@@ -29,14 +29,22 @@ export class Tissue {
     this.tint.setHex(colour).toArray(this.rgb,this.rgb.length)
     this.response.push(band,bend,light,alpha)
   }
+  quad(a: Vector3,b: Vector3,c: Vector3,d: Vector3, colour: number, light: number, band: number) {
+    const k=this.xyz.length/3
+    for (const p of [a,b,c,d]) this.vertex(p,colour,light,band)
+    if (!a.equals(b)) this.indices.push(k,k+2,k+1)
+    this.indices.push(k,k+3,k+2)
+  }
   /** Rings go from foot to crown, clockwise as seen from above. */
-  rings(sides: number, rows: number, emit: (row: number, a: number) => void) {
+  rings(sides: number, rows: number, emit: (row: number, a: number) => void, poles=false) {
     const first = this.xyz.length/3
     for (let j=0;j<rows;j++) for (let k=0;k<sides;k++) {
       emit(j,tau*k/sides)
       if (!j) continue
       const here = first + j*sides+k, next = here+1-(k+1===sides ? sides : 0)
-      this.indices.push(here-sides,here,next,here-sides,next,next-sides)
+      // At a closed pole only one triangle per rib has area.
+      if (!poles || j<rows-1) this.indices.push(here-sides,here,next)
+      if (!poles || j>1) this.indices.push(here-sides,next,next-sides)
     }
   }
   /** Tapered stem with a transported cross section. Keep the same winding

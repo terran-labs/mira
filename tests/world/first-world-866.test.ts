@@ -12,6 +12,7 @@ import { applyPlanet, currentPlanet } from '../../src/world/planets'
 import { createTerrain, terrainSteps } from '../../src/world'
 import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
 import { terrainKey, type BootGround } from '../../src/world/terrain/bootTerrain'
+import { CaveGlowWorms } from '../../src/world/terrain/caves/glowWorms/CaveGlowWorms'
 import { FirstWorld } from '../../src/world/terrain/firstWorld'
 import { sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -381,6 +382,7 @@ describe('the world built in pieces', () => {
           ...(id === 'ice' ? { residents: halfway('GlacialFlora') } : {}),
           ...(id === 'volcanic' || id === 'swamp' || id === 'badlands' ? { herd: count - 4 } : id === 'desert' ? { herd: count - 2 } : {}),
           ...(id === 'swamp' ? { gardeners: count - 1 } : {}),
+          ...(id === 'alpine' || id === 'archipelago' || id === 'swamp' ? { glowworms: after.indexOf('CaveGlowWorms') + 1 } : {}),
           late: Math.ceil(count * 0.9),
         }
         for (const [at, steps] of Object.entries(drops)) {
@@ -393,7 +395,16 @@ describe('the world built in pieces', () => {
             if (at === 'goats') expect(flock(partial)?.children.filter(o => o.children.length).length, 'goats made').toBe(1)
             if (at === 'outcroppings') expect(partial.systems[partial.systems.length - 1].constructor.name).toBe('MoonMarker')
             if (at === 'herd' || at === 'gardeners') expect(partial.game.scene.children.some(o => /^(Volcanic|Mire|Drylands) wildlife$/.test(o.name))).toBe(true)
+            // The glow worms' two materials belong to no mesh yet: nothing in the scene could give them back.
+            const freed = vi.fn()
+            if (at === 'glowworms') {
+              const worms = partial.systems[partial.systems.length - 1]
+              expect(worms).toBeInstanceOf(CaveGlowWorms)
+              const { material, washMaterial } = worms as unknown as Record<'material' | 'washMaterial', THREE.Material>
+              for (const m of [material, washMaterial]) m.addEventListener('dispose', freed)
+            }
             dropped.return(undefined as never)
+            expect(freed).toHaveBeenCalledTimes(at === 'glowworms' ? 2 : 0)
             const left = contents(partial)
             expect({ at, systems: left.systems, solid: left.solid, drawn: left.drawn.slice(1) }).toEqual({ at, systems: [], solid: [], drawn: [] })
           } finally {

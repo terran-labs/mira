@@ -137,7 +137,7 @@ export interface GlacialResidentsHandle extends WorldFaunaHandle {
   /** Write the visible mouth in the same world image as the resident. */
   mouth(index: number, out: THREE.Vector3): boolean
   /** Final rig poses, including the child only while out of the sling. */
-  visitYetiFeet?(visit: (pose: CreaturePose, scale: number) => void): void
+  visitYetiFeet?(visit: (pose: CreaturePose, scale: number, slot: number) => void, outdoors?: boolean): void
   /** Triangles in the near, middle and far forms of every resident together. */
   triangles: readonly number[]
 }
@@ -1166,10 +1166,12 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
       const speaker = bodies[exchange.speaker]
       return speaker?.root.visible && speaker.yeti?.look.cue?.sit ? exchange : undefined
     },
-    visitYetiFeet(visit) {
-      if (!group.visible) return
-      for (const b of bodies) {
-        if (b.yeti && b.root.visible && b.shade.visible) visit(b.pose, b.member.spec.scale)
+    visitYetiFeet(visit, outdoors) {
+      if (disposed || !group.visible) return
+      // Stable slots keep each sole's last plant independent of visibility and LOD.
+      for (let i = 0; i < bodies.length; i++) {
+        const b = bodies[i]
+        if (b.yeti && b.root.visible && b.shade.visible && !(outdoors && b.caveVillager)) visit(b.pose, b.member.spec.scale, i)
       }
     },
     mouth(index, out) {

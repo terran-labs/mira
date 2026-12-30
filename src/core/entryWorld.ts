@@ -33,6 +33,11 @@ export function freshLanding(query: URLSearchParams, saved: boolean): boolean {
 export class EntryWorld {
   /** Until the first entry, on a plain first visit. */
   firstVisit?: FirstVisit
+  /**
+   * The player's own room, drawn once: the tap connects to it and the entry joins it. Once is enough
+   * only because nothing asks after the page's first join; a second own world would need a new name.
+   */
+  private own?: string
 
   constructor(private readonly page: EntryPage) { this.firstVisit = page.firstVisit }
 
@@ -42,26 +47,30 @@ export class EntryWorld {
     return !shell.enteringSavedWorld && freshLanding(query, saved)
   }
 
-  /** The room an entry made now asks for. */
-  room(joined = false): { asked: string; newParallelAlpine: boolean } {
+  /** The room an entry into this world asks for: at the tap, the world it will be; at the entry, the one in hand. */
+  room(joined = false, planet = currentPlanet().id, seed = worldSeed.value): { asked: string; newParallelAlpine: boolean } {
     const { query, saved, freshAlpineSelection, shell } = this.page
     let asked = shell.room || roomFromQuery(query)
     // A saved world is the player's own: it opens in a parallel universe of itself (net/parallel.ts),
     // never a planet's public room, whose shared world would replace it.
-    if (!joined && isDefaultRoom(asked) && shell.enteringSavedWorld) asked = parallelRoomName()
+    if (!joined && isDefaultRoom(asked) && shell.enteringSavedWorld) asked = this.ownRoom()
     // So does a link that names its world by seed with no room (a link shared before planets had
     // public worlds): it still shows the world it names.
-    const seeded = !joined && isDefaultRoom(asked) && namesItsOwnWorld(query, worldSeed.value)
+    const seeded = !joined && isDefaultRoom(asked) && namesItsOwnWorld(query, seed)
     // Adding a parallel room turns a planet selection into a return link. Give it the
     // actual version before a vehicle reload can reopen it, even on the canonical seed.
     const newParallelAlpine = !joined && !saved && isDefaultRoom(asked) && !query.has('room') && !query.has('world')
-      && currentPlanet().id === 'alpine'
+      && planet === 'alpine'
       && ((seeded && freshAlpineSelection)
-        || (!query.has('planet') && !query.has('seed') && worldSeed.value !== this.page.previews.get(publicRoomFor('alpine')).seed))
-      && params.get('terrain.alpineRelief')?.value === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
-    if (seeded || newParallelAlpine) asked = parallelRoomName()
+        || (!query.has('planet') && !query.has('seed') && seed !== this.page.previews.get(publicRoomFor('alpine')).seed))
+      // An Alpine still to be landed on will be made with today's valley, whatever stands now.
+      && (planet !== currentPlanet().id || seed !== worldSeed.value
+        || params.get('terrain.alpineRelief')?.value === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief'])
+    if (seeded || newParallelAlpine) asked = this.ownRoom()
     return { asked, newParallelAlpine }
   }
+
+  private ownRoom(): string { return this.own ??= parallelRoomName() }
 
   /**
    * Set the world an entry into that room starts from: a planet's public room is its lobby preview

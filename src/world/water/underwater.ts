@@ -1668,12 +1668,13 @@ export class Underwater {
   }
 }
 
+const FLOW_SCRATCH = { x: 0, z: 0 }
 const SLOPE_SCRATCH = { sx: 0, sz: 0 }
 const NO_GLOW: readonly [number, number, number] = [0, 0, 0]
 
 /** Sample local liquid slope without crossing shoreline edges onto lower bodies or terrain. */
 export function liquidSurfaceSlope(
-  terrain: Pick<Terrain, 'liquidHeightAt' | 'liquidKindAt'>,
+  terrain: Pick<Terrain, 'liquidHeightAt' | 'liquidKindAt' | 'liquidFlowAt'>,
   x: number,
   z: number,
   surface: number,
@@ -1691,6 +1692,19 @@ export function liquidSurfaceSlope(
     const hi = sample(x + dx, z + dz), lo = sample(x - dx, z - dz)
     const s = hi !== null && lo !== null ? (hi - lo) / (2 * e) : hi !== null ? (hi - surface) / e : lo !== null ? (surface - lo) / e : 0
     return Number.isFinite(s) ? Math.max(-2, Math.min(2, s)) : 0
+  }
+  // The shallow roll into a bank is local to the water's edge. Only
+  // the downstream grade should tilt the plane across the whole lens.
+  const flow = kind === 'water' && terrain.liquidFlowAt?.(x, z, FLOW_SCRATCH)
+  if (flow) {
+    const speed = Math.hypot(flow.x, flow.z)
+    if (speed > 1e-6) {
+      const dx = flow.x / speed, dz = flow.z / speed
+      const grade = slope(e * dx, e * dz)
+      out.sx = grade * dx
+      out.sz = grade * dz
+      return out
+    }
   }
   out.sx = slope(e, 0)
   out.sz = slope(0, e)

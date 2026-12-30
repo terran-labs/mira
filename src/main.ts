@@ -25,7 +25,7 @@ import { ALPINE_SIERRA_SETTINGS } from '../shared/alpineSierra'
 import { lobbyTwinsEnabled } from './core/twinPreview'
 import { privateTwinURL } from './ui/galaxy/privateTwinInvite'
 import { createNewWorldForMe } from './ui/galaxy/newWorldForMe'
-import { PublicPreviews, canonicalNameSeed, joinRoom, namesItsOwnWorld, proposesNamedAlpine, publicRoomFor } from './core/publicWorlds'
+import { PublicPreviews, canonicalNameSeed, joinRoom, proposesNamedAlpine, publicRoomFor } from './core/publicWorlds'
 import { type PublicPlanetSeeds, createdPublicRoom, exactPublicRoom, publicRoomAddress } from '../shared/publicRooms'
 import { createPublicWorld, publicWorldClaim, resolvePublicWorldLink } from './net/publicWorlds'
 import { twinWorldCode } from './ui/galaxy/twinActions'
@@ -59,6 +59,7 @@ import { botCount, botsKeepCount } from './bots/params'
 import { CAMERA_MODE, camMode, ChaseCamera, normalizeCameraMode } from './core/ChaseCamera'
 import { linkCameraHold, type LinkCameraHold } from './core/linkCamera'
 import { readLinkStart, settleGeckoView, settleVisitLight } from './world/linkStart'
+import { LandingHour, linkNamesHour } from './world/landingHour'
 import { canEditWorld, hostControls } from './ui/worldPermissions'
 import { flashSwitches, sunShadowsLine } from './core/flashSwitches'
 import { recordBlankFrames } from './core/blankFrames'
@@ -109,6 +110,7 @@ import { Materialize, worldEntryMaterializeOptions } from './vehicles/effects/Ma
 import { onZorbPulse, warmZorbShields } from './vehicles/zorb'
 import type { Vehicle } from './vehicles/Vehicle'
 import { createEnvironment } from './world/Environment'
+import { VehicleShade } from './world/vehicleShade'
 import { PostChain } from './fx/post/PostChain'
 import { beginWorldAtStart, type createTerrain, terrainSteps } from './world'
 import { FirstWorld } from './world/terrain/firstWorld'
@@ -133,6 +135,7 @@ import { ThermalPlumes } from './world/weather/ThermalPlumes'
 import { WeatherSystem, applyWeatherQuery, setWeatherClock } from './world/weather'
 import { applyCelebrationQuery } from './world/creatures/celebrations'
 import { DustDevils } from './world/weather/dustDevils'
+import { SandGusts } from './world/weather/SandGusts'
 import { Spindrift } from './world/weather/Spindrift'
 import { SpaceCrabs, type CrabVehicleThreat } from './world/terrain/SpaceCrabs'
 import { ChimePlates } from './world/chime/ChimePlates'
@@ -550,6 +553,7 @@ async function main(): Promise<void> {
     slot = new PlayerSlot(player)
     // The murk focus keeps the watched vehicle's glass and effects sharp (PostChain.focusSubject).
     post.focusSubject = () => slot.current.object
+    if (!flashSwitches.ownEdges0) post.playerVehicle = () => slot.current
     shell.hornVehicle = () => slot.current
     if (linkStart.asks) shell.firstLook.stands = () => linkHold?.held === true
     // The sea is not drawn inside the cockpit of whichever vehicle is being driven (vehicleCutout.ts).
@@ -624,6 +628,7 @@ async function main(): Promise<void> {
     game.add(new ThermalPlumes(game, terrain, environment.sunDirection), 'Thermal plumes')
     game.add(new DustDevils(game, terrain, environment, () => slot.current?.object.position), 'Mars dust devils')
     game.add(new Spindrift(game, terrain, environment), 'Blowing snow')
+    game.add(new SandGusts(game, terrain, environment), 'Blowing sand')
     applyWeatherQuery(location.search)
     // The round planet is drawn relative to the camera: place it after the camera has moved (including paused photo framing, #487).
     const afterCamera = (share?: number) => (terrain as { afterCamera?: (share?: number) => void }).afterCamera?.(share)
@@ -1006,6 +1011,12 @@ async function main(): Promise<void> {
   /** The player's camera while build mode flies its own; null otherwise. */
   let cameraBeforeBuild: number | null = null
   let sessionResume: ResumeSession | undefined
+  // A new world's opening hour, by the sun at its landing (#1550). Only a visitor with nobody else there sets it.
+  const landingHour = new LandingHour(terrain, () => {
+    const room = hostControls()
+    return (!room || room.connected === false || room.isHost) && canEditWorld() && roomHumans() === 0
+  })
+  terrain.onRegenerate?.(() => { landingHour.grounded() })
   const join = (request?: { timeOfDay?: number; automatic?: boolean }) => {
     // Launch analytics: how this page ran, measured from the first entry into a world.
     if (!perfFrom) { perfFrom = { at: performance.now(), level: levelNumber(qualityLevel.value) }; installPerfReporting(() => perfFacts(game, perfFrom!.level, (performance.now() - perfFrom!.at) / 1000), () => (performance.now() - perfFrom!.at) / 1000) }
@@ -1057,6 +1068,8 @@ async function main(): Promise<void> {
     if (!appliedPreset && freshTime !== undefined && Number.isFinite(freshTime)) {
       params.set('sun.timeOfDay', wrapHour(freshTime), 'preset')
     }
+    // A saved world keeps its hour, a tap its globe's, a link the one it names, and an animal's link sets its own.
+    if (!saved && !shell.enteringSavedWorld && freshTime === undefined && !linkStart.asks && !linkNamesHour(query.get('world'))) landingHour.begin()
     const name = shell.playerName
     player.name = name
     const tint = { ...shell.entryTint(), skin: shell.skinColor }
@@ -1110,6 +1123,7 @@ async function main(): Promise<void> {
       onWelcome: (movedTo, roomEntry) => {
         archTransit?.welcome(enteredWorld, roomEntry)
         archLink.welcome()
+        landingHour.welcomed()
         if (joinedRoom && (proposeAlpineCreation || createdPublicRoom(joinedRoom)?.recipeId === 'alpine')) {
           // Welcome carries the established room's version, even when an old invite omitted it.
           lobbyAddress.showPlay(joinedRoom, encodeWorld())
@@ -1282,6 +1296,7 @@ async function main(): Promise<void> {
       if (linkStart.geckoVisit) settleGeckoView(camera, environment, terrain)
       else settleVisitLight(camera, environment)
     }
+    if (landingHour.lift()) settleVisitLight(camera, environment)
     preparedArrival = true
     preparedRoom = sessionNetwork?.room
     const restored = first && linkStart.orSaved(() => sessionResume?.restoreOnEntry(true) === true)
@@ -1297,17 +1312,14 @@ async function main(): Promise<void> {
   shell.onWorldArrival = (lead?: number) => materialize.revealArrival(slot.current, lead)
   shell.onCancelWorldArrival = () => { materialize.cancel(slot.current); ufoSession?.cancel() }
   shell.onPlay = join
-  shell.onPreconnect = (galaxyId: string) => {
+  shell.onPreconnect = (galaxyId, seed) => {
     if (joined) return
     const player = slot.current
     // Vehicle swap reloads in join(); do not preconnect a socket that will be abandoned.
     const keepLinkVehicle = Boolean(linkVehicle && player.kind === linkVehicle && shell.vehicleKind === initialChoiceKind)
     if (!query.has('vehicle') && !keepLinkVehicle && shell.vehicleKind !== player.kind && !(shell.vehicleKind === 'buggy-syn3h' && player.kind === 'buggy')) return
-    const asked = shell.room || roomFromQuery(query)
-    // Saved worlds and seed-named links mint a fresh parallelRoomName() inside join().
-    if (isDefaultRoom(asked) && (shell.enteringSavedWorld || namesItsOwnWorld(query, worldSeed.value))) return
     const planetId = galaxyId.split('~')[0] || currentPlanet().id
-    const target = joinRoom(asked, planetId)
+    const target = joinRoom(entry.room(false, planetId, seed).asked, planetId)
     preconnectRoom(target.room, linkStart.asks)
   }
   shell.onCancelPreconnect = () => { closePreconnectedSocket() }
@@ -1334,6 +1346,7 @@ async function main(): Promise<void> {
         resetWorld: true,
         ...(timeOfDay !== undefined ? { timeOfDay } : {}),
       })
+      landingHour.begin()
     })
     sessionResume?.resetForWorldSwitch(() => lobbyAddress.playURL().search)
     return true
@@ -1529,6 +1542,10 @@ async function main(): Promise<void> {
   // the point where ?autoplay=1 has always started (its timing unchanged).
   lobby.ready()
   if (!forgeVisit && !localView && straightIn && !shell.playing && !shell.transitioning) shell.play(false, true)
+  // While nobody taps, build what the first step would build at once (#866).
+  const spot = slot.current.body.translation()
+  const ahead = shell.lobbyTime !== 'over' && terrain.aheadSteps?.(shell.entryEye(spot), spot)
+  if (ahead) void firstWorld.idle(ahead, () => shell.lobbyTime).catch(error => console.warn('The first step was not built ahead', error))
 
   const panel = new ParamPanel()
   shell.setParamPanel(panel)
@@ -1554,6 +1571,7 @@ async function main(): Promise<void> {
 
   // Water effects follow their normal-entry defaults and explicit player controls.
   game.add(new WaterEffects(game, terrain, slot, bots), 'Water effects')
+  if (deviceClassSync() === 'phone') game.add(new VehicleShade(game, terrain, environment.sunDirection), 'Vehicle shade')
   // Whale shark families in liquid water oceans (issue 717): the same for every player in a room.
   const awaitsGround = () => (terrain as { awaitsGround?: boolean }).awaitsGround === true
   const whaleSharks = mountWhaleSharks(game, {

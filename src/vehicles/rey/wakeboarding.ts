@@ -6,6 +6,30 @@
  * bound, and cliff-drop cushion can be exhaustively verified in headless unit tests.
  */
 
+/** Pose only. Use the time to reach the supporting pads, not the time
+ * to splash through the water. Losing the line also unwinds the tuck. */
+export class WakeGrab {
+  private age = 0
+  private reach = 0
+  weight = 0
+  sweep = 0
+
+  reset() { this.age = this.reach = this.weight = this.sweep = 0 }
+
+  step(dt: number, airborne: boolean, gap: number, vy: number, gravity: number) {
+    if (!Number.isFinite(dt + gap + vy + gravity) || gravity <= 0) { this.reset(); return }
+    dt = Math.max(0, Math.min(.1, dt))
+    if (airborne) this.age += dt
+    else this.age = 0
+    const left = (vy + Math.sqrt(vy * vy + 2 * gravity * Math.max(0, gap))) / gravity
+    const hold = this.age > .085 && gap > .12 && left > (this.reach ? .38 : .7)
+    this.reach = Math.max(0, Math.min(1, this.reach + dt * (hold ? 3.3 : -3.9)))
+    this.weight = this.reach ** 2 * (3 - 2 * this.reach)
+    if (hold) this.sweep = Math.sin(Math.min(1, this.age / (this.age + left)) * Math.PI * 1.6 - 1.25)
+    else this.sweep *= Math.exp(-4 * dt)
+  }
+}
+
 export interface WakeSample {
   /** Additional water surface elevation (m) from the towing craft's V-shaped stern wake crest. */
   readonly height: number

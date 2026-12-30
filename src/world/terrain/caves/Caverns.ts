@@ -43,7 +43,8 @@ import { type CavernVolume, type CavernVolumeStepper, buildCavernVolume, cavernV
 import type { WorkerCaves } from './caveWorkerClient'
 import { LOOK_GLACIAL } from '../glacialFields'
 import { LOOK_ARCHIPELAGO } from '../routeSurface'
-import { caveFindsSteps, createCaveFindMaterial } from './caveFinds'
+import { caveFindsSteps, createCaveFindMaterial, type CaveFind } from './caveFinds'
+import { raiseCrystalBeds } from './crystalBeds'
 import { COARSE_TILE, CaveSurface } from './caveSurface'
 import { overlapsColumn, waitForHalls } from './formations/hallArrival'
 import type { HallVolume } from './formations/hallStone'
@@ -1172,6 +1173,7 @@ export class Caverns implements System {
     visible = true,
     submerged = false,
     addToGroup = true,
+    finds?: readonly CaveFind[],
   ): Generator<void, CavernLevel> {
     const isMobile = resolvedQualityProfile() === 'mobile'
     // With terrain.clipmap active on both Desktop and Mobile, reuse caveRock.material with skin=1
@@ -1206,6 +1208,7 @@ export class Caverns implements System {
       shadeEntrance(rockGeo, placement)
     }
     if (placement.yetiSanctuary) shapeYetiVault(rockGeo, placement)
+    if (finds?.length) raiseCrystalBeds(rockGeo, finds)
     const rock = new THREE.Mesh(rockGeo, this.caveRock.material)
     if (outerGeo && meshGround) {
       const child = new THREE.Mesh(outerGeo, meshGround)
@@ -1411,7 +1414,7 @@ export class Caverns implements System {
     const submerged = isSubmergedCavern(entry.placement), c = entry.placement
     // Before any mesh is made: given up between two of them, nothing is left behind.
     const finds = hasMinerals(c) ? yield* caveFindsSteps(this.sampler.data, c, volume) : []
-    const near = yield* this.buildLevelMeshes(volume, entry.placement, nearVoxel(entry.placement), wx, wz, !this.lazyNear, submerged, false)
+    const near = yield* this.buildLevelMeshes(volume, entry.placement, nearVoxel(entry.placement), wx, wz, !this.lazyNear, submerged, false, finds)
     this.interiorFits.get(middleOf(entry.placement))?.(near.rock)
     const sunShare = entry.far.ground.userData.caveSunShare
     if (sunShare !== undefined) {
@@ -1653,6 +1656,14 @@ export class Caverns implements System {
       yield
     }
     this.settlePendingFar()
+  }
+
+  /**
+   * The caves still to build, a piece at a time, before an entry needs them (ProceduralTerrain.aheadSteps).
+   * Those the worker is still at work on are left to the entry.
+   */
+  *aheadSteps(): Generator<SliceStep, void> {
+    while (!this.buildPendingFar(0) && !this.onlyWaiting()) yield
   }
 
   /**

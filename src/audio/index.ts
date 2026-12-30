@@ -740,7 +740,7 @@ export class GameAudio implements System {
       this.weatherWind?.update(this.position, this.rotation, now, false, undefined, 0)
       if (this.planetaryBeds) {
         const pi = this.planetaryBedInput
-        pi.biome = 'lobby'; pi.wind = 0; pi.lavaProximity = 0; pi.submerged = 0; pi.enabled = false
+        pi.biome = 'lobby'; pi.wind = 0; pi.lavaProximity = 0; pi.hearthProximity = 0; pi.submerged = 0; pi.enabled = false
         this.planetaryBeds.update(pi, now)
         this.planetaryBeds.reseed(worldSeed.value)
       }
@@ -2431,6 +2431,23 @@ export class GameAudio implements System {
       pi.biome = this.enabled && biomeSoundscapes.value && biome ? biome : 'lobby'
       pi.wind = wind
       pi.lavaProximity = this.lavaNear
+      // Nearest burning Yeti hearth proximity (0..1 within 28 m, wrap-seam aware, 0 allocations, #1577).
+      let hearthProx = 0
+      const circles = songStage.circles
+      if (circles.length > 0 && finitePos(this.position)) {
+        const worldSz = this.worldSize()
+        for (let i = 0; i < circles.length; i++) {
+          const c = circles[i]
+          if (!c.burning) continue
+          const fx = worldSz > 0 ? nearestImage(c.fire.x, this.position.x, worldSz) : c.fire.x
+          const fz = worldSz > 0 ? nearestImage(c.fire.z, this.position.z, worldSz) : c.fire.z
+          const dx = fx - this.position.x, dy = c.fire.y - this.position.y, dz = fz - this.position.z
+          const d = Math.sqrt(dx * dx + dy * dy + dz * dz)
+          const prox = unit(1 - d / 28) * (c.level ?? 1)
+          if (prox > hearthProx) hearthProx = prox
+        }
+      }
+      pi.hearthProximity = hearthProx
       pi.submerged = submerged
       pi.transmission = transmission
       pi.windAtten = windAtten
