@@ -60,7 +60,7 @@ import { VISUAL_DETAIL_MAX, buildBedTexture, buildRiverSurface, buildStillSurfac
 import { LENS_BAND, updateDrawnSea } from '../water/drawnSurface'
 import { setSeaShield } from '../water/seaShield'
 import { WaterfallMist, cascadeSpraySources, fallsFromRivers } from '../water/mist'
-import { type ConfluencePoint, type ContainedHalfWidth, blendCascadeShelves, clipRiverAboveLevel, computeContainedHalfWidths, confluenceLine, createFallMaterial, drapedRivers, IN_STILL, receivingWater, riverCrossing, riverPieces, seatLevel, waterRiverLines } from '../water/falls'
+import { type ConfluencePoint, type ContainedHalfWidth, waterRibbon, clipRiverAboveLevel, computeContainedHalfWidths, confluenceLine, createFallMaterial, IN_STILL, receivingWater, riverCrossing, riverPieces, seatLevel, waterRiverLines } from '../water/falls'
 import { paletteFor } from './palettes'
 import { retire } from '../../core/retire'
 import { drain, LateJob, type SliceStep } from '../../core/sliced'
@@ -1635,19 +1635,12 @@ export class Volcanics implements System {
       // A pending ribbon takes the active river material when it is built.
       const riverMaterial = calmLakes ? calmLake() : undefined
       const waterAt = receivingWater(lava, seaLevel)
-      const blendAt = receivingWater(lava, seaLevel, true)
       const poolAndSea = receivingWater({ lake: null, rivers: lava.rivers, pools: lava.pools }, seaLevel)
-      // The lake and inland pools above sea level alone: what a river's mouth is carried on over (confluenceLine).
-      const bodyAt = receivingWater({
-        lake: lava.lake && aboveSea(lava.lake.surface) ? lava.lake : null,
-        rivers: lava.rivers,
-        pools: lava.pools.filter((p) => aboveSea(p.surface)),
-      }, -Infinity)
       const drawn: { points: { x: number; y: number; z: number }[]; width: number; drops: RiverDrop[] }[] = []
       const pendingRivers: PendingWaterRiver[] = []
       const beds: Parameters<typeof setRiverBed>[1][number][] = []
       // The drape physics floats on (ProceduralTerrain.waterRivers): one line for both.
-      const lines = drapedRivers(lava, this.sampler, seaLevel, seated)
+      const lines = waterRiverLines(data, this.sampler, seaLevel)!
       yield
       for (const [ri, r] of lava.rivers.entries()) {
         if (r.points.length < 2) continue
@@ -1655,25 +1648,13 @@ export class Volcanics implements System {
         const pieces = riverPieces(ground, r.points, r.width, r.overflow ? poolAndSea : waterAt, worldGravity.value, waterRiverMaxSpeed.value, lines[ri], v2, !!r.cascade)
         if (pieces.points.length < 2) continue
         const spacing = pieces.drops.length ? Math.min(riverStep, 1) : riverStep
-        const riverBlendAt = r.tributary
-          ? (x: number, z: number) => {
-            const dx = x - r.pool.x, dz = z - r.pool.z
-            const base = blendAt(x, z)
-            return dx * dx + dz * dz < r.pool.radius * r.pool.radius ? Math.max(base, r.pool.surface) : base
-          }
-          : blendAt
-        // Seated: the mouth runs on over the water it reaches and thins away there, and the
-        // lake is still water for an overflow river's head (it is only draped past it).
-        const confluence = seated || r.cascade ? confluenceLine(pieces.points, riverBlendAt, bodyAt) : undefined
-        const rawLine = confluence && r.cascade ? blendCascadeShelves(confluence, lava) : confluence ?? pieces.points
-        const riverLine = clipRiverAboveLevel(rawLine, seaLevel)
+        const { riverLine, riverBlendAt, halfWidths } = waterRibbon(lines[ri])
         if (riverLine.length < 2) continue
         // A cleft's sides are real cliff banks. Raising the water vertices to their height
         // makes spikes above the waterline at its throat (#572, #705).
         const carvedHead = r.headwater?.kind === 'cleft'
         const name = this.nameBody('stream', r.points[0], r.width), touched = !moved || streamOn(moved, r)
-        const item = { name, river: r, riverLine, riverBlendAt: v2 ? riverBlendAt : blendAt, spacing, carvedHead,
-          halfWidths: v2 ? computeContainedHalfWidths(ground, riverLine, r.width * 0.5, riverBlendAt, true) : undefined }
+        const item = { name, river: r, riverLine, riverBlendAt, spacing, carvedHead, halfWidths }
         if (defer) {
           pendingRivers.push(item)
         } else {

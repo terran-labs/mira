@@ -75,7 +75,7 @@ import { compact, enableF16, fastSimplex3, useShaderF16 } from '../../core/shade
 import { qualityLevel, resolvedQualityProfile } from '../../core/quality'
 import { drain, type SliceStep } from '../../core/sliced'
 import { createShoreFoam } from './shorelineFoam'
-import { RIVER_DRAPE_DEPTH } from '../terrain/lava'
+import { RIVER_DRAPE_DEPTH, riverSectionY } from '../terrain/lava'
 import { aerationLight, riverFlow } from './riverFlow'
 import { createMobileSeaSurface, type SunkIce } from './mobileSea'
 import { calmLakeOptics, clearLakeOptics } from './calmOptics'
@@ -2052,7 +2052,7 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
       const day: THREE.Node<'float'> = daylightAt(p, float(1))
       const glints = smoothstep(-.35, .42, wave).mul(.98).add(.25)
       const band = lip.mul(glints).add(shoulder.mul(.14))
-      const gain = band.mul(fade).mul(meniscus).mul(sparkle.mul(.86).add(.57))
+      const gain = band.mul(fade).mul(meniscus).mul(running.oneMinus()).mul(sparkle.mul(.86).add(.57))
       reflected.assign(sunLightCol.mul(gain).mul(landLit).mul(waterCloudLit).mul(day))
     })
     return reflected
@@ -2292,18 +2292,13 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
     // Receiver distance still drives the light transmitted through it.
     coverageAt: (distance, marked) => max(max(shoreClear, hiding(distance, marked, metres => hermite(metres, 0, invShoreFade))), foamOpacity)
       .mul(inAirSurface)
-      // A stream is all there within a few centimetres of its edge: clear water shows its stones
-      // because it is clear, not because it is missing. Its foam still thins out over the shallows.
-      // The depth receiver is the rendered rock, including coarse terrain and outcrops.
-      .mul(mix(riverFade, mix(shoreFoamState.w, riverFade, foam.clamp(0, 1).max(current)).mul(smoothstep(0.004, calm ? 0.07 : 0.4, distance)), running)),
+      // Let the same shallow fringe vanish over refracted rock and on the phone.
+      .mul(riverFade).mul(mix(1, smoothstep(0.004, calm ? 0.07 : 0.4, distance), running)),
     // A shallow stream bends its stones by the water it has, not by the sea's three metres.
     bendOver: mix(float(REFRACT_DEPTH), float(2), running),
-    // Where it meets the stones its edge curls up and catches the sky: a thin line, broken by the ripples.
     sheen: (opacity, under) => {
-      const lip = fpGone.mul(0.25).max(0.012)
-      const curl = float(1).sub(smoothstep(0, lip, under.sub(lip).abs())).mul(smoothstep(-0.3, 0.4, riverSlope.w))
       // Off Alpine the mirror is rough, which would spread the sun's glint into pale petals: keep it under the sky's.
-      const sheen = mirrored.add(glint).min(calm ? 1.5 : 0.16).mul(opacity.oneMinus()).add(vec3(0.06, 0.07, 0.075).mul(curl).mul(liquidDaylightNode)).mul(running).toVar()
+      const sheen = mirrored.add(glint).min(calm ? 1.5 : 0.16).mul(opacity.oneMinus()).mul(running).toVar()
       // Reuse the actual refracted rock, bank or hull. This sum takes shared air once
       // in refractThrough, after the copied receiver's air has been removed.
       If(meniscus.greaterThan(0), () => {
@@ -2642,7 +2637,9 @@ export function* riverSurfaceSteps(
   // one on each edge of the river itself (the skirt starts there) and one at each outer edge.
   const half = width / 2, inner = Math.max(0, half - skirtW)
   const offsets = [0]
-  const n = Math.max(1, Math.round(inner / step))
+  const nominal = Math.max(1, Math.round(inner / step))
+  // Keep existing samples on broad reaches and retain the halfway columns on narrow ones.
+  const n = banks && nominal < 5 ? 6 : nominal
   for (let k = 1; k <= n; k++) offsets.push((inner * k) / n)
   if (half > inner) offsets.push(half)
   const across = [...offsets.slice(1).reverse().map((o) => -o), ...offsets]
@@ -2854,17 +2851,10 @@ export function* riverSurfaceSteps(
           edgeVal = 0
           if (onLand) vy = Math.min(p.y, g - 0.35)
         } else {
-          if (onLand) {
-            const side = bankTucked ? (offset < 0 ? p.leftHalf : p.rightHalf) : inner
-            const roll = Math.min(1, Math.max(0, (absOff / Math.max(0.01, side) - 0.48) / 0.52))
-            const clearance = slope > 0.3 && !banks.carvedHead ? 0.45 : 0
-            const core = Math.min(g + RIVER_DRAPE_DEPTH, Math.max(vy, g + clearance))
-            // A deep roll in a pinched channel presents a vertical face
-            // upstream. Limit the visible crossfall and bury the rest
-            // beyond the point where the water has faded completely.
-            const rim = Math.max(g + 0.08, core - side * 0.18)
-            vy = Math.min(p.y + clearance, core + (rim - core) * roll * roll)
-          }
+          const side = offset < 0 ? p.leftHalf : p.rightHalf
+          const outer = i * cols + (offset < 0 ? 0 : cols - 1)
+          const bank = ground.heightAt(Math.fround(xs[outer]), Math.fround(zs[outer]))
+          vy = riverSectionY(p.y, g, seatY, absOff, side, bank, slope > 0.3 && !banks.carvedHead ? 0.45 : 0)
           if (Math.fround(vy) <= g) edgeVal = 0
         }
       }

@@ -30,7 +30,7 @@ export function riverFlow(
       // ripples' shape: strands would turn the corner with the river.
       const ropes = smoothstep(-0.34, 0.61, eddy.add(threads.mul(0.71)))
       const plunge = rapid.mul(3).oneMinus().max(0)
-      const lace = mix(ropes.mul(0.84).add(0.1), eddy.add(rock).mul(0.4).add(breaking), plunge)
+      const lace = mix(ropes.mul(0.84).add(0.1), eddy.add(rock).mul(0.46).add(breaking.mul(0.48)), plunge)
       fringe.addAssign(eddy.mul(0.45).add(threads.mul(0.15)))
       foam.assign(lace.clamp(0, 1).mul(breaking).mul(float(1).sub(settle)))
     })
@@ -49,7 +49,7 @@ export function riverFlow(
   })
   // `edge` falls to 0 where the sheet has gone under the bank. The ground itself cuts the waterline;
   // this only hides the last of the skirt, should coarse distant ground leave it showing.
-  return vec3(foam, cover, smoothstep(0.05, rim, edge))
+  return vec3(foam.mul(cover), cover, smoothstep(0.05, rim, edge))
 }
 
 export function aerationLight(foam: Scalar, current: Scalar, daylight: Scalar): Node<'vec3'> {

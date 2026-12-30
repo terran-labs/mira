@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { Fn, If, attribute, float, materialColor, max, mix, positionView, smoothstep, time, uv, vec2, vec3 } from 'three/tsl'
 import { fastNoise3 } from '../../core/shaderF16'
-import { DROP_FALL, RIVER_DRAPE_DEPTH, findDrops, riverSpeed, type LavaFeatures, type RiverDrop } from '../terrain/lava'
+import { DROP_FALL, RIVER_DRAPE_DEPTH, findDrops, riverSpeed, waterStrips, type LavaFeatures, type RiverDrop } from '../terrain/lava'
 import { distanceToPolyline } from '../terrain/raster'
 import { RIVER_WIDEN } from '../terrain/riverConstants'
 import { KIND_VOLCANIC } from '../terrain/settings'
@@ -165,9 +165,58 @@ export function drapedRivers(lava: LavaFeatures, ground: Ground, sea: number, se
  * for lava rivers too once rivers are seated (previewParams.ts riverSeating); else undefined,
  * meaning each river's planned line, which is where unseated lava rivers are drawn.
  */
-export function waterRiverLines(data: { lava: LavaFeatures; settings: { kind: number; dry: number; riverSeating?: number } }, ground: Ground, sea: number): readonly (readonly Point[])[] | undefined {
+export function waterRiverLines(data: { lava: LavaFeatures; settings: { kind: number; dry: number; riverSeating?: number; waterwaysV2?: number } }, ground: Ground, sea: number): readonly (readonly Point[])[] | undefined {
   if (data.settings.kind === KIND_VOLCANIC && !data.settings.riverSeating) return undefined
-  return drapedRivers(data.lava, ground, data.settings.dry ? -Infinity : sea, !!data.settings.riverSeating)
+  const level = data.settings.dry ? -Infinity : sea
+  const lines = drapedRivers(data.lava, ground, level, !!data.settings.riverSeating)
+  if (data.settings.kind !== KIND_VOLCANIC && lines.length && !waterStrips.has(lines[0])) {
+    const { lava } = data
+    const above = (y: number) => y > level + 0.02
+    const blend = receivingWater(lava, level, true)
+    const body = receivingWater({
+      lake: lava.lake && above(lava.lake.surface) ? lava.lake : null,
+      rivers: lava.rivers, pools: lava.pools.filter(p => above(p.surface)),
+    }, -Infinity)
+    for (const [i, points] of lines.entries()) {
+      const r = lava.rivers[i], half = r.width / 2
+      const receive = r.tributary ? (x: number, z: number) => {
+        const dx = x - r.pool.x, dz = z - r.pool.z
+        const base = blend(x, z)
+        return dx * dx + dz * dz < r.pool.radius * r.pool.radius ? Math.max(base, r.pool.surface) : base
+      } : blend
+      // Only measure widths when this river is drawn or queried. The confluence
+      // extends into still water without changing the indices of the drape.
+      let ribbon: WaterRibbon | undefined
+      const get = (): WaterRibbon => {
+        if (ribbon) return ribbon
+        const mouth = data.settings.riverSeating || r.cascade ? confluenceLine(points, receive, body) : undefined
+        const riverLine = clipRiverAboveLevel(mouth && r.cascade ? blendCascadeShelves(mouth, lava) : mouth ?? points, level)
+        return ribbon = {
+          riverLine, riverBlendAt: data.settings.waterwaysV2 ? receive : blend,
+          halfWidths: data.settings.waterwaysV2 ? computeContainedHalfWidths(ground, riverLine, half, receive, true) : undefined,
+        }
+      }
+      waterRibbons.set(points, get)
+      waterStrips.set(points, {
+        ground, half, seat: seatLevel(r, data.settings.waterwaysV2 ? receive : blend),
+        carvedHead: r.headwater?.kind === 'cleft',
+        get widths() { return get().halfWidths },
+      })
+    }
+  }
+  return lines
+}
+
+interface WaterRibbon {
+  riverLine: readonly (ConfluencePoint | Point)[]
+  halfWidths?: ContainedHalfWidth[]
+  riverBlendAt: (x: number, z: number) => number
+}
+const waterRibbons = new WeakMap<readonly Point[], () => WaterRibbon>()
+
+/** The drawing plan associated with a waterRiverLines centre line. */
+export function waterRibbon(points: readonly Point[]): WaterRibbon {
+  return waterRibbons.get(points)!()
 }
 
 /**

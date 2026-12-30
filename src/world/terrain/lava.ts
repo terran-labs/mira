@@ -33,6 +33,7 @@
 import {
   type TerrainData, type TerrainPass, SPAWN_BLEND_RADIUS, randomDirection, volcanoT,
 } from './generate'
+import { RIVER_WIDEN } from './riverConstants'
 import { perlin, rng, smoothstep, subSeed } from './noise'
 import { KIND_ALPINE, KIND_VOLCANIC, LOOK_ALPINE } from './settings'
 import { LOOK_GLACIAL } from './glacialFields'
@@ -1530,6 +1531,33 @@ export const ventsPass: TerrainPass = {
  * are, otherwise `fallback` (the world lava altitude). Where both apply, the higher wins.
  */
 type RiverPoint = { x: number; y: number; z: number }
+
+/** Only draped water lines have banks. Keep the raw planning lines and molten lava independent. */
+export interface WaterStrip {
+  half: number
+  widths?: readonly { left: number; right: number }[]
+  ground: { heightAt(x: number, z: number): number }
+  seat: (x: number, z: number) => number
+  carvedHead: boolean
+}
+export const waterStrips = new WeakMap<readonly RiverPoint[], WaterStrip>()
+
+/** Preserve the existing section against a high bank. On an open flank the
+ * depth limit rolls down to a film, even when the receiving pool is far below. */
+export function riverSectionY(level: number, bed: number, seat: number, across: number, half: number,
+  bank: number, clearance: number): number {
+  const u = across / Math.max(0.01, half)
+  let y = level
+  if (seat < level - 0.15) {
+    const roll = Math.min(1, Math.max(0, (u - 0.48) / 0.52))
+    const core = Math.min(bed + RIVER_DRAPE_DEPTH, Math.max(level, bed + clearance))
+    const rim = Math.max(bed + 0.08, core - half * 0.18)
+    y = Math.min(level + clearance, core + (rim - core) * roll * roll)
+  }
+  if (bank >= level || u === 0) return y
+  const thin = smoothstep(0.08, 1, u)
+  return y - Math.max(0, y - bed - 0.045) * thin
+}
 /** Scratch direction output for zero-alloc riverStripAt joint calculations. */
 /**
  * stretchDirection's result (x, z). A typed array, not two module-level `let`s: V8 boxes a double
@@ -1556,6 +1584,7 @@ const RIVER_TOP_CHUNK = 64
 const RIVER_SUB_CHUNK = 16
 
 interface RiverStripIndex {
+  readonly starts?: Uint32Array
   readonly ptsLen: number
   readonly segCount: number
   readonly topBounds: Float64Array
@@ -1632,6 +1661,7 @@ function compileRiverStrip(pts: readonly RiverPoint[]): RiverStripIndex {
   }
   const maxSegs = Math.max(0, pts.length - 1)
   const raw = new Float64Array(maxSegs * 16)
+  let starts: Uint32Array | undefined
   let segCount = 0
   for (let i = 0; i + 1 < pts.length; i++) {
     const a = pts[i], c = pts[i + 1]
@@ -1649,6 +1679,8 @@ function compileRiverStrip(pts: readonly RiverPoint[]): RiverStripIndex {
       const bx = ux + stretch[0], bz = uz + stretch[1], bl2 = bx * bx + bz * bz
       if (bl2 > 1e-12) { const inv = 1 / Math.sqrt(bl2); ncx = bx * inv; ncz = bz * inv }
     }
+    // A duplicated joint has no strip. Keep the original width indices after it.
+    if (segCount !== i) (starts ??= new Uint32Array(maxSegs))[segCount] = i
     const o = segCount++ << 4
     raw[o] = a.x < c.x ? a.x : c.x
     raw[o + 1] = a.x > c.x ? a.x : c.x
@@ -1669,7 +1701,7 @@ function compileRiverStrip(pts: readonly RiverPoint[]): RiverStripIndex {
   }
   const segs = segCount === maxSegs ? raw : raw.slice(0, segCount * 16)
   const { topBounds, subBounds } = buildChunkBounds(segs, segCount)
-  const index: RiverStripIndex = { ptsLen: pts.length, segCount, topBounds, subBounds, segs }
+  const index: RiverStripIndex = { starts, ptsLen: pts.length, segCount, topBounds, subBounds, segs }
   riverStripCache.set(pts, index)
   lastStripPts1 = lastStripPts0; lastStripIdx1 = lastStripIdx0
   lastStripPts0 = pts; lastStripIdx0 = index
@@ -1724,7 +1756,7 @@ function compileRiverPoints(pts: readonly RiverPoint[]): RiverPointsIndex {
  * height runs linearly between the two cross-sections. Where strips overlap on the inside of a
  * bend the stretch the point is nearest across wins. Square at both ends; -Infinity outside.
  */
-export function riverStripAt(pts: readonly RiverPoint[], half: number, x: number, z: number): number {
+export function riverStripAt(pts: readonly RiverPoint[], half: number, x: number, z: number, seatGround?: number): number {
   if (!Number.isFinite(x) || !Number.isFinite(z) || !(half > 0)) return -Infinity
   const index = compileRiverStrip(pts)
   const segCount = index.segCount
@@ -1734,7 +1766,11 @@ export function riverStripAt(pts: readonly RiverPoint[], half: number, x: number
   const segs = index.segs
   const subCount = subBounds.length >> 2
   const topCount = topBounds.length >> 2
-  let best = half, y = -Infinity
+  const strip = waterStrips.get(pts)
+  // A wider vegetation setback is a distance query, not the water surface.
+  const water = strip?.half === half ? strip : undefined
+  let best = water ? half + RIVER_WIDEN + 0.001 : half, y = -Infinity
+  let side = half, sign = 1, segment = 0
   for (let tc = 0; tc < topCount; tc++) {
     const to = tc << 2
     if (x < topBounds[to] - best || x > topBounds[to + 1] + best || z < topBounds[to + 2] - best || z > topBounds[to + 3] + best) continue
@@ -1749,7 +1785,8 @@ export function riverStripAt(pts: readonly RiverPoint[], half: number, x: number
         const o = s << 4
         if (x < segs[o] - best || x > segs[o + 1] + best || z < segs[o + 2] - best || z > segs[o + 3] + best) continue
         const ax = segs[o + 4], az = segs[o + 5]
-        const across = Math.abs((x - ax) * -segs[o + 11] + (z - az) * segs[o + 10])
+        const offset = (x - ax) * -segs[o + 11] + (z - az) * segs[o + 10]
+        const across = Math.abs(offset)
         if (across >= best) continue
         // A centimetre of slack, for drawn vertices stored as 32 bit floats.
         const s0 = (x - ax) * segs[o + 12] + (z - az) * segs[o + 13]
@@ -1757,10 +1794,29 @@ export function riverStripAt(pts: readonly RiverPoint[], half: number, x: number
         const s1 = (x - segs[o + 8]) * segs[o + 14] + (z - segs[o + 9]) * segs[o + 15]
         if (s1 > 0.01) continue
         const t = s0 - s1 > 1e-9 ? Math.min(1, Math.max(0, s0 / (s0 - s1))) : 0
+        if (water) {
+          const i = index.starts?.[s] || s
+          const key = offset < 0 ? 'left' : 'right'
+          const a = water.widths?.[i]?.[key] ?? half
+          const b = water.widths?.[i + 1]?.[key] ?? half
+          const width = a + (b - a) * t
+          if (across > width + 0.001) continue
+          side = width
+          sign = offset < 0 ? -1 : 1
+          segment = o
+        }
         best = across
         y = segs[o + 6] + segs[o + 7] * t
       }
     }
+  }
+  if (water && y > -Infinity) {
+    const o = segment
+    const reach = sign * (side + (water.widths ? 1.25 : 0.75) - best)
+    const bank = water.ground.heightAt(x - reach * segs[o + 11], z + reach * segs[o + 10])
+    const run = Math.hypot(segs[o + 8] - segs[o + 4], segs[o + 9] - segs[o + 5])
+    const clearance = !water.carvedHead && -segs[o + 7] > 0.3 * run ? 0.45 : 0
+    return riverSectionY(y, seatGround ?? water.ground.heightAt(x, z), water.seat(x, z), best, side, bank, clearance)
   }
   return y
 }
@@ -1814,8 +1870,9 @@ export function lavaSurfaceAt(
     const w = r.width * 0.5
     // A river whose line runs past the tile's edge is also looked for one tile over, where the
     // query's image lies; a river inside the tile is looked at once, as before.
-    const reachX = size > 0 && (b.minX - w < -half || b.maxX + w > half) ? 1 : 0
-    const reachZ = size > 0 && (b.minZ - w < -half || b.maxZ + w > half) ? 1 : 0
+    const reach = w + (rivers && waterStrips.has(rivers[ri]) ? RIVER_WIDEN : 0)
+    const reachX = size > 0 && (b.minX - reach < -half || b.maxX + reach > half) ? 1 : 0
+    const reachZ = size > 0 && (b.minZ - reach < -half || b.maxZ + reach > half) ? 1 : 0
     for (let ix = -reachX; ix <= reachX; ix++) for (let iz = -reachZ; iz <= reachZ; iz++) {
       const sy = riverSurfaceAt(r, ri, x + ix * size, z + iz * size, w, rivers, seatGround)
       if (sy > y) y = sy
@@ -1829,10 +1886,13 @@ function riverSurfaceAt(r: LavaRiver, ri: number, x: number, z: number, w: numbe
   rivers: readonly (readonly { x: number; y: number; z: number }[])[] | undefined, seatGround: number | undefined): number {
   let y = -Infinity
   const b = r.bounds
-  if (x < b.minX - w || x > b.maxX + w || z < b.minZ - w || z > b.maxZ + w) return y
+  const water = rivers && waterStrips.has(rivers[ri])
+  const reach = water ? w + RIVER_WIDEN : w
+  if (x < b.minX - reach || x > b.maxX + reach || z < b.minZ - reach || z > b.maxZ + reach) return y
   {
     if (rivers) {
-      let sy = riverStripAt(rivers[ri], w, x, z)
+      let sy = riverStripAt(rivers[ri], w, x, z, seatGround)
+      if (water) return sy
       // (Never below the pool it feeds, which backs up into its mouth: falls.ts seatLevel.)
       if (seatGround !== undefined && sy > seatGround + RIVER_DRAPE_DEPTH) sy = Math.max(seatGround + RIVER_DRAPE_DEPTH, Math.min(sy, r.pool.surface))
       return sy
