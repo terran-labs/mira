@@ -1103,7 +1103,8 @@ it('overlaps warmCpuDuringBatch with WebGPU batch.ready(), emits Compiling graph
     },
   })
   let entryResolved = false
-  const entryRun = game.precompile((label?: string) => { if (label) labels.push(label) }).then(() => { entryResolved = true })
+  const settleHour = vi.fn()
+  const entryRun = game.precompile((label?: string) => { if (label) labels.push(label) }, settleHour).then(() => { entryResolved = true })
   await vi.advanceTimersByTimeAsync(20)
   // Both batch.ready() and warmCpuDuringBatch are running concurrently, and the label moved to Compiling graphics pipelines.
   expect(labels).toContain('Compiling graphics pipelines')
@@ -1114,11 +1115,13 @@ it('overlaps warmCpuDuringBatch with WebGPU batch.ready(), emits Compiling graph
   await vi.advanceTimersByTimeAsync(20)
   expect(cpuFinished).toBe(false)
   expect(entryResolved).toBe(false)
+  expect(settleHour).not.toHaveBeenCalled()
   releaseCpu()
   await vi.advanceTimersByTimeAsync(200)
   await entryRun
   expect(cpuFinished).toBe(true)
   expect(entryResolved).toBe(true)
+  expect(settleHour).toHaveBeenCalledOnce()
 })
 
 it('still completes warmCpuDuringBatch before entry resolves on WebGL2 with no CoveredPipelines batch', async () => {

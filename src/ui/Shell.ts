@@ -422,6 +422,7 @@ export class Shell implements System {
   /** What this player has made by hand in a world they are not in yet (#542). */
   handWorkOf?: (planetId: string, seed: number) => HandWork
   onCancelPreconnect?: () => void
+  onSettleLandingHour?: () => void
   onChooseWorld?: () => void
   /** A new private or offline planet has replaced the current one without a first join. */
   onNewWorld?: () => void
@@ -2495,7 +2496,7 @@ export class Shell implements System {
         if (prepareControls && progress.isConnected && label === 'Compiling graphics pipelines') {
           prepareHudReveal(this.element, this.overlay)
         }
-      })
+      }, this.onSettleLandingHour)
       // The room may have changed the world since the tap: keep them for the one that was built.
       this.game.keepEntryPipelines?.(currentPlanet().id, worldSeed.value)
     } finally { progress.remove() }

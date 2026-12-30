@@ -1271,6 +1271,9 @@ async function main(): Promise<void> {
     if (preparedArrival || !linkStart.geckoVisit) return placed
     return Promise.resolve(placed).then(() => terrain.prepareGeckoVisit?.())
   }
+  shell.onSettleLandingHour = () => {
+    if (landingHour.lift()) settleVisitLight(camera, environment)
+  }
   shell.onPrepareWorldArrival = () => {
     const first = !preparedArrival
     sessionNetwork?.finishArrivalPlacement()
@@ -1280,7 +1283,8 @@ async function main(): Promise<void> {
       if (linkStart.geckoVisit) settleGeckoView(camera, environment, terrain)
       else settleVisitLight(camera, environment)
     }
-    if (landingHour.lift()) settleVisitLight(camera, environment)
+    // A warm-up without a pipeline batch, or one that timed out, can still settle here. lift() runs once.
+    shell.onSettleLandingHour?.()
     preparedArrival = true
     const restored = first && linkStart.orSaved(() => sessionResume?.restoreOnEntry(true) === true)
     const arrival = slot.current.body.translation()
