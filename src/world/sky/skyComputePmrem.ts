@@ -237,6 +237,7 @@ export class SkyComputePmrem {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.computeNode.dispose()
     for (let i = 0; i < this.storageMips.length; i++) {
       deferTextureDispose(this.storageMips[i])
     }

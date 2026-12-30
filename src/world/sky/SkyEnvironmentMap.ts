@@ -46,6 +46,8 @@ const COS_BIG_JUMP = Math.cos(Math.PI / 18)
 const COS_STEP = Math.cos(Math.PI / 30)
 /** Round the horizon the sky's light changes many times faster per degree: the sun height (sine) inside which the refresh is continuous. */
 export const TWILIGHT_BAND = 0.2
+/** Minimum frames between new sky captures in single-pass compute mode, preserving the fragment path's 5-frame cadence cap (#1658). */
+export const COMPUTE_CAPTURE_COOLDOWN_FRAMES = 5
 /** In that band a refresh is due as soon as the sun has moved a tenth of a degree: with the sun moving, one capture every five frames. */
 const COS_TWILIGHT_STEP = Math.cos(Math.PI / 1800)
 
@@ -193,6 +195,7 @@ export class SkyEnvironmentMap {
   private discovered = false
   private elapsed = Infinity
   private nextLod = -1
+  private computeCooldown = 0
   readonly stats = {
     captures: 0,
     lastCpuMs: 0,
@@ -340,14 +343,20 @@ export class SkyEnvironmentMap {
     if (immediate) {
       this.dirty = true
       this.easeLeft = 0
+      this.computeCooldown = 0
     }
     const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
     this.elapsed += safeDt
     this.sinceRound += safeDt
+    if (this.computePmrem && safeDt > 0 && this.computeCooldown > 0) this.computeCooldown--
     if (this.ready && !this.dirty && safeDt <= 0) return // Another draw of the same simulation frame.
-    if (this.nextLod < 0 && this.ready && !this.dirty) {
-      const sun = this.sky.sunDirection.value
-      if (!skyRefreshDue(this.capturedSun.dot(sun), sun.y, this.elapsed, quality)) return
+    const computeCaptureCooling = Boolean(this.computePmrem && this.ready && !immediate && this.computeCooldown > 0)
+    if (this.nextLod < 0 && this.ready) {
+      if (computeCaptureCooling) return
+      if (!this.dirty) {
+        const sun = this.sky.sunDirection.value
+        if (!skyRefreshDue(this.capturedSun.dot(sun), sun.y, this.elapsed, quality)) return
+      }
     }
 
     const renderer = this.renderer
@@ -367,7 +376,7 @@ export class SkyEnvironmentMap {
     try {
       if (mrt) renderer.setMRT(null)
       renderer.autoClear = renderer.autoClearColor = true
-      if (this.nextLod < 0 || this.dirty) {
+      if ((this.nextLod < 0 || this.dirty) && !computeCaptureCooling) {
         this.sky.cloudLayerVisible = true
         // The capture leaves the sun's disc out. It is half a degree across at tens of thousands of times
         // the sky's radiance, and a texel of this map is 1.4 degrees: whether the disc lands on a texel's
@@ -389,6 +398,7 @@ export class SkyEnvironmentMap {
         this.elapsed = 0
         this.dirty = false
         this.nextLod = 0
+        if (this.computePmrem) this.computeCooldown = COMPUTE_CAPTURE_COOLDOWN_FRAMES
         if (!this.computePmrem && this.ready && !immediate) return
       }
       if (this.computePmrem) {

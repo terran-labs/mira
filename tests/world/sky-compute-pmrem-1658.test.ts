@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { flashSwitches, readFlashSwitches } from '../../src/core/flashSwitches'
 import type { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
-import { IBL_GROUND_BOUNCE_GAIN, SkyEnvironmentMap } from '../../src/world/sky/SkyEnvironmentMap'
+import { COMPUTE_CAPTURE_COOLDOWN_FRAMES, IBL_GROUND_BOUNCE_GAIN, SkyEnvironmentMap } from '../../src/world/sky/SkyEnvironmentMap'
 import { SkyComputePmrem, cubeFaceDirection, isWebGpuComputeCapable } from '../../src/world/sky/skyComputePmrem'
 import { wgslReservedKeywordErrors, wgslSyntaxErrors } from '../lib/shaderScope'
 
@@ -166,6 +166,7 @@ describe('SkyEnvironmentMap WebGPU compute PMREM (#1658)', () => {
     expect(computePmrem.vramBytes).toBe(261120)
 
     const storageDisposeSpies = computePmrem.storageMips.map(t => vi.spyOn(t, 'dispose'))
+    const computeNodeDisposeSpy = vi.spyOn(computePmrem.computeNode, 'dispose')
 
     // Covered discovery binds scene.environment up front, renders 1 sky face, and warms compute once.
     map.discover()
@@ -200,39 +201,69 @@ describe('SkyEnvironmentMap WebGPU compute PMREM (#1658)', () => {
       expect(copyCalls[lod].region?.max.z).toBe(6)
     }
 
-    // Twilight sun motion: each moving-sun frame completes a full capture in 1 frame (no 5-frame slice lag).
-    for (let step = 1; step <= 3; step++) {
+    // Twilight sun motion: capped to at most 1 capture every 5 frames (preserving fragment cadence),
+    // while each capture finishes all 4 mips atomically in a single frame (zero 5-frame slice lag).
+    for (let frame = 1; frame <= COMPUTE_CAPTURE_COOLDOWN_FRAMES * 3; frame++) {
       renderCalls.length = 0
       computeCalls.length = 0
       copyCalls.length = 0
-      const angle = 0.05 + step * 0.01
+      const angle = 0.05 + frame * 0.01
       sky.sunDirection.value.set(Math.cos(angle), Math.sin(angle), 0).normalize()
       map.update(1 / 60, 2)
-      expect(renderCalls).toHaveLength(6)
-      expect(computeCalls).toHaveLength(1)
-      expect(copyCalls).toHaveLength(4)
-      expect(map.stats.captures).toBe(1 + step)
+      const due = frame % COMPUTE_CAPTURE_COOLDOWN_FRAMES === 0
+      expect(renderCalls, `frame ${frame}`).toHaveLength(due ? 6 : 0)
+      expect(computeCalls, `frame ${frame}`).toHaveLength(due ? 1 : 0)
+      expect(copyCalls, `frame ${frame}`).toHaveLength(due ? 4 : 0)
+      expect(map.stats.captures).toBe(1 + Math.floor(frame / COMPUTE_CAPTURE_COOLDOWN_FRAMES))
       expect(scene.environment).toBe(envTex)
       expect(sky.showSunDisc.value).toBe(1)
       expect(sky.skyBankOn?.value).toBe(1)
     }
 
-    // #549 lower-hemisphere ground bounce shift triggers a single-frame compute refresh cleanly.
+    // Dragging the time slider / calling invalidate() during cooldown waits until frame 5, while
+    // `immediate = true` bypasses the cooldown right away.
     renderCalls.length = 0
     computeCalls.length = 0
     copyCalls.length = 0
-    map.setGroundBounce(new THREE.Color(0.55, 0.25, 0.12), IBL_GROUND_BOUNCE_GAIN, 0.85)
-    map.update(1, 2)
+    map.invalidate()
+    for (let f = 1; f < COMPUTE_CAPTURE_COOLDOWN_FRAMES; f++) {
+      map.update(1 / 60, 2)
+      expect(renderCalls).toHaveLength(0)
+      expect(computeCalls).toHaveLength(0)
+    }
+    map.update(1 / 60, 2)
     expect(renderCalls).toHaveLength(6)
     expect(computeCalls).toHaveLength(1)
     expect(copyCalls).toHaveLength(4)
     expect(map.stats.captures).toBe(5)
+
+    // `immediate = true` bypasses the 5-frame cooldown on demand.
+    renderCalls.length = 0
+    computeCalls.length = 0
+    copyCalls.length = 0
+    map.update(1 / 60, 2, true)
+    expect(renderCalls).toHaveLength(6)
+    expect(computeCalls).toHaveLength(1)
+    expect(copyCalls).toHaveLength(4)
+    expect(map.stats.captures).toBe(6)
+
+    // #549 lower-hemisphere ground bounce shift triggers a single-frame compute refresh once cooldown elapses.
+    renderCalls.length = 0
+    computeCalls.length = 0
+    copyCalls.length = 0
+    map.setGroundBounce(new THREE.Color(0.55, 0.25, 0.12), IBL_GROUND_BOUNCE_GAIN, 0.85)
+    for (let f = 1; f <= COMPUTE_CAPTURE_COOLDOWN_FRAMES; f++) map.update(0.2, 2)
+    expect(renderCalls).toHaveLength(6)
+    expect(computeCalls).toHaveLength(1)
+    expect(copyCalls).toHaveLength(4)
+    expect(map.stats.captures).toBe(7)
     expect(scene.environment).toBe(envTex)
 
-    // Clean disposal releases every owned StorageArrayTexture exactly once (zero world-switch leak).
+    // Clean disposal releases the computeNode and every owned StorageArrayTexture exactly once.
     map.dispose()
     map.dispose()
     expect(scene.environment).toBeNull()
+    expect(computeNodeDisposeSpy).toHaveBeenCalledTimes(1)
     for (const spy of storageDisposeSpies) expect(spy).toHaveBeenCalledTimes(1)
     expect(computePmrem.storageMips).toHaveLength(0)
   })
@@ -264,11 +295,14 @@ describe('SkyEnvironmentMap WebGPU compute PMREM (#1658)', () => {
       Object.assign(sky, { cloudLayerVisible: false, cloudDomeBlend: 0 })
       const shareUniform = (map as unknown as { share: { value: number } }).share
       let old = 1
-      for (let frame = 0; frame < 60 && map.stats.captures < 2; frame++) {
+      for (let frame = 0; frame < 80 && map.stats.captures < 2; frame++) {
+        const beforeDispatches = computeCalls.length
         map.update(1 / 60, 2)
-        const next = old * (1 - shareUniform.value)
-        expect(old - next).toBeLessThan(0.15)
-        old = next
+        if (computeCalls.length > beforeDispatches) {
+          const next = old * (1 - shareUniform.value)
+          expect(old - next).toBeLessThan(0.15)
+          old = next
+        }
       }
       expect(old).toBe(0)
       expect(map.stats.captures).toBe(2)
