@@ -36,7 +36,6 @@ it('uses the jump to catch with both palms and plants on the deck without writin
     frames++
     const wrists = [rey.rig.leftArm, rey.rig.rightArm].map(a => a.wrist.getWorldPosition(new Vector3()))
     if (wrists.every(v => Math.abs(v.z) < .06 && Math.abs(v.y - 3.53) < .05)) held++
-    if (frames % 8 === 1) console.info(i, frames, p.y, p.z, wrists.map(w=>[w.y,w.z]))
   }
   expect(frames).toBeGreaterThan(0)
   expect(held).toBeGreaterThan(5)
@@ -50,7 +49,8 @@ it('uses the jump to catch with both palms and plants on the deck without writin
 it.each(['roof','narrow','water','lava','sensor','distant','no jump'])('refuses an unsafe catch or missing input (%s)', kind => {
   const { rey, solid, terrain, jump, tick } = scene(kind === 'distant' ? 1.9 : .4)
   const edge = solid(3.5, 1.75, kind === 'narrow' ? .1 : 3)
-  if (kind === 'roof') solid(4.92, .1)
+  // An overhang covers both Rey and the deck. A flush roof is itself another reachable edge.
+  if (kind === 'roof') solid(4.92, .1).setTranslation({ x: 0, y: 4.82, z: -1 })
   if (kind === 'sensor') edge.setSensor(true)
   if (kind === 'water') terrain.liquidHeightAt = () => .1
   if (kind === 'lava') terrain.liquidKindAt = (_, z) => z < 0 ? 'lava' : null
