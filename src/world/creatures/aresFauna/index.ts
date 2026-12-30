@@ -1,3 +1,4 @@
+import { FarGroup } from '../../../core/farGroup'
 /**
  * Ares residents (issue #863): the Rust tumblers and Dust skimmers, drawn.
  *
@@ -14,7 +15,6 @@
  * the dust trail the room agreed on.
  */
 import { buildResident, nearArrival } from '../residentBuild'
-import { FarGroup } from '../../../core/farGroup'
 import * as THREE from 'three/webgpu'
 import { drain, LateJob, type SliceStep } from '../../../core/sliced'
 import { Arrival } from '../arrival'
@@ -261,7 +261,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
   }
   const warmMeshes = function* (): Iterable<THREE.Mesh> {
     if (disposed) return
-    if (residents.ready) yield* batch.warmMeshes(camera)
+    yield* batch.warmMeshes(camera)
     const warmShield = shieldPool[0]
     if (warmShield) {
       warmShield.prepareForWarm(camera)
@@ -274,12 +274,10 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
   const away = (p: { x: number; z: number }) => Math.sqrt(dist2W(p.x, p.z, site.x, site.z))
   const sight = () => reachOut + range * 1.5 * faunaRange.value
   const nearSite = () => nearArrival(game, away, sight())
-  // Keep the shared shield in discovery. Only the residents wear these
-  // skins, and no part of the playground draws outside the sight radius.
-  const residents = new FarGroup('Ares wildlife', () => batch.warmMeshes(camera),
-    eye => Math.max(0, away(eye) - sight()), eye => away(eye) <= sight() || nearSite(), 'hidden', 0)
+  const far = new FarGroup('Mars wildlife', warmMeshes, away, eye => away(eye) < sight(), 'there', undefined,
+    { inSight: nearSite, sight })
   const warmUp = {
-    farGroups: () => [residents],
+    farGroups: () => [far],
     precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes,
     async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>) {
       const placed = camera.position.x !== 0 || camera.position.z !== 0 || worldPeople().length > 0 || [...game.pendingResumes?.() ?? []].length > 0
@@ -386,7 +384,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
     const simTime = frozen ? last : seconds
     if (!frozen) last = seconds
     const reach = faunaRange.value
-    const inReach = reach > 0 && dist2W(eye.x, eye.z, site.x, site.z) < sight() ** 2 && residents.mayDraw(eye)
+    const inReach = reach > 0 && far.mayDraw(eye) && dist2W(eye.x, eye.z, site.x, site.z) < sight() ** 2
     top.visible = inReach
     if (!inReach) {
       if (!frozen) shown = NaN
@@ -606,8 +604,8 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
     unregisterWildlife()
     unhear()
     top.removeFromParent()
+    far.dispose()
     if (warming) game.remove(warmUp)
-    residents.dispose()
     batch.dispose()
     seen.clear()
     cooldowns.clear()

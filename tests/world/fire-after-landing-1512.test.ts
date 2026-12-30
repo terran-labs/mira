@@ -202,7 +202,7 @@ describe('Fire residents deferred off the first second after landing (#1512)', (
     }
   }, 60_000)
 
-  it('slices approaching animals, keeps the caller audible and finishes in sight or on capture', () => {
+  it('slices approaching animals, keeps the caller audible and finishes in sight or on capture', async () => {
     const s = stageFire()
     try {
       s.camera.position.set(s.far.x, 10, s.far.z)
@@ -222,17 +222,28 @@ describe('Fire residents deferred off the first second after landing (#1512)', (
 
       // Drive into approach range of Chime sanctuary (150 m, outside ~132 m draw reach, inside ~192 m approach reach).
       s.camera.position.set(s.home.x + 150, s.home.y + 2, s.home.z)
+      s.game.worldInView = false
+      for (const sys of s.systems) sys.prepareCoveredDraw?.()
+      for (const sys of s.systems) await sys.warmCpuDuringBatch?.(async () => {})
+      expect(s.scene.children.filter(o => o.name.startsWith('Chime '))).toHaveLength(1)
+      s.game.worldInView = true
       s.chime.update(0.2)
       expect(s.chime.singer, 'Chime caller built before entering draw reach').toBeDefined()
       expect(s.scene.children.filter(o => o.name.startsWith('Chime '))).toHaveLength(1)
+      await expect.poll(() => s.scene.children.filter(o => o.name.startsWith('Chime ')).length).toBe(s.choir.seats.length)
       s.camera.position.x = s.home.x
       s.chime.update(0.3)
       expect(s.scene.children.filter(o => o.name.startsWith('Chime '))).toHaveLength(s.choir.seats.length)
 
       // Drive into approach range of Glass Birds / Emberlings (200 m, outside 185 m draw reach, inside 245 m approach reach).
       s.camera.position.set(s.bank.x + 200, 5, s.bank.z)
+      s.game.worldInView = false
+      for (const sys of s.systems) await sys.warmCpuDuringBatch?.(async () => {})
+      expect(s.birds.skins.bodies.done).toBe(false)
+      s.game.worldInView = true
       s.birds.update(0.2)
       expect(s.birds.skins.bodies.done).toBe(false)
+      await expect.poll(() => s.birds.skins.bodies.done).toBe(true)
       s.camera.position.x = s.bank.x
       s.birds.update(0.3)
       expect(s.birds.skins.bodies.done).toBe(true)

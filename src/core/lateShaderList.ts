@@ -23,7 +23,22 @@ export interface LatePart {
 const TARGET_WAIT_MS = 2000, TARGET_LOOK_MS = 500
 export type LateKind = 'vehicles' | 'gear' | 'far'
 /** Metres a driver still has before this far thing is needed, asked when a place comes free. Infinity: nobody can get to it. */
-export type Reach = () => number
+export type Reach = (() => number) & { resident?: boolean }
+
+export const RESIDENT_APPROACH = 60
+
+/** A dive can widen its lens before a family is ready. Keep its place
+ * once promoted, including while the driver is still on the pad. */
+export function residentReach(distance: Reach, inView: () => boolean): Reach {
+  let urgent = false
+  return Object.assign(() => {
+    if (!inView()) return Infinity
+    if (urgent) return 0
+    const metres = distance()
+    urgent = metres <= RESIDENT_APPROACH
+    return urgent ? 0 : metres
+  }, { resident: true })
+}
 interface Waiting {
   part: LatePart; kind: LateKind; asked(inPlay: boolean): void; reach?: Reach; done(): void
   /** Since when its turn has come and what it is drawn into was missing, and when that was last seen. */
@@ -56,7 +71,7 @@ function turnOf({ kind, part, reach }: Waiting, covered: boolean): number {
  * The shaders an entry does not wait for (#1477), kept back here rather than in the driver. Under the cover they only
  * take the places the needed ones leave free, and none starts any more once those are all there: it would still be building
  * when the picture comes. In play one is built at a time, the next as soon as it is there: ten or more at once made the
- * first second of play stutter on a phone. Only gear somebody has just pressed may start beside another. Even one at a time
+ * first second of play stutter on a phone. Only pressed gear and approaching residents may start beside another. Even one at a time
  * was too much while the landing itself settles, so until then only what somebody waits for starts, or could be at in a moment.
  */
 export class LateShaderList {
@@ -69,6 +84,7 @@ export class LateShaderList {
 
   /** Whether one is being built now. */
   get building(): boolean { return this.underWay.size > 0 }
+  get active(): number { return this.underWay.size }
   /** Resolves once those being built now are there. */
   finished(): Promise<unknown> { return Promise.all(this.underWay.keys()) }
   /**
@@ -135,16 +151,17 @@ export class LateShaderList {
     const pressed = pressedGear()
     const press = ({ kind, part }: Waiting) => kind === 'gear' ? pressed.findIndex(piece => gearWearing(part.material).includes(piece)) : -1
     const covered = !!this.needed, others = (this.needed ?? this.elsewhere.building)(), going = this.underWay.size + others
-    if (covered ? !others || going >= SHADER_LANES : going >= 2) return -1
-    // One is being built. Beside it only what somebody waits for with a finger on the button.
-    const beside = !covered && going === 1
+    if (going >= SHADER_LANES || (covered && !others)) return -1
     // Somebody came near a thing since the landing: gear and the vehicles nobody drives let it pass.
     const last = !covered && this.elsewhere.due() ? GEAR * PLACE : Infinity
     const within = covered ? Infinity : this.elsewhere.within()
     let best = -1, turn = Infinity
     this.line.forEach((item, i) => {
+      const resident = item.reach?.resident ? item.reach : undefined
+      if (resident && (covered || !Number.isFinite(resident()))) return
       const finger = press(item)
-      if (beside && finger < 0) return
+      // Only an approaching animal may use the third lane during play.
+      if (!covered && going && resident?.() !== 0 && (going > 1 || finger < 0)) return
       if (within < Infinity && finger < 0 && !(item.kind === 'vehicles' ? vehicleAwaited(item.part.material) : (item.reach?.() ?? Infinity) <= within)) return
       const mine = finger >= 0 ? finger - 9 * PLACE : turnOf(item, covered)
       if (mine < turn && mine < last && this.askable(item)) { turn = mine; best = i }

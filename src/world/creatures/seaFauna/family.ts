@@ -10,7 +10,8 @@
  * or a redraw comes with no time passing (Ultra Shot, #796). `dt` is 0 on such a frame, and
  * anything a client eases on its own must not move then.
  */
-import { buildResident } from '../residentBuild'
+import { FarGroup } from '../../../core/farGroup'
+import { buildResident, nearArrival } from '../residentBuild'
 import * as THREE from 'three/webgpu'
 import { retire } from '../../../core/retire'
 import { worldLavaAltitude } from '../../../../shared/params'
@@ -186,7 +187,9 @@ export interface SeaCast<P> extends Pick<System, 'queueLateShaders'> {
    */
   whereabouts?(animal: string, t: number, plan: P): Whereabouts | undefined
   /** What it still has to sculpt while the entry's shaders compile (#1113). Until then it draws nothing, and `meshes` stands in for it. */
-  later?: readonly LateJob[]
+  later?: readonly { job: LateJob; far: FarGroup }[]
+  /** Furthest draw distance for each animal wearing the shared coat. */
+  coatSight?(kind: string): number
   /** Instanced meshes of its own, for the covered warm-up draw. */
   meshes?(): Iterable<THREE.Mesh>
   dispose(): void
@@ -353,21 +356,35 @@ function* mount<P extends SeaPlan>(
     if (cast.meshes) yield* cast.meshes()
     yield* fields.warm(camera)
   }
-  const away = (p: { x: number; z: number }) => {
+  // The shared coat is needed when any wearer comes into sight. Great
+  // whales have their own skins and their own queue entry.
+  const untilCoat = (p: { x: number; z: number }) => {
     let distance = Infinity
-    cast.visit?.((x, _y, z) => { distance = Math.min(distance, wrapDistance(x, z, p.x, p.z, data.size)) })
+    cast.visit?.((x, _y, z, _radius, _height, kind) => {
+      const sight = kind && cast.coatSight?.(kind)
+      if (sight) distance = Math.min(distance, wrapDistance(x, z, p.x, p.z, data.size) - sight * faunaRange.value)
+    })
     return distance
   }
+  const nearCoat = () => nearArrival(game, untilCoat, 0)
+  const far = new FarGroup(name, () => batch.warmMeshes(camera), untilCoat, p => untilCoat(p) <= 0, 'there', 0,
+    { inSight: nearCoat, sight: () => 0 })
   const warmUp = {
+    farGroups: () => [...(skins.length ? [far] : []), ...cast.later?.map(one => one.far) ?? []],
     precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes, queueLateShaders: cast.queueLateShaders,
     async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>) {
-      const jobs = [coats, ...cast.later ?? []].filter(job => !job.done)
+      const unplaced = !camera.position.lengthSq() && !game.arrivalView
+      const jobs = []
+      if (!coats.done && (unplaced || nearCoat())) jobs.push(coats)
+      for (const { job, far } of cast.later ?? []) {
+        if (!job.done && (unplaced || far.resident?.inSight())) jobs.push(job)
+      }
       for (const job of jobs) await job.covered(yieldFrame, 'Building sea animals', 2)
       // Pose them again as they were last, so that those by the arrival are drawn and uploaded under the cover too.
       if (jobs.length && !disposed && Number.isFinite(last)) update(last)
     },
     prepareWorldCapture() {
-      for (const job of [coats, ...cast.later ?? []]) if (!job.done) job.now()
+      for (const job of [coats, ...cast.later?.map(one => one.job) ?? []]) if (!job.done) job.now()
     },
     dispose() {},
   }
@@ -387,8 +404,9 @@ function* mount<P extends SeaPlan>(
     const reach = faunaRange.value
     // Play that opened without their skins, after an entry that ran out of time.
     if (!coats.done && game.worldInView) {
-      buildResident(coats, game, away, eye.x || eye.y || eye.z ? eye : undefined, 140 * reach)
+      buildResident(coats, game, untilCoat, eye.x || eye.y || eye.z ? eye : undefined, 0)
     }
+    far.mayDraw(eye)
     fields.settle()
     const initialized = Number.isFinite(shown)
     const rawDt = seconds - last
@@ -449,6 +467,7 @@ function* mount<P extends SeaPlan>(
       disposed = true
       replanning = undefined
       unregister()
+      far.dispose()
       if (registered) game.remove(warmUp)
       coats.drop()
       cast.dispose()

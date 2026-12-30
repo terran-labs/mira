@@ -145,11 +145,15 @@ function mount(
   // Only the near dome has trees. Include the whole flight and the narrowest
   // lens it uses, even when the lobby camera is still looking elsewhere.
   const away = (p: {x:number; z:number}) => wrapDistance(p.x,p.z,town.x,town.z,size)
-  const garden = new FarGroup('Spoke town alders', () => alders, away, eye => {
+  const sight = () => 240 / lodViewFactor(camera.fov)
+  const inSight = () => {
     const path = game.arrivalView
-    const reach = 240 / lodViewFactor(path?.narrowFov ?? camera.fov)
-    return away(eye) <= reach || !!path && away(path.top) <= reach + Math.hypot(path.top.x-path.end.x,path.top.z-path.end.z)
-  }, 'hidden', 240)
+    if (!path) return false
+    const reach = 240 / lodViewFactor(Math.min(path.startFov,path.endFov))
+    return away(path.top) <= reach + Math.hypot(path.top.x-path.end.x,path.top.z-path.end.z)
+  }
+  const garden = new FarGroup('Spoke town alders', () => alders, away,
+    eye => away(eye) <= sight(), 'hidden', 240, { inSight, sight })
   let shown = -1
   function draw() {
     const eye = camera.position
