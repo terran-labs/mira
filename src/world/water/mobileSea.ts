@@ -700,12 +700,12 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
 
       const path = sightPath(seenDepth, grazingHere).toConst('path')
       // How much of a stream is there: its body and foam, then its shine.
-      const riverFade = vec2(1).toVar('veilR')
+      const riverFade = float(1).toVar('veilR')
       if (!lead) If(uIsRiver, () => {
-        const flow = riverFlow(waterNoise3DFn, riverUv, depth, edge, steep, flowSpeed, churn, riverRipple, settle, null, calm ? 0.4 : 1.4).toConst('flowR')
+        const flow = riverFlow(waterNoise3DFn, riverUv, depth, edge, steep, flowSpeed, churn, riverRipple, settle).toConst('flowR')
         foam.assign(max(foam, flow.x))
-        // The shine reaches the edge of the water. Only the body and foam thin out before it.
-        riverFade.assign(vec2(flow.y, mix(flow.z.mul(smoothstep(0.01, calm ? 0.14 : 0.45, depth)), flow.y, current)).mul(thinAttr))
+        // The reflection must end with the film that carries it.
+        riverFade.assign(flow.y.mul(thinAttr))
       })
 
       // On Sierra V4, the combined amount is a coverage fraction for the optical terms.
@@ -885,11 +885,11 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
         const foamOp = foam.mul(0.9).toConst('foamOp')
         const opticalGrazing = clearLook ? clearLook.grazing(grazingHere, upNormal, viewDir) : grazingHere
         const waterOp = callWaterOpacity(float(0), foamOp, path, extinction, opticalGrazing)
-        const alpha = max(waterOp.mul(shoreClear), foamOp).mul(riverFade.x).mul(inAirSurface).toConst('alpha')
+        const alpha = max(waterOp.mul(shoreClear), foamOp).mul(riverFade).mul(inAirSurface).toConst('alpha')
         out.assign(vec4(body.add(shine), alpha))
         // The reflection stays on the surface even where the bed shows through.
         if (!lead) If(uIsSea.and(alpha.lessThan(0.999)).or(uIsRiver.and(settle.lessThan(0.99))), () => {
-          const cover = mix(riverFade.y.mul(stream), shoreClear, waterModeU.x).mul(inAirSurface).toConst('cover')
+          const cover = mix(riverFade.mul(stream), shoreClear, waterModeU.x).mul(inAirSurface).toConst('cover')
           const veil = max(fresnel, shine.y.min(0.9)).mul(cover)
           // The stones are drawn only near the camera (riverBed.ts). Past them the water's own colour
           // closes over the bed, as it does at a low angle anyway, and no turf shows through.
