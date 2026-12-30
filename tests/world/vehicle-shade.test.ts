@@ -237,7 +237,7 @@ it('reuses parked dry samples but follows the deck, steering, terrain edits and 
   expect(draw()).toBe(0)
   const g = shade.mesh.geometry
   expect(g.getAttribute('position').getY(g.index!.getX(g.drawRange.start))).toBeGreaterThan(2)
-  v.object.rotateY(.1)
+  v.object.quaternion.setFromAxisAngle(new Vector3(0, 1, 0), .1)
   expect(draw()).toBeGreaterThan(0)
   expect(draw()).toBe(0)
   v.object.position.x += .04
