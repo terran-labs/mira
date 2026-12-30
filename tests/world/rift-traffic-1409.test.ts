@@ -173,6 +173,7 @@ it('keeps a solid queue clear of an overturned chassis and releases every body o
     const spill=new MeshBasicNodeMaterial()
     let released=false
     spill.addEventListener('dispose',()=>{ released=true })
+    Object.assign(game,{holdDraws:true,worldInView:false})
     const fleet=await makeFleet(game,ground,lane.plan,()=>false,undefined,spill)
     expect(fleet).toBeDefined()
     const lights=game.scene.getObjectByName('Convoy running lights') as Mesh
@@ -184,7 +185,10 @@ it('keeps a solid queue clear of an overturned chassis and releases every body o
     expect(lights.visible).toBe(true)
     expect(lights.geometry.drawRange.count).toBeGreaterThan(0)
     expect(lights.geometry.drawRange.count).toBeLessThanOrEqual(lights.geometry.index!.count)
-    const trucks=[...fleet!.meshes()]
+    const convoy=game.scene.getObjectByName('Rift road traffic')!
+    expect(convoy.visible).toBe(false)
+    expect([...fleet!.meshes()]).toHaveLength(0)
+    const trucks=convoy.getObjectsByProperty('isMesh',true) as Mesh[]
     const masks=trucks.map(m=>m.layers.mask)
     const passes:number[]=[]
     const roots=game.scene.getObjectByName('Rift road traffic')!.children.slice(0,12)
@@ -202,6 +206,10 @@ it('keeps a solid queue clear of an overturned chassis and releases every body o
     await fleet!.warm(cover)
     await fleet!.warm(cover)
     expect(passes).toEqual([0,6,12])
+    expect(convoy.visible).toBe(true)
+    expect([...fleet!.meshes()]).toHaveLength(trucks.length)
+    Object.assign(game,{holdDraws:false,worldInView:true})
+    fleet!.draw()
     expect(trucks.map(m=>m.layers.mask)).toEqual(masks)
     for(let i=0;i<1000;i++){
       now+=FIXED_DT

@@ -1221,7 +1221,8 @@ The terrain worker surveys town lots and entrance slabs after grading the road, 
 handing the heights to the page. On a lobby descent, the colony starts as soon as the sampler uses the new
 ground, alongside terrain preparation. The cover stays up until the port, town and fleet
 are ready. Builders yield a task after about six milliseconds of work. Leaving during a
-build releases its partial meshes. Scenery and fleet discovery run independently, then
+build releases its partial meshes and colliders. The trucks take shape off scene while the
+port and town still have to be built. Scenery and fleet discovery run independently, then
 the colony joins before the pipeline batch closes. For its first draw, mask the convoy meshes
 off every camera layer. The covered renderer restores hidden parents during discovery.
 Yield a task before discovering truck materials.

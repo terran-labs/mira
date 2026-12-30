@@ -141,6 +141,23 @@ for (const seed of [102488,558900]) describe('Rift '+seed, () => {
     }
   })
 
+  it('removes a partially attached town when the player leaves during collision setup', async () => {
+    const world = new RAPIER.World({x:0,y:gravity,z:0})
+    const game = { scene:new Scene(), camera:new PerspectiveCamera(), world }
+    const materials = { solid:new MeshStandardNodeMaterial(), glass:new MeshStandardNodeMaterial() }
+    try {
+      const part = await makeTown({game, ground:terrain.sampler, plan:{town:terrain.town}, materials},
+        () => world.colliders.len() > 1)
+      expect(part).toBeUndefined()
+      expect(world.colliders.len()).toBe(0)
+      expect(game.scene.children).toHaveLength(0)
+    } finally {
+      materials.solid.dispose()
+      materials.glass.dispose()
+      world.free()
+    }
+  })
+
   it(look+' has finite indexed meshes within the settlement budget', () => {
 
     for (const lod of ['near','middle','far'] as const) {

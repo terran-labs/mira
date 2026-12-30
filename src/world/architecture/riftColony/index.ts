@@ -2,12 +2,13 @@ import { Group, Mesh, type BufferGeometry, type MeshStandardNodeMaterial } from 
 import { nearestImage } from '../../../../shared/wrap'
 import { nextTask, type SliceStep } from '../../../core/sliced'
 import { resolveRoads } from '../roadLanding'
+import type { RAPIER } from '../../../core/physics'
 import type { Game } from '../../../core/Game'
 import { lodViewFactor } from '../../lod/lodTransitions'
 import type { HeightSampler } from '../../terrain/sampler'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import {
-  attachSpaceBaseCollider, buildGlassBuffer, mergedSolidBufferSteps, removeSpaceBaseCollider, translateSpaceBaseCollider,
+  spaceBaseColliderSteps, buildGlassBuffer, mergedSolidBufferSteps, removeSpaceBaseCollider, translateSpaceBaseCollider,
 } from '../meshBuilder'
 import { gardenMaterial, startGardenPaint } from './alder'
 import { bounds, surveyPlots, type Plot } from './plots'
@@ -54,6 +55,7 @@ function* townSteps(site: Site): Generator<SliceStep | 'paint', ReturnType<typeo
   const paint = startGardenPaint()
   const buffers: BufferGeometry[] = []
   let mounted = false
+  let collider: RAPIER.Collider | undefined
   try {
     const plots = site.plan.plots ?? surveyPlots(town,ground)
     yield
@@ -82,26 +84,30 @@ function* townSteps(site: Site): Generator<SliceStep | 'paint', ReturnType<typeo
       batches.push({detail,solid,glass,garden:built.garden})
     }
 
-    // Attach physics and publish every level together, in a fresh task.
+    // Build the collision shapes while the garden worker is still painting.
+    yield 'task' as const
+    collider = yield* spaceBaseColliderSteps(site.game.world,near!,town,town.yaw)
     yield 'task' as const
     while (paint.pending) yield 'paint' as const
-    const result = mount(site,batches,near!,gardenMaterial(paint.levels),roads,roadHeight)
+    const result = mount(site,batches,collider,gardenMaterial(paint.levels),roads,roadHeight)
     mounted = true
     return result
   } finally {
     paint.stop()
-    if (!mounted) for (const buffer of buffers) buffer.dispose()
+    if (!mounted) {
+      if (collider) removeSpaceBaseCollider(site.game.world,collider)
+      for (const buffer of buffers) buffer.dispose()
+    }
   }
 }
 
 function mount(
-  {game, ground, plan:{town}, materials}: Site, batches: Level[], near: ColonyGeometry,
+  {game, ground, plan:{town}, materials}: Site, batches: Level[], collider: RAPIER.Collider,
   trees: ReturnType<typeof gardenMaterial>, roads: ReturnType<typeof routesFromPaths>,
   roadHeight: ReturnType<typeof roadSampler>,
 ) {
   const {scene, camera, world} = game
   const {size} = ground.data
-  const collider = attachSpaceBaseCollider(world,near,town,town.yaw)
   const root = new Group()
   root.name = 'Spoke town'
   root.rotation.y = town.yaw

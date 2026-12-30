@@ -2723,6 +2723,15 @@ export function attachSpaceBaseCollider(
   origin: { readonly x: number; readonly y: number; readonly z: number } = { x: 0, y: 0, z: 0 },
   yaw = 0,
 ): RAPIER.Collider {
+  return drain(spaceBaseColliderSteps(world, built, origin, yaw))
+}
+
+/** A large town can have hundreds of solid pieces. Its owner closes this
+ * iterator on a world change, including between two convex hulls. */
+export function* spaceBaseColliderSteps(
+  world: RAPIER.World, built: BuiltSpaceBase,
+  origin: { readonly x: number; readonly y: number; readonly z: number }, yaw: number,
+): Generator<SliceStep, RAPIER.Collider> {
   const halfYaw = yaw * 0.5
   const place = (desc: RAPIER.ColliderDesc) => desc
     .setTranslation(origin.x, origin.y, origin.z)
@@ -2741,31 +2750,40 @@ export function attachSpaceBaseCollider(
   const { vertices, indices, guards, solids: pieces = [] } = built.collider, split = splitCollider(built.collider)
   // A piece with nothing to drive on (a wall a player set on its own) is the base's one solid: there is no mesh of no faces.
   const { road, walls, solids } = split.road.length ? split : { road: indices, walls: new Uint32Array(0), solids: [] }
+  yield
   const surface = ground(mesh(vertices, road))
   const others: RAPIER.Collider[] = []
-  let thin = walls
-  solids.forEach((points, i) => {
-    try {
-      others.push(ground(place(RAPIER.ColliderDesc.convexHull(points)!)))
-    } catch {
-      // Too flat to be solid: it still stands there, as a thin wall.
-      thin = new Uint32Array([...thin, ...indices.subarray(...pieces[i])])
-    }
-  })
-  if (thin.length) others.push(slippery(mesh(vertices, thin), GROUP_TERRAIN))
-  solidOnes.set(surface, [surface, ...others])
-  if (guards) others.push(slippery(mesh(guards.vertices, guards.indices), GROUP_BASE_GUARD))
-  const shell = built.collider.shell
-  if (shell) {
-    // No internal-edge fixing: a plain trimesh pushes a body back to the side it came from.
-    others.push(world.createCollider(RAPIER.ColliderDesc.trimesh(shell.vertices, shell.indices)
-      .setTranslation(origin.x, origin.y, origin.z)
-      .setRotation({ x: 0, y: Math.sin(halfYaw), z: 0, w: Math.cos(halfYaw) })
-      .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
-      .setFriction(0.3)))
-  }
   companions.set(surface, others)
-  return surface
+  let done = false
+  try {
+    let thin = walls
+    for (const [i, points] of solids.entries()) {
+      if (i % 16 === 0) yield
+      try {
+        others.push(ground(place(RAPIER.ColliderDesc.convexHull(points)!)))
+      } catch {
+        // Too flat to be solid: it still stands there, as a thin wall.
+        thin = new Uint32Array([...thin, ...indices.subarray(...pieces[i])])
+      }
+    }
+    yield
+    if (thin.length) others.push(slippery(mesh(vertices, thin), GROUP_TERRAIN))
+    solidOnes.set(surface, [surface, ...others])
+    if (guards) others.push(slippery(mesh(guards.vertices, guards.indices), GROUP_BASE_GUARD))
+    const shell = built.collider.shell
+    if (shell) {
+      // No internal-edge fixing: a plain trimesh pushes a body back to the side it came from.
+      others.push(world.createCollider(RAPIER.ColliderDesc.trimesh(shell.vertices, shell.indices)
+        .setTranslation(origin.x, origin.y, origin.z)
+        .setRotation({ x: 0, y: Math.sin(halfYaw), z: 0, w: Math.cos(halfYaw) })
+        .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
+        .setFriction(0.3)))
+    }
+    done = true
+    return surface
+  } finally {
+    if (!done) removeSpaceBaseCollider(world, surface)
+  }
 }
 
 /** The solid parts of a base by its road's collider, for asking what is in the way (build/builtSolid.ts). */

@@ -27,19 +27,9 @@ const euler=new Euler(0,0,0,'YXZ')
 const rotation=new Quaternion()
 const pos=new Vector3()
 
-export async function makeFleet(game: Game, ground: HeightSampler, plan: TrafficPlan, cancelled:()=>boolean,
-  town?:ColonyPart, spillMaterial?:Material) {
+export async function prepareTrucks(cancelled:()=>boolean) {
   const root=new Group()
   root.name='Rift road traffic'
-  const size=ground.data.size,streets=town?.roads
-  const lane=new Lane(plan,streets?townCircuit(plan,streets,size):plan,size)
-  const climb=streets?new Lane(plan,lookout(streets),size,5):undefined
-  const height=(x:number,z:number,referenceY?:number)=>{
-    const bed=ground.heightAt(x,z)
-    if(referenceY===undefined)return bed
-    const deck=town?.roadHeight?.(nearestImage(x,plan.town.x,size),nearestImage(z,plan.town.z,size),referenceY)
-    return deck===undefined?bed:Math.max(bed,deck)
-  }
   function model(id:number) {
     const config=id%4===1?CYBER_CONFIG.knobby:CYBER_CONFIG.standard
     const skin=new CyberSkin(CYBER_WHEELS,CYBER_SHAPE,config)
@@ -58,7 +48,7 @@ export async function makeFleet(game: Game, ground: HeightSampler, plan: Traffic
     // A cold first truck otherwise builds the shared stock geometry and
     // batches all three detail levels in one task. The skins reuse these shapes.
     if(typeof window!=='undefined'){
-      for(const config of [CYBER_CONFIG.standard,CYBER_CONFIG.knobby]){
+      for(const config of [CYBER_CONFIG.knobby,CYBER_CONFIG.standard]){
         await nextTask()
         if(cancelled())return
         await loadCyberShape(config)
@@ -83,6 +73,24 @@ export async function makeFleet(game: Game, ground: HeightSampler, plan: Traffic
     if(cancelled()||!ready) for(const m of models)m.skin.dispose()
   }
   if(cancelled())return
+  return { root, models, dispose() { for(const m of models)m.skin.dispose() } }
+}
+
+export async function makeFleet(game: Game, ground: HeightSampler, plan: TrafficPlan, cancelled:()=>boolean,
+  town?:ColonyPart, spillMaterial?:Material,
+  prepared?: NonNullable<Awaited<ReturnType<typeof prepareTrucks>>>) {
+  const trucks=prepared??await prepareTrucks(cancelled)
+  if(!trucks)return
+  const {root,models}=trucks
+  const size=ground.data.size,streets=town?.roads
+  const lane=new Lane(plan,streets?townCircuit(plan,streets,size):plan,size)
+  const climb=streets?new Lane(plan,lookout(streets),size,5):undefined
+  const height=(x:number,z:number,referenceY?:number)=>{
+    const bed=ground.heightAt(x,z)
+    if(referenceY===undefined)return bed
+    const deck=town?.roadHeight?.(nearestImage(x,plan.town.x,size),nearestImage(z,plan.town.z,size),referenceY)
+    return deck===undefined?bed:Math.max(bed,deck)
+  }
   const sim=traffic(lane,size,height,dayNow(),climb)
   const order=sim.trucks.slice()
   const lamps=spillMaterial && convoyLights(root,spillMaterial,height,models.length)
@@ -95,9 +103,17 @@ export async function makeFleet(game: Game, ground: HeightSampler, plan: Traffic
     pos.y+=p.y
     pos.z+=nearestImage(p.z,ref.z,size)
   }
+  // On a fast build the ordinary scenery sweep can still be ahead of us.
+  // Keep the convoy out until its dedicated draw, even with culling off.
+  let waiting=!!game.holdDraws
+  root.visible=!waiting
   let presented=false
   function draw(){
-    if (!presented && game.worldInView) presented=true
+    if (!presented && game.worldInView) {
+      presented=true
+      root.visible=true
+      waiting=false
+    }
     const {near:full,far}=detailDistances()
     const middle=(full+far)/2
     const night=headlightLevel(game.scene)
@@ -158,6 +174,7 @@ export async function makeFleet(game: Game, ground: HeightSampler, plan: Traffic
     }
   }
   function* meshes(){
+    if(waiting)return
     if(lamps)yield lamps.mesh
     for(const m of models){
       const list:Mesh[]=[]
@@ -188,6 +205,8 @@ export async function makeFleet(game: Game, ground: HeightSampler, plan: Traffic
   async function warm(cover:CoveredWarm){
     // Discover the scenery once without compiling the trucks in the same
     // task. Restore visibility before yielding, even on an aborted entry.
+    waiting=false
+    root.visible=true
     const discovering = !sceneryReady
     if(discovering){
       // HiddenMeshes makes every precompile mesh and its parents visible.

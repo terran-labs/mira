@@ -2,12 +2,12 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { makeColony, type ColonyPart, type ColonySite } from '../../src/world/riftTraffic/colony'
 
 const build = vi.hoisted(() => ({
-  port: vi.fn(), town: vi.fn(), fleet: vi.fn(), task: vi.fn(),
+  dropTrucks: vi.fn(), port: vi.fn(), town: vi.fn(), fleet: vi.fn(), task: vi.fn(),
 }))
 
 vi.mock('../../src/world/spaceport/index', () => ({ makeSpaceport: build.port }))
 vi.mock('../../src/world/architecture/riftColony/index', () => ({ makeTown: build.town }))
-vi.mock('../../src/world/riftTraffic/fleet', () => ({ makeFleet: build.fleet }))
+vi.mock('../../src/world/riftTraffic/fleet', () => ({ makeFleet: build.fleet, prepareTrucks: async () => ({ dispose: build.dropTrucks }) }))
 vi.mock('../../src/core/sliced', () => ({ nextTask: build.task }))
 
 const site = {} as ColonySite
@@ -29,7 +29,7 @@ beforeEach(() => {
   build.port.mockImplementation(() => part('port'))
   build.town.mockImplementation(async () => ({ ...part('town'), roads: {} }))
   build.fleet.mockImplementation(async () => part('fleet'))
-  build.task.mockImplementation(async () => { events.push('task') })
+  build.task.mockResolvedValueOnce(undefined).mockImplementation(async () => { events.push('task') })
 })
 
 it('lets the cover paint between builds and gives the fleet the finished town roads', async () => {
@@ -49,6 +49,7 @@ it('releases the port when the town stops building during a world change', async
   expect(await makeColony(site, () => cancelled)).toBeUndefined()
   expect(events).toEqual(['port', 'task', 'drop port'])
   expect(build.fleet).not.toHaveBeenCalled()
+  expect(build.dropTrucks).toHaveBeenCalledOnce()
 })
 
 it('drops both sites if a player leaves before the fleet starts', async () => {
@@ -56,6 +57,7 @@ it('drops both sites if a player leaves before the fleet starts', async () => {
   expect(await makeColony(site, () => cancelled)).toBeUndefined()
   expect(events).toEqual(['port', 'town', 'drop town', 'drop port'])
   expect(build.fleet).not.toHaveBeenCalled()
+  expect(build.dropTrucks).toHaveBeenCalledOnce()
 })
 
 it('cleans up the port if building the town fails', async () => {
