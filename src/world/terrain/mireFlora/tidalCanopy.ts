@@ -19,7 +19,7 @@ function prism(out:Tissue,p:ReturnType<typeof v>,r:number,h:number,col:number,le
 
 function* flutes(out:Tissue,sea:number) {
   for (const [i,[x,z]] of pillars.entries()) {
-    const big=i<2, h=big?archHeight(x)+.1:5.4, col=light[i%4]
+    const h=i<2?archHeight(x)+.1:Math.hypot(x,z)<7?8.55:5.4, col=light[i%4]
     const a=Math.atan2(-z,-x)
     out.rings(out.sample(28,16),12,(j,t)=>{
       const u=j/11
@@ -61,8 +61,10 @@ function* shafts(out:Tissue,glass:Tissue,roof:readonly Surface[],sea:number) {
     const line=[top,top.clone().lerp(target,.55),target]
     const band=i%2?voice.bass:voice.snap
     const width=.014+.006*(i%3)
-    for(const [w,intensity,alpha,flare] of [[width,2.7,.85,1.42],[.063,1.42,.26,2.9],[.16,.99,.104,5.1]]) {
-      glass.stem(line,w,col,col,intensity,band,.38,alpha,flare)
+    for(const [w,intensity,alpha,flare] of [[width,2.7,.85,1.42],[.063,1.42,.26,2.9],[.18,.99,.099,4.72]]) {
+      const foot=target.clone()
+      foot.y=Math.max(foot.y,sea+w*flare+.1)
+      glass.stem([top,line[1],foot],w,col,col,intensity,band,.38,alpha,flare)
     }
     // Broken reflections stay just above the sea. Standard fog and the
     // shared above-water pass attenuate them with the other membranes.

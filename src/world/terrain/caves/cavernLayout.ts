@@ -812,11 +812,13 @@ function easeLips(data: TerrainData, s: HeightSampler, c: CavernPlacement): void
 
 /** Keep coarse terrain diagonals below the fitted stone. The shallow
  * approach is also the parking place for a direct visit to the band. */
-function tidalBed(c: CavernPlacement, s: number, bed: number): number {
+function tidalBed(c: CavernPlacement, s: number, t: number, bed: number): number {
   const hall = c.tidalHall!
   const z = hall.s - s
   if (z >= hall.radiusLong + 3) return bed
-  const shallows = hall.sea - .105
+  // Keep the footprint of the dry upper tier above sea level for the
+  // Meet lens. Leave a full cell between its shoulder and the water lane.
+  const shallows = hall.sea - .105 + .165*smoothstep(6.3,4.7,Math.hypot(t-hall.t,z))
   return shallows + (bed - shallows)*smoothstep(hall.radiusLong-1,hall.radiusLong+3,z)
 }
 
@@ -869,7 +871,7 @@ export function carveCavern(data: TerrainData, c: CavernPlacement, survey = fals
       // The floor inside, the pit's side out to PIT_EDGE, then a shallow ring that fades out.
       // No ring where the hill is no higher than the floor: nothing is roofed over there.
       const bed = floorAt(c, local.s)
-      const floor = c.tidalHall ? tidalBed(c, local.s, bed) : springBed(c, wx, wz, bed) - magmaBasinDrop(c, wx, wz)
+      const floor = c.tidalHall ? tidalBed(c, local.s, local.t, bed) : springBed(c, wx, wz, bed) - magmaBasinDrop(c, wx, wz)
       const ring = before - RING_DEPTH * smoothstep(CAVERN_REACH, PIT_EDGE, d) * smoothstep(0.15, 1.5, before - floor)
       const target = floor + (ring - floor) * smoothstep(FLOOR_MARGIN, PIT_EDGE, d)
       // Only ever downward: the cut never raises ground, so nothing is buried by it.

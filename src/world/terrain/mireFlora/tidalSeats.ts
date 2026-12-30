@@ -5,7 +5,7 @@ import { v, type Surface } from './tidalShapes'
 const { sin,cos,PI }=Math
 export const pillars = [
   [-10.84,club.archZ],[10.84,club.archZ],[-13.55,1.1],[-11.34,-7.5],
-  [-4.88,-12.66],[1.68,-13.46],[13.54,1.32],
+  [-4.88,-12.66],[1.68,-13.46],[13.54,1.32],[-5.48,-1.46],[5.48,-1.46],
 ]
 const up=v(0,1,0)
 type Seat = { frame:Matrix4; scale:number; phase:number; parent:number; climb:boolean }
@@ -25,6 +25,7 @@ export function tidalSeats(roof:readonly Surface[], sea:number) {
       // Face the visitor, leave the stair and chute clear behind the DJs.
       for (const r of [4.23,5.61]) {
         const t=a+(r>5 ? .073 : 0), yaw=t+.41*sin(i*7+r)
+        if (r>5 && Math.abs(t)>1.58) continue
         const scale=r>5 ? .76 : .84
         add(v(r*sin(t),sea+(r>5?club.skirt:club.middle),r*cos(t)),v(sin(yaw),0,cos(yaw)),up,scale)
         if (r<5 && i%4===2) {
@@ -48,7 +49,7 @@ export function tidalSeats(roof:readonly Surface[], sea:number) {
       const x=(i-5.5)*1.46
       add(v(x,sea+archHeight(x),club.archZ),v(i%4<2?1:-1,0,.14),v(-.036*x,-1,0).normalize(),.78)
     }
-    for (let i=pass*12;i<roof.length;i+=24) {
+    for (let i=4+pass*12;i<roof.length;i+=24) {
       const patch=roof[i]
       add(patch.point,v(1,0,.4),patch.normal,.8)
     }

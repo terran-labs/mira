@@ -138,7 +138,7 @@ function* gardens(solid: Tissue, glass: Tissue, contacts: Contacts, ground: Floo
       for (let j=0;j<7;j++) {
         const a=Math.atan2(p.z,-p.x)+(j-3)*.033, r=12.86+random()*.36
         const x=-r*cos(a), z=r*sin(a)
-        pipe(glass,v(x,ground(x,z),z),.83+2.1*sin((j+.5)*PI/7),gold*j)
+        pipe(glass,v(x,Math.max(ground(x,z),-.42),z),.83+2.1*sin((j+.5)*PI/7),gold*j)
       }
     }
     yield

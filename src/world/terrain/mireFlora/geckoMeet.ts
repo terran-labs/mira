@@ -31,7 +31,7 @@ export function geckoVisit({ data, grove, sampler }: Pick<WorldFaunaContext,'dat
     const {x,y,z} = site
     if (site.tidal) {
       const face = { hx:-site.tidal.dirX, hz:-site.tidal.dirZ }
-      return { x,y,z,...face,best:face,aside:[0,.21,-.21],tall:1.28,keep:club.road,lensUp:2.3,lensDistance:7.15,
+      return { x,y,z,...face,best:face,aside:[0,.21,-.21],tall:1.28,keep:club.road,lensUp:1.43,lensDistance:4.7,
         fixedLens:true,within:12,about:()=>({home:x,hour:19,parkAcross:true,way:[{x,z}]}) }
     }
     // Look between two tails towards the three singers on the far arc.

@@ -1146,9 +1146,9 @@ export function placeExcavatedSeaCaves(data: TerrainData, sea: number = SEA_LEVE
     if (Math.round(data.settings.look) === 8 && isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'fauna:mire-geckos')) {
       // Preserve the surveyed entrance, exclusion zone and overburden.
       // Pull the dome forward and use the freed depth for the back wall.
-      const end = grotto.length - grotto.chamberLong
+      const end = grotto.length - grotto.chamberLong - 4
       const hall = {
-        s: end + club.vault, t: grotto.bend, radiusLong: club.vault, radiusWide: club.vault,
+        s: end + 4 + club.vault, t: grotto.bend, radiusLong: club.vault, radiusWide: club.vault,
         height: grotto.chamberHeight + .76, floorY: sea + club.top, sea,
       }
       grotto.bend = centreline(grotto, end)

@@ -36,7 +36,7 @@ export function tidalStone(face: Face) {
     [bank+.09,curb,2],[bank+.32,curb,1],[bank+.4,ledge,2],[16,ledge,1]],68,gate)
   for (const side of [-1,1]) {
     const end = (r:number,h:number):XYZ => [side*r*Math.sin(gate),h,r*Math.cos(gate)]
-    const a=side>0 ? bank : 16, b=side>0 ? 16 : bank
+    const a=side>0 ? 16 : bank, b=side>0 ? bank : 16
     face(end(a,-1),end(b,-1),end(b,ledge),end(a,ledge),0,3)
   }
   for (let i=0;i<32;i++) {
