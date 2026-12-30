@@ -49,6 +49,29 @@ describe('LateJob.queued sequential scheduling (#1512)', () => {
     expect(order).toEqual(['near', 'far'])
   })
 
+  it('yields between approaching slices and stops if the world was left during the yield', async () => {
+    const steps: number[] = []
+    let open = true
+    let elapsed = 0
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => elapsed)
+    const job = new LateJob((function* () { steps.push(1); elapsed += 3; yield; steps.push(2) })())
+    const pause = vi.fn(async () => { open = false })
+    vi.stubGlobal('scheduler', { yield: pause })
+    try {
+      const pending = job.queued(2, () => open, true)
+      expect(steps).toEqual([])
+      await expect.poll(() => pause.mock.calls.length).toBe(1)
+      expect(steps).toEqual([1])
+      job.drop()
+      await pending
+      expect(steps).toEqual([1])
+    } finally {
+      job.drop()
+      clock.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('runs queued jobs strictly one after another, pauses when gated off, and advances past urgent .now()/.drop()', async () => {
     const order: string[] = []
     let open = false
@@ -202,7 +225,7 @@ describe('Fire residents deferred off the first second after landing (#1512)', (
     }
   }, 60_000)
 
-  it('slices approaching animals, keeps the caller audible and finishes in sight or on capture', () => {
+  it('slices approaching animals, keeps the caller audible and finishes in sight or on capture', async () => {
     const s = stageFire()
     try {
       s.camera.position.set(s.far.x, 10, s.far.z)
@@ -222,17 +245,28 @@ describe('Fire residents deferred off the first second after landing (#1512)', (
 
       // Drive into approach range of Chime sanctuary (150 m, outside ~132 m draw reach, inside ~192 m approach reach).
       s.camera.position.set(s.home.x + 150, s.home.y + 2, s.home.z)
+      s.game.worldInView = false
+      for (const sys of s.systems) sys.prepareCoveredDraw?.()
+      for (const sys of s.systems) await sys.warmCpuDuringBatch?.(async () => {})
+      expect(s.scene.children.filter(o => o.name.startsWith('Chime '))).toHaveLength(1)
+      s.game.worldInView = true
       s.chime.update(0.2)
       expect(s.chime.singer, 'Chime caller built before entering draw reach').toBeDefined()
       expect(s.scene.children.filter(o => o.name.startsWith('Chime '))).toHaveLength(1)
+      await expect.poll(() => s.scene.children.filter(o => o.name.startsWith('Chime ')).length).toBe(s.choir.seats.length)
       s.camera.position.x = s.home.x
       s.chime.update(0.3)
       expect(s.scene.children.filter(o => o.name.startsWith('Chime '))).toHaveLength(s.choir.seats.length)
 
       // Drive into approach range of Glass Birds / Emberlings (200 m, outside 185 m draw reach, inside 245 m approach reach).
       s.camera.position.set(s.bank.x + 200, 5, s.bank.z)
+      s.game.worldInView = false
+      for (const sys of s.systems) await sys.warmCpuDuringBatch?.(async () => {})
+      expect(s.birds.skins.bodies.done).toBe(false)
+      s.game.worldInView = true
       s.birds.update(0.2)
       expect(s.birds.skins.bodies.done).toBe(false)
+      await expect.poll(() => s.birds.skins.bodies.done).toBe(true)
       s.camera.position.x = s.bank.x
       s.birds.update(0.3)
       expect(s.birds.skins.bodies.done).toBe(true)

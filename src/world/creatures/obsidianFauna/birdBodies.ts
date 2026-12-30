@@ -116,7 +116,8 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
   const away = (eye:{x:number; z:number}) => wrapDistance(bank.x,bank.z,eye.x,eye.z,data.size)-BANK_REACH
   const drawReach = () => 160*faunaRange.value
   const nearBank = () => nearArrival(game, away, drawReach())
-  const far = new FarGroup('Fire glass birds',warm,away,eye => away(eye) < drawReach(),'there')
+  const far = new FarGroup('Fire glass birds',warm,away,eye => away(eye) < drawReach(),'there',undefined,
+    { inSight: nearBank, sight: drawReach })
   const bodies = new LateJob(build())
   const cover = {
     precompileMeshes:warm,

@@ -691,15 +691,13 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   }
   type Court = typeof groups[number]
   function nearby(g: Court) {
-    return nearArrival(game, g.distance, g.sight(game.arrivalView?.narrowFov ?? game.camera.fov), ctx.data.layout.spawns[0])
+    return nearArrival(game, g.distance, g.sight, ctx.data.layout.spawns[0])
   }
   // A reload can place the car after the survey. Decide at the covered
   // draw, using the same two positions as the CPU preparation below.
   function coverArrival() {
     if (compiled || cancelWarm) return compiled
-    const car=worldPeople()[0] ?? ctx.data.layout.spawns[0]
-    const resumeClose=[...game.pendingResumes?.() ?? []].some(({p})=>paddles.untilClose({x:p[0],z:p[2]})<=0)
-    if (arriving || groups.some(nearby) || paddles.untilClose(game.camera.position)<=0 || (car && paddles.untilClose(car)<=0) || resumeClose) {
+    if (arriving || groups.some(nearby) || nearArrival(game,paddles.untilClose,0,ctx.data.layout.spawns[0])) {
       compiled=true
       arrival.value=1
       reveal()
@@ -717,7 +715,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       let left=paddles.untilClose(eye)
       for (const g of groups) left=Math.min(left,g.distance(eye)-g.sight(game.camera.fov))
       return Math.max(0,left)
-    })
+    },true)
   }
   const cover={
     precompileMeshes:warm,precompileQualityMeshes:warm,queueLateShaders,dispose(){},
@@ -855,7 +853,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     guards.finishWarm()
     if (arrival.value<1) {
       if (!top.visible) {
-        if (!playing || dt<=0 || groups.some(g=>!g.bodies.done)) return
+        if (!playing || dt<=0 || !groups.some(g=>g.bodies.done)) return
         // A fast driver can beat a busy queue. Never create a rock
         // through their chassis, even if the last shader just finished.
         const car=worldPeople()[0]

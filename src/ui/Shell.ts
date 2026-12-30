@@ -2860,7 +2860,7 @@ export class Shell implements System {
       arm: camOffset.value + camDistance.value, heightRatio: camHeight.value, fov,
       ...(lens ? { lens: { ...lens, x: nearestImage(lens.x, self.x, size), z: nearestImage(lens.z, self.z, size), under } } : {}) })
     if (preparing) {
-      this.game.arrivalView = { top: path.top, end: path.end, narrowFov: under ? fov : Math.min(ARRIVAL_START_FOV, fov) }
+      this.game.arrivalView = { top: path.top, end: path.end, startFov: under ? fov : ARRIVAL_START_FOV, endFov: fov }
     }
     this.descentTop = path.top
     const position = new Vector3(), look = new Vector3()

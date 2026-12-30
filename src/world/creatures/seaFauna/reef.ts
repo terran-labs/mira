@@ -1,9 +1,10 @@
+import { nearArrival } from '../residentBuild'
 import { recordStartupPhase } from '../../../core/diagnostics'
 import type { SliceStep } from '../../../core/sliced'
 import type { WorldPerson } from '../../people'
 import { dayNow } from '../../sky/dayCycle'
-import { ReefDwellers, octopusSteps } from './dwellers'
-import { sandCircles } from './puffers'
+import { EEL_FAR, OCTOPUS_FAR, ReefDwellers, octopusSteps } from './dwellers'
+import { PUFFER_FAR, sandCircles } from './puffers'
 import { circleMaterial } from './models/rakedSand'
 import { FaunaBatch } from '../worldFauna/batch'
 import type { SeaCast, SeaStage } from './family'
@@ -34,9 +35,10 @@ export function* reef(stage: SeaStage, initial: TropicSeaPlan): Generator<SliceS
     cancelWarm = warm([sample], () => {
       sandReady = true
       recordStartupPhase('puffer sand warmup', start)
-    }, eye => puffers.untilShown(eye, plan))
+    }, eye => puffers.untilShown(eye, plan), true)
   }
   return {
+    coatSight: kind => kind === 'day-octopus' ? OCTOPUS_FAR : kind === 'garden-eels' ? EEL_FAR : kind === 'pufferfish' ? PUFFER_FAR : 0,
     queueLateShaders,
     *built() {
       yield* sand.buildSteps(stage.group, material, material, !stage.mobile)
@@ -52,7 +54,7 @@ export function* reef(stage: SeaStage, initial: TropicSeaPlan): Generator<SliceS
       yield* dwellers.meshes
       // A link or a saved game can start right beside a circle. In that
       // case prepare it with the rest of the reef before lifting the cover.
-      if (!cancelWarm && !game.worldInView && puffers.untilShown(game.camera.position, plan) === 0) sandReady = true
+      if (!cancelWarm && !game.worldInView && nearArrival(game, p => puffers.untilShown(p, plan), 0)) sandReady = true
       if (sandReady) yield* sand.warmMeshes(game.camera)
     },
     update(frame, current) {

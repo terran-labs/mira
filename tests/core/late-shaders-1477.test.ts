@@ -3,10 +3,32 @@ import { Group, Mesh, Scene, type WebGPURenderer } from 'three/webgpu'
 import { CoveredPipelines } from '../../src/core/coveredPipelines'
 import { flashSwitches, readFlashSwitches } from '../../src/core/flashSwitches'
 import { Game } from '../../src/core/Game'
+import { LateShaderList, residentReach } from '../../src/core/lateShaderList'
 import { entryLateShaders, LATE_SHADERS } from '../../src/core/quality'
 import { unseenShaders } from '../../src/core/unseenShaders'
 
 afterEach(() => { vi.restoreAllMocks() })
+
+it('keeps the approaching family out of the opening, then finishes its shaders even as the dive lens widens', async () => {
+  let visible = false, distance = 50
+  const list = new LateShaderList({ building: () => 0, due: () => false, within: () => 0 })
+  const built: string[] = []
+  const queue = (name: string, away: () => number) => list.add('far', {
+    material: name, pipeline: {}, ask() { built.push(name); return true },
+  }, undefined, residentReach(away, () => visible))
+  void queue('distant', () => 150)
+  const one = queue('court', () => distance), two = queue('scales', () => distance)
+  list.cover(() => 1)
+  list.play()
+  expect(built).toEqual([])
+  visible = true
+  list.pump()
+  distance = 100
+  await one
+  expect(built).toEqual(['court', 'scales'])
+  await two
+  list.clear()
+})
 
 /** The landing is over. Every shader asked for so far is there, and so on with those asked for then. */
 async function finish(e: ReturnType<typeof entry>) {
@@ -31,7 +53,7 @@ function entry() {
     if ((object as Mesh).isMesh && !built.has(object)) backend.createRenderPipeline({ scene, object, material: (object as Mesh).material } as never, null)
   })
   const game = Object.assign(Object.create(Game.prototype), {
-    scene, renderer: Object.assign(renderer, { render: draw }), camera: { position: { x: 0, z: 0 } }, systems: [], distantMeshes: new Map(), drawsHeld: true,
+    scene, renderer: Object.assign(renderer, { render: draw }), camera: { position: { x: 0, z: 0 } }, systems: [], distantMeshes: new Map(), distantGoing: 0, drawsHeld: true,
   })
   const batch = CoveredPipelines.forRenderer(renderer, scene)!
   batch.run(true, draw)
@@ -40,6 +62,40 @@ function entry() {
   const settle = () => new Promise(done => setTimeout(done))
   return { game, batch, built, ground, hidden, shown, settle, run: (turn: () => Promise<void>, far?: Mesh[]) => game.askLateShaders(batch, turn, far) as Promise<void> }
 }
+
+it('leaves the lanes free for approaching wildlife when discovery runs out of covered draws', async () => {
+  const e = entry(), optional = vi.fn(() => true)
+  void e.game.lateList.add('gear', { material: 'gear scorch', pipeline: {}, ask: optional })
+  let visible = false
+  const resident = e.hidden[3]
+  e.game.reaches.set(resident, residentReach(() => 30, () => visible))
+  let turns = 0
+  await e.run(async () => {
+    if (++turns === 1) {
+      e.built.get(e.ground)!()
+      await e.settle()
+    }
+  })
+  expect(optional).not.toHaveBeenCalled()
+  visible = true
+  e.game.lateList.play()
+  e.game.nextDistantMesh(0)
+  expect(e.game.nextDistantMesh(16)).toBe(resident)
+  e.game.lateList.clear()
+})
+
+it('keeps the rest of a nearby family first when covered discovery ran out of time', () => {
+  const e = entry()
+  let distance = 55
+  for (const mesh of e.hidden.slice(1)) e.game.reaches.set(mesh, residentReach(() => distance, () => true))
+  expect(e.game.nextDistantMesh(16)).toBeUndefined()
+  distance = 100
+  for (const mesh of e.hidden.slice(1)) {
+    expect(e.game.nextDistantMesh(16)).toBe(mesh)
+    e.game.distantMeshes.delete(mesh)
+  }
+  expect(e.game.nextDistantMesh(16)).toBeUndefined()
+})
 
 it('builds every late graph while the entry still waits for others, one a turn, and asks for no more shaders than the phone builds at a time (#1477)', async () => {
   const e = entry(), perTurn: number[] = [], before = unseenShaders.length
@@ -202,6 +258,36 @@ async function twins() {
   return { game, twin, draw, settle, shown, asked, other, drawn, target: (on: boolean) => { available = on },
     finish: (fail = false) => { refused = fail; finish() } }
 }
+
+it("lets an approaching resident claim the third lane for its distant twin's deferred pipeline (#1130, #1663)", async () => {
+  const e = await twins()
+  const { game } = e
+  game.reaches.set(e.twin, residentReach(() => 30, () => true))
+  game.distantGoing = 1 // A separate live discovery is still building.
+  let finish!: () => void
+  const pending = game.lateList.add('far', {
+    material: 'nearby', pipeline: {}, ask(requests: Promise<void>[]) {
+      requests.push(new Promise<void>(done => { finish = done }))
+      return true
+    },
+  }, undefined, residentReach(() => 20, () => true))
+  await e.draw()
+  expect(e.asked).toHaveBeenCalledOnce()
+  expect(game.distantGoing).toBe(1)
+  expect(game.lateList.active).toBe(2)
+  for (const listener of e.shown) expect(listener).not.toHaveBeenCalled()
+  e.finish()
+  await e.settle()
+  for (const listener of e.shown) expect(listener).toHaveBeenCalledOnce()
+  expect(game.lateList.active).toBe(1)
+  game.distantGoing = 0
+  finish()
+  await pending
+  await e.settle()
+  expect(e.asked).toHaveBeenCalledOnce()
+  expect(e.other).toHaveBeenCalledOnce()
+  expect(game.lateList.busy).toBe(false)
+})
 
 it('keeps the tidal visit covered until the shared pipeline is ready (#1130)', async () => {
   const e = await twins()

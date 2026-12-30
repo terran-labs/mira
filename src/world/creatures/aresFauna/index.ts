@@ -1,3 +1,4 @@
+import { FarGroup } from '../../../core/farGroup'
 /**
  * Ares residents (issue #863): the Rust tumblers and Dust skimmers, drawn.
  *
@@ -273,7 +274,10 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
   const away = (p: { x: number; z: number }) => Math.sqrt(dist2W(p.x, p.z, site.x, site.z))
   const sight = () => reachOut + range * 1.5 * faunaRange.value
   const nearSite = () => nearArrival(game, away, sight())
+  const far = new FarGroup('Mars wildlife', warmMeshes, away, eye => away(eye) < sight(), 'there', undefined,
+    { inSight: nearSite, sight })
   const warmUp = {
+    farGroups: () => [far],
     precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes,
     async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>) {
       const placed = camera.position.x !== 0 || camera.position.z !== 0 || worldPeople().length > 0 || [...game.pendingResumes?.() ?? []].length > 0
@@ -380,7 +384,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
     const simTime = frozen ? last : seconds
     if (!frozen) last = seconds
     const reach = faunaRange.value
-    const inReach = reach > 0 && dist2W(eye.x, eye.z, site.x, site.z) < sight() ** 2
+    const inReach = reach > 0 && far.mayDraw(eye) && dist2W(eye.x, eye.z, site.x, site.z) < sight() ** 2
     top.visible = inReach
     if (!inReach) {
       if (!frozen) shown = NaN
@@ -600,6 +604,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
     unregisterWildlife()
     unhear()
     top.removeFromParent()
+    far.dispose()
     if (warming) game.remove(warmUp)
     batch.dispose()
     seen.clear()
