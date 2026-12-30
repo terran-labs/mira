@@ -133,6 +133,7 @@ effect at once or after a reload). This table is written from the switch list in
 | `?fissureFloor=off` | `off` | Draw no glowing fissures on Fire and Seam ground, to tell a fault of theirs from one of the ground under them. | after a reload |
 | `?snowDeform=1` | `1` | Enable the 512x512 toroidal snow-rut deformation buffer and snow shading probe on Desktop High/Ultra Glacial and Alpine. | after a reload |
 | `?waterLean=0` | `0` | Revert water sun glitter, grazing reflection tilt and wind-aligned aged foam streaks to the legacy sun-path shading. | at once |
+| `?vehicleShade=0` | `0` | Hide the soft vehicle shadows on phones at Medium. | at once |
 | `?seaIceGlint=0` | `0` | Use a flat surface for sea ice highlights on computers, as on phones. | after a reload |
 | `?tapPipes=1` | `1` | World shaders built at the tap: Keep each planet's shader requests on this device and hand them to the browser at the next tap on it, so they are built during the flight down. The first entry to a planet still builds them after it. | after a reload |
 | `?tapPipes=0` | `0` | World shaders built at the tap: Never keep or hand over shader requests: every entry builds its shaders after the flight down. | after a reload |

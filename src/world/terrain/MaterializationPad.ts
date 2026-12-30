@@ -15,7 +15,7 @@ import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import { seaLevel } from '../seaLevel'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import type { HeightSampler } from './sampler'
-import { PAD_DECK_RADIUS } from './roadConstants'
+import { PAD_DECK_RADIUS, PAD_RIM_HEIGHT } from './roadConstants'
 import { materializationPointOf } from './spawn'
 import { freezeMatrix } from '../staticMatrix'
 import { sharedArchitecturalSolidMaterial, type ArchitecturalSolidState } from './MonumentSystem'
@@ -37,7 +37,7 @@ function buildPadGeometry(): THREE.BufferGeometry {
     { r: 1.5, y: 0.036 },
     { r: 2.1, y: 0.026 },
     { r: 4.5, y: 0.026 },
-    { r: 5.15, y: 0.052 },
+    { r: 5.15, y: PAD_RIM_HEIGHT },
     { r: 5.65, y: 0.048 },
     { r: PAD_OUTER_RADIUS, y: -0.025 },
   ]

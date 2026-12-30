@@ -376,6 +376,12 @@ export const waterWakeCaustics = defineParam<number>({
   default: 0, min: 0, max: 1, step: 1,
 })
 
+/** Strength of the vehicle contact patch when both real shadow paths are off. */
+export const vehicleGroundShade = defineParam({
+  id: 'vehicle.groundShade', label: 'Vehicle ground shade', group: 'Graphics', scope: 'client',
+  default: 0, min: 0, max: 1, step: 0.01,
+})
+
 /** Altitude of the lava or sea surface in metres. */
 export const worldLavaAltitude = defineParam({
   id: 'world.lavaAltitude', label: 'Sea level (m)', group: 'World', scope: 'world',
