@@ -4,6 +4,7 @@ import { circuit, separated } from '../../src/world/riftTraffic/tracks'
 import { MeshBasicNodeMaterial, PerspectiveCamera, Scene } from 'three/webgpu'
 import { createWorld, groups, GROUP_ALL, GROUP_VEHICLE, initPhysics, RAPIER, FIXED_DT } from '../../src/core/physics'
 import type { Game } from '../../src/core/Game'
+import { HiddenMeshes } from '../../src/core/hiddenMeshes'
 import { setWorldVehicles, type WorldPerson } from '../../src/world/people'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { roomSeconds } from '../../src/core/clock'
@@ -183,6 +184,23 @@ it('keeps a solid queue clear of an overturned chassis and releases every body o
     expect(lights.visible).toBe(true)
     expect(lights.geometry.drawRange.count).toBeGreaterThan(0)
     expect(lights.geometry.drawRange.count).toBeLessThanOrEqual(lights.geometry.index!.count)
+    const trucks=[...fleet!.meshes()]
+    const masks=trucks.map(m=>m.layers.mask)
+    const passes:boolean[]=[]
+    const cover={
+      yieldFrame:async()=>{},
+      draw(){
+        const shown=new HiddenMeshes(game.scene)
+        try {
+          shown.show(trucks)
+          passes.push(trucks.some(m=>m.layers.test(game.camera.layers)))
+        } finally {shown.restore()}
+      },
+    }
+    await fleet!.warm(cover)
+    await fleet!.warm(cover)
+    expect(passes).toEqual([false,true,true])
+    expect(trucks.map(m=>m.layers.mask)).toEqual(masks)
     for(let i=0;i<1000;i++){
       now+=FIXED_DT
       fleet!.fixedUpdate(FIXED_DT)

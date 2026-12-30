@@ -154,9 +154,16 @@ export async function makeFleet(game: Game, ground: HeightSampler, plan: Traffic
     // Discover the scenery once without compiling the trucks in the same
     // task. Restore visibility before yielding, even on an aborted entry.
     if(!sceneryReady){
-      const visible=root.visible
-      root.visible=false
-      try{cover.draw()}finally{root.visible=visible}
+      // HiddenMeshes makes every precompile mesh and its parents visible.
+      // Exclude each mesh by layer so the draw cannot reopen the convoy.
+      const saved: [Mesh,number][]=[]
+      root.traverse(o=>{
+        if(o instanceof Mesh){
+          saved.push([o,o.layers.mask])
+          o.layers.disableAll()
+        }
+      })
+      try{cover.draw()}finally{for(const [o,mask] of saved)o.layers.mask=mask}
       await nextFrame()
       await nextTask()
       if(cancelled())return

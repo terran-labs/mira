@@ -1220,7 +1220,8 @@ This measures recovery only. Healthy entries run both searches in the terrain wo
 On a lobby descent into Rift, the colony starts loading as soon as the sampler uses the new
 ground, alongside terrain preparation. The cover stays up until the port, town and fleet
 are ready. Give the cover a frame to paint between builders and release finished pieces
-if the player leaves during a build. Draw the scenery once with the convoy hidden.
+if the player leaves during a build. For the scenery draw, mask the convoy meshes
+off every camera layer. The covered renderer restores hidden parents during discovery.
 Yield through a frame and a separate task before discovering truck materials.
 Both convoy draws and the pipeline waits finish under cover. The port sound
 worker runs independently of the reveal.
