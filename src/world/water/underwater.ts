@@ -194,6 +194,24 @@ const MIRE_SHEEN_V = vec3(...MIRE_SHEEN_ARR)
 const fh = (x: number) => `${Number(x).toFixed(5)}h`
 const v3h = (c: readonly [number, number, number]) => `vec3<f16>(${fh(c[0])}, ${fh(c[1])}, ${fh(c[2])})`
 
+// Keep the seven calls in their original order. Pass in the products of
+// the wave numbers as constants, rounded once after multiplication. Each
+// function can be inlined without introducing a dynamically indexed table.
+const causticWave = Fn(([spread, clock, optics]: [N, N, N]) => {
+  const d = spread.mul(optics.x).add(1).toVar()
+  return vec2(optics.y.div(d.mul(d)), clock.mul(optics.z).add(optics.w))
+}, { spread: 'float', clock: 'float', optics: 'vec4', return: 'vec2' })
+
+const causticSlope = Fn(([y, k, wave]: [N, N, N]) => {
+  const phase = y.x.mul(k.x).add(y.y.mul(k.y)).add(wave.y)
+  return k.mul(cos(phase).mul(wave.x))
+}, { point: 'vec2', k: 'vec2', wave: 'vec2', return: 'vec2' })
+
+const causticCurvature = Fn(([x, k, wave, products]: [N, N, N, N]) => {
+  const phase = x.x.mul(k.x).add(x.y.mul(k.y)).add(wave.y)
+  return products.mul(sin(phase).mul(wave.x))
+}, { point: 'vec2', k: 'vec2', wave: 'vec2', products: 'vec3', return: 'vec3' })
+
 /**
  * The light the waves focus on one point of the bed, worked out for that pixel alone (#1469,
  * causticOptics.ts): a multiple of the unfocused light, above 1 where rays converge and below it
@@ -216,24 +234,23 @@ const causticPatternWaves = Fn(([at, depth, footprint, refine, clock]: [N, N, N,
   const blur = depth.mul(CAUSTIC_PIXEL_BLUR)
   // A quarter of the blur's width squared: causticFilter's own term.
   const spread = footprint.mul(footprint).mul(4).add(blur.mul(blur)).mul(0.25).toVar()
-  const amps = CAUSTIC_PIXEL_WAVES.map(w => {
-    const d = spread.mul(w.kx * w.kx + w.kz * w.kz).add(1)
-    return float(w.amp).div(d.mul(d)).toVar()
+  const waves = CAUSTIC_PIXEL_WAVES.map(w => {
+    const optics = vec4(w.kx * w.kx + w.kz * w.kz, w.amp, -w.turns * 2 * Math.PI / CAUSTIC_LOOP_SECONDS, w.phase)
+    return {
+      k: vec2(w.kx, w.kz),
+      wave: causticWave(spread, clock, optics).toVar(),
+      products: vec3(w.kx * w.kx, w.kx * w.kz, w.kz * w.kz),
+    }
   })
-  const phases = CAUSTIC_PIXEL_WAVES.map(w => clock.mul(-w.turns * 2 * Math.PI / CAUSTIC_LOOP_SECONDS).add(w.phase).toVar())
   const x = vec2(y).toVar()
   If(refine.greaterThan(0.5), () => {
     const slope = vec2(0).toVar()
-    CAUSTIC_PIXEL_WAVES.forEach((w, i) => {
-      slope.addAssign(vec2(w.kx, w.kz).mul(cos(y.x.mul(w.kx).add(y.y.mul(w.kz)).add(phases[i])).mul(amps[i])))
-    })
+    for (const { k, wave } of waves) slope.addAssign(causticSlope(y, k, wave))
     x.addAssign(slope.mul(bend))
   })
-  const sxx = float(0).toVar(), sxz = float(0).toVar(), szz = float(0).toVar()
-  CAUSTIC_PIXEL_WAVES.forEach((w, i) => {
-    const s = sin(x.x.mul(w.kx).add(x.y.mul(w.kz)).add(phases[i])).mul(amps[i]).toVar()
-    sxx.addAssign(s.mul(w.kx * w.kx)); sxz.addAssign(s.mul(w.kx * w.kz)); szz.addAssign(s.mul(w.kz * w.kz))
-  })
+  const curvature = vec3(0).toVar()
+  for (const { k, wave, products } of waves) curvature.addAssign(causticCurvature(x, k, wave, products))
+  const sxx = curvature.x, sxz = curvature.y, szz = curvature.z
   const cross = bend.mul(sxz)
   const det = bend.mul(sxx).add(1).mul(bend.mul(szz).add(1)).sub(cross.mul(cross))
   return inverseSqrt(det.mul(det).add(CAUSTIC_PIXEL_SOFT)).min(CAUSTIC_PEAK)

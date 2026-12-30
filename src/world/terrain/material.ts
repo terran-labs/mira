@@ -980,6 +980,16 @@ fn terrainWettedRoughF16(rIn: f32, midIn: f32, shoreWetIn: f32) -> f32 {
 /** Most inland lakes and tarns the ground shades by their own waterline (#762). */
 export const INLAND_WATER_MAX = 8
 
+// Pass the slot and wrap values explicitly. Capturing the material's
+// uniforms in a shared shader function breaks other terrain materials.
+const lakeContribution = Fn(([at, basin, span, invSpan, prior]: [GroundNode, GroundNode, GroundNode, GroundNode, GroundNode]) => {
+  const d = at.xz.sub(basin.xy).toVar()
+  const wrapped = d.sub(round(d.mul(invSpan)).mul(span))
+  const w = float(1).sub(smoothstep(basin.z, basin.z.add(INLAND_WATER_FEATHER), length(wrapped))).toVar()
+  // The first basin wins a tie, including zero outside all basins.
+  return select(w.greaterThan(prior.x), vec2(w, at.y.sub(basin.w)), prior)
+}, { atPoint: 'vec3', basin: 'vec4', span: 'float', invSpan: 'float', prior: 'vec2', return: 'vec2' })
+
 /**
  * The lakes and tarns a world's ground shades by their own waterline (setInlandWater), largest first:
  * a landlocked world's fresh inland bodies; none on any other world, whose ground keeps the sea's
@@ -1053,18 +1063,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   })
   /** (how far inside the nearest inland lake 0..1, height over its surface) at `at`. */
   // JS-unrolled across INLAND_WATER_MAX slots (zero TSL Loop node so mobile High stays at 0 WGSL loops, #445/#762)
-  // and inlined at each call site (no Fn layout around renderGroup uniforms, keeping multi-material WGSL valid).
+  // with fixed indices and a single contribution function for all active slots.
   const inlandWaterAt = (at: GroundNode): GroundNode => Fn(() => {
     const out = vec2(0, 0).toVar()
     If(inlandCount.greaterThan(0.5), () => {
       for (let i = 0; i < INLAND_WATER_MAX; i++) {
         const evalSlot = () => {
-          const b = (inlandWater.element(i) as GroundNode).toVar()
-          // Wrapped on the world's tile, as the ground itself.
-          const d = vec2(at.x.sub(b.x), at.z.sub(b.y)).toVar()
-          d.assign(d.sub(round(d.mul(uInvWorldSize)).mul(uWorldSize)))
-          const w = float(1).sub(smoothstep(b.z, b.z.add(INLAND_WATER_FEATHER), length(d)))
-          out.assign(select(w.greaterThan(out.x), vec2(w, at.y.sub(b.w)), out))
+          out.assign(lakeContribution(at, inlandWater.element(i), uWorldSize, uInvWorldSize, out))
         }
         if (i === 0) evalSlot()
         else If(inlandCount.greaterThan(i + 0.5), evalSlot)
