@@ -133,6 +133,7 @@ import { ThermalPlumes } from './world/weather/ThermalPlumes'
 import { WeatherSystem, applyWeatherQuery, setWeatherClock } from './world/weather'
 import { applyCelebrationQuery } from './world/creatures/celebrations'
 import { DustDevils } from './world/weather/dustDevils'
+import { SandGusts } from './world/weather/SandGusts'
 import { Spindrift } from './world/weather/Spindrift'
 import { SpaceCrabs, type CrabVehicleThreat } from './world/terrain/SpaceCrabs'
 import { ChimePlates } from './world/chime/ChimePlates'
@@ -619,6 +620,7 @@ async function main(): Promise<void> {
     game.add(new ThermalPlumes(game, terrain, environment.sunDirection), 'Thermal plumes')
     game.add(new DustDevils(game, terrain, environment, () => slot.current?.object.position), 'Mars dust devils')
     game.add(new Spindrift(game, terrain, environment), 'Blowing snow')
+    game.add(new SandGusts(game, terrain, environment), 'Blowing sand')
     applyWeatherQuery(location.search)
     // The round planet is drawn relative to the camera: place it after the camera has moved (including paused photo framing, #487).
     const afterCamera = (share?: number) => (terrain as { afterCamera?: (share?: number) => void }).afterCamera?.(share)

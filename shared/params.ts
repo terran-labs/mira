@@ -357,6 +357,10 @@ export const seaDrift = defineParam<number>({
   id: 'weather.seaDrift', label: 'Low winding snow drift over a frozen sea (0 off, 1 on)', group: 'Weather', scope: 'client',
   default: 1, min: 0, max: 1, step: 1,
 })
+export const sandGusts = defineParam<number>({
+  id: 'weather.sandGusts', label: 'Wind-transport sand gusts on Desert and Mars (0 off, 1 light, 2 full)', group: 'Weather', scope: 'client',
+  default: 2, min: 0, max: 2, step: 1,
+})
 
 export const localizedThermals = defineParam<number>({
   id: 'weather.localizedThermals', label: 'Localized thermals', group: 'Weather', scope: 'world',
