@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, Loop, cubeTexture, float, globalId, max, mix, smoothstep,
-  textureStore, uint, uniform, uniformArray, uvec2, vec3, vec4,
+  storageTexture, textureStore, uint, uniform, uniformArray, uvec2, vec3, vec4,
 } from 'three/tsl'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 
@@ -65,10 +65,12 @@ function buildSkyComputeNode(
     size, lastLod, samples, source, target, kernels, kernelInvWeights,
     share, groundBounce, groundBounceGain, groundBounceReplace,
   } = options
-  const radiance = cubeTexture(source)
-  const prevCube = cubeTexture(target.texture)
+  // Pass an explicit base UV so Three's CubeTextureNode never falls back to `reflectVector`
+  // (which references `camera.isArrayCamera` and throws when compiled in a camera-less compute pass).
+  const radiance = cubeTexture(source, vec3(0, 1, 0))
+  const prevCube = cubeTexture(target.texture, vec3(0, 1, 0))
   const tapUniforms = kernels.slice(1).map(taps => uniformArray<'vec4'>([...taps], 'vec4'))
-  const storeTargets = storageMips.map(t => t as unknown as THREE.StorageTexture)
+  const storeTargets = storageMips.map(t => storageTexture(t as unknown as THREE.StorageTexture).toWriteOnly())
 
   const node = Fn(() => {
     const gxU = globalId.x
@@ -121,7 +123,9 @@ function buildSkyComputeNode(
     const invHalf0 = 2 / size
     const n0 = faceDir(gxF.add(0.5).mul(invHalf0).sub(1), gyF.add(0.5).mul(invHalf0).sub(1)).toVar()
     const col0 = blendPrev(sampleEnv(n0, float(0)), n0, 0)
-    textureStore(storeTargets[0], coord, vec4(col0, float(1))).depth(faceU).toWriteOnly()
+    // Assign `depthNode` directly on the stacked store node: `.depth()` clones without pushing to the stack.
+    const store0 = textureStore(storeTargets[0], coord, vec4(col0, float(1)))
+    ;(store0 as unknown as { depthNode: unknown }).depthNode = faceU
 
     // Mips 1..LAST_LOD (32x32, 16x16, 8x8): GGX importance filter, aligned to 8x8 workgroup tiles
     // so entire workgroups pass or skip each mip without intra-warp divergence.
@@ -144,7 +148,8 @@ function buildSkyComputeNode(
         })
         acc.mulAssign(invW)
         const col = blendPrev(acc, n, lod)
-        textureStore(targetTex, coord, vec4(col, float(1))).depth(faceU).toWriteOnly()
+        const storeLod = textureStore(targetTex, coord, vec4(col, float(1)))
+        ;(storeLod as unknown as { depthNode: unknown }).depthNode = faceU
       })
     }
   })().computeKernel([WORKGROUP_SIZE, WORKGROUP_SIZE, 1])

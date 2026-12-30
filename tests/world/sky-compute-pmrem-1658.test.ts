@@ -4,6 +4,7 @@ import { flashSwitches, readFlashSwitches } from '../../src/core/flashSwitches'
 import type { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
 import { IBL_GROUND_BOUNCE_GAIN, SkyEnvironmentMap } from '../../src/world/sky/SkyEnvironmentMap'
 import { SkyComputePmrem, cubeFaceDirection, isWebGpuComputeCapable } from '../../src/world/sky/skyComputePmrem'
+import { wgslReservedKeywordErrors, wgslSyntaxErrors } from '../lib/shaderScope'
 
 function makeSky(): AlienSkyMesh {
   const sky = new THREE.Mesh(
@@ -275,6 +276,44 @@ describe('SkyEnvironmentMap WebGPU compute PMREM (#1658)', () => {
       expect(renderCalls).toHaveLength(6)
       expect(computeCalls.length).toBeGreaterThan(20)
       expect(copyCalls.length).toBe(computeCalls.length * 4)
+    } finally {
+      map.dispose()
+    }
+  })
+
+  it('compiles a valid camera-less WGSL compute shader with 4 storage array textures and 4-arg textureStore calls', () => {
+    flashSwitches.skyComputePmrem1 = true
+    const scene = new THREE.Scene()
+    const sky = makeSky()
+    const { renderer } = makeRenderer(true)
+    const map = new SkyEnvironmentMap(scene, renderer, sky)
+    try {
+      const computePmrem = (map as unknown as { computePmrem: SkyComputePmrem }).computePmrem
+      const wgslRenderer = new THREE.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
+      Object.assign(wgslRenderer, { _bindings: undefined })
+      Object.assign(wgslRenderer.backend, {
+        renderer: wgslRenderer,
+        device: { limits: { maxUniformBufferBindingSize: 65536 }, features: new Set<string>() },
+      })
+      wgslRenderer.hasFeature = () => false
+      ;(wgslRenderer as unknown as { hasCompatibility: () => boolean }).hasCompatibility = () => false
+      const builder = new THREE.WGSLNodeBuilder(computePmrem.computeNode as unknown as THREE.Object3D, wgslRenderer) as unknown as {
+        compute: unknown
+        computeShader: string
+        getUniformBufferLimit: () => number
+        build: () => void
+      }
+      builder.getUniformBufferLimit = () => 65536
+      builder.compute = computePmrem.computeNode
+      builder.build()
+      const wgsl = builder.computeShader
+      expect(wgsl).toContain('@compute @workgroup_size( 8, 8, 1 )')
+      expect((wgsl.match(/texture_storage_2d_array<rgba16float, write>/g) ?? []).length).toBe(4)
+      expect((wgsl.match(/textureStore\([^;]+,\s*i32\(\s*globalId\.z\s*\)/g) ?? []).length).toBe(4)
+      expect(wgsl).toContain('textureSampleLevel(')
+      expect(wgsl).not.toContain('isArrayCamera')
+      expect(wgslSyntaxErrors(wgsl, 'compute')).toEqual([])
+      expect(wgslReservedKeywordErrors(wgsl, 'compute')).toEqual([])
     } finally {
       map.dispose()
     }
