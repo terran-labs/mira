@@ -27,7 +27,7 @@ end() {
 trap end EXIT; trap 'exit 143' TERM INT
 make_tree "$SHA" >&2
 ID="nexus-${SHA:0:9}"; export MIRA_FREEZE_ID="$ID"
-limit 900 npm run build >"$HOME/mira-logs/build-${SHA:0:9}.log" 2>&1 || { tail -30 "$HOME/mira-logs/build-${SHA:0:9}.log" >&2; exit 1; }
+limit 900 npm run build >"$NEXUS_LOGS/build-${SHA:0:9}.log" 2>&1 || { tail -30 "$NEXUS_LOGS/build-${SHA:0:9}.log" >&2; exit 1; }
 NEW="$DEST.$$"; mkdir -p "$NEW"
 cp -R dist wrangler.toml wrangler.staging.toml server shared src package.json tsconfig.json "$NEW/"
 mv node_modules "$NEW/node_modules"

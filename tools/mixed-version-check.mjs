@@ -2,6 +2,7 @@
  * node tools/mixed-version-check.mjs /path/to/frozen/version [report.json]
  */
 import './lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
+import { tmpdir } from 'node:os'
 import { createServer } from 'node:http'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -15,7 +16,7 @@ import { createServer as createVite } from 'vite'
 import assert from 'node:assert/strict'
 import { legacyPageNames } from './lib/legacy-page-names.mjs'
 const root = resolve(process.argv[2])
-const output = process.argv[3] ?? '/tmp/syn3h-mixed-version.json'
+const output = process.argv[3] ?? `${tmpdir()}/syn3h-mixed-version.json`
 const { Room } = await tsImport(pathToFileURL(resolve('server/room.ts')).href, import.meta.url)
 const { RoomRegistry } = await tsImport(pathToFileURL(resolve('server/registry.ts')).href, import.meta.url)
 const rooms = new Map(), browsers = [], results = [], errors = [], wire = []
@@ -130,7 +131,7 @@ try {
   assert(!wire.some(m=>m.close),'No server-initiated close')
   console.log('MIXED VERSION OK',build.version)
   if (process.env.MIXED_SMOKE === '1') {
-    const smoke = await promisify(execFile)(process.execPath, ['tools/smoke.mjs', origins.new, '/tmp/syn3h-explore-smoke.png'], { timeout:120000 })
+    const smoke = await promisify(execFile)(process.execPath, ['tools/smoke.mjs', origins.new, `${tmpdir()}/syn3h-explore-smoke.png`], { timeout:120000 })
     console.log(smoke.stdout)
   }
 } catch(e) {errors.push(e.stack);process.exitCode=1;console.error(e)} finally {

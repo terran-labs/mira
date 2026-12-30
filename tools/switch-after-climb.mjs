@@ -9,7 +9,8 @@
 // (as a player does) to High, then Cinematic. After each climb, switch buggy, jet, hovercraft, buggy:
 // each the first switch to that kind at that level. For each switch, the render pipelines
 // created in the two seconds after it and the swap call's time. Also each climb's veil time.
-import { writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
 import { serveStable } from './serve-stable.mjs'
 
@@ -66,7 +67,9 @@ try {
     await page.close()
   }
 } catch (e) { out.errors.push(String(e)) } finally {
-  await writeFile(`/tmp/syn3h-queue/switch-after-climb-${label}.json`, JSON.stringify(out, null, 2))
+  const queue = `${tmpdir()}/syn3h-queue`
+  await mkdir(queue, { recursive: true })
+  await writeFile(`${queue}/switch-after-climb-${label}.json`, JSON.stringify(out, null, 2))
   await browser.close(); await app.close()
 }
 console.log(JSON.stringify({ errors: out.errors }))

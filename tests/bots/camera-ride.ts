@@ -6,6 +6,7 @@
  * steadily the view turns and rises. Used by the camera tests and for before and after
  * comparisons while tuning.
  */
+import { tmpdir } from 'node:os'
 import { PerspectiveCamera, Quaternion, Scene, Vector3 } from 'three/webgpu'
 import type { Game } from '../../src/core/Game'
 import { emptyInput } from '../../src/core/Input'
@@ -76,7 +77,7 @@ export function ride(seed: string, seconds: number, kind = 0) {
     sumLift += ((vy - lastVy) / DT) ** 2; lastVy = vy; lastY = c.y
     const distance = c.distanceTo(buggy.object.position)
     if (Number.isFinite(lastDistance)) maxPop = Math.max(maxPop, Math.abs(distance - lastDistance))
-    if (process.env.CAMERA_VERBOSE && Number.isFinite(lastDistance) && Math.abs(distance - lastDistance) > 0.5) { const p = buggy.object.position, v = buggy.body.linvel(); require('node:fs').appendFileSync('/tmp/syn3h-camera-ride.log', `  pop ${(distance - lastDistance).toFixed(2)} at ${(i * DT).toFixed(1)}s car ${p.x.toFixed(0)},${p.y.toFixed(1)},${p.z.toFixed(0)} v ${Math.hypot(v.x, v.z).toFixed(1)},${v.y.toFixed(1)} cam y ${c.y.toFixed(1)} ground ${surface(c.x, c.z).toFixed(1)} act ${mind.activity.kind}\n`) }
+    if (process.env.CAMERA_VERBOSE && Number.isFinite(lastDistance) && Math.abs(distance - lastDistance) > 0.5) { const p = buggy.object.position, v = buggy.body.linvel(); require('node:fs').appendFileSync(`${tmpdir()}/syn3h-camera-ride.log`, `  pop ${(distance - lastDistance).toFixed(2)} at ${(i * DT).toFixed(1)}s car ${p.x.toFixed(0)},${p.y.toFixed(1)},${p.z.toFixed(0)} v ${Math.hypot(v.x, v.z).toFixed(1)},${v.y.toFixed(1)} cam y ${c.y.toFixed(1)} ground ${surface(c.x, c.z).toFixed(1)} act ${mind.activity.kind}\n`) }
     lastDistance = distance
   }
   turns.sort((a, b) => a - b)

@@ -2,11 +2,13 @@ import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abs
 import json
 import os
 from pathlib import Path
+import runpy
 import signal
 import subprocess
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).with_name('heavy.sh').resolve()
 
@@ -71,6 +73,23 @@ class HeavyCase(unittest.TestCase):
 
 
 class HeavyTests(HeavyCase):
+    def test_host_slots_and_release_hold_ignore_session_tmpdir(self):
+        scratch = self.root / 'temporary files'
+        scratch.mkdir()
+        env = {**self.env, 'TMPDIR': str(scratch) + '/'}
+        self.assertEqual(self.heavy('true', env=env).wait(timeout=LIMIT), 0)
+        self.assertTrue((self.slots / 'slot-1.lock').is_file())
+        del env['MIRA_HEAVY_ROOT']
+        # Observe the Host default without ever creating or acquiring a real Host lock on Nexus.
+        expected = Path('/tmp/syn3h-heavy-v2')
+        with patch.dict(os.environ, env, clear=True), patch.object(Path, 'mkdir', autospec=True, side_effect=StopIteration) as mkdir:
+            with self.assertRaises(StopIteration):
+                runpy.run_path(str(SCRIPT.with_suffix('.py')))
+            self.assertEqual(mkdir.call_args.args[0], expected)
+        hold = next(line for line in SHIP.read_text().splitlines() if line.startswith('HOLD_ROOT='))
+        result = subprocess.check_output(['sh', '-c', hold + '\necho "$HOLD"'], env=env, text=True, timeout=LIMIT)
+        self.assertEqual(result.strip(), str(expected / 'hold'))
+
     def test_a_job_over_its_time_limit_is_stopped_and_frees_its_slot(self):
         # A hung job held a slot for 84 minutes on 25 November.
         env = {**self.env, 'MIRA_HEAVY_SLOTS': '1', 'MIRA_HEAVY_TIMEOUT_S': '1'}
@@ -932,6 +951,16 @@ class PhaseTests(HeavyCase):
         path.write_text(f'#!/bin/sh\npython3 "{SCRIPT.with_suffix(".py")}" hold running $$ || exit 3\necho started >> {self.root}/release-ran\necho "$3" >> {self.root}/modes\n{body}\n')
         path.chmod(0o755)
         return path
+
+    def test_ship_writes_its_result_under_tmpdir_by_default(self):
+        scratch = self.root / 'temporary files'
+        scratch.mkdir()
+        env = {**self.env, 'TMPDIR': str(scratch), 'MIRA_SHIP_DRY': '1'}
+        env.pop('MIRA_SHIP_OUT', None)
+        # A dry promotion always stops before it can build or deploy.
+        result = subprocess.run(['sh', str(SHIP), '7', 'fixture', '--promote'], env=env, capture_output=True, text=True, timeout=LIMIT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('nothing released', (scratch / 'mira-ship-7.done').read_text())
 
     def test_ship_holds_fully_at_the_gate_then_shares_once_the_release_runs(self):
         load = self.root / 'load'; load.write_text('20.00')
