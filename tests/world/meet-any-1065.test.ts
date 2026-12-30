@@ -99,7 +99,7 @@ interface PlantSpec {
   size: number
   solids: Solid[]
   fireSites?: ReturnType<typeof firePlantSites>
-  fireShapes?: ReturnType<typeof growFire>[]
+  fireShapes?: readonly [ReturnType<typeof growFire>, ReturnType<typeof growFire>, ReturnType<typeof growFire>, ReturnType<typeof growFire>]
   trunks: SolidTrunkSite[]
   springs: SpringPlantSite[]
   lobes: ReturnType<typeof mirePlants>['lobes']
@@ -111,7 +111,7 @@ function planPlants(planet: RecipeId, sampler: HeightSampler, liquidHeightAt: (x
   const post = (x: number, z: number, wide: number, kind: string) => { solids.push({ x, z, wide, kind }) }
   const sprung = (p: SpringPlantSite, kind: string) => { const chain = plantChain(p.shape, p.girth, p.scale, p.yaw); if (!p.soft && !chain.soft) post(p.x, p.z, plantChainReach(chain, 2.2), kind) }
   if (planet === 'volcanic') {
-    const shapes = (['araucaria', 'fern', 'cycad', 'rosette'] as const).map(kind => growFire(kind, 1, 802))
+    const shapes = [growFire('araucaria', 1, 802), growFire('fern', 1, 802), growFire('cycad', 1, 802), growFire('rosette', 1, 802)] as const
     const shapeBy = { araucaria: shapes[0], fern: shapes[1], cycad: shapes[2], rosette: shapes[3] }
     const sites = firePlantSites(sampler, worldLavaAltitude.value)
     for (const p of sites) {
@@ -674,9 +674,10 @@ describe('a link to an animal', () => {
   // A friend who joined somebody at the tortoises of the public Fire was seated with the car against an araucaria: the links asked
   // for forest trees and rocks, and not for what the living worlds plant (25 December 2026).
   it('starts nobody against a trunk or any other solid plant, nor puts the lens in one', () => {
+    const times = LONG_SWEEPS ? [0, 190, 380] : [0, 190]
     for (const planet of new Set(MEET_ANIMALS.map(name => MEET[name].planet))) {
       const { fauna, ground, size, solids, camp, open } = worldOf(planet)
-      for (const name of MEET_ANIMALS) if (MEET[name].planet === planet) for (const later of [0, 190, 380]) for (const aspect of [1.6, 390 / 844]) {
+      for (const name of MEET_ANIMALS) if (MEET[name].planet === planet) for (const later of times) for (const aspect of [1.6, 390 / 844]) {
         const others: { x: number; y: number; z: number }[] = []
         // The first visitor and two friends, each with the others there.
         for (let friend = 0; friend < 3; friend++) {
@@ -774,11 +775,12 @@ describe('a link to an animal', () => {
           if (p && !ground.clear!(p.x, p.z, 2.6)) wrong.push(`${say}, ${how}: visitor ${a} at something solid`)
           cars.forEach((q, b) => { if (p && q && b > a && wrapDistance(p.x, p.z, q.x, q.z, size) < 6.9) wrong.push(`${say}, ${how}: visitors ${a} and ${b} are ${wrapDistance(p.x, p.z, q.x, q.z, size).toFixed(1)} m apart`) })
         })
-        const slots = Array.from({ length: 12 }, (_, slot) => slot), cars = slots.map(slot => start(slot, []))
+        const slotCount = LONG_SWEEPS ? 12 : 6
+        const slots = Array.from({ length: slotCount }, (_, slot) => slot), cars = slots.map(slot => start(slot, []))
         apart(cars, 'nobody heard from')
         // Nor is the animal's picture the price of it.
         const blind = cars[0]?.pose ? cars.filter(car => car && !car.pose).length : 0
-        if (blind > 2) wrong.push(`${say}: ${blind} of 12 without the picture the first one has`)
+        if (blind > (LONG_SWEEPS ? 2 : 1)) wrong.push(`${say}: ${blind} of ${slotCount} without the picture the first one has`)
         const there = (but: number) => cars.filter((car, other): car is NonNullable<typeof car> => !!car && other !== but)
         // Eleven seconds on every cover lifts in one instant, with word of where everybody is.
         const again = slots.map(slot => start(slot, there(slot), cars[slot], 11))
@@ -797,9 +799,10 @@ describe('a link to an animal', () => {
         }
         if (!cars[0]) continue
         // Two who know of the first one, and not of each other.
-        for (const [a, b] of [[1, 2], [3, 7], [4, 11]]) apart([cars[0], start(a, [cars[0]]), start(b, [cars[0]])], `slots ${a} and ${b} know of the first only`)
+        const pairs = LONG_SWEEPS ? [[1, 2], [3, 7], [4, 11]] : [[1, 2], [3, 5]]
+        for (const [a, b] of pairs) apart([cars[0], start(a, [cars[0]]), start(b, [cars[0]])], `slots ${a} and ${b} know of the first only`)
         // Two whose cars were set down on one spot after all: they do not choose the next one together either.
-        const spot = cars[5] ?? cars[0], met = [5, 6].map(slot => start(slot, [spot], spot, 11))
+        const spot = cars[Math.min(5, slotCount - 1)] ?? cars[0], met = (LONG_SWEEPS ? [5, 6] : [4, 5]).map(slot => start(slot, [spot], spot, 11))
         if (at === 10) apart(met, 'both on one spot')
       }
       expect(wrong.slice(0, 30), `${wrong.length} faults`).toEqual([])
@@ -820,7 +823,8 @@ describe('a link to an animal', () => {
         const ask = (t: number, who: string = name) => fauna!.whereabouts(who, t), first = meetReply(name, ask, T + later, ground, shape, [], 0)
         if (!first?.position || !first.pose) continue
         const { pose, position, animal } = first, back = wrapDistance(pose.x, pose.z, animal.x, animal.z, size), cars: Car[] = [position]
-        for (let slot = 1; slot < 6; slot++) {
+        const maxSlot = LONG_SWEEPS ? 6 : 4
+        for (let slot = 1; slot < maxSlot; slot++) {
           const car = meetReply(name, ask, T + later, ground, slot % 2 ? 1.6 : 390 / 844, cars, slot)?.position
           if (!car) continue
           const shows = meetThrough(pose, car.x, car.y + 1, car.z, shape, size), off = wrapDistance(pose.x, pose.z, car.x, car.z, size)
