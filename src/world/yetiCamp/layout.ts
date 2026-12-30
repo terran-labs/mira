@@ -6,7 +6,7 @@ export const sleds = [
   { size: 1, across: 6.57, along: -2.24, angle: .065 },
   { size: .53, across: 8.15, along: -2.28, angle: .14 },
 ] as const
-export const rackX = -6.88, rackEnds = [-1.8, 1.8] as const
+export const rackX = 7.85, rackEnds = [.35, 2.95] as const
 export const signHeight = 1.44
 export const railX = (t: number) => 5.32 + .72 * t
 export const railZ = (t: number) => 4.25 + .306 * t

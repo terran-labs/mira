@@ -1,107 +1,393 @@
 import { type BufferAttribute, Color, Float32BufferAttribute, Vector3 } from 'three/webgpu'
 import { Camp, cos, path, PI, sin, V } from './objects/surface'
-import { DRUM, drumFeet } from './drumSite'
+import { DRUM, drumSpec, drumStyle, type DrumStyle } from './drumSite'
 import type { Detail, Ground } from './fire/hearth'
 
-const TAU = 2 * PI, top = DRUM.head, base = top - .61
-const cedar = 0x783818, cut = 0xd68a4a, knot = 0x54271d, spruce = 0x186771
-const skin = 0xffe6ba, ochre = 0xae4822, gold = 0xda974f
+const TAU = 2 * PI
+const cedar = 0x763718, darkCedar = 0x4b2314, cut = 0xd28a4c, knot = 0x51261b, spruce = 0x1b626c
+const skin = 0xf4dcb2, rawhide = 0xe8c793, cordDark = 0xb87b45, ochre = 0xa84621, gold = 0xcf8c47
+const slate = 0x474c54, slateHi = 0x747b84, snowCol = 0xe3f3fc
+const bronze = 0xa87a3b, driftwood = 0x6b4731
 const tint = (hex: number, light = 1) => new Color(hex).multiplyScalar(light)
 const polar = (a: number, r: number, y: number) => new V(r * cos(a), y, r * sin(a))
 export const drumYaw = DRUM.yaw - PI
 export const campX = (x: number, z: number) => DRUM.x + cos(drumYaw) * x + sin(drumYaw) * z
 export const campZ = (x: number, z: number) => DRUM.z - sin(drumYaw) * x + cos(drumYaw) * z
 
-function cradle(c: Camp) {
-  for (const { x, z } of drumFeet) {
-    const foot = c.foot(x, z, -.18)
-    const leg = (t: number) => new V(x * (1 - .31 * sin(PI * t)), foot.y + (base - foot.y) * t, z * (1 - .41 * t))
-    c.rod(path(c.steps(2, 4, 4, 6), leg), .089, tint(0x673724))
+/** Smooth organic snow-drift collar banking cleanly around a grounded circular base. */
+function snowCollar(c: Camp, innerR: number, outerR: number, height: number) {
+  const cols = c.steps(12, 20, 24, 32)
+  c.frame.panel(cols, 3, (u, v) => {
+    const a = u * TAU
+    const wobble = 1 + .07 * sin(5 * a + .8) + .04 * cos(3 * a)
+    const r = innerR + (outerR - innerR) * v * wobble
+    const x = r * cos(a), z = r * sin(a)
     const snow = c.ground(x, z)
-    c.frame.panel(c.steps(5, 8, 8, 10), 3, (u, v) => {
-      const r = .185 * (1 - .8 * v) * (1 + .1 * sin(3 * u * TAU + z))
-      return new V(x + r * cos(u * TAU), snow - .065 + .164 * Math.sqrt(v), z + r * sin(u * TAU))
-    }, (_, v) => tint(0xe5f6ff, .62 + .38 * v), true)
-    if (c.detail) c.rod([leg(.63), leg(.75)], .098, tint(spruce))
-  }
-  for (const s of [-1, 1]) {
-    const rail = (t: number) => new V(.625 * t, base - .075 + .123 * t ** 6, .212 * s)
-    c.rod(path(c.steps(4, 6, 6, 8), u => rail(2 * u - 1)), .098, tint(0x71361f))
-    c.rod([new V(.287 * s, .36, -.29), new V(.287 * s, .36, .29)], .059, tint(knot))
-    for (const end of [-1, 1]) {
-      const tip = rail(end)
-      // End grain, a turquoise collar and a carved bone plug on each horn.
-      c.rod([rail(.91 * end), tip], .104, tint(spruce))
-      c.rod([tip, rail(1.036 * end)], .081, tint(cut))
-      if (c.detail === 2) c.rod([rail(1.03 * end), rail(1.06 * end)], .04, tint(skin))
-    }
-  }
+    const rise = height * (1 - v) * (1 - .35 * v)
+    return new V(x, snow - .05 + rise, z)
+  }, (_, v) => tint(snowCol, .72 + .28 * (1 - v)), true)
 }
 
-function shell(c: Camp) {
-  // A rolled lip over each cut stave. The darker edge of the stave lies in
-  // its shallow groove, with grain running from there to the opposite hoop.
-  // Turn the hoops, bindings and staves in one section. This saves six
-  // long sweeps per drum. Recess the closing cap below the deepest recoil.
-  const bands = c.detail === 0 ? [[.58, 0, knot], [.61, .5, cedar], [.61, .98, skin]] :
-    [[.54, 0, knot], [.635, .05, cut], [.637, .115, cut], [.605, .15, knot],
-      [.616, .2, gold], [.607, .23, cedar], [.616, .51, cedar], [.607, .77, cedar],
-      [.616, .8, gold], [.61, .85, knot], [.635, .9, knot], [.637, .96, cut], [.596, .994, skin], [.59, .93, knot]]
-  const columns = c.steps(14, 28, 28, 42)
-  const row = (v: number) => bands[Math.round(v * (bands.length - 1))]
-  const joint = (u: number) => Math.round(u * columns) % (columns / 14) === 0
-  c.frame.panel(columns, bands.length - 1, (u, v) => {
-    const [r, f, dye] = row(v)
-    return polar(-TAU * u, r - (dye === cedar && joint(u) ? .007 : 0), base + .61 * f)
+/** Grounded ring of weathered glacial hearth stones seated deeply into sloping snow. */
+function stonePlinth(c: Camp, outerR: number, innerR: number, topY: number, lobes: number) {
+  const cols = c.steps(14, 24, 28, 40)
+  const rows = c.steps(2, 4, 4, 6)
+  c.frame.panel(cols, rows, (u, v) => {
+    const a = u * TAU
+    const lobe = Math.abs(sin(lobes * a * .5))
+    const bulge = (.95 + .07 * lobe) * (1 + .025 * sin(11 * a + 2 * v))
+    const r = (outerR + (innerR - outerR) * Math.pow(v, 1.35)) * bulge
+    const x = r * cos(a), z = r * sin(a)
+    const footY = c.ground(x, z) - .18
+    const rimY = topY * (.94 + .06 * lobe)
+    return new V(x, footY + (rimY - footY) * v, z)
   }, (u, v) => {
-    const a = TAU * u, grain = sin(39 * a + 2 * v + .6 * sin(11 * a + 3 * v))
-    const dye = row(v)[2]
-    return dye === cedar ? tint(cedar, (.91 + .18 * grain + .19 * sin(5 * a)) * (c.detail && joint(u) ? .52 : 1))
-      : tint(dye, .94 + .145 * grain)
+    const a = u * TAU
+    const crevice = Math.pow(Math.abs(sin(lobes * a * .5)), .35)
+    const grain = .09 * sin(17 * a + 5 * v) + .06 * cos(9 * a - 3 * v)
+    const baseCol = new Color(slate).lerp(new Color(slateHi), .22 + .42 * v * crevice)
+    return baseCol.multiplyScalar((.74 + .28 * crevice) * (1 + grain))
   }, true)
+  // Solid grounded base floor spanning the stone plinth so sloping snow never opens a gap underneath.
+  c.frame.panel(c.steps(10, 14, 16, 20), 2, (u, v) => {
+    const a = u * TAU, r = innerR * (1 - .4 * v)
+    const x = r * cos(a), z = r * sin(a)
+    return new V(x, c.ground(x, z) - .17 + .05 * (1 - v), z)
+  }, () => tint(slate, .6), true)
+}
+
+/** Stretched top rawhide membrane (UV island shifted +4 in Y for procedural hide shader). */
+function topMembrane(c: Camp, radius: number, topY: number) {
+  c.frame.panel(c.steps(14, 28, 28, 42), c.steps(1, 3, 3, 5),
+    (u, v) => polar(u * TAU, radius * v, topY - .009 * v ** 6),
+    (u, v) => tint(skin, 1 - .21 * v ** 5 + .075 * v * cos(16 * u * TAU)))
+}
+
+/** Option A (`vertical-drum`): Tall vertical hollowed-cedar standing tribal drum on a weathered stone plinth. */
+function buildVerticalDrum(c: Camp, topY: number) {
+  stonePlinth(c, .57, .49, .24, 7)
+  snowCollar(c, .50, .61, .11)
+
+  // Continuous sculpted hollowed-cedar goblet/pillar profile: flared fluted base, narrow ringed waist, swelling upper belly, rolled cedar hoop.
+  const profile: readonly [r: number, y: number, dye: number, flute: number][] = c.detail === 0
+    ? [[.49, .20, darkCedar, 0], [.36, .56, darkCedar, 0], [.56, 1.06, cedar, 0], [.59, 1.21, cut, 0], [.55, topY - .01, skin, 0]]
+    : [
+        [.50, .18, darkCedar, 0],
+        [.48, .26, darkCedar, .014],
+        [.44, .37, cedar, .022],
+        [.38, .47, cedar, .018],
+        [.355, .52, knot, 0],
+        [.37, .555, spruce, 0],
+        [.365, .59, gold, 0],
+        [.355, .62, knot, 0],
+        [.40, .72, cedar, .01],
+        [.485, .86, cedar, 0],
+        [.545, 1.00, cedar, 0],
+        [.572, 1.11, cedar, 0],
+        [.568, 1.145, knot, 0],
+        [.598, 1.175, cut, 0],
+        [.602, 1.215, cut, 0],
+        [.562, topY - .004, skin, 0],
+        [.548, topY - .055, knot, 0],
+      ]
+  const cols = c.steps(16, 28, 32, 48)
+  const row = (v: number) => profile[Math.round(v * (profile.length - 1))]
+  const stave = (u: number) => Math.round(u * cols) % Math.max(1, Math.round(cols / 16)) === 0
+  c.frame.panel(cols, profile.length - 1, (u, v) => {
+    const [r, y, dye, flute] = row(v)
+    const a = -TAU * u
+    const fluting = c.detail && flute ? -flute * (1 - cos(12 * a)) * .5 : 0
+    const seam = dye === cedar && c.detail && stave(u) ? -.005 : 0
+    return polar(a, r + fluting + seam, y)
+  }, (u, v) => {
+    const a = TAU * u
+    const grain = sin(41 * a + 3 * v + .5 * sin(13 * a + 4 * v))
+    const dye = row(v)[2]
+    const seamDark = dye === cedar && c.detail && stave(u) ? .64 : 1
+    return tint(dye, (.90 + .15 * grain + .12 * sin(5 * a)) * seamDark)
+  }, true)
+
   if (!c.detail) return
-  for (let i = 0; i < 14; i++) {
+  // Braided rawhide waist tension belt and upper hoop collar.
+  const beltCols = c.steps(12, 24, 28, 36)
+  c.rod(path(beltCols, t => polar(t * TAU, .372, .555)), .019, tint(rawhide, .92))
+  c.rod(path(beltCols, t => polar(t * TAU, .604, 1.19)), .015, tint(cordDark, .95))
+
+  // 16 authentic diagonal V/X rawhide tension lashings stretching along the goblet contour from waist to upper hoop.
+  const bellyR = (t: number) => {
+    // Follows the outer goblet curve cleanly without clipping inside the cedar.
+    const r = .376 + .228 * Math.pow(t, .82) + .026 * sin(PI * t)
+    return r
+  }
+  for (let i = 0; i < 16; i++) {
     for (const s of [-1, 1]) {
-      // Opposite strands pass over and under instead of cutting through the barrel.
-      const lace = (t: number) => polar(TAU * (i + t * s) / 14, .639 + (.012 + s * .014) * sin(t * PI), base + .054 + .5 * t)
-      c.rod(path(2, lace), .014, tint(s === 1 ? 0xffdfaa : 0xd59255))
-      if (s > 0) c.rod([lace(.39), lace(.59)], .019, tint(i % 2 ? spruce : ochre))
+      const lace = (t: number) => polar(TAU * (i + t * s) / 16, bellyR(t) + (s > 0 ? .008 : -.002) * sin(t * PI), .555 + .635 * t)
+      c.rod(path(c.detail === 2 ? 4 : 2, lace), .012, tint(s > 0 ? rawhide : cordDark))
+      if (s > 0 && c.detail === 2) c.rod([lace(.44), lace(.56)], .016, tint(i % 2 ? spruce : ochre))
     }
   }
 }
 
-/** The paint follows the vibrating membrane. The raised UV island marks
- * the skin, leaving the rest of the draw for cedar, bone, cord and snow. */
-function membrane(c: Camp) {
-  c.frame.panel(c.steps(14, 28, 28, 42), c.steps(1, 3, 3, 5),
-    (u, v) => polar(u * TAU, .61 * v, top - .009 * v ** 6),
-    (u, v) => tint(skin, 1 - .21 * v ** 5 + .075 * v * cos(14 * u * TAU)))
+/** Option B (`powwow-drum`): Grounded low circular tribal powwow / frame drum on a carved timber-and-stone ring (zero cartoon legs). */
+function buildPowwowDrum(c: Camp, topY: number) {
+  const baseY = .32
+  stonePlinth(c, .63, .58, .22, 8)
+  snowCollar(c, .56, .65, .10)
+
+  // Low continuous carved cedar hearth-ring cradle seated solidly atop the stone ring (zero stool legs!).
+  const ringCols = c.steps(16, 28, 32, 44)
+  const ringBands: readonly [r: number, y: number, dye: number][] = [
+    [.595, .16, darkCedar], [.605, .24, cedar], [.585, .30, knot], [.612, .35, cut],
+  ]
+  c.frame.panel(ringCols, ringBands.length - 1, (u, v) => {
+    const [r, y] = ringBands[Math.round(v * (ringBands.length - 1))]
+    const a = -TAU * u
+    // Four subtle carved hearth-light flutes in the low solid skirt ring.
+    const carve = c.detail ? -.012 * Math.max(0, cos(4 * a)) ** 2 * sin(PI * v) : 0
+    return polar(a, r + carve, y)
+  }, (u, v) => {
+    const [, , dye] = ringBands[Math.round(v * (ringBands.length - 1))]
+    return tint(dye, .88 + .14 * sin(31 * TAU * u + 2 * v))
+  }, true)
+
+  // Broad low cylindrical bentwood powwow drum shell (diameter 1.24 m, height 0.62 m).
+  const bands: readonly [r: number, y: number, dye: number][] = c.detail === 0
+    ? [[.59, baseY, knot], [.62, (baseY + topY) / 2, cedar], [.61, topY - .01, skin]]
+    : [
+        [.56, baseY, knot],
+        [.628, baseY + .035, cut],
+        [.630, baseY + .085, cut],
+        [.602, baseY + .11, knot],
+        [.612, baseY + .15, gold],
+        [.605, baseY + .18, cedar],
+        [.614, (baseY + topY) / 2, cedar],
+        [.605, topY - .15, cedar],
+        [.612, topY - .12, spruce],
+        [.606, topY - .085, knot],
+        [.628, topY - .055, cut],
+        [.630, topY - .02, cut],
+        [.60, topY - .004, skin],
+        [.588, topY - .055, knot],
+      ]
+  const cols = c.steps(16, 28, 32, 44)
+  const row = (v: number) => bands[Math.round(v * (bands.length - 1))]
+  const stave = (u: number) => Math.round(u * cols) % Math.max(1, Math.round(cols / 16)) === 0
+  c.frame.panel(cols, bands.length - 1, (u, v) => {
+    const [r, y, dye] = row(v)
+    return polar(-TAU * u, r - (dye === cedar && c.detail && stave(u) ? .006 : 0), y)
+  }, (u, v) => {
+    const a = TAU * u, grain = sin(37 * a + 2 * v + .5 * sin(11 * a + 3 * v))
+    const dye = row(v)[2]
+    return tint(dye, (.91 + .16 * grain + .14 * sin(5 * a)) * (dye === cedar && c.detail && stave(u) ? .56 : 1))
+  }, true)
+
+  if (!c.detail) return
+  // 16 taut crisscrossing rawhide side lashings + subtle hanging ceremonial bone/teal-bead tassels on the hearth side.
+  for (let i = 0; i < 16; i++) {
+    for (const s of [-1, 1]) {
+      const lace = (t: number) => polar(TAU * (i + t * s) / 16, .634 + (.011 + s * .011) * sin(t * PI), baseY + .055 + (topY - baseY - .095) * t)
+      c.rod(path(2, lace), .013, tint(s > 0 ? rawhide : cordDark))
+      if (s > 0) c.rod([lace(.42), lace(.58)], .018, tint(i % 2 ? spruce : ochre))
+    }
+  }
+  // Four restrained ceremonial hanging charms around the firelit front arc (hearth-facing -Z and flanks).
+  if (c.detail === 2) {
+    for (const ang of [-PI * .78, -PI * .58, -PI * .42, -PI * .22]) {
+      const top = polar(ang, .635, topY - .06)
+      const mid = polar(ang, .648, topY - .22)
+      const tip = polar(ang, .642, topY - .34)
+      c.rod([top, tip], .009, tint(cordDark))
+      c.rod([mid.clone().add(new V(0, .024, 0)), mid.clone().add(new V(0, -.024, 0))], .019, tint(spruce))
+      c.rod([tip.clone().add(new V(0, .035, 0)), tip], .016, tint(skin, .95))
+    }
+  }
 }
 
-function withGrain(c: Camp, hide = 0, frostEnd = hide) {
+/** Sculpted hammered weathered-bronze gong disc (UV island shifted +9 in Y for metallic bronze shader). */
+function buildGongDisc(c: Camp, centerY: number, radius: number) {
+  const cols = c.steps(16, 28, 32, 48)
+  // Front (+Z, player side) -> outer turned flange -> back (-Z, hearth side), continuous closed hammered bronze shell.
+  const zFront = (r: number) => {
+    const u = r / radius
+    const boss = u < .35 ? .048 * Math.pow(Math.cos((u / .35) * PI * .5), 1.35) : 0
+    const dish = .046 * (1 - .18 * u * u)
+    const rimDrop = u > .84 ? -.014 * Math.pow((u - .84) / .16, 2) : 0
+    return dish + boss + rimDrop
+  }
+  const ringProfile: readonly [r: number, z: number, shade: number][] = c.detail === 0
+    ? [
+        [0, .094, 1], [.17, .048, .94], [.47, .038, .88],
+        [.48, -.038, .86], [.17, -.048, .94], [0, -.094, 1],
+      ]
+    : [
+        [.002, zFront(0), 1],
+        [.055, zFront(.055), 1],
+        [.115, zFront(.115), .98],
+        [.165, zFront(.165), .94],
+        [.22, zFront(.22), .93],
+        [.30, zFront(.30), .91],
+        [.38, zFront(.38), .89],
+        [.445, zFront(.445), .86],
+        [.48, .036, .84],
+        [.485, 0, .82],
+        [.48, -.036, .84],
+        [.445, -zFront(.445), .86],
+        [.38, -zFront(.38), .89],
+        [.30, -zFront(.30), .91],
+        [.22, -zFront(.22), .93],
+        [.165, -zFront(.165), .94],
+        [.115, -zFront(.115), .98],
+        [.055, -zFront(.055), 1],
+        [.002, -zFront(0), 1],
+      ]
+  const last = ringProfile.length - 1
+  c.frame.panel(cols, last, (u, v) => {
+    const a = u * TAU
+    const [r, z] = ringProfile[Math.round(v * last)]
+    const hammer = c.detail === 2 && r > .15 && r < .46 ? .0025 * sin(14 * a + r * 35) * cos(9 * a - r * 22) : 0
+    return new V(r * cos(a), centerY + r * sin(a), z + (z >= 0 ? hammer : -hammer))
+  }, (u, v) => {
+    const a = u * TAU
+    const [r, , shade] = ringProfile[Math.round(v * last)]
+    // Neutral light vertex color so the TSL hammered-bronze finish() owns hue/patina without double-darkening.
+    const sheen = shade * (.94 + .06 * sin(7 * a + r * 28))
+    return tint(0xf6f1e6, sheen)
+  }, true)
+}
+
+/** Option C (`ceremonial-gong`): Stout grounded curved driftwood & antler frame suspending a hammered weathered-bronze gong. */
+function buildGongFrame(c: Camp, centerY: number) {
+  const beamY = 1.88
+  // Grounded stone-and-timber dais base + two stout sled-style base shoes (covers all drumFeet, zero cartoon legs!).
+  for (const side of [-1, 1]) {
+    const sx = side * .52
+    // Heavy grounded sled runner shoe running front-to-back in Z.
+    c.frame.panel(c.steps(6, 10, 10, 14), c.steps(3, 5, 6, 8), (u, v) => {
+      const a = u * TAU
+      const z = -.33 + .66 * v
+      const w = .16 * (1 - .14 * Math.abs(2 * v - 1))
+      const x = sx + w * cos(a)
+      const g = c.ground(x, z)
+      const h = .20 * (.86 + .14 * cos(PI * (2 * v - 1)))
+      const y = sin(a) < 0 ? g - .18 : g + .02 + h * sin(a)
+      return new V(x, y, z)
+    }, (u, v) => tint(darkCedar, .82 + .18 * sin(u * TAU + v * 4)), true)
+    // Weathered glacial anchor stones wedged beside each timber shoe.
+    const stonePts = [[-.15, -.24], [.02, .25]] as const
+    for (const [ox, oz] of stonePts) {
+      const px = sx + side * ox, pz = oz
+      const g = c.ground(px, pz)
+      c.frame.panel(c.steps(6, 8, 8, 12), 4, (u, v) => {
+        const a = u * TAU, phi = (v - .5) * PI
+        const r = (.16 + .02 * sin(3 * a)) * cos(phi)
+        return new V(px + r * cos(a), g - .09 + .15 * (sin(phi) + 1) * .5, pz + .14 * cos(phi) * sin(a))
+      }, (_, v) => new Color(slate).lerp(new Color(slateHi), .25 + .45 * v), true)
+    }
+    // Organic snow bank collar around each shoe.
+    c.frame.panel(c.steps(8, 10, 12, 16), 2, (u, v) => {
+      const a = u * TAU
+      const rx = (.18 + .12 * v) * cos(a), rz = (.34 + .10 * v) * sin(a)
+      const x = sx + rx, z = rz
+      return new V(x, c.ground(x, z) - .05 + .08 * (1 - v), z)
+    }, (_, v) => tint(snowCol, .76 + .24 * (1 - v)), true)
+  }
+
+  // Grounded carved timber threshold sill tying both shoes across the center (plants center/feet cleanly on slopes).
+  c.frame.panel(c.steps(6, 8, 8, 12), c.steps(4, 6, 8, 10), (u, v) => {
+    const a = u * TAU
+    const x = -.52 + 1.04 * v
+    const z = .18 * cos(a)
+    const g = c.ground(x, z)
+    const y = sin(a) < 0 ? g - .18 : g + .01 + .13 * sin(a)
+    return new V(x, y, z)
+  }, (u, v) => tint(driftwood, .85 + .15 * sin(23 * v + u * TAU)), true)
+
+  // Two stout organically curved driftwood uprights rising cleanly from the shoes to the sweeping top crossbeam.
+  for (const side of [-1, 1]) {
+    const post = (t: number) => {
+      const x = side * (.55 - .03 * sin(PI * t * .85) - .02 * t)
+      const y = c.ground(x, 0) - .04 + (beamY + .06 - (c.ground(x, 0) - .04)) * t
+      const z = -.035 * sin(PI * t)
+      return new V(x, y, z)
+    }
+    c.rod(path(c.steps(4, 6, 8, 10), post), .072, tint(cedar, .92))
+    // Diagonal timber knee braces anchoring the uprights to the sill.
+    const kneeA = post(.26), kneeB = new V(side * .32, c.ground(side * .32, 0) + .06, 0)
+    c.rod([kneeA, kneeB], .048, tint(darkCedar))
+    if (c.detail) {
+      // Woven spruce-teal and rawhide lashing collars at the top joints.
+      c.rod([post(.88), post(.96)], .086, tint(spruce))
+      c.rod([post(.85), post(.88)], .082, tint(rawhide))
+    }
+  }
+
+  // Sweeping upturned ceremonial crossbeam with driftwood/antler horn finials (echoing the Ice Harp sled).
+  const beam = (s: number) => {
+    const ax = Math.abs(s)
+    const x = .77 * s
+    const arch = .045 * (1 - ax * ax) + .22 * Math.max(0, ax - .64) ** 1.65 * 2.8
+    return new V(x, beamY + arch, 0)
+  }
+  c.rod(path(c.steps(6, 10, 14, 18), t => beam(2 * t - 1)), .068, tint(driftwood, .96))
+  if (c.detail) {
+    for (const end of [-1, 1]) {
+      c.rod([beam(.78 * end), beam(.88 * end)], .075, tint(ochre))
+      c.rod([beam(.88 * end), beam(.97 * end)], .058, tint(cut))
+      if (c.detail === 2) c.rod([beam(.96 * end), beam(1.03 * end)], .036, tint(skin))
+    }
+  }
+
+  // Braided rawhide suspension cords + forged bronze eyelets hanging the gong from the crossbeam.
+  for (const s of [-1, 1]) {
+    const top = new V(s * .19, beamY + .035, 0)
+    const eye = new V(s * .19, centerY + .455, 0)
+    c.rod([top, eye], .016, tint(rawhide, .92))
+    if (c.detail) {
+      c.rod([new V(s * .19, beamY + .055, -.055), new V(s * .19, beamY + .055, .055)], .024, tint(bronze))
+      c.rod([new V(s * .19, centerY + .46, -.035), new V(s * .19, centerY + .46, .035)], .022, tint(bronze))
+    }
+  }
+
+  // Carved mallet rest cradle on the right (+X) upright so the beater rests cleanly when idle.
+  if (c.detail) {
+    c.rod([new V(.54, 1.04, 0), new V(.54, 1.04, .21)], .024, tint(cut))
+    c.rod([new V(.54, 1.04, .21), new V(.54, 1.11, .23)], .02, tint(cut))
+  }
+}
+
+function withGrain(c: Camp, activeEnd: number, frostEnd: number, isGong: boolean, gongCenterY: number) {
   const g = c.frame.geometry(), p = g.getAttribute('position')
   const uv = new Float32Array(p.count * 2)
   for (let i = 0; i < p.count; i++) {
-    if (i >= hide && i < frostEnd) {
-      const corner = (i - hide) % 4
+    if (i >= activeEnd && i < frostEnd) {
+      const corner = (i - activeEnd) % 4
       uv[i * 2] = corner % 2 ? 1 : -1
       uv[i * 2 + 1] = corner < 2 ? -5 : -3
+    } else if (i < activeEnd && isGong) {
+      // Hammered weathered bronze UV band (uv.y shifted +9).
+      uv[i * 2] = p.getX(i)
+      uv[i * 2 + 1] = (p.getY(i) - gongCenterY) + 9
     } else {
       uv[i * 2] = p.getX(i)
-      uv[i * 2 + 1] = p.getZ(i) + (i < hide ? 4 : 0)
+      uv[i * 2 + 1] = p.getZ(i) + (i < activeEnd ? 4 : 0)
     }
   }
   g.setAttribute('uv', new Float32BufferAttribute(uv, 2))
   return g
 }
 
-export function drumShape(ground: Ground, detail: Detail, mobile: boolean) {
+export function drumShape(ground: Ground, detail: Detail, mobile: boolean, style: DrumStyle = drumStyle()) {
+  const spec = drumSpec(style)
+  const isGong = style === 'ceremonial-gong'
   const y = ground(DRUM.x, DRUM.z)
   const c = new Camp((x, z) => ground(campX(x, z), campZ(x, z)) - y, detail, mobile, 0)
-  membrane(c)
-  const hide = c.frame.vertexCount
-  // Three crossing discs keep a round silhouette even from straight above.
-  // Save their unit offsets once so the moving grains only update positions.
+
+  // Put the vibrating surface first (vertices 0 .. activeEnd) so `shake()` updates only one contiguous range.
+  if (isGong) buildGongDisc(c, spec.head, spec.headRadius)
+  else topMembrane(c, spec.headRadius, spec.head)
+  const activeEnd = c.frame.vertexCount
+
+  // Three crossing frost-dust discs keep a soft round silhouette from any camera angle.
   const grains = c.steps(0, 25, 30, 44)
   for (let i = 0; i < grains; i++) {
     const dye = () => tint(0xe3faff, 1.45)
@@ -110,32 +396,57 @@ export function drumShape(ground: Ground, detail: Detail, mobile: boolean) {
     c.frame.panel(1, 1, (u, v) => new V(2 * v - 1, 0, 2 * u - 1), dye)
   }
   const frostEnd = c.frame.vertexCount
-  cradle(c)
-  shell(c)
-  const geometry = withGrain(c, hide, frostEnd)
+
+  if (style === 'vertical-drum') buildVerticalDrum(c, spec.head)
+  else if (style === 'powwow-drum') buildPowwowDrum(c, spec.head)
+  else buildGongFrame(c, spec.head)
+
+  const geometry = withGrain(c, activeEnd, frostEnd, isGong, spec.head)
   const p = geometry.getAttribute('position') as BufferAttribute
-  const offsets = p.array.slice(hide * 3, frostEnd * 3)
+  const offsets = p.array.slice(activeEnd * 3, frostEnd * 3)
   geometry.rotateY(drumYaw).translate(DRUM.x, y, DRUM.z)
-  const rest = Float32Array.from({ length: hide }, (_, i) => p.getY(i))
-  const weights = Float32Array.from({ length: hide }, (_, i) =>
-    Math.max(0, 1 - ((p.getX(i) - DRUM.x) ** 2 + (p.getZ(i) - DRUM.z) ** 2) / .61 ** 2))
+
+  const restX = Float32Array.from({ length: activeEnd }, (_, i) => p.getX(i))
+  const restY = Float32Array.from({ length: activeEnd }, (_, i) => p.getY(i))
+  const restZ = Float32Array.from({ length: activeEnd }, (_, i) => p.getZ(i))
+  const weights = Float32Array.from({ length: activeEnd }, (_, i) =>
+    Math.max(0, 1 - ((p.getX(i) - DRUM.x) ** 2 + (p.getZ(i) - DRUM.z) ** 2) / (spec.headRadius ** 2)))
+  const pivotY = y + 1.88
+  // Gong normal in camp space points along drum -Z (toward fire) = (-sin(drumYaw), 0, -cos(drumYaw)).
+  const swingX = -sin(drumYaw), swingZ = -cos(drumYaw)
+
   let last = NaN
   function shake(age: number, force: number) {
     const t = age < .42 ? age : -1
     if (last === t) return
     last = t
-    const dip = t < 0 ? 0 : -.019 * force * Math.cos(87 * t) * Math.exp(-15 * t)
-    for (let i = 0; i < hide; i++) p.setY(i, rest[i] + dip * weights[i])
+    if (isGong) {
+      // Swinging damped harmonic recoil around the top crossbeam suspension line, plus slight dip at impact.
+      const theta = t < 0 ? 0 : .078 * force * Math.cos(24 * t) * Math.exp(-5.5 * t)
+      const cs = Math.cos(theta), sn = Math.sin(theta)
+      for (let i = 0; i < activeEnd; i++) {
+        const dy = restY[i] - pivotY
+        const dx = restX[i] - DRUM.x, dz = restZ[i] - DRUM.z
+        const proj = dx * swingX + dz * swingZ
+        const nextProj = proj * cs - dy * sn
+        const nextDy = proj * sn + dy * cs
+        const delta = nextProj - proj
+        p.setXYZ(i, restX[i] + delta * swingX, pivotY + nextDy, restZ[i] + delta * swingZ)
+      }
+    } else {
+      const dip = t < 0 ? 0 : -.019 * force * Math.cos(87 * t) * Math.exp(-15 * t)
+      for (let i = 0; i < activeEnd; i++) p.setY(i, restY[i] + dip * weights[i])
+    }
     for (let i = 0; i < grains; i++) {
       const a = i * 2.4, dt = Math.max(0, t - .005 * (i % 4))
       const life = Math.min(1, dt / (.24 + .04 * (i % 5)))
-      const r = .52 + .085 * sin(i) + life * .23
-      const h = y + top + life * (1 - life) * (.51 + .42 * force + .39 * cos(5 * i))
+      const r = (isGong ? .38 : spec.headRadius * .86) + .085 * sin(i) + life * .23
+      const h = y + spec.head + life * (1 - life) * (.51 + .42 * force + .39 * cos(5 * i))
       const size = (.016 + .008 * sin(13 * i)) * sin(PI * Math.sqrt(life))
       const x = DRUM.x + r * cos(a), z = DRUM.z + r * sin(a)
       for (let j = i * 12; j < (i + 1) * 12; j++) {
         const k = j * 3
-        p.setXYZ(hide + j, x + size * offsets[k], h + size * offsets[k + 1], z + size * offsets[k + 2])
+        p.setXYZ(activeEnd + j, x + size * offsets[k], h + size * offsets[k + 1], z + size * offsets[k + 2])
       }
     }
     p.clearUpdateRanges()
@@ -165,6 +476,6 @@ export function strikerShape(mobile: boolean) {
     const a = TAU * u, b = PI * v
     const r = DRUM.felt * sin(b) * (1 + .043 * sin(a * 5 + b))
     return new Vector3(DRUM.shaft - DRUM.felt * cos(b), r * cos(a), r * sin(a))
-  }, (u, v) => tint(v < .18 ? ochre : v < .26 ? gold : 0xffedce, .82 + .18 * sin(TAU * 7 * u + 5 * v) + .14 * v))
-  return withGrain(c)
+  }, (u, v) => tint(v < .18 ? ochre : v < .26 ? gold : 0xf6e2bf, .82 + .18 * sin(TAU * 7 * u + 5 * v) + .14 * v))
+  return withGrain(c, 0, 0, false, 0)
 }

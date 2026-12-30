@@ -1,7 +1,7 @@
 import { Vector3 } from 'three/webgpu'
 import { drumPhrase, DRUM_PULSE } from '../../../audio/song/drumVoice'
 import type { HarpPart } from '../../../audio/song/harpStage'
-import { DRUM, drumSite } from '../../yetiCamp/drumSite'
+import { DRUM, drumSite, drumSpec, type DrumStyleSpec } from '../../yetiCamp/drumSite'
 import { harpTuning } from '../../yetiCamp/life/harpTune'
 import type { CreaturePose } from '../pose'
 import { smooth, type Ground } from '../worldFauna/sculpt'
@@ -10,9 +10,15 @@ import { harpHand, newHarpGesture } from './yetiHarpPlay'
 import type { YetiGathering } from './yetiLife'
 import type { YetiSkeleton } from './yetiSkeleton'
 
-const rest = new Vector3(.28, DRUM.head + .054, .4)
-const laid = new Vector3(-1, .101, -.22).normalize()
-const sweet = new Vector3(.12, DRUM.head + DRUM.felt, .12)
+const restVec = new Vector3()
+const laidVec = new Vector3()
+const sweetVec = new Vector3()
+
+function readSpec(spec: DrumStyleSpec) {
+  restVec.set(spec.rest[0], spec.rest[1], spec.rest[2])
+  laidVec.set(spec.laid[0], spec.laid[1], spec.laid[2]).normalize()
+  sweetVec.set(spec.sweet[0], spec.sweet[1], spec.sweet[2])
+}
 
 /** The film clock specifies the first downbeat in room seconds. Leaving it
  * unset follows the family's tempo with a long rest between phrases. */
@@ -20,8 +26,8 @@ export class DrumPlay {
   readonly site: ReturnType<typeof drumSite>
   readonly part: HarpPart
   readonly gesture = newHarpGesture()
-  readonly at = rest.clone()
-  readonly along = laid.clone()
+  readonly at = new Vector3()
+  readonly along = new Vector3()
   private readonly pulse: number
   private readonly phase: number
   private start = NaN
@@ -35,6 +41,7 @@ export class DrumPlay {
     this.pulse = tuning.beat / 2
     this.phase = plan.phase
     this.part = { ...this.site, hz: [tuning.hz[tuning.hz.length - 1] / 4], notes: [] }
+    this.reset()
   }
 
   cue(firstBeat?: number) {
@@ -43,10 +50,12 @@ export class DrumPlay {
   }
 
   reset() {
+    const spec = drumSpec()
+    readSpec(spec)
     this.gesture.arm = 0
     this.gesture.held = false
-    this.at.copy(rest)
-    this.along.copy(laid)
+    this.at.copy(restVec)
+    this.along.copy(laidVec)
     this.age = Infinity
     this.strength = 0
   }
@@ -55,6 +64,8 @@ export class DrumPlay {
    * the right mark and leave time to put it back before walking away. */
   prepare(t: number, pose: CreaturePose, look: YetiLook, walks: boolean) {
     const { site, gesture: g } = this
+    const spec = drumSpec()
+    readSpec(spec)
     const period = this.pulse * 64
     const start = this.film ?? Math.floor((t + this.phase + 3) / period) * period - this.phase
     if (this.start !== start) {
@@ -81,21 +92,33 @@ export class DrumPlay {
           : .28 * smooth(dt, 0, .18)
       }
     }
-    // Sweep the felt up and back, then lead with its head. At zero lift
-    // the underside of the felt is tangent to the undisturbed membrane.
-    g.along.set(-.72, -.27 + 1.12 * lift, -1).normalize()
-    g.grip.copy(sweet)
-    g.grip.y += .84 * lift
-    g.grip.z += .23 * lift
-    g.grip.addScaledVector(g.along, -DRUM.shaft).lerp(rest, 1 - up)
-    g.along.lerp(laid, 1 - up).normalize()
-    g.grip.y += .13 * (1 - g.arm) + .45 * up * (1 - up)
+    if (spec.strikeMode === 'front') {
+      // Pull the padded mallet back toward the shoulder and swing forward into the gong's raised bronze boss.
+      g.along.set(-.38, .04 + .22 * lift, -1).normalize()
+      g.grip.copy(sweetVec)
+      g.grip.z += .46 * lift
+      g.grip.y += .14 * lift
+      g.grip.addScaledVector(g.along, -DRUM.shaft).lerp(restVec, 1 - up)
+      g.along.lerp(laidVec, 1 - up).normalize()
+      g.grip.z += .16 * (1 - g.arm) + .22 * up * (1 - up)
+    } else {
+      // Sweep the felt up and back, then lead with its head. At zero lift
+      // the underside of the felt is tangent to the undisturbed membrane.
+      g.along.set(-.72, -.27 + 1.12 * lift, -1).normalize()
+      g.grip.copy(sweetVec)
+      g.grip.y += .84 * lift
+      g.grip.z += .23 * lift
+      g.grip.addScaledVector(g.along, -DRUM.shaft).lerp(restVec, 1 - up)
+      g.along.lerp(laidVec, 1 - up).normalize()
+      g.grip.y += .13 * (1 - g.arm) + .45 * up * (1 - up)
+    }
+    const lowLean = spec.head < 1.05 ? .14 : 0
     look.sit *= 1 - stand
     look.wave *= 1 - stand
     look.huddle *= 1 - stand
     if (look.cue) {
-      look.cue.lean += stand * (.35 - .21 * lift - look.cue.lean)
-      look.cue.nod += stand * (.31 - .13 * lift - look.cue.nod)
+      look.cue.lean += stand * (.35 + lowLean - .21 * lift - look.cue.lean)
+      look.cue.nod += stand * (.31 + lowLean * .5 - .13 * lift - look.cue.nod)
       look.cue.twist = .17 * stand
       look.cue.sway *= 1 - stand
       look.cue.right.weight *= 1 - stand
