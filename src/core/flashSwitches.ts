@@ -100,6 +100,8 @@ export interface FlashSwitches {
   fissures0: boolean
   /** ?snowDeform=1: 512x512 toroidal snow-rut deformation buffer and snow shading probe on Desktop High/Ultra Glacial and Alpine (#1576). */
   snowDeform1: boolean
+  /** ?gpuGrass=1: opt-in WebGPU Desktop High/Ultra hierarchical 32x32 compute tile culling and 4-byte drawIndirect IDs for primary grass (#1659). */
+  gpuGrass1: boolean
   /** ?sandCraft=0: revert Desert aeolian sand ripples, powder/crust roughness split, and bufferless sand gusts (#1430). */
   sandCraft0: boolean
   /** ?skyComputePmrem=1: single-pass WebGPU compute GGX PMREM prefilter for SkyEnvironmentMap (#1658). */
@@ -197,6 +199,7 @@ export function readFlashSwitches(search: string): FlashSwitches {
     pbrRocks0: on(q, 'pbrRocks', '0'),
     fissures0: on(q, 'fissureFloor', 'off'),
     snowDeform1: on(q, 'snowDeform', '1'),
+    gpuGrass1: on(q, 'gpuGrass', '1'),
     sandCraft0: on(q, 'sandCraft', '0'),
     skyComputePmrem1: on(q, 'skyComputePmrem', '1'),
     aoGtvbao: on(q, 'ao', 'gtvbao'),
@@ -274,6 +277,7 @@ export function flashSwitchNames(s: FlashSwitches): string[] {
   if (s.pbrRocks0) out.push('pbrRocks=0')
   if (s.fissures0) out.push('fissureFloor=off')
   if (s.snowDeform1) out.push('snowDeform=1')
+  if (s.gpuGrass1) out.push('gpuGrass=1')
   if (s.sandCraft0) out.push('sandCraft=0')
   if (s.skyComputePmrem1) out.push('skyComputePmrem=1')
   if (s.aoGtvbao) out.push('ao=gtvbao')
