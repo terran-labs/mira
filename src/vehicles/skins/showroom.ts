@@ -1690,7 +1690,8 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   // on metallic-clearcoat paint from tier >= 2 (High+). Zero extra textures or draw calls (#549/#551 Option B).
   let metallicSparkle: N | null = null
   if (metalMask) {
-    const mMask = metalMask.toVar()
+    // These glints emulate the outdoor sun and sky outside Three's environment pass.
+    const mMask = metalMask.mul(showroomSkyVisibility).toVar()
     const safeNorm = (v: N): N => safeNorm3(v)
     metallicSparkle = Fn(([baseCol, m]: [N, N]) => {
       const res = vec3(0).toVar()
