@@ -96,6 +96,13 @@ Generate and read with `read_file` for EVERY scene and EVERY assembled cut:
   highpass=f=80,acompressor=threshold=-18dB:ratio=3:attack=8:release=120:makeup=3,alimiter=limit=-2.0dB
   ```
 - **Final broadcast loudness target:** normalize mixed stereo output (`48 kHz`, `AAC 192k` for share / `256k-320k` for 4K masters) to **`loudnorm=I=-14:TP=-2.0:LRA=11`**, ducking music `-8` to `-12 dB` cleanly beneath spoken lines with smooth attack/release.
-- **Delivery encoding baseline:**
+- **Delivery encoding baseline (ALWAYS label fast-streaming previews vs full-quality downloads):**
+  - **Fast-Streaming Preview Copy (REQUIRED for every video attached to owner Question Cards / inline reviews):** `720p` (`1280x720` wide or `720x1280` portrait), targeting **~5 to 7 MB** per 45 to 60 s clip so playback starts instantaneously on mobile/PWA:
+    ```sh
+    ffmpeg -y -i full.mp4 -vf "scale='if(gt(iw,ih),1280,720)':'if(gt(iw,ih),720,1280)':flags=lanczos" \
+      -c:v libx264 -preset medium -crf 25 -maxrate 1100k -bufsize 2200k -pix_fmt yuv420p \
+      -c:a aac -b:a 96k -ar 48000 -movflags +faststart preview-faststream.mp4
+    ```
+    Attach `preview-faststream.mp4` to `update_questions` option `media`, and clearly label both **Fast-Streaming Preview (~5 to 7 MB)** and **Full-Quality Download (1080p share / 4K master)** in your reply and card description.
   - **4K Master (16:9 or 9:16):** H.264 High (`-crf 15` to `16`, `-preset slow`, `-pix_fmt yuv420p`, BT.709 color tags, `-movflags +faststart`) or ProRes 422 HQ archive.
-  - **1080p Share Copy:** H.264 High (`-crf 18`, `-preset medium`, `-pix_fmt yuv420p`, `-movflags +faststart`).
+  - **1080p Full-Quality Share Copy:** H.264 High (`-crf 18`, `-preset medium`, `-pix_fmt yuv420p`, `-movflags +faststart`).
