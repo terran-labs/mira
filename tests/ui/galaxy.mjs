@@ -169,11 +169,11 @@ async function verifyWorldInput(view) {
       const activate = () => view.hasTouch ? page.touchscreen.tap(target.x, target.y) : page.mouse.click(target.x, target.y)
       await activate()
       await planetEntry(page).waitFor({ state: 'visible', timeout: 5000 })
-      assert.equal(await page.evaluate(() => window.mira.shell.galaxy.pinnedWorld), id)
+      assert.equal(await page.evaluate(() => window.mira.shell.biomeBanner?.destinationId ?? window.mira.shell.galaxy.selectedWorld), id)
       assert.equal(await page.evaluate(() => window.mira.shell.transitioning), false)
       // A second pointer activation still inspects the same planet.
       await activate()
-      assert.equal(await page.evaluate(() => window.mira.shell.galaxy.pinnedWorld), id)
+      assert.equal(await page.evaluate(() => window.mira.shell.biomeBanner?.destinationId ?? window.mira.shell.galaxy.selectedWorld), id)
       return true
     }
     await open('pointer')
@@ -209,7 +209,7 @@ async function verifyWorldInput(view) {
       const active = document.activeElement
       return {
         active: describe(active), activeWorldControl: controls.includes(active),
-        controls: controls.map(describe), pinned: window.mira.shell.galaxy.pinnedWorld ?? null,
+        controls: controls.map(describe), selected: window.mira.shell.biomeBanner?.destinationId ?? window.mira.shell.galaxy.selectedWorld ?? null,
       }
     }, id)
     const assertWorldFocus = async (id, key, phase) => {
@@ -232,7 +232,7 @@ async function verifyWorldInput(view) {
     await tabThroughWorlds(page, worlds, async id => {
       for (const key of ['Enter', 'Space']) {
         await openWithKey(id, key, 'before opening')
-        assert.equal(await page.evaluate(() => window.mira.shell.galaxy.pinnedWorld), id)
+        assert.equal(await page.evaluate(() => window.mira.shell.biomeBanner?.destinationId ?? window.mira.shell.galaxy.selectedWorld), id)
         assert.deepEqual(await page.evaluate(() => window.__worldInput.taps), [])
         await page.keyboard.press('Escape')
         await planetEntry(page).waitFor({ state: 'hidden' })
@@ -694,7 +694,7 @@ async function verifyLobbySpotlight(view) {
     await page.locator('.planet-card.is-pinned.is-shown').waitFor()
     const inspected = await page.evaluate(() => {
       const { shell } = window.mira
-      return { id: shell.planetCardEntry?.id, started: shell.started, room: shell.roomInput.value }
+      return { id: shell.biomeBanner?.destinationId, started: shell.started, room: shell.roomInput.value }
     })
     assert.deepEqual(inspected, { id: 'public-alpine#2', started: false, room: '' }, 'a result inspects the exact public room and leaves entry explicit')
     assert.equal(rechecks, 2, 'refresh and selection perform one additional player recheck')
@@ -705,7 +705,7 @@ async function verifyLobbySpotlight(view) {
     await dialog.getByRole('rowgroup', { name: 'Saved worlds' }).getByRole('button').click()
     assert.deepEqual(await page.evaluate(() => {
       const { shell } = window.mira
-      return { id: shell.planetCardEntry?.id, started: shell.started }
+      return { id: shell.biomeBanner?.destinationId, started: shell.started }
     }), { id: `saved:${bookmark.id}`, started: false }, 'a local result opens the existing saved world details')
     assert.ok(requestBodies.every(body => Object.keys(body).length === 1 && !body.query.includes(bookmark.id)),
       'public lookup receives only the typed query, without bookmark metadata')

@@ -53,11 +53,8 @@
   opacity: var(--pc-front, 0);
 }
 /* Outgoing crossfade card stays strictly non-interactive behind the incoming card. */
-.planet-card.is-retiring,
-.planet-card.is-retiring .pc-enter {
-  pointer-events: none !important;
-}
 .planet-card.is-retiring {
+  pointer-events: none !important;
   z-index: 6;
 }
 .planet-card.is-cut,
@@ -184,12 +181,10 @@
 .planet-card .pc-fact dd { margin: 0; font-size: 13px; font-weight: 500; color: #fff; font-variant-numeric: tabular-nums; line-height: 1.3; overflow-wrap: anywhere; }
 .planet-card .pc-fact small { font-size: 10.5px; color: rgb(214 221 228 / .66); line-height: 1.35; overflow-wrap: anywhere; }
 
-/* Held open by a finger's tap (issues 444 & 479): primary filled-in Enter CTA button at the
-   card's foot, styled to the planet's active color theme with a crisp specular shine and soft
-   glow while preserving high text contrast across all 10 planet themes. High specificity beats
-   theme-halo's generic `.mira-shell button` pill rule cleanly. */
-.planet-card .pc-enter { display: none; }
-:root .mira-shell .planet-card.is-pinned button.pc-enter {
+/* Primary biome entry CTA buttons inside BiomeBanner (.biome-pane.planet-card.is-pinned):
+   styled to the planet's active color theme with a crisp specular shine and soft glow while
+   preserving high text contrast across all planet themes. Never rendered inside hover tooltips (#1668). */
+:root .mira-shell .biome-pane.planet-card.is-pinned button.pc-enter {
   display: block; position: relative; overflow: hidden; width: 100%; min-height: 46px; margin-top: 14px; padding: 0 18px;
   font: 700 13px/1 system-ui, sans-serif; letter-spacing: .12em; text-transform: uppercase; color: #fff;
   text-shadow: 0 1px 3px rgb(0 0 0 / .62);
@@ -210,14 +205,13 @@
   cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent;
   transition: filter 140ms ease, box-shadow 140ms ease;
 }
-:root .mira-shell .planet-card.is-pinned button.pc-enter::after {
+:root .mira-shell .biome-pane.planet-card.is-pinned button.pc-enter::after {
   content: ''; position: absolute; inset: 0; pointer-events: none;
   background: linear-gradient(112deg, transparent 0 26%, rgb(255 255 255 / .34) 44%, rgb(255 255 255 / .08) 52%, transparent 64% 100%);
   opacity: .78;
 }
-:root .mira-shell .planet-card.is-pinned.is-shown button.pc-enter { pointer-events: auto; }
-html[data-glass-material] .mira-shell.exploration-ui .planet-card button.pc-new-world:not([hidden]) { width: 100%; margin-top: 8px; }
-:root .mira-shell .planet-card.is-pinned button.pc-enter:hover {
+:root .mira-shell .biome-pane.planet-card.is-pinned.is-shown button.pc-enter { pointer-events: auto; }
+:root .mira-shell .biome-pane.planet-card.is-pinned button.pc-enter:hover {
   filter: brightness(1.09);
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / .68),
@@ -226,94 +220,15 @@ html[data-glass-material] .mira-shell.exploration-ui .planet-card button.pc-new-
     0 0 18px color-mix(in srgb, var(--pc-sea) 52%, transparent),
     0 10px 24px rgb(0 0 0 / .44);
 }
-:root .mira-shell .planet-card.is-pinned button.pc-enter:active {
+:root .mira-shell .biome-pane.planet-card.is-pinned button.pc-enter:active {
   filter: brightness(1.15);
 }
-:root .mira-shell .planet-card.is-pinned button.pc-enter:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+:root .mira-shell .biome-pane.planet-card.is-pinned button.pc-enter:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) {
-  :root .mira-shell .planet-card.is-pinned button.pc-enter { transition: none; }
+  :root .mira-shell .biome-pane.planet-card.is-pinned button.pc-enter { transition: none; }
 }
-/* A held card that has no room to stand clear of the lobby's own buttons (a phone on its side): the
-   buttons step out while it is held, so they never lie over it or take a tap meant for it. Not a
-   slide and nothing moves: they are back the moment the card goes. */
-.mira-shell.card-over-dock .lobby-gear-dock { visibility: hidden; }
+/* Hide the version footer while a hover card overlaps it. */
 .mira-shell.card-over-version .lobby-version-dock { visibility: hidden; }
-/* Compact phone portrait & landscape pinned cards (#1069): keep heading, close X, all six fact
-   rows (with detail lines), and Enter World completely readable in the space clear of the mobile
-   home screen prompt and planet globe, without clipping the bottom facts row. The full-height
-   scrollable BiomeBanner rail (.biome-pane) keeps its standard layout (#779, #781). */
-@media (max-width: 520px) {
-  .planet-card.is-pinned:not(.biome-pane) {
-    width: min(366px, calc(100vw - 24px));
-    padding: 12px 14px 12px;
-  }
-  .planet-card.is-pinned:not(.biome-pane) .pc-head { gap: 3px; margin-bottom: 6px; }
-  .planet-card.is-pinned:not(.biome-pane) .biome-heading,
-  .planet-card.is-pinned:not(.biome-pane) .pc-name { font-size: 17px; }
-  .planet-card.is-pinned:not(.biome-pane) .pc-history {
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-    margin-bottom: 8px;
-    font-size: 11.5px;
-    line-height: 1.38;
-  }
-  .planet-card.is-pinned:not(.biome-pane) .pc-facts {
-    grid-template-columns: 1fr 1fr 1fr;
-    gap: 7px 9px;
-    padding-top: 8px;
-  }
-  .planet-card.is-pinned:not(.biome-pane) .pc-fact { grid-template-columns: minmax(0, 1fr); }
-  .planet-card.is-pinned:not(.biome-pane) .pc-icon { display: none; }
-  .planet-card.is-pinned:not(.biome-pane) .pc-fact dt { font-size: 8.5px; letter-spacing: .12em; }
-  .planet-card.is-pinned:not(.biome-pane) .pc-fact dd { font-size: 11.5px; line-height: 1.25; }
-  .planet-card.is-pinned:not(.biome-pane) .pc-fact small { font-size: 9.5px; line-height: 1.25; }
-  :root .mira-shell .planet-card.is-pinned:not(.biome-pane) button.pc-enter {
-    margin-top: 10px;
-    min-height: 44px;
-  }
-}
-/* A phone on its side is short: the held floating card drops its history and uses three compact
-   fact columns so heading, X, all six rows, and Enter World fit whole below the home screen prompt. */
-@media (max-height: 460px) {
-  .planet-card.is-pinned:not(.biome-pane) {
-    width: min(380px, calc(100vw - 24px));
-    padding: 12px 14px 12px;
-  }
-  .planet-card.is-pinned:not(.biome-pane) .pc-head { gap: 3px; margin-bottom: 6px; }
-  .planet-card.is-pinned:not(.biome-pane) .biome-heading,
-  .planet-card.is-pinned:not(.biome-pane) .pc-name { font-size: 17px; }
-  .planet-card.is-pinned:not(.biome-pane) .pc-history { display: none; }
-  .planet-card.is-pinned:not(.biome-pane) .pc-facts {
-    grid-template-columns: 1fr 1fr 1fr;
-    gap: 8px 10px;
-    padding-top: 8px;
-  }
-  .planet-card.is-pinned:not(.biome-pane) .pc-fact { grid-template-columns: minmax(0, 1fr); }
-  .planet-card.is-pinned:not(.biome-pane) .pc-icon { display: none; }
-  .planet-card.is-pinned:not(.biome-pane) .pc-fact dt { font-size: 8.5px; letter-spacing: .12em; }
-  .planet-card.is-pinned:not(.biome-pane) .pc-fact dd { font-size: 11.5px; line-height: 1.25; }
-  .planet-card.is-pinned:not(.biome-pane) .pc-fact small { font-size: 9.5px; line-height: 1.25; }
-  :root .mira-shell .planet-card.is-pinned:not(.biome-pane) button.pc-enter { margin-top: 10px; min-height: 44px; }
-}
-/* The history and facts are one body, laid out as if the wrapper were not there... */
-.planet-card .pc-body { display: contents; }
-/* ...until a held card is fitted to the space above or below its planet (placePinnedCard, #747):
-   then the name and the buttons stay whole and the body between them scrolls. */
-.planet-card.is-pinned.is-fitted { display: flex; flex-direction: column; }
-.planet-card.is-pinned.is-fitted > * { flex: none; }
-.planet-card.is-pinned.is-fitted > .pc-body {
-  display: block; flex: 1 1 auto; min-height: 0;
-  overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
-  /* An edge with more beyond it fades, so a part line reads as more to scroll; none once at the
-     end (PlanetTooltip.fadeBody sets --pc-body-mask). */
-  -webkit-mask-image: var(--pc-body-mask, none);
-  mask-image: var(--pc-body-mask, none);
-}
-/* A held card's bare X stands in its upper right corner, as on every card (card-chrome.css);
-   the heading keeps clear of it (PINNED_HEAD_CLEAR). */
-.planet-card.is-pinned > .card-close { position: absolute; top: 4px; right: 4px; z-index: 1; }
 
 /* Under a finger: a compact strip. The history steps aside so the facts fit a phone. */
 .planet-card.is-strip { width: min(366px, calc(100vw - 24px)); padding: 12px 14px 11px; }

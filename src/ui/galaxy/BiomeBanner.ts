@@ -1,4 +1,4 @@
-import type { RecipeId } from '../../../shared/recipes'
+import { cleanRecipeId, type RecipeId } from '../../../shared/recipes'
 import { noticeIcon } from '../../core/noticeAction'
 import { exactPublicRoom, PUBLIC_ROOM_AVAILABILITY_TTL_MS, PUBLIC_ROOM_PAGE_SIZE, type PublicRoomRow } from '../../../shared/publicRooms'
 import { lobbyLook } from '../../world/lobbyLook'
@@ -18,6 +18,24 @@ import {
   PublicDirectoryCursorExpired, publicRoomRefreshTargets, rankedRoomJoinable, type RankedPublicRoom,
 } from './publicDirectory'
 import './biome-banner.css'
+
+export interface BiomeBannerDestination {
+  /** Unique destination identifier (biome recipe id, `saved:<id>`, spotlight address, or `<id>:private`). */
+  id: string
+  recipe: string
+  /** Optional named world subtitle when inspecting a specific world or saved destination. */
+  name?: string
+  /** Optional detail line inside the primary Enter button. */
+  detail?: string
+  /** Optional inline note shown above the primary action (e.g., private invite guidance). */
+  notice?: string
+  /** Primary button label (defaults to 'Enter World'). */
+  enterLabel?: string
+  /** Primary entry callback; when omitted, no entry button is shown. */
+  enter?: () => void
+  opener?: HTMLElement
+  holdReveal?: (release: () => void) => boolean
+}
 
 export interface BiomeBannerOptions {
   name(row: PublicRoomRow): string
@@ -114,6 +132,10 @@ export class BiomeBanner {
   private readonly meet: HTMLButtonElement
   private readonly village: HTMLButtonElement
   private readonly newWorld: HTMLButtonElement
+  private readonly destinationEnter: HTMLButtonElement
+  private readonly destinationEnterLabel: HTMLElement
+  private readonly destinationEnterDetail: HTMLElement
+  private readonly destinationNote: HTMLElement
   private readonly suggestion: HTMLElement
   private readonly emptyHint: HTMLElement
   private readonly scroller: HTMLElement
@@ -141,6 +163,8 @@ export class BiomeBanner {
   private readonly availableUntil = new Map<string, number>()
   private readonly visibleRooms = new Set<string>()
   private readonly roomObserver: IntersectionObserver
+  private mode: 'directory' | 'destination' = 'directory'
+  private destination?: BiomeBannerDestination
   private recipe?: RecipeId
   private opener?: HTMLElement
   private rows: RankedPublicRoom[] = []
@@ -170,6 +194,8 @@ export class BiomeBanner {
           <dl class="pc-facts"></dl>
         </section>
         <section class="biome-banner-worlds" aria-label="Worlds">
+          <p class="biome-banner-note" hidden></p>
+          <button type="button" class="pc-enter biome-banner-enter" hidden><span><strong>Enter World</strong><small></small></span></button>
           <button type="button" class="pc-enter biome-banner-meet" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="${PAW}"/></svg><span><strong>Start Beside Them</strong><small></small></span></button>
           <button type="button" class="pc-enter biome-banner-village" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="${DOME}"/></svg><span><strong>Return to Your Village</strong><small></small></span></button>
           <button type="button" class="pc-enter biome-banner-new"><span aria-hidden="true">+</span><span><strong>New World for Me</strong><small></small></span></button>
@@ -195,6 +221,10 @@ export class BiomeBanner {
     this.meet = banner.querySelector('.biome-banner-meet')!
     this.village = banner.querySelector('.biome-banner-village')!
     this.newWorld = banner.querySelector('.biome-banner-new')!
+    this.destinationEnter = banner.querySelector('.biome-banner-enter')!
+    this.destinationEnterLabel = this.destinationEnter.querySelector('strong')!
+    this.destinationEnterDetail = this.destinationEnter.querySelector('small')!
+    this.destinationNote = banner.querySelector('.biome-banner-note')!
     this.suggestion = this.newWorld.querySelector('small')!
     this.emptyHint = banner.querySelector('.biome-banner-empty')!
     this.scroller = banner.querySelector('.biome-banner-scroll')!
@@ -226,6 +256,12 @@ export class BiomeBanner {
       // Opening with Enter can focus the first action while that same key is still held.
       if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault()
     }, listeners)
+    this.destinationEnter.addEventListener('click', () => {
+      const action = this.destination?.enter
+      if (!action || this.mode !== 'destination') return
+      this.close(true)
+      action()
+    }, listeners)
     this.meet.addEventListener('click', () => { if (this.recipe) options.meet?.(this.recipe) }, listeners)
     this.village.addEventListener('click', () => { if (this.recipe) options.village?.(this.recipe, this.rows) }, listeners)
     this.newWorld.addEventListener('click', () => { if (this.recipe) options.newWorld(this.recipe) }, listeners)
@@ -254,7 +290,7 @@ export class BiomeBanner {
       if (document.hidden) {
         this.clearInput()
         this.cancelAvailability()
-      } else if (this.open && !this.request) {
+      } else if (this.open && this.mode !== 'destination' && !this.request) {
         if (!this.extended) void this.load(null)
         else {
           void this.refreshAvailability()
@@ -279,6 +315,9 @@ export class BiomeBanner {
   }
 
   get open(): boolean { return !this.element.hidden }
+  get isDirectory(): boolean { return this.mode !== 'destination' }
+  get destinationId(): string | undefined { return this.mode === 'destination' ? this.destination?.id : undefined }
+  get selectedRecipe(): RecipeId | undefined { return this.recipe }
 
   /** Prepare the lobby card hologram band for the current viewport if motion is allowed. */
   prepareHologram(): void {
@@ -287,34 +326,16 @@ export class BiomeBanner {
     prepareBannerHologram((phone ? innerHeight * .45 : 390) / this.markUnit())
   }
 
-  /**
-   * `holdReveal`, for a first opening only: asks the galaxy to hold the reveal while the selected globe
-   * crosses the card (#747). It returns whether it holds, and calls the release it is given once.
-   */
-  show(recipe: RecipeId, opener?: HTMLElement, suggestedName?: string, holdReveal?: (release: () => void) => boolean): void {
-    const first = !this.open
-    if (this.open && this.recipe === recipe) {
-      this.suggestion.textContent = suggestedName ?? ''
-      this.opener = opener ?? this.opener
-      return
-    }
-    this.retirePane()
-    this.suggestion.textContent = suggestedName ?? ''
-    this.resetDirectory()
-    this.recipe = recipe
-    this.opener = opener
-    const card = planetCardById(recipe)
-    this.title.textContent = card?.name ?? recipe
+  private populateBiome(recipeKey: string, subtitle?: string): void {
+    const card = planetCardById(recipeKey)
+    this.title.textContent = card?.name ?? recipeKey
     const titleGlyph = this.title.previousElementSibling
-    if (titleGlyph) titleGlyph.innerHTML = biomeGlyph(recipe)
+    const glyphRecipe = cleanRecipeId(recipeKey)
+    if (titleGlyph) titleGlyph.innerHTML = glyphRecipe ? biomeGlyph(glyphRecipe) : ''
     this.story.textContent = card?.history ?? ''
-    const guest = this.options.guest?.(recipe)
-    this.guest.textContent = guest ?? ''
-    this.guest.hidden = this.meet.hidden = !guest
-    this.nameMeet()
-    const village = this.options.villageName?.(recipe)
-    this.village.hidden = !village
-    if (village) this.village.querySelector('small')!.textContent = village
+    const subtitleText = subtitle && subtitle.toLowerCase() !== (card?.name ?? recipeKey).toLowerCase() ? subtitle : ''
+    this.guest.textContent = subtitleText
+    this.guest.hidden = !subtitleText
     if (card) {
       const [land, sea] = card.swatch
       this.element.style.setProperty('--pc-land', `#${land.toString(16).padStart(6, '0')}`)
@@ -324,7 +345,7 @@ export class BiomeBanner {
     // The world's atmosphere, as its limb shows from space (lobbyLook): it tints the divider, nothing
     // else (#747). An airless world has none and it stays neutral. The heading takes the biome's
     // colour, as the row icons do (#1031).
-    const air = atmosphereTint(recipe)
+    const air = atmosphereTint(recipeKey)
     if (air) this.element.style.setProperty('--pc-air', air)
     else this.element.style.removeProperty('--pc-air')
     this.facts.replaceChildren()
@@ -340,7 +361,11 @@ export class BiomeBanner {
       item.querySelector('small')!.textContent = fact.detail
       this.facts.append(item)
     }
+  }
+
+  private revealOpen(first: boolean, holdReveal?: (release: () => void) => boolean): void {
     this.element.hidden = false
+    this.element.classList?.add('is-shown')
     this.scrollBody.scrollTop = 0
     this.facts.parentElement!.scrollTop = 0
     if (!this.reducedMotion.matches) {
@@ -351,9 +376,93 @@ export class BiomeBanner {
       const height = typeof this.element.getBoundingClientRect === 'function' ? this.element.getBoundingClientRect().height : 0
       if (height > 0) prepareBannerHologram(height / unit)
     }
+  }
+
+  /**
+   * `holdReveal`, for a first opening only: asks the galaxy to hold the reveal while the selected globe
+   * crosses the card (#747). It returns whether it holds, and calls the release it is given once.
+   */
+  show(recipe: RecipeId, opener?: HTMLElement, suggestedName?: string, holdReveal?: (release: () => void) => boolean): void {
+    const first = !this.open
+    if (this.open && this.mode === 'directory' && this.recipe === recipe) {
+      this.suggestion.textContent = suggestedName ?? ''
+      this.opener = opener ?? this.opener
+      return
+    }
+    this.retirePane()
+    this.mode = 'directory'
+    this.destination = undefined
+    this.element.classList?.remove('is-destination')
+    if (this.destinationEnter) {
+      this.destinationEnter.hidden = true
+      this.destinationEnter.classList?.remove('pc-enter')
+    }
+    if (this.destinationNote) {
+      this.destinationNote.hidden = true
+      this.destinationNote.textContent = ''
+    }
+    this.meet.classList?.add('pc-enter')
+    this.village.classList?.add('pc-enter')
+    this.newWorld.classList?.add('pc-enter')
+    this.newWorld.hidden = false
+    this.suggestion.textContent = suggestedName ?? ''
+    this.resetDirectory()
+    this.recipe = recipe
+    this.opener = opener
+    const guest = this.options.guest?.(recipe)
+    this.populateBiome(recipe, guest)
+    this.meet.hidden = !guest
+    this.nameMeet()
+    const village = this.options.villageName?.(recipe)
+    this.village.hidden = !village
+    if (village) this.village.querySelector('small')!.textContent = village
+    this.revealOpen(first, holdReveal)
     const firstAction = [this.meet, this.village, this.newWorld].find(button => !button.hidden)!
     firstAction.focus({ preventScroll: true })
     void this.load(null)
+  }
+
+  /**
+   * Open the full BiomeBanner in single-destination mode for private/named rooms, saved worlds,
+   * Spotlight rooms, or private twins (#1668). Never opens a compressed tooltip popover.
+   */
+  showDestination(destination: BiomeBannerDestination): void {
+    const first = !this.open
+    if (this.open && this.mode === 'destination' && this.destination?.id === destination.id) {
+      this.destination = destination
+      this.opener = destination.opener ?? this.opener
+      return
+    }
+    this.retirePane()
+    this.mode = 'destination'
+    this.destination = destination
+    this.element.classList.add('is-destination')
+    this.resetDirectory()
+    this.recipe = cleanRecipeId(destination.recipe) ?? undefined
+    this.opener = destination.opener
+    this.populateBiome(destination.recipe, destination.name)
+    this.meet.hidden = true
+    this.meet.classList.remove('pc-enter')
+    this.village.hidden = true
+    this.village.classList.remove('pc-enter')
+    this.newWorld.hidden = true
+    this.newWorld.classList.remove('pc-enter')
+    this.emptyHint.hidden = true
+    this.worldsTitle.hidden = true
+    this.scroller.hidden = true
+    this.more.hidden = true
+    this.status.textContent = ''
+    const note = destination.notice?.trim() ?? ''
+    this.destinationNote.textContent = note
+    this.destinationNote.hidden = !note
+    const hasEnter = typeof destination.enter === 'function'
+    this.destinationEnter.hidden = !hasEnter
+    this.destinationEnter.classList.toggle('pc-enter', hasEnter)
+    this.destinationEnterLabel.textContent = destination.enterLabel ?? 'Enter World'
+    this.destinationEnterDetail.textContent = destination.detail ?? ''
+    this.revealOpen(first, destination.holdReveal)
+    const focusTarget = hasEnter ? this.destinationEnter : this.element.querySelector<HTMLButtonElement>('.card-close')!
+    focusTarget.focus({ preventScroll: true })
   }
 
   private markUnit(): number {
@@ -494,9 +603,21 @@ export class BiomeBanner {
     if (!this.open) return
     const opener = this.opener
     this.element.hidden = true
+    this.element.classList?.remove('is-shown')
+    this.element.classList?.remove('is-destination')
     this.clearFade()
+    this.mode = 'directory'
+    this.destination = undefined
     this.recipe = undefined
     this.opener = undefined
+    if (this.destinationEnter) {
+      this.destinationEnter.hidden = true
+      this.destinationEnter.classList?.remove('pc-enter')
+    }
+    if (this.destinationNote) {
+      this.destinationNote.hidden = true
+      this.destinationNote.textContent = ''
+    }
     this.resetDirectory()
     this.options.close()
     if (restoreFocus && opener?.isConnected && !opener.closest('[hidden], [inert]')) opener.focus({ preventScroll: true })
@@ -691,6 +812,7 @@ export class BiomeBanner {
   }
 
   private render(): void {
+    if (this.mode === 'destination') return
     this.nameMeet()
     const active = document.activeElement
     const focused = active instanceof HTMLButtonElement && this.list.contains(active) ? active : undefined

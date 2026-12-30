@@ -124,7 +124,7 @@
   white-space: normal;
   text-shadow: 0 1px 2px rgb(0 0 0 / .6), 0 0 8px rgb(0 0 0 / .55);
 }
-:root .mira-shell .biome-pane.planet-card.is-pinned button:is(.biome-banner-new, .biome-banner-meet, .biome-banner-village) { min-height: 54px; }
+:root .mira-shell .biome-pane.planet-card.is-pinned button:is(.biome-banner-new, .biome-banner-meet, .biome-banner-village, .biome-banner-enter) { min-height: 54px; }
 :is(.biome-banner-meet, .biome-banner-village) > svg { flex: none; width: 19px; height: 19px; fill: currentColor; filter: drop-shadow(0 1px 2px rgb(0 0 0 / .6)); }
 /* Under the button to a visitor's animals (?meet=) or to the player's own village (#542), the others are the quieter choice. */
 :root .mira-shell .biome-pane.planet-card.is-pinned :is(.biome-banner-meet, .biome-banner-village):not([hidden]) ~ button:is(.biome-banner-village, .biome-banner-new) {
@@ -147,13 +147,20 @@
 }
 :root .mira-shell .biome-pane.planet-card.is-pinned button.biome-banner-room:disabled::after { content: none; }
 .biome-banner-new > span:first-child { font-size: 21px; line-height: 1; }
-.biome-banner-new small, .biome-banner-meet small, .biome-banner-village small, .biome-banner-room small {
+.biome-banner-new small, .biome-banner-meet small, .biome-banner-village small, .biome-banner-room small, .biome-banner-enter small {
   display: block;
   font: 400 11.5px/1.35 system-ui, sans-serif;
   letter-spacing: .02em;
   text-transform: none;
 }
-:is(.biome-banner-new, .biome-banner-meet, .biome-banner-village) small:empty { display: none; }
+:is(.biome-banner-new, .biome-banner-meet, .biome-banner-village, .biome-banner-enter) small:empty { display: none; }
+.mira-shell .biome-pane p.biome-banner-note {
+  margin: 0 0 14px;
+  padding: 0;
+  color: rgb(226 231 236 / .88);
+  font: 400 13px/1.5 system-ui, sans-serif;
+  text-wrap: pretty;
+}
 .biome-banner-room > span:first-child { min-width: 0; overflow-wrap: anywhere; }
 .biome-banner-seats { margin-inline-start: auto; white-space: nowrap; font-size: 12px; font-variant-numeric: tabular-nums; }
 
