@@ -3172,6 +3172,8 @@ export class Galaxy {
     }, { signal: this.abort.signal })
   }
   get glassContextLost(): boolean { return this.gl?.isContextLost() ?? false }
+  /** A finger or the mouse holds the galaxy: it is being turned or pinched. */
+  get held(): boolean { return this.drag !== null || this.pointers.size > 0 }
   get live(): boolean { return this.gl !== null && !this.gl.isContextLost() }
   /** Worlds whose painted maps have arrived. */
   get painted(): number { return this.options.worlds.filter(world => this.maps.has(this.mapKey(world, SMALL))).length }

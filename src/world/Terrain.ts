@@ -443,6 +443,8 @@ export interface Terrain {
   readonly ready?: boolean
   /** Resolves when the current staged rebuild (if any) has finished. */
   whenReady?(): Promise<void>
+  /** What an entry's first step would build at once, a piece at a time ahead of it (ProceduralTerrain). */
+  aheadSteps?(eye: { x: number; z: number }, vehicle: { x: number; z: number }): Generator<SliceStep, void>
   /**
    * A player has asked to enter the world these settings describe (without them, the one in the
    * parameters), built or not: downloads kept out of the lobby start now, alongside the build.
