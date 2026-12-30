@@ -138,6 +138,8 @@ export class Rey extends Vehicle {
   private readonly collider: RAPIER.Collider
   private readonly ray = new RayCaster(2)
   parkedSupport?: readonly RAPIER.Collider[]
+  onBoardingReset?: () => void
+  onParkedShift?: (dx: number, dz: number) => void
   private bodyWriter: BodyWriter | null = null
   private get writer(): BodyWriter {
     const w = this.bodyWriter
@@ -1271,6 +1273,7 @@ export class Rey extends Vehicle {
       this.towCraftPos.x += dx
       this.towCraftPos.z += dz
     }
+    this.onParkedShift?.(dx, dz)
   }
 
   protected override onTeleportPose(_linvel: THREE.Vector3): void {
@@ -1282,6 +1285,7 @@ export class Rey extends Vehicle {
   }
 
   override resetForWorld(): void {
+    this.onBoardingReset?.()
     super.resetForWorld()
     this.resetGrind()
     this.grindBlend = 0
@@ -1311,6 +1315,10 @@ export class Rey extends Vehicle {
   }
 
   override dispose(): void {
+    this.onBoardingReset?.()
+    this.parkedSupport = undefined
+    this.onBoardingReset = undefined
+    this.onParkedShift = undefined
     this.detachShowroom?.()
     this.detachShowroom = undefined
     this.ray.dispose()

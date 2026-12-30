@@ -63,8 +63,8 @@ export class DrumPlay {
     }
     const notes = this.part.notes, end = notes[notes.length - 1].time
     const dx = site.x - pose.x, dz = site.z - pose.z
-    if (pose.moving || Math.abs(dx * site.hx + dz * site.hz - 1.605) > .08 ||
-        Math.abs(dx * site.hz - dz * site.hx - .2475) > .08 || t < start - 3 || t > end + 3) return
+    if (pose.moving || Math.abs(dx * site.hx + dz * site.hz - 1.747) > .08 ||
+        Math.abs(dx * site.hz - dz * site.hx - .120) > .08 || t < start - 3 || t > end + 3) return
     const window = Math.min(t - start + 3, end + 3 - t, walks ? Math.min(pose.since, pose.until) : Infinity)
     if (!(window > 0)) return
     const stand = smooth(window, 0, 1.05)

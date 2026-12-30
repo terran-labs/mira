@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu'
-import { abs, attribute, cameraPosition, float, mix, normalView, positionViewDirection, positionWorld, pow, refract, sin, smoothstep, step, time, uniform, vec3 } from 'three/tsl'
+import { abs, attribute, cameraPosition, float, mix, normalView, positionViewDirection, positionWorld, pow, refract, sin, smoothstep, time, uniform, vec3 } from 'three/tsl'
 import { caveSurfaceMinimumAt } from '../../sky/terminatorNodes'
 import { lampsAsPainted } from '../../../vehicles/effects/lampDarkGround'
 import { applyCurve } from '../../curve'
@@ -158,18 +158,18 @@ function createSpringMaterial(): THREE.MeshStandardNodeMaterial {
   // The wall spring shares this pipeline. Negative modes mark its pool
   // (-1, or -1.5 for the Mire's tea water) and film (-2 minus height).
   // A pool carries signed depth in metres instead of opacity.
-  const wall = step(1, f.z.negate()).toConst('wall')
+  const wall = f.z.negate().clamp(0, 1).toConst('wall')
   const height = abs(f.z.add(0.5)).sub(0.5).toConst('lift')
-  const fall = step(1, height).toConst('fall')
+  const fall = height.sub(wall.mul(0.5)).mul(wall.add(1)).clamp(0, 1).toConst('fall')
   const pool = wall.mul(fall.oneMinus()).toConst('pool')
-  const tea = step(1.25, f.z.negate()).mul(pool).toConst('tea')
+  const tea = f.z.negate().sub(1).mul(2).clamp(0, 1).mul(pool).toConst('tea')
   const depth = f.w.max(0).toConst('metres')
   const deep = depth.div(depth.add(0.18)).mul(pool).toConst('deep')
   const film = wall.mul(fall).toConst('film')
   const swell = sin(f.x.mul(7).add(time).add(sin(f.y.mul(5).sub(time)))).toConst('swell')
   const cross = sin(f.y.mul(13).add(f.x.mul(4)).sub(time.mul(1.7)).add(swell)).toConst('chop')
   const rings = sin(radius.mul(12).sub(time.mul(4)).add(swell.mul(0.13))).mul(smoothstep(0.25, 4.8, radius).oneMinus()).toConst('rings')
-  const ripples = mix(sin(radius.mul(18).sub(time.mul(5)).add(sin(f.x.mul(3).add(f.y.mul(2))))), rings, pool).toConst('waves')
+  const ripples = mix(sin(radius.mul(18).sub(time.mul(5)).add(sin(f.x.mul(3).add(f.y.mul(2))))), rings, wall).toConst('waves')
   const spray = float(1).sub(smoothstep(0.1, 2.1, radius.add(swell.mul(0.25)))).mul(ripples.mul(0.13).add(0.5)).toConst('spray')
   const streak = sin(f.x.mul(47).add(f.y.mul(31)).add(height.mul(3)).add(time.mul(17))).toConst('streak')
   const threads = sin(height.mul(7).add(f.y.mul(19)).add(time.mul(26))).toConst('lines')
@@ -193,16 +193,13 @@ function createSpringMaterial(): THREE.MeshStandardNodeMaterial {
   const edge = smoothstep(0, 0.05, f.w).toConst('edge')
   const shore = edge.mul(pool).toConst('shore')
   // A broken warm reflection below the lip, visible at grazing angles.
-  // Only the flutes get travelling glints. No pale foam on the stone.
   const across = abs(f.y.add(cross.mul(0.27)).add(rings.mul(0.32)))
   const mirror = smoothstep(0.1, 2.3, across).oneMinus()
     .mul(smoothstep(-9, -1, f.x)).mul(fresnel).mul(rings.mul(0.26).add(swell.mul(0.08)).add(0.43))
-  const glints = smoothstep(0.58, 1, threads.mul(0.77).add(streak.mul(0.23))).toConst('glints')
   const shine = mirror.mul(shore)
   const seep = smoothstep(0.2, 4.2, radius).oneMinus()
   const pigment = mix(silt, vec3(0.014, 0.005, 0.0018), tea)
     .add(springLight.mul(deep).mul(rings.mul(0.085).add(0.41)).mul(mix(float(1), seep.mul(0.31), tea)))
-  // Glints borrow light from the flutes. Never paint light on unlit rock.
   const calcite = vec3(0.79, 0.63, 0.41)
   // A lamp on water has a sharp specular glint but little diffuse return.
   // The dark-ground boost would undo the absorption on spotlight tiers.
@@ -210,9 +207,10 @@ function createSpringMaterial(): THREE.MeshStandardNodeMaterial {
   const tint = smoothstep(0.022, 0.07, depth).toConst('tint')
   const immersed = pool.sub(tea).mul(tint).toConst('immersed')
   const scatter = immersed.mul(0.38).oneMinus()
-  mat.colorNode = mix(pigment.mul(scatter), calcite, film.mul(glints))
+  mat.colorNode = pigment.mul(scatter)
   const highlights = reflected.mul(wall.oneMinus())
-    .add(mix(calcite, vec3(0.045, 0.19, 0.1), tea).mul(shine))
+    .add(mix(calcite, vec3(0.045, 0.19, 0.1), tea).mul(shine)).toConst('highlights')
+  mat.emissiveNode = highlights
   const black = new THREE.Vector3()
   const hall = uniform(black).onObjectUpdate(({ object }) => object?.userData.reflection?.wall ?? black)
   const bank = uniform(black.clone()).onObjectUpdate(({ object }) => object?.userData.reflection?.bank ?? black)
@@ -222,7 +220,9 @@ function createSpringMaterial(): THREE.MeshStandardNodeMaterial {
   const scene = mix(bank, hall, smoothstep(0.12, 0.36, rise))
   const lighting = mat.setupLighting
   mat.setupLighting = function (builder) {
-    const lit = lighting.call(this, builder) as THREE.Node<'vec3'>
+    // Three adds emission to the lit surface. Keep the pool highlights
+    // separate until after the reflected hall and minimum light are mixed.
+    const lit = (lighting.call(this, builder) as THREE.Node<'vec3'>).sub(highlights)
     const minimum = caveSurfaceMinimumAt(positionWorld).mul(fall.oneMinus()).toConst('dim')
     // Compare luminance once so a coloured bed keeps its hue at noon.
     const weights = vec3(0.2126, 0.7152, 0.0722)
@@ -233,7 +233,8 @@ function createSpringMaterial(): THREE.MeshStandardNodeMaterial {
   }
   mat.roughnessNode = foam.mul(0.28).add(ripples.mul(0.035)).add(0.11).sub(tea.mul(0.04))
   const opacity = mix(fresnel.mul(0.48).add(0.33).add(spray), foam.mul(0.52), fall).mul(f.w)
-  const sheet = glints.mul(0.26).add(0.13).mul(f.w)
+  // Only the viewing angle changes the wall film opacity (#1561).
+  const sheet = fresnel.mul(0.18).add(0.10).mul(f.w)
   // The lamp travels through the water twice on its way back from
   // the bed. Tea water closes over the bed beyond the clear shallows.
   const through = float(0.58).sub(deep.mul(0.62)).mul(immersed.mul(2 / 3).oneMinus())

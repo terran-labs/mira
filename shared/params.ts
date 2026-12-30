@@ -597,3 +597,20 @@ export const surfaceSeaIceFriction = defineParam({
   id: 'surface.friction.seaIce', label: 'Collider friction on the frozen sea', group: 'Surfaces', scope: 'world',
   default: 0.06, min: 0.05, max: 1.0, step: 0.01,
 })
+
+/**
+ * Multi-planet celestial convergence / syzygy grand-arc alignment (#1616).
+ * 0 is OFF (default, strictly zero-delta normal orbital ephemeris and identical channel parity).
+ * Values in (0, 1] smoothly gather 3 to 5 vibrant neighbouring worlds along a sweeping celestial
+ * arc above the horizon with clean angular separation and coherent crescent-to-gibbous lighting.
+ */
+export const skyConvergence = defineParam({
+  id: 'sky.convergence',
+  label: 'Multi-planet celestial convergence (0 off, 1 grand arc)',
+  group: 'Sky',
+  scope: 'client',
+  default: 0,
+  min: 0,
+  max: 1,
+  step: 0.005,
+})

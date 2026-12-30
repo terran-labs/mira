@@ -26,11 +26,13 @@ import { plantGround, plantGrottos } from '../../tools/lib/plantGround'
 import { planGlacialFlora } from '../../src/world/terrain/glacialFlora/glacialPlacement'
 import { glacialFootprint } from '../../src/world/terrain/glacialFlora/plantFootprints'
 import { arrivalPlacesOf, materializationPointOf, spawnPointAt } from '../../src/world/terrain/spawn'
+import { LONG_SWEEPS, sweepName } from '../longSweeps'
 import { sharedTerrain } from './sharedTerrain'
 
 afterEach(() => { applyPlanet('volcanic', 1); snapSeaLevel() })
 
-function world(seed: number) {
+const worldCache = new Map<number, ReturnType<typeof buildWorld>>()
+function buildWorld(seed: number) {
   applyPlanet('ice', seed)
   snapSeaLevel()
   const data = sharedTerrain(seed, currentTerrainSettings()), sampler = new HeightSampler(data), keeper = new LeadKeeper()
@@ -48,15 +50,33 @@ function world(seed: number) {
     upAt: (x, z) => { sampler.normalAt(x, z, up); return sampler.heightAt(x, z) > sea ? up.y : 1 },
   }
   const grottos = plantGrottos(sampler, plantGround(sampler, sea).liquid)
-  return { data, sampler, leads, ground, plants: planGlacialFlora(sampler, { grottos }).map(glacialFootprint) }
+  const plants = planGlacialFlora(sampler, { grottos }).map(glacialFootprint)
+  const plans = planResidents(data, sampler, 1, undefined, undefined, plants, leads)
+  return { data, sampler, leads, ground, plants, plans, sea }
 }
 
-it('puts no camp, bear, plant or start of a visit over a crack or a pool, on forty frozen seas', () => {
+function world(seed: number) {
+  let entry = worldCache.get(seed)
+  if (!entry) {
+    entry = buildWorld(seed)
+    worldCache.set(seed, entry)
+  } else {
+    applyPlanet('ice', seed)
+    snapSeaLevel()
+  }
+  return entry
+}
+
+// 12 frozen seas (including 14 and public Glacial 526290) block every run; all 41 run under `npm run test:sweeps` (#1570).
+const CORE_SEEDS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 14]
+const ALL_SEEDS = Array.from({ length: 40 }, (_, i) => i + 1)
+const SEEDS = LONG_SWEEPS ? ALL_SEEDS : CORE_SEEDS
+
+it(sweepName(false, 'puts no camp, bear, plant or start of a visit over a crack or a pool, on frozen seas'), () => {
   let bears = 0, camps = 0, starts = 0, cracked = 0
-  for (let seed = 1; seed <= 40; seed++) {
-    const { data, sampler, leads, ground, plants } = world(seed)
+  for (const seed of SEEDS) {
+    const { data, sampler, leads, ground, plants, plans } = world(seed)
     if (leads.count) cracked++
-    const plans = planResidents(data, sampler, 1, undefined, undefined, plants, leads)
     const dry = (what: string, x: number, z: number, room: number) => {
       // Whatever the ragged edge does there.
       const near = nearestLead(leads, x, z, room + RAGGED_AMP * leads.ragged, { x: 0, z: 0, hx: 1, hz: 0, edge: 0, open: 0 })
@@ -94,15 +114,15 @@ it('puts no camp, bear, plant or start of a visit over a crack or a pool, on for
     for (const p of [pad, ...arrivalPlacesOf(sampler) ?? [], ...[0, 1, 2, 3, 4, 5, 6, 7].map(i => spawnPointAt(sampler, i))]) dry('an arrival', p.x, p.z, 4)
   }
   console.info('open water homes', { cracked, camps, bears, starts })
-  expect(cracked, 'most of these seas have open water').toBeGreaterThan(30)
-  expect(Math.min(camps, bears, starts), 'somebody lives there to be checked').toBeGreaterThan(20)
+  expect(cracked, 'most of these seas have open water').toBeGreaterThan(Math.floor(SEEDS.length * 0.75))
+  expect(Math.min(camps, bears, starts), 'somebody lives there to be checked').toBeGreaterThan(Math.floor(SEEDS.length * 0.5))
 }, 240_000)
 
-it('keeps the penguins, seals and foxes on solid ice and off the bears\' and the Yetis\' ground, and the narwhals in open water, on forty frozen seas', () => {
+it('keeps the penguins, seals and foxes on solid ice and off the bears\' and the Yetis\' ground, and the narwhals in open water, on frozen seas', () => {
   const lives = { files: 0, foxes: 0, seals: 0, crossings: 0, pods: 0 }, wrong: string[] = []
-  for (let seed = 1; seed <= 40; seed++) {
-    const { data, sampler, leads, plants } = world(seed)
-    const plans = planResidents(data, sampler, 1, undefined, undefined, plants, leads), homes = [plans.yeti, ...plans.bears]
+  for (const seed of SEEDS) {
+    const { data, sampler, leads, plans } = world(seed)
+    const homes = [plans.yeti, ...plans.bears]
     const { clear } = besideResidents({ data } as WorldFaunaContext, { plans } as GlacialResidentsHandle)
     const ice = iceWorldOf(data, sampler, seaLevel(), clear, leads), crossings = planLeadCrossings(ice, leads)
     const plan = planIce(ice, crossings), body = newBody(), said = new Set<string>()
@@ -137,9 +157,9 @@ it('keeps the penguins, seals and foxes on solid ice and off the bears\' and the
       if (!(body.y < pod.sea)) say('a narwhal', 'above the water')
     }
   }
-  console.info('ice animals on forty seas', JSON.stringify(lives))
+  console.info('ice animals on frozen seas', JSON.stringify(lives))
   expect(wrong).toEqual([])
-  expect(Math.min(...Object.values(lives)), 'every kind lives somewhere to be checked').toBeGreaterThan(5)
+  expect(Math.min(...Object.values(lives)), 'every kind lives somewhere to be checked').toBeGreaterThan(LONG_SWEEPS ? 5 : 1)
 }, 240_000)
 
 /**
@@ -151,9 +171,8 @@ it('brings the narwhals to the ice edge to breathe and to greet, wherever the le
   let shown = 0, across = 0, starts = 0
   const waits: number[] = []
   const planning: number[] = []
-  for (const seed of [...Array.from({ length: 40 }, (_, i) => i + 1), 526290]) {
-    const { data, sampler, leads, ground, plants } = world(seed), sea = seaLevel()
-    const plans = planResidents(data, sampler, 1, undefined, undefined, plants, leads)
+  for (const seed of [...SEEDS, 526290]) {
+    const { data, sampler, leads, ground, plans, sea } = world(seed)
     const { clear } = besideResidents({ data } as WorldFaunaContext, { plans } as GlacialResidentsHandle)
     const ice = iceWorldOf(data, sampler, sea, clear, leads), before = performance.now(), pod = planNarwhals(ice, leads, data.cell)
     planning.push(Math.round(performance.now() - before))

@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu'
 import { atan, cos, float, mix, positionGeometry, sin, smoothstep, uniform, uv, vec2, vec3 } from 'three/tsl'
 import { residentMid, residentNear } from '../../../shared/faunaParams'
 import { drumStage } from '../../audio/song/harpStage'
+import { fastNoise3 } from '../../core/shaderF16'
 import type { DrumPlay } from '../creatures/glacialFauna/yetiDrumPlay'
 import { keepsake } from '../creatures/keepsakes'
 import { scenery, type Ground } from '../creatures/worldFauna/sculpt'
@@ -31,13 +32,26 @@ function finish() {
   const rings = mix(paint, red, line(radius.sub(.52), .014).add(line(radius.sub(.333), .006)).clamp())
   const band = mix(rings, amber, line(wave.sub(.425), .006))
   const tension = cos(angle.mul(14)).mul(.065).mul(smoothstep(.25, .61, radius))
-  const shade = smoothstep(.536, .61, radius).mul(-.46).add(.97).add(tension)
+  // Pairs of slanting stitches tuck into the wet hide just inside the
+  // hoop. Their spacing follows the fourteen lashings below the rim.
+  const seam = radius.sub(.564)
+  const thread = cos(angle.mul(84).add(seam.mul(117)))
+  const holes = line(seam.abs().sub(.016), .003)
+  const sewing = smoothstep(.22, .72, thread).mul(line(seam, .017).mul(.36).sub(holes.mul(.88)))
+  const fibreNoise = fastNoise3(vec3(p.mul(91), hide.select(0, positionGeometry.y.mul(29)))).toVar()
+  const shade = smoothstep(.536, .61, radius).mul(-.48).add(.98).add(tension)
+    .add(sewing).add(fibreNoise.mul(.18))
   // A narrow split between staves, and fibres that run lengthwise.
   const y = positionGeometry.y
   const cut = smoothstep(.968, 1, cos(angle.mul(14))).mul(.62)
   const fibre = sin(angle.mul(219).add(sin(y.mul(11).add(angle.mul(29))).mul(2)))
   const wood = smoothstep(.58, .607, radius).mul(float(1).sub(smoothstep(.618, .635, radius)))
-  const timber = vec3(float(.92).add(wood.mul(fibre.mul(.14).sub(cut)).mul(fine)))
+  // Cut the hoop across the grain. Pick out the exposed edge of each
+  // notch, leaving the low side dark even in the orange firelight.
+  const notch = sin(angle.mul(56).add(y.mul(46))).mul(.12)
+  const hoop = smoothstep(.62, .635, radius).mul(float(1).sub(smoothstep(.64, .65, radius)))
+  const wear = wood.mul(fibre.mul(.21).sub(cut)).add(hoop.mul(notch)).add(fibreNoise.mul(.17))
+  const timber = vec3(float(.93).add(wear.mul(fine)))
   return hide.select(mix(vec3(.9), band.mul(shade), fine), timber)
 }
 
@@ -56,26 +70,33 @@ export function* drumSteps(ground: Ground, mobile: boolean) {
 }
 
 /** The feet are in the contact map in camp space. Only the striker follows the wrist. */
-export function createDrum(play: DrumPlay, mobile: boolean, shapes: ReturnType<typeof drumShape>[], ground: Ground) {
+export function createDrum(play: DrumPlay, mobile: boolean, shapes: ReturnType<typeof drumShape>[], ground: Ground, fire: THREE.Node<'vec3'>) {
   const root = new THREE.Group()
   root.name = 'Solstice drum'
   const field = new LodField(kind, 1)
   const parts = shapes.map(({ geometry, shake }, i) => {
     // A terrain stroke moves the feet. Keep the original material so the
     // hearth can reuse its lit copy, including the fade bound to its mask.
-    const paint = keepsake(`Solstice drum ${kind.levels[i]}`, () => {
+    const paint = keepsake(`Solstice drum ${kind.levels[i]} ${mobile}`, () => {
       const fade = uniform(1)
       const material = scenery(new THREE.MeshStandardNodeMaterial({
         name: 'Solstice cedar', side: THREE.DoubleSide, vertexColors: true, roughness: .93,
       }), mobile)
       material.colorNode = finish()
+      // Grazing firelight catches the waxed rim on the hearth side. The
+      // felt and the frost use separate coordinates in this same draw.
+      const face = positionGeometry.xz.sub(vec2(DRUM.x, DRUM.z)).dot(vec2(.67, .74))
+      const facing = smoothstep(.22, .62, face)
+      const rim = uv().y.greaterThan(2).select(smoothstep(.45, .6, uv().sub(vec2(0, 4)).length()).mul(.1),
+        smoothstep(.623, .635, uv().length()).mul(float(1).sub(smoothstep(.637, .644, uv().length()))).mul(.041))
+      material.emissiveNode = vec3(fire).mul(facing).mul(rim)
       // The frost island sits below the wood UVs. Feather each disc with
       // the LOD pixel threshold so it still writes depth in the opaque pass.
       const grain = uv().add(vec2(0, 4))
       const cover = float(.88).mul(float(1).sub(smoothstep(.025, 1, grain.dot(grain))))
       material.maskNode = lodDitherKeep(fade).and(uv().y.greaterThan(-2).or(lodDitherKeep(cover)))
       return { material, fade, dispose() { material.dispose() } }
-    }, mobile)
+    }, fire)
     const { material, fade } = paint
     const mesh = new THREE.Mesh(geometry, material)
     mesh.name = 'Solstice drum ' + kind.levels[i]

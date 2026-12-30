@@ -115,4 +115,4 @@ it('shows the whole clearing on the first frame from the link and on return with
     world.free()
     flashSwitches.meet = previous
   }
-}, 30000)
+})

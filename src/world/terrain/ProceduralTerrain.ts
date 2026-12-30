@@ -48,7 +48,7 @@ import { LampCaves, type LampCave } from './caves/lampCave'
 import { LampIces, type LampIce } from './lampIce'
 import { createTerrainColliders, recenterTerrainColliders, reshapeTerrainColliders, terrainColliderSteps } from './collider'
 import { adoptRealHoleState, applyRealHoleOpenings, buriedInCaveRock, realHoleTrial, supportBelowAt, type SerializedRealHoleState } from './caves/realHoles'
-import { createSeaIceColliders, raiseSeaIceCollider, seaFrozen, seaLeadRevision, setSeaLeads, updateSeaLeadSlots } from './seaIce'
+import { createSeaIceColliders, raiseSeaIceCollider, recenterSeaIceColliders, seaFrozen, seaLeadRevision, setSeaLeads, updateSeaLeadSlots } from './seaIce'
 import { LeadKeeper } from './leadKeeper'
 import { LEAD_WATER_EPS, NO_SEA_LEVEL, leadEdgeAt, leadWallTilesSteps, shelfGeometrySteps, iceTopAt, type LeadPlan, type WallTile } from './seaLeads'
 import { activeFloeView, activeFloes } from './floes/mount'
@@ -1806,13 +1806,23 @@ export class ProceduralTerrain implements Terrain {
     const tops = this.leads.tops, plannedAt = tops ? this.leads.plan.sea : null
     const { resolution, cell } = this.data, slip = surfaceSeaIceFriction.value
     // Nothing else goes into it: a stroke that cut none of it afresh (LeadKeeper.tops) leaves it as solid as it was (#1504).
-    if (resolution === this.iceGrid && cell === this.iceCell && slip === this.iceSlip && frozen === this.iceFrozen && tops === this.iceBuiltTops && (!frozen || (this.colliderX === this.iceX && this.colliderZ === this.iceZ))) {
-      if (!frozen || sea === this.iceSea) return
-      // Only the sea moved (a glide): the same ice, carried with it. What sleeps on it has to feel it go.
+    const sameShape = resolution === this.iceGrid && cell === this.iceCell && slip === this.iceSlip && frozen === this.iceFrozen && tops === this.iceBuiltTops
+    if (sameShape) {
+      if (!frozen) return
+      const moved = this.colliderX !== this.iceX || this.colliderZ !== this.iceZ
+      const lifted = sea !== this.iceSea
+      if (!moved && !lifted) return
       if (this.ice.length) {
-        for (const ice of this.ice) raiseSeaIceCollider(ice, sea, plannedAt)
-        this.game.world.forEachRigidBody(wakeSleeper)
-        this.iceSea = this.iceTop = sea
+        if (moved) {
+          this.ice = recenterSeaIceColliders(this.game.world, this.ice, this.data, this.colliderX, this.colliderZ, plannedAt ?? sea, tops, plannedAt !== null ? sea - plannedAt : undefined)
+          this.iceX = this.colliderX; this.iceZ = this.colliderZ
+        }
+        if (lifted) {
+          // Only the sea moved (a glide): the same ice, carried with it. What sleeps on it has to feel it go.
+          for (const ice of this.ice) raiseSeaIceCollider(ice, sea, plannedAt)
+          this.game.world.forEachRigidBody(wakeSleeper)
+          this.iceSea = this.iceTop = sea
+        }
         return
       }
     }

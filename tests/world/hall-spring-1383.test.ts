@@ -122,7 +122,7 @@ it.each([['desert', 558900, 242, -25], ['swamp', 562949, 639, 399]] as const)(
       player.dispose()
       world.free()
     }
-  }, 20000,
+  },
 )
 
 it('keeps the Mire mirror and wet edge through distant brush strokes before and after the mesh arrives', () => {
@@ -188,4 +188,4 @@ it('keeps the Mire mirror and wet edge through distant brush strokes before and 
     look.dispose()
     world.free()
   }
-}, 20_000)
+})

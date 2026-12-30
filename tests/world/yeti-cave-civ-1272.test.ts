@@ -46,7 +46,7 @@ import {
   cavernOpeningArea, findYetiHomeCavern, isDryGlacialHomeCandidate,
 } from '../../src/world/terrain/caves/yetiHomeCave'
 import { createTerrainColliders } from '../../src/world/terrain/collider'
-import { generateTerrain, SEA_LEVEL } from '../../src/world/terrain/generate'
+import { SEA_LEVEL } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
 import { caveVillageSteps } from '../../src/world/yetiCamp/cave'
@@ -54,17 +54,29 @@ import { createChimneyPlume } from '../../src/world/yetiCamp/cave/chimneyPlume'
 import { interiorVillageSolids } from '../../src/world/yetiCamp/cave/solids'
 import { drain } from '../../src/core/sliced'
 import { interiorVillageSteps, planInteriorVillage } from '../../src/world/yetiCamp/cave/village'
+import { LONG_SWEEPS, sweepName } from '../longSweeps'
 import { harness } from '../vehicles2/harness'
+import { sharedTerrain } from './sharedTerrain'
 
 beforeAll(initPhysics)
 
+const iceSettings = settingsForRecipe(planetById('ice')!)
+const glacialCache = new Map<number, { data: ReturnType<typeof sharedTerrain>; sampler: HeightSampler }>()
 function buildGlacial(seed: number) {
-  const data = generateTerrain(seed, settingsForRecipe(planetById('ice')!))
-  sealSeam(data)
-  applyRealHoleOpenings(data)
-  const sampler = new HeightSampler(data)
-  return { data, sampler }
+  let entry = glacialCache.get(seed)
+  if (!entry) {
+    const data = structuredClone(sharedTerrain(seed, iceSettings))
+    sealSeam(data)
+    applyRealHoleOpenings(data)
+    entry = { data, sampler: new HeightSampler(data) }
+    glacialCache.set(seed, entry)
+  }
+  return entry
 }
+
+// Public Glacial (526290) and named fault seeds (373048, 25, 58, 91, 4, 1, 7) block every run;
+// the broader multi-seed sweep runs under `npm run test:sweeps` (#1570).
+const CORE_GLACIAL_SEEDS = new Set([526290, 373048, 25, 58, 91, 4, 1, 7])
 
 describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
   it('resumes a buried buggy on the new snow and under the roof at the same horizontal position', () => {
@@ -99,10 +111,12 @@ describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
 
   // The former deck left 3.66 m of air beneath a shoulder on 373048.
   // Cast across both banks on the public world and the reviewer's 25 worlds.
-  it.each([
+  for (const seed of [
     526290, 1, 7, 25, 44, 58, 64, 91, 200, 373048, 2, 3, 4, 5, 11, 12,
     13, 101, 102, 103, 5000, 77777, 123456, 250000, 640000, 999001,
-  ])('supports wheels across the entire snow approach on seed %i', seed => {
+  ]) {
+    const inSweep = !CORE_GLACIAL_SEEDS.has(seed)
+    it.runIf(LONG_SWEEPS || !inSweep)(sweepName(inSweep, `supports wheels across the entire snow approach on seed ${seed}`), () => {
     const { data, sampler } = buildGlacial(seed)
     const cave = findYetiHomeCavern(data)!
     const ramp = cave.yetiSanctuary!.snowApproach!
@@ -152,10 +166,11 @@ describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
       }
       expect(worst).toBeLessThan(.02)
     } finally { world.free() }
-  })
+    })
+  }
 
   it.each([4, 38, 17])('keeps the approach and all starts connected when the caves open on seed %i', seed => {
-    const data = generateTerrain(seed, settingsForRecipe(planetById('ice')!))
+    const data = structuredClone(sharedTerrain(seed, iceSettings))
     sealSeam(data)
     const home = findYetiHomeCavern(data)!.yetiSanctuary!
     const sampler = new HeightSampler(data)
@@ -187,7 +202,7 @@ describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
 
   // Each of these cut its yard off from the world by levelling it, and the family camped up to 900 m from its own cave (#542).
   it.each([58, 91, 254408, 333598])('levels a yard that can still be driven to, with the camp in it, on seed %i', seed => {
-    const data = generateTerrain(seed, settingsForRecipe(planetById('ice')!)), sampler = new HeightSampler(data)
+    const data = structuredClone(sharedTerrain(seed, iceSettings)), sampler = new HeightSampler(data)
     const yard = findYetiHomeCavern(data)!.yetiSanctuary!
     expect(reachable(drivableReach(data, sampler), data.size, yard.terraceX, yard.terraceZ)).toBe(true)
     sealSeam(data)
@@ -195,7 +210,9 @@ describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
     expect(wrapDistance(home.x, home.z, yard.terraceX, yard.terraceZ, data.size)).toBeLessThan(YETI_HOME_RADIUS)
   })
 
-  it.each([526290, 1, 4, 7, 8, 25, 30, 44, 58, 64, 91, 200, 373048])('anchors Yetis to the largest Glacial cave opening with grand hall and natural rock chimney on seed %i', seed => {
+  for (const seed of [526290, 1, 4, 7, 8, 25, 30, 44, 58, 64, 91, 200, 373048]) {
+    const inSweep = !CORE_GLACIAL_SEEDS.has(seed)
+    it.runIf(LONG_SWEEPS || !inSweep)(sweepName(inSweep, `anchors Yetis to the largest Glacial cave opening with grand hall and natural rock chimney on seed ${seed}`), () => {
     const { data, sampler } = buildGlacial(seed)
     const yc = findYetiHomeCavern(data)
     expect(yc, `seed ${seed} upgraded Yeti home cavern`).toBeDefined()
@@ -295,7 +312,8 @@ describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
     const fromMouth = Math.hypot(plans.gathering!.hearth.x - yc!.x, plans.gathering!.hearth.z - yc!.z)
     expect(fromMouth).toBeGreaterThanOrEqual(40 - 1e-8)
     expect(fromMouth).toBeLessThanOrEqual(60 + 1e-8)
-  }, 60_000)
+    }, 60_000)
+  }
 
   it('meshes the natural rock chimney cleanly through HoleSkin, admits sky light, and keeps the interior floor drivable on public Glacial (526290)', () => {
     const { data } = buildGlacial(526290)

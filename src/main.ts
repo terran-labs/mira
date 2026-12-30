@@ -719,12 +719,12 @@ async function main(): Promise<void> {
       ddgiHeadlights.length = 0
       if (slot.current) {
         pushVehicleProxy(slot.current, camPos.x, camPos.z)
-        // Active player headlights create warm indirect bounce at dusk/night.
-        if (night > 0.05 && (headlightsEnabled.value || headlightBrightness.value > 0)) {
+        // Active player headlights create warm indirect bounce at dusk/night, respecting brightness and transfer state (#1613).
+        if (night > 0.05 && headlightsEnabled.value && headlightBrightness.value > 0 && !slot.current.zorbed && slot.current.object.userData.transferring !== true) {
           const obj = slot.current.object
           ddgiFwd.set(0, 0, -1).applyQuaternion(obj.quaternion)
           // Most Mira vehicles face -Z or +Z in local space; align with forward heading from velocity/chassis.
-          const hlScale = Math.max(0.35, headlightBrightness.value * 4.0)
+          const hlScale = headlightBrightness.value * (slot.current.kind === 'rey' ? 0.6 : 4.0)
           const p = obj.position
           const fx = ddgiFwd.x, fy = Math.min(-0.08, ddgiFwd.y - 0.09), fz = ddgiFwd.z
           const invL = 1 / Math.max(1e-4, Math.hypot(fx, fy, fz))
