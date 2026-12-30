@@ -28,9 +28,8 @@ import { ZONE_WIND } from './elevationZones'
 import { LEAD_LIP, SUNK_SIZE, sunkIceDepth } from './sunkIce'
 import { levelNumber, presetCell, qualityLevel, resolvedQualityProfile } from '../../core/quality'
 import { flashSwitches } from '../../core/flashSwitches'
-import { ICE_HALL_BASE_RGB } from './caves/rockMaterial'
 import { caveMinimumRadiance } from './caves/skyAccessNodes'
-import { CAVE_MIN_EDGE } from './caves/skyAccessParams'
+import { CAVE_MIN_EDGE, ICE_HALL_BASE_RGB } from './caves/skyAccessParams'
 import { shadeAt } from './seamShift'
 
 /** Default collider friction of a body on the frozen sea: the heightfield's is 1. */
