@@ -38,7 +38,7 @@ describe('#1668 eliminate compressed Enter World popover and broken reload from 
     const css = readFileSync('src/ui/galaxy/planet-tooltip.css', 'utf8')
     expect(css).not.toContain('.planet-card.is-pinned:not(.biome-pane)')
     expect(css).not.toContain('.pc-new-world')
-    expect(css).not.toMatch(/\.planet-card\.is-pinned\s+button\.pc-enter/)
+    expect(css).not.toMatch(/(?<!\.biome-pane)\.planet-card\.is-pinned\s+button\.pc-enter/)
     expect(css).toContain('.biome-pane.planet-card.is-pinned button.pc-enter')
 
     const make = (): any => {

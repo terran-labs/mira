@@ -63,7 +63,7 @@ describe('the lobby a plain ?meet= link opens', () => {
     const { openLinkCard, lobbyUpdate } = Shell.prototype as unknown as { openLinkCard(): void; lobbyUpdate(this: unknown): void }
     const shell = {
       openLinkCard, menuVisible: true, mobileNudge: { sync() {} }, lobbySpotlight: { open: false }, linkCard: 'ice', galaxy, galaxyWorlds: [{ id: 'alpine' }, { id: 'ice' }], lobbySettings: quiet, lobbySheets: [],
-      publicDirectoryVisible: () => true, activateGalaxyWorld, ...state,
+      publicDirectoryVisible: () => true, destinationBannerVisible: () => true, activateGalaxyWorld, ...state,
     }
     // The tick the game gives a lobby over a world nobody has entered yet (Game.stepLobbyTick): `update` does not run there.
     return { shell, galaxy, activateGalaxyWorld, frame: () => lobbyUpdate.call(shell) }
@@ -81,7 +81,7 @@ describe('the lobby a plain ?meet= link opens', () => {
   })
 
   it('never opens it over what the visitor has opened, then or later', () => {
-    for (const chose of [{ selectedBiome: { recipe: 'alpine' } }, { biomeBanner: { open: true } }, { lobbySettings: { ...quiet, isOpen: true } }, { lobbySheets: [{ isOpen: true }] },
+    for (const chose of [{ selectedBiome: { recipe: 'alpine' } }, { biomeBanner: { open: true, isDirectory: false, close: vi.fn() } }, { lobbySettings: { ...quiet, isOpen: true } }, { lobbySheets: [{ isOpen: true }] },
       { started: true }, { inviteOpen: true }, { lobbySpotlight: { open: true } }, { twinChooser: { open: true } }, { creationOpen: true }]) {
       const { shell, activateGalaxyWorld, frame } = lobby(chose)
       frame()
