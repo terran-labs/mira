@@ -184,15 +184,16 @@ export class WaterEffects implements System {
   private lastCamDryX=Number.NaN
   private lastCamDryZ=Number.NaN
   private lastCamDryEpoch=-1
-  private readonly vehicleDry=new WeakMap<Vehicle,{x:number;y:number;z:number;dry:boolean;envEpoch:number;clearX:number;clearZ:number;clearEnvEpoch:number;clearOk:boolean;acrossEpoch:number}>()
-  private readonly objDry=new WeakMap<THREE.Object3D,{x:number;y:number;z:number;dry:boolean;envEpoch:number;clearX:number;clearZ:number;clearEnvEpoch:number;clearOk:boolean;acrossEpoch:number}>()
+  private readonly vehicleDry=new WeakMap<Vehicle,{x:number;y:number;z:number;dry:boolean;envEpoch:number;stillFrames:number;clearX:number;clearZ:number;clearEnvEpoch:number;clearOk:boolean;acrossEpoch:number}>()
+  private readonly objDry=new WeakMap<THREE.Object3D,{x:number;y:number;z:number;dry:boolean;envEpoch:number;stillFrames:number;clearX:number;clearZ:number;clearEnvEpoch:number;clearOk:boolean;acrossEpoch:number}>()
   private readonly framePosMap=new Map<Vehicle,{x:number;y:number;z:number}>()
   private readonly frameVelMap=new Map<Vehicle,{x:number;y:number;z:number}>()
   private readonly framePosPool:{x:number;y:number;z:number}[]=[]
+  private readonly zeroVel={x:0,y:0,z:0}
   private getDryState(v:Vehicle){
     let st=this.vehicleDry.get(v)
     if(!st){
-      st={x:Number.NaN,y:Number.NaN,z:Number.NaN,dry:false,envEpoch:-1,clearX:Number.NaN,clearZ:Number.NaN,clearEnvEpoch:-1,clearOk:false,acrossEpoch:-1}
+      st={x:Number.NaN,y:Number.NaN,z:Number.NaN,dry:false,envEpoch:-1,stillFrames:0,clearX:Number.NaN,clearZ:Number.NaN,clearEnvEpoch:-1,clearOk:false,acrossEpoch:-1}
       this.vehicleDry.set(v,st)
       this.objDry.set(v.object,st)
     }else if(this.objDry.get(v.object)!==st){
@@ -265,11 +266,14 @@ export class WaterEffects implements System {
         if(d2Cam>22500)continue
         const dryState=this.getDryState(v)
         if(dryState.dry&&dryState.envEpoch===envEpoch&&dryState.x===x&&dryState.y===p.y&&dryState.z===z){
+          if(dt>0&&dryState.stillFrames<2)dryState.stillFrames++
+          if(dryState.stillFrames>=2){frameVelMap.set(v,this.zeroVel);if(isPlayer)playerVel=this.zeroVel}
           cachedSurf.set(v.object,-Infinity)
           if(isPlayer)playerWaterSurface=-Infinity
           this.vehicleFx.markClear(v)
           continue
         }
+        dryState.stillFrames=0
         const kind=terrain.liquidKindAt?.(x,z)
         // On land the vehicle is clear of any liquid: an entry from here splashes (issue 498).
         if(!kind){

@@ -27,6 +27,11 @@ function makeWaterEffectsHarness(opts?: {
   kindAt?: (x: number, z: number) => 'water' | 'lava' | null
   heightAt?: (x: number, z: number, y?: number) => number
 }) {
+  // Ensure water world settings so WaterEffects.hasWaterNow() is true (defaults are Fire/lava).
+  params.set('world.seaKind', 1)
+  params.set('terrain.kind', 1)
+  params.set('terrain.dry', 0)
+  snapSeaLevel()
   const world = createWorld(9.81)
   const scene = new THREE.Scene()
   const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 20000)
