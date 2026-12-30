@@ -3,7 +3,7 @@ import { Matrix4, Object3D, Quaternion, Vector3 } from 'three/webgpu'
 import type { ReyPoseInput } from './ReyRig'
 import { REY_BOARD_Y, REY_BOARD_CAMBER } from './boardContact'
 import { ReyFootGait, type ReyGaitFoot, type ReyTerrainProbe } from './footGait'
-import { REY_REST_HEIGHT } from './params'
+import { REY_REST_HEIGHT, REY_SHOULDER_Y } from './params'
 
 export type { ReyGroundContact, ReyTerrainProbe } from './footGait'
 
@@ -100,6 +100,9 @@ export class ReyMotion {
   private turn = 0
   private airborne = 0
   private flightArc = 0
+  private landing = 0
+  private descent = 0
+  private launch = 0
   private readonly roll = new Quaternion()
   /** How far the right arm has gone from its own pose into the wave, 0 to 1, and the wave's clock. */
   private waveWeight = 0
@@ -159,6 +162,8 @@ export class ReyMotion {
     const stride = this.strideWeight * (1 - blend)
     const run = this.gait.runBlend
     const swing = Math.cos(phase + .65 * run) * stride
+    // Elbows trail the shoulder reversal. The hands stay loose through mid-stride.
+    const follow = Math.sin(phase + .65 * run) * stride
     const twist = Math.sin(phase) * stride
     const stanceYaw = blend * 0.98
     const carve = blend * bankRad
@@ -176,8 +181,18 @@ export class ReyMotion {
     // the boots as vertical momentum reverses, even on an unplanned fall.
     this.flightArc = air * Math.tanh(verticalSpeed / 4)
     const idle = free * (1 - this.strideWeight) * (1 - this.airborne)
-    const breath = idle * Math.sin(2.55 * this.clock + .38 * Math.sin(this.clock))
-    const balance = idle * Math.sin(1.36 * this.clock)
+    const breath = idle * Math.sin(2.32 * this.clock + .48 * Math.sin(.91 * this.clock))
+    // Settle over a boot for several breaths before shifting to the other.
+    const balance = idle * Math.tanh(2.8 * Math.sin(.84 * this.clock + .55 * Math.cos(this.clock * .51)))
+    if (p.reset || !free) this.descent = this.landing = this.launch = 0
+    if (grounded && this.descent > 0) this.landing = this.descent
+    this.descent = grounded ? 0 : free * Math.min(1, Math.max(0, -verticalSpeed / 7))
+    this.landing *= Math.exp(-8 * dt)
+    this.launch = mix(this.launch, !grounded && verticalSpeed > 0 ? air : 0, 1 - Math.exp(-18 * dt))
+    // The input pulse compresses the legs as the impulse fires. Let the
+    // trailing ankle extend before both knees recover for the apex.
+    const extension = this.launch * Math.max(0, this.flightArc)
+    const absorb = free * Math.max(this.landing, grounded ? crouch : 0)
     const support = -Math.sin(phase + .32 + .72 * run) * stride
     const push = Math.sin(phase - .38 + .5 * run) ** 2
     rig.boardAnchor.position.set(0, REY_BOARD_Y, 0)
@@ -192,18 +207,23 @@ export class ReyMotion {
     const rise = .038 * (1 - run) * Math.max(0, Math.min(1, (slope - .90) * 10))
     rig.pelvis.position.y = -0.047 - blend * 0.16 - load * 0.065 - crouch * 0.095
       - stride * (.083 - rise + .023 * run - (.035 + .053 * run) * push)
-      + breath * .008 - .046 * Math.abs(drive) - .03 * Math.abs(bank)
-    rig.pelvis.position.x = -carve * .16 + support * (.042 - .025 * run) + balance * .019 + bank * .038
-    rig.pelvis.position.z = boardLean * .21 + blend * .04 * Math.max(-1, Math.min(1, -verticalSpeed / 5))
+      - idle * .032 + .024 * Math.abs(balance) - .046 * Math.abs(drive) - .03 * Math.abs(bank)
+      + extension * .052 - .046 * absorb
+    rig.pelvis.position.x = -carve * .16 + support * (.042 - .025 * run) + balance * .087 + bank * .038
+    rig.pelvis.position.z = boardLean * .21 + idle * .033 + balance * .047 + absorb * .05 + blend * .04 * Math.max(-1, Math.min(1, -verticalSpeed / 5))
     const walkLean = (1 - blend) * (1 - glide) * Math.min(.19, Math.max(-.1, forwardSpeed * .037))
     const sprintLean = .105 * run * stride * free
-    const hips = -.095 * swing
+    const hips = -.115 * swing - .14 * idle - .055 * balance
     rig.pelvis.rotation.set(-boardLean - glide * 1.05 - walkLean * .54,
-      stanceYaw + hips, -carve * .23 + support * .064 - bank * .11)
+      stanceYaw + hips, -carve * .23 + support * .078 - bank * .11 + .126 * balance)
     // Counter-rotate the shoulder girdle, then let the neck stabilize the gaze.
-    const chest = swing * (.18 + .085 * run) + bank * -.18 + balance * .041
-    rig.torso.rotation.set(-walkLean * .88 - sprintLean - drive * .15 - crouch * free * .14 - breath * .022,
-      chest, -support * .099 - bank * .14 - balance * .032)
+    const chest = swing * (.22 + .095 * run) - follow * .046 - bank * .18 + idle * .16 + balance * .165
+    rig.torso.rotation.set(-walkLean * .88 - sprintLean - drive * .15 - crouch * free * .14
+        - idle * .199 + breath * .031 - absorb * .14 - air * .105,
+      chest, -support * .115 - bank * .14 - balance * .205)
+    const shoulderY = REY_SHOULDER_Y - idle * .018 + breath * .004
+    rig.leftArm.shoulder.position.y = shoulderY + balance * .007
+    rig.rightArm.shoulder.position.y = shoulderY - balance * .007
     this.inversePelvis.copy(rig.pelvis.quaternion).invert()
     if (onFoot && board === 0) {
       // Forecast a short segment of the measured climb while the planted foot eases into swing.
@@ -233,15 +253,15 @@ export class ReyMotion {
     } else {
       const strafe = lateralSpeed / Math.max(1, speed)
       const longitudinal = forwardSpeed / Math.max(1, speed)
-      const armSwing = swing * longitudinal * (.45 + run * .40) + air * .48 + .40 * this.flightArc
-      const armX = (1 - blend) * .07 + glide * .35 - stride * (.14 + .17 * run) - drive * .21 - breath * .022
-      const armZ = .14 + .56 * air - .31 * this.flightArc + .19 * Math.abs(bank) + blend * 0.94 + load * 0.29 + glide * 1.15 + Math.abs(strafe) * this.strideWeight * 0.16
+      const armSwing = (swing + .13 * follow) * longitudinal * (.52 + run * .39) + air * .58 + .44 * this.flightArc + .051 * balance
+      const armX = (1 - blend) * .07 + glide * .35 - stride * (.14 + .17 * run) - drive * .21 - breath * .028 + idle * .023 - absorb * .27 + air * .18
+      const armZ = .14 - .075 * idle + .26 * absorb + .66 * air - .31 * this.flightArc + .19 * Math.abs(bank) + blend * 0.94 + load * 0.29 + glide * 1.15 + Math.abs(strafe) * this.strideWeight * 0.16
       // Arms extend along -Y. Positive pitch swings the hands toward -Z.
-      const elbow = .22 + stride * (.23 + run * 1.01) + blend * .28 + air * .52 + .27 * this.flightArc
+      const elbow = .22 + .355 * idle + .18 * absorb + stride * (.27 + run * .9) + blend * .28 + air * .52 + .27 * this.flightArc
       rig.leftArm.shoulder.rotation.set(armX - armSwing + blend * steer * 0.22, 0, -armZ + twist * strafe * 0.12)
       rig.rightArm.shoulder.rotation.set(armX + armSwing - blend * steer * 0.22, 0, armZ + twist * strafe * 0.12)
-      rig.leftArm.elbow.rotation.set(elbow - .21 * armSwing, 0, 0)
-      rig.rightArm.elbow.rotation.set(elbow + .21 * armSwing, 0, 0)
+      rig.leftArm.elbow.rotation.set(elbow - .21 * armSwing + .16 * follow - .05 * balance, 0, 0)
+      rig.rightArm.elbow.rotation.set(elbow + .21 * armSwing - .16 * follow + .05 * balance, 0, 0)
     }
 
     // A wave eases the right arm from whatever it was doing up over the shoulder, sways it and
@@ -263,8 +283,8 @@ export class ReyMotion {
     this.headYaw = mix(this.headYaw, -stanceYaw * 0.86 - steer * 0.32, 1 - Math.exp(-9 * dt))
     const glance = Math.sin(this.clock * 1.6 - .22)
     const curious = idle * Math.sign(glance) * Math.max(0, Math.abs(glance) - .75)
-    rig.head.rotation.set(boardLean * .6 - .06 + walkLean * 1.1 + sprintLean * .8 + this.flightArc * .20 + drive * .1 + breath * .03,
-      this.headYaw - (chest + hips) * .8 - curious * .69, carve * .3 + bank * .15 - curious * .31)
+    rig.head.rotation.set(boardLean * .6 - .06 + walkLean * 1.1 + sprintLean * .8 + this.flightArc * .20 + drive * .1 + .165 * idle - breath * .021 + .12 * absorb,
+      this.headYaw - (chest + hips) * .8 - curious * .69, carve * .3 + bank * .15 - curious * .31 + .13 * balance)
     if (p.towed || glide > 0) {
       if (!p.towed) {
         this.aim.set(lateralSpeed, verticalSpeed, -Math.max(0.1, forwardSpeed)).normalize()
@@ -345,8 +365,10 @@ export class ReyMotion {
       localPose.up.copy(foot.sole.normal).applyQuaternion(this.inverseRoot)
       localPose.facing.copy(foot.facing).applyQuaternion(this.inverseRoot)
     }
+    const down = Math.max(0, -this.flightArc)
     const tuck = .18 + glide * .12 - side * .105 * (1 - glide) + this.flightArc * (.04 - side * .075)
-    const flightReach = -.055 + side * .22 + glide * (.165 - side * .22) + this.flightArc * .09
+      + (1 - down) * this.airborne * (1 - glide) * .065 - down * .077
+    const flightReach = -.055 + side * .22 + glide * (.165 - side * .22) + this.flightArc * .09 - side * down * .12
     this.sole.copy(localPose.point)
       .lerp(this.target.set(side * .16, -REY_REST_HEIGHT + tuck, flightReach), 1 - this.groundWeight)
     this.up.copy(localPose.up).lerp(UP, 1 - this.groundWeight)
@@ -364,6 +386,10 @@ export class ReyMotion {
     this.right.normalize()
     this.forward.crossVectors(this.up, this.right).normalize()
     this.ankle.setFromRotationMatrix(this.basis.makeBasis(this.right, this.up, this.forward.negate()))
+    if (!onFoot) {
+      const pointToe = (1 - this.groundWeight) * (1 - board) * (1 - glide) * (.34 + side * .18) * (1 - down)
+      this.ankle.multiply(this.roll.setFromAxisAngle(this.right.set(1, 0, 0), -pointToe))
+    }
     if (onFoot && foot.pitch) {
       // Keep the loaded edge fixed while the rest of the sole rolls over it.
       const pitch = foot.pitch * (1 - board)
