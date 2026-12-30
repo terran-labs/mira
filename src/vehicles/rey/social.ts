@@ -17,8 +17,8 @@ const HEARTH_SEAT_RADIUS = 2.95
 const HEARTH_AUTO_MAX_DIST = 6.2
 const YETI_GREET_RANGE = 9.5
 const YETI_GREET_STANDOFF = 2.35
-const YETI_MIN_CLEARANCE = 1.8
-const YETI_AVOID_RADIUS = 1.95
+const YETI_MIN_CLEARANCE = 1.82
+const YETI_AVOID_RADIUS = 1.48
 const GREET_WALK_SPEED = 1.65
 const HEARTH_WALK_SPEED = 1.72
 const YAW_GAIN = 4.2
@@ -651,22 +651,25 @@ export class ReySocial {
               const ml = Math.hypot(moveX, moveZ) || 1
               moveX /= ml; moveZ /= ml
             }
-            // Steer courteously around any nearby Yeti so Rey never bumps a Yeti's proximity shield.
-            for (let i = 0; i < this.yetiCount; i++) {
-              const y = this.yetis[i]
-              const ox = rx - y.x, oz = rz - y.z
-              const od = Math.hypot(ox, oz)
-              const keep = Math.max(YETI_AVOID_RADIUS, y.radius + 1.05)
-              if (od < keep + 0.65 && od > 1e-4) {
-                const toward = -(moveX * ox + moveZ * oz) / od
-                if (toward > -0.15) {
-                  const push = T.MathUtils.smoothstep(keep + 0.65 - od, 0, 0.9)
-                  const tangSign = (moveX * oz - moveZ * ox) >= 0 ? 1 : -1
-                  const tx = (-oz / od) * tangSign, tz = (ox / od) * tangSign
-                  moveX += (ox / od) * (1.2 * push) + tx * (0.9 * push)
-                  moveZ += (oz / od) * (1.2 * push) + tz * (0.9 * push)
-                  const ml = Math.hypot(moveX, moveZ) || 1
-                  moveX /= ml; moveZ /= ml
+            // Steer courteously around any Yeti blocking the path (strictly tighter than seat clearance so Rey never fights his own seat).
+            const avoidFade = T.MathUtils.smoothstep(seatDist, 0.25, 0.85)
+            if (avoidFade > 0.01) {
+              for (let i = 0; i < this.yetiCount; i++) {
+                const y = this.yetis[i]
+                const ox = rx - y.x, oz = rz - y.z
+                const od = Math.hypot(ox, oz)
+                const keep = Math.max(YETI_AVOID_RADIUS, y.radius + 0.62)
+                if (od < keep + 0.25 && od > 1e-4) {
+                  const toward = -(moveX * ox + moveZ * oz) / od
+                  if (toward > 0.05) {
+                    const push = avoidFade * T.MathUtils.smoothstep(keep + 0.25 - od, 0, 0.45)
+                    const tangSign = (moveX * oz - moveZ * ox) >= 0 ? 1 : -1
+                    const tx = (-oz / od) * tangSign, tz = (ox / od) * tangSign
+                    moveX += (ox / od) * (0.9 * push) + tx * (0.95 * push)
+                    moveZ += (oz / od) * (0.9 * push) + tz * (0.95 * push)
+                    const ml = Math.hypot(moveX, moveZ) || 1
+                    moveX /= ml; moveZ /= ml
+                  }
                 }
               }
             }
