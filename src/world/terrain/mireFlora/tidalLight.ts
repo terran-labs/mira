@@ -1,5 +1,5 @@
 import { Color, MeshStandardNodeMaterial, Vector3, Vector4 } from 'three/webgpu'
-import { Fn, If, attribute, cos, mix, normalGeometry, normalViewGeometry, positionViewDirection, positionGeometry, sin, uniform, varying, vec3 } from 'three/tsl'
+import { Fn, If, attribute, cos, mix, normalGeometry, normalViewGeometry, positionViewDirection, positionView, positionGeometry, sin, smoothstep, uniform, varying, vec3 } from 'three/tsl'
 import type { Pulse, djTime } from '../../../audio/geckoJam'
 import { applyCurve } from '../../curve'
 import { lodDitherKeep } from '../../lod/lodFadeNode'
@@ -62,11 +62,12 @@ export function tidalLight() {
       const curl = sin(q.x.mul(2.1).add(q.z).sub(phase.y))
       const billow = sin(q.z.mul(2.4).add(q.y.mul(5)).add(curl.mul(2)).add(phase.z))
       const beam = varying(band.equal(voice.beam).select(1,0))
-      // Fade the mist at grazing angles so the curved sheets never draw
-      // a hard silhouette beside a vehicle. Keep their cores denser than the beams.
+      // A sheet can cut across the chase camera as the buggy turns.
+      // Fade it both at grazing angles and over the first few metres.
       const rim = normalViewGeometry.dot(positionViewDirection).abs().clamp()
       const shaft = rim.mul(rim).mul(billow.mul(.14).add(.86))
-      const mist = rim.mul(rim).mul(3.4).min(1).mul(billow.mul(.42).add(.58))
+      const depth = smoothstep(2.7,5.4,positionView.z.negate())
+      const mist = rim.mul(rim).mul(3.4).min(1).mul(billow.mul(.42).add(.58)).mul(depth)
       mat.opacityNode = channels.w.mul(fog.greaterThan(.5).select(mist,
         beam.greaterThan(.5).select(shaft,1)))
       const water = varying(band.equal(voice.water).select(1,0))
