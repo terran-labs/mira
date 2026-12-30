@@ -225,12 +225,21 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
 
       const wetOwn = look.wetDarken > 0 ? float(1).sub(wetK.mul(look.wetDarken)).toVar() : null
       const laid = vec3(0).toVar(), laidTilt = vec4(0).toVar()
+      // The three low layers turn the same coordinates and gradients. Their scales
+      // differ, but the rotation and the broad tile's shift are common to all three.
+      const shareFlat = !look.coverToWater
+      const turned = shareFlat ? [at, gx, gy].map(v => TURNED.on(v).toConst()) : null
+      const flatStart = shareFlat && !rich
+        ? warp.mul(0.3).add(sin(copies.x.mul(vec2(3, 7)).add(vec2(1, 2))).mul(0.5)).toConst()
+        : null
 
       /** One read of a role on a plane: its colour added to `colour` where `seen`, its tilt and roughness to `tilt` where `tilts`, each times `share`. */
       const read = (role: Role, plane: Plane, scale: number, start: GroundNode, to: { colour: GroundNode; seen?: GroundNode; tilt?: GroundNode; share?: GroundNode; tilts?: GroundNode }) => {
         const part = (v: GroundNode): GroundNode => (to.share ? v.mul(to.share) : v)
-        const uv = plane.on(at).mul(scale).add(vec2(...plane.start)).add(start).toConst()
-        const dx = plane.on(gx).mul(scale).toConst(), dy = plane.on(gy).mul(scale).toConst()
+        const [point, x, y] = plane === TURNED && turned ? turned : [plane.on(at), plane.on(gx), plane.on(gy)]
+        const site = point.mul(scale)
+        const uv = (plane.start[0] || plane.start[1] ? site.add(vec2(...plane.start)) : site).add(start).toConst()
+        const dx = x.mul(scale).toConst(), dy = y.mul(scale).toConst()
         const colour = () => { to.colour.addAssign(part(sampleAlbedoGrad(packNode, uv, dx, dy, int(packAlbedoLayer(role))))) }
         if (to.seen) If(to.seen, colour)
         else colour()
@@ -300,8 +309,10 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
                 detail.assign(mix(vec3(1), detail, float(1).sub(near.mul(0.4))).mul(mix(vec3(1), third.mul(even), near.mul(0.85))))
               })
             } else {
-              const shift = sin(copies.x.mul(vec2(3, 7)).add(vec2(1, 2))).mul(0.5)
-              If(near.lessThan(1), () => { read(role, FLAT, broad, warp.mul(0.3).add(shift), { colour: first }) })
+              If(near.lessThan(1), () => {
+                const start = flatStart ?? warp.mul(0.3).add(sin(copies.x.mul(vec2(3, 7)).add(vec2(1, 2))).mul(0.5))
+                read(role, FLAT, broad, start, { colour: first })
+              })
               read(role, TURNED, close, warp.mul(0.12), { colour: second, seen: near.greaterThan(0), tilt: secondTilt })
               detail = mix(first, second, near).mul(even).toVar()
             }

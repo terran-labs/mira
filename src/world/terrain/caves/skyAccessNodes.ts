@@ -320,18 +320,35 @@ export const caveSkySample = (world: N, maxSlots = ACCESS_SLOTS): N => Fn((_: un
   const compactWgsl = useShaderF16(builder)
   If(countU.greaterThan(0.5), () => {
     const sampleNative = builder.material && terrainSkyHeight.get(builder.material)
-    const nativeY = sampleNative ? float(0).toVar() : null
-    const sampled = sampleNative ? bool(false).toVar() : null
+    // All overlapping roofs test the same triangle. Collect only roofs above this
+    // pixel, then emit the three native height loads once, behind their common gate.
+    const roofs: N[] = []
+    const underRoof = sampleNative ? bool(false).toVar() : null
+    const apply = (distance: N, fade: N) => {
+      const access = skyParamsU.w.add(float(1).sub(skyParamsU.w).mul(exp(max(distance, 0).negate().div(skyParamsU.z))))
+      out.assign(min(out, vec2(mix(float(1), access, fade), distance.negate())))
+    }
     for (let k = 0; k < slots; k++) {
+      const candidate = sampleNative ? vec2(world.y, 0).toVar() : null
+      if (candidate) roofs.push(candidate)
       const evalSlot = () => {
         const a = aU[k], b = bU[k], c = cU[k]
-        if (compactWgsl && !sampleNative) {
+        if (compactWgsl) {
           const hit = skyAccessUvWgsl({ p: world, a, b, c, s: skyParamsU }).toConst()
           If(hit.z.greaterThan(0.5), () => {
-            const cell = atlasNode.sample(hit.xy).level(0).xy
-            out.assign(min(out, skyAccessEvalWgsl({ y: world.y, v: cell, b, s: skyParamsU })))
+            const cell = atlasNode.sample(hit.xy).level(0).toConst()
+            if (candidate && underRoof) collect(cell)
+            else out.assign(min(out, skyAccessEvalWgsl({ y: world.y, v: cell.xy, b, s: skyParamsU })))
           })
           return
+        }
+        function collect(cell: N) {
+          // Uncovered texels are zero. Recover the crown height at a filtered edge.
+          const roof = cell.z.div(max(cell.w, 0.5)).add(b.z).toConst()
+          If(world.y.lessThan(roof).and(cell.w.greaterThan(0.5)), () => {
+            candidate.assign(vec2(roof, cell.x))
+            underRoof.assign(true)
+          })
         }
         const dx = world.x.sub(a.x), dz = world.z.sub(a.y)
         const fi = gridIndex(dx.mul(a.z).add(dz.mul(a.w)).sub(b.x))
@@ -342,31 +359,19 @@ export const caveSkySample = (world: N, maxSlots = ACCESS_SLOTS): N => Fn((_: un
           const uv = vec2(c.x.add(fi).add(0.5), c.y.add(fj).add(0.5)).mul(skyParamsU.xy)
           // An explicit level: a filtered read inside a branch that differs between pixels must not need derivatives.
           const cell = atlasNode.sample(uv).level(0).toConst()
-          // Crown samples are zero off the passage. Divide by the covered weight so filtering
-          // across a wall does not pull the interpolated crown down toward the floor.
-          const roof = (sampleNative ? cell.z.div(max(cell.w, 0.5)).add(b.z) : cell.y.add(b.z).sub(ROOF_SKIN)).toConst()
-          const belowRoof = sampleNative
-            ? world.y.lessThan(roof).and(cell.w.greaterThan(0.5))
-            : world.y.lessThan(roof)
-          if (sampleNative && nativeY && sampled) {
-            // Only sample once, when the drawn point could be under a roof. Both the visible
-            // triangle and the native surface must be inside. Other materials use their own Y.
-            If(sampled.not().and(belowRoof), () => {
-              nativeY.assign(sampleNative(world.xz))
-              sampled.assign(true)
-            })
-          }
-          const insideRoof = nativeY ? belowRoof.and(nativeY.lessThan(roof)) : belowRoof
-          If(insideRoof, () => {
-            const access = skyParamsU.w.add(float(1).sub(skyParamsU.w).mul(exp(max(cell.x, 0).negate().div(skyParamsU.z))))
-            // A grid that has just been built fades in over ACCESS_FADE_MS, so a cave never pops dark.
-            out.assign(min(out, vec2(mix(float(1), access, b.w), cell.x.negate())))
-          })
+          if (candidate && underRoof) collect(cell)
+          else If(world.y.lessThan(cell.y.add(b.z).sub(ROOF_SKIN)), () => apply(cell.x, b.w))
         })
       }
       if (k === 0) evalSlot()
       else If(countU.greaterThan(k + 0.5), evalSlot)
     }
+    if (sampleNative && underRoof) If(underRoof, () => {
+      // Both the visible and native surfaces must be below a roof. Unset slots
+      // have roof = world.y, so the strict comparison excludes them as well.
+      const top = max(world.y, sampleNative(world.xz)).toVar()
+      roofs.forEach((hit, k) => If(top.lessThan(hit.x), () => apply(hit.y, bU[k].w)))
+    })
     const share = builder.material && skyAccessShare.get(builder.material)
     if (share) out.x.assign(mix(float(1), out.x, share))
   })
