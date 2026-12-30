@@ -955,7 +955,9 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
   const warmUp = {
     precompileMeshes: warmWildlifeMeshes, precompileQualityMeshes: warmWildlifeMeshes,
     async warmCpuDuringBatch(yieldFrame: (label:string)=>Promise<void>) {
-      if (bodies.done || !nearValley(0)) return
+      const eye = camera.position
+      const eyePlaced = Number.isFinite(eye.x + eye.y + eye.z) && (eye.x !== 0 || eye.y !== 0 || eye.z !== 0)
+      if (bodies.done || (eyePlaced && !nearValley(0))) return
       await bodies.covered(yieldFrame,'Building valley wildlife',2)
       update(last)
     },
@@ -1094,9 +1096,9 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       for (const pooled of shieldPool) pooled.resetForPool()
     }
     if (!ready) {
-      if (game.worldInView) {
+      if (game.worldInView !== false) {
         if (nearValley(60)) bodies.now()
-        else if (game.landingSettled !== false) {
+        else if (game.worldInView && game.landingSettled !== false) {
           void bodies.queued(2, () => !disposed && game.worldInView && game.landingSettled !== false)
         }
       }
