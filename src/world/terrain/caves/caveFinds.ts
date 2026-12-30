@@ -14,12 +14,13 @@ import { skipInNormalsPrePass } from '../../../core/prePassSkip'
 import { applyCurve } from '../../curve'
 import { freezeMatrix } from '../../staticMatrix'
 import type { TerrainData } from '../generate'
-import { rng } from '../noise'
+import { hash2, rng } from '../noise'
 import { stoneLook } from '../BenthicReef'
 import { terrainLook } from '../settings'
 import { useAdaptiveRoughEnvironment } from '../vegBlend'
 import {
   CLEAR_LANE_HALF, CLEAR_LANE_TOP, type CavernPlacement, branchPlanDistance, clearLaneDistance, floorAt, hasChamber, isBurrow, toLocal,
+  centreline, chamberCentreS, planDistance, planReachBoxes, toWorld, tunnelEndS,
 } from './cavernShape'
 import { isSeaCavern } from './seaCaveLayout'
 import type { CavernVolume } from './cavernVolume'
@@ -482,11 +483,19 @@ export function buildFindGeometry(finds: readonly CaveFind[], lod: 0 | 1, stone?
 
 const laneLocal = { s: 0, t: 0 }
 /** True where any vertex of a find (cavern-local) stands in a clear lane or turning room, under its top. */
-function reachesLane(c: CavernPlacement, g: FindGeometryData): boolean {
+function reachesLane(c: CavernPlacement, f: CaveFind, g: FindGeometryData): boolean {
+  // Distance to every gallery segment and turning circle can shrink by at
+  // most the distance from the anchor. The curved bore uses a cross section
+  // at each vertex instead, so check that section even inside the safe disc.
+  const anchor = toLocal(c, f.x + c.centreX, f.z + c.centreZ, { s: 0, t: 0 })
+  const safe = Math.max(0, clearLaneDistance(c, anchor.s, anchor.t) - CLEAR_LANE_HALF)
+  const end = c.through || c.descent ? tunnelEndS(c) : hasChamber(c) ? chamberCentreS(c) : c.length
   const P = g.positions
   for (let i = 0; i < P.length; i += 3) {
     const wx = P[i] + c.centreX, wy = P[i + 1], wz = P[i + 2] + c.centreZ
     toLocal(c, wx, wz, laneLocal)
+    if ((laneLocal.s - anchor.s) ** 2 + (laneLocal.t - anchor.t) ** 2 < safe * safe &&
+      Math.abs(laneLocal.t - centreline(c, Math.max(-c.apron, Math.min(end, laneLocal.s)))) >= CLEAR_LANE_HALF) continue
     if (clearLaneDistance(c, laneLocal.s, laneLocal.t) >= CLEAR_LANE_HALF) continue
     if (wy - floorAt(c, laneLocal.s) < CLEAR_LANE_TOP) return true
   }
@@ -546,6 +555,7 @@ function sampleSurface(rock: CavernVolume['rock'], f: CaveFind): { ext: number; 
     if (N[k] * nx + N[k + 1] * ny + N[k + 2] * nz < 0.6 * Math.hypot(N[k], N[k + 1], N[k + 2])) continue
     near.push(q)
   }
+  near.sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2])
   const h = new Float32Array(SURFACE_N * SURFACE_N)
   for (let j = 0; j < SURFACE_N; j++) {
     for (let i = 0; i < SURFACE_N; i++) {
@@ -597,10 +607,104 @@ export function findCount(c: CavernPlacement): number {
   return FINDS_PER_CAVE.tunnel
 }
 
+// Each site owns a separate patch of wall. No fallback outside it: changing
+// the mesh here can neither move nor displace a find in another gallery.
+const SNAP = 3
+interface FindCell { x: number; z: number; floor: number; seed: number; rank: number; gallery: number }
+
+function reserveFinds(c: CavernPlacement, order: FindFamily[]): FindCell[] {
+  const cells: FindCell[] = []
+  const pitch = 3
+  const boxes = planReachBoxes(c, pitch)
+  const branches = [...(c.branches ?? []), ...(c.subBranches ?? [])]
+  const seen = new Set<number>()
+  const s0 = chamberCentreS(c), t0 = centreline(c, s0)
+  const point = { x: 0, z: 0 }
+  for (let b = 0; b < boxes.length; b += 4) {
+    if (!Number.isFinite(boxes[b])) continue
+    for (let i = Math.ceil(boxes[b] / pitch); i <= boxes[b + 2] / pitch; i++) {
+      const s = i * pitch
+      if (s < c.portal + 6 + SNAP || (c.through && c.exitPortal !== undefined && s > c.exitPortal - 6 - SNAP)) continue
+      for (let j = Math.ceil(boxes[b + 1] / pitch); j <= boxes[b + 3] / pitch; j++) {
+        const key = i * 65536 + j
+        if (seen.has(key)) continue
+        seen.add(key)
+        const t = j * pitch
+        const wall = planDistance(c, s, t)
+        if (Math.abs(wall) > 1.5 || clearLaneDistance(c, s, t) < CLEAR_LANE_HALF + 1.5) continue
+        toWorld(c, s, t, point)
+        const pool = c.mineralPool
+        if (pool && (Math.hypot(point.x - pool.x, point.z - pool.z) < pool.radius + 2 ||
+          Math.hypot(point.x - pool.fallX, point.z - pool.fallZ) < pool.radius + 3)) continue
+        const gallery = branches.findIndex(p => branchPlanDistance(p, s, t) <= 1)
+        const seed = hash2(i, j, c.seed)
+        const hall = hasChamber(c) && ((s - s0) / c.chamberLong) ** 2 + ((t - t0) / c.chamberWide) ** 2 < 1.25
+        cells.push({ x: point.x - c.centreX, z: point.z - c.centreZ, seed, gallery, floor: floorAt(c, Math.min(s, c.length)),
+          rank: hash2(i, j, c.seed ^ 0x724) / 0x100000000 + (wall - 0.5) ** 2 - (hall ? 1 : 0) })
+      }
+    }
+  }
+  cells.sort((a, b) => a.rank - b.rank)
+  // Favour the hall for clusters and spread the other families across galleries.
+  // Even two attachments at the closest edges of their cells must stay apart.
+  const sites: FindCell[] = []
+  const want = findCount(c)
+  for (let k = 0; k < want; k++) {
+    const apart = (a: FindCell) => sites.every(p => (p.x - a.x) ** 2 + (p.z - a.z) ** 2 >= (FIND_SPACING + 2 * SNAP) ** 2)
+    const a = cells.find(a => (order[k % order.length] === 'cluster' ? a.gallery < 0 : !sites.some(p => p.gallery === a.gallery)) && apart(a))
+      ?? cells.find(apart)
+    if (!a) break
+    sites.push(a)
+  }
+  return sites
+}
+
+/** All possible attachments of one reserved cell lie within a 6 m diameter.
+ * Rank by position, breaking ties by geometry alone, even at a split seam. */
+function attachments(c: CavernPlacement, rock: CavernVolume['rock'], site: FindCell, family: FindFamily) {
+  const local = { s: 0, t: 0 }
+  const P = rock.positions
+  const height = family === 'cluster' ? 4 : 1.5
+  const target = site.floor + height
+  const candidates: { x: number; y: number; z: number; nx: number; ny: number; nz: number; score: number; inCathedral: boolean }[] = []
+  for (let v = 0; v < rock.skin.length; v++) {
+    const d2 = (P[v * 3] - site.x) ** 2 + (P[v * 3 + 2] - site.z) ** 2
+    if (d2 + (P[v * 3 + 1] - target) ** 2 > SNAP * SNAP) continue
+    if (rock.skin[v] > 0.04) continue
+    const v3 = v * 3
+    const x = P[v3], y = P[v3 + 1], z = P[v3 + 2]
+    let nx = rock.normals[v3], ny = rock.normals[v3 + 1], nz = rock.normals[v3 + 2]
+    const nl = Math.hypot(nx, ny, nz)
+    if (nl < 0.5) continue
+    nx /= nl; ny /= nl; nz /= nl
+    toLocal(c, x + c.centreX, z + c.centreZ, local)
+    if (local.s < c.portal + 6 || (c.through && c.exitPortal !== undefined && local.s > c.exitPortal - 6)) continue
+    const h = y - floorAt(c, Math.max(0, Math.min(c.length, local.s)))
+    const deepPocket = c.descent?.cathedral ? c.branches?.at(-1) : undefined
+    const inCathedral = Boolean(deepPocket && branchPlanDistance(deepPocket, local.s, local.t) <= 3)
+    // Where each family is seen best: geodes and slabs on walls at headlight height, clusters
+    // high on a wall or hanging from the roof.
+    // Geodes and seams sit where a driver's lamps reach them (#724 frames: a seam above the beam
+    // hung white against unlit rock).
+    if (family === 'geode' && !(Math.abs(ny) < 0.35 && h > 0.8 && h < 2.6)) continue
+    if (family === 'slab' && !(Math.abs(ny) < 0.5 && h > 0.5 && h < 2.2)) continue
+    if (family === 'cluster' && !((Math.abs(ny) < 0.5 && h > 2.4 && h < (inCathedral ? 15 : 7)) || (ny < -0.55 && h > 3.2))) continue
+    // Never float a roof crystal cluster inside an open overhead skylight chimney (#805).
+    if (ny < -0.55 && c.skylights?.some(sk => Math.hypot(local.s - sk.s, local.t - sk.t) <= sk.radius + 1.8)) continue
+    if (c.magmaPool && Math.hypot(x + c.centreX - c.magmaPool.x, z + c.centreZ - c.magmaPool.z) < c.magmaPool.radius + 3) continue
+    const pool = c.mineralPool
+    if (pool && (Math.hypot(x + c.centreX - pool.x, z + c.centreZ - pool.z) < pool.radius ||
+      Math.hypot(x + c.centreX - pool.fallX, z + c.centreZ - pool.fallZ) < pool.radius + 3)) continue
+    const score = d2 + (h - height) ** 2 * 0.1
+    candidates.push({ x, y, z, nx, ny, nz, score, inCathedral })
+  }
+  return candidates.sort((a, b) => a.score - b.score || a.x - b.x || a.y - b.y || a.z - b.z ||
+    a.nx - b.nx || a.ny - b.ny || a.nz - b.nz)
+}
+
 /**
  * Plans a cave's finds: a few deliberate formations, each family in turn, on interior rock a driver
  * will see, apart from one another and clear of every lane, turning room and magma pool.
- * They follow the corner numbers of the cave's mesh: any change to that mesh moves every find in the cave.
  */
 export function planCaveFinds(data: TerrainData, c: CavernPlacement, volume: CavernVolume): CaveFind[] {
   return drain(caveFindsSteps(data, c, volume))
@@ -611,60 +715,33 @@ export function* caveFindsSteps(data: TerrainData, c: CavernPlacement, volume: C
   const palette = isSeaCavern(c) ? SEA_PALETTE : (PALETTES[data.settings.look] ?? PALETTES[0])
   const rand = rng((c.seed ^ 0x724f1d5) >>> 0)
   const rock = volume.rock
-  const n = rock.skin.length
-  const want = findCount(c)
   // The placed families in a seeded order, so a cave of three holds one of each.
   const order: FindFamily[] = [...FIND_FAMILIES_PLACED]
   for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [order[i], order[j]] = [order[j], order[i]] }
   // Give the first headlight-height site to a vein, then vary the others.
   const seam = order.indexOf('slab')
   if (seam > 0) [order[0], order[seam]] = [order[seam], order[0]]
-  const sMin = c.portal + 6
+  const sites = reserveFinds(c, order)
   const finds: CaveFind[] = []
   const colourStart = c.crystalTheme ?? Math.floor(rand() * palette.length)
-  const local = { s: 0, t: 0 }
-  for (let k = 0; k < want; k++) {
+  for (const [k, site] of sites.entries()) {
+    yield
     const family = order[k % order.length]
-    for (let tries = 0; tries < 240; tries++) {
-      const v = Math.floor(rand() * n)
-      if (rock.skin[v] > 0.04) continue
-      const v3 = v * 3
-      const x = rock.positions[v3], y = rock.positions[v3 + 1], z = rock.positions[v3 + 2]
-      let nx = rock.normals[v3], ny = rock.normals[v3 + 1], nz = rock.normals[v3 + 2]
-      const nl = Math.hypot(nx, ny, nz)
-      if (nl < 0.5) continue
-      nx /= nl; ny /= nl; nz /= nl
-      toLocal(c, x + c.centreX, z + c.centreZ, local)
-      if (local.s < sMin) continue
-      const h = y - floorAt(c, Math.max(0, Math.min(c.length, local.s)))
-      const deepPocket = c.descent?.cathedral ? c.branches?.at(-1) : undefined
-      const inCathedral = Boolean(deepPocket && branchPlanDistance(deepPocket, local.s, local.t) <= 3)
-      // Where each family is seen best: geodes and slabs on walls at headlight height, clusters
-      // high on a wall or hanging from the roof.
-      // Geodes and seams sit where a driver's lamps reach them (#724 frames: a seam above the beam
-      // hung white against unlit rock).
-      if (family === 'geode' && !(Math.abs(ny) < 0.35 && h > 0.8 && h < 2.6)) continue
-      if (family === 'slab' && !(Math.abs(ny) < 0.5 && h > 0.5 && h < 2.2)) continue
-      if (family === 'cluster' && !((Math.abs(ny) < 0.5 && h > 2.4 && h < (inCathedral ? 15 : 7)) || (ny < -0.55 && h > 3.2))) continue
-      // Never float a roof crystal cluster inside an open overhead skylight chimney (#805).
-      if (ny < -0.55 && c.skylights?.some(sk => Math.hypot(local.s - sk.s, local.t - sk.t) <= sk.radius + 1.8)) continue
-      if (finds.some(f => Math.hypot(f.x - x, f.y - y, f.z - z) < FIND_SPACING)) continue
-      if (c.magmaPool && Math.hypot(x + c.centreX - c.magmaPool.x, z + c.centreZ - c.magmaPool.z) < c.magmaPool.radius + 3) continue
-      if (rock.springWet && c.mineralPool && Math.hypot(x + c.centreX - c.mineralPool.fallX, z + c.centreZ - c.mineralPool.fallZ) < c.mineralPool.radius + 3) continue
-      yield
+    for (const { x, y, z, nx, ny, nz, inCathedral } of attachments(c, rock, site, family)) {
+      const rand = rng(site.seed)
       const ci = (colourStart + k) % palette.length
       const size = family === 'cluster'
         ? (inCathedral ? 0.65 + rand() * 0.45 : 0.32 + rand() * 0.38)
         : family === 'geode' ? 0.32 + rand() * 0.32 : 0.9 + rand() * 1.1
       const find: CaveFind = {
         family, x, y, z, nx, ny, nz, size, twist: family === 'slab' ? (rand() - 0.5) * 0.5 : rand() * Math.PI * 2,
-        colour: palette[ci], accent: palette[(ci + 1 + Math.floor(rand() * 2)) % palette.length], seed: (c.seed ^ (k * 0x9e3779b1) ^ v) >>> 0,
+        colour: palette[ci], accent: palette[(ci + 1 + Math.floor(rand() * 2)) % palette.length], seed: site.seed,
         variant: Math.floor(rand() * 3),
       }
       if (family === 'slab') find.surface = sampleSurface(rock, find)
       find.light = rockLightNear(rock, x, y, z, Math.max(1.5, size))
       // Every drawn vertex, at full detail, out of the lanes and turning rooms.
-      if (reachesLane(c, buildFindGeometry([find], 0))) continue
+      if (reachesLane(c, find, buildFindGeometry([find], 0))) continue
       finds.push(find)
       break
     }
