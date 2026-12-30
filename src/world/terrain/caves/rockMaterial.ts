@@ -27,7 +27,7 @@ import { useAdaptiveRoughEnvironment } from '../vegBlend'
 import type { GroundNode as N, TerrainMaterial } from '../material'
 import { caveBounce, caveBounceGround, caveBounceKnee, caveMouthSky, caveMouthSkyGain } from './caveBounce'
 import { outdoorMinimum } from '../alpineCliffs/surface'
-import { caveFillFollowsAccess } from './skyAccessParams'
+import { caveFillFollowsAccess, ICE_HALL_BASE_RGB } from './skyAccessParams'
 import { caveInside, caveMinimumRadiance, caveSkyAccess, setSkyAccessShare, skyAccessHere, skyAccessLight } from './skyAccessNodes'
 import { addCaveHeadlight } from './caveHeadlight'
 
@@ -49,8 +49,7 @@ const ICE_FLOOR_NIGHT = 1.05
 const ICE_FLOOR_SHARE = 1 / 3
 /** The colour of the light that comes through the ice, on the ice's own blue: a step towards turquoise at the same brightness (the owner, 28 December 2026). */
 export const ICE_TURQUOISE = [0.55, 1.08, 1] as const
-/** Base linear blue-ice ambient radiance scattered inside Glacial halls (shared by cave-rock and cave-finds, #1606). */
-export const ICE_HALL_BASE_RGB = [0.013, 0.022, 0.035] as const
+export { ICE_HALL_BASE_RGB }
 /** How that light falls: less in hollows, more where the ice bulges out, and most by far through the thin ice of icicles. */
 const ICE_HOLLOW = 0.75, ICE_BULGE = 1.15, ICE_ICICLE = 0.6
 /**
