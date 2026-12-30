@@ -43,6 +43,7 @@ import { applySharedPlainShowroom } from '../skins/sharedPlain'
 import { detailLevel, registerVehicleDetail } from '../skins/mergeStatic'
 import { REY_BOARD_Y, REY_BOARD_SUPPORTS, REY_BOARD_PAD_Z, REY_BOARD_PAD_X } from './boardContact'
 import type { ReyGroundContact } from './motion'
+import { LedgeCatch } from './ledge'
 import { ReyAttention } from './attention'
 import { reyDetailLevel } from './detail'
 import { EnergyHoverboard } from './hoverboard'
@@ -137,6 +138,8 @@ export class Rey extends Vehicle {
 
   private readonly collider: RAPIER.Collider
   private readonly ray = new RayCaster(2)
+  private readonly ledge: LedgeCatch
+  get climbing(): boolean { return this.ledge.active }
   parkedSupport?: readonly RAPIER.Collider[]
   onBoardingReset?: () => void
   onParkedShift?: (dx: number, dz: number) => void
@@ -284,6 +287,7 @@ export class Rey extends Vehicle {
 
   constructor(game: Game, terrain: Terrain, position: THREE.Vector3, heading = 0) {
     super(game, terrain, position, heading)
+    this.ledge = new LedgeCatch(game.world, terrain, this.ray)
 
     // Smooth capsule collider: radius 0.36 m, halfHeight 0.56 m -> bottom sits at -0.92 m (matches REY_REST_HEIGHT).
     this.collider = game.world.createCollider(
@@ -497,6 +501,7 @@ export class Rey extends Vehicle {
       this.waving = this.waveTimer > 0
     }
     if (kinematic || this.zorbed) {
+      this.ledge.reset()
       this.resetGrind()
       resetAirGyroState(this.boardArming)
       if (this.zorbed) {
@@ -578,6 +583,21 @@ export class Rey extends Vehicle {
     const wasGrounded = this.groundedNow
     this.groundedNow = this.boardActive ? supportCount > 0 : clearance <= 0.24 && v.y < 6.5
     this.wheelsGrounded = this.boardActive ? Math.min(2, supportCount) : this.groundedNow ? 2 : 0
+    // Jump again or pull back to let go. Preserve the on-foot camera
+    // heading and turn the body to the wall underneath it.
+    const cancel = this.boardActive || this.towTimer > 0 || this.rig.object.parent !== this.object ||
+      this.input.y < -.25 || this.tmpUp.y < .8 || jumpPressed || isLiquid
+    if (this.ledge.step(dt, this.body, p, v, fx, fz, g, m, cancel, this.groundedNow)) {
+      const f = this.ledge.forward
+      this.stabilizeUpright(dt, (fz * f.x - fx * f.z) * 9, 14)
+      this.writer.applyImpulse(this.ledge.impulse, true)
+      this.glideBlend = this.wasGlidingTimer = 0
+      this.wingsOpen = false
+      this.groundedNow = false
+      this.wheelsGrounded = 0
+      this.updateWaterWheelContract(Math.hypot(v.x, v.z))
+      return
+    }
     if (this.groundedNow && !wasGrounded) {
       this.landedThisStep = true
       this.landingImpact = Math.max(0, -v.y)
@@ -738,7 +758,10 @@ export class Rey extends Vehicle {
 
     if (jumpPressed && this.groundedNow && this.jumpCooldown <= 0) {
       this.tmpImpulse.y = m * Math.max(0, reyJumpSpeed.value - Math.max(0, v.y))
-      if (this.tmpImpulse.y > 0) this.jumps++
+      if (this.tmpImpulse.y > 0) {
+        this.jumps++
+        if (moveFwd >= 0 && this.towTimer <= 0) this.ledge.jump(this.body.translation())
+      }
       this.jumpCooldown = 0.28
       this.crouchPulse = 0.75
     }
@@ -1233,7 +1256,8 @@ export class Rey extends Vehicle {
     const look = curious ? this.attention.update(dt, this, activeVehicles, this.terrain.wrapSize ?? 0, this.resetMotion) : undefined
     if (look?.greet && this.isLocal && horizSpd < 2) this.greetings++
     const pose = {
-      look,
+      look: this.climbing ? undefined : look,
+      climb: this.climbing ? this.ledge : undefined,
       busy: this.zorbed || this.input.brakes || this.input.fire ||
         Math.max(Math.abs(this.input.x), Math.abs(this.input.y), Math.abs(this.input.z), Math.abs(this.input.w)) > .01,
       shield: this.shieldIntensity,
@@ -1268,6 +1292,7 @@ export class Rey extends Vehicle {
   }
 
   protected override onShiftBy(dx: number, dz: number): void {
+    if (this.climbing) { this.ledge.lip.x += dx; this.ledge.lip.z += dz }
     if (this.railGrinding) { this.grindPoint.x += dx; this.grindPoint.z += dz }
     if (this.towTimer > 0) {
       this.towCraftPos.x += dx
@@ -1277,6 +1302,7 @@ export class Rey extends Vehicle {
   }
 
   protected override onTeleportPose(_linvel: THREE.Vector3): void {
+    this.ledge.reset()
     this.resetGrind()
     this.grindBlend = 0
     resetAirGyroState(this.boardArming)
@@ -1287,6 +1313,7 @@ export class Rey extends Vehicle {
   override resetForWorld(): void {
     this.onBoardingReset?.()
     super.resetForWorld()
+    this.ledge.reset()
     this.resetGrind()
     this.grindBlend = 0
     resetAirGyroState(this.boardArming)
@@ -1321,6 +1348,7 @@ export class Rey extends Vehicle {
     this.onParkedShift = undefined
     this.detachShowroom?.()
     this.detachShowroom = undefined
+    this.ledge.reset()
     this.ray.dispose()
     this.detachDetail()
     this.hoverboard.dispose()

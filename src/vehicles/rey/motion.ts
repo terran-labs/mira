@@ -1,5 +1,5 @@
 
-import { Matrix4, Object3D, Quaternion, Vector3 } from 'three/webgpu'
+import { MathUtils, Matrix4, Object3D, Quaternion, Vector3 } from 'three/webgpu'
 import type { ReyPoseInput } from './ReyRig'
 import { REY_BOARD_Y, REY_BOARD_CAMBER } from './boardContact'
 import { ReyFootGait, type ReyGaitFoot, type ReyTerrainProbe } from './footGait'
@@ -104,6 +104,9 @@ export class ReyMotion {
   private descent = 0
   private launch = 0
   private readonly roll = new Quaternion()
+  private readonly edge = new Vector3()
+  private climbing = 0
+  private climbTime = 0
   /** How far the right arm has gone from its own pose into the wave, 0 to 1, and the wave's clock. */
   private waveWeight = 0
   private waveClock = 0
@@ -141,7 +144,10 @@ export class ReyMotion {
     const crouch = Number.isFinite(p.crouch) ? Math.max(0, Math.min(1, p.crouch)) : 0
     const board = Math.max(0, Math.min(1, Number.isFinite(p.boardBlend) ? p.boardBlend : 0))
     const blend = board * board * (3 - 2 * board)
-    const grounded = p.grounded && !p.swimming && (p.boardActive || verticalSpeed < 3)
+    this.climbTime = p.climb?.time ?? 0
+    const t = this.climbTime, ease = MathUtils.smoothstep
+    this.climbing = ease(t, 0, .14) * (1 - ease(t, 1.25, 1.63))
+    const grounded = (p.grounded || t > 1.29) && !p.swimming && (p.boardActive || verticalSpeed < 3)
     const onFoot = grounded && board < 0.98
     const root = p.root ?? rig.object
     root.updateWorldMatrix(true, false)
@@ -224,6 +230,18 @@ export class ReyMotion {
     const shoulderY = REY_SHOULDER_Y - idle * .018 + breath * .004
     rig.leftArm.shoulder.position.y = shoulderY + balance * .007
     rig.rightArm.shoulder.position.y = shoulderY - balance * .007
+    if (p.climb) {
+      const pull = ease(t, .32, .93)
+      const push = ease(t, .99, 1.37)
+      const tuck = pull * (1 - push)
+      const weight = this.climbing
+      this.edge.copy(p.climb.lip).sub(this.rootPosition).applyQuaternion(this.inverseRoot)
+      rig.pelvis.position.lerp(this.target.set(-.065 * tuck, -.04 - .45 * tuck, .045 - .14 * tuck), weight)
+      rig.pelvis.rotation.set(mix(rig.pelvis.rotation.x, -.20 * tuck, weight),
+        mix(rig.pelvis.rotation.y, .15 * tuck, weight), mix(rig.pelvis.rotation.z, .1 * tuck, weight))
+      rig.torso.rotation.set(mix(rig.torso.rotation.x, -.17 - .79 * tuck, weight),
+        mix(rig.torso.rotation.y, -.18 * tuck, weight), mix(rig.torso.rotation.z, -.08 * tuck, weight))
+    }
     this.inversePelvis.copy(rig.pelvis.quaternion).invert()
     if (onFoot && board === 0) {
       // Forecast a short segment of the measured climb while the planted foot eases into swing.
@@ -298,6 +316,11 @@ export class ReyMotion {
       rig.head.quaternion.slerp(this.aimRotation, p.towed ? 1 : glide)
     }
 
+    if (p.climb) {
+      const lift = .41 + .3 * ease(t, .27, .81) - .61 * ease(t, .93, 1.4)
+      rig.head.rotation.x = mix(rig.head.rotation.x, lift, this.climbing)
+      rig.head.rotation.y *= 1 - this.climbing
+    }
     this.pose.gaitPhase = phase
     this.pose.boardBlend = blend
     this.pose.bankRad = bankRad
@@ -398,6 +421,19 @@ export class ReyMotion {
       this.ankle.multiply(this.roll.setFromAxisAngle(this.right.set(1, 0, 0), pitch))
       this.sole.sub(this.target.set(0, 0, edge).applyQuaternion(this.ankle))
     }
+    if (this.climbing) {
+      // Brace the left boot first. Lift it clear before swinging over
+      // the edge and keep its print in place while the hips pass it.
+      const lead = side < 0
+      const t = this.climbTime
+      const up = lead ? MathUtils.smoothstep(t, .47, .91) : MathUtils.smoothstep(t, .77, 1.15)
+      const plant = lead ? MathUtils.smoothstep(t, .89, 1.18) : MathUtils.smoothstep(t, 1.08, 1.46)
+      const height = Math.max(-.87, this.edge.y + .11 * (1 - plant))
+      this.target.set(side * .17, mix(lead ? -.60 : -.86, height, up),
+        mix(lead ? -.12 : .085, this.edge.z - (lead ? .32 : .42), plant))
+      this.sole.lerp(this.target, this.climbing)
+      this.ankle.slerp(this.roll.setFromAxisAngle(this.right.set(1, 0, 0), -.42 * (1 - up)), this.climbing)
+    }
     this.target.set(0, SOLE_Y, SOLE_Z).applyQuaternion(this.ankle)
     this.target.copy(this.sole.sub(this.target)).sub(rig.pelvis.position).applyQuaternion(this.inversePelvis).sub(leg.hip.position)
 
@@ -410,7 +446,7 @@ export class ReyMotion {
     if (length > 1e-5) this.target.multiplyScalar(1 / length)
     else this.target.copy(DOWN)
     const reach = Math.max(Math.abs(thigh - shin) + 0.001, Math.min(thigh + shin - 0.001, length))
-    this.bend.set(side * board * 0.24, 0, -1)
+    this.bend.set(side * (board * .24 + this.climbing * .85), 0, -1)
     this.bend.addScaledVector(this.target, -this.bend.dot(this.target))
     if (this.bend.lengthSq() < 1e-5) this.bend.crossVectors(this.target, this.right.set(1, 0, 0))
     this.bend.normalize()

@@ -3,6 +3,8 @@ import { retire } from '../../core/retire'
 import { DEFAULT_SKIN, DEFAULT_TRIM } from '../../../shared/protocol'
 import { SIGNATURE_TINTS } from '../tints'
 import type { ReyDetail } from './detail'
+import { ContactIK } from './contactIK'
+import type { LedgeCatch } from './ledge'
 import { ReyDrape } from './drape'
 import { ReyMotion, type ReyMotionInput } from './motion'
 import { pickReyEnergyHex, REY_SHOULDER_Y } from './params'
@@ -10,6 +12,7 @@ import { buildSculpt } from './sculpt'
 
 export interface ReyPoseInput extends ReyMotionInput {
   /** Bearing in the rider frame, radians right and up from the eye line. */
+  readonly climb?: Pick<LedgeCatch, 'lip' | 'forward' | 'time'>
   readonly look?: { right: number; up: number }
   readonly busy?: boolean
   /** Cabin choreography supplies its own cloth envelope and tail lift. */
@@ -84,6 +87,13 @@ export class ReyRig {
     this.rightArm.shoulder, this.rightArm.elbow, this.rightArm.wrist]
 
   private readonly motion = new ReyMotion()
+  private readonly ik = new ContactIK()
+  private readonly contact = new T.Vector3()
+  private readonly pole = new T.Vector3()
+  private readonly upper = new T.Quaternion()
+  private readonly lower = new T.Quaternion()
+  private readonly frame = new T.Quaternion()
+  private readonly turnHand = new T.Quaternion()
   private readonly views: { sculpt: ReturnType<typeof buildSculpt>; drape?: ReyDrape }[]
   private level: ReyDetail = 0
   private lastPose?: ReyPoseInput
@@ -274,6 +284,35 @@ export class ReyRig {
     this.leftArm.elbow.rotation.z += .84 * check
   }
 
+  // Solve to the cuff, then orient the palm independently of the bend of
+  // the elbow. The offset from the cuff to the three pads is about 10 cm.
+  private plant(arm: ReyRig['leftArm'], weight: number) {
+    const { shoulder, elbow, wrist } = arm
+    this.upper.copy(shoulder.quaternion)
+    this.lower.copy(elbow.quaternion)
+    this.ik.solve(shoulder, elbow, this.contact, this.pole, -wrist.position.y)
+    elbow.getWorldQuaternion(this.frame).invert().multiply(this.turnHand)
+    wrist.quaternion.slerp(this.frame, weight)
+    shoulder.quaternion.slerp(this.upper, 1 - weight)
+    elbow.quaternion.slerp(this.lower, 1 - weight)
+  }
+
+  private palms({ lip, forward: f, time }: NonNullable<ReyPoseInput['climb']>) {
+    for (const side of [-1, 1]) {
+      const weight = T.MathUtils.smoothstep(time, 0, .14) *
+        (1 - T.MathUtils.smoothstep(time, .74 + side * .045, .94 + side * .045))
+      if (!weight) continue
+      this.contact.copy(lip).addScaledVector(f, .012)
+      this.contact.x -= .23 * f.z * side
+      this.contact.z += .23 * f.x * side
+      this.contact.y += .03
+      this.turnHand.setFromAxisAngle(this.pole.set(0, -1, 0), Math.atan2(f.x, -f.z))
+        .multiply(this.frame.setFromAxisAngle(this.pole.set(1, 0, 0), 1.51))
+      this.pole.set(.68 * side, -.76, .44)
+      this.plant(side < 0 ? this.leftArm : this.rightArm, weight)
+    }
+  }
+
   update(p: ReyPoseInput): void {
     this.lastPose = p
     this.motion.update(p, this)
@@ -286,6 +325,7 @@ export class ReyRig {
       .applyQuaternion(this.torso.quaternion).add(this.torso.position)
       .applyQuaternion(this.pelvis.quaternion).add(this.pelvis.position)
     this.expression(p.dt, p.steer, p)
+    if (p.climb) this.palms(p.climb)
     this.setCollarLight(p.shield ?? 0)
     sculpt.update(boardBlend, this.blink, this.gaze, 0, this.elevation)
     if (this.transferGather > 0 || this.transferTail !== 0 || this.transferLift > 0) {
