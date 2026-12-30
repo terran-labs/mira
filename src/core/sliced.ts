@@ -183,11 +183,17 @@ async function pumpQueuedLateJobs(): Promise<void> {
         ?? queuedLateJobs.find(entry => !entry.priority && (!entry.canRun || entry.canRun()))
       if (!next) return
       const budget = Number.isFinite(next.budgetMs) && next.budgetMs > 0 ? next.budgetMs : 2
-      const start = performance.now()
-      // Run pieces of one resident at a time within this frame's slice budget.
-      while (next.job.advanceOnce()) {
-        if (performance.now() - start >= budget) break
-      }
+      // Keep the first draw free. A nearby resident can use the turns
+      // between paints too. Waiting a whole slow frame after each short
+      // slice could leave it unfinished when the player reached it.
+      do {
+        const start = performance.now()
+        while (next.job.advanceOnce()) {
+          if (performance.now() - start >= budget) break
+        }
+        if (next.job.done || !next.priority) break
+        await nextTask()
+      } while (next.priority && !next.job.done && (!next.canRun || next.canRun()))
       if (next.job.done) pruneQueuedLateJobs()
     }
   } catch (error) {

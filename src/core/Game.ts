@@ -1325,8 +1325,6 @@ export class Game {
   private async askLateShaders(batch: CoveredPipelines, turn: () => Promise<void>, far: Iterable<THREE.Object3D> = []): Promise<void> {
     // A vehicle that came near under the cover is seen after all, and so is gear somebody took up.
     this.leaveHeldBack(batch, this.lateByName())
-    batch.onAnswer = () => this.lateList.pump()
-    this.lateList.cover(() => batch.waitedFor)
     for (const ring of lodRings) ring.askEarly(this.scene)
     for (const system of this.systems) system.queueLateShaders?.((meshes, ready, reach, resident) => {
       if (reach) for (const mesh of meshes) {
@@ -1335,11 +1333,21 @@ export class Game {
       }
       return this.warmHiddenMeshes(meshes, ready)
     })
-    // Use spare covered turns for wildlife graphs first. The pipeline
-    // requests themselves wait for the reveal.
-    const pending = [...this.distantMeshes.keys()]
-    pending.sort((a, b) => Number(!!this.reaches.get(b)?.resident) - Number(!!this.reaches.get(a)?.resident))
-    for (const mesh of pending) {
+    // Discover resident graphs before starting speculative requests. If
+    // the cover lifts mid-discovery, leave the lanes free for the approach.
+    const residents: THREE.Mesh[] = [], others: THREE.Mesh[] = []
+    for (const mesh of this.distantMeshes.keys()) {
+      if (this.reaches.get(mesh)?.resident) residents.push(mesh)
+      else others.push(mesh)
+    }
+    let staging = residents.length > 0
+    batch.onAnswer = () => this.lateList.pump()
+    this.lateList.cover(() => staging ? 0 : batch.waitedFor)
+    for (const mesh of [...residents, ...others]) {
+      if (staging && !this.reaches.get(mesh)?.resident) {
+        staging = false
+        this.lateList.pump()
+      }
       if (!this.distantMeshes.has(mesh)) continue // Asked for with one before it: no turn is spent on it.
       if (!batch.answered) await turn()
       if (batch.answered) return
@@ -1366,6 +1374,10 @@ export class Game {
         for (const o of leftOut) o.visible = true
         this.postChain?.setCovered?.(false)
       }
+    }
+    if (staging) {
+      staging = false
+      this.lateList.pump()
     }
   }
 
