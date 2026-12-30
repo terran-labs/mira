@@ -4001,7 +4001,18 @@ export class PostChain {
       ? this.glass.build(out, color, renderer, toneMap, velocity, temporalNode, scenePass, disposables, flatMode) : undefined
     // Debug views: the denoised occlusion or contact shadow buffers, white is unoccluded.
     const aoDebugTex: N = aoFilterNode ? aoFilterNode.getTextureNode() : (giFilteredRef && aoOn ? giFilteredRef : (aoNode ? aoNode.getTextureNode() : null))
-    if (debug === 1 && aoDebugTex) out = vec4(vec3(aoFilterNode || (!giFilteredRef && aoNode) ? aoDebugTex.sample(uv()).r : aoDebugTex.sample(uv()).a), 1)
+    if (debug === 1 && aoDebugTex) {
+      out = vec4(vec3(aoFilterNode || (!giFilteredRef && aoNode) ? aoDebugTex.sample(uv()).r : aoDebugTex.sample(uv()).a), 1)
+      if (aoNode) {
+        // debug === 1 drops scenePass from the graph, so ensure aoNode (which aoFilterNode/giFilteredRef
+        // read via raw texture()) still builds and executes before they sample it.
+        const origOutSetup = out.setup.bind(out)
+        out.setup = (builder: N) => {
+          aoNode.build(builder)
+          return origOutSetup(builder)
+        }
+      }
+    }
     // 4 to 9 are the contact march's own diagnostics (ContactShadowNode CONTACT_DEBUG), seen the same way.
     if ((debug === 2 || debug >= 4) && contactTex) out = vec4(vec3(contactTex), 1)
     if (debug === 3 && raysRef && maskRef && sunSeenRef) out = vec4(raysRef.sample(uv()).r, maskRef.sample(uv()).a, sunSeenRef.sample(vec2(SUN_PROBE_SEEN_U, 0.5)).r, 1)

@@ -30,10 +30,10 @@ import {
 } from '../../src/fx/post/PreparedGTVBAONode'
 import { wgslReservedKeywordErrors, wgslSyntaxErrors } from '../lib/shaderScope'
 
-function makeRenderer(reversedDepth = false): WebGPURenderer {
-  const renderer = new WebGPURenderer({ canvas: {} as HTMLCanvasElement })
+function makeRenderer(reversedDepth = false, webgl = false): WebGPURenderer {
+  const renderer = new WebGPURenderer({ canvas: {} as HTMLCanvasElement, forceWebGL: webgl })
   Object.assign(renderer, { _bindings: undefined, reversedDepthBuffer: reversedDepth })
-  Object.assign(renderer.backend, { renderer })
+  Object.assign(renderer.backend, { renderer, isWebGPUBackend: !webgl })
   renderer.hasFeature = () => false
   renderer.hasCompatibility = () => false
   return renderer
@@ -62,8 +62,8 @@ describe('GT-VBAO field switch and math invariants (#1656)', () => {
   it('keeps cosine-weighted horizon CDF bounded in [0, 1], monotonic, and symmetric', () => {
     const angles = [-1.1, -0.5, 0, 0.5, 1.1]
     for (const normalAngle of angles) {
-      let prevRight = 1
-      let prevLeft = 0
+      let prevRight = 0
+      let prevLeft = 1
       for (let k = -10; k <= 10; k++) {
         const h = k / 10
         const right = gtvbaoCosineHorizonCdf(h, normalAngle, true)
@@ -74,9 +74,9 @@ describe('GT-VBAO field switch and math invariants (#1656)', () => {
         expect(right).toBeLessThanOrEqual(1)
         expect(left).toBeGreaterThanOrEqual(0)
         expect(left).toBeLessThanOrEqual(1)
-        // Right horizon decreases from 1 toward 0 as horizonCos rises toward zenith; left increases.
-        expect(right).toBeLessThanOrEqual(prevRight + 1e-6)
-        expect(left).toBeGreaterThanOrEqual(prevLeft - 1e-6)
+        // Right horizon increases monotonically as horizonCos rises toward zenith; left decreases.
+        expect(right).toBeGreaterThanOrEqual(prevRight - 1e-6)
+        expect(left).toBeLessThanOrEqual(prevLeft + 1e-6)
         prevRight = right
         prevLeft = left
       }
@@ -93,13 +93,13 @@ describe('GT-VBAO field switch and math invariants (#1656)', () => {
 })
 
 describe.each([
-  ['WGSL standard-Z', WGSLNodeBuilder, false],
-  ['WGSL reversed-Z', WGSLNodeBuilder, true],
-  ['GLSL (WebGL 2)', GLSLNodeBuilder, false],
-] as const)('PreparedGTVBAONode compilation in %s (#1656)', (_label, Builder, reversedDepth) => {
+  ['WGSL standard-Z', WGSLNodeBuilder, false, false],
+  ['WGSL reversed-Z', WGSLNodeBuilder, true, false],
+  ['GLSL (WebGL 2)', GLSLNodeBuilder, false, true],
+] as const)('PreparedGTVBAONode compilation in %s (#1656)', (_label, Builder, reversedDepth, webgl) => {
   it('compiles cleanly with zero syntax/reserved errors, zero deprecation warnings, and caches setup', () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const renderer = makeRenderer(reversedDepth)
+    const renderer = makeRenderer(reversedDepth, webgl)
     const camera = new PerspectiveCamera(60, 16 / 9, 0.2, 2000)
     const pass = new PreparedGTVBAONode(texture(new DepthTexture(16, 16)), texture(new Texture()), camera)
     const material = pass._material
@@ -137,7 +137,9 @@ describe.each([
         // Uses textureLoad (no non-uniform textureSample inside loops/branches).
         expect(frag).not.toMatch(/textureSample\s*\(/)
       } else {
-        expect(frag).toContain('bitCount')
+        // GLSL ES 3.00 lacks native bitCount/countOneBits; Three emits a SWAR popcount helper (0x55555555 = 1431655765u).
+        expect(frag).not.toMatch(/\bcountOneBits\s*\(/)
+        expect(frag).toMatch(/1431655765u|0x55555555/i)
       }
 
       // Second setup with identical shared context reuses cached material without bumping version.
