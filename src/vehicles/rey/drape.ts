@@ -928,24 +928,21 @@ export class ReyDrape {
           }
         }
 
-        // 4. Live elbow & full tail capsule clearance (reserve room for deep linen pleats & chord cuts).
+        // 4. Live elbow & full tail capsule clearance (exact radial / rear-hemisphere projection).
         if (!seat && this.hasElbows) {
           for (let e = 0; e < 2; e++) {
             const elbow = e === 0 ? this.leftElbowTorso : this.rightElbowTorso
             const dx = x - elbow.x, dy = y - elbow.y, dz = z - elbow.z
-            const rad = 0.118
+            const rad = 0.105
             const d2 = dx * dx + dy * dy + dz * dz
             if (d2 < rad * rad) {
-              if (d2 > 1e-6) {
-                const d = Math.sqrt(d2)
-                const push = rad - d
-                const nx = dx / d, ny = dy / d, nz = Math.max(dz / d, 0.55)
-                const nl = Math.hypot(nx, ny, nz)
-                x += (nx / nl) * push
-                y += (ny / nl) * push
-                z += (nz / nl) * push
+              if (d2 > 1e-8) {
+                const s = rad / Math.sqrt(d2)
+                x = elbow.x + dx * s
+                y = elbow.y + dy * s
+                z = elbow.z + dz * s
               } else {
-                z += rad
+                z = elbow.z + rad
               }
             }
           }
@@ -959,21 +956,17 @@ export class ReyDrape {
             const cx = a.x + abx * proj, cy = a.y + aby * proj, cz = a.z + abz * proj
             const dx = x - cx, dy = y - cy, dz = z - cz
             const frac = (s + proj) / LINKS
-            const rad = 0.065 * Math.pow(1 - frac, 1.18) + 0.088
+            const rad = 0.065 * Math.pow(1 - frac, 1.18) + 0.072
             const d2 = dx * dx + dy * dy + dz * dz
             if (d2 < rad * rad) {
-              if (d2 > 1e-6) {
-                const d = Math.sqrt(d2)
-                const push = rad - d
-                const nx = dx / d
-                const ny = Math.max(dy / d, 0.25)
-                const nz = Math.max(dz / d, 0.65)
-                const nl = Math.hypot(nx, ny, nz)
-                x += (nx / nl) * push
-                y += (ny / nl) * push
-                z += (nz / nl) * push
+              if (dz >= 0 && d2 > 1e-8) {
+                const scale = rad / Math.sqrt(d2)
+                x = cx + dx * scale
+                y = cy + dy * scale
+                z = cz + dz * scale
               } else {
-                z += rad
+                const rem = rad * rad - dx * dx - dy * dy
+                z = cz + (rem > 0 ? Math.sqrt(rem) : rad)
               }
             }
           }
@@ -1166,16 +1159,13 @@ export class ReyDrape {
           for (let e = 0; e < 2; e++) {
             const elbow = e === 0 ? this.leftElbowTorso : this.rightElbowTorso
             const dx = sx - elbow.x, dy = sy - elbow.y, dz = sz - elbow.z
-            const rad = 0.082
+            const rad = 0.072
             const d2 = dx * dx + dy * dy + dz * dz
-            if (d2 < rad * rad && d2 > 1e-6) {
-              const d = Math.sqrt(d2)
-              const push = rad - d
-              const nz = Math.max(dz / d, 0.55)
-              const nl = Math.hypot(dx / d, dy / d, nz)
-              sx += (dx / d / nl) * push
-              sy += (dy / d / nl) * push
-              sz += (nz / nl) * push
+            if (d2 < rad * rad && d2 > 1e-8) {
+              const s = rad / Math.sqrt(d2)
+              sx = elbow.x + dx * s
+              sy = elbow.y + dy * s
+              sz = elbow.z + dz * s
             }
           }
         }
@@ -1211,24 +1201,21 @@ export class ReyDrape {
           this.write(index, this.torsoMatrix, v.x, v.y, v.z)
         } else {
           if (!seat && gather < 0.2) {
-            // Post-pleat clearance guarantees deep inward linen folds & triangle chords never touch elbows or tail.
+            // Post-pleat exact clearance guarantees deep inward folds & triangle chords never touch elbows or tail.
             if (this.hasElbows) {
               for (let e = 0; e < 2; e++) {
                 const elbow = e === 0 ? this.leftElbowTorso : this.rightElbowTorso
                 const dx = x - elbow.x, dy = y - elbow.y, dz = z - elbow.z
-                const rad = 0.088
+                const rad = 0.072
                 const d2 = dx * dx + dy * dy + dz * dz
                 if (d2 < rad * rad) {
-                  if (d2 > 1e-6) {
-                    const d = Math.sqrt(d2)
-                    const push = rad - d
-                    const nz = Math.max(dz / d, 0.55)
-                    const nl = Math.hypot(dx / d, dy / d, nz)
-                    x += (dx / d / nl) * push
-                    y += (dy / d / nl) * push
-                    z += (nz / nl) * push
+                  if (d2 > 1e-8) {
+                    const s = rad / Math.sqrt(d2)
+                    x = elbow.x + dx * s
+                    y = elbow.y + dy * s
+                    z = elbow.z + dz * s
                   } else {
-                    z += rad
+                    z = elbow.z + rad
                   }
                 }
               }
@@ -1241,20 +1228,17 @@ export class ReyDrape {
               const cx = a.x + abx * proj, cy = a.y + aby * proj, cz = a.z + abz * proj
               const dx = x - cx, dy = y - cy, dz = z - cz
               const frac = (s + proj) / LINKS
-              const rad = 0.065 * Math.pow(1 - frac, 1.18) + 0.056
+              const rad = 0.065 * Math.pow(1 - frac, 1.18) + 0.042
               const d2 = dx * dx + dy * dy + dz * dz
               if (d2 < rad * rad) {
-                if (d2 > 1e-6) {
-                  const d = Math.sqrt(d2)
-                  const push = rad - d
-                  const ny = Math.max(dy / d, 0.25)
-                  const nz = Math.max(dz / d, 0.62)
-                  const nl = Math.hypot(dx / d, ny, nz)
-                  x += (dx / d / nl) * push
-                  y += (ny / nl) * push
-                  z += (nz / nl) * push
+                if (dz >= 0 && d2 > 1e-8) {
+                  const scale = rad / Math.sqrt(d2)
+                  x = cx + dx * scale
+                  y = cy + dy * scale
+                  z = cz + dz * scale
                 } else {
-                  z += rad
+                  const rem = rad * rad - dx * dx - dy * dy
+                  z = cz + (rem > 0 ? Math.sqrt(rem) : rad)
                 }
               }
             }
