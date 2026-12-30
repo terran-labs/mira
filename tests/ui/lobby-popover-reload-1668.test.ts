@@ -82,6 +82,10 @@ describe('#1668 eliminate compressed Enter World popover and broken reload from 
     const d = makeBrowser(planetLink)
     d.address.arriveInLobby()
     expect(d.location.href).toBe(planetLink)
+
+    const diagCreated = makeBrowser(`${REPRO_URL}&gfx=2&diag=1`)
+    diagCreated.address.clearStalePublicRoom()
+    expect(diagCreated.location.href).toBe('https://beta.mira.cc/?gfx=2&diag=1')
   })
 
   it('treats the exact #1668 reload URL as public and opens BiomeBanner for Tropic with zero errors', () => {

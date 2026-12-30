@@ -434,7 +434,7 @@ export class BiomeBanner {
     this.destination = destination
     this.element.classList.add('is-destination')
     this.resetDirectory()
-    this.recipe = cleanRecipeId(destination.recipe)
+    this.recipe = cleanRecipeId(destination.recipe) ?? undefined
     this.opener = destination.opener
     this.populateBiome(destination.recipe, destination.name)
     this.meet.hidden = true

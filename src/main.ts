@@ -26,7 +26,7 @@ import { lobbyTwinsEnabled } from './core/twinPreview'
 import { privateTwinURL } from './ui/galaxy/privateTwinInvite'
 import { createNewWorldForMe } from './ui/galaxy/newWorldForMe'
 import { PublicPreviews, canonicalNameSeed, joinRoom, proposesNamedAlpine, publicRoomFor } from './core/publicWorlds'
-import { type PublicPlanetSeeds, createdPublicRoom, exactPublicRoom, publicRoomAddress } from '../shared/publicRooms'
+import { type PublicPlanetSeeds, createdPublicRoom, exactPublicBase, exactPublicRoom, publicRoomAddress } from '../shared/publicRooms'
 import { createPublicWorld, publicWorldClaim, resolvePublicWorldLink } from './net/publicWorlds'
 import { twinWorldCode } from './ui/galaxy/twinActions'
 import { ParallelUniverses, gameOnScreen, holdVeil, moveVeilLine, nextPlanetLine } from './ui/parallelUniverse'
@@ -305,6 +305,9 @@ async function main(): Promise<void> {
   // Record an invite/room-link arrival before LobbyAddress cleans ?room=lobby from the bar (#252).
   if (!reloaded) recordRoomEntry(location.search)
   const lobbyAddress = new LobbyAddress(location, history)
+  if (!straightIn && !localView && !query.has('forge') && exactPublicBase(roomFromQuery(query)) !== null) {
+    lobbyAddress.clearStalePublicRoom()
+  }
   // Launch analytics (src/net/analytics.ts): crashes and physics download health, bounded per
   // page, posted to our own server only.
   installCrashReporting()

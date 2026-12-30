@@ -74,6 +74,18 @@ export class LobbyAddress {
   }
 
   /**
+   * Remove stale created/exact public room parameters immediately when a reload or refresh lands
+   * in the lobby, while keeping unrelated diagnostic switches intact until full lobby settle (#1668).
+   */
+  clearStalePublicRoom(): void {
+    const room = this.retained.searchParams.get('room')
+    if (room === null || exactPublicBase(room) === null) return
+    this.retained.searchParams.delete('room')
+    for (const key of ROOM_HELD) this.retained.searchParams.delete(key)
+    this.replace(this.retained)
+  }
+
+  /**
    * The lobby this page opened on: a private or planet invite stays in the bar until it has been
    * used (#984). Created or exact public room parameters (`public-<biome>#...`) never stay in the
    * lobby bar after a reload or refresh (#1668).

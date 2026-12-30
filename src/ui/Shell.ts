@@ -562,7 +562,7 @@ export class Shell implements System {
     this.biomeEntryPending?.abort()
     this.biomeEntryPending = undefined
     this.selectedBiome = undefined
-    this.galaxy?.selectBiome(cleanRecipeId(destination.recipe))
+    this.galaxy?.selectBiome(cleanRecipeId(destination.recipe) ?? undefined)
     this.biomeBanner.showDestination(destination)
     this.trackBiomeSelection()
     this.refreshOpenBiomeBanner?.()
