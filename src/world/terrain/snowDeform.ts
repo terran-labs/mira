@@ -310,9 +310,9 @@ export interface SnowDeformFragmentResult {
  * textures and ZERO samplers.
  */
 export function snowDeformFragmentNode(
-  worldPos: N,
-  snowCover: N,
-  normalY: N,
+  worldPos: THREE.Node<'vec3'>,
+  snowCover: THREE.Node<'float'>,
+  normalY: THREE.Node<'float'>,
   worldFoot: N,
   sunDir: N,
 ): SnowDeformFragmentResult {
