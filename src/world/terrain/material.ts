@@ -32,6 +32,7 @@ import {
 import type { GroundReading } from './clipmapField'
 import { acrossWind, sastrugi, snowSunGlint } from './sastrugi'
 import { setSnowIndentWorldSize, snowIndentSlopeNode } from './snowIndents'
+import { snowDeformCompiled, snowDeformFragmentNode, type SnowDeformFragmentResult } from './snowDeform'
 import { applyFireHistory } from './fireHistoryShading'
 import { exposedGlass, openGlassLighting, volcanicRifts } from './volcanicRifts'
 import { PAD_SURFACE_RADIUS, ROAD_WIDTH } from './roadConstants'
@@ -2974,6 +2975,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   let curDrift: GroundNode | null = null
   let curSnowGlint: GroundNode | null = null
   let curSnowIndent: GroundNode | null = null
+  let curSnowDeform: SnowDeformFragmentResult | null = null
 
   let glacialSlope: GroundNode = terrainSlope
   /**
@@ -3018,6 +3020,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const glacial = curGlacial
     const drift = curDrift
     const snowIndent = curSnowIndent
+    const snowDeform = curSnowDeform
     const ascentStone = curAscentGranite
     const pbrAlpine = curPbrAlpine
     const sierra = biomeSierra
@@ -3382,6 +3385,25 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       }
       if (drift) out.mulAssign(float(1).add(drift.y.mul(drift.z)))
       if (snowIndent) out.assign(mix(out, out.mul(vec3(0.86, 0.91, 0.98)), snowIndent.z.mul(0.14)))
+      if (snowDeform) {
+        // Toroidal snow deformation shading (#1576): compressed-track darkening, directional rut
+        // self-shadow with cool glacier-blue trough bounce, depth-dependent blue back-scatter
+        // subsurface tint (attenuated by compression), and grazing pristine-snow crystal sheen.
+        const viewDir = cameraPosition.sub(p).normalize().toVar()
+        const comp = snowDeform.compression
+        const pristine = float(1).sub(comp.mul(0.65)).clamp(0, 1)
+        const shadowTint = mix(vec3(0.62, 0.78, 1.03), vec3(1, 1, 1), snowDeform.selfShadow)
+        out.mulAssign(shadowTint)
+        const troughDark = max(comp.mul(0.30), snowDeform.depth.mul(0.36))
+        out.assign(mix(out, out.mul(vec3(0.68, 0.79, 0.95)), troughDark))
+        const backDot = dot(sunDir.negate(), viewDir).clamp(0, 1)
+        const backScatter = pow(backDot, float(2.2)).mul(sunDaylight).mul(pristine)
+        const bermGlow = float(0.22).add(snowDeform.berm.mul(0.78)).add(snowDeform.depth.mul(0.35))
+        out.assign(mix(out, out.mul(vec3(0.74, 0.91, 1.12)), backScatter.mul(bermGlow).mul(0.24).clamp(0, 0.35)))
+        const graze = pow(float(1).sub(dot(surfaceNormal, viewDir).clamp(0, 1)), float(3.0))
+        const glintBoost = graze.mul(sunDaylight).mul(pristine).mul(0.10)
+        out.addAssign(vec3(0.88, 0.95, 1.06).mul(glintBoost).mul(drift ? drift.z : float(0)))
+      }
       if (!biomeLava) {
         shadeRiverBed(p, out, {
           distance: camDist, normal: surfaceNormal, sun: sunDir, daylight: sunDaylight,
@@ -3608,6 +3630,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     // A lit ice facet is glossier, so the sun's highlight on it turns with the view (#756).
     const drift = curDrift
     const snowIndent = curSnowIndent
+    const snowDeform = curSnowDeform
     const withGlacial = (r: GroundNode) => {
       const ground = glacial
         ? mix(mix(mix(r, glacial.rockRoughness, glacial.rockCoverage), float(glacial.snowRoughness), glacial.held),
@@ -3615,7 +3638,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         : r
       const crust = drift ? mix(ground, drift.w, drift.z) : ground
       const packed = snowIndent ? mix(crust, float(0.52), snowIndent.z.mul(0.25)) : crust
-      return glacial ? mix(packed, float(0.2), glacial.facet) : packed
+      const deformed = snowDeform
+        ? mix(mix(packed, float(0.56), snowDeform.compression.mul(0.55)), float(0.20), snowDeform.crust.mul(0.78))
+        : packed
+      return glacial ? mix(deformed, float(0.2), glacial.facet) : deformed
     }
     const withIce = (r: GroundNode) => biomeAscent
       ? mix(r, float(0.34), base.ascentIce.mul(curSnow).mul(float(1).sub(paved)))
@@ -3781,6 +3807,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const glacial = curGlacial
     const drift = curDrift
     const snowIndent = curSnowIndent
+    const snowDeform = curSnowDeform
     const ascentStone = curAscentGranite
     const pbrAlpine = curPbrAlpine
     return Fn(() => {
@@ -3974,6 +4001,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     if (snowIndent) {
       const indentTilt = vec3(snowIndent.x, 0, snowIndent.y)
       out.assign(out.sub(cameraViewMatrix.mul(vec4(indentTilt, 0)).xyz).normalize())
+    }
+    if (snowDeform) {
+      const deformTilt = vec3(snowDeform.slopeX, 0, snowDeform.slopeZ)
+      out.assign(out.sub(cameraViewMatrix.mul(vec4(deformTilt, 0)).xyz).normalize())
     }
     if (!richSurface || !withGlint) return vec3(out)
     const glint = (glacial ? curSpark.mul(float(1).sub(glacial.ice)) : curSpark).toVar()
@@ -4269,8 +4300,19 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       // Skip 8-slot unrolled snow-indent storage shader on lean mobile tiers (Minimal..High)
       // to avoid ~17 KB / +50 branch WGSL bloat that regresses mobile cold-load compile time (#1286).
       curSnowIndent = cover && !leanMobile ? snowIndentSlopeNode(p, cover, surfaceNormal.y, camDist, worldFoot, uWorldSize) : null
-      ;(material as unknown as { headlightBaseNormal?: GroundNode }).headlightBaseNormal = curSnowIndent
-        ? baseHeadlightNormal.sub(cameraViewMatrix.mul(vec4(curSnowIndent.x, 0, curSnowIndent.y, 0)).xyz).normalize()
+      // Field-switched 512x512 toroidal snow deformation (#1576): compiled only when ?snowDeform=1
+      // on non-lean Glacial and Alpine tiers (zero samplers via textureLoad, 0 B when off).
+      curSnowDeform = snowDeformCompiled() && !leanMobile && (biomeGlacial || biomeAlpine) && cover
+        ? snowDeformFragmentNode(p, cover, surfaceNormal.y, worldFoot, sunDir)
+        : null
+      const headTiltX = curSnowIndent && curSnowDeform
+        ? curSnowIndent.x.add(curSnowDeform.slopeX)
+        : curSnowDeform ? curSnowDeform.slopeX : curSnowIndent?.x
+      const headTiltZ = curSnowIndent && curSnowDeform
+        ? curSnowIndent.y.add(curSnowDeform.slopeZ)
+        : curSnowDeform ? curSnowDeform.slopeZ : curSnowIndent?.y
+      ;(material as unknown as { headlightBaseNormal?: GroundNode }).headlightBaseNormal = headTiltX && headTiltZ
+        ? baseHeadlightNormal.sub(cameraViewMatrix.mul(vec4(headTiltX, 0, headTiltZ, 0)).xyz).normalize()
         : baseHeadlightNormal
       curSnowShadowAmt = curSnowNode ? makeSnowShadowAmt(curSnowNode, curRoadPad.paved) : float(0)
       if (includeBasalt) {

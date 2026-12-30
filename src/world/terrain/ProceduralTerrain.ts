@@ -106,13 +106,14 @@ import { waterRiverMaxSpeed, waterSeaFrozen } from '../water/params'
 import { type TerrainData, generateTerrain } from './generate'
 import { type GlacialFieldPhases, LOOK_GLACIAL, glacialFieldPhases, sampleGlacialField } from './glacialFields'
 import { type SliceStep, drain, LateJob, runSliced } from '../../core/sliced'
-import type { TerrainSettings } from './settings'
+import { LOOK_ALPINE, type TerrainSettings } from './settings'
 import { type TerrainResult, requestTerrain } from './terrainWorkerClient'
 import { WorkerCaves } from './caves/caveWorkerClient'
 import { type BootGround, terrainKey } from './bootTerrain'
 import { archOnPlanet, type ArchSeat, archSeatKey } from '../arch/archGround'
 import { archSeaNow, groundKey, handWork, NO_HAND_WORK } from './handWork'
 import { type TerrainMaterial, createTerrainMaterial, inlandWaterFor, terrainBlendWidth } from './material'
+import { SnowDeformSystem } from './snowDeform'
 import { attachTerrainPbrRenderer } from './pbrTerrainPacks'
 import { LOD_FAR, LOD_NEAR, type TerrainMeshes, type TriangleStats, createTerrainMeshes } from './mesh'
 import { rimRoadRadius } from './roads'
@@ -314,7 +315,8 @@ export class ProceduralTerrain implements Terrain {
     const field = new ClipmapField()
     this.groundReader.follow(field)
     field.setInsetHoles(true)
-    const look = createTerrainMaterial(field.nodes(), this.look.roadField)
+    const snowBiome = this.data.settings.look === LOOK_GLACIAL || this.data.settings.look === LOOK_ALPINE
+    const look = createTerrainMaterial(field.nodes(snowBiome), this.look.roadField)
     this.clip = { field, look }
     look.setSummit(this.summitHeight())
     look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
@@ -749,6 +751,11 @@ export class ProceduralTerrain implements Terrain {
   private badlandsFlora!: BadlandsFlora
   /** Keep each vehicle's wheel and hull footprint for foliage contact. */
   private readonly partVehicles: SeamVehicle[] = []
+  /** Snapshot of the live ?snowDeform=1 toroidal buffer state for diagnostics & captures (#1576). */
+  snowDeformStats() { return this.snowDeform.stats() }
+
+  /** Field-switched (?snowDeform=1) 512x512 toroidal snow-rut deformation buffer (#1576). */
+  private readonly snowDeform = new SnowDeformSystem()
   /** Reusable multi-tier procedural biome flora system (active on Desert, #802). */
   biomeFlora!: BiomeFloraSystem
   /** Fractured dark basaltic float rocks and crater boulder fields on Mars (#486). */
@@ -1045,6 +1052,22 @@ export class ProceduralTerrain implements Terrain {
         if (this.data.settings.look === 0 && !game.isPreEntry?.() && !isCoveredIdle()) {
           startFireFloraLoad()
           this.fireFlora?.update(dt, game.camera, seaLevel())
+        }
+        if (!isCoveredIdle()) {
+          this.snowDeform.update(
+            game.renderer,
+            dt,
+            game.camera.position.x,
+            game.camera.position.z,
+            this.data.settings.look,
+            this.partVehicles,
+            sampleHeight,
+            (x, z) => {
+              if (this.isSeaIceAt(x, z)) return false
+              const kind = this.surfaceAt(x, z)
+              return kind === 'snow' || kind === 'ice'
+            },
+          )
         }
       },
     }, 'Terrain and collider')
@@ -1602,6 +1625,7 @@ export class ProceduralTerrain implements Terrain {
       // The ground cover follows the camera: carry it too rather than replant it, and move the
       // ground's shading patterns back by the tile so none of them changes (#784).
       this.cover.shiftTile(dx, dz)
+      this.snowDeform.shiftTile(dx, dz)
       if (carrySeamShift(dx, dz, size)) longFrames.event('terrain.seam.shadeReset')
     }
     const px = p.x + dx
@@ -2561,6 +2585,10 @@ export class ProceduralTerrain implements Terrain {
     this.version++
     // After the version moves on, or the leads would be planned again at the next step.
     parked?.publishIce?.()
+    if (!reshaping) {
+      if (this.data.settings.look === LOOK_GLACIAL || this.data.settings.look === LOOK_ALPINE) this.snowDeform.clear()
+      else this.snowDeform.releaseTargets()
+    }
     this.syncIce()
     console.info(`terrain regenerated: seed ${this.seed}, ${this.lastGenerateMs.toFixed(0)} ms${ready ? ' off the main thread' : ''}`)
     // Its listeners are told, with the ground it replaced (regeneratedByReshape, groundRiseAt).
@@ -4634,6 +4662,7 @@ export class ProceduralTerrain implements Terrain {
     remove(this.glacialFlora)
     remove(this.marsPebbles)
     remove(this.cover)
+    this.snowDeform.dispose()
     this.listeners.clear()
     this.builders.clear()
     this.pictures.clear()

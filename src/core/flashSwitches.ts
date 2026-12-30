@@ -94,6 +94,8 @@ export interface FlashSwitches {
   airVolume0: boolean
   /** ?pbrRocks=0: procedural terrain and boulder rock shaders instead of KTX2 PBR packs (#762). */
   pbrRocks0: boolean
+  /** ?snowDeform=1: 512x512 toroidal snow-rut deformation buffer and snow shading probe on Desktop High/Ultra Glacial and Alpine (#1576). */
+  snowDeform1: boolean
   /** ?arch=1 (#993): the world arch stands from the start, in a room of this visit's own (world/arch/archLink.ts). */
   arch: boolean
   /** ?waterLean=0: revert water sun glitter, grazing reflection tilt, and aged foam streaks to pre-LEAN shading (#1431). */
@@ -175,6 +177,7 @@ export function readFlashSwitches(search: string): FlashSwitches {
     shadowEvery2: on(q, 'shadowUpdate', '2'),
     airVolume0: on(q, 'airVolume', '0'),
     pbrRocks0: on(q, 'pbrRocks', '0'),
+    snowDeform1: on(q, 'snowDeform', '1'),
     arch: on(q, 'arch'),
     waterLean0: on(q, 'waterLean', '0'),
     tapPipes: on(q, 'tapPipes') ? 1 : on(q, 'tapPipes', '0') ? 0 : null,
@@ -242,6 +245,7 @@ export function flashSwitchNames(s: FlashSwitches): string[] {
   if (s.shadowEvery2) out.push('shadowUpdate=2')
   if (s.airVolume0) out.push('airVolume=0')
   if (s.pbrRocks0) out.push('pbrRocks=0')
+  if (s.snowDeform1) out.push('snowDeform=1')
   if (s.arch) out.push('arch=1')
   if (s.waterLean0) out.push('waterLean=0')
   if (s.tapPipes !== null) out.push('tapPipes=' + s.tapPipes)
