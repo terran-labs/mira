@@ -221,3 +221,20 @@ it('leaves out an entire home over a steep interior vertex', () => {
   expect(occupied(3)).toBe(true)
   expect(occupied(3.1)).toBe(false)
 })
+
+it('carries the downhill end of a house entrance into the sand', () => {
+  const town = {x:0, y:0, z:0, yaw:0}
+  const heightAt = (_x: number, z: number) => (94-z)*0.2
+  const plots = surveyPlots(town,{heightAt,data:{cell:4,size:2048}})
+  const home = plots.find(l => l.row===1 && l.index===3)!
+  const built = buildTown(heightAt,[home],'middle')
+  const deck = built.meshes.deck.positions
+  // The entrance faces the avenue. At the downhill end even the
+  // outermost corner must have a wall extending into the slope.
+  let bottom = Infinity
+  for (let i=0;i<deck.length;i+=3) {
+    if (deck[i]>10 && deck[i]<11 && deck[i+2]>99 && deck[i+2]<100)
+      bottom = Math.min(bottom,deck[i+1]-heightAt(deck[i],deck[i+2]))
+  }
+  expect(bottom).toBeLessThanOrEqual(0)
+})

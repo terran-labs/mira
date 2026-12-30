@@ -10,7 +10,7 @@ import {
   attachSpaceBaseCollider, buildGlassBuffer, mergedSolidBufferSteps, removeSpaceBaseCollider, translateSpaceBaseCollider,
 } from '../meshBuilder'
 import { gardenMaterial, startGardenPaint } from './alder'
-import { surveyPlots } from './plots'
+import { bounds, surveyPlots } from './plots'
 import type { Beacon } from '../../riftTraffic/skyline'
 import { townGeometrySteps, type Detail } from './masses'
 import { paintColony, type ColonyGeometry } from './paint'
@@ -55,6 +55,9 @@ export async function makeTown(site: Site, cancelled = () => false) {
   let mounted = false
   try {
     const plots = surveyPlots(town,ground)
+    const mast = site.plan.beacon
+    // The square encloses every polygonal foot, including the far model.
+    const relay = mast && {...mast,low:bounds(town,ground,{...mast,w:9.2,d:9.2,angle:0}).low}
     const terrain = localGround(town,ground)
     const pieces = colonyRoads(terrain,run)
     const paths = resolveRoads(pieces,1)
@@ -65,7 +68,7 @@ export async function makeTown(site: Site, cancelled = () => false) {
     for (const detail of ['near','middle','far'] as const) {
       await nextFrame()
       if (cancelled()) return
-      const built = await assemble(townGeometrySteps(terrain,plots,detail,run,detail==='near',pieces,site.plan.beacon),cancelled)
+      const built = await assemble(townGeometrySteps(terrain,plots,detail,run,detail==='near',pieces,relay),cancelled)
       if (!built) return
       if (detail==='near') near = built
       if (built.garden) buffers.push(built.garden)

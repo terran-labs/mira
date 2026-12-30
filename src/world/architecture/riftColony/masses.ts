@@ -11,6 +11,7 @@ import type { ArchMaterialRole as Role, SpaceBasePlan } from '../grammar'
 import { spaceBaseGeometrySteps, type SolidDetail } from '../meshBuilder'
 import { colonyRoads, roadY, spiralRoad, type Ground, type Point } from './roads'
 
+type Relay = Beacon & {low: number}
 export type Detail = 'near' | 'middle' | 'far'
 type Builder = Parameters<SolidDetail>[0]
 const tau = 2 * Math.PI
@@ -37,8 +38,23 @@ function buildingKit(m: Builder, ground: Ground, detail: Detail, spill: Spill[],
 
   function terrace({x,z,w,d,angle,low:lo,high:hi}: Plot) {
     const y = Math.ceil(hi*10)/10+0.56
-    block('trim',x,lo-1,z,w-0.05,y-lo+0.94,d-0.05,angle,true)
-    if (near) block('accent',x,y-0.34,z,w,0.34,d,angle)
+    // The lower course flares out to the surveyed edge. The dark reveal
+    // under the cap stops at the stone, never at an open sliver of sky.
+    const p = point(x,z,angle)
+    const ring = (at: number, inset: number) => {
+      const u = w/2-inset, v = d/2-inset
+      return [p(-u,at,-v),p(-u,at,v),p(u,at,v),p(u,at,-v)]
+    }
+    const foot = ring(lo-2,0), rim = ring(y-0.34,0.18)
+    m.solid(()=>{
+      m.addQuad('shell',foot[3],foot[2],foot[1],foot[0],true)
+      m.addQuad('shell',rim[0],rim[1],rim[2],rim[3],true)
+      for (let i=0;i<4;i++) {
+        const j=(i+1)%4
+        m.addQuad('shell',foot[i],foot[j],rim[j],rim[i],true)
+      }
+    })
+    block('accent',x,y-0.34,z,w,0.34,d,angle,true)
     return y
   }
 
@@ -263,10 +279,10 @@ function ridgeGarden({homes,terrace,court,canopy,m,sides}: Kit, lot: Plot) {
   m.addTorusRing('blossom',x,roof+19,z,3.5,0.46,sides,5)
 }
 
-function hub({m,canopy,court,sides}: Kit, height = 151) {
+function hub({m,canopy,court,sides,ground}: Kit, height = 151) {
   for (let i=0;i<4;i++) {
     const [x,z] = spin((i+0.5)*tau/4,0,18)
-    m.addBeam('accent',[x,roadY,z],[x,22,z],1.2,true)
+    m.addBeam('accent',[x,ground(x,z)-3,z],[x,22,z],1.2,true)
     m.addBeam('shell',[x,22,z],[0,36,0],1.3,true)
     court(x,roadY,z,1.85)
   }
@@ -298,10 +314,11 @@ function hub({m,canopy,court,sides}: Kit, height = 151) {
 }
 
 // A small family of tuning forks repeats the warm rings of the town hub.
-function relay({m,ground,far}: Kit, {x,z,height}: Beacon) {
+function relay({m,ground,far}: Kit, {x,z,height,low}: Relay) {
   const n=far?8:12
   const y=ground(x,z)
-  m.addCylinder('trim',x,y-5,z,4.6,3.4,7,n,true)
+  const bottom = Math.min(y-5,low-2)
+  m.addCylinder('trim',x,bottom,z,4.6,3.4,y+2-bottom,n,true)
   for (const side of [-1,0,1]) {
     const h=height*(side<0 ? .67 : side>0 ? .81 : 1)
     const u=x+side*2.65
@@ -314,7 +331,7 @@ function relay({m,ground,far}: Kit, {x,z,height}: Beacon) {
 }
 
 function neighbourhood(kit: Kit, plots: readonly Plot[]) {
-  const {m,block,terrace,homes,court,canopy,ground,near,far} = kit
+  const {m,block,terrace,homes,court,canopy,near,far} = kit
   let last: { lot: Plot; y: number } | undefined
   for (const lot of plots) {
     const { x,z,w,d,angle,row,index,use } = lot
@@ -387,11 +404,10 @@ function neighbourhood(kit: Kit, plots: readonly Plot[]) {
       if (index%3!==0) m.addBeam('glow',p(-2.7,roof+0.44,end+0.06),p(2.7,roof+0.44,end+0.06),0.13)
     }
 
-    const apron = avenue && Math.abs(row)===1 ? 4.15 : 1.9
-    const [u,,v]=p(0,0,d/2+apron/2-0.16)
-    const base=Math.min(ground(u,v)-0.85,y-0.84)
-    if (near || avenue) block('deck',u,base,v,avenue?11.95:w,y-base-0.47,apron,angle,true)
-    if (near || avenue) {
+    if (lot.apron && (near || avenue)) {
+      const {x:u,z:v,d:apron,w:width,low} = lot.apron
+      const base=Math.min(low-2,y-0.84)
+      block('deck',u,base,v,width,y-base-0.47,apron,angle,true)
       if (near) block('accent',u,y-0.47,v,avenue?11.78:w-0.05,0.06,apron-0.1,angle)
       const lip=d/2+apron-0.4
       m.addBeam('glow',p(-3.5,y-0.38,lip),p(3.5,y-0.38,lip),0.085)
@@ -463,7 +479,7 @@ export function buildTown(ground: Ground, plots: readonly Plot[], detail: Detail
 
 export function* townGeometrySteps(
   ground: Ground, plots: readonly Plot[], detail: Detail, entryRun: number, collider: boolean,
-  primitives = colonyRoads(ground,entryRun), beacon?: Beacon,
+  primitives = colonyRoads(ground,entryRun), beacon?: Relay,
 ): Generator<SliceStep, ColonyGeometry> {
   const plan: SpaceBasePlan = {
     archetype:'ares-railhead', title:'Spoke town', subtitle:'', seed:1409, primitives,
