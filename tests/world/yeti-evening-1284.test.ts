@@ -13,19 +13,27 @@ import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
 import { MAX_ROOM_PLAYERS } from '../../shared/protocol'
 import { campArrivalSlots, meetCampApproach } from '../../src/world/creatures/meet'
-import { SEA_LEVEL, generateTerrain } from '../../src/world/terrain/generate'
+import { SEA_LEVEL } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
+import { LONG_SWEEPS, sweepName } from '../longSweeps'
+import { sharedTerrain } from './sharedTerrain'
 
 // A visitor joining the same evening ten seconds later could find three
 // walkers blocking each other all night. Plan once per world and replay
 // each arrival with a fresh crowd, including joins partway down the aisle.
+// Public Glacial (526290) and every seed that named a fault (58, 22, 28, 2, 13, 16, 91, 373048)
+// block every run; the full 41-seed sweep runs under `npm run test:sweeps` (#1570).
+const CORE_SEEDS = new Set([526290, 58, 22, 28, 2, 13, 16, 91, 373048])
 const seeds = [...Array.from({ length: 34 }, (_, i) => i + 1), 44, 58, 64, 91, 200, 373048, 526290]
-it.each(seeds)('seats the whole family by dusk regardless of join time on %i', seed => {
+const iceSettings = settingsForRecipe(planetById('ice')!)
+for (const seed of seeds) {
+  const inSweep = !CORE_SEEDS.has(seed)
+  it.runIf(LONG_SWEEPS || !inSweep)(sweepName(inSweep, `seats the whole family by dusk regardless of join time on ${seed}`), () => {
   const saved = sunDayLength.value
   try {
     sunDayLength.value = 1200
-    const data = generateTerrain(seed, settingsForRecipe(planetById('ice')!))
+    const data = structuredClone(sharedTerrain(seed, iceSettings))
     sealSeam(data)
     applyRealHoleOpenings(data)
     const sampler = new HeightSampler(data)
@@ -201,4 +209,5 @@ it.each(seeds)('seats the whole family by dusk regardless of join time on %i', s
       } finally { family.dispose() }
     }
   } finally { sunDayLength.value = saved }
-})
+  })
+}
