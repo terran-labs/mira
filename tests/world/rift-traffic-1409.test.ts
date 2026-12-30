@@ -6,7 +6,7 @@ import { createWorld, groups, GROUP_ALL, GROUP_VEHICLE, initPhysics, RAPIER, FIX
 import type { Game } from '../../src/core/Game'
 import { HiddenMeshes } from '../../src/core/hiddenMeshes'
 import { detailLevel } from '../../src/vehicles/skins/mergeStatic'
-import { vehiclePartsAsked, vehiclePartsWait, vehiclesSeen } from '../../src/core/lateVehicleParts'
+import { vehicleAwaited, vehiclePartsAsked, vehiclePartsWait, vehiclesSeen } from '../../src/core/lateVehicleParts'
 import { setWorldVehicles, type WorldPerson } from '../../src/world/people'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { roomSeconds } from '../../src/core/clock'
@@ -226,12 +226,19 @@ it('keeps a solid queue clear of an overturned chassis and releases every body o
     expect([...fleet!.meshes()]).toHaveLength(trucks.length)
     fleet!.draw()
     expect(trucks.map(m=>m.layers.mask)).toEqual(masks)
+    game.camera.position.y+=500
+    vehiclePartsAsked(['instanced vehicle surface'],Promise.resolve())
+    Object.assign(game,{landingSettled:false})
+    fleet!.draw()
+    expect(vehicleAwaited('instanced vehicle surface')).toBe(false)
+    Object.assign(game,{landingSettled:true})
+    fleet!.draw()
+    expect(vehicleAwaited('instanced vehicle surface')).toBe(true)
     game.camera.position.copy(roots[0].position)
     // The synchronous Node fallback builds before it can subscribe to
     // detail changes. Observe the selector through the browser skin's hook.
     let level=2
     const detach=roots[0].userData.registerVehicleDetail((d:number,remote:boolean)=>{level=detailLevel(d,remote)})
-    vehiclePartsAsked(['instanced vehicle surface'],Promise.resolve())
     const ready=vehiclePartsWait('cyber')
     fleet!.draw()
     expect(roots[0].visible).toBe(true)

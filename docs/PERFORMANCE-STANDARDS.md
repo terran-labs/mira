@@ -1247,7 +1247,9 @@ the detailed wheel shaders finish. Ask for those after the first quiet second
 unless the camera already needs the close model. Build truck bodies under
 cover and enable them only after checking the live road for players.
 Keep the dome trees and wildlife on the late list when the flight and
-possible landings are clear of them. Aim the covered draws from the top of the
+possible landings are clear of them. On a dry canyon descent the waterline
+can wait too. Check clearance above the sea and away from every inland
+liquid along the flight, including across seams. Aim covered draws from the top of the
 canyon flight after the room assigns the landing spot. The port sound worker starts
 when the world comes into view, or when a muted player turns sound on.
 Buttes keep the original normals for the standalone material. While wearing the
