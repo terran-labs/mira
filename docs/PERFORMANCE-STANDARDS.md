@@ -1220,15 +1220,21 @@ This measures recovery only. Healthy entries run both searches in the terrain wo
 On a lobby descent into Rift, the colony starts loading as soon as the sampler uses the new
 ground, alongside terrain preparation. The cover stays up until the port, town and fleet
 are ready. Give the cover a frame to paint between builders and release finished pieces
-if the player leaves during a build. The port sound
+if the player leaves during a build. Draw the scenery once with the convoy hidden.
+Yield through a frame and a separate task before discovering truck materials.
+Both convoy draws and the pipeline waits finish under cover. The port sound
 worker runs independently of the reveal.
 Rift keeps the truck lanes on the physics grid. The road texture rounds the bends independently.
 Beyond the packed strip and shoulder, steep banks can use the existing bicubic terrain surface.
 Triangles under arrival seats retain their original smoothing, including across the map seam.
 The near-road exclusion for fine displacement stays in place.
-The grader retains the indices of deep cuts on Rift. The clipmap filters the normals there
+The grader rounds steep shoulders outside the lanes and retains the indices of deep cuts on Rift.
+The clipmap filters the normals at excavations and steep embankments
 across five grid samples in each direction for lighting. Rock cover follows the excavated
 floor and its height, using the canopy fraction of the road channel on treeless Rift.
+The slope fades the exposed beds on low sandy terraces. Each house and its entrance
+have separate foundations surveyed against the terrain triangles. Distant houses
+include the cap in the foundation mesh.
 Up to 300 fallen stones fit inside existing rock draws and their culling bounds.
 The tracks use the existing road distance and close grain, with no extra texture or pass.
 

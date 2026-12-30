@@ -113,6 +113,31 @@ function joinLanes(data: TerrainData, heights: Float32Array, road: Float32Array,
   }
 }
 
+// Let the free shoulder meet a protected hillside over several cells.
+// Never relax the lane, a terrace, a reserved site or untouched terrain.
+function roundBanks(data: TerrainData, heights: Float32Array, road: Float32Array, grades: Float32Array) {
+  const row=data.resolution, n=row-1
+  const banks: number[]=[]
+  for(let z=0;z<n;z++) for(let x=0;x<n;x++){
+    const i=x+z*row
+    if(road[i]<=8 || road[i]>22 || grades[i] || data.roadDist[i]<=8)continue
+    const l=x ? i-1 : i+n-1, r=x===n-1 ? i-n+1 : i+1
+    const u=z ? i-row : i+(n-1)*row, d=z===n-1 ? i-(n-1)*row : i+row
+    const y=heights[i]
+    if(Math.max(Math.abs(y-heights[l]),Math.abs(y-heights[r]),
+        Math.abs(y-heights[u]),Math.abs(y-heights[d]))>data.cell*.65)banks.push(i,l,r,u,d)
+  }
+  const next=new Float32Array(banks.length/5)
+  for(let pass=0;pass<5;pass++){
+    for(let j=0;j<banks.length;j+=5){
+      const mid=heights[banks[j]]
+      const sum=heights[banks[j+1]]+heights[banks[j+2]]+heights[banks[j+3]]+heights[banks[j+4]]
+      next[j/5]=(sum+mid*2)/6
+    }
+    for(let j=0;j<banks.length;j+=5)heights[banks[j]]=next[j/5]
+  }
+}
+
 function drivable(check:HeightSampler,points:Point[]) {
   for(let i=1;i<points.length;i++) {
     const a=points[i-1],b=points[i],len=distance(a,b)
@@ -161,6 +186,7 @@ function grade(data: TerrainData, ground: HeightSampler, path: Point[], protect:
   }
   const grades=terraces(data,town,yaw,heights,roadDist,protect)
   joinLanes(data,heights,roadDist,grades)
+  roundBanks(data,heights,roadDist,grades)
   if(!apron(data,heights,roadDist,port,protect)||!apron(data,heights,roadDist,townPad,protect))return false
   for(let i=0;i<heights.length;i++) {
     if(roadDist[i]>=64) continue

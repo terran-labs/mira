@@ -45,6 +45,20 @@ function shadeCuts(data: TerrainData, rgba: Float32Array, cuts: Uint32Array) {
   const n = row - 1
   const wrap = (i: number) => (i + n) % n
   const banks = new Set<number>()
+  // A raised road can reach an immovable rock or cave edge, leaving
+  // a steep face on the downhill side with no excavation above it.
+  // Share lighting across the lip without changing the height flags.
+  for (let z=0; z<n; z++) for (let x=0; x<n; x++) {
+    const k = z*row+x
+    if (roadDist[k]>20) continue
+    const rise = Math.max(Math.abs(heights[z*row+wrap(x-1)]-heights[z*row+x+1]),
+      Math.abs(heights[wrap(z-1)*row+x]-heights[k+row]))
+    if (rise<2*data.cell) continue
+    for (let j=-1; j<=1; j++) for (let i=-1; i<=1; i++) {
+      const a=wrap(x+i), b=wrap(z+j)
+      if (roadDist[b*row+a]>ROAD_WIDTH/2) banks.add(b*n+a)
+    }
+  }
   for (const index of cuts) {
     const cx = index % row, cz = Math.floor(index / row)
     for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) {
@@ -67,7 +81,8 @@ function shadeCuts(data: TerrainData, rgba: Float32Array, cuts: Uint32Array) {
     }
     const half = (NORMAL_RANGE - 1) / 2
     const scale = half / (Math.abs(dx) + 128 * data.cell + Math.abs(dz))
-    rgba[4 * k + 3] = SMOOTH_FLAG + Math.round(half + dx * scale) + NORMAL_RANGE * Math.round(half + dz * scale)
+    const flag = rgba[4*k+3] & SMOOTH_FLAG
+    rgba[4 * k + 3] = flag + Math.round(half + dx * scale) + NORMAL_RANGE * Math.round(half + dz * scale)
   }
 }
 
@@ -377,7 +392,7 @@ function* packClipmapSteps(data: TerrainData, cavity: boolean, holes: boolean): 
   for (let i = n * row, end = heights.length; i < end; i++) {
     if (heights[i] > top) top = heights[i]
   }
-  if (data.riftTraffic?.deepCuts?.length) {
+  if (data.riftTraffic?.deepCuts) {
     shadeCuts(data, rgba, data.riftTraffic.deepCuts)
     if (!canopy) packCutCover(data, rgba, data.riftTraffic.deepCuts)
   }

@@ -38,14 +38,14 @@ function buildingKit(m: Builder, ground: Ground, detail: Detail, spill: Spill[],
 
   function terrace({x,z,w,d,angle,low:lo,high:hi}: Plot) {
     const y = Math.ceil(hi*10)/10+0.56
-    // The lower course flares out to the surveyed edge. The dark reveal
-    // under the cap stops at the stone, never at an open sliver of sky.
+    // The lower course flares out to the surveyed edge. At distance
+    // the concrete reaches the sill in place of the separate cap.
     const p = point(x,z,angle)
     const ring = (at: number, inset: number) => {
       const u = w/2-inset, v = d/2-inset
       return [p(-u,at,-v),p(-u,at,v),p(u,at,v),p(u,at,-v)]
     }
-    const foot = ring(lo-2,0), rim = ring(y-0.34,0.18)
+    const foot = ring(lo-2,0), rim = ring(near ? y-0.34 : y,0.18)
     m.solid(()=>{
       m.addQuad('shell',foot[3],foot[2],foot[1],foot[0],true)
       m.addQuad('shell',rim[0],rim[1],rim[2],rim[3],true)
@@ -54,7 +54,7 @@ function buildingKit(m: Builder, ground: Ground, detail: Detail, spill: Spill[],
         m.addQuad('shell',foot[i],foot[j],rim[j],rim[i],true)
       }
     })
-    block('accent',x,y-0.34,z,w,0.34,d,angle,true)
+    if (near) block('accent',x,y-0.34,z,w,0.34,d,angle,true)
     return y
   }
 

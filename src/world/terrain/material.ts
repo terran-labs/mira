@@ -2845,11 +2845,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   // The two swept lanes are 7.2 m apart. Keep the wind pattern outside
   // both lanes even where the colour of loose dust shows through the track.
   const marsLoose = smoothstep(3.9, 5.7, roadDist)
-  // The grader exposes a continuous bed. Break up its foot with world
-  // noise, never with the slope of individual triangles on the bank.
-  const cutCover = float(clipmap?.canopy ?? 0).clamp(0, 1)
-  const marsCut = smoothstep(4.3, 6.1, roadDist.add(mid.clamp(-1, 1).mul(0.6))).mul(cutCover).toVar()
-  const exposedWall = (natural: GroundNode) => natural.mul(float(1).sub(cutCover)).add(marsCut)
+  // A cut can extend under a sandy terrace. Fade the exposed rock on
+  // the filtered slope before applying any of its colour or relief.
+  const cutCover = float(clipmap?.canopy ?? 0).mul(smoothstep(0.035, 0.13, marsSurface.x)).toVar()
+  const marsCut = marsLoose.mul(cutCover).toVar()
+  const exposedWall = (natural: GroundNode) => mix(natural, marsLoose, cutCover)
   const makeMarsSignal = (curSnow: GroundNode | null, curRock: GroundNode, pavedNode: GroundNode): GroundNode => Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
     // An interpolated normal at a rim can point up on a steep triangle.

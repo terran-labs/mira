@@ -125,6 +125,24 @@ it('smooths the exposed bank without shifting the road, its shoulder or the coll
   }
 })
 
+it('filters light on raised shoulders without moving the lane or enabling extra relief', () => {
+  const n = 32, row = n+1
+  const roadDist = Float32Array.from({length:row*row}, (_,i)=>Math.abs(i%row-16)*4)
+  const heights = roadDist.map((d,i)=>d<=8 ? 16 : Math.floor(i/row)%2 ? 1 : 0)
+  const data = {resolution:row,size:n*4,cell:4,heights,roadDist,
+    volcanic:new Float32Array(row*row),riftTraffic:{}} as TerrainData
+  const before = packClipmap(data)
+  data.riftTraffic!.deepCuts = new Uint32Array()
+  const after = packClipmap(data)
+  const lip = 4*(16*n+18)
+  expect(after[lip+3]).not.toBe(before[lip+3])
+  for (let k=0;k<after.length;k+=4) {
+    expect(after[k]).toBe(before[k])
+    expect((after[k+3]^before[k+3]) & SMOOTH_FLAG).toBe(0)
+    if (roadDist[k/4+Math.floor(k/(4*n))]<=ROAD_WIDTH/2) expect(after[k+3]).toBe(before[k+3])
+  }
+})
+
 it('filters the light across an excavated bank at the seam without moving the floor', () => {
   const n = 16, row = n + 1
   const heights = Float32Array.from({ length: row ** 2 }, (_, i) =>
