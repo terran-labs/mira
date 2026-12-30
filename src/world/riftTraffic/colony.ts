@@ -1,5 +1,6 @@
 import type { Material, Mesh } from 'three/webgpu'
 import type { CoveredWarm, Game } from '../../core/Game'
+import type { FarGroup } from '../../core/farGroup'
 import { nextTask } from '../../core/sliced'
 import type { HeightSampler } from '../terrain/sampler'
 import type { SpaceBaseSystem } from '../architecture/SpaceBaseSystem'
@@ -23,6 +24,7 @@ export interface ColonyPart {
   fixedUpdate(dt: number): void
   draw(dt: number): void
   meshes(): Iterable<Mesh>
+  farGroups?(): Iterable<FarGroup>
   warm?(cover: CoveredWarm): Promise<void>
   dispose(): void
 }
@@ -38,6 +40,7 @@ export function together(parts: readonly ColonyPart[]): ColonyPart {
     fixedUpdate(dt) { for (const part of parts) part.fixedUpdate(dt) },
     draw(dt) { for (const part of parts) part.draw(dt) },
     *meshes() { for (const part of parts) yield* part.meshes() },
+    *farGroups() { for (const part of parts) yield* part.farGroups?.() ?? [] },
     async warm(cover) { for (const part of parts) if (part.warm) await part.warm(cover) },
     dispose() {
       for (let i = parts.length - 1; i >= 0; i--) parts[i].dispose()

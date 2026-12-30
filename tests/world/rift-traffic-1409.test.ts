@@ -197,7 +197,7 @@ it('keeps a solid queue clear of an overturned chassis and releases every body o
     // The container is at (0,0), just inside the range from the canyon.
     const eye={x:4,z:-298}
     expect(vehiclesSeen(game.scene,undefined,eye,2048).has('cyber')).toBe(false)
-    expect(vehiclesSeen(game.scene,undefined,eye,2048,Infinity).has('cyber')).toBe(true)
+    expect(vehiclesSeen(game.scene,undefined,eye,2048,Infinity).has('cyber')).toBe(false)
     // Without this owner the showroom builds separate paint, trim and tyre
     // programs for the convoy, delaying the first frame on a cold phone.
     for (const truck of roots) expect(truck.userData.vehicleHeat).toMatchObject({heat:0,hullWet:0})
@@ -216,6 +216,8 @@ it('keeps a solid queue clear of an overturned chassis and releases every body o
     await fleet!.warm(cover)
     await fleet!.warm(cover)
     expect(passes).toEqual([0,6,12])
+    expect(world.bodies.len()).toBe(13)
+    world.forEachRigidBody(body=>{if(body.handle!==car.handle)expect(body.isEnabled()).toBe(false)})
     expect(convoy.visible).toBe(true)
     // Only the night lights need forcing on. Hidden truck levels stay hidden
     // during entry, including the world confirmation between the two poses.
@@ -276,6 +278,14 @@ it('borrows base materials before any base is built and follows the correct leve
       const used=[...town.meshes()].map(m=>m.material)
       expect(used).toContain(materials.solid)
       expect(used).toContain(materials.glass)
+      const [garden]=town.farGroups()
+      const here=lane.plan.town
+      expect(garden.unseenFrom([here])).toBe(false)
+      expect(garden.unseenFrom([{...here,x:here.x+2048}])).toBe(false)
+      expect(garden.unseenFrom([{...here,x:here.x+900}])).toBe(true)
+      const queued=garden.leave(()=>()=>{})
+      expect(queued.length).toBeGreaterThan(0)
+      expect(queued.every(mesh=>mesh.material!==materials.glass&&mesh.material!==materials.solid)).toBe(true)
       const hill=new Lane(lane.plan,lookout(town.roads),2048,5)
       let previous=hill.pose(0,(x,z,y)=>town.roadHeight(x,z,y)??0)
       for(let i=1;i<hill.length;i++){

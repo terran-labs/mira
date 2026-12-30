@@ -20,7 +20,7 @@ import { resolvedQualityProfile } from '../../core/quality'
 import { retire } from '../../core/retire'
 import { params } from '../../../shared/params'
 import { terrainMarsRealism } from '../../../shared/previewParams'
-import { applyCurve, markStaticCurveTree } from '../curve'
+import { applyCurve, curveFactor, curveOffset, markStaticCurveTree } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
 import { type MarsRock, MARS_ROCK_MAX_COUNT, MARS_ROCK_MAX_SOLID, plantMarsRocks } from './marsRockLayout'
@@ -476,6 +476,7 @@ export class MarsRocks implements System {
     deferBuild = false,
     /** Whether the ground's snow is drawn with half-float noise, so the ice on a rock matches it. */
     private readonly snowF16: () => boolean = () => false,
+    private readonly cullBlocks: () => boolean = () => false,
   ) {
     this.group.name = 'mars-basalt-rocks'
     freezeMatrix(this.group)
@@ -612,6 +613,7 @@ export class MarsRocks implements System {
     const v = new THREE.Vector3()
     const sc = new THREE.Vector3()
 
+    const curved = new THREE.Sphere(), offset = new THREE.Vector3()
     for (const block of blocks.values()) {
       const { bx, bz } = block[0] ?? block[1]
       const cx = (bx + 0.5) * ROCK_BLOCK
@@ -645,8 +647,20 @@ export class MarsRocks implements System {
         coarse.instanceMatrix = fine.instanceMatrix
 
         const sphere = new THREE.Sphere(new THREE.Vector3(0, (low + high) * 0.5, 0), batchRadius(batch))
+        // The block wraps as a unit. Allow for the height of its highest
+        // rock spreading the batch on the globe. Test the sun separately.
+        const intersects: THREE.Mesh['intersectsFrustum'] = frustum => {
+          if (!this.cullBlocks()) return true
+          const p = curved.center.copy(group.position).add(sphere.center)
+          curveOffset(p.x, p.y, p.z, offset)
+          curved.radius = sphere.radius * (1 + Math.max(0, p.y + sphere.radius) * curveFactor())
+          p.add(offset)
+          return frustum.intersectsSphere(curved)
+        }
         for (const mesh of [fine, coarse]) {
           mesh.boundingSphere = sphere
+          mesh.intersectsFrustum = intersects
+          mesh.userData.curvedBounds = true
           mesh.castShadow = mesh === fine
           mesh.receiveShadow = true
           mesh.visible = false

@@ -1,5 +1,6 @@
 import { Group, Mesh, type BufferGeometry, type MeshStandardNodeMaterial } from 'three/webgpu'
-import { nearestImage } from '../../../../shared/wrap'
+import { nearestImage, wrapDistance } from '../../../../shared/wrap'
+import { FarGroup } from '../../../core/farGroup'
 import { nextTask, type SliceStep } from '../../../core/sliced'
 import { resolveRoads } from '../roadLanding'
 import type { RAPIER } from '../../../core/physics'
@@ -20,7 +21,7 @@ import { colonyRoads, localGround, roadSampler, routesFromPaths, type TownSite }
 export { townRoutes } from './roads'
 
 interface Site {
-  game: Pick<Game, 'scene' | 'camera' | 'world'>
+  game: Pick<Game, 'scene' | 'camera' | 'world' | 'arrivalView'>
   ground: HeightSampler
   plan: { town: TownSite; plots?: Plot[]; beacon?: Beacon }
   materials: { solid: MeshStandardNodeMaterial; glass: MeshStandardNodeMaterial }
@@ -112,6 +113,7 @@ function mount(
   root.name = 'Spoke town'
   root.rotation.y = town.yaw
   const prepared: Mesh[] = []
+  const alders: Mesh[] = []
   const levels = batches.map(batch => {
     const level = new Group()
     level.name = batch.detail
@@ -124,6 +126,7 @@ function mount(
     if (batch.garden) {
       const garden = new Mesh(batch.garden,trees)
       level.add(garden)
+      alders.push(garden)
       prepared.push(garden)
     }
     root.add(level)
@@ -139,12 +142,20 @@ function mount(
     translateSpaceBaseCollider(collider,anchor)
   }
 
+  // Only the near dome has trees. Include the whole flight and the narrowest
+  // lens it uses, even when the lobby camera is still looking elsewhere.
+  const away = (p: {x:number; z:number}) => wrapDistance(p.x,p.z,town.x,town.z,size)
+  const garden = new FarGroup('Spoke town alders', () => alders, away, eye => {
+    const path = game.arrivalView
+    const reach = 240 / lodViewFactor(path?.narrowFov ?? camera.fov)
+    return away(eye) <= reach || !!path && away(path.top) <= reach + Math.hypot(path.top.x-path.end.x,path.top.z-path.end.z)
+  }, 'hidden', 240)
   let shown = -1
   function draw() {
     const eye = camera.position
     root.position.set(nearestImage(town.x,eye.x,size),town.y,nearestImage(town.z,eye.z,size))
     const distance = eye.distanceTo(root.position)*lodViewFactor(camera.fov)
-    const next = distance < (shown===0 ? 240 : 220) ? 0 : distance < (shown===2 ? 445 : 475) ? 1 : 2
+    const next = distance < (shown===0 ? 240 : 220) && garden.mayDraw(eye) ? 0 : distance < (shown===2 ? 445 : 475) ? 1 : 2
     if (next===shown) return
     for (let i=0;i<levels.length;i++) levels[i].level.visible = i===next
     shown = next
@@ -155,7 +166,9 @@ function mount(
   scene.add(root)
   return {
     roads, roadHeight, fixedUpdate, draw, meshes: () => prepared,
+    farGroups: () => [garden],
     dispose() {
+      garden.dispose()
       root.removeFromParent()
       removeSpaceBaseCollider(world,collider)
       for (const {glass} of levels) unregisterAcrossWater(glass)

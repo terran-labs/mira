@@ -1243,7 +1243,11 @@ Confirmation draws all twelve before reveal. Where the road plan includes traffi
 both sides of the truck windows compile under cover. The canyon and pad flights
 can show those windows even on the most distant model. The convoy origin does
 not locate a truck. Keep the middle model with its own wheels available until
-the detailed wheel shaders finish. Aim the covered draws from the top of the
+the detailed wheel shaders finish. Ask for those after the first quiet second
+unless the camera already needs the close model. Build truck bodies under
+cover and enable them only after checking the live road for players.
+Keep the dome trees and wildlife on the late list when the flight and
+possible landings are clear of them. Aim the covered draws from the top of the
 canyon flight after the room assigns the landing spot. The port sound worker starts
 when the world comes into view, or when a muted player turns sound on.
 Buttes keep the original normals for the standalone material. While wearing the

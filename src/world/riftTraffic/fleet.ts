@@ -1,8 +1,9 @@
-import { Group, Mesh, Quaternion, Vector3, Euler, type Material } from 'three/webgpu'
+import { Group, Mesh, Quaternion, Sphere, Vector3, Euler, type Material } from 'three/webgpu'
 import { nearestImage, wrapDelta, wrapDistance } from '../../../shared/wrap'
 import type { CoveredWarm, Game } from '../../core/Game'
 import { nextTask } from '../../core/sliced'
-import { vehiclePartsMissing } from '../../core/lateVehicleParts'
+import { vehiclePartsMissing, wantVehicle } from '../../core/lateVehicleParts'
+import { curveFactor, curveOffset } from '../curve'
 import { groups, GROUP_VEHICLE, RAPIER } from '../../core/physics'
 import { CYBER_WHEELS } from '../../vehicles/cyber/Cyber'
 import { createLiquidState } from '../../vehicles/lava'
@@ -102,6 +103,25 @@ export async function makeFleet(game: Game, ground: HeightSampler, plan: Traffic
   const order=sim.trucks.slice()
   const lamps=spillMaterial && convoyLights(root,spillMaterial,height,models.length)
   const {world,camera}=game
+  // Keep every level available to the covered poses. In play test each
+  // camera (including shadow passes) against the truck on the curved road.
+  const hull=new Sphere(), bend=new Vector3()
+  for(const {skin} of models){
+    const intersects: Mesh['intersectsFrustum']=frustum=>{
+      if(!game.worldInView || game.isApplyingQuality)return true
+      const p=skin.object.position
+      curveOffset(p.x,p.y,p.z,bend)
+      hull.center.copy(p).add(bend)
+      hull.radius=10*(1+Math.max(0,p.y+10)*curveFactor())
+      return frustum.intersectsSphere(hull)
+    }
+    skin.object.traverse(o=>{
+      if(!(o instanceof Mesh))return
+      o.intersectsFrustum=intersects
+      o.userData.curvedBounds=true
+      o.frustumCulled=true
+    })
+  }
   function pose(id:number,ref:PointRef) {
     const p=sim.trucks[id].pose
     rotation.setFromEuler(euler.set(p.pitch,Math.atan2(-p.dx,-p.dz),p.roll))
@@ -136,6 +156,7 @@ export async function makeFleet(game: Game, ground: HeightSampler, plan: Traffic
     // Only the close model needs instanced running gear. The middle one has
     // its own wheels and the same windows, even if a driver skips the dive.
     const detailReady=!vehiclePartsMissing('cyber')
+    if(!detailReady && game.worldInView && (game.landingSettled || models[order[0].id].distance<55))wantVehicle('cyber')
     for(const [rank,t] of order.entries()){
       const {skin,select,distance}=models[t.id]
       const near=detailReady&&rank===0&&distance<55
@@ -154,6 +175,14 @@ export async function makeFleet(game: Game, ground: HeightSampler, plan: Traffic
     }
     lamps?.end()
   }
+  function chassis(){
+    const body=world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased()
+      .setTranslation(pos.x,pos.y,pos.z).setRotation(rotation))
+    world.createCollider(RAPIER.ColliderDesc.cuboid(1.06,.75,2.8)
+      .setTranslation(0,.24,0).setRestitution(0).setFriction(.1)
+      .setCollisionGroups(groups(GROUP_VEHICLE,GROUP_VEHICLE)),body)
+    return body
+  }
   function tick(dt:number) {
     const vehicles=worldVehicles()
     if(!presented && !game.worldInView){
@@ -167,15 +196,16 @@ export async function makeFleet(game: Game, ground: HeightSampler, plan: Traffic
       pose(t.id,ref)
       // A solid chassis, never a floor for the suspension rays. Keep the
       // same bodies as the player crosses a seam or moves the camera.
-      if(!m.body){
+      if(!m.body || !m.body.isEnabled()){
         // Never insert a solid into a saved pose or a late loading player.
         if(vehicles.some(v=>Math.abs(v.y-pos.y)<envelope(v)+2 &&
           wrapDistance(v.x,v.z,pos.x,pos.z,size)<envelope(v)+3.3))continue
-        m.body=world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased()
-          .setTranslation(pos.x,pos.y,pos.z).setRotation(rotation))
-        world.createCollider(RAPIER.ColliderDesc.cuboid(1.06,.75,2.8)
-          .setTranslation(0,.24,0).setRestitution(0).setFriction(.1)
-          .setCollisionGroups(groups(GROUP_VEHICLE,GROUP_VEHICLE)),m.body)
+        if(!m.body)m.body=chassis()
+        else {
+          m.body.setTranslation(pos,false)
+          m.body.setRotation(rotation,false)
+          m.body.setEnabled(true)
+        }
       }
       const old=m.body.translation()
       if(Math.abs(old.x-pos.x)>size/2||Math.abs(old.z-pos.z)>size/2)m.body.setTranslation(pos,false)
@@ -229,6 +259,15 @@ export async function makeFleet(game: Game, ground: HeightSampler, plan: Traffic
       await nextTask()
       if(cancelled())return
       sceneryReady=true
+      // Allocate under the cover. Only the first live tick knows where
+      // everybody landed and whether it is safe to enable each body.
+      if(!presented && game.holdDraws)for(const t of sim.trucks){
+        const m=models[t.id]
+        if(m.body)continue
+        pose(t.id,camera.position)
+        m.body=chassis()
+        m.body.setEnabled(false)
+      }
     }
     const aim=camera.getWorldDirection(new Vector3()).multiplyScalar(12).add(camera.position)
     try{

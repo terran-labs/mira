@@ -1306,7 +1306,12 @@ async function main(): Promise<void> {
       if (linkStart.geckoVisit) settleGeckoView(camera, environment, terrain)
       else settleVisitLight(camera, environment)
     }
-    if (landingHour.lift()) settleVisitLight(camera, environment)
+    if (landingHour.lift()) {
+      settleVisitLight(camera, environment)
+      // Resetting the clock invalidates all six reflection faces. Finish
+      // that capture with the canyon camera still under the cover.
+      if (game.arrivalView && canyonArrival()) environment.prepareWorldCapture?.()
+    }
     preparedArrival = true
     preparedRoom = sessionNetwork?.room
     const restored = first && linkStart.orSaved(() => sessionResume?.restoreOnEntry(true) === true)

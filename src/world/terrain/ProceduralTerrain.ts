@@ -821,6 +821,7 @@ export class ProceduralTerrain implements Terrain {
         // Both descents show traffic. Even the distant bodies have windows.
         // The car can still be on the pad when the entry checks nearby vehicles.
         entryVehicleParts: () => this.data.riftTraffic ? ['cyber-glass'] : [],
+        farGroups: () => this.colony?.farGroups?.() ?? [],
         warmAfterScenery: async warm => {
           // A cancelled entry can return to the same ground without a rebuild.
           if (!this.colonyReady && this.data.riftTraffic && !this.disposed) this.prepareColony()
@@ -1405,7 +1406,8 @@ export class ProceduralTerrain implements Terrain {
       const r = game.renderer as unknown as { backend?: { isWebGPUBackend?: boolean }; hasFeature?: (name: string) => boolean }
       return shaderF16Enabled.value && r?.backend?.isWebGPUBackend !== false && typeof r?.hasFeature === 'function' && r.hasFeature('shader-f16') === true
     }
-    this.marsRocks = new MarsRocks(game.scene, game.world, this.sampler, game.camera, true, true, snowF16)
+    this.marsRocks = new MarsRocks(game.scene, game.world, this.sampler, game.camera, true, true, snowF16,
+      () => game.worldInView && !game.isApplyingQuality)
     yield
     yield* this.marsRocks.rebuildSteps()
     game.add(this.marsRocks, 'Mars basalt rocks')
