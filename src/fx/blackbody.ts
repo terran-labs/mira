@@ -305,12 +305,12 @@ export function sparkStreakConservationNode(
   maxAspect = MAX_SPARK_STREAK_ASPECT,
 ): T.Node<'vec3'> {
   return Fn(() => {
-    const safeSize = max(size, float(1e-4))
-    const rawAspect = float(1).add(max(screenSpeed, float(0)).mul(shutterSec).div(safeSize))
-    const aspect = min(max(rawAspect, float(1)), float(maxAspect)).toVar()
-    const stretchT = aspect.sub(1).div(float(Math.max(1e-4, maxAspect - 1))).clamp(0, 1)
-    const widthScale = mix(float(1), float(MIN_SPARK_STREAK_WIDTH), stretchT).toVar()
-    const energyScale = float(1).div(aspect.mul(widthScale))
+    const safeSize: N = max(float(size), float(1e-4))
+    const rawAspect: N = float(1).add(max(float(screenSpeed), float(0)).mul(shutterSec).div(safeSize))
+    const aspect: N = min(max(rawAspect, float(1)), float(maxAspect)).toVar()
+    const stretchT: N = aspect.sub(1).div(float(Math.max(1e-4, maxAspect - 1))).clamp(0, 1)
+    const widthScale: N = mix(float(1), float(MIN_SPARK_STREAK_WIDTH), stretchT).toVar()
+    const energyScale: N = float(1).div(aspect.mul(widthScale))
     return vec3(widthScale, aspect, energyScale)
   })() as unknown as T.Node<'vec3'>
 }
