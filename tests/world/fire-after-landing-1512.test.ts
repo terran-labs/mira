@@ -52,11 +52,13 @@ describe('LateJob.queued sequential scheduling (#1512)', () => {
   it('yields between approaching slices and stops if the world was left during the yield', async () => {
     const steps: number[] = []
     let open = true
-    const job = new LateJob((function* () { steps.push(1); yield; steps.push(2) })())
+    let elapsed = 0
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => elapsed)
+    const job = new LateJob((function* () { steps.push(1); elapsed += 3; yield; steps.push(2) })())
     const pause = vi.fn(async () => { open = false })
     vi.stubGlobal('scheduler', { yield: pause })
     try {
-      const pending = job.queued(.001, () => open, true)
+      const pending = job.queued(2, () => open, true)
       expect(steps).toEqual([])
       await expect.poll(() => pause.mock.calls.length).toBe(1)
       expect(steps).toEqual([1])
@@ -65,6 +67,7 @@ describe('LateJob.queued sequential scheduling (#1512)', () => {
       expect(steps).toEqual([1])
     } finally {
       job.drop()
+      clock.mockRestore()
       vi.unstubAllGlobals()
     }
   })
