@@ -373,6 +373,15 @@ export class ReyDrape {
     const flutter = 0.008 + airflow * 0.049 + loose * (.012 + .033 * airflow)
     const phaseSin = Math.sin(this.phase), phaseCos = Math.cos(this.phase)
     const rest = this.rest * loose
+    // Tension draws the two forward folds back before the shoulders turn.
+    // Leave the collar stitches fixed. Resolve the air stream in the same
+    // torso frame so it cannot drag a loose row back through the rider.
+    const tension = smoothstep(grab, 0, .58)
+    if (grab) {
+      this.local.copy(this.torsoMatrix).invert()
+      this.tangent.set(0, 0, 1).transformDirection(this.local)
+      this.up.set(0, 1, 0).transformDirection(this.local)
+    }
     const left = this.armClearance(this.rig.leftArm) * loose
     const right = this.armClearance(this.rig.rightArm) * loose
     for (let col = 0; col <= width; col++) {
@@ -382,9 +391,9 @@ export class ReyDrape {
       const angle = u * COLLAR.halfArc
       const rootX = COLLAR.radiusX * Math.sin(angle)
       const rootZ = COLLAR.z + COLLAR.radiusZ * Math.cos(angle)
-      const wrap = smoothstep(Math.abs(u), .56, 1)
-      const shoulderX = 0.30 * u
-      const shoulderY = 0.37 - (0.026 + .022 * rest) * edge
+      const wrap = smoothstep(Math.abs(u), .56, 1) * (1 - tension)
+      const shoulderX = (.30 - .065 * tension) * u
+      const shoulderY = .37 - .064 * tension - (.026 + .022 * rest) * edge
       // Carry the yoke over a retreating elbow. Keep the central folds
       // free and the outer seam behind the arm through the backswing.
       const overArm = (u < 0 ? left : right) * smoothstep(Math.abs(u), .27, .75)
@@ -399,8 +408,8 @@ export class ReyDrape {
         // The back of the collar hangs rearward from its first row.
         this.write(index, this.torsoMatrix,
           cubic(rootX, rootX + .066 * u, shoulderX + .012 * u, shoulderX, t),
-          cubic(COLLAR.y, .451 - .026 * wrap, shoulderY + .117, shoulderY, t) + crest + .55 * pleat,
-          cubic(rootZ, lerp(rootZ + .045, -.182, wrap), lerp(shoulderZ - .055, -.062, wrap), shoulderZ, t)
+          cubic(COLLAR.y, .451 - .026 * wrap, shoulderY + .117 - .06 * tension, shoulderY, t) + crest + .55 * pleat,
+          cubic(rootZ, lerp(rootZ + .045 + .055 * tension, -.182, wrap), lerp(shoulderZ - .055, -.062, wrap), shoulderZ, t)
             + pleat * (1 - 1.45 * wrap * roll))
       }
       for (let row = 1; row <= drop; row++) {
@@ -432,14 +441,12 @@ export class ReyDrape {
         const y = shoulderY - length * fall + fold * (.55 * slack + trail * t) + (belly + wave) * trail - .060 * t * t * trail + hemCurl
         const z = shoulderZ - overArm * smoothstep(t, .22, .9) + length * trail + fold * (slack + fall * t) + (belly + wave) * fall + rearClearance
         if (grab) {
-          // The yoke follows the bent shoulders. The loose fabric streams
-          // along the board instead of turning straight up with the chest.
-          const v = this.point.set(x, y, z).applyMatrix4(this.torsoMatrix)
-          const hem = this.cross.set(x, shoulderY, shoulderZ + fold).applyMatrix4(this.torsoMatrix)
-          hem.z += length * .94
-          hem.y += length * .25 + belly + wave + hemCurl
-          v.lerp(hem, grab)
-          this.position.setXYZ(index, v.x, v.y, v.z)
+          const hem = this.cross.set(x, shoulderY, shoulderZ + fold)
+            .addScaledVector(this.tangent, length * .94)
+            .addScaledVector(this.up, length * .25 + belly + wave + hemCurl)
+          hem.z = Math.max(hem.z, shoulderZ)
+          const v = this.point.set(x, y, z).lerp(hem, grab)
+          this.write(index, this.torsoMatrix, v.x, v.y, v.z)
         } else if (rest < .001) this.write(index, this.torsoMatrix, x, y, z)
         else {
           // Only the folds over the tail need to lift. A soft envelope
