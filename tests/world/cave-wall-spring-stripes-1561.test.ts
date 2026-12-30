@@ -202,7 +202,7 @@ describe('cave wall spring film never paints self-lit or striped patches onto a 
     } finally {
       spring.geometry.dispose()
     }
-  }, 20_000)
+  })
 
   it('preserves pool grazing reflections and legacy waterfall emission while compiling cleanly with zero textures', () => {
     const mat = springMaterial()

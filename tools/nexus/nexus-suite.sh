@@ -32,6 +32,10 @@ grep -E '^ *(Test Files|Tests|Duration) ' "$LOG-vitest.log"
 step tools 900 npm run test:tools; O=$?
 grep -E '^(ℹ (tests|pass|fail|skipped)|# (tests|pass|fail)|Ran |OK|FAILED)' "$LOG-tools.log"
 [ $O = 0 ] || grep -E '^(✖|not ok|FAIL:|ERROR:)' "$LOG-tools.log" | sort -u | head -40
+# Name every Vitest test/hook with a timeout below 60 s (#1627). Report only: never fails a suite.
+if [ -f tools/short-test-timeouts.mjs ]; then
+  node tools/short-test-timeouts.mjs --json-out "$LOG-timeouts.json" 2>/dev/null | tee "$LOG-timeouts.log" || true
+fi
 # tools/heavy.test.py left an endless loop behind on every run until ad3543780; branches cut before it still do.
 # Only loops of our user whose working folder is this job's own worktree are stopped (nexus-strays.py).
 echo "strays from this suite: $(python3 -I "$RUNNER/nexus-strays.py" "$WT" | tail -1 | cut -d" " -f2)"
