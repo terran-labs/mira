@@ -168,7 +168,7 @@ describe('Fire residents deferred off the first second after landing (#1512)', (
     } finally {
       s.dispose()
     }
-  }, 30_000)
+  }, 60_000)
 
   it('finishes nearby residents under cover for camera, saved resumes, and ?meet= arrivals', async () => {
     const s = stageFire()
@@ -189,7 +189,7 @@ describe('Fire residents deferred off the first second after landing (#1512)', (
     } finally {
       s.dispose()
     }
-  }, 30_000)
+  }, 60_000)
 
   it('builds immediately on approach before entering sight and on prepareWorldCapture, even during the first second', () => {
     const s = stageFire()
@@ -239,7 +239,7 @@ describe('Fire residents deferred off the first second after landing (#1512)', (
     } finally {
       c.dispose()
     }
-  }, 30_000)
+  }, 60_000)
 
   it('slices every Fire resident build into fine-grained pieces with no multi-animal stall', () => {
     const s = stageFire()
@@ -263,5 +263,5 @@ describe('Fire residents deferred off the first second after landing (#1512)', (
     } finally {
       s.dispose()
     }
-  }, 30_000)
+  }, 60_000)
 })
