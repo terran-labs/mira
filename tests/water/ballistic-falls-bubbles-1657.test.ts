@@ -353,7 +353,7 @@ describe('#1657 Stage A plunge-pool bubble entrainment and capillary spheroids',
     const scene = new THREE.Scene()
     const camera = new THREE.PerspectiveCamera()
     camera.position.set(0, -2, 0)
-    const stubData = { lava: { rivers: [{}], pools: [], lake: null }, settings: { kind: 1, dry: 0 } }
+    const stubData = { lava: { rivers: [{ points: [] }], pools: [], lake: null }, settings: { kind: 1, dry: 0 } }
     const bubbles = new UnderwaterBubbles(scene, { ...water, size: 100, data: stubData as never }, camera)
     try {
       bubbles.update(0, true, false, 0)
