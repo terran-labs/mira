@@ -157,35 +157,6 @@ const at = (fr: Frame, a: number, b: number, c: number): THREE.Vector3 =>
 const dirIn = (fr: Frame, a: number, b: number, c: number): THREE.Vector3 =>
   new THREE.Vector3().addScaledVector(fr.u, a).addScaledVector(fr.up, b).addScaledVector(fr.v, c).normalize()
 
-/** A smooth lathe band round `up` (stone: welded vertex normals, never facets). */
-function lathe(bd: Builder, fr: Frame, profile: readonly [number, number][], seg: number, colourAt: (k: number) => RGB, attAt: (k: number) => readonly [number, number, number, number], inward = false): void {
-  const rows: number[][] = []
-  for (let k = 0; k < profile.length; k++) {
-    const [r, h] = profile[k]
-    // Profile tangent, for the smooth normal.
-    const p0 = profile[Math.max(0, k - 1)], p1 = profile[Math.min(profile.length - 1, k + 1)]
-    const tr = p1[0] - p0[0], th = p1[1] - p0[1]
-    const row: number[] = []
-    for (let s = 0; s < seg; s++) {
-      const a = (s / seg) * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a)
-      const p = at(fr, ca * r, h, sa * r)
-      // Normal of the surface of revolution: rotate the profile tangent's perpendicular round the axis.
-      let nr = th, nh = -tr
-      if (inward) { nr = -nr; nh = -nh }
-      const n = dirIn(fr, ca * nr, nh, sa * nr)
-      row.push(bd.vertex(p, n, colourAt(k), attAt(k)))
-    }
-    rows.push(row)
-  }
-  for (let k = 0; k + 1 < rows.length; k++) {
-    for (let s = 0; s < seg; s++) {
-      const a = rows[k][s], b = rows[k][(s + 1) % seg], c = rows[k + 1][s], d = rows[k + 1][(s + 1) % seg]
-      if (inward) bd.idx.push(a, c, b, b, c, d)
-      else bd.idx.push(a, b, c, b, d, c)
-    }
-  }
-}
-
 /** A hexagonal quartz prism with a pyramidal termination, from `base` along `axis`. */
 function prism(bd: Builder, base: THREE.Vector3, axis: THREE.Vector3, len: number, radius: number, sides: number, col: RGB, phase: number, spin: number): void {
   const ref = Math.abs(axis.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0)
@@ -278,11 +249,7 @@ function buildCluster(bd: Builder, f: CaveFind, lod: 0 | 1): void {
   const fr = frameOf(f)
   const rand = rng(f.seed)
   const s = f.size
-  // Smooth weathered stone mound the prisms rise from, set a little into the rock.
-  const moundR = 0.36 * s
-  const seg = lod === 0 ? 12 : 7
-  lathe(bd, fr, [[moundR * 1.25, -0.06], [moundR, 0.06 * s], [moundR * 0.6, 0.13 * s], [0, 0.16 * s]], seg,
-    k => scaleRGB(STONE, 1 + k * 0.08), () => [0, 0, 0, 0])
+  // The wall mesh carries the bed. Keep the quartz stream independent of it.
   // A tight druse: one dominant crystal and a crowd of shorter ones packed round its foot,
   // diverging as they grow (#724 frames: four thin prisms read as a stick figure).
   const count = 7 + Math.floor(rand() * 7)
@@ -490,14 +457,26 @@ function reachesLane(c: CavernPlacement, f: CaveFind, g: FindGeometryData): bool
   const anchor = toLocal(c, f.x + c.centreX, f.z + c.centreZ, { s: 0, t: 0 })
   const safe = Math.max(0, clearLaneDistance(c, anchor.s, anchor.t) - CLEAR_LANE_HALF)
   const end = c.through || c.descent ? tunnelEndS(c) : hasChamber(c) ? chamberCentreS(c) : c.length
-  const P = g.positions
-  for (let i = 0; i < P.length; i += 3) {
-    const wx = P[i] + c.centreX, wy = P[i + 1], wz = P[i + 2] + c.centreZ
+  function inside(x: number, wy: number, z: number) {
+    const wx = x + c.centreX, wz = z + c.centreZ
     toLocal(c, wx, wz, laneLocal)
     if ((laneLocal.s - anchor.s) ** 2 + (laneLocal.t - anchor.t) ** 2 < safe * safe &&
-      Math.abs(laneLocal.t - centreline(c, Math.max(-c.apron, Math.min(end, laneLocal.s)))) >= CLEAR_LANE_HALF) continue
-    if (clearLaneDistance(c, laneLocal.s, laneLocal.t) >= CLEAR_LANE_HALF) continue
-    if (wy - floorAt(c, laneLocal.s) < CLEAR_LANE_TOP) return true
+      Math.abs(laneLocal.t - centreline(c, Math.max(-c.apron, Math.min(end, laneLocal.s)))) >= CLEAR_LANE_HALF) return false
+    return clearLaneDistance(c, laneLocal.s, laneLocal.t) < CLEAR_LANE_HALF && wy - floorAt(c, laneLocal.s) < CLEAR_LANE_TOP
+  }
+  const P = g.positions
+  for (let i = 0; i < P.length; i += 3) if (inside(P[i], P[i + 1], P[i + 2])) return true
+  // Keep #1607's clearance envelope even though the rendered bed is now
+  // part of the wall. Changing a detail mesh must never reroll a site.
+  if (f.family === 'cluster') {
+    const fr = frameOf(f), r = 0.36 * f.size
+    for (const [radius, height] of [[r * 1.25, -0.06], [r, 0.06 * f.size], [r * 0.6, 0.13 * f.size], [0, 0.16 * f.size]]) {
+      for (let j = 0; j < 12; j++) {
+        const a = j / 12 * Math.PI * 2
+        const p = at(fr, radius * Math.cos(a), height, radius * Math.sin(a))
+        if (inside(Math.fround(p.x), Math.fround(p.y), Math.fround(p.z))) return true
+      }
+    }
   }
   return false
 }
