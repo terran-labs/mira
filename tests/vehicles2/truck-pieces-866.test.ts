@@ -79,9 +79,12 @@ describe('trucks made in pieces (#866)', () => {
   })
 
   describe('beside the dive', () => {
+    // The scheduler remembers the last turn. A new dive must start after it even when fake frames outrun real time.
+    let now = 0
     /** Frames that begin when the test says so. `work` is what the frame does itself, `piece` what one step costs. */
     function dive(piece: number) {
-      let now = Math.ceil(performance.now()) + 1000, frame: FrameRequestCallback[] = []
+      now = Math.ceil(Math.max(now, performance.now())) + 1000
+      let frame: FrameRequestCallback[] = []
       const timeline = { currentTime: now }
       vi.spyOn(performance, 'now').mockImplementation(() => now)
       vi.stubGlobal('document', { hidden: false, timeline, addEventListener: () => {}, removeEventListener: () => {} })
