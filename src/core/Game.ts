@@ -1249,8 +1249,12 @@ export class Game {
     return material => isLateVehiclePart(material, seen, required) || isLateGear(material, near)
   }
   /** Leave the shaders of far things nobody sees from this landing for the end of the entry's list, the nearest first. Returns whose they are. */
-  private leaveFar(): Set<THREE.Object3D> {
-    const eyes = this.eyes(), left = new Set<THREE.Object3D>()
+  private leaveFar(pending?: Set<System>, left = new Set<THREE.Object3D>()): Set<THREE.Object3D> {
+    // A concurrent build can finish between any two discovery draws. On a
+    // retry only inspect owners still building, leaving existing requests alone.
+    const systems = pending?.size ? [...pending] : this.systems
+    pending?.clear()
+    const eyes = this.eyes()
     // A reload gives a jet its speed back, and a new level can be prepared at full speed: far is then a second away. The entry waits for all of it.
     if (this.ownSpeed() > FAST_LANDING) return left
     // Offline, the vehicle still stands on the pad. Keep both possible landings
@@ -1259,7 +1263,11 @@ export class Game {
       if (Math.hypot(...at.v) > FAST_LANDING) return left
       eyes.push(new THREE.Vector3(...at.p))
     }
-    const groups = this.systems.flatMap(system => [...system.farGroups?.() ?? []]).filter(group => group.unseenFrom(eyes)).map(group => ({ group, metres: group.from(eyes) }))
+    const groups = systems.flatMap(system => {
+      const sites = [...system.farGroups?.() ?? []]
+      if (system.warmAfterScenery && system.farGroups && !sites.length) pending?.add(system)
+      return sites
+    }).filter(group => group.unseenFrom(eyes)).map(group => ({ group, metres: group.from(eyes) }))
     for (const { group, metres } of groups.sort((a, b) => a.metres - b.metres)) {
       const distance = () => group.reach(this.eyes())
       const reach = group.resident ? residentReach(distance, () => this.worldInView) : distance
@@ -2302,7 +2310,8 @@ export class Game {
     let lastShaderWork = shaderWorkCount()
     let discover = !!batch
     /** Far things whose shaders this entry asks for last (leaveFar). */
-    let far: ReadonlySet<THREE.Object3D> = new Set()
+    const far = new Set<THREE.Object3D>()
+    const pendingFar = new Set<System>()
     let confirmationDraws = 0
     const yieldFrame = async (label: string, discovery = discover) => {
       check()
@@ -2373,7 +2382,8 @@ export class Game {
       const leftOut: THREE.Object3D[] = []
       try {
         // What is far from every landing is asked for last, and not in this draw (#1477).
-        const near = function* (meshes?: Iterable<THREE.Object3D>) { for (const mesh of meshes ?? []) if (!(far as Set<THREE.Object3D>).has(mesh)) yield mesh }
+        if (pendingFar.size) this.leaveFar(pendingFar, far)
+        const near = function* (meshes?: Iterable<THREE.Object3D>) { for (const mesh of meshes ?? []) if (!far.has(mesh)) yield mesh }
         // The world sweep covers hidden scenery. Only vehicle-specific fixtures (such as
         // the arrival silhouette registered when the buggy skin attaches) change with a pose.
         if (view !== 'settled') shown = this.showHidden(function* (system) {
@@ -2813,7 +2823,7 @@ export class Game {
       // still let terrain start, with late meshes picked up by warmCovered.
       const staging = this.systems.map(system => system.stageLongestMeshes?.()).filter(Boolean)
       if (staging.length) await withDeadline(Promise.all(staging), entrySliceMs.value)
-      if (this.lateShaders) far = this.leaveFar()
+      if (this.lateShaders) this.leaveFar(pendingFar, far)
       draw(undefined, 'settled')
       // From here on other vehicles and gear are asked for: the player's own parts and what is in sight were in the draw above.
       if (this.lateShaders) {

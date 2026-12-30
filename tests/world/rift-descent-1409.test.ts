@@ -1,7 +1,8 @@
 import { isDeepStrictEqual } from 'node:util'
-import { Scene, Vector3 } from 'three/webgpu'
+import { Mesh, Scene, Vector3 } from 'three/webgpu'
 import { afterEach, expect, it, vi } from 'vitest'
 import { Game } from '../../src/core/Game'
+import { FarGroup } from '../../src/core/farGroup'
 import { params, worldLavaAltitude } from '../../shared/params'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { applyPlanet, PLANETS } from '../../src/world/planets'
@@ -13,6 +14,25 @@ import { currentTerrainSettings, TERRAIN_PARAM_IDS } from '../../src/world/terra
 import { requestTerrain } from '../../src/world/terrain/terrainWorkerClient'
 
 afterEach(() => vi.unstubAllGlobals())
+
+it('keeps distant alders out of the first sweep that can see a late colony without requeuing existing groups', () => {
+  const tree = new Mesh(), roof = new Mesh(), rock = new Mesh()
+  const group = (mesh: Mesh, visible: boolean) => new FarGroup('site', () => [mesh], () => 900, () => visible, 'hidden')
+  const town: FarGroup[] = []
+  const warmHiddenMeshes = vi.fn(() => () => {})
+  const game = Object.assign(Object.create(Game.prototype), {
+    scene: new Scene(), camera: { position: new Vector3() }, warmHiddenMeshes,
+    systems: [{ farGroups: () => [group(rock, false)] }, { warmAfterScenery: async () => {}, farGroups: () => town }],
+  })
+  const pending = new Set()
+  const far = game.leaveFar(pending)
+  expect([...far]).toEqual([rock])
+  town.push(group(tree, false), group(roof, true))
+  game.leaveFar(pending, far)
+  expect([...far]).toEqual([rock, tree])
+  expect(pending.size).toBe(0)
+  expect(warmHiddenMeshes).toHaveBeenCalledTimes(2)
+})
 
 it('releases the previous colony without requesting a builder for a world with no plan', async () => {
   const dispose = vi.fn(), add = vi.fn()
