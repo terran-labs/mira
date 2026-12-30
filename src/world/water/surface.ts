@@ -75,7 +75,7 @@ import { compact, enableF16, fastSimplex3, useShaderF16 } from '../../core/shade
 import { qualityLevel, resolvedQualityProfile } from '../../core/quality'
 import { drain, type SliceStep } from '../../core/sliced'
 import { createShoreFoam } from './shorelineFoam'
-import { RIVER_DRAPE_DEPTH, riverBankWeight, riverSectionY, riverStripAt } from '../terrain/lava'
+import { RIVER_DRAPE_DEPTH, riverBankWeight, riverSectionY, riverProfileAt, indexRiverSurface } from '../terrain/lava'
 import { aerationLight, riverFlow } from './riverFlow'
 import { createMobileSeaSurface, type SunkIce } from './mobileSea'
 import { calmLakeOptics, clearLakeOptics } from './calmOptics'
@@ -2875,7 +2875,7 @@ export function* riverSurfaceSteps(
           // centre, both supported banks and the extension over a still pool.
           const held = Math.min(leftBank, rightBank)
           if (banks.strip && held < 1 && absOff > 0 && ci > 1 && ci < cols - 2 && p.blend < 1) {
-            const level = riverStripAt(banks.strip, banks.half ?? inner, x, z, g)
+            const level = riverProfileAt(banks.strip, banks.half ?? inner, x, z, g)
             const target = Number.isFinite(level) ? level : Math.min(p.y, Math.max(g, seatY))
             vy += (target - vy) * (1 - held)
           }
@@ -2944,6 +2944,7 @@ export function* riverSurfaceSteps(
       }
     }
   }
+  if (banks?.strip) indexRiverSurface(banks.strip, positions, index)
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
   geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
