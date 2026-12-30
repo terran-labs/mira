@@ -26,12 +26,13 @@
  */
 import * as THREE from 'three/webgpu'
 import { attribute, uniform } from 'three/tsl'
+import { drain, type SliceStep } from '../../core/sliced'
 import type { CelebrationCycle } from '../creatures/celebrations'
 import { createFestiveKnitMaterial } from '../creatures/festiveKnit'
 import { keepsake } from '../creatures/keepsakes'
 import { useAnimalLight } from '../creatures/worldFauna/coatLight'
 import { randomStream, scenery, type Ground } from '../creatures/worldFauna/sculpt'
-import { railX, railZ, shelterFront, sleds, stakes, stoneX, stoneZ } from './layout'
+import { railX, railZ, shelterFront, signHeight, sleds, stakes, stoneX, stoneZ } from './layout'
 import { ash, bark, cord, cos, PI, sin, V } from './objects/surface'
 
 /** Single source of truth shared by festive visuals (`celebration.ts`) and solid colliders (`solids.ts`). */
@@ -40,7 +41,7 @@ export const FESTIVE_CAMP_LAYOUT = {
   leftTent: { x: -4.85, z: -7.25, doorYaw: .62, radius: 1.30, height: 2.35 },
   rightTent: { x: 6.95, z: -5.25, doorYaw: -.95, radius: 1.30, height: 2.35 },
   starTree: { x: -6.18, z: -.65, radius: .52, height: 1.66 },
-  snowYeti: { x: 6.37, z: 1.81, facing: -2.15, radius: .42, height: 1.50 },
+  snowYeti: { x: 8.92, z: -4.24, facing: -2.15, radius: .42, height: 1.50 },
 } as const
 
 export type FestiveSolidKind = keyof typeof FESTIVE_CAMP_LAYOUT
@@ -62,6 +63,8 @@ export interface CampCelebrationOptions {
   mobile: boolean
   ground: Ground
   initialCycle: CelebrationCycle | null
+  /** What it draws on that first holiday, when that was made beforehand (`campCelebrationSteps`). */
+  shapes?: readonly FestiveShape[]
   onRebuild?: (root: THREE.Group) => void
 }
 
@@ -733,11 +736,138 @@ function campPaint(mobile: boolean, cycle: CelebrationCycle) {
   return { night, tint, knit, structure, lamps, dispose() { knit.dispose(); structure.dispose(); lamps.dispose() } }
 }
 
-export function createCampCelebration({ seed, mobile, ground, initialCycle, onRebuild }: CampCelebrationOptions): CampCelebrationHandle {
+/** The festive camp's knit, timber and lamps at one distance, for one holiday. One it has none of is left out. */
+export interface FestiveShape { knit?: THREE.BufferGeometry; frame?: THREE.BufferGeometry; glow?: THREE.BufferGeometry; triangles: number }
+
+const festivePhase = (seed: number) => 2 * PI * randomStream(seed ^ 0x1264)()
+
+/** What `createCampCelebration` draws at each distance, a few things at a time. */
+export function* campCelebrationSteps(options: Pick<CampCelebrationOptions, 'seed' | 'mobile' | 'ground'>, cycle: CelebrationCycle | null): Generator<SliceStep, FestiveShape[]> {
+  const made: FestiveShape[] = []
+  if (cycle) for (const detail of [0, 1, 2] as const) made.push(yield* festiveShapeSteps(options, detail, cycle))
+  return made
+}
+
+function* festiveShapeSteps({ seed, mobile, ground }: Pick<CampCelebrationOptions, 'seed' | 'mobile' | 'ground'>, detail: 0 | 1 | 2, cycle: CelebrationCycle): Generator<SliceStep, FestiveShape> {
+  const phase = festivePhase(seed)
+  const knit = new MergedBucket()
+  const frame = new MergedBucket()
+  const glow = new MergedBucket()
+  const fine = detail === 2 && !mobile
+
+  // 1. Draw every active solid structure from `activeFestiveStructures(cycle)` at ALL 3 details (0, 1, 2)
+  // so visuals and Rapier colliders match 1-to-1 on every holiday and every quality preset.
+  const { presentHut, leftTent, rightTent, starTree, snowYeti } = FESTIVE_CAMP_LAYOUT
+  const activeSet = new Set(activeFestiveStructures(cycle))
+  if (activeSet.has('presentHut')) {
+    addCompactPresentHut(knit, frame, glow, ground, presentHut.x, presentHut.z, presentHut.angle, cycle, phase, detail, mobile)
+  }
+
+  yield
+
+  // 2. Two cozy glowing Round Wool-Tuft Hearth Tents in the background semicircle.
+  if (activeSet.has('leftTent')) {
+    addHearthTent(knit, frame, ground, leftTent.x, leftTent.z, leftTent.doorYaw, leftTent.radius, leftTent.height, cycle, phase + .7, fine)
+  }
+  if (activeSet.has('rightTent')) {
+    addHearthTent(knit, frame, ground, rightTent.x, rightTent.z, rightTent.doorYaw, rightTent.radius, rightTent.height, cycle, phase + 1.9, fine)
+  }
+
+  yield
+
+  // 3. Easter Egg 1 & 2 (drawn at all 3 details in lean LOD0 form so their solid colliders always match visuals).
+  if (activeSet.has('snowYeti')) {
+    addSnowYetiEasterEgg(knit, frame, ground, snowYeti.x, snowYeti.z, snowYeti.facing, cycle, phase, detail)
+  }
+  if (activeSet.has('starTree')) {
+    addCelebrationTreeEasterEgg(knit, frame, glow, ground, starTree.x, starTree.z, cycle, phase, detail)
+  }
+
+  yield
+
+  // 4. Main bow shelter festive arch banner + cozy interior corner present stacks (detail > 0).
+  if (detail > 0) {
+    const primary = new THREE.Color(cycle.palette.primary)
+    const secondary = new THREE.Color(cycle.palette.secondary)
+    const accent = new THREE.Color(cycle.palette.accent)
+    const ribbon = new THREE.Color(cycle.palette.ribbon)
+    const trim = new THREE.Color(cycle.palette.trim)
+
+    // Festive garland across main shelter front arch!
+    const sLeft = new V(-2.72, ground(-2.72, shelterFront) + 2.02, shelterFront + .05)
+    const sTop = new V(0, ground(0, shelterFront) + 3.36, shelterFront + .05)
+    const sRight = new V(2.72, ground(2.72, shelterFront) + 2.02, shelterFront + .05)
+    addGarlandSpan(knit, frame, glow, sLeft, sTop, .16, 5, cycle, phase)
+    addGarlandSpan(knit, frame, glow, sTop, sRight, .16, 5, cycle, phase + 1.4)
+
+    // Corner gift bundles inside main bow shelter (leaves middle path open).
+    if (cycle.campProps.presents) {
+      addParcel(knit, frame, -1.68, ground(-1.68, -7.70) - .02, -7.70, .58, .48, .50, .18, primary, ribbon, .35, fine)
+      addParcel(knit, frame, -1.16, ground(-1.16, -7.95) - .02, -7.95, .44, .38, .40, -.22, secondary, accent, .35, fine)
+      addParcel(knit, frame, 1.66, ground(1.66, -7.72) - .02, -7.72, .56, .46, .48, -.16, accent, primary, .35, fine)
+      addGiftSack(knit, frame, 1.18, ground(1.18, -7.94) - .02, -7.94, .44, .68, trim, ribbon, .35, phase + 3, fine)
+
+      // Festive sled delivery gifts resting on the big wooden sled!
+      const bigSled = sleds[0]
+      const sx = bigSled.across, sz = bigSled.along, sy = ground(sx, sz) + .46
+      addParcel(knit, frame, sx - .04, sy, sz - .26, .62, .46, .56, bigSled.angle + .08, primary, ribbon, .15, fine)
+      addParcel(knit, frame, sx + .04, sy, sz + .34, .54, .40, .50, bigSled.angle - .10, secondary, accent, .15, fine)
+      addParcel(knit, frame, sx, sy + .45, sz + .02, .42, .32, .40, bigSled.angle + .22, trim, primary, .15, fine)
+    }
+
+    yield
+
+    // 4. High cultural garlands along windbreak stakes, right flank, and visitor sign!
+    if (cycle.campProps.garlands) {
+      const stakeTops = stakes.map(([x, z, h]) => new V(x, ground(x, z) + h, z))
+      for (let i = 1; i < stakeTops.length; i++) {
+        addGarlandSpan(knit, frame, glow, stakeTops[i - 1], stakeTops[i], .24, 4, cycle, phase + i * 1.1)
+      }
+      // Right flank garland: shelter right corner -> right sight stone -> right hearth tent!
+      const rStone = new V(stoneX(1), ground(stoneX(1), stoneZ(1)) + 1.25, stoneZ(1))
+      const rTent = new V(6.95, ground(6.95, -5.25) + 1.85, -5.25)
+      addGarlandSpan(knit, frame, glow, sRight, rStone, .28, 4, cycle, phase + 3.2)
+      addGarlandSpan(knit, frame, glow, rStone, rTent, .26, 4, cycle, phase + 4.3)
+      // Visitor sign welcome bunting!
+      const signL = new V(railX(-.84), ground(railX(-.84), railZ(-.84)) + signHeight - .02, railZ(-.84))
+      const signR = new V(railX(.84), ground(railX(.84), railZ(.84)) + signHeight - .02, railZ(.84))
+      addGarlandSpan(knit, frame, glow, signL, signR, .18, 5, cycle, phase + 5.1)
+    }
+  }
+
+  yield
+
+  // 7. Silhouette-adapting glowing cultural lamps flanking the entrance, hut, and shelter!
+  if (cycle.campProps.lanterns || cycle.campProps.diyas) {
+    const lampSpots: readonly [number, number][] = detail === 0
+      ? [[-4.98, 5.94], [4.98, 5.94], [-3.15, -5.92], [3.15, -5.92]]
+      : [
+        [-4.98, 5.94], [4.98, 5.94],
+        ...(activeSet.has('presentHut') ? [[-5.95, 2.86], [-7.56, 5.14]] as [number, number][] : []),
+        [-3.15, -5.92], [3.15, -5.92],
+        [6.02, .39], [-6.28, .84],
+      ]
+    for (let i = 0; i < lampSpots.length; i++) {
+      addCulturalLamp(frame, glow, ground, lampSpots[i][0], lampSpots[i][1], cycle, phase + i * 1.7)
+    }
+  }
+  yield
+
+  const made: FestiveShape = { triangles: 0 }
+  for (const [name, bucket] of [['knit', knit], ['frame', frame], ['glow', glow]] as const) {
+    if (!bucket.indices.length) continue
+    made[name] = bucket.geometry()
+    made.triangles += bucket.indices.length / 3
+  }
+  yield
+  return made
+}
+
+export function createCampCelebration({ seed, mobile, ground, initialCycle, shapes, onRebuild }: CampCelebrationOptions): CampCelebrationHandle {
   const root = new THREE.Group()
   root.name = 'Yeti camp celebration'
 
-  const phase = 2 * PI * randomStream(seed ^ 0x1264)()
+  const phase = festivePhase(seed)
   let paint: ReturnType<typeof campPaint> | null = null
 
   let levelMeshes: (THREE.Mesh[] | undefined)[] = [undefined, undefined, undefined]
@@ -763,111 +893,16 @@ export function createCampCelebration({ seed, mobile, ground, initialCycle, onRe
     triangleCounts = [0, 0, 0]
   }
 
-  function buildDetail(detail: 0 | 1 | 2, cycle: CelebrationCycle): THREE.Mesh[] {
-    const knit = new MergedBucket()
-    const frame = new MergedBucket()
-    const glow = new MergedBucket()
-    const fine = detail === 2 && !mobile
-
-    // 1. Draw every active solid structure from `activeFestiveStructures(cycle)` at ALL 3 details (0, 1, 2)
-    // so visuals and Rapier colliders match 1-to-1 on every holiday and every quality preset.
-    const { presentHut, leftTent, rightTent, starTree, snowYeti } = FESTIVE_CAMP_LAYOUT
-    const activeSet = new Set(activeFestiveStructures(cycle))
-    if (activeSet.has('presentHut')) {
-      addCompactPresentHut(knit, frame, glow, ground, presentHut.x, presentHut.z, presentHut.angle, cycle, phase, detail, mobile)
-    }
-
-    // 2. Two cozy glowing Round Wool-Tuft Hearth Tents in the background semicircle.
-    if (activeSet.has('leftTent')) {
-      addHearthTent(knit, frame, ground, leftTent.x, leftTent.z, leftTent.doorYaw, leftTent.radius, leftTent.height, cycle, phase + .7, fine)
-    }
-    if (activeSet.has('rightTent')) {
-      addHearthTent(knit, frame, ground, rightTent.x, rightTent.z, rightTent.doorYaw, rightTent.radius, rightTent.height, cycle, phase + 1.9, fine)
-    }
-
-    // 3. Easter Egg 1 & 2 (drawn at all 3 details in lean LOD0 form so their solid colliders always match visuals).
-    if (activeSet.has('snowYeti')) {
-      addSnowYetiEasterEgg(knit, frame, ground, snowYeti.x, snowYeti.z, snowYeti.facing, cycle, phase, detail)
-    }
-    if (activeSet.has('starTree')) {
-      addCelebrationTreeEasterEgg(knit, frame, glow, ground, starTree.x, starTree.z, cycle, phase, detail)
-    }
-
-    // 4. Main bow shelter festive arch banner + cozy interior corner present stacks (detail > 0).
-    if (detail > 0) {
-      const primary = new THREE.Color(cycle.palette.primary)
-      const secondary = new THREE.Color(cycle.palette.secondary)
-      const accent = new THREE.Color(cycle.palette.accent)
-      const ribbon = new THREE.Color(cycle.palette.ribbon)
-      const trim = new THREE.Color(cycle.palette.trim)
-
-      // Festive garland across main shelter front arch!
-      const sLeft = new V(-2.72, ground(-2.72, shelterFront) + 2.02, shelterFront + .05)
-      const sTop = new V(0, ground(0, shelterFront) + 3.36, shelterFront + .05)
-      const sRight = new V(2.72, ground(2.72, shelterFront) + 2.02, shelterFront + .05)
-      addGarlandSpan(knit, frame, glow, sLeft, sTop, .16, 5, cycle, phase)
-      addGarlandSpan(knit, frame, glow, sTop, sRight, .16, 5, cycle, phase + 1.4)
-
-      // Corner gift bundles inside main bow shelter (leaves middle path open).
-      if (cycle.campProps.presents) {
-        addParcel(knit, frame, -1.68, ground(-1.68, -7.70) - .02, -7.70, .58, .48, .50, .18, primary, ribbon, .35, fine)
-        addParcel(knit, frame, -1.16, ground(-1.16, -7.95) - .02, -7.95, .44, .38, .40, -.22, secondary, accent, .35, fine)
-        addParcel(knit, frame, 1.66, ground(1.66, -7.72) - .02, -7.72, .56, .46, .48, -.16, accent, primary, .35, fine)
-        addGiftSack(knit, frame, 1.18, ground(1.18, -7.94) - .02, -7.94, .44, .68, trim, ribbon, .35, phase + 3, fine)
-
-        // Festive sled delivery gifts resting on the big wooden sled!
-        const bigSled = sleds[0]
-        const sx = bigSled.across, sz = bigSled.along, sy = ground(sx, sz) + .46
-        addParcel(knit, frame, sx - .04, sy, sz - .26, .62, .46, .56, bigSled.angle + .08, primary, ribbon, .15, fine)
-        addParcel(knit, frame, sx + .04, sy, sz + .34, .54, .40, .50, bigSled.angle - .10, secondary, accent, .15, fine)
-        addParcel(knit, frame, sx, sy + .45, sz + .02, .42, .32, .40, bigSled.angle + .22, trim, primary, .15, fine)
-      }
-
-      // 4. High cultural garlands along windbreak stakes, right flank, and visitor sign!
-      if (cycle.campProps.garlands) {
-        const stakeTops = stakes.map(([x, z, h]) => new V(x, ground(x, z) + h, z))
-        for (let i = 1; i < stakeTops.length; i++) {
-          addGarlandSpan(knit, frame, glow, stakeTops[i - 1], stakeTops[i], .24, 4, cycle, phase + i * 1.1)
-        }
-        // Right flank garland: shelter right corner -> right sight stone -> right hearth tent!
-        const rStone = new V(stoneX(1), ground(stoneX(1), stoneZ(1)) + 1.25, stoneZ(1))
-        const rTent = new V(6.95, ground(6.95, -5.25) + 1.85, -5.25)
-        addGarlandSpan(knit, frame, glow, sRight, rStone, .28, 4, cycle, phase + 3.2)
-        addGarlandSpan(knit, frame, glow, rStone, rTent, .26, 4, cycle, phase + 4.3)
-        // Visitor sign welcome bunting!
-        const signL = new V(railX(-.84), ground(railX(-.84), railZ(-.84)) + 2.26, railZ(-.84))
-        const signR = new V(railX(.84), ground(railX(.84), railZ(.84)) + 2.26, railZ(.84))
-        addGarlandSpan(knit, frame, glow, signL, signR, .18, 5, cycle, phase + 5.1)
-      }
-    }
-
-    // 7. Silhouette-adapting glowing cultural lamps flanking the entrance, hut, and shelter!
-    if (cycle.campProps.lanterns || cycle.campProps.diyas) {
-      const lampSpots: readonly [number, number][] = detail === 0
-        ? [[-4.98, 5.94], [4.98, 5.94], [-3.15, -5.92], [3.15, -5.92]]
-        : [
-          [-4.98, 5.94], [4.98, 5.94],
-          ...(activeSet.has('presentHut') ? [[-5.95, 2.86], [-7.56, 5.14]] as [number, number][] : []),
-          [-3.15, -5.92], [3.15, -5.92],
-          [6.45, .65], [-6.28, .84],
-        ]
-      for (let i = 0; i < lampSpots.length; i++) {
-        addCulturalLamp(frame, glow, ground, lampSpots[i][0], lampSpots[i][1], cycle, phase + i * 1.7)
-      }
-    }
-
+  function buildDetail(detail: 0 | 1 | 2, shape: FestiveShape): THREE.Mesh[] {
     const meshes: THREE.Mesh[] = []
     const { knit: wool, structure, lamps } = paint!
-    const pairs: readonly [string, MergedBucket, THREE.Material][] = [
-      [`Yeti camp festive knit ${detail}`, knit, wool.material],
-      [`Yeti camp festive structure ${detail}`, frame, structure],
-      [`Yeti camp festive glow ${detail}`, glow, lamps],
+    const pairs: readonly [string, THREE.BufferGeometry | undefined, THREE.Material][] = [
+      [`Yeti camp festive knit ${detail}`, shape.knit, wool.material],
+      [`Yeti camp festive structure ${detail}`, shape.frame, structure],
+      [`Yeti camp festive glow ${detail}`, shape.glow, lamps],
     ]
-    let tris = 0
-    for (const [name, bucket, mat] of pairs) {
-      if (!bucket.indices.length) continue
-      const g = bucket.geometry()
-      tris += bucket.indices.length / 3
+    for (const [name, g, mat] of pairs) {
+      if (!g) continue
       const mesh = new THREE.Mesh(g, mat)
       mesh.name = name
       mesh.visible = false
@@ -876,18 +911,17 @@ export function createCampCelebration({ seed, mobile, ground, initialCycle, onRe
       root.add(mesh)
       meshes.push(mesh)
     }
-    triangleCounts[detail] = tris
+    triangleCounts[detail] = shape.triangles
     return meshes
   }
 
-  function rebuild(cycle: CelebrationCycle | null, notify = false): void {
+  function rebuild(cycle: CelebrationCycle | null, notify = false, ready?: readonly FestiveShape[]): void {
     activeCycle = cycle
     clearGeometry()
     if (!cycle) return
     ensureMaterials(cycle)
-    for (const detail of [0, 1, 2] as const) {
-      levelMeshes[detail] = buildDetail(detail, cycle)
-    }
+    const made = ready ?? drain(campCelebrationSteps({ seed, mobile, ground }, cycle))
+    for (const detail of [0, 1, 2] as const) levelMeshes[detail] = buildDetail(detail, made[detail])
     applyDetail(shownDetail)
     if (notify) onRebuild?.(root)
   }
@@ -902,7 +936,7 @@ export function createCampCelebration({ seed, mobile, ground, initialCycle, onRe
     }
   }
 
-  rebuild(initialCycle)
+  rebuild(initialCycle, false, shapes)
 
   return {
     root,

@@ -34,6 +34,8 @@ export interface LampPose {
   readonly landing: number
   /** Half angle of the usable light, radians: the spot's, and the pool's skirt. */
   readonly spread: number
+  /** The same in the open, where a cave has widened it (caveLampPose). */
+  readonly openSpread?: number
   /** How far the light reaches, metres. */
   readonly reach: number
 }
@@ -99,6 +101,25 @@ export function lampPoseFor(kind: string): LampPose {
   }
   if (kind === 'jet' && Number(headlampOptics.value) > 0) return JET_RIBBON_POSE
   return kind === 'hovercraft' || kind === 'jet' || kind === 'tank' || kind === 'cyber' || kind === 'omega' || kind === 'rey' ? LAMP_POSES[kind] : LAMP_POSES.buggy
+}
+
+/**
+ * In a cave the lamps are the only light there is, so there they open wider at the same strength (#1028): both walls can be
+ * read 20 to 25 m ahead. The width is the owner's choice ("3. Widest", 29 December 2026). Its known limit: the lamps cast no
+ * shadow, so a little light falls behind a pillar.
+ */
+export const CAVE_LAMP_SPREAD = 65 * Math.PI / 180
+const cavePosed: { -readonly [K in keyof LampPose]: LampPose[K] } = { ...LAMP_POSES.buggy }
+/**
+ * The player's lamp in a cave. `inCave` is 0 in the open, where nothing changes, and near 1 deep in (cavernDepthCue).
+ * One shape for the rock, a mouth, the ground patch and the real spot lights, so none ends beside another. Reuses one object.
+ */
+export function caveLampPose(pose: LampPose, inCave: number): LampPose {
+  if (!(inCave > 0) || pose.spread >= CAVE_LAMP_SPREAD) return pose
+  Object.assign(cavePosed, pose)
+  cavePosed.spread = pose.spread + (CAVE_LAMP_SPREAD - pose.spread) * Math.min(1, inCave)
+  cavePosed.openSpread = pose.spread
+  return cavePosed
 }
 
 /** The axis's angle below the vehicle's forward direction, radians. */
@@ -180,7 +201,8 @@ export function poseSpot(spot: T.SpotLight, pose: LampPose, x: number, size = 1,
   const e = spot.parent?.matrixWorld.elements
   const depth = waterDepth ?? (e ? lampDepth(e[1] * x + e[5] * py + e[9] * pz + e[13]) : -Infinity)
   const boost = underwaterBeam(depth)
-  spot.angle = Math.min(MAX_SPREAD, pose.spread * boost.spread); spot.penumbra = SPOT_PENUMBRA; spot.decay = SPOT_DECAY
+  // In a flooded cave the wider of the two holds: diving narrows nothing, and the widths do not multiply.
+  spot.angle = Math.min(MAX_SPREAD, Math.max(pose.spread, (pose.openSpread ?? pose.spread) * boost.spread)); spot.penumbra = SPOT_PENUMBRA; spot.decay = SPOT_DECAY
   spot.distance = pose.reach * boost.reach
   spot.color.copy(BEAM_COLOUR).multiplyScalar(boost.gain)
   const a = lampAxis(pose, spotAxis, lampRangeScale(depth))

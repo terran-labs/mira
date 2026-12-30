@@ -19,14 +19,14 @@
 import { SHAFT_REACH, underwaterShafts } from '../water/shafts'
 import { mediumHere } from '../water/drawnSurface'
 import { cameraInLavaNode } from '../water/daylight'
-import { scatteredWater } from '../water/underwater'
+import { openWaterLight, SNELL_EDGE_HI, SNELL_EDGE_LO } from '../water/underwater'
 import { callLavaMediumGlow } from '../water/lavaMedium'
 import { BackSide, BoxGeometry, LessEqualDepth, Mesh, NodeMaterial, Vector2, Vector3, Vector4, type Camera, type Node, type WebGPURenderer } from 'three/webgpu'
 import { DataTexture, LinearFilter, RepeatWrapping, SRGBColorSpace } from 'three/webgpu'
 import { texture } from 'three/tsl'
 import type { Terrain } from '../Terrain'
 import { MAX_CELESTIAL_BODIES } from './ephemeris'
-import { SKY_ATLAS_COLS, SKY_ATLAS_ROWS, SkyPlanetAtlas, skyBodyStyleForId, skyTexturedPlanets, skyTexturedPlanetsActive } from './skyPlanetAtlas'
+import { SKY_ATLAS_COLS, SKY_ATLAS_ROWS, SkyPlanetAtlas, skyBodyStyleForId, skyPlanetMapsDrawn, skyTexturedPlanets, skyTexturedPlanetsActive } from './skyPlanetAtlas'
 import {
   Break, Fn, If, Loop, abs, acos, add, asin, atan, cameraPosition, clamp, context, cos, cross, dFdx, dFdy, dot, exp, float, floor, fract, inverseSqrt, length, max, min, mix,
   modelViewProjection, mul, normalize, positionWorld, pow, renderGroup, select, sin, smoothstep, sqrt, sub, time, uniform, uniformArray, vec2, vec3, vec4, wgslFn,
@@ -70,14 +70,12 @@ import { drawnSunHeight, terminatorOn, terminatorU } from './terminatorNodes'
 import { terminatorLive } from './terminator'
 import { createIonoUniforms, ionoAuroraNode } from './ionoNodes'
 import { CUTOFF_ANGLE, STEEPNESS, SUN_E_MAX, BETA_EPSILON, GLOW_CAP_COS, GLOW_SHARE_FROM, GLOW_SHARE_TO, GLOW_DESAT, GLOW_KNEE, GLOW_POWER, MIE_ZENITH_LENGTH, SAT_LEAN, SUN_DESAT, RAYLEIGH_ZENITH_LENGTH, SKY_FLOOR, SKY_SCALE, METEOR_LANE_PERIODS, METEOR_NIGHT_LANES, meteorLaneChance } from './skyMath'
+import { ECLIPSE_ZENITH_TINT } from './eclipse'
 
 type N = any // TSL node; the published types are too strict for shader code written like this
 
 /** Water's refractive index (#648): a sight line from under water leaves the surface bent by this. */
 const WATER_INDEX = 1.333
-/** Snell's window, as the height of a sight line in the water: total internal reflection below the first, the full sky above the second (the sharp edge is cos 48.6 degrees, 0.661). */
-const SNELL_EDGE_LO = 0.62
-const SNELL_EDGE_HI = 0.7
 /** How far the waves tip a sight line through the window (radians, about), and how much more per metre down (scattering). */
 const UNDER_WOBBLE = 0.008
 const UNDER_WOBBLE_DEPTH = 0.0003
@@ -139,7 +137,7 @@ const hash3 = Fn(([q]: [N]) => {
 }, { q: 'vec3', return: 'vec3' }) as (q: N) => N
 
 /** Pure leaf helper computing rotating equirectangular atlas UV on a hit celestial sphere (#545). */
-const celestialAtlasUvFn = Fn(([direction, disk, spin, slotIdx]: [N, N, N, N]) => {
+export const celestialAtlasUvFn = Fn(([direction, disk, spin, slotIdx]: [N, N, N, N]) => {
   const along = dot(direction, disk.xyz).toVar()
   const tanSq = max(0.0, float(1.0).sub(along.mul(along))).toVar()
   const hit = along.sub(sqrt(max(disk.w.mul(disk.w).sub(tanSq), 0)))
@@ -385,7 +383,7 @@ const bodyTerminatorValue = new Vector2(0, 0)
 const bodyTerminatorU = uniform(bodyTerminatorValue).setGroup(renderGroup).onRenderUpdate(() =>
   bodyTerminatorValue.set(0.135 * Math.max(0, skyBodyTerminatorSoftness.value - 1), Math.max(0, skyBodyNightLift.value)))
 
-const callCelestialBodyDisc = (
+export const callCelestialBodyDisc = (
   curCol: N, direction: N, disk: N, color: N, light: N, phase: N, Fex: N, bg: N, behind: N, glare: N, sun: N, flags: N, vis: N, bodyMeta: N, texSample: N,
 ): N => Fn((_: unknown[], builder: N) => {
   if (useShaderF16(builder)) {
@@ -980,9 +978,7 @@ export class AlienSkyMesh extends Mesh {
   syncCelestialMeta(slotIndex: number, id: string | undefined, spin: number, budget: { remaining: number }): void {
     const slot = this.bodies[slotIndex]
     if (!slot) return
-    const leanMobile = resolvedQualityProfile() === 'mobile' && Math.round(qualityLevel.value) <= 3
-    const active = !leanMobile && skyTexturedPlanetsActive()
-    const atlasSlot = this.skyPlanetAtlas.syncSlot(slotIndex, id, active, budget)
+    const atlasSlot = this.skyPlanetAtlas.syncSlot(slotIndex, id, skyPlanetMapsDrawn(), budget)
     const style = skyBodyStyleForId(id)
     slot.meta.value.set(spin, atlasSlot, style.style, style.nightGlow)
   }
@@ -1108,6 +1104,12 @@ export class AlienSkyMesh extends Mesh {
   readonly nightColor = uniform(new Vector3(0, 0, 0))
   /** Twilight glow colour (already scaled by twilight amount), see skyMath.twilightShape. */
   readonly twilightColor = uniform(new Vector3(0, 0, 0))
+  /**
+   * Solar eclipse uniforms (#1596): (fraction, coronaGain, occulterRadius, zenithDeepen), and
+   * omnidirectional 360-degree warm horizon ring radiance. All strictly zero when no eclipse.
+   */
+  readonly eclipse = uniform(new Vector4(0, 0, 0, 0))
+  readonly eclipseHorizon = uniform(new Vector3(0, 0, 0))
   /** Star and moon brightness (already scaled by night amount). */
   readonly starBrightness = uniform(0)
   readonly starFieldGain = uniform(0)
@@ -1528,7 +1530,7 @@ export class AlienSkyMesh extends Mesh {
       const sunAngularDiameterCos = (this.sunDisc as N).x
 
       const direction = normalize((positionWorld as N).sub(cameraPosition)).toVar() as N
-      // Underwater outside Snell's window (medium >= 0.999 and direction.y <= 0.45), transmission is
+      // Underwater outside Snell's window (medium >= 0.999 and direction.y <= SNELL_EDGE_LO), transmission is
       // identically 0 so the final pixel is pure water scatter: skip sky scattering, clouds, and haze.
       // 2-bit skyLiquidMode mask: bit 0 = lava medium, bit 1 = water medium (0 = dry, 1 = lava-only,
       // 2 = water-only, 3 = water+lava). Prunes dead lavaMediumGlow on water worlds and Snell/water
@@ -1750,6 +1752,32 @@ export class AlienSkyMesh extends Mesh {
           })
         })
 
+        // Pearly solar-eclipse corona (#1596): slow pearly streamers, fine radial filaments, and an
+        // inner chromospheric ring radiating cleanly from the occulting disc's limb. Uniform-guarded
+        // behind eclipse.y > 0.0005 so normal midday pays zero ALU cost and compiles zero extra shaders.
+        const eclipseU = this.eclipse as N
+        If(eclipseU.y.greaterThan(0.0005).and(cosTheta.greaterThan(SUN_LOOK_GONE_COS)).and(open.greaterThan(0.5)), () => {
+          const ang = sqrt(max(float(2.0).sub(cosTheta.mul(2.0)), 0.0)).toVar() as N
+          const rimR = max(eclipseU.z, float(0.0093)).toVar() as N
+          const limbDist = max(ang.sub(rimR), float(0.0)).toVar() as N
+          const dNorm = limbDist.div(max(rimR, float(0.008))).toVar() as N
+          const across = vec2(dot(direction, terminatorU.sunRight), dot(direction, terminatorU.sunUp)).toVar() as N
+          const round = across.mul(inverseSqrt(max(dot(across, across), 1e-10))).toVar() as N
+          const cWave = (scale: number, shift: number, rate: number): N =>
+            clamp(noise(round.mul(scale).add(vec2(time.mul(rate).add(shift), time.mul(-rate * 0.6).add(shift * 1.7)))).mul(0.45).add(0.5), 0.0, 1.0)
+          const innerRing = exp(dNorm.mul(-2.8)).mul(2.6).add(exp(dNorm.mul(-0.95)).mul(0.72))
+          const eqBias = round.x.mul(round.x).mul(0.65).add(0.35)
+          const petal = cWave(1.6, 5.0, 0.025).toVar()
+          const streamers = exp(dNorm.mul(-0.38)).mul(petal.mul(petal).mul(1.55).add(0.34)).mul(eqBias).mul(1.05)
+          const fine = cWave(12.0, 2.0, 0.05).toVar()
+          const filaments = fine.mul(fine).mul(fine).mul(exp(dNorm.mul(-1.1))).mul(1.1)
+          const reach = smoothstep(SUN_LOOK_GONE_COS, SUN_LOOK_FULL_COS, cosTheta)
+          const coronaCol = vec3(0.94, 0.96, 1.0).mul(innerRing)
+            .add(vec3(0.86, 0.92, 1.0).mul(streamers))
+            .add(vec3(0.96, 0.97, 1.0).mul(filaments))
+          sundiscColor.addAssign(coronaCol.mul(eclipseU.y).mul(Fex).mul(reach))
+        })
+
         // Moonlit night + twilight: skip completely during bright daylight when both uniforms are zero.
         const nColor = this.nightColor as N
         const twiColor = this.twilightColor as N
@@ -1768,6 +1796,17 @@ export class AlienSkyMesh extends Mesh {
             nightBase.addAssign(twiColor.mul(c.mul(c).mul(c).mul(twiFall)))
           })
           night.assign(nightBase.mul(air))
+        })
+
+        // Solar-eclipse twilight zenith deepening & 360-degree warm horizon band (#1596).
+        // Evaluated identically across per-pixel raymarch, Mobile Sky-View LUT, and Preetham fallback;
+        // skipped entirely at midday when eclipse.w === 0.
+        If(eclipseU.w.greaterThan(0.0005), () => {
+          const upMask = smoothstep(0.02, 0.55, skyY)
+          const zenithTint = mix(vec3(1.0), vec3(...ECLIPSE_ZENITH_TINT), eclipseU.w.mul(upMask))
+          graded.mulAssign(zenithTint)
+          const hRing = exp(max(skyY, 0.0).mul(-9.5)).mul(smoothstep(-0.05, 0.015, skyY))
+          night.addAssign((this.eclipseHorizon as N).mul(hRing).mul(air))
         })
 
         If(optics.y.greaterThan(0).and(openSky), () => {
@@ -2108,6 +2147,12 @@ export class AlienSkyMesh extends Mesh {
                 const ngT = clamp(sunHere.add(0.2).mul(5.0), 0.0, 1.0).toVar() as N
                 nightGlow.assign(float(1.0).sub(ngT.mul(ngT).mul(float(3.0).sub(ngT.mul(2.0)))).mul(this.cloudNightGlow))
               })
+              // Dim flat dome clouds smoothly in lockstep with volumetric clouds during solar eclipse (#1596).
+              If((this.eclipse as N).x.greaterThan(0.0005), () => {
+                const eclOpen = float(1.0).sub((this.eclipse as N).x).max(0.0)
+                sunEHere.mulAssign(eclOpen.mul(eclOpen).mul(0.985).add(0.015))
+                dayFactor.mulAssign(eclOpen.mul(0.75).add(0.25))
+              })
               // Sunlit cloud takes the graded sun and sky too (skyMath.sunlightColor, gradeGlow).
               const rawSun = sunEHere.mul(Fex).mul(0.22 * 0.04).toVar() as N
               const skyAmbient = graded.add(night).toVar()
@@ -2391,20 +2436,15 @@ export class AlienSkyMesh extends Mesh {
             sunPatch.assign(min(select(atmoOn, atmoU.extra.z, vSunE).mul(Fex), 80.0).mul(colour).mul(lobe).mul(shimmer).mul(keep).mul(peak).mul(fade))
           })
           const mediumCol = vec3(0).toVar()
-          // Downwelling daylight brightens water viewed upward toward Snell's window instead of
-          // forming a flat dark ceiling (#1328); zero at night and under lava.
-          const upWaterGlow = smoothstep(float(-0.15), float(SNELL_EDGE_HI), viewDir.y)
-            .mul(0.55)
-            .mul(smoothstep(0.0, 0.25, sunDir.y))
-          const litWaterTint = this.underwaterTint.mul(float(1).add(upWaterGlow))
+          const open = this.underwaterTint.mul(openWaterLight(viewDir.y, sunDir.y, shafts))
           if (inLava) {
             If(inLava, () => {
               mediumCol.assign(callLavaMediumGlow(cameraPosition, viewDir, this.underwaterTint, time))
             }).Else(() => {
-              mediumCol.assign(scatteredWater(litWaterTint, shafts))
+              mediumCol.assign(open)
             })
           } else {
-            mediumCol.assign(scatteredWater(litWaterTint, shafts))
+            mediumCol.assign(open)
           }
           outColor.assign(mix(baseOut, mediumCol, medium.mul(float(1).sub(transmission))).add(sunPatch.mul(medium)))
         }

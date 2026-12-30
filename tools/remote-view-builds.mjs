@@ -9,7 +9,8 @@
 // kind: B switches to it out of sight, then is placed in front of A's camera at 30, 60, 90 and 120 m
 // in turn, a second each, while A records every pipeline created. Then A climbs to Cinematic through the
 // shell's veil, as a player does, and the three kinds are shown again.
-import { writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
 import { serveStable } from './serve-stable.mjs'
 
@@ -108,7 +109,9 @@ try {
     await show('after a climb to Cinematic')
   }
 } catch (e) { out.errors.push(String(e)) } finally {
-  await writeFile(`/tmp/syn3h-queue/remote-view-builds-${label}.json`, JSON.stringify(out, null, 2))
+  const queue = `${tmpdir()}/syn3h-queue`
+  await mkdir(queue, { recursive: true })
+  await writeFile(`${queue}/remote-view-builds-${label}.json`, JSON.stringify(out, null, 2))
   await browser.close(); await app.close()
 }
 console.log(JSON.stringify({ errors: out.errors }))

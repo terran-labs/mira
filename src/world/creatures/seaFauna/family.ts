@@ -15,7 +15,7 @@ import { retire } from '../../../core/retire'
 import { worldLavaAltitude } from '../../../../shared/params'
 import { faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
 import { resolvedQualityProfile } from '../../../core/quality'
-import type { Game } from '../../../core/Game'
+import type { Game, System } from '../../../core/Game'
 import { drain, LateJob, orTakenBack, runSliced, type SliceStep } from '../../../core/sliced'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { markStaticCurveTree } from '../../curve'
@@ -160,7 +160,7 @@ export interface SeaFrame {
 }
 
 /** A family's animals. `P` is its plan. */
-export interface SeaCast<P> {
+export interface SeaCast<P> extends Pick<System, 'queueLateShaders'> {
   /** Rigid scenery drawn separately from the animal coat. */
   sceneryTriangles?(level: number): number
   /** Called once the batch is built. In pieces, if it takes long (#866). */
@@ -352,7 +352,7 @@ function* mount<P extends SeaPlan>(
     yield* fields.warm(camera)
   }
   const warmUp = {
-    precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes,
+    precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes, queueLateShaders: cast.queueLateShaders,
     async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>) {
       const jobs = [coats, ...cast.later ?? []].filter(job => !job.done)
       for (const job of jobs) await job.covered(yieldFrame, 'Building sea animals')

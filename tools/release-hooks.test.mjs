@@ -195,13 +195,13 @@ test('staging rollback targets the saved Worker version and verifies the public 
 })
 
 const smokeSections = {
-  normal: section(release, 'SHOT_PARENT="$(mktemp -d /tmp/syn3h-shot-release-normal.', '\n\nif [ -n "$DRY" ]'),
-  latency: section(release, '  SHOT_PARENT="$(mktemp -d /tmp/syn3h-shot-release-latency.', '\n  echo\n'),
+  normal: section(release, 'SHOT_PARENT="$(mktemp -d "${TMPDIR:-/tmp}/syn3h-shot-release-normal.', '\n\nif [ -n "$DRY" ]'),
+  latency: section(release, '  SHOT_PARENT="$(mktemp -d "${TMPDIR:-/tmp}/syn3h-shot-release-latency.', '\n  echo\n'),
   domain: section(domain, '  if [ -n "${MIRA_SHORT_CHECK:-}" ]; then', '\n  ;;'),
   rollback: section(rollback, '# Preserve the check'),
 }
 function callerFixture(fn) {
-  const dir = mkdtempSync(join(tmpdir(), 'mira-smoke-callers-'))
+  const dir = mkdtempSync(join(tmpdir(), 'mira smoke callers-'))
   try {
     mkdirSync(join(dir, 'bin'))
     const calls = join(dir, 'calls')
@@ -211,9 +211,11 @@ set -eu
 if [ "$1" = -d ]; then
   [ "$CASE" != allocation ] || exit 1
   shift
-  exec /usr/bin/mktemp -d "$FIXTURE/\${1##*/}"
+  [ "\${1%/*}" = "$FIXTURE" ] || exit 95
+  exec /usr/bin/mktemp -d "$1"
 fi
-exec /usr/bin/mktemp "$FIXTURE/\${1##*/}"
+[ "\${1%/*}" = "$FIXTURE" ] || exit 95
+exec /usr/bin/mktemp "$1"
 `, { mode: 0o755 })
     writeFileSync(join(dir, 'bin/node'), `#!/bin/sh
 set -eu
@@ -232,13 +234,12 @@ esac
 exit 94
 `, { mode: 0o755 })
     const invoke = (kind, scenario = 'success', host = 'mira.cc') => {
-      // Only relocate the fixed domain log into the fixture; preserve pipeline and checks.
-      const body = smokeSections[kind].replaceAll('/tmp/syn3h-domain-check.log', join(dir, 'domain.log'))
+      const body = smokeSections[kind]
       // The callers run the smoke through run_smoke (tools/smoke-run.sh), as the scripts source it.
       const result = spawnSync('/bin/sh', ['-eu', '-c', 'fail() { echo "$*" >&2; exit 1; }; die() { fail "$@"; };\n' + readFileSync(new URL('./smoke-run.sh', import.meta.url), 'utf8') + '\n' + body], {
         cwd: dir, encoding: 'utf8', timeout, maxBuffer: 1024 * 1024,
         env: { ...process.env, PATH: join(dir, 'bin') + ':' + process.env.PATH,
-          FIXTURE: dir, CALLS: calls, CASE: scenario, H: host, URL: 'https://example.test/',
+          TMPDIR: dir, FIXTURE: dir, CALLS: calls, CASE: scenario, H: host, URL: 'https://example.test/',
           LOG: join(dir, 'same-log'), PROXY_PORT: '12345', MIRA_SHOT_EVIDENCE_DIR: '/must-not-reuse/evidence',
           // The evidence-carrying smoke in the release section is the dry run's path now.
           DRY: '1' },

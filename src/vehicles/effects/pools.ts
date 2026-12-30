@@ -36,6 +36,10 @@
  * shining into one lays two patches of the same light: one on the hill, faded out where the mouth is
  * cut from it, and one on the floor. Deep in, only the floor's.
  *
+ * The player's own lamp lights the cave's rock in the rock's shader (caveHeadlight.ts), so it lays no sheet on the
+ * floor. The first metres of a mouth wear the outdoor ground instead, floor and walls, and that shader has no lamp:
+ * there the patch lies on the very triangles that are drawn (layMouth, #1028).
+ *
  * A frozen sea with open water in it has two as well, the ice and the bed under the water
  * (terrain/lampIce.ts, #1233). A lamp over the ice lays its patch on the ice, level past its edge, and
  * each pixel ends the light just inside that edge, so none hangs over the water.
@@ -59,7 +63,7 @@ import { headlightDarkGround, lampGroundGain } from './lampDarkGround'
 import { RIDE_GRAZE_GAIN_MAX, rideDistanceEnvelope, rideGrazingIncidence } from './rideLamp'
 import {
   POOL_BEAM_COLOUR, POOL_CORE, POOL_CORE_POWER, POOL_INV_DIST_MAX, POOL_MAX_SHAPE, POOL_PEAK, POOL_REFERENCE,
-  clearActivePoolLight, setActivePoolLight,
+  clearActivePoolLight, setActivePoolLight, smooth01,
 } from './poolLight'
 
 export { POOL_CORE, POOL_CORE_POWER, POOL_PEAK, POOL_REFERENCE }
@@ -111,7 +115,7 @@ export interface PoolSource {
 }
 
 /** The colour of the surface a pool lies on; `beneath` when it lies on the bed under water, `inCave` on a cave's floor, `onIce` on ice whose edge is nearer than the place. */
-export type TintAt = (x: number, z: number, out: { r: number; g: number; b: number }, beneath?: boolean, inCave?: boolean, onIce?: boolean) => void
+export type TintAt = (x: number, z: number, out: { r: number; g: number; b: number }, beneath?: boolean, inCave?: boolean, onIce?: boolean, bankRock?: number) => void
 /** The cave a lamp shines in, if any (Terrain.lampCave). */
 export type CaveAt = (x: number, y: number, z: number, dirX: number, dirZ: number, reach: number) => LampCave | null
 /** The edge of a frozen sea's ice by a lamp, if any (Terrain.lampIce). */
@@ -135,6 +139,12 @@ export const CAVE_MOUTH_SOFT = 0.16
 /** Vertical range (m) below the mouth floor over which steep approach bank normals round gently toward the cave floor grade (#1254). */
 const CAVE_LIP_SLOPE_BEVEL = 1.4
 const CAVE_LIP_SLOPE_FLOOR = 0.50
+// The bank turns down 32 cm behind the floor (realHoles.ts). Keep the
+// existing fade clear of that overlap. Otherwise the bank hides an already
+// lit floor triangle and its silhouette cuts a notch out of the beam.
+const FLOOR_START = 0.32 + CAVE_MOUTH_SOFT
+const FLOOR_FADE = 0.24
+const FLOOR_END = FLOOR_START + FLOOR_FADE
 
 const POOL_RANGE_SQ = POOL_RANGE * POOL_RANGE
 const POOL_FADE_START_SQ = (POOL_RANGE - FADE_FAR) * (POOL_RANGE - FADE_FAR)
@@ -146,10 +156,206 @@ let cachedSpread = NaN, cachedCosSpread = 1, cachedSinSpread = 0, cachedTanSprea
 
 /**
  * A pool vertex's floats, side by side in one buffer: position, slope (x, z and the reach scale),
- * strength, beneath, tint, lamp (place and cosine of its spread), axis (and reach) and the ice's edge. A frame's
+ * strength, beneath, tint, lamp (place and cosine of its spread), axis (and reach), the ice's edge and the upward part
+ * of its normal: 1 beside the slope of a ground seen from above, less on a mouth's walls, below 0 on its roof. A frame's
  * pools are then one upload, not eight.
  */
-const POS = 0, SLOPE = 3, STRENGTH = 6, BENEATH = 7, TINT = 8, LAMP = 11, AXIS = 15, EDGE = 19, WATER_DELTA = 20, STRIDE = 21
+const POS = 0, SLOPE = 3, STRENGTH = 6, BENEATH = 7, TINT = 8, LAMP = 11, AXIS = 15, EDGE = 19, WATER_DELTA = 20, UP = 21, STRIDE = 22
+/** Metres the light stands off a mouth's own triangles, against flicker with them. */
+const MOUTH_LIFT = 0.01
+/** Metres round the light in which a mouth's corners are taken along: the far level's triangles are up to 3.5 m long. */
+const MOUTH_MARGIN = 4
+/** A normal's upward part between which a mouth's rock goes from wall to ground: about the slope at which open ground turns to rock (surface.ts). */
+const MOUTH_WALL_UP = 0.63, MOUTH_GROUND_UP = 0.83
+
+/** Corners of a mouth's rock measured in one frame: the largest public mouth has 4,500 and takes 5 ms at once. The light first touches it from far off. */
+const MOUTH_STEP = 400
+/** The lamp may move this far (m) and turn this much (radians) before the lit part of a mouth is chosen again; the choice reaches as much further than the light. */
+const MOUTH_MOVE = 2, MOUTH_TURN = 0.05
+/** Below this much movement (m) and turning a parked car's light on a mouth stays as it lies. */
+const MOUTH_STILL = 0.002, MOUTH_STILL_TURN = 1e-4
+/** Floats kept for a corner: the edge of its light (NaN until the light first touches it) and its place in the cave. */
+const MOUTH_AT = 4
+/** A mouth's rock: what stays the same about each corner, the corners and triangles chosen last, and each corner's place among them. */
+interface Mouth { readonly rock: T.BufferGeometry; readonly corners: Float32Array; readonly at: Int32Array; readonly chosen: Int32Array; readonly triangles: Uint32Array }
+const inCave = { s: 0, t: 0, floor: 0 }
+/**
+ * How far along an axis a light gets that leans `along` it (a cosine), as a share of its reach. It ends at its reach in every
+ * direction; the flat end of its cone lies further out, and in a cave, where the lamps open wide (caveLampPose), would spread
+ * the same cells twice as thin. `flat`: up to that flat end all the same, which sets the cells of the long beams under water.
+ */
+const lightExtent = (along: number, cos: number, sin: number, flat: boolean): number => {
+  const edge = Math.max(0, along * cos + sin * Math.sqrt(Math.max(0, 1 - along * along)))
+  return flat ? edge / cos : along >= cos ? 1 : edge
+}
+const away2 = (v: T.Vector3, x: number, y: number, z: number): number => (v.x - x) ** 2 + (v.y - y) ** 2 + (v.z - z) ** 2
+
+/**
+ * The player's light on the rock of a cave's mouth (#1028): a copy of the triangles it can reach, with their own normals,
+ * its walls and roof in the cave's colour, its floor in that of the ground before it, as they are drawn.
+ *
+ * It lies at the start of the buffers and stays there: which triangles are lit is chosen again only when the lamp has moved
+ * or turned by a fair amount, between choices only what moves with the lamp is written, and for a parked car nothing.
+ */
+class MouthLight {
+  /** What lies at the start of the buffers. */
+  corners = 0
+  indices = 0
+  /** Patches' room that takes. */
+  room = 0
+  /** Whether this frame's lamp lights it. */
+  lit = false
+  /** What of it was written this frame. */
+  moved = false
+  replaced = false
+  private readonly mouths = new WeakMap<T.BufferGeometry, Mouth>()
+  private mouth: Mouth | null = null
+  private next: Mouth | null = null
+  private nextCorners = 0
+  private nextIndices = 0
+  /** False while corners still wait to be measured. */
+  private whole = false
+  // The lamp at the last choice, and as last written.
+  private readonly chosenLamp = new T.Vector3()
+  private readonly chosenAxis = new T.Vector3()
+  private readonly lamp = new T.Vector3()
+  private readonly axis = new T.Vector3()
+  private readonly tints: readonly [Parameters<TintAt>[2], Parameters<TintAt>[2]] = [{ r: 0, g: 0, b: 0 }, { r: 0, g: 0, b: 0 }]
+  private ox = 0
+  private oz = 0
+  private cosSpread = 0
+  private chosenSpread = 0
+  private reach = 0
+  private wet = 0
+  private dark = 0
+  private strength = -1
+  private near0 = 0
+  private near1 = 0
+  private farRatio = 0
+
+  constructor(private readonly d: Float32Array, private readonly index: Uint32Array) {}
+
+  /** Before the frame's patches: puts the last choice at the start of the buffers. */
+  begin(): void {
+    this.lit = this.moved = this.replaced = false
+    const mouth = this.next
+    if (mouth === null) return
+    this.next = null; this.mouth = mouth
+    this.corners = this.nextCorners; this.indices = this.nextIndices
+    this.room = Math.ceil(Math.max(this.corners / VERTS, this.indices / INDICES))
+    this.replaced = true; this.strength = -1
+    const d = this.d, p = mouth.rock.getAttribute('position').array, normal = mouth.rock.getAttribute('insetFrame').array, [wall, ground] = this.tints
+    for (let v = 0; v < this.corners; v++) {
+      const i = mouth.chosen[v], o = v * STRIDE, nx = normal[i * 4], ny = normal[i * 4 + 1], nz = normal[i * 4 + 2]
+      d[o + POS] = p[i * 3] + this.ox + nx * MOUTH_LIFT; d[o + POS + 1] = p[i * 3 + 1] + ny * MOUTH_LIFT; d[o + POS + 2] = p[i * 3 + 2] + this.oz + nz * MOUTH_LIFT
+      d[o + BENEATH] = 0; d[o + WATER_DELTA] = -100
+      const rise = p[i * 3 + 1] - mouth.corners[i * MOUTH_AT + 3]
+      const bank = smooth01((0.5 - rise) / 0.25) * smooth01((ny - 0.3) / (MOUTH_WALL_UP - 0.3))
+      const level = Math.max(bank, smooth01((ny - MOUTH_WALL_UP) / (MOUTH_GROUND_UP - MOUTH_WALL_UP)))
+      // The daylight normal carries hillside paint onto the level floor.
+      // Do not let that slope turn the floor away from a lamp driving out.
+      const tilt = 1 - level
+      d[o + SLOPE] = -nx * tilt; d[o + SLOPE + 1] = -nz * tilt; d[o + SLOPE + 2] = this.wet; d[o + UP] = ny
+      d[o + TINT] = wall.r + (ground.r - wall.r) * level
+      d[o + TINT + 1] = wall.g + (ground.g - wall.g) * level
+      d[o + TINT + 2] = wall.b + (ground.b - wall.b) * level
+      d[o + AXIS + 3] = this.reach
+    }
+    for (let k = 0; k < this.indices; k++) this.index[k] = mouth.triangles[k]
+  }
+
+  /** The lamp as it stands this frame. A new choice is laid with the next one. */
+  shine(rock: T.BufferGeometry, cave: LampCave, room: number, lx: number, ly: number, lz: number, ax: number, ay: number, az: number, cosSpread: number, reach: number,
+    strength: number, near0: number, near1: number, farRatio: number, wet: number, tintAt: TintAt, hillAt: (x: number, z: number) => number): void {
+    // The same rock on the same side of the wrapping world: its place carries rounding that changes as the lamp moves.
+    this.lit = this.mouth !== null && this.mouth.rock === rock && Math.abs(this.ox - cave.mouthRockX) < 1 && Math.abs(this.oz - cave.mouthRockZ) < 1
+    if (this.lit && (away2(this.lamp, lx, ly, lz) > MOUTH_STILL * MOUTH_STILL || away2(this.axis, ax, ay, az) > MOUTH_STILL_TURN * MOUTH_STILL_TURN
+      || Math.abs(this.strength - strength) > 0.002 * strength || Math.abs(this.cosSpread - cosSpread) > MOUTH_STILL_TURN || this.near0 !== near0 || this.near1 !== near1 || this.farRatio !== farRatio)) {
+      this.moved = true
+      this.lamp.set(lx, ly, lz); this.axis.set(ax, ay, az)
+      this.strength = strength; this.cosSpread = cosSpread; this.near0 = near0; this.near1 = near1; this.farRatio = farRatio
+      const d = this.d, c = this.mouth!.corners, chosen = this.mouth!.chosen
+      const share = rock.getAttribute('lampShare')
+      // Looking out, the floor hides the bank instead. Let the beam on
+      // that floor reach the lip as the lamp passes under the hill.
+      const floorEdge = FLOOR_START - FLOOR_END * cave.underHill
+      for (let v = 0, o = 0; v < this.corners; v++, o += STRIDE) {
+        const q = chosen[v] * MOUTH_AT
+        const floor = d[o + POS + 1] <= c[q + 3] + 0.5 && d[o + UP] > 0.3
+        d[o + EDGE] = ICE_CLEAR + ICE_SOFT * (floor ? (c[q] - floorEdge) / FLOOR_FADE
+          : (c[q] + CAVE_MOUTH_SOFT - CAVE_MOUTH_SHIFT) / CAVE_MOUTH_SOFT)
+        const dryEnv = near1 > 0 ? rideDistanceEnvelope(Math.hypot(d[o + POS] - lx, d[o + POS + 1] - ly, d[o + POS + 2] - lz), near0, near1, farRatio) : 1
+        d[o + STRENGTH] = strength * cave.mouthShareAt(c[q + 1], c[q + 2], c[q + 3]) * dryEnv * (share?.getX(chosen[v]) ?? 1)
+        d[o + LAMP] = lx; d[o + LAMP + 1] = ly; d[o + LAMP + 2] = lz; d[o + LAMP + 3] = cosSpread
+        d[o + AXIS] = ax; d[o + AXIS + 1] = ay; d[o + AXIS + 2] = az
+      }
+    }
+    // A light that opens as the car drives in (caveLampPose) uses up the same spare angle as one that turns.
+    const spread = Math.acos(cosSpread), spare = MOUTH_TURN - Math.abs(spread - this.chosenSpread)
+    if (this.lit && this.whole && this.reach === reach && this.wet === wet && this.dark === headlightDarkGround.value && spare > 0
+      && away2(this.chosenLamp, lx, ly, lz) < MOUTH_MOVE * MOUTH_MOVE && this.chosenAxis.x * ax + this.chosenAxis.y * ay + this.chosenAxis.z * az > Math.cos(spare)) return
+    this.chosenLamp.set(lx, ly, lz); this.chosenAxis.set(ax, ay, az)
+    this.chosenSpread = spread; this.reach = reach; this.wet = wet; this.dark = headlightDarkGround.value
+    this.choose(rock, cave, room, hillAt)
+    tintAt(lx + ax * 8, lz + az * 8, this.tints[0], false, true)
+    tintAt(cave.frontX, cave.frontZ, this.tints[1], true, false, false, cave.bankRock)
+    for (const tint of this.tints) {
+      const lift = lampGroundGain(0.2126 * tint.r + 0.7152 * tint.g + 0.0722 * tint.b, this.dark)
+      tint.r *= lift; tint.g *= lift; tint.b *= lift
+    }
+  }
+
+  /** After the frame's patches: the light is gone from a mouth the lamp has left. */
+  end(): void {
+    if (this.lit) return
+    this.mouth = null
+    this.corners = this.indices = this.room = 0
+  }
+
+  private choose(rock: T.BufferGeometry, cave: LampCave, room: number, hillAt: (x: number, z: number) => number): void {
+    const p = rock.getAttribute('position').array, triangles = rock.index!.array, count = p.length / 3
+    let mouth = this.mouths.get(rock)
+    if (!mouth) this.mouths.set(rock, mouth = { rock, corners: new Float32Array(count * MOUTH_AT).fill(NaN), at: new Int32Array(count), chosen: new Int32Array(count), triangles: new Uint32Array(triangles.length) })
+    const c = mouth.corners, at = mouth.at, ox = this.ox = cave.mouthRockX, oz = this.oz = cave.mouthRockZ
+    const { x: lx, y: ly, z: lz } = this.chosenLamp, { x: ax, y: ay, z: az } = this.chosenAxis
+    // -2: out of the light. -1: in it, not yet chosen. The light's cone is as much wider as the lamp may turn.
+    const margin = MOUTH_MARGIN + MOUTH_MOVE, far = this.reach + margin, farSq = far * far
+    const cosWide = Math.cos(this.chosenSpread + MOUTH_TURN)
+    for (let i = 0, q = 0; i < count; i++, q += 3) {
+      const x = p[q] + ox - lx, y = p[q + 1] - ly, z = p[q + 2] + oz - lz, dSq = x * x + y * y + z * z
+      at[i] = dSq < farSq && x * ax + y * ay + z * az + margin >= Math.sqrt(dSq) * cosWide ? -1 : -2
+    }
+    let chosen = 0, added = 0, measured = 0
+    this.whole = true
+    for (let t = 0; t < triangles.length; t += 3) {
+      if (at[triangles[t]] === -2 && at[triangles[t + 1]] === -2 && at[triangles[t + 2]] === -2) continue
+      if (chosen + 3 > room * VERTS || added + 3 > room * INDICES) break
+      let light = false, known = true
+      for (let k = t; k < t + 3; k++) {
+        const i = triangles[k], q = i * MOUTH_AT
+        if (Number.isNaN(c[q])) {
+          if (measured === MOUTH_STEP) { known = this.whole = false; break }
+          measured++
+          const x = p[i * 3] + ox, z = p[i * 3 + 2] + oz
+          // All of the light under the hill; where the rock comes out to the hill's surface, what the hill's own sheet leaves.
+          const cover = hillAt(x, z) - p[i * 3 + 1]
+          c[q] = cover > 1 ? cover - 0.5 : Math.max(cover - 0.5, -cave.groundEdge(x, z))
+          cave.placeAt(x, z, inCave)
+          c[q + 1] = inCave.s; c[q + 2] = inCave.t; c[q + 3] = inCave.floor
+        }
+        light ||= c[q] > -FLOOR_FADE
+      }
+      // What lies on the hill's surface is lit by the hill's own sheet.
+      if (!known || !light) continue
+      for (let k = t; k < t + 3; k++) {
+        const i = triangles[k]
+        if (at[i] < 0) { at[i] = chosen; mouth.chosen[chosen++] = i }
+        mouth.triangles[added++] = at[i]
+      }
+    }
+    this.next = mouth; this.nextCorners = chosen; this.nextIndices = added
+  }
+}
 
 export class GroundPools {
   readonly mesh: T.Mesh
@@ -162,6 +368,7 @@ export class GroundPools {
   private readonly indices: Uint32Array
   private readonly tint = { r: 0, g: 0, b: 0 }
   private empty = true
+  private readonly mouth: MouthLight
   /** Pools drawn last frame, for checks. */
   drawn = 0
 
@@ -170,6 +377,7 @@ export class GroundPools {
     const geometry = new T.BufferGeometry()
     this.data = new Float32Array(capacity * VERTS * STRIDE)
     this.indices = new Uint32Array(capacity * INDICES)
+    this.mouth = new MouthLight(this.data, this.indices)
     // Stream these buffers to avoid a full upload on every render pass.
     this.vertices = new T.InterleavedBuffer(this.data, STRIDE).setUsage(T.StreamDrawUsage)
     const at = (name: string, size: number, offset: number) => geometry.setAttribute(name, new T.InterleavedBufferAttribute(this.vertices, size, offset))
@@ -186,6 +394,7 @@ export class GroundPools {
     // Signed depth below the local water surface (waterY - groundY, metres; -100 well inland)
     // so the fragment shader splits above/below water at the exact sub-pixel waterline (#912).
     at('poolWaterDelta', 1, WATER_DELTA)
+    at('poolUp', 1, UP)
     geometry.setIndex(new T.BufferAttribute(this.indices, 1).setUsage(T.StreamDrawUsage))
     // Never culled by bounds: the positions move every frame.
     geometry.boundingSphere = new T.Sphere(new T.Vector3(), Infinity)
@@ -217,7 +426,10 @@ export class GroundPools {
    * Allocates nothing.
    */
   update(sources: readonly PoolSource[], camera: T.Vector3, heightAt: (x: number, z: number) => number, tintAt: TintAt, cell = 4, origin = 0, groundAt?: (x: number, z: number) => number, caveAt?: CaveAt, iceAt?: IceAt): void {
-    let n = 0, vertexCount = 0, indexCount = 0
+    // The light on a cave's mouth lies before the other patches and stays from frame to frame.
+    const kept = this.mouth
+    kept.begin()
+    let n = kept.room, vertexCount = kept.corners, indexCount = kept.indices
     let localUpdated = false
     const d = this.data, indices = this.indices
     const hasGroundAt = groundAt !== undefined
@@ -285,6 +497,8 @@ export class GroundPools {
       const lowLocalZ = -lay * sinSpread + laz * cosSpread
       lower.set(uyX * lowLocalY + uzX * lowLocalZ, uyY * lowLocalY + uzY * lowLocalZ, uyZ * lowLocalY + uzZ * lowLocalZ)
       const cave = caveAt ? caveAt(lx, ly, lz, ax, az, reach) : null
+      // The player's own light goes on over the mouth's rock, so the hill's sheet hands over to it as to a floor's.
+      const mouth = s.skipCaveFloor === true && cave !== null && !cave.sealed ? cave.mouthRock : null
       // The hill (or the only ground there is), then the floor of the cave under it.
       for (let sheet = 0; sheet < 2; sheet++) {
         const onFloor = sheet === 1
@@ -293,7 +507,7 @@ export class GroundPools {
         const surfaceAt = onFloor ? cave!.floorAt : hillAt
         const shareAt = cave === null ? null : onFloor ? cave.mouthShare : null
         const caveEdgeAt = cave === null ? null : onFloor ? cave.floorEdge : cave.groundEdge
-        const mouthSoft = cave !== null && !onFloor && s.skipCaveFloor === true ? cave.mouthSoft : CAVE_MOUTH_SOFT
+        const mouthSoft = cave !== null && !onFloor && s.skipCaveFloor === true && mouth === null ? cave.mouthSoft : CAVE_MOUTH_SOFT
         const caveEdgeScale = ICE_SOFT / mouthSoft
         const caveEdgeFarMapped = ICE_CLEAR + ICE_EDGE_FAR * caveEdgeScale
         if (groundHit(lamp, lower, reach, surfaceAt) === null) continue
@@ -309,13 +523,10 @@ export class GroundPools {
           const invAlong = 1 / Math.sqrt(alongLenSq)
           alongX *= invAlong; alongZ *= invAlong
         }
-        // Bound the cone projected onto the horizontal plane, including a lamp aimed down.
-        const radius = reach * cachedTanSpread
-        const endX = lx + ax * reach, endZ = lz + az * reach
-        const rx = radius * Math.sqrt(Math.max(0, 1 - ax * ax))
-        const rz = radius * Math.sqrt(Math.max(0, 1 - az * az))
-        const minX = Math.min(lx, endX - rx), maxX = Math.max(lx, endX + rx)
-        const minZ = Math.min(lz, endZ - rz), maxZ = Math.max(lz, endZ + rz)
+        // Bound the light projected onto the horizontal plane, including a lamp aimed down.
+        const wet = submerged > 0 && pose.openSpread === undefined
+        const minX = lx - reach * lightExtent(-ax, cosSpread, sinSpread, wet), maxX = lx + reach * lightExtent(ax, cosSpread, sinSpread, wet)
+        const minZ = lz - reach * lightExtent(-az, cosSpread, sinSpread, wet), maxZ = lz + reach * lightExtent(az, cosSpread, sinSpread, wet)
         // Near a cave mouth (unsealed), refine both hill and floor sheets to half-cell pitch (2 m
         // on a 4 m world) on the exact same lattice so a steep 3 m mouth opening never falls
         // between 4 m vertices and both sheets cross-fade cleanly with zero dark band (#1254).
@@ -391,6 +602,7 @@ export class GroundPools {
             const waterSurface = !onFloor && hasGroundAt ? heightAt(x, z) : y
             const isUnder = !onFloor && hasGroundAt && y < waterSurface - 0.01
             d[o + POS] = x; d[o + POS + 1] = y + patchLift; d[o + POS + 2] = z
+            d[o + UP] = 1
             // The driver's own pool from the seat eases in over its first metres (#858) and recovers
             // far-beam power down dry roads (#912). Keep full dry strength across both sides of a
             // shoreline triangle so dry land right above the waterline never dips, and pack the
@@ -409,9 +621,13 @@ export class GroundPools {
             d[o + BENEATH] = isUnder ? 1 : 0
             d[o + WATER_DELTA] = isUnder ? waterSurface - y : -100
             const iceEdge = onIce ? ice.edgeAt(x, z) : ICE_EDGE_FAR
+            const ce = caveEdgeAt ? caveEdgeAt(x, z) : ICE_EDGE_FAR
+            // Keep the floor transition off the arch. Return to the normal
+            // ground tint over the last two metres of the approach bank.
+            const bank = mouth && ce < ICE_EDGE_FAR ? smooth01((4 - Math.abs(y - cave!.floorAt(x, z))) / 2) : 0
             let tr = baseTr, tg = baseTg, tb = baseTb
             if (inReach && alongV + conePad >= distV * cosSpread) {
-              tintAt(x, z, this.tint, isUnder, false, onIce && iceEdge < 0)
+              tintAt(x, z, this.tint, isUnder, false, onIce && iceEdge < 0, bank && !isUnder ? bank * cave!.bankRock : 0)
               const lift = lampGroundGain(0.2126 * this.tint.r + 0.7152 * this.tint.g + 0.0722 * this.tint.b, darkGround)
               tr = this.tint.r * lift; tg = this.tint.g * lift; tb = this.tint.b * lift
             }
@@ -420,8 +636,7 @@ export class GroundPools {
             d[o + AXIS] = ax; d[o + AXIS + 1] = ay; d[o + AXIS + 2] = az; d[o + AXIS + 3] = reach
             let edge = iceEdge
             if (caveEdgeAt !== null) {
-              const ce = caveEdgeAt(x, z)
-              const mapped = ce < ICE_EDGE_FAR
+              const mapped = bank ? ICE_CLEAR + (ce + FLOOR_END) * (ICE_SOFT / FLOOR_FADE) : ce < ICE_EDGE_FAR
                 ? ICE_CLEAR + (onFloor ? ce + (mouthSoft - CAVE_MOUTH_SHIFT) : ce + CAVE_MOUTH_SHIFT) * caveEdgeScale
                 : caveEdgeFarMapped
               // Never clamp positive cave-mouth edges down to ICE_EDGE_FAR (= 5): capping the
@@ -454,7 +669,7 @@ export class GroundPools {
               let sz = surfaceAt(vx, vz + 0.5) - surfaceAt(vx, vz - 0.5)
               if (s.skipCaveFloor === true) {
                 const belowLip = cave!.floorAt(vx, vz) - (d[o + POS + 1] - LIFT)
-                if (belowLip > -0.2 && belowLip < CAVE_LIP_SLOPE_BEVEL) {
+                if (belowLip > (mouth ? -FLOOR_END : -0.2) && belowLip < CAVE_LIP_SLOPE_BEVEL) {
                   const t = Math.max(0, Math.min(1, belowLip / CAVE_LIP_SLOPE_BEVEL))
                   const round = CAVE_LIP_SLOPE_FLOOR + (1 - CAVE_LIP_SLOPE_FLOOR) * t * t * (3 - 2 * t)
                   sx *= round
@@ -597,8 +812,12 @@ export class GroundPools {
         }
         n++
       }
+      if (mouth !== null) kept.shine(mouth, cave!, this.capacity - 1, lx, ly, lz, ax, ay, az, cosSpread, reach, strength, near0, near1, farRatio, submerged === 0 ? 1 : scale, tintAt, hillAt)
     }
     if (!localUpdated) clearActivePoolLight()
+    const first = kept.lit ? 0 : kept.indices, corners = kept.corners
+    if (!kept.lit) n -= kept.room
+    kept.end()
     if (!n) {
       if (this.empty) {
         this.drawn = 0
@@ -615,14 +834,16 @@ export class GroundPools {
     }
     this.drawn = n
     const geometry = this.mesh.geometry
-    geometry.setDrawRange(0, indexCount)
-    const vertices = this.vertices
+    geometry.setDrawRange(n ? first : 0, n ? indexCount - first : 3)
+    // three empties the ranges when it has uploaded them: any left over mean a frame that was not drawn.
+    const vertices = this.vertices, missed = vertices.updateRanges.length > 0
     vertices.clearUpdateRanges()
-    vertices.addUpdateRange(0, vertexCount * STRIDE)
+    const from = kept.lit && !kept.moved && !missed ? corners : 0
+    vertices.addUpdateRange(from * STRIDE, (vertexCount - from) * STRIDE)
     vertices.needsUpdate = true
-    const index = geometry.index!
+    const index = geometry.index!, fromIndex = kept.lit && !kept.replaced && !missed ? kept.indices : 0
     index.clearUpdateRanges()
-    index.addUpdateRange(0, indexCount)
+    index.addUpdateRange(fromIndex, indexCount - fromIndex)
     index.needsUpdate = true
   }
 
@@ -653,7 +874,7 @@ function poolMaterial(): T.MeshBasicNodeMaterial {
     float(1).div(max(float(1).sub(lampA.w), float(1e-4))),
     attribute('poolEdge', 'float') as N,
   ), 'vPoolParams') as N
-  const slope = attribute('poolSlope', 'vec3') as N
+  const slope = attribute('poolSlope', 'vec3') as N, up = attribute('poolUp', 'float') as N
   const lamp = vec3(BEAM.r, BEAM.g, BEAM.b) as N
   const vPoolBase = varying(lamp.mul(tint), 'vPoolBase') as N
   // Skip spot-cone math and normalizations when pool strength is zero or outside the cone/reach.
@@ -684,12 +905,12 @@ function poolMaterial(): T.MeshBasicNodeMaterial {
         const cosAng = dot(l.negate(), axisA.xyz).toVar() as N
         // Skip smoothstep division and slope inverseSqrt on bounding-quad corners outside the cone.
         If(cosAng.greaterThan(lampA.w), () => {
-          const facingNum = l.y.sub(l.x.mul(slope.x)).sub(l.z.mul(slope.y)).toVar() as N
+          const facingNum = l.y.mul(up).sub(l.x.mul(slope.x)).sub(l.z.mul(slope.y)).toVar() as N
           If(facingNum.greaterThan(0), () => {
             const spotT = clamp(cosAng.sub(lampA.w).mul(vPoolParams.z), 0, 1).toVar() as N
             const spot = spotT.mul(spotT).mul(float(3).sub(spotT.mul(2))) as N
             // A rising slope can face the lamp even above its elevation.
-            const facing = facingNum.mul(inverseSqrt(slope.x.mul(slope.x).add(1).add(slope.y.mul(slope.y)))) as N
+            const facing = facingNum.mul(inverseSqrt(slope.x.mul(slope.x).add(up.mul(up)).add(slope.y.mul(slope.y)))) as N
             const cutBase = float(1).sub(dRatio2.mul(dRatio2)).toVar() as N
             const cutoff = cutBase.mul(cutBase) as N
             // decay 1, as the player's own spots: a linear fall with distance.

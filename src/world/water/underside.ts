@@ -22,11 +22,26 @@
  *
  * No texture is sampled. Everything here runs only for underside pixels (faceDirection < 0).
  */
-import { Fn, cos, dot, float, max, mix, pow, sin, smoothstep, sqrt, vec2, vec3, vec4, wgslFn } from 'three/tsl'
+import { Fn, cos, dot, float, max, mix, pow, renderGroup, sin, smoothstep, sqrt, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
+import { liquidDaylightNode } from './daylight'
+import { underwaterExposureScale } from './waterEffectsMath'
 import { compact, enableF16, useShaderF16 } from '../../core/shaderF16'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
+
+const underExposureScale = uniform(1).setGroup(renderGroup).onRenderUpdate(frame =>
+  underwaterExposureScale((frame.renderer as { toneMappingExposure?: number } | null)?.toneMappingExposure))
+
+// Total internal reflection mirrors sunlit gravel in a clear lake, even when
+// the water absorbs most of the daylight seen from above (#1328).
+export function undersideLighting(shallow: N, deep: N, clearLake: boolean) {
+  return {
+    shallow: clearLake ? max(shallow, vec3(0.14, 0.56, 0.50)) : shallow,
+    deep: clearLake ? max(deep, vec3(0.035, 0.16, 0.19)) : deep,
+    dayLight: liquidDaylightNode.mul(underExposureScale),
+  }
+}
 
 /** Refractive index of water; red and blue for the coloured edge (about 1.331 and 1.343). */
 export const WATER_IOR = 1.333

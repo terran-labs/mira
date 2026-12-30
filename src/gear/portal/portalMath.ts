@@ -342,3 +342,113 @@ export function computePortalTransit(
     deltaQuat,
   }
 }
+
+/**
+ * A rigid move as 16 numbers, column major, as `Matrix4.fromArray` takes them: a rotation and a
+ * translation, no scale. One of these is the whole of a crossing (#1075). The vehicle's position,
+ * rotation, velocity and spin, the camera and its histories all go through the same one, so nothing
+ * moves relative to anything else. The world arch (#993) uses it too.
+ */
+export type PortalTurn = readonly number[]
+
+/** The rotation of `entry -> exit` as m[row][column]: -n_in becomes +n_out and up_in becomes up_out. */
+function turnRotation(entry: PortalPose, exit: PortalPose): number[] {
+  const inF = orthonormalPortalFrame(entry.n, entry.up)
+  const outF = orthonormalPortalFrame(exit.n, exit.up)
+  const rIn = normalizeTuple(crossTuple([-inF.n[0], -inF.n[1], -inF.n[2]], inF.up), [1, 0, 0])
+  const rOut = normalizeTuple(crossTuple(outF.n, outF.up), [1, 0, 0])
+  const uIn = inF.up, uOut = outF.up, zIn = inF.n
+  const zOut: Vec3Tuple = [-outF.n[0], -outF.n[1], -outF.n[2]]
+  const m: number[] = []
+  // R = M_out * M_in^T, a proper rotation.
+  for (let row = 0; row < 3; row++) for (let col = 0; col < 3; col++) m.push(rOut[row] * rIn[col] + uOut[row] * uIn[col] + zOut[row] * zIn[col])
+  return m
+}
+
+/**
+ * The move that takes everything in front of `entry` to where it belongs behind `exit`, exactly: a
+ * point a metre short of the entry's plane lands a metre behind the exit's, so it comes out of the
+ * exit as far through as it had gone in. No clearance, no floor on speed and no clamp are in here.
+ * A caller that must correct something (ground under the exit) adds it with `shiftTurn`, so that
+ * the correction also reaches everything else it carries.
+ */
+export function portalTurn(entry: PortalPose, exit: PortalPose): number[] {
+  const m = turnRotation(entry, exit)
+  const a = entry.p, b = exit.p
+  return [
+    m[0], m[3], m[6], 0,
+    m[1], m[4], m[7], 0,
+    m[2], m[5], m[8], 0,
+    b[0] - (m[0] * a[0] + m[1] * a[1] + m[2] * a[2]),
+    b[1] - (m[3] * a[0] + m[4] * a[1] + m[5] * a[2]),
+    b[2] - (m[6] * a[0] + m[7] * a[1] + m[8] * a[2]),
+    1,
+  ]
+}
+
+/** `turn` followed by a plain move of (x, y, z) metres. */
+export function shiftTurn(turn: PortalTurn, x: number, y: number, z: number): number[] {
+  const out = turn.slice()
+  out[12] += x; out[13] += y; out[14] += z
+  return out
+}
+
+/** Where a point goes. */
+export function turnPoint(turn: PortalTurn, v: Vec3Like): Vec3Like {
+  return {
+    x: turn[0] * v.x + turn[4] * v.y + turn[8] * v.z + turn[12],
+    y: turn[1] * v.x + turn[5] * v.y + turn[9] * v.z + turn[13],
+    z: turn[2] * v.x + turn[6] * v.y + turn[10] * v.z + turn[14],
+  }
+}
+
+/** Where a direction, a velocity or a spin goes: turned, not moved. */
+export function turnDirection(turn: PortalTurn, v: Vec3Like): Vec3Like {
+  return {
+    x: turn[0] * v.x + turn[4] * v.y + turn[8] * v.z,
+    y: turn[1] * v.x + turn[5] * v.y + turn[9] * v.z,
+    z: turn[2] * v.x + turn[6] * v.y + turn[10] * v.z,
+  }
+}
+
+/** Where a rotation goes. */
+export function turnRotationOf(turn: PortalTurn, q: QuatLike): QuatLike {
+  return mulQuat(mat3ToQuat(turn[0], turn[1], turn[2], turn[4], turn[5], turn[6], turn[8], turn[9], turn[10]), q)
+}
+
+/**
+ * Seconds until a point moving at `velocity` passes through `opening` from its front, on its
+ * present path, or null when it is behind the opening, heading away, or will pass outside `radius`.
+ * The camera eases toward the ride view by this (ChaseCamera.approach).
+ */
+export function predictCrossing(opening: PortalPose, position: Vec3Like, velocity: Vec3Like, radius = PORTAL_RADIUS): number | null {
+  const n = opening.n
+  const dx = position.x - opening.p[0], dy = position.y - opening.p[1], dz = position.z - opening.p[2]
+  const depth = dx * n[0] + dy * n[1] + dz * n[2]
+  const closing = -(velocity.x * n[0] + velocity.y * n[1] + velocity.z * n[2])
+  if (!(depth >= 0) || !(closing > 1e-3)) return null
+  const t = depth / closing
+  const hx = dx + velocity.x * t, hy = dy + velocity.y * t, hz = dz + velocity.z * t
+  return hx * hx + hy * hy + hz * hz <= radius * radius ? t : null
+}
+
+/**
+ * Did a point pass through `opening` from front to back between `prev` and `curr`? Returns how far
+ * through the step it did so, 0 to 1, or null. `lead` moves the plane it is judged against that
+ * many metres out in front of the opening, for a hull that would otherwise meet the rock the
+ * opening stands on before its centre reached it. Only an actual change of side counts, so a
+ * parked vehicle is never carried, however close it stands, and one that backs out goes back.
+ */
+export function portalCrossedAt(opening: PortalPose, prev: Vec3Like, curr: Vec3Like, radius = PORTAL_RADIUS, lead = 0): number | null {
+  const n = opening.n
+  const px = prev.x - opening.p[0], py = prev.y - opening.p[1], pz = prev.z - opening.p[2]
+  const cx = curr.x - opening.p[0], cy = curr.y - opening.p[1], cz = curr.z - opening.p[2]
+  const dPrev = px * n[0] + py * n[1] + pz * n[2] - lead
+  const dCurr = cx * n[0] + cy * n[1] + cz * n[2] - lead
+  if (!(dPrev > 0) || !(dCurr <= 0)) return null
+  const t = dPrev / (dPrev - dCurr)
+  const hx = px + (cx - px) * t, hy = py + (cy - py) * t, hz = pz + (cz - pz) * t
+  const along = hx * n[0] + hy * n[1] + hz * n[2]
+  const rx = hx - along * n[0], ry = hy - along * n[1], rz = hz - along * n[2]
+  return rx * rx + ry * ry + rz * rz <= radius * radius ? t : null
+}

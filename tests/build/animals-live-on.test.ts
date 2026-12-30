@@ -15,7 +15,7 @@ import { createWorld, initPhysics } from '../../src/core/physics'
 import { ALPINE_BIG_CAST } from '../../src/world/creatures/alpineBig'
 import { Arrival } from '../../src/world/creatures/arrival'
 import type { BigfootTrail } from '../../src/world/creatures/bigfootTrail'
-import { besideResidents, createCast, reshapeCast, type CastHandle } from '../../src/world/creatures/cast'
+import { besideResidents, createCast, reshapeCast, reshapeCastSteps, type CastHandle } from '../../src/world/creatures/cast'
 import { DRYLAND_HOME } from '../../src/world/creatures/drylandFauna/plan'
 import { homeOf, type HomeRecipe } from '../../src/world/creatures/home'
 import type { IceFaunaHandle } from '../../src/world/creatures/iceFauna'
@@ -34,13 +34,14 @@ import { setDayClock } from '../../src/world/sky/dayCycle'
 import { fireBaseGround, fireLaid, fireSites, FIRE_BANK_MARGIN } from '../../src/world/terrain/fireFlora/layout'
 import { fireFootprint } from '../../src/world/terrain/fireFlora/plantFootprints'
 import { forestOccupancy } from '../../src/world/terrain/forest'
-import { generateTerrain, type GenerateOptions, type TerrainData } from '../../src/world/terrain/generate'
+import type { GenerateOptions, TerrainData } from '../../src/world/terrain/generate'
 import { NotingSampler, changedGround, type GroundTiles } from '../../src/world/terrain/groundTiles'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
 import type { MireFlora } from '../../src/world/terrain/mireFlora/MireFlora'
 import { mireLaid, mirePlants } from '../../src/world/terrain/mireFlora/planting'
-import { openGround } from './homeGround'
+import { shapeOpenGround } from './homeGround'
+import { sharedTerrain } from '../world/sharedTerrain'
 import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
 import { SCULPT, setSculptSource, type SculptStamp } from '../../src/world/terrain/sculpt'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -64,12 +65,11 @@ function world(planet: string, seed: number) {
   applyPlanet(planet, seed, { nameSeed: 1, resetWorld: true, fresh: true })
   snapSeaLevel()
   // Every shaped world of one planet holds the same made one, as in the game: what is known of that is worked out once.
+  const base = sharedTerrain(seed, currentTerrainSettings())
   let made: TerrainData | undefined
   const make = (how?: GenerateOptions): TerrainData => {
-    const data = generateTerrain(seed, currentTerrainSettings(), how)
-    openGround(data)
-    if (made) data.made = made
-    else made = data
+    const data = shapeOpenGround(base, how, made)
+    if (!made) made = data
     return data
   }
   const ground = new NotingSampler(make()), sea = worldLavaAltitude.value, leads = new LeadKeeper()
@@ -221,6 +221,45 @@ it('keeps every elk and bear on the map while a distant deer meadow is reshaped'
     keep.dispose()
   }
   expect(marks()).toEqual([])
+}, 60_000)
+
+// The bug this catches: the search for new homes ran in the step the old family left, and one frame of the first stroke by the deer
+// lasted 0.18 s at a phone's speed.
+it('looks for the next homes of the deer while those who live there still walk about', () => {
+  const { ground, context, stroke } = world('alpine', 373048), scene = new THREE.Scene(), keep = new Keepsakes()
+  let cast = createCast(context(scene), [ALPINE_FAUNA_RECIPE], keep)!, asks = 0
+  try {
+    const deer = cast.alpine!, { x, z } = deer.creatures.groups[0].stops[0], moved = stroke(SCULPT.carve, { x, z }, 14, 6)
+    const looks = vi.spyOn(ground, 'heightAt').mockImplementation(function (this: NotingSampler, ...at) {
+      asks++
+      return NotingSampler.prototype.heightAt.apply(this, at)
+    })
+    const steps = reshapeCastSteps(cast, context(scene), asked => !moved.meets(asked), keep)
+    let before = 0, most = 0, leaving = 0
+    for (;;) {
+      asks = 0
+      const step = steps.next()
+      if (!leaving && cast.living[0].member === deer) {
+        before += asks
+        most = Math.max(most, asks)
+      } else leaving ||= asks
+      if (step.done) { cast = step.value!; break }
+    }
+    looks.mockRestore()
+    expect(cast.alpine).not.toBe(deer)
+    console.info(`ground asked: ${before} times ahead, at most ${most} in a step, ${leaving} as the old ones leave`)
+    expect(leaving, 'asked of the ground in the step the old ones leave').toBeLessThan(before / 4)
+    const joined = createCast(context(), [ALPINE_FAUNA_RECIPE])!, rounds = (of: CastHandle) => of.living[0].member.round()
+    expect(rounds(cast), 'and they live where whoever joins now sees them').toEqual(rounds(joined))
+    // Their homes hang on all the ground the search looked at, also where it found nothing: a stroke there may open a better one.
+    const asked = (of: CastHandle) => Array.from({ length: 64 * 64 }, (_, i) => of.living[0].asked!.has((i % 64) * 32 - 1008, Math.floor(i / 64) * 32 - 1008))
+    const here = asked(cast), missing = asked(joined).filter((on, i) => on && !here[i]).length
+    expect(missing, 'places of 32 m that were forgotten').toBe(0)
+    joined.dispose()
+  } finally {
+    cast.dispose()
+    keep.dispose()
+  }
 }, 60_000)
 
 it('keeps what a family makes in play, like the village in the cave, until the world goes', () => {

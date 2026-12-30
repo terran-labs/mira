@@ -64,6 +64,7 @@ import {
 import { acesToSrgbF16, enableF16, useShaderF16 } from '../../core/shaderF16'
 import { liveGrade, liveTone } from '../../world/terrain/caves/skyAccessParams'
 import { BLOOM_MIPS, fastBloom } from './FastBloomNode'
+import { glowMarked, markGlow, marksWanted } from './glowMark'
 import { CLOUD_SUN_TRIGGER_LO, cloudCompositeHdr, cloudHdrBackgroundScale, coveredSunGlare, coveredSunKept, coveredSunStep, easedDiscSeen, shaftShadeShareCpu, sierraCloudEdgeRadiance, sunProbeCloudOpen } from './sunGlare'
 import { effectiveAoScale, effectiveCloudScale } from '../../core/captureLimits'
 import { PreparedGTAONode } from './PreparedGTAONode'
@@ -87,6 +88,7 @@ import { atmoLive } from '../../world/sky/planetaryAtmo'
 import { BURST_CORE, RAY_DARK, burstReach, burstSwing, createBurstUniforms, writeBurstFrame } from './sunburst'
 import { rayGlowShare } from '../../world/sky/skyMath'
 import { sunOpticsLive } from '../../world/sky/sunOptics'
+import { eclipseLive } from '../../world/sky/eclipse'
 import { CLOUD_AIR_SHARE, SHADE_CORE_COS, SHADE_GONE_COS, type GodRayFrame, type GodRayTuning, createGodRayUniforms, godRayBlur, godRayCloudOpen, godRayEmitter, godRayFrame, godRayShade, godRayStyle, godRayTaps, shaftAir, writeGodRayFrame } from './godRays'
 import { cameraMediumFor, underwaterAmountForCamera } from '../../world/water/underwater'
 import { waterHalfWeight } from '../../world/water/sideOfSurface'
@@ -475,6 +477,8 @@ interface GraphSpec {
   key: string
   tier: PostTier
   glowOn: boolean
+  /** The glow reads which pixels show an opening's sky (glowMark.ts): only once an opening has stood this session. */
+  glowMarks: boolean
   /** 1x1 sun visibility probe: active whenever shafts, flare, or sun glare is enabled (#151). */
   sunProbeOn: boolean
   /** Quarter/half-res god-ray mask and radial blur passes: active only when post.shafts > 0. */
@@ -623,7 +627,7 @@ export class PostChain {
   private readonly sharedMergedContextCache = new Map<string, N>()
   private readonly rideOverlay = new RideHullOverlayPass()
   private readonly liveSpec: GraphSpec = {
-    glassOnly: false, key: '', tier: 'off', glowOn: false, sunProbeOn: false, shaftsOn: false, shaftRework: false, flareOn: false, flareRework: false,
+    glassOnly: false, key: '', tier: 'off', glowOn: false, glowMarks: false, sunProbeOn: false, shaftsOn: false, shaftRework: false, flareOn: false, flareRework: false,
     aoOn: false, aoStub: false, aoScale: 0.5, focusScale: 0.5, focusOn: false, light: null, contactStubLight: null, toneMap: THREE.ACESFilmicToneMapping, toeOn: false,
     debug: 0, giOn: false, giStub: false, cloudsOn: false, cloudScale: 0.5, cloudSteps: 24, cloudLook: 0, paintedDeck: 0,
     cloudHighRes: false, cloudTemporal: false, cloudChromaClamp: false, cloudAdaptive: false, cloudSkySun: false, cloudGroundLight: false, cloudBeforeTaau: false, cloudLightTaps: 3, cloudShape: 0, cloudSoftEdge: false, cloudClock: '', fogSteps: 0, fogScale: 0.3, froxelSlices: 0, froxelSun: false, froxelMist: 0, beamSum: false, temporalOn: false, aaMode: 0, velocityMrt: false, taauScale: 1,
@@ -644,6 +648,8 @@ export class PostChain {
   private aoStubEverOn = false
   private contactStubEverOn = false
   private velocityMrtEverOn = false
+  /** The same for the glow's read of an opening's marks: taking the world arch away builds no glow in play (#993). */
+  private glowMarksEverOn = false
   /**
    * One-way downward-drop graph latch (#408): once a live (non-preset, non-shed) graph compiles
    * at quality level `H`, downward quality steps (`activeLevel < H`, e.g. 4 -> 3 -> 2 -> 1) reuse
@@ -1090,7 +1096,9 @@ export class PostChain {
     const reworkAir = spec.shaftRework ? shaftAir(atmoLive.on > 0 ? atmoLive.air : this.sun.clouds?.atmosphere ?? 1) : 1
     const physicalAir = spec.shaftRework && sunOpticsLive.on > 0 ? sunOpticsLive.optics : null
     const airLit = reworkAir > 0 && (!physicalAir || physicalAir.shafts > 0)
-    const shaftAmount = shaftsOn && airLit ? P.postShafts.value * shaftShare * dry : 0
+    const eclOpen = eclipseLive.glareScale
+    const eclDiamond = Math.max(eclOpen, eclipseLive.diamondRing * 0.6)
+    const shaftAmount = shaftsOn && airLit ? P.postShafts.value * shaftShare * dry * eclOpen : 0
     u.shafts.value = shaftAmount
     u.shaftLength.value = P.postShaftLength.value
     u.shaftHaze.value = P.postShaftHaze.value
@@ -1117,11 +1125,11 @@ export class PostChain {
       writeGodRayFrame(this.godRays, godRayFrame(godRayStyle(P.postShaftStyle.value), this.sun.sunDirection.y, gt, this.godRayFrameBuf), godRayTaps(spec.tier))
     }
     // Ghosts and streak belong to a low sun; overhead they read as smudges on the ground.
-    u.flare.value = P.postFlare.value * fade * dry * (0.25 + 0.75 * lowSunAmount(this.sun.sunDirection.y))
+    u.flare.value = P.postFlare.value * fade * dry * (0.25 + 0.75 * lowSunAmount(this.sun.sunDirection.y)) * eclDiamond
     // The glare's disc reading is only redrawn while the sun is lit (below), so it fades with
     // the same visibility the shafts use and is never read stale.
     const air = this.sun.clouds ? Math.min(1.5, Math.max(0, this.sun.clouds.atmosphere)) : 1
-    u.glare.value = P.postSunGlare.value * air * fade * dry * this.screenFade * smooth01(0.001, 0.05, sunVis)
+    u.glare.value = P.postSunGlare.value * air * fade * dry * this.screenFade * smooth01(0.001, 0.05, sunVis) * eclDiamond
     const glareReachVal = Math.max(1e-4, P.postSunGlareReach.value)
     if (glareReachVal !== this.lastGlareReach) {
       this.lastGlareReach = glareReachVal
@@ -1388,6 +1396,7 @@ export class PostChain {
     this.syncSkyBanks(built.backdropSkyBanks)
     if (this.covered) this.rideOverlay.uniforms.active.value = 0
     this.drewGraph = true
+    markGlow(spec.glowOn && u.bloom.value > 1e-4)
     try {
       const lowQuality = level !== undefined && level < 2
       const glassSelected = glassShaderSelected(this.isWebGPU(renderer), level)
@@ -1437,6 +1446,8 @@ export class PostChain {
       this.drewGraph = false
       this.setGraphEffectsActive(false)
       throw error
+    } finally {
+      markGlow(false)
     }
   }
 
@@ -1457,6 +1468,7 @@ export class PostChain {
           this.aoStubEverOn = false
           this.contactStubEverOn = false
           this.velocityMrtEverOn = false
+          this.glowMarksEverOn = false
           this.cachedSunLight = null
           this.cachedSunScene = null
         }
@@ -1514,6 +1526,7 @@ export class PostChain {
     const vPostShaftRework = preset ? postValue(P.postShaftRework, preset) : P.postShaftRework.value
 
     const glowOn = effects && vPostBloom > 0
+    const glowMarks = glowOn && (this.glowMarksEverOn || marksWanted())
     const sunProbeOn = effects && (vPostShafts > 0 || vPostFlare > 0 || vPostSunGlare > 0)
     const shaftsOn = effects && vPostShafts > 0
     const flareOn = effects && vPostFlare > 0
@@ -1594,11 +1607,11 @@ export class PostChain {
     // Motion blur and heat shimmer share one composite, built only if one is wanted.
     const motionOn = effects && vPostMotionBlur > 0
     const composeOn = effects && (motionOn || vPostHeat > 0)
-    const key = `${glassOnly ? 'glass-only|' : ''}${flatGlass ? 'gF|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${sunProbeOn ? 'p' : ''}${shaftsOn}${shaftRework ? 'r' : ''}|${flareOn}${flareRework ? 'r' : ''}|${aoOn}${aoStub ? 's' : ''}${aoScale !== 0.5 ? `@${aoScale}` : ''}|${giOn}${giStub ? 's' : ''}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}:${cloudHighRes}:${cloudTemporal}${cloudChromaClamp ? 'y' : ''}${cloudAdaptive ? 'a' : ''}${cloudSkySun ? 's' : ''}${cloudGroundLight ? 'r' : ''}${cloudBeforeTaau ? 'b' : ''}${cloudShape ? `s${cloudShape}` : ''}${cloudSoftEdge ? 'e' : ''}${cloudClock}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|fx${froxelSlices}${froxelSun ? 'sun' : ''}${froxelMist ? `m${froxelMist}` : ''}${beamSum ? 'b' : ''}|${temporalOn}|aa${aaMode}${velocityMrt && !rawVelocityMrt ? 'v' : ''}|sh${sharpenOn ? 1 : 0}|${light?.uuid ?? ''}${contactStubLight ? `s:${contactStubLight.uuid}` : ''}|${toneMap}|${renderer.outputColorSpace}${paintedDeckKey()}${toeOn ? '|toe' : ''}`
+    const key = `${glassOnly ? 'glass-only|' : ''}${flatGlass ? 'gF|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}${glowMarks ? 'm' : ''}|${sunProbeOn ? 'p' : ''}${shaftsOn}${shaftRework ? 'r' : ''}|${flareOn}${flareRework ? 'r' : ''}|${aoOn}${aoStub ? 's' : ''}${aoScale !== 0.5 ? `@${aoScale}` : ''}|${giOn}${giStub ? 's' : ''}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}:${cloudHighRes}:${cloudTemporal}${cloudChromaClamp ? 'y' : ''}${cloudAdaptive ? 'a' : ''}${cloudSkySun ? 's' : ''}${cloudGroundLight ? 'r' : ''}${cloudBeforeTaau ? 'b' : ''}${cloudShape ? `s${cloudShape}` : ''}${cloudSoftEdge ? 'e' : ''}${cloudClock}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|fx${froxelSlices}${froxelSun ? 'sun' : ''}${froxelMist ? `m${froxelMist}` : ''}${beamSum ? 'b' : ''}|${temporalOn}|aa${aaMode}${velocityMrt && !rawVelocityMrt ? 'v' : ''}|sh${sharpenOn ? 1 : 0}|${light?.uuid ?? ''}${contactStubLight ? `s:${contactStubLight.uuid}` : ''}|${toneMap}|${renderer.outputColorSpace}${paintedDeckKey()}${toeOn ? '|toe' : ''}`
     const paintedDeck = paintedDeckBuildId()
     if (!preset) {
       const s = this.liveSpec
-      s.glassOnly = glassOnly; s.key = key; s.tier = tier; s.glowOn = glowOn; s.sunProbeOn = sunProbeOn; s.shaftsOn = shaftsOn; s.shaftRework = shaftRework
+      s.glassOnly = glassOnly; s.key = key; s.tier = tier; s.glowOn = glowOn; s.glowMarks = glowMarks; s.sunProbeOn = sunProbeOn; s.shaftsOn = shaftsOn; s.shaftRework = shaftRework
       s.flareOn = flareOn; s.flareRework = flareRework; s.aoOn = aoOn; s.aoStub = aoStub; s.aoScale = aoScale; s.focusOn = focusOn; s.focusScale = focusScale; s.light = light; s.contactStubLight = contactStubLight
       s.toneMap = toneMap; s.toeOn = toeOn; s.debug = debug; s.giOn = giOn; s.giStub = giStub; s.cloudsOn = cloudsOn; s.cloudScale = cloudScale
       s.cloudSteps = cloudSteps; s.cloudLook = cloudLook; s.cloudLightTaps = cloudLightTaps; s.cloudHighRes = cloudHighRes; s.cloudTemporal = cloudTemporal; s.cloudChromaClamp = cloudChromaClamp; s.cloudAdaptive = cloudAdaptive; s.cloudSkySun = cloudSkySun; s.cloudGroundLight = cloudGroundLight; s.cloudBeforeTaau = cloudBeforeTaau; s.cloudShape = cloudShape; s.cloudSoftEdge = cloudSoftEdge; s.cloudClock = cloudClock
@@ -1616,7 +1629,7 @@ export class PostChain {
       }
       return s
     }
-    return { glassOnly, key, tier, glowOn, sunProbeOn, shaftsOn, shaftRework, flareOn, flareRework, aoOn, aoStub, aoScale, focusOn, focusScale, light, contactStubLight, toneMap, toeOn, debug, giOn, giStub, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudChromaClamp, cloudAdaptive, cloudSkySun, cloudGroundLight, cloudBeforeTaau, cloudLightTaps, cloudShape, cloudSoftEdge, cloudClock, fogSteps: fog.steps, fogScale: fog.scale, froxelSlices, froxelSun, froxelMist, beamSum, temporalOn, aaMode, velocityMrt, taauScale, sharpenOn, motionOn, composeOn, paintedDeck }
+    return { glassOnly, key, tier, glowOn, glowMarks, sunProbeOn, shaftsOn, shaftRework, flareOn, flareRework, aoOn, aoStub, aoScale, focusOn, focusScale, light, contactStubLight, toneMap, toeOn, debug, giOn, giStub, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudChromaClamp, cloudAdaptive, cloudSkySun, cloudGroundLight, cloudBeforeTaau, cloudLightTaps, cloudShape, cloudSoftEdge, cloudClock, fogSteps: fog.steps, fogScale: fog.scale, froxelSlices, froxelSun, froxelMist, beamSum, temporalOn, aaMode, velocityMrt, taauScale, sharpenOn, motionOn, composeOn, paintedDeck }
   }
 
   /**
@@ -1652,6 +1665,7 @@ export class PostChain {
     if (raw.giOn !== latched.giOn) return false
     if (postTierRank(raw.tier) > postTierRank(latched.tier)) return false
     if (raw.glowOn && !latched.glowOn) return false
+    if (raw.glowMarks && !latched.glowMarks) return false
     if (raw.sunProbeOn && !latched.sunProbeOn) return false
     if (raw.shaftsOn && (!latched.shaftsOn || raw.shaftRework !== latched.shaftRework)) return false
     if (raw.flareOn && (!latched.flareOn || raw.flareRework !== latched.flareRework)) return false
@@ -1960,6 +1974,29 @@ export class PostChain {
   invalidateHistory(): void { this.hasPrev = false }
 
   /**
+   * The camera has been carried by one rigid turn (through a portal or a Farcaster arch) and the
+   * picture went with it: what filled the screen last frame fills it now, in other coordinates.
+   * Every last-frame camera is taken through the turn, so the next frame is drawn against the one
+   * before it and no history is dropped: anti-aliasing, cloud and fog histories carry on, and
+   * motion blur sees only the motion there was. Call it after the camera has been carried and
+   * before the next draw, and only when the picture is continuous. When it is not, the crossing
+   * is a cut: `invalidateHistory`.
+   */
+  carryHistory(turn: THREE.Matrix4): void {
+    if (!this.hasPrev) return
+    const back = this.carryBack.copy(turn).invert()
+    const height = this.prevPos.y
+    this.prevView.multiply(back)
+    this.prevPos.applyMatrix4(turn)
+    this.prevOrientation.premultiply(this.carrySpin.setFromRotationMatrix(turn))
+    this.built?.temporalNode?.carryHistory?.(back)
+    this.built?.froxelFog?.carryHistory(back)
+    this.sharedVelocity.carry(turn, height)
+  }
+  private readonly carryBack = new THREE.Matrix4()
+  private readonly carrySpin = new THREE.Quaternion()
+
+  /**
    * Forget every previous frame (Game.beginCapture, issue 535): the next frame is drawn as after a
    * camera jump, so temporal anti-aliasing, cloud and froxel fog histories are cleared and the
    * previous camera matrices are taken from that frame itself.
@@ -2058,6 +2095,7 @@ export class PostChain {
     this.aoStubEverOn = false
     this.contactStubEverOn = false
     this.velocityMrtEverOn = false
+    this.glowMarksEverOn = false
     this.cachedSunLight = null
     this.cachedSunScene = null
     this.glass?.dispose()
@@ -2217,10 +2255,11 @@ export class PostChain {
   }
 
   private buildGraph(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.Camera, spec: GraphSpec): Built {
-    const { key, tier, glowOn, sunProbeOn, shaftsOn, shaftRework, flareOn, flareRework, aoOn, aoStub, aoScale, focusOn, focusScale, light, contactStubLight, toneMap, debug, giOn, giStub, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudChromaClamp, cloudAdaptive, cloudSkySun, cloudGroundLight, cloudBeforeTaau, cloudLightTaps, cloudShape, cloudSoftEdge, fogSteps, fogScale, froxelSlices, froxelSun, froxelMist, beamSum, temporalOn, aaMode, velocityMrt, taauScale, sharpenOn, motionOn, composeOn } = spec
+    const { key, tier, glowOn, glowMarks, sunProbeOn, shaftsOn, shaftRework, flareOn, flareRework, aoOn, aoStub, aoScale, focusOn, focusScale, light, contactStubLight, toneMap, debug, giOn, giStub, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudChromaClamp, cloudAdaptive, cloudSkySun, cloudGroundLight, cloudBeforeTaau, cloudLightTaps, cloudShape, cloudSoftEdge, fogSteps, fogScale, froxelSlices, froxelSun, froxelMist, beamSum, temporalOn, aaMode, velocityMrt, taauScale, sharpenOn, motionOn, composeOn } = spec
     if (aoOn && !giOn) this.aoStubEverOn = true
     if (light) this.contactStubEverOn = true
     if (velocityMrt) this.velocityMrtEverOn = true
+    if (glowMarks) this.glowMarksEverOn = true
     const u = this.u as Record<keyof PostChain['u'], N>
     const disposables: Built['disposables'] = []
     let maskRef: N = null
@@ -3136,12 +3175,15 @@ export class PostChain {
       // The knee starts above threshold so ordinary lamps retain their colour and brightness.
       const sampleExposed = (p: N) => {
         const mask = step(depth.sample(p).level(float(0)).r, float(0.99995))
+        // Only a marked opening needs a writable mask for the sky beyond it.
+        const skyMask = glowMarks ? mask.toVar() : mask
+        if (glowMarks) If(glowMarked.greaterThan(0), () => { skyMask.mulAssign(min(scenePass.getTextureNode('output').sample(p).level(float(0)).a, float(1))) })
         const rgb = color.sample(p).level(float(0)).rgb.mul(u.exposure).toVar()
         const peak = max(rgb.r, max(rgb.g, rgb.b)).toVar()
         const shoulder = hot.mul(0.25)
         const excess = peak.sub(hot.sub(shoulder)).max(0).toVar()
         const compressed = peak.sub(excess).add(excess.mul(shoulder).div(excess.add(shoulder).max(1e-5)))
-        return rgb.mul(compressed.div(peak.max(1e-5))).mul(mask)
+        return rgb.mul(compressed.div(peak.max(1e-5))).mul(skyMask)
       }
       // High and Medium share a graph. Use the existing device profile for its budget,
       // so changing level cannot leave a phone pyramid cached on desktop High.
@@ -3361,7 +3403,7 @@ export class PostChain {
         // Guard each 12-tap loop to a generous cone around the sun (56.6 deg for pass 1, 51.7 deg for pass 2)
         // because godRayShade only reads within 45 deg and all taps march toward the sun.
         const raysFirst: N = shaftRework
-          ? rtt(godRayBlur(maskTex, u.sunUv, this.godRays.march.x, this.godRays.march.z, this.godRays.norm.x, taps, u.aspect, u.invAspect, null, dot(skyDirectionVarying('vGodRayBlur1Dir'), this.burst.sun).greaterThan(0.55), u.ditherOffset), null, null, { resolutionScale: 0.25, type: THREE.HalfFloatType, depthBuffer: false })
+          ? rtt(godRayBlur(maskTex, u.sunUv, this.godRays.march.x, this.godRays.march.z, this.godRays.norm.x, taps, u.aspect, u.invAspect, this.godRays.shape.z, dot(skyDirectionVarying('vGodRayBlur1Dir'), this.burst.sun).greaterThan(0.55), u.ditherOffset), null, null, { resolutionScale: 0.25, type: THREE.HalfFloatType, depthBuffer: false })
           : null
         if (raysFirst) { disposables.push(raysFirst); raysFirstRef = raysFirst }
         // How open the way to the sun is, judged near the sun: the march averages the mask's
@@ -3403,7 +3445,7 @@ export class PostChain {
           return vec4(open.mul(open), edged, 0, 1)
         })
         raysTex = shaftRework
-          ? rtt(godRayBlur(raysFirst, u.sunUv, this.godRays.march.y, this.godRays.march.w, this.godRays.norm.y, taps, u.aspect, u.invAspect, this.godRays.shape.z, dot(skyDirectionVarying('vGodRayBlur2Dir'), this.burst.sun).greaterThan(0.62), u.ditherOffset), null, null, { resolutionScale: 0.25, type: THREE.HalfFloatType, depthBuffer: false })
+          ? rtt(godRayBlur(raysFirst, u.sunUv, this.godRays.march.y, this.godRays.march.w, this.godRays.norm.y, taps, u.aspect, u.invAspect, null, dot(skyDirectionVarying('vGodRayBlur2Dir'), this.burst.sun).greaterThan(0.62)), null, null, { resolutionScale: 0.25, type: THREE.HalfFloatType, depthBuffer: false })
           : rtt(rays(), null, null, { resolutionScale: tier === 'full' ? 0.5 : 0.25, depthBuffer: false })
         disposables.push(raysTex)
         raysRef = raysTex

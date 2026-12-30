@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { attribute, diffuseColor, mix, positionGeometry, smoothstep, uniform, vec3 } from 'three/tsl'
-import { keepsake } from '../../creatures/keepsakes'
+import type { SliceStep } from '../../../core/sliced'
+import { keepsake, shapeSteps } from '../../creatures/keepsakes'
 import { scenery, type Ground } from '../../creatures/worldFauna/sculpt'
 import { FLOOR_LIFT, type CavernPlacement } from '../../terrain/caves/cavernShape'
 import { rng } from '../../terrain/noise'
@@ -8,7 +9,7 @@ import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSu
 import { prevailingWindHeading, prevailingWindStrength } from '../../weather/wind'
 import { bark, Camp, cord, cos, fleece, path, PI, sin, V } from '../objects/surface'
 import { planApproachLamps, type ApproachLamp } from './approachLamps'
-import { cavernOffsetToHearthLocal } from './layout'
+import { caveAlone, cavernOffsetToHearthLocal } from './layout'
 
 const cedar = new THREE.Color(0x945638)
 const tar = new THREE.Color(0x482921)
@@ -229,8 +230,14 @@ function lanternPaint(mobile: boolean) {
   return { timber, wash, warmth, swing, breeze, intensity, dispose() { timber.dispose(); wash.dispose() } }
 }
 
-export function* approachLightSteps(group: THREE.Group, cave: CavernPlacement, seed: number,
-  mobile: boolean, heightAt: Ground) {
+interface ApproachShapes { posts: THREE.BufferGeometry; pools: THREE.BufferGeometry; split: number }
+
+/** The posts at both distances and the light under them, on the snow as it lies. A stroke that leaves this bank alone leaves them too. */
+export function approachShapeSteps(cave: CavernPlacement, seed: number, mobile: boolean, heightAt: Ground): Generator<SliceStep, ApproachShapes> {
+  return shapeSteps('approach light shapes', [caveAlone(cave), seed, mobile], heightAt, height => makeApproachShapes(cave, seed, mobile, height), ({ posts, pools }) => [posts, pools])
+}
+
+function* makeApproachShapes(cave: CavernPlacement, seed: number, mobile: boolean, heightAt: Ground): Generator<SliceStep, ApproachShapes> {
   const home = cave.yetiSanctuary!
   const { dirX, dirZ } = cave
   const ground = (x: number, z: number) =>
@@ -261,15 +268,15 @@ export function* approachLightSteps(group: THREE.Group, cave: CavernPlacement, s
     }
   }
   yield
-  const geometry = camp.frame.geometry()
-  const distantCount = geometry.index!.count - split
-  geometry.setDrawRange(0, split)
+  const geometry = yield* camp.frame.geometrySteps()
+  yield
   const positions = geometry.getAttribute('position')
   const normals = geometry.getAttribute('normal')
   // Resolve each pendant's phase into two weights once. Only the shared
   // clock changes in play. Both the cage and glass swing from the hook.
   const weights = new THREE.BufferAttribute(new Float32Array(positions.count * 4), 4)
   for (const p of pendants) {
+    yield
     const a = cos(p.phase), b = sin(p.phase)
     const vertex = new V(), normal = new V()
     for (let i = p.foot; i < p.end; i++) {
@@ -290,9 +297,23 @@ export function* approachLightSteps(group: THREE.Group, cave: CavernPlacement, s
       weights.setXYZW(i, drop * a, drop * b, glow, spill)
     }
   }
+  yield
   geometry.setAttribute('pendant', weights)
   geometry.computeBoundingSphere()
   geometry.boundingSphere!.radius += .2
+  yield
+  const surface = pools.frame.geometry()
+  surface.deleteAttribute('normal')
+  surface.setAttribute('facing', new THREE.Float32BufferAttribute(poolFacing, 1))
+  return { posts: geometry, pools: surface, split }
+}
+
+export function* approachLightSteps(group: THREE.Group, cave: CavernPlacement, seed: number,
+  mobile: boolean, heightAt: Ground) {
+  const { dirX, dirZ } = cave
+  const { posts: geometry, pools: surface, split } = yield* approachShapeSteps(cave, seed, mobile, heightAt)
+  const distantCount = geometry.index!.count - split
+  geometry.setDrawRange(0, split)
   const offset = geometry.boundingSphere!.center.clone().applyAxisAngle(new V(0, 1, 0), Math.atan2(dirX, dirZ))
   const centre = new V()
   const paint = keepsake('approach lights', () => lanternPaint(mobile)), { timber, wash, warmth, swing, breeze, intensity } = paint
@@ -300,9 +321,6 @@ export function* approachLightSteps(group: THREE.Group, cave: CavernPlacement, s
   posts.name = 'Lantern posts'
   posts.receiveShadow = !mobile
 
-  const surface = pools.frame.geometry()
-  surface.deleteAttribute('normal')
-  surface.setAttribute('facing', new THREE.Float32BufferAttribute(poolFacing, 1))
   const light = new THREE.Mesh(surface, wash)
   light.name = 'Lantern pools'
   light.renderOrder = -1

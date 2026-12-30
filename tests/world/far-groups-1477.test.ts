@@ -140,6 +140,22 @@ it('asks for what the world had none of once it has, and shows it when its shade
   expect(fault).not.toHaveBeenCalled()
 })
 
+it('covers the pad, camera and pending reload together before offline placement', () => {
+  const left = (v: number[], resume = true) => {
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(), pad = new THREE.Object3D()
+    pad.position.x = 400
+    scene.userData.playerVehicleCache = { active: { object: pad } }
+    const groups = [0, 400, 800, 1200].map(x => new FarGroup(String(x),
+      () => [Object.assign(new THREE.Mesh(), { name: String(x) })], eye => Math.abs(eye.x - x), () => false, 'there'))
+    const systems: System[] = [{ farGroups: () => groups }, { pendingResume: () => resume ? { p: [818, 0, 0], v } : undefined }]
+    const game = Object.assign(Object.create(Game.prototype), { scene, camera, systems, distantMeshes: new Map() })
+    return [...game.leaveFar()].map((mesh: THREE.Mesh) => mesh.name)
+  }
+  expect(left([0, 0, 0])).toEqual(['1200'])
+  expect(left([0, 0, 0], false)).toEqual(['800', '1200'])
+  expect(left([40, 0, 40])).toEqual([])
+})
+
 it('leaves nothing for later when the player comes back at speed: a jet is there before the shaders', () => {
   const at = (speed: number) => {
     const scene = new THREE.Scene(), far = new FarGroup('Tent', () => [new THREE.Mesh()], () => 300, () => false, 'there')

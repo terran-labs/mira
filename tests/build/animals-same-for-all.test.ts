@@ -12,7 +12,8 @@ import { afterAll, afterEach, describe, expect, it } from 'vitest'
 import { worldLavaAltitude } from '../../shared/params'
 import { wrapCoord } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
-import { CAST, createCast, reshapeCast, type CastHandle } from '../../src/world/creatures/cast'
+import { drain, type SliceStep } from '../../src/core/sliced'
+import { CAST, createCast, reshapeCastSteps, type CastHandle, type CastMember } from '../../src/world/creatures/cast'
 import { Keepsakes } from '../../src/world/creatures/keepsakes'
 import type { FlightPlan } from '../../src/world/creatures/flight/plan'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
@@ -22,7 +23,7 @@ import { setDayClock } from '../../src/world/sky/dayCycle'
 import { fireBaseGround, fireLaid, fireSites, FIRE_BANK_MARGIN } from '../../src/world/terrain/fireFlora/layout'
 import { fireFootprint } from '../../src/world/terrain/fireFlora/plantFootprints'
 import { forestOccupancy, TREE_STRIDE } from '../../src/world/terrain/forest'
-import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
+import type { TerrainData } from '../../src/world/terrain/generate'
 import { NotingSampler, changedGround, movedThings } from '../../src/world/terrain/groundTiles'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
@@ -30,24 +31,22 @@ import { builtOn, makesRoom } from '../../src/world/terrain/madeGround'
 import { mireLaid, mirePlants } from '../../src/world/terrain/mireFlora/planting'
 import { treeInsideKeepOut, type KeepOut } from '../../src/world/terrain/scatter'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { openGround } from './homeGround'
+import { shapeOpenGround } from './homeGround'
+import { sharedTerrain } from '../world/sharedTerrain'
 
 const NOON = 1_800_000_000
 afterEach(() => setDayClock(() => Date.now() / 1000))
 
-/** A planet, and its animals as somebody meets them who is there (`ground` follows the world) or who arrives now (a ground of their own). */
-function planetOf(planet: string, seed: number) {
+const planetCache = new Map<string, ReturnType<typeof buildPlanet>>()
+function buildPlanet(planet: string, seed: number) {
   setDayClock(() => NOON)
   applyPlanet(planet, seed, { nameSeed: 1, resetWorld: true, fresh: true })
   snapSeaLevel()
-  const plain = openGround(generateTerrain(seed, currentTerrainSettings())), sea = worldLavaAltitude.value, leads = new LeadKeeper()
+  const base = sharedTerrain(seed, currentTerrainSettings())
+  const plain = shapeOpenGround(base), sea = worldLavaAltitude.value, leads = new LeadKeeper()
   leads.sync(plain, 1, planet === 'ice')
   /** Every version of it holds the same made one, as in the game. */
-  const withPiece = (piece: KeepOut): TerrainData => {
-    const data = openGround(generateTerrain(seed, currentTerrainSettings(), { scatterKeepOut: [piece] }))
-    data.made = plain
-    return data
-  }
+  const withPiece = (piece: KeepOut): TerrainData => shapeOpenGround(base, { scatterKeepOut: [piece] }, plain)
   const water = (x: number, z: number, of: TerrainData) => lavaSurfaceAt(of.lava, wrapCoord(x, of.size), wrapCoord(z, of.size), sea)
   const plantsOf = (sampler: NotingSampler): Partial<WorldFaunaContext> => {
     const { liquid, banks } = fireBaseGround(sampler)
@@ -73,7 +72,51 @@ function planetOf(planet: string, seed: number) {
       ...plantsOf(sampler),
     } as WorldFaunaContext
   }
-  return { plain, withPiece, context }
+  const built = { plain, withPiece, context, first: undefined as Map<string, unknown> | undefined }
+  return built
+}
+
+/** A planet, and its animals as somebody meets them who is there (`ground` follows the world) or who arrives now (a ground of their own). */
+function planetOf(planet: string, seed: number) {
+  const key = `${planet}:${seed}`
+  let entry = planetCache.get(key)
+  if (!entry) {
+    entry = buildPlanet(planet, seed)
+    planetCache.set(key, entry)
+  } else {
+    setDayClock(() => NOON)
+    applyPlanet(planet, seed, { nameSeed: 1, resetWorld: true, fresh: true })
+    snapSeaLevel()
+  }
+  return entry
+}
+
+/** What each family does for somebody who arrives in this world now. */
+function arrive({ context }: ReturnType<typeof planetOf>, data: TerrainData) {
+  const cast = createCast(context(new NotingSampler(data), new THREE.Scene()))!, theirs = rounds(cast)
+  cast.dispose()
+  return theirs
+}
+
+/** Somebody who is there while others build. */
+function watcher({ plain, context }: ReturnType<typeof planetOf>) {
+  const plants = (ctx: WorldFaunaContext) => (ctx.grove?.plants?.map(p => [p.x, p.y, p.z, p.scale]) ?? ctx.plants?.map(p => [p.x, p.reach, p.z, p.trunkRadius]) ?? []).flat()
+  const scene = new THREE.Scene(), keep = new Keepsakes(), ground = new NotingSampler(plain)
+  /** The world all of them were last asked about. */
+  let whole = context(ground, scene), cast = createCast(whole, undefined, keep)!
+  return {
+    get cast() { return cast },
+    get data() { return ground.data },
+    /** The world is made again as it now stands, as ProceduralTerrain does it. Closed early, somebody built again before it was done. */
+    *steps(next: TerrainData): Generator<SliceStep, void> {
+      const moved = changedGround(whole.data, next)!, before = whole
+      ground.data = next
+      const now = context(ground, scene)
+      moved.add(movedThings(before.data.trees, next.trees, TREE_STRIDE, next.size)).add(movedThings(plants(before), plants(now), 4, next.size))
+      cast = (yield* reshapeCastSteps(cast, now, asked => !moved.meets(asked), keep))!
+      whole = now
+    },
+  }
 }
 
 /** Two families look for their home in play, or when somebody asks after them. */
@@ -135,46 +178,74 @@ const met = new Set<string>()
 
 describe('a house among the animals', () => {
   it.each(WORLDS)('gives everybody the same animals on %s %i, once it stands and once it is gone', (planet, seed) => {
-    const { plain, withPiece, context } = planetOf(planet, seed), scene = new THREE.Scene(), keep = new Keepsakes()
-    const arrive = (data: TerrainData) => {
-      const cast = createCast(context(new NotingSampler(data), new THREE.Scene()))!, theirs = rounds(cast)
-      cast.dispose()
-      return theirs
-    }
-    const ground = new NotingSampler(plain), first = arrive(plain), wrong: string[] = []
-    let now = context(ground, scene), cast = createCast(now, undefined, keep)!
-    /** The world is made again as it now stands, as main.ts does it. */
-    const reshape = (next: TerrainData) => {
-      const moved = changedGround(ground.data, next)!, before = now
-      ground.data = next
-      now = context(ground, scene)
-      moved.add(movedThings(before.data.trees, next.trees, TREE_STRIDE, next.size)).add(movedThings(plants(before), plants(now), 4, next.size))
-      cast = reshapeCast(cast, now, asked => !moved.meets(asked), keep)!
-    }
-    const plants = (ctx: WorldFaunaContext) => (ctx.grove?.plants?.map(p => [p.x, p.y, p.z, p.scale]) ?? ctx.plants?.map(p => [p.x, p.reach, p.z, p.trunkRadius]) ?? []).flat()
-    expect(strangers(cast, first), 'before anything is built').toEqual([])
+    const world = planetOf(planet, seed), { plain, withPiece } = world, me = watcher(world), first = (world.first ??= arrive(world, plain)), wrong: string[] = []
+    expect(strangers(me.cast, first), 'before anything is built').toEqual([])
     for (const [id, round] of first) {
       // Some name the ledge or the line they go by, and not the places on it: then it is the ground they walk.
       // A bird's way through the air is over every house: what counts for the eagles is where they sit.
-      const named = placesIn(id === 'alpine-sky' ? (round as FlightPlan).perches : round), { member } = cast.living.find(one => one.family.id === id)!
+      const named = placesIn(id === 'alpine-sky' ? (round as FlightPlan).perches : round), { member } = me.cast.living.find(one => one.family.id === id)!
       const places = named.length ? named : [...(member.ways?.() ?? member.grounds?.() ?? [])]
       if (!places.length) continue
       met.add(id)
       for (const [where, piece] of houses(places, plain.size)) {
         const say = (when: string) => (who: string) => `a house ${where} of ${id}, ${when}: ${who}`
-        const built = withPiece(piece), theirs = arrive(built)
+        const built = withPiece(piece), theirs = arrive(world, built)
         // Nothing asked: those who are there go on as they were. The next stroke anywhere makes the world again with the house in it.
-        const asks = () => treeInsideKeepOut(ground.data, piece) || makesRoom(ground.data, piece)
-        if (!asks()) wrong.push(...strangers(cast, theirs).map(say('unasked')))
-        reshape(built)
-        wrong.push(...strangers(cast, theirs).map(say('standing')))
-        if (!asks()) wrong.push(...strangers(cast, first).map(say('gone, unasked')))
-        reshape(plain)
-        wrong.push(...strangers(cast, first).map(say('gone')))
+        const asks = () => treeInsideKeepOut(me.data, piece) || makesRoom(me.data, piece)
+        if (!asks()) wrong.push(...strangers(me.cast, theirs).map(say('unasked')))
+        drain(me.steps(built))
+        wrong.push(...strangers(me.cast, theirs).map(say('standing')))
+        if (!asks()) wrong.push(...strangers(me.cast, first).map(say('gone, unasked')))
+        drain(me.steps(plain))
+        wrong.push(...strangers(me.cast, first).map(say('gone')))
       }
     }
-    cast.dispose()
+    me.cast.dispose()
     expect(wrong).toEqual([])
+  }, 240_000)
+
+  it.each(WORLDS)('leaves nobody away while they plan again, and begins afresh for the next house, on %s %i', (planet, seed) => {
+    const world = planetOf(planet, seed), { plain, withPiece } = world, me = watcher(world), gone = new Set<CastMember>(), seen = new Set<CastMember>()
+    const ids = me.cast.living.map(one => one.family.id)
+    /** Each of them is on show at every step, and none that was taken away. */
+    const look = () => {
+      expect(me.cast.living.map(one => one.family.id)).toEqual(ids)
+      expect(me.cast.living.filter(one => gone.has(one.member)).map(one => one.family.id), 'taken away with nobody in their place').toEqual([])
+      for (const { member } of me.cast.living) if (!seen.has(member)) {
+        const { dispose } = member
+        seen.add(member)
+        // The manatees are kept whole for their next making (keepsakes.ts): put away, they are as they were, and the same ones come back.
+        if (!Object.getOwnPropertyDescriptor(member, 'dispose')?.enumerable) continue
+        member.dispose = () => { gone.add(member); dispose.call(member) }
+      }
+    }
+    const reshape = (next: TerrainData, until = Infinity) => {
+      const steps = me.steps(next)
+      let n = 0
+      look()
+      for (; n < until && !steps.next().done; n++) look()
+      steps.return()
+      look()
+      return n
+    }
+    // On those who are made again if there are any, and on the last of the others.
+    const places = [...rounds(me.cast)].flatMap(([id, round]) => {
+      const spots = placesIn(id === 'alpine-sky' ? (round as FlightPlan).perches : round), { member } = me.cast.living.find(one => one.family.id === id)!
+      return spots.length ? [{ again: !member.reseat, spots }] : []
+    }).sort((a, b) => Number(b.again) - Number(a.again))
+    if (!places.length) return
+    const [one, other] = [places[0], places[places.length - 1]].map(({ spots }, i) => withPiece(houses(spots, plain.size)[i][1]))
+    const steps = reshape(one)
+    expect(strangers(me.cast, arrive(world, one)), 'the first house').toEqual([])
+    for (const share of [.25, .6]) {
+      reshape(plain, Math.floor(steps * share))
+      reshape(other)
+      expect(strangers(me.cast, arrive(world, other)), `another house, ${share} of the way back`).toEqual([])
+      reshape(one)
+    }
+    reshape(plain)
+    expect(strangers(me.cast, world.first ?? arrive(world, plain)), 'all of them gone').toEqual([])
+    me.cast.dispose()
   }, 240_000)
 
   // The gardeners of the marsh work in a grove that only the drawn world has; their home is asked about in gardeners-stay-home.test.ts.

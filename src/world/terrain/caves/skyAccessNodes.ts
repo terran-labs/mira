@@ -292,6 +292,16 @@ export function setTerrainSkyHeight(material: Material, nativeHeight: (xz: N) =>
   terrainSkyHeight.set(material, nativeHeight)
 }
 
+const skyAccessShare = new WeakMap<Material, N>()
+
+/**
+ * How much of the cave's own shade a material takes, 0 to 1 per pixel. A land cave's lip is the hill's surface and always
+ * has the open sky, so the stone that goes on from it starts with the same and takes on its shade over the next metres (#1364).
+ */
+export function setSkyAccessShare(material: Material, share: N): void {
+  skyAccessShare.set(material, share)
+}
+
 /**
  * Sky access at a world position (flat world, before curve.ts bends it), 0 to 1. Exactly 1 with no
  * cavern near the camera or anywhere outside a cave.
@@ -357,6 +367,8 @@ export const caveSkySample = (world: N, maxSlots = ACCESS_SLOTS): N => Fn((_: un
       if (k === 0) evalSlot()
       else If(countU.greaterThan(k + 0.5), evalSlot)
     }
+    const share = builder.material && skyAccessShare.get(builder.material)
+    if (share) out.x.assign(mix(float(1), out.x, share))
   })
   return out
 })()
@@ -423,9 +435,10 @@ export const caveInside = (access: N): N => float(1).sub(access).mul(10).clamp(0
 /**
  * Whether the directional light is the night's starlight key (sky light, darkened in caves) rather
  * than the sun (which keeps its own shadowing). Environment.ts sets it once a frame.
+ * `nightExposure`: the exposure the picture settles at in full night, whatever the hour is now (#1028).
  * `workLight`: how many times its least brightness the night shows, for a player who is building (#542). 1 is the night as it is.
  */
-export const skyAccessLight = { keyIsSky: 0, night: 0, duskFloor: 0, nightLevel: 1, workLight: 1, groundLight: 0, sky: 0, bounce: 0, key: 0, keyDir: new Vector3(0, 1, 0), groundTint: new Vector3(...CAVE_MIN_TINT) }
+export const skyAccessLight = { keyIsSky: 0, night: 0, nightExposure: 0, duskFloor: 0, nightLevel: 1, workLight: 1, groundLight: 0, sky: 0, bounce: 0, key: 0, keyDir: new Vector3(0, 1, 0), groundTint: new Vector3(...CAVE_MIN_TINT) }
 /**
  * Night ambient level (`Environment.ts` `nightLevelNow`, 1 by day, `sky.starlightBrightness` at
  * full night) for diffuse environment `iblIrradiance` on terrain, rocks, and foliage (#1322).

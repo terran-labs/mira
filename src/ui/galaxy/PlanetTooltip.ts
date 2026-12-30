@@ -21,6 +21,7 @@ import { CARD_CLOSE } from '../cardClose'
 import { planetCardById, type PlanetCard, type PlanetFactKey } from '../../world/planetFacts'
 import './planet-tooltip.css'
 import { biomeGlyph } from './biomeGlyphs'
+import './biome-glyphs.css'
 import type { RecipeId } from '../../../shared/recipes'
 
 /** Clear space between the planet's disc and the card, and between the card and the view's edge, px. */

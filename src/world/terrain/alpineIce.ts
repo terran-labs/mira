@@ -1,4 +1,5 @@
-import { BufferGeometry, Float32BufferAttribute, type Vector3 } from 'three/webgpu'
+import { BufferAttribute, BufferGeometry, type Vector3 } from 'three/webgpu'
+import { drain, type SliceStep } from '../../core/sliced'
 import type { TerrainData } from './generate'
 import { KIND_ALPINE, KIND_VOLCANIC } from './settings'
 import { smoothstep } from './noise'
@@ -32,73 +33,73 @@ type WaterParts = { ice?: BufferGeometry; water?: BufferGeometry }
  * Whole lakes and reaches keep their existing geometry and the caller retains ownership.
  */
 export function splitWaterAtIceLine(geometry: BufferGeometry, line: number): WaterParts {
+  return drain(splitWaterAtIceLineSteps(geometry, line))
+}
+
+/** Triangles of the water sorted to one side in one piece. */
+const SPLIT_PIECE = 1000
+
+/** `splitWaterAtIceLine`, a share of the triangles at a time, for a stream laid again in play (#1559). */
+export function* splitWaterAtIceLineSteps(geometry: BufferGeometry, line: number): Generator<SliceStep, WaterParts> {
   if (line === -Infinity) return { ice: geometry }
   if (!Number.isFinite(line)) return { water: geometry }
   geometry.computeBoundingBox()
   const bounds = geometry.boundingBox!
   if (bounds.max.y < line) return { water: geometry }
   if (bounds.min.y >= line) return { ice: geometry }
-  const position = geometry.getAttribute('position')
-  const sourceIndex = geometry.getIndex()
-  const attrs = Object.entries(geometry.attributes)
-  const indexCount = sourceIndex?.count ?? position.count
-  const above = (i: number) => position.getY(i) >= line
-  const makeSide = (ice: boolean) => {
-    const vertices = new Map<number, number>()
-    const crossings = new Map<number, number>()
-    const values = attrs.map((): number[] => [])
-    const indices: number[] = []
-    let vertexCount = 0
+  const position = geometry.getAttribute('position'), sourceIndex = geometry.getIndex(), count = position.count
+  const height = new Float64Array(count)
+  for (let i = 0; i < count; i++) height[i] = position.getY(i)
+  const makeSide = function* (ice: boolean): Generator<SliceStep, BufferGeometry | undefined> {
+    // Each corner of a side is one of the water's own (`from` and `to` the same) or where the line cuts the edge between two.
+    const own = new Int32Array(count).fill(-1), crossings = new Map<number, number>()
+    const from: number[] = [], to: number[] = [], indices: number[] = []
+    const keeps = (i: number) => height[i] >= line === ice
     const add = (i: number, j: number): number => {
-      if (position.getY(i) === line) j = i
-      else if (position.getY(j) === line) i = j
-      const same = i === j
-      const a = Math.min(i, j), b = Math.max(i, j)
-      const map = same ? vertices : crossings
-      const key = same ? a : a * position.count + b
-      const previous = map.get(key)
-      if (previous !== undefined) return previous
-      const result = vertexCount++
-      map.set(key, result)
-      const t = same ? 0 : (line - position.getY(a)) / (position.getY(b) - position.getY(a))
-      for (let k = 0; k < attrs.length; k++) {
-        const [name, attr] = attrs[k]
-        for (let component = 0; component < attr.itemSize; component++) {
-          const from = attr.getComponent(a, component)
-          const to = attr.getComponent(b, component)
-          values[k].push(!same && name === 'position' && component === 1 ? line : from + (to - from) * t)
-        }
-      }
-      return result
+      if (height[i] === line) j = i
+      else if (height[j] === line) i = j
+      const a = Math.min(i, j), b = Math.max(i, j), key = a * count + b, had = a === b ? own[a] : crossings.get(key) ?? -1
+      if (had >= 0) return had
+      if (a === b) own[a] = from.length
+      else crossings.set(key, from.length)
+      to.push(b)
+      return from.push(a) - 1
     }
-    for (let i = 0; i < indexCount; i += 3) {
-      const a = sourceIndex?.getX(i) ?? i
-      const b = sourceIndex?.getX(i + 1) ?? i + 1
-      const c = sourceIndex?.getX(i + 2) ?? i + 2
+    const triangle = (a: number, b: number, c: number) => { if (a !== b && b !== c && c !== a) indices.push(a, b, c) }
+    for (let i = 0; i < (sourceIndex?.count ?? count); i += 3) {
+      if (i % (3 * SPLIT_PIECE) === 0) yield
+      const a = sourceIndex?.getX(i) ?? i, b = sourceIndex?.getX(i + 1) ?? i + 1, c = sourceIndex?.getX(i + 2) ?? i + 2
+      const kept = +keeps(a) + +keeps(b) + +keeps(c)
+      if (kept === 3) triangle(add(a, a), add(b, b), add(c, c))
+      if (kept === 0 || kept === 3) continue
       const polygon: number[] = []
-      const addEdge = (start: number, end: number) => {
-        const keep = above(start) === ice
-        if (keep) polygon.push(add(start, start))
-        if (keep !== (above(end) === ice)) polygon.push(add(start, end))
+      for (const [start, end] of [[a, b], [b, c], [c, a]]) {
+        if (keeps(start)) polygon.push(add(start, start))
+        if (keeps(start) !== keeps(end)) polygon.push(add(start, end))
       }
-      addEdge(a, b)
-      addEdge(b, c)
-      addEdge(c, a)
-      for (let j = 2; j < polygon.length; j++) {
-        const i0 = polygon[0], i1 = polygon[j - 1], i2 = polygon[j]
-        if (i0 !== i1 && i1 !== i2 && i2 !== i0) indices.push(i0, i1, i2)
-      }
+      for (let j = 2; j < polygon.length; j++) triangle(polygon[0], polygon[j - 1], polygon[j])
     }
     if (!indices.length) return undefined
     const side = new BufferGeometry()
-    for (let k = 0; k < attrs.length; k++) {
-      const [name, attr] = attrs[k]
-      side.setAttribute(name, new Float32BufferAttribute(values[k], attr.itemSize))
+    for (const [name, attr] of Object.entries(geometry.attributes)) {
+      yield
+      const size = attr.itemSize, values = new Float32Array(from.length * size)
+      // Read straight from the array where it holds the numbers as they are: a long stream has tens of thousands of corners.
+      const plain = attr instanceof BufferAttribute && !attr.normalized ? attr.array : undefined
+      const read = (i: number, k: number) => plain ? plain[i * size + k] : attr.getComponent(i, k)
+      for (let v = 0; v < from.length; v++) {
+        const a = from[v], b = to[v], t = a === b ? 0 : (line - height[a]) / (height[b] - height[a])
+        for (let k = 0; k < size; k++) {
+          const start = read(a, k)
+          values[v * size + k] = a === b ? start : name === 'position' && k === 1 ? line : start + (read(b, k) - start) * t
+        }
+      }
+      side.setAttribute(name, new BufferAttribute(values, size))
     }
     side.setIndex(indices)
     return side
   }
-  return { ice: makeSide(true), water: makeSide(false) }
+  return { ice: yield* makeSide(true), water: yield* makeSide(false) }
 }
 
 /**

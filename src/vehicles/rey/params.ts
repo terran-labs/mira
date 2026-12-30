@@ -7,11 +7,14 @@ import { defineParam } from '../../../shared/params'
 
 /** Standing body origin height above level ground (metres), matched to Rey's capsule & boots. */
 export const REY_REST_HEIGHT = 0.92
+/** Shoulder anchor before the resting pose settles into the linen. */
+export const REY_SHOULDER_Y = .38
 /** Default luminous energy tint fallback if all vehicle colour channels are black. */
 export const REY_DEFAULT_ENERGY = '#49e6ff'
 
 /** Minimum projected rider height for promoting a remote Rey to full detail. */
 export const reyNearPixels = defineParam({ id: 'rey.nearPixels', label: 'Rey full detail above (px)', group: 'Graphics', scope: 'client', default: 39, min: 0, max: 160, step: 1 })
+export const reyLookRange = defineParam({ id: 'rey.lookRange', label: 'Look toward visitors within (m)', group: 'Rey', scope: 'client', default: 12, min: 0, max: 24, step: 1 })
 export const reyFaceDepth = defineParam({ id: 'rey.faceDepth', label: 'Face depth', group: 'Rey', scope: 'client', default: 1, min: 0.8, max: 1.2, step: 0.01 })
 export const reyFingerLength = defineParam({ id: 'rey.fingerLength', label: 'Finger length', group: 'Rey', scope: 'client', default: 1, min: 0.8, max: 1.25, step: 0.01 })
 export const reyBootSize = defineParam({ id: 'rey.bootSize', label: 'Boot size', group: 'Rey', scope: 'client', default: 1, min: 0.9, max: 1.2, step: 0.01 })
@@ -45,6 +48,9 @@ export const reyTurnRate = defineParam({ id: 'rey.turnRate', label: 'Turn rate (
 
 export const reyGaitStep = defineParam({ id: 'rey.gaitStep', label: 'Minimum step length (m)', group: 'Rey', scope: 'world', default: 0.48, min: 0.30, max: 0.75, step: 0.01 })
 export const reyGaitLift = defineParam({ id: 'rey.gaitLift', label: 'Boot swing clearance (m)', group: 'Rey', scope: 'world', default: 0.11, min: 0.05, max: 0.24, step: 0.01 })
+
+export const reyTailWave = defineParam({ id: 'rey.tailWave', label: 'Tail sweep', group: 'Rey', scope: 'client', default: 1, min: 0, max: 1.4, step: .05 })
+export const reyCapeDrag = defineParam({ id: 'rey.capeDrag', label: 'Linen drag', group: 'Rey', scope: 'client', default: 1, min: .6, max: 1.4, step: .05 })
 
 // --- Energy Hoverboard (glide-only + grapple/wakeboard carving + snow/skate stunts) ---
 export const reyHoverHeight = defineParam({ id: 'rey.hoverHeight', label: 'Hoverboard ride height (m)', group: 'Rey', scope: 'world', default: 0.58, min: 0.25, max: 1.4, step: 0.02 })

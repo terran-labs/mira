@@ -137,6 +137,16 @@ export function defineParam<T extends ParamValue>(def: ParamDef<T>): Param<T> {
   return param
 }
 
+export const waterRippleIsotropic = defineParam<boolean>({
+  id: 'water.rippleIsotropic', label: 'Round splash waves', group: 'Water', scope: 'client', default: false,
+})
+export const waterMeniscus = defineParam({
+  id: 'water.meniscus', label: 'Contact and spray highlights', group: 'Water', scope: 'client', default: 0, min: 0, max: 2, step: .05,
+})
+export const waterSplashSheets = defineParam<boolean>({
+  id: 'water.splashSheets', label: 'Vehicle splash curtains and tyre flicks', group: 'Water', scope: 'client', default: false,
+})
+
 export const voiceVolume = defineParam<number>({
   id: 'audio.voice', label: 'Voice volume', group: 'Audio', scope: 'client',
   default: 0.85, min: 0, max: 1, step: 0.01,
@@ -343,6 +353,10 @@ export const spindrift = defineParam<number>({
   id: 'weather.spindrift', label: 'Blowing snow and ice crystals (0 off, 1 light, 2 full)', group: 'Weather', scope: 'client',
   default: 2, min: 0, max: 2, step: 1,
 })
+export const seaDrift = defineParam<number>({
+  id: 'weather.seaDrift', label: 'Low winding snow drift over a frozen sea (0 off, 1 on)', group: 'Weather', scope: 'client',
+  default: 1, min: 0, max: 1, step: 1,
+})
 
 export const localizedThermals = defineParam<number>({
   id: 'weather.localizedThermals', label: 'Localized thermals', group: 'Weather', scope: 'world',
@@ -357,6 +371,11 @@ export const thermalClimb = defineParam<number>({
   default: 5, min: 1, max: 8, step: 0.1,
 })
 
+export const waterWakeCaustics = defineParam<number>({
+  id: 'water.wakeCaustics', label: 'Wake and splash caustics', group: 'Water', scope: 'client',
+  default: 0, min: 0, max: 1, step: 1,
+})
+
 /** Altitude of the lava or sea surface in metres. */
 export const worldLavaAltitude = defineParam({
   id: 'world.lavaAltitude', label: 'Sea level (m)', group: 'World', scope: 'world',
@@ -367,6 +386,20 @@ const snowFinish = { group: 'Terrain', scope: 'client', default: 1, min: 0, max:
 export const snowRidges = defineParam({ ...snowFinish, id: 'terrain.snowRidges', label: 'Snow ridge relief' })
 export const snowGlaze = defineParam({ ...snowFinish, id: 'terrain.snowGlaze', label: 'Snow glaze in hollows' })
 export const snowGlints = defineParam({ ...snowFinish, id: 'terrain.snowGlints', label: 'Snow crystal glints' })
+/**
+ * Sun-driven microfacet snow glints (#1473): 1 evaluates seeded crystal facets against the sun
+ * half-vector inside direct lighting so crystals flash with sun motion and vanish in shadows;
+ * 0 keeps the earlier view-only glints. A quality level sets it (src/core/quality.ts).
+ */
+export const snowSunGlints = defineParam({
+  id: 'terrain.snowSunGlints', label: 'Sunlit snow crystal glints', group: 'Terrain', scope: 'client',
+  default: 1, min: 0, max: 1, step: 1,
+})
+
+export const seaIceGlint = defineParam<number>({
+  id: 'terrain.seaIceGlint', label: 'Sea ice highlight facets', group: 'Terrain', scope: 'client',
+  default: 1, min: 0, max: 1, step: 1,
+})
 
 /** Shared terrain seed. A world is a seed plus a parameter set. */
 export const worldSeed = defineParam({
@@ -563,4 +596,21 @@ export const surfaceSeaIceGrip = defineParam({
 export const surfaceSeaIceFriction = defineParam({
   id: 'surface.friction.seaIce', label: 'Collider friction on the frozen sea', group: 'Surfaces', scope: 'world',
   default: 0.06, min: 0.05, max: 1.0, step: 0.01,
+})
+
+/**
+ * Multi-planet celestial convergence / syzygy grand-arc alignment (#1616).
+ * 0 is OFF (default, strictly zero-delta normal orbital ephemeris and identical channel parity).
+ * Values in (0, 1] smoothly gather 3 to 5 vibrant neighbouring worlds along a sweeping celestial
+ * arc above the horizon with clean angular separation and coherent crescent-to-gibbous lighting.
+ */
+export const skyConvergence = defineParam({
+  id: 'sky.convergence',
+  label: 'Multi-planet celestial convergence (0 off, 1 grand arc)',
+  group: 'Sky',
+  scope: 'client',
+  default: 0,
+  min: 0,
+  max: 1,
+  step: 0.005,
 })

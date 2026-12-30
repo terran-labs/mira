@@ -7,6 +7,7 @@
 import type { SculptStamp } from './sculpt'
 import type { KeepOut, ScatterStamp } from './scatter'
 import { hasPaths, pathTuning, type PlayerPaths } from './playerPaths'
+import type { ArchSeat } from '../arch/archGround'
 import type { TerrainData } from './generate'
 import { hasMarsOceans, type TerrainSettings } from './settings'
 import { planetById } from '../planetRecipes'
@@ -69,7 +70,7 @@ export const WORKER_TIMEOUT_MS = 6000
  */
 export interface TerrainWorkerBroken { broken: string; dead?: 'error' | 'silent' }
 
-interface HandMade { sculpt?: readonly SculptStamp[]; paths?: PlayerPaths; scatter?: readonly ScatterStamp[]; keepOut?: readonly KeepOut[]; made?: boolean }
+interface HandMade { sculpt?: readonly SculptStamp[]; paths?: PlayerPaths; scatter?: readonly ScatterStamp[]; keepOut?: readonly KeepOut[]; made?: boolean; arch?: ArchSeat }
 
 /**
  * Ask for one world. Resolves with the result, or with `{ failed }` when the worker answered
@@ -80,7 +81,7 @@ interface HandMade { sculpt?: readonly SculptStamp[]; paths?: PlayerPaths; scatt
  */
 export function requestTerrain(worker: TerrainWorkerLike, key: string, seed: number, settings: TerrainSettings, timeoutMs = WORKER_TIMEOUT_MS,
   rtinLevels?: readonly number[], withCaves = false, work: HandMade = {}): Promise<TerrainResult | { failed: string } | TerrainWorkerBroken> {
-  const { sculpt, paths, scatter, keepOut, made } = work
+  const { sculpt, paths, scatter, keepOut, made, arch } = work
   const waitMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : WORKER_TIMEOUT_MS
   const caves = withCaves ? nextCaveRequest() : undefined
   return new Promise(resolve => {
@@ -122,6 +123,6 @@ export function requestTerrain(worker: TerrainWorkerLike, key: string, seed: num
     worker.addEventListener('message', onMessage); worker.addEventListener('error', onError); worker.addEventListener('messageerror', onError)
     listen()
     const arrival = hasMarsOceans(settings) ? { arrivalSea: riftPlanningSea() } : {}
-    try { worker.postMessage({ key, seed: seed | 0, settings, ...arrival, ...(rtinLevels?.length ? { rtinLevels: [...rtinLevels] } : {}), ...(caves !== undefined ? { caves } : {}), ...(sculpt?.length ? { sculpt: [...sculpt] } : {}), ...(hasPaths(paths) ? { paths, pathTuning: pathTuning() } : {}), ...(scatter?.length ? { scatter: [...scatter] } : {}), ...(keepOut?.length ? { scatterKeepOut: [...keepOut] } : {}), ...(made ? { made } : {}) }) } catch (error) { finish({ broken: String(error), dead: 'error' }) }
+    try { worker.postMessage({ key, seed: seed | 0, settings, ...arrival, ...(rtinLevels?.length ? { rtinLevels: [...rtinLevels] } : {}), ...(caves !== undefined ? { caves } : {}), ...(sculpt?.length ? { sculpt: [...sculpt] } : {}), ...(hasPaths(paths) ? { paths, pathTuning: pathTuning() } : {}), ...(scatter?.length ? { scatter: [...scatter] } : {}), ...(keepOut?.length ? { scatterKeepOut: [...keepOut] } : {}), ...(made ? { made } : {}), ...(arch ? { arch } : {}) }) } catch (error) { finish({ broken: String(error), dead: 'error' }) }
   })
 }

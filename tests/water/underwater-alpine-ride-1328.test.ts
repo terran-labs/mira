@@ -14,6 +14,9 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { afterAll, afterEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { vec3 } from 'three/tsl'
+import { undersideLighting } from '../../src/world/water/underside'
+import { sumOf } from '../lib/shaderSum'
 import { applyPlanet } from '../../src/world/planets'
 import '../../src/world/terrain/settings'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -269,8 +272,12 @@ describe('issue #1328: Alpine elevated pond & Ride camera per-pixel underwater o
     expect(postSrc).toContain("if (tier !== 'off')")
     expect(postSrc).toContain("(u.meniscus.value as THREE.Vector2).set(cover === 'split' ? waterMeniscusBlur.value : 0, meniscusWidth)")
 
-    const surfaceSrc = readFileSync(resolve('src/world/water/surface.ts'), 'utf8')
-    expect(surfaceSrc).toContain('underwaterExposureScale')
-    expect(surfaceSrc).toContain('const underShallow = (calm || clearLook)')
+    const dark = vec3(0.001, 0.002, 0.003)
+    const pond = undersideLighting(dark, dark, true)
+    const sea = undersideLighting(dark, dark, false)
+    for (const channel of ['shallow', 'deep'] as const) {
+      expect(sumOf(sea[channel])).toEqual(sumOf(dark))
+      expect(sumOf(pond[channel])[1]).toBeGreaterThan(sumOf(dark)[1])
+    }
   })
 })

@@ -43,6 +43,7 @@ import { applySharedPlainShowroom } from '../skins/sharedPlain'
 import { detailLevel, registerVehicleDetail } from '../skins/mergeStatic'
 import { REY_BOARD_Y, REY_BOARD_SUPPORTS, REY_BOARD_PAD_Z, REY_BOARD_PAD_X } from './boardContact'
 import type { ReyGroundContact } from './motion'
+import { ReyAttention } from './attention'
 import { reyDetailLevel } from './detail'
 import { EnergyHoverboard } from './hoverboard'
 import { newGrindState, stepGrind, type GrindInput } from './railGrind'
@@ -137,6 +138,8 @@ export class Rey extends Vehicle {
   private readonly collider: RAPIER.Collider
   private readonly ray = new RayCaster(2)
   parkedSupport?: readonly RAPIER.Collider[]
+  onBoardingReset?: () => void
+  onParkedShift?: (dx: number, dz: number) => void
   private bodyWriter: BodyWriter | null = null
   private get writer(): BodyWriter {
     const w = this.bodyWriter
@@ -164,6 +167,11 @@ export class Rey extends Vehicle {
   private boardActive = false
   /** Seconds of the local rider's wave still to run (#889). */
   private waveTimer = 0
+  private readonly attention = new ReyAttention()
+  /** Monotonic counters so a cue survives multiple physics steps in one frame. */
+  greetings = 0
+  jumps = 0
+  landings = 0
   private autoBoardTimer = 0
   private jumpCooldown = 0
   private readonly grind = newGrindState()
@@ -479,6 +487,15 @@ export class Rey extends Vehicle {
 
   protected override applyForces(dt: number): void {
     const kinematic = this.stepPreReady ? this.stepKinematic : this.body.isKinematic()
+    // Consume even a blocked press. Neither the gesture nor the wire bit
+    // should spring back when the rope goes slack or the Zorb opens.
+    if (this.isLocal) {
+      const asked = this.game.input.takeWave?.()
+      if (kinematic || this.zorbed || this.game.input.state.zorb || this.towTimer > 0 || this.rig.object.parent !== this.object) this.waveTimer = 0
+      else if (asked) this.waveTimer = REY_WAVE_SECONDS
+      else this.waveTimer = Math.max(0, this.waveTimer - dt)
+      this.waving = this.waveTimer > 0
+    }
     if (kinematic || this.zorbed) {
       this.resetGrind()
       resetAirGyroState(this.boardArming)
@@ -519,13 +536,6 @@ export class Rey extends Vehicle {
     if (this.autoBoardTimer > 0) this.autoBoardTimer = Math.max(0, this.autoBoardTimer - dt)
     if (this.wasGlidingTimer > 0) this.wasGlidingTimer = Math.max(0, this.wasGlidingTimer - dt)
     if (this.crouchPulse > 0) this.crouchPulse = Math.max(0, this.crouchPulse - dt * 3.5)
-    // A wave (#889): the player's own key or tap starts it and it runs out by itself. Only the
-    // pose reads it; nothing here touches the body. Other screens get `waving` from the wire.
-    if (this.isLocal) {
-      if (this.game.input.takeWave?.() && !this.zorbed) this.waveTimer = REY_WAVE_SECONDS
-      else if (this.waveTimer > 0) this.waveTimer = Math.max(0, this.waveTimer - dt)
-      this.waving = this.waveTimer > 0 && !this.zorbed
-    }
 
     // Manual toggle (`Space` -> input.special) OR temporary auto-deploy for maglev cliff landings.
     const wantBoard = this.input.special || this.autoBoardTimer > 0
@@ -571,6 +581,7 @@ export class Rey extends Vehicle {
     if (this.groundedNow && !wasGrounded) {
       this.landedThisStep = true
       this.landingImpact = Math.max(0, -v.y)
+      if (this.landingImpact > 2 && !isLiquid) this.landings++
       this.crouchPulse = Math.min(1, 0.35 + this.landingImpact * 0.08)
     }
 
@@ -727,6 +738,7 @@ export class Rey extends Vehicle {
 
     if (jumpPressed && this.groundedNow && this.jumpCooldown <= 0) {
       this.tmpImpulse.y = m * Math.max(0, reyJumpSpeed.value - Math.max(0, v.y))
+      if (this.tmpImpulse.y > 0) this.jumps++
       this.jumpCooldown = 0.28
       this.crouchPulse = 0.75
     }
@@ -874,6 +886,7 @@ export class Rey extends Vehicle {
         this.tmpImpulse.y = m * Math.max(0, pop - Math.max(0, v.y))
         this.tmpImpulse.z = 0
         this.writer.applyImpulse(this.tmpImpulse, true)
+        if (this.tmpImpulse.y > 0) this.jumps++
         this.jumpCooldown = 0.34
         this.crouchPulse = 0.85
       }
@@ -942,6 +955,7 @@ export class Rey extends Vehicle {
         impX += m * surfNx * kick * 0.4
         impY += m * kick
         impZ += m * surfNz * kick * 0.4
+        if (kick > 0) this.jumps++
         this.jumpCooldown = 0.34
         this.crouchPulse = 0.85
       }
@@ -1215,7 +1229,14 @@ export class Rey extends Vehicle {
     }
     const { x, y, z } = this.object.position
     const near = this.hoverboard.detail === 0
+    const curious = near && (this.isLocal || this.waving) && !this.zorbed && this.towTimer <= 0 && !this.wingsOpen
+    const look = curious ? this.attention.update(dt, this, activeVehicles, this.terrain.wrapSize ?? 0, this.resetMotion) : undefined
+    if (look?.greet && this.isLocal && horizSpd < 2) this.greetings++
     const pose = {
+      look,
+      busy: this.zorbed || this.input.brakes || this.input.fire ||
+        Math.max(Math.abs(this.input.x), Math.abs(this.input.y), Math.abs(this.input.z), Math.abs(this.input.w)) > .01,
+      shield: this.shieldIntensity,
       dt,
       speed: horizSpd,
       forwardSpeed: fwdSpd,
@@ -1242,13 +1263,7 @@ export class Rey extends Vehicle {
     // Balance into the bend independently of the rider's steering input.
     if (grinding) pose.steer = this.grindTurn
     this.rig.update(pose)
-    // Follow the eye midpoint through a crouch or glide. The camera retains chassis
-    // aim so the neck can turn toward the tow without steering the player's view.
-    const { head, torso, pelvis } = this.rig
-    this.ridePosition.position.set(0, 0.255, -0.14)
-      .applyQuaternion(head.quaternion).add(head.position)
-      .applyQuaternion(torso.quaternion).add(torso.position)
-      .applyQuaternion(pelvis.quaternion).add(pelvis.position)
+    this.ridePosition.position.copy(this.rig.rideEye)
     this.resetMotion = false
   }
 
@@ -1258,6 +1273,7 @@ export class Rey extends Vehicle {
       this.towCraftPos.x += dx
       this.towCraftPos.z += dz
     }
+    this.onParkedShift?.(dx, dz)
   }
 
   protected override onTeleportPose(_linvel: THREE.Vector3): void {
@@ -1269,6 +1285,7 @@ export class Rey extends Vehicle {
   }
 
   override resetForWorld(): void {
+    this.onBoardingReset?.()
     super.resetForWorld()
     this.resetGrind()
     this.grindBlend = 0
@@ -1276,6 +1293,8 @@ export class Rey extends Vehicle {
     this.resetMotion = true
     this.boardActive = false
     this.autoBoardTimer = 0
+    this.waveTimer = 0
+    this.waving = false
     this.jumpCooldown = 0
     this.prevJumpHeld = false
     this.groundedNow = false
@@ -1296,6 +1315,10 @@ export class Rey extends Vehicle {
   }
 
   override dispose(): void {
+    this.onBoardingReset?.()
+    this.parkedSupport = undefined
+    this.onBoardingReset = undefined
+    this.onParkedShift = undefined
     this.detachShowroom?.()
     this.detachShowroom = undefined
     this.ray.dispose()

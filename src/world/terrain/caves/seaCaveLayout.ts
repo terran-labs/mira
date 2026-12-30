@@ -76,8 +76,6 @@ export type SeaCavernKind = 'cavern' | 'through-tunnel'
  * fields so Surface Nets picks up varied geological mouth profiles automatically.
  */
 export interface SeaCavernPlacement extends CavernPlacement {
-  /** True for fully submerged submarine cliff/seamount caves (`groundBefore < sea - 2`). */
-  submerged?: boolean
   /** True for half-submerged coastal sea-cliff tide-grottos (`floor < sea < roof`). */
   coastalGrotto?: boolean
   /** Semantic role aligned with `#705` Phase 1 `CavernKind`. */
@@ -1144,6 +1142,24 @@ export function placeExcavatedSeaCaves(data: TerrainData, sea: number = SEA_LEVE
 
   const grotto = findCoastalGrotto(data, placed, sea)
   if (grotto) {
+    if (Math.round(data.settings.look) === 8 && isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'fauna:mire-geckos')) {
+      // Keep the surveyed dome and its exclusion zone. End the bore in a
+      // smaller flooded turning room at its seaward edge. Both vaults use
+      // the usual rock field, so the arch and its collider share one skin.
+      const hall = {
+        s: grotto.length, t: grotto.bend, radiusLong: grotto.chamberLong,
+        radiusWide: grotto.chamberWide, height: grotto.chamberHeight, floorY: sea + .875, sea,
+      }
+      const end = hall.s - hall.radiusLong
+      grotto.bend = centreline(grotto, end)
+      grotto.length = end
+      grotto.profile = 'arch'
+      grotto.chamberLong = 12
+      grotto.chamberWide = 10.5
+      grotto.chamberHeight = grotto.tunnelHeight
+      grotto.chambers = [hall]
+      grotto.tidalHall = hall
+    }
     carveCavern(data, grotto)
     placed.push(grotto)
     added.push(grotto)

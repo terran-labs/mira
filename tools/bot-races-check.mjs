@@ -1,11 +1,12 @@
 /** Real automatic races on an isolated room, using ordinary entry and enabled defaults. */
 import './lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
+import { tmpdir } from 'node:os'
 import { chromium } from 'playwright-core'
 import { createServer } from 'vite'
 import { serveStable } from './serve-stable.mjs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import assert from 'node:assert/strict'
-const port=Number(process.env.QA_PORT??5199),out=process.argv[2]??'/tmp/syn3h-race-acceptance'
+const port=Number(process.env.QA_PORT??5199),out=process.argv[2]??`${tmpdir()}/syn3h-race-acceptance`
 await mkdir(out,{recursive:true})
 process.env.MIRA_NO_ROOM_SERVER='1';process.env.VITE_SERVER_URL=`ws://127.0.0.1:${port}`
 const room=await serveStable({dir:process.cwd(),port:0})

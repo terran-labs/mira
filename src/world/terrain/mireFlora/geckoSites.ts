@@ -21,6 +21,8 @@ export interface Circle {
   kind: 'reef' | 'cave'
   x: number; y: number; z: number
   ground: Water
+  /** The surveyed sea cave behind this circle, including its tide channel. */
+  tidal?: CavernPlacement
   canStand?: (x: number, z: number, radius: number) => boolean
   wall?: Perch & { cave: CavernPlacement; meshId?: number; fitMs?: number }
   /** Somebody has dug, poured, paved, planted or built here since the world was made: nobody plays until it is undone. */
@@ -111,18 +113,25 @@ export function* circleSteps(sampler: HeightSampler, water: Water, plants: reado
   const sites: Circle[] = []
   if (Math.round(data.settings.look) !== LOOK_MIRE) return sites
   const normal = new Vector3()
+  let tidal: Circle | undefined
   for (const c of data.caverns ?? []) {
     yield
     if (isSubmergedCavern(c) || hasLiftedRockFloor(c)) continue
-    const s = c.through && !hasChamber(c) ? c.length / 2 : chamberCentreS(c)
+    const hall = c.tidalHall
+    const s = hall?.s ?? (c.through && !hasChamber(c) ? c.length / 2 : chamberCentreS(c))
     const middle = centreline(c, s)
     const side = Math.sign(c.bend || 1)
-    const t = middle + side * Math.max(0, Math.min(6, c.chamberWide - 5))
+    const t = hall?.t ?? (middle + side * Math.max(0, Math.min(6, c.chamberWide - 5)))
     const { x, z } = toWorld(c, s, t, { x: 0, z: 0 })
     const ground = (a: number, b: number) => c.realHole
       ? floorAt(c, toLocal(c, a, b, { s: 0, t: 0 }).s) + .06 : sampler.heightAt(a, b)
     const y = ground(x, z)
     if (!(y > water(x, z) + .3)) continue
+    if (hall) {
+      const inlet = toWorld(c, c.length, c.bend, { x: 0, z: 0 })
+      if (tidal || !(ground(inlet.x, inlet.z) < water(inlet.x, inlet.z))) continue
+      if (RINGS.some(([dx, dz]) => !(ground(x + dx, z + dz) > water(x + dx, z + dz) + .25))) continue
+    }
     const field = (u: number, v: number, h: number) => {
       const p = toWorld(c, u, v, { x: 0, z: 0 })
       return rockField(c, u, v, h, groundBefore(c, cell, size * .5, p.x, p.z), { value: 0, skin: 0 }).value
@@ -130,7 +139,8 @@ export function* circleSteps(sampler: HeightSampler, water: Water, plants: reado
     // Leave enough headroom for a hop, including at the edge of the moss.
     if ([0, 1, 2, 3, 4, 5, 6, 7].some(i => {
       const a = i * Math.PI / 4
-      return field(s + 2.8 * Math.cos(a), t + 2.8 * Math.sin(a), y + 1.3) > -.25
+      const r = hall ? GATHERING : 2.8
+      return field(s + r * Math.cos(a), t + r * Math.sin(a), y + 1.3) > -.25
     })) continue
     const site: Circle = { kind: 'cave', x, y, z, ground }
     site.canStand = (a,b,r) => {
@@ -138,7 +148,11 @@ export function* circleSteps(sampler: HeightSampler, water: Water, plants: reado
       const h = ground(a,b)
       return h > water(a,b)+.25 && Math.abs(h-y) < .9 && field(local.s,local.t,h+.72) < -r
     }
-    sites.push(site)
+    // Keep the original reef search and the order of existing bands intact.
+    if (hall) {
+      site.tidal = c
+      tidal = site
+    } else sites.push(site)
     // Intersect the same solid field as the chamber mesher, on two adjacent
     // rays. The lizard travels between their contacts, belly toward the rock.
     const wall = (h: number) => {
@@ -191,5 +205,6 @@ export function* circleSteps(sampler: HeightSampler, water: Water, plants: reado
       break
     }
   }
+  if (tidal) sites.push(tidal)
   return sites
 }

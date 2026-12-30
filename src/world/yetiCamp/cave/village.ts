@@ -5,11 +5,11 @@ import * as THREE from 'three/webgpu'
 import { attribute, diffuseColor, float, normalGeometry, positionGeometry, sin, uniform, vec3 } from 'three/tsl'
 import { applyCurve } from '../../curve'
 import { wovenWool } from '../../creatures/glacialFauna/yetiWool'
-import { keepsake } from '../../creatures/keepsakes'
+import { keepsake, shapeSteps } from '../../creatures/keepsakes'
 import { randomStream, scenery, type Ground } from '../../creatures/worldFauna/sculpt'
 import { rockField, FLOOR_LIFT, type CavernPlacement } from '../../terrain/caves/cavernShape'
 import { approachLightSteps } from './approachLights'
-import { planInteriorVillage, type InteriorHutPlan, type InteriorPostPlan, type InteriorVillagePlan } from './layout'
+import { caveAlone, planInteriorVillage, type InteriorHutPlan, type InteriorPostPlan, type InteriorVillagePlan } from './layout'
 import { VISITOR_SIGN } from '../../visitorSign'
 import { yetiGlyph } from '../language'
 import { ash, bark, Camp, cord, cos, fleece, path, PI, sin as mSin, V } from '../objects/surface'
@@ -641,34 +641,20 @@ function villagePaint(mobile: boolean) {
   return { timber, wool, lanternMat, woolShade, glowClock, dispose() { timber.dispose(); wool.dispose(); lanternMat.dispose() } }
 }
 
-export function* interiorVillageSteps(
-  cavern: CavernPlacement,
-  seed: number,
-  mobile: boolean,
-  ground: Ground,
-  heightAt?: (x: number, z: number) => number,
-): Generator<SliceStep, InteriorVillageObjects | null> {
-  const plan = planInteriorVillage(cavern)
-  if (!plan || !cavern.yetiSanctuary) return null
+/** The timber, the wool and the lanterns at each distance. Only the cave decides them, so they outlive a brush stroke outside it. */
+export function villageShapeSteps(cavern: CavernPlacement, seed: number, mobile: boolean, ground: Ground): Generator<SliceStep, THREE.BufferGeometry[][]> {
+  return shapeSteps('cave village shapes', [caveAlone(cavern), seed, mobile], ground, () => makeVillageShapes(cavern, seed, mobile, ground), levels => levels.flat())
+}
 
-  const root = new THREE.Group()
-  root.name = 'Yeti interior cave village'
+function* makeVillageShapes(cavern: CavernPlacement, seed: number, mobile: boolean, ground: Ground): Generator<SliceStep, THREE.BufferGeometry[][]> {
+  const plan = planInteriorVillage(cavern)
+  if (!plan || !cavern.yetiSanctuary) return []
   const phase = 2 * PI * randomStream(seed ^ 0x1272)()
   const glyphLines = yetiGlyph('visitor', seed ^ 0x1272)
-
-  const paint = keepsake('cave village', () => villagePaint(mobile)), { timber, wool, lanternMat, woolShade, glowClock } = paint
   const signs = yield* wallSigns(cavern)
   const scoredIce = new THREE.Color(0x81a2bc)
-
-  // The lanterns on the bank must remain visible when the cave is hidden.
-  const exterior = new THREE.Group()
-  exterior.name = 'Snow approach'
-  const bank = heightAt && cavern.yetiSanctuary.snowApproach
-    ? yield* approachLightSteps(exterior, cavern, seed, mobile, heightAt)
-    : null
-
   // Build every distance before the covered draw, including hidden huts.
-  const levels: THREE.Mesh[][] = []
+  const levels: THREE.BufferGeometry[][] = []
   for (const detail of [0, 1, 2] as const) {
     yield
     const c = new Camp(ground, detail, mobile, phase)
@@ -706,12 +692,41 @@ export function* interiorVillageSteps(
     yield
     for (const line of signs) c.rod(line, .04, scoredIce)
     yield
-    const meshes: THREE.Mesh[] = [new THREE.Mesh(c.frame.geometry(), timber)]
+    const frame = yield* c.frame.geometrySteps()
     yield
-    meshes.push(new THREE.Mesh(c.wool.geometry(), wool))
+    const woven = c.wool.geometry()
     yield
-    meshes.push(new THREE.Mesh(glow.geometry(), lanternMat))
-    const labels = ['timber', 'wool', 'lanterns'] as const
+    levels.push([frame, woven, glow.geometry()])
+  }
+  return levels
+}
+
+export function* interiorVillageSteps(
+  cavern: CavernPlacement,
+  seed: number,
+  mobile: boolean,
+  ground: Ground,
+  heightAt?: (x: number, z: number) => number,
+): Generator<SliceStep, InteriorVillageObjects | null> {
+  const plan = planInteriorVillage(cavern)
+  if (!plan || !cavern.yetiSanctuary) return null
+
+  const root = new THREE.Group()
+  root.name = 'Yeti interior cave village'
+
+  const paint = keepsake('cave village', () => villagePaint(mobile)), { timber, wool, lanternMat, woolShade, glowClock } = paint
+
+  // The lanterns on the bank must remain visible when the cave is hidden.
+  const exterior = new THREE.Group()
+  exterior.name = 'Snow approach'
+  const bank = heightAt && cavern.yetiSanctuary.snowApproach
+    ? yield* approachLightSteps(exterior, cavern, seed, mobile, heightAt)
+    : null
+
+  const labels = ['timber', 'wool', 'lanterns'] as const, paints = [timber, wool, lanternMat]
+  const levels: THREE.Mesh[][] = []
+  for (const [detail, shapes] of (yield* villageShapeSteps(cavern, seed, mobile, ground)).entries()) {
+    const meshes = shapes.map((shape, i) => new THREE.Mesh(shape, paints[i]))
     for (let i = 0; i < meshes.length; i++) {
       const m = meshes[i]
       m.name = `Yeti cave village ${labels[i]} ${detail}`

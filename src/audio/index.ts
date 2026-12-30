@@ -12,6 +12,7 @@ import { clampAudioHz } from './nyquist'
 import { airGain, atmoAirDensityNow } from './atmoAcoustics'
 import { AtmosphericMix } from './AtmosphericMix'
 import { audioAtmosphericAcoustics, descentWarp, wildlifeVolume, yetiVolume } from './params'
+import type { Rey } from '../vehicles/rey/Rey'
 import { feelWater, hapticPulse, landingFeel } from './haptics'
 import { synthDescentWhoosh, type DescentWhoosh } from './DescentWhoosh'
 import { synthRoomArrival } from './RoomArrival'
@@ -128,7 +129,7 @@ import { ChimeSong } from './song/ChimeSong'
 import { worldPeople } from '../world/people'
 import { chimeStage } from './song/chimeStage'
 import { HarpVoice } from './song/HarpVoice'
-import { harpStage } from './song/harpStage'
+import { drumStage, harpStage } from './song/harpStage'
 import { SongVoice } from './song/SongVoice'
 import { songMusicDip, songVolume } from './song/params'
 import { songStage } from './song/stage'
@@ -297,6 +298,7 @@ export class GameAudio implements System {
   private chime?: ChimeSong
   /** The Yetis' ice harp (song/HarpVoice.ts, #1437), built the first time one is played near by. */
   private harp?: HarpVoice
+  private drum?: HarpVoice
   private score?: Score
   /** Lowpass on the whole mix, closed while the camera is under a liquid surface. */
   private submerge?: BiquadFilterNode
@@ -682,7 +684,7 @@ export class GameAudio implements System {
     for(const stop of [...this.cueStops])stop()
     this.scrapes.clear();this.contacts.reset()
     for(const voice of this.remote.values()){voice.engine.dispose(true);voice.panner.disconnect()}
-    this.remote.clear();this.events.clear();this.world?.dispose();this.biomeAmbience?.dispose();this.biomeAmbience=undefined;this.planetaryBeds?.dispose();this.planetaryBeds=undefined;this.weatherWind?.dispose();this.weatherWind=undefined;this.landmark?.dispose();this.landmark=undefined;this.portVoice?.dispose();this.portVoice=undefined;this.song?.dispose();this.song=undefined;this.chime?.dispose();this.chime=undefined;this.harp?.dispose();this.harp=undefined;this.baseHum?.dispose();this.baseHum=undefined;this.score?.dispose();this.score=undefined;this.submerge?.disconnect();this.submerge=undefined;this.meter?.disconnect();this.meter=undefined
+    this.remote.clear();this.events.clear();this.world?.dispose();this.biomeAmbience?.dispose();this.biomeAmbience=undefined;this.planetaryBeds?.dispose();this.planetaryBeds=undefined;this.weatherWind?.dispose();this.weatherWind=undefined;this.landmark?.dispose();this.landmark=undefined;this.portVoice?.dispose();this.portVoice=undefined;this.song?.dispose();this.song=undefined;this.chime?.dispose();this.chime=undefined;this.harp?.dispose();this.harp=undefined;this.drum?.dispose();this.drum=undefined;this.baseHum?.dispose();this.baseHum=undefined;this.score?.dispose();this.score=undefined;this.submerge?.disconnect();this.submerge=undefined;this.meter?.disconnect();this.meter=undefined
     this.engine?.dispose(true); this.engine=undefined; this.world=undefined
     this.cavernAcoustics?.dispose(); this.cavernAcoustics=undefined
     this.vehicleImpactCeiling?.dispose(); this.vehicleImpactCeiling=undefined
@@ -747,6 +749,7 @@ export class GameAudio implements System {
       this.song?.update(songStage.circles, this.position, false, now, dayNow())
       this.chime?.update(this.position, false, now, dayNow())
       this.harp?.update(this.position, false, now, dayNow())
+      this.drum?.update(this.position, false, now, dayNow())
       if (this.baseHumSample) this.baseHum?.update(this.baseHumSample, this.position, this.rotation, false, now, 0, 1)
       this.cavernAcoustics?.update(0, 0, 0, false, 0, now)
     }
@@ -1084,13 +1087,15 @@ export class GameAudio implements System {
       }
       if (!this.chime && chimeStage.present) this.chime = new ChimeSong(this.context, this.ambientBus)
       if (!this.harp && harpStage.part?.notes.length) this.harp = new HarpVoice(this.context, this.ambientBus)
+      if (!this.drum && drumStage.part?.notes.length) this.drum = new HarpVoice(this.context, this.ambientBus, drumStage)
     }
-    if (!this.song && !this.chime && !this.harp) return
+    if (!this.song && !this.chime && !this.harp && !this.drum) return
     const room = dayNow(), size = this.worldSize()
     this.song?.update(songStage.circles, this.position, hear, now, room, worldVolume.value, transmission, size)
     this.chime?.update(this.position, hear && !this.silenced, now, room, worldVolume.value, transmission, size, this.motion.throttle)
     this.harp?.update(this.position, hear && !this.silenced, now, room, worldVolume.value, transmission, size)
-    this.followFireSong(now, !!this.song?.nearby || !!this.chime?.nearby || !!this.harp?.nearby)
+    this.drum?.update(this.position, hear && !this.silenced, now, room, worldVolume.value, transmission, size)
+    this.followFireSong(now, !!this.song?.nearby || !!this.chime?.nearby || !!this.harp?.nearby || !!this.drum?.nearby)
   }
 
   /** Fade over two seconds of play. A pause may leave the audio clock running for chat. */
@@ -1515,6 +1520,8 @@ export class GameAudio implements System {
       this.stopRollingTerrainWatch?.()
       this.stopRollingTerrainWatch = terrain.onRegenerate?.(() => {
         this.rollingSample = undefined
+        // A brush stroke (#1508) may have moved water: it is listened for again at once, and nothing playing stops.
+        if (terrain.regeneratedByReshape?.()) { this.nextSpatial = 0; return }
         this.lavaNear = 0; this.waterfallNear = 0; this.nextSpatial = 0; if (this.baseHumSample) this.baseHumSample.near = 0
         if (this.ascentAmbience) this.ascentAmbience.active = false
         this.ambience?.dispose(); this.ambience = undefined; this.marineAt = -Infinity
@@ -1840,7 +1847,7 @@ export class GameAudio implements System {
   }
   /** The music line of Copy diagnostics. */
   get musicReportLine(): string { return scoreReportLine(this.score) }
-  get diagnostics(){return {state:this.state,score:this.score?{playing:this.score.playing,mode:this.score.mode,tempo:Math.round(this.score.tempo),stalls:this.score.stalls,mood:{...this.score.mood},nodes:this.score.synth.nodeCount}:null,remoteVoices:this.remote.size,engineNodes:(this.engine?.nodeCount??0)+(this.cavernAcoustics?.nodeCount??0)+(this.biomeAmbience?.nodeCount??0)+(this.weatherWind?.nodeCount??0)+(this.landmark?.nodeCount??0)+(this.portVoice?.nodeCount??0)+(this.song?.nodeCount??0)+(this.chime?.nodeCount??0)+(this.harp?.nodeCount??0)+(this.baseHum?.nodeCount??0)+[...this.remote.values()].reduce((n,v)=>n+v.engine.nodeCount,0),oneShots:this.voices.size+this.cueStops.size,trackedVehicles:this.events.size,acoustics:this.acoustics?{...this.acoustics}:{cavernEnclosure:0,cavernScale:0,windAtten:1,reverbWet:0,ventProx:0,seaCaveEnclosure:0}}}
+  get diagnostics(){return {state:this.state,score:this.score?{playing:this.score.playing,mode:this.score.mode,tempo:Math.round(this.score.tempo),stalls:this.score.stalls,mood:{...this.score.mood},nodes:this.score.synth.nodeCount}:null,remoteVoices:this.remote.size,engineNodes:(this.engine?.nodeCount??0)+(this.cavernAcoustics?.nodeCount??0)+(this.biomeAmbience?.nodeCount??0)+(this.weatherWind?.nodeCount??0)+(this.landmark?.nodeCount??0)+(this.portVoice?.nodeCount??0)+(this.song?.nodeCount??0)+(this.chime?.nodeCount??0)+(this.harp?.nodeCount??0)+(this.drum?.nodeCount??0)+(this.baseHum?.nodeCount??0)+[...this.remote.values()].reduce((n,v)=>n+v.engine.nodeCount,0),oneShots:this.voices.size+this.cueStops.size,trackedVehicles:this.events.size,acoustics:this.acoustics?{...this.acoustics}:{cavernEnclosure:0,cavernScale:0,windAtten:1,reverbWet:0,ventProx:0,seaCaveEnclosure:0}}}
   private localVel?: { x: number; y: number; z: number }
   private remoteVel?: { x: number; y: number; z: number }
   private cavernSample?: CavernSample
@@ -2066,6 +2073,27 @@ export class GameAudio implements System {
       next.wings=v.wingsOpen;next.landed=v.landedThisStep;next.liquid=liquidKind
       next.planingAt=nextPlaningAt;next.under=under;next.deepest=deepest
     } else this.events.set(v, next)
+    if (v.kind === 'rey') {
+      const rider = v as Rey
+      const history: typeof next & { waving?: boolean; greetings?: number; jumps?: number; landings?: number; helloAt?: number; breathAt?: number } = next
+      const hello = (!history.waving && rider.waving) || rider.greetings > (history.greetings ?? rider.greetings)
+      const jump = rider.jumps > (history.jumps ?? rider.jumps)
+      const land = rider.landings > (history.landings ?? rider.landings)
+      history.waving = rider.waving
+      history.greetings = rider.greetings
+      history.jumps = rider.jumps
+      history.landings = rider.landings
+      if (previous && this.enabled && !this.paused && !v.zorbed && this.context?.state === 'running') {
+        if (hello && now - (history.helloAt ?? -Infinity) > .55) {
+          history.helloAt = now
+          this.cue('reyHello', p, undefined, v !== this.local)
+        }
+        if ((jump || land) && v === this.local && now - (history.breathAt ?? -Infinity) > .22) {
+          history.breathAt = now
+          this.cue(jump ? 'reyJump' : 'reyLand', p)
+        }
+      }
+    }
     if (v.kind === 'hovercraft') {
       // This history belongs to the current listener's vehicle record. A newly audible bot
       // starts with its present sequence, so a jump from before it entered range stays silent.

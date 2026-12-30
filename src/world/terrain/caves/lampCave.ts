@@ -12,11 +12,15 @@
  * Caverns whose floor is the height grid itself (sea caves, magma chambers) have one
  * ground and need none of this. Plain numbers, no renderer; a query allocates nothing.
  */
+import type { BufferGeometry } from 'three/webgpu'
 import { wrapDelta } from '../../../../shared/wrap'
 import type { TerrainData } from '../generate'
 import { FLOOR_LIFT, centreline, floorAt, planDistance, rockField, toLocal, toWorld, type CavernPlacement, type RockSample } from './cavernShape'
 import { realHoleState, surfaceField, terrainSurfaceAt } from './realHoles'
 import { ICE_EDGE_FAR } from '../lampIce'
+import { LOOK_ALPINE, alpineRevision } from '../settings'
+import { SIERRA_ROCK } from '../rockCover'
+import { smoothstep } from '../noise'
 
 /** The cave a lamp is in or shines into, for one lamp until the next `find`. */
 export interface LampCave {
@@ -30,6 +34,10 @@ export interface LampCave {
   readonly floorShare: (x: number, z: number) => number
   /** Share of the lamp's light that passes through the mouth opening (0 to 1), without the binary floor-above-hill cutoff (#1254). */
   readonly mouthShare: (x: number, z: number) => number
+  /** The same for a place whose `placeAt` is known already. */
+  readonly mouthShareAt: (s: number, t: number, floor: number) => number
+  /** A place in the cave's own axes, and the floor there: it stays the same for as long as the cave does. */
+  readonly placeAt: (x: number, z: number, out: { s: number; t: number; floor: number }) => void
   /** Share of the hill's own surface that is there to be lit: 0 where the mouth is cut out of it. */
   readonly groundShare: (x: number, z: number) => number
   /**
@@ -44,6 +52,21 @@ export interface LampCave {
    * outside where the hill drops below floor level). Returns ICE_EDGE_FAR deep between the mouths.
    */
   readonly floorEdge: (x: number, z: number) => number
+  /**
+   * The rock of this cave's mouths as drawn in the outdoor ground's material, floor and walls, whose shader has no
+   * light of the lamps (#1028): the patch of light covers it. Null when none is on screen.
+   */
+  readonly mouthRock: BufferGeometry | null
+  /** Where `mouthRock`'s own zero lies, on the lamp's side of the wrapping world. */
+  readonly mouthRockX: number
+  readonly mouthRockZ: number
+  /** Open ground before the mouth nearest the lamp: the floor of the mouth's rock is drawn with that ground, its walls with rock. */
+  readonly frontX: number
+  readonly frontZ: number
+  /** Exposed stone on the sloping bank, which can still drive like grass. */
+  readonly bankRock: number
+  /** How far the lamp has crossed under the hill at the nearer mouth, from zero to one. */
+  readonly underHill: number
   /** The one ground a beam along the lamp's axis meets at a place: the floor, or `hill` where the light is still outside. */
   readonly beamGround: (x: number, z: number, hill: number) => number
 }
@@ -59,6 +82,8 @@ const CUT_EDGE_MARGIN = 8
  * hill surface (`hill = 0`), the opening cut `surfaceField < 0` occurs iff `cavity < 1.4` and `h > floor`.
  */
 const REAL_HOLE_BEVEL = 1.4
+/** Metres before the start of a passage's own cut at which the ground is still the open country's. */
+const FRONT = 2
 /** Synthetic hill overburden (m) passed to `rockField` to read the unclipped `cavity` signed distance. */
 const CAVITY_OVERBURDEN = 12
 
@@ -73,6 +98,13 @@ const MOUTH_SOFT_MAX = 0.85
 export class LampCaves implements LampCave {
   sealed = false
   mouthSoft = MOUTH_SOFT_MIN
+  mouthRock: BufferGeometry | null = null
+  mouthRockX = 0
+  mouthRockZ = 0
+  frontX = 0
+  frontZ = 0
+  bankRock = 0
+  underHill = 0
   private cave: CavernPlacement | null = null
   /** Added to a world position near the lamp to put it in the cavern's own copy of the wrapping world. */
   private shiftX = 0
@@ -92,7 +124,7 @@ export class LampCaves implements LampCave {
   private mouthTop = 0
 
   /** `world.data` is read on each query: a new world replaces it. */
-  constructor(private readonly world: { readonly data: TerrainData }) {}
+  constructor(private readonly world: { readonly data: TerrainData; mouthRock?(c: CavernPlacement): BufferGeometry | null }) {}
 
   /**
    * The cave a lamp at (x, y, z) is in or in the cut before, or whose mouth it faces along (dirX, dirZ) within `reach`
@@ -149,6 +181,8 @@ export class LampCaves implements LampCave {
     this.shiftX = shiftX; this.shiftZ = shiftZ
     this.lampS = s; this.lampT = t; this.lampY = y
     this.placeX = NaN
+    this.mouthRock = this.world.mouthRock?.(c) ?? null
+    this.mouthRockX = c.centreX - shiftX; this.mouthRockZ = c.centreZ - shiftZ
     // A cell in from each mouth the hill's cover no longer needs checking.
     this.coverFrom = c.portal + this.world.data.cell
     this.coverTo = c.through ? (c.exitPortal ?? c.length) - this.world.data.cell : Infinity
@@ -157,6 +191,10 @@ export class LampCaves implements LampCave {
     const nearExit = c.through && c.exitPortal !== undefined && Math.abs(s - c.exitPortal) < Math.abs(s - c.portal)
     const refS = nearExit ? c.exitPortal! : c.portal
     const inward = nearExit ? -1 : 1
+    this.underHill = smoothstep(0, this.world.data.cell, (s - refS) * inward)
+    const front = nearExit ? c.length + FRONT : -FRONT
+    toWorld(c, front, centreline(c, front), lipPt)
+    this.frontX = lipPt.x - shiftX; this.frontZ = lipPt.z - shiftZ
     let slope = 0.5
     for (let d = 0; d <= 6; d += 0.5) {
       const ps = refS - inward * d
@@ -170,6 +208,9 @@ export class LampCaves implements LampCave {
       }
     }
     const soft = slope * MOUTH_SOFT_HORIZ
+    const settings = this.world.data.settings
+    this.bankRock = settings.look === LOOK_ALPINE && alpineRevision(settings) >= 1
+      ? smoothstep(SIERRA_ROCK.slopeLo, SIERRA_ROCK.slopeHi, 1 - 1 / Math.hypot(1, slope)) : 0
     this.mouthSoft = soft < MOUTH_SOFT_MIN ? MOUTH_SOFT_MIN : soft > MOUTH_SOFT_MAX ? MOUTH_SOFT_MAX : soft
   }
 
@@ -192,9 +233,18 @@ export class LampCaves implements LampCave {
     return this.floor
   }
 
-  readonly mouthShare = (x: number, z: number): number => {
+  readonly placeAt = (x: number, z: number, out: { s: number; t: number; floor: number }): void => {
     this.place(x, z)
-    const s = this.s, t = this.t, floor = this.floor
+    out.s = this.s; out.t = this.t; out.floor = this.floor
+  }
+
+  readonly mouthShare = (x: number, z: number): number => {
+    if (this.inside) return 1
+    this.place(x, z)
+    return this.mouthShareAt(this.s, this.t, this.floor)
+  }
+
+  readonly mouthShareAt = (s: number, t: number, floor: number): number => {
     const past = (s - this.mouthS) * this.inward
     if (this.inside || past <= 0) return 1
     // From outside, light reaches the floor only where its line passes through the mouth.

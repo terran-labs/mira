@@ -1,5 +1,7 @@
 // Authored fixed roof and configuration-specific running gear from blender/omega_class_a.py.
 // All stations are in its forward-positive, Z-up frame.
+import { doorFront, doorBack } from './driverDoor'
+import { glassX } from './omegaGlb'
 import { Vector3 } from 'three/webgpu'
 import { TRACK_POD_HALF_WIDTH, TRACK_POD_MAX_STEER_DEG, TRACK_POD_TARGET_LENGTH } from '../trackPod'
 import { OMEGA_BUILDS, omegaSpareCollider } from './omegaChassis'
@@ -11,7 +13,7 @@ const smooth = (x: number, a: number, b: number) => {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)))
   return t * t * (3 - 2 * t)
 }
-export const glassX = (z: number) => 0.895 - (0.1 * (z - 0.465)) / 0.41
+export { glassX }
 export const stockCrown = stockSpec.crown
 /** Front I-bar tips in the drawing frame, where the fixed roof sockets meet it. */
 export const FRONT_ROOF_BAR_TIPS = [0.611, -0.194] as const
@@ -685,6 +687,24 @@ function frontDriveHousing(parts: StockParts, spec: OmegaShapeSpec, rail: number
   )), 28)
 }
 
+// Close the cut skins with a recessed edge, leaving room under the belt for
+// the pane. The fixed return covers the exposed end of the dash when open.
+function doorReturns(parts: StockParts, side: number, tracks: boolean) {
+  const heights = [-.374, -.30, -.20, -.10, .03, .20, .30, .40, .45]
+  const inner = .773
+  for (const fixed of [false, true]) {
+    parts.rings('matte', heights.map(height => {
+      const outer = 1.004 - dIn(height)
+      const edge = (width: number, front: boolean): Point => {
+        const lip = -doorFront(height, width, tracks)
+        const y = fixed ? lip + (front ? .032 : .003) : front ? lip - .004 : -doorBack(width) + .004
+        return [side * width, y, height]
+      }
+      return [edge(inner, false), edge(outer, false), edge(outer, true), edge(inner, true)]
+    }), 36)
+  }
+}
+
 export function buildStockTrim(spec: OmegaShapeSpec = stockSpec, hybrid = false) {
   const parts = new StockParts()
   innerBody(parts, spec, hybrid)
@@ -695,5 +715,9 @@ export function buildStockTrim(spec: OmegaShapeSpec = stockSpec, hybrid = false)
   } else {
     runningGear(parts, spec)
   }
-  return parts.build()
+  const tracks = OMEGA_BUILDS[spec.build].gear === 'tracks'
+  for (const side of [-1, 1]) doorReturns(parts, side, tracks)
+  const trim = parts.build()
+  trim.userData.trackJamb = tracks
+  return trim
 }

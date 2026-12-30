@@ -8,6 +8,7 @@ export interface ReyGroundContact {
 
 export type ReyTerrainProbe = (x: number, z: number, referenceY: number, out: ReyGroundContact) => boolean
 
+const UP = new Vector3(0, 1, 0)
 const contact = (): ReyGroundContact => ({ point: new Vector3(), normal: new Vector3(0, 1, 0) })
 const smooth = (u: number) => u * u * (3 - 2 * u)
 /** Horizontal distance that a planted boot can travel relative to the hip before toe-off. */
@@ -32,6 +33,7 @@ export class ReyGaitFoot {
   readonly takeoff = new Vector3()
   phase = 0
   pitch = 0
+  swingStart = .5
   takeoffPhase: number | undefined
   takeoffDistance = 0
   takeoffRear = 0
@@ -147,13 +149,17 @@ export class ReyFootGait {
 
   private stepFoot(foot: ReyGaitFoot, phase: number, duty: number, span: number, travel: number, liftHeight: number,
     root: Vector3, rotation: Quaternion, probe?: ReyTerrainProbe): void {
-    const stance = phase < duty
+    // A widening duty cycle on braking cannot turn a swinging boot into
+    // support mid-step. Finish its arc before the next heel strike.
+    const wrapped = phase < foot.phase
+    const stance = phase < duty && (!foot.swung || wrapped)
     // A footfall is a boot that swung and has now come down: not a boot that was already
     // standing when the walk began, and not one every frame it stays down.
     let landed = false
-    if (!stance) foot.swung = true
-    else if (foot.swung) { foot.swung = false; this.footfalls++; landed = true }
-    const wrapped = phase < foot.phase
+    if (!stance) {
+      if (!foot.swung || wrapped) foot.swingStart = duty
+      foot.swung = true
+    } else if (foot.swung) { foot.swung = false; this.footfalls++; landed = true }
     foot.phase = phase
     // A lower speed can widen nominal stance. Only a new cycle can replant an early release.
     if (wrapped) foot.resetTakeoff()
@@ -164,12 +170,12 @@ export class ReyFootGait {
     // Roll around the heel, load the flat sole, then roll over the toe.
     // At sprint speed the entire brief contact belongs to the ball of the foot.
     const load = phase / duty
-    const roll = (1 - this.runBlend) * (1 - this.sideways) * Number(foot.sole.normal.y > .94)
+    const roll = (1 - this.runBlend) * (1 - this.sideways) * smooth(Math.max(0, Math.min(1, (foot.sole.normal.y - .92) / .06)))
     foot.pitch = stance && foot.takeoffPhase === undefined
       ? roll * (.16 * smooth(Math.max(0, 1 - load / .18)) - .32 * smooth(Math.max(0, (load - .76) / .24))) : 0
     if (stance && foot.planted) return
     const takeoff = foot.takeoffPhase
-    const start = takeoff ?? duty
+    const start = takeoff ?? foot.swingStart
     const supporting = stance && takeoff === undefined
     const u = supporting ? 0 : (phase - start) / (1 - start)
     const rear = takeoff === undefined ? -span * 0.5 : foot.takeoffRear
@@ -215,11 +221,20 @@ export class ReyFootGait {
     foot.stance = false
     foot.resetTakeoff()
     if (foot.planted) return
-    const hasSurface = this.sample(foot, root, rotation, 0, probe)
+    // Stagger the next free boot only. Once planted, a weight shift
+    // must never move it. Keep the compact stance on steep ground.
+    let hasSurface = this.sample(foot, root, rotation, 0, probe)
+    const stagger = foot.side * .103 * smooth(Math.max(0, Math.min(1, (this.terrain.normal.y - .94) / .05)))
+    if (hasSurface && stagger) {
+      const { x, z } = this.terrain.point
+      hasSurface = this.sampleAt(x - this.forward.x * stagger, z - this.forward.z * stagger, root.y, probe)
+      if (!hasSurface) hasSurface = this.sampleAt(x, z, root.y, probe)
+    }
     const alpha = snap ? 1 : 1 - Math.exp(-18 * dt)
     foot.sole.point.lerp(this.terrain.point, alpha)
     foot.sole.normal.lerp(this.terrain.normal, alpha).normalize()
-    foot.facing.lerp(this.forward, alpha).normalize()
+    const turnout = this.offset.copy(this.forward).applyAxisAngle(UP, -foot.side * .21)
+    foot.facing.lerp(turnout, alpha).normalize()
     foot.planted = hasSurface && foot.sole.point.distanceToSquared(this.terrain.point) < 0.000025
     if (foot.planted) foot.sole.point.copy(this.terrain.point)
   }

@@ -18,10 +18,10 @@ const settle = () => new Promise<void>(done => setTimeout(done))
 const HEAD = 'rey-sculpt-head showroom 2', PANES = 'cyber-glass showroom 2', SPRINGS = 'instanced vehicle surface', SCORCH = 'gear scorch', SHIELD = 'zorb-shield', ROPE = 'gear bungee tether', SPARK = 'gear bungee spark'
 
 function line(elsewhere?: ConstructorParameters<typeof LateShaderList>[0]) {
-  const list = new LateShaderList(elsewhere), asked: string[] = [], inPlay: string[] = [], open = new Map<string, () => void>(), dropped = new Set<string>()
+  const list = new LateShaderList(elsewhere), asked: string[] = [], inPlay: string[] = [], open = new Map<string, () => void>(), dropped = new Set<string>(), away = new Set<string>()
   const reaches = new Map<string, number>()
   const add = (kind: LateKind, ...names: string[]) => names.map(name => {
-    const ready = list.add(kind, { material: name, pipeline: {}, ask: requests => {
+    const ready = list.add(kind, { material: name, pipeline: {}, askable: () => !away.has(name), ask: requests => {
       if (dropped.has(name)) return false
       asked.push(name)
       requests.push(new Promise<void>(done => open.set(name, done)))
@@ -36,7 +36,7 @@ function line(elsewhere?: ConstructorParameters<typeof LateShaderList>[0]) {
   /** Far things and the metres a driver still has to each. */
   const stand = (metres: Record<string, number>) => { for (const name in metres) reaches.set(name, metres[name]); return metres }
   const far = (metres: Record<string, number>) => { stand(metres); add('far', ...Object.keys(metres)) }
-  return { list, asked, inPlay, open, dropped, add, far, stand, done, building: () => [...open.keys()] }
+  return { list, asked, inPlay, open, dropped, away, add, far, stand, done, building: () => [...open.keys()] }
 }
 
 it('takes only the places the entry leaves free, gear first, and leaves nothing in the driver\'s line for the picture', async () => {
@@ -64,6 +64,25 @@ it('takes only the places the entry leaves free, gear first, and leaves nothing 
   await l.done(ROPE)
   expect([l.list.building, over, l.asked]).toEqual([false, true, [SCORCH, SHIELD, ROPE]])
   expect(l.inPlay).toEqual([])
+})
+
+it('is worth waiting for at the end of an entry only while a short one could still come', async () => {
+  const l = line()
+  expect(l.list.worthWaiting(300), 'nothing is built').toBe(0)
+  l.add('far', 'hollow', 'inside')
+  let needed = 1
+  l.list.cover(() => needed)
+  expect(l.building()).toEqual(['hollow', 'inside'])
+  now += 390
+  expect(l.list.worthWaiting(300), 'two long ones').toBe(0)
+  l.add('gear', ROPE)
+  await l.done('inside')
+  expect(l.building()).toEqual(['hollow', ROPE])
+  now += 100
+  expect(l.list.worthWaiting(300), 'the rope may be there soon').toBe(200)
+  needed = 0
+  await l.done(ROPE)
+  expect(l.list.worthWaiting(300), 'the hollow alone is not').toBe(0)
 })
 
 it('builds one at a time in play, back to back: gear, vehicles nobody drives, far things without a place', async () => {
@@ -260,6 +279,46 @@ it('goes on past a shader nobody wears any more, and tells who waited for it', a
   const [a] = l.add('far', 'a', 'b')
   l.list.play()
   await a
+  expect(l.building()).toEqual(['b'])
+})
+
+it('lets the others pass one whose target a resize took away, and asks for it as soon as that is back', async () => {
+  const l = line()
+  l.away.add('a')
+  l.add('far', 'a', 'b', 'c')
+  l.list.play()
+  expect(l.building()).toEqual(['b'])
+  await l.done('b')
+  l.away.clear()
+  await l.done('c')
+  expect(l.building()).toEqual(['a'])
+})
+
+it('does not wait for ever for a target that never comes back', () => {
+  const l = line()
+  l.away.add('a')
+  l.add('far', 'a')
+  l.list.play()
+  const frames = (ms: number) => { for (let t = 0; t < ms; t += 100) { now += 100; l.list.pump() } }
+  frames(1900)
+  expect(l.asked).toEqual([])
+  frames(200)
+  expect(l.asked, 'its wearers start anew').toEqual(['a'])
+})
+
+it('counts one missing target anew after another shader was built, instead of throwing the whole line away', async () => {
+  const l = line()
+  l.add('far', 'a', 'b', 'c')
+  for (const name of ['a', 'b', 'c']) l.away.add(name)
+  l.list.play()
+  l.away.clear(); l.list.pump()
+  expect(l.building()).toEqual(['a'])
+  // Two and a half seconds later the first is there, just as a graphics step takes the targets away again.
+  now += 2500
+  for (const name of ['b', 'c']) l.away.add(name)
+  await l.done('a')
+  expect(l.asked, 'their targets were there in between').toEqual(['a'])
+  l.away.clear(); l.list.pump()
   expect(l.building()).toEqual(['b'])
 })
 

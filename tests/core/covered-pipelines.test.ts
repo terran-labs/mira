@@ -26,6 +26,37 @@ function askAll(leaving: (leave: (part: LatePart) => Promise<void>) => void) {
 }
 const askHeld = (batch: CoveredPipelines, needed?: (material: string) => boolean) => askAll(leave => batch.leaveHeld(leave, needed))
 
+it('prepares a late arrival under cover and leaves unrelated scenery in the distance queue', async () => {
+  const scene = new Scene(), stage = new Mesh(), far = new Mesh()
+  stage.visible = far.visible = false
+  scene.add(stage, far)
+  let finish!: () => void
+  const ticket = new Promise<void>(done => { finish = done })
+  const backend = {
+    device: {}, draw() {},
+    createRenderPipeline(_object: object, requests: Promise<void>[] | null) { requests?.push(ticket) },
+  }
+  const renderer = { backend, _nodes: { nodeFrame: { frameId: 0 } }, render() {
+    expect([stage.visible, stage.frustumCulled, far.visible]).toEqual([true, false, false])
+    backend.createRenderPipeline({ scene, object: stage }, null)
+  } }
+  const game = Object.assign(Object.create(Game.prototype), { scene, renderer, distantMeshes: new Map(), drawsHeld: false })
+  const arrived = vi.fn(), unrelated = vi.fn()
+  game.warmHiddenMeshes([stage], arrived)
+  game.warmHiddenMeshes([far], unrelated)
+  await game.warmArrivalMeshes([stage])
+  expect(arrived).not.toHaveBeenCalled()
+  game.drawsHeld = true
+  const pending = game.warmArrivalMeshes([stage])
+  expect([stage.visible, stage.frustumCulled]).toEqual([false, true])
+  expect(arrived).not.toHaveBeenCalled()
+  finish()
+  await pending
+  expect(arrived).toHaveBeenCalledOnce()
+  expect(unrelated).not.toHaveBeenCalled()
+  expect([...game.distantMeshes.keys()]).toEqual([far])
+})
+
 it('warms only the hidden mesh without losing a live frame or revealing siblings', async () => {
   const scene = new Scene(), court = new Group(), drum = new Mesh(), sibling = new Mesh(), live = new Mesh()
   scene.add(court, live)
@@ -195,14 +226,18 @@ it('holds back other vehicles\' own parts, asks for them last with the side they
 
 /** Three's bookkeeping of who shares a pipeline: thrown away means no bindings, and an entry that exists is never asked for twice. */
 function threeLike() {
-  interface Drawn { scene: object; object: object; geometry: object; material: { name: string; side: number }; pipeline: object; bindings: boolean; dispose(): void }
+  interface Drawn { scene: object; object: object; geometry: object; material: { name: string; side: number }; pipeline: object; bindings: boolean; context?: object; dispose(): void }
   const scene = {}, drawn = new Set<Drawn>(), entries = new Map<string, object>(), built: string[] = [], broken = new Set<string>()
+  // What the device has of each texture, and which pipelines it refused: three answers those requests as if they were built.
+  const device = new Map<object, { format?: string; error?: boolean }>(), refused = new Set<string>()
+  const get = (key: object) => { if (!device.has(key)) device.set(key, {}); return device.get(key)! }
   const create = (item: Drawn, pending: Promise<void>[] | null) => {
     if (!item.bindings) throw new TypeError("Cannot destructure property 'layoutGPU' of undefined")
     if (broken.has(item.material.name)) throw new Error('the driver said no')
-    built.push(item.material.name); pending?.push(Promise.resolve())
+    built.push(item.material.name)
+    pending?.push(Promise.resolve().then(() => { if (refused.has(item.material.name)) get(item.pipeline).error = true }))
   }
-  const backend = { device: {}, createRenderPipeline: create, draw: vi.fn() }
+  const backend = { device: {}, get, createRenderPipeline: create, draw: vi.fn() }
   const batch = CoveredPipelines.forRenderer({ backend, _objects: { _renderObjects: drawn }, _nodes: { nodeFrame: { frameId: 0 } } } as unknown as WebGPURenderer, scene)!
   const draw = (name: string, key = name): Drawn => {
     const known = entries.get(key), item: Drawn = { scene, object: {}, geometry: {}, material: { name, side: FrontSide }, pipeline: known ?? {}, bindings: true, dispose() {
@@ -213,7 +248,7 @@ function threeLike() {
     if (!known) { entries.set(key, item.pipeline); backend.createRenderPipeline(item, null) }
     return item
   }
-  return { batch, built, broken, draw }
+  return { batch, scene, built, broken, refused, device, draw }
 }
 const cyberGlass = 'cyber-glass showroom 2', reyHead = 'rey-sculpt-head showroom 2'
 
@@ -231,6 +266,43 @@ it('asks for a held shader whose first wearer three has thrown away, and never e
   expect(built, 'each once').toEqual([cyberGlass, reyHead])
   expect(asked.map(part => part.material)).toEqual([cyberGlass, reyHead])
   expect(droppedShaders.slice(before), 'the first glass, which nobody wears').toEqual([cyberGlass])
+})
+
+it.each(['discovery', 'confirmation'] as const)('treats both sides of a see-through part alike when three replaces one of them after the hold, in a %s draw (#1477)', phase => {
+  const { batch, built, draw } = threeLike(), later: LatePart[] = [], reports: (boolean | null)[] = []
+  const leave = (part: LatePart) => { later.push(part); return new Promise<void>(() => {}) }
+  batch.hold = name => isLateVehiclePart(name, new Set(['buggy']))
+  let back!: ReturnType<typeof draw>, head!: ReturnType<typeof draw>
+  batch.run(true, () => { back = draw(cyberGlass, 'glass back'); draw(cyberGlass, 'glass front'); head = draw(reyHead, 'head back'); draw(reyHead, 'head front') })
+  // An Omega came near: its rider is waited for, both sides of it. The Cyber's panes are not, neither side.
+  batch.leaveHeld(leave, name => !isLateVehiclePart(name, new Set(['omega'])))
+  expect([built, later.map(part => part.material)]).toEqual([[reyHead, reyHead], [cyberGlass, cyberGlass]])
+  batch.needsConfirmation = false
+  batch.run(phase === 'discovery', () => { back.dispose(); draw(cyberGlass, 'glass back, new light') }, () => true, (_object, sent) => { reports.push(sent) })
+  expect(built, 'no side of the panes is built under the cover').toEqual([reyHead, reyHead])
+  expect([later.length, reports, batch.needsConfirmation], 'nor handed on while the draw still shows the parked vehicle').toEqual([2, [null], false])
+  batch.run(phase === 'discovery', () => { head.dispose(); draw(reyHead, 'head back, new light') })
+  expect(built, 'both sides of what is waited for are').toEqual([reyHead, reyHead, reyHead])
+  batch.leaveHeld(leave)
+  expect(later.map(part => part.material), 'at the end of the entry').toEqual([cyberGlass, cyberGlass, cyberGlass])
+  expect(later[2].ask([]), 'the new side can be asked for').toBe(true)
+  expect(built.at(-1)).toBe(cyberGlass)
+})
+
+it('keeps a far thing hidden while it shares a shader that a later draw held back (#1477)', async () => {
+  const { batch, scene, draw } = threeLike(), far = new Mesh()
+  far.parent = scene as Mesh['parent']; far.visible = false
+  batch.hold = name => isLateVehiclePart(name, new Set(['buggy']))
+  batch.leaveHeld(() => Promise.resolve())
+  const { ready } = batch.leaveMeshes([far], () => { draw(cyberGlass, 'one shader'); draw('ice floe', 'one shader').object = far }, () => Promise.resolve())
+  let there = false
+  void ready.then(() => { there = true })
+  await new Promise(done => setTimeout(done))
+  expect(there, 'its shader is still to come').toBe(false)
+  expect(await batch.ready(), 'and the entry does not wait for it').toBe(true)
+  expect(there).toBe(false)
+  batch.leaveHeld(() => Promise.resolve())
+  await ready
 })
 
 it('finds in the installed three the private list it looks for living wearers in (#1477)', () => {
@@ -254,6 +326,50 @@ it('lets one failing request neither stop the others nor stay invisible (#1477)'
     broken.clear()
     draw(cyberGlass)
     expect(built, 'asked for anew when next drawn').toEqual([reyHead, cyberGlass])
+  } finally { warn.mockRestore() }
+})
+
+it('keeps a late shader in the line while a resize has taken its target away, and asks through a wearer whose target is there (#1477)', () => {
+  const { batch, built, device, draw } = threeLike(), warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    const target = () => { const depthTexture = {}, colour = {}; return { depth: true, depthTexture, textures: [colour] } }
+    const there = (context: ReturnType<typeof target>) => { for (const texture of [context.depthTexture, ...context.textures]) device.set(texture, { format: 'some format' }) }
+    const old = target(), replaced = target(), parts: LatePart[] = []
+    batch.hold = name => isLateVehiclePart(name, new Set(['buggy']))
+    let head!: ReturnType<typeof draw>, other!: ReturnType<typeof draw>
+    batch.run(true, () => { head = draw(reyHead); other = draw(reyHead); draw(cyberGlass).context = { depth: true, depthTexture: null, textures: null } })
+    head.context = old; other.context = replaced
+    void batch.leaveHeld(part => { parts.push(part); return Promise.resolve() })
+    const part = parts.find(({ material }) => material === reyHead)!, canvas = parts.find(({ material }) => material === cyberGlass)!
+    expect([part.askable!(), canvas.askable!()], 'the canvas itself always has its formats').toEqual([false, true])
+    there(old); device.delete(old.textures[0])
+    expect(part.askable!(), 'its colour alone is missing').toBe(false)
+    there(replaced)
+    expect(part.askable!(), 'the other one is drawn into a target that is there').toBe(true)
+    const requests: Promise<unknown>[] = []
+    expect([part.ask(requests), requests.length, built]).toEqual([true, 1, [reyHead]])
+    // Nobody's target came back: they start anew instead of asking for what the device must refuse.
+    device.clear()
+    expect([part.ask(requests), requests.length, built]).toEqual([false, 1, [reyHead]])
+    draw(reyHead)
+    expect(built, 'asked for anew when next drawn').toEqual([reyHead, reyHead])
+  } finally { warn.mockRestore() }
+})
+
+it('does not take a shader the device refused for one that is there (#1477)', async () => {
+  const { batch, built, refused, draw } = threeLike(), warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    batch.hold = name => isLateVehiclePart(name, new Set(['buggy']))
+    batch.run(true, () => { draw(cyberGlass); draw(reyHead); draw(reyHead) })
+    batch.needsConfirmation = false
+    refused.add(reyHead)
+    await Promise.all(askHeld(batch).map(part => part.ready))
+    expect(built).toEqual([cyberGlass, reyHead])
+    expect(warn.mock.calls.map(call => call[1]), 'said once, for the refused one').toEqual([reyHead])
+    expect(batch.needsConfirmation).toBe(true)
+    refused.clear()
+    draw(reyHead); draw(cyberGlass)
+    expect(built, 'only the refused one is asked for anew').toEqual([cyberGlass, reyHead, reyHead])
   } finally { warn.mockRestore() }
 })
 

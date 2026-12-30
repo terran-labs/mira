@@ -6,14 +6,14 @@
  *  - the hill's surface over the carved pit, drawn with the terrain's own material, so it is
  *    the ground: same colour, same grain, same response to every ground setting, and no
  *    pipeline of its own;
- *  - the rock of the tunnel, chamber and portal collar, in the world's cave rock material
+ *  - the rock of the tunnel, chamber and mouth, in the world's cave rock material
  *    (rockMaterial.ts): the ground's colour at the lip, the reef's stone inside.
  *
  * Two discrete levels of detail, switched per cavern by distance (docs/PERFORMANCE-STANDARDS.md,
  * section 4): the field meshed at 1 m, and at 2 m with a quarter of the triangles. Both use the
  * same two materials, so the switch builds nothing.
  *
- * The collider is one triangle mesh of roof, walls and collar at full detail. The floor is the
+ * The collider is one triangle mesh of roof, walls and mouth at full detail. The floor is the
  * terrain's heightfield (cavernLayout.ts carved it), so wheels, the camera and the nets for
  * broken states all stand on the ground they already know.
  */
@@ -34,21 +34,23 @@ import { cavernStands } from './cavernStands'
 import { nearOneCavern } from './cavernLayout'
 import type { HeightSampler } from '../sampler'
 import { worldSpringCaveGlow } from '../springCaveLayout'
-import { smoothstep } from '../noise'
+import { perlin, smoothstep } from '../noise'
 import { shapeYetiVault } from './yetiVault'
-import { type CavernPlacement, isVolcanoChamber, toLocal } from './cavernShape'
+import { type CavernPlacement, floorAt, isVolcanoChamber, keepSpringSurface, samplePatch, toLocal } from './cavernShape'
+import { terrainNormalAt } from './realHoles'
 import { isSubmergedCavern } from './seaCaveLayout'
 import { type CavernVolume, type CavernVolumeStepper, buildCavernVolume, cavernVolumeSteps, createCavernVolumeStepper, nearestCavern, nearVoxel } from './cavernVolume'
 import type { WorkerCaves } from './caveWorkerClient'
 import { LOOK_GLACIAL } from '../glacialFields'
-import { createCaveFindMaterial, planCaveFinds } from './caveFinds'
+import { LOOK_ARCHIPELAGO } from '../routeSurface'
+import { caveFindsSteps, createCaveFindMaterial } from './caveFinds'
 import { COARSE_TILE, CaveSurface } from './caveSurface'
 import { overlapsColumn, waitForHalls } from './formations/hallArrival'
 import type { HallVolume } from './formations/hallStone'
-import { type CavernWondersPlan, CavernWondersObject, caveDripstoneDensity, planCavernWonders } from './formations'
+import { type CavernWondersPlan, type CavernWondersObject, caveDripstoneDensity, cavernWondersSteps, planCavernWonders } from './formations'
 import { springStandIn } from './mineralSpring'
 import { terrainCavityAO, terrainClipmap } from '../../../../shared/previewParams'
-import { type CaveRock, caveRockGeometry, OUTER_ROCK_ISO } from './rockMaterial'
+import { LAND_LIP, LIP_FADE, type CaveRock, caveRockGeometry, OUTER_ROCK_ISO, reflectSpring } from './rockMaterial'
 import { cavernSunShare } from './sunReach'
 import { horizonSky, horizonToward } from '../../sky/horizonSky'
 import { caveBounce } from './caveBounce'
@@ -163,6 +165,11 @@ const HELD_SWAP = 150
 export const URGENT_COLLIDER_MARGIN = 55
 /** Per-frame CPU budget (ms) for distant volumes, mesh preparation and collider tiles. */
 export const NON_URGENT_SLICE_BUDGET_MS = 2
+/**
+ * Metres to a cave's edge beyond which its full detail waits until the landing has settled (#1477). The game holds it for
+ * 1.5 seconds at most and never above 50 m/s, so the urgent ring is still ahead of whoever sets off at once.
+ */
+export const SETTLE_MARGIN = 130
 /** Check the clock between batches of vertices or triangles, including on the clipmap path. */
 const MESH_BATCH = 2048
 /**
@@ -342,9 +349,48 @@ function rockGeometry(v: CavernVolume, useCavityAO: boolean, submerged = false):
   })
 }
 
+/** Let `mesh` cast `extra` triangles of its own vertices as well: a second index range, drawn into shadows only. */
+function castAlso(mesh: THREE.Mesh, extra: number[]): void {
+  const g = mesh.geometry, drawn = g.getIndex()!.array, count = drawn.length
+  const all = new Uint32Array(count + extra.length)
+  all.set(drawn); all.set(extra, count)
+  g.setIndex(new THREE.BufferAttribute(all, 1))
+  g.setDrawRange(0, count)
+  mesh.onBeforeShadow = () => g.setDrawRange(0, all.length)
+  mesh.onAfterShadow = () => g.setDrawRange(0, count)
+}
+
 /** Dispose a child mesh's geometry (the outer rock of a level). */
 function disposeChild(o: THREE.Object3D): void {
   if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).geometry.dispose()
+}
+
+// Only the player's fallback beam needs the two pieces as one CPU mesh. Keep
+// the render buffers separate so the hill and its paint still share a pipeline.
+const litLips = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>()
+
+function lampSurface(outer: THREE.BufferGeometry, paint: THREE.BufferGeometry): THREE.BufferGeometry {
+  const found = litLips.get(outer)
+  if (found) return found
+  const surface = new THREE.BufferGeometry()
+  for (const name of ['position', 'insetFrame']) {
+    const a = outer.getAttribute(name), b = paint.getAttribute(name)
+    const values = new Float32Array(a.array.length + b.array.length)
+    values.set(a.array)
+    values.set(b.array, a.array.length)
+    surface.setAttribute(name, new THREE.BufferAttribute(values, a.itemSize))
+  }
+  const count = outer.getAttribute('position').count, a = outer.index!, b = paint.index!
+  const indices = new Uint32Array(a.count + b.count)
+  indices.set(a.array)
+  for (let i = 0; i < b.count; i++) indices[a.count + i] = count + b.getX(i)
+  surface.setIndex(new THREE.BufferAttribute(indices, 1))
+  const share = new Float32Array(count + paint.getAttribute('position').count)
+  share.fill(1, 0, count)
+  share.set(paint.userData.lampShare, count)
+  surface.setAttribute('lampShare', new THREE.BufferAttribute(share, 1))
+  litLips.set(outer, surface)
+  return surface
 }
 
 /** A level's outer rock mesh, if it has one. */
@@ -356,10 +402,14 @@ function* outerOf(rock: THREE.Mesh): Iterable<THREE.Mesh> {
  * A mesh as a clipmap inset (clipmapField.ts): its positions, and `insetFrame` = its geometric
  * normal and the share of the atlas's volcanic, cavity and road to take (1 within 1.5 m of the carved
  * ground the atlas holds, 0 from 3 m over the carved pit, whose values describe the pit, not this
- * surface). Positions are metres from (wx, 0, wz).
+ * surface). Positions are metres from (wx, 0, wz). `cover` is how far each vertex lies under a cave's
+ * roof or toward the cave's own stone, 0 to 1; there the atlas gives way to `edgeLight`, which both
+ * materials hold where they meet. `whole`: the atlas holds the hill itself here, over a land cave, so
+ * only the light gives way; ash, cavity and road stay the hill's. Without that the floor in a mouth lay
+ * as a slab of bare dust on Fire's ash (#1383).
  */
 function* insetGeometry(name: string, positions: Float32Array, normals: Float32Array, indices: ArrayLike<number>,
-  sampler: HeightSampler, wx: number, wz: number, ao?: Float32Array, cover?: Float32Array): Generator<void, THREE.BufferGeometry> {
+  sampler: HeightSampler, wx: number, wz: number, ao?: Float32Array, cover?: Float32Array, edgeLight?: Float32Array, whole = false, volcanic?: Float32Array, turned?: Float32Array): Generator<void, THREE.BufferGeometry> {
   const count = positions.length / 3
   const frame = new Float32Array(count * 4)
   for (let i = 0; i < count; i++) {
@@ -370,9 +420,16 @@ function* insetGeometry(name: string, positions: Float32Array, normals: Float32A
     const over = positions[i * 3 + 1] - sampler.heightAt(wx + positions[i * 3], wz + positions[i * 3 + 2])
     const t = Math.min(1, Math.max(0, (over - 1.5) / 1.5))
     frame[i * 4] = normals[i * 3]; frame[i * 4 + 1] = normals[i * 3 + 1]; frame[i * 4 + 2] = normals[i * 3 + 2]
-    // w = share of the atlas + 2 * the vertex's own pre-carve occlusion in 255ths (clipmapField.ts).
-    const own = ao ? Math.round(Math.min(1, Math.max(0, ao[i])) * 255) : 255
-    frame[i * 4 + 3] = (1 - t * t * (3 - 2 * t)) * (1 - (cover?.[i] ?? 0)) + 2 * own
+    // The rest of the light is the vertex's own: the edge's as far as it is near the edge, the hill's light from
+    // before the carve as far as the atlas knows only the pit. A lip over a pit, at a grotto, a cave under water
+    // or a magma chamber, once took the throat's shade out in the open and stood dark in its hill (#1383).
+    const near = cover?.[i] ?? 0, pit = t * t * (3 - 2 * t) * (1 - near), rest = near + pit, hill = ao?.[i] ?? 1
+    const light = rest > 0 ? (near * (edgeLight?.[i] ?? hill) + pit * hill) / rest : hill
+    // w = share of the atlas + 2 * the vertex's own occlusion in 255ths + 512 * its own volcanic share in 15ths
+    // + 8192 * how far it has turned from its hill in 7ths, below zero for `whole` (clipmapField.ts), which has the hill's.
+    const own = Math.round(Math.min(1, Math.max(0, light)) * 255)
+    const hot = whole ? 0 : Math.round(Math.min(1, Math.max(0, volcanic?.[i] ?? 0)) * 15) + 16 * Math.round((turned?.[i] ?? 0) * 7)
+    frame[i * 4 + 3] = (1 - rest + 2 * own + 512 * hot) * (whole ? -1 : 1)
   }
   const g = new THREE.BufferGeometry()
   g.name = name
@@ -414,6 +471,39 @@ function shadeEntrance(geo: THREE.BufferGeometry, c: CavernPlacement): void {
 
 export { OUTER_ROCK_ISO }
 
+/** Rock this close to a cave's floor line is its floor, metres. */
+const MOUTH_FLOOR = 1.5
+/**
+ * The slope a mouth's floor is painted with just behind the hill's edge, rise over run, and how far in it is level. The way
+ * in is reckoned from the hill's height over the floor, the root of twice that: a hill rises over its mouth ever steeper.
+ */
+const BANK_TILT = 0.6, BANK_REACH = 5
+/**
+ * How far from the cave's own stone a lip of sand turns down to it, metres, and by how much that wanders. The ground is
+ * painted by its slope and Tropic's lies just under the slope at which sand turns to rock, so the mesh's own first lean,
+ * one terrain cell at a time, drew a row of white teeth over its flooded cave (#1383).
+ */
+const LIP_TURN = 4, LIP_WANDER = 0.45
+/**
+ * How far the border between the hill's ground and the cave's stone wanders on its way in, as a share of the throat, and over
+ * how many metres. By the depth alone it ran dead straight across the floor of every mouth and round its arch (#1364). In a
+ * wide throat it wanders over longer waves (`FRONT_EVEN` throats), never faster than the way in: with 5 m everywhere it
+ * turned back on itself, which left loose pieces of dark hill rock on Glacial's cave walls and a spur of snow on the floor.
+ */
+const FRONT_WANDER = 0.8, FRONT_SPAN = 5, FRONT_EVEN = 1.5
+/** The least way behind that border over which the stone still takes on the hill's colour, metres. On a steep wall it changed within one triangle (#1364). */
+const FRONT_BLEND = 4
+/** The same on a cave's floor, where dark grass gives way to pale rock. */
+const FRONT_FLOOR = 6
+/** How far behind that border a cave's floor has all of the light its walls throw back, metres. */
+const FLOOR_FILL = 14
+/**
+ * Over the brow of any other mouth the light turns as over a worn edge: how often each corner's slope is mixed with its
+ * neighbours', a metre away, and how far under the hill, metres. The mesh leaves the hill along a staircase of its own
+ * cells, and every step of it caught the sun by itself, a row of glints on the brow of Fire's magma cave (#1383).
+ */
+const BROW_ROUNDS = 4, BROW_DEEP = 3
+
 /**
  * Split the rock mesh along a smooth per-vertex iso-contour (`outerScore == OUTER_ROCK_ISO`)
  * into exterior hill faces (for the clipmap's `terrain` material) and interior cave rock faces.
@@ -429,20 +519,25 @@ function* buildSplitRockGeometries(
   wz: number,
   useCavityAO: boolean,
   submerged: boolean,
-): Generator<void, { rockGeo: THREE.BufferGeometry; outerGeo: THREE.BufferGeometry | null }> {
+): Generator<void, { rockGeo: THREE.BufferGeometry; outerGeo: THREE.BufferGeometry | null; lipShadow?: number[]; paint?: THREE.BufferGeometry }> {
   const rk = v.rock
   const idx = rk.indices
   const baseCount = rk.skin.length
   const outerScore = new Float32Array(baseCount)
-  const wrap = placement.realHole && !placement.yetiSanctuary && !submerged
+  // Every mouth carries its hill round the lip, not only the land caves' (#1364). The tide grottos, the caves under
+  // water and the magma chambers went without while a band of rock hid their edge; with the band gone (#1383) their
+  // stone met the hill in a straight cut. The Yeti's home dresses its own mouth in snow.
+  const wrap = !placement.yetiSanctuary
+  // Under water, on Glacial and on Tropic the hill's ground is silt, snow or sand, with no face of its own to show on
+  // an upright cut: it hung there like wet clay. There it lies over the brow, and the wall below shows the cave's
+  // beds or its banded ice (#1383).
+  const look = sampler.data.settings.look
+  const stoneWall = wrap && !placement.realHole && (submerged || look === LOOK_GLACIAL || look === LOOK_ARCHIPELAGO)
   // Keep a stone interior even in short shelters. In a broad through
   // tunnel daylight reaches farther past the crown than in a tight bore.
   const covered = (placement.exitPortal ?? placement.length) - placement.portal
   const throat = Math.min(placement.tunnelHalf * 1.25, Math.max(1, covered * 0.22))
-  // Bake one shade value at the handoff. The two materials normally
-  // estimate shelter differently (atlas above, depth below).
-  const throatShade = 0.12
-  const local = { s: 0, t: 0 }
+  const local = { s: 0, t: 0 }, wayIn = new Float32Array(baseCount), wave = Math.max(FRONT_SPAN, FRONT_EVEN * throat)
   let anyOuter = false
   for (let i = 0; i < baseCount; i++) {
     if (i % MESH_BATCH === 0) yield
@@ -451,10 +546,16 @@ function* buildSplitRockGeometries(
       // A vertical or inverted face can still see daylight. Carry the same
       // terrain material around the whole arch until the roof covers it.
       toLocal(placement, rk.positions[i * 3] + wx, rk.positions[i * 3 + 2] + wz, local)
-      const depth = placement.through && placement.exitPortal !== undefined
+      let depth = placement.through && placement.exitPortal !== undefined
         ? Math.min(local.s - placement.portal, placement.exitPortal - local.s)
         : local.s - placement.portal
-      s = Math.max(s, OUTER_ROCK_ISO * (2 - Math.max(0, depth) / throat))
+      wayIn[i] = depth
+      if (depth > 0) {
+        const x = rk.positions[i * 3] + wx, y = rk.positions[i * 3 + 1], z = rk.positions[i * 3 + 2] + wz
+        depth += throat * FRONT_WANDER * smoothstep(0, 0.6 * throat, depth) * perlin((x + 0.7 * y) / wave, (z - 0.6 * y) / wave, 1364)
+      }
+      const open = OUTER_ROCK_ISO * (2 - Math.max(0, depth) / throat)
+      s = Math.max(s, stoneWall ? Math.min(open, 2 * OUTER_ROCK_ISO * smoothstep(0.25, 0.7, rk.normals[i * 3 + 1])) : open)
     } else s *= smoothstep(-0.28, 0.08, rk.normals[i * 3 + 1])
     outerScore[i] = s
     if (s >= OUTER_ROCK_ISO) anyOuter = true
@@ -565,11 +666,30 @@ function* buildSplitRockGeometries(
   if (wrap) {
     // The inset has no bounce. Ramp both sources of cave light up from
     // zero on that exact shared edge, with no new fragment instructions.
+    // The way to that edge along the stone, so that colour and light take their time on a steep wall as well.
+    const toFront = new Float32Array(total).fill(FRONT_FLOOR)
+    toFront.fill(0, baseCount)
+    for (let turn = 0, moved = true; moved && turn < 8; turn++) {
+      moved = false
+      yield
+      for (let k = 0; k < inner.length; k += 3) for (let e = 0; e < 3; e++) {
+        const a = inner[k + e], b = inner[k + (e + 1) % 3]
+        if (toFront[a] >= FRONT_FLOOR && toFront[b] >= FRONT_FLOOR) continue
+        const way = Math.hypot(positions[a * 3] - positions[b * 3], positions[a * 3 + 1] - positions[b * 3 + 1], positions[a * 3 + 2] - positions[b * 3 + 2])
+        if (toFront[a] + way < toFront[b]) { toFront[b] = toFront[a] + way; moved = true }
+        else if (toFront[b] + way < toFront[a]) { toFront[a] = toFront[b] + way; moved = true }
+      }
+    }
     for (let i = 0; i < baseCount; i++) {
-      const inside = 1 - smoothstep(0, OUTER_ROCK_ISO, outerScore[i])
-      fillF[i] *= inside
-      mouthF[i] *= inside
-      skinF[i] = Math.min(OUTER_ROCK_ISO, outerScore[i])
+      const level = smoothstep(0.5, 0.85, normals[i * 3 + 1]), span = FRONT_BLEND + (FRONT_FLOOR - FRONT_BLEND) * level
+      // Distance follows the wavy cut itself. outerScore falls over a whole throat
+      // and would carry the ground much farther down a broad tunnel.
+      skinF[i] = OUTER_ROCK_ISO * Math.max(0, 1 - toFront[i] / span)
+      const inside = 1 - smoothstep(0, OUTER_ROCK_ISO, skinF[i])
+      // Slower than the daylight goes, and slowest on the floor, which the bounce lights most: it grew lighter by half on the
+      // way in. Counted from the stone's own edge, a throat behind the portal.
+      fillF[i] *= inside * inside * (1 - level * (1 - smoothstep(throat, throat + FLOOR_FILL, wayIn[i])))
+      mouthF[i] *= inside * inside
     }
   }
 
@@ -583,14 +703,10 @@ function* buildSplitRockGeometries(
   yield
   const rockGeo = rockGeometry(clippedVol, useCavityAO, submerged)
   yield
-  if (wrap) {
-    // Use the final light after rockGeometry combines depth and AO.
-    const data = rockGeo.getAttribute('cavernData')
-    for (let i = 0; i < total; i++) {
-      const edge = i < baseCount ? smoothstep(0, OUTER_ROCK_ISO, outerScore[i]) : 1
-      if (edge > 0) data.setY(i, data.getY(i) * (1 - edge) + throatShade * edge)
-    }
-  }
+  // The stone's own light, which falls with the depth, is the light on the edge for both. A darker value of its own there
+  // drew a ring round every mouth, with the cave lighter again behind it (#1364).
+  const stoneLight = rockGeo.getAttribute('cavernData')
+  if (wrap && placement.realHole) for (let i = 0; i < total; i++) stoneLight.setW(i, stoneLight.getW(i) + LAND_LIP)
 
   // Compact outer vertices so cavern-outer-rock carries only its own exterior rim geometry.
   const remap = new Int32Array(total).fill(-1)
@@ -608,6 +724,31 @@ function* buildSplitRockGeometries(
   const oNor = new Float32Array(oCount * 3)
   const oAo = new Float32Array(oCount)
   const cover = wrap ? new Float32Array(oCount) : undefined
+  const oLight = wrap ? new Float32Array(oCount) : undefined, oVol = placement.realHole ? undefined : new Float32Array(oCount)
+  // How far a lip over a pit has turned from its hill, by its depth across the slope, 0 at the cut: there the atlas knows only
+  // the pit, so the shader cannot tell.
+  const oTurn = oVol ? new Float32Array(oCount) : undefined
+  const hillNormal = [0, 1, 0]
+  // The lip's two edges: `rim`, where the cave's stone begins, and `hem`, the cells' outline where the hill goes on.
+  const rim: number[] = [], hem: number[] = []
+  const ground = placement.ground, step = sampler.data.cell, half = sampler.data.size / 2
+  const hillAt = (x: number, z: number): number => samplePatch(ground, ground.heights, step, half, x, z, false)
+  if (stoneWall && look === LOOK_ARCHIPELAGO) {
+    const used = new Map<number, number>()
+    for (let t = 0; t < outer.length; t += 3) for (let k = 0; k < 3; k++) {
+      const a = outer[t + k], b = outer[t + (k + 1) % 3], key = Math.min(a, b) * 0x100000 + Math.max(a, b)
+      used.set(key, (used.get(key) ?? 0) + 1)
+    }
+    yield
+    const seen = new Set<number>()
+    for (const [key, n] of used) if (n === 1) for (const vi of [Math.floor(key / 0x100000), key % 0x100000]) {
+      if (seen.has(vi)) continue
+      seen.add(vi)
+      if (vi >= baseCount) rim.push(vi * 3)
+      else if (Math.abs(hillAt(positions[vi * 3] + wx, positions[vi * 3 + 2] + wz) - positions[vi * 3 + 1]) < 0.5) hem.push(vi * 3)
+    }
+    yield
+  }
   for (let i = 0; i < oCount; i++) {
     if (i % MESH_BATCH === 0) yield
     const vi = order[i], vi3 = vi * 3, i3 = i * 3
@@ -615,11 +756,186 @@ function* buildSplitRockGeometries(
     oNor[i3] = normals[vi3]; oNor[i3 + 1] = normals[vi3 + 1]; oNor[i3 + 2] = normals[vi3 + 2]
     // The atlas sees the top of the hill. Fade out its daylight under
     // the roof. Interior rock already receives its own cave occlusion.
-    oAo[i] = cover ? throatShade : aoF[vi]
+    oAo[i] = aoF[vi]
     if (cover) cover[i] = vi >= baseCount ? 1 : 1 - smoothstep(OUTER_ROCK_ISO, 2 * OUTER_ROCK_ISO, outerScore[vi])
+    if (oLight) oLight[i] = stoneLight.getY(vi)
+    if (oVol) oVol[i] = volcanicF[vi]
+    if (oTurn || cover) {
+      const x = oPos[i3] + wx, z = oPos[i3 + 2] + wz
+      const sx = (hillAt(x - step, z) - hillAt(x + step, z)) / (2 * step), sz = (hillAt(x, z - step) - hillAt(x, z + step)) / (2 * step)
+      const turn = smoothstep(0.2, 1.2, (hillAt(x, z) - oPos[i3 + 1]) / Math.hypot(sx, 1, sz))
+      // A land cave's lip has the hill's light on its outline too, and the stone's only as it goes under.
+      if (oTurn) oTurn[i] = turn
+      else if (cover && vi < baseCount) cover[i] *= turn
+    }
+    if (rim.length && vi < baseCount) {
+      const x = oPos[i3], y = oPos[i3 + 1], z = oPos[i3 + 2]
+      let toRim = Infinity, toHem = Infinity, nx = 0, ny = 0, nz = 0
+      for (const e of rim) {
+        const d = Math.hypot(x - positions[e], y - positions[e + 1], z - positions[e + 2]), w = 1 / (d * d * d + 0.05)
+        toRim = Math.min(toRim, d); nx += normals[e] * w; ny += normals[e + 1] * w; nz += normals[e + 2] * w
+      }
+      for (const e of hem) toHem = Math.min(toHem, Math.hypot(x - positions[e], y - positions[e + 1], z - positions[e + 2]))
+      // From the hill's slope to the rim's by the distance from the rim, never by the mesh's own corners, and all of the
+      // hill's where the hill goes on. The border of sand and rock then lies where the noise puts it, as on the open hill.
+      const reach = Math.min(toRim + toHem, LIP_TURN * (1 + LIP_WANDER * perlin((x + wx) * 0.19, (z + wz) * 0.19, 1383)))
+      const turn = reach > 0 ? Math.max(0, 1 - toRim / reach) ** 2 : 1, hillY = hillAt(x + wx, z + wz)
+      const sx = (hillAt(x + wx - step, z + wz) - hillAt(x + wx + step, z + wz)) / (2 * step)
+      const sz = (hillAt(x + wx, z + wz - step) - hillAt(x + wx, z + wz + step)) / (2 * step)
+      // Further under the hill, on a mouth's floor or a cheek, the surface is its own.
+      const own = smoothstep(0.75, 2.5, hillY - y), up = Math.hypot(sx, 1, sz), rl = Math.hypot(nx, ny, nz) || 1
+      for (const [k, h, r] of [[0, sx, nx], [1, 1, ny], [2, sz, nz]]) oNor[i3 + k] = (h / up * (1 - turn) + r / rl * turn) * (1 - own) + oNor[i3 + k] * own
+      const l = Math.hypot(oNor[i3], oNor[i3 + 1], oNor[i3 + 2]) || 1
+      oNor[i3] /= l; oNor[i3 + 1] /= l; oNor[i3 + 2] /= l
+    }
+    // Any other mouth's lip starts with the hill's slope and light as well, and turns to its own within a metre under the
+    // hill: cut off with its own, it stood as a saw of cells round Obsidian's magma cave (#1364).
+    if (cover && !placement.realHole && !rim.length && vi < baseCount) {
+      const x = oPos[i3] + wx, y = oPos[i3 + 1], z = oPos[i3 + 2] + wz, turned = oTurn ? oTurn[i] : 1
+      if (turned < 1 && y > floorAt(placement, toLocal(placement, x, z, local).s) + MOUTH_FLOOR) {
+        const sx = (hillAt(x - step, z) - hillAt(x + step, z)) / (2 * step), sz = (hillAt(x, z - step) - hillAt(x, z + step)) / (2 * step)
+        const up = Math.hypot(sx, 1, sz)
+        cover[i] *= turned
+        for (const [k, h] of [[0, sx], [1, 1], [2, sz]]) oNor[i3 + k] = (h / up) * (1 - turned) + oNor[i3 + k] * turned
+        const l = Math.hypot(oNor[i3], oNor[i3 + 1], oNor[i3 + 2]) || 1
+        for (const k of [0, 1, 2]) oNor[i3 + k] /= l
+      }
+    }
+    // The floor of a land cave's mouth crosses the hill's own ground in front of it. In the open the two are one
+    // surface and take one light: the hill's daylight, down to 1.5 m under the hill, and the hill's slope. The ground is
+    // painted by its slope, so the floor's own comes in slowly behind the crossing: half a metre down it is a gentle
+    // bank's, and level some metres further in. In one step it drew a red line across the grey of Fire's mouths.
+    if (!cover || !placement.realHole || oNor[i3 + 1] <= 0.3) continue
+    const x = oPos[i3] + wx, y = oPos[i3 + 1], z = oPos[i3 + 2] + wz
+    if (y > floorAt(placement, toLocal(placement, x, z, local).s) + MOUTH_FLOOR) continue
+    const under = Math.max(0, sampler.heightAt(x, z) - y), inward = Math.sqrt(2 * under)
+    if (inward >= BANK_REACH) continue
+    const level = smoothstep(0.3, 0.8, oNor[i3 + 1]), clear = 1 - cover[i]
+    cover[i] *= 1 - level * (1 - smoothstep(0, 1.5, under))
+    terrainNormalAt(sampler.data, x, z, hillNormal, 0)
+    const steep = Math.max(1e-6, Math.hypot(hillNormal[0], hillNormal[2]) / hillNormal[1])
+    // Snow lies the same on any gentle slope: there the lean only drew a dark band before the sill.
+    const bank = look === LOOK_GLACIAL ? 0 : clear * Math.min(1, BANK_TILT * Math.sqrt(1 - inward / BANK_REACH) / steep)
+    const lean = level * (1 + (bank - 1) * smoothstep(0, 0.5, under)), up = oNor[i3 + 1]
+    for (const k of [0, 2]) oNor[i3 + k] = (oNor[i3 + k] / up) * (1 - lean) + (hillNormal[k] / hillNormal[1]) * lean
+    const l = Math.hypot(oNor[i3], 1, oNor[i3 + 2])
+    oNor[i3] /= l; oNor[i3 + 1] = 1 / l; oNor[i3 + 2] /= l
   }
-  const outerGeo = yield* insetGeometry('cavern-outer-rock', oPos, oNor, outerIdx, sampler, wx, wz, oAo, cover)
-  return { rockGeo, outerGeo }
+  if (cover && !rim.length) {
+    const used = new Map<number, number>(), near: number[][] = Array.from({ length: oCount }, () => []), free = new Uint8Array(oCount)
+    for (let t = 0; t < outerIdx.length; t += 3) for (let k = 0; k < 3; k++) {
+      const a = outerIdx[t + k], b = outerIdx[t + (k + 1) % 3], key = Math.min(a, b) * 0x100000 + Math.max(a, b)
+      used.set(key, (used.get(key) ?? 0) + 1)
+    }
+    yield
+    for (let i = 0; i < oCount; i++) {
+      const x = oPos[i * 3] + wx, y = oPos[i * 3 + 1], z = oPos[i * 3 + 2] + wz
+      if (hillAt(x, z) - y < BROW_DEEP && y > floorAt(placement, toLocal(placement, x, z, local).s) + MOUTH_FLOOR) free[i] = 1
+    }
+    // The edges against the hill and against the cave's own stone keep the slope both sides share.
+    for (const [key, n] of used) {
+      const a = Math.floor(key / 0x100000), b = key % 0x100000
+      if (n === 1) free[a] = free[b] = 0
+      else { near[a].push(b); near[b].push(a) }
+    }
+    yield
+    for (let round = 0; round < BROW_ROUNDS; round++) {
+      const was = oNor.slice()
+      for (let i = 0; i < oCount; i++) if (free[i]) {
+        const sum = [was[i * 3], was[i * 3 + 1], was[i * 3 + 2]]
+        for (const j of near[i]) for (const k of [0, 1, 2]) sum[k] += was[j * 3 + k]
+        const l = Math.hypot(sum[0], sum[1], sum[2]) || 1
+        for (const k of [0, 1, 2]) oNor[i * 3 + k] = sum[k] / l
+      }
+      yield
+    }
+  }
+  const outerGeo = yield* insetGeometry('cavern-outer-rock', oPos, oNor, outerIdx, sampler, wx, wz, oAo, cover, oLight, wrap && Boolean(placement.realHole), oVol, oTurn)
+  if (!wrap) return { rockGeo, outerGeo }
+  // The hill's insets cast no shadow, so the arch lost its own when the hill's ground took it over (#1364). Its
+  // walls and roof, all of the lip that is not the hill's old surface, stay in the rock's shadow.
+  const casts = (v: number) => v >= baseCount || bSkin[v] * smoothstep(-0.28, 0.08, bNor[v * 3 + 1]) < OUTER_ROCK_ISO
+  const lipShadow: number[] = []
+  for (let i = 0; i < outer.length; i += 3) {
+    if (i % (3 * MESH_BATCH) === 0) yield
+    if (casts(outer[i]) && casts(outer[i + 1]) && casts(outer[i + 2])) lipShadow.push(outer[i], outer[i + 1], outer[i + 2])
+  }
+  // Use the hill shader itself on the stone side too. Only triangles touching
+  // the fade need its paint. Copy the shared edge's complete inset frame,
+  // including the slope corrections above, and use stone light farther in.
+  const paintIndex: number[] = [], corners: number[] = []
+  const compact = new Int32Array(total).fill(-1)
+  for (let k = 0; k < inner.length; k += 3) {
+    if (k % (3 * MESH_BATCH) === 0) yield
+    if (!(skinF[inner[k]] || skinF[inner[k + 1]] || skinF[inner[k + 2]])) continue
+    for (let j = k; j < k + 3; j++) {
+      const v = inner[j]
+      if (compact[v] < 0) { compact[v] = corners.length; corners.push(v) }
+      paintIndex.push(compact[v])
+    }
+  }
+  if (!paintIndex.length) return { rockGeo, outerGeo, lipShadow }
+  const xyz = new Float32Array(corners.length * 3), frames = new Float32Array(corners.length * 4)
+  const edgeFrame = outerGeo.getAttribute('insetFrame')
+  const lampShare = new Float32Array(corners.length)
+  const snow = placement.realHole && look === LOOK_GLACIAL
+  const start = snow ? OUTER_ROCK_ISO * LIP_FADE.startSnow : 0
+  const end = OUTER_ROCK_ISO * (LIP_FADE.end + (snow ? LIP_FADE.extraSnow : 0))
+  for (let i = 0; i < corners.length; i++) {
+    if (i % MESH_BATCH === 0) yield
+    const v = corners[i], edge = remap[v]
+    // Match rockMaterial's hill alpha. The stone supplies the rest of the beam.
+    lampShare[i] = smoothstep(start, end, skinF[v])
+    for (let j = 0; j < 3; j++) {
+      xyz[3 * i + j] = positions[3 * v + j]
+      frames[4 * i + j] = edge >= 0 ? edgeFrame.array[4 * edge + j] : normals[3 * v + j]
+    }
+    const light = 2 * Math.round(stoneLight.getY(v) * 255)
+    frames[4 * i + 3] = edge >= 0 ? edgeFrame.getW(edge) : placement.realHole ? -light
+      : light + 512 * Math.round(volcanicF[v] * 15) + 8192 * 7
+  }
+  const paint = new THREE.BufferGeometry()
+  paint.name = 'cavern-paint'
+  paint.userData.lampShare = lampShare
+  paint.setAttribute('position', new THREE.BufferAttribute(xyz, 3))
+  paint.setAttribute('insetFrame', new THREE.BufferAttribute(frames, 4))
+  paint.setIndex(new THREE.BufferAttribute(new Uint32Array(paintIndex), 1))
+  paint.computeBoundingSphere()
+  return { rockGeo, outerGeo, lipShadow, paint }
+}
+
+/** A lip further than this from its hill's cut edge is not that edge's, metres. The far level's corners are 2 m apart. */
+const EDGE_REACH = 1.5
+
+/**
+ * Give the hill's cut edge the slope of the lip that goes on from it (#1364). The two are different meshes, and the lip's
+ * corners lie anywhere but on the cut: between them it had turned 12 to 19 degrees from the hill already, and a low sun
+ * drew that step as a bright line round the arch. Now the hill turns down over its last metre, and the light runs on.
+ */
+function* bendToLip(hill: THREE.BufferGeometry, rim: Uint32Array, lip: THREE.BufferGeometry): Generator<void> {
+  const at = hill.getAttribute('position').array, frame = hill.getAttribute('insetFrame').array as Float32Array
+  const p = lip.getAttribute('position').array, n = lip.getAttribute('insetFrame').array, ix = lip.getIndex()!.array
+  const q = new THREE.Vector3(), near = new THREE.Vector3(), hit = new THREE.Vector3(), w = new THREE.Vector3(), t = new THREE.Triangle()
+  let done = 0
+  for (const v of new Set(rim)) {
+    if (++done % 16 === 0) yield
+    q.fromArray(at, v * 3)
+    let best = EDGE_REACH * EDGE_REACH, face = -1
+    for (let i = 0; i < ix.length; i += 3) {
+      const a = ix[i] * 3
+      if (Math.abs(p[a] - q.x) > 5 || Math.abs(p[a + 1] - q.y) > 5 || Math.abs(p[a + 2] - q.z) > 5) continue
+      t.a.fromArray(p, a); t.b.fromArray(p, ix[i + 1] * 3); t.c.fromArray(p, ix[i + 2] * 3)
+      const far = t.closestPointToPoint(q, near).distanceToSquared(q)
+      if (far < best) { best = far; face = i; hit.copy(near) }
+    }
+    if (face < 0) continue
+    t.a.fromArray(p, ix[face] * 3); t.b.fromArray(p, ix[face + 1] * 3); t.c.fromArray(p, ix[face + 2] * 3)
+    if (!t.getBarycoord(hit, w)) continue
+    q.set(0, 0, 0)
+    for (const [k, share] of [w.x, w.y, w.z].entries()) for (const [d, axis] of (['x', 'y', 'z'] as const).entries()) q[axis] += n[ix[face + k] * 4 + d] * share
+    if (q.lengthSq() < 1e-6) continue
+    q.normalize().toArray(frame, v * 4)
+  }
 }
 
 export class Caverns implements System {
@@ -700,6 +1016,24 @@ export class Caverns implements System {
     return true
   }
 
+  /**
+   * The rock at a cave's mouth that wears the outdoor ground, at the level on screen, for the headlights that light
+   * it (#1028). Metres from the placement's centre, heights of the world; `insetFrame` holds the normals.
+   */
+  mouthRock(c: CavernPlacement): THREE.BufferGeometry | null {
+    for (const e of this.entries) {
+      // By the cave's middle: a stroke hands over the same caves as new objects (#542).
+      if (e.placement.centreX !== c.centreX || e.placement.centreZ !== c.centreZ) continue
+      const rock = e.near?.rock.visible ? e.near.rock : e.far.rock.visible ? e.far.rock : null
+      if (rock) {
+        const [outer, paint] = outerOf(rock)
+        if (outer) return paint ? lampSurface(outer.geometry, paint.geometry) : outer.geometry
+      }
+      return null
+    }
+    return null
+  }
+
   /** By the cave's middle: a stroke hands over the same caves as new objects (#542). */
   private readonly interiorFits = new Map<string, (rock: THREE.Mesh) => void>()
 
@@ -724,11 +1058,17 @@ export class Caverns implements System {
     }
   }
 
+  /** The meshes of a build that is given up, whole or half made. */
+  private disposeMeshes(pending: Pick<PendingNearBuild, 'preparing' | 'prepared'>): void {
+    pending.preparing?.return?.(undefined as never)
+    this.disposePrepared(pending.prepared)
+  }
+
   /** Give up the 1 m build under way, with whatever it has made. */
   private dropPendingBuild(): void {
     const pending = this.pendingBuild
     if (!pending) return
-    this.disposePrepared(pending.prepared)
+    this.disposeMeshes(pending)
     pending.surface?.remove()
     this.pendingBuild = null
   }
@@ -850,10 +1190,15 @@ export class Caverns implements System {
     if (meshGround) ground.userData.clipmapInset = 1
     let rockGeo: THREE.BufferGeometry
     let outerGeo: THREE.BufferGeometry | null = null
+    let paint: THREE.BufferGeometry | undefined
+    let lipShadow: number[] | undefined
     if (meshGround) {
       const split = yield* buildSplitRockGeometries(volume, placement, this.sampler, wx, wz, useCavityAO, submerged)
       rockGeo = split.rockGeo
       outerGeo = split.outerGeo
+      paint = split.paint
+      if (outerGeo && volume.rim) yield* bendToLip(ground.geometry, volume.rim, outerGeo)
+      lipShadow = split.lipShadow
     } else {
       rockGeo = rockGeometry(volume, useCavityAO, submerged)
     }
@@ -865,18 +1210,31 @@ export class Caverns implements System {
     if (outerGeo && meshGround) {
       const child = new THREE.Mesh(outerGeo, meshGround)
       child.name = `cavern-outer-rock-${voxel}m`
-      child.userData.clipmapInset = 1
+      child.userData.clipmapInset = 3
       // Match clipmap & RTIN shadow flags so cavern insets share the single compiled terrain
       // pipeline instead of compiling a duplicate ~225 KB fragment_terrain + 16 KB shadow pass.
       child.castShadow = false
       child.receiveShadow = true
       freezeMatrix(child)
       rock.add(child)
+      if (paint) {
+        // Same transform and depth as the rock. Draw the hill first in the
+        // opaque pass so even the light, fog and lamps blend at this surface.
+        const coat = new THREE.Mesh(paint, meshGround)
+        coat.name = `cavern-paint-${voxel}m`
+        coat.userData.clipmapInset = 3
+        coat.receiveShadow = true
+        coat.renderOrder = rock.renderOrder - 1
+        freezeMatrix(coat)
+        rock.add(coat)
+        rock.userData.mouthPaint = true
+      }
     }
     for (const mesh of [ground, rock]) {
       const usesClipmap = mesh === ground && Boolean(meshGround)
       // The hill casts through terrainShade. Keep local rock shadows for the desktop interior.
       mesh.castShadow = mesh === rock ? receiveShadow && voxel === 1 : !usesClipmap
+      if (mesh === rock && mesh.castShadow && lipShadow?.length) castAlso(rock, lipShadow)
       mesh.receiveShadow = usesClipmap ? true : receiveShadow
       mesh.visible = visible
       mesh.position.set(wx, 0, wz)
@@ -1025,7 +1383,7 @@ export class Caverns implements System {
     if (!pending) return
     this.pendingBuild = null
     if (pending.entry.near !== null) {
-      this.disposePrepared(pending.prepared)
+      this.disposeMeshes(pending)
       pending.surface?.remove()
       pending.entry.lastUsedTick = ++this.nearTouchSeq
       return
@@ -1050,7 +1408,9 @@ export class Caverns implements System {
     wx: number,
     wz: number,
   ): Generator<void, PreparedNearMeshes> {
-    const submerged = isSubmergedCavern(entry.placement)
+    const submerged = isSubmergedCavern(entry.placement), c = entry.placement
+    // Before any mesh is made: given up between two of them, nothing is left behind.
+    const finds = hasMinerals(c) ? yield* caveFindsSteps(this.sampler.data, c, volume) : []
     const near = yield* this.buildLevelMeshes(volume, entry.placement, nearVoxel(entry.placement), wx, wz, !this.lazyNear, submerged, false)
     this.interiorFits.get(middleOf(entry.placement))?.(near.rock)
     const sunShare = entry.far.ground.userData.caveSunShare
@@ -1063,20 +1423,24 @@ export class Caverns implements System {
       near.ground.userData.caveMouthSky = mouthSky
       near.rock.userData.caveMouthSky = mouthSky
     }
-    let wonders: CavernWondersObject | null = null
-    const c = entry.placement
-    const finds = hasMinerals(c)
-      ? planCaveFinds(this.sampler.data, c, volume) : []
-    if (wondersPlan && (wondersPlan.ready || (this.fromWorker && wondersPlan.waiting) || wondersPlan.speleothems.length || finds.length || c.mineralPool)) {
-      if (!this.findMat) this.findMat = createCaveFindMaterial()
-      const builtWonders = new CavernWondersObject(wondersPlan, this.findMat, wx, wz, !this.lazyNear, undefined, finds, volume, near.rock, this.fromWorker)
-      if (builtWonders.drawCalls > 0) {
-        wonders = builtWonders
-      } else {
-        builtWonders.dispose()
+    let whole = false
+    try {
+      let wonders: CavernWondersObject | null = null
+      if (wondersPlan && (wondersPlan.ready || (this.fromWorker && wondersPlan.waiting) || wondersPlan.speleothems.length || finds.length || c.mineralPool)) {
+        if (!this.findMat) this.findMat = createCaveFindMaterial()
+        const builtWonders = yield* cavernWondersSteps(wondersPlan, this.findMat, wx, wz, !this.lazyNear, finds, volume, near.rock, this.fromWorker)
+        if (builtWonders.drawCalls > 0) {
+          wonders = builtWonders
+        } else {
+          builtWonders.dispose()
+        }
       }
+      whole = true
+      return { near, wonders, wx, wz }
+    } finally {
+      // The stone is made in pieces, and the cave can be given up between two of them.
+      if (!whole) this.disposePrepared({ near, wonders: null, wx, wz })
     }
-    return { near, wonders, wx, wz }
   }
 
   /**
@@ -1154,6 +1518,11 @@ export class Caverns implements System {
     if (wonders) {
       this.group.add(wonders)
       entry.wonders = wonders
+      const spring = wonders.spring, pool = entry.placement.mineralPool
+      // The sun moves even when the camera and its visibility list stand still.
+      if (spring && pool && spring.userData.reflection) {
+        spring.onBeforeRender = () => reflectSpring(this.caveRock, pool, spring.userData.reflection)
+      }
       const unregister = wonders.levelMeshes.map(m => registerPrePassSkip(this.scene, m))
       entry.unregisterWondersSkip = () => { for (const u of unregister) u() }
     }
@@ -1301,6 +1670,15 @@ export class Caverns implements System {
     return false
   }
 
+  /** Continue the same far volumes as a covered entry, including work already taken from the worker. */
+  *slowSteps(budgetMs = NON_URGENT_SLICE_BUDGET_MS): Generator<Promise<void> | undefined> {
+    const rev = this.warmRevision
+    while (this.pendingFar.length || this.farWork) {
+      yield this.onlyWaiting() ? new Promise<void>(resolve => setTimeout(resolve, WORKER_LOOK_MS)) : undefined
+      if (rev !== this.warmRevision || this.buildPendingFar(budgetMs)) return
+    }
+  }
+
   private onlyWaiting(): boolean {
     return this.farNow === null && this.pendingFar.length > 0 && this.pendingFar.every(c => this.isComing(c))
   }
@@ -1375,13 +1753,10 @@ export class Caverns implements System {
 
   /** Build the caves still to come while the entry's shaders compile, a piece at a time (#151, #904). */
   async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
-    if (!this.pendingFar.length && !this.farWork) return
-    const rev = this.warmRevision
-    do {
-      if (this.onlyWaiting()) await new Promise<void>(resolve => setTimeout(resolve, WORKER_LOOK_MS))
+    for (const waiting of this.slowSteps(FAR_WARM_BUDGET_MS)) {
+      if (waiting) await waiting
       await yieldFrame('Building caverns')
-      if (rev !== this.warmRevision) return
-    } while (!this.buildPendingFar(FAR_WARM_BUDGET_MS))
+    }
   }
 
   /**
@@ -1460,6 +1835,7 @@ export class Caverns implements System {
       if (entry) old.delete(entry)
       const still = entry && !waiting.has(entry) && cavernStands(entry.placement, c, data, changed)
       if (!still) redo.push({ entry, placement: c })
+      else if (c.mineralPool) keepSpringSurface(entry.placement, c)
     }
     for (const entry of old) { this.entries.splice(this.entries.indexOf(entry), 1); this.removeEntry(entry) }
     this.cancelRedo()
@@ -1541,6 +1917,10 @@ export class Caverns implements System {
   private hasDeferredNear = false
   private sawUpdate = false
   private nonUrgentRanThisFrame = false
+  private stageRan = false
+  private stageJustRan = false
+  /** Whether a cave was worked on in this frame, asked before or after `update`. What can wait takes another frame. */
+  get atWork(): boolean { return this.stageRan || this.stageJustRan }
   private placedCamX = NaN
   private placedCamY = NaN
   private placedCamZ = NaN
@@ -1640,7 +2020,7 @@ export class Caverns implements System {
     const size = this.sampler.data.size, half = size * 0.5, invSize = 1 / size
     let didUrgentBuild = false
     let pendingStillEligible = false
-    let pendingWx = 0, pendingWz = 0, pendingOut = Infinity, pendingBy = Infinity
+    let pendingWx = 0, pendingWz = 0, pendingOut = Infinity, pendingBy = Infinity, pendingMetres = Infinity
     let bestNonUrgent: { entry: CavernEntry; wx: number; wz: number; dSq: number; by: number; playerRange: boolean; urgentApproach: boolean } | null = null
     let nonUrgentCount = 0
     let ahead: CavernEntry | null = null, aheadBy = Infinity, aheadOut = 0, aheadWx = 0, aheadWz = 0
@@ -1773,6 +2153,7 @@ export class Caverns implements System {
             pendingStillEligible = true
             pendingWx = nonUrgentWx
             pendingWz = nonUrgentWz
+            pendingMetres = Math.sqrt(nonUrgentDSq) - c.clearRadius
           }
           if (eligible && (
             !bestNonUrgent
@@ -1844,20 +2225,23 @@ export class Caverns implements System {
       if ((inHand ?? this.held.get(entry)?.surface)?.whole) toCoarse = null
     }
     // Advance at most one time-sliced cavern build stage per visual frame when no urgent build ran (#408).
-    if (didUrgentBuild) this.nonUrgentRanThisFrame = true
+    if (didUrgentBuild) this.nonUrgentRanThisFrame = this.stageRan = true
     const allowNonUrgent = !didUrgentBuild && (!this.sawUpdate || !this.nonUrgentRanThisFrame)
+    // Nobody can be at a distant cave before the first second of play is over, which has enough to do without it.
+    const metres = this.pendingBuild ? pendingMetres : bestNonUrgent ? Math.sqrt(bestNonUrgent.dSq) - bestNonUrgent.entry.placement.clearRadius : 0
+    const waitsForLanding = !toCoarse && !early && metres > SETTLE_MARGIN && this.settled?.() === false
     if (allowNonUrgent && toCoarse) {
       // Ahead of any full detail: this is what the vehicle stands on if it gets there first.
-      this.nonUrgentRanThisFrame = true
+      this.nonUrgentRanThisFrame = this.stageRan = true
       if (!spanStart) spanStart = longFrames.start()
       const coarse = toCoarse.coarse ??= new CaveSurface(this.world, toCoarse.farCollider!, coarseWx, coarseWz, COARSE_TILE)
       coarse.place(coarseWx, coarseWz)
       coarse.step(NON_URGENT_SLICE_BUDGET_MS)
     } else if (allowNonUrgent && early) {
-      this.nonUrgentRanThisFrame = true
+      this.nonUrgentRanThisFrame = this.stageRan = true
       if (!spanStart) spanStart = longFrames.start()
       early.surface.step(NON_URGENT_SLICE_BUDGET_MS)
-    } else if (allowNonUrgent) {
+    } else if (allowNonUrgent && !waitsForLanding) {
       if (!this.pendingBuild && bestNonUrgent) {
         const held = this.takeHeld(bestNonUrgent.entry)
         this.pendingBuild = {
@@ -1884,6 +2268,7 @@ export class Caverns implements System {
           pending.volume = this.fromWorker?.takeFull(data, c) ?? null
           if (!pending.volume && !this.fromWorker?.expectsFull(data, c)) pending.stepper = createCavernVolumeStepper(data, c, nearVoxel(c))
         }
+        if (pending.stepper || pending.volume) this.stageRan = true
         if (pending.stepper) {
           const sliceBudget = pending.entry.coarse?.solid ? URGENT_UPGRADE_SLICE_BUDGET_MS : NON_URGENT_SLICE_BUDGET_MS
           const volume = pending.stepper.step(sliceBudget)
@@ -1915,7 +2300,7 @@ export class Caverns implements System {
         }
       }
     }
-    this.hasDeferredNear = this.pendingBuild !== null || toCoarse !== null || nonUrgentCount > (allowNonUrgent && !early ? 1 : 0)
+    this.hasDeferredNear = this.pendingBuild !== null || toCoarse !== null || nonUrgentCount > (allowNonUrgent && !early && !waitsForLanding ? 1 : 0)
     if (spanStart) longFrames.end('caverns.syncColliders', spanStart)
   }
 
@@ -2077,17 +2462,18 @@ export class Caverns implements System {
     return this.sampler.data.settings.look !== LOOK_GLACIAL && resolvedQualityProfile() === 'mobile' && qualityLevel.value <= 2
   }
 
-  /** Where the player lands, or stands while a new level is prepared. Set by the owner of the game (#1130). */
-  landing?: () => { readonly x: number; readonly z: number } | null
+  /** Where the player may land, or stands while a new level is prepared. Set by the owner of the game (#1130). */
+  landings?: () => readonly { readonly x: number; readonly z: number }[]
+  /** Whether the first second or so of play is over (`Game.landingSettled`). Unset: nothing waits. */
+  settled?: () => boolean
   /** The landing is inside a cave's ring: its full detail, with the finds, is built for the fall and seen in it. */
   private caveByLanding(): boolean {
-    const at = this.landing?.()
-    return !!at && this.caveWithin(at.x, at.z, PLAYER_RING)
+    return (this.landings?.() ?? []).some(at => this.caveWithin(at.x, at.z, PLAYER_RING))
   }
   private poolByLanding(): boolean {
-    const at = this.landing?.(), { caverns, size } = this.sampler.data
-    return !!at && !seaFrozen() && (caverns ?? []).some(({ mineralPool: p }) => !!p
-      && wrapDelta(at.x, p.x, size) ** 2 + wrapDelta(at.z, p.z, size) ** 2 < POOL_BY_LANDING ** 2)
+    const { caverns, size } = this.sampler.data
+    return !seaFrozen() && (this.landings?.() ?? []).some(at => (caverns ?? []).some(({ mineralPool: p }) => !!p
+      && wrapDelta(at.x, p.x, size) ** 2 + wrapDelta(at.z, p.z, size) ** 2 < POOL_BY_LANDING ** 2))
   }
   private caveWithin(x: number, z: number, ring: number): boolean {
     const { caverns, size } = this.sampler.data
@@ -2193,6 +2579,8 @@ export class Caverns implements System {
   update(dt = 0): void {
     this.sawUpdate = true
     this.nonUrgentRanThisFrame = false
+    this.stageJustRan = this.stageRan
+    this.stageRan = false
     if ((this.pendingFar.length > 0 || this.farWork) && !this.holdFarFlush?.()) this.flushPendingFar()
     this.stepRedo()
     if (this.hasVolcanoChamber) {

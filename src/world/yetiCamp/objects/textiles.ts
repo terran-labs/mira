@@ -1,12 +1,12 @@
 import { CatmullRomCurve3 } from 'three/webgpu'
-import { rackX, rackEnds, railX, railZ } from '../layout'
+import { rackX, rackEnds, railX, railZ, signHeight } from '../layout'
 import { ash, bark, type Camp, cord, cos, fleece, path, PI, sin, V } from './surface'
 
 export type VisitorGlyph = (meaning: 'visitor', seed: number) => readonly (readonly (readonly [number, number])[])[]
 
 export function visitorSign(c: Camp, lines: ReturnType<VisitorGlyph>) {
   // Turn toward the path, with room for a driver to pass on the left.
-  const rail = (x: number) => c.foot(railX(x), railZ(x), 2.28)
+  const rail = (x: number) => c.foot(railX(x), railZ(x), signHeight)
   const left = rail(-.84), right = rail(.84)
   const at = (x: number) => left.clone().lerp(right, .5 + x / 1.68)
   for (const p of [left, right]) {
@@ -17,7 +17,7 @@ export function visitorSign(c: Camp, lines: ReturnType<VisitorGlyph>) {
   const sign = (u: number, v: number, lift = 0) => {
     const p = at((u - .5) * 1.44)
     const drape = (1 - v) * (.075 + .039 * sin(PI * 2 * u + c.phase)) + lift
-    return p.add(new V(-.392 * drape, -1.55 * (1 - v) - .05 * sin(PI * u) * (1 - v), .92 * drape))
+    return p.add(new V(-.392 * drape, -1.09 * (1 - v) - .05 * sin(PI * u) * (1 - v), .92 * drape))
   }
   c.wool.panel(c.steps(3, 6, 8, 12), c.steps(1, 2, 3, 4), sign)
   c.rod(path(c.steps(3, 6, 8, 12), t => sign(t, 0)), .024, ash)
