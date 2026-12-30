@@ -313,10 +313,18 @@ export class ReyRig {
       this.contact.y += .03
       this.turnHand.setFromAxisAngle(this.pole.set(0, -1, 0), Math.atan2(f.x, -f.z))
         .multiply(this.frame.setFromAxisAngle(this.pole.set(1, 0, 0), 1.51))
+      const arm = side < 0 ? this.leftArm : this.rightArm
+      if (time < .14) {
+        // Lead with the fingers. Interpolating the joint rotations alone
+        // sweeps the wrist through the wall on its way to the top.
+        this.contact.lerp(arm.wrist.getWorldPosition(this.pole), 1 - weight)
+        this.contact.y += .072 * Math.sin(Math.PI * weight)
+        this.turnHand.slerp(arm.wrist.getWorldQuaternion(this.frame), 1 - weight)
+      }
       // Keep both elbows outside the wall as the chest rolls over the edge.
       this.pole.set(-f.z * side * .84 - f.x, -.32, f.x * side * .84 - f.z)
         .applyQuaternion(this.torso.getWorldQuaternion(this.frame).invert())
-      this.plant(side < 0 ? this.leftArm : this.rightArm, weight)
+      this.plant(arm, time < .14 ? 1 : weight)
     }
   }
 
