@@ -267,11 +267,28 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
       yield warmShield.mesh
     }
   }
+  const range = mobile ? 90 : 160, near = mobile ? 5 : 8, mid = mobile ? 16 : 26
+  const reachOut = site.radius + 12
+  const nearSite = (margin = 0): boolean => {
+    const limit = reachOut + range * 1.5 * faunaRange.value + margin
+    const eye = camera.position
+    if (dist2W(eye.x, eye.z, site.x, site.z) < limit * limit) return true
+    const driver = worldPeople()[0]
+    if (driver && dist2W(driver.x, driver.z, site.x, site.z) < limit * limit) return true
+    for (const { p } of game.pendingResumes?.() ?? []) {
+      if (dist2W(p[0], p[2], site.x, site.z) < limit * limit) return true
+    }
+    return false
+  }
   const warmUp = {
     precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes,
     async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>) {
-      await bodies.covered(yieldFrame, 'Building Mars animals', 2)
+      const placed = camera.position.x !== 0 || camera.position.z !== 0 || worldPeople().length > 0 || [...game.pendingResumes?.() ?? []].length > 0
+      if (!ready && (!placed || nearSite())) await bodies.covered(yieldFrame, 'Building Mars animals', 2)
       if (ready) update(last)
+    },
+    prepareWorldCapture() {
+      if (!ready && nearSite()) bodies.now()
     },
     dispose() {},
   }
@@ -333,8 +350,6 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
     }
   }
 
-  const range = mobile ? 90 : 160, near = mobile ? 5 : 8, mid = mobile ? 16 : 26
-  const reachOut = site.radius + 12
   const gaze = { x: 0, z: 0 }
   // The room clock can step when the network first syncs: follow it without a jump unless the
   // gap is too large to walk off.
@@ -347,8 +362,13 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
     if (disposed || !Number.isFinite(seconds)) return
     if (!ready) {
       last = seconds
-      if (game.worldInView) void bodies.sliced()
-      return
+      if (game.worldInView) {
+        if (nearSite(60)) bodies.now()
+        else if (game.landingSettled !== false) {
+          void bodies.queued(2, () => !disposed && game.worldInView && game.landingSettled !== false)
+        }
+      }
+      if (!ready) return
     }
     const eye = camera.position
     if (!Number.isFinite(eye.x + eye.y + eye.z)) return

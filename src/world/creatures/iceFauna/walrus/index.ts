@@ -7,7 +7,7 @@ import { FarGroup } from '../../../../core/farGroup'
 import { retire } from '../../../../core/retire'
 import { LateJob, type SliceStep } from '../../../../core/sliced'
 import { markStaticCurveTree } from '../../../curve'
-import { worldVehicles, type WorldPerson } from '../../../people'
+import { worldPeople, worldVehicles, type WorldPerson } from '../../../people'
 import { rippleField } from '../../../water/ripples'
 import type { WildlifeVisitor } from '../../../wildlifeRegistry'
 import { keepsake } from '../../keepsakes'
@@ -163,6 +163,18 @@ export function walrusLife(
     const h = home()
     return h ? wrapDistance(h.x, h.z, eye.x, eye.z, h.size) - WALRUS_ROOM : Infinity
   }
+  const nearHome = (margin = 0) => {
+    const h = home()
+    if (!h) return false
+    const limit = levels[2] * faunaRange.value + margin
+    if (away(game.camera.position) < limit) return true
+    const driver = worldPeople()[0]
+    if (driver && away(driver) < limit) return true
+    for (const { p } of game.pendingResumes?.() ?? []) {
+      if (wrapDistance(h.x, h.z, p[0], p[2], h.size) - WALRUS_ROOM < limit) return true
+    }
+    return false
+  }
   // Nobody else wears their skin, and their belly prints wear the shader of the seals' trail: both wait, or that one is asked for early after all (#1477).
   const far = new FarGroup('Walruses', warmMeshes, away, (eye) => away(eye) < levels[2] * faunaRange.value, 'there')
   let cancelWarm: (() => void) | undefined
@@ -180,7 +192,12 @@ export function walrusLife(
         break
       }
     },
-    warmCpuDuringBatch: (next: (label: string) => Promise<void>) => (home() ? job.covered(next, 'Walruses', 2) : Promise.resolve()),
+    async warmCpuDuringBatch(next: (label: string) => Promise<void>) {
+      if (home() && !job.done && nearHome()) await job.covered(next, 'Walruses', 2)
+    },
+    prepareWorldCapture() {
+      if (home() && !job.done && nearHome()) job.now()
+    },
     dispose() {},
   }
   if (typeof game.add === 'function') game.add(warmUp, 'Walruses')
@@ -223,7 +240,12 @@ export function walrusLife(
         : [],
     update(t: number, dt: number, now: number, eye: Vector3, reach: number, lift: number) {
       const h = home()
-      if (h && !job.done && game.worldInView) void job.sliced(1.5)
+      if (h && !job.done && game.worldInView) {
+        if (away(eye) < levels[2] * reach + 60 || nearHome(60)) job.now()
+        else if (game.landingSettled !== false) {
+          void job.queued(2, () => Boolean(home()) && game.worldInView && game.landingSettled !== false)
+        }
+      }
       if (!h || !Number.isFinite(lift) || !(reach > 0)) {
         for (const { m, trail, a } of animals) {
           m.root.visible = false

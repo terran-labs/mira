@@ -5,7 +5,7 @@ import { FarGroup } from '../../../../core/farGroup'
 import { LateJob, type SliceStep } from '../../../../core/sliced'
 import { markStaticCurveTree } from '../../../curve'
 import { dayNow } from '../../../sky/dayCycle'
-import { worldVehicles } from '../../../people'
+import { worldPeople, worldVehicles } from '../../../people'
 import { creatureRoomEpoch } from '../../events'
 import { seaLevel } from '../../../seaLevel'
 import { activeFloeView } from '../../../terrain/floes/mount'
@@ -43,6 +43,16 @@ export function smallLife(ctx: IceFaunaContext, group: Group,
     }
     return nearest
   }
+  const nearNursery = (margin = 0) => {
+    const limit = POLAR_SEEN * faunaRange.value + margin
+    if (away(game.camera.position) < limit) return true
+    const driver = worldPeople()[0]
+    if (driver && away(driver) < limit) return true
+    for (const { p } of game.pendingResumes?.() ?? []) {
+      if (away({ x: p[0], z: p[2] }) < limit) return true
+    }
+    return false
+  }
   const far = new FarGroup('Glacial small life',() => meshes,away,eye => away(eye) < POLAR_SEEN*faunaRange.value,'hidden',POLAR_SEEN)
   const warm = {
     // Start the slow mantle pipeline with the ground, before the fleet and hidden scenery.
@@ -50,7 +60,12 @@ export function smallLife(ctx: IceFaunaContext, group: Group,
     precompileMeshes: () => meshes,
     precompileQualityMeshes: () => meshes,
     farGroups: () => [far],
-    warmCpuDuringBatch: (next: (label: string) => Promise<void>) => skins.covered(next,'Small life under the ice'),
+    async warmCpuDuringBatch(next: (label: string) => Promise<void>) {
+      if (!skins.done && nearNursery()) await skins.covered(next,'Small life under the ice',2)
+    },
+    prepareWorldCapture() {
+      if (!skins.done && nearNursery()) skins.now()
+    },
     dispose() {},
   }
   if (typeof game.add === 'function') game.add(warm,'Glacial small life')
@@ -87,7 +102,12 @@ export function smallLife(ctx: IceFaunaContext, group: Group,
     triangles: (level: number) => angels.triangles(level)+cod.triangles(level),
     animals: () => habitable && swim ? [...angels.animals(swim.angels),...cod.animals(swim.school)] : [],
     update(t: number, dt: number, eye: Vector3, reach: number) {
-      if (!skins.done && game.worldInView) void skins.sliced()
+      if (!skins.done && game.worldInView) {
+        if (away(eye) < POLAR_SEEN * reach + 60 || nearNursery(60)) skins.now()
+        else if (game.landingSettled !== false) {
+          void skins.queued(2, () => game.worldInView && game.landingSettled !== false)
+        }
+      }
       const live = reach > 0 ? place(t) : undefined
       if (!live || !skins.done || !far.mayDraw(eye)) {
         for (const mesh of meshes) mesh.visible = false
