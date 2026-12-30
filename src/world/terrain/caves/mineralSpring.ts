@@ -151,7 +151,7 @@ function createSpringMaterial(): THREE.MeshStandardNodeMaterial {
   const swell = sin(f.x.mul(7).add(time).add(sin(f.y.mul(5).sub(time))))
   const cross = sin(f.y.mul(13).add(f.x.mul(4)).sub(time.mul(1.7)).add(swell))
   const rings = sin(radius.mul(12).sub(time.mul(4)).add(swell.mul(0.13))).mul(smoothstep(0.25, 4.8, radius).oneMinus())
-  const ripples = mix(sin(radius.mul(18).sub(time.mul(5)).add(sin(f.x.mul(3).add(f.y.mul(2))))), rings, pool)
+  const ripples = mix(sin(radius.mul(18).sub(time.mul(5)).add(sin(f.x.mul(3).add(f.y.mul(2))))), rings, wall)
   const spray = float(1).sub(smoothstep(0.1, 2.1, radius.add(swell.mul(0.25)))).mul(ripples.mul(0.13).add(0.5))
   const streak = sin(f.x.mul(47).add(f.y.mul(31)).add(height.mul(3)).add(time.mul(17)))
   const threads = sin(height.mul(7).add(f.y.mul(19)).add(time.mul(26)))
@@ -174,12 +174,12 @@ function createSpringMaterial(): THREE.MeshStandardNodeMaterial {
   const reflected = vec3(0.12, 0.18, 0.22).mul(glint.mul(0.48).add(caustic.mul(0.09)).add(spray.mul(0.32)).add(foam.mul(0.24)))
   const edge = smoothstep(0, 0.05, f.w)
   const shore = edge.mul(pool)
-  // A broken warm reflection below the lip, visible at grazing angles.
-  // Only the flutes get travelling glints. No pale foam on the stone.
+  // A broken warm reflection on the pool below the lip, visible at grazing angles.
+  // The wall film catches real scene light through its glossy normal only and never
+  // emits its own light or stamps periodic slanted stripes onto a dark cave wall (#1561).
   const mirror = smoothstep(0.1, 2.3, abs(f.y.add(cross.mul(0.27)).add(rings.mul(0.32)))).oneMinus()
     .mul(smoothstep(-9, -1, f.x)).mul(fresnel).mul(rings.mul(0.26).add(swell.mul(0.08)).add(0.43))
-  const glints = smoothstep(0.58, 1, threads.mul(0.77).add(streak.mul(0.23)))
-  const shine = mirror.mul(shore).add(film.mul(glints).mul(0.22))
+  const shine = mirror.mul(shore)
   const seep = smoothstep(0.2, 4.2, radius).oneMinus()
   mat.colorNode = mix(silt, vec3(0.014, 0.005, 0.0018), tea)
     .add(springLight.mul(deep).mul(rings.mul(0.085).add(0.41)).mul(mix(float(1), seep.mul(0.31), tea)))
@@ -187,7 +187,7 @@ function createSpringMaterial(): THREE.MeshStandardNodeMaterial {
     .add(mix(vec3(0.79, 0.63, 0.41), vec3(0.045, 0.19, 0.1), tea).mul(shine))
   mat.roughnessNode = foam.mul(0.28).add(ripples.mul(0.035)).add(0.11).sub(tea.mul(0.04))
   const opacity = mix(fresnel.mul(0.48).add(0.33).add(spray), foam.mul(0.52), fall).mul(f.w)
-  const sheet = glints.mul(0.26).add(0.13).mul(f.w)
+  const sheet = fresnel.mul(0.18).add(0.10).mul(f.w)
   // The phone lights the rock under the pool directly. Let that beam
   // through only at the shallow edge of the Mire's dark water.
   const absorption = mix(float(0.42).add(deep.mul(0.62)), float(1), tea)
