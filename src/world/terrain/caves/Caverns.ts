@@ -1095,7 +1095,7 @@ export class Caverns implements System {
     try {
       let wonders: CavernWondersObject | null = null
       if (wondersPlan && (wondersPlan.ready || (this.fromWorker && wondersPlan.waiting) || wondersPlan.speleothems.length || finds.length || c.mineralPool)) {
-        if (!this.findMat) this.findMat = createCaveFindMaterial()
+        if (!this.findMat) this.findMat = createCaveFindMaterial(this.caveRock.sunOnGround)
         const builtWonders = yield* cavernWondersSteps(wondersPlan, this.findMat, wx, wz, !this.lazyNear, finds, volume, near.rock, this.fromWorker)
         if (builtWonders.drawCalls > 0) {
           wonders = builtWonders
@@ -2204,7 +2204,7 @@ export class Caverns implements System {
   private findWarm: THREE.Mesh | null = null
   /** A one-triangle mesh carrying the finds' material and attributes, for precompilation only. */
   private findWarmMesh(): THREE.Mesh {
-    if (!this.findMat) this.findMat = createCaveFindMaterial()
+    if (!this.findMat) this.findMat = createCaveFindMaterial(this.caveRock.sunOnGround)
     if (!this.findWarm) {
       const g = new THREE.BufferGeometry()
       g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), 3))
