@@ -8,6 +8,7 @@ import { REY_REST_HEIGHT, REY_SHOULDER_Y } from './params'
 export type { ReyGroundContact, ReyTerrainProbe } from './footGait'
 
 export interface ReyMotionInput {
+  readonly nearWall?: boolean
   readonly terrain?: ReyTerrainProbe
   readonly root?: Object3D
   readonly boardActive?: boolean
@@ -105,6 +106,7 @@ export class ReyMotion {
   private launch = 0
   private readonly roll = new Quaternion()
   private readonly edge = new Vector3()
+  private guard = 0
   private climbing = 0
   private climbTime = 0
   private grab = 0
@@ -148,6 +150,8 @@ export class ReyMotion {
     this.climbTime = p.climb?.time ?? 0
     const t = this.climbTime, ease = MathUtils.smoothstep
     this.climbing = ease(t, 0, .14) * (1 - ease(t, 1.25, 1.63))
+    const brace = p.nearWall || p.climb && t < .2 ? 1 : 0
+    this.guard = p.reset ? brace : mix(this.guard, brace, 1 - Math.exp(-(brace ? 39 : 16) * dt))
     const grounded = (p.grounded || t > 1.29) && !p.swimming && (p.boardActive || verticalSpeed < 3)
     const onFoot = grounded && board < 0.98
     const root = p.root ?? rig.object
@@ -290,6 +294,12 @@ export class ReyMotion {
       rig.rightArm.shoulder.rotation.set(armX + armSwing - blend * steer * 0.22, 0, armZ + twist * strafe * 0.12)
       rig.leftArm.elbow.rotation.set(elbow - .21 * armSwing + .16 * follow - .05 * balance, 0, 0)
       rig.rightArm.elbow.rotation.set(elbow + .21 * armSwing - .16 * follow + .05 * balance, 0, 0)
+      if (this.guard > .001) {
+        for (const arm of [rig.leftArm, rig.rightArm]) {
+          arm.shoulder.rotation.x = mix(arm.shoulder.rotation.x, -.2, this.guard)
+          arm.elbow.rotation.x = mix(arm.elbow.rotation.x, 2.47, this.guard)
+        }
+      }
     }
 
     // A wave eases the right arm from whatever it was doing up over the shoulder, sways it and
@@ -432,6 +442,7 @@ export class ReyMotion {
       this.ankle.multiply(this.roll.setFromAxisAngle(this.right.set(1, 0, 0), pitch))
       this.sole.sub(this.target.set(0, 0, edge).applyQuaternion(this.ankle))
     }
+    if (this.guard > .001) this.sole.z = mix(this.sole.z, .04, this.guard)
     if (this.climbing) {
       // Brace the left boot first. Lift it clear before swinging over
       // the edge and keep its print in place while the hips pass it.
@@ -457,7 +468,7 @@ export class ReyMotion {
     if (length > 1e-5) this.target.multiplyScalar(1 / length)
     else this.target.copy(DOWN)
     const reach = Math.max(Math.abs(thigh - shin) + 0.001, Math.min(thigh + shin - 0.001, length))
-    this.bend.set(side * board * .24, 0, -1)
+    this.bend.set(side * (board * .24 + this.guard * 1.5), 0, -1)
     // Open the rear knee away from the forearm cupping the board.
     if (this.grab && side < 0) this.bend.lerp(this.up.set(-.72, .25, .86).applyQuaternion(this.inversePelvis), this.grab)
     if (this.climbing) {

@@ -20,13 +20,14 @@ export class LedgeCatch {
   private readonly yaw = new Quaternion()
   private armed = 0
   active = false
+  nearWall = false
   time = 0
 
   constructor(private readonly world: RAPIER.World, private readonly terrain: Terrain, private readonly ray: RayCaster) {}
 
   reset() {
     this.armed = this.time = 0
-    this.active = false
+    this.active = this.nearWall = false
   }
 
   private dry(x: number, y: number, z: number) {
@@ -79,6 +80,7 @@ export class LedgeCatch {
 
   step(dt: number, body: RAPIER.RigidBody, p: RAPIER.Vector, v: RAPIER.Vector, fx: number, fz: number,
     gravity: number, mass: number, cancel: boolean, grounded: boolean) {
+    this.nearWall = false
     if (!this.active && !this.armed) return false
     if (cancel || !Number.isFinite(p.x + p.y + p.z + v.x + v.y + v.z + dt + fx + fz) || dt < 0 || dt > .1) {
       this.reset()
@@ -87,7 +89,14 @@ export class LedgeCatch {
     if (!this.active) {
       this.armed = Math.max(0, this.armed - dt)
       if (grounded && v.y <= 0) this.armed = 0
-      if (!this.armed || grounded || v.y < -6 || !this.find(body, p, fx, fz)) return false
+      if (!this.armed || grounded || v.y < -6) return false
+      if (!this.find(body, p, fx, fz)) {
+        // Fold the forward arm on approach. This ray has no authority to
+        // start a climb, even when a wall is directly in front of the face.
+        this.nearWall = !!this.ray.cast(this.world, this.probe.set(p.x, p.y + .28, p.z),
+          this.forward.set(fx, 0, fz), .64, true, fixed, WALKER_WALL_GROUPS, body)
+        return false
+      }
     }
     if (!this.clear(body, p)) {
       if (this.active) this.reset()

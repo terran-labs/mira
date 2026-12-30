@@ -46,9 +46,10 @@ it('uses the jump to catch with both palms and plants on the deck without writin
     chase.update(FIXED_DT)
     if (!(camera.position.distanceTo(eye) < .6) || Math.abs(camera.position.x - eye.x) > .1) throw Error('Camera jumped')
     eye.copy(camera.position)
+    const wrists = [rey.rig.leftArm, rey.rig.rightArm].map(a => a.wrist.getWorldPosition(new Vector3()))
+    if (wrists.some(v => v.y < 3.47 && v.z < -.005)) throw Error('Hand inside wall at step ' + i)
     if (!rey.climbing) continue
     frames++
-    const wrists = [rey.rig.leftArm, rey.rig.rightArm].map(a => a.wrist.getWorldPosition(new Vector3()))
     const sole = rey.rig.leftLeg.ankle.localToWorld(new Vector3(0, -.109, -.039))
     if (sole.z < -.08 && Math.abs(sole.y - 3.5) < .025 && wrists.some(v => Math.abs(v.z) < .07 && Math.abs(v.y - 3.53) < .07)) braced = true
     if (wrists.every(v => Math.abs(v.z) < .06 && Math.abs(v.y - 3.53) < .05)) held++

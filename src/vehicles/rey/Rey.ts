@@ -1264,6 +1264,7 @@ export class Rey extends Vehicle {
     const pose = {
       look: this.climbing ? undefined : look,
       climb: this.climbing ? this.ledge : undefined,
+      nearWall: this.ledge.nearWall,
       grab: this.grab.weight,
       sweep: this.grab.sweep,
       busy: this.zorbed || this.input.brakes || this.input.fire ||
