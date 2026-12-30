@@ -544,4 +544,71 @@ describe('HUD exclusions', () => {
       vi.unstubAllGlobals()
     }
   })
+
+  it('decouples async measure via requestAnimationFrame -> setTimeout(0) and cancels pending rafId on dispose (#1664)', async () => {
+    vi.useFakeTimers()
+    const { HudExclusions } = await import('../../src/ui/nameplates/HudExclusions')
+    let observerCb: ((records: MutationRecord[]) => void) | null = null
+    let nextRafId = 10
+    const pendingRafs = new Map<number, FrameRequestCallback>()
+    const cancelledRafIds: number[] = []
+    const view = {
+      innerWidth: 1280,
+      innerHeight: 720,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      requestAnimationFrame: (cb: FrameRequestCallback) => {
+        const id = nextRafId++
+        pendingRafs.set(id, cb)
+        return id
+      },
+      cancelAnimationFrame: (id: number) => {
+        cancelledRafIds.push(id)
+        pendingRafs.delete(id)
+      },
+    }
+    vi.stubGlobal('MutationObserver', class {
+      constructor(cb: (records: MutationRecord[]) => void) { observerCb = cb }
+      observe() {}
+      disconnect() {}
+    })
+    try {
+      const drum = {
+        nodeType: 1,
+        hasAttribute: () => false,
+        matches: () => false,
+        getBoundingClientRect: () => ({ left: 16, right: 116, top: 400, bottom: 500 }),
+        checkVisibility: () => true,
+      }
+      const doc = { body: {}, defaultView: view, querySelectorAll: () => [] }
+      const hud = new HudExclusions({ ownerDocument: doc, querySelectorAll: () => [drum] } as unknown as HTMLElement)
+      // Warm-up scheduled on rAF; timers alone must not measure before the frame paints.
+      expect(pendingRafs.size).toBe(1)
+      vi.advanceTimersByTime(10)
+      expect(hud.stats.measures).toBe(0)
+
+      // Running the rAF callback schedules setTimeout(0) rather than measuring inside rAF.
+      const [[firstRafId, firstRafCb]] = [...pendingRafs.entries()]
+      pendingRafs.delete(firstRafId)
+      firstRafCb(16)
+      expect(hud.stats.measures).toBe(0)
+      vi.advanceTimersByTime(1)
+      expect(hud.stats.measures).toBe(1)
+
+      // A class change queues a second rAF; dispose() must cancel that pending rafId cleanly.
+      const shellEl = { nodeType: 1, closest: () => null }
+      observerCb!([{ type: 'attributes', target: shellEl, addedNodes: [], removedNodes: [] } as unknown as MutationRecord])
+      hud.read(1280, 720)
+      expect(pendingRafs.size).toBe(1)
+      const [secondRafId] = [...pendingRafs.keys()]
+      hud.dispose()
+      expect(cancelledRafIds).toEqual([secondRafId])
+      expect(pendingRafs.size).toBe(0)
+      vi.advanceTimersByTime(10)
+      expect(hud.stats.measures).toBe(1)
+    } finally {
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
+  })
 })

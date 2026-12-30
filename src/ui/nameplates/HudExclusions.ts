@@ -45,6 +45,7 @@ export class HudExclusions {
   private stale = false
   private disposed = false
   private measuredAt = 0
+  private rafId: number | undefined
   private timer: ReturnType<typeof setTimeout> | undefined
   private pendingWidth = 0
   private pendingHeight = 0
@@ -52,6 +53,11 @@ export class HudExclusions {
   /** Diagnostics for profiling and tests, not a gameplay setting. */
   readonly stats = { measures: 0, lastMs: 0, maxMs: 0, totalMs: 0 }
   private readonly onResize = () => { this.stale = true }
+  private readonly onMeasureRaf = () => {
+    this.rafId = undefined
+    if (this.disposed) return
+    if (this.timer === undefined) this.timer = setTimeout(this.onMeasureTimer, 0)
+  }
   private readonly onMeasureTimer = () => {
     this.timer = undefined
     if (this.disposed) return
@@ -115,7 +121,15 @@ export class HudExclusions {
   private scheduleMeasure(width: number, height: number): void {
     this.pendingWidth = width
     this.pendingHeight = height
-    if (!this.timer && !this.disposed) this.timer = setTimeout(this.onMeasureTimer, 0)
+    if (this.disposed || this.rafId !== undefined || this.timer !== undefined) return
+    const view = this.root.ownerDocument.defaultView
+    // Defer to the macrotask after the next animation frame so newly revealed HUD layout
+    // is already committed and painted before getBoundingClientRect() reads it (#1664).
+    if (typeof view?.requestAnimationFrame === 'function') {
+      this.rafId = view.requestAnimationFrame(this.onMeasureRaf)
+    } else {
+      this.timer = setTimeout(this.onMeasureTimer, 0)
+    }
   }
   /** The cached rectangles. Never forces synchronous layout mid-frame; schedules async measurement instead. */
   read(width: number, height: number): Exclusion[] {
@@ -123,7 +137,7 @@ export class HudExclusions {
       this.scheduleMeasure(width, height)
       return EMPTY_BOXES
     }
-    if (!this.timer && (this.stale || this.listDirty || performance.now() - this.measuredAt > BACKSTOP_MS)) {
+    if (this.rafId === undefined && this.timer === undefined && (this.stale || this.listDirty || performance.now() - this.measuredAt > BACKSTOP_MS)) {
       this.scheduleMeasure(width, height)
     }
     return this.boxes
@@ -183,8 +197,14 @@ export class HudExclusions {
   }
   dispose(): void {
     this.disposed = true
-    this.observer.disconnect(); clearTimeout(this.timer); this.timer = undefined
-    this.root.ownerDocument.defaultView?.removeEventListener('resize', this.onResize)
+    this.observer.disconnect()
+    const view = this.root.ownerDocument.defaultView
+    if (this.rafId !== undefined) {
+      view?.cancelAnimationFrame?.(this.rafId)
+      this.rafId = undefined
+    }
+    clearTimeout(this.timer); this.timer = undefined
+    view?.removeEventListener('resize', this.onResize)
     this.elements.length = 0; this.softFlags.length = 0; this.visCache.clear(); this.boxes = null
   }
 }
