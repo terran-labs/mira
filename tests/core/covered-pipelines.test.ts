@@ -458,7 +458,7 @@ it('says when hidden meshes can be drawn, and says nothing for a batch that was 
     backend, _nodes: { nodeFrame: { frameId: 5 } },
     render() { scene.traverseVisible(o => { if (o instanceof Mesh) backend.createRenderPipeline({ scene, object: o }, null) }) },
   }
-  const game = Object.assign(Object.create(Game.prototype), { renderer, scene, distantMeshes: new Map() }) as
+  const game = Object.assign(Object.create(Game.prototype), { renderer, scene, distantMeshes: new Map(), distantGoing: 0 }) as
     Pick<Game, 'warmHiddenMeshes'> & { drawPresentedWorld(ms: number, presented: number): void }
   game.drawPresentedWorld(16, 0)
   game.drawPresentedWorld(16, 1000)

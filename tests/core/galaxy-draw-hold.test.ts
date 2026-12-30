@@ -32,7 +32,8 @@ it.each(['async', 'fallback'])('keeps hidden scenery builds off arrival and cons
   game.distantMeshes = new Map()
   game.postChain = { render: vi.fn() }
   const batch = {
-    discoverHidden: (_mesh: Mesh, draw: () => void) => draw(),
+    discoverHidden: (_mesh: Mesh, draw: () => void) => { draw(); return new Map() },
+    waitedFor: 0,
     ready: async () => true,
   }
   vi.spyOn(CoveredPipelines, 'forRenderer').mockReturnValue(mode === 'async' ? batch as unknown as CoveredPipelines : null)
@@ -57,7 +58,7 @@ it.each(['async', 'fallback'])('keeps hidden scenery builds off arrival and cons
     await Promise.resolve()
     expect([...game.distantMeshes.keys()]).toEqual([second])
     expect(ready).not.toHaveBeenCalled()
-    for (let i = 0; i < 4; i++) present(33)
+    for (let i = 0; i < 2; i++) present(33)
     expect(game.distantMeshes.has(second)).toBe(true)
     present(33)
     await Promise.resolve()

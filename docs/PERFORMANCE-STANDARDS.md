@@ -955,7 +955,10 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   including draws that use a pending pipeline on another mesh. A name, distance or visibility
   flag alone proves nothing. A hidden graph can reuse the exact pipeline of a proven
   async request if it creates no new native shader or program. The probe follows that
-  promise and logs both ends of each late build, including requests made
+  promise even if another mesh requests the pipeline after the graph lookup.
+  The owner must stay hidden and no wearer may draw that pipeline from lookup
+  through completion. Both distant scenery and covered visits wait for shared
+  pipelines before notifying their owners. The probe logs both ends of each late build, including requests made
   under cover that finish in view. The entry hands deferred shaders to
   `LateShaderList`. For a covered draw, `leaveMeshes` must return the same hidden
   mesh with its path closed again. For `leaveHeld`, the render object that asks
@@ -965,6 +968,9 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   The probe reports `graph_only` when Three builds a node graph, returns the
   exact ready pipeline and makes no new GPU request. The same visibility,
   draw, async origin and frame checks still apply.
+  In play, finish one late build and present two frames before starting the next
+  held request or hidden graph. Pressed gear can still start immediately. Covered
+  preparation keeps its own schedule (#1130).
   Allow at most one skipped 60 Hz refresh per spaced item. Each frame from one before
   the request through one after completion must take at most 36 ms. Count an interval
   over 25 ms as a skip. Two skips in one span fail even when separated. Consecutive
@@ -999,7 +1005,9 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   meshes alone. Full-detail seating uses those hulls in place of a whole-tyre vertex scan.
   Independent player
   vehicles, bot models, gear
-  registrations and shield materials share a covered draw. A change of gear or detail on
+  registrations and shield materials share a covered draw. Entry waits for all
+  Zorb shield variants because wildlife contact can trigger a pulse immediately.
+  A change of gear or detail on
   the same model gets a separate draw. Each look's own material must submit before its
   preparation can be reused. Covered models use the retained scene target and its
   normals and depth prepass where present. Ordinary covered world

@@ -1210,8 +1210,10 @@ export class Game {
     }
     if (!submitted) return
     if (batch) {
-      const ready = await withDeadline(batch.ready(), MANUAL_PREPARE_HARD_MS)
-      if (!ready.ok || !ready.value) return
+      const shared = batch.sharedPipelines(queued)
+      if (shared.size) this.lateList.prioritizeShared(shared)
+      const ready = await withDeadline(Promise.all([batch.ready(), ...shared.values()]), MANUAL_PREPARE_HARD_MS)
+      if (!ready.ok || !ready.value[0]) return
     }
     if (this.disposed || !this.holdDraws || (this.renderer as unknown as GuardedRenderer)._isDeviceLost) return
     for (const m of queued) {
@@ -1288,6 +1290,7 @@ export class Game {
   private get lateList(): LateShaderList {
     return this.leftForLater ??= new LateShaderList({
       building: () => this.distantGoing ?? 0,
+      held: () => this.holdDraws,
       due: () => this.distantMeshes?.size > 0 && !this.quietLanding,
       within: () => this.quietLanding ? this.ownSpeed() * LATE_BUILD_SECONDS : Infinity,
     })
@@ -1362,10 +1365,8 @@ export class Game {
     }
   }
 
-  // Three builds the material graph synchronously even when the GPU compiles
-  // asynchronously. Leave the first second and four intervening draws free.
+  // Leave the first second free. The late list spaces graph discovery after that.
   private distantVisibleMs: number | null = null
-  private distantGap = 0
   private distantGoing = 0
   /** When the flight in from the galaxy should give the player the controls. Null without a flight: a link gives picture and controls at once. */
   private flightEnds: number | null = null
@@ -1394,7 +1395,7 @@ export class Game {
     // The first draw can include the entire time spent behind the cover.
     if (this.distantVisibleMs == null) {
       this.distantVisibleMs = 0
-      this.distantGap = 0
+      this.lateList.startLanding()
       return
     }
     if (this.flightEnds != null && this.view() === 'playing') {
@@ -1403,13 +1404,8 @@ export class Game {
     } else if (this.distantVisibleMs < SETTLED_AT_LAST) this.distantVisibleMs += sinceDraw
     if (this.quietLanding) return
     // One at a time: not beside another, and after what the entry left for later that stands nearer or that somebody waits for.
-    if (this.lateShaders && (this.lateList.ahead || this.distantGoing)) return
-    if (this.distantGap > 0) {
-      this.distantGap--
-      return
-    }
     if (!this.distantMeshes?.size) return
-    this.distantGap = 4
+    if (!this.lateList.canDiscover || (this.lateShaders && this.lateList.ahead)) return
     let next: THREE.Mesh | undefined, least = Infinity
     const known = new Map<() => number, number>()
     for (const mesh of this.distantMeshes.keys()) {
@@ -1434,12 +1430,18 @@ export class Game {
       const draw = () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs)
       if (batch) {
         noteUnseenMesh(hidden, this.scene, true)
-        batch.discoverHidden(hidden, draw)
-        // The live draw only submitted the request. A whole group may be
-        // exposed together once its last pipeline has finished compiling.
-        this.distantGoing++
-        void batch.ready().then(ok => {
-          this.distantGoing--
+        const shared = batch.discoverHidden(hidden, draw)
+        // Only this draw's own requests occupy the lane. Counting the shared wait
+        // would keep the late list from starting the very pipeline we need.
+        const building = batch.waitedFor > 0
+        if (building) this.distantGoing++
+        else if (shared.size) this.lateList.prioritizeShared(shared)
+        void batch.ready().then(async ok => {
+          if (building) this.distantGoing--
+          if (shared.size) {
+            if (building) this.lateList.prioritizeShared(shared)
+            await Promise.all(shared.values())
+          }
           if (ok) for (const complete of listeners) complete()
         })
       } else {
@@ -1449,6 +1451,7 @@ export class Game {
       }
     } else drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs)
     if (!this.postChain) renderRideHullDirectFallback(this.renderer, this.scene, this.camera)
+    if (presentedMs !== undefined) this.lateList.presented(!!hidden)
     this.presentedWorldSurface = this.postChain?.drawnSceneTarget?.() ?? this.canvas
   }
 
