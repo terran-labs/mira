@@ -23,7 +23,7 @@ it.each([526290, 5])('keeps the music playing as friends cross the snow and retu
     const x = h.x + a.z*u + a.x*v, z = h.z - a.x*u + a.z*v
     return { x, z, y: sampler.heightAt(x, z) + .92 }
   }
-  const rey: WorldPerson = { id: 17, vehicle: 'rey', ...at(0, 11.3), long: .36, radius: .42 }
+  const rey: WorldPerson = { id: 17, vehicle: 'rey', ...at(0, 11.3), long: .36, beam: .36, radius: 1.25 }
   const parked: WorldPerson = { id: 11, vehicle: 'omega', ...at(3.7, 12.8), beam: 1.2, long: 2.25, heading: Math.atan2(a.x, a.z) }
   const people = [{ id: 17, ...at(0, 11.3) }]
   const dt = seed === 5 ? .1 : 1 / 30

@@ -192,8 +192,8 @@ export function hearthWelcome(site: YetiGathering, family: Resident[], size: num
     let guest: WorldPerson | undefined, best = Infinity
     for (const car of vehicles) {
       // Only worldVehicles carries the vehicle kind. Match a human id
-      // and the short footprint of boots (the board is longer, a Zorb wider).
-      if (car.vehicle !== 'rey' || (car.long ?? 0) > .6 || (car.radius ?? 0) > .9 ||
+      // and the short footprint of boots (board pads extend the hull, a Zorb has no box).
+      if (car.vehicle !== 'rey' || car.long === 0 || (car.long ?? 0) > .6 ||
         !people.some(p => p.id === car.id) || visitor !== undefined && car.id !== visitor) continue
       const x = delta(h.x, car.x), z = delta(h.z, car.z), d = hypot(x,z)
       if (!(d <= (visitor === undefined ? 15 : 18)) || !Number.isFinite(car.y) ||
