@@ -511,16 +511,27 @@ export const CAUSTIC_MAP_GRID = 288
 /** Metres the grid reaches past the tile on every side, so rays bent in from a neighbouring copy are drawn too. */
 const MARGIN = 1.25
 /** The smallest size of the map a pixel may read: 24 texels a tile, where a copy still fills whole texels. */
-const MOST_LEVEL = 5
+export const CAUSTIC_MAP_MAX_MIP_LEVEL = 5
+/** Total mip levels allocated and generated for the caustic map (levels 0..CAUSTIC_MAP_MAX_MIP_LEVEL). */
+export const CAUSTIC_MAP_MIP_LEVELS = CAUSTIC_MAP_MAX_MIP_LEVEL + 1
+const MOST_LEVEL = CAUSTIC_MAP_MAX_MIP_LEVEL
 
 let target: T.RenderTarget | null = null
 function mapTarget(): T.RenderTarget {
   if (target) return target
-  target = new T.RenderTarget(CAUSTIC_MAP_TEXELS * 2, CAUSTIC_MAP_TEXELS, {
+  const width = CAUSTIC_MAP_TEXELS * 2, height = CAUSTIC_MAP_TEXELS
+  target = new T.RenderTarget(width, height, {
     type: T.HalfFloatType, format: T.RGBAFormat, minFilter: T.NearestFilter, magFilter: T.NearestFilter,
     depthBuffer: false, generateMipmaps: true, colorSpace: T.NoColorSpace,
   })
   target.texture.name = 'Caustic map'
+  // Cap texture mip allocation and WebGPU mipgen passes to 0..MOST_LEVEL (6 levels -> 5 mipgen
+  // passes instead of 10). Three.js Textures.getMipLevels() uses texture.mipmaps.length and
+  // WebGPUTexturePassUtils._mipmapCreateBundles() loops 1 .. mipLevelCount - 1 (#954).
+  target.texture.mipmaps = Array.from({ length: CAUSTIC_MAP_MIP_LEVELS }, (_, lod) => ({
+    width: Math.max(1, width >> lod),
+    height: Math.max(1, height >> lod),
+  })) as T.RenderTarget['texture']['mipmaps']
   return target
 }
 
@@ -654,6 +665,9 @@ export class CausticMap {
     material.depthTest = false
     material.depthWrite = false
     material.side = T.DoubleSide
+    // Additive, depth-test-free rendering is order-independent; prevent Three.js from splitting
+    // transparent + DoubleSide into separate BackSide and FrontSide passes (halves submitted tris, #954).
+    material.forceSinglePass = true
     material.fog = false
     material.toneMapped = false
 
@@ -676,14 +690,18 @@ export class CausticMap {
     if (!this.mesh) this.build()
     this.seconds.value = seconds
     const saved = renderer.getRenderTarget(), clear = renderer.getClearColor(this.savedClear), alpha = renderer.getClearAlpha()
+    const savedAutoClear = renderer.autoClear, savedAutoClearColor = renderer.autoClearColor
     try {
       renderer.setClearColor(0x000000, 0)
+      renderer.autoClear = true
+      renderer.autoClearColor = true
       renderer.setRenderTarget(mapTarget())
-      renderer.clear()
       renderer.render(this.scene!, this.camera!)
       this.draws++
       onValue.value = 1
     } finally {
+      renderer.autoClear = savedAutoClear
+      renderer.autoClearColor = savedAutoClearColor
       renderer.setRenderTarget(saved)
       renderer.setClearColor(clear, alpha)
     }
