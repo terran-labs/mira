@@ -44,6 +44,7 @@ function entry() {
 it('keeps unseen wildlife out of the first second, then asks one shader at a time in distance order (#1663)', async () => {
   const e = entry()
   const [far, court, scales, veins] = e.hidden
+  e.game.backend = 'webgpu'
   const ready = vi.fn()
   let metres = 50
   const queueLateShaders: NonNullable<System['queueLateShaders']> = ask => {
@@ -51,17 +52,22 @@ it('keeps unseen wildlife out of the first second, then asks one shader at a tim
     ask([court, scales, veins], ready, () => metres, true)
   }
   e.game.systems.push({ queueLateShaders })
-  await e.run(async () => {})
+  let turns = 0
+  await e.run(async () => {
+    if (++turns === 4) {
+      e.built.get(e.ground)!()
+      await e.settle()
+    }
+  })
+  expect([...e.game.distantMeshes.keys()]).toEqual([far])
   expect([...e.built.keys()]).toEqual([e.ground])
-  e.built.get(e.ground)!()
-  await e.settle()
   e.game.lateList.play()
   e.game.nextDistantMesh(0)
   metres = 0 // A changing lens must not open a second lane or interrupt the reveal.
   e.game.nextDistantMesh(999)
   e.game.lateList.pump()
   expect([...e.built.keys()]).toEqual([e.ground])
-  e.game.nextDistantMesh(1)
+  expect(e.game.nextDistantMesh(1)).toBeUndefined()
   e.game.lateList.pump()
   const order = [e.ground]
   for (const mesh of [court, scales, veins]) {
@@ -72,7 +78,7 @@ it('keeps unseen wildlife out of the first second, then asks one shader at a tim
     await e.settle()
   }
   expect(ready).toHaveBeenCalledTimes(1)
-  expect([...e.built.keys()]).toEqual([...order, far])
+  expect(e.game.nextDistantMesh(16)).toBe(far)
   await finish(e)
 })
 

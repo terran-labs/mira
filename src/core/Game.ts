@@ -1328,7 +1328,11 @@ export class Game {
       }
       return this.warmHiddenMeshes(meshes, ready)
     })
-    for (const mesh of [...this.distantMeshes.keys()]) {
+    // Discovery can end on any turn. Give the closest graphs to the list
+    // first, or a distant shader already on it can hold up a nearer one.
+    const pending = [...this.distantMeshes.keys()].map(mesh => ({ mesh, metres: this.reaches.get(mesh)?.() ?? Infinity }))
+    pending.sort((a, b) => a.metres - b.metres)
+    for (const { mesh } of pending) {
       if (!this.distantMeshes.has(mesh)) continue // Asked for with one before it: no turn is spent on it.
       if (!batch.answered) await turn()
       if (batch.answered) return
