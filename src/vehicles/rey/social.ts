@@ -644,14 +644,14 @@ export class ReySocial {
             const nz = rz + moveZ * lookAhead - this.hearthPos.z
             const nd = Math.hypot(nx, nz)
             if (nd < HEARTH_RING_INNER + 0.15 && nd > 1e-4) {
-              const cross = (rx - this.hearthPos.x) * (sz - this.hearthPos.z) - (rz - this.hearthPos.z) * (sx - this.hearthPos.x)
-              const side = cross >= 0 ? 1 : -1
+              const tDotMove = -nz * moveX + nx * moveZ
+              const side = tDotMove >= 0 ? 1 : -1
               moveX = (-nz / nd) * side * 0.78 + (nx / nd) * 0.62
               moveZ = (nx / nd) * side * 0.78 + (nz / nd) * 0.62
               const ml = Math.hypot(moveX, moveZ) || 1
               moveX /= ml; moveZ /= ml
             }
-            // Steer courteously around any Yeti blocking the path (compact enough to pass cleanly through a 2.7 m aisle).
+            // Steer courteously around any Yeti blocking the path, always advancing along the forward tangent (t · move >= 0).
             const avoidFade = T.MathUtils.smoothstep(seatDist, 0.25, 0.75)
             if (avoidFade > 0.01) {
               for (let i = 0; i < this.yetiCount; i++) {
@@ -663,7 +663,8 @@ export class ReySocial {
                   const toward = -(moveX * ox + moveZ * oz) / od
                   if (toward > 0.05) {
                     const push = avoidFade * T.MathUtils.smoothstep(keep + 0.15 - od, 0, 0.35)
-                    const tangSign = (moveX * oz - moveZ * ox) >= 0 ? 1 : -1
+                    const tDotMove = -oz * moveX + ox * moveZ
+                    const tangSign = tDotMove >= 0 ? 1 : -1
                     const tx = (-oz / od) * tangSign, tz = (ox / od) * tangSign
                     moveX += (ox / od) * (0.75 * push) + tx * (0.95 * push)
                     moveZ += (oz / od) * (0.75 * push) + tz * (0.95 * push)
