@@ -149,6 +149,13 @@ export function mineralSpring(c: CavernPlacement, volume: CavernVolume) {
   return mesh
 }
 
+/** Both ends of the reflection blend must reach the rock's minimum (#1555).
+ * A luminance fade let dim light pull the water below it, especially in the shallows. */
+export function springPoolLight(lit: THREE.Node<'vec3'>, minimum: THREE.Node<'vec3'>,
+  scene: THREE.Node<'vec3'>, reflection: THREE.Node<'float'>) {
+  return mix(lit.max(minimum), scene.add(minimum), reflection)
+}
+
 function createSpringMaterial(): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide })
   mat.name = 'cavern-spring'
@@ -224,12 +231,7 @@ function createSpringMaterial(): THREE.MeshStandardNodeMaterial {
     // separate until after the reflected hall and minimum light are mixed.
     const lit = (lighting.call(this, builder) as THREE.Node<'vec3'>).sub(highlights)
     const minimum = caveSurfaceMinimumAt(positionWorld).mul(fall.oneMinus()).toConst('dim')
-    // Compare luminance once so a coloured bed keeps its hue at noon.
-    const weights = vec3(0.2126, 0.7152, 0.0722)
-    const limit = minimum.dot(weights).toConst('low')
-    const enough = smoothstep(limit.mul(0.8), limit.add(1e-7), lit.dot(weights))
-    const water = mix(minimum, lit, enough)
-    return mix(water, scene.add(minimum), fresnel.mul(shore)).add(highlights)
+    return springPoolLight(lit, minimum, scene, fresnel.mul(shore)).add(highlights)
   }
   mat.roughnessNode = foam.mul(0.28).add(ripples.mul(0.035)).add(0.11).sub(tea.mul(0.04))
   const opacity = mix(fresnel.mul(0.48).add(0.33).add(spray), foam.mul(0.52), fall).mul(f.w)
