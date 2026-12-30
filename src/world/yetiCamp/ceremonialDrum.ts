@@ -38,7 +38,7 @@ function finish() {
   const thread = cos(angle.mul(84).add(seam.mul(117)))
   const holes = line(seam.abs().sub(.016), .003)
   const sewing = smoothstep(.22, .72, thread).mul(line(seam, .017).mul(.36).sub(holes.mul(.88)))
-  const fibreNoise = fastNoise3(vec3(p.mul(91), positionGeometry.y.mul(29))).toVar()
+  const fibreNoise = fastNoise3(vec3(p.mul(91), hide.select(0, positionGeometry.y.mul(29)))).toVar()
   const shade = smoothstep(.536, .61, radius).mul(-.48).add(.98).add(tension)
     .add(sewing).add(fibreNoise.mul(.18))
   // A narrow split between staves, and fibres that run lengthwise.
@@ -86,8 +86,10 @@ export function createDrum(play: DrumPlay, mobile: boolean, shapes: ReturnType<t
       // Grazing firelight catches the waxed rim on the hearth side. The
       // felt and the frost use separate coordinates in this same draw.
       const face = positionGeometry.xz.sub(vec2(DRUM.x, DRUM.z)).dot(vec2(.67, .74))
-      const rim = smoothstep(.39, .63, face).mul(float(1).sub(smoothstep(.64, .7, face)))
-      material.emissiveNode = vec3(fire).mul(rim).mul(uv().y.greaterThan(-2).select(.17, 0))
+      const facing = smoothstep(.22, .62, face)
+      const rim = uv().y.greaterThan(2).select(smoothstep(.45, .6, uv().sub(vec2(0, 4)).length()).mul(.1),
+        smoothstep(.623, .635, uv().length()).mul(float(1).sub(smoothstep(.637, .644, uv().length()))).mul(.041))
+      material.emissiveNode = vec3(fire).mul(facing).mul(rim)
       // The frost island sits below the wood UVs. Feather each disc with
       // the LOD pixel threshold so it still writes depth in the opaque pass.
       const grain = uv().add(vec2(0, 4))

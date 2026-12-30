@@ -44,9 +44,8 @@ function sweptIce(mobile: boolean, seed: number) {
     polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
   }), mobile)
   const p: N = (varying((positionGeometry as N).xz) as N).toVar()
-  // Only the standing wave disturbs the snow beyond the feet.
 
-  // The plate is the square in the middle. It moves as a sum of two waves, and frost stays where it does not.
+  // Beyond the shade of the feet, snow only changes along the still lines of a note.
   const q = p.div(2 * FROST_HALF).add(.5).mul(Math.PI).toVar()
   const wave = sin(q.x.mul(figure.x)).mul(sin(q.y.mul(figure.y))).add(figure.z.mul(sin(q.x.mul(figure.y))).mul(sin(q.y.mul(figure.x)))).toVar()
   const reach = p.length()
