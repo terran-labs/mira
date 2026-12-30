@@ -162,7 +162,7 @@ export function* riverOtterSteps(ctx: Coat, root: THREE.Group, scale = 1):
       fur.loft([[x, y, .032 * s, .00093], [x + .003, y + .003, .049 * s, .0008],
         [x - .004 * w, y + .0025 * w, .071 * s, .00061],
         [x - .011 * w, y - .023 + .009 * w, (.091 + .006 * w) * s, .00014]], honey,
-        { rings: fur.mobile ? 9 : 5, steps: 3, thin: true })
+        { rings: fur.mobile ? 9 : 5, steps: 3, thin: 'whisker' })
     }
   }
   wet.oval([snout - .009, .05, 0], [.015, .0105, .024], otterNose, -.18, 14)

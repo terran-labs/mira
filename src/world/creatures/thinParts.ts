@@ -32,7 +32,7 @@ export function thinParts(skin: MeshStandardNodeMaterial, part: 'stroke' | { pad
     paint.assign(ink)
     If(ink.r.lessThan(0), () => {
       // normalLocal includes the size of the animal after skinning. The cross
-      // sections are triangular for bristles, at least six sided for legs.
+      // sections are triangular for bristles, at least four sided for legs.
       const scale = max(normalLocal.length(), .0001)
       const depth = modelViewMatrix.mul(vec4(positionLocal, 1)).z.negate()
       const focal = cameraProjectionMatrix.mul(vec4(0, 1, 0, 0)).y
@@ -41,7 +41,8 @@ export function thinParts(skin: MeshStandardNodeMaterial, part: 'stroke' | { pad
       const radius = code.floor().mul(.0001).mul(scale)
       // A diagonal needs at least sqrt(2) pixels across to connect edge to
       // edge. A hexagon presents as little as sqrt(3) radii, a triangle 1.5.
-      const width = max(radius, pixel.mul(part === 'stroke' ? 1 : 1.15))
+      const floor = part === 'stroke' ? pixel : pixel.mul(1.15).min(part.padWidth.mul(scale).mul(.1))
+      const width = max(radius, floor)
       const coverage = radius.div(width)
       const colour = vec3(code.fract().mul(4), ink.g.abs(), ink.b)
       if (part === 'stroke') {
