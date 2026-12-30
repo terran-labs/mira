@@ -347,7 +347,9 @@ async function graphFirst(mode) {
   const gpu = Promise.withResolvers()
   const twin = { object: { parent: scene, visible: false }, pipeline: {}, material: {} }
   const first = { object: { parent: scene, visible: false }, pipeline: twin.pipeline, material: {} }
+  const data = {}
   const backend = {
+    get: pipeline => pipeline === first.pipeline ? data : undefined,
     device: {}, draw() { info.render.drawCalls++ }, createNodeBuilder() { return { build() {} } },
     createRenderPipeline(ro, requests) {
       if (mode === 'sync') page.__shaderProbe.native('createRenderPipeline')
@@ -388,6 +390,7 @@ async function graphFirst(mode) {
   if (mode !== 'missing') backend.createRenderPipeline(first, [])
   frame()
   if (mode === 'draw pending') backend.draw(twin, info)
+  if (mode === 'marked') data.error = true
   if (mode === 'reject') gpu.reject(new Error('refused'))
   else gpu.resolve()
   await gpu.promise.catch(() => {})
@@ -420,7 +423,11 @@ test('a later synchronous request cannot validate a graph', async () => {
 })
 
 test('a refused later request fails its graph', async () => {
-  assert.equal((await graphFirst('reject')).builds[0].problem, 'compile rejected')
+  for (const mode of ['reject', 'marked']) {
+    const [graph, request] = (await graphFirst(mode)).builds
+    assert.equal(graph.problem, 'compile rejected', mode)
+    assert.equal(request.problem, 'compile rejected', mode)
+  }
 })
 
 test('drawing the graph owner or a shared wearer before completion fails the graph', async () => {

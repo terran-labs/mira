@@ -88,6 +88,8 @@ export function installShaderProbe(w = window) {
     }
     const finish = () => {
       inspect(batch)
+      // Three can resolve the request after marking the pipeline as refused.
+      if (batch.graphs && w.mira.game.renderer.backend.get?.(batch.pipeline)?.error) batch.problem ||= 'compile rejected'
       batch.finish = stamp()
       pending.delete(batch)
       for (const graph of batch.graphs ?? []) {
