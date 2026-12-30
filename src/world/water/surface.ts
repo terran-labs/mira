@@ -2070,7 +2070,10 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
     If(faceDirection.greaterThan(0).and(sunDir.y.greaterThan(0.001)), () => {
       const glitterSoft = float(1).sub(glitter).mul(0.035)
       const foamVar = foam.mul(foam).mul(0.12)
-      const extraFloor = float(LEAN_SOLAR_VARIANCE).add(glitterSoft).add(foamVar).toConst()
+      // A pitching sheet scatters the sun across many more directions
+      // than a level pool. Spread the reflection and soften its peak.
+      const tumble = smoothstep(0.03, 0.32, current)
+      const extraFloor = float(LEAN_SOLAR_VARIANCE).add(glitterSoft).add(foamVar).add(tumble.mul(0.03)).toConst()
       const finalCov = waveCov.add(vec3(extraFloor, extraFloor, 0)).toVar()
       if (glacialGravel) {
         If(glacialGravel.greaterThan(0.5), () => {
@@ -2091,7 +2094,7 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
       out.assign(leanSunSpecular({
         viewDir: toEye, sunDir, slope: glintSlope, cov: finalCov,
         sunCol: sunLightCol, mask, sunMax: sunPathParams.z, invSunMax: sunPathParams.w,
-      }).mul(caveSkyAccess(positionWorld)))
+      }).mul(caveSkyAccess(positionWorld)).mul(mix(1, 0.045, tumble)))
     })
     return out
   })()
