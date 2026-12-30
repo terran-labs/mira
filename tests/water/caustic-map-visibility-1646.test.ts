@@ -293,19 +293,33 @@ describe('#1646 Underwater integration, fast turn, diagnostic switches, and zero
       expect(underwater.causticMapDraws).toBe(drawsAfterWarmup)
       expect(underwater.causticMapActive).toBe(false)
 
-      // 3. Fast camera turn from sky (+65 deg pitch) down toward open sea (0 deg pitch) at 6 deg/frame:
-      // Must activate BEFORE pitch reaches +30 deg (where the horizon first touches the bottom of a 60 deg VFOV).
+      // 3. Fast camera turn from sky (+65 deg pitch) down toward open sea (+Z, sea to horizon) at 5 deg/frame:
+      // Sea at y = 0 within 160 m first enters the visible 60 deg VFOV at pitch ~+26.4 deg;
+      // generous base + turn-rate padding must pre-arm well before +30 deg.
       camera.position.set(0, 10, 60)
+      camera.rotation.order = 'YXZ'
       let firstActivePitchDeg = -999
       for (let pitchDeg = 65; pitchDeg >= 0; pitchDeg -= 5) {
-        camera.rotation.set(THREE.MathUtils.degToRad(pitchDeg), 0, 0)
+        camera.rotation.set(THREE.MathUtils.degToRad(pitchDeg), Math.PI, 0)
         camera.updateMatrixWorld()
         underwater.update(1 / 60)
         if (underwater.causticMapActive && firstActivePitchDeg === -999) firstActivePitchDeg = pitchDeg
       }
-      expect(firstActivePitchDeg).toBeGreaterThan(30)
+      expect(firstActivePitchDeg).toBeGreaterThan(35)
       expect(underwater.causticMapActive).toBe(true)
       expect(underwater.causticMapDraws).toBeGreaterThan(drawsAfterWarmup)
+
+      // 3b. Fast camera turn toward nearby shoreline (-Z, sea ends 40 m ahead at z = 20, elevation -14 deg):
+      // Shore first enters the visible 60 deg VFOV at pitch +16 deg; must pre-arm at >= +25 deg.
+      let firstShoreActivePitchDeg = -999
+      for (let pitchDeg = 65; pitchDeg >= 0; pitchDeg -= 5) {
+        camera.rotation.set(THREE.MathUtils.degToRad(pitchDeg), 0, 0)
+        camera.updateMatrixWorld()
+        underwater.update(1 / 60)
+        if (underwater.causticMapActive && firstShoreActivePitchDeg === -999) firstShoreActivePitchDeg = pitchDeg
+      }
+      expect(firstShoreActivePitchDeg).toBeGreaterThanOrEqual(25)
+      camera.rotation.order = 'XYZ'
 
       // 4. Underwater looking straight up at the sky: always draws!
       const drawsBeforeDive = underwater.causticMapDraws
