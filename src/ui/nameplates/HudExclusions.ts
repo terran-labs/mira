@@ -9,15 +9,15 @@ import type { Exclusion } from './layout'
 const SELECTORS = '.world-inspector .rail-command,.world-inspector .wi-cards > *,.world-inspector .rail-foot,.shell-minimap,.gear-selector .gs-drum,.gear-selector .gs-detail > *,.gear-selector .gs-meter > *,.gear-actions,.hud-accessories .acc-row,.hud-chat .acc-row,.touch-actions,.touch-stick,.match-hud,.match-announcement,.race-hud,.performance-recommendation,.inspector-toggle,.spawn-help,.focus-hud .fh-read'
 const EXTRA_SELECTORS = '.touch-actions,.touch-stick,.daydream-pill'
 const MATCH_SELECTORS = `${SELECTORS},${EXTRA_SELECTORS}`
-/** Dynamic-width HUD blocks where pure text-node updates can resize a box; excludes 60 Hz tabular readouts (.focus-hud, FPS). */
-const DYNAMIC_TEXT = '.gear-selector .gs-detail,.match-hud,.match-announcement,.race-hud,.hud-chat,.performance-recommendation,.spawn-help,.daydream-pill,.world-inspector .wi-cards'
+/** Dynamic-width HUD blocks where pure text-node updates can resize a box; excludes 60 Hz tabular readouts (.focus-hud, FPS) and fixed-width rail pills. */
+const DYNAMIC_TEXT = '.gear-selector .gs-detail,.match-hud,.match-announcement,.race-hud,.hud-chat,.performance-recommendation,.spawn-help,.daydream-pill'
 /** Passive text (speed, height): a label may cover these when a step up does not clear them.
  *  Everything else is hard, including the gear drum, the gear's explanation and its key lines
  *  (a label over them made them unreadable: the owner, 18 November 2026), the left column's
  *  rows and the world name and heading line (.fh-top), a title. */
 const SOFT = '.focus-hud .fh-read:not(.fh-top)'
 /** How often the HUD is re-measured even when nothing announced a change (style-only edits). */
-const BACKSTOP_MS = 500
+const BACKSTOP_MS = 1000
 const CHECK_VIS_OPTS = { opacityProperty: true, visibilityProperty: true } as const
 const EMPTY_BOXES: Exclusion[] = []
 
