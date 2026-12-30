@@ -49,9 +49,11 @@ it('uses the jump to catch with both palms and plants on the deck without writin
 })
 
 it('takes a running jump onto a thin deck and stays there when the controls go neutral', () => {
-  const { rey, solid, input, tick, jump } = scene(4.9)
+  const { rey, solid, input, tick, jump } = scene(12)
   solid(4, .12)
   input.y = 1
+  for (let i = 0; i < 50 && rey.body.translation().z > 4.8; i++) tick()
+  expect(rey.body.linvel().z).toBeLessThan(-8)
   jump()
   for (let i = 0; i < 50 && !rey.climbing; i++) tick()
   expect(rey.climbing).toBe(true)
