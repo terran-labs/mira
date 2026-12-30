@@ -110,7 +110,7 @@ import { onZorbPulse, warmZorbShields } from './vehicles/zorb'
 import type { Vehicle } from './vehicles/Vehicle'
 import { createEnvironment } from './world/Environment'
 import { PostChain } from './fx/post/PostChain'
-import { type createTerrain, terrainSteps } from './world'
+import { beginWorldAtStart, type createTerrain, terrainSteps } from './world'
 import { FirstWorld } from './world/terrain/firstWorld'
 import { EntryWorld } from './core/entryWorld'
 import { FirstVisit } from './core/firstVisit'
@@ -127,6 +127,7 @@ import { worldArch } from './world/arch/params'
 import { UnseenCars } from './world/arch/unseenCars'
 import { nearestImage } from '../shared/wrap'
 import * as planets from './world/planets'
+import { holdTerrainPbrPacks } from './world/terrain/pbrTerrainPacks'
 import { WaterEffects } from './world/water/WaterEffects'
 import { ThermalPlumes } from './world/weather/ThermalPlumes'
 import { WeatherSystem, applyWeatherQuery, setWeatherClock } from './world/weather'
@@ -295,7 +296,7 @@ async function main(): Promise<void> {
   // A reload into a saved world, ?autoplay=1, or a direct ?planet=<id>&seed=<n> link (without ?room=, #1589)
   // enters straight into that exact world without stopping at the generic planet lobby.
   const straightIn = Boolean(saved || recoveredRoom || query.has('autoplay') || isDirectSeededPlanetLink(query))
-  const firstWorld = new FirstWorld(straightIn && !localView && !query.has('forge'))
+  const firstWorld = new FirstWorld(straightIn && !localView && !query.has('forge'), beginWorldAtStart)
   if (firstWorld.standstill) bootLoading?.keep(firstWorld.standstill)
   // Keep the original entry/resume URL until all startup consumers have read it.
   // Record an invite/room-link arrival before LobbyAddress cleans ?room=lobby from the bar (#252).
@@ -368,6 +369,11 @@ async function main(): Promise<void> {
     else if (!pause.paused && !document.hidden) game.resume(true)
   }
   const forgeVisit = query.has('forge') && shell.openForgeLink(lobbyAddress)
+  // Direct links also know their ground at startup. Only lobby visits wait for a choice (#926).
+  const entersAtOnce = !forgeVisit && !localView && straightIn
+  if (!entersAtOnce) holdTerrainPbrPacks()
+  // A world drawn at random is only a proposal, which the room may replace: its files wait for the engine.
+  if (entersAtOnce && source !== 'fresh') beginWorldAtStart()
   shell.onNewWorldForMe = createNewWorldForMe({ roomURL: room => universes.roomURL(room), navigate: navigateToUniverse, claim: createPublicWorld })
   if (lobbyTwinsEnabled()) {
     shell.onPrivateTwin = (recipe, world) => navigateToUniverse(privateTwinURL(recipe, world, room => universes.roomURL(room)))

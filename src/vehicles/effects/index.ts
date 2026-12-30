@@ -453,7 +453,7 @@ class EffectWorld implements System {
   /** The edge of the sea's ice by a lamp: its light ends there, and never lies on the open water (#1233). */
   private readonly poolIce=(x:number,y:number,z:number,reach:number):LampIce|null=>this.terrain?.lampIce?.(x,y,z,reach)??null
   /** The colour a pool's light takes: the ground's own (groundTone.ts), or a dim grey on water. */
-  private readonly poolTint=(x:number,z:number,out:{r:number;g:number;b:number},beneath=false,inCave=false,onIce=false)=>{
+  private readonly poolTint=(x:number,z:number,out:{r:number;g:number;b:number},beneath=false,inCave=false,onIce=false,bankRock=0)=>{
     const t=this.terrain! as Terrain & {liquidKindAt?(x:number,z:number):string|null}
     // A cave's floor is dry rock, whatever the hill over it is (#724, #1227).
     // Its light ends on the ice before it gets to a place past the edge, so it has the ice's colour.
@@ -461,7 +461,14 @@ class EffectWorld implements System {
     const wet=!beneath&&(!t.liquidKindAt||t.liquidKindAt(x,z))&&(t.liquidHeightAt?.(x,z)??-Infinity)>t.heightAt(x,z)
     const slab=wet&&(t.floeTopAt?.(x,z)??-Infinity)>-Infinity
     if(wet&&!slab){out.r=out.g=out.b=.12;return}
-    const c=groundColour(t.lookIndex?.()??0,(slab?'ice':t.surfaceAt?.(x,z)??'dust') as SurfaceKind);out.r=c[0];out.g=c[1];out.b=c[2]
+    const kind=slab?'ice':t.surfaceAt?.(x,z)??'dust'
+    const look=t.lookIndex?.()??0, c=groundColour(look,kind as SurfaceKind)
+    out.r=c[0];out.g=c[1];out.b=c[2]
+    // The meadow can still have grass grip where the cut exposes stone.
+    if(bankRock>0&&kind==='grass'){
+      const stone=groundColour(look,'rock')
+      out.r+=(stone[0]-out.r)*bankRock;out.g+=(stone[1]-out.g)*bankRock;out.b+=(stone[2]-out.b)*bankRock
+    }
   }
   private readonly coneHaze:ConeHaze
   private readonly coneHazeState={density:0,height:40,sea:0}

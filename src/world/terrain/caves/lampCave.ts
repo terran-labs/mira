@@ -18,6 +18,9 @@ import type { TerrainData } from '../generate'
 import { FLOOR_LIFT, centreline, floorAt, planDistance, rockField, toLocal, toWorld, type CavernPlacement, type RockSample } from './cavernShape'
 import { realHoleState, surfaceField, terrainSurfaceAt } from './realHoles'
 import { ICE_EDGE_FAR } from '../lampIce'
+import { LOOK_ALPINE, alpineRevision } from '../settings'
+import { SIERRA_ROCK } from '../rockCover'
+import { smoothstep } from '../noise'
 
 /** The cave a lamp is in or shines into, for one lamp until the next `find`. */
 export interface LampCave {
@@ -60,6 +63,10 @@ export interface LampCave {
   /** Open ground before the mouth nearest the lamp: the floor of the mouth's rock is drawn with that ground, its walls with rock. */
   readonly frontX: number
   readonly frontZ: number
+  /** Exposed stone on the sloping bank, which can still drive like grass. */
+  readonly bankRock: number
+  /** How far the lamp has crossed under the hill at the nearer mouth, from zero to one. */
+  readonly underHill: number
   /** The one ground a beam along the lamp's axis meets at a place: the floor, or `hill` where the light is still outside. */
   readonly beamGround: (x: number, z: number, hill: number) => number
 }
@@ -96,6 +103,8 @@ export class LampCaves implements LampCave {
   mouthRockZ = 0
   frontX = 0
   frontZ = 0
+  bankRock = 0
+  underHill = 0
   private cave: CavernPlacement | null = null
   /** Added to a world position near the lamp to put it in the cavern's own copy of the wrapping world. */
   private shiftX = 0
@@ -182,6 +191,7 @@ export class LampCaves implements LampCave {
     const nearExit = c.through && c.exitPortal !== undefined && Math.abs(s - c.exitPortal) < Math.abs(s - c.portal)
     const refS = nearExit ? c.exitPortal! : c.portal
     const inward = nearExit ? -1 : 1
+    this.underHill = smoothstep(0, this.world.data.cell, (s - refS) * inward)
     const front = nearExit ? c.length + FRONT : -FRONT
     toWorld(c, front, centreline(c, front), lipPt)
     this.frontX = lipPt.x - shiftX; this.frontZ = lipPt.z - shiftZ
@@ -198,6 +208,9 @@ export class LampCaves implements LampCave {
       }
     }
     const soft = slope * MOUTH_SOFT_HORIZ
+    const settings = this.world.data.settings
+    this.bankRock = settings.look === LOOK_ALPINE && alpineRevision(settings) >= 1
+      ? smoothstep(SIERRA_ROCK.slopeLo, SIERRA_ROCK.slopeHi, 1 - 1 / Math.hypot(1, slope)) : 0
     this.mouthSoft = soft < MOUTH_SOFT_MIN ? MOUTH_SOFT_MIN : soft > MOUTH_SOFT_MAX ? MOUTH_SOFT_MAX : soft
   }
 

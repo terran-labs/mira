@@ -648,7 +648,7 @@ export class ClipmapField {
     // values describe the pit, not the hill drawn over it) plus their own occlusion for that case. The rings carry a zero frame, so both
     // have one vertex layout and one pipeline. An inset vertex keeps its own position: no morph,
     // no clamp, no atlas height. Its world x and z read the atlas exactly as a ring vertex's do.
-    // 1: a cave inset; 2: a far RTIN chunk (rtin/), which also sinks under the near rings.
+    // 1: a cave's piece of its hill; 2: a far RTIN chunk (rtin/), which also sinks under the near rings; 3: a cave's lip.
     const inset = uniform(0).onObjectUpdate(({ object }) => Number(object?.userData.clipmapInset ?? 0))
     const insetFrame = attribute('insetFrame', 'vec4')
     const isInset = inset.greaterThan(0.5)
@@ -829,9 +829,19 @@ export class ClipmapField {
       this.microInGraph = true
       return smoothNormal.sub(vec3(micro.y, 0, micro.z).mul(smoothNormal.y)).normalize()
     })().toVar()
+    // A land cave's lip leaves the hill along the outline of its own cells. It starts with the very slope the hill is drawn
+    // with and turns to its own within a metre under it: with its own from the edge on, each of those cells showed as the
+    // tooth of a saw (#1364). The depth counts across the slope: straight down, a corner on the outline of a steep hill lay
+    // half a metre deep already, and the lip began part turned along a dead straight edge.
+    const insetNormal = (): GroundNode => {
+      const own = insetFrame.xyz.normalize()
+      // Its floor goes under the hill level: with the slope overhead it took the shade of a cliff before the sill.
+      const turned = smoothstep(0.2, 1.2, elevation.sub(positionGeometry.y).mul(shaded.y)).max(smoothstep(0.75, 0.95, own.y))
+      return select(insetFrame.w.lessThan(0), mix(shaded, own, turned).normalize(), own)
+    }
     const normal = Fn(() => {
       const n = shaded.toVar()
-      If(isInset, () => { n.assign(insetFrame.xyz.normalize()) })
+      If(isInset, () => { n.assign(insetNormal()) })
       If(limbEaseUniform.x.greaterThan(0).and(raw.greaterThan(0)).and(isInset.not()), () => {
         const t = clampedWorld.sub(this.eye).length().mul(curveInverseRadius)
         const w = smoothstep(limbEaseUniform.y, limbEaseUniform.z, t).mul(limbEaseUniform.x)
@@ -854,12 +864,17 @@ export class ClipmapField {
         const cav = interpolateTri(unpackCavity(corner), unpackCavity(b), unpackCavity(c))
         out.xyz.assign(cav)
       })
-      // insetFrame.w = share + 2 * round(ao * 255): where the inset stands over a carved pit its own
-      // pre-carve occlusion stands in for the atlas's, which describes the pit.
+      // insetFrame.w = share + 2 * round(ao * 255) + 512 * round(volcanic * 15) + 8192 * round(turned * 7): where the inset stands over a carved pit its own
+      // pre-carve occlusion stands in for the atlas's, which describes the pit. Below zero the atlas
+      // holds the hill itself, over a land cave: there only the light is the inset's own, and its ash,
+      // cavity and road stay the hill's (#1383).
       If(isInset, () => {
-        const code = insetFrame.w.mul(0.5).floor()
-        const share = insetFrame.w.sub(code.mul(2)).clamp(0, 1)
-        out.assign(mix(vec4(0, code.mul(1 / 255), 0, ROAD_DIST_CAP), out, share))
+        const w = insetFrame.w.abs()
+        const code = w.mul(0.5).floor()
+        const share = w.sub(code.mul(2)).clamp(0, 1)
+        const hot = code.mul(1 / 256).floor()
+        const own = code.sub(hot.mul(256)).mul(1 / 255)
+        out.assign(mix(select(insetFrame.w.lessThan(0), vec4(out.x, own, out.zw), vec4(hot.mod(16).mul(1 / 15), own, 0, ROAD_DIST_CAP)), out, share))
       })
       return out
     })().toVarying('vClipAttrs')
@@ -874,7 +889,7 @@ export class ClipmapField {
     // rings without Z-fighting while limiting any boundary-straddling drop to sub-pixel height.
     const farSink = Fn(() => {
       const out = float(0).toVar()
-      If(inset.greaterThan(1.5).and(this.farOn.greaterThan(0.5)), () => {
+      If(inset.greaterThan(1.5).and(inset.lessThan(2.5)).and(this.farOn.greaterThan(0.5)), () => {
         const insideX = initial.x.sub(this.farBox.x).min(this.farBox.z.sub(initial.x))
         const insideZ = initial.y.sub(this.farBox.y).min(this.farBox.w.sub(initial.y))
         const inside = insideX.min(insideZ).toVar()
@@ -889,6 +904,23 @@ export class ClipmapField {
       })
       return out
     })()
+    /**
+     * What a surface over a cave's mouth still is of its hill, as one varying: the atlas's share, how open to the sky, how
+     * much steeper it stands, and how far it lies under the hill. All other land carries (1, 1, 0, 0). A land cave's lip has no
+     * share and carries below zero how far it has turned into the cave's own stone, -1 where that stone begins.
+     */
+    const lip = Fn(() => {
+      const out = vec4(1, 1, 0, 0).toVar()
+      If(isInset, () => {
+        const share = insetFrame.w.sub(insetFrame.w.mul(0.5).floor().mul(2)).clamp(0, 1).toVar()
+        const under = elevation.sub(positionGeometry.y).max(0).toVar()
+        const steeper = shaded.y.sub(insetNormal().y).max(0).toVar()
+        // The cave's piece of hill too: its cut edge turns in behind the lip, and what shows of it holds the hill's snow.
+        out.assign(select(insetFrame.w.lessThan(0), vec4(share.sub(1), float(1).sub(smoothstep(0.2, 1, under.mul(shaded.y))), steeper, under),
+          vec4(share, float(1).sub(insetFrame.w.mul(1 / 8192).floor().mul(1 / 7)), inset.lessThan(1.5).select(steeper.mul(share), float(0)), under)))
+      })
+      return out
+    })().toVarying('vClipNative')
     return {
       position: select(isInset, positionGeometry.sub(vec3(0, farSink, 0)), vec3(local.x, fetchAnchor.add(raw), local.y)),
       volcanic: clipAttrs.x,
@@ -929,11 +961,19 @@ export class ClipmapField {
           unpackNormal(unpackBits(texture(this.atlas, ij.add(vec2(x, z)).add(0.5).mul(this.invPeriod)).level(float(0)).toVar()))
         return float(1).sub(mix(mix(up(0, 0), up(1, 0), f.x), mix(up(0, 1), up(1, 1), f.x), f.y).normalize().y)
       },
-      /** How far the atlas describes the surface being drawn: 1, but 0 on a cave's hill surface over the pit carved under it. */
-      native: Fn(() => {
-        const share = insetFrame.w.sub(insetFrame.w.mul(0.5).floor().mul(2)).clamp(0, 1)
-        return select(isInset, share, float(1))
-      })().toVarying('vClipNative'),
+      /**
+       * How far the atlas describes the surface being drawn: 1, but 0 on a cave's hill surface over the pit carved under it,
+       * and on a land cave's lip, which turns down into its mouth with a slope of its own (#1383).
+       */
+      native: lip.x.max(0),
+      /** How far a land cave's lip has turned into the cave's own stone: 0 on all other land, 1 where that stone begins. */
+      stone: lip.x.negate().max(0),
+      /** How much of its hill a cave's lip still is: 1 on all other land, near and far, and 0 where the lip has turned into the mouth. */
+      open: lip.y,
+      /** On a land cave's lip and the cut edge of its hill: how much steeper they stand than the hill, one minus the normal's y. */
+      steeper: lip.z,
+      /** How far a cave's surface lies under its uncut hill, metres. */
+      under: lip.w,
       hasMicro: () => this.hasMicro(),
       onMicroEnable: (listener: () => void) => this.onMicroEnable(listener),
     }

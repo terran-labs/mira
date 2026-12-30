@@ -430,6 +430,7 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Sun-driven microfacet snow crystal glints (#1473, terrain/sastrugi.ts): Desktop High+ and
   // Mobile Cinematic/Ultra (MOBILE_PRESET_OVERRIDES keeps lean mobile shaders compile-untouched).
   'terrain.snowSunGlints': [0, 0, 0, D, D, D],
+  'terrain.seaIceGlint': [1, 1, 1, 1, 1, 1],
   // Dust devils on Mars (src/world/weather/dustDevils.ts, issue 486): at most this many, one
   // instanced draw for all of them. None at Minimal and Low.
   'weather.dustDevilCount': [0, 0, 2, 3, D, D],
@@ -526,6 +527,8 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'terrain.bedBreakup': [0, 0, 0, 0, D, D],
   // Keep Mobile Minimal..High lean terrain shaders compile-untouched (#1473).
   'terrain.snowSunGlints': [0, 0, 0, 0, D, D],
+  // The tilted highlight costs 0.41 ms per frame on the Pixel (#1509).
+  'terrain.seaIceGlint': [0, 0, 0, 0, 0, 0],
   'sky.atmoRaySteps': [4, 4, 4, 6, 8, 10],
   'sky.viewLut': [1, 1, 1, 1, 0, 0],
   'sky.ionoLayers': [0, 0, 3, 4, 6, 8],

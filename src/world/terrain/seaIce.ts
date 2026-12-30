@@ -9,9 +9,9 @@
  * Inland Alpine ice uses the same material with its own clipped surfaces.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, Loop, abs, attribute, cameraPosition, color, dot, float, floor, glslFn, int, min, mix, output, positionLocal, positionWorld, select, smoothstep, uint, uniform, uniformArray, vec2, vec3, vec4, wgslFn } from 'three/tsl'
+import { Fn, If, Loop, abs, attribute, cameraPosition, color, dot, float, floor, glslFn, int, min, mix, normalViewGeometry, output, positionLocal, positionViewDirection, positionWorld, select, smoothstep, uint, uniform, uniformArray, vec2, vec3, vec4, wgslFn } from 'three/tsl'
 import { compact, enableF16, fastNoise3, useShaderF16, simplex3F32Wgsl } from '../../core/shaderF16'
-import { params, surfaceSeaIceFriction } from '../../../shared/params'
+import { params, seaIceGlint, surfaceSeaIceFriction } from '../../../shared/params'
 import { longFrames } from '../../core/longFrames'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, markTerrainFloor } from '../../core/physics'
 import { markGround } from '../../core/restoredOverlap'
@@ -26,7 +26,8 @@ import { ICE_SHARE, SNOW_TINT, useSubsurfaceLighting } from './surfaceLook'
 import { SHORE_REACH, SHORE_ROUGHNESS, SHORE_SNOW } from './iceShore'
 import { ZONE_WIND } from './elevationZones'
 import { LEAD_LIP, SUNK_SIZE, sunkIceDepth } from './sunkIce'
-import { resolvedQualityProfile } from '../../core/quality'
+import { levelNumber, presetCell, qualityLevel, resolvedQualityProfile } from '../../core/quality'
+import { flashSwitches } from '../../core/flashSwitches'
 import { shadeAt } from './seamShift'
 
 /** Default collider friction of a body on the frozen sea: the heightfield's is 1. */
@@ -947,7 +948,8 @@ export function createSeaIceMaterial(options: { clipmap?: boolean; leads?: boole
   // the other's flag and place its points wrongly. They were kept apart only by the rings' geometry
   // lacking `groundHeight`. The key says it outright. It names the build, not the shader: the two
   // still write the same text and share one pipeline, so the flag in the key compiles nothing more.
-  const key = (cut ? 'sea-ice' : 'sea-ice-whole') + (options.clipmap ? ':rings' : '')
+  const glint = presetCell(seaIceGlint.def.id, levelNumber(qualityLevel.value)) === 1 && !flashSwitches.seaIceGlint0
+  const key = (cut ? 'sea-ice' : 'sea-ice-whole') + (options.clipmap ? ':rings' : '') + (glint ? ':glint' : '')
   material.customProgramCacheKey = () => key
   // Uniform-branch clipmap vs plain mesh geometry so the sea-ice horizon apron and clipmap rings
   // share one vertex/fragment program and WebGPU pipeline instead of compiling two ~39 KB copies.
@@ -1111,11 +1113,18 @@ export function createSeaIceMaterial(options: { clipmap?: boolean; leads?: boole
   // there, with the shelf and the wall as meshes of their own (createLeadEdgeMaterial). On the ice:
   // a thin dark wet line at the edge and a few metres of brash and snow along the lip, broken up by
   // the ice's own grain.
+  // The sheet is level, so the low sun stood on wind-scoured ice as one burnt white egg (#1509).
+  // Its own grain leans the surface a little to and from the eye, for the lights' highlights alone.
+  // Leaning the shading and the sky's mirror image too made the ice read as rippled water.
+  // Of 4, 8, 12 and 16, only 16 burnt less than level ice in all twelve low sun views, driving included.
+  // Keep the original node weight on level ice so its whole lighting graph stays unchanged.
+  const facet = glint ? () => normalViewGeometry.add(positionViewDirection.mul(grain.mul(16))).normalize() : undefined
+  const weight = glint ? ICE_SHARE : float(ICE_SHARE)
   if (!cut) {
     // Whole ice (a floe): no hole, no rim, no shelf; the ice's own look only.
     material.colorNode = iceColour
     material.roughnessNode = iceRough
-    useSubsurfaceLighting(material, float(ICE_SHARE), SNOW_TINT, true)
+    useSubsurfaceLighting(material, weight, SNOW_TINT, true, facet)
     return material
   }
   const sdRaw = leadEdge(positionWorld.xz).toVar()
@@ -1127,6 +1136,6 @@ export function createSeaIceMaterial(options: { clipmap?: boolean; leads?: boole
   // Polished blue ice is smooth and catches the sun; ridges and cracks are rough.
   material.roughnessNode = mix(iceRough, float(0.62), lip.mul(0.6))
   // Sea ice glows pale where the sun skims it (issue 430). Nothing with terrain.subsurfaceLook off.
-  useSubsurfaceLighting(material, float(ICE_SHARE), SNOW_TINT, true)
+  useSubsurfaceLighting(material, weight, SNOW_TINT, true, facet)
   return material
 }

@@ -59,6 +59,7 @@ import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, LOOK_ALPINE, alpineRevision, h
 import { crownHeight, crownReach, hasGlassCrown, massifRelief } from './massif'
 import { graniteBench } from './alpineGranite'
 import type { FireHistory } from './fireHistory'
+import { type FireFissures, coolFissuresWhereShaped, fireFissuresPass } from './fireFissures'
 import { LOOK_BADLANDS, LOOK_KALRAITH, badlandsProvinces, kalraithObsidianGeology, obsidianCleavageProfile, type BadlandsProvinces, type KalraithObsidianGeology } from './regionalGeology'
 import { tileSize } from '../../../shared/protocol'
 import { type Isle, type Peak, isleMask, peaksHeight, peaksVolcanic, placeIsles, placePeaks, wrapDelta } from './landforms'
@@ -413,6 +414,8 @@ export interface TerrainData {
    * trial layer is turned up; undefined until then, null on every other world. See fireHistory.ts.
    */
   fireHistory?: FireHistory | null
+  /** Fire's fissures and lava lines (#898), traced on the finished ground; null on every other world. See fireFissures.ts. */
+  fireFissures?: FireFissures | null
   /**
    * Where the world arch stands (#993), set before player passes on a shaped world and by
    * ProceduralTerrain otherwise. Absent when the arch is off.
@@ -2040,7 +2043,7 @@ function reseatTrees(data: TerrainData, before: Float32Array): void {
  * import this one: resolving at call time keeps the import cycle harmless.
  */
 export function defaultPasses(): TerrainPass[] {
-  return [shapePass, alpineGeomorphPass, ridgeSmoothSnapshotPass, roadsPass, ridgeSmoothPostRoadSnapshotPass, lavaPass, inlandLakesPass, archipelagoCascadesPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, spaceBasesPass, cavernPass, seaCavesPass, connectRampRoadsPass, alpineTurnoutPass, alpineAscentPass, alpineLandformPass, forestPass, ridgeSmoothPass, graniteShelvesPass, benchPatchesPass]
+  return [shapePass, alpineGeomorphPass, ridgeSmoothSnapshotPass, roadsPass, ridgeSmoothPostRoadSnapshotPass, lavaPass, inlandLakesPass, archipelagoCascadesPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, spaceBasesPass, cavernPass, seaCavesPass, connectRampRoadsPass, alpineTurnoutPass, alpineAscentPass, alpineLandformPass, forestPass, ridgeSmoothPass, graniteShelvesPass, benchPatchesPass, fireFissuresPass]
 }
 
 /**
@@ -2162,7 +2165,10 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
     // Closed at the edge the way the finished world is, before a brush copies one side onto the other:
     // or one stroke anywhere shifts the ground all along the edge.
     sealSeam(data)
+    // Fire's lines were traced on the ground as it is here: where a stroke moves it they cool (fireFissures.ts).
+    const traced = data.fireFissures ? data.heights.slice() : null
     complete(data, after).shaped = true
+    if (traced) coolFissuresWhereShaped(data, traced)
     if (made) data.made = made
     return data
   }

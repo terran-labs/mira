@@ -64,7 +64,8 @@ import {
   rotateWindCov, slopeAaCovariance, windFoamStreakCoord,
 } from './leanGlitter'
 import { daylightAt } from '../sky/terminatorNodes'
-import { caveSkyAccess } from '../terrain/caves/skyAccessNodes'
+import { caveInside, caveMinimumRadiance, caveSkyAccess } from '../terrain/caves/skyAccessNodes'
+import { CAVE_MIN_EDGE } from '../terrain/caves/skyAccessParams'
 export { buildBedTexture, type WaterBed } from './bed'
 import { fogLayersOf } from '../weather/fog'
 import { airTo, applyAir } from '../weather/atmosphere'
@@ -626,11 +627,13 @@ const callChopSlot = (along: N, across: N, k: N, cOff: N, sOff: N, phase: N, slo
   return chopSlotFn(along, across, k, cOff, sOff, phase, slope, keep, warp)
 })()
 
-const swellSlotF16 = wgslFn(compact(`
+// Phone waves have no phase warp and always attenuate the crest with the slope.
+// Omit the four constant arguments and their arithmetic from the phone program.
+const makeSwellSlotF16 = (mobile: boolean) => wgslFn(compact(`
 fn swellSlotF16(
-  px : f32, pz : f32, u : vec4<f32>, wMeta : vec4<f32>, sw : vec2<f32>,
+  px : f32, pz : f32, u : vec4<f32>, wMeta : vec4<f32>,${mobile ? '' : ' sw : vec2<f32>,'}
   shadeDistFade : f32, fpGone : f32, invFpSpan : f32,
-  swellKeep : f32, breakOn : f32, pushLo : f32, pushMid : f32, aboveWater : f32
+  swellKeep : f32,${mobile ? '' : ' breakOn : f32, pushLo : f32, pushMid : f32,'} aboveWater : f32
 ) -> vec4<f32> {
   if (wMeta.x <= 0.0001 && u.w <= 0.0001) { return vec4<f32>(0.0); }
   let uw = f16(u.w);
@@ -642,14 +645,14 @@ fn swellSlotF16(
   let ak = a * k;
   let dl = ak * ak * 0.5h * (1.0h - wk * wk);
   let needCos = wk > 0.0001h;
-  let crestKeep = mix(1.0h, wk, f16(breakOn));
+  let crestKeep = ${mobile ? 'wk' : 'mix(1.0h, wk, f16(breakOn))'};
   let needSin = aboveWater > 0.5 && uw > 0.0001h && crestKeep > 0.0001h;
   var sxW : f16 = 0.0h;
   var szW : f16 = 0.0h;
   var csW : f16 = 0.0h;
   if (needCos || needSin) {
-    let pp = pushLo * sw.x + pushMid * sw.y;
-    let arg = u.x * px + u.y * pz + u.z + pp;
+    ${mobile ? '' : 'let pp = pushLo * sw.x + pushMid * sw.y;'}
+    let arg = u.x * px + u.y * pz + u.z${mobile ? '' : ' + pp'};
     if (needCos) {
       let c = f16(cos(arg)) * a * wk;
       sxW = c * f16(u.x);
@@ -662,6 +665,9 @@ fn swellSlotF16(
   return vec4<f32>(f32(sxW), f32(szW), f32(csW), f32(dl));
 }
 `))
+
+const swellSlotF16 = makeSwellSlotF16(false)
+const mobileSwellSlotF16 = makeSwellSlotF16(true)
 
 const waterSunPathCoreF16 = wgslFn(`
 fn waterSunPathCoreF16(
@@ -803,7 +809,7 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
   if (resolvedQualityProfile() === 'mobile') {
     return createMobileSeaSurface(variant, {
       hermite, invHermite, waterPath, sightPath, callWaterOpacity, waterNoise3DFn,
-      callChopSlot, swellSlotF16, waterBodyLiftedF16, waterBodyColour,
+      callChopSlot, swellSlotF16: mobileSwellSlotF16, waterBodyLiftedF16, waterBodyColour,
       chopLostBase, configureWaterBlending, filteredRoughness,
     }, alpineAscentLake, calmLake, still, sunk)
   }
@@ -2170,7 +2176,17 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
       return model
     } as typeof material.setupLightingModel
   }
-  material.emissiveNode = select(faceDirection.greaterThan(0), aboveLight.mul(caveSkyAccess(positionWorld)), below)
+  // The open sky this water sees, read once before its light is worked out and used twice.
+  const skyOpen = property('float', 'waterSkyOpen') as N
+  material.emissiveNode = select(faceDirection.greaterThan(0), aboveLight.mul(skyOpen), below)
+  // Water deep in a cave never goes black: the rock's least light (light.caveMinimum, #1555) is the floor of its finished light. Not an
+  // addition, which greyed the water by day. Nothing in the open, nor for the side seen from below.
+  const finishedLight = material.setupLighting
+  material.setupLighting = function caveFlooredLighting(this: THREE.NodeMaterial, builder) {
+    skyOpen.assign(caveSkyAccess(positionWorld))
+    const light = vec3(finishedLight.call(this, builder) as N)
+    return max(light, caveMinimumRadiance.mul(mix(CAVE_MIN_EDGE, 1, grazingHere).mul(caveInside(skyOpen)).mul(max(faceDirection, 0))))
+  }
   // The captured hull and sky already took the water column's extinction. Only the
   // interface contributes here; beyond the critical angle none of the captured sky transmits.
   // The underside only exists for a camera in the water; from above it would be the far sea

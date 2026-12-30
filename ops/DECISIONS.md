@@ -144,6 +144,14 @@ late work or the timing pass sees fewer late builds or undrawn async pipelines.
 
 **What it changes.** `seatAfterRebuild` (`src/core/worldEntry.ts`) leaves the vehicle's pose, velocity and modes untouched on a same-world rebuild, and raises only a vehicle the new ground would bury, straight up and just far enough to stand on it. Ground that drops away lets the vehicle fall by physics. The sentence in `AGENTS.md` under "nothing but physics moves a player" that allowed a re-seat onto the ground or the liquid's surface is replaced. Held by `tests/vehicles2/rebuild-keeps-pose-945.test.ts`. Entering a different world still starts at the pad.
 
+## Wednesday 23 December: a ground pack for every biome, limited per download instead of in total (`#926`)
+
+**Decided** by the owner on `#926`, asked how the other biomes should reach Alpine's ground quality: "Raise the cap. Note: I trust you. Do this right. It could make sense to eliminate the cap entirely, just ensure that we're optimizing textures as much as possible and being smart, but also going for AAA quality visuals. We should be able to lazy load texture packages for each world on entry and cache them intelligently, correct?"
+
+**Why.** The 20 December limits (`<= 600 KiB` mobile, `<= 1.5 MiB` desktop, `<= 2.5 MiB` for all packs together) left room for Alpine's pack and no other, so every other biome painted its ground from generated patterns alone. No player downloads every pack: a world entry fetches one file for its tier, and its address carries a hash of its contents, so a browser keeps it until the file changes.
+
+**What it changes.** `tools/build-size-check.mjs` keeps the two per-download ceilings (`<= 600 KiB` mobile, `<= 1.5 MiB` desktop, per pack) and drops the ceiling on all packs together, printing their total on a `TERRAIN PACKS` line in every size report instead. The two build ceilings keep the numbers of 24 December (`#1000`) and now measure everything except biome ground packs, so a new biome needs no raise. The registry (`src/world/terrain/pbrTerrainPackRegistry.ts`) holds one pack per biome that earns it, chosen from the world by data; one pack is in graphics memory at a time (`pbrPackResidency.ts`); the packer is checked in as `tools/terrain-pack-build.mjs`; and Tropic, Mars, Desert, Volcanic and the Mire follow Alpine. Generated ground remains the fallback when a pack is off (`?pbrRocks=0`) or fails to load. Sources stay public domain, kept outside the repository with their origin records.
+
 ## Sunday 20 December (14:40 PST): never hold back beta deploys for active players (`#761`)
 
 **Decided** by the owner as a standing order: "NEVER hold back a beta because a player is in it."

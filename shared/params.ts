@@ -396,6 +396,11 @@ export const snowSunGlints = defineParam({
   default: 1, min: 0, max: 1, step: 1,
 })
 
+export const seaIceGlint = defineParam<number>({
+  id: 'terrain.seaIceGlint', label: 'Sea ice highlight facets', group: 'Terrain', scope: 'client',
+  default: 1, min: 0, max: 1, step: 1,
+})
+
 /** Shared terrain seed. A world is a seed plus a parameter set. */
 export const worldSeed = defineParam({
   id: 'world.seed', label: 'Seed', group: 'World', scope: 'world',

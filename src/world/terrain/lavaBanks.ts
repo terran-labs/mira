@@ -380,7 +380,9 @@ function prepareSources(sources: BankSources): PreparedSources {
 
 const half = (v: number) => THREE.DataUtils.toHalfFloat(v)
 const BYTE_TO_HALF = Uint16Array.from({ length: 256 }, (_, b) => half(b / 255))
-const NEAR_LAYER = 0, FAR_LAYER = 1, HISTORY_LAYER = 2, BANK_LAYERS = 3
+const NEAR_LAYER = 0, FAR_LAYER = 1, HISTORY_LAYER = 2, FISSURE_LAYER = 3, FISSURE_SHEETS = 2, BANK_LAYERS = 5
+/** A texel of the fissure layer that knows of no line: nothing to point at, and far from one (#898). */
+const NO_FISSURE = 1000
 
 /**
  * Near banks (layer 0), far banks (layer 1), and Fire's eruption history (layer 2, #685) share
@@ -388,6 +390,8 @@ const NEAR_LAYER = 0, FAR_LAYER = 1, HISTORY_LAYER = 2, BANK_LAYERS = 3
  */
 function bankTexture(size: number): THREE.DataArrayTexture {
   const tex = new THREE.DataArrayTexture(new Uint16Array(size * size * 4 * BANK_LAYERS), size, size, BANK_LAYERS)
+  // A new texture knows of no fissure anywhere.
+  writeFissuresIntoLayer(tex.image.data as Uint16Array, size, null)
   tex.type = THREE.HalfFloatType
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping
   tex.magFilter = tex.minFilter = THREE.LinearFilter
@@ -428,7 +432,20 @@ function writeHistoryIntoLayer(dst: Uint16Array, dstN: number, texels: Uint8Arra
   }
 }
 
-function makeStandaloneHistoryTexture(texels: Uint8Array, n: number): THREE.DataArrayTexture {
+/** Fire's fissures (#898, fireFissures.ts) into layers 3 and 4, a sheet each: the field is already FIELD_N texels a side. */
+function writeFissuresIntoLayer(dst: Uint16Array, dstN: number, field: Float32Array | null): void {
+  const layerLen = dstN * dstN * 4 * FISSURE_SHEETS, base = FISSURE_LAYER * dstN * dstN * 4
+  if (!field || field.length !== layerLen) {
+    const far = half(NO_FISSURE)
+    for (let k = 0; k < layerLen; k += 4) { dst[base + k] = 0; dst[base + k + 1] = 0; dst[base + k + 2] = 0; dst[base + k + 3] = far }
+    return
+  }
+  for (let k = 0; k < layerLen; k++) dst[base + k] = half(field[k])
+}
+
+/** The world's own layers alone, for a world whose banks are not drawn: the history, the fissures or both. */
+function makeStandaloneHistoryTexture(texels: Uint8Array | null, n: number): THREE.DataArrayTexture {
+  if (fissureSource) n = FIELD_N
   const tex = bankTexture(n)
   const data = tex.image.data as Uint16Array
   const layerLen = n * n * 4
@@ -437,7 +454,8 @@ function makeStandaloneHistoryTexture(texels: Uint8Array, n: number): THREE.Data
     data[k] = farNear
     data[layerLen + k] = farFar
   }
-  writeHistoryIntoLayer(data, n, texels, n)
+  writeHistoryIntoLayer(data, n, texels, historySource?.n ?? n)
+  writeFissuresIntoLayer(data, n, fissureSource)
   tex.name = 'Fire eruption history'
   tex.needsUpdate = true
   return tex
@@ -951,20 +969,35 @@ class BankWindow {
 // What shaders read. One world is drawn at a time: its field publishes itself here, so the
 // terrain, the bank's rocks and anything else can ask without being handed the volcanic system.
 const blank = bankTexture(1)
-blank.image.data!.set([half(BANK_NEAR_REACH), 0, 0, 0, half(BANK_FAR_REACH), 0, 0, 0, 0, 0, 0, 0])
+blank.image.data!.set([half(BANK_NEAR_REACH), 0, 0, 0, half(BANK_FAR_REACH), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, half(NO_FISSURE), 0, 0, 0, half(NO_FISSURE)])
 blank.name = 'Lava bank stand-in'
 blank.needsUpdate = true
 const bankMap = texture(blank) as N
 /** The only way a shader reads the fields: they bind no sampler, so a read of another kind would not be smooth. */
 const bankRead = (at: N, layer: number): N => sampleThrough(bankMap, landMap, at, layer)
 let historySource: { texels: Uint8Array; n: number } | null = null
+/** Fire's fissure field (#898), FIELD_N texels a side, or null on a world without one. */
+let fissureSource: Float32Array | null = null
 let historyVersion = 0
+/** The world has a layer of its own to show, so a texture must stand even without banks. */
+const ownLayers = (): boolean => historySource !== null || fissureSource !== null
+const standaloneTexture = (): THREE.DataArrayTexture => makeStandaloneHistoryTexture(historySource?.texels ?? null, historySource?.n ?? FIELD_N)
 let standaloneHistoryTex: THREE.DataArrayTexture | null = null
 let activeBankField: LavaBankField | null = null
 
 /** Publish Fire's eruption history into layer 2 of the shared bank array texture (#685, #772). */
 export function setBankHistoryData(texels: Uint8Array | null, n: number): void {
   historySource = texels && n > 0 ? { texels, n } : null
+  republishOwnLayers()
+}
+
+/** Publish Fire's fissures into layers 3 and 4 of the same texture (#898): no binding of their own (#772, #1262). */
+export function setBankFissureData(field: Float32Array | null): void {
+  fissureSource = field && field.length === FIELD_N * FIELD_N * 4 * FISSURE_SHEETS ? field : null
+  republishOwnLayers()
+}
+
+function republishOwnLayers(): void {
   historyVersion++
   if (standaloneHistoryTex) {
     const old = standaloneHistoryTex
@@ -974,12 +1007,17 @@ export function setBankHistoryData(texels: Uint8Array | null, n: number): void {
   }
   if (activeBankField) {
     activeBankField.syncHistory()
-  } else if (historySource) {
-    standaloneHistoryTex = makeStandaloneHistoryTexture(historySource.texels, historySource.n)
+  } else if (ownLayers()) {
+    standaloneHistoryTex = standaloneTexture()
     bankMap.value = standaloneHistoryTex
   } else {
     bankMap.value = blank
   }
+}
+
+/** Fire's fissures at `uv` (the tile, 0..1) on one of their two sheets: xy the vector to the nearest line, z its heat, w metres to it. */
+export function bankFissureSample(uv: N, sheet: 0 | 1): N {
+  return bankRead(uv, FISSURE_LAYER + sheet)
 }
 
 /** Sample Fire's eruption history from layer 2 of `bankMap` without adding a fragment texture binding (#685, #772). */
@@ -1281,7 +1319,7 @@ export class LavaBankField {
   readonly far = new BankWindow(BANK_FAR_CELL, BANK_FAR_REACH, this.texture, FAR_LAYER)
   private sources: BankSources = { strips: [], discs: [], worldSize: 0 }
   private lastGpuTex: unknown = null
-  private historySyncedVer = historySource === null ? historyVersion : -1
+  private historySyncedVer = ownLayers() ? -1 : historyVersion
   private historyDirty = false
   private subWrites = false
   private readonly uploadDest = { texture: null as unknown, origin: { x: 0, y: 0, z: 0 } }
@@ -1308,10 +1346,12 @@ export class LavaBankField {
     if (this.historySyncedVer === historyVersion) return
     this.historySyncedVer = historyVersion
     writeHistoryIntoLayer(this.texture.image.data as Uint16Array, FIELD_N, historySource?.texels ?? null, historySource?.n ?? 0)
+    writeFissuresIntoLayer(this.texture.image.data as Uint16Array, FIELD_N, fissureSource)
     if (this.subWrites) {
       this.historyDirty = true
     } else {
       this.texture.addLayerUpdate(HISTORY_LAYER)
+      for (let sheet = 0; sheet < FISSURE_SHEETS; sheet++) this.texture.addLayerUpdate(FISSURE_LAYER + sheet)
       this.texture.needsUpdate = true
       this.historyDirty = false
     }
@@ -1334,12 +1374,14 @@ export class LavaBankField {
     this.far.flush(queue, gpuTex, this.uploadDest, this.uploadLayout, this.uploadSize, this.scratchRef)
     if (this.historyDirty) {
       const layerLen = FIELD_N * FIELD_N * 4
-      const layerData = (this.texture.image.data as Uint16Array).subarray(HISTORY_LAYER * layerLen, (HISTORY_LAYER + 1) * layerLen)
+      // The history and the fissures are neighbours: one write carries all their layers.
+      const layerData = (this.texture.image.data as Uint16Array).subarray(HISTORY_LAYER * layerLen, (FISSURE_LAYER + FISSURE_SHEETS) * layerLen)
       this.uploadDest.texture = gpuTex
       this.uploadDest.origin.x = 0; this.uploadDest.origin.y = 0; this.uploadDest.origin.z = HISTORY_LAYER
       this.uploadLayout.offset = 0; this.uploadLayout.bytesPerRow = FIELD_ROW_BYTES; this.uploadLayout.rowsPerImage = FIELD_N
-      this.uploadSize.width = FIELD_N; this.uploadSize.height = FIELD_N; this.uploadSize.depthOrArrayLayers = 1
+      this.uploadSize.width = FIELD_N; this.uploadSize.height = FIELD_N; this.uploadSize.depthOrArrayLayers = 1 + FISSURE_SHEETS
       queue.writeTexture(this.uploadDest, layerData, this.uploadLayout, this.uploadSize)
+      this.uploadSize.depthOrArrayLayers = 1
       this.historyDirty = false
     }
   }
@@ -1357,8 +1399,8 @@ export class LavaBankField {
     if (!on) {
       if (activeBankField === this) activeBankField = null
       if (bankMap.value === this.texture) {
-        if (historySource) {
-          standaloneHistoryTex ??= makeStandaloneHistoryTexture(historySource.texels, historySource.n)
+        if (ownLayers()) {
+          standaloneHistoryTex ??= standaloneTexture()
           bankMap.value = standaloneHistoryTex
         } else {
           bankMap.value = blank
@@ -1392,8 +1434,8 @@ export class LavaBankField {
   dispose(): void {
     if (activeBankField === this) activeBankField = null
     if (bankMap.value === this.texture) {
-      if (historySource) {
-        standaloneHistoryTex ??= makeStandaloneHistoryTexture(historySource.texels, historySource.n)
+      if (ownLayers()) {
+        standaloneHistoryTex ??= standaloneTexture()
         bankMap.value = standaloneHistoryTex
       } else {
         bankMap.value = blank
