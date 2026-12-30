@@ -1687,9 +1687,13 @@ export abstract class Vehicle implements System {
     this.lastFlipTime = -Infinity
   }
 
+  /** Local reseats also break render history, even when the network sees no jump. */
+  reseatSeq = 0
+
   /** Teleport, clearing motion and interpolation history. */
   teleport(position: THREE.Vector3, heading = 0): void {
     if (!Number.isFinite(position.x + position.y + position.z)) return
+    this.reseatSeq++
     this.throttleGesture.reset()
     this.lastFlipTime = -Infinity
     this.landedThisStep = false

@@ -104,6 +104,7 @@ export interface FlashSwitches {
   arch: boolean
   /** ?waterLean=0: revert water sun glitter, grazing reflection tilt, and aged foam streaks to pre-LEAN shading (#1431). */
   waterLean0: boolean
+  vehicleShade0: boolean
   seaIceGlint0: boolean
   /** ?fireBlackbody=0..3: force legacy fire ramps (0) or pin a CIE 1931 Planck blackbody variant (1..3); null follows lava.fireBlackbody (#1577). */
   fireBlackbody: 0 | 1 | 2 | 3 | null
@@ -123,6 +124,7 @@ export interface FlashSwitches {
   skyVars0: boolean
   /** Compare the chase camera with every cave and escape angle checked (#1533). */
   cameraCaves0: boolean
+  ownEdges0: boolean
   /** Shaders nobody sees at the landing: asked for last under the cover, not waited for, or not. Null leaves gfx.lateShaders to decide (#1477). */
   lateShaders: 0 | 1 | null
   /** ?capture=1: filming (tools/cinema.mjs). Hides every element but the canvas; read once at start. */
@@ -191,6 +193,7 @@ export function readFlashSwitches(search: string): FlashSwitches {
     snowDeform1: on(q, 'snowDeform', '1'),
     arch: on(q, 'arch'),
     waterLean0: on(q, 'waterLean', '0'),
+    vehicleShade0: on(q, 'vehicleShade', '0'),
     seaIceGlint0: on(q, 'seaIceGlint', '0'),
     fireBlackbody: fb === '0' ? 0 : fb === '1' ? 1 : fb === '2' ? 2 : fb === '3' ? 3 : null,
     tapPipes: on(q, 'tapPipes') ? 1 : on(q, 'tapPipes', '0') ? 0 : null,
@@ -203,6 +206,7 @@ export function readFlashSwitches(search: string): FlashSwitches {
     gridStep: gridStep === '2' ? 2 : gridStep === '4' ? 4 : null,
     skyVars0: on(q, 'skyVars', '0'),
     cameraCaves0: on(q, 'cameraCaves', '0'),
+    ownEdges0: on(q, 'ownEdges', '0'),
     lateShaders: on(q, 'lateShaders') ? 1 : on(q, 'lateShaders', '0') ? 0 : null,
     capture: on(q, 'capture'),
     gfx: graphicsOverride(search),
@@ -263,6 +267,7 @@ export function flashSwitchNames(s: FlashSwitches): string[] {
   if (s.snowDeform1) out.push('snowDeform=1')
   if (s.arch) out.push('arch=1')
   if (s.waterLean0) out.push('waterLean=0')
+  if (s.vehicleShade0) out.push('vehicleShade=0')
   if (s.seaIceGlint0) out.push('seaIceGlint=0')
   if (s.fireBlackbody !== null) out.push('fireBlackbody=' + s.fireBlackbody)
   if (s.tapPipes !== null) out.push('tapPipes=' + s.tapPipes)
@@ -275,6 +280,7 @@ export function flashSwitchNames(s: FlashSwitches): string[] {
   if (s.gridStep) out.push('gridStep=' + s.gridStep)
   if (s.skyVars0) out.push('skyVars=0')
   if (s.cameraCaves0) out.push('cameraCaves=0')
+  if (s.ownEdges0) out.push('ownEdges=0')
   if (s.lateShaders !== null) out.push('lateShaders=' + s.lateShaders)
   if (s.capture) out.push('capture=1')
   if (s.gfx !== undefined) out.push('gfx=' + s.gfx)

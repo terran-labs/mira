@@ -55,7 +55,8 @@ import { activeFloeView, activeFloes } from './floes/mount'
 import type { FloeView } from './floes/Floes'
 import type { IcePlace, IcePose, IceSeat, Quat, Vec3 } from './floes/place'
 import { alpineIceLine, alpineIceWaveScale, terrainSnowHeight } from './alpineIce'
-import { lavaSurfaceAt, liquidFlowAt } from './lava'
+import { RIVER_WIDEN } from './riverConstants'
+import { lavaSurfaceAt, liquidFlowAt, riverProfileAt, riverStripAt, riverSurfaceRevision } from './lava'
 import { magmaGeyserForce } from './geysers'
 import { chimePlates } from '../chime/params'
 import { chimeObstacles, chimeSearchSteps, singerClearings } from '../chime/sites'
@@ -3283,6 +3284,7 @@ export class ProceduralTerrain implements Terrain {
   private liquidCacheHead = 0
   private liquidCacheSea = Number.NaN
   private liquidCacheVer = -1
+  private liquidCacheRibbon = -1
   private liquidCacheKind = -1
   private liquidCacheFrozen = false
   private liquidCacheSeated = false
@@ -3327,7 +3329,7 @@ export class ProceduralTerrain implements Terrain {
     for (let i = 0; i < rivers.length; i++) {
       const r = rivers[i]
       const b = r.bounds
-      const pad = r.width * 0.5 + 0.05
+      const pad = r.width * 0.5 + 0.05 + (this.data.settings.kind === KIND_VOLCANIC ? 0 : RIVER_WIDEN)
       any = true
       if (b.minX - pad < minX) minX = b.minX - pad
       if (b.maxX + pad > maxX) maxX = b.maxX + pad
@@ -3379,10 +3381,11 @@ export class ProceduralTerrain implements Terrain {
     if (
       sea === this.liquidCacheSea && this.version === this.liquidCacheVer
       && seaKind === this.liquidCacheKind && seaFrozen === this.liquidCacheFrozen
-      && seated === this.liquidCacheSeated
+      && seated === this.liquidCacheSeated && this.liquidCacheRibbon === riverSurfaceRevision
     ) return
     this.liquidCacheSea = sea
     this.liquidCacheVer = this.version
+    this.liquidCacheRibbon = riverSurfaceRevision
     this.liquidCacheKind = seaKind
     this.liquidCacheFrozen = seaFrozen
     this.liquidCacheSeated = seated
@@ -3476,33 +3479,39 @@ export class ProceduralTerrain implements Terrain {
       const inside = pocketSurface(x, y, z)
       if (inside === inside) return inside
     }
-    const level = this.restLevelAt(x, z)
+    return this.exposedLevelAt(x, z, riverStripAt)
+  }
+
+  private exposedLevelAt(x: number, z: number, readStrip: typeof riverStripAt): number {
+    const level = this.restLevelAt(x, z, undefined, readStrip)
     return this.iceTop > -Infinity && Math.abs(level - this.iceTop) < 0.05 && this.iceTopHere(x, z) === this.iceTop ? -Infinity : level
   }
 
-  private restLevelAt(x: number, z: number, cellGround?: number): number {
+  private restLevelAt(x: number, z: number, cellGround?: number, readStrip = riverProfileAt): number {
     // The sampled river can extend past the last ribbon triangle at a bank.
     // Never let bots or rain effects find liquid in that margin.
     if (waterSeaFrozen.value && this.data.settings.kind !== KIND_VOLCANIC) {
       const sea = this.seaHere()
-      return this.waterBelowIce(x, z, cellGround) > sea ? -Infinity : sea
+      return this.waterBelowIce(x, z, cellGround, readStrip) > sea ? -Infinity : sea
     }
     const ice = this.inlandIceHeightAt(x, z)
     if (ice > -Infinity && ice > this.sampler.heightAt(x, z)) return -Infinity
-    return this.waterBelowIce(x, z, cellGround)
+    return this.waterBelowIce(x, z, cellGround, readStrip)
   }
 
-  private waterBelowIce(x: number, z: number, cellGround?: number): number {
+  private waterBelowIce(x: number, z: number, cellGround?: number, readStrip = riverProfileAt): number {
     const sea = this.seaHere()
     const seaKind = worldSeaKind.value as number
     const seaFrozen = waterSeaFrozen.value
     const seated = Boolean(this.data.settings.riverSeating) && !this.data.settings.waterwaysV2
-    this.syncLiquidCacheState(sea, seaKind, seaFrozen, seated)
-    const count = this.liquidCacheCount
-    const cx = this.liquidCacheX, cz = this.liquidCacheZ
-    for (let i = 0; i < count; i++) {
-      if (cx[i] === x && cz[i] === z) return this.liquidCacheSurf[i]
-    }
+    // Only live queries share the vehicle cache. Plans must agree before,
+    // during and after the renderer replaces the ribbon.
+    if (readStrip === riverStripAt) {
+      this.syncLiquidCacheState(sea, seaKind, seaFrozen, seated)
+      for (let i = 0; i < this.liquidCacheCount; i++) {
+        if (this.liquidCacheX[i] === x && this.liquidCacheZ[i] === z) return this.liquidCacheSurf[i]
+      }
+    } else this.ensureInlandBounds()
     const size = this.data.size, half = size * 0.5
     const wx = x >= -half && x < half ? x : wrapCoord(x, size)
     const wz = z >= -half && z < half ? z : wrapCoord(z, size)
@@ -3510,10 +3519,10 @@ export class ProceduralTerrain implements Terrain {
       return sea
     }
     const rivers = this.waterRivers(sea)
-    // The map already sampled this cell. Keep normal cache hits and writes, including across slices.
+    // Reuse the ground sample if the caller already has it.
     const sampled = wx === x && wz === z ? cellGround : undefined
     const ground = seated ? this.sampleHeightWrapped(wx, wz, sampled) : undefined
-    let surface = lavaSurfaceAt(this.data.lava, wx, wz, sea, rivers, ground)
+    let surface = lavaSurfaceAt(this.data.lava, wx, wz, sea, rivers, ground, readStrip)
     if (this.data.caves?.length) surface = springCavePoolSurfaceAt(this.data.caves, wx, wz, surface)
     if (this.data.caverns?.length) {
       const c = cavernPoolAt(this.data.caverns, wx, wz, surface)
@@ -3543,7 +3552,7 @@ export class ProceduralTerrain implements Terrain {
     let rivers = this.madeRivers
     if (rivers?.world !== world || rivers.sea !== sea) rivers = this.madeRivers = { world, sea, lines: waterRiverLines(world, ground, sea) }
     const seated = Boolean(world.settings.riverSeating) && !world.settings.waterwaysV2
-    let surface = lavaSurfaceAt(world.lava, wx, wz, sea, rivers.lines, seated ? ground.heightAt(wx, wz) : undefined)
+    let surface = lavaSurfaceAt(world.lava, wx, wz, sea, rivers.lines, seated ? ground.heightAt(wx, wz) : undefined, riverProfileAt)
     if (world.caves?.length) surface = springCavePoolSurfaceAt(world.caves, wx, wz, surface)
     if (world.caverns?.length) {
       const c = cavernPoolAt(world.caverns, wx, wz, surface)
@@ -3561,14 +3570,10 @@ export class ProceduralTerrain implements Terrain {
     return waterSeaFrozen.value && level <= this.seaHere() ? -Infinity : level
   }
 
-  private readonly plantWaterAt = (x: number, z: number): number => {
-    const body = this.liquidBodyAt(x, z)
-    return body?.liquid === 'lava' || body?.frozen ? NaN : this.restSurface
-  }
+  private readonly plantWaterAt = (x: number, z: number): number => this.openWaterIn(x, z, this.data)
 
   /** The same for what lives only in open water: no level at all under lava or ice. */
   private readonly openWaterIn: WaterIn = (x, z, world) => {
-    if (world === this.data && world.settings.look === LOOK_MIRE) return this.plantWaterAt(x, z)
     const level = this.waterIn(x, z, world)
     if (level <= this.groundIn(world).heightAt(x, z)) return level
     const shut = level > this.seaHere() ? world.settings.kind === KIND_VOLCANIC : (worldSeaKind.value as number) === 0 || waterSeaFrozen.value
@@ -3889,7 +3894,8 @@ export class ProceduralTerrain implements Terrain {
         if (!boughs.has(key)) boughs.set(key, this.trees?.boughsNear(x, z))
         return boughs.get(key)
       },
-      heightAt: (x, z) => { this.meetAsked++; return this.heightAt(x, z) }, liquidHeightAt: (x, z) => { this.meetAsked++; return this.liquidHeightAt(x, z) },
+      heightAt: (x, z) => { this.meetAsked++; return this.heightAt(x, z) },
+      liquidHeightAt: (x, z) => { this.meetAsked++; return this.exposedLevelAt(x, z, riverProfileAt) },
       lavaAt: (x, z) => this.liquidKindAt(x, z) === 'lava', upAt: (x, z) => this.normalAt(x, z, up).y,
       clear: (x, z, r, rayY) => { this.meetAsked++; return this.meetClear(x, z, r, rayY) }, size: this.wrapSize, sunAt: (x, z) => sunWhere(x, z, this.wrapSize),
       ...(typeof rawVis === 'number' && Number.isFinite(rawVis) ? { waterVisibility: rawVis } : {}),
@@ -4470,7 +4476,7 @@ export class ProceduralTerrain implements Terrain {
       this.data.size,
       wetSea ? sea : -Infinity,
       (x, z, ground) => {
-        const surface = this.restLevelAt(x, z, isCurrent() ? ground : undefined)
+        const surface = this.restLevelAt(x, z, isCurrent() ? ground : undefined, riverStripAt)
         if (surface > sea) return lavaFlows ? -Infinity : surface
         return wetSea ? surface : -Infinity
       },
