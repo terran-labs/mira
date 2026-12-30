@@ -22,7 +22,6 @@ import {
   phoneImpostorWeights,
   type ImpostorAtlas,
 } from '../../src/world/terrain/conifers/coniferImpostor'
-import { flushDeferredTextures } from '../../src/core/textureLifecycle'
 import { buildStages, shaderScopeErrors, wgslReservedKeywordErrors, wgslSyntaxErrors } from '../lib/shaderScope'
 
 function dummyTex(srgb = false): THREE.DataTexture {
@@ -148,9 +147,14 @@ describe('Conifer impostor MRT baking, [1, 2, 4, 8] edge dilation, and phone 3-w
       expect(curMrt).toBe('sentinel-mrt')
       expect(mockRenderer.autoClear).toBe(false)
       expect(curAlpha).toBeCloseTo(0.75, 5)
+      // Track disposal of the persistent MRT atlas target.
+      let atlasDisposed = false
+      const origDispose = renders[1].rt!.dispose.bind(renders[1].rt!)
+      renders[1].rt!.dispose = () => { atlasDisposed = true; origDispose() }
+      atlas.dispose()
+      expect(atlasDisposed).toBe(true)
     } finally {
       atlas.dispose()
-      flushDeferredTextures()
       geo.dispose()
       sprays.dispose()
     }
@@ -180,7 +184,6 @@ describe('Conifer impostor MRT baking, [1, 2, 4, 8] edge dilation, and phone 3-w
       expect(atlas.color).not.toBe(atlas.normal)
     } finally {
       atlas.dispose()
-      flushDeferredTextures()
       geo.dispose()
       sprays.dispose()
     }
