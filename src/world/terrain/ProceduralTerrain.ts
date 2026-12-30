@@ -1365,6 +1365,7 @@ export class ProceduralTerrain implements Terrain {
       () => this.goatTrails?.map,
       this.leavesSlowWork,
     ), 'Ground cover')
+    this.cover.setRenderer(() => game.renderer)
     this.cover.replantComing = () => this.owed !== undefined
     // The cover thins under drawn snow (#807), read with the noise backend surfaceAt uses.
     this.cover.snowF16 = snowF16

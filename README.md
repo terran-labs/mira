@@ -132,6 +132,7 @@ effect at once or after a reload). This table is written from the switch list in
 | `?pbrRocks=0` | `0` | Use the procedural granite, talus, lakebed and boulder shaders instead of the lazy-loaded KTX2 PBR terrain packs. | at once |
 | `?fissureFloor=off` | `off` | Draw no glowing fissures on Fire and Seam ground, to tell a fault of theirs from one of the ground under them. | after a reload |
 | `?snowDeform=1` | `1` | Enable the 512x512 toroidal snow-rut deformation buffer and snow shading probe on Desktop High/Ultra Glacial and Alpine. | after a reload |
+| `?gpuGrass=1` | `1` | Enable opt-in WebGPU Desktop High/Ultra hierarchical 32x32 compute tile culling and 4-byte drawIndirect IDs for the primary grass layer. | after a reload |
 | `?sandCraft=0` | `0` | Revert Desert aeolian ripples, powder vs crust roughness split, and bufferless wind-transport sand gusts to the previous shading. | at once |
 | `?waterLean=0` | `0` | Revert water sun glitter, grazing reflection tilt and wind-aligned aged foam streaks to the legacy sun-path shading. | at once |
 | `?vehicleShade=0` | `0` | Hide the soft vehicle shadows on phones at Medium. | at once |
