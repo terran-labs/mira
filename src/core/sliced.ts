@@ -159,6 +159,7 @@ export function* finished<T>(made: T | Generator<SliceStep, T>): Generator<Slice
 
 interface QueuedLateJob {
   job: LateJob
+  priority: boolean
   budgetMs: number
   canRun?: () => boolean
 }
@@ -177,7 +178,9 @@ async function pumpQueuedLateJobs(): Promise<void> {
     for (;;) {
       await nextFrame()
       pruneQueuedLateJobs()
-      const next = queuedLateJobs.find(entry => !entry.canRun || entry.canRun())
+      // Approaching residents go first, still one slice per frame and FIFO within each class.
+      const next = queuedLateJobs.find(entry => entry.priority && (!entry.canRun || entry.canRun()))
+        ?? queuedLateJobs.find(entry => !entry.priority && (!entry.canRun || entry.canRun()))
       if (!next) return
       const budget = Number.isFinite(next.budgetMs) && next.budgetMs > 0 ? next.budgetMs : 2
       const start = performance.now()
@@ -205,6 +208,7 @@ export class LateJob {
   constructor(private job: Iterator<SliceStep, void> | undefined) {}
 
   get done(): boolean { return !this.job }
+  get queuedForPlay(): boolean { return !!this.waiters }
 
   private finish(): void {
     this.job = undefined
@@ -250,14 +254,15 @@ export class LateJob {
    * Like `sliced`, but runs queued jobs strictly one after another (never overlapping two deferred
    * builders on the same frame) and pauses cleanly whenever `canRun` returns false (#1512).
    */
-  queued(budgetMs = 2, canRun?: () => boolean): Promise<void> {
+  queued(budgetMs = 2, canRun?: () => boolean, priority = false): Promise<void> {
     if (this.done) return Promise.resolve()
     let entry = queuedLateJobs.find(item => item.job === this)
     if (entry) {
+      entry.priority = priority
       entry.budgetMs = budgetMs
       entry.canRun = canRun
     } else {
-      entry = { job: this, budgetMs, canRun }
+      entry = { job: this, budgetMs, canRun, priority }
       queuedLateJobs.push(entry)
     }
     if (!queuedPumpRunning && (!canRun || canRun())) {
