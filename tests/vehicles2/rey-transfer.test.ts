@@ -10,7 +10,7 @@ import { glassX } from '../../src/vehicles/omega/stockTrim'
 import { VEHICLE_KINDS } from '../../src/vehicles'
 import { PlayerSlot } from '../../src/vehicles/PlayerSlot'
 import { Rey } from '../../src/vehicles/rey/Rey'
-import { canTransfer } from '../../src/vehicles/rey/omegaTransfer'
+import { canTransfer, OMEGA_TRANSFER_SECONDS } from '../../src/vehicles/rey/omegaTransfer'
 import { capturePlayerSwap, createVehicleSwapper } from '../../src/vehicles/swap'
 import { harness } from './harness'
 
@@ -72,15 +72,26 @@ describe('local Rey / Omega transfer', () => {
       expect(rey.rig.object.position).toEqual(start)
       omega.wheelsGrounded = 4
       for (let i = 0; i < 4; i++) frame(.05)
-      frame(.85)
+      // The hand should follow the moving pull rather than the body as
+      // the latch releases. Check the same contact on the inside at closing.
+      const grip = () => rey.rig.leftArm.elbow.localToWorld(new T.Vector3(0, -.263, -.003))
+        .applyMatrix4(omega.object.matrixWorld.clone().invert()).applyMatrix4(omega.craft.driverDoorMatrix!.clone().invert())
+      frame(.28)
+      const pull = new T.Vector3(-1.01, .335, -.069)
+      expect(grip().distanceTo(pull)).toBeLessThan(.07)
+      frame(.12)
+      expect(grip().distanceTo(pull)).toBeLessThan(.07)
+      frame(1.08)
       expect(rey.rig.object.position.distanceTo(start)).toBeGreaterThan(.1)
       const sole = omega.object.worldToLocal(rey.rig.leftLeg.ankle.localToWorld(new T.Vector3(0, -.109, -.039)))
       const palm = omega.object.worldToLocal(rey.rig.rightArm.elbow.localToWorld(new T.Vector3(0, -.263, -.003)))
       expect(sole.distanceTo(new T.Vector3(-1.06, -.502, -.346))).toBeLessThan(.025)
-      expect(palm.distanceTo(new T.Vector3(-.89, .40, .145))).toBeLessThan(.035)
-      expect(omega.craft.driverDoorOffset!.z).toBeGreaterThan(1)
-      frame(1.5)
-      expect(omega.craft.driverDoorOffset!.length()).toBe(0)
+      expect(palm.distanceTo(new T.Vector3(-.905, .40, .108))).toBeLessThan(.035)
+      expect(omega.craft.driverDoorMatrix!.elements[8]).toBeLessThan(-.8)
+      frame(1.02)
+      expect(grip().distanceTo(new T.Vector3(-.66, .165, -.15))).toBeLessThan(.035)
+      frame(OMEGA_TRANSFER_SECONDS)
+      expect(omega.craft.driverDoorMatrix!.equals(new T.Matrix4())).toBe(true)
       expect(rey.rig.object.parent).toBe(rey.object)
       expect(omega.craft.driver.object.visible).toBe(true)
 
@@ -100,7 +111,7 @@ describe('local Rey / Omega transfer', () => {
 
       frame(.50)
       expect(rey.rig.object.parent).toBe(game.scene)
-      frame(1.5)
+      frame(OMEGA_TRANSFER_SECONDS)
       expect(omega.object.parent).toBeNull()
       expect(omega.craft.driver.object.visible).toBe(true)
       expect(rey.rig.object.parent).toBe(game.scene)
@@ -134,6 +145,8 @@ describe('local Rey / Omega transfer', () => {
       const dash = box([-.64, .350, -.97], [.64, .402, -.598])
       // Solid core of the stock belt moulding on the left front window.
       const sill = box([-.943, .459, -.60], [-.907, .472, .14])
+      const panel = box([-1, -.35, -.47], [-.78, .44, .055])
+      const rearDoor = box([-.98, -.36, .20], [-.79, .44, .86])
       const roof = box([-.76, .925, -.65], [.76, 1, .2])
       // The neck belongs to the head mesh. Keep both outside a sphere
       // enclosing the rim and its 16 mm grip (stockMovingParts).
@@ -214,12 +227,12 @@ describe('local Rey / Omega transfer', () => {
       }
       const transform = new T.Matrix4()
       const truckInverse = new T.Matrix4()
-      const triangle = new T.Triangle()
+      const triangle = new T.Triangle(), local = new T.Triangle()
       const palm = new T.Vector3()
       const groups = [
         'right boot vs cape', 'right boot vs tail', 'left boot vs sill', 'right boot vs sill',
         'roof', 'windshield header', 'B-pillar bow', 'dash', 'left B-pillar', 'steering rim',
-        'left palm near dash', 'right palm near dash', 'transfer ended early', 'seated driver handoff',
+        'front door', 'rear door', 'left palm near dash', 'right palm near dash', 'transfer ended early', 'seated driver handoff',
       ] as const
       type Group = typeof groups[number]
       type Direction = 'entry' | 'exit'
@@ -227,7 +240,7 @@ describe('local Rey / Omega transfer', () => {
       const findings = { entry: new Map<Group, Finding>(), exit: new Map<Group, Finding>() }
       const checked = { entry: 0, exit: 0 }
       const cabinCores = [
-        ['roof', roof], ['windshield header', header], ['B-pillar bow', bow], ['dash', dash],
+        ['rear door', rearDoor], ['roof', roof], ['windshield header', header], ['B-pillar bow', bow], ['dash', dash],
       ] as const
       const record = (direction: Direction, group: Group, step: number, clip: number | undefined, detail: () => string) => {
         const finding = findings[direction].get(group)
@@ -244,11 +257,12 @@ describe('local Rey / Omega transfer', () => {
         findings[direction].set(group, { count: 1, lastStep: step, minClip: clip, maxClip: clip, witness: `${sample}: ${detail()}` })
       }
       const coordinates = (point: T.Vector3) => point.toArray().map(value => Number(value.toFixed(4)))
+      const steps = Math.ceil(OMEGA_TRANSFER_SECONDS / FIXED_DT) - 1
       const sweep = (direction: Direction) => {
-        for (let i = 0; i < 90; i++) {
+        for (let i = 0; i < steps; i++) {
           frame(FIXED_DT)
           const elapsed = (i + 1) * FIXED_DT
-          const climbTime = direction === 'entry' ? elapsed : 1.85 - elapsed
+          const climbTime = direction === 'entry' ? elapsed : OMEGA_TRANSFER_SECONDS - elapsed
           const fail = (group: Group, detail: () => string) => record(direction, group, i + 1, climbTime, detail)
           if (rey.rig.object.parent !== game.scene) {
             fail('transfer ended early', () => 'rider detached before the sweep finished')
@@ -259,9 +273,11 @@ describe('local Rey / Omega transfer', () => {
           truckInverse.copy(omega.object.matrixWorld).invert()
 
           rey.rig.object.updateMatrixWorld(true)
-          const slide = omega.craft.driverDoorOffset!
-          sill.min.set(-.943, .459, -.60).add(slide)
-          sill.max.set(-.907, .472, .14).add(slide)
+          for (const joint of [rey.rig.pelvis, rey.rig.head, rey.rig.leftLeg.ankle, rey.rig.rightLeg.ankle,
+            rey.rig.leftArm.elbow, rey.rig.rightArm.elbow]) {
+            if (!joint.matrixWorld.elements.every(Number.isFinite)) throw Error(direction + ' ' + joint.name + ' at ' + elapsed)
+          }
+          const toDoor = omega.craft.driverDoorMatrix!.clone().invert().multiply(truckInverse)
           for (const boot of boots) {
             poseBoot(boot)
             if (boot.name === 'right') {
@@ -274,18 +290,19 @@ describe('local Rey / Omega transfer', () => {
               })
             }
             for (const [j, face] of boot.faces.entries()) {
-              triangle.a.copy(face.a).applyMatrix4(truckInverse)
-              triangle.b.copy(face.b).applyMatrix4(truckInverse)
-              triangle.c.copy(face.c).applyMatrix4(truckInverse)
+              triangle.a.copy(face.a).applyMatrix4(toDoor)
+              triangle.b.copy(face.b).applyMatrix4(toDoor)
+              triangle.c.copy(face.c).applyMatrix4(toDoor)
               if (sill.intersectsTriangle(triangle)) {
                 fail(boot.name === 'left' ? 'left boot vs sill' : 'right boot vs sill', () =>
-                  `boot face ${boot.indices[j]}, truck-local triangle center ${coordinates(triangle.getMidpoint(new T.Vector3()))}`)
+                  `boot face ${boot.indices[j]}, door-local triangle center ${coordinates(triangle.getMidpoint(new T.Vector3()))}`)
                 break
               }
             }
           }
           const foundAtStep = (group: Group) => findings[direction].get(group)?.lastStep === i + 1
-          let remainingCores = cabinCores.length + 2
+          const inverseSwing = omega.craft.driverDoorMatrix!.clone().invert()
+          let remainingCores = cabinCores.length + 3
           for (const mesh of upperMeshes) {
             mesh.updateWorldMatrix(true, false)
             transform.multiplyMatrices(truckInverse, mesh.matrixWorld)
@@ -310,6 +327,13 @@ describe('local Rey / Omega transfer', () => {
               if (mesh === head && !foundAtStep('steering rim')
                 && wheel.containsPoint(triangle.closestPointToPoint(wheel.center, nearest))) {
                 recordCore('steering rim', a, b, c, false)
+              }
+              if (!foundAtStep('front door')) {
+                local.copy(triangle)
+                local.a.applyMatrix4(inverseSwing)
+                local.b.applyMatrix4(inverseSwing)
+                local.c.applyMatrix4(inverseSwing)
+                if (panel.intersectsTriangle(local)) recordCore('front door', a, b, c, false)
               }
               if (!foundAtStep('left B-pillar')) {
                 triangle.a.x += glassX(triangle.a.y)
@@ -346,7 +370,7 @@ describe('local Rey / Omega transfer', () => {
         }
         const lines = [
           'Affected poses and clip ranges per guard. Each contact class is counted independently.',
-          `Contact | Entry (${checked.entry}/90 poses) | Exit (${checked.exit}/90 poses)`,
+          `Contact | Entry (${checked.entry}/${steps} poses) | Exit (${checked.exit}/${steps} poses)`,
           ...groups.map(group => `${group} | ${stats(findings.entry.get(group))} | ${group === 'seated driver handoff' ? 'n/a' : stats(findings.exit.get(group))}`),
           'First witness per affected group',
         ]
@@ -412,9 +436,9 @@ describe('local Rey / Omega transfer', () => {
       expect(rey.rig.object.position).toEqual(start)
       for (let i = 0; i < Math.ceil(.3 / FIXED_DT); i++) landingFrame(1, 0, 4)
 
-      frame(.49)
+      frame(.96)
       expect(rey.rig.object.position.distanceTo(start)).toBeGreaterThan(.1)
-      frame(1.5)
+      frame(OMEGA_TRANSFER_SECONDS)
       expect(rey.rig.object.parent).toBe(rey.object)
       expect(omega.craft.driver.object.visible).toBe(true)
     } finally { materialize.dispose(); dispose() }

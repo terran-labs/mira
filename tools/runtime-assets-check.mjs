@@ -22,7 +22,7 @@
  *
  *   tools/heavy.sh node tools/runtime-assets-check.mjs                  # this tree
  *   tools/heavy.sh node tools/runtime-assets-check.mjs --root ../other  # another tree
- *     --out report.json   where to write the JSON report (default /tmp/syn3h-asset-gate/report.json)
+ *     --out report.json   where to write the JSON report (default $TMPDIR/syn3h-asset-gate/report.json)
  *     --no-build          serve the existing dist instead of running vite build
  *     --drive 6           seconds of driving
  *
@@ -30,6 +30,7 @@
  * Run it through tools/heavy.sh: it builds and drives a browser.
  */
 import './lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
+import { tmpdir } from 'node:os'
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
@@ -316,7 +317,7 @@ async function main() {
   const args = process.argv.slice(2)
   const opt = (name, fallback) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : fallback }
   const root = resolve(opt('--root', join(here, '..')))
-  const out = resolve(opt('--out', '/tmp/syn3h-asset-gate/report.json'))
+  const out = resolve(opt('--out', `${tmpdir()}/syn3h-asset-gate/report.json`))
   const driveSeconds = Number(opt('--drive', '6'))
   const build = !args.includes('--no-build')
 

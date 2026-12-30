@@ -810,6 +810,30 @@ function easeLips(data: TerrainData, s: HeightSampler, c: CavernPlacement): void
   }
 }
 
+/** The sea enters between two low spurs. Two curving limestone benches
+ * wrap the back of the dry floor, with a saddle for the spring on the right.
+ * The steps are rounded over a grid cell so wheels can take them both ways. */
+function tidalBed(c: CavernPlacement, s: number, t: number, bed: number): number {
+  const hall = c.tidalHall!
+  const x = t - hall.t, z = hall.s - s
+  if (z >= hall.radiusLong + 5) return bed
+  const phase = (c.seed & 255) * Math.PI / 128
+  const ripple = .65 * Math.sin(.42 * x + phase) + .48 * Math.sin(.53 * z - phase)
+  const r = Math.hypot(x, z)
+  const shore = z - .035 * x * x + ripple
+  const apron = smoothstep(7, 12, r)
+  const bank = r + ripple - .28 * z
+  const steps = .74 * smoothstep(8, 11, bank) + .91 * smoothstep(12, 15, bank)
+  // The pool lips are scenery. Grade the underlying shelf down the
+  // right bank so the runnel can meet open water without a steep cut.
+  const spill = smoothstep(4, 6.5, x) * smoothstep(14, 10.5, x)
+  const runnel = 1.35 * smoothstep(-1, -11, z) - .36 * smoothstep(-3, 6, z)
+  const shelves = (steps + (runnel - steps) * spill) * smoothstep(9, 3, z)
+  const shallows = hall.floorY + apron * (shelves - 1.83 * smoothstep(6, 12, shore))
+  const channel = smoothstep(10, hall.radiusLong + 3, z)
+  return shallows + (bed - shallows) * channel
+}
+
 /** Keep the ground under the cavern, then cut the cavern's floor and the ring round it. */
 export function carveCavern(data: TerrainData, c: CavernPlacement, survey = false): void {
   const n = data.resolution, cell = data.cell, half = data.size / 2
@@ -858,7 +882,8 @@ export function carveCavern(data: TerrainData, c: CavernPlacement, survey = fals
       }
       // The floor inside, the pit's side out to PIT_EDGE, then a shallow ring that fades out.
       // No ring where the hill is no higher than the floor: nothing is roofed over there.
-      const floor = springBed(c, wx, wz, floorAt(c, local.s)) - magmaBasinDrop(c, wx, wz)
+      const bed = floorAt(c, local.s)
+      const floor = c.tidalHall ? tidalBed(c, local.s, local.t, bed) : springBed(c, wx, wz, bed) - magmaBasinDrop(c, wx, wz)
       const ring = before - RING_DEPTH * smoothstep(CAVERN_REACH, PIT_EDGE, d) * smoothstep(0.15, 1.5, before - floor)
       const target = floor + (ring - floor) * smoothstep(FLOOR_MARGIN, PIT_EDGE, d)
       // Only ever downward: the cut never raises ground, so nothing is buried by it.
@@ -867,7 +892,11 @@ export function carveCavern(data: TerrainData, c: CavernPlacement, survey = fals
       const distIn = c.through && c.exitPortal !== undefined
         ? Math.min(local.s - c.portal, c.exitPortal - local.s)
         : local.s - c.portal
-      const dark = 0.9 * smoothstep(4, -1, d) * smoothstep(-4, 6, distIn)
+      // Expose lighter bands on the dry limestone shelves. Leave the
+      // submerged channel in the same damp shade as the other grottos.
+      const mask = c.tidalHall ? .9 - .66 * smoothstep(-1, 0, floor - c.tidalHall.floorY)
+        * (.7 + .3 * Math.cos(6 * floor + .14 * local.t)) : .9
+      const dark = mask * smoothstep(4, -1, d) * smoothstep(-4, 6, distIn)
       if (dark > data.volcanic[i]) data.volcanic[i] = dark
     }
   }

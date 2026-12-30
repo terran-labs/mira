@@ -1,3 +1,4 @@
+import { tmpdir } from 'node:os'
 import {chromium} from 'playwright-core'
 const browser=await chromium.launch({channel:'chrome',headless:true,args:['--enable-unsafe-webgpu','--use-angle=metal','--ignore-gpu-blocklist']})
 try{
@@ -13,5 +14,5 @@ try{
  const changed=await page.evaluate(()=>({...window.mira.game.scene.userData.skyEnvironment}))
  console.log(JSON.stringify({first,stable,changed,errors}))
  if(stable.captures!==first.captures||changed.captures!==stable.captures+1||errors.length)throw Error('Reflection refresh check failed')
- await page.screenshot({path:'/tmp/syn3h-vehicles2/jet-sunset.png'})
+ await page.screenshot({path:`${tmpdir()}/syn3h-vehicles2/jet-sunset.png`})
 }finally{await browser.close()}

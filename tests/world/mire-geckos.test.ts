@@ -12,15 +12,17 @@ import { VisualDayClock } from '../../src/world/sky/visualDayClock'
 import { geckoVisit } from '../../src/world/terrain/mireFlora/geckoMeet'
 import { createGrove } from '../../src/world/terrain/mireFlora/grove'
 import { secondsPerBeat } from '../../src/world/terrain/mireFlora/geckoDance'
-import { performanceAt } from '../../src/world/terrain/mireFlora/geckos'
-import { fitWall } from '../../src/world/terrain/mireFlora/geckoSites'
+import { createGeckos, performanceAt } from '../../src/world/terrain/mireFlora/geckos'
+import { circleSteps, fitWall, type Circle } from '../../src/world/terrain/mireFlora/geckoSites'
+import { drain } from '../../src/core/sliced'
+import { meetReply } from '../../src/world/creatures/meet'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { sharedTerrain } from './sharedTerrain'
 import { validateShaderMesh } from '../lib/shaderScope'
 import { GeckoConcert } from '../../src/audio/GeckoBand'
 import { forEachWildlifeMark, wildlifeMarkSourceCount } from '../../src/world/wildlifeMarks'
-import { forEachWildlife, wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
+import { forEachWildlife, wildlifeCompanyAt, wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
 import { mossWave } from '../../src/world/terrain/mireFlora/geckoMoss'
 import { skyAccessLight } from '../../src/world/terrain/caves/skyAccessNodes'
 
@@ -223,6 +225,15 @@ it('prepares the band once and covers a saved start or direct link beside it', a
         }
         expect(pending).toHaveLength(1)
         expect(requests(pending[0].meshes)).toEqual(names)
+        // Another actor shares this buffer after the first upload. A
+        // Uint16 bone attribute would change the WebGPU graph key then.
+        const geckoSkin = (m:T.Object3D) => {
+          if (m instanceof T.SkinnedMesh && !Array.isArray(m.material) && names.has(m.material.name)) {
+            expect(m.geometry.getAttribute('skinIndex').array).toBeInstanceOf(Uint32Array)
+          }
+        }
+        pending[0].meshes.forEach(geckoSkin)
+        scene.traverse(geckoSkin)
         expect(visible()).toEqual(new Set())
         pending[0].ready()
         band.update(.016,stage.site,true)
@@ -234,6 +245,76 @@ it('prepares the band once and covers a saved start or direct link beside it', a
       } finally { grove.dispose() }
     }
   } finally { flashSwitches.meet = before }
+})
+
+it.each(['driver','camera'])('finishes the tidal stage under cover when the %s starts there', async near => {
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera(), sampler = terrain('swamp')
+  const { data } = sampler, { size } = data
+  const site = drain(circleSteps(sampler,()=>0,[],[],[])).find(s=>s.tidal)!
+  const cave = site.tidal!
+  const rock = new T.Mesh(new T.BoxGeometry(30,12,34).translate(site.x-cave.centreX,3,site.z-cave.centreZ),new T.MeshBasicMaterial())
+  let live: readonly Circle[] | undefined
+  const find = geckoVisit({ sampler, data, grove:{ geckos:()=>live, waterAt:()=>0, grottos:[] } })
+  const query = new URLSearchParams(near==='driver' ? 'meet=gecko' : 'meet=mire-gecko')
+  const link = readLinkStart(query)
+  expect(link.geckoVisit).toBe(true)
+  const start = link.take({opens:true,setHour() {},terrain:{size,meetStart:name=>meetReply(name,find,0,{
+    size, heightAt:site.ground, liquidHeightAt:()=>0, lavaAt:()=>false,
+    upAt:(x,z)=>sampler.normalAt(x,z,new T.Vector3()).y,
+  })}})!
+  expect(start.animal).toMatchObject({x:site.x,z:site.z})
+  const parked = start.position
+  const company = () => wildlifeCompanyAt(parked.x,parked.z,size)
+  expect(company()).toBe(false)
+  const far = new T.Vector3(sampler.data.size/3,1,0)
+  camera.position.copy(far)
+  const turn = async () => {}
+  let finish: (()=>void) | undefined
+  const game = { scene, camera, backend:'webgpu', worldInView:false,
+    warmHiddenMeshes(_: T.Mesh[], ready: ()=>void) {
+      finish = ready
+      return () => { finish = undefined }
+    },
+    async warmArrivalMeshes(meshes: T.Mesh[]) {
+      expect(meshes.length).toBeGreaterThan(0)
+      expect(meshes.every(m => !m.visible)).toBe(true)
+      finish!()
+    } }
+  const band = createGeckos(scene,sampler,[],{circles:[site],searchMs:0},()=>0,
+    { watchInterior(_,fit) { fit(rock); return () => {} } },game as unknown as import('../../src/core/Game').Game)
+  try {
+    await band.cover(far,turn)
+    await band.finishCovered(turn)
+    expect(finish).toBeUndefined()
+    live = band.here
+    expect(find()).toMatchObject({x:site.x,z:site.z})
+    expect(company()).toBe(true)
+    const reload = readLinkStart(query, undefined, true)
+    expect(reload.orSaved(()=>true)).toBe(true)
+    const driver = near === 'driver' ? parked : far
+    if (near === 'camera') camera.position.set(site.x,site.y,site.z)
+    Array.from(band.warm(new T.Matrix4(),camera,driver))
+    await band.cover(driver,turn)
+    expect(finish).toBeDefined()
+    expect(band.ready).toBe(false)
+    await band.finishCovered(turn)
+    expect(band.ready).toBe(true)
+    expect(company()).toBe(true)
+    band.update(0,site,true,driver)
+    expect(band.cast.some(a=>a.root.visible)).toBe(true)
+    expect(company()).toBe(true)
+    band.update(.016,far,true,driver)
+    expect(band.cast.every(a=>!a.root.visible)).toBe(true)
+    expect(company()).toBe(true)
+    site.gone = true
+    band.update(.016,far,true,driver)
+    expect(company()).toBe(false)
+  } finally {
+    band.dispose()
+    rock.geometry.dispose()
+    rock.material.dispose()
+  }
+  expect(company()).toBe(false)
 })
 
 it('keeps sites searchable before sculpting and seats a nearby band before uncovering it', async () => {

@@ -229,6 +229,10 @@ Water's optics (`water.opticalLook`, issue #442, 8 December 2026; graduated to d
 
 The path-based water optics (#631) reuse the existing colour and depth copies on eligible WebGPU paths. The surface reads the centre depth before bending the sample. The direct path uses the same absorption law with terrain depth and live vehicle bounds, without either copy. The change adds no pass, draw or render target.
 
+Underwater horizons (#1584). The phone blends the wave underside over the water column already drawn behind it. The same share of light survives as on a submerged ridge, so the surface needs no second shaft calculation. The sky and seabed share downwelling daylight and the Mire's distant glow. The phone keeps its single blended draw and uses the existing reflection sample in the shallows. No new pass, texture or sampler. Frame cost on a phone has not been measured.
+
+Mobile ocean ripples (#1584). With water detail enabled, the near surface uses the three desktop wavelengths and bends their crests with the existing foam noise. Each wave fades between eight and four pixels per wavelength. The shader skips the group when the longest wave falls below that threshold and on the underside.
+
 Fog continuity (#647, #652) uses the existing fog evaluation. The bank depth skips zero contributions and retains thin positive ones. Height haze bounds the haze-only veil, and the grazing weight confines foreground haze reduction to shallow sight lines.
 
 One atmosphere for land and every water (#631, 11 December 2026; `src/world/weather/atmosphere.ts`, `src/world/weather/fog.ts`): land, the sea, lakes, rivers and pools take the air between the camera and a point from one evaluation of the existing fog sums (height haze, aerial scattering, the Balanced horizon veil and the fog banks), as a per-channel transmit and in-scatter pair. Water applies it to its own surface once, and takes the same evaluation at the bed point out of the refracted scene, so air is counted once. The open-water horizon melt and the fog banks are terms inside that one evaluation: no texture, sampler or pass is added for them. The melt reads only the sea's height and the sight line, and fades out between 3 and 15 m above the sea on what stands there (`SEA_MELT_SHORE`). The fog banks apply in full on land and water alike. The full unified build has no frame-cost measurement. Four shared-air runs of `tools/quality-frame-cost.mjs` (Apple M2 Max, Chrome 158, 1280 by 720 at DPR 1, Alpine seed 4 at 23:00, 11 to 12 December 2026, beta v26.12.1104 against the shared-air branch at `9928381f2`, alternating builds) were each taken while the machine's load rose above its 12 cores (sampled peaks 29.3, 17.8, 15.5 and 12.6). The two beta runs at WebGPU Cinematic measured 22.5 and 14.9 ms total p50. In one pair WebGL 2 was slower with the change at every level (Cinematic 24.8 against 17.8 ms), and in the other it was not. This leaves the WebGL 2 cost unresolved. It has not been measured on the reference phone.
@@ -371,7 +375,7 @@ Phone and tablet levels (`MOBILE_LEVELS`) and every row from the settings table 
 <!-- generated:mobilePresets (from MOBILE_PRESET_OVERRIDES in src/core/quality.ts; do not edit, run: node tools/living-docs.mjs sync) -->
 | Setting (phone override) | Minimal | Low | Medium | High | Cinematic | Ultra |
 |---|---|---|---|---|---|---|
-| `terrain.clipmapSpacing` | 4 | 4 | 2 | 1 | 1 | 0.5 |
+| `terrain.clipmapSpacing` | 4 | 4 | 2 | 2 | 2 | 0.5 |
 | `terrain.lodRadius` | 32 | 32 | 32 | 32 | 48 | 80 |
 | `terrain.lodMaxStep` | 0 | 0 | 64 | 64 | 32 | 16 |
 | `terrain.microDisplacementScale` | 0 | 0 | 0 | 0 | 0 | 0.65 |
@@ -426,7 +430,9 @@ What each phone and tablet level draws where it starts (issue #1041, 24 December
 
 Minimal and Low draw no post effects, and the upscaler used to be tied to the effects, so both ignored their scale and drew the whole canvas. Measured on a Pixel 11 Pro in Chrome, river view, frame cap off, 24 December 2026, before the change: the scene pass took 16.0 ms at a chosen Low against 13.5 and 13.6 ms at Medium, and when Auto stepped from Low to Minimal it went from 11.1 and 11.2 ms up to 13.1 ms. After it, on the same phone the same day, two readings each: 11.1 and 11.0 ms at a chosen Low, 10.4 and 9.1 ms at a chosen Minimal, against 13.6 and 13.5 ms at Medium; Auto's own step from Low to Minimal went from 10.8 ms down to 9.4 and 9.2 ms. `post.upscaleAlone` turns the upscaler on for a level without effects: on at phone Minimal and Low, off on desktops. Phone Minimal therefore has the base post chain, where desktop Minimal has none. A drop for heat arrives at no more than the lower level's own starting pixel ratio.
 
-Phone Cinematic draws the ground around the camera at phone High's grid spacing (issue #1047, 24 December 2026; `terrain.clipmapSpacing` in `MOBILE_PRESET_OVERRIDES`; the settings table above gives the desktop row). Its detail radius and coarsest cell are its own, as before, and phone Ultra and every desktop level are unchanged. Measured on the built change (issue #1047) on a Pixel 11 Pro in Chrome 158, 24 December 2026, one fixed Alpine view, frame cap off, GPU at its full 1286 MHz: GPU time a frame was 38.67 and 38.54 ms on beta v26.12.2406 at the 1 m spacing (one load, thermal status 1) against 35.13 ms at 2 m (three loads, thermal status 2), and triangles went from 336,434 to 322,610. The Pixel is not the reference phone: the Galaxy Z Fold8 has not been measured. The spacing is a uniform and a mesh scale, so the change builds no material. The owner, 24 December 2026: "Yes: 2 m grid only".
+Mobile Medium, High and Cinematic use 2 m spacing for the terrain grid around the camera (`terrain.clipmapSpacing` in `MOBILE_PRESET_OVERRIDES`, #1047 and #1573). High keeps a radius of 32 cells and a 64 m outer cell limit. Cinematic keeps 48 cells and a 32 m limit. Mobile Ultra and all desktop levels retain their own spacing.
+
+Measured on the built change (issue #1047) on a Pixel 11 Pro in Chrome 158, 24 December 2026, one fixed Alpine view, frame cap off, GPU at its full 1286 MHz: GPU time a frame was 38.67 and 38.54 ms on beta v26.12.2406 at the 1 m spacing (one load, thermal status 1) against 35.13 ms at 2 m (three loads, thermal status 2), and triangles went from 336,434 to 322,610. The Pixel is not the reference phone: the Galaxy Z Fold8 has not been measured. The spacing is a uniform and a mesh scale, so the change builds no material. The owner, 24 December 2026: "Yes: 2 m grid only".
 
 On the phone and tablet profile (issue #445, 8 December 2026; `src/core/quality.ts`):
 
@@ -535,6 +541,11 @@ Owner's decision, 4 December 2026: an object has a number of discrete levels of 
 the game switches between them per object by proximity and graphics level. Do not make one
 mesh and thin it by graphics level. Other vehicles use the detail distance in section 3.
 
+The Glacial Solstice Drum (#1597) follows the resident distance settings. The near and
+middle shapes draw the hide, stand and frost together, with a second draw for the striker.
+The far shape draws once. All three use the camp contact map and procedural paint.
+The middle shape keeps the painted sun and frost because phone Medium skips the near shape.
+
 **A change of level is a transition, never a swap (owner, 24 December 2026, #1015).** The owner
 adopted these rules for everything in the game that changes shape, material or presence with
 distance: plants, vehicles, creatures, structures, terrain and effects.
@@ -621,14 +632,15 @@ version and 1,300 far. Some animals in the game are over this today and come ins
 rebuilt. A creature the owner names as a hero may have up to 35,000 near, inside a scene budget
 (`#1012`).
 
-**Caustic shade (#1085, 25 December 2026).** The raised decks, roads and bridges of bases over water take the
+**Caustic shade (#1085, 29 December 2026).** Floating ice and the raised decks, roads and bridges of bases over water take the
 caustics off the bed in their shade (`src/world/water/sunCover.ts`, `water.causticCover`, from Medium). It adds no texture to
 any material: its 64 by 64 map is a corner of the cave sky access texture. A wet pixel with caustics on it
 near something registered reads that map once; elsewhere it is one uniform test. The map is sent as a block,
 never with the whole texture. Measured in headless Chrome on the Nexus Mac, main
 thread per send, 24 December 2026: 0.018 ms on WebGPU and 0.003 ms on WebGL 2, against 0.79 ms and 0.19 ms
 for the whole texture. Redrawing the map comes before that send, on the main thread, each time the camera crosses into
-another 2 m cell. Beside Trade Wind Harbour's 58 pieces it takes 0.09 ms at the median, 0.15 ms at the 95th
+another 2 m cell. Where a floe can drift into range, a stationary view also redraws every quarter second
+using the slab's current position, heading and outline. Beside Trade Wind Harbour's 58 pieces it takes 0.09 ms at the median, 0.15 ms at the 95th
 percentile and 2.4 ms at worst over 2,500 redraws (Node on the Nexus Mac, an M3 Ultra busy with other jobs,
 25 December 2026). The read's cost under water, and any of this on a phone, is not measured yet.
 
@@ -878,6 +890,8 @@ canonical Mars world on the M2 Max checkout (CPU, 9 December 2026, after the sto
 round Phase 1's rocks): 1 to 140 stones within 30 m of a point, 16 to 360 within 50 m, 40 to 400
 within 60 m, 0 to 114 within the near 16 m; planting cost 0.013 ms a cell on average. The level
 budgets are caps well above these. Frame cost has not been measured on any device.
+
+The Mire's tidal stage (#1581, 29 December 2026) uses the coastal cave survey and the geckos' existing cast. The cast passes its steps to the stage so the score stays in the existing Mire request. A distant landing leaves the garden module and its geometry for the approach. The two levels of the stage use `fauna.range` and share two materials. The garden waits for both to warm out of sight. WebGPU uses 32-bit bone indices for both the stand-in and the shared coats so the first upload cannot change the next dancer's graph key. Mobile meshes use fewer sides on the same stems and crowns. The garden samples the drawn cave during preparation and writes reflected light into the existing glow channel on interior rock. Negative glow on mossy stone gives a cool reflection. The garden clears it on departure. Only the local faces under climbing dancers need to stay for foot placement. The spring shades fine currents per pixel within the translucent draw. The original five moss pools light the floor and the geckos share a coloured reflection from the ceiling. A direct Meet visit prepares the queued stage on the world render targets before the cover lifts. The moving silk, calcite and spring sort above the sea. The submerged ribbons write depth before the sea draws. Phone frame cost has not been measured.
 
 ## 5. Transparency
 

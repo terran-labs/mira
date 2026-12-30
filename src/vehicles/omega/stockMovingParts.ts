@@ -2,7 +2,7 @@ import * as T from 'three/webgpu'
 import { hoodBase, stockSpec, type OmegaShapeSpec } from './stockShell'
 import { StockParts, type Point } from './stockGeometry'
 import { HEADLAMP_STRIP } from './stockHardware'
-import { REAR_GLASS_CROWN, REAR_GLASS_FOOT_Y, REAR_GLASS_FOOT_Z, REAR_GLASS_HEADER_Y, REAR_GLASS_HEADER_Z, ROOF_BAY_Z } from './omegaGlb'
+import { REAR_GLASS_CROWN, REAR_GLASS_FOOT_Y, REAR_GLASS_FOOT_Z, REAR_GLASS_HEADER_Y, REAR_GLASS_HEADER_Z, ROOF_BAY_Z, SIDE_GLASS_FOOT_Y } from './omegaGlb'
 import { FRONT_ROOF_BAR_TIPS, glassX, ROOF_GUIDE_X, roofBarSection } from './stockTrim'
 import { TRACK_POD_HALF_WIDTH, TRACK_POD_LIFT, TRACK_POD_TARGET_LENGTH } from '../trackPod'
 import { OMEGA_BUILDS } from './omegaChassis'
@@ -20,18 +20,19 @@ function buildGlass() {
   const sides = new StockParts(),
     back = new StockParts(),
     roof = new StockParts()
-  const top = (y: number) => crown(y) - 0.087
+  // Clear the fixed cant rail and the B-post as the frameless door swings.
+  const top = (y: number) => crown(y) - 0.098
   const roofZ = (x: number, y: number) => crown(y) - 0.02 * (x / 0.9) ** 2 - 0.004
   for (const side of [-1, 1]) {
     const frontPane = [
-      [0.8, 0.469],
-      ...[1, 2, 3, 4].map((i) => [mix(0.8, 0.64, i / 5), mix(0.465, top(0.64), i / 5)]),
-      ...[0.6, 0.3, 0, -0.18].map((y) => [y, top(y)]),
-      [-0.18, 0.469]
+      [0.79, SIDE_GLASS_FOOT_Y],
+      ...[1, 2, 3, 4].map((i) => [mix(0.79, 0.6, i / 5), mix(SIDE_GLASS_FOOT_Y, top(0.6), i / 5)]),
+      ...[0.6, 0.3, 0, -0.155].map((y) => [y, top(y)]),
+      [-0.155, SIDE_GLASS_FOOT_Y]
     ]
-    const rearPane = [[-0.265, 0.469], ...[-0.265, -0.5, -0.75, -0.97].map((y) => [y, top(y)]), [-0.995, 0.469]]
+    const rearPane = [[-0.265, SIDE_GLASS_FOOT_Y], ...[-0.265, -0.5, -0.75, -0.97].map((y) => [y, top(y)]), [-0.995, SIDE_GLASS_FOOT_Y]]
     for (const profile of [frontPane, rearPane]) {
-      const pane = profile.map(([y, z]): Point => [side * (0.895 - (0.1 * (z - 0.465)) / 0.41), y, z])
+      const pane = profile.map(([y, z]): Point => [side * glassX(z), y, z])
       sides.polygon('glass', side > 0 ? pane : pane.reverse())
     }
     for (const [start, end] of [

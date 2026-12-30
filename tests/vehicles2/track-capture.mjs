@@ -6,11 +6,12 @@
  *
  *   node tests/vehicles2/track-capture.mjs [baseUrl] [outDir] [extra query, e.g. &webgl]
  */
+import { tmpdir } from 'node:os'
 import { chromium } from 'playwright-core'
 import { mkdirSync, writeFileSync } from 'node:fs'
 
 const base = process.argv[2] ?? 'http://localhost:5207/'
-const out = process.argv[3] ?? '/tmp/syn3h-vehicles2/track'
+const out = process.argv[3] ?? `${tmpdir()}/syn3h-vehicles2/track`
 const extra = process.argv[4] ?? ''
 mkdirSync(out, { recursive: true })
 const browser = await chromium.launch({

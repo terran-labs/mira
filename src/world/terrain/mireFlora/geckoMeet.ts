@@ -18,13 +18,21 @@ export function geckoVisit({ data, grove, sampler }: Pick<WorldFaunaContext,'dat
       const {plants,lobes} = mireLaid(sampler,waterAt,grottos), made = madeGround(sampler)
       const found = drain(circleSteps(made,(x,z)=>waterAt(x,z,made.data),plants,lobes,bloomsLaid(sampler,waterAt,grottos)))
       settleBands(sampler,waterAt,found)
-      early = found
+      // A standalone grove has no cave renderer. A loading game already
+      // supplies the provider, even before it has live seats to return.
+      early = grove.geckos ? found : found.filter(site=>!site.tidal)
     }
     // The visitor stays on dry land, away from the dancing feet. Aim at
     // the ring itself, so the lens stays still when a solo changes hands.
-    const site = (live ?? early)?.find(s=>s.kind==='reef' && !s.gone)
+    const places = live ?? early
+    const site = places?.find(s=>s.tidal && !s.gone) ?? places?.find(s=>s.kind==='reef' && !s.gone)
     if (!site) return
     const {x,y,z} = site
+    if (site.tidal) {
+      const face = { hx:-site.tidal.dirX, hz:-site.tidal.dirZ }
+      return { x,y,z,...face,best:face,aside:[0,.21,-.21],tall:1.12,keep:6.8,lensUp:2.45,lensDistance:5.2,
+        fixedLens:true,within:8,about:()=>({home:x,hour:19,parkAcross:true,way:[{x,z}]}) }
+    }
     // Look between two tails towards the three singers on the far arc.
     // The spot search still rejects occupied or submerged camera positions.
     const face = { hx:Math.sin(.19), hz:Math.cos(.19) }

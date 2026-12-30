@@ -74,6 +74,8 @@ import { CAMP_COOLDOWN, campContact, cushionCampBounce } from './yetiPassage'
 import { coatSlots, yetiCoats } from './yetiCoats'
 import { campHands, foldKnees, restHands } from './yetiHands'
 import { PoseFade } from '../fade'
+import { DrumPlay } from './yetiDrumPlay'
+import { DRUM } from '../../yetiCamp/drumSite'
 import { HARP_REACH, harpBody, harpGaze, harpGesture, harpHand, newHarpGesture, type HarpHeld } from './yetiHarpPlay'
 import { FROST_AHEAD, harpPoint } from './yetiHarpWalk'
 import { atFire, cueFor, gatheringWeight, newYetiCue, type YetiContext } from './yetiLife'
@@ -130,6 +132,7 @@ export interface GlacialResidentsHandle extends WorldFaunaHandle {
   readonly speech?: Readonly<YetiSpeechCue>
   /** The turn at the ice harp, for the camp that draws the harp, its frost and its sound (#1437). */
   readonly harp?: Readonly<HarpHeld>
+  readonly drum?: DrumPlay
   /** Write the visible mouth in the same world image as the resident. */
   mouth(index: number, out: THREE.Vector3): boolean
   /** Final rig poses, including the child only while out of the sling. */
@@ -236,6 +239,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
   const exchange = gathering ? createYetiSpeechCue() : undefined
   const singing = gathering && createSingingPose(gathering)
   const harp = residents.harp, gesture = newHarpGesture()
+  const drum = gathering && new DrumPlay(gathering, land)
   let arms: PoseFade | undefined
   const mallet: HarpHeld | undefined = harp && { turn: harp, held: false, at: new THREE.Vector3(), along: new THREE.Vector3() }
   const context: YetiContext = { gathering, hour: 0, settled: 0 }
@@ -606,6 +610,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     // A piece cut short, as by somebody who moves the sun, leaves the arms in the air. They come down from there.
     const eased = harp?.harp.player.index === one.index ? arms ??= new PoseFade(y.bones.arms.flatMap(a => [a.upper, a.lower, a.foot, a.fingers, a.thumb])) : undefined
     eased?.begin(now, tune && harp!.playing ? 'harp' : 'camp')
+    if (seated && one.index === DRUM.player && !one.trip) drum?.prepare(shown, pose, look, one.member.legs.length > 0)
     y.posture(pose, one.member, look, one.ground)
     if (tune && look.cue) harpBody(tune, look.cue, pose, one.member.spec.scale)
     b.shade.position.y = .014 + (one.ground(pose.x, pose.z) - pose.y) / one.member.spec.scale
@@ -615,6 +620,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     foldKnees(y.bones, one.member.spec.species.legs, look.sit)
     restHands(y.bones, look, pose, t, one.ground)
     if (look.cue) campHands(y.bones, look.cue)
+    if (one.index === DRUM.player) drum?.grip(y.bones)
     if (tune && mallet && harp) {
       harpHand(y.bones, harp.harp, tune, mallet)
       mallet.held = tune.held
@@ -807,6 +813,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     // Nobody talks over the harp. Asked once its player has been placed, or a paused redraw would shut a mouth that was open.
     if (harp?.hush(shown)) context.speech = undefined
     if (offset[0].near) singing?.sample(voiceTime, residents.yeti, gatheringWeight(context.hour, context.sunset) > 0 && !harp?.hush(shown))
+    drum?.reset()
     if (mallet) mallet.held = false
     const selected = offset[0].near ? fullCoats(camera, offset[0], near2, coatSlots(profile, qualityBudget(profile))) : undefined
     for (const b of bodies) {
@@ -1134,7 +1141,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     return true
   }
   return {
-    update, dispose, stays, ways: () => residentWays(plans), round: () => livesBy(plans), get displaced() { return !!plans.displaced }, residents, plans, group, harp: mallet,
+    update, dispose, stays, ways: () => residentWays(plans), round: () => livesBy(plans), get displaced() { return !!plans.displaced }, residents, plans, group, harp: mallet, drum,
     get shownSeconds() { return shown },
     get gatheringMargin() { return gatheringMargin },
     get gatheringState(): GlacialResidentsHandle['gatheringState'] {

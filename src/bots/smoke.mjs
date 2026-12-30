@@ -1,3 +1,4 @@
+import { tmpdir } from 'node:os'
 import { chromium } from 'playwright-core'
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 try {
@@ -9,9 +10,9 @@ try {
   await page.waitForFunction(() => window.mira?.game.tick > 10)
   await page.evaluate(() => window.mira.params.set('bots.count', 5))
   await page.waitForFunction(() => window.mira.bots.vehicles.length === 5)
-  await page.screenshot({ path: '/tmp/syn3h-bots-start.png' })
+  await page.screenshot({ path: `${tmpdir()}/syn3h-bots-start.png` })
   await page.waitForFunction(() => window.mira.metrics.contact, null, { timeout: 30000 })
-  await page.screenshot({ path: '/tmp/syn3h-bots-contact.png' })
+  await page.screenshot({ path: `${tmpdir()}/syn3h-bots-contact.png` })
   const result = await page.evaluate(() => ({ ...window.mira.metrics, tick: window.mira.game.tick, bots: window.mira.bots.vehicles.length, backend: window.mira.game.backend }))
   await page.evaluate(() => window.mira.params.set('bots.count', 0))
   await page.waitForFunction(() => window.mira.bots.vehicles.length === 0)

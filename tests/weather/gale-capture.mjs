@@ -2,10 +2,11 @@
 // slope, in still air and in a gale, with the weather system main.ts runs. Writes screenshots and prints the drift.
 //   MIRA_NO_ROOM_SERVER=1 npx vite --port 5317 --strictPort
 //   node tests/weather/gale-capture.mjs [url] [outdir]
+import { tmpdir } from 'node:os'
 import { chromium } from 'playwright-core'
 import { mkdir } from 'node:fs/promises'
 const base = process.argv[2] ?? 'http://localhost:5317/'
-const out = process.argv[3] ?? '/tmp/syn3h-weather/gale'
+const out = process.argv[3] ?? `${tmpdir()}/syn3h-weather/gale`
 await mkdir(out, { recursive: true })
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 const ticks = (page, n) => page.evaluate((n) => new Promise((r) => { const s = window.mira, t = s.game.tick + n; const f = () => s.game.tick >= t ? r() : requestAnimationFrame(f); f() }), n)

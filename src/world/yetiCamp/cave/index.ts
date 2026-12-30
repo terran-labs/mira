@@ -17,9 +17,12 @@ import { FLOOR_LIFT, floorAt, type CavernPlacement } from '../../terrain/caves/c
 import { findYetiHomeCavern } from '../../terrain/caves/yetiHomeCave'
 import type { WorldFaunaContext } from '../../creatures/worldFauna'
 import type { fireLight } from '../fire/warmth'
+import { keeping, shapeSteps } from '../../creatures/keepsakes'
 import { createCampFire, hearthSteps } from '../fire'
 import { createChimneyPlume } from './chimneyPlume'
-import { interiorVillageSteps } from './village'
+import { approachShapeSteps } from './approachLights'
+import { caveAlone } from './layout'
+import { interiorVillageSteps, villageShapeSteps } from './village'
 
 /** Metres from the eye within which the village is drawn on this machine. */
 export const caveVillageReach = (mobile: boolean): number => (mobile ? 480 : 850) * faunaRange.value
@@ -34,6 +37,26 @@ export interface YetiCaveVillageHandle {
 
 type VillageContext = Pick<WorldFaunaContext, 'data' | 'sampler' | 'interiorVisible'> & {
   game: Pick<WorldFaunaContext['game'], 'camera' | 'scene'>
+}
+
+/** Exact cavern floor height relative to interior hearth origin (local +Z = +dir, +X = -t). */
+const floorOf = (cavern: CavernPlacement) => {
+  const s = cavern.yetiSanctuary!, base = s.hearthY + FLOOR_LIFT
+  return (_lx: number, lz: number) => floorAt(cavern, s.hearthS + lz) + FLOOR_LIFT - base
+}
+
+const stoneSteps = (cavern: CavernPlacement, seed: number) => shapeSteps('cave hearth stones', [caveAlone(cavern), seed], floorOf(cavern),
+  ground => hearthSteps({ seed: seed ^ 0x1272f, mobile: true, ground }), stones => stones)
+
+/** The shapes of the village as a stroke of a brush leaves it, made while the old one still stands (keepsakes.ts, #1504). Those that stay cost nothing. */
+export function* caveVillageAhead({ data, sampler }: Pick<WorldFaunaContext, 'data' | 'sampler'>): Generator<SliceStep, void> {
+  const cavern = findYetiHomeCavern(data), mobile = resolvedQualityProfile() === 'mobile'
+  if (!cavern?.yetiSanctuary || !keeping()) return
+  if (cavern.yetiSanctuary.snowApproach) yield* approachShapeSteps(cavern, data.seed, mobile, (x, z) => sampler.heightAt(x, z))
+  yield* villageShapeSteps(cavern, data.seed, mobile, floorOf(cavern))
+  yield* stoneSteps(cavern, data.seed)
+  // The family changes in a frame of its own.
+  yield
 }
 
 export function* caveVillageSteps(
@@ -57,8 +80,7 @@ function* buildVillage(
   const mobile = resolvedQualityProfile() === 'mobile'
   const size = data.size
   const hearthBaseY = s.hearthY + FLOOR_LIFT
-  // Exact cavern floor height relative to interior hearth origin (local +Z = +dir, +X = -t).
-  const ground = (_lx: number, lz: number) => floorAt(cavern, s.hearthS + lz) + FLOOR_LIFT - hearthBaseY
+  const ground = floorOf(cavern)
 
   const root = new THREE.Group()
   root.name = 'Yeti cave civilization'
@@ -70,7 +92,7 @@ function* buildVillage(
 
   yield
   const seed = data.seed ^ 0x1272f
-  const stones = yield* hearthSteps({ seed, mobile: true, ground })
+  const stones = yield* stoneSteps(cavern, data.seed)
   const fire = createCampFire({ seed, mobile, ground, stones, worldSize: size, place: 'cave', light })
   fire.tint.value.setScalar(0) // The hearth has no world position until mounted.
   made.drop = () => { fire.dispose(); village.dispose() }

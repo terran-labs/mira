@@ -12,4 +12,5 @@ REFS=(); for b in "$@"; do REFS+=("refs/remotes/origin/${b#origin/}"); git rev-p
 git bundle create -q "$FILE" "${REFS[@]}" ^24be4cdb1 ^031574f57
 for r in "${REFS[@]}"; do echo "commit      $(git rev-parse "$r")  ${r#refs/remotes/origin/}"; done
 echo "localPath   $FILE ($(du -h "$FILE" | cut -f1 | tr -d ' '))"
-echo "remotePath  ${NEXUS_BUNDLES:-<our home folder on Nexus>/bundles}/$(basename "$FILE")"
+# TMPDIR here belongs to the host. NEXUS_BUNDLES can name the resolved scratch folder on Nexus.
+echo "remotePath  ${NEXUS_BUNDLES:-<TMPDIR on Nexus>}/$(basename "$FILE")"
