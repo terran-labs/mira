@@ -84,7 +84,8 @@ function trace(r: LavaRiver, g: HeightSampler, room: Room): Point[] {
         const prior = cost[mid - states + k]
         if (!Number.isFinite(prior)) continue
         const bend = i < 2 ? 0 : j - 2 * k + back[mid - states + k]
-        const total = prior + penalty + 0.45 * (j - k) ** 2 + 0.6 * bend * bend
+        const rise = bottom - g.heightAt(a.x + k * nx[i - 1], a.z + k * nz[i - 1])
+        const total = prior + penalty + 2 * Math.max(0, rise) ** 2 + 0.45 * (j - k) ** 2 + 0.6 * bend * bend
         if (total < cost[mid + j]) {
           cost[mid + j] = total
           back[mid + j] = k
@@ -120,7 +121,6 @@ function trough(r: LavaRiver, g: HeightSampler, room: Room, cuts: Map<number, nu
     for (const s of [-half, half]) reserve(q.x + nx * s, q.z + nz * s)
     if (spill > q.y + 0.15 || room(q.x, q.z) < 1) continue
     const target = Math.min(spill - 0.12, g.heightAt(q.x, q.z) + 0.45)
-    q.y = Math.max(q.y - 3.5, target)
     const x = Math.round((q.x + size / 2) / cell), z = Math.round((q.z + size / 2) / cell)
     const k = x + z * n, X = x * cell - size / 2, Z = z * cell - size / 2
     const d = Math.abs(nx * (X - q.x) + nz * (Z - q.z))
@@ -129,30 +129,55 @@ function trough(r: LavaRiver, g: HeightSampler, room: Room, cuts: Map<number, nu
   }
 }
 
-/** Bound the lowering by actual rock at every drape sample, including
- * between stations. Carry downstream constraints back toward the source. */
+/** Sample the bed on the same spacing as drapeRiver. A bend can lift the
+ * bed between stations. Solve the minimum depth there before enforcing
+ * downstream flow, so the renderer need not prop the channel back up. */
 function seat(r: LavaRiver, old: Point[], g: HeightSampler): void {
-  const p = r.points, last = p.length - 1
+  const p = r.points, last = p.length - 1, half = r.width / 2
   const floor = new Float64Array(p.length)
-  for (let i = 0; i <= last; i++) floor[i] = Math.min(old[i].y, g.heightAt(p[i].x, p[i].z) + 0.17)
+  const desired = new Float64Array(p.length)
+  const clearance = 0.17
+  for (let i = 0; i <= last; i++) {
+    const q = p[i], bed = g.heightAt(q.x, q.z)
+    floor[i] = bed + clearance
+    desired[i] = old[i].y
+    if (!i || i === last) continue
+    const a = p[i - 1], b = p[i + 1]
+    const length = Math.hypot(b.x - a.x, b.z - a.z) || 1
+    const nx = (a.z - b.z) / length, nz = (b.x - a.x) / length
+    let low = Infinity
+    for (const offset of [half, half + 1.25]) {
+      for (const s of [-offset, offset]) low = Math.min(low, g.heightAt(q.x + s * nx, q.z + s * nz))
+    }
+    // Use the depth already in the rock. Leave a deeper core where the banks hold.
+    const rapid = old[i - 1].y - old[i + 1].y > 0.16 * length
+    if (low < old[i].y + 0.45 || rapid) {
+      desired[i] = Math.min(old[i].y, Math.max(bed + 0.24, Math.min(bed + 0.55, low - 0.2)))
+    }
+  }
+  floor[0] = old[0].y
+  floor[last] = old[last].y
   for (let i = 1; i <= last; i++) {
     const a = p[i - 1], b = p[i]
     const count = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 1.25)
-    let clearance = Infinity
+    let extra = 0
     for (let j = 1; j < count; j++) {
       const t = j / count
       const h = g.heightAt(a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t)
-      clearance = Math.min(clearance, old[i - 1].y * (1 - t) + old[i].y * t - h - 0.17)
+      const need = h + clearance - (floor[i - 1] * (1 - t) + floor[i] * t)
+      extra = Math.max(extra, need / (i === 1 ? t : i === last ? 1 - t : 1))
     }
-    const room = Math.max(0, clearance)
-    for (let k = i - 1; k <= i; k++) floor[k] = Math.max(floor[k], old[k].y - room)
+    if (i > 1) floor[i - 1] += extra
+    if (i < last) floor[i] += extra
   }
-  floor[last] = p[last].y
-  for (let i = last - 1; i >= 0; i--) {
-    floor[i] = Math.max(floor[i], floor[i + 1])
-    p[i].y = Math.max(floor[i], p[i].y)
+  // The source and mouth are fixed. The backwards maximum is the lowest
+  // downhill surface that clears every intermediate ridge.
+  let downstream = old[last].y
+  for (let i = last - 1; i > 0; i--) {
+    downstream = Math.max(downstream, floor[i])
+    p[i].y = Math.max(downstream, desired[i])
   }
-  for (let i = 1; i <= last; i++) p[i].y = Math.max(floor[i], Math.min(p[i].y, p[i - 1].y))
+  for (let i = 1; i < last; i++) p[i].y = Math.min(p[i].y, p[i - 1].y)
   r.drops = findDrops(p)
   const bounds = { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity }
   for (const v of p) {
