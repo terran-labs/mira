@@ -53,7 +53,7 @@ function entry() {
     if ((object as Mesh).isMesh && !built.has(object)) backend.createRenderPipeline({ scene, object, material: (object as Mesh).material } as never, null)
   })
   const game = Object.assign(Object.create(Game.prototype), {
-    scene, renderer: Object.assign(renderer, { render: draw }), camera: { position: { x: 0, z: 0 } }, systems: [], distantMeshes: new Map(), drawsHeld: true,
+    scene, renderer: Object.assign(renderer, { render: draw }), camera: { position: { x: 0, z: 0 } }, systems: [], distantMeshes: new Map(), distantGoing: 0, drawsHeld: true,
   })
   const batch = CoveredPipelines.forRenderer(renderer, scene)!
   batch.run(true, draw)
@@ -87,7 +87,6 @@ it('leaves the lanes free for approaching wildlife when discovery runs out of co
 it('keeps the rest of a nearby family first when covered discovery ran out of time', () => {
   const e = entry()
   let distance = 55
-  e.game.distantGoing = 0
   for (const mesh of e.hidden.slice(1)) e.game.reaches.set(mesh, residentReach(() => distance, () => true))
   expect(e.game.nextDistantMesh(16)).toBeUndefined()
   distance = 100
