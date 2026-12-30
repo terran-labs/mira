@@ -37,11 +37,13 @@ function places(site: YetiGathering, guest: Point, cars: readonly WorldPerson[],
   const { hearth: h, approach: a } = site
   const dx = guest.x - h.x, dz = guest.z - h.z
   const u = dx*a.z - dz*a.x, v = dx*a.x + dz*a.z
-  for (let k = 0; k < 15; k++) {
-    const turn = (k % 2 ? 1 : -1) * Math.ceil(k / 2) * .21 * (u < 0 ? -1 : 1)
+  // Try a shallower arc in front of the bumper before rotating. That
+  // keeps the lane between the lantern and the nearer friend open.
+  for (let k = 0; k < 16; k++) {
+    const turn = (k % 2 ? -1 : 1) * Math.floor(k / 2) * .21 * (u < 0 ? -1 : 1)
     const mark = (side: number) => {
-      const yaw = turn + side * (k ? .57 : .68)
-      const d = k ? 3.88 : side < 0 ? 3.05 : 3.44
+      const yaw = turn + side * (k === 0 ? .68 : .525)
+      const d = k ? 3.95 : side < 0 ? 3.05 : 3.44
       const x = u + d*sin(yaw), z = v - d*cos(yaw)
       if (z < 4.15 || (z < 7.7 && abs(x) > 3.25)) return
       const q = { x: h.x + a.z*x + a.x*z, z: h.z - a.x*x + a.z*z }
@@ -161,7 +163,7 @@ export class Greeting {
     if (this.stage === 'rise' && t >= start + rise) this.change('approach', start + rise)
     if (this.stage !== 'return' && this.stage !== 'sit' && t >= this.leaving && t >= start + rise) {
       this.change('return', t)
-      this.gate = false
+      this.gate = gap(this.to, this.home) < .05
     }
     if (this.stage === 'approach' || this.stage === 'return') {
       if (!this.duration) this.next(t, family, obstacles, size)
@@ -274,7 +276,7 @@ export function hearthWelcome(site: YetiGathering, family: Resident[], size: num
 export function welcomeCue(g: Greeting, cue: YetiCue, t: number) {
   const age = t - g.start, time = t - g.since
   const eye = smooth(age, -.35, .24) * (1 - smooth(t - g.leaving, -.6, .85))
-  const open = g.stage === 'welcome' ? smooth(time, -.4, 1) * (1 - smooth(time, 5, 7)) * eye : 0
+  const open = g.stage === 'welcome' ? smooth(time, -.4, 1) * (1 - smooth(time, 5, 7)) * eye * (1 - smooth(t - g.leaving, -.6, 0)) : 0
   const pulse = (u: number) => smooth(u, 0, .5) * (1 - smooth(u, .5, 1.26))
   const nod = pulse(age + .32) + (g.stage === 'welcome' ? pulse(time - .23) + .58*pulse(time - 3.9) : 0)
   const young = g.one.index < 8

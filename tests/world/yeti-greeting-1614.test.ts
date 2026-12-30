@@ -12,9 +12,12 @@ import { harpWorld } from './harpWorld'
 
 const gap = (a: { x: number; z: number }, b: typeof a) => Math.hypot(a.x - b.x, a.z - b.z)
 
+const worlds = new Map<number, ReturnType<typeof harpWorld>>()
+
 it.each([[526290, true, 0], [5, true, 0], [526290, false, 0], [5, false, 0], [526290, true, 2.45], [5, true, -2.45]] as const)(
-  'walks out and back on Glacial %i with harp playing = %s and offset %i', (seed, playing, offset) => {
-  const { data, sampler, plans } = harpWorld(seed)
+  'walks out and back on Glacial %i with harp playing = %s and offset %s', (seed, playing, offset) => {
+  if (!worlds.has(seed)) worlds.set(seed, harpWorld(seed))
+  const { data, sampler, plans } = worlds.get(seed)!
   const { hearth: h, approach: a, seats } = plans.gathering!
   const harp = plans.harp!, group = plans.yetiPlan.groups[0]
   const family = new Residents(plans, sampler, data.size)
@@ -77,7 +80,6 @@ it.each([[526290, true, 0], [5, true, 0], [526290, false, 0], [5, false, 0], [52
       }
     }
     if (frame === 1 && playing) expect(family.harp!.player).toBe(harp.player.index)
-    if (frame % Math.round(3/dt) === 0) console.info(t, pair().map(o=>[o.index,o.greeting?.stage,gap(o.pose, rey),gap(o.pose,seats[o.index]), gap(o.pose, o.greeting!.mark)]))
   }
   expect(welcomed.size).toBe(2)
   expect(rising).toEqual(welcomed)
