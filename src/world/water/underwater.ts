@@ -989,7 +989,6 @@ export class Underwater {
     if (liquidsAhead.water || liquidsAhead.lava) this.findSky()?.ensureLiquidMedia?.(this.waterInGraph, this.lavaInGraph)
     this.unsubRegen = terrain.onRegenerate?.(() => {
       this.wetGrid.clear()
-      this.inlandMetaVer = -1
     })
     setLensCamera(game.camera)
   }
