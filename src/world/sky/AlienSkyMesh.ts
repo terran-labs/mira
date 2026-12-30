@@ -206,21 +206,22 @@ fn celestialBodyDiscF16(
         let edgeMask = smoothstep(1.28 - aaRing, 1.28 + aaRing, rNorm) * (1.0 - smoothstep(2.36 - aaRing, 2.36 + aaRing, rNorm));
         if (edgeMask > 0.001) {
           let innerVeil = smoothstep(1.28, 1.50, rNorm);
-          let bBand = 0.28 + 0.62 * innerVeil * (0.76 + 0.24 * sin(rNorm * 38.0) * cos(rNorm * 19.0 + 0.8));
-          let aFade = 1.0 - 0.30 * smoothstep(1.98, 2.36, rNorm);
-          let cassiniD = (rNorm - 1.95) * (1.0 / 0.032);
-          let cassini = 1.0 - 0.86 * exp(-min(cassiniD * cassiniD, 16.0));
-          let enckeD = (rNorm - 2.22) * (1.0 / 0.015);
-          let encke = 1.0 - 0.42 * exp(-min(enckeD * enckeD, 16.0));
+          let ringlets = 0.72 + 0.20 * sin(rNorm * 44.0) * cos(rNorm * 23.0 + 0.8) + 0.08 * sin(rNorm * 91.0);
+          let bBand = 0.22 + 0.66 * innerVeil * ringlets;
+          let aFade = 1.0 - 0.34 * smoothstep(1.98, 2.36, rNorm);
+          let cassiniD = (rNorm - 1.95) * (1.0 / 0.030);
+          let cassini = 1.0 - 0.90 * exp(-min(cassiniD * cassiniD, 16.0));
+          let enckeD = (rNorm - 2.22) * (1.0 / 0.014);
+          let encke = 1.0 - 0.48 * exp(-min(enckeD * enckeD, 16.0));
           let density = clamp(bBand * aFade * cassini * encke, 0.0, 1.0);
           let alongL = dot(rel, light);
           let perpL = length(rel - light * alongL) * invR;
-          let shadow = select(1.0, smoothstep(0.94, 1.06, perpL), alongL < 0.0);
-          let sunOnRing = 0.34 + 0.66 * (0.45 + 0.55 * abs(dot(ringN, light)));
-          let ringTint = mix(vec3<f16>(0.88h, 0.90h, 0.95h), vec3<f16>(0.64h, 0.84h, 0.99h), f16(smoothstep(1.30, 2.34, rNorm)));
-          let ringLit = ringTint * f16((0.07 + 0.93 * shadow) * sunOnRing * 0.92);
+          let shadow = select(1.0, smoothstep(0.95, 1.05, perpL), alongL < 0.0);
+          let sunOnRing = 0.30 + 0.70 * (0.45 + 0.55 * abs(dot(ringN, light)));
+          let ringTint = mix(vec3<f16>(0.85h, 0.88h, 0.93h), vec3<f16>(0.58h, 0.82h, 0.99h), f16(smoothstep(1.30, 2.34, rNorm)));
+          let ringLit = ringTint * f16((0.03 + 0.97 * shadow) * sunOnRing * 0.76);
           ringThroughAir = vec3<f32>(bgH + (ringLit - behindH) * airFex);
-          let aTotal = clamp(edgeMask * density * ringStrength * 0.86, 0.0, 0.92);
+          let aTotal = clamp(edgeMask * density * ringStrength * 0.80, 0.0, 0.86);
           if (tRing < hit) {
             ringAlphaFront = aTotal;
           } else {
@@ -258,23 +259,29 @@ fn celestialBodyDiscF16(
       let cw = f16(color.w);
       if (cw < 0.001h) {
         if (isIce) {
-          let cGrid1 = fract(nr * 5.2 + f32(coarse) * 0.14) - 0.5;
+          let p3 = nr.yzx * 26.5 + vec3<f32>(f32(fine), -f32(coarse), f32(fine)) * 0.45;
+          let micro = f16(dot(sin(p3), cos(p3.yzx + vec3<f32>(1.9, 0.4, 2.7))));
+          let p4 = nr.zxy * 52.0 + vec3<f32>(f32(micro)) * 0.35;
+          let grain = f16(dot(sin(p4), cos(p4.yzx + vec3<f32>(2.3, 1.1, 0.6))));
+          // Broad subtle glacial maria basins vs bright frosted highlands + crisp fine micro-craters and Europa lineae.
+          let basin = smoothstep(-0.30h, 0.18h, coarse * 0.72h + fine * 0.28h + micro * 0.10h);
+          let mariaCol = mix(vec3<f16>(0.42h, 0.52h, 0.63h), vec3<f16>(0.80h, 0.86h, 0.92h), basin);
+          let cGrid1 = fract(nr * 7.8 + f32(coarse) * 0.24) - 0.5;
           let cDist1 = length(cGrid1);
-          let cGrid2 = fract(nr.yzx * 11.4 + f32(fine) * 0.12) - 0.5;
+          let cGrid2 = fract(nr.yzx * 16.5 + f32(fine) * 0.22) - 0.5;
           let cDist2 = length(cGrid2);
-          let bowl1 = f16(smoothstep(0.14, 0.34, cDist1));
-          let rimD1 = (cDist1 - 0.34) * (1.0 / 0.06);
+          let bowl1 = f16(smoothstep(0.08, 0.24, cDist1));
+          let rimD1 = (cDist1 - 0.24) * (1.0 / 0.028);
           let rim1 = f16(exp(-min(rimD1 * rimD1, 16.0)));
-          let bowl2 = f16(smoothstep(0.13, 0.31, cDist2));
-          let rimD2 = (cDist2 - 0.31) * (1.0 / 0.055);
+          let bowl2 = f16(smoothstep(0.07, 0.22, cDist2));
+          let rimD2 = (cDist2 - 0.22) * (1.0 / 0.026);
           let rim2 = f16(exp(-min(rimD2 * rimD2, 16.0)));
-          let highlands = smoothstep(-0.35h, 0.45h, terrain);
-          let maria = mix(vec3<f16>(0.30h, 0.44h, 0.57h), vec3<f16>(0.83h, 0.90h, 0.96h), highlands);
-          let lineae = (1.0h - smoothstep(0.0h, 0.07h, abs(coarse + fine * 0.28h))) * smoothstep(-0.25h, 0.40h, fine);
-          let craterShade = mix(0.76h, 1.0h, bowl1 * (0.35h + 0.65h * bowl2));
-          let craterFrost = (rim1 * 0.24h + rim2 * 0.14h) * (0.45h + 0.55h * highlands);
-          albedo = mix(maria * craterShade, vec3<f16>(0.95h, 0.98h, 1.00h), min(craterFrost, 0.72h)) * (fine * 0.05h + 1.0h);
-          albedo = mix(albedo, vec3<f16>(0.58h, 0.78h, 0.92h), lineae * 0.34h);
+          let craterShade = mix(0.84h, 1.0h, bowl1 * (0.45h + 0.55h * bowl2));
+          let craterFrost = (rim1 * 0.18h + rim2 * 0.13h) * (0.40h + 0.60h * basin);
+          let lineae = (1.0h - smoothstep(0.0h, 0.045h, abs(coarse + fine * 0.34h + micro * 0.08h))) * smoothstep(-0.15h, 0.50h, fine);
+          let relief = 1.0h + micro * 0.055h + grain * 0.030h;
+          albedo = mix(mariaCol * craterShade, vec3<f16>(0.94h, 0.97h, 1.00h), min(craterFrost, 0.55h)) * relief;
+          albedo = mix(albedo, vec3<f16>(0.52h, 0.72h, 0.88h), lineae * 0.28h);
         } else {
           albedo = mix(vec3<f16>(0.38h, 0.40h, 0.43h), vec3<f16>(0.80h, 0.79h, 0.76h), smoothstep(-0.8h, 0.44h, terrain)) * (fine * 0.06h + 1.0h);
         }
@@ -405,21 +412,22 @@ const celestialBodyDiscFp32Fn = Fn(([curCol, direction, disk, color, light, phas
             .mul(float(1).sub(smoothstep(float(2.36).sub(aaRing), float(2.36).add(aaRing), rNorm))).toVar()
           If(edgeMask.greaterThan(0.001), () => {
             const innerVeil = smoothstep(1.28, 1.50, rNorm)
-            const bBand = float(0.28).add(innerVeil.mul(0.62).mul(float(0.76).add(sin(rNorm.mul(38.0)).mul(cos(rNorm.mul(19.0).add(0.8))).mul(0.24))))
-            const aFade = float(1).sub(smoothstep(1.98, 2.36, rNorm).mul(0.30))
-            const cassiniD = rNorm.sub(1.95).mul(1 / 0.032).toVar()
-            const cassini = float(1).sub(exp(min(cassiniD.mul(cassiniD), 16.0).negate()).mul(0.86))
-            const enckeD = rNorm.sub(2.22).mul(1 / 0.015).toVar()
-            const encke = float(1).sub(exp(min(enckeD.mul(enckeD), 16.0).negate()).mul(0.42))
+            const ringlets = float(0.72).add(sin(rNorm.mul(44.0)).mul(cos(rNorm.mul(23.0).add(0.8))).mul(0.20)).add(sin(rNorm.mul(91.0)).mul(0.08))
+            const bBand = float(0.22).add(innerVeil.mul(0.66).mul(ringlets))
+            const aFade = float(1).sub(smoothstep(1.98, 2.36, rNorm).mul(0.34))
+            const cassiniD = rNorm.sub(1.95).mul(1 / 0.030).toVar()
+            const cassini = float(1).sub(exp(min(cassiniD.mul(cassiniD), 16.0).negate()).mul(0.90))
+            const enckeD = rNorm.sub(2.22).mul(1 / 0.014).toVar()
+            const encke = float(1).sub(exp(min(enckeD.mul(enckeD), 16.0).negate()).mul(0.48))
             const density = clamp(bBand.mul(aFade).mul(cassini).mul(encke), 0, 1)
             const alongL = dot(rel, light).toVar()
             const perpL = length(rel.sub(light.mul(alongL))).mul(invR)
-            const shadow = select(alongL.lessThan(0), smoothstep(0.94, 1.06, perpL), float(1.0))
-            const sunOnRing = float(0.34).add(float(0.45).add(abs(dot(ringN, light)).mul(0.55)).mul(0.66))
-            const ringTint = mix(vec3(0.88, 0.90, 0.95), vec3(0.64, 0.84, 0.99), smoothstep(1.30, 2.34, rNorm))
-            const ringLit = ringTint.mul(float(0.07).add(shadow.mul(0.93)).mul(sunOnRing).mul(0.92))
+            const shadow = select(alongL.lessThan(0), smoothstep(0.95, 1.05, perpL), float(1.0))
+            const sunOnRing = float(0.30).add(float(0.45).add(abs(dot(ringN, light)).mul(0.55)).mul(0.70))
+            const ringTint = mix(vec3(0.85, 0.88, 0.93), vec3(0.58, 0.82, 0.99), smoothstep(1.30, 2.34, rNorm))
+            const ringLit = ringTint.mul(float(0.03).add(shadow.mul(0.97)).mul(sunOnRing).mul(0.76))
             ringThroughAir.assign(front.add(ringLit.sub(behind).mul(airFex)))
-            const aTotal = clamp(edgeMask.mul(density).mul(ringStrength).mul(0.86), 0, 0.92).toVar()
+            const aTotal = clamp(edgeMask.mul(density).mul(ringStrength).mul(0.80), 0, 0.86).toVar()
             If(tRing.lessThan(hit), () => {
               ringAlphaFront.assign(aTotal)
             }).Else(() => {
@@ -458,23 +466,28 @@ const celestialBodyDiscFp32Fn = Fn(([curCol, direction, disk, color, light, phas
         const terrain = coarse.add(fine.mul(0.34)).toVar()
         If(color.w.lessThan(0.001), () => {
           If(isIce, () => {
-            const cGrid1 = fract(nr.mul(5.2).add(coarse.mul(0.14))).sub(0.5)
+            const p3 = nr.yzx.mul(26.5).add(vec3(fine, coarse.negate(), fine).mul(0.45)).toVar()
+            const micro = dot(sin(p3), cos(vec3(p3.yzx).add(vec3(1.9, 0.4, 2.7)))).toVar()
+            const p4 = nr.zxy.mul(52.0).add(vec3(micro).mul(0.35)).toVar()
+            const grain = dot(sin(p4), cos(vec3(p4.yzx).add(vec3(2.3, 1.1, 0.6)))).toVar()
+            const basin = smoothstep(-0.30, 0.18, coarse.mul(0.72).add(fine.mul(0.28)).add(micro.mul(0.10))).toVar()
+            const mariaCol = mix(vec3(0.42, 0.52, 0.63), vec3(0.80, 0.86, 0.92), basin)
+            const cGrid1 = fract(nr.mul(7.8).add(coarse.mul(0.24))).sub(0.5)
             const cDist1 = length(cGrid1).toVar()
-            const cGrid2 = fract(nr.yzx.mul(11.4).add(fine.mul(0.12))).sub(0.5)
+            const cGrid2 = fract(nr.yzx.mul(16.5).add(fine.mul(0.22))).sub(0.5)
             const cDist2 = length(cGrid2).toVar()
-            const bowl1 = smoothstep(0.14, 0.34, cDist1)
-            const rimD1 = cDist1.sub(0.34).mul(1 / 0.06).toVar()
+            const bowl1 = smoothstep(0.08, 0.24, cDist1)
+            const rimD1 = cDist1.sub(0.24).mul(1 / 0.028).toVar()
             const rim1 = exp(min(rimD1.mul(rimD1), 16.0).negate())
-            const bowl2 = smoothstep(0.13, 0.31, cDist2)
-            const rimD2 = cDist2.sub(0.31).mul(1 / 0.055).toVar()
+            const bowl2 = smoothstep(0.07, 0.22, cDist2)
+            const rimD2 = cDist2.sub(0.22).mul(1 / 0.026).toVar()
             const rim2 = exp(min(rimD2.mul(rimD2), 16.0).negate())
-            const highlands = smoothstep(-0.35, 0.45, terrain).toVar()
-            const maria = mix(vec3(0.30, 0.44, 0.57), vec3(0.83, 0.90, 0.96), highlands)
-            const lineae = float(1).sub(smoothstep(0.0, 0.07, abs(coarse.add(fine.mul(0.28))))).mul(smoothstep(-0.25, 0.40, fine))
-            const craterShade = mix(0.76, 1.0, bowl1.mul(float(0.35).add(bowl2.mul(0.65))))
-            const craterFrost = rim1.mul(0.24).add(rim2.mul(0.14)).mul(float(0.45).add(highlands.mul(0.55)))
-            const iceMoon = mix(maria.mul(craterShade), vec3(0.95, 0.98, 1.00), min(craterFrost, 0.72)).mul(fine.mul(0.05).add(1))
-            albedo.assign(mix(iceMoon, vec3(0.58, 0.78, 0.92), lineae.mul(0.34)))
+            const craterShade = mix(0.84, 1.0, bowl1.mul(float(0.45).add(bowl2.mul(0.55))))
+            const craterFrost = rim1.mul(0.18).add(rim2.mul(0.13)).mul(float(0.40).add(basin.mul(0.60)))
+            const lineae = float(1).sub(smoothstep(0.0, 0.045, abs(coarse.add(fine.mul(0.34)).add(micro.mul(0.08))))).mul(smoothstep(-0.15, 0.50, fine))
+            const relief = float(1).add(micro.mul(0.055)).add(grain.mul(0.030))
+            const iceMoon = mix(mariaCol.mul(craterShade), vec3(0.94, 0.97, 1.00), min(craterFrost, 0.55)).mul(relief)
+            albedo.assign(mix(iceMoon, vec3(0.52, 0.72, 0.88), lineae.mul(0.28)))
           }).Else(() => {
             albedo.assign(mix(vec3(0.38, 0.4, 0.43), vec3(0.8, 0.79, 0.76), hermite(terrain, -0.8, 1 / 1.24)).mul(fine.mul(0.06).add(1)))
           })

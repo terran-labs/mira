@@ -724,10 +724,16 @@ const ORGANIC_CONVERGENCE_LAYOUTS: Readonly<Record<ConvergenceStyle, readonly Or
 }
 
 const WARM_WORLD_IDS = new Set(['ares', 'desert', 'badlands', 'volcanic', 'obsidian'])
+const HERO_WORLD_IDS = new Set(['alpine', 'archipelago', 'ice'])
 
 function isWarmWorldId(id: string | undefined): boolean {
   if (!id || id.includes(':')) return false
   return WARM_WORLD_IDS.has(id.split('~')[0])
+}
+
+function isHeroWorldId(id: string | undefined): boolean {
+  if (!id || id.includes(':')) return false
+  return HERO_WORLD_IDS.has(id.split('~')[0])
 }
 
 function isLunarBody(body: { id?: string; kind?: CelestialKind }): boolean {
@@ -1057,9 +1063,9 @@ function prepareConvergenceBodies(
     let best = pool[0], bestScore = -Infinity
     for (let i = 0; i < pool.length; i++) {
       const p = pool[i]
-      // Prefer cool/alpine/archipelago worlds as the large hero so warm arid worlds contrast cleanly beside them.
-      const coolBonus = isWarmWorldId(p.id) ? 0 : 0.6
-      const score = bodyStaticSize(p.id) + coolBonus - i * 0.05
+      // Prefer luminous Alpine/Archipelago worlds as the large hero so warm arid worlds contrast cleanly beside them.
+      const heroBonus = isHeroWorldId(p.id) ? 1.2 : (isWarmWorldId(p.id) ? 0 : 0.4)
+      const score = bodyStaticSize(p.id) + heroBonus - i * 0.05
       if (score > bestScore) { bestScore = score; best = p }
     }
     usedPlanets.add(best)
@@ -1198,7 +1204,7 @@ export function applyPlanetaryConvergence<T extends {
         let bestIdx = -1, bestScore = -Infinity
         for (let i = 0; i < bodies.length; i++) {
           if (taken[i] || isLunarBody(bodies[i])) continue
-          const sc = bodyStaticSize(bodies[i].id) + (isWarmWorldId(bodies[i].id) ? 0 : 0.6) - i * 0.05
+          const sc = bodyStaticSize(bodies[i].id) + (isHeroWorldId(bodies[i].id) ? 1.2 : (isWarmWorldId(bodies[i].id) ? 0 : 0.4)) - i * 0.05
           if (sc > bestScore) { bestScore = sc; bestIdx = i }
         }
         if (bestIdx >= 0) { assigned[s] = bestIdx; taken[bestIdx] = true }
@@ -1242,8 +1248,8 @@ export function applyPlanetaryConvergence<T extends {
   const ux = ry * cz - rz * cy, uy = rz * cx - rx * cz, uz = rx * cy - ry * cx
 
   // One shared oblique stellar light vector arriving from below-and-beside the horizon (consistent
-  // with the set/setting Sun): positive forward dot (~0.18) yields sculptural crescent-to-quarter
-  // phases (0.33..0.54) varying naturally with each world's position across the sky!
+  // with the set/setting Sun): positive forward dot (~0.26) yields sculptural crescent-to-quarter
+  // phases (0.29..0.52) varying naturally with each world's position across the sky!
   let side = -1
   if (options.lightSide !== undefined && Number.isFinite(options.lightSide) && options.lightSide !== 0) {
     side = options.lightSide > 0 ? 1 : -1
@@ -1251,9 +1257,9 @@ export function applyPlanetaryConvergence<T extends {
     const sunRight = sun[0] * rx + sun[2] * rz
     if (Math.abs(sunRight) > 0.08) side = sunRight > 0 ? 1 : -1
   }
-  const lx = cx * 0.18 + rx * (side * 0.80) - ux * 0.57
-  const ly = cy * 0.18 + ry * (side * 0.80) - uy * 0.57
-  const lz = cz * 0.18 + rz * (side * 0.80) - uz * 0.57
+  const lx = cx * 0.26 + rx * (side * 0.78) - ux * 0.56
+  const ly = cy * 0.26 + ry * (side * 0.78) - uy * 0.56
+  const lz = cz * 0.26 + rz * (side * 0.78) - uz * 0.56
   const ll = Math.hypot(lx, ly, lz) || 1
   const targetLight: Vec3 = [lx / ll, ly / ll, lz / ll]
 
