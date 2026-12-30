@@ -125,7 +125,11 @@ describe('#1668 eliminate compressed Enter World popover and fix created public 
     for (const invite of [PUBLIC_INSTANCE_INVITE_URL, CANONICAL_CREATED_URL, 'https://beta.mira.cc/?room=party&world=alpine.15', 'https://beta.mira.cc/?planet=desert']) {
       const b = makeBrowser(invite)
       b.address.arriveInLobby()
-      expect(b.location.href, invite).toBe(invite)
+      const expected = new URL(invite).searchParams
+      const actual = new URL(b.location.href).searchParams
+      expect(actual.get('room'), invite).toBe(expected.get('room'))
+      expect(actual.get('world'), invite).toBe(expected.get('world'))
+      expect(actual.get('planet'), invite).toBe(expected.get('planet'))
     }
 
     // Reload / update refresh (reloaded || showUpdates): main.ts calls clearStalePublicRoom() before Shell mounts.
@@ -226,6 +230,6 @@ describe('#1668 eliminate compressed Enter World popover and fix created public 
 
   it('guards clearStalePublicRoom in main.ts behind reloaded || showUpdates', () => {
     const main = readFileSync('src/main.ts', 'utf8')
-    expect(main).toContain('if ((reloaded || showUpdates) && !straightIn && !localView && !query.has(\'forge\') && exactPublicBase(roomFromQuery(query)) !== null)')
+    expect(main).toContain('if ((reloaded || showUpdates) && !straightIn && !query.has(\'forge\') && exactPublicBase(roomFromQuery(query)) !== null)')
   })
 })

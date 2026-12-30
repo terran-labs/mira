@@ -305,7 +305,7 @@ async function main(): Promise<void> {
   // Record an invite/room-link arrival before LobbyAddress cleans ?room=lobby from the bar (#252).
   if (!reloaded) recordRoomEntry(location.search)
   const lobbyAddress = new LobbyAddress(location, history)
-  if ((reloaded || showUpdates) && !straightIn && !localView && !query.has('forge') && exactPublicBase(roomFromQuery(query)) !== null) {
+  if ((reloaded || showUpdates) && !straightIn && !query.has('forge') && exactPublicBase(roomFromQuery(query)) !== null) {
     lobbyAddress.clearStalePublicRoom()
     for (const key of ['room', 'world', 'planet', 'seed']) query.delete(key)
   }
