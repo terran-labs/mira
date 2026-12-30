@@ -9,7 +9,7 @@ export type Floor = (x: number, z: number) => number
 
 // Packed with the colour of the tissue. The first component selects a sound
 // band or a moving surface, the second is the tip's freedom to bend.
-export const voice = { moss:0, bass:1, snap:2, hat:3, silk:4, water:5, fan:6, deck:7, mist:8 } as const
+export const voice = { moss:0, bass:1, snap:2, hat:3, silk:4, water:5, fan:6, deck:7, mist:8, beam:9, stone:10 } as const
 
 /** Shared rings, including the wrap from the last rib to the first. A whole
  * colony takes one pair of draws, for solid tissue and translucent membranes. */

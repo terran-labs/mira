@@ -58,13 +58,17 @@ function* shafts(out:Tissue,glass:Tissue,roof:readonly Surface[],sea:number) {
     prism(out,p,.14,-.66,col,.32)
     const r=i%3===1 ? 10.2 : 4.37
     const target=v(-Math.sign(p.x)*r*(.74+.23*sin(a)),sea+(r>6?.17:1.28),r*cos(a)*.6)
-    const line=[top,top.clone().lerp(target,.55),target]
-    const band=i%2?voice.bass:voice.snap
     const width=.014+.006*(i%3)
-    for(const [w,intensity,alpha,flare] of [[width,2.7,.85,1.42],[.063,1.42,.26,2.9],[.18,.99,.099,4.72]]) {
+    for(const [w,intensity,alpha,flare] of [[width,3.3,.86,1.33],[.077,1.66,.29,2.32],[.195,1.24,.129,4.2]]) {
       const foot=target.clone()
       foot.y=Math.max(foot.y,sea+w*flare+.1)
-      glass.stem([top,line[1],foot],w,col,col,intensity,band,.38,alpha,flare)
+      const axis=foot.clone().sub(top).normalize()
+      const across=v(0,1,0).cross(axis).normalize(), along=across.clone().cross(axis)
+      glass.rings(8,2,(j,t)=>{
+        const r=j?w*flare:w
+        const p=(j?foot:top).clone().addScaledVector(across,r*cos(t)).addScaledVector(along,r*sin(t))
+        glass.vertex(p,col,intensity,voice.beam,j*.34,alpha)
+      })
     }
     // Broken reflections stay just above the sea. Standard fog and the
     // shared above-water pass attenuate them with the other membranes.
@@ -92,7 +96,7 @@ function* vapour(glass:Tissue,sea:number) {
       const width=sin(a)*(.54+.24*sin(j)), d=r+width+.44*cos(6*t)
       const rise=(.94+.21*sin(t*4)+.24*cos(k+6*t))*j*.25
       const mist=sin(j*PI*.25)*Math.abs(sin(a))
-      glass.vertex(v(d*sin(t),base+rise,d*cos(t)),light[k%4],.86,voice.mist,.33,mist*(inner?.19:.31))
+      glass.vertex(v(d*sin(t),base+rise,d*cos(t)),light[k%4],.86,voice.mist,.33,mist*(inner?.28:.47))
     })
     yield
   }
@@ -104,7 +108,7 @@ export function* canopy(out:Tissue,glass:Tissue,roof:readonly Surface[],sea:numb
     const wet=layer===4
     const col=wet ? light[(i>>2)%4] : shale[(7*i+layer)%5]
     out.quad(point(a),point(b),point(c),point(d),col,
-      wet?1.47:layer===2?.55:.17,wet?voice.bass:voice.moss)
+      wet?1.47:layer===2?.55:.17,wet?voice.bass:voice.stone)
   })
   yield
   for (let i=0;i<=32;i++) {
@@ -116,8 +120,8 @@ export function* canopy(out:Tissue,glass:Tissue,roof:readonly Surface[],sea:numb
   }
   // Frame the two turntables, leaving the crossing and the slide clear.
   for(const s of [-1,1]) for(let k=0;k<5;k++) {
-    const p=v(s*(.27+k*.57),sea+.79,-5.45+.14*k)
-    prism(out,p,.34,2.7+1.61*cos(.81*k)**2,light[(k+(s>0?2:0))%4],s*.3)
+    const p=v(s*(.22+k*.51),sea+.79,-6.16+.094*k)
+    prism(out,p,.28,2.77+1.63*cos(.81*k)**2,light[(k+(s>0?2:0))%4],s*.3)
   }
   yield* flutes(out,sea)
   yield* shafts(out,glass,roof,sea)

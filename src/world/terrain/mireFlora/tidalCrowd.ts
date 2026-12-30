@@ -30,8 +30,8 @@ function* miniature(near:boolean,mobile:boolean) {
     t.vertex(v(x-.45*r*cos(a),y+r*cos(a),z-r*sin(a)),belly?0xffd392:j%3?0xeaffef:0x7197b0,.48,belly?1:0)
   })
   function oval(x:number,y:number,z:number,w:number,h:number,d:number,col:number,l:number,band=1,tilt=0) {
-    const rows=w>.14 ? t.sample(6,4) : 3
-    t.rings(w>.1 ? n : t.sample(6,4),rows+1,(j,a)=>{
+    const rows=w>.14 ? t.sample(7,4) : 3
+    t.rings(w>.1 ? n : t.sample(7,5),rows+1,(j,a)=>{
       const u=.002+3.137*j/rows
       const r=sin(u), dx=w*cos(a)*r, dz=d*sin(a)*r
       t.vertex(v(x+dx*cos(tilt)+dz*sin(tilt),y-h*cos(u),z+dz*cos(tilt)-dx*sin(tilt)),col,l,band)
@@ -40,13 +40,16 @@ function* miniature(near:boolean,mobile:boolean) {
   oval(.238,.577,0,.284,.162,.23,0xffffff,.55,0)
   oval(.348,.524,0,.187,.08,.19,0xffcd83,.4)
   oval(.434,.53,0,.104,.013,.145,ink,.12)
-  oval(.424,.656,0,.038,.018,.125,ink,.12)
+  // Bridge and brow connect both lenses across the snout.
+  t.stem([v(.395,.678,-.148),v(.452,.691,0),v(.395,.678,.148)],.022,ink,ink,.09,1,0,1,1)
   for(const s of [-1,1]) {
-    const a=-s*.76
-    oval(.33,.667,s*.177,.043,.128,.153,ink,.09,1,a)
-    oval(.351,.673,s*.2,.035,.108,.135,s>0?0x5026c2:0x102f72,.47,1,a)
-    oval(.36,.711,s*.235,.036,.016,.106,0x36ceff,1.35,1,a)
-    if (near && !mobile) oval(.382,.717,s*.24,.016,.042,.012,ice,3)
+    const a=-s*.67
+    t.stem([v(.493,.53,0),v(.46,.535,.099*s),v(.393,.549,.15*s)],.011,ink,ink,.06,1,0,1,.59)
+    if (near) oval(.482,.594,.056*s,.014,.01,.011,ink,.1)
+    oval(.33,.667,s*.174,.052,.116,.157,0x0e1131,.12,1,a)
+    oval(.357,.671,s*.201,.034,.105,.135,0x352180,.67,1,a)
+    oval(.385,.704,s*.216,.018,.013,.104,0x20cbea,1.51,2,a)
+    if (near) oval(.397,.71,s*.231,.012,.031,.012,ice,3,2)
     for(const e of [-1,1]) {
       const hand=e>0
       const socket=hand?v(.06,.36,s*.11):v(-.22,.179,s*.103)
@@ -55,7 +58,7 @@ function* miniature(near:boolean,mobile:boolean) {
       t.stem([socket,elbow,foot],.078,0xffffff,0xffffff,.47,0,0,1,.56)
       const wrist=foot.clone().lerp(elbow,.32)
       t.stem([wrist.clone().lerp(elbow,.15),wrist,foot.clone().lerp(elbow,.15)],
-        .061,ink,cuffs[(hand?2:0)+(s>0?1:0)],2.7,2,0,1,1)
+        .066,ink,cuffs[(hand?2:0)+(s>0?1:0)],4.3,2,0,1,1)
       oval(foot.x,foot.y,foot.z,.093,.045,.065,0xf2fff1,.56,0)
       if (near&&!mobile) for(const i of [-1,0,1]) {
         const tip=foot.clone().add(v(.133-.022*i*i,hand?.068:-.02,i*.068))
@@ -72,8 +75,8 @@ export function raveSkin() {
   const light=uniform(0)
   const p=attribute<'vec4'>('response','vec4')
   const colour=attribute<'vec3'>('color','vec3').mul(p.x.lessThan(.5).select(tint.xyz,vec3(1)))
-  const shimmer=cosine(light.add(tint.w)).mul(.36).add(.91)
-  const base=normalGeometry.y.mul(.32).add(.8)
+  const shimmer=cosine(light.add(tint.w)).mul(.56).add(1.23)
+  const base=normalGeometry.y.mul(.4).add(1.03)
   material.colorNode=colour
   material.emissiveNode=colour.mul(p.z).mul(p.x.greaterThan(1.5).select(shimmer,base)).mul(hotExposureNode())
   material.maskNode=lodDitherKeep(uniform(1).onObjectUpdate(({object})=>Number(object?.userData.fade??1)))
@@ -138,10 +141,10 @@ export function* clubCast(near:boolean,mobile:boolean,roof:Surface[],sea:number,
         gem(.235,.069,.213*side,.014,.017,.092,a,cuffs[index%4],1.24)
         gem(.244,.073,.216*side,.015,.039,.011,a,ice,2.44)
       }
-      const flash=1.55+.69*cos(beat*2*Math.PI+index)
+      const flash=2.2+1.08*cos(beat*2*Math.PI+index)
       for(const leg of actor.legs) {
         pose.multiplyMatrices(inverse,leg.foot.matrixWorld)
-        gem(-leg.end*.037,.022,-leg.side*.006,.033,.056,.059,0,cuffs[index++%4],flash)
+        gem(-leg.end*.037,.022,-leg.side*.006,.034,.068,.069,0,cuffs[index++%4],flash)
       }
       index++
     }

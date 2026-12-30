@@ -30,7 +30,7 @@ export function tidalSeats(roof:readonly Surface[], sea:number) {
         add(v(r*sin(t),sea+(r>5?club.skirt:club.middle),r*cos(t)),v(sin(yaw),0,cos(yaw)),up,scale)
         if (r<5 && i%4===2) {
           const parent=seats.length-1
-          add(v(.095,.53,0),v(1,0,.1),up,.68,parent)
+          add(v(.235,.734,0),v(1,0,.1),up,.61,parent)
         }
       }
     }
@@ -57,7 +57,7 @@ export function tidalSeats(roof:readonly Surface[], sea:number) {
   return seats
 }
 
-const motion=new Matrix4(), scale=new Vector3(), scratch=new Matrix4()
+const motion=new Matrix4(), scale=new Vector3()
 export function danceAt(seat:Seat,beat:number,parent?:Matrix4) {
   const {phase,climb,frame}=seat
   const wave=sin(PI*(beat%2)+phase)
@@ -71,6 +71,6 @@ export function danceAt(seat:Seat,beat:number,parent?:Matrix4) {
   motion.scale(scale.set(seat.scale,seat.scale*(1+.14*step),seat.scale))
   motion.elements[12]=climb ? .18*sin(PI*(beat%8)/4+phase) : 0
   motion.premultiply(frame)
-  if (parent) motion.premultiply(scratch.copy(parent))
+  if (parent) motion.premultiply(parent)
   return motion
 }
