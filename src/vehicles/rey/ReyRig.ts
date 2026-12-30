@@ -311,7 +311,9 @@ export class ReyRig {
       this.contact.y += .03
       this.turnHand.setFromAxisAngle(this.pole.set(0, -1, 0), Math.atan2(f.x, -f.z))
         .multiply(this.frame.setFromAxisAngle(this.pole.set(1, 0, 0), 1.51))
-      this.pole.set(.68 * side, -.76, .44)
+      // Keep both elbows outside the wall as the chest rolls over the edge.
+      this.pole.set(-f.z * side * .84 - f.x, -.32, f.x * side * .84 - f.z)
+        .applyQuaternion(this.torso.getWorldQuaternion(this.frame).invert())
       this.plant(side < 0 ? this.leftArm : this.rightArm, weight)
     }
   }
@@ -322,7 +324,7 @@ export class ReyRig {
     const deck = this.boardAnchor
     deck.localToWorld(this.contact.set(-boardWidthAt(.105, REY_BOARD_WIDTH) + .042, .032, .09))
     deck.getWorldQuaternion(this.turnHand).multiply(this.frame.set(-.5, -.5, -.5, .5))
-    this.pole.set(-1, .14, -.55)
+    this.pole.set(-1, .15, .55).applyQuaternion(this.torso.getWorldQuaternion(this.frame).invert())
     this.plant(this.leftArm, weight)
     this.grip = weight * .86
   }

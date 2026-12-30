@@ -248,7 +248,7 @@ export class ReyMotion {
       rig.pelvis.position.lerp(this.target.set(-.065 * tuck, -.04 - .59 * tuck, .055 - .12 * tuck), weight)
       rig.pelvis.rotation.set(mix(rig.pelvis.rotation.x, -.20 * tuck, weight),
         mix(rig.pelvis.rotation.y, .15 * tuck, weight), mix(rig.pelvis.rotation.z, .1 * tuck, weight))
-      rig.torso.rotation.set(mix(rig.torso.rotation.x, -.17 - 1.02 * tuck, weight),
+      rig.torso.rotation.set(mix(rig.torso.rotation.x, -.17 - 1.02 * tuck * ease(t, .39, .85), weight),
         mix(rig.torso.rotation.y, -.18 * tuck, weight), mix(rig.torso.rotation.z, -.08 * tuck, weight))
     }
     this.inversePelvis.copy(rig.pelvis.quaternion).invert()
@@ -436,8 +436,8 @@ export class ReyMotion {
       // the edge and keep its print in place while the hips pass it.
       const lead = side < 0
       const t = this.climbTime
-      const up = lead ? MathUtils.smoothstep(t, .5, .83) : MathUtils.smoothstep(t, .77, 1.15)
-      const plant = lead ? MathUtils.smoothstep(t, .80, 1.032) : MathUtils.smoothstep(t, 1.08, 1.46)
+      const up = lead ? MathUtils.smoothstep(t, .58, .85) : MathUtils.smoothstep(t, .77, 1.15)
+      const plant = lead ? MathUtils.smoothstep(t, .83, 1.04) : MathUtils.smoothstep(t, 1.08, 1.46)
       const height = this.edge.y + .13 * (1 - plant)
       this.target.set(side * .17, mix(lead ? -.60 : -.86, height, up),
         mix(lead ? -.12 : .085, this.edge.z - (lead ? .235 : .45), plant))
@@ -456,7 +456,11 @@ export class ReyMotion {
     if (length > 1e-5) this.target.multiplyScalar(1 / length)
     else this.target.copy(DOWN)
     const reach = Math.max(Math.abs(thigh - shin) + 0.001, Math.min(thigh + shin - 0.001, length))
-    this.bend.set(side * (board * .24 + this.climbing * 1.55), 0, -1)
+    this.bend.set(side * board * .24, 0, -1)
+    if (this.climbing) {
+      const lift = MathUtils.smoothstep(this.climbTime, side < 0 ? .78 : .99, side < 0 ? .92 : 1.18)
+      this.bend.lerp(this.up.set(side * 1.3, 1.2 * lift, -.45 - lift).applyQuaternion(this.inversePelvis), this.climbing)
+    }
     this.bend.addScaledVector(this.target, -this.bend.dot(this.target))
     if (this.bend.lengthSq() < 1e-5) this.bend.crossVectors(this.target, this.right.set(1, 0, 0))
     this.bend.normalize()
