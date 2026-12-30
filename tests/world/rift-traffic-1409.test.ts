@@ -5,6 +5,7 @@ import { MeshBasicNodeMaterial, PerspectiveCamera, Scene } from 'three/webgpu'
 import { createWorld, groups, GROUP_ALL, GROUP_VEHICLE, initPhysics, RAPIER, FIXED_DT } from '../../src/core/physics'
 import type { Game } from '../../src/core/Game'
 import { HiddenMeshes } from '../../src/core/hiddenMeshes'
+import { detailLevel } from '../../src/vehicles/skins/mergeStatic'
 import { vehiclePartsAsked, vehiclePartsWait, vehiclesSeen } from '../../src/core/lateVehicleParts'
 import { setWorldVehicles, type WorldPerson } from '../../src/world/people'
 import { setDayClock } from '../../src/world/sky/dayCycle'
@@ -224,15 +225,19 @@ it('keeps a solid queue clear of an overturned chassis and releases every body o
     fleet!.draw()
     expect(trucks.map(m=>m.layers.mask)).toEqual(masks)
     game.camera.position.copy(roots[0].position)
+    // The synchronous Node fallback builds before it can subscribe to
+    // detail changes. Observe the selector through the browser skin's hook.
+    let level=2
+    const detach=roots[0].userData.registerVehicleDetail((d:number,remote:boolean)=>{level=detailLevel(d,remote)})
     vehiclePartsAsked(['instanced vehicle surface'],Promise.resolve())
     const ready=vehiclePartsWait('cyber')
     fleet!.draw()
     expect(roots[0].visible).toBe(true)
-    expect(roots[0].getObjectByName('cyber-lod1')?.visible).toBe(true)
-    expect(roots[0].getObjectByName('cyber-wheels')?.visible).toBe(false)
+    expect(level).toBe(1)
     await ready
     fleet!.draw()
-    expect(roots[0].getObjectByName('cyber-wheels')?.visible).toBe(true)
+    expect(level).toBe(0)
+    detach()
     for(let i=0;i<1000;i++){
       now+=FIXED_DT
       fleet!.fixedUpdate(FIXED_DT)
