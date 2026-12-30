@@ -320,7 +320,7 @@ export class ReyRig {
     // The left palm cups the toe edge between the boots. The right arm
     // still follows the tow line as the chest folds into the grab.
     const deck = this.boardAnchor
-    deck.localToWorld(this.contact.set(-boardWidthAt(0, REY_BOARD_WIDTH) + .042, .032, 0))
+    deck.localToWorld(this.contact.set(-boardWidthAt(.105, REY_BOARD_WIDTH) + .042, .032, .09))
     deck.getWorldQuaternion(this.turnHand).multiply(this.frame.set(-.5, -.5, -.5, .5))
     this.pole.set(-1, .14, -.55)
     this.plant(this.leftArm, weight)

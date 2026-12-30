@@ -234,7 +234,7 @@ export class ReyMotion {
       const grab = MathUtils.clamp(p.grab, 0, 1)
       // Load the rear hip and bow diagonally between the knees. Solve
       // the boots against the original board after changing the pelvis.
-      rig.pelvis.position.lerp(this.target.set(.055, -.505, .035), grab)
+      rig.pelvis.position.lerp(this.target.set(.055, -.547, -.005), grab)
       rig.pelvis.rotation.x = mix(rig.pelvis.rotation.x, -.27, grab)
       rig.torso.rotation.set(mix(rig.torso.rotation.x, -1.07, grab),
         mix(rig.torso.rotation.y, -.22, grab), mix(rig.torso.rotation.z, .77, grab))

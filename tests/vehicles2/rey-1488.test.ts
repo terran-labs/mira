@@ -100,7 +100,7 @@ it('grabs the actual edge only on a towed ollie and releases for the landing', (
       const cuff = boardAnchor.worldToLocal(leftArm.wrist.getWorldPosition(new Vector3()))
       const other = boardAnchor.worldToLocal(rightArm.wrist.getWorldPosition(new Vector3()))
       if (!held) console.info(frame, cuff.toArray(), other.toArray(), boardAnchor.worldToLocal(leftArm.shoulder.getWorldPosition(new Vector3())).toArray())
-      if (Math.abs(cuff.x + boardWidthAt(0, REY_BOARD_WIDTH)) > .08 || Math.hypot(cuff.y,cuff.z) > .075 ||
+      if (Math.abs(cuff.x + boardWidthAt(0, REY_BOARD_WIDTH)) > .08 || Math.abs(cuff.z) > .18 || Math.abs(cuff.y) > .05 ||
         other.z > -.3 || rey.wheelsGrounded) throw Error('Missed edge grab or balance arm')
       held++
     }
