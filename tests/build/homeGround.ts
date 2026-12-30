@@ -1,5 +1,5 @@
 import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
-import { passesForWorld, playerPasses, type TerrainData } from '../../src/world/terrain/generate'
+import { passesForWorld, playerPasses, type GenerateOptions, type TerrainData } from '../../src/world/terrain/generate'
 import { sealSeam } from '../../src/world/terrain/sampler'
 import type { SculptStamp } from '../../src/world/terrain/sculpt'
 
@@ -12,19 +12,38 @@ export function openGround(data: TerrainData) {
   return data
 }
 
+export type PlayerEditOptions = Pick<GenerateOptions, 'sculpt' | 'paths' | 'pathTuning' | 'scatter' | 'scatterKeepOut'>
+
+/**
+ * Replay player-only passes onto a fresh clone of an unsealed base `plain` terrain
+ * (such as one from `sharedTerrain`), matching `generateTerrain(..., options)` + `openGround`
+ * without re-running the full planet generation pipeline.
+ */
+export function shapeOpenGround(
+  plain: TerrainData,
+  options?: PlayerEditOptions,
+  made?: TerrainData,
+): TerrainData {
+  const data = structuredClone(plain)
+  if (!options) return openGround(data)
+  const base = passesForWorld(data)
+  const after = playerPasses(base, options).slice(base.length)
+  if (!after.length) return openGround(data)
+  sealSeam(data)
+  for (const pass of after) pass.run(data)
+  data.shaped = true
+  openGround(data)
+  if (made) data.made = made
+  else data.made = openGround(structuredClone(plain))
+  return data
+}
+
 /** Never open a cave in sharedTerrain itself. Replay the player's passes on a fresh copy
  * before opening the caves, including the pass that carries a stroke into the saved hill. */
 export function homeGround(plain: TerrainData) {
   const made = openGround(structuredClone(plain))
   function shape(sculpt: readonly SculptStamp[]) {
-    const data = structuredClone(plain)
-    sealSeam(data)
-    const base = passesForWorld(data)
-    for (const pass of playerPasses(base, { sculpt }).slice(base.length)) pass.run(data)
-    data.shaped = true
-    openGround(data)
-    data.made = made
-    return data
+    return shapeOpenGround(plain, { sculpt }, made)
   }
   return { made, shape }
 }

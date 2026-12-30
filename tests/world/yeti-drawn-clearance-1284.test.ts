@@ -191,19 +191,45 @@ it('leaves five centimetres between dressed Yetis for a full Glacial day, includ
       if (home < 3 || !grown) throw Error(`Only ${home} at the fire at ${t}, grown host: ${grown}`)
     }
     const day = effectiveDayLength()
+    // Conservative horizontal reach per Yeti from its root position, derived from its dressed
+    // bounding boxes plus stride/arm-swing margin so pairs far apart never burn matrix updates.
+    const bound = new Float64Array(bodies.length)
+    for (const root of roots) root.updateWorldMatrix(true, true)
+    for (let i = 0; i < bodies.length; i++) {
+      const p = independent[i].position
+      let r = 0
+      for (let k = 0; k < 8; k++) {
+        const angle = k * Math.PI / 4, x = Math.cos(angle), z = Math.sin(angle)
+        r = Math.max(r, support[i](x, z, 'box') - (p.x * x + p.z * z))
+      }
+      bound[i] = Math.max(r + 1.2, 2.5)
+    }
+    const updatedAt = new Int32Array(bodies.length).fill(-1)
+    let tickIdx = 0
     let minimum = Infinity, walked = false, seated = false, comparisons = 0
     let worst = ''
     for (let t = .25; t <= day; t += .25) {
+      tickIdx++
       now = start + t
       family.update(30.1 + t)
       clearance(t)
-      for (const root of roots) root.updateWorldMatrix(true, true)
       walked ||= family.residents.yeti.some(one => one.pose.speed > 0)
       seated ||= family.residents.yeti.every(({ pose, index }) => pose.rest > .9 &&
         Math.hypot(pose.x - seats[index].x, pose.z - seats[index].z) < .01)
       for (let i = 1; i < bodies.length; i++) for (let j = 0; j < i; j++) {
         const a = independent[i].position, b = independent[j].position
         const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz)
+        if (d > bound[i] + bound[j] + .25) continue
+        if (updatedAt[i] !== tickIdx) {
+          independent[i].updateWorldMatrix(true, true)
+          if (i === carrier) roots[rider].updateWorldMatrix(true, true)
+          updatedAt[i] = tickIdx
+        }
+        if (updatedAt[j] !== tickIdx) {
+          independent[j].updateWorldMatrix(true, true)
+          if (j === carrier) roots[rider].updateWorldMatrix(true, true)
+          updatedAt[j] = tickIdx
+        }
         const x = dx / d, z = dz / d
         // A separating plane covers every triangle, including the hair tips.
         comparisons++

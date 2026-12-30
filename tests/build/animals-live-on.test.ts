@@ -34,13 +34,14 @@ import { setDayClock } from '../../src/world/sky/dayCycle'
 import { fireBaseGround, fireLaid, fireSites, FIRE_BANK_MARGIN } from '../../src/world/terrain/fireFlora/layout'
 import { fireFootprint } from '../../src/world/terrain/fireFlora/plantFootprints'
 import { forestOccupancy } from '../../src/world/terrain/forest'
-import { generateTerrain, type GenerateOptions, type TerrainData } from '../../src/world/terrain/generate'
+import type { GenerateOptions, TerrainData } from '../../src/world/terrain/generate'
 import { NotingSampler, changedGround, type GroundTiles } from '../../src/world/terrain/groundTiles'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
 import type { MireFlora } from '../../src/world/terrain/mireFlora/MireFlora'
 import { mireLaid, mirePlants } from '../../src/world/terrain/mireFlora/planting'
-import { openGround } from './homeGround'
+import { shapeOpenGround } from './homeGround'
+import { sharedTerrain } from '../world/sharedTerrain'
 import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
 import { SCULPT, setSculptSource, type SculptStamp } from '../../src/world/terrain/sculpt'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -64,12 +65,11 @@ function world(planet: string, seed: number) {
   applyPlanet(planet, seed, { nameSeed: 1, resetWorld: true, fresh: true })
   snapSeaLevel()
   // Every shaped world of one planet holds the same made one, as in the game: what is known of that is worked out once.
+  const base = sharedTerrain(seed, currentTerrainSettings())
   let made: TerrainData | undefined
   const make = (how?: GenerateOptions): TerrainData => {
-    const data = generateTerrain(seed, currentTerrainSettings(), how)
-    openGround(data)
-    if (made) data.made = made
-    else made = data
+    const data = shapeOpenGround(base, how, made)
+    if (!made) made = data
     return data
   }
   const ground = new NotingSampler(make()), sea = worldLavaAltitude.value, leads = new LeadKeeper()
