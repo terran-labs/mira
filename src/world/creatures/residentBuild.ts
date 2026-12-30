@@ -1,15 +1,15 @@
-import { RESIDENT_APPROACH } from '../../core/lateShaderList'
 import type { Game } from '../../core/Game'
 import type { LateJob } from '../../core/sliced'
 import { worldPeople } from '../people'
 
 type Point = { x: number; z: number }
 type Distance = (point: Point) => number
+const RESIDENT_APPROACH = 60
 const approaching = new WeakSet<LateJob>()
 
 /** The dive interpolates position and lens with the same fall fraction.
  * Check both ends and sample the path to within two metres. The extra
- * approach distance belongs only to play, for shaders as well as bodies. */
+ * approach distance only prioritizes model slices during play. */
 export function nearArrival(game: Game, away: Distance, sight: number | ((fov: number) => number), spawn?: Point): boolean {
   const at = (fov: number) => typeof sight === 'number' ? sight : sight(fov)
   const flight = game.arrivalView
