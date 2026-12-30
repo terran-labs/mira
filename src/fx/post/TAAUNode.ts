@@ -73,6 +73,16 @@ function halton(index: number, base: number): number {
 const _haltonOffsets: [number, number][] = Array.from({ length: 16 }, (_, i) => [halton(i + 1, 2), halton(i + 1, 3)])
 let _rendererState: unknown
 
+/**
+ * How far from the output pixel its four neighbours are read, in the scene's coarse pixels, where only the camera's own
+ * motion is known (#1552). The older picture of a thing that moves by itself does not fit and is held inside the range
+ * of these five reads. Read by whole coarse pixels, every output pixel in one of them had the same range, and what was
+ * left of the older picture showed as blocks: a moving vehicle got stepped edges, and its light bar broke into dashes.
+ * Read smoothly from the output pixel itself, the range changes from one output pixel to the next, as an edge does.
+ * Farther out the bar keeps some of its dashes; nearer in, a line finer than a pixel flickers while nothing moves.
+ */
+export const RANGE_REACH = 0.67
+
 // Fast f16 RGB range check for TAAU Catmull-Rom gating: flat sky/road/cloud neighborhoods
 // (L1 RGB span <= 0.006) skip 4 extra history taps without computing YCoCg or variance sqrt first.
 const taauIsEdgyF16 = wgslFn(`
@@ -190,11 +200,12 @@ export class TAAUNode extends Node {
     clearViewOffset?(): void
     updateProjectionMatrix?(): void
     projectionMatrix: Matrix4
+    aspect?: number
   }
   private renderScale: number
   private readonly _isSubRes = uniform(0)
 
-  private readonly _targets: [RenderTarget, RenderTarget]
+  private _targets: [RenderTarget, RenderTarget]
   private _readIndex = 0
   private _validHistory = false
   private _jitterIndex = 0
@@ -274,6 +285,31 @@ export class TAAUNode extends Node {
     this._validHistory = false
     this._hasHistory.value = 0
     this._stationary.value = 0
+  }
+
+  /** Let go of a settled view's held phase, so that this many draws bring one of each shifted sample (#1556). */
+  startCycle(): number {
+    this._stillFrames = 0
+    this._jitterIndex = 1 // a settled view is held on phase 0, so that one comes last
+    return _haltonOffsets.length
+  }
+
+  /** Set the gathered picture aside, with its sample and camera, and go on with an empty one. What it returns brings all of it back (#1556). */
+  setAside(): () => void {
+    const { _targets, _readIndex, _jitterIndex, _stillFrames, _validHistory } = this
+    const view = this._savedView.clone(), proj = this._savedProj.clone(), shown = this._textureNode.value, read = this._historyTexNode.value
+    const { aspect } = this.camera
+    this._targets = [_targets[0].clone(), _targets[1].clone()]
+    this.resetHistory()
+    return () => {
+      for (const target of this._targets) deferTextureDispose(target)
+      Object.assign(this, { _targets, _readIndex, _jitterIndex, _stillFrames, _validHistory })
+      this._savedView.copy(view); this._savedProj.copy(proj)
+      // Three takes the camera's shape from the size a shifted sample is drawn at. Rounded pixels make the photo's differ by a hair, which reads as a moved camera.
+      if (aspect !== undefined) { this.camera.aspect = aspect; this.camera.updateProjectionMatrix?.() }
+      this._textureNode.value = shown; this._historyTexNode.value = read // no pass may read a target that is gone
+      this.setSize(_targets[0].width, _targets[0].height)
+    }
   }
 
   setSize(width: number, height: number): void {
@@ -552,15 +588,11 @@ export class TAAUNode extends Node {
               })
             })
           }
-          if (!this.velocityNode) {
-            x0 = bx.sub(int(1)).max(int(0)).toVar(); x1 = bx.add(int(1)).min(lowMaxI.x).toVar()
-            y0 = by.sub(int(1)).max(int(0)).toVar(); y1 = by.add(int(1)).min(lowMaxI.y).toVar()
-          }
           // Current sample and its four axial neighbors form the YCoCg variance box.
-          const left = this.beautyNode.load(ivec2(x0, by)).toVar()
-          const right = this.beautyNode.load(ivec2(x1, by)).toVar()
-          const up = this.beautyNode.load(ivec2(bx, y0)).toVar()
-          const down = this.beautyNode.load(ivec2(bx, y1)).toVar()
+          const around = (dx: number, dy: number): N => this.velocityNode
+            ? this.beautyNode.load(ivec2(dx < 0 ? x0 : dx > 0 ? x1 : bx, dy < 0 ? y0 : dy > 0 ? y1 : by)).toVar()
+            : this.beautyNode.sample(currentUv.add(vec2(dx, dy).mul(RANGE_REACH).div(lowSize))).level(float(0)).toVar()
+          const left = around(-1, 0), right = around(1, 0), up = around(0, -1), down = around(0, 1)
           const n0 = max(left.rgb, vec3(0)).toVar()
           const n1 = max(right.rgb, vec3(0)).toVar()
           const n2 = max(up.rgb, vec3(0)).toVar()
