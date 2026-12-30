@@ -205,6 +205,7 @@ export const PLANETS: readonly PlanetRecipe[] = [
     values: {
       ...planetWeather('swamp'),
       ...SKY_PRESETS['Mire green'], 'sky.aurora': 0.9, 'sky.meteors': 0.8, 'weather.cloudCoverage': 0.56, 'weather.fogDensity': 0.00044, 'world.atmosphere': 1.42,
+      'sun.timeOfDay': 11,
       // Murky: a tenth of the bed's light is left after 6 m of water, not the clear default's 15 (#77).
       'water.clarity': 6,
       'terrain.kind': 1, 'terrain.look': 8, 'world.seaKind': 1, 'world.lavaAltitude': 0,
