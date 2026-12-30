@@ -2895,11 +2895,12 @@ export function* riverSurfaceSteps(
           const depth = Math.fround(vy) - g
           if (depth <= 0) {
             edgeVal = 0
-          } else if (slope > 0.35 && onLand && absOff > 0) {
-            // Smoothly feather steep cliffside river margins as depth approaches rock instead of
-            // popping discontinuously from edge = 0 to full opacity at 1 cm clearance (#1657).
+          } else if (slope > 1.2 && onLand && absOff > 0) {
+            // Smoothly ramp cliffside margin feathering only on near-vertical cliff rows (slope 1.2 -> 2.0),
+            // leaving ordinary rapids (slope <= 1.2) bit-for-bit untouched (#1657).
+            const cliffSlope = Math.min(1, (slope - 1.2) / 0.8)
             const cliffFade = Math.min(1, depth / 0.55)
-            edgeVal *= cliffFade * cliffFade
+            edgeVal *= 1 - cliffSlope * (1 - cliffFade * cliffFade)
           }
         }
       }

@@ -321,11 +321,11 @@ describe('#1657 Stage A plunge-pool bubble entrainment and capillary spheroids',
     clipped.dispose()
     full.dispose()
 
-    // Steep cliffside waterBanks margin at shallow clearance tapers smoothly instead of popping to full edge.
-    const steepPoints = Array.from({ length: 6 }, (_, i) => ({ x: i * 1.5, y: 20 - i * 3, z: 0 }))
+    // Steep cliffside waterBanks margin (slope = 2.89) at shallow clearance tapers smoothly instead of popping.
+    const steepPoints = Array.from({ length: 6 }, (_, i) => ({ x: i * 1.5, y: 20 - i * 4.335, z: 0 }))
     const cliffGround = {
       heightAt: (x: number, z: number) => {
-        const y = 20 - x * 2
+        const y = 20 - x * 2.89
         return Math.abs(z) > 2.0 ? y - 0.12 : y - 1.5
       },
     }
@@ -346,6 +346,36 @@ describe('#1657 Stage A plunge-pool bubble entrainment and capillary spheroids',
     }
     expect(shallowOuterCount).toBeGreaterThan(0)
     ribbon.dispose()
+
+    // Ordinary rapids (slope = 0.6 <= 1.2) keep exact un-faded edge and position values bit-for-bit.
+    const rapidPoints = Array.from({ length: 6 }, (_, i) => ({ x: i * 1.5, y: 20 - i * 0.9, z: 0 }))
+    const rapidGround = {
+      heightAt: (x: number, z: number) => {
+        const y = 20 - x * 0.6
+        return Math.abs(z) > 2.0 ? y - 0.12 : y - 1.5
+      },
+    }
+    const rapidRibbon = buildRiverSurface(rapidGround, rapidPoints, 10, () => 4, 1, {
+      alongSurface: true,
+      bankTucked: true,
+      waterBanks: { cell: 4, carvedHead: false },
+    })
+    const rp = rapidRibbon.getAttribute('position'), re = rapidRibbon.getAttribute('edge'), ruv = rapidRibbon.getAttribute('uv')
+    const rSlope = rapidRibbon.getAttribute('slope')
+    let checkedRapidOuter = 0
+    for (let i = 0; i < rp.count; i++) {
+      const absU = Math.abs(ruv.getX(i))
+      const g = rapidGround.heightAt(rp.getX(i), rp.getZ(i))
+      expect(rSlope.getX(i)).toBeCloseTo(0.6, 5)
+      // Non-skirt outer wet column (absU = 3.75, half = 5, skirt = 1.25 -> un-faded edge = 5 - 3.75 = 1.25).
+      if (absU > 3.5 && absU < 4.5 && rp.getY(i) > g) {
+        expect(re.getX(i)).toBeCloseTo(5 - absU, 6)
+        expect(rp.getY(i)).toBeGreaterThan(g)
+        checkedRapidOuter++
+      }
+    }
+    expect(checkedRapidOuter).toBeGreaterThan(0)
+    rapidRibbon.dispose()
   })
 
   it('isolates plunge shading via signed fade and reuses nearbyPool without per-frame allocation', () => {
