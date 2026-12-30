@@ -2420,12 +2420,22 @@ export class PostChain {
       const filter = denoise(giNode.getGINode(), { depth: sourceDepth, normal: normals, camera, quality: 'fast' })
       const camNear = reference('near', 'float', camera)
       const camFar = reference('far', 'float', camera)
-      const aoSource = aoNode ? texture(aoNode.getTextureNode().value) : giNode.getAONode()
+      const aoPacked: N = !aoOn
+        ? float(1)
+        : aoNode
+          ? Fn(() => {
+            // PreparedGTVBAONode skips drawing once warmed when scale <= 0.001 (#667 lava/deep-water
+            // suppression), leaving the last pre-dive frame in GTVBAO.AO. Gate the Ultra pack on
+            // aoNode.scale > 0.001 so stale pre-dive AO never stays stuck in filtered.a.
+            const out = float(1).toVar()
+            If(aoNode.scale.greaterThan(0.001), () => {
+              out.assign(bilateralAoSample(texture(aoNode.getTextureNode().value), sourceDepth, normals, camNear, camFar, u.invScreenSize))
+            })
+            return out
+          })()
+          : bilateralAoSample(giNode.getAONode(), sourceDepth, normals, camNear, camFar, u.invScreenSize)
       const filtered: N = rtt(
-        vec4(
-          (filter as N).rgb,
-          aoOn ? bilateralAoSample(aoSource, sourceDepth, normals, camNear, camFar, u.invScreenSize) : float(1),
-        ),
+        vec4((filter as N).rgb, aoPacked),
         null,
         null,
         { resolutionScale: aoScale, type: THREE.HalfFloatType, depthBuffer: false, generateMipmaps: false },

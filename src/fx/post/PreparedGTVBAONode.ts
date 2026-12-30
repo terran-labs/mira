@@ -3,7 +3,7 @@
  *
  * Zero-dependency TSL port of the core cosine-weighted visibility-bitmask AO math from:
  *   - norio/three-gtvbao v0.4.0 (MIT License, Copyright (c) 2026 norio,
- *     https://github.com/norio/three-gtvbao)
+ *     https://github.com/norio/three-gtvbao; notice in public/brand/licenses/three-gtvbao.txt)
  *   - GT-VBAO horizon CDF remaps and view-vector slice frame by Mirko Salm (TinyTexel),
  *     https://www.shadertoy.com/view/XXGSDd (dual CC0 1.0 / MIT License)
  *

@@ -13,15 +13,17 @@
  *    recognizes it automatically, and `PostChain` allocates zero GT-VBAO nodes when `?ao=gtvbao`
  *    is absent or when `post.ao` is 0 (such as Mobile Medium).
  */
+import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 import {
-  DepthTexture, GLSLNodeBuilder, NodeMaterial, PerspectiveCamera, QuadMesh, Scene, Texture,
-  WebGPURenderer, WGSLNodeBuilder, type NodeBuilder,
+  ACESFilmicToneMapping, DepthTexture, GLSLNodeBuilder, NodeMaterial, PerspectiveCamera, QuadMesh,
+  Scene, Texture, Vector3, WebGPURenderer, WGSLNodeBuilder, type NodeBuilder,
 } from 'three/webgpu'
 import { float, texture } from 'three/tsl'
-import { flashSwitchNames, readFlashSwitches } from '../../src/core/flashSwitches'
+import { flashSwitchNames, flashSwitches, readFlashSwitches } from '../../src/core/flashSwitches'
 import { FIELD_SWITCHES } from '../../src/core/fieldSwitches'
 import { submergedAoFactor } from '../../src/fx/post/aoFilter'
+import { PostChain } from '../../src/fx/post/PostChain'
 import {
   GTVBAO_SLICE_COUNT,
   GTVBAO_STEP_COUNT,
@@ -196,5 +198,119 @@ describe('PreparedGTVBAONode #667 suppression and disposal lifecycle (#1656)', (
     pass.dispose()
     expect(matDispose).toHaveBeenCalledTimes(1)
     expect(pass.updateBefore(fakeFrame)).toBeUndefined()
+  })
+
+  it('gates Ultra ?ao=gtvbao filtered.a on aoNode.scale > 0.001 under lava while leaving normal Ultra SSGI untouched', () => {
+    const prevFlag = flashSwitches.aoGtvbao
+    const camera = new PerspectiveCamera(60, 16 / 9, 0.2, 2000)
+    const scene = new Scene()
+    const renderer = makeRenderer(false, false)
+    const makeUltraSpec = (aoGtvbao: boolean) => ({
+      glassOnly: false, key: aoGtvbao ? 'ultra-gtvbao-test' : 'ultra-ssgi-test', tier: 'full' as const,
+      glowOn: false, glowMarks: false, sunProbeOn: false, shaftsOn: false, shaftRework: false,
+      flareOn: false, flareRework: false, aoOn: true, aoStub: false, aoGtvbao, aoScale: 0.5,
+      focusScale: 0.5, focusOn: false, light: null, contactStubLight: null,
+      toneMap: ACESFilmicToneMapping, toeOn: false, debug: 0, giOn: true, giStub: false,
+      cloudsOn: false, cloudScale: 0.5, cloudSteps: 24, cloudLook: 0, paintedDeck: 0,
+      cloudHighRes: false, cloudTemporal: false, cloudChromaClamp: false, cloudAdaptive: false,
+      cloudSkySun: false, cloudGroundLight: false, cloudBeforeTaau: false, cloudLightTaps: 3,
+      cloudShape: 0, cloudSoftEdge: false, cloudClock: '', fogSteps: 0, fogScale: 0.3,
+      froxelSlices: 0, froxelSun: false, froxelMist: 0, beamSum: false, temporalOn: false,
+      aaMode: 0, velocityMrt: false, taauScale: 1, sharpenOn: false, motionOn: false, composeOn: false,
+    })
+
+    const chain = new PostChain(
+      { quality: { postTier: 'full', getQualityState: () => ({ level: 5, pinned: false }) } },
+      { sunDirection: new Vector3(0, 1, 0) },
+    )
+    const priv = chain as unknown as {
+      build(renderer: WebGPURenderer, scene: Scene, camera: PerspectiveCamera, spec: ReturnType<typeof makeUltraSpec>): {
+        aoNode: PreparedGTVBAONode | null
+        giNode: { aoIntensity: { value: number } } | null
+        giTex: { node: unknown } | null
+      }
+      disposeGraph(graph: unknown): void
+    }
+
+    const compileFilteredAlpha = (giTex: { node: unknown }, Builder: typeof WGSLNodeBuilder | typeof GLSLNodeBuilder, webgl: boolean) => {
+      const mat = new NodeMaterial()
+      mat.fragmentNode = giTex.node as never
+      const dev = makeRenderer(false, webgl)
+      const builder = new Builder(new QuadMesh(mat), dev) as unknown as {
+        camera: PerspectiveCamera; scene: Scene; build(): void; fragmentShader: string
+      }
+      builder.camera = camera
+      builder.scene = scene
+      try {
+        builder.build()
+        return builder.fragmentShader
+      } finally {
+        mat.dispose()
+      }
+    }
+
+    let ultraGtvbao: ReturnType<typeof priv.build> | null = null
+    let ultraSsgi: ReturnType<typeof priv.build> | null = null
+    try {
+      // 1. Ultra with ?ao=gtvbao ON: builds PreparedGTVBAONode and gates filtered.a on aoNode.scale > 0.001.
+      ;(flashSwitches as { aoGtvbao: boolean }).aoGtvbao = true
+      ultraGtvbao = priv.build(renderer, scene, camera, makeUltraSpec(true))
+      expect(ultraGtvbao.aoNode).toBeInstanceOf(PreparedGTVBAONode)
+      expect(ultraGtvbao.giTex).toBeTruthy()
+
+      const aoNode = ultraGtvbao.aoNode!
+      // Warmed node skips drawing when lava suppression drives scale <= 0.001, while scale > 0.001 runs.
+      ;(aoNode as unknown as { _warmed: boolean })._warmed = true
+      aoNode.covered = () => false
+      const setRenderTarget = vi.fn()
+      const fakeFrame = {
+        frameId: 2,
+        renderer: {
+          getDrawingBufferSize: (v: { set(x: number, y: number): unknown }) => v.set(640, 360),
+          setClearColor: vi.fn(),
+          setRenderTarget,
+          render: vi.fn(),
+        },
+      }
+      aoNode.scale.value = submergedAoFactor('lava', 1, 2.5)
+      expect(aoNode.scale.value).toBe(0)
+      expect(aoNode.updateBefore(fakeFrame)).toBeUndefined()
+      expect(setRenderTarget).not.toHaveBeenCalled()
+
+      // Inspect compiled filtered RTT shader in both WGSL and GLSL: defaults alpha to 1.0 and only
+      // samples bilateral GT-VBAO inside the `aoNode.scale > 0.001` uniform guard.
+      const wgslGtvbao = compileFilteredAlpha(ultraGtvbao.giTex!, WGSLNodeBuilder, false)
+      expect(wgslSyntaxErrors(wgslGtvbao)).toEqual([])
+      expect(wgslReservedKeywordErrors(wgslGtvbao)).toEqual([])
+      expect(wgslGtvbao).toMatch(/>\s*0\.001/)
+      expect(wgslGtvbao).toMatch(/=\s*1\.0\s*;/)
+      expect(wgslGtvbao).toMatch(/textureSampleLevel\s*\(/)
+      expect(wgslGtvbao).not.toMatch(/textureSample\s*\(/)
+
+      const glslGtvbao = compileFilteredAlpha(ultraGtvbao.giTex!, GLSLNodeBuilder, true)
+      expect(glslGtvbao).toMatch(/>\s*0\.001/)
+      expect(glslGtvbao).toMatch(/=\s*1\.0\s*;/)
+
+      // 2. Normal Ultra SSGI (?ao=gtvbao OFF): zero PreparedGTVBAONode allocated and normal SSGI path untouched.
+      ;(flashSwitches as { aoGtvbao: boolean }).aoGtvbao = false
+      ultraSsgi = priv.build(renderer, scene, camera, makeUltraSpec(false))
+      expect(ultraSsgi.aoNode).toBeNull()
+      expect(ultraSsgi.giTex).toBeTruthy()
+      const wgslSsgi = compileFilteredAlpha(ultraSsgi.giTex!, WGSLNodeBuilder, false)
+      expect(wgslSyntaxErrors(wgslSsgi)).toEqual([])
+      expect(wgslSsgi).not.toMatch(/>\s*0\.001/)
+    } finally {
+      ;(flashSwitches as { aoGtvbao: boolean }).aoGtvbao = prevFlag
+      if (ultraGtvbao) priv.disposeGraph(ultraGtvbao)
+      if (ultraSsgi) priv.disposeGraph(ultraSsgi)
+      chain.dispose()
+    }
+  })
+
+  it('ships the verbatim MIT licence notice for norio/three-gtvbao under public/brand/licenses', () => {
+    const notice = readFileSync(new URL('../../public/brand/licenses/three-gtvbao.txt', import.meta.url), 'utf8')
+    expect(notice).toContain('MIT License')
+    expect(notice).toContain('Copyright (c) 2026 norio')
+    expect(notice).toContain('Mirko Salm')
   })
 })
