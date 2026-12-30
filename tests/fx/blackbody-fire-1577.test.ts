@@ -5,7 +5,8 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import { defaultForChannel, params } from '../../shared/params'
-import { flashSwitches } from '../../src/core/flashSwitches'
+import { flashSwitches, readFlashSwitches } from '../../src/core/flashSwitches'
+import { isOn, setFieldSwitch } from '../../src/core/fieldSwitches'
 import { fireBlackbody } from '../../src/fx/params'
 import {
   BLACKBODY_VARIANTS,
@@ -24,7 +25,7 @@ import { createCampFire } from '../../src/world/yetiCamp/fire'
 
 afterEach(() => {
   params.set(fireBlackbody.def.id, fireBlackbody.def.default)
-  flashSwitches.fireBlackbody = 0
+  flashSwitches.fireBlackbody = null
 })
 
 describe('CIE 1931 Planck + Hottel-Broughton soot blackbody curve (#1577)', () => {
@@ -116,16 +117,38 @@ describe('energy-conserving motion-blurred spark streaks (#1577)', () => {
 })
 
 describe('param gating, channel parity, and zero-rebuild shader wiring (#1577)', () => {
-  it('defaults to off (0) identically on beta and production with live param/switch override', () => {
+  it('defaults to Balanced Blackbody (1) identically on beta and production with ?fireBlackbody=0..3 diagnostic overrides', () => {
     expect('betaDefault' in fireBlackbody.def).toBe(false)
-    expect(defaultForChannel(fireBlackbody.def, 'production')).toBe(0)
-    expect(defaultForChannel(fireBlackbody.def, 'beta')).toBe(0)
+    expect(defaultForChannel(fireBlackbody.def, 'production')).toBe(1)
+    expect(defaultForChannel(fireBlackbody.def, 'beta')).toBe(1)
     expect(fireBlackbody.def.scope).toBe('client')
-    expect(activeBlackbodyMode()).toBe(0)
-
-    flashSwitches.fireBlackbody = 1
+    expect(readFlashSwitches('').fireBlackbody).toBeNull()
     expect(activeBlackbodyMode()).toBe(1)
+
+    // Live parameter switching works cleanly when no URL switch pins it.
+    params.set(fireBlackbody.def.id, 2)
+    expect(activeBlackbodyMode()).toBe(2)
     params.set(fireBlackbody.def.id, 3)
+    expect(activeBlackbodyMode()).toBe(3)
+    params.set(fireBlackbody.def.id, 0)
+    expect(activeBlackbodyMode()).toBe(0)
+    params.set(fireBlackbody.def.id, 1)
+
+    // ?fireBlackbody=0 explicitly forces legacy ramps off; ?fireBlackbody=1..3 selects variants.
+    expect(readFlashSwitches('?fireBlackbody=0').fireBlackbody).toBe(0)
+    expect(readFlashSwitches('?fireBlackbody=1').fireBlackbody).toBe(1)
+    expect(readFlashSwitches('?fireBlackbody=2').fireBlackbody).toBe(2)
+    expect(readFlashSwitches('?fireBlackbody=3').fireBlackbody).toBe(3)
+    expect(readFlashSwitches('?fireBlackbody=9').fireBlackbody).toBeNull()
+
+    setFieldSwitch('fireBlackbody0', true)
+    expect(isOn('fireBlackbody0')).toBe(true)
+    expect(activeBlackbodyMode()).toBe(0)
+    setFieldSwitch('fireBlackbody0', false)
+    expect(isOn('fireBlackbody0')).toBe(false)
+    expect(activeBlackbodyMode()).toBe(1)
+
+    flashSwitches.fireBlackbody = 3
     expect(activeBlackbodyMode()).toBe(3)
   })
 

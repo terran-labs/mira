@@ -119,10 +119,10 @@ export const fireStyle = defineParam<number>({ id: 'lava.fireLook', label: 'Flam
 export const fireLook = (): FireLook => FIRE_LOOKS[look(fireStyle.value, FIRE_LOOKS.length - 1)]
 /**
  * CIE 1931 Planck + Hottel-Broughton soot blackbody thermal shading and energy-conserving spark
- * streaks (#1577): 0 legacy ramps, 1 Balanced Blackbody, 2 Warm Ember, 3 Vivid Incandescent.
+ * streaks (#1577): 0 legacy ramps, 1 Balanced Blackbody (default), 2 Warm Ember, 3 Vivid Incandescent.
  * Client-scoped uniform switch (zero shader rebuilds, identical defaults on beta and production).
  */
-export const fireBlackbody = defineParam<number>({ id: 'lava.fireBlackbody', label: 'Blackbody fire shading (0 off, 1 balanced, 2 warm, 3 vivid)', group: 'Lava', scope: 'client', default: 0, min: 0, max: 3, step: 1 })
+export const fireBlackbody = defineParam<number>({ id: 'lava.fireBlackbody', label: 'Blackbody fire shading (0 off, 1 balanced, 2 warm, 3 vivid)', group: 'Lava', scope: 'client', default: 1, min: 0, max: 3, step: 1 })
 
 /** Every number that separates one lava surface look from another. */
 export interface SurfaceLook {

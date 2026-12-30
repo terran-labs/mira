@@ -171,13 +171,13 @@ export function blackbodyFireHdr(heat: number, variantId: BlackbodyVariantId = 1
 
 /** Active blackbody variant (0 off/legacy, 1 Balanced, 2 Warm Ember, 3 Vivid Incandescent). */
 export function activeBlackbodyMode(): BlackbodyVariantId {
-  const pVal = Math.round(Number.isFinite(fireBlackbody.value) ? fireBlackbody.value : 0)
-  if (pVal >= 1 && pVal <= 3) return pVal as BlackbodyVariantId
-  if (flashSwitches.fireBlackbody > 0) return flashSwitches.fireBlackbody as BlackbodyVariantId
-  return 0
+  if (flashSwitches.fireBlackbody !== null) return flashSwitches.fireBlackbody
+  const pVal = Math.round(Number.isFinite(fireBlackbody.value) ? fireBlackbody.value : 1)
+  if (pVal >= 0 && pVal <= 3) return pVal as BlackbodyVariantId
+  return 1
 }
 
-const curveVec = new T.Vector4(680, 2320, 3.45, 0)
+const curveVec = new T.Vector4(680, 2320, 3.45, 1)
 const gammaVec = new T.Vector2(1.65, 0)
 let curveShared: T.Node<'vec4'> | null = null
 let activeShared: T.Node<'float'> | null = null

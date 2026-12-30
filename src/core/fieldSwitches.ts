@@ -35,7 +35,7 @@ import type { ParamValue } from '../../shared/params'
 
 export type SwitchKey = 'blank' | 'shadows0' | 'shadows1' | 'shading0' | 'postBase' | 'postOff' | 'samples1' | 'samples4' | 'lowRest' | 'freeze' | 'uiFlat' | 'webgl' | 'gpuTrace' | 'gfx' | 'diag' | 'arch'
   | 'hitchTrace' | 'frameCanary' | 'frameProbe' | 'canvasOpaque' | 'presentHold' | 'canvasBackdrop' | 'shadowCascades' | 'shadowMap512' | 'shadowMap1024' | 'shadowMap2048' | 'shadowColor0' | 'shadowHard' | 'shadowFade0'
-  | 'presentLate' | 'frameCap30' | 'shadowOnce' | 'shadowEvery2' | 'textures16' | 'airVolume0' | 'pbrRocks0' | 'waterLean0' | 'fireBlackbody1' | 'tapPipes1' | 'tapPipes0' | 'ddgi0' | 'ddgi1' | 'causticMap0' | 'causticMap1' | 'wakeCaustics0' | 'wakeCaustics1' | 'gridStep2' | 'gridStep4' | 'skyVars0' | 'lateShaders1' | 'lateShaders0' | 'capture' | 'meet'
+  | 'presentLate' | 'frameCap30' | 'shadowOnce' | 'shadowEvery2' | 'textures16' | 'airVolume0' | 'pbrRocks0' | 'waterLean0' | 'fireBlackbody0' | 'tapPipes1' | 'tapPipes0' | 'ddgi0' | 'ddgi1' | 'causticMap0' | 'causticMap1' | 'wakeCaustics0' | 'wakeCaustics1' | 'gridStep2' | 'gridStep4' | 'skyVars0' | 'lateShaders1' | 'lateShaders0' | 'capture' | 'meet'
 
 /** How the rows group the switches; a group is a sub-heading. */
 export type SwitchGroup = 'Graphics' | 'Sun shadows' | 'Renderer' | 'Interface' | 'Governor' | 'Recorder'
@@ -108,7 +108,7 @@ export const FIELD_SWITCHES: readonly FieldSwitch[] = [
   { key: 'airVolume0', name: 'airVolume', value: '0', values: '`0`', label: 'Per-pixel air on small things', note: 'Vehicles, smoke, sparks and small props work out the distance haze, aerial light and fog banks in their own shaders, as the land does, instead of reading them from the shared air volume. Slower to prepare and to draw; for finding a fault in the volume.', live: false, group: 'Graphics', row: true },
   { key: 'pbrRocks0', name: 'pbrRocks', value: '0', values: '`0`', label: 'Procedural rock shaders (KTX2 PBR off)', note: 'Use the procedural granite, talus, lakebed and boulder shaders instead of the lazy-loaded KTX2 PBR terrain packs.', live: true, group: 'Graphics', row: true },
   { key: 'waterLean0', name: 'waterLean', value: '0', values: '`0`', label: 'Legacy water sun glitter (LEAN off)', note: 'Revert water sun glitter, grazing reflection tilt and wind-aligned aged foam streaks to the legacy sun-path shading.', live: true, group: 'Graphics', row: true },
-  { key: 'fireBlackbody1', name: 'fireBlackbody', value: '1', values: '`1`', label: 'Blackbody fire shading and spark streaks', note: 'Shade lava melt, flames, Yeti campfires and embers with a CIE 1931 Planck blackbody soot curve and energy-conserving spark streaks.', live: true, group: 'Graphics', row: true },
+  { key: 'fireBlackbody0', name: 'fireBlackbody', value: '0', values: '`0`', label: 'Legacy fire ramps (blackbody off)', note: 'Revert lava melt, flames, Yeti campfires and embers to legacy RGB fire ramps and unscaled sparks.', live: true, group: 'Graphics', row: true },
   { key: 'tapPipes1', name: 'tapPipes', value: '1', values: '`1`', label: 'On', note: 'Keep each planet\'s shader requests on this device and hand them to the browser at the next tap on it, so they are built during the flight down. The first entry to a planet still builds them after it.', live: false, group: 'Renderer', row: true, choice: 'World shaders built at the tap' },
   { key: 'tapPipes0', name: 'tapPipes', value: '0', values: '`0`', label: 'Off', note: 'Never keep or hand over shader requests: every entry builds its shaders after the flight down.', live: false, group: 'Renderer', row: true, choice: 'World shaders built at the tap' },
   { key: 'ddgi0', name: 'ddgi', value: '0', values: '`0`', label: 'Off', note: 'Disable 2-cascade toroidal DDGI outdoor global illumination at every level (zero DDGI shader code compiled).', live: false, group: 'Graphics', row: true, choice: 'Outdoor GI (DDGI)' },
@@ -180,7 +180,7 @@ export function isOn(key: SwitchKey, s: FlashSwitches = flashSwitches): boolean 
     case 'lateShaders0': return s.lateShaders === 0
     case 'gridStep2': return s.gridStep === 2
     case 'gridStep4': return s.gridStep === 4
-    case 'fireBlackbody1': return s.fireBlackbody === 1
+    case 'fireBlackbody0': return s.fireBlackbody === 0
     default: return s[key]
   }
 }
@@ -263,8 +263,8 @@ export function setFieldSwitch(key: SwitchKey, on: boolean): void {
       s.gridStep = on ? step : s.gridStep === step ? null : s.gridStep
       break
     }
-    case 'fireBlackbody1': {
-      s.fireBlackbody = on ? 1 : 0
+    case 'fireBlackbody0': {
+      s.fireBlackbody = on ? 0 : null
       break
     }
     default: s[key] = on
