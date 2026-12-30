@@ -1,8 +1,10 @@
 import { ChaseCamera } from '../../src/core/ChaseCamera'
-import { PerspectiveCamera, Vector3 } from 'three/webgpu'
+import { Matrix4, PerspectiveCamera, Vector3 } from 'three/webgpu'
 import { beforeAll, expect, it, onTestFinished, vi } from 'vitest'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, groups, initPhysics, RAPIER } from '../../src/core/physics'
 import { boardWidthAt, REY_BOARD_WIDTH } from '../../src/vehicles/rey/boardContact'
+import { ReyDrape } from '../../src/vehicles/rey/drape'
+import { ReyRig } from '../../src/vehicles/rey/ReyRig'
 import { WakeGrab } from '../../src/vehicles/rey/wakeboarding'
 import { Rey } from '../../src/vehicles/rey/Rey'
 import { harness } from './harness'
@@ -158,6 +160,33 @@ it('grabs the actual edge only on a towed ollie and releases for the landing', (
   expect(rey.wheelsGrounded).toBeGreaterThan(0)
   expect(rey.wakeGrab).toBe(0)
   expect(rey.getWaterWheels()).toHaveLength(2)
+})
+
+it.each([0, 1] as const)('keeps the grab clear of the collar and chest at detail %i', level => {
+  const rig = new ReyRig()
+  const cape = new ReyDrape(rig, level)
+  onTestFinished(() => { cape.dispose(); rig.dispose() })
+  const mesh = cape.object.geometry
+  const xyz = mesh.getAttribute('position'), index = mesh.getIndex()!
+  const seam = index.getX(1), tail = index.getX(index.count - 3)
+  const local = new Matrix4(), v = new Vector3()
+  // Sweep into and out of the grab, including opposite banks and crossflow.
+  for (let i = 0; i <= 60; i++) {
+    const grab = Math.min(1, i / 18, (60 - i) / 18)
+    const steer = Math.sin(i * .19)
+    const pose = { dt: FIXED_DT, speed: 16, forwardSpeed: 15, lateralSpeed: steer * 6,
+      verticalSpeed: 10 - i / 3, grounded: false, steer, boardBlend: 1, bankRad: steer * .42,
+      glideBlend: 0, towed: true, crouch: 0, grab }
+    rig.update(pose)
+    cape.update(pose)
+    local.multiplyMatrices(rig.pelvis.matrix, rig.torso.matrix).invert()
+    for (let j = seam; j < tail; j++) {
+      v.fromBufferAttribute(xyz, j).applyMatrix4(local)
+      if (v.y > .49 && Math.hypot(v.x, v.z - .005) < .12) throw Error('Fabric inside the collar')
+      if (v.y < .41 && Math.abs(v.x) < .18 && v.z < .1) throw Error('Fabric across the chest')
+      if (grab >= .65 && v.z < -.025) throw Error('Shoulder fold ahead of the neck')
+    }
+  }
 })
 
 it('ignores short skips and untowed flight, then eases out on tow loss and resets on bad data', () => {
