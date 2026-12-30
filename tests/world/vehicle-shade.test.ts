@@ -39,7 +39,7 @@ function setup(cars: ShadeSource[], ground: Partial<Terrain> = {}) {
   sun.set(0, 1, 0)
   const terrain = { heightAt: () => 0, vehicleShadeSources: () => cars, ...ground }
   shade = new VehicleShade(game as unknown as Game, terrain as Terrain, sun)
-  return game
+  return Object.assign(game, { terrain })
 }
 
 it('uses the same covered draw for player, bots, remote vehicles and traffic', () => {
@@ -223,6 +223,35 @@ it('uses each tyre normal without extra height probes and supplies only the miss
     const under = c.getW(a) * (1 - t) + c.getW(b) * t
     expect(under + (1 - under) * c.getW(center)).toBeCloseTo(vehicleGroundShade.value)
   }
+})
+
+it('reuses parked dry samples but follows the deck, steering, terrain edits and moving ice', () => {
+  const v = car()
+  const hits = [-1, 1].map(x => ({ point: new Vector3(x, 0, 0), normal: new Vector3(0, 1, 0), grounded: true, slip: 0 }))
+  v.getWheelEffects = () => hits
+  let probes = 0, wet = false
+  const { terrain } = setup([v], { version: 1, renderHeightAt: () => { probes++; return 0 }, liquidCrestAt: () => wet ? 3 : -Infinity })
+  const draw = () => { probes = 0; shade.renderUpdate(); return probes }
+  expect(draw()).toBeGreaterThan(0)
+  for (const hit of hits) hit.point.y = 2
+  expect(draw()).toBe(0)
+  const g = shade.mesh.geometry
+  expect(g.getAttribute('position').getY(g.index!.getX(g.drawRange.start))).toBeGreaterThan(2)
+  v.object.rotateY(.1)
+  expect(draw()).toBeGreaterThan(0)
+  expect(draw()).toBe(0)
+  v.object.position.x += .04
+  expect(draw()).toBeGreaterThan(0)
+  Object.assign(terrain, { version: 2 })
+  expect(draw()).toBeGreaterThan(0)
+  Object.assign(terrain, { iceSurfaceLevel: 0 })
+  expect(draw()).toBeGreaterThan(0)
+  expect(draw()).toBeGreaterThan(0)
+  Object.assign(terrain, { iceSurfaceLevel: -Infinity })
+  draw()
+  wet = true
+  draw()
+  expect(shade.mesh.visible).toBe(false)
 })
 
 it('reuses high remote flight probes and resamples on landing at a new place', () => {

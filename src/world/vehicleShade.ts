@@ -5,6 +5,7 @@ import type { Game, System } from '../core/Game'
 import { flashSwitches } from '../core/flashSwitches'
 import { presetCell } from '../core/quality'
 import { activeVehicles, type WaterWheel, type WheelEffect } from '../vehicles/Vehicle'
+import { seaLevel } from './seaLevel'
 import { footShade } from './footShade'
 import type { Terrain } from './Terrain'
 import { skyAccessHere } from './terrain/caves/skyAccessNodes'
@@ -94,6 +95,34 @@ class Receiver {
   contact = false
   hasRim = false
   wet = false
+
+  // Keep only dry ground samples. The tyres, suspension and deck plane are live.
+  private readonly probes = new Float64Array(SPOKES / 2 * 3)
+  dryUntil = 0
+  private version?: number
+  private sea = NaN
+
+  edge(s: number) { return this.probes[s / 2 * 3 + 2] }
+
+  reuse(frame: number, land: Terrain, x: number, z: number, rx: Float32Array, rz: Float32Array) {
+    if (frame >= this.dryUntil || this.version !== land.version || this.sea !== seaLevel()) return false
+    // Bound movement from the original samples, including steering and sun travel.
+    for (let s = 0, i = 0; s < SPOKES; s += 2, i += 3) {
+      if (Math.abs(x + rx[s] - this.probes[i]) > .001 || Math.abs(z + rz[s] - this.probes[i + 1]) > .001) return false
+    }
+    return true
+  }
+
+  remember(s: number, x: number, z: number, y: number) {
+    const i = s / 2 * 3
+    this.probes[i] = x; this.probes[i + 1] = z; this.probes[i + 2] = y
+  }
+
+  cache(land: Terrain, expires: number) {
+    this.version = land.version
+    this.sea = seaLevel()
+    this.dryUntil = expires
+  }
 
   fit(wheels: readonly WheelEffect[] | undefined, x: number, z: number, size: number) {
     let count = 0, px = 0, py = 0, pz = 0, nx = 0, ny = 0, nz = 0
@@ -226,6 +255,7 @@ export class VehicleShade implements System {
       floor.frame = this.frame; floor.x = x; floor.z = z
       floor.hasRim = false
       if (!contact) {
+        floor.dryUntil = 0
         const surface = this.height(x, z)
         floor.y = surface > pos.y ? this.land.supportBelow?.(x, pos.y, z) ?? surface : surface
         floor.slopeX = floor.slopeZ = 0
@@ -253,19 +283,29 @@ export class VehicleShade implements System {
     }
     if (!floor.hasRim) {
       floor.hasRim = true
-      floor.wet = y <= (this.land.liquidCrestAt?.(x, z) ?? -Infinity)
-      if (floor.wet) return
+      const center = this.land.liquidCrestAt?.(x, z) ?? -Infinity
+      floor.wet = y <= center
+      if (floor.wet) { floor.dryUntil = 0; return }
+      let dry = contact && center === -Infinity && this.land.version !== undefined && !Number.isFinite(this.land.iceSurfaceLevel)
+      const reuse = dry && floor.reuse(this.frame, this.land, x, z, this.rx, this.rz)
+      if (!reuse) floor.dryUntil = 0
       for (let s = 0; s < SPOKES; s += 2) {
         const u = this.rx[s], v = this.rz[s]
         const plane = y + u * floor.slopeX + v * floor.slopeZ
-        const edge = this.height(x + u, z + v)
+        const edge = reuse ? floor.edge(s) : this.height(x + u, z + v)
         // Keep a deck's plane above the field below it. A steep bank hides the
         // shade by depth instead of pulling its edge up the wall.
         const bend = edge - plane
         const point = Math.abs(bend) > (contact ? .42 : Math.max(Math.abs(u), Math.abs(v))) ? plane : edge
         floor.rim[s] = point - y
-        if (point <= (this.land.liquidCrestAt?.(x + u, z + v) ?? -Infinity)) floor.wet = true
+        if (!reuse) {
+          const crest = this.land.liquidCrestAt?.(x + u, z + v) ?? -Infinity
+          if (point <= crest) floor.wet = true
+          if (crest !== -Infinity) dry = false
+          if (dry) floor.remember(s, x + u, z + v, edge)
+        }
       }
+      if (!reuse && dry) floor.cache(this.land, this.frame + 8)
       // Interpolate opposite neighbours on the unit circle, preserving a tilted plane.
       for (let s = 1; s < SPOKES; s += 2)
         floor.rim[s] = (floor.rim[s - 1] + floor.rim[(s + 1) % SPOKES]) / (2 * cos[1])
@@ -343,12 +383,14 @@ export class VehicleShade implements System {
     const traffic = this.land.vehicleShadeSources?.()
     if (traffic) for (let i = 0; i < traffic.length; i++) this.lay(traffic[i])
     if (!this.used) return
-    for (const attr of [this.batch.p, this.batch.c]) {
-      attr.clearUpdateRanges()
-      attr.addUpdateRange((LIMIT - this.used) * VERTICES * attr.itemSize,
-        (this.used * VERTICES + this.spots * (FAN + 1)) * attr.itemSize)
-      attr.needsUpdate = true
-    }
+    const start = (LIMIT - this.used) * VERTICES
+    const count = this.used * VERTICES + this.spots * (FAN + 1)
+    const { p, c } = this.batch
+    p.clearUpdateRanges()
+    c.clearUpdateRanges()
+    p.addUpdateRange(start * 3, count * 3)
+    c.addUpdateRange(start * 4, count * 4)
+    p.needsUpdate = c.needsUpdate = true
     this.batch.g.setDrawRange((LIMIT - this.used) * INDICES, this.used * INDICES + this.spots * 3 * FAN)
     mesh.visible = true
   }
