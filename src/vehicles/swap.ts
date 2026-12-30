@@ -1,7 +1,7 @@
 /** Cache each real player vehicle so repeat switches retain their compiled GPU programs. */
 import * as THREE from 'three/webgpu'
 import { recordEntryWarmIssue } from '../core/diagnostics'
-import { vehiclePartsWait } from '../core/lateVehicleParts'
+import { vehiclePartsWait, wantVehicle } from '../core/lateVehicleParts'
 import { longFrames } from '../core/longFrames'
 import type { CoveredWarm, Game } from '../core/Game'
 import { KEEP_SPECIAL_ON_EXIT } from '../core/Input'
@@ -396,6 +396,7 @@ export function createVehicleSwapper(
       const cfg = resolveVehicleConfig(baseKind, config)
       const key = cacheKey(kind, cfg)
       if (baseKind === prevBaseKind && cfg === previous.config) return previous
+      wantVehicle(baseKind, true)
       const spanStart = longFrames.start()
       try {
         longFrames.event('vehicle.swap')

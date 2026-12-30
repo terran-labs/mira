@@ -43,6 +43,7 @@ import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { addWetSurface, wetDarkening } from './wetSurface'
 import { fadeGlowWithWater } from '../../world/water/glowSight'
 import { applyInlineRideFade } from '../effects/rideVisibility'
+import { lampsAsPainted } from '../effects/lampDarkGround'
 import { attachFollowingWaterHalf, inheritWaterHalf, weighWaterHalf } from '../../world/water/sideOfSurface'
 import { eitherSideNormal, eitherSideOpaque, oneProgramBothSides, oneProgramEitherSide } from './bothSides'
 import { PALETTE_SLOTS, paletteSum, paletteWeights } from './palette'
@@ -1382,7 +1383,9 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     // Fixed 4-slot mat4 tyre+rim palette: slot 0 runs the unified procedural tyre tread bump shader
     // (tyreBumpScale = 1.0, Option A Hybrid #451), while slots 1..3 hold optional rim/chrome/frame
     // materials with zero-cost scaleField gating so Buggy [tyre, chrome] and Omega [tyre] share ONE pipeline (#151).
+    // Black rubber tyres are not dark terrain: skip dark-ground headlight lift so nearby beams never blow them white (#1613).
     material.userData.tyrePalette = true
+    lampsAsPainted(material)
     const crMat = new T.Matrix4()
     const emMat = new T.Matrix4()
     const scMat = new T.Matrix4()
@@ -1482,6 +1485,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
       coatRoughness = coatRoughness.add(mask.mul(source instanceof T.MeshPhysicalMaterial ? source.clearcoatRoughness : LACQUER_ROUGHNESS))
     }
     if (role === 'tyre') {
+      lampsAsPainted(material)
       const key = 'tyre'
       if (!heights.has(key)) heights.set(key, tyreHeight(tyreMask))
       height = height.add(heights.get(key).mul(mask))

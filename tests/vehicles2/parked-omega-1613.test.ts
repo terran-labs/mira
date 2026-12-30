@@ -1,7 +1,12 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
+import { params } from '../../shared/params'
 import type { System } from '../../src/core/Game'
+import { isLateVehiclePart, vehiclesSeen } from '../../src/core/lateVehicleParts'
 import { FIXED_DT, initPhysics, RAPIER, WALKER_WALL_GROUPS } from '../../src/core/physics'
+import { attachVehicleEffects } from '../../src/vehicles/effects'
+import { headlightBrightness, headlightsEnabled } from '../../src/vehicles/effects/headlights'
+import { HeadlightSpot } from '../../src/vehicles/effects/headlightSpot'
 import { Materialize } from '../../src/vehicles/effects/Materialize'
 import { Omega } from '../../src/vehicles/omega/Omega'
 import { loadOmegaShape } from '../../src/vehicles/omega/stockBase'
@@ -9,6 +14,8 @@ import { VEHICLE_KINDS } from '../../src/vehicles'
 import { PlayerSlot } from '../../src/vehicles/PlayerSlot'
 import { Rey } from '../../src/vehicles/rey/Rey'
 import { OMEGA_TRANSFER_SECONDS } from '../../src/vehicles/rey/omegaTransfer'
+import { vehicleShading } from '../../src/core/quality'
+import { applyShowroom } from '../../src/vehicles/skins/showroom'
 import { capturePlayerSwap, createVehicleSwapper } from '../../src/vehicles/swap'
 import { harness } from './harness'
 
@@ -323,6 +330,154 @@ describe('parked Omega persistence on Rey exit (#1613)', () => {
       ctx.swapper.dispose()
       ctx.slot.current.dispose()
       ctx.world.free()
+    }
+  })
+
+  it('keeps Rey head and cape 100% visible throughout OmegaTransfer and detects real Omega/Rey roots in vehiclesSeen', async () => {
+    const ctx = await setup(1)
+    try {
+      const { game, omega, swapper, exitToRey, frame, step } = ctx
+      // Real Vehicle.object roots are unnamed Groups wrapping named craft/rig children: vehiclesSeen must recognize them (#1613).
+      expect(omega.object.name).toBe('')
+      const seenOmega = vehiclesSeen(game.scene, omega.object, omega.object.position, 2048)
+      expect(seenOmega.has('omega')).toBe(true)
+      expect(isLateVehiclePart('rey-sculpt-head', seenOmega)).toBe(false)
+      expect(isLateVehiclePart('rey-drape', seenOmega)).toBe(false)
+
+      // Pre-cache Rey and simulate a stale Ride-camera / distant LOD state before exiting Omega.
+      const rey = swapper.swap('rey') as Rey
+      const seenRey = vehiclesSeen(game.scene, rey.object, rey.object.position, 2048)
+      expect(seenRey.has('rey')).toBe(true)
+      expect(isLateVehiclePart('rey-sculpt-head', seenRey)).toBe(false)
+      expect(isLateVehiclePart('rey-drape', seenRey)).toBe(false)
+      rey.rig.setDetail(1)
+      rey.rig.head.visible = false
+      swapper.swap('omega', 1)
+      for (let i = 0; i < 30; i++) step(omega)
+      omega.body.setLinvel({ x: 0, y: 0, z: 0 }, true)
+      omega.body.setAngvel({ x: 0, y: 0, z: 0 }, true)
+      omega.update(FIXED_DT, 1)
+
+      const exited = exitToRey()
+      expect(exited).toBe(rey)
+      const headMesh = rey.rig.object.getObjectByName('rey-sculpt-head')!
+      const drapeMesh = rey.rig.object.getObjectByName('rey-drape')!
+      expect(headMesh).toBeDefined()
+      expect(drapeMesh).toBeDefined()
+
+      const assertHeadAndCapeVisible = (phase: string) => {
+        expect(rey.rig.detail, `${phase}: detail`).toBe(0)
+        expect(rey.rig.head.visible, `${phase}: head joint`).toBe(true)
+        expect(headMesh.visible, `${phase}: head mesh`).toBe(true)
+        expect(rey.rig.pelvis.visible, `${phase}: pelvis`).toBe(true)
+        expect(drapeMesh.visible, `${phase}: drape mesh`).toBe(true)
+      }
+
+      // Frame 0 (start of climb-out)
+      assertHeadAndCapeVisible('start')
+      // Mid climb-out (~1.4s)
+      for (let i = 0; i < 70; i++) { step(rey); rey.update(FIXED_DT, 1); frame(FIXED_DT) }
+      expect(rey.rig.object.parent).toBe(game.scene)
+      assertHeadAndCapeVisible('mid-exit')
+      // walkToRey phase (~3.0s)
+      for (let i = 0; i < 80; i++) { step(rey); rey.update(FIXED_DT, 1); frame(FIXED_DT) }
+      assertHeadAndCapeVisible('walkToRey')
+      // Post-handoff live Rey (~4.2s)
+      for (let i = 0; i < 60; i++) { step(rey); rey.update(FIXED_DT, 1); frame(FIXED_DT) }
+      expect(rey.rig.object.parent).toBe(rey.object)
+      assertHeadAndCapeVisible('completed')
+    } finally { ctx.dispose() }
+  })
+
+  it('suppresses spotlight blowout on Omega-to-Rey swap and marks tyre showroom materials lampsAsPainted', async () => {
+    const prevEnabled = headlightsEnabled.value
+    const prevBrightness = headlightBrightness.value
+    const prevShading = vehicleShading.value
+    const { game, terrain, world, step } = harness()
+    const systems = new Set<System>()
+    Object.assign(game, {
+      add(system: System) { systems.add(system); return system },
+      remove(system: System) { systems.delete(system) },
+      camera: new T.PerspectiveCamera(),
+      renderer: { toneMappingExposure: 1 },
+    })
+    game.scene.userData.headlightLevel = 1
+    headlightsEnabled.value = true
+    params.set(headlightBrightness.def.id, 0.025)
+    params.set(vehicleShading.def.id, 2)
+
+    const spots = [0, 1].map(() => new HeadlightSpot(new T.Color(1, .9965517, .875), 0, 50, Math.PI / 6, .45, 2))
+    const omega = new Omega(game, terrain, new T.Vector3(6, 1.0, 4), 0.35, 1)
+    omega.isLocal = true
+    const [base, delta] = await loadOmegaShape(1)
+    omega.mountSculpted(base, undefined, delta)
+    // Verify tyre showroom material opts out of dark-ground headlight lift (lampsAsPainted).
+    const detachShowroom = applyShowroom(omega.object, () => {})
+    const tyreMeshes: T.Mesh[] = []
+    omega.gear.object.traverse(o => { if (o instanceof T.Mesh) tyreMeshes.push(o) })
+    const tyrePainted = tyreMeshes.some(m => {
+      const mats = Array.isArray(m.material) ? m.material : [m.material]
+      return mats.some(mat => (mat as T.Material & { lampsAsPainted?: boolean }).lampsAsPainted === true)
+    })
+    expect(tyrePainted).toBe(true)
+
+    for (let i = 0; i < 60; i++) step(omega)
+    omega.body.setLinvel({ x: 0, y: 0, z: 0 }, true)
+    omega.body.setAngvel({ x: 0, y: 0, z: 0 }, true)
+    omega.update(FIXED_DT, 1)
+
+    const slot = new PlayerSlot(omega)
+    const swapper = createVehicleSwapper(game, terrain, slot, v => attachVehicleEffects(game, terrain, v, { local: true, spots }))
+    const materialize = new Materialize(game, terrain)
+    const presentation = {
+      wasHeld: false, materialize,
+      isHeld: (v: Omega | Rey) => materialize.isHeld(v),
+      permitted: () => true,
+    } as NonNullable<Parameters<typeof swapper.swap>[3]>
+    const updateAll = (dt = FIXED_DT) => {
+      for (const s of systems) if (s !== slot.current) s.update?.(dt, 1)
+      game.scene.updateMatrixWorld(true)
+    }
+
+    try {
+      // Omega active at night with headlightBrightness = 0.025: let headlight ramp settle to steady state.
+      for (let i = 0; i < 90; i++) updateAll()
+      const omegaSpotIntensity = spots[0].intensity
+      expect(omegaSpotIntensity).toBeGreaterThan(0)
+
+      // Swap from Omega to Rey: during OmegaTransfer, Rey's disembodied spotlights stay completely off (0).
+      const rey = swapper.swap('rey', 0, capturePlayerSwap(omega, world, true), presentation) as Rey
+      expect(rey.object.userData.transferring).toBe(true)
+      updateAll()
+      expect(spots[0].intensity).toBe(0)
+      expect(spots[1].intensity).toBe(0)
+
+      // Finish exit climb: Rey's personal chest-core lamp is restrained (<= 20% of Omega's truck high-beams) and respects brightness=0.
+      const total = Math.ceil((OMEGA_TRANSFER_SECONDS + 1.2) / FIXED_DT)
+      for (let i = 0; i < total; i++) {
+        step(rey)
+        rey.update(FIXED_DT, 1)
+        updateAll()
+      }
+      expect(rey.object.userData.transferring).toBeUndefined()
+      const reySpotAt0025 = spots[0].intensity
+      expect(reySpotAt0025).toBeGreaterThan(0)
+      expect(reySpotAt0025).toBeLessThanOrEqual(omegaSpotIntensity * 0.2)
+
+      params.set(headlightBrightness.def.id, 0)
+      updateAll()
+      expect(spots[0].intensity).toBe(0)
+      expect(spots[1].intensity).toBe(0)
+    } finally {
+      detachShowroom()
+      materialize.dispose()
+      swapper.dispose()
+      slot.current.dispose()
+      for (const spot of spots) { spot.removeFromParent(); spot.target.removeFromParent(); spot.dispose() }
+      headlightsEnabled.value = prevEnabled
+      params.set(headlightBrightness.def.id, prevBrightness)
+      params.set(vehicleShading.def.id, prevShading)
+      world.free()
     }
   })
 })

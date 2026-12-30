@@ -350,6 +350,11 @@ export class OmegaTransfer {
     // climber out of its scan so a second rider never appears beside the truck.
     if (entering && (effect || alreadyParked)) scene.attach(rey.rig.object)
     else scene.add(rey.rig.object)
+    // Always render full LOD0 head + drape throughout transfer and suppress disembodied rey.object headlights (#1613).
+    rey.rig.setDetail(0)
+    rey.rig.head.visible = true
+    rey.rig.pelvis.visible = true
+    rey.object.userData.transferring = true
     rey.rig.boardAnchor.visible = false
     omega.craft.setTransferDriverHidden(true)
     if (!entering && omega.craft.driver instanceof ReyDriver) {
@@ -536,10 +541,13 @@ export class OmegaTransfer {
   cancel(): void {
     if (this.closed) return
     this.closed = true
+    delete this.rey.object.userData.transferring
     this.parkTruckLook()
     this.rey.object.add(this.rig.object)
     this.rig.object.position.copy(this.rootPosition)
     this.rig.object.quaternion.copy(this.rootRotation)
+    this.rig.head.visible = true
+    this.rig.pelvis.visible = true
     this.rig.boardAnchor.visible = this.boardVisible
     if (this.exitWalk && this.joinTime >= EXIT_JOIN_SECONDS) return
     this.rig.pelvis.position.copy(this.pelvisPosition)
