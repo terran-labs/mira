@@ -65,6 +65,7 @@ export class LateShaderList {
   /** Those being built, and since when. */
   private readonly underWay = new Map<Promise<void>, number>()
   private needed: (() => number) | null = null
+  private graphGap = 0
 
   constructor(private readonly elsewhere: Elsewhere = { building: () => 0, due: () => false, within: () => Infinity }) {}
 
@@ -84,6 +85,16 @@ export class LateShaderList {
   /** Whether anything is still to be built. */
   get busy(): boolean { return this.building || this.line.length > 0 }
 
+  /** Only synchronous graph discovery waits. Already prepared requests, including presses, can still start. */
+  get canDiscover(): boolean { return !this.graphGap && !this.building && !this.elsewhere.building() }
+
+  /** Count actual play draws, never pumps. Keep four free draws after a graph found in play,
+   * even if the driver takes several frames to answer its own request. */
+  presented(discovered: boolean): void {
+    if (discovered) this.graphGap = 4
+    else if (this.graphGap && !this.building && !this.elsewhere.building()) this.graphGap--
+  }
+
   /** Whether one is being built, or something is next that goes before what play asks for itself. */
   get ahead(): boolean { return this.building || this.line.some(item => item.stuck === undefined && turnOf(item, false) < GEAR * PLACE) }
 
@@ -93,7 +104,7 @@ export class LateShaderList {
   }
 
   /** An entry begins. `needed` says how many shaders it is waiting for now. */
-  cover(needed: () => number): void { this.needed = needed; this.pump() }
+  cover(needed: () => number): void { this.graphGap = 0; this.needed = needed; this.pump() }
   /** The entry is over. */
   play(): void { this.needed = null; this.pump() }
 
@@ -122,6 +133,8 @@ export class LateShaderList {
     if (!item.part.ask(requests)) { item.done(); return requests }
     const built: Promise<void> = Promise.allSettled(requests).then(() => {
       this.underWay.delete(built)
+      // Leave two draws between the answer and the next graph, including at the handoff from the covered list.
+      if (!this.needed) this.graphGap = Math.max(this.graphGap, 2)
       item.done()
       this.pump()
     })
