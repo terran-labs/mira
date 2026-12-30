@@ -1018,6 +1018,7 @@ export class Shell implements System {
           return this.savedWorlds.read().entries.map(entry => ({
             kind: 'saved', id: entry.id, label: savedName(entry),
             detail: planetById(entry.recipeId)?.label ?? entry.recipeId,
+            ...(entry.recipeId === 'ares' || entry.recipeId === 'badlands' ? { keywords: 'mars' } : {}),
             activate: () => this.showSavedPlanetDetails(entry, this.lobbySettings.search),
           }))
         } catch {

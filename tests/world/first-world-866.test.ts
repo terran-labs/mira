@@ -3,6 +3,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { params, worldSeed } from '../../shared/params'
 import type { Game, System } from '../../src/core/Game'
 import { startupTiming } from '../../src/core/diagnostics'
+import { freshLanding } from '../../src/core/entryWorld'
 import { emptyInput } from '../../src/core/Input'
 import { createWorld, initPhysics } from '../../src/core/physics'
 import type { SliceStep } from '../../src/core/sliced'
@@ -204,6 +205,27 @@ describe('an entry before the first world is ready', () => {
     expect(startupTiming.initialTerrainWaitStartMs).toBeUndefined()
   })
 
+  it.each([
+    ['ares', 'seed=5&autoplay=1', false, true],
+    ['ares', 'autoplay=1', true, false],
+    ['ares', 'meet=cyber&seed=5&autoplay=1', false, false],
+    ['ares', 'room=crew&autoplay=1', false, false],
+    ['ares', 'world=ares.5&autoplay=1', false, false],
+    ['archipelago', 'seed=5&autoplay=1', false, false],
+  ] as const)('builds the same roads on %s with %s and saved pose %s regardless of the arrival', async (planet, link, saved, canyon) => {
+    vi.stubGlobal('Worker', FakeWorker)
+    applyPlanet(planet, 5, { nameSeed: 9, source: 'preset' })
+    const query = new URLSearchParams(link)
+    expect(planet === 'ares' && !query.has('meet') && freshLanding(query, saved)).toBe(canyon)
+    const first = new FirstWorld(true)
+    const world = first.build({} as Game, builder().steps)
+    if (planet === 'ares') {
+      expect(latest()?.posted[0]).toMatchObject({ seed: 5, arrivalSea: expect.any(Number) })
+      latest().answer()
+    } else expect(FakeWorker.made).toHaveLength(0)
+    expect((await world).groundFor).toBe(planet === 'ares' ? 5 : undefined)
+  })
+
   it('a page that starts play by itself makes the world it is set to, and leaves the worker to later ones', async () => {
     vi.stubGlobal('Worker', FakeWorker)
     applyPlanet('archipelago', 31337, { nameSeed: 9, source: 'preset' })
@@ -246,6 +268,26 @@ describe('the world built in pieces', () => {
     } as unknown as Game
     return { game, systems }
   }
+  it('keeps the Rift landing and the colony when the first terrain worker fails', async () => {
+    vi.stubGlobal('Worker', FakeWorker)
+    applyPlanet('ares', 102488, { nameSeed: canonicalNameSeed('ares'), source: 'preset', fresh: true })
+    const first = new FirstWorld(true)
+    latest().fail()
+    vi.stubGlobal('Worker', undefined)
+    const { game } = stage()
+    const terrain = await first.build(game, ProceduralTerrain.build)
+    try {
+      const { riftLanding, riftTraffic } = terrain.data.timings
+      console.log('Rift fallback planning (ms)', { landing: riftLanding, roadsAndTown: riftTraffic, total: riftLanding + riftTraffic })
+      expect(terrain.data.riftStart).toBeDefined()
+      expect(terrain.data.riftTraffic?.town).toMatchObject({ x: -588, z: -736 })
+      expect(terrain.data.riftTraffic?.port).toMatchObject({ x: -656, z: 564 })
+    } finally {
+      terrain.dispose()
+      game.world.free()
+    }
+  }, 30_000)
+
   const digest = (values: ArrayLike<number>) => {
     const bits = values instanceof Float32Array ? new Uint32Array(values.buffer, values.byteOffset, values.length) : values
     let h = 2166136261

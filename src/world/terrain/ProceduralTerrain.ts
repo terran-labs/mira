@@ -109,7 +109,7 @@ import { type TerrainData, generateTerrain } from './generate'
 import { type GlacialFieldPhases, LOOK_GLACIAL, glacialFieldPhases, sampleGlacialField } from './glacialFields'
 import { type SliceStep, drain, LateJob, runSliced } from '../../core/sliced'
 import { LOOK_ALPINE, type TerrainSettings } from './settings'
-import { type TerrainResult, requestTerrain } from './terrainWorkerClient'
+import { type TerrainResult, requestTerrain, riftPlanningSea } from './terrainWorkerClient'
 import { WorkerCaves } from './caves/caveWorkerClient'
 import { type BootGround, terrainKey } from './bootTerrain'
 import { archOnPlanet, type ArchSeat, archSeatKey } from '../arch/archGround'
@@ -126,7 +126,7 @@ import { piecesChanged } from '../creatures/ways'
 import { HeightSampler, sealSeam } from './sampler'
 import type { SculptStamp } from './sculpt'
 import { hasPaths, pathTuning, type PlayerPaths } from './playerPaths'
-import { KIND_VOLCANIC, TERRAIN_PARAM_IDS, alpineRevision, currentTerrainSettings, isLandlocked, terrainRoadStyle, worldSeaKind } from './settings'
+import { KIND_VOLCANIC, TERRAIN_PARAM_IDS, alpineRevision, currentTerrainSettings, hasMarsOceans, isLandlocked, terrainRoadStyle, worldSeaKind } from './settings'
 
 /** The sea of a world that has none, metres: under any ground or carve. */
 const NO_SEA = -10_000
@@ -150,6 +150,7 @@ import { ObsidianFlora } from './obsidianFlora/ObsidianFlora'
 import { BadlandsFlora } from './badlandsFlora/BadlandsFlora'
 import { BiomeFloraSystem, LOOK_DESERT } from './biomeFlora/BiomeFloraSystem'
 import { MarsRocks } from './MarsRocks'
+import { LOOK_MARS } from './marsRegolith'
 import { MoonMarker } from './MoonMarker'
 import { alienBaseSteps, type MoonAlienBase } from '../moonAlienBase'
 import type { RockShell } from './graniteBoulders/rockShell'
@@ -423,6 +424,8 @@ export class ProceduralTerrain implements Terrain {
     const at = this.game.time + share * FIXED_DT
     if (at >= this.animalsAt || at < this.animalsAt - FIXED_DT) this.animalsAt = at
     this.fauna?.update(this.animalsAt)
+    this.colony?.draw(this.colonyFrame)
+    this.colonyFrame = 0
     this.goatTrails?.update(this.fauna?.goats?.bands(), this.game.camera, this.game.worldInView)
   }
   private fauna?: CastHandle
@@ -797,6 +800,54 @@ export class ProceduralTerrain implements Terrain {
   /** The one stone that stands on the Moon (#1100). On no map or label. */
   private moonMarker!: MoonMarker
   alienBase?: MoonAlienBase
+  private colony?: import('../riftTraffic/colony').ColonyPart
+  private colonyFrame = 0
+  private colonyReady?: Promise<void>
+  private colonyLifetime?: System
+
+  private dropColony() {
+    this.colonyReady = undefined
+    this.colony?.dispose()
+    this.colony = undefined
+  }
+
+  private prepareColony() {
+    this.dropColony()
+    const data = this.data, plan = data.riftTraffic
+    // Game releases systems in reverse order. Drop the borrowed meshes
+    // before the base releases either material, even during a partial boot.
+    if (plan && !this.colonyLifetime) {
+      this.colonyLifetime = this.game.add({
+        warmAfterScenery: async warm => {
+          // A cancelled entry can return to the same ground without a rebuild.
+          if (!this.colonyReady && this.data.riftTraffic && !this.disposed) this.prepareColony()
+          const ready = this.colonyReady
+          if (!ready) return
+          try {
+            await (warm.wait ? warm.wait(ready) : ready)
+          } catch (error) {
+            if (ready === this.colonyReady) this.dropColony()
+            throw error
+          }
+          if (ready === this.colonyReady) await this.colony?.warm?.(warm)
+        },
+        dispose: () => {
+          this.colonyLifetime = undefined
+          this.dropColony()
+        },
+      }, 'Rift colony')
+    }
+    if (!plan) return
+    // A second visit can reuse the same data and lifetime. Only this build owns its result.
+    const stale = (): boolean => this.disposed || this.data !== data || this.colonyReady !== ready
+    const ready: Promise<void> = import('../riftTraffic/colony').then(async ({ makeColony }) => {
+      if (stale()) return
+      const colony = await makeColony({ game: this.game, ground: this.sampler, plan, materials: this.spaceBases.colonyMaterials }, stale)
+      if (stale()) colony?.dispose()
+      else this.colony = colony
+    })
+    this.colonyReady = ready
+  }
 
   /** `changed`: the ground a stroke moved. The base stays where it would be the same one (#1557). */
   private *rebuildAlienBase(changed?: GroundTiles | null): Generator<SliceStep, void> {
@@ -870,7 +921,13 @@ export class ProceduralTerrain implements Terrain {
    * Closed early, it takes back everything it had made and leaves the boot worker to its owner.
    */
   static *build(game: Game, seed: number, boot?: BootGround): Generator<SliceStep, ProceduralTerrain> {
+    const settings = currentTerrainSettings()
+    let fallback: typeof import('../riftTraffic/plan').finishRift | undefined
+    if (hasMarsOceans(settings) && (!boot?.result || boot.key !== terrainKey(seed, settings))) {
+      yield import('../riftTraffic/plan').then(m => { fallback = m.finishRift })
+    }
     const terrain = new ProceduralTerrain(game, seed, boot, true)
+    terrain.riftPlanner = fallback
     let whole = false
     try {
       yield* terrain.buildSteps(boot)
@@ -882,6 +939,15 @@ export class ProceduralTerrain implements Terrain {
         terrain.dispose()
       }
     }
+  }
+
+  private riftPlanner?: typeof import('../riftTraffic/plan').finishRift
+
+  private finishRiftFallback() {
+    if (!this.riftPlanner || !hasMarsOceans(this.data.settings)) return
+    const start = performance.now()
+    this.riftPlanner(this.data, riftPlanningSea())
+    try { performance.measure('mira:terrain Rift fallback', { start }) } catch { /* Older engines. */ }
   }
 
   private *buildSteps(boot?: BootGround): Generator<SliceStep, void> {
@@ -912,6 +978,7 @@ export class ProceduralTerrain implements Terrain {
       this.data = this.generate()
       this.useWorkerCaves(null)
       this.settleGround()
+      this.finishRiftFallback()
       if (!boot && !realHoleTrial()) WorkerCaves.afterReload(this.data, ground => {
         if (this.disposed || ground !== this.data || this.preparing.size || this.prepared.size) return
         const worker = this.terrainWorker()
@@ -920,6 +987,7 @@ export class ProceduralTerrain implements Terrain {
     }
     recordInitialTerrainGeneration(this.lastGenerateMs, ready ? 'worker' : 'main')
     this.sampler = new HeightSampler(this.data)
+    if (this.data.riftTraffic) void import('../riftTraffic/colony').catch(() => {})
     ObsidianFlora.prefetch(this.data)
     takeSkySettings()
     yield
@@ -1013,6 +1081,7 @@ export class ProceduralTerrain implements Terrain {
       })
     }
     const warmTerrainMeshes = function* (this: ProceduralTerrain): Iterable<THREE.Mesh> {
+      if (this.colony) yield* this.colony.meshes()
       if (this.clip) yield* (this.meshes.group.children as THREE.Mesh[])
       if (this.starBlooms) yield* this.starBlooms.precompileMeshes(game.camera)
       if (this.fireFlora) {
@@ -1069,9 +1138,10 @@ export class ProceduralTerrain implements Terrain {
       },
       // Before each physics step, and before the vehicles' own steps: carry things across
       // the seam and keep the ground under them.
-      fixedUpdate: dt => { this.keepSeam(dt); this.syncIce(); this.followBuilt() },
+      fixedUpdate: dt => { this.keepSeam(dt); this.syncIce(); this.followBuilt(); this.colony?.fixedUpdate(dt) },
       // Until something calls afterCamera() itself, do the camera-dependent work here.
       update: dt => {
+        this.colonyFrame = dt
         if (!isCoveredIdle()) this.clip?.field.ensureCavityBuilt()
         // No veil to wait for, or it was given up before the terrain's turn: the change is still taken, a little a frame.
         if (this.light && !game.isApplyingQuality) this.stepLight(4)
@@ -1231,8 +1301,10 @@ export class ProceduralTerrain implements Terrain {
     this.monument = game.add(new Monument(game.scene, game.world, this.sampler, game.camera, true, true), 'Landmark')
     yield
     this.spaceBases = new SpaceBaseSystem(game.scene, game.world, this.sampler, game.camera, true, true)
-    yield* this.spaceBases.rebuildSteps()
     game.add(this.spaceBases, 'Space bases')
+    // The base owns both materials from construction. Build the sites together.
+    if (this.data.riftTraffic) this.prepareColony()
+    yield* this.spaceBases.rebuildSteps()
     yield
     this.spawnPad = game.add(new MaterializationPad(game.scene, this.sampler, game.camera), 'Materialization pad')
     yield
@@ -2036,7 +2108,7 @@ export class ProceduralTerrain implements Terrain {
     const ascent = alpineLandscapeEnabled(data)
     const relief = data.settings.alpineRelief ?? 0
     const glacial = look === LOOK_GLACIAL
-    const needsCavity = glacial || (look === 2 && ascent && (relief === 4 || relief === 3))
+    const needsCavity = glacial || look === LOOK_MARS || (look === 2 && ascent && (relief === 4 || relief === 3))
     const cavityOn = needsCavity && (this.clip?.field.cavity.value ?? 0) > 0.5
     sq.x = x
     sq.y = height
@@ -2350,6 +2422,7 @@ export class ProceduralTerrain implements Terrain {
       //   waits more than one allowance, and a visit spends at most two on silent workers.
       const job = requestTerrain(worker, key, seed, settings, undefined, rtinLevels, true, { ...work, made: !this.holdsMade(seed, settings, work.arch) }).then(result => {
         if ('data' in result) {
+          if (result.data.riftTraffic) void import('../riftTraffic/colony').catch(() => {})
           let sites: PreparedSites | undefined
           if (this.outcroppings && MARS_OUTCROP_RECIPE.matches(result.data)) {
             try { sites = this.outcroppings.prepareSites(result.data) }
@@ -2455,7 +2528,7 @@ export class ProceduralTerrain implements Terrain {
     queueMicrotask(() => {
       this.pending = false
       if (this.disposed) return
-      if (this.staged) this.regenerateStaged()
+      if (this.staged || hasMarsOceans(currentTerrainSettings())) this.regenerateStaged()
       else this.regenerate()
     })
   }
@@ -2555,6 +2628,10 @@ export class ProceduralTerrain implements Terrain {
     }
     const old = this.data
     const ready = this.prepared.get(key)
+    if (!ready && token && !this.riftPlanner && hasMarsOceans(settings)) {
+      yield import('../riftTraffic/plan').then(m => { this.riftPlanner = m.finishRift })
+      if (superseded()) return
+    }
     const asked = token !== 0 && token === this.reshapeToken
     let compared: { tiles: GroundTiles | null } | null = null
     if (asked && ready && !realHoleTrial() && this.clip && old.seed === ready.data.seed && old.size === ready.data.size && old.resolution === ready.data.resolution) {
@@ -2621,6 +2698,7 @@ export class ProceduralTerrain implements Terrain {
       this.data = this.generate()
       this.useWorkerCaves(null)
       this.settleGround()
+      this.finishRiftFallback()
     }
     // A reshape of the same world is told apart from a rebuild: what it left alone stays (#542).
     // The settings are asked too: a host's other biome keeps the seed, and a guest still on the way in asks for it as for a stroke.
@@ -2638,6 +2716,9 @@ export class ProceduralTerrain implements Terrain {
       this.badlandsFlora?.clear()
     }
     this.sampler.data = this.data
+    // The new plan and sampler now agree. Let the colony build during the
+    // terrain steps below. A watched reshape keeps the old sites until replanting.
+    if (!reshaping) this.prepareColony()
     if (reshaping) this.obsidianFlora?.shaped()
     // The next camera callback would otherwise run the old animals against the new ground.
     if (!reshaping && this.spreadsSlowWork && this.fauna) this.dropFauna()
@@ -2936,6 +3017,7 @@ export class ProceduralTerrain implements Terrain {
     if (watched) yield* this.rebuildAlienBase(changed)
     else drain(this.rebuildAlienBase())
     if (pause) yield
+    if (watched) this.prepareColony()
     if (watched) { yield* this.outcroppings.rebuildSteps(changed, true, sites); yield }
     else {
       if (covered()) yield* this.underCover(this.outcroppings.rebuildSteps(null, false, sites), this.outcroppings)
@@ -3848,6 +3930,13 @@ export class ProceduralTerrain implements Terrain {
     return { position: new THREE.Vector3(s.x, s.y, s.z), get heading() { return s.heading } }
   }
 
+  canyonStart() {
+    const start = this.data.riftStart
+    if (!start || this.data.shaped || this.data.built?.length) return
+    const { x, y, z, heading, beside } = start
+    return { position: new THREE.Vector3(x, y, z), heading, beside }
+  }
+
   arrivalPlaces() { return arrivalPlacesOf(this.sampler) }
 
   spawnPoint(index: number): SpawnPoint {
@@ -4741,6 +4830,8 @@ export class ProceduralTerrain implements Terrain {
   dispose(): void {
     this.finishPart?.(true)
     this.disposed = true
+    if (this.colonyLifetime) this.game.remove(this.colonyLifetime)
+    this.dropColony()
     this.offDryPockets?.()
     this.fireRefresh?.drop()
     // A world dropped while it was being built (`build`) has only some of its parts.

@@ -9,7 +9,8 @@ import type { KeepOut, ScatterStamp } from './scatter'
 import { hasPaths, pathTuning, type PlayerPaths } from './playerPaths'
 import type { ArchSeat } from '../arch/archGround'
 import type { TerrainData } from './generate'
-import type { TerrainSettings } from './settings'
+import { hasMarsOceans, type TerrainSettings } from './settings'
+import { planetById } from '../planetRecipes'
 import type { RtinBuild } from './rtin/rtinMesh'
 import type { SerializedRealHoleState } from './caves/realHoles'
 import { WorkerCaves, nextCaveRequest } from './caves/caveWorkerClient'
@@ -23,6 +24,13 @@ export interface TerrainResult {
   realHoles?: SerializedRealHoleState | null
   caves?: WorkerCaves
 }
+
+// During descent the active water still belongs to the world we are leaving.
+// A host can flood a road later. Everyone joining must still build that road.
+export function riftPlanningSea(): number {
+  return Number(planetById('ares')!.values['world.lavaAltitude'])
+}
+
 /** What the worker is to this module: something to post to and hear from. */
 export interface TerrainWorkerLike {
   postMessage(message: unknown): void
@@ -114,6 +122,7 @@ export function requestTerrain(worker: TerrainWorkerLike, key: string, seed: num
     const onError = (event: Event) => finish({ broken: (event as ErrorEvent).message || event.type, dead: 'error' })
     worker.addEventListener('message', onMessage); worker.addEventListener('error', onError); worker.addEventListener('messageerror', onError)
     listen()
-    try { worker.postMessage({ key, seed: seed | 0, settings, ...(rtinLevels?.length ? { rtinLevels: [...rtinLevels] } : {}), ...(caves !== undefined ? { caves } : {}), ...(sculpt?.length ? { sculpt: [...sculpt] } : {}), ...(hasPaths(paths) ? { paths, pathTuning: pathTuning() } : {}), ...(scatter?.length ? { scatter: [...scatter] } : {}), ...(keepOut?.length ? { scatterKeepOut: [...keepOut] } : {}), ...(made ? { made } : {}), ...(arch ? { arch } : {}) }) } catch (error) { finish({ broken: String(error), dead: 'error' }) }
+    const arrival = hasMarsOceans(settings) ? { arrivalSea: riftPlanningSea() } : {}
+    try { worker.postMessage({ key, seed: seed | 0, settings, ...arrival, ...(rtinLevels?.length ? { rtinLevels: [...rtinLevels] } : {}), ...(caves !== undefined ? { caves } : {}), ...(sculpt?.length ? { sculpt: [...sculpt] } : {}), ...(hasPaths(paths) ? { paths, pathTuning: pathTuning() } : {}), ...(scatter?.length ? { scatter: [...scatter] } : {}), ...(keepOut?.length ? { scatterKeepOut: [...keepOut] } : {}), ...(made ? { made } : {}), ...(arch ? { arch } : {}) }) } catch (error) { finish({ broken: String(error), dead: 'error' }) }
   })
 }

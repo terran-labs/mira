@@ -335,13 +335,19 @@ it('preserves ground heights and lets a rover touch the visible wall at the phon
       expect(batches[0].maxTriangles + (sites.length - 1) * batches[3].maxTriangles).toBeLessThanOrEqual(13_800)
       // A clipmap replacement must release the old ground material.
       const ground = new THREE.MeshStandardNodeMaterial()
+      const originals = batches.map(batch => batch.geometry.getAttribute('normal'))
+      refreshMarsGround(system, ground)
       refreshMarsGround(system, ground)
       for (const batch of batches) {
         expect(batch.material).toBe(ground)
+        expect(batch.geometry.hasAttribute('normal')).toBe(false)
         expect(batch.geometry.getAttribute('insetFrame').count).toBe(batch.geometry.getAttribute('position').count)
       }
       refreshMarsGround(system, null)
-      for (const batch of batches) expect(batch.material).not.toBe(ground)
+      for (const [i, batch] of batches.entries()) {
+        expect(batch.material).not.toBe(ground)
+        expect(batch.geometry.getAttribute('normal')).toBe(originals[i])
+      }
       ground.dispose()
       const grid = buildSolidObstacleGrid({ ...data, trees: new Float32Array() }, true, system.obstacles())
       const terrain = { forEachSolidObstacleNear: grid.forEachNear.bind(grid) } as BotTerrain
