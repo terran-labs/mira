@@ -1,6 +1,6 @@
 import { isDefaultRoom, writeRoom } from '../core/roomAddress'
 import { recipeOfWorld } from '../core/publicWorlds'
-import { createdPublicRoom } from '../../shared/publicRooms'
+import { createdPublicRoom, exactPublicBase } from '../../shared/publicRooms'
 
 /**
  * The address bar. Keeps what the page was opened with (the entry URL, needed to resume or
@@ -70,6 +70,18 @@ export class LobbyAddress {
     this.retained.searchParams.delete('forge')
     this.returnedFromForge = true
     this.lobby = true
+    this.replace(this.retained)
+  }
+
+  /**
+   * Remove stale created/exact public room parameters immediately when a reload or refresh lands
+   * in the lobby, while keeping unrelated diagnostic switches intact until full lobby settle (#1668).
+   */
+  clearStalePublicRoom(): void {
+    const room = this.retained.searchParams.get('room')
+    if (room === null || exactPublicBase(room) === null) return
+    this.retained.searchParams.delete('room')
+    for (const key of ROOM_HELD) this.retained.searchParams.delete(key)
     this.replace(this.retained)
   }
 

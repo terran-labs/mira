@@ -58,11 +58,11 @@ import { VEHICLE_GLYPHS, configOption, createTintControls, readVehicleChoice, re
 import { resolveVehicleConfig, vehicleConfigs, type VehicleConfig } from '../vehicles/configs'
 import { SlidingPanels } from './SlidingPanels'
 import { activePlayersLabel, populationLabel, type Populations } from './galaxy/presence'
-import { BiomeBanner } from './galaxy/BiomeBanner'
+import { BiomeBanner, type BiomeBannerDestination } from './galaxy/BiomeBanner'
 import { setBannerHologramPaused } from './brand/hologramReveal'
 import { mountLobbyTotals } from './galaxy/LobbyTotals'
 import type { LobbyPopulationSnapshot } from '../../shared/lobbyPopulation'
-import { createdPublicRoom, exactPublicBase, exactPublicRoom, MEET_ROOM_SOFT_CAP, PUBLIC_EMPTY_MS, publicRoomAddress, publicRoomId, type PublicRoomRow } from '../../shared/publicRooms'
+import { createdPublicRoom, exactPublicBase, MEET_ROOM_SOFT_CAP, PUBLIC_EMPTY_MS, publicRoomAddress, publicRoomId, type PublicRoomRow } from '../../shared/publicRooms'
 import { BIOME_CHOICE_NAMES, RECIPE_IDS, cleanRecipeId, type RecipeId } from '../../shared/recipes'
 import { lookupPublicWorld, PublicWorldError } from '../net/publicWorlds'
 import { parallelRoomName } from '../net/parallel'
@@ -496,7 +496,7 @@ export class Shell implements System {
   /** Owns the lobby renderer, including recovery when graphics are unavailable. */
   private galaxy?: Galaxy
   /** Arrived by an invite link that names a world: that world is the one to enter. */
-  private readonly invited = new URLSearchParams(location.search).has('world')
+  private invited = new URLSearchParams(location.search).has('world')
   private started = false
   private menuVisible = true
   private lobbyAddress?: LobbyAddress
@@ -539,7 +539,6 @@ export class Shell implements System {
   private readonly isMobileDevice = deviceClassSync() !== 'desktop'
   private planetCards?: PlanetTooltip
   private readonly lobbyTotals: ReturnType<typeof mountLobbyTotals>
-  private planetCardEntry?: { id: string; recipe: string; name: string; enter: () => void; opener?: HTMLElement }
   private lastWorldBiome = ''
 
   /** Touch controls mount beside the shell, so neither root inherits the other's palette. */
@@ -551,32 +550,16 @@ export class Shell implements System {
   }
   onNewWorldForMe?: ReturnType<typeof createNewWorldForMe>
 
-  private showPlanetDetails(entry: NonNullable<Shell['planetCardEntry']>): void {
-    if (!this.galaxy || !this.menuVisible || this.overlay.inert || this.transitioning || this.creationOpen ||
+  private openDestinationBanner(destination: BiomeBannerDestination): void {
+    if (!this.biomeBanner || !this.menuVisible || this.overlay.inert || this.transitioning || this.creationOpen ||
         this.lobbySettings.isOpen || this.lobbySheets.some(sheet => sheet.isOpen)) return
-    if (this.galaxy.pinnedWorld === entry.id) return
-    this.biomeBanner?.close(false)
-    this.planetCardEntry = entry
-    this.galaxy.pin(entry.id)
-    this.planetCards?.point(entry.id)
-    if (!this.galaxy.live || this.panels.active !== 'index') this.planetCards?.layout([])
-  }
-
-  private closePlanetDetails(restoreFocus = false): void {
-    const entry = this.planetCardEntry
-    this.planetCardEntry = undefined
-    this.galaxy?.unpin()
-    this.planetCards?.point(undefined)
-    if (!restoreFocus || !entry) return
-    const opener = entry.opener, active = document.activeElement
-    if (active && active !== opener && active !== document.body && active !== this.element &&
-        !this.planetCards?.element.contains(active)) return
-    const caption = this.galaxyChips.get(entry.id), key = this.galaxyWorldKeys.get(entry.id)
-    const target = [opener, caption, key].find((control): control is HTMLElement =>
-      !!control?.isConnected && !control.matches(':disabled') && !control.closest('[hidden], [inert]') &&
-      (control !== caption && control !== key || control.tabIndex === 0) &&
-      control.getClientRects().length > 0 && getComputedStyle(control).visibility === 'visible')
-    target?.focus({ preventScroll: true })
+    this.biomeEntryPending?.abort()
+    this.biomeEntryPending = undefined
+    this.selectedBiome = undefined
+    this.galaxy?.selectBiome(cleanRecipeId(destination.recipe) ?? undefined)
+    this.biomeBanner.showDestination(destination)
+    this.trackBiomeSelection()
+    this.refreshOpenBiomeBanner?.()
   }
   /** Cached MediaQueryList instances to avoid per-frame matchMedia() allocations. */
   private readonly mqCompact = matchMedia(COMPACT_SIDEBAR)
@@ -1570,7 +1553,7 @@ export class Shell implements System {
     if (this.keepSheet.isOpen) return { pose, panel: 'keep' }
     const active = this.panels.active
     if (active === 'explore' || active === 'worlds' || active === 'advanced') return { pose, panel: active }
-    return { pose, destination: this.selectedBiome?.recipe ?? this.planetCardEntry?.id }
+    return { pose, destination: this.selectedBiome?.recipe ?? this.biomeBanner?.destinationId }
   }
   /** Reopen the current lobby surface through its normal entry point after a dev reload. */
   restoreLocalReloadView({ pose, panel, destination }: LocalReloadView): void {
@@ -1783,7 +1766,6 @@ export class Shell implements System {
     if (this.vehicleSwitcher?.open) this.vehicleSwitcher.close()
     this.playerPanel?.close(false)
     this.biomeBanner?.close(false)
-    this.closePlanetDetails()
     if (this.galaxy) {
       this.galaxy.markLift = 0
       this.galaxy.worlds = 1
@@ -1798,7 +1780,7 @@ export class Shell implements System {
     // Its own button again: close it, as the gear always has.
     if (sheet.isOpen) { sheet.close(); return }
     const home = sheet === this.aboutSheet ? this.lobbySettings.about : sheet === this.keepSheet ? this.lobbySettings.keep : this.lobbySettings.version
-    this.closePlanetDetails()
+    this.biomeBanner?.close(false)
     this.lobbySettings.close(false)
     const opener = this.lobbySettings.footerOpener(document.activeElement instanceof HTMLElement && document.activeElement !== document.body && !document.activeElement.closest('dialog.lobby-sheet') ? document.activeElement : home)
     this.lobbySettings.closeMenu()
@@ -2893,7 +2875,6 @@ export class Shell implements System {
     this.alpineSwitchRoom = undefined
     this.sessionNet()?.returnToWorld()
     this.biomeBanner?.close(false)
-    this.closePlanetDetails()
     if (this.menuVisible && recordStartupReveal()) markShaderReveal()
     if (this.twins) this.closeTwinChooser()
     this.menuVisible = false; this.overlay.hidden = true; this.overlay.inert = true; if (this.galaxy) this.galaxy.enabled = false
@@ -3795,7 +3776,7 @@ export class Shell implements System {
     if (this.lobbySpotlight.open || (this.transitioning && guide !== 'welcome') || this.creationOpen || this.element.querySelector('dialog[open]')) return false
     if (this.menuVisible) {
       // The lobby's own overlay is inert under the invite or a descent; in a world it always is.
-      if (this.overlay.inert || this.biomeBanner?.open || this.planetCardEntry || this.lobbySettings.isOpen) return false
+      if (this.overlay.inert || this.biomeBanner?.open || this.lobbySettings.isOpen) return false
       this.lobbySettings.closeMenu()
       this.audio.cue('click')
       this.lobbySpotlight.show(opener)
@@ -3863,9 +3844,6 @@ export class Shell implements System {
     }
     // A lobby sheet is open: it owns the keyboard (LobbySheet), and no shortcut fires behind it.
     if (this.lobbySheets.some(sheet => sheet?.isOpen)) return
-    if (event.key === 'Escape' && this.galaxy?.pinnedWorld !== undefined) {
-      event.preventDefault(); event.stopImmediatePropagation(); this.closePlanetDetails(true); return
-    }
     // Report a bug owns the keyboard as the guide does; Escape closes it directly.
     if (this.reportSheet?.isOpen) {
       if (event.code === 'Escape' && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); this.reportSheet.close() }
@@ -4123,10 +4101,15 @@ export class Shell implements System {
   private rejoinCurrent(): void {
     // The lobby's address bar shows neither room nor planet, and the kept entry address does not
     // know a planet picked in the lobby: build it from the room joined now, as a vehicle reload does.
-    // From the lobby the player comes back to the lobby, in that room, so autoplay is left off.
+    // From the public lobby, strip stale room/world parameters so update reloads return cleanly (#1668).
     const room = this.sessionNet()?.room ?? this.room
     const entry = (this.lobbyAddress ?? new LobbyAddress(location, history)).vehicleReloadURL(room, currentPlanet().id)
-    if (!this.playing) entry.searchParams.delete('autoplay')
+    if (!this.playing) {
+      entry.searchParams.delete('autoplay')
+      if (this.isPublicSession && (this.started || !this.invited)) {
+        for (const key of ['room', 'world', 'planet', 'seed']) entry.searchParams.delete(key)
+      }
+    }
     const plan = rejoinPlan(this.playing, location.href, entry.href)
     if (!plan.reload) { location.assign(plan.href); return }
     if (plan.href !== location.href) history.replaceState(history.state, '', plan.href)
@@ -4262,8 +4245,8 @@ export class Shell implements System {
     if (this.galaxy && !this.dropping && !this.savedEntering) this.galaxy.home()
   }
   private showSavedPlanetDetails(entry: SavedWorld, opener?: HTMLElement): void {
-    this.showPlanetDetails({
-      id: `saved:${entry.id}`, recipe: entry.recipeId, name: savedName(entry), opener,
+    this.openDestinationBanner({
+      id: `saved:${entry.id}`, recipe: entry.recipeId, name: savedName(entry), detail: 'Saved world', opener,
       enter: () => { void this.enterSavedWorld(entry) },
     })
   }
@@ -4367,7 +4350,7 @@ export class Shell implements System {
 
   private get isPublicSession(): boolean {
     const room = this.sessionNet()?.room ?? this.room
-    return isDefaultRoom(room) || exactPublicRoom(room) !== null
+    return isDefaultRoom(room) || exactPublicBase(room) !== null
   }
 
   private publicPlanetName(room: PublicRoomRow): string {
@@ -4378,18 +4361,22 @@ export class Shell implements System {
     return worldName(pair.nameSeed, pair.seed)
   }
 
-  private publicDirectoryVisible(): boolean {
+  private destinationBannerVisible(): boolean {
     return this.lobbyPresenceVisible() && !document.hidden && this.element.classList.contains('galaxy-open') &&
-      !this.overlay.inert && this.isPublicSession && (this.started || !this.invited && isDefaultRoom(this.room)) &&
-      !this.lobbySettings.isOpen && !this.lobbySheets.some(sheet => sheet.isOpen)
+      !this.overlay.inert && !this.lobbySettings.isOpen && !this.lobbySheets.some(sheet => sheet.isOpen)
+  }
+
+  private publicDirectoryVisible(): boolean {
+    return this.destinationBannerVisible() && this.isPublicSession && (this.started || !this.invited && isDefaultRoom(this.room))
   }
 
   private inspectSpotlightRoom(result: PublicSearchResult, world: GalaxyWorld, address: string): void {
     if (!this.publicDirectoryVisible()) return
     const { room } = result
-    this.showPlanetDetails({
+    this.openDestinationBanner({
       id: address, recipe: room.recipeId,
       name: result.kind === 'world' ? result.label : result.detail,
+      detail: result.kind === 'player' ? result.label : undefined,
       opener: this.lobbySettings.search,
       enter: () => {
         this.activateGalaxyWorld(world, this.lobbySettings.search)
@@ -4588,23 +4575,41 @@ export class Shell implements System {
   /** `tapped`: a pointer tap on the globe itself, whose first card reveal may wait for the globe to clear the card (#747). */
   private activateGalaxyWorld(world: GalaxyWorld, opener?: HTMLElement, tapped = false): void {
     const recipe = cleanRecipeId(world.recipe)
+    const galaxy = this.galaxy
+    const holdReveal = tapped && galaxy ? (release: () => void) => galaxy.holdFirstReveal(release) : undefined
     if (recipe && world.id === recipe && this.biomeBanner && this.publicDirectoryVisible()) {
-      this.closePlanetDetails()
       if (this.selectedBiome?.recipe !== recipe) {
         this.biomeEntryPending?.abort()
         this.biomeEntryPending = undefined
         this.selectedBiome = { recipe, proposal: proposeNewWorld(world) }
       }
-      this.trackBiomeSelection()
       this.galaxy?.selectBiome(recipe)
-      const galaxy = this.galaxy
-      this.biomeBanner.show(recipe, opener, this.selectedBiome.proposal.name,
-        tapped && galaxy ? release => galaxy.holdFirstReveal(release) : undefined)
+      this.biomeBanner.show(recipe, opener, this.selectedBiome.proposal.name, holdReveal)
+      this.trackBiomeSelection()
       this.refreshOpenBiomeBanner?.()
       return
     }
-    this.showPlanetDetails({
-      id: world.id, recipe: world.recipe ?? world.id, name: planetLabelText(world).name, opener,
+    const worldId = world.id.split('~')[0]
+    const current = currentPlanet()
+    if (this.invited && !this.started && worldId !== current.id) {
+      this.openDestinationBanner({
+        id: world.id,
+        recipe: world.recipe ?? world.id,
+        name: planetLabelText(world).name,
+        notice: `This invite opens ${current.label}. You can change worlds once you are in, if the host allows.`,
+        enterLabel: `Enter ${current.label}`,
+        opener,
+        holdReveal,
+        enter: () => { this.tapWorld(current.id) },
+      })
+      return
+    }
+    this.openDestinationBanner({
+      id: world.id,
+      recipe: world.recipe ?? world.id,
+      name: planetLabelText(world).name,
+      opener,
+      holdReveal,
       enter: () => { this.tapWorld(world.id) },
     })
   }
@@ -4617,7 +4622,7 @@ export class Shell implements System {
   private openLinkCard(): void {
     const recipe = this.linkCard
     if (!recipe) return
-    if (this.started || this.selectedBiome || this.planetCardEntry || this.lobbySettings.isOpen || this.inviteOpen || this.creationOpen ||
+    if (this.started || this.selectedBiome || this.biomeBanner?.open || this.lobbySettings.isOpen || this.inviteOpen || this.creationOpen ||
       this.lobbySpotlight.open || this.twinChooser?.open || this.lobbySheets.some(sheet => sheet.isOpen)) { this.linkCard = undefined; return }
     if (!this.publicDirectoryVisible() || this.galaxy && !this.galaxy.awaitsChoice) return
     this.linkCard = undefined
@@ -4626,10 +4631,11 @@ export class Shell implements System {
   }
 
   private trackBiomeSelection(): void {
-    const selected = this.selectedBiome?.recipe
-    this.element.classList.toggle('biome-banner-open', selected !== undefined)
+    const open = Boolean(this.biomeBanner?.open)
+    const selected = this.selectedBiome?.recipe ?? (open ? this.biomeBanner?.selectedRecipe : undefined)
+    this.element.classList.toggle('biome-banner-open', open)
     this.syncLandscapeLayout?.()
-    if (selected) {
+    if (open) {
       for (const control of this.overlay.querySelectorAll<HTMLElement>(BIOME_LOWER_CONTROLS)) {
         if (control.inert) continue
         control.inert = true
@@ -4723,7 +4729,7 @@ export class Shell implements System {
       if (!chooser || chooser.open) return
       this.twinChooserWorld = id
       this.twinChooserOpener = this.galaxyChips.get(id)
-      this.closePlanetDetails()
+      this.biomeBanner?.close(false)
       chooser.querySelector('h2')!.textContent = `How do you want to play ${planetLabelText(world).name}?`
       if (this.galaxy) this.galaxy.backdrop = SHEET_BACKDROP
       chooser.showModal()
@@ -4741,8 +4747,8 @@ export class Shell implements System {
       const privateId = `${id}:private`
       const opener = document.activeElement === this.galaxyWorldKeys.get(privateId)
         ? this.galaxyWorldKeys.get(privateId) : this.galaxyChips.get(privateId)
-      this.showPlanetDetails({
-        id: privateId, recipe, name: `Your ${planetLabelText(world).name}`, opener,
+      this.openDestinationBanner({
+        id: privateId, recipe, name: `Your ${planetLabelText(world).name}`, detail: 'Private to you · Friends can join by link', opener,
         enter: () => this.onPrivateTwin?.(recipe, freshAlpineWorldCode(twinWorldCode(recipe, world.seed, world.nameSeed))),
       })
     }
@@ -5322,7 +5328,7 @@ export class Shell implements System {
     })
     captionControls.observe(this.element, { childList: true })
     // Visibility and reparenting can change occupied bounds without resizing the dock.
-    const dockVisibilityClasses = ['galaxy-open', 'biome-banner-open', 'card-over-dock']
+    const dockVisibilityClasses = ['galaxy-open', 'biome-banner-open']
     const dockVisibility = new MutationObserver(records => {
       if (records.some(record => record.target !== this.element || dockVisibilityClasses.some(name =>
         this.element.classList.contains(name) !== (record.oldValue ?? '').split(/\s+/).includes(name)))) measure()
@@ -5570,42 +5576,22 @@ export class Shell implements System {
         !!chosen || this.dropping || this.panels.active !== 'index', activeSpace.blockers, placedChips, sun)
       if (focusedKey || pointingSun) updateRing()
     }
-    // Hover previews the planet. Selection holds the same card open with entry controls.
+    // Hover previews the planet. Selection always opens BiomeBanner (#1668).
     const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
-    let lobbyDock: HTMLElement | null = null
     let lobbyVersionDock: HTMLElement | null = null
     const planetCards = this.planetCards = new PlanetTooltip(this.overlay, {
       enabled: () => lobbyPlanetCards.value === true && !this.biomeBanner?.open,
       recipeOf: id => {
-        if (this.planetCardEntry?.id === id) return this.planetCardEntry.recipe
         const world = worlds.find(w => w.id === id)
         return world && !world.forming ? world.recipe ?? world.id : undefined
       },
-      pinnedNameOf: id => this.planetCardEntry?.id === id ? this.planetCardEntry.name : undefined,
       onShown: shownId => {
         for (const [key, chip] of chips) chip.classList.toggle('is-card-open', key === shownId)
       },
       descending: () => this.dropping || this.element.classList.contains('is-descending'),
       coarse: () => this.isMobileDevice || coarsePointer.matches,
       reducedMotion: () => reducedMotion.matches || !this.galaxy?.live || this.panels.active !== 'index',
-      pinned: () => this.galaxy?.pinnedWorld,
-      onClose: () => this.closePlanetDetails(true),
-      onEnter: id => {
-        const entry = this.planetCardEntry
-        if (!entry || entry.id !== id || this.galaxy?.pinnedWorld !== id) return
-        this.closePlanetDetails(true)
-        entry.enter()
-      },
-      // The lobby's own buttons (Settings, Welcome, Keep Mira): a held card stands clear of them when it can.
-      // Where it cannot (a phone on its side), they step out while the card is held, so they never lie over it.
-      avoid: () => {
-        const dock = lobbyDock ??= this.element.querySelector<HTMLElement>('.lobby-gear-dock')
-        if (!dock || dock.hidden) return undefined
-        const d = dock.getBoundingClientRect(), o = this.overlay.getBoundingClientRect()
-        return d.width > 0 && d.height > 0 ? { x: d.left - o.left, y: d.top - o.top, width: d.width, height: d.height } : undefined
-      },
-      // Clear top banners (home screen prompt, update notice, safe area). Reserves the mobile
-      // prompt's band while pending so an open pinned card never jumps when the 15 s prompt fades in (#1069).
+      // Clear top banners (home screen prompt, update notice, safe area).
       topInset: () => {
         const o = this.overlay.getBoundingClientRect()
         const safe = safeTop()
@@ -5622,7 +5608,6 @@ export class Shell implements System {
         }
         return top
       },
-      onCover: covering => { this.element.classList.toggle('card-over-dock', covering) },
       onCardRect: rect => {
         if (!rect) { this.element.classList.remove('card-over-version'); return }
         const dock = lobbyVersionDock ??= this.element.querySelector<HTMLElement>('.galaxy-ui > .lobby-version-dock')
@@ -5639,9 +5624,7 @@ export class Shell implements System {
         onTwinAction: (id, action) => this.actOnTwin(id, action),
         onTwinLayout: twinPlaces => {
           layoutGalaxyCaptions(basePlaces, chosenWorld, twinPlaces)
-          const pinned = this.galaxy?.pinnedWorld
-          const twin = pinned?.endsWith(':private') ? twinPlaces.find(place => place.id === pinned.slice(0, -8)) : undefined
-          planetCards.layout(twin && pinned ? [...basePlaces, { ...twin, id: pinned }] : basePlaces, chosenWorld)
+          planetCards.layout(basePlaces, chosenWorld)
         },
       } satisfies Pick<GalaxyOptions, 'twins' | 'onTwinAction' | 'onTwinLayout'> : {}),
       logo: () => ({ box: readLogoBox(), level: levelNumber(qualityParam.value) }),
@@ -5681,10 +5664,10 @@ export class Shell implements System {
       onEmptyTap: () => { if (banner.open) banner.close() },
       onTap: (chosen, pointer = false) => {
         if (this.creationOpen) return true
-        if (chosen === 'sun') { this.biomeBanner?.close(false); this.closePlanetDetails(); void this.enterSun(sunKey); return true }
+        if (chosen === 'sun') { this.biomeBanner?.close(false); void this.enterSun(sunKey); return true }
         const world = worlds.find(w => w.id === chosen)
         if (!world) return true
-        if (world.forming) { this.biomeBanner?.close(false); this.closePlanetDetails(); return false }
+        if (world.forming) { this.biomeBanner?.close(false); return false }
         const key = keys.get(chosen)
         const opener = document.activeElement === key ? key : chips.get(chosen)
         // Only the galaxy's confirmed pointer pick may hold the first card reveal (#747); every other
@@ -5704,9 +5687,6 @@ export class Shell implements System {
           syncSunHover()
         }
         for (const [key, chip] of chips) chip.classList.toggle('is-pointed', key === id)
-        if (this.planetCardEntry && !this.galaxy?.pinnedWorld) {
-          this.planetCardEntry = undefined
-        }
         planetCards.point(id)
       },
       // The lobby at rest: a planet breathing its glow lifts its caption the same way a hover does,
@@ -6086,7 +6066,7 @@ export class Shell implements System {
   private galaxyFor(panel: string): void {
     if (!this.galaxy && !this.twins) return
     const open = panel === 'index', editing = panel === 'advanced' && this.shapingCustom && this.advancedGroups !== undefined
-    if (!open) { this.biomeBanner?.close(false); this.closePlanetDetails() }
+    if (!open) this.biomeBanner?.close(false)
     this.element.classList.toggle('is-shaping-world', editing)
     this.element.classList.toggle('galaxy-open', open)
     this.element.querySelector<HTMLElement>('.galaxy-labels')!.inert = !open
@@ -6872,7 +6852,9 @@ export class Shell implements System {
   /** Lightweight pre-entry lobby tick while world physics/rendering are deferred (#505). */
   lobbyUpdate(): void {
     this.directoryFeed?.setActive(this.publicDirectoryVisible())
-    if (this.biomeBanner?.open && !this.publicDirectoryVisible()) this.biomeBanner.close(false)
+    if (this.biomeBanner?.open && (this.biomeBanner.isDirectory ? !this.publicDirectoryVisible() : !this.destinationBannerVisible())) {
+      this.biomeBanner.close(false)
+    }
     if (!this.menuVisible) return
     if (this.linkCard) this.openLinkCard()
     this.lobbySettings.update()
@@ -6887,7 +6869,9 @@ export class Shell implements System {
 
   update(dt = 0): void {
     this.directoryFeed?.setActive(this.publicDirectoryVisible())
-    if (this.biomeBanner?.open && !this.publicDirectoryVisible()) this.biomeBanner.close(false)
+    if (this.biomeBanner?.open && (this.biomeBanner.isDirectory ? !this.publicDirectoryVisible() : !this.destinationBannerVisible())) {
+      this.biomeBanner.close(false)
+    }
     if (this.linkCard) this.openLinkCard()
     if (this.firstLook.stands) this.firstLook.update(dt, this.playing && !this.transitioning && !/^(loading|ready)$/.test(document.documentElement.dataset.boot ?? ''))
     if (this.twins) this.updateTwinController()
