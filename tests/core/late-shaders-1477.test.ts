@@ -199,9 +199,22 @@ async function twins() {
   game.lateList.play()
   const settle = () => new Promise(done => setTimeout(done))
   const draw = async () => { game.drawPresentedWorld(16, 16); await settle() }
-  return { game, draw, settle, shown, asked, other, drawn, target: (on: boolean) => { available = on },
+  return { game, twin, draw, settle, shown, asked, other, drawn, target: (on: boolean) => { available = on },
     finish: (fail = false) => { refused = fail; finish() } }
 }
+
+it('keeps the tidal visit covered until the shared pipeline is ready (#1130)', async () => {
+  const e = await twins()
+  e.game.drawsHeld = true
+  const visit = e.game.warmArrivalMeshes([e.twin])
+  await e.settle()
+  expect(e.shown[1]).not.toHaveBeenCalled()
+  expect(e.asked).toHaveBeenCalledOnce()
+  e.finish()
+  await visit
+  expect(e.shown[1]).toHaveBeenCalledOnce()
+  expect(e.game.distantMeshes.has(e.twin)).toBe(false)
+})
 
 it("asks for the shared pipeline on the second ring's turn and shows neither ring before it is built (#1130)", async () => {
   const e = await twins()

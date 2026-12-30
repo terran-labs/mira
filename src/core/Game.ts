@@ -1196,8 +1196,10 @@ export class Game {
     }
     if (!submitted) return
     if (batch) {
-      const ready = await withDeadline(batch.ready(), MANUAL_PREPARE_HARD_MS)
-      if (!ready.ok || !ready.value) return
+      const shared = batch.sharedPipelines(queued)
+      if (shared.size) this.lateList.prioritizeShared(shared)
+      const ready = await withDeadline(Promise.all([batch.ready(), ...shared.values()]), MANUAL_PREPARE_HARD_MS)
+      if (!ready.ok || !ready.value[0]) return
     }
     if (this.disposed || !this.holdDraws || (this.renderer as unknown as GuardedRenderer)._isDeviceLost) return
     for (const m of queued) {

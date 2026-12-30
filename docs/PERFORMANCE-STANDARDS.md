@@ -938,7 +938,10 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   including draws that use a pending pipeline on another mesh. A name, distance or visibility
   flag alone proves nothing. A hidden graph can reuse the exact pipeline of a proven
   async request if it creates no new native shader or program. The probe follows that
-  promise and logs both ends of each late build, including requests made
+  promise even if another mesh requests the pipeline after the graph lookup.
+  The owner must stay hidden and no wearer may draw that pipeline from lookup
+  through completion. Both distant scenery and covered visits wait for shared
+  pipelines before notifying their owners. The probe logs both ends of each late build, including requests made
   under cover that finish in view. The entry hands deferred shaders to
   `LateShaderList`. For a covered draw, `leaveMeshes` must return the same hidden
   mesh with its path closed again. For `leaveHeld`, the render object that asks

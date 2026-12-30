@@ -167,7 +167,7 @@ export class CoveredPipelines {
   }
 
   /** Three reuses a cached pipeline even before its first wearer has asked the driver for it. */
-  private sharedPipelines(meshes: readonly object[]): Map<object, Promise<void>> {
+  sharedPipelines(meshes: readonly object[]): Map<object, Promise<void>> {
     const shared = new Map<object, Promise<void>>()
     for (const { object, pipeline } of this.drawn ?? []) {
       const ready = pipeline && meshes.includes(object) && left.get(pipeline)
