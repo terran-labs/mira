@@ -72,6 +72,7 @@ import { LAND_SHADE_SEA, landShadow, landShadowNow, landSunlight } from '../weat
 import { cloudShade } from '../weather/cloudShadow'
 import { compact, enableF16, fastSimplex3, useShaderF16 } from '../../core/shaderF16'
 import { qualityLevel, resolvedQualityProfile } from '../../core/quality'
+import { drain, type SliceStep } from '../../core/sliced'
 import { createShoreFoam } from './shorelineFoam'
 import { RIVER_DRAPE_DEPTH } from '../terrain/lava'
 import { aerationLight, riverFlow } from './riverFlow'
@@ -2572,7 +2573,15 @@ function trimRiverLoops(
  * `flowSpeed` (m/s from Manning's formula, as the physics uses) and `slope` (fall over run).
  * The river is resampled every RIVER_STEP metres so the surface follows steep drops.
  */
-export function buildRiverSurface(
+export function buildRiverSurface(...args: Parameters<typeof riverSurfaceSteps>): THREE.BufferGeometry {
+  return drain(riverSurfaceSteps(...args))
+}
+
+/** Corners of a ribbon laid in one piece: each reads the ground under it. */
+const RIBBON_PIECE = 1000
+
+/** `buildRiverSurface`, some metres of the river at a time: a change of graphics level lays them all again in play (#1559). */
+export function* riverSurfaceSteps(
   ground: { heightAt(x: number, z: number): number },
   /** `blend` and `fade` are the confluence weights (falls.ts confluenceLine): 0 and 1 if absent. */
   points: readonly { x: number; y: number; z: number; blend?: number; fade?: number }[],
@@ -2607,7 +2616,7 @@ export function buildRiverSurface(
     /** Optional per-point contained wet half-widths matching `points.length` (`bankTucked` mode). */
     halfWidths?: readonly { left: number; right: number }[]
   } = {},
-): THREE.BufferGeometry {
+): Generator<SliceStep, THREE.BufferGeometry> {
   const banks = options.waterBanks
   const lavaBanks = options.lavaBanks
   const fanJoints = Boolean(banks || lavaBanks)
@@ -2771,10 +2780,13 @@ export function buildRiverSurface(
     }
     a = b
   }
+  yield
   const from = fanJoints ? trimRiverLoops(path, cols, width, xs, zs) : null
   const seatFn = options.seat
   const floorY = options.minY ?? -Infinity
+  const rows = Math.ceil(RIBBON_PIECE / cols)
   for (let i = 0; i < pathLen; i++) {
+    if (i % rows === 0) yield
     const prev = path[i > 0 ? i - 1 : 0]
     for (let ci = 0; ci < cols; ci++) {
       const row = from ? from[vi] : i
