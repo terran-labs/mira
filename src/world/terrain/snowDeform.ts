@@ -421,6 +421,11 @@ export function snowDeformStats(): SnowDeformStats {
   }
 }
 
+/** Read-only handle to the active shared storage buffer (for lifecycle identity tests). */
+export function snowDeformSharedBuffer(): THREE.StorageBufferAttribute | null {
+  return sharedFieldBuffer
+}
+
 /**
  * Manages the 512x512 toroidal snow deformation compute simulation and generic wheel brush
  * uploads. Allocates zero GPU memory until `snowDeformEligible(...)` is true, and releases all
@@ -643,10 +648,12 @@ export class SnowDeformSystem {
   }
 
   /**
-   * Release GPU resources (0 B VRAM when `releaseShared` is true) while leaving this manager
-   * reusable on a future snow world.
+   * Release compute/brush GPU resources while leaving this manager reusable on a future snow world.
+   * Preserves `sharedFieldBuffer` whenever a live terrain shader still holds `sharedReadNode`
+   * (same-size world switches like Glacial -> Desert -> Glacial reuse `ClipmapField`), unless
+   * `forceReleaseShared` is true (full terrain teardown in `dispose()`).
    */
-  releaseTargets(releaseShared = true): void {
+  releaseTargets(forceReleaseShared = false): void {
     this._active = false
     uDeformParams.value.x = 0
     if (this.simPass) {
@@ -659,7 +666,8 @@ export class SnowDeformSystem {
     }
     this.brushData = null
     this.fieldBuffer = null
-    if (releaseShared) {
+    const dropShared = forceReleaseShared || !sharedBoundByShader
+    if (dropShared) {
       releaseSharedFieldBuffer()
       this._vramBytes = 0
     } else {
@@ -689,7 +697,7 @@ export class SnowDeformSystem {
     if (this.disposed) return
     const webgpu = Boolean((renderer as { backend?: { isWebGPUBackend?: boolean } } | null | undefined)?.backend?.isWebGPUBackend)
     if (!snowDeformEligible(look, webgpu)) {
-      if (this._vramBytes > 0 || this._active) this.releaseTargets(!sharedBoundByShader)
+      if (this._vramBytes > 0 || this._active) this.releaseTargets(false)
       return
     }
     if (!renderer || !Number.isFinite(camX + camZ)) return

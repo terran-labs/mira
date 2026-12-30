@@ -113,7 +113,7 @@ import { type BootGround, terrainKey } from './bootTerrain'
 import { archOnPlanet, type ArchSeat, archSeatKey } from '../arch/archGround'
 import { archSeaNow, groundKey, handWork, NO_HAND_WORK } from './handWork'
 import { type TerrainMaterial, createTerrainMaterial, inlandWaterFor, terrainBlendWidth } from './material'
-import { SnowDeformSystem } from './snowDeform'
+import { SnowDeformSystem, snowDeformCompiled } from './snowDeform'
 import { attachTerrainPbrRenderer } from './pbrTerrainPacks'
 import { LOD_FAR, LOD_NEAR, type TerrainMeshes, type TriangleStats, createTerrainMeshes } from './mesh'
 import { rimRoadRadius } from './roads'
@@ -315,8 +315,7 @@ export class ProceduralTerrain implements Terrain {
     const field = new ClipmapField()
     this.groundReader.follow(field)
     field.setInsetHoles(true)
-    const snowBiome = this.data.settings.look === LOOK_GLACIAL || this.data.settings.look === LOOK_ALPINE
-    const look = createTerrainMaterial(field.nodes(snowBiome), this.look.roadField)
+    const look = createTerrainMaterial(field.nodes(snowDeformCompiled()), this.look.roadField)
     this.clip = { field, look }
     look.setSummit(this.summitHeight())
     look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)

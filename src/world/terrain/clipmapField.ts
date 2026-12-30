@@ -623,7 +623,7 @@ export class ClipmapField {
     }
   }
 
-  nodes(snowDeformOn = false) {
+  nodes(snowDeformOn = snowDeformCompiled()) {
     const model: GroundNode = modelWorldMatrix
     const step = model.element(0).x.toVar()
     const invStep = float(1).div(step).toVar()

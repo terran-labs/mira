@@ -45,6 +45,7 @@ import {
   snowDeformCompiled,
   snowDeformEligible,
   snowDeformFalloff,
+  snowDeformSharedBuffer,
   snowDeformStats,
   toroidalTexelOf,
   worldTexelOfSlot,
@@ -208,6 +209,90 @@ describe('toroidal snow deformation VRAM gating and lifecycle (#1576)', () => {
       sys.dispose()
     }
   })
+
+  it('preserves sharedFieldBuffer across same-size Glacial -> Desert -> Glacial switches while shader-bound, and releases to 0 B on dispose()', () => {
+    const sys = new SnowDeformSystem()
+    const { renderer, computeCalls } = mockWebGpuRenderer()
+    const groundAt = () => 10
+    const isSnowAt = () => true
+    const LOOK_DESERT = 1
+
+    const scene = new T.Scene()
+    const camera = new T.PerspectiveCamera()
+    const env = createEnvironment(
+      { scene, camera, renderer: {}, worldDrawDue: () => false } as unknown as Game,
+      { size: 2048, heightAt: () => 0 } as unknown as Terrain,
+    )
+
+    try {
+      // ?snowDeform=1 OFF across Desert, Glacial, and Alpine allocates strictly 0 B.
+      flashSwitches.snowDeform1 = false
+      params.set(qualityProfile.def.id, 2)
+      params.set(qualityLevel.def.id, 3)
+      for (const look of [LOOK_DESERT, LOOK_GLACIAL, LOOK_ALPINE]) {
+        sys.update(renderer, 1 / 60, 0, 0, look, [], groundAt, isSnowAt)
+        expect(sys.vramBytes).toBe(0)
+        expect(snowDeformAllocatedBytes()).toBe(0)
+        expect(snowDeformSharedBuffer()).toBeNull()
+      }
+
+      // ?snowDeform=1 ON: compile a live ClipmapField material so sharedBoundByShader becomes true
+      // (matching same-size world switches where ProceduralTerrain reuses `this.clip`).
+      flashSwitches.snowDeform1 = true
+      const field = new ClipmapField()
+      const ground = createTerrainMaterial(field.nodes(snowDeformCompiled()))
+      ground.setLook(LOOK_GLACIAL, false, false, 50, false, false, 0)
+      const geo = new T.PlaneGeometry(4, 4, 2, 2)
+      const mesh = new T.Mesh(geo, ground.material)
+      scene.add(mesh)
+      try {
+        const fakeBuildRenderer = new T.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
+        Object.assign(fakeBuildRenderer, { _bindings: undefined })
+        Object.assign(fakeBuildRenderer.backend, { renderer: fakeBuildRenderer })
+        fakeBuildRenderer.hasFeature = () => false
+        ;(fakeBuildRenderer as unknown as { hasCompatibility: () => boolean }).hasCompatibility = () => true
+        const b = new T.WGSLNodeBuilder(mesh, fakeBuildRenderer) as unknown as {
+          scene: T.Scene; camera: T.Camera; lightsNode: unknown; build(): void
+        }
+        b.scene = scene; b.camera = camera; b.lightsNode = new T.LightsNode().setLights([])
+        b.build()
+
+        // 1. Active on Glacial: compute runs and uses the shader-bound sharedFieldBuffer.
+        sys.update(renderer, 1 / 60, 0, 0, LOOK_GLACIAL, [], groundAt, isSnowAt)
+        const boundBuf = snowDeformSharedBuffer()
+        expect(boundBuf).not.toBeNull()
+        expect(snowDeformStats().active).toBe(true)
+        expect(computeCalls()).toBe(1)
+
+        // 2. Switch to same-size Desert: releaseTargets() drops active/compute/brush WITHOUT
+        // disposing or orphaning the shader-bound sharedFieldBuffer.
+        sys.releaseTargets()
+        sys.update(renderer, 1 / 60, 0, 0, LOOK_DESERT, [], groundAt, isSnowAt)
+        expect(snowDeformStats().active).toBe(false)
+        expect(snowDeformSharedBuffer()).toBe(boundBuf)
+        expect(computeCalls()).toBe(1)
+
+        // 3. Switch back to same-size Glacial: resumes cleanly on the exact same buffer handle!
+        sys.update(renderer, 1 / 60, 5, -5, LOOK_GLACIAL, [], groundAt, isSnowAt)
+        expect(snowDeformStats().active).toBe(true)
+        expect(snowDeformSharedBuffer()).toBe(boundBuf)
+        expect(computeCalls()).toBe(2)
+      } finally {
+        scene.remove(mesh)
+        ground.dispose()
+        geo.dispose()
+      }
+
+      // 4. Full terrain teardown (dispose) unconditionally releases down to 0 B.
+      sys.dispose()
+      expect(sys.vramBytes).toBe(0)
+      expect(snowDeformAllocatedBytes()).toBe(0)
+      expect(snowDeformSharedBuffer()).toBeNull()
+    } finally {
+      sys.dispose()
+      env.dispose?.()
+    }
+  }, 60_000)
 })
 
 describe('Alpine and Glacial Ultra texture & sampler budgets + WGSL validity with ?snowDeform=1 (#1576)', () => {
@@ -264,8 +349,17 @@ describe('Alpine and Glacial Ultra texture & sampler budgets + WGSL validity wit
 
     try {
       const specs = [
-        { look: LOOK_GLACIAL, ascent: false, relief: 0, label: 'glacial-ultra' },
-        { look: LOOK_ALPINE, ascent: true, relief: 4, label: 'alpine-pbr-ultra' },
+        { look: 0, ascent: false, relief: 0, label: 'look-0-ultra' },
+        { look: 1, ascent: false, relief: 0, label: 'look-1-desert-ultra' },
+        { look: LOOK_ALPINE, ascent: false, relief: 0, label: 'look-2-alpine-ultra' },
+        { look: LOOK_ALPINE, ascent: true, relief: 4, label: 'look-2-alpine-pbr-ultra' },
+        { look: 3, ascent: false, relief: 0, label: 'look-3-ultra' },
+        { look: LOOK_GLACIAL, ascent: false, relief: 0, label: 'look-4-glacial-ultra' },
+        { look: 5, ascent: false, relief: 0, label: 'look-5-ultra' },
+        { look: 6, ascent: false, relief: 0, label: 'look-6-ultra' },
+        { look: 7, ascent: false, relief: 0, label: 'look-7-ultra' },
+        { look: 8, ascent: false, relief: 0, label: 'look-8-ultra' },
+        { look: 9, ascent: false, relief: 0, label: 'look-9-ultra' },
       ] as const
 
       for (const f16 of [false, true]) {
