@@ -380,7 +380,13 @@ export function snowDeformFragmentNode(
             const rise = hSun.sub(hC).sub(sunDir.y.mul(stepLen).mul(0.22))
             sh.assign(float(1).sub(smoothstep(0.012, 0.12, rise).mul(falloff).mul(0.54)))
           })
-          res.assign(vec3(sx, sz, sh))
+          // A padded sole compacts more than it digs. Recover the narrow hollow's
+          // sky occlusion from the existing taps even when the sun is below the rim.
+          // A rolling rut is deeper for the same compression and keeps its sun shading.
+          const pad = smoothstep(.025, .12, c.z.sub(c.x.mul(1.48)))
+          const hollow = smoothstep(.001, .017, hC.sub(heightOf(c)))
+          const occlusion = pad.mul(hollow).mul(falloff).mul(.88)
+          res.assign(vec3(sx, sz, sh.mul(float(1).sub(occlusion))))
         })
       })
     })
@@ -450,8 +456,8 @@ class SnowSteps {
       const b = this.count++ * 12, out = this.brushes
       out[b] = x + hx * .034 * scale; out[b + 1] = z + hz * .034 * scale
       out[b + 2] = x + hx * .225 * scale; out[b + 3] = z + hz * .225 * scale
-      out[b + 4] = Math.max(SNOW_DEFORM_TEXEL, .17 * scale)
-      out[b + 5] = .46 * scale; out[b + 6] = .17 * scale; out[b + 7] = .83 * Math.sqrt(scale)
+      out[b + 4] = Math.max(SNOW_DEFORM_TEXEL * 1.12, .18 * scale)
+      out[b + 5] = .46 * scale; out[b + 6] = .235 * scale; out[b + 7] = .96 * Math.sqrt(scale)
       out[b + 8] = hx; out[b + 9] = hz; out[b + 10] = 0; out[b + 11] = i === 0 ? 1 : -1
     }
   }
@@ -654,7 +660,8 @@ export class SnowDeformSystem {
             // Trough depression inside s < 1.0: smooth U-shaped bowl, 100% bulldozing prior berms in core.
             If(s.lessThan(1.0), () => {
               const u = float(1).sub(s.mul(s))
-              const bowl = select(sole, u, u.mul(u)).toVar()
+              const pad = float(1).sub(smoothstep(.36, 1, s))
+              const bowl = select(sole, pad, u.mul(u)).toVar()
               const wantDepth = r1.y.mul(bowl)
               const pushed = max(float(0), wantDepth.sub(depth))
               depth.assign(max(depth, wantDepth))

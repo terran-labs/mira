@@ -425,6 +425,7 @@ export class ProceduralTerrain implements Terrain {
     this.goatTrails?.update(this.fauna?.goats?.bands(), this.game.camera, this.game.worldInView)
   }
   private fauna?: CastHandle
+  private snowFamily?: CastHandle['glacial']
   /**
    * False where a trunk, a rock or a player's piece fills the disc: what the animals plan round, kept for a visit that starts beside one.
    * Bodies and nests belong in it. Ground kept free for an animal's own walk does not: a link's lens may stand over a path,
@@ -698,13 +699,13 @@ export class ProceduralTerrain implements Terrain {
       this.faunaMoved = undefined
       // The trails and the ground cover both ask for it, and find it baked.
       if (terrainBenchGround.value > 0) yield* benchGroundSteps(data)
-      this.syncGoatTrails(true)
+      this.syncFaunaTrails(true)
       return
     }
     this.fauna = yield* castSteps(context, undefined, this.faunaKeep)
     this.faunaPlan = plan
     this.faunaMoved = undefined
-    this.syncGoatTrails(false)
+    this.syncFaunaTrails(false)
     // The animals' own share of opening a world (#1113), in `miraStartup.phases` and as `mira:world animals`.
     if (!changed) recordStartupPhase('world animals', started, `look ${Math.round(data.settings.look)}`)
     // The leads can be planned again between two pieces. Nobody has seen these animals yet, so no veil.
@@ -712,8 +713,10 @@ export class ProceduralTerrain implements Terrain {
     if (shores && leadsMoveBears(shores, this.faunaLeads, this.leads.plan)) yield* this.makeFauna(changed)
   }
 
-  /** Update the trail map before the cover replants, even when a stroke spared the herd. */
-  private syncGoatTrails(reshaped: boolean): void {
+  /** Cache the live cast on mount or reshape, before the cover replants.
+   * The glacial getter searches the cast. Keep that work out of the per-frame snow pass. */
+  private syncFaunaTrails(reshaped: boolean): void {
+    this.snowFamily = snowDeformCompiled() ? this.fauna?.glacial : undefined
     const bands = this.fauna?.goats?.bands()
     if (!bands) {
       this.goatTrails?.dispose()
@@ -730,6 +733,7 @@ export class ProceduralTerrain implements Terrain {
     this.goatTrails = undefined
     this.fauna?.dispose()
     this.fauna = undefined
+    this.snowFamily = undefined
     this.faunaPlan = null
     this.faunaMoved = undefined
     this.faunaKeep.dispose()
@@ -1094,7 +1098,7 @@ export class ProceduralTerrain implements Terrain {
             sampleHeight,
             snowContact,
             0, 0,
-            this.clip?.snow ? this.fauna?.glacial : undefined,
+            this.snowFamily,
             this.data.size,
           )
         }
