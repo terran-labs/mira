@@ -5,6 +5,11 @@ import type { Game, System } from '../core/Game'
 import { flashSwitches } from '../core/flashSwitches'
 import { presetCell } from '../core/quality'
 import { activeVehicles, type WaterWheel, type WheelEffect } from '../vehicles/Vehicle'
+import type { TerrainData } from './terrain/generate'
+import type { GroundPatch } from './terrain/groundPatch'
+import { clearsWater } from './terrain/rockWater'
+import { waterWaveHeight } from './water/params'
+import { LAVA } from './water/liquidWaves'
 import { seaLevel } from './seaLevel'
 import { footShade } from './footShade'
 import type { Terrain } from './Terrain'
@@ -102,6 +107,40 @@ class Receiver {
   private version?: number
   private sea = NaN
 
+  // Cache a clearance test, never a moving water height. A turn or a low
+  // sun can take the rim out of this circle before the centre leaves it.
+  private clearX = NaN
+  private clearZ = NaN
+  private clearVersion?: number
+  private clearRadius = 0
+  private clear = false
+
+  awayFromPools(data: TerrainData, version: number, x: number, z: number, reach: number) {
+    if (this.clearVersion === version && reach <= this.clearRadius &&
+      (x - this.clearX) ** 2 + (z - this.clearZ) ** 2 <= (this.clearRadius - reach) ** 2) return this.clear
+    this.clearX = x; this.clearZ = z
+    this.clearVersion = version
+    const radius = this.clearRadius = reach + 8
+    this.clear = false
+    if (Math.max(Math.abs(x), Math.abs(z)) + radius >= data.size / 2 || !clearsWater(data, x, z, radius)) return false
+    // The rock test covers rivers, pools and lakes. Also exclude the
+    // spring outlets and the wider mineral fans under cave roofs.
+    for (const c of data.caves ?? []) {
+      if (!(c.poolRadius > 0)) continue
+      if ((x - c.poolX) ** 2 + (z - c.poolZ) ** 2 <= (radius + c.poolRadius + 1.25) ** 2) return false
+      if (c.outletHalfWidth) {
+        const limit = radius + Math.max(c.poolCenterBack, c.depthFront + 1) + c.outletHalfWidth + 1.5
+        if ((x - c.x) ** 2 + (z - c.z) ** 2 <= limit * limit) return false
+      }
+    }
+    for (const c of data.caverns ?? []) {
+      const p = c.magmaPool ?? c.mineralPool
+      if (p && (x - p.x) ** 2 + (z - p.z) ** 2 <= (radius + 2 * p.radius) ** 2) return false
+    }
+    this.clear = true
+    return true
+  }
+
   edge(s: number) { return this.probes[s / 2 * 3 + 2] }
 
   reuse(frame: number, land: Terrain, x: number, z: number, rx: Float32Array, rz: Float32Array) {
@@ -160,7 +199,7 @@ export class VehicleShade implements System {
   private readonly rx = new Float32Array(SPOKES)
   private readonly rz = new Float32Array(SPOKES)
 
-  constructor(private game: Game, private land: Terrain, private sun: Vector3) {
+  constructor(private game: Game, private land: Terrain & { readonly data?: TerrainData }, private sun: Vector3) {
     const m = this.mesh
     m.name = 'Vehicle ground shade'
     m.visible = false
@@ -169,6 +208,7 @@ export class VehicleShade implements System {
     game.scene.add(m)
     const reset = () => {
       this.receivers = new WeakMap()
+      this.step = 0
       this.pad = land.materializationPoint?.().position.clone()
       if (this.pad) this.pad.y = land.heightAt(this.pad.x, this.pad.z)
     }
@@ -182,6 +222,49 @@ export class VehicleShade implements System {
   }
 
   precompileQualityMeshes() { return this.precompileMeshes() }
+
+  // Inside the fixed part of the finest clipmap ring each cell is two
+  // triangles on a stationary lattice. Cache their vertices, never a moving
+  // wheel or rim height. A collision just replaces a slot.
+  private readonly patch: GroundPatch = { spacing: 0, relief: 0, morph: 0 }
+  private readonly grid = new Float64Array(16 * 16 * 3)
+  private gridVersion = -1
+  private step = 0
+
+  private fixedGrid(x: number, z: number, reach: number, cell: number, version: number) {
+    if (!this.land.updateGroundPatch) return false
+    const patch = this.patch
+    this.land.updateGroundPatch(x, z, reach, patch)
+    if (!(patch.spacing > 0 && patch.spacing === patch.finest && patch.spacing < cell) || patch.relief) return false
+    if (this.step !== patch.spacing || this.gridVersion !== version) {
+      this.grid.fill(NaN)
+      this.step = patch.spacing
+      this.gridVersion = version
+    }
+    return true
+  }
+
+  private vertex(i: number, j: number) {
+    const a = this.grid, k = ((i & 15) + (j & 15) * 16) * 3
+    if (a[k] !== i || a[k + 1] !== j) {
+      a[k] = i; a[k + 1] = j
+      a[k + 2] = this.height(i * this.step, j * this.step)
+    }
+    return a[k + 2]
+  }
+
+  private triangle(x: number, z: number) {
+    const gx = x / this.step, gz = z / this.step
+    const i = Math.floor(gx), j = Math.floor(gz)
+    const u = gx - i, v = gz - j
+    const b = this.vertex(i + 1, j), c = this.vertex(i, j + 1)
+    if (u + v <= 1) {
+      const a = this.vertex(i, j)
+      return a + (b - a) * u + (c - a) * v
+    }
+    const d = this.vertex(i + 1, j + 1)
+    return d + (c - d) * (1 - u) + (b - d) * (1 - v)
+  }
 
   private height(x: number, z: number) {
     const land = this.land
@@ -289,20 +372,30 @@ export class VehicleShade implements System {
     let crown = 0
     if (!floor.hasRim) {
       floor.hasRim = true
-      const center = this.land.liquidCrestAt?.(x, z) ?? -Infinity
+      const { data, version } = this.land
+      const ice = this.land.iceSurfaceLevel ?? -Infinity
+      // Even the lowest point on the wheel plane, including a possible
+      // 42 cm drop at the rim, must clear the highest possible sea crest.
+      const reach = Math.max(long, wide) + cast
+      const aboveWater = contact && data?.lava && version !== undefined && !Number.isFinite(ice) &&
+        y - .42 - reach * (Math.abs(floor.slopeX) + Math.abs(floor.slopeZ)) >
+          seaLevel() + .5 * Math.max(waterWaveHeight.value, LAVA.height) &&
+        floor.awayFromPools(data, version, x, z, reach)
+      const fixed = aboveWater && this.fixedGrid(x, z, reach, data.cell, version)
+      const center = aboveWater ? -Infinity : this.land.liquidCrestAt?.(x, z) ?? -Infinity
       floor.wet = y <= center
       if (floor.wet) { floor.dryUntil = 0; return }
       // The drawn terrain under the fixed ice is the seabed. At ice level
       // use the wheel plane, still checking the rim for open water.
-      const ice = this.land.iceSurfaceLevel ?? -Infinity
       const onIce = contact && Math.abs(y - ice) < .01
-      let dry = contact && center === -Infinity && this.land.version !== undefined && !Number.isFinite(ice)
+      let dry = !fixed && contact && center === -Infinity && this.land.version !== undefined && !Number.isFinite(ice)
       const reuse = dry && floor.reuse(this.frame, this.land, x, z, this.rx, this.rz)
       if (!reuse) floor.dryUntil = 0
       for (let s = 0; s < SPOKES; s += 2) {
         const u = this.rx[s], v = this.rz[s]
         const plane = y + u * floor.slopeX + v * floor.slopeZ
-        const edge = onIce ? plane : reuse ? floor.edge(s) : this.height(x + u, z + v)
+        const edge = onIce ? plane : reuse ? floor.edge(s) :
+          fixed ? this.triangle(x + u, z + v) : this.height(x + u, z + v)
         // Reject a drop off a deck or a steep bank. A long dusk cast can
         // follow a gradual rise, but must not climb a wall in front.
         const reach = Math.max(Math.abs(u), Math.abs(v))
@@ -310,8 +403,8 @@ export class VehicleShade implements System {
         if (contact ? bend < -.42 || bend > .42 + .10 * reach : Math.abs(bend) > reach) bend = 0
         floor.rim[s] = contact ? Math.max(0, bend) : bend
         crown = Math.max(crown, Math.abs(bend))
-        if (!reuse) {
-          const crest = this.land.liquidCrestAt?.(x + u, z + v) ?? -Infinity
+        if (!reuse && !fixed) {
+          const crest = aboveWater ? -Infinity : this.land.liquidCrestAt?.(x + u, z + v) ?? -Infinity
           if (plane + bend <= crest) floor.wet = true
           if (crest !== -Infinity) dry = false
           if (dry) floor.remember(s, x + u, z + v, edge)
@@ -374,9 +467,9 @@ export class VehicleShade implements System {
       if (hit?.grounded && hit.normal.y > .45) {
         sx = -hit.normal.x / hit.normal.y
         sz = -hit.normal.z / hit.normal.y
-        const ax = size ? wrapDelta(hit.point.x, wx, size) : wx - hit.point.x
-        const az = size ? wrapDelta(hit.point.z, wz, size) : wz - hit.point.z
-        ground = hit.point.y + sx * ax + sz * az
+        ground = hit.point.y
+        if (sx) ground += sx * (size ? wrapDelta(hit.point.x, wx, size) : wx - hit.point.x)
+        if (sz) ground += sz * (size ? wrapDelta(hit.point.z, wz, size) : wz - hit.point.z)
       } else {
         ground = this.height(wx, wz)
       }

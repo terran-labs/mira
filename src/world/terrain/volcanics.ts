@@ -512,7 +512,10 @@ function* waterRibbonSteps(ground: Ground, cell: number, seaLevel: number, seate
       minY: seaLevel,
       alongSurface: true,
       bankTucked: v2,
-      waterBanks: { cell, carvedHead, strip: item.strip, half: r.width / 2 },
+      waterBanks: {
+        cell, carvedHead, strip: item.strip, half: r.width / 2,
+        flowingMouth: r.tributary && resolvedQualityProfile() !== 'mobile',
+      },
       halfWidths,
     },
   )
