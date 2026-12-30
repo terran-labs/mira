@@ -23,7 +23,7 @@ export interface ColonyPart {
   fixedUpdate(dt: number): void
   draw(dt: number): void
   meshes(): Iterable<Mesh>
-  warm?(cover: CoveredWarm): void
+  warm?(cover: CoveredWarm): Promise<void>
   dispose(): void
 }
 
@@ -38,7 +38,7 @@ export function together(parts: readonly ColonyPart[]): ColonyPart {
     fixedUpdate(dt) { for (const part of parts) part.fixedUpdate(dt) },
     draw(dt) { for (const part of parts) part.draw(dt) },
     *meshes() { for (const part of parts) yield* part.meshes() },
-    warm(cover) { for (const part of parts) part.warm?.(cover) },
+    async warm(cover) { for (const part of parts) if (part.warm) await part.warm(cover) },
     dispose() {
       for (let i = parts.length - 1; i >= 0; i--) parts[i].dispose()
     },

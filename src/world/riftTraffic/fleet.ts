@@ -1,6 +1,7 @@
 import { Group, Mesh, Quaternion, Vector3, Euler, type Material } from 'three/webgpu'
 import { nearestImage, wrapDelta, wrapDistance } from '../../../shared/wrap'
 import type { CoveredWarm, Game } from '../../core/Game'
+import { nextFrame, nextTask } from '../../core/sliced'
 import { groups, GROUP_VEHICLE, RAPIER } from '../../core/physics'
 import { CYBER_WHEELS } from '../../vehicles/cyber/Cyber'
 import { CyberSkin } from '../../vehicles/cyber/CyberSkin'
@@ -148,7 +149,19 @@ export async function makeFleet(game: Game, ground: HeightSampler, plan: Traffic
       yield* list
     }
   }
-  function warm(cover:CoveredWarm){
+  let sceneryReady=false
+  async function warm(cover:CoveredWarm){
+    // Discover the scenery once without compiling the trucks in the same
+    // task. Restore visibility before yielding, even on an aborted entry.
+    if(!sceneryReady){
+      const visible=root.visible
+      root.visible=false
+      try{cover.draw()}finally{root.visible=visible}
+      await nextFrame()
+      await nextTask()
+      if(cancelled())return
+      sceneryReady=true
+    }
     const aim=camera.getWorldDirection(new Vector3()).multiplyScalar(12).add(camera.position)
     try{
       const {near,far}=detailDistances()

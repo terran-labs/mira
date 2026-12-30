@@ -1075,7 +1075,7 @@ export class ProceduralTerrain implements Terrain {
       // Include them in discovery before the batch closes, alongside the obsidian grove.
       warmCovered: async warm => {
         if (this.colonyReady) await this.colonyReady
-        this.colony?.warm?.(warm)
+        if (this.colony?.warm) await this.colony.warm(warm)
         if (this.disposed || (this.fireFlora && fireExposed)) return
         const data = this.data
         const modPromise = prefetchFireFlora()

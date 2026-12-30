@@ -64,3 +64,14 @@ it('cleans up the port if building the town fails', async () => {
   await expect(makeColony(site, () => false)).rejects.toThrow('town construction failed')
   expect(events).toEqual(['port', 'frame', 'drop port'])
 })
+
+it('keeps the cover waiting while the convoy yields to the scenery', async () => {
+  build.fleet.mockImplementation(async () => ({
+    ...part('fleet'),
+    async warm() { await Promise.resolve(); await Promise.resolve(); events.push('convoy') },
+  }))
+  const colony = await makeColony(site, () => cancelled)
+  await colony!.warm!({ draw() {}, yieldFrame: async () => {} })
+  expect(events.at(-1)).toBe('convoy')
+  colony!.dispose()
+})
