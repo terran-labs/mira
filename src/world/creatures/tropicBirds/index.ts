@@ -170,6 +170,11 @@ function create(ctx: WorldFaunaContext) {
     }
     group.add(...birds.map(b => b.root))
     yield* batch.buildSteps(group, palette.fur, palette.polished, !mobile, ground)
+    // Match monkSeals and seaFauna: only near coats cast sun shadows. Middle/far birds and tiny
+    // glossy eye/beak overlays are sub-texel in shadow maps, while standing boobies keep GroundShade (#954).
+    for (const child of group.children) {
+      if (child.name !== 'Wildlife warm-up' && !child.name.endsWith(', near coat')) child.castShadow = false
+    }
     const fits = new Map<string, ShieldEllipsoid>(), family: typeof residents = []
     for (const [i, b] of birds.entries()) {
       yield
