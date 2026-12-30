@@ -2,13 +2,11 @@ import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abs
 import json
 import os
 from pathlib import Path
-import runpy
 import signal
 import subprocess
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
 
 SCRIPT = Path(__file__).with_name('heavy.sh').resolve()
 
@@ -80,12 +78,23 @@ class HeavyTests(HeavyCase):
         self.assertEqual(self.heavy('true', env=env).wait(timeout=LIMIT), 0)
         self.assertTrue((self.slots / 'slot-1.lock').is_file())
         del env['MIRA_HEAVY_ROOT']
-        # Observe the Host default without ever creating or acquiring a real Host lock on Nexus.
+        # Keep the mkdir probe, environment and runpy's interpreter changes out of the
+        # other test threads (#1635). Stop before creating the real Host lock directory.
         expected = Path('/tmp/syn3h-heavy-v2')
-        with patch.dict(os.environ, env, clear=True), patch.object(Path, 'mkdir', autospec=True, side_effect=StopIteration) as mkdir:
-            with self.assertRaises(StopIteration):
-                runpy.run_path(str(SCRIPT.with_suffix('.py')))
-            self.assertEqual(mkdir.call_args.args[0], expected)
+        probe = '''
+import runpy, sys
+from pathlib import Path
+
+def observe(path, *args, **kwargs):
+    print(path)
+    raise SystemExit(0)
+
+Path.mkdir = observe
+runpy.run_path(sys.argv[1])
+'''
+        root = subprocess.check_output([_sys.executable, '-c', probe, str(SCRIPT.with_suffix('.py'))],
+                                       env=env, text=True, timeout=LIMIT)
+        self.assertEqual(root.strip(), str(expected))
         hold = next(line for line in SHIP.read_text().splitlines() if line.startswith('HOLD_ROOT='))
         result = subprocess.check_output(['sh', '-c', hold + '\necho "$HOLD"'], env=env, text=True, timeout=LIMIT)
         self.assertEqual(result.strip(), str(expected / 'hold'))
@@ -1056,25 +1065,25 @@ class PhaseTests(HeavyCase):
 def _run_parallel():
     """Run all isolated test methods concurrently when invoked without CLI filters (#706)."""
     from concurrent.futures import ThreadPoolExecutor
-    import io
     loader = unittest.defaultTestLoader
     suite = unittest.TestSuite([loader.loadTestsFromTestCase(HeavyTests), loader.loadTestsFromTestCase(PhaseTests)])
     cases = [t for group in suite for t in group]
     started = time.monotonic()
 
     def run_one(case):
-        buf = io.StringIO()
-        res = unittest.TextTestRunner(stream=buf, verbosity=0).run(case)
-        return case, res, buf.getvalue()
+        # TextTestRunner registers results globally and can change warning filters.
+        return case.run(unittest.TestResult())
 
     failures = []
     errors = []
+    skipped = 0
     dots = []
     with ThreadPoolExecutor(max_workers=min(8, len(cases) or 1)) as pool:
-        for case, res, _ in pool.map(run_one, cases):
+        for res in pool.map(run_one, cases):
             errors.extend(res.errors)
             failures.extend(res.failures)  # both: a failed cleanup must not hide why the test failed (#913)
-            dots.append('F' if res.failures else 'E' if res.errors else '.')
+            skipped += len(res.skipped)
+            dots.append('F' if res.failures else 'E' if res.errors else 's' if res.skipped else '.')
 
     elapsed = time.monotonic() - started
     out = _sys.stderr
@@ -1094,7 +1103,7 @@ def _run_parallel():
         out.write(f'FAILED ({", ".join(parts)})\n')
         out.flush()
         _sys.exit(1)
-    out.write('OK\n')
+    out.write(f'OK (skipped={skipped})\n' if skipped else 'OK\n')
     out.flush()
     _sys.exit(0)
 
