@@ -405,7 +405,9 @@ function greenhouse(p: StockParts, hybrid: boolean) {
       0,
     ])
     if (!hybrid) {
-      for (const y of [0.05, -0.81]) p.box('paint', [0.014, 0.19, 0.034], [side * (1.025 - dIn(0.145)), y, 0.145], 0.004)
+      for (const [y, z] of [[.069, .335], [-.81, .145]]) {
+        p.box('paint', [.014, .19, .034], [side * (1.025 - dIn(z)), y, z], .004)
+      }
     }
   }
 }
