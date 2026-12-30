@@ -3,12 +3,18 @@ import { retire } from '../../core/retire'
 import { DEFAULT_SKIN, DEFAULT_TRIM } from '../../../shared/protocol'
 import { SIGNATURE_TINTS } from '../tints'
 import type { ReyDetail } from './detail'
+import { REY_BOARD_WIDTH, boardWidthAt } from './boardContact'
+import { ContactIK } from './contactIK'
+import type { LedgeCatch } from './ledge'
 import { ReyDrape } from './drape'
 import { ReyMotion, type ReyMotionInput } from './motion'
 import { pickReyEnergyHex, REY_SHOULDER_Y } from './params'
 import { buildSculpt } from './sculpt'
 
 export interface ReyPoseInput extends ReyMotionInput {
+  readonly grab?: number
+  readonly sweep?: number
+  readonly climb?: Pick<LedgeCatch, 'lip' | 'forward' | 'time'>
   /** Bearing in the rider frame, radians right and up from the eye line. */
   readonly look?: { right: number; up: number }
   readonly busy?: boolean
@@ -84,6 +90,15 @@ export class ReyRig {
     this.rightArm.shoulder, this.rightArm.elbow, this.rightArm.wrist]
 
   private readonly motion = new ReyMotion()
+  private braced = false
+  private release?: { age: number; angles: T.Quaternion[]; hips: T.Vector3; eye: T.Vector3 }
+  private readonly ik = new ContactIK()
+  private readonly contact = new T.Vector3()
+  private readonly pole = new T.Vector3()
+  private readonly upper = new T.Quaternion()
+  private readonly lower = new T.Quaternion()
+  private readonly frame = new T.Quaternion()
+  private readonly turnHand = new T.Quaternion()
   private readonly views: { sculpt: ReturnType<typeof buildSculpt>; drape?: ReyDrape }[]
   private level: ReyDetail = 0
   private lastPose?: ReyPoseInput
@@ -274,7 +289,65 @@ export class ReyRig {
     this.leftArm.elbow.rotation.z += .84 * check
   }
 
+  // Solve to the cuff, then orient the palm independently of the bend of
+  // the elbow. The offset from the cuff to the three pads is about 10 cm.
+  private plant(arm: ReyRig['leftArm'], weight: number) {
+    const { shoulder, elbow, wrist } = arm
+    this.upper.copy(shoulder.quaternion)
+    this.lower.copy(elbow.quaternion)
+    this.ik.solve(shoulder, elbow, this.contact, this.pole, -wrist.position.y)
+    elbow.getWorldQuaternion(this.frame).invert().multiply(this.turnHand)
+    wrist.quaternion.slerp(this.frame, weight)
+    shoulder.quaternion.slerp(this.upper, 1 - weight)
+    elbow.quaternion.slerp(this.lower, 1 - weight)
+  }
+
+  private palms({ lip, forward: f, time }: NonNullable<ReyPoseInput['climb']>) {
+    for (const side of [-1, 1]) {
+      const weight = T.MathUtils.smoothstep(time, 0, .14) *
+        (1 - T.MathUtils.smoothstep(time, .994 + side * .07, 1.20 + side * .07))
+      if (!weight) continue
+      this.contact.copy(lip).addScaledVector(f, .012)
+      this.contact.x -= .23 * f.z * side
+      this.contact.z += .23 * f.x * side
+      this.contact.y += .03
+      this.turnHand.setFromAxisAngle(this.pole.set(0, -1, 0), Math.atan2(f.x, -f.z))
+        .multiply(this.frame.setFromAxisAngle(this.pole.set(1, 0, 0), 1.51))
+      const arm = side < 0 ? this.leftArm : this.rightArm
+      if (time < .14) {
+        // Lead with the fingers. Interpolating the joint rotations alone
+        // sweeps the wrist through the wall on its way to the top.
+        this.contact.lerp(arm.wrist.getWorldPosition(this.pole), 1 - weight)
+        this.contact.y += .072 * Math.sin(Math.PI * weight)
+        this.turnHand.slerp(arm.wrist.getWorldQuaternion(this.frame), 1 - weight)
+      }
+      // Keep both elbows outside the wall as the chest rolls over the edge.
+      this.pole.set(-f.z * side * .84 - f.x, -.32, f.x * side * .84 - f.z)
+        .applyQuaternion(this.torso.getWorldQuaternion(this.frame).invert())
+      this.plant(arm, time < .14 ? 1 : weight)
+    }
+  }
+
+  private edgeGrab(weight: number) {
+    // The left palm cups the toe edge between the boots. The right arm
+    // still follows the tow line as the chest folds into the grab.
+    const deck = this.boardAnchor
+    deck.localToWorld(this.contact.set(-boardWidthAt(.105, REY_BOARD_WIDTH) + .042, .032, .09))
+    deck.getWorldQuaternion(this.turnHand).multiply(this.frame.set(-.5, -.5, -.5, .5))
+    this.pole.set(-1, .15, -.55).applyQuaternion(this.torso.getWorldQuaternion(this.frame).invert())
+    this.plant(this.leftArm, weight)
+    this.grip = weight * .86
+  }
+
   update(p: ReyPoseInput): void {
+    // Release physics immediately, including on obstruction. Carry the
+    // outgoing pose for a fraction of a second on an interrupted pull.
+    if (p.reset || p.climb) this.release = undefined
+    else if (this.braced) {
+      this.release = { age: 0, angles: this.transferJoints.map(j => j.quaternion.clone()),
+        hips: this.pelvis.position.clone(), eye: this.rideEye.clone() }
+    }
+    this.braced = !!p.climb && p.climb.time < 1.4
     this.lastPose = p
     this.motion.update(p, this)
     const { sculpt, drape } = this.views[this.level]
@@ -286,8 +359,19 @@ export class ReyRig {
       .applyQuaternion(this.torso.quaternion).add(this.torso.position)
       .applyQuaternion(this.pelvis.quaternion).add(this.pelvis.position)
     this.expression(p.dt, p.steer, p)
+    if (p.climb) this.palms(p.climb)
+    else if (p.grab && Number.isFinite(p.grab)) this.edgeGrab(T.MathUtils.clamp(p.grab, 0, 1))
+    if (this.release) {
+      const drop = this.release
+      drop.age += Number.isFinite(p.dt) ? Math.max(0, p.dt) : 0
+      const w = 1 - T.MathUtils.smoothstep(drop.age, 0, .16)
+      this.pelvis.position.lerp(drop.hips, w)
+      this.rideEye.lerp(drop.eye, w)
+      this.transferJoints.forEach((joint, i) => joint.quaternion.slerp(drop.angles[i], w))
+      if (!w) this.release = undefined
+    }
     this.setCollarLight(p.shield ?? 0)
-    sculpt.update(boardBlend, this.blink, this.gaze, 0, this.elevation)
+    sculpt.update(boardBlend, this.blink, this.gaze, this.grip, this.elevation)
     if (this.transferGather > 0 || this.transferTail !== 0 || this.transferLift > 0) {
       // Ease the cloth and tail back to their live shapes after an interrupted exit.
       const dt = Number.isFinite(p.dt) && p.dt > 0 ? p.dt : 0
