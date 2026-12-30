@@ -14,13 +14,12 @@ export function hearthHarp(work: HarpWork, across: number, behind: number,
   const point = (u: number, v: number) => ({ x: h.x + u * a.z + v * a.x, z: h.z + v * a.z - u * a.x })
   const baseYaw = Math.atan2(a.x, a.z)
 
-  const candidates: readonly { side: -1 | 1; u: number; v: number; angle: number; rimRadii: readonly number[] }[] = [
-    // Primary jam-session stage: camp-left beside the drum (-1.82, -2.02), blades fanned open to the fire, drummer, and arrival lane.
-    { side: -1, u: -6.55, v: -.35, angle: baseYaw + Math.PI / 2 - .18, rimRadii: [9.56] },
-    // Tighter angled left-arc fallback if terrain or nearby paths reject the wider opening on a seed.
-    { side: -1, u: -6.50, v: -.75, angle: baseYaw + Math.PI / 2 + .42, rimRadii: [9.56] },
-    // Fallback right-side bay if terrain slopes steeply on the left rim.
-    { side: 1, u: 7.15, v: 1.34, angle: baseYaw - Math.PI / 2 + .42, rimRadii: [9.56] },
+  const candidates: readonly { side: -1 | 1; u: number; v: number; angle: number; rimProfiles: readonly [number, number][] }[] = [
+    // Primary jam-session stage: camp-left beside the drum (-1.82, -2.02), blades facing the drummer and hearth.
+    // Second rim profile tapers inward past the entrance lantern to stay clear of outer cave-approach lamps on tight seeds.
+    { side: -1, u: -6.50, v: -.75, angle: baseYaw + Math.PI / 2 + .42, rimProfiles: [[9.56, 9.56], [9.56, 8.85]] },
+    // Fallback right-side bay if terrain slopes steeply or outer approach lamps crowd the left rim.
+    { side: 1, u: 7.15, v: 1.34, angle: baseYaw - Math.PI / 2 + .42, rimProfiles: [[9.56, 9.56]] },
   ]
 
   for (const cand of candidates) {
@@ -49,17 +48,26 @@ export function hearthHarp(work: HarpWork, across: number, behind: number,
     // Preserve seed musician alternation (even -> seat 8, odd -> seat 9).
     for (const index of seed % 2 ? [9, 8] : [8, 9]) {
       const { spec } = group.members[index]
+      const coat = coatRadius(index)
       const onOtherSide = (cand.side < 0 && index === 8) || (cand.side > 0 && index === 9)
-      for (const rimR of cand.rimRadii) {
+      for (const [rStart, rEnd] of cand.rimProfiles) {
         const route = work.approach(index).slice(0, -1)
         if (onOtherSide) route.push(point(0, 7.28), point(cand.side * 2.4, 7.24))
         for (let i = 0; i <= 12; i++) {
           const t = startT + (endT - startT) * (i / 12)
+          const blend = t <= .85 ? 0 : Math.min(1, (t - .85) / .35)
+          const rimR = rStart + (rEnd - rStart) * blend
           route.push(point(cand.side * rimR * Math.sin(t), rimR * Math.cos(t)))
         }
         route.push(way, mark)
         const path = track(route, () => false, () => true, h, spec.species.turnRadius * spec.scale)
-        if (path && walkable(path, index)) {
+        if (!path || !walkable(path, index)) continue
+        // Ensure full coat clearance from outer approach lamps/obstacles surveyed in `work.free`.
+        let clear = true
+        for (let k = 0; k < path.n; k += 4) {
+          if (!work.free(path.x[k], path.z[k], coat)) { clear = false; break }
+        }
+        if (clear && work.free(mark.x, mark.z, coat)) {
           return { place: { ...c, hx, hz, y, visit: { x: parking.x, z: parking.z, side: cand.side } }, index, path }
         }
       }
