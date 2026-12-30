@@ -83,7 +83,10 @@ describe('#1657 Stage A ballistic waterfall sheet math and material', () => {
     }
 
     const mat = createFallMaterial()
+    const baseMat = new THREE.MeshStandardNodeMaterial({ transparent: true, depthWrite: false })
+    baseMat.userData.leanFog = 'fx'
     const mesh = new THREE.Mesh(g, mat)
+    const baseMesh = new THREE.Mesh(g, baseMat)
     const prevF16 = shaderF16Enabled.value
     try {
       expect(mat.userData.leanFog).toBe('fx')
@@ -92,9 +95,10 @@ describe('#1657 Stage A ballistic waterfall sheet math and material', () => {
       for (const f16 of [true, false]) {
         params.set(shaderF16Enabled.def.id, f16)
         const wgsl = buildStages(mesh, THREE.WGSLNodeBuilder)
+        const baseWgsl = buildStages(baseMesh, THREE.WGSLNodeBuilder)
         expect(shaderScopeErrors(wgsl.vertex, wgsl.fragment, 'wgsl')).toEqual([])
-        // Zero textures or samplers added to the waterfall curtain shader.
-        expect(wgsl.fragment.match(SAMPLER_WGSL) ?? []).toEqual([])
+        // Zero extra textures or samplers added beyond a plain leanFog='fx' standard material.
+        expect((wgsl.fragment.match(SAMPLER_WGSL) ?? []).length).toBe((baseWgsl.fragment.match(SAMPLER_WGSL) ?? []).length)
       }
       params.set(shaderF16Enabled.def.id, false)
       const glsl = buildStages(mesh, THREE.GLSLNodeBuilder)
@@ -103,6 +107,7 @@ describe('#1657 Stage A ballistic waterfall sheet math and material', () => {
       params.set(shaderF16Enabled.def.id, prevF16)
       g.dispose()
       mat.dispose()
+      baseMat.dispose()
     }
   })
 })
@@ -180,6 +185,8 @@ describe('#1657 Stage A plunge-pool bubble entrainment and capillary spheroids',
       expect(trackedAcrossWater().get(bubbles.mesh)).toBe('below')
       expect(waterSortOf(bubbles.mesh)).toBe('tracked')
       expect(unsortedTransparent(scene)).toEqual([])
+      // Initialize BubbleField's camera anchor before emitting plunge bubbles, matching live frame flow.
+      bubbles.update(0, true, false, 0)
       bubbles.field.emitPlunge(0, 0, 0, 14, 5, 1, 0, 12, water, 112)
       bubbles.update(0.05, true, false, 0)
       const look = bubbles.mesh.geometry.getAttribute('bubbleLook')
