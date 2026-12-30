@@ -1,5 +1,5 @@
 import { Color, DynamicDrawUsage, Float32BufferAttribute, InstancedBufferAttribute, InstancedMesh, Matrix4, MeshStandardNodeMaterial, Sphere, SphereGeometry } from 'three/webgpu'
-import { attribute, cos, normalGeometry, uniform, vec3 } from 'three/tsl'
+import { attribute, cos as cosine, normalGeometry, uniform, vec3 } from 'three/tsl'
 import { faunaRange } from '../../../../shared/faunaParams'
 import { hotExposureNode } from '../../../vehicles/skins/hotExposure'
 import { applyCurve } from '../../curve'
@@ -72,7 +72,7 @@ export function raveSkin() {
   const light=uniform(0)
   const p=attribute<'vec4'>('response','vec4')
   const colour=attribute<'vec3'>('color','vec3').mul(p.x.lessThan(.5).select(tint.xyz,vec3(1)))
-  const shimmer=cos(light.add(tint.w)).mul(.36).add(.91)
+  const shimmer=cosine(light.add(tint.w)).mul(.36).add(.91)
   const base=normalGeometry.y.mul(.32).add(.8)
   material.colorNode=colour
   material.emissiveNode=colour.mul(p.z).mul(p.x.greaterThan(1.5).select(shimmer,base)).mul(hotExposureNode())

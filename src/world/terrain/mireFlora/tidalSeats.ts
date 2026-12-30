@@ -4,8 +4,8 @@ import { v, type Surface } from './tidalShapes'
 
 const { sin,cos,PI }=Math
 export const pillars = [
-  [-10.48,club.archZ],[10.48,club.archZ],[-12.96,1.1],[-10.82,-7.24],
-  [-4.8,-12.04],[1.68,-12.86],[12.94,1.32],
+  [-10.84,club.archZ],[10.84,club.archZ],[-13.55,1.1],[-11.34,-7.5],
+  [-4.88,-12.66],[1.68,-13.46],[13.54,1.32],
 ]
 const up=v(0,1,0)
 type Seat = { frame:Matrix4; scale:number; phase:number; parent:number; climb:boolean }
