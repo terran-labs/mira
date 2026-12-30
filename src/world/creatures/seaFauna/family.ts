@@ -14,6 +14,7 @@ import * as THREE from 'three/webgpu'
 import { retire } from '../../../core/retire'
 import { worldLavaAltitude } from '../../../../shared/params'
 import { faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
+import { wrapDistance } from '../../../../shared/wrap'
 import { resolvedQualityProfile } from '../../../core/quality'
 import type { Game, System } from '../../../core/Game'
 import { drain, LateJob, orTakenBack, runSliced, type SliceStep } from '../../../core/sliced'
@@ -351,13 +352,31 @@ function* mount<P extends SeaPlan>(
     if (cast.meshes) yield* cast.meshes()
     yield* fields.warm(camera)
   }
+  const nearResident = (eyePos: { x: number; z: number }, reach: number, margin = 0): boolean => {
+    if (!cast.visit || !(reach > 0)) return false
+    const limit = 240 * reach + margin
+    const driver = worldPeople()[0]
+    let close = false
+    cast.visit((x, _y, z) => {
+      if (close) return
+      if (wrapDistance(x, z, eyePos.x, eyePos.z, data.size) < limit) { close = true; return }
+      if (driver && wrapDistance(x, z, driver.x, driver.z, data.size) < limit) { close = true; return }
+      for (const { p } of game.pendingResumes?.() ?? []) {
+        if (wrapDistance(x, z, p[0], p[2], data.size) < limit) { close = true; return }
+      }
+    })
+    return close
+  }
   const warmUp = {
     precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes, queueLateShaders: cast.queueLateShaders,
     async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>) {
       const jobs = [coats, ...cast.later ?? []].filter(job => !job.done)
-      for (const job of jobs) await job.covered(yieldFrame, 'Building sea animals')
+      for (const job of jobs) await job.covered(yieldFrame, 'Building sea animals', 2)
       // Pose them again as they were last, so that those by the arrival are drawn and uploaded under the cover too.
       if (jobs.length && !disposed && Number.isFinite(last)) update(last)
+    },
+    prepareWorldCapture() {
+      for (const job of [coats, ...cast.later ?? []]) if (!job.done) job.now()
     },
     dispose() {},
   }
@@ -372,10 +391,16 @@ function* mount<P extends SeaPlan>(
 
   const update = (seconds: number): void => {
     const p = current()
-    // Play that opened without their skins, after an entry that ran out of time.
-    if (!coats.done && game.worldInView) void coats.sliced()
     camera.getWorldPosition(eye)
     if (!Number.isFinite(eye.x + eye.y + eye.z)) return
+    const reach = faunaRange.value
+    // Play that opened without their skins, after an entry that ran out of time.
+    if (!coats.done && game.worldInView) {
+      if (nearResident(eye, reach, 60)) coats.now()
+      else if (game.landingSettled !== false) {
+        void coats.queued(2, () => !disposed && game.worldInView && game.landingSettled !== false)
+      }
+    }
     fields.settle()
     const initialized = Number.isFinite(shown)
     const rawDt = seconds - last
@@ -390,7 +415,6 @@ function* mount<P extends SeaPlan>(
       if (!initialized || !(Math.abs(room - shown) < 20) || !(dt > 0 && dt < 0.6)) shown = room
       else shown += dt * (1 + Math.max(-0.5, Math.min(0.5, (room - shown - dt) * 0.5)))
     }
-    const reach = faunaRange.value
     frame.t = shown; frame.dt = dt; frame.now = last
     frame.view.x = eye.x; frame.view.y = eye.y; frame.view.z = eye.z; frame.view.reach = reach
     if (!(reach > 0)) { cast.hide(); fields.gather(); batch.sync(); return }

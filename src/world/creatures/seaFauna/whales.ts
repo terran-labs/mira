@@ -5,7 +5,7 @@ import { nearestImage, wrapCoord, wrapDistance } from '../../../../shared/wrap'
 import type { Game } from '../../../core/Game'
 import { drain, LateJob, orTakenBack, type SliceStep } from '../../../core/sliced'
 import { markStaticCurveTree } from '../../curve'
-import type { WorldPerson } from '../../people'
+import { worldPeople, type WorldPerson } from '../../people'
 import { seaSettled } from '../../seaLevel'
 import { dayNow } from '../../sky/dayCycle'
 import type { TerrainData } from '../../terrain/generate'
@@ -181,12 +181,29 @@ export class GreatWhales {
     for (const a of this.family) { a.root.visible = false; a.batch.sync() }
   }
 
+  private nearSite(eye: { x: number; z: number }, range: number, margin = 0): boolean {
+    const site = this.site
+    if (!site || !(range > 0)) return false
+    const limit = 360 * range + WHALE_REACH * site.scale + margin
+    if (wrapDistance(site.x, site.z, eye.x, eye.z, this.data.size) < limit) return true
+    const driver = worldPeople()[0]
+    if (driver && wrapDistance(site.x, site.z, driver.x, driver.z, this.data.size) < limit) return true
+    for (const { p } of (this.game as Partial<Game> | undefined)?.pendingResumes?.() ?? []) {
+      if (wrapDistance(site.x, site.z, p[0], p[2], this.data.size) < limit) return true
+    }
+    return false
+  }
+
   update(water: SwimSea, t: number, dt: number, eye: THREE.Vector3, range: number, vehicles: readonly WorldPerson[]) {
     this.settle(water)
-    if (!this.bodies.done) {
-      if ((this.game as Partial<Game> | undefined)?.worldInView) void this.bodies.sliced()
-      return
+    const game = this.game as Partial<Game> | undefined
+    if (!this.bodies.done && game?.worldInView) {
+      if (this.nearSite(eye, range, 60)) this.bodies.now()
+      else if (game.landingSettled !== false) {
+        void this.bodies.queued(2, () => Boolean(game.worldInView) && game.landingSettled !== false)
+      }
     }
+    if (!this.bodies.done) return
     const site = this.site, size = this.data.size
     if (!site || !seaSettled()) { this.hide(); return }
     const continuing = this.planned

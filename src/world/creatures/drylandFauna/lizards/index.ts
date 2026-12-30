@@ -688,15 +688,20 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   function nearby({site}:typeof groups[number]) {
     const local=worldPeople()[0] ?? ctx.data.layout.spawns[0]
     const eye=game.camera.position
-    return wrapDistance(site.x,site.z,eye.x,eye.z,size)<200 ||
-      (local && wrapDistance(site.x,site.z,local.x,local.z,size)<200)
+    if (wrapDistance(site.x,site.z,eye.x,eye.z,size)<200 ||
+      (local && wrapDistance(site.x,site.z,local.x,local.z,size)<200)) return true
+    for (const { p } of game.pendingResumes?.() ?? []) {
+      if (wrapDistance(site.x,site.z,p[0],p[2],size)<200) return true
+    }
+    return false
   }
   // A reload can place the car after the survey. Decide at the covered
   // draw, using the same two positions as the CPU preparation below.
   function coverArrival() {
     if (compiled || cancelWarm) return compiled
     const car=worldPeople()[0] ?? ctx.data.layout.spawns[0]
-    if (arriving || groups.some(nearby) || paddles.untilClose(game.camera.position)<=0 || (car && paddles.untilClose(car)<=0)) {
+    const resumeClose=[...game.pendingResumes?.() ?? []].some(({p})=>paddles.untilClose({x:p[0],z:p[2]})<=0)
+    if (arriving || groups.some(nearby) || paddles.untilClose(game.camera.position)<=0 || (car && paddles.untilClose(car)<=0) || resumeClose) {
       compiled=true
       arrival.value=1
       reveal()
@@ -736,6 +741,10 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       }
       for (const g of groups) if (nearby(g))
         await g.bodies.covered(yieldFrame,'Building desert lizards',2)
+    },
+    prepareWorldCapture() {
+      if (disposed) return
+      for (const g of groups) if (!g.bodies.done && nearby(g)) g.bodies.now()
     },
   }
   game.add?.(cover,'Desert lizards')
@@ -835,8 +844,17 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     const playing=game.worldInView && previous!==-Infinity && !game.isPreEntry?.()
     previous=seconds
     if (playing) {
-      if (coming) void coming.sliced(2)
-      for (const g of groups) if (!g.bodies.done) void g.bodies.sliced(2)
+      const canDefer = () => !disposed && game.worldInView && game.landingSettled !== false && !game.isPreEntry?.()
+      if (coming && !coming.done && game.landingSettled !== false) void coming.queued(2, canDefer)
+      const approach = courtReach() / lodViewFactor(game.camera.fov) + 60
+      const eye = game.camera.position, driver = worldPeople()[0]
+      for (const g of groups) {
+        if (g.bodies.done) continue
+        const close = wrapDistance(g.site.x, g.site.z, eye.x, eye.z, size) < approach ||
+          (driver && wrapDistance(g.site.x, g.site.z, driver.x, driver.z, size) < approach)
+        if (close) g.bodies.now()
+        else if (game.landingSettled !== false) void g.bodies.queued(2, canDefer)
+      }
     }
     if (!compiled) {
       if (!cancelWarm && playing) queueLateShaders(game.warmHiddenMeshes.bind(game))
