@@ -501,7 +501,7 @@ export class Shell implements System {
   /** Installed after main's startup URL readers, including this constructor. */
   setLobbyAddress(address: LobbyAddress): void {
     this.lobbyAddress = address
-    if (!this.menuVisible) address.showPlay(this.room)
+    if (!this.menuVisible) address.showPlay(this.sessionNet()?.room ?? this.room)
     else if (!this.creationOpen || !address.playURL().searchParams.has('forge')) address.arriveInLobby()
     this.updateInvite()
   }
