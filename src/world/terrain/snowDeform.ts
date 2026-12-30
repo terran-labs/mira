@@ -399,7 +399,7 @@ export function snowDeformFragmentNode(
 }
 
 type Family = Pick<GlacialResidentsHandle, 'visitYetiFeet'>
-type SnowTest = (x: number, z: number, sole?: boolean) => boolean
+type SnowTest = (x: number, z: number) => boolean
 
 /** #1286. Record plants, never sweep a capsule from one footfall to the next.
  * Only the Glacial probe constructs this scratch space. The visitor is reused. */
@@ -441,7 +441,7 @@ class SnowSteps {
       this.plants[p] = foot.x; this.plants[p + 1] = foot.z
       const x = nearestImage(foot.x, this.x, this.size), z = nearestImage(foot.z, this.z, this.size)
       if (Math.max(Math.abs(x - this.x), Math.abs(z - this.z)) >= SNOW_DEFORM_HALF) continue
-      if (!(Math.abs(this.ground(x, z) - foot.y) < .15) || !this.snow(x, z, true)) continue
+      if (!(Math.abs(this.ground(x, z) - foot.y) < .15) || !this.snow(x, z)) continue
       const len = Math.hypot(foot.hx, foot.hz)
       if (len < 1e-5) continue
       const hx = foot.hx / len, hz = foot.hz / len

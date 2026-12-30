@@ -38,7 +38,7 @@ function stage() {
   }
   const step = (vehicles: SnowDeformVehicle[] = [], dt = 1/60) => {
     const renderer = { backend: { isWebGPUBackend: state.webgpu }, compute() { state.passes++ } } as unknown as WebGPURenderer
-    field.update(renderer, dt, state.cam, 0, state.look, vehicles, () => 0, (_x, _z, sole) => !sole || state.snow, 0, 0, family, 512)
+    field.update(renderer, dt, state.cam, 0, state.look, vehicles, () => 0, () => state.snow, 0, 0, family, 512)
     return field.stats().brushesLastFrame
   }
   const data = () => (field as unknown as { brushData: Float32Array }).brushData
@@ -102,7 +102,7 @@ describe('Yeti soles share the toroidal rut field (#1286, #1576)', () => {
   })
 
   it('keeps all wheel patches at saturation, then admits the pending foot in the same dispatch', () => {
-    const { step, data, state } = stage()
+    const { step, data, state, pose } = stage()
     const wheels = Array.from({ length: SNOW_DEFORM_MAX_BRUSHES }, () => ({ x: 1, y: .4, z: 0, radius: .4, width: .4 }))
     const v = {
       body: {
@@ -120,7 +120,11 @@ describe('Yeti soles share the toroidal rut field (#1286, #1576)', () => {
     expect(b[11]).toBe(0)
     expect(step([v])).toBe(wheels.length + 1)
     expect(step([v])).toBe(wheels.length)
-    expect(state.passes).toBe(4)
+    // The same patch of land must support both the rig's soles and Omega's tyres.
+    pose.feet[0].x++
+    wheels.pop()
+    expect(step([v])).toBe(wheels.length + 1)
+    expect(state.passes).toBe(5)
     expect(snowDeformSharedBuffer()).toBe(buffer)
     expect(field.vramBytes).toBe(SNOW_DEFORM_WORDS * 4 + b.byteLength)
   })

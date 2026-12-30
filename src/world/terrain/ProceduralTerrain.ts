@@ -1102,10 +1102,12 @@ export class ProceduralTerrain implements Terrain {
     }, 'Terrain and collider')
     const clearance = { initialized: false, groundY: 0, lastX: 0, lastZ: 0, lastMs: 0 }
     const sampleHeight = (x: number, z: number) => this.sampler.heightAt(x, z)
-    const snowContact = (x: number, z: number, sole = false) => {
+    // Glacial holds snow across opal ice too (#1441). Feet and wheels must
+    // agree here or a walker leaves no prints across the camp clearing.
+    const snowContact = (x: number, z: number) => {
       if (this.isSeaIceAt(x, z)) return false
       const kind = this.surfaceAt(x, z)
-      return kind === 'snow' || (!sole && kind === 'ice')
+      return kind === 'snow' || kind === 'ice'
     }
     this.followCamera = () => {
       {
