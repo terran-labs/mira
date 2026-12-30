@@ -463,11 +463,11 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
     const distSq = toCam.dot(toCam).toConst('dist2')
     const invDist = inverseSqrt(max(distSq, 1e-8)).toConst('invD')
     const dist = distSq.mul(invDist).toConst('dist')
-    const viewDir = toCam.mul(invDist).toConst('viewDir')
+    const viewDir = toCam.mul(invDist).toConst('vD')
 
     const pDx = dFdx(p.xz), pDy = dFdy(p.xz)
     const footprintSq = max(pDx.dot(pDx), pDy.dot(pDy)).max(1e-8).toConst('fp2')
-    const invFootprint = inverseSqrt(footprintSq).toConst('invFp')
+    const invFootprint = inverseSqrt(footprintSq).toConst('fpI')
     const footprint = footprintSq.mul(invFootprint).toConst('fp')
     const fpGone = footprint.mul(FOOTPRINT_GONE).toConst('gone')
     const invFpSpan = invFootprint.mul(nineDigits(1 / (FOOTPRINT_WHOLE - FOOTPRINT_GONE))).toConst('spanInv')
@@ -475,9 +475,9 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
       smoothstep(FOOTPRINT_GONE, FOOTPRINT_WHOLE, invFootprint.mul(length))
 
     // Single bilinear bed fetch (no 4-tap triangle split, no 8-tap curvature raymarch).
-    const depth = vWaterSurfY.sub(bedAt(p.xz)).toConst('depth')
+    const depth = vWaterSurfY.sub(bedAt(p.xz)).toConst('wD')
     const shoalHere = shoalNode(depth).toConst('shoal')
-    const grazingHere = bentGrazing(p, cameraPosition).toConst('grazing')
+    const grazingHere = bentGrazing(p, cameraPosition).toConst('gz')
     // What the water hides or shows is judged by the ice in it, where there is any. Its waves keep to the bed.
     const seenDepth = sunk ? sunk(viewDir, grazingHere, depth).toConst() : depth
 
@@ -492,7 +492,7 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
     const needStill = uIsRiver.not().or(settle.greaterThan(0.001)).toConst('still')
     // A running stream: 0 at sea, in a lake, and where a river has settled into one.
     const stream: THREE.Node<'float'> = lead ? float(0) : waterModeU.y.mul(settle.oneMinus()).toConst('flow')
-    const detailShare: THREE.Node<'float'> = stream.oneMinus().toConst('detail')
+    const detailShare: THREE.Node<'float'> = stream.oneMinus().toConst('ds')
     // 1 on a canopy's hanging water, which is all but still.
     const hanging: THREE.Node<'float'> = step(churn, float(-0.5)).toConst('hanging')
     // Swells: all active components via compact Loop(WAVE_COUNT) with gentle far-field attenuation.
@@ -556,8 +556,8 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
 
     // Long wind chop CHOP[0..3]. Unresolved chop contributes to roughness.
     If(detailOn.greaterThan(0.5).and(needStill), () => {
-      const along = dot(p.xz, seaWindDir).toConst('along')
-      const across = dot(p.zx, vec2(seaWindDir.x, seaWindDir.y.negate())).toConst('across')
+      const along = dot(p.xz, seaWindDir).toConst('wX')
+      const across = dot(p.zx, vec2(seaWindDir.x, seaWindDir.y.negate())).toConst('wY')
       const gustTime: THREE.Node<'float'> = seaNoiseTime
       const gust: THREE.Node<'float'> = sin(along.mul(0.024).add(across.mul(0.008)).sub(gustTime.mul(0.14)))
         .add(sin(along.mul(0.039).sub(across.mul(0.015)).sub(gustTime.mul(0.18))))
@@ -569,7 +569,7 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
       const fineVariance: THREE.Node<'float'> = rippleShare.mul(rippleShare).mul(chopLostBase.y).mul(detailShare)
       lost.addAssign(fineVariance)
       If(hasChop, () => {
-        const windSlope = vec2(0).toVar('windSlope')
+        const windSlope = vec2(0).toVar('wS')
         // Each harmonic may resolve up to 36% of the original fine-wave variance.
         const rippleAmplitude = lakeRipple ? fineVariance.mul(0.72).sqrt().toConst() : null
         const chopKeep = mix(float(1), float(0.25), smoothstep(70, 320, dist)).toConst('keepC')
