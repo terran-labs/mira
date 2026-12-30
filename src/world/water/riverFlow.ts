@@ -3,6 +3,8 @@ import { If, abs, float, inverseSqrt, max, mix, smoothstep, time, vec2, vec3 } f
 
 type Scalar = Node<'float'>
 
+export const RIVER_MARGIN = 1.25
+
 /** Foam and coverage from the same two noise octaves on both renderers. */
 export function riverFlow(
   noise: (v: Node<'vec3'>) => Scalar, uv: Node<'vec2'>,
@@ -38,7 +40,7 @@ export function riverFlow(
   const wet = smoothstep(0.04, 0.85, depth.mul(fringe.mul(0.4).add(1)))
   // End visible water before the buried skirt, even on coarse distant
   // ground. Narrow reaches retain a full core rather than disappearing.
-  const inside = edge.sub(1.25)
+  const inside = edge.sub(RIVER_MARGIN)
   const span = inside.div(inside.add(abs(uv.x)).max(0.4))
   const margin = smoothstep(0, 0.68, span.mul(fringe.mul(0.42).add(1).max(0.6)))
   const cover = mix(wet, float(1), settle).mul(margin).toVar()

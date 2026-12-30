@@ -30,7 +30,7 @@ import {
 import { clipmapNodes } from './clipmap'
 import { bentGrazing } from '../curve'
 import { NO_BED, type WaterBed } from './bed'
-import { aerationLight, riverFlow } from './riverFlow'
+import { aerationLight, riverFlow, RIVER_MARGIN } from './riverFlow'
 import { cameraInWaterNode, liquidDaylightNode } from './daylight'
 import { waterSurfaceMaterials } from './underwater'
 import { mediumHere, undersideVisibility, useLensSeaVertex, waterlineProbe } from './drawnSurface'
@@ -668,7 +668,14 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
     const inWaterSurface = mediumHere(cameraInWaterNode, 1).toConst('wet')
     If(frontFacing, () => {
       const inAirSurface = float(1).sub(inWaterSurface).toConst('dry')
-      If(inAirSurface.greaterThan(0.001), () => {
+      // At zero coverage skip the six shore probes and the rest of the calm
+      // river lighting. Keep slope derivatives above this branch and leave
+      // pool lips (negative churn) and the underwater face alone.
+      const dry = inAirSurface.greaterThan(0.001)
+      const visible = calmLake && mode === 'river'
+        ? dry.and(churn.lessThan(-0.5).or(edge.greaterThan(RIVER_MARGIN).and(depth.greaterThan(0).or(settle.greaterThan(0)))))
+        : dry
+      If(visible, () => {
         // Shoreline foam, shallow lapping waves, wind whitecaps, and river rapids foam.
         const breakup = sharedNoise.mul(0.5).add(0.5).toConst('froth')
       const lap = sin(seaFoamPhase.x.add(breakup.mul(8))).toConst('lap')
