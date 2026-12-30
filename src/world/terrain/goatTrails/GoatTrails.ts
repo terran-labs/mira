@@ -15,9 +15,10 @@
 import * as T from 'three/webgpu'
 import { attribute, cameraPosition, cameraViewMatrix, float, hash, length, mix, normalWorld, normalize, positionWorld, smoothstep, step, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { defineParam } from '../../../../shared/params'
-import { nearestImage } from '../../../../shared/wrap'
-import { LateJob } from '../../../core/sliced'
+import { nearestImage, wrapDistance } from '../../../../shared/wrap'
+import { drain, LateJob, type SliceStep } from '../../../core/sliced'
 import { fastNoise3, shaderF16Enabled } from '../../../core/shaderF16'
+import { worldPeople } from '../../people'
 import { seaLevel } from '../../seaLevel'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import type { GoatBands } from '../../creatures/worldFauna/goatHabitat'
@@ -73,7 +74,11 @@ export class GoatTrails {
   /** The lines as a lookup for the grass, or undefined while there are none to draw. */
   map: TrailMap | undefined
   private chunks: Chunk[] = []
+  private chunkCenters: { cx: number; cz: number }[] = []
   private ribbons?: LateJob
+  private lastCamera?: T.Camera
+  private inViewSince = Number.NaN
+  private disposed = false
   /** A stroke changes the ribbon vertices. Keep the meshes for the next set of chunks. */
   private readonly spare: T.Mesh[] = []
   private bands: GoatBands | undefined
@@ -170,8 +175,35 @@ export class GoatTrails {
   /** The snow lies somewhere else: the trails ask again where they cross it. */
   snowMoved(): void { this.built = '' }
 
+  private nearTrail(camera: T.Camera | undefined, margin = 0): boolean {
+    if (!camera || !this.chunkCenters.length) return false
+    const size = this.sampler.data.size
+    const far = goatTrailReach.value + CHUNK + margin
+    const eye = camera.getWorldPosition(scratch)
+    const eyePlaced = eye.x !== 0 || eye.y !== 0 || eye.z !== 0
+    const driver = worldPeople()[0]
+    const resumes = [...((globalThis as { mira?: { game?: { pendingResumes?: () => Iterable<{ p: number[] }> } } }).mira?.game?.pendingResumes?.() ?? [])]
+    if (!eyePlaced && !driver && resumes.length === 0) return false
+    for (const { cx, cz } of this.chunkCenters) {
+      if (eyePlaced && wrapDistance(cx, cz, eye.x, eye.z, size) < far) return true
+      if (driver && wrapDistance(cx, cz, driver.x, driver.z, size) < far) return true
+      for (const { p } of resumes) {
+        if (wrapDistance(cx, cz, p[0], p[2], size) < far) return true
+      }
+    }
+    return false
+  }
+
+  private settledNow(explicit?: boolean): boolean {
+    if (explicit !== undefined) return explicit
+    const live = (globalThis as { mira?: { game?: { landingSettled?: boolean } } }).mira?.game?.landingSettled
+    if (live !== undefined) return live
+    return Number.isFinite(this.inViewSince) && performance.now() - this.inViewSince >= 1000
+  }
+
   /** Follow the goats' current bands, rebuilding the ribbon when they or the trail settings change. */
-  update(goats: GoatBands | undefined, camera: T.Camera, inView = true): void {
+  update(goats: GoatBands | undefined, camera: T.Camera, inView = true, settled?: boolean): void {
+    this.lastCamera = camera
     const strength = goatTrailStrength.value
     this.strength.value = strength
     this.reach.value = goatTrailReach.value
@@ -183,8 +215,14 @@ export class GoatTrails {
       return
     }
     if (this.ribbons && !this.ribbons.done) {
-      // A hidden rebuild after entry need not have another loading cover.
-      if (inView) void this.ribbons.sliced()
+      // Unseen goat trails wait until landing settles, then build sequentially in short pieces; approaching builds immediately (#1512).
+      if (inView) {
+        if (!Number.isFinite(this.inViewSince)) this.inViewSince = performance.now()
+        if (this.nearTrail(camera, 60)) this.ribbons.now()
+        else if (this.settledNow(settled)) {
+          void this.ribbons.queued(2, () => !this.disposed && this.settledNow(settled))
+        }
+      }
       return
     }
     this.place(camera)
@@ -202,13 +240,24 @@ export class GoatTrails {
   }
 
   warm(next: (label: string) => Promise<void>) {
-    return this.ribbons?.covered(next, 'Goat trails')
+    if (!this.ribbons || this.ribbons.done) return
+    const eye = this.lastCamera?.getWorldPosition(scratch)
+    const eyePlaced = !!eye && (eye.x !== 0 || eye.y !== 0 || eye.z !== 0)
+    if (eyePlaced && !this.nearTrail(this.lastCamera, 0)) return
+    return this.ribbons.covered(next, 'Goat trails', 2)
   }
 
-  finishEntry(): void { this.ribbons?.now() }
+  finishEntry(): void {
+    if (!this.ribbons || this.ribbons.done) return
+    const eye = this.lastCamera?.getWorldPosition(scratch)
+    const eyePlaced = !!eye && (eye.x !== 0 || eye.y !== 0 || eye.z !== 0)
+    if (eyePlaced && !this.nearTrail(this.lastCamera, 0)) return
+    this.ribbons.now()
+  }
 
   private rebuild(camera: T.Camera, defer: boolean): void {
     this.clear()
+    this.inViewSince = Number.NaN
     const data = this.sampler.data
     const palette = PALETTES[data.settings.look] ?? PALETTES[2]
     // Trodden earth is the hillside's own soil laid bare, not a road's: the ground and rock colours,
@@ -226,11 +275,16 @@ export class GoatTrails {
     if (!lines.length) return
     // Grass reads this map at planting. Only the drawing can wait for the shaders.
     this.map = new TrailMap(lines, data.size)
+    const seen = new Set<string>()
+    for (const line of lines) {
+      const cx = Math.floor(line.pts[0] / CHUNK), cz = Math.floor(line.pts[1] / CHUNK), k = `${cx},${cz}`
+      if (!seen.has(k)) { seen.add(k); this.chunkCenters.push({ cx: (cx + 0.5) * CHUNK, cz: (cz + 0.5) * CHUNK }) }
+    }
     this.ribbons = new LateJob(this.draw(lines, ground, camera))
-    if (!defer) this.finishEntry()
+    if (!defer) this.ribbons.now()
   }
 
-  private *draw(lines: TrailLine[], ground: (x: number, z: number) => number, camera: T.Camera) {
+  private *draw(lines: TrailLine[], ground: (x: number, z: number) => number, camera: T.Camera): Generator<SliceStep, void> {
     const data = this.sampler.data
     const hard = hardGround(data, ground, seaLevel(), { pbr: pbrRocksActive(), useF16: shaderF16Enabled.value, shift: seamShift.value })
     const byChunk = new Map<string, TrailLine[]>()
@@ -242,7 +296,7 @@ export class GoatTrails {
     }
     for (const [k, list] of byChunk) {
       const [cx, cz] = k.split(',').map(Number)
-      const geometry = ribbon(list, ground, undefined, undefined, true, this.snow.at, hard)
+      const geometry = yield* ribbonSteps(list, ground, undefined, undefined, true, this.snow.at, hard)
       const mesh = this.spare.pop() ?? new T.Mesh(geometry, this.material)
       mesh.geometry = geometry
       mesh.name = 'goat trail'
@@ -261,6 +315,7 @@ export class GoatTrails {
   private clear(): void {
     this.ribbons?.drop()
     this.ribbons = undefined
+    this.chunkCenters = []
     for (const c of this.chunks) {
       unregisterAcrossWater(c.mesh)
       c.mesh.geometry.dispose()
@@ -279,6 +334,7 @@ export class GoatTrails {
   }
 
   dispose(): void {
+    this.disposed = true
     this.clear()
     this.spare.length = 0
     for (const child of [...this.group.children]) if (child instanceof T.Mesh) child.geometry.dispose()
@@ -308,15 +364,13 @@ export function warmMesh(material: T.Material, withSide = false, withLies = fals
  * Three vertices across each line point (edge, middle, edge), each on the collider's surface.
  * `margin` is how far past a line's half width the ribbon reaches for its soft edge.
  */
-export function ribbon(lines: readonly TrailLine[], ground: (x: number, z: number) => number, margin = TRAIL_EDGE + 0.2, lift = LIFT,
-  /** Also store each vertex's across direction (x, z), for materials that shade the two sides apart. */
+function* ribbonSteps(lines: readonly TrailLine[], ground: (x: number, z: number) => number, margin = TRAIL_EDGE + 0.2, lift = LIFT,
   withSide = false,
-  /** Also store the share of snow drawn at each point of a line, and how far along it the point is, for hoof marks. */
   snowAt?: (x: number, z: number) => number,
-  /** And how hard the ground is there, stored with it. */
-  hardAt: (x: number, z: number) => number = () => 0): T.BufferGeometry {
+  hardAt: (x: number, z: number) => number = () => 0): Generator<SliceStep, T.BufferGeometry> {
   const pos: number[] = [], nrm: number[] = [], trail: number[] = [], index: number[] = [], side: number[] = [], lies: number[] = []
   const e = 0.75
+  let stepped = 0
   for (const line of lines) {
     const p = line.pts, count = p.length / 2, reach = line.half + margin
     const base = pos.length / 3
@@ -348,6 +402,8 @@ export function ribbon(lines: readonly TrailLine[], ground: (x: number, z: numbe
         for (let s = 0; s < 2; s++) index.push(o + s, o + s + 1, o + s + 3, o + s + 1, o + s + 4, o + s + 3)
       }
     }
+    stepped += count
+    if (stepped >= 96) { stepped = 0; yield }
   }
   const g = new T.BufferGeometry()
   g.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
@@ -358,4 +414,14 @@ export function ribbon(lines: readonly TrailLine[], ground: (x: number, z: numbe
   g.setIndex(index)
   g.computeBoundingSphere()
   return g
+}
+
+export function ribbon(lines: readonly TrailLine[], ground: (x: number, z: number) => number, margin = TRAIL_EDGE + 0.2, lift = LIFT,
+  /** Also store each vertex's across direction (x, z), for materials that shade the two sides apart. */
+  withSide = false,
+  /** Also store the share of snow drawn at each point of a line, and how far along it the point is, for hoof marks. */
+  snowAt?: (x: number, z: number) => number,
+  /** And how hard the ground is there, stored with it. */
+  hardAt: (x: number, z: number) => number = () => 0): T.BufferGeometry {
+  return drain(ribbonSteps(lines, ground, margin, lift, withSide, snowAt, hardAt))
 }

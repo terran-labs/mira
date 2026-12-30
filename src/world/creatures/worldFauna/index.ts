@@ -935,10 +935,33 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       yield warmShield.mesh
     }
   }
+  const lakeRadius = Math.max(150, Math.min(260, frame.lake.radius + 110))
+  const inletRadius = frame.waterY !== undefined ? lakeRadius : 150
+  const nearValley = (margin = 0): boolean => {
+    const inRange = (x: number, y: number, z: number) => {
+      const dy = y - lakeWaterY
+      return dist2W(x, z, frame.origin.x, frame.origin.z) + dy * dy < (inletRadius + margin) ** 2
+        || dist2W(x, z, frame.lake.centre.x, frame.lake.centre.z) + dy * dy < (lakeRadius + margin) ** 2
+    }
+    const eye = camera.position
+    if (Number.isFinite(eye.x + eye.y + eye.z) && inRange(eye.x, eye.y, eye.z)) return true
+    const driver = worldPeople()[0]
+    if (driver && inRange(driver.x, driver.y, driver.z)) return true
+    for (const { p } of game.pendingResumes?.() ?? []) {
+      if (inRange(p[0], p[1], p[2])) return true
+    }
+    return false
+  }
   const warmUp = {
     precompileMeshes: warmWildlifeMeshes, precompileQualityMeshes: warmWildlifeMeshes,
     async warmCpuDuringBatch(yieldFrame: (label:string)=>Promise<void>) {
-      await bodies.covered(yieldFrame,'Building valley wildlife')
+      if (bodies.done || !nearValley(0)) return
+      await bodies.covered(yieldFrame,'Building valley wildlife',2)
+      update(last)
+    },
+    prepareWorldCapture() {
+      if (bodies.done) return
+      bodies.now()
       update(last)
     },
     dispose() {},
@@ -1071,8 +1094,13 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       for (const pooled of shieldPool) pooled.resetForPool()
     }
     if (!ready) {
-      if (game.worldInView) void bodies.sliced()
-      return
+      if (game.worldInView) {
+        if (nearValley(60)) bodies.now()
+        else if (game.landingSettled !== false) {
+          void bodies.queued(2, () => !disposed && game.worldInView && game.landingSettled !== false)
+        }
+      }
+      if (!ready) return
     }
     const eye = camera.position
     if (!Number.isFinite(eye.x + eye.y + eye.z)) return
@@ -1091,8 +1119,6 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     const gazeEye = frozen ? previous : eye
     if (!frozen) previous.copy(eye)
     // Classic lakes omit waterY, but their far shore can still be hundreds of metres from the inlet.
-    const lakeRadius = Math.max(150, Math.min(260, frame.lake.radius + 110))
-    const inletRadius = frame.waterY !== undefined ? lakeRadius : 150
     const eyeDy = eye.y - lakeWaterY
     const dOrig2 = dist2W(eye.x, eye.z, frame.origin.x, frame.origin.z) + eyeDy * eyeDy
     const dLake2 = dist2W(eye.x, eye.z, frame.lake.centre.x, frame.lake.centre.z) + eyeDy * eyeDy

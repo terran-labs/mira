@@ -50,6 +50,18 @@ function* build(ctx: WorldFaunaContext, made: { drop(): void }) {
     }
     return nearest
   }
+  const nearPool = (margin = 0) => {
+    const limit = RANGE + margin
+    const eye = game.camera.position
+    const eyePlaced = eye.x !== 0 || eye.y !== 0 || eye.z !== 0
+    if (eyePlaced && away(eye) <= limit) return true
+    const driver = worldPeople()[0]
+    if (driver && away(driver) <= limit) return true
+    for (const { p } of game.pendingResumes?.() ?? []) {
+      if (away({ x: p[0], z: p[2] }) <= limit) return true
+    }
+    return false
+  }
   const far = new FarGroup('Golden trout', fishSkin.meshes, away, eye => away(eye) <= RANGE, 'hidden', RANGE)
   cleanup.push(() => far.dispose())
   // The petals carry the full shader. Fish made later in the CPU batch
@@ -59,8 +71,13 @@ function* build(ctx: WorldFaunaContext, made: { drop(): void }) {
     farGroups: () => [far],
     precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes,
     async warmCpuDuringBatch(next: (label: string) => Promise<void>) {
-      if (bodies.done) return
-      await bodies.covered(next, 'Golden trout')
+      if (bodies.done || !nearPool(0)) return
+      await bodies.covered(next, 'Golden trout', 2)
+      if (cleanup.length) update(frame)
+    },
+    prepareWorldCapture() {
+      if (bodies.done || !nearPool(60)) return
+      bodies.now()
       if (cleanup.length) update(frame)
     },
     dispose() {},
@@ -84,8 +101,13 @@ function* build(ctx: WorldFaunaContext, made: { drop(): void }) {
   const at = new Vector3()
   let last = -Infinity, frame = -Infinity
   function update(seconds: number) {
-    // Returning from the galaxy after a hidden rebuild can skip entry preparation.
-    if (!bodies.done && game.worldInView) void bodies.sliced()
+    // Unseen pools wait until landing settles, then build sequentially in short pieces; approaching builds immediately (#1512).
+    if (!bodies.done && game.worldInView) {
+      if (nearPool(60)) bodies.now()
+      else if (game.landingSettled !== false) {
+        void bodies.queued(2, () => cleanup.length > 0 && game.worldInView && game.landingSettled !== false)
+      }
+    }
     let arrived = false
     for (const home of homes) if (home.arrive()) arrived = true
     if (arrived) { schools = here(); last = -Infinity }
@@ -178,7 +200,7 @@ function* build(ctx: WorldFaunaContext, made: { drop(): void }) {
   return {
     update, dispose, stays, reseat, whereabouts,
     finishEntry() {
-      if (bodies.done) return
+      if (bodies.done || !nearPool(0)) return
       bodies.now()
       update(frame)
     },
