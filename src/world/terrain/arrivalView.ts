@@ -16,11 +16,12 @@
  *    behind it is still inside the middle distance.
  * 2. Water at the bumper is no view. A bearing that meets liquid within a few car lengths is
  *    passed over while any other open bearing exists.
- * 3. The designed bearing stands wherever it passes both: the world chose it for its lake or its
+ * 3. A low crest can pass both checks and still hide the country. Keep a view with a subject,
+ *    but prefer open ground over a close, bare rise. The world chose its bearing for its lake or its
  *    mountain. Where it fails, the rest compete: nearness to the designed bearing, a long view,
  *    water seen across from a distance, a landmark and a road leading away each add to a
  *    bearing's score. A bearing only competes if its neighbours across the camera's view are
- *    open too.
+ *    open too. Distant hills may frame a valley if the full cone offers only a bare rise.
  * 4. Among those that compete, the one standing in the widest run of open bearings wins, and the
  *    score only settles which bearing of that run. A corridor between two rock faces is open by
  *    rule 1 and still hems the player in when a meadow twice as wide lies behind them (the
@@ -43,6 +44,7 @@
  */
 import { defineParam, worldLavaAltitude } from '../../../shared/params'
 import { wrapDelta } from '../../../shared/wrap'
+import { CHASE_STAND } from '../../core/chaseStand'
 import { spaceBaseTop } from '../architecture/baseFootprint'
 import { laneDrives, type Standing } from '../architecture/siteFootprint'
 import { curveParam } from '../curveParam'
@@ -53,6 +55,8 @@ import { ARCHETYPE_MAX_HEIGHT } from './monumentLayout'
 import type { HeightSampler } from './sampler'
 
 const group = 'Arrival'
+// On 15 of 250 pads, at least three quarters of the portrait view ended within 45 m of the chase camera.
+export const arrivalShortView = defineParam({ id: 'arrival.shortView', label: 'Near crest from chase camera (m)', group, scope: 'world', default: 45, min: 0, max: 120, step: 5 })
 /** Off: every arrival faces its designed bearing, as before #1104. */
 export const arrivalWelcome = defineParam({ id: 'arrival.welcome', label: 'Face the open view on arrival', group, scope: 'world', default: true as boolean })
 export const arrivalEyeHeight = defineParam({ id: 'arrival.eyeHeight', label: 'Eye line above the pad (m)', group, scope: 'world', default: 3, min: 1, max: 8, step: 0.25 })
@@ -69,6 +73,7 @@ export const arrivalWeightLandmark = defineParam({ id: 'arrival.weightLandmark',
 export const arrivalWeightRoad = defineParam({ id: 'arrival.weightRoad', label: 'Weight: a road leading away', group, scope: 'world', default: 0.4, min: 0, max: 4, step: 0.05 })
 
 const TUNABLES = [
+  arrivalShortView,
   arrivalWelcome, arrivalEyeHeight, arrivalWallReach, arrivalWallAngle, arrivalWaterNear, arrivalViewCone, arrivalFarReach, arrivalBaseRoom,
   arrivalWeightDesigned, arrivalWeightFar, arrivalWeightWater, arrivalWeightLandmark, arrivalWeightRoad, worldLavaAltitude,
 ] as const
@@ -104,7 +109,7 @@ export interface ArrivalView {
   heading: number
   /** The world's designed bearing for this pad, kept when welcome is off or every bearing is closed. */
   designed: number
-  /** The designed bearing is open across the view and dry ahead, so the arrival keeps it. */
+  /** The designed bearing passes the safety and view checks. */
   kept: boolean
   /** The designed bearing is closed: what #1104 was filed about. */
   designedClosed: boolean
@@ -166,11 +171,17 @@ export function readArrivalView(sampler: HeightSampler, x: number, z: number, de
   const sights = landmarks(data, !!base)
   const ring: ArrivalBearing[] = []
   const far = new Float64Array(ARRIVAL_RING), across = new Float64Array(ARRIVAL_RING)
+  const blockedSide = new Uint8Array(ARRIVAL_RING)
+  const short = arrivalShortView.value
+  const reach = new Float64Array(ARRIVAL_RING)
+  const { behind, up } = CHASE_STAND
+  const chaseEye = eye - eyeUp + up + behind * behind * bend
 
   for (let i = 0; i < ARRIVAL_RING; i++) {
     const heading = i * TAU / ARRIVAL_RING
     const dx = -Math.sin(heading), dz = -Math.cos(heading)
     let wall = -90, skyline = -90, wet = false, seen = 0, seenWater = 0, clear = farReach, blocked = false
+    let horizon = -Infinity
     for (let d = MARCH_FROM; d <= farReach; d += Math.max(3, d * 0.06)) {
       const px = x + dx * d, pz = z + dz * d
       const ground = sampler.heightAt(px, pz)
@@ -178,8 +189,15 @@ export function readArrivalView(sampler: HeightSampler, x: number, z: number, de
       const isWater = liquid > ground
       const top = (isWater ? liquid : ground) - d * d * bend
       const angle = Math.atan2(top - eye, d) / DEG
+      // Last visible ground, even when the skyline never rises above level.
+      const r = d + behind
+      const slope = ((isWater ? liquid : ground) - chaseEye) / r - r * bend
+      if (slope > horizon) { horizon = slope; reach[i] = r }
       if (isWater && d <= waterNear) wet = true
-      if (d <= wallReach && angle > wall) wall = angle
+      if (d <= wallReach && angle > wall) {
+        wall = angle
+        if (d <= short && angle > wallAngle) blockedSide[i] = 1
+      }
       // A long view ends where the land first rises above a shallow line from the eye.
       if (!blocked && angle > 3) { blocked = true; clear = d }
       // What the eye can see of the ground beyond the near water: anything on or above the skyline so far.
@@ -201,7 +219,12 @@ export function readArrivalView(sampler: HeightSampler, x: number, z: number, de
     const edge = Math.max(1, distance - disc.radius)
     const angle = Math.atan2(disc.topY - distance * distance * bend - eye, edge) / DEG
     const towards = Math.atan2(-ox, -oz), half = Math.asin(Math.min(1, disc.radius / distance)) + step / 2
-    for (const b of ring) if (turn(b.heading, towards) <= half && angle > b.wall) b.wall = angle
+    for (let i = 0; i < ring.length; i++) {
+      const b = ring[i]
+      if (turn(b.heading, towards) > half) continue
+      if (angle > b.wall) b.wall = angle
+      if (angle > wallAngle) blockedSide[i] = 1
+    }
   }
 
   for (const b of ring) b.closed = b.wall > wallAngle
@@ -211,7 +234,9 @@ export function readArrivalView(sampler: HeightSampler, x: number, z: number, de
   for (const p of base ?? []) {
     const ox = wrapDelta(x, p.x, size), oz = wrapDelta(z, p.z, size)
     if (Math.hypot(ox, oz) > wallReach) continue
-    ring[((Math.round(Math.atan2(-ox, -oz) / step) % ARRIVAL_RING) + ARRIVAL_RING) % ARRIVAL_RING].closed = true
+    const sector = ((Math.round(Math.atan2(-ox, -oz) / step) % ARRIVAL_RING) + ARRIVAL_RING) % ARRIVAL_RING
+    ring[sector].closed = true
+    blockedSide[sector] = 1
     for (let i = 0; i < ARRIVAL_RING; i++) {
       const dx = dxs[i], dz = dzs[i]
       if (ox * dx + oz * dz > 0) ring[i].clearance = Math.min(ring[i].clearance, Math.abs(ox * dz - oz * dx))
@@ -262,12 +287,12 @@ export function readArrivalView(sampler: HeightSampler, x: number, z: number, de
 
   const nearest = ((Math.round(designed / step) % ARRIVAL_RING) + ARRIVAL_RING) % ARRIVAL_RING
   const designedClosed = ring[nearest].closed
-  const pick = (ok: (b: ArrivalBearing) => boolean): number => {
+  const pick = (ok: (b: ArrivalBearing, i: number) => boolean): number => {
     let best = -1
     // The wider open run first, then the score. Ties go to the lower index, so the answer never depends on the order of anything else.
     for (let i = 0; i < ARRIVAL_RING; i++) {
       const b = ring[i]
-      if (!ok(b)) continue
+      if (!ok(b, i)) continue
       if (best < 0 || b.openRun > ring[best].openRun || (b.openRun === ring[best].openRun && b.score > ring[best].score + 1e-9)) best = i
     }
     return best
@@ -278,13 +303,100 @@ export function readArrivalView(sampler: HeightSampler, x: number, z: number, de
   // The room asked for beside the line of sight, or a metre less than the clearest welcoming bearing has.
   const room = Math.min(baseRoom, Math.max(...ring.filter(welcoming).map(b => b.clearance)) - 1)
   const clear = (b: ArrivalBearing) => welcoming(b) && b.clearance >= room
-  const kept = clear(ring[nearest])
+  function subject(i: number): boolean {
+    for (let k = -cone; k <= cone; k++) {
+      const j = (i + k + ARRIVAL_RING) % ARRIVAL_RING
+      if (across[j]) return true
+    }
+    const dx = dxs[i], dz = dzs[i]
+    const visible = (u: number, v: number, height: number) => {
+      const ox = wrapDelta(x, u, size) + behind * dx, oz = wrapDelta(z, v, size) + behind * dz
+      const f = ox * dx + oz * dz
+      if (f <= behind || Math.abs(ox * dz - oz * dx) > f * Math.tan(cone * step)) return false
+      const r = Math.hypot(ox, oz), slope = (height - chaseEye) / r - r * bend
+      for (let t = behind; t < r - 2; t += Math.max(3, t * .06)) {
+        const y = sampler.heightAt(x - behind * dx + ox * t / r, z - behind * dz + oz * t / r)
+        if (y > chaseEye + t * (slope + bend * t)) return false
+      }
+      return true
+    }
+    const peak = data.layout.volcano
+    if (visible(peak.x, peak.z, sampler.heightAt(peak.x, peak.z))) return true
+    for (const d of discs) if (visible(d.x, d.z, d.topY)) return true
+    for (const road of data.roads) for (const p of road.points) {
+      const r = Math.hypot(wrapDelta(x, p.x, size), wrapDelta(z, p.z, size))
+      if (r >= 40 && r <= 160 && visible(p.x, p.z, sampler.heightAt(p.x, p.z) + .1)) return true
+    }
+    // Use the forest plan. A stand of trees counts, a single sapling does not.
+    const trees = data.trees
+    let seen = 0
+    for (let j = 0; j < trees.length; j += 5) {
+      const u = trees[j], v = trees[j + 2]
+      if (wrapDelta(x, u, size) ** 2 + wrapDelta(z, v, size) ** 2 > wallReach ** 2) continue
+      if (visible(u, v, trees[j + 1] + trees[j + 3] * 6) && ++seen >= 3) return true
+    }
+    return false
+  }
+
+  // Judge the original winner first, so a good view never turns for a higher score.
+  // The central cone is the same for everyone, including a phone held upright.
+  function depth(i: number) {
+    const ends = []
+    for (let k = -cone; k <= cone; k++) ends.push(reach[(i + k + ARRIVAL_RING) % ARRIVAL_RING])
+    return ends.sort((a, b) => a - b)
+  }
+  let kept = clear(ring[nearest])
   let chosen = kept ? nearest : pick(clear)
+  if (chosen >= 0 && depth(chosen)[Math.floor(1.5 * cone)] <= short && !subject(chosen)) {
+    // Check the wider picture from a single eye. Ring bearings fan out from the pad,
+    // which understates how much country a driver can see beside a close rise.
+    const wideDepth = (i: number) => {
+      const dx = dxs[i], dz = dzs[i], ends = []
+      for (let column = -8; column <= 8; column++) {
+        const a = ring[i].heading + Math.atan(column / 8 * Math.tan(40 * DEG) * 16 / 9)
+        const u = -Math.sin(a), v = -Math.cos(a)
+        let high = -Infinity, end = 0
+        for (let r = behind; r <= farReach; r += Math.max(2, r * .04)) {
+          const y = sampler.heightAt(x - behind * dx + r * u, z - behind * dz + r * v)
+          const slope = (y - chaseEye) / r - r * bend
+          if (slope > high) { high = slope; end = r }
+        }
+        ends.push(end)
+      }
+      return ends.sort((a, b) => a - b)[8]
+    }
+    const before = wideDepth(chosen)
+    // A valley framed by distant hills is a last choice. Keep the centre open and the
+    // whole cone clear of buildings and close walls. Always keep a dry, drivable exit.
+    const valleys = ring.map((b, i) => {
+      if (b.waterNear || !b.drives || reach[i] <= short) return false
+      const middle = depth(i)
+      if (middle[Math.ceil(cone / 2)] <= short) return false
+      for (let k = -cone; k <= cone; k++) {
+        const j = (i + k + ARRIVAL_RING) % ARRIVAL_RING
+        if (blockedSide[j] || (Math.abs(k) <= cone / 2 && ring[j].closed)) return false
+      }
+      if (wideDepth(i) < before) return false
+      b.score += wFar * (1 - short / middle[cone])
+      return true
+    })
+    const wide = ring.some((b, i) => valleys[i] && b.coneOpen)
+    const open = (b: ArrivalBearing, i: number) => valleys[i] && (!wide || b.coneOpen)
+    const space = Math.min(baseRoom, Math.max(...ring.filter(open).map(b => b.clearance)) - 1)
+    const better = pick((b, i) => open(b, i) && b.clearance >= space)
+    if (better >= 0) {
+      chosen = better
+      kept = false
+      if (!wide) tier = 3
+    }
+  }
+
   if (chosen < 0) { tier = 2; chosen = pick(b => b.coneOpen && !b.waterNear) }
   if (chosen < 0) chosen = pick(b => b.coneOpen)
   if (chosen < 0) { tier = 3; chosen = pick(b => !b.closed) }
   const hemmed = chosen < 0
   if (hemmed) tier = 4
+
   // Where the designed bearing wins, keep it exactly: the pad sits as it always has.
   const heading = hemmed || chosen === nearest ? designed : ring[chosen].heading
   return { heading, designed, designedClosed, kept, closed: hemmed && designedClosed, hemmed, tier, ring }
