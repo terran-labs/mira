@@ -922,6 +922,7 @@ class VehicleEffects {
       // originates at the two wing windows. Unfitted vehicles keep the central beam.
       for(const [i,x] of ((sharedSpots||this.buggy||jet)?[-width,width]:[0]).entries()){
         const spot=sharedSpots?.[i]??new HeadlightSpot(new T.Color(1,.9965517,.875),0,50,Math.PI/6,.45,2)
+        spot.intensity=0
         spot.name=this.buggy?(x<0?'Left headlight':'Right headlight'):'Headlight'
         poseSpot(spot,pose,x,s);spot.castShadow=false
         this.spots.push(spot);this.spotX.push(x);this.headlightRig.add(spot,spot.target)
@@ -1076,7 +1077,7 @@ class VehicleEffects {
     return twilightBeamBoost(lightTwilightReadability.value,this.world.game.renderer.toneMappingExposure,this.inCave)
   }
   poolSource(night:number,allowLocal=false):PoolSource|null{
-    if((this.local&&!allowLocal)||this.vehicle.zorbed)return null
+    if((this.local&&!allowLocal)||this.vehicle.zorbed||this.vehicle.object.userData.transferring===true)return null
     // Your own pool from the Ride camera takes the driver's lamp look (#858, #912); everyone else's is as built.
     const basePose=lampPoseFor(this.vehicle.kind)
     const isRide=this.local&&inRideCamera(this.world.game.camera)
@@ -1380,15 +1381,18 @@ class VehicleEffects {
         for(const spot of this.spots){spot.intensity=0;spot.castShadow=false}
         this.headlightRig.beamIntensity=0
       }
-      const level=v.zorbed?0:fade??(headlightsEnabled.value?night:0)
+      const transferring=v.object.userData.transferring===true
+      const level=v.zorbed||transferring?0:fade??(headlightsEnabled.value?night:0)
       // The buggy's beam follows the headlight setting (headlights.ts); other kinds are unchanged.
       // Decay 0 within the reach (lamps.ts): SPOT_MATCH keeps the old brightness near the car.
       // The Jet's two spots share the same total intensity as its former single spot.
+      // Rey on foot carries a restrained chest-core lantern rather than dual 1600-cd truck beams (#1613).
       // From the Ride camera the driver's own lamps take the look in rideLamp.ts (#858).
       const basePose=lampPoseFor(v.kind)
       const isRide=inRideCamera(w.game.camera)
       const ride=rideLampView(isRide,undefined,isRide?this.lampSubmergence(basePose):0)
-      const intensity=level*(v.kind==='jet'?600:1600)/this.spots.length*(this.buggy?headlightScale().beam:1)*SPOT_MATCH*ride.gain
+      const baseCandela=v.kind==='rey'?240:v.kind==='jet'?600:1600
+      const intensity=level*baseCandela/this.spots.length*(this.buggy?headlightScale().beam:1)*SPOT_MATCH*ride.gain
       for(const spot of this.spots)if(spot instanceof HeadlightSpot){
         spot.rideNear.set(ride.near0,ride.near1)
         spot.rideFar.set(ride.farRatio,ride.graze)
