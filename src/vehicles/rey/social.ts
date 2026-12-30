@@ -17,7 +17,8 @@ const HEARTH_SEAT_RADIUS = 2.95
 const HEARTH_AUTO_MAX_DIST = 6.2
 const YETI_GREET_RANGE = 9.5
 const YETI_GREET_STANDOFF = 2.35
-const YETI_MIN_CLEARANCE = 1.55
+const YETI_MIN_CLEARANCE = 1.8
+const YETI_AVOID_RADIUS = 1.95
 const GREET_WALK_SPEED = 1.65
 const HEARTH_WALK_SPEED = 1.72
 const YAW_GAIN = 4.2
@@ -404,7 +405,7 @@ export class ReySocial {
         for (let i = 0; i < this.yetiCount; i++) {
           const y = this.yetis[i]
           const d = Math.hypot(cx - y.x, cz - y.z)
-          if (d < Math.max(YETI_MIN_CLEARANCE, y.radius + 0.85)) {
+          if (d < Math.max(YETI_MIN_CLEARANCE, y.radius + 1.05)) {
             blocked = true
             break
           }
@@ -412,11 +413,11 @@ export class ReySocial {
         }
         if (blocked) continue
 
-        // Prefer cozy adjacency right beside a seated Yeti (1.7..2.7 m), front-arc framing,
+        // Prefer cozy adjacency right beside a seated Yeti (1.9..2.9 m), front-arc framing,
         // and short walking distance from Rey's current spot.
         const distFromRey = Math.hypot(cx - rx, cz - rz)
         const arcPenalty = Math.abs(theta) * 1.15
-        const neighborPenalty = minYetiDist < Infinity ? Math.abs(minYetiDist - 2.15) * 0.9 : 0
+        const neighborPenalty = minYetiDist < Infinity ? Math.abs(minYetiDist - 2.3) * 0.85 : 0
         const radiusPenalty = (radius - HEARTH_SEAT_RADIUS) * 1.4
         const score = arcPenalty + neighborPenalty + distFromRey * 0.28 + radiusPenalty
         if (score < bestScore) {
@@ -611,7 +612,18 @@ export class ReySocial {
       if (!this.hasHearth) {
         this.leave()
       } else {
-        if (!this.hasSeat) this.pickHearthSeat(rx, rz, heightAt, liquidHeightAt)
+        if (!this.hasSeat) {
+          this.pickHearthSeat(rx, rz, heightAt, liquidHeightAt)
+        } else if (this.mode === 'hearth-walk') {
+          // If a returning Yeti steps into our reserved spot, pick a fresh open arc seat immediately.
+          for (let i = 0; i < this.yetiCount; i++) {
+            const y = this.yetis[i]
+            if (Math.hypot(this.seatPos.x - y.x, this.seatPos.z - y.z) < Math.max(1.6, y.radius + 0.85)) {
+              this.pickHearthSeat(rx, rz, heightAt, liquidHeightAt)
+              break
+            }
+          }
+        }
         const sx = this.seatPos.x, sz = this.seatPos.z
         const toSeatX = sx - rx, toSeatZ = sz - rz
         const seatDist = Math.hypot(toSeatX, toSeatZ)
@@ -622,7 +634,8 @@ export class ReySocial {
         this.facingErrorRad = wrapAngle(Math.atan2(fx * fireDirZ - fz * fireDirX, fx * fireDirX + fz * fireDirZ))
 
         if (this.mode === 'hearth-walk') {
-          if (seatDist > 0.16) {
+          const inRing = fireDist >= HEARTH_RING_INNER && fireDist <= HEARTH_SEAT_RADIUS + 0.65
+          if (seatDist > (inRing ? 0.28 : 0.18)) {
             let moveX = toSeatX / seatDist
             let moveZ = toSeatZ / seatDist
             // Route smoothly around the fire stones if the chord crosses inside the hearth ring.
@@ -637,6 +650,25 @@ export class ReySocial {
               moveZ = (nx / nd) * side * 0.78 + (nz / nd) * 0.62
               const ml = Math.hypot(moveX, moveZ) || 1
               moveX /= ml; moveZ /= ml
+            }
+            // Steer courteously around any nearby Yeti so Rey never bumps a Yeti's proximity shield.
+            for (let i = 0; i < this.yetiCount; i++) {
+              const y = this.yetis[i]
+              const ox = rx - y.x, oz = rz - y.z
+              const od = Math.hypot(ox, oz)
+              const keep = Math.max(YETI_AVOID_RADIUS, y.radius + 1.05)
+              if (od < keep + 0.65 && od > 1e-4) {
+                const toward = -(moveX * ox + moveZ * oz) / od
+                if (toward > -0.15) {
+                  const push = T.MathUtils.smoothstep(keep + 0.65 - od, 0, 0.9)
+                  const tangSign = (moveX * oz - moveZ * ox) >= 0 ? 1 : -1
+                  const tx = (-oz / od) * tangSign, tz = (ox / od) * tangSign
+                  moveX += (ox / od) * (1.2 * push) + tx * (0.9 * push)
+                  moveZ += (oz / od) * (1.2 * push) + tz * (0.9 * push)
+                  const ml = Math.hypot(moveX, moveZ) || 1
+                  moveX /= ml; moveZ /= ml
+                }
+              }
             }
             const wantSpeed = Math.min(HEARTH_WALK_SPEED, Math.max(0.45, seatDist * 1.25))
             const walkErr = wrapAngle(Math.atan2(fx * moveZ - fz * moveX, fx * moveX + fz * moveZ))

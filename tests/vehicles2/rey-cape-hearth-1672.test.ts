@@ -249,4 +249,39 @@ describe('Rey integrated Yeti campfire circle participation (#1673)', () => {
     expect(rey.socialState.mode).toBe('none')
     expect(rey.socialState.hearthBlend).toBeLessThan(0.05)
   })
+
+  it('re-picks an open hearth seat cleanly when a Yeti occupies the front center arc', () => {
+    const h = harness()
+    const camp = new T.Group()
+    camp.name = 'Yeti camp'
+    camp.position.set(0, 0, -6)
+    camp.rotation.y = 0
+    h.game.scene.add(camp)
+
+    // Place a Yeti squarely on the front center arc (0, -3.0) so Rey must choose an adjacent open spot.
+    const blocker = { x: 0, z: -3.05 }
+    const remove = registerWildlifeSource(visit => {
+      visit(blocker.x, 0, blocker.z, 0.98, 2.5, 'glacial-yeti', 'a Yeti family', true, 14)
+      visit(2.69, 0, -3.31, 0.95, 2.5, 'glacial-yeti', 'a Yeti family', true, 14)
+      visit(-2.69, 0, -3.31, 0.95, 2.5, 'glacial-yeti', 'a Yeti family', true, 14)
+    })
+    onTestFinished(remove)
+
+    const rey = new Rey(h.game, h.terrain, new T.Vector3(-0.6, 0.92, 0.2), 0)
+    rey.isLocal = true
+    onTestFinished(() => { camp.removeFromParent(); rey.dispose(); h.world.free() })
+
+    for (let i = 0; i < 15; i++) { h.step(rey); rey.update(FIXED_DT, 1) }
+
+    rey.joinHearth()
+    for (let i = 0; i < 380; i++) {
+      h.step(rey)
+      rey.update(FIXED_DT, 1)
+    }
+
+    const pos = rey.body.translation()
+    expect(rey.socialState.mode).toBe('hearth-sit')
+    expect(Math.hypot(pos.x - blocker.x, pos.z - blocker.z)).toBeGreaterThan(1.5)
+    expect(Math.hypot(pos.x - camp.position.x, pos.z - camp.position.z)).toBeLessThan(3.7)
+  })
 })
