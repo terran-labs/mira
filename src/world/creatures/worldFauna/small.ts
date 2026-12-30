@@ -157,6 +157,7 @@ export function* beaverBody(ctx: Coat, root: THREE.Group, swimming: boolean):
         : [[x+.12,.012,z+k*.016,.007],[x+.15,.006,z+k*.02,.005],
           [x+.162-.004*Math.abs(k),.002,z+k*.022,.001]],hand,{rings:5,near:'only'})
     }
+    yield
   }
   const comb = groom(ctx,{
     hairs: swimming ? [340,80,0,0] : [740,160,0,0], length: swimming ? .005 : .013, root:.94, tip:1.08,

@@ -292,7 +292,7 @@ export function* valleyHopperSteps(ctx: Coat, root: THREE.Group, kind: Kind, spe
     },
   })
   yield
-  body.finish(false,(surface,level) => { comb(surface,level) })
+  yield* body.finishSteps(false,(surface,level) => { comb(surface,level) })
   yield
   const nose = features(ctx,root,head,eye,kind)
   let earTime = NaN, earPace = 0, lastPace = 0
