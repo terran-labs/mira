@@ -394,12 +394,154 @@ describe('HUD exclusions', () => {
     try {
       const doc = { body: {}, defaultView: undefined, querySelectorAll: () => [] }
       const hud = new HudExclusions({ ownerDocument: doc, querySelectorAll: query } as unknown as HTMLElement)
-      expect(hud.read(390, 844).map(b => [b.left, b.right])).toEqual([[6, 190], [170, 352]])
+      // read() never blocks synchronously on a cold cache; explicit measure() populates boxes.
+      expect(hud.read(390, 844)).toEqual([])
+      expect(hud.measure(390, 844).map(b => [b.left, b.right])).toEqual([[6, 190], [170, 352]])
       // The gear's explanation is hard: a label over it made its key lines unreadable (owner, 18 November 2026).
       expect(hud.read(390, 844).some(b => b.soft)).toBe(false)
       all[2].hidden = true // the detail pane empties: only the drum remains
       expect(hud.measure(390, 844).map(b => [b.left, b.right])).toEqual([[6, 190]])
       hud.dispose()
     } finally { vi.unstubAllGlobals() }
+  })
+
+  it('respects display:none, visibility:hidden, opacity:0, [hidden], checkVisibility, and soft vs hard boxes (#1664)', async () => {
+    const { HudExclusions } = await import('../../src/ui/nameplates/HudExclusions')
+    type MockEl = {
+      nodeType: number
+      selector: string
+      hidden: boolean
+      rect: { left: number; right: number; top: number; bottom: number }
+      style: { display: string; visibility: string; opacity: string }
+      parentElement: MockEl | null
+      checkVisibility?: (opts?: { opacityProperty?: boolean; visibilityProperty?: boolean }) => boolean
+      matches: (s: string) => boolean
+      hasAttribute: (a: string) => boolean
+      getBoundingClientRect: () => { left: number; right: number; top: number; bottom: number }
+    }
+    const make = (
+      selector: string,
+      rect: { left: number; right: number; top: number; bottom: number },
+      opts: { hidden?: boolean; style?: Partial<MockEl['style']>; parent?: MockEl | null; checkVis?: boolean } = {},
+    ): MockEl => {
+      const e: MockEl = {
+        nodeType: 1,
+        selector,
+        hidden: opts.hidden ?? false,
+        rect,
+        style: { display: 'block', visibility: 'visible', opacity: '1', ...opts.style },
+        parentElement: opts.parent ?? null,
+        matches: (s: string) => s.split(',').includes(selector),
+        hasAttribute: (a: string) => a === 'hidden' && e.hidden,
+        getBoundingClientRect: () => e.rect,
+      }
+      if (opts.checkVis !== undefined) e.checkVisibility = () => opts.checkVis!
+      return e
+    }
+    const hiddenAncestor = make('.hidden-wrap', { left: 0, right: 100, top: 0, bottom: 100 }, { style: { opacity: '0' } })
+    let computedStyleCalls = 0
+    const all: MockEl[] = [
+      make('.gear-selector .gs-drum', { left: 10, right: 90, top: 20, bottom: 100 }, { checkVis: true }), // hard, visible via checkVisibility
+      make('.focus-hud .fh-read:not(.fh-top)', { left: 120, right: 200, top: 20, bottom: 60 }, { checkVis: true }), // soft, visible
+      make('.shell-minimap', { left: 220, right: 320, top: 20, bottom: 120 }, { checkVis: false }), // opacity:0/visibility:hidden via checkVisibility
+      make('.gear-actions', { left: 0, right: 0, top: 0, bottom: 0 }), // display:none zero-size rect -> skipped before style read
+      make('.spawn-help', { left: 20, right: 120, top: 200, bottom: 240 }, { hidden: true }), // [hidden] -> skipped before rect/style
+      make('.race-hud', { left: 20, right: 120, top: 260, bottom: 300 }, { style: { visibility: 'hidden' } }), // fallback visibility:hidden
+      make('.match-hud', { left: 20, right: 120, top: 320, bottom: 360 }, { parent: hiddenAncestor }), // fallback hidden ancestor opacity:0
+    ]
+    const query = (selectors: string) => all.filter(e => selectors.split(',').some(sel => e.selector === sel || (sel === '.focus-hud .fh-read' && e.selector.startsWith('.focus-hud .fh-read'))))
+    vi.stubGlobal('MutationObserver', class { observe() {} disconnect() {} })
+    vi.stubGlobal('getComputedStyle', (e: MockEl) => { computedStyleCalls++; return e.style })
+    try {
+      const doc = { body: {}, defaultView: undefined, querySelectorAll: () => [] }
+      const hud = new HudExclusions({ ownerDocument: doc, querySelectorAll: query } as unknown as HTMLElement)
+      const boxes = hud.measure(1280, 720)
+      expect(boxes).toEqual([
+        { left: 4, top: 14, right: 96, bottom: 106 },
+        { left: 114, top: 14, right: 206, bottom: 66, soft: true },
+      ])
+      // Elements using native checkVisibility, [hidden], or 0x0 rects never called getComputedStyle().
+      // Only .race-hud (1) and .match-hud + hiddenAncestor (2) used the fallback path.
+      expect(computedStyleCalls).toBe(3)
+      hud.dispose()
+    } finally { vi.unstubAllGlobals() }
+  })
+
+  it('ignores 60 Hz HUD text-node churn while re-measuring on class/hidden/dynamic-text mutations and cleans up on dispose (#1664)', async () => {
+    vi.useFakeTimers()
+    const { HudExclusions } = await import('../../src/ui/nameplates/HudExclusions')
+    let observerCb: ((records: MutationRecord[]) => void) | null = null
+    let disconnected = false
+    const listeners = new Map<string, Set<() => void>>()
+    const view = {
+      innerWidth: 1280,
+      innerHeight: 720,
+      addEventListener: (ev: string, fn: () => void) => {
+        if (!listeners.has(ev)) listeners.set(ev, new Set())
+        listeners.get(ev)!.add(fn)
+      },
+      removeEventListener: (ev: string, fn: () => void) => { listeners.get(ev)?.delete(fn) },
+    }
+    vi.stubGlobal('MutationObserver', class {
+      constructor(cb: (records: MutationRecord[]) => void) { observerCb = cb }
+      observe() {}
+      disconnect() { disconnected = true }
+    })
+    vi.stubGlobal('getComputedStyle', () => ({ display: 'block', visibility: 'visible', opacity: '1' }))
+    try {
+      const drum = {
+        nodeType: 1,
+        hasAttribute: () => false,
+        matches: () => false,
+        getBoundingClientRect: () => ({ left: 16, right: 116, top: 400, bottom: 500 }),
+        checkVisibility: () => true,
+      }
+      const doc = { body: {}, defaultView: view, querySelectorAll: () => [] }
+      const hud = new HudExclusions({ ownerDocument: doc, querySelectorAll: () => [drum] } as unknown as HTMLElement)
+      // Constructor schedules async warm-up; cold read() stays non-blocking and returns [].
+      expect(hud.read(1280, 720)).toEqual([])
+      expect(hud.stats.measures).toBe(0)
+      vi.advanceTimersByTime(1)
+      expect(hud.stats.measures).toBe(1)
+      expect(hud.read(1280, 720)).toEqual([{ left: 10, top: 394, right: 122, bottom: 506 }])
+
+      // Simulate 30 frames of speed/altitude/heading text-node churn inside .focus-hud: must NOT re-measure.
+      const focusTarget = { nodeType: 1, closest: (sel: string) => sel.includes('.focus-hud') ? {} : null }
+      const textNode = { nodeType: 3 }
+      for (let i = 0; i < 30; i++) {
+        observerCb!([{
+          type: 'childList',
+          target: focusTarget,
+          addedNodes: [textNode],
+          removedNodes: [textNode],
+        } as unknown as MutationRecord])
+        hud.read(1280, 720)
+        vi.advanceTimersByTime(16)
+      }
+      expect(hud.stats.measures).toBe(1)
+
+      // A class change outside .vehicle-nameplates marks stale and triggers one async re-measure.
+      const shellEl = { nodeType: 1, closest: () => null }
+      observerCb!([{ type: 'attributes', target: shellEl, addedNodes: [], removedNodes: [] } as unknown as MutationRecord])
+      hud.read(1280, 720)
+      expect(hud.stats.measures).toBe(1) // never synchronous inside read()
+      vi.advanceTimersByTime(1)
+      expect(hud.stats.measures).toBe(2)
+
+      // Pure text change inside dynamic .gear-selector .gs-detail DOES re-measure asynchronously.
+      const gearDetail = { nodeType: 1, closest: (sel: string) => sel.includes('.gs-detail') ? {} : null }
+      observerCb!([{ type: 'childList', target: gearDetail, addedNodes: [textNode], removedNodes: [] } as unknown as MutationRecord])
+      hud.read(1280, 720)
+      vi.advanceTimersByTime(1)
+      expect(hud.stats.measures).toBe(3)
+
+      // Dispose disconnects observer, removes resize listener, and clears pending timer.
+      hud.dispose()
+      expect(disconnected).toBe(true)
+      expect(listeners.get('resize')?.size ?? 0).toBe(0)
+    } finally {
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
   })
 })
