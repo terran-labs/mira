@@ -424,7 +424,7 @@ export class Shell implements System {
   onCancelPreconnect?: () => void
   onSettleLandingHour?: () => void
   onChooseWorld?: () => void
-  /** A new private or offline planet has replaced the current one without a first join. */
+  /** A planet changed in this session without going through a first join or a public room switch. */
   onNewWorld?: () => void
   onLeaveWorld?: () => void
   onSwitchPublicWorld?: (recipeId: string, address?: string, preset?: { seed: number; nameSeed: number }, currentGround?: boolean) => boolean
@@ -2393,6 +2393,7 @@ export class Shell implements System {
       if (pair.seed !== worldSeed.value || pair.nameSeed !== worldNameSeed.value) {
         const currentGround = onCurrentAlpineGround(actual ? publicRoomAddress(actual) ?? room : room)
         applyPlanet(currentPlanet().id, pair.seed, { nameSeed: pair.nameSeed, source: 'preset', resetWorld: true, currentGround })
+        this.onNewWorld?.()
       }
       enter()
       return

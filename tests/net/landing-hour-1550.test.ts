@@ -71,6 +71,23 @@ describe('the opening hour of a new world', () => {
     } finally { vi.unstubAllGlobals() }
   })
 
+  it('counts the morning of a replacement public Alpine only when the world changed', () => {
+    applyPlanet('alpine', 77, { fresh: true, nameSeed: 2 })
+    const morning = openingHour()
+    params.set('sun.timeOfDay', 3, 'local')
+    const { hour } = visit(400)
+    const preview = { seed: 77, nameSeed: 2 }
+    const shell = Object.assign(Object.create(Shell.prototype), {
+      leftWorld: true, sessionNet: () => ({ room: 'public-alpine' }), previews: { get: () => preview },
+      onNewWorld: () => hour.begin(),
+    })
+    shell.goBack(() => {})
+    expect(params.get('sun.timeOfDay')!.value).toBe(3)
+    preview.seed++
+    shell.goBack(() => {})
+    expect(apart(local(400), morning)).toBeLessThan(0.05)
+  })
+
   it('keeps the chosen clock even when a save or a link happens to name the recipe hour', () => {
     applyPlanet('ice', 5)
     for (const [saved, animal, search] of [
