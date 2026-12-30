@@ -238,12 +238,12 @@ export class SandGusts implements System {
     const farFade = float(1).sub(smoothstep(SAND_GUST_HALF_SPAN * 0.62, SAND_GUST_HALF_SPAN * 0.96, max(relAlong.abs(), relAcross.abs())))
     const active = dryLand.mul(nearFade).mul(farFade).mul(gustEnvelope).toVar()
 
-    // Elongated wind-aligned streak for grains; wide low ribbon-puff for veils.
+    // Elongated wind-aligned streak for saltation grains; soft low terrain-hugging puff/veil for gusts.
     const quadXY = positionGeometry.xy
-    const grainLen = float(0.18).add(h3.mul(0.26)).mul(float(0.65).add(windStr.mul(0.75)))
-    const grainThick = float(0.016).add(h2.mul(0.018)).add(dist.mul(0.0008))
-    const veilLen = float(1.45).add(h3.mul(1.95))
-    const veilThick = float(0.28).add(h2.mul(0.42))
+    const grainLen = float(0.14).add(h3.mul(0.20)).mul(float(0.65).add(windStr.mul(0.70)))
+    const grainThick = float(0.015).add(h2.mul(0.016)).add(dist.mul(0.0007))
+    const veilLen = float(1.15).add(h3.mul(1.55))
+    const veilThick = float(0.32).add(h2.mul(0.46))
 
     const streakLen = mix(grainLen, veilLen, isVeil).mul(select(active.greaterThan(0.005), float(1), float(0)))
     const streakThick = mix(grainThick, veilThick, isVeil).mul(select(active.greaterThan(0.005), float(1), float(0)))
@@ -264,17 +264,23 @@ export class SandGusts implements System {
 
     this.material.colorNode = vColor
 
-    // Fragment shader: ZERO textures, ZERO samplers. Pure analytical soft wind-streaked shape.
+    // Fragment shader: ZERO textures, ZERO samplers. Pure analytical soft organic wind-streaked plume.
     this.material.opacityNode = Fn(() => {
       const q = uv().sub(0.5).mul(2.0)
-      const r2 = q.x.mul(q.x).add(q.y.mul(q.y))
+      // Gentle S-curve wave bends the veil axis organically so wind wisps never look like straight brush strokes.
+      const bend = sin(q.x.mul(3.4).add(vMeta.z.mul(17.0)).sub(this.uClock.mul(2.6))).mul(0.24).mul(vMeta.y)
+      const qy = q.y.add(bend)
+      const r2 = q.x.mul(q.x).add(qy.mul(qy))
       const core = float(1).sub(r2).clamp(0, 1)
-      const soft = core.mul(core)
-      // Subtle internal wind filament striping inside larger drifting veils.
-      const filament = sin(q.y.mul(7.5).add(q.x.mul(2.8)).add(vMeta.z.mul(19.0))).mul(0.18).add(0.82)
-      const baseAlpha = mix(float(0.46), float(0.13), vMeta.y)
-      const shape = mix(soft, soft.mul(filament), vMeta.y)
-      return shape.mul(baseAlpha).mul(vMeta.x).mul(this.uOpacity).clamp(0, 0.65)
+      const grainSoft = core.mul(core)
+      const veilSoft = core.mul(core).mul(core)
+      // Multi-harmonic wispy dust breakup inside drifting sand veils, fading cleanly to 0 at every tip.
+      const wispA = sin(qy.mul(5.2).add(q.x.mul(2.3)).add(vMeta.z.mul(19.0))).mul(0.5).add(0.5)
+      const wispB = sin(q.x.mul(6.8).sub(qy.mul(3.1)).add(vMeta.w.mul(9.0))).mul(0.5).add(0.5)
+      const wisp = float(0.55).add(wispA.mul(wispB).mul(0.45))
+      const baseAlpha = mix(float(0.40), float(0.09), vMeta.y)
+      const shape = mix(grainSoft, veilSoft.mul(wisp), vMeta.y)
+      return shape.mul(baseAlpha).mul(vMeta.x).mul(this.uOpacity).clamp(0, 0.55)
     })()
   }
 

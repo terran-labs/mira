@@ -28,9 +28,9 @@ export const DESERT_CROSS: readonly [number, number] = [-0.5736, 0.8192]
 export const DESERT_RIPPLE_FREQ = 2.65
 export const DESERT_WAVE_FREQ = 0.74
 
-/** Normal-height amplitudes (metres) before `uRelief` scaling. */
-export const DESERT_RIPPLE_AMP = 0.0155
-export const DESERT_WAVE_AMP = 0.022
+/** Normal-height amplitudes (metres) before `uRelief` (0.2 default) scaling. */
+export const DESERT_RIPPLE_AMP = 0.044
+export const DESERT_WAVE_AMP = 0.078
 
 /** Exact #1430 pixel-footprint Nyquist fade band (cycles per pixel): 1 below 0.42, 0 past 1.36. */
 export const RIPPLE_FOOTPRINT_LO = 0.42
@@ -213,13 +213,14 @@ export function applyAeolianSandColor(baseColor: GroundNode, sig: GroundNode): G
     If(mask.greaterThan(0.002), () => {
       const crest = sig.y
       const powder = float(1).sub(sig.z)
-      // Leeward ripple trough deepens slightly into warm burnt ochre; crests stay warm gold without clipping white.
-      const troughShade = crest.negate().max(0).mul(0.14).clamp(0, 0.14)
-      const crestLift = crest.max(0).mul(0.055).clamp(0, 0.055)
-      col.mulAssign(mix(vec3(1), vec3(0.84, 0.78, 0.70), troughShade))
+      // Leeward ripple trough deepens into warm burnt ochre so wind-sculpted ripples read crisply
+      // even under overhead noon sun (#1374); crests stay warm gold without blowing out white.
+      const troughShade = crest.negate().max(0).mul(0.26).clamp(0, 0.24)
+      const crestLift = crest.max(0).mul(0.085).clamp(0, 0.08)
+      col.mulAssign(mix(vec3(1), vec3(0.76, 0.67, 0.56), troughShade))
       col.mulAssign(float(1).add(crestLift))
-      // Sheltered leeward powder basins read slightly warmer and softer than scoured crests.
-      col.assign(mix(col, col.mul(vec3(1.01, 0.96, 0.89)), powder.mul(mask).mul(0.18)))
+      // Sheltered leeward powder basins read slightly deeper and warmer than wind-scoured crests.
+      col.assign(mix(col, col.mul(vec3(1.01, 0.94, 0.85)), powder.mul(mask).mul(0.26)))
     })
     return col
   })()
