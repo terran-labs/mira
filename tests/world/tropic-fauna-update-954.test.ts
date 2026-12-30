@@ -28,6 +28,7 @@ import { faunaGround } from '../../src/world/terrain/faunaGround'
 import { forestOccupancy } from '../../src/world/terrain/forest'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { tropicFloraAt } from '../../src/world/terrain/tropicFlora/tropicLayout'
 import { forEachWildlife } from '../../src/world/wildlifeRegistry'
 import { sharedTerrain } from './sharedTerrain'
 
@@ -81,6 +82,7 @@ describe('Tropic fauna.update CPU optimizations (#954)', () => {
       drawnGround,
     } as unknown as WorldFaunaContext)
     try {
+      tropicFloraAt(data, seaLevel())
       for (const s of systems) await s.warmCpuDuringBatch?.(async () => {})
       await birds.prepare()
       const shore = birds.plan()!
