@@ -89,12 +89,16 @@ it.each([false, true])('warms the canyon flight over the same spot it reveals (c
   shell.cinematic = { clearCinematicPose: vi.fn(), setCinematicPose: vi.fn() }
   delete shell.descentPose
   const covered = camera.position.clone()
-  shell.warmEntryGraphics = async () => { covered.copy(camera.position) }
+  shell.warmEntryGraphics = async () => {
+    covered.copy(camera.position)
+    expect(shell.game.arrivalView?.top).toEqual(covered)
+  }
   const entering = shell.descent('ares', () => { shell.started = true })
   await vi.runAllTimersAsync()
   await entering
   expect(covered).toEqual(camera.position)
   expect(covered.x).toBeGreaterThan(x)
+  expect(shell.game.arrivalView).toBeUndefined()
 })
 
 it('gives a deferred cinematic flight the first loading hold for its warp', async () => {

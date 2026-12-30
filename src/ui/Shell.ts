@@ -119,7 +119,7 @@ import { CockpitZoomHud } from './CockpitZoomHud'
 import { cockpitZoomDial, camMode, camDistance, camFov, camHeight, camOffset, cameraModeName, normalizeCameraMode } from '../core/ChaseCamera'
 import { CAMERA_MODE, CAMERA_MODE_CHOICES } from '../core/cameraModes'
 import { rideVehicleVisibility, rideVisibilityMix } from '../vehicles/effects/rideVisibility'
-import { arrivalPath } from '../core/arrival'
+import { ARRIVAL_START_FOV, arrivalPath } from '../core/arrival'
 import { recipeKeys, applyPlanet, biomeLine, currentPlanet, currentWorldName, encodeWorld, freshAlpineSettings, freshAlpineWorldCode, hasAlpineWorldSettings, planetById, randomSeed } from '../world/planets'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { terrainKey } from '../world/terrain/bootTerrain'
@@ -2625,7 +2625,7 @@ export class Shell implements System {
       const view = (this.game as unknown as { camera?: { position: Vector3 } }).camera
       let pose: (progress: number) => void
       const lift = (start?: SpawnPoint) => {
-        pose = this.descentPose(start)
+        pose = this.descentPose(this.game.holdDraws, start)
         if (this.descentStill) camera?.clearCinematicPose()
         pose(0)
         if (view && this.descentTop) view.position.copy(this.descentTop)
@@ -2654,6 +2654,7 @@ export class Shell implements System {
       await this.onSettleWorldArrival?.()
       try { performance.measure('mira:descent preparation', { start: prepareStart, end: performance.now() }) } catch { /* Older engines. */ }
       this.onPrepareWorldArrival?.()
+      this.game.arrivalView = undefined
       if (ground) ground.staged = false
       this.game.holdDraws = false
       setNativeGameState(false, 'gameplay')
@@ -2711,6 +2712,7 @@ export class Shell implements System {
       if (rejoined && !covered && this.leftWorld) this.sessionNet?.()?.leaveWorld()
       if (covered && this.ground) this.ground.staged = false
       this.game.stopTapPipelines?.()
+      this.game.arrivalView = undefined
       this.game.holdDraws = false
       if (!landed) { this.onCancelWorldArrival?.(); camera?.clearCinematicPose() }
       this.overlay.style.removeProperty('transition'); this.overlay.style.removeProperty('opacity'); root.classList.remove('is-descending')
@@ -2853,7 +2855,8 @@ export class Shell implements System {
    * raised by its height ratio, looking level along the vehicle's heading). It falls fast at
    * first, carrying on the dive's speed, and slows into place.
    */
-  private descentPose(start?: SpawnPoint): (t: number) => void {
+  private descentPose(preparing = false, start?: SpawnPoint): (t: number) => void {
+    if (preparing) this.game.arrivalView = undefined
     const ground = this.ground, camera = this.cinematic
     const live = start ? { x: start.position.x, z: start.position.z, heading: start.heading, altitude: 0 } : this.arrivalVehicle?.()
     const self = live ?? this.self
@@ -2863,9 +2866,13 @@ export class Shell implements System {
     const under = !!lens && ground?.liquidKindAt?.(lens.x, lens.z) !== 'lava' && (lens.under || lens.y < (ground?.liquidHeightAt?.(lens.x, lens.z) ?? -Infinity))
     this.descentStill = under
     // The path itself is src/core/arrival.ts, built from where the vehicle is now.
+    const fov = camera.linkFov ?? camFov.value
     const path = arrivalPath({ x: self.x, z: self.z, heading: self.heading, floor: ground?.heightAt(self.x, self.z) ?? 0, altitude: live?.altitude ?? this.telemetry.altitude,
-      arm: camOffset.value + camDistance.value, heightRatio: camHeight.value, fov: camera.linkFov ?? camFov.value,
+      arm: camOffset.value + camDistance.value, heightRatio: camHeight.value, fov,
       ...(lens ? { lens: { ...lens, x: nearestImage(lens.x, self.x, size), z: nearestImage(lens.z, self.z, size), under } } : {}) })
+    if (preparing) {
+      this.game.arrivalView = { top: path.top, end: path.end, narrowFov: under ? fov : Math.min(ARRIVAL_START_FOV, fov) }
+    }
     this.descentTop = path.top
     const position = new Vector3(), look = new Vector3()
     return t => {

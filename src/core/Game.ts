@@ -1867,6 +1867,10 @@ export class Game {
 
   private drawsHeld = false
   private drawHoldGeneration = 0
+
+  /** Flight in preparation. The camera itself may still carry the lobby lens. */
+  arrivalView?: { top: THREE.Vector3; end: THREE.Vector3; narrowFov: number }
+
   /** The galaxy owns presentation until handoff. Only its explicit, covered precompile may draw. */
   get holdDraws(): boolean { return this.drawsHeld }
   set holdDraws(held: boolean) {

@@ -1,3 +1,4 @@
+import { buildResident, nearArrival } from '../residentBuild'
 import * as T from 'three/webgpu'
 import { attribute, cameraPosition, fract, normalView, positionViewDirection, positionWorld, smoothstep, uniform, uv, vec2, vec3 } from 'three/tsl'
 import { faunaDetail, faunaRange } from '../../../../shared/faunaParams'
@@ -7,7 +8,7 @@ import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { LateJob, type SliceStep } from '../../../core/sliced'
 import { markStaticCurveTree } from '../../curve'
-import { worldPeople, type WorldPerson } from '../../people'
+import type { WorldPerson } from '../../people'
 import { nightVisNode } from '../../terrain/bioGlow'
 import { skyAccessLight } from '../../terrain/caves/skyAccessNodes'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
@@ -114,16 +115,7 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
   }
   const away = (eye:{x:number; z:number}) => wrapDistance(bank.x,bank.z,eye.x,eye.z,data.size)-BANK_REACH
   const drawReach = () => 160*faunaRange.value
-  const nearBank = (margin = 0) => {
-    const reach = drawReach() + margin
-    if (away(camera.position) < reach) return true
-    const driver = worldPeople()[0]
-    if (driver && away(driver) < reach) return true
-    for (const { p } of game.pendingResumes?.() ?? []) {
-      if (wrapDistance(bank.x,bank.z,p[0],p[2],data.size)-BANK_REACH < reach) return true
-    }
-    return false
-  }
+  const nearBank = () => nearArrival(game, away, drawReach())
   const far = new FarGroup('Fire glass birds',warm,away,eye => away(eye) < drawReach(),'there')
   const bodies = new LateJob(build())
   const cover = {
@@ -225,10 +217,7 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
       game.quality.preparePostChange('Preparing glass wings',applied)
     }
     if (!bodies.done && game.worldInView) {
-      if (nearBank(60)) bodies.now()
-      else if (game.landingSettled !== false) {
-        void bodies.queued(2, () => game.worldInView && game.landingSettled !== false)
-      }
+      buildResident(bodies, game, away, camera.position, drawReach())
     }
     if (!bodies.done) return
     if (!guards || !coats.drawn || !open) return hide()
