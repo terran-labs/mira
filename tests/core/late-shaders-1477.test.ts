@@ -63,6 +63,27 @@ function entry() {
   return { game, batch, built, ground, hidden, shown, settle, run: (turn: () => Promise<void>, far?: Mesh[]) => game.askLateShaders(batch, turn, far) as Promise<void> }
 }
 
+it('leaves the lanes free for approaching wildlife when discovery runs out of covered draws', async () => {
+  const e = entry(), optional = vi.fn(() => true)
+  void e.game.lateList.add('gear', { material: 'gear scorch', pipeline: {}, ask: optional })
+  let visible = false
+  const resident = e.hidden[3]
+  e.game.reaches.set(resident, residentReach(() => 30, () => visible))
+  let turns = 0
+  await e.run(async () => {
+    if (++turns === 1) {
+      e.built.get(e.ground)!()
+      await e.settle()
+    }
+  })
+  expect(optional).not.toHaveBeenCalled()
+  visible = true
+  e.game.lateList.play()
+  e.game.nextDistantMesh(0)
+  expect(e.game.nextDistantMesh(16)).toBe(resident)
+  e.game.lateList.clear()
+})
+
 it('keeps the rest of a nearby family first when covered discovery ran out of time', () => {
   const e = entry()
   let distance = 55
