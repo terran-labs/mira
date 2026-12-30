@@ -70,6 +70,7 @@ describe('Tropic fauna.update CPU optimizations (#954)', () => {
     let clock = NOW
     setDayClock(() => clock)
     const { data, sampler, ground, clear, camera, systems, game } = makeStage()
+    ;(game as { worldInView: boolean }).worldInView = false
     let drawnCalls = 0
     let offset = 0.015
     const drawnGround = {
@@ -85,6 +86,7 @@ describe('Tropic fauna.update CPU optimizations (#954)', () => {
       tropicFloraAt(data, seaLevel())
       for (const s of systems) await s.warmCpuDuringBatch?.(async () => {})
       await birds.prepare()
+      ;(game as { worldInView: boolean }).worldInView = true
       const shore = birds.plan()!
       expect(shore).toBeDefined()
       const { park } = shore
