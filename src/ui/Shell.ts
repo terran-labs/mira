@@ -495,14 +495,8 @@ export class Shell implements System {
   private telemetry: { speed: number; altitude: number; thrust?: number; thrustHeld?: boolean; seaAltitude: number } = { speed: 0, altitude: 0, seaAltitude: 0 }
   /** Owns the lobby renderer, including recovery when graphics are unavailable. */
   private galaxy?: Galaxy
-  /**
-   * Arrived by a private or unroomed invite link that names a world: that world is the one to enter.
-   * Created or exact public rooms (`public-<biome>#...`) are public sessions, never private invites (#1668).
-   */
-  private invited = (() => {
-    const query = new URLSearchParams(location.search)
-    return query.has('world') && exactPublicBase(roomFromQuery(query)) === null
-  })()
+  /** Arrived by an invite link that names a world: that world is the one to enter. */
+  private invited = new URLSearchParams(location.search).has('world')
   private started = false
   private menuVisible = true
   private lobbyAddress?: LobbyAddress
@@ -1384,10 +1378,8 @@ export class Shell implements System {
     // Saved as it is typed, so a reload before Play keeps it (an empty field saves nothing).
     this.nameInput.addEventListener('input', () => { this.nameSource = 'typed'; savePlayerName(this.nameInput.value, 'typed') }, { signal })
     // The public room is an empty field (placeholder "Public room"), never its internal name.
-    // Landing in the lobby with a stale created/exact public room URL clears the room field too (#1668);
-    // straight-in resume/recovery keeps it so EntryWorld rejoins that exact room.
     const entryRoom = roomFromQuery(new URL(location.href).searchParams)
-    this.roomInput.value = isDefaultRoom(entryRoom) || (!this.straightIn && exactPublicBase(entryRoom) !== null) ? '' : entryRoom
+    this.roomInput.value = isDefaultRoom(entryRoom) ? '' : entryRoom
     this.roomInput.addEventListener('input', () => this.updateRoomLabels(), { signal }); this.updateRoomLabels()
     this.roomInput.addEventListener('change', () => this.onRoomNamed?.(this.room), { signal })
     for (const button of this.element.querySelectorAll<HTMLButtonElement>('[data-goto]')) button.addEventListener('click', () => this.showPanel(button.dataset.goto!), { signal })
@@ -4114,7 +4106,7 @@ export class Shell implements System {
     const entry = (this.lobbyAddress ?? new LobbyAddress(location, history)).vehicleReloadURL(room, currentPlanet().id)
     if (!this.playing) {
       entry.searchParams.delete('autoplay')
-      if (this.isPublicSession) {
+      if (this.isPublicSession && (this.started || !this.invited)) {
         for (const key of ['room', 'world', 'planet', 'seed']) entry.searchParams.delete(key)
       }
     }
@@ -4375,7 +4367,7 @@ export class Shell implements System {
   }
 
   private publicDirectoryVisible(): boolean {
-    return this.destinationBannerVisible() && this.isPublicSession && (this.started || !this.invited)
+    return this.destinationBannerVisible() && this.isPublicSession && (this.started || !this.invited && isDefaultRoom(this.room))
   }
 
   private inspectSpotlightRoom(result: PublicSearchResult, world: GalaxyWorld, address: string): void {
@@ -4586,11 +4578,6 @@ export class Shell implements System {
     const galaxy = this.galaxy
     const holdReveal = tapped && galaxy ? (release: () => void) => galaxy.holdFirstReveal(release) : undefined
     if (recipe && world.id === recipe && this.biomeBanner && this.publicDirectoryVisible()) {
-      if (!this.started && exactPublicBase(this.room) !== null) {
-        this.roomInput.value = ''
-        this.updateRoomLabels()
-        this.lobbyAddress?.showLobby()
-      }
       if (this.selectedBiome?.recipe !== recipe) {
         this.biomeEntryPending?.abort()
         this.biomeEntryPending = undefined
@@ -5972,7 +5959,7 @@ export class Shell implements System {
     return this.galaxy?.solarHour(galaxyId) ?? utcSolarHour(galaxyId, dayNow())
   }
   private galaxyCaptionText(world: GalaxyWorld): { name: string; biome: string } {
-    if (!this.twins && this.isPublicSession && (this.started || !this.invited)
+    if (!this.twins && this.isPublicSession && (this.started || (!this.invited && isDefaultRoom(this.room)))
         && world.recipe === world.id && !world.forming) {
       return { name: planetById(world.recipe)?.label ?? world.label, biome: '' }
     }
