@@ -2171,6 +2171,22 @@ export class Volcanics implements System {
     this.syncDrawnSea(seaLevel())
   }
 
+  private dsValid = false
+  private dsHasClip = false
+  private dsSeaIsLava = false
+  private dsLevel = Number.NaN
+  private dsFrozen = false
+  private dsUnderwater = false
+  private dsClipLevel = -1
+  private dsCamX = Number.NaN
+  private dsCamY = Number.NaN
+  private dsCamZ = Number.NaN
+  private dsNearReach = Number.NaN
+  private dsNearBand = false
+  private dsReach = Number.NaN
+  private dsData: TerrainData | null = null
+  private dsLeadWater = false
+
   private syncDrawnSea(level: number): void {
     const cam = this.camera?.position
     const opts = this.drawnSeaOpts
@@ -2183,22 +2199,34 @@ export class Volcanics implements System {
       const frozen = !this.seaIsLava && seaFrozen()
       const field = liquidWaves(this.seaIsLava ? LAVA_BODY : frozen ? LEAD_BODY : SEA_BODY)
       let nearBand = false
+      let reach = 0
       // A frozen sea has water at the lens only in an open lead (#892), and it is calm there.
       const water = !frozen || (this.leadClip !== null && seaLeadEdgeAt(cam.x, cam.z) < 0)
-      if (waterUnderwater.value && water) {
-        let reach = this.seaIsLava ? 0 : VISUAL_DETAIL_MAX + surfMaxAmplitude(frozen, false)
+      const uw = waterUnderwater.value
+      if (uw && water) {
+        reach = this.seaIsLava ? 0 : VISUAL_DETAIL_MAX + surfMaxAmplitude(frozen, false)
         for (let i = 0; i < field.components.length; i++) reach += Math.abs(field.components[i].amplitude)
         nearBand = Math.abs(cam.y - level) < LENS_BAND + reach
       }
+      const nearReach = ((this.camera as THREE.PerspectiveCamera)?.near ?? 0.5) * 2.5
+      const data = this.sampler.data
+      if (
+        this.dsValid && this.dsHasClip && this.dsSeaIsLava === this.seaIsLava
+        && this.dsLevel === level && this.dsFrozen === frozen && this.dsUnderwater === uw
+        && this.dsClipLevel === this.clipLevel && this.dsNearReach === nearReach
+        && this.dsNearBand === nearBand && this.dsReach === reach
+        && this.dsData === data && this.dsLeadWater === water
+        && this.dsCamX === cam.x && this.dsCamZ === cam.z && (!nearBand || this.dsCamY === cam.y)
+      ) return
       opts.level = level
       opts.components = field.components
       opts.cell = clipmapLayoutFor(this.clipLevel).base
       opts.liquid = this.seaIsLava ? 'lava' : 'water'
       opts.camX = cam.x
       opts.camZ = cam.z
-      opts.nearReach = ((this.camera as THREE.PerspectiveCamera)?.near ?? 0.5) * 2.5
+      opts.nearReach = nearReach
       if (nearBand) {
-        const depth = level - this.sampler.heightAt(wrapCoord(cam.x, this.sampler.data.size), wrapCoord(cam.z, this.sampler.data.size))
+        const depth = level - this.sampler.heightAt(wrapCoord(cam.x, data.size), wrapCoord(cam.z, data.size))
         opts.shoal = shoal(depth, field)
         opts.lensDepth = depth
         opts.near = depth > 0
@@ -2209,7 +2237,23 @@ export class Volcanics implements System {
         opts.near = false
       }
       updateDrawnSea(opts)
+      this.dsValid = true
+      this.dsHasClip = true
+      this.dsSeaIsLava = this.seaIsLava
+      this.dsLevel = level
+      this.dsFrozen = frozen
+      this.dsUnderwater = uw
+      this.dsClipLevel = this.clipLevel
+      this.dsCamX = cam.x
+      this.dsCamY = cam.y
+      this.dsCamZ = cam.z
+      this.dsNearReach = nearReach
+      this.dsNearBand = nearBand
+      this.dsReach = reach
+      this.dsData = data
+      this.dsLeadWater = water
     } else {
+      if (this.dsValid && !this.dsHasClip && this.dsLevel === level) return
       opts.level = level
       opts.components = EMPTY_COMPONENTS
       opts.shoal = 0
@@ -2218,6 +2262,9 @@ export class Volcanics implements System {
       opts.liquid = 'water'
       opts.near = false
       updateDrawnSea(opts)
+      this.dsValid = true
+      this.dsHasClip = false
+      this.dsLevel = level
     }
   }
 
@@ -2430,6 +2477,7 @@ export class Volcanics implements System {
     this.placedCamX = NaN
     this.placedCamZ = NaN
     this.placedSeaLevel = NaN
+    this.dsValid = false
     this.named.clear()
     if (!keep) {
       this.clip?.dispose()

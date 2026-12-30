@@ -71,36 +71,79 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     }
   }
   reserveMeshes()
+  const ringCache: { step: number; x: number; z: number; first: number; length: number; maxMorph: number; cutCells: Uint8Array | null; data: TerrainData; order: number }[] = []
+  let lodValid = false
+  let lastCx = Number.NaN, lastCy = Number.NaN, lastCz = Number.NaN, lastGroundH = Number.NaN
+  let lastInvR = Number.NaN, lastSea = Number.NaN, lastAdaptive = false
+  let lastTarget = Number.NaN, lastCap = Number.NaN, lastBias = Number.NaN
+  let lastCutR = Number.NaN, lastCutStart = Number.NaN, lastCutEnd = Number.NaN
+  let lastFarMode = false, lastWantCavity = false, lastMicroGain = Number.NaN
+  let lastLimbStr = Number.NaN, lastLimbStart = Number.NaN, lastCutCells: Uint8Array | null = null
+  let lastData: TerrainData | null = null, lastRtinFinest = Number.NaN
   const place = (step: number, x: number, z: number, first: number, length: number) => {
     const idx = drawnCount++
     const mesh = rings[idx]
+    const order = idx < 30 ? idx : 30
+    const maxMorph = field.maxMorphStep.value
+    const cutCells = field.cutCells
+    const rc = ringCache[idx]
+    if (
+      mesh.visible && rc
+      && rc.step === step && rc.x === x && rc.z === z && rc.first === first && rc.length === length
+      && rc.maxMorph === maxMorph && rc.cutCells === cutCells && rc.data === data && rc.order === order
+    ) return
     mesh.visible = true
     // Order clipmap rings strictly innermost-first (0, 1, 2, ..., well below AlienSkyMesh at 1000)
     // so near terrain and vehicles Early-Z reject distant rings regardless of snap-center depth.
-    mesh.renderOrder = idx < 30 ? idx : 30
-    const span = step <= field.maxMorphStep.value ? 2 * step : step
-    cuts[idx].place(mesh.geometry, lattice, data, field.cutCells, x, z, step, span, first, length)
+    mesh.renderOrder = order
+    const span = step <= maxMorph ? 2 * step : step
+    cuts[idx].place(mesh.geometry, lattice, data, cutCells, x, z, step, span, first, length)
     if (mesh.scale.x !== step) mesh.scale.set(step, 1, step)
     if (mesh.position.x !== x || mesh.position.z !== z) mesh.position.set(x, 0, z)
+    if (rc) {
+      rc.step = step; rc.x = x; rc.z = z; rc.first = first; rc.length = length
+      rc.maxMorph = maxMorph; rc.cutCells = cutCells; rc.data = data; rc.order = order
+    } else {
+      ringCache[idx] = { step, x, z, first, length, maxMorph, cutCells, data, order }
+    }
   }
   let lastCell = -1, lastSpacing = -1, finest = data.cell
   const limb: LimbEase = { gain: 0, from: 0, to: 0 }
   const updateLod = (camera: T.Vector3, groundHeight = 0) => {
-    const cx = camera.x, cz = camera.z
-    if (!Number.isFinite(cx) || !Number.isFinite(camera.y) || !Number.isFinite(cz)) return
-    field.eye.value.set(cx, cz)
+    const cx = camera.x, cy = camera.y, cz = camera.z
+    if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(cz)) return
     const spacing = clipmapSpacing.value
-    if (data.cell !== lastCell || spacing !== lastSpacing) {
-      lastCell = data.cell
-      lastSpacing = spacing
-      finest = spacingFor(spacing)
-    }
     const adaptive = adaptiveTerrainDetail.value
     const target = adaptive ? terrainLodRadius.value : RING_RADIUS
     const cap = adaptive ? terrainLodMaxStep.value : 0
     const bias = adaptive ? terrainLodBias.value : 1
     if (!adaptive || !drawnCount) cutover.settle(target, bias)
     else cutover.approach(target, bias, clock)
+    const farMode = rtinOn.value > 0.5 && rtinDrawn.ready
+    const invR = curveFactor()
+    const sea = seaLevel()
+    const wantCavity = terrainCavityAO.value > 0.5
+    const limbStr = Number(terrainLimbEase.value)
+    const limbStart = Number(terrainLimbEaseStart.value)
+    if (data.cell !== lastCell || spacing !== lastSpacing) {
+      lastCell = data.cell
+      lastSpacing = spacing
+      finest = spacingFor(spacing)
+      lodValid = false
+    }
+    const microGain = finest <= 1 ? microDisplacement.value * microDisplacementScale.value : 0
+    const rtinFinest = farMode ? rtinDrawn.finest : 0
+    if (
+      lodValid
+      && cx === lastCx && cy === lastCy && cz === lastCz && groundHeight === lastGroundH
+      && invR === lastInvR && sea === lastSea && adaptive === lastAdaptive
+      && target === lastTarget && cap === lastCap && bias === lastBias
+      && cutover.radius === lastCutR && cutover.start === lastCutStart && cutover.end === lastCutEnd
+      && farMode === lastFarMode && wantCavity === lastWantCavity && !field.cavityPending
+      && microGain === lastMicroGain && limbStr === lastLimbStr && limbStart === lastLimbStart
+      && field.cutCells === lastCutCells && data === lastData && rtinFinest === lastRtinFinest
+    ) return
+    field.eye.value.set(cx, cz)
     radius = cutover.radius
     field.morphBand.value.set(cutover.start, cutover.end)
     field.maxMorphStep.value = cap ? cap / 2 : 1e10
@@ -109,24 +152,21 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     // apron. Error-bounded chunks draw everything beyond.
     // Only once the chunks are built (the terrain worker may still be on them): until then the
     // rings reach the horizon as before.
-    const farMode = rtinOn.value > 0.5 && rtinDrawn.ready
     if (farMode) field.maxMorphStep.value = data.cell / 2
     field.smooth.value = finest < data.cell ? 1 : 0
     field.finest.value = finest
-    field.setMicroGain(finest <= 1 ? microDisplacement.value * microDisplacementScale.value : 0)
+    field.setMicroGain(microGain)
     // The planet's outline from above (#607, #762): 0 below the derived floor and while driving
     // or skimming within LIMB_EASE_AGL_START m of local terrain, so mountain roads & elevated lakes
     // never squash distant peaks. Broad footprint + exponential filter prevents cliff-edge snaps.
-    const invR = curveFactor()
     limbEase({
-      radius: invR > 0 ? 1 / invR : Infinity, height: camera.y, halfTile: data.size * 0.5,
-      relief: field.relief, strength: Number(terrainLimbEase.value), startDegrees: Number(terrainLimbEaseStart.value),
+      radius: invR > 0 ? 1 / invR : Infinity, height: cy, halfTile: data.size * 0.5,
+      relief: field.relief, strength: limbStr, startDegrees: limbStart,
       groundHeight,
     }, limb)
     // curve.ts draws everything standing on the land with it, and this clipmap's normals follow.
     setLimbEase(limb.gain, limb.from, limb.to)
-    field.sea.value = seaLevel()
-    const wantCavity = terrainCavityAO.value > 0.5
+    field.sea.value = sea
     if (!wantCavity || !field.cavityPending) field.setCavity(wantCavity)
     group.userData.radius = radius
     group.userData.maxStep = cap
@@ -174,7 +214,7 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     field.farReach.value = farMode ? nearReach : 0
     if (farMode) {
       field.farBox.value.set(boxMinX, boxMinZ, boxMaxX, boxMaxZ)
-      field.farCollar.value = Math.max(0.6, rtinDrawn.finest + 0.35)
+      field.farCollar.value = Math.max(0.6, rtinFinest + 0.35)
     } else {
       field.farBox.value.set(0, 0, 0, 0)
     }
@@ -182,11 +222,21 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
       rings[i].visible = false
       rings[i].geometry.setDrawRange(0, 3)
     }
+    lodValid = true
+    lastCx = cx; lastCy = cy; lastCz = cz; lastGroundH = groundHeight
+    lastInvR = invR; lastSea = sea; lastAdaptive = adaptive
+    lastTarget = target; lastCap = cap; lastBias = bias
+    lastCutR = cutover.radius; lastCutStart = cutover.start; lastCutEnd = cutover.end
+    lastFarMode = farMode; lastWantCavity = wantCavity; lastMicroGain = microGain
+    lastLimbStr = limbStr; lastLimbStart = limbStart; lastCutCells = field.cutCells
+    lastData = data; lastRtinFinest = rtinFinest
   }
   updateLod(new T.Vector3())
   function* updateSteps(next: TerrainData) {
     field.update(next)
     data = sampler.data = next
+    lodValid = false
+    ringCache.length = 0
     reserveMeshes()
     yield
   }

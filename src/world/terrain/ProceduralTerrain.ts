@@ -1106,6 +1106,15 @@ export class ProceduralTerrain implements Terrain {
       },
     }, 'Terrain and collider')
     const clearance = { initialized: false, groundY: 0, lastX: 0, lastZ: 0, lastMs: 0 }
+    let ceilingX = Number.NaN, ceilingZ = Number.NaN, ceilingVer = -1, ceilingVal = 0
+    let lastLeadPlan: LeadPlan | null = null, lastLeadSize = -1, lastLeadEmptySynced = false
+    let lastFollowSea = Number.NaN, lastFollowSeaVer = -1, lastFollowSeaClip: typeof this.clip = undefined
+    let lastFollowSunX = Number.NaN, lastFollowSunY = Number.NaN, lastFollowSunZ = Number.NaN
+    let lastFollowSunVer = -1, lastFollowSunClip: typeof this.clip = undefined
+    let lastFollowSpaceBases: typeof this.spaceBases = undefined, lastFollowGlacialFlora: typeof this.glacialFlora = undefined
+    let lastCaveSunR = Number.NaN, lastCaveSunG = Number.NaN, lastCaveSunB = Number.NaN
+    let lastCaveLook = -1, lastCaveRock: typeof this.caveRock = undefined
+    let lastSkyHemiR = Number.NaN, lastSkyHemiG = Number.NaN, lastSkyHemiB = Number.NaN
     const sampleHeight = (x: number, z: number) => this.sampler.heightAt(x, z)
     // Glacial holds snow across opal ice too (#1441). Feet and wheels must
     // agree here or a walker leaves no prints across the camp clearing.
@@ -1123,21 +1132,46 @@ export class ProceduralTerrain implements Terrain {
         // Filter once for both terrain renderers, before any horizon culling.
         // A cliff below the camera must not change the radius in one frame.
         const eye = game.camera.position
-        const ceiling = localTerrainCeiling(sampleHeight, eye.x, eye.z)
-        const groundHeight = updateGroundClearance(clearance, eye.x, eye.z, ceiling, performance.now())
+        const ver = this.version
+        const cdx = eye.x - ceilingX, cdz = eye.z - ceilingZ
+        // localTerrainCeiling samples a 120 m radius 9-point ring for the slow 0.25-1.5 s limb-ease
+        // filter; refresh only on world/reshape version changes or >= 2 m horizontal travel.
+        if (ver !== ceilingVer || !(cdx * cdx + cdz * cdz < 4)) {
+          ceilingVal = localTerrainCeiling(sampleHeight, eye.x, eye.z)
+          ceilingX = eye.x
+          ceilingZ = eye.z
+          ceilingVer = ver
+        }
+        const groundHeight = updateGroundClearance(clearance, eye.x, eye.z, ceilingVal, performance.now())
         updateCurve(eye, this.size, groundHeight)
         // The open leads nearest the camera, for the ice's look (#892).
-        { const plan = this.leads.plan; updateSeaLeadSlots(plan.caps, plan.shapes, plan.shelf, this.data.size, game.camera.position.x, game.camera.position.z, this.iceFrozen ? seaLevel() : NO_SEA_LEVEL, plan) }
+        // Skip per-frame empty-plan work on non-frozen worlds once empty state is synced.
+        {
+          const plan = this.leads.plan
+          const emptyNonFrozen = !this.iceFrozen && plan.shapes.length <= 1
+          if (!emptyNonFrozen || !lastLeadEmptySynced || plan !== lastLeadPlan || this.data.size !== lastLeadSize) {
+            updateSeaLeadSlots(plan.caps, plan.shapes, plan.shelf, this.data.size, eye.x, eye.z, this.iceFrozen ? seaLevel() : NO_SEA_LEVEL, plan)
+            lastLeadPlan = plan
+            lastLeadSize = this.data.size
+            lastLeadEmptySynced = emptyNonFrozen
+          }
+        }
         // The caverns nearest the camera, for the shaders' sky access (#715).
-        followSkyAccess(game.camera.position.x, game.camera.position.z)
+        followSkyAccess(eye.x, eye.z)
         // After the curve: level of detail also hides chunks that are over the horizon.
         this.meshes.updateLod(eye, groundHeight)
-        this.look.updateRoadCamera(game.camera.position.x, game.camera.position.z)
+        this.look.updateRoadCamera(eye.x, eye.z)
         // Lava banks (issue 401) go into the ground's shader once, on a world that has them.
         if (this.volcanics?.banksWanted) { this.look.setLavaBanks(); this.clip?.look.setLavaBanks() }
-        this.look.setSea(seaLevel())
-        // Both materials use the same rolling road texture.
-        this.clip?.look.setSea(seaLevel())
+        const seaNow = seaLevel()
+        if (seaNow !== lastFollowSea || ver !== lastFollowSeaVer || this.clip !== lastFollowSeaClip) {
+          lastFollowSea = seaNow
+          lastFollowSeaVer = ver
+          lastFollowSeaClip = this.clip
+          this.look.setSea(seaNow)
+          // Both materials use the same rolling road texture.
+          this.clip?.look.setSea(seaNow)
+        }
         this.maybeResyncSurfBreaks()
         if (!this.skyMesh || this.skyMesh.parent !== game.scene) {
           this.skyMesh = null
@@ -1153,38 +1187,61 @@ export class ProceduralTerrain implements Terrain {
         }
         const sun = this.skyMesh?.sunDirection.value ?? this.sunLight?.position
         if (sun) {
-          this.sunDirScratch.copy(sun)
-          if (this.sunDirScratch.lengthSq() > 1e-6) this.sunDirScratch.normalize()
-          else this.sunDirScratch.set(0, 1, 0)
-          const daylight = Math.max(0, Math.min(1, this.sunDirScratch.y * 5))
-          this.look.setSun(this.sunDirScratch, daylight)
-          this.clip?.look.setSun(this.sunDirScratch, daylight)
-          this.spaceBases?.setDaylight(daylight)
-          this.glacialFlora?.setDaylight(daylight)
+          const sx = sun.x, sy = sun.y, sz = sun.z
+          const sunChanged = sx !== lastFollowSunX || sy !== lastFollowSunY || sz !== lastFollowSunZ
+            || ver !== lastFollowSunVer || this.clip !== lastFollowSunClip
+            || this.spaceBases !== lastFollowSpaceBases || this.glacialFlora !== lastFollowGlacialFlora
+          if (sunChanged) {
+            lastFollowSunX = sx; lastFollowSunY = sy; lastFollowSunZ = sz
+            lastFollowSunVer = ver; lastFollowSunClip = this.clip
+            lastFollowSpaceBases = this.spaceBases; lastFollowGlacialFlora = this.glacialFlora
+            this.sunDirScratch.set(sx, sy, sz)
+            if (this.sunDirScratch.lengthSq() > 1e-6) this.sunDirScratch.normalize()
+            else this.sunDirScratch.set(0, 1, 0)
+            const daylight = Math.max(0, Math.min(1, this.sunDirScratch.y * 5))
+            this.look.setSun(this.sunDirScratch, daylight)
+            this.clip?.look.setSun(this.sunDirScratch, daylight)
+            this.spaceBases?.setDaylight(daylight)
+            this.glacialFlora?.setDaylight(daylight)
+          }
           // Sunlight on open ground drives the daylight bounce inside cavern mouths (#602).
           if (this.caveRock) {
-            const onGround = this.caveRock.sunOnGround.value
-            if (this.sunLight && this.sunDirScratch.y > 0) onGround.copy(this.sunLight.color).multiplyScalar(this.sunLight.intensity * this.sunDirScratch.y)
-            else onGround.setRGB(0, 0, 0)
-            if (caveBounce.value > 0) {
-              const g = groundColour(this.data.settings.look, 'dust')
-              this.caveRock.outsideGround.value.set(g[0], g[1], g[2])
+            const sr = this.sunLight && this.sunDirScratch.y > 0 ? this.sunLight.color.r * this.sunLight.intensity * this.sunDirScratch.y : 0
+            const sg = this.sunLight && this.sunDirScratch.y > 0 ? this.sunLight.color.g * this.sunLight.intensity * this.sunDirScratch.y : 0
+            const sb = this.sunLight && this.sunDirScratch.y > 0 ? this.sunLight.color.b * this.sunLight.intensity * this.sunDirScratch.y : 0
+            if (this.caveRock !== lastCaveRock || sr !== lastCaveSunR || sg !== lastCaveSunG || sb !== lastCaveSunB) {
+              lastCaveSunR = sr; lastCaveSunG = sg; lastCaveSunB = sb
+              this.caveRock.sunOnGround.value.setRGB(sr, sg, sb)
+            }
+            const bounceOn = caveBounce.value > 0
+            if (bounceOn) {
+              const lookNow = this.data.settings.look
+              if (this.caveRock !== lastCaveRock || lookNow !== lastCaveLook) {
+                lastCaveLook = lookNow
+                const g = groundColour(lookNow, 'dust')
+                this.caveRock.outsideGround.value.set(g[0], g[1], g[2])
+              }
               this.caverns?.setSun(this.sunDirScratch)
             }
-          }
-          // The sky light the cave fill reads (#602), and the mouth's horizon colour for the cave's
-          // sky ambient (#644); nothing while both are off.
-          if (this.caveRock && (caveBounce.value > 0 || caveMouthSky.value > 0)) {
-            if (!this.skyHemi || this.skyHemi.parent !== game.scene) {
-              this.skyHemi = null
-              for (const o of game.scene.children) if (o instanceof THREE.HemisphereLight) { this.skyHemi = o; break }
+            // The sky light the cave fill reads (#602), and the mouth's horizon colour for the cave's
+            // sky ambient (#644); nothing while both are off.
+            const mouthOn = caveMouthSky.value > 0
+            if (bounceOn || mouthOn) {
+              if (!this.skyHemi || this.skyHemi.parent !== game.scene) {
+                this.skyHemi = null
+                for (const o of game.scene.children) if (o instanceof THREE.HemisphereLight) { this.skyHemi = o; break }
+              }
+              const sky = this.skyHemi
+              const hr = sky ? sky.color.r * sky.intensity : 0
+              const hg = sky ? sky.color.g * sky.intensity : 0
+              const hb = sky ? sky.color.b * sky.intensity : 0
+              if (this.caveRock !== lastCaveRock || hr !== lastSkyHemiR || hg !== lastSkyHemiG || hb !== lastSkyHemiB) {
+                lastSkyHemiR = hr; lastSkyHemiG = hg; lastSkyHemiB = hb
+                this.caveRock.skyLight.value.set(hr, hg, hb)
+              }
+              if (mouthOn) this.caverns?.setMouthSky()
             }
-            const sky = this.skyHemi
-            if (sky) this.caveRock.skyLight.value.set(sky.color.r * sky.intensity, sky.color.g * sky.intensity, sky.color.b * sky.intensity)
-            else this.caveRock.skyLight.value.set(0, 0, 0)
-            if (caveMouthSky.value > 0) {
-              this.caverns?.setMouthSky()
-            }
+            lastCaveRock = this.caveRock
           }
         }
       }

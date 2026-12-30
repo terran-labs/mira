@@ -96,7 +96,16 @@ export function coverBlockEpoch(): number { return coverEpoch }
  * texture's bytes. Call while the world is being built; normal world switches reuse the existing
  * backing GPU texture in place without disposing it.
  */
+let skyAccessEpoch = 0
+let lastFollowEpoch = -1
+let lastFollowX = Number.NaN
+let lastFollowZ = Number.NaN
+let lastFollowNow = Number.NaN
+let lastFollowSettled = false
+
 export function beginSkyAccess(frames: readonly GridFrame[], size: number): number {
+  skyAccessEpoch++
+  lastFollowEpoch = -1
   worldSize = size
   placed = []
   live.count = 0
@@ -200,6 +209,8 @@ export function fillSkyAccess(index: number, grid: AccessGrid, now = performance
   atlasTex.needsUpdate = true
   if (!p.grid) p.readyAt = Number.isFinite(now) ? now : 0
   p.grid = grid
+  skyAccessEpoch++
+  lastFollowEpoch = -1
 }
 
 /** Pack every grid at once, already built (tests and tools). Returns the texture's bytes. */
@@ -225,33 +236,56 @@ export function nearestUnbuilt(camX: number, camZ: number, started: ReadonlySet<
 }
 
 const order: { p: Placed; d: number; ox: number; oz: number }[] = []
+const orderPool: { p: Placed; d: number; ox: number; oz: number }[] = []
+const byOrderDist = (a: { d: number }, b: { d: number }) => a.d - b.d
 /**
  * Choose the built caverns nearest the camera for the shaders, each at its image nearest the camera
  * on the wrapping world, with its fade-in weight. Once a frame after the camera has moved.
  */
 export function followSkyAccess(camX: number, camZ: number, now = performance.now()): void {
-  if (placed.length === 0 || !Number.isFinite(camX + camZ)) { live.count = 0; return }
+  if (placed.length === 0 || !Number.isFinite(camX + camZ)) { live.count = 0; lastFollowEpoch = -1; return }
+  const safeNow = Number.isFinite(now) ? now : 0
+  if (
+    skyAccessEpoch === lastFollowEpoch
+    && camX === lastFollowX && camZ === lastFollowZ
+    && lastFollowSettled && safeNow >= lastFollowNow
+  ) return
   order.length = 0
-  for (const p of placed) {
+  let count = 0
+  for (let i = 0; i < placed.length; i++) {
+    const p = placed[i]
     if (!p.grid) continue
     const g = p.frame
     const dx = worldSize > 0 ? wrapDelta(camX, g.centreX, worldSize) : g.centreX - camX
     const dz = worldSize > 0 ? wrapDelta(camZ, g.centreZ, worldSize) : g.centreZ - camZ
     // The image of the grid nearest the camera: shift its origin by the same wrap.
     const shiftX = camX + dx - g.centreX, shiftZ = camZ + dz - g.centreZ
-    order.push({ p, d: Math.hypot(dx, dz) - g.radius, ox: g.x + shiftX, oz: g.z + shiftZ })
+    let entry = orderPool[count]
+    if (!entry) { entry = { p, d: 0, ox: 0, oz: 0 }; orderPool[count] = entry }
+    entry.p = p
+    entry.d = Math.sqrt(dx * dx + dz * dz) - g.radius
+    entry.ox = g.x + shiftX
+    entry.oz = g.z + shiftZ
+    order.push(entry)
+    count++
   }
-  order.sort((a, b) => a.d - b.d)
-  const safeNow = Number.isFinite(now) ? now : 0
-  const n = Math.min(ACCESS_SLOTS, order.length)
+  if (count > 1) order.sort(byOrderDist)
+  const n = Math.min(ACCESS_SLOTS, count)
+  let allSettled = true
   for (let i = 0; i < n; i++) {
     const { p, ox, oz } = order[i], g = p.frame
     const t = Number.isFinite(p.readyAt) ? Math.min(1, Math.max(0, (safeNow - p.readyAt) / ACCESS_FADE_MS)) : 0
+    if (t < 1) allSettled = false
     slotA[i].set(ox, oz, g.dirX, g.dirZ)
     slotB[i].set(g.s0, g.t0, g.baseY, t * t * (3 - 2 * t))
     slotC[i].set(p.u0, p.v0, g.ns, g.nt)
   }
   live.count = n
+  lastFollowEpoch = skyAccessEpoch
+  lastFollowX = camX
+  lastFollowZ = camZ
+  lastFollowNow = safeNow
+  lastFollowSettled = allSettled
 }
 
 /**

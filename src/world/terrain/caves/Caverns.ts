@@ -1130,6 +1130,7 @@ export class Caverns implements System {
     for (const entry of this.entries) this.removeEntry(entry)
     if (this.findWarm?.parent === this.group) this.group.remove(this.findWarm)
     this.entries.length = 0
+    this.mouthSkyEpoch = (this.mouthSkyEpoch | 0) + 1
     this.hasVolcanoChamber = false
     this.placedInvR = NaN
   }
@@ -1515,6 +1516,7 @@ export class Caverns implements System {
     }
     this.group.add(near.ground, near.rock)
     entry.near = near
+    this.mouthSkyEpoch = (this.mouthSkyEpoch | 0) + 1
     entry.portalApproach = false
     entry.lastUsedTick = ++this.nearTouchSeq
     // Lazily materialize procedural interior wonders sharing the precompiled cave-finds pipeline (#805).
@@ -1627,6 +1629,7 @@ export class Caverns implements System {
       this.ensureNear(entry, c.centreX, c.centreZ, false)
     }
     this.entries.push(entry)
+    this.mouthSkyEpoch = (this.mouthSkyEpoch | 0) + 1
     this.stats.count++
     return entry
   }
@@ -2656,14 +2659,45 @@ export class Caverns implements System {
     }
   }
 
+  private mouthSkyEpoch = 0
+  private lastMouthSkyEpoch = -1
+  private lastMouthSkyCount = -1
+  private lastMouthSkySunX = Number.NaN
+  private lastMouthSkySunZ = Number.NaN
+  private lastMouthSkyT0 = Number.NaN
+  private lastMouthSkyT1 = Number.NaN
+  private lastMouthSkyT2 = Number.NaN
+  private lastMouthSkyA0 = Number.NaN
+  private lastMouthSkyA1 = Number.NaN
+  private lastMouthSkyA2 = Number.NaN
+  private lastMouthSkyS0 = Number.NaN
+  private lastMouthSkyS1 = Number.NaN
+  private lastMouthSkyS2 = Number.NaN
+
   /**
    * The sky each cavern's mouth(s) look at (#644, #662): the horizon colour in the outward portal
    * direction(s) this frame, put on its meshes for rockMaterial.ts. Through-tunnels blend both
    * valley horizons so dual portals tint the rock smoothly from either end.
    */
   setMouthSky(): void {
-    if (!horizonSky.valid) return
-    for (const entry of this.entries) {
+    if (!horizonSky.valid || !this.entries?.length) return
+    const n = this.entries.length
+    const t = horizonSky.toward, a = horizonSky.away, s = horizonSky.side
+    if (
+      this.mouthSkyEpoch === this.lastMouthSkyEpoch && n === this.lastMouthSkyCount
+      && horizonSky.sunX === this.lastMouthSkySunX && horizonSky.sunZ === this.lastMouthSkySunZ
+      && t[0] === this.lastMouthSkyT0 && t[1] === this.lastMouthSkyT1 && t[2] === this.lastMouthSkyT2
+      && a[0] === this.lastMouthSkyA0 && a[1] === this.lastMouthSkyA1 && a[2] === this.lastMouthSkyA2
+      && s[0] === this.lastMouthSkyS0 && s[1] === this.lastMouthSkyS1 && s[2] === this.lastMouthSkyS2
+    ) return
+    this.lastMouthSkyEpoch = this.mouthSkyEpoch
+    this.lastMouthSkyCount = n
+    this.lastMouthSkySunX = horizonSky.sunX; this.lastMouthSkySunZ = horizonSky.sunZ
+    this.lastMouthSkyT0 = t[0]; this.lastMouthSkyT1 = t[1]; this.lastMouthSkyT2 = t[2]
+    this.lastMouthSkyA0 = a[0]; this.lastMouthSkyA1 = a[1]; this.lastMouthSkyA2 = a[2]
+    this.lastMouthSkyS0 = s[0]; this.lastMouthSkyS1 = s[1]; this.lastMouthSkyS2 = s[2]
+    for (let i = 0; i < n; i++) {
+      const entry = this.entries[i]
       const c = entry.placement
       let colour: [number, number, number]
       if (isSubmergedCavern(c)) {
