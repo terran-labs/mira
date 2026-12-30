@@ -1168,8 +1168,26 @@ export class Underwater {
   private hasInlandWater = false
   private maxInlandSurface = CAUSTIC_NO_LEVEL
   private inlandIceLine = Infinity
+  /** Flat wrapped AABBs [minX, maxX, minZ, maxZ, ...] of inland lakes, pools, rivers, and cave pools (#1646). */
+  private readonly inlandBoxes: number[] = []
+  private inlandWrapSize = 0
   private readonly sampleTerrainHeight = (x: number, z: number) => this.terrain.heightAt(x, z)
   private readonly sampleInlandWater = (x: number, z: number): number => {
+    const boxes = this.inlandBoxes
+    if (boxes.length > 0) {
+      const size = this.inlandWrapSize
+      let inside = false
+      for (let i = 0; i < boxes.length; i += 4) {
+        const minX = boxes[i], maxX = boxes[i + 1], minZ = boxes[i + 2], maxZ = boxes[i + 3]
+        const cx = (minX + maxX) * 0.5, cz = (minZ + maxZ) * 0.5
+        const wx = size > 0 ? nearestImage(cx, x, size) : cx
+        const wz = size > 0 ? nearestImage(cz, z, size) : cz
+        if (Math.abs(x - wx) <= (maxX - minX) * 0.5 && Math.abs(z - wz) <= (maxZ - minZ) * 0.5) {
+          inside = true; break
+        }
+      }
+      if (!inside) return CAUSTIC_NO_LEVEL
+    }
     if (this.terrain.liquidKindAt?.(x, z) !== 'water') return CAUSTIC_NO_LEVEL
     const ly = this.terrain.liquidLevelAt?.(x, z) ?? this.terrain.liquidHeightAt?.(x, z)
     if (ly === undefined || !Number.isFinite(ly) || !(ly > this.bedSeaLevel.value + 0.05)) return CAUSTIC_NO_LEVEL
@@ -1699,25 +1717,57 @@ export class Underwater {
     this.hasInlandWater = false
     this.maxInlandSurface = CAUSTIC_NO_LEVEL
     this.inlandIceLine = Infinity
+    this.inlandBoxes.length = 0
+    this.inlandWrapSize = (this.terrain as { wrapSize?: number }).wrapSize ?? data?.size ?? 0
     if (noWater || frozen || !data?.lava || data.settings.kind === KIND_VOLCANIC) return
     const iceLine = data.layout ? alpineIceLine(data) : Infinity
     this.inlandIceLine = iceLine
     let maxS = CAUSTIC_NO_LEVEL
+    const pushBox = (minX: number, maxX: number, minZ: number, maxZ: number) => {
+      this.inlandBoxes.push(minX, maxX, minZ, maxZ)
+    }
     const note = (s: number) => {
       if (Number.isFinite(s) && s > sea + 0.05 && s < iceLine && s > maxS) maxS = s
     }
     const lava = data.lava
-    if (lava.lake) note(lava.lake.surface)
-    for (let i = 0; i < lava.pools.length; i++) note(lava.pools[i].surface)
+    if (lava.lake && lava.lake.surface > sea + 0.05 && lava.lake.surface < iceLine) {
+      note(lava.lake.surface)
+      const r = lava.lake.radius + 4
+      pushBox(lava.lake.x - r, lava.lake.x + r, lava.lake.z - r, lava.lake.z + r)
+    }
+    for (let i = 0; i < lava.pools.length; i++) {
+      const pl = lava.pools[i]
+      if (!(pl.surface > sea + 0.05) || pl.surface >= iceLine) continue
+      note(pl.surface)
+      const r = pl.radius + 4
+      pushBox(pl.x - r, pl.x + r, pl.z - r, pl.z + r)
+    }
     for (let i = 0; i < lava.rivers.length; i++) {
       const r = lava.rivers[i]
-      if (r.source) note(r.source.surface)
-      for (let j = 0; j < r.points.length; j++) note(r.points[j].y)
+      let anyWet = false
+      if (r.source && r.source.surface > sea + 0.05 && r.source.surface < iceLine) {
+        note(r.source.surface)
+        const sr = r.source.radius + 4
+        pushBox(r.source.x - sr, r.source.x + sr, r.source.z - sr, r.source.z + sr)
+      }
+      for (let j = 0; j < r.points.length; j++) {
+        const y = r.points[j].y
+        if (y > sea + 0.05 && y < iceLine) { note(y); anyWet = true }
+      }
+      if (anyWet && r.bounds) {
+        const pad = r.width * 0.5 + 4
+        pushBox(r.bounds.minX - pad, r.bounds.maxX + pad, r.bounds.minZ - pad, r.bounds.maxZ + pad)
+      }
     }
     const caves = data.caves
     if (caves) {
       for (let i = 0; i < caves.length; i++) {
-        if (caves[i].poolRadius > 0) note(caves[i].surfaceY)
+        const c = caves[i]
+        if (c.poolRadius > 0 && c.surfaceY > sea + 0.05 && c.surfaceY < iceLine) {
+          note(c.surfaceY)
+          const r = c.poolRadius + 4
+          pushBox(c.poolX - r, c.poolX + r, c.poolZ - r, c.poolZ + r)
+        }
       }
     }
     if (maxS > CAUSTIC_NO_LEVEL * 0.5) {

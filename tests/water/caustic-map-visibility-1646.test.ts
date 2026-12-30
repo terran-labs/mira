@@ -302,14 +302,14 @@ describe('#1646 Underwater integration, 2 s hold, Build Mode edits, and zero rec
   it('enforces 2.0 s hysteresis hold, clears on jump/night/reset, pre-arms on fast turn, and keeps fogNode unchanged', () => {
     const { scene, sky, camera, renderer } = setupSceneAndRenderer()
     const groundAt = (_x: number, z: number) => (z >= 20 ? -8 : 12)
-    let regenListener: (() => void) | null = null
+    const hooks: { regen: (() => void) | null } = { regen: null }
     let version = 1
     let pondDug = false
     const terrain = {
       size: 2048,
       wrapSize: 2048,
       get version() { return version },
-      onRegenerate: (fn: () => void) => { regenListener = fn; return () => { regenListener = null } },
+      onRegenerate: (fn: () => void) => { hooks.regen = fn; return () => { hooks.regen = null } },
       heightAt: (x: number, z: number) => (pondDug && Math.hypot(x, z + 60) < 4 ? -3 : groundAt(x, z)),
       liquidKindAt: (x: number, z: number) => ((pondDug && Math.hypot(x, z + 60) < 4) || groundAt(x, z) < seaLevel() ? 'water' : null),
       liquidHeightAt: () => seaLevel(),
@@ -342,12 +342,12 @@ describe('#1646 Underwater integration, 2 s hold, Build Mode edits, and zero rec
       // 2b. Build Mode digs a pond ahead in previously cached dry terrain -> onRegenerate clears cache -> draws immediately.
       pondDug = true
       version++
-      regenListener?.()
+      hooks.regen?.()
       underwater.update(1 / 60)
       expect(underwater.causticMapActive).toBe(true)
       pondDug = false
       version++
-      regenListener?.()
+      hooks.regen?.()
 
       // 3. Hysteresis hold: after pond disappears without a jump, bedLit stays active for ~2.0 s, then turns off.
       for (let i = 0; i < 90; i++) underwater.update(1 / 60) // 1.5 s < 2.0 s
