@@ -42,6 +42,8 @@ import { heatOwner } from './lavaGlow'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { addWetSurface, wetDarkening } from './wetSurface'
 import { fadeGlowWithWater } from '../../world/water/glowSight'
+import { skyAccessHere } from '../../world/terrain/caves/skyAccessNodes'
+import { caveSunShare } from '../../world/terrain/caves/skyAccessParams'
 import { applyInlineRideFade } from '../effects/rideVisibility'
 import { lampsAsPainted } from '../effects/lampDarkGround'
 import { attachFollowingWaterHalf, inheritWaterHalf, weighWaterHalf } from '../../world/water/sideOfSurface'
@@ -312,8 +314,8 @@ export function addStatorGlow(material: T.MeshStandardNodeMaterial, tip: number)
 
 /** What a drawn mesh paints with: its own source materials (packed order) and its vehicle's accent. */
 interface Paint { sources: readonly Standard[]; accent: T.Color | null; look?: VehicleLook }
-/** One vehicle's live choices that its shared tier 3 materials read as each of its meshes draws. */
-interface VehicleLook { flakes: number }
+/** One vehicle's live choices, read as each mesh draws. */
+interface VehicleLook { flakes: number; skyVisibility: number }
 
 /** Set once tier 3 has been asked for in this session: from then on tier 2 is built as tier 3 (see the file note). */
 let flakeTierSeen = false
@@ -1220,6 +1222,34 @@ function canUseTyrePalette(sources: readonly Standard[], roles: readonly Surface
   return true
 }
 
+/** Scale only Three's environment contribution. A car under rock can share this material
+ * with one in daylight, so its sky share must follow the draw, not the pooled material. */
+export const showroomSkyVisibility = perObjectFloat(1, paint => paint.look?.skyVisibility)
+
+function shadeEnvironment(material: T.MeshStandardNodeMaterial, slotMetalMask?: N): void {
+  const baseSetupEnv = material.setupEnvironment.bind(material)
+  material.setupEnvironment = (builder: N) => {
+    const envLighting = baseSetupEnv(builder)
+    if (!envLighting) return null
+    const baseSetup = envLighting.setup.bind(envLighting)
+    envLighting.setup = (b: N) => {
+      // r188 shares irradiance with ambient lights. Keep their contribution separate.
+      const ambient = b.context.irradiance
+      const sky = vec3(0).toVar()
+      b.context.irradiance = sky
+      try { baseSetup(b) } finally { b.context.irradiance = ambient }
+      const envGain = slotMetalMask
+        ? float(1).add(slotMetalMask.mul(+(METALLIC_ENV_GAIN - 1).toFixed(4))).mul(showroomSkyVisibility)
+        : showroomSkyVisibility
+      b.context.radiance.mulAssign(envGain)
+      ambient.addAssign(sky.mul(envGain))
+      const cc = b.context.lightingModel?.clearcoatRadiance
+      if (cc) cc.mulAssign(envGain)
+    }
+    return envLighting
+  }
+}
+
 /**
  * Build the material a mesh uses at a tier above 0. `sources` are the materials the mesh was
  * authored with: one, or several packed into a single draw by `mergeStatic`, selected per
@@ -1568,6 +1598,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     roughness = roughnessAdd ? baseRoughness.add(roughnessAdd) : baseRoughness
   }
   }
+  shadeEnvironment(material, paletteMetalMask)
   // Multi-layer metallic (paint.metallicClearcoat): from the clear coat tier up, the masked paint
   // surfaces trade the etched lacquer's single response for a broad metallic base lobe under a
   // mirror-sharp coat, and deepen toward grazing angles. Any player colour: the flop squares it,
@@ -1579,27 +1610,6 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     // paletteMetalMask inside setupEnvironment so matte trim, dark alloy, and rubber stay at 1.0x (#549/#551/#678).
     if (!paletteMetalMask && sources.every((s, i) => isMetallicPaint(s, roles[i]))) {
       material.userData.hasMetallicPaint = true
-    } else if (paletteMetalMask) {
-      const slotMetalMask = paletteMetalMask
-      const baseSetupEnv = material.setupEnvironment.bind(material)
-      material.setupEnvironment = (builder: N) => {
-        const envLighting = baseSetupEnv(builder)
-        if (!envLighting) return null
-        const baseSetup = envLighting.setup.bind(envLighting)
-        envLighting.setup = (b: N) => {
-          // r188 shares irradiance with ambient lights. Scale only this environment's contribution.
-          const ambient = b.context.irradiance
-          const sky = vec3(0).toVar()
-          b.context.irradiance = sky
-          try { baseSetup(b) } finally { b.context.irradiance = ambient }
-          const envGain = float(1).add(slotMetalMask.mul(+(METALLIC_ENV_GAIN - 1).toFixed(4)))
-          b.context.radiance.mulAssign(envGain)
-          ambient.addAssign(sky.mul(envGain))
-          const cc = b.context.lightingModel?.clearcoatRadiance
-          if (cc) cc.mulAssign(envGain)
-        }
-        return envLighting
-      }
     }
     const m = metalMask.toVar()
     if (!paletteMetalMask) {
@@ -2094,6 +2104,7 @@ function buildGlass(source: Standard): T.Material {
   material.depthWrite = false
   // Glass mirrors the sky a little more strongly than paint (see `refresh`).
   material.userData.glass = true
+  shadeEnvironment(material)
   material.userData.cloudedTransparency = true
   material.userData.leanFog = 'fx'
   const facing = clamp(abs(dot(normalView, positionViewDirection)), 0, 1)
@@ -2282,7 +2293,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
   // Lava glow coats a vehicle that can be heated; a model with no vehicle (a viewer) is left plain.
   const owner = heatOwner(root)
   const heated = Boolean(owner)
-  const look: VehicleLook = { flakes: 1 }
+  const look: VehicleLook = { flakes: 1, skyVisibility: 1 }
   for (const e of entries) {
     const sources = mergedSurfaces.get(e.source) ?? [e.source]
     const paint = { sources, accent, look }
@@ -2329,8 +2340,8 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
   let current = -1, far = false, remote = false, distance = 0
   /** Whether a detail callback has given this model its distance yet, and whether it has a vehicle to give one. */
   let placed = false
-  let owned = false
-  for (let p: T.Object3D | null = root; p && !owned; p = p.parent) owned = typeof p.userData.registerVehicleDetail === 'function'
+  let vehicle: T.Object3D | null = root
+  while (vehicle && typeof vehicle.userData.registerVehicleDetail !== 'function') vehicle = vehicle.parent
   // Warming state (see the note beside WARM_FRAMES); declared here because `use` must know of the proxies.
   let warm: Warm | null = null, warmedTier = -1, warmedLevel = -1, lastWarmTier = -1, lastWarmLevel = -1, level = -1
   let warmQuality = effectiveQuality(), warmRevision = coveredRevision
@@ -2697,7 +2708,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
     // flakes off) when vehicleShading >= 1: scaleFadeFn already fades micro-patterns past ~15 m,
     // avoiding compiling separate tier-0 plain palette/canopy/glass tail pipelines (#151).
     if (remote) tier = Math.min(tier, 2) as ShadingTier
-    if (!placed && owned && reducedDetail.has(root)) tier = Math.min(tier, 2) as ShadingTier
+    if (!placed && vehicle && reducedDetail.has(root)) tier = Math.min(tier, 2) as ShadingTier
     use(tier)
     if (tier === 0) faceForward(remote && far)
     const scene = sceneOf()
@@ -2712,7 +2723,15 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
     lastBoundCanopy = canopyOn
     bindLook(tier, scene)
   }
-  const detach = registerVehicleDetail(root, (d, isRemote, graphics) => { distance = d; remote = isRemote; level = graphics; placed = true; refresh(); stepWarm() })
+  const detach = registerVehicleDetail(root, (d, isRemote, graphics) => {
+    // Sample once at the vehicle root (a direct child of the scene), including frames
+    // where the material tier and sky map are unchanged. Standalone viewers keep full sky.
+    if (vehicle) {
+      const { x, y, z } = vehicle.position
+      look.skyVisibility = caveSunShare(skyAccessHere(x, y, z))
+    }
+    distance = d; remote = isRemote; level = graphics; placed = true; refresh(); stepWarm()
+  })
   const unsubscribe = params.onChange(id => {
     if (id === paintCanopy.def.id || id === paintMetallic.def.id) {
       // The switch changes which material a canopy or metallic paint gets, so the built tiers are stale.

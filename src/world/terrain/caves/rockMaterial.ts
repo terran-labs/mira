@@ -13,7 +13,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { output, vec4 } from 'three/tsl'
-import { abs, attribute, cameraPosition, clamp, color, cos, diffuseColor, dot, float, Fn, fract, If, max, min, mix, normalGeometry, normalView, normalViewGeometry, normalWorldGeometry, positionLocal, positionWorld, renderGroup, select, sin, smoothstep, step, time, uniform, varying, vec2, vec3 } from 'three/tsl'
+import { abs, attribute, cameraPosition, clamp, color, cos, diffuseColor, dot, float, Fn, fract, If, max, min, mix, normalGeometry, normalView, normalViewGeometry, normalWorldGeometry, positionLocal, positionViewDirection, positionWorld, renderGroup, select, sin, smoothstep, step, time, uniform, varying, vec2, vec3 } from 'three/tsl'
 import { fastNoise3 } from '../../../core/shaderF16'
 import { applyCurve } from '../../curve'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
@@ -23,12 +23,13 @@ import { KALRAITH_OBSIDIAN_COLORS as glass } from '../regionalGeology'
 import { shadeAt } from '../seamShift'
 import { terrainLook } from '../settings'
 import { terminatorLive } from '../../sky/terminator'
+import { caveAccessAt } from '../../sky/terminatorNodes'
 import { useAdaptiveRoughEnvironment } from '../vegBlend'
 import type { GroundNode as N, TerrainMaterial } from '../material'
 import { caveBounce, caveBounceGround, caveBounceKnee, caveMouthSky, caveMouthSkyGain } from './caveBounce'
 import { outdoorMinimum } from '../alpineCliffs/surface'
-import { caveFillFollowsAccess } from './skyAccessParams'
-import { caveInside, caveMinimumRadiance, caveSkyAccess, setSkyAccessShare, skyAccessHere, skyAccessLight } from './skyAccessNodes'
+import { CAVE_SUN_FULL, CAVE_SUN_GONE, caveFillFollowsAccess } from './skyAccessParams'
+import { caveInside, caveMinimumRadiance, setSkyAccessShare, skyAccessHere, skyAccessLight } from './skyAccessNodes'
 import { addCaveHeadlight } from './caveHeadlight'
 
 /** Skin weight where the clipmap takes over the entire surface. */
@@ -234,6 +235,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   const modeU = uniform(new THREE.Vector2(isArch ? 1 : 0, 0.85)).setGroup(renderGroup)
   const archOn = modeU.x.greaterThan(0.5)
   const p = positionWorld
+  const access = caveAccessAt(p)
   // Where every pattern of the stone is read, so that a crossing of the world's seam changes none (seamShift.ts, #784).
   const pN = shadeAt(p)
   // Pack per-vertex rock attributes into one vec4:
@@ -543,7 +545,6 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     // Cold water spring caves (`waterBounce > 0.5`) use their own upward water-bounce path below (#660).
     // Light that came in through the mouth fades with depth like the rest of the sky's (#715), by
     // light.caveFillFollowsAccess: 0 keeps #602's fill at full depth.
-    const access = caveSkyAccess(p).toVar()
     const reach = mix(float(1), access, fillFollows).toVar()
     // Walls never go fully black (#715, the owner 15 December 2026): a faint cool light on every cave
     // rock surface under cover (walls, roof, floor, and the hill's own ground where it runs inside),
@@ -640,10 +641,13 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     class CaveAmbientLighting extends THREE.PhysicalLightingModel {
       override indirect(builder: THREE.NodeBuilder): void {
         const ctx = (builder as unknown as { context: { irradiance?: N; radiance?: N } }).context
-        // A plain mix: with w at 0 (outside the cave, the setting off) it is the ambient unchanged.
-        for (const key of ['irradiance', 'radiance'] as const) {
-          const x = ctx[key]
-          if (x) x.assign(recolour(x))
+        if (ctx.irradiance) ctx.irradiance.assign(recolour(ctx.irradiance))
+        if (ctx.radiance) {
+          // Only the sky reflection sees the sun's distance cutoff (#1456). Fade it faster
+          // at grazing angles where Fresnel makes even a sliver of sky look like a mirror.
+          const sky = smoothstep(CAVE_SUN_GONE, CAVE_SUN_FULL, access).toVar()
+          const facing = abs(dot(normalView, positionViewDirection))
+          ctx.radiance.assign(recolour(ctx.radiance).mul(mix(sky.mul(sky), sky, facing)))
         }
         super.indirect(builder)
       }
