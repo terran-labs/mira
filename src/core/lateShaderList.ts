@@ -26,6 +26,7 @@ export type LateKind = 'vehicles' | 'gear' | 'far'
 export type Reach = () => number
 interface Waiting {
   part: LatePart; kind: LateKind; asked(inPlay: boolean): void; reach?: Reach; done(): void
+  sharedTurn?: boolean
   /** Since when its turn has come and what it is drawn into was missing, and when that was last seen. */
   stuck?: { since: number; seen: number }
 }
@@ -96,6 +97,12 @@ export class LateShaderList {
   /** The entry is over. */
   play(): void { this.needed = null; this.pump() }
 
+  /** A second wearer just got its turn in play. Keep that turn if its target is temporarily missing. */
+  prioritizeShared(pipelines: ReadonlyMap<object, Promise<void>>): void {
+    for (const item of this.line) if (pipelines.has(item.part.pipeline)) item.sharedTurn = true
+    this.pump()
+  }
+
   /** Ask for whatever has its turn now. Called when a shader is there, and in every frame for what somebody pressed. */
   pump(): void {
     for (let at = this.next(); at >= 0; at = this.next()) this.ask(this.line.splice(at, 1)[0])
@@ -136,6 +143,10 @@ export class LateShaderList {
     const press = ({ kind, part }: Waiting) => kind === 'gear' ? pressed.findIndex(piece => gearWearing(part.material).includes(piece)) : -1
     const covered = !!this.needed, others = (this.needed ?? this.elsewhere.building)(), going = this.underWay.size + others
     if (covered ? !others || going >= SHADER_LANES : going >= 2) return -1
+    if (!covered && !going) {
+      const shared = this.line.findIndex(item => item.sharedTurn && this.askable(item))
+      if (shared >= 0) return shared
+    }
     // One is being built. Beside it only what somebody waits for with a finger on the button.
     const beside = !covered && going === 1
     // Somebody came near a thing since the landing: gear and the vehicles nobody drives let it pass.

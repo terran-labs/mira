@@ -1214,8 +1214,10 @@ export class Game {
     }
     if (!submitted) return
     if (batch) {
-      const ready = await withDeadline(batch.ready(), MANUAL_PREPARE_HARD_MS)
-      if (!ready.ok || !ready.value) return
+      const shared = batch.sharedPipelines(queued)
+      if (shared.size) this.lateList.prioritizeShared(shared)
+      const ready = await withDeadline(Promise.all([batch.ready(), ...shared.values()]), MANUAL_PREPARE_HARD_MS)
+      if (!ready.ok || !ready.value[0]) return
     }
     if (this.disposed || !this.holdDraws || (this.renderer as unknown as GuardedRenderer)._isDeviceLost) return
     for (const m of queued) {
@@ -1433,12 +1435,18 @@ export class Game {
       const draw = () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs)
       if (batch) {
         noteUnseenMesh(hidden, this.scene, true)
-        batch.discoverHidden(hidden, draw)
-        // The live draw only submitted the request. A whole group may be
-        // exposed together once its last pipeline has finished compiling.
-        this.distantGoing++
-        void batch.ready().then(ok => {
-          this.distantGoing--
+        const shared = batch.discoverHidden(hidden, draw)
+        // Only this draw's own requests occupy the lane. Counting the shared wait
+        // would keep the late list from starting the very pipeline we need.
+        const building = batch.waitedFor > 0
+        if (building) this.distantGoing++
+        else if (shared.size) this.lateList.prioritizeShared(shared)
+        void batch.ready().then(async ok => {
+          if (building) this.distantGoing--
+          if (shared.size) {
+            if (building) this.lateList.prioritizeShared(shared)
+            await Promise.all(shared.values())
+          }
           if (ok) for (const complete of listeners) complete()
         })
       } else {

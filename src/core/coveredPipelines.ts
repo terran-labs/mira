@@ -136,7 +136,7 @@ export class CoveredPipelines {
   /** Request one invisible mesh's pipelines on the live post and shadow
    * targets. Only this mesh is withheld from the draw. A separate Three
    * compile context would bind the wrong camera uniforms (#1398). */
-  discoverHidden(mesh: Mesh, draw: () => void): void {
+  discoverHidden(mesh: Mesh, draw: () => void): Map<object, Promise<void>> {
     const path: Object3D[] = []
     let parent: Object3D | null = mesh
     while (parent && parent !== this.scene) {
@@ -144,7 +144,7 @@ export class CoveredPipelines {
       parent = parent.parent
     }
     // A world change detached it, or ordinary play is already drawing it.
-    if (!parent || path.every(o => o.visible)) return draw()
+    if (!parent || path.every(o => o.visible)) { draw(); return new Map() }
     const hidden: Object3D[] = [], siblings: Object3D[] = []
     const culled = mesh.frustumCulled
     try {
@@ -163,6 +163,17 @@ export class CoveredPipelines {
       for (const o of hidden) o.visible = false
       for (const o of siblings) o.visible = true
     }
+    return this.sharedPipelines([mesh])
+  }
+
+  /** Three reuses a cached pipeline even before its first wearer has asked the driver for it. */
+  sharedPipelines(meshes: readonly object[]): Map<object, Promise<void>> {
+    const shared = new Map<object, Promise<void>>()
+    for (const { object, pipeline } of this.drawn ?? []) {
+      const ready = pipeline && meshes.includes(object) && left.get(pipeline)
+      if (ready) shared.set(pipeline, ready)
+    }
+    return shared
   }
 
   /**
@@ -199,11 +210,7 @@ export class CoveredPipelines {
       for (const o of hidden) o.visible = false
       for (const o of siblings) o.visible = true
     }
-    // A pipeline one of them shares with something else was met there: it may still be building, or be left for later itself.
-    for (const { object, pipeline } of this.drawn ?? []) {
-      const shared = pipeline && (asked as (object | undefined)[]).includes(object) && left.get(pipeline)
-      if (shared) built.push(shared)
-    }
+    built.push(...this.sharedPipelines(asked).values())
     return { meshes: asked, ready: Promise.all([...built, ...this.pending]).then(() => {}) }
   }
 
