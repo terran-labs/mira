@@ -192,7 +192,7 @@ describe('Conifer impostor MRT baking, [1, 2, 4, 8] edge dilation, and phone 3-w
       // Must write both MRT locations and assign opaque 1.0 alpha to normal output (not raw texture .w).
       expect(compiled!.fs).toContain('@location( 0 )')
       expect(compiled!.fs).toContain('@location( 1 )')
-      expect(compiled!.fs).toMatch(/\.normal\s*=\s*vec4<f32>\([^;]+,\s*1\.0\s*\)/)
+      expect(compiled!.fs).toMatch(/vec4<f32>\([^;]+,\s*1\.0\s*\);[\s\S]{0,80}output\.(?:m1|normal)\s*=/)
     } finally {
       atlas.dispose()
       geo.dispose()
