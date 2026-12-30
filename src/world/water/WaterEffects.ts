@@ -964,10 +964,10 @@ export class WaterEffects implements System {
     this.lastHasW=null;this.lastHasL=null
     this.lastAcrossBelow=null;this.lastAcrossInRiver=false
     this.syncedStaticAcross=new WeakSet()
-    this.liquidEnvEpoch++
-    this.acrossEpoch++
+    this.liquidEnvEpoch=(this.liquidEnvEpoch|0)+1
+    this.acrossEpoch=(this.acrossEpoch|0)+1
     this.lastCamDryEpoch=-1
-    this.vehicleFx.reset()
+    this.vehicleFx?.reset()
     this.hideUnusedLiquidMeshes()
   }
   private clearDrawn(){
@@ -980,12 +980,12 @@ export class WaterEffects implements System {
     this.lens.side=1;this.lens.t=-1;this.lens.offset=0;this.lens.y=NaN;this.lens.desired=NaN;this.lens.envelope=NaN;this.lens.moved=0
     this.entryCrossings.clear()
     this.vehicleWaterSurf.clear()
-    this.framePosMap.clear()
-    this.frameVelMap.clear()
-    this.vehicleFx.reset()
+    this.framePosMap?.clear()
+    this.frameVelMap?.clear()
+    this.vehicleFx?.reset()
     this.lastCamDryEpoch=-1
-    this.liquidEnvEpoch++
-    this.acrossEpoch++
+    this.liquidEnvEpoch=(this.liquidEnvEpoch|0)+1
+    this.acrossEpoch=(this.acrossEpoch|0)+1
     this.hadLavaContacts=false
     setLavaContacts(EMPTY_LAVA_CONTACTS)
     this.surfMistAccum=0
