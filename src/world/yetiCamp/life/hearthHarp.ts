@@ -16,7 +16,7 @@ export function hearthHarp(work: HarpWork, across: number, behind: number,
 
   const candidates: readonly { side: -1 | 1; u: number; v: number; angle: number; rimRadii: readonly number[] }[] = [
     // Primary jam-session stage: camp-left beside the drum (-1.82, -2.02), blades fanned open to the fire, drummer, and arrival lane.
-    { side: -1, u: -6.45, v: .15, angle: baseYaw + Math.PI / 2 - .30, rimRadii: [9.56] },
+    { side: -1, u: -6.60, v: -.35, angle: baseYaw + Math.PI / 2 - .22, rimRadii: [9.56] },
     // Fallback right-side bay if terrain slopes steeply on the left rim.
     { side: 1, u: 7.15, v: 1.34, angle: baseYaw - Math.PI / 2 + .42, rimRadii: [9.56] },
   ]
