@@ -16,7 +16,7 @@ it.each([false, true])('keeps drawing and flotation together with a missing bank
   const { riverLine, halfWidths, riverBlendAt } = waterRibbon(lines[0])
   const geo = buildRiverSurface(ground, riverLine, 10.5, () => 1, 2.5, {
     seat: seatLevel(r, riverBlendAt), bankTucked: true, halfWidths,
-    waterBanks: { cell: 1, carvedHead: false },
+    waterBanks: { cell: 1, carvedHead: false, strip: lines[0] },
   })
   const p = geo.getAttribute('position')
   let checked = 0

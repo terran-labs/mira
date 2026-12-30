@@ -1544,7 +1544,7 @@ export const waterStrips = new WeakMap<readonly RiverPoint[], WaterStrip>()
 
 /** A ripple of relief in the shoulder should not switch the entire cross section. */
 export function riverBankWeight(bank: number, centre: number): number {
-  return smoothstep(-0.32, 0, bank - centre)
+  return smoothstep(-0.2, 0, bank - centre)
 }
 
 /** Preserve the existing section against a high bank. On an open flank the

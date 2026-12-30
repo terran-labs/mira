@@ -475,6 +475,7 @@ interface PendingStillBody {
 }
 
 interface PendingWaterRiver {
+  strip: readonly { x: number; y: number; z: number }[]
   name: string
   river: TerrainData['lava']['rivers'][number]
   riverLine: readonly (ConfluencePoint | { x: number; y: number; z: number })[]
@@ -511,7 +512,7 @@ function* waterRibbonSteps(ground: Ground, cell: number, seaLevel: number, seate
       minY: seaLevel,
       alongSurface: true,
       bankTucked: v2,
-      waterBanks: { cell, carvedHead },
+      waterBanks: { cell, carvedHead, strip: item.strip, half: r.width / 2 },
       halfWidths,
     },
   )
@@ -1654,7 +1655,7 @@ export class Volcanics implements System {
         // makes spikes above the waterline at its throat (#572, #705).
         const carvedHead = r.headwater?.kind === 'cleft'
         const name = this.nameBody('stream', r.points[0], r.width), touched = !moved || streamOn(moved, r)
-        const item = { name, river: r, riverLine, riverBlendAt, spacing, carvedHead, halfWidths }
+        const item = { name, river: r, strip: lines[ri], riverLine, riverBlendAt, spacing, carvedHead, halfWidths }
         if (defer) {
           pendingRivers.push(item)
         } else {

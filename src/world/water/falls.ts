@@ -184,23 +184,15 @@ export function waterRiverLines(data: { lava: LavaFeatures; settings: { kind: nu
         const base = blend(x, z)
         return dx * dx + dz * dz < r.pool.radius * r.pool.radius ? Math.max(base, r.pool.surface) : base
       } : blend
-      // Only measure widths when this river is drawn or queried. The confluence
-      // extends into still water without changing the indices of the drape.
-      let ribbon: WaterRibbon | undefined
-      const get = (): WaterRibbon => {
-        if (ribbon) return ribbon
-        const mouth = data.settings.riverSeating || r.cascade ? confluenceLine(points, receive, body) : undefined
-        const riverLine = clipRiverAboveLevel(mouth && r.cascade ? blendCascadeShelves(mouth, lava) : mouth ?? points, level)
-        return ribbon = {
-          riverLine, riverBlendAt: data.settings.waterwaysV2 ? receive : blend,
-          halfWidths: data.settings.waterwaysV2 ? computeContainedHalfWidths(ground, riverLine, half, receive, true) : undefined,
-        }
-      }
-      waterRibbons.set(points, get)
+      // Prepare widths alongside the drape, before a vehicle first samples it.
+      const mouth = data.settings.riverSeating || r.cascade ? confluenceLine(points, receive, body) : undefined
+      const riverLine = clipRiverAboveLevel(mouth && r.cascade ? blendCascadeShelves(mouth, lava) : mouth ?? points, level)
+      const riverBlendAt = data.settings.waterwaysV2 ? receive : blend
+      const halfWidths = data.settings.waterwaysV2 ? computeContainedHalfWidths(ground, riverLine, half, receive, true) : undefined
+      waterRibbons.set(points, { riverLine, riverBlendAt, halfWidths })
       waterStrips.set(points, {
-        ground, half, seat: seatLevel(r, data.settings.waterwaysV2 ? receive : blend),
+        ground, half, seat: seatLevel(r, riverBlendAt), widths: halfWidths,
         carvedHead: r.headwater?.kind === 'cleft',
-        get widths() { return get().halfWidths },
       })
     }
   }
@@ -212,11 +204,11 @@ interface WaterRibbon {
   halfWidths?: ContainedHalfWidth[]
   riverBlendAt: (x: number, z: number) => number
 }
-const waterRibbons = new WeakMap<readonly Point[], () => WaterRibbon>()
+const waterRibbons = new WeakMap<readonly Point[], WaterRibbon>()
 
 /** The drawing plan associated with a waterRiverLines centre line. */
 export function waterRibbon(points: readonly Point[]): WaterRibbon {
-  return waterRibbons.get(points)!()
+  return waterRibbons.get(points)!
 }
 
 /**

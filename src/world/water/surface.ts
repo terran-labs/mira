@@ -75,7 +75,7 @@ import { compact, enableF16, fastSimplex3, useShaderF16 } from '../../core/shade
 import { qualityLevel, resolvedQualityProfile } from '../../core/quality'
 import { drain, type SliceStep } from '../../core/sliced'
 import { createShoreFoam } from './shorelineFoam'
-import { RIVER_DRAPE_DEPTH, riverBankWeight, riverSectionY } from '../terrain/lava'
+import { RIVER_DRAPE_DEPTH, riverBankWeight, riverSectionY, riverStripAt } from '../terrain/lava'
 import { aerationLight, riverFlow } from './riverFlow'
 import { createMobileSeaSurface, type SunkIce } from './mobileSea'
 import { calmLakeOptics, clearLakeOptics } from './calmOptics'
@@ -2617,7 +2617,11 @@ export function* riverSurfaceSteps(
      */
     bankTucked?: boolean
     /** Water only. Lava uses `lavaBanks` for opaque bank encapsulation (#1319). */
-    waterBanks?: { cell: number; carvedHead: boolean }
+    waterBanks?: {
+      cell: number; carvedHead: boolean
+      strip?: readonly { x: number; y: number; z: number }[]
+      half?: number
+    }
     /** Lava bank seating (#1319): clamped mitres, loop trim, slope-conforming roll, and buried outer skirts. */
     lavaBanks?: { cell: number }
     /** Custom bank-tuck skirt width per side when `bankTucked` is enabled (default `1.25` m). */
@@ -2863,6 +2867,15 @@ export function* riverSurfaceSteps(
           const side = offset < 0 ? p.leftHalf : p.rightHalf
           vy = riverSectionY(p.y, g, seatY, absOff, side, offset < 0 ? leftBank : rightBank,
             slope > 0.3 && !banks.carvedHead ? 0.45 : 0)
+          // Trimming a fan at a bend can move a vertex onto another stretch.
+          // Follow that stretch on exposed rows, preserving the hydraulic
+          // centre, both supported banks and the extension over a still pool.
+          const held = Math.min(leftBank, rightBank)
+          if (banks.strip && held < 1 && absOff > 0 && ci > 1 && ci < cols - 2 && p.blend < 1) {
+            const level = riverStripAt(banks.strip, banks.half ?? inner, x, z, g)
+            const target = Number.isFinite(level) ? level : Math.min(p.y, Math.max(g, seatY))
+            vy += (target - vy) * (1 - held)
+          }
           if (Math.fround(vy) <= g) edgeVal = 0
         }
       }
