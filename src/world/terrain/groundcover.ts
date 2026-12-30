@@ -52,7 +52,7 @@ import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
 import type { System } from '../../core/Game'
 import { markStaticCurveTree } from '../curve'
 import { FLORA, floraForLook, type Ground, type LayerSpec, type Plant, type PlantShape, matchFarShape, setTint, unit } from './flora'
-import { lavaSurfaceAt, riverStripAt } from './lava'
+import { lavaSurfaceAt, riverProfileAt } from './lava'
 import { BANK_RISE, RIVER_MARGIN } from '../water/riverBed'
 import { bankAllowsPlant, bankMarginNow } from './lavaBanks'
 import type { TrailMap } from './goatTrails/lines'
@@ -2474,11 +2474,11 @@ class Layer {
       if (adz > halfWorld) adz -= worldSize; else if (adz < -halfWorld) adz += worldSize
       if (adx * adx + adz * adz < pier.pr2) return false
     }
-    // Where the water is drawn: the draped water rivers, not their planned lines (falls.ts).
+    // Plant by the draped profile even if a ribbon has already been drawn.
     // On multi-lake freshwater worlds (rev >= 2), let shoreline ferns/sedges and bank sward reach
     // right down to `body.elevation + dryMargin` (+0.05 m for edge, +0.16 m for sward/grass) with zero submersion.
     const waterMargin = this.multiLake ? dryMargin : 0.3
-    if (this.hasNearLava && lavaSurfaceAt(data.lava, wx, wz, -1e9, rivers) > y - waterMargin) return false
+    if (this.hasNearLava && lavaSurfaceAt(data.lava, wx, wz, -1e9, rivers, undefined, riverProfileAt) > y - waterMargin) return false
     // Keep every planted species back from damp gravel, including flowers and scatter.
     if (this.nearRivers.length && rivers && data.settings.kind !== KIND_VOLCANIC && !this.spec.motes) {
       for (let i = 0; i < rivers.length; i++) {
@@ -2488,9 +2488,9 @@ class Layer {
         const rx = nearestImage(wx, (bounds.minX + bounds.maxX) * 0.5, worldSize)
         const rz = nearestImage(wz, (bounds.minZ + bounds.maxZ) * 0.5, worldSize)
         if (rx < bounds.minX - half || rx > bounds.maxX + half || rz < bounds.minZ - half || rz > bounds.maxZ + half) continue
-        if (riverStripAt(rivers[i], near, rx, rz) >= y - BANK_RISE) return false
+        if (riverProfileAt(rivers[i], near, rx, rz) >= y - BANK_RISE) return false
         // The water may run on to the bank of a wider channel: nothing grows on ground under it.
-        if (riverStripAt(rivers[i], width * 0.5, rx, rz) >= y + 0.1) return false
+        if (riverProfileAt(rivers[i], width * 0.5, rx, rz) >= y + 0.1) return false
       }
     }
     // The hot margin beside lava grows nothing (issue 401, lavaBanks.ts): its edge is ragged over

@@ -2944,7 +2944,7 @@ export function* riverSurfaceSteps(
       }
     }
   }
-  if (banks?.strip) indexRiverSurface(banks.strip, positions, index)
+  if (banks?.strip) yield* indexRiverSurface(banks.strip, positions, index)
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
   geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))

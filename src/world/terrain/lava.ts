@@ -1572,12 +1572,15 @@ export let riverSurfaceRevision = 0
 /** A trimmed bend can span the gap between two narrow cross sections. Index
  * the actual triangles in small squares. Keep only vertex offsets and the
  * existing position array, never a mesh or one object per triangle. */
-export function indexRiverSurface(points: readonly RiverPoint[], positions: Float32Array, indices: Uint16Array | Uint32Array): void {
+export function* indexRiverSurface(points: readonly RiverPoint[], positions: Float32Array, indices: Uint16Array | Uint32Array): Generator<void> {
   const strip = waterStrips.get(points)
   if (!strip) return
   const cells = new Map<number, number[]>()
   const cell = 2, stride = 65536
+  // A quality change may rebuild the ribbon during play. Keep the previous
+  // lookup intact until every triangle of its replacement is indexed.
   for (let i = 0; i < indices.length; i += 3) {
+    if (i % (3 * 512) === 0) yield
     const a = indices[i] * 3, b = indices[i + 1] * 3, c = indices[i + 2] * 3
     const ax = positions[a], az = positions[a + 2], bx = positions[b], bz = positions[b + 2], cx = positions[c], cz = positions[c + 2]
     // A collapsed fan can have a vertical face, with no footprint to float on.
@@ -1899,6 +1902,7 @@ export function lavaSurfaceAt(
    * the sampler for the banks. The legacy cap alone applies to seated lava.
    */
   seatGround?: number,
+  readStrip = riverStripAt,
 ): number {
   if (!Number.isFinite(x) || !Number.isFinite(z)) return fallback
   let y = fallback
@@ -1934,7 +1938,7 @@ export function lavaSurfaceAt(
     const reachX = size > 0 && (b.minX - reach < -half || b.maxX + reach > half) ? 1 : 0
     const reachZ = size > 0 && (b.minZ - reach < -half || b.maxZ + reach > half) ? 1 : 0
     for (let ix = -reachX; ix <= reachX; ix++) for (let iz = -reachZ; iz <= reachZ; iz++) {
-      const sy = riverSurfaceAt(r, ri, x + ix * size, z + iz * size, w, rivers, seatGround)
+      const sy = riverSurfaceAt(r, ri, x + ix * size, z + iz * size, w, rivers, seatGround, readStrip)
       if (sy > y) y = sy
     }
   }
@@ -1943,7 +1947,8 @@ export function lavaSurfaceAt(
 
 /** One river's surface at (x, z), or -Infinity off it (lavaSurfaceAt's inner test, unchanged). */
 function riverSurfaceAt(r: LavaRiver, ri: number, x: number, z: number, w: number,
-  rivers: readonly (readonly { x: number; y: number; z: number }[])[] | undefined, seatGround: number | undefined): number {
+  rivers: readonly (readonly { x: number; y: number; z: number }[])[] | undefined, seatGround: number | undefined,
+  readStrip: typeof riverStripAt): number {
   let y = -Infinity
   const b = r.bounds
   const water = rivers && waterStrips.has(rivers[ri])
@@ -1951,7 +1956,7 @@ function riverSurfaceAt(r: LavaRiver, ri: number, x: number, z: number, w: numbe
   if (x < b.minX - reach || x > b.maxX + reach || z < b.minZ - reach || z > b.maxZ + reach) return y
   {
     if (rivers) {
-      let sy = riverStripAt(rivers[ri], w, x, z, seatGround)
+      let sy = readStrip(rivers[ri], w, x, z, seatGround)
       if (water) return sy
       // (Never below the pool it feeds, which backs up into its mouth: falls.ts seatLevel.)
       if (seatGround !== undefined && sy > seatGround + RIVER_DRAPE_DEPTH) sy = Math.max(seatGround + RIVER_DRAPE_DEPTH, Math.min(sy, r.pool.surface))
