@@ -3324,8 +3324,9 @@ export class NetClient implements System {
       // liquid. A teleport would also stop the vehicle and turn it upright.
       this.offlineArrival = null
       const v = this.ctx.player, at = v.body.translation()
-      const floor = reseatPosition(at, this.ctx.terrain, v.restHeight())
-      if (floor.y > at.y) v.snapPose(floor, new THREE.Quaternion().copy(v.body.rotation()))
+      const turn = new THREE.Quaternion().copy(v.body.rotation())
+      const floor = reseatPosition(at, this.ctx.terrain, v.restHeight(), v, turn)
+      if (floor.y > at.y) v.snapPose(floor, turn)
       this.announcePose()
     } else if (hadPendingArrival && this.connected) {
       // Do not drop an in-flight arrival wait on terrain rebuild and strand the newcomer on Pad 0 (#1197).
