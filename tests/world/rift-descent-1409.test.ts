@@ -29,6 +29,37 @@ it('releases the previous colony without requesting a builder for a world with n
   }
 })
 
+it('discards a replaced build and warms only the second visit, even with the same ground', async () => {
+  const old = { dispose: vi.fn(), warm: vi.fn() }
+  const next = { dispose: vi.fn(), warm: vi.fn() }
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  const makeColony = vi.fn().mockImplementationOnce(async () => { await pending; return old }).mockResolvedValue(next)
+  vi.doMock('../../src/world/riftTraffic/colony', () => ({ makeColony }))
+  try {
+    const terrain = Object.assign(Object.create(ProceduralTerrain.prototype), {
+      data: { riftTraffic: {} }, game: { add: (system: unknown) => system }, spaceBases: {},
+    })
+    terrain.prepareColony()
+    await vi.waitFor(() => expect(makeColony).toHaveBeenCalledOnce())
+    const lifetime = terrain.colonyLifetime
+    const first = lifetime.warmAfterScenery({})
+    terrain.prepareColony()
+    await lifetime.warmAfterScenery({})
+    release()
+    await first
+    expect(old.dispose).toHaveBeenCalledOnce()
+    expect(old.warm).not.toHaveBeenCalled()
+    expect(next.warm).toHaveBeenCalledOnce()
+    lifetime.dispose()
+    expect(next.dispose).toHaveBeenCalledOnce()
+    expect(terrain.colonyReady).toBeUndefined()
+  } finally {
+    release()
+    vi.doUnmock('../../src/world/riftTraffic/colony')
+  }
+})
+
 it('leaves other recipes and their terrain keys alone during a Rift tap', async () => {
   const worker = Object.assign(new EventTarget(), {
     postMessage(message: { key: string }) {

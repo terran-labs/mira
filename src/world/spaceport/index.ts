@@ -1,3 +1,4 @@
+import { nextTask } from '../../core/sliced'
 import * as T from 'three/webgpu'
 import { nearestImage, wrapDelta } from '../../../shared/wrap'
 import type { Game } from '../../core/Game'
@@ -16,7 +17,7 @@ import type { AlienSkyMesh } from '../sky/AlienSkyMesh'
 import type { SitePoint } from './schedule'
 import { PAD_Y, townLandingPad } from './shuttle'
 import { canonical, canyonCrossing, portSite, type PortSite } from './site'
-import { buildWatch } from './watch'
+import { buildWatch, watchSteps } from './watch'
 
 export { portSite, type PortSite } from './site'
 
@@ -24,11 +25,11 @@ export { portSite, type PortSite } from './site'
  * centre, with the ground sampler in port axes. Forward these system hooks
  * from the terrain owner and dispose before releasing its physics world. */
 export function createSpaceport(game: Pick<Game, 'camera' | 'scene' | 'world'>, site: PortSite,
-  seed: number, ground: Ground, daylight: () => number, now = dayNow) {
+  seed: number, ground: Ground, daylight: () => number, now = dayNow,
+  watches = details.map(detail => buildWatch(site, detail, ground))) {
   const { origin, size } = site
   const { camera, scene, world } = game
   const mobile = resolvedQualityProfile() === 'mobile'
-  const watches = details.map(detail => buildWatch(site, detail, ground))
   const writeArms = batchDistant(watches[2])
   const levels = distanceLevels(watches, mobile)
   const collision = portCollision(world, site)
@@ -155,11 +156,11 @@ interface PortPlan {
 
 /** Entry point for the Rift traffic owner. Both surveyed pads have ground
  * elevations. The hopper lands on the upper face of the raised disk. */
-export function makeSpaceport({ game, ground, plan }: {
+export async function makeSpaceport({ game, ground, plan }: {
   game: Game
   ground: HeightSampler
   plan: PortPlan
-}) {
+}, cancelled: () => boolean) {
   const { port, solar, townPad } = plan
   const { size, seed } = ground.data
   const yaw = Math.atan2(wrapDelta(solar.x, port.x, size), wrapDelta(solar.z, port.z, size))
@@ -186,7 +187,30 @@ export function makeSpaceport({ game, ground, plan }: {
     const sun = sky?.sunDirection.value
     return sun ? T.MathUtils.clamp(light.copy(sun).normalize().y * 5, 0, 1) : 1
   }
-  const runtime = createSpaceport(game, site, seed, height, daylight)
+  // The shared palette belongs to the fleet. Until the port takes ownership,
+  // keep track of each unfinished rig so cancellation only frees its geometry.
+  const watches: ReturnType<typeof buildWatch>[] = []
+  const partial = new Set<T.Object3D>()
+  let start = performance.now()
+  try {
+    for (const detail of details) {
+      const steps = watchSteps(site, detail, height, partial)
+      for (;;) {
+        const step = steps.next()
+        if (step.done) { watches.push(step.value); break }
+        if (performance.now()-start < 6) continue
+        await nextTask()
+        if (cancelled()) return
+        start = performance.now()
+      }
+    }
+    await nextTask()
+    if (cancelled()) return
+    partial.clear()
+  } finally {
+    for (const group of partial) group.traverse(o => { if (o instanceof T.Mesh) o.geometry.dispose() })
+  }
+  const runtime = createSpaceport(game, site, seed, height, daylight, dayNow, watches)
   const pad = townLandingPad()
   pad.rotation.y = yaw
   game.scene.add(pad)

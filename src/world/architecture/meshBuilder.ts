@@ -2365,7 +2365,7 @@ export type BaseDetail = (mesh: Pick<MeshCollector, 'addTri' | 'addQuad' | 'addB
 
 /** Only the full geometry builder can add walking surfaces and solid walls. */
 export type SolidDetail = (mesh: Parameters<BaseDetail>[0] & Pick<MeshCollector, 'addBox' | 'solid' | 'buildCollider' | 'addFloorCollider'>,
-  plan: SpaceBasePlan, lod: SpaceBaseLod) => void
+  plan: SpaceBasePlan, lod: SpaceBaseLod) => void | Generator<SliceStep, void>
 
 const baseSupports = new WeakMap<SpaceBasePlan, { ground?: LocalGround; choices: readonly number[] }>()
 
@@ -2417,7 +2417,8 @@ export function* spaceBaseGeometrySteps(
   }
   yield
   yield* m.emitGuards(lod)
-  detail?.(m, plan, lod)
+  const details = detail?.(m, plan, lod)
+  if (details) yield* details
   yield
   return yield* m.finish(plan, lod)
 }

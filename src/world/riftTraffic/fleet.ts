@@ -1,7 +1,7 @@
 import { Group, Mesh, Quaternion, Vector3, Euler, type Material } from 'three/webgpu'
 import { nearestImage, wrapDelta, wrapDistance } from '../../../shared/wrap'
 import type { CoveredWarm, Game } from '../../core/Game'
-import { nextFrame, nextTask } from '../../core/sliced'
+import { nextTask } from '../../core/sliced'
 import { groups, GROUP_VEHICLE, RAPIER } from '../../core/physics'
 import { CYBER_WHEELS } from '../../vehicles/cyber/Cyber'
 import { CyberSkin } from '../../vehicles/cyber/CyberSkin'
@@ -54,7 +54,12 @@ export async function makeFleet(game: Game, ground: HeightSampler, plan: Traffic
   const models:ReturnType<typeof model>[]=[]
   let ready=false
   try {
+    let start=performance.now()
     for(let i=0;i<12;i++){
+      if(performance.now()-start>=6){
+        await nextTask()
+        start=performance.now()
+      }
       if(cancelled())return
       const m=model(i)
       models.push(m)
@@ -177,7 +182,6 @@ export async function makeFleet(game: Game, ground: HeightSampler, plan: Traffic
       // HiddenMeshes makes every precompile mesh and its parents visible.
       // Exclude each mesh by layer so the draw cannot reopen the convoy.
       drawMasked(cover,true)
-      await nextFrame()
       await nextTask()
       if(cancelled())return
       sceneryReady=true

@@ -240,6 +240,8 @@ export interface System {
   finishCovered?(turn: () => Promise<void>): Promise<void>
   warmEntryFleet?(warm: CoveredWarm): Promise<void>
   warmCovered?(warm: CoveredWarm): Promise<void>
+  /** Join a concurrent build after independent scenery and fleet discovery, before closing the batch. */
+  warmAfterScenery?(warm: CoveredWarm): Promise<void>
   /** This session retains the real vehicle or equipment that this system prepares. */
   readonly warmInLobby?: boolean
   /** One visible piece of the ground, whose shader is the longest of an entry. It is asked for before everything else (#1477). */
@@ -2570,6 +2572,14 @@ export class Game {
       signal.addEventListener('abort', abort, { once: true })
       work.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort))
     })
+    const warmAfterScenery = async () => {
+      for (const system of [...this.systems]) {
+        if (!system.warmAfterScenery) continue
+        check()
+        await system.warmAfterScenery({ draw: (kind, root) => draw(kind, 'all', root), yieldFrame, wait })
+        check()
+      }
+    }
     // Track poses staged during near-fleet discovery so the distant-fleet sweep skips duplicates
     // even when both sweeps overlap into one WebGPU async batch.
     const directNear = new Set<string>()
@@ -2764,8 +2774,14 @@ export class Game {
         await this.askLateShaders(batch, async () => { await nextFrame(); check() }, far)
         phaseAt = markPhase('late shaders', phaseAt)
       }
-      progress?.('Compiling graphics pipelines')
-      const [batchOk] = await Promise.all([wait(batch.ready()), runCpuWarm(true)])
+      // CPU preparation can run while the last sites finish. Keep the batch open
+      // for their real materials, including when they missed the first sweep.
+      const closeBatch = async () => {
+        if (this.systems.some(system => system.warmAfterScenery)) await warmAfterScenery()
+        progress?.('Compiling graphics pipelines')
+        return wait(batch!.ready())
+      }
+      const [batchOk] = await Promise.all([closeBatch(), runCpuWarm(true)])
       if (!batchOk) recordEntryWarmIssue('Pipeline compilation failed')
       recordEntryStep('pipeline wait')
       check()
@@ -2782,7 +2798,10 @@ export class Game {
       if (batch.needsConfirmation) await warmCurrentWorld()
       recordEntryStep('world confirmation')
       phaseAt = markPhase('world', phaseAt, true)
-      if (batch.needsConfirmation) await warmAlternates()
+      if (batch.needsConfirmation) {
+        await warmAlternates()
+        await warmAfterScenery()
+      }
       phaseAt = markPhase('alternates', phaseAt)
     } else {
       // Ensure world liquid media (`scene.fogNode`) and sky reflections (`scene.environment`)
@@ -2799,6 +2818,7 @@ export class Game {
       await warmFleet(false)
       phaseAt = markPhase('fleetFar', phaseAt)
       await runSweep(warmAlternates)
+      await warmAfterScenery()
       phaseAt = markPhase('alternates', phaseAt)
     }
     if (!cpuWarmDone) await runCpuWarm(false)

@@ -1,4 +1,5 @@
-import { Group } from 'three/webgpu'
+import { drain } from '../../core/sliced'
+import { Group, type Object3D } from 'three/webgpu'
 import { basesNightLights, nightLevel } from '../architecture/baseNight'
 import { Metalwork, PortLighting, type Detail, type Ground, type Point } from './metalwork'
 import { HINGE_X, HINGE_Z, STAND, portPose } from './flight'
@@ -160,12 +161,19 @@ function arm(detail: Detail, side: number, lighting: PortLighting) {
 /** One fixed batch and three moving ones. The caller owns the geometries,
  * the palette material stays in the fleet pool. */
 export function buildPort(detail: Detail, ground: Ground = () => 0, padSide = 1) {
+  return drain(portSteps(detail, ground, padSide))
+}
+
+export function* portSteps(detail: Detail, ground: Ground, padSide: number, partial?: Set<Object3D>) {
   const root = new Group()
   const lighting = new PortLighting()
   const tower = frame(detail, ground, padSide).mesh('Lift tower and launch mount', lighting, 'mast')
+  root.add(tower)
+  partial?.add(root)
+  yield
   const ship = buildShip(detail, lighting)
   const arms = sides.map(side => arm(detail, side, lighting))
-  root.add(tower, ship, ...arms)
+  root.add(ship, ...arms)
   function pose(t: number, daylight = 1) {
     applyPose(portPose(t), daylight)
   }

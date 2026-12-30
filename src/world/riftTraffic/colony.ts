@@ -1,6 +1,6 @@
 import type { Material, Mesh } from 'three/webgpu'
 import type { CoveredWarm, Game } from '../../core/Game'
-import { nextFrame, nextTask } from '../../core/sliced'
+import { nextTask } from '../../core/sliced'
 import type { HeightSampler } from '../terrain/sampler'
 import type { SpaceBaseSystem } from '../architecture/SpaceBaseSystem'
 import { makeFleet } from './fleet'
@@ -55,9 +55,7 @@ export async function makeColony(site: ColonySite, cancelled: () => boolean) {
       if (!part) return
       parts.push(part)
       if (cancelled()) return
-      // A frame callback runs before paint. Resume in a separate task so
-      // the cover can actually draw between the port, town and fleet.
-      await nextFrame()
+      // Let input and paint run without waiting for another refresh under the cover.
       await nextTask()
     }
     if (cancelled()) return

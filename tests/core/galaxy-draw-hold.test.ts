@@ -400,6 +400,38 @@ it('draws near actors and their real arrival on current terrain before a distant
   expect(plume.visible).toBe(false)
 })
 
+it('discovers scenery and starts CPU work while the colony builds, then closes the batch', async () => {
+  vi.stubGlobal('requestAnimationFrame', (frame: () => void) => frame())
+  const game = flightGame()
+  const events: string[] = []
+  let finish!: () => void
+  const ready = new Promise<void>(resolve => { finish = resolve })
+  game.renderer.backend = {}
+  game.quality.governor = { level: 2, auto: false }
+  game.postChain = { render() {} }
+  game.systems = [{
+    async warmAfterScenery(warm: import('../../src/core/Game').CoveredWarm) {
+      await warm.wait!(ready)
+      events.push('colony')
+      warm.draw()
+    },
+  }, {
+    async warmCovered() { events.push('scenery') },
+    async warmCpuDuringBatch() { events.push('cpu') },
+  }]
+  const batch = {
+    track() {}, runHelpers(run: () => void) { run() },
+    run(_discovery: boolean, draw: () => void) { draw() },
+    ready: async () => { events.push('close'); return true },
+  }
+  vi.spyOn(CoveredPipelines, 'forRenderer').mockReturnValue(batch as unknown as CoveredPipelines)
+  const entry = game.warmEntry(new AbortController().signal, () => Infinity)
+  await vi.waitFor(() => expect(events).toEqual(['scenery', 'cpu']))
+  finish()
+  await entry
+  expect(events).toEqual(['scenery', 'cpu', 'colony', 'close'])
+})
+
 it('releases an unfinished skin load on a planet tap without submitting its stale draw', async () => {
   lobbyVehiclePreload.value = true
   vi.useFakeTimers()

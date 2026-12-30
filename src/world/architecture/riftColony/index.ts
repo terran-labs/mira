@@ -1,6 +1,6 @@
 import { Group, Mesh, type BufferGeometry, type MeshStandardNodeMaterial } from 'three/webgpu'
 import { nearestImage } from '../../../../shared/wrap'
-import { nextFrame, type SliceStep } from '../../../core/sliced'
+import { nextTask } from '../../../core/sliced'
 import { resolveRoads } from '../roadLanding'
 import type { Game } from '../../../core/Game'
 import { lodViewFactor } from '../../lod/lodTransitions'
@@ -32,22 +32,23 @@ interface Level {
   garden?: BufferGeometry
 }
 
-/** Give the cover a chance to paint between batches of primitives and
- * material roles. Stop before touching a world that has been replaced. */
-async function assemble<T>(steps: Generator<SliceStep,T>, cancelled: () => boolean) {
+/** Give the page a task between slices. Closing the iterator also releases
+ * the partial buffers and garden worker if the player leaves mid-build. */
+export async function makeTown(site: Site, cancelled = () => false) {
+  const steps = townSteps(site)
   let start = performance.now()
-  for (;;) {
+  while (!cancelled()) {
     const step = steps.next()
     if (step.done) return step.value
-    if (performance.now()-start < 8) continue
-    await nextFrame()
-    if (cancelled()) return
+    if (step.value === 'paint') await new Promise(resolve => setTimeout(resolve, 4))
+    else if (step.value === 'task' || performance.now()-start >= 6) await nextTask()
+    else continue
     start = performance.now()
   }
+  steps.return(undefined)
 }
 
-export async function makeTown(site: Site, cancelled = () => false) {
-  if (cancelled()) return
+function* townSteps(site: Site) {
   const {ground, plan:{town}} = site
   const run = ground.data.seed===102488 ? 152 : 96
   const paint = startGardenPaint()
@@ -55,6 +56,7 @@ export async function makeTown(site: Site, cancelled = () => false) {
   let mounted = false
   try {
     const plots = surveyPlots(town,ground)
+    yield
     const mast = site.plan.beacon
     // The square encloses every polygonal foot, including the far model.
     const relay = mast && {...mast,low:bounds(town,ground,{...mast,w:9.2,d:9.2,angle:0}).low}
@@ -66,28 +68,23 @@ export async function makeTown(site: Site, cancelled = () => false) {
     const batches: Level[] = []
     let near: ColonyGeometry | undefined
     for (const detail of ['near','middle','far'] as const) {
-      await nextFrame()
-      if (cancelled()) return
-      const built = await assemble(townGeometrySteps(terrain,plots,detail,run,detail==='near',pieces,relay),cancelled)
-      if (!built) return
+      yield 'task' as const
+      const built = yield* townGeometrySteps(terrain,plots,detail,run,detail==='near',pieces,relay)
       if (detail==='near') near = built
       if (built.garden) buffers.push(built.garden)
-      await nextFrame()
-      if (cancelled()) return
-      const solid = await assemble(mergedSolidBufferSteps(built),cancelled)
-      if (!solid) return
+      yield 'task' as const
+      const solid = yield* mergedSolidBufferSteps(built)
       buffers.push(solid)
+      yield
       paintColony(built,solid)
       const glass = buildGlassBuffer(built)!
       buffers.push(glass)
       batches.push({detail,solid,glass,garden:built.garden})
     }
 
-    // Attach physics and publish every level together, on a fresh frame.
-    do {
-      await nextFrame()
-      if (cancelled()) return
-    } while (paint.pending)
+    // Attach physics and publish every level together, in a fresh task.
+    yield 'task' as const
+    while (paint.pending) yield 'paint' as const
     const result = mount(site,batches,near!,gardenMaterial(paint.levels),roads,roadHeight)
     mounted = true
     return result

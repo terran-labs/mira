@@ -1219,10 +1219,11 @@ job `1229-001545-capture-3f9b329e5`), the landing took 1,359 ms and the roads an
 This measures recovery only. Healthy entries run both searches in the terrain worker.
 On a lobby descent into Rift, the colony starts loading as soon as the sampler uses the new
 ground, alongside terrain preparation. The cover stays up until the port, town and fleet
-are ready. Give the cover a frame to paint between builders and release finished pieces
-if the player leaves during a build. For the scenery draw, mask the convoy meshes
+are ready. Builders yield a task after about six milliseconds of work. Leaving during a
+build releases its partial meshes. Scenery and fleet discovery run independently, then
+the colony joins before the pipeline batch closes. For its first draw, mask the convoy meshes
 off every camera layer. The covered renderer restores hidden parents during discovery.
-Yield through a frame and a separate task before discovering truck materials.
+Yield a task before discovering truck materials.
 Discovery submits one standard truck and one knobby truck per detail level.
 Confirmation draws all twelve before reveal. The port sound worker starts
 when the world comes into view, or when a muted player turns sound on.

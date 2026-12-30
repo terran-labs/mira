@@ -788,6 +788,7 @@ export class ProceduralTerrain implements Terrain {
   private colonyLifetime?: System
 
   private dropColony() {
+    this.colonyReady = undefined
     this.colony?.dispose()
     this.colony = undefined
   }
@@ -798,18 +799,29 @@ export class ProceduralTerrain implements Terrain {
     // Game releases systems in reverse order. Drop the borrowed meshes
     // before the base releases either material, even during a partial boot.
     if (plan && !this.colonyLifetime) {
-      this.colonyLifetime = this.game.add({ dispose: () => {
-        this.colonyLifetime = undefined
-        this.dropColony()
-      } }, 'Rift colony')
+      this.colonyLifetime = this.game.add({
+        warmAfterScenery: async warm => {
+          const ready = this.colonyReady
+          if (!ready) return
+          await (warm.wait ? warm.wait(ready) : ready)
+          if (ready === this.colonyReady) await this.colony?.warm?.(warm)
+        },
+        dispose: () => {
+          this.colonyLifetime = undefined
+          this.dropColony()
+        },
+      }, 'Rift colony')
     }
-    const stale = () => this.disposed || !this.colonyLifetime || this.data !== data
-    this.colonyReady = plan ? import('../riftTraffic/colony').then(async ({ makeColony }) => {
+    if (!plan) return
+    // A second visit can reuse the same data and lifetime. Only this build owns its result.
+    const stale = (): boolean => this.disposed || this.data !== data || this.colonyReady !== ready
+    const ready: Promise<void> = import('../riftTraffic/colony').then(async ({ makeColony }) => {
       if (stale()) return
       const colony = await makeColony({ game: this.game, ground: this.sampler, plan, materials: this.spaceBases.colonyMaterials }, stale)
       if (stale()) colony?.dispose()
       else this.colony = colony
-    }) : undefined
+    })
+    this.colonyReady = ready
   }
 
   /** `changed`: the ground a stroke moved. The base stays where it would be the same one (#1557). */
@@ -950,6 +962,7 @@ export class ProceduralTerrain implements Terrain {
     }
     recordInitialTerrainGeneration(this.lastGenerateMs, ready ? 'worker' : 'main')
     this.sampler = new HeightSampler(this.data)
+    if (this.data.riftTraffic) void import('../riftTraffic/colony').catch(() => {})
     ObsidianFlora.prefetch(this.data)
     takeSkySettings()
     yield
@@ -1065,7 +1078,6 @@ export class ProceduralTerrain implements Terrain {
       precompileQualityMeshes: warmTerrainMeshes,
       warmCpuDuringBatch: async yieldFrame => {
         if (this.disposed) return
-        if (this.colonyReady) await this.colonyReady
         await this.clip?.field.warmCavity(yieldFrame)
         if (this.disposed) return
         ensureStarBlooms()
@@ -1074,8 +1086,6 @@ export class ProceduralTerrain implements Terrain {
       // The forest and its impostors can finish loading after the first world sweep.
       // Include them in discovery before the batch closes, alongside the obsidian grove.
       warmCovered: async warm => {
-        if (this.colonyReady) await this.colonyReady
-        if (this.colony?.warm) await this.colony.warm(warm)
         if (this.disposed || (this.fireFlora && fireExposed)) return
         const data = this.data
         const modPromise = prefetchFireFlora()
@@ -1244,10 +1254,10 @@ export class ProceduralTerrain implements Terrain {
     this.monument = game.add(new Monument(game.scene, game.world, this.sampler, game.camera, true, true), 'Landmark')
     yield
     this.spaceBases = new SpaceBaseSystem(game.scene, game.world, this.sampler, game.camera, true, true)
-    yield* this.spaceBases.rebuildSteps()
     game.add(this.spaceBases, 'Space bases')
-    // The town borrows the base materials. Register its cleanup after the base's.
+    // The base owns both materials from construction. Build the sites together.
     if (this.data.riftTraffic) this.prepareColony()
+    yield* this.spaceBases.rebuildSteps()
     yield
     this.spawnPad = game.add(new MaterializationPad(game.scene, this.sampler, game.camera), 'Materialization pad')
     yield
@@ -2330,6 +2340,7 @@ export class ProceduralTerrain implements Terrain {
       //   waits more than one allowance, and a visit spends at most two on silent workers.
       const job = requestTerrain(worker, key, seed, settings, undefined, rtinLevels, true, { ...work, made: !this.holdsMade(seed, settings, work.arch) }).then(result => {
         if ('data' in result) {
+          if (result.data.riftTraffic) void import('../riftTraffic/colony').catch(() => {})
           let sites: PreparedSites | undefined
           if (this.outcroppings && MARS_OUTCROP_RECIPE.matches(result.data)) {
             try { sites = this.outcroppings.prepareSites(result.data) }
@@ -2625,7 +2636,7 @@ export class ProceduralTerrain implements Terrain {
     this.sampler.data = this.data
     // The new plan and sampler now agree. Let the colony build during the
     // terrain steps below. A watched reshape keeps the old sites until replanting.
-    if (!reshaping && this.data.riftTraffic) this.prepareColony()
+    if (!reshaping) this.prepareColony()
     if (reshaping) this.obsidianFlora?.shaped()
     // The next camera callback would otherwise run the old animals against the new ground.
     if (!reshaping && this.spreadsSlowWork && this.fauna) this.dropFauna()
@@ -2918,7 +2929,7 @@ export class ProceduralTerrain implements Terrain {
     if (watched) yield* this.rebuildAlienBase(changed)
     else drain(this.rebuildAlienBase())
     if (pause) yield
-    if (watched || !this.data.riftTraffic) this.prepareColony()
+    if (watched) this.prepareColony()
     if (watched) { yield* this.outcroppings.rebuildSteps(changed, true, sites); yield }
     else {
       if (covered()) yield* this.underCover(this.outcroppings.rebuildSteps(null, false, sites), this.outcroppings)

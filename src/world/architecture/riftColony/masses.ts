@@ -330,10 +330,11 @@ function relay({m,ground,far}: Kit, {x,z,height,low}: Relay) {
   }
 }
 
-function neighbourhood(kit: Kit, plots: readonly Plot[]) {
+function* neighbourhood(kit: Kit, plots: readonly Plot[]) {
   const {m,block,terrace,homes,court,canopy,near,far} = kit
   let last: { lot: Plot; y: number } | undefined
   for (const lot of plots) {
+    yield
     const { x,z,w,d,angle,row,index,use } = lot
     if (use==='tower') { ridgeGarden(kit,lot); continue }
     const y = terrace(lot)
@@ -489,17 +490,18 @@ export function* townGeometrySteps(
   }
   const spill: Spill[] = [], trees: Planting[] = []
   const lod = detail==='near' ? 1 : detail==='middle' ? 2 : 3
-  const built = yield* spaceBaseGeometrySteps(plan,lod,collider,ground,m=>{
+  const built = yield* spaceBaseGeometrySteps(plan,lod,collider,ground,function* (m) {
     const kit = buildingKit(m,ground,detail,spill,trees)
     const ridge=beacon && (beacon.x!==0 || beacon.z!==0)
     hub(kit,ridge?undefined:beacon?.height)
     if (ridge) relay(kit,beacon)
-    neighbourhood(kit,plots)
+    yield* neighbourhood(kit,plots)
+    yield
     lamps(kit,plan)
     for (const patch of spill) m.addQuad('accent',...patch,true)
   })
   yield
-  const garden = orchard(trees)
+  const garden = yield* orchard(trees)
   const triangleCount = built.triangleCount+(garden?.getIndex()?.count ?? 0)/3
   return { ...built, spillQuads:spill.length, triangleCount, garden }
 }

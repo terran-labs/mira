@@ -9,16 +9,20 @@ export interface Planting { x: number; y: number; z: number; height: number }
 
 /** One cutout batch up close. The coloured crowns in the main batch
  * stand in for these trees beyond the first distance transition. */
-export function orchard(trees: Planting[]) {
+export function* orchard(trees: Planting[]) {
   if (!trees.length) return
-  const models = trees.map(({x,y,z,height},i) => {
-    const tree = alderTree(1409+i,'mid',{height:8.2,radius:0.24,tip:0.04},4.2)
-    const scale = height/8.2
-    return tree.scale(scale,scale,scale).rotateY(i*2.4).translate(x,y,z)
-  })
-  const geometry = mergeGeometries(models)
-  for (const tree of models) tree.dispose()
-  return geometry
+  const models: ReturnType<typeof alderTree>[] = []
+  try {
+    for (const [i,{x,y,z,height}] of trees.entries()) {
+      yield
+      const tree = alderTree(1409+i,'mid',{height:8.2,radius:0.24,tip:0.04},4.2)
+      const scale = height/8.2
+      models.push(tree.scale(scale,scale,scale).rotateY(i*2.4).translate(x,y,z))
+    }
+    return mergeGeometries(models)
+  } finally {
+    for (const tree of models) tree.dispose()
+  }
 }
 
 /** Paint the same full resolution leaves as the forest, in parallel with
