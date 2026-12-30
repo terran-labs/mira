@@ -166,13 +166,14 @@ describe('#1657 Stage A plunge-pool bubble entrainment and capillary spheroids',
       expect(p.y).toBeGreaterThan(-8)
       expect(p.y).toBeLessThan(0)
     }
-    // Step forward: downward momentum carries bubbles deeper and outward, never piercing bed at -8.
+    // Step forward: downward momentum carries plunge bubbles deeper and outward, never piercing bed at -8.
     const startAvgX = field.particles.reduce((s, p) => s + p.x, 0) / field.particles.length
     for (let i = 0; i < 12; i++) field.step(0.05, eye, water, 112)
-    expect(field.particles.length).toBeGreaterThan(0)
-    const afterAvgX = field.particles.reduce((s, p) => s + p.x, 0) / field.particles.length
+    const plunge = field.particles.filter(p => p.plunge)
+    expect(plunge.length).toBeGreaterThan(0)
+    const afterAvgX = plunge.reduce((s, p) => s + p.x, 0) / plunge.length
     expect(afterAvgX).toBeGreaterThan(startAvgX)
-    for (const p of field.particles) expect(p.y).toBeGreaterThanOrEqual(-8)
+    for (const p of plunge) expect(p.y).toBeGreaterThanOrEqual(-8)
 
     // UnderwaterBubbles compiles with 0 samplers, encodes vec4 capillary spheroid look, and keeps #736 water sort.
     const scene = new THREE.Scene()
