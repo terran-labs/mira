@@ -3,10 +3,32 @@ import { Group, Mesh, Scene, type WebGPURenderer } from 'three/webgpu'
 import { CoveredPipelines } from '../../src/core/coveredPipelines'
 import { flashSwitches, readFlashSwitches } from '../../src/core/flashSwitches'
 import { Game } from '../../src/core/Game'
+import { LateShaderList, residentReach } from '../../src/core/lateShaderList'
 import { entryLateShaders, LATE_SHADERS } from '../../src/core/quality'
 import { unseenShaders } from '../../src/core/unseenShaders'
 
 afterEach(() => { vi.restoreAllMocks() })
+
+it('keeps the approaching family out of the opening, then finishes its shaders even as the dive lens widens', async () => {
+  let visible = false, distance = 50
+  const list = new LateShaderList({ building: () => 0, due: () => false, within: () => 0 })
+  const built: string[] = []
+  const queue = (name: string, away: () => number) => list.add('far', {
+    material: name, pipeline: {}, ask() { built.push(name); return true },
+  }, undefined, residentReach(away, () => visible))
+  void queue('distant', () => 150)
+  const one = queue('court', () => distance), two = queue('scales', () => distance)
+  list.cover(() => 1)
+  list.play()
+  expect(built).toEqual([])
+  visible = true
+  list.pump()
+  distance = 100
+  await one
+  expect(built).toEqual(['court', 'scales'])
+  await two
+  list.clear()
+})
 
 /** The landing is over. Every shader asked for so far is there, and so on with those asked for then. */
 async function finish(e: ReturnType<typeof entry>) {

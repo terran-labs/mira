@@ -49,8 +49,10 @@ export const EEL_COLONIES = 3
 export const EELS_IN_COLONY = 36
 
 /** Distances (metres, before fauna.range) each is drawn near, middle, and at all. */
-const OCTOPUS_NEAR = 5, OCTOPUS_MID = 15, OCTOPUS_FAR = 70
-const EEL_NEAR = 7, EEL_MID = 20, EEL_FAR = 60
+const OCTOPUS_NEAR = 5, OCTOPUS_MID = 15
+export const OCTOPUS_FAR = 70
+const EEL_NEAR = 7, EEL_MID = 20
+export const EEL_FAR = 60
 
 /** How far off the bed an octopus carries itself on its round. */
 const OCTOPUS_HOVER = 0.06

@@ -339,8 +339,8 @@ describe('Desert lizards',()=>{
           const top=scene.getObjectByName('Desert Lizards')!
           const {groups}=top.userData.fauna, {site}=groups[0]
           // The car or eye can move after planning but before the cover draws.
-          if (visit==='reload') Object.assign(car,{x:site.x+199,y:site.y,z:site.z})
-          if (visit==='camera') camera.position.set(site.x,site.y+2,site.z+199)
+          if (visit==='reload') Object.assign(car,{x:site.x+145,y:site.y,z:site.z})
+          if (visit==='camera') camera.position.set(site.x,site.y+2,site.z+145)
           const covered=[...cover.precompileMeshes!()]
           await cover.warmCpuDuringBatch!(async()=>{})
           system.update(.01)

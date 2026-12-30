@@ -1,7 +1,7 @@
 import { lodRings, lodWarmers } from '../world/lod/lodWarm'
 import { CoveredPipelines } from './coveredPipelines'
 import type { FarGroup } from './farGroup'
-import { LateShaderList } from './lateShaderList'
+import { LateShaderList, residentReach, type Reach } from './lateShaderList'
 import { gearAsked, gearAtWork, gearWearing, isLateGear, type GearPiece } from './lateGear'
 import { isLateVehiclePart, lateVehiclePartOwners, vehiclePartsAsked, vehiclesSeen, wantVehicle } from './lateVehicleParts'
 import { droppedShaders, noteUnseen, noteUnseenMesh, unseenShaders, wearsSame, type UnseenShader } from './unseenShaders'
@@ -285,7 +285,7 @@ export interface System {
    * Near the end of a covered entry: hand over hidden meshes nobody sees from the landing. Their shaders are asked for
    * after all others and the entry does not wait for them (gfx.lateShaders, #1477).
    */
-  queueLateShaders?(warm: (meshes: THREE.Mesh[], ready?: () => void, reach?: (eye: THREE.Vector3, mesh: THREE.Mesh) => number) => () => void): void
+  queueLateShaders?(warm: (meshes: THREE.Mesh[], ready?: () => void, reach?: (eye: THREE.Vector3, mesh: THREE.Mesh) => number, resident?: boolean) => () => void): void
   /** Gear that somebody could use near the player now. Its shaders belong to what an entry waits for (#1477). */
   nearGear?(): Iterable<GearPiece>
   /** Things that stand together and can be prepared after the landing when nobody sees them from there (#1477). */
@@ -1253,7 +1253,8 @@ export class Game {
     }
     const groups = this.systems.flatMap(system => [...system.farGroups?.() ?? []]).filter(group => group.unseenFrom(eyes)).map(group => ({ group, metres: group.from(eyes) }))
     for (const { group, metres } of groups.sort((a, b) => a.metres - b.metres)) {
-      const reach = () => group.reach(this.eyes())
+      const distance = () => group.reach(this.eyes())
+      const reach = group.resident ? residentReach(distance, () => this.worldInView) : distance
       for (const mesh of group.leave((meshes, ready) => this.warmHiddenMeshes(meshes, ready), metres === Number.MAX_VALUE)) {
         left.add(mesh)
         this.reaches.set(mesh, reach)
@@ -1280,8 +1281,8 @@ export class Game {
     return own ? [this.camera.position, own.object.position] : [this.camera.position]
   }
   /** How far the player is from needing a hidden thing. What is not in here was asked for in play, by an owner somebody came near to. */
-  private farReaches?: WeakMap<THREE.Object3D, () => number>
-  private get reaches() { return this.farReaches ??= new WeakMap<THREE.Object3D, () => number>() }
+  private farReaches?: WeakMap<THREE.Object3D, Reach>
+  private get reaches() { return this.farReaches ??= new WeakMap<THREE.Object3D, Reach>() }
   /** What entries left for later, until it is built. */
   private leftForLater?: LateShaderList
   private get lateList(): LateShaderList {
@@ -1319,8 +1320,11 @@ export class Game {
     batch.onAnswer = () => this.lateList.pump()
     this.lateList.cover(() => batch.waitedFor)
     for (const ring of lodRings) ring.askEarly(this.scene)
-    for (const system of this.systems) system.queueLateShaders?.((meshes, ready, reach) => {
-      if (reach) for (const mesh of meshes) this.reaches.set(mesh, () => Math.min(...this.eyes().map(eye => reach(eye, mesh))))
+    for (const system of this.systems) system.queueLateShaders?.((meshes, ready, reach, resident) => {
+      if (reach) for (const mesh of meshes) {
+        const distance = () => Math.min(...this.eyes().map(eye => reach(eye, mesh)))
+        this.reaches.set(mesh, resident ? residentReach(distance, () => this.worldInView) : distance)
+      }
       return this.warmHiddenMeshes(meshes, ready)
     })
     for (const mesh of [...this.distantMeshes.keys()]) {
@@ -1392,6 +1396,14 @@ export class Game {
       this.flightEnds = null
       this.distantVisibleMs = 0
     } else if (this.distantVisibleMs < SETTLED_AT_LAST) this.distantVisibleMs += sinceDraw
+    // The covered batch can finish before every graph reaches the late list.
+    // Give approaching wildlife the same turn here, one graph per draw.
+    if (this.distantMeshes?.size && !this.distantGoing && !this.lateList.building) {
+      for (const mesh of this.distantMeshes.keys()) {
+        const reach = this.reaches.get(mesh)
+        if (reach?.resident && reach() === 0) return mesh
+      }
+    }
     if (this.quietLanding) return
     // One at a time: not beside another, and after what the entry left for later that stands nearer or that somebody waits for.
     if (this.lateShaders && (this.lateList.ahead || this.distantGoing)) return
@@ -1861,7 +1873,7 @@ export class Game {
   private drawHoldGeneration = 0
 
   /** Flight in preparation. The camera itself may still carry the lobby lens. */
-  arrivalView?: { top: THREE.Vector3; end: THREE.Vector3; narrowFov: number }
+  arrivalView?: { top: THREE.Vector3; end: THREE.Vector3; startFov: number; endFov: number }
 
   /** The galaxy owns presentation until handoff. Only its explicit, covered precompile may draw. */
   get holdDraws(): boolean { return this.drawsHeld }

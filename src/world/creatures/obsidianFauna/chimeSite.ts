@@ -1,3 +1,4 @@
+import type { System } from '../../../core/Game'
 /** The caller and the singers gathered around the master ash drum. */
 import { buildResident, nearArrival } from '../residentBuild'
 import { Group, Vector3 } from 'three/webgpu'
@@ -141,16 +142,23 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
     guard = guardBodies(game, residents, size, mobile)
     for (const [i, { actor }] of ensemble.entries()) attach(actor, i + 1)
     // All ages share the caller's skin and crest pipelines.
-    if (!callerCovered && game.backend === 'webgpu' && game.worldInView) cancelWarm = game.warmHiddenMeshes([...singer.warmMeshes(game.camera)])
+    if (!callerCovered && !cancelWarm && game.backend === 'webgpu' && game.worldInView) cancelWarm = game.warmHiddenMeshes([...singer.warmMeshes(game.camera)])
   })())
   function* warm() {
-    if (singer) {
+    if (singer && tribeInView()) {
       yield* singer.warmMeshes(game.camera)
       callerCovered = true
     }
     if (guard) yield* guard.warm()
   }
-  const precompile = {
+  const precompile: System = {
+    queueLateShaders(request) {
+      // A caller can be audible before any of the tribe is in sight.
+      if (singer && !callerCovered && !cancelWarm) {
+        cancelWarm = request([...singer.warmMeshes(game.camera)], () => { callerCovered = true },
+          eye => away(eye) - tribeReach(), true)
+      }
+    },
     precompileMeshes: warm, precompileQualityMeshes: warm,
     prepareCoveredDraw() {
       if (!caller.done && (nearArrival(game, away, 240) || tribeInView())) caller.now()

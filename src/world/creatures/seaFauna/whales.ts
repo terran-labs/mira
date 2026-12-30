@@ -1,4 +1,6 @@
-import { buildResident } from '../residentBuild'
+import { FarGroup } from '../../../core/farGroup'
+import { faunaRange } from '../../../../shared/faunaParams'
+import { buildResident, nearArrival } from '../residentBuild'
 import * as THREE from 'three/webgpu'
 import { positionWorld, uniform } from 'three/tsl'
 import { tropicWhaleLength } from '../../../../shared/faunaParams'
@@ -364,15 +366,21 @@ export function* greatWhales(stage: SeaStage, plan: TropicSeaPlan): Generator<Sl
   const eye = new THREE.Vector3()
   quietSea()
   setActiveTropicWhales(family)
+  const away = (p: { x: number; z: number }) => family.site
+    ? wrapDistance(family.site.x, family.site.z, p.x, p.z, stage.data.size) : Infinity
+  const sight = () => 360 * faunaRange.value + WHALE_REACH * (family.site?.scale ?? 0)
+  const meshes = () => family.warmMeshes(stage.game.camera)
+  const far = new FarGroup('Great whales', meshes, away, p => away(p) < sight(), 'there', undefined,
+    { inSight: () => nearArrival(stage.game, away, sight()), sight })
   return {
     update({ t, dt, view, vehicles }, current) {
       family.update(current.sea, t, dt, eye.set(view.x, view.y, view.z), view.reach, vehicles)
     },
     visit: visit => family.wildlife(visit),
     whereabouts: (animal, t, current) => family.whereabouts(animal, t, current.sea),
-    meshes: () => family.warmMeshes(stage.game.camera),
-    later: [family.bodies],
+    meshes,
+    later: [{ job: family.bodies, far }],
     hide: () => family.hide(),
-    dispose: () => family.dispose(),
+    dispose() { far.dispose(); family.dispose() },
   }
 }

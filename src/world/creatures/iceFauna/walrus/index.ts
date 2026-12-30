@@ -166,7 +166,8 @@ export function walrusLife(
   }
   const nearHome = () => nearArrival(game, away, levels[2] * faunaRange.value)
   // Nobody else wears their skin, and their belly prints wear the shader of the seals' trail: both wait, or that one is asked for early after all (#1477).
-  const far = new FarGroup('Walruses', warmMeshes, away, (eye) => away(eye) < levels[2] * faunaRange.value, 'there')
+  const far = new FarGroup('Walruses', warmMeshes, away, (eye) => away(eye) < levels[2] * faunaRange.value, 'there', undefined,
+    { inSight: nearHome, sight: () => levels[2] * faunaRange.value })
   let cancelWarm: (() => void) | undefined
   const warmUp: System = {
     precompileMeshes: warmMeshes,
@@ -178,7 +179,7 @@ export function walrusLife(
       if (far.ready || cancelWarm || !home()) return
       for (const mesh of batch.warmMeshes(game.camera)) if (mesh.material === skin) {
         cancelWarm = request([mesh], () => { cancelWarm = undefined },
-          eye => Math.max(0, away(eye) - levels[2] * faunaRange.value))
+          eye => Math.max(0, away(eye) - levels[2] * faunaRange.value), true)
         break
       }
     },
