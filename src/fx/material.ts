@@ -10,6 +10,7 @@ import { cameraInLavaNode } from '../world/water/daylight'
 import { lavaSurfaceMaterials } from '../world/water/underwater'
 import { cutCockpit } from '../world/water/vehicleCutout'
 import { fireNoise, fireRamp, valueNoiseGraph } from '../vehicles/effects/sprites'
+import { blackbodySootChromaticityNode, fireBlackbodyCurveNode } from './blackbody'
 import { clipmapNodes } from '../world/water/clipmap'
 import type { WaveSource } from '../world/water/surface'
 import * as p from './params'
@@ -47,10 +48,26 @@ const noise = (v: Node<'vec2'>): Node<'float'> => Fn((_: unknown[], builder: unk
 const lavaMeltRampF16 = wgslFn(`
 fn lavaMeltRampF16(
   meltIn: f32, bubbleIn: f32, maxRimIn: f32, hullCoreIn: f32,
-  hotColIn: vec3<f32>, amberColIn: vec3<f32>, whiteColIn: vec3<f32>
+  hotColIn: vec3<f32>, amberColIn: vec3<f32>, whiteColIn: vec3<f32>,
+  bbCurveIn: vec4<f32>
 ) -> vec3<f32> {
   let heat = f16(clamp(max(max(meltIn, bubbleIn * 0.95), maxRimIn), 0.0, 1.0));
   let hotC = vec3<f16>(min(hotColIn, vec3<f32>(60000.0)));
+  if (bbCurveIn.w > 0.5) {
+    let hc = f16(clamp(hullCoreIn, 0.0, 1.0));
+    let hEff = clamp(max(heat, hc * 0.96h), 0.0h, 1.0h);
+    let kelvin = clamp(bbCurveIn.x + f32(hEff) * bbCurveIn.y, 600.0, 3600.0);
+    let ug = f16(clamp((kelvin - 740.0) * (1.0 / 2860.0), 0.0, 1.0));
+    let gRaw = clamp(0.005669h + ug * (0.620191h + ug * (0.359434h - 0.249942h * ug)), 0.0h, 1.0h);
+    let g = select(0.0h, gRaw, kelvin > 740.0);
+    let ub = f16(clamp((kelvin - 1760.0) * (1.0 / 1840.0), 0.0, 1.0));
+    let bRaw = clamp(0.002050h + ub * (0.169205h + ub * (0.395761h - 0.084872h * ub)), 0.0h, 1.0h);
+    let b = select(0.0h, bRaw, kelvin > 1760.0);
+    let baseGain = max(hotC.x, max(hotC.y, hotC.z));
+    let variantGain = f16(bbCurveIn.z * (1.0 / 3.45));
+    let rad = baseGain * variantGain * (0.10h + 1.15h * hEff * hEff);
+    return vec3<f32>(vec3<f16>(1.0h, g, b) * rad);
+  }
   let ambC = vec3<f16>(min(amberColIn, vec3<f32>(60000.0)));
   var lit = ambC;
   if (heat < 0.34h) {
@@ -1024,32 +1041,44 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     const crustMix = skin.mul(float(1).sub(maxRim))
 
     // The melt's colour by temperature: disjoint ramps [0,0.34], [0.34,0.62], [0.62,0.86], [0.88,1.0]
-    // evaluated in hardware f16 on shader-f16 WebGPU devices.
+    // evaluated in hardware f16 on shader-f16 WebGPU devices, or unified CIE 1931 Planck blackbody (#1577).
+    const bbCurve = fireBlackbodyCurveNode()
     const lit = (Fn((_: unknown[], builder: unknown) => {
       if (useShaderF16(builder)) {
         enableF16(builder)
         return lavaMeltRampF16({
           meltIn: melt, bubbleIn: bArg, maxRimIn: maxRim, hullCoreIn: hullCoreArg,
           hotColIn: hotCol, amberColIn: amberCol, whiteColIn: whiteCol,
+          bbCurveIn: bbCurve,
         })
       }
       const heat = max(max(melt, bArg.mul(0.95)), maxRim).clamp(0, 1).toVar()
-      const hStep = (lo: number, invSpan: number) => {
-        const t = (lo === 0 ? heat.mul(invSpan) : heat.sub(lo).mul(invSpan)).clamp(0, 1).toVar()
-        return t.mul(t).mul(float(3).sub(t.mul(2)))
-      }
       const cLit = vec3(amberCol).toVar()
-      If(heat.lessThan(0.34), () => {
-        cLit.assign(hotCol.mul(hStep(0, 1 / 0.34).mul(0.4).add(0.1)))
-      }).ElseIf(heat.lessThan(0.62), () => {
-        cLit.assign(hotCol.mul(hStep(0.34, 1 / 0.28).mul(0.5).add(0.5)))
-      }).ElseIf(heat.lessThan(0.86), () => {
-        cLit.assign(mix(hotCol, amberCol, hStep(0.62, 1 / 0.24)))
-      })
-      If(heat.greaterThan(0.88).or(hullCoreArg.greaterThan(0.001)), () => {
-        const wMix = float(0).toVar()
-        If(heat.greaterThan(0.88), () => { wMix.assign(hStep(0.88, 1 / 0.12).mul(0.8)) })
-        cLit.assign(mix(cLit, whiteCol, max(wMix, hullCoreArg.mul(0.9))))
+      If(bbCurve.w.greaterThan(0.5), () => {
+        const hEff = max(heat, hullCoreArg.clamp(0, 1).mul(0.96)).clamp(0, 1).toVar()
+        const kelvin = bbCurve.x.add(hEff.mul(bbCurve.y))
+        const chroma = blackbodySootChromaticityNode(kelvin)
+        const baseGain = max(hotCol.x, max(hotCol.y, hotCol.z))
+        const variantGain = bbCurve.z.mul(1 / 3.45)
+        const rad = baseGain.mul(variantGain).mul(float(0.10).add(hEff.mul(hEff).mul(1.15)))
+        cLit.assign(chroma.mul(rad))
+      }).Else(() => {
+        const hStep = (lo: number, invSpan: number) => {
+          const t = (lo === 0 ? heat.mul(invSpan) : heat.sub(lo).mul(invSpan)).clamp(0, 1).toVar()
+          return t.mul(t).mul(float(3).sub(t.mul(2)))
+        }
+        If(heat.lessThan(0.34), () => {
+          cLit.assign(hotCol.mul(hStep(0, 1 / 0.34).mul(0.4).add(0.1)))
+        }).ElseIf(heat.lessThan(0.62), () => {
+          cLit.assign(hotCol.mul(hStep(0.34, 1 / 0.28).mul(0.5).add(0.5)))
+        }).ElseIf(heat.lessThan(0.86), () => {
+          cLit.assign(mix(hotCol, amberCol, hStep(0.62, 1 / 0.24)))
+        })
+        If(heat.greaterThan(0.88).or(hullCoreArg.greaterThan(0.001)), () => {
+          const wMix = float(0).toVar()
+          If(heat.greaterThan(0.88), () => { wMix.assign(hStep(0.88, 1 / 0.12).mul(0.8)) })
+          cLit.assign(mix(cLit, whiteCol, max(wMix, hullCoreArg.mul(0.9))))
+        })
       })
       return cLit
     })() as unknown as Node<'vec3'>).toVar()
