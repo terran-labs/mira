@@ -31,6 +31,8 @@ const capacities=[24,112,240]
 const ambientCapacities=[16,40,64]
 export const bubbleCapacity = (tier:number) => capacities[Math.max(0,Math.min(2,Math.round(tier)))]
 export const bubbleAmbientCapacity = (tier:number) => ambientCapacities[Math.max(0,Math.min(2,Math.round(tier)))]
+/** Waterfall plunge bubbles are capped at 50% of active capacity so vehicle trails, breath, and vents never starve (#1657). */
+export const bubblePlungeCapacity = (capacity:number) => Math.floor(Math.max(0,capacity)*0.5)
 /** The batch is sized once for the largest tier; a tier change only changes how many are live. */
 export const bubbleBatchCapacity = capacities[2]
 /** Small bubbles rise slower: roughly terminal velocity for millimetre to centimetre bubbles. */
@@ -149,23 +151,32 @@ export class BubbleField {
     this.particles.push(b)
   }
   /**
-   * Entrain aerated plunge-pool bubbles beneath a waterfall impact footprint (#1657).
-   * Plunge depth and downward injection speed scale with waterfall drop height, then scatter
-   * outward along the submerged jet before buoyancy carries the wobbling spheroids back up.
+   * Entrain aerated plunge-pool bubbles tightly inside the submerged impact column at a waterfall foot (#1657).
+   * Strictly bounded to `<= 50%` of `capacity` across all falls combined so submerged vehicles, breath,
+   * and vents keep their full headroom.
    */
   emitPlunge(
     x:number,surfaceY:number,z:number,dropHeight:number,width:number,dirX:number,dirZ:number,
     count:number,water:Water,capacity:number,gravity=9.81,
   ){
     if(!Number.isFinite(x+surfaceY+z+dropHeight+width+dirX+dirZ)||!(count>0)||!(dropHeight>0))return
+    const maxPlunge=bubblePlungeCapacity(capacity)
+    if(maxPlunge<=0)return
+    let livePlunge=0
+    for(let i=0;i<this.particles.length;i++)if(this.particles[i].plunge)livePlunge++
+    const budget=Math.min(count,maxPlunge-livePlunge,capacity-this.particles.length)
+    if(budget<=0)return
     const dLen=Math.hypot(dirX,dirZ)
     const ux=dLen>1e-4?dirX/dLen:1,uz=dLen>1e-4?dirZ/dLen:0
     const perpX=-uz,perpZ=ux
     const span=Math.max(1.2,Math.min(12,width))
+    const coreWidth=Math.min(span*0.52,3.2)
+    const coreLength=Math.min(2.5,span*0.35+1.0)
     const impactSpeed=plungeImpactSpeed(dropHeight,gravity)
-    for(let i=0;i<count&&this.particles.length<capacity;i++){
-      const across=(this.random()-.5)*span*0.85
-      const forward=this.random()*Math.min(5.0,span*0.65+1.2)
+    let emitted=0
+    for(let i=0;i<budget&&this.particles.length<capacity&&livePlunge+emitted<maxPlunge;i++){
+      const across=(this.random()-.5)*coreWidth
+      const forward=0.35+this.random()*coreLength
       const px=x+perpX*across+ux*forward,pz=z+perpZ*across+uz*forward
       if(water.liquidKindAt?.(px,pz)!=='water')continue
       const top=water.liquidHeightAt?.(px,pz)??surfaceY
@@ -174,24 +185,24 @@ export class BubbleField {
       const poolDepth=top-bed
       const maxPen=plungeEntrainmentDepth(dropHeight,poolDepth,gravity)
       if(maxPen<=0.1)continue
-      const radius=0.020+Math.pow(this.random(),1.35)*0.068
-      // Seed bubbles along the upper third of the submerged plunging plume so downward momentum drives them deeper.
-      const depthBias=0.14+this.random()*Math.min(maxPen*0.55,2.2)
+      const radius=0.032+Math.pow(this.random(),1.25)*0.076
+      // Seed bubbles right inside the churning vertical impact column below the waterfall foot.
+      const depthBias=0.12+this.random()*Math.min(maxPen*0.65,2.4)
       const py=Math.max(bed+radius+0.05,Math.min(top-radius-0.06,top-depthBias))
       if(py-radius<=bed||py+radius>=top)continue
       if(this.exclude?.(px,py,pz,radius))continue
       const swirlAngle=this.random()*Math.PI*2
-      const radialPush=(0.35+0.95*this.random())*Math.min(3.4,0.28*impactSpeed)
-      const forwardPush=(0.45+0.75*this.random())*Math.min(3.6,0.26*impactSpeed)
-      // Downward plunge velocity scales with impact speed and available entrainment depth.
-      const depthScale=Math.min(1,maxPen/3.2)
-      const plungeVy=-impactSpeed*(0.24+0.26*this.random())*depthScale
+      const radialPush=(0.25+0.70*this.random())*Math.min(1.6,0.14*impactSpeed)
+      const forwardPush=(0.30+0.65*this.random())*Math.min(1.8,0.15*impactSpeed)
+      // Strong downward plunge momentum keeps the aerated column dense before buoyancy carries it up.
+      const depthScale=Math.min(1,maxPen/3.0)
+      const plungeVy=-impactSpeed*(0.36+0.30*this.random())*depthScale
       const b=this.alloc(
         px,py,pz,radius,
-        2.6+this.random()*3.4,
+        2.0+this.random()*2.4,
         bubbleRiseSpeed(radius)*(1.05+0.25*this.random()),
         this.random()*Math.PI*2,
-        0.05+this.random()*0.10,
+        0.04+this.random()*0.08,
         top,
       )
       b.plunge=true
@@ -199,6 +210,7 @@ export class BubbleField {
       b.vy=plungeVy
       b.vz=uz*forwardPush+Math.sin(swirlAngle)*radialPush
       this.particles.push(b)
+      emitted++
     }
   }
   step(dt:number,eye:{x:number;y:number;z:number},water:Water,capacity:number,enabled=true,split=false,knownSurface?:number,ambientCapacity=capacity){
@@ -221,7 +233,8 @@ export class BubbleField {
     const stepIdx=++this.stepCount
     const particles=this.particles
     const ambCap=Math.min(capacity,ambientCapacity)
-    let used=0,ambUsed=0
+    const plungeCap=bubblePlungeCapacity(capacity)
+    let used=0,ambUsed=0,plungeUsed=0
     for(let i=0;i<particles.length;i++){
       const p=particles[i]
       // Rise with a helical wobble: real bubbles of this size zigzag as they climb.
@@ -267,8 +280,12 @@ export class BubbleField {
         p.top=top
       }
       const isAmbient=!p.vehicle&&!p.vent&&!p.plunge
-      if(used<capacity&&(!isAmbient||ambUsed<ambCap)){particles[used++]=p;if(isAmbient)ambUsed++}
-      else this.pool.push(p)
+      const isPlunge=p.plunge===true
+      if(used<capacity&&(!isAmbient||ambUsed<ambCap)&&(!isPlunge||plungeUsed<plungeCap)){
+        particles[used++]=p
+        if(isAmbient)ambUsed++
+        if(isPlunge)plungeUsed++
+      }else this.pool.push(p)
     }
     particles.length=used
     // Ambient bubbles are sparse: most of the budget is for trails behind moving vehicles.
@@ -490,21 +507,41 @@ export class UnderwaterBubbles {
     const sites=this.resolvePlungeSites()
     if(sites.length===0)return
     const capacity=bubbleCapacity(graphicsLevel.value)
-    const rate=Math.max(12,capacity*0.32)
-    this.plungeCarry+=Math.min(.1,dt)*rate
-    const count=Math.floor(this.plungeCarry)
-    if(count<=0)return
-    this.plungeCarry-=count
+    const maxPlunge=bubblePlungeCapacity(capacity)
+    if(maxPlunge<=0)return
+    let livePlunge=0
+    const particles=this.field.particles
+    for(let i=0;i<particles.length;i++)if(particles[i].plunge)livePlunge++
+    const remaining=maxPlunge-livePlunge
+    if(remaining<=0){this.plungeCarry=0;return}
     const size=this.terrain.wrapSize??this.terrain.size,halfSize=size*0.5,invSize=size>0&&Number.isFinite(size)?1/size:0
-    const g=worldGravity.value
+    const nearby:{site:PlungePoolSite;wx:number;wz:number;d2:number}[]=[]
     for(let i=0;i<sites.length;i++){
       const site=sites[i]
       const dsx=site.x-eye.x,dsz=site.z-eye.z
       const wx=!(invSize>0)||(dsx<halfSize&&dsx>=-halfSize)?site.x:site.x-size*Math.floor(dsx*invSize+0.5)
       const wz=!(invSize>0)||(dsz<halfSize&&dsz>=-halfSize)?site.z:site.z-size*Math.floor(dsz*invSize+0.5)
       const dx=eye.x-wx,dz=eye.z-wz,dy=eye.y-site.y
-      if(dx*dx+dz*dz+dy*dy>1764)continue // 42 m active plunge-pool reach
-      this.field.emitPlunge(wx,site.y,wz,site.height,site.width,site.dirX,site.dirZ,count,this.terrain,capacity,g)
+      const d2=dx*dx+dz*dz+dy*dy
+      if(d2<=1764)nearby.push({site,wx,wz,d2}) // 42 m active plunge-pool reach
+    }
+    if(nearby.length===0)return
+    const rate=Math.max(10,maxPlunge*0.38)
+    this.plungeCarry+=Math.min(.1,dt)*rate
+    const wanted=Math.floor(this.plungeCarry)
+    if(wanted<=0)return
+    this.plungeCarry-=wanted
+    const budget=Math.min(wanted,remaining)
+    if(nearby.length>1)nearby.sort((a,b)=>a.d2-b.d2)
+    const g=worldGravity.value
+    const basePerFall=Math.floor(budget/nearby.length)
+    let extra=budget-basePerFall*nearby.length
+    for(let i=0;i<nearby.length;i++){
+      const share=basePerFall+(extra>0?1:0)
+      if(extra>0)extra--
+      if(share<=0)continue
+      const {site,wx,wz}=nearby[i]
+      this.field.emitPlunge(wx,site.y,wz,site.height,site.width,site.dirX,site.dirZ,share,this.terrain,capacity,g)
     }
   }
   update(dt:number,enabled=true,split=false,knownSurface?:number){
@@ -533,7 +570,7 @@ export class UnderwaterBubbles {
       const po=i*3,lo=i*4
       const axes=capillarySpheroidAxes(p.radius,p.age,p.phase,p.speed)
       const baseGlint=bubbleGlint(depth,p.vent===true)
-      const glint=p.plunge?Math.min(1,Math.max(baseGlint,0.42+0.55*Math.exp(-depth*0.28))):baseGlint
+      const glint=p.plunge?Math.min(1,Math.max(baseGlint,0.72+0.28*Math.exp(-depth*0.22))):baseGlint
       posArr[po]=p.x;posArr[po+1]=p.y;posArr[po+2]=p.z
       lookArr[lo]=p.radius*2*axes.x
       lookArr[lo+1]=p.radius*2*axes.y

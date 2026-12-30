@@ -13,6 +13,8 @@ import {
 import {
   BubbleField,
   UnderwaterBubbles,
+  bubbleCapacity,
+  bubblePlungeCapacity,
   capillarySpheroidAxes,
   plungeEntrainmentDepth,
   plungeImpactSpeed,
@@ -261,5 +263,39 @@ describe('#1657 Stage A plunge-pool bubble entrainment and capillary spheroids',
       for (const p of params.all()) params.set(p.def.id, p.def.default)
       snapSeaLevel()
     }
+  })
+
+  it('caps plunge bubbles at <= 50% of capacity across 10 s at High without starving submerged vehicle trails', () => {
+    const water = { heightAt: () => -10, liquidKindAt: () => 'water' as const, liquidHeightAt: () => 0 }
+    const capacity = bubbleCapacity(2) // High = 240
+    const maxPlunge = bubblePlungeCapacity(capacity) // 120
+    expect(capacity).toBe(240)
+    expect(maxPlunge).toBe(120)
+
+    const field = new BubbleField()
+    const eye = { x: 0, y: -3, z: 0 }
+    field.step(0, eye, water, capacity)
+
+    // Run two nearby waterfalls continuously for 10 full seconds (200 steps @ 0.05 s).
+    for (let step = 0; step < 200; step++) {
+      field.emitPlunge(0, 0, 0, 18, 6, 1, 0, 8, water, capacity)
+      field.emitPlunge(4, 0, 3, 14, 5, 0, 1, 8, water, capacity)
+      field.step(0.05, eye, water, capacity, true, false, 0, 64)
+      let livePlunge = 0
+      for (const p of field.particles) if (p.plunge) livePlunge++
+      expect(livePlunge).toBeLessThanOrEqual(maxPlunge)
+    }
+
+    // Now drive a submerged vehicle beside the falls: it must receive and retain its full bubble trail.
+    for (let step = 0; step < 20; step++) {
+      field.emitPlunge(0, 0, 0, 18, 6, 1, 0, 8, water, capacity)
+      field.emit(1, -3, 0, 6, 1.4, water, capacity, false, 1.25, true)
+      field.step(0.05, eye, water, capacity, true, false, 0, 64)
+    }
+    const plungeCount = field.particles.filter(p => p.plunge).length
+    const vehicleCount = field.particles.filter(p => p.vehicle).length
+    expect(plungeCount).toBeGreaterThan(20)
+    expect(plungeCount).toBeLessThanOrEqual(maxPlunge)
+    expect(vehicleCount).toBeGreaterThanOrEqual(40)
   })
 })

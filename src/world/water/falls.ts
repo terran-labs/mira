@@ -695,9 +695,11 @@ export function lipNotchProfile(u: number, width = 6): number {
 export function ballisticWidthFactor(v0: number, gravity: number, age: number, duration: number, tapered = false): number {
   const t = duration > 1e-6 ? Math.min(1, Math.max(0, age / duration)) : 0
   const thin = ballisticSheetThickness(v0, gravity, age)
-  const waist = tapered ? 0.28 : 0.22
-  const arch = Math.sin(Math.PI * Math.pow(t, 0.82))
-  return Math.max(0.55, Math.min(1, 1 - waist * (0.45 + 0.55 * (1 - thin)) * arch))
+  const waist = tapered ? 0.24 : 0.18
+  // Smoothstep easing keeps full river-lip width across the crest before narrowing along the fall.
+  const ease = t * t * (3 - 2 * t)
+  const arch = Math.sin(Math.PI * ease)
+  return Math.max(0.58, Math.min(1, 1 - waist * (0.4 + 0.6 * (1 - thin)) * arch))
 }
 
 /** A horizontal launch under gravity, joining the lip to the receiving stream.
@@ -800,24 +802,26 @@ export function createFallMaterial(): THREE.MeshStandardNodeMaterial {
   const speed = v0.mul(v0).add(vy.mul(vy)).sqrt().toVar()
   const thin = clamp(v0.div(max(speed, float(0.25))), 0.12, 1.0).toVar()
   const speedRatio = clamp(speed.div(max(v0, float(0.25))), 1.0, 8.0).toVar()
-  // Carved weir lip notches concentrate thicker glassy jets and leave lacy translucent veils between them.
-  // Wide bank roll-off keeps outer edges feathered cleanly into cliff walls with no detached edge ribbons.
+  // Strictly monotonic outer bank envelope prevents detached vertical strands on either flank
+  // while confining carved weir-notch streams and lacy wet-rock windows cleanly to the core.
   const side = p.x.min(float(1).sub(p.x))
-  const bankMask = smoothstep(0.0, 0.24, side)
+  const outerBank = smoothstep(0.03, 0.24, side).toVar()
+  const interior = smoothstep(0.18, 0.34, side).toVar()
   const notchFreq = clamp(sheetW.mul(0.95), 3.0, 9.5)
   const notchPhase = p.x.mul(notchFreq)
   const n1 = sin(notchPhase.mul(Math.PI).add(0.45)).mul(0.5).add(0.5)
   const n2 = sin(notchPhase.mul(Math.PI * 2.13).add(1.7)).mul(0.5).add(0.5)
-  const notch = n1.mul(0.65).add(n2.mul(0.35)).pow(1.35).mul(bankMask).toVar()
+  const rawNotch = n1.mul(0.65).add(n2.mul(0.35)).pow(1.3)
+  const notch = mix(float(1), rawNotch, interior).mul(outerBank).toVar()
   // Volume-conserving local sheet thickness and depth-sheared eddy breakup: thin inter-notch sheets
   // shear into lacy spray early, while thick notch jets advance ahead in curved ballistic chevron folds.
-  const localThin = clamp(thin.mul(float(0.38).add(notch.mul(0.76))), 0.06, 1.0).toVar()
+  const localThin = clamp(thin.mul(float(0.42).add(notch.mul(0.68))), 0.08, 1.0).toVar()
   const shear = float(1).sub(localThin).mul(smoothstep(0.03, 0.68, flight)).toVar()
   const travel = vFall.x
-  const foldedTravel = travel.sub(notch.mul(0.42).mul(smoothstep(0.04, 0.65, flight)))
-  const drift = fastNoise3(vec3(p.x.mul(5.8).add(notch.mul(0.45)), foldedTravel.mul(2.35), time.mul(0.42))).toVar()
+  const foldedTravel = travel.sub(notch.mul(0.38).mul(smoothstep(0.04, 0.65, flight)))
+  const drift = fastNoise3(vec3(p.x.mul(5.8).add(notch.mul(0.35)), foldedTravel.mul(2.35), time.mul(0.42))).toVar()
   const air = smoothstep(0.04, 0.80, flight).toVar()
-  const across = p.x.add(drift.mul(0.065).mul(shear.add(0.18)))
+  const across = p.x.add(drift.mul(0.06).mul(shear.add(0.16)).mul(interior))
   const coarseFreq = clamp(sheetW.mul(1.45), 7.5, 18.0)
   const coarse = rope(fastNoise3(vec3(across.mul(coarseFreq), foldedTravel.mul(1.65).add(speedRatio.mul(0.18)), time.mul(0.68))))
   const fine = Fn(() => {
@@ -828,24 +832,34 @@ export function createFallMaterial(): THREE.MeshStandardNodeMaterial {
     })
     return out
   })().toVar()
-  const lipGlassy = smoothstep(0.0, 0.08, flight).mul(invHermite(flight, 0.08, 1 / 0.28)).mul(localThin)
+  // Seamless lip join: water pours continuously from the bright river crest over flight -> 0
+  // instead of fading to a dark transparent band beneath the lip edge.
+  const lipJoin = invHermite(flight, 0.0, 1 / 0.24).toVar()
+  const lipGlassy = smoothstep(0.0, 0.06, flight).mul(lipJoin).mul(localThin)
   const plungeSurge = smoothstep(0.66, 0.97, flight)
-  const jetWeight = notch.mul(0.58).add(0.42)
-  const taper = smoothstep(0, 0.14, flight).mul(invHermite(flight, 0.83, 1 / 0.17))
-  const edge = smoothstep(0.01, 0.30, side.mul(drift.mul(0.56).add(fine.mul(0.28)).add(notch.mul(0.22)).add(0.88))).mul(taper)
+  const jetWeight = mix(float(1), notch.mul(0.54).add(0.46), interior)
+  const topFeather = smoothstep(0.0, 0.025, flight)
+  const taper = topFeather.mul(invHermite(flight, 0.84, 1 / 0.16))
+  const edge = outerBank.mul(smoothstep(0.02, 0.22, side.add(drift.mul(0.026).mul(outerBank)))).mul(taper)
   const foam = clamp(
-    coarse.mul(0.64).add(fine.mul(0.54)).add(shear.mul(0.34)).add(plungeSurge.mul(0.42))
-      .mul(air.mul(0.84).add(0.16)).mul(jetWeight),
+    coarse.mul(0.62).add(fine.mul(0.52)).add(shear.mul(0.32)).add(plungeSurge.mul(0.42))
+      .mul(air.mul(0.78).add(0.22)).mul(jetWeight)
+      .add(lipJoin.mul(0.26).mul(coarse.mul(0.5).add(0.5))),
     0, 1,
   ).toVar()
-  const foldShade = clamp(notch.mul(0.44).add(coarse.mul(0.24)).add(lipGlassy.mul(0.36)), 0, 1)
-  const deepAqua = materialColor.rgb.mul(vec3(.08, .32, .42))
-  const crestAqua = materialColor.rgb.mul(vec3(.24, .64, .72))
-  material.colorNode = mix(mix(deepAqua, crestAqua, foldShade), vec3(.95, .99, 1), foam)
-  material.roughnessNode = mix(float(0.12), float(0.70), foam)
-  // Inter-notch valleys thin out so wet cliff rock peeks through the lacy curtain between coherent jets.
-  const veilGap = clamp(notch.mul(0.55).add(foam.mul(0.65)).add(lipGlassy.mul(0.35)).add(0.16), 0, 1)
-  const sheetDensity = clamp(localThin.mul(0.30).add(foam.mul(0.68)).add(lipGlassy.mul(0.22)), 0, 0.97).mul(veilGap)
+  const foldShade = clamp(notch.mul(0.40).add(coarse.mul(0.24)).add(lipGlassy.mul(0.34)), 0, 1)
+  const deepAqua = materialColor.rgb.mul(vec3(.14, .44, .52))
+  const crestAqua = materialColor.rgb.mul(vec3(.32, .68, .76))
+  const lipCrestCol = mix(crestAqua, vec3(.78, .91, .97), float(0.58))
+  const bodyCol = mix(mix(deepAqua, crestAqua, foldShade), lipCrestCol, lipJoin.mul(0.82))
+  material.colorNode = mix(bodyCol, vec3(.95, .99, 1), foam)
+  material.roughnessNode = mix(float(0.14), float(0.68), foam)
+  // Inter-notch wet-rock veil windows apply only inside the interior core, never pinching off outer flanks.
+  const veilGap = mix(float(1), clamp(notch.mul(0.56).add(foam.mul(0.64)).add(lipJoin.mul(0.52)).add(0.18), 0, 1), interior)
+  const sheetDensity = max(
+    clamp(localThin.mul(0.32).add(foam.mul(0.66)).add(lipGlassy.mul(0.22)), 0, 0.97).mul(veilGap),
+    lipJoin.mul(0.82),
+  )
   material.opacityNode = edge.mul(sheetDensity)
   return material
 }
