@@ -213,10 +213,14 @@ export class VehicleShade implements System {
     const { p, c } = this.batch, start = BODY_END + (FAN + 1) * this.spots++
     p.setXYZ(start, x, y, z)
     c.setW(start, alpha)
+    const xyz = p.array
+    let j = (start + 1) * 3
     for (let i = 0; i < FAN; i++) {
       const along = .5 * length * fanCos[i], across = .5 * width * fanSin[i]
       const u = along * fx - across * fz, v = along * fz + across * fx
-      p.setXYZ(start + 1 + i, x + u, y + sx * u + sz * v, z + v)
+      xyz[j++] = x + u
+      xyz[j++] = y + sx * u + sz * v
+      xyz[j++] = z + v
     }
   }
 
@@ -275,40 +279,51 @@ export class VehicleShade implements System {
     const sun = this.sun, height = Math.min(length, plan.top + source.restHeight())
     const cast = Math.min(1.55 * length, height * .52 / Math.max(.16, sun.y))
     // Stretch only the down-sun half, keeping the darkest point under the chassis.
+    const along = -(fx * sun.x + fz * sun.z) * cast
+    const across = (fz * sun.x - fx * sun.z) * cast
     for (let s = 0; s < SPOKES; s++) {
-      const u = fx * cos[s] - fz * sin[s], v = fz * cos[s] + fx * sin[s]
-      const extra = Math.max(0, -u * sun.x - v * sun.z) * cast
+      const extra = Math.max(0, along * cos[s] + across * sin[s])
       this.rx[s] = fx * long * cos[s] - fz * wide * sin[s] - sun.x * extra
       this.rz[s] = fz * long * cos[s] + fx * wide * sin[s] - sun.z * extra
     }
+    let crown = 0
     if (!floor.hasRim) {
       floor.hasRim = true
       const center = this.land.liquidCrestAt?.(x, z) ?? -Infinity
       floor.wet = y <= center
       if (floor.wet) { floor.dryUntil = 0; return }
-      let dry = contact && center === -Infinity && this.land.version !== undefined && !Number.isFinite(this.land.iceSurfaceLevel)
+      // The drawn terrain under the fixed ice is the seabed. At ice level
+      // use the wheel plane, still checking the rim for open water.
+      const ice = this.land.iceSurfaceLevel ?? -Infinity
+      const onIce = contact && Math.abs(y - ice) < .01
+      let dry = contact && center === -Infinity && this.land.version !== undefined && !Number.isFinite(ice)
       const reuse = dry && floor.reuse(this.frame, this.land, x, z, this.rx, this.rz)
       if (!reuse) floor.dryUntil = 0
       for (let s = 0; s < SPOKES; s += 2) {
         const u = this.rx[s], v = this.rz[s]
         const plane = y + u * floor.slopeX + v * floor.slopeZ
-        const edge = reuse ? floor.edge(s) : this.height(x + u, z + v)
-        // Keep a deck's plane above the field below it. A steep bank hides the
-        // shade by depth instead of pulling its edge up the wall.
-        const bend = edge - plane
-        const point = Math.abs(bend) > (contact ? .42 : Math.max(Math.abs(u), Math.abs(v))) ? plane : edge
-        floor.rim[s] = point - y
+        const edge = onIce ? plane : reuse ? floor.edge(s) : this.height(x + u, z + v)
+        // Reject a drop off a deck or a steep bank. A long dusk cast can
+        // follow a gradual rise, but must not climb a wall in front.
+        const reach = Math.max(Math.abs(u), Math.abs(v))
+        let bend = edge - plane
+        if (contact ? bend < -.42 || bend > .42 + .10 * reach : Math.abs(bend) > reach) bend = 0
+        floor.rim[s] = contact ? Math.max(0, bend) : bend
+        crown = Math.max(crown, Math.abs(bend))
         if (!reuse) {
           const crest = this.land.liquidCrestAt?.(x + u, z + v) ?? -Infinity
-          if (point <= crest) floor.wet = true
+          if (plane + bend <= crest) floor.wet = true
           if (crest !== -Infinity) dry = false
           if (dry) floor.remember(s, x + u, z + v, edge)
         }
       }
       if (!reuse && dry) floor.cache(this.land, this.frame + 8)
-      // Interpolate opposite neighbours on the unit circle, preserving a tilted plane.
+      // The sun stretches only half the footprint. Interpolate deviations
+      // from the contact plane, then project each actual spoke onto it.
       for (let s = 1; s < SPOKES; s += 2)
-        floor.rim[s] = (floor.rim[s - 1] + floor.rim[(s + 1) % SPOKES]) / (2 * cos[1])
+        floor.rim[s] = (floor.rim[s - 1] + floor.rim[(s + 1) % SPOKES]) * .5
+      for (let s = 0; s < SPOKES; s++)
+        floor.rim[s] += floor.slopeX * this.rx[s] + floor.slopeZ * this.rz[s]
     }
     if (floor.wet) return
     const { p, c } = this.batch, start = (LIMIT - ++this.used) * VERTICES
@@ -322,15 +337,22 @@ export class VehicleShade implements System {
       const reach = PAD_DECK_RADIUS + Math.max(long, wide) + cast
       if (u * u + v * v <= reach * reach) base = Math.max(base, pad.y + PAD_RIM_HEIGHT + .012)
     }
-    p.setXYZ(start, x, base, z)
+    // A convex patch rises above the wheel plane between contacts. Use
+    // the six rim offsets to lift just the body, leaving the tyres planted.
+    const sheet = contact ? base + Math.min(.13, crown * .60) : base
+    p.setXYZ(start, x, sheet, z)
     const body = ball ? dark * .65 : dark
     c.setW(start, body)
+    const xyz = p.array, rgba = c.array
+    let j = 3 * (start + 1), k = 4 * (start + 1) + 3
     for (let r = 0; r < RADII.length; r++) {
       const t = RADII[r], alpha = body * DARK[r]
       for (let s = 0; s < SPOKES; s++) {
-        const i = start + 1 + r * SPOKES + s
-        p.setXYZ(i, x + t * this.rx[s], base + t * floor.rim[s], z + t * this.rz[s])
-        c.setW(i, alpha)
+        xyz[j++] = x + t * this.rx[s]
+        xyz[j++] = sheet + t * floor.rim[s]
+        xyz[j++] = z + t * this.rz[s]
+        rgba[k] = alpha
+        k += 4
       }
     }
     const near = smooth((40 - d) / 6)

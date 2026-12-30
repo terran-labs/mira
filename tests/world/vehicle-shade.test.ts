@@ -114,6 +114,61 @@ it('keeps wheel contacts over a sloped deck above water, and clears the patch at
   expect(shade.mesh.visible).toBe(false)
 })
 
+it('keeps every stretched spoke parallel to a tilted road at low sun', () => {
+  const v = car()
+  v.object.quaternion.setFromAxisAngle(new Vector3(0, 1, 0), .3)
+  const road = (x: number, z: number) => .22 * x - .13 * z
+  v.getWheelEffects = () => [-1, 1].map(x => ({
+    point: new Vector3(x, road(x, 0), 0), normal: new Vector3(-.22, 1, .13).normalize(), grounded: true, slip: 0,
+  }))
+  setup([v], { renderHeightAt: road })
+  sun.set(-.95, .31, .1).normalize()
+  shade.renderUpdate()
+  const g = shade.mesh.geometry, p = g.getAttribute('position')
+  expect(shade.mesh.visible).toBe(true)
+  const clearance = p.getY(g.index!.getX(g.drawRange.start))
+  for (let i = 0; i < g.drawRange.count; i++) {
+    const j = g.index!.getX(g.drawRange.start + i)
+    expect(p.getY(j) - road(p.getX(j), p.getZ(j))).toBeCloseTo(clearance, 5)
+  }
+})
+
+it('keeps the shadow on fixed sea ice over a shallow bank and clear of open leads', () => {
+  const v = car()
+  v.getWheelEffects = () => [-1, 1].map(x => ({
+    point: new Vector3(x, 0, 0), normal: new Vector3(0, 1, 0), grounded: true, slip: 0,
+  }))
+  let open = false
+  setup([v], {
+    iceSurfaceLevel: 0, renderHeightAt: x => x > 0 ? -.36 : -3,
+    liquidCrestAt: x => open && x > 1 ? .05 : -Infinity,
+  })
+  sun.set(.8, .2, 0).normalize()
+  shade.renderUpdate()
+  expect(shade.mesh.visible).toBe(true)
+  const g = shade.mesh.geometry, p = g.getAttribute('position')
+  for (let i = 0; i < g.drawRange.count; i++)
+    expect(p.getY(g.index!.getX(g.drawRange.start + i))).toBeGreaterThan(0)
+  open = true
+  shade.renderUpdate()
+  expect(shade.mesh.visible).toBe(false)
+})
+
+it('clears a rounded road crown between contacts with the existing rim samples', () => {
+  const v = car()
+  const road = (x: number) => .1 * (.9 * .9 - x * x)
+  v.getWheelEffects = () => [-.9, .9].map(x => ({
+    point: new Vector3(x, road(x), 0), normal: new Vector3(.2 * x, 1, 0).normalize(), grounded: true, slip: 0,
+  }))
+  let probes = 0
+  setup([v], { renderHeightAt: x => { probes++; return road(x) } })
+  shade.renderUpdate()
+  expect(probes).toBeLessThanOrEqual(6)
+  expect(shade.mesh.visible).toBe(true)
+  const g = shade.mesh.geometry
+  expect(g.getAttribute('position').getY(g.index!.getX(g.drawRange.start))).toBeGreaterThan(road(0))
+})
+
 it('clears the top of the pad bevel when a tyre crosses the rim', () => {
   const v = car(5)
   v.getWheelEffects = () => [4, 6].map(x => ({ point: new Vector3(x, 0, 0), normal: new Vector3(0, 1, 0), grounded: true, slip: 0 }))
