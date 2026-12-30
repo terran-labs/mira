@@ -2186,6 +2186,10 @@ export class Volcanics implements System {
   private dsReach = Number.NaN
   private dsData: TerrainData | null = null
   private dsLeadWater = false
+  private dsGroundX = Number.NaN
+  private dsGroundZ = Number.NaN
+  private dsGroundH = Number.NaN
+  private dsGroundData: TerrainData | null = null
 
   private syncDrawnSea(level: number): void {
     const cam = this.camera?.position
@@ -2226,7 +2230,19 @@ export class Volcanics implements System {
       opts.camZ = cam.z
       opts.nearReach = nearReach
       if (nearBand) {
-        const depth = level - this.sampler.heightAt(wrapCoord(cam.x, data.size), wrapCoord(cam.z, data.size))
+        const gdx = cam.x - this.dsGroundX, gdz = cam.z - this.dsGroundZ
+        let groundH: number
+        if (this.dsGroundData === data && gdx * gdx + gdz * gdz < 0.01 && level - this.dsGroundH < -0.5) {
+          // Camera is clearly over dry shore (> 0.5 m above sea level) with sub-10 cm jitter; reuse ground height.
+          groundH = this.dsGroundH
+        } else {
+          groundH = this.sampler.heightAt(wrapCoord(cam.x, data.size), wrapCoord(cam.z, data.size))
+          this.dsGroundX = cam.x
+          this.dsGroundZ = cam.z
+          this.dsGroundH = groundH
+          this.dsGroundData = data
+        }
+        const depth = level - groundH
         opts.shoal = shoal(depth, field)
         opts.lensDepth = depth
         opts.near = depth > 0
@@ -2478,6 +2494,7 @@ export class Volcanics implements System {
     this.placedCamZ = NaN
     this.placedSeaLevel = NaN
     this.dsValid = false
+    this.dsGroundData = null
     this.named.clear()
     if (!keep) {
       this.clip?.dispose()

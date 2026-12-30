@@ -1108,12 +1108,12 @@ export class ProceduralTerrain implements Terrain {
     const clearance = { initialized: false, groundY: 0, lastX: 0, lastZ: 0, lastMs: 0 }
     let ceilingX = Number.NaN, ceilingZ = Number.NaN, ceilingVer = -1, ceilingVal = 0
     let lastLeadPlan: LeadPlan | null = null, lastLeadSize = -1, lastLeadEmptySynced = false
-    let lastFollowSea = Number.NaN, lastFollowSeaVer = -1, lastFollowSeaClip: typeof this.clip = undefined
+    let lastFollowSea = Number.NaN, lastFollowSeaVer = -1, lastFollowSeaClip: typeof this.clip | undefined = undefined
     let lastFollowSunX = Number.NaN, lastFollowSunY = Number.NaN, lastFollowSunZ = Number.NaN
-    let lastFollowSunVer = -1, lastFollowSunClip: typeof this.clip = undefined
-    let lastFollowSpaceBases: typeof this.spaceBases = undefined, lastFollowGlacialFlora: typeof this.glacialFlora = undefined
+    let lastFollowSunVer = -1, lastFollowSunClip: typeof this.clip | undefined = undefined
+    let lastFollowSpaceBases: typeof this.spaceBases | undefined = undefined, lastFollowGlacialFlora: typeof this.glacialFlora | undefined = undefined
     let lastCaveSunR = Number.NaN, lastCaveSunG = Number.NaN, lastCaveSunB = Number.NaN
-    let lastCaveLook = -1, lastCaveRock: typeof this.caveRock = undefined
+    let lastCaveLook = -1, lastCaveRock: typeof this.caveRock | undefined = undefined
     let lastSkyHemiR = Number.NaN, lastSkyHemiG = Number.NaN, lastSkyHemiB = Number.NaN
     const sampleHeight = (x: number, z: number) => this.sampler.heightAt(x, z)
     // Glacial holds snow across opal ice too (#1441). Feet and wheels must

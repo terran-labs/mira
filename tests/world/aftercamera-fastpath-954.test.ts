@@ -66,7 +66,7 @@ describe('ProceduralTerrain.afterCamera lossless fast-path (#954)', () => {
         look: { setSea: (l: number) => void; setSun: (d: THREE.Vector3, l: number) => void }
         version: number
       }
-      const sp = terrain.data.spawn ?? { x: 0, y: terrain.heightAt(0, 0), z: 0 }
+      const sp = { x: 0, y: terrain.heightAt(0, 0), z: 0 }
       camera.position.set(sp.x, sp.y + 4, sp.z + 10)
       camera.lookAt(sp.x, sp.y + 1, sp.z - 40)
       camera.updateMatrixWorld(true)
