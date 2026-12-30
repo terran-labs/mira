@@ -922,7 +922,6 @@ export class ClipmapField {
       })
       return relief
     })().toVar()
-    const unpackRoad = (p: GroundNode) => p.z.floor().mul(1 / ROAD_STEPS)
     const raw = Fn((_: unknown[], _builder: unknown) => {
       let baseY: GroundNode = elevation
       if (this.microInGraph || this.microGain.value > 0) {
