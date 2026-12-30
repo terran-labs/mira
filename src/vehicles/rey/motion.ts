@@ -328,21 +328,21 @@ export class ReyMotion {
         rig.leftArm.elbow.rotation.x = mix(rig.leftArm.elbow.rotation.x, 0.92 + 0.08 * rubL, hearth)
         rig.rightArm.elbow.rotation.x = mix(rig.rightArm.elbow.rotation.x, 0.92 + 0.08 * rubR, hearth)
       }
-      // Warm face-to-face Yeti greeting gesture (#1672): friendly open-palm welcome wave + warm posture.
+      // Warm face-to-face Yeti greeting gesture (#1672): friendly raised open-palm wave + warm posture.
       if (greet > 0.003 && !p.waving) {
-        const sway = Math.sin(socialClock * 7.2)
-        const lift = MathUtils.smoothstep(socialClock, 0, 0.45) * (1 - 0.38 * MathUtils.smoothstep(socialClock, 2.2, 3.4))
+        const sway = Math.sin(socialClock * 7.8)
+        const lift = MathUtils.smoothstep(socialClock, 0, 0.35) * (1 - 0.32 * MathUtils.smoothstep(socialClock, 2.8, 3.8))
         const gw = greet * lift
         if (gw > 0.003) {
           rig.rightArm.shoulder.rotation.set(
-            mix(rig.rightArm.shoulder.rotation.x, 0.38, gw),
-            mix(rig.rightArm.shoulder.rotation.y, -0.12, gw),
-            mix(rig.rightArm.shoulder.rotation.z, 2.08 + 0.26 * sway, gw),
+            mix(rig.rightArm.shoulder.rotation.x, 0.22, gw),
+            mix(rig.rightArm.shoulder.rotation.y, -0.14, gw),
+            mix(rig.rightArm.shoulder.rotation.z, 2.38 + 0.28 * sway, gw),
           )
-          rig.rightArm.elbow.rotation.x = mix(rig.rightArm.elbow.rotation.x, 0.62 + 0.12 * Math.cos(socialClock * 7.2), gw)
+          rig.rightArm.elbow.rotation.x = mix(rig.rightArm.elbow.rotation.x, 0.48 + 0.14 * Math.cos(socialClock * 7.8), gw)
         }
-        rig.leftArm.shoulder.rotation.x = mix(rig.leftArm.shoulder.rotation.x, 0.22, greet * 0.6)
-        rig.leftArm.elbow.rotation.x = mix(rig.leftArm.elbow.rotation.x, 0.48, greet * 0.6)
+        rig.leftArm.shoulder.rotation.x = mix(rig.leftArm.shoulder.rotation.x, 0.24, greet * 0.65)
+        rig.leftArm.elbow.rotation.x = mix(rig.leftArm.elbow.rotation.x, 0.52, greet * 0.65)
       }
     }
 

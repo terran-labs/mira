@@ -93,6 +93,7 @@ export class ReySocial {
   private scanWait = 0
   private idleSeconds = 0
   private greetClock = 0
+  private greetFaceClock = 0
   private hearthClock = 0
   private greetedThisIdle = false
   private postTransferGrace = 0
@@ -185,6 +186,7 @@ export class ReySocial {
     this.explicitCommand = true
     this.mode = 'greet-walk'
     this.greetClock = 0
+    this.greetFaceClock = 0
     this.scanWait = 0
   }
 
@@ -240,6 +242,7 @@ export class ReySocial {
     this.control.greetWeight = 0
     this.idleSeconds = 0
     this.greetClock = 0
+    this.greetFaceClock = 0
     this.hearthClock = 0
     this.greetedThisIdle = false
     this.postTransferGrace = 0
@@ -561,10 +564,13 @@ export class ReySocial {
             }
           } else {
             this.mode = 'greet-face'
+            this.greetFaceClock = 0
           }
         } else if (dist > YETI_GREET_STANDOFF + 1.15 && dist < 8.5) {
           // Follow a couple gentle steps if the welcoming Yeti shifts slightly.
           this.mode = 'greet-walk'
+        } else {
+          this.greetFaceClock += safeDt
         }
 
         // Rotate smoothly face-to-face directly onto the Yeti (body yaw + head/eyes).
@@ -578,13 +584,13 @@ export class ReySocial {
         c.velZ = moveZ * wantSpeed
         c.yawRate = -T.MathUtils.clamp(err * YAW_GAIN, -MAX_YAW_RATE, MAX_YAW_RATE)
 
-        // Warm wave & nod once facing the Yeti closely, tapering softly into attentive face-to-face listening.
+        // Warm wave & nod starts fresh upon arriving face-to-face with the Yeti!
         const facingReady = Math.abs(this.facingErrorRad) < 0.45 && this.mode === 'greet-face'
-        const waveWindow = this.greetClock < 3.4 ? 1 : this.explicitCommand ? 0.35 : 0.25
+        const waveWindow = this.greetFaceClock < 3.4 ? 1 : this.explicitCommand ? 0.45 : 0.25
         const targetGreet = facingReady ? waveWindow : 0
-        c.greetWeight = T.MathUtils.lerp(c.greetWeight, targetGreet, 1 - Math.exp(-7 * safeDt))
+        c.greetWeight = T.MathUtils.lerp(c.greetWeight, targetGreet, 1 - Math.exp(-8 * safeDt))
         c.hearthBlend *= Math.exp(-8 * safeDt)
-        c.socialClock = this.greetClock
+        c.socialClock = this.greetFaceClock
 
         // Warm eye-to-eye lock on the greeting Yeti's face, glancing warmly to a second welcoming Yeti every ~3.2 s.
         const glanceSecond = this.hasSecondaryYeti && ((this.greetClock % 5.2) > 3.2)
@@ -592,7 +598,7 @@ export class ReySocial {
         this.writeLookToward(face.x, face.y, face.z, rx, ry, rz, quat)
 
         // In natural gameplay, if Rey finishes greeting right by the hearth, invite him smoothly into the circle!
-        if (!this.explicitCommand && this.hasHearth && hearthDist < 7.2 && this.greetClock > 4.6) {
+        if (!this.explicitCommand && this.hasHearth && hearthDist < 7.2 && this.greetFaceClock > 4.2) {
           this.mode = 'hearth-walk'
           this.hasSeat = false
           this.hearthClock = 0

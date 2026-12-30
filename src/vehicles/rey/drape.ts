@@ -719,10 +719,10 @@ export class ReyDrape {
           const az = gz + nz * aeroN + clamp(rvz, -18, 18) * aeroT
 
           // Gentle natural outward flare at lower outer corners so the hem reads open and flowing.
-          const edgeFlare = outdoor * t * t * (0.85 + 0.4 * Math.min(1, speed / 6))
+          const edgeFlare = outdoor * t * t * (1.1 + 0.5 * Math.min(1, speed / 5))
           pos[i3] = px + vx + (ax + u * edgeFlare) * subDt2
           pos[i3 + 1] = py + vy + ay * subDt2
-          pos[i3 + 2] = pz + vz + (az + 0.45 * outdoor * flex) * subDt2
+          pos[i3 + 2] = pz + vz + (az + 0.55 * outdoor * flex) * subDt2
 
           // Soft guide toward cab-safe envelope while tucked inside Omega's doorway.
           if (cabGuide > 0.001) {
@@ -767,11 +767,11 @@ export class ReyDrape {
           }
         }
 
-        // Structural horizontal constraints (gentle weft compliance preserves natural vertical pleats).
+        // Structural horizontal constraints (soft weft compliance lets natural drapery pleats open & close).
         for (let r = 1; r < SIM_ROWS; r++) {
           for (let c = 0; c < SIM_COLS - 1; c++) {
             const i = r * SIM_COLS + c
-            this.satisfyDistance(i, i + 1, this.segH[i], 0.52, false)
+            this.satisfyDistance(i, i + 1, this.segH[i], 0.42, false)
           }
         }
 
@@ -933,7 +933,7 @@ export class ReyDrape {
           for (let e = 0; e < 2; e++) {
             const elbow = e === 0 ? this.leftElbowTorso : this.rightElbowTorso
             const dx = x - elbow.x, dy = y - elbow.y, dz = z - elbow.z
-            const rad = 0.105
+            const rad = 0.12
             const d2 = dx * dx + dy * dy + dz * dz
             if (d2 < rad * rad) {
               if (d2 > 1e-8) {
@@ -956,7 +956,7 @@ export class ReyDrape {
             const cx = a.x + abx * proj, cy = a.y + aby * proj, cz = a.z + abz * proj
             const dx = x - cx, dy = y - cy, dz = z - cz
             const frac = (s + proj) / LINKS
-            const rad = 0.065 * Math.pow(1 - frac, 1.18) + 0.072
+            const rad = 0.065 * Math.pow(1 - frac, 1.18) + 0.088
             const d2 = dx * dx + dy * dy + dz * dz
             if (d2 < rad * rad) {
               if (dz >= 0 && d2 > 1e-8) {
@@ -1159,7 +1159,7 @@ export class ReyDrape {
           for (let e = 0; e < 2; e++) {
             const elbow = e === 0 ? this.leftElbowTorso : this.rightElbowTorso
             const dx = sx - elbow.x, dy = sy - elbow.y, dz = sz - elbow.z
-            const rad = 0.072
+            const rad = 0.095
             const d2 = dx * dx + dy * dy + dz * dz
             if (d2 < rad * rad && d2 > 1e-8) {
               const s = rad / Math.sqrt(d2)
@@ -1206,7 +1206,7 @@ export class ReyDrape {
               for (let e = 0; e < 2; e++) {
                 const elbow = e === 0 ? this.leftElbowTorso : this.rightElbowTorso
                 const dx = x - elbow.x, dy = y - elbow.y, dz = z - elbow.z
-                const rad = 0.072
+                const rad = 0.095
                 const d2 = dx * dx + dy * dy + dz * dz
                 if (d2 < rad * rad) {
                   if (d2 > 1e-8) {
@@ -1228,7 +1228,7 @@ export class ReyDrape {
               const cx = a.x + abx * proj, cy = a.y + aby * proj, cz = a.z + abz * proj
               const dx = x - cx, dy = y - cy, dz = z - cz
               const frac = (s + proj) / LINKS
-              const rad = 0.065 * Math.pow(1 - frac, 1.18) + 0.042
+              const rad = 0.065 * Math.pow(1 - frac, 1.18) + 0.064
               const d2 = dx * dx + dy * dy + dz * dz
               if (d2 < rad * rad) {
                 if (dz >= 0 && d2 > 1e-8) {
