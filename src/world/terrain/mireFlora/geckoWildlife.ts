@@ -33,7 +33,7 @@ export function geckoWildlife(game: Game | undefined, residents: Resident[], sit
     for (const { root, bounds, gone, audience } of residents) {
       if (audience ? audience.gone : gone) continue
       const p = root.position
-      visit(p.x,p.y+bounds.offsetY,p.z,bounds.radius,2,'mire-gecko','Mire geckos',true,8)
+      visit(p.x,p.y+bounds.offsetY,p.z,bounds.radius,2,'mire-gecko','Mire geckos',true,audience?.tidal ? 12 : 8)
     }
   })
   // One mark per gig keeps five icons from overlapping at driving scale.

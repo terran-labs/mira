@@ -18,6 +18,7 @@
  * Positions are metres from (centreX, 0, centreZ) of the placement, so one translation moves
  * the mesh and its collider to whichever image of the tile is nearest the player.
  */
+import { tidalCollider } from './tidalClub'
 import type { TerrainData } from '../generate'
 import { ROAD_DIST_CAP } from '../generate'
 import { AO_LEAST, CAVITY_FULL_SLOPE, cavityRadiiFor } from '../cavity'
@@ -1009,7 +1010,8 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
         // Anything the field could not place is a bug in the field, not something to draw.
         assertFiniteArrays(ground.positions, ground.normals, rock.positions, rock.normals, rock.glow)
         stage = 5
-        result = { ground, rock, collider: { vertices, indices }, ms: totalMs + (performance.now() - sliceStart) }
+        const collider = c.tidalHall ? tidalCollider(c,vertices,indices) : { vertices, indices }
+        result = { ground, rock, collider, ms: totalMs + (performance.now() - sliceStart) }
         return result
       }
       return result

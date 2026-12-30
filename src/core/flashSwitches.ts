@@ -106,6 +106,8 @@ export interface FlashSwitches {
   waterLean0: boolean
   vehicleShade0: boolean
   seaIceGlint0: boolean
+  /** ?fireBlackbody=0..3: force legacy fire ramps (0) or pin a CIE 1931 Planck blackbody variant (1..3); null follows lava.fireBlackbody (#1577). */
+  fireBlackbody: 0 | 1 | 2 | 3 | null
   /** Keep pipeline requests and hand them over at the tap (1), or not (0), whatever the setting says (#904, Game.ts). */
   tapPipes: 0 | 1 | null
   /** ?ddgi=0 / ?ddgi=1: disable or force 2-cascade toroidal DDGI outdoor GI (#1339). */
@@ -156,6 +158,7 @@ export function readFlashSwitches(search: string): FlashSwitches {
   const post = q.get('post')
   const shadowMap = q.get('shadowMap')
   const gridStep = q.get('gridStep')
+  const fb = q.get('fireBlackbody')
   return {
     blank: on(q, 'blank'),
     shadows0: on(q, 'shadows', '0'),
@@ -192,6 +195,7 @@ export function readFlashSwitches(search: string): FlashSwitches {
     waterLean0: on(q, 'waterLean', '0'),
     vehicleShade0: on(q, 'vehicleShade', '0'),
     seaIceGlint0: on(q, 'seaIceGlint', '0'),
+    fireBlackbody: fb === '0' ? 0 : fb === '1' ? 1 : fb === '2' ? 2 : fb === '3' ? 3 : null,
     tapPipes: on(q, 'tapPipes') ? 1 : on(q, 'tapPipes', '0') ? 0 : null,
     ddgi0: on(q, 'ddgi', '0'),
     ddgi1: on(q, 'ddgi', '1'),
@@ -265,6 +269,7 @@ export function flashSwitchNames(s: FlashSwitches): string[] {
   if (s.waterLean0) out.push('waterLean=0')
   if (s.vehicleShade0) out.push('vehicleShade=0')
   if (s.seaIceGlint0) out.push('seaIceGlint=0')
+  if (s.fireBlackbody !== null) out.push('fireBlackbody=' + s.fireBlackbody)
   if (s.tapPipes !== null) out.push('tapPipes=' + s.tapPipes)
   if (s.ddgi0) out.push('ddgi=0')
   if (s.ddgi1) out.push('ddgi=1')

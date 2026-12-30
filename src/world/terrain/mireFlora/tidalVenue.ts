@@ -1,4 +1,4 @@
-import { Matrix4, Mesh, Vector3, Vector4 } from 'three/webgpu'
+import { InstancedMesh, Matrix4, Mesh, Vector3, Vector4 } from 'three/webgpu'
 import type { Game } from '../../../core/Game'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { LateJob } from '../../../core/sliced'
@@ -10,6 +10,9 @@ import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSu
 import { worldPeople } from '../../people'
 import { headlightsEnabled } from '../../../vehicles/effects/headlights'
 import { attachments, bounce, shoreFrame, type Contacts } from './tidalRock'
+import { clubCast, raveSkin } from './tidalCrowd'
+import type { GeckoActor } from './geckoSocialRig'
+import { canopy } from './tidalCanopy'
 import { garden } from './tidalGarden'
 import { Tissue, pulpit } from './tidalShapes'
 import { spring } from './tidalSpring'
@@ -52,6 +55,8 @@ export class Invitation {
 export function createTidalVenue(site: Circle, game: Game, caves: Watch, seed: number, steps: SocialArgs['steps']) {
   const {yaw,ground} = shoreFrame(site)
   const frame = new Matrix4().makeRotationY(yaw), placed = new Matrix4()
+  const skin=raveSkin(), actors:GeckoActor[]=[]
+  const updates=new WeakMap<Mesh,(beat:number,actors:GeckoActor[],frame:Matrix4)=>void>()
   const lights = tidalLight(), lod = new LodField(detail,1)
   const invitation = new Invitation(), wake = new Vector4()
   const player = new Vector3(), previous = new Vector3()
@@ -66,6 +71,7 @@ export function createTidalVenue(site: Circle, game: Game, caves: Watch, seed: n
       if (m.material===lights.glass) unregisterAcrossWater(m)
       m.removeFromParent()
       m.geometry.dispose()
+      if (m instanceof InstancedMesh) m.dispose()
     }
     meshes.length=0
   }
@@ -81,6 +87,7 @@ export function createTidalVenue(site: Circle, game: Game, caves: Watch, seed: n
     for (const near of [true,false]) {
       const mobile=resolvedQualityProfile()==='mobile'
       const solid = new Tissue(near,mobile), glass = new Tissue(near,mobile)
+      yield* canopy(solid,glass,contacts.roof,sea)
       yield* pulpit(solid,ground)
       yield* spring(solid,glass,ground,sea,contacts.source)
       yield* garden(solid,glass,contacts,ground,sea,seed)
@@ -95,6 +102,15 @@ export function createTidalVenue(site: Circle, game: Game, caves: Watch, seed: n
         game.scene.add(mesh)
         warming.push(mesh)
         yield
+      }
+      const cast=yield* clubCast(near,mobile,contacts.roof,sea,skin)
+      updates.set(cast.bodies,cast.update)
+      for (const mesh of [cast.bodies,cast.gems]) {
+        mesh.visible=false
+        mesh.rotation.y=yaw
+        mesh.position.set(site.x,site.y,site.z)
+        game.scene.add(mesh)
+        warming.push(mesh)
       }
     }
     // Scene membership alone is insufficient. No draw until the renderer
@@ -141,7 +157,7 @@ export function createTidalVenue(site: Circle, game: Game, caves: Watch, seed: n
       arrival = Math.min(1,arrival+dt/Math.max(.001,lodFadeSeconds.value))
       const level = lod.step(0,distance,dt)
       for (let i=0;i<live.length;i++) {
-        const m = live[i], l = i>>1
+        const m = live[i], l = i>>2
         if (l!==level && l!==lod.from[0]) continue
         m.userData.fade=lodFadeValue(lod.mix[0],l!==level,fade*arrival)
         m.position.copy(centre)
@@ -177,9 +193,13 @@ export function createTidalVenue(site: Circle, game: Game, caves: Watch, seed: n
       wake.z=Math.min(6,Math.max(0,now-splashed)*4)
       wake.w=Math.max(0,1-wake.z/6)
       lights.update(clock,beat,wake,response.strength)
+      actors.length=0
       socialShow({steps,count,clock,perches,ground,player:response,draw(i,local,airborne) {
-        return draw(i,placed.multiplyMatrices(frame,local),airborne)
+        const actor=draw(i,placed.multiplyMatrices(frame,local),airborne)
+        if (actor) actors.push(actor)
+        return actor
       }})
+      for (const m of live) if (m.visible) updates.get(m)?.(clock.beat,actors,frame)
     },
     dispose() {
       stop()
@@ -187,6 +207,7 @@ export function createTidalVenue(site: Circle, game: Game, caves: Watch, seed: n
       withdraw()
       retire(live)
       lights.dispose()
+      skin.material.dispose()
     },
   }
 }

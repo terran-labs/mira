@@ -292,7 +292,7 @@ export class ProceduralTerrain implements Terrain {
   private lod: [number, number] | null = null
   private lastRenderQuality: TerrainRenderQuality | null = null
   private look!: TerrainMaterial
-  private clip: { field: ClipmapField; look: TerrainMaterial } | null = null
+  private clip: { field: ClipmapField; look: TerrainMaterial; snow: boolean } | null = null
 
   private detail = 1
   private disposed = false
@@ -325,6 +325,11 @@ export class ProceduralTerrain implements Terrain {
     setFireFissures(data.fireFissures, this)
   }
 
+  private usesSnowField() {
+    const look = this.data.settings.look
+    return snowDeformCompiled() && (look === LOOK_GLACIAL || look === LOOK_ALPINE)
+  }
+
   private makeMeshes(): TerrainMeshes {
     return drain(this.meshSteps(false))
   }
@@ -338,8 +343,9 @@ export class ProceduralTerrain implements Terrain {
     const field = new ClipmapField()
     this.groundReader.follow(field)
     field.setInsetHoles(true)
-    const look = createTerrainMaterial(field.nodes(snowDeformCompiled()), this.look.roadField)
-    this.clip = { field, look }
+    const snow = this.usesSnowField()
+    const look = createTerrainMaterial(field.nodes(snow), this.look.roadField)
+    this.clip = { field, look, snow }
     look.setSummit(this.summitHeight())
     look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
     look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
@@ -362,6 +368,7 @@ export class ProceduralTerrain implements Terrain {
     this.game.scene.remove(this.meshes.group)
     this.meshes.dispose()
     this.clip?.look.dispose()
+    if (this.clip?.snow && !this.usesSnowField()) this.snowDeform?.releaseTargets(true)
     this.clip = null
     this.meshes = this.makeMeshes()
     this.caverns?.refreshGroundMaterial()
@@ -419,6 +426,7 @@ export class ProceduralTerrain implements Terrain {
     this.goatTrails?.update(this.fauna?.goats?.bands(), this.game.camera, this.game.worldInView)
   }
   private fauna?: CastHandle
+  private snowFamily?: CastHandle['glacial']
   /**
    * False where a trunk, a rock or a player's piece fills the disc: what the animals plan round, kept for a visit that starts beside one.
    * Bodies and nests belong in it. Ground kept free for an animal's own walk does not: a link's lens may stand over a path,
@@ -692,13 +700,13 @@ export class ProceduralTerrain implements Terrain {
       this.faunaMoved = undefined
       // The trails and the ground cover both ask for it, and find it baked.
       if (terrainBenchGround.value > 0) yield* benchGroundSteps(data)
-      this.syncGoatTrails(true)
+      this.syncFaunaTrails(true)
       return
     }
     this.fauna = yield* castSteps(context, undefined, this.faunaKeep)
     this.faunaPlan = plan
     this.faunaMoved = undefined
-    this.syncGoatTrails(false)
+    this.syncFaunaTrails(false)
     // The animals' own share of opening a world (#1113), in `miraStartup.phases` and as `mira:world animals`.
     if (!changed) recordStartupPhase('world animals', started, `look ${Math.round(data.settings.look)}`)
     // The leads can be planned again between two pieces. Nobody has seen these animals yet, so no veil.
@@ -706,8 +714,10 @@ export class ProceduralTerrain implements Terrain {
     if (shores && leadsMoveBears(shores, this.faunaLeads, this.leads.plan)) yield* this.makeFauna(changed)
   }
 
-  /** Update the trail map before the cover replants, even when a stroke spared the herd. */
-  private syncGoatTrails(reshaped: boolean): void {
+  /** Cache the live cast on mount or reshape, before the cover replants.
+   * The glacial getter searches the cast. Keep that work out of the per-frame snow pass. */
+  private syncFaunaTrails(reshaped: boolean): void {
+    this.snowFamily = snowDeformCompiled() ? this.fauna?.glacial : undefined
     const bands = this.fauna?.goats?.bands()
     if (!bands) {
       this.goatTrails?.dispose()
@@ -724,6 +734,7 @@ export class ProceduralTerrain implements Terrain {
     this.goatTrails = undefined
     this.fauna?.dispose()
     this.fauna = undefined
+    this.snowFamily = undefined
     this.faunaPlan = null
     this.faunaMoved = undefined
     this.faunaKeep.dispose()
@@ -1086,17 +1097,23 @@ export class ProceduralTerrain implements Terrain {
             this.data.settings.look,
             this.partVehicles,
             sampleHeight,
-            (x, z) => {
-              if (this.isSeaIceAt(x, z)) return false
-              const kind = this.surfaceAt(x, z)
-              return kind === 'snow' || kind === 'ice'
-            },
+            snowContact,
+            0, 0,
+            this.snowFamily,
+            this.data.size,
           )
         }
       },
     }, 'Terrain and collider')
     const clearance = { initialized: false, groundY: 0, lastX: 0, lastZ: 0, lastMs: 0 }
     const sampleHeight = (x: number, z: number) => this.sampler.heightAt(x, z)
+    // Glacial holds snow across opal ice too (#1441). Feet and wheels must
+    // agree here or a walker leaves no prints across the camp clearing.
+    const snowContact = (x: number, z: number) => {
+      if (this.isSeaIceAt(x, z)) return false
+      const kind = this.surfaceAt(x, z)
+      return kind === 'snow' || kind === 'ice'
+    }
     this.followCamera = () => {
       {
         // Curved horizon. Every material in the scene must take the same bend or its objects
@@ -2681,7 +2698,9 @@ export class ProceduralTerrain implements Terrain {
     this.light = null
     takeSkySettings()
     for (const _ of shadeSteps(this.data)) { yield; if (superseded()) return }
-    if (this.data.size === old.size && this.data.resolution === old.resolution) {
+    // A shader with a snow storage binding cannot follow us onto a dry world.
+    const snowChanged = this.clip && this.clip.snow !== this.usesSnowField()
+    if (!snowChanged && this.data.size === old.size && this.data.resolution === old.resolution) {
       if (covered() && this.clip) {
         for (const _ of this.clip.field.prepareSteps(this.data)) { yield; if (superseded()) return }
       }
