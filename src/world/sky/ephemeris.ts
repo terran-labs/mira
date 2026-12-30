@@ -650,11 +650,13 @@ const RAD_TO_DEG_CONV = 180 / Math.PI
 /** Maximum bodies arranged into a grand convergence sweeping arc (3 to 5 vibrant worlds). */
 export const CONVERGENCE_MAX_BODIES = 5
 /** Default elevation (degrees above the horizon) of the grand convergence arc center. */
-export const CONVERGENCE_DEFAULT_ELEVATION_DEG = 25
+export const CONVERGENCE_DEFAULT_ELEVATION_DEG = 26
 /** Default ecliptic tilt (degrees above horizontal) of the sweeping convergence arc. */
-export const CONVERGENCE_DEFAULT_TILT_DEG = 30
+export const CONVERGENCE_DEFAULT_TILT_DEG = 34
 /** Default azimuth offset (degrees clockwise from the Sun's horizontal bearing) when unpinned. */
 export const CONVERGENCE_SUN_AZIMUTH_OFFSET_DEG = 36
+/** Minimum limb-to-limb angular clearance (radians, ~2.6 deg) enforced between adjacent arc bodies. */
+const CONVERGENCE_MIN_LIMB_GAP_RAD = 0.045
 
 interface ConvergenceArcSlot {
   /** Along-arc angular offset from the arc center (degrees). */
@@ -689,11 +691,11 @@ const CONVERGENCE_LAYOUTS: Readonly<Record<number, readonly ConvergenceArcSlot[]
     { alongDeg: 14.2, bowDeg: -1.3, radius: 0.020 },
   ],
   5: [
-    { alongDeg: -16.5, bowDeg: -1.8, radius: 0.022 },
-    { alongDeg: -8.2, bowDeg: 0.9, radius: 0.038 },
-    { alongDeg: 0.8, bowDeg: 2.0, radius: 0.058 },
-    { alongDeg: 10.4, bowDeg: 0.5, radius: 0.031 },
-    { alongDeg: 17.6, bowDeg: -1.6, radius: 0.018 },
+    { alongDeg: -14.8, bowDeg: -1.6, radius: 0.021 },
+    { alongDeg: -7.4, bowDeg: 0.8, radius: 0.036 },
+    { alongDeg: 0.6, bowDeg: 1.9, radius: 0.055 },
+    { alongDeg: 9.2, bowDeg: 0.5, radius: 0.030 },
+    { alongDeg: 15.6, bowDeg: -1.5, radius: 0.017 },
   ],
 }
 
@@ -1058,7 +1060,8 @@ export function applyPlanetaryConvergence<T extends {
   const tx = rx * ct + ux * st, ty = ry * ct + uy * st, tz = rz * ct + uz * st
   const bx = -rx * st + ux * ct, by = -ry * st + uy * ct, bz = -rz * st + uz * ct
 
-  // Coherent oblique stellar lighting across the entire converged arc (crescent to gibbous progression).
+  // Coherent oblique stellar lighting arriving from below-and-beside the arc (matching the set/setting Sun)
+  // so every world displays a curved diagonal crescent-to-gibbous terminator rather than a vertical bisector.
   let side = -1
   if (options.lightSide !== undefined && Number.isFinite(options.lightSide) && options.lightSide !== 0) {
     side = options.lightSide > 0 ? 1 : -1
@@ -1066,9 +1069,9 @@ export function applyPlanetaryConvergence<T extends {
     const sunRight = sun[0] * rx + sun[2] * rz
     if (Math.abs(sunRight) > 0.08) side = sunRight > 0 ? 1 : -1
   }
-  let lx = -cx * 0.08 + rx * (side * 0.92) - ux * 0.38
-  let ly = -cy * 0.08 + ry * (side * 0.92) - uy * 0.38
-  let lz = -cz * 0.08 + rz * (side * 0.92) - uz * 0.38
+  let lx = -cx * 0.24 + rx * (side * 0.78) - ux * 0.58
+  let ly = -cy * 0.24 + ry * (side * 0.78) - uy * 0.58
+  let lz = -cz * 0.24 + rz * (side * 0.78) - uz * 0.58
   const ll = Math.hypot(lx, ly, lz) || 1
   const targetLight: Vec3 = [lx / ll, ly / ll, lz / ll]
 
@@ -1078,14 +1081,41 @@ export function applyPlanetaryConvergence<T extends {
   const blendedDir: Vec3 = [0, 1, 0]
   const blendedLight: Vec3 = [0, 1, 0]
 
-  // Keep maximum radius bounded well below adjacent arc spacing so bodies never overlap even at large scale.
-  const maxSafeRadius = (count > 1 ? 6.8 * DEG_TO_RAD * spanScale * 0.42 : 0.14)
+  // Keep maximum convergence-boosted radius bounded while preserving giant natural parent planets (e.g. Alpine from Moon).
+  const maxSafeRadius = count > 1 ? 6.4 * DEG_TO_RAD * spanScale * 0.42 : 0.14
+  const slotBodyIdx: number[] = new Array(count)
+  const slotTargetR: number[] = new Array(count)
+  const slotAlongRad: number[] = new Array(count)
+  const slotBowRad: number[] = new Array(count)
 
   for (let k = 0; k < count; k++) {
-    const body = bodies[ordered[k]]
-    const slot = layout[fillOrder[k]]
-    const u = slot.alongDeg * DEG_TO_RAD * spanScale
-    const v = slot.bowDeg * DEG_TO_RAD * spanScale
+    const slotIdx = fillOrder[k]
+    const bodyIdx = ordered[k]
+    const slot = layout[slotIdx]
+    const desiredR = Math.min(maxSafeRadius, slot.radius * sizeScale * scaleRatio)
+    slotBodyIdx[slotIdx] = bodyIdx
+    slotTargetR[slotIdx] = Math.max(bodies[bodyIdx].radius, desiredR)
+    slotAlongRad[slotIdx] = slot.alongDeg * DEG_TO_RAD * spanScale
+    slotBowRad[slotIdx] = slot.bowDeg * DEG_TO_RAD * spanScale
+  }
+
+  // Enforce strict limb-to-limb sky clearance outward from the center slot so giant parent planets never overlap flankers.
+  if (count > 1) {
+    const mid = Math.floor(count / 2)
+    for (let j = mid + 1; j < count; j++) {
+      const minAlong = slotAlongRad[j - 1] + slotTargetR[j - 1] + slotTargetR[j] + CONVERGENCE_MIN_LIMB_GAP_RAD
+      if (slotAlongRad[j] < minAlong) slotAlongRad[j] = minAlong
+    }
+    for (let j = mid - 1; j >= 0; j--) {
+      const maxAlong = slotAlongRad[j + 1] - (slotTargetR[j + 1] + slotTargetR[j] + CONVERGENCE_MIN_LIMB_GAP_RAD)
+      if (slotAlongRad[j] > maxAlong) slotAlongRad[j] = maxAlong
+    }
+  }
+
+  for (let slotIdx = 0; slotIdx < count; slotIdx++) {
+    const body = bodies[slotBodyIdx[slotIdx]]
+    const u = slotAlongRad[slotIdx]
+    const v = slotBowRad[slotIdx]
     const cu = Math.cos(u), su = Math.sin(u)
     const cv = Math.cos(v), sv = Math.sin(v)
     const px = cx * cu + tx * su, py = cy * cu + ty * su, pz = cz * cu + tz * su
@@ -1093,9 +1123,7 @@ export function applyPlanetaryConvergence<T extends {
     const dl = Math.hypot(dx, dy, dz) || 1
     targetDir[0] = dx / dl; targetDir[1] = dy / dl; targetDir[2] = dz / dl
 
-    const desiredR = Math.min(maxSafeRadius, slot.radius * sizeScale * scaleRatio)
-    const targetR = Math.max(body.radius, desiredR)
-
+    const targetR = slotTargetR[slotIdx]
     slerpSkyDirection(body.direction, targetDir, ease, blendedDir)
     slerpSkyDirection(body.light, targetLight, ease, blendedLight)
     body.direction[0] = blendedDir[0]; body.direction[1] = blendedDir[1]; body.direction[2] = blendedDir[2]

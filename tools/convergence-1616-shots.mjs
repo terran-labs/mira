@@ -123,9 +123,15 @@ const installHelpers = () => {
   }
   window.frameYetiHearthSky = (isMobile) => {
     const a = window.captureYetiAnchor()
-    // Keep the Yeti hearth & glowing camp in the lower third with aurora + convergence overhead.
-    window.frameAlongBearing(a.bx, a.bz, isMobile ? 0.30 : 0.28, isMobile ? 64 : 62, 13)
-    return [a.bx, 0, a.bz]
+    // Swing slightly rightward (+16 deg) past the tall Glacial horn so the glowing Yeti hearth
+    // sits in the lower-left foreground while all 5 converged planets sweep unobstructed across
+    // the open emerald-violet aurora sky on both Desktop High and Phone Portrait.
+    const yaw = (16 * Math.PI) / 180
+    const cy = Math.cos(yaw), sy = Math.sin(yaw)
+    const bx = a.bx * cy - a.bz * sy
+    const bz = a.bx * sy + a.bz * cy
+    window.frameAlongBearing(bx, bz, isMobile ? 0.34 : 0.31, isMobile ? 64 : 62, 13)
+    return [bx, 0, bz]
   }
   window.frameDefaultDuskConvergence = (isMobile) => {
     const [sx, , sz] = window.sunNow()
@@ -134,7 +140,7 @@ const installHelpers = () => {
     // Match CONVERGENCE_SUN_AZIMUTH_OFFSET_DEG (36 deg) so we inspect the default unpinned arc.
     const az = sunBearing + (36 * Math.PI) / 180
     const bx = Math.sin(az), bz = -Math.cos(az)
-    window.frameAlongBearing(bx, bz, isMobile ? 0.30 : 0.28, isMobile ? 64 : 62, 18)
+    window.frameAlongBearing(bx, bz, isMobile ? 0.32 : 0.30, isMobile ? 64 : 62, 18)
     return [bx, 0, bz]
   }
 }
@@ -215,16 +221,16 @@ try {
       },
       {
         name: 'dusk-horizon-before',
-        label: 'Glacial dusk horizon baseline (convergence 0)',
-        hour: 19.35,
+        label: 'Glacial twilight aurora baseline (convergence 0)',
+        hour: 20.35,
         convergence: 0,
         frame: 'dusk',
         aimAtCamera: false,
       },
       {
         name: 'dusk-horizon-after',
-        label: 'Glacial dusk default convergence arc (convergence 1)',
-        hour: 19.35,
+        label: 'Glacial twilight aurora default convergence arc (convergence 1)',
+        hour: 20.35,
         convergence: 1,
         frame: 'dusk',
         aimAtCamera: false,
@@ -251,7 +257,9 @@ try {
         if (shot.frame === 'yeti') {
           const fwd = window.frameYetiHearthSky(isMobile)
           if (shot.aimAtCamera && window.__miraSky) {
-            window.__miraSky.aimConvergenceAlong(fwd, 24, 28)
+            // Tilt slightly downward right-to-left (-28 deg) so the higher-left planets soar cleanly
+            // above the Glacial horn while the lower-right worlds sweep down into the open aurora sky.
+            window.__miraSky.aimConvergenceAlong(fwd, 28, -28)
           } else {
             window.__miraSky?.aimConvergence(null)
           }
