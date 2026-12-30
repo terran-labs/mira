@@ -16,6 +16,42 @@ type Mark = Point & { yaw: number }
 const gap = (a: Point, b: Point) => hypot(a.x - b.x, a.z - b.z)
 const rise = 1.55
 
+/** A vehicle may be parked across a lane. Check its oriented footprint:
+ * the round traffic envelope is wider than both the truck and the aisle. */
+function clearOfCars(q: Point, radius: number, cars: readonly WorldPerson[], size: number, height: number) {
+  for (const car of cars) {
+    if (!Number.isFinite(car.x + car.y + car.z) || abs(car.y - height) > 5) continue
+    const dx = size ? wrapDelta(car.x, q.x, size) : q.x - car.x
+    const dz = size ? wrapDelta(car.z, q.z, size) : q.z - car.z
+    const yaw = car.heading ?? 0
+    const x = abs(dx*cos(yaw) - dz*sin(yaw)), z = abs(dx*sin(yaw) + dz*cos(yaw))
+    const r = car.radius ?? 0
+    if (hypot(max(0, x - (car.beam || r)), max(0, z - (car.long || r))) < radius + .2) return false
+  }
+  return true
+}
+
+// Turn both places together when the nose of the truck occupies one.
+// Reserve the reach of the larger coat even for the smaller walker.
+function places(site: YetiGathering, guest: Point, cars: readonly WorldPerson[], size: number) {
+  const { hearth: h, approach: a } = site
+  const dx = guest.x - h.x, dz = guest.z - h.z
+  const u = dx*a.z - dz*a.x, v = dx*a.x + dz*a.z
+  for (let k = 0; k < 15; k++) {
+    const turn = (k % 2 ? 1 : -1) * Math.ceil(k / 2) * .21 * (u < 0 ? -1 : 1)
+    const mark = (side: number) => {
+      const yaw = turn + side * (k ? .57 : .68)
+      const d = k ? 3.88 : side < 0 ? 3.05 : 3.44
+      const x = u + d*sin(yaw), z = v - d*cos(yaw)
+      if (z < 4.15 || (z < 7.7 && abs(x) > 3.25)) return
+      const q = { x: h.x + a.z*x + a.x*z, z: h.z - a.x*x + a.z*z }
+      if (clearOfCars(q, 1.5, cars, size, h.y)) return q
+    }
+    const left = mark(-1), right = left && mark(1)
+    if (left && right) return { left, right, origin: { ...guest } }
+  }
+}
+
 // A new decision only at double support. The next foot can follow a moving
 // guest, but a change of mind can never drag the other foot through the snow.
 export class Greeting {
@@ -34,12 +70,13 @@ export class Greeting {
   private gate = false
   private readonly home: Mark
   readonly guest = { x: 0, z: 0 }
+  mark: Point
   leaving = Infinity
 
   constructor(readonly one: Resident, readonly side: number, readonly start: number, readonly site: YetiGathering) {
     const seat = site.seats[one.index]
     this.since = start
-    this.from = this.to = this.home = { x: seat.x, z: seat.z, yaw: atan2(seat.hz, seat.hx) }
+    this.mark = this.from = this.to = this.home = { x: seat.x, z: seat.z, yaw: atan2(seat.hz, seat.hx) }
     // The preceding drawn pose may already have its heels forward for
     // sitting. The skeleton adds that offset once, after the crowd solve.
     standPose(one.member, seat, one.ground, one.pose)
@@ -54,7 +91,7 @@ export class Greeting {
   }
 
   private next(at: number, family: Resident[], obstacles: readonly WorldPerson[], size: number) {
-    const { one, to: p, side, guest, home, site: { hearth: h, approach: a } } = this
+    const { one, to: p, mark, guest, home, site: { hearth: h, approach: a } } = this
     const { scale, species } = one.member.spec
     const back = this.stage === 'return'
     const radius = coatRadius(one.index)
@@ -66,8 +103,6 @@ export class Greeting {
     const lane = Math.sign(across(home))
     const door = point(lane * 2.55, 4.18)
     if (!back && along(p) >= 3.9 || back && gap(p, door) < .42) this.gate = true
-    const cross = clamp(across(guest), 2.9)
-    const mark = point(cross + side * 1.98, max(4.92, along(guest) - (side < 0 ? 2.24 : 2.83)))
     const goal = !this.gate && along(home) < 3 ? door : back ? home : mark
     const d = gap(p, goal)
     const face = back ? home.yaw : atan2(guest.z - p.z, guest.x - p.x)
@@ -84,16 +119,7 @@ export class Greeting {
       for (const other of family) {
         if (other !== one && gap(q, other.pose) < radius + coatRadius(other.index)) return false
       }
-      for (const car of obstacles) {
-        if (!Number.isFinite(car.x + car.y + car.z) || abs(car.y - h.y) > 5) continue
-        const dx = size ? wrapDelta(car.x, q.x, size) : q.x - car.x
-        const dz = size ? wrapDelta(car.z, q.z, size) : q.z - car.z
-        const yaw = car.heading ?? 0
-        const x = abs(dx*cos(yaw) - dz*sin(yaw)), z = abs(dx*sin(yaw) + dz*cos(yaw))
-        const r = car.radius ?? 0
-        if (hypot(max(0, x - (car.beam || r)), max(0, z - (car.long || r))) < radius + .2) return false
-      }
-      return true
+      return clearOfCars(q, radius, obstacles, size, h.y)
     }
     let dx = 0, dz = 0, yaw = dir
     if (d > .001) {
@@ -124,7 +150,7 @@ export class Greeting {
       x: this.to.x + dx * lead + scale * (leg.footX*hx - leg.footZ*hz),
       z: this.to.z + dz * lead + scale * (leg.footX*hz + leg.footZ*hx), hx, hz,
     }
-    if (d < .001 && abs(turn) < .001) {
+    if (goal !== door && d < .001 && abs(turn) < .035) {
       if (++this.still === 2) this.change(back ? 'sit' : 'welcome', at + period)
     } else this.still = 0
   }
@@ -141,7 +167,7 @@ export class Greeting {
       if (!this.duration) this.next(t, family, obstacles, size)
       else if (t >= this.time + this.duration) {
         this.feet[this.step++ % 2] = this.landing
-        this.next(max(t - .15, this.time + this.duration), family, obstacles, size)
+        this.next(max(this.since, t - .15, this.time + this.duration), family, obstacles, size)
       }
     }
     const f = this.duration ? min(1, max(0, (t - this.time) / this.duration)) : 0
@@ -176,7 +202,9 @@ export class Greeting {
 // through the vacant seat or bring two friends through the other aisle.
 export function hearthWelcome(site: YetiGathering, family: Resident[], size: number, harp?: number) {
   const { hearth: h, approach: a } = site
-  let frame = NaN, visitor: number | undefined, away = 0
+  let frame = NaN, visitor: number | undefined, lastSeen = 0
+  let pair: ReturnType<typeof places>
+  const here = { x: 0, z: 0 }
   const delta = (x: number, y: number) => size ? wrapDelta(x, y, size) : y - x
   const ready = (one?: Resident) => one && one.index !== harp && one.free && !one.trip && !one.pending && !one.yielding &&
     !one.pose.moving && one.pose.rest > .98 && one.pose.until > 34 && atFire(site, one.index, one.pose.x, one.pose.z)
@@ -198,8 +226,13 @@ export function hearthWelcome(site: YetiGathering, family: Resident[], size: num
       const x = delta(h.x, car.x), z = delta(h.z, car.z), d = hypot(x,z)
       if (!(d <= (visitor === undefined ? 15 : 18)) || !Number.isFinite(car.y) ||
         abs(car.y - family[0].ground(h.x + x, h.z + z)) > 1.7) continue
-      if (visitor === undefined && (x*a.x + z*a.z < 6 || abs(x*a.z - z*a.x) > 6)) continue
+      if (x*a.x + z*a.z < 4 || abs(x*a.z - z*a.x) > 7) continue
       if (d < best || d === best && car.id < guest!.id) { best = d; guest = car }
+    }
+    if (guest) {
+      here.x = h.x + delta(h.x, guest.x)
+      here.z = h.z + delta(h.z, guest.z)
+      lastSeen = t
     }
     if (visitor === undefined) {
       if (!guest) return
@@ -211,21 +244,24 @@ export function hearthWelcome(site: YetiGathering, family: Resident[], size: num
         gap(family[other].pose, site.seats[other]) > 9 ? family[left ? 6 : 7] : undefined
       const second = ready(opposite) ? opposite! : family[left ? 7 : 6]
       if (!ready(second)) return
+      pair = places(site, here, vehicles, size)
+      if (!pair) return
       visitor = guest.id
       const side = left === (second === opposite) ? -1 : 1
       first.greeting = new Greeting(first, side, t + .38, site)
       second.greeting = new Greeting(second, -side, t + (second === opposite ? .74 : 1.35), site)
     }
-    if (guest) away = t
+    if (guest && pair && gap(pair.origin, here) > .36) pair = places(site, here, vehicles, size) ?? pair
     for (const one of family) {
       const g = one.greeting
       if (!g) continue
       if (g.stage === 'sit' && t > g.since + rise) { one.greeting = undefined; continue }
-      if (guest && g.leaving === Infinity) {
-        g.guest.x = h.x + delta(h.x, guest.x); g.guest.z = h.z + delta(h.z, guest.z)
+      if (guest && pair && g.leaving === Infinity) {
+        g.mark = g.side < 0 ? pair.left : pair.right
+        g.guest.x = here.x; g.guest.z = here.z
         if (g.stage === 'welcome' && gap(g.guest, one.pose) > 5) g.leaving = t + .8
       }
-      if (t - away > .45 || one.pose.until < 18 || t - g.start > 35) g.leaving = min(g.leaving, t + .65)
+      if (t - lastSeen > .45 || one.pose.until < 18 || t - g.start > 35) g.leaving = min(g.leaving, t + .65)
     }
     // One welcome per arrival. A guest who lingers can listen to the music.
     if (!guest && !family.some(one => one.greeting)) visitor = undefined

@@ -10,8 +10,8 @@ import { harpWorld } from './harpWorld'
 
 const gap = (a: { x: number; z: number }, b: typeof a) => Math.hypot(a.x - b.x, a.z - b.z)
 
-it.each([[526290, true], [5, true], [526290, false], [5, false]] as const)(
-  'walks out and back on Glacial %i with harp playing = %s', (seed, playing) => {
+it.each([[526290, true, 0], [5, true, 0], [526290, false, 0], [5, false, 0], [526290, true, 2.45], [5, true, -2.45]] as const)(
+  'walks out and back on Glacial %i with harp playing = %s and offset %i', (seed, playing, offset) => {
   const { data, sampler, plans } = harpWorld(seed)
   const { hearth: h, approach: a, seats } = plans.gathering!
   const harp = plans.harp!, group = plans.yetiPlan.groups[0]
@@ -24,9 +24,9 @@ it.each([[526290, true], [5, true], [526290, false], [5, false]] as const)(
     const x = h.x + a.z*u + a.x*v, z = h.z - a.x*u + a.z*v
     return { x, z, y: sampler.heightAt(x, z) + .92 }
   }
-  const rey: WorldPerson = { id: 17, vehicle: 'rey', ...at(0, 11.3), long: .36, beam: .36, radius: 1.25 }
-  const parked: WorldPerson = { id: 11, vehicle: 'omega', ...at(3.7, 12.8), beam: 1.2, long: 2.25, heading: Math.atan2(a.x, a.z) }
-  const people = [{ id: 17, ...at(0, 11.3) }]
+  const rey: WorldPerson = { id: 17, vehicle: 'rey', ...at(offset, 11.3), long: .36, beam: .36, radius: 1.25 }
+  const parked: WorldPerson = { id: 11, vehicle: 'omega', ...at(offset ? 0 : 3.7, offset ? 12 : 12.8), beam: 1.2, long: 2.25, heading: Math.atan2(a.x, a.z) }
+  const people = [{ id: 17, ...at(offset, 11.3) }]
   const dt = seed === 5 ? .1 : 1 / 30
   const footprints = family.yeti.map(one => one.pose.feet.map(f => ({ ...f, stance: 0 as number })))
   const last = seats.map(s => ({ ...s }))
@@ -47,14 +47,14 @@ it.each([[526290, true], [5, true], [526290, false], [5, false]] as const)(
   }
   for (let frame = 0; frame < 45 / dt; frame++) {
     const t = frame * dt
-    if (t >= 19) Object.assign(rey, at(0, 24))
+    if (t >= 21) Object.assign(rey, at(0, 24))
     tick(t, [rey, parked])
     for (const one of pair()) {
       const { index, pose: p, greeting: g } = one
       if (index === harp.player.index || index === DRUM.player) throw Error('A musician left the performance')
       if (g!.stage === 'rise' && p.rest > 0 && p.rest < 1) rising.add(index)
       if (g!.stage === 'return') returned.add(index)
-      if (g!.stage === 'welcome' && t < 19) {
+      if (g!.stage === 'welcome' && t < 21) {
         welcomed.add(index)
         const cue = newYetiCue()
         welcomeCue(g!, cue, start + t)
@@ -63,7 +63,8 @@ it.each([[526290, true], [5, true], [526290, false], [5, false]] as const)(
           throw Error('The guest has no room or a friend faces away')
       }
       if (!(gap(p, last[index]) <= 1.1*dt && gap(p,h) > 2 + coatRadius(index) - .001 &&
-        gap(p, rey) > coatRadius(index) + .45 && gap(p, parked) > Math.hypot(parked.beam!, parked.long!) + coatRadius(index)))
+        gap(p, rey) > coatRadius(index) + .45 && Math.hypot(Math.max(0, Math.abs((p.x - parked.x)*a.z - (p.z - parked.z)*a.x) - parked.beam!),
+          Math.max(0, Math.abs((p.x - parked.x)*a.x + (p.z - parked.z)*a.z) - parked.long!)) > coatRadius(index)))
         throw Error(`Walker ${index} jumped or clipped at ${t} s`)
       Object.assign(last[index], p)
       for (const [i, f] of p.feet.entries()) {
