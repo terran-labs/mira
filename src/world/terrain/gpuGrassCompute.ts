@@ -630,7 +630,7 @@ export class GpuGrassCompute {
               const wwx = wrapWorldTsl(wx).toVar()
               const wwz = wrapWorldTsl(wz).toVar()
               const minPadD2 = float(1e9).toVar()
-              Loop(padCount, ({ i: pi }: { i: N }) => {
+              Loop({ start: 0, end: int(padCount), type: 'int', condition: '<', name: 'pi' } as never, ({ pi }: N) => {
                 const pad = padsNode.element(pi)
                 const pdx = wrapWorldTsl(wwx.sub(pad.x))
                 const pdz = wrapWorldTsl(wwz.sub(pad.y))
