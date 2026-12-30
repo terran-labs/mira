@@ -78,8 +78,7 @@ import { aerationLight, riverFlow } from './riverFlow'
 import { createMobileSeaSurface, type SunkIce } from './mobileSea'
 import { calmLakeOptics, clearLakeOptics } from './calmOptics'
 import { createCanopyBed, type CanopyWorld } from './canopyBed'
-import { undersideRippleSlope, undersideShade } from './underside'
-import { underwaterExposureScale } from './waterEffectsMath'
+import { undersideLighting, undersideRippleSlope, undersideShade } from './underside'
 
 /** A float node that sums are folded into. TSL's operator typings do not narrow through a loop. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -310,7 +309,7 @@ const waterOpacityFn = Fn(([vy, floorOp, pathVal, negInvClarity, grz]: [N, N, N,
   return out
 }, { vy: 'float', floorOp: 'float', pathVal: 'float', negInvClarity: 'float', grz: 'float', return: 'float' })
 
-const waterOpacityF16 = wgslFn(`
+const waterOpacityF16 = wgslFn(compact(`
 fn waterOpacityF16(vy : f32, floorOp : f32, pathVal : f32, negInvClarity : f32, grz : f32) -> f32 {
   if (vy >= 0.0) {
     if (floorOp >= 0.999) { return floorOp; }
@@ -325,7 +324,7 @@ fn waterOpacityF16(vy : f32, floorOp : f32, pathVal : f32, negInvClarity : f32, 
   let win = smoothstep(${ (SNELL_COS - 0.14).toFixed(6) }h, ${ (SNELL_COS + 0.06).toFixed(6) }h, f16(-vy));
   return f32(mix(0.98h, 0.12h, win));
 }
-`)
+`))
 
 const callWaterOpacity = (vy: N, floorOp: N, pathVal: N, negInvClarity: N, grz: N): N => Fn((_: unknown[], builder: N) => {
   if (useShaderF16(builder)) {
@@ -716,6 +715,25 @@ fn waterCrestLightF16(
 `)
 
 const FOAM_LIN = new THREE.Color(FOAM)
+// The f32 paths share the same channel loss as waterBodyLiftedF16. Skip the
+// three powers in deep water, where only the deep colour can survive.
+function waterBodyColour(grade: Sum, shallowColour: Sum, deepColour: Sum, bodyRates: Sum, opticalOn: Sum) {
+  return Fn(() => {
+    const out = vec3(deepColour).toVar()
+    const g = grade.toVar()
+    If(g.lessThan(0.9999), () => {
+      If(opticalOn.greaterThan(0.5), () => {
+        const rem = float(1).sub(g).clamp().toVar()
+        const keep = pow(vec3(rem), bodyRates)
+        out.assign(deepColour.add(shallowColour.sub(deepColour).mul(keep)))
+      }).Else(() => {
+        out.assign(mix(shallowColour, deepColour, g))
+      })
+    })
+    return out
+  })()
+}
+
 const waterBodyLiftedF16 = wgslFn(compact(`
 fn waterBodyLiftedF16(
   path : f32, opticalOn : f32,
@@ -784,7 +802,7 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
   if (resolvedQualityProfile() === 'mobile') {
     return createMobileSeaSurface(variant, {
       hermite, invHermite, waterPath, sightPath, callWaterOpacity, waterNoise3DFn,
-      callChopSlot, swellSlotF16, waterBodyLiftedF16,
+      callChopSlot, swellSlotF16, waterBodyLiftedF16, waterBodyColour,
       chopLostBase, configureWaterBlending, filteredRoughness,
     }, alpineAscentLake, calmLake, still, sunk)
   }
@@ -1659,20 +1677,7 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
   // The body's colour with depth, channel by channel: the strongest channel as shipped, the others
   // reaching the deep colour sooner. Deep open-ocean pixels (grade >= 1 -> 1 - grade === 0, ~85% of
   // sea pixels) skip 3 pow() calls and resolve straight to deepColour.
-  const body = Fn(() => {
-    const out = vec3(deepColour as Sum).toVar()
-    const g = grade.toVar()
-    If(g.lessThan(0.9999), () => {
-      If(opticalOn.greaterThan(0.5), () => {
-        const rem = float(1).sub(g).clamp().toVar()
-        const keep = pow(vec3(rem), bodyRates)
-        out.assign((deepColour as Sum).add((shallowColour as Sum).sub(deepColour as Sum).mul(keep)))
-      }).Else(() => {
-        out.assign(mix(shallowColour, deepColour, g))
-      })
-    })
-    return out
-  })()
+  const body = waterBodyColour(grade, shallowColour, deepColour, bodyRates, opticalOn)
   // Swell crests catch the light: a step toward the shallow colour, brightened. Only the swell:
   // when the chop lifted the colour too, every small cell was printed into the water's body.
   // Scaled by water.scatter: the water returns only a share of the light that falls on it (#77).
@@ -1856,24 +1861,15 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
     })
     return out
   })().toVar()
-  const underExposureScale = uniform(1).setGroup(renderGroup).onRenderUpdate((frame) => {
-    const exp = (frame.renderer as { toneMappingExposure?: number } | null)?.toneMappingExposure
-    return underwaterExposureScale(exp)
-  })
   const underside = Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
     If(faceDirection.lessThan(0), () => {
       const usx = sx.add(undersideRipple.x), usz = sz.add(undersideRipple.y)
       const underNormal = vec3(usx.negate(), 1, usz.negate()).mul(inverseSqrt(usx.mul(usx).add(usz.mul(usz)).add(1)))
-      // Calm alpine lakes wear dark forest-emerald absorption tones from above (#762); from below,
-      // total internal reflection mirrors sunlit water and gravel, so keep a luminous glacial
-      // floor and normalize for low daytime scene exposure (#1328).
-      const underShallow = (calm || clearLook) ? max(shallowColour, vec3(0.14, 0.56, 0.50)) : shallowColour
-      const underDeep = (calm || clearLook) ? max(deepColour, vec3(0.035, 0.16, 0.19)) : deepColour
       out.assign(undersideShade({
         lookUp: toCam.negate().mul(invDist), normal: underNormal,
         critCos: underTirCos, minEdge: underMinEdge, pixelCos: footprint.mul(invDist).add(undersideRipple.z),
-        sunDir, sunCol: sunLightCol, shallow: underShallow, deep: underDeep, dayLight: liquidDaylightNode.mul(underExposureScale),
+        sunDir, sunCol: sunLightCol, ...undersideLighting(shallowColour, deepColour, !!(calm || clearLook)),
       }))
     })
     return out

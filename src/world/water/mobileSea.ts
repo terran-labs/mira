@@ -42,9 +42,11 @@ import { ICE_WAVE_BLEND } from '../terrain/alpineIce'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import type { WaterMode, WaterSurface, WaveSource } from './surface'
 import { calmLakeOptics, clearLakeOptics } from './calmOptics'
-import { MOBILE_CAPILLARY_OCTAVES, capillarySlope, waterCapillary } from './capillary'
+import {
+  MOBILE_CAPILLARY_MAX_FOOTPRINT, MOBILE_CAPILLARY_OCTAVES, capillarySlope, mobileOceanSlope, waterCapillary,
+} from './capillary'
 import { createCanopyBed } from './canopyBed'
-import { undersideRippleSlope, undersideShade } from './underside'
+import { undersideLighting, undersideRippleSlope, undersideShade } from './underside'
 import { caveSkyAccess } from '../terrain/caves/skyAccessNodes'
 import { flashSwitches } from '../../core/flashSwitches'
 import {
@@ -111,6 +113,7 @@ export interface MobileSeaHelpers {
   callChopSlot: (along: N, across: N, k: N, cOff: N, sOff: N, phase: N, slope: N, keep: N, warp: N) => THREE.Node<'vec3'>
   swellSlotF16: N
   waterBodyLiftedF16: N
+  waterBodyColour: (grade: N, shallow: N, deep: N, rates: N, opticalOn: N) => N
   chopLostBase: THREE.Node<'vec2'>
   configureWaterBlending: (material: THREE.MeshStandardNodeMaterial | THREE.MeshBasicNodeMaterial) => void
   filteredRoughness: (base: THREE.Node<'float'>, lost: THREE.Node<'float'>) => THREE.Node<'float'>
@@ -123,7 +126,7 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
   const mode = variant === 'singing-sea' ? 'sea' : variant === 'singing-river' ? 'river' : variant
   const {
     hermite, invHermite, sightPath, callWaterOpacity, waterNoise3DFn,
-    callChopSlot, swellSlotF16, waterBodyLiftedF16,
+    callChopSlot, swellSlotF16, waterBodyLiftedF16, waterBodyColour,
     chopLostBase, configureWaterBlending, filteredRoughness,
   } = helpers
 
@@ -435,13 +438,20 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
 
   const longCount = CHOP.findIndex(([length]) => length < RIPPLE_LENGTH)
   const longEnd = longCount >= 0 ? longCount : CHOP.length
-  const chopGeomArr = array(CHOP.slice(0, longEnd).map(([length, offset]) => vec4(length, (Math.PI * 2) / length, Math.cos(offset), Math.sin(offset)))).toConst() as N
+  // Emit only the significant digits a float can use, and only the warp we sample.
+  const scalar = (n: number) => Number(n.toPrecision(9))
+  const chopGeomArr = array(CHOP.slice(0, longEnd).map(([length, offset]) =>
+    vec4(length, scalar((Math.PI * 2) / length), scalar(Math.cos(offset)), scalar(Math.sin(offset))))).toConst() as N
   const chopParamArr = array(CHOP.slice(0, longEnd).map(([length, , steepness], i) => {
     const bend = Math.sqrt(CHOP[0][0] / length)
-    return vec4(steepness, WARP[i][0] * bend, WARP[i][1] * bend, 0)
+    return vec2(steepness, scalar(WARP[i][0] * bend))
   })).toConst() as N
   const zeroVec2 = vec2(0, 0)
-  const capillaryGainU = uniform(waterCapillary.value).setGroup(renderGroup).onRenderUpdate(() => Number(waterCapillary.value))
+  const capillaryGainU = uniform(waterCapillary.value).setGroup(renderGroup).onRenderUpdate(() => {
+    if (calm) return waterCapillary.value
+    // Desktop's calm-sea weighting, once per draw.
+    return waterCapillary.value * Math.max(0.2, 1 - smooth01(0.35, 0.85, currentSeaDetailSnapshot().windStrength))
+  })
 
   // One sequential fragment Fn returning vec4(rgb, alpha) so intermediate wave, bed, foam,
   // reflection, and specular registers die immediately instead of spanning separate material hooks.
@@ -463,7 +473,7 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
     const fpGone = footprint.mul(FOOTPRINT_GONE).toConst()
     const invFpSpan = invFootprint.mul(1 / (FOOTPRINT_WHOLE - FOOTPRINT_GONE)).toConst()
     const resolved = (length: THREE.Node<'float'> | number): THREE.Node<'float'> =>
-      hermite(typeof length === 'number' ? float(length) : length, fpGone, invFpSpan)
+      smoothstep(FOOTPRINT_GONE, FOOTPRINT_WHOLE, invFootprint.mul(length))
 
     // Single bilinear bed fetch (no 4-tap triangle split, no 8-tap curvature raymarch).
     const depth = vWaterSurfY.sub(bedAt(p.xz)).toConst()
@@ -545,12 +555,10 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
       sharedNoise.assign(waterNoise3DFn(vec3(p.x.mul(0.18).add(seaSeedOffset.x), p.z.mul(0.18).add(seaSeedOffset.y), seaNoiseTime.mul(0.32))))
     })
 
-    // Long wind chop CHOP[0..3] with cheap trigonometric gust envelope; fine ripples folded into Toksvig variance.
+    // Long wind chop CHOP[0..3]. Unresolved chop contributes to roughness.
     If(detailOn.greaterThan(0.5).and(needStill), () => {
-      const windX: THREE.Node<'float'> = seaWindDir.x
-      const windZ: THREE.Node<'float'> = seaWindDir.y
-      const along = p.x.mul(windX).add(p.z.mul(windZ)).toConst()
-      const across = p.z.mul(windX).sub(p.x.mul(windZ)).toConst()
+      const along = dot(p.xz, seaWindDir).toConst()
+      const across = dot(p.zx, vec2(seaWindDir.x, seaWindDir.y.negate())).toConst()
       const gustTime: THREE.Node<'float'> = seaNoiseTime
       const gust: THREE.Node<'float'> = sin(along.mul(0.024).add(across.mul(0.008)).sub(gustTime.mul(0.14)))
         .add(sin(along.mul(0.039).sub(across.mul(0.015)).sub(gustTime.mul(0.18))))
@@ -562,21 +570,22 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
       const fineVariance: THREE.Node<'float'> = rippleShare.mul(rippleShare).mul(chopLostBase.y).mul(detailShare)
       lost.addAssign(fineVariance)
       If(hasChop, () => {
-        const cAlong = float(0).toVar(), cAcross = float(0).toVar()
+        const windSlope = vec2(0).toVar()
         // Each harmonic may resolve up to 36% of the original fine-wave variance.
         const rippleAmplitude = lakeRipple ? fineVariance.mul(0.72).sqrt().toConst() : null
         const chopKeep = mix(float(1), float(0.25), smoothstep(70, 320, dist)).toConst()
         const facet = mix(float(1), mix(float(0.45), float(1), glitter), hermite(dist, 30, 1 / 120)).toConst()
         Loop(longEnd, ({ i }) => {
           const cg: THREE.Node<'vec4'> = chopGeomArr.element(i)
-          const cp: THREE.Node<'vec4'> = chopParamArr.element(i)
+          const cp: THREE.Node<'vec2'> = chopParamArr.element(i)
           const phase: THREE.Node<'float'> = (chopPhase0 as N).element(i)
           const weight: THREE.Node<'float'> = (chopWeight0 as N).element(i)
           const slope: THREE.Node<'float'> = chopShare.mul(cp.x).mul(weight)
           const keep: THREE.Node<'float'> = resolved(cg.x).mul(facet).mul(chopKeep)
           const warp = sharedNoise.mul(cp.y)
           const r = callChopSlot(along, across, cg.y, cg.z, cg.w, phase, slope, keep, warp).toConst()
-          cAlong.addAssign(r.x); cAcross.addAssign(r.y); lost.addAssign(r.z.mul(detailShare))
+          windSlope.addAssign(r.xy)
+          lost.addAssign(r.z.mul(detailShare))
           if (lakeRipple && rippleAmplitude && calm) {
             // Reuse the two shortest resolved chop phases. cos(2a) = 2 cos(a)^2 - 1:
             // two crossed, wind-driven ripples with no extra wave or noise evaluation.
@@ -595,8 +604,12 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
             })
           }
         })
-        sx.addAssign(cAlong.mul(seaWindDir.x).sub(cAcross.mul(seaWindDir.y)).mul(detailShare))
-        sz.addAssign(cAlong.mul(seaWindDir.y).add(cAcross.mul(seaWindDir.x)).mul(detailShare))
+        // Break up the reflection, Fresnel and sun together before computing their slope derivatives (#1584).
+        if (!calm && !lead) If(uIsSea.and(frontFacing).and(footprint.lessThan(MOBILE_CAPILLARY_MAX_FOOTPRINT)), () => {
+          windSlope.addAssign(mobileOceanSlope(along, across, seaNoiseTime, sharedNoise, invFootprint, capillaryGainU))
+        })
+        sx.addAssign(windSlope.x.mul(seaWindDir.x).sub(windSlope.y.mul(seaWindDir.y)).mul(detailShare))
+        sz.addAssign(windSlope.x.mul(seaWindDir.y).add(windSlope.y.mul(seaWindDir.x)).mul(detailShare))
       }).Else(() => {
         lost.addAssign(chopShare.mul(chopShare).mul(chopLostBase.x).mul(detailShare))
       })
@@ -711,7 +724,7 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
         }) as N).toConst()
       } else {
         const grade = hermite(path, 1.5, 1 / 7.5).mul(LAGOON_BAND).add(hermite(path, 9, 1 / 21).mul(1 - LAGOON_BAND))
-        const body = mix(shallowColour, deepColour, grade)
+        const body = waterBodyColour(grade, shallowColour, deepColour, bodyRates, opticalOn)
         const lifted = mix(body, shallowColour.mul(1.15), hermite(crestN, 0.2, 1.25).mul(0.25).mul(visual.min(1.5))).mul(scatter)
         aboveCol = mix(lifted, color(FOAM), foam.mul(0.9)).toConst()
       }
@@ -733,8 +746,7 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
         lakeRipple.x.mul(seaWindDir.x).sub(lakeRipple.y.mul(seaWindDir.y)),
         lakeRipple.x.mul(seaWindDir.y).add(lakeRipple.y.mul(seaWindDir.x)),
       ) : zeroVec2
-      // One capillary octave (capillary.ts, #762 pass 2) breaks the calm lake's reflection into
-      // horizontal streaks on phones too.
+      // Two gentle ripples break the calm lake's reflection into streaks on phones (#762).
       const capillary = calm ? capillarySlope(p.xz, vec2(seaWindDir.x, seaWindDir.y), seaNoiseTime, footprint, float(1),
         capillaryGainU, MOBILE_CAPILLARY_OCTAVES) : zeroVec2
       const lakeNormal = calm ? calm.reflectionNormal(upNormal, depth, lakeGust, lakeSlope.add(capillary)) : upNormal
@@ -873,14 +885,13 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
         const waterOp = callWaterOpacity(float(0), foamOp, path, extinction, opticalGrazing)
         const alpha = max(waterOp.mul(shoreClear), foamOp).mul(riverFade.x).mul(inAirSurface).toConst()
         out.assign(vec4(body.add(shine), alpha))
-        // Clear shallow water has little body to blend, and its shine is not body: fading both
-        // together left a stream over its stones with no surface at all. Keep the shine whole.
-        if (!lead) If(uIsRiver.and(settle.lessThan(0.99)), () => {
-          const cover = riverFade.y.mul(inAirSurface).mul(stream).toConst()
+        // The reflection stays on the surface even where the bed shows through.
+        if (!lead) If(uIsSea.and(alpha.lessThan(0.999)).or(uIsRiver.and(settle.lessThan(0.99))), () => {
+          const cover = mix(riverFade.y.mul(stream), shoreClear, waterModeU.x).mul(inAirSurface).toConst()
           const veil = max(fresnel, shine.y.min(0.9)).mul(cover)
           // The stones are drawn only near the camera (riverBed.ts). Past them the water's own colour
           // closes over the bed, as it does at a low angle anyway, and no turf shows through.
-          const deep = max(alpha, cover.mul(dist.mul(0.06).sub(1.9).clamp(0, 0.9))).toConst()
+          const deep = max(alpha, cover.mul(waterModeU.y).mul(dist.mul(0.06).sub(1.9).clamp(0, 0.9))).toConst()
           const whole = mix(deep, float(1), veil).toConst()
           out.assign(vec4(body.mul(deep).add(shine.mul(max(cover, deep))).div(whole.max(0.002)), whole))
         })
@@ -897,7 +908,7 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
         const under = (undersideShade({
           lookUp: viewDir.negate(), normal: underNormal,
           critCos: underTirCos, minEdge: underMinEdge, pixelCos: footprint.mul(invDist).add(rip.z),
-          sunDir, sunCol: sunLightCol, shallow: shallowColour, deep: deepColour, dayLight: liquidDaylightNode,
+          sunDir, sunCol: sunLightCol, ...undersideLighting(shallowColour, deepColour, !!(calm || clearLook)),
         }) as N).toConst()
         out.assign(vec4(under.rgb, mix(float(1), underWindowOpacity, under.w).mul(inUndersideSurface)))
       })
