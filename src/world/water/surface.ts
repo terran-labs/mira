@@ -2624,6 +2624,8 @@ export function* riverSurfaceSteps(
       cell: number; carvedHead: boolean
       strip?: readonly { x: number; y: number; z: number }[]
       half?: number
+      /** The receiving channel is flowing water, even at the height of the mouth pool. */
+      flowingMouth?: boolean
     }
     /** Lava bank seating (#1319): clamped mitres, loop trim, slope-conforming roll, and buried outer skirts. */
     lavaBanks?: { cell: number }
@@ -2800,6 +2802,17 @@ export function* riverSurfaceSteps(
   }
   yield
   const from = fanJoints ? trimRiverLoops(path, cols, width, xs, zs) : null
+  // A tributary's pool supplies a level but has no still surface. Blending into lake
+  // shading here switched on a rectangular reflection of the bank (#1641). Keep the
+  // hydraulic blend for seating, and leave the outlet of any upstream lake alone.
+  let flowingFrom = pathLen
+  if (banks?.flowingMouth) {
+    while (flowingFrom > 0) {
+      const p = path[flowingFrom - 1]
+      if (p.blend <= 0 || p.fade < 1 || (flowingFrom < pathLen && p.blend > path[flowingFrom].blend)) break
+      flowingFrom--
+    }
+  }
   const seatFn = options.seat
   const floorY = options.minY ?? -Infinity
   const rows = Math.ceil(RIBBON_PIECE / cols)
@@ -2927,7 +2940,7 @@ export function* riverSurfaceSteps(
       slopes[vi] = slope
       churn[vi] = rowChurn[row]
       edge[vi] = edgeVal
-      confluence[v2] = p.blend
+      confluence[v2] = row >= flowingFrom ? 0 : p.blend
       confluence[v2 + 1] = p.fade
       vi++
     }

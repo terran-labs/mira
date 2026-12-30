@@ -205,6 +205,21 @@ describe('seated rivers lie in the ground', () => {
 describe('confluence weights', () => {
   const flat = (n: number, y = (i: number) => 10 - i * 0.1) => Array.from({ length: n }, (_, i) => ({ x: i * 1.25, y: y(i), z: 0 }))
 
+  it('keeps a tributary flowing into its host without losing the source lake or changing flotation (#1641)', () => {
+    const line = confluenceLine(flat(48, () => 2), x => x < 5 || x > 55 ? 2 : -Infinity)
+    const build = (flowingMouth: boolean) => buildRiverSurface({ heightAt: () => 0 }, line, 8, () => 2, 1, {
+      waterBanks: { cell: 1, carvedHead: false, flowingMouth },
+    })
+    const lake = build(false), stream = build(true)
+    expect(stream.attributes.position.array).toEqual(lake.attributes.position.array)
+    const blend = stream.attributes.confluence
+    expect(blend.getX(0)).toBe(1)
+    expect(lake.attributes.confluence.getX(blend.count - 1)).toBe(1)
+    for (let i = 0; i < blend.count; i++) {
+      if (stream.attributes.position.getX(i) > 30) expect(blend.getX(i)).toBe(0)
+    }
+  })
+
   // Bug: a line across the river where its look changes, or a ribbon end drawn on the pool.
   it('a river into a pool settles from 0 to 1 over the run, then thins to nothing over the water', () => {
     // 60 m of river that reaches a pool at height 4 from x = 70 on.
