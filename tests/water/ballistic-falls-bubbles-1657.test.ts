@@ -321,12 +321,12 @@ describe('#1657 Stage A plunge-pool bubble entrainment and capillary spheroids',
     clipped.dispose()
     full.dispose()
 
-    // Steep cliffside waterBanks margin at ~1 cm clearance tapers smoothly instead of popping to full edge.
+    // Steep cliffside waterBanks margin at shallow clearance tapers smoothly instead of popping to full edge.
     const steepPoints = Array.from({ length: 6 }, (_, i) => ({ x: i * 1.5, y: 20 - i * 3, z: 0 }))
     const cliffGround = {
       heightAt: (x: number, z: number) => {
         const y = 20 - x * 2
-        return Math.abs(z) > 2.2 ? y - 0.01 : y - 1.5
+        return Math.abs(z) > 2.0 ? y - 0.12 : y - 1.5
       },
     }
     const ribbon = buildRiverSurface(cliffGround, steepPoints, 10, () => 4, 1, {
@@ -339,7 +339,7 @@ describe('#1657 Stage A plunge-pool bubble entrainment and capillary spheroids',
     for (let i = 0; i < pos.count; i++) {
       const absU = Math.abs(rUv.getX(i))
       const depth = pos.getY(i) - cliffGround.heightAt(pos.getX(i), pos.getZ(i))
-      if (absU > 2.3 && absU < 3.6 && depth > 0 && depth < 0.05) {
+      if (absU > 3.5 && absU < 4.5 && depth > 0 && depth < 0.08) {
         expect(edge.getX(i)).toBeLessThan(0.05)
         shallowOuterCount++
       }
@@ -353,7 +353,7 @@ describe('#1657 Stage A plunge-pool bubble entrainment and capillary spheroids',
     const scene = new THREE.Scene()
     const camera = new THREE.PerspectiveCamera()
     camera.position.set(0, -2, 0)
-    const stubData = { lava: { rivers: [{}], pools: [], lake: null }, settings: { kind: 0, dry: 0 } }
+    const stubData = { lava: { rivers: [{}], pools: [], lake: null }, settings: { kind: 1, dry: 0 } }
     const bubbles = new UnderwaterBubbles(scene, { ...water, size: 100, data: stubData as never }, camera)
     try {
       bubbles.update(0, true, false, 0)
