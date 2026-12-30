@@ -19,7 +19,7 @@ function strokes(geometry: BufferGeometry) {
     const start = uv.getX(i) === 0
     if (!start && !tracing) continue
     let next = i + 1
-    while (next < color.count && uv.getY(next) > 0) next++
+    while (next < color.count && color.getX(next) < 0 && uv.getX(next) === uv.getX(i) && uv.getY(next) > 0) next++
     // The seam repeats the first point. Average each side just once.
     const center = new Vector3(), radial = new Vector3(), direction = new Vector3()
     for (let j = i; j < next - 1; j++) center.add(radial.fromBufferAttribute(position, j))
