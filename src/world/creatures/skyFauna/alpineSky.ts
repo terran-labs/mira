@@ -356,10 +356,10 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   }
 
   const warmMeshes = function* (): Iterable<THREE.Mesh> { yield* batch.warmMeshes(ctx.game.camera) }
-  const far = new FarGroup('Alpine sky birds', warmMeshes, away, p => away(p) < sight(), 'hidden', 160,
+  const lateFar = new FarGroup('Alpine sky birds', warmMeshes, away, p => away(p) < sight(), 'hidden', 160,
     { inSight: nearSky, sight })
   const warmUp = {
-    farGroups: () => [far],
+    farGroups: () => [lateFar],
     precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes,
     async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>) {
       if (bodies.done) return
@@ -444,7 +444,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       else shown += dt * (1 + Math.max(-.5, Math.min(.5, (room - shown - dt) * .5)))
     }
     const reach = faunaRange.value
-    const open = far.mayDraw(eye)
+    const open = lateFar.mayDraw(eye)
     // Play that opened without them: one 2 ms slice per frame via buildResident; whole build only when already in range (#1512, #1663).
     if (!bodies.done && ctx.game.worldInView) {
       buildResident(bodies, ctx.game, away, eye, 160 * reach, () => !disposed)
@@ -511,7 +511,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   function dispose(): void {
     if (disposed) return
     disposed = true
-    far.dispose()
+    lateFar.dispose()
     bodies.drop()
     unregisterWildlife()
     if (warming) game.remove(warmUp)
