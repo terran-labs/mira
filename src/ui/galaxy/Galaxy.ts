@@ -2524,8 +2524,17 @@ void main() {
   if (tuftAlpha > 0.0 && tuftT < nearest) c = mix(c, tuftColour, tuftAlpha * uWorlds);
   // Glacial's tilted ice rings: exact 3D depth occlusion (tRing < nearest) over sky, orbit lines, and front globe arc (#1678).
   if (uRingIndex >= 0 && uWorlds > 0.001) {
-    vec4 ring = glacialRingSample(uEye, ray, nearest);
-    if (ring.a > 0.001) c = mix(c, ring.rgb, ring.a * uWorlds);
+    float ringT = 1e9;
+    vec4 ring = glacialRingSample(uEye, ray, nearest, ringT);
+    if (ring.a > 0.001) {
+      float ringAlpha = ring.a * uWorlds;
+      c = mix(c, ring.rgb, ringAlpha);
+      // Attenuate additive sun bloom/shafts when the ring passes in front of the sun.
+      if (ringT * dot(ray, uForward) < sunP.z) {
+        float ringDim = 1.0 - ringAlpha * 0.72;
+        sunLight *= ringDim; sunHaze *= ringDim; sunShafts *= ringDim; flare *= ringDim;
+      }
+    }
   }
 #endif
   vec3 markColour = vec3(0.0); float markCover = 0.0;

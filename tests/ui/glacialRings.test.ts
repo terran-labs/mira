@@ -96,6 +96,7 @@ describe('Glacial lobby procedural ice rings (#1678)', () => {
     expect(glsl).toContain('uRingIndex')
     expect(glsl).toContain('uRingAxis')
     expect(glsl).toContain('glacialRingSample')
+    expect(glsl).toContain('out float ringT')
     expect(glsl).toContain('glacialGlobeRingShadow')
   })
 })

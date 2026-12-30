@@ -93,7 +93,7 @@ export function glacialRingShadow(
   const py = rel[1] - lightDir[1] * along
   const pz = rel[2] - lightDir[2] * along
   const perp = Math.hypot(px, py, pz) / radius
-  return smooth(0.96, 1.04, perp)
+  return smooth(0.93, 1.06, perp)
 }
 
 /** Resolve which lobby world slot wears Glacial's ice rings and its current strength for this frame. */
@@ -172,8 +172,9 @@ float glacialGlobeRingShadow(vec3 surfOffset, vec3 lightDir, float r) {
 }
 
 // Analytical 3D ray-plane intersection against Glacial's tilted ice rings.
-// Returns vec4(ringRgb, ringAlpha); visible strictly when the ring hit lies nearer than nearest.
-vec4 glacialRingSample(vec3 eye, vec3 ray, float nearest) {
+// Returns vec4(ringRgb, ringAlpha) and writes the ray hit distance to ringT when hit.
+vec4 glacialRingSample(vec3 eye, vec3 ray, float nearest, out float ringT) {
+  ringT = 1e9;
   if (uRingIndex < 0 || uRingIndex >= uCount || uRingAxis.w <= 0.001) return vec4(0.0);
   vec4 w = uWorld[uRingIndex];
   float r = w.w;
@@ -207,19 +208,20 @@ vec4 glacialRingSample(vec3 eye, vec3 ray, float nearest) {
   float shadow = 1.0;
   if (alongL < 0.0) {
     float perpL = length(rel - light * alongL) * invR;
-    shadow = smoothstep(0.96, 1.04, perpL);
+    shadow = smoothstep(0.93, 1.06, perpL);
   }
-  float sunAngle = 0.42 + 0.58 * (0.40 + 0.60 * abs(dot(ringN, light)));
-  float scatter = pow(max(dot(-ray, light), 0.0), 3.0) * 0.16;
+  float sunAngle = 0.48 + 0.52 * (0.42 + 0.58 * abs(dot(ringN, light)));
+  float scatter = pow(max(dot(-ray, light), 0.0), 3.0) * 0.18;
   float phaseTint = smoothstep(${inner}, ${outer}, rNorm);
-  vec3 iceCol = mix(vec3(0.89, 0.93, 0.98), vec3(0.58, 0.84, 1.00), phaseTint);
-  // Bright sunlit icy dust with cool starlight fill inside the planet's umbra shadow.
-  vec3 litCol = iceCol * mix(vec3(0.94, 0.97, 1.0), vec3(1.0, 0.97, 0.92), 0.45) * ((sunAngle + scatter) * 0.94);
-  vec3 umbraCol = iceCol * vec3(0.45, 0.60, 0.82) * (0.045 + 0.045 * uNight);
+  vec3 iceCol = mix(vec3(0.93, 0.96, 1.00), vec3(0.72, 0.89, 1.00), phaseTint);
+  // Luminous pearlescent icy dust with cool starlight fill inside the planet's umbra shadow.
+  vec3 litCol = iceCol * mix(vec3(0.95, 0.98, 1.0), vec3(1.0, 0.98, 0.94), 0.40) * ((sunAngle + scatter) * 1.04);
+  vec3 umbraCol = iceCol * vec3(0.48, 0.64, 0.86) * (0.08 + 0.05 * uNight);
   vec3 ringCol = mix(umbraCol, litCol, shadow);
   // Smooth grazing attenuation when viewed nearly edge-on so silhouette stays silky.
   float edgeOn = smoothstep(0.005, 0.055, abs(denom));
-  float alpha = clamp(edgeMask * density * uRingAxis.w * edgeOn * 0.86, 0.0, 0.90);
+  float alpha = clamp(edgeMask * density * uRingAxis.w * edgeOn * 0.88, 0.0, 0.91);
+  ringT = tRing;
   return vec4(ringCol, alpha);
 }
 `
