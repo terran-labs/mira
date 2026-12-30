@@ -158,7 +158,7 @@ function drivable(check:HeightSampler,points:Point[]) {
   return true
 }
 
-function grade(data: TerrainData, ground: HeightSampler, path: Point[], protect: (x:number,z:number)=>boolean,
+function grade(data: TerrainData, ground: HeightSampler, path: Point[], protect: (x:number,z:number,fill?:boolean)=>boolean,
   port: ReturnType<typeof surface>, townPad: ReturnType<typeof surface>, town: Point, yaw: number) {
   const points=path.map(p=>({...p,y:ground.heightAt(p.x,p.z)}))
   // The tallest lower bound and lowest upper bound from either direction
@@ -191,7 +191,10 @@ function grade(data: TerrainData, ground: HeightSampler, path: Point[], protect:
   for(let i=0;i<heights.length;i++) {
     if(roadDist[i]>=64) continue
     const x=i%data.resolution*data.cell-data.size/2, z=Math.floor(i/data.resolution)*data.cell-data.size/2
-    if(protect(x,z)) {
+    // Keep the road's tapered fill down to its toe. Clipping it at
+    // the shoreline leaves the whole rise in a single grid cell.
+    const fill = roadDist[i] < 22 && heights[i] > data.heights[i] && !grades[i]
+    if(protect(x,z,fill)) {
       heights[i]=data.heights[i]
       roadDist[i]=64
     }
@@ -236,10 +239,10 @@ export function planTraffic(data: TerrainData, sea: number): TrafficPlan | undef
   const busy=structuralOccupancy(data)
   const rocks=(data.settings.marsButtes??1)>0 ? drain(layMarsSites(data,ground)) : []
   for(const r of [...rocks,...data.marsRocks??[]]) busy.register({x:r.x,z:r.z,radius:r.radius,clearance:0,category:'stone'})
-  const blocked=(x:number,z:number,r:number,site=false)=>{
+  const blocked=(x:number,z:number,r:number,site=false,fill=false)=>{
     x=wrapCoord(x,size); z=wrapCoord(z,size)
     return busy.overlaps(x,z,r,0,site) || nearCavern(data,x,z,r) ||
-      ground.heightAt(x,z)<lavaSurfaceAt(data.lava,x,z,sea)+(site?5:1)
+      ground.heightAt(x,z)<lavaSurfaceAt(data.lava,x,z,fill ? -Infinity : sea)+(site?5:1)
   }
   const targets=destinations(data,ground,start,(x,z,r)=>blocked(x,z,r,true))
   if(!targets)return
@@ -271,7 +274,7 @@ export function planTraffic(data: TerrainData, sea: number): TrafficPlan | undef
     if (!route) continue
     const pad=townLanding(ground,targets.town,route.points,clearanceBlocked)
     if(!pad)continue
-    const deepCuts = grade(data,ground,route.points,(x,z)=>occupied(x,z,6)||blocked(x,z,1),
+    const deepCuts = grade(data,ground,route.points,(x,z,fill)=>occupied(x,z,6)||blocked(x,z,1,false,fill),
       port,pad,targets.town,route.yaw)
     if (!deepCuts) continue
     const town={...targets.town,yaw:route.yaw,y:ground.heightAt(targets.town.x,targets.town.z)}
