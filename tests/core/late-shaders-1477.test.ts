@@ -12,7 +12,14 @@ afterEach(() => { vi.restoreAllMocks() })
 async function finish(e: ReturnType<typeof entry>) {
   e.game.distantVisibleMs = 1000
   e.game.lateList.play()
-  for (let before = -1; before !== e.built.size;) { before = e.built.size; for (const done of e.built.values()) done(); await e.settle() }
+  for (let before = -1; before !== e.built.size;) {
+    before = e.built.size
+    for (const done of e.built.values()) done()
+    await e.settle()
+    e.game.lateList.presented(false)
+    e.game.lateList.presented(false)
+    e.game.lateList.pump()
+  }
 }
 /** A covered entry with one shader it needs still building, and four hidden things in the queue asked for last. */
 function entry() {
@@ -50,6 +57,7 @@ it('builds every late graph while the entry still waits for others, one a turn, 
   e.built.get(e.ground)!()
   await e.settle()
   expect(e.built.size, 'the entry has all it needs: a new one would still be building in the picture').toBe(3)
+  e.game.drawsHeld = false
   e.game.lateList.play()
   e.built.get(e.hidden[0])!(); e.built.get(e.hidden[1])!()
   await e.settle()
@@ -62,7 +70,11 @@ it('builds every late graph while the entry still waits for others, one a turn, 
   expect(e.built.size, 'then one at a time').toBe(4)
   e.built.get(e.hidden[2])!()
   await e.settle()
-  expect([...e.built.keys()], 'and the next as soon as it is there').toEqual([e.ground, ...e.hidden])
+  e.game.drawPresentedWorld(16, 16)
+  e.game.drawPresentedWorld(16, 16)
+  expect(e.built.size).toBe(4)
+  e.game.drawPresentedWorld(16, 16)
+  expect([...e.built.keys()], 'the next after two draws').toEqual([e.ground, ...e.hidden])
   expect(unseenShaders.slice(before).map(s => [s.name, s.owner, s.hidden, s.inPlay]), 'each can be told from something built in view').toEqual([0, 1, 2, 3].map(i => [`find ${i}`, 'cave', true, i >= 2]))
   expect(e.shown, 'the last is still being built').not.toHaveBeenCalled()
   await finish(e)
@@ -249,6 +261,10 @@ it("asks for the shared pipeline on the second ring's turn and shows neither rin
   await e.settle()
   expect(e.asked).toHaveBeenCalledTimes(1)
   for (const listener of e.shown) expect(listener).toHaveBeenCalledTimes(1)
+  expect(e.other).not.toHaveBeenCalled()
+  await e.draw()
+  await e.draw()
+  await e.draw()
   expect(e.other).toHaveBeenCalledTimes(1)
   expect(e.game.lateList.busy).toBe(false)
 })
@@ -260,9 +276,13 @@ it.each(['restored', 'dropped', 'refused'])('keeps pumping while the shared targ
   expect(e.asked).not.toHaveBeenCalled()
   expect(e.shown[1]).not.toHaveBeenCalled()
   await e.draw()
+  await e.draw()
+  await e.draw()
   expect(e.other).toHaveBeenCalledTimes(1)
   if (outcome === 'dropped') e.drawn.clear()
   else e.target(true)
+  await e.draw()
+  await e.draw()
   await e.draw()
   expect(e.asked).toHaveBeenCalledTimes(outcome === 'dropped' ? 0 : 1)
   if (outcome !== 'dropped') {

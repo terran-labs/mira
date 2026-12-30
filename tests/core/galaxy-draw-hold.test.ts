@@ -58,7 +58,7 @@ it.each(['async', 'fallback'])('keeps hidden scenery builds off arrival and cons
     await Promise.resolve()
     expect([...game.distantMeshes.keys()]).toEqual([second])
     expect(ready).not.toHaveBeenCalled()
-    for (let i = 0; i < 4; i++) present(33)
+    for (let i = 0; i < 2; i++) present(33)
     expect(game.distantMeshes.has(second)).toBe(true)
     present(33)
     await Promise.resolve()

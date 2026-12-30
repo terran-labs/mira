@@ -1275,6 +1275,7 @@ export class Game {
   private get lateList(): LateShaderList {
     return this.leftForLater ??= new LateShaderList({
       building: () => this.distantGoing ?? 0,
+      held: () => this.holdDraws,
       due: () => this.distantMeshes?.size > 0 && !this.quietLanding,
       within: () => this.quietLanding ? this.ownSpeed() * LATE_BUILD_SECONDS : Infinity,
     })

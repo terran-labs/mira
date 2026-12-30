@@ -951,9 +951,9 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   The probe reports `graph_only` when Three builds a node graph, returns the
   exact ready pipeline and makes no new GPU request. The same visibility,
   draw, async origin and frame checks still apply.
-  In play, wait for late builds to finish and present two frames before analysing
-  another hidden graph. After discovery in play, keep four free draws. These gaps
-  overlap and never delay a gear press or work under cover (#1130).
+  In play, finish one late build and present two frames before starting the next
+  held request or hidden graph. Pressed gear can still start immediately. Covered
+  preparation keeps its own schedule (#1130).
   Allow at most one skipped 60 Hz refresh per spaced item. Each frame from one before
   the request through one after completion must take at most 36 ms. Count an interval
   over 25 ms as a skip. Two skips in one span fail even when separated. Consecutive

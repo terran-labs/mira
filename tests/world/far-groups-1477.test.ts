@@ -202,7 +202,15 @@ it('does not wait for a far thing at the entry, and waits for the same thing nea
     const before = entered
     // Far things asked for in play come one after another once the landing is over.
     if (before) { game.distantVisibleMs = 1000; game.lateList.pump() }
-    for (const object of [tent, twin, sled]) { done.get(object)!(); await vi.advanceTimersByTimeAsync(10) }
+    for (const object of [tent, twin, sled]) {
+      done.get(object)!()
+      await vi.advanceTimersByTimeAsync(10)
+      if (before) {
+        game.lateList.presented(false)
+        game.lateList.presented(false)
+        game.lateList.pump()
+      }
+    }
     await vi.advanceTimersByTimeAsync(200)
     return { soon, before, entered, order, ready: far.ready, hidden: !home.visible, left: game.distantMeshes.size, shown: tent.visible && twin.visible && sled.visible }
   }
