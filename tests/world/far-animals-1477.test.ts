@@ -183,9 +183,11 @@ it('shows Fire\'s glass birds without a cover once their shaders have come, and 
     expect(far.unseenFrom([new THREE.Vector3(bank.x - Math.max(reach, entryFarAway.value + 26), 2, 0)])).toBe(true)
     let built = () => {}
     far.leave((_meshes, ready) => { built = ready; return () => {} })
-    camera.position.set(bank.x - 146, 2, 0)
+    // Stop just outside the birds' draw range while their shader is pending.
+    camera.position.set(bank.x - reach, 2, 0)
     birds.update(0)
     expect(birds.skins.top.visible, 'still to come').toBe(false)
+    expect(far.ready).toBe(false)
     built()
     camera.position.set(bank.x - 20, 2, 0)
     birds.update(.1)
