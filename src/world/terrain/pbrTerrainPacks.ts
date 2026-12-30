@@ -979,7 +979,8 @@ export interface PbrAlpineSurfaceResult {
   colour: GroundNode
   normalDelta: GroundNode
   roughness: GroundNode
-  rockExposure: GroundNode
+  /** Put the arithmetic shared with the normal at the caller's scope, outside the albedo gate. */
+  prepareMasks(): void
 }
 
 /**
@@ -1073,7 +1074,11 @@ export function pbrAlpineSurface(
   const turfDxB = leanMobile ? vec2(dxzX.x.mul(0.39).sub(dxzX.y.mul(0.16)), dxzX.x.mul(0.16).add(dxzX.y.mul(0.39))) : null
   const turfDyB = leanMobile ? vec2(dxzY.x.mul(0.39).sub(dxzY.y.mul(0.16)), dxzY.x.mul(0.16).add(dxzY.y.mul(0.39))) : null
 
-  const colMask = Fn(() => {
+  const prepareMasks = () => {
+    rockMask.toStack()
+    talusAmt.toStack()
+  }
+  const colour = Fn(() => {
     const outCol = vec3(0.12, 0.19, 0.09).toVar()
 
     // 1. Layer 3 (+ close Layer 2 pebble grit on rich tiers): stochastic anti-tiled turf (#1323)
@@ -1287,10 +1292,10 @@ export function pbrAlpineSurface(
     })
 
     outCol.assign(outCol.mul(hollowShade(hollow)))
-    return vec4(outCol, rockMask)
+    return outCol
   })().toVar()
   // The normal and roughness photographs need derivatives; a mean tone is matte turf or stone.
-  if (meanTone) return { colour: colMask.xyz, normalDelta: vec3(0), roughness: float(0.9), rockExposure: colMask.w }
+  if (meanTone) return { colour, normalDelta: vec3(0), roughness: float(0.9), prepareMasks }
 
   const normRough = Fn(() => {
     // Stochastic hex-tiled normal relief + roughness (#1323), sharing pure-math helpers with albedo
@@ -1423,10 +1428,10 @@ export function pbrAlpineSurface(
   })().toVar()
 
   return {
-    colour: colMask.xyz,
+    colour,
     normalDelta: normRough.xyz,
     roughness: normRough.w,
-    rockExposure: colMask.w,
+    prepareMasks,
   }
 }
 

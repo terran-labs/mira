@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import { drain, type SliceStep } from '../../core/sliced'
 import { hoodBase, stockSpec, type OmegaShapeSpec } from './stockShell'
 import { StockParts, type Point } from './stockGeometry'
 import { HEADLAMP_STRIP } from './stockHardware'
@@ -559,8 +560,21 @@ function beltHeight(y: number): number {
   return y < -1.05 ? mix(0.465, 0.53, t * t * (3 - 2 * t)) : 0.465
 }
 export function buildOmegaDistant(spec: OmegaShapeSpec): T.Group[] {
-  return [distant('omega-lod1', spec.axles.length === 3 ? 20 : 18, 10, spec), distant('omega-lod2', 3, 6, spec, true)]
+  return drain(omegaDistantSteps(spec))
 }
-export function buildStockMovingParts(): T.Group[] {
-  return [...buildGlass(), frontRoofBar(), steering(), buildOmegaWheel()]
+/** Both distant builds, with a pause between them (#866). */
+export function* omegaDistantSteps(spec: OmegaShapeSpec): Generator<SliceStep, T.Group[]> {
+  const near = distant('omega-lod1', spec.axles.length === 3 ? 20 : 18, 10, spec)
+  yield
+  return [near, distant('omega-lod2', 3, 6, spec, true)]
+}
+/** Glass, roof bar, steering wheel and road wheel, with a pause after each (#866). */
+export function* stockMovingPartSteps(): Generator<SliceStep, T.Group[]> {
+  const glass = buildGlass()
+  yield
+  const bar = frontRoofBar()
+  yield
+  const wheel = steering()
+  yield
+  return [...glass, bar, wheel, buildOmegaWheel()]
 }

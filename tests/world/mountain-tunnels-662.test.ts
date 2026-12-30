@@ -465,7 +465,7 @@ describe('Valley-to-valley mountain tunnels & cathedral crystal caverns (#662)',
           mesh.receiveShadow = prof === 2
           try {
             expect(look.groundBiomeKey, `${label} groundBiomeKey`).toBe(expectedKey)
-            expect(cave.material.customProgramCacheKey()).toBe(`cave-rock${expectedKey}`)
+            expect(cave.material.customProgramCacheKey()).toBe(`cave-rock${expectedKey}${label === 'ice' ? '-ice' : ''}`)
             const wgsl = buildFull(mesh, prof === 1)
             expect(shaderScopeErrors(wgsl.vertex, wgsl.fragment, 'wgsl'), `${label} prof=${prof} wgsl`).toEqual([])
             const locs = varyingLocs(wgsl.vertex)

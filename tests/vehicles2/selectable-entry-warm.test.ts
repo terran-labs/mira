@@ -94,7 +94,7 @@ describe('selectable cold-entry warming (#151)', () => {
     const cacheSystem = w.systems.find(s => typeof s.warmEntryFleet === 'function')!
     try {
       cacheSystem.prefetchEntryFleet?.()
-      expect(swapper.cached('omega', 0)).toBeDefined()
+      await vi.waitFor(() => expect(swapper.cached('omega', 0)).toBeDefined())
       expect(swapper.cached('cyber', 0)).toBeDefined()
 
       const playerKeys: string[] = []
@@ -144,6 +144,74 @@ describe('selectable cold-entry warming (#151)', () => {
     }
   })
 
+  it('builds no vehicle for the dive, and each only once however often an entry starts (#866)', async () => {
+    params.set(newTrucks.def.id, 1)
+    setCreatorSession(false)
+    const factory = stubBrowserSkins()
+    const w = makeWorld()
+    const buggy = w.game.add(vehicles.createVehicle(w.game, w.terrain, 'buggy', new T.Vector3(0, 2, 0), 0))
+    buggy.isLocal = true
+    const swapper = createVehicleSwapper(w.game, w.terrain, new PlayerSlot(buggy))
+    const cacheSystem = w.systems.find(s => typeof s.warmEntryFleet === 'function')!
+    const built = () => factory.mock.calls.map(call => call[2]).filter(kind => kind === 'cyber' || kind === 'omega').sort()
+    try {
+      // The player taps a planet, turns back in the dive and taps another.
+      cacheSystem.shapeEntryFleet!()
+      cacheSystem.shapeEntryFleet!()
+      await new Promise(resolve => setTimeout(resolve, 0))
+      expect(built()).toEqual([])
+      expect(swapper.cached('omega', 0)).toBeUndefined()
+
+      // Under the cloud, then away before the bodies are there, and in again.
+      cacheSystem.prefetchEntryFleet!()
+      cacheSystem.shapeEntryFleet!()
+      cacheSystem.prefetchEntryFleet!()
+      // They come a turn at a time. The entry's own preparation starts before they are all there.
+      expect(built()).toEqual([])
+      await cacheSystem.warmEntryFleet!({ yieldFrame: async () => {}, draw: () => {} })
+      expect(built()).toEqual(['cyber', 'omega'])
+    } finally {
+      swapper.dispose()
+      buggy.dispose()
+      factory.mockRestore()
+      w.physics.free()
+    }
+  })
+
+  it('makes no truck for a player who has gone, and one at once for a player who picks it (#866)', async () => {
+    params.set(newTrucks.def.id, 1)
+    setCreatorSession(false)
+    const factory = stubBrowserSkins()
+    const w = makeWorld()
+    const buggy = w.game.add(vehicles.createVehicle(w.game, w.terrain, 'buggy', new T.Vector3(0, 2, 0), 0))
+    buggy.isLocal = true
+    const built = () => factory.mock.calls.map(call => call[2]).filter(kind => kind === 'cyber' || kind === 'omega').sort()
+    const later = () => new Promise(resolve => setTimeout(resolve, 20))
+    try {
+      const gone = createVehicleSwapper(w.game, w.terrain, new PlayerSlot(buggy))
+      w.systems.find(s => typeof s.warmEntryFleet === 'function')!.prefetchEntryFleet!()
+      gone.dispose()
+      await later()
+      expect(built()).toEqual([])
+      expect(gone.cached('omega', 0)).toBeUndefined()
+
+      const next = createVehicleSwapper(w.game, w.terrain, new PlayerSlot(buggy))
+      try {
+        w.systems.filter(s => typeof s.warmEntryFleet === 'function').at(-1)!.prefetchEntryFleet!()
+        await next.prepare('omega', 0)
+        const picked = next.cached('omega', 0)
+        expect(picked).toBeDefined()
+        await later()
+        expect(next.cached('omega', 0)).toBe(picked)
+        expect(built()).toEqual(['cyber', 'omega'])
+      } finally { next.dispose() }
+    } finally {
+      buggy.dispose()
+      factory.mockRestore()
+      w.physics.free()
+    }
+  })
+
   it('warms Cyber and admin-only Rey across swapper, treadWarm, and BotRenderWarm for authenticated creator sessions', async () => {
     params.set(newTrucks.def.id, 1)
     setCreatorSession(true)
@@ -160,7 +228,7 @@ describe('selectable cold-entry warming (#151)', () => {
     const cacheSystem = w.systems.find(s => typeof s.warmEntryFleet === 'function')!
     try {
       cacheSystem.prefetchEntryFleet?.()
-      expect(swapper.cached('omega', 0)).toBeDefined()
+      await vi.waitFor(() => expect(swapper.cached('omega', 0)).toBeDefined())
       expect(swapper.cached('cyber', 0)).toBeDefined()
 
       const playerKeys: string[] = []
