@@ -27,7 +27,7 @@ import { findWhaleSite, findWhaleSiteSteps, WHALE_REACH, type WhaleSite } from '
 import { whaleSeat } from './whaleSeat'
 import { WhaleVisitor } from './whaleVisitor'
 import { WHALE_NOTICE, WhaleSky, WhaleWatch, watchClock } from './whaleWatch'
-import { WhaleBreath } from './whaleBreath'
+import { WhaleBreath, breathLife } from './whaleBreath'
 import { WhaleSong } from './whaleSong'
 import { illuminateSong, prepareSongRings, quietSea } from './songRings'
 import type { SeaCast, SeaStage } from './family'
@@ -73,7 +73,7 @@ function* animal(top: THREE.Group, mobile: boolean, { batch, palette, seed, inde
   root.visible = false
   const voice: WhaleVoice = { ...model.landmarks(), seconds: 0, seed }
   return { batch, palette, root, model, voice, runoff, watch: new WhaleWatch(index), visitor: new WhaleVisitor(index), aim: new THREE.Vector3(),
-    previousHeight: NaN, lastWash: -Infinity }
+    previousHeight: NaN, lastWash: -Infinity, wasVisible: false, posedAt: NaN }
 }
 
 // Where they live, and their skins. Cancelling a world here must also
@@ -160,6 +160,7 @@ export class GreatWhales {
         a.visitor = new WhaleVisitor(a.watch.index)
         a.previousHeight = NaN
         a.lastWash = a.voice.seconds = -Infinity
+        a.posedAt = NaN
       }
     }
     this.water = water
@@ -178,7 +179,7 @@ export class GreatWhales {
     this.song = null
     if (activeTropicWhales() === this) quietSea()
     this.mist.clear()
-    for (const a of this.family) { a.root.visible = false; a.batch.sync() }
+    for (const a of this.family) { a.root.visible = false; a.wasVisible = false; a.posedAt = NaN; a.batch.sync() }
   }
 
   private nearSite(eye: { x: number; z: number }, range: number, margin = 0): boolean {
@@ -236,59 +237,87 @@ export class GreatWhales {
       pos.y += lift
       root.visible = watch.clear && distance < 360 * range
       if (root.visible) {
+        a.wasVisible = true
         this.skins[watch.index].water.song.value = this.song?.singer === watch.index ? glow : 0
         runoff.value = watch.runoff
         model.root.position.y = -lift
         model.root.scale.setScalar(scale)
         model.root.quaternion.copy(watch.turn)
-        root.userData.level = detail < 21 * scale * range ? 0 : detail < 63 * scale * range ? 1 : 2
-        aim.copy(watch.look).sub(p)
-        aim.y -= lift
-        const bend = .39 * watch.lift
-        model.pose(t, aim, bend, 1 - sky.dark, 0, sky.target)
-        const { vent } = model.landmarks()
-        const surface = sea + liquidWaveOffset(SEA_BODY, vent.x, vent.z, site.depth)
-        // The same foam and surface impulse as a breaching whale shark,
-        // once per crossing. Never replay a splash on a cut, pause or load.
-        const above = vent.y - surface
-        const elapsed = t - voice.seconds
-        if (this.game && dt > 0 && elapsed > 0 && elapsed < .5 && t - a.lastWash > 4
-          && distance < 90 && a.previousHeight * above < 0) {
-          const speed = THREE.MathUtils.clamp((above - a.previousHeight) / elapsed, -3, 3)
-          bodySplash(this.game, this.at.set(vent.x, surface, vent.z), this.velocity.set(0, speed, 0),
-            2.35 * scale, 82000 * scale ** 3)
-          a.lastWash = t
-        }
-        // The entry rings have already dispersed by the long hold. Let
-        // the moving water leave small separate patches around the neck.
-        // Distribute them in time, skipping missed beats after a cut.
-        if (this.game && dt > 0 && elapsed > 0 && elapsed < .5 && detail < 18 && watch.lift > .75) {
-          const now = Math.floor(t * 18)
-          const from = Math.max(now - 3, Math.floor(voice.seconds * 18))
-          const speed = Math.abs(above - a.previousHeight) / elapsed
-          for (let i = from + 1; i <= now; i++) {
-            const angle = (i % 233) * (89 * 2 * Math.PI / 233)
-            if (!model.waterline(this.at, angle, sea)) continue
-            const wave = sea + liquidWaveOffset(SEA_BODY, this.at.x, this.at.z, site.depth)
-            if (!model.waterline(this.at, angle, wave)) continue
-            this.at.y = wave
-            // A flat patch moves with the skin. Only a wave washing
-            // across it or a rising animal leaves a broad fleck of foam.
-            const wash = smooth(Math.abs(wave - surface) + .15 * speed, .016, .18)
-            bodyFoam(this.game, this.at, scale * smooth(watch.lift, .75, .84) * (.07 + .79 * wash))
+        const level = detail < 21 * scale * range ? 0 : detail < 63 * scale * range ? 1 : 2
+        root.userData.level = level
+        const breathSec = watch.breathSeconds + 1
+        const breathHeight = 10 * scale
+        const breathActive = watch.breath > 0 || (breathSec > 0 && breathSec < breathLife(breathHeight))
+        const nearFx = distance < 90 || detail < 18
+        // Near/middle whales and any breathing/splashing whale pose every frame; far LOD 2 silhouettes pose at 30 Hz.
+        if (level < 2 || breathActive || nearFx || !Number.isFinite(a.posedAt) || Math.abs(t - a.posedAt) >= 1 / 30) {
+          aim.copy(watch.look).sub(p)
+          aim.y -= lift
+          const bend = .39 * watch.lift
+          model.pose(t, aim, bend, 1 - sky.dark, 0, sky.target)
+          a.posedAt = t
+          if (nearFx || breathActive) {
+            let cue = model.landmarks()
+            const { vent } = cue
+            const surface = sea + liquidWaveOffset(SEA_BODY, vent.x, vent.z, site.depth)
+            // The same foam and surface impulse as a breaching whale shark,
+            // once per crossing. Never replay a splash on a cut, pause or load.
+            const above = vent.y - surface
+            const elapsed = t - voice.seconds
+            if (this.game && dt > 0 && elapsed > 0 && elapsed < .5 && t - a.lastWash > 4
+              && distance < 90 && a.previousHeight * above < 0) {
+              const speed = THREE.MathUtils.clamp((above - a.previousHeight) / elapsed, -3, 3)
+              bodySplash(this.game, this.at.set(vent.x, surface, vent.z), this.velocity.set(0, speed, 0),
+                2.35 * scale, 82000 * scale ** 3)
+              a.lastWash = t
+            }
+            // The entry rings have already dispersed by the long hold. Let
+            // the moving water leave small separate patches around the neck.
+            // Distribute them in time, skipping missed beats after a cut.
+            if (this.game && dt > 0 && elapsed > 0 && elapsed < .5 && detail < 18 && watch.lift > .75) {
+              const now = Math.floor(t * 18)
+              const from = Math.max(now - 3, Math.floor(voice.seconds * 18))
+              const speed = Math.abs(above - a.previousHeight) / elapsed
+              for (let i = from + 1; i <= now; i++) {
+                const angle = (i % 233) * (89 * 2 * Math.PI / 233)
+                if (!model.waterline(this.at, angle, sea)) continue
+                const wave = sea + liquidWaveOffset(SEA_BODY, this.at.x, this.at.z, site.depth)
+                if (!model.waterline(this.at, angle, wave)) continue
+                this.at.y = wave
+                // A flat patch moves with the skin. Only a wave washing
+                // across it or a rising animal leaves a broad fleck of foam.
+                const wash = smooth(Math.abs(wave - surface) + .15 * speed, .016, .18)
+                bodyFoam(this.game, this.at, scale * smooth(watch.lift, .75, .84) * (.07 + .79 * wash))
+              }
+            }
+            a.previousHeight = above
+            const clearance = smooth(vent.y - surface, 0, .22)
+            const breath = watch.breath * clearance
+            if (breath > 0) {
+              model.pose(t, aim, bend, 1 - sky.dark, breath, sky.target)
+              cue = model.landmarks()
+            }
+            voice.mouth = cue.mouth
+            voice.vent = cue.vent
+            voice.breath = cue.breath
+            voice.seconds = t
+            // The watch clock reaches zero at full breath. The first droplets
+            // leave a second earlier and drift on after the slits close.
+            this.mist.add(voice.vent, eye, watch.turn, this.sky.sun, breathSec, clearance, breathHeight)
+          } else {
+            const cue = model.landmarks()
+            voice.mouth = cue.mouth
+            voice.vent = cue.vent
+            voice.breath = cue.breath
+            voice.seconds = t
           }
         }
-        a.previousHeight = above
-        const clearance = smooth(vent.y - surface, 0, .22)
-        const breath = watch.breath * clearance
-        if (breath > 0) model.pose(t, aim, bend, 1 - sky.dark, breath, sky.target)
-        Object.assign(voice, model.landmarks())
-        voice.seconds = t
-        // The watch clock reaches zero at full breath. The first droplets
-        // leave a second earlier and drift on after the slits close.
-        this.mist.add(voice.vent, eye, watch.turn, this.sky.sun, watch.breathSeconds + 1, clearance, 10 * scale)
+        batch.sync()
+      } else if (a.wasVisible) {
+        a.wasVisible = false
+        a.posedAt = NaN
+        batch.sync()
       }
-      batch.sync()
     }
     this.mist.draw()
   }
