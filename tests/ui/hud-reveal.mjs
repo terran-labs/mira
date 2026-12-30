@@ -66,9 +66,15 @@ async function enter(options, label) {
     requestAnimationFrame(tick)
   }, GROUPS)
   if (label === 'flight') {
-    await page.goto(`${base}?world=archipelago.751482&vehicle=buggy&tap=0&bots=0&daydream=0`)
-    await page.waitForFunction(() => window.mira?.shell?.galaxy?.live && window.miraStartup?.firstLobbyFrameMs)
-    await page.evaluate(() => window.mira.shell.tapWorld('desert'))
+    // A world link is an invitation and locks the choice until play.
+    await page.goto(`${base}?vehicle=buggy&tap=0&bots=0&daydream=0`)
+    await page.waitForFunction(() => window.mira?.shell?.galaxy?.live && window.miraStartup?.firstLobbyFrameMs &&
+      performance.now() >= window.miraStartup.firstLobbyFrameMs + 3000)
+    await page.evaluate(() => {
+      localStorage.setItem('mira.touch.welcome', '1')
+      window.mira.shell.roomInput.value = 'hud-reveal-flight'
+      window.mira.shell.tapWorld('desert')
+    })
   } else await page.goto(`${base}?autoplay=1&room=hud-reveal-${label}-${Date.now()}`)
   await page.waitForFunction(() => window.mira?.shell?.playing && document.querySelector('.mira-shell').classList.contains('is-playing'), null, { timeout: 240000 })
   const total = await page.evaluate(() => window.mira.params.get('hud.revealMs').value + 6 * window.mira.params.get('hud.revealStep').value)
@@ -91,6 +97,7 @@ try {
   ]) {
     const { context, page, frames } = await enter(options, label)
     const covered = await page.evaluate(() => window.__covered)
+    if (label === 'flight') assert.ok(covered.frames > 0, 'flight prepared the controls before handoff')
     assert.deepEqual(covered.leaks, [], `${label}: prepared controls stay inert behind the lobby`)
     assert.ok(frames.some((f) => f.on), `${label}: the reveal ran on entry`)
     const end = final(frames)
