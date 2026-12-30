@@ -1547,13 +1547,16 @@ export class Volcanics implements System {
       // Water: still surfaces with the bed under them, rivers at their true surface.
       // Skip inland pool or lake discs submerged at/below ocean sea level (#518).
       const still = this.newStill.material
-      const queueStill = function* (x: number, y: number, z: number, radius: number, useLip: boolean, calm: boolean, material: THREE.Material = still, spring = false): Generator<SliceStep, void> {
+      const queueStill = function* (x: number, y: number, z: number, radius: number, useLip: boolean, calm: boolean, material: THREE.Material = still, spring?: 'hall' | 'stream'): Generator<SliceStep, void> {
         const name = bodies.nameBody('still', { x, z }, radius)
         if (defer && material === still) {
           pendingStills.push({ name, x, y, z, radius, spacing: stillSpacing, useLip, calm, minY: seaLevel })
         } else {
-          yield* bodies.lay(name, poolTouched(x, z, radius), () =>
-            add(buildStillSurface(ground, x, y, z, radius, stillSpacing, useLip ? lip : undefined, calm, seaLevel), material, true, stillSpacing, 0, spring))
+          yield* bodies.lay(name, poolTouched(x, z, radius), () => {
+            const disc = buildStillSurface(ground, x, y, z, radius, stillSpacing, useLip ? lip : undefined, calm, seaLevel)
+            if (spring === 'hall') disc.userData.hallIce = true
+            return add(disc, material, true, stillSpacing, 0, spring === 'stream')
+          })
           bodies.hasStillMesh = true
         }
       }
@@ -1612,7 +1615,7 @@ export class Volcanics implements System {
       // Keep the carved basin and give it the same solid lid as an outdoor pool.
       if (this.builtFrozen) for (const c of data.caverns ?? []) {
         const p = c.mineralPool
-        if (p && aboveSea(p.surface)) yield* queueStill(p.x, p.surface, p.z, p.radius, false, false)
+        if (p && aboveSea(p.surface)) yield* queueStill(p.x, p.surface, p.z, p.radius, false, false, still, 'hall')
       }
       const caves = data.caves ?? []
       for (const c of caves) {
@@ -1620,14 +1623,14 @@ export class Volcanics implements System {
           // Tuck the flat disc into the bank. Alpine springs reflect the cliff with the
           // same still-water material as the tarns they feed.
           const discR = v2 ? c.poolRadius + 0.85 : c.poolRadius
-          yield* queueStill(c.poolX, c.surfaceY, c.poolZ, discR, false, v2 && !calmLakes, calmLakes ? calmLake() : still, true)
+          yield* queueStill(c.poolX, c.surfaceY, c.poolZ, discR, false, v2 && !calmLakes, calmLakes ? calmLake() : still, 'stream')
           yield
         }
       }
       for (const { source: p } of lava.rivers) {
         if (!p || !aboveSea(p.surface)) continue
         if (caves.some(c => c.poolRadius > 0 && c.poolX === p.x && c.poolZ === p.z)) continue
-        yield* queueStill(p.x, p.surface, p.z, p.radius, true, false, calmLakes ? calmLake() : still, true)
+        yield* queueStill(p.x, p.surface, p.z, p.radius, true, false, calmLakes ? calmLake() : still, 'stream')
         yield
       }
       // On landlocked mountain-lake worlds (#212, #762), rivers feed calm-lake pools and must share

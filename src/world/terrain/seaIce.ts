@@ -28,7 +28,8 @@ import { ZONE_WIND } from './elevationZones'
 import { LEAD_LIP, SUNK_SIZE, sunkIceDepth } from './sunkIce'
 import { levelNumber, presetCell, qualityLevel, resolvedQualityProfile } from '../../core/quality'
 import { flashSwitches } from '../../core/flashSwitches'
-import { caveSurfaceMinimumAt } from '../sky/terminatorNodes'
+import { caveMinimumRadiance } from './caves/skyAccessNodes'
+import { CAVE_MIN_EDGE } from './caves/skyAccessParams'
 import { shadeAt } from './seamShift'
 
 /** Default collider friction of a body on the frozen sea: the heightfield's is 1. */
@@ -1136,9 +1137,11 @@ export function createSeaIceMaterial(options: { clipmap?: boolean; leads?: boole
   material.colorNode = mix(mix(iceColour, vec3(...SHORE_SNOW).mul(1.04), lip.mul(0.75)), vec3(0.3, 0.38, 0.44), wetLine.mul(0.8))
   // Polished blue ice is smooth and catches the sun; ridges and cracks are rough.
   material.roughnessNode = mix(iceRough, float(0.62), lip.mul(0.6))
-  // Frozen hall springs use this lid instead of liquid water (#1555).
-  // Reuse the sky access from lighting. In open air the minimum is zero.
-  material.emissiveNode = caveSurfaceMinimumAt(positionWorld)
+  // A hall spring freezes as one disc. Its tag keeps the cave minimum off
+  // outdoor ice without sampling the cave grid in this shader (#1555).
+  const hall = uniform(0).onObjectUpdate(({ object }) => object instanceof THREE.Mesh && object.geometry.userData.hallIce ? 1 : 0)
+  const facing = normalViewGeometry.dot(positionViewDirection).clamp(0, 1)
+  material.emissiveNode = caveMinimumRadiance.mul(facing.mul(1 - CAVE_MIN_EDGE).add(CAVE_MIN_EDGE)).mul(hall)
   // Sea ice glows pale where the sun skims it (issue 430). Nothing with terrain.subsurfaceLook off.
   useSubsurfaceLighting(material, weight, SNOW_TINT, true, facet)
   return material
