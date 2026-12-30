@@ -59,14 +59,15 @@ export class LedgeCatch {
     return true
   }
 
-  // Recheck both palms, the planted boot and the full swept space above
+  // Recheck both palms, both boots and the full swept space above
   // the lip. A closing door or disappearing deck must release the catch.
   private clear(body: RAPIER.RigidBody, p: RAPIER.Vector) {
     const { forward: f, lip, probe: q } = this
     if (!this.dry(p.x, p.y, p.z)) return false
-    for (let side = -1; side <= 1; side++) {
-      const reach = side ? .065 : .58
-      q.set(lip.x + f.x * reach - f.z * side * .23, lip.y + .14, lip.z + f.z * reach + f.x * side * .23)
+    for (let i = 0; i < 5; i++) {
+      const reach = i < 2 ? .065 : .58
+      const across = i < 2 ? (2 * i - 1) * .23 : (i - 3) * .16
+      q.set(lip.x + f.x * reach - f.z * across, lip.y + .14, lip.z + f.z * reach + f.x * across)
       if (!this.dry(q.x, lip.y, q.z)) return false
       const top = this.ray.cast(this.world, q, down, .22, true, fixed, WALKER_WALL_GROUPS, body)
       if (!top || top.normal.y < .88 || Math.abs(top.timeOfImpact - .14) > .052) return false

@@ -90,6 +90,8 @@ export class ReyRig {
     this.rightArm.shoulder, this.rightArm.elbow, this.rightArm.wrist]
 
   private readonly motion = new ReyMotion()
+  private braced = false
+  private release?: { age: number; angles: T.Quaternion[]; hips: T.Vector3; eye: T.Vector3 }
   private readonly ik = new ContactIK()
   private readonly contact = new T.Vector3()
   private readonly pole = new T.Vector3()
@@ -324,12 +326,20 @@ export class ReyRig {
     const deck = this.boardAnchor
     deck.localToWorld(this.contact.set(-boardWidthAt(.105, REY_BOARD_WIDTH) + .042, .032, .09))
     deck.getWorldQuaternion(this.turnHand).multiply(this.frame.set(-.5, -.5, -.5, .5))
-    this.pole.set(-1, .15, .55).applyQuaternion(this.torso.getWorldQuaternion(this.frame).invert())
+    this.pole.set(-1, .15, -.55).applyQuaternion(this.torso.getWorldQuaternion(this.frame).invert())
     this.plant(this.leftArm, weight)
     this.grip = weight * .86
   }
 
   update(p: ReyPoseInput): void {
+    // Release physics immediately, including on obstruction. Carry the
+    // outgoing pose for a fraction of a second on an interrupted pull.
+    if (p.reset || p.climb) this.release = undefined
+    else if (this.braced) {
+      this.release = { age: 0, angles: this.transferJoints.map(j => j.quaternion.clone()),
+        hips: this.pelvis.position.clone(), eye: this.rideEye.clone() }
+    }
+    this.braced = !!p.climb && p.climb.time < 1.4
     this.lastPose = p
     this.motion.update(p, this)
     const { sculpt, drape } = this.views[this.level]
@@ -343,6 +353,15 @@ export class ReyRig {
     this.expression(p.dt, p.steer, p)
     if (p.climb) this.palms(p.climb)
     else if (p.grab && Number.isFinite(p.grab)) this.edgeGrab(T.MathUtils.clamp(p.grab, 0, 1))
+    if (this.release) {
+      const drop = this.release
+      drop.age += Number.isFinite(p.dt) ? Math.max(0, p.dt) : 0
+      const w = 1 - T.MathUtils.smoothstep(drop.age, 0, .16)
+      this.pelvis.position.lerp(drop.hips, w)
+      this.rideEye.lerp(drop.eye, w)
+      this.transferJoints.forEach((joint, i) => joint.quaternion.slerp(drop.angles[i], w))
+      if (!w) this.release = undefined
+    }
     this.setCollarLight(p.shield ?? 0)
     sculpt.update(boardBlend, this.blink, this.gaze, this.grip, this.elevation)
     if (this.transferGather > 0 || this.transferTail !== 0 || this.transferLift > 0) {

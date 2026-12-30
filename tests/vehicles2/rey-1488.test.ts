@@ -111,6 +111,22 @@ it.each(['jump','back','obstruction','lost support','reset'])('releases the edge
   expect(rey.body.translation().z).toBeGreaterThan(0)
 })
 
+it('lets go without snapping a loaded arm when the deck floods', () => {
+  const { rey, solid, terrain, jump, tick } = scene()
+  solid(3.5)
+  jump()
+  for (let i = 0; i < 35; i++) tick()
+  expect(rey.climbing).toBe(true)
+  const arm = rey.rig.rightArm
+  const held = arm.wrist.getWorldPosition(new Vector3())
+  terrain.liquidKindAt = () => 'water'
+  tick()
+  expect(rey.climbing).toBe(false)
+  expect(arm.wrist.getWorldPosition(new Vector3()).distanceTo(held)).toBeLessThan(.18)
+  for (let i = 0; i < 20; i++) tick()
+  expect(arm.wrist.getWorldPosition(new Vector3()).distanceTo(held)).toBeGreaterThan(.2)
+})
+
 it('grabs the actual edge only on a towed ollie and releases for the landing', () => {
   const { rey, input, terrain, tick } = scene()
   terrain.liquidHeightAt = () => .25
@@ -129,6 +145,8 @@ it('grabs the actual edge only on a towed ollie and releases for the landing', (
     previous = grab
     if (grab === 1) {
       const cuff = boardAnchor.worldToLocal(leftArm.wrist.getWorldPosition(new Vector3()))
+      const knee = rey.rig.leftLeg.knee.getWorldPosition(new Vector3())
+      if (knee.distanceTo(leftArm.elbow.getWorldPosition(new Vector3())) < .15) throw Error('Elbow crossed knee')
       const other = boardAnchor.worldToLocal(rightArm.wrist.getWorldPosition(new Vector3()))
       if (Math.abs(cuff.x + boardWidthAt(0, REY_BOARD_WIDTH)) > .08 || Math.abs(cuff.z) > .18 || Math.abs(cuff.y) > .05 ||
         other.z > -.3 || rey.wheelsGrounded) throw Error('Missed edge grab or balance arm')

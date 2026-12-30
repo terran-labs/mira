@@ -107,6 +107,7 @@ export class ReyMotion {
   private readonly edge = new Vector3()
   private climbing = 0
   private climbTime = 0
+  private grab = 0
   /** How far the right arm has gone from its own pose into the wave, 0 to 1, and the wave's clock. */
   private waveWeight = 0
   private waveClock = 0
@@ -230,8 +231,8 @@ export class ReyMotion {
     const shoulderY = REY_SHOULDER_Y - idle * .018 + breath * .004
     rig.leftArm.shoulder.position.y = shoulderY + balance * .007
     rig.rightArm.shoulder.position.y = shoulderY - balance * .007
-    if (p.grab && Number.isFinite(p.grab)) {
-      const grab = MathUtils.clamp(p.grab, 0, 1)
+    const grab = this.grab = Number.isFinite(p.grab) ? MathUtils.clamp(p.grab!, 0, 1) : 0
+    if (grab) {
       // Load the rear hip and bow diagonally between the knees. Solve
       // the boots against the original board after changing the pelvis.
       rig.pelvis.position.lerp(this.target.set(.055, -.547, -.005), grab)
@@ -276,7 +277,7 @@ export class ReyMotion {
       if (this.aim.lengthSq() < 1e-8) this.aim.set(0, 0, -1)
       else this.aim.normalize()
       this.reach(rig.leftArm, -1)
-      this.reach(rig.rightArm, 1, p.grab)
+      this.reach(rig.rightArm, 1, grab)
     } else {
       const strafe = lateralSpeed / Math.max(1, speed)
       const longitudinal = forwardSpeed / Math.max(1, speed)
@@ -457,6 +458,8 @@ export class ReyMotion {
     else this.target.copy(DOWN)
     const reach = Math.max(Math.abs(thigh - shin) + 0.001, Math.min(thigh + shin - 0.001, length))
     this.bend.set(side * board * .24, 0, -1)
+    // Open the rear knee away from the forearm cupping the board.
+    if (this.grab && side < 0) this.bend.lerp(this.up.set(-.72, .25, .86).applyQuaternion(this.inversePelvis), this.grab)
     if (this.climbing) {
       const lift = MathUtils.smoothstep(this.climbTime, side < 0 ? .78 : .99, side < 0 ? .92 : 1.18)
       this.bend.lerp(this.up.set(side * 1.3, 1.2 * lift, -.45 - lift).applyQuaternion(this.inversePelvis), this.climbing)
