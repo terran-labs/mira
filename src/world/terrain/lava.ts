@@ -1542,10 +1542,15 @@ export interface WaterStrip {
 }
 export const waterStrips = new WeakMap<readonly RiverPoint[], WaterStrip>()
 
+/** A ripple of relief in the shoulder should not switch the entire cross section. */
+export function riverBankWeight(bank: number, centre: number): number {
+  return smoothstep(-0.32, 0, bank - centre)
+}
+
 /** Preserve the existing section against a high bank. On an open flank the
  * depth limit rolls down to a film, even when the receiving pool is far below. */
 export function riverSectionY(level: number, bed: number, seat: number, across: number, half: number,
-  banked: boolean, clearance: number): number {
+  support: number, clearance: number): number {
   const u = across / Math.max(0.01, half)
   // Near a pool, support ends at its actual level, not at the top of the blend band.
   let y = Math.min(level, Math.max(seat, bed + RIVER_DRAPE_DEPTH))
@@ -1555,8 +1560,8 @@ export function riverSectionY(level: number, bed: number, seat: number, across: 
     const rim = Math.max(bed + 0.08, core - half * 0.18)
     y = Math.min(level + clearance, core + (rim - core) * roll * roll)
   }
-  if (banked || u === 0) return y
-  const thin = smoothstep(0.08, 1, u)
+  if (support === 1 || u === 0) return y
+  const thin = smoothstep(0.08, 1, u) * (1 - support)
   return y - Math.max(0, y - bed - 0.045) * thin
 }
 
@@ -1818,13 +1823,13 @@ export function riverStripAt(pts: readonly RiverPoint[], half: number, x: number
     const dx = segs[o + 8] - segs[o + 4], dz = segs[o + 9] - segs[o + 5]
     const clearance = !water.carvedHead && -segs[o + 7] > 0.3 * Math.sqrt(dx * dx + dz * dz) ? 0.45 : 0
     const bed = seatGround ?? water.ground.heightAt(x, z), seat = water.seat(x, z)
-    if (best <= side * 0.08) return riverSectionY(y, bed, seat, best, side, true, clearance)
+    if (best <= side * 0.08) return riverSectionY(y, bed, seat, best, side, 1, clearance)
     const cx = segs[o + 4] + dx * along, cz = segs[o + 5] + dz * along
     // Follow the fan towards its outer column, including the angle of a mitred turn.
     const reach = (side + (water.widths ? 1.25 : 0.75)) / best
     const bank = water.ground.heightAt(cx + (x - cx) * reach, cz + (z - cz) * reach)
-    const centre = riverSectionY(y, water.ground.heightAt(cx, cz), water.seat(cx, cz), 0, side, true, clearance)
-    return riverSectionY(y, bed, seat, best, side, bank >= centre, clearance)
+    const centre = riverSectionY(y, water.ground.heightAt(cx, cz), water.seat(cx, cz), 0, side, 1, clearance)
+    return riverSectionY(y, bed, seat, best, side, riverBankWeight(bank, centre), clearance)
   }
   return y
 }

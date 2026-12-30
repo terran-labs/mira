@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { lavaSurfaceAt, riverStripAt, type LavaFeatures } from '../../src/world/terrain/lava'
+import { lavaSurfaceAt, riverBankWeight, riverSectionY, riverStripAt, type LavaFeatures } from '../../src/world/terrain/lava'
 import { KIND_ALPINE } from '../../src/world/terrain/settings'
 import { seatLevel, waterRibbon, waterRiverLines } from '../../src/world/water/falls'
 import { buildRiverSurface } from '../../src/world/water/surface'
@@ -43,4 +43,12 @@ it.each([false, true])('keeps drawing and flotation together with a missing bank
   expect(checked).toBeGreaterThan(0)
   expect(riverStripAt(lines[0], 4, 6, 4)).toBeCloseTo(open ? 1.045 : 2, 4)
   geo.dispose()
+})
+
+it('approaches a containing bank continuously from below', () => {
+  const rim = (bank: number) => riverSectionY(2, 1, -Infinity, 4, 4, riverBankWeight(bank, 2), 0)
+  expect(rim(2)).toBe(rim(3))
+  expect(rim(2) - rim(1.999)).toBeLessThan(0.001)
+  expect(rim(1.9)).toBeGreaterThan(rim(1))
+  expect(rim(1.9)).toBeLessThan(rim(2))
 })

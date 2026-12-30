@@ -75,7 +75,7 @@ import { compact, enableF16, fastSimplex3, useShaderF16 } from '../../core/shade
 import { qualityLevel, resolvedQualityProfile } from '../../core/quality'
 import { drain, type SliceStep } from '../../core/sliced'
 import { createShoreFoam } from './shorelineFoam'
-import { RIVER_DRAPE_DEPTH, riverSectionY } from '../terrain/lava'
+import { RIVER_DRAPE_DEPTH, riverBankWeight, riverSectionY } from '../terrain/lava'
 import { aerationLight, riverFlow } from './riverFlow'
 import { createMobileSeaSurface, type SunkIce } from './mobileSea'
 import { calmLakeOptics, clearLakeOptics } from './calmOptics'
@@ -2801,14 +2801,14 @@ export function* riverSurfaceSteps(
     const prev = path[i > 0 ? i - 1 : 0]
     // A loop can collapse several outside vertices onto one joint. Compare
     // each shoulder with the actual centre of this row, once per side.
-    let leftBank = false, rightBank = false
+    let leftBank = 0, rightBank = 0
     if (banks) {
       const cx = Math.fround(path[i].x), cz = Math.fround(path[i].z)
       const centre = Math.fround(riverSectionY(path[i].y, ground.heightAt(cx, cz), seatFn?.(cx, cz) ?? -Infinity,
-        0, inner, true, rowSlope[i] > 0.3 && !banks.carvedHead ? 0.45 : 0))
+        0, inner, 1, rowSlope[i] > 0.3 && !banks.carvedHead ? 0.45 : 0))
       const left = i * cols, right = left + cols - 1
-      leftBank = ground.heightAt(Math.fround(xs[left]), Math.fround(zs[left])) >= centre
-      rightBank = ground.heightAt(Math.fround(xs[right]), Math.fround(zs[right])) >= centre
+      leftBank = riverBankWeight(ground.heightAt(Math.fround(xs[left]), Math.fround(zs[left])), centre)
+      rightBank = riverBankWeight(ground.heightAt(Math.fround(xs[right]), Math.fround(zs[right])), centre)
     }
     for (let ci = 0; ci < cols; ci++) {
       const row = from ? from[vi] : i
