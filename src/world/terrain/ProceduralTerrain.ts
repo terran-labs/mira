@@ -291,7 +291,7 @@ export class ProceduralTerrain implements Terrain {
   private lod: [number, number] | null = null
   private lastRenderQuality: TerrainRenderQuality | null = null
   private look!: TerrainMaterial
-  private clip: { field: ClipmapField; look: TerrainMaterial } | null = null
+  private clip: { field: ClipmapField; look: TerrainMaterial; snow: boolean } | null = null
 
   private detail = 1
   private disposed = false
@@ -324,6 +324,11 @@ export class ProceduralTerrain implements Terrain {
     setFireFissures(data.fireFissures, this)
   }
 
+  private usesSnowField() {
+    const look = this.data.settings.look
+    return snowDeformCompiled() && (look === LOOK_GLACIAL || look === LOOK_ALPINE)
+  }
+
   private makeMeshes(): TerrainMeshes {
     return drain(this.meshSteps(false))
   }
@@ -337,8 +342,9 @@ export class ProceduralTerrain implements Terrain {
     const field = new ClipmapField()
     this.groundReader.follow(field)
     field.setInsetHoles(true)
-    const look = createTerrainMaterial(field.nodes(snowDeformCompiled()), this.look.roadField)
-    this.clip = { field, look }
+    const snow = this.usesSnowField()
+    const look = createTerrainMaterial(field.nodes(snow), this.look.roadField)
+    this.clip = { field, look, snow }
     look.setSummit(this.summitHeight())
     look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
     look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
@@ -361,6 +367,7 @@ export class ProceduralTerrain implements Terrain {
     this.game.scene.remove(this.meshes.group)
     this.meshes.dispose()
     this.clip?.look.dispose()
+    if (this.clip?.snow && !this.usesSnowField()) this.snowDeform?.releaseTargets(true)
     this.clip = null
     this.meshes = this.makeMeshes()
     this.caverns?.refreshGroundMaterial()
@@ -1085,17 +1092,21 @@ export class ProceduralTerrain implements Terrain {
             this.data.settings.look,
             this.partVehicles,
             sampleHeight,
-            (x, z) => {
-              if (this.isSeaIceAt(x, z)) return false
-              const kind = this.surfaceAt(x, z)
-              return kind === 'snow' || kind === 'ice'
-            },
+            snowContact,
+            0, 0,
+            this.clip?.snow ? this.fauna?.glacial : undefined,
+            this.data.size,
           )
         }
       },
     }, 'Terrain and collider')
     const clearance = { initialized: false, groundY: 0, lastX: 0, lastZ: 0, lastMs: 0 }
     const sampleHeight = (x: number, z: number) => this.sampler.heightAt(x, z)
+    const snowContact = (x: number, z: number, sole = false) => {
+      if (this.isSeaIceAt(x, z)) return false
+      const kind = this.surfaceAt(x, z)
+      return kind === 'snow' || (!sole && kind === 'ice')
+    }
     this.followCamera = () => {
       {
         // Curved horizon. Every material in the scene must take the same bend or its objects
@@ -2680,7 +2691,9 @@ export class ProceduralTerrain implements Terrain {
     this.light = null
     takeSkySettings()
     for (const _ of shadeSteps(this.data)) { yield; if (superseded()) return }
-    if (this.data.size === old.size && this.data.resolution === old.resolution) {
+    // A shader with a snow storage binding cannot follow us onto a dry world.
+    const snowChanged = this.clip && this.clip.snow !== this.usesSnowField()
+    if (!snowChanged && this.data.size === old.size && this.data.resolution === old.resolution) {
       if (covered() && this.clip) {
         for (const _ of this.clip.field.prepareSteps(this.data)) { yield; if (superseded()) return }
       }

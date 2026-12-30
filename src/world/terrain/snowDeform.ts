@@ -30,7 +30,10 @@ import {
   Fn, If, Loop, abs, clamp, dot, exp, float, floor, globalId, int, max, min, mix, mod,
   packHalf2x16, renderGroup, select, smoothstep, storage, uniform, unpackHalf2x16, vec2, vec3, vec4,
 } from 'three/tsl'
+import { nearestImage } from '../../../shared/wrap'
 import { flashSwitches } from '../../core/flashSwitches'
+import type { GlacialResidentsHandle } from '../creatures/glacialFauna'
+import type { CreaturePose } from '../creatures/pose'
 import { levelNumber, qualityLevel, resolvedQualityProfile } from '../../core/quality'
 import { wheelFootprints, wheelTrail, type PrintWheel, type WheelTrail } from '../flora/wheelPrints'
 import { LOOK_GLACIAL } from './glacialFields'
@@ -57,7 +60,7 @@ export const SNOW_DEFORM_MAX_BERM = 0.16
 /** Normalized window half-width fraction where smooth edge fade starts and reaches 0. */
 export const SNOW_DEFORM_EDGE_START = 0.80
 export const SNOW_DEFORM_EDGE_END = 0.96
-/** Maximum generic wheel contact patches packed per frame (64 x 3 vec4s = 3,072 B). */
+/** Shared capacity for wheel patches and newly planted soles (64 x 3 vec4s = 3,072 B). */
 export const SNOW_DEFORM_MAX_BRUSHES = 64
 /** Minimum banked decay step spent per pass so f16 quantization never stalls refill. */
 export const SNOW_DEFORM_MIN_REFILL_QUANTUM = 0.004
@@ -155,7 +158,7 @@ export const NYQUIST_3X3_WEIGHTS: readonly number[] = [
 
 /** Whether the `?snowDeform=1` shader path should be compiled into snow terrain shaders. */
 export function snowDeformCompiled(switches = flashSwitches): boolean {
-  return switches.snowDeform1 === true
+  return switches.snowDeform1 === true && resolvedQualityProfile() === 'desktop'
 }
 
 /** Whether live snow deformation should allocate VRAM and simulate for this biome/device/tier. */
@@ -395,6 +398,65 @@ export function snowDeformFragmentNode(
   }
 }
 
+type Family = Pick<GlacialResidentsHandle, 'visitYetiFeet'>
+type SnowTest = (x: number, z: number, sole?: boolean) => boolean
+
+/** #1286. Record plants, never sweep a capsule from one footfall to the next.
+ * Only the Glacial probe constructs this scratch space. The visitor is reused. */
+class SnowSteps {
+  private readonly plants = new Float64Array(SNOW_DEFORM_MAX_BRUSHES * 4).fill(NaN)
+  private readonly swinging = new Uint8Array(SNOW_DEFORM_MAX_BRUSHES * 2)
+  private count = 0
+  private x = 0
+  private z = 0
+  private size = 0
+  private ground!: (x: number, z: number) => number
+  private snow!: SnowTest
+
+  constructor(private readonly brushes: Float32Array) {}
+
+  append(family: Family, count: number, x: number, z: number, size: number, ground: SnowSteps['ground'], snow: SnowTest) {
+    this.count = count
+    this.x = x; this.z = z; this.size = size
+    this.ground = ground; this.snow = snow
+    family.visitYetiFeet?.(this.visit, true)
+    return this.count
+  }
+
+  private readonly visit = (pose: CreaturePose, scale: number, slot: number) => {
+    if (!(scale > 0 && scale <= 2) || slot < 0 || slot >= SNOW_DEFORM_MAX_BRUSHES) return
+    for (let i = 0; i < 2; i++) {
+      const foot = pose.feet[i], key = slot * 2 + i
+      if (!foot.stance || foot.lift !== 0 || foot.swing !== 0) {
+        this.swinging[key] = +pose.moving
+        continue
+      }
+      // A greeter can stop walking on the very tick that the trailing foot lands.
+      if (!pose.moving && !this.swinging[key]) continue
+      if (this.count >= SNOW_DEFORM_MAX_BRUSHES) return // Retry next tick while planted. Wheels always come first.
+      this.swinging[key] = 0
+      if (!Number.isFinite(foot.x + foot.z + foot.y + foot.hx + foot.hz)) continue
+      const p = key * 2
+      if (Math.abs(foot.x - this.plants[p]) + Math.abs(foot.z - this.plants[p + 1]) < .08 * scale) continue
+      this.plants[p] = foot.x; this.plants[p + 1] = foot.z
+      const x = nearestImage(foot.x, this.x, this.size), z = nearestImage(foot.z, this.z, this.size)
+      if (Math.max(Math.abs(x - this.x), Math.abs(z - this.z)) >= SNOW_DEFORM_HALF) continue
+      if (!(Math.abs(this.ground(x, z) - foot.y) < .15) || !this.snow(x, z, true)) continue
+      const len = Math.hypot(foot.hx, foot.hz)
+      if (len < 1e-5) continue
+      const hx = foot.hx / len, hz = foot.hz / len
+      // Heel and ball centres measured from the ankle in the family rig's +X direction.
+      // Keep even the youngest walker visible between adjacent 10.94 cm samples.
+      const b = this.count++ * 12, out = this.brushes
+      out[b] = x + hx * .034 * scale; out[b + 1] = z + hz * .034 * scale
+      out[b + 2] = x + hx * .225 * scale; out[b + 3] = z + hz * .225 * scale
+      out[b + 4] = Math.max(SNOW_DEFORM_TEXEL, .17 * scale)
+      out[b + 5] = .46 * scale; out[b + 6] = .17 * scale; out[b + 7] = .83 * Math.sqrt(scale)
+      out[b + 8] = hx; out[b + 9] = hz; out[b + 10] = 0; out[b + 11] = i === 0 ? 1 : -1
+    }
+  }
+}
+
 export interface SnowDeformStats {
   active: boolean
   format: 'none' | 'RGBA16F-storage'
@@ -454,6 +516,7 @@ export class SnowDeformSystem {
   private readonly trails = new WeakMap<object, WheelTrail>()
   private readonly prints: Footprint[] = []
   private readonly wheelScratch: PrintWheel[] = []
+  private steps?: SnowSteps
   private disposed = false
 
   private _vramBytes = 0
@@ -492,7 +555,7 @@ export class SnowDeformSystem {
     }
     this.fieldBuffer = ensureSharedFieldBuffer()
 
-    // Compact 64x3 vec4f wheel brush buffer (3,072 bytes).
+    // Compact 64x3 vec4f wheel and sole brush buffer (3,072 bytes).
     if (!this.brushData || !this.brushBuffer) {
       this.brushData = new Float32Array(SNOW_DEFORM_MAX_BRUSHES * 3 * 4)
       this.brushBuffer = new THREE.StorageBufferAttribute(this.brushData, 4)
@@ -545,7 +608,8 @@ export class SnowDeformSystem {
         cur.assign(vec4(nextDepth, nextBerm, nextComp, nextCrust))
       })
 
-      // Stamp generic wheel contact patches (3 vec4s per brush: r0=(ax,az,bx,bz), r1=(hw,depth,berm,comp), r2=(dx,dz,lenPad,0)).
+      // r0 = endpoints, r1 = (half width, depth, berm, compression), r2 = (heading, length pad, sole side).
+      // A zero side preserves the continuous wheel brush. Both feet use discrete heel to ball segments.
       const brushCount = uWrap.z.toInt()
       If(brushCount.greaterThan(0), () => {
         const worldXZ = vec2(wTexX.add(0.5), wTexZ.add(0.5)).mul(SNOW_DEFORM_TEXEL).toVar()
@@ -575,14 +639,22 @@ export class SnowDeformSystem {
           const clampedAlong = clamp(along, r2.z.negate(), r2.z)
           const effDelta = delta.sub(fwd.mul(clampedAlong)).toVar()
           const dist = dot(effDelta, effDelta).sqrt().toVar()
-          const hw = max(float(0.14), r1.x)
-          const s = dist.div(hw).toVar()
+          const sole = r2.w.notEqual(0)
+          const s = dist.div(r1.x).toVar()
+          If(sole.and(s.lessThan(1.90)), () => {
+            // A narrow heel spills out into a broad toe pad. Tuck the arch into
+            // the inside edge, mirrored for opposite feet, within the same brush.
+            const arch = tSeg.mul(float(1).sub(tSeg)).mul(4)
+            const inside = smoothstep(-0.4, 0.4, dot(delta, side).mul(r2.w).negate().div(r1.x))
+            const width = mix(float(.78), float(1), tSeg).sub(arch.mul(inside).mul(.27))
+            s.assign(s.div(width))
+          })
 
           If(s.lessThan(1.90), () => {
             // Trough depression inside s < 1.0: smooth U-shaped bowl, 100% bulldozing prior berms in core.
             If(s.lessThan(1.0), () => {
               const u = float(1).sub(s.mul(s))
-              const bowl = u.mul(u).toVar()
+              const bowl = select(sole, u, u.mul(u)).toVar()
               const wantDepth = r1.y.mul(bowl)
               const pushed = max(float(0), wantDepth.sub(depth))
               depth.assign(max(depth, wantDepth))
@@ -600,7 +672,8 @@ export class SnowDeformSystem {
                 mix(float(0.25), float(1.0), latCos),
               )
               const rimDist = s.sub(1.24).div(0.32)
-              const rim = exp(rimDist.mul(rimDist).negate()).mul(sideWeight)
+              // Foot pressure displaces snow around the whole pad, including the toe.
+              const rim = exp(rimDist.mul(rimDist).negate()).mul(select(sole, float(1), sideWeight))
               const addBerm = r1.z.mul(rim)
               berm.assign(min(float(1), max(berm, addBerm).add(addBerm.mul(0.18))))
             })
@@ -645,6 +718,7 @@ export class SnowDeformSystem {
     this.wrapOffsetTexX = 0
     this.wrapOffsetTexZ = 0
     this.bank.accum = 0
+    this.steps = undefined
   }
 
   /**
@@ -690,9 +764,11 @@ export class SnowDeformSystem {
     look: number,
     vehicles: readonly SnowDeformVehicle[],
     groundAt: (x: number, z: number) => number,
-    isSnowAt: (x: number, z: number) => boolean,
+    isSnowAt: SnowTest,
     windStrength = 0,
     storm = 0,
+    family?: Family,
+    worldSize = 0,
   ): void {
     if (this.disposed) return
     const webgpu = Boolean((renderer as { backend?: { isWebGPUBackend?: boolean } } | null | undefined)?.backend?.isWebGPUBackend)
@@ -790,6 +866,10 @@ export class SnowDeformSystem {
       bd[base + 4] = rutHalfWidth; bd[base + 5] = depthTarget; bd[base + 6] = bermGain; bd[base + 7] = compGain
       bd[base + 8] = fp.fx; bd[base + 9] = fp.fz; bd[base + 10] = lenPad; bd[base + 11] = 0
       brushCount++
+    }
+    if (look === LOOK_GLACIAL && family?.visitYetiFeet && dt > 0 && Number.isFinite(dt)) {
+      this.steps ??= new SnowSteps(bd)
+      brushCount = this.steps.append(family, brushCount, this._centerX, this._centerZ, worldSize, groundAt, isSnowAt)
     }
     this._brushesLastFrame = brushCount
 
