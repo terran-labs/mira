@@ -9,11 +9,9 @@ export type { Shelf } from './layout'
 
 /** Drive toward the lip at (x,z), along +Z turned towards +X. The ground
  * makes the climb. These plates cap only the last metres by the crack. */
-export function shelfProfile(s: Shelf, heightAt: Ground) {
-  const sin = Math.fround(s.dirX), cos = Math.fround(s.dirZ)
-  // Sample the last piece of the rising ground. Across the lane use one
-  // span so a skid plate cannot follow the seam of two triangle strips.
-  const rows = Math.max(8, Math.ceil(s.length)), columns = 1, stride = 2
+export function shelfProfile(s: Shelf, heightAt: Ground, cell = 4) {
+  const sin = s.dirX, cos = s.dirZ
+  const rows = Math.max(8, Math.ceil(s.length))
   const points: Vector3[] = [], indices: number[] = []
   const at = (u: number, d: number) => new Vector3(s.x + u * cos + d * sin, 0, s.z - u * sin + d * cos)
   const r = rng(s.seed)
@@ -23,7 +21,29 @@ export function shelfProfile(s: Shelf, heightAt: Ground) {
     const p = at(u, d)
     return heightAt(p.x, p.z)
   }
-  const path = (u: number, count: number, clip: number) => {
+  // A straight toe crosses three families of edges in Rapier's
+  // heightfield, including the diagonal x + z = constant. Interpolating
+  // the two ends of a wide plate used to bridge entire valleys.
+  const cuts: number[] = []
+  const toe = at(0, -s.length)
+  const cross = (origin: number, rate: number) => {
+    if (!rate) return
+    const reach = half * Math.abs(rate)
+    for (let k = Math.ceil((origin - reach) / cell); k * cell < origin + reach; k++) {
+      cuts.push((k * cell - origin) / rate)
+    }
+  }
+  cross(toe.x, cos)
+  cross(toe.z, -sin)
+  cross(toe.x + toe.z, cos - sin)
+  cuts.sort((a, b) => a - b)
+  // A grid corner can appear three times. Avoid a zero area triangle
+  // when the two positions are rounded to the same Float32.
+  const between = (lo: number, hi: number) => cuts.filter((u, i) =>
+    u > lo + .001 && u < hi - .001 && (!i || u - cuts[i - 1] > .001))
+  const us = [-lane, ...between(-lane, lane), lane]
+  const stride = us.length, columns = stride - 1
+  const path = (u: number, count: number, clip: number, column?: number) => {
     const start = sample(u, -s.length)
     const tangent = (start - sample(u, -s.length - 3)) / 3
     const line: number[] = []
@@ -35,18 +55,19 @@ export function shelfProfile(s: Shelf, heightAt: Ground) {
       // the last cell of the heightfield already slopes into the crack.
       const a = 1 + d / s.length
       const curve = start + tangent * s.length * a * (1 - a) + (top - start) * a * a
-      // The back starts 8 cm inside the grade. Bring the plate out
-      // gradually without a change of slope where the glass appears.
-      p.y = curve + (0.32 * a - 0.08) * (1 - a)
-      const k = clip ? points.length : i * stride + (u < 0 ? 0 : 1)
+      // Leave room for the 25 mm contact skin at the join.
+      p.y = curve + (0.27 * a - 0.035) * (1 - a)
+      const k = column === undefined ? points.length : i * stride + column
       points[k] = p
       line.push(k)
     }
     return line
   }
-  const left = path(-lane, rows, 0), right = path(lane, rows, 0)
-  for (let i = 0; i < rows; i++) {
-    indices.push(left[i], left[i + 1], right[i], right[i], left[i + 1], right[i + 1])
+  const tracks = us.map((u, i) => path(u, rows, 0, i))
+  const left = tracks[0], right = tracks[columns]
+  for (let i = 0; i < rows; i++) for (let j = 0; j < columns; j++) {
+    const k = i * stride + j
+    indices.push(k, k + stride, k + 1, k + 1, k + stride, k + stride + 1)
   }
   const deck = indices.length
   // Four long planes at the shoulder. Carry the smooth curve through
@@ -55,11 +76,30 @@ export function shelfProfile(s: Shelf, heightAt: Ground) {
   const shoulder = (inner: number[], side: number) => {
     const clip = side === cut ? 2.1 + r() * 1.27 : 0.3 + r() * 0.62
     const split = side === cut
-    const wing = (fraction: number, setback: number) => path(side * (lane + fraction * (half - lane)), 4, setback)
-    // A fracture reaches back to bare ground between the centre plate
-    // and its lower neighbour. Both ends stay outside the wheel path.
-    const strips = split ? [wing(0.26, 1.22), wing(0.33, 6.8), wing(0.64, 7.1), wing(0.72, 1.75)] : []
-    strips.push(wing(1, clip))
+    // Continue the ground samples into both shoulders without adding
+    // breaks to the silhouette of the lip.
+    const strips: number[][] = [], corners: number[] = []
+    let start = lane, back = 0
+    const wing = (fraction: number, setback: number) => {
+      const end = lane + fraction * (half - lane)
+      const extra = side > 0 ? between(start, end) : between(-end, -start).reverse()
+      for (const u of extra) {
+        const t = (side * u - start) / (end - start)
+        strips.push(path(u, 4, back + t * (setback - back)))
+      }
+      const line = path(side * end, 4, setback)
+      strips.push(line)
+      corners.push(line[4])
+      start = end
+      back = setback
+    }
+    if (side === cut) {
+      wing(0.26, 1.22)
+      wing(0.33, 6.8)
+      wing(0.64, 7.1)
+      wing(0.72, 1.75)
+    }
+    wing(1, clip)
     const outer = strips[0]
     const tri = (a: number, b: number, c: number) => {
       if (side === -1) indices.push(a, b, c)
@@ -79,17 +119,20 @@ export function shelfProfile(s: Shelf, heightAt: Ground) {
         tri(a[i], b[i + 1], a[i + 1])
       }
     }
-    const edge = strips.pop()!
-    return [...strips.map(line => line[0]), ...edge, ...strips.reverse().map(line => line[4])]
+    corners.pop()
+    return [...strips[strips.length - 1], ...corners.reverse()]
   }
   const a = shoulder(left, -1), b = shoulder(right, 1)
-  const ring = [...a, left[rows], right[rows], ...b.reverse(), right[0], left[0]]
+  // The buried back stays open like the underside. Closing the two
+  // ends with a single vertical face would put the wall back in a dip.
+  const ring = [...a, left[rows], right[rows], ...b.reverse()]
   const walls = indices.length
   // Each pair of rings shares vertices in Rapier. The projected end of
   // the upper plate is square to the launch tangent. Ledges underneath
   // fill it back out, leaving no recess deep enough for a wheel.
-  const bridge = (upper: number[], lower: number[]) => {
-    for (let k = 0; k < upper.length; k++) {
+  const bridge = (upper: number[], lower: number[], closed = false) => {
+    const sides = closed ? upper.length : upper.length - 1
+    for (let k = 0; k < sides; k++) {
       const next = (k + 1) % upper.length
       indices.push(upper[k], lower[k], upper[next], upper[next], lower[k], lower[next])
     }
@@ -117,8 +160,8 @@ export function shelfProfile(s: Shelf, heightAt: Ground) {
         const broken = x * cut > lane + 0.1 ? 1 : 0
         const shift = t * (end + yaw * x / half + broken * i * 0.92)
         const inBreak = Math.abs(x) < half - 0.1
-        const u = inBreak ? x : x + Math.sign(x) * reach + yaw * d
-        const q = at(u, d + shift - (1 - t) * (depth * 0.14 + i * 0.28))
+        const u = inBreak ? x : x + t * (Math.sign(x) * reach + yaw * d)
+        const q = at(u, d + shift)
         q.y = p.y - depth - dip * x / half
         if (last && !ledge) q.y = Math.min(q.y, s.ground - 0.4, heightAt(q.x, q.z) - 0.5)
         return points.push(q) - 1
@@ -159,13 +202,13 @@ export function shelfProfile(s: Shelf, heightAt: Ground) {
       base.push(points.push(q) - 1)
     }
     for (let j = 2; j < cap.length; j++) indices.push(cap[0], cap[j - 1], cap[j])
-    bridge(cap, base)
+    bridge(cap, base, true)
   }
   return { points, indices, rows, columns, stride, deck, walls, rubble, ring }
 }
 
-export function shelfColliderDesc(s: Shelf, heightAt: Ground) {
-  return capCollider(shelfProfile(s, heightAt))
+export function shelfColliderDesc(s: Shelf, heightAt: Ground, cell = 4) {
+  return capCollider(shelfProfile(s, heightAt, cell))
 }
 
 export type Cap = ReturnType<typeof shelfProfile>
@@ -192,10 +235,10 @@ export function buildObsidianShelves(shelves: readonly Shelf[], heightAt: Ground
 export function distantCap(cap: Cap): Cap {
   const { ring, walls, rubble } = cap
   const indices = cap.indices.slice(0, walls)
-  const bottom = rubble - 6 * ring.length
-  for (let i = 0; i < ring.length; i++) {
-    const j = (i + 1) % ring.length
-    const a = cap.indices[bottom + i * 6 + 1], b = cap.indices[bottom + j * 6 + 1]
+  const bottom = rubble - 6 * (ring.length - 1)
+  for (let i = 0; i + 1 < ring.length; i++) {
+    const j = i + 1
+    const a = cap.indices[bottom + i * 6 + 1], b = cap.indices[bottom + i * 6 + 5]
     indices.push(ring[i], a, ring[j], ring[j], a, b)
   }
   return { ...cap, indices, rubble: indices.length }
@@ -215,7 +258,7 @@ export function capGeometry(shelves: readonly Shelf[], heightAt: Ground, cap?: C
     }
     for (let i = 0; i <= rows; i++) for (let j = 0; j < stride; j++) {
       const k = i * stride + j
-      across.subVectors(points[i * stride + 1], points[i * stride])
+      across.subVectors(points[j + 1 < stride ? k + 1 : k], points[j ? k - 1 : k])
       along.subVectors(points[i < rows ? k + stride : k], points[i > 0 ? k - stride : k])
       n.crossVectors(along, across).normalize()
       points[k].toArray(position, position.length)
@@ -233,8 +276,8 @@ export function capGeometry(shelves: readonly Shelf[], heightAt: Ground, cap?: C
       const a = points[indices[i]], b = points[indices[i + 1]], c = points[indices[i + 2]]
       n.crossVectors(along.subVectors(b, a), across.subVectors(c, a)).normalize()
       const wall = i >= walls && i < rubble
-      const side = Math.floor((i - walls) / 6) % ring.length
-      const layer = Math.floor((i - walls) / (6 * ring.length))
+      const side = Math.floor((i - walls) / 6) % (ring.length - 1)
+      const layer = Math.floor((i - walls) / (6 * (ring.length - 1)))
       const rough = i < walls ? 0.17 : i >= rubble ? 0.52 : layer % 2 ? 0.26 : 0.38
       for (let j = 0; j < 3; j++) {
         const p = points[indices[i + j]]
