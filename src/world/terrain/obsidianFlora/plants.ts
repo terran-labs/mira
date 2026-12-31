@@ -389,10 +389,9 @@ function fern(s: Shape, tier: Tier, random: () => number, onFire: boolean) {
     const spine = (t: number) => dir.clone().multiplyScalar(long * t ** 1.05 + 0.02).add(v3(0, -0.05 + high * 1.16 * sin(PI * 0.66 * t ** 0.8) * (1 - 0.18 * t), 0))
     const leafColour = (t: number, e: number) => onFire
       ? settle(
-          (i % 4 === 0
-            ? mixInk(c.deepTeal, c.rustFrond, 0.14 + 0.50 * young + 0.28 * t)
-            : mixInk(c.deepTeal, c.emerald, 0.12 + 0.55 * young + 0.28 * t)
-          ).lerp(ink(c.brightJade), 0.08 + 0.45 * e),
+          mixInk(c.deepTeal, c.emerald, 0.12 + 0.55 * young + 0.28 * t)
+            .lerp(ink(c.rustFrond), i % 4 === 0 ? 0.28 * t : 0)
+            .lerp(ink(c.brightJade), 0.10 + 0.45 * e),
           t,
         )
       : settle(mixInk(paint.ironwood, paint.rust, 0.1 + 0.6 * young + 0.25 * t).lerp(ink(paint.brass), 0.04 + 0.5 * e), t)
