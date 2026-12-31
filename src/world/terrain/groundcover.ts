@@ -2583,7 +2583,7 @@ class Layer {
         p.scale = 0; p.lx = 0; p.lz = 0; p.shape = 0
         const again = hash2(h | 0, t, 0x5ca7)
         if (this.rootCover) this.rootCover(g, again, p)
-        else this.spec.grow(g, again, p)
+        else this.spec.grow(g, again, p, true)
       }
       g.patch = patch; g.pocket = pocket
     }

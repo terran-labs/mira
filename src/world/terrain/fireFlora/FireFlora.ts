@@ -37,9 +37,46 @@ const levels = ['hero', 'mid', 'far'] as const
  */
 const TREE = 6.3
 const view = { detail: 1, small: false }
+
+export function fireFloraReachesFor(small: boolean, detail: number): readonly [number, number] {
+  return [(small ? 1.5 : 45) * detail, (small ? 17 : 105) * detail]
+}
+
+export function fireFloraCutoffs(small: boolean, far: number) {
+  return {
+    far,
+    rosettes: small ? 40 : 155,
+    cycadMax: small ? 50 : far,
+    cycadThin: small ? 26 : far,
+  }
+}
+
+export function fireFloraMaxDistance(
+  kind: ReturnType<typeof fireSites>[number]['kind'],
+  index: number,
+  small: boolean,
+  cutoffs: ReturnType<typeof fireFloraCutoffs>,
+): number {
+  if (kind === 'rosette') return cutoffs.rosettes
+  if (small && kind === 'cycad') return (index & 1) === 1 ? cutoffs.cycadThin : cutoffs.cycadMax
+  return cutoffs.far
+}
+
+export function fireFloraEdgeShare(
+  kind: ReturnType<typeof fireSites>[number]['kind'],
+  index: number,
+  distance: number,
+  small: boolean,
+  cutoffs: ReturnType<typeof fireFloraCutoffs>,
+): number {
+  if (kind === 'rosette') return lodEdge(distance, cutoffs.rosettes)
+  if (small && kind === 'cycad') return lodEdge(distance, (index & 1) === 1 ? cutoffs.cycadThin : cutoffs.cycadMax)
+  return LOD_FADE_SHOWN
+}
+
 export const FIRE_LOD = registerLodKind({
   id: 'fire.flora', levels, transition: 'dither', shadow: 'none',
-  reaches: () => [(view.small ? 5 : 45) * view.detail, (view.small ? 15 : 105) * view.detail],
+  reaches: () => fireFloraReachesFor(view.small, view.detail),
 })
 
 export interface FireFloraRecord {
@@ -468,20 +505,15 @@ export function createFireFlora(
       far.value = small ? 420 : 900
       nearby.length = 0
       distant.length = 0
-      const farSq = far.value * far.value
       view.small = small
       view.detail = qualityBudget(resolvedQualityProfile()).detail
       const reaches = FIRE_LOD.reaches(),
         zoom = lodViewFactor(camera.fov)
-      // Every tree past this is an impostor. A fifth over the last switch, so a tree leaving at
-      // speed is done handing over before it gets there.
-      // On Phone/Medium, thin understory (rosettes and cycads) beyond 60 m while keeping tall
-      // umbrella and palm silhouettes full range out to 420 m (#1700 Round 5).
-      const rosettes = small ? 40 : 155
-      const cycadMax = small ? 50 : far.value
-      const cycadThin = small ? 26 : far.value
-      const meshes = (1.2 * (1 + lodHysteresis.value) * reaches[1] * largest) / zoom
-      const nearLimitSq = Math.max(rosettes, meshes) ** 2
+      // Every tree past this is an impostor. Add 10 m past 1.2x hysteresis so a tree receding at
+      // 15 to 25 m/s always completes its 0.4 s LodField crossfade inside `nearby` (#1700).
+      const cutoffs = fireFloraCutoffs(small, far.value)
+      const meshes = (1.2 * (1 + lodHysteresis.value) * reaches[1] * largest + 10) / zoom
+      const nearLimitSq = Math.max(cutoffs.rosettes, meshes) ** 2
       const visit = (list: typeof records) => {
         for (let i = 0; i < list.length; i++) {
           const entry = list[i]
@@ -490,12 +522,8 @@ export function createFireFlora(
           entry.x = nearestImage(p.x, eye.x, size)
           entry.z = nearestImage(p.z, eye.z, size)
           const d2 = (entry.x - eye.x) ** 2 + (p.y - eye.y) ** 2 + (entry.z - eye.z) ** 2
-          if (d2 > farSq) continue
-          if (p.kind === 'rosette' && d2 > rosettes * rosettes) continue
-          if (small && p.kind === 'cycad') {
-            const cut = (entry.index & 1) === 1 ? cycadThin : cycadMax
-            if (d2 > cut * cut) continue
-          }
+          const maxD = fireFloraMaxDistance(p.kind, entry.index, small, cutoffs)
+          if (d2 > maxD * maxD) continue
           entry.d = d2
           // Only sort candidates for a mesh. Keep the distant forest in stable
           // planting order so tiny camera movements do not reshuffle the batch.
@@ -563,6 +591,7 @@ export function createFireFlora(
           distance = Math.sqrt(entry.d)
         const level = field.step(index, (distance * zoom) / entry.size, elapsed, reaches),
           mix = field.mix[index]
+        const edge = fireFloraEdgeShare(p.kind, index, distance, small, cutoffs)
         composeTiltedMatrix(
           matrix,
           entry.x,
@@ -575,22 +604,15 @@ export function createFireFlora(
           p.kind === 'fern' || p.kind === 'cycad' ? undefined : entry.tilt,
         )
         if (mix < 1) {
-          draw(entry, level, lodFadeValue(mix, false))
-          draw(entry, field.from[index], lodFadeValue(mix, true))
+          draw(entry, level, lodFadeValue(mix, false, edge))
+          draw(entry, field.from[index], lodFadeValue(mix, true, edge))
         } else {
-          const edge = p.kind === 'rosette'
-            ? lodEdge(distance, rosettes)
-            : small && p.kind === 'cycad'
-              ? lodEdge(distance, (index & 1) === 1 ? cycadThin : cycadMax)
-              : LOD_FADE_SHOWN
           draw(entry, level, edge)
         }
       }
       elapsed = 0
       for (const entry of distant) {
-        const edge = small && entry.p.kind === 'cycad'
-          ? lodEdge(Math.sqrt(entry.d), (entry.index & 1) === 1 ? cycadThin : cycadMax)
-          : LOD_FADE_SHOWN
+        const edge = fireFloraEdgeShare(entry.p.kind, entry.index, Math.sqrt(entry.d), small, cutoffs)
         draw(entry, 2, edge)
       }
       farGeometry.instanceCount = count

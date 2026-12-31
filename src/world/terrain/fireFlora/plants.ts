@@ -176,8 +176,8 @@ export function grow(kind: Species, lod: Level, seed: number, measure?: HardPart
     p.stem(
       trunk,
       (t) => r * (1 - (pine ? 0.98 : 0.33) * t + 0.84 * pow(1 - t, 16)),
-      tier(23, 13, 6),
-      tier(12, 7, 4), tile.bark, 0, 'trunk',
+      tier(23, 10, 6),
+      tier(12, 6, 4), tile.bark, 0, 'trunk',
     )
     if (!far)
       for (let i = 0; i < 9; i++) {
@@ -187,7 +187,7 @@ export function grow(kind: Species, lod: Level, seed: number, measure?: HardPart
         p.stem(
           (t) => offset(trunk(0.12 * (1 - t)), a, r * 0.4 + 1.16 * t * t, 0.05),
           (t) => 0.013 + (r * 0.4 - 0.013) * pow(1 - t * t, 3),
-          tier(6, 3, 0),
+          tier(6, 2, 0),
           tier(5, 3, 0), tile.bark, 0, 'root',
         )
       }
@@ -206,7 +206,7 @@ export function grow(kind: Species, lod: Level, seed: number, measure?: HardPart
           const sag = (0.38 - 0.34 * f) * 0.55
           const limb = (t: number) =>
             offset(origin, a + 0.11 * sin(3.5 * t), span * t, lift * t - sag * sin(t * PI))
-          if (!far) p.stem(limb, (t) => (0.09 - 0.04 * f) * (1 - 0.9 * t), hero ? 6 : i < 3 ? 3 : 2, hero ? 4 : 3)
+          if (!far) p.stem(limb, (t) => (0.09 - 0.04 * f) * (1 - 0.9 * t), hero ? 6 : 2, hero ? 4 : 3)
           const count = 9
           for (let b = 0; b < count; b++) {
             // Shadowy charcoal-olive underside on lower tiers, brighter sunlit olive-gold at crown top.
@@ -226,7 +226,7 @@ export function grow(kind: Species, lod: Level, seed: number, measure?: HardPart
               far ? 0.92 : 0.38,
               hero ? 0.24 : 0.16,
               tile.pine,
-              tier(4, 2, 3),
+              tier(4, 1, 3),
               tier(2, 1, 1),
               value,
               // Night-only bioluminescent spore tips on outer parasol boughs (below zero: night only, zero daytime change).
@@ -245,7 +245,7 @@ export function grow(kind: Species, lod: Level, seed: number, measure?: HardPart
         const origin = trunk(0.95 + 0.05 * f)
         const frond = (t: number) =>
           offset(origin, a + 0.13 * t, span * t, (1.21 + 0.56 * f) * sin(t * PI * 0.94) + (f * 4.6 - 2.4) * t)
-        if (!far) p.stem(frond, (t) => 0.064 * (1 - 0.97 * t), hero ? 12 : 4, hero ? 5 : 3, tile.silk)
+        if (!far) p.stem(frond, (t) => 0.064 * (1 - 0.97 * t), hero ? 12 : 2, hero ? 5 : 3, tile.silk)
         for (let j = 0; j < 27; j++) {
           const value = 0.54 + 0.40 * rand() + 0.38 * f
           if (far) continue
@@ -278,13 +278,13 @@ export function grow(kind: Species, lod: Level, seed: number, measure?: HardPart
           base = trunk(1),
           height = 2.06 + j * 0.57
         const stalk = (t: number) => offset(base, a, 0.54 * t * t, height * t)
-        p.stem(stalk, (t) => 0.072 - 0.023 * t, far ? 2 : 8, far ? 3 : 5, tile.silk, 0.04)
+        p.stem(stalk, (t) => 0.072 - 0.023 * t, far ? 2 : hero ? 8 : 3, far ? 3 : hero ? 5 : 3, tile.silk, 0.04)
         const curl = (t: number) => {
           const theta = t * turn * 1.52,
             r = 0.32 * (1 - 0.91 * t)
           return offset(stalk(1), a, 0.32 - r * cos(theta), r * sin(theta))
         }
-        p.stem(curl, (t) => 0.054 - 0.027 * t, tier(36, 18, 8), tier(6, 4, 3), tile.silk, 0.18)
+        p.stem(curl, (t) => 0.054 - 0.027 * t, tier(36, 10, 8), tier(6, 3, 3), tile.silk, 0.18)
       }
     }
   } else if (kind === 'cycad') {
@@ -306,10 +306,11 @@ export function grow(kind: Species, lod: Level, seed: number, measure?: HardPart
           'root',
         )
       }
-      // Overlapping leaf scars start above the flared root collar (74 scales -> stays within triangle budget).
-      for (let i = 0; i < 74; i++) {
+      // Overlapping leaf scars start above the flared root collar (74 scales hero, 18 mid).
+      const barkScales = hero ? 74 : 18
+      for (let i = 0; i < barkScales; i++) {
         const a = i * golden,
-          f = 0.16 + 0.84 * (i / 74)
+          f = 0.16 + 0.84 * (i / barkScales)
         p.grid(
           hero ? 4 : 2,
           2,
@@ -342,8 +343,8 @@ export function grow(kind: Species, lod: Level, seed: number, measure?: HardPart
         0.30 + 0.075 * rand(),
         0.46,
         tile.cycad,
-        tier(14, 9, 4),
-        tier(4, 2, 1),
+        tier(14, 6, 4),
+        tier(4, 1, 1),
         0.42 + 0.66 * f + 0.18 * rand(),
         undefined,
         agedOuter,
@@ -352,9 +353,10 @@ export function grow(kind: Species, lod: Level, seed: number, measure?: HardPart
     const cone = (t: number) => offset(trunk(1), 1.1, 0.14 * t, 1.07 * t)
     const radius = (t: number) => 0.04 + 0.19 * pow(sin(PI * t), 0.58)
     p.stem(cone, radius, 10, tier(12, 8, 5), tile.scale, 0.33)
-    if (!far)
-      for (let i = 0; i < 115; i++) {
-        const f = (i + 0.5) / 115,
+    if (!far) {
+      const coneScales = hero ? 115 : 24
+      for (let i = 0; i < coneScales; i++) {
+        const f = (i + 0.5) / coneScales,
           a = i * golden
         p.grid(
           hero ? 3 : 2,
@@ -372,6 +374,7 @@ export function grow(kind: Species, lod: Level, seed: number, measure?: HardPart
           (t, u) => 0.68 - 0.64 * sin(t * PI) * sin(u * PI),
         )
       }
+    }
   } else {
     // Closed fleshy blades. The margins roll inward, while the tip hooks
     // back out. Inner leaves shorten and stand up around a hot throat.

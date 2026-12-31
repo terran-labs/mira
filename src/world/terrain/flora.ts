@@ -98,8 +98,8 @@ export interface LayerSpec {
    * are not drawn by day. Their shape comes from `motes()`.
    */
   motes?: boolean
-  /** What grows in a cell, given the ground there and a hash of the cell. */
-  grow(c: Ground, h: number, out: Plant): void
+  /** Only extra attempts from the player's flower brush pass sown. */
+  grow(c: Ground, h: number, out: Plant, sown?: boolean): void
   /** This layer's plants darken the ground beneath them (see SHADE_N in groundcover.ts). */
   shade?: boolean
   /** Lies on rock as well as soil (loose stones, fallen litter). Every other layer keeps to drawn soil and turf (rockCover.ts, #1035). */
@@ -1793,19 +1793,18 @@ function ember(c: Ground, h: number, out: Plant): void {
   setTint(out, unit(h, 4) < 0.05 ? volcanicInk.amber : volcanicBlooms[index], 0.12, h)
 }
 
-/**
- * Fire (Veslanis, look 0) ground cover: restrict orange copper grass tufts, anemones, and tubes
- * strictly to lava banks and hot flow lips (`c.flow > 0.32`), leaving mossy soil hollows and
- * ridge floors completely free of orange confetti (#1700 Round 3). Legacy look 5 keeps volcanicLayers.
- */
+/** Wild Fire groundcover follows the warm edges of lava flows. */
+export const FIRE_BANK_FLOW = 0.32
+
+/** Only the flower brush can plant in cool hollows. Look 5 keeps volcanicLayers. */
 function fireLayers(): LayerSpec[] {
   return [
     {
       // Dark blades with ember tips strictly along lava banks and hot crack/flow edges (zero in moss hollows).
       n: 176, spacing: 0.8, shade: true, ownRockRule: true, region: false, stands: 'leaves', ...grass(6, 0.5, volcanicInk.basalt, volcanicInk.copper, { glow: volcanicLight.blade, curl: 0.25, width: 0.036 }),
       grow(c, h, out) {
-        if (c.flow <= 0.32) return
-        const edge = smooth(0.32, 0.72, c.flow)
+        if (c.flow <= FIRE_BANK_FLOW) return
+        const edge = smooth(FIRE_BANK_FLOW, 0.72, c.flow)
         if (edge <= 0) return
         const roll = unit(h, 2)
         if (roll > 0.14 + 0.82 * edge) return
@@ -1817,23 +1816,24 @@ function fireLayers(): LayerSpec[] {
       },
     },
     {
-      // Anemones strictly along lava banks and hot flow edges (zero in moss hollows).
+      // Wild anemones follow lava. A player can sow violet ones on cool
+      // soil too. The same root and cliff checks apply to both.
       n: 48, spacing: 3.2, geometry: anemone(), stands: 'leaves', ownRockRule: true, clumps: false,
-      grow(c, h, out) {
-        if (c.flow <= 0.32) return
-        const edge = smooth(0.32, 0.72, c.flow)
-        const roll = unit(h, 22)
-        if (roll > 0.04 + 0.58 * edge) return
+      grow(c, h, out, sown) {
+        if (!sown && c.flow <= FIRE_BANK_FLOW) return
+        const edge = sown ? 1 : smooth(FIRE_BANK_FLOW, 0.72, c.flow)
+        if (unit(h, 22) > 0.04 + 0.58 * edge) return
         out.scale = (0.55 + 0.6 * unit(h, 2)) * (1 + 0.35 * c.flow)
-        ember(c, h, out)
+        if (c.flow <= FIRE_BANK_FLOW) setTint(out, 0xb796ed, 0.12, h)
+        else ember(c, h, out)
       },
     },
     {
       // Tube clumps strictly along lava banks and pool rings (zero in moss hollows).
       n: 64, spacing: 3.2, geometry: tubes(), stands: 'stalks', ownRockRule: true, clumps: false,
       grow(c, h, out) {
-        if (c.flow <= 0.32) return
-        const edge = smooth(0.32, 0.72, c.flow)
+        if (c.flow <= FIRE_BANK_FLOW) return
+        const edge = smooth(FIRE_BANK_FLOW, 0.72, c.flow)
         const roll = unit(h, 22)
         if (roll > 0.03 + 0.42 * edge) return
         out.scale = (0.7 + 1.0 * unit(h, 2)) * (1 + 0.3 * c.flow)
