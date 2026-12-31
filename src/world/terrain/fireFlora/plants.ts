@@ -289,16 +289,16 @@ export function grow(kind: Species, lod: Level, seed: number, measure?: HardPart
     }
   } else if (kind === 'cycad') {
     // Sink the trunk deep (-0.28 m) and flare its base organically into 6 buttress surface roots
-    // seated by seatFireTree so cycads grip the soil instead of reading as flat pots (#1700 Round 4).
+    // arching visibly out of the lower collar into the soil (seated by seatFireTree, #1700 Round 4).
     const trunk = (t: number) => new V(0.08 * t, t * 1.58 - 0.28, 0)
-    p.stem(trunk, (t) => 0.28 + 0.11 * sin(t * PI) + 0.14 * pow(1 - t, 4), 9, tier(12, 7, 4), tile.bark, 0, 'trunk')
+    p.stem(trunk, (t) => 0.28 + 0.11 * sin(t * PI) + 0.16 * pow(1 - t, 3.5), 9, tier(12, 7, 4), tile.bark, 0, 'trunk')
     if (!far) {
       for (let i = 0; i < 6; i++) {
         const a = i * golden + 0.4
-        const reach = 0.62 + 0.16 * ((i * 0.618) % 1)
+        const reach = 0.66 + 0.18 * ((i * 0.618) % 1)
         p.stem(
-          (t) => offset(trunk(0.24 * (1 - t)), a, 0.22 + reach * t * t, 0.04 * (1 - t) - 0.06 * t),
-          (t) => 0.018 + 0.095 * pow(1 - t * t, 2.2),
+          (t) => offset(trunk(0.32 * (1 - t)), a, 0.20 + reach * t, 0.14 * sin(t * PI) + 0.04 * (1 - t)),
+          (t) => 0.022 + 0.115 * pow(1 - t * t, 1.8),
           tier(5, 3, 0),
           tier(4, 3, 0),
           tile.bark,

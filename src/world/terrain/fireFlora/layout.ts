@@ -198,8 +198,8 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
   function rooted(x: number, z: number, tall: boolean, radius: number) {
     const y = sampler.heightAt(x, z)
     if (!permitsRoot(sampler, x, z, y)) return null
-    // Verify the full trunk/cycad foot ring stays on drawn Fire soil so no root straddles an obsidian plate edge (#1396, #1700).
-    const footR = tall ? 0.65 : 0.55
+    // Verify the trunk/cycad foot ring stays on drawn Fire soil so no root straddles an obsidian plate edge (#1396, #1700).
+    const footR = tall ? 0.52 : 0.44
     if (
       !permitsRoot(sampler, x + footR, z) ||
       !permitsRoot(sampler, x - footR, z) ||
@@ -258,9 +258,9 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
   // ridge hollows and canyon levels receive full 1.0x grove density; glass plains thin to ~0.2x realized density.
   const groveCenters: { x: number; z: number }[] = []
   const sentinelIndices = new Set<number>()
-  const minGroveGap = 22
+  const minGroveGap = 21
   const reach = Math.min(size * 0.48, layout.islandRadius * 1.25)
-  const candidates = Math.min(1150, Math.max(240, Math.round(reach * 1.1)))
+  const candidates = Math.min(1800, Math.max(400, Math.round(reach * 1.8)))
   for (let i = 0; i < candidates; i++) {
     if (i % 3 === 0) yield
     const a = random() * Math.PI * 2,
@@ -314,14 +314,14 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
   for (const river of lava.rivers) {
     yield
     const points = river.points
-    for (let i = 0; i < points.length - 1; i += Math.max(1, Math.floor(points.length / 48))) {
+    for (let i = 0; i < points.length - 1; i += Math.max(1, Math.floor(points.length / 72))) {
       const p = points[i],
         q = points[i + 1]
       const regionGain = fireRegionGroveDensity(data, p.x, p.z)
       if (random() > regionGain * regionGain * regionGain) continue
       const theta = Math.atan2(q.z - p.z, q.x - p.x)
       for (const side of [-1, 1]) {
-        const off = side * (river.width * 0.5 + FIRE_BANK_MARGIN + 2.5 + random() * 6.5)
+        const off = side * (river.width * 0.5 + FIRE_BANK_MARGIN + 2.2 + random() * 5.2)
         const x = p.x - off * Math.sin(theta),
           z = p.z + off * Math.cos(theta)
         plant(x, z, random() < 0.5 ? 'cycad' : 'rosette', true)

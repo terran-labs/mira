@@ -323,11 +323,12 @@ export function* obsidianPlantSiteSteps(
     return got
   }
   function* anchor(kind: ObsidianKind, from: number, to: number, lo: number, hi: number, hand: number, least: number): Generator<SliceStep, { along: number; side: number } | null> {
-    for (let i = 0; i < 90; i++) {
+    const tries = look === LOOK_OBSIDIAN ? 90 : 150
+    for (let i = 0; i < tries; i++) {
       yield
       draws(Math.floor(from) * hand, i)
       // Reach further along and further out the longer the search goes on.
-      const reach = i / 90, along = from + (to - from) * random() * (0.3 + 0.7 * reach), side = 14 + (2.5 + 13 * reach) * random()
+      const reach = i / tries, along = from + (to - from) * random() * (0.3 + 0.7 * reach), side = 14 + (2.5 + 16 * reach) * random()
       const p = beside(along, side * hand)
       if (place(p.x, p.z, kind, lo + (hi - lo) * random())) {
         if (around(least, 'globe', along, side * hand, 4.5, 3.2, 0.75, 1.45) >= Math.min(3, least)) return { along, side }
@@ -426,8 +427,8 @@ export function* obsidianPlantSiteSteps(
     const kind: Clump = h > 0.5 ? (pick < 0.78 ? 'reeds' : 'ferns')
       : h < -0.4 ? (pick < 0.75 ? 'globes' : 'ferns')
         : pick < 0.42 ? 'globes' : pick < 0.72 ? 'ferns' : 'reeds'
-    // About one silver globe in twenty has flowered.
-    yield* clump(x, z, kind, big, kind === 'globes' && random() < 0.27)
+    // About one silver globe in twenty has flowered; on Fire soil hollows give flowering spires extra room so every seed carries all five kinds.
+    yield* clump(x, z, kind, big, kind === 'globes' && random() < (look === LOOK_OBSIDIAN ? 0.27 : 0.42))
   }
   if (look === LOOK_OBSIDIAN) return sites
   // The Chime's plates and its two walking paths lie on level glass too, and stay as bare as the ground cover leaves them.

@@ -176,9 +176,10 @@ describe('Cretaceous primordial Fire flora overhaul (#1700)', () => {
     expect(nearTrunk4m / under.length, 'share of cycads/rosettes packed within 4.5 m of tall trunks').toBeGreaterThan(0.55)
 
     // Without fireRegions (legacy Kalraith / look 5), weights default to ridge=1 and density=1.
-    const legacyW = fireRegionWeightsAt(sampler.data, 0, 0)
+    const legacyData = { ...sampler.data, fireRegions: undefined } as never
+    const legacyW = fireRegionWeightsAt(legacyData, 0, 0)
     expect(legacyW).toEqual({ ridge: 1, canyon: 0, plains: 0 })
-    expect(fireRegionGroveDensity(sampler.data, 0, 0)).toBe(1)
+    expect(fireRegionGroveDensity(legacyData, 0, 0)).toBe(1)
 
     // With #1699 fireRegions attached, ridge & canyon keep 1.0x density while glass plains thin to 0.20x.
     const side = 5
