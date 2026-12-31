@@ -12,7 +12,7 @@
  *  - WGSL and GLSL scope checks, water split order and hoverboard detail changes.
  */
 import { createHash } from 'node:crypto'
-import { afterEach, beforeAll, describe, expect, it, onTestFinished } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import type { Input } from '../../src/core/Input'
 import { Input as RealInput, WAVE_REQUEST_MS } from '../../src/core/Input'
@@ -30,7 +30,7 @@ import { ReyRig, type ReyPoseInput } from '../../src/vehicles/rey/ReyRig'
 import { ReyMotion } from '../../src/vehicles/rey/motion'
 import { REY_DEFAULT_ENERGY, REY_REST_HEIGHT, pickReyEnergyHex, reyGlideSink, reyHoverHeight } from '../../src/vehicles/rey/params'
 import { evaluateShieldIntercept, shieldReachForSpeed } from '../../src/vehicles/rey/shield'
-import { computeMaglevLandingCushion, computePrecipiceGlide, sampleCraftWake } from '../../src/vehicles/rey/wakeboarding'
+import { computeMaglevLandingCushion, sampleCraftWake } from '../../src/vehicles/rey/wakeboarding'
 import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
 import { waterSortOf } from '../../src/world/water/acrossSurface'
 import { isWaterHalfMaterial } from '../../src/world/water/sideOfSurface'
@@ -284,11 +284,8 @@ describe('Rey (#459) velocity-scaled Dune personal shield & precipice glide + ma
     }
   })
 
-  it('catches a 45 m glide with the maglev cushion and lands upright on foot', () => {
-    const glide = computePrecipiceGlide(30, -14, 1, true, 9.81, 0.9, 4.2)
-    expect(glide.gliding).toBe(true)
-    expect(glide.liftAccel).toBeGreaterThan(8)
-
+  it('glides down from 45 m under the overhead board and lands upright on foot without a hard hit', () => {
+    // A fast fall without the glider still gets the maglev cushion.
     const cushion = computeMaglevLandingCushion(3.5, -18, 9.81, 1.45)
     expect(cushion.active).toBe(true)
     expect(cushion.upwardAccel).toBeGreaterThan(20)
@@ -299,34 +296,24 @@ describe('Rey (#459) velocity-scaled Dune personal shield & precipice glide + ma
       rey.input.special = false
       rey.input.y = 1
       const hull = rey.body.collider(0)
-      const rideHeight = reyHoverHeight.value
       const gravity = -h.world.gravity.y
       const restTolerance = 0.05
       const settleTime = 0.12
       const settleSteps = Math.ceil(settleTime / FIXED_DT)
       const maxSettledSpeed = restTolerance / settleTime
-      // Allow for slower descent during the catch and for settling after foot contact.
+      // Allow for the slow descent under the wing and for settling after foot contact.
       const maxSteps = Math.ceil((2 * dropHeight / reyGlideSink.value + 3) / FIXED_DT)
-      // A hull strike at the speed of free fall through the hover gap is a failed catch.
-      const hardImpactSpeed = Math.sqrt(2 * gravity * rideHeight)
+      // A strike at the speed of free fall through the old hover gap is a failed landing.
+      const hardImpactSpeed = Math.sqrt(2 * gravity * reyHoverHeight.value)
+      const writes = [vi.spyOn(rey.body, 'setTranslation'), vi.spyOn(rey.body, 'setRotation'), vi.spyOn(rey, 'teleport')]
       let sawGlide = false
-      let hasDeployed = false
-      let caughtAfterGlide = false
-      let sawArrest = false
-      let sawRelease = false
-      let releasedBeforeFloor = false
+      let sawFreeFall = false
       let touchedFloor = false
-      let firstCatchDescent = 0
       let peakFloorImpact = 0
-      let peakProjectedReleaseImpact = 0
       let settledSteps = 0
       for (let i = 0; i < maxSteps; i++) {
-        const boardWasActive = rey.isHoverboarding
         const incomingVy = rey.body.linvel().y
-        const before = hull.translation()
-        const beforeRotation = hull.rotation()
         h.step(rey, 1)
-        const boardActive = rey.isHoverboarding
         const vy = rey.body.linvel().y
 
         // The harness floor is the only other collider. Sample incoming speed before the solver cancels it.
@@ -335,28 +322,10 @@ describe('Rey (#459) velocity-scaled Dune personal shield & precipice glide + ma
           if (manifold.numSolverContacts() > 0) floorContact = true
         }))
         if (floorContact) peakFloorImpact = Math.max(peakFloorImpact, -incomingVy)
-
-        const aboveFloor = !touchedFloor && !floorContact
-        if (!hasDeployed && !boardActive && aboveFloor && rey.isGliding) sawGlide = true
-        if (!hasDeployed && boardActive) {
-          hasDeployed = true
-          caughtAfterGlide = sawGlide && aboveFloor && rey.landingCushionFlare > 0.15
-          firstCatchDescent = Math.max(0, -incomingVy)
-        }
-        if (caughtAfterGlide && !sawRelease && boardActive && aboveFloor
-          && firstCatchDescent > 0 && Math.abs(vy) <= firstCatchDescent * 0.5) {
-          sawArrest = true
-        }
-        if (boardWasActive && !boardActive) {
-          // Retraction runs before the solver. Light contact later in this same step is allowed.
-          if (!sawRelease) releasedBeforeFloor = !touchedFloor
-          sawRelease = true
-          const hullUpY = 1 - 2 * (beforeRotation.x * beforeRotation.x + beforeRotation.z * beforeRotation.z)
-          const bottomY = before.y - hull.radius() - hull.halfHeight() * Math.abs(hullUpY)
-          const gap = Math.max(0, bottomY - h.terrain.heightAt(before.x, before.z))
-          // Convert the remaining height and vertical speed into an unassisted impact speed.
-          const projectedImpact = Math.sqrt(incomingVy * incomingVy + 2 * gravity * gap)
-          peakProjectedReleaseImpact = Math.max(peakProjectedReleaseImpact, projectedImpact)
+        if (!touchedFloor && !floorContact) {
+          if (rey.isGliding && rey.gliderDeployed) sawGlide = true
+          // Once the wing has him, he never again falls as fast as an unbraked drop.
+          if (sawGlide && -vy > 2.5 * reyGlideSink.value) sawFreeFall = true
         }
         touchedFloor ||= floorContact
 
@@ -364,18 +333,17 @@ describe('Rey (#459) velocity-scaled Dune personal shield & precipice glide + ma
         const r = rey.body.rotation()
         const upY = 1 - 2 * (r.x * r.x + r.z * r.z)
         const bodyHeight = p.y - h.terrain.heightAt(p.x, p.z)
-        const settled = sawRelease && !boardActive && floorContact && rey.wheelsGrounded > 0
+        const settled = touchedFloor && !rey.isHoverboarding && floorContact && rey.wheelsGrounded > 0
           && upY > 0.9 && Math.abs(bodyHeight - REY_REST_HEIGHT) <= restTolerance && Math.abs(vy) <= maxSettledSpeed
         settledSteps = settled ? settledSteps + 1 : 0
         if (settledSteps === settleSteps) break
       }
-      expect(sawGlide, 'Rey glides before the first deployment or floor contact').toBe(true)
-      expect(caughtAfterGlide, 'the first automatic catch occurs in the air after gliding').toBe(true)
+      expect(sawGlide, 'the board goes overhead before any floor contact').toBe(true)
+      expect(sawFreeFall, 'the wing holds the sink speed all the way down').toBe(false)
       expect(peakFloorImpact, 'the capsule never hits the floor hard').toBeLessThan(hardImpactSpeed)
-      expect(sawArrest, 'the first cushion cuts the descent speed in half before floor contact').toBe(true)
-      expect(releasedBeforeFloor, 'the first retraction precedes floor contact').toBe(true)
-      expect(peakProjectedReleaseImpact, 'the board retracts within a safe ballistic handoff').toBeLessThan(hardImpactSpeed)
       expect(settledSteps, 'Rey stays upright with sustained floor contact on foot').toBe(settleSteps)
+      expect(rey.gliderDeployed).toBe(false)
+      for (const write of writes) expect(write).not.toHaveBeenCalled()
       const p = rey.body.translation()
       expect([p.x, p.y, p.z].every(Number.isFinite)).toBe(true)
     } finally {
