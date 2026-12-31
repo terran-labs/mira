@@ -81,18 +81,19 @@ export function lavaFallLine(ground: Ground, river: River, line: readonly LavaRi
 /** One glass weir and two overlapping broken plates on each side. The
  * inner faces sit just inside the narrowest part of the arc. The upper
  * plate catches the crest and the lower one runs into the channel bed. */
-export function glassSill({ p, q, dx, dz, run, outer, rows }: Fall): Shard[] {
+export function glassSill({ p, q, dx, dz, run, half, outer, rows }: Fall): Shard[] {
   const foot = q.y - 2.5
   const throat = Math.min(...rows.map(r => r.fall.half)) - .18
   const shards: Shard[] = []
   const point = (u: number, v: number, y: number) => new Vector3(p.x + dx * v - dz * u, y, p.z + dz * v + dx * u)
   const seed = Math.floor(p.x * 41 + p.z * 71), random = rng(seed)
   function slab(points: Vector3[]) {
-    for (let i = 0; i < 4; i++) points.push(points[i].clone().setY(foot))
-    const faces = [{ loop: [0, 1, 2, 3], broken: .6 }, { loop: [7, 6, 5, 4], broken: 1 }]
-    for (let i = 0; i < 4; i++) {
-      const j = (i + 1) % 4
-      faces.push({ loop: [i, i + 4, j + 4, j], broken: .14 })
+    const n = points.length, top = points.map((_, i) => i)
+    for (let i = 0; i < n; i++) points.push(points[i].clone().setY(foot))
+    const faces = [{ loop: top, broken: .6 }, { loop: top.map(i => 2 * n - 1 - i), broken: 1 }]
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n
+      faces.push({ loop: [i, i + n, j + n, j], broken: .14 })
     }
     const height = Math.max(...points.map(v => v.y)) - foot
     shards.push({ points, faces, height, turn: Math.atan2(dx, dz), driftX: 0, driftZ: 0,
@@ -101,14 +102,16 @@ export function glassSill({ p, q, dx, dz, run, outer, rows }: Fall): Shard[] {
   slab([point(-outer, -BACK - .4, p.y - .35), point(outer, -BACK - .4, p.y - .35),
     point(outer, 0, p.y - .46), point(-outer, 0, p.y - .46)])
   for (const side of [-1, 1]) {
-    // Each plate strikes into its bank at a different angle. All four
-    // corners of the top lie on one plane, so the contact stays convex.
+    // The corner break starts beyond the widest part of the stream.
+    // The five corners of the top share one plane, keeping it convex.
     function plate(inner: number, back: number, front: number, high: number, low: number, setback: number) {
       const fall = (high - low) / (front - back)
       const shift = Math.min(setback, (front - back) * .8)
-      const rise = random() * 1.7 - .6
+      const rise = random() * 1.35 - .2
+      const corner = half + .18
       const top = [point(side * inner, back, high), point(side * outer, back, high + rise),
-        point(side * outer, front - shift, low + shift * fall + rise), point(side * inner, front, low)]
+        point(side * outer, front - shift, low + shift * fall + rise),
+        point(side * corner, front, low + rise * (corner - inner) / (outer - inner)), point(side * inner, front, low)]
       slab(side > 0 ? top : top.reverse())
     }
     const joint = run * (.39 + .19 * random())

@@ -73,7 +73,7 @@ function worstHover(data: ReturnType<typeof generateTerrain>, ground: HeightSamp
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i), over = y - Math.max(ground.heightAt(x, z), stillAt(x, z))
       vertices++
-      if (data.settings.riverSeating && over > RIVER_DRAPE_DEPTH + 1e-3 && y <= r.pool.surface + 1e-3) {
+      if (data.settings.riverSeating && !r.pool.flowingMouth && over > RIVER_DRAPE_DEPTH + 1e-3 && y <= r.pool.surface + 1e-3) {
         backwater = Math.max(backwater, Math.hypot(x - r.pool.x, z - r.pool.z) - r.pool.radius)
         continue
       }
@@ -134,8 +134,10 @@ describe('seated rivers lie in the ground', () => {
         const all = lavaSurfaceAt(lava, x, z, 0, lines, g)
         // Nothing floats in the air: liquid deeper than a river is a lake, a pool or the sea.
         if (all > g + RIVER_DRAPE_DEPTH + 1e-3) expect([Math.max(0, stillAt(x, z)), r.pool.surface].some((level) => Math.abs(all - level) < 1e-3), `${all} over ground ${g}`).toBe(true)
-        // A seated river never runs under the pool it feeds.
-        expect(y).toBeGreaterThanOrEqual(Math.min(r.pool.surface, g + 0.25) - 1e-3)
+        // Only a real pool can back up into the river. At a flowing
+        // junction even the last wet row must stay seated on the bed.
+        if (r.pool.flowingMouth) expect(y).toBeLessThanOrEqual(Math.max(stillAt(x, z), g + RIVER_DRAPE_DEPTH) + 1e-3)
+        else expect(y).toBeGreaterThanOrEqual(Math.min(r.pool.surface, g + 0.25) - 1e-3)
         // On the centre line the river alone is the ribbon, to a millimetre (32 bit vertices).
         if (uv.getX(i) !== 0 || edge.getX(i) <= 0) continue
         const river = lavaSurfaceAt(alone, x, z, -Infinity, [lines[ri]], g)
