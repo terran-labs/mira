@@ -48,8 +48,14 @@ export const SAND_GUST_COUNTS = { off: 0, light: 480, full: 1280 } as const
 /** Horizontal radius (m) of the toroidal follow volume around the camera. */
 export const SAND_GUST_BOX_SPAN = 56
 export const SAND_GUST_HALF_SPAN = SAND_GUST_BOX_SPAN * 0.5
-/** Fraction of instances rendered as fine saltation grains vs low wind-streaked sand veils. */
+/** Fraction of instances rendered as fine saltation grains vs low wind-streaked sand veils in storms. */
 export const SAND_GRAIN_SHARE = 0.58
+/** Calm-end grain share so added calm instances go strictly to graceful veils, ramping to `SAND_GRAIN_SHARE` in storms (#1692 v3). */
+export const SAND_CALM_GRAIN_SHARE = 0.32
+/** Calm-end veil length, thickness, and opacity multipliers tapering to 1.0 by active storm (#1692 v3). */
+export const SAND_CALM_VEIL_LEN_MUL = 1.50
+export const SAND_CALM_VEIL_THICK_MUL = 0.70
+export const SAND_CALM_VEIL_OPACITY_MUL = 1.80
 
 /**
  * Shared angular phase rates (`rad/s`) for the dual-clock GPU phases (`clock * base + stormClock * storm`).
@@ -204,7 +210,7 @@ export function sandGustStormProfile(
   const storm = clamp01(Math.max(stormCurve * 0.78 + windBoost * 0.22, local * 0.92))
   return {
     storm,
-    densityShare: 0.34 + 0.66 * storm,
+    densityShare: 0.68 + 0.32 * storm,
     driftSpeed: 1.6 + 5.8 * Math.pow(storm, 1.15),
     liftScale: 1.0 + 6.4 * Math.pow(storm, 1.25),
     veilScale: 1.0 + 0.95 * storm,
@@ -407,8 +413,11 @@ export class SandGusts implements System {
     const h3 = fract(h0.mul(43.73).add(h2.mul(17.21))).toVar()
 
     // Interleave grains and veils across all instance indices via golden-ratio hash so dynamic
-    // storm-driven `instanceCount` scaling keeps an even grain/veil ratio with zero pop-in (#1692).
-    const isVeil = smoothstep(SAND_GRAIN_SHARE - 0.001, SAND_GRAIN_SHARE + 0.001, fract(idx.mul(0.6180339887)))
+    // storm-driven `instanceCount` scaling keeps smooth transitions; give calm's added instances
+    // strictly to graceful veils while preserving the exact storm 0.58/0.42 grain/veil split (#1692 v3).
+    const storm = this.uStorm.x
+    const grainShare = mix(float(SAND_CALM_GRAIN_SHARE), float(SAND_GRAIN_SHARE), storm)
+    const isVeil = smoothstep(grainShare.sub(0.001), grainShare.add(0.001), fract(idx.mul(0.6180339887)))
     const slotFade = float(1).sub(smoothstep(this.uCount.sub(max(this.uCount.mul(0.14), 16)), this.uCount, idx))
 
     const windDx = this.uWind.x
@@ -420,9 +429,10 @@ export class SandGusts implements System {
     const baseDz = this.uDrift.w
     const baseCrossDx = baseDz.negate()
     const baseCrossDz = baseDx
-    const storm = this.uStorm.x
     const liftScale = this.uStorm.y
     const veilScale = this.uStorm.z
+    // Smooth calm-end factor (1.0 at calm/default, 0.0 by storm >= 0.72) so active storm stays untouched (#1692 v3).
+    const calmVeil = float(1).sub(smoothstep(0.18, 0.72, storm))
 
     // Individual speed multiplier: gentle stratified drift in calm air, sweeping rush in storms.
     // Dual-clock phases (`uClock.x * base + uClock.y * storm`) guarantee changing storm intensity
@@ -482,8 +492,8 @@ export class SandGusts implements System {
     const grainLen = float(SAND_GRAIN_HALF_LEN_BASE).add(h3.mul(SAND_GRAIN_HALF_LEN_SPREAD))
       .mul(float(SAND_GRAIN_LEN_CALM_SCALE).add(storm.mul(SAND_GRAIN_LEN_STORM_ADD)))
     const grainThick = float(0.011).add(h2.mul(0.010)).add(dist.mul(0.00050))
-    const veilLen = float(1.10).add(h3.mul(1.30)).mul(veilScale)
-    const veilThick = float(0.24).add(h2.mul(0.30)).mul(veilScale)
+    const veilLen = float(1.10).add(h3.mul(1.30)).mul(veilScale).mul(float(1).add(calmVeil.mul(SAND_CALM_VEIL_LEN_MUL - 1)))
+    const veilThick = float(0.24).add(h2.mul(0.30)).mul(veilScale).mul(float(1).sub(calmVeil.mul(1 - SAND_CALM_VEIL_THICK_MUL)))
 
     const streakLen = mix(grainLen, veilLen, isVeil).mul(select(active.greaterThan(0.005), float(1), float(0)))
     const streakThick = mix(grainThick, veilThick, isVeil).mul(select(active.greaterThan(0.005), float(1), float(0)))
@@ -532,8 +542,9 @@ export class SandGusts implements System {
       const wispA = sin(qy.mul(5.2).add(qx.mul(2.3)).add(vMeta.z.mul(19.0))).mul(0.5).add(0.5)
       const wispB = sin(qx.mul(6.8).sub(qy.mul(3.1)).add(vMeta.w.mul(9.0))).mul(0.5).add(0.5)
       const wisp = float(0.55).add(wispA.mul(wispB).mul(0.45))
+      const calmVeilFrag = float(1).sub(smoothstep(0.18, 0.72, this.uStorm.x))
       const grainBase = mix(float(SAND_GRAIN_BASE_ALPHA_CALM), float(SAND_GRAIN_BASE_ALPHA_STORM), this.uStorm.x)
-      const veilBase = mix(float(0.105), float(0.145), this.uStorm.x)
+      const veilBase = mix(float(0.105), float(0.145), this.uStorm.x).mul(float(1).add(calmVeilFrag.mul(SAND_CALM_VEIL_OPACITY_MUL - 1)))
       const baseAlpha = mix(grainBase, veilBase, vMeta.y)
       const shape = mix(grainSoft, veilSoft.mul(wisp), vMeta.y)
       return shape.mul(baseAlpha).mul(vMeta.x).mul(this.uOpacity).clamp(0, 0.55)
@@ -662,7 +673,7 @@ export class SandGusts implements System {
     const storm = clamp01(this.stormSmooth)
     const profile: SandGustStormProfile = {
       storm,
-      densityShare: 0.34 + 0.66 * storm,
+      densityShare: 0.68 + 0.32 * storm,
       driftSpeed: 1.6 + 5.8 * Math.pow(storm, 1.15),
       liftScale: 1.0 + 6.4 * Math.pow(storm, 1.25),
       veilScale: 1.0 + 0.95 * storm,

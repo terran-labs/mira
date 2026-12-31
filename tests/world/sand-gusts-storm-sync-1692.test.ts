@@ -73,7 +73,8 @@ describe('#1692 storm-synchronized Desert SandGusts', () => {
     expect(def.driftSpeed).toBeLessThan(3.0)
     expect(def.opacity).toBeGreaterThanOrEqual(0.28)
     expect(def.opacity).toBeLessThan(0.48)
-    expect(def.densityShare).toBeLessThan(0.55)
+    expect(def.densityShare).toBeGreaterThanOrEqual(0.65)
+    expect(def.densityShare).toBeLessThan(0.82)
     expect(def.liftScale).toBeLessThan(2.0)
 
     // Active storm delivers clearly higher sand density, speed, opacity, and vertical lift off the dunes.
@@ -118,8 +119,8 @@ describe('#1692 storm-synchronized Desert SandGusts', () => {
       gusts.update(0)
       const calm = gusts.liveStormState
       expect(gusts.mesh.visible).toBe(true)
-      expect(calm.instanceCount).toBeGreaterThan(250)
-      expect(calm.instanceCount).toBeLessThan(SAND_GUST_COUNTS.full * 0.6)
+      expect(calm.instanceCount).toBeGreaterThan(SAND_GUST_COUNTS.full * 0.65)
+      expect(calm.instanceCount).toBeLessThan(SAND_GUST_COUNTS.full * 0.85)
       expect(calm.driftSpeed).toBeLessThan(3.0)
       expect(calm.liftScale).toBeLessThan(2.0)
 
@@ -132,7 +133,7 @@ describe('#1692 storm-synchronized Desert SandGusts', () => {
       expect(localStormFromWeather(localWeather)).toBeGreaterThan(0.7)
       for (let i = 0; i < 40; i++) gusts.update(0.1)
       const cell = gusts.liveStormState
-      expect(cell.instanceCount).toBeGreaterThan(calm.instanceCount * 1.5)
+      expect(cell.instanceCount).toBeGreaterThan(calm.instanceCount * 1.15)
       expect(cell.liftScale).toBeGreaterThan(calm.liftScale * 2.5)
       expect(cell.driftSpeed).toBeGreaterThan(calm.driftSpeed * 1.8)
       expect(cell.effectiveOpacity).toBeGreaterThan(calm.effectiveOpacity * 1.4)
