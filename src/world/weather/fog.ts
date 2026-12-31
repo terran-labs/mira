@@ -1400,29 +1400,33 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   // The land's composition (Balanced horizons, #559): the height haze and air eased by the shallow
   // haze damp, then the horizon veil on near-level sight lines (#607), then the fog banks. Written as
   // one transmit and in-scatter pair so water applies exactly the same air to its own surface (#631).
-  // 1 while the world has a sea and the camera is above it; the melt below reads nothing otherwise.
-  // The camera over the sea, once a frame: (1 while the world has a sea and the camera is above it,
-  // k = 1 + height over the sea / R, the sea horizon's dip angle). The melt below reads nothing at 0.
+  // Camera over the sea: depth coefficient h(1 + h/2R), k = 1 + h/R and horizon dip.
+  // A zero coefficient disables the melt when there is no sea or the eye is submerged.
   const seaCam = new THREE.Vector3()
   const seaHere = live(seaCam, (frame) => {
     const level = seaShieldLevel()
     const camY = frame?.camera ? frame.camera.matrixWorld.elements[13] : 0
     if (level === null || !(camY > level)) return seaCam.set(0, 1, 0)
-    const k = 1 + Math.max(camY - level, 0.05) * horizonState().invR
-    return seaCam.set(1, k, Math.acos(Math.min(1, 1 / k)))
+    const h = Math.max(camY - level, 0.05)
+    const k = 1 + h * horizonState().invR
+    return seaCam.set(h * (1 + k) * 0.5, k, Math.acos(Math.min(1, 1 / k)))
   })
   /** Height above the sea, metres, over which the open-water horizon melt fades out on what stands there. */
   const SEA_MELT_SHORE = { from: 3, to: 15 }
   const seaHorizonMelt = (rayDir: N | undefined, dist: N): N => {
     const out = float(0).toVar() as N
-    If(seaHere.x.greaterThan(0.5), () => {
+    If(seaHere.x.greaterThan(0), () => {
       const dir = (rayDir ?? (cameraWorldMatrix as N).mul(vec4(positionView, 0)).xyz.normalize()) as N
       // The ray's angle below level, mirrored about the horizon line for rays above it; then the sea's
       // grazing sine where such a ray meets it, exact on the sphere: (R + h) cos(angle) = R cos(grazing).
       const angle = asin(clamp(dir.y.negate(), -1, 1))
       const below = min(max(angle, seaHere.z.mul(2).sub(angle)), Math.PI / 2)
       const c = seaHere.y.mul(cos(below))
-      const grazing = max(float(1).sub(c.mul(c)), 0).sqrt()
+      // A hill can cut the ray short before it reaches the sea (#1728). By the cosine
+      // rule the sea at the fragment's range d has grazing sine ((R+h)²-R²-d²)/(2Rd).
+      // Bound the angular melt by that range. At a real sea hit the two sines agree.
+      const atDepth = seaHere.x.div(max(dist, 1e-3)).sub(dist.mul(curveStateNode.z).mul(0.5))
+      const grazing = max(max(float(1).sub(c.mul(c)), 0).sqrt(), atDepth)
       const width = horizonMeltWidth(vec3(0, sea, 0), cam).mul(horizonWaterUniform.w)
       const t = clamp(dist.sub(12).mul(1 / 68), 0, 1)
       out.assign(float(1).sub(smoothstep(0, width, grazing)).mul(t.mul(t).mul(float(3).sub(t.mul(2)))))
