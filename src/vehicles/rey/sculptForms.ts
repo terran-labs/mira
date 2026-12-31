@@ -314,25 +314,27 @@ export function limbForms(add: AddForm, level: SculptLevel, limb: 'thigh' | 'shi
     : { thigh, upperArm, forearm }[limb]
   const near = level === 0
   const middle = source[Math.floor(source.length / 2)]
-  const sections = near ? source : [source[0], source[1], middle, source[source.length - 1]]
   const sides = limbSides(level)
-  // The pressure layer disappears behind the rigid returns. Save its
-  // intermediate rings for the exposed head and hands.
-  const under = near && limb === 'thigh' ? [source[0], source[1], source[2], ...source.slice(5)] : sections
-  const form = loft(under, near && limb !== 'shin' ? 10 : sides)
-  if (limb === 'shin') cuffNormals(form, sides, 0)
   if (!near) {
+    const form = loft([source[0], source[1], middle, source[source.length - 1]], sides)
+    if (limb === 'shin') cuffNormals(form, sides, 0)
     add('shell', form)
     return
   }
-  // A continuous dark pressure layer crosses the flex joints. Sectioned
-  // returns over it carry the broad side and rear views of each guard.
-  add('suit', form)
+  // Cut the pressure layer at the ends of each rigid guard. Share the
+  // exact boundary loops so the lining cannot pierce a curved shell.
   const front = (x: number, y: number) => frontOf(source, x, y)
-  const shroud = (profile: Section[], material: Surface = 'shell') => add(material, loft(profile, 10))
+  const shroud = (lower: readonly Section[], shell: Section[], upper: readonly Section[], material: Surface = 'shell') => {
+    const count = limb === 'shin' ? sides : 10
+    const base = loft([...lower, shell[0]], count)
+    if (limb === 'shin') cuffNormals(base, count, 0)
+    add('suit', base)
+    add(material, loft(shell, count))
+    if (upper.length) add('suit', loft([shell[shell.length - 1], ...upper], count))
+  }
   if (limb === 'shin') {
-    shroud([[-.213, .061, .064, .01], [-.187, .071, .075, .012], [-.108, .082, .088, .012],
-      [-.067, .079, .082, .006], [-.054, .069, .071, .005]])
+    shroud([source[0]], [[-.213, .061, .064, .01], [-.201, .068, .071, .012],
+      [-.108, .082, .088, .012], [-.067, .079, .082, .006], [-.054, .069, .071, .005]], source.slice(4))
     armor(add, [[-.060, -.056], [0, -.078], [.060, -.056], [.066, -.113], [.044, -.191],
       [0, -.213], [-.044, -.191], [-.066, -.113]], front, .016)
     // The patella rides the tibia so it never swings off the knee pivot.
@@ -343,14 +345,15 @@ export function limbForms(add: AddForm, level: SculptLevel, limb: 'thigh' | 'shi
     return
   }
   if (limb === 'thigh') {
-    shroud([[-.308, .069, .072, -.006], [-.284, .079, .084, -.006], [-.135, .098, .102],
-      [-.099, .098, .101], [-.077, .093, .093]])
+    shroud(source.slice(0, 3), [[-.308, .069, .072, -.006], [-.284, .079, .084, -.006], [-.135, .098, .102],
+      [-.099, .098, .101], [-.077, .093, .093]], source.slice(5))
   } else if (limb === 'upperArm') {
-    shroud([[-.094, .060, .058], [-.075, .074, .074], [-.025, .081, .082],
-      [.023, .073, .071], [.052, .048, .048], [.068, 0, 0]], 'ceramic')
+    shroud(source.slice(0, 4), [[-.094, .060, .058], [-.075, .074, .074], [-.025, .081, .082],
+      [.023, .073, .071], [.052, .048, .048], [.068, 0, 0]], [], 'ceramic')
   } else {
-    shroud([[-.218, .036, .034], [-.193, .046, .046], [-.073, .061, .060, -.004],
-      [-.048, .057, .053, -.003], [-.041, .048, .048]])
+    shroud([[-.262, 0, 0], [-.253, .021, .021], [-.241, .032, .032]],
+      [[-.218, .036, .034], [-.193, .046, .046], [-.073, .061, .060, -.004],
+        [-.048, .057, .053, -.003], [-.041, .048, .048]], source.slice(4))
   }
   const [top, bottom, width] = limb === 'thigh' ? [-.064, -.325, .083]
     : limb === 'upperArm' ? [-.079, -.222, .048] : [-.033, -.208, .047]
@@ -433,7 +436,7 @@ export function handForms(add: AddForm, level: SculptLevel, side: number): void 
   }
   add('shell', frontPatch([0, -.265], [[.029, .024, 0], [.025, .020, .004], [0, 0, .005]],
     (x, y) => -.023 + 8 * x * x + 10 * (y + .263) ** 2, 8).rotateY(Math.PI))
-  add('ceramic', loft([[-.246, .035, .034], [-.24, .042, .041],
+  add('ceramic', loft([[-.246, .028, .027], [-.246, .035, .034], [-.24, .042, .041],
     [-.218, .044, .043], [-.210, .039, .038]], 12))
   // Fingerless pressure glove with an opposing thumb. The thumb passes
   // behind the grip and meets the far side of the index pad.
@@ -446,7 +449,7 @@ export function handForms(add: AddForm, level: SculptLevel, side: number): void 
   for (const finger of [-1, 0, 1]) {
     const frame = new T.Matrix4().makeRotationZ(finger * .33).setPosition(finger * .026, -.278, -.005)
     const digit = loft([[-.069, 0, 0], [-.064, .012, .010, -.008], [-.054, .015, .012, -.006],
-      [-.041, .014, .013, -.003], [-.021, .013, .013], [0, .015, .013], [.01, 0, 0]], 8)
+      [-.041, .014, .013, -.003], [-.021, .013, .013], [-.004, .015, .013], [.006, .010, .009], [.01, 0, 0]], 8)
       .rotateZ(finger * .33).translate(finger * .026, -.278, -.005)
     add('skin', digit, frame, undefined, side > 0 ? heldDigit(digit, finger) : undefined)
   }

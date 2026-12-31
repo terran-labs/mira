@@ -16,8 +16,8 @@ const MUZZLE = -.181
  * The index reaches the trigger while the other two pads close on the rubber. */
 export function heldDigit(open: T.BufferGeometry, finger: number): T.BufferGeometry {
   const grip = open.clone()
-  const profile = [0, .008, .012, .012, .012, .013, 0]
-  const angle = [3.19, 2.87, 2.42, 1.84, 1.02, .23, -.2]
+  const profile = [0, .008, .012, .012, .012, .013, .010, 0]
+  const angle = [3.19, 2.87, 2.42, 1.84, 1.02, .33, .03, -.14]
   const sides = grip.attributes.position.count / profile.length
   for (let row = 0; row < angle.length; row++) {
     const trigger = finger === 1 ? Math.sin(Math.max(0, angle[row])) ** 2 : 0
