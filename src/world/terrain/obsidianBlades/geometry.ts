@@ -47,8 +47,13 @@ export function* bladeGeometrySteps(shards: readonly Shard[], close = true): Gen
     const origin = points[0]
     const grain = r() * 47
     const emit = (point: Vector3, direction: Vector3, broken: number, edge: number) => {
-      point.toArray(position, vertex * 3)
-      direction.toArray(normal, vertex * 3)
+      const pos = vertex * 3
+      position[pos] = point.x
+      position[pos + 1] = point.y
+      position[pos + 2] = point.z
+      normal[pos] = direction.x
+      normal[pos + 1] = direction.y
+      normal[pos + 2] = direction.z
       // Coordinates follow the actual lean of the flow. No pattern jumps
       // when the planet wraps or two sides of a fracture meet.
       const dy = point.y - origin.y
