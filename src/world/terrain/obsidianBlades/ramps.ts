@@ -1,18 +1,17 @@
 import type { TerrainData } from '../generate'
+import { fractures } from '../fireCrust'
 import { structureHold } from '../heldGround'
-import { rng, smoothstep, subSeed } from '../noise'
+import { smoothstep, subSeed } from '../noise'
 import type { HeightSampler } from '../sampler'
 import type { BladeCluster, Shelf } from './layout'
 
-/** Flight from a Desert crest in the buggy at Fire gravity spans about
- * 27, 63 and 123 m at 15, 25 and 35 m/s. A shallower paired lip gives
- * the tyres a downhill face to meet before they run out of flight. */
+/** Cap the long, straight runs of exposed glass. Both shoulders must
+ * survive the roads, settlements, cave portals and river carving. */
 export function placeShelves(data: TerrainData, sample: HeightSampler, clusters: BladeCluster[]): Shelf[] {
   const { heights, cell, size, resolution: n, roadDist, lava, layout } = data
   const half = size / 2, held = structureHold(data)
   const taken = new Uint8Array(heights.length)
   const result: Shelf[] = []
-  const next = rng(subSeed(data.seed, 16991))
   const disc = (x: number, z: number, radius: number) => {
     const cx = Math.round((x + half) / cell), cz = Math.round((z + half) / cell)
     const r = Math.ceil(radius / cell)
@@ -29,84 +28,71 @@ export function placeShelves(data: TerrainData, sample: HeightSampler, clusters:
     for (const p of r.points) disc(p.x, p.z, r.width * .5 + 4)
   }
 
-  // Test both banks together before touching either one. Leave the gap
-  // and the water alone. Grade only the run and an apron on either side.
-  const cells: number[] = [], weights: number[] = []
-  function pair(x: number, z: number, heading: number, gap: number, river: boolean) {
-    const length = gap > 50 ? 28 : 24, width = gap > 50 ? 24 : gap > 20 ? 20 : 16
-    const rise = gap > 50 ? 7 : gap > 20 ? 6 : 4
-    const end = gap / 2 + length
-    if (Math.max(Math.abs(x), Math.abs(z)) + end + 30 >= half) return false
-    const dx = Math.sin(heading), dz = Math.cos(heading)
-    const back = end - 6
-    const a = sample.heightAt(x - back * dx, z - back * dz)
-    const b = sample.heightAt(x + back * dx, z + back * dz)
-    if (Math.min(a, b) < 2 || Math.abs(a - b) > (river ? 11 : 7) || Math.max(a, b) > 60) return false
-    const ground = Math.fround((a + b) * .5)
-    if (!river && Math.abs(sample.heightAt(x, z) - ground) > 6) return false
-    const extent = end + 22, flank = width / 2 + 18
+  const cells: number[] = [], levels: number[] = []
+  function cap(x: number, z: number, dx: number, dz: number, gap: number, width: number, river: boolean) {
+    const extent = gap + 24, flank = width / 2 + 9
+    if (Math.max(Math.abs(x), Math.abs(z)) + extent + flank >= half) return false
+    const at = (d: number) => sample.heightAt(x + d * dx, z + d * dz)
+    const base = (at(gap + 18) + at(-gap - 18)) * .5 - .5
+    if (base < 2 || base > 65 || Math.abs(at(gap) - at(-gap)) > (river ? 9 : 4)) return false
+    if (!river && Math.min(at(gap), at(-gap)) < base + 4) return false
+    const rise = river ? 9 : 8
     const rx = Math.abs(dx) * extent + Math.abs(dz) * flank
     const rz = Math.abs(dz) * extent + Math.abs(dx) * flank
-    const x0 = Math.ceil((x - rx + half) / cell), x1 = Math.floor((x + rx + half) / cell)
-    const z0 = Math.ceil((z - rz + half) / cell), z1 = Math.floor((z + rz + half) / cell)
-    cells.length = weights.length = 0
-    for (let j = z0; j <= z1; j++) for (let i = x0; i <= x1; i++) {
-      const u = i * cell - half - x, v = j * cell - half - z
-      const d = Math.abs(dx * u + dz * v), side = Math.abs(dz * u - dx * v)
-      if (d >= extent || side >= flank) continue
-      const k = j * n + i
-      if (river && d < gap / 2 - 4) {
-        if (side < width / 2 && (held?.[k] || taken[k] === 2 || heights[k] > ground + rise - 1)) return false
-        continue
+    cells.length = levels.length = 0
+    for (let j = Math.ceil((z - rz + half) / cell); j * cell <= z + rz + half; j++) {
+      for (let i = Math.ceil((x - rx + half) / cell); i * cell <= x + rx + half; i++) {
+        const u = i * cell - half - x, v = j * cell - half - z
+        const d = Math.abs(dx * u + dz * v) - gap, side = Math.abs(dz * u - dx * v)
+        if (d >= 24 || side >= flank) continue
+        const k = j * n + i
+        if (held?.[k] || roadDist[k] < 9 || taken[k] === 2) return false
+        if (d < -4 && river) continue
+        if (taken[k] || heights[k] < 1) return false
+        // The last half cell breaks into the opening. The cap continues
+        // the curve across that cell, ending on the tangent at the lip.
+        const y = base + rise * (1 - Math.max(0, d) / 24) ** 2 - Math.min(rise, Math.max(0, -d) * 1.55)
+        if (Math.abs(y - heights[k]) > (river ? 12 : 5)) return false
+        const weight = smoothstep(flank, flank - 8, side) * smoothstep(24, 15, d)
+        cells.push(k)
+        levels.push(heights[k] + (y - heights[k]) * weight * (river ? smoothstep(-4, 0, d) : 1))
       }
-      const apron = Math.max(side - width / 2, d - end)
-      if (taken[k] || roadDist[k] < 9 || held?.[k] || heights[k] < 1 || Math.abs(heights[k] - ground) > (river ? 11 : 8)) {
-        if (apron < 9 || taken[k] === 2) return false
-        continue
-      }
-      cells.push(k)
-      const toe = river ? smoothstep(gap / 2 - 4, gap / 2 + 6, d) : 1
-      weights.push(smoothstep(extent, end + 8, d) * smoothstep(flank, width / 2 + 6, side) * toe)
     }
     for (let i = 0; i < cells.length; i++) {
       const k = cells[i]
-      heights[k] += (ground - heights[k]) * weights[i]
+      heights[k] = levels[i]
       taken[k] = 2
     }
+    const heading = Math.atan2(dx, dz)
     for (const sign of [-1, 1]) result.push({
-      x: x + sign * gap * .5 * dx, z: z + sign * gap * .5 * dz,
-      heading: sign < 0 ? heading : heading + Math.PI, length, width, rise, ground,
-      thick: rise * .3, seed: subSeed(data.seed, 16992 + result.length),
+      x: x + sign * gap * dx, z: z + sign * gap * dz, ground: base,
+      heading: sign < 0 ? heading : heading + Math.PI, length: 12, width, rise,
+      thick: 1.4, seed: subSeed(data.seed, 16992 + result.length),
     })
     return true
   }
-
-  // Cross the straight reaches first. One rejected bank vetoes the pair.
   for (const r of lava.rivers) {
     const p = r.points
     for (let i = 4; i < p.length - 4; i += 2) {
-      const a = p[i - 3], b = p[i + 3]
-      if (a.y - b.y > 6) continue
-      const heading = Math.atan2(b.z - a.z, a.x - b.x)
-      if ([40, 48, 64, 82].some(gap => pair(p[i].x, p[i].z, heading, gap, true))) i += 10
+      const a = p[i - 3], b = p[i + 3], u = b.z - a.z, v = a.x - b.x
+      const length = Math.hypot(u, v)
+      if (a.y - b.y > 6 || length < 1) continue
+      if ([22, 27, 32].some(gap => cap(p[i].x, p[i].z, u / length, v / length, gap, 24, true))) i += 9
     }
   }
-  // The same fractures that open into the sea are often good jumps.
-  // Sample from dry rock across the first low point to find both banks.
-  const normal = Math.atan2(layout.windX, layout.windZ)
-  const target = Math.round(size * size / 55000)
-  for (let i = 0; i < target * 65 && result.length < target; i++) {
-    const x = size * (next() - .5), z = size * (next() - .5)
-    const y = sample.heightAt(x, z)
-    const heading = normal + (next() < .25 ? Math.PI / 2 : 0)
-    if (y < 0) {
-      if (!pair(x, z, heading, 82, true)) pair(x, z, heading + Math.PI / 2, 82, true)
-    } else if (y > 5 && y < 48) {
-      const gap = next() < .76 ? 10 : 40
-      if (!pair(x, z, heading, gap, false)) continue
-      const step = gap + 96
-      pair(x + step * Math.sin(heading), z + step * Math.cos(heading), heading, gap, false)
-    }
+  const p = fractures(layout, data.settings)
+  // Walk each fracture once, starting at a different leg on each seed.
+  const limit = size * size / 69000
+  for (let k = 0; k < p.legs.length && result.length < limit; k++) {
+    const index = (k + (data.seed >>> 0)) % p.legs.length
+    const i = index % p.rows, j = Math.floor(index / p.rows), leg = p.legs[index]
+    const v = (j + .5) * p.span
+    const u = i * p.pitch + v * p.drift + (p.shifts[j] + p.shifts[j + 1]) * .5 + leg.start + leg.change * .5
+    const across = u - Math.floor(u / size) * size - half, along = v - half
+    const a = leg.normal, b = -leg.slope * a
+    const width = Math.min(54, p.span * .36)
+    if (p.alongX) cap(across, along, a, b, leg.gap, width, false)
+    else cap(along, across, b, a, leg.gap, width, false)
   }
   return result
 }

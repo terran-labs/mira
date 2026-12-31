@@ -1,3 +1,4 @@
+import { placeShelves } from './ramps'
 import type { TerrainData, TerrainPass } from '../generate'
 import { rng, subSeed } from '../noise'
 import { HeightSampler } from '../sampler'
@@ -7,8 +8,8 @@ import { wrapDelta } from '../landforms'
 export interface Blade { dx: number; dz: number; height: number; width: number; depth: number; turn: number; tilt: number; seed: number }
 export interface BladeCluster { x: number; z: number; ground: number; radius: number; lean: number; blades: Blade[] }
 
-/** The middle of the lip. From a flush toe at ground, the deck rises
- * quadratically towards +Z rotated by heading towards +X, in radians. */
+/** The middle of the lip. Ground is the datum of the whole rise.
+ * The cap covers the last part. Heading is +Z towards +X, in radians. */
 export interface Shelf {
   x: number; z: number; ground: number; heading: number
   length: number; width: number; rise: number; thick: number; seed: number
@@ -109,7 +110,7 @@ export const bladePass: TerrainPass = {
       clusters.push(outcrop(data, x, z, height, subSeed(data.seed, 16990 + k)))
     }
     data.bladeClusters = clusters
-    data.fireShelves = []
+    data.fireShelves = placeShelves(data, sample, clusters)
   },
 }
 

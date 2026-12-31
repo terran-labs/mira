@@ -191,7 +191,7 @@ export function structuralOccupancy(data: TerrainData, wrecks: readonly { x: num
   for (const s of data.fireShelves ?? []) {
     const dx = Math.sin(s.heading), dz = Math.cos(s.heading)
     const step = s.length / 2
-    const radius = Math.hypot(s.width / 2, step / 2)
+    const radius = Math.hypot(s.width / 2 + 6, step / 2)
     for (let i = 0; i < 3; i++) {
       const d = (i + .5) * step
       reserve({ x: s.x - d * dx, z: s.z - d * dz }, radius, 'obsidian')
