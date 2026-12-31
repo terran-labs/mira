@@ -1123,10 +1123,9 @@ export class ProceduralTerrain implements Terrain {
     this.lodSystem = game.add({
       // A ring of the clipmap: all of them, and the far chunks, wear one shader.
       entryGround: () => this.clip ? this.meshes.group.children.find(mesh => mesh.visible) : undefined,
-      // Start the import with the other entry materials. Give the two forest
-      // shaders a place in the first world draw, before the fleet and effects.
+      // The ground draw starts the import for a direct entry. Give the two
+      // forest shaders a place in the first world draw, before the fleet.
       // A slow import still goes through warmCovered below.
-      prepareEntryMaterials: () => { void prefetchFireFlora() },
       stageLongestMeshes: () => this.fireFloraMod ? undefined : this.fireFloraImport?.then(() => {}),
       precompileLongestMeshes: () => this.fireFlora?.precompileMeshes(game.camera) ?? [],
       drawCoveredMinimal: draw => this.look.drawCoveredMinimal(() => this.clip ? this.clip.look.drawCoveredMinimal(draw) : draw()),
@@ -2364,7 +2363,12 @@ export class ProceduralTerrain implements Terrain {
   /** Resolves when the world in the parameters is fully built (now, if it already is). */
   whenReady(): Promise<void> { return this.built }
 
-  beginEntry(settings?: TerrainSettings): void { fetchGroundFor(settings) }
+  beginEntry(settings: TerrainSettings = currentTerrainSettings()): void {
+    fetchGroundFor(settings)
+    // Only fetch the module during the flight. The actual atlas needs the
+    // selected world and renderer under cover. The covered load handles retry.
+    if (settings.look === 0) void import('./fireFlora/FireFlora').catch(err => console.warn('Fire flora prefetch failed', err))
+  }
   async entryGround(): Promise<void> {
     await terrainPbrPackForEntry()
     // Alpine's plants keep off its rock, which lies elsewhere without the photographs. Here, not at the next
