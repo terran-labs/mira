@@ -26,8 +26,8 @@
 import * as THREE from 'three/webgpu'
 import { clearInlandPatch, inlandHeight, bakeInlandPatch } from './inlandLens'
 import type { Terrain } from '../Terrain'
-import { curveStateNode } from '../curve'
-import { abs, cameraNear, cameraProjectionMatrix, cameraWorldMatrix, float, floor, Fn, fract, getViewPosition, If, max, mix, positionView, renderGroup, select, smoothstep, step, uniform, uniformArray, vec2, vec4 } from 'three/tsl'
+import { curveStateNode, curveOffset } from '../curve'
+import { cameraNear, cameraProjectionMatrix, cameraWorldMatrix, float, floor, Fn, fract, getViewPosition, If, max, mix, positionView, renderGroup, select, smoothstep, step, uniform, uniformArray, vec2, vec4 } from 'three/tsl'
 import { defineParam, worldGravity } from '../../../shared/params'
 import { waterSurfBreaks, waterSurfHeight } from '../../../shared/water/surfParams'
 import { SURF_SHOAL_MIN, evalSurfVertexHeight, getActiveSurfBreaks, surfBreaksActive, surfMaxAmplitude } from '../../../shared/water/surfBreaks'
@@ -193,6 +193,12 @@ const seaState = {
 
 const seaLensLevel = uniform(0).setGroup(renderGroup).onRenderUpdate(() => seaState.level)
 const packedVecs = Array.from({ length: PATCH_SLOTS }, () => new THREE.Vector4())
+// Each fragment reads one cell. Store the two slopes and the change of
+// slope at the clipmap diagonal, computed from the four *bent* heights.
+const CELL_N = PATCH_N - 1
+const cellVecs = Array.from({ length: CELL_N * CELL_N }, () => new THREE.Vector4())
+const bent = new Float32Array(PATCH_N * PATCH_N)
+const bend = new THREE.Vector3()
 const gridOriginVal = new THREE.Vector2()
 let bandMinVal = -1e9
 let bandMaxVal = 1e9
@@ -347,8 +353,13 @@ function syncPatch(frame: { frameId?: number; time?: number; camera?: THREE.Came
       else if (lane === 1) slot.y = h
       else if (lane === 2) slot.z = h
       else slot.w = h
-      if (h < minH) minH = h
-      if (h > maxH) maxH = h
+      const height = bent[idx] = Math.fround(h + curveOffset(vx, h, vz, bend).y)
+      if (height < minH) minH = height
+      if (height > maxH) maxH = height
+      if (gx > bMinX && gz > bMinZ) {
+        const a = bent[idx - PATCH_N - 1], b = bent[idx - PATCH_N], c = bent[idx - 1]
+        cellVecs[(gz - 1) * CELL_N + gx - 1].set(a, b - a, c - a, height - b - c + a)
+      }
     }
   }
   if (!Number.isFinite(minH)) {
@@ -361,6 +372,7 @@ function syncPatch(frame: { frameId?: number; time?: number; camera?: THREE.Came
 }
 
 const gridPacked = uniformArray(packedVecs, 'vec4').setGroup(renderGroup).onRenderUpdate((frame) => { syncPatch(frame) })
+const cellData = uniformArray(cellVecs, 'vec4').setGroup(renderGroup).onRenderUpdate((frame) => { syncPatch(frame) })
 const gridOrigin = uniform(gridOriginVal).setGroup(renderGroup).onRenderUpdate((frame) => { syncPatch(frame); return gridOriginVal })
 const gridBoundsVal = new THREE.Vector4()
 const gridBounds = uniform(gridBoundsVal).setGroup(renderGroup).onRenderUpdate((frame) => { syncPatch(frame); return gridBoundsVal })
@@ -602,6 +614,7 @@ export function syncLensPatchForTest(frame: { frameId?: number; time?: number; c
   origin: [number, number]
   bounds: [number, number, number, number]
   band: [number, number]
+  coefficients(gx: number, gz: number): THREE.Vector4
   heightAt(gx: number, gz: number): number
 } {
   syncPatch(frame)
@@ -609,6 +622,7 @@ export function syncLensPatchForTest(frame: { frameId?: number; time?: number; c
     origin: [gridOriginVal.x, gridOriginVal.y],
     bounds: [gridBoundsVal.x, gridBoundsVal.y, gridBoundsVal.z, gridBoundsVal.w],
     band: [bandMinVal, bandMaxVal],
+    coefficients: (gx, gz) => cellVecs[gz * CELL_N + gx],
     heightAt(gx: number, gz: number): number {
       const cx = Math.max(0, Math.min(PATCH_N - 1, gx))
       const cz = Math.max(0, Math.min(PATCH_N - 1, gz))
@@ -653,8 +667,8 @@ export function cellTriangleWeights(ix: number, iz: number, u: number, v: number
 
 /**
  * Height of the drawn sea at world (x, z) near the lens, metres: the mesh itself, not the smooth
- * surface it samples. Evaluates only the three active corners of the enclosing clipmap triangle
- * from the CPU-baked vertex patch (zero trig/noise per fragment).
+ * surface it samples. Reads the coefficients for the enclosing clipmap triangle
+ * from the CPU-baked cell patch (zero trig/noise per fragment).
  */
 export function drawnSeaHeight(xz: N): N {
   // At the cut a planet stretches the grid by (R + level) / R.
@@ -665,31 +679,13 @@ export function drawnSeaHeight(xz: N): N {
   const i: N = floor(g).toVar()
   const f: N = g.sub(i).toVar()
   const u = f.x, v = f.y
-  const rel = i.sub(gridOrigin).toVar()
-  // Odd cells: diagonal (1, 0) to (0, 1). Even cells: diagonal (0, 0) to (1, 1).
-  // Branchless 0/1 flags replace 10 nested select() blocks (~90 fewer WGSL lines and ~22 fewer
-  // private vars in every scene-fogged fragment shader) with exact parity to cellTriangleWeights.
-  const oddF = step(0.25, fract(i.x.add(i.y).mul(0.5))).toVar()
-  const oddLowerF = float(1).sub(step(float(1), u.add(v))).toVar()
-  const evenUpperF = float(1).sub(step(v, u)).toVar()
-  const oddFlip = float(1).sub(oddLowerF).toVar()
-  const off0x = mix(float(1).sub(evenUpperF), oddFlip, oddF).toVar()
-  const off0y = mix(evenUpperF, oddFlip, oddF).toVar()
-  const off2x = float(1).sub(oddF).toVar()
-  const h0 = sampleGrid(rel.x.add(off0x), rel.y.add(off0y))
-  const h1 = sampleGrid(rel.x.add(oddF), rel.y)
-  const h2 = sampleGrid(rel.x.add(off2x), rel.y.add(1))
-  const w0 = mix(abs(u.sub(v)), abs(float(1).sub(u).sub(v)), oddF).toVar()
-  const w1 = mix(mix(float(1).sub(u), float(1).sub(v), evenUpperF), mix(float(1).sub(v), u, oddLowerF), oddF).toVar()
-  const w2 = float(1).sub(w0).sub(w1)
-  // Interpolate vertex drops, not the drop at the fragment. The latter
-  // misses the sag of a chord even on a perfectly calm sea.
-  const delta = i.div(invBaseCell).sub(eye)
-  const drop = (dx: N, dz: N) => {
-    const d = delta.add(vec2(dx, dz).div(invBaseCell))
-    return d.dot(d).mul(invR).mul(0.5).mul(float(1).add(seaLensLevel.mul(invR)))
-  }
-  return h0.sub(drop(off0x, off0y)).mul(w0).add(h1.sub(drop(oddF, float(0))).mul(w1)).add(h2.sub(drop(off2x, float(1))).mul(w2))
+  const rel = i.sub(gridOrigin).clamp(0, CELL_N - 1).toVar()
+  const cell = cellData.element(rel.y.mul(CELL_N).add(rel.x).toInt()).toVar()
+  // Weight of (1,1) in the triangle. On the other side of the diagonal
+  // the slope changes by h11 - h10 - h01 + h00.
+  const odd = step(0.25, fract(i.x.add(i.y).mul(0.5)))
+  const weight = mix(u.min(v), u.add(v).sub(1).max(0), odd)
+  return cell.x.add(cell.yz.dot(f)).add(cell.w.mul(weight))
 }
 
 /**
@@ -755,7 +751,7 @@ export const seaUnderAtLensVar = Fn(() => {
 
 /**
  * Plane-only near-plane medium mask for waterless worlds (such as Volcanic lava lakes/pools/rivers):
- * omits the drawn-sea clipmap gridPacked uniform array and barycentric lookup from all ~48 lit
+ * omits the drawn-sea clipmap cellData uniform array and barycentric lookup from all ~48 lit
  * shaders while keeping exact per-pixel waterline splitting on fitted liquid planes.
  */
 export const planeUnderAtLensVar = Fn(() => {

@@ -3,7 +3,7 @@ import { BufferGeometry, Float32BufferAttribute, Mesh, PerspectiveCamera, Vector
 import type { Terrain } from '../../src/world/Terrain'
 import { curveOffset, updateCurve } from '../../src/world/curve'
 import { bakeInlandPatch, clearInlandPatch, lensReach } from '../../src/world/water/inlandLens'
-import { lensCoverNow, resetDrawnSea, setLensCamera, setLensPlane, syncLensPatchForTest, updateDrawnSea } from '../../src/world/water/drawnSurface'
+import { cellTriangleWeights, lensCoverNow, resetDrawnSea, setLensCamera, setLensPlane, syncLensPatchForTest, updateDrawnSea } from '../../src/world/water/drawnSurface'
 
 function sheet(grade: number, calm: boolean) {
   const g = new BufferGeometry()
@@ -62,6 +62,27 @@ describe('mesh and lens agreement', () => {
     }
     mesh.position.x += 2048
     expect(bakeInlandPatch(camera, terrain, 49, lensReach(camera)).faces).toBe(0)
+  })
+
+  it('interpolates each bent sea triangle on both sides of either diagonal', () => {
+    const cam = new PerspectiveCamera(80, 1.8, .5, 20000)
+    cam.position.set(-.1, 1, .2)
+    updateCurve(cam.position, 2048)
+    setLensCamera(cam)
+    const cell = .25
+    updateDrawnSea({ level: 1, near: true, cell, components: [], shoal: 1 })
+    const grid = syncLensPatchForTest({ camera: cam, frameId: 1 })
+    for (const x of [-1, 0]) for (const u of [.15, .9]) for (const v of [.2, .85]) {
+      const gx = x - grid.origin[0], gz = -grid.origin[1]
+      const { corners, weights } = cellTriangleWeights(x, 0, u, v)
+      const expected = corners.reduce((sum, [dx,dz], i) => {
+        const h = grid.heightAt(gx + dx, gz + dz)
+        return sum + weights[i] * (h + curveOffset((x + dx) * cell, h, dz * cell, new Vector3()).y)
+      }, 0)
+      const c = grid.coefficients(gx, gz)
+      const h = c.x + c.y * u + c.z * v + c.w * (x % 2 ? Math.max(0, u + v - 1) : Math.min(u, v))
+      expect(h).toBeCloseTo(expected, 6)
+    }
   })
 
   it('keeps the widest rolled sea lens on the active grid through zoom and level changes', () => {
