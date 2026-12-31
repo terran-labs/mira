@@ -2439,9 +2439,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   // distance times one pixel's angle, over how squarely the ground meets the view. worldFoot
   // comes from the position's screen derivatives, which change plane at every triangle edge;
   // a shader that fades by it at a grazing view prints the 4 m mesh as a faint grid.
-  const smoothFootprint = () => camDist
+  const smoothFootprint = (minFacing = 0.12) => camDist
     .mul(float(2).div(cameraProjectionMatrix.mul(vec4(0, 1, 0, 0)).y.mul(viewportSize.y)))
-    .div(max(cameraPosition.sub(p).normalize().dot(surfaceNormal).abs(), 0.12))
+    .div(max(cameraPosition.sub(p).normalize().dot(surfaceNormal).abs(), minFacing))
   const resolved = (frequency: number) => float(1).sub(smoothstep(0.25, 0.75, worldFoot.mul(frequency)))
   // A stretched grain in the ground plane. Use the same transform for its
   // position and derivatives so grazing pixels filter across the short axis.
@@ -4144,7 +4144,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const value = baseColour.dot(vec3(.24, .6, .16)).clamp(0, .12)
       const plane = clipmap?.viewNormal ?? normalView
       const fold = clipmap ? clipmap.fold.mul(clipmap.native).mul(clipmap.open) : float(0)
-      const slab = firePavement(pN, plane, fine, mid, fold, smoothFootprint().toVar(), camDist)
+      // A glass crest can become subpixel long before the grain of a facing slope.
+      const slab = firePavement(pN, plane, fine, mid, fold, smoothFootprint(.012).toVar(), camDist)
       const rock = mix(color(0x191816), color(0x2c2a29), smoothstep(0, .10, value)).mul(slab.tone)
       const grain = fine.mul(.24).add(mid.mul(.16)).add(1)
       const crust = mix(rock, loam, soil).mul(grain).mul(curRift.w)
