@@ -1,7 +1,8 @@
 import type { TerrainData } from '../terrain/generate'
 import type { HeightSampler } from '../terrain/sampler'
 import type { Point } from './tracks'
-import { wrapDistance } from '../../../shared/wrap'
+import { length2D } from '../terrain/noise'
+import { wrapDelta } from '../../../shared/wrap'
 
 // Surveyed centres in world metres. The colony and port builders share these
 // anchors. Terrain settings and player builds take precedence over a survey.
@@ -51,13 +52,11 @@ const sites: Record<number, readonly [number, number, number, number]> = {
   997403: [728, -544, 612, 936],
 }
 
-export function destinations(data: TerrainData, ground: HeightSampler, start: Point,
+export function* destinations(data: TerrainData, ground: HeightSampler,
   reserved: (x: number, z: number, margin: number) => boolean) {
   const { size } = data
-  const distance = (a: Point, b: Point) => wrapDistance(a.x, a.z, b.x, b.z, size)
+  const distance = (a: Point, b: Point) => length2D(wrapDelta(a.x,b.x,size), wrapDelta(a.z,b.z,size))
   function fits(p: Point, town: boolean) {
-    const d = distance(start, p)
-    if (d < 400 || d > 1200) return false
     const r = town ? 108 : 76
     let low = Infinity, high = -Infinity
     for (let i = -r; i <= r; i += 8) for (let j = -r; j <= r; j += 8) {
@@ -70,28 +69,40 @@ export function destinations(data: TerrainData, ground: HeightSampler, start: Po
     }
     return true
   }
-  const pin = sites[data.seed]
-  if (pin && size === 2048) {
-    const town = {x:pin[0],z:pin[1]}, port = {x:pin[2],z:pin[3]}
-    if (fits(town, true) && fits(port, false)) return {town,port}
-  }
-  // Unsurveyed worlds get the same space and relief limits. Reject the
-  // common steep and flooded cases with five probes before the full scan.
-  function find(town?: Point) {
-    const r = town ? 76 : 108
+  const pin = size === 2048 ? sites[data.seed] : undefined
+  // A surveyed site still has to fit the generated ground. Keep looking
+  // when the landing or either half of the road fails at a good town.
+  function* find(town: boolean) {
+    const r = town ? 108 : 76, limit = town ? 36 : 20
+    const found: Point[] = []
+    if (pin) {
+      const p = town ? {x:pin[0],z:pin[1]} : {x:pin[2],z:pin[3]}
+      if (fits(p,town)) { found.push(p); yield p }
+    }
     for (const step of [48, 16, 4]) {
       for (let x = r-size/2; x <= size/2-r; x += step) {
         for (let z = r-size/2; z <= size/2-r; z += step) {
           const p = {x,z}
-          if (town && distance(p,town) < 268) continue
-          const y = ground.heightAt(x,z), limit = town ? 20 : 36
+          if (found.some(q => distance(p,q) < 160)) continue
+          const y = ground.heightAt(x,z)
           if (Math.abs(ground.heightAt(x+r,z)-y) > limit || Math.abs(ground.heightAt(x-r,z)-y) > limit ||
               Math.abs(ground.heightAt(x,z+r)-y) > limit || Math.abs(ground.heightAt(x,z-r)-y) > limit) continue
-          if (fits(p,!town)) return p
+          if (fits(p,town)) { found.push(p); yield p }
         }
       }
     }
   }
-  const town = find(), port = town && find(town)
-  if (town && port) return {town,port}
+  const ports: Point[] = [], nextPort = find(false)
+  function portFor(start: Point, town: Point) {
+    for (let i = 0; ; i++) {
+      if (i === ports.length) {
+        const p = nextPort.next()
+        if (p.done) return
+        ports.push(p.value)
+      }
+      const p = ports[i], d = distance(start,p)
+      if (d >= 400 && d <= 1200 && distance(town,p) >= 360) return p
+    }
+  }
+  for (const town of find(true)) yield { town, portFor }
 }
