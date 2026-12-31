@@ -4,26 +4,7 @@ import type { Terrain } from '../../src/world/Terrain'
 import { curveOffset, updateCurve } from '../../src/world/curve'
 import { bakeInlandPatch, clearInlandPatch, lensReach } from '../../src/world/water/inlandLens'
 import { cellTriangleWeights, lensCoverNow, resetDrawnSea, setLensCamera, setLensPlane, syncLensPatchForTest, updateDrawnSea } from '../../src/world/water/drawnSurface'
-  it('keeps the two heights at a river crossing distinct even with identical vertex indices', () => {
-    const cam = new PerspectiveCamera(65, 1.7, .5, 20000)
-    cam.position.set(60, 49, -326)
-    cam.rotation.set(.08, .86, .14, 'YXZ')
-    cam.updateMatrixWorld()
-    updateCurve(cam.position, 2048)
-    const high = sheet(-.02, false), low = sheet(-.02, false)
-    low.geometry.translate(0, -.33, 0)
-    for (const pair of [[low, high], [high, low]]) {
-      const terrain = { visitLensWater: visit => pair.forEach(m => visit(m, Infinity)) } as Terrain
-      const patch = bakeInlandPatch(cam, terrain, 49, lensReach(cam))
-      expect(patch.faces).toBe(4)
-      const vertices = patch.corners.slice(0, patch.vertices)
-      for (let i = 0; i < 4; i++) {
-        const y = (mesh: Mesh) => vertices.find(v => v.x === mesh.id && v.y === i)!.z
-        expect(y(high)).toBeGreaterThan(y(low))
-      }
-      const sheets = patch.planes.slice(0, 12).filter((_, i) => i % 3 === 0)
-      expect(Math.max(...sheets.map(p => p.z))).toBeCloseTo(vertices.find(v => v.x === high.id && v.y === 0)!.z, 2)
-    }
+
 function sheet(grade: number, calm: boolean) {
   const g = new BufferGeometry()
   g.setAttribute('position', new Float32BufferAttribute([-1,49,-1, 1,49,-1, 1,49+grade,1, -1,49+grade,1], 3))
@@ -81,6 +62,29 @@ describe('mesh and lens agreement', () => {
     }
     mesh.position.x += 2048
     expect(bakeInlandPatch(camera, terrain, 49, lensReach(camera)).faces).toBe(0)
+  })
+
+  it('keeps the two heights at a river crossing distinct even with identical vertex indices', () => {
+    const cam = new PerspectiveCamera(65, 1.7, .5, 20000)
+    cam.position.set(60, 49, -326)
+    cam.rotation.set(.08, .86, .14, 'YXZ')
+    cam.updateMatrixWorld()
+    updateCurve(cam.position, 2048)
+    const high = sheet(-.02, false), low = sheet(-.02, false)
+    low.geometry.translate(0, -.33, 0)
+    for (const pair of [[low, high], [high, low]]) {
+      const terrain = { visitLensWater: visit => pair.forEach(m => visit(m, Infinity)) } as Terrain
+      const patch = bakeInlandPatch(cam, terrain, 49, lensReach(cam))
+      expect(patch.faces).toBe(4)
+      const vertices = patch.corners.slice(0, patch.vertices)
+      for (let i = 0; i < 4; i++) {
+        const y = (mesh: Mesh) => vertices.find(v => v.x === mesh.id && v.y === i)!.z
+        expect(y(high)).toBeGreaterThan(y(low))
+      }
+      const sheets = patch.planes.slice(0, 12).filter((_, i) => i % 3 === 0)
+      const h = vertices.find(v => v.x === high.id && v.y === 0)!.z
+      expect(Math.max(...sheets.map(p => p.z))).toBeCloseTo(h + curveOffset(59, h, -327, new Vector3()).y, 6)
+    }
   })
 
   it('interpolates each bent sea triangle on both sides of either diagonal', () => {
