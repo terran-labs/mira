@@ -1234,10 +1234,10 @@ function emitRibbon(
             const tanB = Math.tan(bankAt)
             const centerY = a[1] + (b[1] - a[1]) * t - thickness
             for (const side of [-1, 1]) {
-              const arm = 2.4 * side
+              const arm = 2.0 * side
               const sx = x + ux * arm, sz = z + uz * arm
-              const sy = centerY - arm * tanB + 0.08
-              m.addBeam('shell', [x, top - 0.35, z], [sx, sy, sz], 0.32, false)
+              const sy = centerY - arm * tanB - 0.16
+              m.addBeam('shell', [x, top - 0.45, z], [sx, sy, sz], 0.24, false)
             }
           }
           break

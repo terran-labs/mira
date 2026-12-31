@@ -322,6 +322,27 @@ export function filletGuardChain(chain: GuardChain, options: GuardFilletOptions 
 
   if (!concaveCorners.length) return { chain, gussets: [] }
 
+  // Cluster closely spaced concave vertices (within 3.8 m arc length, e.g. where a flared road
+  // shoulder meets a circular deck rim across two adjacent short chords) into one unified corner
+  // so adjacent micro-kinks never starve each other's fillet sweep into a scalloped double-notch.
+  const clustered: typeof concaveCorners = []
+  for (const c of concaveCorners) {
+    const prev = clustered[clustered.length - 1]
+    if (prev && c.s - prev.s < 3.8) {
+      if (c.angle > prev.angle) clustered[clustered.length - 1] = c
+    } else {
+      clustered.push(c)
+    }
+  }
+  if (closed && clustered.length > 1) {
+    const first = clustered[0], last = clustered[clustered.length - 1]
+    if (totalLen - last.s + first.s < 3.8) {
+      if (last.angle > first.angle) clustered[0] = last
+      clustered.pop()
+    }
+  }
+  const activeCorners = clustered
+
   // Walk along the chain in direction `step` (-1 backward, +1 forward) from corner `i` to find
   // the maximum clean walk distance before hitting a steep grade, sharp kink, excessive arc sweep,
   // or chain boundary.
@@ -383,18 +404,18 @@ export function filletGuardChain(chain: GuardChain, options: GuardFilletOptions 
 
   // Step 2: Plan each concave corner fillet with neighbor-distance clamping and clearance retries.
   const plans: CornerPlan[] = []
-  for (let cIdx = 0; cIdx < concaveCorners.length; cIdx++) {
-    const c = concaveCorners[cIdx]
+  for (let cIdx = 0; cIdx < activeCorners.length; cIdx++) {
+    const c = activeCorners[cIdx]
     // Bound by half the arc distance to neighboring concave corners so fillets never collide.
     let distPrev = closed ? totalLen * 0.45 : c.s - 0.25
     let distNext = closed ? totalLen * 0.45 : totalLen - c.s - 0.25
-    if (concaveCorners.length > 1) {
-      const prevC = concaveCorners[(cIdx + concaveCorners.length - 1) % concaveCorners.length]
-      const nextC = concaveCorners[(cIdx + 1) % concaveCorners.length]
+    if (activeCorners.length > 1) {
+      const prevC = activeCorners[(cIdx + activeCorners.length - 1) % activeCorners.length]
+      const nextC = activeCorners[(cIdx + 1) % activeCorners.length]
       const gapPrev = closed ? ((c.s - prevC.s) % totalLen + totalLen) % totalLen : c.s - prevC.s
       const gapNext = closed ? ((nextC.s - c.s) % totalLen + totalLen) % totalLen : nextC.s - c.s
       if (cIdx > 0 || closed) distPrev = Math.min(distPrev, gapPrev * 0.46)
-      if (cIdx < concaveCorners.length - 1 || closed) distNext = Math.min(distNext, gapNext * 0.46)
+      if (cIdx < activeCorners.length - 1 || closed) distNext = Math.min(distNext, gapNext * 0.46)
     }
 
     // Scale desired organic arm length smoothly by corner sharpness: 25 deg -> ~3.6 m, 75-90 deg -> ~7.5 m.
@@ -454,13 +475,15 @@ export function filletGuardChain(chain: GuardChain, options: GuardFilletOptions 
         if (!segmentMidClearOfObstacles(curve[k], curve[k + 1], obstacles)) blocked = true
       }
       if (!blocked && coversRoad) {
-        for (let k = 1; k < segments && !blocked; k++) {
+        // Test interior fillet points (skipping the immediate tangent samples which hug the road rim).
+        const lo = segments >= 5 ? 2 : 1
+        const hi = segments >= 5 ? segments - 2 : segments - 1
+        for (let k = lo; k <= hi && !blocked; k++) {
           const fp = curve[k]
           if (coversRoad(fp[0], fp[1], fp[2])) blocked = true
         }
         if (!blocked) {
-          // Also check the midpoint between the fillet curve and the replaced corner.
-          const innerMid = lerpPoint(midPt, cornerPt, 0.45)
+          const innerMid = lerpPoint(midPt, cornerPt, 0.35)
           if (coversRoad(innerMid[0], innerMid[1], innerMid[2])) blocked = true
         }
       }

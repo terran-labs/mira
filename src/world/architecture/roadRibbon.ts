@@ -122,11 +122,13 @@ export function computeRoadBanking(
       const ds = 0.5 * (l0 + l1)
       const kappaRight = (dtx * rx + dtz * rz) / ds
 
-      // Longitudinal grade coupling so combined road surface normal stays well above MIN_DRIVE_NORMAL.
+      // Longitudinal grade coupling: combine normal floor with smooth reduction on steep
+      // vertical sag/crest grades (> 6 deg) so long-wheelbase vehicles never scrape on banked sags.
       const span = l0 + l1
       const tanPitch = span > 1e-4 ? Math.abs(next[1] - prev[1]) / span : 0
       const allowedTan = Math.sqrt(Math.max(0, MAX_COMBINED_TILT_TAN2 - tanPitch * tanPitch))
-      const stationMaxTan = Math.min(maxTan, allowedTan)
+      const gradeScale = 1 - smoothstep(0.11, 0.26, tanPitch)
+      const stationMaxTan = Math.min(maxTan, allowedTan) * gradeScale
       const targetTan = Math.max(-stationMaxTan, Math.min(stationMaxTan, kappaRight * DESIGN_BANK_FACTOR))
       raw[i] = Math.atan(targetTan)
     }
@@ -265,14 +267,16 @@ export function computeJunctionFlares(
       if (distFromRim >= flareReach) continue
 
       const maxExtra = junc.isDeck
-        ? Math.min(halfWidth * 0.56, Math.max(0, junc.radius * 0.80 - halfWidth))
-        : halfWidth * 0.34
+        ? Math.min(halfWidth * 0.52, Math.max(0, junc.radius * 0.78 - halfWidth))
+        : halfWidth * 0.32
       if (maxExtra <= 0.15) continue
 
-      const u = distFromRim <= 0 ? 1 : 1 - distFromRim / flareReach
-      // Quadratic bell-mouth: u=0 has zero slope (C1 tangent with straight/curved road),
-      // sweeping smoothly outward into the circular deck or crossing road at u=1.
-      const flared = maxExtra * u * u
+      // Continue the flare smoothly inside the deck rim (u=1 at 0.42*radius) with C1 smoothstep
+      // so the flared shoulder sweeps organically into the circle without a knee bump at the rim.
+      const innerR = junc.isDeck ? junc.radius * 0.42 : 0
+      const span = (junc.radius - innerR) + flareReach
+      const u = Math.max(0, Math.min(1, 1 - Math.max(0, distToCenter - innerR) / span))
+      const flared = maxExtra * u * u * (3 - 2 * u)
       if (flared > extra) extra = flared
     }
     if (extra <= 1e-4) continue
