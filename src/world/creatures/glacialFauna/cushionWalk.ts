@@ -99,8 +99,9 @@ export class CushionWalk {
     const ground = walk.one.ground(p.x, p.z)
     const scale = walk.one.member.spec.scale
     const carry = lerp(.18, 1.14, smoothstep(age, .22, 1.54))
-    this.mesh.position.set(p.x + dx + p.hx * 1.03, ground + scale * (carry + .032 * Math.sin(2 * Math.PI * p.stride)),
-      p.z + dz + p.hz * 1.03).lerp(request.seat, this.lower)
+    // Leave room for the sash behind the .71 m rim, even at full stride.
+    this.mesh.position.set(p.x + dx + p.hx * 1.23, ground + scale * (carry + .032 * Math.sin(2 * Math.PI * p.stride)),
+      p.z + dz + p.hz * 1.23).lerp(request.seat, this.lower)
   }
 
   bend(one: Resident, b: YetiSkeleton) {
@@ -119,7 +120,10 @@ export class CushionWalk {
       at.x -= dx
       at.z -= dz
       b.root.worldToLocal(at)
-      at.z += s * .64 / b.root.scale.x
+      // Cup the rear quarters during the walk and slide around the sides
+      // as the weight transfers to the snow.
+      at.x -= .2 * (1 - this.lower) / b.root.scale.x
+      at.z += s * (.62 + .02 * this.lower) / b.root.scale.x
       at.y += .075 / b.root.scale.x
       padTurn(pole.set(-1, 0, 0), normal.set(0, .74, -s), turn)
       hold(b, arm, at, turn, pole.set(-.34, -.65, s), this.grip, -s * Math.PI / 2)

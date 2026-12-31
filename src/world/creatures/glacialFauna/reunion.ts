@@ -33,7 +33,7 @@ export class CampHello {
   face(index: number, look: YetiLook, bearing: number) {
     const w = look.welcome = this.attention(index)
     look.alert = Math.max(look.alert, w)
-    return lerp(bearing, Math.atan2(Math.sin(bearing), Math.cos(bearing)), w)
+    return Math.atan2(Math.sin(bearing), Math.cos(bearing))
   }
 
   wave(index: number, b: YetiSkeleton, warmth: number) {
@@ -44,9 +44,9 @@ export class CampHello {
     const s = index % 2 ? -1 : 1
     const a = b.arms[s > 0 ? 1 : 0]
     const beat = Math.sin(t * (5 + .27 * (index % 4)) + index)
-    a.clavicle.quaternion.slerp(turn.setFromEuler(angle.set(-s * .45, 0, .08)), w)
-    a.upper.quaternion.slerp(turn.setFromEuler(angle.set(-s * 1.18, 0, .53)), w)
-    a.lower.quaternion.slerp(turn.setFromEuler(angle.set(-s * (1.18 + .35 * beat), 0, .46)), w)
+    a.clavicle.quaternion.slerp(turn.setFromEuler(angle.set(-s * .58, 0, .08)), w)
+    a.upper.quaternion.slerp(turn.setFromEuler(angle.set(-s * 1.35, 0, .24)), w)
+    a.lower.quaternion.slerp(turn.setFromEuler(angle.set(-s * (1.01 + .46 * beat), 0, .24)), w)
     a.foot.quaternion.slerp(turn.setFromEuler(angle.set(-s * .25 * beat, -s * .32, .15)), w)
     a.fingers.rotation.z = lerp(a.fingers.rotation.z, .08 + .035 * beat, w)
   }

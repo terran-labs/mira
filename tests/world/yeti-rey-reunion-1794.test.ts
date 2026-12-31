@@ -137,7 +137,14 @@ it.each([false, true])('delivers to the hearth with walkers already in the aisle
     for (const one of family.yeti) family.advance(one, t, t, people, people)
     walk.update(t, 0, 0)
     stages.add(request.stage)
-    if (walk.mesh.visible) high = Math.max(high, walk.mesh.position.y - seat.y)
+    const loft = walk.mesh.position.y - seat.y
+    if (walk.mesh.visible) high = Math.max(high, loft)
+    if (request.stage === 'carry' && loft > .85) {
+      const carrier = family.yeti.find(one => one.greeting?.delivering)!.pose
+      const clearance = Math.hypot(walk.mesh.position.x - carrier.x, walk.mesh.position.z - carrier.z)
+      // The rim must clear the waist and its woven sash.
+      expect(clearance - .71).toBeGreaterThan(.43)
+    }
     if (request.stage === 'clear') break
   }
   expect(high).toBeGreaterThan(.65)
