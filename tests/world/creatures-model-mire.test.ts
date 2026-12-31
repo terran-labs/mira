@@ -607,6 +607,8 @@ it('bounds by choice, turns to the visitor and comes back with the bird still on
   const visitor = {id:7,x:1,y:.5,z:2,vx:8,driving:true}
   const frame: Moment = {t:0,now:0,night:0,ground,visitors:[],vehicles:[],size:2048}
   const nose = at.clone(), last = at.clone(), rotation = new THREE.Quaternion(), prior = rotation.clone()
+  const feet = ['fore L','fore R','hind L','hind R'].map(name => host.root.getObjectByName(name+' foot')!)
+  const paw = at.clone()
   let flight = 0, loadHind = 0, loadFore = 0, arched = 0
   try {
     for (let n=0;n<=6*120;n++) {
@@ -630,7 +632,10 @@ it('bounds by choice, turns to the visitor and comes back with the bird still on
         expect(p.headPitch).toBeLessThan(0)
         expect(p.headYaw).toBeGreaterThan(alone)
         const [a,b,c,d] = p.prints!
-        if (Math.min(a.lift,b.lift,c.lift,d.lift)>.1) flight++
+        if (feet.every(foot => {
+          foot.getWorldPosition(paw)
+          return paw.y-ground(paw.x)>.01
+        })) flight++
         if (c.lift<.001 && a.lift>.5) loadHind++
         if (a.lift<.001 && c.lift>.5) loadFore++
         arched = Math.max(arched,Math.abs(root.position.z))
