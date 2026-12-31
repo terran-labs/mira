@@ -195,8 +195,8 @@ function waterfallCliffBackdrop(out: Tissue, spoutPos: Vector3, spoutNormal: Vec
 function* heroWaterfall(out: Tissue, glass: Tissue, ground: Floor, sea: number, hit?: Surface, drops?: Cascade[]) {
   const plunge = v(-10.6, max(sea + 0.68, ground(-10.6, -8.0) + 0.08), -8.0)
   // Upper cliff spout (anchor to real rock hit when available, otherwise high in the Waterfall Grotto).
-  const source = hit && hit.point.y > sea + 5.9 && hit.point.distanceTo(plunge)<9 ? hit : undefined
-  const spoutPos = source ? source.point.clone() : v(-13.6, sea + 6.95, -12.2)
+  const source = hit && hit.point.y > plunge.y + 5.2 && Math.hypot(hit.point.x-plunge.x,hit.point.z-plunge.z)<5.25 ? hit : undefined
+  const spoutPos = source ? source.point.clone() : v(-12.9, sea + 7.45, -11.7)
   const spoutNormal = source ? source.normal.clone() : v(.55,-.05,.83).normalize()
   waterfallCliffBackdrop(out, spoutPos, spoutNormal, sea)
   springMouth(out, { point: spoutPos, normal: spoutNormal })

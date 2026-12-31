@@ -92,7 +92,8 @@ export function tidalLight() {
     const laser=band.equal(voice.laser)
     const lamp=int(channels.y.abs().mul(10).round().sub(1).clamp(0,rays.count-1)).mul(3)
     const axis=packed.element(lamp.add(1))
-    const tip=axis.xyz.mul(axis.w)
+    const top=packed.element(lamp)
+    const tip=axis.xyz.mul(axis.w).add(vec3(0,top.y.sub(p.y),0))
     mat.positionNode = glass ? laser.select(channels.y.lessThan(0).select(p.add(tip),p),p.add(wind)) :
       spin.select(platter,p.add(wind))
     const radius = p.sub(vec3(0,1.55,-5)).length()
@@ -100,7 +101,7 @@ export function tidalLight() {
     const distance = p.xz.sub(splash.xy).length()
     const wake = distance.sub(splash.z).abs().mul(1.8).oneMinus().max(0).mul(splash.w)
     const current = wake.mul(2).add(phase.w).add(.65)
-    const energy = band.equal(voice.beam).select(spectrum.x.mul(.65).add(wave.mul(.35)),
+    const energy = band.equal(voice.beam).or(laser).select(spectrum.x.mul(.65).add(wave.mul(.35)),
       band.equal(voice.water).select(current,
       band.equal(voice.bass).select(spectrum.x,
       band.equal(voice.snap).select(spectrum.y,
@@ -130,7 +131,7 @@ export function tidalLight() {
       // A sheet can cut across the chase camera as the buggy turns.
       // Fade it both at grazing angles and over the first few metres.
       const rim = normalViewGeometry.dot(positionViewDirection).abs().clamp()
-      const shaft = rim.mul(rim).mul(billow.mul(.14).add(.86))
+      const shaft = rim.mul(.8).add(.2).mul(billow.mul(.14).add(.86))
       const depth = smoothstep(2.7,5.4,positionView.z.negate())
       const mist=rim.mul(rim).mul(3.4).min(1).mul(rolling).mul(depth).mul(density)
       const bounce=Fn(()=>{

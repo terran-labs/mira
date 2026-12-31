@@ -124,7 +124,7 @@ function* shafts(out: Tissue, glass: Tissue, roof: readonly Surface[], sea: numb
     for (const [w, intensity, alpha] of [[.045,2.1,.52],[.21,.82,.19]]) {
       glass.rings(8,2,(j,t)=>{
         const r=j ? w*2.2 : w
-        glass.vertex(top.clone().add(v(r*cos(t),0,r*sin(t))),col,intensity,voice.laser,
+        glass.vertex(top.clone().add(v(r*cos(t),j ? sea+.42-top.y : 0,-r*sin(t))),col,intensity,voice.laser,
           (j ? -1 : 1)*(i+1)*.1,alpha)
       })
     }

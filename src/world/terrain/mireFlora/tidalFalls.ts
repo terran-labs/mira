@@ -1,3 +1,4 @@
+import { waterRiverMaxSpeed } from '../../water/params'
 import { Mesh, type Scene } from 'three/webgpu'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { worldGravity } from '../../../../shared/params'
@@ -11,7 +12,7 @@ import type { Cascade } from './tidalSpring'
 // The ledges under the airborne sheets belong to the stage, not the
 // heightfield behind the cave. The surveyed foot is the receiving surface.
 export function caveSheet({lip,foot,width}: Cascade) {
-  return buildFallSheet({heightAt:()=>foot.y-.1},lip,foot,width,worldGravity.value,Infinity,true)
+  return buildFallSheet({heightAt:()=>foot.y-.1},lip,foot,width,worldGravity.value,waterRiverMaxSpeed.value,true)
 }
 
 export function caveFalls(scene: Scene, site: Circle, drops: Cascade[], yaw: number, size: number) {
@@ -20,6 +21,10 @@ export function caveFalls(scene: Scene, site: Circle, drops: Cascade[], yaw: num
   const geo=mergeGeometries(parts)
   for (const part of parts) part.dispose()
   const sheet=new Mesh(geo,createFallMaterial())
+  // Bounce the pool's turquoise glow back through the aerated sheet in
+  // the unlit hall, retaining the river material's foam and thickness.
+  sheet.material.emissive.setHex(0x44a7b9)
+  sheet.material.emissiveIntensity=.85
   sheet.name='Gecko spring falls'
   sheet.rotation.y=yaw
   sheet.position.set(site.x,site.y,site.z)
