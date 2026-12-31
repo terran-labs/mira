@@ -60,6 +60,13 @@ async function enter(options, label) {
           }
         }
       }
+      if (shell?.hasAttribute('data-hud-reveal')) {
+        const rail = shell.querySelector('.world-inspector:not(.lobby-settings)')
+        const reveal = rail?.getAnimations().find(a => a.animationName === 'hud-reveal')
+        if (reveal?.effect.getComputedTiming().progress === 0 && +getComputedStyle(rail).opacity > 0) {
+          covered.leaks.push('inspector visible before its entrance')
+        }
+      }
       if (shell?.classList.contains('is-playing')) frames.push({ t: performance.now(), on: shell.hasAttribute('data-hud-reveal'), groups: look() })
       if (frames.length < 2000) requestAnimationFrame(tick)
     }

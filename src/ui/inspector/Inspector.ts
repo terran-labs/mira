@@ -674,7 +674,10 @@ export class Inspector {
     if (this.visibilityInitialized && value === this.shown) return
     const phone = !!this.options.phonePanels?.()
     const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
-    const animate = this.visibilityInitialized && !reduced
+    // During entry the HUD owns the slide and fade. The normal panel toggle
+    // would override its delayed opacity and flash the rail ahead of the gear.
+    const entering = value && this.flagged?.hasAttribute('data-hud-ready')
+    const animate = this.visibilityInitialized && !reduced && !entering
     const cursorHidden = !value && !!this.options.cursorCaptured?.()
     const cursorChange = cursorHidden !== this.cursorHidden && !phone
     this.cursorHidden = cursorHidden
