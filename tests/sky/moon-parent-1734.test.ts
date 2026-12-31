@@ -6,7 +6,7 @@ import { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
 import { setBodyDisc } from '../../src/world/sky/bodyDisc'
 import { surfaceSky } from '../../src/world/sky/ephemeris'
 import { skyTexturedPlanets } from '../../src/world/sky/skyPlanetAtlas'
-import { buildStages } from '../lib/shaderScope'
+import { buildStages, wgslSyntaxErrors } from '../lib/shaderScope'
 
 it('keeps Alpine at its orbital size and resolves its surface even without a phone atlas', () => {
   const saved = params.snapshot('all')
@@ -28,6 +28,7 @@ it('keeps Alpine at its orbital size and resolves its surface even without a pho
         // An atlas-only implementation leaves the mobile disc featureless.
         for (const features of [[], ['shader-f16']]) {
           const { fragment } = buildStages(sky, T.WGSLNodeBuilder, [], features)
+          expect(wgslSyntaxErrors(fragment, 'fragment')).toEqual([])
           expect(fragment.includes('skyPlanetDetail')).toBe(true)
         }
       } finally {

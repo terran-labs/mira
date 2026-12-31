@@ -152,19 +152,19 @@ const celestialLocalNormal = Fn(([direction, disk]: [N, N]) => {
 /** Resolve features smaller than a map cell on the rotating sphere. Both lighting
  * paths use the same full precision coordinates. No longitude seam in the noise.
  * The fourth channel fades the detail out before a disc gets too small to show it. */
-const planetDetail = Fn(([ray, disk, meta, tint, mapped, enabled]: [N, N, N, N, N, N]) => {
+const planetDetail = Fn(([ray, disk, bodyMeta, tint, mapped, enabled]: [N, N, N, N, N, N]) => {
   const result = vec4(0).toVar()
   // Evaluate derivatives outside the ray hit branch, including on WebGPU.
   const pixel = max(length(dFdy(ray)), 1e-6).toVar()
   const along = dot(ray, disk.xyz).toVar()
   const depth2 = disk.w.mul(disk.w).add(along.mul(along)).sub(1).toVar()
-  const alpine = meta.z.greaterThan(.5).and(meta.z.lessThan(1.5))
-  If(enabled.greaterThan(.5).and(tint.w.greaterThan(.5)).and(alpine.or(meta.y.greaterThanEqual(0)))
+  const alpine = bodyMeta.z.greaterThan(.5).and(bodyMeta.z.lessThan(1.5))
+  If(enabled.greaterThan(.5).and(tint.w.greaterThan(.5)).and(alpine.or(bodyMeta.y.greaterThanEqual(0)))
     .and(disk.w.greaterThan(pixel.mul(18)))
     .and(along.greaterThan(0)).and(depth2.greaterThan(0)), () => {
     const radius = disk.w.div(pixel).toVar()
     const local = celestialLocalNormal(ray, disk).toVar()
-    const c = cos(meta.x), s = sin(meta.x)
+    const c = cos(bodyMeta.x), s = sin(bodyMeta.x)
     const p = vec3(local.x.mul(c).add(local.z.mul(s)), local.y, local.z.mul(c).sub(local.x.mul(s))).toVar()
     // Project onto different planes for successive scales so the poles and
     // the back of the planet don't repeat the front. Fade fine ridges at the limb.
@@ -181,7 +181,7 @@ const planetDetail = Fn(([ray, disk, meta, tint, mapped, enabled]: [N, N, N, N, 
       // Keep Alpine's mapped continents on High. On a phone the lowest
       // octave supplies the land mask without requiring a texture sampler.
       const sea = mapped.b.sub(mapped.g).div(mapped.b.add(.035))
-      const coast = select(meta.y.greaterThanEqual(0), float(.26).sub(sea), low)
+      const coast = select(bodyMeta.y.greaterThanEqual(0), float(.26).sub(sea), low)
         .add(relief).toVar()
       const land = smoothstep(-.035, .035, coast)
       const water = mix(vec3(.009, .052, .16), vec3(.025, .23, .35), smoothstep(-.38, .01, coast))
@@ -192,7 +192,7 @@ const planetDetail = Fn(([ray, disk, meta, tint, mapped, enabled]: [N, N, N, N, 
       surface.assign(mix(mix(water, pine, land), vec3(.83, .9, .96), max(cap, snow)))
     })
     surface.mulAssign(float(1).add(crags.mul(.26)).add(rock.mul(.18)))
-    If(alpine.or(meta.z.greaterThan(1.5).and(meta.z.lessThan(2.5))), () => {
+    If(alpine.or(bodyMeta.z.greaterThan(1.5).and(bodyMeta.z.lessThan(2.5))), () => {
       // Thin, broken fronts stretched along latitude and carried by the same spin.
       const front = vec2(p.x.add(p.z.mul(.55)).mul(4), p.y.mul(11).add(low.mul(2))).toVar()
       const curl = noiseFp32(front).toVar()
@@ -203,7 +203,7 @@ const planetDetail = Fn(([ray, disk, meta, tint, mapped, enabled]: [N, N, N, N, 
     result.assign(vec4(surface, smoothstep(18, 48, radius)))
   })
   return result
-}, { ray: 'vec3', disk: 'vec4', meta: 'vec4', tint: 'vec4', mapped: 'vec4', enabled: 'float', return: 'vec4' })
+}, { ray: 'vec3', disk: 'vec4', bodyMeta: 'vec4', tint: 'vec4', mapped: 'vec4', enabled: 'float', return: 'vec4' })
 
 /** Pure leaf helper computing rotating equirectangular atlas UV on a hit celestial sphere (#545). */
 export const celestialAtlasUvFn = Fn(([direction, disk, spin, slotIdx]: [N, N, N, N]) => {
