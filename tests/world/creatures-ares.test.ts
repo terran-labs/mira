@@ -1,13 +1,13 @@
 /**
- * Issue 863, the Rust tumblers and Dust skimmers of Ares. What a player would see as a bug: an
- * animal on a road, a pad or a base, in the sea or under the sand; one that jumps from place to
- * place; a ball that spins while half open or opens with its feet in the air; a skimmer with a
- * wing tip in the dune; an animal that is somewhere else for another player; animals that keep
- * moving in a paused game; and a world left holding animals after it is torn down.
+ * Issue 863 & #1745, the Rust tumblers of Ares (Dust skimmers removed in #1745). What a player
+ * would see as a bug: an animal on a road, a pad or a base, in the sea or under the sand; one
+ * that jumps from place to place; a ball that spins while half open or opens with its feet in
+ * the air; an animal that is somewhere else for another player; animals that keep moving in a
+ * paused game; a retired dust skimmer spawning; and a world left holding animals after teardown.
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { CREATURE_PLANS, ESCORT_SECONDS, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
+import { CREATURE_PLANS, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
 import { receiveCreatureEvent, resetCreatureEvents, setCreatureRoom, takeCreatureEvent } from '../../src/world/creatures/events'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { WildlifeAvoidBuffer } from '../../src/bots/mind/wildlifeSteer'
@@ -26,11 +26,10 @@ import { setVehicleDeflector, setWorldVehicles } from '../../src/world/people'
 import { hourWhere } from '../../src/world/sky/hourWhere'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { disturbanceListeners } from '../../src/world/disturbance'
-import { wildlifeClearanceRay, wildlifeSourceCount, forEachWildlife } from '../../src/world/wildlifeRegistry'
+import { wildlifeSourceCount, forEachWildlife } from '../../src/world/wildlifeRegistry'
 import { ARES_CAST, aresKeepOut, createAresFauna } from '../../src/world/creatures/aresFauna'
-import { ARES, planAres, SKIMMERS, TUMBLERS, type AresWorld } from '../../src/world/creatures/aresFauna/plan'
-import { newSkimmerState, newTumblerState, skimmerPose, tumblerPose } from '../../src/world/creatures/aresFauna/pose'
-import { overfly } from '../../src/world/creatures/aresFauna/traffic'
+import { ARES, planAres, TUMBLERS, type AresWorld } from '../../src/world/creatures/aresFauna/plan'
+import { newTumblerState, tumblerPose } from '../../src/world/creatures/aresFauna/pose'
 import { sharedTerrain } from './sharedTerrain'
 
 const SEEDS = [canonicalSeed('ares'), 1, 4242, 90210]
@@ -121,45 +120,9 @@ describe.each(SEEDS)('the Ares residents planned on seed %i', seed => {
       }
     }
   })
-
-  it('flies every skimmer without a jump, clear of the sand, and rings them at night all facing in', () => {
-    const dt = .1, steps = Math.ceil(plan.cycle / dt) + 20
-    const s = newSkimmerState(), twin = newSkimmerState()
-    for (let j = 0; j < SKIMMERS; j++) {
-      // By day, through dusk (the hour sweeping from 17.5 to 19 over the round), and at night.
-      for (const sky of ['day', 'dusk', 'night'] as const) {
-        let bx = 0, bz = 0, set = false
-        for (let f = 0; f < steps; f++) {
-          const t = START + f * dt
-          const hour = sky === 'day' ? 12 : sky === 'night' ? 1 : 17.5 + 1.5 * f / steps
-          skimmerPose(plan, j, t, hour, ground, s)
-          const label = `skimmer ${j}, ${sky}, seed ${seed}, t +${(f * dt).toFixed(1)}`
-          for (const value of Object.values(s)) if (!Number.isFinite(value)) throw Error(`Non-finite pose, ${label}`)
-          skimmerPose(again, j, t, hour, ground, twin)
-          if (twin.x !== s.x || twin.y !== s.y || twin.z !== s.z || twin.yaw !== s.yaw) throw Error(`Two clients disagree, ${label}`)
-          if (Math.hypot(s.x - plan.site.x, s.z - plan.site.z) > plan.site.radius) throw Error(`Outside its playground, ${label}`)
-          if (!clear(s.x, s.z, 0)) throw Error(`Over a road, a pad or a base, ${label}`)
-          const under = s.y - ground(s.x, s.z)
-          if (under < -1e-6) throw Error(`Under the sand by ${(-under).toFixed(2)} m, ${label}`)
-          // The low wing tip, a metre out, stays above the sand under the body.
-          if (s.settle < 1 && under < Math.abs(Math.sin(s.bank)) * 1.01 + .1 * (1 - s.settle)) throw Error(`A wing tip in the sand (bank ${s.bank.toFixed(2)}, ${under.toFixed(2)} m up), ${label}`)
-          if (set && Math.hypot(s.x - bx, s.z - bz) > 3) throw Error(`Jumped ${Math.hypot(s.x - bx, s.z - bz).toFixed(2)} m in a tenth of a second, ${label}`)
-          bx = s.x; bz = s.z; set = true
-        }
-      }
-    }
-    const ring = Array.from({ length: SKIMMERS }, (_, j) => ({ ...skimmerPose(plan, j, START, 1, ground, newSkimmerState()) }))
-    for (const [j, one] of ring.entries()) {
-      expect(one.settle, `skimmer ${j} settled`).toBe(1)
-      const inX = plan.site.x - one.x, inZ = plan.site.z - one.z, d = Math.hypot(inX, inZ)
-      // Local +X is forward: the heading's own direction, against the way to the middle.
-      expect((Math.cos(one.yaw) * inX - Math.sin(one.yaw) * inZ) / d, `skimmer ${j} faces in`).toBeGreaterThan(.99)
-      for (const other of ring.slice(j + 1)) expect(Math.hypot(one.x - other.x, one.z - other.z), 'room between settled skimmers').toBeGreaterThan(2.1)
-    }
-  })
 })
 
-it('finds all eight in public Mars before drawing and keeps them out of traffic and the railhead', async () => {
+it('finds all five tumblers in public Mars before drawing, omits dust skimmers (#1745), and keeps them out of traffic', async () => {
   const { data, sampler } = worldOf(canonicalSeed('ares'))
   const rocks = new SceneryOccupancy(data.size)
   for (const r of plantMarsRocks(data, sampler)) if (r.solid) {
@@ -198,13 +161,12 @@ it('finds all eight in public Mars before drawing and keeps them out of traffic 
         expect(guard.evaluateGuard(1, 0, 1, 0, .75).intruding).toBe(true)
       })
       forEachWildlifeMark(m => marked.push([m.x, m.z]))
-      expect(marked).toHaveLength(TUMBLERS + SKIMMERS)
+      expect(marked).toHaveLength(TUMBLERS)
       expect(marked).toEqual(registered)
-      for (const name of ['rust-tumbler', 'dust-skimmer']) {
-        const p = fauna.whereabouts!(name, START)!
-        expect(registered).toContainEqual([p.x, p.z])
-        expect(p.about!().hour).toBe(13)
-      }
+      const p = fauna.whereabouts!('rust-tumbler', START)!
+      expect(registered).toContainEqual([p.x, p.z])
+      expect(p.about!().hour).toBe(13)
+      expect(fauna.whereabouts!('dust-skimmer', START)).toBeUndefined()
       const meshes = () => (scene.getObjectsByProperty('isSkinnedMesh', true) as THREE.SkinnedMesh[]).filter(m => m.name !== 'Wildlife warm-up')
       expect(meshes()).toHaveLength(0)
       const start = performance.now()
@@ -228,7 +190,7 @@ it('finds all eight in public Mars before drawing and keeps them out of traffic 
           camera.position.set(x, sampler.heightAt(x, z) + 2, z)
           fauna.update(0)
           let frame = 0
-          for (const name of ['Rust tumbler leader', 'Dust skimmer']) {
+          for (const name of ['Rust tumbler leader']) {
             const root = scene.getObjectByName(name)!
             const levels = new Set<number>()
             for (let d = 1; d <= 30; d++) {
@@ -254,7 +216,7 @@ it('finds all eight in public Mars before drawing and keeps them out of traffic 
   }
 })
 
-it('rolls around a parked Buggy and flies over its roof without moving it', () => {
+it('rolls around a parked Buggy without moving it', () => {
   const { camera, clock, data, fauna, ground, roots } = build(canonicalSeed('ares'))
   const plan = fauna.plan!, animals = roots()
   const car = { id: 1, x: 0, y: 0, z: 0, vx: 0, vz: 0, beam: 1.37, long: 2.17 }
@@ -266,23 +228,18 @@ it('rolls around a parked Buggy and flies over its roof without moving it', () =
     const noon = clock.now + (12 - hourWhere(plan.site.x, data.size, clock.now)) * effectiveDayLength() / 24
     const roll = plan.segments.find(s => s.kind === 'roll')!
     const middle = (Math.floor(noon / plan.cycle) + 1) * plan.cycle + roll.start + roll.duration / 2
-    const wing = skimmerPose(plan, 0, noon, 12, ground, newSkimmerState())
-    let over = 0
-    for (const [t, x, z] of [[noon, wing.x, wing.z], [middle, (roll.ax[0] + roll.bx[0]) / 2, (roll.az[0] + roll.bz[0]) / 2]]) {
-      car.x = x; car.z = z; car.y = ground(x, z) + .7
-      camera.position.set(x, car.y + 3, z + 6)
-      for (let k = -80; k <= 80; k++) {
-        clock.now = t + k / 20
-        fauna.update(clock.now - noon + 10)
-        for (const animal of animals) {
-          const p = animal.position
-          if (Math.abs(p.x - x) > car.beam + .4 || Math.abs(p.z - z) > car.long + .4) continue
-          if (p.y < car.y + roof + .5) throw Error(animal.name + ' crossed the Buggy')
-          over++
-        }
+    const x = (roll.ax[0] + roll.bx[0]) / 2, z = (roll.az[0] + roll.bz[0]) / 2
+    car.x = x; car.z = z; car.y = ground(x, z) + .7
+    camera.position.set(x, car.y + 3, z + 6)
+    for (let k = -80; k <= 80; k++) {
+      clock.now = middle + k / 20
+      fauna.update(clock.now - noon + 10)
+      for (const animal of animals) {
+        const p = animal.position
+        if (Math.abs(p.x - x) > car.beam + .4 || Math.abs(p.z - z) > car.long + .4) continue
+        if (p.y < car.y + roof + .5) throw Error(animal.name + ' crossed the Buggy')
       }
     }
-    expect(over).toBeGreaterThan(0)
     expect(nudges).toBe(0)
   } finally {
     setVehicleDeflector(() => false)
@@ -296,38 +253,20 @@ function turnWatch(animals: THREE.Object3D[]) {
   const was = animals.map(a => a.rotation.y)
   return (dt: number, when: string) => animals.forEach((animal, i) => {
     const turn = Math.abs(Math.atan2(Math.sin(animal.rotation.y - was[i]), Math.cos(animal.rotation.y - was[i])))
-    if (turn > (i < TUMBLERS ? ARES.tumbleTurn : ARES.flightTurn) * dt + 1e-6) throw Error(`${animal.name} turned ${(turn * 180 / Math.PI).toFixed(0)} degrees in one frame, ${when}`)
+    if (turn > ARES.tumbleTurn * dt + 1e-6) throw Error(`${animal.name} turned ${(turn * 180 / Math.PI).toFixed(0)} degrees in one frame, ${when}`)
     was[i] = animal.rotation.y
   })
 }
 
-// Seed 373048, the moments of #1148: a skimmer's way of flying passes opposite to its way of resting as it lands
-// (second 71), and by day it all but stands still and flies back (second 949). The body turned round in one frame.
-it.each([68, 946])('turns a skimmer no faster than it can as it lands or doubles back, from second %i', from => {
-  const { camera, clock, fauna, ground, roots } = build(373048, 2, START + from)
-  try {
-    const { site } = fauna.plan!, dt = 1 / 60
-    camera.position.set(site.x, ground(site.x, site.z) + 6, site.z + 20)
-    fauna.update(1)
-    const turned = turnWatch(roots())
-    for (let frame = 1; frame <= 6 / dt; frame++) {
-      clock.now = START + from + frame * dt
-      fauna.update(1 + frame * dt)
-      turned(dt, `second ${(from + frame * dt).toFixed(2)}`)
-    }
-  } finally { fauna.dispose() }
-})
-
-// The existing checks on the unimpeded round allow 1 and 3 m in 0.1 s.
-// Hold those same limits in three dimensions at every frame around a car.
-it.each(['brakes', 'leaves', 'lands', 'lifts'] as const)('keeps moving continuously as a Buggy %s', action => {
+// The existing checks on the unimpeded round allow 1 m in 0.1 s.
+// Hold that same limit in three dimensions at every frame around a car.
+it.each(['brakes', 'leaves'] as const)('keeps tumblers moving continuously as a Buggy %s', action => {
   const { camera, clock, data, fauna, ground, roots } = build(canonicalSeed('ares'))
   const plan = fauna.plan!, animals = roots()
   const car = { id: 1, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, beam: 1.37, long: 2.17 }
   setWorldVehicles(() => [car])
   try {
     const roll = plan.segments.find(s => s.kind === 'roll' && s.travel > 6)!
-    const air = action === 'lands' || action === 'lifts'
     const noon = clock.now + (12 - hourWhere(plan.site.x, data.size, clock.now)) * effectiveDayLength() / 24
     const mid = Math.ceil(noon / plan.cycle) * plan.cycle + roll.start + roll.delay[2] + ARES.furl + roll.travel / 2
     const previous = animals.map(a => a.position.clone())
@@ -335,68 +274,22 @@ it.each(['brakes', 'leaves', 'lands', 'lifts'] as const)('keeps moving continuou
     let turned: ReturnType<typeof turnWatch> | undefined
     for (let frame = 0; frame <= 6 / dt; frame++) {
       const elapsed = frame * dt, t = elapsed - 3
-      clock.now = air ? noon + elapsed : mid + t
-      if (air) {
-        const wing = skimmerPose(plan, 0, clock.now, 12, ground, newSkimmerState())
-        car.x = wing.x + 5; car.z = wing.z
-        car.vy = action === 'lands' ? -2 : 2
-        car.y = ground(car.x, car.z) + 6.7 + t * car.vy
-      } else {
-        const v = action === 'brakes' ? Math.min(6, Math.max(0, -5 * t)) : Math.max(0, 3 * t)
-        const s = action === 'brakes' ? (t < -1.2 ? 6 * (t + .6) : -v * v / 10) : v * v / 6
-        car.x = (roll.ax[2] + roll.bx[2]) / 2 - 2 * roll.ez + roll.ex * s
-        car.z = (roll.az[2] + roll.bz[2]) / 2 + 2 * roll.ex + roll.ez * s
-        car.vx = roll.ex * v; car.vz = roll.ez * v
-        car.y = ground(car.x, car.z) + .7
-      }
+      clock.now = mid + t
+      const v = action === 'brakes' ? Math.min(6, Math.max(0, -5 * t)) : Math.max(0, 3 * t)
+      const s = action === 'brakes' ? (t < -1.2 ? 6 * (t + .6) : -v * v / 10) : v * v / 6
+      car.x = (roll.ax[2] + roll.bx[2]) / 2 - 2 * roll.ez + roll.ex * s
+      car.z = (roll.az[2] + roll.bz[2]) / 2 + 2 * roll.ex + roll.ez * s
+      car.vx = roll.ex * v; car.vz = roll.ez * v
+      car.y = ground(car.x, car.z) + .7
       camera.position.set(car.x - 6, car.y + 4, car.z)
       fauna.update(1 + elapsed)
       if (turned) turned(dt, `${t.toFixed(2)} s from the middle`)
       else turned = turnWatch(animals)
       for (const [i, animal] of animals.entries()) {
-        const travel = animal.position.distanceTo(previous[i]), limit = i < TUMBLERS ? 10 : 30
-        if (frame && travel > limit * dt + 1e-6) throw Error(animal.name + ' jumped ' + travel.toFixed(3) + ' m in one frame')
+        const travel = animal.position.distanceTo(previous[i])
+        if (frame && travel > 10 * dt + 1e-6) throw Error(animal.name + ' jumped ' + travel.toFixed(3) + ' m in one frame')
         previous[i].copy(animal.position)
       }
-    }
-  } finally { setWorldVehicles(() => []); fauna.dispose() }
-})
-
-it('clears a rising roof and stays below a descending Buggy with room underneath', () => {
-  for (const vy of [4, -2.25]) {
-    const dt = 1 / 60
-    const car = { id: 1, x: 0, y: 0, z: 0, vy, beam: 1.37, long: 2.17 }
-    let last = { x: -18, y: .25, z: 0 }
-    for (let frame = 1; frame <= 90; frame++) {
-      const t = frame * dt
-      car.y = (vy > 0 ? .7 : 6.3) + t * vy
-      const wing = { x: -18 + 24 * t, y: .25, z: 0, settle: 0, amplitude: 0 }
-      overfly(wing, [car], 2048, dt, () => 0, last)
-      expect(Math.hypot(wing.x - last.x, wing.y - last.y)).toBeLessThanOrEqual(ARES.flightLimit * dt + 1e-8)
-      if (Math.abs(wing.x) < car.beam + 1) {
-        if (vy > 0) expect(wing.y).toBeGreaterThan(car.y + 1.5)
-        else expect(wing.y).toBeLessThan(car.y - 1)
-      }
-      last = wing
-    }
-  }
-})
-
-it('lands on clear sand with a visitor beside the night ring', () => {
-  const { camera, clock, data, fauna, ground, roots } = build(canonicalSeed('ares'))
-  try {
-    const { site, skimmers } = fauna.plan!
-    clock.now += (22 - hourWhere(site.x, data.size, clock.now)) * effectiveDayLength() / 24
-    // The first night arrival parks eight metres from the centre, outside the ring.
-    const x = site.x + 8, z = site.z, y = ground(x, z) + .7
-    const car = { id: 1, x, y, z, vx: 0, vz: 0, beam: 1.37, long: 2.17 }
-    setWorldVehicles(() => [car])
-    camera.position.set(x + 7, y + 3, z)
-    for (let i = 0; i < 100; i++) { clock.now += .1; fauna.update(1 + i * .1) }
-    for (const [j, { ringX, ringZ }] of skimmers.entries()) {
-      if (Math.hypot(ringX - x, ringZ - z) <= Math.hypot(car.beam, car.long) + 1.1) continue
-      const p = roots()[TUMBLERS + j].position
-      expect(p.y).toBeCloseTo(ground(p.x, p.z), 4)
     }
   } finally { setWorldVehicles(() => []); fauna.dispose() }
 })
@@ -442,26 +335,25 @@ it('keeps a rolling tumbler on one side as a Buggy creeps across its line', () =
   } finally { setWorldVehicles(() => []); fauna.dispose() }
 })
 
-it('replays the same detour and one escort from a room record, including a late arrival', () => {
+it('replays the same tumbler detour from a room record, including a late arrival', () => {
   const agreed: CreatureEvent[] = []
   // Offset the local copies of the vehicles in opposite directions on either side of the track.
   function screen(offset: number, late: boolean) {
-    const { camera, scene, clock, data, fauna, ground, roots } = build(canonicalSeed('ares'), offset > 0 ? 1 : 2)
+    const { camera, clock, data, fauna, ground, roots } = build(canonicalSeed('ares'), offset > 0 ? 1 : 2)
     try {
       const plan = fauna.plan!, { site } = plan, roll = plan.segments.find(s => s.kind === 'roll')!
       const noon = clock.now + (12 - hourWhere(site.x, data.size, clock.now)) * effectiveDayLength() / 24
       const t = Math.round(noon / plan.cycle) * plan.cycle + roll.start + roll.delay[0] + ARES.furl + roll.travel / 2
       const x = (roll.ax[0] + roll.bx[0]) / 2, z = (roll.az[0] + roll.bz[0]) / 2
       const car = { id: 1, x: x - offset * roll.ez, z: z + offset * roll.ex, y: ground(x, z) + .7, vx: late ? .46 : .44, vz: 0 }
-      const driver = { id: 2, x, z: z + 12 + offset, y: car.y, vx: 5, vz: 0 }
-      const points = roots(), group = scene.getObjectByName('Ares wildlife')!
+      const points = roots()
       camera.position.set(x, car.y + 3, z + 6)
-      setWorldVehicles(() => late ? [] : [car, driver])
+      setWorldVehicles(() => late ? [] : [car])
       resetCreatureEvents(late ? agreed : [])
-      // The previous family took both records before a quality change rebuilt it.
+      // The previous family took the record before a quality change rebuilt it.
       if (late) for (const e of agreed) takeCreatureEvent(e.plan, e.group, e.member, t)
       setCreatureRoom({
-        active: () => true, speaksFor: id => offset === 0 && (id === car.id || id === driver.id),
+        active: () => true, speaksFor: id => offset === 0 && id === car.id,
         send: e => {
           const event = decodeCreatureEvent(encodeCreatureEvent(e))!
           agreed.push(event)
@@ -474,28 +366,24 @@ it('replays the same detour and one escort from a room record, including a late 
         camera.position.set(x + 800, 1, z)
         fauna.update(2)
         forEachWildlifeMark(m => offscreen.push(m.x, m.z))
-        const places = ['rust-tumbler', 'dust-skimmer'].flatMap(name => {
-          const leader = fauna.whereabouts!(name, t)!
-          return [leader, ...leader.herd!].flatMap(p => [p.x, p.z])
-        })
+        const leader = fauna.whereabouts!('rust-tumbler', t)!
+        const places = [leader, ...leader.herd!].flatMap(p => [p.x, p.z])
         expect(places).toEqual(offscreen)
         camera.position.set(x, car.y + 3, z + 6)
       }
       for (let k = late ? 0 : -16; k <= 8; k++) {
         clock.now = t + k / 8
-        driver.x = x + driver.vx * k / 8 + offset
         // The second observer hears the records three frames after their proposal.
-        if (late && k === 1) setWorldVehicles(() => [car, driver])
+        if (late && k === 1) setWorldVehicles(() => [car])
         if (offset && !late && k === -12) for (const event of agreed) receiveCreatureEvent(event)
         fauna.update(3 + k / 8)
         if (k < 0) continue
-        expect(group.userData.escort?.who).toBe(driver.id)
         for (const { position: p } of points) frames.push(p.x, p.z)
         if (k === 0) expect(Math.hypot(points[0].position.x - x, points[0].position.z - z)).toBeGreaterThan(3)
       }
       if (late) expect(offscreen).toEqual(frames.slice(0, offscreen.length))
       camera.position.set(x + 800, 1, z)
-      setWorldVehicles(() => [driver])
+      setWorldVehicles(() => [])
       clock.now = t + 1.125
       fauna.update(4.125)
       const free = tumblerPose(plan, 0, clock.now, ground, newTumblerState())
@@ -504,13 +392,11 @@ it('replays the same detour and one escort from a room record, including a late 
       forEachWildlifeMark(m => marks.push(m.x, m.z))
       expect(marks.slice(0, 2)).toEqual([free.x, free.z])
       camera.position.set(x, car.y + 3, z + 6)
-      // A welcome from an empty room must release both the dust trail and the
-      // parked anchor, even when the network adapter stays in place.
+      // A welcome from an empty room must release the parked anchor, even when the network adapter stays in place.
       setWorldVehicles(() => [])
       resetCreatureEvents()
       clock.now = t + 1.25
       fauna.update(4.25)
-      expect(group.userData.escort).toBeUndefined()
       const straight = tumblerPose(plan, 0, clock.now, ground, newTumblerState())
       expect(points[0].position.x).toBeCloseTo(straight.x, 5)
       expect(points[0].position.z).toBeCloseTo(straight.z, 5)
@@ -520,64 +406,13 @@ it('replays the same detour and one escort from a room record, including a late 
     }
   }
   const first = screen(0, false)
-  expect(agreed.map(e => e.plan).sort()).toEqual([CREATURE_PLANS.aresFauna, CREATURE_PLANS.aresTumblers])
+  expect(agreed.map(e => e.plan).sort()).toEqual([CREATURE_PLANS.aresTumblers])
   expect(screen(.08, false)).toEqual(first)
   expect(screen(-.08, true)).toEqual(first)
 })
 
-it('bots give every resident room except the skimmer currently escorting the car', () => {
-  const { camera, clock, data, fauna, ground, roots, scene } = build(canonicalSeed('ares'))
-  try {
-    const { site } = fauna.plan!
-    clock.now += (12 - hourWhere(site.x, data.size, clock.now)) * effectiveDayLength() / 24
-    const animals = roots(), group = scene.getObjectByName('Ares wildlife')!
-    const guard = new WildlifeAvoidBuffer()
-    const check = (escort?: THREE.Object3D) => {
-      // Neighbours may also be in braking range. Check each animal at its own centre.
-      for (const animal of animals) {
-        const { x, y, z } = animal.position
-        guard.collect(x, y, z, 3, 1, data.size)
-        expect(guard.hasWithin(.001), animal.name).toBe(animal !== escort)
-      }
-    }
-    // Drive in from open sand. An escort cannot start beside a wing that
-    // is already inside the clearance it has to keep.
-    const car = { id: 1, x: site.x - 60, z: site.z + 12, y: 0, vx: 10, vz: 0 }
-    setWorldVehicles(() => [car])
-    const noon = clock.now
-    const drive = (elapsed: number) => {
-      car.x = site.x - 60 + car.vx * elapsed
-      car.y = ground(car.x, car.z) + .7
-      camera.position.set(car.x - 6, car.y + 3, car.z)
-      clock.now = noon + elapsed
-      fauna.update(1 + elapsed)
-    }
-    drive(0)
-    check()
-    let start = 0
-    while (!group.userData.escort && start < 12) drive(start += .125)
-    expect(group.userData.escort).toBeDefined()
-    const escort = animals[TUMBLERS + group.userData.escort.by]
-    check(escort)
-    expect(Math.hypot(escort.position.x - car.x, escort.position.z - car.z)).toBeGreaterThanOrEqual(8)
-    const { x, y, z } = escort.position
-    expect(wildlifeClearanceRay(x - 5, y, z, 1, 0, 0, 5)).toBe(false)
-    const last = escort.position.clone()
-    for (let k = 1; k <= ESCORT_SECONDS * 60; k++) {
-      drive(start + k / 60)
-      const p = escort.position
-      if (Math.hypot(p.x - last.x, p.z - last.z) > 1) throw Error('The skimmer jumped around the nose of a car')
-      if (Math.hypot(p.x - car.x, p.z - car.z) < 8) throw Error('The escort cut into the car’s path')
-      last.copy(p)
-    }
-    drive(start + ESCORT_SECONDS + 1)
-    expect(group.userData.escort).toBeUndefined()
-    check()
-  } finally { setWorldVehicles(() => []); fauna.dispose() }
-})
-
 describe.each(SEEDS)('the Ares residents drawn on seed %i', seed => {
-  it('is offered only to Ares, within its budgets, and leaves nothing behind', () => {
+  it('is offered only to Ares, omits dust skimmers (#1745), stays within budgets, and leaves nothing behind', () => {
     const sources = wildlifeSourceCount(), listeners = disturbanceListeners()
     const { data, scene, camera, fauna, roots, clock } = build(seed)
     try {
@@ -585,22 +420,24 @@ describe.each(SEEDS)('the Ares residents drawn on seed %i', seed => {
       expect(ARES_CAST.matches({ settings: { ...data.settings, look: 0 } })).toBe(false)
       expect(fauna.plan, 'a plan').toBeDefined()
       const animals = roots()
-      expect(animals.length).toBe(TUMBLERS + SKIMMERS)
-      for (const kind of ['tumbler', 'skimmer'] as const) {
-        expect(fauna.triangles[kind][0], `${kind} near triangles`).toBeLessThanOrEqual(6000)
-        expect(fauna.triangles[kind][1], `${kind} middle triangles`).toBeLessThanOrEqual(1600)
-        expect(fauna.triangles[kind][2], `${kind} far triangles`).toBeLessThanOrEqual(400)
-        expect(fauna.triangles[kind][2], `${kind} far triangles`).toBeGreaterThan(0)
-      }
+      expect(animals.length).toBe(TUMBLERS)
+      expect(animals.some(a => /skimmer/i.test(a.name))).toBe(false)
+      expect(fauna.triangles.tumbler[0], 'tumbler near triangles').toBeLessThanOrEqual(6000)
+      expect(fauna.triangles.tumbler[1], 'tumbler middle triangles').toBeLessThanOrEqual(1600)
+      expect(fauna.triangles.tumbler[2], 'tumbler far triangles').toBeLessThanOrEqual(400)
+      expect(fauna.triangles.tumbler[2], 'tumbler far triangles').toBeGreaterThan(0)
       camera.position.copy(animals[0].position).add(new THREE.Vector3(0, 1, 2))
       fauna.update(1); clock.now += .1; fauna.update(1.1)
       const visible = (scene.getObjectsByProperty('isSkinnedMesh', true) as THREE.SkinnedMesh[]).filter(mesh => mesh.visible)
       expect(visible.length, 'draws').toBeGreaterThan(0)
-      // Eight animals at two draws each at most.
-      expect(visible.length, 'draws').toBeLessThanOrEqual(16)
+      // Five tumblers at two draws each at most.
+      expect(visible.length, 'draws').toBeLessThanOrEqual(10)
       let seen = 0
-      forEachWildlife((x, y, z) => { if (Number.isFinite(x + y + z)) seen++ })
-      expect(seen, 'registered animals').toBe(TUMBLERS + SKIMMERS)
+      forEachWildlife((x, y, z, _r, _b, kind) => {
+        expect(kind).not.toBe('dust-skimmer')
+        if (Number.isFinite(x + y + z)) seen++
+      })
+      expect(seen, 'registered animals').toBe(TUMBLERS)
       expect(wildlifeSourceCount()).toBe(sources + 1)
     } finally { fauna.dispose() }
     expect(wildlifeSourceCount(), 'wildlife sources after dispose').toBe(sources)
@@ -643,7 +480,7 @@ describe.each(SEEDS)('the Ares residents drawn on seed %i', seed => {
     } finally { fauna.dispose() }
   })
 
-  it('never lets a look or an escort move a tumbler, and keeps an escorting skimmer on its own ground', () => {
+  it('never lets a look move a tumbler', () => {
     const world = build(seed)
     try {
       const plan = world.fauna.plan!, site = plan.site
@@ -660,12 +497,6 @@ describe.each(SEEDS)('the Ares residents drawn on seed %i', seed => {
           tumblerPose(plan, m, world.clock.now - .1, world.ground, state)
           const node = animals[m]
           if (Math.hypot(node.position.x - state.x, node.position.z - state.z) > .6) throw Error(`A passing vehicle moved tumbler ${m} by ${Math.hypot(node.position.x - state.x, node.position.z - state.z).toFixed(2)} m, seed ${seed}`)
-        }
-        for (let j = 0; j < SKIMMERS; j++) {
-          const p = animals[TUMBLERS + j].position
-          if (!Number.isFinite(p.x + p.y + p.z)) throw Error(`Non-finite skimmer ${j}, seed ${seed}`)
-          if (Math.hypot(p.x - site.x, p.z - site.z) > site.radius) throw Error(`Escorting skimmer ${j} left its playground, seed ${seed}`)
-          if (p.y < world.ground(p.x, p.z) - 1e-6) throw Error(`Escorting skimmer ${j} under the sand, seed ${seed}`)
         }
       }
     } finally { setWorldVehicles(() => []); world.fauna.dispose() }
