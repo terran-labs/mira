@@ -2,6 +2,16 @@
 
 One entry per owner decision: date, what was decided, why, and what it changes.
 
+## Wednesday 31 December 2026: single primary local preview (`mira-live`) and live playtest before approval Question Cards
+
+**Decided** by the owner as two standing rules for every future session and worker:
+1. Keep a single primary local preview (`mira-live`, port `32821`) and never fragment previews into separate isolated WIP ports or services (`mira-*-wip`). Merge all features awaiting owner playtest or feedback together into a local detached playtest worktree (`/Users/vtn/dev/Syn3h-wt/mira-live-playtest`), built on Nexus and never pushed to any `release/beta-*` branch so `beta.mira.cc` remains strictly approved-only, and serve them from `mira-live`.
+2. Whenever asking the owner to approve anything interactive or playtestable (playable characters, vehicles, interactive HUD or UI, worlds, or landmarks), merge and verify it live in `mira-live` (`port 32821`) first and include the verified live preview link inside the Question Card rather than asking for approval from screenshots alone.
+
+**Why.** Separate WIP preview services fragment owner attention and create stale links, while screenshot-only approval cards force the owner to judge interactive gameplay, feel, and UI without being able to try them directly in one place.
+
+**What it changes.** Supersedes the temporary isolated WIP preview allowance in the 24 December `#761` entry. Codified in `AGENTS.md`, `ops/PROTOCOL.md` section 6, `.claude/skills/mira-pico-factory/SKILL.md`, and `.claude/skills/mira-pico-factory/release.md`.
+
 ## Monday 28 December 2026 (about 2:02 PM PST): four of the seven new animals may go to production (`#1065`)
 
 **Decided** by the owner on question card `ec6a200a`, "Which of the seven new animals may go to production?": "Black bears, Walruses, Monk seals, Flamingos". The owner accepted the animals lead's recommendation.

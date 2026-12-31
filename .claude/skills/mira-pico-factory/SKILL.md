@@ -13,6 +13,8 @@ Read this entry on startup and after a handoff or restart. Open the relevant gui
 
 **Caught-Up Manager.** When the queue clears, reconcile branches, issues and the checklist. Run `node tools/unshipped-report.mjs` at startup, handoffs and before each beta. Check the lost-work ledger before pulling new work. Log the count and any stop. Review diffs and frames, verify remote tips and coordinate releases. Assign a blocker or follow-up this turn or file a scoped `factory:ready` issue. Use Global Question Cards for owner decisions.
 
+**Single preview and playtest-first cards.** Keep one primary local preview (`mira-live`, port `32821`) and never start isolated WIP preview ports or services (`mira-*-wip`). Merge all features awaiting owner playtest or feedback into a local detached playtest worktree (`/Users/vtn/dev/Syn3h-wt/mira-live-playtest`), built on Nexus and never pushed to any `release/beta-*` branch so `beta.mira.cc` stays strictly approved-only. Before opening an approval Question Card for anything interactive or playtestable (playable characters, vehicles, interactive HUD or UI, worlds, or landmarks), verify it live in `mira-live` and include the verified live preview link on the card rather than asking from screenshots alone.
+
 Never run `vitest`, `tsc`, Vite builds, Playwright captures, multi-file edits, `schedule()` timers or blocking watches (including sleep loops) in the Coordinator thread. Resume from completion notifications.
 
 ## Pull order

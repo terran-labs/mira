@@ -146,11 +146,17 @@ Coordinator to Owner: short, plain update when something is playable, broken, or
 
 - **Never kill processes by name.** `pkill`, `killall`, and pattern-based kills are strictly forbidden. Stop only processes you started using the exact PID you recorded.
 - **Atomic `paseo.json` replacement.** Write a complete temporary sibling file, validate JSON parsing, then rename it over `paseo.json`. Never truncate the live file (the preview broker fails closed and drops HTTPS mappings). On recovery, run one scoped broker start/restart and verify both HTTPS response and rendered content.
-- **Single live preview.** Follow the [managed preview checks](../.claude/skills/mira-pico-factory/release.md#one-managed-live-preview). Keep the shared service through handoffs. Never allocate a preview per worker. Respect owner stops, pinned tests and other projects' services. Share only the verified broker HTTPS link.
+- **Single live preview (`mira-live`, port `32821`).** Follow the [managed preview checks](../.claude/skills/mira-pico-factory/release.md#one-managed-live-preview) and the unified playtest workflow below. Keep the single shared service through handoffs. Never spin up separate isolated WIP preview ports or services (`mira-*-wip`) or allocate a preview per worker. Respect owner stops, pinned tests and other projects' services. Share only the verified broker HTTPS link.
 - **Never print anything that may hold a credential.**
   - Never run `strings`, `cat`, `head`, `tail`, `less`, `xxd`, or `grep` (without `-c` or `-l`) on crash dumps (`*.dmp`, Crashpad folders, core files), process environments (`env`, `ps e`, `/proc/*/environ`), or token files. Match only with `grep -c`/`grep -l` on short prefixes and redact in place without printing.
   - Pass Cloudflare credentials only via `cf <command>` (`tools/cloudflare-token.sh`) from unexported variables. Automated browsers must launch with `browserEnv()` (`tools/lib/safe-env.mjs`, verified by `tools/secret-env.test.mjs`).
   - Treat any credential reaching a transcript, log, dump, or commit as exposed: alert the Coordinator immediately by name (never value) for rotation.
+
+### Unified local playtest preview and approval cards
+
+1. **One primary local preview, never fragmented.** Serve all owner-bound local previews from the single `mira-live` service on port `32821`. Never start parallel `mira-*-wip` services or extra preview ports for individual branches.
+2. **Detached local playtest worktree (`mira-live-playtest`).** When one or more features are awaiting owner playtest or feedback ahead of beta approval, merge them together on top of the latest verified beta inside one local detached playtest worktree at `/Users/vtn/dev/Syn3h-wt/mira-live-playtest`. Build the playtest tree on Nexus (`nexus-queue.py add`) and serve the verified build through `mira-live`. Never push the detached playtest worktree to any `release/beta-*` branch so `beta.mira.cc` stays strictly approved-only.
+3. **Live playtest before approval Question Cards.** Whenever asking the owner to approve anything interactive or playtestable (playable characters, vehicles, interactive HUD or UI, worlds, or landmarks), merge and verify it live in `mira-live` (`port 32821`) first and include the verified live preview link inside the Question Card rather than asking for approval from screenshots alone. Keep matched captures alongside the link for quick inspection.
 
 ## 7. Weekly executive progress update
 
