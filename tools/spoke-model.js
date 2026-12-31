@@ -43,7 +43,7 @@ class Batch {
   }
 }
 
-const end = 2.25*turn
+const end = 2.356*turn
 const radius = 94
 const run = 745/radius
 const rise = 7.3
@@ -54,7 +54,7 @@ function route(a) {
   const station = polar(dir,radius,13+dir*rise)
   const tangent = polar(dir+PI/2,1,0)
   station.addScaledVector(tangent,(a-dir)*radius)
-  station.y -= max(0,a-end)*6.2
+  station.y += max(0,a-end)*5.2
   if (a<0) {
     const t=max(0,station.z-78)
     station.x-=.0028*t*t
@@ -330,7 +330,7 @@ export function createStudy({terrain,game},design,medium) {
   }
   for(let i=0;i<8;i++) {
     const angle=(i+.54)*turn/8+(i===7?.37:0)
-    const top=angle+(i<2?2:1)*turn
+    const top=angle+(i<3?2:1)*turn
     const foot=polar(angle-.26,111,0)
     const low=min(ground(foot.x,foot.z)-3,8), high=route(top).station.y+1
     const f=t=>polar(angle-.26*(1-t)**1.34,105+6*(1-t)**2,low+(high-low)*t)
@@ -595,8 +595,8 @@ export function pose(m,study,shot,seconds=0) {
   const rotation=new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(right,up,ahead.clone().negate()))
   const car=toWorld(station.clone().addScaledVector(up,.86))
   const ground=localGround({...terrain.data.riftTraffic.town,...study.root.position},terrain.sampler)
-  const hill=v(212,ground(212,115)+58,115)
-  const [eye,target,fov,hour] = shot==='hill' ? [hill,v(-10,59,8),65,19.59] :
+  const hill=v(212,ground(212,115)+76,115)
+  const [eye,target,fov,hour] = shot==='hill' ? [hill,v(-14,-22,6),59,19.54] :
     chase ? [station.clone().addScaledVector(ahead,-9.4).addScaledVector(up,4.6),
       station.clone().addScaledVector(ahead,9.2).addScaledVector(up,2.3).addScaledVector(right,-2.9),61,15+40/60] :
     [v(85,20.5,147),v(36,46,0),56,15+40/60]
