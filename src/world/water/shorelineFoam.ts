@@ -7,6 +7,8 @@ import { liquidWaves } from './liquidWaves'
 import { INLAND_BODY, SEA_BODY } from './localSurface'
 import { waterSeaFrozen } from './params'
 import { qualityLevel, resolvedQualityProfile } from '../../core/quality'
+import { alpineIceLine } from '../terrain/alpineIce'
+import type { TerrainData } from '../terrain/generate'
 import { isLandlocked } from '../terrain/settings'
 import { seaWake, WAKE_CELL, WAKE_N } from '../terrain/seaWake'
 import type { WaterBed } from './bed'
@@ -57,8 +59,10 @@ export class ShorelineTile {
   private level = NaN
   private lastBuild = -Infinity
   private breaking = false
-  private readonly bank = new Uint16Array(CELLS)
+  // The scanline crossings are scratch once the distance pass finishes.
+  private readonly bank = new Uint16Array(this.crossings.buffer)
   private bankCount = 0
+  private draining = false
   private live = false
 
   private segment(x: number, z: number, u: number, v: number, solid: boolean) {
@@ -197,7 +201,10 @@ export class ShorelineTile {
       const d = this.distance[k], h = this.depth[k]
       this.source[k] = 0
       if (d <= 0) {
-        if (h <= 0 && h > -1.65 && !this.rock[k]) this.bank[this.bankCount++] = k
+        if (h <= 0 && h > -1.65 && !this.rock[k]) {
+          this.bank[this.bankCount++] = k
+          this.phase[k] = .92 + .08 * Math.sin((x + (k % N) / RATE) * .7 + (z + (k >> 8) / RATE) * .5)
+        }
         continue
       }
       this.normalX[k] = (this.distance[k + 1] - this.distance[k - 1]) * RATE * .5
@@ -306,12 +313,14 @@ export class ShorelineTile {
     out.fill(0)
     // No advection on land. An advancing sheet soaks the bank quickly.
     // After the crest passes, drain with a 1.3 second time constant.
-    for (let i = 0; i < this.bankCount; i++) {
+    const cells = runup > 0 || this.draining ? this.bankCount : 0
+    this.draining = false
+    for (let i = 0; i < cells; i++) {
       const k = this.bank[i]
-      const reach = runup * (.92 + .08 * Math.sin(this.x * .7 + this.z * .5 + (k % N) * .175 + (k >> 8) * .125))
+      const reach = runup * this.phase[k]
       const wash = clamp((reach + this.depth[k]) * 4)
       const wet = Math.max(-old[k] * .987, wash * wash * (3 - 2 * wash))
-      if (wet > .002) out[k] = -wet
+      if (wet > .002) { out[k] = -wet; this.draining = true }
     }
     for (let j = 1; j < N - 1; j++) {
       for (let k = j * N + 1; k < j * N + N - 1; k++) {
@@ -389,7 +398,7 @@ export const shoreWindow = uniform(state).setGroup(renderGroup).onRenderUpdate((
 export function createShoreFoam(level: { readonly value: number } | null) {
   let bed: WaterBed | undefined, coast = false, tile: ShorelineTile | undefined
   let lakes: CanopyWorld['inlandLakes']
-  let oldLevel = NaN
+  let oldLevel = NaN, iceLine = Infinity
   const update = (p: T.Vector3, scene: T.Scene, gpu: boolean) => {
     if (!bed || !level || !sharedMap) return
     const swash = gpu && resolvedQualityProfile() === 'desktop'
@@ -398,7 +407,9 @@ export function createShoreFoam(level: { readonly value: number } | null) {
       if (!swash || !lakes) return
       let best = Infinity
       for (const lake of lakes) {
-        const d = Math.hypot(lake.x - p.x, lake.z - p.z)
+        if (lake.surface >= iceLine) continue
+        const dx = lake.x - p.x, dz = lake.z - p.z
+        const d = Math.hypot(dx - Math.round(dx / bed.size) * bed.size, dz - Math.round(dz / bed.size) * bed.size)
         if (d <= lake.radius + 32 && d < best) { best = d; y = lake.surface }
       }
       if (!Number.isFinite(best)) return
@@ -428,7 +439,8 @@ export function createShoreFoam(level: { readonly value: number } | null) {
   const window = level ? shoreWindow : uniform(new T.Vector4()).setGroup(renderGroup)
   return {
     setBed(value: WaterBed) { bed = value; coast = false; tile = undefined; lakes = undefined },
-    setWorld(world: CanopyWorld) {
+    setWorld(world: CanopyWorld & Partial<Pick<TerrainData, 'layout'>>) {
+      iceLine = world.layout ? alpineIceLine({ settings: world.settings, layout: world.layout }) : Infinity
       coast = hasCoast(world.settings)
       lakes = world.settings.dry ? undefined : world.inlandLakes
       if (level) refresh = update

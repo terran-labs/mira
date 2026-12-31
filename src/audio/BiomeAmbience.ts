@@ -129,6 +129,7 @@ export class BiomeAmbience {
   // Like the reef, this voice has its own immersion filter. Route around the
   // global dive filter so the measured underwater attenuation applies once.
   updateSurf(master: AudioNode, now: number, x: number, z: number, shore: number, depth: number, volume: number, underwater: number) {
+    if (this.disposed) return
     this.spatial = true
     if (shore && volume > 0) this.surf ??= new CoastalSurf(this.context, master)
     this.surf?.update(now, x, z, shore, depth, volume, underwater)
@@ -192,7 +193,7 @@ export class BiomeAmbience {
   ): BiomeAmbienceMix {
     const mix = biomeAmbienceMix(biome, altitude, submerged, wind, enabled, level, this.mixScratch)
     if (this.disposed) return mix
-    if (biome === 'lobby' || !enabled) this.surf?.update(knownNow ?? this.context.currentTime, 0, 0, 0, 0, 0, 0)
+    if (biome === 'lobby' || !enabled) this.surf?.silence()
     // The game uses spatial surf instead of the old global island oscillator.
     if (biome === 'archipelago' && this.spatial) mix.bedGain = mix.shimmerGain = mix.pulseDepth = 0
     const now = knownNow ?? this.context.currentTime

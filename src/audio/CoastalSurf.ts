@@ -68,7 +68,20 @@ export class CoastalSurf {
     }
   }
 
+  silence() {
+    if (!this.plug.connected) return
+    this.plug.unplug()
+    this.dipped = false
+    this.splashUntil = 0
+    for (const { gain } of this.voices) {
+      gain.gain.cancelScheduledValues(0)
+      gain.gain.value = 0
+    }
+  }
+
   update(now: number, x: number, z: number, shore: number, depth: number, level: number, underwater: number) {
+    if (!Number.isFinite(now)) return
+    underwater = unit(underwater)
     const near = unit(Math.abs(shore))
     const wet = surfTransition(depth)
     const active = near > 0 && level > 0 && Number.isFinite(level + x + z)
@@ -81,7 +94,7 @@ export class CoastalSurf {
       this.splashUntil = now + .32
       this.dipped = false
     }
-    const burst = Math.max(0, (this.splashUntil - now) / .32)
+    const burst = unit((this.splashUntil - now) / .32)
     const target = volume * (1 - wet + wet * underwater)
     this.plug.step(target, now)
     if (!this.plug.connected) return

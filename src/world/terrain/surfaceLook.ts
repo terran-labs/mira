@@ -20,6 +20,7 @@
 import * as THREE from 'three/webgpu'
 import { BRDF_GGX, Fn, If, diffuseColor, dot, float, mix, normalView, positionViewDirection, renderGroup, roughness, smoothstep, specularColorBlended, specularF90, uniform, vec3 } from 'three/tsl'
 import { varying, textureLoad, ivec2, abs, max, positionWorld } from 'three/tsl'
+import { resolvedQualityProfile } from '../../core/quality'
 import { shorelineMap, shoreWindow } from '../water/shorelineFoam'
 import { terrainSubsurfaceLook, terrainWetShores } from '../../../shared/previewParams'
 import { addPoolHeadlightDiffuse } from '../../vehicles/effects/poolLight'
@@ -35,7 +36,7 @@ const ease = (lo: number, hi: number, x: number) => { const t = clamp01((x - lo)
  * fragment stage needs neither a sampler nor a texture binding. */
 export function swashWetness() {
   return Fn((_: unknown[], builder: N) => {
-    if (typeof builder?.enableDirective !== 'function' || builder.renderer?.backend?.isWebGPUBackend === false) return float(0)
+    if (resolvedQualityProfile() !== 'desktop' || typeof builder?.enableDirective !== 'function' || builder.renderer?.backend?.isWebGPUBackend === false) return float(0)
     return varying(Fn(() => {
       const wet = float(0).toVar()
       const delta = positionWorld.xz.sub(shoreWindow.xy).toVar()
