@@ -83,7 +83,7 @@ import { aerialDensityNow, aerialHeightNow, fogDir, fogLength, fogLighting, upda
 import { horizonHaze } from './weather/haze'
 import { curveFactor, curveOffset, getWorldLowest, lowestHeight, setWorldLowest } from './curve'
 import { wrapDelta } from '../../shared/wrap'
-import { applyFireCosmicVault, fireCosmicState, fireStormCharge, fireVolcanicDeckMultipliers, GLOW_REFERENCE_EXPOSURE, ringAxis, seedShift, skySeed, volcanicLight, volcanicSky } from './weather/volcanicSky'
+import { applyFireCosmicVault, fireCosmicState, fireStormCharge, fireVaultHorizonShare, fireVolcanicDeckMultipliers, GLOW_REFERENCE_EXPOSURE, ringAxis, seedShift, skySeed, volcanicLight, volcanicSky } from './weather/volcanicSky'
 import { seaLevel } from './seaLevel'
 import { advanceCloudDrift } from './weather/clouds'
 import { WEATHER_PICTURE_READERS, createWeatherMap, weatherMapTargetCells, type WeatherMap } from './weather/weatherMap'
@@ -102,7 +102,7 @@ import { onCaptureClock } from '../core/clock'
 const AURORA_SKYLIGHT = 0.032
 /** Polar aurora [horizonRGB, crestRGB] pairs indexed by `terrain.look`. */
 const AURORA_PALETTES: readonly [readonly [number, number, number], readonly [number, number, number]][] = [
-  [[1.00, 0.58, 0.16], [0.84, 0.20, 0.68]], // 0 volcanic: molten amber-gold hem to luminous magenta-violet ionosphere ribbons (#1695)
+  [[0.96, 0.34, 0.56], [0.76, 0.18, 0.96]], // 0 volcanic: luminous coral-magenta hem to deep violet ionosphere ribbons (#1695)
   [[0.96, 0.72, 0.24], [0.30, 0.48, 0.96]], // 1 desert
   [[0.12, 0.98, 0.56], [0.42, 0.24, 0.96]], // 2 alpine
   [[0.14, 0.96, 0.82], [0.22, 0.50, 0.98]], // 3 archipelago
@@ -523,6 +523,52 @@ const FOG_AIR_SHADE_FROM = -0.1, FOG_AIR_SHADE_TO = 0.25
 const HORIZONTAL_MID = Math.sqrt(1 - 0.35 ** 2)
 const midDirScratch: Vec3 = [0, 0.35, 0]
 const midRgbScratch: RGB = [0, 0, 0]
+const midAtmoScratch: RGB = [0, 0, 0]
+const midAtmoWarmScratch: RGB = [0, 0, 0]
+
+/**
+ * Resolves sky.haze.mid from raw flat/atmo/warm mid-sky radiance (#1695).
+ * When `fireVaultActive` is false, reproduces the exact pre-#1695 cap-before-blend order
+ * bit-for-bit on every non-Fire world (even when any component exceeds FOG_MAX).
+ */
+export function resolveMidHazeRgb(
+  flat: readonly [number, number, number],
+  atmo: readonly [number, number, number],
+  atmoWarm: readonly [number, number, number],
+  leftAir: number,
+  groundWarmMix: number,
+  fireVaultActive: boolean,
+  cosmic: { readonly x: number; readonly y: number; readonly z: number },
+  sunY: number,
+  ventWeight: number,
+  out: RGB,
+): RGB {
+  out[0] = flat[0]; out[1] = flat[1]; out[2] = flat[2]
+  if (fireVaultActive) {
+    if (leftAir > 0) {
+      for (let i = 0; i < 3; i++) {
+        const midAtmo = groundWarmMix > 0 ? atmo[i] + (atmoWarm[i] - atmo[i]) * groundWarmMix : atmo[i]
+        out[i] += (midAtmo - out[i]) * leftAir
+      }
+    }
+    applyFireCosmicVault(out, midDirScratch[1], cosmic, sunY, ventWeight, out)
+    return capRGB(out, FOG_MAX)
+  }
+  capRGB(out, FOG_MAX)
+  if (leftAir > 0) {
+    midAtmoScratch[0] = atmo[0]; midAtmoScratch[1] = atmo[1]; midAtmoScratch[2] = atmo[2]
+    capRGB(midAtmoScratch, FOG_MAX)
+    if (groundWarmMix > 0) {
+      midAtmoWarmScratch[0] = atmoWarm[0]; midAtmoWarmScratch[1] = atmoWarm[1]; midAtmoWarmScratch[2] = atmoWarm[2]
+      capRGB(midAtmoWarmScratch, FOG_MAX)
+    }
+    for (let i = 0; i < 3; i++) {
+      const midAtmo = groundWarmMix > 0 ? midAtmoScratch[i] + (midAtmoWarmScratch[i] - midAtmoScratch[i]) * groundWarmMix : midAtmoScratch[i]
+      out[i] += (midAtmo - out[i]) * leftAir
+    }
+  }
+  return out
+}
 
 const RAD_TO_HOURS = 12 / Math.PI
 const RAD_TO_DEG = 180 / Math.PI
@@ -1550,6 +1596,13 @@ export function createEnvironment(
       volcanicAnchor(vent, sky.volcanicVent.value)
       volcanicAnchor(peak, sky.volcanicSpire.value)
       sky.volcanicVent.value.w = airVis * (1 - smoothstep(0.72, 1.1, camera.y / Math.max(1, P.skyAtmoHeight.value)))
+      // Dim Fire's aerial in-scattering by the exact luminance share FIRE_COSMIC_VAULT takes from the horizon sky
+      // so distant storm spires stay in parity with the storm sky beside them (#1695).
+      if (lookIdx === 0 && aerialLive.on && sky.volcanicCosmic.value.x > 0.001 && sky.volcanicVent.value.w > 0) {
+        const vaultShare = fireVaultHorizonShare(sky.volcanicCosmic.value.y)
+        const vaultAmt = sky.volcanicCosmic.value.x * sky.volcanicVent.value.w
+        aerialLive.sunScale *= 1 + (vaultShare - 1) * vaultAmt
+      }
       const pulse = fireStormCharge(regime, lookIdx, storminess.value, roomNow, worldSeed.value)
       // The level's own row (sky.volcanicSteps): 0 is the flat sky of Minimal and Low. A phone never takes more than 8.
       const steps = Math.min(resolvedQualityProfile() === 'mobile' ? 8 : 12, Math.max(0, Math.round(P.skyVolcanicSteps.value)))
@@ -1784,12 +1837,15 @@ export function createEnvironment(
       dimLook = lookIdx
       dimLight.reference = groundReference(lookIdx)
     }
+    const fireStormSun = lookIdx === 0 && regime > 0 && sky.volcanicCosmic.value.y > 0.001
+      ? 1 - 0.62 * sky.volcanicCosmic.value.y * sky.volcanicVent.value.w
+      : 1
     if (moon <= 0) {
       if (!sunlightValid) {
         sanitizeRGB(sunlightColor(sun, sp, cachedSunlight), 1)
         sunlightValid = true
       }
-      const k = P.sunIntensity.value * ecl.directScale
+      const k = P.sunIntensity.value * ecl.directScale * fireStormSun
       sunColor.setRGB(cachedSunlight[0] * k, cachedSunlight[1] * k, cachedSunlight[2] * k, THREE.LinearSRGBColorSpace)
       light.position.copy(sunDirection).multiplyScalar(500)
     } else if (starlightOn) {
@@ -1842,7 +1898,7 @@ export function createEnvironment(
       tl.camLight[0] = sunColor.r; tl.camLight[1] = sunColor.g; tl.camLight[2] = sunColor.b
       const bearing = Math.sqrt(sun[0] * sun[0] + sun[2] * sun[2])
       if (bearing > 1e-6) { const invB = 1 / bearing; termBx = sun[0] * invB; termBz = sun[2] * invB }
-      const k = P.sunIntensity.value * ecl.directScale, warmth = skyTerminatorWarmth.value - 1
+      const k = P.sunIntensity.value * ecl.directScale * fireStormSun, warmth = skyTerminatorWarmth.value - 1
       if (!sunKeysValid || k !== lastTermK || warmth !== lastTermWarmth || termBx !== lastTermBx || termBz !== lastTermBz) {
         sunKeysValid = true; lastTermK = k; lastTermWarmth = warmth; lastTermBx = termBx; lastTermBz = termBz
         for (let i = 0; i < LIGHT_KEYS; i++) {
@@ -2367,23 +2423,17 @@ export function createEnvironment(
         sanitizeRGB(skyRadiance(midDirScratch, sun, sp, cachedMidFlat), 1e3)
         midFlatValid = true
       }
-      midRgbScratch[0] = cachedMidFlat[0]; midRgbScratch[1] = cachedMidFlat[1]; midRgbScratch[2] = cachedMidFlat[2]
-      const mid = midRgbScratch
-      if (leftAir > 0) {
-        if (!midAtmoValid || midDirScratch[0] !== midAtmoX || midDirScratch[2] !== midAtmoZ) {
-          sanitizeRGB(groundSkyBase(midDirScratch, sun, sp, cachedMidAtmo), 1e3)
-          if (atmo.sunPath > 0) sanitizeRGB(groundSkyWarm(midDirScratch, sun, sp, cachedMidAtmoWarm), 1e3)
-          midAtmoX = midDirScratch[0]; midAtmoZ = midDirScratch[2]; midAtmoValid = true
-        }
-        for (let i = 0; i < 3; i++) {
-          const midAtmo = groundWarmMix > 0 ? cachedMidAtmo[i] + (cachedMidAtmoWarm[i] - cachedMidAtmo[i]) * groundWarmMix : cachedMidAtmo[i]
-          mid[i] += (midAtmo - mid[i]) * leftAir
-        }
+      if (leftAir > 0 && (!midAtmoValid || midDirScratch[0] !== midAtmoX || midDirScratch[2] !== midAtmoZ)) {
+        sanitizeRGB(groundSkyBase(midDirScratch, sun, sp, cachedMidAtmo), 1e3)
+        if (atmo.sunPath > 0) sanitizeRGB(groundSkyWarm(midDirScratch, sun, sp, cachedMidAtmoWarm), 1e3)
+        midAtmoX = midDirScratch[0]; midAtmoZ = midDirScratch[2]; midAtmoValid = true
       }
-      if (fireVaultActive) {
-        applyFireCosmicVault(mid, midDirScratch[1], sky.volcanicCosmic.value, sun[1], sky.volcanicVent.value.w, mid)
-      }
-      capRGB(mid, FOG_MAX)
+      const mid = resolveMidHazeRgb(
+        cachedMidFlat, cachedMidAtmo, cachedMidAtmoWarm,
+        leftAir, groundWarmMix, fireVaultActive,
+        sky.volcanicCosmic.value, sun[1], sky.volcanicVent.value.w,
+        midRgbScratch,
+      )
       if (ecl.fraction > 0) {
         const ss = ecl.skyScale, ez = ecl.zenithDeepen
         const midUp = smoothstep(0.02, 0.55, 0.35)

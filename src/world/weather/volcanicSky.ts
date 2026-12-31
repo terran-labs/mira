@@ -114,13 +114,13 @@ export const FIRE_COSMIC_VAULT = {
   daySunHi: 0.06,
   dayBase: 0.24,
   dayScale: 0.76,
-  hTintClear: [0.84, 0.36, 0.34] as readonly [number, number, number],
+  hTintClear: [0.76, 0.32, 0.42] as readonly [number, number, number],
   hTintStorm: [0.24, 0.095, 0.15] as readonly [number, number, number],
-  zTintClear: [0.22, 0.048, 0.27] as readonly [number, number, number],
+  zTintClear: [0.22, 0.048, 0.28] as readonly [number, number, number],
   zTintStorm: [0.068, 0.036, 0.095] as readonly [number, number, number],
-  midTint: [0.16, 0.028, 0.18] as readonly [number, number, number],
+  midTint: [0, 0, 0] as readonly [number, number, number],
   rimColor: [0.16, 0.042, 0.018] as readonly [number, number, number],
-  rimBase: 0.18,
+  rimBase: 0.14,
   rimDusk: 0.88,
   rimStorm: 0.06,
   rimDecay: -14.0,
@@ -129,6 +129,19 @@ export const FIRE_COSMIC_VAULT = {
   spaceColor: [0.020, 0.005, 0.034] as readonly [number, number, number],
   spaceStormDamp: 0.65,
 } as const
+
+/**
+ * Exact luminance share that FIRE_COSMIC_VAULT keeps at the horizon for a given storm intensity (0..1),
+ * used to dim Fire's aerialPerspective in-scattering by the same factor the vault takes from the sky (#1695).
+ */
+export function fireVaultHorizonShare(stormAmt: number): number {
+  const s = clamp01(stormAmt)
+  const V = FIRE_COSMIC_VAULT
+  const r = V.hTintClear[0] + (V.hTintStorm[0] - V.hTintClear[0]) * s
+  const g = V.hTintClear[1] + (V.hTintStorm[1] - V.hTintClear[1]) * s
+  const b = V.hTintClear[2] + (V.hTintStorm[2] - V.hTintClear[2]) * s
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
 
 /**
  * Pure CPU counterpart of AlienSkyMesh.ts's Fire cosmic vault tint (#1695).

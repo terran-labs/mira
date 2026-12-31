@@ -2010,7 +2010,12 @@ export class AlienSkyMesh extends Mesh {
             const radiance = galacticSkyNode({ skyDir, pixelAngle: sqrt(pixelSq).div(STAR_CELLS), gain,
               starSize: this.starSize, radius: this.starCellRadius, twinkle: this.starTwinkle,
               clarity: this.spaceClarity, orbitalStars: this.orbitalStars, milkyWay: this.milkyWay,
-              boost: this.orbitalStarBoost, exposure: this.starExposure, milkyWayLookMode, leanMobile: leanMilkyWay })
+              boost: this.orbitalStarBoost, exposure: this.starExposure, milkyWayLookMode, leanMobile: leanMilkyWay }).toVar()
+            if (volcanic) {
+              // Tint daytime Fire galactic nebula toward magenta and blue so it reads as cosmic vapor, never grey-brown (#1695).
+              const cNebula = (this.volcanicCosmic as N).w.mul(smoothstep(-0.05, 0.25, sunDir.y))
+              radiance.mulAssign(mix(vec3(1), vec3(1.18, 0.72, 1.48), cNebula))
+            }
             texColor.addAssign(radiance.mul(Fex))
           })
         })

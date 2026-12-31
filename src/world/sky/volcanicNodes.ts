@@ -261,23 +261,26 @@ function strata(rgb: N, d: N, vent: N, storm: N, noise: Noise, L: Light, lights:
   const cosmicX = lights.cosmic ? lights.cosmic.x : float(0)
   const stormAmt = lights.cosmic ? lights.cosmic.y : float(0)
   const duskAmt = lights.cosmic ? lights.cosmic.z : float(0)
-  const topReach = mix(float(0.64), float(0.46), cosmicX.mul(float(1).sub(stormAmt)))
-  const sheet = smoothstep(0.15, 0.95, grain).mul(float(1).sub(smoothstep(float(0.10), topReach, layer))).mul(smoothstep(-0.2, 0.05, layer))
-  // Thin ash seen from below: on Fire, deep obsidian-plum ash tops with fiery molten-gold/vermilion rim
-  // backlighting and gentle low magma underglow (no hard orange stripe at midday, #1695).
+  const topReach = mix(float(0.64), float(0.42), cosmicX.mul(float(1).sub(stormAmt)))
+  const sheet = smoothstep(0.15, 0.95, grain).mul(float(1).sub(smoothstep(float(0.04), topReach, layer))).mul(smoothstep(-0.2, 0.05, layer))
+  // Thin ash seen from below: on Fire, subtle cool plum wisps in clear midday (no horizontal red band)
+  // shifting to warm ember rim backlighting at dusk and during active volcanic storms (#1695).
   const raking = fade(0.1, 0.5, L.dir.y).mul(smoothstep(-0.12, 0.02, L.dir.y)).mul(max(dot(d, L.dir), 0).mul(0.6).add(0.4))
   const ashAlbedo = mix(vec3(0.36, 0.31, 0.3), mix(vec3(0.18, 0.13, 0.25), vec3(0.08, 0.075, 0.13), stormAmt), cosmicX)
-  const rimTint = mix(vec3(0.62, 0.52, 0.44), vec3(1.05, 0.46, 0.22), cosmicX)
+  const duskOnly = smoothstep(0.35, 0.85, duskAmt)
+  const fireRim = mix(vec3(0.34, 0.20, 0.42), vec3(0.95, 0.42, 0.22), max(duskOnly, stormAmt))
+  const rimTint = mix(vec3(0.62, 0.52, 0.44), fireRim, cosmicX)
   const dayMask = smoothstep(-0.28, 0.08, L.dir.y).mul(0.8).add(0.2)
   const underbelly = fade(-0.02, 0.11, layer).mul(smoothstep(-0.10, 0.02, layer)).mul(cosmicX).mul(dayMask)
-    .mul(float(0.05).add(duskAmt.mul(0.34)).add(stormAmt.mul(0.55)))
+    .mul(duskOnly.mul(0.38).add(stormAmt.mul(0.55)))
   const magmaGlow = vec3(0.82, 0.20, 0.05).mul(underbelly).mul(L.glow)
   const ash = lit(L, ashAlbedo, float(0.22), float(0.45))
     .add(L.key.mul(rimTint).mul(near.mul(1.5).add(raking.mul(1.25))))
     .add(magmaGlow)
-  // In active volcanic storms on Fire, thicken the ash ceiling so stars do not shine through storm cloud.
+  // In clear midday on Fire keep ash wisps subtle (no horizontal band); thicken storm ash ceiling to hide stars.
   const stormCeiling = smoothstep(0.08, 0.42, d.y).mul(stormAmt).mul(cosmicX).mul(0.72)
-  const sheetAlpha = max(sheet.mul(mix(float(0.42), float(0.88), stormAmt)).mul(L.density), stormCeiling).min(0.95)
+  const sheetBaseAlpha = mix(float(0.42), mix(float(0.12), float(0.88), stormAmt), cosmicX)
+  const sheetAlpha = max(sheet.mul(sheetBaseAlpha).mul(L.density), stormCeiling).min(0.95)
   rgb.assign(mix(rgb, ash, sheetAlpha))
   // During active volcanic storms on Fire, raise a towering billowing anvil plume and dry lightning over the vent (#1695).
   If(storm.x.greaterThan(0.001).or(stormAmt.greaterThan(0.22)), () => {

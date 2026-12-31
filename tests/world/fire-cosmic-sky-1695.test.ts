@@ -18,7 +18,7 @@ import { params, volcanicSkyRegime } from '../../shared/params'
 import type { Game } from '../../src/core/Game'
 import { presetFor, qualityLevel, qualityProfile } from '../../src/core/quality'
 import type { Terrain } from '../../src/world/Terrain'
-import { createEnvironment } from '../../src/world/Environment'
+import { createEnvironment, resolveMidHazeRgb } from '../../src/world/Environment'
 import { applyPlanet, planetById } from '../../src/world/planets'
 import { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
 import * as orbit from '../../src/world/sky/ephemeris'
@@ -33,6 +33,7 @@ import {
   FIRE_COSMIC_VAULT,
   fireCosmicState,
   fireStormCharge,
+  fireVaultHorizonShare,
   fireVolcanicDeckMultipliers,
   volcanicSky,
 } from '../../src/world/weather/volcanicSky'
@@ -131,9 +132,23 @@ describe('Fire cosmic violet volcanic sky & ambiance (#1695)', () => {
     expect(storm[1]).toBeGreaterThan(0.9)
     expect(storm[3]).toBe(0)
 
-    // Shared vault constants keep red balanced with blue at zenith (true cosmic violet, never navy).
+    // Shared vault constants keep red balanced with blue at zenith (true cosmic violet, never navy)
+    // and transition monotonically from horizon to zenith with zero mid-sky red ridge.
     expect(FIRE_COSMIC_VAULT.zTintClear[0]).toBeGreaterThan(FIRE_COSMIC_VAULT.zTintClear[1] * 3)
     expect(FIRE_COSMIC_VAULT.zTintClear[0] / FIRE_COSMIC_VAULT.zTintClear[2]).toBeGreaterThan(0.65)
+    expect(FIRE_COSMIC_VAULT.midTint).toEqual([0, 0, 0])
+    expect(fireVaultHorizonShare(0)).toBeGreaterThan(fireVaultHorizonShare(0.5))
+    expect(fireVaultHorizonShare(0.5)).toBeGreaterThan(fireVaultHorizonShare(1))
+    const sampleDirYs = [0.02, 0.12, 0.24, 0.36, 0.55, 0.80]
+    let prevR = Infinity, prevG = Infinity, prevB = Infinity
+    for (const dy of sampleDirYs) {
+      const vOut: [number, number, number] = [0, 0, 0]
+      applyFireCosmicVault([1, 1, 1], dy, { x: 1, y: 0, z: 0.32 }, 0.84, 1, vOut)
+      expect(vOut[0], `monotonic R at dirY=${dy}`).toBeLessThanOrEqual(prevR + 1e-6)
+      expect(vOut[1], `monotonic G at dirY=${dy}`).toBeLessThanOrEqual(prevG + 1e-6)
+      expect(vOut[2], `monotonic B at dirY=${dy}`).toBeLessThanOrEqual(prevB + 1e-6)
+      prevR = vOut[0]; prevG = vOut[1]; prevB = vOut[2]
+    }
 
     // Regime 4 dry lightning stays quiet when calm and discharges during active Fire storms.
     let quietPeak = 0
@@ -244,21 +259,55 @@ describe('Fire cosmic violet volcanic sky & ambiance (#1695)', () => {
       expect(sky.volcanicFill.value.w).toBeGreaterThan(calmDensity * 1.25)
       expect(sky.volcanicKey.value.w).toBeGreaterThan(calmGlow * 1.25)
 
-      // Night ionosphere aurora (sunY = -0.65): amber-gold hem to magenta-violet curtains active.
+      // Night ionosphere aurora (sunY = -0.65): luminous coral-magenta hem to deep violet curtains active.
       sunY = -0.65
       params.set(storminess.def.id, 0.25)
       for (let i = 0; i < 4; i++) env.update!(1 / 60, 20 + i / 60)
       expect(sky.auroraColorA.value.x).toBeGreaterThan(0.85)
-      expect(sky.auroraColorA.value.y).toBeGreaterThan(0.4)
-      expect(sky.auroraColorA.value.z).toBeLessThan(0.3)
-      expect(sky.auroraColorB.value.x).toBeGreaterThan(0.6)
-      expect(sky.auroraColorB.value.z).toBeGreaterThan(0.5)
-      expect(sky.auroraColorB.value.y).toBeLessThan(0.35)
+      expect(sky.auroraColorA.value.z).toBeGreaterThan(0.45)
+      expect(sky.auroraColorA.value.y).toBeLessThan(0.45)
+      expect(sky.auroraColorB.value.x).toBeGreaterThan(0.65)
+      expect(sky.auroraColorB.value.z).toBeGreaterThan(0.85)
+      expect(sky.auroraColorB.value.y).toBeLessThan(0.30)
       expect(sky.aurora.gate.value).toBeGreaterThan(0.1)
     } finally {
       env.dispose?.()
     }
   }, 60_000)
+
+  it('keeps non-Fire sky.haze.mid bit-identical to pre-#1695 cap-before-blend order when components exceed FOG_MAX', () => {
+    const flat: [number, number, number] = [16, 4, 2] // exceeds FOG_MAX (8) -> capped to [8, 2, 1]
+    const atmo: [number, number, number] = [2, 12, 4] // exceeds FOG_MAX (8) -> capped to [4/3, 8, 8/3]
+    const atmoWarm: [number, number, number] = [10, 6, 2] // exceeds FOG_MAX (8) -> capped to [8, 4.8, 1.6]
+    const leftAir = 0.4
+    const groundWarmMix = 0.35
+    const out: [number, number, number] = [0, 0, 0]
+    resolveMidHazeRgb(flat, atmo, atmoWarm, leftAir, groundWarmMix, false, { x: 0, y: 0, z: 0 }, 0.6, 0, out)
+
+    // Exact pre-#1695 cap-each-before-blend reference:
+    const cap = (c: readonly [number, number, number]): [number, number, number] => {
+      const m = Math.max(c[0], c[1], c[2])
+      return m > 8 ? [c[0] * (8 / m), c[1] * (8 / m), c[2] * (8 / m)] : [c[0], c[1], c[2]]
+    }
+    const cFlat = cap(flat)
+    const cAtmo = cap(atmo)
+    const cWarm = cap(atmoWarm)
+    const expected: [number, number, number] = [0, 0, 0]
+    for (let i = 0; i < 3; i++) {
+      const midAtmo = cAtmo[i] + (cWarm[i] - cAtmo[i]) * groundWarmMix
+      expected[i] = cFlat[i] + (midAtmo - cFlat[i]) * leftAir
+    }
+    // Bit-identical IEEE-754 floats (and strictly different from blend-then-cap).
+    expect(out[0]).toBe(expected[0])
+    expect(out[1]).toBe(expected[1])
+    expect(out[2]).toBe(expected[2])
+    const wrongBlendThenCap = cap([
+      flat[0] + (atmo[0] + (atmoWarm[0] - atmo[0]) * groundWarmMix - flat[0]) * leftAir,
+      flat[1] + (atmo[1] + (atmoWarm[1] - atmo[1]) * groundWarmMix - flat[1]) * leftAir,
+      flat[2] + (atmo[2] + (atmoWarm[2] - atmo[2]) * groundWarmMix - flat[2]) * leftAir,
+    ])
+    expect(Math.abs(out[0] - wrongBlendThenCap[0])).toBeGreaterThan(0.5)
+  })
 
   it('compiles cleanly in WGSL f16/f32 and GLSL with zero extra textures or samplers on Fire regimes 3 and 4', () => {
     params.set(qualityProfile.def.id, 0)
