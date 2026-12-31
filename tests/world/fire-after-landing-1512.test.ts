@@ -77,9 +77,14 @@ describe('LateJob.queued sequential scheduling (#1512)', () => {
   it('runs queued jobs strictly one after another, pauses when gated off, and advances past urgent .now()/.drop()', async () => {
     const order: string[] = []
     let open = false
+    // One step consumes the slice. Close the gate in that step, before a poll can miss the entire job.
+    let elapsed = 0
+    vi.spyOn(performance, 'now').mockImplementation(() => elapsed)
     const make = (name: string, steps: number) => new LateJob((function* (): Generator<SliceStep, void> {
       for (let i = 0; i < steps; i++) {
         order.push(`${name}:${i}`)
+        elapsed++
+        if (name === 'a' && i === 1) open = false
         yield
       }
     })())
@@ -94,9 +99,9 @@ describe('LateJob.queued sequential scheduling (#1512)', () => {
 
     open = true
     void a.queued(0.001, gate)
-    await expect.poll(() => order.length, { timeout: 2000 }).toBeGreaterThanOrEqual(2)
-    // Pause mid-stream (simulating fly-in controls handover).
-    open = false
+    await expect.poll(() => order.length, { timeout: 2000 }).toBe(2)
+    expect(order).toEqual(['a:0', 'a:1'])
+    expect(a.done).toBe(false)
     await waitTicks(4)
     const pausedCount = order.length
     await waitTicks(4)
