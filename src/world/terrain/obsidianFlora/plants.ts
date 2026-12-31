@@ -518,7 +518,7 @@ function seedHeads(s: Shape, tier: Tier, random: () => number) {
       const p = out.clone().multiplyScalar(0.05 + long * v)
         .addScaledVector(UP, -0.05 + arch * sin(PI * 0.78 * v) - 0.04 * v * v)
         .addScaledVector(side, e * w)
-      const tint = (aged ? mixInk(c.deepForest, c.rustFrond, 0.25 + 0.65 * v) : mixInk(c.deepForest, c.brightEmerald, 0.12 + 0.76 * v))
+      const tint = (aged ? mixInk(c.deepForest, c.sheathJade, 0.25 + 0.65 * v) : mixInk(c.deepForest, c.brightEmerald, 0.12 + 0.76 * v))
         .multiplyScalar(tone * (0.55 + 0.45 * smooth(0, 0.24, p.y)))
         .lerp(s.ground, (1 - v) * 0.55)
       return { p, tint, sway: 0.04 * v, soft: 0.2 * v }

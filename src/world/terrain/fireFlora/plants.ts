@@ -198,7 +198,7 @@ export function grow(kind: Species, lod: Level, seed: number, measure?: HardPart
         const f = i / 5,
           origin = trunk(0.54 + 0.44 * f),
           arms = 8
-        const crownSpan = 2.05 + 1.38 * sin(PI * (0.18 + 0.72 * f))
+        const crownSpan = 1.88 + 1.24 * sin(PI * (0.18 + 0.72 * f))
         for (let j = 0; j < arms; j++) {
           const a = (j * turn) / arms + i * golden + 0.22 * rand()
           const span = crownSpan * (0.86 + 0.24 * rand())
