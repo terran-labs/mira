@@ -2,7 +2,8 @@
 import { flashSwitches } from '../../core/flashSwitches'
 import { Fn, If, cameraPosition, color, float, max, mix, select, sin, smoothstep, time, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import * as THREE from 'three/webgpu'
-import { FISSURE_PHANTOM, FISSURE_WIDTH, type FireFissures } from './fireFissures'
+import { fireNoise } from '../../vehicles/effects/sprites'
+import { FISSURE_N, FISSURE_PHANTOM, FISSURE_WIDTH, type FireFissures } from './fireFissures'
 import { bankFissureSample, setBankFissureData } from './lavaBanks'
 import { GLASS_FLASH, GLASS_OPEN, RIFT, soilClassifier } from './regionalGeology'
 
@@ -79,9 +80,6 @@ const COLD_DARK = 0.43
 const FISSURES_OFF = flashSwitches.fissures0
 
 const uLoaded = uniform(0), uInvSize = uniform(1 / 1024), uHalf = uniform(512), uCell = uniform(4)
-// On a ridge the dark wall between the hot floor and the glass can be
-// several metres high. Reuse the ground's spill over this longer slope.
-const spillProfile = uniform(new THREE.Vector3(2, .3, .06))
 let loaded: FireFissures | null = null
 let owner: unknown = null
 
@@ -95,9 +93,7 @@ export function setFireFissures(fissures: FireFissures | null | undefined, by: u
   if (f === loaded) return
   loaded = f
   setBankFissureData(f ? f.field : null)
-  uLoaded.value = f ? 1 : 0
-  if (f?.ridgeFloors) spillProfile.value.set(6, 5, .23)
-  else spillProfile.value.set(2, .3, .06)
+  uLoaded.value = f?.ridgeFloors ? 2 : f ? 1 : 0
   if (f) { uInvSize.value = 1 / f.size; uHalf.value = f.size / 2; uCell.value = f.cell }
 }
 
@@ -150,8 +146,51 @@ export function volcanicRifts(
     // It fades over the last third of that distance, so no line switches off.
     if (!FISSURES_OFF) If(rock.greaterThan(0.001).and(uLoaded.greaterThan(0.5)).and(pixel.lessThan(FISSURE_WIDTH.crack[1] * 2)), () => {
       const uv = vec2(p.x.add(uHalf), p.z.add(uHalf)).mul(uInvSize).toVar()
-      const a = bankFissureSample(uv, 0).toVar(), b = bankFissureSample(uv, 1).toVar()
-      If(max(a.z.abs(), b.z.abs()).greaterThan(0.004), () => {
+      const a = bankFissureSample(uv, 0).toVar()
+      const ridge = uLoaded.greaterThan(1.5)
+      // On pressure ridges this is a row in the same texture array.
+      // Read the narrow seam at its own scale, even on the phone.
+      const station = vec2(a.y, a.w).add(.5).div(FISSURE_N)
+      const b = bankFissureSample(select(ridge, station, uv), 1).toVar()
+      If(ridge, () => {
+        If(a.z.greaterThan(.53).and(a.w.sub(a.w.round()).abs().lessThan(.001)), () => {
+          const heat = b.z.mul(smoothstep(.53, .76, a.z)).toVar()
+          const halfWidth = fissureWidth(heat).min(1).toVar()
+          const across = a.x.sub(b.x).add(grit.mul(.28)).abs().toVar()
+          const aa = pixel.mul(.6).max(.015)
+          const opening = smoothstep(halfWidth.sub(aa), halfWidth.add(aa), across).oneMinus().toVar()
+          const core = across.div(halfWidth).oneMinus().clamp().toVar()
+          const day = daylight().toVar()
+          // As on the river, two turned fields of value noise part the
+          // crust along a main vein and short branches. Here it barely drifts.
+          const molten = core.mul(heat).toVar()
+          const skin = float(1).toVar()
+          If(pixel.lessThan(.18).and(opening.greaterThan(.001)), () => {
+            const w = p.xz.mul(1.18).add(vec2(mid.mul(2.8), grit.mul(.56).add(sin(time.mul(.09)).mul(.065)))).toVar()
+            const n = fireNoise(w).toVar()
+            const twig = fireNoise(vec2(w.x.mul(.8).sub(w.y.mul(.6)), w.x.mul(.6).add(w.y.mul(.8))).mul(2.3).add(vec2(17.3, 5.1)))
+            const gap = n.sub(.5).abs().toVar()
+            const width = pixel.mul(.5).add(.026)
+            const trunk = smoothstep(width.mul(.2), width, gap).oneMinus()
+            const branch = smoothstep(0, width.mul(.86), twig.sub(.5).abs()).oneMinus().mul(smoothstep(.04, .29, gap).oneMinus())
+            const pool = smoothstep(.63, .76, n.add(core.mul(.14)))
+            const exposed = max(pool, max(trunk, branch.mul(.85)))
+            skin.assign(mix(exposed.mul(.97).add(.03), float(1), smoothstep(.04, .18, pixel)))
+          })
+          const melt = mix(tint(RIFT.ember), tint(RIFT.core), smoothstep(.14, .86, molten.mul(skin)))
+          const hot = opening.mul(smoothstep(.08, .32, heat)).mul(halfWidth.mul(2).div(aa).min(1))
+            .mul(smoothstep(-.035, .24, molten)).mul(skin)
+          // The bank sees the melt below it. Cool horizontal plates and
+          // the top half of the cut receive no light from the floor.
+          const above = p.y.sub(b.y).toVar()
+          const wall = max(above, a.x.abs().mul(.49)).mul(b.w).oneMinus().clamp()
+            .mul(smoothstep(-.45, 0, above)).mul(normal.xz.length()).toVar()
+          const light = tint(RIFT.molten).mul(wall).mul(heat).mul(.96).mul(opening.oneMinus())
+          const fade = smoothstep(1, 2.5, pixel).oneMinus().mul(rock)
+          out.xyz.assign(melt.mul(hot).mul(heat.mul(1.2).add(.18)).add(light).mul(fade).mul(day.mul(-.7).add(1)))
+          out.w.mulAssign(float(1).sub(opening.mul(fade).mul(.8)))
+        })
+      }).ElseIf(max(a.z.abs(), b.z.abs()).greaterThan(0.004), () => {
         const f: Signal = select(b.xy.length().sub(fissureWidth(b.z)).lessThan(a.xy.length().sub(fissureWidth(a.z))), b, a).toVar()
         const heat = f.z.abs().min(1).toVar(), lava = float(1).sub(smoothstep(-0.02, 0.02, f.z)).toVar()
         const reach = max(f.xy.length(), 0.001).toVar(), toLine = f.xy.div(reach).toVar()
@@ -279,9 +318,9 @@ export function volcanicRifts(
         // inside the field's reach. None by day.
         // By the true distance over the ground, never the wall's own measure across: that one stays small all the
         // way up and down a wall and lit it as a band.
-        const out1 = reach.mul(climb.mul(climb).add(1).sqrt()).add(refuse).sub(halfWidth).max(0).div(halfWidth.mul(spillProfile.x).add(spillProfile.y)).oneMinus().max(0)
+        const out1 = reach.mul(climb.mul(climb).add(1).sqrt()).add(refuse).sub(halfWidth).max(0).div(halfWidth.mul(2).add(0.3)).oneMinus().max(0)
         const spill: Signal = out1.mul(out1).mul(smoothstep(0.25, 1, halfWidth)).mul(open.oneMinus())
-          .mul(day.oneMinus()).mul(spillProfile.z)
+          .mul(day.oneMinus()).mul(0.06)
         const breath = plated ? sin(time.mul(0.5).add(up.mul(0.05))).mul(0.07).add(0.93) : float(1)
         // By day the melt still reads as hot from 30 m, amber, at six tenths of the night's light.
         out.xyz.assign(fire.mul(open).mul(mix(float(1), plated ? float(0.6) : mix(float(LEAN.open.dayGlow), float(LEAN.dayGlow), shut), day)).mul(smoothstep(NARROW_DARK[0], NARROW_DARK[1], halfWidth)).add(tint(RIFT.molten).mul(spill)).mul(thin).mul(heat.mul(0.6).add(0.55)).mul(breath))
