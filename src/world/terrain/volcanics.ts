@@ -847,10 +847,7 @@ export class Volcanics implements System {
     if (mist) yield mist
     if (this.warmInlandMesh) yield this.warmInlandMesh
     // Cadence and strength can change in play. Prepare every caldera that can erupt.
-    const { settings, lava } = this.sampler.data
-    if (this.flowsAreLava && !settings.dry && lava.lake) {
-      yield* this.geyser.precompileMeshes()
-    }
+    yield* this.geyserMeshes()
     // The banks' stones, embers and fumes are hidden until the camera is near: warm them now.
     if (this.pendingInland && this.banksWanted && this.stonesFor !== this.sampler.data) {
       this.ensureBankDressWarm()
@@ -865,8 +862,14 @@ export class Volcanics implements System {
     for (const mesh of [this.leadClip?.group.children[0], this.leadShelf[0]?.mesh, this.leadWalls[0]?.mesh]) if (mesh) yield mesh as THREE.Mesh
   }
 
-  /** A lead's water is the largest shader on a frozen world, and at the landing it is mostly out of sight (#1019). */
+  private *geyserMeshes(): Iterable<THREE.Mesh> {
+    const { settings, lava } = this.sampler.data
+    if (this.flowsAreLava && !settings.dry && lava.lake) yield* this.geyser.precompileMeshes()
+  }
+
+  /** Request the lead water on ice and the flame and smoke sprites on Fire even out of sight. */
   *precompileLongestMeshes(): Iterable<THREE.Mesh> {
+    if (this.sampler.data.settings.look === 0) yield* this.geyserMeshes()
     const water = this.leadClip?.group.children[0]
     if (water) yield water as THREE.Mesh
   }
@@ -1245,6 +1248,11 @@ export class Volcanics implements System {
     // Where the lava is, round the arrival: all of it in the first frame of play stood still for 0.4 s on a phone (#1343).
     const at = this.camera?.position
     if (at && this.banksWanted) await new LateJob(this.banks.fillSteps(at.x, at.z)).covered(yieldFrame, 'Mapping lava banks')
+    // The lobby skips renderUpdate. Fit the banks and liquid effects to the dive camera
+    // while shaders compile, without advancing simulation or the particle clocks.
+    if (at && this.laid && this.sampler.data.settings.look === 0 && !this.pendingInland && !this.replacement) {
+      this.syncLiquidDraw(0)
+    }
   }
 
   /** Entry and crossing pause before each piece of the same job used for quality changes. */
@@ -2254,6 +2262,10 @@ export class Volcanics implements System {
     if ((!this.laid && !this.replacement) || this.skipVisual?.()) return
     if (this.pendingInland && !this.leavesInland()) this.flushPendingInland()
     if (this.replacement) this.advanceReplacement()
+    this.syncLiquidDraw(dt)
+  }
+
+  private syncLiquidDraw(dt: number): void {
     const level = seaLevel()
     if (!this.cameraLed) this.place()
     // The sea kind is a live slider: swap the look the moment it changes.

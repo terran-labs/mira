@@ -1237,8 +1237,10 @@ synchronous fallback terrain wait for cover. The page takes the sites with the s
 heights. An edit, a world arch or a missing plan leaves placement to the page.
 Glass still becomes solid under cover, with the same short task yields as the animals.
 Fire fetches its tree module during the flight. The first covered world draw requests the
-trees, their distant pictures and merged groundcover even over bare ground. The later
-discovery pass still picks up slow imports and unmerged plant layers.
+trees, their distant pictures and merged groundcover even over bare ground. Fire also requests
+the arrival volume and beam, the active waterline lens and any geyser sprites before staging
+the fleet. Once the banks are mapped, the liquid effects take the dive camera's position at
+zero elapsed time under cover. Later discovery still picks up slow imports and unmerged plants.
 A fresh automatic Rift entry also uses the terrain worker, which picks a canyon and room for the
 other drivers while generating the ground (#1097). Saved positions and invites keep their destinations.
 Both the worker and its fallback plan Rift's landing and roads at the recipe's sea level.
