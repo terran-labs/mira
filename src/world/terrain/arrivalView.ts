@@ -460,6 +460,10 @@ export function readArrivalView(sampler: HeightSampler, x: number, z: number, de
     }
   }
 
+  if (chosen < 0 && base && data.fireRegions) {
+    tier = 3
+    chosen = pick(b => !b.closed && !b.waterNear && b.drives)
+  }
   if (chosen < 0) { tier = 2; chosen = pick(b => b.coneOpen && !b.waterNear) }
   if (chosen < 0) chosen = pick(b => b.coneOpen)
   if (chosen < 0) { tier = 3; chosen = pick(b => !b.closed) }
@@ -533,10 +537,10 @@ export function opensOnCountry(
 // intact and face a way out with room to turn either side of the buggy.
 function clearFireExit(s: HeightSampler, x: number, z: number, dx: number, dz: number) {
   const up = { x: 0, y: 1, z: 0 }
-  const minY = 1 / Math.sqrt(1 + FIRE_MAX_GRADE * FIRE_MAX_GRADE)
+  const minY = 1 / Math.sqrt(1 + FIRE_MAX_GRADE * FIRE_MAX_GRADE) - 1e-6
   for (let d = FIRE_TURN_RADIUS; d <= FIRE_RUNOUT; d += 2) {
-    const width = d * .33
-    for (let side = -width; side <= width; side += 2) {
+    const width = d * .36
+    for (let side = -width; side <= width; side += 1) {
       if (s.normalAt(x + d * dx - side * dz, z + d * dz + side * dx, up).y < minY) return false
     }
   }

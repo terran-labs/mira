@@ -294,11 +294,11 @@ export function createSpaceBasesPass(expand?: ExpandSpaceBase): TerrainPass {
       const { x, y, z, yaw, plan, grade, spots, joined, terrace, instead } = site
       const landing = grade.landing
       if (!landing || !spots) return
-      if (data.fireRegions && joined && !terrace) rememberFireRamp(data, grade)
+      const floor = data.fireRegions && joined && !terrace ? rememberFireRamp(data, grade) : landing.y
       const dx = landing.x - x, dz = landing.z - z
       const c = Math.cos(yaw), s = Math.sin(yaw)
       const arrivalDisc = {
-        x: dx * c - dz * s, y: landing.y - y, z: dx * s + dz * c, radius: PAD_DECK_RADIUS,
+        x: dx * c - dz * s, y: floor - y, z: dx * s + dz * c, radius: PAD_DECK_RADIUS,
       }
       data.spaceBases.push({
         x, y, z, yaw, plan: { ...plan, arrivalDisc }, archetype: plan.archetype, look, seed,
