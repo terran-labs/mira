@@ -278,8 +278,9 @@ export function fitFeaturedSite(
   const shelvesHere = () => shelved ??= worldShelves(sampler, clear, line)
   const reachHere = () => reached ??= groundFromPad(data, sea)
   const levelDistrict = regularCore && layDistrict(regularCore, design)
+  const finish = new WeakMap<SpaceBasePlan, () => SpaceBasePlan>()
   const expand = (base: SpaceBasePlan, groundY: (x: number, z: number) => number) =>
-    fitSpaceBaseDistrict(base, design, groundY, base === regularCore && levelDistrict || undefined)
+    fitSpaceBaseDistrict(base, design, groundY, base === regularCore && levelDistrict || undefined, finish)
   // Asked of the ground as the base would leave it: its own banks can close the only way to its landing.
   const joins = ({ grade, at = grade.landing }: { grade: SiteGrade; at?: { x: number; z: number } }): boolean => {
     const graded = { ...data, heights: data.heights.slice() }
@@ -294,7 +295,7 @@ export function fitFeaturedSite(
     const { cx: x, cz: z, y } = placed.grade
     applySiteGrade(data, placed.grade)
     const plan: SpaceBasePlan = {
-      ...placed.plan,
+      ...(finish.get(placed.plan)?.() ?? placed.plan),
       avenueTerrainGrid: { baseX: x + data.size / 2, baseZ: z + data.size / 2, yaw, cell: data.cell },
     }
     return { data, sampler, core, plan, x, y, z, yaw, grade: placed.grade, spots: placed.spots, joined, instead, terrace: undefined as { x: number; z: number; r: number } | undefined }
