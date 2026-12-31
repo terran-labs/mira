@@ -27,8 +27,8 @@ export function flake(c: Chip, ground: Ground): Shard {
   const { x, z, seed, dirX, dirZ, length } = c
   const next = rng(seed)
   const foot = ground(x, z)
-  const width = length * (.31 + .54 * next())
-  const height = width * (.42 + .53 * next())
+  const width = length * (.39 + .51 * next())
+  const height = width * (.51 + .54 * next())
   const taper = .27 + next() * .65, shift = (.5 - next()) * (1 - taper)
   const tilt = (next() - .5) * .66
   const dx = (ground(x + .5, z) - ground(x - .5, z)) * .75
@@ -40,7 +40,7 @@ export function flake(c: Chip, ground: Ground): Shard {
     const along = length * (top ? v * taper + shift : v)
     const across = width * u * (top ? taper : 1)
     const a = dirX * along + dirZ * across, b = dirZ * along - dirX * across
-    const y = foot + incline * (dx * a + dz * b) + tilt * across + height * (top ? .78 : -.6)
+    const y = foot + incline * (dx * a + dz * b) + tilt * across + height * (top ? .84 : -.4)
     points.push(new Vector3(x + a, y, z + b))
   }
   // Size is the longest corner pair, including any tilt along a bank.
@@ -85,9 +85,11 @@ export function* layScree(data: TerrainData, heightAt: Ground, banks: BankSource
       const across = i ? (next() - .5) * (1 + Math.abs(run)) : 0
       const a = wrapCoord(x + dirX * run + dirZ * across, data.size)
       const b = wrapCoord(z + dirZ * run - dirX * across, data.size)
-      const length = i === 0 ? size : i === 1 ? size * (.6 + .34 * next()) : .095 + size * .74 * next() ** 2
+      let length = size
+      if (i === 1) length *= .6 + .34 * next()
+      else if (i > 1) length = .095 + size * .74 * next() ** 2
       const direction = spread({ dirX, dirZ }, (next() - .5) * 2.5, next() < .5 ? -1 : 1)
-      if (occupied.overlaps(a, b, length, 2.9) || nearCavern(data, a, b, 4) || heightAt(a, b) < sea) continue
+      if (occupied.overlaps(a, b, length, 2.9) || nearCavern(data, a, b, length + .35) || heightAt(a, b) < sea) continue
       const chip = { ...direction, x: a, z: b, length, seed: hash2(seed, i, data.seed) }
       laid.push(chip)
       if (builtOn(data, a, b, length)) continue
@@ -106,23 +108,29 @@ export function* layScree(data: TerrainData, heightAt: Ground, banks: BankSource
     for (let i = 1; i < n - 1; i++) {
       const k = j * n + i, y = heights[k]
       if (y < sea || y > 180) continue
-      const h = hash2(i, j, data.seed ^ 0x326a)
-      if (h % 13) continue
       const a = heights[k + 1], b = heights[k - 1], c = heights[k + n], d = heights[k - n]
       const rise = (Math.max(a, b, c, d) - y) / cell
+      if (rise < .26 || rise > 1.6) continue
+      const x = i * cell - half, z = j * cell - half
+      const h = hash2(i, j, data.seed ^ 0x326a)
+      // Chips collect under the broken edges around a tunnel as well.
+      // The lane itself is excluded per fragment, even at the mouth.
+      const lip = nearCavern(data, x, z, 9) && !nearCavern(data, x, z, 1)
+      if (!lip && h % 13) continue
       const breakAt = (Math.max(a + b, c + d) - y * 2) / cell
-      const bias = Math.min(.76, breakAt * .73 + .62 * rise + .11)
-      if (rise < .26 || rise > 1.6 || (h >>> 16) / 65536 > bias) continue
+      const bias = lip ? .66 : Math.min(.48, breakAt * .89 + .32 * rise - .085)
+      if ((h >>> 16) / 65536 > bias) continue
       const len = length2D(a - b, c - d) || 1
       const dx = (a - b) / len, dz = (c - d) / len
-      group(i * cell - half - dx, j * cell - half - dz, dz, -dx, h, .93 + .55 * (h & 255) / 255)
+      const offset = lip ? 0 : 1
+      group(x - dx * offset, z - dz * offset, dz, -dx, h, 1.02 + .46 * (h & 255) / 255)
     }
     if (j % 8 === 0) yield
   }
   for (const root of data.bladeClusters ?? []) {
     if (!root.blades.length) continue
     const next = rng(root.blades[0].seed)
-    for (let i = 0; i < 18; i++) {
+    for (let i = 0; i < 12; i++) {
       const { dirX, dirZ } = spread(root, (next() - .5) * 3.1, i % 2 ? 1 : -1)
       const r = root.radius * (.45 + next() * .56)
       group(root.x + dirX * r, root.z + dirZ * r, dirX, dirZ, hash2(root.x, root.z, i), .53 + next() * .96)
