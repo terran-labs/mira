@@ -341,8 +341,8 @@ function* search(data: TerrainData): Generator<SliceStep, Plan> {
   }
   const beside = singerSearch(data, sampler)
   // On folded Fire the four drums can fit a shelf even when a straight
-  // teaching row cannot. Find their actual footprint first. Try half cells
-  // near arrival and whole cells farther out, turning both walks together.
+  // teaching row cannot. Turn both walks with the court on a two metre grid.
+  // If the shelves are narrow, try the centres of its squares as well.
   let resident: SingerPlace | undefined
   if (data.fireRegions) {
     const headings = Array.from({ length: 16 }, (_, i) => {
@@ -352,11 +352,11 @@ function* search(data: TerrainData): Generator<SliceStep, Plan> {
     const cx = Math.round(from.x / 4) * 4, cz = Math.round(from.z / 4) * 4
     const sides = [[1, 0], [0, 1], [-1, 0], [0, -1]]
     let tried = 0
-    rings: for (let r = 100; r <= size / 2; r += r < 400 ? 2 : 4) {
-      for (const [u, v] of sides) for (let t = -r; t < r; t += r <= 400 ? 2 : 4) {
+    rings: for (const offset of [0, 1]) for (let r = 100; r <= size / 2; r += 2) {
+      for (const [u, v] of sides) for (let t = -r; t < r; t += 2) {
         if (++tried % 128 === 0) yield
-        const x = wrapCoord(cx + r * u - t * v, size)
-        const z = wrapCoord(cz + r * v + t * u, size)
+        const x = wrapCoord(cx + offset + r * u - t * v, size)
+        const z = wrapCoord(cz + offset + r * v + t * u, size)
         if (Math.abs(x) > half || Math.abs(z) > half || roadDistance(x, z) < 20) continue
         // The centre drum cannot stand below the glass line or span a step
         // deeper than its skirt. Check its two diameters before reading veins.
@@ -366,9 +366,9 @@ function* search(data: TerrainData): Generator<SliceStep, Plan> {
             !isGlass(x, z) || blocked(x, z)) continue
         for (const { yaw, dx, dz } of headings) {
           const end = { x: x + dx, z: z + dz }
-          if (!isGlass(end.x, end.z) || !isGlass(x - dx, z - dz)) continue
           if (Math.abs(sampler.heightAt(end.x, end.z) - y) >= 3 ||
               Math.abs(sampler.heightAt(x - dx, z - dz) - y) >= 3) continue
+          if (!isGlass(end.x, end.z) || !isGlass(x - dx, z - dz)) continue
           const p = beside(end, yaw, 0)
           if (!p || wrapDistance(p.x, p.z, from.x, from.z, size) < 145) continue
           const candidate = court(end, p)
@@ -383,7 +383,9 @@ function* search(data: TerrainData): Generator<SliceStep, Plan> {
 
   // Two passes: first beside a road, where a driver will pass; then anywhere the glass is level.
   for (let pass = 0; pass < 2 && sites.length < SITES_MOST; pass++) {
-    for (let tries = 0; tries < 5000 && sites.length < SITES_MOST; tries++) {
+    // On broken glass look longer for the first separate teaching row.
+    const extra = resident && pass === 1
+    for (let tries = 0; sites.length < SITES_MOST && tries < (extra && sites.length === 1 ? 25000 : 5000); tries++) {
       if (tries % 256 === 0) yield
       const x = (next() * 2 - 1) * half, z = (next() * 2 - 1) * half, spin = next() * Math.PI * 2
       const road = roadDistance(x, z)

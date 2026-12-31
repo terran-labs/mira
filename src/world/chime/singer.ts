@@ -32,10 +32,10 @@ function walks(data: TerrainData, sampler: HeightSampler, x: number, z: number, 
   const normal = { x: 0, y: 1, z: 0 }, floor = sampler.heightAt(x,z)
   function dry(x: number, z: number) {
     const height = sampler.heightAndNormalAt(x,z,normal)
+    if (!Number.isFinite(height) || Math.abs(height-floor) > .55 || normal.y < .975) return false
     const roadDist = sampleGrid(data, data.roadDist, x, z)
     const obsidianZone = kalraithObsidianZone(x,z,data.size)
-    if (!Number.isFinite(height) || Math.abs(height-floor) > .55 || normal.y < .975 ||
-        roadDist < ROAD_WIDTH/2 + CHIME_RADIUS || obsidianZone <= .55 || lavaSurfaceAt(data.lava,x,z,0) > height-1) return false
+    if (roadDist < ROAD_WIDTH/2 + CHIME_RADIUS || obsidianZone <= .55 || lavaSurfaceAt(data.lava,x,z,0) > height-1) return false
     if (free && !free(x,z)) return false
     return classifySurface({ look: 0, slope: 1-normal.y, height, sea: 0, lavaSea: true, snowHeight: 1e6,
       volcanic: sampleGrid(data,data.volcanic,x,z), roadDist, madeRoad: false, obsidianZone }) === 'glass'
