@@ -122,15 +122,24 @@
   border: 0;
   text-align: start;
   white-space: normal;
-  text-shadow: 0 1px 2px rgb(0 0 0 / .6), 0 0 8px rgb(0 0 0 / .55);
+  color: var(--pc-cta-ink, #fff);
+  text-shadow: var(--pc-cta-shadow, 0 1px 2px rgb(0 0 0 / .48));
 }
 :root .mira-shell .biome-pane.planet-card.is-pinned button:is(.biome-banner-new, .biome-banner-meet, .biome-banner-village, .biome-banner-enter) { min-height: 54px; }
-:is(.biome-banner-meet, .biome-banner-village) > svg { flex: none; width: 19px; height: 19px; fill: currentColor; filter: drop-shadow(0 1px 2px rgb(0 0 0 / .6)); }
-/* Under the button to a visitor's animals (?meet=) or to the player's own village (#542), the others are the quieter choice. */
+:is(.biome-banner-meet, .biome-banner-village) > svg { flex: none; width: 19px; height: 19px; fill: currentColor; filter: var(--pc-cta-icon-filter, drop-shadow(0 1px 2px rgb(0 0 0 / .48))); }
+/* Under the button to a visitor's animals (?meet=) or to the player's own village (#542), the others are the quieter dark-glass choice (#1698: restore light ink on dark glass). */
 :root .mira-shell .biome-pane.planet-card.is-pinned :is(.biome-banner-meet, .biome-banner-village):not([hidden]) ~ button:is(.biome-banner-village, .biome-banner-new) {
   margin-top: 8px;
+  color: rgb(236 240 244 / .94);
+  text-shadow: none;
   background: rgb(255 255 255 / .06);
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / .12);
+}
+:root .mira-shell .biome-pane.planet-card.is-pinned :is(.biome-banner-meet, .biome-banner-village):not([hidden]) ~ button:is(.biome-banner-village, .biome-banner-new) small {
+  color: rgb(214 221 228 / .76);
+}
+:root .mira-shell .biome-pane.planet-card.is-pinned :is(.biome-banner-meet, .biome-banner-village):not([hidden]) ~ button:is(.biome-banner-village, .biome-banner-new) > svg {
+  filter: none;
 }
 :root .mira-shell .biome-pane.planet-card.is-pinned :is(.biome-banner-meet, .biome-banner-village):not([hidden]) ~ button:is(.biome-banner-village, .biome-banner-new):hover { background: rgb(255 255 255 / .11); }
 :root .mira-shell .biome-pane.planet-card.is-pinned :is(.biome-banner-meet, .biome-banner-village):not([hidden]) ~ button:is(.biome-banner-village, .biome-banner-new)::after { content: none; }
@@ -139,16 +148,22 @@
   text-transform: none;
 }
 :root .mira-shell .biome-pane.planet-card.is-pinned button.biome-banner-room:disabled {
+  color: rgb(236 240 244 / .94);
+  text-shadow: none;
   background: rgb(255 255 255 / .045);
   box-shadow: none;
   filter: none;
   cursor: default;
   opacity: .65;
 }
+:root .mira-shell .biome-pane.planet-card.is-pinned button.biome-banner-room:disabled small {
+  color: rgb(214 221 228 / .76);
+}
 :root .mira-shell .biome-pane.planet-card.is-pinned button.biome-banner-room:disabled::after { content: none; }
 .biome-banner-new > span:first-child { font-size: 21px; line-height: 1; }
 .biome-banner-new small, .biome-banner-meet small, .biome-banner-village small, .biome-banner-room small, .biome-banner-enter small {
   display: block;
+  color: var(--pc-cta-sub-ink, rgb(255 255 255 / .9));
   font: 400 11.5px/1.35 system-ui, sans-serif;
   letter-spacing: .02em;
   text-transform: none;

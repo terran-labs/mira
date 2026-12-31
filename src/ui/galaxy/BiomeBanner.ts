@@ -11,6 +11,7 @@ import { CARD_CLOSE } from '../cardClose'
 import { formatInt } from '../formatNumber'
 import { FACT_ICONS } from './PlanetTooltip'
 import { biomeGlyph } from './biomeGlyphs'
+import { calibrateBiomeCta } from './ctaContrast'
 import './biome-glyphs.css'
 import { activePlayersLabel } from './presence'
 import {
@@ -341,6 +342,15 @@ export class BiomeBanner {
       this.element.style.setProperty('--pc-land', `#${land.toString(16).padStart(6, '0')}`)
       this.element.style.setProperty('--pc-sea', `#${sea.toString(16).padStart(6, '0')}`)
       this.element.style.setProperty('--pc-hue', `#${card.accent.toString(16).padStart(6, '0')}`)
+      const cta = calibrateBiomeCta(land, sea, card.accent)
+      if (this.element.dataset) this.element.dataset.ctaTone = cta.mode
+      this.element.style.setProperty('--pc-cta-0', cta.stops[0])
+      this.element.style.setProperty('--pc-cta-1', cta.stops[1])
+      this.element.style.setProperty('--pc-cta-2', cta.stops[2])
+      this.element.style.setProperty('--pc-cta-ink', cta.ink)
+      this.element.style.setProperty('--pc-cta-sub-ink', cta.subInk)
+      this.element.style.setProperty('--pc-cta-shadow', cta.textShadow)
+      this.element.style.setProperty('--pc-cta-icon-filter', cta.iconFilter)
     }
     // The world's atmosphere, as its limb shows from space (lobbyLook): it tints the divider, nothing
     // else (#747). An airless world has none and it stays neutral. The heading takes the biome's
