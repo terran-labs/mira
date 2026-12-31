@@ -2272,7 +2272,7 @@ export class Shell implements System {
     try {
       this.galaxy?.setSurfaceWorld(galaxyId)
       // A direct join publishes its world before covered preparation stages any terrain.
-      join(); void this.enterWithoutFlight(undefined, false, { arrivalCue: !automatic })
+      join(); void this.enterWithoutFlight(undefined, false, { arrivalCue: !automatic, warpId: galaxyId })
     } finally { releaseAudio() }
   }
   /** Audio may only start inside a tap or a key press: call this from one. */
@@ -2416,6 +2416,8 @@ export class Shell implements System {
     if (this.exitAsking) this.setExitAsking(false)
     const enter = this.element.querySelector<HTMLButtonElement>('.shell-play')
     if (enter) enter.textContent = this.returnIsGone ? 'Enter World ›' : 'Return to Game ›'
+    this.element.classList.remove('is-entry-warp')
+    this.galaxy?.clearWarp?.()
     this.menuVisible = true; this.overlay.hidden = false; this.overlay.inert = false; if (this.galaxy) this.galaxy.enabled = true
     setBannerHologramPaused(false)
     this.biomeBanner?.prepareHologram()
@@ -2497,8 +2499,27 @@ export class Shell implements System {
     } finally { progress.remove() }
   }
 
+  private engageEntryWarp(galaxyId = currentPlanet().id): boolean {
+    if (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches) return false
+    if (!this.galaxy) return false
+    this.element.classList.add('is-entry-warp')
+    const recipe = galaxyId.split('~')[0]
+    this.galaxy.holdWarp?.(galaxyId, lobbyLook(recipe, params.snapshot('world')))
+    return true
+  }
+
+  private releaseEntryWarp(restoreLobby = false): void {
+    this.element.classList.remove('is-entry-warp')
+    if (restoreLobby) this.galaxy?.home?.()
+    else this.galaxy?.clearWarp?.()
+  }
+
   /** Reduced motion, direct play and autoplay use the same covered production draws. */
-  private async enterWithoutFlight(changeWorld?: () => void | boolean, switchingRoom = false, { arrivalCue = true } = {}) {
+  private async enterWithoutFlight(
+    changeWorld?: () => void | boolean,
+    switchingRoom = false,
+    { arrivalCue = true, warpId }: { arrivalCue?: boolean; warpId?: string } = {},
+  ) {
     if (this.dropping) return
     const releaseAudio = this.audio.holdLoadingAudio()
     setNativeGameState(true, 'content')
@@ -2511,10 +2532,14 @@ export class Shell implements System {
     const staged = ground?.staged
     let entering = true
     let prepared = false
+    let warped = this.element.classList.contains?.('is-entry-warp') === true
     try {
       if (ground) ground.staged = true
       entering = changeWorld?.() !== false
       if (!entering) return
+      if (this.menuVisible && this.galaxy?.live) {
+        warped = this.engageEntryWarp(warpId ?? currentPlanet().id) || warped
+      }
       this.game.requestTapPipelines?.(currentPlanet().id, worldSeed.value, true)
       this.ground?.beginEntry?.()
       await this.waitForEntryWorld(switchingRoom)
@@ -2531,12 +2556,14 @@ export class Shell implements System {
       if (!entering) {
         setNativeGameState(false, 'none')
         this.overlay.inert = false
+        if (warped) this.releaseEntryWarp(true)
         this.galaxy?.resumeMaps?.()
         releaseAudio()
       } else {
         try {
           this.onPrepareWorldArrival?.()
           this.leftWorld = false
+          this.element.classList.remove('is-entry-warp')
           this.closeMenu(); startHudReveal(this.element, this.inspector?.element)
         } finally {
           clearHudReady(this.element)
@@ -2912,6 +2939,7 @@ export class Shell implements System {
     if (this.menuVisible && recordStartupReveal()) markShaderReveal()
     if (this.twins) this.closeTwinChooser()
     this.menuVisible = false; this.overlay.hidden = true; this.overlay.inert = true; if (this.galaxy) this.galaxy.enabled = false
+    this.releaseEntryWarp(false)
     setBannerHologramPaused(true)
     setNativeGameState(false, 'gameplay')
     this.lobbySettings.close(); for (const sheet of this.lobbySheets) sheet.close()
@@ -5695,7 +5723,7 @@ export class Shell implements System {
       onShown: shownId => {
         for (const [key, chip] of chips) chip.classList.toggle('is-card-open', key === shownId)
       },
-      descending: () => this.dropping || this.element.classList.contains('is-descending'),
+      descending: () => this.dropping || this.element.classList.contains('is-descending') || this.element.classList.contains('is-entry-warp'),
       coarse: () => this.isMobileDevice || coarsePointer.matches,
       reducedMotion: () => reducedMotion.matches || !this.galaxy?.live || this.panels.active !== 'index',
       // Clear top banners (home screen prompt, update notice, safe area).
@@ -5837,8 +5865,12 @@ export class Shell implements System {
         }
       },
     })
-    // Straight into a world: its planets are painted when the player first opens the lobby.
-    if (this.straightIn) this.holdMapsForEntry()
+    // Straight into a world: show the falling-glow star-zoom warp from frame 0 and defer lobby
+    // planet maps until the player first opens the lobby (#1477, #1736).
+    if (this.straightIn) {
+      this.holdMapsForEntry()
+      this.engageEntryWarp(currentPlanet().id)
+    }
     this.element.classList.add('is-galaxy'); this.galaxy.enabled = true
     this.galaxyFor(this.panels.active || 'index')
   }

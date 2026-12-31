@@ -58,7 +58,8 @@
   z-index: 6;
 }
 .planet-card.is-cut,
-.mira-shell.is-descending .planet-card { visibility: hidden; }
+.mira-shell.is-descending .planet-card,
+.mira-shell.is-entry-warp .planet-card { visibility: hidden; }
 
 /* The tail (issues #420 and #468): smoked glass matching the card pane plus a 1 px inline SVG
    chevron stroked in --pc-tail-border (the exact 135 deg border colour at the anchor point) at
