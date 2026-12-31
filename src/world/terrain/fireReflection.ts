@@ -98,23 +98,35 @@ export function firePavement(p: Signal, plane: Signal, fine: Signal, mid: Signal
   return { normal, tone: slab.z, rough: slab.w, crack: smoothstep(.13, .45, slab.z).oneMinus() }
 }
 
+type Ground = { glass: Signal; kept: Signal; natural: Signal; sunUp: Signal }
+
 class FireGlassLighting extends PhysicalLightingModel {
-  constructor(private readonly glass: Signal, private readonly kept: Signal, private readonly ground: boolean) { super() }
+  private readonly glass: Signal
+  private readonly kept: Signal
+  constructor(private readonly ground?: Ground) {
+    super()
+    this.glass = ground?.glass ?? float(1)
+    this.kept = ground?.kept ?? float(1)
+  }
 
   override ambientOcclusion(builder: NodeBuilder): void {
     super.ambientOcclusion(builder)
     if (!this.ground) return
     // The sky probe already includes horizon shade. Applying full cavity
-    // occlusion to that again loses the weave of the rock in the shade.
+    // occlusion to that again loses the grain of the rock in the shade.
     // Let the charcoal scatter some open sky in the low end of the
     // diffuse response. Leave the sun, specular sky and seams distinct.
     const { reflectedLight, ambientOcclusion } = (builder as Signal).context
     const sky = reflectedLight.indirectDiffuse
     const weights = vec3(.2126, .7152, .0722)
-    const body = diffuseColor.rgb.dot(weights).min(.04).sqrt()
-    const overcast = body.mul(nightGroundLightU).mul(.61).mul(ambientOcclusion.mul(.28).add(.72))
+    const body = diffuseColor.rgb.dot(weights).clamp(0, .04).sqrt()
+    // A low key leaves more of the surface lit by the broad sky. Its
+    // measured radiance still sets the scale and follows clouds and dusk.
+    const lowSun = smoothstep(.22, .71, this.ground.sunUp).oneMinus()
+    const scatter = mix(.72, 1.52, lowSun)
+    const overcast = body.mul(nightGroundLightU).mul(scatter).mul(ambientOcclusion.mul(.27).add(.73))
     const light = sky.add(reflectedLight.directDiffuse).dot(weights)
-    const lift = overcast.sub(light.mul(.59)).max(0).mul(this.kept)
+    const lift = overcast.sub(light.mul(mix(.71, 1.12, lowSun))).max(0).mul(this.ground.natural).mul(this.kept)
     sky.addAssign(vec3(.96, .96, 1.12).mul(lift))
   }
 
@@ -145,6 +157,6 @@ class FireGlassLighting extends PhysicalLightingModel {
   }
 }
 
-export const fireSpecular = (glass: () => Signal = () => float(1), kept?: () => Signal) => Object.assign(
-  () => new FireGlassLighting(glass(), kept?.() ?? float(1), !!kept), { frontFacesOnly: true },
+export const fireSpecular = (ground?: () => Ground) => Object.assign(
+  () => new FireGlassLighting(ground?.()), { frontFacesOnly: true },
 )

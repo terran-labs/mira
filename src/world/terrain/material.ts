@@ -2885,6 +2885,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
    */
   const uSierraLakeBed = uniform(0).setGroup(renderGroup)
   let curFireGlass: GroundNode = float(0)
+  let curFireNatural: GroundNode = float(0)
   let curKalraithObs: GroundNode = float(0)
 
   /**
@@ -3494,7 +3495,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       setSunWall(material, { normal: baseHeadlightNormal, keeps: glowing ? curGlacial!.held : null })
       material.setupLightingModel = rich && curGlacial
         ? (curSnowGlint && !leanMobile ? curGlacial.lightingModel(curSnowGlint) : curGlacial.setupLightingModel)
-        : biomeFire ? fireSpecular(() => curFireGlass, () => curRift.w.min(1))
+        : biomeFire ? fireSpecular(() => ({ glass: curFireGlass, kept: curRift.w.min(1), natural: curFireNatural, sunUp: sunDir.y }))
         : biomeKalraith || biomeSeam ? openGlassLighting(vec3(surfaceNormal).y, curKalraithObs, curRoadPad.paved, () => curRift.w.min(1))
         : THREE.MeshStandardNodeMaterial.prototype.setupLightingModel
       const lit = material as unknown as { __miraSubsurface?: { grazing: boolean; active: GroundNode } }
@@ -4126,6 +4127,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     // Restore the original graph only when leaving a glazed or a cracked variant.
     let ownAo = crack ? skipInNormalsPrePass(hollow, float(1)) : groundAo
     curFireGlass = float(0)
+    curFireNatural = float(0)
     if (biomeFire) {
       // Roots use the depth of weathered material. Only its pockets in
       // hollows collect loose loam. Use the existing 8 and 20 m cavity bake.
@@ -4151,6 +4153,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       material.roughnessNode = mix(float(material.roughnessNode as GroundNode), slab.rough, glass)
       ownAo = skipInNormalsPrePass(hollow.mul(float(1).sub(glass.mul(slab.crack).mul(.87))), float(1))
       curFireGlass = glass.mul(curRift.w.min(1))
+      curFireNatural = natural
     }
     if (material.aoNode !== ownAo) material.aoNode = ownAo
     if (!banks || !biomeLava) {
@@ -4238,6 +4241,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     curMarsSignal,
     curDesertAeolian,
     curFireGlass,
+    curFireNatural,
     curKalraithObs,
     curBadlandsProv,
     curGlacial,
@@ -4293,6 +4297,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       curMarsSignal = saved.curMarsSignal
       curDesertAeolian = saved.curDesertAeolian
       curFireGlass = saved.curFireGlass
+      curFireNatural = saved.curFireNatural
       curKalraithObs = saved.curKalraithObs
       curBadlandsProv = saved.curBadlandsProv
       curGlacial = saved.curGlacial
