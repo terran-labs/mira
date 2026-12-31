@@ -12,9 +12,10 @@
  */
 import { describe, expect, it } from 'vitest'
 import {
-  GEOLOGY_FADE, GEOLOGY_REACH, GEOLOGY_STYLES, RIB_FROM, RIB_FULL, ROUGHNESS_MAX, ROUGHNESS_MIN,
-  bedCast, bedCoord, bedHardness, bedNose, bedsSeen, geologyDistanceShare, geologyRoughness, geologyShade, geologyStyle, geologyTier, partingBand, ribExposure,
+  GEOLOGY_FADE, GEOLOGY_REACH, GEOLOGY_STYLES, ROUGHNESS_MAX, ROUGHNESS_MIN,
+  bedExposure, bedCast, bedCoord, bedHardness, bedNose, bedsSeen, geologyDistanceShare, geologyRoughness, geologyShade, geologyStyle, geologyTier, partingBand, ribExposure,
 } from '../../src/world/terrain/cliffGeology'
+import { ROCK_THRESHOLD } from '../../src/world/terrain/rockCover'
 import { MACRO_FROM, MACRO_FULL, macroDistanceShare } from '../../src/world/terrain/macroRelief'
 import { LOOK_NAMES } from '../../src/world/terrain/palettes'
 import { presetFor, type QualityLevel } from '../../src/core/quality'
@@ -109,7 +110,7 @@ describe('partings and noses', () => {
     expect(bedNose(0, 1)).toBe(0); expect(bedNose(1, 1)).toBe(0)
     expect(bedNose(0.5, 1)).toBe(1)
     expect(bedNose(0.5, 0)).toBeLessThan(bedNose(0.5, 1))
-    // 1 - x^4: flat on top, steep at the edge, which is what catches the light.
+    // The bed keeps its broad crown, with no jump in slope at either edge.
     expect(bedNose(0.25, 1)).toBeGreaterThan(0.9)
     for (const t of steps(20)) { expect(bedNose(t, 0.5)).toBeGreaterThanOrEqual(0); expect(bedNose(t, 0.5)).toBeLessThanOrEqual(1) }
   })
@@ -163,23 +164,25 @@ describe('what is drawn at a distance', () => {
 describe('ribs', () => {
   it('keeps even hard beds under the moss between Mire cliffs (#1684)', () => {
     const mire = geologyStyle(LOOK_NAMES.indexOf('swamp'))
-    for (const t of steps(8)) expect(ribExposure(RIB_FROM + t * (RIB_FULL - RIB_FROM), 1, mire)).toBe(0)
+    for (const t of steps(8)) expect(ribExposure(t, 1, mire)).toBe(0)
   })
 
-  it('never grow on level ground or a gentle slope', () => {
+  it('keeps the soil continuous and leaves bare cliffs exposed (#1709)', () => {
+    for (const t of steps(8)) expect(bedExposure(t * ROCK_THRESHOLD)).toBe(0)
+    expect(bedExposure(1)).toBe(1)
+    expect(ribExposure(1, 1, desert)).toBe(desert.ribs)
+    expect(ribExposure(1, 0.2, desert)).toBe(0)
     for (const style of GEOLOGY_STYLES) for (const hard of steps(4)) {
-      expect(ribExposure(0, hard, style)).toBe(0)
-      expect(ribExposure(RIB_FROM, hard, style)).toBe(0)
+      expect(ribExposure(ROCK_THRESHOLD, hard, style)).toBe(0)
+      for (const edge of [0, 1]) expect(ribExposure(1, hard, style, edge)).toBe(0)
     }
   })
 
-  it('are hard beds breaking through a slope of 18 to 30 degrees', () => {
-    const at = (degrees: number) => 1 - Math.cos(degrees * Math.PI / 180)
-    expect(at(18)).toBeCloseTo(RIB_FROM, 2); expect(at(30)).toBeCloseTo(RIB_FULL, 2)
-    expect(ribExposure(at(30), 1, desert)).toBeCloseTo(desert.ribs, 2)
-    expect(ribExposure(at(30), 0.2, desert)).toBe(0)
-    expect(ribExposure(at(24), 1, desert)).toBeGreaterThan(0)
-    expect(ribExposure(at(24), 1, desert)).toBeLessThan(desert.ribs)
+  it('meets the next whole bed with a flat tangent even across different hardnesses', () => {
+    const step = 1e-6
+    for (const hard of steps(4)) for (const t of [step, 1 - step]) {
+      expect(bedNose(t, hard) / step).toBeLessThan(0.001)
+    }
   })
 })
 

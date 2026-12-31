@@ -9,9 +9,8 @@
  *
  * This is the same geology for the ground's rock, inside 320 m: discrete warped beds with a
  * hardness tone and a warm or cool cast each, partings, shade at a bed's foot, a proud
- * `1 - x^4` nose on every bed for the shading normal, pale dust on ledge tops, and roughness
- * that follows all of it. Hard beds also break through gentler slopes as ribs, so rock does
- * not begin at one contour. Each planet has its own bed thickness and contrast.
+ * nose for the shading normal, pale dust on ledge tops and roughness that follows the tone.
+ * Hard ribs stand out on exposed rock and taper away at both ends of a bed.
  *
  * It costs no new noise: the beds are sines of the position and the two slow fields the colour
  * already computed, and the grain is the three close octaves the normal already computed and
@@ -22,6 +21,9 @@
  *
  * The formulas here are the shader's (material.ts), as plain functions for tests.
  */
+
+/** The final quarter of the soil to cliff blend exposes ledges. */
+export const BED_BARE = 0.75
 
 const clamp01 = (x: number): number => (Number.isFinite(x) ? Math.max(0, Math.min(1, x)) : 0)
 const hermite = (x: number, lo: number, invSpan: number): number => {
@@ -41,8 +43,8 @@ export const BED_HARD = { k: 2.39, p: 0.7 } as const, BED_CAST = { k: 1.3, p: 2.
 export const NOSE_HEIGHT = 0.07
 /** On glass, the share of a bed's thickness a pixel spans where a nose starts to round off, and where it is round (#898). */
 export const NOSE_ROUND: readonly [number, number] = [0.003, 0.015]
-/** Slope (1 - the normal's height) from which hard beds break through as ribs, and by which they are fully out: about 18 and 30 degrees. */
-export const RIB_FROM = 0.05, RIB_FULL = 0.135
+/** Lowest slope at which the fault and wide band calculations run. */
+export const RIB_FROM = 0.05
 /** The close grain's weight in colour and in roughness (issue 448: the normal's own three octaves, reused). */
 export const GRAIN_ALBEDO = 0.26, GRAIN_ROUGHNESS = 0.24
 /** Roughness never leaves this range on geology. */
@@ -112,9 +114,11 @@ export function partingBand(edge: number, bedPixel: number): number {
   return 1 - u * u * (3 - 2 * u)
 }
 /** A bed's proud nose, 0 at its partings and 1 through its middle (`through` 0 to 1 across the bed), taller on a hard bed. */
-export function bedNose(through: number, hardness: number): number {
-  const x = clamp01(through) * 2 - 1, x2 = x * x
-  return (1 - x2 * x2) * (clamp01(hardness) * 0.55 + 0.45)
+export function bedNose(through: number, hardness: number, pixelSpan = 0): number {
+  const x = clamp01(through) * 2 - 1
+  const shoulder = 1 - hermite(x * x, 0.15, 1 / 0.85)
+  const resolved = 1 - hermite(pixelSpan, NOSE_ROUND[1], 1 / 0.03)
+  return shoulder * shoulder * (clamp01(hardness) * 0.55 + 0.45) * resolved
 }
 
 /**
@@ -134,9 +138,14 @@ export function geologyRoughness(hardness: number, parting: number, silt: number
   return Math.max(ROUGHNESS_MIN, Math.min(ROUGHNESS_MAX, r))
 }
 
-/** How far a hard bed breaks through a slope as a rib, 0 to 1. `slope` is 1 less the ground normal's height. */
-export function ribExposure(slope: number, hardness: number, style: GeologyStyle): number {
-  return hermite(slope, RIB_FROM, 1 / (RIB_FULL - RIB_FROM)) * hermite(hardness, 0.45, 1 / 0.25) * clamp01(style.ribs)
+/** Only the exposed end of the cliff blend shows the beds, even on a steep slope. */
+export function bedExposure(cliff: number): number {
+  return hermite(cliff, BED_BARE, 1 / (1 - BED_BARE))
+}
+
+/** The hard part of a rib, including the soil mask shared by all beds. */
+export function ribExposure(cliff: number, hardness: number, style: GeologyStyle, through = 0.5): number {
+  return bedExposure(cliff) * hermite(hardness * through * (1 - through) * 4, 0.45, 1 / 0.25) * clamp01(style.ribs)
 }
 
 /**

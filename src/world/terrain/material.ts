@@ -7,7 +7,7 @@
  *  - crisp sci-fi composite roads (zero painted stripes) and parallel wheel tracks (zero grid diamonds)
  *  - circular biome-matched textured staging surfaces around every materialization pad
  */
-import { BASALT, CLIFF, GRANITE_FACE, INLAND_WATER_FEATHER, ROCK_NOISE, ROCK_THRESHOLD, cliffSpan, cliffStart } from './rockCover'
+import { BASALT, CLIFF, GRANITE_FACE, INLAND_WATER_FEATHER, ROCK_NOISE, cliffSpan, cliffStart } from './rockCover'
 import { RUT_HALF_TRACK } from './ruts'
 import { bankGround } from './lavaBanks'
 import { shadeRiverBed } from '../water/riverBed'
@@ -74,7 +74,7 @@ import {
   KALRAITH_GLASS_COVER, KALRAITH_OBSIDIAN_COLORS, KALRAITH_OBSIDIAN_GLOSS, KALRAITH_SOIL_ROAD_COLORS, LOOK_BADLANDS, LOOK_KALRAITH,
 } from './regionalGeology'
 import {
-  BED_CAST, BED_HARD, BED_UNEVEN, BED_WAVE, GEOLOGY_FADE, GEOLOGY_REACH, GRAIN_ALBEDO, GRAIN_ROUGHNESS, NOSE_HEIGHT, NOSE_ROUND, RIB_FROM,
+  BED_BARE, BED_CAST, BED_HARD, BED_UNEVEN, BED_WAVE, GEOLOGY_FADE, GEOLOGY_REACH, GRAIN_ALBEDO, GRAIN_ROUGHNESS, NOSE_HEIGHT, NOSE_ROUND, RIB_FROM,
   ROUGHNESS_MAX, ROUGHNESS_MIN, geologyStyle, geologyTier,
 } from './cliffGeology'
 import {
@@ -2565,7 +2565,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       If(enabled, () => {
         // Beds emerge where plants give way to bare rock. Use the same exposure for
         // colour and relief so the normal cannot reveal a bed through the soil (#1709).
-        If(cliff.greaterThan(withTier2 ? ROCK_THRESHOLD : 0.01), () => {
+        If(cliff.greaterThan(withTier2 ? BED_BARE : 0.01), () => {
           // A massive bed is up to 3.7 nominal beds thick and is seen that much further; each bed's own size is weighed below.
           const visibleBeds = invHermite(bedBreakOn ? bedPixelOf().div(3.7) : bedPixelOf(), 0.25, 1 / 0.35).mul(invHermite(camDist, GEOLOGY_FADE, 1 / (GEOLOGY_REACH - GEOLOGY_FADE)))
           const seen = (ascentCoverage ? visibleBeds.mul(float(1).sub(ascentCoverage)) : visibleBeds).toVar()
@@ -2573,7 +2573,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             // Whole beds, and Alpine's sheeted granite, count their own level; every other broken bed was counted with its faults.
             const height = coreIn && !withAlpine ? null : (coreIn ? p.y.add(coreIn.x) : p.y).add(terrainMidSlow.z).add(big.mul(BED_WAVE.big)).add(mid.mul(BED_WAVE.mid)).toVar()
             const weight = float(seen).toVar()
-            if (withTier2) weight.mulAssign(smoothstep(ROCK_THRESHOLD, 1, cliff))
+            if (withTier2) weight.mulAssign(smoothstep(BED_BARE, 1, cliff))
             if (coreIn) weight.mulAssign(bedCalm(coreIn))
             // Exfoliation sheets are thicker and curve around the face. Give them more
             // relief within a group, and offset the next group across the healed joint.
@@ -2592,7 +2592,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             // A hard rib tapers back into the face before the next bed changes hardness.
             const t = b.fract().toVar()
             const rib = withTier2 ? geologyDust.y.mul(smoothstep(0.45, 0.7, hard.mul(t).mul(float(1).sub(t)).mul(4))) : null
-            let rock: GroundNode = (rib ? max(cliff, rib) : cliff).mul(float(1).sub(pavedNode))
+            let rock: GroundNode = (rib ? mix(cliff, float(1), rib) : cliff).mul(float(1).sub(pavedNode))
             if (curSnow) rock = rock.mul(float(1).sub(curSnow))
             out.assign(vec4(b, weight, rock, hard))
           })
@@ -2688,12 +2688,18 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       If(bedIn.y.mul(bedIn.z).greaterThan(0.002), () => {
         const x = bedIn.x.fract().mul(2).sub(1).toVar(), x2 = x.mul(x).toVar()
         const tall = bedIn.w.mul(0.55).add(0.45)
-        // Glass mirrors the crease under a ledge as a string of beads, so there the nose rounds off as its lip nears a pixel (#898).
-        const curve: GroundNode = glassWorld() ? mix(x2.mul(x2), x2, smoothstep(NOSE_ROUND[0], NOSE_ROUND[1], worldFoot.div(bedWidth))) : x2.mul(x2)
-        let nose: GroundNode = float(1).sub(curve).mul(tall)
-        // A whole bed ends at zero height but its slope used to reverse in one
-        // pixel. Meet the next bed flat, including when the two heights differ.
-        if (!stateIn && withTier2) nose = nose.mul(float(1).sub(curve.mul(curve)))
+        let nose: GroundNode
+        if (!stateIn && withTier2) {
+          // Whole beds have no healed join. Round the lip all the way to a flat
+          // tangent and fade its relief when the narrow shoulder spans two pixels.
+          const shoulder = invHermite(x2, 0.15, 1 / 0.85).toVar()
+          const resolved = invHermite(worldFoot.div(bedWidth), NOSE_ROUND[1], 1 / 0.03)
+          nose = shoulder.mul(shoulder).mul(tall).mul(resolved)
+        } else {
+          // Glass mirrors the crease under a ledge as a string of beads (#898).
+          const curve: GroundNode = glassWorld() ? mix(x2.mul(x2), x2, smoothstep(NOSE_ROUND[0], NOSE_ROUND[1], worldFoot.div(bedWidth))) : x2.mul(x2)
+          nose = float(1).sub(curve).mul(tall)
+        }
         // A thin bed stands out less. Where a parting has healed, the two beds meet at one height whatever their
         // thickness, so no groove or step runs on past it. A joint is a cut.
         if (stateIn && rockBase) {

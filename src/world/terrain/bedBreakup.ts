@@ -47,7 +47,7 @@
  * The plain functions here are for tests; the `Fn` copies below them are the shader's.
  */
 import { Fn, If, cos, float, floor, fract, max, min, mix, round, select, sin, smoothstep, sqrt, vec2, vec3, vec4 } from 'three/tsl'
-import { BED_HARD, BED_UNEVEN, BED_WAVE, NOSE_HEIGHT, NOSE_ROUND } from './cliffGeology'
+import { BED_HARD, BED_UNEVEN, BED_WAVE, NOSE_HEIGHT, NOSE_ROUND, bedExposure } from './cliffGeology'
 
 export const BED_BREAK = {
   /** The strike's direction on the map (cos and sin of 35 degrees) and the dip's (cos and sin of 105). */
@@ -305,15 +305,15 @@ export function bedLedgeHeight(
 ): number {
   if (!Number.isFinite(coord + x + z + bedWidth + foot + cliff + ribBand)) return 0
   const bedPixel = foot / bedWidth * 1.3
-  const seenBase = 1 - smooth(0.25, 0.6, bedPixel / 3.7)
+  const seenBase = (1 - smooth(0.25, 0.6, bedPixel / 3.7)) * bedExposure(cliff)
   if (seenBase <= 0.001) return 0
   const id = Math.floor(coord)
   const hard = Math.sin(id * BED_HARD.k + BED_HARD.p) * 0.5 + 0.5
-  const rock = Math.max(cliff, ribBand * smooth(0.45, 0.7, hard))
+  const through = coord - id
+  const rock = cliff + (1 - cliff) * ribBand * smooth(0.45, 0.7, hard * through * (1 - through) * 4)
   if (seenBase * rock <= 0.002) return 0
   const st = bedState(coord, x, z, seed)
   const open = partingOpen(Math.floor(coord + 0.5), x, z, seam)
-  const through = coord - id
   const u = through * 2 - 1, u2 = u * u
   const tall = hard * 0.55 + 0.45
   const thin = Math.min(st.thick, 1)
