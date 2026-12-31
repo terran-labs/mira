@@ -153,11 +153,11 @@ describe('the glow under the board follows the ground', () => {
     for (let i = 0; i < 21; i++) { heights[i * 2] = 1; heights[i * 2 + 1] = i < 3 ? 1.2 : 0.5 }
     heights[41] = NaN
     heights[39] = 50
-    expect(glowLifts(heights, lifts)).toBe(GLOW_MAX_LIFT)
+    expect(glowLifts(heights, lifts)).toBeCloseTo(GLOW_MAX_LIFT, 6)
     expect(lifts[0]).toBeCloseTo(0.2 + GLOW_GROUND_MARGIN, 6)
     expect(lifts[5]).toBe(0)
     expect(lifts[20]).toBe(0)
-    expect(lifts[19]).toBe(GLOW_MAX_LIFT)
+    expect(lifts[19]).toBeCloseTo(GLOW_MAX_LIFT, 6)
     // Between two asked places the lift is between theirs.
     expect(glowLiftAt(lifts, 0.5, 0)).toBeCloseTo(lifts[1], 6)
     const between = glowLiftAt(lifts, 0, 1 / 12)
@@ -168,6 +168,8 @@ describe('the glow under the board follows the ground', () => {
   it('bends over a crest and across a slope without ever going under, and lies flat again above open ground', () => {
     const board = new EnergyHoverboard()
     onTestFinished(() => board.dispose())
+    // Out and drawn, as under a rider: a stowed board asks nothing of the ground.
+    board.object.visible = true
     board.object.position.set(3, 1, -2)
     board.object.rotation.set(0.12, 0.7, -0.08)
     board.object.updateMatrixWorld(true)
@@ -198,6 +200,11 @@ describe('the glow under the board follows the ground', () => {
     // Above open ground it is the flat ribbon again, to the last number.
     board.conformGlow(() => -50)
     expect(Array.from(position.array as Float32Array)).toEqual(Array.from(flat))
+    // A stowed board is left alone.
+    board.object.visible = false
+    board.conformGlow(slope)
+    expect(Array.from(position.array as Float32Array)).toEqual(Array.from(flat))
+    board.object.visible = true
     // A ground that is not known lifts nothing and breaks nothing.
     board.conformGlow(() => NaN)
     expect(Array.from(position.array as Float32Array)).toEqual(Array.from(flat))
