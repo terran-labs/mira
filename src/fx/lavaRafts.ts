@@ -95,7 +95,8 @@ export function raftSurface(world: Point, river: Point, invSize: Scalar, dir: Po
     // basis each world crossing adds 32 by 4 cells, both whole periods.
     const bend = grain(sea.mul(.03125), float(8))
     const lane = grain(vec2(sea.x.mul(.125).add(bend.mul(1.75)), sea.y.mul(.015625)), float(4))
-    ocean.y.addAssign(lane.sub(.31).mul(.77).mul(smoothstep(32, 104, distance)))
+    // Centre the modulation on the mean of the 4 by 4 corner values.
+    ocean.y.addAssign(lane.sub(.375).mul(.86).mul(smoothstep(32, 104, distance)))
     field.assign(mix(field, ocean, smoothstep(.001, .999, settle)))
   })
   const skin = rock.add(floorCol.mul(.37)).mul(field.z.mul(field.z).add(.32))
