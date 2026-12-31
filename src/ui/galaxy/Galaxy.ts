@@ -4295,14 +4295,7 @@ export class Galaxy {
   private facingSettled = true
   /** The side of the sun the camera took round the chosen world, kept until another is chosen. */
   private facingSide: 1 | -1 = 1
-  /** Current local solar hour [0, 24) on `id`'s island from its live orbital position and spin. */
-  solarHour(id: string): number | null {
-    const recipe = id.split('~')[0]
-    let index = this.options.worlds.findIndex(world => world.id === id)
-    if (index < 0) index = this.options.worlds.findIndex(world => world.id === recipe || world.recipe === recipe)
-    if (index < 0 || index >= MAX) return null
-    return this.worldHour(this.options.worlds[index], dayNow())
-  }
+  /** The hour that turns the lobby globe. A new world opens at its own hour at the landing (#1667). */
   private worldHour(world: GalaxyWorld, time: number): number {
     const recipe = world.recipe ?? world.id.split('~')[0]
     if (this.roomPlanet === world.id && currentPlanet().id === recipe) return currentHour(time)

@@ -1,0 +1,164 @@
+import { isDeepStrictEqual } from 'node:util'
+import { Mesh, Scene, Vector3 } from 'three/webgpu'
+import { afterEach, expect, it, vi } from 'vitest'
+import { Game } from '../../src/core/Game'
+import { FarGroup } from '../../src/core/farGroup'
+import { params, worldLavaAltitude } from '../../shared/params'
+import { settingsForRecipe } from '../../src/world/planetMap'
+import { applyPlanet, PLANETS } from '../../src/world/planets'
+import { terrainKey } from '../../src/world/terrain/bootTerrain'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { surveyPlots } from '../../src/world/architecture/riftColony/plots'
+import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
+import { currentTerrainSettings, TERRAIN_PARAM_IDS } from '../../src/world/terrain/settings'
+import { requestTerrain } from '../../src/world/terrain/terrainWorkerClient'
+
+afterEach(() => vi.unstubAllGlobals())
+
+it('keeps distant alders out of the first sweep that can see a late colony without requeuing existing groups', () => {
+  const tree = new Mesh(), roof = new Mesh(), rock = new Mesh()
+  const group = (mesh: Mesh, visible: boolean) => new FarGroup('site', () => [mesh], () => 900, () => visible, 'hidden')
+  const town: FarGroup[] = []
+  const warmHiddenMeshes = vi.fn(() => () => {})
+  const game = Object.assign(Object.create(Game.prototype), {
+    scene: new Scene(), camera: { position: new Vector3() }, warmHiddenMeshes,
+    systems: [{ farGroups: () => [group(rock, false)] }, { warmAfterScenery: async () => {}, farGroups: () => town }],
+  })
+  const pending = new Set()
+  const far = game.leaveFar(pending)
+  expect([...far]).toEqual([rock])
+  town.push(group(tree, false), group(roof, true))
+  game.leaveFar(pending, far)
+  expect([...far]).toEqual([rock, tree])
+  expect(pending.size).toBe(0)
+  expect(warmHiddenMeshes).toHaveBeenCalledTimes(2)
+})
+
+it('releases the previous colony without requesting a builder for a world with no plan', async () => {
+  const dispose = vi.fn(), add = vi.fn()
+  const load = vi.fn(() => ({ makeColony: vi.fn() }))
+  vi.doMock('../../src/world/riftTraffic/colony', load)
+  try {
+    const terrain = Object.assign(Object.create(ProceduralTerrain.prototype), {
+      data: {}, game: { add }, colony: { dispose }, colonyReady: Promise.resolve(),
+    })
+    terrain.prepareColony()
+    await terrain.colonyReady
+    expect(dispose).toHaveBeenCalledOnce()
+    expect(terrain.colonyReady).toBeUndefined()
+    expect(add).not.toHaveBeenCalled()
+    expect(load).not.toHaveBeenCalled()
+  } finally {
+    vi.doUnmock('../../src/world/riftTraffic/colony')
+  }
+})
+
+it('covers the windows of approaching trucks even before the convoy joins the scene', async () => {
+  const game = Object.assign(Object.create(Game.prototype), {
+    scene: new Scene(), camera: { position: new Vector3() }, systems: [] as unknown[],
+    add(system: unknown) { this.systems.push(system); return system },
+  })
+  const terrain = Object.assign(Object.create(ProceduralTerrain.prototype), { data: { riftTraffic: {} }, game })
+  terrain.prepareColony()
+  const building = terrain.colonyReady
+  const late = game.lateByName()
+  terrain.data = {}
+  terrain.prepareColony()
+  await building
+  expect(late('cyber-glass showroom 2')).toBe(false)
+  expect(late('instanced vehicle surface')).toBe(true)
+  expect(game.lateByName()('cyber-glass showroom 2'), 'switched to a world without traffic').toBe(true)
+})
+
+it('discards a replaced build and warms only the second visit, even with the same ground', async () => {
+  const old = { dispose: vi.fn(), warm: vi.fn() }
+  const next = { dispose: vi.fn(), warm: vi.fn() }
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  const makeColony = vi.fn().mockImplementationOnce(async () => { await pending; return old }).mockResolvedValue(next)
+  vi.doMock('../../src/world/riftTraffic/colony', () => ({ makeColony }))
+  try {
+    const terrain = Object.assign(Object.create(ProceduralTerrain.prototype), {
+      data: { riftTraffic: {} }, game: { add: (system: unknown) => system }, spaceBases: {},
+    })
+    terrain.prepareColony()
+    await vi.waitFor(() => expect(makeColony).toHaveBeenCalledOnce())
+    const lifetime = terrain.colonyLifetime
+    const first = lifetime.warmAfterScenery({})
+    const interrupted = new Error('Left the dive')
+    await expect(lifetime.warmAfterScenery({ wait: () => Promise.reject(interrupted) })).rejects.toBe(interrupted)
+    expect(terrain.colonyReady).toBeUndefined()
+    await lifetime.warmAfterScenery({})
+    release()
+    await first
+    expect(old.dispose).toHaveBeenCalledOnce()
+    expect(old.warm).not.toHaveBeenCalled()
+    expect(next.warm).toHaveBeenCalledOnce()
+    lifetime.dispose()
+    expect(next.dispose).toHaveBeenCalledOnce()
+    expect(terrain.colonyReady).toBeUndefined()
+  } finally {
+    release()
+    vi.doUnmock('../../src/world/riftTraffic/colony')
+  }
+})
+
+it('leaves other recipes and their terrain keys alone during a Rift tap', async () => {
+  const worker = Object.assign(new EventTarget(), {
+    postMessage(message: { key: string }) {
+      expect(message).not.toHaveProperty('arrivalSea')
+      worker.dispatchEvent(new MessageEvent('message', { data: { key: message.key, data: {} } }))
+    },
+  })
+  for (const recipe of PLANETS) {
+    if (recipe.id === 'ares') continue
+    const settings = settingsForRecipe(recipe)
+    const key = terrainKey(4, settings)
+    expect(settings).not.toHaveProperty('arrivalSea')
+    const result = await requestTerrain(worker, key, 4, settings)
+    expect(result).toHaveProperty('data')
+    expect(terrainKey(4, settings)).toBe(key)
+  }
+})
+
+it('builds identical Rift roads before descent and after the host floods a lane', async () => {
+  const seed = 102488
+  const scope = {
+    onmessage: null as null | ((event: MessageEvent) => void),
+    postMessage(data: unknown) { worker.dispatchEvent(new MessageEvent('message', { data })) },
+  }
+  const worker = Object.assign(new EventTarget(), {
+    postMessage(data: unknown) { scope.onmessage!(new MessageEvent('message', { data })) },
+  })
+  vi.stubGlobal('self', scope)
+  await import('../../src/world/terrain/terrainWorker')
+  const select = (id: string) => applyPlanet(id, seed, { fresh: true, resetWorld: true })
+  select('ares')
+  const rift = currentTerrainSettings()
+  const key = terrainKey(seed, rift)
+  async function build(settings = rift) {
+    const reply = await requestTerrain(worker, key, seed, settings)
+    if (!('data' in reply)) throw Error(JSON.stringify(reply))
+    const { heights, riftStart, riftTraffic } = reply.data
+    expect(riftTraffic).toBeDefined()
+    expect(riftTraffic!.plots).toEqual(surveyPlots(riftTraffic!.town, new HeightSampler(reply.data)))
+    return { heights, riftStart, riftTraffic }
+  }
+  const direct = await build()
+  for (const origin of ['volcanic', 'alpine']) {
+    select(origin)
+    expect(isDeepStrictEqual(await build(), direct), origin).toBe(true)
+  }
+  select('ares')
+  const originalSea = worldLavaAltitude.value
+  try {
+    params.set(worldLavaAltitude.def.id, 30)
+    expect(worldLavaAltitude.value).toBeGreaterThan(direct.riftTraffic!.port.y)
+    expect(TERRAIN_PARAM_IDS.has(worldLavaAltitude.def.id)).toBe(false)
+    const joining = currentTerrainSettings()
+    expect(terrainKey(seed, joining)).toBe(key)
+    expect(isDeepStrictEqual(await build(joining), direct)).toBe(true)
+  } finally {
+    params.set(worldLavaAltitude.def.id, originalSea)
+  }
+}, 30_000)

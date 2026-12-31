@@ -330,7 +330,7 @@ Bed breakup (`terrain.bedBreakup`, issue #898, 24 December 2026; `src/world/terr
 
 Faults beneath soil (#1686) use the broad fold of the rock beds. Only the exposed rock share contributes to the sharp cut. The terrain shader reuses its cliff mask in the existing fault branch, with one multiply and no extra texture read, draw or pipeline.
 
-Mire shows layered rock only on exposed cliffs (#1684). Its geology style sets the existing rib weight to zero, so the moss covers gentler slopes without a new shader variant.
+Mire shows layered rock only on exposed cliffs (#1684). The other worlds now use the same soil cover rule for detailed geology (#1709). Colour and ledge height share a continuous cliff mask. Whole beds lose their narrow lip as the projected bed width shrinks so the lighting cannot trace triangle edges. Broken beds meet at a level tangent. Snow and moss soften narrow cracks on Glacial and Mire. Glacial snow spans both sides of the lip. Wet Martian sand keeps the broad ridges while the fine ripple normals flatten near sea level.
 
 Cloud history over open sky (issue #709, 15 December 2026; `src/fx/post/cloudTemporal.ts`) adds no draw, pass, render target, texture or sampler. Its two settings (`post.cloudSkyHistory`, `post.cloudFreshSmooth`) are uniforms, so switching them builds nothing. In the history resolve, which runs at the cloud volume's resolution and only where cloud is near, each pixel adds one depth comparison against the far plane and one four-channel mix. Neither is in the shed graph, which has no history. Measured on 15 December 2026 (`tools/quality-frame-cost.mjs` with `MIRA_FRAME_COST_SKY=1`, Chrome 159, Apple M2 Max, 1280x720, Alpine seed 4, sampled load 4.4 to 9.4): native GPU span p50 at High, Cinematic and Ultra moved by -1.8 to -0.06 ms on WebGPU and -1.2 to -0.2 ms on WebGL 2 against both settings at 0, inside the run-to-run spread (Minimal, which draws no cloud volume, moved 1.3 ms between the runs). No cost was measurable. Not measured on the reference phone.
 
@@ -1228,6 +1228,64 @@ at a time with a frame of the lobby between pieces (`src/world/terrain/firstWorl
 asked to enter. A new part of the world gives the build a pause (`yield`) before any work that would hold
 the lobby still, and every other caller runs the same steps at once. A tap on another world drops the
 build and makes the tapped world the first one. A plain first visit builds the public world it enters.
+A fresh automatic Rift entry also uses the terrain worker, which picks a canyon and room for the
+other drivers while generating the ground (#1097). Saved positions and invites keep their destinations.
+Both the worker and its fallback plan Rift's landing and roads at the recipe's sea level.
+Raising the water can flood the road, but keeps the same ground for drivers joining later.
+If the worker fails, the page plans the landing and colony together behind the cover. In a forced
+failure on Nexus with Chrome's page CPU slowed fourfold (29 December 2026, seed 102488, #1409,
+job `1229-001545-capture-3f9b329e5`), the landing took 1,359 ms and the roads and town took
+1,206 ms within an 11,893 ms gap between frames. All twelve trucks and the town appeared.
+This measures recovery only. Healthy entries run both searches in the terrain worker.
+The terrain worker surveys town lots and entrance slabs after grading the road, before
+handing the heights to the page. On a lobby descent, the colony starts as soon as the sampler uses the new
+ground, alongside terrain preparation. The cover stays up until the port, town and fleet
+are ready. Builders yield a task after about six milliseconds of work. Leaving during a
+build releases its partial meshes and colliders. The trucks take shape off scene while the
+port and town still have to be built. Scenery and fleet discovery run independently, then
+the colony joins before the pipeline batch closes. For its first draw, mask the convoy meshes
+off every camera layer. The covered renderer restores hidden parents during discovery.
+Yield a task before discovering truck materials.
+Convoy trucks use the driven vehicles' paint, trim and tyre programs with dry,
+cold liquid state. During entry, expose the running lights separately. The
+truck poses cover every detail level without forcing the hidden levels and
+idle thrusters of every truck into the world confirmation draw.
+Discovery submits one standard truck and one knobby truck per detail level.
+Confirmation draws all twelve before reveal. Where the road plan includes traffic,
+both sides of the truck windows compile under cover. The canyon and pad flights
+can show those windows even on the most distant model. The convoy origin does
+not locate a truck. Keep the middle model with its own wheels available until
+the detailed wheel shaders finish. Ask for those after the first quiet second
+unless the camera already needs the close model. Build truck bodies under
+cover and enable them only after checking the live road for players.
+Keep the dome trees and wildlife on the late list when the flight and
+possible landings are clear of them. On a dry canyon descent the waterline
+can wait too. Check clearance above the sea and away from every inland
+liquid along the flight, including across seams. Aim covered draws from the top of the
+canyon flight after the room assigns the landing spot. The port sound worker starts
+when the world comes into view, or when a muted player turns sound on.
+Buttes keep the original normals for the standalone material. While wearing the
+clipmap material they use the packed inset normals and the ring's vertex layout.
+Rift keeps the truck lanes on the physics grid. The road texture rounds the bends independently.
+Beyond the packed strip and shoulder, steep banks can use the existing bicubic terrain surface.
+Triangles under arrival seats retain their original smoothing, including across the map seam.
+The near-road exclusion for fine displacement stays in place.
+The grader rounds steep shoulders outside the lanes and retains the indices of deep cuts on Rift.
+It skips this smoothing within 96 m of the landing so vehicles can cross the original shoulder.
+The clipmap filters the normals at excavations and steep embankments
+across five grid samples in each direction for lighting. Rock cover follows the excavated
+floor and its height, using the canopy fraction of the road channel on treeless Rift.
+The slope fades the exposed beds on low sandy terraces. Each house and its entrance
+have separate foundations surveyed against the terrain triangles. Distant houses
+include the cap in the foundation mesh.
+Up to 300 fallen stones fit inside existing rock draws and their culling bounds.
+The tracks use the existing road distance and close grain, with no extra texture or pass.
+
+The survey checks low floors first and ranks the two walls by their elevation. Among views within
+three degrees of the strongest score it favours a wall visible on a phone. A turn of up to twelve
+degrees still needs eighty clear metres ahead. Both screens use the same starting places and heading.
+Frost uses the existing signed cavity, ground normal
+and grain. It adds no texture read or draw.
 
 Cold entry overlaps tread hull preparation with fleet prefetch and staging, then joins that work before it needs the vehicle draw (#151, 12 December 2026).
 

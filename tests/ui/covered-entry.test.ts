@@ -73,6 +73,34 @@ function flight() {
   return { shell, galaxy, page, input }
 }
 
+it.each([false, true])('warms the canyon flight over the same spot it reveals (connected %s)', async connected => {
+  const { shell, galaxy } = flight()
+  vi.spyOn(galaxy, 'descend').mockResolvedValue(true)
+  const camera = shell.game.camera = new PerspectiveCamera()
+  const start = { position: camera.position.clone().set(4, 125, -298), heading: 1 }
+  const x = start.position.x + (connected ? 8 : 0)
+  let placed = false
+  shell.canyonArrival = () => start
+  shell.sessionNet = () => ({ connected })
+  shell.waitForEntryWorld = async () => { placed = connected }
+  shell.onPrepareWorldArrival = () => { placed = true }
+  shell.arrivalVehicle = () => placed ? { x, z: -298, heading: 1, altitude: 1 } : { x: -340, z: -887, heading: 0, altitude: 1 }
+  shell.ground.heightAt = () => 124
+  shell.cinematic = { clearCinematicPose: vi.fn(), setCinematicPose: vi.fn() }
+  delete shell.descentPose
+  const covered = camera.position.clone()
+  shell.warmEntryGraphics = async () => {
+    covered.copy(camera.position)
+    expect(shell.game.arrivalView?.top).toEqual(covered)
+  }
+  const entering = shell.descent('ares', () => { shell.started = true })
+  await vi.runAllTimersAsync()
+  await entering
+  expect(covered).toEqual(camera.position)
+  expect(covered.x).toBeGreaterThan(x)
+  expect(shell.game.arrivalView).toBeUndefined()
+})
+
 it('gives a deferred cinematic flight the first loading hold for its warp', async () => {
   const { shell, galaxy } = flight()
   const descend = vi.spyOn(galaxy, 'descend').mockResolvedValue(true)
@@ -234,7 +262,7 @@ it('takes gesture-only input immediately and joins from the lobby form once the 
   vi.stubGlobal('matchMedia', () => ({ matches: false }))
   Object.assign(shell, { menuVisible: true, stopAttract: vi.fn(), requestEntryCursor: vi.fn(), unlockAudio: vi.fn(),
     begin: vi.fn(), onPlay: vi.fn(), descent: vi.fn() })
-  shell.play(true, false, 13, 'desert')
+  shell.play(true, false, 'desert')
   expect(shell.requestEntryCursor).toHaveBeenCalledOnce()
   expect(shell.unlockAudio).toHaveBeenCalledOnce()
   expect(shell.begin).not.toHaveBeenCalled()
@@ -243,7 +271,7 @@ it('takes gesture-only input immediately and joins from the lobby form once the 
   expect(destination).toBe('desert')
   covered()
   expect(shell.begin).toHaveBeenCalledOnce()
-  expect(shell.onPlay).toHaveBeenCalledWith({ timeOfDay: 13, automatic: false })
+  expect(shell.onPlay).toHaveBeenCalledWith({ automatic: false })
 })
 
 it('uses the covered entry when returning after Exit World', () => {
@@ -343,7 +371,7 @@ it.each([false, true])('keeps deferred direct entry muted and only cues a manual
   const sessionNet = vi.fn(() => ({ connected: true, arrivalPlacementPending: false, joinStatus: '' }))
   Object.assign(shell, {
     menuVisible: true, closeMenu: () => { shell.menuVisible = false },
-    stopAttract: vi.fn(), unlockAudio: vi.fn(), requestEntryCursor: vi.fn(), lobbySolarHour: () => 13,
+    stopAttract: vi.fn(), unlockAudio: vi.fn(), requestEntryCursor: vi.fn(),
     begin: () => { shell.started = true }, sessionNet,
     onPlay: () => {
       expect(holds).toBe(2)
@@ -353,7 +381,7 @@ it.each([false, true])('keeps deferred direct entry muted and only cues a manual
     onWorldArrival: vi.fn(() => expect.soft(holds).toBe(0)),
   })
   const releasePending = shell.audio.holdLoadingAudio()
-  shell.resumeDeferredEntry(() => shell.play(false, automatic, undefined, 'desert'), releasePending)
+  shell.resumeDeferredEntry(() => shell.play(false, automatic, 'desert'), releasePending)
   expect(holds).toBe(1)
   expect(shell.game.holdDraws).toBe(true)
   await vi.runAllTimersAsync()
@@ -1103,7 +1131,8 @@ it('overlaps warmCpuDuringBatch with WebGPU batch.ready(), emits Compiling graph
     },
   })
   let entryResolved = false
-  const entryRun = game.precompile((label?: string) => { if (label) labels.push(label) }).then(() => { entryResolved = true })
+  const settleHour = vi.fn()
+  const entryRun = game.precompile((label?: string) => { if (label) labels.push(label) }, settleHour).then(() => { entryResolved = true })
   await vi.advanceTimersByTimeAsync(20)
   // Both batch.ready() and warmCpuDuringBatch are running concurrently, and the label moved to Compiling graphics pipelines.
   expect(labels).toContain('Compiling graphics pipelines')
@@ -1114,11 +1143,13 @@ it('overlaps warmCpuDuringBatch with WebGPU batch.ready(), emits Compiling graph
   await vi.advanceTimersByTimeAsync(20)
   expect(cpuFinished).toBe(false)
   expect(entryResolved).toBe(false)
+  expect(settleHour).not.toHaveBeenCalled()
   releaseCpu()
   await vi.advanceTimersByTimeAsync(200)
   await entryRun
   expect(cpuFinished).toBe(true)
   expect(entryResolved).toBe(true)
+  expect(settleHour).toHaveBeenCalledOnce()
 })
 
 it('still completes warmCpuDuringBatch before entry resolves on WebGL2 with no CoveredPipelines batch', async () => {

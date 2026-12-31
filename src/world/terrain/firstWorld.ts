@@ -21,7 +21,7 @@ import { recordStartupPhase, startupTiming } from '../../core/diagnostics'
 import { type SliceStep, nextFrame } from '../../core/sliced'
 import { params, worldSeed } from '../../../shared/params'
 import { type BootGround, type BootTerrain, startBootTerrain, terrainKey } from './bootTerrain'
-import { TERRAIN_PARAM_IDS, currentTerrainSettings } from './settings'
+import { TERRAIN_PARAM_IDS, currentTerrainSettings, hasMarsOceans } from './settings'
 
 /** Main thread time a frame of the idle lobby gives to the world behind it, and what it gives once a player waits. */
 const IDLE_BUDGET_MS = 10
@@ -60,6 +60,7 @@ export class FirstWorld {
   /** Counts the builds begun; a build whose number has passed is dropped. */
   private turn = 0
   private waiting: boolean
+  private readonly onPage: boolean
   private built = false
   private settling?: ReturnType<typeof setTimeout>
   /** The world settings from before the first tap, for a tap that changes its mind. */
@@ -80,10 +81,12 @@ export class FirstWorld {
    * `selfStart`: play starts by itself on this page, and nobody uses the lobby meanwhile.
    * `fetchGround`: start on the files of the ground the settings now describe (#926). Only for a world somebody waits to enter.
    */
-  constructor(private readonly selfStart = false, private readonly fetchGround: () => void = () => {}) {
+  constructor(selfStart = false, private readonly fetchGround: () => void = () => {}) {
     this.waiting = selfStart
-    if (selfStart) this.standstill = new Promise(resolve => { this.moving = resolve })
-    this.boot = selfStart ? null : startBootTerrain(worldSeed.value)
+    // An invite changes the arrival, but needs the same roads as its host.
+    this.onPage = selfStart && !hasMarsOceans(currentTerrainSettings())
+    if (this.onPage) this.standstill = new Promise(resolve => { this.moving = resolve })
+    this.boot = this.onPage ? null : startBootTerrain(worldSeed.value)
   }
 
   /** Somebody waits to enter: finish fast. */
@@ -183,7 +186,7 @@ export class FirstWorld {
     if (this.built || key === this.key) return
     this.key = key
     this.turn++
-    if (this.selfStart) return
+    if (this.onPage) return
     const worker = this.boot?.release()
     // Null: a worker cannot run on this page, and the next world must be told so too.
     if (this.boot && worker === null) this.boot = { ...this.boot, key, result: Promise.resolve(null) }
@@ -226,6 +229,12 @@ export class FirstWorld {
           // The ground is in the first step of every world (ProceduralTerrain.buildSteps).
           this.moving?.()
           if (step.done) return { world: step.value, pieces, longest, slowest }
+          // A failed terrain worker can leave a world needing its own
+          // planner. Resume on a fresh frame after it loads, if still wanted.
+          if (step.value && step.value !== 'task') {
+            await step.value
+            break
+          }
         } while (spent < budget)
       }
     } finally {

@@ -239,6 +239,11 @@ export class SpaceBaseSystem implements System {
   private cachedCelebration: CelebrationCycle | null = null
   private readonly solidMaterial: THREE.MeshStandardNodeMaterial
   private readonly glassMaterial: THREE.MeshStandardNodeMaterial
+
+  /** Borrowed by Spoke town. This system owns and releases both materials. */
+  get colonyMaterials() {
+    return { solid: this.solidMaterial, glass: this.glassMaterial } as const
+  }
   private readonly mistMaterial: THREE.MeshBasicNodeMaterial
   private readonly butterflyMaterial: THREE.MeshBasicNodeMaterial
   private readonly entries: BaseEntry[] = []
