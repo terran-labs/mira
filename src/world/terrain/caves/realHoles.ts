@@ -3,7 +3,7 @@
  *
  * Eligible dry caverns (hillside caverns, through-tunnels, burrows, dry volcano chambers/lava tubes,
  * and Alpine cliff shelters) keep their hill uncarved in `data.heights` while owning whole 4 m
- * terrain cells where they open or collar the surface plus a 2-cell ring of plain cells round them.
+ * terrain cells where they open the surface plus a 2-cell ring of plain cells round them.
  * The terrain gives those cells up in drawing (via terrainInsets.ts -> clipmap ring index cuts,
  * far RTIN cell omission, and chunked fallback) and in collision (collider.ts chunked
  * heightfield/trimesh colliders), and each cavern draws its cut cells through the clipmap's own
@@ -177,7 +177,7 @@ function combinedSurfaceField(data: TerrainData, caverns: readonly CavernPlaceme
 const LATTICE = 4
 /** Sub-cell lattice divisions keeping a 1 m cave-lip bisection spacing across 4 m (4) and 2 m (2) cells. */
 const latticeFor = (cell: number): number => Math.max(2, Math.min(LATTICE, Math.round(cell)))
-/** How far above and below the surface a cell is probed for rock that stands proud or air that opens it. */
+/** Depth below the surface to probe for air. */
 const PROBE = 0.05
 /**
  * Plain-cell ring width around changed cells: 2 cells ensures every corner of every changed cell
@@ -207,12 +207,18 @@ function cellChanged(
   const lattice = latticeFor(cell)
   for (let j = 0; j <= lattice; j++) for (let i = 0; i <= lattice; i++) {
     const x = x0 + i * cell / lattice, z = z0 + j * cell / lattice
-    const under = surfaceField(data, c, x, z, -PROBE, sample)
+    // Since #1383 rockField ends with smoothMin(ground - y, cavity, ...).
+    // It can only cut the hill. Above it the result is always negative, and
+    // at or below the floor surfaceField clamps both tests to solid ground.
+    toLocal(c, x, z, local)
+    const h = terrainSurfaceAt(data, x, z)
+    const floor = floorAt(c, local.s) + FLOOR_LIFT
+    if (h <= floor) continue
+    const under = h - PROBE <= floor ? FLOOR_FIELD : rockField(c, local.s, local.t, h - PROBE, h, sample).value
     if (under < 0) return true // air under the surface: an opening
     // Land less than PROBE over the cave's floor reads as floor from there, and is cut all the same. Taken for untouched,
     // such a cell kept its edge beside a neighbour cut under, and the grass hung 5 to 7 cm over the floor of a mouth (#817).
-    if (under <= FLOOR_FIELD && surfaceField(data, c, x, z, 0, sample) < 0) return true
-    if (surfaceField(data, c, x, z, PROBE, sample) > 0) return true // rock over the surface: a collar
+    if (under <= FLOOR_FIELD && rockField(c, local.s, local.t, h, h, sample).value < 0) return true
   }
   return false
 }
