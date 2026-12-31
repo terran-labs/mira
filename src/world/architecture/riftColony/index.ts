@@ -1,5 +1,7 @@
 import { Mesh } from 'three/webgpu'
-import { nearestImage } from '../../../../shared/wrap'
+import { nearestImage, wrapDistance } from '../../../../shared/wrap'
+import { RAPIER } from '../../../core/physics'
+import type { WorldPerson } from '../../people'
 import { nextTask } from '../../../core/sliced'
 import type { Game } from '../../../core/Game'
 import type { ColonySite } from '../../riftTraffic/colony'
@@ -86,6 +88,20 @@ export async function makeTown({game,ground,plan,materials,staged=false}:Site,ca
   const prepared=[mesh,far]
   if(trail)prepared.push(trail)
   const roadHeight=roadSampler(town,ground,size,built.floor)
+  function occupied(v: WorldPerson){
+    const radius=Math.max(.5,v.radius??0)
+    // A shell is empty to Rapier even when the entire vehicle is inside.
+    // Keep the gardens clear, then test the walls and both road meshes
+    // in their own wrapped image, including the straight and launch loop.
+    if(v.y-radius<town.y+120 && park!.lights.some(p=>wrapDistance(p.x,p.z,v.x,v.z,size)<p.r+radius+5))return true
+    const ball=new RAPIER.Ball(radius), rotation={x:0,y:0,z:0,w:1}
+    function hits(c:RAPIER.Collider,centre:{x:number;z:number}){
+      const base=c.translation()
+      const at={x:nearestImage(v.x,base.x+centre.x-town.x,size),y:v.y,z:nearestImage(v.z,base.z+centre.z-town.z,size)}
+      return c.intersectsShape(ball,at,rotation)
+    }
+    return hits(park!.body,town)||colliders.some(c=>hits(c,{x,z}))
+  }
   function stand(){
     for(const collider of colliders)collider.setEnabled(true)
     park!.stand()
@@ -95,5 +111,5 @@ export async function makeTown({game,ground,plan,materials,staged=false}:Site,ca
   else draw()
   scene.add(mesh,far)
   if(trail)scene.add(trail)
-  return {roads,roadHeight,lights:park.lights,stand,fixedUpdate,draw,warm:park.warm,meshes:()=>[...prepared,...park!.meshes],dispose}
+  return {roads,roadHeight,lights:park.lights,occupied,stand,fixedUpdate,draw,warm:park.warm,meshes:()=>[...prepared,...park!.meshes],dispose}
 }

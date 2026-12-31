@@ -168,5 +168,5 @@ export async function habitat({game,ground,materials,plan,staged=false}:Site,cli
     try { await warm() }
     catch(error){dispose();throw error}
   }
-  return {stand,fixedUpdate,draw,dispose,meshes,warm,lights:far.lights}
+  return {body,stand,fixedUpdate,draw,dispose,meshes,warm,lights:far.lights}
 }

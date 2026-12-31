@@ -817,15 +817,16 @@ export class ProceduralTerrain implements Terrain {
   private stagedColony?: import('../riftTraffic/colony').ColonyPart
   private colonySwept = 0
   private colonyFailure?: string
+  private cancelColonyRetry?: () => void
   private cancelColonyWarm?: () => void
   private colonyFrame = 0
   private colonyReady?: Promise<void>
   private colonyLifetime?: System
 
   get spoketownStatus(): string | undefined {
-    if (!this.data.riftTraffic) return
+    if (!this.data?.riftTraffic) return
     if (this.colonyFailure) return 'failed (' + this.colonyFailure + ')'
-    return this.colony ? 'ready' : this.colonyReady ? 'building' : undefined
+    return this.colony && !this.colony.waiting ? 'ready' : this.colonyReady ? 'building' : undefined
   }
 
   private dropColony() {
@@ -834,6 +835,8 @@ export class ProceduralTerrain implements Terrain {
       this.look.setGardenLights([])
       this.clip?.look.setGardenLights([])
     }
+    this.cancelColonyRetry?.()
+    this.cancelColonyRetry = undefined
     this.colonyFailure = undefined
     this.landmarksVer = -1
     this.cancelColonyWarm?.()
@@ -845,18 +848,18 @@ export class ProceduralTerrain implements Terrain {
     this.colony = undefined
   }
 
-  private standColony() {
+  private standColony(late = false) {
     const built = this.stagedColony
     if (!built) return
     this.cancelColonyWarm?.()
     this.cancelColonyWarm = undefined
     this.stagedColony = undefined
     this.colony = built
+    built.stand?.(late)
     if (built.lights) {
       this.look.setGardenLights(built.lights)
       this.clip?.look.setGardenLights(built.lights)
     }
-    built.stand?.()
     built.fixedUpdate(0)
     built.draw(0)
   }
@@ -866,11 +869,40 @@ export class ProceduralTerrain implements Terrain {
     if (!staged || this.cancelColonyWarm) return
     const data = this.data
     this.cancelColonyWarm = this.game.warmHiddenMeshes([...staged.meshes()], () => {
-      if (!this.disposed && this.data === data && this.stagedColony === staged) this.standColony()
+      if (!this.disposed && this.data === data && this.stagedColony === staged) this.standColony(true)
     })
   }
 
-  private loadColony() { return import('../riftTraffic/colony') }
+  private loadColony(previous?: unknown) {
+    // A browser can cache a failed fetch by URL. Only vary the query
+    // for this origin's own hashed colony chunk.
+    const address = previous && /https?:\/\/[^\s"']+/.exec(String(previous))?.[0]
+    if (typeof address === 'string' && typeof location !== 'undefined' && URL.canParse(address)) {
+      const url = new URL(address)
+      if (url.origin === location.origin && /^\/assets\/colony-[\w-]+\.js$/.test(url.pathname)) {
+        url.search = '?retry=' + Date.now()
+        return import(/* @vite-ignore */ url.href) as Promise<typeof import('../riftTraffic/colony')>
+      }
+    }
+    return import('../riftTraffic/colony')
+  }
+
+  private async fetchColony(stale: () => boolean) {
+    let failure: unknown
+    try { return await this.loadColony() } catch (error) { failure = error }
+    const start = performance.now()
+    for (const at of [600, 3000, 10000, 30000]) {
+      if (stale()) return
+      await new Promise<void>(resolve => {
+        const timer = setTimeout(resolve, Math.max(0, at - (performance.now() - start)))
+        this.cancelColonyRetry = () => { clearTimeout(timer); resolve() }
+      })
+      if (stale()) return
+      this.cancelColonyRetry = undefined
+      try { return await this.loadColony(failure) } catch (error) { failure = error }
+    }
+    throw failure
+  }
 
   private prepareColony() {
     this.dropColony()
@@ -878,11 +910,21 @@ export class ProceduralTerrain implements Terrain {
     // Game releases systems in reverse order. Drop the borrowed meshes
     // before the base releases either material, even during a partial boot.
     if (plan && !this.colonyLifetime) {
+      let checkIn = 0
       this.colonyLifetime = this.game.add({
         farGroups: () => (this.colony ?? this.stagedColony)?.farGroups?.() ?? [],
         // A cover can also expire before its sweep ever reaches this system.
-        update: () => {
+        update: dt => {
           if (this.stagedColony && this.game.worldInView && !this.game.isPreEntry?.()) this.warmLateColony()
+          if (this.colony?.waiting && (checkIn -= dt) <= 0) {
+            checkIn = .2
+            const previous = this.colony.lights
+            this.colony.stand?.(true)
+            if (!previous && this.colony.lights) {
+              this.look.setGardenLights(this.colony.lights)
+              this.clip?.look.setGardenLights(this.colony.lights)
+            }
+          }
         },
         warmAfterScenery: async warm => {
           // A new entry can reuse the same ground after a failed load.
@@ -917,22 +959,7 @@ export class ProceduralTerrain implements Terrain {
     if (!plan) return
     // A second visit can reuse the same data and lifetime. Only this build owns its result.
     const stale = (): boolean => this.disposed || this.data !== data || this.colonyReady !== ready
-    const ready: Promise<void> = this.loadColony().catch(async error => {
-      if (stale()) return
-      await new Promise(resolve => setTimeout(resolve, 600))
-      if (stale()) return
-      // Browsers can remember a failed module fetch by URL. Retry only
-      // our own hashed colony chunk, never an arbitrary URL from an error.
-      const address = /https?:\/\/[^\s"']+/.exec(String(error))?.[0]
-      if (address && typeof location !== 'undefined' && URL.canParse(address)) {
-        const url = new URL(address)
-        if (url.origin === location.origin && /^\/assets\/colony-[\w-]+\.js$/.test(url.pathname)) {
-          url.search = '?retry=' + Date.now()
-          return import(/* @vite-ignore */ url.href) as Promise<typeof import('../riftTraffic/colony')>
-        }
-      }
-      return this.loadColony()
-    }).then(async mod => {
+    const ready: Promise<void> = this.fetchColony(stale).then(async mod => {
       if (!mod || stale()) return
       const colony = await mod.makeColony({ game: this.game, ground: this.sampler, plan, materials: this.spaceBases.colonyMaterials, staged: true }, stale)
       if (stale()) { colony?.dispose(); return }

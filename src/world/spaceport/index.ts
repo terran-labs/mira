@@ -135,7 +135,7 @@ export function createSpaceport(game: Pick<Game, 'camera' | 'scene' | 'world'>, 
   const prepared = [...levels.meshes, ...effects.meshes]
   const precompileMeshes = () => prepared
   return {
-    stand: collision.stand, fixedUpdate, renderUpdate, revealed: sound.revealed, precompileMeshes, precompileFirstMeshes: precompileMeshes,
+    occupied: collision.occupied, stand: collision.stand, fixedUpdate, renderUpdate, revealed: sound.revealed, precompileMeshes, precompileFirstMeshes: precompileMeshes,
     precompileQualityMeshes: precompileMeshes,
     dispose() {
       sound.dispose()
@@ -221,6 +221,7 @@ export async function makeSpaceport({ game, ground, plan, staged = false }: {
   game.scene.add(pad)
   const meshes = [...runtime.precompileMeshes(), pad]
   return {
+    occupied: runtime.occupied,
     stand() { runtime.stand(); pad.visible = true },
     fixedUpdate: (_dt: number) => runtime.fixedUpdate(),
     draw(dt: number) {
