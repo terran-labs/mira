@@ -3094,9 +3094,9 @@ export class ProceduralTerrain implements Terrain {
     if (covered()) yield* this.underCover(this.faunaSteps())
     else if (crossing) drain(this.faunaSteps())
     else if (watched) { yield* this.faunaSteps(changed); yield }
-    // The galaxy covers Glacial during entry. Keep the short slices for input and
-    // cancellation without spending a refresh on each piece of the Yeti family.
-    else if (village || look === 0) for (const step of this.faunaSteps()) yield step ?? (village && this.staged ? 'task' : undefined)
+    // Under the galaxy, yield for input and cancellation without spending a
+    // refresh on every slice of the Yeti family or Fire's forest and residents.
+    else if (village || look === 0) for (const step of this.faunaSteps()) yield step ?? (this.staged ? 'task' : undefined)
     else this.refreshFauna()
     if (pause && !watched) yield
     this.marsPebbles.rebuild()
