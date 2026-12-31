@@ -793,7 +793,8 @@ export class Inspector {
   private pauseSwitch: Switch | undefined
   private phoneHomeButton?: HTMLButtonElement
 
-  private ensureBuilt(): void {
+  /** Prepare controls without attaching the rail or changing its visibility. */
+  ensureBuilt(): void {
     if (this.dirty || params.count !== this.known) {
       const force = this.dirty
       this.dirty = false
@@ -972,33 +973,7 @@ export class Inspector {
     }
     // Extra cards are the same elements across rebuilds, so they keep their open state.
     for (const extra of this.extras.values()) { this.place(extra); extra.fill?.() }
-    // Open what the last visit left open, as each card arrives.
-    for (const id of [...this.restoring]) {
-      const card = cards.querySelector<HTMLElement>(`:scope > .wi-card[data-section="${CSS.escape(id)}"]`)
-      if (card) { this.restoring.splice(this.restoring.indexOf(id), 1); if (!card.classList.contains('is-open')) this.toggle(card, true) }
-    }
-    // Cards that did not come back are no longer open.
-    const present = new Set([...this.element.querySelectorAll<HTMLElement>('.wi-card.is-open')].map(card => card.dataset.section!))
-    for (let i = this.openOrder.length - 1; i >= 0; i--) if (!present.has(this.openOrder[i])) this.openOrder.splice(i, 1)
-    this.cardRows.length = 0
-    const liveCards = this.live.cards
-    for (let i = 0; i < liveCards.length; i++) {
-      const card = liveCards[i]!
-      const id = card.dataset.section!
-      let sum = this.cardSumCache.get(card)
-      if (!sum) {
-        sum = card.getElementsByClassName('wi-sum')[0] as HTMLElement
-        if (sum) this.cardSumCache.set(card, sum)
-      }
-      if (sum) {
-        this.cardRows.push({
-          id,
-          extra: this.extras.get(id),
-          sum,
-          fallback: this.sectionFallbackSum.get(id) || '0 properties',
-        })
-      }
-    }
+    this.indexCards(cards)
     this.clockRow = this.rows.get(sunTimeOfDay.def.id)
     // Under the planet's hour (UTC), the hour where you stand (#651): a line the row always has,
     // so nothing moves when it fills in, in the day length row's note style and the row's format.
@@ -1142,6 +1117,36 @@ export class Inspector {
     sync(); this.presetSyncs.push(sync)
     return fold
   }
+  private indexCards(cards: Element): void {
+    // Open what the last visit left open, as each card arrives.
+    for (const id of [...this.restoring]) {
+      const card = cards.querySelector<HTMLElement>(`:scope > .wi-card[data-section="${CSS.escape(id)}"]`)
+      if (card) { this.restoring.splice(this.restoring.indexOf(id), 1); if (!card.classList.contains('is-open')) this.toggle(card, true) }
+    }
+    // Cards that did not come back are no longer open.
+    const present = new Set([...this.element.querySelectorAll<HTMLElement>('.wi-card.is-open')].map(card => card.dataset.section!))
+    for (let i = this.openOrder.length - 1; i >= 0; i--) if (!present.has(this.openOrder[i])) this.openOrder.splice(i, 1)
+    this.cardRows.length = 0
+    const liveCards = this.live.cards
+    for (let i = 0; i < liveCards.length; i++) {
+      const card = liveCards[i]!
+      const id = card.dataset.section!
+      let sum = this.cardSumCache.get(card)
+      if (!sum) {
+        sum = card.getElementsByClassName('wi-sum')[0] as HTMLElement
+        if (sum) this.cardSumCache.set(card, sum)
+      }
+      if (sum) {
+        this.cardRows.push({
+          id,
+          extra: this.extras.get(id),
+          sum,
+          fallback: this.sectionFallbackSum.get(id) || '0 properties',
+        })
+      }
+    }
+  }
+
   private place(extra: ExtraCard): void {
     const cards = this.element.querySelector('.wi-cards')!
     // The sidebar's cards keep one order (model.ts CARD_ORDER) whatever order they arrive in.
@@ -1170,21 +1175,26 @@ export class Inspector {
     head.innerHTML = CARD_HEAD; head.querySelector('h3')!.textContent = title
     body.classList.add('wi-body'); body.hidden = true; body.inert = true
     card.append(head, this.panelClose(), body)
-    this.extras.set(id, { ...options, id, card, summary })
-    // Rebuild so the ids it owns leave their old cards, then place and fill it.
-    // While closed or deferred before first open, place the card shell only and build once on open.
-    if (!this.shown || this.dirty) {
-      this.place(this.extras.get(id)!)
-      this.dirty = true
-    } else {
-      this.build()
-    }
+    const extra = { ...options, id, card, summary }
+    this.extras.set(id, extra)
+    this.place(extra)
+    this.extraChanged(extra)
     return card
   }
   removeCard(id: string): void {
     const extra = this.extras.get(id); if (!extra) return
     this.moving.get(extra.card)?.cancel(); this.moving.delete(extra.card)
     this.extras.delete(id); extra.card.remove()
+    this.extraChanged(extra)
+  }
+  private extraChanged(extra: ExtraCard): void {
+    // Build comes and goes with editing permission. A standalone card changes
+    // the stack and its summaries, but none of the existing settings rows.
+    if (!this.dirty && !this.beforeSearch && !extra.owns && !extra.fill && !this.tree.some(section => section.id === extra.id)) {
+      this.indexCards(this.element.querySelector('.wi-cards')!)
+      this.syncSingle()
+      return
+    }
     if (!this.shown || this.dirty) this.dirty = true
     else this.build()
   }

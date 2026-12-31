@@ -2553,7 +2553,8 @@ export class Caverns implements System {
     if (!this.shadowWarm) {
       const zeros = new Float32Array(3)
       const geometry = caveRockGeometry('cave-shadow-warm', {
-        positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+        // Coincident vertices cannot leave a pixel in either shadow map.
+        positions: new Float32Array(9), normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
         skin: zeros, light: zeros, glow: zeros, volcanic: zeros, indices: new Uint32Array([0, 1, 2]),
       })
       this.shadowWarm = new THREE.Mesh(geometry, this.caveRock.material)

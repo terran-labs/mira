@@ -798,7 +798,7 @@ colliders when the camera or a moving body approaches. Calls without a camera bu
 
 Only the detailed 1 m rock casts sun shadows on desktop. If none is present at
 entry or a quality change, a hidden triangle in the same rock material prepares
-the sun depth graphs under cover. It stays hidden during play (#1130).
+the sun depth graphs under cover. It has zero area and stays hidden during play (#1130).
 
 The terrain worker builds the great hall (#1383) with the near cave and transfers its
 stone, separate collision mesh and floor shading. The stone shares the dripstone draw.
@@ -1224,6 +1224,10 @@ on the Fold8 at High the synchronous build of 165 draws' pipelines held the GPU 
 (startup phase "frame 1 render end to GPU work done"), during which it presented nothing and the
 lobby stood frozen for about 16 s after it appeared (4 December 2026, `window.miraStartup`).
 The WebGL 2 path has no asynchronous request and draws as before.
+
+The desktop inspector prepares its controls off screen during the pipeline wait.
+The HUD entrance still decides when to show them. Adding or removing the Build
+card keeps the existing settings controls in place (#1130).
 
 **The lobby opens before the first world exists.** The loading screen lifts as soon as the lobby can
 be used. The terrain worker makes the first world's ground, and the main thread builds the rest a piece

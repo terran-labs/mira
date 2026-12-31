@@ -48,6 +48,8 @@ it('prepares the near rock’s sun shadows before a desktop driver reaches the f
     expect(caster, 'both sun maps need the rock before the drive').toBeDefined()
     expect(scene.getObjectById(caster!.id)).toBe(caster)
     expect(caster!.visible).toBe(false)
+    caster!.geometry.computeBoundingSphere()
+    expect(caster!.geometry.boundingSphere!.radius, 'the warm mesh cannot cast a visible shadow').toBe(0)
     expect([...caves.precompileQualityMeshes()]).toContain(caster)
     camera.position.set(cave.centreX, 0, cave.centreZ)
     for (let i = 0; i < 2000 && !caves.nearBuiltCount; i++) {

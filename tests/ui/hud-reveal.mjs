@@ -118,6 +118,28 @@ try {
       // Reduced motion: every box during the reveal is its final box.
       if (label === 'reduced') { const e = end.get(g.name); if (e) assert.equal(place(g.translate), place(e.translate), `${label}: ${g.name} moved under reduced motion`) }
     }
+    if (label === 'desktop') {
+      // Changing edit permission must leave the player's other controls in place.
+      const cards = await page.evaluate(() => {
+        const { shell } = window.mira
+        const rail = shell.inspector.element
+        const order = () => [...rail.querySelectorAll('.wi-cards > .wi-card')].map(c => c.dataset.section)
+        const row = rail.querySelector('[data-section="world"] .wi-row')
+        shell.removeCard('build')
+        const body = document.createElement('div')
+        shell.addCard('build', 'Build', body, () => 'Ready', { remember: false })
+        shell.showCard('build')
+        const opened = shell.cardShown('build')
+        shell.removeCard('build')
+        const removed = !shell.cardShown('build') && !order().includes('build')
+        shell.addCard('build', 'Build', body, () => 'Ready', { remember: false })
+        const sections = order()
+        const world = sections.indexOf('world')
+        const sameRow = !!row && rail.querySelector('[data-section="world"] .wi-row') === row
+        return { opened, removed, sameRow, closed: !shell.cardShown('build'), neighbours: sections.slice(world, world + 3) }
+      })
+      assert.deepEqual(cards, { opened: true, removed: true, sameRow: true, closed: true, neighbours: ['world', 'build', 'performance'] })
+    }
     // Pause and resume: no replay.
     await page.evaluate(() => { window.mira.shell.openMenu(); window.mira.shell.closeMenu() })
     await page.waitForTimeout(200)
