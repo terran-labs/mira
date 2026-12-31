@@ -1,5 +1,5 @@
 /**
- * Inspect rendered terrain for narrow bright or dark ridges (#1686). Report only.
+ * Inspect rendered terrain for narrow ridges (#1686) and broad bed edges (#1684). Report only.
  * In a queued capture: node tools/seam-scan.mjs desktop  (or phone-medium)
  * Options: --world=swamp --seed=517214 --places=5 --directions=3 --hour=13.52
  * --replay=pose.json takes a saved view from results.json instead of sampling.
@@ -25,6 +25,61 @@ const seed = replay?.seed ?? Number(option('seed', 517214))
 // Run in the page. Signed local contrast on both sides of the centre.
 // A single step has no return edge. Sample each channel to catch coloured glints.
 function installDetector() {
+  // Average 4 by 4 blocks before looking for steps. Comparing with exactly
+  // the same view without geology rejects silhouettes and cast shadows.
+  const tones = new WeakMap()
+  function tone(frame) {
+    if (tones.has(frame)) return tones.get(frame)
+    const { pixels, width, height } = frame
+    const w = width >> 2, h = height >> 2, grid = new Float32Array(w * h)
+    for (let y = 0; y < h * 4; y++) for (let x = 0; x < w * 4; x++) {
+      const i = (y * width + x) * 4
+      grid[(y >> 2) * w + (x >> 2)] += (pixels[i] + 2 * pixels[i + 1] + pixels[i + 2]) / 64
+    }
+    const result = { grid, w, h }
+    tones.set(frame, result)
+    return result
+  }
+
+  // The step must persist farther out on both sides. A narrow stripe
+  // returns to its original tone there. Reject gradual ramps as well.
+  function borderSignal(frame, { a, b, vertical }, ref) {
+    const { grid, w } = tone(frame), s = vertical ? 1 : w
+    const dx = (b[0] - a[0]) / 124, dy = (b[1] - a[1]) / 124
+    let change = 0, outer = 0, residual = 0
+    // Each quarter must step in the same direction. Average along
+    // the line before comparing so individual flecks of grit cancel.
+    for (let j = 0; j < 32; j += 8) {
+      let near = 0, far = 0, control = 0
+      for (let k = j; k < j + 8; k++) {
+        const i = ((a[1] >> 2) + Math.round(k * dy)) * w + (a[0] >> 2) + Math.round(k * dx)
+        near += grid[i + s] - grid[i - s]
+        far += grid[i + 3 * s] - grid[i - 3 * s]
+        if (ref) control += ref[i + s] - ref[i - s]
+      }
+      if (Math.abs(near) < 14 || near * change < 0 || near * far <= 0) return 0
+      change += near
+      outer += far
+      residual += Math.abs(control)
+    }
+    if (residual > Math.abs(change) * 0.25 || Math.abs(outer) < Math.abs(change) * 0.4 || Math.abs(outer) > Math.abs(change) * 1.8) return 0
+    return change
+  }
+  window.findBorders = (frame, control) => {
+    const { w, h } = tone(frame), ref = tone(control).grid, found = []
+    for (const vertical of [false, true]) {
+      const width = vertical ? h : w, height = vertical ? w : h
+      const point = (u, v) => (vertical ? [v, u] : [u, v]).map(n => 4 * n + 2)
+      for (let x = 0; x + 32 <= width; x += 16) for (let dy = -30; dy <= 30; dy += 2) {
+        for (let y = 4 - Math.min(0, dy); y < height - 4 - Math.max(0, dy); y++) {
+          const line = { vertical, a: point(x, y), b: point(x + 31, y + dy) }
+          const delta = borderSignal(frame, line, ref)
+          if (Math.abs(delta) >= 96) found.push({ ...line, border: true, sign: Math.sign(delta), score: Math.round(Math.abs(delta) * 4) })
+        }
+      }
+    }
+    return found.sort((a, b) => b.score - a.score)
+  }
   function ridge(p, i, stride) {
     let best = 0
     for (let c = i; c < i + 3; c++) {
@@ -113,11 +168,13 @@ function installDetector() {
     }
     return found.sort((a, b) => b.score - a.score)
   }
-  window.strength = ({ pixels, width: w }, line, offset = 0) => {
+  window.strength = (frame, line, offset = 0) => {
+    const { pixels, width: w } = frame
     const { a, b, vertical, sign } = line,
       stride = vertical ? 4 : 4 * w
     const n = b[+vertical] - a[+vertical]
     let total = 0
+    if (line.border) return Math.max(0, sign * borderSignal(frame, line))
     for (let i = 0; i <= n; i++) {
       const [x, y] = a.map((v, j) => Math.round(v + ((b[j] - v) * i) / n))
       const p = 4 * (y * w + x) + offset * stride
@@ -165,14 +222,31 @@ function setup({ seed, look, places, directions, level, hour, replay }) {
     let eye,
       yaw = rand() * Math.PI * 2,
       kind = 'ground'
-    if (place % 3 === 2 && caves.length) {
+    let pitch = -0.13
+    if ((look === 2 || look === 3) && place % 3 === 0) {
+      // Aim uphill at turf in the slope range where the rib mask grows.
+      for (let i = 0; i < 4000; i++) {
+        const x = (rand() - 0.5) * d.size, z = (rand() - 0.5) * d.size
+        const n = new V(), y = t.sampler.heightAndNormalAt(x, z, n)
+        if (n.y > 0.95 || n.y < 0.865 || built(x, z) || wet(x, z) || t.surfaceAt(x, z) !== 'grass') continue
+        yaw = Math.atan2(-n.x, -n.z)
+        const u = x - Math.sin(yaw) * 42, v = z - Math.cos(yaw) * 42, floor = height(u, v)
+        if (built(u, v) || wet(u, v) || y <= floor + 4) continue
+        if ([0.25, 0.5, 0.75].some(f => height(u + (x - u) * f, v + (z - v) * f) >= (floor + 2.4) * (1 - f) + y * f)) continue
+        eye = [u, floor + 2.4, v]
+        pitch = (y - eye[1]) / 42
+        kind = 'grass'
+        break
+      }
+    }
+    if (!eye && place % 3 === 2 && caves.length) {
       const c = caves.splice(Math.floor(rand() * caves.length), 1)[0]
       const x = c.x - c.dirX * 18,
         z = c.z - c.dirZ * 18
       eye = [x, Math.max(c.y, height(x, z), t.liquidLevelAt(x, z)) + 2, z]
       yaw = Math.atan2(c.dirX, c.dirZ)
       kind = 'cave'
-    } else {
+    } else if (!eye) {
       for (let i = 0; i < 1800; i++) {
         const x = (rand() - 0.5) * d.size,
           z = (rand() - 0.5) * d.size,
@@ -193,13 +267,14 @@ function setup({ seed, look, places, directions, level, hour, replay }) {
     if (!eye) throw Error('No dry camera site')
     for (let j = 0; j < directions; j++) {
       const a = yaw + (j % 2 ? 1 : -1) * Math.ceil(j / 2) * (kind === 'ground' ? 2.1 : 0.72)
-      views.push({ eye, axis: [Math.sin(a), kind === 'cave' ? 0 : -0.13, Math.cos(a)], place, kind, hour, fov: 80 })
+      views.push({ eye, axis: [Math.sin(a), kind === 'cave' ? 0 : pitch, Math.cos(a)], place, kind, hour, fov: 80 })
     }
   }
   const wait = async n => {
     for (let i = 0; i < n; i++) await new Promise(requestAnimationFrame)
   }
   const switches = {
+    geology: ['terrain.cliffGeology'],
     beds: ['terrain.bedThrow'],
     relief: ['terrain.microDisplacement'],
     far: ['terrain.rtin'],
@@ -287,16 +362,20 @@ function setup({ seed, look, places, directions, level, hour, replay }) {
       { width: w, height: h } = base
     if (!matched()) throw Error('Camera moved to ' + cam.position.toArray() + ' FOV ' + cam.fov)
     let lines = []
-    for (const line of window.findLines(base)) {
+    const bare = original['terrain.cliffGeology'] && params.get('terrain.cliffGeologyDetail').value ? await frame('geology') : null
+    if (bare && (!matched() || bare.width !== w || bare.height !== h)) throw Error('Unmatched geology control')
+    const candidates = window.findLines(base).concat(bare ? window.findBorders(base, bare) : [])
+    for (const line of candidates) {
       const { a, b } = line,
         at = f => a.map((v, j) => v + (b[j] - v) * f),
         [x, y] = at(0.5)
-      if (lines.some(l => Math.hypot(l.x - x, l.y - y) < 95)) continue
+      if (lines.some(l => l.border === line.border && Math.hypot(l.x - x, l.y - y) < 95)) continue
       // On textured ground one can draw a line through almost any set of
       // highlights. Require a ridge to stand out from four parallel controls.
       if (Math.min(...a, ...b) < 16 || Math.max(a[0], b[0]) >= w - 16 || Math.max(a[1], b[1]) >= h - 16) continue
       const signal = window.strength(base, line)
-      if (signal < [-10, -6, 6, 10].reduce((sum, k) => sum + window.strength(base, line, k), 0)) continue
+      if (!signal || (line.border && window.strength(bare, line) >= signal * 0.25)) continue
+      if (!line.border && signal < [-10, -6, 6, 10].reduce((sum, k) => sum + window.strength(base, line, k), 0)) continue
       if ([0.5, 0.1, 0.9, 0.3, 0.7].some(f => masked(at(f), w, h))) continue
       lines.push({ ...line, x, y, vanished: [] })
     }
@@ -317,21 +396,30 @@ function setup({ seed, look, places, directions, level, hour, replay }) {
     for (const mode of Object.keys(switches)) {
       if (!lines.length) break
       if (!switches[mode].some(key => original[key])) continue
-      const changed = await frame(mode)
+      const changed = mode === 'geology' ? bare : await frame(mode)
+      if (!changed) continue
       if (changed.width !== w || changed.height !== h || !matched()) throw Error('Unmatched switch view')
       for (const line of lines) if (window.strength(changed, line) < 0.25 * window.strength(base, line)) line.vanished.push(mode)
     }
     for (const [key, value] of Object.entries(original)) if (params.get(key).value !== value) params.set(key, value)
+    // A cast shadow can itself depend on the relief. Keep a broad
+    // candidate only if the independent shadow control still shows it.
+    lines = lines.filter(l => !l.border || !l.vanished.includes('shadows'))
     if (lines.length) {
-      const image = new ImageData(new Uint8ClampedArray(base.pixels), w, h)
-      for (let i = 3; i < image.data.length; i += 4) image.data[i] = 255
+      const opaque = frame => {
+        const image = new ImageData(new Uint8ClampedArray(frame.pixels), w, h)
+        for (let i = 3; i < image.data.length; i += 4) image.data[i] = 255
+        return image
+      }
+      const image = opaque(base), control = lines.some(l => l.border) && opaque(bare)
       for (const l of lines) {
-        const canvas = new OffscreenCanvas(300, 180),
+        const canvas = new OffscreenCanvas(300, l.border ? 360 : 180),
           ctx = canvas.getContext('2d')
         const left = Math.min(w - 300, Math.max(0, Math.round(l.x) - 150)),
           top = Math.min(h - 180, Math.max(0, Math.round(l.y) - 90))
         l.origin = [left, top]
         ctx.putImageData(image, -left, -top)
+        if (l.border) ctx.putImageData(control, -left, 180 - top, left, top, 300, 180)
         const bytes = new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer())
         let data = ''
         for (let i = 0; i < bytes.length; i += 8192) data += String.fromCharCode(...bytes.subarray(i, i + 8192))
@@ -356,21 +444,29 @@ function save() {
   const ranked = records.flatMap(v => v.lines.map(l => ({ ...l, v }))).sort((a, b) => b.score - a.score)
   writeFileSync(join(out, 'results.json'), JSON.stringify(records, null, 2))
   const places = new Set(records.map(r => [r.world, r.seed, r.place].join('/')))
+  const seen = new Set()
   writeFileSync(
     join(out, 'index.html'),
     `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Terrain seams</title>
 <style>body{font:16px/1.5 system-ui;margin:4%;background:#101818;color:#eef6f2}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:24px}
 article{background:#213030;padding:12px}svg{width:100%;image-rendering:pixelated}svg:hover line{display:none}small{color:#b5cdca}a{color:#9ce1d0}</style>
 <h1>Terrain seams</h1><p>${ranked.length} candidates in ${records.length} views of ${places.size} places. Strongest first. Hover to hide the guide or tap for the original crop.</p>
-<p>Switches listed below reduced the measured line contrast by at least 75%. This suggests a cause but does not prove it. <a href="results.json">Camera records</a></p>
+<p>Broad borders include the same crop without geology below. Switches listed below reduced contrast by at least 75%. The beds switch removes fault displacement. A shift can also move an edge out of the sample. <a href="results.json">Camera records</a></p>
+<label><input type="checkbox" checked onchange="document.querySelector('main').classList.toggle('all',!this.checked)"> Show only the strongest of each kind at each place</label>
+<style>main:not(.all) .repeat{display:none}</style>
 <main>${ranked
       .map(
         (
-          { v, a, b, origin: [x, y], file, sign, vanished, score },
+          { v, a, b, origin: [x, y], file, sign, vanished, score, border },
           i,
-        ) => `<article><b>${i + 1}. ${v.world} ${v.seed} · ${v.kind} · ${v.profile}</b>
-<a href="${file}"><svg viewBox="0 0 300 180"><image href="${file}" width="300" height="180"/><line x1="${a[0] - x}" y1="${a[1] - y}" x2="${b[0] - x}" y2="${b[1] - y}" stroke="#ffb733" stroke-dasharray="3 6" opacity=".75"/></svg></a>
-${sign > 0 ? 'Bright' : 'Dark'} · score ${score} · vanished with ${vanished.join(', ') || 'no switch'}<br><small>Eye ${v.eye.map(n => n.toFixed(1)).join(', ')}<br>Direction ${v.axis.map(n => n.toFixed(3)).join(', ')} · level ${v.level}</small></article>`,
+        ) => {
+          const key = [v.world, v.seed, v.place, !!border].join('/')
+          const repeat = seen.has(key)
+          seen.add(key)
+          return `<article class="${repeat ? 'repeat' : ''}"><b>${i + 1}. ${v.world} ${v.seed} · ${v.kind} · ${v.profile}</b>
+<a href="${file}"><svg viewBox="0 0 300 ${border ? 360 : 180}"><image href="${file}" width="300" height="${border ? 360 : 180}"/><line x1="${a[0] - x}" y1="${a[1] - y}" x2="${b[0] - x}" y2="${b[1] - y}" stroke="#ffb733" stroke-dasharray="3 6" opacity=".75"/></svg></a>
+${border ? 'Broad border' : sign > 0 ? 'Bright line' : 'Dark line'} · score ${score} · vanished with ${vanished.join(', ') || 'no switch'}<br><small>Eye ${v.eye.map(n => n.toFixed(1)).join(', ')}<br>Direction ${v.axis.map(n => n.toFixed(3)).join(', ')} · level ${v.level}</small></article>`
+        },
       )
       .join('')}</main>`,
   )
@@ -385,7 +481,7 @@ async function scan(browser, world) {
           hasTouch: true,
           userAgent: 'Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36',
         }
-      : { viewport: { width: 2040, height: 1187 } },
+      : { viewport: replay?.viewport ?? { width: 2040, height: 1187 } },
   )
   try {
     await page.addInitScript(v => localStorage.setItem('mira.graphics.profile', v), phone ? '1' : '2')
