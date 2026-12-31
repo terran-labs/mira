@@ -19,7 +19,8 @@ export function rememberFireRamp(data: TerrainData, grade: SiteGrade) {
   const toe = lane.toeY ?? grade.y
   const free = length2D(lane.x - pad.x, lane.z - pad.z) - PAD_DECK_RADIUS - 2 * data.cell * Math.SQRT2
   const delta = Math.max(0, free) * FIRE_MAX_GRADE / Math.SQRT2
-  const floor = Math.max(toe - delta, Math.min(toe + delta, pad.y))
+  // The collider and the sampled ground store Float32 heights.
+  const floor = new Float32Array([Math.max(toe - delta, Math.min(toe + delta, pad.y))])[0]
   ramps.set(data, { x: lane.x, z: lane.z, toe, floor })
   return floor
 }
@@ -31,6 +32,7 @@ export function rememberFireRamp(data: TerrainData, grade: SiteGrade) {
 export const fireApronPass: TerrainPass = {
   name: 'fireApron',
   run(data) {
+    if (!data.fireRegions) return
     const base = data.spaceBases?.[0]?.featured
     const pad = base?.joined ? base : data.layout.spawns[0]
     if (!pad) return

@@ -254,7 +254,7 @@ export function readArrivalView(sampler: HeightSampler, x: number, z: number, de
     far[i] = clear / farReach
     across[i] = seen > 0 ? seenWater / Math.max(seen, 8) : 0
     const drives = !base || (laneDrives((u, v) => sampler.heightAt(u, v), { x, z }, -dx, -dz, waterNear)
-      && (!data.fireRegions || clearFireExit(sampler, x, z, dx, dz)))
+      && (!data.fireRegions || fireExitUp(sampler, x, z, dx, dz, true) >= minFireUp))
     ring.push({ heading, wall, closed: false, waterNear: wet, drives, clearance: Infinity, coneOpen: false, openRun: 0, score: 0 })
   }
 
@@ -463,6 +463,16 @@ export function readArrivalView(sampler: HeightSampler, x: number, z: number, de
   if (chosen < 0 && base && data.fireRegions) {
     tier = 3
     chosen = pick(b => !b.closed && !b.waterNear && b.drives)
+    // Where no bearing has room to spare, keep the gentlest open lane.
+    // Use the actual bearing here. Even a few degrees can catch the road cut.
+    if (chosen < 0) {
+      let best = -1
+      for (const [i, b] of ring.entries()) {
+        if (b.closed || b.waterNear) continue
+        const up = fireExitUp(sampler, x, z, dxs[i], dzs[i], false)
+        if (up > best) { best = up; chosen = i }
+      }
+    }
   }
   if (chosen < 0) { tier = 2; chosen = pick(b => b.coneOpen && !b.waterNear) }
   if (chosen < 0) chosen = pick(b => b.coneOpen)
@@ -471,7 +481,7 @@ export function readArrivalView(sampler: HeightSampler, x: number, z: number, de
   if (hemmed) tier = 4
 
   // Where the designed bearing wins, keep it exactly: the pad sits as it always has.
-  let heading = hemmed || chosen === nearest ? designed : ring[chosen].heading
+  let heading = hemmed || (chosen === nearest && !(base && data.fireRegions && tier === 3)) ? designed : ring[chosen].heading
 
   // Room links and worlds without a canyon start use the shared pad.
   // The worker passes terrainHalfAngle when checking a canyon lane,
@@ -535,16 +545,19 @@ export function opensOnCountry(
 
 // A road cut can run right past the end of the apron. Keep the road
 // intact and face a way out with room to turn either side of the buggy.
-function clearFireExit(s: HeightSampler, x: number, z: number, dx: number, dz: number) {
+const minFireUp = 1 / Math.sqrt(1 + FIRE_MAX_GRADE * FIRE_MAX_GRADE) - 1e-6
+function fireExitUp(s: HeightSampler, x: number, z: number, dx: number, dz: number, spare: boolean) {
   const up = { x: 0, y: 1, z: 0 }
-  const minY = 1 / Math.sqrt(1 + FIRE_MAX_GRADE * FIRE_MAX_GRADE) - 1e-6
-  for (let d = FIRE_TURN_RADIUS; d <= FIRE_RUNOUT; d += 2) {
-    const width = d * .36
-    for (let side = -width; side <= width; side += 1) {
-      if (s.normalAt(x + d * dx - side * dz, z + d * dz + side * dx, up).y < minY) return false
+  let lowest = 1
+  // Half a sector of steering margin on each side of the 30 degree exit.
+  for (let d = FIRE_TURN_RADIUS; d <= FIRE_RUNOUT; d += spare ? 2 : 1) {
+    const width = spare ? d * .36 : Math.min(d * (2 - Math.sqrt(3)), Math.sqrt(FIRE_RUNOUT * FIRE_RUNOUT - d * d))
+    for (let side = -width; side <= width; side++) {
+      lowest = Math.min(lowest, s.normalAt(x + d * dx - side * dz, z + d * dz + side * dx, up).y)
+      if (spare && lowest < minFireUp) return lowest
     }
   }
-  return true
+  return lowest
 }
 
 /** The ring's bearing nearest a heading. */

@@ -2260,6 +2260,9 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
     layout, timings,
   }
   run(data, planet)
+  // The globe stops at the base. Seat its landing at the same height as the
+  // complete world, where the apron is cut after the last smoothing pass.
+  if (options.landing && !options.passes && data.fireRegions) fireApronPass.run(data)
   if (!key) return finish(data)
   // The first edit starts from a copy too: what is worked out once for a world object (its lakes, its
   // occupied ground) was worked out here before the player's water and pieces existed.
