@@ -1,3 +1,4 @@
+import { applyCurve } from '../../curve'
 import { waterRiverMaxSpeed } from '../../water/params'
 import { diffuseColor, vec3 } from 'three/tsl'
 import { hotExposureNode } from '../../../vehicles/skins/hotExposure'
@@ -18,7 +19,11 @@ export function caveSheet({lip,foot,width}: Cascade) {
 }
 
 export function caveFalls(scene: Scene, site: Circle, drops: Cascade[], yaw: number, size: number) {
-  const parts=drops.map(caveSheet).filter(p=>p!==null)
+  const sources=drops.flatMap(drop=>{
+    const geometry=caveSheet(drop)
+    return geometry ? [{drop,geometry}] : []
+  })
+  const parts=sources.map(s=>s.geometry)
   if (!parts.length) return
   const geo=mergeGeometries(parts)
   for (const part of parts) part.dispose()
@@ -28,6 +33,9 @@ export function caveFalls(scene: Scene, site: Circle, drops: Cascade[], yaw: num
   sheet.material.emissiveNode=diffuseColor.rgb.mul(vec3(.67,1.36,1.48)).mul(hotExposureNode())
   const veil=sheet.material.opacityNode as Node<'float'>
   sheet.material.opacityNode=veil.mul(2.1).min(.94)
+  // Set the curved position hook before covered entry. Installing it on
+  // the first visible frame would invalidate the warmed pipeline.
+  applyCurve(sheet.material)
   sheet.name='Gecko spring falls'
   sheet.rotation.y=yaw
   sheet.position.set(site.x,site.y,site.z)
@@ -36,7 +44,7 @@ export function caveFalls(scene: Scene, site: Circle, drops: Cascade[], yaw: num
   scene.add(sheet)
   const mist=new WaterfallMist(scene)
   const {dirX,dirZ}=site.tidal!
-  const falls: Fall[]=drops.map(({lip,foot,width})=>{
+  const falls: Fall[]=sources.map(({drop:{lip,foot,width}})=>{
     const dx=foot.x-lip.x,dz=foot.z-lip.z, run=Math.max(.01,Math.hypot(dx,dz))
     return {x:site.x-dirZ*foot.x-dirX*foot.z,y:site.y+foot.y,z:site.z+dirX*foot.x-dirZ*foot.z,
       height:lip.y-foot.y,width,run,dirX:(-dirZ*dx-dirX*dz)/run,dirZ:(dirX*dx-dirZ*dz)/run}

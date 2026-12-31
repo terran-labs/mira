@@ -145,7 +145,7 @@ describe('#1690 Wave 2: Organic asymmetric alcoves, interior waterfall & smooth 
     const solid = new Tissue(true), glass = new Tissue(true)
     const drops: Cascade[]=[]
     drain(spring(solid, glass, ground, sea,undefined,undefined,drops))
-    expect(drops).toHaveLength(2)
+    expect(drops).toHaveLength(3)
     const glassGeo = drain(glass.geometry())
     const pos = glassGeo.attributes.position
     let minY = Infinity, maxY = -Infinity

@@ -212,7 +212,7 @@ function* heroWaterfall(out: Tissue, glass: Tissue, ground: Floor, sea: number, 
   splashShelf(out, lowerLedge, 1.35, sea)
   yield
 
-  // The two long drops use the river sheet and the same impact positions
+  // The tall drops use the river sheet and the same impact positions
   // as the spray. Keep the short rivulets and their foam on the travertine.
   const topStart = spoutPos.clone().addScaledVector(spoutNormal,-.18)
   const impact = midLedge.clone().add(v(0,.14,0))
@@ -221,9 +221,12 @@ function* heroWaterfall(out: Tissue, glass: Tissue, ground: Floor, sea: number, 
   drops?.push({lip:topStart,foot:impact,width:3.2},{lip:lower,foot:pool,width:3.55})
   foam(glass,impact,sea,1.9)
   foam(glass,pool,sea,2.45)
-  // Secondary side cascade spilling over the lower splash shelf for rich organic motion.
-  yield* waterfall(glass, midLedge.clone().add(v(-0.55, 0.04, 0.15)), lowerLedge.clone().add(v(0, 0.08, 0)), 0.25, sea, 0.62)
-  yield* waterfall(glass, lowerLedge.clone().add(v(0.1, 0.06, 0.35)), plunge.clone().add(v(-0.9, 0, -0.2)), 0.3, sea, 0.68)
+  // A narrow braid breaks away from the lip into the lower splash pool.
+  const braid=lower.clone().add(v(-1.08,0,.02))
+  const spray=pool.clone().add(v(-1.34,0,.05))
+  drops?.push({lip:braid,foot:spray,width:1.42})
+  foam(glass,spray,sea,1.2)
+  yield
 
   // Glowing turquoise plunge pool travertine basin & soft rising waterfall mist plumes.
   const outAxis = v(0.42, 0, 0.91).normalize()

@@ -110,6 +110,8 @@ test('the cave waits for both shader variants, switches rock and withdraws every
   let stopped=false
   const game={scene,input:{state:{x:0,w:0}},warmHiddenMeshes(meshes:Mesh[],done:()=>void){
     expect(meshes.every(m=>!m.visible)).toBe(true)
+    const drops=meshes.find(m=>m.geometry.hasAttribute('fallBallistics'))
+    expect(drops?.material).toMatchObject({curved:true})
     warmed=done
     return ()=>{}
   }} as unknown as Game
