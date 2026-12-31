@@ -189,7 +189,13 @@ class FireGlassLighting extends PhysicalLightingModel {
     // Only a low sight line can catch the full horizon. A view down
     // onto the pavement sees the dark body beneath the polished skin.
     const grazing = smoothstep(.025, .30, normalView.dot(positionViewDirection).abs()).oneMinus()
-    const strength = this.ground ? mix(.12, FIRE_REFLECTION, grazing.mul(grazing)) : float(FIRE_REFLECTION)
+    // Follow skyMath.nightAmount. Polished cuts reflect more violet sky
+    // than the plate body. The rough joints keep their daytime response.
+    const face = this.ground
+      ? vec3(1.45, .72, 2.8).mul(smoothstep(-.2, 0, this.ground.sunUp).oneMinus())
+        .mul(smoothstep(.23, .69, roughness).oneMinus()).add(.12)
+      : float(.12)
+    const strength = this.ground ? mix(face, vec3(FIRE_REFLECTION), grazing.mul(grazing)) : float(FIRE_REFLECTION)
     radiance.mulAssign(mix(1, strength, this.glass))
     super.indirectSpecular(builder)
   }
