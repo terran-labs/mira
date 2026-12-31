@@ -164,7 +164,10 @@ export class ObsidianField implements System {
     const fresh = sites.filter((_, i) => contacts[i].length)
     // Keep the previous terrain solid until its successor is complete.
     // A cancelled entry must leave no colliders in the physics world.
+    // Build the materials separately from enabling all the new hulls.
+    const staged = packed && !reuse ? new ObsidianDraw(sites, packed) : undefined
     try {
+      if (staged) yield
       for (let i = 0; i < sites.length; i++) {
         if (!contacts[i].length) continue
         const solids = sites[i].solids
@@ -176,7 +179,7 @@ export class ObsidianField implements System {
       }
       // Commit the local edits together. No previous collider or
       // visible range is touched if a newer stroke cancels these steps.
-      const next = packed ? reuse?.revise(sites, packed) ?? new ObsidianDraw(sites, packed) : undefined
+      const next = reuse && packed ? reuse.revise(sites, packed) : staged
       const attach = next !== this.draw
       if (attach) this.draw?.dispose()
       const live = new Set(sites)
@@ -194,7 +197,10 @@ export class ObsidianField implements System {
         this.update(0)
       }
     } finally {
-      if (sites !== this.sites) this.removeSolids(fresh)
+      if (sites !== this.sites) {
+        staged?.dispose()
+        this.removeSolids(fresh)
+      }
     }
   }
 

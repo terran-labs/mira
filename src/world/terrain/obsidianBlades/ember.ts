@@ -103,8 +103,15 @@ export function* bakeGlassSteps(sources: readonly Source[], size: number, site: 
   if (!nearby.length) return
   // A tall cluster can have several thousand vertices facing a bend
   // with dozens of nearby segments. Keep the shortlist across slices.
+  for (let start = first; start < end; start += 256) {
+    if (start > first) yield
+    bakeRange(nearby, start, Math.min(start + 256, end), position, normal, light)
+  }
+}
+
+function bakeRange(nearby: Source[], first: number, end: number,
+  position: Float32Array, normal: Float32Array, light: Float32Array) {
   for (let i = first; i < end; i++) {
-    if (i !== first && (i - first) % 256 === 0) yield
     const j = i * 3, x = position[j], y = position[j + 1], z = position[j + 2]
     let best = 0
     for (const s of nearby) {
