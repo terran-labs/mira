@@ -116,7 +116,9 @@ export function glassSill({ p, q, dx, dz, run, half, outer, rows }: Fall): Shard
     }
     const joint = run * (.39 + .19 * random())
     plate(throat, -BACK - .8, joint, p.y + .6 + random(), p.y + .15, 1.8 + random() * 2)
-    plate(throat - .12, joint - .42, run + .3 + random() * .55, p.y + .08, q.y + .54, 1.3 + random())
+    // Keep the top of the lower plate above the parabola at its
+    // steepest unsupported point, even with an early joint.
+    plate(throat - .12, joint - .18, run + .76 + random() * .12, p.y + .33, q.y + .75, 1.3 + random())
   }
   return shards
 }
