@@ -2,12 +2,13 @@ import { beforeAll, expect, it } from 'vitest'
 import { DoubleSide, Mesh, MeshBasicMaterial, PerspectiveCamera, Raycaster, Scene, Vector3 } from 'three/webgpu'
 import { GROUP_ALL, GROUP_LIQUID, GROUP_PROJECTILE, groups, initPhysics, RAPIER } from '../../src/core/physics'
 import { drain } from '../../src/core/sliced'
+import { UnseenSolids } from '../../src/world/arch/unseenSolids'
 import { GroundTiles } from '../../src/world/terrain/groundTiles'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { heightfieldDesc } from '../../src/world/terrain/collider'
 import type { TerrainData } from '../../src/world/terrain/generate'
 import { shelfColliderDesc, ObsidianField, type BladeCluster, type Shelf } from '../../src/world/terrain/obsidianBlades'
-import { bakeGlass, glassSources } from '../../src/world/terrain/obsidianBlades/ember'
+import { bakeGlassSteps, glassSources } from '../../src/world/terrain/obsidianBlades/ember'
 import { lavaFeeders, lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { fallImpacts, feederSurface, lavaFallLine } from '../../src/world/terrain/obsidianBlades/falls'
 import { emberSites } from '../../src/world/terrain/LavaBankEmbers'
@@ -99,6 +100,31 @@ it('keeps wrapped rock solid for a hook, makes room for a buried save and leaves
   }
 })
 
+it('keeps a staged blade clear of the driver when a crossing reveals it early', () => {
+  const world = new RAPIER.World({ x: 0, y: 0, z: 0 })
+  const field = new ObsidianField(new Scene(), world, new PerspectiveCamera())
+  const unseen = new UnseenSolids(world)
+  const car = { x: blade.x, y: 1, z: blade.z }
+  try {
+    const steps = field.rebuildSteps([blade], [cap], flat, 512)
+    let done = false
+    while (!done) {
+      unseen.during(() => { done = !!steps.next().done })
+      if (!done && world.colliders.len()) {
+        unseen.hiding = false
+        unseen.wake(car, 1, false)
+      }
+    }
+    expect(unseen.hiding).toBe(false)
+    expect(unseen.wake(car, 1)).toBe(false)
+    expect(unseen.wake({ ...car, x: -100 }, 1)).toBe(true)
+    world.forEachCollider(c => expect(c.isEnabled()).toBe(true))
+  } finally {
+    field.dispose()
+    world.free()
+  }
+})
+
 it('marks the two banks on the map without painting over the gap or the next world', () => {
   const opposite = { ...cap, z: 16, dirZ: -1 }
   const map = obsidianMap([blade], [cap, opposite], 256, 256)!
@@ -117,7 +143,7 @@ it('lights the face toward the nearest hot bank across the seam and leaves the t
   const normal = new Float32Array([1, 0, 0, -1, 0, 0, 1, 0, 0])
   const light = new Float32Array(3)
   const sources = glassSources({ lava: { lake: null, pools: [pool], rivers: [] }, sea: 0 })
-  bakeGlass(sources, 256, site, 0, 3, position, normal, light)
+  drain(bakeGlassSteps(sources, 256, site, 0, 3, position, normal, light))
   expect(light[0]).toBeGreaterThan(0)
   expect(light[1]).toBe(0)
   expect(light[2]).toBe(0)

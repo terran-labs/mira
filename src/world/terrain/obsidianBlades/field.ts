@@ -14,9 +14,9 @@ import { length2D } from '../noise'
 import { type GroundTiles, sameValue } from '../groundTiles'
 import type { LavaRiverPoint } from '../lava'
 import { glassFalls, glassSill } from './falls'
-import { bladeGeometry } from './geometry'
+import { bladeGeometry, bladeGeometrySteps } from './geometry'
 import { obsidianObstacles, sillBounds } from './obstacles'
-import { clusterShards, type BladeCluster, type Ground, type Shard } from './shape'
+import { clusterShardSteps, type BladeCluster, type Ground, type Shard } from './shape'
 import { capCollider, capGeometry, distantCap, type Shelf, shelfProfile } from './shelf'
 
 interface Site extends Bounds {
@@ -111,7 +111,7 @@ export class ObsidianField implements System {
     }
     for (const c of clusters) {
       if (!c.blades.length || keep(c.x, c.z, c)) continue
-      const shards = clusterShards(c, heightAt)
+      const shards = yield* clusterShardSteps(c, heightAt)
       yield
       const height = Math.max(...c.blades.map(b => b.height))
       let topY = -Infinity, bottom = Infinity
@@ -121,11 +121,13 @@ export class ObsidianField implements System {
       }
       sites.push({ plan: c, x: c.x, z: c.z, radius: c.radius, topY, bottom, shelf: false, dx: 0, dz: 0, solids: [] })
       contacts.push(shards.map(shard => shardCollider(shard, c.x, c.z)))
-      shapes.push([
-        bladeGeometry(shards),
-        bladeGeometry(shards.filter(p => p.height > height * 0.055), false),
-        bladeGeometry(shards.filter(p => p.height > height * 0.18), false),
-      ])
+      yield
+      const near = yield* bladeGeometrySteps(shards)
+      yield
+      const mid = yield* bladeGeometrySteps(shards.filter(p => p.height > height * 0.055), false)
+      yield
+      const far = yield* bladeGeometrySteps(shards.filter(p => p.height > height * 0.18), false)
+      shapes.push([near, mid, far])
       yield
     }
     for (const s of shelves) {

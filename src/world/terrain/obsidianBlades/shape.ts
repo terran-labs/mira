@@ -1,4 +1,5 @@
 import { Vector3 } from 'three/webgpu'
+import { drain } from '../../../core/sliced'
 import { length2D, rng, subSeed } from '../noise'
 
 import { glassWave, spread, type Direction } from './direction'
@@ -138,6 +139,10 @@ function wedge(cluster: BladeCluster, b: Blade, x: number, z: number, lean: Dire
 }
 
 export function clusterShards(cluster: BladeCluster, heightAt: Ground): Shard[] {
+  return drain(clusterShardSteps(cluster, heightAt))
+}
+
+export function* clusterShardSteps(cluster: BladeCluster, heightAt: Ground): Generator<void, Shard[]> {
   const pieces: Shard[] = []
   if (!cluster.blades.length) return pieces
   const main = cluster.blades.reduce((a, b) => a.height >= b.height ? a : b)
@@ -161,6 +166,7 @@ export function clusterShards(cluster: BladeCluster, heightAt: Ground): Shard[] 
       }
       pieces.push(wedge(cluster, leaf, x + u * cos + v * sin, z - u * sin + v * cos, cluster, heightAt, false))
     }
+    yield
     // Broad, low sheets run down from the spine. Group the little blocks
     // along the same joints as the long ones instead of a ring of gravel.
     const aprons = b === main ? 5 : 2
@@ -182,6 +188,7 @@ export function clusterShards(cluster: BladeCluster, heightAt: Ground): Shard[] 
         }
         pieces.push(wedge(cluster, slab, sx, sz, turn, heightAt, true))
       }
+      if (i % 2 === 1) yield
     }
   }
   return pieces
