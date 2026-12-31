@@ -198,8 +198,8 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
   function rooted(x: number, z: number, tall: boolean, radius: number) {
     const y = sampler.heightAt(x, z)
     if (!permitsRoot(sampler, x, z, y)) return null
-    // Verify the trunk/cycad foot ring stays on drawn Fire soil so no root straddles an obsidian plate edge (#1396, #1700).
-    const footR = tall ? 0.52 : 0.44
+    // Verify the actual trunk/cycad stem foot stays on drawn Fire soil so no root straddles an obsidian plate edge (#1396, #1700).
+    const footR = tall ? 0.35 : 0.24
     if (
       !permitsRoot(sampler, x + footR, z) ||
       !permitsRoot(sampler, x - footR, z) ||
@@ -314,15 +314,15 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
   for (const river of lava.rivers) {
     yield
     const points = river.points
-    for (let i = 0; i < points.length - 1; i += Math.max(1, Math.floor(points.length / 96))) {
+    for (let i = 0; i < points.length - 1; i += Math.max(1, Math.floor(points.length / 120))) {
       const p = points[i],
         q = points[i + 1]
       const regionGain = fireRegionGroveDensity(data, p.x, p.z)
-      if (random() > regionGain * regionGain * regionGain) continue
+      if (random() > regionGain * regionGain) continue
       const theta = Math.atan2(q.z - p.z, q.x - p.x)
       for (const side of [-1, 1]) {
-        for (const extra of [1.8, 5.2]) {
-          const off = side * (river.width * 0.5 + FIRE_BANK_MARGIN + extra + random() * 3.8)
+        for (const extra of [0.35, 2.2, 5.2]) {
+          const off = side * (river.width * 0.5 + FIRE_BANK_MARGIN + extra + random() * 2.4)
           const x = p.x - off * Math.sin(theta),
             z = p.z + off * Math.cos(theta)
           plant(x, z, random() < 0.5 ? 'cycad' : 'rosette', true)
@@ -336,9 +336,9 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
     yield
     const regionGain = fireRegionGroveDensity(data, pool.x, pool.z)
     if (random() > regionGain * regionGain) continue
-    for (let k = 0; k < 20; k++) {
-      const a = (k / 20) * Math.PI * 2 + random() * 0.25
-      const r = pool.radius + FIRE_BANK_MARGIN + 2.0 + random() * 8.5
+    for (let k = 0; k < 28; k++) {
+      const a = (k / 28) * Math.PI * 2 + random() * 0.2
+      const r = pool.radius + FIRE_BANK_MARGIN + 0.5 + random() * 4.5
       plant(pool.x + Math.cos(a) * r, pool.z + Math.sin(a) * r, random() < 0.5 ? 'cycad' : random() < 0.8 ? 'rosette' : 'fern', true)
     }
   }

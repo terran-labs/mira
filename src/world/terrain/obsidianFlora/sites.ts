@@ -257,9 +257,11 @@ export function* obsidianPlantSiteSteps(
     // Tighter organic thicket footprints on Fire so clumps knit into lush groves with open drivable lanes (#1700 Round 3).
     const tight = look === LOOK_OBSIDIAN ? 1 : 0.62
     if (flower) {
-      for (let i = 0; i < 12; i++) {
+      const spireTries = look === LOOK_OBSIDIAN ? 12 : 40
+      const spireSpread = look === LOOK_OBSIDIAN ? 3 * tight : 4.5
+      for (let i = 0; i < spireTries; i++) {
         draws(seed + 1, i)
-        const p = scatter(cx, cz, ux, uz, 3 * tight, 3 * tight, seed)
+        const p = scatter(cx, cz, ux, uz, spireSpread, spireSpread, seed)
         if (place(p.x, p.z, 'spire', 0.88 + 0.26 * random())) break
       }
     }
@@ -427,10 +429,10 @@ export function* obsidianPlantSiteSteps(
     const kind: Clump = h > 0.5 ? (pick < 0.78 ? 'reeds' : 'ferns')
       : h < -0.4 ? (pick < 0.75 ? 'globes' : 'ferns')
         : pick < 0.42 ? 'globes' : pick < 0.72 ? 'ferns' : 'reeds'
-    // About one silver globe in twenty has flowered; on Fire soil hollows allow occasional spires in fern clumps too so every seed carries all five kinds.
+    // About one silver globe in twenty has flowered; on Fire soil hollows allow spires across clumps so every seed carries all five kinds.
     const flower = look === LOOK_OBSIDIAN
       ? kind === 'globes' && random() < 0.27
-      : (kind === 'globes' && random() < 0.65) || (kind === 'ferns' && random() < 0.30)
+      : (kind === 'globes' && random() < 0.70) || (kind === 'ferns' && random() < 0.40) || (kind === 'reeds' && random() < 0.25)
     yield* clump(x, z, kind, big, flower)
   }
   if (look === LOOK_OBSIDIAN) return sites
