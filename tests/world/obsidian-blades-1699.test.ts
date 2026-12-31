@@ -2,7 +2,10 @@ import { beforeAll, expect, it } from 'vitest'
 import { DoubleSide, Mesh, MeshBasicMaterial, PerspectiveCamera, Raycaster, Scene, Vector3 } from 'three/webgpu'
 import { GROUP_ALL, GROUP_LIQUID, GROUP_PROJECTILE, groups, initPhysics, RAPIER } from '../../src/core/physics'
 import { drain } from '../../src/core/sliced'
-import { ObsidianField, type BladeCluster, type Shelf } from '../../src/world/terrain/obsidianBlades'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { heightfieldDesc } from '../../src/world/terrain/collider'
+import type { TerrainData } from '../../src/world/terrain/generate'
+import { shelfColliderDesc, ObsidianField, type BladeCluster, type Shelf } from '../../src/world/terrain/obsidianBlades'
 import { bakeGlass, glassSources } from '../../src/world/terrain/obsidianBlades/ember'
 import { fallImpacts, lavaFallLine } from '../../src/world/terrain/obsidianBlades/falls'
 import { emberSites } from '../../src/world/terrain/LavaBankEmbers'
@@ -18,6 +21,38 @@ const cap: Shelf = { x: 80, z: 0, width: 30, length: 12, dirX: 0, dirZ: 1, groun
 const flat = () => 0
 
 beforeAll(async () => { await initPhysics() })
+
+it('meets the Rapier floor across the whole toe even when a hollow cuts through the lane', () => {
+  const world = new RAPIER.World({ x: 0, y: 0, z: 0 })
+  const down = (c: RAPIER.Collider, x: number, z: number) => {
+    const t = c.castRay(new RAPIER.Ray({ x, y: 50, z }, { x: 0, y: -1, z: 0 }), 100, true)
+    if (t < 0) throw new Error('Missing floor at the shelf entrance')
+    return 50 - t
+  }
+  try {
+    for (const cell of [2, 4]) {
+      const size = 64, resolution = size / cell + 1
+      const heights = new Float32Array(resolution ** 2).fill(13.37)
+      heights[(heights.length - 1) / 2] = 11.29
+      const data = { size, cell, resolution, heights } as TerrainData
+      const ground = world.createCollider(heightfieldDesc(data))
+      const sampler = new HeightSampler(data)
+      for (const [dirX, dirZ] of [[1, 0], [-1, 0], [.6, .8]]) {
+        const s = { ...cap, x: dirX * cap.length, z: dirZ * cap.length, dirX, dirZ, ground: 11 }
+        const slab = world.createCollider(shelfColliderDesc(s, (x, z) => sampler.heightAt(x, z), cell))
+        for (let j = -60; j <= 60; j++) {
+          const u = j * .249
+          const read = (c: RAPIER.Collider, d: number) => down(c, u * dirZ + d * dirX, -u * dirX + d * dirZ)
+          const y = read(slab, .003)
+          expect(Math.abs(y - read(ground, .003))).toBeLessThan(.05)
+          expect(Math.abs(y - read(ground, -.003))).toBeLessThan(.1)
+        }
+      }
+    }
+  } finally {
+    world.free()
+  }
+})
 
 it('keeps wrapped rock solid for a hook, makes room for a buried save and leaves a parked vehicle alone', () => {
   const scene = new Scene(), world = new RAPIER.World({ x: 0, y: 0, z: 0 })
