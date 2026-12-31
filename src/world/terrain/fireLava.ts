@@ -58,7 +58,10 @@ export function cutFireLips(data: TerrainData, rivers: LavaRiver[]) {
       if ([u, p, q, v].some(b => roadDist[Math.round((b.z + size / 2) / cell) * resolution
         + Math.round((b.x + size / 2) / cell)] < river.width * .5 + 16)) continue
       if (rivers.some(other => other !== river && distanceToPolylineCapped(other.points, false, p.x, p.z, 32) < 28)) continue
-      cuts.push({ river, index: i, score: p.y - q.y - Math.abs(drop - 10) * .5 })
+      // A sill fills both shoulders. On a steep feeder keep the head
+      // clear for climbing out and prefer a drop down on the benches.
+      const head = river.tributary && p.y > data.layout.summitHeight * .3
+      cuts.push({ river, index: i, score: p.y - q.y - Math.abs(drop - 10) * .5 - (head ? 15 : 0) })
     }
   }
   const chosen = new Set<LavaRiver>()
