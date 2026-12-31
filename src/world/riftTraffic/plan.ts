@@ -2,7 +2,7 @@ import { MAX_WORLD_VEHICLES } from '../../../shared/params'
 import { wrapCoord, wrapDistance } from '../../../shared/wrap'
 import { NodeHeap } from '../../bots/nav/heap'
 import { MAX_CUT_FILL } from '../architecture/siteGrading'
-import { surveyLaunch } from '../architecture/riftColony/roads'
+import { surveyLaunch, townRoutes } from '../architecture/riftColony/roads'
 import type { Launch } from '../spaceport/site'
 import type { TerrainData } from '../terrain/generate'
 import { flattenRoads, MAX_GRADE, ROAD_WIDTH, type Road, type RoadPoint } from '../terrain/roads'
@@ -15,7 +15,8 @@ import { fallenRock } from './talus'
 import { skyline, type Beacon } from './skyline'
 import { terraces } from './terraces'
 import { apron, surface, townLanding, type Pad } from './apron'
-import { canonical, distance, offset, routes, type Point } from './tracks'
+import { townCircuit } from './tour'
+import { canonical, distance, offset, routes, separated, townAxis, type Point } from './tracks'
 
 export interface TrafficPlan {
   beacon?: Beacon
@@ -265,13 +266,15 @@ function planTraffic(data: TerrainData, targets: Site): TrafficPlan | undefined 
   // Keep the shoulder from cutting a step across the first 45 m.
   // Allow a grid cell beyond each wheel and room for the flat road.
   function occupied(x:number,z:number,r:number) {
-    if(wrapDistance(x,z,start.x,start.z,size)>96) return false
-    if (data.riftStart) {
-      const u=wrapCoord(x-start.x,size),v=wrapCoord(z-start.z,size)
-      const d=Math.min(45,Math.max(0,u*dx+v*dz))
-      if ((u-d*dx)**2+(v-d*dz)**2<Math.min(10,r+1)**2) return true
-    }
-    return seats.some(p=>wrapDistance(x,z,p.x,p.z,size)<r)
+    const u=wrapCoord(x-start.x,size),v=wrapCoord(z-start.z,size)
+    if (u*u+v*v>96*96) return false
+    const d=Math.min(45,Math.max(0,u*dx+v*dz))
+    const a=u-d*dx,b=v-d*dz,width=Math.min(10,r+1)
+    if (a*a+b*b<width*width) return true
+    return seats.some(p=>{
+      const sx=wrapCoord(x-p.x,size),sz=wrapCoord(z-p.z,size)
+      return sx*sx+sz*sz<r*r
+    })
   }
   // Routes share a four metre sampling grid. Remember tested clearances
   // when the second departure has to use a different exit.
@@ -285,20 +288,29 @@ function planTraffic(data: TerrainData, targets: Site): TrafficPlan | undefined 
   }
   // Leave room for simultaneous arrivals. The road passes the group
   // beyond its seats, never between two of them.
-  // Where the centre is blocked, try a shoulder before giving up.
-  for (const [ahead,side] of [[64,0],[80,0],[72,24],[72,-24],[-72,24],[-72,-24]]) {
+  // Try the shoulders before surveying another pass. Only the fixed
+  // ramp needs a reverse approach when its toe points across the lane.
+  const fixed = townAxis(targets.town) !== undefined
+  const exits = fixed ? [[-72,-24],[-72,24],[64,0],[80,0],[72,24],[72,-24]] : [[64,0],[80,0],[72,24],[72,-24]]
+  for (const [ahead,side] of exits) {
     const meet=canonical(offset(start,dx,dz,ahead,side),size)
     if (!clear(meet.x,meet.z,8)) continue
     const route=routes(ground,meet,targets.town,targets.port,clear,ahead<0)
     if (!route) continue
     const pad=townLanding(ground,targets.town,route.points,clearanceBlocked)
     if(!pad)continue
+    const town={...targets.town,yaw:route.yaw,axis:route.axis,y:ground.heightAt(targets.town.x,targets.town.z)}
+    const plan: TrafficPlan = {town,port:port.centre,townPad:pad.centre,solar:canonical(route.solar,size),
+      points:route.points,portStop:route.port,townStop:route.town,rocks}
+    // Replacing the turnaround with the two town streets can bring the
+    // lanes back together. Check their horizontal clearance before grading.
+    const streets = townRoutes(town,ground,fixed ? 152 : 96)
+    if (!separated(townCircuit(plan,streets,size).points,size)) continue
     const deepCuts = grade(data,ground,route.points,(x,z,fill)=>occupied(x,z,9)||blocked(x,z,1,false,fill),
       port,pad,targets.town,route.yaw,targets.valid)
     if (!deepCuts) continue
-    const town={...targets.town,yaw:route.yaw,axis:route.axis,y:ground.heightAt(targets.town.x,targets.town.z)}
-    const plan: TrafficPlan = {town,deepCuts,port:port.centre,townPad:pad.centre,solar:canonical(route.solar,size),
-      points:route.points,portStop:route.port,townStop:route.town,rocks}
+    plan.deepCuts = deepCuts
+    town.y = ground.heightAt(town.x,town.z)
     plan.beacon = skyline(ground,plan,clearanceBlocked)
     plan.fallen = fallenRock(ground, plan, (x,z,r) => occupied(x,z,r+30) || blocked(x,z,r))
     plan.launch = surveyLaunch(town,ground,[...rocks,...data.marsRocks??[]],plan.townPad)

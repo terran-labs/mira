@@ -157,10 +157,11 @@ export function* surveyRift(data: TerrainData, sea: number) {
       // parking grid use the surveyed direction, never its round trip.
       const heading = Math.atan2(-dx,-dz)
       const start: RiftStart = { x,z,y:h(x,z)+SPAWN_CLEARANCE,heading,axis:heading,beside }
+      const seats = [p,...beside]
       const valid = (check: HeightSampler) => {
         const read = (a: number,b: number) => check.heightAt(a,b)
         return laneDrives(read,p,-dx,-dz,45) && opening(read,p,town) > 0 &&
-          [p,...beside].every(q => level(read,q.x,q.z,h(q.x,q.z)))
+          seats.every(q => read(q.x,q.z) === h(q.x,q.z) && level(read,q.x,q.z,h(q.x,q.z)))
       }
       yield { start,dx,dz,town,port,rocks,blocked,valid }
       tried.push(p)
