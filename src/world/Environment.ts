@@ -2078,7 +2078,7 @@ export function createEnvironment(
       ? 1 + (fireClearFillBoost(lookIdx, sun[1]) - 1) * sky.volcanicCosmic.value.x * sky.volcanicVent.value.w
       : 1
     const fireStormFill = lookIdx === 0 && regime > 0 && sky.volcanicCosmic.value.y > 0.001
-      ? 1 - 0.30 * sky.volcanicCosmic.value.y * sky.volcanicVent.value.w
+      ? 1 - 0.20 * sky.volcanicCosmic.value.y * sky.volcanicVent.value.w
       : 1
     const fireHemiScale = fireClearBoost * fireStormFill
     if (starlightOn) {
