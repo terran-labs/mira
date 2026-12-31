@@ -165,7 +165,7 @@ import { GlacialFlora } from './glacialFlora/GlacialFlora'
 import { glacialFootprint } from './glacialFlora/plantFootprints'
 import { fireFootprint } from './fireFlora/plantFootprints'
 import { GoatTrails } from './goatTrails/GoatTrails'
-import { FIRE_BANK_MARGIN, fireBaseGround, fireLaidSteps, fireSiteSteps } from './fireFlora/layout'
+import { adoptFireArrival, FIRE_BANK_MARGIN, fireBaseGround, fireLaidSteps, fireSiteSteps } from './fireFlora/layout'
 import { MarsPebbles } from './MarsPebbles'
 import { timberImpact } from './timber'
 import { Trees, forEachTreeSolidNear, type TreeSolid } from './trees'
@@ -2422,6 +2422,7 @@ export class ProceduralTerrain implements Terrain {
     this.lastGenerateMs = ready.ms
     const trialOverride = realHoleTrial()
     this.settleGround(trialOverride ? undefined : ready.realHoles)
+    if (!trialOverride && ready.fireArrival) adoptFireArrival(this.data, ready.fireArrival)
     return ready.rtin && !trialOverride ? ready.rtin : null
   }
 
@@ -2460,7 +2461,10 @@ export class ProceduralTerrain implements Terrain {
       //   downloading. This instance is ended and the next world makes a fresh one (undefined).
       //   A second silent worker in a row is not replaced, which bounds the waiting: no world
       //   waits more than one allowance, and a visit spends at most two on silent workers.
-      const job = requestTerrain(worker, key, seed, settings, undefined, rtinLevels, true, { ...work, made: !this.holdsMade(seed, settings, work.arch) }).then(result => {
+      // A dive prepares ground before starting the rebuild. The rebuild's own
+      // request and the view through an arch both need the heights immediately.
+      const flight = !this.building && !work.arch
+      const job = requestTerrain(worker, key, seed, settings, undefined, rtinLevels, true, { ...work, made: !this.holdsMade(seed, settings, work.arch) }, flight).then(result => {
         if ('data' in result) {
           if (result.data.riftTraffic) void import('../riftTraffic/colony').catch(() => {})
           let sites: PreparedSites | undefined
@@ -3069,7 +3073,11 @@ export class ProceduralTerrain implements Terrain {
     // Glass stages disabled hulls and private buffers until one atomic swap.
     // It can keep yielding after a crossing reveals the world. Finishing
     // all remaining sites on uncover would stall the first driving frame.
-    yield* this.rebuildObsidian(changed)
+    // Under the galaxy cover use the same task yields as the animals below.
+    // Keep the frame pacing for an edit or crossing that the driver can see.
+    if (this.staged && !watched && !crossing) {
+      for (const _ of this.rebuildObsidian(changed)) yield 'task'
+    } else yield* this.rebuildObsidian(changed)
     for (const [body, check] of rockChecks) if (body.isValid()) check()
     this.refreshMarsGround()
     if (covered()) yield* this.underCover(this.lakeFloor.rebuildSteps(undefined, changed), this.lakeFloor)

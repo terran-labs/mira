@@ -19,6 +19,8 @@ import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { changedGround } from '../../src/world/terrain/groundTiles'
 import { HeightSampler } from '../../src/world/terrain/sampler'
+import { adoptFireArrival, fireLaid } from '../../src/world/terrain/fireFlora/layout'
+import { chimePlan } from '../../src/world/chime/sites'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { type TerrainResult, type TerrainWorkerLike, requestTerrain } from '../../src/world/terrain/terrainWorkerClient'
 
@@ -85,6 +87,24 @@ function open(ground: TerrainResult, caves: WorkerCaves | null) {
 }
 
 describe('caves from the terrain worker', () => {
+  it('keeps the same trunks and court beside the cut openings on a Fire dive and a direct visit', async () => {
+    const seed = 982014, settings = settingsOf('volcanic', seed)
+    const result = await requestTerrain(new RealWorker(), 'dive', seed, settings, 60_000, undefined, false, {}, true)
+    if (!('data' in result) || !result.fireArrival) throw new Error('missing Fire placement')
+    const { data, fireArrival, realHoles } = result
+    const direct = structuredClone(data)
+    if (realHoles) {
+      adoptRealHoleState(data, realHoles)
+      adoptRealHoleState(direct, structuredClone(realHoles))
+    }
+    adoptFireArrival(data, fireArrival)
+    const sites = fireLaid(new HeightSampler(data), { grottos: [] })
+    expect(sites).toBe(fireArrival.sites)
+    expect(sites.length).toBeGreaterThan(0)
+    expect(sites).toEqual(fireLaid(new HeightSampler(direct), { grottos: [] }))
+    expect(chimePlan(data)).toEqual(chimePlan(direct))
+  })
+
   it('a reload keeps the cut mouth and collision of the page, then releases the old ground', async () => {
     const worker = new RealWorker()
     const { data, caves } = await ask(worker, 'alpine', 4)
