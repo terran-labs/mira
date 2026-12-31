@@ -133,10 +133,10 @@ describe('AAA off-road dust overhaul (#684)', () => {
     const volDust: RGB = [0, 0, 0]
     terrainDustColour(LOOK_KALRAITH, 'glass', kalObs.x, kalObs.z, size, DUSTS.glass, false, obsDust)
     terrainDustColour(LOOK_KALRAITH, 'dust', kalVol.x, kalVol.z, size, DUSTS.dust, false, volDust)
-    const slab = new T.Color(0x191816).lerp(new T.Color(0x2c2a29), .5).toArray()
-    const earth = new T.Color(0x241f20).toArray()
-    const glassTone = tone(slab, DUSTS.glass, [0, 0, 0])
-    const soilTone = tone(earth, DUSTS.dust, [0, 0, 0])
+    const slab = new T.Color(0x191816).lerp(new T.Color(0x2c2a29), .5)
+    const earth = new T.Color(0x241f20)
+    const glassTone = tone([slab.r, slab.g, slab.b], DUSTS.glass, [0, 0, 0])
+    const soilTone = tone([earth.r, earth.g, earth.b], DUSTS.dust, [0, 0, 0])
     for (let i = 0; i < 3; i++) {
       expect(obsDust[i]).toBeCloseTo(glassTone[i], 6)
       expect(volDust[i]).toBeCloseTo(soilTone[i], 6)

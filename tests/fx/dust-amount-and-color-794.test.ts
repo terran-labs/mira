@@ -157,7 +157,7 @@ describe('dust amount restraint and ground-matched color (#794)', () => {
         liquidKindAt: () => 'lava' as const, heightAt: () => 0, fireCavityAt: () => cavity }
       const dust = dustSourceAt(terrain, 0, 0, 0)
       const bed = cavity < 0 ? new T.Color(0x191816).lerp(new T.Color(0x2c2a29), .5) : new T.Color(0x241f20)
-      const expected = tone(bed.toArray(), DUSTS.dust, [0, 0, 0])
+      const expected = tone([bed.r, bed.g, bed.b], DUSTS.dust, [0, 0, 0])
       expect(dust.surface).toBe('dust')
       for (let i = 0; i < 3; i++) expect(dust.rgb[i]).toBeCloseTo(expected[i], 6)
     }
