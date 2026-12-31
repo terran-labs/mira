@@ -1,6 +1,7 @@
 /** The same cut and specular response for spires, slabs and exposed crust. */
 import { PhysicalLightingModel, type NodeBuilder } from 'three/webgpu'
-import { Fn, cameraViewMatrix, float, glslFn, mix, normalView, positionViewDirection, roughness, smoothstep, vec3, vec4, wgslFn } from 'three/tsl'
+import { Fn, cameraViewMatrix, diffuseColor, float, glslFn, mix, normalView, positionViewDirection, roughness, smoothstep, vec3, vec4, wgslFn } from 'three/tsl'
+import { nightGroundLightU } from './caves/skyAccessNodes'
 import { compact } from '../../core/shaderF16'
 
 type Signal = any // TSL node
@@ -87,11 +88,12 @@ const fractureGPU = wgslFn(compact(`fn firePlate(p: vec3<f32>, fine: f32, mid: f
  * the smooth hillside so the native mesh cannot print through the glass. */
 export function firePavement(p: Signal, plane: Signal, fine: Signal, mid: Signal, fold: Signal,
   foot: Signal, rangeM: Signal) {
-  const slab: Signal = Fn((_: unknown[], builder: Signal) => {
+  const plate: Signal = Fn((_: unknown[], builder: Signal) => {
     const gpu = typeof builder.enableDirective === 'function' && builder.renderer?.backend?.isWebGPUBackend !== false
     const args = { p, fine, mid, fold, foot, rangeM }
     return gpu ? fractureGPU(args) : fractureGL(args)
-  })().toVar()
+  })()
+  const slab = plate.toVar()
   const normal = plane.add(cameraViewMatrix.mul(vec4(slab.x, 0, slab.y, 0)).xyz).normalize()
   return { normal, tone: slab.z, rough: slab.w, crack: smoothstep(.13, .45, slab.z).oneMinus() }
 }
@@ -99,18 +101,21 @@ export function firePavement(p: Signal, plane: Signal, fine: Signal, mid: Signal
 class FireGlassLighting extends PhysicalLightingModel {
   constructor(private readonly glass: Signal, private readonly kept: Signal, private readonly ground: boolean) { super() }
 
-  override indirectDiffuse(builder: NodeBuilder): void {
-    super.indirectDiffuse(builder)
+  override ambientOcclusion(builder: NodeBuilder): void {
+    super.ambientOcclusion(builder)
     if (!this.ground) return
-    // A rough charcoal body scatters sky even where the key is hidden.
-    // Compress the violet cast in the diffuse layer only. Preserve the
-    // horizon colour in the specular reflection and occlusion in cracks.
-    const { reflectedLight } = (builder as Signal).context
+    // The sky probe already includes horizon shade. Applying full cavity
+    // occlusion to that again loses the weave of the rock in the shade.
+    // Let the charcoal scatter some open sky in the low end of the
+    // diffuse response. Leave the sun, specular sky and seams distinct.
+    const { reflectedLight, ambientOcclusion } = (builder as Signal).context
     const sky = reflectedLight.indirectDiffuse
-    const shade = smoothstep(.002, .024, reflectedLight.directDiffuse.g).oneMinus()
-    const grey = sky.dot(vec3(.2126, .7152, .0722))
-    const scatter = mix(sky, vec3(.98, .95, 1.06).mul(grey), .64)
-    sky.assign(mix(sky, scatter.mul(shade.mul(1.9).add(1.32)), this.glass))
+    const weights = vec3(.2126, .7152, .0722)
+    const body = diffuseColor.rgb.dot(weights).min(.04).sqrt()
+    const overcast = body.mul(nightGroundLightU).mul(.61).mul(ambientOcclusion.mul(.28).add(.72))
+    const light = sky.add(reflectedLight.directDiffuse).dot(weights)
+    const lift = overcast.sub(light.mul(.59)).max(0).mul(this.kept)
+    sky.addAssign(vec3(.96, .96, 1.12).mul(lift))
   }
 
   override indirectSpecular(builder: NodeBuilder): void {
