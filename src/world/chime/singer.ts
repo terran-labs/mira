@@ -7,7 +7,6 @@ import { ROAD_WIDTH } from '../terrain/roadConstants'
 import type { HeightSampler } from '../terrain/sampler'
 import { structuralOccupancy } from '../terrain/sceneryOccupancy'
 import { classifySurface, sampleGrid } from '../terrain/surface'
-import type { ChimeSite } from './sites'
 
 /** Seconds between the first breath and its note, also the master's settling deadline. */
 export const CHIME_INTAKE = 1.42
@@ -54,8 +53,7 @@ export function singerSearch(data: TerrainData, sampler: HeightSampler) {
   const occupied = chimeOccupancy(data)
   const free = (x: number, z: number) => !occupied.overlaps(x,z,CHIME_RADIUS,1)
 
-  return ({ yaw, plates }: ChimeSite, site: number): SingerPlace | undefined => {
-    const end = plates.at(-1)
+  return (end: { x: number; z: number } | undefined, yaw: number, site: number): SingerPlace | undefined => {
     if (!end) return
     const c = Math.cos(yaw), s = Math.sin(yaw)
     for (const front of [0, 1.5, -1.5]) {
