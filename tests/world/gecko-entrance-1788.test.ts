@@ -1,3 +1,5 @@
+import { raveRays } from '../../src/world/terrain/mireFlora/tidalLight'
+import { createTerrainColliders } from '../../src/world/terrain/collider'
 import { drain } from '../../src/core/sliced'
 import { circleSteps } from '../../src/world/terrain/mireFlora/geckoSites'
 import { geckoResident } from '../../src/world/terrain/mireFlora/geckoWildlife'
@@ -52,6 +54,7 @@ it.each([755146,517214,7])('sweeps a buggy from the beach and a boat through the
   const yaw = Math.atan2(-cave.dirX,-cave.dirZ)
   const rot = {x:0,y:Math.sin(yaw/2),z:0,w:Math.cos(yaw/2)}
   try {
+    createTerrainColliders(world,data)
     world.createCollider(RAPIER.ColliderDesc.trimesh(collider.vertices,collider.indices,RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
       .setTranslation(cave.centreX,0,cave.centreZ))
     world.step()
@@ -112,4 +115,19 @@ it('protects the submitted pose, including the moving crowd and parented riders'
   expect(moved && rider).toBe(true)
   skin.material.dispose()
   for (const m of [cast.bodies,...cast.wardrobe.meshes]) { m.dispose(); m.geometry.dispose() }
+})
+
+it.each([3,6])('shares normalized moving rays across the shaft and both receivers (%i)',count=>{
+  const rig=raveRays(count)
+  rig.focus([{point:new Vector3(3,8,-2),normal:new Vector3(0,-1,0)}],-1.38)
+  rig.sweep(0,1)
+  const first=rig.data[1].clone()
+  rig.sweep(1,1)
+  expect(rig.data[1].equals(first)).toBe(false)
+  for(let i=0;i<count;i++){
+    const dir=rig.data[3*i+1]
+    expect(Math.hypot(dir.x,dir.y,dir.z)).toBeCloseTo(1,6)
+    expect(dir.w).toBeGreaterThan(0)
+    expect(rig.data[3*i+2].w).toBeGreaterThan(0)
+  }
 })

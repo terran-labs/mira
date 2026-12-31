@@ -52,7 +52,7 @@ export function raveRays(count:number) {
 
 export function tidalLight() {
   const rays=raveRays(resolvedQualityProfile()==='mobile' ? 3 : 6)
-  const packed=uniformArray(rays.data,'vec4')
+  const packed=uniformArray<'vec4'>(rays.data,'vec4')
   const density=uniform(waterfallMist.value)
   function lightAt(q:Node<'vec3'>,fog:boolean) {
     const sum=vec3(0).toVar()
