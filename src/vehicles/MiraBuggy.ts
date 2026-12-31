@@ -395,7 +395,6 @@ const BAJA_SHOCK_OPTS: BajaShockOptions = {
   gravity: 9.81,
   blowOffSpeed: 2.5,
   bumpRebound: BAJA_BUMP_REBOUND,
-  loadMax: 6.0,
 }
 const INV_DEG = 1 / DEG
 const INV_90 = 1 / 90
@@ -1635,8 +1634,10 @@ export class MiraBuggy extends Vehicle {
       this.hitCompress[i] = 1 - (toi - this.tyreExtra) * invSpringLength
       this.totalSuspensionCompression += this.hitCompress[i]
 
-      if (loopSurfaces.has(hitCollider)) this.onLoop = true
-      else if (bankedSurfaces.has(hitCollider)) this.onBank = true
+      const loop = loopSurfaces.has(hitCollider)
+      const bank = !loop && bankedSurfaces.has(hitCollider)
+      if (loop) this.onLoop = true
+      if (bank) this.onBank = true
       const target = supportingVehicle(hitCollider)
       if (target) this.wheelSupportBody = target
       const pv = ub.velocityAtPoint(worldOrigin, this.v3)
@@ -1657,6 +1658,11 @@ export class MiraBuggy extends Vehicle {
       const bumpStart = this.chassis.wheelRadius + (BUMP_START - WHEEL_RADIUS)
       const inBump = toi - this.tyreExtra < bumpStart - 0.02
       const extRate = prevToi >= 0 && dt > 0 ? (toi - prevToi) / dt : (pv.x * hitNormalX + pv.y * hitNormalY + pv.z * hitNormalZ)
+      // On the circuit a small chassis pitch at speed can look like several
+      // m/s of rebound even when travel is stationary. Damp actual travel
+      // on the continuous deck, using the contact normal on touchdown.
+      const deck = this.chassis === BUGGY_CHASSIS && (loop || bank)
+      if (nextGen && deck) hitVel.y = extRate
       const fastStraight = Math.abs(vl.z) > 14 && Math.abs(vl.x) <= Math.abs(vl.z) * 0.22
       if (nextGen && inBump && fastStraight && hitVel.y > 0.3 && extRate < hitVel.y * 0.5) {
         this.stuckBumpTime[i] = Math.min(0.4, this.stuckBumpTime[i] + dt)
@@ -1689,7 +1695,7 @@ export class MiraBuggy extends Vehicle {
       }
 
       if (nextGen) {
-        const load = this.tyre(i, dt, nextGenGrip, mass, damp, invMotorTorque, traction, landing, freeLongMass, inverted, shocksVal, reboundVal, bumpVal, sideGripVal, sideHoldVal, handbrakeGripVal, creepCurvature, serviceBrakeMoving, realReboundShare, bodyBroadsideAngle, target, driveShare)
+        const load = this.tyre(i, dt, nextGenGrip, mass, damp, invMotorTorque, traction, landing, freeLongMass, inverted, shocksVal, reboundVal, bumpVal, sideGripVal, sideHoldVal, handbrakeGripVal, creepCurvature, serviceBrakeMoving, realReboundShare, bodyBroadsideAngle, target, driveShare, deck)
         if (!inverted && load !== 0) ub.addForceAtPosition(this.v2.set(this.up.x * load, this.up.y * load, this.up.z * load), worldOrigin)
         continue
       }
@@ -2106,7 +2112,7 @@ export class MiraBuggy extends Vehicle {
    * so a hard hit is absorbed before the body strikes the ground and bounces off it. The damper
    * is also firmer on rebound than on compression (buggy.rebound). Next-gen never pulls: a wheel cannot hold the body down to the ground.
    */
-  private suspensionForce(i: number, dt: number, mass: number, nextGen: boolean, shocks: number, rebound: number, bump: number, realReboundShare = 1): number {
+  private suspensionForce(i: number, dt: number, mass: number, nextGen: boolean, shocks: number, rebound: number, bump: number, realReboundShare = 1, deck = false): number {
     const wings = this.areWingsOpen
     const isBuggy = this.chassis === BUGGY_CHASSIS
     // Scale spring stiffness by (4 / wheelCount) and shock damping by (tyreMass / (MASS / 4)) so
@@ -2129,10 +2135,17 @@ export class MiraBuggy extends Vehicle {
         BAJA_SHOCK_OPTS.vN = this.hitVelocity[i].y
         BAJA_SHOCK_OPTS.share = this.tyreMass
         BAJA_SHOCK_OPTS.dt = dt
-        BAJA_SHOCK_OPTS.gravity = Math.max(1, -this.ub.world.gravity.y)
+        const gravity = Math.max(1, -this.ub.world.gravity.y)
+        BAJA_SHOCK_OPTS.gravity = gravity
         BAJA_SHOCK_OPTS.bumpRebound = BAJA_BUMP_REBOUND * realReboundShare
         const effRebound = 1 + (reboundScale - 1) * realReboundShare
-        return progressiveSuspensionLoad(spring, damper, effRebound, x, effBump * springBase, bumpDamp, BAJA_SHOCK_OPTS)
+        // At 90 m/s a 50 m loop needs 162 m/s² of normal acceleration.
+        // Six lunar g would cap the spring at just 9.72 m/s². Reserve
+        // the last 20 cm for a progressive mechanical stop, still using
+        // the shock's damping and stability limits.
+        const stop = deck ? this.tyreMass * 180 : 0
+        BAJA_SHOCK_OPTS.loadMax = deck ? 24 * 9.81 / gravity : 6
+        return progressiveSuspensionLoad(spring, damper, effRebound, x, effBump * springBase + stop, bumpDamp, BAJA_SHOCK_OPTS)
       }
       if (damper < 0) damper *= reboundScale
       if (x > 0) {
@@ -2171,11 +2184,12 @@ export class MiraBuggy extends Vehicle {
     bodyBroadsideAngle = 0,
     target: RAPIER.RigidBody | null = null,
     driveShare = 1,
+    deck = false,
   ): number {
     const hv = this.hitVelocity[i]
     const eff = this.wheelEffects[i]
     // Load is the force the suspension pass applies at this wheel; cache for the suspension pass.
-    const spring = inverted ? 0 : this.suspensionForce(i, dt, mass, true, shocks, rebound, bump, realReboundShare)
+    const spring = inverted ? 0 : this.suspensionForce(i, dt, mass, true, shocks, rebound, bump, realReboundShare, deck)
     const load = vehicleLoad(target, spring, hv.y, mass, this.wheelCount, dt, 9.81)
     this.suspForce[i] = load
     // Longitudinal slip acts on the body and the motor together; locked brakes make the motor
