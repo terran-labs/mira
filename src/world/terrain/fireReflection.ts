@@ -1,6 +1,6 @@
 /** The same cut and specular response for spires, slabs and exposed crust. */
 import { PhysicalLightingModel, type NodeBuilder } from 'three/webgpu'
-import { Fn, cameraViewMatrix, float, max, min, mix, normalView, positionViewDirection, roughness, select, sin, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, cameraViewMatrix, float, max, min, mix, normalView, positionViewDirection, roughness, select, sin, smoothstep, step, vec2, vec3, vec4 } from 'three/tsl'
 
 type Signal = any // TSL node
 
@@ -35,7 +35,7 @@ const plates = Fn(([at]: [Signal]) => {
   const lo = min(cost.xy, cost.zw).toVar()
   const hi = max(cost.xy, cost.zw).toVar()
   const second = min(max(lo.x, lo.y), min(hi.x, hi.y))
-  const pair = select(cost.xy.lessThan(cost.zw), w.xy, w.zw).toVar()
+  const pair = mix(w.zw, w.xy, step(cost.xy, cost.zw)).toVar()
   return vec2(select(lo.x.lessThan(lo.y), pair.x, pair.y), second.sub(min(lo.x, lo.y)).mul(1.98))
 }, { at: 'vec2', return: 'vec2' })
 
@@ -54,7 +54,7 @@ export function firePavement(p: Signal, plane: Signal, fine: Signal, mid: Signal
     .mul(resolved).mul(seed.mul(.86).add(.14)).toVar()
   const flow = at.x.sub(at.y.mul(.94)).add(mid.mul(.52)).add(fine.mul(.14)).toVar()
   const band = sin(flow.mul(18).add(sin(flow.mul(4.2))).add(seed.mul(17))).mul(resolved).toVar()
-  const tilt = vec2(seed.mul(57.3).fract(), seed.mul(13.7).fract()).sub(.5).mul(.125)
+  const tilt = sin(vec2(0, Math.PI / 2).add(seed.mul(57.3))).mul(seed.mul(13.7).fract().mul(.068).add(.018))
   const slope = tilt.mul(near).add(rim.mul(.14))
   const normal = plane.add(cameraViewMatrix.mul(vec4(slope.x, 0, slope.y, 0)).xyz).normalize()
   const polish = seed.sub(.5).mul(near).toVar()
