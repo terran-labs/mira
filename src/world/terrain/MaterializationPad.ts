@@ -298,6 +298,10 @@ export class MaterializationPad implements System {
     this.group.visible = visible
   }
 
+  *precompileLongestMeshes(): Iterable<THREE.Mesh> {
+    if (this.sampler.data.settings.look === 0) yield this.fxMesh
+  }
+
   *precompileMeshes(): Iterable<THREE.Mesh> {
     yield this.padMesh
     yield this.fxMesh
