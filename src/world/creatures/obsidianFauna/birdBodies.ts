@@ -114,7 +114,10 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
     yield pane
   }
   const away = (eye:{x:number; z:number}) => wrapDistance(bank.x,bank.z,eye.x,eye.z,data.size)-BANK_REACH
-  const drawReach = () => 160*faunaRange.value
+  // Keep the full bank margin for flight and walking. On phones the
+  // outermost wing disappears well inside the desktop staging radius.
+  const wingRange = mobile ? 92 : 150
+  const drawReach = () => (mobile ? wingRange : 160)*faunaRange.value
   const nearBank = () => nearArrival(game, away, drawReach())
   const far = new FarGroup('Fire glass birds',warm,away,eye => away(eye) < drawReach(),'there',undefined,
     { inSight: nearBank, sight: drawReach })
@@ -238,7 +241,7 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
       const {root,flyer} = bird
       const d = view.distanceToSquared(root.position)
       const near = (mobile ? 4.6 : 7)*range*(flyer ? 1.9 : 1)
-      root.visible = visible && d < ((mobile ? 92 : 150)*range*(flyer ? 1 : .55))**2
+      root.visible = visible && d < (wingRange*range*(flyer ? 1 : .55))**2
       if (root.visible) bird.light(dt)
       root.userData.level = d < near*near ? 0 : d < (near*(faunaDetail.value ? 4 : 2.8))**2 ? 1 : 2
     }
