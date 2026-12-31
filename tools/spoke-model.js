@@ -43,7 +43,7 @@ class Batch {
   }
 }
 
-const end = 2.363*turn
+const end = 2.397*turn
 const radius = 94
 const run = 745/radius
 const rise = 7.3
@@ -363,7 +363,7 @@ export function createStudy({terrain,game},design,medium) {
 
   // Separate round berths over the sea, more than 600 m beyond the homes.
   const port=route(end+run).station
-  for(const [dx,dz,h] of [[-12,-7,83],[4,47,54]]) {
+  for(const [dx,dz,h] of [[-17,-7,119],[7,49,82]]) {
     const deck=plus(port,dx,0,dz)
     lathe(deck,[[12,bottom(deck,12)-deck.y],[21,-23,stone],[33,-5,pearl],[33,-4,dark],[33,-1,second,lit],[33,0,pearl],[0,0,stone]],32)
     const p=plus(deck,-5,0,0), s=h/88
@@ -373,7 +373,7 @@ export function createStudy({terrain,game},design,medium) {
       const a=j*turn/3
       beam(polar(a,s*14,0).add(p),polar(a,s*7,h*.39).add(p),s*2.8,s*.8,pearl)
     }
-    lightTower(p.x-20,p.z+9,port.y,67)
+    lightTower(p.x-20,p.z+9,port.y,97,3.6)
   }
 
   function promenade(p,r,a,b,y,w=4) {
@@ -610,7 +610,7 @@ export function pose(m,study,shot,seconds=0) {
   const {game,player,terrain}=m
   const toWorld=p=>study.root.localToWorld(p)
   const chase=shot==='climb'
-  const a=chase?0.88+seconds*29/radius:-1.22
+  const a=chase?0.63+seconds*29/radius:-1.22
   const {station,across}=route(a)
   const ahead=route(a+.01).station.sub(station).normalize()
   const up=v().crossVectors(across,ahead).normalize()
@@ -618,13 +618,13 @@ export function pose(m,study,shot,seconds=0) {
   const rotation=new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(right,up,ahead.clone().negate()))
   const car=toWorld(station.clone().addScaledVector(up,.86))
   const ground=localGround({...terrain.data.riftTraffic.town,...study.root.position},terrain.sampler)
-  const hill=v(207,277,129)
-  const [eye,target,fov,hour] = shot==='hill' ? [hill,v(-14,-28,6),54,19.69] :
-    shot==='sunset' ? [v(181,249,146),v(-16,-19,2),56,19.53] :
-    shot==='ridge' ? [v(202,225,103),v(-15,-29,12),61,19.62] :
-    chase ? [station.clone().addScaledVector(ahead,-9.4).addScaledVector(up,4.6),
-      station.clone().addScaledVector(ahead,9.2).addScaledVector(up,2.3).addScaledVector(right,-2.9),61,15+40/60] :
-    [v(85,20.5,147),v(36,46,0),56,15+40/60]
+  const hill=v(227,220,45)
+  const [eye,target,fov,hour] = shot==='hill' ? [hill,v(0,-7,0),61,19.601] :
+    shot==='sunset' ? [v(181,229,87),v(0,1,0),68,19.601] :
+    shot==='ridge' ? [v(196,243,133),v(0,-4,0),63,19.601] :
+    chase ? [station.clone().addScaledVector(ahead,-9.4).addScaledVector(yAxis,4.1),
+      station.clone().addScaledVector(ahead,9.2).addScaledVector(yAxis,2.0).addScaledVector(right,-1.9),66,15+40/60] :
+    [v(80,20.3,140),v(54,39,0),61,15+40/60]
   return {eye:toWorld(eye),target:toWorld(target),hour,fov,car,
     apply() {
       player.object.position.copy(car)

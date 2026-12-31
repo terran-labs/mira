@@ -10,7 +10,7 @@ const quick=process.argv[2]==='quick'
 const browser=await chromium.launch({executablePath:CHROME,channel:CHROME?undefined:'chrome',headless:true,args:['--enable-unsafe-webgpu','--use-angle=metal','--ignore-gpu-blocklist']})
 const records=[], errors=[]
 try{
-  const width=quick||process.argv[2]==='scout'?1200:3200
+  const width=quick||lantern||process.argv[2]==='scout'?1200:3200
   const page=await browser.newPage({viewport:{width,height:width*9/16},deviceScaleFactor:1})
   page.on('pageerror',e=>errors.push(e.message))
   page.on('console',m=>{if(/GPUValidationError|GPUDevice lost|\[water\]|ShaderModule.*invalid/i.test(m.text()))errors.push(m.text().slice(0,250))})
@@ -57,7 +57,7 @@ try{
       return {low:low.stats,high:model.stats}
     },design)
     console.log('BUDGET',design,JSON.stringify(cost))
-    for(const shot of lantern?['hill','sunset','ridge']:quick?['hill']:['hill','road','climb']){
+    for(const shot of lantern?['hill','sunset','ridge','road','climb']:quick?['hill']:['hill','road','climb']){
       const tag='ABC'[design]+'-'+shot
       const {data,...frame}=await page.evaluate(async({shot,quick})=>{
         const {game:g,params,camera,shell}=mira
@@ -83,7 +83,7 @@ try{
           const f=await g.captureFrame('rgba'), canvas=new OffscreenCanvas(f.width,f.height)
           for(let i=3;i<f.pixels.length;i+=4)f.pixels[i]=255
           canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(f.pixels),f.width,f.height),0,0)
-          const print=new OffscreenCanvas(f.width/(quick?1:2),f.height/(quick?1:2))
+          const print=new OffscreenCanvas(f.width/(quick||lantern?1:2),f.height/(quick||lantern?1:2))
           const ctx=print.getContext('2d')
           ctx.imageSmoothingQuality='high'
           ctx.drawImage(canvas,0,0,print.width,print.height)
