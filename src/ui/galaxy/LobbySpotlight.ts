@@ -1,5 +1,5 @@
 import { bindSearchState, rankedActions, settingWords, type SearchAction } from '../searchVocabulary'
-import { spatialGuide } from '../help/spatialGuide'
+import { spatialGuide, type GuideVehicle } from '../help/spatialGuide'
 import '../help/spatialGuide.css'
 import { CARD_CLOSE } from '../cardClose'
 import { appearModal, cancelModalDissolve, dissolveModalOut } from '../hudScan'
@@ -22,6 +22,7 @@ export interface SpotlightResult {
 
 interface SpotlightOptions {
   touch?(): boolean
+  guideVehicle?(): GuideVehicle
   leftHanded?(): boolean
   actions?(): readonly SearchAction[]
   settings(): readonly SpotlightResult[]
@@ -179,7 +180,9 @@ export class LobbySpotlight {
     if (this.open !== (source === 'search') || dialog.dataset.guide) return
     const welcome = source === 'welcome'
     const touch = welcome || !!this.options.touch?.()
-    dialog.querySelector<HTMLElement>('.spotlight-guide')!.innerHTML = spatialGuide(touch, !!this.options.leftHanded?.(), welcome)
+    dialog.querySelector<HTMLElement>('.spotlight-guide')!.innerHTML = spatialGuide(
+      touch, !!this.options.leftHanded?.(), welcome, this.options.guideVehicle?.(),
+    )
     dialog.dataset.guide = source
     dialog.querySelector('h2')!.textContent = welcome ? 'Welcome to Mira' : 'Help & Controls'
     const close = dialog.querySelector<HTMLButtonElement>('.card-close')!
