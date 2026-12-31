@@ -223,8 +223,8 @@ export const PLANETS: readonly PlanetRecipe[] = [
     // frost on the heights, small seas, no rivers, and zero puffy cumulus clouds.
     id: 'ares', label: BIOME_NAMES[9], centre: 'A shield volcano with a caldera you could lose a city in',
     blurb: 'Rust dust, rift canyons, old craters and small seas under thin butterscotch air. The sunsets are blue.',
-    // Cold and far out: past the temperate band, inside the ice. Two captured moonlets cross its sky.
-    swatch: [0xc77a44, 0x4a2c20], accent: 0xe07b42, body: { size: 0.65, heat: 0.25, density: 3.93, moonlets: 2 },
+    // Rift orbits between Desert and Mire. Two captured moonlets cross its sky.
+    swatch: [0xc77a44, 0x4a2c20], accent: 0xe07b42, body: { size: 0.65, heat: 0.62, density: 3.93, moonlets: 2 },
     values: {
       ...planetWeather('ares'),
       ...SKY_PRESETS['Mars blue'], 'sky.aurora': 0.2, 'sky.meteors': 1.4,

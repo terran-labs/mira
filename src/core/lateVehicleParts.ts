@@ -59,9 +59,9 @@ export function vehiclesSeen(scene: Object3D, own: Object3D | undefined, at: { x
 }
 
 /** Whether a shader can be asked for last: a part of vehicles of which none is `seen`. */
-export function isLateVehiclePart(material: string | undefined, seen: ReadonlySet<string>, required?: ReadonlySet<string>): boolean {
+export function isLateVehiclePart(material: string | undefined, seen: ReadonlySet<string>): boolean {
   const part = partName(material)
-  return !required?.has(part) && (PARTS[part]?.every(kind => !seen.has(kind)) ?? false)
+  return PARTS[part]?.every(kind => !seen.has(kind)) ?? false
 }
 
 /** By kind, when its parts can be drawn. */

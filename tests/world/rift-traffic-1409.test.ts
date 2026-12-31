@@ -1,18 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { Lane, traffic } from '../../src/world/riftTraffic/motion'
 import { circuit, separated } from '../../src/world/riftTraffic/tracks'
-import { MeshBasicNodeMaterial, PerspectiveCamera, Scene } from 'three/webgpu'
-import { createWorld, groups, GROUP_ALL, GROUP_VEHICLE, initPhysics, RAPIER, FIXED_DT } from '../../src/core/physics'
-import type { Game } from '../../src/core/Game'
-import { HiddenMeshes } from '../../src/core/hiddenMeshes'
-import { detailLevel } from '../../src/vehicles/skins/mergeStatic'
-import { vehicleAwaited, vehiclePartsAsked, vehiclePartsWait, vehiclesSeen } from '../../src/core/lateVehicleParts'
-import { setWorldVehicles, type WorldPerson } from '../../src/world/people'
-import { setDayClock } from '../../src/world/sky/dayCycle'
-import { roomSeconds } from '../../src/core/clock'
+import { PerspectiveCamera, Scene } from 'three/webgpu'
+import { createWorld, initPhysics } from '../../src/core/physics'
 import { together } from '../../src/world/riftTraffic/colony'
 import { Mesh } from 'three/webgpu'
-import { makeFleet } from '../../src/world/riftTraffic/fleet'
 import { SpaceBaseSystem } from '../../src/world/architecture/SpaceBaseSystem'
 import { makeTown } from '../../src/world/architecture/riftColony'
 import { lookout, townCircuit } from '../../src/world/riftTraffic/tour'
@@ -158,116 +150,6 @@ describe('Rift traffic',()=>{
   })
 })
 
-it('keeps a solid queue clear of an overturned chassis and releases every body on exit',async()=>{
-  await initPhysics()
-  const world=createWorld(0)
-  const game={world,scene:new Scene(),camera:new PerspectiveCamera(),worldInView:true} as Game
-  const ground={data:{size:2048},heightAt:()=>0} as unknown as HeightSampler
-  let now=0
-  const car=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic()
-    .setTranslation(115,.55,3.6).setRotation({x:0,y:0,z:1,w:0}))
-  world.createCollider(RAPIER.ColliderDesc.cuboid(2.8,.5,1.1)
-    .setCollisionGroups(groups(GROUP_VEHICLE,GROUP_ALL)),car)
-  const original=car.translation()
-  setDayClock(()=>now)
-  setWorldVehicles(()=>[{id:1,...car.translation(),chassis:car,beam:1.1,long:2.8}])
-  try {
-    const spill=new MeshBasicNodeMaterial()
-    let released=false
-    spill.addEventListener('dispose',()=>{ released=true })
-    Object.assign(game,{holdDraws:true,worldInView:false})
-    const fleet=await makeFleet(game,ground,lane.plan,()=>false,undefined,spill)
-    expect(fleet).toBeDefined()
-    const lights=game.scene.getObjectByName('Convoy running lights') as Mesh
-    expect(lights.material).toBe(spill)
-    expect(Object.keys(lights.geometry.attributes).sort()).toEqual(['normal','position','uv'])
-    expect(lights.visible).toBe(false)
-    game.scene.userData.headlightLevel=1
-    fleet!.draw()
-    expect(lights.visible).toBe(true)
-    expect(lights.geometry.drawRange.count).toBeGreaterThan(0)
-    expect(lights.geometry.drawRange.count).toBeLessThanOrEqual(lights.geometry.index!.count)
-    const convoy=game.scene.getObjectByName('Rift road traffic')!
-    expect(convoy.visible).toBe(false)
-    expect([...fleet!.meshes()]).toHaveLength(0)
-    const trucks=convoy.getObjectsByProperty('isMesh',true) as Mesh[]
-    const masks=trucks.map(m=>m.layers.mask)
-    const passes:number[]=[]
-    const roots=game.scene.getObjectByName('Rift road traffic')!.children.slice(0,12)
-    // The container is at (0,0), just inside the range from the canyon.
-    const eye={x:4,z:-298}
-    expect(vehiclesSeen(game.scene,undefined,eye,2048).has('cyber')).toBe(false)
-    expect(vehiclesSeen(game.scene,undefined,eye,2048,Infinity).has('cyber')).toBe(false)
-    // Without this owner the showroom builds separate paint, trim and tyre
-    // programs for the convoy, delaying the first frame on a cold phone.
-    for (const truck of roots) expect(truck.userData.vehicleHeat).toMatchObject({heat:0,hullWet:0})
-    expect(new Set(roots.map(truck=>truck.userData.vehicleHeat)).size).toBe(roots.length)
-    const cover={
-      yieldFrame:async()=>{},
-      draw(){
-        const shown=new HiddenMeshes(game.scene)
-        try {
-          shown.show(trucks)
-          passes.push(roots.filter(root=>root.getObjectsByProperty('isMesh',true)
-            .some(m=>m.layers.test(game.camera.layers))).length)
-        } finally {shown.restore()}
-      },
-    }
-    await fleet!.warm(cover)
-    await fleet!.warm(cover)
-    expect(passes).toEqual([0,6,12])
-    expect(world.bodies.len()).toBe(13)
-    world.forEachRigidBody(body=>{if(body.handle!==car.handle)expect(body.isEnabled()).toBe(false)})
-    expect(convoy.visible).toBe(true)
-    // Only the night lights need forcing on. Hidden truck levels stay hidden
-    // during entry, including the world confirmation between the two poses.
-    expect([...fleet!.meshes()]).toEqual([lights])
-    Object.assign(game,{holdDraws:false,worldInView:true})
-    expect([...fleet!.meshes()]).toHaveLength(trucks.length)
-    fleet!.draw()
-    expect(trucks.map(m=>m.layers.mask)).toEqual(masks)
-    game.camera.position.y+=500
-    vehiclePartsAsked(['instanced vehicle surface'],Promise.resolve())
-    Object.assign(game,{landingSettled:false})
-    fleet!.draw()
-    expect(vehicleAwaited('instanced vehicle surface')).toBe(false)
-    Object.assign(game,{landingSettled:true})
-    fleet!.draw()
-    expect(vehicleAwaited('instanced vehicle surface')).toBe(true)
-    game.camera.position.copy(roots[0].position)
-    // The synchronous Node fallback builds before it can subscribe to
-    // detail changes. Observe the selector through the browser skin's hook.
-    let level=2
-    const detach=roots[0].userData.registerVehicleDetail((d:number,remote:boolean)=>{level=detailLevel(d,remote)})
-    const ready=vehiclePartsWait('cyber')
-    fleet!.draw()
-    expect(roots[0].visible).toBe(true)
-    expect(level).toBe(1)
-    await ready
-    fleet!.draw()
-    expect(level).toBe(0)
-    detach()
-    for(let i=0;i<1000;i++){
-      now+=FIXED_DT
-      fleet!.fixedUpdate(FIXED_DT)
-      world.step()
-    }
-    expect(world.bodies.len()).toBe(13)
-    expect(car.translation()).toEqual(original)
-    expect(fleet!.sim.trucks[2].speed).toBe(0)
-    expect(fleet!.sim.trucks[1].speed).toBe(0)
-    fleet!.dispose()
-    expect(lights.parent).toBeNull()
-    expect(released).toBe(false)
-    spill.dispose()
-    expect(world.bodies.len()).toBe(1)
-  } finally {
-    setDayClock(roomSeconds)
-    setWorldVehicles(()=>[])
-    world.free()
-  }
-},15000)
-
 it('borrows base materials before any base is built and follows the correct level of the spiral',async()=>{
   await initPhysics()
   const world=createWorld(0), scene=new Scene(), camera=new PerspectiveCamera()
@@ -304,7 +186,7 @@ it('borrows base materials before any base is built and follows the correct leve
       }
     } finally { town.dispose() }
     expect(released).toEqual([])
-    expect(scene.getObjectByName('Spoke town')).toBeUndefined()
+    expect(scene.getObjectByName('Spoketown')).toBeUndefined()
   } finally {
     bases.dispose()
     world.free()

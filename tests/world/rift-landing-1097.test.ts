@@ -19,12 +19,12 @@ import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { riftLanding, riftSlotsOverlap, surveyRift } from '../../src/world/terrain/riftLanding'
 import { plantMarsButtes } from '../../src/world/terrain/marsButtes'
-import { planTraffic } from '../../src/world/riftTraffic/plan'
+import { finishRift, planTraffic } from '../../src/world/riftTraffic/plan'
 import { townCircuit } from '../../src/world/riftTraffic/tour'
 import { separated, townAxis } from '../../src/world/riftTraffic/tracks'
 import { townRoutes } from '../../src/world/architecture/riftColony/roads'
 import { currentTerrainSettings, hasMarsOceans } from '../../src/world/terrain/settings'
-import { baseParts, flatDistXZ, HUMAN_CLEAR_RADIUS, materializationPointOf, resolveMaterializationSpot, type MaterializationOccupant } from '../../src/world/terrain/spawn'
+import { arrivalPlacesOf, baseParts, flatDistXZ, HUMAN_CLEAR_RADIUS, materializationPointOf, resolveMaterializationSpot, type MaterializationOccupant } from '../../src/world/terrain/spawn'
 
 it('keeps the twelfth place when engines round a seven metre gap in opposite directions', () => {
   // Two readings of adjacent places across the seam on seed 373048.
@@ -55,8 +55,8 @@ it('includes fresh public and named rooms and keeps the destinations of invites,
   expect(fresh('', '', false, true)).toBe(false)
 })
 
-it('frames a wall beside the buggy on the shared Rift pad without closing the lane (#1725)', () => {
-  // A room link uses this pad even when the worker found a canyon elsewhere.
+it('frames a wall beside the buggy on the original Rift pad without closing the lane (#1725)', () => {
+  // The pre-survey pad is still used to lay out the ground before canyon planning.
   const data = generateTerrain(522585, settingsForRecipe(planetById('ares')!))
   sealSeam(data)
   const sampler = new HeightSampler(data)
@@ -77,6 +77,30 @@ it('frames a wall beside the buggy on the shared Rift pad without closing the la
   }
   expect(crest(0)).toBeLessThan(8)
   expect([-1, 1].some(sign => [7, 9, 11, 13, 15].filter(a => crest(sign * a) > 8).length >= 3)).toBe(true)
+})
+
+it('shares the surveyed canyon with a full room and leaves the port and Spoketown connected', () => {
+  const planet = planetById('ares')!
+  const data = generateTerrain(5, settingsForRecipe(planet))
+  sealSeam(data)
+  applyRealHoleOpenings(data)
+  const sampler = new HeightSampler(data)
+  const sea = Number(planet.values['world.lavaAltitude'])
+  const saved = { ...data, built: [{ x: 0, z: 0, x2: 5, z2: 5, r: 10 }] }
+  const before = data.heights.slice()
+  finishRift(saved, sea)
+  expect(saved.heights.every((y, i) => y === before[i])).toBe(true)
+  expect(saved.riftStart).toBeUndefined()
+  expect(saved.riftTraffic).toBeUndefined()
+  finishRift(data, sea)
+  expect(data.spaceBases).toEqual([])
+  const { x, z, heading } = data.riftStart!
+  expect(materializationPointOf(sampler)).toMatchObject({ x, z, heading })
+  expect(arrivalPlacesOf(sampler)).toHaveLength(MAX_WORLD_VEHICLES)
+  expect(laneDrives((u, v) => sampler.heightAt(u, v), { x, z }, Math.sin(heading), Math.cos(heading), 45)).toBe(true)
+  expect(data.riftTraffic?.town).toBeDefined()
+  expect(data.riftTraffic?.port).toBeDefined()
+  expect(data.riftTraffic?.points.length).toBeGreaterThan(0)
 })
 
 it('finds a level, unobstructed way into the cut without moving the shared pad or the base', () => {

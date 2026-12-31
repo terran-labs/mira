@@ -53,7 +53,7 @@ it('releases the previous colony without requesting a builder for a world with n
   }
 })
 
-it('covers the windows of approaching trucks even before the convoy joins the scene', async () => {
+it('keeps absent Cyber windows out of the colony landing wait', async () => {
   const game = Object.assign(Object.create(Game.prototype), {
     scene: new Scene(), camera: { position: new Vector3() }, systems: [] as unknown[],
     add(system: unknown) { this.systems.push(system); return system },
@@ -65,7 +65,7 @@ it('covers the windows of approaching trucks even before the convoy joins the sc
   terrain.data = {}
   terrain.prepareColony()
   await building
-  expect(late('cyber-glass showroom 2')).toBe(false)
+  expect(late('cyber-glass showroom 2')).toBe(true)
   expect(late('instanced vehicle surface')).toBe(true)
   expect(game.lateByName()('cyber-glass showroom 2'), 'switched to a world without traffic').toBe(true)
 })

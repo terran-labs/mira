@@ -229,14 +229,21 @@ function grade(data: TerrainData, ground: HeightSampler, path: Point[], protecte
 /** After the cave roofs and pads are final, use exactly the same ground
  * for the worker and a page recovering from a worker failure. */
 export function finishRift(data: TerrainData, sea: number, progress?: (stage: string) => void) {
+  if (!hasMarsOceans(data.settings)) return
+  // Keep the original earthworks and reservations through the survey. Removing
+  // that grading would move roads and the ground under saved buildings.
+  if (data.shaped || data.built?.length) {
+    data.spaceBases = []
+    return
+  }
   const started = performance.now()
   const survey = surveyRift(data, sea)
   data.riftStart = survey?.start
   data.timings.riftLanding = performance.now() - started
-  if (data.shaped || data.built?.length) return
   progress?.('traffic')
   const began = performance.now()
   data.riftTraffic = planTraffic(data, sea, survey?.allows)
+  data.spaceBases = []
   data.timings.riftTraffic = performance.now() - began
 }
 

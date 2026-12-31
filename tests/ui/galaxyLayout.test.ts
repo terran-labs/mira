@@ -740,8 +740,7 @@ describe('galaxy layout', () => {
   it('orders the system as its worlds are: molten inside, dry, then wet and living, then frozen; the Moon circles Alpine', () => {
     const places = orbitLayout(recipeBodies, 0)
     const lanes = PLANETS.map((recipe, i) => ({ id: recipe.id, place: places[i] })).filter(l => l.place.parent === undefined).sort((a, b) => a.place.orbit - b.place.orbit).map(l => l.id)
-    // Ares IV is cold and far out: past Alpine, inside the ice.
-    expect(lanes).toEqual(['volcanic', 'obsidian', 'desert', 'badlands', 'swamp', 'archipelago', 'alpine', 'ares', 'ice'])
+    expect(lanes).toEqual(['volcanic', 'obsidian', 'desert', 'badlands', 'ares', 'swamp', 'archipelago', 'alpine', 'ice'])
     expect(places[PLANETS.findIndex(r => r.id === 'moon')].parent).toBe(PLANETS.findIndex(r => r.id === 'alpine'))
   })
   it('keeps deterministic lane tilts and reference ellipse shapes', () => {
@@ -821,8 +820,8 @@ describe('galaxy layout', () => {
           .filter(({ place }) => place.parent === undefined)
           .sort((a, b) => a.place.orbit - b.place.orbit)
         expect(lanes.map(({ recipe }) => [recipe.id, recipe.label])).toEqual([
-          ['volcanic', 'Fire'], ['desert', 'Desert'], ['swamp', 'Mire'],
-          ['archipelago', 'Tropic'], ['alpine', 'Alpine'], ['ares', 'Rift'], ['ice', 'Glacial'],
+          ['volcanic', 'Fire'], ['desert', 'Desert'], ['ares', 'Rift'], ['swamp', 'Mire'],
+          ['archipelago', 'Tropic'], ['alpine', 'Alpine'], ['ice', 'Glacial'],
         ])
         const moon = liveRecipes.findIndex(r => r.id === 'moon')
         expect(liveRecipes[moon].label).toBe('Moon')

@@ -4,7 +4,6 @@ import type { FarGroup } from '../../core/farGroup'
 import { nextTask } from '../../core/sliced'
 import type { HeightSampler } from '../terrain/sampler'
 import type { SpaceBaseSystem } from '../architecture/SpaceBaseSystem'
-import { makeFleet, prepareTrucks } from './fleet'
 import { makeSpaceport } from '../spaceport/index'
 import { makeTown } from '../architecture/riftColony/index'
 import type { TrafficPlan } from './plan'
@@ -50,11 +49,7 @@ export function together(parts: readonly ColonyPart[]): ColonyPart {
 
 export async function makeColony(site: ColonySite, cancelled: () => boolean) {
   const parts: ColonyPart[] = []
-  let complete = false, attached = false
-  // Build the skins off scene before the town waits for its painted trees.
-  // The traffic itself needs the finished town roads and port lighting.
-  const trucks = await prepareTrucks(cancelled)
-  if (!trucks) return
+  let complete = false
   try {
     await nextTask()
     for (const build of builders) {
@@ -67,18 +62,9 @@ export async function makeColony(site: ColonySite, cancelled: () => boolean) {
       await nextTask()
     }
     if (cancelled()) return
-    const fleet = await makeFleet(site.game, site.ground, site.plan, cancelled,
-      parts.find(p=>p.roads), parts.find(p=>p.spillMaterial)?.spillMaterial, trucks)
-    if (!fleet) return
-    parts.push(fleet)
-    attached = true
-    if (cancelled()) return
     complete = true
-    return { ...together(parts), fleet }
+    return together(parts)
   } finally {
-    if (!complete) {
-      together(parts).dispose()
-      if (!attached) trucks.dispose()
-    }
+    if (!complete) together(parts).dispose()
   }
 }
