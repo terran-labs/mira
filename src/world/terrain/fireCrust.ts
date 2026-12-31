@@ -23,7 +23,7 @@ function fracturePlan(l: TerrainLayout, s: TerrainSettings) {
   const legs: Fold[] = []
   for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) {
     const h = hash2(i, j, l.seeds.ridge)
-    if (h % 3 === 0 && (broken > .5 || !(h & 4))) continue
+    if (h % 3 === 0 && (broken > .5 || !(h & 4)) && !(high > .5 && (h & 8))) continue
     const k = hash2(i, j, l.seeds.spire)
     const a = (i + .25 + (k & 255) / 510) * pitch - l.half
     const b = (j + ((k >>> 8) & 255) / 256) * span - l.half
@@ -94,15 +94,16 @@ export function pressure(l: TerrainLayout, s: TerrainSettings, x: number, z: num
     if (end <= 0) continue
     // Plane cuts at the two ends close the crack and leave a way out.
     const climb = foldHeight(Math.max(0, back - leg.crown)) * (1 + Math.sign(d) * leg.bias / 8)
-    // Keep the return face climbable even on the narrowest fractures.
-    // The narrowest lips stand one grid interval above the crack floor.
     // The lower lip sheds a talus slope across the bottom of the split.
     // The higher side keeps its abrupt, broken return face.
     const crest = Math.min(climb, end * .48)
     const toe = leg.gap - leg.crown
-    const low = Math.min(0, (leg.bias > 0 ? -d : d) - toe)
-    const relief = Math.max(crest + Math.min(0, back + leg.crown) * .96,
-      Math.min(end * .48, foldHeight(0) * (1 - Math.abs(leg.bias) / 8)) + low * .49 - Math.max(0, back) * .96)
+    let relief = crest
+    if (Math.abs(d) < toe) {
+      const fromLow = toe + (leg.bias > 0 ? d : -d)
+      const low = Math.min(end * .48, foldHeight(0) * (1 - Math.abs(leg.bias) / 8))
+      relief = Math.max(crest - (toe - Math.abs(d)) * .96, low - fromLow * .49)
+    }
     height = Math.max(height, relief)
   }
   return height
