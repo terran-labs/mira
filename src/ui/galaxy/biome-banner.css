@@ -13,71 +13,9 @@
   overflow: hidden;
   pointer-events: auto;
 }
-.mira-shell .biome-pane.planet-card.is-retiring:not([hidden]) { z-index: 8; }
+.mira-shell .biome-pane.planet-card.is-retiring:not([hidden]) { z-index: 8; pointer-events: none !important; }
 /* A first reveal held while the selected globe crosses the card (#747): undrawn, so it takes no taps. */
 .mira-shell .biome-pane.planet-card.is-reveal-held, .mira-shell .biome-pane.planet-card.is-reveal-held * { pointer-events: none !important; }
-
-@property --biome-hologram-position {
-  syntax: '<percentage>';
-  inherits: true;
-  initial-value: 0%;
-}
-
-.biome-pane.is-hologram-revealing {
-  mask-image: var(--biome-hologram-mask);
-  mask-mode: alpha;
-  mask-repeat: no-repeat;
-  mask-size: 100% 300%;
-  mask-position: 50% var(--biome-hologram-position);
-}
-
-.biome-hologram-seam { display: none; }
-.biome-pane.is-hologram-revealing > .biome-hologram-seam {
-  display: block;
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  background: var(--biome-hologram-light) 50% var(--biome-hologram-position) / 100% 300% no-repeat;
-  mix-blend-mode: screen;
-  pointer-events: none;
-}
-
-/* The logo's own moving hologram on the card (#747): a band of frames one logo height tall
-   (--biome-hologram-unit), tiled across the card (--biome-hologram-tile) and centred on the frontier
-   (--biome-hologram-front, px from the card's top), stepped through by --biome-hologram-frame. Three
-   mask layers: shown above the band, the current band frame, cut off below the band. The light strip
-   rides the same frontier and shows the same frame: the cyan tint and the added seam and sparks. */
-@property --biome-hologram-frame {
-  syntax: '<number>';
-  inherits: true;
-  initial-value: 0;
-}
-@property --biome-hologram-front {
-  syntax: '<length>';
-  inherits: true;
-  initial-value: 0px;
-}
-.biome-pane.is-hologram-revealing.is-hologram-animated {
-  --hb: var(--biome-hologram-unit);
-  mask-image: linear-gradient(#000, #000), var(--biome-hologram-mask), linear-gradient(#000, #000);
-  mask-size:
-    100% max(0px, calc(var(--biome-hologram-front) - var(--hb) / 2)),
-    var(--biome-hologram-tile) calc(var(--hb) * var(--biome-hologram-frames)),
-    100% max(0px, calc(var(--biome-hologram-front) + var(--hb) / 2));
-  mask-position:
-    0 0,
-    0 calc(var(--biome-hologram-front) - var(--hb) / 2 - var(--biome-hologram-frame) * var(--hb)),
-    0 0;
-  mask-repeat: no-repeat, repeat-x, no-repeat;
-  mask-composite: add, intersect, add;
-}
-.biome-pane.is-hologram-revealing.is-hologram-animated > .biome-hologram-seam {
-  inset: 0 0 auto;
-  height: var(--hb);
-  transform: translateY(calc(var(--biome-hologram-front) - var(--hb) / 2));
-  background: var(--biome-hologram-light) 0 calc(-1 * var(--biome-hologram-frame) * var(--hb)) / var(--biome-hologram-tile) calc(var(--hb) * var(--biome-hologram-frames)) repeat-x;
-  mix-blend-mode: normal;
-}
 
 .biome-pane-content {
   display: grid;
