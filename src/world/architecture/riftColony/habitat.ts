@@ -107,7 +107,9 @@ export async function habitat({game,ground,materials,plan}:Site,climb:Station[],
     if(!cancelled()&&!disposed)await runBreathing(detail(),5)
     painter=undefined
   }
-  const reach=[370]
+  // At the closest canyon (441 m), leave room for the quiet first
+  // second and the hidden shader queue even on a racing approach.
+  const reach=[245]
   let level=-1
   function draw(){
     if(!started&&game.worldInView&&!game.input?.suspended){
