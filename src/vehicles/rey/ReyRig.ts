@@ -27,6 +27,12 @@ export interface ReyPoseInput extends ReyMotionInput {
   readonly transferring?: boolean
   readonly shield?: number
   readonly dt: number
+  /**
+   * A pose laid over the finished locomotion pose (the overhead glider, a vault, a wall run).
+   * Called inside `update`, after every joint is posed and before the suit takes the joints
+   * and the cape steps its cloth, so both see the body as it will be drawn.
+   */
+  readonly overlay?: () => void
   /** Horizontal ground speed (m/s). */
   readonly speed: number
   /** Signed forward speed along Rey's facing (m/s). */
@@ -301,10 +307,11 @@ export class ReyRig {
    * Publish a pose laid over the skeleton after `update`.
    *
    * `update` hands the joints to the drawn skin and drapes the cape before it returns, so a
-   * later layer (the overhead glider, a vault, a wall run) would move the head and leave the
-   * suit behind. This hands the joints over once more and lays the cape against the limbs
-   * where they now are. No clock advances and the cloth is not reseeded: it keeps the shape
-   * and speed it had, and is only kept out of the arms, legs and board.
+   * pose changed afterwards would move the head and leave the suit behind. This hands the
+   * joints over once more and lays the cape against the limbs where they now are. No clock
+   * advances and the cloth is not reseeded: it keeps the shape and speed it had. A pose that
+   * is known when `update` runs belongs in `overlay` instead, where the cloth is simulated
+   * against it.
    */
   flushPose(): void {
     const { sculpt, drape } = this.views[this.level]
@@ -510,6 +517,7 @@ export class ReyRig {
       this.transferJoints.forEach((joint, i) => joint.quaternion.slerp(drop.angles[i], w))
       if (!w) this.release = undefined
     }
+    p.overlay?.()
     this.setCollarLight(p.shield ?? 0)
     this.skin(sculpt, boardBlend)
     if (this.transferGather > 0 || this.transferTail !== 0 || this.transferLift > 0) {

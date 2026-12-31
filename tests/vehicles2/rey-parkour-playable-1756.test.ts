@@ -20,7 +20,6 @@ function scene(y = 1) {
   const tick = () => {
     h.step(rey)
     rey.update(FIXED_DT, 1)
-    move.pose(rey)
     expect(Number.isFinite(rey.body.linvel().y + rey.rig.torso.rotation.x)).toBe(true)
   }
   const translate = vi.spyOn(rey.body, 'setTranslation')

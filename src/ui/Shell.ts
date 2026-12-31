@@ -106,8 +106,6 @@ import { diagnostics, interfaceMode } from './inspector/params'
 import { confirmedMapAdmin, mapNorthUp, mapVisible as showMinimap } from './minimapLayers'
 import { effectiveMapShow } from '../../shared/mapParams'
 import { hasCreatorAccess, isVehicleSelectable } from '../vehicles/available'
-import { parkourFor } from '../vehicles/rey/parkour'
-import type { Rey } from '../vehicles/rey/Rey'
 import { resetButton } from './resetControl'
 import { InterfaceVeil, INTERFACE_KEY, nextInterfaceMode, setInterfaceMode } from './interfaceMode'
 import { RESUME_KEY } from '../core/resume'
@@ -7359,7 +7357,6 @@ export function attachGameShell(game: Game, player: Vehicle, terrain: Terrain, s
     selfMark.x = p.x; selfMark.y = p.y; selfMark.z = p.z; selfMark.heading = heading; selfMark.color = activePlayer.colors.body; selfMark.zorbed = activePlayer.zorbed
     shell.setMapSelf(selfMark)
     shell.setDrivenVehicle(activePlayer)
-    if (activePlayer.kind === 'rey') parkourFor.get(activePlayer)?.pose(activePlayer as Rey)
     // Sample ground height once per frame and reuse across telemetry, audio motion, and play hints.
     const groundY = terrain.heightAt(p.x, p.z)
     const clearance = p.y - groundY

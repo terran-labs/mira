@@ -83,6 +83,34 @@ describe('a pose laid over the skeleton reaches the suit and keeps the cape (#17
     for (const joint of [rig.torso, rig.leftArm.shoulder]) expect(skinHas(bones, joint)).toBe(true)
   })
 
+  it('simulates the cape against a pose laid over inside the update', () => {
+    // A lean of the kind a vault gives, held for a second at a run. With the overlay the cloth
+    // falls under gravity relative to the leaning back. Laid on afterwards it would only turn
+    // with the torso and stand up behind him like a board.
+    const hem = (inside: boolean) => {
+      const rig = bareRig()
+      const cape = (rig.object.getObjectByName('rey-drape') as Mesh).geometry.attributes.position
+      const lean = () => { rig.torso.rotation.x -= 1.1 }
+      const moving = { ...idle, speed: 2, forwardSpeed: 2 }
+      rig.update({ ...moving, reset: true })
+      let calls = 0
+      for (let i = 0; i < 60; i++) {
+        rig.object.position.z -= 2 * DT
+        if (inside) rig.update({ ...moving, overlay: () => { calls++; lean() } })
+        else { rig.update(moving); lean(); rig.flushPose() }
+      }
+      expect(calls).toBe(inside ? 60 : 0)
+      expect((cape.array as Float32Array).every(Number.isFinite)).toBe(true)
+      // The suit has the lean either way.
+      expect(skinHas(bonesOf(rig), rig.torso)).toBe(true)
+      let top = -Infinity
+      for (let k = 0; k < cape.count; k++) top = Math.max(top, cape.getY(k))
+      return top
+    }
+    // Simulated against the lean, the cloth hangs lower than cloth merely turned with it.
+    expect(hem(true)).toBeLessThan(hem(false) - 0.05)
+  })
+
   it('leaves the cloth as it was: no reseed and no step of the clock', () => {
     const rig = bareRig()
     const cape = (rig.object.getObjectByName('rey-drape') as Mesh).geometry.attributes.position

@@ -283,15 +283,17 @@ export class Parkour {
     return true
   }
 
-  // Layer contacts on the interpolated skeleton, never on the camera or body.
-  pose(rey: Rey) {
+  /**
+   * Layer contacts on the interpolated skeleton, never on the camera or body. Rey hands this
+   * to the rig as its pose overlay, so it runs inside the rig's own update: after the
+   * locomotion pose, before the suit takes the joints and before the cape's cloth step. The
+   * cloth is then simulated against the lean of a vault or wall run, not turned with it.
+   */
+  layer(rey: Rey) {
     const rig = rey.rig
     if (rig.object.parent !== rey.object || rey.isHoverboarding || rey.zorbed) return
     if (this.state === 'air' || this.state === 'ground' || this.state === 'sprint') return
     this.applyPose(rig)
-    // The head follows its joint directly, but the suit has a mirrored skeleton.
-    // Publish both together. The cape keeps its shape and speed through the move.
-    rig.flushPose()
   }
 
   private applyPose(rig: Rey['rig']) {

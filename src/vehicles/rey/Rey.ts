@@ -25,6 +25,7 @@
  *      landings and balanced rail grinds. See `boardPhysics.ts`, `railGrind.ts`, `boardGlider.ts`.
  */
 import * as THREE from 'three/webgpu'
+import { parkourFor } from './parkour'
 import { worldGravity } from '../../../shared/params'
 import { wrapDelta } from '../../../shared/wrap'
 import type { Game } from '../../core/Game'
@@ -290,6 +291,14 @@ export class Rey extends Vehicle {
   get gliderFlare(): number { return this.gliderOpen ? this.gliderOut.flare : 0 }
   /** How far the board has swung overhead on screen, 0 to 1. */
   get gliderSwing(): number { return this.gliderPose.blend }
+  /**
+   * Laid over the finished pose inside the rig's update, before the suit and the cape see it:
+   * the board swings up and both hands take its rails, and a parkour move leans the body.
+   */
+  private readonly poseOverlay = (): void => {
+    this.gliderPose.apply(this.rig, this.gliderPitch)
+    parkourFor.get(this)?.layer(this)
+  }
   /** The wing as the cape sees it. One object, rewritten each frame. */
   private readonly gliderCloth = { deployed: false, swing: 0, bankRad: 0, pitchRad: 0 }
   private crouchPulse = 0
@@ -1724,17 +1733,13 @@ export class Rey extends Vehicle {
       terrain: near ? this.footProbe : undefined,
       swimming: near && !showBoard && (this.terrain.liquidHeightAt?.(x, z, y) ?? -Infinity) > y - 0.55,
       reset: this.resetMotion,
+      overlay: this.poseOverlay,
     } satisfies ReyPoseInput
     // Balance into the bend and show the lean across the rail, independently of the steering input.
     if (grinding) pose.steer = Math.max(-1, Math.min(1, this.grindTurn + this.railLean * 0.8))
-    this.rig.update(pose)
-    // Last, over the finished pose: the board swings up and both hands take its rails.
-    this.gliderPose.apply(this.rig, this.gliderPitch)
+    // The fingers close as the palms arrive on the rails.
     this.rig.setGrip(this.gliderPose.grip, this.gliderPose.grip)
-    // The rig hands its joints to the drawn skin inside `update`, before this pose exists.
-    // Publish it once more, or the skin keeps the falling arms while the board flies above
-    // and the cape is draped round arms that are no longer there.
-    if (this.gliderPose.blend > 0) this.rig.flushPose()
+    this.rig.update(pose)
     this.ridePosition.position.copy(this.rig.rideEye)
     this.resetMotion = false
   }
