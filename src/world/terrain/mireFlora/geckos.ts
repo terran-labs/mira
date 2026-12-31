@@ -8,7 +8,7 @@ import { audienceAngle, audienceRadius, bandSeat, bandSize, coat, fanCount } fro
 import { neutral } from './geckoPoses'
 import { danceTime, socialSteps } from './geckoDance'
 import { crowdPlayers, invite, takeSolo } from './geckoCrowd'
-import { geckoResident, geckoWildlife } from './geckoWildlife'
+import { MAX_CROWD, geckoResident, geckoWildlife } from './geckoWildlife'
 import * as T from 'three/webgpu'
 import { GroundShade } from '../../creatures/groundShade'
 import { FaunaBatch } from '../../creatures/worldFauna/batch'
@@ -350,7 +350,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
   for (const resident of dancers) resident.gone=true
   // One shared shield pool and cooldown for both rigs and instanced dancers.
   // The hall has 58 floor and pillar seats plus one per ten roof samples.
-  const seats = hall ? Array.from({length:72},()=>{
+  const seats = hall ? Array.from({length:MAX_CROWD},()=>{
     const r=geckoResident(hall.x,hall.y,hall.z)
     r.gone=true
     return r

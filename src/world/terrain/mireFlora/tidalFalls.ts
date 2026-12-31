@@ -18,7 +18,7 @@ export function caveSheet({lip,foot,width}: Cascade) {
   return buildFallSheet({heightAt:()=>foot.y-.1},lip,foot,width,worldGravity.value,waterRiverMaxSpeed.value,true)
 }
 
-export function caveFalls(scene: Scene, site: Circle, drops: Cascade[], yaw: number, size: number) {
+function layout(site: Circle, drops: Cascade[]) {
   const sources=drops.flatMap(drop=>{
     const geometry=caveSheet(drop)
     return geometry ? [{drop,geometry}] : []
@@ -27,7 +27,19 @@ export function caveFalls(scene: Scene, site: Circle, drops: Cascade[], yaw: num
   if (!parts.length) return
   const geo=mergeGeometries(parts)
   for (const part of parts) part.dispose()
-  const sheet=new Mesh(geo,createFallMaterial())
+  const {dirX,dirZ}=site.tidal!
+  const falls: Fall[]=sources.map(({drop:{lip,foot,width}})=>{
+    const dx=foot.x-lip.x,dz=foot.z-lip.z, run=Math.max(.01,Math.hypot(dx,dz))
+    return {x:site.x-dirZ*foot.x-dirX*foot.z,y:site.y+foot.y,z:site.z+dirX*foot.x-dirZ*foot.z,
+      height:lip.y-foot.y,width,run,dirX:(-dirZ*dx-dirX*dz)/run,dirZ:(dirX*dx-dirZ*dz)/run}
+  })
+  return {geo,falls}
+}
+
+export function caveFalls(scene: Scene, site: Circle, drops: Cascade[], yaw: number, size: number) {
+  const first=layout(site,drops)
+  if (!first) return
+  const sheet=new Mesh(first.geo,createFallMaterial())
   // Bounce the pool's turquoise glow back through the aerated sheet in
   // the unlit hall, retaining the river material's foam and thickness.
   sheet.material.emissiveNode=diffuseColor.rgb.mul(vec3(.67,1.36,1.48)).mul(hotExposureNode())
@@ -43,18 +55,21 @@ export function caveFalls(scene: Scene, site: Circle, drops: Cascade[], yaw: num
   registerAcrossWater(sheet,'above')
   scene.add(sheet)
   const mist=new WaterfallMist(scene)
-  const {dirX,dirZ}=site.tidal!
-  const falls: Fall[]=sources.map(({drop:{lip,foot,width}})=>{
-    const dx=foot.x-lip.x,dz=foot.z-lip.z, run=Math.max(.01,Math.hypot(dx,dz))
-    return {x:site.x-dirZ*foot.x-dirX*foot.z,y:site.y+foot.y,z:site.z+dirX*foot.x-dirZ*foot.z,
-      height:lip.y-foot.y,width,run,dirX:(-dirZ*dx-dirX*dz)/run,dirZ:(dirX*dx-dirZ*dz)/run}
-  })
-  mist.set(falls,size,qualityLevel.value,worldGravity.value)
+  mist.set(first.falls,size,qualityLevel.value,worldGravity.value)
   const spray=mist.coveredMesh
   if (spray) spray.visible=false
   return {
     meshes:spray ? [sheet,spray] : [sheet],
-    hide(){ sheet.visible=false; if (spray) spray.visible=false },
+    // Detail swaps resurvey the lip. Keep the same meshes, uniforms and
+    // materials that were compiled behind the arrival cover.
+    refit(next: Cascade[]) {
+      const plan=layout(site,next)
+      if (!plan) return
+      sheet.geometry.dispose()
+      sheet.geometry=plan.geo
+      mist.set(plan.falls,size,qualityLevel.value,worldGravity.value)
+    },
+    hide(){ sheet.visible=false; if (mist.coveredMesh) mist.coveredMesh.visible=false },
     show(dt:number,centre:typeof sheet.position,eye:typeof sheet.position) {
       sheet.position.copy(centre)
       sheet.visible=true

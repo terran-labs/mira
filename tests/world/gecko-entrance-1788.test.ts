@@ -141,6 +141,8 @@ it('protects the submitted pose, including the moving crowd and parented riders'
   const frame=new Matrix4().makeRotationY(.71).setPosition(site.x,site.y,site.z)
   const pose=new Matrix4(), shield=geckoResident(0,0,0)
   const start=new Vector3(), expected=new Vector3()
+  const last=seats.map(()=>new Vector3())
+  const sample=new Vector3()
   let moved=false, rider=false
   for (let tick=0;tick<384;tick++) {
     cast.update(tick*.25,[],frame,{x:12,z:16})
@@ -149,7 +151,14 @@ it('protects the submitted pose, including the moving crowd and parented riders'
       const p=placeShield(shield,pose,frame)
       expected.setFromMatrixPosition(pose)
       if (seats[i].parent>=0) rider=true
-      else if (!seats[i].climb && !floor.clear(expected.x,expected.z)) throw Error('Unsafe seat '+i+' at '+tick)
+      else if (!seats[i].climb) {
+        if (!tick) last[i].copy(expected)
+        for (let j=1;j<=8;j++) {
+          sample.lerpVectors(last[i],expected,j/8)
+          if (!floor.clear(sample.x,sample.z)) throw Error('Obstacle crossed by seat '+i+' at '+tick)
+        }
+        last[i].copy(expected)
+      }
       if (p.distanceTo(expected.applyMatrix4(frame))>1e-5) throw Error('Stale field')
       if (!i) {
         if (!tick) start.copy(p)

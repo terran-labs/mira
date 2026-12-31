@@ -8,6 +8,9 @@ import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMar
 import { guardBodies } from '../../creatures/volcanicFauna/guards'
 import type { Circle } from './geckoSites'
 
+// Floor seats, shoulder riders, column climbers and the sampled roof.
+export const MAX_CROWD = 72
+
 /** Contact and avoidance stay active off camera, even when the coat is culled. */
 export function geckoResident(x: number, y: number, z: number, scale = 1, audience?: Circle) {
   const root = new T.Group()

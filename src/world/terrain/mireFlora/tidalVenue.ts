@@ -132,10 +132,10 @@ export function createTidalVenue(site: Circle, game: Game, caves: Watch, seed: n
     }
     // Scene membership alone is insufficient. No draw until the renderer
     // has prepared the actual buffers, including the translucent variant.
-    pending=caveFalls(game.scene,site,drops,yaw,size)
+    if (!falls) pending=caveFalls(game.scene,site,drops,yaw,size)
     cancel = game.warmHiddenMeshes([...warming,...(pending?.meshes ?? [])], () => {
-      falls?.dispose()
-      falls=pending
+      if (falls) falls.refit(drops)
+      else falls=pending
       pending=undefined
       retire(live)
       live = warming
