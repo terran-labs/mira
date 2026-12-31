@@ -810,16 +810,28 @@ function easeLips(data: TerrainData, s: HeightSampler, c: CavernPlacement): void
   }
 }
 
-/** Keep coarse terrain diagonals below the fitted stone. The shallow
- * approach is also the parking place for a direct visit to the band. */
+/** Keep coarse terrain diagonals below the sculpted organic stone terraces and
+ * dry coastal beach entrance causeway, while keeping the incoming ocean channel
+ * deep (`< sea - 3.5`) right into the sea cave (#1690). */
 function tidalBed(c: CavernPlacement, s: number, t: number, bed: number): number {
   const hall = c.tidalHall!
+  const x = t - hall.t
   const z = hall.s - s
-  if (z >= hall.radiusLong + 3) return bed
-  // Keep the footprint of the dry upper tier above sea level for the
-  // Meet lens. Leave a full cell between its shoulder and the water lane.
-  const shallows = hall.sea - .105 + .165*smoothstep(6.3,4.7,Math.hypot(t-hall.t,z))
-  return shallows + (bed - shallows)*smoothstep(hall.radiusLong-1,hall.radiusLong+3,z)
+  // In the outer ocean mouth (z >= hall.radiusLong + 3): keep the ocean channel
+  // deep (`bed`, ~sea - 4.5) through the centreline (x <= 3.2), while gently terracing
+  // the outer dry coastal beach flank (x >= 4.4) beneath the sculpted dry stone causeway.
+  if (z >= hall.radiusLong + 3) {
+    const beachFlank = smoothstep(4.8, 7.6, x) * smoothstep(37, 29, z)
+    return bed + ((hall.sea + 0.06) - bed) * beachFlank
+  }
+  // Inside the multi-alcove hall: gentle tidal basin below the sculpted stone ledges,
+  // slightly above sea under the dry beach entrance & right promenade (+x flank) so
+  // Meet and vehicle physics see dry ground beneath the sculpted stone deck,
+  // dipping deeper into the real incoming ocean channel on the sea flank (x <= 3.0, z > 6).
+  const dryProm = smoothstep(3.2, 5.4, x) * smoothstep(-14, -8, z)
+  const shallows = hall.sea - 0.105 + 0.18 * Math.max(smoothstep(6.8, 4.8, Math.hypot(x, z)), dryProm)
+  const channelCut = smoothstep(3.6, 1.4, x) * smoothstep(6.5, hall.radiusLong + 2, z)
+  return shallows + (bed - shallows) * channelCut
 }
 
 /** Keep the ground under the cavern, then cut the cavern's floor and the ring round it. */

@@ -74,14 +74,14 @@ export function tidalLight() {
       mat.emissiveNode = Fn(()=>{
         const colour = emission.toVar()
         If(water.greaterThan(.5),()=>{
-          const s = q.z.sub(q.y).sub(q.x.mul(.52))
-          const travel = s.mul(5).sub(phase.z.mul(3))
+          const s = q.z.sub(q.y.mul(1.65)).sub(q.x.mul(.48))
+          const travel = s.mul(5.2).sub(phase.z.mul(3.4))
           const curl = sin(q.z.mul(2.3).add(q.x.mul(3.7)).sub(phase.z))
           const cross = q.x.add(q.z.sub(3).max(0).mul(.69)).mul(18).add(curl.mul(1.7))
           const ribbons = cos(cross.add(sin(travel).mul(.76))).mul(.5).add(.5)
           const foam = sin(travel.add(curl).add(cos(cross.mul(.47)))).mul(.5).add(.5)
-          const flow = ribbons.pow(5).mul(.37).add(foam.pow(4).mul(.24))
-          colour.addAssign(vec3(.32,.9,1).mul(flow))
+          const flow = ribbons.pow(5).mul(.42).add(foam.pow(4).mul(.28))
+          colour.addAssign(vec3(.38,.94,1).mul(flow))
         })
         return colour.mul(scale)
       })()
@@ -91,14 +91,14 @@ export function tidalLight() {
       mat.emissiveNode=Fn(()=>{
         const colour=emission.toVar()
         If(rock.greaterThan(.5),()=>{
-          // Rippled mineral strata and moving reflected colours, evaluated
-          // on the wet stone only. No extra light, texture or scene tap.
-          const fold=sin(q.z.mul(3).add(q.x.mul(1.9)))
-          const seam=sin(q.y.mul(32).add(fold.mul(1.53)).add(sin(q.x.mul(8))))
-          const hue=cos(q.x.mul(.86).add(q.z.mul(.61)).sub(phase.y)).mul(.5).add(.5)
-          const wash=mix(vec3(.63,.05,.4),vec3(.02,.59,.92),hue)
-          const pool=cos(q.x.mul(2.2).add(q.z.mul(1.38)).add(phase.z).add(fold.mul(.4))).mul(.5).add(.5)
-          colour.addAssign(wash.mul(pool.pow(3).mul(.25).add(.055)).mul(seam.mul(.24).add(.8)))
+          // Organic stratified coastal limestone & mossy basalt mineral grain with soft
+          // reflected cavern caustics (no synthetic neon-blue box wash).
+          const fold=sin(q.z.mul(2.2).add(q.x.mul(1.7)))
+          const seam=sin(q.y.mul(18).add(fold.mul(1.35)).add(sin(q.x.mul(5.5))))
+          const hue=cos(q.x.mul(.55).add(q.z.mul(.48)).sub(phase.y)).mul(.5).add(.5)
+          const wash=mix(vec3(.32,.26,.16),vec3(.12,.38,.36),hue)
+          const pool=cos(q.x.mul(1.8).add(q.z.mul(1.25)).add(phase.z).add(fold.mul(.35))).mul(.5).add(.5)
+          colour.addAssign(wash.mul(pool.pow(3).mul(.14).add(.035)).mul(seam.mul(.18).add(.85)))
         })
         return colour.mul(scale)
       })()
