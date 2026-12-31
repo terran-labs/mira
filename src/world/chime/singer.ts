@@ -7,7 +7,6 @@ import { ROAD_WIDTH } from '../terrain/roadConstants'
 import type { HeightSampler } from '../terrain/sampler'
 import { structuralOccupancy } from '../terrain/sceneryOccupancy'
 import { classifySurface, sampleGrid } from '../terrain/surface'
-import type { ChimeSite } from './sites'
 
 /** Seconds between the first breath and its note, also the master's settling deadline. */
 export const CHIME_INTAKE = 1.42
@@ -33,10 +32,10 @@ function walks(data: TerrainData, sampler: HeightSampler, x: number, z: number, 
   const normal = { x: 0, y: 1, z: 0 }, floor = sampler.heightAt(x,z)
   function dry(x: number, z: number) {
     const height = sampler.heightAndNormalAt(x,z,normal)
+    if (!Number.isFinite(height) || Math.abs(height-floor) > .55 || normal.y < .975) return false
     const roadDist = sampleGrid(data, data.roadDist, x, z)
     const obsidianZone = kalraithObsidianZone(x,z,data.size)
-    if (!Number.isFinite(height) || Math.abs(height-floor) > .55 || normal.y < .975 ||
-        roadDist < ROAD_WIDTH/2 + CHIME_RADIUS || obsidianZone <= .55 || lavaSurfaceAt(data.lava,x,z,0) > height-1) return false
+    if (roadDist < ROAD_WIDTH/2 + CHIME_RADIUS || obsidianZone <= .55 || lavaSurfaceAt(data.lava,x,z,0) > height-1) return false
     if (free && !free(x,z)) return false
     return classifySurface({ look: 0, slope: 1-normal.y, height, sea: 0, lavaSea: true, snowHeight: 1e6,
       volcanic: sampleGrid(data,data.volcanic,x,z), roadDist, madeRoad: false, obsidianZone }) === 'glass'
@@ -54,8 +53,7 @@ export function singerSearch(data: TerrainData, sampler: HeightSampler) {
   const occupied = chimeOccupancy(data)
   const free = (x: number, z: number) => !occupied.overlaps(x,z,CHIME_RADIUS,1)
 
-  return ({ yaw, plates }: ChimeSite, site: number): SingerPlace | undefined => {
-    const end = plates.at(-1)
+  return (end: { x: number; z: number } | undefined, yaw: number, site: number): SingerPlace | undefined => {
     if (!end) return
     const c = Math.cos(yaw), s = Math.sin(yaw)
     for (const front of [0, 1.5, -1.5]) {

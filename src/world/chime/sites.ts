@@ -273,8 +273,8 @@ function* search(data: TerrainData): Generator<SliceStep, Plan> {
   // One inhabited court. The three outer drums teach the notes. The broad
   // centre drum plays their sum. Keep the east drum next to the original
   // singer so that shared encounter links still see a sign beside its face.
-  function court(site: ChimeSite, home: SingerPlace): ChimeSite | undefined {
-    const end = site.plates.at(-1)!, { yaw } = site
+  function court(end: { x: number; z: number }, home: SingerPlace): ChimeSite | undefined {
+    const { yaw } = home
     const c = Math.cos(yaw), s = Math.sin(yaw)
     const point = (u: number, v: number) => {
       const x = end.x + (u - 8.5)*c + v*s, z = end.z - (u - 8.5)*s + v*c
@@ -339,9 +339,53 @@ function* search(data: TerrainData): Generator<SliceStep, Plan> {
     if (high - low > ROW_FALL || molten(x, z)) return
     return { x, y: high, z, yaw: Math.atan2(fx, fz), plates }
   }
+  const beside = singerSearch(data, sampler)
+  // On folded Fire the four drums can fit a shelf even when a straight
+  // teaching row cannot. Turn both walks with the court on a two metre grid.
+  // If the shelves are narrow, try the centres of its squares as well.
+  let resident: SingerPlace | undefined
+  if (data.fireRegions) {
+    const headings = Array.from({ length: 16 }, (_, i) => {
+      const yaw = i * Math.PI / 8
+      return { yaw, dx: 8.5 * Math.cos(yaw), dz: -8.5 * Math.sin(yaw) }
+    })
+    const cx = Math.round(from.x / 4) * 4, cz = Math.round(from.z / 4) * 4
+    const sides = [[1, 0], [0, 1], [-1, 0], [0, -1]]
+    let tried = 0
+    rings: for (const offset of [0, 1]) for (let r = 100; r <= size / 2; r += 2) {
+      for (const [u, v] of sides) for (let t = -r; t < r; t += 2) {
+        if (++tried % 128 === 0) yield
+        const x = wrapCoord(cx + offset + r * u - t * v, size)
+        const z = wrapCoord(cz + offset + r * v + t * u, size)
+        if (Math.abs(x) > half || Math.abs(z) > half || roadDistance(x, z) < 20) continue
+        // The centre drum cannot stand below the glass line or span a step
+        // deeper than its skirt. Check its two diameters before reading veins.
+        const y = sampler.heightAt(x, z)
+        if (y < 5 || Math.abs(sampler.heightAt(x + 2.42, z) - sampler.heightAt(x - 2.42, z)) > SKIRT_DEPTH ||
+            Math.abs(sampler.heightAt(x, z + 2.42) - sampler.heightAt(x, z - 2.42)) > SKIRT_DEPTH ||
+            !isGlass(x, z) || blocked(x, z)) continue
+        for (const { yaw, dx, dz } of headings) {
+          const end = { x: x + dx, z: z + dz }
+          if (Math.abs(sampler.heightAt(end.x, end.z) - y) >= 3 ||
+              Math.abs(sampler.heightAt(x - dx, z - dz) - y) >= 3) continue
+          if (!isGlass(end.x, end.z) || !isGlass(x - dx, z - dz)) continue
+          const p = beside(end, yaw, 0)
+          if (!p || wrapDistance(p.x, p.z, from.x, from.z, size) < 145) continue
+          const candidate = court(end, p)
+          if (!candidate) continue
+          resident = p
+          sites.push(candidate)
+          break rings
+        }
+      }
+    }
+  }
+
   // Two passes: first beside a road, where a driver will pass; then anywhere the glass is level.
   for (let pass = 0; pass < 2 && sites.length < SITES_MOST; pass++) {
-    for (let tries = 0; tries < 5000 && sites.length < SITES_MOST; tries++) {
+    // On broken glass look longer for the first separate teaching row.
+    const extra = resident && pass === 1
+    for (let tries = 0; sites.length < SITES_MOST && tries < (extra && sites.length === 1 ? 25000 : 5000); tries++) {
       if (tries % 256 === 0) yield
       const x = (next() * 2 - 1) * half, z = (next() * 2 - 1) * half, spin = next() * Math.PI * 2
       const road = roadDistance(x, z)
@@ -352,18 +396,19 @@ function* search(data: TerrainData): Generator<SliceStep, Plan> {
     }
   }
 
+  if (resident) return { sites, home: resident }
+
   // Only the closest suitable site grows into a sanctuary.
   const distance = (p: { x: number; z: number }) => wrapDistance(from.x, from.z, p.x, p.z, size)
   yield
-  const beside = singerSearch(data, sampler)
   // A row and its caller fit more places than the full ring of stones.
   let fallback: { site: ChimeSite; singer: SingerPlace } | undefined
   let home: SingerPlace | undefined, chosen: ChimeSite | undefined
   for (const [i, site] of sites.entries()) {
-    const p = beside(site, i)
+    const p = beside(site.plates.at(-1), site.yaw, i)
     if (!p || (home && distance(p) >= distance(home))) continue
     if (!fallback || distance(p) < distance(fallback.singer)) fallback = { site, singer: p }
-    const candidate = court(site, p)
+    const candidate = court(site.plates.at(-1)!, p)
     if (candidate) { home = p; chosen = candidate }
   }
   // Commit the court only after the spiral has had its chance. Otherwise
@@ -399,10 +444,10 @@ function* search(data: TerrainData): Generator<SliceStep, Plan> {
     if (sites.some((p, i) => i !== index && wrapDistance(x, z, p.x, p.z, size) < SITE_SPACING)) continue
     const site = row(x, z, angle)
     if (!site) continue
-    const near = beside(site, index)
+    const near = beside(site.plates.at(-1), site.yaw, index)
     if (!near || distance(near) < 145 || distance(near) >= original) continue
     if (!fallback || distance(near) < distance(fallback.singer)) fallback = { site, singer: near }
-    const candidate = court(site, near)
+    const candidate = court(site.plates.at(-1)!, near)
     if (!candidate) continue
     sites[index] = candidate
     return { sites, home: near }
