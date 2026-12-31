@@ -11,6 +11,7 @@ import { LodField, lodViewFactor, registerLodKind, solidMask } from '../../lod/l
 import { freezeMatrix } from '../../staticMatrix'
 import { PLANT_SHADOW_LAYER } from '../plantShadows'
 import { bakeGlass, glassSources, type GlassSources } from './ember'
+import type { Fall } from './falls'
 import { bladeSurface } from './surface'
 
 export const OBSIDIAN_LOD = registerLodKind({
@@ -37,6 +38,7 @@ export interface Bounds {
   radius: number
   topY: number
   bottom: number
+  fall?: Fall
 }
 
 /** As in OutcropBatch, the immutable index list describes the whole

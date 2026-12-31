@@ -7,10 +7,16 @@ import { rng } from '../noise'
 import type { Shard } from './shape'
 
 type Ground = { heightAt(x: number, z: number): number }
-type Row = LavaRiverPoint & { fall: { dx: number; dz: number; half: number } }
+export interface FallSection {
+  dx: number; dz: number; half: number
+  /** Flight fraction, signed split centre in half widths and half gap in metres. */
+  t: number; split: number; gap: number
+}
+type Row = LavaRiverPoint & { fall: FallSection }
+const fallSeed = (p: LavaRiverPoint) => Math.floor(p.x * 41 + p.z * 71)
 type River = Pick<LavaRiver, 'points' | 'glassLips' | 'width'>
 
-interface Fall {
+export interface Fall {
   p: LavaRiverPoint
   q: LavaRiverPoint
   dx: number
@@ -44,10 +50,15 @@ export function* glassFalls(ground: Ground, river: River, sea: number): Generato
       if (!sheet) continue
       const a = sheet.getAttribute('position')
       const rows: Row[] = []
+      const random = rng(fallSeed(p) ^ 0x1372)
+      const split = (random() > .5 ? 1 : -1) * (.18 + .23 * random())
+      const opening = Math.min(1.38, width * (.056 + random() * .043))
       for (let k = 0; k < a.count; k += 2) {
         const half = .5 * Math.hypot(a.getX(k + 1) - a.getX(k), a.getZ(k + 1) - a.getZ(k))
         const t = k / (a.count - 2)
-        rows.push({ x: p.x + dx * run * t, y: a.getY(k), z: p.z + dz * run * t, fall: { dx, dz, half } })
+        // The streams pull apart at the lip and meet again in the pool.
+        const gap = opening * (1 + .34 * Math.sin(t * Math.PI)) * Math.min(1, (1 - t) * 6)
+        rows.push({ x: p.x + dx * run * t, y: a.getY(k), z: p.z + dz * run * t, fall: { dx, dz, half, t, split, gap } })
       }
       sheet.dispose()
       yield { p, q, dx, dz, run, rows, half: width * .5, outer: river.width * .5 + 3 }
@@ -71,54 +82,76 @@ export function lavaFallLine(ground: Ground, river: River, line: readonly LavaRi
     while (first > 0 && Math.hypot(result[first - 1].x - p.x, result[first - 1].z - p.z) <= BACK + .25) first--
     const approach: Row[] = []
     for (let k = BACK; k > 0; k--) {
-      approach.push({ x: p.x - dx * k, z: p.z - dz * k, y: p.y + .04 + .01 * k, fall: { dx, dz, half } })
+      approach.push({ x: p.x - dx * k, z: p.z - dz * k, y: p.y + .04 + .01 * k, fall: {
+        dx, dz, half, t: -k / BACK, split: rows[0].fall.split, gap: rows[0].fall.gap * Math.max(0, 1 - k / 2),
+      } })
     }
     result.splice(first, end - first + 1, ...approach, ...rows)
   }
   return result
 }
 
-/** One glass weir and two overlapping broken plates on each side. The
- * inner faces sit just inside the narrowest part of the arc. The upper
- * plate catches the crest and the lower one runs into the channel bed. */
-export function glassSill({ p, q, dx, dz, run, half, outer, rows }: Fall): Shard[] {
-  const foot = q.y - 2.5
-  const throat = Math.min(...rows.map(r => r.fall.half)) - .18
-  const shards: Shard[] = []
+/** Break the rim into independent courses. Each course encloses just the
+ * part of the arc at its height. Across the bank the fault runs back
+ * into the terrain, leaving the hillside exposed beside the wet edge. */
+export function glassSill({ p, q, dx, dz, half, outer, rows }: Fall): Shard[] {
+  const foot = q.y - 2.5, shards: Shard[] = []
   const point = (u: number, v: number, y: number) => new Vector3(p.x + dx * v - dz * u, y, p.z + dz * v + dx * u)
-  const seed = Math.floor(p.x * 41 + p.z * 71), random = rng(seed)
-  function slab(points: Vector3[]) {
+  const seed = fallSeed(p), random = rng(seed)
+  // Translate the entire top plane to make the base. A leaning plate
+  // remains convex and the wheel hull has exactly the drawn corners.
+  function slab(points: Vector3[], thickness: number, lean = 0, rake = 0) {
     const n = points.length, top = points.map((_, i) => i)
-    for (let i = 0; i < n; i++) points.push(points[i].clone().setY(foot))
-    const faces = [{ loop: top, broken: .6 }, { loop: top.map(i => 2 * n - 1 - i), broken: 1 }]
+    const offset = new Vector3(dx * rake - dz * lean, -thickness, dz * rake + dx * lean)
+    for (let i = 0; i < n; i++) points.push(points[i].clone().add(offset))
+    const faces = [{ loop: top, broken: .65 }, { loop: top.map(i => 2 * n - 1 - i), broken: 1 }]
     for (let i = 0; i < n; i++) {
       const j = (i + 1) % n
-      faces.push({ loop: [i, i + n, j + n, j], broken: .14 })
+      faces.push({ loop: [i, i + n, j + n, j], broken: .1 + random() * .32 })
     }
-    const height = Math.max(...points.map(v => v.y)) - foot
+    const base = Math.min(...points.map(v => v.y)), height = Math.max(...points.map(v => v.y)) - base
     shards.push({ points, faces, height, turn: Math.atan2(dx, dz), driftX: 0, driftZ: 0,
-      foot, seed: seed + shards.length })
+      foot: base, seed: seed + shards.length })
   }
-  slab([point(-outer, -BACK - .4, p.y - .35), point(outer, -BACK - .4, p.y - .35),
-    point(outer, 0, p.y - .46), point(-outer, 0, p.y - .46)])
+  // A backing face below both streams, buried at the upper end.
+  const back = -BACK - .4, bed = p.y - .41
+  slab([point(-outer, back, bed), point(outer, back, bed),
+    point(outer, 0, bed), point(-outer, 0, bed)], bed - foot, 0, .9)
   for (const side of [-1, 1]) {
-    // The corner break starts beyond the widest part of the stream.
-    // The five corners of the top share one plane, keeping it convex.
-    function plate(inner: number, back: number, front: number, high: number, low: number, setback: number) {
-      const fall = (high - low) / (front - back)
-      const shift = Math.min(setback, (front - back) * .8)
-      const rise = random() * 1.35 - .2
-      const corner = half + .18
-      const top = [point(side * inner, back, high), point(side * outer, back, high + rise),
-        point(side * outer, front - shift, low + shift * fall + rise),
-        point(side * corner, front, low + rise * (corner - inner) / (outer - inner)), point(side * inner, front, low)]
-      slab(side > 0 ? top : top.reverse())
+    let high = p.y + .32 + random() * .74
+    while (high > q.y - .15) {
+      const low = high - (1.02 + random() * 1.52)
+      // Include the next row at each joint, including the full lip and
+      // toe. A bevel or a change of mesh spacing cannot open a slit.
+      let min = half, max = 0, reach = 0
+      for (let i = 0; i < rows.length; i++) {
+        if (rows[i - 1]?.y < low - .35 || rows[i + 1]?.y > high + .35) continue
+        const r = rows[i]
+        min = Math.min(min, r.fall.half)
+        max = Math.max(max, r.fall.half)
+        reach = Math.max(reach, (r.x - p.x) * dx + (r.z - p.z) * dz)
+      }
+      const inward = min - Math.min(.16 + random() ** 2 * .83, half * .15)
+      const corner = max + .22 + random() * .38
+      const end = Math.min(outer, corner + 1.15 + random() * 2.8)
+      const front = reach + .21 + random() ** 2 * .99
+      const rear = high >= p.y ? back : -.4 - random() * 1.8
+      const cut = Math.min(front - rear - .2, .95 + random() * 3.4)
+      const dip = (random() - .5) * .22, pitch = (random() - .5) * .11
+      const at = (u: number, v: number) => point(side * u, v, high + .23 + (u - min) * dip + (v - reach) * pitch)
+      const top = [at(inward, rear), at(end, rear), at(end, front - cut), at(corner, front), at(inward, front)]
+      slab(side > 0 ? top : top.reverse(), high - low + .54, side * (random() - .6) * .28, .42 * random() - .07)
+      high = low
     }
-    const joint = run * (.39 + .19 * random())
-    plate(throat, -BACK - .8, joint, p.y + .6 + random(), p.y + .15, 1.8 + random() * 2)
-    // Keep the top of the lower plate above the parabola at its
-    // steepest unsupported point, even with an early joint.
-    plate(throat - .12, joint - .18, run + .76 + random() * .12, p.y + .33, q.y + .75, 1.3 + random())
   }
+
+  // One tilted fragment interrupts the upper sill. Its broad root sits
+  // behind the opening, with a narrower chipped corner at the lip.
+  const { split, gap } = rows[0].fall
+  const u = half * split, h = p.y + .55 + random() * .67, w = gap + .22
+  const cant = .17 + random() * .32
+  const crest = (du: number, v: number) => point(u + du * w, v, h + du * cant - v * .14)
+  slab([crest(-1.2, -1.9), crest(.82, -1.9), crest(1.16, .28), crest(.2, 1.1), crest(-1, .7)],
+    h - p.y + 2.1, -.28, .46)
   return shards
 }

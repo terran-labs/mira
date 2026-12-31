@@ -24,6 +24,7 @@ import {
   abs, array, attribute, Break, cameraNear, cameraPosition, select, cameraViewMatrix, cameraWorldMatrix, color, cos, dFdx, dFdy, dot, exp, faceDirection, float, floor, pow, inverseSqrt, Loop, mat3, max, min, mix, modelWorldMatrix,
   Fn, If, normalize, positionGeometry, positionView, positionLocal, positionWorld, property, sin, smoothstep, step, texture, time, uniform, uniformArray, uv, vec2, vec3, vec4, renderGroup, wgslFn,
 } from 'three/tsl'
+import type { FallSection } from '../terrain/obsidianBlades/falls'
 import { SEA_COMPONENTS as WAVE_COUNT, waterTime, waveScale } from './seaWaves'
 import { rippleField } from './ripples'
 import { waterMeniscus, worldGravity } from '../../../shared/params'
@@ -2599,7 +2600,7 @@ export function* riverSurfaceSteps(
   points: readonly {
     x: number; y: number; z: number; blend?: number; fade?: number
     /** A checked, airborne lava section between solid glass banks. */
-    fall?: { dx: number; dz: number; half: number }
+    fall?: FallSection
   }[],
   width: number,
   speedAt: (slope: number) => number,
@@ -2825,6 +2826,10 @@ export function* riverSurfaceSteps(
   for (let i = 0; i < pathLen; i++) {
     if (i % rows === 0) yield
     const prev = path[i > 0 ? i - 1 : 0]
+    // Reserve one interval for the split. Keep both waterlines at their
+    // measured positions even when the number of columns changes with LOD.
+    const section = path[i].fall
+    const cut = section ? Math.max(1, Math.min(cols - 3, Math.round((cols - 2) * .5 * (1 + section.split)))) : -1
     // A loop can collapse several outside vertices onto one joint. Compare
     // each shoulder with the actual centre of this row, once per side.
     let leftBank = 0, rightBank = 0
@@ -2841,7 +2846,13 @@ export function* riverSurfaceSteps(
       const p = path[row]
       const slope = rowSlope[row]
       const fall = p.fall
-      const offset = fall ? across[ci] * fall.half / half : offsetAt(p, ci)
+      let offset: number
+      if (fall) {
+        const centre = fall.half * fall.split
+        offset = ci <= cut
+          ? -fall.half + (fall.half + centre - fall.gap) * ci / cut
+          : fall.half - (fall.half - centre - fall.gap) * (cols - 1 - ci) / (cols - 2 - cut)
+      } else offset = offsetAt(p, ci)
       const isSkirt = bankTucked ? ci === 0 || ci === cols - 1 : Math.abs(offset) > inner + 1e-6
       const x = Math.fround(fall ? p.x - fall.dz * offset : xs[vi])
       const z = Math.fround(fall ? p.z + fall.dx * offset : zs[vi])
@@ -2968,6 +2979,7 @@ export function* riverSurfaceSteps(
     if (i) {
       const a = (i - 1) * cols
       for (let j = 0; j < cols - 1; j++) {
+        if (prev.fall && j === cut) continue
         const aj = a + j
         index[ii++] = aj
         index[ii++] = aj + 1
@@ -2988,7 +3000,7 @@ export function* riverSurfaceSteps(
   geometry.setAttribute('churn', new THREE.BufferAttribute(churn, 1))
   geometry.setAttribute('edge', new THREE.BufferAttribute(edge, 1))
   geometry.setAttribute('confluence', new THREE.BufferAttribute(confluence, 2))
-  geometry.setIndex(new THREE.BufferAttribute(index, 1))
+  geometry.setIndex(new THREE.BufferAttribute(index.subarray(0, ii), 1))
   geometry.computeBoundingSphere()
   return geometry
 }

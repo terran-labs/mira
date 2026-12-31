@@ -59,10 +59,40 @@ export function glassSources({ lava, rivers, fissures, sea }: GlassSources) {
   return sources
 }
 
+/** The channel width includes the banks. At a drop the actual melt is
+ * much narrower. Measure against the two curved streams in three
+ * dimensions so the rock beyond their rims stays dark. */
+function curtainLight(f: NonNullable<Bounds['fall']>, x: number, y: number, z: number,
+  nx: number, ny: number, nz: number) {
+  const u = (z - f.p.z) * f.dx - (x - f.p.x) * f.dz
+  let best = 0
+  for (const r of f.rows) {
+    const { half, split, gap } = r.fall
+    const side = u - half * split
+    const across = Math.max(0, Math.abs(u) - half, gap - Math.abs(side))
+    const forward = (r.x - x) * f.dx + (r.z - z) * f.dz
+    const dy = r.y - y
+    const distance2 = forward * forward + across * across + dy * dy
+    if (distance2 >= 16) continue
+    const toward = side > 0 ? half * (1 + split) * .5 : half * (split - 1) * .5
+    const facing = ((nz * f.dx - nx * f.dz) * (toward - u) + (nx * f.dx + nz * f.dz) * forward + ny * dy)
+      / Math.sqrt((toward - u) ** 2 + forward * forward + dy * dy + .01)
+    best = Math.max(best, (.18 + .55 * Math.max(0, facing)) * (1 - distance2 / 16) / (1 + .61 * distance2))
+  }
+  return best
+}
+
 /** Bake once per level while packing. The same attribute then follows a
  * site across the world seam and through every change of light and LOD. */
 export function bakeGlass(sources: readonly Source[], size: number, site: Bounds, first: number, end: number,
   position: Float32Array, normal: Float32Array, light: Float32Array) {
+  if (site.fall) {
+    for (let i = first; i < end; i++) {
+      const j = i * 3
+      light[i] = curtainLight(site.fall, position[j], position[j + 1], position[j + 2], normal[j], normal[j + 1], normal[j + 2])
+    }
+    return
+  }
   const nearby: Source[] = []
   for (const s of sources) {
     const dx = wrapDelta(s.x + s.dx * .5, site.x, size), dz = wrapDelta(s.z + s.dz * .5, site.z, size)

@@ -122,7 +122,7 @@ export class ObsidianField implements System {
         const shards = glassSill(fall)
         const bounds = sillBounds(fall.p, fall.q, river.width)
         const { x, z } = bounds
-        sites.push({ ...bounds, bottom: shards[0].foot, shelf: false, dx: 0, dz: 0, solids: [] })
+        sites.push({ ...bounds, fall, bottom: shards[0].foot, shelf: false, dx: 0, dz: 0, solids: [] })
         contacts.push(shards.map(shard => shardCollider(shard, x, z)))
         shapes.push([bladeGeometry(shards), bladeGeometry(shards, false)])
         yield
