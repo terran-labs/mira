@@ -2583,12 +2583,15 @@ class Layer {
         p.scale = 0; p.lx = 0; p.lz = 0; p.shape = 0
         const again = hash2(h | 0, t, 0x5ca7)
         if (this.rootCover) this.rootCover(g, again, p)
-        else this.spec.grow(g, again, p)
+        else this.spec.grow(g, again, p, true)
       }
       g.patch = patch; g.pocket = pocket
     }
     if (!(p.scale > 0)) return Math.round(rootCover)
-    if (!this.spec.motes && !permitsRoot(this.sampler, wx, wz)) return false
+    if (!this.spec.motes) {
+      const shift = seamShift.value as THREE.Vector2
+      if (!permitsRoot(this.sampler, wx, wz, y, shift.x, shift.y)) return false
+    }
     if (apron) p.scale = Math.min(p.scale, 0.44)
     p.scale *= roadScale * rockScale
     const batch = this.batches[p.shape] ?? this.batches[0]
@@ -4872,6 +4875,12 @@ export class GroundCover implements System {
     }
     shadeSceneryContacts(data, puddles)
     puddles.end()
+  }
+
+  // Fire's landing can be bare. Ask for its merged plant shader alongside
+  // the trees, before the vehicles, even when the first camera sees none.
+  *precompileLongestMeshes(): Iterable<THREE.Mesh> {
+    if (this.sampler.data.settings.look === 0 && this.group.visible && this.merged) yield this.merged.mesh
   }
 
   /** Every mesh the cover draws with, shown in a covered draw whether or not any of its plants grow round here (#1045). */

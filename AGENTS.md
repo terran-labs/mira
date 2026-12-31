@@ -7,6 +7,7 @@ Reload it after handoff or restart. If missing, stop and report it.
 
 ## Shared rules
 
+- Judge terrain on every world first by how much fun it is to [drive](src/world/AGENTS.md#driving).
 - Work in an isolated worktree. Use GitHub issues as the only backlog. Name branches by issue and label work on push. Record owner feedback before building. Use Global Question Cards (`update_questions`, `audience: "owner"`) for owner decisions. Get explicit approval before changing standing rules. Coordinate shared changes.
 - Require explicit owner approval each time for production, staging crowd tests, repository images, studio site changes and rewriting pushed history. Promote only the exact approved beta. Keep channel defaults identical.
 - Share the one managed preview. Never start your own (`ops/PROTOCOL.md` section 6). Queue suites, builds and captures on Nexus. Follow `ops/PROTOCOL.md` sections 4 and 6 for jobs and safety. Never print secrets or crash dumps. Stop only your own recorded PIDs.

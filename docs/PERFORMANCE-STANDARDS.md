@@ -269,6 +269,7 @@ Lava banks (`lava.bankStyle`, issue #401, 6 December 2026; graduated to default 
 - In the lava's shader, one uniform branch on shore fragments; inside it, with the setting on, four noise reads on the cooling edge. It is in the shipped shader at every level.
 - Cooled lobes and clinker (`LavaBankRocks.ts`): one lit material and two instanced draws, 320 triangles a stone near and 80 far. Each stone changes on its own, at 50 m times the level's detail share for each metre of its radius, and shrinks into the ground at the end of its reach: 330 m for each metre of radius, 230 m at most (#1015). `lava.bankRocks` sets how many draw (none at Minimal and Low, 0.6 at Medium). A stone that does not draw, or is out of view, is not submitted. They cast no shadow. Counted offline on the volcanic world, seed 1, from 160 places on its banks at High (24 December 2026), before and after: the median view 139,000 and 28,000 triangles on desktop, 113,000 and 7,000 on phones held upright; the worst 317,000 and 73,000, 281,000 and 34,000. Its frame cost has not been measured.
 - Embers and fumes (`LavaBankEmbers.ts`): two additive instanced draws of at most 72 and 18 quads, written on the main thread each frame; none at Minimal and Low (`lava.bankEmbers`).
+- Fire falls (#1699) split the river's own indexed ribbon around the broken lip. The lava shader reuses the confluence weights for flight time and the blend at the lip and foot. Only the falling section evaluates the extra flow noise. Impact sparks share the bank ember budget. The glass field batches the plates with the blades and bakes the distance to the two streams into the vertices under cover.
 - Ground cover asks one more distance question of a cell beside lava when it is planted.
 
 Its frame cost has not been measured on the reference phone or on an idle desktop.
@@ -796,6 +797,10 @@ During play, caverns prepare their far meshes with the world and build their nea
 colliders when the camera or a moving body approaches. Calls without a camera build eagerly
 (`#151`, 13 December 2026; `Caverns.ts`).
 
+Only the detailed 1 m rock casts sun shadows on desktop. If none is present at
+entry or a quality change, a hidden triangle in the same rock material prepares
+the sun depth graphs under cover. It has zero area and stays hidden during play (#1130).
+
 The terrain worker builds the great hall (#1383) with the near cave and transfers its
 stone, separate collision mesh and floor shading. The stone shares the dripstone draw.
 On Medium the worker splits twelve spans on the curtain's broad face. The extra
@@ -1221,6 +1226,10 @@ on the Fold8 at High the synchronous build of 165 draws' pipelines held the GPU 
 lobby stood frozen for about 16 s after it appeared (4 December 2026, `window.miraStartup`).
 The WebGL 2 path has no asynchronous request and draws as before.
 
+The desktop inspector prepares its controls off screen during the pipeline wait.
+The HUD entrance still decides when to show them. Adding or removing the Build
+card keeps the existing settings controls in place (#1130).
+
 **The lobby opens before the first world exists.** The loading screen lifts as soon as the lobby can
 be used. The terrain worker makes the first world's ground, and the main thread builds the rest a piece
 at a time with a frame of the lobby between pieces (`src/world/terrain/firstWorld.ts`, #866, 24 December
@@ -1228,6 +1237,18 @@ at a time with a frame of the lobby between pieces (`src/world/terrain/firstWorl
 asked to enter. A new part of the world gives the build a pause (`yield`) before any work that would hold
 the lobby still, and every other caller runs the same steps at once. A tap on another world drops the
 build and makes the tapped world the first one. A plain first visit builds the public world it enters.
+When a flight selects different Fire ground, the terrain worker also finds the Chime court,
+forest sites and plant footprints after cutting the cave mouths (#1699). A tap during the
+first terrain build starts the replacement before the dive. While the galaxy moves, the
+page yields at the first pause after 4 ms. Vehicle setup, WebGL choir construction and
+synchronous fallback terrain wait for cover. The page takes the sites with the same
+heights. An edit, a world arch or a missing plan leaves placement to the page.
+Glass still becomes solid under cover, with the same short task yields as the animals.
+Fire fetches its tree module during the flight. The first covered world draw requests the
+trees, their distant pictures and merged groundcover even over bare ground. Fire also requests
+the arrival volume and beam, the active waterline lens and any geyser sprites before staging
+the fleet. Once the banks are mapped, the liquid effects take the dive camera's position at
+zero elapsed time under cover. Later discovery still picks up slow imports and unmerged plants.
 A fresh automatic Rift entry also uses the terrain worker, which picks a canyon and room for the
 other drivers while generating the ground (#1097). Saved positions and invites keep their destinations.
 Both the worker and its fallback plan Rift's landing and roads at the recipe's sea level.

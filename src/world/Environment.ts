@@ -84,7 +84,7 @@ import { aerialDensityNow, aerialHeightNow, fogDir, fogLength, fogLighting, upda
 import { horizonHaze } from './weather/haze'
 import { curveFactor, curveOffset, getWorldLowest, lowestHeight, setWorldLowest } from './curve'
 import { wrapDelta } from '../../shared/wrap'
-import { discharge, GLOW_REFERENCE_EXPOSURE, ringAxis, seedShift, skySeed, volcanicLight, volcanicSky } from './weather/volcanicSky'
+import { applyFireCosmicVault, fireClearFillBoost, fireCosmicState, fireLowSunFillScale, fireStormCharge, fireVaultHorizonShare, fireVolcanicDeckMultipliers, GLOW_REFERENCE_EXPOSURE, ringAxis, seedShift, skySeed, volcanicLight, volcanicSky } from './weather/volcanicSky'
 import { seaLevel } from './seaLevel'
 import { advanceCloudDrift } from './weather/clouds'
 import { WEATHER_PICTURE_READERS, createWeatherMap, weatherMapTargetCells, type WeatherMap } from './weather/weatherMap'
@@ -103,7 +103,7 @@ import { onCaptureClock } from '../core/clock'
 const AURORA_SKYLIGHT = 0.032
 /** Polar aurora [horizonRGB, crestRGB] pairs indexed by `terrain.look`. */
 const AURORA_PALETTES: readonly [readonly [number, number, number], readonly [number, number, number]][] = [
-  [[0.18, 0.96, 0.56], [0.95, 0.24, 0.42]], // 0 volcanic
+  [[0.96, 0.34, 0.56], [0.76, 0.18, 0.96]], // 0 volcanic: luminous coral-magenta hem to deep violet ionosphere ribbons (#1695)
   [[0.96, 0.72, 0.24], [0.30, 0.48, 0.96]], // 1 desert
   [[0.12, 0.98, 0.56], [0.42, 0.24, 0.96]], // 2 alpine
   [[0.14, 0.96, 0.82], [0.22, 0.50, 0.98]], // 3 archipelago
@@ -204,9 +204,11 @@ fn fogBaseColF16(
   midCol : vec3<f32>, sideCol : vec3<f32>,
   sunXZ : vec2<f32>, lobe : f32,
   towardDelta : vec3<f32>, awayDelta : vec3<f32>,
-  sunUpVal : f32, nWorld : vec3<f32>, sDir : vec3<f32>
+  sunUpVal : f32, nWorld : vec3<f32>, sDir : vec3<f32>,
+  fogElev : vec2<f32>
 ) -> vec3<f32> {
-  if (viewDir.y >= 0.35) { return midCol; }
+  let elevY = (viewDir.y + fogElev.x) * fogElev.y;
+  if (elevY >= 0.35) { return midCol; }
   var out = vec3<f16>(sideCol);
   let c = dot(viewDir.xz, sunXZ);
   if (c > 0.05) {
@@ -224,8 +226,8 @@ fn fogBaseColF16(
     out = out + vec3<f16>(awayDelta) * f16(-c);
   }
   let horiz = max(out, vec3<f16>(0.0h));
-  if (viewDir.y > 0.03) {
-    return vec3<f32>(mix(horiz, vec3<f16>(midCol), f16(smoothstep(0.03, 0.35, viewDir.y))));
+  if (elevY > 0.03) {
+    return vec3<f32>(mix(horiz, vec3<f16>(midCol), f16(smoothstep(0.03, 0.35, elevY))));
   }
   return vec3<f32>(horiz);
 }
@@ -532,6 +534,52 @@ const FOG_AIR_SHADE_FROM = -0.1, FOG_AIR_SHADE_TO = 0.25
 const HORIZONTAL_MID = Math.sqrt(1 - 0.35 ** 2)
 const midDirScratch: Vec3 = [0, 0.35, 0]
 const midRgbScratch: RGB = [0, 0, 0]
+const midAtmoScratch: RGB = [0, 0, 0]
+const midAtmoWarmScratch: RGB = [0, 0, 0]
+
+/**
+ * Resolves sky.haze.mid from raw flat/atmo/warm mid-sky radiance (#1695).
+ * When `fireVaultActive` is false, reproduces the exact pre-#1695 cap-before-blend order
+ * bit-for-bit on every non-Fire world (even when any component exceeds FOG_MAX).
+ */
+export function resolveMidHazeRgb(
+  flat: readonly [number, number, number],
+  atmo: readonly [number, number, number],
+  atmoWarm: readonly [number, number, number],
+  leftAir: number,
+  groundWarmMix: number,
+  fireVaultActive: boolean,
+  cosmic: { readonly x: number; readonly y: number; readonly z: number },
+  sunY: number,
+  ventWeight: number,
+  out: RGB,
+): RGB {
+  out[0] = flat[0]; out[1] = flat[1]; out[2] = flat[2]
+  if (fireVaultActive) {
+    if (leftAir > 0) {
+      for (let i = 0; i < 3; i++) {
+        const midAtmo = groundWarmMix > 0 ? atmo[i] + (atmoWarm[i] - atmo[i]) * groundWarmMix : atmo[i]
+        out[i] += (midAtmo - out[i]) * leftAir
+      }
+    }
+    applyFireCosmicVault(out, midDirScratch[1], cosmic, sunY, ventWeight, out)
+    return capRGB(out, FOG_MAX)
+  }
+  capRGB(out, FOG_MAX)
+  if (leftAir > 0) {
+    midAtmoScratch[0] = atmo[0]; midAtmoScratch[1] = atmo[1]; midAtmoScratch[2] = atmo[2]
+    capRGB(midAtmoScratch, FOG_MAX)
+    if (groundWarmMix > 0) {
+      midAtmoWarmScratch[0] = atmoWarm[0]; midAtmoWarmScratch[1] = atmoWarm[1]; midAtmoWarmScratch[2] = atmoWarm[2]
+      capRGB(midAtmoWarmScratch, FOG_MAX)
+    }
+    for (let i = 0; i < 3; i++) {
+      const midAtmo = groundWarmMix > 0 ? midAtmoScratch[i] + (midAtmoWarmScratch[i] - midAtmoScratch[i]) * groundWarmMix : midAtmoScratch[i]
+      out[i] += (midAtmo - out[i]) * leftAir
+    }
+  }
+  return out
+}
 
 const RAD_TO_HOURS = 12 / Math.PI
 const RAD_TO_DEG = 180 / Math.PI
@@ -779,6 +827,8 @@ export function createEnvironment(
     })
     return out
   })() as N
+  const fogElevState = new THREE.Vector2(0, 1)
+  const fogElevU = live(new THREE.Vector2(0, 1), () => fogElevState)
   const evalFogBaseCol = (viewDir: N, dist: N, normal: N = normalWorld) => Fn((_: unknown[], builder: N) => {
     if (useShaderF16(builder)) {
       enableF16(builder)
@@ -788,15 +838,17 @@ export function createEnvironment(
         sunXZ: fogSunXZ, lobe: fogLobe,
         towardDelta: fogTowardDelta, awayDelta: fogAwayDelta,
         sunUpVal: sunUp, nWorld: normal, sDir: fogSunDir,
+        fogElev: fogElevU,
       })
     }
     const out = vec3(0.0).toVar() as N
-    If(viewDir.y.greaterThanEqual(0.35), () => {
+    const elevY = viewDir.y.add((fogElevU as N).x).mul((fogElevU as N).y).toVar() as N
+    If(elevY.greaterThanEqual(0.35), () => {
       out.assign(sky.haze.mid)
     }).Else(() => {
       const horiz = max(evalFogColor(viewDir, dist, normal), vec3(0.0)).toVar() as N
-      If(viewDir.y.greaterThan(0.03), () => {
-        out.assign(mix(horiz, sky.haze.mid, smoothstepNode(0.03, 0.35, viewDir.y)))
+      If(elevY.greaterThan(0.03), () => {
+        out.assign(mix(horiz, sky.haze.mid, smoothstepNode(0.03, 0.35, elevY)))
       }).Else(() => {
         out.assign(horiz)
       })
@@ -921,7 +973,7 @@ export function createEnvironment(
   let ambientKeyTurn = 0, ambientKeysReady = false
   const cachedAmbientRaw = new Float64Array(AMBIENT_HEIGHTS.length)
   let lastAmbBx = NaN, lastAmbBz = NaN, lastAmbVal = NaN, lastAmbStar = NaN, lastAmbMoon = NaN, lastAmbFill = NaN, lastAmbBright = NaN, lastAmbAir = NaN, lastAmbCel = false
-  let lastAmbStarlight = false, lastAmbStarBright = NaN, lastAmbExp = NaN, lastAmbAutoExp = NaN
+  let lastAmbStarlight = false, lastAmbStarBright = NaN, lastAmbExp = NaN, lastAmbAutoExp = NaN, lastAmbFireFill = false
   const starKeyScratch: RGB = [0, 0, 0], starAmbScratch: RGB = [0, 0, 0]
   const directScratch: RGB = [0, 0, 0], natHemiScratch: RGB = [0, 0, 0]
   const keyAvgScratch: RGB = [0, 0, 0], keyDirectScratch: RGB = [0, 0, 0]
@@ -1506,6 +1558,7 @@ export function createEnvironment(
     if (!sunSpSame) {
       sunC0 = sun[0]; sunC1 = sun[1]; sunC2 = sun[2]
       midFlatValid = false
+      midAtmoValid = false
       sunlightValid = false
     }
     sky.sunE.value = sunE(sun[1]) * ecl.skyScale
@@ -1539,6 +1592,8 @@ export function createEnvironment(
     if (!terrainLookParam) terrainLookParam = params.get('terrain.look')
     const lookIdx = Math.round(Number(terrainLookParam?.value ?? 2))
     const regime = volcanicSky(lookIdx)
+    const fireDeck = fireVolcanicDeckMultipliers(lookIdx, storminess.value, twAmt)
+    fireCosmicState(sky.volcanicCosmic.value, lookIdx, storminess.value, sun[1], airVis)
     if (regime) {
       sky.volcanicObsidian.value = lookIdx === 5 ? 1 : 0
       const relief = worldData?.heights ?? _terrain
@@ -1562,14 +1617,25 @@ export function createEnvironment(
       volcanicAnchor(vent, sky.volcanicVent.value)
       volcanicAnchor(peak, sky.volcanicSpire.value)
       sky.volcanicVent.value.w = airVis * (1 - smoothstep(0.72, 1.1, camera.y / Math.max(1, P.skyAtmoHeight.value)))
-      const pulse = regime === 3 ? discharge(roomNow, worldSeed.value) : null
+      // Dim Fire's aerial in-scattering by the luminance share FIRE_COSMIC_VAULT takes from the horizon sky
+      // (and damp sunward forward-scattering through the opaque storm ash ceiling) so distant spires stay in parity (#1695).
+      if (lookIdx === 0 && aerialLive.on && sky.volcanicCosmic.value.x > 0.001 && sky.volcanicVent.value.w > 0) {
+        const cStorm = sky.volcanicCosmic.value.y
+        const hShare = fireVaultHorizonShare(cStorm)
+        const vaultShare = hShare * (1 - 0.78 * cStorm)
+        const vaultAmt = sky.volcanicCosmic.value.x * sky.volcanicVent.value.w
+        aerialLive.sunScale *= 1 + (vaultShare - 1) * vaultAmt
+        const ambScale = 1 + (hShare - 1) * vaultAmt
+        for (let i = 0; i < 3; i++) aerialLive.ambient[i] *= ambScale
+      }
+      const pulse = fireStormCharge(regime, lookIdx, storminess.value, roomNow, worldSeed.value)
       // The level's own row (sky.volcanicSteps): 0 is the flat sky of Minimal and Low. A phone never takes more than 8.
       const steps = Math.min(resolvedQualityProfile() === 'mobile' ? 8 : 12, Math.max(0, Math.round(P.skyVolcanicSteps.value)))
       const own = volcanicSkySeed.value
-      sky.volcanicStorm.value.set(pulse?.flash ?? 0, pulse?.channel ?? 0, steps, skySeed() % 97)
+      sky.volcanicStorm.value.set(pulse.flash, pulse.channel, steps, skySeed() % 97)
       ringAxis(sky.volcanicRing.value, volcanicRingTilt.value, own)
       // x is the ring's brightness, set below once the frame's exposure is known.
-      sky.volcanicLook.value.set(sky.volcanicLook.value.x, Math.round(volcanicLenticularCaps.value), Math.max(0, volcanicAshRays.value), seedShift(own))
+      sky.volcanicLook.value.set(sky.volcanicLook.value.x, Math.round(volcanicLenticularCaps.value), Math.max(0, volcanicAshRays.value * fireDeck.rays), seedShift(own))
     }
     if (!regime) lastRelief = undefined
     const dayLength = effectiveDayLength()
@@ -1581,14 +1647,15 @@ export function createEnvironment(
     evaluateNocturnalStage(lookIdx, worldSeed.value, nightIdx, hour, airVis, nocturnalStage, auroraStaged, sunrise, sunset)
     followNocturnalStage(nocturnal, nocturnalStage, dt)
     const starNight = Math.max(night, ecl.starReveal)
-    sky.starBrightness.value = starNight * P.skyStars.value
+    const fireStormClear = lookIdx === 0 ? 1 - smoothstep(0.22, 0.72, storminess.value) : 1
+    sky.starBrightness.value = starNight * P.skyStars.value * fireStormClear
     const effectiveAir = planetary ? atmoLive.air : airVis
     const starAir = skyOrbitalStars.value > 0 ? effectiveAir : airVis
     sky.starCellRadius.value = 0.24 - 0.12 * starAir
     sky.starTwinkle.value = P.skyStarTwinkle.value * starAir
     sky.orbitalStars.value = skyOrbitalStars.value
     // By day the band's glow is a share of the night's (sky.milkyWayByDay, issue 556); the stars are not.
-    const milkyWayDay = skyMilkyWayByDay.value + (1 - skyMilkyWayByDay.value) * starNight
+    const milkyWayDay = (skyMilkyWayByDay.value + (1 - skyMilkyWayByDay.value) * starNight) * fireStormClear
     sky.milkyWay.value = skyOrbitalStars.value > 0 ? skyMilkyWay.value * milkyWayDay : 0
     sky.orbitalStarBoost.value = skyOrbitalStarBoost.value
     sky.spaceClarity.value = 1 - effectiveAir
@@ -1614,6 +1681,8 @@ export function createEnvironment(
     if (regime === 1 || lookIdx === 5) {
       const clarity = regime === 1 ? 0.85 : 0.48
       sky.daylightStarGain.value = Math.max(sky.daylightStarGain.value, P.skyStars.value * clarity * sky.volcanicVent.value.w)
+    } else if (lookIdx === 0 && regime) {
+      sky.daylightStarGain.value = Math.max(sky.daylightStarGain.value * fireStormClear, P.skyStars.value * 0.86 * sky.volcanicCosmic.value.w * sky.volcanicVent.value.w)
     }
     sky.auroraStrength.value = Math.max(nightVis, ecl.auroraReveal) * P.skyAurora.value * airVis * nocturnal.auroraBoost
     const days = dayLength > 0 ? (now - sunDayEpoch.value) / dayLength + P.sunTimeOfDay.value * INV_24 : 0
@@ -1695,8 +1764,11 @@ export function createEnvironment(
       auroraLit = 0
       sky.aurora.gate.value = 0
     } else if (confluence) {
+      const fireIonoFloor = lookIdx === 0 && auroraFrequency.value > 0
+        ? 0.74 * night * (0.75 + 0.25 * Math.min(1, Math.max(0, storminess.value)))
+        : 0
       const naturalActivity = skyAuroraActivity.value < 0
-        ? Math.max(spaceWeather(now, worldSeed.value, auroraFrequency.value), nocturnal.auroraActivityFloor)
+        ? Math.max(spaceWeather(now, worldSeed.value, auroraFrequency.value), nocturnal.auroraActivityFloor, fireIonoFloor)
         : skyAuroraActivity.value
       const activity = ecl.auroraReveal > 0
         ? Math.max(naturalActivity, ECLIPSE_AURORA_ACTIVITY * ecl.auroraReveal)
@@ -1790,12 +1862,15 @@ export function createEnvironment(
       dimLook = lookIdx
       dimLight.reference = groundReference(lookIdx)
     }
+    const fireStormSun = lookIdx === 0 && regime > 0 && sky.volcanicCosmic.value.y > 0.001
+      ? 1 - 0.60 * sky.volcanicCosmic.value.y * sky.volcanicVent.value.w
+      : 1
     if (moon <= 0) {
       if (!sunlightValid) {
         sanitizeRGB(sunlightColor(sun, sp, cachedSunlight), 1)
         sunlightValid = true
       }
-      const k = P.sunIntensity.value * ecl.directScale
+      const k = P.sunIntensity.value * ecl.directScale * fireStormSun
       sunColor.setRGB(cachedSunlight[0] * k, cachedSunlight[1] * k, cachedSunlight[2] * k, THREE.LinearSRGBColorSpace)
       light.position.copy(sunDirection).multiplyScalar(500)
     } else if (starlightOn) {
@@ -1848,7 +1923,7 @@ export function createEnvironment(
       tl.camLight[0] = sunColor.r; tl.camLight[1] = sunColor.g; tl.camLight[2] = sunColor.b
       const bearing = Math.sqrt(sun[0] * sun[0] + sun[2] * sun[2])
       if (bearing > 1e-6) { const invB = 1 / bearing; termBx = sun[0] * invB; termBz = sun[2] * invB }
-      const k = P.sunIntensity.value * ecl.directScale, warmth = skyTerminatorWarmth.value - 1
+      const k = P.sunIntensity.value * ecl.directScale * fireStormSun, warmth = skyTerminatorWarmth.value - 1
       if (!sunKeysValid || k !== lastTermK || warmth !== lastTermWarmth || termBx !== lastTermBx || termBz !== lastTermBz) {
         sunKeysValid = true; lastTermK = k; lastTermWarmth = warmth; lastTermBx = termBx; lastTermBz = termBz
         for (let i = 0; i < LIGHT_KEYS; i++) {
@@ -1970,7 +2045,10 @@ export function createEnvironment(
     }
     // Low sun fill: the sky light takes some of the horizon's glow (see LOW_SUN_FILL).
     const low = lowSunGrade(sun[1])
-    const fill = low * LOW_SUN_FILL * amb
+    const fireFillScale = lookIdx === 0 && regime > 0 && sky.volcanicVent.value.w > 0
+      ? 1 + (fireLowSunFillScale(lookIdx, sun[1]) - 1) * sky.volcanicCosmic.value.x * sky.volcanicVent.value.w
+      : 1
+    const fill = low * LOW_SUN_FILL * amb * fireFillScale
     // Eye adaptation from the sky we just evaluated: no render target readback needed.
     // Uses the side horizon, not the mean, so the glow around a setting sun does not
     // darken the whole scene.
@@ -2023,6 +2101,13 @@ export function createEnvironment(
     // Inside the aurora's shell its light is all round the vehicle, so the trace is stronger.
     const auroraSkylight = auroraLit * AURORA_SKYLIGHT, ga = sky.auroraColorA.value
     const glow = auroraSkylight * (1 + IONO_INSIDE_SKYLIGHT * ionoDepth)
+    const fireClearBoost = lookIdx === 0 && regime > 0 && sky.volcanicVent.value.w > 0
+      ? 1 + (fireClearFillBoost(lookIdx, sun[1]) - 1) * sky.volcanicCosmic.value.x * sky.volcanicVent.value.w
+      : 1
+    const fireStormFill = lookIdx === 0 && regime > 0 && sky.volcanicCosmic.value.y > 0.001
+      ? 1 - 0.20 * sky.volcanicCosmic.value.y * sky.volcanicVent.value.w
+      : 1
+    const fireHemiScale = fireClearBoost * fireStormFill
     if (starlightOn) {
       // Calibrate the shadowless starlight key to liveExposure during twilight/night so a bright
       // pre-dawn or post-dusk horizon pulling exposure down never crushes 3D terrain relief (#696).
@@ -2041,9 +2126,12 @@ export function createEnvironment(
       const directY = moon <= 0 ? Math.max(0, sunDirection.y) : NIGHT_SKY_DIR_Y
       directScratch[0] = sunColor.r; directScratch[1] = sunColor.g; directScratch[2] = sunColor.b
       // The sky's own light at night follows the night level too (#715); by day nightLevelNow is 1.
-      natHemiScratch[0] = (z[0] * amb + m[0] * fill) * nightLevelNow
-      natHemiScratch[1] = (z[1] * amb + m[1] * fill) * nightLevelNow
-      natHemiScratch[2] = (z[2] * amb + m[2] * fill) * nightLevelNow
+      // On Fire, keep shaded ground readable (~50% of pre-#1695 shade by day) and ease storm fill cleanly (#1695).
+      const hemiScale = nightLevelNow * fireHemiScale
+      const groundScale = nightLevelNow * fireStormFill
+      natHemiScratch[0] = (z[0] * amb + m[0] * fill) * hemiScale
+      natHemiScratch[1] = (z[1] * amb + m[1] * fill) * hemiScale
+      natHemiScratch[2] = (z[2] * amb + m[2] * fill) * hemiScale
       // Shade's sky light keeps only part of the sky's colour by day (sky.fillSaturation, #762);
       // ease back to full saturation into night so nocturnal indigo fill stays rich (#808).
       const rawFillSat = skyFillSaturation.value
@@ -2064,18 +2152,20 @@ export function createEnvironment(
       )
       const gt = starlightGroundTint(lookIdx)
       skyGround.setRGB(
-        m[0] * amb * 0.5 * nightLevelNow + starAmbScratch[0] * STARLIGHT_GROUND_SHARE * gt[0],
-        m[1] * amb * 0.5 * nightLevelNow + starAmbScratch[1] * STARLIGHT_GROUND_SHARE * gt[1],
-        m[2] * amb * 0.5 * nightLevelNow + starAmbScratch[2] * STARLIGHT_GROUND_SHARE * gt[2],
+        m[0] * amb * 0.5 * groundScale + starAmbScratch[0] * STARLIGHT_GROUND_SHARE * gt[0],
+        m[1] * amb * 0.5 * groundScale + starAmbScratch[1] * STARLIGHT_GROUND_SHARE * gt[1],
+        m[2] * amb * 0.5 * groundScale + starAmbScratch[2] * STARLIGHT_GROUND_SHARE * gt[2],
         THREE.LinearSRGBColorSpace,
       )
     } else {
       const moonAmb = nightAmbient(starlight, moon, P.sunMoonIntensity.value, celestial ? brightest : 1)
       hemi.color.setRGB(
-        z[0] * amb + m[0] * fill + MOON_TINT[0] * moonAmb + ga.x * glow, z[1] * amb + m[1] * fill + MOON_TINT[1] * moonAmb + ga.y * glow, z[2] * amb + m[2] * fill + MOON_TINT[2] * moonAmb + ga.z * glow,
+        (z[0] * amb + m[0] * fill) * fireHemiScale + MOON_TINT[0] * moonAmb + ga.x * glow,
+        (z[1] * amb + m[1] * fill) * fireHemiScale + MOON_TINT[1] * moonAmb + ga.y * glow,
+        (z[2] * amb + m[2] * fill) * fireHemiScale + MOON_TINT[2] * moonAmb + ga.z * glow,
         THREE.LinearSRGBColorSpace,
       )
-      skyGround.setRGB(m[0] * amb * 0.5, m[1] * amb * 0.5, m[2] * amb * 0.5, THREE.LinearSRGBColorSpace)
+      skyGround.setRGB(m[0] * amb * 0.5 * fireStormFill, m[1] * amb * 0.5 * fireStormFill, m[2] * amb * 0.5 * fireStormFill, THREE.LinearSRGBColorSpace)
       skyGround.r += skyFill * MOON_TINT[0] * 0.25
       skyGround.g += skyFill * MOON_TINT[1] * 0.25
       skyGround.b += skyFill * MOON_TINT[2] * 0.25
@@ -2119,10 +2209,15 @@ export function createEnvironment(
       // The volcanic sky's cloud and ash take the lights the land takes, once those are final for the frame.
       volcanicLight({ key: sky.volcanicKey.value, fill: sky.volcanicFill.value, bounce: sky.volcanicBounce.value },
         light.color, hemi.color, hemi.groundColor, liveExposure,
-        volcanicSkyLight.value, volcanicSkyGlow.value, volcanicSkyDensity.value, Math.round(P.skyVolcanicInspect.value))
+        volcanicSkyLight.value, volcanicSkyGlow.value * fireDeck.glow, volcanicSkyDensity.value * fireDeck.density, Math.round(P.skyVolcanicInspect.value))
       sky.volcanicKeyDir.value.copy(lightDirection)
       // The ring is lit in space, so only the eye's adaptation changes how bright it reads.
       sky.volcanicLook.value.x = Math.max(0, volcanicRingBrightness.value) * Math.min(2, Math.max(0.2, liveExposure / GLOW_REFERENCE_EXPOSURE))
+      // Compensate Fire's daytime galactic nebula band for daylight exposure so it shimmers subtly in clear cosmic sky and hides in storms (#1695).
+      if (lookIdx === 0 && skyOrbitalStars.value > 0) {
+        const fireNebulaDay = Math.min(4.2, 0.52 / Math.max(0.22, liveExposure)) * sky.volcanicCosmic.value.w * sky.volcanicVent.value.w
+        sky.milkyWay.value = Math.max(sky.milkyWay.value, skyMilkyWay.value * fireNebulaDay)
+      }
     }
     horizonColor.setRGB(m[0], m[1], m[2], THREE.LinearSRGBColorSpace)
     if (terminator) {
@@ -2131,22 +2226,25 @@ export function createEnvironment(
       const tl = terminatorLive
       const starP = P.sunStarlight.value, moonP = P.sunMoonIntensity.value, fillP = sunNightSkyFill.value
       const expP = P.skyExposure.value, autoExpP = P.skyAutoExposure.value
+      const fireFillActive = lookIdx === 0 && regime > 0
       const ambKeyDirty = !ambientKeysReady || !spSame || termBx !== lastAmbBx || termBz !== lastAmbBz
         || amb !== lastAmbVal || starP !== lastAmbStar || moonP !== lastAmbMoon || fillP !== lastAmbFill
         || brightest !== lastAmbBright || airVis !== lastAmbAir || celestial !== lastAmbCel
         || starlightOn !== lastAmbStarlight || starBrightness !== lastAmbStarBright
-        || expP !== lastAmbExp || autoExpP !== lastAmbAutoExp || airlessFloorChanged()
+        || expP !== lastAmbExp || autoExpP !== lastAmbAutoExp || fireFillActive !== lastAmbFireFill || airlessFloorChanged()
       if (ambKeyDirty) {
         lastAmbBx = termBx; lastAmbBz = termBz; lastAmbVal = amb; lastAmbStar = starP
         lastAmbMoon = moonP; lastAmbFill = fillP; lastAmbBright = brightest; lastAmbAir = airVis; lastAmbCel = celestial
         lastAmbStarlight = starlightOn; lastAmbStarBright = starBrightness; lastAmbExp = expP; lastAmbAutoExp = autoExpP
+        lastAmbFireFill = fireFillActive
         for (let n = ambientKeysReady ? 1 : AMBIENT_HEIGHTS.length; n > 0; n--) {
           const i = ambientKeyTurn++ % AMBIENT_HEIGHTS.length
           const y = AMBIENT_HEIGHTS[i], c = AMBIENT_COS[i]
           keySun[0] = termBx * c; keySun[1] = y; keySun[2] = termBz * c
           horizonColors(keySun, sp, hcKey)
           const kz = sanitizeRGB(hcKey.zenith, 50), km = sanitizeRGB(hcKey.mean, 50)
-          const keyMoon = moonAmount(y), keyLow = lowSunGrade(y), keyFill = keyLow * LOW_SUN_FILL * amb
+          const keyFireFill = fireFillActive ? 1 + (fireLowSunFillScale(lookIdx, y) - 1) * airVis : 1
+          const keyMoon = moonAmount(y), keyLow = lowSunGrade(y), keyFill = keyLow * LOW_SUN_FILL * amb * keyFireFill
           if (starlightOn) {
             const kt = sanitizeRGB(hcKey.toward, 50), kShare = keyLow * SUNWARD_ADAPT
             for (let j = 0; j < 3; j++) keyAvgScratch[j] = (1 - kShare) * (0.5 * kz[j] + 0.5 * hcKey.side[j]) + kShare * kt[j]
@@ -2178,6 +2276,14 @@ export function createEnvironment(
       for (let i = 1; i < AMBIENT_HEIGHTS.length; i++) tl.ambientKeys[i] = cachedAmbientRaw[i]
       keyRgb[0] = hemi.color.r; keyRgb[1] = hemi.color.g; keyRgb[2] = hemi.color.b
       tl.camAmbient = luminance(keyRgb)
+      if (lookIdx === 0 && regime > 0 && sky.volcanicVent.value.w > 0) {
+        // Keep terminator ambientKeys in lockstep with Fire clear fill boost and storm dimming so ambientScale stays ~1 (#1695).
+        const vaultAmt = sky.volcanicCosmic.value.x * sky.volcanicVent.value.w
+        for (let i = 1; i < AMBIENT_HEIGHTS.length; i++) {
+          const keyBoost = 1 + (fireClearFillBoost(lookIdx, AMBIENT_HEIGHTS[i]) - 1) * vaultAmt
+          tl.ambientKeys[i] = Math.max(tl.ambientKeys[0], tl.ambientKeys[i] * keyBoost * fireStormFill)
+        }
+      }
       if (ecl.fraction > 0) {
         const floor = Math.max(tl.ambientKeys[0], tl.camAmbient * 0.65)
         for (let i = 1; i < AMBIENT_HEIGHTS.length; i++) {
@@ -2289,6 +2395,15 @@ export function createEnvironment(
     const groundWarmMix = planetary && atmo.sunPath > 0
       ? Math.min(1, atmoLive.sunPathPin / Math.max(1e-6, sunPathPin(ATMO_GROUND_EYE, atmo.shape, atmo.sunPath)))
       : 0
+    const fireVaultActive = lookIdx === 0 && regime > 0 && sky.volcanicCosmic.value.x > 0.001 && sky.volcanicVent.value.w > 0
+    if (fireVaultActive && planetary) {
+      // Map Fire terrain fog elevation onto the curved skyY coordinate scaled to match
+      // AlienSkyMesh's horizon haze band height so tall distant cones fade into the upper
+      // cosmic vault instead of carrying bright horizon pink up their flanks (#1695).
+      fogElevState.set(atmoLive.limb, 2.3 / (atmoLive.limb + 1))
+    } else {
+      fogElevState.set(0, 1)
+    }
     let t: RGB, a: RGB, s: RGB
     if (leftAir > 0) {
       const atmoSame = sunSpSame &&
@@ -2313,9 +2428,48 @@ export function createEnvironment(
         hc.away[i] = hcCached.away[i] + (atmoA - hcCached.away[i]) * leftAir
         hc.side[i] = hcCached.side[i] + (atmoS - hcCached.side[i]) * leftAir
       }
+      if (fireVaultActive) {
+        const cv = sky.volcanicCosmic.value, vw = sky.volcanicVent.value.w
+        applyFireCosmicVault(sanitizeRGB(hc.toward, 1e3), 0, cv, sun[1], vw, hc.toward)
+        applyFireCosmicVault(sanitizeRGB(hc.away, 1e3), 0, cv, sun[1], vw, hc.away)
+        applyFireCosmicVault(sanitizeRGB(hc.side, 1e3), 0, cv, sun[1], vw, hc.side)
+        // Diffuse sunward horizon glare into the dark storm ash ceiling so sunward spires stay <= storm sky (#1695).
+        if (cv.y > 0.001) {
+          const stormDiffuse = 0.88 * cv.y * vw
+          const stormAshDim = 1 - 0.52 * cv.y * vw
+          for (let i = 0; i < 3; i++) {
+            hc.toward[i] = (hc.toward[i] + (hc.side[i] - hc.toward[i]) * stormDiffuse) * stormAshDim
+            hc.away[i] *= stormAshDim
+            hc.side[i] *= stormAshDim
+          }
+        }
+      }
       t = capRGB(sanitizeRGB(hc.toward, 1e3), FOG_MAX)
       a = capRGB(sanitizeRGB(hc.away, 1e3), FOG_MAX)
       s = capRGB(sanitizeRGB(hc.side, 1e3), FOG_MAX)
+    } else if (fireVaultActive) {
+      // Apply the shared Fire cosmic vault tint to uncapped horizon radiance BEFORE FOG_MAX and scatter (#1695).
+      const cv = sky.volcanicCosmic.value, vw = sky.volcanicVent.value.w
+      for (let i = 0; i < 3; i++) {
+        hc.toward[i] = hcCached.toward[i]
+        hc.away[i] = hcCached.away[i]
+        hc.side[i] = hcCached.side[i]
+      }
+      applyFireCosmicVault(sanitizeRGB(hc.toward, 1e3), 0, cv, sun[1], vw, hc.toward)
+      applyFireCosmicVault(sanitizeRGB(hc.away, 1e3), 0, cv, sun[1], vw, hc.away)
+      applyFireCosmicVault(sanitizeRGB(hc.side, 1e3), 0, cv, sun[1], vw, hc.side)
+      if (cv.y > 0.001) {
+        const stormDiffuse = 0.88 * cv.y * vw
+        const stormAshDim = 1 - 0.52 * cv.y * vw
+        for (let i = 0; i < 3; i++) {
+          hc.toward[i] = (hc.toward[i] + (hc.side[i] - hc.toward[i]) * stormDiffuse) * stormAshDim
+          hc.away[i] *= stormAshDim
+          hc.side[i] *= stormAshDim
+        }
+      }
+      t = capRGB(hc.toward, FOG_MAX)
+      a = capRGB(hc.away, FOG_MAX)
+      s = capRGB(hc.side, FOG_MAX)
     } else {
       t = hcFogToward
       a = hcFogAway
@@ -2354,21 +2508,23 @@ export function createEnvironment(
       midDirScratch[0] = -bearing.y * HORIZONTAL_MID
       midDirScratch[2] = bearing.x * HORIZONTAL_MID
       if (!midFlatValid) {
-        capRGB(sanitizeRGB(skyRadiance(midDirScratch, sun, sp, cachedMidFlat), 1e3), FOG_MAX)
+        sanitizeRGB(skyRadiance(midDirScratch, sun, sp, cachedMidFlat), 1e3)
         midFlatValid = true
       }
-      midRgbScratch[0] = cachedMidFlat[0]; midRgbScratch[1] = cachedMidFlat[1]; midRgbScratch[2] = cachedMidFlat[2]
-      const mid = midRgbScratch
-      if (leftAir > 0) {
-        if (!midAtmoValid || midDirScratch[0] !== midAtmoX || midDirScratch[2] !== midAtmoZ) {
-          capRGB(sanitizeRGB(groundSkyBase(midDirScratch, sun, sp, cachedMidAtmo), 1e3), FOG_MAX)
-          if (atmo.sunPath > 0) capRGB(sanitizeRGB(groundSkyWarm(midDirScratch, sun, sp, cachedMidAtmoWarm), 1e3), FOG_MAX)
-          midAtmoX = midDirScratch[0]; midAtmoZ = midDirScratch[2]; midAtmoValid = true
-        }
-        for (let i = 0; i < 3; i++) {
-          const midAtmo = groundWarmMix > 0 ? cachedMidAtmo[i] + (cachedMidAtmoWarm[i] - cachedMidAtmo[i]) * groundWarmMix : cachedMidAtmo[i]
-          mid[i] += (midAtmo - mid[i]) * leftAir
-        }
+      if (leftAir > 0 && (!midAtmoValid || midDirScratch[0] !== midAtmoX || midDirScratch[2] !== midAtmoZ)) {
+        sanitizeRGB(groundSkyBase(midDirScratch, sun, sp, cachedMidAtmo), 1e3)
+        if (atmo.sunPath > 0) sanitizeRGB(groundSkyWarm(midDirScratch, sun, sp, cachedMidAtmoWarm), 1e3)
+        midAtmoX = midDirScratch[0]; midAtmoZ = midDirScratch[2]; midAtmoValid = true
+      }
+      const mid = resolveMidHazeRgb(
+        cachedMidFlat, cachedMidAtmo, cachedMidAtmoWarm,
+        leftAir, groundWarmMix, fireVaultActive,
+        sky.volcanicCosmic.value, sun[1], sky.volcanicVent.value.w,
+        midRgbScratch,
+      )
+      if (fireVaultActive && sky.volcanicCosmic.value.y > 0.001) {
+        const stormAshDim = 1 - 0.52 * sky.volcanicCosmic.value.y * sky.volcanicVent.value.w
+        mid[0] *= stormAshDim; mid[1] *= stormAshDim; mid[2] *= stormAshDim
       }
       if (ecl.fraction > 0) {
         const ss = ecl.skyScale, ez = ecl.zenithDeepen

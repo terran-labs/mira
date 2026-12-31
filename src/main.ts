@@ -519,7 +519,17 @@ async function main(): Promise<void> {
       return { sculpt: landFor(key), paths: pathsFor(key), scatter: scatterFor(key), keepOut: keepOutFor(key) }
     }
     if (straightIn) firstWorld.hurry()
+    // Physics and the renderer are ready. The galaxy can fly while the new
+    // terrain takes lobby slices. Keep unsliced vehicle setup under the cloud.
+    let cover: Promise<boolean> | undefined
+    if (!straightIn) shell.firstFlight = flight => {
+      // Shell handles a failed descent. The lobby must still finish loading.
+      cover = flight.catch(() => false)
+      firstWorld.flyUntil(cover)
+    }
     terrain = await firstWorld.build(game, terrainSteps)
+    shell.firstFlight = undefined
+    if (cover) await cover
     await firstWorld.gap()
     // Graphics levels thin out distant terrain on weaker devices.
     game.quality.attachTerrain(terrain)

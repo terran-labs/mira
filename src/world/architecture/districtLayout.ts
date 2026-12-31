@@ -438,6 +438,8 @@ export function fitSpaceBaseDistrict(
   terrainY: (x: number, z: number) => number,
   /** The same district on level ground: one for every place a core is tried. */
   nominal = layDistrict(core, style),
+  /** A site search only needs the rail gaps for the district it keeps. */
+  finish?: WeakMap<SpaceBasePlan, () => SpaceBasePlan>,
 ): SpaceBasePlan | null {
   if (style === 'tropic-harbour') return core
   const fitted = layDistrict(core, style, terrainY)
@@ -450,5 +452,9 @@ export function fitSpaceBaseDistrict(
     return Math.hypot(to[0] - from[0], to[2] - from[2])
   })
   const nominalRuns = groundRuns(nominal)
-  return groundRuns(fitted).every((run, i) => run <= nominalRuns[i] * 1.6) ? joinDistrict(core, fitted) : null
+  if (!groundRuns(fitted).every((run, i) => run <= nominalRuns[i] * 1.6)) return null
+  if (!finish) return joinDistrict(core, fitted)
+  const trial = { ...core, footprintRadius: fitted.footprintRadius, primitives: [...core.primitives, ...fitted.district] }
+  finish.set(trial, () => joinDistrict(core, fitted))
+  return trial
 }

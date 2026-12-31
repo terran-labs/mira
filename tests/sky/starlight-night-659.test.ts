@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { applyPlanet } from '../../src/world/planets'
 import { currentSkyParams, skyAutoExposure, skyExposure, sunAmbient, sunIntensity, sunMoonIntensity, sunStarlight } from '../../src/world/sky/skyParams'
-import { sunNightSkyFill } from '../../shared/params'
+import { params, sunNightSkyFill } from '../../shared/params'
 import { skyStarlightBrightness, skyStarlightNight } from '../../shared/previewParams'
 import {
   MOON_RISE, autoExposure, diffuseSkyLevel, horizonColors, lowSunGrade, luminance,
@@ -15,6 +15,7 @@ import {
   starlightAmbientFill, starlightKeyColor,
 } from '../../src/world/sky/starlightNight'
 import { atmosphereValue } from '../../src/world/weather/params'
+import { fireClearFillBoost, fireLowSunFillScale } from '../../src/world/weather/volcanicSky'
 import { sunShadowFade } from '../../src/world/lowSunShadow'
 import { auroraWeatherFade } from '../../src/world/sky/aurora'
 
@@ -82,10 +83,14 @@ function evaluateGroundAt(
     directY = NIGHT_SKY_DIR_Y
   }
 
+  const look = Math.round(Number(params.get('terrain.look')?.value ?? 2))
+  const fireVault = look === 0 && airVis > 0 ? airVis : 0
   const amb = Math.PI * sunAmbient.value
-  const fill = low * LOW_SUN_FILL * amb
-  // The night level scales the sky's own light by the night's share too (Environment.ts, #715).
-  const level = starlightOn ? 1 + (brightness - 1) * nightAmount(sunY) : 1
+  const fill = low * LOW_SUN_FILL * amb * (1 + (fireLowSunFillScale(look, sunY) - 1) * fireVault)
+  // The night level scales the sky's own light by the night's share too (Environment.ts, #715),
+  // and Fire's daytime clear fill boost matches Environment.ts's exact sky fill (#1695).
+  const clearBoost = 1 + (fireClearFillBoost(look, sunY) - 1) * fireVault
+  const level = (starlightOn ? 1 + (brightness - 1) * nightAmount(sunY) : 1) * clearBoost
   const natHemi: RGB = [(z[0] * amb + m[0] * fill) * level, (z[1] * amb + m[1] * fill) * level, (z[2] * amb + m[2] * fill) * level]
   const directLum = luminance(direct)
   const directGround = directLum * directY
@@ -151,7 +156,7 @@ describe('uniform starlight night and monotonic twilight handover (issue #659)',
           const cur = evaluateGroundAt(sunY, true, 1, 0)
           expect(Number.isFinite(cur.exposed), `${planet} ${deg} deg finite`).toBe(true)
           if (deg <= 5) minBelow5 = Math.min(minBelow5, cur.exposed)
-          // Smooth step-to-step change (no flashes or cliffs) and never rebounds upward as sun falls.
+          // Smooth step-to-step change (no flashes or cliffs) and never rebounds upward during dusk/twilight/night.
           expect(Math.abs(cur.exposed - prev), `${planet} step at ${deg} deg`).toBeLessThan(0.12)
           expect(cur.exposed - prev, `${planet} monotonic dusk at ${deg} deg`).toBeLessThan(0.015)
           prev = cur.exposed
@@ -230,7 +235,7 @@ describe('uniform starlight night and monotonic twilight handover (issue #659)',
           for (let deg = 9.5; deg >= -15; deg -= 0.5) {
             const cur = evaluateGroundAt(Math.sin(deg * Math.PI / 180), true, level, 0).exposed
             expect(Number.isFinite(cur), `${planet} ${deg} deg`).toBe(true)
-            // Never brighter again as the sun goes down (a dusk that rebounds reads as a flash).
+            // Never brighter again as the sun goes down through dusk/twilight/night (a dusk that rebounds reads as a flash).
             expect(cur - prev, `${planet} level ${level} monotonic at ${deg} deg`).toBeLessThan(0.015)
             least = Math.min(least, cur)
             prev = cur

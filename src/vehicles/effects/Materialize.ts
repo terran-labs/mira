@@ -50,6 +50,7 @@
  */
 import * as T from 'three/webgpu'
 import {wrapDelta,wrapDistance} from '../../../shared/wrap'
+import {params} from '../../../shared/params'
 import {PAD_DECK_RADIUS} from '../../world/terrain/roadConstants'
 import {Fn,If,float,mix,vec3,vec4} from 'three/tsl'
 import { fastFractal3 } from './fastFractal'
@@ -389,6 +390,16 @@ export class Materialize implements System {
     const qualityLook = this.looks.length > 1 ? this.looks[this.looks.length - 1] : undefined
     if (qualityLook) {
       for (const mesh of qualityLook.getPrecompileMeshes()) yield mesh
+    }
+  }
+  // Fire's two long arrival programs can compile alongside the trees, before fleet staging.
+  *precompileLongestMeshes(): Iterable<T.Mesh> {
+    if (params.get('terrain.look')?.value !== 0) return
+    this.build()
+    const primary = this.looks[0]
+    if (primary) {
+      yield primary.volume
+      yield primary.beam
     }
   }
   *precompileFirstMeshes(): Iterable<T.Mesh> {

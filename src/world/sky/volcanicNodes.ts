@@ -18,7 +18,7 @@ import type { VolcanicSky } from '../weather/volcanicSky'
 type N = any
 type Noise = (p: N) => N
 /** The sky mesh's uniforms (AlienSkyMesh.volcanicKey and its neighbours). */
-export interface VolcanicLights { key: N, keyDir: N, fill: N, bounce: N, ring: N, look: N }
+export interface VolcanicLights { key: N, keyDir: N, fill: N, bounce: N, ring: N, look: N, cosmic?: N }
 /** The frame's lights in the deck's exposed units, and the settings that ride with them. */
 interface Light { key: N, fill: N, bounce: N, dir: N, glow: N, grey: N, density: N, behind: N }
 const fade = (lo: number, hi: number, x: N): N => float(1).sub(smoothstep(lo, hi, x))
@@ -59,13 +59,14 @@ function ring(rgb: N, d: N, sun: N, storm: N, noise: Noise, lights: VolcanicLigh
 /** Coordinates relative to the vent, projected onto the vertical plane through it.
  * The crosswind axis turns with the sight line. Using the vent's depth keeps the
  * waves over the same summit as the observer crosses the wrapping seam. */
-function section(d: N, vent: N) {
+function section(d: N, vent: N, farReach: N = float(0)) {
   const dist = max(1, length(vent.xz)).toVar() as N
   const axis = vent.xz.div(dist).toVar()
   const facing = dot(axis, d.xz).toVar() as N
   const along = dist.div(max(0.08, facing)).toVar()
   const p = vec2(d.x.mul(axis.y).sub(d.z.mul(axis.x)).mul(along), d.y.mul(along).sub(vent.y)).mul(0.0025).toVar() as N
-  const weight = smoothstep(0.08, 0.28, facing).mul(smoothstep(40, 180, dist)).mul(fade(1000, 1600, dist)).toVar() as N
+  const farFade = mix(fade(1000, 1600, dist), fade(2200, 3400, dist), farReach)
+  const weight = smoothstep(0.08, 0.28, facing).mul(smoothstep(40, 180, dist)).mul(farFade).toVar() as N
   return { p, weight, dist, axis }
 }
 
@@ -154,8 +155,26 @@ function lightning(rgb: N, p: N, storm: N, weight: N, noise: Noise, L: Light) {
   })
 }
 
-function plume(rgb: N, d: N, vent: N, storm: N, noise: Noise, L: Light) {
-  const { p, weight, axis } = section(d, vent)
+/** Project broken gaps in volcanic ash along the sunlight for dramatic crepuscular sunbeams (#1373, #1695). */
+function crepuscularRays(rgb: N, d: N, storm: N, noise: Noise, L: Light, lights: VolcanicLights) {
+  If(storm.z.greaterThanEqual(1).and(lights.look.z.greaterThan(0)), () => {
+    const near = lining(L, d).toVar() as N
+    const delta = d.sub(L.dir).toVar()
+    const spread = length(delta).toVar()
+    const fan = delta.div(max(0.035, spread)).toVar()
+    const gap = noise(fan.xz.mul(4)).add(noise(fan.zy.mul(14)).mul(0.22))
+    const rays = smoothstep(-0.1, 0.81, gap).mul(near).mul(near).mul(smoothstep(0.035, 0.18, spread)).mul(smoothstep(-0.1, 0.05, L.dir.y))
+      .mul(fade(0.28, 0.94, d.y)).mul(smoothstep(-0.2, 0.03, d.y))
+    const rayTint = lights.cosmic
+      ? mix(vec3(0.45, 0.39, 0.33), vec3(0.96, 0.54, 0.26), lights.cosmic.x)
+      : vec3(0.45, 0.39, 0.33)
+    rgb.addAssign(L.key.mul(rayTint).mul(rays).mul(lights.look.z))
+  })
+}
+
+function plume(rgb: N, d: N, vent: N, storm: N, noise: Noise, L: Light, lights: VolcanicLights) {
+  const cosmicX = lights.cosmic ? lights.cosmic.x : float(0)
+  const { p, weight, axis } = section(d, vent, cosmicX)
   If(weight.greaterThan(0.001).and(abs(p.x).lessThan(2.3)).and(p.y.greaterThan(-0.25)).and(p.y.lessThan(2.4)), () => {
     const h = p.y.toVar()
     const drift = time.mul(0.045)
@@ -179,11 +198,17 @@ function plume(rgb: N, d: N, vent: N, storm: N, noise: Noise, L: Light) {
       const edge = float(1).sub(smoothstep(float(-0.12), soft.add(0.34), depth)).toVar()
       const turned = side.mul(wind.x).add(beyond.mul(z)).div(radius).mul(0.5).add(0.5).add(L.dir.y.mul(0.3)).clamp(0, 1)
       // A soft, thick shell shows more pale ash than a thin one, so it is darkened to stay ash and not water cloud.
-      const albedo = mix(vec3(0.09, 0.085, 0.095), vec3(0.42, 0.41, 0.43).mul(float(1).sub(soft.mul(0.7))), edge)
+      const darkCore = lights.cosmic
+        ? mix(vec3(0.09, 0.085, 0.095), vec3(0.075, 0.062, 0.13), lights.cosmic.x)
+        : vec3(0.09, 0.085, 0.095)
+      const paleAsh = lights.cosmic
+        ? mix(vec3(0.42, 0.41, 0.43), vec3(0.32, 0.26, 0.38), lights.cosmic.x)
+        : vec3(0.42, 0.41, 0.43)
+      const albedo = mix(darkCore, paleAsh.mul(float(1).sub(soft.mul(0.7))), edge)
       return lit(L, albedo, turned.mul(edge).add(through.mul(edge).mul(edge).mul(0.7)), under)
         .add(L.behind.mul(edge.mul(0.22).add(0.08)))
-        .add(vec3(1.7, 0.28, 0.047).mul(hot.mul(billow.add(0.8)).add(uplight.mul(edge).mul(0.1)).mul(L.glow)))
-        .add(vec3(0.64, 0.36, 0.89).mul(sheet.mul(edge.add(0.28))))
+        .add(vec3(1.82, 0.32, 0.052).mul(hot.mul(billow.add(0.8)).add(uplight.mul(edge).mul(0.14)).mul(L.glow)))
+        .add(vec3(0.68, 0.38, 0.94).mul(sheet.mul(edge.add(0.28))))
     }
     If(storm.z.lessThan(1), () => {
       // The flat sky: one layer through the column's middle, shaped by the two ripples above.
@@ -218,9 +243,13 @@ function plume(rgb: N, d: N, vent: N, storm: N, noise: Noise, L: Light) {
     rgb.assign(mix(rgb, rgb.mul(trans).add(light), weight))
     lightning(rgb, p, storm, weight, noise, L)
   })
+  // Guard regime 3 crepuscular rays strictly to Fire so Obsidian stays bit-identical (#1695).
+  If(cosmicX.greaterThan(0.001), () => {
+    crepuscularRays(rgb, d, storm, noise, L, lights)
+  })
 }
 
-function strata(rgb: N, d: N, storm: N, noise: Noise, L: Light, lights: VolcanicLights) {
+function strata(rgb: N, d: N, vent: N, storm: N, noise: Noise, L: Light, lights: VolcanicLights) {
   const layer = d.y.add(d.z.mul(0.064)).add(d.x.mul(0.021)).toVar()
   const curl = noise(d.xz.mul(3).add(time.mul(0.006))).mul(0.008)
   const q = vec2(d.z.sub(d.x).mul(1.8).add(time.mul(0.013)).add(lights.look.w), layer.add(curl).mul(21)).toVar() as N
@@ -229,24 +258,59 @@ function strata(rgb: N, d: N, storm: N, noise: Noise, L: Light, lights: Volcanic
   If(storm.z.greaterThanEqual(1), () => { grain.addAssign(noise(q.mul(vec2(1.4, 3.4))).mul(0.49)) }).Else(() => { grain.mulAssign(1.4) })
   If(storm.z.greaterThan(6), () => { grain.addAssign(noise(q.mul(7)).mul(0.25)) })
   const near = lining(L, d).toVar() as N
-  const sheet = smoothstep(0.15, 0.95, grain).mul(fade(0.16, 0.64, layer)).mul(smoothstep(-0.2, 0.05, layer))
-  // Thin ash seen from below: the sky and the ground light it evenly, and the key comes through it
-  // toward the eye far more strongly than it reflects.
+  const cosmicX = lights.cosmic ? lights.cosmic.x : float(0)
+  const stormAmt = lights.cosmic ? lights.cosmic.y : float(0)
+  const duskAmt = lights.cosmic ? lights.cosmic.z : float(0)
+  const topReach = mix(float(0.64), float(0.42), cosmicX.mul(float(1).sub(stormAmt)))
+  const sheet = smoothstep(0.15, 0.95, grain).mul(float(1).sub(smoothstep(float(0.04), topReach, layer))).mul(smoothstep(-0.2, 0.05, layer))
+  // Thin ash seen from below: on Fire, subtle cool plum wisps in clear midday (no horizontal red band)
+  // shifting to warm ember rim backlighting at dusk and during active volcanic storms (#1695).
   const raking = fade(0.1, 0.5, L.dir.y).mul(smoothstep(-0.12, 0.02, L.dir.y)).mul(max(dot(d, L.dir), 0).mul(0.6).add(0.4))
-  const ash = lit(L, vec3(0.36, 0.31, 0.3), float(0.22), float(0.45))
-    .add(L.key.mul(vec3(0.62, 0.52, 0.44)).mul(near.mul(1.6).add(raking.mul(1.3))))
-  rgb.assign(mix(rgb, ash, sheet.mul(0.46).mul(L.density).min(0.9)))
-  // Project broken gaps in the ash along the light. The existing terrain-shadow
-  // march carries the same key through the ridges in front of this distant layer.
-  If(storm.z.greaterThanEqual(1).and(lights.look.z.greaterThan(0)), () => {
-    const delta = d.sub(L.dir).toVar()
-    const spread = length(delta).toVar()
-    const fan = delta.div(max(0.035, spread)).toVar()
-    const gap = noise(fan.xz.mul(4)).add(noise(fan.zy.mul(14)).mul(0.22))
-    const rays = smoothstep(-0.1, 0.81, gap).mul(near).mul(near).mul(smoothstep(0.035, 0.18, spread)).mul(smoothstep(-0.1, 0.05, L.dir.y))
-      .mul(fade(0.28, 0.94, d.y)).mul(smoothstep(-0.2, 0.03, d.y))
-    rgb.addAssign(L.key.mul(vec3(0.45, 0.39, 0.33)).mul(rays).mul(lights.look.z))
+  const ashAlbedo = mix(vec3(0.36, 0.31, 0.3), mix(vec3(0.18, 0.13, 0.25), vec3(0.08, 0.075, 0.13), stormAmt), cosmicX)
+  const duskOnly = smoothstep(0.35, 0.85, duskAmt)
+  const fireRim = mix(vec3(0.34, 0.20, 0.42), vec3(0.95, 0.42, 0.22), max(duskOnly, stormAmt))
+  const rimTint = mix(vec3(0.62, 0.52, 0.44), fireRim, cosmicX)
+  const dayMask = smoothstep(-0.28, 0.08, L.dir.y).mul(0.8).add(0.2)
+  const underbelly = fade(-0.02, 0.11, layer).mul(smoothstep(-0.10, 0.02, layer)).mul(cosmicX).mul(dayMask)
+    .mul(duskOnly.mul(0.38).add(stormAmt.mul(0.55)))
+  const magmaGlow = vec3(0.82, 0.20, 0.05).mul(underbelly).mul(L.glow)
+  const ash = lit(L, ashAlbedo, float(0.22), float(0.45))
+    .add(L.key.mul(rimTint).mul(near.mul(1.5).add(raking.mul(1.25))))
+    .add(magmaGlow)
+  // In clear midday on Fire keep ash wisps subtle (no horizontal band); thicken storm ash ceiling to hide stars.
+  const stormCeiling = smoothstep(0.08, 0.42, d.y).mul(stormAmt).mul(cosmicX).mul(0.72)
+  const sheetBaseAlpha = mix(float(0.42), mix(float(0.12), float(0.88), stormAmt), cosmicX)
+  const sheetAlpha = max(sheet.mul(sheetBaseAlpha).mul(L.density), stormCeiling).min(0.95)
+  rgb.assign(mix(rgb, ash, sheetAlpha))
+  // During active volcanic storms on Fire, raise a towering billowing anvil plume and dry lightning over the vent (#1695).
+  If(storm.x.greaterThan(0.001).or(stormAmt.greaterThan(0.22)), () => {
+    const { p, weight } = section(d, vent, cosmicX)
+    If(weight.greaterThan(0.001).and(abs(p.x).lessThan(2.6)).and(p.y.greaterThan(-0.25)).and(p.y.lessThan(2.35)), () => {
+      const drift = time.mul(0.032)
+      const qAnvil = vec2(p.x.mul(2.2).add(lights.look.w), p.y.mul(3.1).sub(drift)).toVar()
+      const billow = noise(qAnvil).mul(0.55).add(noise(qAnvil.mul(2.7)).mul(0.30)).toVar() as N
+      If(storm.z.greaterThan(6), () => { billow.addAssign(noise(qAnvil.mul(6.2)).mul(0.15)) })
+      // fastNoise2 returns [-1, 1]; remap to [0, 1] so the anvil centers cleanly over the caldera.
+      const b01 = billow.mul(0.5).add(0.5).clamp(0, 1).toVar()
+      const pxWarp = p.x.add(b01.sub(0.5).mul(0.36)).toVar()
+      const pyWarp = p.y.add(b01.sub(0.5).mul(0.24)).toVar()
+      const stem = bell(pxWarp.mul(1.35)).mul(smoothstep(-0.18, 0.12, pyWarp)).mul(fade(0.65, 1.35, pyWarp))
+      const cap = bell(pxWarp.mul(0.48)).mul(smoothstep(0.36, 0.82, pyWarp)).mul(fade(1.30, 1.95, pyWarp))
+      const cloudShape = max(stem, cap).mul(smoothstep(0.18, 0.62, b01)).toVar()
+      const anvil = cloudShape.mul(stormAmt).mul(weight).toVar()
+      // Broad low magma underglow strictly anchored inside the shadowed throat base (zero floating dot).
+      const magmaVeins = cloudShape.mul(smoothstep(0.32, 0.78, b01)).mul(bell(pxWarp.mul(1.15)))
+        .mul(smoothstep(-0.12, 0.04, pyWarp)).mul(fade(0.14, 0.42, pyWarp))
+      const sheetFlash = cloudShape.mul(bell(pxWarp.sub(pyWarp.mul(storm.y.sub(0.5))).mul(2.0))).mul(bell(pyWarp.sub(0.84).mul(1.8))).mul(storm.x).mul(L.glow)
+      const anvilBase = lit(L, mix(vec3(0.045, 0.040, 0.072), vec3(0.22, 0.16, 0.28), smoothstep(0.30, 0.85, b01)), float(0.18), float(0.85))
+      const anvilCol = anvilBase
+        .add(vec3(0.75, 0.18, 0.045).mul(magmaVeins).mul(L.glow))
+        .add(vec3(0.95, 0.58, 1.22).mul(sheetFlash))
+      rgb.assign(mix(rgb, anvilCol, anvil.mul(0.96).min(0.96)))
+      lightning(rgb, p, storm, weight, noise, L)
+    })
   })
+  crepuscularRays(rgb, d, storm, noise, L, lights)
 }
 
 export function volcanicDeck(mode: VolcanicSky, sky: N, d: N, sun: N, vent: N, spire: N, storm: N, exposure: N, noise: Noise, lights: VolcanicLights) {
@@ -265,7 +329,7 @@ export function volcanicDeck(mode: VolcanicSky, sky: N, d: N, sun: N, vent: N, s
     If(storm.z.greaterThanEqual(1), () => { halos(rgb, d, spire, storm, noise, L, lights, true) })
     halos(rgb, d, vent, storm, noise, L, lights, false)
   }
-  if (mode === 3) plume(rgb, d, vent, storm, noise, L)
-  if (mode === 4) strata(rgb, d, storm, noise, L, lights)
+  if (mode === 3) plume(rgb, d, vent, storm, noise, L, lights)
+  if (mode === 4) strata(rgb, d, vent, storm, noise, L, lights)
   sky.assign(mix(sky, rgb.div(scale), vent.w))
 }

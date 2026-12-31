@@ -176,6 +176,8 @@ function seatPool(data: TerrainData, ground: HeightSampler, river: LavaRiver, ra
     && (rest.length < 2 || distanceToPolyline(rest, false, x, z) >= radius + cell)
   let seat: { x: number; z: number } | undefined, least = Infinity
   for (const turn of SEAT_TURNS) {
+    // A wide molten ribbon folds over itself on a sharp turn out of its source.
+    if (data.settings.kind === KIND_VOLCANIC && data.settings.look === 0 && data.layout.massif === 1 && Math.abs(turn) > .5) continue
     const c = Math.cos(turn), s = Math.sin(turn), outX = dx * c - dz * s, outZ = dx * s + dz * c
     for (let back = radius + cell; back <= SEAT_REACH; back += 3) {
       const x = mouth.x - outX * back, z = mouth.z - outZ * back
@@ -197,6 +199,7 @@ function seatPool(data: TerrainData, ground: HeightSampler, river: LavaRiver, ra
 
 function connectSpring(data: TerrainData, ground: HeightSampler, river: LavaRiver, cave?: SpringCavePlacement): void {
   const { cell, heights, resolution, size } = data
+  const originalCount = river.points.length
   const radius = cave?.poolRadius ?? Math.max(river.width * 0.8, cell * 2)
   let seat: { x: number; z: number } | undefined = cave && { x: cave.poolX, z: cave.poolZ }
   if (!cave) {
@@ -220,6 +223,12 @@ function connectSpring(data: TerrainData, ground: HeightSampler, river: LavaRive
   const head = { x: source.x, z: source.z, y: source.surface }
   const inside = { x: head.x + (mouth.x - head.x) * 0.25, z: head.z + (mouth.z - head.z) * 0.25, y: head.y }
   if (seat) river.points.unshift(head, inside)
+  // Only the head of the line changed. Keep each glass lip on its step.
+  if (river.glassLips) {
+    const shift = river.points.length - originalCount
+    river.glassLips = river.glassLips.map(i => i + shift)
+      .filter(i => i > 0 && river.points[i].y - river.points[i + 1].y >= 6)
+  }
   const bounds = river.bounds
   bounds.minX = Math.min(bounds.minX, head.x)
   bounds.maxX = Math.max(bounds.maxX, head.x)

@@ -2231,7 +2231,9 @@ export class Shell implements System {
    * first world is still being built: createLobby). An entry asked for meanwhile is handed here
    * and made again once it can be; returns true when it took the entry.
    */
-  deferEntry?: (enter: () => void) => boolean
+  deferEntry?: (enter: () => void, flying?: boolean) => boolean
+  /** Available only while the first terrain is being built, after engine startup. */
+  firstFlight?: (cover: Promise<boolean>) => void
   /**
    * While an entry waits, the first world is still being built: `apply` sets the world this entry
    * is for, from the settings the page opened with, so that world is the one built (firstWorld.ts).
@@ -2325,15 +2327,20 @@ export class Shell implements System {
     if (id === 'custom') return false
     if (this.invited && !this.started && id !== current) { this.say('You were invited to another world. You can change it once you are in, if the host allows.'); return true }
     if (!canEditWorld() && id !== current && !this.canSwitchPublicPlanet(id)) { this.say('The host has locked this world.'); return true }
-    if (this.deferEntry?.(() => { this.tapWorld(galaxyId) })) {
+    const fly = id === 'volcanic' && !!this.firstFlight && this.galaxy?.live && !matchMedia('(prefers-reduced-motion: reduce)').matches
+    let ready: Promise<void> | undefined, resume: (() => void) | undefined
+    if (this.deferEntry?.(() => { if (resume) resume(); else this.tapWorld(galaxyId) }, fly)) {
       this.chooseFirst(() => {
         if (!this.changesWorld(galaxyId)) return
         this.applyGalaxyWorld(galaxyId)
         this.chosenWorld = galaxyId
       })
-      return true
+      if (!fly) return true
+      // The request is already posted. Resume this same flight when the
+      // player and camera exist instead of replaying the tap from orbit.
+      ready = new Promise(resolve => { resume = resolve })
     }
-    if (!this.started) recordStartupPlayRequest()
+    if (!this.started && !ready) recordStartupPlayRequest()
     this.stopAttract()
     // No galaxy to fly through (or no motion wanted): straight in.
     if (!this.galaxy?.live || matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -2351,7 +2358,7 @@ export class Shell implements System {
         if (!this.applyGalaxyWorld(galaxyId)) return false
       }
       if (!this.started) { this.begin(); this.onPlay?.() }
-    }, undefined, currentGround)
+    }, undefined, currentGround, this.changesWorld(galaxyId), ready)
     return true
   }
   private enterGalaxyWithoutFlight(galaxyId: string): void {
@@ -2506,6 +2513,9 @@ export class Shell implements System {
         // batch may still report progress after this entry has ended.
         if (progress.isConnected && label === 'Compiling graphics pipelines') {
           prepareHudReveal(this.element, this.overlay)
+          // Prepare the desktop rail while parked. Leave visibility and the
+          // order of the entrance to syncPanels and startHudReveal.
+          if (this.capturesCursor && !this.touch.layout && !this.drivingView && !this.cursorPending) this.inspector.ensureBuilt()
           if (this.element.hasAttribute('data-hud-ready')) this.updateReadouts()
         }
       }, this.onSettleLandingHour)
@@ -2584,10 +2594,10 @@ export class Shell implements System {
    * into the follow camera's own place behind the vehicle, which takes over from there. A
    * player who has seen it before gets a quicker drop; a tap, click or key lands at once.
    */
-  private async descent(galaxyId: string, underLight?: () => void | boolean, exactSeed?: number, freshAlpine = this.isFreshAlpineSelection(galaxyId), setsWorld = this.changesWorld(galaxyId)): Promise<void> {
+  private async descent(galaxyId: string, underLight?: () => void | boolean, exactSeed?: number, freshAlpine = this.isFreshAlpineSelection(galaxyId), setsWorld = this.changesWorld(galaxyId), ready?: Promise<void>): Promise<void> {
     if (this.dropping) return
     const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
-    const game = document.getElementById('game'), root = this.element, camera = this.cinematic, galaxy = this.galaxy!
+    const game = document.getElementById('game'), root = this.element, galaxy = this.galaxy!
     let seen = 0
     try { seen = Number(localStorage.getItem('mira.descents')) || 0; localStorage.setItem('mira.descents', String(seen + 1)) } catch { /* Storage is optional. */ }
     // The flight needs the first hold to schedule its warp. Direct entry still overlaps
@@ -2600,34 +2610,44 @@ export class Shell implements System {
     setBannerHologramPaused(true)
     setHudDissolvePaused(true)
     setNativeGameState(true, 'content')
-    // Overlap the entry fleet's files and shapes (in the spare time of the dive's frames) and off-thread
-    // terrain worker preparation (when switching planets/seeds) with the galaxy dive. The
-    // vehicles themselves are built under the cloud (waitForEntryWorld), never in the dive (#866).
-    // Runs strictly after Play / planet tap, never in the idle lobby (#151).
-    this.game.shapeEntryFleet?.()
-    this.prepareDescentTerrain(galaxyId, exactSeed, freshAlpine)
-    // The browser's shader compilers are idle for the whole dive. With gfx.entryTapPipelines on, hand
-    // them what this planet's last entry asked for (#904). Off by default: this does nothing.
-    this.game.requestTapPipelines?.(galaxyId.split('~')[0], exactSeed ?? this.galaxyWorlds.find(w => w.id === galaxyId)?.seed)
     const skipping = new AbortController()
-    let covered = false, entering = false, landed = false, revealed = false
-    let stopFollowingWorld: (() => void) | undefined
-    // Overlap non-visual room WebSocket handshake (first Play) or rejoin (revisit) with the galaxy
-    // dive so roomWaitMs finishes while flying down; strictly after Play click, zero lobby traffic (#151).
-    let preconnected = false, rejoined = false
-    const targetPlanet = galaxyId.split('~')[0]
-    if (exactSeed === undefined && !this.started) {
-      this.onPreconnect?.(galaxyId, setsWorld ? this.galaxyWorlds?.find(w => w.id === galaxyId)?.seed : undefined)
-      preconnected = true
-    } else if (exactSeed === undefined && this.leftWorld && targetPlanet === currentPlanet().id && !this.canSwitchPublicPlanet(targetPlanet)) {
-      this.sessionNet?.()?.returnToWorld(true)
-      rejoined = true
-    }
-    try {
-      let skip = false
+    let skip = false
+    const fly = () => {
       // Listen from the next frame, so the tap that started the drop does not also end it.
       requestAnimationFrame(() => { for (const type of ['pointerdown', 'keydown'] as const) addEventListener(type, () => { skip = true; galaxy.skipDescent(); this.audio.cutLoadingFade() }, { signal: skipping.signal, capture: true }) })
-      covered = await galaxy.descend(galaxyId, seen > 0)
+      return galaxy.descend(galaxyId, seen > 0)
+    }
+    let covered = false, entering = false, landed = false, revealed = false
+    let stopFollowingWorld: (() => void) | undefined
+    let preconnected = false, rejoined = false
+    let camera = this.cinematic
+    try {
+      const flight = ready && fly()
+      if (flight) {
+        this.firstFlight?.(flight)
+        await ready
+        camera = this.cinematic
+      }
+      // Overlap the entry fleet's files and shapes (in the spare time of the dive's frames) and off-thread
+      // terrain worker preparation (when switching planets/seeds) with the galaxy dive. The
+      // vehicles themselves are built under the cloud (waitForEntryWorld), never in the dive (#866).
+      // Runs strictly after Play / planet tap, never in the idle lobby (#151).
+      this.game.shapeEntryFleet?.()
+      this.prepareDescentTerrain(galaxyId, exactSeed, freshAlpine)
+      // The browser's shader compilers are idle for the whole dive. With gfx.entryTapPipelines on, hand
+      // them what this planet's last entry asked for (#904). Off by default: this does nothing.
+      this.game.requestTapPipelines?.(galaxyId.split('~')[0], exactSeed ?? this.galaxyWorlds.find(w => w.id === galaxyId)?.seed)
+      // Overlap non-visual room WebSocket handshake (first Play) or rejoin (revisit) with the galaxy
+      // dive so roomWaitMs finishes while flying down; strictly after Play click, zero lobby traffic (#151).
+      const targetPlanet = galaxyId.split('~')[0]
+      if (exactSeed === undefined && !this.started) {
+        this.onPreconnect?.(galaxyId, setsWorld ? this.galaxyWorlds?.find(w => w.id === galaxyId)?.seed : undefined)
+        preconnected = true
+      } else if (exactSeed === undefined && this.leftWorld && targetPlanet === currentPlanet().id && !this.canSwitchPublicPlanet(targetPlanet)) {
+        this.sessionNet?.()?.returnToWorld(true)
+        rejoined = true
+      }
+      covered = await (flight ?? fly())
       if (!covered) return
       this.game.coverTapPipelines?.()
       galaxy.setSurfaceWorld(galaxyId)
@@ -7347,7 +7367,16 @@ export function createLobby(game: Game, gate: EngineGate, entryName?: string | n
     countdown = setInterval(say, 500)
   }
   const stopGate = gate.onChange(show)
-  shell.deferEntry = enter => {
+  shell.deferEntry = (enter, flying) => {
+    if (flying) {
+      recordStartupPlayRequest()
+      releasePendingAudio?.()
+      releasePendingAudio = undefined
+      pending = enter
+      line.remove()
+      resetStackLayout()
+      return true
+    }
     if (!pending) {
       releasePendingAudio = audio.holdLoadingAudio()
       recordStartupPlayRequest()

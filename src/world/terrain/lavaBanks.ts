@@ -124,7 +124,11 @@ export function bankMarginNow(): number {
 // ---- Where the lava is ---------------------------------------------------------------------
 
 /** A river as it is drawn: its line (y the liquid's surface) and half its width. */
-export interface BankStrip { points: readonly { x: number; y: number; z: number }[]; half: number }
+export interface BankStrip {
+  points: readonly { x: number; y: number; z: number }[]
+  half: number
+  impacts?: readonly { x: number; y: number; z: number; dx: number; dz: number; half: number }[]
+}
 /** A pool or the lake. */
 export interface BankDisc { x: number; z: number; radius: number; surface: number }
 export interface BankSources { strips: readonly BankStrip[]; discs: readonly BankDisc[]; worldSize: number }
@@ -248,6 +252,9 @@ const FIELD_MASK = FIELD_N - 1
 /** Metres a texel, near and far, and the lava's reach each holds. */
 export const BANK_NEAR_CELL = 0.5, BANK_FAR_CELL = 4
 export const BANK_NEAR_REACH = 12, BANK_FAR_REACH = 28
+// Fire ground catches the river over a longer distance. Both layers must
+// hold the nearest source out past the end of the inverse square falloff.
+const FIRE_BOUNCE = 13
 /** The near field is used inside this distance of the camera, the far one out to the second. */
 export const BANK_NEAR_RANGE = 52, BANK_FAR_RANGE = 440
 /**
@@ -493,7 +500,7 @@ class BankWindow {
   private ox = NaN
   private oz = NaN
   private readonly hit: BankHit = { distance: 0, dirX: 0, dirZ: 0, surface: 0 }
-  private readonly far: number
+  private far = 0
   private stripDiscs: BankDisc[] = []
   private stripSlices: BankSlice[] = []
   private tileDiscBuf = new Float64Array(16 * DISC_STRIDE)
@@ -508,15 +515,16 @@ class BankWindow {
   private subWrites = false
   /** The #685 trial mode these texels were written in. */
   private local = false
-  constructor(readonly cell: number, readonly reach: number, private readonly texture: THREE.DataArrayTexture, readonly layer: number) {
+  constructor(readonly cell: number, public reach: number, private readonly texture: THREE.DataArrayTexture, readonly layer: number) {
     const length = FIELD_N * FIELD_N * 4
     this.data = (texture.image.data as Uint16Array).subarray(layer * length, (layer + 1) * length)
     this.data32 = new Uint32Array(this.data.buffer, this.data.byteOffset, this.data.byteLength >>> 2)
-    this.far = half(reach)
     this.clear()
   }
   get span(): number { return FIELD_N * this.cell }
-  clear(): void {
+  clear(reach = this.reach): void {
+    this.reach = reach
+    this.far = half(reach)
     this.turn++
     this.halfway = false
     const d = this.data
@@ -705,9 +713,11 @@ class BankWindow {
   }
   /**
    * Write again only the tiles that `changed` lava reaches, where the window stands (#542). Returns the texels written.
-   * One that stands nowhere yet, or that would be mostly new, is cleared, and the next `update` writes it whole.
+   * A new world can fill a mostly new window under cover. During an edit the same camera
+   * stays put. Even a small spring can reach over half of Fire's near window with its 28 m
+   * bank light. Keep its untouched tiles instead of forcing a full rewrite on the next frame.
    */
-  renew(sources: BankSources, changed: readonly Ground[]): number {
+  renew(sources: BankSources, changed: readonly Ground[], editing: boolean): number {
     const { cell, reach, ox, oz } = this, size = sources.worldSize, side = FIELD_N / TILE, half = this.span / 2
     const stale = new Uint8Array(side * side)
     let count = 0, whole = !Number.isFinite(ox)
@@ -722,7 +732,7 @@ class BankWindow {
       const z0 = Math.max(0, tile(z - hz - reach)), z1 = Math.min(side - 1, tile(z + hz + reach))
       for (let tz = z0; tz <= z1; tz++) for (let tx = x0; tx <= x1; tx++) if (!stale[tz * side + tx]) { stale[tz * side + tx] = 1; count++ }
     }
-    if (whole || count > stale.length / 2) { this.clear(); return 0 }
+    if (whole || (!editing && count > stale.length / 2)) { this.clear(); return 0 }
     if (!count) return 0
     const prepared = prepareSources(sources)
     let anew = false
@@ -1158,6 +1168,7 @@ export function bankGround(
   p: N, normal: N, cameraDistance: N, colour: N, roughness: N, clock: N,
   /** #685 trial: how much glossier the ground is at (height over the local level, weight); 0 when not given. */
   contactGloss?: (h: N, weight: N) => N,
+  fireGround = false,
 ): { colour: N; roughness: N; light: N; contact: N } {
   // The crust's noise and plates are read where the seam shift puts them (seamShift.ts, #784).
   const pN = shadeAt(p)
@@ -1168,7 +1179,7 @@ export function bankGround(
     const out = vec4(-1, 0, 0, 0).toVar()
     If(bankOn.greaterThan(0.5).and(cameraDistance.lessThan(BANK_FAR_RANGE)), () => {
       const s = bankSample(p.xz, cameraDistance).toVar()
-      If(s.x.lessThan(maxBankReach), () => {
+      If(s.x.lessThan(fireGround ? 2 * FIRE_BOUNCE : maxBankReach), () => {
         const h = p.y.sub(s.w).toVar()
         const away = vec2(s.x, max(h, 0).mul(0.6)).length()
         out.assign(vec4(away, s.y, s.z, h))
@@ -1266,17 +1277,19 @@ export function bankGround(
       const above = max(bankHit.w, 0)
       const fade = bankFade
       // The lava's glow on slopes that face it: inverse square with distance, gone by twice the reach.
-      const t: N = away.mul(groundLookB.y).toVar()
+      const t: N = away.mul(fireGround ? 1 / FIRE_BOUNCE : groundLookB.y).toVar()
+      // Strengthen the facing bank through ten metres. The outer reach stays at 26 m.
+      const bounce = fireGround ? groundLookB.x.mul(invHermite(away, 10, .1).mul(2.9).add(1.7)) : groundLookB.x
       If(t.lessThan(2).and(groundLookB.x.greaterThan(0.001)), () => {
         if (useF16) {
-          out.assign(bankSlopeGlowF16({ scorched, normal, bankHit: vec4(bankHit.xyz, above), tIn: t, strength: groundLookB.x, fade }))
+          out.assign(bankSlopeGlowF16({ scorched, normal, bankHit: vec4(bankHit.xyz, above), tIn: t, strength: bounce, fade }))
         } else {
           const toward = vec3(bankHit.y, float(-0.35).sub(above.mul(0.08)).max(-0.9), bankHit.z).normalize()
           const facing = max(normal.dot(toward), 0).mul(0.75).add(0.25)
           const glow = float(1).div(t.mul(t).mul(4).add(1)).toVar()
           If(t.greaterThan(1.2), () => { glow.mulAssign(invHermite(t, 1.2, 1.25)) })
           // Even black crust returns some of so strong a light, so the contact glows too.
-          out.assign(BANK_GLOW.mul(scorched.add(0.045)).mul(glow.mul(facing).mul(groundLookB.x).mul(fade).mul(0.7)))
+          out.assign(BANK_GLOW.mul(scorched.add(0.045)).mul(glow.mul(facing).mul(bounce).mul(fade).mul(0.7)))
         }
       })
       // Hairline cooling fissures in the sintered contact, pulsing slowly: only close, where a pixel can hold one.
@@ -1330,14 +1343,19 @@ export class LavaBankField {
   get active(): boolean { return this.sources.strips.length + this.sources.discs.length > 0 }
   get current(): BankSources { return this.sources }
   /** What lies round the camera is kept, but for the ground near lava that changed: a brush stroke far from any costs nothing (#542). Returns the texels written. */
-  setSources(sources: BankSources): number {
+  setSources(sources: BankSources, fireGround = false, editing = false): number {
     const was = this.sources
     this.sources = sources
     prepareSources(sources)
-    if (was.worldSize !== sources.worldSize) { this.near.clear(); this.far.clear(); return 0 }
+    const reach = fireGround ? BANK_FAR_REACH : BANK_NEAR_REACH
+    if (was.worldSize !== sources.worldSize || this.near.reach !== reach) {
+      this.near.clear(reach)
+      this.far.clear()
+      return 0
+    }
     const start = longFrames.start(), changed = changedLava(was, sources)
     if (!changed.length) return 0
-    const written = this.near.renew(sources, changed) + this.far.renew(sources, changed)
+    const written = this.near.renew(sources, changed, editing) + this.far.renew(sources, changed, editing)
     if (written > 0) longFrames.end('terrain.lavaBanks', start)
     return written
   }
