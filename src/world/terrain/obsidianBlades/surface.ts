@@ -38,11 +38,15 @@ export function bladeSurface() {
   const fracture = f.z.clamp().toVar()
   const bands = broad.mul(0.55).add(fine.mul(0.56))
     .mul(smoothstep(-0.33, 0.26, warp.add(f.z.mul(0.23)))).toVar()
-  const rim = smoothstep(0.84, 1, f.w).mul(clear).toVar()
-  const tone = mix(vec3(0.002, 0.0022, 0.0022), vec3(0.025, 0.024, 0.023), fracture)
+  const rim = smoothstep(0.93, 1, f.w).mul(clear).toVar()
+  const tone = mix(vec3(0.002, 0.0022, 0.0022), vec3(0.017, 0.016, 0.015), fracture)
     .mul(bands.mul(0.12).add(grain.mul(0.3)).add(1)).add(rim.mul(0.011))
-  const rough = fracture.mul(0.66).add(0.184).add(bands.mul(0.14)).sub(rim.mul(0.055)).clamp(0.17, 0.93)
+  const rough = fracture.mul(0.74).add(0.19).add(bands.mul(0.19)).sub(rim.mul(0.055)).clamp(0.17, 0.93)
   const bank = bankGround(p, normalWorld, distance, tone, rough, time)
+  // Occlusion between closely packed fracture planes cuts the broad
+  // reflection of the sky. Leave the fresh cutting edges fully exposed.
+  const open = mix(bands.mul(0.17).add(0.19).clamp(0.06, 0.4), float(1), rim)
+  material.aoNode = skipInNormalsPrePass(open, float(1))
   material.colorNode = skipInNormalsPrePass(bank.colour, vec3(0.5))
   material.roughnessNode = skipInNormalsPrePass(bank.roughness, float(1))
   material.emissiveNode = skipInNormalsPrePass(bank.light.mul(rim.mul(0.65).add(1.15)), vec3(0))
