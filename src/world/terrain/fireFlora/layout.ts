@@ -130,7 +130,7 @@ export const fireLaid = (now: HeightSampler, options: FireOptions = {}): FireSit
 // On untouched Fire the animals need the same forest the renderer asks for
 // under cover. Keep only a finished plan, with its exact mushroom reservations.
 // A stroke replaces the data. The live lava and bank checks stay in fireSiteSteps.
-const freshForest = new WeakMap<TerrainData, { grottos: readonly GrottoSite[]; sites: FireSite[] }>()
+const freshForest = new WeakMap<TerrainData, { grottos: readonly GrottoSite[]; sites: FireSite[]; footprints?: ReturnType<typeof fireFootprint>[] }>()
 
 // The worker has cut the cave openings. A world arch or hand edits can still
 // change the ground on the page, so leave their planting to the usual search.
@@ -142,7 +142,9 @@ function plainFire(data: TerrainData): boolean {
 export function planFireArrival(data: TerrainData) {
   if (!plainFire(data)) return
   const court = chimePlan(data)
-  if (court) return { court, sites: fireLaid(new HeightSampler(data), { grottos: [] }) }
+  if (!court) return
+  const sites = fireLaid(new HeightSampler(data), { grottos: [] })
+  return { court, sites, footprints: sites.map(fireFootprint) }
 }
 
 export type FireArrival = NonNullable<ReturnType<typeof planFireArrival>>
@@ -151,8 +153,14 @@ export type FireArrival = NonNullable<ReturnType<typeof planFireArrival>>
 export function adoptFireArrival(data: TerrainData, plan: FireArrival): boolean {
   if (!plainFire(data)) return false
   adoptChimePlan(data, plan.court)
-  freshForest.set(data, { grottos: [], sites: plan.sites })
+  freshForest.set(data, { grottos: [], sites: plan.sites, footprints: plan.footprints })
   return true
+}
+
+/** A new forest after an edit or a change of reservations needs its own footprints. */
+export function fireFootprints(data: TerrainData, sites: FireSite[]) {
+  const plan = freshForest.get(data)
+  return plan?.sites === sites && plan.footprints ? plan.footprints : sites.map(fireFootprint)
 }
 
 /** `fireLaid`, a grove at a time (#866). */

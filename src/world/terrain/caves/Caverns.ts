@@ -1559,7 +1559,7 @@ export class Caverns implements System {
     const data = this.sampler.data
     const volume = yield* this.farVolumeSteps(c)
     yield
-    const entry = this.addFarEntry(c, volume)
+    const entry = yield* this.addFarSteps(c, volume)
     yield
     // Finish both distances under cover only when the player starts near this hall (#1424).
     if (eagerNear && c.yetiSanctuary && this.lazyNear) {
@@ -1591,8 +1591,12 @@ export class Caverns implements System {
   private isComing(c: CavernPlacement): boolean { return this.fromWorker?.expects(this.sampler.data, c) === true }
 
   private addFarEntry(c: CavernPlacement, farVol: CavernVolume): CavernEntry {
+    return drain(this.addFarSteps(c, farVol))
+  }
+
+  private *addFarSteps(c: CavernPlacement, farVol: CavernVolume): Generator<void, CavernEntry> {
     this.stats.ms += farVol.ms
-    const far = drain(this.buildLevelMeshes(farVol, c, 2, c.centreX, c.centreZ, true, isSubmergedCavern(c)))
+    const far = yield* this.buildLevelMeshes(farVol, c, 2, c.centreX, c.centreZ, true, isSubmergedCavern(c))
     this.interiorFits.get(middleOf(c))?.(far.rock)
     const farTris = (farVol.ground.indices.length + farVol.rock.indices.length) / 3
     this.stats.far += farTris

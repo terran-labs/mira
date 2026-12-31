@@ -19,7 +19,8 @@ import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { changedGround } from '../../src/world/terrain/groundTiles'
 import { HeightSampler } from '../../src/world/terrain/sampler'
-import { adoptFireArrival, fireLaid } from '../../src/world/terrain/fireFlora/layout'
+import { adoptFireArrival, fireFootprints, fireLaid } from '../../src/world/terrain/fireFlora/layout'
+import { fireFootprint } from '../../src/world/terrain/fireFlora/plantFootprints'
 import { chimePlan } from '../../src/world/chime/sites'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { type TerrainResult, type TerrainWorkerLike, requestTerrain } from '../../src/world/terrain/terrainWorkerClient'
@@ -100,6 +101,9 @@ describe('caves from the terrain worker', () => {
     adoptFireArrival(data, fireArrival)
     const sites = fireLaid(new HeightSampler(data), { grottos: [] })
     expect(sites).toBe(fireArrival.sites)
+    expect(fireFootprints(data, sites)).toBe(fireArrival.footprints)
+    expect(fireArrival.footprints).toEqual(sites.map(fireFootprint))
+    expect(fireFootprints(data, sites.slice(1))).toEqual(sites.slice(1).map(fireFootprint))
     expect(sites.length).toBeGreaterThan(0)
     expect(sites).toEqual(fireLaid(new HeightSampler(direct), { grottos: [] }))
     expect(chimePlan(data)).toEqual(chimePlan(direct))

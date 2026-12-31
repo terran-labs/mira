@@ -165,7 +165,7 @@ import { GlacialFlora } from './glacialFlora/GlacialFlora'
 import { glacialFootprint } from './glacialFlora/plantFootprints'
 import { fireFootprint } from './fireFlora/plantFootprints'
 import { GoatTrails } from './goatTrails/GoatTrails'
-import { adoptFireArrival, FIRE_BANK_MARGIN, fireBaseGround, fireLaidSteps, fireSiteSteps } from './fireFlora/layout'
+import { adoptFireArrival, FIRE_BANK_MARGIN, fireBaseGround, fireFootprints, fireLaidSteps, fireSiteSteps } from './fireFlora/layout'
 import { MarsPebbles } from './MarsPebbles'
 import { timberImpact } from './timber'
 import { Trees, forEachTreeSolidNear, type TreeSolid } from './trees'
@@ -472,7 +472,8 @@ export class ProceduralTerrain implements Terrain {
       }
     }
     if (look !== 0) return { plants: (yield* this.glacialFlora.planSteps()).map(glacialFootprint) }
-    const grottos = this.grottos.laid(), asMade = { plants: (yield* fireLaidSteps(now, { grottos })).map(fireFootprint) }
+    const grottos = this.grottos.laid(), sites = yield* fireLaidSteps(now, { grottos })
+    const asMade = { plants: fireFootprints(this.data, sites) }
     if (!this.data.made) return { ...asMade, asMade }
     const { liquid, banks } = fireBaseGround(now)
     return { plants: (yield* fireSiteSteps(now, liquid, banks, FIRE_BANK_MARGIN, { grottos })).map(fireFootprint), asMade }
@@ -623,6 +624,7 @@ export class ProceduralTerrain implements Terrain {
       for (const { anchor } of (yield* originalLakeFloor(this.sampler)).lodges) add(anchor.lodgeCenter.x, anchor.lodgeCenter.z, anchor.lodgeRadius + .6)
     }
     if (world.bladeClusters?.length || world.fireShelves?.length || world.lava?.rivers?.some(r => r.glassLips?.length)) {
+      yield
       originalSolids ??= new SceneryOccupancy(world.size)
       for (const rock of obsidianObstacles(world.bladeClusters ?? [], world.fireShelves ?? [], world.lava?.rivers)) {
         originalSolids.register({ ...rock, clearance: 0, category: 'rock' })
@@ -1034,7 +1036,9 @@ export class ProceduralTerrain implements Terrain {
     this.lightLake()
     yield
     this.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
+    yield
     this.syncFireHistory()
+    yield
     this.syncFireFissures()
     yield
     this.meshes = yield* this.meshSteps(true)
@@ -1343,7 +1347,8 @@ export class ProceduralTerrain implements Terrain {
     this.sunken = game.add(new SunkenStructures(game.scene, game.world, this.sampler, game.camera, true), 'Sunken structures')
     this.caveRock = createCaveRock(this.look)
     yield
-    this.arches = game.add(new NaturalArches(game.scene, game.world, this.sampler, game.camera, this.look), 'Natural arches')
+    this.arches = game.add(new NaturalArches(game.scene, game.world, this.sampler, game.camera, this.look, true), 'Natural arches')
+    yield* this.arches.rebuildSteps()
     this.caverns = new Caverns(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock, Boolean(game.camera), true, () => this.clip?.look.material ?? null, true)
     // Under the cover of an entry (the shell holds `staged` from before the world changes until
     // the entry warm-up returns) the distant caverns wait for that warm-up, which builds them in
@@ -1448,6 +1453,9 @@ export class ProceduralTerrain implements Terrain {
     this.glacialFlora = game.add(new GlacialFlora(game.scene, this.sampler, game.camera, game.world,
       () => this.grottos.laid()), 'Glacial flora')
     this.glacialFlora.setRenderer(() => game.renderer)
+    // The WebGL fallback builds the whole choir synchronously. Wait for
+    // the cloud on that path. WebGPU can plan the cast during the dive.
+    if (game.backend !== 'webgpu' && boot?.cover) yield boot.cover
     // After the trees and the rocks: the animals plan their routes round both.
     yield* this.faunaSteps()
     yield
