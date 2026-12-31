@@ -1,6 +1,6 @@
 import { fireRegionAt } from '../fireRegions'
 import { spread, type Direction } from './direction'
-import { placeShelves } from './ramps'
+import { placeShelves, rootClear } from './ramps'
 import { fissurePick, fractures } from '../fireCrust'
 import type { TerrainData, TerrainPass } from '../generate'
 import { rng, subSeed } from '../noise'
@@ -146,6 +146,9 @@ export const bladePass: TerrainPass = {
       if (clusters.some(p => wrapDelta(x, p.x, size) ** 2 + wrapDelta(z, p.z, size) ** 2 < (p.radius + radius + (giant ? 70 : 128 - 85 * ridge) * scale) ** 2)) continue
       if (crossesTrough(x, z, radius)) continue
       if (!clear(data, x, z, radius)) continue
+      // The clipped pedestal's farthest corner is (1, 1/.78 - 1)
+      // in units of its radius. Keep the cluster together on the next free site.
+      if (!rootClear(data, x, z, radius * 1.04)) continue
       const r = .67 * radius
       if (Math.min(sample.heightAt(x + r, z), sample.heightAt(x - r, z),
         sample.heightAt(x, z + r), sample.heightAt(x, z - r)) < Math.max(3, y - 11)) continue

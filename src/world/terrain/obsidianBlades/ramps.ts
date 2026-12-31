@@ -2,9 +2,27 @@ import { fireRegionAt } from '../fireRegions'
 import type { TerrainData } from '../generate'
 import { fractures } from '../fireCrust'
 import { structureHold } from '../heldGround'
-import { smoothstep, subSeed } from '../noise'
+import { length2D, smoothstep, subSeed } from '../noise'
+import { wrapDelta } from '../landforms'
+import { withinPolyline } from '../raster'
+import { PAD_SURFACE_RADIUS, ROAD_FLAT_HALF } from '../roadConstants'
 import type { HeightSampler } from '../sampler'
 import type { BladeCluster, Shelf } from './layout'
+
+/** roadDist stops at the shoulder, so a large root can reach a road even
+ * when its centre reports open ground. Check the actual route and the full
+ * site discs before either kind of glass writes a single height. */
+export function rootClear(data: TerrainData, x: number, z: number, radius: number) {
+  const reach = radius + 3
+  const touches = (p: { x: number; z: number }, r: number) => {
+    const u = wrapDelta(x, p.x, data.size), v = wrapDelta(z, p.z, data.size)
+    return u * u + v * v < (reach + r) * (reach + r)
+  }
+  return !data.layout.spawns.some(p => touches(p, PAD_SURFACE_RADIUS))
+    && !data.architectures?.some(p => touches(p, p.radius * p.scale))
+    && !data.spaceBases?.some(p => touches(p, p.footprintRadius) || (p.featured && touches(p.featured, 36)))
+    && !data.roads.some(r => withinPolyline(r.points, r.closed, x, z, reach + ROAD_FLAT_HALF))
+}
 
 /** Cap the long, straight runs of exposed glass. Both shoulders must
  * survive the roads, settlements, cave portals and river carving. */
@@ -48,7 +66,7 @@ export function placeShelves(data: TerrainData, sample: HeightSampler, clusters:
         if (d >= 39 || side >= flank) continue
         const k = j * n + i
         const apron = d > 24 || side > width / 2 + 2
-        if (held?.[k] || roadDist[k] < 9 || taken[k] === 2) {
+        if (held?.[k] || roadDist[k] < ROAD_FLAT_HALF || taken[k] === 2) {
           if (apron) continue
           return false
         }
@@ -68,6 +86,13 @@ export function placeShelves(data: TerrainData, sample: HeightSampler, clusters:
         cells.push(k)
         levels.push(heights[k] + (y - heights[k]) * weight * (river ? smoothstep(-4, 0, d) : 1))
       }
+    }
+    // The outer plates spread up to 7 m sideways and 4 m past the lip.
+    // Centre each bounding disc between that edge and the 12 m toe.
+    const root = length2D(width / 2 + 7, 8)
+    for (const sign of [-1, 1]) {
+      const offset = sign * (gap + 4)
+      if (!rootClear(data, x + dx * offset, z + dz * offset, root)) return false
     }
     for (let i = 0; i < cells.length; i++) {
       const k = cells[i]

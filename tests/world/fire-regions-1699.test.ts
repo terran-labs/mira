@@ -3,6 +3,9 @@ import { expect, it } from 'vitest'
 import { applyPlanet } from '../../src/world/planets'
 import { fireRegionAt } from '../../src/world/terrain/fireRegions'
 import { packClipmap } from '../../src/world/terrain/clipmapField'
+import { rootClear } from '../../src/world/terrain/obsidianBlades/ramps'
+import type { TerrainData } from '../../src/world/terrain/generate'
+import { PAD_SURFACE_RADIUS, ROAD_FLAT_HALF } from '../../src/world/terrain/roadConstants'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { sharedTerrain } from './sharedTerrain'
 
@@ -25,6 +28,21 @@ it('keeps Fire land and placement decisions reproducible across browsers', () =>
     const decisions = source(file).split('\n').filter(line => feature.test(line))
     expect(decisions.length, file).toBeGreaterThan(0)
     expect(decisions.join('\n'), file).not.toMatch(unstable)
+  }
+})
+
+it('keeps a glass root clear even when its centre is beyond the graded shoulder', () => {
+  const terrain = {
+    size: 2048, layout: { spawns: [{ x: 300, z: 0 }] },
+    roads: [{ closed: false, points: [{ x: 0, z: -100 }, { x: 0, z: 100 }] }],
+    architectures: [{ kind: 'spine-ramp', x: 600, z: 0, radius: 22, scale: 2 }],
+    spaceBases: [{ x: 900, z: 0, footprintRadius: 60 }],
+  } as TerrainData
+  for (const radius of [20, 48]) {
+    for (const [x, width] of [[0, ROAD_FLAT_HALF], [300, PAD_SURFACE_RADIUS], [600, 44], [900, 60]]) {
+      expect(rootClear(terrain, x + width + radius + 2, 0, radius)).toBe(false)
+      expect(rootClear(terrain, x + width + radius + 4, 0, radius)).toBe(true)
+    }
   }
 })
 
