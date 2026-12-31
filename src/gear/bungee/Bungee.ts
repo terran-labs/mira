@@ -1601,7 +1601,9 @@ export class Bungee implements System {
 
     if (!ownerZorbed && owner.kind === 'rey' && owner.rig) owner.rig.getGrappleMuzzleWorld(a, b)
     const span = a.distanceTo(b)
-    const sag = c.hook ? 0 : cordSag(span, c.rest)
+    // Rey's rope length runs to the centre of the capsule. When the
+    // line is loaded his raised wrist takes up the last arm's length.
+    const sag = c.hook || owner.traversal?.attached && owner.traversal.swing.taut ? 0 : cordSag(span, c.rest)
     c.twang = Math.max(0, c.twang - dt * 2.5)
     const glow = c.hook ? 0.2 : cordGlow(c.pull, c.mass, t)
     const time = this.game.time

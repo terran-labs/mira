@@ -55,11 +55,23 @@ export class Cliff {
     const reach = rope ? 1.5 : 1.09
     let hit = this.cast(body, p, dir, reach)
     if (attached && Math.abs(across) > .1) {
-      // Look ahead for an inside corner or reach back around a convex edge.
+      // Look ahead for an inside corner. At a convex edge reach from
+      // beyond the shoulder so the ray can meet the adjoining face.
       const sign = Math.sign(across)
       const inside = this.cast(body, p, this.motion.copy(this.right).multiplyScalar(sign), .58)
       if (inside && Math.abs(inside.normal.y) < .68) dir.copy(this.motion)
-      else if (!hit) dir.addScaledVector(this.right, -sign * .85).normalize()
+      else if (!hit) {
+        q.copy(p).addScaledVector(this.right, sign * .42)
+        dir.addScaledVector(this.right, -sign * .42).normalize()
+        hit = this.cast(body, q, dir, 1.55)
+        if (!hit || hit.timeOfImpact < .1 || Math.abs(hit.normal.y) > .7) return false
+        this.face.copy(q).addScaledVector(dir, hit.timeOfImpact)
+        this.normal.lerp(hit.normal, .36).normalize()
+        this.gap = q.copy(p).sub(this.face).dot(this.normal)
+        this.right.crossVectors(up, this.normal).normalize()
+        this.rise.crossVectors(this.normal, this.right)
+        return true
+      }
       hit = this.cast(body, p, dir, reach)
     }
     if (!hit || hit.timeOfImpact < .08 || hit.normal.y < -.15 || hit.normal.y > .706 ||

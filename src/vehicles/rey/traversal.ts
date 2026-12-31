@@ -55,6 +55,7 @@ export class Traversal {
   private leave() {
     this.cliff.mode = undefined
     this.cooldown = .34
+    this.swing.arrival = 0
     this.unhook?.()
     this.detach()
   }
@@ -132,13 +133,17 @@ export class Traversal {
         cliff.mode = undefined
         if (swing.zip && distance < 1.55 && this.reel > 0) {
           this.exit.copy(forward)
-          swing.arrival = .19
           delta.copy(forward).multiplyScalar(6).sub(v)
           delta.y = 7 - v.y
           this.leave()
+          swing.arrival = .19
         } else {
           if (Math.hypot(v.x, v.z) > 3) forward.set(v.x, 0, v.z).normalize()
           swing.step(p, v, dt, g, forward, across, Math.max(0, input.y), this.reel, clearance, this.min, this.max, delta)
+          if (pressed && clearance <= .24) {
+            delta.y = Math.max(delta.y, reyJumpSpeed.value - v.y)
+            this.jumped = true
+          }
         }
       } else {
         cliff.mode = undefined

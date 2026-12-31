@@ -742,7 +742,10 @@ export class Rey extends Vehicle {
       !this.ledge.active && this.ledge.parkour.state !== 'vault' &&
       this.rig.object.parent === this.object && this.tmpUp.y > .78 && this.towTimer <= 0 &&
       !(isLiquid && liquidY > footY - .12)
-    if (move.step(this, p, v, dt, g, fx, fz, clearance, jumpPressed, eligible)) {
+    // A steep face may lie directly below the capsule on an incline.
+    // Only walkable ground under the feet ends a descent.
+    const floorGap = ny > .706 ? clearance : Infinity
+    if (move.step(this, p, v, dt, g, fx, fz, floorGap, jumpPressed, eligible)) {
       this.ledge.reset()
       if (move.jumped) {
         this.jumps++

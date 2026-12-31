@@ -1,6 +1,8 @@
 import { Quaternion, Vector3 } from 'three/webgpu'
 import { beforeAll, expect, it, onTestFinished, vi } from 'vitest'
 import { FIXED_DT as dt, GROUP_ALL, GROUP_TERRAIN, groups, initPhysics, RAPIER } from '../../src/core/physics'
+import { cordPull } from '../../src/gear/bungee/rope'
+import { bungeeDamping, bungeeMaxPull, bungeeStiffness } from '../../src/gear/bungee/params'
 import { Rey } from '../../src/vehicles/rey/Rey'
 import { Swing } from '../../src/vehicles/rey/swing'
 import { harness } from './harness'
@@ -117,6 +119,20 @@ it('runs up a tall wall, clears the lip and returns to ground movement', () => {
   expect(translate).not.toHaveBeenCalled()
 })
 
+it('rounds a convex corner without sticking to empty space', () => {
+  const { input, tick, cliff, rey } = scene()
+  rey.teleport(new Vector3(9.45, 5, .52))
+  input.y = 1
+  tick(3)
+  input.y = 0
+  input.x = 1
+  const p = tick(36)
+  expect(cliff.mode).toBe('crawl')
+  expect(cliff.normal.x).toBeGreaterThan(.8)
+  expect(p.x).toBeGreaterThan(10)
+  expect(p.z).toBeLessThan(0)
+})
+
 it('releases at the base and lets Rey back away on foot', () => {
   const { input, tick, cliff } = scene(1.25)
   input.y = 1
@@ -131,7 +147,11 @@ it('keeps a diving pendulum inside its sphere and carries speed through the bott
   const swing = new Swing()
   const p = new Vector3(0, 19, 10), v = new Vector3(0, -12, -1), dv = new Vector3()
   swing.attach(p, new Vector3(0, 22, 0))
-  let bottom = 0
+  // Same mass, entry velocity, gravity and anchor with the original
+  // damped tow. Compare horizontal speed at each rider's closest pass.
+  const towed = p.clone(), velocity = v.clone(), inward = new Vector3()
+  const tuning = { omega: bungeeStiffness.value, zeta: bungeeDamping.value, maxAccel: bungeeMaxPull.value * 9.81 }
+  let bottom = 0, towBottom = 0, nearest = Infinity
   for (let i = 0; i < 100; i++) {
     swing.step(p, v, dt, 9.81, forward, 0, 0, 0, Infinity, 1, 100, dv)
     v.add(dv)
@@ -140,9 +160,18 @@ it('keeps a diving pendulum inside its sphere and carries speed through the bott
     p.addScaledVector(v, dt)
     expect(p.distanceTo(swing.anchor)).toBeLessThanOrEqual(swing.length + 1e-5)
     if (Math.abs(p.z) < .5) bottom = Math.max(bottom, Math.abs(v.z))
+    const span = inward.subVectors(swing.anchor, towed).length()
+    inward.normalize()
+    const force = cordPull(span, swing.length, -velocity.dot(inward), 1, tuning)
+    velocity.addScaledVector(inward, force * dt)
+    velocity.y -= 9.81 * dt
+    towed.addScaledVector(velocity, dt)
+    if (Math.abs(towed.z) < nearest) {
+      nearest = Math.abs(towed.z)
+      towBottom = Math.abs(velocity.z)
+    }
   }
-  // A straight pull along the initial line from rest has no vertical
-  // dive component to carry across the low point.
+  expect(bottom).toBeGreaterThan(towBottom)
   expect(bottom).toBeGreaterThan(12)
 })
 
@@ -159,6 +188,17 @@ it('lifts a low swing and boosts only loaded rising releases', () => {
   expect(dv.z).toBeLessThan(0)
   swing.taut = false
   expect(swing.release(v, dv).length()).toBe(0)
+})
+
+it('steers along the arc and takes in line under forward input', () => {
+  const swing = new Swing(), dv = new Vector3()
+  const p = new Vector3(0, 6, 0), v = new Vector3(0, 0, -12)
+  swing.attach(p, new Vector3(0, 20, 0))
+  const length = swing.length
+  swing.step(p, v, dt, 9.81, forward, 1, 1, 0, 5, 1, 100, dv)
+  expect(dv.x).toBeGreaterThan(0)
+  expect(swing.length).toBeLessThan(length)
+  expect(v.add(dv).y).toBeGreaterThan(0)
 })
 
 it('converts a zip arrival into a higher free arc on a fresh jump', () => {
