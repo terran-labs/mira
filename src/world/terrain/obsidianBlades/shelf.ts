@@ -9,58 +9,147 @@ export interface Shelf {
   length: number; width: number; rise: number; thick: number; seed: number
 }
 
-/** Drive toward the lip at (x,z), along +Z turned towards +X. The first
- * few centimetres of ramp start in the soil as on launchRampProfile.
- * Fade the cross slope out before the crest so both wheels leave together. */
+/** Drive toward the lip at (x,z), along +Z turned towards +X. The ground
+ * makes the climb. These plates cap only the last metres by the crack. */
 export function shelfProfile(s: Shelf, heightAt: Ground) {
   const sin = Math.fround(Math.sin(s.heading)), cos = Math.fround(Math.cos(s.heading))
-  // Keep the wheel path in one span across. A tyre or skid plate running
-  // along a longitudinal joint can catch a triangle even on a welded deck.
-  const rows = Math.max(16, Math.ceil(s.length / 1.5)), columns = 3
-  const stride = columns + 1
+  // Sample the last piece of the rising ground. Across the lane use one
+  // span so a skid plate cannot follow the seam of two triangle strips.
+  const rows = Math.max(8, Math.ceil(s.length)), columns = 1, stride = 2
   const points: Vector3[] = [], indices: number[] = []
   const at = (u: number, d: number) => new Vector3(s.x + u * cos + d * sin, 0, s.z - u * sin + d * cos)
   const r = rng(s.seed)
-  const notch = [0.2 + r() * 0.58, 0.2 + r() * 0.58]
+  const half = s.width / 2, lane = Math.max(4.2, half * (0.48 + r() * 0.18))
   const top = s.ground + s.rise
-  for (let j = 0; j <= columns; j++) {
-    const side = j < 2 ? -1 : 1
-    const u = side * (s.width / 2 - (j === 1 || j === 2 ? Math.min(1.6, s.width / 8) : 0))
-    const toe = at(u, -s.length), behind = at(u, -s.length - 2)
-    const start = heightAt(toe.x, toe.z) - 0.025
-    const tangent = (start + 0.025 - heightAt(behind.x, behind.z)) / 2
-    const clip = j === 0 ? notch[0] : j === columns ? notch[1] : 0
-    for (let i = 0; i <= rows; i++) {
-      const t = i / rows
-      const d = (t - 1) * s.length
-      const p = at(u, d - clip * Math.max(0, 1 + d / 2))
-      p.y = start + (top - start) * t * t + tangent * s.length * t * (1 - t) ** 2
-      points[i * stride + j] = p
-    }
+  const sample = (u: number, d: number) => {
+    const p = at(u, d)
+    return heightAt(p.x, p.z)
   }
-  for (let i = 0; i < rows; i++) for (let j = 0; j < columns; j++) {
-    const k = i * stride + j
-    indices.push(k, k + stride, k + 1, k + 1, k + stride, k + stride + 1)
+  const path = (u: number, count: number, clip: number) => {
+    const start = sample(u, -s.length)
+    const tangent = (start - sample(u, -s.length - 3)) / 3
+    const line: number[] = []
+    for (let i = 0; i <= count; i++) {
+      const t = i / count
+      const d = (t - 1) * s.length - clip * t ** 2
+      const p = at(u, d)
+      // Continue from the measured tangent to the nominal lip even if
+      // the last cell of the heightfield already slopes into the crack.
+      const a = 1 + d / s.length
+      const curve = start + tangent * s.length * a * (1 - a) + (top - start) * a * a
+      const skin = Math.min(1, a * 3.5)
+      const ground = heightAt(p.x, p.z)
+      const target = Math.max(curve, Math.min(ground, top))
+      p.y = target + (0.13 * skin - 0.08 * (1 - skin)) * (1 - a)
+      const k = clip ? points.length : i * stride + (u < 0 ? 0 : 1)
+      points[k] = p
+      line.push(k)
+    }
+    return line
+  }
+  const left = path(-lane, rows, 0), right = path(lane, rows, 0)
+  for (let i = 0; i < rows; i++) {
+    indices.push(left[i], left[i + 1], right[i], right[i], left[i + 1], right[i + 1])
   }
   const deck = indices.length
-  // The same perimeter indices are shared by the deck and the walls in
-  // Rapier. Only the render mesh splits normals at the edge.
-  const ring: number[] = []
-  for (let i = 0; i < rows; i++) ring.push(i * stride)
-  for (let j = 0; j < columns; j++) ring.push(rows * stride + j)
-  for (let i = rows; i > 0; i--) ring.push(i * stride + columns)
-  for (let j = columns; j > 0; j--) ring.push(j)
-  const bottom = points.length
-  for (const k of ring) {
-    const p = points[k]
-    const floor = Math.min(p.y - s.thick, heightAt(p.x, p.z) - 1)
-    points.push(new Vector3(p.x, floor, p.z))
+  // Four long planes at the shoulder. Carry the smooth curve through
+  // the lane. The same four joints under the wheels shorten a long jump.
+  const cut = r() < 0.5 ? -1 : 1
+  const shoulder = (inner: number[], side: number) => {
+    const clip = side === cut ? 2.1 + r() * 1.27 : 0.3 + r() * 0.62
+    const outer = path(side * half, 4, clip)
+    const tri = (a: number, b: number, c: number) => {
+      if (side === -1) indices.push(a, b, c)
+      else indices.push(a, c, b)
+    }
+    for (let i = 0, j = 0; i < 4; i++) {
+      const end = Math.round((i + 1) * rows / 4)
+      const mid = Math.round((i + 0.5) * rows / 4)
+      while (j < mid) tri(outer[i], inner[j + 1], inner[j++])
+      tri(outer[i], outer[i + 1], inner[j])
+      while (j < end) tri(outer[i + 1], inner[j + 1], inner[j++])
+    }
+    return outer
   }
-  for (let k = 0; k < ring.length; k++) {
-    const next = (k + 1) % ring.length
-    indices.push(ring[k], bottom + k, ring[next], ring[next], bottom + k, bottom + next)
+  const a = shoulder(left, -1), b = shoulder(right, 1)
+  const ring = [...a, left[rows], right[rows], ...b.reverse(), right[0], left[0]]
+  const walls = indices.length
+  // Each pair of rings shares vertices in Rapier. The projected end of
+  // the upper plate is square to the launch tangent. Ledges underneath
+  // fill it back out, leaving no recess deep enough for a wheel.
+  const bridge = (upper: number[], lower: number[]) => {
+    for (let k = 0; k < upper.length; k++) {
+      const next = (k + 1) % upper.length
+      indices.push(upper[k], lower[k], upper[next], upper[next], lower[k], lower[next])
+    }
   }
-  return { points, indices, rows, columns, stride, deck, bottom, ring }
+  const count = s.rise < 4 || r() < 0.25 ? 2 : 3
+  const bevel = Math.max(0, (top - points[left[rows - 1]].y) * rows / s.length)
+  const first = Math.min(s.thick, 0.54 + 0.45 * r(), 0.38 / Math.max(0.1, bevel))
+  let previous = ring
+  let depth = 0
+  let end = 0
+  const flank = [0, 0]
+  for (let i = 0; i < count; i++) {
+    const last = i + 1 === count
+    const thick = i === 0 ? first : 0.68 + r() * 1.34
+    const dip = i === 0 ? 0 : (r() - 0.5) * 0.46
+    const yaw = i === 0 ? 0 : (r() < 0.5 ? -1 : 1) * (0.034 + r() * 0.029)
+    const course = (ledge: boolean) => {
+      const next = ring.map(k => {
+        const p = points[k]
+        const x = (p.x - s.x) * cos - (p.z - s.z) * sin
+        const d = (p.x - s.x) * sin + (p.z - s.z) * cos
+        const t = 1 + d / s.length
+        const reach = flank[x < 0 ? 0 : 1]
+        // Where a corner broke away, the plate below still sticks out.
+        // Keep the translation down the middle small on narrow crossings.
+        const broken = x * cut > lane + 0.1 ? 1 : 0
+        const shift = t * (end + yaw * x / half + broken * i * 0.92)
+        const u = x + Math.sign(x) * reach + yaw * d
+        const q = at(u, d + shift - (1 - t) * (depth * 0.14 + i * 0.28))
+        q.y = p.y - depth - (ledge ? 0 : dip * x / half)
+        if (last && !ledge) q.y = Math.min(q.y, s.ground - 0.4, heightAt(q.x, q.z) - 0.5)
+        return points.push(q) - 1
+      })
+      bridge(previous, next)
+      previous = next
+    }
+    if (i > 0) {
+      flank[0] += 0.76 + r() * 0.96
+      flank[1] += 0.76 + r() * 0.96
+      end += 0.3 + r() * 0.16
+      course(true)
+    }
+    depth += thick
+    end -= i === 0 ? bevel * first : 0.15 + r() * 0.14
+    course(false)
+  }
+
+  // A fallen chip rests against each outside corner, partly swallowed
+  // by the bank. Neither projects into the centre of the crossing.
+  const rubble = indices.length
+  for (const side of [-1, 1]) {
+    const u = side * (half + flank[side < 0 ? 0 : 1] - 0.65)
+    const d = -r() * 1.4
+    const h = 0.35 + r() * 0.86
+    const span = 0.7 + r() * 0.76, length = 0.31 + r() * 0.46
+    const tilt = r() * 0.77 - 0.31
+    const y = Math.min(top - 1.2, sample(u, d) + h * (r() + 0.4))
+    const cap: number[] = [], base: number[] = []
+    for (const [dx, dz] of [[-1.5, -2.5], [-1.32, 0.9], [0.35, 1.6], [1.4, 0.45], [1.1, -1.7]]) {
+      const x = span * dx, z = length * (dz + tilt * dx)
+      const p = at(u + x, d + z)
+      p.y = y + tilt * x - 0.21 * z
+      cap.push(points.push(p) - 1)
+      const q = at(u + x * 1.16, d + z * 1.16)
+      q.y = Math.min(p.y, heightAt(q.x, q.z)) - 0.52
+      base.push(points.push(q) - 1)
+    }
+    for (let j = 2; j < cap.length; j++) indices.push(cap[0], cap[j - 1], cap[j])
+    bridge(cap, base)
+  }
+  return { points, indices, rows, columns, stride, deck, walls, rubble, ring }
 }
 
 export function shelfColliderDesc(s: Shelf, heightAt: Ground) {
@@ -78,36 +167,49 @@ export function buildObsidianShelves(shelves: readonly Shelf[], heightAt: Ground
   const position: number[] = [], normal: number[] = [], fracture: number[] = [], index: number[] = []
   const across = new Vector3(), along = new Vector3(), n = new Vector3()
   for (const s of shelves) {
-    const { points, indices, rows, columns, stride, deck, bottom, ring } = shelfProfile(s, heightAt)
+    const { points, indices, rows, stride, deck, walls, rubble, ring } = shelfProfile(s, heightAt)
     const phase = rng(s.seed)() * 51
     const base = position.length / 3
-    for (let i = 0; i <= rows; i++) for (let j = 0; j <= columns; j++) {
+    const sin = Math.sin(s.heading), cos = Math.cos(s.heading)
+    const flow = (p: Vector3, rough: number, rim: number) => {
+      const dx = p.x - s.x, dz = p.z - s.z
+      fracture.push(phase + dx * cos - dz * sin, dx * sin + dz * cos, rough, rim)
+    }
+    for (let i = 0; i <= rows; i++) for (let j = 0; j < stride; j++) {
       const k = i * stride + j
-      across.subVectors(points[j < columns ? k + 1 : k], points[j > 0 ? k - 1 : k])
+      across.subVectors(points[i * stride + 1], points[i * stride])
       along.subVectors(points[i < rows ? k + stride : k], points[i > 0 ? k - stride : k])
       n.crossVectors(along, across).normalize()
       points[k].toArray(position, position.length)
       normal.push(n.x, n.y, n.z)
-      const cross = points[k].distanceTo(points[i * stride])
-      fracture.push(phase + cross, s.length * i / rows, 0.12, i === rows ? 1 : 0)
+      flow(points[k], 0.1, i === rows ? 1 : 0)
     }
     for (let i = 0; i < deck; i++) index.push(base + indices[i])
-    let distance = 0
-    for (let k = 0; k < ring.length; k++) {
-      const next = (k + 1) % ring.length
-      const a = points[ring[k]], b = points[ring[next]]
-      const v = position.length / 3
-      n.set(a.z - b.z, 0, b.x - a.x).normalize()
-      const step = a.distanceTo(b)
-      for (const j of [k, next]) {
-        const p = points[ring[j]], q = points[bottom + j]
-        position.push(p.x, p.y, p.z, q.x, q.y, q.z)
-        normal.push(n.x, n.y, n.z, n.x, n.y, n.z)
-        const d = distance + (j === k ? 0 : step)
-        fracture.push(phase, d, 0.39, 1, phase + p.y - q.y, d, 0.48, 1 - 2.2 * (p.y - q.y))
+    // Split fracture normals in the colour mesh only. Keep the same
+    // triangle diagonals in the wall, shoulder and collision surface.
+    const alongRing: number[] = [0]
+    for (let i = 0; i < ring.length; i++) {
+      alongRing.push(alongRing[i] + points[ring[i]].distanceTo(points[ring[(i + 1) % ring.length]]))
+    }
+    for (let i = deck; i < indices.length; i += 3) {
+      const a = points[indices[i]], b = points[indices[i + 1]], c = points[indices[i + 2]]
+      n.crossVectors(along.subVectors(b, a), across.subVectors(c, a)).normalize()
+      const wall = i >= walls && i < rubble
+      const side = Math.floor((i - walls) / 6) % ring.length
+      const layer = Math.floor((i - walls) / (6 * ring.length))
+      const rough = i < walls ? 0.17 : i >= rubble ? 0.52 : layer % 2 ? 0.26 : 0.38
+      for (let j = 0; j < 3; j++) {
+        const p = points[indices[i + j]]
+        index.push(position.length / 3)
+        position.push(p.x, p.y, p.z)
+        normal.push(n.x, n.y, n.z)
+        if (wall) {
+          const offset = [0, 0, 1, 1, 0, 1][(i - walls + j) % 6]
+          const depth = points[ring[(side + offset) % ring.length]].y - p.y
+          const upper = [1, 0, 1, 1, 0, 0][(i - walls + j) % 6]
+          fracture.push(phase + depth, alongRing[side + offset], rough, layer % 2 ? 1 - upper : upper)
+        } else flow(p, rough, 0)
       }
-      index.push(v, v + 1, v + 2, v + 2, v + 1, v + 3)
-      distance += step
     }
   }
   const geometry = new BufferGeometry()
