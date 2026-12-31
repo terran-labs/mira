@@ -60,6 +60,7 @@ import { SlidingPanels } from './SlidingPanels'
 import { activePlayersLabel, populationLabel, type Populations } from './galaxy/presence'
 import { BiomeBanner, type BiomeBannerDestination } from './galaxy/BiomeBanner'
 import { setBannerHologramPaused } from './brand/hologramReveal'
+import { appearModal, cancelModalDissolve, dissolveModalOut, prepareHudDissolve, setHudDissolvePaused } from './hudScan'
 import { mountLobbyTotals } from './galaxy/LobbyTotals'
 import type { LobbyPopulationSnapshot } from '../../shared/lobbyPopulation'
 import { createdPublicRoom, exactPublicBase, MEET_ROOM_SOFT_CAP, PUBLIC_EMPTY_MS, publicRoomAddress, publicRoomId, type PublicRoomRow } from '../../shared/publicRooms'
@@ -772,6 +773,8 @@ export class Shell implements System {
     this.followPointer(signal)
     this.menuVisible = true; this.overlay.hidden = false; this.overlay.inert = false; if (this.galaxy) this.galaxy.enabled = true
     setBannerHologramPaused(this.straightIn)
+    setHudDissolvePaused(this.straightIn)
+    if (!this.straightIn) prepareHudDissolve(this.element, 'radial')
     setNativeGameState(false, 'none')
     this.releaseCursor()
     // The world inspector and the display for when the cursor is captured (inspector/).
@@ -1837,13 +1840,17 @@ export class Shell implements System {
     guide.showModal()
     guide.scrollTop = 0
     guide.focus?.({ preventScroll: true })
+    appearModal(guide, { shell: this.element, key: 'in-play-about' })
     this.syncPanels()
   }
   closeAbout(): void {
     if (!this.aboutOpen) return
     this.aboutOpen = false
     const guide = this.element.querySelector<HTMLDialogElement>('.in-play-about')!
-    if (guide.open) guide.close()
+    if (guide.open) {
+      dissolveModalOut(guide, { shell: this.element, key: 'in-play-about' })
+      guide.close()
+    }
     // Opening it paused the player: resume them, unless they had paused before opening it.
     if (this.aboutPaused && this.userPaused) { if (this.pauseControl) this.pauseControl.resume('user'); else this.applyPause(false, null) }
     this.aboutPaused = false
@@ -2413,12 +2420,17 @@ export class Shell implements System {
     const fromPlay = !this.menuVisible
     this.closeAbout()
     this.lobbyAddress?.showLobby()
-    if (this.exitAsking) this.setExitAsking(false)
+    if (this.exitAsking) {
+      cancelModalDissolve(this.element.querySelector<HTMLElement>('.exit-confirm-card'), 'exit-confirm')
+      this.setExitAsking(false)
+    }
     const enter = this.element.querySelector<HTMLButtonElement>('.shell-play')
     if (enter) enter.textContent = this.returnIsGone ? 'Enter World ›' : 'Return to Game ›'
     this.menuVisible = true; this.overlay.hidden = false; this.overlay.inert = false; if (this.galaxy) this.galaxy.enabled = true
     setBannerHologramPaused(false)
+    setHudDissolvePaused(false)
     this.biomeBanner?.prepareHologram()
+    prepareHudDissolve(this.element, 'radial')
     setNativeGameState(false, 'none')
     this.releaseCursor()
     this.game.input.suspended = true; this.game.input.mouseFire = false; this.game.input.poll(); this.touch.enabled = false
@@ -2538,6 +2550,7 @@ export class Shell implements System {
           this.onPrepareWorldArrival?.()
           this.leftWorld = false
           this.closeMenu(); startHudReveal(this.element, this.inspector?.element)
+          this.scheduleRadialDissolveWarmup()
         } finally {
           clearHudReady(this.element)
           if (!this.playing) setNativeGameState(false, 'none')
@@ -2580,6 +2593,7 @@ export class Shell implements System {
     this.game.holdDraws = true
     this.dropping = true; root.classList.add('is-descending'); this.overlay.inert = true
     setBannerHologramPaused(true)
+    setHudDissolvePaused(true)
     setNativeGameState(true, 'content')
     // Overlap the entry fleet's files and shapes (in the spare time of the dive's frames) and off-thread
     // terrain worker preparation (when switching planets/seeds) with the galaxy dive. The
@@ -2714,6 +2728,7 @@ export class Shell implements System {
         if (this.started && covered && entering) {
           this.leftWorld = false
           this.closeMenu(); startHudReveal(this.element, this.inspector?.element); this.showHelp(false)
+          this.scheduleRadialDissolveWarmup()
         }
         else if (!this.abort.signal.aborted) { setNativeGameState(false, 'none'); cancelStartupPlayRequest(); this.releaseCursor(); this.overlay.inert = false; galaxy.home() }
         else { setNativeGameState(false, 'none') }
@@ -2913,6 +2928,7 @@ export class Shell implements System {
     if (this.twins) this.closeTwinChooser()
     this.menuVisible = false; this.overlay.hidden = true; this.overlay.inert = true; if (this.galaxy) this.galaxy.enabled = false
     setBannerHologramPaused(true)
+    setHudDissolvePaused(true)
     setNativeGameState(false, 'gameplay')
     this.lobbySettings.close(); for (const sheet of this.lobbySheets) sheet.close()
     clearTimeout(this.mobileNudgeTimer); this.mobileNudgeTimer = undefined
@@ -3172,6 +3188,14 @@ export class Shell implements System {
     this.enteringByGesture = true
     void this.captureCursor(true)
   }
+  private radialWarmupTimer?: ReturnType<typeof setTimeout>
+  private scheduleRadialDissolveWarmup(): void {
+    clearTimeout(this.radialWarmupTimer)
+    this.radialWarmupTimer = setTimeout(() => {
+      this.radialWarmupTimer = undefined
+      if (!this.abort.signal.aborted) prepareHudDissolve(this.element, 'radial')
+    }, 2000)
+  }
   private exitAsking = false
   /** The one writer of the leave dialog's visibility; `is-exit-asking` mirrors it for pause-screen.css. */
   private setExitAsking(asking: boolean): void {
@@ -3187,11 +3211,16 @@ export class Shell implements System {
     if (!this.started || this.menuVisible || this.exitAsking || this.aboutOpen) return
     this.setExitAsking(true)
     const dialog = this.element.querySelector<HTMLElement>('.exit-confirm')!
+    const card = dialog.querySelector<HTMLElement>('.exit-confirm-card')
     this.game.input.suspended = true; this.game.input.mouseFire = false
     dialog.querySelector<HTMLButtonElement>('.exit-stay')!.focus({ preventScroll: true })
+    appearModal(card, { backdrop: dialog, shell: this.element, key: 'exit-confirm' })
   }
   private answerExit(leave: boolean): void {
     if (!this.exitAsking) return
+    const dialog = this.element.querySelector<HTMLElement>('.exit-confirm')
+    const card = dialog?.querySelector<HTMLElement>('.exit-confirm-card')
+    dissolveModalOut(card, { backdrop: leave ? null : dialog, shell: this.element, key: 'exit-confirm' })
     this.setExitAsking(false)
     this.game.input.suspended = this.userPaused || this.menuVisible || this.inviteOpen
     // Leaving from the pause screen ends the pause first, without taking the cursor: the
@@ -4840,6 +4869,7 @@ export class Shell implements System {
       chooser.querySelector('h2')!.textContent = `How do you want to play ${planetLabelText(world).name}?`
       if (this.galaxy) this.galaxy.backdrop = SHEET_BACKDROP
       chooser.showModal()
+      appearModal(chooser, { shell: this.element, key: 'twin-chooser' })
       this.twinPadButtons = this.readTwinPad()
       chooser.querySelector<HTMLButtonElement>('[data-action=public]')?.focus()
       return
@@ -4864,6 +4894,8 @@ export class Shell implements System {
   private closeTwinChooser(restoreFocus = false): void {
     if (!this.twinChooser?.open) return
     const opener = this.twinChooserOpener
+    if (restoreFocus) dissolveModalOut(this.twinChooser, { shell: this.element, key: 'twin-chooser' })
+    else cancelModalDissolve(this.twinChooser, 'twin-chooser')
     this.twinChooser.close()
     this.twinChooserWorld = undefined
     this.twinChooserOpener = undefined
@@ -6677,7 +6709,14 @@ export class Shell implements System {
     dialog.innerHTML = `<header data-scroll-header-rule><h2 id="vehicle-switcher-title">Vehicle Switcher</h2><button type="button" class="card-close" aria-label="Close">${CARD_CLOSE}</button></header>
       <section data-scroll-header-body><p>Choose a vehicle. ${this.touch.inUse ? "You can also switch in the Game card." : "Press V to switch again."}</p>
       <div class="wi-vehicle-picker" role="radiogroup" aria-label="Vehicle"></div></section>`
-    dialog.querySelector('button')!.onclick = () => dialog.close()
+    const closeSwitcher = () => {
+      if (!dialog.open) return
+      dissolveModalOut(dialog, { shell: this.element, key: 'vehicle-switcher' })
+      dialog.close()
+    }
+    dialog.querySelector('button')!.onclick = closeSwitcher
+    dialog.addEventListener('cancel', event => { event.preventDefault(); closeSwitcher() })
+    dialog.addEventListener('click', event => { if (event.target === dialog) closeSwitcher() })
     this.fillVehiclePicker(dialog)
     const section = dialog.querySelector('section')
     const configs = vehicleConfigs(this.activeVehicleKind)
@@ -6688,7 +6727,7 @@ export class Shell implements System {
       cfgPicker.setAttribute('aria-label', 'Vehicle configuration')
       for (const cfg of configs) {
         const button = configOption(cfg, cfg.id === this.activeVehicleConfig)
-        button.onclick = () => { this.switchVehicleConfig(cfg.id); dialog.close() }
+        button.onclick = () => { this.switchVehicleConfig(cfg.id); closeSwitcher() }
         cfgPicker.append(button)
       }
       section?.append(cfgPicker)
@@ -6712,6 +6751,7 @@ export class Shell implements System {
     this.element.append(dialog)
     dialog.showModal()
     dialog.focus?.({ preventScroll: true })
+    appearModal(dialog, { shell: this.element, key: 'vehicle-switcher' })
     this.vehicleSwitcher = dialog
     this.syncThrottleBlock()
   }
@@ -7179,7 +7219,7 @@ export class Shell implements System {
     this.colorPalette?.dispose(); this.colorPalette = null
     this.toastParamUnsub?.(); this.toastParamUnsub = undefined
     this.toastStack.dispose()
-    this.exitLivePhoto(false); this.abort.abort(); this.chipSizes.disconnect(); this.releaseCursor(); this.pauseUnsubscribe?.(); this.pauseUnsubscribe = undefined; clearTimeout(this.tintTimer); clearTimeout(this.mobileNudgeTimer); this.performancePanel.dispose(); this.lobbySettings.dispose(); this.aboutSheet.dispose(); this.keepSheet.dispose(); this.lobbyKeep?.dispose(); this.mobileNudge.dispose(); this.updatesSheet.dispose(); this.gearSelector.dispose(); this.accessories?.dispose(); this.cockpitZoom?.dispose(); clearTimeout(this.customMapTimer); clearTimeout(this.helpTimer); this.helpInput?.abort(); this.help.dispose(); (this.playerPanel as { dispose?(): void } | undefined)?.dispose?.(); (this.banished as { dispose?(): void } | undefined)?.dispose?.(); (this.board as { dispose?(): void } | undefined)?.dispose?.(); (this.hudBoard as { dispose?(): void } | undefined)?.dispose?.(); this.inspector.dispose(); this.focusHud.dispose(); this.fpsMeter.dispose(); this.raceHud.dispose(); this.savedMoons?.dispose(); this.planetCards?.dispose(); this.galaxy?.dispose();  this.matchHud.dispose(); this.invite.dispose(); this.minimap?.dispose(); this.panels.dispose(); this.touch.dispose(); this.element.remove()
+    this.exitLivePhoto(false); this.abort.abort(); this.chipSizes.disconnect(); this.releaseCursor(); this.pauseUnsubscribe?.(); this.pauseUnsubscribe = undefined; clearTimeout(this.tintTimer); clearTimeout(this.mobileNudgeTimer); clearTimeout(this.radialWarmupTimer); cancelModalDissolve(null, 'exit-confirm'); cancelModalDissolve(null, 'in-play-about'); cancelModalDissolve(null, 'vehicle-switcher'); cancelModalDissolve(null, 'twin-chooser'); this.performancePanel.dispose(); this.lobbySettings.dispose(); this.aboutSheet.dispose(); this.keepSheet.dispose(); this.lobbyKeep?.dispose(); this.mobileNudge.dispose(); this.updatesSheet.dispose(); this.gearSelector.dispose(); this.accessories?.dispose(); this.cockpitZoom?.dispose(); clearTimeout(this.customMapTimer); clearTimeout(this.helpTimer); this.helpInput?.abort(); this.help.dispose(); (this.playerPanel as { dispose?(): void } | undefined)?.dispose?.(); (this.banished as { dispose?(): void } | undefined)?.dispose?.(); (this.board as { dispose?(): void } | undefined)?.dispose?.(); (this.hudBoard as { dispose?(): void } | undefined)?.dispose?.(); this.inspector.dispose(); this.focusHud.dispose(); this.fpsMeter.dispose(); this.raceHud.dispose(); this.savedMoons?.dispose(); this.planetCards?.dispose(); this.galaxy?.dispose();  this.matchHud.dispose(); this.invite.dispose(); this.minimap?.dispose(); this.panels.dispose(); this.touch.dispose(); this.element.remove()
     this.game.input.throttleBlocked = false
     document.body.classList.remove('has-game-shell'); this.game.input.suspended = this.previousSuspended; this.game.input.mouseFire = false
   }
