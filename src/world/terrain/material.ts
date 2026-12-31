@@ -1271,7 +1271,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     }
     const block = curBlock = onSteepRock(() => vec4(0, 0, 1, 0), () => [], () => bedBlockFn(p.mul(float(BED_BREAK.cell).div(uBedSeam.y)), uBedBreak.w))
     // Always worked out: the near beds are counted from it. Without a dip or a throw it moves nothing.
-    const bed = curBed = onSteepRock(() => vec4(0, 0, 0, 0.5), () => [vec4(block), bedWarp(), worldFoot, vec3(surfaceNormal)],
+    const bed = curBed = onSteepRock(() => vec4(0, 0, 0, 0.5), () => [vec4(block), bedWarp(), worldFoot, vec4(surfaceNormal, terrainCliff)],
       (at, wave, foot, up) => {
         const moved = vec4(bedMoveFn(at, p, bedStyle(), vec3(geologyRock.x, uBedSeam.y, foot), wave, up)).toVar()
         // A crack of the hill ends as a cave's lip turns in: on the lip's smooth wall it hung as a black line inside the arch (#1383).
