@@ -407,6 +407,7 @@ export interface CinematicCamera {
   livePhotoLook?(dx: number, dy: number): boolean
   livePhotoPan?(dx: number, dy: number): boolean
   livePhotoDolly?(deltaY: number, deltaMode?: number, source?: 'wheel' | 'pinch'): boolean
+  stepLivePhotoPaused?(dt: number): boolean
 }
 /** The release whose in-world apart notice the player closed, for this tab's session (#902). */
 const APART_DISMISSED = 'mira.apart.dismissed'
@@ -647,7 +648,7 @@ export class Shell implements System {
     <div class="exit-confirm" role="alertdialog" aria-modal="true" aria-labelledby="exit-confirm-title" aria-describedby="exit-confirm-text" hidden><div class="exit-confirm-card"><strong id="exit-confirm-title">Leave this world?</strong><p id="exit-confirm-text">You will return to the galaxy.</p><div class="exit-confirm-actions"><button type="button" class="panel-action exit-stay">Stay</button><button type="button" class="panel-action exit-leave">Leave world</button></div></div></div>
     <div class="pause-actions" role="group" aria-label="Paused" hidden>
       <div class="pause-captures">
-        <button type="button" class="pause-photo liquid-glass" aria-label="Open Live Photo Camera" data-tip="Compose freely while the world keeps moving (Shift+P)">${pauseIcon(PHOTO_CAM_ICON)}<span>Photo camera</span></button>
+        <button type="button" class="pause-photo liquid-glass" aria-label="Open Photo Camera" data-tip="Frame shots freely with the photo camera while paused (Shift+P)">${pauseIcon(PHOTO_CAM_ICON)}<span>Photo camera</span></button>
         <button type="button" class="pause-bugshot liquid-glass" data-shot-preview data-shot="bugshot" aria-label="Save a Bugshot with diagnostics" data-tip="Save a Bugshot with diagnostics (B copies to clipboard)">${pauseIcon(BUGSHOT_ICON)}<span>Bugshot</span></button>
         <button type="button" class="pause-ultrashot liquid-glass" data-shot-preview data-shot="ultrashot" aria-label="Save an Ultrashot">${pauseIcon(ULTRASHOT_ICON)}<span>Ultrashot</span></button>
         <button type="button" class="pause-shot liquid-glass" data-shot-preview data-shot="shot" aria-label="Save a screenshot" aria-describedby="pause-shot-keys">${pauseIcon(SHOT_ICON)}<span>Screenshot <kbd class="keycap">S</kbd></span></button>
@@ -1235,10 +1236,19 @@ export class Shell implements System {
     this.element.querySelector('.live-photo-restore-shot')!.addEventListener('click', () => { void this.takeLivePhotoShot(false) }, { signal })
     this.element.querySelector('.live-photo-restore-ui')!.addEventListener('click', () => { this.setLivePhotoHudHidden(false) }, { signal })
     this.livePhotoInput = new LivePhotoInputController({
-      onAxes: axes => { this.cinematic?.setLivePhotoAxes?.(axes) },
-      onLook: (dx, dy) => { this.cinematic?.livePhotoLook?.(dx, dy) },
-      onPan: (dx, dy) => { this.cinematic?.livePhotoPan?.(dx, dy) },
-      onDolly: (deltaY, deltaMode, source) => { this.cinematic?.livePhotoDolly?.(deltaY, deltaMode, source) },
+      onAxes: axes => {
+        this.cinematic?.setLivePhotoAxes?.(axes)
+        this.syncPausedPhotoPump(axes)
+      },
+      onLook: (dx, dy) => {
+        if (this.cinematic?.livePhotoLook?.(dx, dy) && this.userPaused) this.requestPausedPhotoRedraw()
+      },
+      onPan: (dx, dy) => {
+        if (this.cinematic?.livePhotoPan?.(dx, dy) && this.userPaused) this.requestPausedPhotoRedraw()
+      },
+      onDolly: (deltaY, deltaMode, source) => {
+        if (this.cinematic?.livePhotoDolly?.(deltaY, deltaMode, source) && this.userPaused) this.requestPausedPhotoRedraw()
+      },
     })
     // Report a bug (src/ui/report): the same picture and diagnostics, ready to post. Diagnostics' own button pauses first.
     this.reportSheet = new ReportSheet(this.element, { capture: () => this.captureShot(), report: () => this.performanceSource?.diagnosticReport?.(), secrets: () => { const chat = chatOnPage(this.element); return { room: this.room, chat: chat.chat, names: [this.nameInput.value, ...(chat.names ?? [])] } }, fileName: () => shotFileName(this.placeName(), currentPlanet().label, new Date()), touch: () => this.touch.available, closed: () => {} }, signal)
@@ -3494,7 +3504,15 @@ export class Shell implements System {
     const pause = this.element.querySelector<HTMLButtonElement>('.rail-pause')
     if (pause) { const word = user ? 'Resume' : 'Pause'; pause.setAttribute('aria-label', word); pause.dataset.tip = word; pause.querySelector('path')!.setAttribute('d', user ? PLAY_ICON : PAUSE_ICON) }
     this.element.querySelector<HTMLElement>('.pause-actions')!.hidden = !user
-    if (!user) { this.pauseOrbit.reset(); this.reportSheet?.close(); this.shotReady = null; const hint = this.element.querySelector<HTMLElement>('.pause-shot-hint'); if (hint) hint.hidden = true }
+    if (!user) {
+      this.stopPausedPhotoPump?.()
+      this.pauseOrbit?.reset?.()
+      this.reportSheet?.close()
+      this.shotReady = null
+      const hint = this.element.querySelector<HTMLElement>('.pause-shot-hint')
+      if (hint) hint.hidden = true
+      if (this._livePhotoOpen) this.setLivePhotoStatus(this.livePhotoDefaultHint())
+    }
     this.whisper(user)
     this.game.input.suspended = user || this.menuVisible || this.inviteOpen || this.exitAsking || this.aboutOpen || this._livePhotoOpen || Boolean(this.portalInPlay)
     if (user) {
@@ -3527,13 +3545,61 @@ export class Shell implements System {
   private livePhotoInput!: LivePhotoInputController
   private livePhotoSession?: AbortController
   private livePhotoStatusTimer?: ReturnType<typeof setTimeout>
-  /** True while the optional Live Photo Camera mode (#597) is active. */
+  private pausedPhotoRaf: number | null = null
+  private pausedPhotoLastMs = 0
+  private pausedPhotoMoving = false
+  private pausedPhotoRedrawPending = false
+  /** True while the optional Photo Camera mode (#597, #1694) is active. */
   get livePhotoOpen(): boolean { return this._livePhotoOpen }
 
   private livePhotoDefaultHint(): string {
-    return this.touch.inUse
+    const controls = this.touch.inUse
       ? 'Drag to look · Pinch to zoom · Two-finger drag to pan'
       : 'Drag to look · WASD / Arrows move · E / Q up & down · Scroll zoom · H hide UI · C capture · Esc exit'
+    return this.userPaused ? `Paused · ${controls}` : controls
+  }
+
+  private schedulePausedPhotoFrame(): void {
+    if (this.pausedPhotoRaf !== null || typeof requestAnimationFrame !== 'function') return
+    this.pausedPhotoRaf = requestAnimationFrame((now) => {
+      this.pausedPhotoRaf = null
+      if (!this._livePhotoOpen || !this.userPaused) {
+        this.pausedPhotoMoving = false
+        this.pausedPhotoRedrawPending = false
+        this.pausedPhotoLastMs = 0
+        return
+      }
+      const stepMs = this.pausedPhotoLastMs > 0 ? Math.max(0, Math.min(50, now - this.pausedPhotoLastMs)) : 16
+      this.pausedPhotoLastMs = now
+      let dirty = this.pausedPhotoRedrawPending
+      this.pausedPhotoRedrawPending = false
+      if (this.pausedPhotoMoving && this.cinematic?.stepLivePhotoPaused?.(stepMs * 0.001)) dirty = true
+      if (dirty) this.game?.redrawPaused?.()
+      if (this.pausedPhotoMoving || this.pausedPhotoRedrawPending) this.schedulePausedPhotoFrame()
+      else this.pausedPhotoLastMs = 0
+    })
+  }
+
+  private requestPausedPhotoRedraw(): void {
+    if (!this._livePhotoOpen || !this.userPaused) return
+    this.pausedPhotoRedrawPending = true
+    this.schedulePausedPhotoFrame()
+  }
+
+  private syncPausedPhotoPump(axes: LivePhotoAxes): void {
+    const moving = Boolean(axes.forward || axes.right || axes.up)
+    this.pausedPhotoMoving = moving
+    if (moving && this._livePhotoOpen && this.userPaused) this.schedulePausedPhotoFrame()
+  }
+
+  private stopPausedPhotoPump(): void {
+    this.pausedPhotoMoving = false
+    this.pausedPhotoRedrawPending = false
+    this.pausedPhotoLastMs = 0
+    if (this.pausedPhotoRaf !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this.pausedPhotoRaf)
+    }
+    this.pausedPhotoRaf = null
   }
 
   private setLivePhotoStatus(text: string, temporary = false): void {
@@ -3549,17 +3615,20 @@ export class Shell implements System {
   }
 
   /**
-   * Enter opt-in Live Photo Camera (#597): detaches camera from vehicle orbit center while
-   * the world keeps moving, suspends driving input without moving the vehicle, and binds
-   * per-session mouse/touch/keyboard photo controls.
+   * Enter Photo Camera (#597, #1694): detaches camera from vehicle orbit center, suspends
+   * driving input without moving the vehicle, and binds per-session mouse/touch/keyboard photo
+   * controls. When entered while paused, keeps the game and every animal, NPC, bot, and world
+   * clock strictly frozen while framing; when entered from live play, leaves the world live.
    */
   enterLivePhoto(): boolean {
     if (this._livePhotoOpen || !this.started || this.menuVisible || this.transitioning || this.aboutOpen || this.inviteOpen || this.exitAsking || this.reportSheet?.isOpen) return false
     if (!this.cinematic?.enterLivePhoto?.()) return false
     this._livePhotoOpen = true
     if (this.userPaused) {
-      if (this.pauseControl) this.pauseControl.resume('user')
-      else this.applyPause(false, null)
+      this.pauseOrbit?.reset?.()
+      this.whisper?.(false)
+      const veil = this.element.querySelector<HTMLButtonElement>('.pause-veil')
+      if (veil) veil.inert = true
     }
     this.releaseCursor()
     this.game.input.releaseHeld()
@@ -3582,6 +3651,7 @@ export class Shell implements System {
     this.setLivePhotoStatus(this.livePhotoDefaultHint())
     if (typeof HTMLElement !== 'undefined' && document.activeElement instanceof HTMLElement) document.activeElement.blur()
     this.syncPanels()
+    if (this.userPaused) this.game?.redrawPaused?.()
     return true
   }
 
@@ -3593,10 +3663,11 @@ export class Shell implements System {
     this.element.querySelector<HTMLElement>('.live-photo-restore')!.hidden = !hidden
   }
 
-  /** Exit Live Photo Camera cleanly, restoring prior camera mode and vehicle controls without moving the vehicle (#597). */
+  /** Exit Photo Camera cleanly, restoring prior camera mode (or staying paused when entered from Pause) without moving the vehicle (#597, #1694). */
   exitLivePhoto(restoreControls = true): void {
     if (!this._livePhotoOpen) return
     this._livePhotoOpen = false
+    this.stopPausedPhotoPump?.()
     this.livePhotoShotReady = null
     clearTimeout(this.livePhotoStatusTimer)
     this.livePhotoSession?.abort()
@@ -3606,6 +3677,17 @@ export class Shell implements System {
     this.element.classList.remove('is-live-photo', 'is-photo-hud-hidden')
     this.element.querySelector<HTMLElement>('.live-photo-bar')!.hidden = true
     this.element.querySelector<HTMLElement>('.live-photo-restore')!.hidden = true
+    if (this.userPaused) {
+      const veil = this.element.querySelector<HTMLButtonElement>('.pause-veil')
+      if (veil) {
+        veil.inert = false
+        if (restoreControls && !this.aboutOpen) veil.focus?.({ preventScroll: true })
+      }
+      if (restoreControls) this.whisper?.(true)
+      this.syncPanels()
+      if (restoreControls) this.game?.redrawPaused?.()
+      return
+    }
     if (restoreControls && this.started && !this.menuVisible && !this.userPaused && !this.inviteOpen && !this.exitAsking && !this.aboutOpen) {
       this.game.input.suspended = false
       this.touch.enabled = true

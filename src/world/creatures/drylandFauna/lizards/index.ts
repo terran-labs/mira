@@ -873,7 +873,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     for (const g of groups) {
       if (!g.bodies.done) continue
       if (away.has(g.site)) {
-        if (!comes(g.site)) continue
+        if (game.isPaused || !comes(g.site)) continue
         away.delete(g.site)
         homeVisit=undefined
         solids?.add(g.site)

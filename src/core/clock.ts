@@ -136,3 +136,48 @@ export function onCaptureClock(fn: (capturing: boolean) => void): () => void {
   listeners.add(fn)
   return () => { listeners.delete(fn) }
 }
+
+// ---------------------------------------------------------------------------------------
+// Paused world-clock freeze (#1694): keeps shared world clocks (day, weather, sea waves)
+// invariant across paused redraws and paused camera-tool framing without disturbing live
+// room clocks, networking, or PausedHeartbeat outside drawWorldCapture.
+// ---------------------------------------------------------------------------------------
+
+interface RegisteredWorldClock {
+  read: () => number
+  hold: (at: number | null) => number | null
+}
+
+const worldClocks: RegisteredWorldClock[] = []
+
+/** Register a shared world clock so Game.pause() can snapshot and freeze it during paused redraws. */
+export function registerWorldClock(read: () => number, hold: (at: number | null) => number | null): void {
+  worldClocks.push({ read, hold })
+}
+
+export type WorldClockSnapshot = ReadonlyArray<readonly [RegisteredWorldClock, number]>
+
+/** Snapshot every registered world clock at the instant the game pauses. */
+export function captureWorldClocks(): WorldClockSnapshot {
+  const snap: Array<readonly [RegisteredWorldClock, number]> = []
+  for (let i = 0; i < worldClocks.length; i++) {
+    const entry = worldClocks[i]
+    snap.push([entry, entry.read()])
+  }
+  return snap
+}
+
+/** Re-entrantly hold all snapshotted world clocks for the duration of a paused redraw. */
+export function holdWorldClocks(snapshot: WorldClockSnapshot): () => void {
+  const previous: Array<readonly [RegisteredWorldClock, number | null]> = []
+  for (let i = 0; i < snapshot.length; i++) {
+    const [entry, at] = snapshot[i]
+    previous.push([entry, entry.hold(at)])
+  }
+  return () => {
+    for (let i = previous.length - 1; i >= 0; i--) {
+      const [entry, prev] = previous[i]
+      entry.hold(prev)
+    }
+  }
+}

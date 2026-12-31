@@ -23,7 +23,7 @@ import { seaLevel } from '../seaLevel'
 import type { Terrain } from '../Terrain'
 import { addThermalWind, thermalColumns } from './thermals'
 import { thermalLift, thermals, STORMINESS_REFERENCE, atmosphereValue, gustiness, storminess, windDirection, windSpeed } from './params'
-import { roomSeconds } from '../../core/clock'
+import { registerWorldClock, roomSeconds } from '../../core/clock'
 
 /** Everything the field depends on, as plain numbers. */
 export interface WindFrame {
@@ -64,13 +64,19 @@ export const FULL_STRENGTH = 30
  * clock with `setWeatherClock(() => clock.now())`.
  */
 let clock: () => number = roomSeconds
+let frozenWeather: number | null = null
+registerWorldClock(() => clock(), (at) => {
+  const prev = frozenWeather
+  frozenWeather = at !== null && Number.isFinite(at) ? at : null
+  return prev
+})
 
 export function setWeatherClock(now: () => number): void {
   clock = now
 }
 
 export function weatherTime(): number {
-  return clock()
+  return frozenWeather ?? clock()
 }
 
 // ---------------------------------------------------------------------------------------

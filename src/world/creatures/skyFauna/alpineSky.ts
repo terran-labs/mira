@@ -360,7 +360,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   })
 
   const pose = newBirdPose(), asked = newFlightPose()
-  const eye = new THREE.Vector3()
+  const eye = new THREE.Vector3(), gazeEye = new THREE.Vector3()
   let shown = Number.NaN, last = 0, disposed = false
 
   const clip = new THREE.Matrix4(), view = new THREE.Frustum(), wings = new THREE.Sphere()
@@ -402,9 +402,12 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     const dt = frozen ? 0 : rawDt
     if (!frozen) {
       last = seconds
+      gazeEye.copy(eye)
       const room = dayNow()
       if (!initialized || !(Math.abs(room - shown) < 20) || !(dt > 0 && dt < .6)) shown = room
       else shown += dt * (1 + Math.max(-.5, Math.min(.5, (room - shown - dt) * .5)))
+    } else if (!initialized) {
+      gazeEye.copy(eye)
     }
     // Play that opened without them, after an entry that ran out of time.
     if (!bodies.done && ctx.game.worldInView) void bodies.sliced()
@@ -424,7 +427,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     for (let i = 0; i < birds.length; i++) {
       const bird = birds[i]
       const next = present(i) ? plan.paths[i] : undefined
-      if (next !== flying[i] || offset[i]) changeFlight(i, next)
+      if (!ctx.game.isPaused && (next !== flying[i] || offset[i])) changeFlight(i, next)
       const path = flying[i]
       if (!path) { bird.root.visible = false; continue }
       const f = flightPose(path, shown + offset[i], bird.flight)
@@ -434,9 +437,12 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       // Sitting, the feet are on the perch point; flying, the body is on the path.
       if (f.perched > 0) bird.root.position.y -= bird.model.perch.y * bird.kind.scale * f.perched
       birdPoseFrom(f, shown, bird.kind.beat, bird.kind.dihedral, bird.seed, pose)
-      const angle = f.perched && d < bird.glance.notices
-        ? f.yaw + Math.atan2(eye.z - group.position.z - f.z, eye.x - group.position.x - f.x) : 0
-      bird.glance.look(pose, shown, d, angle)
+      const gx = size > 0 && Number.isFinite(size) ? nearestImage(f.x, gazeEye.x, size) : f.x + group.position.x
+      const gz = size > 0 && Number.isFinite(size) ? nearestImage(f.z, gazeEye.z, size) : f.z + group.position.z
+      const gd = Math.hypot(gx - gazeEye.x, f.y - gazeEye.y, gz - gazeEye.z)
+      const angle = f.perched && gd < bird.glance.notices
+        ? f.yaw + Math.atan2(gazeEye.z - gz, gazeEye.x - gx) : 0
+      bird.glance.look(pose, shown, gd, angle)
       if (!bird.root.visible) continue
       bird.root.rotation.set(f.roll, f.yaw, f.pitch * f.level)
       bird.root.userData.level = d < 16 ? 0 : d < 110 ? 1 : 2
