@@ -59,12 +59,12 @@ describe('Glacial lobby procedural ice rings (#1678)', () => {
     const penumbraFar = glacialRingShadow([-2.1, 0, 1.12], sunDir, 1)
     expect(penumbraNear).toBeGreaterThan(0.3)
     expect(penumbraNear).toBeLessThan(0.7)
-    expect(penumbraFar).toBeGreaterThan(0.6)
-    expect(penumbraFar).toBeLessThan(0.95)
+    expect(penumbraFar).toBeGreaterThan(0.7)
+    expect(penumbraFar).toBeLessThan(0.98)
     // Inner edge of the penumbra at 0.92 * R is still softly shaded rather than a hard cliff.
     const innerEdge = glacialRingShadow([-1.8, 0, 0.92], sunDir, 1)
-    expect(innerEdge).toBeGreaterThan(0.1)
-    expect(innerEdge).toBeLessThan(0.5)
+    expect(innerEdge).toBeGreaterThan(0.05)
+    expect(innerEdge).toBeLessThan(0.45)
   })
 
   it('keeps the shaded ring umbra clearly visible yet obviously darker at default lobby.nightSide (#1726)', () => {
@@ -73,11 +73,11 @@ describe('Glacial lobby procedural ice rings (#1678)', () => {
     const floorHigh = glacialRingShadowFloor(2.5)
     expect(floorZero).toBeCloseTo(GLACIAL_RING_SHADOW_FLOOR_BASE, 5)
     expect(floorDefault).toBeCloseTo(GLACIAL_RING_SHADOW_FLOOR_BASE + 1.5 * GLACIAL_RING_SHADOW_FLOOR_NIGHT, 5)
-    // Clearly legible cool ambient ice in shade (~0.45..0.62) while remaining obviously darker than sunlit arc (1.0).
-    expect(floorDefault).toBeGreaterThanOrEqual(0.45)
-    expect(floorDefault).toBeLessThanOrEqual(0.62)
+    // Clearly legible cool ambient ice in shade (~0.28..0.44) while remaining obviously darker than sunlit arc (1.0).
+    expect(floorDefault).toBeGreaterThanOrEqual(0.28)
+    expect(floorDefault).toBeLessThanOrEqual(0.44)
     expect(floorHigh).toBeGreaterThan(floorDefault)
-    expect(floorHigh).toBeLessThan(0.80)
+    expect(floorHigh).toBeLessThan(0.65)
     // Non-finite values fall back safely.
     expect(glacialRingShadowFloor(Number.NaN)).toBeCloseTo(floorDefault, 5)
   })
