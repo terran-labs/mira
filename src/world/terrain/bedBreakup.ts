@@ -402,7 +402,7 @@ export const partingOpenFn = Fn(([coord, pos, grain]: [any, any, any]) => {
  * nearest parting is). `share` is the package's massive share and `open` the parting's, both already worked out.
  */
 export const bedStateFn = Fn(([coord, share, open]: [any, any, any]) => {
-  const id = floor(coord).toVar(), pack: any = floor(id.div(B.thin + 1)).toVar()
+  const id = floor(coord).toVar(), pack: any = floor(id.add(0.5).div(B.thin + 1)).toVar()
   const massive: any = select(id.sub(pack.mul(B.thin + 1)).lessThan(0.5), float(1), float(0)).toVar()
   const thin: any = float(1).sub(share).mul(B.pack / B.thin).toVar()
   return vec4(pack, massive, mix(thin, share.mul(B.pack), massive), open)

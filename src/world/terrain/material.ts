@@ -2655,7 +2655,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
               cast.assign(mix(cast, castOf(beside), into))
             })
             // A parting is as open as its own number says, and breaks off where the stone has healed.
-            const band = float(1).sub(smoothstep(0.012, max(float(0.06), bedPixel.mul(2.5)), edge)).toVar()
+            // A hairline in a thin bed cannot cast a full shadow across several pixels.
+            const band = (stateIn && !glassWorld()
+              ? invHermite(max(edge, bedPixel.mul(2.5)), 0.012, 1 / 0.048)
+              : float(1).sub(smoothstep(0.012, max(float(0.06), bedPixel.mul(2.5)), edge))).toVar()
             If(band.greaterThan(0.001), () => {
               const open = sin(b.add(0.5).floor().mul(3.7).add(1.1)).mul(0.4).add(0.6)
               parting.assign(band.mul(open).mul(stateIn ? stateIn.w : hermite(fine.add(mid.mul(0.5)), -0.45, 1 / 0.55)))
@@ -2701,17 +2704,15 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           // profile at full slope. Only the gradient contributes to the normal.
           const rise = float(1).sub(x2.mul(x2)).toVar(), lip = min(rise, LIP_ROUND).toVar()
           nose = rise.sub(lip).add(lip.mul(lip).mul(1 / (2 * LIP_ROUND))).mul(tall).mul(resolved)
-        } else if (glassWorld() || !stateIn) {
-          const curve: GroundNode = glassWorld()
-            ? mix(x2.mul(x2), x2, smoothstep(NOSE_ROUND[0], NOSE_ROUND[1], worldFoot.div(bedWidth)))
-            : x2.mul(x2)
-          nose = float(1).sub(curve).mul(tall)
-        }
-        if (stateIn) {
+        } else if (!stateIn) {
+          nose = float(1).sub(x2.mul(x2)).mul(tall)
+        } else {
           const thin = min(stateIn.z, float(1)).toVar(), edge = smoothstep(0, 1, x.abs()).toVar()
           const bedFade = invHermite(foot.div(bedWidth.mul(stateIn.z)), 0.045, 1 / 0.1).toVar()
           if (glassWorld()) {
-            nose = mix(mix(tall.mul(thin), float(0.4), edge), nose.mul(thin), stateIn.w)
+            const curve = mix(x2.mul(x2), x2, smoothstep(NOSE_ROUND[0], NOSE_ROUND[1], foot.div(bedWidth)))
+            const lip = float(1).sub(curve).mul(tall).mul(thin)
+            nose = mix(mix(tall.mul(thin), float(0.4), edge), lip, stateIn.w)
             nose = mix(float(0.4).sub(edge.mul(stateIn.w).mul(0.4)), nose, bedFade)
           } else {
             // Both beds reach the same height with a level tangent. A cusp here
