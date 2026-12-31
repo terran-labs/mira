@@ -290,10 +290,15 @@ describe('In this world stylized card, SVG silhouettes, touch scroll, and Search
     const cat = el.querySelector('button.finder-cat[data-chip="creatures"]')!
     // Simulate a mobile touch scroll starting on a category row:
     // window pointerdown (touch inside card) -> touchstart -> touchmove -> touch pointercancel -> mobile browser blurs input.
-    const pd = Object.assign(new Event('pointerdown', { cancelable: true }), { pointerType: 'touch', target: cat })
+    const makeTouchEvent = (type: string, target: FakeEl, cancelable = false) => {
+      const ev = Object.assign(new Event(type, { cancelable }), { pointerType: 'touch' })
+      Object.defineProperty(ev, 'target', { value: target, configurable: true })
+      return ev
+    }
+    const pd = makeTouchEvent('pointerdown', cat, true)
     el.dispatchEvent(pd)
     expect(pd.defaultPrevented).toBe(false)
-    win.dispatchEvent(Object.assign(new Event('pointerdown'), { pointerType: 'touch', target: cat }))
+    win.dispatchEvent(makeTouchEvent('pointerdown', cat))
     el.dispatchEvent(new Event('touchstart'))
     el.dispatchEvent(new Event('touchmove'))
     win.dispatchEvent(Object.assign(new Event('pointercancel'), { pointerType: 'touch' }))
@@ -308,7 +313,7 @@ describe('In this world stylized card, SVG silhouettes, touch scroll, and Search
     expect(el.hidden).toBe(false)
 
     // Tapping outside closes the panel immediately.
-    win.dispatchEvent(Object.assign(new Event('pointerdown'), { pointerType: 'touch', target: outside }))
+    win.dispatchEvent(makeTouchEvent('pointerdown', outside))
     expect(el.hidden).toBe(true)
     abort.abort()
   })
