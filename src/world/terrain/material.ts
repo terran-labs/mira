@@ -37,6 +37,7 @@ import {
   DESERT_WIND, LOOK_DESERT_SAND, applyAeolianSandColor, applyAeolianSandRoughness, makeAeolianSandSignal, uSandCraft,
 } from './aeolianSand'
 import { applyFireHistory } from './fireHistoryShading'
+import { fireReflection, fireSpecular } from './fireReflection'
 import { exposedGlass, openGlass, openGlassLighting, volcanicRifts } from './volcanicRifts'
 import { PAD_SURFACE_RADIUS, ROAD_WIDTH } from './roadConstants'
 import { PLANET_ROAD_SURFACES, rasterCauseway, roadSurfacePaletteFor, volcanicMasonry } from './routeSurface'
@@ -3492,6 +3493,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       setSunWall(material, { normal: baseHeadlightNormal, keeps: glowing ? curGlacial!.held : null })
       material.setupLightingModel = rich && curGlacial
         ? (curSnowGlint && !leanMobile ? curGlacial.lightingModel(curSnowGlint) : curGlacial.setupLightingModel)
+        : biomeFire ? fireSpecular(() => curRift.w.min(1))
         : biomeKalraith || biomeSeam ? openGlassLighting(vec3(surfaceNormal).y, curKalraithObs, curRoadPad.paved, () => curRift.w.min(1))
         : THREE.MeshStandardNodeMaterial.prototype.setupLightingModel
       const lit = material as unknown as { __miraSubsurface?: { grazing: boolean; active: GroundNode } }
@@ -3575,19 +3577,17 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   // Expose the unperturbed geometric normal so grazing vehicle headlights blend cleanly without
   // screen-space bump-normal zebra/diffractive streaks (#1278).
   ;(material as unknown as { headlightBaseNormal?: GroundNode }).headlightBaseNormal = baseHeadlightNormal
-  const groundMinimum = (fire: boolean): GroundNode => Fn(() => {
+  let reflectedSky: GroundNode | null = null
+  const groundMinimum = (reflection: GroundNode | null): GroundNode => Fn(() => {
     const out = vec3(0).toVar()
     // Inside a cave the cave's minimum; in the open at night the open ground's, which is kept above it so
     // a cave always reads darker than outside (#715). Both are on-screen values held through the grade.
     const within = caveInside(caveAccessAt(positionWorld)).toVar()
     const { form, floor: openFloor } = outdoorMinimum(normalView)
-    // A shadowed crack can lose all diffuse light while the night
-    // minimum is still off. Keep a little violet skylight on open rock.
-    const sky = fire ? vec3(.004, .0042, .007).mul(form).mul(sunDaylight).mul(fine.mul(.3).add(1)) : null
-    out.assign(mix(sky ? max(openFloor, sky) : openFloor, caveMinimumRadiance.mul(form), within))
+    out.assign(mix(reflection ? openFloor.add(reflection) : openFloor, caveMinimumRadiance.mul(form), within))
     return out
   })()
-  const caveGroundMinimum = groundMinimum(false), fireGroundMinimum = groundMinimum(true)
+  const caveGroundMinimum = groundMinimum(null)
   // `contact`: the #685 trial contact from the banks (bankGround), (height, weight, gloss), while they are drawn.
   const buildBaseEmissive = (withLava = biomeLava, withSeam = biomeSeam, withSnow = biomeSnow, withRouteLook = biomeRouteLook, withDecking = includeDecking, withKalraith = biomeKalraith, contact: GroundNode | null = null): GroundNode => {
     let em: GroundNode = withRouteLook && withDecking ? curKerbMarkerEmissive : vec3(0)
@@ -3608,7 +3608,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     // Cave floors never go fully black either (#715): where the terrain's own ground runs inside a cave,
     // the same faint cool minimum as the cave rock, scaled by neither the night level, the depth nor the
     // ground's colour, and nothing in open air.
-    em = em.add(biomeFire ? fireGroundMinimum : caveGroundMinimum)
+    em = em.add(biomeFire ? groundMinimum(reflectedSky) : caveGroundMinimum)
     return em
   }
 
@@ -4126,6 +4126,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const crack = crackDark(), hollow: GroundNode = crack ? float(bakedAo).mul(float(1).sub(crack.mul(FAULT_CRACK.shade))) : bakedAo
     // Restore the original graph only when leaving a glazed or a cracked variant.
     let ownAo = crack ? skipInNormalsPrePass(hollow, float(1)) : groundAo
+    reflectedSky = null
     if (biomeFire) {
       // Roots use the depth of weathered material. Only its pockets in
       // hollows collect loose loam. Use the existing 8 and 20 m cavity bake.
@@ -4150,13 +4151,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const oriented = face.mul(face.dot(smooth).sign().div(max(face.length(), 1e-10)))
       const plane = clipmap ? mix(vec3(smooth), oriented, clipmap.native.mul(clipmap.open)) : oriented
       material.normalNode = mix(vec3(shadedNormal), plane, glass).normalize()
-      const shade = smoothstep(-.32, .35, surfaceNormal.dot(sunDir)).mul(sunDaylight).oneMinus()
-      const sky = shade.mul(.68).add(.32)
-      const fill = glass.mul(shade).mul(fine.mul(.018).add(.044))
-      material.colorNode = mix(baseColour, crust, natural).add(vec3(.68, .78, 1).mul(fill))
-      const rough = fine.mul(.24).add(.6).clamp(.38, .88)
+      material.colorNode = mix(baseColour, crust, natural)
+      const edge = smoothstep(.02, .18, plane.sub(smooth).length())
+      const rough = fine.mul(.18).add(mid.mul(.19)).add(.44).sub(edge.mul(.17)).clamp(.19, .78)
       material.roughnessNode = mix(float(material.roughnessNode as GroundNode), rough, glass)
-      ownAo = skipInNormalsPrePass(hollow.mul(mix(float(1), sky, glass)), float(1))
+      const exposed = mix(natural, glass, .5).mul(hollow).mul(curRift.w.min(1))
+      reflectedSky = fireReflection(plane, rough, edge).mul(exposed)
     }
     if (material.aoNode !== ownAo) material.aoNode = ownAo
     if (!banks || !biomeLava) {
