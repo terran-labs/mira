@@ -100,6 +100,22 @@ describe('the rolling field', () => {
     }
   })
 
+  it('refreshes a distant bank on entering and leaving Fire even at the same world size', () => {
+    const field = new LavaBankField()
+    const pool = { x: 0.25, z: 0.25, radius: 4, surface: 17 }
+    const lake = { strips: [], discs: [pool], worldSize: 2048 }
+    const x = pool.x + pool.radius + (BANK_NEAR_REACH + BANK_FAR_REACH) / 2
+    params.set(lavaBankStyle.def.id, 1)
+    for (const fire of [false, true, false]) {
+      field.setSources(lake, fire)
+      field.update(0, 0, 1)
+      const sample = field.near.read(x, pool.z)
+      expect(sample.surface).toBe(fire ? pool.surface : 0)
+      expect(sample.dirX).toBe(fire ? -1 : 0)
+    }
+    field.dispose()
+  })
+
   it('holds what bankAt answers, texel for texel, near and far', () => {
     const field = new LavaBankField()
     field.setSources(sources)
