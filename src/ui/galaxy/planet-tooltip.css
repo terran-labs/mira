@@ -186,7 +186,7 @@
    and WCAG-calibrated foreground ink & gradient stops per biome (ctaContrast.ts, #1698).
    Never rendered inside hover tooltips (#1668). */
 :root .mira-shell .biome-pane.planet-card.is-pinned button.pc-enter {
-  display: block; position: relative; overflow: hidden; width: 100%; min-height: 46px; margin-top: 14px; padding: 0 18px;
+  display: block; position: relative; isolation: isolate; overflow: hidden; width: 100%; min-height: 46px; margin-top: 14px; padding: 0 18px;
   font: 700 13px/1 system-ui, sans-serif; letter-spacing: .12em; text-transform: uppercase;
   color: var(--pc-cta-ink, #fff);
   text-shadow: var(--pc-cta-shadow, 0 1px 2px rgb(0 0 0 / .48));
@@ -221,8 +221,12 @@
     0 0 14px color-mix(in srgb, var(--pc-sea) 36%, transparent),
     0 8px 22px rgb(0 0 0 / .36);
 }
+:root .mira-shell .biome-pane.planet-card.is-pinned button.pc-enter > * {
+  position: relative;
+  z-index: 1;
+}
 :root .mira-shell .biome-pane.planet-card.is-pinned button.pc-enter::after {
-  content: ''; position: absolute; inset: 0; pointer-events: none;
+  content: ''; position: absolute; inset: 0; pointer-events: none; z-index: 0;
   background: linear-gradient(112deg, transparent 0 26%, rgb(255 255 255 / .14) 44%, rgb(255 255 255 / .04) 52%, transparent 64% 100%);
   opacity: .55;
 }

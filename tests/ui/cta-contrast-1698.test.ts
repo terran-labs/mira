@@ -60,6 +60,9 @@ describe('BiomeBanner CTA foreground contrast calibration (#1698)', () => {
     expect(tooltipCss).toContain('color: var(--pc-cta-ink')
     expect(tooltipCss).toContain('text-shadow: var(--pc-cta-shadow')
     expect(tooltipCss).toContain("is-pinned[data-cta-tone='light'] button.pc-enter")
+    // Keep foreground text and icons stacked above the diagonal ::after gloss glint so light buttons never wash out letters.
+    expect(tooltipCss).toMatch(/button\.pc-enter\s*>\s*\*\s*\{[^}]*z-index:\s*1/)
+    expect(tooltipCss).toMatch(/button\.pc-enter::after\s*\{[^}]*z-index:\s*0/)
 
     expect(bannerCss).toContain('color: var(--pc-cta-ink')
     expect(bannerCss).toContain('color: var(--pc-cta-sub-ink')
