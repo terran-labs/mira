@@ -816,7 +816,9 @@ export class ReyDrape {
   private collide(gather: number, seat: number, transferring: boolean): void {
     const n = this.size, pos = this.clothPos
     const cab = transferring ? smoothstep(gather, .15, .72) : 0
-    const maxDev = lerp(.16, .018, cab)
+    // Keep the gathered shoulder seam inside the door lining during
+    // the turn over the sill. This bound applies only inside the cab.
+    const maxDev = lerp(.16, .004, cab)
     for (let i = n * 3; i < n * n * 3; i += 3) {
       const v = this.point.fromArray(pos, i)
       this.project(v)

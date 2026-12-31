@@ -537,7 +537,7 @@ export class ReyFootGait {
 
     const effort = smooth(Math.max(0, Math.min(1, (speed - 1.65) / 4.6)))
     this.runBlend += (effort - this.runBlend) * (reseat ? 1 : 1 - Math.exp(-10 * dt))
-    if (speed < 0.22 && translation <= dt * 0.22) {
+    if (speed < 0.22 && (reseat || translation <= dt * 0.22)) {
       this.moving = false
       this.uphillSwing = undefined
       this.uphillCarry = 0
