@@ -52,24 +52,26 @@ function slab(l: TerrainLayout, s: TerrainSettings, x: number, z: number, tilt: 
   const scale = .5 / pitch
   const canyon = smoothstep(124, 182, s.mesaHeight)
   const high = Math.min(c, d)
-  const step = 1.6 + 17 * canyon
+  const step = 1.2 + 18 * canyon
   // Two contacts make three elevations. Breaches in the contacts give
   // the long way up when the direct path is too steep.
   const pass = smoothstep(.44, .14, Math.abs(tilt))
-  const run = 6 + canyon * (2 + pass * 18)
+  const run = 7 + canyon * (1 + pass * 21)
   const level = smoothstep(-run, run, (a - Math.min(b, high)) * scale)
     + smoothstep(-run, run, (Math.min(a, b) - high) * scale)
   const fold = pressure(l, s, x, z, mask)
-  const top = 8 + step * level + tilt * 3 + fold
+  const top = 8 + step * level + tilt * (1 + 3 * s.cragDensity) + fold
   if (s.dry || s.landlocked) return top
   const distance = Math.abs(left - right) * scale
-  const margin = distance - (8 + 6 * canyon + 1.5 * tilt + chip)
+  const margin = distance - (8 + 5 * canyon + tilt + .2 * chip)
   if (margin > 12 + top * 2.4) return top
 
   // The lower bench runs out into the lava. Where the scarp is breached
   // a tongue of scree continues up the full bank, providing a way out.
-  const beach = 10 + pass * 24
-  return Math.min(0, margin * .42) + top * smoothstep(0, beach, margin)
+  const beach = 13 + pass * (24 + 18 * canyon)
+  // A channel cuts a plane through the folds. Multiplying the full
+  // relief by a bank mask carries each bump down to the waterline.
+  return Math.min(top, Math.max(0, margin) * (10 + step * level) / beach) + Math.min(0, margin * .42)
 }
 
 function cone(l: TerrainLayout, x: number, dz: number, r: number, ux: number, uz: number) {
@@ -78,15 +80,16 @@ function cone(l: TerrainLayout, x: number, dz: number, r: number, ux: number, uz
   const across = dz * v.gentleX - x * v.gentleZ
   const side = across + canyonOffset(Math.max(0, -along), R, l.seeds.gully)
   const gate = along < 0 ? smoothstep(.2 * rc, .93 * rc, Math.abs(side)) : 1
-  const joint = perlin(ux * 4.5, uz * 4.5, l.seeds.ridge)
-  const rib = 1 - Math.min(1, Math.abs(joint) * 3)
-  const upper = perlin(ux * 2.8, uz * 2.8, l.seeds.rim)
+  // The shoulder follows broad radial folds. Keep the shorter breaks
+  // on the rim, where a whole sector of the crater has fallen in.
+  const rib = perlin(ux * 1.65, uz * 1.65, l.seeds.ridge)
+  const upper = perlin(ux * 2.1, uz * 2.1, l.seeds.rim)
   const radius = R + Math.max(0, along) * .23
   const crest = rc + R * (.077 + .046 * upper)
   const t = Math.max(0, 1 - (Math.max(r, crest) - crest) / (radius - crest))
   const shoulder = t * (.2 + .8 * t)
   const lip = smoothstep(.85 * rc, crest, r)
-  const ridge = gate * lip * (.076 + .13 * upper + .10 * rib * rib)
+  const ridge = gate * lip * (.103 + .10 * upper + .073 * rib)
   const y = 14 + v.height * shoulder * (.44 + ridge)
   return Math.max(y, v.floorHeight * (1 - lip))
 }
