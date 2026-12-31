@@ -115,12 +115,17 @@ export class ObsidianField implements System {
       yield
       const height = Math.max(...c.blades.map(b => b.height))
       let topY = -Infinity, bottom = Infinity
-      for (const shard of shards) for (const p of shard.points) {
-        topY = Math.max(topY, p.y)
-        bottom = Math.min(bottom, p.y)
+      const hulls: RAPIER.ColliderDesc[] = []
+      for (const shard of shards) {
+        if (hulls.length && hulls.length % 12 === 0) yield
+        hulls.push(shardCollider(shard, c.x, c.z))
+        for (const p of shard.points) {
+          topY = Math.max(topY, p.y)
+          bottom = Math.min(bottom, p.y)
+        }
       }
       sites.push({ plan: c, x: c.x, z: c.z, radius: c.radius, topY, bottom, shelf: false, dx: 0, dz: 0, solids: [] })
-      contacts.push(shards.map(shard => shardCollider(shard, c.x, c.z)))
+      contacts.push(hulls)
       yield
       const near = yield* bladeGeometrySteps(shards)
       yield

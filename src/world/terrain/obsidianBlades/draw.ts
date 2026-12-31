@@ -105,6 +105,7 @@ export function* packObsidian(levels: BufferGeometry[][], sites: Bounds[], size:
   const fracture = new Float32Array(vertices * 4)
   const light = new Float32Array(vertices)
   const sources = heat && glassSources(heat)
+  yield
   const shapes: Span[][] = []
   let first = 0, vertex = 0
   for (const list of levels) {
