@@ -43,8 +43,9 @@ it('clears each pad and exchanges signals when the first vessel lands', () => {
   }
   expect(calls[0]).toBeLessThan(arrival)
   expect(replies[0]).toBeGreaterThan(calls[0])
-  expect(replies[0]).toBeLessThan(replies[2])
-  expect(replies[2]).toBeLessThan(replies[1])
+  // The other docked ship answers first, the departing one echoes last.
+  expect(replies[0]).toBeLessThan(replies[1])
+  expect(replies[1]).toBeLessThan(replies[2])
 })
 
 it('greets a driver once on arrival and answers a later horn across the formation', () => {

@@ -21,10 +21,10 @@ export function necklace({ r, size, count }: typeof orbits[number]) {
     const k = size*(main ? 1.24 : .65)
     const radius = r + size*1.25*cos(a*6)
     const x = radius*cos(a), y = size*1.44*sin(a*3), z = radius*sin(a)
-    const tint = [0x48ffe6,0x9394ff,0xfe94d4,0xffd48b,0x4dd5ff][i%5]
+    const tint = [0x21ffcb,0x7d53ff,0xff4da9,0xffbd42,0x21bfff][i%5]
     const facet = i%4 === 0 ? new T.OctahedronGeometry(k)
       : i%4 === 1 ? new T.IcosahedronGeometry(k)
-      : i%4 === 2 ? new T.CylinderGeometry(k*.66, k, k*1.44, 6)
+      : i%4 === 2 ? new T.LatheGeometry([new T.Vector2(0,-k), new T.Vector2(k,-k*.55), new T.Vector2(.72*k,.72*k), new T.Vector2(0,1.15*k)],6)
       : new T.LatheGeometry([new T.Vector2(0,-k*1.35), new T.Vector2(k,0), new T.Vector2(0,k*1.35)], 5)
     s.add(facet.scale(1,main ? 1.85 : 1.34,1).rotateZ(.3*sin(a*3)).rotateY(-a).translate(x,y,z), tint,.5)
     s.add(new T.OctahedronGeometry(k*.48).scale(.74,2,.74).translate(x,y,z), tint,1.7)

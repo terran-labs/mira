@@ -23,6 +23,8 @@ export function vessel(id: number) {
     }
     s.add(new T.IcosahedronGeometry(3.5,1).scale(1,.85,1.6), ink)
     s.add(new T.SphereGeometry(2,16,10).translate(0,.7,-4),color,signal)
+    for (const r of [2.12, 2.58]) s.add(new T.TorusGeometry(r,.1,5,28)
+      .translate(0,.7,-4),r<2.4 ? amber : color,signal)
   } else if (id === 1) {
     // Upright open wheel with three satellite pods.
     s.add(new T.TorusGeometry(5.7,1.4,8,36).scale(1.36,.76,1),jade)
@@ -32,20 +34,25 @@ export function vessel(id: number) {
     for (let j = 0; j < 3; j++) {
       const a = j*PI*2/3, x = 8*sin(a), y = 4*cos(a)
       s.add(new T.IcosahedronGeometry(1.9,1).scale(1,.75,2.8).translate(x,y,0),amber)
-      s.add(new T.OctahedronGeometry(1.3).translate(x,y,-4),color,signal)
+      s.add(new T.OctahedronGeometry(1.3).translate(x,y,-4.8),color,signal)
+      s.add(new T.TorusGeometry(1.62,.14,5,20).scale(1,.79,1).translate(x,y,-2.5),shell,2)
     }
     s.add(new T.OctahedronGeometry(2.5).scale(1,.8,1.7),color,signal)
   } else {
-    // Nautilus. The offset spiral wraps a suspended polyhedral engine.
-    for (let j = 0; j < 15; j++) {
-      const a = j*2.4, r = 3 + j*.39
-      const g = new T.IcosahedronGeometry(1.5).scale(1.12,.8,3.3)
-        .rotateX(-.32).rotateY(-a).translate(r*cos(a), j*.36-2, r*sin(a))
-      s.add(g,j%2 ? shell : jade)
-      s.add(new T.OctahedronGeometry(1).translate(r*cos(a),j*.36-.95,r*sin(a)),color,signal)
+    // Three spiral fins form a turbine around a vertically suspended core.
+    for (let i = 0; i < 3; i++) {
+      const blade = (t: number, a: number): [number,number,number] => {
+        const theta = i*2*PI/3 + t*1.65
+        const f = sin(PI*t)**.6
+        const r = 2 + 9*t + 2.3*f*cos(a)
+        return [r*cos(theta), 6*t*t-1.5 + f*sin(a), r*sin(theta)]
+      }
+      s.sweep(20, 10, blade, i ? jade : shell)
+      for (const a of [0, PI]) s.vein(t => blade(t,a),.2,color,signal,16)
+      s.vein(t => blade(t,PI/2),.13,amber,3,16)
     }
-    s.add(new T.IcosahedronGeometry(3.8,1),ink)
-    s.add(new T.TorusGeometry(4,.48,6,32).rotateX(PI/2),color,signal)
+    s.add(new T.OctahedronGeometry(3.4).scale(1,1.56,1),color,signal)
+    s.add(new T.TorusGeometry(4,.48,6,32).rotateX(PI/2),amber,1)
   }
   return s.finish()
 }

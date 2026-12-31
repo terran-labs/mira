@@ -153,9 +153,9 @@ export function court(ground: Ground) {
     ], violet)
     // Slit windows follow the twist of the inner wall.
     for (let j = 0; j < 12; j++) {
-      const a = angle + .17 + j*.005
-      trim.add(new T.CylinderGeometry(.23, .23, 6, 5).rotateX(PI/2).rotateY(-a)
-        .translate(39.5*cos(a), 40+j*1.36, 39.5*sin(a)), j%3 ? cyan : gold, 3)
+      const y = 40+j*1.36, t = (y-39)/19, r = 39.44-.8*t, off = 4+2*t
+      trim.add(new T.CylinderGeometry(.23, .23, 5, 5).rotateX(PI/2).rotateY(-angle)
+        .translate(r*cos(angle)-off*sin(angle), y, r*sin(angle)+off*cos(angle)), j%3 ? cyan : gold, 3)
     }
     return { x: 23*cos(angle), z: 23*sin(angle), radius: 6.4, topY: h }
   })
