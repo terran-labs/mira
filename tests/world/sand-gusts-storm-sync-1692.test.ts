@@ -346,5 +346,31 @@ describe('#1692 storm-synchronized Desert SandGusts', () => {
     } finally {
       gusts.dispose()
     }
+
+    // Night desert wisps retain a gentle moonlit/starlit visibility lift without altering daytime opacity.
+    const desertGround = {
+      size: 1024,
+      heightAt: () => 12,
+      liquidHeightAt: () => -50,
+      lookIndex: () => LOOK_DESERT_SAND,
+    }
+    const nightSky = {
+      sunColor: new T.Color(0.65, 0.72, 0.85), // Moonlight color remains bright even at night
+      lightDirection: new T.Vector3(0.3, 0.5, -0.7).normalize(),
+      horizonColor: new T.Color(0.85, 0.78, 0.65),
+    }
+    params.set('world.atmosphere', 1)
+    const nightGusts = new SandGusts({ scene, camera }, desertGround, nightSky)
+    try {
+      nightGusts.update(0)
+      const dayOp = nightGusts.liveStormState.effectiveOpacity
+      nightSky.horizonColor.setRGB(0.01, 0.015, 0.025)
+      nightGusts.update(0)
+      const nightOp = nightGusts.liveStormState.effectiveOpacity
+      expect(nightOp).toBeGreaterThan(dayOp * 1.2)
+      expect(nightOp).toBeLessThan(0.75)
+    } finally {
+      nightGusts.dispose()
+    }
   })
 })
