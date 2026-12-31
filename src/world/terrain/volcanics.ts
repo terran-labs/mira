@@ -61,6 +61,7 @@ import { LENS_BAND, updateDrawnSea } from '../water/drawnSurface'
 import { setSeaShield } from '../water/seaShield'
 import { WaterfallMist, cascadeSpraySources, fallsFromRivers } from '../water/mist'
 import { type ConfluencePoint, type ContainedHalfWidth, waterRibbon, clipRiverAboveLevel, computeContainedHalfWidths, confluenceLine, createFallMaterial, IN_STILL, receivingWater, riverCrossing, riverPieces, seatLevel, waterRiverLines } from '../water/falls'
+import { joinLava } from './lavaJunctions'
 import { fallImpacts, lavaFallLine } from './obsidianBlades/falls'
 import { paletteFor } from './palettes'
 import { retire } from '../../core/retire'
@@ -848,14 +849,7 @@ export class Volcanics implements System {
     if (this.warmInlandMesh) yield this.warmInlandMesh
     // Cadence and strength can change in play. Prepare every caldera that can erupt.
     yield* this.geyserMeshes()
-    // The banks' stones, embers and fumes are hidden until the camera is near: warm them now.
-    if (this.pendingInland && this.banksWanted && this.stonesFor !== this.sampler.data) {
-      this.ensureBankDressWarm()
-    } else {
-      this.makeBankDress()
-    }
-    if (this.bankRocks) yield* this.bankRocks.precompileMeshes()
-    if (this.bankEmbers) yield* this.bankEmbers.precompileMeshes()
+    yield* this.bankMeshes()
     // Open leads (#892): their water, one shelf tile and one wall tile, which share their materials with the rest.
     // They are hidden unless a lead is in sight. The covered draw shows them itself, and it comes after this list
     // is read, so nothing here may show them only for the moment they are handed over (#1019).
@@ -867,9 +861,22 @@ export class Volcanics implements System {
     if (this.flowsAreLava && !settings.dry && lava.lake) yield* this.geyser.precompileMeshes()
   }
 
-  /** Request the lead water on ice and the flame and smoke sprites on Fire even out of sight. */
+  private *bankMeshes(): Iterable<THREE.Mesh> {
+    if (this.pendingInland && this.banksWanted && this.stonesFor !== this.sampler.data) {
+      this.ensureBankDressWarm()
+    } else {
+      this.makeBankDress()
+    }
+    if (this.bankRocks) yield* this.bankRocks.precompileMeshes()
+    if (this.bankEmbers) yield* this.bankEmbers.precompileMeshes()
+  }
+
+  /** Request the lead water on ice and the banks and geyser on Fire even out of sight. */
   *precompileLongestMeshes(): Iterable<THREE.Mesh> {
-    if (this.sampler.data.settings.look === 0) yield* this.geyserMeshes()
+    if (this.sampler.data.settings.look === 0) {
+      yield* this.bankMeshes()
+      yield* this.geyserMeshes()
+    }
     const water = this.leadClip?.group.children[0]
     if (water) yield water as THREE.Mesh
   }
@@ -1177,12 +1184,12 @@ export class Volcanics implements System {
           alongSurface: true,
         })
       if (!p.v2) clearCascadeBed(ribbon, false, r.width * 0.5)
-      this.addMesh(ribbon, this.lavaRiver.material, false, p.riverStep, 0, true)
+      this.addMesh(joinLava(ribbon, p.data, r, p.seaLevel), this.lavaRiver.material, false, p.riverStep, 0, true)
       this.hasRiverMesh = true
       return
     }
     const ribbon = buildRiverSurface(p.ground, riverLine, r.width + 1.5, () => 0, p.riverStep, { minY: p.seaLevel })
-    this.addMesh(ribbon, this.lavaRiver.material, false, p.riverStep, 0, true)
+    this.addMesh(joinLava(ribbon, p.data, r, p.seaLevel), this.lavaRiver.material, false, p.riverStep, 0, true)
     this.hasRiverMesh = true
   }
 
@@ -1845,7 +1852,7 @@ export class Volcanics implements System {
         yield* this.lay(name, !moved || streamOn(moved, r), () => {
           const ribbon = make()
           if (!v2) clearCascadeBed(ribbon, false, r.width * 0.5)
-          return add(ribbon, this.lavaRiver.material, false, riverStep)
+          return add(joinLava(ribbon, data, r, hotSeaLevel), this.lavaRiver.material, false, riverStep)
         })
         this.hasRiverMesh = true
         yield
@@ -1861,7 +1868,8 @@ export class Volcanics implements System {
         continue
       }
       yield* this.lay(name, !moved || streamOn(moved, r), () =>
-        add(buildRiverSurface(ground, unseatedLine, r.width + 1.5, () => 0, riverStep, { minY: hotSeaLevel }), this.lavaRiver.material, false, riverStep))
+        add(joinLava(buildRiverSurface(ground, unseatedLine, r.width + 1.5, () => 0, riverStep, { minY: hotSeaLevel }),
+          data, r, hotSeaLevel), this.lavaRiver.material, false, riverStep))
       this.hasRiverMesh = true
       yield
     }
@@ -2321,7 +2329,8 @@ export class Volcanics implements System {
     const leadWaterActive = this.leadClip !== null
     const stillWaterActive = !flowsAreLava && (this.hasStillMesh || this.moonpools.length > 0)
     const riverWaterActive = !flowsAreLava && this.hasRiverMesh
-    if (seaIsLava) this.lavaSea.update(dt, level, dim, crustDim)
+    const fire = !!this.sampler.data.fireRegions && this.sampler.data.settings.look === 0
+    if (seaIsLava) this.lavaSea.update(dt, level, dim, crustDim, fire)
     if (this.hasFalls) {
       this.mist.update(dt, this.camera?.position.x ?? 0, this.camera?.position.z ?? 0, this.camera?.position.y ?? 0, mistDim)
     }
@@ -2373,7 +2382,8 @@ export class Volcanics implements System {
     if (!this.cameraLed) this.syncDrawnSea(level)
     if (!(this.pendingInland && this.leavesInland()) && this.banks.update(this.camera?.position.x ?? 0, this.camera?.position.z ?? 0, dim) >= 0 && this.banksWanted) this.lightBanks()
     if (flowsAreLava) {
-      if (this.hasStillMesh || this.hasRiverMesh) this.lavaRiver.update(dt, 0, dim, crustDim)
+      // The sea may have drawn under cover before any inland mesh existed.
+      if (this.hasStillMesh || this.hasRiverMesh) this.lavaRiver.update(dt, 0, dim, crustDim, fire, fire && seaIsLava ? this.lavaSea.age : undefined)
     }
     if (this.camera) { this.emitters.listener.x = this.camera.position.x; this.emitters.listener.y = this.camera.position.y; this.emitters.listener.z = this.camera.position.z }
     this.emitters.update(dt)

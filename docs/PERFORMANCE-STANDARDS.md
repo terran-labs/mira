@@ -269,6 +269,7 @@ Lava banks (`lava.bankStyle`, issue #401, 6 December 2026; graduated to default 
 - In the lava's shader, one uniform branch on shore fragments; inside it, with the setting on, four noise reads on the cooling edge. It is in the shipped shader at every level.
 - Cooled lobes and clinker (`LavaBankRocks.ts`): one lit material and two instanced draws, 320 triangles a stone near and 80 far. Each stone changes on its own, at 50 m times the level's detail share for each metre of its radius, and shrinks into the ground at the end of its reach: 330 m for each metre of radius, 230 m at most (#1015). `lava.bankRocks` sets how many draw (none at Minimal and Low, 0.6 at Medium). A stone that does not draw, or is out of view, is not submitted. They cast no shadow. Counted offline on the volcanic world, seed 1, from 160 places on its banks at High (24 December 2026), before and after: the median view 139,000 and 28,000 triangles on desktop, 113,000 and 7,000 on phones held upright; the worst 317,000 and 73,000, 281,000 and 34,000. Its frame cost has not been measured.
 - Embers and fumes (`LavaBankEmbers.ts`): two additive instanced draws of at most 72 and 18 quads, written on the main thread each frame; none at Minimal and Low (`lava.bankEmbers`).
+- Fire's open lava (#1699) runs in the existing sea and river pipeline. The current follows the channel until it meets another ribbon or the sea. There the overlapping meshes share a clock and a repeating world pattern. The junction weights occupy the existing confluence attribute. The bank instances on Fire use glass fragments with 48 triangles near and 32 far. On Nexus, Chrome 159 generated 108,587 characters of Medium lava WGSL at 630f1f16a, up from 101,775 at b82fba07b. Both use eight fragment texture reads and one vertex texture read. Across four views on seed 397952 at 792 × 385, median lava draw cost ranged from 0.012 to 0.105 ms, compared with 0.112 to 0.234 ms at baseline. GPU timestamps compare frames with lava enabled and skipped in groups of four. The timing spread on the shared machine makes small differences inconclusive.
 - Fire falls (#1699) split the river's own indexed ribbon around the broken lip. The lava shader reuses the confluence weights for flight time and the blend at the lip and foot. Only the falling section evaluates the extra flow noise. Impact sparks share the bank ember budget. The glass field batches the plates with the blades and bakes the distance to the two streams into the vertices under cover.
 - Ground cover asks one more distance question of a cell beside lava when it is planted.
 
@@ -1248,8 +1249,10 @@ heights. An edit, a world arch or a missing plan leaves placement to the page.
 Glass still becomes solid under cover, with the same short task yields as the animals.
 Fire fetches its tree module during the flight. The first covered world draw requests the
 trees, their distant pictures and merged groundcover even over bare ground. Fire also requests
-the arrival volume and beam, the active waterline lens and any geyser sprites before staging
-the fleet. Once the banks are mapped, the liquid effects take the dive camera's position at
+the arrival volume, beam and cloud, pad motes, shared guide hologram, waterline lens and
+geyser sprites before staging the fleet. Both lava stone levels, embers and fumes join that
+draw with a small sample of the bank. Full stone placement still overlaps compilation.
+Once the banks are mapped, the liquid effects take the dive camera's position at
 zero elapsed time under cover. Later discovery still picks up slow imports and unmerged plants.
 A fresh automatic Rift entry also uses the terrain worker, which picks a canyon and room for the
 other drivers while generating the ground (#1097). Saved positions and invites keep their destinations.
