@@ -45,6 +45,7 @@ export async function serveStable({ dir, port, channel: namedChannel }) {
   const publicWorldCreationMod = await loadOptionalSnapshotModule('server/publicWorldCreation.ts');
   const sharedPublicRoomsMod = await loadOptionalSnapshotModule('shared/publicRooms.ts');
   const sharedPublicSearchMod = await loadOptionalSnapshotModule('shared/publicSearch.ts');
+  const sharedVanityAliasesMod = await loadOptionalSnapshotModule('shared/vanityAliases.ts');
   const { channelOf } = await tsImport(new URL('../shared/channel.ts', import.meta.url).href, options);
   // Load the shared Node HTTP/WS room wiring from the snapshot when available, falling back to
   // this repo's helper for snapshots frozen before server/nodeRoomServer.ts existed; every room,
@@ -97,13 +98,20 @@ export async function serveStable({ dir, port, channel: namedChannel }) {
       // not from another server that answered the same port on the other loopback address.
       if (pathname === '/__served') { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify({ pid: process.pid, root })); return; }
       if (pathname.includes('\0') || pathname.includes('\\')) { res.writeHead(400).end(); return; }
-      const requested = resolve(root, '.' + (pathname === '/' ? '/index.html' : pathname));
+      const isVanity = Boolean(sharedVanityAliasesMod?.isVanityAliasPath?.(pathname));
+      const isForge = pathname === '/forge' || pathname === '/forge/';
+      const mappedPath = pathname === '/' || isVanity
+        ? '/index.html'
+        : isForge && await exists(join(root, 'forge.html'))
+          ? '/forge.html'
+          : pathname;
+      const requested = resolve(root, '.' + mappedPath);
       if (!inside(root, requested)) { res.writeHead(403).end(); return; }
       const file = await realpath(requested);
       if (!inside(root, file)) { res.writeHead(403).end(); return; }
       const info = await stat(file);
       if (!info.isFile()) { res.writeHead(404).end(); return; }
-      const fresh = ['index.html', 'build.json'].includes(relative(root, file));
+      const fresh = ['index.html', 'forge.html', 'build.json'].includes(relative(root, file));
       // Both hashed names the Worker marks immutable (isHashedPath, server/worker.ts): name-HASH.ext, and name.HASH.ktx2 or .glb.
       const hashed = /^\/assets\/.*-[\w-]{8,}\.[\w.]+$/.test(pathname) || /^\/assets\/(?:vehicles|terrain)\/.*\.[\w-]{8,}\.(?:glb|ktx2)$/.test(pathname);
       res.writeHead(200, { 'Content-Type': mime[extname(file)] ?? 'application/octet-stream', 'Content-Length': info.size, 'Cache-Control': fresh ? 'no-store' : hashed ? 'public, max-age=31536000, immutable' : 'no-cache', 'X-Content-Type-Options': 'nosniff' });

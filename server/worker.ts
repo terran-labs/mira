@@ -1,4 +1,5 @@
 import { linkedWorld, invitePreview, type PreviewWorld } from './linkPreview'
+import { resolveVanityAlias } from '../shared/vanityAliases'
 import { worldName } from '../src/world/worldName'
 import { recipeIdForLook } from '../shared/recipes'
 import { createdPublicRoom, exactPublicBase, exactPublicRoom, isPublicWorldAttempt, MEET_ROOM_SOFT_CAP, type CreatedPublicWorld } from '../shared/publicRooms'
@@ -457,8 +458,17 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     }
     return asset
   }
-  const result = await serveVersioned(req, url, env)
-  if ((url.pathname !== '/' && url.pathname !== '/index.html') || req.method !== 'GET' ||
+  const vanity = (req.method === 'GET' || req.method === 'HEAD') ? resolveVanityAlias(url.pathname) : null
+  const result = vanity
+    ? await (() => {
+        const docUrl = new URL(url.href)
+        const direct = DIRECT.exec(url.pathname)
+        if (direct && !docUrl.searchParams.has('v')) docUrl.searchParams.set('v', direct[1])
+        docUrl.pathname = '/'
+        return serveVersioned(new Request(docUrl, { method: req.method, headers: req.headers }), docUrl, env)
+      })()
+    : await serveVersioned(req, url, env)
+  if ((!vanity && url.pathname !== '/' && url.pathname !== '/index.html') || req.method !== 'GET' ||
       result.status !== 200 || !result.headers.get('content-type')?.startsWith('text/html')) return result
   const page = new Response(result.body, result)
   page.headers.append('vary', 'User-Agent')
@@ -476,7 +486,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       }
     } catch { /* The invite still describes the world encoded in the link. */ }
   }
-  return invitePreview(page, url, world)
+  return invitePreview(page, url, world, vanity)
 }
 
 /** The runtime flag as this isolate last heard it from the registry, and when (ms). */

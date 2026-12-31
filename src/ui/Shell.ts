@@ -4794,6 +4794,8 @@ export class Shell implements System {
 
   /** What a visitor's link says about a planet, for its card (`?meet=`, world/linkStart.ts). Set by main.ts; absent, nothing is said. */
   linkGuest?: (recipe: RecipeId) => string | undefined
+  /** Optional custom CTA label for the planet card's primary arrival button. */
+  linkCta?: (recipe: RecipeId) => string | undefined
   /** The planet of such a link: its card opens by itself, once, when the lobby stands complete. Never over anything the visitor has opened. */
   linkCard?: RecipeId
   /** Asked by `lobbyUpdate`, the only tick a lobby over an unentered world has, and by `update` in a lobby without the galaxy. */
@@ -4805,7 +4807,23 @@ export class Shell implements System {
     if (!this.publicDirectoryVisible() || this.galaxy && !this.galaxy.awaitsChoice) return
     this.linkCard = undefined
     const world = this.galaxyWorlds.find(world => world.id === recipe)
-    if (world) this.activateGalaxyWorld(world, undefined, true)
+    if (world) {
+      this.activateGalaxyWorld(world, undefined, true)
+      return
+    }
+    // Defensive fallback when a linked planet is not currently orbiting in the lobby (e.g. gated world):
+    // open the BiomeBanner in single-destination mode with capacity-aware public seating.
+    this.openDestinationBanner({
+      id: recipe,
+      recipe,
+      name: this.linkGuest?.(recipe),
+      enterLabel: this.linkCta?.(recipe) ?? 'Start Beside Them',
+      enter: () => {
+        if (!this.openingPublicWorld) {
+          void this.enterPublicInstance({ room: publicRoomFor(recipe), recipeId: recipe, slot: 1, joinable: true }, true)
+        }
+      },
+    })
   }
 
   private trackBiomeSelection(): void {
@@ -5229,6 +5247,7 @@ export class Shell implements System {
       markHeight: () => this.galaxy?.markShown ? this.galaxy.wordmarkScreenBox()?.height : undefined,
       name: row => this.publicPlanetName(row),
       guest: recipe => this.linkGuest?.(recipe),
+      meetLabel: recipe => this.linkCta?.(recipe),
       meetName: (recipe, rows) => {
         const base = publicRoomFor(recipe), slot = linkedPublicSlot(base, rows, MEET_ROOM_SOFT_CAP)
         const row = rows.find(row => row.room === publicRoomId(base, slot))

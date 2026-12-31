@@ -153,6 +153,7 @@ import { phoneHome } from './world/ufo/phoneHome'
 
 import { consumeLocalReloadView, consumeUpdateReload, openUpdatesWhenReady } from './ui/updates/updateReload'
 import { airVolumeStats } from './world/weather/airVolume'
+import { resolveVanityAlias, stripVanityPath } from '../shared/vanityAliases'
 
 /** People in this room besides this player. Set once the room is joined; build mode is for solo worlds (#542). */
 let roomHumans: () => number = () => 0
@@ -167,10 +168,11 @@ async function main(): Promise<void> {
   applyCelebrationQuery(location.search)
   const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
   const reloaded = navigation?.type === 'reload'
-  // ?meet=yeti and ?meet=polar-bear (world/linkStart.ts): a visit that opens the link starts beside them and not on the pad. A
-  // reload resumes where the player drove to. Read once here; the start is asked for once, at the first arrival, when the
-  // room's clock is known. Its picture is held until the player takes the controls (core/linkCamera.ts).
-  const linkStart = readLinkStart(query, undefined, reloaded)
+  // ?meet=yeti and ?meet=polar-bear (world/linkStart.ts) as well as vanity URLs (/yeti, /geckos, shared/vanityAliases.ts):
+  // a visit that opens the link starts beside them and not on the pad. A reload resumes where the player drove to.
+  // Read once here; the start is asked for once, at the first arrival, when the room's clock is known.
+  const vanityAlias = resolveVanityAlias(location.pathname)
+  const linkStart = readLinkStart(query, undefined, reloaded, undefined, vanityAlias)
   let linkHold: LinkCameraHold | undefined, linkFollows: string | undefined
   const linkWorld = (others: readonly { x: number; y: number; z: number }[], again: boolean | 'lifting') => {
     const room = hostControls()
@@ -244,6 +246,7 @@ async function main(): Promise<void> {
   const room = exactPublicRoom(roomFromQuery(query)) ?? ''
   const returnLobbyURL = () => {
     const url = new URL(location.href)
+    url.pathname = stripVanityPath(url.pathname)
     for (const key of ['room', 'world', 'planet', 'seed', 'autoplay']) url.searchParams.delete(key)
     return url
   }
@@ -373,6 +376,7 @@ async function main(): Promise<void> {
   const { shell, audio } = lobby
   shell.hasWorldToResume = Boolean(saved)
   shell.linkGuest = recipe => linkStart.says(recipe)
+  shell.linkCta = recipe => linkStart.cta(recipe)
   // A visit that goes straight into a world has no lobby to open the card in.
   if (!straightIn && !localView && !showUpdates && !query.has('forge')) shell.linkCard = linkStart.card
   const pause = new PauseState()
@@ -479,7 +483,7 @@ async function main(): Promise<void> {
 
   let worldAttached = false
   let initialChoiceKind: string | undefined
-  let linkVehicle: 'buggy' | 'hovercraft' | undefined
+  let linkVehicle: 'buggy' | 'hovercraft' | 'cyber' | undefined
   // Vehicles that stay planted on the seabed at rest by pure physics (#1259): Buggy (water.sink = 0.6),
   // Omega (buoyancy = 0), and Tank (buoyancy = 0). Buoyant saved craft (Cyber, Jet, Hovercraft, Rey)
   // float off the bed unless the visitor explicitly named `?vehicle=`.
@@ -554,8 +558,10 @@ async function main(): Promise<void> {
     // then a matching resume or saved preference.
     const choice = readVehicleChoice()
     initialChoiceKind = choice.vehicleKind
-    linkVehicle = saved || query.has('vehicle') ? undefined : linkStart.underwater && !SEABED_VEHICLES.has(choice.vehicleKind) ? 'buggy'
-      : linkStart.afloat && choice.vehicleKind !== 'hovercraft' ? 'hovercraft' : undefined
+    linkVehicle = saved || query.has('vehicle') ? undefined
+      : linkStart.vehicle ? linkStart.vehicle
+        : linkStart.underwater && !SEABED_VEHICLES.has(choice.vehicleKind) ? 'buggy'
+          : linkStart.afloat && choice.vehicleKind !== 'hovercraft' ? 'hovercraft' : undefined
     const kind = resolveInitialVehicleKind(query.get('vehicle') ?? linkVehicle, saved?.kind ?? choice.vehicleKind)
     const initialConfig = resolveVehicleConfig(kind, direct ? direct.config : choice.vehicleConfigs?.[kind] ?? 0)
     if (kind === 'buggy' || kind === 'buggy-syn3h') await firstWorld.pieces(buggyTemplateSteps())
