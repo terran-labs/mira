@@ -40,6 +40,12 @@ export function* garden(town:TownSite,far:boolean,climb:Station[]) {
     index.push(i,i+1,i+2)
     if(d)index.push(i,i+2,i+3)
   }
+  // A light strip colours the stone beneath it. Interpolate the packed
+  // material values across the face instead of adding lights or a pass.
+  function fade(top:Paint,base:Paint,a:Vector3,b:Vector3,c:Vector3,d:Vector3){
+    face(top,a,b,c,d)
+    paint.splice(paint.length-8,8,...base,...base)
+  }
   // Clip each geodesic face against the equator before insetting the
   // pane. The ribs follow the actual pane edges even at the cut.
   const sphere=new IcosahedronGeometry(1,far?3:7)
@@ -167,6 +173,22 @@ export function* garden(town:TownSite,far:boolean,climb:Station[]) {
     }
   }
 
+  function rosette(p:Vector3,i:number,size:number){
+    // A curl of leaves over the edge of the planter, lit from the centre.
+    const root=raised(p,.02)
+    for(let n=0;n<7;n++){
+      const d=ring[(i*5+n*49)%128],w=V(-d.z,0,d.x)
+      const h=size*(.44+.15*((i+n)%5))
+      const bend=raised(p,h*.63).addScaledVector(d,size*.43)
+      const a=bend.clone().addScaledVector(w,size*.22)
+      const b=bend.clone().addScaledVector(w,-size*.22)
+      const tip=raised(p,h*.48).addScaledVector(d,size*.93)
+      face(n%2?sage:moss,root,a,tip,b)
+    }
+    const bud=raised(root,size*.72)
+    face(amber,raised(bud,-size*.27),bud.clone().addScaledVector(ring[i%128],size*.14),
+      raised(bud,size*.24),bud.clone().addScaledVector(ring[i%128],-size*.14))
+  }
   // Leave the entry and the roads across the hub open. The short
   // western balcony bridges the return lane on its way down to sand.
   for(const [r,y,inner,arcs] of [
@@ -189,7 +211,8 @@ export function* garden(town:TownSite,far:boolean,climb:Station[]) {
         if(bottom>0)wall(inner,bottom,r,bottom,bronze,true)
         if(!far){
           wall(r-1,y+.06,r-2,y+.06,amber)
-          wall(r-2,y+.06,r-6,y+.06,bronze)
+          fade([191,117,60,glow],bronze,point(i,r-2,y+.06),point(j,r-2,y+.06),
+            point(j,r-6,y+.06),point(i,r-6,y+.06))
           wall(r-6,y+.06,r-6.5,y+.06,cream)
           for(let k=y-5;k>Math.max(bottom+1,11);k-=4){
             wall(r+.06,k,r+.06,k+.53,amber)
@@ -202,10 +225,20 @@ export function* garden(town:TownSite,far:boolean,climb:Station[]) {
               wall(16.8,h-1,15.45,h-.28,ceramic,true)
               wall(15.45,h-.28,15.45,h+.32,cream,true)
               wall(15.45,h+.32,17,h+.32,moss,true)
+              fade([193,112,57,glow],earth,point(i,16.9,h-.8),point(j,16.9,h-.8),
+                point(j,16.9,h-4.5),point(i,16.9,h-4.5))
+              if(i%2===0)rosette(point(i,15.9,h+.32),i+h,1.08+(i+h)%3*.24)
             }
-            if(i%4===0)lantern(point(i,16,44))
+            if(i%4===0)lantern(point(i,17.55,44))
           }
-          if((i-start)%2===0)lantern(point(i,r-3,y))
+          if((i-start)%2===0){
+            lantern(point(i,r-3,y))
+            rosette(point(i,r-7.6,y+.04),i,1.2+i%3*.25)
+          }
+          if(bottom<0 && r!==32){
+            const a=point(i,r+.09,y-2),b=point(j,r+.09,y-2)
+            fade([202,116,69,glow],earth,a,b,raised(b,-2.8),raised(a,-2.8))
+          }
         }
       }
       for(const k of [start,end]){
@@ -233,6 +266,7 @@ export function* garden(town:TownSite,far:boolean,climb:Station[]) {
               if(d>.6||e>.6)barrier(u,v,w,x)
             }
             const tint=q===0||q===7?bronze:q===3||q===4?cream:amber
+            if(q===2||q===6)rosette(at(a,5.98,.74),k+q+l,1.23)
             band(0,4.5,.25,.25,tint)
             band(4.5,5.2,.25,1.3,ceramic)
             band(5.2,5.7,1.3,1.4,cream)
