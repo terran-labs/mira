@@ -13,7 +13,7 @@ import { skyAccessLight } from '../caves/skyAccessNodes'
 import { RIFT } from '../regionalGeology'
 import { bankGround } from '../lavaBanks'
 import { shadeAt } from '../seamShift'
-import { FIRE_ROCK, fireReflection, fireSpecular } from '../fireReflection'
+import { FIRE_ROCK, fireCut, fireSpecular } from '../fireReflection'
 
 // Use the ground's basalt hues at the lower reflectance of fresh glass.
 // Scale once in linear space, leaving the sun glint and lava light alone.
@@ -68,7 +68,8 @@ export function bladeSurface(masked = false, baked = false) {
   const rim = smoothstep(0.93, 1, f.w).mul(clear).toVar()
   const tone = mix(polished, broken, fracture)
     .mul(bands.mul(0.12).add(grain.mul(0.3)).add(1)).add(edge.mul(rim))
-  const rough = fracture.mul(0.74).add(0.19).add(bands.mul(0.19)).sub(rim.mul(0.055)).clamp(0.17, 0.93)
+  const cut = fireCut(normalView)
+  const rough = fracture.mul(0.74).add(0.19).add(bands.mul(0.19)).sub(rim.mul(0.055)).add(cut.roughness).clamp(0.17, 0.93)
   const bank = bankGround(p, normalWorld, distance, tone, rough, time)
   // Occlusion between closely packed fracture planes cuts the broad
   // reflection of the sky. Leave the fresh cutting edges fully exposed.
@@ -82,7 +83,6 @@ export function bladeSurface(masked = false, baked = false) {
   // it would project the same glowing crack all the way up the wall.
   const bounce = attribute<'float'>('ember', 'float')
   const incident = fill.add(bank.light.mul(baked ? bounce : rim.mul(0.65).add(1.15)))
-    .add(fireReflection(normalView, rough, rim))
   const reflected = varying(ember.mul(bounce))
   material.emissiveNode = skipInNormalsPrePass(baked ? incident.add(reflected.mul(reflected)) : incident, vec3(0))
 
@@ -93,7 +93,7 @@ export function bladeSurface(masked = false, baked = false) {
   const t = sy.cross(view).toVar(), b = view.cross(sx)
   const det = sx.dot(t).toVar()
   const slope = t.mul(relief.dFdx()).add(b.mul(relief.dFdy())).mul(det.sign()).div(max(det.abs(), 1e-10))
-  material.normalNode = view.sub(slope).normalize()
+  material.normalNode = cut.normal.sub(slope).normalize()
   applyCurve(material)
   return material
 }

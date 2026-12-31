@@ -37,7 +37,7 @@ import {
   DESERT_WIND, LOOK_DESERT_SAND, applyAeolianSandColor, applyAeolianSandRoughness, makeAeolianSandSignal, uSandCraft,
 } from './aeolianSand'
 import { applyFireHistory } from './fireHistoryShading'
-import { FIRE_ROCK, fireReflection, fireSpecular } from './fireReflection'
+import { FIRE_ROCK, fireCut, fireSpecular } from './fireReflection'
 import { exposedGlass, openGlass, openGlassLighting, volcanicRifts } from './volcanicRifts'
 import { PAD_SURFACE_RADIUS, ROAD_WIDTH } from './roadConstants'
 import { PLANET_ROAD_SURFACES, rasterCauseway, roadSurfacePaletteFor, volcanicMasonry } from './routeSurface'
@@ -2884,6 +2884,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
    * groundBedColour gives other seabeds (#1237). In the render group: other materials read it.
    */
   const uSierraLakeBed = uniform(0).setGroup(renderGroup)
+  let curFireGlass: GroundNode = float(0)
   let curKalraithObs: GroundNode = float(0)
 
   /**
@@ -3493,7 +3494,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       setSunWall(material, { normal: baseHeadlightNormal, keeps: glowing ? curGlacial!.held : null })
       material.setupLightingModel = rich && curGlacial
         ? (curSnowGlint && !leanMobile ? curGlacial.lightingModel(curSnowGlint) : curGlacial.setupLightingModel)
-        : biomeFire ? fireSpecular(() => curRift.w.min(1))
+        : biomeFire ? fireSpecular(() => curFireGlass, () => curRift.w.min(1))
         : biomeKalraith || biomeSeam ? openGlassLighting(vec3(surfaceNormal).y, curKalraithObs, curRoadPad.paved, () => curRift.w.min(1))
         : THREE.MeshStandardNodeMaterial.prototype.setupLightingModel
       const lit = material as unknown as { __miraSubsurface?: { grazing: boolean; active: GroundNode } }
@@ -3577,19 +3578,18 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   // Expose the unperturbed geometric normal so grazing vehicle headlights blend cleanly without
   // screen-space bump-normal zebra/diffractive streaks (#1278).
   ;(material as unknown as { headlightBaseNormal?: GroundNode }).headlightBaseNormal = baseHeadlightNormal
-  const groundMinimum = (reflection: GroundNode | null): GroundNode => Fn(() => {
+  const caveGroundMinimum = Fn(() => {
     const out = vec3(0).toVar()
     // Inside a cave the cave's minimum; in the open at night the open ground's, which is kept above it so
     // a cave always reads darker than outside (#715). Both are on-screen values held through the grade.
     const within = caveInside(caveAccessAt(positionWorld)).toVar()
     const { form, floor: openFloor } = outdoorMinimum(normalView)
-    out.assign(mix(reflection ? openFloor.add(reflection) : openFloor, caveMinimumRadiance.mul(form), within))
+    out.assign(mix(openFloor, caveMinimumRadiance.mul(form), within))
     return out
   })()
-  const caveGroundMinimum = groundMinimum(null)
   // `contact`: the #685 trial contact from the banks (bankGround), (height, weight, gloss), while they are drawn.
-  const buildBaseEmissive = (reflection: GroundNode | null = null, contact: GroundNode | null = null): GroundNode => {
-    let em: GroundNode = biomeRouteLook && includeDecking ? curKerbMarkerEmissive : vec3(0)
+  const buildBaseEmissive = (withLava = biomeLava, withSeam = biomeSeam, withSnow = biomeSnow, withRouteLook = biomeRouteLook, withDecking = includeDecking, withKalraith = biomeKalraith, contact: GroundNode | null = null): GroundNode => {
+    let em: GroundNode = withRouteLook && withDecking ? curKerbMarkerEmissive : vec3(0)
     if (includeBasalt) {
       // A little caldera light on the exposed kerb tops. Reserve hot amber for the incisions.
       const face = curLookPat.z.mul(float(1).sub(curLookPat.y.mul(0.42)))
@@ -3598,16 +3598,16 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       em = vec3(0.031, 0.016, 0.011).mul(rim).add(scattered).mul(face)
         .add(vec3(0.37, 0.078, 0.009).mul(curLookAux.z))
     }
-    if (biomeLava) em = em.add(vec3(1.0, 0.2, 0.02).mul((contact ? makeShoreGlow(contact) : shoreGlow).add(lakeGlow)).mul(glow))
-    if (biomeKalraith || biomeSeam) em = em.add(curRift.xyz)
-    if (biomeSnow) {
+    if (withLava) em = em.add(vec3(1.0, 0.2, 0.02).mul((contact ? makeShoreGlow(contact) : shoreGlow).add(lakeGlow)).mul(glow))
+    if (withKalraith || withSeam) em = em.add(curRift.xyz)
+    if (withSnow) {
       const snowSky = biomeGranitic ? vec3(0.027, 0.031, 0.036) : vec3(0.055 * 0.45, 0.125 * 0.45, 0.25 * 0.45)
       em = em.add(snowSky.mul(curSnowShadowAmt))
     }
     // Cave floors never go fully black either (#715): where the terrain's own ground runs inside a cave,
     // the same faint cool minimum as the cave rock, scaled by neither the night level, the depth nor the
     // ground's colour, and nothing in open air.
-    em = em.add(reflection ? groundMinimum(reflection) : caveGroundMinimum)
+    em = em.add(caveGroundMinimum)
     return em
   }
 
@@ -4125,7 +4125,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const crack = crackDark(), hollow: GroundNode = crack ? float(bakedAo).mul(float(1).sub(crack.mul(FAULT_CRACK.shade))) : bakedAo
     // Restore the original graph only when leaving a glazed or a cracked variant.
     let ownAo = crack ? skipInNormalsPrePass(hollow, float(1)) : groundAo
-    let reflectedSky: GroundNode | null = null
+    curFireGlass = float(0)
     if (biomeFire) {
       // Roots use the depth of weathered material. Only its pockets in
       // hollows collect loose loam. Use the existing 8 and 20 m cavity bake.
@@ -4149,13 +4149,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const smooth = clipmap?.viewNormal ?? normalView
       const oriented = face.mul(face.dot(smooth).sign().div(max(face.length(), 1e-10)))
       const plane = clipmap ? mix(vec3(smooth), oriented, clipmap.native.mul(clipmap.open)) : oriented
-      material.normalNode = mix(vec3(shadedNormal), plane, glass).normalize()
+      const cut = fireCut(plane)
+      material.normalNode = mix(vec3(shadedNormal), cut.normal, glass).normalize()
       material.colorNode = mix(baseColour, crust, natural)
       const edge = smoothstep(.02, .18, plane.sub(smooth).length())
-      const rough = fine.mul(.18).add(mid.mul(.19)).add(.44).sub(edge.mul(.17)).clamp(.19, .78)
+      const rough = fine.mul(.12).add(mid.mul(.1)).add(.38).add(cut.roughness).sub(edge.mul(.17)).clamp(.16, .72)
       material.roughnessNode = mix(float(material.roughnessNode as GroundNode), rough, glass)
-      const exposed = mix(natural, glass, .25).mul(mix(.65, 1, hollow)).mul(curRift.w.min(1))
-      reflectedSky = fireReflection(plane, rough, edge).mul(exposed)
+      curFireGlass = glass.mul(curRift.w.min(1))
     }
     if (material.aoNode !== ownAo) material.aoNode = ownAo
     if (!banks || !biomeLava) {
@@ -4185,7 +4185,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         const up = cameraViewMatrix.mul(vec4(0, 1, 0, 0)).xyz
         material.normalNode = mix(vec3(shadedNormal), up, glaze.mul(0.94)).normalize()
       }
-      material.emissiveNode = buildBaseEmissive(reflectedSky)
+      material.emissiveNode = buildBaseEmissive()
       applyDdgi()
       wrapPrePassOutputs()
       return
@@ -4199,7 +4199,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const bank = bankGround(p, surfaceNormal, camDist, material.colorNode, material.roughnessNode, time, contactGloss)
     material.colorNode = bank.colour
     material.roughnessNode = bank.roughness
-    material.emissiveNode = buildBaseEmissive(reflectedSky, bank.contact).add(bank.light)
+    material.emissiveNode = buildBaseEmissive(biomeLava, biomeSeam, biomeSnow, biomeRouteLook, includeDecking, biomeKalraith, bank.contact).add(bank.light)
     applyDdgi()
     wrapPrePassOutputs()
   }
@@ -4242,6 +4242,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     curParting,
     curMarsSignal,
     curDesertAeolian,
+    curFireGlass,
     curKalraithObs,
     curBadlandsProv,
     curGlacial,
@@ -4296,6 +4297,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       curParting = saved.curParting
       curMarsSignal = saved.curMarsSignal
       curDesertAeolian = saved.curDesertAeolian
+      curFireGlass = saved.curFireGlass
       curKalraithObs = saved.curKalraithObs
       curBadlandsProv = saved.curBadlandsProv
       curGlacial = saved.curGlacial
