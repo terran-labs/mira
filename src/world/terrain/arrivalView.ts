@@ -50,6 +50,7 @@ import { spaceBaseTop } from '../architecture/baseFootprint'
 import { laneDrives, type Standing } from '../architecture/siteFootprint'
 import { curveParam } from '../curveParam'
 import { archPierPositions } from './archLayout'
+import { FIRE_MAX_GRADE, FIRE_RUNOUT, FIRE_TURN_RADIUS } from './fireApron'
 import type { TerrainData } from './generate'
 import { lavaSurfaceAt } from './lava'
 import { ARCHETYPE_MAX_HEIGHT } from './monumentLayout'
@@ -252,7 +253,8 @@ export function readArrivalView(sampler: HeightSampler, x: number, z: number, de
     }
     far[i] = clear / farReach
     across[i] = seen > 0 ? seenWater / Math.max(seen, 8) : 0
-    const drives = !base || laneDrives((u, v) => sampler.heightAt(u, v), { x, z }, -dx, -dz, waterNear)
+    const drives = !base || (laneDrives((u, v) => sampler.heightAt(u, v), { x, z }, -dx, -dz, waterNear)
+      && (!data.fireRegions || clearFireExit(sampler, x, z, dx, dz)))
     ring.push({ heading, wall, closed: false, waterNear: wet, drives, clearance: Infinity, coneOpen: false, openRun: 0, score: 0 })
   }
 
@@ -525,6 +527,20 @@ export function opensOnCountry(
     for (let d = MARCH_FROM; d <= arrivalWaterNear.def.default; d += 3) if (wet(at.x + dx * d, at.z + dz * d)) return false
     return laneDrives(height, at, -dx, -dz, arrivalWaterNear.def.default)
   })
+}
+
+// A road cut can run right past the end of the apron. Keep the road
+// intact and face a way out with room to turn either side of the buggy.
+function clearFireExit(s: HeightSampler, x: number, z: number, dx: number, dz: number) {
+  const up = { x: 0, y: 1, z: 0 }
+  const minY = 1 / Math.sqrt(1 + FIRE_MAX_GRADE * FIRE_MAX_GRADE)
+  for (let d = FIRE_TURN_RADIUS; d <= FIRE_RUNOUT; d += 2) {
+    const width = d * .33
+    for (let side = -width; side <= width; side += 2) {
+      if (s.normalAt(x + d * dx - side * dz, z + d * dz + side * dx, up).y < minY) return false
+    }
+  }
+  return true
 }
 
 /** The ring's bearing nearest a heading. */
