@@ -15,6 +15,7 @@ it('keeps Fire land and placement decisions reproducible across browsers', () =>
   // Shared modules still contain older calculations for other worlds.
   const shared = [
     ['terrain/generate', /protectWriteDisk\(s\./],
+    ['terrain/scatter', /ax - bx \* t|site\.width \/ 2 \+ 7/],
     ['terrain/lava', /const sill = fire|> Math.min\(half, pool.radius\)/],
     ['architecture/siteGrading', /const distance = g.landing|px - a\[0\] - t \* sx/],
     ['architecture/spaceBaseLayout', /SPAWN_BLEND_RADIUS \+ spare/],

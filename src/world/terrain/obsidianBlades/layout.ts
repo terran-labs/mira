@@ -101,7 +101,11 @@ export const bladePass: TerrainPass = {
         const x = leg.x + d * leg.dz, z = leg.z - d * leg.dx
         const k = index(x, z)
         if (Math.min(data.heights[index(x + u, z + v)], data.heights[index(x - u, z - v)]) - data.heights[k] >= 1.4) {
-          trough[k] = hot ? 2 : Math.max(1, trough[k])
+          trough[k] = hot ? 3 : Math.max(2, trough[k])
+        } else if (leg.gap >= 2 * cell && !trough[k]) {
+          // A broad seam can be filled level before the pedestal goes in.
+          // Keep its centre line out from between the leaning blades.
+          trough[k] = 1
         }
       }
     }
@@ -112,7 +116,9 @@ export const bladePass: TerrainPass = {
         // Leave the full apron clear of lava. The dense centre of a
         // cluster can close a dry gully between neighbouring blades.
         const d = i * i + j * j
-        if (d <= r * r && (data.heights[t] <= 0 || trough[t] === 2 || (trough[t] && d < .25 * r * r))) return true
+        if (d <= r * r && (data.heights[t] <= 0 || trough[t] === 3)) return true
+        if (trough[t] === 2 && d < .25 * r * r) return true
+        if (trough[t] === 1 && d <= 1) return true
       }
       return false
     }

@@ -2828,6 +2828,26 @@ export function* riverSurfaceSteps(
   const seatFn = options.seat
   const floorY = options.minY ?? -Infinity
   const rows = Math.ceil(RIBBON_PIECE / cols)
+  // On coarser lava strips two short spans often describe one plane.
+  // Test the whole cross section, including both skirts. Never bridge
+  // a bend, a confluence or the measured sections of a glass fall.
+  let lastJoin = -1
+  function straightLavaSpan(i: number, first: number): boolean {
+    if (i < 2 || i - 1 === lastJoin) return false
+    for (let j = i - 2; j <= i; j++) {
+      const p = path[j]
+      if (p.fall || p.blend || p.fade !== 1) return false
+    }
+    // Bound the deviation in metres, even on the wider outer bank.
+    const stride = cols * 3
+    for (let k = first * 3 - stride; k < first * 3; k += 3) {
+      const dx = positions[k] - (positions[k - stride] + positions[k + stride]) * .5
+      const dz = positions[k + 2] - (positions[k + 2 - stride] + positions[k + 2 + stride]) * .5
+      if (dx * dx + dz * dz > .15 * .15
+        || Math.abs(positions[k + 1] - (positions[k + 1 - stride] + positions[k + 1 + stride]) * .5) > .15) return false
+    }
+    return true
+  }
   for (let i = 0; i < pathLen; i++) {
     if (i % rows === 0) yield
     const prev = path[i > 0 ? i - 1 : 0]
@@ -3003,14 +3023,26 @@ export function* riverSurfaceSteps(
         }
         continue
       }
-      for (let j = 0; j < count - 1; j++) {
-        const aj = a + j
+      let stride = cols
+      if (lavaBanks && bankTucked && step >= 2.5 && straightLavaSpan(i, first)) {
+        // Replace the preceding strip. Recheck the longer edges against
+        // the terrain grid so the outer skirt still ends underground.
+        ii -= 6 * (cols - 1)
+        stride *= 2
+        lastJoin = i
+        for (let j = 0; j < cols; j += cols - 1) {
+          const end = (first + j) * 3
+          tuckRiverEdge(ground, positions, end - stride * 3, end, lavaBanks.cell, floorY)
+        }
+      }
+      for (let j = 0; j < cols - 1; j++) {
+        const aj = first - stride + j
         index[ii++] = aj
         index[ii++] = aj + 1
-        index[ii++] = aj + count
+        index[ii++] = aj + stride
         index[ii++] = aj + 1
-        index[ii++] = aj + count + 1
-        index[ii++] = aj + count
+        index[ii++] = aj + stride + 1
+        index[ii++] = aj + stride
       }
     }
   }
