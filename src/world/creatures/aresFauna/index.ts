@@ -473,7 +473,8 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
       }
       const distance = dist2W(eye.x, eye.z, state.x, state.z) + (eye.y - state.y) ** 2
       root.visible = distance < (range * reach) ** 2
-      root.userData.level = distance > (mid * reach) ** 2 ? 2 : distance > close ** 2 ? 1 : 0
+      // The shell plates and the feet need the full skin within 25 m, even on Medium.
+      root.userData.level = distance <= 25 ** 2 ? 0 : distance <= Math.max(28, mid * reach) ** 2 ? 1 : 2
       // Placed whether or not it is drawn, so it is in the same place for every player and tool.
       root.position.set(state.x, state.y, state.z)
       root.rotation.set(0, state.yaw, state.slope, 'YZX')
@@ -481,6 +482,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
       if (!frozen) syncShield(animal, state, dt, simTime, moving, mobile || distance > 40 * 40)
       // The body's own numbers are exact; only the glance and the peek are eased, so a look
       // that begins or ends never snaps.
+      drawn.lounge = state.lounge
       drawn.roll = state.roll; drawn.stride = state.stride; drawn.trot = state.trot; drawn.stand = state.stand; drawn.blink = state.blink
       if (!animal.eased) { animal.peek = state.peek; drawn.yaw = state.lookYaw; drawn.pitch = state.lookPitch; animal.eased = true }
       else if (!frozen) {

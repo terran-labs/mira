@@ -45,3 +45,5 @@ export interface TumblerModel {
   readonly nose: THREE.Object3D
   pose(p: TumblerPose): void
 }
+  /** Relax the spine and stretch the feet along the ground. */
+  lounge?: number
