@@ -144,16 +144,16 @@ describe('Fire flora in-motion continuity (#1700)', () => {
     }
   })
 
-  it('keeps FireFlora.ts free of sector-based occlusion skipping and sharpens 112 px impostor bakes', () => {
+  it('keeps FireFlora.ts free of sector-based occlusion skipping and sharpens 128 px impostor bakes', () => {
     const reachesPhone = fireFloraReachesFor(true, 0.75)
     const reachesDesk = fireFloraReachesFor(false, 1.0)
     expect(reachesPhone[0]).toBeGreaterThan(0)
     expect(reachesPhone[1]).toBeGreaterThan(reachesPhone[0])
     expect(reachesDesk[0]).toBe(45)
     expect(reachesDesk[1]).toBe(105)
-    expect(fireFarDots.def.default).toBe(112)
+    expect(fireFarDots.def.default).toBe(128)
 
-    // Verify 112 px soft bake uses 1 row per scratch slice (3584x448), fills the whole atlas, and leaks zero targets.
+    // Verify 128 px soft bake uses 1 row per scratch slice (4096x512), fills the whole atlas, and leaks zero targets.
     const map = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1)
     const live = new Set<THREE.RenderTarget>()
     const filled = new Map<THREE.RenderTarget, number>()
@@ -181,7 +181,7 @@ describe('Fire flora in-motion continuity (#1700)', () => {
       },
     }
     const plants = [1, 2, 3].map((h) => new THREE.BoxGeometry(1, h, 1))
-    const baked = bakeFireImpostors(renderer as unknown as THREE.WebGPURenderer, plants, map, 112)
+    const baked = bakeFireImpostors(renderer as unknown as THREE.WebGPURenderer, plants, map, 128)
     expect(maxScratchW).toBeLessThanOrEqual(4096)
     expect([...live].map((t) => t.texture)).toEqual([baked.color, baked.normal])
     for (const t of live) expect(filled.get(t)).toBe(t.width * t.height)
