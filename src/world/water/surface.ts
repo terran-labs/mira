@@ -2696,7 +2696,7 @@ export function* riverSurfaceSteps(
     const lb = hwSrc ? hwSrc[i + 1].left : inner
     const ra = hwSrc ? hwSrc[i].right : inner
     const rb = hwSrc ? hwSrc[i + 1].right : inner
-    const segs = Math.max(1, Math.ceil(run / step))
+    const segs = a.fall && b.fall ? 1 : Math.max(1, Math.ceil(run / step))
     for (let k = 0; k < segs; k++) {
       const t = k / segs
       path.push({
@@ -2751,7 +2751,10 @@ export function* riverSurfaceSteps(
     }
   }
 
-  const vertCount = pathLen * cols
+  // Only the feeder and fall have a fixed resolution. The rest of the
+  // river keeps the sampling density of the current quality level.
+  let vertCount = 0
+  for (const row of path) vertCount += row.fall?.section?.offsets.length ?? cols
   const positions = new Float32Array(vertCount * 3)
   const uvs = new Float32Array(vertCount * 2)
   const bed = new Float32Array(vertCount)
@@ -2760,14 +2763,14 @@ export function* riverSurfaceSteps(
   const churn = new Float32Array(vertCount)
   const edge = new Float32Array(vertCount)
   const confluence = new Float32Array(vertCount * 2)
-  const triCount = pathLen > 1 ? (pathLen - 1) * (cols - 1) * 6 : 0
+  const triCount = 6 * (vertCount - pathLen)
   const index = vertCount > 65535 ? new Uint32Array(triCount) : new Uint16Array(triCount)
   let vi = 0, ii = 0
   const invWidth = 1 / width
   // What each cross section carries, whichever vertices take it.
   const distances = new Float64Array(pathLen), rowSlope = new Float64Array(pathLen)
   const rowSpeed = new Float64Array(pathLen), rowChurn = new Float64Array(pathLen)
-  const xs = new Float64Array(vertCount), zs = new Float64Array(vertCount)
+  const xs = new Float64Array(pathLen * cols), zs = new Float64Array(pathLen * cols)
   /** The offset of column `ci` where the river has the half widths of `p`, negative on the left. */
   const offsetAt = (p: { leftHalf: number; rightHalf: number }, ci: number): number => {
     if (!bankTucked) return across[ci]
@@ -2831,7 +2834,9 @@ export function* riverSurfaceSteps(
     // Reserve one interval for the split. Keep both waterlines at their
     // measured positions even when the number of columns changes with LOD.
     const section = path[i].fall
-    const cut = section ? Math.max(1, Math.min(cols - 3, Math.round((cols - 2) * .5 * (1 + section.split)))) : -1
+    const fitted = section?.section
+    const count = fitted?.offsets.length ?? cols
+    const first = vi
     // A loop can collapse several outside vertices onto one joint. Compare
     // each shoulder with the actual centre of this row, once per side.
     let leftBank = 0, rightBank = 0
@@ -2843,48 +2848,24 @@ export function* riverSurfaceSteps(
       leftBank = riverBankWeight(ground.heightAt(Math.fround(xs[left]), Math.fround(zs[left])), centre)
       rightBank = riverBankWeight(ground.heightAt(Math.fround(xs[right]), Math.fround(zs[right])), centre)
     }
-    for (let ci = 0; ci < cols; ci++) {
-      const row = from && !path[i].fall ? from[vi] : i
+    for (let ci = 0; ci < count; ci++) {
+      const grid = i * cols + ci
+      const row = from && !path[i].fall ? from[grid] : i
       const p = path[row]
       const slope = rowSlope[row]
       const fall = p.fall
-      let offset: number
-      if (fall) {
-        const centre = fall.half * fall.split
-        offset = ci <= cut
-          ? -fall.half + (fall.half + centre - fall.gap) * ci / cut
-          : fall.half - (fall.half - centre - fall.gap) * (cols - 1 - ci) / (cols - 2 - cut)
-        // Reclaim the duplicate split column above the stone. Even the
-        // coarsest river then has a sample on its actual centre line.
-        if (fall.feeder) offset += (fall.half * (2 * ci / (cols - 1) - 1) - offset) * fall.feeder
-      } else offset = offsetAt(p, ci)
-      const isSkirt = bankTucked ? ci === 0 || ci === cols - 1 : Math.abs(offset) > inner + 1e-6
-      const x = Math.fround(fall ? p.x - fall.dz * offset : xs[vi])
-      const z = Math.fround(fall ? p.z + fall.dx * offset : zs[vi])
+      const offset = fitted ? fitted.offsets[ci] : offsetAt(p, ci)
+      const isSkirt = bankTucked ? ci === 0 || ci === count - 1 : Math.abs(offset) > inner + 1e-6
+      const x = fitted ? fitted.xyz[3 * ci] : Math.fround(xs[grid])
+      const z = fitted ? fitted.xyz[3 * ci + 2] : Math.fround(zs[grid])
       const g = ground.heightAt(x, z)
       const absOff = Math.abs(offset)
       const seatY = seatFn ? seatFn(x, z) : -Infinity
       let vy: number
       let edgeVal: number
-      if (fall) {
-        // A falling sheet clears the ground. Seating it on the bed here
-        // would undo the flight and draw a second ramp through the sill.
-        vy = p.y
-        edgeVal = Math.max(0, fall.half - absOff)
-        if (fall.t < 0) {
-          // The upstream strip is still on the bed. Keep its core above
-          // the crossfall and turn only the outside skirt into the bank.
-          const tuck = Math.min(1, -fall.t * 7)
-          if (isSkirt) vy += Math.min(0, g - .45 - vy) * tuck
-          else {
-            const core = Math.min(1, Math.max(0, (.9 - absOff / fall.half) * 5))
-            const depth = Math.min(tuck, (1 + fall.t) * 4) * RIVER_DRAPE_DEPTH
-            vy += Math.max(0, g + depth - vy) * core
-          }
-          // A high bank can bury several columns, just as on the main
-          // ribbon. Only the exposed channel has a distance to a wet edge.
-          if (Math.fround(vy) <= g) edgeVal = 0
-        }
+      if (fall && fitted) {
+        vy = fitted.xyz[3 * ci + 1]
+        edgeVal = fall.t < 0 && vy <= g ? 0 : Math.max(0, fall.half - absOff)
       } else if (bankTucked) {
         if (!isSkirt) {
           // Flat hydraulic water plane across the recessed channel (matching physics).
@@ -2998,16 +2979,33 @@ export function* riverSurfaceSteps(
       vi++
     }
     if (i) {
-      const a = (i - 1) * cols
-      for (let j = 0; j < cols - 1; j++) {
-        if (prev.fall && j === cut && !prev.fall.feeder && !section?.feeder) continue
+      const prior = prev.fall?.section?.offsets.length ?? cols
+      const a = first - prior
+      if (prior !== count) {
+        // Join unlike sample counts at the two ends of the fitted strip.
+        let j = 0, k = 0
+        while (j < prior - 1 || k < count - 1) {
+          if (k === count - 1 || (j < prior - 1 && (j + 1) * (count - 1) <= (k + 1) * (prior - 1))) {
+            index[ii++] = a + j
+            index[ii++] = a + ++j
+            index[ii++] = first + k
+          } else {
+            index[ii++] = a + j
+            index[ii++] = first + k + 1
+            index[ii++] = first + k++
+          }
+        }
+        continue
+      }
+      for (let j = 0; j < count - 1; j++) {
+        if (prev.fall && j === fitted?.cut && !prev.fall.feeder && !section?.feeder) continue
         const aj = a + j
         index[ii++] = aj
         index[ii++] = aj + 1
-        index[ii++] = aj + cols
+        index[ii++] = aj + count
         index[ii++] = aj + 1
-        index[ii++] = aj + cols + 1
-        index[ii++] = aj + cols
+        index[ii++] = aj + count + 1
+        index[ii++] = aj + count
       }
     }
   }

@@ -1622,6 +1622,18 @@ export let riverSurfaceRevision = 0
 export function* indexRiverSurface(points: readonly RiverPoint[], positions: Float32Array, indices: Uint16Array | Uint32Array): Generator<void> {
   const strip = waterStrips.get(points)
   if (!strip) return
+  strip.drawn = yield* riverTriangleProbe(positions, indices)
+  riverSurfaceRevision++
+}
+
+/** The installed drape identifies one immutable plan. Only the feeder
+ * stands clear of the bed. A falling curtain has no liquid floor. */
+export const lavaFeeders = new WeakMap<readonly RiverPoint[], {
+  ribbon: readonly RiverPoint[]
+  surface?: (x: number, z: number) => number
+}>()
+
+export function* riverTriangleProbe(positions: Float32Array, indices: Uint16Array | Uint32Array) {
   const cells = new Map<number, number[]>()
   const cell = 2, stride = 65536
   // A quality change may rebuild the ribbon during play. Keep the previous
@@ -1642,8 +1654,7 @@ export function* indexRiverSurface(points: readonly RiverPoint[], positions: Flo
       }
     }
   }
-  riverSurfaceRevision++
-  strip.drawn = (x, z) => {
+  return (x: number, z: number) => {
     const list = cells.get(Math.floor(z / cell) * stride + Math.floor(x / cell))
     if (!list) return -Infinity
     let y = -Infinity
@@ -2003,6 +2014,10 @@ function riverSurfaceAt(r: LavaRiver, ri: number, x: number, z: number, w: numbe
   if (x < b.minX - reach || x > b.maxX + reach || z < b.minZ - reach || z > b.maxZ + reach) return y
   {
     if (rivers) {
+      if (r.glassLips?.length) {
+        const feeder = lavaFeeders.get(rivers[ri])?.surface?.(x, z)
+        if (feeder !== undefined && feeder > -Infinity) return feeder
+      }
       let sy = readStrip(rivers[ri], w, x, z, seatGround)
       if (water) return sy
       // (Never below the pool it feeds, which backs up into its mouth: falls.ts seatLevel.)

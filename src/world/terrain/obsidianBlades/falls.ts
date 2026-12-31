@@ -1,3 +1,5 @@
+import { drain } from '../../../core/sliced'
+import { RIVER_DRAPE_DEPTH, riverTriangleProbe } from '../lava'
 import { Vector3 } from 'three/webgpu'
 import { worldGravity } from '../../../../shared/params'
 import { buildFallSheet } from '../../water/falls'
@@ -14,6 +16,7 @@ export interface FallSection {
   t: number; split: number; gap: number
   /** Blend from the continuous upstream river to the two streams. */
   feeder?: number
+  section?: ReturnType<typeof fittedSection>
 }
 type Row = LavaRiverPoint & { fall: FallSection }
 const fallSeed = (p: LavaRiverPoint) => Math.floor(p.x * 41 + p.z * 71)
@@ -138,9 +141,70 @@ export function lavaFallLine(ground: Ground, river: River, line: readonly LavaRi
         fall.dz = v / mag
       }
     }
+    const cols = 2 * Math.max(2, Math.round(river.width / 3)) + 3
+    for (const row of [...approach, ...rows]) row.fall.section = fittedSection(ground, row, cols, sea)
     result.splice(first, end - first + 1, ...approach.reverse(), ...rows)
   }
   return result
+}
+
+// Keep the same transverse samples at every quality, including before a
+// deferred ribbon exists. The render mesh and the liquid probe use the
+// same vertices, diagonals and break between the streams.
+function fittedSection(ground: Ground, row: Row, cols: number, sea: number) {
+  const f: FallSection = row.fall
+  const cut = Math.max(1, Math.min(cols - 3, Math.round((cols - 2) * .5 * (1 + f.split))))
+  const offsets = new Float32Array(cols), xyz = new Float32Array(3 * cols)
+  const centre = f.half * f.split
+  for (let j = 0; j < cols; j++) {
+    let u = j <= cut
+      ? -f.half + (f.half + centre - f.gap) * j / cut
+      : f.half - (f.half - centre - f.gap) * (cols - 1 - j) / (cols - 2 - cut)
+    if (f.feeder) u += (f.half * (2 * j / (cols - 1) - 1) - u) * f.feeder
+    offsets[j] = u
+    const x = Math.fround(row.x - f.dz * u), z = Math.fround(row.z + f.dx * u)
+    let y = row.y
+    if (f.t < 0) {
+      const g = ground.heightAt(x, z), tuck = Math.min(1, -f.t * 7)
+      if (!j || j === cols - 1) y += Math.min(0, g - .45 - y) * tuck
+      else {
+        const core = Math.min(1, Math.max(0, (.9 - Math.abs(u) / f.half) * 5))
+        const depth = Math.min(tuck, (1 + f.t) * 4) * RIVER_DRAPE_DEPTH
+        y += Math.max(0, g + depth - y) * core
+      }
+    }
+    xyz[3 * j] = x
+    xyz[3 * j + 1] = Math.max(sea, y)
+    xyz[3 * j + 2] = z
+  }
+  return { xyz, offsets, cut }
+}
+
+/** Index only the short approach. Do not change the ordinary river's
+ * sampling density, the bank setback or the water below the fall. */
+export function feederSurface(ribbon: ReturnType<typeof lavaFallLine>) {
+  const rows = ribbon.filter((p): p is Row => 'fall' in p && p.fall.t <= 0)
+  if (!rows.length) return
+  const cols = rows[0].fall.section!.offsets.length
+  const pos = new Float32Array(rows.length * cols * 3)
+  const ix = new Uint32Array((rows.length - 1) * (cols - 1) * 6)
+  let k = 0
+  for (let i = 0; i < rows.length; i++) {
+    const { fall } = rows[i], section = fall.section!
+    pos.set(section.xyz, i * cols * 3)
+    if (!i || rows[i - 1].fall.t === 0) continue
+    for (let j = 0; j < cols - 1; j++) {
+      if (j === section.cut && !rows[i - 1].fall.feeder && !fall.feeder) continue
+      const a = (i - 1) * cols + j
+      ix[k++] = a
+      ix[k++] = a + 1
+      ix[k++] = a + cols
+      ix[k++] = a + 1
+      ix[k++] = a + cols + 1
+      ix[k++] = a + cols
+    }
+  }
+  return drain(riverTriangleProbe(pos, ix.subarray(0, k)))
 }
 
 /** Only the fitted toe can throw sparks, never a rejected terrain step. */

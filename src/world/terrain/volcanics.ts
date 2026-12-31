@@ -45,7 +45,7 @@ import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, markTerrainFloor } from '../.
 import type { HeightSampler } from './sampler'
 import { KIND_VOLCANIC, hasMarsOceans, isLandlocked, worldSeaKind } from './settings'
 import { seabedDome } from '../water/dryPocket'
-import { type RiverDrop, lavaSurfaceAt, riverSpeed } from './lava'
+import { type RiverDrop, lavaFeeders, lavaSurfaceAt, riverSpeed } from './lava'
 import { nearCavern } from './caves/cavernLayout'
 import { cavesAlone } from './caves/cavernStands'
 import { waterRiverMaxSpeed, waterSeaFrozen } from '../water/params'
@@ -1804,8 +1804,8 @@ export class Volcanics implements System {
       if (r.points.length < 2) continue
       if (lines) {
         if (lines[ri].length < 2) continue
-        const rawRiverLine = confluenceLine(lines[ri], stillAt)
-        const riverLine = lavaFallLine(ground, r, clipRiverAboveLevel(rawRiverLine, hotSeaLevel), hotSeaLevel)
+        const riverLine = lavaFeeders.get(lines[ri])?.ribbon
+          ?? clipRiverAboveLevel(confluenceLine(lines[ri], stillAt), hotSeaLevel)
         strips.push({ points: lines[ri], half: (r.width + 1.5) * 0.5, impacts: r.glassLips?.length ? fallImpacts(riverLine) : undefined })
         if (riverLine.length < 2) continue
         const name = this.nameBody('stream', r.points[0], r.width)
