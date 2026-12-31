@@ -88,6 +88,9 @@ describe('Balanced horizon blending (#559)', () => {
   })
 
   it('keeps the veil on near-level sight lines and off land seen steeply from above (#607)', () => {
+    // Pin a full-Rayleigh world (aerialRayleigh = 0.5) so this test isolates #607's drop fade
+    // rather than inheriting afterEach's restrained-Rayleigh Volcanic recipe (#1695, #666).
+    applyPlanet('desert', 1042, { source: 'preset' })
     // From 700 m inside the air shell the island lay at the veil cap and read milk white.
     const level = evalHorizonAerialVeil(1200, 0, 0, 1, 0)
     expect(level.veil).toBeCloseTo(evalHorizonAerialVeil(1200, 0, 0, 1).veil, 12)

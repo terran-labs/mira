@@ -39,9 +39,10 @@ describe('inspector biome-recipe defaults across all 10 biomes', () => {
 
   it('resolves Volcanic recipe fog/aurora/dayLength overrides and detects player deviations', () => {
     resetWorldToVolcanic()
+    // Volcanic cosmic violet recipe (#1695) lowers fogDensity to 0.00009 and lifts aurora to 0.95.
     const checks: [string, number, number][] = [
-      ['weather.fogDensity', 0.00012, 0.002],
-      ['sky.aurora', 0.6, 1.5],
+      ['weather.fogDensity', 0.00009, 0.002],
+      ['sky.aurora', 0.95, 1.5],
       ['weather.fogCoast', 0, 0.8],
       ['weather.fogValley', 0, 0.9],
       ['sun.dayLength', planetDayLength('volcanic'), 120],
