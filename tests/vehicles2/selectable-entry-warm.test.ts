@@ -97,13 +97,13 @@ describe('selectable cold-entry warming (#151)', () => {
       await vi.waitFor(() => expect(swapper.cached('omega', 0)).toBeDefined())
       expect(swapper.cached('jet', 0)).toBeUndefined()
       expect(swapper.cached('hovercraft', 0)).toBeUndefined()
+      expect(swapper.cached('rey', 0)).toBeUndefined()
       cacheSystem.prefetchEntryFleet?.('world')
-      const kinds = (['cyber', 'omega', 'jet', 'hovercraft', 'tank'] as const).filter(isVehicleSelectable)
+      const kinds = (['cyber', 'omega', 'jet', 'hovercraft', 'tank', 'rey'] as const).filter(isVehicleSelectable)
       await vi.waitFor(() => {
         for (const kind of kinds) expect(swapper.cached(kind, 0), kind).toBeDefined()
       })
       const parked = kinds.map(kind => [kind, swapper.cached(kind, 0)] as const)
-      expect(swapper.cached('rey', 0)).toBeUndefined()
 
       const playerKeys: string[] = []
       await cacheSystem.warmEntryFleet!({
@@ -117,7 +117,6 @@ describe('selectable cold-entry warming (#151)', () => {
       expect(playerKeys).toContain('player:cyber')
       expect(playerKeys).toContain('player:rey')
       for (const [kind, vehicle] of parked) expect(swapper.cached(kind, 0)).toBe(vehicle)
-      expect(swapper.cached('rey', 0)).toBeDefined()
 
       const cpuLabels: string[] = []
       await cacheSystem.warmCpuDuringBatch!(async label => { if (label) cpuLabels.push(label) })
