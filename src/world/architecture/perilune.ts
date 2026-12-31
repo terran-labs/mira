@@ -1,8 +1,10 @@
 import { worldIdForLook } from '../../../shared/recipes'
-import { wrapDelta } from '../../../shared/wrap'
+import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import type { HeightSampler } from '../terrain/sampler'
 import { ARCH_PALETTES, type ArchMaterialRole, type SpaceBasePlan } from './grammar'
-import { flatFraction, landingEnd, lunarCircuit, offset, roadMesh, type Ground, type Point, type Ribbon, type Section } from './lunarCircuit'
+import { arrivalGroundOf, baseParts } from '../terrain/spawn'
+import { inSquares } from './siteFootprint'
+import { entrance, flatFraction, landingEnd, lunarCircuit, offset, roadMesh, type Ground, type Point, type Ribbon, type Section } from './lunarCircuit'
 import type { BaseDetail, SpaceBaseLod } from './meshBuilder'
 import type { SpaceBasePlacement } from './spaceBaseLayout'
 
@@ -14,31 +16,52 @@ type Builder = Parameters<BaseDetail>[0]
 export function periluneSite(sampler: HeightSampler): SpaceBasePlacement | undefined {
   const { settings, size, seed, spaceBases, monument, layout, architectures, arches } = sampler.data
   if (worldIdForLook(settings.look) !== 'moon' || !settings.spaceBases || size <= 2*reach) return
+  const arrival = arrivalGroundOf(sampler)
+  // A featured district's radius includes empty ground hundreds of metres
+  // from its buildings. Reserve the actual buildings and the landing instead.
   const stayClear = [
-    ...(spaceBases ?? []).map(p => ({ x: p.x, z: p.z, r: p.footprintRadius })),
-    ...(architectures ?? []).map(p => ({ x: p.x, z: p.z, r: p.radius })),
-    ...(arches ?? []).map(p => ({ x: p.x, z: p.z, r: p.halfSpan })),
-    ...layout.spawns.map(p => ({ x: p.x, z: p.z, r: 80 })),
-    ...monument ? [{ x: monument.x, z: monument.z, r: monument.radius }] : [],
+    { ...arrival, r: 48 },
+    ...(spaceBases ?? []).slice(1).map(p => ({ ...p, r: p.footprintRadius })),
+    ...(spaceBases?.length ? inSquares(baseParts(sampler), 24) : []),
+    ...(architectures ?? []).map(p => ({ ...p, r: p.radius * p.scale })),
+    ...(arches ?? []).map(p => ({ ...p, r: p.halfSpan })),
+    ...layout.spawns.map(p => ({ ...p, r: 80 })),
+    ...monument ? [{ ...monument, r: monument.radius }] : [],
+    ...(sampler.data.built ?? []).map(p => {
+      const dx = wrapDelta(p.x, p.x2, size), dz = wrapDelta(p.z, p.z2, size)
+      return { x: p.x + dx/2, z: p.z + dz/2, r: p.r + Math.hypot(dx, dz)/2 }
+    }),
   ]
-  const arrival = spaceBases?.[0]?.featured ?? layout.spawns[0]
   let best = Infinity, where: { x: number; y: number; z: number } | undefined
-  // The straight runs due north. Prefer level ground near the existing base.
-  for (let ix = -5; ix <= 5; ix++) for (let iz = -5; iz <= 5; iz++) {
-    const x = ix * size/12, z = iz * size/12
+  // Search outwards from the arrival, scoring the drive to the foot, not
+  // the distance to the middle of the infield. Snap to the terrain lattice.
+  const cell = sampler.data.cell
+  const snap = (v: number) => wrapCoord(Math.round(v/cell)*cell, size)
+  for (let ix = 1; ix <= 12; ix++) for (let iz = -12; iz <= 12; iz++) {
+    const distance = 48 * Math.hypot(ix, iz)
+    if (distance >= best) continue
+    const x = snap(arrival.x - entrance.x - 48*ix), z = snap(arrival.z - entrance.z + 48*iz)
     if (stayClear.some(p => {
       const u = wrapDelta(x, p.x, size), v = wrapDelta(z, p.z, size)
-      return u > -148-p.r && u < 346+p.r && v > landingEnd-16-p.r && v < 410+p.r
+      return (u > -148-p.r && u < 346+p.r && v > (u < p.r ? landingEnd-16 : -392)-p.r && v < 410+p.r)
+        || (u > 280-p.r && u < entrance.x+12+p.r && Math.abs(v-entrance.z) < entrance.half+8+p.r)
     })) continue
-    let low = Infinity, high = -Infinity
-    for (let a = -128; a <= 320; a += 32) for (let b = landingEnd; b <= 364; b += 32) {
-      const h = sampler.heightAt(x+a, z+b)
-      high = Math.max(high, h)
-      low = Math.min(low, h)
+    const ground = (a: number, b: number) => sampler.heightAt(x+a, z+b)
+    const toe = ground(entrance.x, entrance.z)
+    let rough = 0
+    for (let a = -24; a <= 24; a += 8) for (let b = -16; b <= 16; b += 8) {
+      rough = Math.max(rough, Math.abs(ground(entrance.x+a, entrance.z+b) - toe))
     }
-    const toe = sampler.heightAt(x - 76, z + 388)
-    const distance = arrival ? Math.hypot(wrapDelta(x-76, arrival.x, size), wrapDelta(z+388, arrival.z, size)) : 0
-    const score = high-low + 2*Math.abs(high-toe) + 0.045*distance
+    let high = -Infinity
+    for (let a = -128; a <= 320; a += 32) for (let b = landingEnd; b <= 364; b += 32) {
+      high = Math.max(high, ground(a, b))
+    }
+    // Avoid crater rims across the ramp and steep climbs from the start.
+    let ridge = 0
+    for (let a = 0; a <= 240; a += 8) for (const b of [-16, 0, 16]) {
+      ridge = Math.max(ridge, ground(entrance.x-a, entrance.z+b) - toe - a*.085)
+    }
+    const score = distance + 25*rough + 30*ridge + 8*Math.max(0, high-toe)
     if (score < best) {
       best = score
       where = { x, y: high + 18, z }
@@ -46,7 +69,6 @@ export function periluneSite(sampler: HeightSampler): SpaceBasePlacement | undef
   }
   if (!where) return
   // Refine the height against the actual terrain lattice, including bank edges.
-  const cell = sampler.data.cell
   for (let a = -128; a <= 330; a += cell) for (let b = landingEnd-cell; b <= 368; b += cell) {
     const belowTurn = a > 0 && b < -190 && b > -365
     where.y = Math.max(where.y, sampler.heightAt(where.x+a, where.z+b) + (belowTurn ? 22 : 15))
@@ -163,7 +185,7 @@ function drawRibbon(m: Builder, road: Ribbon, lod: SpaceBaseLod, ground: Ground)
       else strip(role, c, d, a, b, top, !top && (a < h || c < h))
     }
     if (loop) ribbon('deck', side*flat, 0, l, 0)
-    ribbon(jump || loop ? 'accent' : 'shell', l, 0, h, 0, !loop)
+    ribbon(jump || loop || id === 'driveUp' ? 'accent' : 'shell', l, 0, h, 0, !loop)
     ribbon('shell', h, 0, h+side*0.28, -0.26)
     if (lod < 2) {
       ribbon('glow', h+side*0.28, -0.26, h+side*0.28, -0.46)
@@ -176,7 +198,7 @@ function drawRibbon(m: Builder, road: Ribbon, lod: SpaceBaseLod, ground: Ground)
     strip('trim', -flat, -1.35, -edge, -1.35)
   }
   strip('trim', flat, -1.35, -flat, -1.35)
-  if (jump || landing || id === 'access' || id === 'apron') for (const r of [rows[0], rows[rows.length-1]]) {
+  if (jump || landing || id === 'access' || id === 'driveUp' || id === 'apron') for (const r of [rows[0], rows[rows.length-1]]) {
     m.addQuad('trim', offset(r, -half), offset(r, half), offset(r, edge, -1.35), offset(r, -edge, -1.35))
   }
   // Chevron flights count the launch grade. A long amber centre mark
@@ -185,7 +207,15 @@ function drawRibbon(m: Builder, road: Ribbon, lod: SpaceBaseLod, ground: Ground)
     const step = loop ? 24 : 8
     for (let i = 2; i+2 < rows.length; i += step) {
       const a = rows[i], b = rows[i+(loop ? 4 : jump && i>=16 ? 2 : 1)]
-      if (jump) {
+      if (id === 'driveUp') {
+        for (const side of [-1, 1]) {
+          m.addQuad('accent', offset(a, side*7, .04), offset(a, side*5, .04),
+            offset(b, 0, .04), offset(b, side*2, .04))
+          const edge = side*(half-2)
+          m.addQuad('glow', offset(a, edge-.4, .04), offset(a, edge+.4, .04),
+            offset(b, edge+.4, .04), offset(b, edge-.4, .04))
+        }
+      } else if (jump) {
         const count = a.centre[0] < -90 ? 3 : a.centre[0] < -60 ? 2 : 1
         for (let k = 0; k < count; k++) for (const side of [-1,1]) {
           const x = 5 * (k - (count-1)/2)

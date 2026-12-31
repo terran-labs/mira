@@ -142,6 +142,24 @@ function takeoff(x: number, angle: number, radius: number): Section[] {
 }
 
 export type Ground = (x: number, z: number) => number
+// The wide branch meets rows 60 to 68 of the return straight. Drivers
+// arriving from the pad face west, with room to turn either way on top.
+export const entrance = { x: 528, z: end/3, half: end/12 }
+
+function driveUp(ground: Ground, join: number): Ribbon {
+  const { x, z, half } = entrance
+  let toe = Infinity
+  // Sink the full leading edge, including the two corners of the fascia.
+  for (let i = -10; i <= 10; i++) toe = Math.min(toe, ground(x, z + i*half/10) - .55)
+  const run = x - join
+  return { id: 'driveUp', pier: 12, rows: sample(60, t => {
+    // Hermite profile. Leave the ground gently and flatten to the deck tangent.
+    const y = toe * (1-t)**2 * (1+1.5*t)
+    const pitch = Math.atan(-toe*(1-t)*(.5+4.5*t)/run)
+    return { centre: [x-run*t, y, z], right: [0, 0, -1], up: [Math.sin(pitch), Math.cos(pitch), 0], half }
+  }) }
+}
+
 export function lunarCircuit(ground: Ground): Ribbon[] {
   const loop = loopRows()
   const [out, , exitZ] = loop[steps].centre
@@ -187,6 +205,7 @@ export function lunarCircuit(ground: Ground): Ribbon[] {
     const u = 1-t
     return row(-76, toe*u*u, 388-180*t, 18, Math.atan(-2*toe*u/180))
   }) })
+  roads.push(driveUp(ground, back + bankHalf))
   return roads
 }
 
