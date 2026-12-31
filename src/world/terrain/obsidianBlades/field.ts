@@ -61,7 +61,30 @@ export class ObsidianField implements System {
   get stats() { return this.draw?.stats }
   obstacles(): readonly TerrainStaticObstacle[] { return this.obstaclesList }
 
+  /** Time spent preparing this field, excluding the frames between slices. */
+  readonly buildStats = { ms: 0, maxStep: 0, steps: 0 }
+
   *rebuildSteps(clusters: readonly BladeCluster[], shelves: readonly Shelf[], heightAt: Ground, size: number) {
+    const time = this.buildStats
+    time.ms = time.maxStep = time.steps = 0
+    const steps = this.prepare(clusters, shelves, heightAt, size)
+    try {
+      for (;;) {
+        const start = performance.now()
+        const done = steps.next().done
+        const ms = performance.now() - start
+        time.steps++
+        time.ms += ms
+        time.maxStep = Math.max(time.maxStep, ms)
+        if (done) break
+        yield
+      }
+    } finally {
+      steps.return()
+    }
+  }
+
+  private *prepare(clusters: readonly BladeCluster[], shelves: readonly Shelf[], heightAt: Ground, size: number) {
     const sites: Site[] = [], shapes: BufferGeometry[][] = [], contacts: RAPIER.ColliderDesc[][] = []
     for (const c of clusters) {
       if (!c.blades.length) continue

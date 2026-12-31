@@ -40,6 +40,14 @@ it('keeps wrapped rock solid for a hook, makes room for a buried save and leaves
     expect(100 - hit(x, z)!.timeOfImpact).toBeCloseTo(rock.topAt(x, z), 2)
     expect(hit(cap.x, cap.z - 1)!.timeOfImpact).toBeLessThan(100)
     expect(field.rocksNear(x, z, 0)[0].holds(x, 1, z)).toBe(true)
+    // A second world can supersede the first while the cover is up.
+    // Dropping it must keep the current terrain and discard its staged copy.
+    const count = world.colliders.len()
+    const next = field.rebuildSteps([blade], [cap], flat, 512)
+    while (world.colliders.len() === count && !next.next().done) { /* step to staging */ }
+    next.return()
+    expect(world.colliders.len()).toBe(count)
+    expect(rock.holds(x, 1, z)).toBe(true)
     drain(field.rebuildSteps([], [], flat, 512))
     expect(world.colliders.len()).toBe(1)
     expect(field.obstacles()).toHaveLength(0)

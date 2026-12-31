@@ -1,4 +1,4 @@
-import { BufferGeometry, Float32BufferAttribute, Mesh, Vector3 } from 'three/webgpu'
+import { BufferGeometry, BufferAttribute, Mesh, Vector3 } from 'three/webgpu'
 import { rng } from '../noise'
 import { clusterShards, type BladeCluster, type Ground, type Shard } from './shape'
 import { bladeSurface } from './surface'
@@ -6,7 +6,25 @@ import { bladeSurface } from './surface'
 /** Keep each shard's corners sharp but
  * roll the normal over a narrow strip where two fracture planes meet. */
 export function bladeGeometry(shards: readonly Shard[], close = true) {
-  const position: number[] = [], normal: number[] = [], fracture: number[] = [], index: number[] = []
+  // Each corner contributes one vertex, plus one along a rolled edge.
+  // Fill typed arrays directly to avoid growing and copying four lists.
+  let vertices = 0, elements = 0
+  for (const shard of shards) {
+    const inset = close && shard.height > 4
+    for (const { loop } of shard.faces) {
+      vertices += loop.length * (inset ? 2 : 1)
+      elements += 3 * ((inset ? 3 : 1) * loop.length - 2)
+    }
+  }
+  const position = new Float32Array(vertices * 3), normal = new Float32Array(vertices * 3)
+  const fracture = new Float32Array(vertices * 4)
+  const index = vertices < 65535 ? new Uint16Array(elements) : new Uint32Array(elements)
+  let vertex = 0, element = 0
+  function triangle(i: number, j: number, k: number) {
+    index[element++] = i
+    index[element++] = j
+    index[element++] = k
+  }
   const a = new Vector3(), b = new Vector3(), p = new Vector3(), n = new Vector3(), centre = new Vector3()
   for (const shard of shards) {
     const { points, faces, height, foot, turn, driftX, driftZ } = shard
@@ -23,17 +41,21 @@ export function bladeGeometry(shards: readonly Shard[], close = true) {
     const origin = points[0]
     const grain = r() * 47
     const emit = (point: Vector3, direction: Vector3, broken: number, edge: number) => {
-      position.push(point.x, point.y, point.z)
-      normal.push(direction.x, direction.y, direction.z)
+      point.toArray(position, vertex * 3)
+      direction.toArray(normal, vertex * 3)
       // Coordinates follow the actual lean of the flow. No pattern jumps
       // when the planet wraps or two sides of a fracture meet.
       const dy = point.y - origin.y
       const u = (point.x - origin.x - driftX * dy) * sin + (point.z - origin.z - driftZ * dy) * cos
-      fracture.push(u + grain, point.y - foot, broken, edge)
+      const at = 4 * vertex++
+      fracture[at] = u + grain
+      fracture[at + 1] = point.y - foot
+      fracture[at + 2] = broken
+      fracture[at + 3] = edge
     }
     for (let fi = 0; fi < faces.length; fi++) {
       const { loop, broken } = faces[fi]
-      const axis = axes[fi], start = position.length / 3, count = loop.length
+      const axis = axes[fi], start = vertex, count = loop.length
       centre.set(0, 0, 0)
       for (const i of loop) centre.add(points[i])
       centre.multiplyScalar(1 / count)
@@ -49,16 +71,17 @@ export function bladeGeometry(shards: readonly Shard[], close = true) {
       const step = inset ? 2 : 1, first = start + step - 1
       if (inset) for (let j = 0; j < count; j++) {
         const left = start + 2 * j, right = start + 2 * ((j + 1) % count)
-        index.push(left, right, right + 1, left, right + 1, left + 1)
+        triangle(left, right, right + 1)
+        triangle(left, right + 1, left + 1)
       }
-      for (let j = 2; j < count; j++) index.push(first, first + step * (j - 1), first + step * j)
+      for (let j = 2; j < count; j++) triangle(first, first + step * (j - 1), first + step * j)
     }
   }
   const geometry = new BufferGeometry()
-  geometry.setAttribute('position', new Float32BufferAttribute(position, 3))
-  geometry.setAttribute('normal', new Float32BufferAttribute(normal, 3))
-  geometry.setAttribute('fracture', new Float32BufferAttribute(fracture, 4))
-  geometry.setIndex(index)
+  geometry.setAttribute('position', new BufferAttribute(position, 3))
+  geometry.setAttribute('normal', new BufferAttribute(normal, 3))
+  geometry.setAttribute('fracture', new BufferAttribute(fracture, 4))
+  geometry.setIndex(new BufferAttribute(index, 1))
   return geometry
 }
 
