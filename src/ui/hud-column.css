@@ -41,6 +41,8 @@
   --col-gear-row: 20px;
   /* Between the drum and the rows below it; Chat follows the accessories at the row's own pitch. */
   --col-gap: 8px;
+  /* Separation between the captured-cursor gear drum (or live-gauge row) and contextual help (#1687). */
+  --col-help-gap: 12px;
   /* The content line and the spine, from the column's left edge. */
   --col-inset: 24px;
   --col-key-width: 15px;
@@ -364,12 +366,12 @@
 }
 /* No Chat row (desktop): the stack follows the last accessory; touch uses --help-top below. */
 .mira-shell:not(.has-touch) > .hud-chat[hidden] ~ .hud-help { top: calc(var(--col-chat-top, 200px) + var(--col-gap, 8px)); }
-/* Cursor captured: the stack is the drum's next row, one drum row below its last name (the owner,
-   24 December 2026, #1084: the Esc line "correctly spaced"; it stood a column gap lower, 28 px
-   under a list whose rows step 20). A live-gauge accessory row that stays visible (#773) keeps
-   its own place under the drum, a gap either side, and the stack follows it. */
+/* Cursor captured (#1687): leave --col-help-gap (12 px, ~0.6 of a drum row) below the gear drum so
+   [ESC] Unlock controls cleanly separates from the gear list. A live-gauge accessory row that stays
+   visible (#773) keeps its own place under the drum (--col-gap above it), and the help stack follows
+   --col-help-gap below it. */
 :root .mira-shell:not(.has-touch) .hud-help[data-anchor=drum] {
-  top: calc(var(--col-gear-top, 28px) + 3 * var(--col-gear-row, 20px) + min(1, var(--acc-focus-rows, 0)) * var(--col-gap, 8px) + var(--acc-focus-rows, 0) * (var(--col-row, 24px) + var(--col-gap, 8px)));
+  top: calc(var(--col-gear-top, 28px) + 3 * var(--col-gear-row, 20px) + min(1, var(--acc-focus-rows, 0)) * var(--col-gap, 8px) + var(--acc-focus-rows, 0) * var(--col-row, 24px) + var(--col-help-gap, 12px));
 }
 /* Daydream (#1084): the drum is hidden (#499, below), so the stack takes the drum's first row, at
    the top of the corner, and keeps no gap for a list that is not there. Touch: the touch drum's
