@@ -60,6 +60,7 @@ import { lobbyLook, type LobbyLook } from '../../world/lobbyLook'
 import { qualityFrame, qualityScale, qualityShed, setQualityFloor } from '../quality/ladder'
 import { LOBBY_QUALITY_PARAM_IDS, lobbyReliefExaggeration, type LobbyQualityPolicy } from './lobbyQuality'
 import { chooseRelief, mipCount, NO_RELIEF, reliefGlsl, reliefMips, type ReliefCandidate, type ReliefFrame } from './planetRelief'
+import { glacialRingState, glacialRingsGlsl } from './glacialRings'
 import type { PlanetRelief } from '../../world/planetMap'
 import { primarySite } from '../../world/planetMapSite'
 import { pickTwin, projectTwins, type TwinAction, type TwinPlace } from './twinProjection'
@@ -2107,6 +2108,8 @@ float airGlow(float sunFacing, float depth) {
 }
 // Planet skylines and cloud tufts on the largest worlds (planetRelief.ts, #747).
 ${reliefGlsl(String(TILT))}
+// Procedural translucent ice rings for Glacial (glacialRings.ts, #1678).
+${glacialRingsGlsl()}
 #endif
 void main() {
   float minSide = min(uSize.x, uSize.y);
@@ -2438,6 +2441,7 @@ void main() {
     float seen = max(dot(normal, -ray), 0.2), lit85 = pow(day, 0.85);
     day = airShare < 1.0 ? mix(day * (1.0 + seen) / (day + seen), lit85, airShare) : lit85;
     day *= 1.0 - tuftShadow;
+    if (found == uRingIndex) day *= glacialGlobeRingShadow(at - centre, light, uWorld[found].w);
     // The night side's fill (lobby.nightSide) fades only by that curve, never by a ramp of its own.
     vec3 fill = vec3(0.72, 0.82, 1.0) * uNight * (0.3 + 0.7 * clamp(dot(normal, -ray), 0.0, 1.0)) * (1.0 - day);
     // Glints: water always, glassy or icy ground by its gloss. Lava is too rough to mirror the sun.
@@ -2518,6 +2522,20 @@ void main() {
   }
   // Cloud tufts in front of whatever lies behind them: translucent over the sky, another world or their own ground.
   if (tuftAlpha > 0.0 && tuftT < nearest) c = mix(c, tuftColour, tuftAlpha * uWorlds);
+  // Glacial's tilted ice rings: exact 3D depth occlusion (tRing < nearest) over sky, orbit lines, and front globe arc (#1678).
+  if (uRingIndex >= 0 && uWorlds > 0.001) {
+    float ringT = 1e9;
+    vec4 ring = glacialRingSample(uEye, ray, nearest, ringT);
+    if (ring.a > 0.001) {
+      float ringAlpha = ring.a * uWorlds;
+      c = mix(c, ring.rgb, ringAlpha);
+      // Attenuate additive sun bloom/shafts when the ring passes in front of the sun.
+      if (ringT * dot(ray, uForward) < sunP.z) {
+        float ringDim = 1.0 - ringAlpha * 0.72;
+        sunLight *= ringDim; sunHaze *= ringDim; sunShafts *= ringDim; flare *= ringDim;
+      }
+    }
+  }
 #endif
   vec3 markColour = vec3(0.0); float markCover = 0.0;
   // The wordmark in space: hidden by any world nearer than it, and over everything farther.
@@ -2784,7 +2802,7 @@ void main() {
 }`
 /** Every uniform the galaxy's fragment shader reads, looked up once per context. */
 /** The companions' places for the shader, reused every frame. */
-const UNIFORMS = ['uShed', 'uAmbience', 'uDive', 'uDiveVeil', 'uDiveStreak', 'uDim', 'uWorlds', 'uFrame', 'uSize', 'uTime', 'uScale', 'uEye', 'uRight', 'uUp', 'uForward', 'uTan', 'uOrbitStretch', 'uOrbitStretchX', 'uOnly', 'uPopulation', 'uCount', 'uWorld', 'uLand', 'uSea', 'uKind', 'uSite', 'uMapRotation', 'uMaps', 'uClose', 'uCloseIndex', 'uMarkMode', 'uMarkCentre', 'uMarkRight', 'uMarkUp', 'uMarkOpacity', 'uMarkSun', 'uMarkWipe', ...(import.meta.env.DEV ? ['uMarkStudyPitch', 'uMarkStudyPlane'] as const : []), 'uMarkShape', 'uMarkShape2', 'uMarkCrisp', 'uMarkOrigin', 'uMarkSolid', 'uMetalA', 'uMetalB', 'uMetalC', 'uMetalD', 'uReveal', 'uRevealMark', 'uSunPoint', 'uArrive', 'uGlowIndex', 'uGlow', 'uGlowColour', 'uGlowTime', 'uPulse', 'uPulseColour', 'uOrbit', 'uOrbitLine', 'uField', 'uFieldBounds', 'uFieldDecode', 'uAir', 'uLook', 'uCloud', 'uPathN', 'uPathP', 'uPathShift', 'uRays', 'uBurst', 'uSpread', 'uTrail', 'uNight', 'uTwilight', 'uDiveNight', 'uDiveWorld', 'uReliefMaps', 'uReliefClose', 'uReliefCloseIndex', 'uReliefIdx', 'uReliefShape', 'uReliefFade', 'uReliefSteps'] as const
+const UNIFORMS = ['uShed', 'uAmbience', 'uDive', 'uDiveVeil', 'uDiveStreak', 'uDim', 'uWorlds', 'uFrame', 'uSize', 'uTime', 'uScale', 'uEye', 'uRight', 'uUp', 'uForward', 'uTan', 'uOrbitStretch', 'uOrbitStretchX', 'uOnly', 'uPopulation', 'uCount', 'uWorld', 'uLand', 'uSea', 'uKind', 'uSite', 'uMapRotation', 'uMaps', 'uClose', 'uCloseIndex', 'uMarkMode', 'uMarkCentre', 'uMarkRight', 'uMarkUp', 'uMarkOpacity', 'uMarkSun', 'uMarkWipe', ...(import.meta.env.DEV ? ['uMarkStudyPitch', 'uMarkStudyPlane'] as const : []), 'uMarkShape', 'uMarkShape2', 'uMarkCrisp', 'uMarkOrigin', 'uMarkSolid', 'uMetalA', 'uMetalB', 'uMetalC', 'uMetalD', 'uReveal', 'uRevealMark', 'uSunPoint', 'uArrive', 'uGlowIndex', 'uGlow', 'uGlowColour', 'uGlowTime', 'uPulse', 'uPulseColour', 'uOrbit', 'uOrbitLine', 'uField', 'uFieldBounds', 'uFieldDecode', 'uAir', 'uLook', 'uCloud', 'uPathN', 'uPathP', 'uPathShift', 'uRays', 'uBurst', 'uSpread', 'uTrail', 'uNight', 'uTwilight', 'uDiveNight', 'uDiveWorld', 'uReliefMaps', 'uReliefClose', 'uReliefCloseIndex', 'uReliefIdx', 'uReliefShape', 'uReliefFade', 'uReliefSteps', 'uRingIndex', 'uRingAxis'] as const
 /** The fresh-load heading. */
 export const FRESH_YAW = 0.6
 /**
@@ -4923,6 +4941,17 @@ export class Galaxy {
       }
     }
     const relief = this.reliefFrame
+    const ringWorldIdx = worlds.findIndex(w => !w.forming && w.id === 'ice')
+    const ringEyeDist = ringWorldIdx >= 0 && ringWorldIdx < nPlaces
+      ? Math.hypot(
+        view.eye[0] - places[ringWorldIdx].position[0],
+        view.eye[1] - places[ringWorldIdx].position[1],
+        view.eye[2] - places[ringWorldIdx].position[2],
+      ) : undefined
+    const ringState = glacialRingState(
+      worlds, arrival, this.editing ? this.chosen : -1, this.dive, this.chosen,
+      ringEyeDist, ringWorldIdx >= 0 && ringWorldIdx < nPlaces ? worldBuf[ringWorldIdx * 4 + 3] : undefined,
+    )
     // The frame's uniforms, for this pass and the wordmark's own full-resolution one.
     const setFrame = (gl: WebGL2RenderingContext, u: Record<string, WebGLUniformLocation | null>, width: number, height: number, bindField: () => void, crisp: number) => {
       gl.uniform1i(u.uCloseIndex, this.closeIndex); gl.uniform1f(u.uRays, sunRays.value); gl.uniform2f(u.uBurst, reveal.burst[0], reveal.burst[1]); gl.uniform4fv(u.uTrail, trailView); gl.uniform1f(u.uSpread, reveal === SETTLED ? 1 : reveal.spread)
@@ -4970,6 +4999,8 @@ export class Galaxy {
       gl.uniform4f(u.uReliefShape, relief.shape[0], relief.shape[1], relief.shape[2], relief.shape[3])
       gl.uniform4f(u.uReliefFade, relief.fade[0], relief.fade[1], relief.fade[2], relief.fade[3])
       gl.uniform2f(u.uReliefSteps, relief.steps[0], relief.steps[1])
+      gl.uniform1i(u.uRingIndex, ringState.index)
+      gl.uniform4f(u.uRingAxis, ringState.axis[0], ringState.axis[1], ringState.axis[2], ringState.axis[3])
       if (hasPulse) gl.uniform3fv(u.uPulseColour, this.uPulseColBuf)
       // The veil's point at full progress is about 6.6 CSS pixels in radius; the sun's core is
       // half its peak at 0.0374 of its size in units of the short side.
