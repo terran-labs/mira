@@ -1696,6 +1696,12 @@ export function createEnvironment(
       si.ice = Math.max(rawIce, sunDogForceFloor(sunDogFrequency.value)) * sunDogGate
       si.tint = cachedGlowTint
       const so = sunOptics(si, sunOpticsLive.optics)
+      if (fireStormFill < 1) {
+        // Keep terminator ambientKeys matched to dimmed storm camAmbient so ambientScale never inflates distant spires (#1695).
+        for (let i = 1; i < AMBIENT_HEIGHTS.length; i++) {
+          tl.ambientKeys[i] = Math.max(tl.ambientKeys[0], tl.ambientKeys[i] * fireStormFill)
+        }
+      }
       if (ecl.fraction > 0) {
         so.corona *= ecl.glareScale
         so.lobe *= ecl.glareScale
@@ -1842,7 +1848,7 @@ export function createEnvironment(
       dimLight.reference = groundReference(lookIdx)
     }
     const fireStormSun = lookIdx === 0 && regime > 0 && sky.volcanicCosmic.value.y > 0.001
-      ? 1 - 0.78 * sky.volcanicCosmic.value.y * sky.volcanicVent.value.w
+      ? 1 - 0.85 * sky.volcanicCosmic.value.y * sky.volcanicVent.value.w
       : 1
     if (moon <= 0) {
       if (!sunlightValid) {
@@ -2043,7 +2049,13 @@ export function createEnvironment(
         keySun[0] = termBx * c; keySun[1] = meter; keySun[2] = termBz * c
         horizonColors(keySun, sp, hcKey, lightRadiance)
         const share = lowSunGrade(meter) * SUNWARD_ADAPT, kt = sanitizeRGB(hcKey.toward, 50), kz = sanitizeRGB(hcKey.zenith, 50)
-        if (ecl.fraction > 0) {
+        if (fireStormFill < 1) {
+        // Keep terminator ambientKeys matched to dimmed storm camAmbient so ambientScale never inflates distant spires (#1695).
+        for (let i = 1; i < AMBIENT_HEIGHTS.length; i++) {
+          tl.ambientKeys[i] = Math.max(tl.ambientKeys[0], tl.ambientKeys[i] * fireStormFill)
+        }
+      }
+      if (ecl.fraction > 0) {
           const ss = ecl.skyScale, ez = ecl.zenithDeepen, eh = eclipseHorizonScratch
           for (let i = 0; i < 3; i++) {
             const kzE = kz[i] * ss * (1 + (ECLIPSE_ZENITH_TINT[i] - 1) * ez)
@@ -2067,6 +2079,9 @@ export function createEnvironment(
     // Inside the aurora's shell its light is all round the vehicle, so the trace is stronger.
     const auroraSkylight = auroraLit * AURORA_SKYLIGHT, ga = sky.auroraColorA.value
     const glow = auroraSkylight * (1 + IONO_INSIDE_SKYLIGHT * ionoDepth)
+    const fireStormFill = lookIdx === 0 && regime > 0 && sky.volcanicCosmic.value.y > 0.001
+      ? 1 - 0.75 * sky.volcanicCosmic.value.y * sky.volcanicVent.value.w
+      : 1
     if (starlightOn) {
       // Calibrate the shadowless starlight key to liveExposure during twilight/night so a bright
       // pre-dawn or post-dusk horizon pulling exposure down never crushes 3D terrain relief (#696).
@@ -2086,9 +2101,6 @@ export function createEnvironment(
       directScratch[0] = sunColor.r; directScratch[1] = sunColor.g; directScratch[2] = sunColor.b
       // The sky's own light at night follows the night level too (#715); by day nightLevelNow is 1.
       // During active Fire ash storms, dim hemisphere sky fill under the opaque storm deck so tall spires stay in parity (#1695).
-      const fireStormFill = lookIdx === 0 && regime > 0 && sky.volcanicCosmic.value.y > 0.001
-        ? 1 - 0.72 * sky.volcanicCosmic.value.y * sky.volcanicVent.value.w
-        : 1
       const hemiScale = nightLevelNow * fireStormFill
       natHemiScratch[0] = (z[0] * amb + m[0] * fill) * hemiScale
       natHemiScratch[1] = (z[1] * amb + m[1] * fill) * hemiScale
@@ -2119,9 +2131,6 @@ export function createEnvironment(
         THREE.LinearSRGBColorSpace,
       )
     } else {
-      const fireStormFill = lookIdx === 0 && regime > 0 && sky.volcanicCosmic.value.y > 0.001
-        ? 1 - 0.72 * sky.volcanicCosmic.value.y * sky.volcanicVent.value.w
-        : 1
       const moonAmb = nightAmbient(starlight, moon, P.sunMoonIntensity.value, celestial ? brightest : 1)
       hemi.color.setRGB(
         (z[0] * amb + m[0] * fill) * fireStormFill + MOON_TINT[0] * moonAmb + ga.x * glow,
@@ -2237,6 +2246,12 @@ export function createEnvironment(
       for (let i = 1; i < AMBIENT_HEIGHTS.length; i++) tl.ambientKeys[i] = cachedAmbientRaw[i]
       keyRgb[0] = hemi.color.r; keyRgb[1] = hemi.color.g; keyRgb[2] = hemi.color.b
       tl.camAmbient = luminance(keyRgb)
+      if (fireStormFill < 1) {
+        // Keep terminator ambientKeys matched to dimmed storm camAmbient so ambientScale never inflates distant spires (#1695).
+        for (let i = 1; i < AMBIENT_HEIGHTS.length; i++) {
+          tl.ambientKeys[i] = Math.max(tl.ambientKeys[0], tl.ambientKeys[i] * fireStormFill)
+        }
+      }
       if (ecl.fraction > 0) {
         const floor = Math.max(tl.ambientKeys[0], tl.camAmbient * 0.65)
         for (let i = 1; i < AMBIENT_HEIGHTS.length; i++) {
@@ -2378,10 +2393,15 @@ export function createEnvironment(
         applyFireCosmicVault(sanitizeRGB(hc.toward, 1e3), 0, cv, sun[1], vw, hc.toward)
         applyFireCosmicVault(sanitizeRGB(hc.away, 1e3), 0, cv, sun[1], vw, hc.away)
         applyFireCosmicVault(sanitizeRGB(hc.side, 1e3), 0, cv, sun[1], vw, hc.side)
-        // Diffuse sunward horizon glare into the uniform storm ash ceiling so sunward spires never glow brighter than storm sky (#1695).
+        // Diffuse sunward horizon glare into the dark storm ash ceiling so sunward spires stay <= storm sky (#1695).
         if (cv.y > 0.001) {
           const stormDiffuse = 0.88 * cv.y * vw
-          for (let i = 0; i < 3; i++) hc.toward[i] += (hc.side[i] - hc.toward[i]) * stormDiffuse
+          const stormAshDim = 1 - 0.52 * cv.y * vw
+          for (let i = 0; i < 3; i++) {
+            hc.toward[i] = (hc.toward[i] + (hc.side[i] - hc.toward[i]) * stormDiffuse) * stormAshDim
+            hc.away[i] *= stormAshDim
+            hc.side[i] *= stormAshDim
+          }
         }
       }
       t = capRGB(sanitizeRGB(hc.toward, 1e3), FOG_MAX)
@@ -2400,7 +2420,12 @@ export function createEnvironment(
       applyFireCosmicVault(sanitizeRGB(hc.side, 1e3), 0, cv, sun[1], vw, hc.side)
       if (cv.y > 0.001) {
         const stormDiffuse = 0.88 * cv.y * vw
-        for (let i = 0; i < 3; i++) hc.toward[i] += (hc.side[i] - hc.toward[i]) * stormDiffuse
+        const stormAshDim = 1 - 0.52 * cv.y * vw
+        for (let i = 0; i < 3; i++) {
+          hc.toward[i] = (hc.toward[i] + (hc.side[i] - hc.toward[i]) * stormDiffuse) * stormAshDim
+          hc.away[i] *= stormAshDim
+          hc.side[i] *= stormAshDim
+        }
       }
       t = capRGB(hc.toward, FOG_MAX)
       a = capRGB(hc.away, FOG_MAX)
@@ -2457,6 +2482,12 @@ export function createEnvironment(
         sky.volcanicCosmic.value, sun[1], sky.volcanicVent.value.w,
         midRgbScratch,
       )
+      if (fireStormFill < 1) {
+        // Keep terminator ambientKeys matched to dimmed storm camAmbient so ambientScale never inflates distant spires (#1695).
+        for (let i = 1; i < AMBIENT_HEIGHTS.length; i++) {
+          tl.ambientKeys[i] = Math.max(tl.ambientKeys[0], tl.ambientKeys[i] * fireStormFill)
+        }
+      }
       if (ecl.fraction > 0) {
         const ss = ecl.skyScale, ez = ecl.zenithDeepen
         const midUp = smoothstep(0.02, 0.55, 0.35)

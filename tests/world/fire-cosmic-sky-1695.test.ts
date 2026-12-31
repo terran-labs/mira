@@ -204,9 +204,12 @@ describe('Fire cosmic violet volcanic sky & ambiance (#1695)', () => {
           hazeSide.y - fogLighting.scatter.y,
           hazeSide.z - fogLighting.scatter.z,
         ]
-        // sky.haze.side (minus fogLighting.scatter) matches the shared CPU/GPU vault-tinted horizon within 2% on every channel.
+        const stormAshDim = sky.volcanicCosmic.value.y > 0.001
+          ? 1 - 0.52 * sky.volcanicCosmic.value.y * sky.volcanicVent.value.w
+          : 1
+        // sky.haze.side (minus fogLighting.scatter) matches the shared CPU/GPU vault-tinted horizon (and storm ash dimming) within 2% on every channel.
         for (let ch = 0; ch < 3; ch++) {
-          const capExp = Math.min(8, expectedSide[ch])
+          const capExp = Math.min(8, expectedSide[ch] * stormAshDim)
           expect(Math.abs(actualSide[ch] - capExp), `${label} ch ${ch}`).toBeLessThan(Math.max(0.01, capExp * 0.02))
         }
         // In storm, horizon fog is substantially darker than raw untinted sky (no pale spires!).
