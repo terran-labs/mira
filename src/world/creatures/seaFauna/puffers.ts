@@ -16,7 +16,8 @@ import { PUFFER_NESTS, TROPIC_LOOK, type TropicSeaPlan } from './world'
 const { lerp } = THREE.MathUtils
 const TAU = Math.PI * 2
 const smooth = (u: number): number => { const c = u < 0 ? 0 : u > 1 ? 1 : u; return c * c * (3 - 2 * c) }
-const PUFFER_NEAR = 5, PUFFER_MID = 12, PUFFER_FAR = 60
+const PUFFER_NEAR = 5, PUFFER_MID = 12
+export const PUFFER_FAR = 60
 const NOTICE = 6, PUFFER_NOTICE = 11
 /** The pufferfish's circle: spokes, rim and hub radii (metres), seconds a spoke takes. */
 const SPOKES = 22
@@ -118,6 +119,14 @@ interface Puffer {
   company: number
   hover: THREE.Vector3
   flutter: number
+  /** Cached static nest bed slope & Euler angles keyed on `(bed, dweller)` so stationary nests avoid 4x oceanDepthAt/frame. */
+  slopeBed?: SwimSea
+  slopeDweller?: Dweller
+  sx: number
+  sz: number
+  rotX: number
+  rotY: number
+  rotZ: number
 }
 
 const ps0: PufferSpot = { x: 0, y: 0, z: 0, yaw: 0, working: 0 }
@@ -164,10 +173,11 @@ function makeFish({ group, coat, later, data }: CircleStage, i: number, sand: Fa
   group.add(root)
   const joints = pufferJoints(root, PUFFER_SCALE)
   later(() => pufferSkin(coat, joints))
-  return { root, nest, joints, company: 0, hover: new THREE.Vector3(), flutter: 0 }
+  return { root, nest, joints, company: 0, hover: new THREE.Vector3(), flutter: 0, sx: 0, sz: 0, rotX: 0, rotY: 0, rotZ: 0 }
 }
 
 function hide(f: Puffer) {
+  if (!f.root.visible && !f.nest.visible && f.company === 0 && f.flutter === 0) return
   f.root.visible = f.nest.visible = false
   f.company = f.flutter = 0
   f.hover.setScalar(0)
@@ -178,30 +188,46 @@ export function* sandCircles(stage: CircleStage, sand = stage.coat.batch!) {
   for (let i = 0; i < PUFFER_NESTS.count; i++) { fish.push(makeFish(stage, i, sand)); yield }
   const asked = new THREE.Vector3()
 
-  function update(frame: SeaFrame, plan: TropicSeaPlan, crowd: readonly WorldPerson[]) {
+  function update(frame: SeaFrame, plan: TropicSeaPlan, crowd: readonly WorldPerson[]): boolean {
     const { t, dt, view: { size, reach } } = frame
-    for (const [i, f] of fish.entries()) {
-      const d = plan.puffers.dwellers[i]
+    const outerFar2 = (PUFFER_FAR * reach + 1) ** 2
+    const innerFar2 = (PUFFER_FAR * reach) ** 2
+    let anyVisible = false
+    for (let i = 0; i < fish.length; i++) {
+      const f = fish[i], d = plan.puffers.dwellers[i]
       if (!d) { hide(f); continue }
       const nx = nearX(frame, d.x), nz = nearZ(frame, d.z)
-      if (fromEye2(frame, nx, d.y, nz) > (PUFFER_FAR * reach + 1) ** 2) { hide(f); continue }
-      const p = f.root.position, here = place(d, plan.bed, t, p)
+      if (fromEye2(frame, nx, d.y, nz) > outerFar2) { hide(f); continue }
+      if (f.slopeBed !== plan.bed || f.slopeDweller !== d) {
+        f.slopeBed = plan.bed
+        f.slopeDweller = d
+        f.sx = (bedHeight(plan.bed, d, d.x + 1, d.z) - bedHeight(plan.bed, d, d.x - 1, d.z)) / 2
+        f.sz = (bedHeight(plan.bed, d, d.x, d.z + 1) - bedHeight(plan.bed, d, d.x, d.z - 1)) / 2
+        f.rotX = -Math.atan(f.sz)
+        f.rotY = -TAU * draw(d.seed, 0, 81)
+        f.rotZ = Math.atan(f.sx)
+      }
+      const p = f.root.position
+      const here = pufferSpot(d.seed, t, ps0)
+      p.set(d.x + here.x, d.y + f.sx * here.x + f.sz * here.z + here.y * PUFFER_SCALE, d.z + here.z)
       p.x = nearX(frame, p.x)
       p.z = nearZ(frame, p.z)
       const d2 = fromEye2(frame, p.x, p.y, p.z)
-      if (d2 >= (PUFFER_FAR * reach) ** 2) { hide(f); continue }
+      if (d2 >= innerFar2) { hide(f); continue }
+      anyVisible = true
       f.root.visible = f.nest.visible = true
       f.root.userData.level = f.nest.userData.level = levelAt(frame, d2, PUFFER_NEAR, PUFFER_MID)
       f.nest.position.set(nx, d.y, nz)
       // Rotate the ridges to the same seeded bearing as the working fish, then tilt the nest.
-      f.nest.rotation.set(-Math.atan(slope.z), -TAU * draw(d.seed, 0, 81), Math.atan(slope.x), 'XZY')
+      f.nest.rotation.set(f.rotX, f.rotY, f.rotZ, 'XZY')
       // Working, it wriggles its whole body against the sand; gliding, it is steady.
       const wriggle = here.working * Math.sin(t * 11 + d.seed)
       f.root.rotation.set(0.12 * wriggle, here.yaw, -0.2 * here.working, 'YZX')
       const glide = glideHeight(here)
       if (dt > 0) {
         let near = NOTICE, x = 0, y = 0, z = 0
-        for (const visitor of crowd) {
+        for (let j = 0; j < crowd.length; j++) {
+          const visitor = crowd[j]
           const dx = wrapCoord(visitor.x - p.x, size), dz = wrapCoord(visitor.z - p.z, size)
           const dy = visitor.y - p.y, distance = Math.hypot(dx, dy, dz) - (visitor.radius ?? 0)
           if (distance < near) { near = distance; x = dx; y = Math.max(0, dy); z = dz }
@@ -217,6 +243,7 @@ export function* sandCircles(stage: CircleStage, sand = stage.coat.batch!) {
       p.addScaledVector(f.hover, glide)
       posePuffer(f.joints, d.seed, t, here, f.company, f.flutter)
     }
+    return anyVisible
   }
 
   function visit(report: WildlifeVisitor, t: number, plan: TropicSeaPlan) {
@@ -255,7 +282,7 @@ export function* sandCircles(stage: CircleStage, sand = stage.coat.batch!) {
     return base
   }
 
-  function untilShown(eye: THREE.Vector3, plan: TropicSeaPlan) {
+  function untilShown(eye: { x: number; z: number }, plan: TropicSeaPlan) {
     let nearest = Infinity
     for (const d of plan.puffers.dwellers) nearest = Math.min(nearest, wrapDistance(eye.x, eye.z, d.x, d.z, plan.bed.size))
     return Math.max(0, nearest - (PUFFER_FAR * faunaRange.value + 1))

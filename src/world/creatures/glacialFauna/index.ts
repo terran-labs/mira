@@ -37,7 +37,7 @@ import { daylightWhere, hourWhere } from '../../sky/hourWhere'
 import { createYetiSpeechCue, yetiSpeechAt, type YetiSpeechCue } from '../../yetiCamp/language/timing'
 import { createSingingPose } from '../../yetiCamp/life/singing'
 import { freezeMatrix } from '../../staticMatrix'
-import { skyAccessLight } from '../../terrain/caves/skyAccessNodes'
+import { footShade } from '../../footShade'
 import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 import { isGlacialWorld } from '../../terrain/glacialFlora/glacialPlacement'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
@@ -252,9 +252,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
   const poses = randomStream(seed ^ 0x1012b)
   const shade = shadeGeometry()
   const haunches = groundDisc(r => .43 * (1 - r * r) ** 2)
-  const shadeMaterial = keepsake('shade', () => scenery(new THREE.MeshBasicNodeMaterial({
-    vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
-  }), mobile))
+  const shadeMaterial = keepsake('shade', () => footShade(mobile))
   const homes = [plans.yeti, ...plans.bears].map(home => home ? { x: home.x, z: home.z, radius: home.spec.home.radius } : undefined)
   const cavern = findYetiHomeCavern(data)
   const cavePlan = gathering && planCaveVillagers(cavern)
@@ -639,7 +637,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
 
   const glancePose = newCreaturePose(4)
   const approach = (value: number, target: number, step: number) => THREE.MathUtils.clamp(target, value - step, value + step)
-  function driveBear(b: Body, t: number, people: readonly WorldPerson[], previousTime = Number.NaN) {
+  function driveBear(b: Body, t: number, people: readonly WorldPerson[], previousTime = Number.NaN, frozen = false) {
     const one = b.one!, bear = b.bear!, pose = b.pose, look = bear.look, cub = bear.kind === 'cub'
     const hole = plans.holes[one.group]
     // At the place furthest out on the ice the grown bear fishes, flat at the hole, and the cubs play.
@@ -652,7 +650,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     // back into view all need the current pose immediately. A paused redraw holds it.
     const walk = one.member.spec.species.walk
     const elapsed = look.gazeAt === previousTime ? shown - previousTime : Infinity
-    const step = elapsed >= 0 && elapsed <= .6 ? elapsed * walk.speed / walk.stride : 1
+    const step = frozen && look.gazeAt !== undefined ? 0 : elapsed >= 0 && elapsed <= .6 ? elapsed * walk.speed / walk.stride : 1
     b.warmth = approach(b.warmth, target, step)
     const warmth = b.warmth
     const fish = cub ? 0 : fishing
@@ -788,8 +786,6 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
       celebrationWardrobe.sync(keystoneCelebrationFor('glacial-yeti'))
       return
     }
-    // The shade's blue is painted, not lit. As bright as by day it would glow on the night's snow.
-    shadeMaterial.color.setScalar(1 - .95 * skyAccessLight.night)
     let people = worldPeople()
     if (!people.length) {
       if (!frozen || !selfReady) { self.x = eye.x; self.y = eye.y; self.z = eye.z; selfReady = true }
@@ -838,7 +834,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
       if (b.yeti && b.root.userData.level === 0 && !selected?.includes(b)) b.root.userData.level = 1
       if (!b.root.visible) { if (!frozen) hideShield(b); continue }
       if (b.yeti) driveYeti(b, t + b.phase, people, now, huddle, dt)
-      else driveBear(b, t + b.phase, people, previousTime)
+      else driveBear(b, t + b.phase, people, previousTime, frozen)
       b.root.position.x += o.x; b.root.position.z += o.z
       b.shade.visible = b.root.userData.level < 2
       if (b.shade.visible) layShade(b.shade, pose, one.ground)

@@ -189,6 +189,7 @@ export function* tropicWhaleSteps(ctx: Coat, seed: number, age: WhaleAge, water?
   const neck = body.spine[1], section = profile.find(row => row[0] === 8.12)!
   const mouth = new THREE.Vector3(), vent = new THREE.Vector3()
   const cue = { mouth, vent, breath: 0 }
+  const spineYaw = new Float64Array(body.spine.length)
   return {
     root, length,
     // Project the nape ellipse along the bent spine to the water. The
@@ -221,10 +222,13 @@ export function* tropicWhaleSteps(ctx: Coat, seed: number, age: WhaleAge, water?
         body.spine[i].rotation.z += NECK[i] * THREE.MathUtils.degToRad(52) * up
       // A turn takes about three seconds to travel from the brow to the flukes.
       const turn = strokePhase(seconds, 1 / 24, offset)
-      const yaw = (i: number) => .22 * Math.sin(turn - .039 * (body.stations[0] - body.stations[i]))
+      const headStation = body.stations[0]
+      for (let i = 0; i < body.spine.length; i++) {
+        spineYaw[i] = .22 * Math.sin(turn - .039 * (headStation - body.stations[i]))
+      }
       for (let i = 0; i < body.spine.length; i++) {
         if (i === body.shoulder) continue
-        body.spine[i].rotation.y = yaw(i) - yaw(i < body.shoulder ? i + 1 : i - 1)
+        body.spine[i].rotation.y = spineYaw[i] - spineYaw[i < body.shoulder ? i + 1 : i - 1]
       }
       // The same breath opens the vents and spreads the pleats. End the
       // expansion before the skull and the tail so neither grows with it.

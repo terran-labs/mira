@@ -92,6 +92,8 @@ export interface MeetAnswer {
 }
 /** A start beside it: the line the chase camera is given, a lens of its own, and whether that lens goes with the animal. */
 export interface MeetStart extends MeetAnswer, SpawnPoint {
+  /** Surface at this start only, when a raised deck spans the ground. */
+  deckY?: number
   look: number
   pose?: MeetPose
   follow?: string
@@ -254,6 +256,8 @@ export interface Terrain {
   ddgiLavaSea?(): boolean
   /** The planet's single designated entry/materialization point (Pad 0). */
   materializationPoint?(): SpawnPoint
+  /** First arrivals share the same centre and nearby places, even before other cars report positions. */
+  canyonStart?(): (SpawnPoint & { beside: readonly { x: number; z: number }[] }) | undefined
   /** The clear places round that point, nearest first, where a base stands beside it. */
   arrivalPlaces?(): readonly { readonly x: number; readonly z: number }[] | undefined
   /** Brightest active arrival on the deck, zero when the deck is idle. */

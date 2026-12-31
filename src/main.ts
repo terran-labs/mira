@@ -21,7 +21,6 @@ import { ResumeSession, RESUME_KEY } from './core/resume'
 import { applyStartWorld, isDirectSeededPlanetLink, refuseNewerLink } from './core/startWorld'
 import { createWorldEntry, freshVehicle, headingOf, seatAfterRebuild, settleAfterReshape, worldIdentity } from './core/worldEntry'
 import { applyPlanet, currentPlanet, currentWorldName, encodeWorld, freshAlpineWorldCode, randomSeed } from './world/planets'
-import { ALPINE_SIERRA_SETTINGS } from '../shared/alpineSierra'
 import { lobbyTwinsEnabled } from './core/twinPreview'
 import { privateTwinURL } from './ui/galaxy/privateTwinInvite'
 import { createNewWorldForMe } from './ui/galaxy/newWorldForMe'
@@ -59,7 +58,7 @@ import { botCount, botsKeepCount } from './bots/params'
 import { CAMERA_MODE, camMode, ChaseCamera, normalizeCameraMode } from './core/ChaseCamera'
 import { linkCameraHold, type LinkCameraHold } from './core/linkCamera'
 import { readLinkStart, settleGeckoView, settleVisitLight } from './world/linkStart'
-import { LandingHour, linkNamesHour } from './world/landingHour'
+import { LandingHour } from './world/landingHour'
 import { canEditWorld, hostControls } from './ui/worldPermissions'
 import { flashSwitches, sunShadowsLine } from './core/flashSwitches'
 import { recordBlankFrames } from './core/blankFrames'
@@ -141,7 +140,6 @@ import { SpaceCrabs, type CrabVehicleThreat } from './world/terrain/SpaceCrabs'
 import { ChimePlates } from './world/chime/ChimePlates'
 import { applyWordmarkQuery } from './ui/brand/wordmarkFlags'
 import { dayNow, effectiveDayLength, hourAt, setDayClock } from './world/sky/dayCycle'
-import { wrapHour } from './world/sky/skyMath'
 import { sunDayEpoch, sunTimeOfDay } from './world/sky/skyParams'
 import { screenEdgesLine } from './ui/screenEdges'
 import type { Color } from 'three/webgpu'
@@ -189,13 +187,22 @@ async function main(): Promise<void> {
       lifting: again === 'lifting',
     }
   }
+  // The room clock and the vehicle must use the same landing. The original URL
+  // belongs to the first room only. A return to the same room keeps its pad.
+  const useCanyonStart = () => preparedArrival
+    ? sessionNetwork?.room !== preparedRoom
+    : !linkStart.asks && entry.freshLanding()
+  const canyonArrival = () => useCanyonStart() ? terrain.canyonStart?.() : undefined
   const arrivalStart = (others: readonly { x: number; y: number; z: number }[], again: boolean | 'lifting' = false) => {
     // Nobody is moved once they can see the world.
     if (again && game.worldInView) return undefined
     const start = linkStart[again ? 'again' : 'take'](linkWorld(others, again))
     // No room for one more beside it: the first answer's picture goes, and the visit begins as any other does.
     if (start === null) { camera.releaseArm(); linkHold = linkFollows = undefined; bots.daydream.waitsForDriver = false; return null }
-    if (!start) return undefined
+    if (!start) {
+      if (again) return
+      return canyonArrival()
+    }
     const lens = start.pose
     const submerged = Boolean(lens && terrain.liquidKindAt?.(lens.x, lens.z) !== 'lava' &&
       (lens.under || lens.y < (terrain.liquidHeightAt?.(lens.x, lens.z) ?? -Infinity) && lens.y > terrain.heightAt(lens.x, lens.z)))
@@ -1014,9 +1021,9 @@ async function main(): Promise<void> {
   const landingHour = new LandingHour(terrain, () => {
     const room = hostControls()
     return (!room || room.connected === false || room.isHost) && canEditWorld() && roomHumans() === 0
-  })
+  }, useCanyonStart)
   terrain.onRegenerate?.(() => { landingHour.grounded() })
-  const join = (request?: { timeOfDay?: number; automatic?: boolean }) => {
+  const join = (request?: { automatic?: boolean }) => {
     // Launch analytics: how this page ran, measured from the first entry into a world.
     if (!perfFrom) { perfFrom = { at: performance.now(), level: levelNumber(qualityLevel.value) }; installPerfReporting(() => perfFacts(game, perfFrom!.level, (performance.now() - perfFrom!.at) / 1000), () => (performance.now() - perfFrom!.at) / 1000) }
     // Also restore after returning from an already joined galaxy menu.
@@ -1055,20 +1062,12 @@ async function main(): Promise<void> {
       return
     }
     joined = true
-    // The lobby proposes its preview. An occupied room sends its own world on welcome.
-    const sierraHour = currentPlanet().id === 'alpine' && ALPINE_SIERRA_SETTINGS['sun.timeOfDay'] !== undefined
-      && params.get('terrain.alpineRelief')?.value === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
-    const freshTime = !(request?.automatic && saved) && !claiming && !sierraHour
-      && !query.has('world') && !query.has('time') && !query.has('autoplay') ? request?.timeOfDay : undefined
-    const { target, appliedPreset } = entry.settle(asked, freshTime)
+    // The recipe already proposes its opening hour. Count it at the landing before offering it to the room.
+    const { target } = entry.settle(asked)
     entry.firstVisit = undefined
     joinedRoom = target.room
     archLink.join(target.recipe === null, shell.enteringSavedWorld)
-    if (!appliedPreset && freshTime !== undefined && Number.isFinite(freshTime)) {
-      params.set('sun.timeOfDay', wrapHour(freshTime), 'preset')
-    }
-    // A saved world keeps its hour, a tap its globe's, a link the one it names, and an animal's link sets its own.
-    if (!saved && !shell.enteringSavedWorld && freshTime === undefined && !linkStart.asks && !linkNamesHour(query.get('world'))) landingHour.begin()
+    landingHour.begin({ saved: Boolean(saved) || shell.enteringSavedWorld, animal: linkStart.asks, query })
     const name = shell.playerName
     player.name = name
     const tint = { ...shell.entryTint(), skin: shell.skinColor }
@@ -1270,11 +1269,13 @@ async function main(): Promise<void> {
   }
   let preparedArrival = false
   shell.onChooseWorld = () => archTransit?.cancel()
+  let preparedRoom: string | undefined
   shell.onLeaveWorld = () => {
     try { sessionStorage.removeItem(RESUME_KEY) } catch {}
     ufoSession?.cancel()
     archTransit?.cancel()
   }
+  shell.canyonArrival = canyonArrival
   // The place it will ask for is looked for beforehand, in pieces, while the cover is still down.
   shell.onSettleWorldArrival = () => {
     const link = !preparedArrival && linkHold ? sessionNetwork?.settleAsCoverLifts() : undefined
@@ -1285,6 +1286,9 @@ async function main(): Promise<void> {
     if (preparedArrival || !linkStart.geckoVisit) return placed
     return Promise.resolve(placed).then(() => terrain.prepareGeckoVisit?.())
   }
+  shell.onSettleLandingHour = () => {
+    if (landingHour.lift()) settleVisitLight(camera, environment)
+  }
   shell.onPrepareWorldArrival = () => {
     const first = !preparedArrival
     sessionNetwork?.finishArrivalPlacement()
@@ -1294,8 +1298,10 @@ async function main(): Promise<void> {
       if (linkStart.geckoVisit) settleGeckoView(camera, environment, terrain)
       else settleVisitLight(camera, environment)
     }
-    if (landingHour.lift()) settleVisitLight(camera, environment)
+    // A warm-up without a pipeline batch, or one that timed out, can still settle here. lift() runs once.
+    shell.onSettleLandingHour?.()
     preparedArrival = true
+    preparedRoom = sessionNetwork?.room
     const restored = first && linkStart.orSaved(() => sessionResume?.restoreOnEntry(true) === true)
     const arrival = slot.current.body.translation()
     terrain.prepareArrivalColliders?.(arrival.x, arrival.z)
@@ -1320,7 +1326,8 @@ async function main(): Promise<void> {
     preconnectRoom(target.room, linkStart.asks)
   }
   shell.onCancelPreconnect = () => { closePreconnectedSocket() }
-  shell.onSwitchPublicWorld = (recipe, timeOfDay, address, preset, currentGround): boolean => {
+  shell.onNewWorld = () => landingHour.begin()
+  shell.onSwitchPublicWorld = (recipe, address, preset, currentGround): boolean => {
     if (!joined || !sessionNetwork || !joinedRoom || (!isDefaultRoom(joinedRoom) && !exactPublicRoom(joinedRoom))) return false
     const next = joinRoom(address ?? DEFAULT_ROOM, recipe)
     if (address && (next.recipe !== recipe || !exactPublicRoom(next.room))) return false
@@ -1341,7 +1348,6 @@ async function main(): Promise<void> {
         fresh: claiming,
         currentGround,
         resetWorld: true,
-        ...(timeOfDay !== undefined ? { timeOfDay } : {}),
       })
       landingHour.begin()
     })

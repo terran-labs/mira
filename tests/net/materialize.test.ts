@@ -61,6 +61,22 @@ describe('materialize hold in networking', () => {
     expect(net.arrivalPlacementPending).toBe(false)
   })
 
+  it('uses a raised deck only for the visit that requested it (#1534)', () => {
+    const { net, player } = fixture()
+    const teleport = vi.fn(), pad = { position: { x: 2, y: 31, z: 3 }, heading: 0 }
+    Object.assign(player, { teleport, restHeight: () => 1.2 })
+    const terrain = { size: 2048, wrapSize: 2048, heightAt: () => -10 }
+    Object.assign(net, { kind: 'buggy', slot: 0, ctx: { ...net.ctx, terrain,
+      arrivalStart: () => ({ ...pad, deckY: 30, beside: [] }),
+    } })
+    net.placePlayerAtMaterialization(net.askedStart([]), [])
+    expect(teleport.mock.calls[0][0].y).toBeCloseTo(31.2)
+    expect(net.probePlayerMaterialization(3, 3).surfaceY).toEqual(-10)
+    net.ctx.arrivalStart = undefined
+    net.askedStart([])
+    expect(net.probePlayerMaterialization(2, 3).surfaceY).toEqual(-10)
+  })
+
   it('starts a wheeled vehicle on an ice floe over deep water, and off the floe refuses that water (#1019)', () => {
     // The bug: only the seabed and the sea were counted, so a start on a slab was moved to the shore or sunk.
     const { net, player } = fixture()

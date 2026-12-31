@@ -418,17 +418,27 @@ class EffectWorld implements System {
   /** The ground, for laying the pools; set when a vehicle attaches. */
   terrain:Terrain|null=null
   private readonly poolSources:PoolSource[]=[]
+  private readonly poolUpdateOptions={cacheEpoch:0,coarse:false}
+  private poolCacheEpoch=0
+  private poolLastTerrain:Terrain|null=null
+  private poolLastLook=-1
+  private poolLook=0
   private poolSampleX = Number.NaN
   private poolSampleZ = Number.NaN
   private poolSampleTop = 0
   private poolSampleBed = 0
+  private poolSampleGround = 0
+  private poolSampleLiquid = -Infinity
+  private poolSampleKind:string|null|undefined = undefined
+  private poolSampleFloe = -Infinity
+  invalidatePools(){this.poolCacheEpoch++}
   private samplePoolHeights(x:number,z:number){
     if(x===this.poolSampleX&&z===this.poolSampleZ)return
     const t=this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null;readonly iceSurfaceLevel?:number}
     const ground=t.renderHeightAt?.(x,z)??t.heightAt(x,z)
     const kind=t.liquidKindAt?t.liquidKindAt(x,z):undefined
     const liquid=kind===null?-Infinity:(t.liquidHeightAt?.(x,z)??-Infinity)
-    let ice=-Infinity
+    let ice=-Infinity, floe=-Infinity
     if((kind===null||kind===undefined)&&liquid===-Infinity){
       const iceLevel=t.iceSurfaceLevel
       if(iceLevel!==undefined){
@@ -438,8 +448,12 @@ class EffectWorld implements System {
       }
     }
     // Over open water a slab of ice may float (#1019): the light falls on it, not on the bed below.
-    if(liquid>ground&&kind==='water')ice=t.floeTopAt?.(x,z)??-Infinity
+    if(liquid>ground&&kind==='water'){floe=t.floeTopAt?.(x,z)??-Infinity;ice=floe}
     const base=ice>ground?ice:ground
+    this.poolSampleGround=ground
+    this.poolSampleLiquid=liquid
+    this.poolSampleKind=kind
+    this.poolSampleFloe=floe
     this.poolSampleTop=liquid>base?liquid:base
     this.poolSampleBed=kind==='lava'&&liquid>ground ? liquid : base
     this.poolSampleX=x;this.poolSampleZ=z
@@ -455,14 +469,21 @@ class EffectWorld implements System {
   /** The colour a pool's light takes: the ground's own (groundTone.ts), or a dim grey on water. */
   private readonly poolTint=(x:number,z:number,out:{r:number;g:number;b:number},beneath=false,inCave=false,onIce=false,bankRock=0)=>{
     const t=this.terrain! as Terrain & {liquidKindAt?(x:number,z:number):string|null}
+    const look=this.poolLook
     // A cave's floor is dry rock, whatever the hill over it is (#724, #1227).
     // Its light ends on the ice before it gets to a place past the edge, so it has the ice's colour.
-    if(inCave||onIce){const c=groundColour(t.lookIndex?.()??0,inCave?'rock':'ice');out.r=c[0];out.g=c[1];out.b=c[2];return}
-    const wet=!beneath&&(!t.liquidKindAt||t.liquidKindAt(x,z))&&(t.liquidHeightAt?.(x,z)??-Infinity)>t.heightAt(x,z)
-    const slab=wet&&(t.floeTopAt?.(x,z)??-Infinity)>-Infinity
+    if(inCave||onIce){const c=groundColour(look,inCave?'rock':'ice');out.r=c[0];out.g=c[1];out.b=c[2];return}
+    let wet=false, slab=false
+    if(x===this.poolSampleX&&z===this.poolSampleZ){
+      wet=!beneath&&this.poolSampleKind!==null&&this.poolSampleLiquid>this.poolSampleGround
+      slab=wet&&(this.poolSampleKind==='water'?this.poolSampleFloe:(t.floeTopAt?.(x,z)??-Infinity))>-Infinity
+    }else{
+      wet=!beneath&&(!t.liquidKindAt||Boolean(t.liquidKindAt(x,z)))&&(t.liquidHeightAt?.(x,z)??-Infinity)>t.heightAt(x,z)
+      slab=wet&&(t.floeTopAt?.(x,z)??-Infinity)>-Infinity
+    }
     if(wet&&!slab){out.r=out.g=out.b=.12;return}
     const kind=slab?'ice':t.surfaceAt?.(x,z)??'dust'
-    const look=t.lookIndex?.()??0, c=groundColour(look,kind as SurfaceKind)
+    const c=groundColour(look,kind as SurfaceKind)
     out.r=c[0];out.g=c[1];out.b=c[2]
     // The meadow can still have grass grip where the cut exposes stone.
     if(bankRock>0&&kind==='grass'){
@@ -596,6 +617,7 @@ class EffectWorld implements System {
     }
     this.dust.shift(dx,dz);this.sparks.shift(dx,dz);this.redSparks.shift(dx,dz);this.fire.shift(dx,dz);this.embers.shift(dx,dz);this.crustSparks.shift(dx,dz);this.marks.shift(dx,dz);this.trails.shift(dx,dz)
     shiftDynamicSnowIndents(dx,dz)
+    this.invalidatePools()
   }
   postPhysics(){const list=this.vehicleList;for(let i=0;i<list.length;i++)list[i].captureLanding()}
   update(dt:number){
@@ -689,7 +711,17 @@ class EffectWorld implements System {
         if(level>0){const pool=item.poolSource(level*poolGain);if(pool)sources.push(pool)}
       }
     }
-    if(terrain&&(sources.length>0||this.pools.drawn>0)){this.poolSampleX=Number.NaN;this.pools.update(sources,this.game.camera.position,this.poolHeight,this.poolTint,terrain.renderCellSize,-terrain.size*0.5,this.poolGround,this.poolCave,this.poolIce)}else{clearActivePoolLight()}
+    if(terrain&&(sources.length>0||this.pools.drawn>0)){
+      this.poolSampleX=Number.NaN
+      const look=terrain.lookIndex?.()??0
+      if(terrain!==this.poolLastTerrain||look!==this.poolLastLook){
+        this.poolLastTerrain=terrain;this.poolLastLook=look;this.poolCacheEpoch++
+      }
+      this.poolLook=look
+      this.poolUpdateOptions.cacheEpoch=this.poolCacheEpoch
+      this.poolUpdateOptions.coarse=lvl===0
+      this.pools.update(sources,this.game.camera.position,this.poolHeight,this.poolTint,terrain.renderCellSize,-terrain.size*0.5,this.poolGround,this.poolCave,this.poolIce,this.poolUpdateOptions)
+    }else{clearActivePoolLight()}
     const poolsOn=this.pools.drawn>0
     const froxelBeams=conesOn && isFroxelVolumeEnabled()
     // The froxel volume draws dry-air beams only (#508); a lamp under water keeps its cone (#732).
@@ -936,6 +968,7 @@ class VehicleEffects {
       }
     }
     this.unlisten=terrain.onRegenerate?.(()=>{
+      world.invalidatePools()
       if(terrain.regeneratedByReshape?.()){
         // A brush stroke (#1508): marks go only from the ground it moved, and a trail hangs in the air.
         const moved=(x:number,z:number)=>terrain.groundMovedNear?.(x,z,1)??true,at=vehicle.object.position
@@ -1336,12 +1369,15 @@ class VehicleEffects {
     if(t.liquidKindAt&&!t.liquidKindAt(p.x,p.z))return false
     return (t.liquidHeightAt?.(p.x,p.z)??-Infinity)>ground-.6
   }
+  private dustSource(x:number,y:number,z:number) {
+    return dustSourceAt(this.terrain as unknown as DustTerrain,x,y,z,undefined,this.world.game.renderer)
+  }
   /**
    * The dust the ground gives off where it rises from (x, y, z), its colour into `out`: the one
    * shared lookup (dustSource.ts, #725), so caves, decks and clean rock give none.
    */
   private dustAt(x:number,y:number,z:number,out:T.Color):number {
-    const src=dustSourceAt(this.terrain as unknown as DustTerrain,x,y,z)
+    const src=this.dustSource(x,y,z)
     out.setRGB(src.rgb[0],src.rgb[1],src.rgb[2])
     return src.amount
   }
@@ -1628,7 +1664,7 @@ class VehicleEffects {
             // Silt stirred from a soft bed: a slow bed coloured cloud left hanging where the wheel
             // was, spreading sideways a little (treads.ts SILT). Drawn by the dust batch, so it
             // takes that batch's budget and its two halves across the water's surface.
-            const bed=dustSourceAt(this.terrain as unknown as DustTerrain,wp.x,wp.y,wp.z)
+            const bed=this.dustSource(wp.x,wp.y,wp.z)
             if(bed.surface!=='cave'&&bed.surface!=='deck'&&w.noise()<siltChance(kind,wheelLiq-y,this.slide[i],speed)*seabedSilt.value){
               terrainDustColour(look,kind,wp.x,wp.z,this.terrain.size,DUSTS[kind],false,dustRgb)
               groundDust.setRGB(dustRgb[0]*SILT.shade,dustRgb[1]*SILT.shade,dustRgb[2]*SILT.shade)
@@ -1642,7 +1678,7 @@ class VehicleEffects {
             // Multi-scale wake dust (#684, #725, #794): compact tyre kick-up cores layered with
             // restrained atmospheric billows scaled smoothly by speed and slip so low-speed
             // cruising and lush grass stay crisp while fast desert/volcanic drives hold clear trails.
-            const src=dustSourceAt(this.terrain as unknown as DustTerrain,wp.x,wp.y,wp.z)
+            const src=this.dustSource(wp.x,wp.y,wp.z)
             const marsPlume=marsReal&&src.surface===kind&&(kind==='dust'||kind==='track'||kind==='sand')
             const ds=src.style,amount=src.amount
             groundDust.setRGB(src.rgb[0],src.rgb[1],src.rgb[2])

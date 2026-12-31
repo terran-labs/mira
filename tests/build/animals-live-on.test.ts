@@ -384,8 +384,8 @@ it.each(LAMPLIT)('lights those of %s %i in the headlights after a stroke as befo
   }
   try {
     const first = await lit()
-    // The band on the open bank: a cave keeps its ground under any brush.
-    const { x, z } = planet === 'swamp' ? mireFlora.geckos!.sites.find(site => site.kind === 'reef')! : (scene.getObjectByName('Desert Lizards')!.userData.fauna as { groups: { site: Spot }[] }).groups[0].site
+    // A climbing gecko's host plant on open ground: the Tidal Cathedral sea cave keeps its ground under any brush.
+    const { x, z } = planet === 'swamp' ? mireFlora.geckos!.climbs[0].host.p : (scene.getObjectByName('Desert Lizards')!.userData.fauna as { groups: { site: Spot }[] }).groups[0].site
     const { heights } = terrain.data
     strokes = [{ t: SCULPT.carve, x, z, r: 12, a: 5 }]
     terrain.reshape()

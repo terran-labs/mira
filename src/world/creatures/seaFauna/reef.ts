@@ -1,9 +1,10 @@
+import { nearArrival } from '../residentBuild'
 import { recordStartupPhase } from '../../../core/diagnostics'
 import type { SliceStep } from '../../../core/sliced'
 import type { WorldPerson } from '../../people'
 import { dayNow } from '../../sky/dayCycle'
-import { ReefDwellers, octopusSteps } from './dwellers'
-import { sandCircles } from './puffers'
+import { EEL_FAR, OCTOPUS_FAR, ReefDwellers, octopusSteps } from './dwellers'
+import { PUFFER_FAR, sandCircles } from './puffers'
 import { circleMaterial } from './models/rakedSand'
 import { FaunaBatch } from '../worldFauna/batch'
 import type { SeaCast, SeaStage } from './family'
@@ -24,7 +25,7 @@ export function* reef(stage: SeaStage, initial: TropicSeaPlan): Generator<SliceS
   let sandReady = game.backend !== 'webgpu' || !game.warmHiddenMeshes
   let cancelWarm: (() => void) | undefined
   const company: WorldPerson[] = []
-  let plan = initial, shown = NaN
+  let plan = initial, shown = NaN, sandActive = false
   const queueLateShaders: NonNullable<SeaCast<TropicSeaPlan>['queueLateShaders']> = warm => {
     if (sandReady || cancelWarm || !plan.puffers.dwellers.length) return
     // Both stand-ins wear the same material. The ridges cast no shadow.
@@ -34,9 +35,10 @@ export function* reef(stage: SeaStage, initial: TropicSeaPlan): Generator<SliceS
     cancelWarm = warm([sample], () => {
       sandReady = true
       recordStartupPhase('puffer sand warmup', start)
-    }, eye => puffers.untilShown(eye, plan))
+    }, eye => puffers.untilShown(eye, plan), true)
   }
   return {
+    coatSight: kind => kind === 'day-octopus' ? OCTOPUS_FAR : kind === 'garden-eels' ? EEL_FAR : kind === 'pufferfish' ? PUFFER_FAR : 0,
     queueLateShaders,
     *built() {
       yield* sand.buildSteps(stage.group, material, material, !stage.mobile)
@@ -52,7 +54,7 @@ export function* reef(stage: SeaStage, initial: TropicSeaPlan): Generator<SliceS
       yield* dwellers.meshes
       // A link or a saved game can start right beside a circle. In that
       // case prepare it with the rest of the reef before lifting the cover.
-      if (!cancelWarm && !game.worldInView && puffers.untilShown(game.camera.position, plan) === 0) sandReady = true
+      if (!cancelWarm && !game.worldInView && nearArrival(game, p => puffers.untilShown(p, plan), 0)) sandReady = true
       if (sandReady) yield* sand.warmMeshes(game.camera)
     },
     update(frame, current) {
@@ -64,9 +66,12 @@ export function* reef(stage: SeaStage, initial: TropicSeaPlan): Generator<SliceS
       // The people list repeats each driver without their velocity. Judge a
       // quiet approach from the shared hulls, once per driver.
       dwellers.update(shown, frame.dt, plan, frame.view, frame.bodies, company, frame.vehicles)
-      puffers.update(frame, plan, company)
+      const puffersVisible = puffers.update(frame, plan, company)
       if (!sandReady && !cancelWarm && game.worldInView) queueLateShaders(game.warmHiddenMeshes.bind(game))
-      if (sandReady) sand.sync()
+      if (sandReady && (puffersVisible || sandActive)) {
+        sand.sync()
+        sandActive = puffersVisible
+      }
     },
     visit(visit) {
       const t = Number.isFinite(shown) ? shown : dayNow()
@@ -76,7 +81,7 @@ export function* reef(stage: SeaStage, initial: TropicSeaPlan): Generator<SliceS
     whereabouts(animal, t, current) {
       return dwellers.whereabouts(animal, t, current) ?? puffers.whereabouts(animal, t, current)
     },
-    hide() { dwellers.hide(); puffers.hide(); sand.sync() },
+    hide() { dwellers.hide(); puffers.hide(); sand.sync(); sandActive = false },
     dispose() { cancelWarm?.(); dwellers.dispose(); sand.dispose(); material.dispose() },
   }
 }

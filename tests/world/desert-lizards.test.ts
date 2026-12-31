@@ -317,7 +317,7 @@ describe('Desert lizards',()=>{
     ]
     const names=(meshes:T.Mesh[])=>meshes.map(m=>(m.material as T.Material).name)
     try {
-      for (const visit of ['late','far','desert-lizard','lizard-surf','reload','camera','serial WebGL']) {
+      for (const visit of ['late','far','desert-lizard','lizard-surf','reload','camera','near reload','near camera','serial WebGL']) {
         flashSwitches.meet=visit==='desert-lizard' || visit==='lizard-surf' ? visit : undefined
         const {world}=harness(9.81,false)
         const scene=new T.Scene(),camera=new T.PerspectiveCamera(70,1)
@@ -339,8 +339,11 @@ describe('Desert lizards',()=>{
           const top=scene.getObjectByName('Desert Lizards')!
           const {groups}=top.userData.fauna, {site}=groups[0]
           // The car or eye can move after planning but before the cover draws.
+          // At 70 degrees the court is visible at 145 m. At 199 m it only gets queue priority.
           if (visit==='reload') Object.assign(car,{x:site.x+199,y:site.y,z:site.z})
           if (visit==='camera') camera.position.set(site.x,site.y+2,site.z+199)
+          if (visit==='near reload') Object.assign(car,{x:site.x+145,y:site.y,z:site.z})
+          if (visit==='near camera') camera.position.set(site.x,site.y+2,site.z+145)
           const covered=[...cover.precompileMeshes!()]
           await cover.warmCpuDuringBatch!(async()=>{})
           system.update(.01)
@@ -350,7 +353,8 @@ describe('Desert lizards',()=>{
             expect(reach!(camera.position,meshes[0])).toBeGreaterThan(0)
             return entry.warmHiddenMeshes(meshes,ready!)
           })
-          if (visit!=='far' && visit!=='late') {
+          const deferred=visit==='late' || visit==='reload' || visit==='camera'
+          if (visit!=='far' && !deferred) {
             expect(pending).toHaveLength(0)
             expect(names(covered),visit).toEqual(expect.arrayContaining(programs))
             expect(world.colliders.len()).toBeGreaterThan(0)
@@ -369,7 +373,7 @@ describe('Desert lizards',()=>{
           expect(names(covered)).toEqual([])
           expect(groups[0].bodies.done).toBe(false)
           hidden()
-          expect(pending).toHaveLength(visit==='late' ? 1 : 0)
+          expect(pending).toHaveLength(deferred ? 1 : 0)
           entry.worldInView=true
           system.update(.02)
           expect(pending).toHaveLength(1)

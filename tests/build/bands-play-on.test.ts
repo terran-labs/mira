@@ -53,21 +53,23 @@ const cast = (band: Geckos) => ({
 })
 const marked = () => { const out: string[] = []; forEachWildlifeMark(m => { if (m.kind === 'gecko') out.push(at(m)) }); return out }
 
-it('keeps every band and climber a stroke does not touch, and takes a dug up band away whole until it is undone', async () => {
+it('keeps the single Tidal Cathedral and untouched climbers across strokes, and restores a sculpted climber on undo', async () => {
   const swamp = marsh(), { plain, water } = swamp, { size } = plain, scene = new T.Scene(), ground = new HeightSampler(plain)
-  const flora = new MireFlora(scene, ground, new T.PerspectiveCamera(), () => true, () => [], water, () => 1)
+  const caves = { watchInterior: () => () => {} }
+  const flora = new MireFlora(scene, ground, new T.PerspectiveCamera(), () => true, () => [], water, () => 1, undefined, undefined, caves)
   const reshape = (data: TerrainData) => { ground.data = data; flora.reseat() }
   try {
     flora.prepareCoveredDraw()
     await flora.warmCpuDuringBatch(async () => {})
     const band = flora.geckos!, first = cast(band)
-    const reef = band.sites.find(s => s.kind === 'reef')!, stage = band.stages.find(s => s.site === reef)!
-    expect(first.bands.length).toBeGreaterThan(1)
+    expect(band.sites).toHaveLength(1)
+    expect(band.sites[0].kind).toBe('cave')
+    expect(band.sites[0].tidal).toBeDefined()
     expect(marked()).toEqual(band.sites.map(at))
     const skins = () => { const out = new Set<unknown>(); scene.traverse(m => { if (m instanceof T.Mesh) out.add(m.material) }); return out }
     const worn = skins()
 
-    // A hill, as far from every band as this world allows.
+    // A hill, as far from the Tidal Cathedral as this world allows.
     const spots = Array.from({ length: 200 }, (_, i) => ({ x: size * (i / 200 - .5), z: size * (((i * 73) % 200) / 200 - .5) }))
     const room = (p: Spot) => Math.min(...band.sites.map(s => wrapDistance(s.x, s.z, p.x, p.z, size)))
     const hill = spots.reduce((a, b) => (room(b) > room(a) ? b : a)), hills = swamp.shaped(SCULPT.raise, hill, 24, 6)
@@ -82,33 +84,29 @@ it('keeps every band and climber a stroke does not touch, and takes a dug up ban
     }
     for (const skin of skins()) expect(worn.has(skin)).toBe(true)
 
-    // Dug up: nobody plays, dances, listens or can be met there, on the map or in a car's way.
-    reshape(swamp.shaped(SCULPT.carve, reef, 8, 3))
-    expect(cast(band).bands.map(b => b.here)).toEqual(first.bands.map(b => b.at !== at(reef)))
-    expect(marked()).toEqual(first.bands.map(b => b.at).filter(p => p !== at(reef)))
-    const seats = new Set([...stage.players, ...stage.fans].map(p => at(p.resident.root.position)))
-    forEachWildlife((x, _y, z, _r, _buffer, id) => { if (id === 'mire-gecko') expect(seats.has(at({ x, z }))).toBe(false) })
-    expect((band.concert as unknown as { nearest(eye: object): unknown }).nearest(reef)).not.toBe(reef)
-    band.update(.016, reef, true)
-    expect(stage.pads.visible).toBe(false)
+    // Sculpting under a climbing gecko's plant removes that climber until undone without disturbing the cathedral.
+    const climber = band.climbs.find(c => wrapDistance(c.host.p.x, c.host.p.z, band.sites[0].x, band.sites[0].z, size) > 40)!
+    const target = climber.host.p
+    const piece = { x: target.x, z: target.z, x2: target.x, z2: target.z, r: 5 }
+    expect(makesRoom(plain, piece)).toBe(true)
+    reshape(swamp.made({ scatterKeepOut: [piece] }))
+    expect(cast(band).bands).toEqual(first.bands)
+    expect(marked()).toEqual(band.sites.map(at))
+    expect(climber.resident.gone).toBe(true)
+    forEachWildlife((x, _y, z, _r, _buffer, id) => {
+      if (id === 'mire-gecko') expect(at({ x, z })).not.toBe(at(climber.resident.root.position))
+    })
 
-    // Somebody who joins now finds the same animals in the same places.
-    const joined = createGrove(new T.Scene(), new HeightSampler(ground.data), water, [])!
+    // Somebody who joins now finds the same cathedral and climbers in the same places.
+    const joined = createGrove(new T.Scene(), new HeightSampler(ground.data), water, [], undefined, caves)!
     expect(cast(joined.geckos).climbers).toEqual(cast(band).climbers)
     expect(cast(joined.geckos).bands).toEqual(cast(band).bands)
     joined.dispose()
 
-    // A tower at the edge of the bank sends that band off, and nobody else.
-    const piece = { x: reef.x + 9, z: reef.z, x2: reef.x + 9, z2: reef.z, r: 5 }
-    expect(makesRoom(plain, piece)).toBe(true)
-    reshape(swamp.made({ scatterKeepOut: [piece] }))
-    expect(cast(band).bands.map(b => b.here)).toEqual(first.bands.map(b => b.at !== at(reef)))
-
     reshape(plain)
     expect(cast(band)).toEqual(first)
     expect(marked()).toEqual(band.sites.map(at))
-    band.update(.016, reef, true)
-    expect(stage.pads.visible).toBe(true)
+    expect(climber.resident.gone).toBe(false)
   } finally { flora.dispose() }
   expect(scene.children).toHaveLength(0)
 }, 60_000)
