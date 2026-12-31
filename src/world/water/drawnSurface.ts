@@ -15,9 +15,8 @@
  * faded by the finest clipmap cell exactly as the vertex stage fades it), shoaled as at the lens,
  * plus the same visual detail nodes the mesh uses (seaDetail.ts).
  *
- * Lakes, rivers, pools and lava (issue 79): the same per-pixel rule against a plane fitted to the
- * liquid's own surface at the lens (setLensPlane), the surface physics floats on. Over the near
- * plane's few decimetres a wave is a plane, so the split is clean at any pitch and roll.
+ * Inland water uses the actual bent triangles at the lens (inlandLens.ts).
+ * The fitted plane remains for lava, flat mineral baths and uncovered edges.
  *
  * Only while the lens is within LENS_BAND of a liquid's surface; elsewhere a uniform branch skips
  * the work and the lens-wide blend applies, as before. The post chain reads the same medium per
@@ -25,6 +24,9 @@
  * waterline instead of switching for the whole frame.
  */
 import * as THREE from 'three/webgpu'
+import { clearInlandPatch, inlandHeight, bakeInlandPatch } from './inlandLens'
+import type { Terrain } from '../Terrain'
+import { curveStateNode } from '../curve'
 import { abs, cameraNear, cameraProjectionMatrix, cameraWorldMatrix, float, floor, Fn, fract, getViewPosition, If, max, mix, positionView, renderGroup, select, smoothstep, step, uniform, uniformArray, vec2, vec4 } from 'three/tsl'
 import { defineParam, worldGravity } from '../../../shared/params'
 import { waterSurfBreaks, waterSurfHeight } from '../../../shared/water/surfParams'
@@ -135,9 +137,9 @@ const FAR_PX = 1e4
 /** Pixels of the view's height the widths above are given for. */
 export const REFERENCE_HEIGHT = 800
 
-/** Size of the CPU-baked clipmap vertex patch centred on the lens cell (9x9 covers every near plane). */
-const PATCH_N = 9
-const PATCH_HALF = 4
+/** Size of the CPU-baked clipmap vertex patch centred on the lens cell. Ultra uses 25 cm cells, so allow 3 m on either side. */
+const PATCH_HALF = 12
+const PATCH_N = 2 * PATCH_HALF + 1
 const PATCH_SLOTS = Math.ceil((PATCH_N * PATCH_N) / 4)
 
 const invBaseCell = uniform(1).setGroup(renderGroup)
@@ -189,6 +191,7 @@ const seaState = {
   rev: 0,
 }
 
+const seaLensLevel = uniform(0).setGroup(renderGroup).onRenderUpdate(() => seaState.level)
 const packedVecs = Array.from({ length: PATCH_SLOTS }, () => new THREE.Vector4())
 const gridOriginVal = new THREE.Vector2()
 let bandMinVal = -1e9
@@ -202,6 +205,7 @@ let bakedCamZ = NaN
 let bakedNear = NaN
 let bakedAspect = NaN
 let bakedFov = NaN
+let bakedZoom = NaN
 let bakedLava = false
 let bakedDetail = false
 let bakedWaveVisual = NaN
@@ -222,7 +226,7 @@ let lastPatchFov = NaN
 let lastPatchTanHalf = 0
 
 /**
- * Bake the 9x9 clipmap vertex heights around the game camera once per render frame using exact
+ * Bake the clipmap vertex heights around the game camera once per render frame using exact
  * `waterTime()`, current wind detail state, and `frame.camera.position`, and compute the exact
  * near-plane Y interval `[bandMinVal, bandMaxVal]` so sky and deep-water fragments skip height eval.
  */
@@ -244,13 +248,13 @@ function syncPatch(frame: { frameId?: number; time?: number; camera?: THREE.Came
   const lensDepth = seaState.lensDepth
   const isLava = seaState.lava
   if (fid === bakedFrame && t === bakedTime && cam === bakedCam && seaState.rev === bakedRev
-    && camX === bakedCamX && camZ === bakedCamZ && nearDist === bakedNear && aspect === bakedAspect && fov === bakedFov
+    && camX === bakedCamX && camZ === bakedCamZ && nearDist === bakedNear && aspect === bakedAspect && fov === bakedFov && cam.zoom === bakedZoom
     && isLava === bakedLava && detail === bakedDetail && waveVisual === bakedWaveVisual
     && surfOn === bakedSurfBreaks && surfH === bakedSurfHeight && surfScale === bakedSurfScale && lensDepth === bakedLensDepth) return
   const snap = isLava ? null : currentSeaDetailSnapshot(t)
   const phase0 = snap ? (snap.phases[0] ?? 0) : 0
   if (t === bakedTime && cam === bakedCam && seaState.rev === bakedRev
-    && camX === bakedCamX && camZ === bakedCamZ && nearDist === bakedNear && aspect === bakedAspect && fov === bakedFov
+    && camX === bakedCamX && camZ === bakedCamZ && nearDist === bakedNear && aspect === bakedAspect && fov === bakedFov && cam.zoom === bakedZoom
     && isLava === bakedLava && detail === bakedDetail && waveVisual === bakedWaveVisual
     && surfOn === bakedSurfBreaks && surfH === bakedSurfHeight && surfScale === bakedSurfScale && lensDepth === bakedLensDepth
     && (snap === null || (
@@ -289,6 +293,7 @@ function syncPatch(frame: { frameId?: number; time?: number; camera?: THREE.Came
   bakedNear = nearDist
   bakedAspect = aspect
   bakedFov = fov
+  bakedZoom = cam.zoom
 
   const cell = Math.max(1e-4, seaState.cell)
   const invCell = 1 / cell
@@ -300,14 +305,14 @@ function syncPatch(frame: { frameId?: number; time?: number; camera?: THREE.Came
     lastPatchFov = fov
     lastPatchTanHalf = Math.tan((fov * Math.PI) / 360)
   }
-  const tanHalf = lastPatchTanHalf
+  const tanHalf = lastPatchTanHalf / (cam.zoom || 1)
   const r = nearDist * Math.sqrt(1 + tanHalf * tanHalf * (1 + aspect * aspect))
   const bMinX = Math.max(0, Math.floor((camX - r) * invCell) - ox)
   const bMaxX = Math.min(PATCH_N - 1, Math.ceil((camX + r) * invCell) - ox)
   const bMinZ = Math.max(0, Math.floor((camZ - r) * invCell) - oz)
   const bMaxZ = Math.min(PATCH_N - 1, Math.ceil((camZ + r) * invCell) - oz)
   // Include +1 corner beyond ceil so every clipmap triangle covering the near plane is populated,
-  // while skipping unused outer border vertices of the 9x9 patch (typically 3x3..4x4 active).
+  // while skipping unused outer border vertices of the patch (typically 3x3..4x4 active).
   const endX = Math.min(PATCH_N - 1, bMaxX + 1)
   const endZ = Math.min(PATCH_N - 1, bMaxZ + 1)
   gridBoundsVal.set(bMinX, bMinZ, endX, endZ)
@@ -395,7 +400,8 @@ export const drawnSeaNearNow = (): boolean => seaNear > 0
  * slopes its rise per metre there, `reach` the near plane's half diagonal in metres. `on` false
  * hands the lens back to the drawn sea or to the lens-wide switch.
  */
-export function setLensPlane(on: boolean, liquid: 'water' | 'lava' | null = null, x = 0, z = 0, height = 0, slopeX = 0, slopeZ = 0, reach = 0.5): void {
+export function setLensPlane(on: boolean, liquid: 'water' | 'lava' | null = null, x = 0, z = 0, height = 0, slopeX = 0, slopeZ = 0, reach = 0.5, terrain?: Terrain): void {
+  clearInlandPatch()
   const ok = on && Number.isFinite(height) && Number.isFinite(slopeX) && Number.isFinite(slopeZ)
   const was = planeState.on
   planeState.on = ok ? 1 : 0
@@ -407,6 +413,11 @@ export function setLensPlane(on: boolean, liquid: 'water' | 'lava' | null = null
     const pad = reach * 2 * (BAND_PAD_PX / REFERENCE_HEIGHT)
     bandMinVal = height - span - pad
     bandMaxVal = height + span + pad
+    if (liquid === 'water' && terrain?.visitLensWater && lensCamera) {
+      const patch = bakeInlandPatch(lensCamera as THREE.PerspectiveCamera, terrain, height, reach)
+      bandMinVal = Math.min(bandMinVal, patch.lo - pad)
+      bandMaxVal = Math.max(bandMaxVal, patch.hi + pad)
+    }
   } else if (was) {
     // The drawn sea re-bakes its band when it takes the lens back.
     bakedFrame = -1; bakedCam = null
@@ -432,7 +443,10 @@ export function lensCoverNow(camera: THREE.PerspectiveCamera): 'above' | 'under'
     lastCoverFov = camera.fov
     lastCoverTanHalf = Math.tan((camera.fov * Math.PI) / 360)
   }
-  const n = camera.near, halfH = n * lastCoverTanHalf, halfW = halfH * (camera.aspect || 1)
+  const n = camera.near, halfH = n * lastCoverTanHalf / (camera.zoom || 1), halfW = halfH * (camera.aspect || 1)
+  // A tiled or shifted view is not centred on the optical axis. Let the
+  // per-pixel evaluator use the actual projection instead of culling a corner.
+  if (camera.view?.enabled || camera.filmOffset) return 'split'
   const e = camera.matrixWorld.elements
   // Height of the near plane's centre (the camera looks down its -z), and its corners' reach.
   const cy = e[13] - e[9] * n
@@ -539,6 +553,7 @@ export function updateDrawnSea(f: DrawnSeaFrame): void {
 
 /** Clear module-level drawn-sea and lens-blend state on world teardown so Lobby and dry worlds never inherit a stale waterline. */
 export function resetDrawnSea(): void {
+  clearInlandPatch()
   seaNear = 0
   seaState.near = false
   seaState.lava = false
@@ -556,7 +571,7 @@ export function resetDrawnSea(): void {
   refreshNear()
 }
 
-/** Read a clipmap vertex height from the CPU-baked 9x9 patch at relative integer coords `(gx, gz)`. */
+/** Read a clipmap vertex height from the CPU-baked patch at relative integer coords `(gx, gz)`. */
 function sampleGrid(gx: N, gz: N): N {
   const cx = gx.clamp(0, PATCH_N - 1)
   const cz = gz.clamp(0, PATCH_N - 1)
@@ -568,7 +583,7 @@ function sampleGrid(gx: N, gz: N): N {
 }
 
 /**
- * Use the CPU-baked 9x9 near-plane patch height for finest-ring water-sea vertices covering the
+ * Use the CPU-baked near-plane patch height for finest-ring water-sea vertices covering the
  * camera near plane, so the drawn sea mesh and the per-pixel lens waterline agree bit-for-bit
  * (#563). Leaves lava (#655), lakes, rivers, and outer clipmap rings untouched.
  */
@@ -582,7 +597,7 @@ export function useLensSeaVertex(xz: N, cell: N, useHeight: (height: N) => void)
   })
 }
 
-/** Test-only inspector that triggers `syncPatch` and reads back the baked 9x9 patch metadata and heights. */
+/** Test-only inspector that triggers `syncPatch` and reads back the baked patch metadata and heights. */
 export function syncLensPatchForTest(frame: { frameId?: number; time?: number; camera?: THREE.Camera | null }): {
   origin: [number, number]
   bounds: [number, number, number, number]
@@ -639,10 +654,14 @@ export function cellTriangleWeights(ix: number, iz: number, u: number, v: number
 /**
  * Height of the drawn sea at world (x, z) near the lens, metres: the mesh itself, not the smooth
  * surface it samples. Evaluates only the three active corners of the enclosing clipmap triangle
- * from the CPU-baked 9x9 vertex patch (zero trig/noise per fragment).
+ * from the CPU-baked vertex patch (zero trig/noise per fragment).
  */
 export function drawnSeaHeight(xz: N): N {
-  const g = xz.mul(invBaseCell).toVar()
+  // At the cut a planet stretches the grid by (R + level) / R.
+  const eye = curveStateNode.xy
+  const invR = curveStateNode.z
+  const flat = eye.add(xz.sub(eye).div(float(1).add(seaLensLevel.mul(invR))))
+  const g = flat.mul(invBaseCell).toVar()
   const i: N = floor(g).toVar()
   const f: N = g.sub(i).toVar()
   const u = f.x, v = f.y
@@ -663,7 +682,14 @@ export function drawnSeaHeight(xz: N): N {
   const w0 = mix(abs(u.sub(v)), abs(float(1).sub(u).sub(v)), oddF).toVar()
   const w1 = mix(mix(float(1).sub(u), float(1).sub(v), evenUpperF), mix(float(1).sub(v), u, oddLowerF), oddF).toVar()
   const w2 = float(1).sub(w0).sub(w1)
-  return h0.mul(w0).add(h1.mul(w1)).add(h2.mul(w2))
+  // Interpolate vertex drops, not the drop at the fragment. The latter
+  // misses the sag of a chord even on a perfectly calm sea.
+  const delta = i.div(invBaseCell).sub(eye)
+  const drop = (dx: N, dz: N) => {
+    const d = delta.add(vec2(dx, dz).div(invBaseCell))
+    return d.dot(d).mul(invR).mul(0.5).mul(float(1).add(seaLensLevel.mul(invR)))
+  }
+  return h0.sub(drop(off0x, off0y)).mul(w0).add(h1.sub(drop(oddF, float(0))).mul(w1)).add(h2.sub(drop(off2x, float(1))).mul(w2))
 }
 
 /**
@@ -677,13 +703,13 @@ export function nearPlanePoint(): N {
 }
 
 /**
- * Height of world point `p` above the surface the lens is at, metres: the fitted plane of a lake,
- * river or lava while one is on (a few multiply-adds), else the drawn sea.
+ * Signed height at the near plane. All effects use the same displaced triangle.
  */
 const heightAbove = Fn(([p]: [N]) => {
   const h = float(0).toVar()
   If(planeOn.greaterThan(0.5), () => {
-    h.assign(p.y.sub(planeAt.z.add(planeSlope.x.mul(p.x.sub(planeAt.x))).add(planeSlope.y.mul(p.z.sub(planeAt.y)))))
+    const fitted = planeAt.z.add(planeSlope.x.mul(p.x.sub(planeAt.x))).add(planeSlope.y.mul(p.z.sub(planeAt.y)))
+    h.assign(p.y.sub(inlandHeight(p, fitted)))
   }).Else(() => {
     h.assign(p.y.sub(drawnSeaHeight(vec2(p.x, p.z))))
   })
@@ -717,7 +743,7 @@ const underAt = Fn(([p, invFeather2]: [N, N]) => {
 /**
  * Single-evaluation cached near-plane medium mask (0 air, 1 liquid, feathered across FEATHER_PX),
  * guarded by `lensNearSea > 0.5`. Anchoring this var once at top-level lets water opacity, fog,
- * water fog, and refraction share one 9x9 clipmap lookup instead of re-emitting it in each branch.
+ * water fog, and refraction share one clipmap lookup instead of re-emitting it in each branch.
  */
 export const seaUnderAtLensVar = Fn(() => {
   const out = float(0).toVar()
@@ -729,7 +755,7 @@ export const seaUnderAtLensVar = Fn(() => {
 
 /**
  * Plane-only near-plane medium mask for waterless worlds (such as Volcanic lava lakes/pools/rivers):
- * omits the 9x9 drawn-sea clipmap gridPacked uniform array and barycentric lookup from all ~48 lit
+ * omits the drawn-sea clipmap gridPacked uniform array and barycentric lookup from all ~48 lit
  * shaders while keeping exact per-pixel waterline splitting on fitted liquid planes.
  */
 export const planeUnderAtLensVar = Fn(() => {

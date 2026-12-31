@@ -193,6 +193,8 @@ From desktop High, `water.rippleIsotropic` reads four diagonal neighbours in add
 
 Underwater focus is enabled from High upward on desktops and from Cinematic upward on phones and tablets (`MOBILE_PRESET_OVERRIDES` in `src/core/quality.ts`, #445 and #151). Both blur passes sleep on dry frames (issue #332, 5 December 2026).
 
+At an inland crossing (#1732), the lens reads up to 48 nearby triangles from the drawn sheets. Two uniform arrays hold the displaced corners and the bent faces. The sea grid reserves three metres either side of the eye at the finest spacing. Neither path adds a pass or texture. The cost of the extra uniform data and triangle lookups has not been measured on a phone.
+
 Sea, river and still water keep distinct material builder cache keys so each surface gets its own mode and wave bindings (#638, 11 December 2026). The correction adds no draw pass. The matched WebGPU check on the release Mac reported one water shader module and pipeline before and after. Reference phone cost was not measured.
 
 Desktop tributaries keep the appearance of flowing water where they meet another stream (#1641). The ribbon builder sets the existing confluence attribute there. The phone path, water levels and shader programs stay unchanged.

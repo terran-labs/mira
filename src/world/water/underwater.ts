@@ -40,6 +40,7 @@ import type { Game } from '../../core/Game'
 import type { Terrain } from '../Terrain'
 import { paletteFor } from '../terrain/palettes'
 import { cameraInLava, cameraInPocket, cameraInWater, cameraInWaterNode, liquidDaylight } from './daylight'
+import { lensReach } from './inlandLens'
 import { LENS_BAND, drawnSeaNearNow, lensBlend, lensCockpitDryNode, lensCoverNow, lensNearSeaNow, mediumHere, resetDrawnSea, setLensCamera, setLensCockpitDry, setLensPlane, undersideHaze, waterSplitView } from './drawnSurface'
 import { activeCockpitTopY, isInsideActiveCockpit, outsideCockpit, syncCutout } from './vehicleCutout'
 import { callLavaMedium } from './lavaMedium'
@@ -1477,36 +1478,20 @@ export class Underwater {
     this.active = true
   }
 
-  /**
-   * A lake, river, pool or lava surface within LENS_BAND of the lens: hand it to the per-pixel
-   * medium as a plane fitted where the lens is (the sea's own drawn surface keeps the lens unless
-   * this liquid is not the sea). True while it does.
-   */
-  private lastLensFov = NaN
-  private lastLensAspect = NaN
-  private lastLensNear = NaN
-  private cachedLensReach = 0
-
+  /** Use the owning body, including inland water just above a moving sea. */
   private lensPlane(kind: 'water' | 'lava' | null, surface: number): boolean {
     if (!waterSplitView.value || !kind || !Number.isFinite(surface)) { setLensPlane(false); return false }
     const camera = this.game.camera, p = camera.position
-    const fov = camera.fov ?? 60
-    const aspect = camera.aspect || 1
-    const near = camera.near ?? 0.1
-    if (fov !== this.lastLensFov || aspect !== this.lastLensAspect || near !== this.lastLensNear) {
-      this.lastLensFov = fov; this.lastLensAspect = aspect; this.lastLensNear = near
-      const tanHalf = Math.tan((fov * Math.PI) / 360)
-      this.cachedLensReach = near * Math.sqrt(1 + tanHalf * tanHalf * (1 + aspect * aspect))
-    }
-    const reach = this.cachedLensReach
+    const reach = lensReach(camera)
     let on = Math.abs(p.y - surface) < LENS_BAND + reach
     if (on && drawnSeaNearNow()) {
       // The drawn sea (water or lava) decides the lens over the sea itself; an inland pool/lake above sea level is its own.
-      on = (this.terrain.liquidLevelAt?.(p.x, p.z) ?? seaLevel()) > seaLevel() + 0.05
+      const body = this.terrain.liquidBodyAt?.(p.x, p.z)
+      on = body ? body.kind === 'inland' : (this.terrain.liquidLevelAt?.(p.x, p.z) ?? seaLevel()) > seaLevel()
     }
     if (!on) { setLensPlane(false); return false }
     liquidSurfaceSlope(this.terrain, p.x, p.z, surface, kind, SLOPE_SCRATCH)
-    setLensPlane(true, kind, p.x, p.z, surface, SLOPE_SCRATCH.sx, SLOPE_SCRATCH.sz, reach)
+    setLensPlane(true, kind, p.x, p.z, surface, SLOPE_SCRATCH.sx, SLOPE_SCRATCH.sz, reach, this.terrain)
     return lensNearSeaNow()
   }
 

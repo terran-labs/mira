@@ -34,6 +34,7 @@ import { aerationLight, riverFlow, RIVER_MARGIN } from './riverFlow'
 import { cameraInWaterNode, liquidDaylightNode } from './daylight'
 import { waterSurfaceMaterials } from './underwater'
 import { mediumHere, undersideVisibility, useLensSeaVertex, waterlineProbe } from './drawnSurface'
+import { useInlandVertex } from './inlandLens'
 import { CLARITY_TENTH, SSS_CREST, SSS_GAIN, SSS_NORMAL_BEND, absorbRates, sssSunShare } from './opticalLook'
 import { waterOpticalLook } from '../../../shared/previewParams'
 import { cutCockpit } from './vehicleCutout'
@@ -331,6 +332,9 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
         if (!lead) If(inlandIce.x.greaterThan(0.5).and(uIsSea.not()), () => {
           lift.mulAssign(smoothstep(0, ICE_WAVE_BLEND, inlandIce.y.sub(baseY)))
         })
+      })
+      if (!lead) If(uIsSea.not(), () => {
+        useInlandVertex(w, height => lift.assign(height.sub(baseY)))
       })
       return basePos.add(vec3(0, lift, 0))
     })()

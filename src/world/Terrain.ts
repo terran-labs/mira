@@ -354,6 +354,8 @@ export interface Terrain {
    * summit tarns, oases, rivers, and spring pools ('inland'), or null on dry ground.
    */
   liquidBodyAt?(x: number, z: number): LiquidBody | null
+  /** Visible inland sheets in their current wrapped image, for the near-plane cut. */
+  visitLensWater?(visit: (mesh: THREE.Mesh, iceLine: number) => void): void
   /** A lake can use the ocean wave surface without supporting marine life. */
   isFreshwaterSea?(): boolean
   /**
