@@ -8,7 +8,7 @@ import { markStaticCurveTree } from '../../curve'
 import { freezeMatrix } from '../../staticMatrix'
 import type { TerrainStaticObstacle } from '../../Terrain'
 import type { RockShell } from '../graniteBoulders/rockShell'
-import { type Bounds, ObsidianDraw } from './draw'
+import { type Bounds, ObsidianDraw, packObsidian } from './draw'
 import { bladeGeometry } from './geometry'
 import { obsidianObstacles } from './obstacles'
 import { clusterShards, type BladeCluster, type Ground, type Shard } from './shape'
@@ -31,7 +31,13 @@ export function shardCollider(shard: Shard, x: number, z: number) {
     vertices[3 * i + 1] = p.y
     vertices[3 * i + 2] = p.z - z
   }
-  const hull = RAPIER.ColliderDesc.convexHull(vertices)
+  // The clipped faces already describe the closed convex solid. Give
+  // Rapier those triangles so it need not rediscover each face.
+  const triangles: number[] = []
+  for (const { loop } of shard.faces) {
+    for (let j = 2; j < loop.length; j++) triangles.push(loop[0], loop[j - 1], loop[j])
+  }
+  const hull = RAPIER.ColliderDesc.convexMesh(vertices, Uint32Array.from(triangles)) ?? RAPIER.ColliderDesc.convexHull(vertices)
   if (!hull) throw new Error('Cannot make convex obsidian shard')
   return hull.setTranslation(x, 0, z).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setFriction(0.85)
 }
@@ -43,6 +49,7 @@ export class ObsidianField implements System {
   private obstaclesList: TerrainStaticObstacle[] = []
   private size = 0
   private reach = Infinity
+  private moverCoords = new Float64Array(0)
 
   constructor(scene: Scene, private readonly world: RAPIER.World, private readonly camera: Camera) {
     this.group.name = 'Obsidian'
@@ -59,6 +66,7 @@ export class ObsidianField implements System {
     for (const c of clusters) {
       if (!c.blades.length) continue
       const shards = clusterShards(c, heightAt)
+      yield
       const height = Math.max(...c.blades.map(b => b.height))
       let topY = -Infinity, bottom = Infinity
       for (const shard of shards) for (const p of shard.points) {
@@ -83,19 +91,32 @@ export class ObsidianField implements System {
       yield
     }
 
-    // Finish the replacement before moving the old rock out from under
-    // anyone. No more yields between the drawing and collision swaps.
-    const next = sites.length ? new ObsidianDraw(sites, shapes) : undefined
-    this.clear()
-    this.sites = sites
-    this.size = size
-    this.obstaclesList = obsidianObstacles(clusters, shelves)
-    this.draw = next
-    for (let i = 0; i < sites.length; i++) sites[i].solids = contacts[i].map(desc => this.world.createCollider(desc))
-    if (next) {
-      this.group.add(...next.meshes)
-      markStaticCurveTree(this.group)
-      this.update(0)
+    const packed = sites.length ? yield* packObsidian(shapes) : undefined
+    // Keep the previous terrain solid until its successor is complete.
+    // A cancelled entry must leave no colliders in the physics world.
+    try {
+      for (let i = 0; i < sites.length; i++) {
+        const solids = sites[i].solids
+        for (const desc of contacts[i]) {
+          solids.push(this.world.createCollider(desc.setEnabled(false)))
+          if (solids.length % 16 === 0) yield
+        }
+        yield
+      }
+      const next = packed ? new ObsidianDraw(sites, packed) : undefined
+      this.clear()
+      this.sites = sites
+      this.size = size
+      this.obstaclesList = obsidianObstacles(clusters, shelves)
+      this.draw = next
+      for (const site of sites) for (const collider of site.solids) collider.setEnabled(true)
+      if (next) {
+        this.group.add(...next.meshes)
+        markStaticCurveTree(this.group)
+        this.update(0)
+      }
+    } finally {
+      if (sites !== this.sites) this.removeSolids(sites)
     }
   }
 
@@ -116,16 +137,27 @@ export class ObsidianField implements System {
   /** Stand each fixed group in its nearest tile. A remote mover near the
    * seam may need the opposite tile while the player is far inland. */
   syncColliders(px: number, pz: number, others?: readonly RAPIER.RigidBody[]) {
-    if (!Number.isFinite(px + pz)) return
+    if (!this.active || !Number.isFinite(px + pz)) return
+    let n = 0
+    if (others) {
+      if (this.moverCoords.length < 2 * others.length) this.moverCoords = new Float64Array(2 * others.length)
+      for (const body of others) {
+        if (!body.isValid()) continue
+        const p = body.translation()
+        this.moverCoords[n++] = p.x
+        this.moverCoords[n++] = p.z
+      }
+    }
     for (const s of this.sites) {
       let x = nearestImage(s.x, px, this.size), z = nearestImage(s.z, pz, this.size)
       const reach = s.radius + 110
-      if (others && (x - px) ** 2 + (z - pz) ** 2 > reach * reach) {
-        for (const body of others) {
-          const p = body.translation()
-          if (wrapDistance(p.x, p.z, s.x, s.z, this.size) > reach) continue
-          x = nearestImage(s.x, p.x, this.size)
-          z = nearestImage(s.z, p.z, this.size)
+      if (n && (x - px) ** 2 + (z - pz) ** 2 > reach * reach) {
+        for (let i = 0; i < n; i += 2) {
+          const u = this.moverCoords[i], v = this.moverCoords[i + 1]
+          const ax = nearestImage(s.x, u, this.size), az = nearestImage(s.z, v, this.size)
+          if ((ax - u) ** 2 + (az - v) ** 2 > reach * reach) continue
+          x = ax
+          z = az
           break
         }
       }
@@ -162,12 +194,16 @@ export class ObsidianField implements System {
     return out
   }
 
+  private removeSolids(sites: Site[]) {
+    for (const site of sites) for (const collider of site.solids) {
+      if (collider.isValid()) this.world.removeCollider(collider, false)
+    }
+  }
+
   private clear() {
     this.draw?.dispose()
     this.draw = undefined
-    for (const site of this.sites) for (const collider of site.solids) {
-      if (collider.isValid()) this.world.removeCollider(collider, false)
-    }
+    this.removeSolids(this.sites)
     this.obstaclesList = []
     this.sites = []
   }

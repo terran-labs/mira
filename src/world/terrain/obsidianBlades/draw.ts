@@ -2,7 +2,6 @@ import {
   Box3, BufferAttribute, BufferGeometry, type Camera, type Material, Matrix4, Mesh, MeshBasicNodeMaterial,
   Frustum, StreamDrawUsage,
 } from 'three/webgpu'
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { nearestImage } from '../../../../shared/wrap'
 import { qualityBudget, resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
@@ -49,7 +48,7 @@ class Selection {
   private dirty = false
 
   constructor(private readonly source: Uint16Array | Uint32Array, geometry: BufferGeometry, material: Material) {
-    geometry.setIndex(new BufferAttribute(source.slice(), 1).setUsage(StreamDrawUsage))
+    geometry.setIndex(new BufferAttribute(source instanceof Uint16Array ? new Uint16Array(source.length) : new Uint32Array(source.length), 1).setUsage(StreamDrawUsage))
     this.mesh = new Mesh(geometry, material)
     this.mesh.frustumCulled = false
     freezeMatrix(this.mesh)
@@ -84,10 +83,52 @@ class Selection {
   }
 }
 
+interface Packed {
+  geometry: BufferGeometry
+  source: Uint16Array | Uint32Array
+  shapes: Span[][]
+}
+
+/** Copy each site's buffers straight into their final storage. Joining all
+ * the index arrays through a temporary JS array held up a whole frame. */
+export function* packObsidian(levels: BufferGeometry[][]): Generator<void, Packed> {
+  let vertices = 0, indices = 0
+  for (const list of levels) for (const part of list) {
+    vertices += part.getAttribute('position').count
+    indices += part.index!.count
+  }
+  const source = vertices < 65535 ? new Uint16Array(indices) : new Uint32Array(indices)
+  const position = new Float32Array(vertices * 3), normal = new Float32Array(vertices * 3)
+  const fracture = new Float32Array(vertices * 4)
+  const shapes: Span[][] = []
+  let first = 0, vertex = 0
+  for (const list of levels) {
+    shapes.push(list.map(part => {
+      const count = part.index!.count, end = vertex + part.getAttribute('position').count
+      const span = { first, count, vertex, end, fade: 1, dx: 0, dz: 0 }
+      position.set(part.getAttribute('position').array, 3 * vertex)
+      normal.set(part.getAttribute('normal').array, 3 * vertex)
+      fracture.set(part.getAttribute('fracture').array, 4 * vertex)
+      const index = part.index!.array
+      for (let i = 0; i < count; i++) source[first + i] = vertex + index[i]
+      first += count
+      vertex = end
+      return span
+    }))
+    list.length = 0
+    yield
+  }
+  const geometry = new BufferGeometry()
+  geometry.setAttribute('position', new BufferAttribute(position, 3))
+  geometry.setAttribute('normal', new BufferAttribute(normal, 3))
+  geometry.setAttribute('fracture', new BufferAttribute(fracture, 4))
+  return { geometry, source, shapes }
+}
+
 /** The shelves and every level of every blade share one opaque draw.
  * Shadows use their own index list on the same position buffer. */
 export class ObsidianDraw {
-  private readonly shapes: Span[][] = []
+  private readonly shapes: Span[][]
   private readonly levels: LodField
   private readonly colour: Selection
   private readonly shadow: Selection
@@ -99,26 +140,16 @@ export class ObsidianDraw {
   readonly meshes: Mesh<BufferGeometry, Material>[]
   readonly stats = { triangles: 0, shadowTriangles: 0, draws: 0 }
 
-  constructor(private readonly sites: Bounds[], levels: BufferGeometry[][]) {
+  constructor(private readonly sites: Bounds[], packed: Packed) {
     this.levels = new LodField(OBSIDIAN_LOD, sites.length)
     const masked = solidMask(resolvedQualityProfile() === 'mobile')
-    const g = mergeGeometries(levels.flat())
+    const { geometry: g, source, shapes } = packed
+    this.shapes = shapes
     this.position = g.getAttribute('position') as BufferAttribute
     if (masked) {
       this.fade = new BufferAttribute(new Float32Array(this.position.count).fill(1), 1).setUsage(StreamDrawUsage)
       g.setAttribute('lodFade', this.fade)
     }
-    let first = 0, vertex = 0
-    for (const list of levels) {
-      this.shapes.push(list.map(part => {
-        const count = part.index!.count, end = vertex + part.getAttribute('position').count
-        const span = { first, count, vertex, end, fade: 1, dx: 0, dz: 0 }
-        first += count
-        vertex = end
-        return span
-      }))
-    }
-    const source = g.index!.array as Uint16Array | Uint32Array
     this.colour = new Selection(source, g, bladeSurface(masked))
     this.colour.mesh.name = 'Obsidian blades and shelves'
     this.colour.mesh.receiveShadow = true
