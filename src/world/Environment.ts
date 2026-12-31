@@ -2078,7 +2078,7 @@ export function createEnvironment(
       ? 1 + (fireClearFillBoost(lookIdx, sun[1]) - 1) * sky.volcanicCosmic.value.x * sky.volcanicVent.value.w
       : 1
     const fireStormFill = lookIdx === 0 && regime > 0 && sky.volcanicCosmic.value.y > 0.001
-      ? 1 - 0.55 * sky.volcanicCosmic.value.y * sky.volcanicVent.value.w
+      ? 1 - 0.30 * sky.volcanicCosmic.value.y * sky.volcanicVent.value.w
       : 1
     const fireHemiScale = fireClearBoost * fireStormFill
     if (starlightOn) {
@@ -2367,8 +2367,10 @@ export function createEnvironment(
       : 0
     const fireVaultActive = lookIdx === 0 && regime > 0 && sky.volcanicCosmic.value.x > 0.001 && sky.volcanicVent.value.w > 0
     if (fireVaultActive && planetary) {
-      // Map Fire terrain fog elevation onto the same curved skyY coordinate as AlienSkyMesh's vault tint (#1695).
-      fogElevState.set(atmoLive.limb, 1 / (atmoLive.limb + 1))
+      // Map Fire terrain fog elevation onto the curved skyY coordinate scaled to match
+      // AlienSkyMesh's horizon haze band height so tall distant cones fade into the upper
+      // cosmic vault instead of carrying bright horizon pink up their flanks (#1695).
+      fogElevState.set(atmoLive.limb, 2.3 / (atmoLive.limb + 1))
     } else {
       fogElevState.set(0, 1)
     }
@@ -2479,15 +2481,14 @@ export function createEnvironment(
         sanitizeRGB(skyRadiance(midDirScratch, sun, sp, cachedMidFlat), 1e3)
         midFlatValid = true
       }
-      const needMidAtmo = leftAir > 0 || (fireVaultActive && planetary)
-      if (needMidAtmo && (!midAtmoValid || midDirScratch[0] !== midAtmoX || midDirScratch[2] !== midAtmoZ)) {
+      if (leftAir > 0 && (!midAtmoValid || midDirScratch[0] !== midAtmoX || midDirScratch[2] !== midAtmoZ)) {
         sanitizeRGB(groundSkyBase(midDirScratch, sun, sp, cachedMidAtmo), 1e3)
         if (atmo.sunPath > 0) sanitizeRGB(groundSkyWarm(midDirScratch, sun, sp, cachedMidAtmoWarm), 1e3)
         midAtmoX = midDirScratch[0]; midAtmoZ = midDirScratch[2]; midAtmoValid = true
       }
       const mid = resolveMidHazeRgb(
         cachedMidFlat, cachedMidAtmo, cachedMidAtmoWarm,
-        fireVaultActive && planetary ? 1 : leftAir, groundWarmMix, fireVaultActive,
+        leftAir, groundWarmMix, fireVaultActive,
         sky.volcanicCosmic.value, sun[1], sky.volcanicVent.value.w,
         midRgbScratch,
       )
