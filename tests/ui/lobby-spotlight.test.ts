@@ -61,8 +61,12 @@ function openSpotlight(quick = false, touch = false, leftHanded = false) {
   const spotlight = new LobbySpotlight(new SpotlightElement() as unknown as HTMLElement, abort.signal, {
     touch: () => touch, leftHanded: () => leftHanded,
     actions: () => [command('help', 'Help & Controls', () => spotlight.showHelp())],
-    settings: () => [{ kind: 'setting', id: quick ? 'frame-cap' : 'fps', label: 'Frame rate cap', detail: 'Graphics',
-      control: control as unknown as HTMLElement, activate: control.focus }],
+    settings: () => [
+      { kind: 'setting', id: quick ? 'audio.master' : 'fps', label: quick ? 'Master volume' : 'Frame rate cap', detail: quick ? 'Sound' : 'Graphics',
+        control: control as unknown as HTMLElement, activate: control.focus },
+      ...(quick ? [{ kind: 'setting' as const, id: 'frame-cap', label: 'Frame rate cap', detail: 'Graphics',
+        activate: vi.fn() }] : []),
+    ],
     savedWorlds: () => [],
     publicResults: async () => [],
     closed,
@@ -116,11 +120,13 @@ it('keeps the active editor in place when directory results arrive and returns i
   }
 })
 
-it('opens the shared guide below Quick settings and returns to the same editor', () => {
+it('opens the shared guide below Quick settings without Frame rate cap and returns to the same editor', () => {
   const f = openSpotlight(true)
   try {
     const groups = f.dialog.querySelector('[role=grid]').children
     expect(groups[0].children[0].textContent).toBe('Quick settings')
+    // Frame rate cap must not appear in empty-query Quick settings (#1706).
+    expect(groups[0].children.length).toBe(2)
     const button = groups[1].children[0].children[0].children[0]
     expect(button.children[0].textContent).toBe('Help & Controls')
     button.onclick!()

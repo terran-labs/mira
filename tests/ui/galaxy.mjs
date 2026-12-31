@@ -614,9 +614,10 @@ async function verifyLobbySpotlight(view) {
     await open()
     await input.evaluate(el => { if (document.activeElement !== el) throw new Error('Search did not receive focus') })
     assert.equal(await input.getAttribute('maxlength'), '64')
-    // Found by its own name: the group around it is called Quick settings until something is typed.
+    // Quick settings keep Master + Music volume only; Frame rate cap is omitted until searched (#1706).
     const cap = dialog.getByRole('combobox', { name: 'Frame rate cap', exact: true })
-    await cap.waitFor()
+    assert.equal(await cap.count(), 0, 'Frame rate cap is omitted from empty-query Quick settings')
+    await dialog.locator('[data-id="audio.master"] input[type=range]').waitFor()
     const quickRows = await dialog.locator('.wi-row').evaluateAll(rows => {
       // Measure actual layout even for rows below the dialog's scrollport.
       const originalVisibility = rows.map(row => row.style.contentVisibility)
@@ -665,6 +666,9 @@ async function verifyLobbySpotlight(view) {
     assert.equal(await volume.inputValue(), initialVolume, 'Reset restores the fresh profile default')
     await dialog.getByRole('button', { name: 'Clear search' }).click()
     assert.equal(await input.inputValue(), '')
+    assert.equal(await cap.count(), 0, 'clearing search returns to Quick settings without Frame rate cap')
+    await input.fill('frame rate cap')
+    await cap.waitFor()
     assert.equal(await cap.inputValue(), newCap)
     assert.equal(await page.locator('#lobby-settings').count(), 0, 'editing leaves Settings closed')
     await page.keyboard.press('Escape')
