@@ -10,6 +10,8 @@ import type { TrafficPlan } from './plan'
 import type { Streets } from './tour'
 
 export interface ColonySite {
+  /** Keep both settlements hidden and their colliders disabled until the page has warmed them. */
+  staged?: boolean
   game: Game
   ground: HeightSampler
   plan: TrafficPlan
@@ -17,6 +19,7 @@ export interface ColonySite {
 }
 
 export interface ColonyPart {
+  stand?(): void
   roads?: Streets
   roadHeight?(x: number, z: number, referenceY?: number): number | undefined
   fixedUpdate(dt: number): void
@@ -35,6 +38,7 @@ const builders: readonly ColonyBuilder[] = [makeSpaceport, makeTown]
 
 export function together(parts: readonly ColonyPart[]): ColonyPart {
   return {
+    stand() { for (const part of parts) part.stand?.() },
     fixedUpdate(dt) { for (const part of parts) part.fixedUpdate(dt) },
     draw(dt) { for (const part of parts) part.draw(dt) },
     *meshes() { for (const part of parts) yield* part.meshes() },

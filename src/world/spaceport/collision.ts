@@ -5,14 +5,16 @@ import { parkedHeight, parkedPad, type SitePoint } from './schedule'
 import { canonical, towers, type PortSite } from './site'
 
 /** Fixed shapes only. Never sweep an arriving hull through a vehicle. */
-export function portCollision(world: RAPIER.World, site: PortSite) {
+export function portCollision(world: RAPIER.World, site: PortSite, staged = false) {
   const all: RAPIER.Collider[] = []
+  const permanent: RAPIER.Collider[] = []
   const berths: { shapes: RAPIER.Collider[]; occupied(clock: number): boolean }[] = []
   const yaw = { x: 0, y: Math.sin(site.yaw / 2), z: 0, w: Math.cos(site.yaw / 2) }
   function place(p: SitePoint, desc: RAPIER.ColliderDesc, x: number, y: number, z: number, fixed = false) {
     const q = canonical(site, { x: p.x + x, y: p.y + y, z: p.z + z })
     const shape = world.createCollider(desc.setTranslation(q.x, q.y, q.z).setRotation(yaw)
-      .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setEnabled(fixed))
+      .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setEnabled(fixed && !staged))
+    if (fixed && staged) permanent.push(shape)
     all.push(shape)
     return shape
   }
@@ -49,6 +51,7 @@ export function portCollision(world: RAPIER.World, site: PortSite) {
   }
   let last = -1
   return {
+    stand() { for (const c of permanent) c.setEnabled(true) },
     // Call before physics, independent of camera visibility. Every hold
     // starts and ends at a whole second, including across a corrected clock.
     update(clock: number) {

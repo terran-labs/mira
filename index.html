@@ -424,7 +424,8 @@
           location.reload();
           return true;
         };
-        // 1: the server says one is not there (404). That settles it at once: the server can be reached,
+        // A missing module can get the preview server's HTML fallback with a successful status.
+        // 1: the server says one is not there. That settles it at once: the server can be reached,
         // and nothing it says about the others changes it. 2: no answer about one, none in time, or a
         // server in trouble. 0: it has them all.
         var ask = function(files) {
@@ -433,7 +434,8 @@
               return new Promise(function(done) {
                 setTimeout(function() { done(2); }, ANSWER_MS);
                 fetch(file, { method: "HEAD", cache: "no-store" }).then(function(answer) {
-                  if (answer.status === 404) settle(1); else done(answer.ok ? 0 : 2);
+                  var html = answer.ok && /^text\/html(?:\s*;|$)/i.test(answer.headers.get("content-type") || "");
+                  if (answer.status === 404 || html) settle(1); else done(answer.ok ? 0 : 2);
                 }, function() { done(2); });
               });
             })).then(function(answers) { settle(Math.max.apply(null, answers)); });

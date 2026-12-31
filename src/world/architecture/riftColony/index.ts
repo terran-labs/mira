@@ -9,7 +9,7 @@ import { lodViewFactor } from '../../lod/lodTransitions'
 import type { HeightSampler } from '../../terrain/sampler'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import {
-  spaceBaseColliderSteps, buildGlassBuffer, mergedSolidBufferSteps, removeSpaceBaseCollider, translateSpaceBaseCollider,
+  spaceBaseColliderSteps, buildGlassBuffer, mergedSolidBufferSteps, removeSpaceBaseCollider, translateSpaceBaseCollider, setSpaceBaseEnabled,
 } from '../meshBuilder'
 import { gardenMaterial, startGardenPaint } from './alder'
 import { bounds, surveyPlots, type Plot } from './plots'
@@ -21,6 +21,7 @@ import { colonyRoads, localGround, roadSampler, routesFromPaths, type TownSite }
 export { townRoutes } from './roads'
 
 interface Site {
+  staged?: boolean
   game: Pick<Game, 'scene' | 'camera' | 'world' | 'arrivalView'>
   ground: HeightSampler
   plan: { town: TownSite; plots?: Plot[]; beacon?: Beacon }
@@ -87,7 +88,7 @@ function* townSteps(site: Site): Generator<SliceStep | 'paint', ReturnType<typeo
 
     // Build the collision shapes while the garden worker is still painting.
     yield 'task' as const
-    collider = yield* spaceBaseColliderSteps(site.game.world,near!,town,town.yaw)
+    collider = yield* spaceBaseColliderSteps(site.game.world,near!,town,town.yaw,!site.staged)
     yield 'task' as const
     while (paint.pending) yield 'paint' as const
     const result = mount(site,batches,collider,gardenMaterial(paint.levels),roads,roadHeight)
@@ -103,7 +104,7 @@ function* townSteps(site: Site): Generator<SliceStep | 'paint', ReturnType<typeo
 }
 
 function mount(
-  {game, ground, plan:{town}, materials}: Site, batches: Level[], collider: RAPIER.Collider,
+  {game, ground, plan:{town}, materials, staged}: Site, batches: Level[], collider: RAPIER.Collider,
   trees: ReturnType<typeof gardenMaterial>, roads: ReturnType<typeof routesFromPaths>,
   roadHeight: ReturnType<typeof roadSampler>,
 ) {
@@ -111,6 +112,7 @@ function mount(
   const {size} = ground.data
   const root = new Group()
   root.name = 'Spoketown'
+  root.visible = !staged
   root.rotation.y = town.yaw
   const prepared: Mesh[] = []
   const alders: Mesh[] = []
@@ -169,6 +171,7 @@ function mount(
   draw()
   scene.add(root)
   return {
+    stand() { setSpaceBaseEnabled(collider,true); root.visible=true },
     roads, roadHeight, fixedUpdate, draw, meshes: () => prepared,
     farGroups: () => [garden],
     dispose() {

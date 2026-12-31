@@ -71,9 +71,19 @@ it('borrows base materials before any base is built and follows the correct leve
     material.addEventListener('dispose',()=>released.push(name))
   }
   try {
-    const town=await makeTown({game:{scene,camera,world},ground,plan:lane.plan,materials},()=>false)
+    const town=await makeTown({game:{scene,camera,world},ground,plan:lane.plan,materials,staged:true},()=>false)
     if (!town) throw new Error('Town construction stopped on an active world')
     try {
+      const active=()=>{
+        let count=0
+        world.forEachCollider(c=>{if(c.isEnabled())count++})
+        return count
+      }
+      expect(active()).toBe(0)
+      expect(scene.getObjectByName('Spoketown')?.visible).toBe(false)
+      town.stand()
+      expect(active()).toBeGreaterThan(0)
+      expect(scene.getObjectByName('Spoketown')?.visible).toBe(true)
       const used=[...town.meshes()].map(m=>m.material)
       expect(used).toContain(materials.solid)
       expect(used).toContain(materials.glass)
@@ -95,6 +105,7 @@ it('borrows base materials before any base is built and follows the correct leve
         previous=vehicle
       }
     } finally { town.dispose() }
+    expect(world.colliders.len()).toBe(0)
     expect(released).toEqual([])
     expect(scene.getObjectByName('Spoketown')).toBeUndefined()
   } finally {

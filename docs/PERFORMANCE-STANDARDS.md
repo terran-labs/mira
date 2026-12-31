@@ -1262,8 +1262,10 @@ job `1229-001545-capture-3f9b329e5`), the landing took 1,359 ms and the roads an
 This measures recovery only. Healthy entries run both searches in the terrain worker.
 The terrain worker surveys town lots and entrance slabs after grading the road, before
 handing the heights to the page. On a lobby descent, the colony starts as soon as the sampler uses the new
-ground, alongside terrain preparation. The cover stays up until the port and town
-are ready. Builders yield a task after about six milliseconds of work. Leaving during a
+ground, alongside terrain preparation. The cover waits for the port and town.
+If the cover expires first, the same build continues in slices. Both sites remain hidden
+with collision disabled until their meshes have finished warming together (#1806).
+Builders yield a task after about six milliseconds of work. Leaving during a
 build releases its partial meshes and colliders. The roads connect the landing, town
 and port without a scenery fleet. Before removal the twelve trucks used 3.4 ms of
 page CPU in the first second after reveal on Nexus (Medium, seed 102488, 30 December
