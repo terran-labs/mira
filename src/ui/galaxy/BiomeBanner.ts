@@ -46,6 +46,8 @@ export interface BiomeBannerOptions {
   close(): void
   /** One line about who is there, under the name: the visitor's link asked for them (`?meet=`, world/linkStart.ts). */
   guest?(recipe: RecipeId): string | undefined
+  /** Optional custom CTA label for the primary arrival button (defaults to `'Start Beside Them'`). */
+  meetLabel?(recipe: RecipeId): string | undefined
   /** The button to them, shown with that line: into the planet's own public world, whichever of its rooms has a seat. */
   meet?(recipe: RecipeId): void
   /** The name of that world, by the rooms the card knows to be full. */
@@ -398,6 +400,10 @@ export class BiomeBanner {
     const guest = this.options.guest?.(recipe)
     this.populateBiome(recipe, guest)
     this.meet.hidden = !guest
+    if (guest) {
+      const label = this.meet.querySelector('strong')
+      if (label) label.textContent = this.options.meetLabel?.(recipe) ?? 'Start Beside Them'
+    }
     this.nameMeet()
     const village = this.options.villageName?.(recipe)
     this.village.hidden = !village
