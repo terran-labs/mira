@@ -123,10 +123,10 @@ function* gardens(solid: Tissue, glass: Tissue, contacts: Contacts, ground: Floo
   for (const [i,patch] of contacts.walls.entries()) {
     const random = rng((seed ^ 1581)+i*281)
     const {point,normal}=patch
-    const p=point.clone().addScaledVector(normal,-.19)
+    const p=point.clone().addScaledVector(normal,-.26)
     if (!contacts.perches.some(s=>s.point.distanceTo(point)<1.39)) {
       lichen(solid,patch,1.09,i*gold)
-      if (i%3!==1 && !climbingLane(point,contacts.perches)) {
+      if (i%3!==1 && point.y<3.8 && !climbingLane(point,contacts.perches)) {
         const r=.54+.6*random()
         rib(solid,patch,r,i*gold)
         bracket(solid,p,r,.38,r*.81,voice.snap)
@@ -134,11 +134,11 @@ function* gardens(solid: Tissue, glass: Tissue, contacts: Contacts, ground: Floo
     }
     // The rays interleave both walls. Count clusters on the left bank
     // only, so a missing or additional right bank ray cannot silence them.
-    if (p.x<0 && organs++%7===1) {
+    if (p.x<0 && organs++%5===1) {
       for (let j=0;j<7;j++) {
-        const a=Math.atan2(p.z,-p.x)+(j-3)*.033, r=12.86+random()*.36
+        const a=Math.atan2(p.z,-p.x)+(j-3)*.036, r=14.6+random()*.42
         const x=-r*cos(a), z=r*sin(a)
-        pipe(glass,v(x,Math.max(ground(x,z),-.42),z),.83+2.1*sin((j+.5)*PI/7),gold*j)
+        pipe(glass,v(x,Math.max(ground(x,z),-.42),z),.88+2.15*sin((j+.5)*PI/7),gold*j)
       }
     }
     yield
@@ -202,13 +202,18 @@ function anemone(out:Tissue, glass:Tissue, base:Vector3, sea:number, seed:number
   }
 }
 
-/** Clumps root behind the curb, leaving the road and inlet clear. */
+/** Intertidal coral fans and anemones framing the Tidewater Cove & incoming ocean shoreline
+ * (keeping the wide dry beach driving promenade completely clear). */
 function* rim(out:Tissue,glass:Tissue,ground:Floor,sea:number) {
-  for (let i=0;i<10;i++) {
-    const a=.51+i*.54, x=12.63*sin(a), z=12.63*cos(a)
-    const base=v(x,ground(x,z)-.055,z)
-    if (i%2) fan(out,base,1.03+.11*sin(i),i)
-    anemone(out,glass,base,sea,i)
+  const spots: readonly [number, number][] = [
+    [-12.8, 4.2], [-13.4, 7.6], [-11.8, 10.6], [-9.4, 12.8], [-12.2, -1.2],
+    [-13.8, -5.8], [-12.2, -11.4], [11.8, -12.6], [14.6, -7.2], [15.4, -2.4],
+    [15.8, 3.8], [13.2, 8.8],
+  ]
+  for (const [i, [x, z]] of spots.entries()) {
+    const base = v(x, ground(x, z) - 0.055, z)
+    if (i % 2) fan(out, base, 1.06 + 0.14 * sin(i), i)
+    anemone(out, glass, base, sea, i)
     yield
   }
 }

@@ -35,6 +35,27 @@ export class Tissue {
     if (!a.equals(b)) this.indices.push(k,k+2,k+1)
     this.indices.push(k,k+3,k+2)
   }
+  /** Append a pre-indexed smooth-welded mesh so Tissue.geometry() computes continuous
+   * averaged vertex normals across the entire organic rock sculpture (zero flat facets). */
+  addIndexed(
+    vertices: Float32Array,
+    indices: Uint32Array,
+    colors: Uint32Array,
+    glow: Float32Array,
+    voiceKind: Uint8Array,
+    yOffset: number,
+  ) {
+    const base = this.xyz.length / 3
+    const n = vertices.length / 3
+    for (let i = 0; i < n; i++) {
+      this.xyz.push(vertices[i * 3], vertices[i * 3 + 1] + yOffset, vertices[i * 3 + 2])
+      this.tint.setHex(colors[i]).toArray(this.rgb, this.rgb.length)
+      this.response.push(voiceKind[i], 0, glow[i], 1)
+    }
+    for (let i = 0; i < indices.length; i++) {
+      this.indices.push(base + indices[i])
+    }
+  }
   /** Rings go from foot to crown, clockwise as seen from above. */
   rings(sides: number, rows: number, emit: (row: number, a: number) => void, poles=false) {
     const first = this.xyz.length/3

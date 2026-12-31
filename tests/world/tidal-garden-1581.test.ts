@@ -54,7 +54,7 @@ test('dancers, roots and the spring land on drawn rock and disappear when it is 
     expect(p.dot(patch.normal)).toBeLessThan(0)
   }
   shell.geometry.translate(0,-40,0)
-  expect(drain(attachments(site,shell))).toEqual({walls:[],roof:[],perches:[],source:undefined})
+  expect(drain(attachments(site,shell))).toEqual({walls:[],roof:[],mouthRoof:[],perches:[],source:undefined,waterfall:undefined})
   shell.geometry.dispose()
   for (const material of [shell.material].flat()) material.dispose()
 })
