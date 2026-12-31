@@ -4143,7 +4143,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const plane = clipmap?.viewNormal ?? normalView
       const fold = clipmap ? clipmap.fold.mul(clipmap.native).mul(clipmap.open) : float(0)
       const slab = firePavement(pN, plane, fine, mid, fold, smoothFootprint().toVar(), camDist)
-      const rock = mix(color(0x0e0e10), color(0x242428), smoothstep(0, .10, value)).mul(slab.tone)
+      const rock = mix(color(0x191816), color(0x2c2a29), smoothstep(0, .10, value)).mul(slab.tone)
       const grain = fine.mul(.24).add(mid.mul(.16)).add(1)
       const crust = mix(rock, loam, soil).mul(grain).mul(curRift.w)
       material.normalNode = mix(vec3(shadedNormal), slab.normal, glass).normalize()
@@ -4191,7 +4191,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const contactGloss = biomeLava && rich
       ? (h: GroundNode, weight: GroundNode) => max(invHermite(h, 1, 1 / 11).mul(weight).sub(invHermite(aboveSea, 1, 1 / 11)), 0).mul(glow).mul(0.12)
       : undefined
-    const bank = bankGround(p, surfaceNormal, camDist, material.colorNode, material.roughnessNode, time, contactGloss)
+    const bank = bankGround(p, surfaceNormal, camDist, material.colorNode, material.roughnessNode, time, contactGloss, biomeFire)
     material.colorNode = bank.colour
     material.roughnessNode = bank.roughness
     material.emissiveNode = buildBaseEmissive(biomeLava, biomeSeam, biomeSnow, biomeRouteLook, includeDecking, biomeKalraith, bank.contact).add(bank.light)

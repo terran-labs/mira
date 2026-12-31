@@ -99,6 +99,20 @@ export function firePavement(p: Signal, plane: Signal, fine: Signal, mid: Signal
 class FireGlassLighting extends PhysicalLightingModel {
   constructor(private readonly glass: Signal, private readonly kept: Signal, private readonly ground: boolean) { super() }
 
+  override indirectDiffuse(builder: NodeBuilder): void {
+    super.indirectDiffuse(builder)
+    if (!this.ground) return
+    // A rough charcoal body scatters sky even where the key is hidden.
+    // Compress the violet cast in the diffuse layer only. Preserve the
+    // horizon colour in the specular reflection and occlusion in cracks.
+    const { reflectedLight } = (builder as Signal).context
+    const sky = reflectedLight.indirectDiffuse
+    const shade = smoothstep(.002, .024, reflectedLight.directDiffuse.g).oneMinus()
+    const grey = sky.dot(vec3(.2126, .7152, .0722))
+    const scatter = mix(sky, vec3(.98, .95, 1.06).mul(grey), .64)
+    sky.assign(mix(sky, scatter.mul(shade.mul(1.9).add(1.32)), this.glass))
+  }
+
   override indirectSpecular(builder: NodeBuilder): void {
     // Reuse the filtered reflection. Leave irradiance, lamps and the
     // scene intensity alone. Three still applies Fresnel and occlusion.
