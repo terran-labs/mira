@@ -121,6 +121,34 @@ export function firePavement(p: Signal, plane: Signal, fine: Signal, mid: Signal
   return { normal, tone: slab.z, rough: slab.w, crack: smoothstep(.13, .45, slab.z).oneMinus() }
 }
 
+// Ash catches in the joints first. The same filtered ground grain that
+// breaks up a deposit also nicks the moss edge. Only the chips need a
+// separate scale. Lose them before a pixel spans their narrower side.
+const ash = `
+  vec2 q = p*6.3;
+  vec2 h = fract(floor(q)*vec2(0.31,0.67)+floor(q.yx)*vec2(0.73,0.27));
+  vec2 d = fract(q)-0.32-h*0.36;
+  float chip = (1.0-smoothstep(0.006,0.032,foot)) * (1.0-smoothstep(0.08,0.16,max(abs(d.x),abs(d.y+d.x*0.37))+h.x*0.10));
+  float grit = grain + chip*0.26;
+  float cover = smoothstep(0.33,0.43,deposit*(1.0+joint*2.4)+grit*0.57);
+  float growth = smoothstep(0.12,0.19,wet+joint*0.19+grit*0.82);
+  float sand = clamp(0.013-wet*0.011+grit*0.037,0.003,0.036);
+  vec3 loam = mix(vec3(sand),vec3(0.066,0.064,0.021)*(1.0+grit*1.7),growth);
+  return vec4(loam+vec3(chip*(0.041+d.x*0.25)),cover);
+`
+const ashGL = glslFn(compact(`vec4 fireAsh(vec2 p, float foot, float deposit, float joint, float wet, float grain) {${ash}}`))
+const ashGPU = wgslFn(compact(`fn fireAsh(p: vec2<f32>, foot: f32, deposit: f32, joint: f32, wet: f32, grain: f32) -> vec4<f32> {
+  ${ash.replace(/\b(?:float|vec[234]) /g, 'let ').replace(/\bvec([234])\(/g, 'vec$1f(')}
+}`))
+
+export function fireSoil(p: Signal, foot: Signal, deposit: Signal, joint: Signal, wet: Signal, grain: Signal) {
+  return Fn((_: unknown[], builder: Signal) => {
+    const gpu = typeof builder.enableDirective === 'function' && builder.renderer?.backend?.isWebGPUBackend !== false
+    const args = { p: p.xz, foot, deposit, joint, wet, grain }
+    return gpu ? ashGPU(args) : ashGL(args)
+  })().toVar()
+}
+
 type Ground = { glass: Signal; kept: Signal; natural: Signal; sunUp: Signal }
 
 class FireGlassLighting extends PhysicalLightingModel {
