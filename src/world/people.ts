@@ -22,6 +22,10 @@ export interface WorldPerson {
   radius?: number
   /** A driver, Daydream or a bot asking to steer or pull away, even from rest. */
   driving?: boolean
+  /** Current normalized throttle demand (0..1), synced on local and remote vehicles. */
+  throttle?: number
+  /** Normalized acoustic engine drive / RPM (0..1) for sound-reactive scenery like Chladni plates. */
+  rpm?: number
   /** Solid chassis for close contact. A vehicle in a Zorb keeps its spherical shield instead. */
   chassis?: import('@dimforge/rapier3d-compat').RigidBody
   /** Radius of its solid hull seen from above (`Vehicle.hullPlanRadius`), or of an open Zorb round it (m). */

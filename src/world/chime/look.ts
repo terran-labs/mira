@@ -1,16 +1,17 @@
 /**
- * The glass of a Chime ash plate and the ash on it (issue 1095): generated shapes.
+ * The glass of a Chime cymatics plate and the sand on it (#1095, #1702): generated shapes.
  *
- * A level pool of black glass in a rolled rim. A stepped basalt drum under it reaches
- * below the lowest point of the footprint. Plate and drum are one draw.
+ * A precision-machined obsidian resonator disc framed by an illuminated plasma-bezel energy ring
+ * atop a crisp-beveled sci-fi transducer pedestal with four radial stabilizer buttress fins.
+ * Plate and pedestal are one draw, and every architectural pylon, arch, and conduit shares the
+ * exact same material (zero extra shader pipelines, #1477).
  *
- * The ash is drawn twice over. The plate's own shader carries a fine floor of it, computed from
- * the figure (figure.ts) in every pixel, so the sign reads from any distance and at every quality
- * level. Near the camera a second draw adds grains: soft round flecks lying on the glass, each
- * creeping from where it lay to where the new note leaves it still.
+ * The sand is drawn twice over. The plate's own shader carries crisp high-contrast nodal ridges,
+ * computed from the figure (figure.ts) in every pixel, so the pattern reads boldly from afar and
+ * at every quality level. Near the camera a second draw adds luminous grains creeping to still lines.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, attribute, clamp, cos, dot, exp, float, mix, positionGeometry, length, sin, smoothstep, step, texture, uniform, uv, vec2, vec3 } from 'three/tsl'
+import { Fn, If, abs, attribute, clamp, cos, dot, exp, float, mix, positionGeometry, length, sin, smoothstep, step, texture, uniform, uv, vec2, vec3 } from 'three/tsl'
 import { fastNoise3 } from '../../core/shaderF16'
 import { applyCurve } from '../curve'
 import { ASH_REACH } from './figure'
@@ -25,25 +26,24 @@ export { PLATE_HALF }
 export const PIVOT_HEIGHT = TABLE_HEIGHT - .22
 export const PLATE_RISE = 0.22
 /**
- * The texture coordinate is the place on the ash face, and its radius goes on growing past the
- * face's edge (1), so the shader knows every part from one number and nothing crosses the ash:
- * the rolled rim's rings, then the underside and the foot. The ember peaks at RIM_CREST and is
- * gone by RIM_DARK, where the edge turns down, so the line stays thin from the front.
+ * Texture coordinate radial bands (`part = length(uv)`):
+ * - 0.00..0.96: Chladni acoustic resonator glass & nodal sand waves
+ * - 1.05..2.20: Illuminated precision plasma rim ring (peaks at RIM_CREST = 1.6)
+ * - 2.40..5.20: Crisp-beveled dark titanium-obsidian sci-fi pedestal housing (UNDER = 4.0)
+ * - 5.60..7.40: Glowing pedestal transducer telemetry strips (ACCENT_UV = 6.4)
+ * - >= 8.00:    Sanctuary & satellite rig architecture (STONE_UV = 12, reading `skin`/`shine`)
  */
 const RIM_RADII = { near: [1.2, 1.6, 2, 2.4], far: [1.6] } as const
-const RIM_CREST = 1.6, RIM_DARK = 2.2, UNDER = 4
-/**
- * The texture coordinate of the court's stones and brass (stone.ts): beyond every part of a drum, whose foot ends at 5.7.
- * They wear the drums' shader with a look of their own from `skin` and `shine`, so it is built once for all (#1477).
- */
+const RIM_CREST = 1.6, RIM_DARK = 2.2, UNDER = 4.0, ACCENT_UV = 6.4
+const ACCENT_FROM = 5.5
 export const STONE_UV = 12, STONE_FROM = 8
 /** Ash on a silent plate, as a share of a full line's cover. */
-const LOOSE_COVER = 0.3
+const LOOSE_COVER = 0.14
 /** The drift clock wraps every CLOCK_WRAP seconds; every drift rate is a whole number of turns in that time, so the wrap is seamless. */
 const CLOCK_WRAP = 4096
 const TURN = (Math.PI * 2) / CLOCK_WRAP
-/** How narrowly the plate's own ash keeps to the still lines. */
-const LINE_SHARPNESS = 110
+/** How sharply the plate's own sand keeps to the still lines for crisp dark-obsidian vs bright-nodal contrast. */
+const LINE_SHARPNESS = 108
 
 export type PlateDetail = 'near' | 'far'
 
@@ -58,8 +58,13 @@ export interface PlateDraw {
   meta: THREE.Vector4
   /** Seconds since the note changed; how loose the grains were and are becoming; a grain's size in metres. */
   grain: THREE.Vector4
-  /** The court's stones only: colour and roughness, then their own light and metalness. A drum is glass and leaves them at 0. */
+  /** On architectural meshes (`part >= STONE_FROM`): colour and roughness. Unused on drums. */
   skin: THREE.Vector4
+  /**
+   * On architectural meshes (`part >= STONE_FROM`): emissive RGB and metalness.
+   * On drum plates (`part < STONE_FROM`): `x` = frequency spectrum tint (0 cyan .. 1 solar amber),
+   * `y` = live acoustic excitation boost (0..1), `z` = unused, `w` = base metalness (0).
+   */
   shine: THREE.Vector4
 }
 
@@ -73,39 +78,29 @@ export function createPlateDraw(): PlateDraw {
   }
 }
 
-/** The slab's section from its middle out over the rim and back underneath: share of the outline, metres above the top face. */
+/** Precision chamfered slab section: flat acoustic resonator disc out to 0.90, then crisp sci-fi energy bezel. */
 const SLAB_NEAR: readonly (readonly [number, number])[] = [
   [0.25, 0], [0.5, 0], [0.75, 0], [0.9, 0],
-  [0.92, 0.003], [0.94, 0.01], [0.96, 0.018], [0.98, 0.022], [0.995, 0.014], [1, -0.004], [0.99, -0.028], [0.95, -0.046],
+  [0.915, 0.008], [0.935, 0.024], [0.96, 0.03], [0.985, 0.024], [1.0, 0.006], [1.0, -0.02], [0.975, -0.044], [0.93, -0.056],
   [0.8, -0.072], [0.5, -0.1], [0.2, -0.114],
 ]
-const SLAB_FAR: readonly (readonly [number, number])[] = [[0.9, 0], [1, 0.006], [0.95, -0.046], [0.5, -0.1]]
-/** Rings of the section that are the ash face. */
-const FACE_RINGS = { near: 7, far: 1 } as const
+const SLAB_FAR: readonly (readonly [number, number])[] = [[0.9, 0], [1.0, 0.014], [0.96, -0.044], [0.5, -0.1]]
+/** Rings of the section that are the ash face (strictly flat at y = TABLE_HEIGHT). */
+const FACE_RINGS = { near: 4, far: 1 } as const
 
 interface Soup { position: number[]; normal: number[]; uv: number[]; index: number[] }
 
-/**
- * How far this plate's edge strays from a true circle at `theta`, as a share of its
- * size: poured by hand, no two alike. Only the rim strays; the ash face keeps its measure.
- */
-function pour(theta: number, variant: number): number {
-  const a = variant * 2.399, b = variant * 4.113 + 1, c = variant * 1.337 + 2
-  return 0.014 * Math.sin(2 * theta + a) + 0.012 * Math.sin(3 * theta + b) + 0.007 * Math.sin(5 * theta + c)
-}
-
-function appendSlab(soup: Soup, detail: PlateDetail, variant: number): void {
-  const rings = detail === 'near' ? SLAB_NEAR : SLAB_FAR, segments = detail === 'near' ? 84 : 20
+function appendSlab(soup: Soup, detail: PlateDetail): void {
+  const rings = detail === 'near' ? SLAB_NEAR : SLAB_FAR, segments = detail === 'near' ? 72 : 20
   const face = FACE_RINGS[detail]
   const last = rings.length - 1
   const pos: number[] = [0, 0, 0], uvs: number[] = [0, 0], idx: number[] = []
   for (let i = 0; i < rings.length; i++) {
     for (let j = 0; j < segments; j++) {
       const theta = (j / segments) * Math.PI * 2, size = PLATE_HALF, share = rings[i][0]
-      const r = size * share, edge = i > last - 3 ? 0 : Math.max(0, (share - 0.9) / 0.1)
-      const out = size * pour(theta, variant) * edge
+      const r = size * share
       const x = Math.cos(theta) * r, z = Math.sin(theta) * r
-      pos.push(x + Math.cos(theta) * out, rings[i][1], z + Math.sin(theta) * out)
+      pos.push(x, rings[i][1], z)
       if (i < face) uvs.push(x / PLATE_HALF, z / PLATE_HALF)
       else {
         const k = (RIM_RADII[detail][i - face] ?? UNDER) / (share * PLATE_HALF)
@@ -113,8 +108,6 @@ function appendSlab(soup: Soup, detail: PlateDetail, variant: number): void {
       }
     }
   }
-  // The underside's middle, once a segment with that segment's coordinate: one shared middle point
-  // would run the coordinate back across the ash face on its way there.
   const under = 1 + rings.length * segments
   for (let j = 0; j < segments; j++) {
     pos.push(0, rings[last][1] - 0.004, 0)
@@ -145,37 +138,122 @@ function appendSlab(soup: Soup, detail: PlateDetail, variant: number): void {
   slab.dispose()
 }
 
-// Pairs of bevels catch the light at the base and lip. Keep the shoulder
-// under the entire face, including the downhill side of the largest drum.
+/** Append one crisp-faceted box prism in pedestal-local space with uniform UV band tag. */
+function appendFacetedBox(
+  soup: Soup,
+  cx: number, cy: number, cz: number,
+  sx: number, sy: number, sz: number,
+  yaw: number, pitch: number,
+  uvTag: number,
+): void {
+  const hx = sx * 0.5, hy = sy * 0.5, hz = sz * 0.5
+  const cosY = Math.cos(yaw), sinY = Math.sin(yaw)
+  const cosP = Math.cos(pitch), sinP = Math.sin(pitch)
+  const xformPos = (lx: number, ly: number, lz: number): [number, number, number] => {
+    // Pitch around local Z (radial tilt) then yaw around Y.
+    const px = lx * cosP - ly * sinP
+    const py = lx * sinP + ly * cosP
+    const pz = lz
+    return [cx + px * cosY - pz * sinY, cy + py, cz + px * sinY + pz * cosY]
+  }
+  const xformDir = (lx: number, ly: number, lz: number): [number, number, number] => {
+    const px = lx * cosP - ly * sinP
+    const py = lx * sinP + ly * cosP
+    const pz = lz
+    return [px * cosY - pz * sinY, py, px * sinY + pz * cosY]
+  }
+  const faces: readonly { n: [number, number, number]; v: readonly [number, number, number][] }[] = [
+    { n: [1, 0, 0], v: [[hx, -hy, -hz], [hx, hy, -hz], [hx, hy, hz], [hx, -hy, hz]] },
+    { n: [-1, 0, 0], v: [[-hx, -hy, hz], [-hx, hy, hz], [-hx, hy, -hz], [-hx, -hy, -hz]] },
+    { n: [0, 1, 0], v: [[-hx, hy, -hz], [-hx, hy, hz], [hx, hy, hz], [hx, hy, -hz]] },
+    { n: [0, -1, 0], v: [[-hx, -hy, hz], [-hx, -hy, -hz], [hx, -hy, -hz], [hx, -hy, hz]] },
+    { n: [0, 0, 1], v: [[hx, -hy, hz], [hx, hy, hz], [-hx, hy, hz], [-hx, -hy, hz]] },
+    { n: [0, 0, -1], v: [[-hx, -hy, -hz], [-hx, hy, -hz], [hx, hy, -hz], [hx, -hy, -hz]] },
+  ]
+  for (const face of faces) {
+    const [nx, ny, nz] = xformDir(...face.n)
+    const base = soup.position.length / 3
+    for (const vert of face.v) {
+      const [vx, vy, vz] = xformPos(...vert)
+      soup.position.push(vx, vy, vz)
+      soup.normal.push(nx, ny, nz)
+      soup.uv.push(uvTag, 0)
+    }
+    soup.index.push(base, base + 1, base + 2, base, base + 2, base + 3)
+  }
+}
+
+/**
+ * Crisp-beveled sci-fi resonance pedestal (#1702): 12-sided chamfered dark titanium-obsidian drum
+ * with a recessed glowing plasma waist groove, upper transducer collar, and four angled radial
+ * buttress stabilizer fins (all strictly within PLATE_HALF so the Rapier cylinder matches 1:1).
+ */
 function appendFoot(soup: Soup, detail: PlateDetail): void {
-  const profile = detail === 'near'
-    ? [[1, -SKIRT_DEPTH], [1, .08], [.96, .14], [.9, .16], [.87, .2], [.87, .49],
-      [.9, .53], [.98, .56], [1, .6], [1, .68], [.96, .722], [.76, .722]]
-    : [[1, -SKIRT_DEPTH], [1, .68], [.95, .722], [.7, .722]]
-  const sides = detail === 'near' ? 24 : 12
+  // Each segment tuple is [radiusShare, y, uvTagForSegmentEndingHere].
+  const profile: readonly (readonly [number, number, number])[] = detail === 'near'
+    ? [
+        [0.98, -SKIRT_DEPTH, UNDER],
+        [0.98, 0.06, UNDER],
+        [0.93, 0.13, UNDER],
+        [0.84, 0.15, UNDER],
+        [0.80, 0.21, UNDER],
+        [0.80, 0.34, UNDER],
+        [0.83, 0.355, ACCENT_UV],
+        [0.83, 0.405, ACCENT_UV],
+        [0.80, 0.42, UNDER],
+        [0.80, 0.51, UNDER],
+        [0.89, 0.56, UNDER],
+        [0.97, 0.60, UNDER],
+        [0.98, 0.69, UNDER],
+        [0.93, 0.728, UNDER],
+        [0.74, 0.728, UNDER],
+      ]
+    : [
+        [0.98, -SKIRT_DEPTH, UNDER],
+        [0.98, 0.68, UNDER],
+        [0.94, 0.726, UNDER],
+        [0.70, 0.726, UNDER],
+      ]
+  const sides = detail === 'near' ? 12 : 10
   for (let i = 1; i < profile.length; i++) {
-    const [r, y] = profile[i - 1], [next, top] = profile[i]
+    const [r, y] = profile[i - 1], [next, top, uvTag] = profile[i]
     for (let j = 0; j < sides; j++) {
-      const angle = (j + .5) * 2 * Math.PI / sides
-      const n = new THREE.Vector3(Math.cos(angle) * (top-y), (r-next) * PLATE_HALF, Math.sin(angle) * (top-y)).normalize()
+      const angle = (j + 0.5) * 2 * Math.PI / sides
+      const n = new THREE.Vector3(Math.cos(angle) * (top - y), (r - next) * PLATE_HALF, Math.sin(angle) * (top - y)).normalize()
       const base = soup.position.length / 3
       for (const k of [j, j + 1]) {
         const a = k * 2 * Math.PI / sides
-        for (const [radius, h] of [profile[i - 1], profile[i]]) {
+        for (const [radius, h] of [[r, y], [next, top]] as const) {
           soup.position.push(PLATE_HALF * radius * Math.cos(a), h, PLATE_HALF * radius * Math.sin(a))
           soup.normal.push(n.x, n.y, n.z)
-          soup.uv.push(UNDER, UNDER)
+          soup.uv.push(uvTag, 0)
         }
       }
-      soup.index.push(base, base+1, base+2, base+2, base+1, base+3)
+      soup.index.push(base, base + 1, base + 2, base + 2, base + 1, base + 3)
+    }
+  }
+  // Four crisp-beveled sci-fi transducer buttress fins cradling the upper resonator rim.
+  if (detail === 'near') {
+    for (let f = 0; f < 4; f++) {
+      const yaw = (f + 0.5) * Math.PI * 0.5
+      const cosY = Math.cos(yaw), sinY = Math.sin(yaw)
+      // Main structural fin body (strictly inside r <= 0.99 * PLATE_HALF and y >= 0.02).
+      const rMid = PLATE_HALF * 0.86
+      appendFacetedBox(soup, rMid * cosY, 0.39, rMid * sinY, 0.22, 0.58, 0.16, -yaw, 0.14, UNDER)
+      // Upper chamfered clamp lug gripping the emitter bezel.
+      const rTop = PLATE_HALF * 0.93
+      appendFacetedBox(soup, rTop * cosY, 0.67, rTop * sinY, 0.14, 0.14, 0.22, -yaw, 0, UNDER)
+      // Glowing plasma telemetry strip inlaid along the fin's outer spine.
+      const rGlow = PLATE_HALF * 0.945
+      appendFacetedBox(soup, rGlow * cosY, 0.39, rGlow * sinY, 0.045, 0.42, 0.055, -yaw, 0.14, ACCENT_UV)
     }
   }
 }
 
-export function buildPlateGeometry(detail: PlateDetail, variant = 0): THREE.BufferGeometry {
+export function buildPlateGeometry(detail: PlateDetail, _variant = 0): THREE.BufferGeometry {
   const soup: Soup = { position: [], normal: [], uv: [], index: [] }
   appendFoot(soup, detail)
-  appendSlab(soup, detail, variant)
+  appendSlab(soup, detail)
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(soup.position, 3))
   geometry.setAttribute('normal', new THREE.Float32BufferAttribute(soup.normal, 3))
@@ -200,19 +278,21 @@ export function buildGrainGeometry(): THREE.InstancedBufferGeometry {
   geometry.setAttribute('aChimeFromTo', fromTo)
   geometry.setAttribute('aChimeSeed', seed)
   geometry.instanceCount = 0
-  // The grains keep to the plate: a fixed box in the plate's own frame.
   geometry.boundingBox = new THREE.Box3(new THREE.Vector3(-PLATE_HALF, 0, -PLATE_HALF), new THREE.Vector3(PLATE_HALF, PLATE_RISE + 0.1, PLATE_HALF))
   geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, PLATE_RISE, 0), PLATE_HALF * 1.5)
   return geometry
 }
 
-/** Black obsidian (the canon lead, 24 December 2026): the glass and the ash on it. */
-const GLASS = [0.012, 0.012, 0.018] as const, GLASS_ROUGH = 0.07
-const ASH = [0.46, 0.45, 0.43] as const
-/** The foot: the same glass left rough, a shade lighter so it is a shape and not a hole at dusk. */
-const FOOT_GLASS = [0.03, 0.029, 0.031] as const, FOOT_LIGHT = [0.0075, 0.0072, 0.0078] as const
-/** The ember in the crest of the rolled rim, and the light the ash itself holds, so a sign reads pale on dark glass by night as by day. */
-const RIM_EMBER = [.14, .042, .009] as const, ASH_EMBER = [.22, .13, .061] as const
+/** Precision dark obsidian-indigo resonator glass and luminous crystalline Chladni sand (#1702). */
+const GLASS = [0.009, 0.014, 0.024] as const, GLASS_ROUGH = 0.06
+const ASH = [0.92, 0.96, 1.0] as const
+/** Crisp anodized gunmetal-obsidian sci-fi pedestal housing. */
+const PEDESTAL_METAL = [0.055, 0.065, 0.084] as const
+const PEDESTAL_LIGHT = [0.009, 0.013, 0.018] as const
+/** Frequency-reactive plasma palette: low harmonic cyan -> mid aqua-gold -> high solar amber. */
+const CYAN_EMIT = [0.16, 0.92, 1.15] as const
+const AQUA_EMIT = [0.48, 1.02, 0.80] as const
+const GOLD_EMIT = [1.28, 0.70, 0.16] as const
 
 export interface ChimeLook {
   readonly plate: THREE.MeshStandardNodeMaterial
@@ -234,17 +314,21 @@ export function createChimeLook(curved: boolean): ChimeLook {
   const meta: N = uniform(new THREE.Vector4(1, 0, 0, 1)).onObjectUpdate(({ object }: N) => draw(object)?.meta)
   const grain: N = uniform(new THREE.Vector4(100, 1, 1, 0.022)).onObjectUpdate(({ object }: N) => draw(object)?.grain)
   const skin: N = uniform(new THREE.Vector4(0, 0, 0, 0)).onObjectUpdate(({ object }: N) => draw(object)?.skin)
-  const shine: N = uniform(new THREE.Vector4(0, 0, 0, 0)).onObjectUpdate(({ object }: N) => draw(object)?.shine)
+  const shine: N = uniform(new THREE.Vector4(0.32, 0.25, 0, 0)).onObjectUpdate(({ object }: N) => draw(object)?.shine)
 
   const disk = new THREE.DataTexture(drumModes(), GRID + 1, GRID + 1)
   disk.minFilter = disk.magFilter = THREE.LinearFilter
   disk.needsUpdate = true
   const p = uv() as N
-  // Centre each grid point on its texel. Interpolate displacement before squaring.
   const coord = p.mul(.5).add(.5).mul(GRID).add(.5).div(GRID + 1)
   const modes = texture(disk, coord).level(float(0)).mul(255).sub(128).div(127)
 
-  // How much ash the figure starting at `base` leaves at q (the plate's unit square times pi).
+  // Frequency-reactive iridescent spectrum shared by the nodal sand ridges, energy rim, and grains.
+  const freqPalette = (tint: N): N => {
+    const low = mix(vec3(...CYAN_EMIT), vec3(...AQUA_EMIT), clamp(tint.mul(2), 0, 1))
+    return mix(low, vec3(...GOLD_EMIT), clamp(tint.sub(0.5).mul(2), 0, 1))
+  }
+
   const cover = (q: N, base: number, has: N): N => {
     let moved: N = float(0)
     for (let i = 0; i < 4; i++) {
@@ -261,78 +345,114 @@ export function createChimeLook(curved: boolean): ChimeLook {
   plate.name = 'Chime ash plate'
   const part = length(p).toVar()
   const stone = step(STONE_FROM, part)
+  const accent = step(ACCENT_FROM, part).mul(float(1).sub(stone))
+
   const ash = Fn(() => {
     const amount = float(0).toVar()
     If(part.lessThan(0.96), () => {
       const q = p.mul(0.5).add(0.5).mul(Math.PI).toVar()
       const lines = mix(cover(q, 0, meta.y), cover(q, 8, meta.z), meta.x)
-      // Ash is not paint: two scales of grain break the cover up.
+      // Crystalline sand grain micro-texture so nodal ridges read as fine illuminated particles.
       const speck = fastNoise3(vec3(p.x.mul(150), p.y.mul(150), 3.7)).mul(0.5).add(0.5)
       const drift = fastNoise3(vec3(p.x.mul(31), p.y.mul(31), 9.1)).mul(0.5).add(0.5)
-      const inside = float(1).sub(smoothstep(ASH_REACH - 0.04, ASH_REACH + 0.05, part))
-      amount.assign(clamp(lines.mul(speck.mul(speck).mul(1.1).add(drift.mul(0.25)).add(0.2)).mul(inside), 0, 1))
+      const inside = float(1).sub(smoothstep(ASH_REACH - 0.03, ASH_REACH + 0.04, part))
+      amount.assign(clamp(lines.mul(speck.mul(0.65).add(drift.mul(0.22)).add(0.45)).mul(inside), 0, 1))
     })
     return amount
   })().toVar()
-  // The glass keeps its own colour at every hour. The rolled rim alone holds an ember, a thin line
-  // along its crest; the face is dark, so the ash is the brightest thing on it.
-  const under = smoothstep(2.4, 3.2, part), rolled = smoothstep(1.05, RIM_CREST, part).mul(float(1).sub(smoothstep(RIM_CREST, RIM_DARK, part)))
-  // The foot was never polished: two scales of pitting in its colour, its sheen and its little light.
-  const pitted = Fn(() => {
-    const rough = float(1).toVar()
-    If(part.greaterThan(2.4).and(part.lessThan(STONE_FROM)), () => {
-      const at = positionGeometry as N
-      rough.assign(fastNoise3(at.mul(7)).mul(0.35).add(fastNoise3(at.mul(38)).mul(0.45)).add(1))
+
+  // Subtle etched scientific acoustic reticle rings & cardinal ticks inside the mirror obsidian bed.
+  const reticle = Fn(() => {
+    const mark = float(0).toVar()
+    If(part.lessThan(0.92), () => {
+      const r1 = float(1).sub(smoothstep(0.004, 0.012, abs(part.sub(0.32))))
+      const r2 = float(1).sub(smoothstep(0.004, 0.012, abs(part.sub(0.62))))
+      const r3 = float(1).sub(smoothstep(0.005, 0.014, abs(part.sub(0.88))))
+      const axis = float(1).sub(smoothstep(0.003, 0.009, abs(p.x)).min(smoothstep(0.003, 0.009, abs(p.y))))
+      const ringBand = smoothstep(0.26, 0.30, part).mul(float(1).sub(smoothstep(0.87, 0.90, part)))
+      mark.assign(clamp(r1.mul(0.45).add(r2.mul(0.45)).add(r3.mul(0.85)).add(axis.mul(ringBand).mul(0.3)), 0, 1))
     })
-    return rough
+    return mark
   })().toVar()
-  const glassColour = vec3(...GLASS), ashColour = vec3(...ASH), ember = vec3(...ASH_EMBER)
-  const drum = {
-    colour: mix(mix(glassColour, vec3(...FOOT_GLASS).mul(pitted), under), ashColour, ash),
-    // A little ash already dulls the glass. Blended evenly, a loose plate comes out half polished and the
-    // sun's reflection spreads over the whole of it.
-    rough: mix(mix(float(GLASS_ROUGH), clamp(pitted.mul(0.84), 0.6, 1), under), float(0.95), smoothstep(0, 0.22, ash)),
-    light: mix(vec3(...RIM_EMBER).mul(rolled).add(vec3(...FOOT_LIGHT).mul(pitted).mul(under)), ember, ash).mul(glow),
-  }
-  // By 0 or 1, never between: a drum's own numbers come through untouched.
-  plate.colorNode = mix(drum.colour, skin.xyz, stone)
-  plate.roughnessNode = mix(drum.rough, skin.w, stone)
-  plate.metalnessNode = shine.w
-  plate.emissiveNode = mix(drum.light, shine.xyz, stone)
+
+  const under = smoothstep(2.4, 3.2, part)
+  const rolled = smoothstep(1.08, RIM_CREST, part).mul(float(1).sub(smoothstep(RIM_CREST, RIM_DARK, part)))
+  const machined = Fn(() => {
+    const grainMetal = float(1).toVar()
+    If(part.greaterThan(2.4).and(part.lessThan(ACCENT_FROM)), () => {
+      const at = positionGeometry as N
+      grainMetal.assign(fastNoise3(at.mul(14)).mul(0.14).add(fastNoise3(at.mul(52)).mul(0.08)).add(1))
+    })
+    return grainMetal
+  })().toVar()
+
+  const freqTint = clamp(shine.x, 0, 1)
+  const excitation = clamp(shine.y, 0, 1)
+  const activeTone = freqPalette(freqTint)
+  // Slight iridescent phase gradient across the plate radius makes standing waves look unmistakably futuristic.
+  const sandTone = mix(activeTone, freqPalette(clamp(freqTint.add(0.28), 0, 1)), smoothstep(0.2, 0.85, part))
+  const pulseWave = sin(clock.mul(1800 * TURN)).mul(0.08).add(1)
+  const glassColour = vec3(...GLASS), ashColour = vec3(...ASH)
+  const pedestalColour = vec3(...PEDESTAL_METAL).mul(machined)
+
+  const drumColour = mix(
+    mix(mix(glassColour, pedestalColour, under), ashColour, ash),
+    vec3(0.04, 0.06, 0.08),
+    accent,
+  )
+  const drumRough = mix(
+    mix(mix(float(GLASS_ROUGH), clamp(machined.mul(0.32), 0.24, 0.44), under), float(0.75), smoothstep(0, 0.25, ash)),
+    float(0.18),
+    accent,
+  )
+  const drumMetal = mix(
+    mix(float(0.05), float(0.34), under).mul(float(1).sub(smoothstep(0, 0.25, ash))),
+    float(0.20),
+    accent,
+  )
+  const sandGlow = sandTone.mul(float(0.68).add(excitation.mul(0.95))).mul(ash)
+  const reticleGlow = activeTone.mul(reticle).mul(float(0.14).add(excitation.mul(0.18))).mul(float(1).sub(ash))
+  const rimGlow = activeTone.mul(rolled).mul(float(0.85).add(excitation.mul(1.15))).mul(pulseWave)
+  const accentGlow = activeTone.mul(accent).mul(float(0.95).add(excitation.mul(1.35))).mul(pulseWave)
+  const pedestalGlow = vec3(...PEDESTAL_LIGHT).mul(machined).mul(under).mul(float(1).sub(accent))
+  const drumLight = sandGlow.add(reticleGlow).add(rimGlow).add(accentGlow).add(pedestalGlow).mul(glow)
+
+  // By 0 or 1, never between: architectural meshes (`stone === 1`) read `skin` & `shine` directly.
+  plate.colorNode = mix(drumColour, skin.xyz, stone)
+  plate.roughnessNode = mix(drumRough, skin.w, stone)
+  plate.metalnessNode = mix(drumMetal, shine.w, stone)
+  plate.emissiveNode = mix(drumLight, shine.xyz, stone)
   if (curved) applyCurve(plate)
 
-  const grains = new THREE.MeshStandardNodeMaterial({ roughness: 1, metalness: 0, transparent: true, depthWrite: false })
+  const grains = new THREE.MeshStandardNodeMaterial({ roughness: 0.85, metalness: 0, transparent: true, depthWrite: false })
   grains.name = 'Chime ash grains'
   const fromTo = attribute('aChimeFromTo', 'vec4') as N, seed = attribute('aChimeSeed', 'vec4') as N
-  // Each grain starts after its own delay and takes its own time: the loudest glass clears first.
   const k0 = clamp(grain.x.sub(seed.y).div(seed.z), 0, 1)
   const k = k0.mul(k0).mul(float(3).sub(k0.mul(2)))
   const loose = mix(grain.y, grain.z, k)
   const phase = seed.x.mul(6.283)
-  // Loose ash drifts a little where it lies; ash on the move shivers with the glass.
   const wander = vec2(sin(clock.mul(202 * TURN).add(phase)), cos(clock.mul(150 * TURN).add(phase.mul(1.7)))).mul(loose).mul(0.01)
-  const shiver = vec2(sin(clock.mul(24120 * TURN).add(phase.mul(3))), cos(clock.mul(26728 * TURN).add(phase.mul(5)))).mul(k.mul(float(1).sub(k))).mul(0.012)
+  const shiver = vec2(sin(clock.mul(24120 * TURN).add(phase.mul(3))), cos(clock.mul(26728 * TURN).add(phase.mul(5)))).mul(k.mul(float(1).sub(k))).mul(0.014)
   const where = mix(fromTo.xy, fromTo.zw, k).add(wander).add(shiver)
-  const size = grain.w.mul(seed.w.mul(0.8).add(0.6))
+  const size = grain.w.mul(seed.w.mul(0.8).add(0.65))
   const corner = positionGeometry as N
   grains.positionNode = vec3(
     where.x.mul(PLATE_HALF).add(corner.x.mul(size)),
-    seed.x.mul(0.004).add(PLATE_RISE + 0.003),
+    seed.x.mul(0.005).add(PLATE_RISE + 0.003),
     where.y.mul(PLATE_HALF).add(corner.z.mul(size)),
   )
-  // A soft round fleck that is gone before its quad's edge: no hard edge, no cut-out.
   const c = (uv() as N).sub(0.5).mul(2)
   const soft = clamp(float(1).sub(c.dot(c)), 0, 1)
-  grains.colorNode = ashColour.mul(seed.w.mul(0.35).add(0.95))
-  grains.emissiveNode = ember.mul(seed.w.mul(0.5).add(0.75)).mul(glow)
-  grains.opacityNode = soft.mul(soft).mul(0.9).mul(meta.w)
+  const grainTone = freqPalette(clamp(shine.x, 0, 1))
+  grains.colorNode = ashColour.mul(seed.w.mul(0.25).add(0.95))
+  grains.emissiveNode = grainTone.mul(seed.w.mul(0.45).add(0.68)).mul(float(0.72).add(clamp(shine.y, 0, 1).mul(0.95))).mul(glow)
+  grains.opacityNode = soft.mul(soft).mul(0.95).mul(meta.w)
   if (curved) applyCurve(grains)
 
   return {
     plate, grains,
     setFrame(amount: number, seconds: number): void {
       glow.value = Number.isFinite(amount) ? Math.max(0, amount) : 1
-      // Wrapped so the shader's single precision keeps the drift smooth after hours in a room.
       clock.value = Number.isFinite(seconds) ? ((seconds % CLOCK_WRAP) + CLOCK_WRAP) % CLOCK_WRAP : 0
     },
     dispose(): void { plate.dispose(); grains.dispose(); disk.dispose() },

@@ -1672,6 +1672,10 @@ async function main(): Promise<void> {
     landVehicles[idx].under = stand ? v.restHeight() : radius
     landVehicles[idx].top = stand?.top ?? radius
     landVehicles[idx].driving = Math.abs(v.input.x) > .03 || Math.abs(v.input.y) > .03
+    const throttle = v.kind === 'jet' ? Math.max(0, v.input.z) : Math.abs(v.input.y)
+    landVehicles[idx].throttle = Math.min(1, Math.max(0, Number.isFinite(throttle) ? throttle : 0))
+    const speedMag = Math.hypot(vel.x, vel.y, vel.z)
+    landVehicles[idx].rpm = Math.min(1, Math.max(0, Math.min(1, speedMag / 40) * 0.62 + landVehicles[idx].throttle * 0.58))
     landVehicles[idx].chassis = v.zorb.active ? undefined : v.body
   }
   setWorldVehicles(() => {

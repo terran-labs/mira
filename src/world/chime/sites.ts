@@ -92,7 +92,7 @@ export function clearOfPlates<P extends { x: number; z: number }>(data: TerrainD
 export function plateClearings(data: TerrainData): { x: number; z: number; radius: number }[] {
   return chimeSites(data).flatMap(site => site.sanctuary
     ? [{ x: site.x, z: site.z, radius: 17 }, { ...site.sanctuary.choir[0], radius: 17 }]
-    : site.plates.map(p => ({ x: p.x, z: p.z, radius: 2.5 })))
+    : site.plates.map(p => ({ x: p.x, z: p.z, radius: 3.2 })))
 }
 
 /** One search a world: the drawing, the obstacle lists and every kind of plant ask. */
@@ -366,11 +366,51 @@ function* search(data: TerrainData): Generator<SliceStep, Plan> {
     const candidate = court(site, p)
     if (candidate) { home = p; chosen = candidate }
   }
+  /**
+   * Site satellite cymatics arrays intentionally near the keystone species' Chime Sanctuary (#1702)
+   * rather than stranding bare rows across the desert. Keeps clear of the sanctuary court, its
+   * front approach lane, and any existing sanctuary/satellite footprint.
+   */
+  const clusterSatellitesNearSanctuary = (sanctuary: ChimeSite, sanctuaryIndex: number): void => {
+    const golden = Math.PI * (3 - Math.sqrt(5))
+    const baseAngle = next() * Math.PI * 2
+    // Keep clear of the front 40 m approach point used by visitors and build-mode clearance checks.
+    const frontX = wrapCoord(sanctuary.x + Math.sin(sanctuary.yaw) * 40, size)
+    const frontZ = wrapCoord(sanctuary.z + Math.cos(sanctuary.yaw) * 40, size)
+    const placed: ChimeSite[] = []
+    const want = SITES_MOST - 1
+    // Spiral from 56 m out to 160 m around the sanctuary (widening to 240 m on steep obsidian).
+    const maxTries = 640
+    for (let k = 0; k < maxTries && placed.length < want; k++) {
+      const r = 56 + (k / maxTries) * 184
+      const a = baseAngle + k * golden
+      const x = wrapCoord(sanctuary.x + Math.cos(a) * r, size)
+      const z = wrapCoord(sanctuary.z + Math.sin(a) * r, size)
+      if (Math.abs(x) > half || Math.abs(z) > half) continue
+      if (roadDistance(x, z) < 12 || !isGlass(x, z)) continue
+      if (wrapDistance(x, z, sanctuary.x, sanctuary.z, size) < 52) continue
+      if (wrapDistance(x, z, frontX, frontZ, size) < 26) continue
+      if (placed.some(p => wrapDistance(x, z, p.x, p.z, size) < 48)) continue
+      // Orient the satellite array gently toward the sanctuary if no closer road dictates facing.
+      const toSanctuary = Math.atan2(sanctuary.x - x, sanctuary.z - z)
+      const candidate = row(x, z, toSanctuary)
+      if (candidate) placed.push(candidate)
+    }
+    if (!placed.length) return
+    let p = 0
+    for (let i = 0; i < sites.length && p < placed.length; i++) {
+      if (i === sanctuaryIndex) continue
+      sites[i] = placed[p++]
+    }
+    while (sites.length < SITES_MOST && p < placed.length) sites.push(placed[p++])
+  }
   // Commit the court only after the spiral has had its chance. Otherwise
   // a nearer replacement in a different slot leaves an empty second court.
   const finish = () => {
-    if (home && chosen) sites[home.site] = chosen
-    else if (fallback) {
+    if (home && chosen) {
+      sites[home.site] = chosen
+      clusterSatellitesNearSanctuary(chosen, home.site)
+    } else if (fallback) {
       home = fallback.singer
       sites[home.site] = fallback.site
     }
@@ -405,6 +445,7 @@ function* search(data: TerrainData): Generator<SliceStep, Plan> {
     const candidate = court(site, near)
     if (!candidate) continue
     sites[index] = candidate
+    clusterSatellitesNearSanctuary(candidate, index)
     return { sites, home: near }
   }
   return finish()
