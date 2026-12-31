@@ -64,7 +64,7 @@ export function raiseFireTerraces(data: TerrainData, plans: { pts: Point[]; trib
   const { size, cell, resolution: n, layout, heights, roadDist } = data
   const main = plans.filter(p => p.pts.length >= (p.tributary ? 24 : 8))
   const points = main.length ? main.flatMap(p => p.pts.filter((_, i) => i % 2 === 0)) : deepestSplit(data)
-  const stride = 4, side = Math.ceil((n - 1) / stride) + 1
+  const stride = 8, side = Math.ceil((n - 1) / stride) + 1
   const valley = new Float32Array(side * side), coast = new Float32Array(side * side)
   const dry: number[] = []
   const pad = layout.spawns[0], volcano = layout.volcano
@@ -97,12 +97,33 @@ export function raiseFireTerraces(data: TerrainData, plans: { pts: Point[]; trib
     coast[i] -= edge
   }
   data.fireRegions = { side, valley, coast }
+  // Leave room for the district on a low plate at the inland edge
+  // of the canyon. Suppress folds here, never fill a joint or move
+  // a coastline. The final site must still pass the ordinary search.
+  let seat = -1, best = Infinity
+  if (data.settings.spaceBases === 2) for (const k of dry) {
+    const i = k % side, j = Math.floor(k / side)
+    if (valley[k] > -52 || coast[k] > -50 || Math.min(i, j, side - i - 1, side - j - 1) < 5) continue
+    let score = Math.abs(valley[k] + 90) * .2
+    for (let v = -2; v <= 2; v++) for (let u = -2; u <= 2; u++) {
+      const p = stride * ((j + v) * n + i + u)
+      if (heights[p] < 6 || heights[p] > 21 || roadDist[p] < 20) score += 32
+      score += Math.abs(heights[p] - 12)
+    }
+    if (score < best) { seat = k; best = score }
+  }
+  const sx = (seat % side) * stride, sz = Math.floor(seat / side) * stride
   const weights = { ridge: 1, canyon: 0, plains: 0 }
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const k = j * n + i
     if (heights[k] <= 0 || roadDist[k] < 10) continue
     const { canyon, plains } = fireRegionAt(data, i * cell - size / 2, j * cell - size / 2, weights)
     const flatten = plains * Math.min(deltas[k * 2 + 1], Math.max(0, heights[k] - 4))
+    if (seat >= 0 && Math.abs(i - sx) * cell < 136 && Math.abs(j - sz) * cell < 136) {
+      const rest = smoothstep(136, 66, cell * length2D(i - sx, j - sz))
+        * smoothstep(5, 10, heights[k]) * smoothstep(24, 17, heights[k])
+      heights[k] -= Math.max(0, heights[k] - 10) * rest * smoothstep(10, 40, roadDist[k])
+    }
     const free = smoothstep(10, 58, roadDist[k])
     heights[k] += (canyon * deltas[k * 2] - flatten) * free
     // Cinders can settle on the beds where a fold dies out.
