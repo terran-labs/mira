@@ -94,9 +94,11 @@ describe('selectable cold-entry warming (#151)', () => {
     const cacheSystem = w.systems.find(s => typeof s.warmEntryFleet === 'function')!
     try {
       cacheSystem.prefetchEntryFleet?.()
-      await vi.waitFor(() => expect(swapper.cached('tank', 0)).toBeDefined())
-      const parked = (['cyber', 'omega', 'jet', 'hovercraft', 'tank'] as const).map(kind => [kind, swapper.cached(kind, 0)] as const)
-      for (const [, vehicle] of parked) expect(vehicle).toBeDefined()
+      const kinds = (['cyber', 'omega', 'jet', 'hovercraft', 'tank'] as const).filter(isVehicleSelectable)
+      await vi.waitFor(() => {
+        for (const kind of kinds) expect(swapper.cached(kind, 0), kind).toBeDefined()
+      })
+      const parked = kinds.map(kind => [kind, swapper.cached(kind, 0)] as const)
       expect(swapper.cached('rey', 0)).toBeUndefined()
 
       const playerKeys: string[] = []
