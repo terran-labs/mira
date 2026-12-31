@@ -6,7 +6,7 @@ import { VehicleHidden, type Vehicle } from '../vehicles/Vehicle'
 import { localBox } from '../world/water/vehicleWaterFx'
 import { RideVehicleLook, RideVisibilityPreference, rideVehicleVisibility } from '../vehicles/effects/rideVisibility'
 import type { Game, System } from './Game'
-import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, FIXED_DT, isTerrainFloor } from './physics'
+import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, FIXED_DT, isTerrainFloor, loopSurfaces } from './physics'
 import { CameraDirector } from './CameraDirector'
 import { flashSwitches } from './flashSwitches'
 import { CHASE_DISTANCE, CHASE_OFFSET, CHASE_RISE, ROOF_MARGIN, ROOF_OVER_EYE } from './chaseStand'
@@ -3244,16 +3244,24 @@ export class ChaseCamera implements System {
     }
     if (!first && !through && mode !== CAMERA_MODE.roam && camRockHold.value > 0) this.holdLens(target, vehicle, unified && !reset && worldClipped && narrowPillar && this.narrowHoldTime < 0.22)
     if (corridor && !through) this.protectLens(corridor, allowUnderwater)
-    // World yaw is ambiguous when the nose points straight up. Carry the
-    // chassis frame through both verticals, releasing it on loss of support.
-    // Looking around, scoping and all detached cameras retain control.
-    const followDeck = vehicle?.onLoop || (first && vehicle?.onBank)
-    if (reset || !autoFollow || this.scopeHeld || this.elapsed - this.lastManual <= autoDelay) this.loopWeight = 0
-    else if (followDeck || this.loopWeight > 0) {
-      const q = target.quaternion
-      const tilt = 2 * (q.x*q.x + q.z*q.z)
+    // Carry the frame through both verticals. During a short wheel unload
+    // the deck can still be directly overhead. Probe towards the tyres,
+    // never world down, so the opposite side of the loop cannot take over.
+    const q = target.quaternion
+    const tilt = 2 * (q.x*q.x + q.z*q.z)
+    const chaseDeck = autoFollow && !this.scopeHeld && this.elapsed - this.lastManual > autoDelay
+    let followDeck = vehicle?.onLoop || (first && vehicle?.onBank)
+    if (chaseDeck && vehicle?.onLoop === false && (this.loopWeight > 0 || tilt > 0.9) && typeof this.game.world?.castRay === 'function') {
+      const p = target.position
+      const d = this.direction.set(0, -1, 0).applyQuaternion(q)
+      const hit = castTerrainRay(this.game.world, p.x, p.y, p.z, d.x, d.y, d.z, 3, false, vehicle.body)
+      if (hit && loopSurfaces.has(hit.collider)) followDeck = true
+    }
+    if (reset || !chaseDeck) this.loopWeight = 0
+    if (chaseDeck && (followDeck || this.loopWeight > 0)) {
       const weight = followDeck ? THREE.MathUtils.smoothstep(tilt, 0.004, 0.16) : 0
-      this.loopWeight = Math.max(weight, this.loopWeight - dt * 3)
+      // A pitched landing can acquire the loop in a single step.
+      this.loopWeight = reset ? weight : clamp(weight, this.loopWeight - dt * 3, this.loopWeight + dt * 6)
       if (this.loopWeight > 0) {
         this.loopView.copy(q)
         if (!first) {
@@ -3261,9 +3269,12 @@ export class ChaseCamera implements System {
           this.loopEye.set(0, 0.9 + arm*0.29, arm).applyQuaternion(q).add(target.position)
           placeCurvedCamera(target.position, this.loopEye, armRadius)
           camera.position.lerp(this.loopEye, this.loopWeight)
-          if (clipCameraAgainstWorld(this.game.world, target.position, camera.position, 0.35, this.worldClipOut, vehicle?.body)) {
-            camera.position.copy(this.worldClipOut)
-          }
+          // A compressed Buggy can be closer to the track than the lens
+          // radius. Sweeping from its centre then clips the arm to zero.
+          // Start inside the cabin, on the open side even when inverted.
+          const anchor = this.lensAnchor.set(0, 0.65, 0).applyQuaternion(q).add(target.position)
+          camera.near = holdLensInOpen(this.game.world, anchor, anchor, camera.position,
+            camera.near, camera.fov, camera.aspect, vehicle?.body, this.lensHold, this.lensPivot).near
           this.loopView.multiply(this.armTilt.setFromEuler(this.euler.set(-0.16, 0, 0)))
         }
         camera.quaternion.slerp(this.loopView, this.loopWeight)
