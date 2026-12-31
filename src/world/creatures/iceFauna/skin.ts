@@ -21,36 +21,35 @@ import { materials } from '../worldFauna/sculpt'
 /** How rough polar marine mammal skin is: satin-matte hide that avoids glossy clay banding (#1738). */
 export const ICE_SKIN_ROUGHNESS = 0.68
 
-type SharedIceDermal = {
-  normal: ReturnType<typeof buildDermalDetail>['normal']
-  roughness: ReturnType<typeof skipInNormalsPrePass>
-  shade: ReturnType<typeof float>
+function makeIceDermal(mobile: boolean) {
+  const dermal = buildDermalDetail({
+    mobile,
+    hideBump: 0.13,
+    grainBump: 0.05,
+    hideFreq: .92,
+    grainFreq: .98,
+  })
+  const baseRough = float(ICE_SKIN_ROUGHNESS).add(dermal.leather.mul(.055)).add(dermal.mottle.mul(.035)).clamp(.60, .80)
+  const wetRough = float(.48).add(dermal.leather.mul(.045)).clamp(.44, .58)
+  const roughness = skipInNormalsPrePass(
+    mix(baseRough, wetRough, belugaFilm()),
+    float(ICE_SKIN_ROUGHNESS),
+  )
+  const ao = dermal.leather.negate().max(0).mul(.04)
+  const mottle = dermal.mottle.mul(.04).add(dermal.leather.mul(.026)).add(dermal.grain.mul(.014))
+  const shade = float(1).sub(ao).add(mottle)
+  return { normal: dermal.normal, roughness, shade }
 }
+
+type SharedIceDermal = ReturnType<typeof makeIceDermal>
 const sharedIceDermalByMobile = new Map<boolean, SharedIceDermal>()
 
 function sharedIceDermal(mobile: boolean): SharedIceDermal {
-  let cached = sharedIceDermalByMobile.get(mobile)
-  if (!cached) {
-    const dermal = buildDermalDetail({
-      mobile,
-      hideBump: 0.13,
-      grainBump: 0.05,
-      hideFreq: .92,
-      grainFreq: .98,
-    })
-    const baseRough = float(ICE_SKIN_ROUGHNESS).add(dermal.leather.mul(.055)).add(dermal.mottle.mul(.035)).clamp(.60, .80)
-    const wetRough = float(.48).add(dermal.leather.mul(.045)).clamp(.44, .58)
-    const roughness = skipInNormalsPrePass(
-      mix(baseRough, wetRough, belugaFilm()),
-      float(ICE_SKIN_ROUGHNESS),
-    )
-    const ao = dermal.leather.negate().max(0).mul(.04)
-    const mottle = dermal.mottle.mul(.04).add(dermal.leather.mul(.026)).add(dermal.grain.mul(.014))
-    const shade = float(1).sub(ao).add(mottle)
-    cached = { normal: dermal.normal, roughness, shade }
-    sharedIceDermalByMobile.set(mobile, cached)
-  }
-  return cached
+  const existing = sharedIceDermalByMobile.get(mobile)
+  if (existing) return existing
+  const created = makeIceDermal(mobile)
+  sharedIceDermalByMobile.set(mobile, created)
+  return created
 }
 
 /** The pair the smooth ice animals' batch uses. `dispose` frees everything, the unused hair texture included. */

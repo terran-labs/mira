@@ -29,34 +29,33 @@ export function tintSeaSkin(material: MeshStandardNodeMaterial, tint: Node<'vec3
 /** How rough wet marine mammal skin is: satin-matte weathered hide, never glossy plastic clay (#1738). */
 export const SEA_SKIN_ROUGHNESS = 0.68
 
-type SharedSeaDermal = {
-  normal: ReturnType<typeof buildDermalDetail>['normal']
-  roughness: ReturnType<typeof skipInNormalsPrePass>
-  color: Node<'vec3'>
+function makeSeaDermal(mobile: boolean) {
+  const dermal = buildDermalDetail({
+    mobile,
+    hideBump: 0.12,
+    grainBump: 0.048,
+    hideFreq: 1.05,
+    grainFreq: 1.05,
+  })
+  const ao = dermal.leather.negate().max(0).mul(.04)
+  const mottle = dermal.mottle.mul(.042).add(dermal.leather.mul(.028)).add(dermal.grain.mul(.014))
+  const color = materialColor.rgb.mul(float(1).sub(ao).add(mottle))
+  const roughness = skipInNormalsPrePass(
+    float(SEA_SKIN_ROUGHNESS).add(dermal.leather.mul(.05)).add(dermal.mottle.mul(.035)).clamp(.60, .80),
+    float(SEA_SKIN_ROUGHNESS),
+  )
+  return { normal: dermal.normal, roughness, color }
 }
+
+type SharedSeaDermal = ReturnType<typeof makeSeaDermal>
 const sharedSeaDermalByMobile = new Map<boolean, SharedSeaDermal>()
 
 function sharedSeaDermal(mobile: boolean): SharedSeaDermal {
-  let cached = sharedSeaDermalByMobile.get(mobile)
-  if (!cached) {
-    const dermal = buildDermalDetail({
-      mobile,
-      hideBump: 0.12,
-      grainBump: 0.048,
-      hideFreq: 1.05,
-      grainFreq: 1.05,
-    })
-    const ao = dermal.leather.negate().max(0).mul(.04)
-    const mottle = dermal.mottle.mul(.042).add(dermal.leather.mul(.028)).add(dermal.grain.mul(.014))
-    const color = materialColor.rgb.mul(float(1).sub(ao).add(mottle)) as unknown as Node<'vec3'>
-    const roughness = skipInNormalsPrePass(
-      float(SEA_SKIN_ROUGHNESS).add(dermal.leather.mul(.05)).add(dermal.mottle.mul(.035)).clamp(.60, .80),
-      float(SEA_SKIN_ROUGHNESS),
-    )
-    cached = { normal: dermal.normal, roughness, color }
-    sharedSeaDermalByMobile.set(mobile, cached)
-  }
-  return cached
+  const existing = sharedSeaDermalByMobile.get(mobile)
+  if (existing) return existing
+  const created = makeSeaDermal(mobile)
+  sharedSeaDermalByMobile.set(mobile, created)
+  return created
 }
 
 /** The pair a sea family hands to its fauna batches. `dispose` frees everything, the unused hair texture included. */
