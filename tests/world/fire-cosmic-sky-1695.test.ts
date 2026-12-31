@@ -31,6 +31,7 @@ import { FIRE_COSMIC_SHAFT_LOOK, SHAFT_LOOKS, shaftLook } from '../../src/world/
 import {
   applyFireCosmicVault,
   FIRE_COSMIC_VAULT,
+  fireClearFillBoost,
   fireCosmicState,
   fireStormCharge,
   fireVaultHorizonShare,
@@ -139,6 +140,15 @@ describe('Fire cosmic violet volcanic sky & ambiance (#1695)', () => {
     expect(FIRE_COSMIC_VAULT.midTint).toEqual([0, 0, 0])
     expect(fireVaultHorizonShare(0)).toBeGreaterThan(fireVaultHorizonShare(0.5))
     expect(fireVaultHorizonShare(0.5)).toBeGreaterThan(fireVaultHorizonShare(1))
+    // Clear-weather Fire hemisphere fill boost raises midday/afternoon shade while leaving dusk, night, and non-Fire untouched.
+    expect(fireClearFillBoost(0, 0.806)).toBeGreaterThan(3.5)
+    expect(fireClearFillBoost(0, 0.331)).toBeGreaterThan(1.4)
+    expect(fireClearFillBoost(0, 0.331)).toBeLessThan(1.7)
+    expect(fireClearFillBoost(0, 0.14)).toBe(1)
+    expect(fireClearFillBoost(0, -0.2)).toBe(1)
+    for (const look of [1, 2, 3, 4, 5, 6, 7, 8, 9]) {
+      expect(fireClearFillBoost(look, 0.85), `look ${look} clear fill boost`).toBe(1)
+    }
     const sampleDirYs = [0.02, 0.12, 0.24, 0.36, 0.55, 0.80]
     let prevR = Infinity, prevG = Infinity, prevB = Infinity
     for (const dy of sampleDirYs) {

@@ -132,6 +132,16 @@ export const FIRE_COSMIC_VAULT = {
 } as const
 
 /**
+ * Clear-weather Fire hemisphere sky fill boost keeping shaded ground near ~50% of pre-#1695
+ * shade luminance at midday and afternoon (#1080 readable shade) while leaving dusk, night,
+ * sky dome, exposure, direct sun, and every non-Fire world untouched (#1695).
+ */
+export function fireClearFillBoost(look: number, sunY: number): number {
+  if (Math.round(look) !== 0) return 1
+  return 1 + 2.75 * smooth(0.16, 0.76, Number.isFinite(sunY) ? sunY : 0)
+}
+
+/**
  * Exact luminance share that FIRE_COSMIC_VAULT keeps at the horizon for a given storm intensity (0..1),
  * used to dim Fire's aerialPerspective in-scattering by the same factor the vault takes from the sky (#1695).
  */
