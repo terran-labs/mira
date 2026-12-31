@@ -152,12 +152,11 @@ const turn = (a: number, b: number): number => Math.abs(Math.atan2(Math.sin(a - 
  * `base` is every solid part of the base an arrival stands beside, if it does.
  * Not cached: `arrivalView` is the cached entry.
  */
-export function readArrivalView(sampler: HeightSampler, x: number, z: number, designed: number, base?: readonly Standing[]): ArrivalView {
+export function readArrivalView(sampler: HeightSampler, x: number, z: number, designed: number, base?: readonly Standing[], sea = worldLavaAltitude.value, terrainHalfAngle?: number): ArrivalView {
   const data = sampler.data, size = data.size
   const eyeUp = arrivalEyeHeight.value, wallReach = arrivalWallReach.value, wallAngle = arrivalWallAngle.value
   const waterNear = arrivalWaterNear.value, farReach = Math.max(arrivalFarReach.value, wallReach)
   const cone = Math.round(arrivalViewCone.value * DEG / (TAU / ARRIVAL_RING)), baseRoom = arrivalBaseRoom.value
-  const sea = worldLavaAltitude.value
   const curve = curveParam.value
   // 1 / (2 R) for the radius the world is drawn at (world/curve.ts planetRadius): ground d metres off is drawn d * d * bend lower.
   const bend = curve > 0 && size > 0 ? curve * Math.sqrt(Math.PI) / size : 0
@@ -192,6 +191,10 @@ export function readArrivalView(sampler: HeightSampler, x: number, z: number, de
     ring.push({ heading, wall, closed: false, waterNear: wet, drives, clearance: Infinity, coneOpen: false, openRun: 0, score: 0 })
   }
 
+  // A canyon can frame the lane with high ground. Keep the full cone clear
+  // of buildings even when the caller checks a narrower strip of terrain.
+  const built = terrainHalfAngle === undefined ? null : new Uint8Array(ARRIVAL_RING)
+  const landCone = terrainHalfAngle === undefined ? cone : Math.floor(terrainHalfAngle * DEG / (TAU / ARRIVAL_RING))
   // Structures: a disc raises the skyline of every bearing it stands across.
   const step = TAU / ARRIVAL_RING
   for (const disc of discs) {
@@ -201,7 +204,12 @@ export function readArrivalView(sampler: HeightSampler, x: number, z: number, de
     const edge = Math.max(1, distance - disc.radius)
     const angle = Math.atan2(disc.topY - distance * distance * bend - eye, edge) / DEG
     const towards = Math.atan2(-ox, -oz), half = Math.asin(Math.min(1, disc.radius / distance)) + step / 2
-    for (const b of ring) if (turn(b.heading, towards) <= half && angle > b.wall) b.wall = angle
+    for (let i = 0; i < ring.length; i++) {
+      const b = ring[i]
+      if (turn(b.heading, towards) > half) continue
+      if (angle > b.wall) b.wall = angle
+      if (built && angle > wallAngle) built[i] = 1
+    }
   }
 
   for (const b of ring) b.closed = b.wall > wallAngle
@@ -211,7 +219,9 @@ export function readArrivalView(sampler: HeightSampler, x: number, z: number, de
   for (const p of base ?? []) {
     const ox = wrapDelta(x, p.x, size), oz = wrapDelta(z, p.z, size)
     if (Math.hypot(ox, oz) > wallReach) continue
-    ring[((Math.round(Math.atan2(-ox, -oz) / step) % ARRIVAL_RING) + ARRIVAL_RING) % ARRIVAL_RING].closed = true
+    const sector = ((Math.round(Math.atan2(-ox, -oz) / step) % ARRIVAL_RING) + ARRIVAL_RING) % ARRIVAL_RING
+    ring[sector].closed = true
+    if (built) built[sector] = 1
     for (let i = 0; i < ARRIVAL_RING; i++) {
       const dx = dxs[i], dz = dzs[i]
       if (ox * dx + oz * dz > 0) ring[i].clearance = Math.min(ring[i].clearance, Math.abs(ox * dz - oz * dx))
@@ -219,7 +229,10 @@ export function readArrivalView(sampler: HeightSampler, x: number, z: number, de
   }
   for (let i = 0; i < ARRIVAL_RING; i++) {
     let open = true
-    for (let k = -cone; k <= cone && open; k++) open = !ring[(i + k + ARRIVAL_RING) % ARRIVAL_RING].closed
+    for (let k = -cone; k <= cone && open; k++) {
+      const sector = (i + k + ARRIVAL_RING) % ARRIVAL_RING
+      open = built && Math.abs(k) > landCone ? !built[sector] : !ring[sector].closed
+    }
     ring[i].coneOpen = open
   }
   // The width of each run of open bearings, written to every bearing in it.

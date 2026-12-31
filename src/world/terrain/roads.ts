@@ -57,6 +57,8 @@ export interface RoadFord {
 }
 
 export interface Road {
+  /** Round the drawn wheel tracks only. Grading and travel use points unchanged. */
+  roundedRuts?: boolean
   surface?: 'granite' | 'causeway'
   kind: RoadKind
   closed: boolean

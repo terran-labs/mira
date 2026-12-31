@@ -63,6 +63,19 @@ function makeSnowQuery(over: Partial<TerrainSnowQuery>): TerrainSnowQuery {
 }
 
 describe('snow surface parity with terrain shader (#727)', () => {
+  it('keeps high Rift floors bare and only a thin frost on the lips above them', () => {
+    const q = makeSnowQuery({ look: 9, y: 180, snowHeight: 98 })
+    for (const useF16 of [false, true]) {
+      // Sample along the lip so a bare fleck cannot stand for the whole ledge.
+      const cover = (cavity: number, nz: number) => Math.max(...Array.from({ length: 32 }, (_, x) =>
+        evalTerrainSnowCover({ ...q, x, useF16, cavity, nz, ny: Math.sqrt(1 - nz * nz) })))
+      expect(cover(0, 0)).toBe(0)
+      expect(cover(0.4, -0.3)).toBe(0)
+      expect(cover(-0.7, -0.3)).toBeGreaterThan(cover(-0.7, 0.3))
+      expect(cover(-0.7, -0.3)).toBeLessThan(SNOW_SURFACE_THRESHOLD)
+    }
+  })
+
   it('classifies Alpine seed 7 at (420, 297) and Sierra rev 1 snowy plateau (800, -760) as snow, not scree dust', () => {
     const n = new THREE.Vector3()
 
@@ -134,7 +147,7 @@ describe('snow surface parity with terrain shader (#727)', () => {
       const zt = cfg.settings.look === 2 && rev >= 1 ? zoneTop(data) : 0
       const ascent = cfg.settings.look === 2 && (cfg.settings.alpineAscent ?? 0) === 1
       const relief = cfg.settings.alpineRelief ?? 0
-      const cav = ascent && (relief === 4 || relief === 3) ? cachedCavity(data) : null
+      const cav = cfg.settings.look === 9 || (ascent && (relief === 4 || relief === 3)) ? cachedCavity(data) : null
 
       let sampled = 0
       let snowCount = 0

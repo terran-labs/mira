@@ -120,7 +120,6 @@ describe('the lobby a plain ?meet= link opens', () => {
         biomeBanner: { open: true, close: vi.fn(), showEntryNotice: vi.fn() },
         publicDirectoryVisible: () => true,
         galaxy: { live: true, setSurfaceWorld: vi.fn() },
-        lobbySolarHour: () => 14,
         roomInput: { value: '' },
         stopAttract: vi.fn(), requestEntryCursor: vi.fn(), syncWorldBiome: vi.fn(), unlockAudio: vi.fn(),
         begin: vi.fn(), onPlay: vi.fn(), say: vi.fn(), closeMenu: vi.fn(),
@@ -150,7 +149,7 @@ describe('the lobby a plain ?meet= link opens', () => {
     const calm = makeShell()
     expect(await enterPublicInstance.call(calm.shell, row, true)).toBe(true)
     expect(calm.descent).not.toHaveBeenCalled()
-    expect(calm.play).toHaveBeenCalledWith(false, false, 14, 'ice')
+    expect(calm.play).toHaveBeenCalledWith(false, false, 'ice')
   })
 
   // The bug: the card's button put back the old Alpine by the sea, and only an answer from the room brought the mountains.
@@ -169,7 +168,7 @@ describe('the lobby a plain ?meet= link opens', () => {
           previews: new PublicPreviews(() => preview),
           dropping: false, savedEntering: false, started: false, menuVisible: true, leftWorld: false,
           selectedBiome: { recipe: 'alpine' }, biomeBanner: { open: true, close: vi.fn(), showEntryNotice: vi.fn() },
-          publicDirectoryVisible: () => true, galaxy: { live: true, setSurfaceWorld: vi.fn() }, lobbySolarHour: () => 14, roomInput: { value: '' },
+          publicDirectoryVisible: () => true, galaxy: { live: true, setSurfaceWorld: vi.fn() }, roomInput: { value: '' },
           stopAttract: vi.fn(), requestEntryCursor: vi.fn(), syncWorldBiome: vi.fn(), unlockAudio: vi.fn(), begin: vi.fn(), onPlay: vi.fn(), say: vi.fn(),
           descent, play: vi.fn(),
         }

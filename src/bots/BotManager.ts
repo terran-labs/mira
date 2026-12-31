@@ -1,4 +1,5 @@
 import { MAX_WORLD_VEHICLES, params, worldSeed } from '../../shared/params'
+import { LOOK_MARS } from '../world/terrain/marsRegolith'
 import { uniqueBotName } from '../ui/data/names'
 import { attachVehicleEffects } from '../vehicles/effects'
 import { Vector3, type Mesh, type Object3D } from 'three/webgpu'
@@ -220,7 +221,12 @@ export class BotManager implements System {
   }
   /** The vehicle bot `index` is built as: a moderator's override, else the fleet's. */
   private kindFor(index: number): BotVehicleKind {
-    return this.kindOverrides.get(index) ?? (Math.round(fleet.value) === 1 ? MIXED_FLEET[index % MIXED_FLEET.length] : 'buggy')
+    const override = this.kindOverrides.get(index)
+    if (override) return override
+    if (Math.round(fleet.value) !== 1) return 'buggy'
+    const slot = index % MIXED_FLEET.length
+    if (params.get('terrain.look')?.value === LOOK_MARS && slot < 3) return 'cyber'
+    return MIXED_FLEET[slot]
   }
   /** Bring the fleet to `requested` at once, without pacing or arrival clouds. */
   private fillNow(): void {
