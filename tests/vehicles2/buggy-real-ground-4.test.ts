@@ -14,14 +14,12 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { buggyAirRoll, params } from '../../shared/params'
 import { BUGGY_PRESETS, buggyFin, buggyRoughGroundAssist, buggyStability, buggySteerFollow } from '../../src/vehicles/buggyParams'
-import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, RAPIER, createWorld, groups, initPhysics } from '../../src/core/physics'
+import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, initPhysics } from '../../src/core/physics'
 import { emptyInput } from '../../src/core/Input'
 import type { Game } from '../../src/core/Game'
 import type { Terrain } from '../../src/world/Terrain'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
-import { island } from '../bots/island'
 import { onGround } from '../vehicles/groundScenarios'
-import { slip } from '../vehicles/miraScenarios'
 
 beforeAll(initPhysics)
 afterEach(() => {
@@ -35,70 +33,11 @@ function applyAssisted(opts: { roughGroundAssist: number; airRoll: number }) {
   params.set(buggyAirRoll.def.id, opts.airRoll)
 }
 
-function findFlattestStrip(world: RAPIER.World, seed: number) {
-  const terrain = island(world, seed)
-  const half = terrain.size / 2 - 600
-  let best = { x: 0, z: 0, heading: 0, roughness: Infinity }
-  for (let x = -half; x <= half; x += 80) for (let z = -half; z <= half; z += 80) for (let k = 0; k < 8; k++) {
-    const heading = (k * Math.PI) / 4, dx = -Math.sin(heading), dz = -Math.cos(heading)
-    const hs: number[] = []
-    let dry = true
-    for (let s = 0; s <= 600 && dry; s += 10) {
-      const px = x + dx * s, pz = z + dz * s, h = terrain.heightAt(px, pz)
-      if (h < (terrain.liquidHeightAt?.(px, pz) ?? -Infinity) + 2) dry = false
-      hs.push(h)
-    }
-    if (!dry) continue
-    const mean = hs.reduce((a, b) => a + b, 0) / hs.length
-    const roughness = Math.max(...hs.map(h => Math.abs(h - mean)))
-    if (roughness < best.roughness) best = { x, z, heading, roughness }
-  }
-  return { terrain, ...best }
-}
-
-function runIslandTurn(seed: number, v: number, lock: number, windowSec = 2.5) {
-  const world = createWorld(9.81)
-  const st = findFlattestStrip(world, seed)
-  const game = { world, scene: new THREE.Scene(), tick: 0, input: { state: emptyInput() } } as unknown as Game
-  const start = new THREE.Vector3(st.x, st.terrain.heightAt(st.x, st.z) + 1.5, st.z)
-  const b = new MiraBuggy(game, st.terrain as unknown as Terrain, start, st.heading)
-  b.isLocal = false
-  const step = (each?: () => void) => { b.fixedUpdate(FIXED_DT); world.step(); b.postPhysics(FIXED_DT); each?.() }
-  try {
-    for (let i = 0; i < 1 / FIXED_DT; i++) step()
-    const dir = new THREE.Vector3(-Math.sin(st.heading), 0, -Math.cos(st.heading))
-    b.input.y = 1
-    b.motorSpeed = v
-    for (let i = 0; i < 1 / FIXED_DT; i++) step(() => {
-      const l = b.body.linvel()
-      b.body.setLinvel({ x: dir.x * v, y: l.y, z: dir.z * v }, true)
-    })
-
-    let t = 0, worstSlip = 0, minUp = 1
-    const steps = Math.round(windowSec / FIXED_DT)
-    for (let i = 0; i < steps; i++) {
-      step(() => {
-        t += FIXED_DT
-        b.input.x = t <= 1 ? lock : 0
-        const r = b.body.rotation()
-        minUp = Math.min(minUp, 1 - 2 * (r.x * r.x + r.z * r.z))
-        const l = b.body.linvel()
-        if (Math.hypot(l.x, l.z) > 2) worstSlip = Math.max(worstSlip, Math.abs(slip(b)))
-      })
-    }
-    const p = b.body.translation()
-    const q = b.body.rotation()
-    return {
-      worstSlip,
-      minUp,
-      endSlip: Math.abs(slip(b)),
-      endPos: [p.x, p.y, p.z] as const,
-      endRot: [q.x, q.y, q.z, q.w] as const,
-    }
-  } finally {
-    b.dispose()
-    world.free()
-  }
+async function runIslandTurn(seed: number, seconds: number, runUp?: { strip: number; offset: number }) {
+  const result = await onGround(seed, 30, false, 0.5, { seconds, runUp })
+  expect(result.approach, `four wheels down before turning on ${seed}`).toBeGreaterThanOrEqual(0.5)
+  expect(result.steeringContact, `first steering input on ${seed}`).toBe(4)
+  return result
 }
 
 function bodyRollRate(b: MiraBuggy): number {
@@ -110,13 +49,13 @@ function bodyRollRate(b: MiraBuggy): number {
 }
 
 describe('Buggy real-ground stability (#4)', () => {
-  it('enables rough-ground assist by default (1) and stays deterministic when turned off (0)', () => {
+  it('enables rough-ground assist by default (1) and stays deterministic when turned off (0)', async () => {
     expect(buggyRoughGroundAssist.def.default).toBe(1)
 
     applyAssisted({ roughGroundAssist: 0, airRoll: 0 })
-    const a = runIslandTurn(3, 30, 0.5, 2.0)
+    const a = await runIslandTurn(3, 2)
     applyAssisted({ roughGroundAssist: 0, airRoll: 0 })
-    const b = runIslandTurn(3, 30, 0.5, 2.0)
+    const b = await runIslandTurn(3, 2)
     expect(a.endPos).toEqual(b.endPos)
     expect(a.endRot).toEqual(b.endRot)
   })
@@ -124,19 +63,19 @@ describe('Buggy real-ground stability (#4)', () => {
   it('30 m/s half-lock-for-1s on real uneven terrain stays upright with substantially lower slip under unified defaults', async () => {
     // Compare canonical #4 scenarios on real generated islands (Islands 1, 7, 3 with unified waterwaysV2 terrain).
     applyAssisted({ roughGroundAssist: 0, airRoll: buggyAirRoll.def.default })
-    const beforeI1Win = runIslandTurn(1, 30, 0.5, 2.5)
-    const beforeI7 = await onGround(7, 30, false, 0.5)
-    const beforeI3 = await onGround(3, 30, false, 0.5)
+    const beforeI1Win = await runIslandTurn(1, 2.5)
+    const beforeI7 = await runIslandTurn(7, 6)
+    const beforeI3 = await runIslandTurn(3, 6)
 
     applyAssisted({ roughGroundAssist: 1, airRoll: buggyAirRoll.def.default })
-    const betaI1Win = runIslandTurn(1, 30, 0.5, 2.5)
-    const betaI7 = await onGround(7, 30, false, 0.5)
-    const betaI3 = await onGround(3, 30, false, 0.5)
+    const betaI1Win = await runIslandTurn(1, 2.5, beforeI1Win.runUp)
+    const betaI7 = await runIslandTurn(7, 6, beforeI7.runUp)
+    const betaI3 = await runIslandTurn(3, 6, beforeI3.runUp)
 
     // Island 1 (0..2.5 s turn+recovery window): stays upright over the 30 m/s crest jump, prevents
     // spin-out (and strictly beats unassisted whenever unassisted spins past 45 deg), and settles
     // cleanly under swept-cylinder contact (#691).
-    expect(betaI1Win.minUp).toBeGreaterThan(0.4)
+    expect(betaI1Win.upright).toBeGreaterThan(0.4)
     if (beforeI1Win.worstSlip > 45) expect(betaI1Win.worstSlip).toBeLessThan(beforeI1Win.worstSlip)
     expect(betaI1Win.worstSlip).toBeLessThan(85)
     expect(betaI1Win.endSlip).toBeLessThan(15)
@@ -145,7 +84,6 @@ describe('Buggy real-ground stability (#4)', () => {
     // not pinned: it is one chaotic crest flight, and it swung from 31 to 96 deg when held throttle
     // stopped pitching the car in the air (#712) while Island 3's fell from 93 to 40 deg. Slip
     // is tuning; report it with the handling report, not here.
-    void beforeI7
     expect(betaI7.upright).toBeGreaterThan(0.7)
     expect(Number.isFinite(betaI7.settled)).toBe(true)
 

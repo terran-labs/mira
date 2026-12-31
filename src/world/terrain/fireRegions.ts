@@ -63,11 +63,11 @@ function deepestSplit(data: TerrainData) {
 function terraceClearance(data: TerrainData) {
   const d = data.roadDist.slice(), n = data.resolution, step = data.cell
   const diagonal = step * Math.SQRT2
-  for (let i = n + 1; i < d.length - n - 1; i++) {
+  for (let z = 1; z < n - 1; z++) for (let i = z * n + 1; i < (z + 1) * n - 1; i++) {
     d[i] = Math.min(d[i], Math.min(d[i - 1], d[i - n]) + step,
       Math.min(d[i - n - 1], d[i - n + 1]) + diagonal)
   }
-  for (let i = d.length - n - 2; i > n; i--) {
+  for (let z = n - 2; z > 0; z--) for (let i = (z + 1) * n - 2; i > z * n; i--) {
     d[i] = Math.min(d[i], Math.min(d[i + 1], d[i + n]) + step,
       Math.min(d[i + n + 1], d[i + n - 1]) + diagonal)
   }

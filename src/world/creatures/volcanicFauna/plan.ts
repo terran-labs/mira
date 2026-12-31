@@ -55,7 +55,7 @@ function* warmBank(data: TerrainData, land: CreatureGround, sea: number,
     if (Math.max(Math.abs(p.x), Math.abs(p.z)) > half - room - cell) return false
     // Asked although a road or a plant may decide: whoever notes what this plan read hears of the places it passed over (#542).
     land(p.x, p.z)
-    const road = data.roadDist[Math.round((p.z + half) / cell) * resolution + Math.round((p.x + half) / cell)]
+    const road = data.roadDist[Math.floor((p.z + half) / cell + .5) * resolution + Math.floor((p.x + half) / cell + .5)]
     if (road < offRoad + cell * diagonal) return false
     for (const pad of data.layout.spawns) if (distance2(p, pad) < square(26 + room)) return false
     if (arrival && !arrival.open(p.x, p.z, room)) return false
