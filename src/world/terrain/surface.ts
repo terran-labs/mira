@@ -8,7 +8,7 @@
  * their midpoints: it names the surface a wheel is on, it does not reproduce every patch.
  */
 import { wrapCoord } from '../../../shared/wrap'
-import { bakedCavityAt } from './cavity'
+import { cachedCavity, sampleCavity } from './cavity'
 import { ZONE_BANDS } from './elevationZones'
 import type { TerrainData } from './generate'
 import { smoothstep } from './noise'
@@ -172,7 +172,7 @@ export function volcanicSoilShareAt(sampler: HeightSampler, x: number, z: number
 }
 
 /** Minimum drawn Fire loam share (matching material.ts applyBank `soil`) required for roots under both f32 and f16 noise (#1396, #1700). */
-export const FIRE_DRAWN_SOIL = 0.82
+export const FIRE_DRAWN_SOIL = 0.72
 
 /**
  * Exact Fire drawn soil share at (x, z) for one shader noise path (`useF16`), mirroring
@@ -189,7 +189,8 @@ export function fireSoilAt(
 ): number {
   const weathered = volcanicSoilShareAt(sampler, x, z, y)
   if (weathered < ROOT_SOIL) return 0
-  const cavity = bakedCavityAt(sampler.data, x, z)
+  const { data } = sampler
+  const cavity = sampleCavity(cachedCavity(data), data.size, data.cell, x, z)
   if (cavity < -0.05) return 0
   const px = x + shiftX, pz = z + shiftZ
   const { mid, fine } = ROCK_NOISE
@@ -212,7 +213,8 @@ export function fireDrawnSoilAt(
 ): number {
   const weathered = volcanicSoilShareAt(sampler, x, z, y)
   if (weathered < ROOT_SOIL) return 0
-  const cavity = bakedCavityAt(sampler.data, x, z)
+  const { data } = sampler
+  const cavity = sampleCavity(cachedCavity(data), data.size, data.cell, x, z)
   if (cavity < -0.05) return 0
   const px = x + shiftX, pz = z + shiftZ
   const { mid, fine } = ROCK_NOISE
