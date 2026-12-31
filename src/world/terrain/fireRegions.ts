@@ -63,11 +63,11 @@ function deepestSplit(data: TerrainData) {
 function terraceClearance(data: TerrainData) {
   const d = data.roadDist.slice(), n = data.resolution, step = data.cell
   const diagonal = step * Math.SQRT2
-  for (let i = n + 1; i < d.length - n - 1; i++) {
+  for (let z = 1; z < n - 1; z++) for (let i = z * n + 1; i < (z + 1) * n - 1; i++) {
     d[i] = Math.min(d[i], Math.min(d[i - 1], d[i - n]) + step,
       Math.min(d[i - n - 1], d[i - n + 1]) + diagonal)
   }
-  for (let i = d.length - n - 2; i > n; i--) {
+  for (let z = n - 2; z > 0; z--) for (let i = (z + 1) * n - 2; i > z * n; i--) {
     d[i] = Math.min(d[i], Math.min(d[i + 1], d[i + n]) + step,
       Math.min(d[i + n + 1], d[i + n - 1]) + diagonal)
   }
@@ -131,10 +131,20 @@ export function raiseFireTerraces(data: TerrainData, plans: { pts: Point[]; trib
   }
   const sx = (seat % side) * stride, sz = Math.floor(seat / side) * stride
   const clearance = terraceClearance(data)
+  // A folded lip crossing the shoulder obliquely can throw one wheel
+  // before the other leaves the lane. Ease the dry bank over one axle
+  // span on each side of the sample. Keep the flat road and coast fixed.
+  const bank = heights.slice()
   const weights = { ridge: 1, canyon: 0, plains: 0 }
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const k = j * n + i
     if (heights[k] <= 0 || roadDist[k] < 10) continue
+    if (clearance[k] < 32 && i > 0 && j > 0 && i < n - 1 && j < n - 1) {
+      const weight = smoothstep(10, 17, clearance[k]) * smoothstep(32, 22, clearance[k])
+      const low = Math.min(bank[k - 1], bank[k + 1], bank[k - n], bank[k + n], bank[k])
+      const mean = .25 * (bank[k - 1] + bank[k + 1] + bank[k - n] + bank[k + n])
+      heights[k] += (mean - heights[k]) * weight * smoothstep(3, 8, low)
+    }
     const { canyon, plains } = fireRegionAt(data, i * cell - size / 2, j * cell - size / 2, weights)
     const flatten = plains * Math.min(deltas[k * 2 + 1], Math.max(0, heights[k] - 4))
     if (seat >= 0 && Math.abs(i - sx) * cell < 136 && Math.abs(j - sz) * cell < 136) {
