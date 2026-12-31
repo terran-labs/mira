@@ -1543,13 +1543,13 @@ export class NetClient implements System {
    * anchor or a shot belongs to the old world. The player's own cord and carry are reported
    * off on the existing wires, and so are the bots' when we host them.
    *
-   * Returning to the pad releases the player's gear. A vehicle swap keeps their attached
-   * grapple because its owner and world anchor survive the switch.
+   * A vehicle swap releases the player's gear and cancels held grapple input.
+   * Other players' cords still belong to the same world.
    */
   resetGear(scope: 'all' | 'own' | 'swap' = 'all', options: { keepPortals?: boolean } = {}): void {
     if (scope !== 'all') {
-      // An attached cord resolves its hitch from the current player each step.
-      if (scope !== 'swap' || !this.bungee.attached) this.bungee.letGo('released')
+      if (scope === 'swap') this.bungee.cancel()
+      else this.bungee.letGo('released')
       this.yoink.drop()
       this.bigRed.reset()
       this.reportCharges()
@@ -1605,7 +1605,7 @@ export class NetClient implements System {
    * The player switched vehicle in play: `vehicle` replaces the one networking was started
    * with. Call it after the new vehicle is in the game and the old one is about to be (or has
    * been) removed, in the same frame. It:
-   *  - keeps an attached cord and releases carried gear;
+   *  - releases the player’s cord and carried gear;
    *  - points everything that reads the local vehicle at the new one (states sent, rams,
    *    tools, the "it" marker), and rebuilds the pad guard and lava rescue around it;
    *  - forgets the old vehicle's contact and velocity history, so the swap is not felt as a

@@ -457,7 +457,9 @@ async function main() {
           await evaluate((g) => window.miraNet.gear.select(g), id)
           await page.waitForTimeout(300)
           await page.keyboard.down('KeyL'); await page.waitForTimeout(1200); await page.keyboard.up('KeyL')
-          await page.keyboard.down('KeyV'); await page.waitForTimeout(400); await page.keyboard.up('KeyV')
+          if (id === 'bungee' && await evaluate(() => window.miraNet.bungee.attached)) {
+            await page.keyboard.down('KeyX'); await page.waitForTimeout(400); await page.keyboard.up('KeyX')
+          }
           await page.waitForTimeout(500)
         }
         await page.keyboard.press('Digit1')
