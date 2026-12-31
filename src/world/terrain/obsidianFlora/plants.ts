@@ -36,22 +36,22 @@ const smooth = (a: number, b: number, x: number) => { const t = Math.min(1, Math
  * Legacy saved Obsidian worlds (`onFire = false`) keep the warm mineral volcanicInk palette.
  */
 export const CRETACEOUS_GLASS_INK = {
-  deepShadow: 0x0e2424,
-  basaltMoss: 0x1a322d,
-  sheathJade: 0x2c5c52,
-  deepForest: 0x123d32,
-  emerald: 0x218c60,
-  brightEmerald: 0x4ed184,
-  deepTeal: 0x104145,
-  jadeTeal: 0x249989,
-  vividTeal: 0x2cb39f,
-  brightJade: 0x74ecc6,
-  paleAqua: 0x90f6ea,
-  deepBud: 0x17485a,
-  midBloom: 0x2899a8,
-  brightBloom: 0x42cdc4,
-  bioCyan: 0x8ef8f0,
-  pollenGold: 0xffe08a,
+  deepShadow: 0x091a1a,
+  basaltMoss: 0x132824,
+  sheathJade: 0x20473f,
+  deepForest: 0x0c2d25,
+  emerald: 0x166d4a,
+  brightEmerald: 0x35ab69,
+  deepTeal: 0x0b2e33,
+  jadeTeal: 0x19786b,
+  vividTeal: 0x1e8b7b,
+  brightJade: 0x4cc49e,
+  paleAqua: 0x76dfd2,
+  deepBud: 0x123847,
+  midBloom: 0x1e7e8c,
+  brightBloom: 0x30b5ad,
+  bioCyan: 0x7ef2ea,
+  pollenGold: 0xffd978,
 } as const
 
 class Shape {
@@ -203,10 +203,10 @@ function globe(s: Shape, tier: Tier, R: number, high: number, random: () => numb
       const face = p.clone().sub(middle).normalize()
       p.addScaledVector(side, e * w + twist * R * 0.35 * t * t).addScaledVector(face, w * 0.36 * (1 - e * e) - w * 0.2)
       const leafTint = onFire
-        ? mixInk(c.deepTeal, c.vividTeal, 0.08 + 0.72 * t + 0.2 * Math.abs(e) * (0.3 + 0.7 * t))
-          .lerp(ink(c.paleAqua), 0.28 * t * t)
-          .multiplyScalar(tone * (0.62 + 0.38 * smooth(0.05, high + 0.7 * R, p.y)))
-          .lerp(s.ground, low * (0.85 - 0.3 * t))
+        ? mixInk(c.deepTeal, c.vividTeal, 0.06 + 0.68 * t + 0.2 * Math.abs(e) * (0.3 + 0.7 * t))
+          .lerp(ink(c.paleAqua), 0.16 * t * t * t)
+          .multiplyScalar(tone * (0.56 + 0.44 * smooth(0.05, high + 0.7 * R, p.y)))
+          .lerp(s.ground, low * (0.88 - 0.3 * t))
         : mixInk(paint.basalt, paint.patina, 0.02 + 0.76 * t + 0.24 * Math.abs(e) * (0.3 + 0.7 * t))
           .multiplyScalar(tone * (0.5 + 0.5 * smooth(0.05, high + 0.7 * R, p.y)))
           .lerp(s.ground, low * (0.95 - 0.3 * t))

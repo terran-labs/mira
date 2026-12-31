@@ -242,7 +242,7 @@ export function atlas(seed: number, mobile: boolean) {
 const BIO_CYAN_LIGHT = vec3(...CRETACEOUS_FIRE_LIGHT.bioCyan).mul(CRETACEOUS_FIRE_LIGHT.canopy)
 const WARM_CONE_LIGHT = vec3(...CRETACEOUS_FIRE_LIGHT.warmCone).mul(CRETACEOUS_FIRE_LIGHT.canopy)
 /** How bright a bioluminescent spore tip is on araucaria branches at night. */
-const SPORE_TIP = 3.6
+const SPORE_TIP = 2.1
 /** How much of its glow a warm cone or bioluminescent blossom gives, by its paint. */
 const hotPaint = (peak: T.Node<'float'>) => peak.mul(0.8).add(0.2)
 /** Blend between warm volcanic cone glow and cool Cretaceous cyan bioluminescence from local paint hue. */
@@ -311,8 +311,8 @@ export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
   // Below zero it is a subtle night-only bioluminescent spore sparkle at araucaria branch tips.
   const rib = smoothstep(0.02, 0.09, uv().x.mul(4).fract().sub(0.5).abs())
   const tipLuma = max(tex.g, tex.b)
-  const tips = tipLuma.mul(tipLuma)
-  const share = smoothstep(8, 32, toEye.length()).mul(0.11).add(0.06)
+  const tips = tipLuma.mul(tipLuma).mul(tipLuma)
+  const share = smoothstep(8, 32, toEye.length()).mul(0.09).add(0.04)
   const points = warmth
     .negate()
     .max(0)
