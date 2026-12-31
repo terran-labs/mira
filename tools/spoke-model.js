@@ -78,8 +78,13 @@ export function createStudy({terrain,game},design,medium) {
   const aqua = [0x46c3d4,0xffb84c,0x86eaff][design]
   const second = [0xf9ae4c,0x70ecff,0xff8875][design]
   const fineness = medium ? 0.56 : 1
-  const slices = r => max(12,Math.ceil(min(92,18+r*2)*fineness)) 
+  const slices = r => max(12,Math.ceil(min(92,18+r*2)*fineness))
   const movers = []
+  const footprint=new T.Box3()
+  function include(p,r=0) {
+    footprint.expandByPoint(plus(p,-r,0,-r))
+    footprint.expandByPoint(plus(p,r,0,r))
+  }
   let gardens = 0
   function beam(a,b,r,s,color,batch=solid,steps=medium?5:8) {
     const axis = b.clone().sub(a).normalize()
@@ -291,6 +296,7 @@ export function createStudy({terrain,game},design,medium) {
   }
   function house(x,z,r,base,count=2,tall=.9,raised=false) {
     const p=v(x,base,z), top=plus(p,0,count*3.5,0)
+    include(p,r+1)
     terraces(p,r,count*3.5,count,raised)
     if(!raised){berm(p,r);wash(p,r+1,9)}
     garden(top,r,min(tall,1.18))
@@ -418,6 +424,7 @@ export function createStudy({terrain,game},design,medium) {
       const curve=new T.QuadraticBezierCurve3(start,ctrl,end)
       arch(u=>curve.getPoint(u),polar(a+PI/2,1,0),2.5,1.58,pearl,medium?4:9)
     }
+    include(foot,6)
     terraces(v(foot.x,low+2,foot.z),6,4,1)
   }
 
@@ -559,6 +566,12 @@ export function createStudy({terrain,game},design,medium) {
       }
       for(let i=0;i<n;i++) {
         const l=section(i), r=section(i+1)
+        include(pt(i,10,0))
+        if(i===0||i===n-1){
+          const j=i===0?0:n, face=section(j)
+          for(let k=1;k<face.length;k++)solid.face(stone,pt(j,-16,4),pt(j,...face[k-1]),pt(j,...face[k]))
+          beam(pt(j,6,-9),pt(j,7,17),5.3,3.9,stone)
+        }
         for(let j=1;j<l.length;j++){
           const [d,y,color,batch=solid]=l[j], [w,b]=l[j-1]
           batch.face(color,pt(i,w,b),pt(i+1,...r[j-1]),pt(i+1,...r[j]),pt(i,d,y))
@@ -572,7 +585,7 @@ export function createStudy({terrain,game},design,medium) {
         if(i%3===1) {
           const a=pt(i,4,1), b=pt(i,4,4)
           beam(a,b,.86,.84,0xffb947,lit,5)
-          if(!medium&&i%6===1)plant(pt(i,6,.5),5.3,1,i)
+          if(!medium&&i%6===1&&map===northFace)plant(pt(i,6,.5),5.3,1,i)
         }
       }
       for(const [t,r] of bulges){
@@ -583,7 +596,7 @@ export function createStudy({terrain,game},design,medium) {
       return pt
     }
     const northFace=(x,u)=>north(x,-u)
-    const lower=wall(northFace,-159,128,114,164,14,[[.16,22],[.51,16],[.89,19]])
+    wall(northFace,-159,128,114,164,14,[[.16,22],[.51,16],[.89,19]])
     const mid=wall(northFace,-155,129,115,172,39,[[.25,21],[.67,17],[.94,16]])
     wall(northFace,-119,112,122,175,65,[[.16,17],[.47,23],[.85,17]])
     const south=(x,u)=>v(x,0,u)
@@ -592,11 +605,9 @@ export function createStudy({terrain,game},design,medium) {
     const across=(z,u)=>v(u,0,z)
     wall(across,-128,55,178,257,21,[[.27,23],[.81,19]])
     // Walkways span the open canyon, offset from the tangents of the road.
-    for(const [x,z,u,b,y] of [[122,-114,142,100,59],[126,-118,240,-81,30],[19,-119,162,89,78]]){
+    for(const [x,z,u,b,y] of [[121,-120,151,111,59],[126,-118,242,-81,30],[26,-125,165,105,78]]){
       const a=v(x,y,z),c=v(u,y,b)
       link(a,c,3)
-      const top=a.clone().lerp(c,.5)
-      top.y+=23
       for(let j=0;j<20;j++) {
         const pt=t=>a.clone().lerp(c,t).addScaledVector(yAxis,22*sin(t*PI)+2)
         beam(pt(j/20),pt((j+1)/20),.54,.54,pearl,solid,4)
@@ -611,14 +622,14 @@ export function createStudy({terrain,game},design,medium) {
     // rock face in the study so the mouths can recede into its thickness.
     const bays=7, seg=medium?8:16, n=seg*bays
     const shelf=(i,d,h)=>{
-      const a=1.08+3.36*i/n
+      const a=1.84+2.74*i/n
       return polar(a,63+d+1.3*sin(a*5.1)+1.14*cos(a*8),h)
     }
     function lip(i){
       const t=i/n, a=t*turn, wave=2*((i%seg)/seg)-1
       const apex=6+10*Math.sqrt(max(0,1-wave*wave))
       const bluff=sin(3*a)+1.8*sin(9*a)+1.2*sin(21*a)
-      const crown=58+12*sin(a*.5)+bluff*1.7
+      const crown=60+18*sin(a*.5)+bluff
       const section=[[-10,-6],[-6,3,stone],[-3,6,0x9d4226]]
       for(const y of [8,31])section.push(
         [-8,y-1,stone],[-8,y,pearl],[-7,y+.65,aqua,lit],[-6,y+.8,gold],
@@ -626,7 +637,8 @@ export function createStudy({terrain,game},design,medium) {
         [7,y+apex-1,0xff7c23,lit],[-3,y+apex,0x87351a,lit],
         [-5,y+apex+.5,0xffcd78,lit],[-5,y+apex+1.25,pearl],
         [-3+.32*bluff,y+19,0x73321e],[0,y+20,0xad4e28])
-      section.push([bluff,crown-4,0x91391e],[5+bluff,crown,0xb34f2a],[13,crown-2,0x8c351c],[18,crown-11,stone],[18,-5,0x732b19])
+      section.push([bluff,crown-4,0x91391e],[5+bluff,crown,0xb34f2a],[13,crown-2,0x8c351c],[16,crown-11,stone],[17,47,0x732b19],[14,45,gold],
+        [16,37,0x954023],[16,34,stone],[15,32,0x903219],[17,26,0x8a3c24],[16,16,stone],[18,-8,0x732b19])
       return section
     }
     for(let i=0;i<n;i++) {
@@ -647,7 +659,9 @@ export function createStudy({terrain,game},design,medium) {
     for(const i of [0,n]){
       const face=lip(i)
       for(let j=1;j<face.length;j++)solid.face(stone,shelf(i,14,26),shelf(i,...face[j-1]),shelf(i,...face[j]))
-      beam(shelf(i,-1,0),shelf(i,1,53),7,4,stone)
+      const p=shelf(i,4,-2)
+      terraces(p,11,51,11)
+      house(p.x,p.z,13,49,1,.95,true)
     }
     for(const [k,y,r] of [[.5,29,13],[1.6,5,14],[2.46,28,16],[3.57,5,13],[4.5,28,14],[5.55,5,12],[6.45,29,16]]){
       const p=shelf(k*seg,-6,y)
@@ -659,7 +673,7 @@ export function createStudy({terrain,game},design,medium) {
       const p=shelf(i*seg,6,47)
       lightTower(p.x,p.z,p.y,34+i*4,2.3)
     }
-    for(const [k,x,z,h] of [[2.5,17,1,32],[5.5,17,1,10],[.5,28,-117,32]]){
+    for(const [k,x,z,h] of [[2.5,17,1,32],[5.5,17,1,10],[.5,17,1,32]]){
       const p=shelf(k*seg,-6,h)
       link(p,v(x,h,z),2.5)
     }
@@ -740,7 +754,7 @@ export function createStudy({terrain,game},design,medium) {
   }
   const tri=pieces.map(m=>(m.geometry.index?.count??m.geometry.attributes.position.count)/3)
   return {root,animate,
-    stats:{medium,gardens,tri,triangles:tri.reduce((a,b)=>a+b),draws:pieces.length,materials:new Set(pieces.map(m=>m.material)).size},
+    stats:{medium,gardens,span:footprint.getSize(v()).toArray(),tri,triangles:tri.reduce((a,b)=>a+b),draws:pieces.length,materials:new Set(pieces.map(m=>m.material)).size},
     mount(){
       root.add(...pieces)
       registerAcrossWater(pieces[2],'above')
@@ -774,8 +788,6 @@ export function pose(m,study,shot,seconds=0) {
   const ground=localGround({...terrain.data.riftTraffic.town,...study.root.position},terrain.sampler)
   const hill=v(186,238,88)
   const [eye,target,fov,hour] = shot==='hill' ? [hill,v(0,-18,0),66,19.595] :
-    shot==='sunset' ? [v(181,229,87),v(0,1,0),68,19.601] :
-    shot==='ridge' ? [v(196,243,133),v(0,-4,0),63,19.601] :
     chase ? [station.clone().addScaledVector(ahead,-9.4).addScaledVector(yAxis,4.1),
       station.clone().addScaledVector(ahead,9.2).addScaledVector(yAxis,2.0).addScaledVector(right,-1.9),66,15+40/60] :
     [v(78,21,145),v(69,35,0),66,15+40/60]
