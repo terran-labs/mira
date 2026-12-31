@@ -34,6 +34,7 @@ import {
   type TerrainData, type TerrainPass, SPAWN_BLEND_RADIUS, randomDirection, volcanoT,
 } from './generate'
 import { RIVER_WIDEN } from './riverConstants'
+import { cutFireLips, meetFireRiver } from './fireLava'
 import { perlin, rng, smoothstep, subSeed } from './noise'
 import { KIND_ALPINE, KIND_VOLCANIC, LOOK_ALPINE } from './settings'
 import { LOOK_GLACIAL } from './glacialFields'
@@ -143,6 +144,8 @@ export interface LavaRiver {
   seaMouth?: boolean
   /** True when this river joins a primary river as a tributary confluence (#569). */
   tributary?: boolean
+  /** Indices in points of the last high sample over exposed glass. */
+  glassLips?: number[]
   /** Laid by the player's river brush (#542): laid again at every edit, so nothing keeps its ground for it. */
   player?: true
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number }
@@ -986,8 +989,12 @@ function carveRiverChannelV2(
     const incision = steepBanks ? steepExtra * (volcanicBanks ? 0.75 : 0.65) * roadProtect : 0
     // At the foot of a plunge the uphill corners of a cell can bury
     // the first low sample. Start cutting the drop half a cell earlier.
+    const lip = r.glassLips?.includes(seg)
     const plunge = fire && d < localWetHalf ? Math.min(surface - b.y, slope * cell * .65) : 0
-    const bedTarget = surface - floor - steepExtra - incision - plunge + CHANNEL_DEPTH * out * out
+    // The lower sample can straddle the uphill triangle. Start the
+    // incision half a cell upstream to leave room under the toe.
+    const drop = lip ? Math.max(b.y - 1, surface - slope * cell * .5) : surface - steepExtra - incision - plunge
+    const bedTarget = drop - floor + CHANNEL_DEPTH * out * out
     // A bed cut and a crest less than a metre apart leave an entire four metre
     // grid cell on one side or the other. Give the ice a continuous crossing
     // instead. Use the same grade for cutting and filling, including the flare
@@ -1051,7 +1058,7 @@ function carveRiverChannelV2(
     if (containMask <= 0) { finishSeam(); continue }
 
     const bankNoise = 0.5 + 0.5 * perlin(vx * 0.045, vz * 0.045, bankSeed)
-    let bankCrest = surface + 1.2 + 0.35 * bankNoise
+    let bankCrest = (lip ? a.y : surface) + 1.2 + 0.35 * bankNoise
     if (snow) bankCrest += (Math.min(graded, bankCrest) - bankCrest) * snow
     const deficit = steepBanks ? Math.min(2 * cell, bankCrest - h[i]) : bankCrest - h[i]
     if (deficit <= 0) { finishSeam(); continue }
@@ -1213,6 +1220,17 @@ export const lavaPass: TerrainPass = {
         points[i].y += (pool.surface - points[i].y) * t
       }
       points[points.length - 1].y = pool.surface
+      if (fire && plan.tributary) meetFireRiver(points, pool, rivers)
+      if (fire && !noPoolDisc) {
+        // The ribbon has a rounded end. Its last cross sections inside
+        // the receiving pool must be level with the pool itself.
+        const half = plan.overflow ? 11 : 7
+        for (let i = points.length - 2; i > 0; i--) {
+          const p = points[i]
+          if (Math.hypot(p.x - pool.x, p.z - pool.z) > Math.min(half, pool.radius)) break
+          p.y = pool.surface
+        }
+      }
       let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity
       for (const p of points) {
         minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x)
@@ -1236,6 +1254,9 @@ export const lavaPass: TerrainPass = {
     }
 
     // Carve after planning, so every river was traced on the same ground.
+    if (fire && data.settings.mesaHeight > 124) {
+      for (const r of cutFireLips(data, rivers)) r.drops = findDrops(r.points)
+    }
     const rimBreachOuter = rimRoadRadius(data) + 32
     const carveScratch = rivers.length > 0 && (v2 || outflow) ? makeCarveScratch(data.heights.length) : null
     for (const r of rivers) {

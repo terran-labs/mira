@@ -60,7 +60,10 @@ function slab(l: TerrainLayout, s: TerrainSettings, x: number, z: number, tilt: 
   const run = 7 + canyon * (pass * pass * 24)
   const level = smoothstep(-run, run, (a - Math.min(b, high)) * scale)
     + smoothstep(-run, run, (Math.min(a, b) - high) * scale)
-  const fold = pressure(l, s, x, z, mask)
+  const fold = pressure(l, s, x, z)
+  // Loose cinders settle under a varying fill line on each bench.
+  // Follow the exposed relief, including breaks in overlapping folds.
+  mask.glass = smoothstep(2, 5.5, fold + tilt * 4 + chip * 1.6 + level * .25)
   const top = 8 + step * level + tilt * (1 + 3 * s.cragDensity) + fold
   if (s.dry || s.landlocked) return top
   const distance = Math.abs(left - right) * scale
@@ -91,43 +94,55 @@ function cone(l: TerrainLayout, x: number, dz: number, r: number, ux: number, uz
   const shoulder = t * (.2 + .8 * t)
   const lip = smoothstep(.85 * rc, crest, r)
   const ridge = gate * lip * (.103 + .097 * upper + .061 * rib)
-  const y = 14 + v.height * shoulder * (.44 + ridge)
+  // Six buttresses split the long slope into planar faces. Measure the
+  // distance to each spine in metres so the sides keep a sharp crease.
+  const flank = Math.min(Math.abs(across - .23 * along), Math.abs(.46 * across + .89 * along),
+    Math.abs(.74 * across - .67 * along))
+  const spur = Math.max(0, Math.min((r - crest) * .56, (radius - r) * .2, R * .081) - flank * .69)
+  const y = 14 + v.height * shoulder * (.44 + ridge) + spur * gate
   return Math.max(y, v.floorHeight * (1 - lip))
 }
 
-/** Carry the high hairpin on a spur of the cone. Without this rock the
+/** Carry the high hairpins on spurs of the cone. Without this rock the
  * road grader builds a separate round hill under the outside of the turn.
  * The road is already planned, so its route and elevation stay fixed. */
 export function supportFireAscent(data: TerrainData, road: Road) {
   const { volcano: v, summitHeight } = data.layout
-  let bend = road.points.at(-1)!
-  let widest = 0
-  for (const p of road.points) {
-    if (p.y < .78 * summitHeight) continue
-    const across = Math.abs((p.z - v.z) * v.gentleX - p.x * v.gentleZ)
-    if (across > widest) { widest = across; bend = p }
-  }
-  if (widest < v.calderaRadius) return
-  const { cell, resolution: n, heights, size } = data
-  const reach = Math.hypot(bend.x, bend.z - v.z)
-  const dx = bend.x / reach, dz = (bend.z - v.z) / reach
-  const lip = 1.4 * v.calderaRadius
-  const grade = (summitHeight * 1.23 - bend.y) / Math.max(cell, reach - lip)
-  const radius = 1.3 * v.radius
-  const lo = Math.ceil((size / 2 - radius) / cell)
-  for (let j = 0; j < n; j++) {
-    const z = wrapDelta(j * cell - size / 2, v.z, size)
-    if (Math.abs(z) > radius) continue
-    for (let i = lo; i < n - lo; i++) {
-      const x = i * cell - size / 2
-      const along = x * dx + z * dz
-      if (along <= v.calderaRadius) continue
-      const across = Math.abs(z * dx - x * dz)
-      const drop = Math.max(0, along - reach)
-      const spine = bend.y + (reach - Math.max(lip, along)) * grade - drop * .88
-      const target = spine - Math.max(.28 * across, 1.6 * across - .14 * v.radius)
-      const k = j * n + i
-      if (target > heights[k]) heights[k] += (target - heights[k]) * smoothstep(v.calderaRadius, lip, along)
+  // One buttress per side, reaching from the rim to the highest
+  // switchback on that face. The outer slopes run down past the bend.
+  for (const sign of [-1, 1]) {
+    let bend
+    let widest = v.calderaRadius * .48
+    for (const p of road.points) {
+      if (p.y < .48 * summitHeight) continue
+      const across = sign * ((p.z - v.z) * v.gentleX - p.x * v.gentleZ)
+      const extent = across * p.y / summitHeight
+      if (across > v.calderaRadius && extent > widest) { widest = extent; bend = p }
+    }
+    if (!bend) continue
+    const { cell, resolution: n, heights, size } = data
+    const reach = Math.hypot(bend.x, bend.z - v.z)
+    const dx = bend.x / reach, dz = (bend.z - v.z) / reach
+    const lip = 1.4 * v.calderaRadius
+    const grade = (summitHeight * 1.22 - bend.y) / Math.max(cell, reach - lip)
+    const radius = Math.min(size / 2, 1.3 * v.radius)
+    const lo = Math.ceil((size / 2 - radius) / cell)
+    for (let j = 0; j < n; j++) {
+      const z = wrapDelta(j * cell - size / 2, v.z, size)
+      if (Math.abs(z) > radius) continue
+      for (let i = lo; i < n - lo; i++) {
+        const x = i * cell - size / 2
+        const along = x * dx + z * dz
+        if (along <= v.calderaRadius) continue
+        const across = Math.abs(z * dx - x * dz)
+        const face = bend.y + (reach - Math.max(lip, along)) * grade
+        const spine = Math.min(face, bend.y + (reach - along) * 1.37)
+        const target = spine - Math.max(.34 * across, 1.43 * across - .17 * v.radius)
+        const k = j * n + i
+        if (target <= heights[k]) continue
+        const feather = smoothstep(v.calderaRadius, lip, along) * smoothstep(radius, radius * .76, Math.max(Math.abs(x), Math.abs(z)))
+        heights[k] += (target - heights[k]) * feather
+      }
     }
   }
 }

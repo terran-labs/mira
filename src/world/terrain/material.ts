@@ -4130,13 +4130,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const face = positionView.dFdx().cross(positionView.dFdy()).toVar()
       const oriented = face.mul(face.dot(shadedNormal).sign().div(max(face.length(), 1e-10)))
       material.normalNode = mix(vec3(shadedNormal), oriented, glass).normalize()
-      // Open the sky reflection a little on the unlit side. The sky
-      // supplies the colour and level, including the change at dusk.
-      const shade = smoothstep(-.32, .35, surfaceNormal.dot(sunDir)).oneMinus().mul(sunDaylight)
-      const sky = shade.mul(.53).add(.32)
-      const fill = glass.mul(shade).mul(fine.mul(.004).add(.007))
+      // Only direct sun closes the sky fill. At dusk an exposed slab
+      // still sees the whole sky, less the terrain baked into hollow.
+      const shade = smoothstep(-.32, .35, surfaceNormal.dot(sunDir)).mul(sunDaylight).oneMinus()
+      const sky = shade.mul(.68).add(.32)
+      const fill = glass.mul(shade).mul(fine.mul(.012).add(.022))
       material.colorNode = vec3(material.colorNode as GroundNode).add(fill)
-      const rough = fine.mul(.18).add(.72).clamp(.52, .9)
+      const rough = fine.mul(.24).add(.6).clamp(.38, .88)
       material.roughnessNode = mix(float(material.roughnessNode as GroundNode), rough, glass)
       ownAo = skipInNormalsPrePass(hollow.mul(mix(float(1), sky, glass)), float(1))
     }
