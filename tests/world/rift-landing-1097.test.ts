@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest'
+import { Scene } from 'three/webgpu'
 import { LONG_SWEEPS, sweepName } from '../longSweeps'
 import { canonicalNameSeed } from '../../shared/publicWorldIdentity'
 import { MAX_WORLD_VEHICLES, worldLavaAltitude } from '../../shared/params'
@@ -6,7 +7,7 @@ import { EntryWorld } from '../../src/core/entryWorld'
 import { CHASE_STAND } from '../../src/core/chaseStand'
 import { PublicPreviews } from '../../src/core/publicWorlds'
 import { standsLevel, laneDrives } from '../../src/world/architecture/siteFootprint'
-import { planetById, lobbyOrbitPlanets } from '../../src/world/planetRecipes'
+import { PLANETS, planetById, lobbyOrbitPlanets } from '../../src/world/planetRecipes'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
@@ -16,6 +17,8 @@ import { DEFAULT_LATITUDE, solarCoordinates, SUMMER_DECLINATION, sunDirection } 
 import { arrivalEyeHeight, readArrivalView } from '../../src/world/terrain/arrivalView'
 import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
 import { generateTerrain } from '../../src/world/terrain/generate'
+import { MaterializationPad } from '../../src/world/terrain/MaterializationPad'
+import { PAD_DECK_RADIUS } from '../../src/world/terrain/roadConstants'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { riftLanding, riftSlotsOverlap, surveyRift } from '../../src/world/terrain/riftLanding'
 import { plantMarsButtes } from '../../src/world/terrain/marsButtes'
@@ -134,13 +137,59 @@ it('finds a level, unobstructed way into the cut without moving the shared pad o
   expect(riftLanding({ ...data, shaped: true }, sea)).toBeUndefined()
 })
 
+const landingSeeds = [
+  4, 102488, 373048, 7, 1, 2, 3, 5, 6, 8, 9, 10, 42, 45190, 76403, 269215, 558900, 690291, 813701, 997403,
+  893151, 526290, 944053, 856324, 28, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
+]
+
+it('lands on bare sand in Rift and keeps terrain below the deck elsewhere (#1774)', () => {
+  const scene = new Scene()
+  // Reuse the pad as a player does when switching planets.
+  for (const seed of LONG_SWEEPS ? landingSeeds : [102488]) {
+    const recipe = planetById('ares')!
+    const rift = generateTerrain(seed, settingsForRecipe(recipe))
+    sealSeam(rift)
+    applyRealHoleOpenings(rift)
+    finishRift(rift, Number(recipe.values['world.lavaAltitude']))
+    expect(rift.riftStart, String(seed)).toBeDefined()
+    const sampler = new HeightSampler(rift)
+    const pad = new MaterializationPad(scene, sampler)
+    const checkSand = () => {
+      expect(scene.getObjectByName('materialization-pad-deck')).toBeUndefined()
+      pad.setArrivalGlow(1)
+      const motes = scene.getObjectByName('materialization-pad-motes')!
+      expect(motes.visible).toBe(true)
+      expect(motes.parent!.position.y).toBe(sampler.heightAt(rift.riftStart!.x, rift.riftStart!.z))
+      expect([...pad.precompileMeshes()]).toEqual([motes])
+    }
+    checkSand()
+    for (const planet of PLANETS) {
+      if (planet.id === 'ares') continue
+      sampler.data = generateTerrain(seed, settingsForRecipe(planet))
+      sealSeam(sampler.data)
+      pad.rebuild()
+      const deck = scene.getObjectByName('materialization-pad-deck')!
+      const { x, y, z } = deck.parent!.position
+      let highest = y
+      for (let r = PAD_DECK_RADIUS; r > 0; r -= 0.5) {
+        for (let i = 0; i < 48; i++) {
+          const a = i * Math.PI / 24
+          highest = Math.max(highest, sampler.heightAt(x + r * Math.cos(a), z + r * Math.sin(a)))
+        }
+      }
+      expect.soft(highest, planet.id + ' ' + seed).toBeLessThanOrEqual(y)
+    }
+    sampler.data = rift
+    pad.rebuild()
+    checkSand()
+    pad.dispose()
+  }
+}, 600_000)
+
 // Each world needs a complete arrival for a room. A partial set of places would send
 // later players to the old base while their friends were already in the canyon.
 it.runIf(LONG_SWEEPS)(sweepName(true, 'finds at least 30 canyons in 40 worlds and keeps the old pad everywhere else'), () => {
-  const seeds = [
-    4, 102488, 373048, 7, 1, 2, 3, 5, 6, 8, 9, 10, 42, 45190, 76403, 269215, 558900, 690291, 813701, 997403,
-    893151, 526290, 944053, 856324, 28, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
-  ]
+  const seeds = landingSeeds
   const fallback: number[] = []
   const rad = Math.PI / 180
   for (const seed of seeds) {
