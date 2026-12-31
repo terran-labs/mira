@@ -1265,8 +1265,9 @@ canyon road. It hands the page the exit bearing, rise, road end, parking place a
 mounts with the heights. The town uses one opaque mesh for its roads. Wheel colliders
 and the road sampler follow the same triangles, including the bank transitions.
 The garden shares the port's stone and glass materials. Its nearby alders share
-one cutout mesh. Beyond 370 m, simplified crowns join the terraces in the distant
-mesh. Both garden levels and both road levels are generated under cover.
+one cutout mesh. At the reference field of view, simplified crowns join the
+distant terraces around 370 m. The margin between approaching and leaving
+keeps the levels from flickering. Both road and garden levels warm under cover.
 On a lobby descent, the colony starts as soon as the sampler uses the new
 ground, alongside terrain preparation. The cover stays up until the port and town
 are ready. Builders yield a task after about six milliseconds of work. Leaving during a

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { Lane } from '../../src/world/riftTraffic/motion'
 import { circuit, separated } from '../../src/world/riftTraffic/tracks'
 import { PerspectiveCamera, Scene } from 'three/webgpu'
-import { createWorld, initPhysics } from '../../src/core/physics'
+import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
 import { together } from '../../src/world/riftTraffic/colony'
 import { Mesh } from 'three/webgpu'
 import { SpaceBaseSystem } from '../../src/world/architecture/SpaceBaseSystem'
@@ -71,9 +71,34 @@ it('borrows base materials before any base is built and follows the correct leve
     material.addEventListener('dispose',()=>released.push(name))
   }
   try {
+    const originalCount=world.colliders.len()
     const town=await makeTown({game:{scene,camera,world},ground,plan:lane.plan,materials},()=>false)
     if (!town) throw new Error('Town construction stopped on an active world')
+    const removed=new Set<unknown>()
+    const all=[...town.meshes()]
+    for(const m of all)m.geometry.addEventListener('dispose',()=>removed.add(m))
     try {
+      // At either distance the visible meshes must be in the covered
+      // preparation set, with room for the whole town on Medium.
+      function count(){
+        town.draw()
+        const active=all.filter(m=>m.visible)
+        expect(active.length).toBeLessThanOrEqual(7)
+        expect(active.filter(m=>m.material===materials.glass)).toHaveLength(1)
+        return active.reduce((sum,m)=>sum+(m.geometry.index?.count??m.geometry.attributes.position.count)/3,0)
+      }
+      const near=count()
+      expect(near).toBeLessThanOrEqual(97383)
+      camera.position.set(680,410,800)
+      expect(count()).toBeLessThan(near)
+      camera.position.set(0,0,0)
+      expect(count()).toEqual(near)
+      // A pilot pressing against the roof from below stays in the dome.
+      const pilot=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(3,107,2).setLinvel(0,12,0))
+      world.createCollider(RAPIER.ColliderDesc.ball(1),pilot)
+      for(let i=0;i<50;i++)world.step()
+      expect(pilot.translation().y).toBeLessThan(111)
+      world.removeRigidBody(pilot)
       const used=[...town.meshes()].map(m=>m.material)
       expect(used).toContain(materials.solid)
       expect(used).toContain(materials.glass)
@@ -88,6 +113,8 @@ it('borrows base materials before any base is built and follows the correct leve
         previous=vehicle
       }
     } finally { town.dispose() }
+    expect(removed.size).toBe(all.length)
+    expect(world.colliders.len()).toBe(originalCount)
     expect(released).toEqual([])
     expect(scene.getObjectByName('Spoketown')).toBeUndefined()
   } finally {

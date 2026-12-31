@@ -28,7 +28,11 @@ export async function makeTown({game,ground,plan,materials}:Site,cancelled=()=>f
   const image=(p:{x:number;z:number})=>({
     x:town.x+(nearestImage(x,p.x,size)-x),y:town.y,z:town.z+(nearestImage(z,p.z,size)-z),
   })
-  const far=deck(town,roads,true).geometry
+  await nextTask()
+  if(cancelled()){built.geometry.dispose();return}
+  const far=new Mesh(deck(town,roads,true).geometry,materials.solid)
+  far.name='Spoketown'
+  far.receiveShadow=true
   const trail=seed===102488 && ground.data.riftStart?.x===4 && ground.data.riftStart.z===-298
     ? new Mesh(valleyLights(ground),materials.solid) : undefined
   let park:Awaited<ReturnType<typeof habitat>>
@@ -39,20 +43,23 @@ export async function makeTown({game,ground,plan,materials}:Site,cancelled=()=>f
     const near=(p.x-mesh.position.x)**2+(p.z-mesh.position.z)**2
     const closeEnd=(p.x-mesh.position.x+town.x-end.x)**2+(p.z-mesh.position.z+town.z-end.z)**2
     // Stay detailed on the viaduct, including halfway between the two ends.
-    mesh.geometry=Math.min(near,closeEnd)<520*520 ? built.geometry : far
+    far.position.copy(mesh.position)
+    mesh.visible=Math.min(near,closeEnd)<520*520
+    far.visible=!mesh.visible
     if(trail){
       trail.position.set(nearestImage(0,p.x,size),0,nearestImage(-320,p.z,size)+320)
       trail.visible=(p.x-trail.position.x)**2+(p.z-trail.position.z+320)**2<240*240
     }
   }
   await nextTask()
-  if(cancelled()){built.geometry.dispose();far.dispose();trail?.geometry.dispose();return}
+  if(cancelled()){built.geometry.dispose();far.geometry.dispose();trail?.geometry.dispose();return}
   const colliders=attachDeck(world,town,built)
   const dispose=()=>{
     park?.dispose()
     mesh.removeFromParent()
+    far.removeFromParent()
     built.geometry.dispose()
-    far.dispose()
+    far.geometry.dispose()
     trail?.removeFromParent()
     trail?.geometry.dispose()
     for(const collider of colliders)world.removeCollider(collider,true)
@@ -70,12 +77,12 @@ export async function makeTown({game,ground,plan,materials}:Site,cancelled=()=>f
   if(cancelled()){dispose();return}
   park=await habitat({game,ground,plan,materials},roads.climb,cancelled)
   if(!park||cancelled()){dispose();return}
-  const prepared=[mesh,...park.meshes]
+  const prepared=[mesh,far,...park.meshes]
   if(trail)prepared.push(trail)
   const roadHeight=roadSampler(town,ground,size,built.floor)
   fixedUpdate()
   draw()
-  scene.add(mesh)
+  scene.add(mesh,far)
   if(trail)scene.add(trail)
   return {roads,roadHeight,fixedUpdate,draw,meshes:()=>prepared,dispose}
 }
