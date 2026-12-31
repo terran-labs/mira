@@ -1,5 +1,5 @@
 import type { Node } from 'three/webgpu'
-import { Fn, Loop, float, floor, fract, int, max, min, mix, select, sin, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, float, floor, fract, max, min, mix, select, sin, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
 
 type Scalar = Node<'float'>
 type Point = Node<'vec2'>
@@ -69,27 +69,29 @@ const crustField = Fn(([p, time, bank, blur, cells]: [Point, Scalar, Scalar, Sca
 export function raftSurface(world: Point, river: Point, invSize: Scalar, dir: Point, time: Scalar, settle: Scalar,
   bank: Scalar, distSq: Scalar, bubble: Scalar, rock: Colour, floorCol: Colour, red: Colour, amber: Colour, white: Colour) {
   const distance = distSq.sqrt().toVar()
-  // Use one copy of the fracture calculation. A normal river fragment
-  // visits only the channel. At a mouth both meshes blend to the same
-  // sea samples. Fixed world scales keep motion independent of the camera.
-  const shore = smoothstep(.001, .999, settle).toVar()
-  const near = distance.lessThan(200)
-  const scale = select(near, float(1), float(.25)).toVar()
-  const blend = select(near, smoothstep(54, 148, distance), smoothstep(260, 620, distance)).toVar()
-  const drift = fract(world.mul(invSize)).mul(256).sub(dir.mul(time.mul(.098))).toVar()
-  const sea = vec2(drift.y.sub(drift.x), drift.y.add(drift.x)).toVar()
-  const channel = vec2(river.x, river.y.sub(time.mul(1.45))).mul(vec2(.30668, .19844)).toVar()
+  const blur = distance.mul(.00036).add(.012).min(.18).toVar()
   const field = vec3(0).toVar()
-  // Channel, sea, coarse sea. Skip layers with zero weight.
-  const first = select(shore.lessThan(1), int(0), select(blend.lessThan(1), int(1), int(2)))
-  const end = select(shore.greaterThan(0), select(blend.greaterThan(0), int(3), int(2)), int(1))
-  Loop({ start: first, end, type: 'int' }, ({ i }: { i: Node<'int'> }) => {
-    const inland = i.equal(0)
-    const s = select(inland, float(1), select(i.equal(1), scale, scale.mul(.25))).toVar()
-    const weight = select(inland, shore.oneMinus(), shore.mul(select(i.equal(1), blend.oneMinus(), blend)))
-    const point = select(inland, channel, sea.mul(s))
-    const blur = distance.mul(s).mul(.00036).add(.012).min(.18)
-    field.addAssign(crustField(point, time, bank, blur, s.mul(256)).mul(weight))
+  // Cross-fade the two fields only at a mouth. Mixing the coordinates would
+  // pull the whole length of the river across the mouth as the clock advances.
+  If(settle.lessThan(.999), () => {
+    const channel = vec2(river.x, river.y.sub(time.mul(1.45))).mul(vec2(.30668, .19844)).toVar()
+    field.assign(crustField(channel, time, bank, blur, float(256)))
+  })
+  If(settle.greaterThan(.001), () => {
+    // An integer diagonal basis puts the fine grain along the prevailing
+    // drift and still repeats exactly across both axes of the world.
+    const drift = fract(world.mul(invSize)).mul(256).sub(dir.mul(time.mul(.098))).toVar()
+    const sea = vec2(drift.y.sub(drift.x), drift.y.add(drift.x)).toVar()
+    // All three fixed scales drift together. Blend colours between
+    // scales so moving the camera cannot tow the rafts.
+    const near = distance.lessThan(200)
+    const scale = select(near, float(1), float(.25)).toVar()
+    const blend = select(near, smoothstep(54, 148, distance), smoothstep(260, 620, distance)).toVar()
+    const layer = (s: Scalar) => crustField(sea.mul(s), time, bank, distance.mul(s).mul(.00036).add(.012).min(.18), s.mul(256))
+    const ocean = vec3(0).toVar()
+    If(blend.lessThan(1), () => { ocean.assign(layer(scale)) })
+    If(blend.greaterThan(0), () => { ocean.assign(mix(ocean, layer(scale.mul(.25)), blend)) })
+    field.assign(mix(field, ocean, smoothstep(.001, .999, settle)))
   })
   const skin = rock.add(floorCol.mul(.37)).mul(field.z.mul(field.z).add(.32))
   const ember = smoothstep(.085, .795, field.y)

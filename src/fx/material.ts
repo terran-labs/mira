@@ -1193,19 +1193,14 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
         const t = max(confluence.y, confluence.y.mul(1 / 6)).toVar()
         const x = uv().x.toVar()
         const travel = t.sub(clock.mul(.76)).toVar()
-        // Keep the fitted feeder exactly as drawn. Switch to the shared
-        // corner hash only below the lip, where thin, fast threads magnify
-        // differences in mobile sine precision.
-        const flight = t.mul(fireLava).toVar()
-        const strandNoise = (p: Node<'vec2'>) => select(flight.greaterThan(0), fallGrain(p), noise(p))
         const bend = noise(vec2(x.mul(.85), travel.mul(3.2))).sub(.5).toVar()
         const eddy = noise(vec2(x.mul(3.8), travel.mul(12))).sub(.5).toVar()
         const strand = x.add(bend.mul(.38)).add(eddy.mul(.115)).toVar()
-        const folds = strandNoise(vec2(strand.mul(1.62), travel.mul(2.3))).toVar()
-        const fibre = strandNoise(vec2(strand.mul(6.7), travel.mul(5.1))).toVar()
+        const folds = noise(vec2(strand.mul(1.62), travel.mul(2.3))).toVar()
+        const fibre = noise(vec2(strand.mul(6.7), travel.mul(5.1))).toVar()
         // Fade out the thinnest detail before it can sparkle at range.
         const detail = invHermite(distSq, 225, 1 / 1800).toVar()
-        const streak = mix(float(.5), strandNoise(vec2(strand.mul(10.2), travel.mul(14))), detail).toVar()
+        const streak = mix(float(.5), noise(vec2(strand.mul(10.2), travel.mul(14))), detail).toVar()
         const heat = hermite(folds.mul(.45).add(fibre.mul(.37)).add(streak.mul(.18)), .25, 2.18).toVar()
         const tear = invHermite(t.add(bend.mul(.18)).abs(), .014, 6).toVar()
         const splash = hermite(t.add(eddy.mul(.13)), .89, 10).toVar()
@@ -1218,7 +1213,17 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
         const edge = hermite(edgeAttr.add(bend.mul(.82)), .14, .61)
         const gain = edge.mul(.81).add(.09).mul(streak.mul(.7).add(.54))
         const share = hermite(falling.add(eddy.mul(.45)), .06, 1.18).mul(stretch)
-        riverColour.assign(mix(riverColour, flame.mul(gain), share))
+        const curtain = flame.mul(gain).toVar()
+        // Keep the exact feeder and lip. Add fine streams only after
+        // the drop begins, using stable corner hashes on mobile GPUs.
+        If(t.greaterThan(0).and(fireLava.greaterThan(.5)), () => {
+          const streaks = fallGrain(vec2(x.mul(8.8), travel.mul(5.3))).toVar()
+          const threads = fallGrain(vec2(x.mul(19).add(streaks), travel.mul(7.5))).toVar()
+          const grain = streaks.mul(.68).add(threads.mul(.32))
+          const inFlight = smoothstep(0, .09, t).mul(detail).mul(float(1).sub(splash))
+          curtain.mulAssign(grain.sub(.5).mul(.85).mul(inFlight).add(1))
+        })
+        riverColour.assign(mix(riverColour, curtain, share))
       })
       return riverColour
     }
