@@ -692,7 +692,7 @@ export function findMountainTunnels(data: TerrainData, existing: readonly Cavern
     ]
   // The closely spaced Fire folds reject many tunnel aprons in the
   // same trough. Start one fold apart and refine around usable ridges.
-  const steps = data.fireRegions ? [36, 20, 12] : [24, 12, 8]
+  const steps = data.fireRegions ? [44, 24, 16] : [24, 12, 8]
   const grand = first(steps, grandSpecs)
   if (grand) {
     placed.push(grand)

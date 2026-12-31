@@ -104,7 +104,7 @@ export function raiseFireTerraces(data: TerrainData, plans: { pts: Point[]; trib
   if (data.settings.spaceBases === 2) for (const k of dry) {
     const i = k % side, j = Math.floor(k / side)
     if (valley[k] > -52 || coast[k] > -50 || Math.min(i, j, side - i - 1, side - j - 1) < 5) continue
-    let score = Math.abs(valley[k] + 90) * .2
+    let score = Math.abs(valley[k] + 66) * .2
     for (let v = -2; v <= 2; v++) for (let u = -2; u <= 2; u++) {
       const p = stride * ((j + v) * n + i + u)
       if (heights[p] < 6 || heights[p] > 21 || roadDist[p] < 20) score += 32
@@ -120,7 +120,7 @@ export function raiseFireTerraces(data: TerrainData, plans: { pts: Point[]; trib
     const { canyon, plains } = fireRegionAt(data, i * cell - size / 2, j * cell - size / 2, weights)
     const flatten = plains * Math.min(deltas[k * 2 + 1], Math.max(0, heights[k] - 4))
     if (seat >= 0 && Math.abs(i - sx) * cell < 136 && Math.abs(j - sz) * cell < 136) {
-      const rest = smoothstep(136, 66, cell * length2D(i - sx, j - sz))
+      const rest = smoothstep(136, 82, cell * length2D(i - sx, j - sz))
         * smoothstep(5, 10, heights[k]) * smoothstep(24, 17, heights[k])
       heights[k] -= Math.max(0, heights[k] - 10) * rest * smoothstep(10, 40, roadDist[k])
     }

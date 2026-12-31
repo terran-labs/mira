@@ -157,7 +157,7 @@ function worldShelves(sampler: HeightSampler, clear: (x: number, z: number) => b
             nearest = Math.min(nearest, (p.x - x) ** 2 + (p.z - z) ** 2)
           }
         }
-        score += 115 * (1 - ridge) + .38 * Math.max(0, Math.sqrt(nearest) - 280)
+        score += 115 * (1 - ridge) + .55 * Math.max(0, Math.sqrt(nearest) - 260)
       }
       sites.push({ x, z, score: toMillimetre(score) })
     }
