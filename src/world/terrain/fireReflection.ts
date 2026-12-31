@@ -162,8 +162,8 @@ function fireSky(sun: Vector3) {
     const night = nightAmount(y)
     const sky = skyAccessLight.groundLight
     // Roll off through sunset as the eye adapts, before the night curve.
-    const daylight = .019 + .22 * Math.max(y, 0) + .074 * fade(.15, .35, y)
-      + .055 * fade(-.07, 0, y)
+    const daylight = .019 + .22 * Math.max(y, 0) + .067 * fade(.15, .35, y)
+      + .062 * fade(-.07, .02, y)
     const level = Math.min(sky + skyAccessLight.bounce, daylight)
     return value.set(level * (1 - night) + sky * 1.52 * night, night, 1 - fade(.22, .71, y))
   })
