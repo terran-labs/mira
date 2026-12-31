@@ -55,6 +55,8 @@ export type IslandSize = keyof typeof ISLAND_SIZES
 
 const MARS: Record<string, ParamValue> = {
   ...SKY_PRESETS['Mars day'],
+  // Keep the sun high over the landing pad and out of the driver's view.
+  'sun.timeOfDay': 11.5,
   'weather.fogDensity': 0.00012,
   'sky.aurora': 0.6, 'sky.meteors': 1.0,
   'terrain.kind': 0, 'terrain.look': 0, 'world.seaKind': 0, 'world.lavaAltitude': 0,

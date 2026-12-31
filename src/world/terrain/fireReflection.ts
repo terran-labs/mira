@@ -1,7 +1,8 @@
 /** The same cut and specular response for spires, slabs and exposed crust. */
-import { PhysicalLightingModel, type NodeBuilder } from 'three/webgpu'
-import { Fn, cameraViewMatrix, diffuseColor, float, glslFn, mix, normalView, positionViewDirection, roughness, smoothstep, vec3, vec4, wgslFn } from 'three/tsl'
-import { nightGroundLightU } from './caves/skyAccessNodes'
+import { PhysicalLightingModel, Vector3, type NodeBuilder } from 'three/webgpu'
+import { Fn, cameraViewMatrix, diffuseColor, float, glslFn, mix, normalView, positionViewDirection, renderGroup, roughness, smoothstep, uniform, vec3, vec4, wgslFn } from 'three/tsl'
+import { skyAccessLight } from './caves/skyAccessNodes'
+import { nightAmount, smoothstep as fade } from '../sky/skyMath'
 import { compact } from '../../core/shaderF16'
 
 type Signal = any // TSL node
@@ -150,19 +151,37 @@ export function fireSoil(p: Signal, foot: Signal, deposit: Signal, joint: Signal
   return colour.toVar()
 }
 
-type Ground = { glass: Signal; kept: Signal; natural: Signal; sunUp: Signal }
+type Ground = { glass: Signal; kept: Signal; natural: Signal; sun: Vector3 }
+
+// The hemisphere catches the bright horizon at dusk. Limit the scattered
+// sky by elevation until starlight takes over. All faces share this curve.
+function fireSky(sun: Vector3) {
+  const value = new Vector3()
+  return uniform(value).setGroup(renderGroup).onRenderUpdate(() => {
+    const y = sun.y
+    const night = nightAmount(y)
+    const sky = skyAccessLight.groundLight
+    // Roll off through sunset as the eye adapts, before the night curve.
+    const daylight = .019 + .22 * Math.max(y, 0) + .067 * fade(.15, .35, y)
+      + .062 * fade(-.07, .02, y)
+    const level = Math.min(sky + skyAccessLight.bounce, daylight)
+    return value.set(level * (1 - night) + sky * 1.52 * night, night, 1 - fade(.22, .71, y))
+  })
+}
 
 class FireGlassLighting extends PhysicalLightingModel {
   private readonly glass: Signal
   private readonly kept: Signal
   private readonly nightPolish: Signal
+  private readonly fill: Signal
   constructor(private readonly ground?: Ground) {
     super()
     this.glass = ground?.glass ?? float(1)
     this.kept = ground?.kept ?? float(1)
-    // Follow skyMath.nightAmount. Rough joints return no violet sheen.
+    this.fill = ground && fireSky(ground.sun)
+    // Rough joints return no violet sheen.
     this.nightPolish = ground
-      ? smoothstep(-.2, 0, ground.sunUp).oneMinus().mul(smoothstep(.23, .69, roughness).oneMinus())
+      ? this.fill.y.mul(smoothstep(.23, .69, roughness).oneMinus())
       : float(0)
   }
 
@@ -177,17 +196,24 @@ class FireGlassLighting extends PhysicalLightingModel {
     const sky = reflectedLight.indirectDiffuse
     const weights = vec3(.2126, .7152, .0722)
     const body = diffuseColor.rgb.dot(weights).clamp(0, .04).sqrt()
-    // A low key leaves more of the surface lit by the broad sky. Its
-    // measured radiance still sets the scale and follows clouds and dusk.
-    const lowSun = smoothstep(.22, .71, this.ground.sunUp).oneMinus()
-    const scatter = mix(.72, 1.52, lowSun)
-    const overcast = body.mul(nightGroundLightU).mul(scatter).mul(ambientOcclusion.mul(.27).add(.73))
+    // The glass mask already includes the natural surface and cave masks.
+    // Their remainder is exposed soil. Fade its colour out under starlight.
+    const lowSun = this.fill.z
+    const soil = this.ground.natural.mul(this.kept).sub(this.glass).mul(this.fill.y.oneMinus())
+    const level = this.fill.x
+    const overcast = body.mul(level).mul(ambientOcclusion.mul(.27).add(.73))
     const light = sky.add(reflectedLight.directDiffuse).dot(weights)
     const lift = overcast.sub(light.mul(mix(.71, 1.12, lowSun))).max(0).mul(this.ground.natural).mul(this.kept)
     // Steep plates reflect the opposite bank. Carry the sky colour
     // through their existing diffuse fill as well as the reflection.
     const violet = vec3(.56, .08, 1.45).mul(this.nightPolish).mul(this.glass)
-    sky.addAssign(vec3(.96, .96, 1.12).add(violet).mul(lift))
+    // Ash and moss scatter their own colour. Keep the existing sheen
+    // on bare rock and the full night response on every surface.
+    // Green in excess of red distinguishes moss from neutral ash.
+    const loam = diffuseColor.rgb.mul(vec3(8, 7.5, 9)).add(vec3(.165, .082, .088))
+      .sub(vec3(6, 0, 0).mul(diffuseColor.g.sub(diffuseColor.r)))
+    sky.addAssign(mix(vec3(.96, .96, 1.12).add(violet).mul(lift),
+      loam.mul(level).mul(ambientOcclusion), soil))
   }
 
   override indirectSpecular(builder: NodeBuilder): void {
