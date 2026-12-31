@@ -296,6 +296,23 @@ describe('bed breakup (#898)', () => {
     }
   })
 
+  it('meets an open parting with the same tangent on both sides', () => {
+    // Matching heights alone still let alternating pixel pairs light the sandstone lip.
+    const step = 1e-5
+    let open = 0
+    for (let b = -20; b <= 20; b++) {
+      if (partingOpen(b, 52, -77, 1.7, 1) < 0.9) continue
+      open++
+      for (const filled of [false, true]) {
+        const h = (at: number) => bedLedgeHeight(at, 52, -77, 1.7, 2.6, 0.08, 1, 1, 0, false, filled)
+        const left = (h(b) - h(b - step)) / step
+        const right = (h(b + step) - h(b)) / step
+        expect(Math.abs(left - right)).toBeLessThan(0.001)
+      }
+    }
+    expect(open).toBeGreaterThan(0)
+  })
+
   // Close-up Fire banks once showed 1-pixel dotted lines along healed partings because ledge relief multiplied a
   // non-zero healed plateau by discontinuous per-bed rib exposure, per-bed pixel fades, and massive-bed joint steps.
   it('never steps ledge relief across bed boundaries, soil, pixel fades, or massive-bed joints', () => {

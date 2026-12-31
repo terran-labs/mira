@@ -301,6 +301,7 @@ export function bedLedgeHeight(
   seam = 1,
   jointRaw = 0,
   glass = false,
+  filledCracks = false,
 ): number {
   if (!Number.isFinite(coord + x + z + bedWidth + foot + cliff)) return 0
   const bedPixel = foot / bedWidth * 1.3
@@ -312,7 +313,7 @@ export function bedLedgeHeight(
   const rock = bedExposure(cliff)
   if (seenBase * rock <= 0.002) return 0
   const st = bedState(coord, x, z, seed)
-  const open = partingOpen(Math.floor(coord + 0.5), x, z, seam)
+  const open = partingOpen(Math.floor(coord + 0.5), x, z, seam) * (filledCracks ? 1 - smooth(0.012, 0.06, foot / bedWidth) : 1)
   const u = through * 2 - 1, u2 = u * u
   const tall = hard * 0.55 + 0.45
   const thin = Math.min(st.thick, 1)
@@ -320,7 +321,8 @@ export function bedLedgeHeight(
   const edgeDist = Math.min(through, 1 - through)
   const bedFade = 1 - smooth(0.045, 0.145, foot / (bedWidth * st.thick))
   const round = glass ? smooth(NOSE_ROUND[0], NOSE_ROUND[1], foot / bedWidth) : 0
-  const baseNose = (1 - u2 * u2 - (u2 - u2 * u2) * round) * tall
+  const curve = glass ? u2 * u2 + (u2 - u2 * u2) * round : edge
+  const baseNose = (1 - curve) * tall
   let nose = (tall * thin + (0.4 - tall * thin) * edge) * (1 - open) + baseNose * thin * open
   const flat = 0.4 - edge * open * 0.4
   nose = flat + (nose - flat) * bedFade
@@ -404,7 +406,7 @@ export const bedStateFn = Fn(([coord, share, open]: [any, any, any]) => {
   const id = floor(coord).toVar(), pack: any = floor(id.add(0.5).div(B.thin + 1)).toVar()
   const massive: any = select(id.sub(pack.mul(B.thin + 1)).lessThan(0.5), float(1), float(0)).toVar()
   const thin: any = float(1).sub(share).mul(B.pack / B.thin).toVar()
-  return vec4(pack, massive, thin.add(share.mul(B.pack).sub(thin).mul(massive)), open)
+  return vec4(pack, massive, mix(thin, share.mul(B.pack), massive), open)
 }, { coord: 'float', share: 'float', open: 'float', return: 'vec4' })
 
 /**

@@ -2588,7 +2588,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   }, { pos: 'vec3', return: 'vec3' })
   const graniteStructure = () => graniteStructureFn(p)
   const makeGeologyNodes = (curSnow: GroundNode | null, withAlpine = false, pavedNode: GroundNode = curRoadPad.paved,
-    withTier2 = true, ascentCoverage?: GroundNode) => {
+    withTier2 = true, ascentCoverage?: GroundNode, filledCracks = false) => {
     const bedWidth = withAlpine ? geologyRock.x.mul(mix(1, 1.55, granite)) : geologyRock.x
     const bedPixelOf = () => worldFoot.div(bedWidth).mul(1.3)
     const core: GroundNode | null = curBed
@@ -2660,10 +2660,15 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const state: GroundNode | null = core ? Fn(() => {
       const out = vec4(0, 0, 1, 0).toVar()
       const bedIn = vec4(bed).toVar(), coreIn = vec4(core).toVar(), openIn = parted ? float(parted).toVar() : null
+      const foot = filledCracks ? worldFoot.toVar() : null
       If(bedIn.y.mul(bedIn.z).greaterThan(0.002), () => {
         // Alpine's sheeted granite counts its own beds, so its package is its own as well.
         const share = withAlpine ? bedShareFn(bedIn.x.floor().add(0.5).mul(BED_BREAK.pack / (BED_BREAK.thin + 1)), p, uBedBreak.w) : coreIn.w
-        out.assign(bedStateFn(bedIn.x, share, (openIn ?? partingOpenFn(bedIn.x, p, fine)).mul(uBedSeam.x)))
+        // Use the same scale on both sides, even where a thin bed meets a thick one.
+        // A subpixel crack should lose its relief and shade together.
+        const open = (openIn ?? partingOpenFn(bedIn.x, p, fine)).mul(uBedSeam.x)
+        const visible = foot ? open.mul(invHermite(foot.div(bedWidth), 0.012, 1 / 0.048)) : open
+        out.assign(bedStateFn(bedIn.x, share, visible))
       })
       return out
     })().toVar() : null
@@ -2703,7 +2708,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
               cast.assign(mix(cast, castOf(beside), into))
             })
             // A parting is as open as its own number says, and breaks off where the stone has healed.
-            const band = float(1).sub(smoothstep(0.012, max(float(0.06), bedPixel.mul(2.5)), edge)).toVar()
+            // Both sides of the crack share the nominal bed width. Using each
+            // layer's thickness here leaves a step where thin and thick beds meet.
+            const band = (stateIn && filledCracks
+              ? invHermite(max(edge, bedPixelOf().mul(3)), 0.012, 1 / 0.048)
+              : float(1).sub(smoothstep(0.012, max(float(0.06), bedPixel.mul(2.5)), edge))).toVar()
             If(band.greaterThan(0.001), () => {
               const open = sin(b.add(0.5).floor().mul(3.7).add(1.1)).mul(0.4).add(0.6)
               parting.assign(band.mul(open).mul(stateIn ? stateIn.w : hermite(fine.add(mid.mul(0.5)), -0.45, 1 / 0.55)))
@@ -2749,22 +2758,22 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           // profile at full slope. Only the gradient contributes to the normal.
           const rise = float(1).sub(x2.mul(x2)).toVar(), lip = min(rise, LIP_ROUND).toVar()
           nose = rise.sub(lip).add(lip.mul(lip).mul(1 / (2 * LIP_ROUND))).mul(tall).mul(resolved)
+        } else if (!stateIn || !foot) {
+          nose = float(1).sub(x2.mul(x2)).mul(tall)
         } else {
-          // Glass mirrors the crease under a ledge as a string of beads (#898).
-          const curve: GroundNode = glassWorld() ? mix(x2.mul(x2), x2, smoothstep(NOSE_ROUND[0], NOSE_ROUND[1], worldFoot.div(bedWidth))) : x2.mul(x2)
-          nose = float(1).sub(curve).mul(tall)
-        }
-        // A thin bed stands out less. Where a parting has healed, the two beds meet at one height whatever their
-        // thickness, so no groove or step runs on past it. A joint is a cut.
-        if (stateIn) {
           const thin = min(stateIn.z, float(1)).toVar(), edge = smoothstep(0, 1, x.abs()).toVar()
-          const bedFade = foot ? invHermite(foot.div(bedWidth.mul(stateIn.z)), 0.045, 1 / 0.1).toVar() : float(1)
-          nose = mix(mix(tall.mul(thin), float(0.4), edge), nose.mul(thin), stateIn.w)
-          // The light on a ledge is read from the slope between two pixels, so it leaves while a bed is still seven pixels
-          // thick. Finer than that it breaks into beads and dots; a joint's groove likewise (JOINT_PIXELS). It leaves for
-          // the height the two beds share at their parting: a thin bed goes before the thick one beside it, and leaving
-          // for nothing would put a step, drawn as a row of dots, along every parting between the two.
-          if (foot) nose = mix(float(0.4).sub(edge.mul(stateIn.w).mul(0.4)), nose, bedFade)
+          const bedFade = invHermite(foot.div(bedWidth.mul(stateIn.z)), 0.045, 1 / 0.1).toVar()
+          if (glassWorld()) {
+            const curve = mix(x2.mul(x2), x2, smoothstep(NOSE_ROUND[0], NOSE_ROUND[1], foot.div(bedWidth)))
+            const lip = float(1).sub(curve).mul(tall).mul(thin)
+            nose = mix(mix(tall.mul(thin), float(0.4), edge), lip, stateIn.w)
+            nose = mix(float(0.4).sub(edge.mul(stateIn.w).mul(0.4)), nose, bedFade)
+          } else {
+            // Both beds reach the same height with a level tangent. A cusp here
+            // lights alternating pixel pairs along a sandstone lip.
+            const centre = mix(float(0.4), tall.mul(thin), bedFade)
+            nose = mix(centre, float(1).sub(stateIn.w).mul(0.4), edge)
+          }
           if (jointIn && foot) nose = nose.sub(jointIn.mul(0.6).mul(invHermite(foot, JOINT_PIXELS.cut, 1 / (JOINT_PIXELS.dark - JOINT_PIXELS.cut))))
           // What is left still dips at every open parting, and glass mirrors that groove as a string of beads. There the
           // whole relief leaves for one flat height, by a measure all beds share, so no step stands between two of them.
@@ -2886,17 +2895,21 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const trainMask = hermite(corridor, 0.02, 1 / 0.62).mul(0.92).add(0.08)
           const megaC = marsAeolianCrest(along.mul(Math.PI * 2 * MARS_MEGA_FREQ).add(warp.mul(6.8)).add(bifurcate))
           const signed = megaC.sub(0.5).mul(megaRes).mul(trainMask)
-          rippleH.addAssign(signed.mul(MARS_MEGA_AMP))
+          rippleH.addAssign(signed.mul(MARS_MEGA_AMP * 2.35))
           crestTone.addAssign(signed.mul(0.88))
         })
         // Fine close-up aeolian dust ripples (~0.29 m spacing), slightly angled across micro-basins.
         If(camDist.lessThan(MARS_FINE_REACH), () => {
           const fineRes = resolved(MARS_FINE_FREQ).mul(invHermite(camDist, 10, 1 / (MARS_FINE_REACH - 10))).toVar()
           If(fineRes.greaterThan(0.002), () => {
-            const fineAlong = along.mul(0.96).add(across.mul(0.28))
-            const fineC = marsAeolianCrest(fineAlong.mul(Math.PI * 2 * MARS_FINE_FREQ).add(warp.mul(2.1)))
+            const k = Math.PI * 2 * MARS_FINE_FREQ
+            const fineC = marsAeolianCrest(along.mul(0.96 * k).add(across.mul(0.28 * k)).add(warp.mul(2.1)))
             const signedF = fineC.sub(0.5).mul(fineRes)
-            rippleH.addAssign(signedF.mul(MARS_FINE_AMP))
+            // Water packs the fine dust flat. Leave the colour and larger ridges
+            // intact, but keep the wet sheen from tracing every crest in dots.
+            // Mars has a sea. Reading the inland lake table here would pull it into the normals pass.
+            const loose = biomeWetShore ? smoothstep(WET_REACH_LEAST, WET_REACH, p.y.sub(sea)) : float(1)
+            rippleH.addAssign(signedF.mul(MARS_FINE_AMP * 2.35).mul(loose))
             crestTone.addAssign(signedF.mul(0.40))
           })
         })
@@ -3113,11 +3126,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         .mul(float(1).sub(smoothstep(0.42, 0.62, slope))).mul(0.55)
       out.assign(cling)
       if (bed) {
-        const below = float(1).sub(bed.x.fract()).mul(geologyRock.x).mul(thick)
+        const below = bed.x.add(0.5).fract().sub(0.5).abs().mul(geologyRock.x).mul(thick)
         const depth = smoothstep(-0.6, 0.7, grain).mul(0.26).add(0.12).add(shelf.mul(0.09)).toVar()
         // Too thin for a pixel, a cap is drawn wider and fainter, not as a hard line.
-        const wide = max(depth, worldFoot.mul(1.6)).toVar()
-        const cap = float(1).sub(smoothstep(wide.mul(0.72), wide.mul(1.06).add(worldFoot.mul(0.6)), below)).mul(depth.div(wide))
+        const wide = max(depth, worldFoot.mul(2.5)).toVar()
+        // Centre the snow on the lip so its coverage agrees where the bed index wraps.
+        const cap = float(1).sub(smoothstep(0, wide, below)).mul(depth.div(wide))
           .mul(bed.y).mul(bed.z)
           .mul(smoothstep(-0.30, -0.06, grain.add(shelf.mul(0.35)))).mul(float(1).sub(smoothstep(0.68, 0.86, slope))).mul(0.6)
         out.assign(max(out, cap))
@@ -4054,7 +4068,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const ms = curMarsSignal.toVar()
       If(uMarsRealism.greaterThan(0.5), () => {
         // Sharp-crested wind ripples and megaripples (pre-antialiased in marsSignal.x).
-        height.addAssign(ms.x.mul(2.35))
+        height.addAssign(ms.x)
         if (withRouteLook) {
           const groove = curLookPat.w.mul(curLookPat.z).mul(invHermite(roadDist, 1.6, 1 / 0.6))
           height.subAssign(groove.mul(0.025).mul(resolved(1.8)).mul(uDetail))
@@ -4490,7 +4504,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         curLookAux = biomeRouteLook ? makeLookAux(curSnowNode ?? float(0), curLookPat, includeDecking, curRoadPad.padMask, curRoadPad.roadAlong, roadWeather) : vec4(0.8, 0, 0, 0)
       }
       const effectiveGeo = geologyOn && !usePbrAlpine
-      curGeo = effectiveGeo ? makeGeologyNodes(curGlacial ? curGlacial.held : curSnowNode, biomeAlpine, curRoadPad.paved, geoTier2, curAscentGranite?.w) : curGeo
+      // Snow and moss fill fine cracks. Bare cliffs keep their dark partings at distance.
+      curGeo = effectiveGeo ? makeGeologyNodes(curGlacial ? curGlacial.held : curSnowNode, biomeAlpine,
+        curRoadPad.paved, geoTier2, curAscentGranite?.w, biomeGlacial || biomeLayeredPack === 'mire') : curGeo
       curMarsSignal = biomeMars ? makeMarsSignal(curSnowNode, base.rockAmount, curRoadPad.paved) : vec4(0, 0, 0, 0)
       curDesertAeolian = biomeDesert
         ? makeAeolianSandSignal({
