@@ -33,6 +33,12 @@ describe('Mire manatee smooth analytical dermal shader & zero grid invariants (#
       expect(src).not.toMatch(/\.fwidth\s*\(/)
       expect(src).not.toMatch(/sin\([^)]+\)\s*\.\s*mul\(\s*cos\(/)
     }
+
+    // Underwater caustics and Mire biofilm must use smooth interpolated normalWorld.y when
+    // geometry has normals so curved underwater creatures never show flat-triangle caustic quads (#1757).
+    const uw = readFileSync(resolve(ROOT, 'src/world/water/underwater.ts'), 'utf8')
+    expect(uw).toContain("builder.hasGeometryAttribute?.('normal')")
+    expect(uw).toContain('normalWorld.y')
   })
 
   it('keeps manateeBody vertex paint free of vertex-Nyquist high-frequency trig noise', () => {
