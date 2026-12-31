@@ -125,7 +125,7 @@ export const bladePass: TerrainPass = {
       if (data.roadDist[Math.round((z + size / 2) / cell) * n + Math.round((x + size / 2) / cell)] < radius + 6) continue
       if (clusters.some(p => wrapDelta(x, p.x, size) ** 2 + wrapDelta(z, p.z, size) ** 2 < (p.radius + radius + (152 - 145 * s.cragDensity) * scale) ** 2)) continue
       if (!clear(data, x, z, radius)) continue
-      if (crossesTrough(x, z, radius)) continue
+      if (crossesTrough(x, z, radius * .55)) continue
       const r = .67 * radius
       if (Math.min(sample.heightAt(x + r, z), sample.heightAt(x - r, z),
         sample.heightAt(x, z + r), sample.heightAt(x, z - r)) < Math.max(3, y - 11)) continue
