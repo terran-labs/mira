@@ -636,7 +636,16 @@ export class ReySocial {
             }
             if (scene && player?.parkedSupport?.length) {
               if (this.truck?.parent !== scene) {
-                this.truck = scene.children.find(child => child.visible && child.userData.vehicleTouch?.().kind === 'omega')
+                // ParkedOmega copies the chassis collider first. Other drivers'
+                // trucks can appear earlier in the scene than the one we left.
+                this.scratchDir.copy(player.parkedSupport[0].translation())
+                this.truck = undefined
+                let nearest = Infinity
+                for (const child of scene.children) {
+                  if (!child.visible || child.userData.vehicleTouch?.().kind !== 'omega') continue
+                  const d = child.position.distanceToSquared(this.scratchDir)
+                  if (d < nearest) { nearest = d; this.truck = child }
+                }
               }
               const truck = this.truck
               if (truck && aroundOmega(truck, truck.userData.vehicleTouch().wheels, rx, rz, yx, yz, wrap, this.detour)) {

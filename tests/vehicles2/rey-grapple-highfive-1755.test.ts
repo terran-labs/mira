@@ -110,6 +110,21 @@ it('clears both rows of parked tires even when starting beside a rotated driver 
   expect(p.distanceTo(to)).toBeLessThan(1.5)
 })
 
+it('routes around the Omega Rey exited even when another driver arrived first', () => {
+  const scene = new T.Scene(), other = new T.Group(), parked = new T.Group()
+  scene.add(other, parked)
+  other.position.x = 15
+  for (const truck of [other, parked]) truck.userData.vehicleTouch = () => ({ kind: 'omega', wheels: [] })
+  scene.userData.playerVehicleCache = { active: { parkedSupport: [{ translation: () => parked.position }] } }
+  const social = new ReySocial()
+  const off = registerWildlifeSource(visit => visit(0, 0, -5, 1, 2, 'glacial-yeti', 'a Yeti family', true, 14))
+  onTestFinished(off)
+  social.startGreeting()
+  const control = social.step(.01, true, false, 0, .92, 5, 0, -1, parked.quaternion, scene, 0)
+  expect(Math.abs(control.velX)).toBeGreaterThan(0)
+  expect(control.velZ).toBeLessThan(0)
+})
+
 it('meets on the same pad with opposed palms, bursts once and clears contact on input', () => {
   const scene = new T.Scene(), group = new T.Group(), root = new T.Group()
   const rig = new ReyRig(), social = new ReySocial()
