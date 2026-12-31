@@ -61,7 +61,7 @@ const crustField = Fn(([p, time, bank, blur, cells]: [Point, Scalar, Scalar, Sca
   // same eddies that break the rafts, so they travel with the hot core.
   const thread = grain(p.mul(vec2(31, 5)).add(torn.mul(1.7)).add(flake.mul(.69)), cells).toVar()
   const heat = hot.mul(.355).add(torn.mul(.30)).add(flake.mul(.21)).add(cinder.mul(.17))
-    .add(line.mul(.1204)).add(thread.mul(.32)).sub(.047).mul(inner).toVar()
+    .add(line.mul(.1204)).add(thread.mul(.32)).sub(.03).mul(inner).toVar()
   // A last thread of incandescence in the skin, then cooler broken clinker.
   const fleck = grain(p.mul(127), cells).toVar()
   const vein = float(1).sub(smoothstep(.004, .034, flake.add(torn.mul(.18)).sub(.59).abs()))

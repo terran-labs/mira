@@ -1182,14 +1182,19 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
         const t = max(confluence.y, confluence.y.mul(1 / 6)).toVar()
         const x = uv().x.toVar()
         const travel = t.sub(clock.mul(.76)).toVar()
-        const bend = fallGrain(vec2(x.mul(.85), travel.mul(3.2))).sub(.5).toVar()
-        const eddy = fallGrain(vec2(x.mul(3.8), travel.mul(12))).sub(.5).toVar()
+        // Keep the fitted feeder exactly as drawn. Switch to the shared
+        // corner hash only below the lip, where thin, fast threads magnify
+        // differences in mobile sine precision.
+        const flight = smoothstep(0, .08, t).mul(fireLava).toVar()
+        const strandNoise = (p: Node<'vec2'>) => mix(noise(p), fallGrain(p), flight)
+        const bend = strandNoise(vec2(x.mul(.85), travel.mul(3.2))).sub(.5).toVar()
+        const eddy = strandNoise(vec2(x.mul(3.8), travel.mul(12))).sub(.5).toVar()
         const strand = x.add(bend.mul(.38)).add(eddy.mul(.115)).toVar()
-        const folds = fallGrain(vec2(strand.mul(1.62), travel.mul(2.3))).toVar()
-        const fibre = fallGrain(vec2(strand.mul(6.7), travel.mul(5.1))).toVar()
+        const folds = strandNoise(vec2(strand.mul(1.62), travel.mul(2.3))).toVar()
+        const fibre = strandNoise(vec2(strand.mul(6.7), travel.mul(5.1))).toVar()
         // Fade out the thinnest detail before it can sparkle at range.
         const detail = invHermite(distSq, 225, 1 / 1800).toVar()
-        const streak = mix(float(.5), fallGrain(vec2(strand.mul(10.2), travel.mul(14))), detail).toVar()
+        const streak = mix(float(.5), strandNoise(vec2(strand.mul(10.2), travel.mul(14))), detail).toVar()
         const heat = hermite(folds.mul(.45).add(fibre.mul(.37)).add(streak.mul(.18)), .25, 2.18).toVar()
         const tear = invHermite(t.add(bend.mul(.18)).abs(), .014, 6).toVar()
         const splash = hermite(t.add(eddy.mul(.13)), .89, 10).toVar()

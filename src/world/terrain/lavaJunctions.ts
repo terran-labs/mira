@@ -12,7 +12,7 @@ const run = 10
 
 /** Bake only surface weights. Never move a vertex or modify the drape. */
 export function joinLava(geometry: BufferGeometry, data: TerrainData, river: LavaRiver, sea: number) {
-  if (!data.fireRegions || data.settings.look !== 0) return geometry
+  if (!data.fireRegions || data.settings.look !== 0 || !(data.size > 0)) return geometry
   const { size } = data
   const p = geometry.getAttribute('position'), c = geometry.getAttribute('confluence')
   for (let i = 0; i < p.count; i++) {
