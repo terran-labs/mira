@@ -154,6 +154,25 @@ describe('#1736 direct planet/seed link star-zoom warp background', () => {
     expect(g.resumeMaps).toHaveBeenCalledOnce()
   })
 
+  it('marks lobby opening played during warpHold so returning to the lobby never replays a dark Big Bang opening', () => {
+    const g = makeGalaxy(false)
+    g.paintMaps = vi.fn()
+    g.resize = vi.fn()
+    g.refreshGlass = vi.fn()
+    g.loop = vi.fn()
+
+    g.holdWarp('alpine', lobbyLook('alpine'))
+    g.show()
+    expect(g.opening).toBeNull()
+
+    // After entering play (clearWarp) and later returning to the lobby (show), opening stays null
+    // and returningMark fades the wordmark in over the lit solar system.
+    g.clearWarp()
+    g.show()
+    expect(g.opening).toBeNull()
+    expect(g.returning).not.toBeNull()
+  })
+
   it('keeps prefers-reduced-motion: reduce completely calm in holdWarp', () => {
     const g = makeGalaxy(true)
     g.holdWarp('alpine', lobbyLook('alpine'))

@@ -3968,8 +3968,9 @@ export class Galaxy {
     // click, wheel or key goes straight to the settled lobby.
     const intro = Math.round(introMode.value)
     // Every load plays the Big Bang in full. Coming back from a world is not a load: only the
-    // name fades in again (returningMark). A direct-link warp skips the lobby opening completely (#1736).
-    if (this.warpHold) { this.opening = null; this.openingBannerReady = false; this.chrome(null); this.returning = null }
+    // name fades in again (returningMark). A direct-link warp skips the lobby opening completely
+    // and marks it played so leaving the world back to the lobby shows the lit system at once (#1736).
+    if (this.warpHold) { this.opening = null; this.openingBannerReady = false; this.chrome(null); this.returning = null; openingPlayed = true }
     else if (intro > 0 && !openingPlayed && !this.reduced.matches) { this.opening = { start: null, mode: intro as OpeningMode }; openingPlayed = true }
     else if (openingPlayed && !this.reduced.matches) this.returning = this.present.now
     this.paintMaps(); this.resize()
