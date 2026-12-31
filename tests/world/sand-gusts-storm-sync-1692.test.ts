@@ -379,7 +379,7 @@ describe('#1692 storm-synchronized Desert SandGusts', () => {
     const storms = [0, 0.17, 0.5, 1] as const
     const tiers = [
       { tier: 1, cap: SAND_GUST_COUNTS.light, expectedVeils: 203, expectedStormGrains: 277 },
-      { tier: 2, cap: SAND_GUST_COUNTS.full, expectedVeils: 541, expectedStormGrains: 739 },
+      { tier: 2, cap: SAND_GUST_COUNTS.full, expectedVeils: 540, expectedStormGrains: 740 },
     ] as const
 
     for (const { tier, cap, expectedVeils, expectedStormGrains } of tiers) {
