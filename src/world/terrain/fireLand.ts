@@ -83,13 +83,13 @@ function cone(l: TerrainLayout, x: number, dz: number, r: number, ux: number, uz
   // The shoulder follows broad radial folds. Keep the shorter breaks
   // on the rim, where a whole sector of the crater has fallen in.
   const rib = perlin(ux * 1.65, uz * 1.65, l.seeds.ridge)
-  const upper = perlin(ux * 2.1, uz * 2.1, l.seeds.rim)
+  const upper = perlin(ux * 1.8, uz * 1.8, l.seeds.rim)
   const radius = R + Math.max(0, along) * .23
-  const crest = rc + R * (.077 + .046 * upper)
+  const crest = rc + R * (.077 + .032 * upper)
   const t = Math.max(0, 1 - (Math.max(r, crest) - crest) / (radius - crest))
   const shoulder = t * (.2 + .8 * t)
   const lip = smoothstep(.85 * rc, crest, r)
-  const ridge = gate * lip * (.103 + .10 * upper + .073 * rib)
+  const ridge = gate * lip * (.103 + .097 * upper + .061 * rib)
   const y = 14 + v.height * shoulder * (.44 + ridge)
   return Math.max(y, v.floorHeight * (1 - lip))
 }

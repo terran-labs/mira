@@ -13,7 +13,7 @@ function fracturePlan(l: TerrainLayout, s: TerrainSettings) {
   const size = l.half * 2
   const broken = smoothstep(.2, .68, s.cragDensity)
   const high = smoothstep(124, 182, s.mesaHeight)
-  const rows = Math.max(3, Math.round(size / (57 - 18 * broken - 14 * high)))
+  const rows = Math.max(3, Math.round(size / (54 - 19 * broken - 18 * high)))
   const cols = Math.max(3, Math.round(size / (166 - 104 * broken - 40 * high)))
   const pitch = size / rows, span = size / cols
   const wind = Math.atan2(l.windZ, l.windX)
@@ -37,11 +37,11 @@ function fracturePlan(l: TerrainLayout, s: TerrainSettings) {
     // diagonal needs two equal rows at the top to bridge that cut.
     const row = axis & 1 ? 4 * Math.SQRT1_2 : 4
     const crown = axis === 3 ? row / 2 : 0
-    const length = span * ((k % 7 === 0 ? .42 : .95) + (k >>> 24) / 512)
-    const width = (h & 15) === 0 ? 18 : 4 + ((h >>> 4) & 7) * (.95 - .43 * broken)
+    const length = span * ((k % 7 === 0 ? .5 : 1.14) + (k >>> 24) / 480)
+    const width = (h & 15) === 0 ? 18 : 4 + ((h >>> 4) & 7) * (.74 - .36 * broken)
     const gap = Math.round((width - crown) / row) * row + crown
     const bias = ((h >>> 11) & 7) * .16 - .56
-    const rake = [0, 0, 1, -1][(k >>> 16) & 3]
+    const rake = [0, 0, 0, 0, 0, 0, 1, -1][(k >>> 16) & 7]
     const leg = { x, z, dx, dz, length, gap, bias, rake, crown }
     legs.push(leg)
     // Index only the bins touched by the two slopes. Translate across
@@ -72,8 +72,8 @@ export interface Crust { glass: number }
 
 /** Three planes, steepening from 7 to 16 to 26 degrees toward the lip. */
 export function foldHeight(back: number) {
-  return Math.max(0, (24 - back) * .123) + Math.max(0, (16 - back) * .164)
-    + Math.max(0, (9 - back) * .201)
+  return Math.max(0, (24 - back) * .123) + Math.max(0, (17 - back) * .164)
+    + Math.max(0, (11 - back) * .201)
 }
 
 export function pressure(l: TerrainLayout, s: TerrainSettings, x: number, z: number, mask: Crust) {
