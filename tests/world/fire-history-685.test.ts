@@ -90,7 +90,9 @@ describe('Fire history', () => {
       expect(s.startY).toBe(p[1])
       expect(s.endY).toBe(p[p.length - 2])
       if (p.length > 3) expect(s.endY).toBeLessThan(s.startY!)
-      expect(s.texels).toBeGreaterThan(0)
+      // Each downhill sample lands on a different texel. An overlapping
+      // older deposit must not make any part of this flow disappear.
+      expect(s.texels).toBeGreaterThanOrEqual(p.length / 3)
     }
   })
 
