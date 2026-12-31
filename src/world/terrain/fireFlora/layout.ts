@@ -271,23 +271,31 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
     }
     if (tooClose) continue
     const core = soilCore(cx, cz)
-    if (core < 0.25 && random() > 0.35) continue
+    const cy = sampler.heightAt(cx, cz)
+    const edgeElevation = cy < 14 || cy > 24
+    const loneSentinel = i > 0 && random() < (edgeElevation ? 0.35 : 0.10)
+    if (!loneSentinel && core < 0.25 && random() > 0.35) continue
     const beforePocket = sites.length
     // Pack 4 to 7 tall canopy anchors + palms tightly inside a compact 8.5..10.5 m pocket core,
-    // leaving sparse coastal-fringe and outer-rim trees as occasional dramatic lone sentinels (#1700 Round 3).
-    const coastal = sampler.heightAt(cx, cz) < 14
-    const loneSentinel = i > 0 && random() < (coastal ? 0.45 : 0.14)
-    const canopyTries = loneSentinel ? 1 : core >= 0.75 ? 11 : core >= 0.5 ? 8 : 5
-    for (let j = 0; j < canopyTries; j++) {
-      const th = random() * Math.PI * 2
-      const rad = loneSentinel ? 0 : Math.pow(random(), 1.15) * (core >= 0.75 ? 9.5 : 8.0)
-      const px = cx + Math.cos(th) * rad
-      const pz = cz + Math.sin(th) * rad
-      const roll = random()
-      const kind: Species = loneSentinel
-        ? (roll < 0.55 ? 'araucaria' : 'fern')
-        : roll < 0.44 ? 'araucaria' : roll < 0.78 ? 'fern' : roll < 0.90 ? 'cycad' : 'rosette'
-      if (plant(px, pz, kind) && loneSentinel) sentinelIndices.add(sites.length - 1)
+    // leaving sparse coastal-fringe and high-ridge trees as occasional dramatic lone sentinels (#1700 Round 3).
+    if (loneSentinel) {
+      const kind: Species = random() < 0.62 ? 'araucaria' : 'fern'
+      for (let t = 0; t < 4; t++) {
+        const px = cx + (t === 0 ? 0 : (random() - 0.5) * 6)
+        const pz = cz + (t === 0 ? 0 : (random() - 0.5) * 6)
+        if (plant(px, pz, kind)) { sentinelIndices.add(sites.length - 1); break }
+      }
+    } else {
+      const canopyTries = core >= 0.75 ? 11 : core >= 0.5 ? 8 : 5
+      for (let j = 0; j < canopyTries; j++) {
+        const th = random() * Math.PI * 2
+        const rad = Math.pow(random(), 1.15) * (core >= 0.75 ? 9.5 : 8.0)
+        const px = cx + Math.cos(th) * rad
+        const pz = cz + Math.sin(th) * rad
+        const roll = random()
+        const kind: Species = roll < 0.44 ? 'araucaria' : roll < 0.78 ? 'fern' : roll < 0.90 ? 'cycad' : 'rosette'
+        plant(px, pz, kind)
+      }
     }
     if (sites.length > beforePocket) groveCenters.push({ x: cx, z: cz })
   }
