@@ -566,9 +566,9 @@ export function createFireFlora(
         let sec = 0
         if (small) {
           sec = Math.floor((Math.atan2(entry.x - eye.x, entry.z - eye.z) + Math.PI) * (16 / Math.PI)) & 31
-          // On Phone/Medium, thin back-row plants occluded behind >= 2 closer tall crowns (> 18 m)
-          // before flattening anything in front to a 2-triangle impostor (#1700).
-          if (distance > 18 && crownSector[sec] >= 2) continue
+          // On Phone/Medium, thin only half of deeply occluded back-row plants (> 24 m behind >= 3
+          // closer tall crowns in the exact same narrow sector) before flattening anything in front (#1700).
+          if (distance > 24 && crownSector[sec] >= 3 && (index & 1) === 1) continue
         }
         const level = field.step(index, (distance * zoom) / entry.size, elapsed, reaches),
           mix = field.mix[index]
@@ -596,11 +596,6 @@ export function createFireFlora(
         }
         if (small && distance < 36 && (p.kind === 'araucaria' || p.kind === 'fern')) {
           if (crownSector[sec] < 4) crownSector[sec]++
-          if (distance < 16) {
-            const left = (sec + 31) & 31, right = (sec + 1) & 31
-            if (crownSector[left] < 4) crownSector[left]++
-            if (crownSector[right] < 4) crownSector[right]++
-          }
         }
       }
       elapsed = 0
