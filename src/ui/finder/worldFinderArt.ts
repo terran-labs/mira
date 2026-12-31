@@ -24,24 +24,26 @@ export const CATEGORY_ART: Record<string, CategoryArtSpec> = {
     accent: '#6be6bc',
     emptySubtitle: 'Quiet out here right now',
     svg: `<svg class="finder-silhouette" viewBox="0 0 64 44" aria-hidden="true" focusable="false">
-      <circle cx="48" cy="12" r="9" fill="currentColor" fill-opacity=".14"/>
-      <path d="M0 35c10-5 20-7 32-4s22 2 32-3v16H0Z" fill="currentColor" fill-opacity=".24"/>
-      <path d="M37 15c3.5-3.8 8.8-5.3 14.5-4.3-2.6 1.8-4 3.6-4.7 6.2 2.4-.7 5-.4 7.7.8-4.2 1.2-7.8 1-11.2-.5-2.1 1.6-4.1 1.5-6.3-2.2Z" fill="currentColor" fill-opacity=".86"/>
-      <path d="M13 36l1.8-9.5-3.3-3.2c-.8-.8-.5-2 .5-2.4l5.4-1.8 2.2-4.6c.4-.9 1.6-1.1 2.2-.3l1.2 1.4 2.1-3.3c.3-.5 1-.4 1.1.2l.4 2.4 2-1.9c.5-.4 1.2.1 1 .7l-1.4 3.8-3 1.9 3.6 3.7c2 .5 4.4.8 6.4 2.4l3.5 2.8-1.4 7.7h-2.5l.6-5.7-3.4-1.7-3.7 7.4h-2.6l2.4-7.4-5.7-1.4-2.5 8.8H13Z" fill="currentColor" fill-opacity=".95"/>
-      <circle cx="34" cy="9" r="1.2" fill="currentColor" fill-opacity=".8"/>
-      <circle cx="55" cy="22" r="1" fill="currentColor" fill-opacity=".65"/>
+      <circle cx="48" cy="13" r="10" fill="currentColor" fill-opacity=".14"/>
+      <path d="M0 36c12-4.5 23-5.5 34-3.5s19 1.5 30-2.5v14H0Z" fill="currentColor" fill-opacity=".22"/>
+      <path d="M35 16c4.2-4.4 10.2-6.2 16.5-4.8-2.8 2-4.4 4-5.2 6.8 2.6-.7 5.5-.3 8.2 1-4.5 1.3-8.4 1-12-.7-2.2 1.8-4.8 1.5-7.5-2.3Z" fill="currentColor" fill-opacity=".86"/>
+      <path d="M22.2 12.6c.4-1.5 1.5-2.7 3-3.2M23.5 11.4l.7-2.4M20.2 12.8c-.7-1.4-1.9-2.4-3.4-2.8M19.1 11.5l-.8-2.2" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>
+      <path d="M12.5 36.5 15.8 27c.5-1.5 1.7-2.6 3.3-3l2.6-.7-.8-4.4c-.3-1.4.4-2.8 1.7-3.4l2.7-1.2c.8-.4 1.7.1 1.8 1 .1.7-.3 1.4-1 1.7l-1.9.9.6 3.9 4.5 1.3c2.4.7 4.4 2.3 5.5 4.5l3.6 7.3c.3.6-.1 1.3-.8 1.3h-1.4c-.5 0-.9-.3-1.1-.7l-2.6-5.2-5.4-1.1-2.5 5.9c-.2.5-.7.8-1.2.8h-1.3c-.6 0-1-.6-.8-1.2l2-5.9-3.9-.3-2.4 6.5c-.2.5-.7.9-1.3.9h-1.2c-.6 0-1-.6-.8-1.2Z" fill="currentColor" fill-opacity=".95"/>
+      <circle cx="33" cy="9.5" r="1.2" fill="currentColor" fill-opacity=".75"/>
+      <circle cx="55.5" cy="23.5" r="1" fill="currentColor" fill-opacity=".6"/>
     </svg>`,
   },
   caves: {
     accent: '#a996ff',
     emptySubtitle: 'No cavern mouths charted',
     svg: `<svg class="finder-silhouette" viewBox="0 0 64 44" aria-hidden="true" focusable="false">
-      <ellipse cx="32" cy="31" rx="14" ry="12" fill="currentColor" fill-opacity=".16"/>
-      <path d="M0 44V17l9-7 11-5h24l11 6 9 6v27H47c0-10-4.8-18-15-18s-15 8-15 18H0Z" fill="currentColor" fill-opacity=".9"/>
-      <path d="M17 44c0-10 4.8-18 15-18s15 8 15 18h-6c0-6.8-3.4-12.5-9-12.5S23 37.2 23 44h-6Z" fill="currentColor" fill-opacity=".35"/>
-      <path d="M22 18l1.6 6.2 1.8-5.4 2.4 7.4 2.2-6.8 2.6 5.2 2.4-5.8 2.3 6.8 2.1-6.2 2.2 4.8L43 17H22Z" fill="currentColor" fill-opacity=".95"/>
-      <path d="M30 35l2-5 2 5-2 2.2Z" fill="currentColor" fill-opacity=".85"/>
-      <circle cx="32" cy="33" r="4.5" fill="currentColor" fill-opacity=".22"/>
+      <ellipse cx="32" cy="30" rx="16" ry="13" fill="currentColor" fill-opacity=".26"/>
+      <path d="M0 44V16l10-8 11-4h22l11 5 10 7v28H48c0-11-5.2-19.5-16-19.5S16 33 16 44H0Z" fill="currentColor" fill-opacity=".46"/>
+      <path d="M12 44c0-12.5 6.8-22 20-22s20 9.5 20 22h-5.5c0-9.6-5-16.8-14.5-16.8S17.5 34.4 17.5 44H12Z" fill="currentColor" fill-opacity=".86"/>
+      <path d="M21 20l1.8 6.4 2-5.2 2.5 7.6 2.3-6.4 2.4 5.6 2.3-5.8 2.4 7 2-5.8 2.3 4.8L43 20c-3.2-2.6-6.9-4-11-4s-7.8 1.4-11 4Z" fill="currentColor" fill-opacity=".96"/>
+      <path d="M29.6 36.5 32 29.5l2.4 7L32 39.2Z" fill="currentColor" fill-opacity=".95"/>
+      <circle cx="32" cy="33.5" r="5.5" fill="currentColor" fill-opacity=".28"/>
+      <path d="M23 41h18" stroke="currentColor" stroke-opacity=".42" stroke-width="1.4" stroke-linecap="round"/>
     </svg>`,
   },
   peaks: {
