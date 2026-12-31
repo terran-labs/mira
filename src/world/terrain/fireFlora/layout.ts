@@ -252,7 +252,7 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
   const sentinelIndices = new Set<number>()
   const minGroveGap = 26
   const reach = Math.min(size * 0.48, layout.islandRadius * 1.25)
-  const candidates = Math.min(340, Math.max(64, Math.round(reach / 3.2)))
+  const candidates = Math.min(440, Math.max(80, Math.round(reach / 2.4)))
   for (let i = 0; i < candidates; i++) {
     yield
     const a = random() * Math.PI * 2,
@@ -274,8 +274,9 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
     if (core < 0.25 && random() > 0.35) continue
     const beforePocket = sites.length
     // Pack 4 to 7 tall canopy anchors + palms tightly inside a compact 8.5..10.5 m pocket core,
-    // leaving ~10% of pockets as occasional dramatic lone sentinel umbrella trees or palms (#1700 Round 3).
-    const loneSentinel = i > 0 && random() < 0.12
+    // leaving sparse coastal-fringe and outer-rim trees as occasional dramatic lone sentinels (#1700 Round 3).
+    const coastal = sampler.heightAt(cx, cz) < 14
+    const loneSentinel = i > 0 && random() < (coastal ? 0.45 : 0.14)
     const canopyTries = loneSentinel ? 1 : core >= 0.75 ? 11 : core >= 0.5 ? 8 : 5
     for (let j = 0; j < canopyTries; j++) {
       const th = random() * Math.PI * 2
