@@ -796,6 +796,10 @@ During play, caverns prepare their far meshes with the world and build their nea
 colliders when the camera or a moving body approaches. Calls without a camera build eagerly
 (`#151`, 13 December 2026; `Caverns.ts`).
 
+Only the detailed 1 m rock casts sun shadows on desktop. If none is present at
+entry or a quality change, a hidden triangle in the same rock material prepares
+the sun depth graphs under cover. It stays hidden during play (#1130).
+
 The terrain worker builds the great hall (#1383) with the near cave and transfers its
 stone, separate collision mesh and floor shading. The stone shares the dripstone draw.
 On Medium the worker splits twelve spans on the curtain's broad face. The extra

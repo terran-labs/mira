@@ -31,6 +31,37 @@ const layout = (m: THREE.Mesh) => ({
   indexed: m.geometry.index !== null, receiveShadow: m.receiveShadow, castShadow: m.castShadow,
 })
 
+it('prepares the near rock’s sun shadows before a desktop driver reaches the first cave', () => {
+  applyPlanet('ares', 102488, { nameSeed: 1 })
+  params.set(terrainCaves.def.id, 1)
+  params.set(qualityProfile.def.id, 2)
+  const data = generateTerrain(102488, currentTerrainSettings()); sealSeam(data)
+  const cave = data.caverns![0]
+  const scene = new THREE.Scene(), physics = createWorld(9.81), look = createTerrainMaterial(), rock = createCaveRock(look)
+  const camera = new THREE.PerspectiveCamera()
+  const clip = new THREE.MeshStandardNodeMaterial()
+  const caves = new Caverns(scene, physics, new HeightSampler(data), camera, look, rock, true, true, () => clip)
+  try {
+    const prepared = [...caves.precompileMeshes()]
+    expect(caves.nearBuiltCount).toBe(0)
+    const caster = prepared.find(m => m.material === rock.material && m.castShadow)
+    expect(caster, 'both sun maps need the rock before the drive').toBeDefined()
+    expect(scene.getObjectById(caster!.id)).toBe(caster)
+    expect(caster!.visible).toBe(false)
+    expect([...caves.precompileQualityMeshes()]).toContain(caster)
+    camera.position.set(cave.centreX, 0, cave.centreZ)
+    for (let i = 0; i < 2000 && !caves.nearBuiltCount; i++) {
+      caves.syncColliders(cave.centreX, cave.centreZ)
+      caves.update(1 / 60)
+    }
+    const near = [...caves.precompileMeshes()].find(m => m.name === 'cavern-rock-1m')!
+    expect(layout(caster!)).toEqual(layout(near))
+    expect(near.material).toBe(caster!.material)
+  } finally {
+    caves.dispose(); clip.dispose(); rock.dispose(); look.dispose(); physics.free()
+  }
+})
+
 it('asks for them in the background after the landing, as the meshes that will be drawn', () => {
   applyPlanet('alpine', 856324, { nameSeed: 1 })
   params.set(terrainCaves.def.id, 1)
