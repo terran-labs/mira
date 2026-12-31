@@ -1696,12 +1696,6 @@ export function createEnvironment(
       si.ice = Math.max(rawIce, sunDogForceFloor(sunDogFrequency.value)) * sunDogGate
       si.tint = cachedGlowTint
       const so = sunOptics(si, sunOpticsLive.optics)
-      if (fireStormFill < 1) {
-        // Keep terminator ambientKeys matched to dimmed storm camAmbient so ambientScale never inflates distant spires (#1695).
-        for (let i = 1; i < AMBIENT_HEIGHTS.length; i++) {
-          tl.ambientKeys[i] = Math.max(tl.ambientKeys[0], tl.ambientKeys[i] * fireStormFill)
-        }
-      }
       if (ecl.fraction > 0) {
         so.corona *= ecl.glareScale
         so.lobe *= ecl.glareScale
@@ -2049,13 +2043,7 @@ export function createEnvironment(
         keySun[0] = termBx * c; keySun[1] = meter; keySun[2] = termBz * c
         horizonColors(keySun, sp, hcKey, lightRadiance)
         const share = lowSunGrade(meter) * SUNWARD_ADAPT, kt = sanitizeRGB(hcKey.toward, 50), kz = sanitizeRGB(hcKey.zenith, 50)
-        if (fireStormFill < 1) {
-        // Keep terminator ambientKeys matched to dimmed storm camAmbient so ambientScale never inflates distant spires (#1695).
-        for (let i = 1; i < AMBIENT_HEIGHTS.length; i++) {
-          tl.ambientKeys[i] = Math.max(tl.ambientKeys[0], tl.ambientKeys[i] * fireStormFill)
-        }
-      }
-      if (ecl.fraction > 0) {
+        if (ecl.fraction > 0) {
           const ss = ecl.skyScale, ez = ecl.zenithDeepen, eh = eclipseHorizonScratch
           for (let i = 0; i < 3; i++) {
             const kzE = kz[i] * ss * (1 + (ECLIPSE_ZENITH_TINT[i] - 1) * ez)
@@ -2482,12 +2470,6 @@ export function createEnvironment(
         sky.volcanicCosmic.value, sun[1], sky.volcanicVent.value.w,
         midRgbScratch,
       )
-      if (fireStormFill < 1) {
-        // Keep terminator ambientKeys matched to dimmed storm camAmbient so ambientScale never inflates distant spires (#1695).
-        for (let i = 1; i < AMBIENT_HEIGHTS.length; i++) {
-          tl.ambientKeys[i] = Math.max(tl.ambientKeys[0], tl.ambientKeys[i] * fireStormFill)
-        }
-      }
       if (ecl.fraction > 0) {
         const ss = ecl.skyScale, ez = ecl.zenithDeepen
         const midUp = smoothstep(0.02, 0.55, 0.35)
