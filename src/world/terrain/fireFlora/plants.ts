@@ -249,9 +249,8 @@ export function grow(kind: Species, lod: Level, seed: number, measure?: HardPart
         for (let j = 0; j < 27; j++) {
           const value = 0.54 + 0.40 * rand() + 0.38 * f
           if (far) continue
-          if (!hero && (j & 1) === 1) continue
           const q = 0.07 + j * 0.034,
-            side = (!hero ? (j >> 1) & 1 : j & 1) ? 1 : -1
+            side = j % 2 ? 1 : -1
           const base = frond(q)
           const length = (0.16 + 0.91 * pow(sin(PI * q), 0.78)) * (1 - 0.24 * f)
           const slope = frond(q + 0.03)
@@ -270,7 +269,7 @@ export function grow(kind: Species, lod: Level, seed: number, measure?: HardPart
           const lowerAged = f < 0.25 ? 0.55 : 0
           const red = (t: number) => Math.min(1, lowerAged + (1 - fringe * (1 - Math.max(0.7 - 0.9 * t, 0.5 - 0.5 * t))))
           // Leaflets leave the frond to both sides. Their width turns with them, so that each one faces the sky.
-          p.feather(pinna, slope.clone().multiplyScalar(-side), (hero ? 0.225 : 0.32) * (1 - 0.5 * q), 0.24, tile.fern, hero ? 4 : 2, hero ? 2 : 1, value, undefined, red)
+          p.feather(pinna, slope.clone().multiplyScalar(-side), 0.225 * (1 - 0.5 * q), 0.24, tile.fern, hero ? 4 : 1, hero ? 2 : 1, value, undefined, red)
         }
         if (far) p.feather(frond, radial(a + PI / 2), 0.98, -0.36, tile.plume, 5, 1, 1)
       }
