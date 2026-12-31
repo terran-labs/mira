@@ -7,7 +7,6 @@ import type { TownSite, Station } from './roads'
 type Paint = readonly number[]
 const finish=(f:number)=>SPACE_BASE_PARTS.findIndex(p=>p.finish===f)
 const stone=finish(SPACE_BASE_FINISH.shell),trim=finish(SPACE_BASE_FINISH.trim)
-const lamp=SPACE_BASE_PARTS.findIndex(p=>p.surface[2]===1.05)
 const glow=SPACE_BASE_PARTS.findIndex(p=>p.surface[2]>1.3)
 const leaf=SPACE_BASE_PARTS.findIndex(p=>p.surface[2]===.14)
 const rust=[183,93,62,stone], earth=[134,73,49,leaf], ceramic=[255,225,186,trim]
@@ -40,11 +39,12 @@ export function* garden(town:TownSite,far:boolean,climb:Station[]) {
     index.push(i,i+1,i+2)
     if(d)index.push(i,i+2,i+3)
   }
-  // A light strip colours the stone beneath it. Interpolate the packed
-  // material values across the face instead of adding lights or a pass.
+  // Fade only the colour of the reflected strip. Blending the material
+  // roles as well would trigger seasonal lamps halfway down the stone.
   function fade(top:Paint,base:Paint,a:Vector3,b:Vector3,c:Vector3,d:Vector3){
     face(top,a,b,c,d)
-    paint.splice(paint.length-8,8,...base,...base)
+    const shade=[Math.floor(base[0]*.49),Math.floor(base[1]*.49),Math.floor(base[2]*.49),glow]
+    paint.splice(paint.length-8,8,...shade,...shade)
   }
   // Clip each geodesic face against the equator before insetting the
   // pane. The ribs follow the actual pane edges even at the cut.
@@ -151,9 +151,9 @@ export function* garden(town:TownSite,far:boolean,climb:Station[]) {
     }
   }
   function lantern(p:Vector3) {
-    post(p,.14,1.35,.09,bronze,4)
-    post(raised(p,1.35),.1,.42,.42,amber,4)
-    post(raised(p,1.77),.42,.57,.06,[255,203,116,lamp],4)
+    post(p,.48,.25,.37,ceramic)
+    post(raised(p,.25),.37,.48,.27,cream)
+    post(raised(p,.73),.27,.29,.012,amber)
   }
   function palm(p:Vector3,h:number,seed:number){
     post(p,h*.023,h,.14,bronze)
@@ -232,7 +232,7 @@ export function* garden(town:TownSite,far:boolean,climb:Station[]) {
             if(i%4===0)lantern(point(i,17.55,44))
           }
           if((i-start)%2===0){
-            lantern(point(i,r-3,y))
+            lantern(point(i,r-1.5,y))
             rosette(point(i,r-7.6,y+.04),i,1.2+i%3*.25)
           }
           if(bottom<0 && r!==32){
