@@ -68,7 +68,7 @@ function makeNetProbe(opts: {
   const net = Object.create(NetClient.prototype)
   Object.assign(net, {
     id: 1,
-    conn: opts.connected ? { state: 'open' } : null,
+    conn: { state: opts.connected ? 'open' : 'closed' },
     welcomed: opts.connected,
     localOffline: !opts.connected && !opts.botsRemote,
     localAfterFull: false,
