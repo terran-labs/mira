@@ -155,10 +155,15 @@ type Ground = { glass: Signal; kept: Signal; natural: Signal; sunUp: Signal }
 class FireGlassLighting extends PhysicalLightingModel {
   private readonly glass: Signal
   private readonly kept: Signal
+  private readonly nightPolish: Signal
   constructor(private readonly ground?: Ground) {
     super()
     this.glass = ground?.glass ?? float(1)
     this.kept = ground?.kept ?? float(1)
+    // Follow skyMath.nightAmount. Rough joints return no violet sheen.
+    this.nightPolish = ground
+      ? smoothstep(-.2, 0, ground.sunUp).oneMinus().mul(smoothstep(.23, .69, roughness).oneMinus())
+      : float(0)
   }
 
   override ambientOcclusion(builder: NodeBuilder): void {
@@ -179,7 +184,10 @@ class FireGlassLighting extends PhysicalLightingModel {
     const overcast = body.mul(nightGroundLightU).mul(scatter).mul(ambientOcclusion.mul(.27).add(.73))
     const light = sky.add(reflectedLight.directDiffuse).dot(weights)
     const lift = overcast.sub(light.mul(mix(.71, 1.12, lowSun))).max(0).mul(this.ground.natural).mul(this.kept)
-    sky.addAssign(vec3(.96, .96, 1.12).mul(lift))
+    // Steep plates reflect the opposite bank. Carry the sky colour
+    // through their existing diffuse fill as well as the reflection.
+    const violet = vec3(.56, .08, 1.45).mul(this.nightPolish).mul(this.glass)
+    sky.addAssign(vec3(.96, .96, 1.12).add(violet).mul(lift))
   }
 
   override indirectSpecular(builder: NodeBuilder): void {
@@ -189,7 +197,8 @@ class FireGlassLighting extends PhysicalLightingModel {
     // Only a low sight line can catch the full horizon. A view down
     // onto the pavement sees the dark body beneath the polished skin.
     const grazing = smoothstep(.025, .30, normalView.dot(positionViewDirection).abs()).oneMinus()
-    const strength = this.ground ? mix(.12, FIRE_REFLECTION, grazing.mul(grazing)) : float(FIRE_REFLECTION)
+    const face = vec3(1.45, .72, 2.8).mul(this.nightPolish).add(.12)
+    const strength = this.ground ? mix(face, vec3(FIRE_REFLECTION), grazing.mul(grazing)) : float(FIRE_REFLECTION)
     radiance.mulAssign(mix(1, strength, this.glass))
     super.indirectSpecular(builder)
   }

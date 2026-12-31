@@ -2507,7 +2507,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
    * share one evaluation. Sierra also packs a ground colour channel weighted
    * toward the isotropic octaves, without changing the existing two outputs.
    */
-  const makeCloseGrain = (withMicro23: boolean, sierra = false): GroundNode => Fn(() => {
+  const makeCloseGrain = (withMicro23: boolean, sierra = false, fireSoil = false): GroundNode => Fn(() => {
     const out = sierra ? null : vec2(0).toVar()
     const sierraOut = sierra ? vec3(0).toVar() : null
     const near = camDist.lessThan(60)
@@ -2518,7 +2518,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const cycles = max(dx.dot(dx), dy.dot(dy)).sqrt().mul(primaryFrequency)
       return float(1).sub(smoothstep(0.28, 0.78, cycles))
     })().toVar() : undefined
-    If(sierra ? near : near.and(detail), () => {
+    // Medium can shed the close normal while retaining ground colour.
+    // Keep its filtered 3.1/m octave for both moss tone and the deposit edge.
+    const primaryEnabled = fireSoil ? detail.or(uMacro.greaterThan(0)) : detail
+    If(sierra ? near : near.and(primaryEnabled), () => {
       const primary = sierraPrimary ?? resolved(primaryFrequency).toVar()
       If(primary.greaterThan(0.001), () => {
         const g0 = mx_noise_float((sierra ? duffCoordinates(pN) : pN).mul(primaryFrequency)).mul(primary).toVar()
@@ -2531,7 +2534,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           .mul(float(1).sub(smoothstep(0.095, 0.27, worldFoot))).toVar() : null
         const r87 = resolved(8.7).toVar()
         const secondary = r87.greaterThan(0.001)
-        If(sierra ? secondary.and(detail) : secondary, () => {
+        If(sierra || fireSoil ? secondary.and(detail) : secondary, () => {
           const g1 = mx_noise_float(pN.mul(8.7)).mul(r87).toVar()
           sum.addAssign(g1.mul(0.02))
           mixSum.addAssign(g1.mul(0.3))
@@ -4430,7 +4433,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       if (usePbrAlpine) void ensureTerrainPbrPackLoaded('alpine')
       // The wider Sierra primary octave remains available to colour on
       // tiers that omit close normal detail. Fine octaves keep the tier gate.
-      curCloseGrain = usePbrAlpine ? vec3(0, 0, 0) : makeCloseGrain(!leanMobile, biomeGranitic)
+      curCloseGrain = usePbrAlpine ? vec3(0, 0, 0) : makeCloseGrain(!leanMobile, biomeGranitic, biomeFire && leanMobile)
       curRoadPad = makeRoadPadNodes(biomeTrack, biomeRouteLook)
       const natural = float(1).sub(max(curRoadPad.paved, max(curRoadPad.padMask, curRoadPad.padShoulder))).clamp(0, 1)
       const bareGround = smoothstep(0, 1, aboveSea).mul(natural)
