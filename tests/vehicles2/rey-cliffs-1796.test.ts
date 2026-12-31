@@ -1,0 +1,176 @@
+import { Quaternion, Vector3 } from 'three/webgpu'
+import { beforeAll, expect, it, onTestFinished, vi } from 'vitest'
+import { FIXED_DT as dt, GROUP_ALL, GROUP_TERRAIN, groups, initPhysics, RAPIER } from '../../src/core/physics'
+import { Rey } from '../../src/vehicles/rey/Rey'
+import { Swing } from '../../src/vehicles/rey/swing'
+import { harness } from './harness'
+
+beforeAll(initPhysics)
+const up = new Vector3(0, 1, 0)
+const forward = new Vector3(0, 0, -1)
+
+function scene(y = 5, angle = 0, height = 40) {
+  const h = harness()
+  const normal = new Vector3(0, Math.sin(angle), Math.cos(angle))
+  const rot = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -angle)
+  const centre = new Vector3(0, height / 2 - y, -1).applyQuaternion(rot)
+  h.world.createCollider(RAPIER.ColliderDesc.cuboid(10, height / 2, 1)
+    .setTranslation(centre.x, centre.y + y, centre.z).setRotation(rot)
+    .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
+  const rey = new Rey(h.game, h.terrain, new Vector3(0, y, .68))
+  h.world.step()
+  onTestFinished(() => { rey.dispose(); h.world.free() })
+  const input = h.game.input.state
+  const tick = (n = 1) => {
+    for (let i = 0; i < n; i++) {
+      h.step(rey)
+      rey.update(dt, 1)
+    }
+    return new Vector3().copy(rey.body.translation())
+  }
+  const translate = vi.spyOn(rey.body, 'setTranslation')
+  return { rey, normal, input, tick, translate, move: rey.traversal, cliff: rey.traversal.cliff }
+}
+
+it.each([0, .42])('climbs hand over foot and traverses both ways at wall tilt %s', angle => {
+  const { rey, input, tick, cliff, normal, translate } = scene(6, angle)
+  input.y = 1
+  const start = tick(8)
+  const planted = new Set<number>()
+  const { leftLeg, rightLeg, leftArm, rightArm } = rey.rig
+  const joints = [leftLeg.ankle, rightLeg.ankle, leftArm.wrist, rightArm.wrist]
+  for (let frame = 0; frame < 21; frame++) {
+    tick()
+    expect(cliff.mode).toBe('crawl')
+    expect(cliff.normal.dot(normal)).toBeGreaterThan(.99)
+    for (const [i, c] of cliff.contacts.entries()) {
+      expect(c.supported).toBe(true)
+      if (c.lift > .001) continue
+      const joint = joints[i].getWorldPosition(new Vector3())
+      const gap = joint.sub(c.point).dot(normal)
+      expect(gap).toBeGreaterThan(0)
+      expect(gap).toBeLessThan(c.hand ? .12 : .17)
+      planted.add(i)
+    }
+  }
+  expect(planted.size).toBe(4)
+  const high = tick()
+  expect(high.y).toBeGreaterThan(start.y)
+  input.y = 0
+  input.x = 1
+  const right = tick(12)
+  expect(right.x).toBeGreaterThan(high.x)
+  input.x = -1
+  input.y = -1
+  const down = tick(15)
+  expect(down.y).toBeLessThan(right.y)
+  expect(down.x).toBeLessThan(right.x)
+  input.brakes = true
+  tick()
+  expect(cliff.mode).toBeUndefined()
+  expect(normal.dot(rey.body.linvel())).toBeGreaterThan(0)
+  expect(rey.body.linvel().y).toBeGreaterThan(0)
+  expect(translate).not.toHaveBeenCalled()
+})
+
+it('plants both boots, leans away from the rock, descends and kicks free of the rope', () => {
+  const { rey, input, tick, cliff, move, translate } = scene()
+  const release = vi.fn()
+  move.hook(rey.body.translation(), new Vector3(0, 23, 0), 0, 1, 100, release)
+  input.y = 1
+  const start = tick(8)
+  for (const y of [1, -1]) {
+    input.y = y
+    for (let i = 0; i < 16; i++) {
+      const p = tick()
+      expect(cliff.mode).toBe('rappel')
+      expect(p.z).toBeGreaterThan(.36)
+      const { torso, head, leftLeg, rightLeg } = rey.rig
+      expect(head.getWorldPosition(new Vector3()).z).toBeGreaterThan(torso.getWorldPosition(new Vector3()).z)
+      for (const leg of [leftLeg, rightLeg]) {
+        expect(up.clone().applyQuaternion(leg.ankle.getWorldQuaternion(new Quaternion())).dot(cliff.normal)).toBeGreaterThan(.99)
+        expect(leg.ankle.getWorldPosition(new Vector3()).z).toBeGreaterThan(.08)
+      }
+    }
+    if (y > 0) expect(rey.body.translation().y).toBeGreaterThan(start.y)
+    expect(y * rey.body.linvel().y).toBeGreaterThan(0)
+  }
+  input.brakes = true
+  tick()
+  expect(release).toHaveBeenCalledOnce()
+  expect(rey.body.linvel().z).toBeGreaterThan(0)
+  expect(rey.body.linvel().y).toBeGreaterThan(0)
+  expect(translate).not.toHaveBeenCalled()
+})
+
+it('runs up a tall wall, clears the lip and returns to ground movement', () => {
+  const { rey, input, tick, cliff, translate } = scene(4, 0, 9)
+  rey.body.setLinvel({ x: 0, y: 0, z: -10 }, true)
+  input.y = 1
+  tick(4)
+  expect(cliff.mode).toBe('sprint')
+  expect(cliff.normal.z).toBeGreaterThan(.99)
+  const p = tick(37)
+  expect(p.y).toBeGreaterThan(9)
+  expect(p.z).toBeLessThan(0)
+  expect(cliff.mode).toBeUndefined()
+  expect(translate).not.toHaveBeenCalled()
+})
+
+it('releases at the base and lets Rey back away on foot', () => {
+  const { input, tick, cliff } = scene(1.25)
+  input.y = 1
+  tick(4)
+  input.y = -1
+  const p = tick(35)
+  expect(cliff.mode).toBeUndefined()
+  expect(p.z).toBeGreaterThan(1)
+})
+
+it('keeps a diving pendulum inside its sphere and carries speed through the bottom', () => {
+  const swing = new Swing()
+  const p = new Vector3(0, 19, 10), v = new Vector3(0, -12, -1), dv = new Vector3()
+  swing.attach(p, new Vector3(0, 22, 0))
+  let bottom = 0
+  for (let i = 0; i < 100; i++) {
+    swing.step(p, v, dt, 9.81, forward, 0, 0, 0, Infinity, 1, 100, dv)
+    v.add(dv)
+    v.y -= 9.81 * dt
+    if (swing.taut) expect(v.dot(swing.radial)).toBeLessThanOrEqual(.001)
+    p.addScaledVector(v, dt)
+    expect(p.distanceTo(swing.anchor)).toBeLessThanOrEqual(swing.length + 1e-5)
+    if (Math.abs(p.z) < .5) bottom = Math.max(bottom, Math.abs(v.z))
+  }
+  // A straight pull along the initial line from rest has no vertical
+  // dive component to carry across the low point.
+  expect(bottom).toBeGreaterThan(12)
+})
+
+it('lifts a low swing and boosts only loaded rising releases', () => {
+  const swing = new Swing(), dv = new Vector3()
+  const p = new Vector3(0, 1.2, 0), v = new Vector3(0, -5, -12)
+  swing.attach(p, new Vector3(0, 12, 0))
+  swing.step(p, v, dt, 9.81, forward, 0, 0, 0, .28, 1, 100, dv)
+  expect(v.y + dv.y).toBeGreaterThan(0)
+  swing.taut = true
+  expect(swing.release(v, dv).length()).toBe(0)
+  v.y = 8
+  expect(swing.release(v, dv).y).toBeGreaterThan(0)
+  expect(dv.z).toBeLessThan(0)
+  swing.taut = false
+  expect(swing.release(v, dv).length()).toBe(0)
+})
+
+it('converts a zip arrival into a higher free arc on a fresh jump', () => {
+  const { rey, input, tick, move } = scene(5, 0, 8)
+  const anchor = new Vector3(0, 8, 0)
+  rey.teleport(new Vector3(0, 5, 8), 0)
+  move.hook(rey.body.translation(), anchor, 30, 1, 100, () => {})
+  for (let i = 0; i < 30 && move.swing.arrival === 0; i++) tick()
+  expect(move.swing.arrival).toBeGreaterThan(0)
+  input.brakes = true
+  tick()
+  input.brakes = false
+  expect(move.attached).toBe(false)
+  expect(tick(25).y).toBeGreaterThan(anchor.y + 3)
+})
