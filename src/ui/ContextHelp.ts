@@ -140,7 +140,7 @@ export function helpEntries(s: HelpState): HelpEntry[] {
     // A phone has room for five short rows between the gear drum and the minimap, and its buttons
     // carry their own names, so the list keeps one row a button and leaves the reel, the let go
     // and the stick to the buttons themselves (#1753).
-    if (bungeeAllowed.value) out.push({ id: 'rey.hook', kind: 'keys', priority: 10, caps: ['HOOK'], text: 'Grapple' })
+    if (bungeeAllowed.value) out.push({ id: 'rey.hook', kind: 'keys', priority: 10, caps: ['HOOK'], text: 'Grapple by default' })
     out.push({ id: 'rey.board', kind: 'keys', priority: 13, caps: ['BOARD'], text: s.flight ? 'Step off' : 'Hoverboard' })
     out.push({ id: 'rey.jump', kind: 'keys', priority: 14, caps: [s.flight ? 'Hold BRAKE' : 'BRAKE'], text: s.flight ? 'Ollie' : 'Jump, vault' })
     out.push({ id: 'rey.glide', kind: 'keys', priority: 17, caps: ['Hold BRAKE'], text: 'Glider' })

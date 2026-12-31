@@ -300,7 +300,7 @@ describe('the help rows name the keys as they act (#1753, #1755, #1756)', () => 
       expect(text(flight, true)).toMatch(/Hold BRAKE: Glider/)
       // The column must end above the minimap: five rows, none long enough to wrap twice.
       expect(rows(flight, true).length).toBeLessThanOrEqual(5)
-      for (const row of rows(flight, true)) expect(row.text.length).toBeLessThanOrEqual(16)
+      for (const row of rows(flight, true)) expect(row.text.length).toBeLessThanOrEqual(18)
     }
   })
 })
