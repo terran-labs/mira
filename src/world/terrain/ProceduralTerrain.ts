@@ -3395,7 +3395,7 @@ export class ProceduralTerrain implements Terrain {
     for (let i = 0; i < rivers.length; i++) {
       const r = rivers[i]
       const b = r.bounds
-      const pad = r.width * 0.5 + 0.05 + (this.data.settings.kind === KIND_VOLCANIC ? 0 : RIVER_WIDEN)
+      const pad = r.width * 0.5 + 0.05 + (this.data.settings.kind === KIND_VOLCANIC && !r.glassLips?.length ? 0 : RIVER_WIDEN)
       any = true
       if (b.minX - pad < minX) minX = b.minX - pad
       if (b.maxX + pad > maxX) maxX = b.maxX + pad

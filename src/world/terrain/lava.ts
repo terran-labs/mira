@@ -1992,7 +1992,7 @@ export function lavaSurfaceAt(
     const w = r.width * 0.5
     // A river whose line runs past the tile's edge is also looked for one tile over, where the
     // query's image lies; a river inside the tile is looked at once, as before.
-    const reach = w + (rivers && waterStrips.has(rivers[ri]) ? RIVER_WIDEN : 0)
+    const reach = w + (rivers && (r.glassLips?.length || waterStrips.has(rivers[ri])) ? RIVER_WIDEN : 0)
     const reachX = size > 0 && (b.minX - reach < -half || b.maxX + reach > half) ? 1 : 0
     const reachZ = size > 0 && (b.minZ - reach < -half || b.maxZ + reach > half) ? 1 : 0
     for (let ix = -reachX; ix <= reachX; ix++) for (let iz = -reachZ; iz <= reachZ; iz++) {
@@ -2010,7 +2010,8 @@ function riverSurfaceAt(r: LavaRiver, ri: number, x: number, z: number, w: numbe
   let y = -Infinity
   const b = r.bounds
   const water = rivers && waterStrips.has(rivers[ri])
-  const reach = water ? w + RIVER_WIDEN : w
+  // A fitted feeder reaches into the bank skirt beyond the raw width.
+  const reach = water || r.glassLips?.length ? w + RIVER_WIDEN : w
   if (x < b.minX - reach || x > b.maxX + reach || z < b.minZ - reach || z > b.maxZ + reach) return y
   {
     if (rivers) {
