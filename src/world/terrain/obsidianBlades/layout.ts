@@ -1,4 +1,5 @@
 import { placeShelves } from './ramps'
+import { fractures } from '../fireCrust'
 import type { TerrainData, TerrainPass } from '../generate'
 import { rng, subSeed } from '../noise'
 import { HeightSampler } from '../sampler'
@@ -90,6 +91,36 @@ export const bladePass: TerrainPass = {
     const { size, cell, resolution: n, settings: s } = data
     const clusters: BladeCluster[] = []
     const sample = new HeightSampler(data)
+    // A line on the fracture plan may lie under another fold. Reserve
+    // the surviving troughs before the spires lift their own pedestals.
+    const trough = new Uint8Array(n * n)
+    const index = (x: number, z: number) => ((Math.round((z + size / 2) / cell) + n - 1) % (n - 1)) * n
+      + (Math.round((x + size / 2) / cell) + n - 1) % (n - 1)
+    const run: number[] = []
+    for (const leg of fractures(data.layout, s).legs) {
+      const u = leg.dx * leg.gap, v = leg.dz * leg.gap
+      run.length = 0
+      for (let d = -leg.length / 2; d <= leg.length / 2; d += cell) {
+        const x = leg.x + d * leg.dz, z = leg.z - d * leg.dx
+        const k = index(x, z)
+        if (Math.min(data.heights[index(x + u, z + v)], data.heights[index(x - u, z - v)]) - data.heights[k] < 1.4) {
+          run.length = 0
+          continue
+        }
+        run.push(k)
+        if ((run.length - 1) * cell >= 20) {
+          if ((run.length - 2) * cell < 20) for (const i of run) trough[i] = 1
+          trough[k] = 1
+        }
+      }
+    }
+    function crossesTrough(x: number, z: number, radius: number) {
+      const k = index(x, z), r = radius / cell
+      for (let j = -Math.floor(r); j <= r; j++) for (let i = -Math.floor(r); i <= r; i++) {
+        if (trough[k + j * n + i] && i * i + j * j <= r * r) return true
+      }
+      return false
+    }
     const target = s.spireHeight ? Math.round(size * size / (2048 * 2048) * (20 + 72 * s.cragDensity) * s.cragDensity) : 0
     const scale = Math.min(1, size / 2048)
     const next = rng(subSeed(data.seed, 1699))
@@ -104,6 +135,7 @@ export const bladePass: TerrainPass = {
       if (data.roadDist[Math.round((z + size / 2) / cell) * n + Math.round((x + size / 2) / cell)] < radius + 6) continue
       if (clusters.some(p => wrapDelta(x, p.x, size) ** 2 + wrapDelta(z, p.z, size) ** 2 < (p.radius + radius + (152 - 145 * s.cragDensity) * scale) ** 2)) continue
       if (!clear(data, x, z, radius)) continue
+      if (crossesTrough(x, z, radius)) continue
       const r = .67 * radius
       if (Math.min(sample.heightAt(x + r, z), sample.heightAt(x - r, z),
         sample.heightAt(x, z + r), sample.heightAt(x, z - r)) < Math.max(3, y - 11)) continue

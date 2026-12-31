@@ -62,8 +62,7 @@ export function cutFireLips(data: TerrainData, rivers: LavaRiver[]) {
     }
   }
   const chosen = new Set<LavaRiver>()
-  for (const { river, index: i } of cuts.sort((a, b) => b.score - a.score)) {
-    if (chosen.has(river)) continue
+  function cut(river: LavaRiver, i: number) {
     const a = river.points
     const u = a[i - 1], p = a[i], q = a[i + 1], v = a[i + 2]
     const fraction = cell / Math.hypot(q.x - p.x, q.z - p.z)
@@ -72,7 +71,17 @@ export function cutFireLips(data: TerrainData, rivers: LavaRiver[]) {
     q.y = Math.min(q.y, v.y + .05)
     p.y = Math.min(p.y, q.y + 12)
     u.y = Math.min(u.y, p.y + .05)
-    river.glassLips = [i]
+  }
+  for (const { river, index: i } of cuts.sort((a, b) => b.score - a.score)) {
+    if (chosen.has(river)) continue
+    cut(river, i)
+    // On a steep feeder the shelf below the first plunge can be the
+    // only way out. Leave its shoulders bare and seat the glass lower.
+    const line = river.points
+    const lower = river.tributary && line[i - 2].y - line[i].y > 6
+      ? cuts.find(c => c.river === river && c.index >= i + 4) : undefined
+    if (lower) cut(river, lower.index)
+    river.glassLips = [lower?.index ?? i]
     chosen.add(river)
     if (chosen.size === 4) break
   }
