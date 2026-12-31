@@ -262,6 +262,7 @@ export function createSpaceBasesPass(expand?: ExpandSpaceBase): TerrainPass {
     const dry = data.settings.dry > 0
     const look = Math.max(0, Math.min(9, Math.round(data.settings.look)))
     const pools = poolLayoutDiscs(data)
+    const featuredSite = data.settings.spaceBases === 2
     // With `spare`, whether every point this near (m) is free: never true of a place where one is not.
     const groundFree = askedBySquare(size, (x, z, spare) => {
       if (spare ? !roadsClear(data, x, z, spare, 8) : sampleRoadDist(data, x, z) < 8) return false
@@ -272,10 +273,14 @@ export function createSpaceBasesPass(expand?: ExpandSpaceBase): TerrainPass {
       for (const a of data.architectures ?? []) if (Math.hypot(wrapDelta(x, a.x, size), wrapDelta(z, a.z, size)) < a.radius + 6 + spare) return false
       for (const a of data.arches ?? []) if (Math.hypot(wrapDelta(x, a.x, size), wrapDelta(z, a.z, size)) < a.halfSpan + 6 + spare) return false
       for (const c of data.caves ?? []) if (Math.hypot(wrapDelta(x, c.x, size), wrapDelta(z, c.z, size)) < c.halfWidth + 8 + spare) return false
+      // Like the other reservations, a whole square can clear every pad once.
+      if (featuredSite) for (const p of L.spawns) {
+        if (Math.hypot(wrapDelta(x, p.x, size), wrapDelta(z, p.z, size)) <= SPAWN_BLEND_RADIUS + spare) return false
+      }
       return true
     })
 
-    if (data.settings.spaceBases === 2) {
+    if (featuredSite) {
       const biome = recipeIdForLook(look)
       data.spaceBases = []
       if (!biome) return
@@ -283,9 +288,7 @@ export function createSpaceBasesPass(expand?: ExpandSpaceBase): TerrainPass {
       // The lobby planets use the seven designs from the tour. Rerolled
       // worlds keep the same family but give the architecture a new seed.
       const seed = data.seed === canonicalSeed(biome) ? 42 : data.seed
-      const available = (x: number, z: number) => groundFree(x, z) && L.spawns.every(p =>
-        Math.hypot(wrapDelta(x, p.x, size), wrapDelta(z, p.z, size)) > SPAWN_BLEND_RADIUS)
-      const site = fitFeaturedSite(data, design, dry ? -Infinity : 0, seed, available, working)
+      const site = fitFeaturedSite(data, design, dry ? -Infinity : 0, seed, groundFree, working)
       if (!site) return
       const { x, y, z, yaw, plan, grade, spots, joined, terrace, instead } = site
       const landing = grade.landing
