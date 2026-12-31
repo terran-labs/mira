@@ -3,6 +3,7 @@ import { drain } from '../../core/sliced'
 import { NodeHeap } from '../../bots/nav/heap'
 import { nearCavern } from '../terrain/caves/cavernLayout'
 import { MAX_CUT_FILL } from '../architecture/siteGrading'
+import { laneDrives } from '../architecture/siteFootprint'
 import { surveyPlots, type Plot } from '../architecture/riftColony/plots'
 import type { TerrainData } from '../terrain/generate'
 import { lavaSurfaceAt } from '../terrain/lava'
@@ -12,6 +13,7 @@ import { HeightSampler, sealSeam } from '../terrain/sampler'
 import { structuralOccupancy } from '../terrain/sceneryOccupancy'
 import { hasMarsOceans } from '../terrain/settings'
 import { riftLanding } from '../terrain/riftLanding'
+import { riftFraming } from '../terrain/arrivalView'
 import { materializationPointOf } from '../terrain/spawn'
 import type { TerrainOutcropping } from '../terrain/TerrainOutcroppings'
 import { destinations } from './sites'
@@ -212,17 +214,24 @@ function grade(data: TerrainData, ground: HeightSampler, path: Point[], protecte
   sealSeam(staged)
   const check=new HeightSampler(staged)
   if(!drivable(check,points))return false
-  // Keep only the exposed cuts for shading. The original hill is lost
-  // when the accepted heights replace it below.
-  const cuts: number[] = []
-  for (let i = 0; i < heights.length; i++) {
-    if (roadDist[i] <= 20 && data.heights[i] - heights[i] >= 2) cuts.push(i)
+  // A sound road can still leave a step where the arriving driver crosses its bank.
+  const start = data.riftStart
+  if (start && !laneDrives((x, z) => check.heightAt(x, z), start, Math.sin(start.heading), Math.cos(start.heading), 45)) return false
+  return { check, commit }
+
+  function commit() {
+    // Keep only the exposed cuts for shading. The original hill is lost
+    // when the accepted heights replace it below.
+    const cuts: number[] = []
+    for (let i = 0; i < heights.length; i++) {
+      if (roadDist[i] <= 20 && data.heights[i] - heights[i] >= 2) cuts.push(i)
+    }
+    data.heights.set(heights)
+    for(let i=0;i<heights.length;i++)if(roadDist[i]<64)data.roadDist[i]=Math.min(data.roadDist[i],roadDist[i])
+    data.roads.push(...roads)
+    sealSeam(data)
+    return Uint32Array.from(cuts)
   }
-  data.heights.set(heights)
-  for(let i=0;i<heights.length;i++)if(roadDist[i]<64)data.roadDist[i]=Math.min(data.roadDist[i],roadDist[i])
-  data.roads.push(...roads)
-  sealSeam(data)
-  return Uint32Array.from(cuts)
 }
 
 /** After the cave roofs and pads are final, use exactly the same ground
@@ -272,6 +281,9 @@ export function planTraffic(data: TerrainData, sea: number): TrafficPlan | undef
   // Leave room for simultaneous arrivals. The road passes the group
   // beyond its seats, never between two of them.
   const dx=-Math.sin(start.heading),dz=-Math.cos(start.heading)
+  const framed = (s: HeightSampler) => riftFraming(s, start.x, start.z)(start.heading, 12)
+  const keepWall = data.riftStart && framed(ground)
+  let fallback: (() => TrafficPlan) | undefined
   // Where the centre is blocked, try a shoulder before giving up.
   for (const [ahead,side] of [[56,0],[-56,0],[88,0],[128,0],[-104,0],[40,0],[72,0],
     [72,24],[72,-24],[104,32],[104,-32],[-72,24],[-72,-24],[160,0],[-144,0]]) {
@@ -281,19 +293,27 @@ export function planTraffic(data: TerrainData, sea: number): TrafficPlan | undef
     if (!route) continue
     const pad=townLanding(ground,targets.town,route.points,clearanceBlocked)
     if(!pad)continue
-    const deepCuts = grade(data,ground,route.points,(x,z,fill)=>occupied(x,z,6)||blocked(x,z,1,false,fill),
+    const staged = grade(data,ground,route.points,(x,z,fill)=>occupied(x,z,6)||blocked(x,z,1,false,fill),
       port,pad,targets.town,route.yaw)
-    if (!deepCuts) continue
-    const town={...targets.town,yaw:route.yaw,y:ground.heightAt(targets.town.x,targets.town.z)}
-    const plan: TrafficPlan = {town,deepCuts,port:port.centre,townPad:pad.centre,solar:canonical(route.solar,size),
-      points:route.points,portStop:route.port,townStop:route.town,rocks}
-    plan.fallen = fallenRock(ground, plan, (x,z,r) => occupied(x,z,r+30) || blocked(x,z,r))
-    plan.beacon = skyline(ground,plan,clearanceBlocked)
-    // The roads have their final grade. Survey the lots here in the terrain worker
-    // while it still owns the heights, before it transfers the world to the page.
-    plan.plots = surveyPlots(town, ground)
-    return plan
+    if (!staged) continue
+    const finish = () => {
+      const deepCuts = staged.commit()
+      const town={...targets.town,yaw:route.yaw,y:ground.heightAt(targets.town.x,targets.town.z)}
+      const plan: TrafficPlan = {town,deepCuts,port:port.centre,townPad:pad.centre,solar:canonical(route.solar,size),
+        points:route.points,portStop:route.port,townStop:route.town,rocks}
+      plan.fallen = fallenRock(ground, plan, (x,z,r) => occupied(x,z,r+30) || blocked(x,z,r))
+      plan.beacon = skyline(ground,plan,clearanceBlocked)
+      // The roads have their final grade. Survey the lots here in the terrain worker
+      // while it still owns the heights, before it transfers the world to the page.
+      plan.plots = surveyPlots(town, ground)
+      return plan
+    }
+    if (!keepWall || framed(staged.check)) return finish()
+    // A road can cut through the chosen wall. Try the other approaches,
+    // but never lose the colony just to save the view.
+    fallback ??= finish
   }
+  return fallback?.()
   function clearanceBlocked(x:number,z:number,r:number) {
     return occupied(x,z,r+8)||blocked(x,z,r,true)
   }

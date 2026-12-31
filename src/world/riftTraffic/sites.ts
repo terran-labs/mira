@@ -48,13 +48,24 @@ const sites: Record<number, readonly [number, number, number, number]> = {
   997403: [728, -544, 612, 936],
 }
 
+function inRange(start: Point, site: Point, size: number) {
+  const d = wrapDistance(start.x, start.z, site.x, site.z, size)
+  return d >= 400 && d <= 1200
+}
+
+// A move for the view alone should not put the surveyed colony out of range.
+export function keepsSurvey(data: TerrainData, start: Point) {
+  const pin = sites[data.seed]
+  return !pin || data.size !== 2048 || (inRange(start, { x: pin[0], z: pin[1] }, data.size)
+    && inRange(start, { x: pin[2], z: pin[3] }, data.size))
+}
+
 export function destinations(data: TerrainData, ground: HeightSampler, start: Point,
   reserved: (x: number, z: number, margin: number) => boolean) {
   const { size } = data
   const distance = (a: Point, b: Point) => wrapDistance(a.x, a.z, b.x, b.z, size)
   function fits(p: Point, town: boolean) {
-    const d = distance(start, p)
-    if (d < 400 || d > 1200) return false
+    if (!inRange(start, p, size)) return false
     const r = town ? 108 : 76
     let low = Infinity, high = -Infinity
     for (let i = -r; i <= r; i += 8) for (let j = -r; j <= r; j += 8) {

@@ -157,14 +157,17 @@ const turn = (a: number, b: number): number => Math.abs(Math.atan2(Math.sin(a - 
 // A wall just inside the picture from the pad can shift by several
 // degrees from the chase camera. Share one curved ray profile across
 // the candidate headings and measure each from its own camera position.
-function riftFraming(sampler: HeightSampler, x: number, z: number, chaseEye: number, bend: number, farReach: number, wallAngle: number) {
+export function riftFraming(sampler: HeightSampler, x: number, z: number) {
   const { behind } = CHASE_STAND
+  const bend = curveParam.value * Math.sqrt(Math.PI) / sampler.data.size
+  const chaseEye = sampler.heightAt(x, z) + CHASE_STAND.up + behind * behind * bend
+  const farReach = Math.max(arrivalFarReach.value, arrivalWallReach.value), wallAngle = arrivalWallAngle.value
   const radius = 0.5 / bend
   const rays: { d: number; c: number; s: number }[] = []
   for (let d = behind; d <= Math.min(400, farReach); d += Math.max(3, d * .04)) {
     rays.push({ d, c: Math.cos(d / radius), s: Math.sin(d / radius) })
   }
-  return (heading: number) => {
+  return (heading: number, centreLimit = 7) => {
     const x0 = x + behind * Math.sin(heading), z0 = z + behind * Math.cos(heading)
     function crest(offset: number) {
       const a = heading + offset * DEG, u = -Math.sin(a), v = -Math.cos(a)
@@ -178,7 +181,7 @@ function riftFraming(sampler: HeightSampler, x: number, z: number, chaseEye: num
     }
     // Keep the central ten degrees open. Require a continuous shoulder
     // across three rays in the same half of the narrowest picture.
-    if (crest(0) >= 7 || Math.max(crest(-5), crest(5)) >= wallAngle) return 0
+    if (crest(0) >= centreLimit || Math.max(crest(-5), crest(5)) >= wallAngle) return 0
     let best = 0
     for (const side of [-1, 1]) {
       let a = crest(7 * side), b = crest(9 * side)
@@ -467,7 +470,7 @@ export function readArrivalView(sampler: HeightSampler, x: number, z: number, de
   // The worker passes terrainHalfAngle when checking a canyon lane,
   // where riftLanding already ranks the walls and reserves the exit.
   if (!hemmed && base && terrainHalfAngle === undefined && hasMarsOceans(data.settings) && !data.shaped && !data.built?.length) {
-    const framing = riftFraming(sampler, x, z, chaseEye, bend, farReach, wallAngle)
+    const framing = riftFraming(sampler, x, z)
     if (!framing(heading)) {
       let best = 0
       for (const [i, b] of ring.entries()) {

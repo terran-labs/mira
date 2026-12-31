@@ -4,10 +4,11 @@ import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { drain } from '../../core/sliced'
 import { laneDrives, standsLevel } from '../architecture/siteFootprint'
 import { curveParam } from '../curveParam'
+import { keepsSurvey } from '../riftTraffic/sites'
 import { SKY_PRESETS } from '../sky/presets'
 import { DEFAULT_LATITUDE, solarCoordinates, SUMMER_DECLINATION, sunDirection } from '../sky/skyMath'
 import { slotsWithin } from './arrivalSlots'
-import { arrivalEyeHeight, arrivalWaterNear, readArrivalView } from './arrivalView'
+import { arrivalEyeHeight, arrivalWaterNear, readArrivalView, riftFraming } from './arrivalView'
 import { nearCavern } from './caves/cavernLayout'
 import type { TerrainData } from './generate'
 import { lavaSurfaceAt } from './lava'
@@ -310,35 +311,44 @@ export function riftLanding(data: TerrainData, sea: number): RiftStart | undefin
 
   // The centreline establishes the width, paired walls, parking and exit.
   // Turning the buggy must still leave a clear, drivable 80 m in front.
+  let fallback: RiftStart | undefined
   function choose() {
     // Only tied wall scores need the full 200 m length as a tiebreaker.
     const run = (p: View) => length(p.x, p.z, -Math.sin(p.heading), -Math.cos(p.heading), 200)
     choices.sort((a, b) => b.score - a.score || run(b) - run(a) || a.distance - b.distance)
     let best: RiftStart | undefined, top = -Infinity, bestWidth = -1
+    let tries = 0
     for (const p of choices) {
-      if (p.score < top - 3) break
+      // Bound the extra work on open sand. Never cut the search short
+      // before finding a safe place for every driver.
+      if (tries >= 24 && (best || fallback)) break
       const dx = -Math.sin(p.heading), dz = -Math.cos(p.heading)
       if (facesSun(p, size)) continue
       const ahead = length(p.x, p.z, dx, dz, 80)
       if (ahead < 40 || ahead + length(p.x, p.z, -dx, -dz, 80 - ahead) < 80) continue
       if (!laneDrives(h, p, -dx, -dz, arrivalWaterNear.value) || !across(p.x, p.z, dx, dz)) continue
       if (!exit(p.x, p.z, dx, dz) && !exit(p.x, p.z, -dx, -dz)) continue
+      tries++
       // Ranking is cheap. Reserve the twelve places and read the whole arrival
       // ring only for a turn that can improve the current view.
       let beside: RiftStart['beside'] | undefined
       const width = columns(p, dx, dz)
-      const turns = [0, 2, -2, 4, -4, 6, -6, 8, -8, 10, -10, maxTurn, -maxTurn]
+      const framing = keepsSurvey(data, p) ? riftFraming(s, p.x, p.z) : undefined
+      const turns = Array.from({ length: 2 * maxTurn + 1 }, (_, i) => i - maxTurn)
       turns.sort((a, b) => Math.min(16, width(b)) - Math.min(16, width(a)))
       for (const turn of turns) {
         const heading = p.heading + turn * rad, u = -Math.sin(heading), v = -Math.cos(heading)
         const visible = width(turn)
-        if (visible <= bestWidth) break
+        // Fractional widths are outside the phone. Keep every whole bin.
+        if (turn && Math.floor(visible) < Math.floor(width(0))) continue
         if (turn) {
           const y = p.y - SPAWN_CLEARANCE
           if (blocked(p.x, y, p.z, u, v) || !clearDrive(p, u, v)) continue
           const left = shoulder(p.x, y, p.z, u, v, 1), right = shoulder(p.x, y, p.z, u, v, -1)
-          if (Math.min(left, right) < 20 || rank(left, right, y) < Math.max(top, p.score) - 3) continue
+          if (Math.min(left, right) < 20) continue
         }
+        const framed = framing?.(heading, 12)
+        if (!framed && (visible <= bestWidth || p.score < top - 3)) continue
         if (!beside) {
           beside = places(p)
           if (!beside || !welcome(p, p.heading)) break
@@ -347,11 +357,11 @@ export function riftLanding(data: TerrainData, sea: number): RiftStart | undefin
         if (turn && !welcome(p, heading)) continue
         best = { x: p.x, y: p.y, z: p.z, heading, axis: p.heading, beside }
         bestWidth = visible
-        if (visible >= 16) return best
-        break
+        if (framed) return best
       }
     }
-    return best
+    // Keep the first safe canyon while checking finer sites and plateaus.
+    fallback ??= best
   }
 
   // On low ground the centre of the parking area can miss a small
@@ -381,4 +391,5 @@ export function riftLanding(data: TerrainData, sea: number): RiftStart | undefin
     if (best) return best
     choices.length = 0
   }
+  return fallback
 }

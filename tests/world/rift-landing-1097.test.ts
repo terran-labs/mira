@@ -55,12 +55,19 @@ it('includes fresh public and named rooms and keeps the destinations of invites,
   expect(fresh('', '', false, true)).toBe(false)
 })
 
-it('frames a wall beside the buggy on the shared Rift pad without closing the lane (#1725)', () => {
-  // A room link uses this pad even when the worker found a canyon elsewhere.
-  const data = generateTerrain(522585, settingsForRecipe(planetById('ares')!))
+it.each([['room', 522585], ['canyon', 983292]] as const)('frames a wall beside the buggy at the Rift %s arrival (#1725)', (entry, seed) => {
+  const planet = planetById('ares')!
+  const data = generateTerrain(seed, settingsForRecipe(planet))
   sealSeam(data)
+  if (entry === 'canyon') {
+    applyRealHoleOpenings(data)
+    const sea = Number(planet.values['world.lavaAltitude'])
+    data.riftStart = riftLanding(data, sea)
+    expect(data.riftStart).toBeDefined()
+    expect(planTraffic(data, sea)).toBeDefined()
+  }
   const sampler = new HeightSampler(data)
-  const { x, z, heading } = materializationPointOf(sampler)
+  const { x, z, heading } = data.riftStart ?? materializationPointOf(sampler)
   const h = (u: number, v: number) => sampler.heightAt(u, v)
   expect(laneDrives(h, { x, z }, Math.sin(heading), Math.cos(heading), 45)).toBe(true)
   const radius = data.size / (2 * Math.sqrt(Math.PI) * curveParam.value)
@@ -137,6 +144,7 @@ it.runIf(LONG_SWEEPS)(sweepName(true, 'finds at least 30 canyons in 40 worlds an
       if (p) data.riftStart = p
       const route = planTraffic(data, sea)
       expect(route, label).toBeDefined()
+      if (p) expect(laneDrives(h, p, Math.sin(p.heading), Math.cos(p.heading), 45), label).toBe(true)
       expect(parked.map(q => h(q.x, q.z)), label).toEqual(seatHeights)
       const streets = townRoutes(route!.town, s, townAxis(route!.town) === undefined ? 96 : 152)
       // Check the full circuit even where no two trucks happened to meet
