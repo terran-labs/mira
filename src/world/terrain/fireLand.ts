@@ -60,7 +60,10 @@ function slab(l: TerrainLayout, s: TerrainSettings, x: number, z: number, tilt: 
   const run = 7 + canyon * (pass * pass * 24)
   const level = smoothstep(-run, run, (a - Math.min(b, high)) * scale)
     + smoothstep(-run, run, (Math.min(a, b) - high) * scale)
-  const fold = pressure(l, s, x, z, mask)
+  const fold = pressure(l, s, x, z)
+  // Loose cinders settle under a varying fill line on each bench.
+  // Follow the exposed relief, including breaks in overlapping folds.
+  mask.glass = smoothstep(-2.4, 3.5, fold + tilt * 5 + chip * 2.5 + level * .6)
   const top = 8 + step * level + tilt * (1 + 3 * s.cragDensity) + fold
   if (s.dry || s.landlocked) return top
   const distance = Math.abs(left - right) * scale

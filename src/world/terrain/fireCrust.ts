@@ -77,7 +77,7 @@ export function foldHeight(back: number) {
     + Math.max(0, (11 - back) * .201)
 }
 
-export function pressure(l: TerrainLayout, s: TerrainSettings, x: number, z: number, mask: Crust) {
+export function pressure(l: TerrainLayout, s: TerrainSettings, x: number, z: number) {
   const { n, bins, scale } = fractures(l, s)
   const size = l.half * 2
   x -= Math.floor((x + l.half) / size) * size
@@ -85,7 +85,6 @@ export function pressure(l: TerrainLayout, s: TerrainSettings, x: number, z: num
   const i = Math.floor((x + l.half) * scale)
   const j = Math.floor((z + l.half) * scale)
   let height = 0
-  mask.glass = 0
   for (const leg of bins[j * n + i]) {
     const u = x - leg.x, v = z - leg.z
     const d = u * leg.dx + v * leg.dz
@@ -99,7 +98,6 @@ export function pressure(l: TerrainLayout, s: TerrainSettings, x: number, z: num
     // The narrowest lips stand one grid interval above the crack floor.
     const relief = Math.min(climb, end * .52) + Math.min(0, back + leg.crown) * .96
     height = Math.max(height, relief)
-    mask.glass = Math.max(mask.glass, smoothstep(0, 6, end) * smoothstep(16, 10, back))
   }
   return height
 }
