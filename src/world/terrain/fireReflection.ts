@@ -7,6 +7,8 @@ type Signal = any // TSL node
 export const FIRE_ROCK = [0x101222, 0x303754] as const
 // Three r188 inherits the scene's 0.15 intensity whenever material.envMap
 // is absent. Restore the sky's radiance before Fresnel on exposed glass.
+// Keep this factor in one place for the terrain, spires and ramp caps.
+// The terrain passes its bare fraction, so soil and moss retain the scene value.
 const FIRE_REFLECTION = 1 / .15
 const SUN = [1.06, 1, .97] as const
 
@@ -15,7 +17,7 @@ const SUN = [1.06, 1, .97] as const
 export function fireCut(plane: Signal) {
   const axis = cameraViewMatrix.mul(vec4(.8, 0, -.6, 0)).xyz
   const lean = plane.dot(axis).mul(3.7).add(.33).fract().sub(.5).abs().sub(.25)
-  return { normal: plane.add(axis.mul(lean.mul(.13))).normalize(), roughness: lean.mul(.42) }
+  return { normal: plane.add(axis.mul(lean.mul(.13))).normalize(), roughness: lean.mul(.72) }
 }
 
 class FireGlassLighting extends PhysicalLightingModel {
@@ -37,7 +39,7 @@ class FireGlassLighting extends PhysicalLightingModel {
     const incidence = normalView.dot(input.lightDirection).max(0)
     // The narrow polished lips catch the key. Coarse faces keep the
     // ordinary GGX lobe. Both use the key after the shadow test.
-    const glint = input.lightColor.dot(weights).mul(incidence).mul(roughness.oneMinus().pow(8)).mul(.19)
+    const glint = input.lightColor.dot(weights).mul(incidence).mul(roughness.oneMinus().pow(6)).mul(.21)
     const warm = vec3(...SUN).mul(flash.dot(weights).add(glint))
     input.reflectedLight.directSpecular.addAssign(mix(flash, warm, this.glass).mul(this.kept))
   }
@@ -46,4 +48,3 @@ class FireGlassLighting extends PhysicalLightingModel {
 export const fireSpecular = (glass: () => Signal = () => float(1), kept: () => Signal = () => float(1)) => Object.assign(
   () => new FireGlassLighting(glass(), kept()), { frontFacesOnly: true },
 )
-
