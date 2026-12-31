@@ -16,15 +16,32 @@ export function surveyDistance(x: number, z: number, u: number, v: number, size:
   return length2D(wrapDelta(x, u, size), wrapDelta(z, v, size))
 }
 
-// Fixed spokes for the folded court and bank. The legacy spiral and row
-// bearings vary continuously, so use the same arithmetic wave for those.
+// Freeze the original 16 directions, including the low bits of opposite
+// spokes. Rebuilding them by symmetry can move a singer across a cell edge.
+export const COMPASS = [
+  [1, 0],
+  [0.9238795325112867, 0.3826834323650898],
+  [0.7071067811865476, 0.7071067811865475],
+  [0.38268343236508984, 0.9238795325112867],
+  [6.123233995736766e-17, 1],
+  [-0.3826834323650897, 0.9238795325112867],
+  [-0.7071067811865475, 0.7071067811865476],
+  [-0.9238795325112867, 0.3826834323650899],
+  [-1, 1.2246467991473532e-16],
+  [-0.9238795325112868, -0.38268343236508967],
+  [-0.7071067811865477, -0.7071067811865475],
+  [-0.38268343236509034, -0.9238795325112865],
+  [-1.8369701987210297e-16, -1],
+  [0.38268343236509, -0.9238795325112866],
+  [0.7071067811865474, -0.7071067811865477],
+  [0.9238795325112865, -0.3826834323650904],
+].map(([c, s], i) => ({ yaw: i * Math.PI / 8, c, s }))
+
+// Legacy rows face a road or a seeded bearing, between compass points.
 export function bearing(yaw: number) {
-  return { c: cosine(yaw), s: glassWave(yaw) }
+  const fixed = COMPASS[Math.floor(yaw * 8 / Math.PI + .5)]
+  return fixed?.yaw === yaw ? fixed : { c: cosine(yaw), s: glassWave(yaw) }
 }
-export const COMPASS = Array.from({ length: 16 }, (_, i) => {
-  const yaw = i * Math.PI / 8
-  return { yaw, ...bearing(yaw) }
-})
 export const RIM = Array.from({ length: 24 }, (_, i) => bearing(i * Math.PI / 12))
 export const PARKING = Array.from({ length: 7 }, (_, i) => bearing((i - 3) * 35 * Math.PI / 180))
 
