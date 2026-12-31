@@ -44,10 +44,11 @@ export interface GliderDeployState {
   latch: boolean
   /** Let go on purpose in this fall: it stays down for the dive until a key asks again. */
   dropped: boolean
-  special: boolean
+  /** The board toggle on the last step. Null before the first: a board already on is no press. */
+  special: boolean | null
 }
 
-export const newGliderDeployState = (): GliderDeployState => ({ open: false, auto: false, latch: false, dropped: false, special: false })
+export const newGliderDeployState = (): GliderDeployState => ({ open: false, auto: false, latch: false, dropped: false, special: null })
 
 export interface GliderDeployInput {
   /** False on the ground, on a rail, towed, climbing, in liquid, upside down or switched off. */
@@ -73,8 +74,8 @@ export interface GliderDeployInput {
  * than onto a live board.
  */
 export function stepGliderDeploy(state: GliderDeployState, q: GliderDeployInput): boolean {
-  const pressed = q.special && !state.special
-  const lifted = !q.special && state.special
+  const pressed = q.special && state.special === false
+  const lifted = !q.special && state.special === true
   state.special = q.special
   if (!q.eligible || !Number.isFinite(q.altitude + q.vy)) {
     state.open = state.auto = state.latch = state.dropped = false

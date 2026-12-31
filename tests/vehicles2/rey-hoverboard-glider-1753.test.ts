@@ -499,6 +499,8 @@ describe('overhead board glider: when it opens (#1753)', () => {
     const b = newGliderDeployState()
     stepGliderDeploy(b, ask({ special: true, eligible: false }))
     expect(stepGliderDeploy(b, ask({ special: true, vy: -9, forward: 1 }))).toBe(false)
+    // A rider who arrives in the air already on his board has pressed nothing.
+    expect(stepGliderDeploy(newGliderDeployState(), ask({ special: true }))).toBe(false)
   })
 })
 

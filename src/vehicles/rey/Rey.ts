@@ -1336,7 +1336,10 @@ export class Rey extends Vehicle {
       // Square the deck to the ground over the last moments, for a rider who has let go of the
       // spin. One who holds it lands as he is and the landing is judged.
       const sinking = v.y - surfVy
-      const assist = sinking < -0.5 ? levelAssist(timeToImpact(clearance - reyHoverHeight.value, sinking, g), spinInput) : 0
+      // It trims a deck that is nearly level. It cannot right one that is on its side or upside
+      // down: that rider comes down as he is, and it is a slam (and a crash, #851).
+      const upright = Math.max(0, Math.min(1, (this.tmpUp.y - 0.2) / 0.4))
+      const assist = sinking < -0.5 ? upright * levelAssist(timeToImpact(clearance - reyHoverHeight.value, sinking, g), spinInput) : 0
       if (assist > 0.02) {
         const slope = isLiquid || surfNy > 0.5
         this.stabilizeUpright(dt, -steer * 1.8, 12 * assist,
