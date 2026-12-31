@@ -34,6 +34,7 @@ import {
   type TerrainData, type TerrainPass, SPAWN_BLEND_RADIUS, randomDirection, volcanoT,
 } from './generate'
 import { RIVER_WIDEN } from './riverConstants'
+import { fireRegionAt, raiseFireTerraces } from './fireRegions'
 import { cutFireLips, meetFireRiver } from './fireLava'
 import { perlin, rng, smoothstep, subSeed } from './noise'
 import { KIND_ALPINE, KIND_VOLCANIC, LOOK_ALPINE } from './settings'
@@ -1115,7 +1116,9 @@ export const lavaPass: TerrainPass = {
       }
     }
 
-    for (const plan of v2 ? planRiversV2(data, s, lake) : planRivers(data, s)) {
+    const plans = v2 ? planRiversV2(data, s, lake) : planRivers(data, s)
+    if (fire) raiseFireTerraces(data, plans)
+    for (const plan of plans) {
       // Pool at the river mouth, backing up the river if the pool would touch a road.
       let pts = plan.pts
       const end = pts[pts.length - 1]
@@ -1181,7 +1184,7 @@ export const lavaPass: TerrainPass = {
           target = s.heightAt(p.x, p.z) - CHANNEL_DEPTH
           if (fire) {
             const run = Math.min(pi, pts.length - 1 - pi)
-            target -= Math.min(10, data.settings.mesaHeight * .04) * smoothstep(0, 6, run) * smoothstep(3, 17, target)
+            target -= (4 + 3.4 * fireRegionAt(data, p.x, p.z).canyon) * smoothstep(0, 6, run) * smoothstep(3, 17, target)
             if (!noPoolDisc) target = Math.max(target, .5 + .05 * (pts.length - pi) - RIVER_LAVA_DEPTH)
           }
           if (fording) {
@@ -1262,7 +1265,7 @@ export const lavaPass: TerrainPass = {
     }
 
     // Carve after planning, so every river was traced on the same ground.
-    if (fire && data.settings.mesaHeight > 124) {
+    if (fire) {
       for (const r of cutFireLips(data, rivers)) r.drops = findDrops(r.points)
     }
     const rimBreachOuter = rimRoadRadius(data) + 32

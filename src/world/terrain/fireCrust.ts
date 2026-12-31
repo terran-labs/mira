@@ -4,7 +4,7 @@ import { hash2, smoothstep } from './noise'
 
 interface Fold {
   x: number; z: number; dx: number; dz: number
-  length: number; gap: number; bias: number; rake: number; crown: number
+  broad: boolean; length: number; gap: number; bias: number; rake: number; crown: number
 }
 
 /** The hot joints need a clear bed before the final fissure is traced. */
@@ -17,10 +17,8 @@ export function fissurePick(seed: number, leg: Fold, family: number) {
  * rows start at different stations. Gaps leave low tables between them. */
 function fracturePlan(l: TerrainLayout, s: TerrainSettings) {
   const size = l.half * 2
-  const broken = smoothstep(.2, .68, s.cragDensity)
-  const high = smoothstep(124, 182, s.mesaHeight)
-  const rows = Math.max(3, Math.round(size / Math.max(35, 54 - 19 * broken - 19 * high)))
-  const cols = Math.max(3, Math.round(size / Math.max(55, 166 - 104 * broken - 79 * high)))
+  const rows = Math.max(3, Math.round(size / 35))
+  const cols = Math.max(3, Math.round(size / 72))
   const pitch = size / rows, span = size / cols
   const wind = Math.atan2(l.windZ, l.windX)
   const alongX = Math.abs(l.windX) > Math.abs(l.windZ)
@@ -29,7 +27,7 @@ function fracturePlan(l: TerrainLayout, s: TerrainSettings) {
   const legs: Fold[] = []
   for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) {
     const h = hash2(i, j, l.seeds.ridge)
-    if (h % 3 === 0 && (broken > .5 || !(h & 4)) && !(high > .5 && (h & 8))) continue
+    if (h % 4 === 0) continue
     const k = hash2(i, j, l.seeds.spire)
     const a = (i + .25 + (k & 255) / 510) * pitch - l.half
     const b = (j + ((k >>> 8) & 255) / 256) * span - l.half
@@ -44,12 +42,13 @@ function fracturePlan(l: TerrainLayout, s: TerrainSettings) {
     // diagonal needs two equal rows at the top to bridge that cut.
     const row = axis & 1 ? 4 * Math.SQRT1_2 : 4
     const crown = axis === 3 ? row / 2 : 0
-    const length = span * ((k % 7 === 0 ? .5 : 1.14 + high * .14) + (k >>> 24) / 480)
-    const width = (h & 15) === 0 ? 18 : 4 + ((h >>> 4) & 7) * (.74 - .36 * broken)
+    const broad = h % 5 < 2
+    const length = span * ((broad ? 1.6 : k % 7 === 0 ? .5 : 1) + (k >>> 24) / 480)
+    const width = (h & 15) === 0 ? 18 : 4 + ((h >>> 4) & 7) * .38
     const gap = Math.round((width - crown) / row) * row + crown
     const bias = ((h >>> 11) & 7) * .16 - .56
     const rake = [0, 0, 0, 0, 0, 0, 1, -1][(k >>> 16) & 7]
-    const leg = { x, z, dx, dz, length, gap, bias, rake, crown }
+    const leg = { broad, x, z, dx, dz, length, gap, bias, rake, crown }
     legs.push(leg)
     // Index only the bins touched by the two slopes. Translate across
     // the seam once here so every height query uses the same local plane.
@@ -75,7 +74,7 @@ export function fractures(l: TerrainLayout, s: TerrainSettings) {
   return plan
 }
 
-export interface Crust { glass: number }
+export interface Crust { glass: number; lift: number; flatten: number }
 
 /** Three planes, steepening from 7 to 16 to 26 degrees toward the lip. */
 export function foldHeight(back: number) {
@@ -83,14 +82,14 @@ export function foldHeight(back: number) {
     + Math.max(0, (11 - back) * .201)
 }
 
-export function pressure(l: TerrainLayout, s: TerrainSettings, x: number, z: number) {
+export function pressure(l: TerrainLayout, s: TerrainSettings, x: number, z: number, mask: Crust) {
   const { n, bins, scale } = fractures(l, s)
   const size = l.half * 2
   x -= Math.floor((x + l.half) / size) * size
   z -= Math.floor((z + l.half) / size) * size
   const i = Math.floor((x + l.half) * scale)
   const j = Math.floor((z + l.half) * scale)
-  let height = 0
+  let height = 0, broad = 0
   for (const leg of bins[j * n + i]) {
     const u = x - leg.x, v = z - leg.z
     const d = u * leg.dx + v * leg.dz
@@ -111,6 +110,8 @@ export function pressure(l: TerrainLayout, s: TerrainSettings, x: number, z: num
       relief = Math.max(crest - (toe - Math.abs(d)) * .96, low - fromLow * .49)
     }
     height = Math.max(height, relief)
+    if (leg.broad) broad = Math.max(broad, relief)
   }
+  mask.flatten = height - broad
   return height
 }

@@ -9,8 +9,8 @@ import { canyonOffset } from './massifCanyon'
 /** Each centre carries a stack of flows. The perpendicular bisectors between
  * centres are the joints. A change of block across a joint opens it to melt.
  * One extra row on each side repeats the same centres across the planet seam. */
-function joints(l: TerrainLayout, canyon: number) {
-  const n = Math.max(5, Math.round(2 * l.half / (214 + 105 * canyon)))
+function joints(l: TerrainLayout) {
+  const n = Math.max(5, Math.round(2 * l.half / 250))
   const pitch = 2 * l.half / n
   const centres = []
   for (let j = -1; j <= n; j++) for (let i = -1; i <= n; i++) {
@@ -27,9 +27,8 @@ function joints(l: TerrainLayout, canyon: number) {
 const plates = new WeakMap<TerrainLayout, ReturnType<typeof joints>>()
 
 function slab(l: TerrainLayout, s: TerrainSettings, x: number, z: number, tilt: number, chip: number, mask: Crust) {
-  const canyon = smoothstep(124, 182, s.mesaHeight)
   let plan = plates.get(l)
-  if (!plan) plates.set(l, plan = joints(l, canyon))
+  if (!plan) plates.set(l, plan = joints(l))
   const { n, pitch, centres } = plan
   const col = Math.max(0, Math.min(n - 1, Math.floor((x + l.half) / pitch)))
   const row = Math.max(0, Math.min(n - 1, Math.floor((z + l.half) / pitch)))
@@ -53,28 +52,31 @@ function slab(l: TerrainLayout, s: TerrainSettings, x: number, z: number, tilt: 
   // either side of each contact, so there is no seam at a three-way joint.
   const scale = .5 / pitch
   const high = Math.min(c, d)
-  const step = 1.2 + 18 * canyon
   // Two contacts make three elevations. Breaches in the contacts give
   // the long way up when the direct path is too steep.
   const pass = smoothstep(.44, .14, Math.abs(tilt))
-  const run = 7 + canyon * (pass * pass * 24)
+  const run = 7 + pass * pass * 24
   const level = smoothstep(-run, run, (a - Math.min(b, high)) * scale)
     + smoothstep(-run, run, (Math.min(a, b) - high) * scale)
-  const fold = pressure(l, s, x, z)
+  const fold = pressure(l, s, x, z, mask)
   // Loose cinders settle under a varying fill line on each bench.
   // Follow the exposed relief, including breaks in overlapping folds.
   mask.glass = smoothstep(2, 5.5, fold + tilt * 4 + chip * 1.6 + level * .25)
-  const top = 8 + step * level + tilt * (1 + 3 * s.cragDensity) + fold
+  const top = 8 + 1.2 * level + tilt * 2.8 + fold
+  mask.lift = 15 * level
   if (s.dry || s.landlocked) return top
   const distance = Math.abs(left - right) * scale
-  const margin = distance - (8 + 5 * canyon + tilt + .2 * chip)
-  if (margin > 12 + top * 2.4) return top
+  const margin = distance - (9 + tilt + .2 * chip)
+  if (margin > 12 + (top + mask.lift) * 2.4) return top
 
   // Leave a continuous strand below the scarp, even under a high table.
   // A driver can climb onto it, turn, and follow it to a breach.
   const strand = Math.min(margin, 8) * .30
-  const scarp = Math.max(0, margin - 8) * (.55 + (1 - pass) * (1 + canyon))
-  return Math.min(top, strand + scarp)
+  const scarp = Math.max(0, margin - 8) * (.55 + (1 - pass) * 1.55)
+  const bed = Math.min(top, strand + scarp)
+  mask.lift = Math.min(mask.lift, strand + scarp - bed)
+  mask.flatten = Math.max(0, bed - (top - mask.flatten))
+  return bed
 }
 
 function cone(l: TerrainLayout, x: number, dz: number, r: number, ux: number, uz: number) {
@@ -151,7 +153,8 @@ export function fireLand(l: TerrainLayout, s: TerrainSettings, x: number, z: num
   r: number, ux: number, uz: number, roll: number, fine: number, coast: number, bottom: number, mask: Crust) {
   const chip = fine * 2.4 * s.roughness
   const R = l.volcano.radius
-  let h = slab(l, s, x, z, roll, chip, mask)
+  const bed = slab(l, s, x, z, roll, chip, mask)
+  let h = bed
   if (r < 1.3 * R) {
     const rise = cone(l, x, dz, r, ux, uz)
     h = Math.max(h, rise * smoothstep(1.3 * R, R, r))
@@ -171,6 +174,8 @@ export function fireLand(l: TerrainLayout, s: TerrainSettings, x: number, z: num
   // beach at intervals just as on the inland banks.
   const edge = smoothstep(1.01, .968 - .07 * smoothstep(.42, .2, Math.abs(roll)), coast)
   const strand = Math.max(0, 1.01 - coast)
+  mask.lift *= smoothstep(.06, .16, strand) * smoothstep(R * .92, R * 1.34, r) * smoothstep(10, 0, h - bed)
+  mask.flatten *= edge * smoothstep(3, 0, h - bed)
   // Extend the strand below sea level. The submerged approach needs
   // the same gentle grade as the visible beach, even on a small cape.
   const shore = Math.min(0, bottom)

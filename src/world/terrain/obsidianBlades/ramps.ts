@@ -1,3 +1,4 @@
+import { fireRegionAt } from '../fireRegions'
 import type { TerrainData } from '../generate'
 import { fractures } from '../fireCrust'
 import { structureHold } from '../heldGround'
@@ -86,7 +87,7 @@ export function placeShelves(data: TerrainData, sample: HeightSampler, clusters:
     for (let i = 4; i < p.length - 4; i += 2) {
       const a = p[i - 3], b = p[i + 3], u = b.z - a.z, v = a.x - b.x
       const length = Math.hypot(u, v)
-      if (a.y - b.y > 6 || length < 1) continue
+      if (a.y - b.y > 6 || length < 1 || fireRegionAt(data, p[i].x, p[i].z).canyon < .15) continue
       if ([22, 27, 32, 37].some(gap => cap(p[i].x, p[i].z, u / length, v / length, gap, 22, true))) i += 9
     }
   }
@@ -96,7 +97,7 @@ export function placeShelves(data: TerrainData, sample: HeightSampler, clusters:
   for (let k = 0; k < p.legs.length && result.length < limit; k++) {
     const index = (k + (data.seed >>> 0)) % p.legs.length
     const leg = p.legs[index]
-    if (leg.length < 44) continue
+    if (leg.length < 44 || (!leg.broad && fireRegionAt(data, leg.x, leg.z).plains > .15)) continue
     // Keep two cells of floor between the toes of opposing walls.
     // A narrower slot can close at both ends in the blend to the flank.
     cap(leg.x, leg.z, leg.dx, leg.dz, Math.max(8, leg.gap), Math.min(54, leg.length * .42), false)

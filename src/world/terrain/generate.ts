@@ -23,6 +23,7 @@
  * the determinism rules this file must follow.
  */
 import { sealSeam } from './sampler'
+import { beginFireRelief, type FireRegions } from './fireRegions'
 import { fireLand } from './fireLand'
 import { bladePass, type BladeCluster, type Shelf } from './obsidianBlades/layout'
 import { hasPonds, pondPass, sculptPass, type SculptStamp } from './sculpt'
@@ -327,6 +328,7 @@ export interface TerrainLayout {
 }
 
 export interface TerrainData {
+  fireRegions?: FireRegions
   bladeClusters?: BladeCluster[]
   fireShelves?: Shelf[]
   seed: number
@@ -982,7 +984,7 @@ function terrace(v: number, steps: number, steepness: number): number {
 
 /** Volcanic influence of the last `shapeHeight` call. */
 export let shapeVolcanic = 0
-const crust = { glass: 0 }
+const crust = { glass: 0, lift: 0, flatten: 0 }
 const BADLANDS_SCRATCH: BadlandsProvinces = { painted: 1, alkali: 0, basalt: 0, hoodoo: 0 }
 const KALRAITH_GEO_SCRATCH: KalraithObsidianGeology = { zone: 0, spine: 0, junction: 0, benchEdge: 0 }
 
@@ -1283,6 +1285,7 @@ function evalShapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: num
   const land = smoothstep(1.0, 0.7, rr)
   let h = -SEA_DEPTH * smoothstep(1.0, 1.4, rr) + SPAWN_LEVEL * land
   if (rr > 1.16) {
+    crust.lift = crust.flatten = 0
     shapeVolcanic = 0
     if (s.craters > 0 && s.dry > 0) {
       h += ctx && ctx.hasCraters
@@ -1314,6 +1317,8 @@ function evalShapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: num
       const f = smoothstep(SPAWN_FLAT_RADIUS, SPAWN_BLEND_RADIUS, Math.sqrt(dx * dx + dz * dz))
       h = SPAWN_LEVEL + (h - SPAWN_LEVEL) * f
       shapeVolcanic *= f
+      crust.lift *= f
+      crust.flatten *= f
     }
     return h
   }
@@ -1546,6 +1551,8 @@ export const shapePass: TerrainPass = {
   run(data) {
     if (cachedTile !== TILE) syncTileCache()
     const { resolution: n, cell, heights, volcanic, layout, settings } = data
+    const relief = settings.kind === KIND_VOLCANIC && settings.look === 0 && layout.massif === 1
+      && settings.waterwaysV2 && !settings.dry ? beginFireRelief(data) : undefined
     const half = data.size / 2
     const worldSize = layout.half * 2
     const S = layout.seeds
@@ -1619,6 +1626,10 @@ export const shapePass: TerrainPass = {
       for (let ix = 0; ix < n; ix++) {
         heights[row + ix] = evalShapeHeight(layout, settings, -half + ix * cell, z, ctx, ix)
         volcanic[row + ix] = shapeVolcanic
+        if (relief) {
+          relief[2 * (row + ix)] = crust.lift
+          relief[2 * (row + ix) + 1] = crust.flatten
+        }
       }
     }
   },

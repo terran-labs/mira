@@ -1,3 +1,4 @@
+import { fireRegionAt } from './fireRegions'
 import type { TerrainData } from './generate'
 import type { LavaPool, LavaRiver, LavaRiverPoint } from './lava'
 import { distanceToPolylineCapped } from './raster'
@@ -58,7 +59,8 @@ export function cutFireLips(data: TerrainData, rivers: LavaRiver[]) {
       if ([u, p, q, v].some(b => roadDist[Math.round((b.z + size / 2) / cell) * resolution
         + Math.round((b.x + size / 2) / cell)] < river.width * .5 + 16)) continue
       if (rivers.some(other => other !== river && distanceToPolylineCapped(other.points, false, p.x, p.z, 32) < 28)) continue
-      cuts.push({ river, index: i, score: p.y - q.y - Math.abs(drop - 10) * .5 })
+      const { canyon } = fireRegionAt(data, p.x, p.z)
+      if (canyon > .25) cuts.push({ river, index: i, score: 5 * canyon + p.y - q.y - Math.abs(drop - 10) * .5 })
     }
   }
   const chosen = new Set<LavaRiver>()

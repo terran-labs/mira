@@ -1,0 +1,105 @@
+import type { TerrainData } from './generate'
+import { fractures } from './fireCrust'
+import { smoothstep } from './noise'
+import { wrapDelta } from './landforms'
+
+interface Point { x: number; z: number }
+export interface FireRegions {
+  side: number
+  valley: Float32Array
+  coast: Float32Array
+}
+interface Weights { ridge: number; canyon: number; plains: number }
+
+// Rivers choose their course on the common joint grid. Keep the two
+// possible displacements only until we know which joints flank a river.
+const relief = new WeakMap<TerrainData, Float32Array>()
+export function beginFireRelief(data: TerrainData) {
+  const deltas = new Float32Array(2 * data.heights.length)
+  relief.set(data, deltas)
+  return deltas
+}
+
+function sample(a: Float32Array, k: number, n: number, u: number, v: number) {
+  const left = a[k] + v * (a[k + n] - a[k])
+  return left + u * (a[k + 1] + v * (a[k + n + 1] - a[k + 1]) - left)
+}
+
+/** Signed distances in metres. Blend after interpolation so the toe
+ * and top of each transition both finish with zero gradient. */
+export function fireRegionAt(data: TerrainData, x: number, z: number,
+  out: Weights = { ridge: 1, canyon: 0, plains: 0 }): Weights {
+  const map = data.fireRegions
+  if (!map) return out
+  const n = map.side, span = (n - 1) / data.size
+  const u = (wrapDelta(x, 0, data.size) + data.size / 2) * span
+  const v = (wrapDelta(z, 0, data.size) + data.size / 2) * span
+  const i = Math.min(n - 2, Math.floor(u)), j = Math.min(n - 2, Math.floor(v))
+  const k = j * n + i
+  out.canyon = smoothstep(-68, 68, sample(map.valley, k, n, u - i, v - j))
+  out.plains = (1 - out.canyon) * smoothstep(-68, 68, sample(map.coast, k, n, u - i, v - j))
+  out.ridge = 1 - out.canyon - out.plains
+  return out
+}
+
+function deepestSplit(data: TerrainData) {
+  const { layout, settings, size, cell, heights, resolution } = data
+  let depth = -Infinity, line: Point[] = []
+  const index = (x: number) => (Math.round((x + size / 2) / cell) + resolution - 1) % (resolution - 1)
+  const at = (x: number, z: number) => heights[index(z) * resolution + index(x)]
+  for (const { x, z, dx, dz, gap, length } of fractures(layout, settings).legs) {
+    if (at(x, z) < 0) continue
+    const relief = Math.min(at(x + gap * dx, z + gap * dz), at(x - gap * dx, z - gap * dz)) - at(x, z)
+    if (relief <= depth) continue
+    depth = relief
+    line = [-.5, 0, .5].map(t => ({ x: x + dz * length * t, z: z - dx * length * t }))
+  }
+  return line
+}
+
+export function raiseFireTerraces(data: TerrainData, plans: { pts: Point[]; tributary?: boolean }[]) {
+  const deltas = relief.get(data)
+  if (!deltas) return
+  relief.delete(data)
+  const { size, cell, resolution: n, layout, heights, roadDist } = data
+  const main = plans.filter(p => !p.tributary && p.pts.length >= 8)
+  const points = main.length ? main.flatMap(p => p.pts.filter((_, i) => i % 2 === 0)) : deepestSplit(data)
+  const stride = 4, side = Math.ceil((n - 1) / stride) + 1
+  const valley = new Float32Array(side * side), coast = new Float32Array(side * side)
+  const dry: number[] = []
+  const pad = layout.spawns[0], volcano = layout.volcano
+  // Rank the dry samples, so even a short drainage basin or an irregular
+  // island gets a canyon belt and an outer apron of open glass.
+  for (let j = 0; j < side; j++) for (let i = 0; i < side; i++) {
+    const k = j * side + i
+    const x = (i % (side - 1)) * stride * cell - size / 2
+    const z = (j % (side - 1)) * stride * cell - size / 2
+    const radius = Math.hypot(x, wrapDelta(z, volcano.z, size))
+    const start = pad ? Math.hypot(wrapDelta(x, pad.x, size), wrapDelta(z, pad.z, size)) : size
+    let sq = size * size
+    for (const p of points) {
+      const dx = size / 2 - Math.abs(size / 2 - Math.abs(p.x - x))
+      const dz = size / 2 - Math.abs(size / 2 - Math.abs(p.z - z))
+      sq = Math.min(sq, dx * dx + dz * dz)
+    }
+    valley[k] = Math.sqrt(sq) + Math.max(0, volcano.radius * .86 - radius) + Math.max(0, 240 - start)
+    coast[k] = Math.min(radius, start + .29 * size)
+    if (i < side - 1 && j < side - 1 && heights[stride * (j * n + i)] > 1) dry.push(k)
+  }
+  dry.sort((a, b) => valley[a] - valley[b])
+  const width = valley[dry[Math.floor(dry.length * .29)]] ?? 190
+  const outer = dry.filter(k => valley[k] > width).sort((a, b) => coast[b] - coast[a])
+  const edge = coast[outer[Math.floor(outer.length * .39)]] ?? size * .4
+  for (let i = 0; i < valley.length; i++) {
+    valley[i] = width - valley[i]
+    coast[i] -= edge
+  }
+  data.fireRegions = { side, valley, coast }
+  const weights = { ridge: 1, canyon: 0, plains: 0 }
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const k = j * n + i
+    if (heights[k] <= 0 || roadDist[k] < 10) continue
+    const { canyon, plains } = fireRegionAt(data, i * cell - size / 2, j * cell - size / 2, weights)
+    heights[k] += (canyon * deltas[k * 2] - plains * deltas[k * 2 + 1]) * smoothstep(10, 58, roadDist[k])
+  }
+}

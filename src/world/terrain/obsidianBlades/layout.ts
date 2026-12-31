@@ -1,3 +1,4 @@
+import { fireRegionAt } from '../fireRegions'
 import { placeShelves } from './ramps'
 import { fissurePick, fractures } from '../fireCrust'
 import type { TerrainData, TerrainPass } from '../generate'
@@ -15,13 +16,6 @@ export interface Shelf {
   x: number; z: number; ground: number; heading: number
   length: number; width: number; rise: number; thick: number; seed: number
 }
-
-/** Flat test bed for the slab builder, with two opposing ramps per gap. */
-export const exampleShelves: Shelf[] = [
-  { x: -60, z: -5, ground: 0, heading: 0, length: 24, width: 16, rise: 4, thick: 1.2, seed: 1 },
-  { x: 0, z: -20, ground: 0, heading: 0, length: 24, width: 20, rise: 6, thick: 1.8, seed: 2 },
-  { x: 60, z: -41, ground: 0, heading: 0, length: 28, width: 24, rise: 7, thick: 2, seed: 3 },
-].flatMap(s => [s, { ...s, z: -s.z, heading: Math.PI, seed: s.seed + 3 }])
 
 export function bladeClusters(data: TerrainData): readonly BladeCluster[] {
   return data.bladeClusters ?? []
@@ -121,20 +115,23 @@ export const bladePass: TerrainPass = {
       }
       return false
     }
-    const target = s.spireHeight ? Math.round(size * size / (2048 * 2048) * (20 + 72 * s.cragDensity) * s.cragDensity) : 0
+    const target = s.spireHeight ? Math.round(size * size / (2048 * 2048) * 34) : 0
     const scale = Math.min(1, size / 2048)
     const next = rng(subSeed(data.seed, 1699))
     const attempts = Math.max(6000 * scale * scale, 100 * target)
     for (let k = 0; k < attempts && clusters.length < target; k++) {
       const x = Math.round((next() - .5) * size / cell) * cell
       const z = Math.round((next() - .5) * size / cell) * cell
-      const height = Math.min(140, s.spireHeight * (.16 + .55 * next() + .4 * Math.max(0, .42 - s.cragDensity))) * scale
+      const { plains, ridge } = fireRegionAt(data, x, z)
+      const roll = next()
+      if (next() > .28 + .72 * ridge) continue
+      const height = Math.min(140, (.26 + .75 * roll + .53 * plains) * s.spireHeight) * scale
       const radius = 16 + height * .295
       if (Math.max(Math.abs(x), Math.abs(z)) + radius + 6 >= size / 2) continue
       const y = sample.heightAt(x, z)
       if (y < 6 || y > 112 || sample.heightAt(x + 10, z) < y - 5) continue
       if (data.roadDist[Math.round((z + size / 2) / cell) * n + Math.round((x + size / 2) / cell)] < radius + 6) continue
-      if (clusters.some(p => wrapDelta(x, p.x, size) ** 2 + wrapDelta(z, p.z, size) ** 2 < (p.radius + radius + (152 - 145 * s.cragDensity) * scale) ** 2)) continue
+      if (clusters.some(p => wrapDelta(x, p.x, size) ** 2 + wrapDelta(z, p.z, size) ** 2 < (p.radius + radius + (128 - 85 * ridge) * scale) ** 2)) continue
       if (crossesTrough(x, z, radius)) continue
       if (!clear(data, x, z, radius)) continue
       const r = .67 * radius
