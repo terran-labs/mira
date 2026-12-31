@@ -2327,7 +2327,8 @@ export class Volcanics implements System {
     const leadWaterActive = this.leadClip !== null
     const stillWaterActive = !flowsAreLava && (this.hasStillMesh || this.moonpools.length > 0)
     const riverWaterActive = !flowsAreLava && this.hasRiverMesh
-    if (seaIsLava) this.lavaSea.update(dt, level, dim, crustDim)
+    const fire = !!this.sampler.data.fireRegions && this.sampler.data.settings.look === 0
+    if (seaIsLava) this.lavaSea.update(dt, level, dim, crustDim, fire)
     if (this.hasFalls) {
       this.mist.update(dt, this.camera?.position.x ?? 0, this.camera?.position.z ?? 0, this.camera?.position.y ?? 0, mistDim)
     }
@@ -2379,7 +2380,7 @@ export class Volcanics implements System {
     if (!this.cameraLed) this.syncDrawnSea(level)
     if (!(this.pendingInland && this.leavesInland()) && this.banks.update(this.camera?.position.x ?? 0, this.camera?.position.z ?? 0, dim) >= 0 && this.banksWanted) this.lightBanks()
     if (flowsAreLava) {
-      if (this.hasStillMesh || this.hasRiverMesh) this.lavaRiver.update(dt, 0, dim, crustDim)
+      if (this.hasStillMesh || this.hasRiverMesh) this.lavaRiver.update(dt, 0, dim, crustDim, fire)
     }
     if (this.camera) { this.emitters.listener.x = this.camera.position.x; this.emitters.listener.y = this.camera.position.y; this.emitters.listener.z = this.camera.position.z }
     this.emitters.update(dt)
