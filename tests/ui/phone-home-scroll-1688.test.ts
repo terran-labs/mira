@@ -211,6 +211,7 @@ describe('Game card Phone Home scroll and animation stability (#1688)', () => {
       toggle: vi.fn(),
     })
     root.querySelectorAll = (sel: string) => {
+      if (sel === '.wi-cards') return [stack]
       if (sel === '.wi-cards > .wi-card.is-open') return [gameCard]
       if (sel === '.wi-cards details.wi-group[data-group]') return []
       return []

@@ -2618,7 +2618,7 @@ export class Inspector {
     if (this.fitFrame) { cancelAnimationFrame(this.fitFrame); this.fitFrame = 0 }
     if (this.revealFrame) { cancelAnimationFrame(this.revealFrame); this.revealFrame = 0 }
     this.fitQueued = false
-    this.sectionCache.clear()
+    this.sectionCache?.clear()
     this.contentWatch?.disconnect()
     this.actionBindings?.abort()
     this.panelMotion?.(); this.glideStop?.(); this.scan?.cancel(); this.visibilityMotion?.cancel(); this.settle(); this.unsubscribe(); this.abort.abort()
