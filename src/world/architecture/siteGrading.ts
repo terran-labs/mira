@@ -128,7 +128,7 @@ export function planSiteGrade(
       if (Math.abs(rise) * 1.5 / length > MAX_APPROACH_GRADE) continue
       // Cut and fill along the lane and across it, against the profile.
       let worst = 0
-      for (let u = 0; u <= length; u += 2) {
+      for (let u = 0; u <= length && worst <= MAX_CUT_FILL; u += 2) {
         const t = u / length, h = toeY + rise * t * t * (3 - 2 * t)
         for (const side of [-1, 0, 1]) {
           const w = side * (ramp.halfWidth + LANE_SHOULDER)
@@ -246,6 +246,7 @@ export function gradeAt(g: SiteGrade, px: number, pz: number, d = Math.hypot(px 
   }
   let target = g.y, laneCore = false
   for (const t of g.terraces) {
+    if (Math.abs(px - t.x) > t.r + t.taper || Math.abs(pz - t.z) > t.r + t.taper) continue
     const e = Math.hypot(px - t.x, pz - t.z)
     const tw = e <= t.r ? 1 : 1 - smoothstep(t.r, t.r + t.taper, e)
     if (tw > w) { w = tw; target = g.y }
@@ -269,6 +270,9 @@ export function gradeAt(g: SiteGrade, px: number, pz: number, d = Math.hypot(px 
 
 function gradeHeight(g: SiteGrade, px: number, pz: number, d: number, h: number, cell: number): number {
   if (d > g.radius) return h
+  // The landing overwrites every other grade inside the disc.
+  const distance = g.landing ? Math.hypot(px - g.landing.x, pz - g.landing.z) : Infinity
+  if (g.landing && distance <= g.landing.radius) return g.landing.y
   const { w, target, laneCore } = gradeAt(g, px, pz, d)
   if (w > 0) h += (target - h) * w
   // Ground never stands above the low end of a ramp: cut it under the ramp's surface, by up to
@@ -276,21 +280,22 @@ function gradeHeight(g: SiteGrade, px: number, pz: number, d: number, h: number,
   // A lane's own core keeps its profile: cut beside a ramp running near it, the lane dipped
   // 1.5 m (an Alpine Spiral Skydeck approach).
   if (!laneCore) for (const r of g.cuts) {
+    const reach = r.halfWidth + 1.5 + cell
     for (let k = 0; k + 1 < r.pts.length; k++) {
       const a = r.pts[k], b = r.pts[k + 1]
       if (a[1] - g.y > 4 && b[1] - g.y > 4) continue
+      if (px < Math.min(a[0], b[0]) - reach || px > Math.max(a[0], b[0]) + reach
+        || pz < Math.min(a[2], b[2]) - reach || pz > Math.max(a[2], b[2]) + reach) continue
       const sx = b[0] - a[0], sz = b[2] - a[2], len2 = sx * sx + sz * sz || 1
       const t = Math.max(0, Math.min(1, ((px - a[0]) * sx + (pz - a[2]) * sz) / len2))
       // A grid cell beyond the edge as well, so no uncut node lifts the ground at the ramp's edge.
-      if (Math.hypot(px - a[0] - t * sx, pz - a[2] - t * sz) > r.halfWidth + 1.5 + cell) continue
+      if (Math.hypot(px - a[0] - t * sx, pz - a[2] - t * sz) > reach) continue
       const ry = a[1] + (b[1] - a[1]) * t
       h = Math.min(h, ry - Math.min(1, Math.max(0.05, (ry - g.y) * 0.5)))
     }
   }
   if (g.landing) {
-    const { x, z, y, radius } = g.landing
-    const distance = Math.hypot(px - x, pz - z)
-    if (distance <= radius) return y
+    const { y, radius } = g.landing
     if (distance < radius + LANDING_BLEND) h = y + (h - y) * smoothstep(radius, radius + LANDING_BLEND, distance)
   }
   return h

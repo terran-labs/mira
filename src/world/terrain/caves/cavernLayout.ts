@@ -502,12 +502,14 @@ function findThroughTunnel(
     }
     if (!sawRidge) continue
 
-    const entryFloor = reachableMouthFloor(s, x, z, dirX, dirZ, gA - 0.35)
+    // Only the coarse search uses rejected entries to choose the next
+    // grid. On that grid wait for a plausible exit before testing the lane.
+    let entryFloor = around ? undefined : reachableMouthFloor(s, x, z, dirX, dirZ, gA - 0.35)
     if (entryFloor === null) {
-      if (!around) approachRefusedAt.push([x, z])
+      approachRefusedAt.push([x, z])
       continue
     }
-    cand.x = x; cand.z = z; cand.y = entryFloor; cand.dirX = dirX; cand.dirZ = dirZ
+    cand.x = x; cand.z = z; cand.dirX = dirX; cand.dirZ = dirZ
 
     // Search candidate exit mouth lengths where the mountain drops back down to a Valley B floor.
     let retry = !around
@@ -529,6 +531,9 @@ function findThroughTunnel(
       const exSideR = s.heightAt(exX + dirZ * 10, exZ - dirX * 10)
       if (Math.abs(exSideL - gB) > 9.0 || Math.abs(exSideR - gB) > 9.0) continue
 
+      entryFloor ??= reachableMouthFloor(s, x, z, dirX, dirZ, gA - 0.35)
+      if (entryFloor === null) break
+      cand.y = entryFloor
       cand.length = L
       // The exit mouth faces the other way: its approach lane lies beyond it, along +dir.
       const exitFloor = reachableMouthFloor(s, exX, exZ, -dirX, -dirZ, gB - 0.35)

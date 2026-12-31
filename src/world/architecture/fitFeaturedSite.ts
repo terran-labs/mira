@@ -194,21 +194,26 @@ function broadPoses(
     if (i % 64 === 0) working?.()
     if (!reach(x, z)) continue
     const y = sampler.heightAt(x, z), here: typeof poses = []
-    for (const { yaw, lanes, roads } of turned) {
+    heading: for (const { yaw, lanes, roads } of turned) {
       let over = 0, under = 0
-      const level = (p: Turned, most: number, least: number) => {
+      // Test heights first. A pose outside the best four on this shelf
+      // cannot win a tie, so it needs no road and liquid checks.
+      for (const points of [lanes, roads]) for (const p of points) {
         const rise = sampler.heightAt(x + p[0] + p[1], z - p[2] + p[3]) - y
+        if (points === lanes ? Math.abs(rise) > LANE_RISE : rise > ROAD_RISE) continue heading
         over = Math.max(over, rise)
         under = Math.max(under, -rise)
-        return rise <= most && rise >= least
       }
-      // Heights first: asking about roads and liquids costs far more.
-      if (!lanes.every(p => level(p, LANE_RISE, -LANE_RISE)) || !roads.every(p => level(p, ROAD_RISE, -Infinity))) continue
+      const score = toMillimetre(over + under * 0.5 + Math.max(0, -y))
+      if (here.length === 4 && score >= here[3].score) continue
       const free = (p: Turned) => clear(x + p[0] + p[1], z - p[2] + p[3])
-      if (lanes.every(free) && roads.every(free)) here.push({ x, z, yaw, score: toMillimetre(over + under * 0.5 + Math.max(0, -y)) })
+      if (!lanes.every(free) || !roads.every(free)) continue
+      here.push({ x, z, yaw, score })
+      here.sort((a, b) => a.score - b.score)
+      if (here.length > 4) here.pop()
     }
     // A few from each place, or a hundred turns of one good shelf would crowd out the next.
-    poses.push(...here.sort((a, b) => a.score - b.score).slice(0, 4))
+    poses.push(...here)
   }
   return poses.sort((a, b) => a.score - b.score).slice(0, BROAD_POSES)
 }
