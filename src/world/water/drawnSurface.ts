@@ -24,7 +24,7 @@
  * waterline instead of switching for the whole frame.
  */
 import * as THREE from 'three/webgpu'
-import { clearInlandPatch, inlandHeight, bakeInlandPatch } from './inlandLens'
+import { clearInlandPatch, inlandHeight, bakeInlandPatch, inlandPlanes } from './inlandLens'
 import type { Terrain } from '../Terrain'
 import { curveStateNode, curveOffset } from '../curve'
 import { cameraNear, cameraProjectionMatrix, cameraWorldMatrix, float, floor, Fn, fract, getViewPosition, If, max, mix, positionView, renderGroup, select, smoothstep, step, uniform, uniformArray, vec2, vec4 } from 'three/tsl'
@@ -196,7 +196,11 @@ const packedVecs = Array.from({ length: PATCH_SLOTS }, () => new THREE.Vector4()
 // Each fragment reads one cell. Store the two slopes and the change of
 // slope at the clipmap diagonal, computed from the four *bent* heights.
 const CELL_N = PATCH_N - 1
-const cellVecs = Array.from({ length: CELL_N * CELL_N }, () => new THREE.Vector4())
+// The sea and inland branches are mutually exclusive. Share the first slots
+// by reference so both use one fragment binding within WebGPU's 12-buffer limit.
+// syncPatch skips the sea while a plane owns the lens and rebakes on return.
+const cellVecs = Array.from({ length: Math.max(CELL_N * CELL_N, inlandPlanes.length) },
+  (_, i) => inlandPlanes[i] ?? new THREE.Vector4())
 const bent = new Float32Array(PATCH_N * PATCH_N)
 const bend = new THREE.Vector3()
 const gridOriginVal = new THREE.Vector2()
@@ -705,7 +709,7 @@ const heightAbove = Fn(([p]: [N]) => {
   const h = float(0).toVar()
   If(planeOn.greaterThan(0.5), () => {
     const fitted = planeAt.z.add(planeSlope.x.mul(p.x.sub(planeAt.x))).add(planeSlope.y.mul(p.z.sub(planeAt.y)))
-    h.assign(p.y.sub(inlandHeight(p, fitted)))
+    h.assign(p.y.sub(inlandHeight(p, fitted, cellData)))
   }).Else(() => {
     h.assign(p.y.sub(drawnSeaHeight(vec2(p.x, p.z))))
   })

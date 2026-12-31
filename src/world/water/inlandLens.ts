@@ -48,7 +48,7 @@ const MAX_FACES = 48
 const corners = Array.from({ length: 3 * MAX_FACES }, () => new Vector4())
 const planes = Array.from({ length: 3 * MAX_FACES }, () => new Vector4())
 const cornerData: N = uniformArray(corners, 'vec4').setGroup(renderGroup)
-const planeData: N = uniformArray(planes, 'vec4').setGroup(renderGroup)
+export { planes as inlandPlanes }
 const counts = uniform(new Vector4()).setGroup(renderGroup)
 const meshId = uniform(-1).onObjectUpdate(({ object }) => object?.id ?? -1)
 const offset = { x: 0, y: 0, z: 0 }
@@ -145,7 +145,7 @@ export function useInlandVertex(w: N, useHeight: (h: N) => void): void {
 }
 
 /** Highest covering sheet wins at confluences. Stay on the fitted plane outside the mesh. */
-export function inlandHeight(p: N, fallback: N): N {
+export function inlandHeight(p: N, fallback: N, planeData: N): N {
   const h = float(fallback).toVar()
   If(counts.x.greaterThan(0), () => {
     const q = p.xz.sub(counts.zw).toVar()
