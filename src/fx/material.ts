@@ -1157,7 +1157,10 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       const riverColour = vec3(0).toVar()
       const cover = float(0).toVar()
       If(raftStyle.greaterThan(.5).and(faceDirection.greaterThan(0)).and(confluence.x.greaterThanEqual(0)).and(confluence.y.greaterThan(0)), () => {
-        const bank = cool.div(sScale).toVar()
+        // A metre of depth can cover tens of metres of the shallow sea
+        // shelf. Keep the contact line fixed but bring the rafts inshore,
+        // using the same scale on both meshes at a river mouth.
+        const bank = cool.div(mix(float(LAVA_SHORE_CHILL.riverScale), float(.32), settle)).toVar()
         const contact = max(max(wake.x, wake.y), wake.z)
         cover.assign(smoothstep(.38, 1.65, bank).mul(smoothstep(0, 1, confluence.y)).mul(float(1).sub(smoothstep(0, .66, contact))))
         If(cover.greaterThan(0), () => {

@@ -3614,16 +3614,25 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const local = contact ? contact.y.greaterThan(0.001).and(hl!.lessThan(3.0)).toVar() : null
     If(glow.greaterThan(0.001).and(local ? h.lessThan(3.0).or(local) : h.lessThan(3.0)), () => {
       const cracks = float(0).toVar()
-      If(local ? h.lessThan(1.2).or(local.and(hl!.lessThan(1.2))) : h.lessThan(1.2), () => {
-        cracks.assign(hermite(mx_noise_float(vec3(pN.x.mul(0.55), pN.z.mul(0.55), time.mul(0.15))).mul(0.5).add(0.5), 0.62, 1 / 0.23))
-      })
+      if (!biomeFire || local) {
+        const seaCracks = biomeFire ? null : h.lessThan(1.2)
+        const nearBank = local?.and(hl!.lessThan(1.2))
+        If(seaCracks && nearBank ? seaCracks.or(nearBank) : (seaCracks ?? nearBank!), () => {
+          cracks.assign(hermite(mx_noise_float(vec3(pN.x.mul(0.55), pN.z.mul(0.55), time.mul(0.15))).mul(0.5).add(0.5), 0.62, 1 / 0.23))
+        })
+      }
       const profile = (x: GroundNode) => {
         const shoreS = invHermite(x, -1.5, 1 / 4.5).toVar()
         return shoreS.mul(shoreS).mul(0.55).add(invHermite(x, -0.2, 1 / 1.4).mul(cracks).mul(1.4))
       }
-      const level: GroundNode = local
-        ? max(select(h.lessThan(3.0), profile(h), float(0)), select(local, profile(hl!).mul(float(contact!.y)), float(0)))
+      // A low beach can stay within a metre of the sea for a long way.
+      // Match the molten contact at zero, then let the dry plates show.
+      const beach = biomeFire
+        ? invHermite(h, 0, 1 / .52).mul(0.3018)
         : profile(h)
+      const level: GroundNode = local
+        ? max(select(h.lessThan(3.0), beach, float(0)), select(local, profile(hl!).mul(float(contact!.y)), float(0)))
+        : beach
       out.assign(level.mul(sin(time.mul(0.9).add(pN.x.mul(0.13)).add(pN.z.mul(0.11))).mul(0.12).add(0.95)))
     })
     return out
