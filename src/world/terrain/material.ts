@@ -2832,7 +2832,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             const signedF = fineC.sub(0.5).mul(fineRes)
             // Water packs the fine dust flat. Leave the colour and larger ridges
             // intact, but keep the wet sheen from tracing every crest in dots.
-            const loose = biomeWetShore ? smoothstep(WET_REACH_LEAST, WET_REACH, aboveSea) : float(1)
+            // Mars has a sea. Reading the inland lake table here would pull it into the normals pass.
+            const loose = biomeWetShore ? smoothstep(WET_REACH_LEAST, WET_REACH, p.y.sub(sea)) : float(1)
             rippleH.addAssign(signedF.mul(MARS_FINE_AMP * 2.35).mul(loose))
             crestTone.addAssign(signedF.mul(0.40))
           })
@@ -2843,7 +2844,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       // Dark wind-sorted basaltic sand drifts in sheltered hollows, crater floors, and low basins.
       const hollowBias = bakedCavity.max(0).mul(1.35).add(invHermite(p.y, 18, 1 / 42).mul(0.32))
       const sandNoise = hermite(big.mul(0.72).sub(mid.mul(0.48)).add(hollowBias), 0.10, 1 / 0.56)
-      const sandPocket = sandNoise.mul(flatW).mul(0.92).clamp(0, 1)
+      const sandPocket = sandNoise.mul(flatW).mul(0.92)
       // Exposed fractured dark basalt bedrock on steep crater walls, caldera rims, canyon scarps, and Mars buttes.
       const wallMask = max(max(cliff, marsSurface.y), curRock.mul(0.88)).mul(notRoad).toVar()
       const basaltOutcrop = marsBasalt(marsBedPoint, big, mid, wallMask, curRock)
