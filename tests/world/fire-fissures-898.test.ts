@@ -19,13 +19,16 @@ import { SCULPT } from '../../src/world/terrain/sculpt'
 /** The owner's world of 27 December, and the two others every Fire study is judged on. */
 const SEEDS = [333581, 805284, 982014]
 const worlds = new Map<number, TerrainData>()
+const mountainWorlds = new Map<number, FireFissures>()
 const fissures = (seed: number): FireFissures => worlds.get(seed)!.fireFissures!
 
 beforeAll(() => {
   for (const seed of SEEDS) {
     applyPlanet('volcanic', seed, { source: 'preset' })
-    // The mountain tracer still serves terrain without the pressure ridges.
-    worlds.set(seed, generateTerrain(seed, { ...currentTerrainSettings(), massifStyle: 0 }))
+    const settings = currentTerrainSettings()
+    worlds.set(seed, generateTerrain(seed, settings))
+    // Only the mountain tracer has branches, face coverage and mountain walks.
+    mountainWorlds.set(seed, generateTerrain(seed, { ...settings, massifStyle: 0 }).fireFissures!)
   }
 }, 240000)
 
@@ -192,7 +195,7 @@ describe("Fire's fissures", () => {
   it('leave most of every mountain dark, and many mountains wholly dark', () => {
     let mountains = 0, dark = 0, faces = 0, darkFaces = 0
     for (const seed of SEEDS) {
-      const f = fissures(seed)
+      const f = mountainWorlds.get(seed)!
       f.mountains.forEach((m, mi) => {
         const own = f.lines.filter(l => l.mountain === mi)
         mountains++
@@ -241,7 +244,7 @@ describe("Fire's fissures", () => {
 
   it('repeat at no spacing, where the old lattice did', () => {
     for (const seed of SEEDS) {
-      const f = fissures(seed), read = { distance: 0, heat: 0 }
+      const f = mountainWorlds.get(seed)!, read = { distance: 0, heat: 0 }
       const now = repeatScore(f, (x, z) => {
         fissureAt(f, x, z, read)
         return Math.abs(read.heat) > 0.02 && read.distance < Math.max(0.35, fissureHalfWidth(read.heat))
@@ -339,7 +342,7 @@ describe("Fire's fissures", () => {
     // A lesser line gives way to a hotter one of its sheet (fireFissures.ts). At a fork the branch lies beside its
     // parent and beside the next stretch of the trunk: if it gave way there every branch would hang loose.
     for (const seed of SEEDS) {
-      const f = fissures(seed)
+      const f = mountainWorlds.get(seed)!
       let children = 0
       f.lines.forEach((l, li) => {
         if (l.parent < 0) return
