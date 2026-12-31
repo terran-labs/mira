@@ -989,8 +989,9 @@ function carveRiverChannelV2(
     const incision = steepBanks ? steepExtra * (volcanicBanks ? 0.75 : 0.65) * roadProtect : 0
     // At the foot of a plunge the uphill corners of a cell can bury
     // the first low sample. Start cutting the drop half a cell earlier.
-    const plunge = fire && d < localWetHalf ? Math.min(surface - b.y, slope * cell * .65) : 0
-    const bedTarget = surface - floor - steepExtra - incision - plunge + CHANNEL_DEPTH * out * out
+    const lip = r.glassLips?.includes(seg)
+    const plunge = fire && !lip && d < localWetHalf ? Math.min(surface - b.y, slope * cell * .65) : 0
+    const bedTarget = surface - floor - (lip ? 0 : steepExtra + incision) - plunge + CHANNEL_DEPTH * out * out
     // A bed cut and a crest less than a metre apart leave an entire four metre
     // grid cell on one side or the other. Give the ice a continuous crossing
     // instead. Use the same grade for cutting and filling, including the flare
