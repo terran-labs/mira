@@ -133,7 +133,7 @@ export function tidalLight() {
       const rim = normalViewGeometry.dot(positionViewDirection).abs().clamp()
       const shaft = rim.mul(.8).add(.2).mul(billow.mul(.14).add(.86))
       const depth = smoothstep(2.7,5.4,positionView.z.negate())
-      const mist=rim.mul(rim).mul(3.4).min(1).mul(rolling).mul(depth).mul(density)
+      const mist=rim.mul(rim).mul(3.4).min(1).mul(rolling).mul(1.28).mul(depth).mul(density)
       const bounce=Fn(()=>{
         const glow=vec3(0).toVar()
         If(wall.greaterThan(.5),()=>{ glow.assign(lightAt(q,false)) })
@@ -161,10 +161,16 @@ export function tidalLight() {
         return colour.mul(scale)
       })()
     } else {
+      const tide=varying(band.equal(voice.current).select(1,0))
       const rock=varying(band.equal(voice.stone).select(1,0))
       const q=varying(p)
       mat.emissiveNode=Fn(()=>{
         const colour=emission.toVar()
+        // At high tide the current runs toward decreasing hall Z.
+        If(tide.greaterThan(.5),()=>{
+          const crest=cos(q.z.mul(1.7).add(phase.y.mul(4)).add(q.x.mul(1.1))).mul(.5).add(.5)
+          colour.mulAssign(crest.pow(3).mul(1.5).add(.12))
+        })
         If(rock.greaterThan(.5),()=>{
           // Organic stratified coastal limestone & mossy basalt mineral grain with soft
           // reflected cavern caustics (no synthetic neon-blue box wash).

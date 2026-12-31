@@ -1,3 +1,4 @@
+import { boulders, formations, TIDAL_TOTEMS, GECKO_SIGNS } from '../../src/world/terrain/caves/tidalProps'
 import { raveRays } from '../../src/world/terrain/mireFlora/tidalLight'
 import { createTerrainColliders } from '../../src/world/terrain/collider'
 import { drain } from '../../src/core/sliced'
@@ -40,6 +41,54 @@ it.each([false,true])('closes every stone with opposing paired edges, collision=
   for (const key of edges) {
     if (!edges.has(key%size*size+Math.floor(key/size))) throw Error('Open edge '+key)
   }
+})
+
+it('keeps each boulder, column, sign and booth convex with outward contact faces',()=>{
+  const {vertices,indices}=buildTidalStone(true,true)
+  // Isolate connected components by shared vertices. An inward face or a
+  // concavity puts at least one vertex in front of a supporting plane.
+  const parent=Int32Array.from({length:vertices.length/3},(_,i)=>i)
+  function root(i:number) {
+    while(parent[i]!==i) i=parent[i]=parent[parent[i]]
+    return i
+  }
+  for(let i=0;i<indices.length;i+=3){
+    const a=root(indices[i])
+    parent[root(indices[i+1])]=a
+    parent[root(indices[i+2])]=a
+  }
+  const parts=new Map<number,{points:Set<number>;faces:number[]}>()
+  for(let i=0;i<indices.length;i+=3){
+    const id=root(indices[i])
+    if(!parts.has(id)) parts.set(id,{points:new Set(),faces:[]})
+    const part=parts.get(id)!
+    part.faces.push(i)
+    for(let k=0;k<3;k++) part.points.add(indices[i+k])
+  }
+  const point=(i:number)=>new Vector3().fromArray(vertices,3*i)
+  const delta=new Vector3()
+  const remaining=[...boulders.map(([x,z])=>({x,z})),...formations,...TIDAL_TOTEMS,...GECKO_SIGNS,{x:0,z:-5.1}]
+  for(const part of parts.values()){
+    let volume=0
+    const points=Array.from(part.points,point)
+    // The connected shoreline and two arched gate ribs also have closed
+    // outward winding, but their slopes may curve inwards.
+    const centre=points.reduce((sum,p)=>sum.add(p),new Vector3()).divideScalar(points.length)
+    const match=remaining.findIndex(p=>Math.hypot(p.x-centre.x,p.z-centre.z)<.2)
+    const obstacle=match>=0
+    for(const i of part.faces){
+      const a=point(indices[i]),b=point(indices[i+1]),c=point(indices[i+2])
+      const normal=b.sub(a).cross(c.sub(a))
+      volume+=a.dot(normal)
+      if(!obstacle) continue
+      normal.normalize()
+      for(const p of points) if(delta.subVectors(p,a).dot(normal)>1e-4)
+        throw Error('Inward or concave contact at '+a.toArray())
+    }
+    expect(volume).toBeGreaterThan(0)
+    if(obstacle) remaining.splice(match,1)
+  }
+  expect(remaining).toEqual([])
 })
 
 it.each([755146,517214,7])('sweeps a buggy from the beach and a boat through the river on Mire %i',seed=>{

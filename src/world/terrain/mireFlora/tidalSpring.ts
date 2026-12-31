@@ -216,11 +216,11 @@ function* heroWaterfall(out: Tissue, glass: Tissue, ground: Floor, sea: number, 
   // as the spray. Keep the short rivulets and their foam on the travertine.
   const topStart = spoutPos.clone().addScaledVector(spoutNormal,-.18)
   const impact = midLedge.clone().add(v(0,.14,0))
-  const lower = midLedge.clone().add(v(.28,.06,.25))
-  const pool = plunge.clone().add(v(.2,0,.15))
-  drops?.push({lip:topStart,foot:impact,width:2.35},{lip:lower,foot:pool,width:2.6})
-  foam(glass,impact,sea,1.6)
-  foam(glass,pool,sea,2)
+  const lower = midLedge.clone().add(v(.48,.19,.78))
+  const pool = plunge.clone().add(v(.46,0,.64))
+  drops?.push({lip:topStart,foot:impact,width:3.2},{lip:lower,foot:pool,width:3.55})
+  foam(glass,impact,sea,1.9)
+  foam(glass,pool,sea,2.45)
   // Secondary side cascade spilling over the lower splash shelf for rich organic motion.
   yield* waterfall(glass, midLedge.clone().add(v(-0.55, 0.04, 0.15)), lowerLedge.clone().add(v(0, 0.08, 0)), 0.25, sea, 0.62)
   yield* waterfall(glass, lowerLedge.clone().add(v(0.1, 0.06, 0.35)), plunge.clone().add(v(-0.9, 0, -0.2)), 0.3, sea, 0.68)
@@ -281,18 +281,17 @@ export function* spring(
   }
   yield* runnel(out, glass, ground, sea, tail, 1.05)
 
-  // Luminous underwater current ribbons meandering along the real incoming ocean channel
-  // (stayed strictly on the sea-channel side x in [-5, +1.2], beneath sea level on solid mesh).
-  const n = out.sample(32, 17)
+  // Let the incoming tide spread into a wider fan at the bay.
+  const n = out.sample(64, 32)
   const count = out.sample(5, 3)
   for (let k = 0; k < count; k++) {
     const thread = []
     for (let j = 0; j <= n; j++) {
-      const z = 8 + (j * 26) / n
-      const x = -2.2 + (k / (count - 1) - 0.5) * 4.2 + sin(0.58 * z + k * 0.5) * 0.85 + 0.14 * sin(z * 2.4 - k)
+      const z = 8 + (j * 46) / n
+      const x = -2.65 + (k / (count - 1) - 0.5) * (4.2 + min(3, (z - 8) * .14)) + sin(0.58 * z + k * 0.5) * 0.85 + 0.14 * sin(z * 2.4 - k)
       thread.push(v(x, sea - 0.08 - 0.046 * cos(k * 7 + z), z))
     }
-    out.stem(thread, 0.018 + 0.012 * (1 + cos(k * 4)), 0x3ce0c8, 0x4ef8f5, 0.86, voice.water, 0, 1, 0.51)
+    out.stem(thread, 0.018 + 0.012 * (1 + cos(k * 4)), 0x3ce0c8, 0x4ef8f5, 0.72, voice.current, 0, 1, 0.51)
     yield
   }
 }

@@ -1,5 +1,7 @@
 import { waterRiverMaxSpeed } from '../../water/params'
-import { Mesh, type Scene } from 'three/webgpu'
+import { diffuseColor, vec3 } from 'three/tsl'
+import { hotExposureNode } from '../../../vehicles/skins/hotExposure'
+import { Mesh, type Node, type Scene } from 'three/webgpu'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { worldGravity } from '../../../../shared/params'
 import { qualityLevel } from '../../../core/quality'
@@ -23,8 +25,9 @@ export function caveFalls(scene: Scene, site: Circle, drops: Cascade[], yaw: num
   const sheet=new Mesh(geo,createFallMaterial())
   // Bounce the pool's turquoise glow back through the aerated sheet in
   // the unlit hall, retaining the river material's foam and thickness.
-  sheet.material.emissive.setHex(0x44a7b9)
-  sheet.material.emissiveIntensity=.85
+  sheet.material.emissiveNode=diffuseColor.rgb.mul(vec3(.67,1.36,1.48)).mul(hotExposureNode())
+  const veil=sheet.material.opacityNode as Node<'float'>
+  sheet.material.opacityNode=veil.mul(2.1).min(.94)
   sheet.name='Gecko spring falls'
   sheet.rotation.y=yaw
   sheet.position.set(site.x,site.y,site.z)

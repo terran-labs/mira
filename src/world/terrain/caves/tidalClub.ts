@@ -115,13 +115,13 @@ export function tidalStoneHeight(x: number, z: number): number | null {
 
   // The surveyed shoreline lies 45 to 50 m from the stage. Fan out onto
   // the bank beyond the cliff, leaving the negative X side open to the tide.
-  if (z > -2.5 && z < 69 && x > 0 && x < 36) {
+  if (z > -2.5 && z < 61 && x > 0 && x < 36) {
     const fan = smooth(32, 50, z)
     const inner = 2.6 + .46 * sin(.21 * z) + .22 * warp
     const outer = 14 + 19 * fan + .76 * warp
-    const toe = 55 + 7 * sin(x * .11) + .8 * warp
+    const toe = 55.6 + 1.15 * sin(x * .16) + .35 * warp
     const bank = smooth(inner - 2, inner + 1.5, x) * smooth(outer + 2, outer - 2, x)
-    const end = smooth(-2.5, 1.5, z) * smooth(toe + 6, toe - 3, z)
+    const end = smooth(-2.5, 1.5, z) * smooth(toe + 2.8, toe - 1.9, z)
     const grade = club.dryEntryDeckY + .13 * fan + .15 * smooth(5, 1, z)
       + .036 * warp + .36 * shelfRelief(x, z) + .65 * smooth(14, 31, x)
     best = max(best, -.92 + (grade + .92) * bank * end)
@@ -269,7 +269,7 @@ export function buildTidalStone(_near: boolean, collision = false): StoneMeshDat
   // share vertices and Tissue.geometry() yields 100% smooth welded vertex normals.
   const step = .85
   const minX = -21.5, maxX = 36.5
-  const minZ = -20.5, maxZ = 69.5
+  const minZ = -20.5, maxZ = 61.5
   const cols = Math.ceil((maxX - minX) / step) + 1
   const rows = Math.ceil((maxZ - minZ) / step) + 1
   const grid = new Int32Array(cols * rows).fill(-1)
@@ -307,8 +307,6 @@ export function buildTidalStone(_near: boolean, collision = false): StoneMeshDat
     }
   }
 
-  // Sculpted organic coastal rock ribs framing the wide sea-cave mouth cheeks
-  // (replaces the old rectangular 32-segment masonry arch; leaves >= 22 m mouth wide open).
   // Close the shoreline from the actual directed border, including holes.
   // Keep the keel above the submerged vehicle turnaround at the inlet.
   const border = new Map<number, number>()
@@ -340,6 +338,7 @@ export function buildTidalStone(_near: boolean, collision = false): StoneMeshDat
     }
   }
 
+  // Organic coastal ribs frame the open channel and the driving lane.
   const ribSides = 16
   const ribRows = 14
   for (const side of [-1, 1]) {
