@@ -1196,8 +1196,8 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
         // Keep the fitted feeder exactly as drawn. Switch to the shared
         // corner hash only below the lip, where thin, fast threads magnify
         // differences in mobile sine precision.
-        const flight = smoothstep(0, .08, t).mul(fireLava).toVar()
-        const strandNoise = (p: Node<'vec2'>) => mix(noise(p), fallGrain(p), flight)
+        const flight = t.mul(fireLava).toVar()
+        const strandNoise = (p: Node<'vec2'>) => select(flight.greaterThan(0), fallGrain(p), noise(p))
         const bend = noise(vec2(x.mul(.85), travel.mul(3.2))).sub(.5).toVar()
         const eddy = noise(vec2(x.mul(3.8), travel.mul(12))).sub(.5).toVar()
         const strand = x.add(bend.mul(.38)).add(eddy.mul(.115)).toVar()
