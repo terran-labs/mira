@@ -11,9 +11,9 @@
  *  - Alpine rev 1 montane/subalpine forest stays 'grass' below ZONE_BANDS.treeLimit * zoneTop,
  *    rather than misclassifying as pale scree or snow against basin-only layout summitHeight.
  *  - Clean rock (and caves, decks, ice) emits strictly 0 dust on every biome.
- *  - Lush green grass emits minimal subtle dust compared to Desert sand and Volcanic ash/rust.
+ *  - Lush green grass emits minimal subtle dust compared to Desert sand and volcanic ash.
  *  - Slow crawling (<= 2.4 m/s) emits zero wheel dust; moving drives scale smoothly with speed.
- *  - Ground-matched dust colours hold across Alpine grass, Desert sand, and Volcanic rust/ash.
+ *  - Ground-matched dust colours hold across Alpine grass, Desert sand, and volcanic ash.
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
@@ -24,8 +24,9 @@ import { params } from '../../shared/params'
 import { classifySurface, type SurfaceInput, type SurfaceKind } from '../../src/world/terrain/surface'
 import { ZONE_BANDS } from '../../src/world/terrain/elevationZones'
 import { DUST_AMOUNTS, DUST_SURFACES, dustSourceAt, type DustTerrain } from '../../src/vehicles/effects/dustSource'
-import { dustGroundColour, luminance, type RGB } from '../../src/vehicles/effects/groundTone'
-import { kalraithObsidianZone } from '../../src/world/terrain/regionalGeology'
+import { dustGroundColour, luminance, tone, type RGB } from '../../src/vehicles/effects/groundTone'
+import type { TerrainData } from '../../src/world/terrain/generate'
+import { DUSTS } from '../../src/vehicles/effects/treads'
 import { attachVehicleEffects } from '../../src/vehicles/effects'
 import type { ParticleBatch } from '../../src/vehicles/effects/ParticleBatch'
 
@@ -147,19 +148,18 @@ describe('dust amount restraint and ground-matched color (#794)', () => {
     expect(desertSrc.rgb[0]).toBeGreaterThan(desertSrc.rgb[1])
     expect(desertSrc.rgb[1]).toBeGreaterThan(desertSrc.rgb[2] * 1.4)
 
-    // Volcanic rust/ash (pick a Volfana non-obsidian coordinate on look 0): warm rust/iron soil.
-    let vx = 0, vz = 0
-    for (let ix = -12; ix <= 12; ix++) {
-      for (let iz = -12; iz <= 12; iz++) {
-        const cx = ix * 80, cz = iz * 80
-        if (kalraithObsidianZone(cx, cz, SIZE) < 0.05) { vx = cx; vz = cz; break }
-      }
-      if (kalraithObsidianZone(vx, vz, SIZE) < 0.05) break
+    // Same weathered surface and coordinates. The signed cavity decides whether
+    // the wheel lifts charcoal from a crest or loose earth from a hollow.
+    const data = { size: 16, cell: 4, resolution: 5, heights: new Float32Array(25),
+      volcanic: new Float32Array(25) } as TerrainData
+    for (const cavity of [-.2, .2]) {
+      const terrain = { ...mockTerrain(0, 'dust'), data, size: data.size, heightAt: () => 0, fireCavityAt: () => cavity }
+      const dust = dustSourceAt(terrain, 0, 0, 0)
+      const bed = cavity < 0 ? new T.Color(0x191816).lerp(new T.Color(0x2c2a29), .5) : new T.Color(0x241f20)
+      const expected = tone(bed.toArray(), DUSTS.dust, [0, 0, 0])
+      expect(dust.surface).toBe('dust')
+      for (let i = 0; i < 3; i++) expect(dust.rgb[i]).toBeCloseTo(expected[i], 6)
     }
-    const volcanicSrc = dustSourceAt(mockTerrain(0, 'dust', 0), vx, 3.1, vz)
-    expect(volcanicSrc.surface).toBe('dust')
-    expect(volcanicSrc.rgb[0]).toBeGreaterThan(volcanicSrc.rgb[1] * 1.6)
-    expect(volcanicSrc.rgb[0]).toBeGreaterThan(volcanicSrc.rgb[2] * 3)
 
     // Clean rock emits strictly 0 dust across all biomes.
     for (const look of [0, 1, 2]) {

@@ -20,7 +20,7 @@
  * 1.35) stays on top in the particle shader. The colour is the ground's drawn palette colour at
  * that point (groundTone.ts), toned only a little, so dust reads as the ground it rose from.
  *
- * Costs nothing per frame beyond what the emitters already sampled: `surfaceAt` and `heightAt`
+ * Outside Fire the emitters already sample these inputs. `surfaceAt` and `heightAt`
  * are the reads they made before; the cave test is a bounds check per cavern.
  */
 import { defineParam } from '../../../shared/params'
@@ -30,7 +30,13 @@ import { SURFACE_KINDS } from '../../world/terrain/surface'
 import { terrainMarsRealism } from '../../../shared/previewParams'
 import { marsRealismActive } from '../../world/terrain/marsRegolith'
 import { DUSTS, dustStyleFor, type DustStyle } from './treads'
-import { terrainDustColour, type RGB } from './groundTone'
+import { fireDustGround, terrainDustColour, tone, type RGB } from './groundTone'
+import type { TerrainData } from '../../world/terrain/generate'
+import { terrainTriangle, ROCK_NOISE } from '../../world/terrain/rockCover'
+import { kalraithObsidianZone, LOOK_KALRAITH, volcanicSoilShare } from '../../world/terrain/regionalGeology'
+import { smoothstep } from '../../world/terrain/noise'
+import { mxPerlinNoise3Cpu } from '../../world/terrain/snowCover'
+import { seamShift } from '../../world/terrain/seamShift'
 
 /** The surfaces the lookup knows: the terrain's kinds, plus caves, decks and wet ground. */
 export type DustSurface = SurfaceKind | 'cave' | 'deck' | 'wet'
@@ -98,6 +104,8 @@ export const SPRAY_RGB: Readonly<RGB> = [0.72, 0.78, 0.84]
 export interface DustTerrain {
   heightAt(x: number, z: number): number
   readonly size: number
+  readonly data?: TerrainData
+  fireCavityAt?(x: number, z: number): number
   surfaceAt?(x: number, z: number): SurfaceKind
   lookIndex?(): number
   alpineRevision?(): number
@@ -106,6 +114,30 @@ export interface DustTerrain {
   isInsideEnclosureAt?(x: number, y: number, z: number): boolean
   liquidHeightAt?(x: number, z: number): number
   liquidKindAt?(x: number, z: number): 'lava' | 'water' | null
+}
+
+const fields = new WeakMap<TerrainData, ReturnType<typeof terrainTriangle>>()
+
+/** Fire's glass can run through an ash field. Match applyBank's loose soil and damp
+ * hollows at the contact, using the existing bake and full precision noise. */
+function fireGround(data: TerrainData, x: number, y: number, z: number, cavity: number, out: RGB) {
+  let field = fields.get(data)
+  if (!field) {
+    field = terrainTriangle(data)
+    fields.set(data, field)
+  }
+  const { slope, basalt } = field(x, z)
+  const weathered = volcanicSoilShare(y, 1 - slope, basalt, kalraithObsidianZone(x, z, data.size))
+  if (!weathered || cavity < -.1) return fireDustGround(0, 0, out)
+  const px = x + seamShift.value.x, pz = z + seamShift.value.y
+  const { broad, mid, fine } = ROCK_NOISE
+  const m = mxPerlinNoise3Cpu(px * mid, y * mid, pz * mid)
+  const f = mxPerlinNoise3Cpu(px * fine, y * fine, pz * fine)
+  const soil = weathered * smoothstep(-.035, .085, cavity + m * .045 + f * .018)
+  if (!soil) return fireDustGround(0, 0, out)
+  const b = mxPerlinNoise3Cpu(px * broad, y * broad, pz * broad)
+  const damp = b * .64 + m * .72 + f * .3 + Math.min(.35, Math.max(0, cavity)) * .55
+  return fireDustGround(soil, smoothstep(.15, .37, damp), out)
 }
 
 /** What `dustSourceAt` found. Reused: read it before the next call. */
@@ -161,7 +193,11 @@ export function dustSourceAt(terrain: DustTerrain, x: number, y: number, z: numb
   // Mars's realism plume keeps its share over ordinary dry soil on top of the owner's table.
   const plain = DUSTS[kind]
   out.amount = dustAmount(kind) * (style !== plain && plain && plain.amount > 0 ? style.amount / plain.amount : 1)
-  terrainDustColour(look, kind, x, z, terrain.size, style, marsReal, out.rgb, alpineRev)
+  if (look === LOOK_KALRAITH && (kind === 'glass' || kind === 'dust') && terrain.data && terrain.fireCavityAt) {
+    tone(fireGround(terrain.data, x, ground, z, terrain.fireCavityAt(x, z), out.rgb), style, out.rgb)
+  } else {
+    terrainDustColour(look, kind, x, z, terrain.size, style, marsReal, out.rgb, alpineRev)
+  }
   return out
 }
 

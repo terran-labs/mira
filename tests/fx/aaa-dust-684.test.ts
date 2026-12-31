@@ -7,7 +7,7 @@
  *  - Progressive finite-slope expansion (`dustGrowthProgress`): strictly gentler at birth than
  *    `sqrt(u)` and monotonic throughout the plume's full lifetime.
  *  - Longer air hang-time across dry terrains and Mars low-gravity iron-oxide dust.
- *  - True per-terrain and regional-geology dust colours across Kalraith (obsidian vs volcanic soil),
+ *  - True per-terrain and regional-geology dust colours across Fire (obsidian and loose earth),
  *    Badlands (painted terracotta, pale alkali salt flats, dark basalt, golden hoodoos), Desert,
  *    Archipelago coral beaches, Alpine granite vs snow, Mire peat, Ice frost, Obsidian, Moon, and Mars.
  *  - Zero extra shader pipelines when `ParticleBatch` enables aerodynamic drag + wander on dust,
@@ -23,7 +23,7 @@ import {
 } from '../../src/vehicles/effects/ParticleBatch'
 import { dustSprite } from '../../src/vehicles/effects/sprites'
 import { DUSTS, dustStyleFor } from '../../src/vehicles/effects/treads'
-import { dustGroundColour, luminance, terrainDustColour, type RGB } from '../../src/vehicles/effects/groundTone'
+import { dustGroundColour, luminance, terrainDustColour, tone, type RGB } from '../../src/vehicles/effects/groundTone'
 import {
   LOOK_BADLANDS,
   LOOK_KALRAITH,
@@ -120,10 +120,10 @@ describe('AAA off-road dust overhaul (#684)', () => {
     expect(flameSoftness.def.default).toBe(1.35)
   })
 
-  it('matches regional geology dust colours on Kalraith (obsidian vs volcanic soil) and Badlands (all 4 provinces)', () => {
+  it('matches regional geology dust colours on Fire (obsidian and loose earth) and Badlands (all 4 provinces)', () => {
     const size = 2048
 
-    // Kalraith (look 0): dark charcoal-violet obsidian provinces vs warm rusty Volfana volcanic soil.
+    // A glass slab and a pocket of earth can occur in either province.
     const kalObs = findProvincePoint(size, (x, z) => kalraithObsidianZone(x, z, size))
     const kalVol = findProvincePoint(size, (x, z) => 1 - kalraithObsidianZone(x, z, size))
     expect(kalObs.value).toBeGreaterThan(0.9)
@@ -133,12 +133,16 @@ describe('AAA off-road dust overhaul (#684)', () => {
     const volDust: RGB = [0, 0, 0]
     terrainDustColour(LOOK_KALRAITH, 'glass', kalObs.x, kalObs.z, size, DUSTS.glass, false, obsDust)
     terrainDustColour(LOOK_KALRAITH, 'dust', kalVol.x, kalVol.z, size, DUSTS.dust, false, volDust)
-    // Obsidian dust is smoky dark charcoal-violet (never bright orange or washed-out grey).
-    expect(luminance(obsDust)).toBeLessThan(0.16)
-    expect(obsDust[2]).toBeGreaterThan(obsDust[0] * 0.9)
-    // Volfana volcanic soil dust is warm rusty red-orange and distinctly brighter/redder than obsidian.
-    expect(volDust[0]).toBeGreaterThan(volDust[2] * 3)
-    expect(luminance(volDust)).toBeGreaterThan(luminance(obsDust) * 1.8)
+    const slab = new T.Color(0x191816).lerp(new T.Color(0x2c2a29), .5).toArray()
+    const earth = new T.Color(0x241f20).toArray()
+    const glassTone = tone(slab, DUSTS.glass, [0, 0, 0])
+    const soilTone = tone(earth, DUSTS.dust, [0, 0, 0])
+    for (let i = 0; i < 3; i++) {
+      expect(obsDust[i]).toBeCloseTo(glassTone[i], 6)
+      expect(volDust[i]).toBeCloseTo(soilTone[i], 6)
+    }
+    terrainDustColour(LOOK_KALRAITH, 'dust', kalObs.x, kalObs.z, size, DUSTS.dust, false, obsDust)
+    expect(obsDust).toEqual(volDust)
 
     // Badlands (look 6): painted terracotta, pale alkali salt flats, dark basalt, golden hoodoos.
     const prov = { painted: 0, alkali: 0, basalt: 0, hoodoo: 0 }
