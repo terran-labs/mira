@@ -864,8 +864,10 @@ export class ProceduralTerrain implements Terrain {
       if (stale()) colony?.dispose()
       else {
         this.colony = colony
-        this.look.setGardenLights(colony?.lights ?? [])
-        this.clip?.look.setGardenLights(colony?.lights ?? [])
+        if (colony?.lights) {
+          this.look.setGardenLights(colony.lights)
+          this.clip?.look.setGardenLights(colony.lights)
+        }
       }
     })
     this.colonyReady = ready

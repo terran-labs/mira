@@ -71,8 +71,9 @@ it('keeps absent Cyber windows out of the colony landing wait', async () => {
 })
 
 it('discards a replaced build and warms only the second visit, even with the same ground', async () => {
-  const old = { dispose: vi.fn(), warm: vi.fn() }
-  const next = { dispose: vi.fn(), warm: vi.fn() }
+  const old = { dispose: vi.fn(), warm: vi.fn(), lights: [{x:40,z:2,r:10}] }
+  const next = { dispose: vi.fn(), warm: vi.fn(), lights: [{x:12,z:8,r:16}] }
+  const near = vi.fn(), far = vi.fn()
   let release!: () => void
   const pending = new Promise<void>(resolve => { release = resolve })
   const makeColony = vi.fn().mockImplementationOnce(async () => { await pending; return old }).mockResolvedValue(next)
@@ -80,6 +81,7 @@ it('discards a replaced build and warms only the second visit, even with the sam
   try {
     const terrain = Object.assign(Object.create(ProceduralTerrain.prototype), {
       data: { riftTraffic: {} }, game: { add: (system: unknown) => system }, spaceBases: {},
+      look: { setGardenLights: far }, clip: { look: { setGardenLights: near } },
     })
     terrain.prepareColony()
     await vi.waitFor(() => expect(makeColony).toHaveBeenCalledOnce())
@@ -95,6 +97,7 @@ it('discards a replaced build and warms only the second visit, even with the sam
     expect(old.warm).not.toHaveBeenCalled()
     expect(next.warm).toHaveBeenCalledOnce()
     lifetime.dispose()
+    for (const setLights of [near,far]) expect(setLights.mock.calls).toEqual([[next.lights],[[]]])
     expect(next.dispose).toHaveBeenCalledOnce()
     expect(terrain.colonyReady).toBeUndefined()
   } finally {
