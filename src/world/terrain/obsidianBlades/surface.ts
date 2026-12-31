@@ -65,8 +65,11 @@ export function bladeSurface(masked = false, baked = false) {
   material.roughnessNode = skipInNormalsPrePass(bank.roughness, float(1))
   material.userData.ownNightMinimum = true
   const fill = outdoorMinimum(normalView).floor
-  const incident = fill.add(bank.light.mul(rim.mul(0.65).add(1.15)))
-  const reflected = varying(ember.mul(attribute<'float'>('ember', 'float')))
+  // The ground's contact map is a plan view. On a vertical glass bank
+  // it would project the same glowing crack all the way up the wall.
+  const bounce = attribute<'float'>('ember', 'float')
+  const incident = fill.add(bank.light.mul(baked ? bounce : rim.mul(0.65).add(1.15)))
+  const reflected = varying(ember.mul(bounce))
   material.emissiveNode = skipInNormalsPrePass(baked ? incident.add(reflected.mul(reflected)) : incident, vec3(0))
 
   // As on the Sierra boulders, turn gradients in metres into a view-space

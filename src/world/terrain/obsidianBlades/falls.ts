@@ -51,13 +51,17 @@ export function* glassFalls(ground: Ground, river: River, sea: number): Generato
       const a = sheet.getAttribute('position')
       const rows: Row[] = []
       const random = rng(fallSeed(p) ^ 0x1372)
-      const split = (random() > .5 ? 1 : -1) * (.18 + .23 * random())
-      const opening = Math.min(1.38, width * (.056 + random() * .043))
+      // Leave the centre of the channel clear even on the narrowest
+      // accepted drop. The fracture has to fit beside the running line.
+      const opening = Math.min(1.38, width * (.055 + random() * .036))
+      const offset = Math.max(.21 + .17 * random(), (1.2 * (opening + .22) + .15) / (width * .5))
+      const split = (random() > .5 ? 1 : -1) * offset
+      const pull = random() * .42 - .12, curl = random() * 4
       for (let k = 0; k < a.count; k += 2) {
         const half = .5 * Math.hypot(a.getX(k + 1) - a.getX(k), a.getZ(k + 1) - a.getZ(k))
         const t = k / (a.count - 2)
         // The streams pull apart at the lip and meet again in the pool.
-        const gap = opening * (1 + .34 * Math.sin(t * Math.PI)) * Math.min(1, (1 - t) * 6)
+        const gap = opening * (1 + pull * t + .08 * Math.sin(12 * t + curl)) * Math.min(1, (1 - t) * 18)
         rows.push({ x: p.x + dx * run * t, y: a.getY(k), z: p.z + dz * run * t, fall: { dx, dz, half, t, split, gap } })
       }
       sheet.dispose()
@@ -131,16 +135,17 @@ export function glassSill({ p, q, dx, dz, half, outer, rows }: Fall): Shard[] {
         max = Math.max(max, r.fall.half)
         reach = Math.max(reach, (r.x - p.x) * dx + (r.z - p.z) * dz)
       }
-      const inward = min - Math.min(.16 + random() ** 2 * .83, half * .15)
-      const corner = max + .22 + random() * .38
-      const end = Math.min(outer, corner + 1.15 + random() * 2.8)
-      const front = reach + .21 + random() ** 2 * .99
+      const inward = min - Math.min(.21 + random() ** 2 * .96, half * .17)
+      const corner = max + .14 + random() * .2
+      const end = Math.min(outer, corner + 1.22 + random() * 2.2)
+      const front = reach + .18 + random() ** 2 * 1.05
       const rear = high >= p.y ? back : -.4 - random() * 1.8
-      const cut = Math.min(front - rear - .2, .95 + random() * 3.4)
-      const dip = (random() - .5) * .22, pitch = (random() - .5) * .11
-      const at = (u: number, v: number) => point(side * u, v, high + .23 + (u - min) * dip + (v - reach) * pitch)
-      const top = [at(inward, rear), at(end, rear), at(end, front - cut), at(corner, front), at(inward, front)]
-      slab(side > 0 ? top : top.reverse(), high - low + .54, side * (random() - .6) * .28, .42 * random() - .07)
+      const cut = Math.min(front - rear - .15, 1.7 + random() * 3.7)
+      const dip = (random() - .68) * .73, pitch = (random() - .55) * .2
+      const at = (u: number, v: number) => point(side * u, v, high + .31 + (u - min) * dip + (v - reach) * pitch)
+      const breakBack = Math.min(front - rear - .16, (corner - inward) * (.24 + random() * .85))
+      const top = [at(inward, rear), at(end, rear), at(end, front - cut), at(corner, front), at(inward, front - Math.min(front - reach - .13, breakBack))]
+      slab(side > 0 ? top : top.reverse(), high - low + .79, side * (random() - .56) * .37, .44 * random() - .04)
       high = low
     }
   }
@@ -148,10 +153,10 @@ export function glassSill({ p, q, dx, dz, half, outer, rows }: Fall): Shard[] {
   // One tilted fragment interrupts the upper sill. Its broad root sits
   // behind the opening, with a narrower chipped corner at the lip.
   const { split, gap } = rows[0].fall
-  const u = half * split, h = p.y + .55 + random() * .67, w = gap + .22
-  const cant = .17 + random() * .32
+  const u = half * split, h = p.y + .32 + random() * 1.06, w = gap + .22
+  const cant = (.28 + random() * .48) * Math.sign(split)
   const crest = (du: number, v: number) => point(u + du * w, v, h + du * cant - v * .14)
   slab([crest(-1.2, -1.9), crest(.82, -1.9), crest(1.16, .28), crest(.2, 1.1), crest(-1, .7)],
-    h - p.y + 2.1, -.28, .46)
+    h - p.y + 2.1, .17 * Math.sign(split), .46)
   return shards
 }
