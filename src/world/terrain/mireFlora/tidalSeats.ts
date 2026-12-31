@@ -33,11 +33,11 @@ export const ROAM_GROUPS: readonly RoamGroup[] = [
     periodBeats: 96,
     members: 4,
     waypoints: [
-      { x: 2.4, z: 5.2, lookX: 10.9, lookZ: 24.2 }, // Beach overlook
-      { x: 3.2, z: 0.6, lookX: 10.7, lookZ: 15.8 }, // Dry path around the shrine
+      { x: 6.8, z: 1.3, lookX: 10.9, lookZ: 24.2 }, // Beach overlook
+      { x: 5, z: 0.9, lookX: 10.7, lookZ: 15.8 }, // Dry path around the shrine
       { x: 4.1, z: -2.5, lookX: 12.6, lookZ: 4.8 }, // Crystal bridge
       { x: 4.5, z: -1.4, lookX: 15.6, lookZ: 1.0 }, // Heart totem
-      { x: 3.2, z: 1.2, lookX: 14.4, lookZ: -2.4 }, // North totem
+      { x: 5.6, z: 0.65, lookX: 14.4, lookZ: -2.4 }, // North totem
     ],
   },
   {

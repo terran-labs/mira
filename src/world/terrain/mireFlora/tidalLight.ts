@@ -140,7 +140,7 @@ export function tidalLight() {
         return glow
       })()
       mat.opacityNode = wall.greaterThan(.5).select(bounce.dot(vec3(.32)).min(.74),
-        channels.w.mul(fog.greaterThan(.5).select(mist,beam.greaterThan(.5).select(shaft,1))))
+        channels.w.mul(fog.greaterThan(.5).select(mist,beam.greaterThan(.5).select(shaft.mul(depth),1))))
       const water = varying(band.equal(voice.water).select(1,0))
       mat.emissiveNode = Fn(()=>{
         const colour = emission.toVar()
