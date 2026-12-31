@@ -613,6 +613,44 @@ const GHOST_STYLE_PROPS = [
   'textAlign',
 ] as const
 
+const GHOST_CHILD_SELECTORS = 'strong, p, button, .exit-confirm-actions'
+const GHOST_CHILD_PROPS = [
+  'font',
+  'letterSpacing',
+  'textTransform',
+  'color',
+  'textShadow',
+  'margin',
+  'padding',
+  'minWidth',
+  'minHeight',
+  'height',
+  'border',
+  'borderRadius',
+  'background',
+  'boxShadow',
+  'display',
+  'gap',
+  'alignItems',
+  'justifyContent',
+  'whiteSpace',
+] as const
+
+function copyWrapperDescendantStyles(srcRoot: HTMLElement, dstRoot: HTMLElement): void {
+  if (typeof getComputedStyle !== 'function' || typeof srcRoot.querySelectorAll !== 'function') return
+  const srcNodes = srcRoot.querySelectorAll<HTMLElement>(GHOST_CHILD_SELECTORS)
+  const dstNodes = dstRoot.querySelectorAll<HTMLElement>(GHOST_CHILD_SELECTORS)
+  const count = Math.min(srcNodes.length, dstNodes.length)
+  for (let i = 0; i < count; i++) {
+    const cs = getComputedStyle(srcNodes[i])
+    const ds = dstNodes[i].style as unknown as Record<string, string>
+    for (const prop of GHOST_CHILD_PROPS) {
+      const value = cs[prop as keyof CSSStyleDeclaration]
+      if (typeof value === 'string' && value) ds[prop] = value
+    }
+  }
+}
+
 /** Snapshot a closing centered overlay modal into a non-interactive ghost that dissolves from
  *  center outward (`#1693`) while the real modal closes synchronously with zero pointer blocking. */
 export function dissolveModalOut(card: HTMLElement | null | undefined, options: ModalDissolveOptions = {}): void {
@@ -633,6 +671,7 @@ export function dissolveModalOut(card: HTMLElement | null | undefined, options: 
   const cs = typeof getComputedStyle === 'function' ? getComputedStyle(card) : null
   const ghost = card.cloneNode(true) as HTMLElement
   ghost.querySelectorAll?.('.hud-dissolve-sparks').forEach(node => node.remove?.())
+  if (options.backdrop) copyWrapperDescendantStyles(card, ghost)
   ghost.removeAttribute('open')
   ghost.removeAttribute('id')
   ghost.querySelectorAll?.('[id]').forEach(node => node.removeAttribute('id'))
