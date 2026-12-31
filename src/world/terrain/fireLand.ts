@@ -72,8 +72,8 @@ function slab(l: TerrainLayout, s: TerrainSettings, x: number, z: number, tilt: 
 
   // Leave a continuous strand below the scarp, even under a high table.
   // A driver can climb onto it, turn, and follow it to a breach.
-  const strand = Math.min(margin, 13) * .27
-  const scarp = Math.max(0, margin - 13) * (.36 + (1 - pass) * (1 + canyon))
+  const strand = Math.min(margin, 8) * .30
+  const scarp = Math.max(0, margin - 8) * (.55 + (1 - pass) * (1 + canyon))
   return Math.min(top, strand + scarp)
 }
 
@@ -172,5 +172,5 @@ export function fireLand(l: TerrainLayout, s: TerrainSettings, x: number, z: num
   const edge = smoothstep(1.01, .968 - .07 * smoothstep(.42, .2, Math.abs(roll)), coast)
   const strand = Math.max(0, 1.01 - coast)
   return Math.min(0, bottom) * (1 - edge) + Math.min((h + .44 * chip) * edge,
-    strand * 28 + Math.max(0, strand - .13) * 246)
+    strand * 36 + Math.max(0, strand - .055) * 530)
 }
