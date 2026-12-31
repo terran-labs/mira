@@ -88,13 +88,12 @@ export function shelfProfile(s: Shelf, heightAt: Ground) {
   const first = Math.min(s.thick, 0.54 + 0.45 * r(), 0.38 / Math.max(0.1, bevel))
   let previous = ring
   let depth = 0
-  let end = 0
+  let end = 0, yaw = 0, dip = 0
   const flank = [0, 0]
   for (let i = 0; i < count; i++) {
     const last = i + 1 === count
     const thick = i === 0 ? first : 0.68 + r() * 1.34
-    const dip = i === 0 ? 0 : (r() - 0.5) * 0.46
-    const yaw = i === 0 ? 0 : (r() < 0.5 ? -1 : 1) * (0.034 + r() * 0.029)
+    if (i > 0) yaw += (r() < 0.5 ? -1 : 1) * (0.034 + r() * 0.021)
     const course = (ledge: boolean) => {
       const next = ring.map(k => {
         const p = points[k]
@@ -108,7 +107,7 @@ export function shelfProfile(s: Shelf, heightAt: Ground) {
         const shift = t * (end + yaw * x / half + broken * i * 0.92)
         const u = x + Math.sign(x) * reach + yaw * d
         const q = at(u, d + shift - (1 - t) * (depth * 0.14 + i * 0.28))
-        q.y = p.y - depth - (ledge ? 0 : dip * x / half)
+        q.y = p.y - depth - dip * x / half
         if (last && !ledge) q.y = Math.min(q.y, s.ground - 0.4, heightAt(q.x, q.z) - 0.5)
         return points.push(q) - 1
       })
@@ -122,6 +121,7 @@ export function shelfProfile(s: Shelf, heightAt: Ground) {
       course(true)
     }
     depth += thick
+    if (i > 0) dip += (r() - 0.5) * 0.46
     end -= i === 0 ? bevel * first : 0.15 + r() * 0.14
     course(false)
   }
