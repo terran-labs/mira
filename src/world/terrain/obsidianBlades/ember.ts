@@ -5,6 +5,7 @@ import type { LavaFeatures, LavaRiverPoint } from '../lava'
 import type { Bounds } from './draw'
 
 export interface GlassSources {
+  cell?: number
   lava: LavaFeatures
   rivers?: readonly (readonly LavaRiverPoint[])[]
   fissures?: FireFissures | null

@@ -109,7 +109,7 @@ export class ObsidianField implements System {
       yield
     }
     for (const s of shelves) {
-      const cap = shelfProfile(s, heightAt)
+      const cap = shelfProfile(s, heightAt, heat?.cell)
       sites.push({ x: s.x, z: s.z, radius: length2D(s.width / 2 + 6, s.length + 3),
         topY: s.ground + s.rise, bottom: s.ground - 2, shelf: true, dx: 0, dz: 0, solids: [] })
       contacts.push([capCollider(cap)])
