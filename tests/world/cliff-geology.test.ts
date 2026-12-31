@@ -16,6 +16,7 @@ import {
   bedCast, bedCoord, bedHardness, bedNose, bedsSeen, geologyDistanceShare, geologyRoughness, geologyShade, geologyStyle, geologyTier, partingBand, ribExposure,
 } from '../../src/world/terrain/cliffGeology'
 import { MACRO_FROM, MACRO_FULL, macroDistanceShare } from '../../src/world/terrain/macroRelief'
+import { LOOK_NAMES } from '../../src/world/terrain/palettes'
 import { presetFor, type QualityLevel } from '../../src/core/quality'
 import { terrainCliffGeology } from '../../shared/previewParams'
 import { terrainCliffGeologyDetail } from '../../src/world/terrain/material'
@@ -160,6 +161,11 @@ describe('what is drawn at a distance', () => {
 })
 
 describe('ribs', () => {
+  it('keeps even hard beds under the moss between Mire cliffs (#1684)', () => {
+    const mire = geologyStyle(LOOK_NAMES.indexOf('swamp'))
+    for (const t of steps(8)) expect(ribExposure(RIB_FROM + t * (RIB_FULL - RIB_FROM), 1, mire)).toBe(0)
+  })
+
   it('never grow on level ground or a gentle slope', () => {
     for (const style of GEOLOGY_STYLES) for (const hard of steps(4)) {
       expect(ribExposure(0, hard, style)).toBe(0)
