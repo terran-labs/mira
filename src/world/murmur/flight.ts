@@ -17,7 +17,7 @@ export const RADIUS = 38
 export const MAX_SPEED = 2 * RADIUS / STEP_SECONDS
 export const MAX_ACCELERATION = 4 * RADIUS / STEP_SECONDS ** 2
 export const MIMIC_INTERVAL = 144 // knots, about eight minutes
-const ROOSTS = 12
+const ROOSTS = 6
 const GROUP = 16
 
 export interface Visitor {
@@ -107,9 +107,12 @@ export class Flight {
     this.traits = Float32Array.from({ length: count * 4 }, rng(home.seed ^ 0x62697264))
     this.roosts = new Float32Array(3 * ROOSTS)
     for (let i = 0; i < ROOSTS; i++) {
-      const a = TAU * (i + random() * .45) / ROOSTS, r = 12 + random() * 14
+      const a = TAU * (i + random() * .35) / ROOSTS, r = 24 + random() * 7
       const x = Math.cos(a) * r, z = Math.sin(a) * r
-      this.roosts.set([x, Math.max(-12, height(home.x + x, home.z + z) - home.y + 41), z], i * 3)
+      // Sheltered pockets along the rim alternate with rising columns.
+      const rise = (i % 2 ? 14 : -9) + random() * 6
+      const floor = Math.max(-11, height(home.x + x, home.z + z) - home.y + 42)
+      this.roosts.set([x, floor + rise, z], i * 3)
     }
     const time = Number.isFinite(clock) ? clock / STEP_SECONDS : 0
     this.knot = Math.floor(time)
@@ -169,10 +172,23 @@ export class Flight {
       const turn = hash01(seed, group)
       const circuit = time * (.33 + .24 * turn) + TAU * turn
       const roost = root * 3
-      const cx = roosts[roost] + Math.cos(circuit) * 7, cz = roosts[roost + 2] + Math.sin(circuit) * 7
-      const cy = roosts[roost + 1] + Math.sin(circuit * 2) * 6
-      // A call passes between adjacent roosts. Some keep working through it.
-      const wave = beat >= 7 + (root >> 2) && beat < 11 + (root >> 2)
+      // Most groups stay at their own ledge. Occasionally one peels off
+      // and crosses to the next updraft before easing back to its ledge.
+      const across = Math.max(0, Math.sin(circuit * .42) * 4 - 3)
+      const next = ((root + 1) % ROOSTS) * 3
+      const cx = roosts[roost] * (1 - across) + roosts[next] * across + Math.cos(circuit) * 4
+      const cy = roosts[roost + 1] * (1 - across) + roosts[next + 1] * across + Math.sin(circuit * 2) * 4
+      const cz = roosts[roost + 2] * (1 - across) + roosts[next + 2] * across + Math.sin(circuit) * 4
+      // A wave passes between adjacent ledges. Join only if enough
+      // neighbours answer the call. A few continue foraging through it.
+      const call = beat - (root >> 1)
+      let answers = 0
+      if (call >= 7 && call < 11) {
+        for (let i = first; i < end; i++) {
+          if (traits[i * 4 + 3] < .72) answers++
+        }
+      }
+      const wave = answers > (end - first) / 2
       let mx = 0, my = 0, mz = 0
       for (let i = first; i < end; i++) {
         const j = i * 4
@@ -201,25 +217,25 @@ export class Flight {
         } else if ((i - first) < 2) {
           // Scouts take the long crossing in pairs and trade the lead.
           const side = (i & 1) ? 1 : -1
-          x = 31 * Math.cos(circuit) + side * 2
+          x = (22 + 10 * turn) * Math.cos(circuit) + side * 2
           z = 28 * Math.sin(circuit) - side * 2
-          y = 9 * Math.sin(circuit * 2) + side * 3 * Math.sin(circuit)
+          y = 12 * Math.sin(circuit * 2 + turn * TAU) + side * 3 * Math.sin(circuit)
           activity = Errand.Scout
         } else if (choice < .36) {
-          x += Math.cos(phase) * 8
-          z += Math.sin(phase) * 8
-          y += Math.sin(phase * .61) * 15 + 6
+          x += Math.cos(phase) * 5
+          z += Math.sin(phase) * 5
+          y += Math.sin(phase * .61) * 10 + 5
           activity = Errand.Thermal
         } else if (choice < .62) {
           const a = circuit * 2 - lag * 2.8
-          x += Math.cos(a) * 12
-          z += Math.sin(a) * 12
+          x += Math.cos(a) * 9
+          z += Math.sin(a) * 9
           y += Math.sin(a * 2) * 8
           activity = Errand.Ribbon
         } else {
-          x += Math.cos(phase) * (6 + 10 * lag)
-          z += Math.sin(phase * .84) * 12
-          y += Math.cos(phase * 1.2) * 7 - 9
+          x += Math.cos(phase) * (4 + 5 * lag)
+          z += Math.sin(phase * .84) * 7
+          y += Math.cos(phase * 1.2) * 5 - 5
           activity = Errand.Forage
         }
         this.errand[i] = activity
