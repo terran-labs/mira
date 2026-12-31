@@ -272,17 +272,28 @@ function strata(rgb: N, d: N, vent: N, storm: N, noise: Noise, L: Light, lights:
     .add(magmaGlow)
   const sheetAlpha = sheet.mul(mix(float(0.46), float(0.58), stormAmt)).mul(L.density).min(0.9)
   rgb.assign(mix(rgb, ash, sheetAlpha))
-  // During active volcanic storms on Fire, raise a magma-underlit anvil plume and dry lightning over the vent (#1695).
+  // During active volcanic storms on Fire, raise a billowing magma-underlit anvil plume and dry lightning over the vent (#1695).
   If(storm.x.greaterThan(0.001).or(stormAmt.greaterThan(0.22)), () => {
     const { p, weight } = section(d, vent)
     If(weight.greaterThan(0.001).and(abs(p.x).lessThan(2.3)).and(p.y.greaterThan(-0.25)).and(p.y.lessThan(2.2)), () => {
-      const anvil = bell(p.x.mul(0.85)).mul(smoothstep(-0.1, 0.45, p.y)).mul(fade(1.25, 1.95, p.y)).mul(stormAmt).mul(weight)
-      const anvilUnder = bell(p.x.mul(1.4)).mul(bell(p.y.sub(0.35).mul(2.1)))
-      const sheetFlash = bell(p.x.sub(p.y.mul(storm.y.sub(0.5))).mul(2.4)).mul(bell(p.y.sub(0.85).mul(1.9))).mul(storm.x).mul(L.glow)
-      const anvilCol = lit(L, vec3(0.10, 0.095, 0.15), float(0.12), float(0.8))
-        .add(vec3(1.55, 0.28, 0.048).mul(anvilUnder).mul(L.glow))
+      const drift = time.mul(0.032)
+      const qAnvil = vec2(p.x.mul(2.4).add(lights.look.w), p.y.mul(3.4).sub(drift)).toVar()
+      const billow = noise(qAnvil).mul(0.55).add(noise(qAnvil.mul(2.7)).mul(0.30)).toVar() as N
+      If(storm.z.greaterThan(6), () => { billow.addAssign(noise(qAnvil.mul(6.2)).mul(0.15)) })
+      const pxWarp = p.x.add(billow.sub(0.5).mul(0.38)).toVar()
+      const pyWarp = p.y.add(billow.sub(0.5).mul(0.26)).toVar()
+      const stem = bell(pxWarp.mul(1.85)).mul(smoothstep(-0.18, 0.22, pyWarp)).mul(fade(0.55, 1.15, pyWarp))
+      const cap = bell(pxWarp.mul(0.72)).mul(smoothstep(0.45, 0.88, pyWarp)).mul(fade(1.18, 1.62, pyWarp))
+      const cloudShape = max(stem, cap).mul(smoothstep(0.18, 0.72, billow)).toVar()
+      const anvil = cloudShape.mul(stormAmt).mul(weight).toVar()
+      // Keep magma underglow crisp and turbulent along the lower cloud belly instead of a smooth halo.
+      const magmaVeins = smoothstep(0.38, 0.82, billow).mul(bell(pxWarp.mul(1.55))).mul(bell(pyWarp.sub(0.14).mul(3.4)))
+      const sheetFlash = bell(pxWarp.sub(pyWarp.mul(storm.y.sub(0.5))).mul(2.4)).mul(bell(pyWarp.sub(0.82).mul(2.1))).mul(storm.x).mul(L.glow)
+      const anvilBase = lit(L, mix(vec3(0.06, 0.06, 0.10), vec3(0.18, 0.17, 0.25), smoothstep(0.45, 0.9, billow)), float(0.16), float(0.82))
+      const anvilCol = anvilBase
+        .add(vec3(1.15, 0.24, 0.042).mul(magmaVeins).mul(L.glow))
         .add(vec3(0.72, 0.42, 0.96).mul(sheetFlash))
-      rgb.assign(mix(rgb, anvilCol, anvil.mul(0.78).min(0.88)))
+      rgb.assign(mix(rgb, anvilCol, anvil.mul(0.84).min(0.9)))
       lightning(rgb, p, storm, weight, noise, L)
     })
   })
