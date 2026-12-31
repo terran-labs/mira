@@ -417,6 +417,22 @@ it('requests one mantle first among Mire animals and keeps both gardeners in the
     expect(view()).toEqual(before)
 
     const { x, y, z } = before.eye
+    const group = systems.flatMap(s => [...s.farGroups?.() ?? []]).find(g => g.name === 'Waft gardeners')!
+    const distant = { x: x + ctx.data.size / 2, y, z }
+    ctx.game.camera.position.copy(distant)
+    expect(group.unseenFrom([distant])).toBe(true)
+    expect(group.unseenFrom([distant, { x: x + ctx.data.size, y, z }])).toBe(false)
+    ctx.game.camera.position.set(x, y, z)
+    expect(group.unseenFrom([distant])).toBe(false)
+    ctx.game.camera.position.copy(distant)
+    let ready!: () => void
+    const held = group.leave((_, done) => { ready = done; return () => {} })
+    for (const mantle of mantles) expect(held.some(mesh => mesh === mantle)).toBe(true)
+    expect(held.filter(mesh => mesh.name === 'Waft eyes and hands')).toHaveLength(2)
+    expect(held.filter(mesh => mesh.name === 'Waft ground light')).toHaveLength(2)
+    cast.living.find(one => one.family.id === 'waft')!.member.update(42)
+    expect(mantles.map(mesh => mesh.visible)).toEqual([false, false])
+    ready()
     ctx.game.camera.position.set(x, y, z)
     cast.living.find(one => one.family.id === 'waft')!.member.update(42)
     expect(mantles.map(mesh => mesh.visible)).toEqual([true, true])
