@@ -964,12 +964,9 @@ export class Inspector {
     }
     const keep = new Set<Element>([...nonExtraCards, ...[...this.extras.values()].map(extra => extra.card)])
     for (const child of [...cards.children]) if (!keep.has(child)) child.remove()
-    for (let i = 0; i < nonExtraCards.length; i++) {
-      const card = nonExtraCards[i]!
-      if (card.parentElement === cards) continue
-      const anchor = nonExtraCards.slice(i + 1).find(next => next.parentElement === cards) ?? null
-      if (anchor) anchor.before(card)
-      else cards.append(card)
+    // Players, Settings and Chat can already be in the parked rail.
+    for (const card of nonExtraCards) {
+      if (card.parentElement !== cards) cards.insertBefore(card, this.nextCard(cards, card.dataset.section!))
     }
     // Extra cards are the same elements across rebuilds, so they keep their open state.
     for (const extra of this.extras.values()) { this.place(extra); extra.fill?.() }
@@ -1147,12 +1144,14 @@ export class Inspector {
     }
   }
 
+  private nextCard(cards: Element, id: string): Element | null {
+    const order: readonly string[] = CARD_ORDER, at = order.indexOf(id)
+    return at < 0 ? null : [...cards.children].find(el => order.indexOf((el as HTMLElement).dataset.section ?? '') > at) ?? null
+  }
   private place(extra: ExtraCard): void {
     const cards = this.element.querySelector('.wi-cards')!
-    // The sidebar's cards keep one order (model.ts CARD_ORDER) whatever order they arrive in.
-    const order = CARD_ORDER as readonly string[], at = order.indexOf(extra.id)
-    const next = at < 0 ? null : [...cards.children].find(el => el !== extra.card && order.indexOf((el as HTMLElement).dataset.section ?? '') > at)
-    const after = at < 0 && extra.after ? cards.querySelector(`:scope > [data-section="${extra.after}"]`) : null
+    const next = this.nextCard(cards, extra.id)
+    const after = extra.after && !(CARD_ORDER as readonly string[]).includes(extra.id) ? cards.querySelector(`:scope > [data-section="${extra.after}"]`) : null
     const wasConnected = extra.card.parentElement === cards
     if (next) {
       if (extra.card.nextElementSibling !== next || !wasConnected) next.before(extra.card)

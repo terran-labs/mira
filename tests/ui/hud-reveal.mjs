@@ -129,16 +129,21 @@ try {
         const body = document.createElement('div')
         shell.addCard('build', 'Build', body, () => 'Ready', { remember: false })
         shell.showCard('build')
-        const opened = shell.cardShown('build')
+        window.mira.params.set('hud.mode', 1)
+        const hidden = !shell.inspector.open
+        window.mira.params.set('hud.mode', 0)
+        const restored = shell.cardShown('build')
         shell.removeCard('build')
         const removed = !shell.cardShown('build') && !order().includes('build')
         shell.addCard('build', 'Build', body, () => 'Ready', { remember: false })
         const sections = order()
-        const world = sections.indexOf('world')
         const sameRow = !!row && rail.querySelector('[data-section="world"] .wi-row') === row
-        return { opened, removed, sameRow, closed: !shell.cardShown('build'), neighbours: sections.slice(world, world + 3) }
+        return { hidden, restored, removed, sameRow, closed: !shell.cardShown('build'), sections }
       })
-      assert.deepEqual(cards, { opened: true, removed: true, sameRow: true, closed: true, neighbours: ['world', 'build', 'performance'] })
+      assert.deepEqual(cards, {
+        hidden: true, restored: true, removed: true, sameRow: true, closed: true,
+        sections: ['game', 'players', 'world', 'build', 'performance', 'chat'],
+      })
     }
     // Pause and resume: no replay.
     await page.evaluate(() => { window.mira.shell.openMenu(); window.mira.shell.closeMenu() })
