@@ -1310,6 +1310,12 @@ function evalShapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: num
     if (!s.dry && r < v.calderaRadius * 1.35) {
       h = evalSummit(L, s, v, S, ux, uz, r, 0, v.calderaRadius, rimRadius(v), h)
     }
+    // Keep the same fractured lip and overflow as the other glass massif.
+    // Only the exposed blocks rise out of Fire's existing concave shoulder.
+    if (!s.dry && r < crownReach(v)) {
+      const crown = crownHeight(L, ux, uz, r, s.roughness, h)
+      h += .48 * Math.max(0, crown - h)
+    }
     shapeVolcanic = Math.max(smoothstep(v.radius, v.radius * .56, r), crust.glass)
     const pad = L.spawns[0]
     if (pad && Math.abs(r - L.spawnRadius) < SPAWN_BLEND_RADIUS) {
