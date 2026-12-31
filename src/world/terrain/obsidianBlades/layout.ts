@@ -101,29 +101,32 @@ export const bladePass: TerrainPass = {
       const leg = legs[family]
       const hot = fissurePick(data.seed, leg, family) !== undefined
       const u = leg.dx * leg.gap, v = leg.dz * leg.gap
-      for (let d = -leg.length / 2; d <= leg.length / 2; d += cell) {
+      const reach = Math.floor(leg.length / (2 * cell)) * cell
+      let run = 0
+      for (let d = -reach; d <= reach; d += cell) {
         const x = leg.x + d * leg.dz, z = leg.z - d * leg.dx
         const k = index(x, z)
         if (Math.min(data.heights[index(x + u, z + v)], data.heights[index(x - u, z - v)]) - data.heights[k] >= 1.4) {
-          trough[k] = hot ? 2 : Math.max(1, trough[k])
-        }
+          if (hot) trough[k] = 1
+          // A short dip between folds ends by itself. Keep a clear
+          // throat through longer gullies, including the cold ones.
+          else if (++run * cell >= 20) trough[index(x - 2 * cell * leg.dz, z + 2 * cell * leg.dx)] = 1
+        } else run = 0
       }
     }
     function crossesTrough(x: number, z: number, radius: number) {
       const k = index(x, z), r = radius / cell
       for (let j = -Math.floor(r); j <= r; j++) for (let i = -Math.floor(r); i <= r; i++) {
         const t = k + j * n + i
-        // Keep the full apron off lava. On a dry fold only the dense
-        // central blades could surround a driver in the trough.
-        if (i * i + j * j > r * r) continue
-        if (data.heights[t] <= 0 || trough[t] === 2 || (trough[t] && i * i + j * j < r * r * .25)) return true
+        if ((data.heights[t] <= 0 || trough[t]) && i * i + j * j <= r * r) return true
       }
       return false
     }
     const target = s.spireHeight ? Math.round(size * size / (2048 * 2048) * (20 + 72 * s.cragDensity) * s.cragDensity) : 0
     const scale = Math.min(1, size / 2048)
     const next = rng(subSeed(data.seed, 1699))
-    for (let k = 0; k < 200 * target && clusters.length < target; k++) {
+    const attempts = Math.max(4000 * scale * scale, 100 * target)
+    for (let k = 0; k < attempts && clusters.length < target; k++) {
       const x = Math.round((next() - .5) * size / cell) * cell
       const z = Math.round((next() - .5) * size / cell) * cell
       const height = Math.min(140, s.spireHeight * (.16 + .55 * next() + .4 * Math.max(0, .42 - s.cragDensity))) * scale
@@ -133,8 +136,8 @@ export const bladePass: TerrainPass = {
       if (y < 6 || y > 112 || sample.heightAt(x + 10, z) < y - 5) continue
       if (data.roadDist[Math.round((z + size / 2) / cell) * n + Math.round((x + size / 2) / cell)] < radius + 6) continue
       if (clusters.some(p => wrapDelta(x, p.x, size) ** 2 + wrapDelta(z, p.z, size) ** 2 < (p.radius + radius + (152 - 145 * s.cragDensity) * scale) ** 2)) continue
-      if (!clear(data, x, z, radius)) continue
       if (crossesTrough(x, z, radius)) continue
+      if (!clear(data, x, z, radius)) continue
       const r = .67 * radius
       if (Math.min(sample.heightAt(x + r, z), sample.heightAt(x - r, z),
         sample.heightAt(x, z + r), sample.heightAt(x, z - r)) < Math.max(3, y - 11)) continue
