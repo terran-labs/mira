@@ -47,10 +47,10 @@ export function periluneSite(sampler: HeightSampler): SpaceBasePlacement | undef
   const path = Array.from({ length: 33 }, (_, i) => entrancePath(i/32))
   // Prefer the open side of the entrance. A district across the approach
   // can force a driver to come around from the other side.
-  for (let i = 0; i <= 30; i++) for (let j = -15; j <= 15; j++) {
-    const dx = (i <= 15 ? -i : i-15)*32, dz = j*32
+  for (let i = -16; i <= 16; i++) for (let j = -16; j <= 16; j++) {
+    const dx = i*32, dz = j*32
     const distance = Math.hypot(dx, dz)
-    if (distance >= best || distance >= size/4) continue
+    if (distance >= best || distance > 600) continue
     const x = snap(arrival.x - entrance.x + dx), z = snap(arrival.z - entrance.z + dz)
     if (stayClear.some(p => {
       const u = wrapDelta(x, p.x, size), v = wrapDelta(z, p.z, size)
@@ -77,10 +77,10 @@ export function periluneSite(sampler: HeightSampler): SpaceBasePlacement | undef
         ridge = Math.max(ridge, ground(x+s*w, z-c*w) - toe - i*2)
       }
     }
-    const score = distance + 10*rough + 15*ridge + 3*Math.max(0, high-toe) + Math.max(0, dx)
+    const score = distance + 10*rough + 15*ridge + 3*Math.max(0, high-toe)
     if (score < best) {
       best = score
-      where = { x, y: high + 18, z }
+      where = { x, y: Math.max(high + 18, toe + 34), z }
     }
   }
   if (!where) return
@@ -217,6 +217,17 @@ function drawRibbon(m: Builder, road: Ribbon, lod: SpaceBaseLod, ground: Ground)
   strip('trim', flat, -1.35, -flat, -1.35)
   if (jump || landing || id === 'access' || id === 'apron') for (const r of [rows[0], rows[rows.length-1]]) {
     m.addQuad('trim', offset(r, -half), offset(r, half), offset(r, edge, -1.35), offset(r, -edge, -1.35))
+  }
+  // The bank hides a low entrance from a driver at the pad. Twin lit
+  // fins mark the first stretch of exposed road without a crossbar.
+  if (id === 'access') for (const side of [-1, 1]) {
+    const [x, y, z] = offset(rows[6], side*(half+1.8))
+    const base = Math.min(ground(x, z)-2, y-2)
+    m.addCylinder('trim', x, base, z, 1.65, 1.3, y+13-base, 8, true)
+    m.addCylinder('accent', x, y+13, z, 1.3, 1.25, 2, 8, true)
+    m.addCylinder('glow', x, y+15, z, 1.25, .94, 6, 8, true)
+    m.addBeam('shell', [x,y+20,z], [x-5,y+25,z], 1.1, true)
+    m.addBeam('glow', [x-5,y+25,z], [x-10,y+25,z], .72, true)
   }
   // Chevron flights count the launch grade. A long amber centre mark
   // distinguishes the orbital run from the three white landing strips.

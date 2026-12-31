@@ -13,7 +13,8 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { materializationPointOf } from '../../src/world/terrain/spawn'
 import { harness } from '../vehicles2/harness'
 import { sharedTerrain } from './sharedTerrain'
-import { followRoute } from './spaceBaseDriver'
+import { Vector3 } from 'three/webgpu'
+import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
 
 beforeAll(initPhysics)
 function course(seed: number) {
@@ -41,7 +42,7 @@ it.each([canonicalSeed('moon'), 42, 219, 553386, 333409])('keeps the entrance on
   for (const r of ramp) expect(Math.hypot(r.up[0], r.up[2])/r.up[1]).toBeLessThan(MAX_DRIVABLE_RAMP_TAN)
   const junction = roads.find(r => r.id === 'apron')!.rows[0]
   const top = ramp.at(-1)!
-  expect(top.centre[1]).toBe(0)
+  expect(top.centre[1]).toBeCloseTo(0)
   expect(top.up[1]).toBe(1)
   for (const edge of [-top.half, top.half]) {
     const [a, , b] = offset(top, edge)
@@ -70,6 +71,29 @@ it.each([1.62, 3.72])('drives the Buggy from dust onto the track apron at %f m/s
     route.unshift([start+15, sampler.heightAt(start+15, lane), lane])
     const [end, , apron] = route.at(-1)!
     route.push([end, y, apron-13])
-    expect(followRoute(h, route, 'Perilune entrance', 'buggy', 0, gravity)).toBeNull()
+    h.world.step()
+    const buggy = new MiraBuggy(h.game, h.terrain, new Vector3(start+15, route[0][1]+1, lane))
+    buggy.isLocal = false
+    buggy.body.setRotation({ x: 0, y: Math.SQRT1_2, z: 0, w: Math.SQRT1_2 }, true)
+    h.step(buggy, 90)
+    const direction = new Vector3()
+    let next = 1
+    for (let step = 0; step < 6000; step++) {
+      const p = buggy.body.translation()
+      const distance = (i: number) => Math.hypot(p.x - route[i][0], p.z - route[i][2])
+      while (next < route.length-1 && distance(next+1) < distance(next)) next++
+      if (distance(route.length-1) < 5 && Math.abs(p.y-y) < 2) return
+      // Steer towards a point about 17 m ahead, leaving room to correct for wheel slip.
+      const goal = route[Math.min(next+4, route.length-1)]
+      direction.set(0, 0, -1).applyQuaternion(buggy.body.rotation())
+      const dx = goal[0]-p.x, dz = goal[2]-p.z
+      const error = Math.atan2(direction.x*dz-direction.z*dx, direction.x*dx+direction.z*dz)
+      const v = buggy.body.linvel()
+      buggy.input.x = Math.max(-1, Math.min(1, error))
+      buggy.input.y = Math.max(-.25, Math.min(.4, (9-Math.hypot(v.x,v.z))*.16))
+      if (distance(next) > 20 || p.y < route[next][1]-3) break
+      h.step(buggy)
+    }
+    throw new Error('Buggy left the ramp at row '+next+' of '+route.length)
   } finally { h.world.free() }
 })

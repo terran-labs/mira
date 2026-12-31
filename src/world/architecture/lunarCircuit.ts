@@ -144,7 +144,7 @@ function takeoff(x: number, angle: number, radius: number): Section[] {
 export type Ground = (x: number, z: number) => number
 // The entrance sweeps around the outside of the southern banking. Keep
 // the first straight long enough to line up on dust before the bend.
-export const entrance = { x: 264, z: 484, half: 18 }
+export const entrance = { x: 296, z: 484, half: 18 }
 const apronX = -76, turnRadius = 130
 const lead = entrance.x - apronX - turnRadius
 const arc = turnRadius * Math.PI / 2
@@ -164,11 +164,13 @@ function driveUp(ground: Ground): Ribbon {
   let toe = Infinity
   // Sink the full leading edge, including the two corners of the fascia.
   for (let i = -10; i <= 10; i++) toe = Math.min(toe, ground(x, z + i*half/10) - .55)
+  // A short climb needs an earlier rise to clear nearby crater lips.
+  // Limit the starting slope on bigger climbs and ease into a flat crest.
+  const power = Math.min(5, Math.max(2, .18*length / -toe))
   return { id: 'access', pier: 16, rows: sample(128, t => {
-    // Hermite profile. Leave the ground gently and flatten to the deck tangent.
     const { x, z, c, s } = entrancePath(t)
-    const y = toe * (1-t)**2 * (1+1.5*t)
-    const pitch = Math.atan(-toe*(1-t)*(.5+4.5*t)/length)
+    const y = toe * (1-t)**power
+    const pitch = Math.atan(-toe*power*(1-t)**(power-1)/length)
     const h = Math.sin(pitch)
     return { centre: [x, y, z], right: [s, 0, -c], up: [h*c, Math.cos(pitch), h*s], half }
   }) }
