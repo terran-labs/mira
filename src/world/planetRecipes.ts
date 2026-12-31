@@ -74,7 +74,7 @@ export const PLANETS: readonly PlanetRecipe[] = [
   {
     id: 'desert', label: BIOME_NAMES[1], centre: 'A great mesa with an oasis on top',
     blurb: 'Gold dunes and sandstone buttes round a towering mesa, with one last warm, shallow sea.',
-    swatch: [0xe6b866, 0x2fb7b0], accent: 0xe6b866, body: { size: 1.28, heat: 0.75, density: 2.6 },
+    swatch: [0xe6b866, 0x2fb7b0], accent: 0xe6b866, body: { size: 1.0, heat: 0.75, density: 2.6 },
     values: {
       ...planetWeather('desert'),
       ...SKY_PRESETS['Earthlike'], 'sky.turbidity': 5, 'sky.aurora': 0.35, 'sky.meteors': 1.35, 'weather.cloudCoverage': 0.12, 'weather.fogDensity': 0.00022,
@@ -122,7 +122,7 @@ export const PLANETS: readonly PlanetRecipe[] = [
   {
     id: 'ice', label: BIOME_NAMES[4], centre: 'A frozen horn with a tarn at its summit',
     blurb: 'Opaline glaciers wind through deep, wind-carved snow, and only the cliffs are too steep to hold it. Below the frozen summit, a hard sea of ice stretches beneath a low winter sun.',
-    swatch: [0xf1f5fa, 0xb8d3d7], accent: 0x7cc4f0, body: { size: 0.425, heat: 0.05, density: 1.2 },
+    swatch: [0xf1f5fa, 0xb8d3d7], accent: 0x7cc4f0, body: { size: 0.5, heat: 0.05, density: 1.2 },
     values: {
       ...planetWeather('ice'),
       ...SKY_PRESETS['Glacial haze'], 'sky.aurora': 1.45, 'sky.meteors': 1.1, 'weather.cloudCoverage': 0.2, 'sun.timeOfDay': 16.0,

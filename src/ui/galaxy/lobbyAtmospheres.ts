@@ -299,9 +299,9 @@ void lobbyPlanetPhenomena(
     if (facing > 0.0 && wet > 0.25) {
       vec3 halfway = normalize(light - ray);
       float ndh = max(dot(shadeN, halfway), 0.0);
-      float crispGlint = pow(ndh, 110.0) * 0.78 + pow(ndh, 24.0) * 0.16;
-      float seaMask = smoothstep(0.25, 0.82, wet) * (1.0 - cloud * 0.82);
-      world += mix(vec3(0.72, 0.98, 1.0), vec3(1.0, 0.98, 0.90), 0.65) * (crispGlint * seaMask * smoothstep(0.0, 0.22, facing) * atmoFx);
+      float crispGlint = pow(ndh, 130.0) * 1.18 + pow(ndh, 28.0) * 0.24;
+      float seaMask = smoothstep(0.25, 0.80, wet) * (1.0 - cloud * 0.82);
+      world += mix(vec3(0.76, 0.98, 1.0), vec3(1.0, 0.97, 0.88), 0.65) * (crispGlint * seaMask * smoothstep(0.0, 0.20, facing) * atmoFx);
     }
     return;
   }
@@ -353,7 +353,7 @@ vec3 lobbyFirePlumeSample(vec3 eye, vec3 ray, float nearest, float time) {
   float cLen = length(c);
   if (cLen <= 1e-4) return vec3(0.0);
   vec3 tailDir = c / cLen; // anti-solar unit vector away from the central sun at (0, 0, 0)
-  float tailLen = r * 4.2;
+  float tailLen = r * 4.8;
 
   // Tight bounding sphere around the plume mid-point skips >98% of pixels immediately.
   vec3 mid = c + tailDir * (tailLen * 0.48);
@@ -368,27 +368,27 @@ vec3 lobbyFirePlumeSample(vec3 eye, vec3 ray, float nearest, float time) {
   float d = dot(ray, w0);
   float e = dot(tailDir, w0);
   float denom = max(1.0 - b * b, 1e-4);
-  float sTail = clamp((e - b * d) / denom, r * 0.45, tailLen);
+  float sTail = clamp((e - b * d) / denom, r * 0.40, tailLen);
   float tRay = max(0.0, sTail * b - d);
   if (tRay <= 0.001 || tRay >= nearest) return vec3(0.0);
 
   vec3 onRay = eye + ray * tRay;
   vec3 onAxis = c + tailDir * sTail;
-  float u = clamp((sTail - r * 0.45) / max(tailLen - r * 0.45, 1e-4), 0.0, 1.0);
+  float u = clamp((sTail - r * 0.40) / max(tailLen - r * 0.40, 1e-4), 0.0, 1.0);
   float perp = length(onRay - onAxis) / r;
-  // Cone flares subtly outward from Fire's limb and tapers out cleanly.
-  float width = mix(0.56, 1.18, u);
-  float radial = exp(-pow(perp / width, 2.0) * 2.2);
+  // Sleek sodium-ion streamer flaring gently outward from Fire's limb and tapering cleanly.
+  float width = mix(0.40, 0.94, u);
+  float radial = exp(-pow(perp / width, 2.0) * 2.5);
   if (radial <= 0.002) return vec3(0.0);
-  float axial = smoothstep(0.0, 0.16, u) * pow(1.0 - u, 1.65);
+  float axial = smoothstep(0.0, 0.14, u) * pow(1.0 - u, 1.45);
   // Subtle streaming filament shimmer along the anti-solar vector.
-  float wisp = 0.74 + 0.26 * sin(u * 14.0 - time * 1.1 + perp * 4.5);
-  vec3 coreCol = vec3(1.00, 0.56, 0.22);
-  vec3 ionCol = vec3(0.76, 0.42, 0.74);
-  vec3 col = mix(coreCol, ionCol, smoothstep(0.12, 0.88, u));
+  float wisp = 0.72 + 0.28 * sin(u * 16.0 - time * 1.15 + perp * 5.0);
+  vec3 coreCol = vec3(1.00, 0.58, 0.22);
+  vec3 ionCol = vec3(0.84, 0.46, 0.78);
+  vec3 col = mix(coreCol, ionCol, smoothstep(0.14, 0.85, u));
   // Gentle attenuation when viewing straight down the plume axis so it never blobs.
-  float viewSide = 0.45 + 0.55 * sqrt(max(0.0, 1.0 - b * b));
-  return col * (radial * axial * wisp * viewSide * 0.34 * uPlumeStrength);
+  float viewSide = 0.42 + 0.58 * sqrt(max(0.0, 1.0 - b * b));
+  return col * (radial * axial * wisp * viewSide * 0.56 * uPlumeStrength);
 }
 `
 }

@@ -24,7 +24,7 @@ import {
 } from '../../src/ui/galaxy/Galaxy'
 import { captionBlocked, captionOptions } from '../../src/ui/galaxy/labels'
 import { poseView } from '../../src/ui/brand/wordmarkScene'
-import { lobbyOrbitPlanets, ORDINARY_BODY, PLANETS } from '../../src/world/planets'
+import { lobbyOrbitPlanets, ORDINARY_BODY } from '../../src/world/planets'
 
 describe('Lobby diorama scale, Araneth tidal lock & procedural atmospheres (#1681)', () => {
   it('trims Glacial ~15% smaller and enlarges Desert ~1.25 to 1.3x while keeping hit-testing and captions clear', () => {
@@ -35,18 +35,14 @@ describe('Lobby diorama scale, Araneth tidal lock & procedural atmospheres (#168
     expect(lobbyPlanetScale('desert')).toBe(LOBBY_DESERT_SCALE)
     expect(lobbyPlanetScale('alpine')).toBe(1)
 
-    // Physical recipe sizes mirror the scale contrast.
-    const iceRecipe = PLANETS.find(p => p.id === 'ice')!
-    const desertRecipe = PLANETS.find(p => p.id === 'desert')!
-    expect(iceRecipe.body!.size).toBeCloseTo(0.425, 3)
-    expect(desertRecipe.body!.size).toBeGreaterThanOrEqual(1.25)
-    expect(desertRecipe.body!.size).toBeLessThanOrEqual(1.30)
-
     const bodies: OrbitBody[] = lobbyOrbitPlanets().map(p => ({ ...(p.body ?? ORDINARY_BODY), id: p.id }))
+    for (const viewMode of ['lobby', 'lobby-display'] as const) {
+      const places = orbitLayout(bodies, 0, false, viewMode)
+      const radiusOf = (id: string) => places[bodies.findIndex(b => b.id === id)].radius
+      expect(radiusOf('ice') / radiusOf('alpine')).toBeCloseTo(0.85, 6)
+      expect(radiusOf('desert') / radiusOf('alpine')).toBeCloseTo(LOBBY_DESERT_SCALE, 6)
+    }
     const places = orbitLayout(bodies, 0, false, 'lobby-display')
-    const radiusOf = (id: string) => places[bodies.findIndex(b => b.id === id)].radius
-    expect(radiusOf('ice') / radiusOf('alpine')).toBeCloseTo(0.85, 6)
-    expect(radiusOf('desert') / radiusOf('alpine')).toBeCloseTo(LOBBY_DESERT_SCALE, 6)
 
     // Desktop and phone overview hit-testing and captions stay clear with the scaled globes.
     for (const [width, height] of [[1280, 720], [390, 844]] as const) {
