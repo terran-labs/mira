@@ -122,7 +122,7 @@ interface Disc { x: number; z: number; radius: number; topY: number }
 
 /** Structures the world data lists, as discs with a top: the heights the bots' obstacle list uses. */
 function structureDiscs(data: TerrainData, besideBase: boolean): Disc[] {
-  const out: Disc[] = obsidianObstacles(data.bladeClusters ?? [], data.fireShelves ?? [], data.lava.rivers)
+  const out: Disc[] = obsidianObstacles(data.bladeClusters ?? [], data.fireShelves ?? [], data.lava?.rivers)
   const m = data.monument
   if (m) out.push({ x: m.x, z: m.z, radius: m.radius * 0.72, topY: m.y + (ARCHETYPE_MAX_HEIGHT[m.kind] ?? 45) * m.scale })
   for (const a of data.arches ?? []) {

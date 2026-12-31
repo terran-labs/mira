@@ -617,9 +617,9 @@ export class ProceduralTerrain implements Terrain {
       for (const rock of original?.obstacles ?? []) add(rock.x, rock.z, rock.radius)
       for (const { anchor } of (yield* originalLakeFloor(this.sampler)).lodges) add(anchor.lodgeCenter.x, anchor.lodgeCenter.z, anchor.lodgeRadius + .6)
     }
-    if (world.bladeClusters?.length || world.fireShelves?.length || world.lava.rivers.some(r => r.glassLips?.length)) {
+    if (world.bladeClusters?.length || world.fireShelves?.length || world.lava?.rivers?.some(r => r.glassLips?.length)) {
       originalSolids ??= new SceneryOccupancy(world.size)
-      for (const rock of obsidianObstacles(world.bladeClusters ?? [], world.fireShelves ?? [], world.lava.rivers)) {
+      for (const rock of obsidianObstacles(world.bladeClusters ?? [], world.fireShelves ?? [], world.lava?.rivers)) {
         originalSolids.register({ ...rock, clearance: 0, category: 'rock' })
       }
     }
@@ -821,7 +821,7 @@ export class ProceduralTerrain implements Terrain {
 
   private *rebuildObsidian(changed?: GroundTiles | null) {
     const { bladeClusters, fireShelves, size } = this.data
-    if (!bladeClusters?.length && !fireShelves?.length && !this.data.lava.rivers.some(r => r.glassLips?.length)) {
+    if (!bladeClusters?.length && !fireShelves?.length && !this.data.lava?.rivers?.some(r => r.glassLips?.length)) {
       if (this.obsidian) this.game.remove(this.obsidian)
       this.obsidian = undefined
       return
@@ -829,9 +829,9 @@ export class ProceduralTerrain implements Terrain {
     const { game, sampler } = this
     const field = this.obsidian ??= game.add(new ObsidianField(game.scene, game.world, game.camera), 'Obsidian')
     const sea = this.seaHere()
-    yield* field.rebuildSteps(bladeClusters ?? [], fireShelves ?? [], (x, z) => sampler.heightAt(x, z), size, {
+    yield* field.rebuildSteps(bladeClusters ?? [], fireShelves ?? [], (x, z) => sampler.heightAt(x, z), size, this.data.lava ? {
       cell: this.data.cell, lava: this.data.lava, rivers: this.waterRivers(sea), fissures: this.data.fireFissures, sea,
-    }, changed)
+    } : undefined, changed)
   }
 
   /** Freshwater lake-floor fallen logs, woven beaver lodges/dams, and spring bubbles (#762). */
@@ -4324,7 +4324,7 @@ export class ProceduralTerrain implements Terrain {
       && outcroppingsOn === this.staticObstacleOutcroppings
     ) return this.staticObstacleCache
     // List the new ground before the render systems finish changing worlds.
-    const obs: TerrainStaticObstacle[] = [...marker, ...obsidianObstacles(this.data.bladeClusters ?? [], this.data.fireShelves ?? [], this.data.lava.rivers)]
+    const obs: TerrainStaticObstacle[] = [...marker, ...obsidianObstacles(this.data.bladeClusters ?? [], this.data.fireShelves ?? [], this.data.lava?.rivers)]
     if (this.alienBase) obs.push(...this.alienBase.obstacles)
     if (camp) obs.push(...camp)
     const m = this.data.monument
@@ -4437,7 +4437,7 @@ export class ProceduralTerrain implements Terrain {
         rocksOn ? this.marsRocks.obstacles() : undefined,
         this.alienBase ? [...marker, ...this.alienBase.obstacles] : marker,
         outcroppingsOn ? this.outcroppings.obstacles() : undefined,
-        obsidianObstacles(this.data.bladeClusters ?? [], this.data.fireShelves ?? [], this.data.lava.rivers),
+        obsidianObstacles(this.data.bladeClusters ?? [], this.data.fireShelves ?? [], this.data.lava?.rivers),
         camp,
         chimeOn ? chimeObstacles(this.data, 'steer') : undefined,
         slabs,

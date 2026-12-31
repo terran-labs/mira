@@ -713,9 +713,11 @@ class BankWindow {
   }
   /**
    * Write again only the tiles that `changed` lava reaches, where the window stands (#542). Returns the texels written.
-   * One that stands nowhere yet, or that would be mostly new, is cleared, and the next `update` writes it whole.
+   * A new world can fill a mostly new window under cover. During an edit the same camera
+   * stays put. Even a small spring can reach over half of Fire's near window with its 28 m
+   * bank light. Keep its untouched tiles instead of forcing a full rewrite on the next frame.
    */
-  renew(sources: BankSources, changed: readonly Ground[]): number {
+  renew(sources: BankSources, changed: readonly Ground[], editing: boolean): number {
     const { cell, reach, ox, oz } = this, size = sources.worldSize, side = FIELD_N / TILE, half = this.span / 2
     const stale = new Uint8Array(side * side)
     let count = 0, whole = !Number.isFinite(ox)
@@ -730,7 +732,7 @@ class BankWindow {
       const z0 = Math.max(0, tile(z - hz - reach)), z1 = Math.min(side - 1, tile(z + hz + reach))
       for (let tz = z0; tz <= z1; tz++) for (let tx = x0; tx <= x1; tx++) if (!stale[tz * side + tx]) { stale[tz * side + tx] = 1; count++ }
     }
-    if (whole || count > stale.length / 2) { this.clear(); return 0 }
+    if (whole || (!editing && count > stale.length / 2)) { this.clear(); return 0 }
     if (!count) return 0
     const prepared = prepareSources(sources)
     let anew = false
@@ -1340,7 +1342,7 @@ export class LavaBankField {
   get active(): boolean { return this.sources.strips.length + this.sources.discs.length > 0 }
   get current(): BankSources { return this.sources }
   /** What lies round the camera is kept, but for the ground near lava that changed: a brush stroke far from any costs nothing (#542). Returns the texels written. */
-  setSources(sources: BankSources, fireGround = false): number {
+  setSources(sources: BankSources, fireGround = false, editing = false): number {
     const was = this.sources
     this.sources = sources
     prepareSources(sources)
@@ -1352,7 +1354,7 @@ export class LavaBankField {
     }
     const start = longFrames.start(), changed = changedLava(was, sources)
     if (!changed.length) return 0
-    const written = this.near.renew(sources, changed) + this.far.renew(sources, changed)
+    const written = this.near.renew(sources, changed, editing) + this.far.renew(sources, changed, editing)
     if (written > 0) longFrames.end('terrain.lavaBanks', start)
     return written
   }
