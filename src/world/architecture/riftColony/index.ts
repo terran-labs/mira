@@ -6,7 +6,7 @@ import type { ColonySite } from '../../riftTraffic/colony'
 import { townRoutes } from './roads'
 
 export { townRoutes } from './roads'
-import { attachDeck, deck, roadSampler } from './deck'
+import { attachDeck, deck, roadSampler, valleyLights } from './deck'
 
 type Site = Omit<ColonySite,'game'> & { game: Pick<Game,'world'|'camera'|'scene'|'arrivalView'> }
 
@@ -27,13 +27,30 @@ export async function makeTown({game,ground,plan,materials}:Site,cancelled=()=>f
   const image=(p:{x:number;z:number})=>({
     x:town.x+(nearestImage(x,p.x,size)-x),y:town.y,z:town.z+(nearestImage(z,p.z,size)-z),
   })
-  const draw=()=>{mesh.position.copy(image(camera.position))}
+  const far=deck(town,roads,true).geometry
+  const trail=seed===102488 && ground.data.riftStart?.x===4 && ground.data.riftStart.z===-298
+    ? new Mesh(valleyLights(ground),materials.solid) : undefined
+  const draw=()=>{
+    const p=camera.position
+    mesh.position.copy(image(p))
+    const near=(p.x-mesh.position.x)**2+(p.z-mesh.position.z)**2
+    const closeEnd=(p.x-mesh.position.x+town.x-end.x)**2+(p.z-mesh.position.z+town.z-end.z)**2
+    // Stay detailed on the viaduct, including halfway between the two ends.
+    mesh.geometry=Math.min(near,closeEnd)<520*520 ? built.geometry : far
+    if(trail){
+      trail.position.set(nearestImage(0,p.x,size),0,nearestImage(-320,p.z,size)+320)
+      trail.visible=(p.x-trail.position.x)**2+(p.z-trail.position.z+320)**2<240*240
+    }
+  }
   await nextTask()
-  if(cancelled()){built.geometry.dispose();return}
+  if(cancelled()){built.geometry.dispose();far.dispose();trail?.geometry.dispose();return}
   const colliders=attachDeck(world,town,built)
   const dispose=()=>{
     mesh.removeFromParent()
     built.geometry.dispose()
+    far.dispose()
+    trail?.removeFromParent()
+    trail?.geometry.dispose()
     for(const collider of colliders)world.removeCollider(collider,true)
   }
   let anchor:{x:number;z:number}=town
@@ -50,5 +67,6 @@ export async function makeTown({game,ground,plan,materials}:Site,cancelled=()=>f
   fixedUpdate()
   draw()
   scene.add(mesh)
-  return {roads,roadHeight,fixedUpdate,draw,meshes:()=>[mesh],dispose}
+  if(trail)scene.add(trail)
+  return {roads,roadHeight,fixedUpdate,draw,meshes:()=>trail?[mesh,trail]:[mesh],dispose}
 }

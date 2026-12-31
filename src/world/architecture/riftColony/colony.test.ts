@@ -54,6 +54,19 @@ it('keeps both wheel tracks on the same lap across the world seam and through th
   }
 })
 
+it('lets the camera see across the low straight rail without a hidden collider',()=>{
+  const world=createWorld(9.81)
+  const built=deck(town,roads)
+  try {
+    const [,rail]=attachDeck(world,town,built)
+    world.step()
+    const s=roads.climb[roads.climb.length-30]
+    const across=(above:number)=>new RAPIER.Ray({x:s.x,y:s.y+above,z:s.z},{x:s.out.x,y:0,z:s.out.z})
+    expect(rail.castRay(across(.2),12,true)).toBeCloseTo(9,2)
+    expect(rail.castRay(across(1.2),12,true)).toBeLessThan(0)
+  }finally{built.geometry.dispose();world.free()}
+})
+
 it('puts the end, both boarding mounts and the parking bay on the launch deck',()=>{
   const {forward,origin,end}=launch
   const port=portSite(origin,0,2048,pad,300,{x:-forward.x,z:-forward.z})

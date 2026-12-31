@@ -10,11 +10,17 @@ type Face = [P,P,P]
 type Streets = ReturnType<typeof townRoutes>
 const asphalt = SPACE_BASE_PARTS.findIndex(p=>p.finish===SPACE_BASE_FINISH.asphalt)
 const rim = SPACE_BASE_PARTS.findIndex(p=>p.finish===SPACE_BASE_FINISH.trim)
-const paving = [93,93,102,asphalt]
+const joint = SPACE_BASE_PARTS.findIndex(p=>p.finish===SPACE_BASE_FINISH.concrete)
+const lamp = SPACE_BASE_PARTS.findIndex(p=>p.surface[2]>1)
+const paving = [94,80,77,joint]
+const worn = [68,65,70,asphalt]
+const bronze = [170,101,64,rim]
+const amber = [255,173,66,lamp]
+const sky = [96,220,225,lamp]
 const stone = [157,88,61,rim]
 const ceramic = [229,208,178,rim]
 
-export function deck(town:TownSite,roads:Streets) {
+export function deck(town:TownSite,roads:Streets, distant=false) {
   const positions:number[]=[], colors:number[]=[], driving:number[]=[], guards:number[]=[]
   const floor:Face[]=[]
   const faces:number[]=[]
@@ -26,26 +32,36 @@ export function deck(town:TownSite,roads:Streets) {
     }
     faces.push(i,i+2,i+1,i,i+3,i+2)
     surface?.push(i,i+2,i+1,i,i+3,i+2)
-    if(surface===driving)floor.push([a,b,c],[a,c,d])
+    if(surface && surface===driving)floor.push([a,b,c],[a,c,d])
   }
-  function rail(a:P,b:P){
-    const u={...a,y:a.y+2.4},v={...b,y:b.y+2.4}
+  function rail(a:P,b:P,ha=.46,hb=.46,light=amber){
+    const u={...a,y:a.y+ha},v={...b,y:b.y+hb}
     const pa={...a,y:a.y-1.1},pb={...b,y:b.y-1.1}
-    quad(pa,pb,v,u,stone,guards)
-    quad(v,pb,pa,u,ceramic)
+    // The shared material is double sided. The coloured lip and wall
+    // together are the whole guard, including the taper off the bank.
+    if(distant)quad(pa,pb,v,u,ceramic)
+    else {
+      const p={...u,y:u.y-.16},q={...v,y:v.y-.16}
+      quad(pa,pb,q,p,stone,guards)
+      quad(p,q,v,u,light,guards)
+    }
   }
   for(const line of [roads.left,roads.right,roads.entry,roads.climb,roads.runout,roads.loop]){
     for(let i=line===roads.loop?1:2;i<line.length;i++){
       const a=line[i-1],b=line[i]
       // Divide the bank across its width too. Twisted panels in the
       // transitions give a wheel a different slope across the diagonal.
-      const strips=a.slope!==b.slope?6:1
-      for(let k=0;k<strips;k++){
-        const l=halfWidth-2*halfWidth*k/strips,r=halfWidth-2*halfWidth*(k+1)/strips
-        quad(edge(a,l),edge(b,l),edge(b,r),edge(a,r),paving,driving)
+      // The base shader already filters concrete joints and asphalt
+      // aggregate. Set the worn wheel paths and centre inlay in the pour.
+      const marking=line===roads.loop || i%4!==0 ? amber : bronze
+      const widths=distant ? [9,-9] : [9,8.65,6,3,.12,-.12,-3,-6,-8.65,-9]
+      const paint=distant ? [paving] : [sky,paving,worn,paving,marking,paving,worn,paving,sky]
+      for(let k=0;k<paint.length;k++){
+        const l=widths[k],r=widths[k+1]
+        quad(edge(a,l),edge(b,l),edge(b,r),edge(a,r),paint[k],distant?undefined:driving)
       }
       const al=edge(a,halfWidth),ar=edge(a,-halfWidth),bl=edge(b,halfWidth),br=edge(b,-halfWidth)
-      rail(al,bl); rail(br,ar)
+      rail(al,bl,.46+2.78*a.slope,.46+2.78*b.slope,sky); rail(br,ar)
       const base=(p:P)=>({...p,y:p.y-1.1})
       quad(base(al),base(ar),base(br),base(bl),stone)
     }
@@ -78,6 +94,10 @@ export function deck(town:TownSite,roads:Streets) {
   square(roads.gate,left(roads.gate.out),hub,-hub,hub,'gate')
   const end=roads.climb[roads.climb.length-1]
   square(end,reverse(left(end.out)),80,0,116,'port')
+  return { ...painted(positions,colors,faces),driving:new Uint32Array(driving),guards:new Uint32Array(guards),floor}
+}
+
+export function painted(positions:number[],colors:number[],faces:number[]) {
   const geometry=new BufferGeometry()
   const vertices=new Float32Array(positions)
   geometry.setAttribute('position',new BufferAttribute(vertices,3))
@@ -86,7 +106,36 @@ export function deck(town:TownSite,roads:Streets) {
   geometry.computeVertexNormals()
   const normals=geometry.getAttribute('normal').array as Float32Array
   geometry.setAttribute('normal',new BufferAttribute(packedNormals(normals),4,true))
-  return {geometry,vertices,driving:new Uint32Array(driving),guards:new Uint32Array(guards),floor}
+  return {geometry,vertices}
+}
+
+// On the surveyed return, pass the bluff to the east before turning
+// onto its shoulder. The direct western cut rolls a buggy. Leave the
+// arrival patch bare and inlay the trail on the existing terrain.
+export function valleyLights(ground:{heightAt(x:number,z:number):number}) {
+  const path=[[-116,-300],[-96,-300],[-52,-344],[68,-344],[84,-328],
+    [104,-328],[116,-320],[116,-316],[112,-312],[16,-312],[4,-298]]
+  const points:number[]=[],colors:number[]=[],indices:number[]=[]
+  for(let i=1;i<path.length;i++){
+    const [x,z]=path[i-1],dx=path[i][0]-x,dz=path[i][1]-z
+    const length=Math.sqrt(dx*dx+dz*dz)
+    const n=1+Math.floor(length/6)
+    for(let j=0;j<n;j++){
+      const px=x+dx*j/n,pz=z+dz*j/n
+      if((px-4)**2+(pz+298)**2<30**2)continue
+      const at=(u:number,v:number)=>{
+        const a=x+dx*(j/n+v/length)+dz*u/length,b=z+dz*(j/n+v/length)-dx*u/length
+        points.push(a,ground.heightAt(a,b)+.085,b)
+        colors.push(...amber)
+      }
+      for(const side of [-1,1]){
+        const k=points.length/3
+        at(0,0);at(side*1.25,-.83);at(side*1.25,-.32);at(0,.51)
+        indices.push(k,k+1,k+2,k,k+2,k+3)
+      }
+    }
+  }
+  return painted(points,colors,indices).geometry
 }
 
 export function attachDeck(world:RAPIER.World,town:TownSite,road:ReturnType<typeof deck>){
