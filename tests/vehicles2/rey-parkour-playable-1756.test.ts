@@ -68,7 +68,7 @@ it.each([.45, 1.1, 1.45])('vaults a %s m wall at speed with one measured palm an
   const { rey, input, tick, box, move, translate } = scene()
   box(0, height, -9, 2, .45)
   input.y = 1
-  let entered = 0, exit = 0, contact = Infinity
+  let entered = 0, exit = 0, contact = Infinity, padHeight = Infinity
   for (let i = 0; i < 70; i++) {
     const before = -rey.body.linvel().z
     tick()
@@ -82,11 +82,17 @@ it.each([.45, 1.1, 1.45])('vaults a %s m wall at speed with one measured palm an
     if (!entered) entered = before
     exit = -rey.body.linvel().z
     expect(move.rightPalm.y).toBeCloseTo(height, 3)
-    contact = Math.min(contact, rey.rig.rightArm.wrist.getWorldPosition(new Vector3()).distanceTo(move.rightPalm))
+    const hand = rey.rig.rightArm.wrist
+    const distance = hand.localToWorld(new Vector3(0, -.05, 0)).distanceTo(move.rightPalm)
+    if (distance < contact) {
+      contact = distance
+      padHeight = hand.localToWorld(new Vector3(0, -.10, 0)).y
+    }
   }
   expect(entered).toBeGreaterThan(0)
   expect(exit).toBeGreaterThan(entered * .8)
-  expect(contact).toBeLessThan(.22)
+  expect(contact).toBeLessThan(.10)
+  expect(padHeight).toBeGreaterThanOrEqual(height - .01)
   expect(rey.body.translation().z).toBeLessThan(-10)
   expect(translate).not.toHaveBeenCalled()
 })

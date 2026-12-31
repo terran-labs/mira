@@ -17,6 +17,7 @@ const crouched = new RAPIER.Capsule(.23, .36)
 const overhead = new RAPIER.Cuboid(.35, .34, .35)
 const vaultRoom = new RAPIER.Cuboid(.36, 1.03, .55)
 const identity = new Quaternion()
+const flatHand = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), 1.51)
 
 export type ParkourState = 'ground' | 'sprint' | 'slide' | 'vault' | 'wallrun' | 'ledge' | 'roll' | 'air'
 
@@ -324,7 +325,7 @@ export class Parkour {
     const vault = this.state === 'vault'
     if (vault) {
       const w = smoothstep(t, 0, .12) * (1 - smoothstep(t, .22, .36))
-      pelvis.position.y = MathUtils.lerp(pelvis.position.y, -.57, w)
+      pelvis.position.y = MathUtils.lerp(pelvis.position.y, -.61, w)
       torso.rotation.x = MathUtils.lerp(torso.rotation.x, -1.42, w)
       torso.rotation.z = MathUtils.lerp(torso.rotation.z, -this.side * .58, w)
       rig.head.rotation.x += .75 * w
@@ -334,6 +335,12 @@ export class Parkour {
         leg.knee.rotation.x = MathUtils.lerp(leg.knee.rotation.x, -1.25, w)
       }
     }
+    // The cuff sits behind the palm. Turn the fingers along the surface
+    // independently of the elbow, even when the arm is fully extended.
+    const f = this.direction
+    if (vault) f.copy(this.travel)
+    else f.set(this.rightPalm.z - this.leftPalm.z, 0, this.leftPalm.x - this.rightPalm.x).normalize()
+    this.rotation.setFromAxisAngle(down, Math.atan2(f.x, -f.z)).multiply(flatHand)
     for (const side of [-1, 1]) {
       if (vault && side !== this.side) continue
       const { shoulder, elbow, wrist } = side < 0 ? rig.leftArm : rig.rightArm
@@ -344,11 +351,12 @@ export class Parkour {
       if (!weight) continue
       this.upper.copy(shoulder.quaternion)
       this.lower.copy(elbow.quaternion)
-      this.target.copy(point)
+      this.target.copy(point).addScaledVector(f, -.05)
       this.target.y += .03
       this.ik.solve(shoulder, elbow, this.target, this.pole.set(side, -.3, 1), wrist.position.length())
       shoulder.quaternion.slerp(this.upper, 1 - weight)
       elbow.quaternion.slerp(this.lower, 1 - weight)
+      wrist.quaternion.slerp(elbow.getWorldQuaternion(this.upper).invert().multiply(this.rotation), weight)
     }
   }
 }
