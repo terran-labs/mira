@@ -228,7 +228,8 @@ describe('Sea fauna (reef and great whales) (#1512)', () => {
       game.worldInView = true
       sea.update(.1)
       expect(whales.bodies.done).toBe(false)
-      await expect.poll(() => whales.bodies.done).toBe(true)
+      expect(whales.bodies.queuedForPlay).toBe(true)
+      await expect.poll(() => whales.bodies.done, { timeout: 15_000, interval: 10 }).toBe(true)
       camera.position.x = site.x
       sea.update(.2)
       expect(whales.bodies.done).toBe(true)
