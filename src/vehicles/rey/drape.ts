@@ -801,7 +801,9 @@ export class ReyDrape {
     this.tailCapsule = this.capsuleCount
     if (!seat) {
       for (let i = 0; i < LINKS; i++) {
-        this.capsule(this.spineTorso[i], this.spineTorso[i + 1], .065 * (1 - i / LINKS) ** 1.18 + .052)
+        // Leave the same linen clearance over the raised shell as over bare skin.
+        const jacket = this.arcLength[i] <= .52 * this.arcLength[LINKS] ? .012 : 0
+        this.capsule(this.spineTorso[i], this.spineTorso[i + 1], .065 * (1 - i / LINKS) ** 1.18 + jacket + .052)
       }
     }
     const board = p.clothBoard ?? this.rig.boardAnchor
