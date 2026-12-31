@@ -4,7 +4,7 @@ Domain rules for terrain, water, sky, atmosphere, flora, structures, creatures, 
 
 ## Driving
 
-Design every terrain for the pleasure of driving it. Try it in the buggy. Give a driver room to gather speed, a crest to launch from, a slope to land on and a way out after a missed jump.
+Leave a way out after a missed jump.
 
 ## Distance fog and occlusion
 
