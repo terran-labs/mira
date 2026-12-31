@@ -2650,7 +2650,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
               cast.assign(mix(cast, castOf(beside), into))
             })
             // A parting is as open as its own number says, and breaks off where the stone has healed.
-            const band = float(1).sub(smoothstep(0.012, max(float(0.06), bedPixel.mul(2.5)), edge)).toVar()
+            // Widen an unresolved parting without painting a wider band of
+            // equally dark stone. Keep its integrated shade across the seam.
+            const width = max(float(0.06), bedPixel.mul(2.5)).toVar()
+            const profile = float(1).sub(smoothstep(0.012, width, edge))
+            const band = (stateIn ? profile.mul(0.06).div(width) : profile).toVar()
             If(band.greaterThan(0.001), () => {
               const open = sin(b.add(0.5).floor().mul(3.7).add(1.1)).mul(0.4).add(0.6)
               parting.assign(band.mul(open).mul(stateIn ? stateIn.w : hermite(fine.add(mid.mul(0.5)), -0.45, 1 / 0.55)))
@@ -2698,7 +2702,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           nose = rise.sub(lip).add(lip.mul(lip).mul(1 / (2 * LIP_ROUND))).mul(tall).mul(resolved)
         } else {
           // Glass mirrors the crease under a ledge as a string of beads (#898).
-          const curve: GroundNode = glassWorld() ? mix(x2.mul(x2), x2, smoothstep(NOSE_ROUND[0], NOSE_ROUND[1], worldFoot.div(bedWidth))) : x2.mul(x2)
+          // Sandstone needs a level tangent at the parting too. Otherwise each
+          // pair of pixels spanning the cusp lights a dot along the seam.
+          const curve: GroundNode = glassWorld()
+            ? mix(x2.mul(x2), x2, smoothstep(NOSE_ROUND[0], NOSE_ROUND[1], worldFoot.div(bedWidth)))
+            : smoothstep(0, 1, x2.mul(x2))
           nose = float(1).sub(curve).mul(tall)
         }
         // A thin bed stands out less. Where a parting has healed, the two beds meet at one height whatever their
@@ -3058,7 +3066,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         const depth = smoothstep(-0.6, 0.7, grain).mul(0.26).add(0.12).add(shelf.mul(0.09)).toVar()
         // Too thin for a pixel, a cap is drawn wider and fainter, not as a hard line.
         const wide = max(depth, worldFoot.mul(1.6)).toVar()
-        const cap = float(1).sub(smoothstep(wide.mul(0.72), wide.mul(1.06).add(worldFoot.mul(0.6)), below)).mul(depth.div(wide))
+        // Fade both sides of the cap. At the top, below wraps to the next bed
+        // and a one-sided cap would cut straight across the snow.
+        const cap = float(1).sub(smoothstep(wide.mul(0.4), wide, below.mul(2).sub(wide).abs())).mul(depth.div(wide))
           .mul(bed.y).mul(bed.z)
           .mul(smoothstep(-0.30, -0.06, grain.add(shelf.mul(0.35)))).mul(float(1).sub(smoothstep(0.68, 0.86, slope))).mul(0.6)
         out.assign(max(out, cap))
