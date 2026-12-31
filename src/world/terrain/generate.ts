@@ -23,6 +23,8 @@
  * the determinism rules this file must follow.
  */
 import { sealSeam } from './sampler'
+import { fireLand } from './fireLand'
+import { bladePass, type BladeCluster } from './obsidianBlades/layout'
 import { hasPonds, pondPass, sculptPass, type SculptStamp } from './sculpt'
 import { keepOffPass, scatterPass, type KeepOut, type ScatterStamp } from './scatter'
 import { standingForestPasses } from './standingForest'
@@ -325,6 +327,7 @@ export interface TerrainLayout {
 }
 
 export interface TerrainData {
+  bladeClusters?: BladeCluster[]
   seed: number
   settings: TerrainSettings
   /** Side length in metres, centred on the origin. */
@@ -547,6 +550,12 @@ export function computeLayout(seed: number, s: TerrainSettings, size: number): T
     centreZ: north, pads: spawns,
     maskAt: (x, z) => islandMask(L, s, x, z),
   })
+  if (s.kind === KIND_VOLCANIC && s.look === 0 && L.massif === 1) {
+    for (const peak of L.peaks) {
+      peak.type = 'cone'
+      peak.height = Math.min(.68 * peak.radius, s.mesaHeight * (.37 + .42 * ((peak.seed >>> 0) / 4294967296)))
+    }
+  }
   return L
 }
 
@@ -1291,6 +1300,21 @@ function evalShapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: num
     fine = pperlin(x * kDetail, z * kDetail, S.detail, cDetail, cDetail)
   }
 
+  if (s.kind === KIND_VOLCANIC && s.look === 0 && L.massif === 1) {
+    h = fireLand(L, s, x, z, localZ, r, ux, uz, field(F.roll), fine, rr, h)
+    if (!s.dry && r < v.calderaRadius * 1.35) {
+      h = evalSummit(L, s, v, S, ux, uz, r, 0, v.calderaRadius, rimRadius(v), h)
+    }
+    shapeVolcanic = Math.max(smoothstep(v.radius, v.radius * .56, r), smoothstep(36, 48, h))
+    const pad = L.spawns[0]
+    if (pad && Math.abs(r - L.spawnRadius) < SPAWN_BLEND_RADIUS) {
+      const dx = wrapDelta(x, pad.x, worldSize), dz = wrapDelta(z, pad.z, worldSize)
+      const f = smoothstep(SPAWN_FLAT_RADIUS, SPAWN_BLEND_RADIUS, Math.sqrt(dx * dx + dz * dz))
+      h = SPAWN_LEVEL + (h - SPAWN_LEVEL) * f
+      shapeVolcanic *= f
+    }
+    return h
+  }
   let warpReady = false
   let wx = 0
   let wz = 0
@@ -2056,7 +2080,11 @@ export function passesForWorld(data: Pick<TerrainData, 'settings'>): TerrainPass
   // Revisions 0 and 1 of the glacial basin keep their own pipeline, so their saves keep their ground.
   // From revision 2 an Alpine world runs the core planetary generator (#762, the owner).
   if (usesGlacialBasinPasses(data)) return [sierraBasinPass, cliffShelterPass, forestPass]
-  return defaultPasses()
+  const passes = defaultPasses()
+  if (data.settings.kind === KIND_VOLCANIC && data.settings.look === 0 && massifArchetype(data.settings) === 1) {
+    passes.splice(passes.indexOf(forestPass), 0, bladePass)
+  }
+  return passes
 }
 
 /**

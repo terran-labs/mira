@@ -889,6 +889,7 @@ function carveRiverChannelV2(
   const alpineBanks = data.settings.kind === KIND_ALPINE && (data.settings.alpineRevision ?? 0) >= 2 && data.settings.alpineRiverBanks === 1
   // Volcanic lava chutes incise into steep flanks and build natural containment levees (#1319).
   const volcanicBanks = data.settings.kind === KIND_VOLCANIC
+  const fire = volcanicBanks && data.settings.look === 0 && data.layout.massif === 1
   const steepBanks = alpineBanks || volcanicBanks
   const snowBanks = !volcanicBanks && data.settings.look === LOOK_GLACIAL
   const bankCrestOuter = wetHalf + Math.max(5.5, cell * 1.45)
@@ -1003,7 +1004,10 @@ function carveRiverChannelV2(
       }
     } else if (h[i] > surface + 1.6 || (snow && h[i] > graded)) {
       // Natural ~30 deg V-canyon slope when breaching a hillside saddle.
-      let canyonTarget = surface + 0.25 + margin * 0.58
+      // Lava undercuts the tables. Leave a low towpath, then expose
+      // the flow ends except at the longer, climbable breaks in the wall.
+      const climb = fire ? smoothstep(.24, .04, Math.abs(perlin(vx * .008, vz * .008, bankSeed))) : 1
+      let canyonTarget = surface + .25 + margin * .58 + (1 - climb) * Math.max(0, margin - 4) * 2.4
       if (snow) canyonTarget += (graded - canyonTarget) * snow * (1 - smoothstep(cell, cell * 2, margin))
       if (canyonTarget < h[i]) {
         const wCut = roadProtect * (1 - smoothstep(localCrestOuter, maxReach, d))
@@ -1162,6 +1166,10 @@ export const lavaPass: TerrainPass = {
           // Toward a road the channel shallows, so the water arrives level with the road and
           // crosses it as a ford instead of in a trench.
           target = s.heightAt(p.x, p.z) - CHANNEL_DEPTH
+          if (v2 && data.settings.kind === KIND_VOLCANIC && data.settings.look === 0 && data.layout.massif === 1) {
+            const run = Math.min(pi, pts.length - 1 - pi)
+            target -= Math.min(14, data.settings.mesaHeight * .09) * smoothstep(0, 6, run)
+          }
           if (fording) {
             // The nearest point of any fordable road, and the road's height there.
             // Smoothstep saturates at FORD_HALF + 20, so roads farther than FORD_HALF + 20 cannot change target.
@@ -1206,8 +1214,9 @@ export const lavaPass: TerrainPass = {
       }
       rivers.push({
         points,
-        // Where the parabolic channel crosses the lava surface.
-        width: 2 * CHANNEL_HALF * Math.sqrt(RIVER_LAVA_DEPTH / CHANNEL_DEPTH),
+        // The breach spills over a wider sill than the side vents.
+        width: data.settings.look === 0 && data.settings.kind === KIND_VOLCANIC && data.layout.massif === 1 && v2
+          ? (plan.overflow ? 22 : 14) : 2 * CHANNEL_HALF * Math.sqrt(RIVER_LAVA_DEPTH / CHANNEL_DEPTH),
         pool,
         drops: findDrops(points),
         overflow: plan.overflow,
