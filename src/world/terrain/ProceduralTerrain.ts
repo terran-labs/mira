@@ -813,14 +813,91 @@ export class ProceduralTerrain implements Terrain {
   private moonMarker!: MoonMarker
   alienBase?: MoonAlienBase
   private colony?: import('../riftTraffic/colony').ColonyPart
+  private stagedColony?: import('../riftTraffic/colony').ColonyPart
+  private colonySwept = false
+  private colonyFailure?: string
+  private cancelColonyRetry?: () => void
+  private cancelColonyWarm?: () => void
   private colonyFrame = 0
   private colonyReady?: Promise<void>
+  private colonyCover?: Promise<void>
   private colonyLifetime?: System
+
+  get spoketownStatus(): string | undefined {
+    if (!this.data?.riftTraffic) return
+    if (this.colonyFailure) return 'failed (' + this.colonyFailure + ')'
+    return this.colony && !this.colony.waiting ? 'ready' : this.colonyReady ? 'building' : undefined
+  }
 
   private dropColony() {
     this.colonyReady = undefined
+    this.colonyCover = undefined
+    this.cancelColonyRetry?.()
+    this.cancelColonyRetry = undefined
+    this.colonyFailure = undefined
+    this.landmarksVer = -1
+    this.cancelColonyWarm?.()
+    this.cancelColonyWarm = undefined
+    this.stagedColony?.dispose()
+    this.stagedColony = undefined
+    this.colonySwept = false
     this.colony?.dispose()
     this.colony = undefined
+  }
+
+  private standColony(late = false) {
+    const built = this.stagedColony
+    if (!built) return
+    this.cancelColonyWarm?.()
+    this.cancelColonyWarm = undefined
+    this.stagedColony = undefined
+    this.colony = built
+    built.stand?.(late)
+    built.fixedUpdate(0)
+    built.draw(0)
+  }
+
+  private warmLateColony() {
+    const staged = this.stagedColony
+    if (!staged || this.cancelColonyWarm) return
+    const data = this.data
+    this.cancelColonyWarm = this.game.warmHiddenMeshes([...staged.meshes()], () => {
+      if (!this.disposed && this.data === data && this.stagedColony === staged) this.standColony(true)
+    })
+  }
+
+  private loadColony(previous?: unknown) {
+    // A browser can cache a failed fetch by URL. Only vary the query
+    // for this origin's own hashed colony chunk.
+    const address = previous && /https?:\/\/[^\s"']+/.exec(String(previous))?.[0]
+    if (typeof address === 'string' && typeof location !== 'undefined' && URL.canParse(address)) {
+      const url = new URL(address)
+      if (url.origin === location.origin && /^\/assets\/colony-[\w-]+\.js$/.test(url.pathname)) {
+        url.search = '?retry=' + Date.now()
+        return import(/* @vite-ignore */ url.href) as Promise<typeof import('../riftTraffic/colony')>
+      }
+    }
+    return import('../riftTraffic/colony')
+  }
+
+  private async fetchColony(stale: () => boolean, releaseCover: () => void) {
+    let failure: unknown
+    try { return await this.loadColony() } catch (error) { failure = error }
+    const start = performance.now()
+    for (const at of [600, 3000, 10000, 30000]) {
+      if (stale()) return
+      await new Promise<void>(resolve => {
+        const timer = setTimeout(resolve, Math.max(0, at - (performance.now() - start)))
+        this.cancelColonyRetry = () => { clearTimeout(timer); resolve() }
+      })
+      if (stale()) return
+      this.cancelColonyRetry = undefined
+      try { return await this.loadColony(failure) } catch (error) { failure = error }
+      // Only the first retry belongs to the covered scenery sweep.
+      // A longer outage must leave time for the rest of the world.
+      if (at === 600) releaseCover()
+    }
+    throw failure
   }
 
   private prepareColony() {
@@ -829,20 +906,40 @@ export class ProceduralTerrain implements Terrain {
     // Game releases systems in reverse order. Drop the borrowed meshes
     // before the base releases either material, even during a partial boot.
     if (plan && !this.colonyLifetime) {
+      let checkIn = 0
       this.colonyLifetime = this.game.add({
-        farGroups: () => this.colony?.farGroups?.() ?? [],
+        farGroups: () => (this.colony ?? this.stagedColony)?.farGroups?.() ?? [],
+        // A cover can also expire before its sweep ever reaches this system.
+        update: dt => {
+          if (this.stagedColony && this.game.worldInView && !this.game.isPreEntry?.()) this.warmLateColony()
+          if (this.colony?.waiting && (checkIn -= dt) <= 0) {
+            checkIn = .2
+            this.colony.stand?.(true)
+          }
+        },
         warmAfterScenery: async warm => {
-          // A cancelled entry can return to the same ground without a rebuild.
+          // A new entry can reuse the same ground after a failed load.
           if (!this.colonyReady && this.data.riftTraffic && !this.disposed) this.prepareColony()
           const ready = this.colonyReady
           if (!ready) return
           try {
-            await (warm.wait ? warm.wait(ready) : ready)
+            const cover = this.colonyCover ?? ready
+            await (warm.wait ? warm.wait(cover) : cover)
+            if (ready !== this.colonyReady) return
+            const built = this.colony ?? this.stagedColony
+            if (!built) return
+            if (built.warm) await built.warm(warm)
+            if (ready !== this.colonyReady || !this.stagedColony) return
+            if (!this.colonySwept) warm.draw()
+            this.standColony()
           } catch (error) {
-            if (ready === this.colonyReady) this.dropColony()
+            // The deadline belongs to the cover, not the build. A new world
+            // cancels it through dropColony, even if the data is reused.
+            void ready.then(() => {
+              if (ready === this.colonyReady) this.warmLateColony()
+            })
             throw error
           }
-          if (ready === this.colonyReady) await this.colony?.warm?.(warm)
         },
         dispose: () => {
           this.colonyLifetime = undefined
@@ -853,13 +950,22 @@ export class ProceduralTerrain implements Terrain {
     if (!plan) return
     // A second visit can reuse the same data and lifetime. Only this build owns its result.
     const stale = (): boolean => this.disposed || this.data !== data || this.colonyReady !== ready
-    const ready: Promise<void> = import('../riftTraffic/colony').then(async ({ makeColony }) => {
+    let releaseCover!: () => void
+    const offline = new Promise<void>(resolve => { releaseCover = resolve })
+    const ready: Promise<void> = this.fetchColony(stale, releaseCover).then(async mod => {
+      if (!mod || stale()) return
+      const colony = await mod.makeColony({ game: this.game, ground: this.sampler, plan, materials: this.spaceBases.colonyMaterials, staged: true }, stale)
+      if (stale()) { colony?.dispose(); return }
+      if (!colony) throw Error('incomplete build')
+      this.stagedColony = colony
+    }).catch(error => {
       if (stale()) return
-      const colony = await makeColony({ game: this.game, ground: this.sampler, plan, materials: this.spaceBases.colonyMaterials }, stale)
-      if (stale()) colony?.dispose()
-      else this.colony = colony
+      this.colonyFailure = String(error).replace(/https?:\/\/\S+/g, 'module').replace(/\s+/g, ' ').slice(0, 160) || 'unknown error'
+      this.colonyReady = undefined
+      this.landmarksVer = -1
     })
     this.colonyReady = ready
+    this.colonyCover = Promise.race([ready, offline])
   }
 
   /** `changed`: the ground a stroke moved. The base stays where it would be the same one (#1557). */
@@ -1101,7 +1207,11 @@ export class ProceduralTerrain implements Terrain {
       })
     }
     const warmTerrainMeshes = function* (this: ProceduralTerrain): Iterable<THREE.Mesh> {
-      if (this.colony) yield* this.colony.meshes()
+      const town = this.colony ?? this.stagedColony
+      if (town) {
+        yield* town.meshes()
+        this.colonySwept = true
+      }
       if (this.clip) yield* (this.meshes.group.children as THREE.Mesh[])
       if (this.starBlooms) yield* this.starBlooms.precompileMeshes(game.camera)
       if (this.fireFlora) {
@@ -4382,7 +4492,7 @@ export class ProceduralTerrain implements Terrain {
     ) return this.landmarksCache
     const out: TerrainLandmark[] = []
     if (this.alienBase) out.push(this.alienBase.mark)
-    if (this.data.riftTraffic) {
+    if (this.data.riftTraffic && this.colonyReady) {
       const { x, z } = this.data.riftTraffic.town
       out.push({ x, z, kind: 'base', baseKind: 'spoketown', color: LANDMARK_DEFAULT_COLORS.base })
     }
