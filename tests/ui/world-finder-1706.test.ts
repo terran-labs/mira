@@ -38,10 +38,11 @@ class FakeEl extends EventTarget {
   children: FakeEl[] = []
   dataset: Record<string, string> = {}
   attrs = new Map<string, string>()
-  style: Record<string, string> & { setProperty(k: string, v: string): void } = Object.assign(
+  style: Record<string, string> & { setProperty(k: string, v: string): void; removeProperty(k: string): void } = Object.assign(
     {} as Record<string, string>,
     {
       setProperty(this: Record<string, string>, k: string, v: string) { this[k] = v },
+      removeProperty(this: Record<string, string>, k: string) { delete this[k] },
     },
   )
   readonly classList: FakeClassList
