@@ -191,6 +191,9 @@ describe('Mire star-blooms', () => {
     expect(solids.map(m => m.name)).toEqual(['Mire star-bloom hero', 'Mire star-bloom mid', 'Mire star-bloom far'])
     const edges = warm.filter(m => m.material !== blooms.surface.material)
     expect(edges.map(m => m.name)).toEqual(['Mire star-bloom hero edge'])
+    const mask = edges[0].material as T.NodeMaterial
+    expect(mask.maskNode).toBeTruthy()
+    const released = vi.spyOn(mask, 'dispose')
     for (const mesh of warm) {
       expect(mesh.count).toBe(1)
       expect(mesh.visible).toBe(false)
@@ -199,5 +202,6 @@ describe('Mire star-blooms', () => {
     }
     blooms.dispose()
     expect(scene.children).toHaveLength(0)
+    expect(released).toHaveBeenCalledOnce()
   })
 })
