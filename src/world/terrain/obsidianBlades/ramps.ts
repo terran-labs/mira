@@ -74,10 +74,9 @@ export function placeShelves(data: TerrainData, sample: HeightSampler, clusters:
       heights[k] = levels[i]
       taken[k] = 2
     }
-    const heading = Math.atan2(dx, dz)
     for (const sign of [-1, 1]) result.push({
       x: x + sign * gap * dx, z: z + sign * gap * dz, ground: base,
-      heading: sign < 0 ? heading : heading + Math.PI, length: 12, width, rise,
+      dirX: -sign * dx, dirZ: -sign * dz, length: 12, width, rise,
       thick: 1.4, seed: subSeed(data.seed, 16992 + result.length),
     })
     return true
@@ -86,7 +85,7 @@ export function placeShelves(data: TerrainData, sample: HeightSampler, clusters:
     const p = r.points
     for (let i = 4; i < p.length - 4; i += 2) {
       const a = p[i - 3], b = p[i + 3], u = b.z - a.z, v = a.x - b.x
-      const length = Math.hypot(u, v)
+      const length = Math.sqrt(u * u + v * v)
       if (a.y - b.y > 6 || length < 1 || fireRegionAt(data, p[i].x, p[i].z).canyon < .15) continue
       if ([22, 27, 32, 37].some(gap => cap(p[i].x, p[i].z, u / length, v / length, gap, 22, true))) i += 9
     }

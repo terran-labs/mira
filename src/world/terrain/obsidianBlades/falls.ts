@@ -4,6 +4,7 @@ import { buildFallSheet } from '../../water/falls'
 import { waterRiverMaxSpeed } from '../../water/params'
 import type { LavaRiver, LavaRiverPoint } from '../lava'
 import { rng } from '../noise'
+import { glassWave, span } from './direction'
 import type { Shard } from './shape'
 
 type Ground = { heightAt(x: number, z: number): number }
@@ -44,10 +45,10 @@ export function* glassFalls(ground: Ground, river: River, sea: number, line: rea
     if (!p || !q || q.y <= sea) continue
     // A seated channel can enter the sea before its planned toe. Reject
     // that site for both the glass hulls and the ribbon.
-    const start = line.findIndex(o => Math.hypot(p.x - o.x, p.z - o.z) < .01)
-    const end = line.findIndex(o => Math.hypot(q.x - o.x, q.z - o.z) < .01)
+    const start = line.findIndex(o => span(p.x - o.x, p.z - o.z) < .01)
+    const end = line.findIndex(o => span(q.x - o.x, q.z - o.z) < .01)
     if (start < 1 || end <= start || line[start].y < sea || line[end].y < sea) continue
-    const length = Math.hypot(q.x - p.x, q.z - p.z)
+    const length = span(q.x - p.x, q.z - p.z)
     if (length < .1) continue
     const dx = (q.x - p.x) / length, dz = (q.z - p.z) / length
     // A corner of the last terrain triangle can stand up through the
@@ -56,7 +57,7 @@ export function* glassFalls(ground: Ground, river: River, sea: number, line: rea
     for (const [fraction, extra] of [[.76, 0], [.76, .65], [.63, 0], [.63, .65], [.5, 0], [.36, 0]]) {
       const run = length + extra, width = river.width * fraction
       const toe = { x: q.x + extra * dx, y: q.y, z: q.z + extra * dz }
-      const sheet = buildFallSheet(ground, p, toe, width, worldGravity.value, waterRiverMaxSpeed.value, true, 8)
+      const sheet = buildFallSheet(ground, p, toe, width, worldGravity.value, waterRiverMaxSpeed.value, true, 8, glassWave)
       if (!sheet) continue
       const a = sheet.getAttribute('position')
       const rows: Row[] = []
@@ -68,10 +69,10 @@ export function* glassFalls(ground: Ground, river: River, sea: number, line: rea
       const split = (random() > .5 ? 1 : -1) * offset
       const pull = random() * .42 - .12, curl = random() * 4
       for (let k = 0; k < a.count; k += 2) {
-        const half = .5 * Math.hypot(a.getX(k + 1) - a.getX(k), a.getZ(k + 1) - a.getZ(k))
+        const half = .5 * span(a.getX(k + 1) - a.getX(k), a.getZ(k + 1) - a.getZ(k))
         const t = k / (a.count - 2)
         // The streams pull apart at the lip and meet again in the pool.
-        const gap = opening * (1 + pull * t + .08 * Math.sin(12 * t + curl)) * Math.min(1, (1 - t) * 18)
+        const gap = opening * (1 + pull * t + .08 * glassWave(12 * t + curl)) * Math.min(1, (1 - t) * 18)
         rows.push({ x: p.x + dx * run * t, y: a.getY(k), z: p.z + dz * run * t, fall: { dx, dz, half, t, split, gap } })
       }
       sheet.dispose()
@@ -89,7 +90,7 @@ export function lavaFallLine(ground: Ground, river: River, line: readonly LavaRi
   const result = line.slice()
   for (const { p, dx, dz, run, rows, half, start, end: toe } of glassFalls(ground, river, sea, result)) {
     let end = toe
-    while (end + 1 < result.length && Math.hypot(result[end + 1].x - p.x, result[end + 1].z - p.z) <= run + .12) end++
+    while (end + 1 < result.length && span(result[end + 1].x - p.x, result[end + 1].z - p.z) <= run + .12) end++
     // Follow the seated upstream channel, including steep cells. Ease the
     // last few metres onto the tangent of the falling sheet. A straight
     // extension of the lip can leave a cut end across a bend in the river.
@@ -98,7 +99,7 @@ export function lavaFallLine(ground: Ground, river: River, line: readonly LavaRi
     const reach = 28, rim = rows[0].fall
     while (first > 0 && distance < reach) {
       const a = result[first], b = result[--first]
-      const length = Math.hypot(b.x - a.x, b.z - a.z)
+      const length = span(b.x - a.x, b.z - a.z)
       if (length < .001) continue
       const steps = Math.ceil(length)
       for (let j = 1; j <= steps; j++) {
@@ -125,13 +126,13 @@ export function lavaFallLine(ground: Ground, river: River, line: readonly LavaRi
     // back on itself at that joint.
     for (let i = 0; i < approach.length; i++) {
       const a = approach[i - 5] ?? p, b = approach[Math.min(i + 5, approach.length - 1)]
-      const length = Math.hypot(a.x - b.x, a.z - b.z)
+      const length = span(a.x - b.x, a.z - b.z)
       if (!length) continue
       const { fall } = approach[i]
       const turn = Math.min(1, -fall.t * 2)
       const u = dx + ((a.x - b.x) / length - dx) * turn
       const v = dz + ((a.z - b.z) / length - dz) * turn
-      const mag = Math.hypot(u, v)
+      const mag = span(u, v)
       if (mag > .01) {
         fall.dx = u / mag
         fall.dz = v / mag
@@ -168,7 +169,7 @@ export function glassSill({ ground, p, q, dx, dz, run, half, outer, rows }: Fall
       faces.push({ loop: [i, i + n, j + n, j], broken: .1 + random() * .32 })
     }
     const base = Math.min(...points.map(v => v.y)), height = Math.max(...points.map(v => v.y)) - base
-    shards.push({ points, faces, height, turn: Math.atan2(dx, dz), driftX: 0, driftZ: 0,
+    shards.push({ points, faces, height, dirX: dx, dirZ: dz, driftX: 0, driftZ: 0,
       foot: base, seed: seed + shards.length })
   }
   // A backing face below both streams, buried at the upper end.
@@ -189,14 +190,14 @@ export function glassSill({ ground, p, q, dx, dz, run, half, outer, rows }: Fall
     for (const low of lows) {
       // The root can kick either way. Limit lateral travel so the narrow
       // branch stays open and the foot stays inside the reserved bank.
-      const span = high - low
-      const lean = (random() < .5 ? -1 : 1) * Math.min(.19 + .24 * random(), half * .13 / span)
-      const rake = Math.min(.22 + .27 * random(), 1.92 / span)
+      const depth = high - low
+      const lean = (random() < .5 ? -1 : 1) * Math.min(.19 + .24 * random(), half * .13 / depth)
+      const rake = Math.min(.22 + .27 * random(), 1.92 / depth)
       const edge = rows.filter((_, i) => !(rows[i - 1]?.y < low || rows[i + 1]?.y > high))
         .map(r => ({ u: r.fall.half - lean * (high - r.y), v: run * r.fall.t - rake * (high - r.y), y: r.y }))
       const inner = Math.min(...edge.map(a => a.u)) - .14 - random() * .22
       const corner = Math.max(...edge.map(a => a.u)) + .18
-      const end = outer - Math.max(0, lean * (span + 2))
+      const end = outer - Math.max(0, lean * (depth + 2))
       const reach = Math.max(...edge.map(a => a.v))
       const front = reach + .19 + random() * .43
       const rear = back + random() * .74

@@ -1,4 +1,5 @@
 import { fireRegionAt } from '../fireRegions'
+import { spread, type Direction } from './direction'
 import { placeShelves } from './ramps'
 import { fissurePick, fractures } from '../fireCrust'
 import type { TerrainData, TerrainPass } from '../generate'
@@ -7,13 +8,13 @@ import { HeightSampler } from '../sampler'
 import { wrapDelta } from '../landforms'
 
 
-export interface Blade { dx: number; dz: number; height: number; width: number; depth: number; turn: number; tilt: number; seed: number }
-export interface BladeCluster { x: number; z: number; ground: number; radius: number; lean: number; blades: Blade[] }
+export interface Blade extends Direction { dx: number; dz: number; height: number; width: number; depth: number; tilt: number; seed: number }
+export interface BladeCluster extends Direction { x: number; z: number; ground: number; radius: number; blades: Blade[] }
 
 /** The middle of the lip. Ground is the datum of the whole rise.
- * The cap covers the last part. Heading is +Z towards +X, in radians. */
-export interface Shelf {
-  x: number; z: number; ground: number; heading: number
+ * The cap covers the last part. The direction points out over the gap. */
+export interface Shelf extends Direction {
+  x: number; z: number; ground: number
   length: number; width: number; rise: number; thick: number; seed: number
 }
 
@@ -43,14 +44,14 @@ function clear(data: TerrainData, x: number, z: number, radius: number) {
 }
 
 /** Reserve the long side of a joint for a row of splinters, stepped
- * down away from the lead blade. Angles run from +Z towards +X. */
+ * down away from the lead blade. */
 function outcrop(data: TerrainData, x: number, z: number, height: number, seed: number): BladeCluster {
   const next = rng(seed)
   let u = next() * 2 - 1, v = next() * 2 - 1
   const length = Math.sqrt(u * u + v * v)
   if (length < .01) { u = 1; v = 0 }
   else { u /= length; v /= length }
-  const lean = Math.atan2(u, v), tilt = .16 + next() * .22
+  const lean = { dirX: u, dirZ: v }, tilt = .16 + next() * .22
   const radius = 16 + height * .295
   const blades: Blade[] = []
   const count = 4 + Math.floor(next() * 4)
@@ -60,7 +61,7 @@ function outcrop(data: TerrainData, x: number, z: number, height: number, seed: 
     const h = height * (i === 0 ? 1 : (.55 + .35 * next()) / (1 + .34 * i))
     const width = Math.max(3, h * (.116 + .062 * next()))
     blades.push({ dx: v * side + u * along, dz: -u * side + v * along,
-      height: h, width, depth: width * (2.3 + .62 * next()), turn: lean + (next() - .5) * .66,
+      height: h, width, depth: width * (2.3 + .62 * next()), ...spread(lean, (next() - .5) * .66),
       tilt: tilt + (next() - .5) * .09, seed: subSeed(seed, i) })
   }
   const { cell, resolution: n, heights, volcanic, size } = data
@@ -76,7 +77,7 @@ function outcrop(data: TerrainData, x: number, z: number, height: number, seed: 
     heights[k] += rise
     volcanic[k] = Math.max(volcanic[k], Math.min(1, foot * 3))
   }
-  return { x, z, ground: ground + Math.min(16, height * .17), radius, lean, blades }
+  return { x, z, ground: ground + Math.min(16, height * .17), radius, ...lean, blades }
 }
 
 export const bladePass: TerrainPass = {

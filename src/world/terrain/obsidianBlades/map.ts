@@ -15,11 +15,11 @@ export function obsidianMap(clusters: readonly BladeCluster[], shelves: readonly
     }
   }
   for (const c of clusters) {
-    const sn = Math.sin(c.lean), cs = Math.cos(c.lean)
+    const sn = c.dirX, cs = c.dirZ
     mark(c.x, c.z, c.radius, (x, z) => Math.abs(x * sn + z * cs) + 1.25 * Math.abs(x * cs - z * sn) <= c.radius)
   }
   for (const s of shelves) {
-    const sn = Math.sin(s.heading), cs = Math.cos(s.heading)
+    const sn = s.dirX, cs = s.dirZ
     mark(s.x, s.z, Math.hypot(s.length, s.width / 2), (x, z) => {
       const d = x * sn + z * cs
       return d <= 0 && d >= -s.length && Math.abs(x * cs - z * sn) <= s.width / 2
