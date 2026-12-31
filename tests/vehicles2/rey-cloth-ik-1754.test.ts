@@ -1,5 +1,5 @@
 import { expect, it, onTestFinished } from 'vitest'
-import { Group, Quaternion, Vector3 } from 'three/webgpu'
+import { Group, type Mesh, Quaternion, Vector3 } from 'three/webgpu'
 import { ReyRig, type ReyPoseInput } from '../../src/vehicles/rey/ReyRig'
 import { ReyDrape } from '../../src/vehicles/rey/drape'
 import { ReyFootGait } from '../../src/vehicles/rey/footGait'
@@ -21,9 +21,10 @@ function fixture() {
 it('keeps free cloth outside the deck through gusts, banking and changes of frame duration', () => {
   const rig = fixture()
   const mesh = rig.object.getObjectByName('rey-drape')!
-  const geometry = (mesh as import('three/webgpu').Mesh).geometry
+  const geometry = (mesh as Mesh).geometry
   const xyz = geometry.attributes.position, index = geometry.index!
   const end = index.getX(index.count - 3), v = new Vector3()
+  const inverse = new Quaternion()
   let time = 0, minGap = Infinity
   for (let frame = 0; frame < 100; frame++) {
     const dt = [1 / 120, 1 / 20, 1 / 60, 1 / 30][frame % 4]
@@ -33,8 +34,9 @@ it('keeps free cloth outside the deck through gusts, banking and changes of fram
     rig.update({ ...idle, dt, speed, forwardSpeed: speed, boardBlend: 1, crouch: .85,
       bankRad: .5 * Math.sin(4 * time), wind: { x: 8 * Math.cos(time), y: -7, z: 2 } })
     expect(xyz.array.every(Number.isFinite)).toBe(true)
+    inverse.copy(rig.boardAnchor.quaternion).invert()
     for (let i = 0; i < end; i++) {
-      v.fromBufferAttribute(xyz, i).sub(rig.boardAnchor.position).applyQuaternion(new Quaternion().copy(rig.boardAnchor.quaternion).invert())
+      v.fromBufferAttribute(xyz, i).sub(rig.boardAnchor.position).applyQuaternion(inverse)
       if (Math.abs(v.x) > REY_BOARD_WIDTH / 2 || Math.abs(v.z) > REY_BOARD_LENGTH / 2) continue
       minGap = Math.min(minGap, v.y - boardDeckHeight(2 * v.z / REY_BOARD_LENGTH, 0))
     }

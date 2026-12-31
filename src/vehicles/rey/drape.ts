@@ -555,19 +555,14 @@ export class ReyDrape {
   /** Integrate in m/s, so changing dt never rescales the stored momentum.
    * Carry the rotational frame change and subtract only the change in
    * translational velocity. A steady cruise must not kick the cloth. */
-  private stepCloth(dt: number, reset: boolean, forward: number, lateral: number, vertical: number,
-    gather: number, seat: number, hearth: number, transferring: boolean,
-    loose: number, tension: number, rest: number, airflow: number, drift: number, left: number, right: number): void {
+  private stepCloth(dt: number, reseed: boolean, forward: number, lateral: number, vertical: number,
+    gather: number, seat: number, hearth: number, transferring: boolean): void {
     const n = this.size, end = n * n * 3
     const pos = this.clothPos, vel = this.velocity, target = this.clothTarget
     const frame = this.frameSpeed
-    this.deltaTorso.multiplyMatrices(this.invTorsoWorld, this.prevTorsoWorld)
     const m = this.deltaTorso.elements
-    const travel = Math.hypot(m[12], m[13], m[14])
-    const reseed = reset || !this.clothInitialized || !Number.isFinite(travel) || travel > Math.max(1.5, 70 * dt)
     if (!reseed && !dt) return
     this.prevTorsoWorld.copy(this.torsoWorld)
-    this.computeClothTargets(gather, loose, tension, rest, airflow, drift, left, right, reseed || transferring)
     this.prepareThreads(gather)
     if (reseed) {
       pos.set(target)
@@ -938,8 +933,12 @@ export class ReyDrape {
     const left = this.armClearance(this.rig.leftArm) * Math.max(loose, p.transferring ? 1 - gather : 0)
     const right = this.armClearance(this.rig.rightArm) * Math.max(loose, p.transferring ? 1 - gather : 0)
 
-    this.stepCloth(dt, reset, forward, lateral, vertical, gather, seat, hearth, !!p.transferring,
-      loose, tension, rest, airflow, drift, left, right)
+    this.deltaTorso.multiplyMatrices(this.invTorsoWorld, this.prevTorsoWorld)
+    const m = this.deltaTorso.elements
+    const travel = Math.hypot(m[12], m[13], m[14])
+    const reseed = reset || !this.clothInitialized || !Number.isFinite(travel) || travel > Math.max(1.5, 70 * dt)
+    this.computeClothTargets(gather, loose, tension, rest, airflow, drift, left, right, reseed || !!p.transferring)
+    this.stepCloth(dt, reseed, forward, lateral, vertical, gather, seat, hearth, !!p.transferring)
 
     for (let col = 0; col <= width; col++) {
       const u = 2 * col / width - 1
@@ -980,8 +979,7 @@ export class ReyDrape {
         const slack = 1 - t
         this.sampleClothSurface(u, t, this.point, this.cross)
         // Layer subtle authored linen pleats along the simulated cloth surface normal.
-        const fold = foldDepth[index] * (1 - .32 * rest * t) * (1 - 0.35 * gather)
-        const relief = fold
+        const relief = foldDepth[index] * (1 - .32 * rest * t) * (1 - 0.35 * gather)
         const hemCurl = hemRise[index] * (1 - 0.55 * gather)
         const x = this.point.x + this.cross.x * relief
         let y = this.point.y + this.cross.y * relief + hemCurl
@@ -989,7 +987,7 @@ export class ReyDrape {
         // Slight vertical-pleat softening right below the shoulder seam for seamless yoke join.
         if (slack > 0.75) {
           const seam = smoothstep(slack, 0.75, 1)
-          y += fold * 0.35 * seam
+          y += relief * 0.35 * seam
         }
         const v = this.point.set(x, y, z)
         if (!seat && gather < .2) this.project(v)
