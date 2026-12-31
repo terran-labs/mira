@@ -27,6 +27,20 @@ export const GLACIAL_RING_TILT_RAD = (GLACIAL_RING_TILT_DEG * Math.PI) / 180
 /** Fixed inertial azimuth of the ring plane pole so resting and selected views read as a graceful 3D ellipse. */
 export const GLACIAL_RING_AZIMUTH_RAD = -0.52
 
+/**
+ * Display-space cool ambient shadow floor for Glacial's eclipsed ring arc (#1726).
+ * At default `lobby.nightSide = 1.5`, yields `0.445` (cool slate-blue ~35..44% of sunlit ice,
+ * clearly visible and obviously darker without dropping into a black cutout).
+ */
+export const GLACIAL_RING_SHADOW_FLOOR_BASE = 0.22
+export const GLACIAL_RING_SHADOW_FLOOR_NIGHT = 0.15
+
+/** Effective umbra ambient fill multiplier for a given `lobby.nightSide` value (#1726). */
+export function glacialRingShadowFloor(nightSide = 1.5): number {
+  const n = Number.isFinite(nightSide) ? Math.max(0, Math.min(2.5, nightSide)) : 1.5
+  return GLACIAL_RING_SHADOW_FLOOR_BASE + GLACIAL_RING_SHADOW_FLOOR_NIGHT * n
+}
+
 export interface GlacialRingWorld {
   readonly id: string
   readonly forming?: boolean
@@ -67,20 +81,23 @@ export function glacialRingAxis(
 /** CPU mirror of the radial multi-band density curve for deterministic unit verification. */
 export function glacialRingDensity(rNorm: number): number {
   if (!Number.isFinite(rNorm) || rNorm <= GLACIAL_RING_INNER || rNorm >= GLACIAL_RING_OUTER) return 0
-  const innerEdge = smooth(GLACIAL_RING_INNER, GLACIAL_RING_INNER + 0.03, rNorm)
-  const outerEdge = 1 - smooth(GLACIAL_RING_OUTER - 0.03, GLACIAL_RING_OUTER, rNorm)
-  const innerVeil = smooth(GLACIAL_RING_INNER, 1.50, rNorm)
-  const ringlets = 0.72 + 0.20 * Math.sin(rNorm * 46.0) * Math.cos(rNorm * 24.0 + 0.8) + 0.08 * Math.sin(rNorm * 95.0)
-  const bBand = 0.22 + 0.66 * innerVeil * ringlets
-  const aFade = 1 - 0.34 * smooth(1.94, GLACIAL_RING_OUTER, rNorm)
-  const cassiniD = (rNorm - GLACIAL_RING_CASSINI) / 0.032
-  const cassini = 1 - 0.90 * Math.exp(-Math.min(cassiniD * cassiniD, 16))
-  const enckeD = (rNorm - GLACIAL_RING_ENCKE) / 0.014
-  const encke = 1 - 0.48 * Math.exp(-Math.min(enckeD * enckeD, 16))
+  const innerEdge = smooth(GLACIAL_RING_INNER, GLACIAL_RING_INNER + 0.045, rNorm)
+  const outerEdge = 1 - smooth(GLACIAL_RING_OUTER - 0.055, GLACIAL_RING_OUTER, rNorm)
+  const innerVeil = smooth(GLACIAL_RING_INNER, 1.56, rNorm)
+  const ringlets = 0.78 + 0.14 * Math.sin(rNorm * 42.0) * Math.cos(rNorm * 22.0 + 0.8) + 0.05 * Math.sin(rNorm * 88.0)
+  const bBand = 0.24 + 0.65 * innerVeil * ringlets
+  const aFade = 1 - 0.30 * smooth(1.94, GLACIAL_RING_OUTER, rNorm)
+  const cassiniD = (rNorm - GLACIAL_RING_CASSINI) / 0.038
+  const cassini = 1 - 0.82 * Math.exp(-Math.min(cassiniD * cassiniD, 16))
+  const enckeD = (rNorm - GLACIAL_RING_ENCKE) / 0.018
+  const encke = 1 - 0.36 * Math.exp(-Math.min(enckeD * enckeD, 16))
   return Math.max(0, Math.min(1, innerEdge * outerEdge * bBand * aFade * cassini * encke))
 }
 
-/** CPU mirror of the planet shadow cast across the back ring arc from the central sun. */
+/**
+ * CPU mirror of the distance-broadened 3D planet shadow cast across the back ring arc
+ * from the central sun (#1678, #1726).
+ */
 export function glacialRingShadow(
   rel: readonly [number, number, number],
   lightDir: readonly [number, number, number],
@@ -92,8 +109,11 @@ export function glacialRingShadow(
   const px = rel[0] - lightDir[0] * along
   const py = rel[1] - lightDir[1] * along
   const pz = rel[2] - lightDir[2] * along
-  const perp = Math.hypot(px, py, pz) / radius
-  return smooth(0.93, 1.06, perp)
+  const invR = 1 / radius
+  const perp = Math.hypot(px, py, pz) * invR
+  const antiDist = -along * invR
+  const penumbra = 0.11 + 0.055 * antiDist
+  return smooth(1.0 - penumbra * 1.05, 1.0 + penumbra * 1.25, perp)
 }
 
 /** Resolve which lobby world slot wears Glacial's ice rings and its current strength for this frame. */
@@ -140,19 +160,21 @@ export function glacialRingsGlsl(): string {
   const outer = GLACIAL_RING_OUTER.toFixed(2)
   const cassini = GLACIAL_RING_CASSINI.toFixed(2)
   const encke = GLACIAL_RING_ENCKE.toFixed(2)
+  const floorBase = GLACIAL_RING_SHADOW_FLOOR_BASE.toFixed(2)
+  const floorNight = GLACIAL_RING_SHADOW_FLOOR_NIGHT.toFixed(2)
   return `
 uniform int uRingIndex;             // world index carrying Glacial ice rings (-1 none)
 uniform vec4 uRingAxis;             // xyz unit ring-plane normal, w strength (0..1)
 
 float glacialRingBands(float rNorm, float detailFade) {
-  float innerVeil = smoothstep(${inner}, 1.50, rNorm);
-  float fine = 0.72 + (0.20 * sin(rNorm * 46.0) * cos(rNorm * 24.0 + 0.8) + 0.08 * sin(rNorm * 95.0)) * detailFade;
-  float bBand = 0.22 + 0.66 * innerVeil * fine;
-  float aFade = 1.0 - 0.34 * smoothstep(1.94, ${outer}, rNorm);
-  float cassiniD = (rNorm - ${cassini}) * (1.0 / 0.032);
-  float cassini = 1.0 - 0.90 * exp(-min(cassiniD * cassiniD, 16.0));
-  float enckeD = (rNorm - ${encke}) * (1.0 / 0.014);
-  float encke = 1.0 - 0.48 * exp(-min(enckeD * enckeD, 16.0)) * (0.45 + 0.55 * detailFade);
+  float innerVeil = smoothstep(${inner}, 1.56, rNorm);
+  float fine = 0.78 + (0.14 * sin(rNorm * 42.0) * cos(rNorm * 22.0 + 0.8) + 0.05 * sin(rNorm * 88.0)) * detailFade;
+  float bBand = 0.24 + 0.65 * innerVeil * fine;
+  float aFade = 1.0 - 0.30 * smoothstep(1.94, ${outer}, rNorm);
+  float cassiniD = (rNorm - ${cassini}) * (1.0 / 0.038);
+  float cassini = 1.0 - 0.82 * exp(-min(cassiniD * cassiniD, 16.0));
+  float enckeD = (rNorm - ${encke}) * (1.0 / 0.018);
+  float encke = 1.0 - 0.36 * exp(-min(enckeD * enckeD, 16.0)) * (0.45 + 0.55 * detailFade);
   return clamp(bBand * aFade * cassini * encke, 0.0, 1.0);
 }
 
@@ -166,9 +188,9 @@ float glacialGlobeRingShadow(vec3 surfOffset, vec3 lightDir, float r) {
   if (tHit <= 0.0) return 1.0;
   float rNorm = length(surfOffset + lightDir * tHit) / max(r, 1e-5);
   if (rNorm <= ${inner} || rNorm >= ${outer}) return 1.0;
-  float edge = smoothstep(${inner}, ${inner} + 0.03, rNorm) * (1.0 - smoothstep(${outer} - 0.03, ${outer}, rNorm));
+  float edge = smoothstep(${inner}, ${inner} + 0.045, rNorm) * (1.0 - smoothstep(${outer} - 0.055, ${outer}, rNorm));
   float dens = glacialRingBands(rNorm, 0.75) * edge;
-  return 1.0 - 0.58 * dens * uRingAxis.w;
+  return 1.0 - 0.50 * dens * uRingAxis.w;
 }
 
 // Analytical 3D ray-plane intersection against Glacial's tilted ice rings.
@@ -197,27 +219,36 @@ vec4 glacialRingSample(vec3 eye, vec3 ray, float nearest, out float ringT) {
   float pxWorld = tRing * uTan / (0.5 * min(uSize.x, uSize.y) * max(uFrame.z, 1e-4));
   float aaRing = clamp(pxWorld * invR / max(abs(denom), 0.14) * 1.15, 0.004, 0.14);
   if (rNorm <= ${inner} - aaRing || rNorm >= ${outer} + aaRing) return vec4(0.0);
-  float edgeMask = smoothstep(${inner} - aaRing, ${inner} + aaRing, rNorm)
-    * (1.0 - smoothstep(${outer} - aaRing, ${outer} + aaRing, rNorm));
+  float edgeMask = smoothstep(${inner} - aaRing, ${inner} + max(aaRing, 0.045), rNorm)
+    * (1.0 - smoothstep(${outer} - max(aaRing, 0.055), ${outer} + aaRing, rNorm));
   if (edgeMask <= 0.001) return vec4(0.0);
   float detailFade = 1.0 - smoothstep(0.015, 0.065, aaRing);
   float density = glacialRingBands(rNorm, detailFade);
-  // Real 3D planet shadow cast across the back ring arc from the central sun at (0, 0, 0).
+  // Real 3D planet shadow with a soft distance-broadened eclipse penumbra across the back ring arc (#1726).
   vec3 light = normalize(-c);
   float alongL = dot(rel, light);
   float shadow = 1.0;
   if (alongL < 0.0) {
     float perpL = length(rel - light * alongL) * invR;
-    shadow = smoothstep(0.93, 1.06, perpL);
+    float penumbra = 0.11 + 0.055 * (-alongL * invR);
+    shadow = smoothstep(1.0 - penumbra * 1.05, 1.0 + penumbra * 1.25, perpL);
   }
-  float sunAngle = 0.48 + 0.52 * (0.42 + 0.58 * abs(dot(ringN, light)));
-  float scatter = pow(max(dot(-ray, light), 0.0), 3.0) * 0.18;
+  // Smooth azimuthal sun-phase gradient across the ring so sunlit ice eases gently into the penumbra (#1726).
+  float sunSide = 0.5 + 0.5 * dot(rel * (invR / max(rNorm, 1e-4)), light);
+  float azimuthGrad = 0.86 + 0.18 * sunSide;
+  float sunAngle = (0.50 + 0.50 * (0.44 + 0.56 * abs(dot(ringN, light)))) * azimuthGrad;
+  float scatter = pow(max(dot(-ray, light), 0.0), 3.0) * 0.16;
   float phaseTint = smoothstep(${inner}, ${outer}, rNorm);
-  vec3 iceCol = mix(vec3(0.93, 0.96, 1.00), vec3(0.72, 0.89, 1.00), phaseTint);
-  // Luminous pearlescent icy dust with cool starlight fill inside the planet's umbra shadow.
-  vec3 litCol = iceCol * mix(vec3(0.95, 0.98, 1.0), vec3(1.0, 0.98, 0.94), 0.40) * ((sunAngle + scatter) * 1.04);
-  vec3 umbraCol = iceCol * vec3(0.48, 0.64, 0.86) * (0.08 + 0.05 * uNight);
-  vec3 ringCol = mix(umbraCol, litCol, shadow);
+  vec3 iceCol = mix(vec3(0.94, 0.97, 1.00), vec3(0.74, 0.90, 1.00), phaseTint);
+  // Luminous pearlescent icy dust on the sunlit arc.
+  vec3 litCol = iceCol * mix(vec3(0.95, 0.98, 1.0), vec3(1.0, 0.98, 0.94), 0.36) * ((sunAngle + scatter) * 1.02);
+  // Lifted cool ambient starlight + subtle inner planetshine inside Glacial's umbra (#1726):
+  // reads as obviously darker cool slate-blue ice (~35..44% of sunlit arc) rather than disappearing to black.
+  float nightFill = ${floorBase} + ${floorNight} * clamp(uNight, 0.0, 2.5);
+  float innerBounce = (1.0 - smoothstep(${inner}, 1.88, rNorm)) * 0.07;
+  vec3 umbraCol = iceCol * vec3(0.68, 0.81, 0.97) * ((nightFill + innerBounce) * (sunAngle * 0.92 + 0.08));
+  float penumbraBand = 4.0 * shadow * (1.0 - shadow);
+  vec3 ringCol = mix(umbraCol, litCol, shadow) + iceCol * vec3(0.03, 0.05, 0.08) * penumbraBand;
   // Smooth grazing attenuation when viewed nearly edge-on so silhouette stays silky.
   float edgeOn = smoothstep(0.005, 0.055, abs(denom));
   float alpha = clamp(edgeMask * density * uRingAxis.w * edgeOn * 0.88, 0.0, 0.91);

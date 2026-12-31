@@ -6,7 +6,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   GLACIAL_RING_CASSINI, GLACIAL_RING_ENCKE, GLACIAL_RING_INNER, GLACIAL_RING_OUTER,
-  GLACIAL_RING_TILT_DEG, glacialRingAxis, glacialRingDensity, glacialRingShadow,
+  GLACIAL_RING_SHADOW_FLOOR_BASE, GLACIAL_RING_SHADOW_FLOOR_NIGHT, GLACIAL_RING_TILT_DEG,
+  glacialRingAxis, glacialRingDensity, glacialRingShadow, glacialRingShadowFloor,
   glacialRingState, glacialRingsGlsl, NO_GLACIAL_RING,
 } from '../../src/ui/galaxy/glacialRings'
 
@@ -53,10 +54,32 @@ describe('Glacial lobby procedural ice rings (#1678)', () => {
     expect(glacialRingShadow([1.7, 0, 0], sunDir, 1)).toBe(1)
     // Side ansa outside planet cylinder: fully lit.
     expect(glacialRingShadow([-1.2, 0, 1.4], sunDir, 1)).toBe(1)
-    // Soft penumbra right at the cylinder boundary (perp = 1.0 * R).
-    const penumbra = glacialRingShadow([-1.5, 0, 1.0], sunDir, 1)
-    expect(penumbra).toBeGreaterThan(0.3)
-    expect(penumbra).toBeLessThan(0.7)
+    // Soft penumbra right at the cylinder boundary (perp = 1.0 * R) broadens cleanly with distance behind Glacial (#1726).
+    const penumbraNear = glacialRingShadow([-1.3, 0, 1.0], sunDir, 1)
+    const penumbraFar = glacialRingShadow([-2.1, 0, 1.12], sunDir, 1)
+    expect(penumbraNear).toBeGreaterThan(0.3)
+    expect(penumbraNear).toBeLessThan(0.7)
+    expect(penumbraFar).toBeGreaterThan(0.6)
+    expect(penumbraFar).toBeLessThan(0.95)
+    // Inner edge of the penumbra at 0.92 * R is still softly shaded rather than a hard cliff.
+    const innerEdge = glacialRingShadow([-1.8, 0, 0.92], sunDir, 1)
+    expect(innerEdge).toBeGreaterThan(0.1)
+    expect(innerEdge).toBeLessThan(0.5)
+  })
+
+  it('keeps the shaded ring umbra clearly visible yet obviously darker at default lobby.nightSide (#1726)', () => {
+    const floorZero = glacialRingShadowFloor(0)
+    const floorDefault = glacialRingShadowFloor(1.5)
+    const floorHigh = glacialRingShadowFloor(2.5)
+    expect(floorZero).toBeCloseTo(GLACIAL_RING_SHADOW_FLOOR_BASE, 5)
+    expect(floorDefault).toBeCloseTo(GLACIAL_RING_SHADOW_FLOOR_BASE + 1.5 * GLACIAL_RING_SHADOW_FLOOR_NIGHT, 5)
+    // Clearly legible cool ambient ice in shade (~0.35..0.55) while remaining obviously darker than sunlit arc (1.0).
+    expect(floorDefault).toBeGreaterThanOrEqual(0.35)
+    expect(floorDefault).toBeLessThanOrEqual(0.55)
+    expect(floorHigh).toBeGreaterThan(floorDefault)
+    expect(floorHigh).toBeLessThan(0.70)
+    // Non-finite values fall back safely.
+    expect(glacialRingShadowFloor(Number.NaN)).toBeCloseTo(floorDefault, 5)
   })
 
   it('activates only on canonical non-forming Glacial and fades smoothly on arrival, dive, and solo editing', () => {
