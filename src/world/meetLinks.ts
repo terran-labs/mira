@@ -42,7 +42,6 @@ export const MEET = {
   manatee: { planet: 'swamp', lives: 'Manatees live' },
   'glow-shrimp': { planet: 'swamp', lives: 'Glow shrimp live' },
   archerfish: { planet: 'swamp', lives: 'Archerfish live' },
-  'dust-skimmer': { planet: 'ares', lives: 'Dust skimmers glide' },
   'rust-tumbler': { planet: 'ares', lives: 'Rust tumblers roll' },
   bigfoot: { planet: 'alpine', lives: 'Bigfoot lives' },
   'bigfoot-home': { planet: 'alpine', lives: 'Bigfoot lives' },

@@ -72,9 +72,19 @@ describe('the open-water horizon melt, read from the sight line (#631)', () => {
         const drop = -vy / len
         // The sea's grazing sine at the point: the line to the camera against the surface normal there.
         const grazing = (-vx * Math.sin(a) + -vy * Math.cos(a)) / len
-        expect(seaMeltGrazingCpu(drop, h, 1 / R)).toBeCloseTo(grazing, 3)
+        expect(seaMeltGrazingCpu(drop, h, 1 / R, len)).toBeCloseTo(grazing, 3)
       }
     }
+  })
+
+  it('keeps the sea tangent off a nearer Mire cliff on the same ray (#1728)', async () => {
+    const { seaMeltGrazingCpu } = await import('../../src/world/weather/atmosphere')
+    const R = 770.3068, h = 6.3
+    const tangent = Math.sqrt(h * (2 * R + h)), drop = tangent / (R + h)
+    const cliff = tangent / 2
+    expect(seaMeltGrazingCpu(drop, h, 1 / R, tangent)).toBeLessThan(1e-6)
+    expect(seaMeltGrazingCpu(drop, h, 1 / R, cliff)).toBeCloseTo((tangent ** 2 - cliff ** 2) / (2 * R * cliff), 8)
+    expect(seaMeltGrazingCpu(0, h, 0, cliff)).toBeCloseTo(h / cliff, 8)
   })
 
   it('melts a ray just above the horizon line as the matching ray just below it, and only near the line', async () => {

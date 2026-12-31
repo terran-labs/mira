@@ -110,7 +110,7 @@ function mount(
   const {scene, camera, world} = game
   const {size} = ground.data
   const root = new Group()
-  root.name = 'Spoke town'
+  root.name = 'Spoketown'
   root.rotation.y = town.yaw
   const prepared: Mesh[] = []
   const alders: Mesh[] = []
@@ -152,7 +152,7 @@ function mount(
     const reach = 240 / lodViewFactor(Math.min(path.startFov,path.endFov))
     return away(path.top) <= reach + Math.hypot(path.top.x-path.end.x,path.top.z-path.end.z)
   }
-  const garden = new FarGroup('Spoke town alders', () => alders, away,
+  const garden = new FarGroup('Spoketown alders', () => alders, away,
     eye => away(eye) <= sight(), 'hidden', 240, { inSight, sight })
   let shown = -1
   function draw() {

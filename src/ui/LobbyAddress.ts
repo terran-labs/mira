@@ -23,6 +23,7 @@ import { createdPublicRoom, exactPublicBase } from '../../shared/publicRooms'
  */
 export class LobbyAddress {
   private retained: URL
+  private returnAddress?: URL
   private lobby = false
   private returnedFromForge = false
   /** The last address this class wrote, to tell its own writes from a change made in play. */
@@ -100,12 +101,24 @@ export class LobbyAddress {
     this.replace(clean)
   }
 
+  /** An explicit exit consumes the link. Only returning to the same room can restore its world. */
+  leaveWorld(): void {
+    this.returnedFromForge = false
+    this.showLobby()
+    for (const key of ['autoplay', 'meet', 'time']) this.retained.searchParams.delete(key)
+    this.returnAddress = this.retained
+    this.retained = new URL(this.returnAddress.href)
+    for (const key of ['room', ...ROOM_HELD]) this.retained.searchParams.delete(key)
+  }
+
   showPlay(room?: string, world?: string): void {
     this.returnedFromForge = false
-    const url = this.playURL()
+    const url = this.returnAddress && this.returnAddress.searchParams.get('room') === room
+      ? this.returnAddress : this.playURL()
+    this.returnAddress = undefined
     if (room !== undefined) {
       const previous = url.searchParams.get('room')
-      if (world !== undefined || (previous !== room && (createdPublicRoom(previous) || createdPublicRoom(room)))) {
+      if (world !== undefined || (previous !== room && (createdPublicRoom(previous) || exactPublicBase(room)))) {
         for (const key of ROOM_HELD) url.searchParams.delete(key)
       }
       writeRoom(url, room)

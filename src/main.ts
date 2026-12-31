@@ -1338,7 +1338,9 @@ async function main(): Promise<void> {
   shell.onCancelPreconnect = () => { closePreconnectedSocket() }
   shell.onNewWorld = () => landingHour.begin()
   shell.onSwitchPublicWorld = (recipe, address, preset, currentGround): boolean => {
-    if (!joined || !sessionNetwork || !joinedRoom || (!isDefaultRoom(joinedRoom) && !exactPublicRoom(joinedRoom))) return false
+    if (!joined || !sessionNetwork || !joinedRoom) return false
+    // Directory entries and claims supply a preset. A bare planet edit in a private room stays there.
+    if (!preset && !isDefaultRoom(joinedRoom) && !exactPublicRoom(joinedRoom)) return false
     const next = joinRoom(address ?? DEFAULT_ROOM, recipe)
     if (address && (next.recipe !== recipe || !exactPublicRoom(next.room))) return false
     if (next.room === joinedRoom && currentPlanet().id === recipe) return false

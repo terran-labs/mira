@@ -71,7 +71,7 @@ describe('height fog', () => {
     for (const p of PLANETS) {
       applyPlanet(p.id, 1, { source: 'preset' })
       const h = hazeNow()
-      if (params.get('world.atmosphere')?.value === 0) expect(h.density).toBe(0)
+      if (p.id === 'moon') expect(h.density).toBe(0)
       else {
         expect(PLANET_WEATHER[p.id], p.id).toBeDefined()
         expect(h.density, p.id).toBeGreaterThan(0)

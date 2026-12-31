@@ -2,6 +2,7 @@ import { bindSearchState, rankedActions, settingWords, type SearchAction } from 
 import { spatialGuide } from '../help/spatialGuide'
 import '../help/spatialGuide.css'
 import { CARD_CLOSE } from '../cardClose'
+import { appearModal, cancelModalDissolve, dissolveModalOut } from '../hudScan'
 import { SEARCH_TOOLS, bindSearchClear } from '../searchField'
 import { foldPublicSearch, PUBLIC_SEARCH_QUERY_MAX, publicPlayerQuery } from '../../../shared/publicSearch'
 import './lobby-spotlight.css'
@@ -167,12 +168,13 @@ export class LobbySpotlight {
     this.input.value = ''
     this.input.placeholder = this.options.placeholder?.() ?? 'Settings, worlds, players'
     this.element.showModal()
+    appearModal(this.element, { shell: this.element.closest?.<HTMLElement>('.mira-shell') ?? null, key: 'lobby-spotlight' })
     this.search()
     this.input.focus({ preventScroll: true })
   }
 
   /** Search keeps its live results underneath Help. Direct entry never focuses a search field. */
-  showHelp(source: 'search' | 'pause' | 'welcome' = 'search', opener?: HTMLElement): void {
+  showHelp(source: 'search' | 'pause' | 'welcome' | 'rail' = 'search', opener?: HTMLElement): void {
     const dialog = this.element
     if (this.open !== (source === 'search') || dialog.dataset.guide) return
     const welcome = source === 'welcome'
@@ -186,6 +188,7 @@ export class LobbySpotlight {
     if (source !== 'search') {
       this.opener = opener
       dialog.showModal()
+      appearModal(dialog, { shell: dialog.closest?.<HTMLElement>('.mira-shell') ?? null, key: 'lobby-spotlight' })
       close.focus({ preventScroll: true })
       return
     }
@@ -211,6 +214,9 @@ export class LobbySpotlight {
     this.composing = false
     this.savedWorlds = []
     this.settings = []
+    const shell = this.element.closest?.<HTMLElement>('.mira-shell') ?? null
+    if (restoreFocus) dissolveModalOut(this.element, { shell, key: 'lobby-spotlight' })
+    else cancelModalDissolve(this.element, 'lobby-spotlight')
     this.element.close()
     if (this.element.dataset.guide) this.leaveGuide()
     this.restoreControls()

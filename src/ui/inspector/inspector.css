@@ -145,7 +145,7 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row > .wi-gravity
   html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row > .wi-gravity-presets > button { padding: 0 6px; font-size: 12px; }
 }
 /* The row's reset stays beside the slider line, clear of the presets (as the Game mode row's does). */
-html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row[data-id="world.gravity"] > button.reset-control {
+html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row:is([data-id="world.gravity"], [data-id="world.atmosphere"]) > button.reset-control {
   top: 0; bottom: auto; height: var(--wi-row, 44px); min-height: var(--wi-row, 44px);
 }
 /* A narrow phone (360 px and below): the gravity presets reach past the row's box once the
@@ -153,11 +153,18 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row[data-id="worl
    a row only inside its box, which cut the chosen Earth's and Moon's outlines (#757). Paint this
    one row normally and keep the line, focus ring included, inside the card body's clip. */
 @media (max-width: 360px) {
-  html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-card[data-section="world"] .wi-row[data-id="world.gravity"] { content-visibility: visible; }
+  html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-card[data-section="world"] .wi-row:is([data-id="world.gravity"], [data-id="world.atmosphere"]) { content-visibility: visible; }
   html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-card[data-section="world"] .wi-row:has(> input[type="range"]) > .wi-gravity-presets {
     margin-inline: -17px calc(-1 * var(--reset-slot, 24px) - 5px);
   }
   html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-card[data-section="world"] .wi-row > .wi-gravity-presets > button { padding: 0 5px; }
+}
+/* Keep all three gravity values together on the smallest phone. */
+@media (max-width: 340px) {
+  html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-card[data-section="world"] .wi-row[data-id="world.gravity"] > .wi-gravity-presets > button {
+    padding-inline: 2px;
+    font-size: 11.5px;
+  }
 }
 /* A locked room disables the presets; the chosen one keeps its outline, dimmed with the rest. */
 html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row > .wi-gravity-presets > button[aria-pressed="true"]:disabled {

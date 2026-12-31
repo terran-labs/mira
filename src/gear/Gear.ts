@@ -77,7 +77,7 @@ export interface GearAction {
   /** 'launch' | 'reelIn' | 'payOut' | 'release' | 'grab' | 'fling' | 'charge' | 'fire' */
   readonly id: string
   readonly label: string
-  /** Display form, such as ["Click", "L"] or ["V", "Wheel down"]. */
+  /** Display form, such as ["Click", "L"] or ["X"]. */
   readonly keys: readonly string[]
   /** True: acts while held, call `stop` on release. False: one press. */
   readonly hold: boolean
@@ -351,7 +351,7 @@ export class GearRack implements System {
       case 'bungee:vehicle':
         list = [
           act({ id: 'reelIn', label: 'Reel in', keys: ['Hold click'], hold: true, start: () => sys.bungee.setReel(-1), stop: reel(-1) }),
-          act({ id: 'payOut', label: 'Let out', keys: ['V'], hold: true, start: () => sys.bungee.setReel(1), stop: reel(1) }),
+          act({ id: 'payOut', label: 'Let out', keys: ['X'], hold: true, start: () => sys.bungee.setReel(1), stop: reel(1) }),
           release,
         ]
         break

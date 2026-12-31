@@ -467,7 +467,7 @@ body:has(> .mira-shell > .in-play-about[open]) > :is(.touch-controls, .mira-name
   filter: drop-shadow(0 0 1px rgb(0 0 0 / .8)) drop-shadow(0 0 4px rgb(255 255 255 / 1)) drop-shadow(0 0 14px rgb(255 255 255 / 1));
 }
 /* The name under the button on hover and keyboard focus: the shared tooltip (tooltip.ts). */
-@media (max-height: 500px) { .mira-shell.exploration-ui .world-inspector .rail-command { gap: 3px; } }
+@media (max-height: 500px), (max-width: 340px) { .mira-shell.exploration-ui .world-inspector .rail-command { gap: 3px; } }
 
 .mira-shell .world-inspector .wi-glyph { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 

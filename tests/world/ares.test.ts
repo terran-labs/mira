@@ -1,7 +1,7 @@
 /**
  * Ares IV (issue 449), what must stay true:
  *
- *  - It is the tenth world, with Badlands gravity, thin air and frost on its heights.
+ *  - It is the tenth world, with Badlands gravity, Earth density and frost on its heights.
  *  - Its sunsets are blue and every other world's are as they were.
  *  - Two quick moonlets cross its sky.
  */
@@ -46,10 +46,10 @@ describe('the tenth world', () => {
     expect(PLANET_LORE.ares.temperature).toEqual([-125, 20])
   })
 
-  it('uses Badlands gravity and has thin air, barren ground and no cumulus clouds', () => {
+  it('uses Badlands gravity and has Earth density, barren ground and no cumulus clouds', () => {
     const badlandsGravity = planetById('badlands')?.values['world.gravity'] ?? worldGravity.def.default
     expect(ares.values['world.gravity']).toBe(badlandsGravity)
-    expect(ares.values['world.atmosphere']).toBeGreaterThan(0.2); expect(ares.values['world.atmosphere']).toBeLessThan(0.45)
+    expect(ares.values['world.atmosphere']).toBe(1)
     expect(ares.values['world.seaKind']).toBe(1)
     expect(ares.values['terrain.dry']).toBe(0)
     expect(ares.values['terrain.marsOceans']).toBe(1)

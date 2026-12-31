@@ -397,7 +397,7 @@ describe('world arch far colours', () => {
   it('has the stars out at night and under no lit sky, turning with that world\'s sun', () => {
     for (const recipe of DESTINATIONS) for (const hour of [0, 12]) {
       const world = farRecipe({ recipe, seed: 7 }), { sun, stars, light } = farSky(world, { hour, place: [120, -80] }).sky
-      const airless = Number(world.values['world.atmosphere'] ?? 1) <= 0
+      const airless = world.id === 'moon' || Number(world.values['world.atmosphere'] ?? 1) <= 0
       if (hour === 0 || airless) expect(stars.gain, `${recipe} at ${hour}`).toBeGreaterThan(0)
       else expect(stars.gain, `${recipe} at ${hour}`).toBe(0)
       // Turned as the game turns them at that hour: out of step with it, the sky would turn at the hand-back.

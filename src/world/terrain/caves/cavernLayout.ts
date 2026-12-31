@@ -869,16 +869,29 @@ function easeLips(data: TerrainData, s: HeightSampler, c: CavernPlacement): void
   }
 }
 
-/** Keep coarse terrain diagonals below the fitted stone. The shallow
- * approach is also the parking place for a direct visit to the band. */
+/** Keep coarse terrain diagonals below the sculpted organic stone terraces and
+ * dry coastal beach entrance causeway, while keeping the incoming ocean channel
+ * and the coastal grotto's turnaround room (radius TURN_ROOM_RADIUS around
+ * s = c.length, t = hall.t, plus a full 4 m cell diagonal) smoothly at `bed`
+ * (~sea - 4.5) so no seabed step lifts a turning Cyber Leviathan into the
+ * underside of the stone entrance causeway (#1690, #705). */
 function tidalBed(c: CavernPlacement, s: number, t: number, bed: number): number {
   const hall = c.tidalHall!
+  const x = t - hall.t
   const z = hall.s - s
-  if (z >= hall.radiusLong + 3) return bed
-  // Keep the footprint of the dry upper tier above sea level for the
-  // Meet lens. Leave a full cell between its shoulder and the water lane.
-  const shallows = hall.sea - .105 + .165*smoothstep(6.3,4.7,Math.hypot(t-hall.t,z))
-  return shallows + (bed - shallows)*smoothstep(hall.radiusLong-1,hall.radiusLong+3,z)
+  const turnZ = hall.s - c.length
+  const turnClear = smoothstep(13.6, 15.0, Math.hypot(x, z - turnZ))
+  if (turnClear <= 0) return bed
+  // Inside the multi-alcove hall: gentle tidal basin below the sculpted stone ledges,
+  // slightly above sea under the central stage and right promenade (+x flank) so
+  // Meet sees dry ground under the sculpted stone deck, smoothly descending into
+  // the real incoming ocean channel on the sea flank and mouth.
+  const dryProm = smoothstep(3.2, 5.4, x) * smoothstep(-14, -8, z) * smoothstep(16.5, 11.5, z)
+  const shallows = hall.sea - 0.105 + 0.18 * Math.max(smoothstep(6.8, 4.8, Math.hypot(x, z)), dryProm)
+  const channelCut = smoothstep(3.6, 1.4, x) * smoothstep(6.5, hall.radiusLong + 2, z)
+  const mouthDrop = smoothstep(hall.radiusLong - 1, hall.radiusLong + 3, z)
+  const inner = shallows + (bed - shallows) * Math.max(channelCut, mouthDrop)
+  return bed + (inner - bed) * turnClear
 }
 
 /** Keep the ground under the cavern, then cut the cavern's floor and the ring round it. */

@@ -830,9 +830,6 @@ export class ProceduralTerrain implements Terrain {
     // before the base releases either material, even during a partial boot.
     if (plan && !this.colonyLifetime) {
       this.colonyLifetime = this.game.add({
-        // Both descents show traffic. Even the distant bodies have windows.
-        // The car can still be on the pad when the entry checks nearby vehicles.
-        entryVehicleParts: () => this.data.riftTraffic ? ['cyber-glass'] : [],
         farGroups: () => this.colony?.farGroups?.() ?? [],
         warmAfterScenery: async warm => {
           // A cancelled entry can return to the same ground without a rebuild.
@@ -4381,6 +4378,10 @@ export class ProceduralTerrain implements Terrain {
     ) return this.landmarksCache
     const out: TerrainLandmark[] = []
     if (this.alienBase) out.push(this.alienBase.mark)
+    if (this.data.riftTraffic) {
+      const { x, z } = this.data.riftTraffic.town
+      out.push({ x, z, kind: 'base', baseKind: 'spoketown', color: LANDMARK_DEFAULT_COLORS.base })
+    }
     // Tier 1: Major Space Bases and Arabian Nights Desert Sanctuaries.
     if (this.data.spaceBases) {
       for (const sb of this.data.spaceBases) {

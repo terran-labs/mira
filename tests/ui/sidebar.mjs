@@ -10,7 +10,7 @@ import '../../tools/lib/legacy-env.mjs' // legacy environment names, see docs/NA
 import { chromium, webkit, devices } from 'playwright-core'
 import assert from 'node:assert/strict'
 
-const SECTIONS = ['game', 'players', 'world', 'performance', 'chat']
+const SECTIONS = ['game', 'players', 'world', 'build', 'performance', 'chat']
 const openSections = page => page.evaluate(() => [...document.querySelectorAll('.world-inspector .wi-card.is-open')].map(c => c.dataset.section))
 const settled = page => page.waitForFunction(() => !document.querySelector('aside.world-inspector')?.getAnimations().some(a => a.playState === 'running'))
 
@@ -24,25 +24,25 @@ async function checkDrivingChat(page, tag) {
     await page.locator('.shell-toast').waitFor({ state: 'hidden' })
   } else await page.evaluate(() => window.mira.params.set('hud.mode', 1))
   await page.waitForFunction(() => !window.mira.shell.inspector.element.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
-    document.querySelector('.focus-hud')?.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
+    document.querySelector('.focus-hud .fh-left')?.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
   const message = 'race you to the volcano, then back round the long way'
   await page.evaluate(text => window.miraNet.chat.receive({ type: 'chat', from: 4242, text }), message)
   await page.waitForFunction(text => [...document.querySelectorAll('.chat-strip .chat-line')].some(line =>
     line.textContent.includes(text) && line.checkVisibility({ opacityProperty: true, visibilityProperty: true })), message, { timeout: 15000 })
-  const driving = await page.evaluate(() => {
+  const driving = await page.evaluate(touch => {
     const bounds = el => {
       const { left, right, top, bottom } = el.getBoundingClientRect()
       if (right <= left || bottom <= top) throw new Error(`Empty HUD bounds for ${el.className}`)
       return { left, right, top, bottom }
     }
     const painted = el => el.checkVisibility({ opacityProperty: true, visibilityProperty: true })
-    const readouts = ['world', 'speed', 'altitude'].map(key => {
+    const readouts = (touch ? ['world', 'speed', 'altitude'] : ['speed', 'altitude']).map(key => {
       const value = document.querySelector(`.focus-hud [data-t="${key}"]`)
       if (!value?.textContent.trim() || !painted(value)) throw new Error(`Missing visible ${key} readout in Driving mode`)
       return { key, ...bounds(value.closest('.fh-read')) }
     })
     return { readouts, lines: [...document.querySelectorAll('.chat-strip .chat-line')].filter(painted).map(bounds) }
-  })
+  }, tag === 'phone')
   assert.ok(driving.lines.length, `${tag}: incoming chat is visible in Driving mode`)
   for (const line of driving.lines) for (const readout of driving.readouts) {
     assert.ok(!meets(line, readout), `${tag}: chat overlaps ${readout.key} ${JSON.stringify([line, readout])}`)
@@ -87,6 +87,16 @@ for (const mode of ['desktop', 'phone']) {
 
     // Search finds each section, and the vehicle controls by what a player would type.
     const header = rail.locator('.rail-command'), search = header.locator('.wi-search')
+    const help = header.getByRole('button', { name: 'Help and controls' })
+    await press(help)
+    const guide = page.getByRole('dialog', { name: 'Help & Controls' })
+    await guide.waitFor({ state: 'visible' })
+    assert.match(await guide.locator('.guide-halves').innerText(), touch ? /touch & drag/i : /arrow keys/i)
+    if (touch) await guide.locator('.guide-halves').tap()
+    else await page.keyboard.press('Escape')
+    await guide.waitFor({ state: 'hidden' })
+    assert.ok(await help.evaluate(el => document.activeElement === el), 'Help returns focus to its button')
+    assert.ok(await page.evaluate(() => !mira.game.input.suspended), 'driving is available again')
     // Empty Search replaces the stack. A floating finder used to cover Game (#1458).
     const finder = rail.locator('.world-finder')
     const cards = rail.locator('.wi-cards > .wi-card:visible')
@@ -261,8 +271,9 @@ for (const [width, height] of [[1280, 800], [1440, 900], [1700, 1100]]) {
 
     for (const other of found.others) assert.ok(!meets(found.rail, other), `${tag}: the sidebar at its widest (${found.width}px) covers ${other.name} ${JSON.stringify([found.rail, other])}`)
     assert.ok(found.others.some(o => o.name === 'mira-build-notice'), `${tag}: the notice was measured (${found.others.map(o => o.name)})`)
-    // Beside the column the instruments are gone (they show only with the cursor captured).
-    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.focus-hud')).opacity), '0', `${tag}: no instruments beside the sidebar`)
+    // The unlocked rail keeps the planet name but hides the driving instruments (#1691).
+    assert.ok(found.others.some(o => o.name.includes('fh-top')), `${tag}: planet name beside the sidebar`)
+    assert.ok(!found.others.some(o => /fh-left|fh-right/.test(o.name)), `${tag}: no instruments beside the sidebar`)
     await checkDrivingChat(page, tag)
     await page.evaluate(() => window.mira.params.set('hud.mode', 0))
     await page.waitForFunction(() => !document.querySelector('.mira-shell').classList.contains('is-focus'), null, { timeout: 15000 })

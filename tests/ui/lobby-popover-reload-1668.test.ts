@@ -3,8 +3,7 @@
  * 1. PlanetTooltip never renders an Enter World button, close button, or pinned popover state.
  * 2. Fresh first arrival on a friend's public-world invite (?room=public-alpine#1&world=... or
  *    created public room ?room=public-swamp#1031~...&world=...) preserves the invite URL and room
- *    so the friend joins the exact invited room via the full BiomeBanner destination card (zero
- *    compressed popover, zero error toast).
+ *    so the friend can enter that exact room alongside the public directory (#1733).
  * 3. Reloading or update-refreshing (reloaded || showUpdates) on a created/exact public room URL
  *    cleans the stale room/world parameters via clearStalePublicRoom() (keeping unrelated
  *    diagnostic flags until full settle), opens the public lobby directory, and opens BiomeBanner
@@ -17,6 +16,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { LobbyAddress } from '../../src/ui/LobbyAddress'
 import { PlanetTooltip } from '../../src/ui/galaxy/PlanetTooltip'
 import { Shell } from '../../src/ui/Shell'
+import { BiomeBanner } from '../../src/ui/galaxy/BiomeBanner'
 import { exactPublicBase } from '../../shared/publicRooms'
 import { roomFromQuery } from '../../src/core/roomAddress'
 import { applyPlanet } from '../../src/world/planets'
@@ -57,6 +57,7 @@ function makeLobbyShell(href: string, overrides: Record<string, unknown> = {}) {
     transitioning: false,
     creationOpen: false,
     started: false,
+    entryRoom,
     invited: query.has('world'),
     roomInput: { value: entryRoom === 'lobby' ? '' : entryRoom },
     get room() { return this.roomInput.value || 'lobby' },
@@ -79,6 +80,9 @@ function makeLobbyShell(href: string, overrides: Record<string, unknown> = {}) {
     publicDirectoryVisible: proto.publicDirectoryVisible,
     openDestinationBanner: proto.openDestinationBanner,
     activateGalaxyWorld: proto.activateGalaxyWorld,
+    galaxyCaptionText: Shell.prototype['galaxyCaptionText'],
+    answerExit: Shell.prototype['answerExit'],
+    leaveForLobby: Shell.prototype['leaveForLobby'],
     ...overrides,
   }
   Object.defineProperty(shell, 'isPublicSession', { get: () => isPublicGetter.call(shell) })
@@ -147,29 +151,27 @@ describe('#1668 eliminate compressed Enter World popover and fix created public 
     expect(priv.location.href).toBe('https://beta.mira.cc/?room=party&world=alpine.15')
   })
 
-  it('keeps fresh public-world invite room intact and routes globes to BiomeBanner destination card with zero errors', () => {
+  it('keeps the exact public invite actionable alongside the directory on any globe', () => {
     vi.stubGlobal('document', { hidden: false })
     applyPlanet('alpine', 42, { source: 'preset' })
     const alpineInvite = makeLobbyShell(PUBLIC_INSTANCE_INVITE_URL)
     expect(alpineInvite.shell.invited).toBe(true)
     expect(alpineInvite.shell.roomInput.value).toBe('public-alpine#2')
-    expect(alpineInvite.shell.publicDirectoryVisible()).toBe(false)
+    expect(alpineInvite.shell.publicDirectoryVisible()).toBe(true)
 
-    // Clicking the invited globe opens full BiomeBanner destination card (never compressed popover).
+    // The direct link still targets the invited seat, even from another biome.
     alpineInvite.shell.activateGalaxyWorld({ id: 'alpine', recipe: 'alpine', label: 'Alpine', seed: 42, nameSeed: 99 })
-    expect(alpineInvite.show).not.toHaveBeenCalled()
-    expect(alpineInvite.showDestination).toHaveBeenCalledOnce()
+    expect(alpineInvite.show).toHaveBeenCalledOnce()
+    expect(alpineInvite.showDestination).not.toHaveBeenCalled()
     expect(alpineInvite.say).not.toHaveBeenCalled()
-    alpineInvite.showDestination.mock.calls[0][0].enter()
+    alpineInvite.show.mock.calls[0][4].enter()
     expect(alpineInvite.tapWorld).toHaveBeenCalledWith('alpine')
 
-    // Clicking another globe (Tropic) shows invite guidance + working Enter Alpine CTA (zero error toast).
-    alpineInvite.showDestination.mockClear()
+    alpineInvite.show.mockClear()
     alpineInvite.tapWorld.mockClear()
     alpineInvite.shell.activateGalaxyWorld({ id: 'archipelago', recipe: 'archipelago', label: 'Tropic', seed: 12345, nameSeed: 67890 })
-    expect(alpineInvite.showDestination).toHaveBeenCalledOnce()
-    const otherDest = alpineInvite.showDestination.mock.calls[0][0]
-    expect(otherDest.notice).toContain('Alpine')
+    expect(alpineInvite.show).toHaveBeenCalledOnce()
+    const otherDest = alpineInvite.show.mock.calls[0][4]
     expect(otherDest.enterLabel).toBe('Enter Alpine')
     expect(alpineInvite.say).not.toHaveBeenCalled()
     otherDest.enter()
@@ -180,10 +182,10 @@ describe('#1668 eliminate compressed Enter World popover and fix created public 
     const createdInvite = makeLobbyShell(CANONICAL_CREATED_URL)
     expect(createdInvite.shell.invited).toBe(true)
     expect(createdInvite.shell.roomInput.value).toBe('public-swamp#1031~064335e2-65ea-4fe6-94b3-7bcbeedbffdf')
-    expect(createdInvite.shell.publicDirectoryVisible()).toBe(false)
+    expect(createdInvite.shell.publicDirectoryVisible()).toBe(true)
     createdInvite.shell.activateGalaxyWorld({ id: 'archipelago', recipe: 'archipelago', label: 'Tropic', seed: 12345, nameSeed: 67890 })
-    expect(createdInvite.showDestination).toHaveBeenCalledOnce()
-    expect(createdInvite.showDestination.mock.calls[0][0].enterLabel).toBe('Enter Mire')
+    expect(createdInvite.showDestination).not.toHaveBeenCalled()
+    expect(createdInvite.show.mock.calls[0][4].enterLabel).toBe('Enter Mire')
   })
 
   it('opens the normal public BiomeBanner directory after reload/update refresh clears a stale created public room URL', () => {
@@ -231,5 +233,75 @@ describe('#1668 eliminate compressed Enter World popover and fix created public 
   it('guards clearStalePublicRoom in main.ts behind reloaded || showUpdates', () => {
     const main = readFileSync('src/main.ts', 'utf8')
     expect(main).toContain('if ((reloaded || showUpdates) && !straightIn && !query.has(\'forge\') && exactPublicBase(roomFromQuery(query)) !== null)')
+  })
+})
+
+describe('biome choices after Leave world (#1733)', () => {
+  const alpine = { id: 'alpine', recipe: 'alpine', label: 'Alpine', seed: 42, nameSeed: 99 }
+  const tropic = { id: 'archipelago', recipe: 'archipelago', label: 'Tropic', seed: 35, nameSeed: 70 }
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  it.each([
+    ['room=party&world=alpine.42', 'party'],
+    ['planet=alpine&seed=42', 'p-1234567890123456789012'],
+    ['meet=bears&time=11', 'public-ice'],
+    ['room=custom', 'custom'],
+  ])('opens the directory with a new world suggestion after leaving %s', (query, room) => {
+    vi.stubGlobal('document', { hidden: false })
+    const b = makeBrowser(`https://beta.mira.cc/?${query}&autoplay=1&gfx=2`)
+    b.address.showPlay(room)
+    const net = { room, leaveWorld: vi.fn(), returnToWorld: vi.fn() }
+    const { shell, showDestination } = makeLobbyShell(b.location.href, {
+      started: true, exitAsking: true, setExitAsking: vi.fn(), game: { input: {} }, ascent: vi.fn(),
+      lobbyAddress: b.address, sessionNet: () => net, linkGuest: () => 'Bears', previews: { show: vi.fn() },
+    })
+    const newWorld = { hidden: true, focus: vi.fn() }, suggestion = { textContent: '' }, load = vi.fn()
+    shell.biomeBanner = Object.assign(Object.create(BiomeBanner.prototype), {
+      element: { hidden: true }, retirePane: vi.fn(), resetDirectory: vi.fn(), populateBiome: vi.fn(),
+      revealOpen: vi.fn(), meet: {}, village: {}, options: {}, nameMeet: vi.fn(), newWorld, suggestion, load, showDestination,
+    })
+    shell.answerExit(true)
+    clearTimeout(shell.previewExpiry)
+    expect(net.leaveWorld).toHaveBeenCalledOnce()
+    expect(shell.room).toBe('lobby')
+    expect(shell.invited).toBe(false)
+    expect(shell.linkGuest).toBeUndefined()
+    expect(b.location.href).toBe('https://beta.mira.cc/')
+    expect(b.address.playURL().search).toBe('?gfx=2')
+    for (const world of [alpine, tropic]) {
+      expect(shell.galaxyCaptionText(world)).toEqual({ name: world.label, biome: '' })
+      shell.activateGalaxyWorld(world)
+      expect(shell.biomeBanner.isDirectory).toBe(true)
+      expect(shell.biomeBanner.selectedRecipe).toBe(world.recipe)
+      expect(newWorld.hidden).toBe(false)
+      expect(suggestion.textContent).toBeTruthy()
+    }
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(showDestination).not.toHaveBeenCalled()
+    expect(net.returnToWorld).not.toHaveBeenCalled()
+    b.address.showPlay('public-desert')
+    expect(b.location.href).toBe('https://beta.mira.cc/?gfx=2')
+  })
+
+  it('keeps a private invite until entry and leaves a paused session resumable', () => {
+    vi.stubGlobal('document', { hidden: false })
+    applyPlanet('alpine', 42, { source: 'preset' })
+    const href = 'https://beta.mira.cc/?room=party&world=alpine.42'
+    const { shell, show, showDestination, tapWorld } = makeLobbyShell(href)
+    expect(shell.galaxyCaptionText(alpine)).toEqual({ name: 'Alpine', biome: '' })
+    shell.activateGalaxyWorld(alpine)
+    expect(show).not.toHaveBeenCalled()
+    expect(showDestination).toHaveBeenCalledOnce()
+    showDestination.mock.calls[0][0].enter()
+    expect(tapWorld).toHaveBeenCalledWith('alpine')
+    const b = makeBrowser(href)
+    b.address.showPlay('party')
+    b.address.showLobby()
+    expect(b.address.playURL().href).toBe(href)
+    b.address.showPlay('party')
+    expect(b.location.href).toBe(href)
+    b.address.leaveWorld()
+    b.address.showPlay('party')
+    expect(b.location.href).toBe(href)
   })
 })

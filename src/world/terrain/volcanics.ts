@@ -885,6 +885,13 @@ export class Volcanics implements System {
     }
     // A paused Ultra Shot has no play frames to finish the job.
     if (!behindVeil && this.replacement) this.advanceReplacement(true)
+    // The new rings reuse the old materials. Select shore foam and the other shader
+    // options before discovery, or the first renderUpdate builds them synchronously (#1130).
+    this.newSea?.prepareQuality?.()
+    this.newRiver?.prepareQuality?.()
+    this.leadWater?.prepareQuality?.()
+    this.ascentLake?.prepareQuality?.()
+    this.calmLake?.prepareQuality?.()
     if (this.sampler.data.vents.length) this.emitters.prepareBatches()
   }
 

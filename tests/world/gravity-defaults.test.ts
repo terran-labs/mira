@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Room, type Peer } from '../../server/room'
-import { params, worldGravity } from '../../shared/params'
+import { params, worldAtmosphere, worldGravity } from '../../shared/params'
 import { PROTOCOL_VERSION, type ServerMessage } from '../../shared/protocol'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
@@ -47,13 +47,14 @@ describe('gravity at world entry', () => {
   it('agrees across every recipe card, offline world, Rapier step and public room', async () => {
     await initPhysics()
     for (const planet of PLANETS) {
-      const gravity = planet.id === 'moon' ? 1.62 : 9.81
+      const gravity = planet.id === 'moon' ? 3.72 : 9.81
       // Start from Moon every time to catch an Earth recipe inheriting the previous pull.
       applyPlanet('moon', 131)
       applyStartWorld(new URLSearchParams({ planet: planet.id, seed: '131' }), noSave)
       expect(worldGravity.value, planet.id).toBe(gravity)
+      expect(worldAtmosphere.value, planet.id).toBe(planet.id === 'moon' ? 0.32 : 1)
       expect(planetCardById(planet.id)?.facts.find(fact => fact.key === 'gravity')?.value, planet.id)
-        .toBe(planet.id === 'moon' ? '1.62 m/s² · 0.17 g' : '9.81 m/s² · 1.00 g')
+        .toBe(planet.id === 'moon' ? '3.72 m/s² · 0.38 g' : '9.81 m/s² · 1.00 g')
 
       const world = createWorld(worldGravity.value)
       try {
@@ -69,6 +70,7 @@ describe('gravity at world entry', () => {
       applyPlanet('moon', 132)
       applyRoomWorld(welcome.params)
       expect(worldGravity.value, planet.id).toBe(gravity)
+      expect(worldAtmosphere.value, planet.id).toBe(planet.id === 'moon' ? 0.32 : 1)
     }
   })
 
@@ -119,7 +121,7 @@ describe('gravity at world entry', () => {
     expect(worldGravity.value).toBe(12.34)
     query.set('world', 'moon.131')
     applyStartWorld(query, session('private-world', 131, 0.91))
-    expect(worldGravity.value).toBe(1.62)
+    expect(worldGravity.value).toBe(3.72)
   })
 })
 
@@ -129,7 +131,7 @@ describe('gravity on authoritative room restore and reset', () => {
     const snapshot = room.snapshot()
     const generic = { 'terrain.look': 0, 'world.seed': 1, 'world.nameSeed': 0 }
     room.restore({ ...snapshot, params: { ...generic, [gravityId]: 9.81 } })
-    expect(room.snapshot().params[gravityId]).toBe(1.62)
+    expect(room.snapshot().params[gravityId]).toBe(3.72)
     room.restore({ ...snapshot, params: { ...generic, [gravityId]: 17.23 } })
     expect(room.snapshot().params[gravityId]).toBe(17.23)
     room.restore({ ...snapshot, params: { ...snapshot.params, [gravityId]: 9.81 } })
@@ -138,7 +140,7 @@ describe('gravity on authoritative room restore and reset', () => {
     const { peer, messages } = join(room)
     room.receive(peer, JSON.stringify({ type: 'param', id: gravityId, value: 17.23 }))
     room.receive(peer, JSON.stringify({ type: 'reset' }))
-    expect(messages.find(message => message.type === 'reset')).toMatchObject({ params: { [gravityId]: 1.62 } })
+    expect(messages.find(message => message.type === 'reset')).toMatchObject({ params: { [gravityId]: 3.72 } })
   })
 
   it('keeps a created room override on its first sparse welcome after restore', () => {

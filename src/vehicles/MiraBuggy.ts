@@ -17,11 +17,10 @@ import { headlightLevel } from '../world/headlightDaylight'
  */
 import * as THREE from 'three/webgpu'
 import {
-  buggyAirGyroPitch, buggyAirGyroRoll, buggyAirMaxSteer, buggyAirRoll, buggyBumpDamp, buggyRoughGroundAssist, buggySpringRate, buggyTravel,
+  buggyAirGyroPitch, buggyAirGyroRoll, buggyAirMaxSteer, buggyAirRoll, buggyBumpDamp, buggyRoughGroundAssist, buggySpringRate, buggyTravel, worldAtmosphere,
 } from '../../shared/params'
 import { buggyCornerDownforce } from '../../shared/previewParams'
 import { seaLevel } from '../world/seaLevel'
-import { atmosphereValue } from '../world/weather/params'
 import { BUGGY_EYE } from '../core/chaseStand'
 import { levelNumber, qualityLevel, resolvedQualityProfile } from '../core/quality'
 import type { Game } from '../core/Game'
@@ -424,6 +423,7 @@ const CATCH_END = 360
  * more than GLIDE_G g, and trades speed for height at GLIDE_GRAVITY of free fall.
  */
 const GLIDE_LIFT = 0.07
+const MIN_WING_AUTHORITY = 0.7
 const GLIDE_G = 5
 const GLIDE_GRAVITY = 0.6
 /**
@@ -2490,7 +2490,11 @@ export class MiraBuggy extends Vehicle {
       0.8,
     )
     const mis = this.motorInputSmoothed
-    const air = Math.max(0, atmosphereValue())
+    // Open wings steer and catch a fall even in vacuum. Blend the assistance
+    // out by Earth density and leave passive drag and surface handling alone.
+    const density = worldAtmosphere.value
+    const air = grounded === 0 && !onLiquidSurface && density < 1
+      ? lerp(MIN_WING_AUTHORITY, 1, density) : density
     const stallSpeed = air > 1 ? 16 / air : 16
     const aeroTorque = air <= 1 ? air : 1 + (air - 1) * 0.45
     const vel = ub.getVelocity(this.vFly)
@@ -2508,7 +2512,7 @@ export class MiraBuggy extends Vehicle {
       ? buggyWingStallRecovery(locVel.z, -ub.r12, ub.r11, pitchDownRate, air, this.wingState, stallGain, BUGGY_STALL_OUT)
       : (BUGGY_STALL_OUT.stall = 0, BUGGY_STALL_OUT.pitchAlpha = 0, BUGGY_STALL_OUT)
     if (locVelSq > stallSpeed) {
-      ub.drag = (myVelocity / buggyFlightDrag.value) * 0.3 * air
+      ub.drag = (myVelocity / buggyFlightDrag.value) * 0.3 * density
 
       if (this.brakes) {
         // Airbrakes, VB 402-408.
@@ -2578,7 +2582,7 @@ export class MiraBuggy extends Vehicle {
     } else {
       // Deep low-speed stall, VB 474-479. Airborne stalls use the unified smooth aerodynamic
       // nose-down recovery (#687); grounded or disabled recovery retains the legacy low-speed fall.
-      ub.drag = (myVelocity / buggyFlightDrag.value) * 9 * air
+      ub.drag = (myVelocity / buggyFlightDrag.value) * 9 * density
       if (airborneStallEligible) {
         ub.angularDrag = BUGGY_STALL_TUNE.stallAngularDrag
         const airAuthority = Math.min(1, air)

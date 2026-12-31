@@ -35,6 +35,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'fx.flameSoftness': 'Controls how softly flames, volcanic smoke, lava bank fumes, and magma geysers blend into nearby rock, lava, and vehicles. Higher values widen the depth-feather band.',
   'world.seed': 'The number the whole planet grows from. The same seed and settings always make the same world, on every device.',
   'world.gravity': 'How hard this world pulls. Choose Earth, Mars or Moon gravity, or use the slider for a custom value. Lower gravity keeps vehicles in the air longer.',
+  'world.atmosphere': 'Thicker air gives wings more lift and drag. Mars is 0.32 and Earth is 1.00. The Moon keeps its black sky even when you turn up the air.',
   'world.lavaAltitude': 'How high the sea stands. Raise it and the coast floods; lower it and more land appears.',
   'world.seaKind': 'What fills the sea: glowing, sticky lava or ordinary water.',
   'world.sunkenGateBoost': 'Strength of the gentle underwater current and buoyant lift inside sunken alien ring gates.',

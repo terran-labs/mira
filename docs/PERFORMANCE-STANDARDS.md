@@ -237,7 +237,7 @@ Mobile ocean ripples (#1584). With water detail enabled, the near surface uses t
 
 Fog continuity (#647, #652) uses the existing fog evaluation. The bank depth skips zero contributions and retains thin positive ones. Height haze bounds the haze-only veil, and the grazing weight confines foreground haze reduction to shallow sight lines.
 
-One atmosphere for land and every water (#631, 11 December 2026; `src/world/weather/atmosphere.ts`, `src/world/weather/fog.ts`): land, the sea, lakes, rivers and pools take the air between the camera and a point from one evaluation of the existing fog sums (height haze, aerial scattering, the Balanced horizon veil and the fog banks), as a per-channel transmit and in-scatter pair. Water applies it to its own surface once, and takes the same evaluation at the bed point out of the refracted scene, so air is counted once. The open-water horizon melt and the fog banks are terms inside that one evaluation: no texture, sampler or pass is added for them. The melt reads only the sea's height and the sight line, and fades out between 3 and 15 m above the sea on what stands there (`SEA_MELT_SHORE`). The fog banks apply in full on land and water alike. The full unified build has no frame-cost measurement. Four shared-air runs of `tools/quality-frame-cost.mjs` (Apple M2 Max, Chrome 158, 1280 by 720 at DPR 1, Alpine seed 4 at 23:00, 11 to 12 December 2026, beta v26.12.1104 against the shared-air branch at `9928381f2`, alternating builds) were each taken while the machine's load rose above its 12 cores (sampled peaks 29.3, 17.8, 15.5 and 12.6). The two beta runs at WebGPU Cinematic measured 22.5 and 14.9 ms total p50. In one pair WebGL 2 was slower with the change at every level (Cinematic 24.8 against 17.8 ms), and in the other it was not. This leaves the WebGL 2 cost unresolved. It has not been measured on the reference phone.
+One atmosphere for land and every water (#631, 11 December 2026; `src/world/weather/atmosphere.ts`, `src/world/weather/fog.ts`): land, the sea, lakes, rivers and pools take the air between the camera and a point from one evaluation of the existing fog sums (height haze, aerial scattering, the Balanced horizon veil and the fog banks), as a per-channel transmit and in-scatter pair. Water applies it to its own surface once, and takes the same evaluation at the bed point out of the refracted scene, so air is counted once. The open-water horizon melt and the fog banks are terms inside that one evaluation: no texture, sampler or pass is added for them. The melt uses the sea’s height, the sight line and the visible point’s distance (#1728) and fades out between 3 and 15 m above the sea on what stands there (`SEA_MELT_SHORE`). The fog banks apply in full on land and water alike. The full unified build has no frame-cost measurement. Four shared-air runs of `tools/quality-frame-cost.mjs` (Apple M2 Max, Chrome 158, 1280 by 720 at DPR 1, Alpine seed 4 at 23:00, 11 to 12 December 2026, beta v26.12.1104 against the shared-air branch at `9928381f2`, alternating builds) were each taken while the machine's load rose above its 12 cores (sampled peaks 29.3, 17.8, 15.5 and 12.6). The two beta runs at WebGPU Cinematic measured 22.5 and 14.9 ms total p50. In one pair WebGL 2 was slower with the change at every level (Cinematic 24.8 against 17.8 ms), and in the other it was not. This leaves the WebGL 2 cost unresolved. It has not been measured on the reference phone.
 
 Open water in a frozen sea (#892, #1026, 24 December 2026; `src/world/terrain/seaLeads.ts`, `src/world/terrain/seaIce.ts`): cracks and pools are cut through the ice by a mask the ice material reads. The water under them is a set of rings that follow the camera, and the shelf and the walls are one mesh for each tile of the world (`src/world/terrain/volcanics.ts`); a ring or a tile is drawn only when open water it covers is in sight and above the horizon. Drawing them wherever the camera looked cost 2 to 3 ms on open ice with no crack in view. The ice receives sun shadows. The sea's ice, the wide apron of it beyond the detailed ground and the ice on lakes are one pipeline; every lit material reads one shared graph for the sun's cascades (`QualitySunShadow` in `src/world/Environment.ts`), because a graph made anew for each gave the first material drawn a shader of its own. On a Pixel 11 Pro (Chrome, beta `e8bf00e71` against `ee7454d30`, warm phone, median GPU milliseconds of four runs a cell, 24 December 2026) driving over cracked ice went from 11.0 to 14.3 at High and from 8.6 to 10.1 at Medium, and parked beside a crack from 9.5 to 10.2 at High (the runs overlap) and from 7.6 to 8.7 at Medium. Driving at High held 57.8 frames a second against 59.7. These phone figures are of `ee7454d30`, taken before the ice's shader was cut down (#1019), and describe that build. On an Apple M5 Max (Chrome, phone page at High, 24 December 2026), leaving parts out of the same drive put the hole in the ice at 0.4 ms, the ice's sun shadows at up to 0.5 ms and the animals at 0.1 ms, of 4.2 ms in all; single builds of that rig vary by up to 1 ms.
 
@@ -1252,25 +1252,13 @@ job `1229-001545-capture-3f9b329e5`), the landing took 1,359 ms and the roads an
 This measures recovery only. Healthy entries run both searches in the terrain worker.
 The terrain worker surveys town lots and entrance slabs after grading the road, before
 handing the heights to the page. On a lobby descent, the colony starts as soon as the sampler uses the new
-ground, alongside terrain preparation. The cover stays up until the port, town and fleet
+ground, alongside terrain preparation. The cover stays up until the port and town
 are ready. Builders yield a task after about six milliseconds of work. Leaving during a
-build releases its partial meshes and colliders. The trucks take shape off scene while the
-port and town still have to be built. Scenery and fleet discovery run independently, then
-the colony joins before the pipeline batch closes. For its first draw, mask the convoy meshes
-off every camera layer. The covered renderer restores hidden parents during discovery.
-Yield a task before discovering truck materials.
-Convoy trucks use the driven vehicles' paint, trim and tyre programs with dry,
-cold liquid state. During entry, expose the running lights separately. The
-truck poses cover every detail level without forcing the hidden levels and
-idle thrusters of every truck into the world confirmation draw.
-Discovery submits one standard truck and one knobby truck per detail level.
-Confirmation draws all twelve before reveal. Where the road plan includes traffic,
-both sides of the truck windows compile under cover. The canyon and pad flights
-can show those windows even on the most distant model. The convoy origin does
-not locate a truck. Keep the middle model with its own wheels available until
-the detailed wheel shaders finish. Ask for those after the first quiet second
-unless the camera already needs the close model. Build truck bodies under
-cover and enable them only after checking the live road for players.
+build releases its partial meshes and colliders. The roads connect the landing, town
+and port without a scenery fleet. Before removal the twelve trucks used 3.4 ms of
+page CPU in the first second after reveal on Nexus (Medium, seed 102488, 30 December
+2026, job `1230-201641-capture-871f38409`). This measures the work removed, not
+a change in phone frame time.
 Keep the dome trees and wildlife on the late list when the flight and
 possible landings are clear of them. On a dry canyon descent the waterline
 can wait too. Check clearance above the sea and away from every inland

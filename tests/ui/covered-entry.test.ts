@@ -65,6 +65,7 @@ function flight() {
     startReturn: vi.fn(),
   })
   const shell = Object.assign(Object.create(Shell.prototype), {
+    roomInput: { value: 'party' },
     game: { holdDraws: false }, ground: { staged: false }, overlay: Object.assign(new EventTarget(), { inert: false, style: { removeProperty: vi.fn() } }),
     audio: loadingAudio(), element: { classList: { add: vi.fn(), remove: vi.fn() } }, galaxy, abort: new AbortController(),
     descentPose: vi.fn(() => vi.fn()), waitForEntryWorld: vi.fn(async () => {}),

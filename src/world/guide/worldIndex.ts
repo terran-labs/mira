@@ -78,7 +78,7 @@ const ALSO: readonly (readonly [RegExp, string])[] = [
   [/\bwalrus/, 'seal tusk pinniped tusks whiskers calf ice glacial'],
   [/\borca/, 'killer whale dolphin pod'], [/\bnarwhal/, 'whale unicorn tusk pod'], [/\bdolphin/, 'porpoise pod'],
   [/^great whale$/, 'giant stargazer constellation sky watcher'],
-  [/\bskimmer/, 'mars ares dust wing flying glider ray'], [/\btumbler/, 'mars ares rust shell rolling ball herd'],
+  [/\btumbler/, 'mars ares rust shell rolling ball herd'],
   [/^sea angel$/, 'clione winged snail polar arctic ice lead amber glow'],
   [/^silver cod$/, 'arctic polar boreogadus fish school shoal ice lead'],
   [/\bmurmur/, 'the flock birds bird swarm murmuration starling'],
@@ -262,12 +262,15 @@ export function placeFinds(terrain: FindTerrain & Pick<Terrain, 'geckoRaves'>): 
     let name: string, group: FindGroup, words: string, radius: number
     if (l.redwoodHome) { name = "Bigfoot's home"; group = 'landmark'; words = 'sasquatch hollow redwood forest knocking log'; radius = 8 }
     else if (l.feature === 'arch') { name = 'Natural arch'; group = 'landmark'; words = 'stone bridge archway overpass crossing'; radius = 20 }
-    else if (l.baseKind === 'alien') {
+    else if (l.baseKind === 'spoketown') {
+      name = 'Spoketown'; group = 'base'; words = 'spoke town city spiral'; radius = 108
+    } else if (l.baseKind === 'alien') {
       name = 'Alien Base'; group = 'base'; words = 'far side far-side anomaly saucer scout manta craft ufo'; radius = 13
     } else if (l.kind === 'cavern') {
       const cave = CAVES[cavernSearchFeature(l)] ?? CAVES.inland
       name = cave[0]; words = `${cave[1]} underground entrance`; group = 'cave'; radius = 14
     } else [name, group, words, radius] = l.built ? BUILT : LANDMARKS[l.kind ?? 'monument']
+    if (group === 'base' && !l.built) words += ' space base spacebase settlement colony spaceport'
     out.push({ id: `mark:${l.kind}:${Math.round(l.x)}:${Math.round(l.z)}`, name, kind: name, group, words, x: l.x, y, z: l.z, radius })
   }
   const harp = terrain.yetiHarp?.()

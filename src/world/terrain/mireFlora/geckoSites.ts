@@ -2,7 +2,7 @@ import { Vector3 } from 'three/webgpu'
 import type { CavernPlacement } from '../caves/cavernShape'
 import { LOOK_MIRE } from '../SucculentGroves'
 import { groundBefore, rockField, toLocal, toWorld } from '../caves/cavernShape'
-import { club } from '../caves/tidalClub'
+import { tidalStoneHeight } from '../caves/tidalClub'
 import { forestOccupancy } from '../forest'
 import { builtOn, keepPlants, madeGround, roadCame, type WaterIn } from '../madeGround'
 import { ROAD_FLAT_HALF } from '../roadConstants'
@@ -71,12 +71,12 @@ export function* circleSteps(sampler: HeightSampler, water: Water, _plants: read
     const {s,t,sea} = hall
     const { x, z } = toWorld(c, s, t, { x: 0, z: 0 })
     const ground = (a: number, b: number) => {
-      const r = Math.hypot(a-x,b-z)
-      if (r < club.crown) return hall.floorY
-      if (r < club.step) return sea+club.middle
-      if (r < club.island) return sea+club.skirt
-      if (r > club.bank && ((x-a)*c.dirX+(z-b)*c.dirZ) < r*Math.cos(club.gate)) return sea+club.ledge
-      return sampler.heightAt(a,b)
+      const lx = -(a - x) * c.dirZ + (b - z) * c.dirX
+      const lz = -(a - x) * c.dirX - (b - z) * c.dirZ
+      const stone = tidalStoneHeight(lx, lz)
+      // Inside the sculpted cavern/causeway footprint, follow the exact sculpted stone surface
+      // directly so steep outer hillside cells above the roof never leak into interior floor heights.
+      return stone !== null ? sea + stone : sampler.heightAt(a, b)
     }
     const y = ground(x, z)
     if (!(y > water(x, z) + .3)) continue
