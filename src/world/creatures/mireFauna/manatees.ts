@@ -1,8 +1,9 @@
 import { DoubleSide, Group } from 'three/webgpu'
-import { materialColor, mix, positionGeometry, sin, smoothstep, uniform, uv, vec3 } from 'three/tsl'
-import { faunaDetail, faunaRange } from '../../../../shared/faunaParams'
+import { cos, float, materialColor, mix, normalView, positionGeometry, positionView, sin, smoothstep, uniform, uv, vec3 } from 'three/tsl'
+import { faunaRange } from '../../../../shared/faunaParams'
 import { worldLavaAltitude } from '../../../../shared/params'
 import { nearestImage, wrapDistance } from '../../../../shared/wrap'
+import { skipInNormalsPrePass } from '../../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { LateJob, orTakenBack, type SliceStep } from '../../../core/sliced'
@@ -26,28 +27,78 @@ import { keepsakeSteps } from '../keepsakes'
 import { FaunaBatch } from '../worldFauna/batch'
 import { BED_JOINTS, grazingBed } from './manateeBed'
 import { FAMILY_BONES, lengths, manateeBody, manateeSkeleton } from './manateeBody'
-import { animateManatee, NOTICE, poolTraffic, swim, swimmer, type Visit } from './manateeRound'
-import { manateeHome, POOL_RADIUS } from './manateeSite'
+import { animateManatee, NOTICE, poolTraffic, swim, swimmer, type Visit, type WaterObstacleCheck } from './manateeRound'
+import { manateeHome, nearAnyManateeCave, POOL_RADIUS } from './manateeSite'
 import { manateeVisitor } from './manateeVisitor'
 import { chorus } from './motion'
 import { frogSkin } from './skin'
+
+/** Hero manatee LOD distances (metres): keep full near geometry past 25 m on every device (#1729). */
+export const MANATEE_NEAR_DESKTOP = 28
+export const MANATEE_NEAR_MOBILE = 26
+export const MANATEE_FAR_START = 44
 
 function manateeSkin(mobile: boolean) {
   const palette = frogSkin(mobile), night = uniform(0), skin = palette.fur
   skin.name = 'Manatee skin'
   skin.side = DoubleSide
-  // Uneven skin folds turn round the neck and all but disappear over
-  // the ribs. In bind space the ridges stay with the animal as it bends.
+  // Multi-scale bind-space weathered dermal height field: anatomical neck/flank
+  // creases, leathery hide folds, and fine pore grain (#1729).
   const q = positionGeometry
-  const crease = q.x.add(q.y.mul(.12)).sub(q.y.mul(q.y).mul(.38))
-  const bend = crease.mul(99).add(sin(q.z.mul(24).add(q.y.mul(13))).mul(.66))
-  const neck = smoothstep(.04, .29, crease.add(.73).abs()).oneMinus()
-  const fade = smoothstep(.55, 2.5, bend.fwidth()).oneMinus()
-  const folds = smoothstep(.44, 1, sin(bend)).mul(fade).mul(neck.mul(.25).add(.045))
-  skin.colorNode = materialColor.rgb.mul(folds.oneMinus())
-  skin.roughnessNode = mix(.56, .14, uv().x)
-  skin.emissiveNode = vec3(.002, .008, .004).mul(uv().y).mul(night)
+  const eyeMask = smoothstep(.45, .75, uv().x)
+  const algaeMask = uv().y.clamp(0, 1)
+  const crease = q.x.add(q.y.mul(.12)).sub(q.y.mul(q.y).mul(.36))
+  const neckZone = smoothstep(.04, .34, crease.add(.72).abs()).oneMinus()
+  const foldPhase = crease.mul(52).add(sin(q.z.mul(16).add(q.y.mul(11))).mul(.75))
+  const foldAA = smoothstep(.8, 2.8, foldPhase.fwidth()).oneMinus()
+  const neckFolds = sin(foldPhase).mul(.5).add(.5).mul(foldAA).mul(neckZone.mul(.65).add(.18))
+
+  // Medium irregular leathery wrinkles and fine pebble-grain dermal micro-relief.
+  const warp = sin(q.x.mul(9.2).add(q.z.mul(11.4)).add(cos(q.y.mul(13.1)).mul(.8)))
+  const leather = sin(q.x.mul(22.5).add(q.y.mul(19.3)).add(warp.mul(1.4))).mul(cos(q.z.mul(24.1).sub(q.x.mul(14.7))))
+  const grainPhase = q.x.mul(68).add(q.z.mul(62)).add(q.y.mul(54))
+  const grainAA = smoothstep(1.2, 3.2, grainPhase.fwidth()).oneMinus()
+  const pebble = sin(q.x.mul(68).add(warp.mul(2.1))).mul(cos(q.z.mul(62).sub(q.y.mul(54)))).mul(grainAA)
+
+  const dermalHeight = neckFolds.mul(.0042).add(leather.mul(.0024)).add(pebble.mul(.0011)).mul(eyeMask.oneMinus())
+  const dx = positionView.dFdx(), dy = positionView.dFdy()
+  const across = dy.cross(normalView), along = normalView.cross(dx)
+  const det = dx.dot(across)
+  const bump = across.mul(dermalHeight.dFdx()).add(along.mul(dermalHeight.dFdy())).mul(det.sign())
+  const dermalNormal = normalView.mul(det.abs().max(.000001)).add(bump).normalize()
+  skin.normalNode = skipInNormalsPrePass(dermalNormal, normalView)
+
+  // Soft crevice darkening + organic weathered hide variation; never harsh dark stripes.
+  const creviceAO = neckFolds.mul(.11).add(leather.negate().max(0).mul(.055))
+  const mottle = warp.mul(.045).add(pebble.mul(.025))
+  skin.colorNode = materialColor.rgb.mul(float(1).sub(creviceAO).add(mottle))
+  // Matte-wet weathered leather (0.72..0.90) with glossy dark eyes (0.16) only.
+  const hideRough = float(.76).add(algaeMask.mul(.12)).add(neckFolds.mul(.08)).add(leather.mul(.04)).clamp(.70, .92)
+  skin.roughnessNode = mix(hideRough, float(.16), eyeMask)
+  skin.emissiveNode = vec3(.002, .008, .004).mul(algaeMask).mul(night)
   return { skin, night, dispose() { palette.dispose() } }
+}
+
+/** Real-time underwater wall, cliff, boulder, and cavern clearance guard for Mire manatees (#1729). */
+export function buildManateeObstacleGuard(ctx: WorldFaunaContext, waterLevel: number): WaterObstacleCheck {
+  const { sampler, data, clear, open } = ctx
+  return (worldX: number, worldZ: number, radius: number) => {
+    const bodyClear = radius + 0.5
+    if (clear && !clear(worldX, worldZ, bodyClear)) return false
+    if (open && !open(worldX, worldZ, bodyClear)) return false
+    if (nearAnyManateeCave(data, worldX, worldZ, bodyClear)) return false
+    const centerDepth = waterLevel - sampler.heightAt(worldX, worldZ)
+    if (!Number.isFinite(centerDepth) || centerDepth < 1.8) return false
+    for (let k = 0; k < 8; k++) {
+      const a = k * Math.PI * 0.25
+      const px = worldX + radius * Math.cos(a)
+      const pz = worldZ + radius * Math.sin(a)
+      const d = waterLevel - sampler.heightAt(px, pz)
+      if (!Number.isFinite(d) || d < 1.55) return false
+      if (Math.abs(d - centerDepth) > radius * 0.62) return false
+    }
+    return true
+  }
 }
 
 export function* manateeSteps(ctx: WorldFaunaContext, waft?: Gardeners) {
@@ -192,8 +243,9 @@ function* build(made: { drop(): void }, ctx: WorldFaunaContext, waft?: Gardeners
       night.value = chorus(shown, home.x, home.size)
       poolTraffic(home, worldVehicles(), traffic)
       trip = game.isPaused ? undefined : visit(home, home.x + guest.x, home.z + guest.z, shown, traffic, liquid)
+      const solidClear = buildManateeObstacleGuard(ctx, home.water)
       for (const m of animals) {
-        const p = swim(poses[m.age], home, m.age, shown, traffic, trip)
+        const p = swim(poses[m.age], home, m.age, shown, traffic, trip, solidClear)
         if (!p.clear || !animateManatee(m, p, home, ground, ctx.liquidHeightAt)) {
           last = -Infinity
           return
@@ -210,8 +262,8 @@ function* build(made: { drop(): void }, ctx: WorldFaunaContext, waft?: Gardeners
     }
     if (!bodies.done) return
     top.visible = inRange
-    far.visible = distance > 32 * range
-    const near = (faunaDetail.value ? 12 : 7) * range
+    far.visible = distance > Math.max(42, MANATEE_FAR_START * range)
+    const near = Math.max(25, (mobile ? MANATEE_NEAR_MOBILE : MANATEE_NEAR_DESKTOP) * range)
     for (const root of roots) {
       const p = root.position
       root.visible = true
@@ -232,11 +284,12 @@ function* build(made: { drop(): void }, ctx: WorldFaunaContext, waft?: Gardeners
   function whereabouts(name: string, t: number): Whereabouts | undefined {
     const pool = home, age = memberOf(name, 'manatee')
     if (!pool || !afloat || disposed || age === undefined || age >= lengths.length) return
+    const solidClear = buildManateeObstacleGuard(ctx, pool.water)
     const family = animals.map(m => {
       const i = m.age
       const live = t === shown || game.isPaused
       const model = live ? m : (forecast[i] ??= manateeSkeleton(i))
-      const p = live ? poses[i] : swim(swimmer(), pool, i, t, traffic, trip)
+      const p = live ? poses[i] : swim(swimmer(), pool, i, t, traffic, trip, solidClear)
       if (!live && (!p.clear || !animateManatee(model, p, pool, ground, ctx.liquidHeightAt))) return
       const tall = .96 * model.root.scale.x
       return { x: pool.x + p.x, z: pool.z + p.z, y: model.root.position.y - tall / 2, tall, hx: p.hx, hz: p.hz }

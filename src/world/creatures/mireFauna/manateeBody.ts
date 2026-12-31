@@ -102,16 +102,20 @@ function paint(geometry: T.BufferGeometry, rest: number[][], styles: number[], a
   for (let i = 0; i<rest.length; i++) {
     const [x, y, z] = rest[i], style = styles[i]
     const bloom = .5 + .25*sin(16*x+11*z+age)*cos(18*y-6*z)+.15*sin(34*z-25*x)+.10*cos(49*x+21*y)
-    const algae = ease(.14, .42, y+.075*(bloom-.5))*ease(.33, .91, x)*[1, .7, .36, .09][age]*bloom
-    const belly = ease(-.08, -.43, y)*ease(.12, .63, x)
+    const mottle = .5 + .28*sin(7.3*x-9.1*z+1.7*age)*cos(8.4*y+6.2*z)+.22*cos(13.7*x+11.2*y-4.9*z)
+    const algae = ease(.10, .40, y+.08*(bloom-.5))*ease(.30, .95, x)*[1, .75, .42, .12][age]*(.45+.55*bloom)
+    const belly = ease(-.06, -.44, y)*ease(.10, .66, x)
     const fold = x+.095*y-.39*y*y
-    const ripple = bell(fold, .536, .012)+.85*bell(fold, .585, .010)+.62*bell(fold, .623, .009)
-    const value = (1-.25*ripple*ease(.14, -.12, y))*(.89+.18*bloom)
-    c.setHex([0x838583, 0x757977, 0x211d1a, 0x68665f, 0x302825, 0xb39e80, 0x938879, 0xcab898][style])
+    const ripple = bell(fold, .536, .016)+.75*bell(fold, .592, .014)+.5*bell(fold, .640, .012)
+    // Natural healed pale graze lines along dorsal back/flanks on older animals (#1729).
+    const scarLine = abs(y - .26 + .19*(x - 1.38) + .035*sin(6.5*x + age*2.1))
+    const scar = ease(.018, .003, scarLine)*ease(.58, .85, x)*ease(2.15, 1.85, x)*[0.18, 0.14, 0.06, 0][age]
+    const value = (1-.14*ripple*ease(.14, -.12, y))*(.88+.16*bloom+.08*(mottle-.5))
+    c.setHex([0x6d716c, 0x616662, 0x1a1715, 0x575650, 0x2c2522, 0xa18e73, 0x827769, 0xb9a88a][style])
     if (style < 2) {
-      c.multiplyScalar([1, .9, 1.12, 1.3][age]*value)
-      c.r += .098*belly; c.g += .062*belly; c.b += .031*belly
-      c.r += .016*algae; c.g += .077*algae; c.b *= 1-.79*algae
+      c.multiplyScalar([1, .92, 1.10, 1.24][age]*value)
+      c.r += .088*belly + .11*scar; c.g += .064*belly + .105*scar; c.b += .038*belly + .095*scar
+      c.r += .014*algae; c.g += .068*algae; c.b *= 1-.72*algae
     }
     c.toArray(colours, 3*i)
     uv[2*i] = style === 2 ? 1 : 0
@@ -123,7 +127,7 @@ function paint(geometry: T.BufferGeometry, rest: number[][], styles: number[], a
 
 function* skin(age: number, lod: number, names: string[]): Generator<SliceStep, T.BufferGeometry> {
   const girth = [1, .95, .91, .91][age], head = [1, 1.015, 1.10, 1.24][age]
-  const ring = [36, 24, 20, 12][lod], sub = [2, 1, 1, 1][lod], sides = [16, 10, 8, 6][lod]
+  const ring = [48, 36, 28, 18][lod], sub = [2, 2, 1, 1][lod], sides = [20, 16, 12, 8][lod]
   const verts: T.Vector3[] = [], rest: number[][] = [], faces: number[] = [], styles: number[] = []
   const slots: number[] = [], weights: number[] = []
   const farIndex: Record<string, number> = { skull:0, jaw:0, shoulder:1, chest:1, neck:0, trunk:2, back:2, loin:3, stock:3, wrist:4, fan:4, edge:4 }
@@ -164,8 +168,17 @@ function* skin(age: number, lod: number, names: string[]): Generator<SliceStep, 
     const [x, cy, ry, rz] = sample(sections, t), R = []
     for (let j = 0; j<ring; j++) {
       const a = tau*j/ring
-      const fold = 1-.031*bell(x, .565+.028*cos(a*2), .024)-.014*bell(x, .616, .019)
-      let y = cy+ry*cos(a)*fold, z = rz*sin(a)*fold
+      const ca = cos(a), sa = sin(a)
+      // Organic cervical fold, subtle dorsal vertebral crest, broad back flattening, and fuller rib-flank weight (#1729).
+      const fold = 1-.034*bell(x, .565+.028*cos(a*2), .028)-.018*bell(x, .622, .024)
+      const trunkZone = ease(.55, .95, x)*ease(2.35, 1.95, x)
+      const dorsalFlat = 1 - .042*trunkZone*pow(max(0, ca), 3) + .022*trunkZone*bell(a > PI ? a - tau : a, 0, .24)
+      const flankBelly = 1 + .055*trunkZone*ease(.15, -.55, ca)
+      // Thicker fleshy caudal peduncle keel and vaulted rounded spatulate paddle (#1729).
+      const paddleZone = ease(2.42, 2.68, x)
+      const paddleVault = 1 + .22*paddleZone*pow(abs(ca), 1.4)*ease(3.16, 2.75, x)
+      const peduncleKeel = 1 + .065*bell(x, 2.34, .18)*pow(abs(sa), 2.5)
+      let y = cy+ry*ca*fold*dorsalFlat*paddleVault, z = rz*sa*fold*flankBelly*peduncleKeel
       // Two independently moving muzzle pads meet at a recessed vertical cleft.
       const snout = ease(.21, .036, x)
       const cleft = snout*bell(z, 0, .034)*bell(y, -.156, .09)

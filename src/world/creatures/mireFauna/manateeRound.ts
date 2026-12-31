@@ -16,6 +16,8 @@ export const SWIM_SPEED = 1.35
 // the water, much closer, invites the adult to swim over.
 export const NOTICE = 36
 export const VISIT_RANGE = 12
+/** Real-time underwater clearance predicate: true when a body of `radius` centred at `(worldX, worldZ)` clears walls, cliffs, rocks, caves, and shallows (#1729). */
+export type WaterObstacleCheck = (worldX: number, worldZ: number, radius: number) => boolean
 export interface Visit {
   x: number
   z: number
@@ -47,7 +49,7 @@ export function poolTraffic(home: ManateePool, vehicles: readonly WorldPerson[],
 // A radial correction against a second boat can put the calf right back
 // inside the first. The nearest free point lies on a circle, or where two
 // circles meet. Include the edge of the surveyed bed in that search.
-function freeEdge(p: Stroke, home: ManateePool, boats: readonly WorldPerson[], reach: number, budget: number) {
+function freeEdge(p: Stroke, home: ManateePool, boats: readonly WorldPerson[], reach: number, budget: number, solidClear?: WaterObstacleCheck) {
   const limit = POOL_RADIUS - reach
   const circles = [{ x: 0, z: 0, r: limit }]
   // Clipping to a hull after limiting the stroke can spend the distance
@@ -69,6 +71,7 @@ function freeEdge(p: Stroke, home: ManateePool, boats: readonly WorldPerson[], r
       const c = circles[i]
       if (hypot(a - c.x, b - c.z) < c.r - 1e-6) return
     }
+    if (solidClear && !solidClear(home.x + a, home.z + b, reach)) return
     best = distance
     p.x = a
     p.z = b
@@ -85,6 +88,25 @@ function freeEdge(p: Stroke, home: ManateePool, boats: readonly WorldPerson[], r
       tryPoint(a.x + (dx * u + dz * v) / d, a.z + (dz * u - dx * v) / d)
     }
   }
+  // When an underwater wall, boulder, or ledge blocks the outer edge, probe inward toward open water (#1729).
+  if (solidClear && !Number.isFinite(best)) {
+    const baseR = hypot(x, z)
+    const baseA = atan2(z, x)
+    const stepMax = budget < Infinity ? min(budget, limit) : limit
+    for (let ring = 0.4; ring <= max(stepMax, 3.6); ring += 0.45) {
+      for (let k = 0; k < 16; k++) {
+        const a = baseA + (k * tau) / 16
+        tryPoint(x + ring * cos(a), z + ring * sin(a))
+      }
+      if (Number.isFinite(best)) break
+    }
+    if (!Number.isFinite(best) && baseR > 1e-4) {
+      for (let s = 0.9; s >= 0; s -= 0.1) {
+        tryPoint(x * s, z * s)
+        if (Number.isFinite(best)) break
+      }
+    }
+  }
   return Number.isFinite(best)
 }
 
@@ -93,7 +115,7 @@ function freeEdge(p: Stroke, home: ManateePool, boats: readonly WorldPerson[], r
  * outside the entire disc. That gives the detour a rounded shoulder and
  * avoids choosing a different side when the vehicle has drifted a little.
  * Mother and calf take the same arc around their combined outline. */
-function pass(p: Stroke, home: ManateePool, vehicles: readonly WorldPerson[], pair: boolean, reach: number, now: number) {
+function pass(p: Stroke, home: ManateePool, vehicles: readonly WorldPerson[], pair: boolean, reach: number, now: number, solidClear?: WaterObstacleCheck) {
   const dt = now - p.last
   // Seconds since the last stroke, or 0 for a swimmer who has only just been placed.
   p.step = dt > 0 && dt < 1 ? dt : 0
@@ -150,13 +172,13 @@ function pass(p: Stroke, home: ManateePool, vehicles: readonly WorldPerson[], pa
       p.z = lerp(p.previousZ, p.z, budget / step)
     }
   }
-  p.clear = hypot(p.x, p.z) <= POOL_RADIUS - reach
+  p.clear = hypot(p.x, p.z) <= POOL_RADIUS - reach && (!solidClear || solidClear(home.x + p.x, home.z + p.z, reach))
   for (const v of vehicles) {
     if (v.y > home.water + 3) continue
     const dx = p.x - wrapDelta(home.x, v.x, home.size), dz = p.z - wrapDelta(home.z, v.z, home.size)
     if (hypot(dx, dz) < hull(v) + reach + .04) { p.clear = false; break }
   }
-  if (!p.clear && !freeEdge(p, home, vehicles, reach, budget)) {
+  if (!p.clear && !freeEdge(p, home, vehicles, reach, budget, solidClear)) {
     p.last = -Infinity
     return
   }
@@ -169,7 +191,7 @@ function pass(p: Stroke, home: ManateePool, vehicles: readonly WorldPerson[], pa
 /** All clocks are room seconds. The mother makes room before the calf
  * slips in, then keeps that flipper high until the calf is clear again. */
 export function swim(p: Stroke, home: ManateePool, age: number, now: number,
-  vehicles: readonly WorldPerson[], visit?: Visit) {
+  vehicles: readonly WorldPerson[], visit?: Visit, solidClear?: WaterObstacleCheck) {
   const calf = age === 3, pair = calf || age === 0
   const t = (now + home.phase + (pair ? 0 : age * 32)) % CIRCUIT
   const a = tau * t / CIRCUIT
@@ -212,7 +234,7 @@ export function swim(p: Stroke, home: ManateePool, age: number, now: number,
     p.breath *= 1 - w
     // The animal finishes rolling before an invitation is made.
   }
-  pass(p, home, vehicles, pair, pair ? 2.19 : 1.91 * lengths[age] / lengths[0], now)
+  pass(p, home, vehicles, pair, pair ? 2.19 : 1.91 * lengths[age] / lengths[0], now, solidClear)
   if (pair) {
     p.x += (side - .25) * c - forward * s
     p.z += (side - .25) * s + forward * c
@@ -275,11 +297,18 @@ export function animateManatee(m: Manatee, p: Stroke, home: ManateePool, ground:
   if (!Number.isFinite(surface)) return false
   const air = surface + .023 * k - nose.y
   const chin = landmark(m, b.jaw, .135, -.28, 0)
-  let bed = ground(x + chin.x, z + chin.z) - chin.y + .065 * k
+  let bed = max(
+    ground(x + chin.x, z + chin.z) - chin.y + .065 * k,
+    ground(x + nose.x, z + nose.z) - nose.y + .22 * k,
+  )
   for (const side of [-1, 1]) {
     const fin = landmark(m, b['palm'+side], 1.12, -.58, side * .61)
-    bed = max(bed, ground(x + fin.x, z + fin.z) - fin.y + .015)
+    bed = max(bed, ground(x + fin.x, z + fin.z) - fin.y + .035)
+    const flank = landmark(m, b.trunk, 1.31, -.42, side * .48)
+    bed = max(bed, ground(x + flank.x, z + flank.z) - flank.y + .08 * k)
   }
+  const paddle = landmark(m, b.edge, 3.10, -.09, 0)
+  bed = max(bed, ground(x + paddle.x, z + paddle.z) - paddle.y + .14 * k)
   const below = max(ground(x, z) + .64 * k, bed)
   const idle = home.water - 1.18 + .08 * sin(beat * .5) + look * .49
   const depth = lerp(lerp(idle, below, graze), air, breath)
