@@ -147,16 +147,26 @@ it('lands on bare sand in Rift and keeps terrain below the deck elsewhere (#1774
   // Reuse the pad as a player does when switching planets.
   for (const seed of LONG_SWEEPS ? landingSeeds : [102488]) {
     const recipe = planetById('ares')!
+    const sea = Number(recipe.values['world.lavaAltitude'])
     const rift = generateTerrain(seed, settingsForRecipe(recipe))
     sealSeam(rift)
     applyRealHoleOpenings(rift)
-    finishRift(rift, Number(recipe.values['world.lavaAltitude']))
+    finishRift(rift, sea)
     expect(rift.riftStart, String(seed)).toBeDefined()
     const sampler = new HeightSampler(rift)
     const pad = new MaterializationPad(scene, sampler)
     const checkSand = () => {
       expect(scene.getObjectByName('materialization-pad-deck')).toBeUndefined()
-      pad.setArrivalGlow(1)
+      // The glow checks the live sea. Dry canyon floors can lie below zero.
+      const previous = worldLavaAltitude.value
+      try {
+        worldLavaAltitude.value = sea
+        snapSeaLevel()
+        pad.setArrivalGlow(1)
+      } finally {
+        worldLavaAltitude.value = previous
+        snapSeaLevel()
+      }
       const motes = scene.getObjectByName('materialization-pad-motes')!
       expect(motes.visible).toBe(true)
       expect(motes.parent!.position.y).toBe(sampler.heightAt(rift.riftStart!.x, rift.riftStart!.z))
