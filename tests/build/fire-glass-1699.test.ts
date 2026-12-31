@@ -28,4 +28,3 @@ it('keeps room builds clear of Fire glass without moving the rest of the world',
   expect(plain.bladeClusters).toContain(cluster)
   expect(plain.fireShelves).toContain(slab)
 })
-

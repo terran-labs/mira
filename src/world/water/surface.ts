@@ -2835,10 +2835,12 @@ export function* riverSurfaceSteps(
       const p = path[j]
       if (p.fall || p.blend || p.fade !== 1) return false
     }
+    // Bound the deviation in metres, even on the wider outer bank.
     const stride = cols * 3
     for (let k = (i - 1) * stride; k < i * stride; k += 3) {
-      if (Math.abs(positions[k] - (positions[k - stride] + positions[k + stride]) * .5) > .025
-        || Math.abs(positions[k + 2] - (positions[k + 2 - stride] + positions[k + 2 + stride]) * .5) > .025
+      const dx = positions[k] - (positions[k - stride] + positions[k + stride]) * .5
+      const dz = positions[k + 2] - (positions[k + 2 - stride] + positions[k + 2 + stride]) * .5
+      if (dx * dx + dz * dz > .15 * .15
         || Math.abs(positions[k + 1] - (positions[k + 1 - stride] + positions[k + 1 + stride]) * .5) > .15) return false
     }
     return true
