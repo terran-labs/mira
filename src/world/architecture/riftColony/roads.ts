@@ -35,13 +35,6 @@ export function frame(town: TownSite) {
   return {forward,right,centre:shift(town,forward,0,roadY)}
 }
 
-// The takeoff square is offset from the hub to leave the garden core free.
-export const gateOffset=64
-function initial(town:TownSite) {
-  const {centre,right}=frame(town)
-  return {gate:shift(centre,right,-gateOffset),radial:right}
-}
-
 // Fixed 1/256 turn. Close every lap on the same sample, even on another JS engine.
 function circle(start:Point) {
   const directions=[start]
@@ -56,22 +49,25 @@ function circle(start:Point) {
 // unwind the wheel. A circular bend directly into the straight throws
 // the buggy across the road at full speed.
 const blend=64
-function exit(town:TownSite,ring:Point[],n:number,height:number,road?:Station[]) {
-  const i0=n-blend/2
-  const out=ring[n%turn]
+function ease(town:TownSite,ring:Point[],n:number,height:number,panels:number,sign:number,road?:Station[]) {
+  const i0=n-sign*panels/2
   let dir=ring[i0%turn]
   let crest=shift(frame(town).centre,dir,radius,height)
-  for(let i=1;i<=blend;i++){
-    const at=i0+i-i*i/(2*blend)
+  for(let i=1;i<=panels;i++){
+    const at=i0+sign*(i-i*i/(2*panels))
     const k=Math.floor(at), f=at-k
     const a=ring[k%turn],b=ring[(k+1)%turn]
     const next=unit(a.x+f*(b.x-a.x),a.z+f*(b.z-a.z))
     const tangent=unit(-dir.z-next.z,dir.x+next.x)
-    crest=shift(crest,tangent,2.3071071049800046)
+    crest=shift(crest,tangent,sign*2.3071071049800046)
     road?.push(station(crest,next))
     dir=next
   }
-  const forward=reverse(left(out))
+  return crest
+}
+function exit(town:TownSite,ring:Point[],n:number,height:number,road?:Station[]){
+  const crest=ease(town,ring,n,height,blend,1,road)
+  const forward=reverse(left(ring[n%turn]))
   const end=shift(crest,forward,straight)
   return {forward,crest,end}
 }
@@ -81,7 +77,7 @@ function exit(town:TownSite,ring:Point[],n:number,height:number,road?:Station[])
  * at the launch pad. No earthworks on either end of the viaduct. */
 export function surveyLaunch(town:TownSite,ground:HeightSampler,rocks: readonly (SitePoint & {radius:number;sy:number;topY?:number})[], pad:Point):Launch {
   const {size,riftStart}=ground.data
-  const ring=circle(initial(town).radial)
+  const ring=circle(frame(town).right)
   let best=Infinity, turns=preferred, height=rise
   for(let k=0;k<32;k++){
     const n=preferred+(k%2 ? (k+1)*4 : -k*4)
@@ -119,22 +115,17 @@ export function surveyLaunch(town:TownSite,ground:HeightSampler,rocks: readonly 
 }
 
 function climb(town:TownSite,n:number,height:number) {
-  const {centre,right,forward}=frame(town)
-  const {radial}=initial(town)
-  const ring=circle(radial)
-  const arc: Station[]=[station(initial(town).gate,reverse(right))]
-  const middle=(radius-gateOffset)/2
-  const width=radius-middle
-  // A half ellipse takes a drive off the square onto the rising circle.
-  for(let i=0;i<=128;i++){
-    const dir=ring[(128+i)%turn]
-    const u=dir.x*right.x+dir.z*right.z, v=dir.x*forward.x+dir.z*forward.z
-    const p=shift(shift(centre,right,middle+u*width),forward,v*84-hub*(1-u)/2)
-    const a=84*u-hub*v/2, b=width*v
-    const out=unit(right.x*a+forward.x*b,right.z*a+forward.z*b)
-    arc.push(station(p,out))
-  }
-  for(let i=1;i<=n-blend/2;i++){
+  const {centre,right}=frame(town)
+  const ring=circle(right)
+  // Run the crest easing backwards into the takeoff square. Unwind the
+  // steering before the bank vanishes. Leave a flat throat at the gate.
+  const bearing=142, panels=32, out=ring[bearing]
+  const arc:Station[]=[]
+  const foot=ease(town,ring,bearing,0,panels,-1,arc)
+  const throat=shift(foot,left(out),4)
+  arc.reverse()
+  arc.unshift(station(shift(throat,left(out),hub),out),station(throat,out))
+  for(let i=bearing+panels/2;i<=turn+n-blend/2;i++){
     const out=ring[i%turn]
     arc.push(station(shift(centre,out,radius),out))
   }
@@ -144,11 +135,11 @@ function climb(town:TownSite,n:number,height:number) {
     const p=arc[i]
     // Ease out of the bank ahead of the straight. A parabolic vertical
     // transition at either end avoids a kink in the tyre path at the crest.
-    const t=Math.min(Math.max(0,i-1),last-i), roll=smoothstep(0,32,i-1)*smoothstep(0,75,last-i)
+    const t=Math.min(Math.max(0,i-2),last-i), roll=smoothstep(0,48,i-2)*smoothstep(0,75,last-i)
     p.slope=.7002075382097097*roll
     const eased=t<60?t*t/120:t-30
-    const y=height*eased/(last-61)
-    p.y+=i>(last+1)/2?height-y:y
+    const y=height*eased/(last-62)
+    p.y+=i>(last+2)/2?height-y:y
   }
   const crest=arc[last]
   const tangent=reverse(left(crest.out))
@@ -174,6 +165,19 @@ function approach(start:SitePoint,axis:Point,ground:Terrain,run:number) {
   return road
 }
 
+// Cubic between two lanes with a tangent at either end.
+function bend(a:SitePoint,u:Point,b:SitePoint,v:Point,length:number) {
+  const c=shift(a,u,length),d=shift(b,v,-length)
+  const rows:Station[]=[]
+  for(let i=0;i<=32;i++){
+    const t=i/32,s=1-t
+    const at=(k:'x'|'z')=>s*s*s*a[k]+3*s*s*t*c[k]+3*s*t*t*d[k]+t*t*t*b[k]
+    const dir=(k:'x'|'z')=>s*s*(c[k]-a[k])+2*s*t*(d[k]-c[k])+t*t*(b[k]-d[k])
+    rows.push(station({x:at('x'),z:at('z'),y:a.y},unit(dir('z'),-dir('x'))))
+  }
+  return rows
+}
+
 export function townRoutes(town:TownSite,ground:Terrain,run=96,launch?:Launch) {
   const {centre,forward,right}=frame(town)
   const spoke=(d:Point,length:number)=>[station(centre,left(d)),...approach(centre,d,ground,length)]
@@ -188,11 +192,23 @@ export function townRoutes(town:TownSite,ground:Terrain,run=96,launch?:Launch) {
     const out=directions[i]
     loop.push(station(shift(shift(end,axis,116),out,30),out))
   }
-  const {gate}=initial(town)
+  const gate=road[0],ahead=left(gate.out)
   const link=reverse(right)
+  // Return to the graded plain inside the canyon wall. The valley
+  // closes immediately beyond the takeoff square on the west side.
+  const toe=shift(shift(centre,forward,56),right,-31)
+  const runout=bend(shift(gate,ahead,hub),ahead,toe,right,34)
+  for(const [i,p] of runout.entries()){
+    let low=Infinity
+    for(let w=-halfWidth;w<=halfWidth;w+=3){
+      const q=edge(p,w)
+      low=Math.min(low,ground.heightAt(q.x,q.z))
+    }
+    p.y+=(low-.3-p.y)*smoothstep(0,32,i)
+  }
   return {
-    entry:spoke(forward,run),left:[station(centre,forward),station(shift(centre,link,hub),forward),station(shift(gate,right,hub),forward)],
-    right:spoke(right,96),gate,runout:[station(gate,link),...approach(gate,forward,ground,78)],
+    entry:spoke(forward,run),left:[station(centre,forward),...bend(shift(centre,link,hub),link,shift(gate,gate.out,-hub),gate.out,28)],
+    right:spoke(right,96),gate,runout:[station(gate,gate.out),...runout],
     climb:road,loop,
   }
 }

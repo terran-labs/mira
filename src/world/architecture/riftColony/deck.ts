@@ -75,7 +75,7 @@ export function deck(town:TownSite,roads:Streets) {
     }
   }
   square(centre,forward,hub,-hub,hub,'hub')
-  square(roads.gate,forward,hub,-hub,hub,'gate')
+  square(roads.gate,left(roads.gate.out),hub,-hub,hub,'gate')
   const end=roads.climb[roads.climb.length-1]
   square(end,reverse(left(end.out)),80,0,116,'port')
   const geometry=new BufferGeometry()
