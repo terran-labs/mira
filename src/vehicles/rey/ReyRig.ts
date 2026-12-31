@@ -17,6 +17,8 @@ export interface ReyPoseInput extends ReyMotionInput {
   readonly climb?: Pick<LedgeCatch, 'lip' | 'forward' | 'time'>
   /** Bearing in the rider frame, radians right and up from the eye line. */
   readonly look?: { right: number; up: number }
+  /** Live world-space wind vector (m/s) for natural cape cloth flutter and billow (#1672). */
+  readonly wind?: Readonly<{ x: number; y: number; z: number }>
   readonly busy?: boolean
   /** Cabin choreography supplies its own cloth envelope and tail lift. */
   readonly transferring?: boolean
@@ -120,7 +122,13 @@ export class ReyRig {
   private transferGather = 0
   private transferTail = 0
   private transferLift = 0
-  private readonly transferPose = {
+  private readonly transferPose: {
+    transferring: boolean
+    dt: number; speed: number; forwardSpeed: number; lateralSpeed: number; verticalSpeed: number
+    steer: number; grounded: boolean; boardBlend: number; bankRad: number; glideBlend: number
+    towed: boolean; crouch: number; reset: boolean
+    wind?: Readonly<{ x: number; y: number; z: number }>
+  } = {
     transferring: true,
     dt: 0, speed: 0, forwardSpeed: 0, lateralSpeed: 0, verticalSpeed: 0,
     steer: 0, grounded: true, boardBlend: 0, bankRad: 0, glideBlend: 0,
@@ -237,8 +245,10 @@ export class ReyRig {
     // Glide eases asymptotically to zero after landing.
     const free = p && !p.towed && !p.swimming && p.glideBlend < .02
     const look = free && p.look && Number.isFinite(p.look.right + p.look.up) ? p.look : undefined
+    const social = free && p ? Math.max(clamp(p.hearth ?? 0, 0, 1), clamp(p.greet ?? 0, 0, 1)) : 0
+    const hearth = free && p ? clamp(p.hearth ?? 0, 0, 1) : 0
     const idle = free && !p.boardActive && !p.boardBlend && p.grounded && !p.busy &&
-      !p.waving && !p.crouch && p.speed < .14 && Math.abs(steer) < .05
+      !p.waving && !p.crouch && social < .05 && p.speed < .14 && Math.abs(steer) < .05
     if (p?.reset || !p) {
       this.calm = this.flick = this.check = this.back = 0
       this.turn = this.nod = this.curiosity = 0
@@ -249,12 +259,13 @@ export class ReyRig {
     const tIdle = this.calm
     const release = 1 - Math.exp(-17 * step)
     this.flick = lerp(this.flick, pulse(tIdle, 2.6, 2.9, 3.8) * Math.sin((tIdle - 2.6) * 7.4), release)
-    this.back = lerp(this.back, look ? 0 : pulse(tIdle, 7.1, 7.75, 8.9), release)
-    this.check = lerp(this.check, look ? 0 : pulse(tIdle, 13.3, 13.86, 15.35), release)
+    this.back = lerp(this.back, look || social > .05 ? 0 : pulse(tIdle, 7.1, 7.75, 8.9), release)
+    this.check = lerp(this.check, look || social > .05 ? 0 : pulse(tIdle, 13.3, 13.86, 15.35), release)
 
     const target = Number.isFinite(steer) && Math.abs(steer) > .05 ? steer
       : Math.sign(glance) * .45 * T.MathUtils.smoothstep(Math.abs(glance), .86, .95)
-    const interest = look && p && Number.isFinite(p.speed) ? (p.waving ? 1 : .87 * (1 - smoothstep(p.speed, 1, 7))) : 0
+    const interest = look && p && Number.isFinite(p.speed)
+      ? (p.waving || social > .05 ? 1 : .87 * (1 - smoothstep(p.speed, 1, 7))) : 0
     const right = clamp(look?.right ?? 0, -1.2, 1.2)
     const up = clamp(look?.up ?? 0, -.7, .55)
     const eyes = clamp(lerp(target, right * 1.6, interest) + this.back - .55 * this.check, -1, 1)
@@ -267,17 +278,19 @@ export class ReyRig {
 
     // Eyes arrive before the head. Split the long look over the shoulder
     // between chest and neck, leaving the pelvis and planted feet alone.
-    const follow = 1 - Math.exp(-6 * step)
+    const follow = 1 - Math.exp(-(social > .05 ? 8.5 : 6) * step)
+    const headTrack = social > .05 ? .88 : .76
+    const nodTrack = social > .05 ? .85 : .75
     this.curiosity = lerp(this.curiosity, interest, follow)
-    this.turn = lerp(this.turn, -right * .76 * interest, follow)
-    this.nod = lerp(this.nod, up * .75 * interest, follow)
+    this.turn = lerp(this.turn, -right * headTrack * interest, follow)
+    this.nod = lerp(this.nod, up * nodTrack * interest, follow)
     const check = this.check
-    const hang = free && !p.busy && !p.waving && Number.isFinite(p.boardBlend + p.speed)
+    const hang = free && !p.busy && !p.waving && hearth < .05 && Number.isFinite(p.boardBlend + p.speed)
       ? (1 - p.boardBlend) * (1 - smoothstep(p.speed, 0, 2)) : 0
-    this.leftArm.wrist.rotation.set(.15 * check - .28 * hang, -.46 * check + .21 * hang, -.18 * check + .11 * hang)
-    this.rightArm.wrist.rotation.set(-.31 * hang, -.25 * hang, -.11 * hang)
+    this.leftArm.wrist.rotation.set(.15 * check - .28 * hang - .42 * hearth, -.46 * check + .21 * hang - .18 * hearth, -.18 * check + .11 * hang)
+    this.rightArm.wrist.rotation.set(-.31 * hang - .42 * hearth, -.25 * hang + .18 * hearth, -.11 * hang)
     if (!free) return
-    this.torso.rotation.y -= .38 * this.back
+    this.torso.rotation.y -= .38 * this.back - (social > .05 ? -right * .16 * social : 0)
     // A sideways board stance already turns the rider beneath the head.
     const straight = -this.pelvis.rotation.y - this.torso.rotation.y
     this.head.rotation.y = lerp(this.head.rotation.y, straight, this.curiosity) + this.turn - .93 * this.back + .29 * check
@@ -387,7 +400,10 @@ export class ReyRig {
   }
 
   /** Transfers pose the joints directly while vehicle physics stays in the active slot. */
-  syncPose(dt: number, gather = 0, tailDeflection = 0, gaze = 0, grip = 0, tailLift = 0, seat = 0, flight = 0): void {
+  syncPose(
+    dt: number, gather = 0, tailDeflection = 0, gaze = 0, grip = 0, tailLift = 0, seat = 0, flight = 0,
+    wind?: Readonly<{ x: number; y: number; z: number }>,
+  ): void {
     const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
     const safeGather = Number.isFinite(gather) ? Math.max(0, Math.min(1, gather)) : 0
     const safeTail = Number.isFinite(tailDeflection) ? Math.max(-1.5, Math.min(1.5, tailDeflection)) : 0
@@ -401,6 +417,7 @@ export class ReyRig {
     this.transferLift = Number.isFinite(tailLift) ? T.MathUtils.clamp(tailLift, 0, 2) : 0
     this.transferPose.dt = safeDt
     this.transferPose.reset = safeDt === 0
+    this.transferPose.wind = wind
     if (drape) {
       // The folded cape and coiled tail are below the rim in the distant seat.
       drape.object.visible = this.level === 0 || seat < 1

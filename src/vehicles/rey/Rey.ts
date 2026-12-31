@@ -45,6 +45,7 @@ import { REY_BOARD_Y, REY_BOARD_SUPPORTS, REY_BOARD_PAD_Z, REY_BOARD_PAD_X } fro
 import type { ReyGroundContact } from './motion'
 import { LedgeCatch } from './ledge'
 import { ReyAttention } from './attention'
+import { ReySocial, type ReyHearthSpec, type ReySocialSnapshot } from './social'
 import { reyDetailLevel } from './detail'
 import { EnergyHoverboard } from './hoverboard'
 import { newGrindState, stepGrind, type GrindInput } from './railGrind'
@@ -172,6 +173,7 @@ export class Rey extends Vehicle {
   /** Seconds of the local rider's wave still to run (#889). */
   private waveTimer = 0
   private readonly attention = new ReyAttention()
+  private readonly social = new ReySocial()
   /** Monotonic counters so a cue survives multiple physics steps in one frame. */
   greetings = 0
   jumps = 0
@@ -286,6 +288,31 @@ export class Rey extends Vehicle {
   /** True while actively wakeboarding behind a towed vehicle. */
   get isWakeboarding(): boolean {
     return this.boardActive && this.towTimer > 0 && this.towIsVehicle
+  }
+
+  /** Read-only snapshot of Rey's Yeti greeting & campfire circle state (#1672, #1673). */
+  get socialState(): ReySocialSnapshot {
+    return this.social.snapshot
+  }
+
+  /** Walk smoothly up to nearby Yeti(s) to greet them face to face (#1672). */
+  greetYeti(hearthOverride?: ReyHearthSpec): void {
+    this.social.startGreeting(hearthOverride)
+  }
+
+  /** Walk smoothly into an open spot inside the Yeti campfire circle and warm hands (#1673). */
+  joinHearth(hearthOverride?: ReyHearthSpec): void {
+    this.social.startHearth(hearthOverride)
+  }
+
+  /** Leave greeting or campfire circle mode smoothly back to normal idle/walking. */
+  leaveSocial(): void {
+    this.social.leave()
+  }
+
+  /** Called by OmegaTransfer when Rey finishes stepping out of Omega. */
+  noteExitTransfer(): void {
+    this.social.noteExitTransfer()
   }
 
   constructor(game: Game, terrain: Terrain, position: THREE.Vector3, heading = 0) {
@@ -652,6 +679,18 @@ export class Rey extends Vehicle {
     this.boardPedal.throttle = this.input.y
     stepAirArming(this.boardArming, this.boardActive && !this.groundedNow && !this.isWakeboarding, dt, this.boardPedal)
 
+    const playerBusy = this.input.brakes || this.input.fire || this.input.special || this.input.zorb ||
+      Math.max(Math.abs(this.input.x), Math.abs(this.input.y), Math.abs(this.input.z), Math.abs(this.input.w)) > .05
+    const socialEligible = this.isLocal && !this.boardActive && !this.zorbed && !this.climbing &&
+      this.groundedNow && !inDeepLiquid && this.towTimer <= 0 && this.rig.object.parent === this.object
+    this.social.step(
+      dt, socialEligible, playerBusy,
+      p.x, p.y, p.z, fx, fz, this.tmpQuat,
+      this.object.parent, this.terrain.wrapSize ?? 0,
+      this.terrain.heightAt ? (x, z) => this.terrain.heightAt(x, z) : undefined,
+      this.terrain.liquidHeightAt ? (x, z) => this.terrain.liquidHeightAt!(x, z, p.y) : undefined,
+    )
+
     // --- 4. Locomotion: On-Foot vs Energy Hoverboard ---
     if (!this.boardActive) {
       this.stepOnFoot(dt, m, g, fx, fz, rx, rz, nx, ny, nz, v, forwardVel, lateralVel, liquidY, inDeepLiquid, jumpPressed)
@@ -675,6 +714,31 @@ export class Rey extends Vehicle {
     forwardVel: number, lateralVel: number,
     liquidY: number, inDeepLiquid: boolean, jumpPressed: boolean,
   ): void {
+    const sc = this.social.control
+    if (sc.active) {
+      this.stabilizeUpright(dt, sc.yawRate, 14, 0, 1, 0, 0, 24)
+      this.bankRad *= Math.exp(-10 * dt)
+      this.pitchRad *= Math.exp(-10 * dt)
+      if (!sc.moving && this.standHold && this.groundedNow) {
+        const weight = m * g
+        const normal = this.surfNormal.set(nx, ny, nz)
+        const reaction = weight * ny
+        const force = this.supportOffset.set(v.x, v.y, v.z).projectOnPlane(normal)
+          .multiplyScalar(-m * 9.5).addScaledVector(normal, -reaction)
+        force.y += weight
+        this.writer.addForce(force)
+        this.writer.addTorque(this.supportTorque.crossVectors(this.tmpUp, normal)
+          .multiplyScalar((CAPSULE_HALF_HEIGHT + MASS_CENTRE_Y) * reaction))
+        return
+      }
+      const gain = Math.min(1, 9.5 * dt)
+      this.tmpImpulse.x = m * (sc.velX - v.x) * gain
+      this.tmpImpulse.y = 0
+      this.tmpImpulse.z = m * (sc.velZ - v.z) * gain
+      this.writer.applyImpulse(this.tmpImpulse, true)
+      return
+    }
+
     // All three input devices feed the same axes. Only the local player owns
     // the view. A bot or replay without a camera keeps its chassis controls.
     const camera = this.isLocal && !this.object.userData.autopilot ? this.game.camera : undefined
@@ -1259,10 +1323,16 @@ export class Rey extends Vehicle {
     const { x, y, z } = this.object.position
     const near = this.hoverboard.detail === 0
     const curious = near && (this.isLocal || this.waving) && !this.zorbed && this.towTimer <= 0 && !this.wingsOpen
-    const look = curious ? this.attention.update(dt, this, activeVehicles, this.terrain.wrapSize ?? 0, this.resetMotion) : undefined
-    if (look?.greet && this.isLocal && horizSpd < 2) this.greetings++
+    const attentionLook = curious ? this.attention.update(dt, this, activeVehicles, this.terrain.wrapSize ?? 0, this.resetMotion) : undefined
+    if (attentionLook?.greet && this.isLocal && horizSpd < 2) this.greetings++
+    const sc = this.social.control
+    const look = sc.useLook ? sc.look : attentionLook
     const pose = {
       look: this.climbing ? undefined : look,
+      wind: this.wind,
+      hearth: sc.hearthBlend,
+      greet: sc.greetWeight,
+      socialClock: sc.socialClock,
       climb: this.climbing ? this.ledge : undefined,
       nearWall: this.ledge.nearWall,
       grab: this.grab.weight,
@@ -1307,12 +1377,14 @@ export class Rey extends Vehicle {
       this.towCraftPos.x += dx
       this.towCraftPos.z += dz
     }
+    this.social.shiftBy(dx, dz)
     this.onParkedShift?.(dx, dz)
   }
 
   protected override onTeleportPose(_linvel: THREE.Vector3): void {
     this.ledge.reset()
     this.grab.reset()
+    this.social.reset()
     this.resetGrind()
     this.grindBlend = 0
     resetAirGyroState(this.boardArming)
@@ -1325,6 +1397,7 @@ export class Rey extends Vehicle {
     super.resetForWorld()
     this.ledge.reset()
     this.grab.reset()
+    this.social.reset()
     this.resetGrind()
     this.grindBlend = 0
     resetAirGyroState(this.boardArming)
@@ -1361,6 +1434,7 @@ export class Rey extends Vehicle {
     this.detachShowroom = undefined
     this.ledge.reset()
     this.grab.reset()
+    this.social.reset()
     this.ray.dispose()
     this.detachDetail()
     this.hoverboard.dispose()
