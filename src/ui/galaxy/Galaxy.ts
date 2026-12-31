@@ -3654,6 +3654,12 @@ export class Galaxy {
       this.applyPose(pose)
       this.target = [0, 0, 0]
       this.reach = pose.distance
+      this.targetSpring = [c2Rest(0), c2Rest(0), c2Rest(0)]
+      this.reachLogSpring = c2Rest(Math.log(Math.max(1e-3, pose.distance)))
+      this.faceYawSpring = c2Rest(pose.yaw)
+      this.facePitchSpring = c2Rest(pose.pitch)
+      this.markRig.pose = null
+      this.squeezeShare = 1
     }
   }
   private applyWarpPose(): void {
@@ -4001,6 +4007,7 @@ export class Galaxy {
     if (this.opening) { clearOpeningCue(); this.opening = null }
     this.chrome(null)
     // A finished or abandoned drop does not outlive the context: the next showing starts clean.
+    if (this.warpHold) this.clearWarp()
     this.home(); this.diveNightNow = 0
     this.logo?.dispose(); this.logo = null; this.options.onLogo?.(false)
     this.markOverlay?.remove(); this.markOverlay = null

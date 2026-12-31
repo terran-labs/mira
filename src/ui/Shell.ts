@@ -2938,8 +2938,8 @@ export class Shell implements System {
     this.biomeBanner?.close(false)
     if (this.menuVisible && recordStartupReveal()) markShaderReveal()
     if (this.twins) this.closeTwinChooser()
-    this.menuVisible = false; this.overlay.hidden = true; this.overlay.inert = true; if (this.galaxy) this.galaxy.enabled = false
     this.releaseEntryWarp(false)
+    this.menuVisible = false; this.overlay.hidden = true; this.overlay.inert = true; if (this.galaxy) this.galaxy.enabled = false
     setBannerHologramPaused(true)
     setNativeGameState(false, 'gameplay')
     this.lobbySettings.close(); for (const sheet of this.lobbySheets) sheet.close()
@@ -6210,7 +6210,7 @@ export class Shell implements System {
     }
     if (!this.galaxy) return
     this.galaxy.editing = editing
-    if (open) this.galaxy.home()
+    if (open && !this.galaxy.warping) this.galaxy.home()
     // Behind a panel the galaxy dims and holds still; behind the name form a little less,
     // since the world just chosen is the picture there.
     this.galaxy.backdrop = open ? 1 : editing ? 0.85 : panel === 'explore' ? 0.7 : 0.35

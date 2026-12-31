@@ -63,6 +63,7 @@ function makeGalaxy(reduced = false) {
     clock: 0,
     orbitClock: 0,
     lobbySpin: { hours: new Map() },
+    markRig: { pose: null },
     reduced: { matches: reduced },
     gl: { isContextLost: () => false },
     present: { now: 1000, resume() {} },
@@ -165,9 +166,12 @@ describe('#1736 direct planet/seed link star-zoom warp background', () => {
     g.show()
     expect(g.opening).toBeNull()
 
-    // After entering play (clearWarp) and later returning to the lobby (show), opening stays null
-    // and returningMark fades the wordmark in over the lit solar system.
+    // After entering play (clearWarp) and later returning to the lobby (show), opening stays null,
+    // returnTo is null (no stale close-up fly-back), and returningMark fades the wordmark in over the lit solar system.
     g.clearWarp()
+    expect(g.returnTo).toBeNull()
+    expect(g.target).toEqual([0, 0, 0])
+    expect(g.reach).toBeCloseTo(13, 6)
     g.show()
     expect(g.opening).toBeNull()
     expect(g.returning).not.toBeNull()
