@@ -35,7 +35,8 @@ import type { TerrainData } from '../../world/terrain/generate'
 import { terrainTriangle, ROCK_NOISE } from '../../world/terrain/rockCover'
 import { kalraithObsidianZone, LOOK_KALRAITH, volcanicSoilShare } from '../../world/terrain/regionalGeology'
 import { smoothstep } from '../../world/terrain/noise'
-import { mxPerlinNoise3Cpu } from '../../world/terrain/snowCover'
+import { shaderF16Enabled } from '../../core/shaderF16'
+import { shaderNoise3 } from '../../world/terrain/snowCover'
 import { seamShift } from '../../world/terrain/seamShift'
 
 /** The surfaces the lookup knows: the terrain's kinds, plus caves, decks and wet ground. */
@@ -119,8 +120,9 @@ export interface DustTerrain {
 const fields = new WeakMap<TerrainData, ReturnType<typeof terrainTriangle>>()
 
 /** Fire's glass can run through an ash field. Match applyBank's loose soil and damp
- * hollows at the contact, using the existing bake and full precision noise. */
-function fireGround(data: TerrainData, x: number, y: number, z: number, cavity: number, out: RGB) {
+ * hollows at the contact, using the existing bake and the renderer's noise. */
+function fireGround(data: TerrainData, x: number, y: number, z: number, cavity: number, useF16: boolean, out: RGB) {
+  if (cavity < -.1) return fireDustGround(0, 0, out)
   let field = fields.get(data)
   if (!field) {
     field = terrainTriangle(data)
@@ -128,14 +130,14 @@ function fireGround(data: TerrainData, x: number, y: number, z: number, cavity: 
   }
   const { slope, basalt } = field(x, z)
   const weathered = volcanicSoilShare(y, 1 - slope, basalt, kalraithObsidianZone(x, z, data.size))
-  if (!weathered || cavity < -.1) return fireDustGround(0, 0, out)
+  if (!weathered) return fireDustGround(0, 0, out)
   const px = x + seamShift.value.x, pz = z + seamShift.value.y
   const { broad, mid, fine } = ROCK_NOISE
-  const m = mxPerlinNoise3Cpu(px * mid, y * mid, pz * mid)
-  const f = mxPerlinNoise3Cpu(px * fine, y * fine, pz * fine)
+  const m = shaderNoise3(px * mid, y * mid, pz * mid, useF16)
+  const f = shaderNoise3(px * fine, y * fine, pz * fine, useF16)
   const soil = weathered * smoothstep(-.035, .085, cavity + m * .045 + f * .018)
   if (!soil) return fireDustGround(0, 0, out)
-  const b = mxPerlinNoise3Cpu(px * broad, y * broad, pz * broad)
+  const b = shaderNoise3(px * broad, y * broad, pz * broad, useF16)
   const damp = b * .64 + m * .72 + f * .3 + Math.min(.35, Math.max(0, cavity)) * .55
   return fireDustGround(soil, smoothstep(.15, .37, damp), out)
 }
@@ -160,7 +162,8 @@ const scratch: DustSource = { surface: 'dust', kind: 'dust', amount: 0, rgb: [0,
  * The dust a point gives off. `y` is the height the dust rises from: a wheel's contact point, or
  * the surface found under a hovering or landing craft. Writes into and returns `out`; allocates nothing.
  */
-export function dustSourceAt(terrain: DustTerrain, x: number, y: number, z: number, out: DustSource = scratch): DustSource {
+export function dustSourceAt(terrain: DustTerrain, x: number, y: number, z: number, out: DustSource = scratch,
+  renderer?: { hasFeature?(name: string): boolean }): DustSource {
   const look = terrain.lookIndex?.() ?? 0
   const alpineRev = terrain.alpineRevision?.() ?? 0
   const marsReal = marsRealismActive(look, terrainMarsRealism.value)
@@ -194,7 +197,8 @@ export function dustSourceAt(terrain: DustTerrain, x: number, y: number, z: numb
   const plain = DUSTS[kind]
   out.amount = dustAmount(kind) * (style !== plain && plain && plain.amount > 0 ? style.amount / plain.amount : 1)
   if (look === LOOK_KALRAITH && (kind === 'glass' || kind === 'dust') && terrain.data && terrain.fireCavityAt) {
-    tone(fireGround(terrain.data, x, ground, z, terrain.fireCavityAt(x, z), out.rgb), style, out.rgb)
+    const useF16 = shaderF16Enabled.value && renderer?.hasFeature?.('shader-f16') === true
+    tone(fireGround(terrain.data, x, ground, z, terrain.fireCavityAt(x, z), useF16, out.rgb), style, out.rgb)
   } else {
     terrainDustColour(look, kind, x, z, terrain.size, style, marsReal, out.rgb, alpineRev)
   }
