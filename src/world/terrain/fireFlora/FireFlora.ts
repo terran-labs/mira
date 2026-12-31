@@ -351,7 +351,7 @@ export function createFireFlora(
   }
   const nearby: typeof records = []
   const distant: typeof records = []
-  const crownSector = new Uint8Array(24)
+  const crownSector = new Uint8Array(32)
   const batches = tiers.flat()
   const previous = new Int32Array(sites.length).fill(-1)
   const frustum = new T.Frustum(),
@@ -565,10 +565,11 @@ export function createFireFlora(
           distance = Math.sqrt(entry.d)
         let sec = 0
         if (small) {
-          sec = Math.floor(((Math.atan2(entry.x - eye.x, entry.z - eye.z) + Math.PI) / (Math.PI * 2)) * 24) % 24
-          // On Phone/Medium, keep 0..26 m trees 100% intact and thin > 26 m plants occluded behind
-          // >= 2 closer tall crowns in the same 15-degree sector before flattening anything in front (#1700).
-          if (distance > 26 && crownSector[sec] >= 2) continue
+          sec = Math.floor((Math.atan2(entry.x - eye.x, entry.z - eye.z) + Math.PI) * (16 / Math.PI)) & 31
+          // On Phone/Medium, thin hidden understory (> 14 m behind a closer crown) and two-thirds
+          // of deep back-row trees (> 22 m behind >= 2 closer tall crowns) before flattening front trees (#1700).
+          if ((p.kind === 'cycad' || p.kind === 'rosette') && distance > 14 && crownSector[sec] >= 1) continue
+          if (distance > 22 && crownSector[sec] >= 2 && (index % 3) !== 0) continue
         }
         const level = field.step(index, (distance * zoom) / entry.size, elapsed, reaches),
           mix = field.mix[index]
@@ -596,6 +597,11 @@ export function createFireFlora(
         }
         if (small && distance < 36 && (p.kind === 'araucaria' || p.kind === 'fern')) {
           if (crownSector[sec] < 4) crownSector[sec]++
+          if (distance < 16) {
+            const left = (sec + 31) & 31, right = (sec + 1) & 31
+            if (crownSector[left] < 4) crownSector[left]++
+            if (crownSector[right] < 4) crownSector[right]++
+          }
         }
       }
       elapsed = 0
