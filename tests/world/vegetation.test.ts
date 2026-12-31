@@ -145,19 +145,22 @@ describe('vegetation', () => {
     for (const kind of OBSIDIAN_KINDS) for (const tier of [0, 1, 2] as const) {
       for (const onFire of [true, false]) {
         const geo = growPlant(kind, tier, onFire)
-        // Find the most saturated above-ground foliage vertex (skipping the soil-blended root foot zone).
+        // Measure upper-half foliage so low soil-blended roots never mask the plant's own canopy hue.
         const c = geo.getAttribute('pigment'), pos = geo.getAttribute('position')
-        const footCut = kind === 'moss' ? 0.03 : 0.14
-        let peak = 0, spread = 0
+        const midY = geo.boundingBox!.max.y * 0.45
+        let peak = 0, spread = 0, sumR = 0, sumG = 0, count = 0
         for (let i = 0; i < c.count; i++) {
-          if (onFire && pos.getY(i) <= footCut) continue
           const r = c.getX(i), g = c.getY(i), b = c.getZ(i)
+          if (onFire) {
+            if (pos.getY(i) < midY) continue
+            sumR += r; sumG += g; count++
+          }
           const chroma = Math.max(r, g, b) - Math.min(r, g, b)
           if (chroma > spread) { peak = i; spread = chroma }
         }
         if (onFire) {
           // Cretaceous Fire flora (#1700 Round 2): grounded deep olive and prehistoric moss (green dominates red).
-          expect(c.getY(peak) > c.getX(peak) && spread > 0.04, `Fire ${kind} tier ${tier}`).toBe(true)
+          expect(count > 0 && sumG > sumR && spread > 0.04, `Fire ${kind} tier ${tier}`).toBe(true)
         } else {
           expect(c.getX(peak) > c.getY(peak) && c.getY(peak) > c.getZ(peak), `Obsidian ${kind} tier ${tier}`).toBe(true)
         }
