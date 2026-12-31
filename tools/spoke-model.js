@@ -117,12 +117,59 @@ export function createStudy({terrain,game},design,medium) {
   }
   // The lower courses step out into the sand. Each course has a rolled
   // ceramic lip and a sheltered amber reveal below it.
+  // Individual vestibules in the retaining wall, each with a high curved head.
+  function portals(p,r,level) {
+    const n=Math.floor(turn*r/8.5)
+    for(let i=0;i<n;i++){
+      const a=(i+.5)*turn/n, wide=i%4!==0
+      const axis=polar(a,1,0), side=polar(a+PI/2,1,0)
+      const base=polar(a,r+.02,level+(wide?.58:.13)).add(p)
+      const pt=(x,h)=>base.clone().addScaledVector(side,x).addScaledVector(yAxis,h)
+      const width=wide?1.64:.84, h=wide?.81:1.5
+      const tint=i%5===3?0xa8401f:wide?0xffb55a:0xffe3ac
+      const outline=(x,y,u,w)=>lit.face(tint,pt(x,y),pt(u,w),pt(u,0),pt(x,0))
+      outline(-width,h,-width*.6,h+.44)
+      outline(-width*.6,h+.44,width*.6,h+.44)
+      outline(width*.6,h+.44,width,h)
+    }
+  }
+  function pathLamp(p) {
+    const at=y=>plus(p,0,y,0)
+    beam(at(-.2),at(1.5),.16,.12,stone,solid,4)
+    beam(at(1.5),at(2.18),.28,.15,0xffe1a6,lit,5)
+    const yellow=new T.Color(0xff8522).multiplyScalar(1.3), dim=new T.Color(0)
+    const q=a=>{
+      const v=polar(a,3.3,0).add(p)
+      v.y=ground(v.x,v.z)+.19
+      return v
+    }
+    for(let i=0;i<9;i++)glow.face([yellow,dim,dim],at(.21),q(turn*i/9),q(turn*(i+1)/9))
+  }
+  // Low, six wheel survey rovers. All their fittings share the town batches.
+  function rover(x,z,yaw) {
+    const pos=v(x,ground(x,z),z), f=polar(yaw,1,0), w=polar(yaw+PI/2,1,0)
+    const pt=(a,b,h)=>pos.clone().addScaledVector(f,a).addScaledVector(w,b).addScaledVector(yAxis,h)
+    beam(pt(-2.4,0,1.17),pt(1.87,0,1.17),.98,.92,pearl,solid,8)
+    beam(pt(-1.48,0,1.74),pt(1.67,0,1.74),.77,.64,0x263644,solid,8)
+    beam(pt(-1.41,0,2.37),pt(1.31,0,2.24),.17,.17,second,lit,6)
+    for(const d of [-1,1]){
+      for(const k of [-1.74,0,1.68]){
+        beam(pt(k,d*.77,.62),pt(k,d*1.3,.62),.65,.65,dark,solid,8)
+        beam(pt(k,d*1.3,.62),pt(k,d*1.34,.62),.33,.33,gold,solid,7)
+      }
+      beam(pt(1.78,.6*d,1.39),pt(2.12,.6*d,1.39),.24,.23,0xffefbf,lit,7)
+      const a=new T.Color(0xffbc70),b=new T.Color(0)
+      glow.face([a,a,b,b],pt(2,d*.6,.23),pt(2,d*1.07,.23),pt(10,d*3,.23),pt(10,d*.15,.23))
+    }
+  }
+
   function terraces(p,r,h,count,raised=false) {
     const n=slices(r), low=raised ? -2.8 : min(-1,bottom(p,r+5)-p.y)
     const section=[[r*(raised?.52:1.10),low],[r*(raised?.95:1.08),-.45,0xa75735],[r,.2,stone]]
     for(let j=0;j<count;j++) {
       const b=j*h/count, k=(j+1)*h/count
-      section.push([r-.82,b+.42,dark],[r+.48,k-1.69,0x824436],[r+.54,k-.48,0xff992d,lit],
+      if(r>8)portals(p,r+.26,b)
+      section.push([r-.82,b+.42,dark],[r+.48,k-1.69,0x824436],[r+.54,k-.72,0xee8030,lit],
         [r+.72,k-.47,0xe97130,lit],[r+.79,k-.2,pearl],[r+.54,k,0xd4784b])
     }
     section.push([0,h,0x563a34])
@@ -225,7 +272,7 @@ export function createStudy({terrain,game},design,medium) {
   }
   // Light spill is a vertex gradient on the ground, lit for this still.
   function wash(p,r,length){
-    const cols=[0xff9036,0x95451b,0x351706,0x000000].map(c=>new T.Color(c))
+    const cols=[0xff9036,0xc06023,0x351706,0x000000].map(c=>new T.Color(c))
     const pt=(a,j)=>{
       const q=polar(a,r+length*j/3,0).add(p)
       q.y=ground(q.x,q.z)+.37
@@ -265,6 +312,10 @@ export function createStudy({terrain,game},design,medium) {
     }
     const n=Math.ceil(a.distanceTo(b)/8)
     for(let i=1;i<n;i++)beam(a.clone().lerp(b,i/n),a.clone().lerp(b,(i+.055)/n),r+.12,r+.12,pearl,solid,10)
+    for(let i=1;i<n;i+=2) {
+      const q=a.clone().lerp(b,i/n)
+      beam(plus(q,0,r,0),plus(q,0,r+.8,0),.36,.19,0xffe09a,lit,5)
+    }
     movers.push([a,b])
   }
 
@@ -388,6 +439,7 @@ export function createStudy({terrain,game},design,medium) {
     }
   }
 
+  for(const [x,z,yaw] of [[89,55,.1],[91,52,.2],[93,49,.3],[-8,91,3.1],[-6,95,3.3],[36,91,3.72]])rover(x,z,yaw)
   if(design===0) {
     // The gardens rise on three retaining rings. A sand skirt and a
     // promenade meet the graded plain instead of ending in a vertical cut.
@@ -408,6 +460,7 @@ export function createStudy({terrain,game},design,medium) {
         [r*.93,.06,0x933b16,lit],[r*.95,.06,0xffc465,lit],[r,.06,0x4e5c31,lit]],slices(r))
       for(let i=0;i<n;i++) {
         const a=(i+.51)*turn/n
+        if(y===32)continue
         const point=polar(a,r-13+2.7*sin(i*17),y+.2)
         if(!medium||i%2===0)plant(point,h*(.72+.24*cos(i*2)),i%3===0?0:1,i)
         if(!medium)plant(polar(a+.05,r*.8,y+.2),4.6,2,i)
@@ -422,8 +475,8 @@ export function createStudy({terrain,game},design,medium) {
     }
     // A luminous arbor above the third terrace.
     for(let i=0;i<5;i++) {
-      const a=i*turn/5
-      plant(polar(a,6,32),38+i*2,0,i)
+      const a=i*turn/5+.52
+      plant(polar(a,14+i%2*5,32),[27,33,21,44,19][i],0,i)
     }
     for(const [x,z,r,h,n] of [[-90,100,24,.91,2],[-36,122,25,1.07,2],[18,132,21,.74,4],
       [59,111,16,1.4,2],[138,21,25,1.25,2],[130,-42,19,.93,3],[155,58,12,1.03,1]]) {
@@ -440,6 +493,7 @@ export function createStudy({terrain,game},design,medium) {
           q.y=ground(q.x,q.z)+.11
           return q
         }
+        if(j%4===1)pathLamp(edge(j/20,3.15))
         for(const [l,b,c,m] of [[-3,-2.6,second,lit],[-2.6,2.6,0xb36b42,solid],[2.6,3,second,lit]])
           m.face(c,edge(j/20,l),edge((j+1)/20,l),edge((j+1)/20,b),edge(j/20,b))
       }
@@ -565,7 +619,7 @@ export function createStudy({terrain,game},design,medium) {
   const rim=normalView.dot(positionViewDirection).abs().oneMinus()
   skin.colorNode=attribute('color','vec3').mul(1.3)
   skin.opacityNode=rim.pow(2).mul(.35).add(.062)
-  const spill=new T.MeshBasicNodeMaterial({vertexColors:true,side:T.DoubleSide,transparent:true,blending:T.AdditiveBlending,depthWrite:false,opacity:.45})
+  const spill=new T.MeshBasicNodeMaterial({vertexColors:true,side:T.DoubleSide,transparent:true,blending:T.AdditiveBlending,depthWrite:false,opacity:.53})
   spill.forceSinglePass=true
   const pieces=[
     solid.mesh(new T.MeshStandardNodeMaterial({vertexColors:true,roughness:.46,metalness:.19,side:T.DoubleSide})),

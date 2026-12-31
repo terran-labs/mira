@@ -59,7 +59,7 @@ try{
     console.log('BUDGET',design,JSON.stringify(cost))
     for(const shot of lantern?['hill','sunset','ridge','road','climb']:quick?['hill']:['hill','road','climb']){
       const tag='ABC'[design]+'-'+shot
-      const {data,...frame}=await page.evaluate(async({shot,quick})=>{
+      const {data,...frame}=await page.evaluate(async({shot,quick,lantern})=>{
         const {game:g,params,camera,shell}=mira
         const set=time=>study.camera=study.lib.pose(mira,study.model,shot,time)
         const {eye,target,fov,hour,car}=set(0)
@@ -93,7 +93,7 @@ try{
           return {data:btoa(data),actual:g.camera.position.toArray(),direction:g.camera.getWorldDirection(eye.clone()).toArray(),
             level:g.quality.governor.level,eye:eye.toArray(),car:car.toArray(),fov:g.camera.fov,sun:shell.skyEnvironment().sunDirection.y,hour:shell.skyEnvironment().hour,captureWidth:f.width,width:print.width,height:print.height,far:g.camera.far}
         }finally{g.endCapture()}
-      },{shot,quick})
+      },{shot,quick,lantern})
       writeFileSync(resolve(dir,tag+'.jpg'),Buffer.from(data,'base64'))
       records.push({tag,cost,...frame})
       console.log(tag,JSON.stringify(frame))
