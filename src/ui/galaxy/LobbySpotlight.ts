@@ -98,11 +98,11 @@ export class LobbySpotlight {
     dialog.className = 'modal-card lobby-spotlight'
     dialog.setAttribute('aria-labelledby', 'lobby-spotlight-title')
     dialog.innerHTML = `<header data-scroll-header-rule>
-      <h2 id="lobby-spotlight-title">Search Mira</h2>
-      <button type="button" class="spotlight-back"><span aria-hidden="true">‹</span>Search</button>
-      <button type="button" class="card-close" aria-label="Close search">${CARD_CLOSE}</button>
+      <h2 id="lobby-spotlight-title">Find</h2>
+      <button type="button" class="spotlight-back"><span aria-hidden="true">‹</span>Find</button>
+      <button type="button" class="card-close" aria-label="Close find">${CARD_CLOSE}</button>
       <div class="world-inspector spotlight-inspector"><div class="rail-command">
-        <input class="wi-search wi-glass" type="search" role="combobox" aria-label="Search Mira" aria-autocomplete="list"
+        <input class="wi-search wi-glass" type="search" role="combobox" aria-label="Find" aria-autocomplete="list"
           aria-controls="lobby-spotlight-results" aria-haspopup="grid" aria-expanded="false" placeholder="Settings, worlds, players"
           autocomplete="off" spellcheck="false" maxlength="${PUBLIC_SEARCH_QUERY_MAX}" autofocus>
         ${SEARCH_TOOLS}
@@ -213,8 +213,8 @@ export class LobbySpotlight {
   private leaveGuide(): void {
     const dialog = this.element
     delete dialog.dataset.guide
-    dialog.querySelector('h2')!.textContent = 'Search Mira'
-    dialog.querySelector('.card-close')!.setAttribute('aria-label', 'Close search')
+    dialog.querySelector('h2')!.textContent = 'Find'
+    dialog.querySelector('.card-close')!.setAttribute('aria-label', 'Close find')
     dialog.querySelector('.lobby-spotlight-scroll')!.scrollTop = 0
   }
 

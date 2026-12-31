@@ -247,3 +247,18 @@ it('lets Escape finish IME editing before closing Spotlight', () => {
     f.abort.abort()
   }
 })
+
+it('uses concise Find wording on the modal header and restores it after Help (#1706)', () => {
+  const f = openSpotlight()
+  try {
+    expect(f.dialog.innerHTML).toContain('<h2 id="lobby-spotlight-title">Find</h2>')
+    expect(f.dialog.innerHTML).toContain('aria-label="Find"')
+    expect(f.dialog.innerHTML).toContain('aria-label="Close find"')
+    f.spotlight.showHelp('search')
+    expect(f.dialog.querySelector('h2').textContent).toBe('Help & Controls')
+    f.dialog.querySelector('.spotlight-back').onclick!()
+    expect(f.dialog.querySelector('h2').textContent).toBe('Find')
+  } finally {
+    f.abort.abort()
+  }
+})

@@ -76,7 +76,7 @@ class FakeEl extends EventTarget {
       const dart = new FakeEl('svg'); dart.className = 'finder-dart'
       this.append(name, where, dart)
     } else if (html.includes('lobby-spotlight-results')) {
-      const h2 = new FakeEl('h2'); h2.id = 'lobby-spotlight-title'; h2.textContent = 'Search Mira'
+      const h2 = new FakeEl('h2'); h2.id = 'lobby-spotlight-title'; h2.textContent = 'Find'
       const back = new FakeEl('button'); back.className = 'spotlight-back'
       const close = new FakeEl('button'); close.className = 'card-close'
       const input = new FakeEl('input'); input.className = 'wi-search'
@@ -321,10 +321,21 @@ describe('In this world stylized card, SVG silhouettes, touch scroll, and Search
   it('keeps touch-action: pan-y and overscroll-behavior: contain on In this world scroller and rows', () => {
     const css = readFileSync(new URL('../../src/ui/finder/world-finder.css', import.meta.url), 'utf8')
     const shellCss = readFileSync(new URL('../../src/ui/shell.css', import.meta.url), 'utf8')
+    const glassCss = readFileSync(new URL('../../src/ui/glass.css', import.meta.url), 'utf8')
+    const haloCss = readFileSync(new URL('../../src/ui/theme-halo.css', import.meta.url), 'utf8')
+    const inspectorTs = readFileSync(new URL('../../src/ui/inspector/Inspector.ts', import.meta.url), 'utf8')
+    const lobbySettingsTs = readFileSync(new URL('../../src/ui/LobbySettings.ts', import.meta.url), 'utf8')
     expect(css).toContain('touch-action: pan-y')
     expect(css).toContain('overscroll-behavior: contain')
     expect(css).toContain('-webkit-overflow-scrolling: touch')
     expect(shellCss).toContain('.world-finder, .finder-scroll')
+    // Outer card chrome inherits Holodeck luminous styling from glass.css and never darkens under [data-ui-frost="off"].
+    expect(css).not.toContain('rgb(14 14 15 / .94)')
+    expect(glassCss).toMatch(/\.world-finder:not\(\[data-glass-surface="shader"\]\)\s*\{[^}]*background-color:\s*var\(--holo-surface\)[^}]*background-image:\s*var\(--holo-sheen\)[^}]*box-shadow:\s*var\(--holo-panel-glow\)/s)
+    expect(haloCss).toContain('.wi-cards > .wi-card, .wi-ghosts > .wi-ghost, .world-finder')
+    // HUD pill and lobby launcher use concise "Find" wording (#1706).
+    expect(inspectorTs).toContain('placeholder="Find"')
+    expect(lobbySettingsTs).toContain("this.search.setAttribute('aria-label', 'Find')")
   })
 
   it('renders In this world below Help & Controls inside Search Mira in play and omits Frame rate cap from Quick settings', () => {

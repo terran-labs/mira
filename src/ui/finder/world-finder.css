@@ -28,38 +28,8 @@
   overflow: hidden;
 }
 
-/* Shared rail card chrome across Holodeck, Frost, Flat, Liquid, and frost-off fallbacks. */
-html[data-glass-material] .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings) > .world-finder {
-  --halo-r: var(--glass-control-radius, 24px);
-  border-radius: var(--glass-control-radius, 24px);
-  background: var(--panel-material-fill, rgb(255 255 255 / .06));
-  border: 1px solid var(--panel-material-edge, rgb(255 255 255 / .32));
-  box-shadow: var(--panel-material-shadow, 0 1px 4px rgb(0 0 0 / .12));
-  -webkit-backdrop-filter: var(--panel-material-filter, blur(20px));
-  backdrop-filter: var(--panel-material-filter, blur(20px));
-}
-html[data-glass-material="holodeck"] .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings) > .world-finder {
-  background-color: var(--holo-surface);
-  background-image: var(--holo-sheen);
-  border: 1px solid var(--holo-edge);
-  box-shadow: var(--holo-float-glow);
-  -webkit-backdrop-filter: var(--holo-card-filter, none);
-  backdrop-filter: var(--holo-card-filter, none);
-}
-html[data-glass-material="flat"] .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings) > .world-finder {
-  background: var(--interface-tint);
-  border: 1px solid transparent;
-  box-shadow: none;
-  -webkit-backdrop-filter: var(--flat-card-filter, none);
-  backdrop-filter: var(--flat-card-filter, none);
-}
-html[data-glass-material] .mira-shell.exploration-ui[data-ui-frost="off"] > .world-inspector:not(.lobby-settings) > .world-finder,
-html[data-gfx="0"] .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings) > .world-finder {
-  background: rgb(14 14 15 / .94);
-  background-image: none;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
+/* Surface chrome (radius, Holodeck sheen/edge/glow, Liquid, Frost, Flat, and frost-off fallbacks)
+   is inherited directly from src/ui/glass.css and src/ui/theme-halo.css alongside .wi-cards > .wi-card. */
 
 /* Header matches .wi-head identically; hairline appears only on scroll via [data-scroll-header-rule]. */
 .mira-shell.exploration-ui .world-inspector .finder-head {
@@ -76,10 +46,11 @@ html[data-gfx="0"] .mira-shell.exploration-ui > .world-inspector:not(.lobby-sett
 }
 .mira-shell.exploration-ui .world-inspector .finder-head h3 {
   margin: 0;
-  font: 400 14px/1.15 system-ui, sans-serif;
-  letter-spacing: .12em;
-  text-transform: none;
+  font: 500 11.5px/1 system-ui, sans-serif;
+  letter-spacing: .18em;
+  text-transform: uppercase;
   color: #fff;
+  text-shadow: var(--halo-under);
 }
 .mira-shell.exploration-ui .world-inspector .finder-summary {
   text-align: right;
@@ -141,8 +112,8 @@ html[data-gfx="0"] .mira-shell.exploration-ui > .world-inspector:not(.lobby-sett
 .mira-shell .finder-cat-item.is-open {
   border-color: color-mix(in srgb, var(--cat-accent) 62%, rgb(255 255 255 / .3));
   background:
-    linear-gradient(135deg, color-mix(in srgb, var(--cat-accent) 16%, rgb(16 20 28 / .52)), rgb(14 17 24 / .42) 60%);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / .08), 0 6px 20px rgb(0 0 0 / .22);
+    linear-gradient(135deg, color-mix(in srgb, var(--cat-accent) 14%, rgb(255 255 255 / .04)), rgb(255 255 255 / .02) 60%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .1), 0 4px 16px rgb(0 0 0 / .16);
 }
 .mira-shell .finder-cat-item.is-empty:not(.is-open) {
   opacity: .72;
@@ -263,7 +234,7 @@ html[data-gfx="0"] .mira-shell.exploration-ui > .world-inspector:not(.lobby-sett
   padding: 4px 6px 7px;
   border-top: 1px solid transparent;
   border-image: var(--rule) 1;
-  background: rgb(8 10 15 / .32);
+  background: rgb(255 255 255 / .02);
 }
 
 /* Result rows inside both expanded category trays and direct text search */
