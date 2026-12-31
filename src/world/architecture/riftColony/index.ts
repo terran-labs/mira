@@ -17,7 +17,7 @@ export async function makeTown({game,ground,plan,materials}:Site,cancelled=()=>f
   const {town,launch}=plan
   const {size,seed}=ground.data
   const roads=townRoutes(town,ground,seed===102488?152:96,launch)
-  const built=deck(town,roads)
+  const built=deck(town,roads,false,{ground,size,points:plan.points})
   const mesh=new Mesh(built.geometry,materials.solid)
   mesh.name='Spoketown'
   mesh.receiveShadow=true
@@ -84,5 +84,5 @@ export async function makeTown({game,ground,plan,materials}:Site,cancelled=()=>f
   draw()
   scene.add(mesh,far)
   if(trail)scene.add(trail)
-  return {roads,roadHeight,fixedUpdate,draw,warm:park.warm,meshes:()=>[...prepared,...park!.meshes],dispose}
+  return {roads,roadHeight,lights:park.lights,fixedUpdate,draw,warm:park.warm,meshes:()=>[...prepared,...park!.meshes],dispose}
 }

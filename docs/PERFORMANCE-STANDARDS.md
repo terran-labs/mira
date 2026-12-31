@@ -1269,7 +1269,11 @@ From a distant canyon the first view uses the untextured rings and crowns.
 At reveal a worker starts painting the alders during the descent. The close
 terraces, amber glass and grove prepare out of sight in slices and wait for the
 hidden mesh queue. The seven homes, raised walks and pedestrian details share
-the stone and glass batches. No individual lamp adds a draw.
+the stone and glass batches. All recessed rooms share one more opaque
+draw on the close level. Their wall coordinates supply depth, trim and
+furnishings without a texture. Both levels of the ground shade the sand
+at the eight foundations directly. No individual lamp adds a draw.
+The Medium limit including the road is 105,000 triangles in seven draws.
 If painting fails during play, the close garden uses the same untextured palms
 as its other beds. Only an arrival under cover can paint leaves on the page.
 A return near the town prepares them under cover instead. At the reference

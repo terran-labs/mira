@@ -1,6 +1,7 @@
 import { BufferGeometry, Float32BufferAttribute, IcosahedronGeometry, Vector3 } from 'three/webgpu'
 import { SPACE_BASE_PARTS, SPACE_BASE_FINISH } from '../meshBuilder'
 import { homeSites, neighbourhood } from './district'
+import { roomWalls } from './rooms'
 import { painted } from './deck'
 import type { Planting } from './alder'
 import type { TownSite, Station } from './roads'
@@ -24,6 +25,7 @@ function* structure(town:TownSite,far:boolean,climb:Station[],collisionOnly:bool
   const positions:number[]=[],paint:number[]=[],index:number[]=[],panes:number[]=[]
   const solid:number[]=[],triangles:number[]=[]
   const trees:Planting[]=[]
+  const facade=roomWalls()
   function barrier(a:Vector3,b:Vector3,c:Vector3,d?:Vector3) {
     if(!collisionOnly)return
     const i=solid.length/3
@@ -31,12 +33,21 @@ function* structure(town:TownSite,far:boolean,climb:Station[],collisionOnly:bool
     triangles.push(i,i+1,i+2)
     if(d)triangles.push(i,i+2,i+3)
   }
+  const shade:{p:Vector3;d:number}[]=[]
   function face(color:Paint,a:Vector3,b:Vector3,c:Vector3,d?:Vector3) {
     if(collisionOnly)return
     const i=positions.length/3
     for(const p of d?[a,b,c,d]:[a,b,c]){
       positions.push(p.x,p.y,p.z)
-      paint.push(...color)
+      if(!far&&color===moss&&shade.length){
+        let gain=.95+.07*((p.x+p.z)*.16-Math.floor((p.x+p.z)*.16))
+        for(const tree of shade){
+          if(Math.abs(tree.p.y-p.y)>2)continue
+          const d=(tree.p.x-p.x)**2+(tree.p.z-p.z)**2
+          gain=Math.min(gain,.43+.57*d/tree.d)
+        }
+        paint.push(Math.floor(87*gain),Math.floor(146*gain),Math.floor(63*gain),leaf)
+      }else paint.push(...color)
     }
     index.push(i,i+1,i+2)
     if(d)index.push(i,i+2,i+3)
@@ -107,6 +118,12 @@ function* structure(town:TownSite,far:boolean,climb:Station[],collisionOnly:bool
     face(color,a,b,c,d)
     if(hard)barrier(a,b,c,d)
   }
+  function gallery(i:number,j:number,r:number,y:number,s:number,h:number){
+    const corners=[point(i,r,y),point(j,r,y),point(j,s,h),point(i,s,h)] as const
+    barrier(...corners)
+    if(far)face(liner,...corners)
+    else if(!collisionOnly)facade.wall(...corners,i*7+Math.floor(y*11))
+  }
   // A tapered rib grows just inside the bank. The branches end at the
   // actual inner lip of each passing deck. Skip the approach streets.
   for(const i of [9,20,40,74,85,96,107,118]){
@@ -163,21 +180,23 @@ function* structure(town:TownSite,far:boolean,climb:Station[],collisionOnly:bool
     }
   }
   function lantern(p:Vector3) {
-    post(p,.48,.25,.37,ceramic)
-    post(raised(p,.25),.37,.48,.27,cream)
-    post(raised(p,.73),.27,.29,.012,amber)
+    post(p,.39,.26,.24,bronze)
+    post(raised(p,.26),.21,.6,.22,cream)
+    post(raised(p,.86),.41,.23,.035,bronze)
+    post(raised(p,.82),.24,.04,.41,amber)
   }
-  function palm(p:Vector3,h:number,seed:number){
+  function palm(p:Vector3,h:number,seed:number,small=false){
     post(p,h*.023,h,.14,bronze)
     const crown=raised(p,h)
-    for(let k=0;k<10;k++){
+    for(let k=0;k<(small?7:9);k++){
       const a=ring[(k*49+seed*13)%128],side=V(-a.z,0,a.x)
       const radius=h*(.34+.044*(k%5)),rise=h*(.22-k*.025)
       let l=crown,r=crown
-      for(let j=1;j<=4;j++){
-        const f=j/4
+      const segments=small?3:4
+      for(let j=1;j<=segments;j++){
+        const f=j/segments
         const q=raised(crown,f*rise+h*.68*f*(1-f)-h*.11*f*f).addScaledVector(a,radius*f)
-        const w=j===4?.016:radius*(.14-.021*j)
+        const w=j===segments?.016:radius*(.14-.021*j)
         const u=q.clone().addScaledVector(side,w),v=q.clone().addScaledVector(side,-w)
         face([sage,pine,moss][(k+seed)%3],l,r,v,u)
         l=u;r=v
@@ -189,24 +208,30 @@ function* structure(town:TownSite,far:boolean,climb:Station[],collisionOnly:bool
     // A curl of leaves over the edge of the planter, lit from the centre.
     if(collisionOnly)return
     const root=raised(p,.02)
-    for(let n=0;n<7;n++){
-      const d=ring[(i*5+n*49)%128],w=V(-d.z,0,d.x)
+    for(let n=0;n<4;n++){
+      const d=ring[(i*5+n*37)%128],w=V(-d.z,0,d.x)
       const h=size*(.44+.15*((i+n)%5))
       const bend=raised(p,h*.63).addScaledVector(d,size*.43)
       const a=bend.clone().addScaledVector(w,size*.22)
       const b=bend.clone().addScaledVector(w,-size*.22)
       const tip=raised(p,h*.48).addScaledVector(d,size*.93)
-      face(n%2?sage:moss,root,a,tip,b)
+      const fold=raised(bend,size*.18)
+      face(n%2?sage:moss,root,a,fold)
+      face(n%2?moss:pine,root,fold,b)
+      face(n%2?sage:moss,a,tip,fold)
+      face(n%2?moss:pine,fold,tip,b)
     }
-    const bud=raised(root,size*.72)
-    face(amber,raised(bud,-size*.27),bud.clone().addScaledVector(ring[i%128],size*.14),
-      raised(bud,size*.24),bud.clone().addScaledVector(ring[i%128],-size*.14))
   }
   // Complete rings above traffic. Even the lowest soffit clears the
   // spokes by eight metres. The hub stays open all the way to the sky.
   const ledges = [[76,23,53],[53,28,31],[31,40,20]] as const
   const litStone=[146,78,44,glow], liner=[84,47,34,glow]
   for(const [r,y,inner] of ledges){
+    const step=r===76?5:r===53?7:9
+    shade.length=0
+    if(!far&&!collisionOnly)for(let k=0;k<127;k+=step){
+      shade.push({p:point(k,r-(r===31?9:13)+k%3,y),d:r===31?16:46})
+    }
     const low=r===76?19.95:r===53?23:28
     for(let i=0;i<128;i+=stride){
       if(i%32===0)yield
@@ -214,20 +239,27 @@ function* structure(town:TownSite,far:boolean,climb:Station[],collisionOnly:bool
       const band=(a:number,h:number,b:number,k:number,color:Paint,hard=false)=>course(i,j,a,h,b,k,color,hard)
       // Inset galleries sit between continuous bands of planted ceramic.
       // The upper terraces meet the lower ones, without a radial end wall.
-      band(r-1,low,r-1,y-1.4,liner,true)
+      if(r===31){
+        for(const h of [28,31.35,35.35])gallery(i,j,r-1,h,r-1,h===28?31.35:h===31.35?35.35:38.6)
+      }else gallery(i,j,r-1,low,r-1,y-1.4)
       if(!far && r===31){
         for(const h of [y-9,y-5]){
           band(r-.98,h-.45,r+.28,h,litStone,true)
           band(r+.28,h,r+.28,h+.35,cream,true)
           band(r+.28,h+.35,r-1,h+.35,moss,true)
           if(i%4===0)rosette(point(i,r-.34,h+.35),i+h,1.25)
-          fade(amber,earth,point(i,r-.94,h-.48),point(j,r-.94,h-.48),point(j,r-.94,h-2.35),point(i,r-.94,h-2.35))
         }
       }
       band(r-1,y-1.4,r,y-.85,litStone,true)
       band(r,y-.85,r,y-.34,cream,true)
       band(r,y-.34,r-.25,y,ceramic,true)
-      band(r-.25,y,inner-1,y,moss,true)
+      if(far||collisionOnly)band(r-.25,y,inner-1,y,moss,true)
+      else {
+        const root=r-(r===31?9:12)
+        band(r-.25,y,root,y,moss)
+        band(root,y,inner-1,y,moss)
+        band(r-6.4,y,r-6.65,y+.24,pine)
+      }
       if(r===76)band(inner-1,low,r-1,low,litStone,true)
       if(!far&&!collisionOnly){
         // A walk around the inner gallery with a lit edge on each side.
@@ -247,8 +279,8 @@ function* structure(town:TownSite,far:boolean,climb:Station[],collisionOnly:bool
         if(i%4===0)rosette(point(i,r-7.4,y+.04),i,1.3+i%3*.27)
       }
     }
+    shade.length=0
     if(collisionOnly)continue
-    const step=r===76?5:r===53?7:9
     for(let i=0;i<127;i+=step){
       if(i%3===0)yield
       const p=point(i,r-(r===31?9:13)+(i%3),y+.08)
@@ -277,7 +309,7 @@ function* structure(town:TownSite,far:boolean,climb:Station[],collisionOnly:bool
       if(!far){
         if(h>21)fade([217,129,54,glow],earth,point(i,18.88,h-1.3),point(j,18.88,h-1.3),
           point(j,18.88,h-4.5),point(i,18.88,h-4.5))
-        rosette(point(i,18,h+.18),i+Math.floor(h),.85+(i%5)*.19)
+        if(i%4===0)rosette(point(i,18,h+.18),i+Math.floor(h),.85+(i%5)*.19)
       }
     }
     // Vaulted soffit above the incoming lanes.
@@ -288,63 +320,49 @@ function* structure(town:TownSite,far:boolean,climb:Station[],collisionOnly:bool
   // The plinth meets sand between the three streets and the low runout.
   // The openings follow the surveyed bend under the western gallery.
   const port=(i:number)=>i<4||i>=124||i>=28&&i<36||i>=40&&i<62
+  // Keep the driving clearance. A gallery wraps each street mouth,
+  // turning in towards the vault on a quarter round rather than a
+  // square end wall. Hanging beds break up the overhang at eye height.
   const skirt=[[79,-6],[78,5],[77,5.6],[77,11],[76,11.7],[76,17.7],[75,18.4],[75,20]]
   for(let i=0;i<128;i+=2){
     if(port(i))continue
     const j=i+2
     for(let k=1;k<skirt.length;k++){
       const [r,y]=skirt[k-1],[s,h]=skirt[k]
-      course(i,j,r,y,s,h,k%2?litStone:amber,true)
+      const rooms=k%2===1
+      const edge=(l:number,w:number,v:number,turn:number)=>{
+        const sign=l===i?1:-1
+        if(!port(l===i?i-2:j))return point(l,w,v)
+        const [inset,along]=[[0,2.6],[.35,1.3],[1.3,.35],[2.6,0],[w-65,0]][turn]
+        return point(l,w-inset,v).addScaledVector(ring[(l+32)%128],sign*along)
+      }
+      const panel=(a:Vector3,b:Vector3,c:Vector3,d:Vector3)=>{
+        barrier(a,b,c,d)
+        if(collisionOnly)return
+        if(!rooms||far||k===7){face(rooms?liner:litStone,a,b,c,d);return}
+        const floors=1+Math.floor((h-y-.01)/3)
+        for(let n=0;n<floors;n++){
+          const t=n/floors,u=(n+1)/floors
+          facade.wall(a.clone().lerp(d,t),b.clone().lerp(c,t),b.clone().lerp(c,u),a.clone().lerp(d,u),i*7+k*19+n)
+        }
+      }
+      panel(edge(i,r,y,0),edge(j,r,y,0),edge(j,s,h,0),edge(i,s,h,0))
       for(const l of [i,j]){
         if(!port(l===i?i-2:j))continue
-        const a=point(l,r,y),b=point(l,s,h),c=point(l,65,h),d=point(l,65,y)
-        face(k%2?liner:cream,a,b,c,d)
-        barrier(a,b,c,d)
+        for(let n=0;n<4;n++)panel(edge(l,r,y,n),edge(l,r,y,n+1),edge(l,s,h,n+1),edge(l,s,h,n))
       }
-    }
-    if(!far&&!collisionOnly){
-      for(const [r,y] of [[77,7],[76,13]]){
-        const end=i%6?j:i+1
-        course(i,end,r+.06,y,r+.06,y+1.35,i%10?cream:liner)
+      if(!rooms&&!far&&!collisionOnly){
+        const a=edge(i,r,y,0),b=edge(j,r,y,0)
+        const v=ring[i+1]
+        const lip=(p:Vector3,n:number)=>raised(p,n).addScaledVector(v,.63)
+        face(amber,a,b,lip(b,.14),lip(a,.14))
+        face(pine,lip(a,.14),lip(b,.14),lip(b,.47),lip(a,.47))
+        if(k===4||i%4===0)rosette(lip(a.lerp(b,.51),.38),i+k,1.65)
       }
-      if(i%4===0)rosette(point(i,77.44,5.5),i,1.9)
     }
   }
 
-  // Round ends catch light around a dark inset, with the sill following
-  // the same curve as the wall. Keep the arch separate from the slots.
-  function slot(i:number,r:number,y:number,length:number,h:number,color:Paint){
-    const a=point(i,r,y),b=point(i+length,r,y)
-    const end=b.clone().sub(a).normalize().multiplyScalar(h*.43)
-    face(color,a,b,raised(b,h),raised(a,h))
-    for(const [p,n] of [[a,-1],[b,1]] as const){
-      face(color,p,raised(p,h*.27).addScaledVector(end,n),raised(p,h*.73).addScaledVector(end,n),raised(p,h))
-    }
-  }
-  // Traces of the residents are baked into the same masonry batch.
-  // Arched doors, curved clerestories and seats all use the ring frame.
   if(!far&&!collisionOnly){
-    for(const [r,y] of [[52,23],[30,28],[30,31.4],[30,35.4]]){
-      yield
-      for(let i=0;i<128;i+=4){
-        const variant=(i*7+Math.floor(y)*11+i*i)%17
-        const color=variant<5?liner:variant<11?cream:amber
-        const a=point(i,r+.13,y+.12),b=point(i+2,r+.13,y+.12)
-        if(variant%3){
-          const end=variant%2?i+2:i+3
-          slot(i,r+.24,y+1,end-i,.66+variant*.025,color)
-        }else{
-          const centre=point(i+1,r+.12,y+1.35)
-          const arch=[0,.65,.9,.65,0]
-          for(let k=0;k<4;k++){
-            const top=(m:number)=>raised(a.clone().lerp(b,m/4),1.23+arch[m])
-            face(color,a.clone().lerp(b,k/4),a.clone().lerp(b,(k+1)/4),top(k+1),top(k))
-            face(ivory,top(k),top(k+1),raised(top(k+1),.12),raised(top(k),.12))
-          }
-          if(variant===0)lantern(raised(centre,-1.29).addScaledVector(ring[i+1],.9))
-        }
-      }
-    }
     for(let i=4;i<128;i+=12){
       const bench=(r:number,y:number,s:number,h:number,color:Paint)=>course(i,i+2,r,y,s,h,color)
       bench(37.6,28.52,38.4,28.52,ceramic)
@@ -378,26 +396,14 @@ function* structure(town:TownSite,far:boolean,climb:Station[],collisionOnly:bool
       }
     }
   }
-  // One additive layer for the warmth held in the panes and the pool of
-  // light on the actual sand. Depth testing masks it behind the road.
+  // Pass the actual foundations to both terrain levels. The light is
+  // evaluated on the sand, so no offset overlay can cut the hillside.
+  const lights=[{x:town.x,z:town.z,r:76}]
   if(ground){
     const homes=homeSites(town,ground,point)
-    // Pools of warm light follow the sampled sand. Let the depth buffer
-    // break them against rocks and the steep side of a foundation.
-    if(!far&&!collisionOnly)for(const {p,r} of homes){
-      yield
-      const spill=(i:number,d:number,w:number)=>{
-        const q=point(i,d,0).add(p)
-        panes.push(q.x,ground.heightAt(q.x+town.x,q.z+town.z)-town.y+.38,q.z)
-        light.push(w,w*.33,w*.06)
-      }
-      for(let i=0;i<128;i+=4)for(const [a,b,x,y] of [[r,r+5,.24,.36],[r+5,r+14,.36,0]]){
-        spill(i,a,x);spill(i+4,a,x);spill(i+4,b,y)
-        spill(i,a,x);spill(i+4,b,y);spill(i,b,y)
-      }
-    }
+    for(const {p,r} of homes)lights.push({x:town.x+p.x,z:town.z+p.z,r})
     yield* neighbourhood(homes,{
-      point,face,barrier,dome,palm,rosette,ivory,amber,cream,moss,liner,litStone,cyan:[76,244,255,glow],
+      point,face,barrier,wall:facade.wall,dome,palm,rosette,ivory,amber,cream,moss,liner,litStone,cyan:[76,244,255,glow],
       pane(a,b,c,d){
         for(const p of [a,b,c,a,c,d]){
           panes.push(p.x,p.y,p.z)
@@ -406,20 +412,8 @@ function* structure(town:TownSite,far:boolean,climb:Station[],collisionOnly:bool
       },
     },far,collisionOnly)
   }
-  if(!far&&!collisionOnly&&ground){
-    const spill=(i:number,r:number,w:number)=>{
-      const p=point(i,r,0)
-      panes.push(p.x,ground.heightAt(town.x+p.x,town.z+p.z)-town.y+.32,p.z)
-      light.push(w,w*.35,w*.085)
-    }
-    for(let i=0;i<128;i++)for(const [r,s,a,b] of [[52,72,.02,.24],[72,78,.24,.42],[78,85,.42,.13],[85,96,.13,0]]){
-      if(i%16===0&&r===52)yield
-      spill(i,r,a);spill(i+1,r,a);spill(i+1,s,b)
-      spill(i,r,a);spill(i+1,s,b);spill(i,s,b)
-    }
-  }
   yield
-  return {positions,paint,index,panes,light,trees,solid,triangles}
+  return {positions,paint,index,panes,light,lights,facade,trees,solid,triangles}
 }
 
 // Even a remote driver standing on the roof needs the full collision
@@ -430,9 +424,9 @@ export function* gardenHull(town:TownSite,climb:Station[],ground:{heightAt(x:num
 }
 
 export function* garden(town:TownSite,far:boolean,climb:Station[],ground?:{heightAt(x:number,z:number):number},paintedLeaves=true){
-  const {positions,paint,index,panes,light,trees}=yield* structure(town,far,climb,false,ground,paintedLeaves)
+  const {positions,paint,index,panes,light,lights,facade,trees}=yield* structure(town,far,climb,false,ground,paintedLeaves)
   const glass=new BufferGeometry()
   glass.setAttribute('position',new Float32BufferAttribute(panes,3))
   glass.setAttribute('color',new Float32BufferAttribute(light,3))
-  return {shell:painted(positions,paint,index).geometry,glass,trees}
+  return {lights,windows:facade.geometry(),shell:painted(positions,paint,index).geometry,glass,trees}
 }

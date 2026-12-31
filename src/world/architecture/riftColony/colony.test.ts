@@ -183,9 +183,11 @@ it('keeps the planted terraces and glass hidden until ready even if the leaf wor
     await vi.waitFor(()=>expect(reveal).toBeDefined())
     part.draw()
     expect(scene.getObjectByName('Lantern glass')?.visible).toBe(false)
+    expect(scene.getObjectByName('Lantern galleries')?.visible).toBe(false)
     reveal!()
     part.draw()
     expect(scene.getObjectByName('Lantern glass')?.visible).toBe(true)
+    expect(scene.getObjectByName('Lantern galleries')?.visible).toBe(true)
     expect(scene.getObjectByName('Lantern terraces')?.visible).toBe(false)
   }finally{vi.unstubAllGlobals();part.dispose();solid.dispose();world.free()}
   expect(withdrawn).toBe(true)

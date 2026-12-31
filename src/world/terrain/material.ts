@@ -672,6 +672,7 @@ export interface TerrainMaterial {
   setLook(look: number, lavaSea: boolean, lavaLake: boolean, snowHeight: number, valleyPilot?: boolean, ascent?: boolean, relief?: number): void
   setGlacialField(phases: GlacialFieldPhases): void
   setLake(x: number, z: number, radius: number, surface: number): void
+  setGardenLights(sites: readonly { x: number; z: number; r: number }[]): void
   /**
    * The world's inland lakes and tarns (#762), up to INLAND_WATER_MAX, each (x, z, radius, surface):
    * ground inside one colours by its own waterline (bed, wet collar, shore) instead of the sea's.
@@ -1050,6 +1051,20 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     return roadTexActive.value
   })
   const uWorldSize = uniform(2048)
+  // One garden and seven homes. Lighting belongs to the actual ground
+  // vertices on both sides of the wrap, including the far mesh.
+  const gardenLights = Array.from({ length: 8 }, () => uniform(new THREE.Vector4(0, 0, 0, 0)))
+  function gardenSpill() {
+    let spill: GroundNode = float(0)
+    for (const lamp of gardenLights) {
+      const offset = p.xz.sub(lamp.xy)
+      const local = offset.sub(round(offset.div(uWorldSize)).mul(uWorldSize))
+      const distance = length(local).sub(lamp.z)
+      const amount = smoothstep(-19, 0, distance).mul(float(1).sub(smoothstep(0, 17, distance)))
+      spill = max(spill, amount.mul(lamp.w))
+    }
+    return vec3(1, .35, .075).mul(spill.toVarying())
+  }
   const uInvWorldSize = uniform(1 / 2048)
   // Inland lakes and tarns (#762): (x, z, radius, surface) each, with their count. A landlocked world
   // has no sea to set a waterline, so its lake beds were coloured as meadow (green from above, the
@@ -3699,6 +3714,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     // the same faint cool minimum as the cave rock, scaled by neither the night level, the depth nor the
     // ground's colour, and nothing in open air.
     em = em.add(caveGroundMinimum)
+    if (biomeMars) em = em.add(gardenSpill())
     return em
   }
 
@@ -5309,6 +5325,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       applyBank()
       surfaces.set(surfaceKey(), snapshot())
       redraw()
+    },
+    setGardenLights(sites) {
+      gardenLights.forEach((lamp, i) => {
+        const site = sites[i]
+        if (site) lamp.value.set(site.x, site.z, site.r, i ? .34 : .4)
+        else lamp.value.set(0, 0, 0, 0)
+      })
     },
     setLake(x, z, radius, surface) {
       if (!Number.isFinite(x + z + radius + surface)) return

@@ -9,14 +9,17 @@ import { makeTown } from '../architecture/riftColony/index'
 import type { TrafficPlan } from './plan'
 import type { Streets } from './tour'
 
+type Materials = SpaceBaseSystem['colonyMaterials']
+
 export interface ColonySite {
   game: Game
   ground: HeightSampler
   plan: TrafficPlan
-  materials: SpaceBaseSystem['colonyMaterials']
+  materials: Pick<Materials,'solid'|'glass'> & Partial<Pick<Materials,'night'>>
 }
 
 export interface ColonyPart {
+  lights?: readonly {x:number;z:number;r:number}[]
   roads?: Streets
   roadHeight?(x: number, z: number, referenceY?: number): number | undefined
   fixedUpdate(dt: number): void
@@ -37,6 +40,7 @@ export function together(parts: readonly ColonyPart[]): ColonyPart {
   const streets = parts.find(part => part.roads)
   return {
     roads: streets?.roads, roadHeight: streets?.roadHeight,
+    lights: streets?.lights,
     fixedUpdate(dt) { for (const part of parts) part.fixedUpdate(dt) },
     draw(dt) { for (const part of parts) part.draw(dt) },
     *meshes() { for (const part of parts) yield* part.meshes() },

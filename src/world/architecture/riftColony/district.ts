@@ -2,17 +2,18 @@ import { Vector3 } from 'three/webgpu'
 import type { TownSite } from './roads'
 
 export type Bed = {heightAt(x:number,z:number):number}
-type Home = {p:Vector3;i:number;r:number;base:number;spire:boolean}
+export type Home = {p:Vector3;i:number;r:number;base:number;spire:boolean}
 type Point = (i:number,r:number,y:number)=>Vector3
 type Paint = readonly number[]
 type Quad = (a:Vector3,b:Vector3,c:Vector3,d:Vector3)=>void
 type Kit = {
   point:Point
   face:(color:Paint,...corners:Parameters<Quad>)=>void
+  wall:(a:Vector3,b:Vector3,c:Vector3,d:Vector3,seed:number)=>void
   barrier:Quad
   pane:Quad
   dome:(p:Vector3,r:number,h:number,detail:number)=>Generator<void>
-  palm:(p:Vector3,h:number,seed:number)=>void
+  palm:(p:Vector3,h:number,seed:number,small?:boolean)=>void
   rosette:(p:Vector3,i:number,size:number)=>void
   ivory:Paint;amber:Paint;cream:Paint;moss:Paint;liner:Paint;litStone:Paint;cyan:Paint
 }
@@ -50,13 +51,21 @@ export function homeSites(town:TownSite,ground:Bed,point:Point){
         site={i,p,r,base:low-5,spire:r>=23}
       }
     }
-    if(site)homes.push(site)
+    if(site){
+      // Check the actual outer footing after choosing the house. A
+      // cliff can drop away between two of the eight survey samples.
+      for(let k=0;k<128;k+=2){
+        const q=point(k,r+4,0).add(site.p)
+        site.base=Math.min(site.base,ground.heightAt(town.x+q.x,town.z+q.z)-town.y-3)
+      }
+      homes.push(site)
+    }
   }
   return homes
 }
 
 export function* neighbourhood(homes:Home[],kit:Kit,far:boolean,solid:boolean){
-  const {point,face,barrier,pane,dome,palm,rosette,ivory,amber,cream,liner,litStone,moss,cyan}=kit
+  const {point,face,wall,barrier,pane,dome,palm,rosette,ivory,amber,cream,liner,litStone,moss,cyan}=kit
   const up=new Vector3(0,1,0)
   const step=far?16:8
   for(const [n,{p,r,base,spire}] of homes.entries()){
@@ -64,35 +73,41 @@ export function* neighbourhood(homes:Home[],kit:Kit,far:boolean,solid:boolean){
     const level=(a:number,y:number,b:number,h:number,color:Paint,hard=true)=>{
       for(let i=0;i<128;i+=step){
         const q=[at(i,a,y),at(i+step,a,y),at(i+step,b,h),at(i,b,h)] as const
-        face(color,...q)
+        if(!far&&!solid&&color===liner&&Math.abs(h-y)<=3.21)wall(...q,Math.abs(i+101+n*7+Math.floor(y*3)))
+        else face(color,...q)
         if(hard)barrier(...q)
       }
     }
     yield
-    level(r+4,base-p.y,r+3,-13,liner)
-    level(r+3,-13,r+2,-12,amber)
-    level(r+2,-12,r+1,-10,litStone)
-    for(const h of [-10,-5]){
-      level(r+1,h,r-.8,h+1,ivory)
-      level(r-.8,h+1,r-.8,h+4.2,liner)
-      level(r-.8,h+4.2,r+1,h+5,amber)
-      if(!far&&!solid)for(let i=0;i<128;i+=8){
-        const warm=(i*5+n*7+h*3+64)%11
-        const j=i+(warm<6?4:6)
-        const low=h+1.68,high=h+3.5
-        const tone=warm<3?litStone:warm<7?cream:amber
-        const a=at(i,r-.72,low),b=at(j,r-.72,low)
-        const c=at(j,r-.72,high),d=at(i,r-.72,high)
-        face(tone,a,b,c,d)
-        face(tone,a,at(i-1,r-.72,low+.48),at(i-1,r-.72,high-.48),d)
-        face(tone,b,at(j+1,r-.72,low+.48),at(j+1,r-.72,high-.48),c)
-      }
+    // Terraces continue into the sand on the uphill side. Subdivide
+    // the descent itself so even a home perched on a bluff has no drum.
+    const depth=p.y-base-10
+    const steps=1+Math.floor(depth/3)
+    for(let j=0;j<steps;j++){
+      const h=-10-j*depth/steps,w=r+1+3*j/steps
+      level(w,h,w+3/steps,h-.32,j%3?litStone:amber)
+      level(w+3/steps,h-depth/steps,w+3/steps,h-.32,liner)
     }
-    level(r+1,0,0,0,moss)
+    for(const h of [-10,-5]){
+      level(r+1,h,r-.8,h+1.15,ivory)
+      level(r-.8,h+1.15,r-.8,h+4.1,liner)
+      level(r-.8,h+4.1,r+1,h+5,amber)
+    }
+    level(r+1,0,r*.73,0,moss)
+    level(r*.73,0,r*.58,1.35,litStone)
+    level(r*.58,1.35,r*.57,1.64,amber)
+    level(r*.57,1.64,0,1.64,moss)
     if(!far&&!solid){
-      level(r-1,.07,r-1.7,.07,cream,false)
-      for(let i=0;i<128;i+=16)rosette(at(i,r-3,.1),n+i,2.2)
-      for(let j=0;j<5;j++)palm(at((j*49+n*5)%128,r*(.18+j*.09),0),r*(.33+j*.086),j+n)
+      level(r*.92,.045,r*.9,.045,cream,false)
+      level(r*.90,.045,r*.76,.045,litStone,false)
+      level(r*.76,.045,r*.73,.045,amber,false)
+      for(let j=0;j<10;j++){
+        const i=(j*49+n*5)%128
+        const outer=j>=6
+        const p=at(i,r*(outer?.96:.22+.061*j),outer?.06:1.64)
+        if(outer)rosette(p,n+i,r*.11)
+        else palm(p,r*(.4+.052*((3*j+n)%6)),j+n,true)
+      }
     }else if(far){
       level(r*.71,0,r*.4,r*.52,moss,false)
       level(r*.4,r*.52,0,r*.64,moss,false)

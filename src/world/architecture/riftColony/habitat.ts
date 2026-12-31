@@ -1,4 +1,4 @@
-import { AdditiveBlending, type BufferGeometry, DoubleSide, Mesh, MeshBasicNodeMaterial } from 'three/webgpu'
+import { AdditiveBlending, type BufferGeometry, FrontSide, Mesh, MeshBasicNodeMaterial } from 'three/webgpu'
 import { nearestImage, wrapDistance } from '../../../../shared/wrap'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../../core/physics'
 import { LateJob, nextFrame, runBreathing } from '../../../core/sliced'
@@ -7,6 +7,7 @@ import type { ColonySite } from '../../riftTraffic/colony'
 import { gardenMaterial, orchard, startGardenPaint } from './alder'
 import { lodHysteresis, lodViewFactor, wantedLevel } from '../../lod/lodTransitions'
 import type { Station } from './roads'
+import { roomMaterial } from './rooms'
 import { garden, gardenHull } from './garden'
 
 type Game=ColonySite['game']
@@ -24,6 +25,7 @@ export async function habitat({game,ground,materials,plan}:Site,climb:Station[],
   distant.name='Lantern terraces'
   distant.receiveShadow=true
   far.glass.dispose()
+  far.windows.dispose()
   const meshes:Mesh[]=[distant]
   const hull=await runBreathing(gardenHull(town,climb,ground),5)
   if(cancelled()){far.shell.dispose();return}
@@ -60,9 +62,13 @@ export async function habitat({game,ground,materials,plan}:Site,climb:Station[],
       const leaves=grove?gardenMaterial(levels):undefined
       painter=undefined
       const amber=new MeshBasicNodeMaterial({vertexColors:true,transparent:true,
-        blending:AdditiveBlending,side:DoubleSide,depthWrite:false})
+        blending:AdditiveBlending,side:FrontSide,depthWrite:false})
+      // Only the sunward exterior holds amber. Outward views from
+      // under the dome keep the actual sky without a second veil.
       amber.forceSinglePass=true
       const shell=new Mesh(near.shell,materials.solid)
+      const rooms=new Mesh(near.windows,roomMaterial(materials.night))
+      rooms.name='Lantern galleries'
       const glass=new Mesh(near.glass,amber)
       const trees=grove&&leaves?new Mesh(grove,leaves):undefined
       shell.name='Lantern terraces'
@@ -73,7 +79,7 @@ export async function habitat({game,ground,materials,plan}:Site,climb:Station[],
       }
       shell.receiveShadow=true
       registerAcrossWater(glass,'above')
-      const hidden:Mesh[]=trees?[shell,glass,trees]:[shell,glass]
+      const hidden:Mesh[]=trees?[shell,rooms,glass,trees]:[shell,rooms,glass]
       for(const mesh of hidden){mesh.visible=false;mesh.position.copy(distant.position)}
       scene.add(...hidden)
       meshes.push(...hidden)
@@ -81,6 +87,7 @@ export async function habitat({game,ground,materials,plan}:Site,climb:Station[],
         unregisterAcrossWater(glass)
         leaves?.map?.dispose()
         leaves?.dispose()
+        rooms.material.dispose()
         amber.dispose()
       }
       adopted=true
@@ -88,7 +95,7 @@ export async function habitat({game,ground,materials,plan}:Site,climb:Station[],
         withdraw=game.warmHiddenMeshes(hidden,()=>{ready=true})
       }else ready=true
     }finally{
-      if(!adopted){near.shell.dispose();near.glass.dispose();grove?.dispose()}
+      if(!adopted){near.shell.dispose();near.glass.dispose();near.windows.dispose();grove?.dispose()}
     }
   }
 
@@ -152,5 +159,5 @@ export async function habitat({game,ground,materials,plan}:Site,climb:Station[],
     for(const mesh of meshes)mesh.geometry.dispose()
   }
   if(!defer)await warm()
-  return {fixedUpdate,draw,dispose,meshes,warm}
+  return {fixedUpdate,draw,dispose,meshes,warm,lights:far.lights}
 }

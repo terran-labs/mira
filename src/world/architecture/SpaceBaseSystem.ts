@@ -256,7 +256,7 @@ export class SpaceBaseSystem implements System {
 
   /** Borrowed by Spoketown. This system owns and releases both materials. */
   get colonyMaterials() {
-    return { solid: this.solidMaterial, glass: this.glassMaterial } as const
+    return { solid: this.solidMaterial, glass: this.glassMaterial, night: this.night } as const
   }
   private readonly mistMaterial: THREE.MeshBasicNodeMaterial
   private readonly butterflyMaterial: THREE.MeshBasicNodeMaterial

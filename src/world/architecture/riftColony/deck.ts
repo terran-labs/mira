@@ -1,5 +1,5 @@
 import { BufferAttribute, BufferGeometry } from 'three/webgpu'
-import { wrapDelta } from '../../../../shared/wrap'
+import { nearestImage, wrapDelta } from '../../../../shared/wrap'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, bankedSurfaces, groups } from '../../../core/physics'
 import { GROUP_BASE_GUARD, packedNormals, SPACE_BASE_FINISH, SPACE_BASE_PARTS } from '../meshBuilder'
 import type { SitePoint } from '../../spaceport/schedule'
@@ -22,10 +22,13 @@ const wash:Record<number,number[]>={
 const bronze = [170,101,64,rim]
 const amber = [255,173,66,lamp]
 const sky = [103,243,255,lamp]
-const stone = [76,54,48,lamp]
+const stone = [57,36,28,joint]
+const reveal = [38,24,20,joint]
 const ceramic = [229,208,178,rim]
 
-export function deck(town:TownSite,roads:Streets, distant=false) {
+export function deck(town:TownSite,roads:Streets, distant=false, trail?:{
+  points: readonly {x:number;z:number}[]; size:number; ground:{heightAt(x:number,z:number):number}
+}) {
   const positions:number[]=[], colors:number[]=[], driving:number[]=[], guards:number[]=[]
   const floor:Face[]=[]
   const faces:number[]=[]
@@ -54,6 +57,11 @@ export function deck(town:TownSite,roads:Streets, distant=false) {
   for(const line of [roads.left,roads.right,roads.entry,roads.climb,roads.runout,roads.loop]){
     for(let i=line===roads.loop?1:2;i<line.length;i++){
       const a=line[i-1],b=line[i]
+      const mouth=line===roads.entry||line===roads.right||line===roads.runout
+      const leftToGo=mouth?line.length-1-i:100
+      const flare=(d:number)=>Math.max(0,1-d/8)**2
+      const fa=flare(leftToGo+1),fb=flare(leftToGo)
+      const wa=1+.36*fa,wb=1+.36*fb
       // Divide the bank across its width too. Twisted panels in the
       // transitions give a wheel a different slope across the diagonal.
       // The base shader already filters concrete joints and asphalt
@@ -63,22 +71,65 @@ export function deck(town:TownSite,roads:Streets, distant=false) {
       const paint=distant ? [paving] : [sky,paving,paving,worn,marking,worn,paving,paving,sky]
       for(let k=0;k<paint.length;k++){
         const l=widths[k],r=widths[k+1]
-        quad(edge(a,l),edge(b,l),edge(b,r),edge(a,r),paint[k],distant?undefined:driving)
+        quad(edge(a,l*wa),edge(b,l*wb),edge(b,r*wb),edge(a,r*wa),paint[k],distant?undefined:driving)
         // Carry the blue wash all the way across the tyre lanes.
         // The central strip keeps its asphalt finish and gold inlay.
         if(!distant&&(k===1||k===2||k===6||k===7)){
           const near=wash[Math.abs(l)], far=wash[Math.abs(r)]
           colors.splice(colors.length-16,16,...near,...near,...far,...far)
         }
+        if(fb>0){
+          // Drift starts on the verges. Fade the inlays while the
+          // road is still above sand, before the driveable toe sinks.
+          for(let v=0;v<4;v++){
+            const offset=colors.length-16+v*4
+            const t=v===0||v===3?fa:fb
+            const amount=Math.min(1,t*(1.85+Math.abs(v<2?l:r)*.13))
+            for(let j=0;j<3;j++){
+              const tone=leftToGo<3?[137,79,52]:[70,41,27]
+              colors[offset+j]=Math.floor(colors[offset+j]*(1-amount)+tone[j]*amount)
+            }
+            if(leftToGo<3)colors[offset+3]=joint
+          }
+        }
       }
-      const al=edge(a,halfWidth),ar=edge(a,-halfWidth),bl=edge(b,halfWidth),br=edge(b,-halfWidth)
-      rail(al,bl,.46+2.78*a.slope,.46+2.78*b.slope,sky); rail(br,ar)
+      const al=edge(a,halfWidth*wa),ar=edge(a,-halfWidth*wa),bl=edge(b,halfWidth*wb),br=edge(b,-halfWidth*wb)
+      const ha=.46*Math.max(0,1-fa*2.6),hb=.46*Math.max(0,1-fb*2.6)
+      rail(al,bl,ha+2.78*a.slope,hb+2.78*b.slope,fb?stone:sky)
+      rail(br,ar,hb,ha,fb?stone:amber)
       const base=(p:P)=>({...p,y:p.y-1.1})
-      quad(base(al),base(ar),base(br),base(bl),stone)
-      if(line===roads.climb && i<line.length-75){
-        const bounce=[150,91,58,lamp]
-        colors.splice(colors.length-12,8,...bounce,...bounce)
+      const u=base(al),v=base(ar),w=base(br),x=base(bl)
+      // A recessed expansion joint across the soffit. Keep the deck
+      // opaque and non-emissive right up to the luminous guard cap.
+      if(!distant&&i%4===0){
+        const lip=(p:P,q:P)=>({x:p.x+(q.x-p.x)*.05,y:p.y+(q.y-p.y)*.05+.034,z:p.z+(q.z-p.z)*.05})
+        const l=lip(u,x),r=lip(v,w)
+        quad(u,v,r,l,reveal)
+        quad(l,r,w,x,stone)
+      }else quad(u,v,w,x,stone)
+    }
+  }
+  if(trail&&!distant){
+    const end=roads.entry[roads.entry.length-1],axis=frame(town).forward
+    let previous:P=end,count=0
+    for(const point of trail.points){
+      const x=nearestImage(point.x,end.x,trail.size),z=nearestImage(point.z,end.z,trail.size)
+      if((x-end.x)*axis.x+(z-end.z)*axis.z<5)continue
+      const dx=x-previous.x,dz=z-previous.z,d=Math.sqrt(dx*dx+dz*dz)
+      if(d<13)continue
+      const along={x:dx/d,z:dz/d},side=left(along)
+      previous={x,y:0,z}
+      for(const sign of [-1,1]){
+        const o=shift(previous,side,sign*(count===0?9:6))
+        o.y=trail.ground.heightAt(o.x,o.z)
+        const ring=[along,side,reverse(along),reverse(side)]
+        for(let j=0;j<4;j++){
+          const u=ring[j],v=ring[(j+1)%4]
+          quad(shift(o,u,.48,-.3),shift(o,v,.48,-.3),shift(o,v,.33,.35),shift(o,u,.33,.35),stone)
+          quad(shift(o,u,.33,.35),shift(o,v,.33,.35),shift(o,v,.03,.63),shift(o,u,.03,.63),amber)
+        }
       }
+      if(++count===5)break
     }
   }
   const {centre,forward}=frame(town)

@@ -88,7 +88,14 @@ it('borrows base stone before any base is built and follows the correct level of
         return active.reduce((sum,m)=>sum+(m.geometry.index?.count??m.geometry.attributes.position.count)/3,0)
       }
       const near=count()
-      expect(near).toBeLessThanOrEqual(97383)
+      expect(near).toBeLessThanOrEqual(105000)
+      expect(town.lights).toHaveLength(8)
+      const bays=all.find(m=>m.name==='Lantern galleries')!.geometry
+      for(const name of ['axisXZ','bay']){
+        const attribute=bays.getAttribute(name)
+        expect(attribute.count).toBe(bays.getAttribute('position').count)
+        expect(attribute.array.every(Number.isFinite)).toBe(true)
+      }
       camera.position.set(680,410,800)
       expect(count()).toBeLessThan(near)
       camera.position.set(0,0,0)
@@ -102,7 +109,8 @@ it('borrows base stone before any base is built and follows the correct level of
       const used=[...town.meshes()].map(m=>m.material)
       expect(used).toContain(materials.solid)
       expect(used).not.toContain(materials.glass)
-      expect(new Set(used).size).toBe(3)
+      // Stone, amber panes, planted crowns and one shared room shader.
+      expect(new Set(used).size).toBe(4)
       expect(all.find(m=>m.name==='Lantern glass')?.visible).toBe(true)
       const hill=new Lane(lane.plan,lookout(town.roads),2048)
       let previous=hill.pose(0,(x,z,y)=>town.roadHeight(x,z,y)??0)

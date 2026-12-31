@@ -354,6 +354,7 @@ export class ProceduralTerrain implements Terrain {
     look.setSummit(this.summitHeight())
     look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
     look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
+    look.setGardenLights(this.colony?.lights ?? [])
     this.syncFireHistory()
     this.syncFireFissures()
     if (this.look.coverShade) look.setCoverShade(this.look.coverShade)
@@ -819,6 +820,10 @@ export class ProceduralTerrain implements Terrain {
 
   private dropColony() {
     this.colonyReady = undefined
+    if (this.colony?.lights) {
+      this.look.setGardenLights([])
+      this.clip?.look.setGardenLights([])
+    }
     this.colony?.dispose()
     this.colony = undefined
   }
@@ -857,7 +862,11 @@ export class ProceduralTerrain implements Terrain {
       if (stale()) return
       const colony = await makeColony({ game: this.game, ground: this.sampler, plan, materials: this.spaceBases.colonyMaterials }, stale)
       if (stale()) colony?.dispose()
-      else this.colony = colony
+      else {
+        this.colony = colony
+        this.look.setGardenLights(colony?.lights ?? [])
+        this.clip?.look.setGardenLights(colony?.lights ?? [])
+      }
     })
     this.colonyReady = ready
   }
