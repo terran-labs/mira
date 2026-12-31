@@ -1121,6 +1121,10 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       // downstream advection smoothly to zero inside pools so flowing and still lava share one
       // continuous world-space UV field without any straight transition seam.
       const confluence = attribute<'vec2'>('confluence', 'vec2')
+      // Only a fitted feeder has both coordinates negative. Accelerate
+      // its river pattern as the banks close in, without changing pools.
+      const falling = confluence.x.negate().toVar()
+      const feeder = min(falling, confluence.y.negate()).clamp(0, 1).toVar()
       const rawSettle = confluence.x.clamp(0, 1).toVar()
       const settle = float(rawSettle).toVar()
       If(rawSettle.greaterThan(0.001).and(rawSettle.lessThan(0.999)), () => {
@@ -1138,16 +1142,17 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
         const blendedDir = mix(stillDirection, rDir, flowAmt).toVar()
         const bLenSq = blendedDir.dot(blendedDir).toVar()
         If(bLenSq.greaterThan(1e-6), () => { flowDir.assign(blendedDir.mul(inverseSqrt(bLenSq))) })
-        const ex = rDir.mul(LAVA_RIVER_FLOW.speedBoost).sub(stillDirection).mul(flowAmt)
+        const speedUp = feeder.mul(.65).add(1).mul(LAVA_RIVER_FLOW.speedBoost)
+        const ex = rDir.mul(speedUp).sub(stillDirection).mul(flowAmt)
         excess.assign(vec3(ex.x, ex.y, flowAmt))
       })
       const riverColour = shade(positionWorld.xz, flowDir, stillFlowOffset, excess, depthIn, cool, sScale, bubble, hullRim, hullCore, crackBand).toVar()
-      // Negative blend belongs only to a split lava fall. Its second
-      // component advances in flight time, so streaks lengthen and
-      // accelerate down the arc even where xz hardly changes.
-      const falling = confluence.x.negate().toVar()
-      If(falling.greaterThan(.001), () => {
-        const t = confluence.y.toVar()
+      // Break the river skin in the last five metres. Match the strand
+      // phase at the lip, then use flight time down the falling arc.
+      const lipRun = 5
+      If(falling.greaterThan(.001).and(confluence.y.greaterThan(-lipRun)), () => {
+        const stretch = hermite(confluence.y, -lipRun, 1 / lipRun).toVar()
+        const t = max(confluence.y, confluence.y.mul(1 / 6)).toVar()
         const x = uv().x.toVar()
         const travel = t.sub(clock.mul(.76)).toVar()
         const bend = noise(vec2(x.mul(.85), travel.mul(3.2))).sub(.5).toVar()
@@ -1169,7 +1174,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
         // the slower lava. The step must not leave a straight white bar.
         const edge = hermite(edgeAttr.add(bend.mul(.82)), .14, .61)
         const gain = edge.mul(.81).add(.09).mul(streak.mul(.7).add(.54))
-        const share = hermite(falling.add(eddy.mul(.45)), .06, 1.18)
+        const share = hermite(falling.add(eddy.mul(.45)), .06, 1.18).mul(stretch)
         riverColour.assign(mix(riverColour, flame.mul(gain), share))
       })
       return riverColour

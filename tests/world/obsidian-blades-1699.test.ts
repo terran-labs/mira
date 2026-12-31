@@ -140,6 +140,13 @@ it('carries a steep feeder over the last bed triangle without a dry break', () =
     { bankTucked: true, alongSurface: true, lavaBanks: { cell: 4 } })
   const mesh = new Mesh(geometry, new MeshBasicMaterial({ side: DoubleSide }))
   try {
+    // A normalized fraction stretches the curtain over the entire hillside.
+    // Each upstream row must report its surface distance back from the lip.
+    const pos = geometry.getAttribute('position'), uv = geometry.getAttribute('uv')
+    const blend = geometry.getAttribute('confluence')
+    const lip = Array.from({ length: pos.count }, (_, i) => i).find(i => pos.getZ(i) === 0)!
+    expect(blend.getY(lip)).toBe(0)
+    for (let i = 0; i < lip; i++) expect(blend.getY(i)).toBeCloseTo(uv.getY(i) - uv.getY(lip), 4)
     const ray = new Raycaster(new Vector3(), new Vector3(0, -1, 0))
     for (let z = -12; z < 0; z += .25) {
       ray.ray.origin.set(0, 30, z)
