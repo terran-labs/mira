@@ -454,13 +454,22 @@ export function readArrivalView(sampler: HeightSampler, x: number, z: number, de
     }
   }
 
+  if (chosen < 0) { tier = 2; chosen = pick(b => b.coneOpen && !b.waterNear) }
+  if (chosen < 0) chosen = pick(b => b.coneOpen)
+  if (chosen < 0) { tier = 3; chosen = pick(b => !b.closed) }
+  const hemmed = chosen < 0
+  if (hemmed) tier = 4
+
+  // Where the designed bearing wins, keep it exactly: the pad sits as it always has.
+  let heading = hemmed || chosen === nearest ? designed : ring[chosen].heading
+
   // Room links and worlds without a canyon start use the shared pad.
   // The worker passes terrainHalfAngle when checking a canyon lane,
   // where riftLanding already ranks the walls and reserves the exit.
-  if (base && terrainHalfAngle === undefined && hasMarsOceans(data.settings) && !data.shaped && !data.built?.length) {
+  if (!hemmed && base && terrainHalfAngle === undefined && hasMarsOceans(data.settings) && !data.shaped && !data.built?.length) {
     const framing = riftFraming(sampler, x, z, chaseEye, bend, farReach, wallAngle)
-    let best = chosen < 0 ? 0 : framing(chosen === nearest ? designed : ring[chosen].heading)
-    if (!best) {
+    if (!framing(heading)) {
+      let best = 0
       for (const [i, b] of ring.entries()) {
         if (b.closed || b.waterNear || !b.drives || b.clearance < baseRoom) continue
         // Keep the whole cone clear of buildings and nearby walls.
@@ -469,12 +478,12 @@ export function readArrivalView(sampler: HeightSampler, x: number, z: number, de
           if (blockedSide[(i + k + ARRIVAL_RING) % ARRIVAL_RING]) { blocked = true; break }
         }
         if (blocked) continue
-        // The nearest sector stands for the exact designed heading.
-        if (i === nearest && !laneDrives((u, v) => sampler.heightAt(u, v), { x, z }, Math.sin(designed), Math.cos(designed), waterNear)) continue
-        const score = framing(i === nearest ? designed : b.heading)
+        const score = framing(b.heading)
         if (score <= best) continue
-        chosen = i
-        kept = i === nearest
+        // Keep the tested lane even when it shares a sector with the
+        // designed bearing. A few degrees can put a wheel on a bank.
+        heading = b.heading
+        kept = heading === designed
         tier = b.coneOpen ? 1 : 3
         best = score
         if (best === 14) break
@@ -482,14 +491,6 @@ export function readArrivalView(sampler: HeightSampler, x: number, z: number, de
     }
   }
 
-  if (chosen < 0) { tier = 2; chosen = pick(b => b.coneOpen && !b.waterNear) }
-  if (chosen < 0) chosen = pick(b => b.coneOpen)
-  if (chosen < 0) { tier = 3; chosen = pick(b => !b.closed) }
-  const hemmed = chosen < 0
-  if (hemmed) tier = 4
-
-  // Where the designed bearing wins, keep it exactly: the pad sits as it always has.
-  const heading = hemmed || chosen === nearest ? designed : ring[chosen].heading
   return { heading, designed, designedClosed, kept, closed: hemmed && designedClosed, hemmed, tier, ring }
 }
 
