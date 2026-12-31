@@ -257,7 +257,7 @@ function strata(rgb: N, d: N, vent: N, storm: N, noise: Noise, L: Light, lights:
   const stormAmt = lights.cosmic ? lights.cosmic.y : float(0)
   const duskAmt = lights.cosmic ? lights.cosmic.z : float(0)
   const topReach = mix(float(0.64), float(0.48), cosmicX.mul(float(1).sub(stormAmt)))
-  const sheet = smoothstep(0.15, 0.95, grain).mul(fade(0.14, topReach, layer)).mul(smoothstep(-0.2, 0.05, layer))
+  const sheet = smoothstep(0.15, 0.95, grain).mul(float(1).sub(smoothstep(float(0.14), topReach, layer))).mul(smoothstep(-0.2, 0.05, layer))
   // Thin ash seen from below: on Fire, deep obsidian-plum ash tops with fiery molten-gold/vermilion rim
   // backlighting and magma underglow from the caldera below (#1695).
   const raking = fade(0.1, 0.5, L.dir.y).mul(smoothstep(-0.12, 0.02, L.dir.y)).mul(max(dot(d, L.dir), 0).mul(0.6).add(0.4))
