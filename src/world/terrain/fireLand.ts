@@ -68,10 +68,10 @@ function slab(l: TerrainLayout, s: TerrainSettings, x: number, z: number, tilt: 
 
   // The lower bench runs out into the lava. Where the scarp is breached
   // a tongue of scree continues up the full bank, providing a way out.
-  const beach = 13 + pass * (24 + 18 * canyon)
+  const beach = 12 + pass * (17 + 12 * canyon)
   // A channel cuts a plane through the folds. Multiplying the full
   // relief by a bank mask carries each bump down to the waterline.
-  return Math.min(top, Math.max(0, margin) * (10 + step * level) / beach) + Math.min(0, margin * .42)
+  return Math.min(top, Math.max(0, margin) * (16 + step * level) / beach) + Math.min(0, margin * .42)
 }
 
 function cone(l: TerrainLayout, x: number, dz: number, r: number, ux: number, uz: number) {

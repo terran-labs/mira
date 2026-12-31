@@ -30,7 +30,8 @@ function fracturePlan(l: TerrainLayout, s: TerrainSettings) {
     const x = 4 * Math.round((alongX ? a : b) / 4)
     const z = 4 * Math.round((alongX ? b : a) / 4)
     const angle = wind + (((h >>> 16) & 255) / 255 - .5) * 1.13 + (k % 8 === 0 ? 1.36 : 0)
-    const axis = Math.round(angle * 4 / Math.PI) & 3
+    const direction = Math.round(angle * 4 / Math.PI) & 3
+    const axis = direction === 3 && (k & 3) ? ((k >>> 7) & 2) : direction
     const dx = axis === 0 ? 1 : axis === 2 ? 0 : Math.SQRT1_2
     const dz = axis === 0 ? 0 : axis === 2 ? 1 : axis === 1 ? dx : -dx
     // Rapier and the clipmap both cut from (1,0) to (0,1). The other
@@ -95,8 +96,8 @@ export function pressure(l: TerrainLayout, s: TerrainSettings, x: number, z: num
     // Plane cuts at the two ends close the crack and leave a way out.
     const climb = foldHeight(Math.max(0, back - leg.crown)) * (1 + Math.sign(d) * leg.bias / 8)
     // Keep the return face climbable even on the narrowest fractures.
-    // The crack floor stays 3 to 8 m below its lips.
-    const relief = Math.min(climb, end * .49) + Math.min(0, back + leg.crown) * .89
+    // The narrowest lips stand one grid interval above the crack floor.
+    const relief = Math.min(climb, end * .52) + Math.min(0, back + leg.crown) * .96
     height = Math.max(height, relief)
     mask.glass = Math.max(mask.glass, smoothstep(0, 6, end) * smoothstep(16, 10, back))
   }
