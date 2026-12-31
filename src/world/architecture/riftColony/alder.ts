@@ -20,7 +20,7 @@ export function* orchard(trees: Planting[]) {
       const scale = height/8.2
       const p=tree.getAttribute('position')
       const warm=new Float32Array(p.count)
-      for(let j=0;j<p.count;j++)warm[j]=Math.max(0,1-p.getY(j)/8.2)**2
+      for(let j=0;j<p.count;j++)warm[j]=Math.max(0,1-p.getY(j)/8.2)**1.5
       tree.setAttribute('gardenLight',new Float32BufferAttribute(warm,1))
       models.push(tree.scale(scale,scale,scale).rotateY(i*2.4).translate(x,y,z))
     }
@@ -39,7 +39,7 @@ export function* orchard(trees: Planting[]) {
 }
 
 /** Paint the same full resolution leaves as the forest, in parallel with
- * the buildings. A failed or silent worker falls back to the same painter. */
+ * the buildings. Only covered entries may fall back to painting on the page. */
 export function startGardenPaint() {
   let worker: Worker | undefined
   let levels: AtlasLevels | undefined
@@ -69,6 +69,6 @@ export function startGardenPaint() {
 export function gardenMaterial(levels?: AtlasLevels) {
   const atlas = coniferAtlas(.5,levels ?? alderAtlasLevels())
   const material = coniferMaterial(atlas,0)
-  material.emissiveNode = texture(atlas).rgb.mul(vec3(.12,.13,.045).add(vec3(5.7,2.4,.28).mul(attribute('gardenLight','float'))))
+  material.emissiveNode = texture(atlas).rgb.mul(vec3(.095,.11,.032).add(vec3(5.7,2.4,.28).mul(attribute('gardenLight','float'))))
   return material
 }

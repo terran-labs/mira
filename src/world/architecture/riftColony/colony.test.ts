@@ -1,4 +1,4 @@
-import { beforeAll, expect, it } from 'vitest'
+import { beforeAll, expect, it, vi } from 'vitest'
 import { MeshStandardNodeMaterial, PerspectiveCamera, Scene } from 'three/webgpu'
 import { harness } from '../../../../tests/vehicles2/harness'
 import { followRoute, type P } from '../../../../tests/world/spaceBaseDriver'
@@ -156,3 +156,36 @@ it('leaves the close garden out of a canyon entry but keeps the roof solid and h
   }finally{part.dispose();solid.dispose();world.free()}
   expect(scene.children).toHaveLength(0)
 })
+
+it('keeps the planted terraces and glass hidden until ready even if the leaf worker fails',async()=>{
+  const world=createWorld(9.81),solid=new MeshStandardNodeMaterial()
+  const scene=new Scene(),camera=new PerspectiveCamera()
+  camera.position.set(town.x,40,town.z)
+  let reveal:(()=>void)|undefined,withdrawn=false
+  const game={world,camera,scene,worldInView:false,
+    warmHiddenMeshes:(_meshes:unknown,ready?:()=>void)=>{
+      reveal=ready
+      return ()=>{withdrawn=true}
+    }}
+  const plan={town,townPad:pad,launch,port:pad,solar:pad,points:[],rocks:[],townStop:0,portStop:0}
+  const canyon={...ground,data:{...ground.data,riftStart:{x:town.x+440,z:town.z}}} as unknown as HeightSampler
+  const part=await makeTown({game,ground:canyon,plan,materials:{solid,glass:solid}})
+  if(!part)throw Error('Missing town')
+  vi.stubGlobal('Worker',undefined)
+  try{
+    await part.warm()
+    part.draw()
+    expect(scene.getObjectByName('Lantern glass')).toBeUndefined()
+    game.worldInView=true
+    part.draw()
+    await vi.waitFor(()=>expect(reveal).toBeDefined())
+    part.draw()
+    expect(scene.getObjectByName('Lantern glass')?.visible).toBe(false)
+    reveal!()
+    part.draw()
+    expect(scene.getObjectByName('Lantern glass')?.visible).toBe(true)
+    expect(scene.getObjectByName('Lantern terraces')?.visible).toBe(false)
+  }finally{vi.unstubAllGlobals();part.dispose();solid.dispose();world.free()}
+  expect(withdrawn).toBe(true)
+  expect(scene.children).toHaveLength(0)
+}

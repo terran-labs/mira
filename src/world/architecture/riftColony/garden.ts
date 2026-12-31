@@ -19,12 +19,12 @@ const radius=76, sill=23
 
 // One local frame for the shell, the green terraces and their collision
 // surfaces. The streets continue beneath the glass ring to the central court.
-function* structure(town:TownSite,far:boolean,climb:Station[],collisionOnly:boolean,ground?:{heightAt(x:number,z:number):number}) {
+function* structure(town:TownSite,far:boolean,climb:Station[],collisionOnly:boolean,ground?:{heightAt(x:number,z:number):number},paintedLeaves=true) {
   const positions:number[]=[],paint:number[]=[],index:number[]=[],panes:number[]=[]
   const solid:number[]=[],triangles:number[]=[]
   const trees:Planting[]=[]
   function barrier(a:Vector3,b:Vector3,c:Vector3,d?:Vector3) {
-    if(far)return
+    if(!collisionOnly)return
     const i=solid.length/3
     for(const p of d?[a,b,c,d]:[a,b,c])solid.push(p.x,p.y,p.z)
     triangles.push(i,i+1,i+2)
@@ -72,7 +72,7 @@ function* structure(town:TownSite,far:boolean,climb:Station[],collisionOnly:bool
       barrier(edge[0],edge[1],edge[2],edge[3])
       if(collisionOnly)continue
       const inner=edge.map(p=>p.clone().lerp(centre,far?.032:.045))
-      for(let j=1;j<inner.length-1;j++){
+      if(!far)for(let j=1;j<inner.length-1;j++){
         for(const q of [inner[0],inner[j],inner[j+1]])panes.push(q.x,q.y,q.z)
       }
       for(let j=0;j<edge.length;j++){
@@ -219,9 +219,18 @@ function* structure(town:TownSite,far:boolean,climb:Station[],collisionOnly:bool
       band(r,y-.34,r-.25,y,ceramic,true)
       band(r-.25,y,inner-1,y,moss,true)
       if(r===76)band(inner-1,low,r-1,low,litStone,true)
-      if(!far){
+      if(!far&&!collisionOnly){
+        // A walk around the inner gallery with a lit edge on each side.
+        if(r===53){
+          band(31.6,y+.05,32,y+.05,cream)
+          fade([198,119,61,glow],earth,point(i,32,y+.05),point(j,32,y+.05),
+            point(j,36.8,y+.05),point(i,36.8,y+.05))
+          band(36.8,y+.05,37.1,y+.05,amber)
+          if(i%8===0)lantern(point(i,37.55,y))
+          rosette(point(i,38.8,y),i,1.05+(i%5)*.24)
+        }
         band(r-2,y+.06,r-2.5,y+.06,amber)
-        fade([182,109,53,glow],earth,point(i,r-2.5,y+.06),point(j,r-2.5,y+.06),
+        fade([205,137,72,glow],earth,point(i,r-2.5,y+.06),point(j,r-2.5,y+.06),
           point(j,r-6,y+.06),point(i,r-6,y+.06))
         band(r-6,y+.06,r-6.35,y+.06,cream)
         if(i%6===0)lantern(point(i,r-1.55,y))
@@ -238,9 +247,9 @@ function* structure(town:TownSite,far:boolean,climb:Station[],collisionOnly:bool
         post(p,h*.07,h*.58,h*.29,pine)
         post(raised(p,h*.58),h*.29,h*.36,.4,moss)
       }else{
-        if((i/step)%4===0)trees.push({x:p.x,y:p.y,z:p.z,height:h})
+        if(paintedLeaves&&(i/step)%4===0)trees.push({x:p.x,y:p.y,z:p.z,height:h})
         else palm(p,h,i)
-        if(i%2===0)palm(point(i+1,r-9,y+.08),3+i%6,i+1)
+        if(i%2===0)palm(point(i+1,r-10.5,y+.08),3+i%6,i+1)
       }
     }
     yield
@@ -300,8 +309,8 @@ function* structure(town:TownSite,far:boolean,climb:Station[],collisionOnly:bool
   const light:number[]=[]
   for(let i=1;i<panes.length;i+=3){
     const h=1-(panes[i]-sill)/88
-    const w=.04+.48*h*h*h*h
-    light.push(w,w*.395,w*.082)
+    const w=.055+.57*h*h*h*h
+    light.push(w,w*.45,w*.103)
   }
   if(!far&&ground){
     const spill=(i:number,r:number,w:number)=>{
@@ -326,11 +335,10 @@ export function* gardenHull(town:TownSite,climb:Station[]){
   return {solid:new Float32Array(solid),triangles:new Uint32Array(triangles)}
 }
 
-export function* garden(town:TownSite,far:boolean,climb:Station[],ground?:{heightAt(x:number,z:number):number}){
-  const {positions,paint,index,panes,light,trees,solid,triangles}=yield* structure(town,far,climb,false,ground)
+export function* garden(town:TownSite,far:boolean,climb:Station[],ground?:{heightAt(x:number,z:number):number},paintedLeaves=true){
+  const {positions,paint,index,panes,light,trees}=yield* structure(town,far,climb,false,ground,paintedLeaves)
   const glass=new BufferGeometry()
   glass.setAttribute('position',new Float32BufferAttribute(panes,3))
   glass.setAttribute('color',new Float32BufferAttribute(light,3))
-  return {shell:painted(positions,paint,index).geometry,glass,trees,
-    solid:new Float32Array(solid),triangles:new Uint32Array(triangles)}
+  return {shell:painted(positions,paint,index).geometry,glass,trees}
 }

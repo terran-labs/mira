@@ -46,38 +46,41 @@ export async function habitat({game,ground,materials,plan}:Site,climb:Station[],
   let painter:ReturnType<typeof startGardenPaint>|undefined
   let release:(()=>void)|undefined
   function* detail(){
-    const near=yield* garden(town,false,climb,ground)
+    // A failed painter leaves a planted garden. Use the untextured
+    // palms in the shell batch instead of painting on a driving frame.
+    const levels=painter?.levels
+    const near=yield* garden(town,false,climb,ground,!pending||!!levels)
     let grove:BufferGeometry|undefined
     let adopted=false
     try{
       yield
       grove=yield* orchard(near.trees)
-      if(!grove)return
       yield
-      // A missing worker on a covered
-      // entry can use the synchronous fallback, never on a driving frame.
-      if(pending&&!painter?.levels)return
-      const leaves=gardenMaterial(painter?.levels)
+      if(disposed||cancelled())return
+      const leaves=grove?gardenMaterial(levels):undefined
       painter=undefined
       const amber=new MeshBasicNodeMaterial({vertexColors:true,transparent:true,
         blending:AdditiveBlending,side:DoubleSide,depthWrite:false})
       amber.forceSinglePass=true
       const shell=new Mesh(near.shell,materials.solid)
       const glass=new Mesh(near.glass,amber)
-      const trees=new Mesh(grove,leaves)
+      const trees=grove&&leaves?new Mesh(grove,leaves):undefined
       shell.name='Lantern terraces'
       glass.name='Lantern glass'
-      trees.name='Lantern grove'
-      shell.receiveShadow=trees.receiveShadow=true
+      if(trees){
+        trees.name='Lantern grove'
+        trees.receiveShadow=true
+      }
+      shell.receiveShadow=true
       registerAcrossWater(glass,'above')
-      const hidden=[shell,glass,trees]
+      const hidden:Mesh[]=trees?[shell,glass,trees]:[shell,glass]
       for(const mesh of hidden){mesh.visible=false;mesh.position.copy(distant.position)}
       scene.add(...hidden)
       meshes.push(...hidden)
       release=()=>{
         unregisterAcrossWater(glass)
-        leaves.map?.dispose()
-        leaves.dispose()
+        leaves?.map?.dispose()
+        leaves?.dispose()
         amber.dispose()
       }
       adopted=true

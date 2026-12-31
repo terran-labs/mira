@@ -8,14 +8,17 @@ import { edge, frame, halfWidth, hub, left, reverse, shift, type Station, type T
 type P = SitePoint
 type Face = [P,P,P]
 type Streets = ReturnType<typeof townRoutes>
-const asphalt = SPACE_BASE_PARTS.findIndex(p=>p.finish===SPACE_BASE_FINISH.asphalt)
+const asphalt = SPACE_BASE_PARTS.findIndex(p=>p.finish===SPACE_BASE_FINISH.asphalt && p.surface[2]>0)
 const rim = SPACE_BASE_PARTS.findIndex(p=>p.finish===SPACE_BASE_FINISH.trim)
 const joint = SPACE_BASE_PARTS.findIndex(p=>p.finish===SPACE_BASE_FINISH.concrete)
 // Use the steady colour of the luminous planting for lane guidance.
 // Calendar lights belong on lamps, never on a lane boundary.
 const lamp = SPACE_BASE_PARTS.findIndex(p=>p.surface[2]>1.3)
 const paving = [80,82,93,joint]
-const worn = [69,76,92,asphalt]
+const worn = [71,81,101,asphalt]
+const wash:Record<number,number[]>={
+  8.52:[62,173,196,lamp],6:[41,86,112,lamp],3:[23,27,39,lamp],
+}
 const bronze = [170,101,64,rim]
 const amber = [255,173,66,lamp]
 const sky = [103,243,255,lamp]
@@ -57,15 +60,14 @@ export function deck(town:TownSite,roads:Streets, distant=false) {
       // aggregate. Set the worn wheel paths and centre inlay in the pour.
       const marking=line===roads.loop || i%4!==0 ? amber : bronze
       const widths=distant ? [9,-9] : [9,8.52,6,3,.12,-.12,-3,-6,-8.52,-9]
-      const paint=distant ? [paving] : [sky,paving,worn,paving,marking,paving,worn,paving,sky]
+      const paint=distant ? [paving] : [sky,paving,paving,worn,marking,worn,paving,paving,sky]
       for(let k=0;k<paint.length;k++){
         const l=widths[k],r=widths[k+1]
         quad(edge(a,l),edge(b,l),edge(b,r),edge(a,r),paint[k],distant?undefined:driving)
-        // Use the existing transverse cuts for the blue wash. It dies
-        // away before the wheel tracks reach the centre inlay.
-        if(!distant&&(k===1||k===7)){
-          const bright=[64,162,191,lamp], dim=[39,75,93,lamp]
-          const near=k===1?bright:dim, far=k===1?dim:bright
+        // Carry the blue wash all the way across the tyre lanes.
+        // The central strip keeps its asphalt finish and gold inlay.
+        if(!distant&&(k===1||k===2||k===6||k===7)){
+          const near=wash[Math.abs(l)], far=wash[Math.abs(r)]
           colors.splice(colors.length-16,16,...near,...near,...far,...far)
         }
       }

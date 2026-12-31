@@ -1268,6 +1268,8 @@ The garden shares the port's stone. Its roof and terraces have collision at entr
 From a distant canyon the first view uses the untextured rings and crowns.
 After the dive a worker paints the alders. The close terraces, amber glass and
 grove prepare out of sight in slices and wait for the hidden mesh queue.
+If painting fails during play, the close garden uses the same untextured palms
+as its other beds. Only an arrival under cover can paint leaves on the page.
 A return near the town prepares them under cover instead. At the reference
 field of view, the distance levels meet around 370 m with a margin on either side.
 The garden paints only the alder foliage and bark in a 512 square atlas, at
