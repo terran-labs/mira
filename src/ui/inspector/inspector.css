@@ -200,8 +200,16 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row > .wi-gravity
 .mira-shell.is-focus .world-inspector { opacity: 0; pointer-events: none; }
 .is-focus .shell-hud, .is-focus .hud-navigation, .is-focus .shell-minimap { opacity: 0; pointer-events: none; }
 
-.focus-hud { position: fixed; inset: 0; z-index: 12; pointer-events: none; opacity: 0; transition: opacity .55s ease; color: #fff; font: 600 13px/1 var(--font-condensed); letter-spacing: .14em; text-transform: uppercase; font-variant-numeric: tabular-nums; text-shadow: var(--hud-under, 0 0 1px rgb(0 8 14 / .9), 0 1px 10px rgb(0 8 14 / .4)); }
-.is-focus:is(.is-playing, [data-hud-ready]) .focus-hud { opacity: 1; }
+.focus-hud { position: fixed; inset: 0; z-index: 12; pointer-events: none; opacity: 1; transition: opacity .55s ease; color: #fff; font: 600 13px/1 var(--font-condensed); letter-spacing: .14em; text-transform: uppercase; font-variant-numeric: tabular-nums; text-shadow: var(--hud-under, 0 0 1px rgb(0 8 14 / .9), 0 1px 10px rgb(0 8 14 / .4)); }
+/* Driving instruments (arcs, speed/altitude readouts, reticle) show while cursor is captured (.is-focus) or on touch. */
+.focus-hud > svg, .focus-hud .fh-left, .focus-hud .fh-right { opacity: 0; transition: opacity .55s ease; }
+.is-focus:is(.is-playing, [data-hud-ready]) .focus-hud > svg,
+.is-focus:is(.is-playing, [data-hud-ready]) .focus-hud .fh-left,
+.is-focus:is(.is-playing, [data-hud-ready]) .focus-hud .fh-right { opacity: 1; }
+/* Planet name and biome type (.fh-top, #1691): hide while cursor is locked so the sky stays clean,
+   and fade in smoothly when unlocked with the same .45s ease cadence as the unlocked HUD chrome. */
+.focus-hud .fh-top { opacity: 1; transition: opacity .45s ease; }
+.mira-shell.is-focus .focus-hud .fh-top { opacity: 0; }
 .mira-shell:not(.is-playing, [data-hud-ready]) .focus-hud { display: none; }
 .focus-hud svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .focus-hud .fh-line { fill: none; stroke: rgb(255 255 255 / .95); stroke-width: 1.2; vector-effect: non-scaling-stroke; filter: var(--hud-line-under); }
@@ -216,7 +224,7 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row > .wi-gravity
 .fh-read b { font-weight: 600; font-size: 26px; letter-spacing: .04em; color: #fff; }
 .fh-read small { font-size: 11px; color: #fff; }
 .fh-top { left: 50%; top: 34px; translate: -50% 0; text-align: center; justify-items: center; }
-@media (prefers-reduced-motion: reduce) { .world-inspector, .focus-hud, .mira-shell .shell-hud, .mira-shell .hud-navigation, .mira-shell .shell-minimap { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .world-inspector, .focus-hud, .focus-hud > svg, .focus-hud .fh-left, .focus-hud .fh-right, .focus-hud .fh-top, .mira-shell .shell-hud, .mira-shell .hud-navigation, .mira-shell .shell-minimap { transition: none; } }
 
 /* Shell rules for paragraphs, fields and outputs are written for the lobby's large type;
    inside the inspector everything is compact. */
