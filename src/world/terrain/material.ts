@@ -4130,8 +4130,15 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const face = positionView.dFdx().cross(positionView.dFdy()).toVar()
       const oriented = face.mul(face.dot(shadedNormal).sign().div(max(face.length(), 1e-10)))
       material.normalNode = mix(vec3(shadedNormal), oriented, glass).normalize()
-      material.roughnessNode = mix(float(material.roughnessNode as GroundNode), float(.76), glass)
-      ownAo = skipInNormalsPrePass(hollow.mul(mix(float(1), float(.29), glass)), float(1))
+      // Open the sky reflection a little on the unlit side. The sky
+      // supplies the colour and level, including the change at dusk.
+      const shade = smoothstep(-.32, .35, surfaceNormal.dot(sunDir)).oneMinus().mul(sunDaylight)
+      const sky = shade.mul(.53).add(.32)
+      const fill = glass.mul(shade).mul(fine.mul(.004).add(.007))
+      material.colorNode = vec3(material.colorNode as GroundNode).add(fill)
+      const rough = fine.mul(.18).add(.72).clamp(.52, .9)
+      material.roughnessNode = mix(float(material.roughnessNode as GroundNode), rough, glass)
+      ownAo = skipInNormalsPrePass(hollow.mul(mix(float(1), sky, glass)), float(1))
     }
     if (material.aoNode !== ownAo) material.aoNode = ownAo
     if (!banks || !biomeLava) {

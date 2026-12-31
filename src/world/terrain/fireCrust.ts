@@ -4,7 +4,7 @@ import { hash2, smoothstep } from './noise'
 
 interface Fold {
   x: number; z: number; dx: number; dz: number
-  length: number; gap: number; bias: number; rake: number
+  length: number; gap: number; bias: number; rake: number; crown: number
 }
 
 /** Scatter finite straight fractures across the cooled flows. Neighbouring
@@ -13,8 +13,8 @@ function fracturePlan(l: TerrainLayout, s: TerrainSettings) {
   const size = l.half * 2
   const broken = smoothstep(.2, .68, s.cragDensity)
   const high = smoothstep(124, 182, s.mesaHeight)
-  const rows = Math.max(3, Math.round(size / (56 - 17 * broken - 11 * high)))
-  const cols = Math.max(3, Math.round(size / (166 - 104 * broken - 40 * high)))
+  const rows = Math.max(3, Math.round(size / Math.max(35, 54 - 19 * broken - 19 * high)))
+  const cols = Math.max(3, Math.round(size / Math.max(55, 166 - 104 * broken - 79 * high)))
   const pitch = size / rows, span = size / cols
   const wind = Math.atan2(l.windZ, l.windX)
   const alongX = Math.abs(l.windX) > Math.abs(l.windZ)
@@ -23,22 +23,31 @@ function fracturePlan(l: TerrainLayout, s: TerrainSettings) {
   const legs: Fold[] = []
   for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) {
     const h = hash2(i, j, l.seeds.ridge)
-    if (h % 3 === 0) continue
+    if (h % 3 === 0 && (broken > .5 || !(h & 4))) continue
     const k = hash2(i, j, l.seeds.spire)
     const a = (i + .25 + (k & 255) / 510) * pitch - l.half
     const b = (j + ((k >>> 8) & 255) / 256) * span - l.half
-    const x = alongX ? a : b, z = alongX ? b : a
+    const x = 4 * Math.round((alongX ? a : b) / 4)
+    const z = 4 * Math.round((alongX ? b : a) / 4)
     const angle = wind + (((h >>> 16) & 255) / 255 - .5) * 1.13 + (k % 8 === 0 ? 1.36 : 0)
-    const dx = Math.cos(angle), dz = Math.sin(angle)
-    const length = span * ((k % 7 === 0 ? .42 : .95) + (k >>> 24) / 512)
-    const gap = (h & 15) === 0 ? 18 : 4 + ((h >>> 4) & 7) * (.95 - .43 * broken)
+    const direction = Math.round(angle * 4 / Math.PI) & 3
+    const axis = direction === 3 && (k & 3) ? ((k >>> 7) & 2) : direction
+    const dx = axis === 0 ? 1 : axis === 2 ? 0 : Math.SQRT1_2
+    const dz = axis === 0 ? 0 : axis === 2 ? 1 : axis === 1 ? dx : -dx
+    // Rapier and the clipmap both cut from (1,0) to (0,1). The other
+    // diagonal needs two equal rows at the top to bridge that cut.
+    const row = axis & 1 ? 4 * Math.SQRT1_2 : 4
+    const crown = axis === 3 ? row / 2 : 0
+    const length = span * ((k % 7 === 0 ? .5 : 1.14) + (k >>> 24) / 480)
+    const width = (h & 15) === 0 ? 18 : 4 + ((h >>> 4) & 7) * (.74 - .36 * broken)
+    const gap = Math.round((width - crown) / row) * row + crown
     const bias = ((h >>> 11) & 7) * .16 - .56
-    const rake = ((k >>> 16) & 255) / 255 - .5
-    const leg = { x, z, dx, dz, length, gap, bias, rake }
+    const rake = [0, 0, 0, 0, 0, 0, 1, -1][(k >>> 16) & 7]
+    const leg = { x, z, dx, dz, length, gap, bias, rake, crown }
     legs.push(leg)
     // Index only the bins touched by the two slopes. Translate across
     // the seam once here so every height query uses the same local plane.
-    const across = gap + 24, along = length * .5 + Math.abs(rake) * across
+    const across = gap + crown + 24, along = length * .5 + Math.abs(rake) * across
     const rx = Math.abs(dx) * across + Math.abs(dz) * along
     const rz = Math.abs(dz) * across + Math.abs(dx) * along
     const x0 = Math.floor((x + l.half - rx) * scale), x1 = Math.floor((x + l.half + rx) * scale)
@@ -64,8 +73,8 @@ export interface Crust { glass: number }
 
 /** Three planes, steepening from 7 to 16 to 26 degrees toward the lip. */
 export function foldHeight(back: number) {
-  return Math.max(0, (24 - back) * .123) + Math.max(0, (16 - back) * .164)
-    + Math.max(0, (9 - back) * .201)
+  return Math.max(0, (24 - back) * .123) + Math.max(0, (17 - back) * .164)
+    + Math.max(0, (11 - back) * .201)
 }
 
 export function pressure(l: TerrainLayout, s: TerrainSettings, x: number, z: number, mask: Crust) {
@@ -81,12 +90,14 @@ export function pressure(l: TerrainLayout, s: TerrainSettings, x: number, z: num
     const u = x - leg.x, v = z - leg.z
     const d = u * leg.dx + v * leg.dz
     const back = Math.abs(d) - leg.gap
-    if (back >= 24) continue
+    if (back >= 24 + leg.crown) continue
     const end = leg.length * .5 - Math.abs(v * leg.dx - u * leg.dz + d * leg.rake)
     if (end <= 0) continue
     // Plane cuts at the two ends close the crack and leave a way out.
-    const climb = foldHeight(Math.max(0, back)) * (1 + Math.sign(d) * leg.bias / 8)
-    const relief = Math.min(climb, end * .49) + Math.min(0, back) * 1.31
+    const climb = foldHeight(Math.max(0, back - leg.crown)) * (1 + Math.sign(d) * leg.bias / 8)
+    // Keep the return face climbable even on the narrowest fractures.
+    // The narrowest lips stand one grid interval above the crack floor.
+    const relief = Math.min(climb, end * .52) + Math.min(0, back + leg.crown) * .96
     height = Math.max(height, relief)
     mask.glass = Math.max(mask.glass, smoothstep(0, 6, end) * smoothstep(16, 10, back))
   }

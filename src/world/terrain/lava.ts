@@ -1010,7 +1010,7 @@ function carveRiverChannelV2(
       // Lava undercuts the tables. Leave a low towpath, then expose
       // the flow ends except at the longer, climbable breaks in the wall.
       const climb = fire ? smoothstep(.53, .26, Math.abs(perlin(vx * .008, vz * .008, bankSeed))) : 1
-      let canyonTarget = surface + .25 + margin * .58 + (1 - climb) * Math.max(0, margin - 4) * 2.4
+      let canyonTarget = surface + .25 + margin * .58 + (1 - climb) * Math.max(0, margin - 4) * 1.55
       if (snow) canyonTarget += (graded - canyonTarget) * snow * (1 - smoothstep(cell, cell * 2, margin))
       if (canyonTarget < h[i]) {
         const wCut = roadProtect * (1 - smoothstep(localCrestOuter, maxReach, d))
