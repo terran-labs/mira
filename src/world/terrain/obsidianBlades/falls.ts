@@ -94,7 +94,8 @@ export function glassSill({ p, q, dx, dz, run, outer, rows }: Fall): Shard[] {
       const j = (i + 1) % 4
       faces.push({ loop: [i, i + 4, j + 4, j], broken: .14 })
     }
-    shards.push({ points, faces, height: high - foot, turn: Math.atan2(dx, dz), driftX: 0, driftZ: 0,
+    const height = Math.max(...points.map(v => v.y)) - foot
+    shards.push({ points, faces, height, turn: Math.atan2(dx, dz), driftX: 0, driftZ: 0,
       foot, seed: seed + shards.length })
   }
   slab([point(-outer, -BACK - .4, p.y - .35), point(outer, -BACK - .4, p.y - .35),
