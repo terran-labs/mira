@@ -61,6 +61,7 @@
  * write), and never saved.
  */
 import type { ParamValue } from '../../shared/params'
+import { resolveVanityAlias } from '../../shared/vanityAliases'
 import { graphicsOverride } from './renderOptions'
 
 export interface FlashSwitches {
@@ -161,12 +162,15 @@ export const LOW_REST: Readonly<Record<string, ParamValue>> = {
 
 const on = (q: URLSearchParams, name: string, value = '1') => q.get(name) === value
 
-export function readFlashSwitches(search: string): FlashSwitches {
+export function readFlashSwitches(search: string, pathname = ''): FlashSwitches {
   const q = new URLSearchParams(search)
   const post = q.get('post')
   const shadowMap = q.get('shadowMap')
   const gridStep = q.get('gridStep')
   const fb = q.get('fireBlackbody')
+  const vanityMeet = !q.get('meet') && !['room', 'seed', 'world', 'forge'].some(key => q.has(key))
+    ? resolveVanityAlias(pathname)?.meet
+    : undefined
   return {
     blank: on(q, 'blank'),
     shadows0: on(q, 'shadows', '0'),
@@ -222,7 +226,7 @@ export function readFlashSwitches(search: string): FlashSwitches {
     lateShaders: on(q, 'lateShaders') ? 1 : on(q, 'lateShaders', '0') ? 0 : null,
     capture: on(q, 'capture'),
     gfx: graphicsOverride(search),
-    meet: q.get('meet') || undefined,
+    meet: q.get('meet') || vanityMeet || undefined,
     diag: on(q, 'diag'),
     // Game.ts starts WebGL 2 on any ?webgl, whatever its value.
     webgl: q.has('webgl'),
@@ -306,7 +310,10 @@ export function flashSwitchNames(s: FlashSwitches): string[] {
   return out
 }
 
-export const flashSwitches: FlashSwitches = readFlashSwitches(typeof location === 'undefined' ? '' : location.search)
+export const flashSwitches: FlashSwitches = readFlashSwitches(
+  typeof location === 'undefined' ? '' : location.search,
+  typeof location === 'undefined' ? '' : location.pathname,
+)
 export const flashPins: Readonly<Record<string, ParamValue>> = pinnedParams(flashSwitches)
 
 /**

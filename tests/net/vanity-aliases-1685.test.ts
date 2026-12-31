@@ -11,6 +11,7 @@ import {
 } from '../../shared/vanityAliases'
 import { MEET_LINKS } from '../../src/world/meetLinks'
 import { readLinkStart } from '../../src/world/linkStart'
+import { readFlashSwitches } from '../../src/core/flashSwitches'
 import { inviteAddress, LobbyAddress, visiblePlayURL } from '../../src/ui/LobbyAddress'
 import { mountShareableLinks } from '../../src/dev/theLab/shareableLinks'
 import { forgeRoute } from '../../src/dev/theLab/forgeRoute'
@@ -224,6 +225,13 @@ describe('lobby-card-first readLinkStart & clean LobbyAddress handling (#1685)',
     const explicit = readLinkStart(new URLSearchParams('room=party&world=alpine.42'), () => {}, false, undefined, resolveVanityAlias('/yeti'))
     expect(explicit.asks).toBe(false)
     expect(explicit.card).toBeUndefined()
+
+    // flashSwitches.meet mirrors vanity meets so creature shaders warm under cover (#1685).
+    expect(readFlashSwitches('', '/Yeti').meet).toBe('yeti')
+    expect(readFlashSwitches('', '/cathedral').meet).toBe('mire-gecko')
+    expect(readFlashSwitches('', '/volcano').meet).toBeUndefined()
+    expect(readFlashSwitches('?room=party', '/yeti').meet).toBeUndefined()
+    expect(readFlashSwitches('?meet=polar-bear', '/yeti').meet).toBe('polar-bear')
   })
 
   it('keeps vanity URL in bar on lobby arrival, normalizes to / in play and on return, and emits clean invites', () => {
