@@ -138,8 +138,8 @@ const hash3 = Fn(([q]: [N]) => {
   return fract(p.xxy.add(p.yxx).mul(p.zyx))
 }, { q: 'vec3', return: 'vec3' }) as (q: N) => N
 
-/** Pure leaf helper computing rotating equirectangular atlas UV on a hit celestial sphere (#545). */
-export const celestialAtlasUvFn = Fn(([direction, disk, spin, slotIdx]: [N, N, N, N]) => {
+/** Unit sphere hit in the atlas frame, before rotation. */
+const celestialLocalNormal = Fn(([direction, disk]: [N, N]) => {
   const along = dot(direction, disk.xyz).toVar()
   const tanSq = max(0.0, float(1.0).sub(along.mul(along))).toVar()
   const hit = along.sub(sqrt(max(disk.w.mul(disk.w).sub(tanSq), 0)))
@@ -147,9 +147,70 @@ export const celestialAtlasUvFn = Fn(([direction, disk, spin, slotIdx]: [N, N, N
   const upRef = select(abs(disk.y).lessThan(0.95), vec3(0, 1, 0), vec3(1, 0, 0))
   const right = normalize(cross(upRef, disk.xyz)).toVar()
   const up = cross(disk.xyz, right).toVar()
-  const nx = dot(n, right)
-  const ny = dot(n, up)
-  const nz = dot(n, disk.xyz.negate())
+  return vec3(dot(n, right), dot(n, up), dot(n, disk.xyz.negate()))
+}, { direction: 'vec3', disk: 'vec4', return: 'vec3' })
+
+/** Resolve features smaller than a map cell on the rotating sphere. Both lighting
+ * paths use the same full precision coordinates. No longitude seam in the noise.
+ * The fourth channel fades the detail out before a disc gets too small to show it. */
+const planetDetail = Fn(([ray, disk, bodyMeta, tint, mapped, enabled]: [N, N, N, N, N, N]) => {
+  const result = vec4(0).toVar()
+  // Evaluate derivatives outside the ray hit branch, including on WebGPU.
+  const pixel = max(length(dFdy(ray)), 1e-6).toVar()
+  const along = dot(ray, disk.xyz).toVar()
+  const depth2 = disk.w.mul(disk.w).add(along.mul(along)).sub(1).toVar()
+  const alpine = bodyMeta.z.greaterThan(.5).and(bodyMeta.z.lessThan(1.5))
+  If(enabled.greaterThan(.5).and(tint.w.greaterThan(.5)).and(alpine.or(bodyMeta.y.greaterThanEqual(0)))
+    .and(disk.w.greaterThan(pixel.mul(18)))
+    .and(along.greaterThan(0)).and(depth2.greaterThan(0)), () => {
+    const radius = disk.w.div(pixel).toVar()
+    const local = celestialLocalNormal(ray, disk).toVar()
+    const c = cos(bodyMeta.x), s = sin(bodyMeta.x)
+    const p = vec3(local.x.mul(c).add(local.z.mul(s)), local.y, local.z.mul(c).sub(local.x.mul(s))).toVar()
+    // Project onto different planes for successive scales so the poles and
+    // the back of the planet don't repeat the front. Fade fine ridges at the limb.
+    const span = radius.mul(clamp(sqrt(depth2).div(disk.w).mul(2), 0, 1)).toVar()
+    const a = p.xy.add(p.z.mul(vec2(.57, -.38))).toVar()
+    const b = p.yz.add(p.x.mul(vec2(-.65, .48))).toVar()
+    const low = noiseFp32(a.mul(2.7).add(9.4)).toVar()
+    const hills = noiseFp32(b.mul(7.5).add(low.mul(.85))).toVar()
+    const crags = noiseFp32(a.mul(23).add(hills.mul(1.4))).toVar()
+    const rock = noiseFp32(b.mul(73).add(crags)).mul(smoothstep(34, 110, span)).toVar()
+    const relief = hills.mul(.34).add(crags.mul(.19)).add(rock.mul(.09)).toVar()
+    const surface = vec3(mapped.rgb).toVar()
+    If(alpine, () => {
+      // Keep Alpine's mapped continents on High. On a phone the lowest
+      // octave supplies the land mask without requiring a texture sampler.
+      const sea = mapped.b.sub(mapped.g).div(mapped.b.add(.035))
+      const coast = select(bodyMeta.y.greaterThanEqual(0), float(.26).sub(sea), low)
+        .add(relief).toVar()
+      const land = smoothstep(-.035, .035, coast)
+      const water = mix(vec3(.009, .052, .16), vec3(.025, .23, .35), smoothstep(-.38, .01, coast))
+      const pine = mix(vec3(.028, .098, .055), vec3(.24, .31, .125), smoothstep(-.12, .15, relief))
+      const ridge = float(1).sub(abs(hills.add(crags.mul(.52)).add(rock.mul(.26)))).toVar()
+      const cap = smoothstep(.65, .88, abs(p.y).add(relief.mul(.46)))
+      const snow = smoothstep(.77, 1, ridge.add(low.mul(.28))).mul(smoothstep(.1, .38, coast))
+      surface.assign(mix(mix(water, pine, land), vec3(.83, .9, .96), max(cap, snow)))
+    })
+    surface.mulAssign(float(1).add(crags.mul(.26)).add(rock.mul(.18)))
+    If(alpine.or(bodyMeta.z.greaterThan(1.5).and(bodyMeta.z.lessThan(2.5))), () => {
+      // Thin, broken fronts stretched along latitude and carried by the same spin.
+      const front = vec2(p.x.sub(p.z.mul(.72)).mul(5).add(hills.mul(.78)),
+        p.y.mul(9).add(low.mul(2)).add(hills.mul(.62))).toVar()
+      const curl = noiseFp32(front).toVar()
+      const cloud = curl.add(noiseFp32(front.mul(3.2).add(b.mul(6)).add(curl.mul(1.55))).mul(.64))
+        .add(rock.mul(.25)).add(crags.mul(.24))
+      surface.assign(mix(surface, vec3(.91, .96, 1), smoothstep(.22, .78, cloud).mul(.91)))
+    })
+    result.assign(vec4(surface, smoothstep(18, 48, radius)))
+  })
+  return result
+}, { ray: 'vec3', disk: 'vec4', bodyMeta: 'vec4', tint: 'vec4', mapped: 'vec4', enabled: 'float', return: 'vec4' })
+
+/** Pure leaf helper computing rotating equirectangular atlas UV on a hit celestial sphere (#545). */
+export const celestialAtlasUvFn = Fn(([direction, disk, spin, slotIdx]: [N, N, N, N]) => {
+  const local = celestialLocalNormal(direction, disk).toVar()
+  const nx = local.x, ny = local.y, nz = local.z
   const uLocal = fract(atan(nx, nz).add(spin).mul(1 / (Math.PI * 2)).add(0.5))
   const vLocal = clamp(asin(clamp(ny, -1, 1)).mul(1 / Math.PI).add(0.5), 0.02, 0.98)
   const row = floor(slotIdx.mul(1 / SKY_ATLAS_COLS))
@@ -164,7 +225,7 @@ const celestialBodyDiscF16 = wgslFn(`
 fn celestialBodyDiscF16(
   curCol : vec3<f32>, direction : vec3<f32>, disk : vec4<f32>, color : vec4<f32>,
   light : vec3<f32>, phase : f32, Fex : vec3<f32>, bg : vec3<f32>, behind : vec3<f32>, glare : vec3<f32>, sun : vec4<f32>,
-  flags : vec4<f32>, vis : f32, bodyMeta : vec4<f32>, texSample : vec4<f32>, soft : vec2<f32>
+  flags : vec4<f32>, vis : f32, bodyMeta : vec4<f32>, texSample : vec4<f32>, detail : vec4<f32>, soft : vec2<f32>
 ) -> vec3<f32> {
   let along = dot(direction, disk.xyz);
   let tanSq = max(0.0, 1.0 - along * along);
@@ -333,6 +394,7 @@ fn celestialBodyDiscF16(
         }
       }
     }
+    albedo = mix(albedo, vec3<f16>(detail.rgb), f16(detail.w));
     let ndotl = f16(dot(n, light));
     // A soft terminator (issue 640, sky.bodyTerminatorSoftness): Lambert outside a band of half width
     // soft.x round the line, (n.l + w)^2 / 4w inside it, so value and slope run on without a step.
@@ -371,7 +433,7 @@ fn celestialBodyDiscF16(
 `)
 
 /** Pure leaf WGSL helper for celestial body disc + surface shading (shared across all MAX_CELESTIAL_BODIES slots). */
-const celestialBodyDiscFp32Fn = Fn(([curCol, direction, disk, color, light, phase, Fex, bg, behind, glare, sun, flags, vis, bodyMeta, texSample, soft]: [N, N, N, N, N, N, N, N, N, N, N, N, N, N, N, N]) => {
+const celestialBodyDiscFp32Fn = Fn(([curCol, direction, disk, color, light, phase, Fex, bg, behind, glare, sun, flags, vis, bodyMeta, texSample, detail, soft]: [N, N, N, N, N, N, N, N, N, N, N, N, N, N, N, N, N]) => {
   const out = vec3(curCol).toVar()
   const skyNeedOn = flags.x.greaterThan(0.5)
   const openAmt = flags.y
@@ -545,6 +607,7 @@ const celestialBodyDiscFp32Fn = Fn(([curCol, direction, disk, color, light, phas
           })
         })
       })
+      albedo.assign(mix(albedo, detail.rgb, detail.w))
       const ndotl = dot(n, light).toVar()
       // A soft terminator (issue 640, sky.bodyTerminatorSoftness): see the f16 copy above.
       const lit = max(ndotl, 0).toVar()
@@ -581,7 +644,7 @@ const celestialBodyDiscFp32Fn = Fn(([curCol, direction, disk, color, light, phas
   return out
 }, {
   curCol: 'vec3', direction: 'vec3', disk: 'vec4', color: 'vec4', light: 'vec3',
-  phase: 'float', Fex: 'vec3', bg: 'vec3', behind: 'vec3', glare: 'vec3', sun: 'vec4', flags: 'vec4', vis: 'float', bodyMeta: 'vec4', texSample: 'vec4', soft: 'vec2', return: 'vec3',
+  phase: 'float', Fex: 'vec3', bg: 'vec3', behind: 'vec3', glare: 'vec3', sun: 'vec4', flags: 'vec4', vis: 'float', bodyMeta: 'vec4', texSample: 'vec4', detail: 'vec4', soft: 'vec2', return: 'vec3',
 })
 
 /**
@@ -596,11 +659,12 @@ const bodyTerminatorU = uniform(bodyTerminatorValue).setGroup(renderGroup).onRen
 export const callCelestialBodyDisc = (
   curCol: N, direction: N, disk: N, color: N, light: N, phase: N, Fex: N, bg: N, behind: N, glare: N, sun: N, flags: N, vis: N, bodyMeta: N, texSample: N,
 ): N => Fn((_: unknown[], builder: N) => {
+  const detail = planetDetail(direction, disk, bodyMeta, color, texSample, flags.x).toVar('skyPlanetDetail')
   if (useShaderF16(builder)) {
     enableF16(builder)
-    return celestialBodyDiscF16({ curCol, direction, disk, color, light, phase, Fex, bg, behind, glare, sun, flags, vis, bodyMeta, texSample, soft: bodyTerminatorU }) as N
+    return celestialBodyDiscF16({ curCol, direction, disk, color, light, phase, Fex, bg, behind, glare, sun, flags, vis, bodyMeta, texSample, detail, soft: bodyTerminatorU }) as N
   }
-  return celestialBodyDiscFp32Fn(curCol, direction, disk, color, light, phase, Fex, bg, behind, glare, sun, flags, vis, bodyMeta, texSample, bodyTerminatorU)
+  return celestialBodyDiscFp32Fn(curCol, direction, disk, color, light, phase, Fex, bg, behind, glare, sun, flags, vis, bodyMeta, texSample, detail, bodyTerminatorU)
 })()
 
 /** The sky's cloud layer settings, as nodes. AlienSkyMesh passes its uniforms. */
