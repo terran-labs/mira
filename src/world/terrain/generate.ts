@@ -25,6 +25,7 @@
 import { sealSeam } from './sampler'
 import { beginFireRelief, type FireRegions } from './fireRegions'
 import { fireLand } from './fireLand'
+import { fireApronPass } from './fireApron'
 import { bladePass, type BladeCluster, type Shelf } from './obsidianBlades/layout'
 import { hasPonds, pondPass, sculptPass, type SculptStamp } from './sculpt'
 import { keepOffPass, scatterPass, type KeepOut, type ScatterStamp } from './scatter'
@@ -2117,6 +2118,7 @@ export function passesForWorld(data: Pick<TerrainData, 'settings'>): TerrainPass
     passes.splice(passes.indexOf(connectRampRoadsPass), 1)
     passes.splice(passes.indexOf(spaceBasesPass), 0, connectRampRoadsPass)
     passes.splice(passes.indexOf(forestPass), 0, bladePass)
+    passes.splice(passes.indexOf(fireFissuresPass), 0, fireApronPass)
   }
   return passes
 }
