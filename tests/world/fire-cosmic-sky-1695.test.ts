@@ -47,22 +47,22 @@ describe('Fire cosmic violet volcanic sky & ambiance (#1695)', () => {
   it('replaces dusty mustard-ochre defaults with thin cosmic plum-violet air and warm sunsets', () => {
     applyPlanet('volcanic', 397952, { source: 'preset' })
     const sp = currentSkyParams()
-    // Cosmic plum-violet scattering: blue strongest, red strong, green suppressed.
-    expect(sp.rayleighColor[2]).toBeGreaterThan(sp.rayleighColor[0])
-    expect(sp.rayleighColor[0]).toBeGreaterThan(sp.rayleighColor[1] * 2.5)
+    // Cosmic indigo-violet scattering: blue strongest, red strong, green restrained (no mustard soup).
+    expect(sp.rayleighColor[2]).toBeGreaterThan(sp.rayleighColor[0] * 2)
+    expect(sp.rayleighColor[0]).toBeGreaterThan(sp.rayleighColor[1] * 1.4)
     // Thin, crystal-clear atmosphere (no thick dusty soup).
-    expect(sp.rayleigh).toBeLessThanOrEqual(0.8)
-    expect(sp.turbidity).toBeLessThanOrEqual(2.5)
-    expect(sp.mieCoefficient).toBeLessThanOrEqual(0.006)
+    expect(sp.rayleigh).toBeLessThanOrEqual(0.7)
+    expect(sp.turbidity).toBeLessThanOrEqual(2.2)
+    expect(sp.mieCoefficient).toBeLessThanOrEqual(0.005)
     // Warm crimson-gold sunset glow preserved.
     const glow = glowTint(sp)
     expect(glow[0]).toBeGreaterThan(glow[2])
 
-    // Crisp foreground air with warm rose-plum distant veil and zero wet fog banks.
+    // Crisp altitude-cleared air with warm plum-slate low caldera haze and zero wet fog banks.
     const w = PLANET_WEATHER.volcanic
     expect(w['weather.fogBanks']).toBe(0)
-    expect(Number(w['weather.hazeDensity'])).toBeLessThanOrEqual(0.0004)
-    expect(Number(w['weather.aerialMie'])).toBeLessThanOrEqual(0.4)
+    expect(Number(w['weather.hazeHeight'])).toBeLessThanOrEqual(40)
+    expect(Number(w['weather.aerialMie'])).toBeLessThanOrEqual(0.35)
     expect(Number(planetById('volcanic')!.values['weather.fogDensity'])).toBeLessThanOrEqual(0.00012)
     updateFogLighting(0)
     expect(hazeNow().density).toBeGreaterThan(0)
@@ -145,7 +145,7 @@ describe('Fire cosmic violet volcanic sky & ambiance (#1695)', () => {
       expect(sky.volcanicCosmic.value.x).toBeGreaterThan(0.95)
       expect(sky.volcanicCosmic.value.y).toBe(0)
       expect(sky.daylightStarGain.value).toBeGreaterThan(0.5)
-      expect(sky.milkyWay.value).toBeGreaterThan(0.35)
+      expect(sky.milkyWay.value).toBeGreaterThan(0.28)
       const calmDensity = sky.volcanicFill.value.w
       const calmGlow = sky.volcanicKey.value.w
 

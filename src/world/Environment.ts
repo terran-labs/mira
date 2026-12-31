@@ -1576,7 +1576,7 @@ export function createEnvironment(
     sky.starTwinkle.value = P.skyStarTwinkle.value * starAir
     sky.orbitalStars.value = skyOrbitalStars.value
     // By day the band's glow is a share of the night's (sky.milkyWayByDay, issue 556); the stars are not.
-    const fireDayNebula = lookIdx === 0 ? 0.62 * sky.volcanicCosmic.value.w * sky.volcanicVent.value.w : 0
+    const fireDayNebula = lookIdx === 0 ? 0.85 * sky.volcanicCosmic.value.w * sky.volcanicVent.value.w : 0
     const milkyWayDay = Math.max(skyMilkyWayByDay.value + (1 - skyMilkyWayByDay.value) * starNight, fireDayNebula)
     sky.milkyWay.value = skyOrbitalStars.value > 0 ? skyMilkyWay.value * milkyWayDay : 0
     sky.orbitalStarBoost.value = skyOrbitalStarBoost.value
