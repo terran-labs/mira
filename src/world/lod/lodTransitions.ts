@@ -36,15 +36,15 @@ export const lodHysteresis = defineParam({
 })
 
 /**
- * Texels across the baked picture of each tall plant. Phones hand off to the impostor around 15 to 30 m,
- * where a tall crown stands roughly 180 to 240 pixels tall, so 128 texels (exact power-of-two cell size
- * for clean mip boundaries) keeps midground fronds sharp. Read when the plants are baked: when the world
- * is entered, and when its land is rebuilt. Here and not with the plants, whose code loads after the saved
- * settings have been read.
+ * Texels across the baked picture of each tall plant. Phones hand off to the impostor around 13 to 27 m,
+ * where a tall crown stands roughly 180 to 240 pixels tall, so 112 texels (1.96x texel area over 80)
+ * keeps midground fronds sharp within phone GPU cache budgets. Read when the plants are baked: when the
+ * world is entered, and when its land is rebuilt. Here and not with the plants, whose code loads after
+ * the saved settings have been read.
  */
 export const fireFarDots = defineParam({
   id: 'fire.farDots', label: 'Detail of volcanic distant plants, dots across', group: 'Graphics', scope: 'client',
-  default: 128, min: 48, max: 128, step: 16, choices: [48, 80, 128], deferred: true,
+  default: 112, min: 48, max: 112, step: 32, choices: [48, 80, 112], deferred: true,
 })
 
 /**

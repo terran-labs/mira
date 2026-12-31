@@ -3,7 +3,7 @@
  *
  * Kept separate from `conifers/coniferImpostor.ts` so Alpine conifer LOD work (#1109/#1256)
  * stays completely untouched while Fire's distant conifers, tree ferns, and cycads get:
- * - 4x4 supersampled soft bakes (128 texels per view by default) so thin branches and fronds stay crisp on phones
+ * - 4x4 supersampled soft bakes (112 texels per view by default) so thin branches and fronds stay crisp on phones
  * - level outer views (rim of the hemi-octahedral map) so drivers see plants from their own height
  * - premultiplied coverage division so filtered edges keep the plant's own colour and night lamps
  * - matched leaf lighting (`useLeafLighting`) and night hold (`holdPlantAtNight`)
