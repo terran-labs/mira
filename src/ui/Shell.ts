@@ -3193,7 +3193,7 @@ export class Shell implements System {
     clearTimeout(this.radialWarmupTimer)
     this.radialWarmupTimer = setTimeout(() => {
       this.radialWarmupTimer = undefined
-      if (!this.abort.signal.aborted) prepareHudDissolve(this.element, 'radial')
+      if (!this.abort?.signal?.aborted) prepareHudDissolve(this.element, 'radial')
     }, 2000)
   }
   private exitAsking = false
@@ -3218,8 +3218,8 @@ export class Shell implements System {
   }
   private answerExit(leave: boolean): void {
     if (!this.exitAsking) return
-    const dialog = this.element.querySelector<HTMLElement>('.exit-confirm')
-    const card = dialog?.querySelector<HTMLElement>('.exit-confirm-card')
+    const dialog = this.element?.querySelector?.<HTMLElement>('.exit-confirm')
+    const card = dialog?.querySelector?.<HTMLElement>('.exit-confirm-card')
     dissolveModalOut(card, { backdrop: leave ? null : dialog, shell: this.element, key: 'exit-confirm' })
     this.setExitAsking(false)
     this.game.input.suspended = this.userPaused || this.menuVisible || this.inviteOpen
@@ -6715,8 +6715,8 @@ export class Shell implements System {
       dialog.close()
     }
     dialog.querySelector('button')!.onclick = closeSwitcher
-    dialog.addEventListener('cancel', event => { event.preventDefault(); closeSwitcher() })
-    dialog.addEventListener('click', event => { if (event.target === dialog) closeSwitcher() })
+    dialog.addEventListener?.('cancel', event => { event.preventDefault(); closeSwitcher() })
+    dialog.addEventListener?.('click', event => { if (event.target === dialog) closeSwitcher() })
     this.fillVehiclePicker(dialog)
     const section = dialog.querySelector('section')
     const configs = vehicleConfigs(this.activeVehicleKind)

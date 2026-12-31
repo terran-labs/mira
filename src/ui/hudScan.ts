@@ -270,8 +270,8 @@ function supportsDissolveMasks(): boolean {
 export function canHudDissolve(shell?: HTMLElement | null): boolean {
   if (typeof document === 'undefined') return false
   const root = document.documentElement
-  if (root?.classList?.contains('glass-lite')) return false
-  if (shell?.classList?.contains('glass-lite')) return false
+  if (typeof root?.classList?.contains === 'function' && root.classList.contains('glass-lite')) return false
+  if (typeof shell?.classList?.contains === 'function' && shell.classList.contains('glass-lite')) return false
   return hudDissolveAllowed(
     root?.dataset ?? {},
     shell?.dataset ?? {},
@@ -632,7 +632,7 @@ export function dissolveModalOut(card: HTMLElement | null | undefined, options: 
   const strip = hudDissolveStrip(shell, 'radial')
   const cs = typeof getComputedStyle === 'function' ? getComputedStyle(card) : null
   const ghost = card.cloneNode(true) as HTMLElement
-  ghost.querySelectorAll?.('.hud-dissolve-sparks').forEach(node => node.remove())
+  ghost.querySelectorAll?.('.hud-dissolve-sparks').forEach(node => node.remove?.())
   ghost.removeAttribute('open')
   ghost.removeAttribute('id')
   ghost.querySelectorAll?.('[id]').forEach(node => node.removeAttribute('id'))

@@ -296,7 +296,8 @@ export class BiomeBanner {
   private canDissolve(): boolean {
     const shell = this.shell()
     const root = typeof document !== 'undefined' ? document.documentElement : undefined
-    if (root?.classList?.contains('glass-lite') || shell?.classList?.contains('glass-lite')) return false
+    if (typeof root?.classList?.contains === 'function' && root.classList.contains('glass-lite')) return false
+    if (typeof shell?.classList?.contains === 'function' && shell.classList.contains('glass-lite')) return false
     return hudDissolveAllowed(
       root?.dataset ?? {},
       shell?.dataset ?? {},
@@ -509,7 +510,7 @@ export class BiomeBanner {
     if (!canAnimate || !(opacity > 0) || typeof this.element.cloneNode !== 'function') return
     // Keep the outgoing pane at its old anchor with its scroll position and palette, dissolving out vertically (#1697).
     const pane = this.element.cloneNode(true) as HTMLElement
-    pane.querySelectorAll?.('.hud-dissolve-sparks').forEach(node => node.remove())
+    pane.querySelectorAll?.('.hud-dissolve-sparks').forEach(node => node.remove?.())
     pane.classList.remove('biome-banner')
     pane.classList.add('is-retiring')
     if (pane.dataset) delete pane.dataset.hudDissolve
