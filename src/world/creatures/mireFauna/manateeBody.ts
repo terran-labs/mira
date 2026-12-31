@@ -111,9 +111,10 @@ function paint(geometry: T.BufferGeometry, rest: number[][], styles: number[], a
     const scarLine = abs(y - .26 + .19*(x - 1.38) + .035*sin(6.5*x + age*2.1))
     const scar = ease(.018, .003, scarLine)*ease(.58, .85, x)*ease(2.15, 1.85, x)*[0.18, 0.14, 0.06, 0][age]
     const value = (1-.14*ripple*ease(.14, -.12, y))*(.88+.16*bloom+.08*(mottle-.5))
-    c.setHex([0x6d716c, 0x616662, 0x1a1715, 0x575650, 0x2c2522, 0xa18e73, 0x827769, 0xb9a88a][style])
+    c.setHex([0x6d716c, 0x6d716c, 0x1a1715, 0x575650, 0x2c2522, 0xa18e73, 0x827769, 0xb9a88a][style])
     if (style < 2) {
-      c.multiplyScalar([1, .92, 1.10, 1.24][age]*value)
+      const flipperTip = style === 1 ? ease(.38, .60, abs(z)) : 0
+      c.multiplyScalar([1, .92, 1.10, 1.24][age]*value*(1 - .13*flipperTip))
       c.r += .088*belly + .11*scar; c.g += .064*belly + .105*scar; c.b += .038*belly + .095*scar
       c.r += .014*algae; c.g += .068*algae; c.b *= 1-.72*algae
     }
@@ -127,7 +128,7 @@ function paint(geometry: T.BufferGeometry, rest: number[][], styles: number[], a
 
 function* skin(age: number, lod: number, names: string[]): Generator<SliceStep, T.BufferGeometry> {
   const girth = [1, .95, .91, .91][age], head = [1, 1.015, 1.10, 1.24][age]
-  const ring = [48, 36, 28, 18][lod], sub = [2, 2, 1, 1][lod], sides = [20, 16, 12, 8][lod]
+  const ring = [48, 44, 28, 18][lod], sub = [2, 2, 1, 1][lod], sides = [20, 18, 12, 8][lod]
   const verts: T.Vector3[] = [], rest: number[][] = [], faces: number[] = [], styles: number[] = []
   const slots: number[] = [], weights: number[] = []
   const farIndex: Record<string, number> = { skull:0, jaw:0, shoulder:1, chest:1, neck:0, trunk:2, back:2, loin:3, stock:3, wrist:4, fan:4, edge:4 }
@@ -262,7 +263,7 @@ function* skin(age: number, lod: number, names: string[]): Generator<SliceStep, 
       [.843, -.434, .51, .105, .055], [.929, -.498, .546, .108, .047],
       [1.02, -.539, .578, .097, .038], [1.092, -.566, .596, .071, .028],
       [1.123, -.576, .603, .038, .019], [1.137, -.579, .608, .009, .009]]
-    for (let f = 0; f<=9; f+=lod===0 ? .5:1) {
+    for (let f = 0; f<=9; f+=lod<2 ? .5:1) {
       const [px, py, pz, depth, wide] = sample(fp, f), R = []
       const w = strand([-1, 1.7, 3.8, 6], ['shoulder', 'arm'+s, 'elbow'+s, hand], f)
       const bend = ease(1, 6, f)*1.18, across = vec(cos(bend), sin(bend), 0)

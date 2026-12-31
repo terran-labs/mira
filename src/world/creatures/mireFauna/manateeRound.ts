@@ -88,22 +88,35 @@ function freeEdge(p: Stroke, home: ManateePool, boats: readonly WorldPerson[], r
       tryPoint(a.x + (dx * u + dz * v) / d, a.z + (dz * u - dx * v) / d)
     }
   }
-  // When an underwater wall, boulder, or ledge blocks the outer edge, probe inward toward open water (#1729).
+  // When an underwater wall, boulder, or ledge blocks the outer edge, probe clear water within budget (#1729).
   if (solidClear && !Number.isFinite(best)) {
-    const baseR = hypot(x, z)
-    const baseA = atan2(z, x)
-    const stepMax = budget < Infinity ? min(budget, limit) : limit
-    for (let ring = 0.4; ring <= max(stepMax, 3.6); ring += 0.45) {
-      for (let k = 0; k < 16; k++) {
-        const a = baseA + (k * tau) / 16
-        tryPoint(x + ring * cos(a), z + ring * sin(a))
-      }
-      if (Number.isFinite(best)) break
-    }
-    if (!Number.isFinite(best) && baseR > 1e-4) {
-      for (let s = 0.9; s >= 0; s -= 0.1) {
-        tryPoint(x * s, z * s)
+    if (budget < Infinity) {
+      const aimA = atan2(z - p.previousZ, x - p.previousX)
+      const radii = [budget * 0.99, budget * 0.72, budget * 0.45, budget * 0.2]
+      for (const r of radii) {
+        if (r <= 1e-6) continue
+        for (let k = 0; k < 32; k++) {
+          const a = aimA + (k * tau) / 32
+          tryPoint(p.previousX + r * cos(a), p.previousZ + r * sin(a))
+        }
         if (Number.isFinite(best)) break
+      }
+      if (!Number.isFinite(best)) tryPoint(p.previousX, p.previousZ)
+    } else {
+      const baseR = hypot(x, z)
+      const baseA = atan2(z, x)
+      for (let ring = 0.4; ring <= 5.2; ring += 0.45) {
+        for (let k = 0; k < 24; k++) {
+          const a = baseA + (k * tau) / 24
+          tryPoint(x + ring * cos(a), z + ring * sin(a))
+        }
+        if (Number.isFinite(best)) break
+      }
+      if (!Number.isFinite(best) && baseR > 1e-4) {
+        for (let s = 0.95; s >= 0; s -= 0.05) {
+          tryPoint(x * s, z * s)
+          if (Number.isFinite(best)) break
+        }
       }
     }
   }
