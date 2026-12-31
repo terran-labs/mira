@@ -287,19 +287,22 @@ function strata(rgb: N, d: N, vent: N, storm: N, noise: Noise, L: Light, lights:
       const qAnvil = vec2(p.x.mul(2.2).add(lights.look.w), p.y.mul(3.1).sub(drift)).toVar()
       const billow = noise(qAnvil).mul(0.55).add(noise(qAnvil.mul(2.7)).mul(0.30)).toVar() as N
       If(storm.z.greaterThan(6), () => { billow.addAssign(noise(qAnvil.mul(6.2)).mul(0.15)) })
-      const pxWarp = p.x.add(billow.sub(0.5).mul(0.42)).toVar()
-      const pyWarp = p.y.add(billow.sub(0.5).mul(0.28)).toVar()
-      const stem = bell(pxWarp.mul(1.65)).mul(smoothstep(-0.18, 0.16, pyWarp)).mul(fade(0.60, 1.25, pyWarp))
-      const cap = bell(pxWarp.mul(0.56)).mul(smoothstep(0.40, 0.85, pyWarp)).mul(fade(1.25, 1.80, pyWarp))
-      const cloudShape = max(stem, cap).mul(smoothstep(0.12, 0.62, billow)).toVar()
+      // fastNoise2 returns [-1, 1]; remap to [0, 1] so the anvil centers cleanly over the caldera.
+      const b01 = billow.mul(0.5).add(0.5).clamp(0, 1).toVar()
+      const pxWarp = p.x.add(b01.sub(0.5).mul(0.36)).toVar()
+      const pyWarp = p.y.add(b01.sub(0.5).mul(0.24)).toVar()
+      const stem = bell(pxWarp.mul(1.35)).mul(smoothstep(-0.18, 0.12, pyWarp)).mul(fade(0.65, 1.35, pyWarp))
+      const cap = bell(pxWarp.mul(0.48)).mul(smoothstep(0.36, 0.82, pyWarp)).mul(fade(1.30, 1.95, pyWarp))
+      const cloudShape = max(stem, cap).mul(smoothstep(0.18, 0.62, b01)).toVar()
       const anvil = cloudShape.mul(stormAmt).mul(weight).toVar()
-      // Anchor magma underglow strictly inside the billowing cloud throat so zero orphan orange blob floats outside it.
-      const magmaVeins = cloudShape.mul(smoothstep(0.36, 0.82, billow)).mul(bell(pxWarp.mul(1.55))).mul(bell(pyWarp.sub(0.14).mul(3.2)))
-      const sheetFlash = cloudShape.mul(bell(pxWarp.sub(pyWarp.mul(storm.y.sub(0.5))).mul(2.2))).mul(bell(pyWarp.sub(0.84).mul(2.0))).mul(storm.x).mul(L.glow)
-      const anvilBase = lit(L, mix(vec3(0.055, 0.052, 0.092), vec3(0.20, 0.16, 0.27), smoothstep(0.40, 0.90, billow)), float(0.16), float(0.82))
+      // Broad low magma underglow strictly anchored inside the shadowed throat base (zero floating dot).
+      const magmaVeins = cloudShape.mul(smoothstep(0.32, 0.78, b01)).mul(bell(pxWarp.mul(1.15)))
+        .mul(smoothstep(-0.12, 0.04, pyWarp)).mul(fade(0.14, 0.42, pyWarp))
+      const sheetFlash = cloudShape.mul(bell(pxWarp.sub(pyWarp.mul(storm.y.sub(0.5))).mul(2.0))).mul(bell(pyWarp.sub(0.84).mul(1.8))).mul(storm.x).mul(L.glow)
+      const anvilBase = lit(L, mix(vec3(0.045, 0.040, 0.072), vec3(0.22, 0.16, 0.28), smoothstep(0.30, 0.85, b01)), float(0.18), float(0.85))
       const anvilCol = anvilBase
-        .add(vec3(1.15, 0.24, 0.042).mul(magmaVeins).mul(L.glow))
-        .add(vec3(0.92, 0.56, 1.18).mul(sheetFlash))
+        .add(vec3(0.75, 0.18, 0.045).mul(magmaVeins).mul(L.glow))
+        .add(vec3(0.95, 0.58, 1.22).mul(sheetFlash))
       rgb.assign(mix(rgb, anvilCol, anvil.mul(0.96).min(0.96)))
       lightning(rgb, p, storm, weight, noise, L)
     })
