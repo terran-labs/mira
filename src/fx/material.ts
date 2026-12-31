@@ -1183,8 +1183,12 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
         })
       })
       If(cover.lessThan(.999), () => {
-        const skin = shade(positionWorld.xz, flowDir, stillFlowOffset, excess, depthIn, cool, sScale, bubble, wake.x, wake.y, wake.z)
-        riverColour.assign(select(cover.equal(0), skin, mix(skin, riverColour, cover)))
+        // Evaluate the original surface once. A select on the graph itself
+        // would inline the entire skin twice into the generated shader.
+        const skin = vec3(0).toVar()
+        skin.assign(shade(positionWorld.xz, flowDir, stillFlowOffset, excess, depthIn, cool, sScale, bubble, wake.x, wake.y, wake.z))
+        If(cover.greaterThan(0), () => { skin.assign(mix(skin, riverColour, cover)) })
+        riverColour.assign(skin)
       })
       // Break the river skin in the last five metres. Match the strand
       // phase at the lip, then use flight time down the falling arc.
