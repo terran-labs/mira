@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { defaultForChannel, params, skyConvergence, skyConvergenceStyle } from '../../shared/params'
+import { defaultForChannel, params, skyConvergence, skyConvergenceStyle, skyGlacialRing } from '../../shared/params'
 import '../../shared/previewParams'
 import {
   GLACIAL_RING_CASSINI,
@@ -34,11 +36,12 @@ const RAD_TO_DEG = 180 / Math.PI
 
 afterEach(() => {
   resetSkyConvergence()
+  params.set(skyGlacialRing.def.id, skyGlacialRing.def.default)
   params.set('sky.neighbourWorlds', 1)
 })
 
 describe('organic asymmetric planetary convergence and canonical Glacial ice ring arch (#1671, #1678)', () => {
-  it('registers sky.convergenceStyle with strict channel parity and zero-delta impact when sky.convergence === 0', () => {
+  it('registers sky.convergenceStyle and sky.glacialRing with strict channel parity and zero-delta impact when off', () => {
     expect(skyConvergenceStyle.def.id).toBe('sky.convergenceStyle')
     expect(skyConvergenceStyle.def.default).toBe(0)
     expect(skyConvergenceStyle.def.scope).toBe('client')
@@ -46,6 +49,15 @@ describe('organic asymmetric planetary convergence and canonical Glacial ice rin
     expect(defaultForChannel(skyConvergenceStyle.def, 'production')).toBe(0)
     expect(defaultForChannel(skyConvergenceStyle.def, 'beta')).toBe(0)
     expect(resolveConvergenceStyle()).toBe('organic-triad')
+
+    expect(skyGlacialRing.def.id).toBe('sky.glacialRing')
+    expect(skyGlacialRing.def.default).toBe(1)
+    expect(skyGlacialRing.def.min).toBe(0)
+    expect(skyGlacialRing.def.max).toBe(1)
+    expect(skyGlacialRing.def.scope).toBe('client')
+    expect('betaDefault' in skyGlacialRing.def).toBe(false)
+    expect(defaultForChannel(skyGlacialRing.def, 'production')).toBe(1)
+    expect(defaultForChannel(skyGlacialRing.def, 'beta')).toBe(1)
 
     const baseSun: Vec3 = [0, 0, 0]
     const base = surfaceSky('ice', 2400, 22.0, 50, 0, baseSun, 0)
@@ -100,22 +112,14 @@ describe('organic asymmetric planetary convergence and canonical Glacial ice rin
         }
       }
 
+      // Glacial is the ONE canonical ringed planet: Alpine and other neighbours on Glacial carry zero rings.
+      expect(bodies.every(b => !(b.ringStrength && b.ringStrength > 0)), `${style} no fake neighbour rings`).toBe(true)
+
       if (style === 'organic-triad') {
         const glacialMoon = bodies.find(b => b.id === 'ice:glacialMoon')
         expect(glacialMoon).toBeDefined()
         expect(glacialMoon!.kind).toBe('moon')
         expect(skyBodyStyleForId(glacialMoon!.id).style).toBe(4)
-        expect(bodies.every(b => !(b.ringStrength && b.ringStrength > 0))).toBe(true)
-      } else if (style === 'ringed-conjunction') {
-        const ringed = bodies.filter(b => (b.ringStrength ?? 0) > 0.5)
-        expect(ringed.length).toBe(1)
-        // Outer ice ring (2.28x radius) clears the companion body cleanly without touching it.
-        const hero = ringed[0]
-        for (const other of bodies) {
-          if (other === hero) continue
-          const sep = angularSeparation(hero.direction, other.direction)
-          expect(sep - (hero.radius * GLACIAL_SKY_RING_OUTER + other.radius)).toBeGreaterThan(0.04)
-        }
       } else if (style === 'glacial-moon-triad') {
         const glacialMoon = bodies.find(b => b.id === 'ice:glacialMoon')
         expect(glacialMoon).toBeDefined()
@@ -131,7 +135,7 @@ describe('organic asymmetric planetary convergence and canonical Glacial ice rin
     expect(new Set(fingerprints).size).toBe(3)
   })
 
-  it('gives Glacial its canonical #1678 ice rings when viewed from neighbouring worlds', () => {
+  it('gives Glacial its canonical #1678 ice rings (and no other world) when viewed from neighbouring worlds', () => {
     const sun: Vec3 = [0, 0, 0]
     const fromAlpine = surfaceSky('alpine', 2400, 22.0, 50, 0, sun, 0)
     const glacial = fromAlpine.find(b => b.id?.split('~')[0] === 'ice')
@@ -140,9 +144,22 @@ describe('organic asymmetric planetary convergence and canonical Glacial ice rin
     for (const other of fromAlpine) {
       if (other !== glacial) expect(other.ringStrength ?? 0).toBe(0)
     }
+
+    // In ringed-conjunction on Alpine, Glacial takes the ringed hero slot and clears companions cleanly.
+    miraSkyApi.setConvergenceStyle('ringed-conjunction')
+    miraSkyApi.setConvergence(1)
+    const alpineConv = surfaceSky('alpine', 2400, 22.0, 50, 0, [0, 0, 0], 0)
+    const ringed = alpineConv.filter(b => (b.ringStrength ?? 0) > 0.5)
+    expect(ringed.length).toBe(1)
+    expect(ringed[0].id?.split('~')[0]).toBe('ice')
+    for (const other of alpineConv) {
+      if (other === ringed[0]) continue
+      const sep = angularSeparation(ringed[0].direction, other.direction)
+      expect(sep - (ringed[0].radius * GLACIAL_SKY_RING_OUTER + other.radius)).toBeGreaterThan(0.04)
+    }
   })
 
-  it('matches #1678 lobby ring bounds and sweeps Glacial overhead arch cleanly with Cassini gap and 3D umbra', () => {
+  it('matches #1678 lobby ring bounds, honours sky.glacialRing=0 suppression, and gates skyNeed/bodyGlare cleanly', () => {
     expect(GLACIAL_SKY_RING_INNER).toBe(GLACIAL_RING_INNER)
     expect(GLACIAL_SKY_RING_OUTER).toBe(GLACIAL_RING_OUTER)
     expect(GLACIAL_SKY_RING_CASSINI).toBe(GLACIAL_RING_CASSINI)
@@ -150,12 +167,23 @@ describe('organic asymmetric planetary convergence and canonical Glacial ice rin
 
     // Strictly inactive on every non-Glacial biome.
     for (const look of [0, 1, 2, 3, 5, 6, 7]) {
-      const inactive = glacialSkyRingState(look, 0, 0, null)
+      const inactive = glacialSkyRingState(look, 0, 0, null, 1)
       expect(inactive[3], `look=${look}`).toBe(0)
     }
 
+    // sky.glacialRing = 0 suppresses Glacial's overhead arch cleanly (kill-switch & Pixel GPU off arm).
+    const suppressed = glacialSkyRingState(GLACIAL_TERRAIN_LOOK_INDEX, 0, 1, 0, 0)
+    expect(suppressed[3]).toBe(0)
+    const azRad = (22 * Math.PI) / 180
+    const sunDay: Vec3 = [0, 0.7, 0.714]
+    const makeDir = (elevDeg: number): Vec3 => {
+      const e = (elevDeg * Math.PI) / 180
+      return [Math.sin(azRad) * Math.cos(e), Math.sin(e), -Math.cos(azRad) * Math.cos(e)]
+    }
+    expect(sampleGlacialSkyRing(makeDir(19), sunDay, suppressed).hit).toBe(false)
+
     // Active on Glacial with unit normal.
-    const axis = glacialSkyRingState(GLACIAL_TERRAIN_LOOK_INDEX, 0, 1, 0)
+    const axis = glacialSkyRingState(GLACIAL_TERRAIN_LOOK_INDEX, 0, 1, 0, 1)
     expect(axis[3]).toBe(1)
     expect(Math.hypot(axis[0], axis[1], axis[2])).toBeCloseTo(1, 6)
 
@@ -172,12 +200,6 @@ describe('organic asymmetric planetary convergence and canonical Glacial ice rin
     expect(encke).toBeLessThan(aRing * 0.85)
 
     // Peak arch direction (azimuth 22 deg): hits bright B-ring near ~19 deg elevation and stays zero below horizon.
-    const azRad = (22 * Math.PI) / 180
-    const sunDay: Vec3 = [0, 0.7, 0.714]
-    const makeDir = (elevDeg: number): Vec3 => {
-      const e = (elevDeg * Math.PI) / 180
-      return [Math.sin(azRad) * Math.cos(e), Math.sin(e), -Math.cos(azRad) * Math.cos(e)]
-    }
     const midHit = sampleGlacialSkyRing(makeDir(19), sunDay, axis)
     expect(midHit.hit).toBe(true)
     expect(midHit.rNorm).toBeGreaterThan(1.50)
@@ -197,5 +219,10 @@ describe('organic asymmetric planetary convergence and canonical Glacial ice rin
     // Below horizon and straight overhead miss cleanly.
     expect(sampleGlacialSkyRing([0, -0.1, -0.995], sunDay, axis).hit).toBe(false)
     expect(sampleGlacialSkyRing([0, 1, 0], sunDay, axis).hit).toBe(false)
+
+    // Shader contract: underwater skyNeed gate and foreground sun glare (bodyGlare) stay wired.
+    const ringSrc = readFileSync(resolve(process.cwd(), 'src/world/sky/glacialSkyRing.ts'), 'utf8')
+    expect(ringSrc).toContain('If(skyNeed.and(ringStr.greaterThan(0.001))')
+    expect(ringSrc).toContain('const front = bodyBg.add(bodyGlare)')
   })
 })

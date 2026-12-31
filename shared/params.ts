@@ -641,3 +641,18 @@ export const skyConvergenceStyle = defineParam({
   max: 2,
   step: 1,
 })
+
+/**
+ * Canonical procedural overhead icy planetary ring arch on Glacial (Sylnathea) (#1671, #1678).
+ * 1 is full default strength; 0 suppresses the overhead arch cleanly (also serves as A/B GPU probe switch).
+ */
+export const skyGlacialRing = defineParam({
+  id: 'sky.glacialRing',
+  label: 'Glacial icy ring arch (0 off, 1 full)',
+  group: 'Sky',
+  scope: 'client',
+  default: 1,
+  min: 0,
+  max: 1,
+  step: 0.05,
+})

@@ -2231,8 +2231,8 @@ export class AlienSkyMesh extends Mesh {
           })
         })
         // Glacial's own canonical translucent icy planetary ring arch sweeps above Glacial's air
-        // and in front of stars and distant neighbour planets (uniform-guarded zero-cost skip elsewhere).
-        glacialSkyRingNode(texColor, direction, sunDir, this.glacialRingAxis, Fex, bodyBg, night, open, bodyVis)
+        // and sun glare, in front of stars and distant neighbour planets (uniform + skyNeed guarded).
+        glacialSkyRingNode(texColor, direction, sunDir, this.glacialRingAxis, Fex, bodyBg, bodyGlare, night, open, bodyVis, skyNeed)
       })
 
       const celestial = texColor.sub(beforeBodies).toVar()

@@ -63,9 +63,11 @@ export function glacialSkyRingState(
   sunAzimuthDeg: number,
   convergenceStrength = 0,
   convergenceAzimuthDeg?: number | null,
+  ringStrength = 1,
   out: [number, number, number, number] = [0, 1, 0, 0],
 ): [number, number, number, number] {
-  if (Math.round(lookIdx) !== GLACIAL_TERRAIN_LOOK_INDEX) {
+  const clampedStrength = Number.isFinite(ringStrength) ? Math.max(0, Math.min(1, ringStrength)) : 0
+  if (Math.round(lookIdx) !== GLACIAL_TERRAIN_LOOK_INDEX || clampedStrength <= 0.001) {
     out[0] = 0
     out[1] = 1
     out[2] = 0
@@ -86,7 +88,7 @@ export function glacialSkyRingState(
   out[0] = -Math.sin(azRad) * cl
   out[1] = sl
   out[2] = Math.cos(azRad) * cl
-  out[3] = 1
+  out[3] = clampedStrength
   return out
 }
 
@@ -159,12 +161,14 @@ export function glacialSkyRingNode(
   ringAxis: N,
   Fex: N,
   bodyBg: N,
+  bodyGlare: N,
   behind: N,
   open: N,
   bodyVis: N,
+  skyNeed: N,
 ): void {
   const ringStr = ringAxis.w
-  If(ringStr.greaterThan(0.001).and(direction.y.greaterThan(0.0)), () => {
+  If(skyNeed.and(ringStr.greaterThan(0.001)).and(direction.y.greaterThan(0.0)), () => {
     const ringN = ringAxis.xyz
     const denom = dot(direction, ringN).toVar()
     If(denom.lessThan(-0.04), () => {
@@ -203,8 +207,10 @@ export function glacialSkyRingNode(
           const ringLit = mix(umbraCol, litCol, shadow)
           const horizonFade = smoothstep(0.015, 0.10, direction.y)
           const alpha = clamp(edgeMask.mul(density).mul(ringStr).mul(horizonFade).mul(0.22), 0.0, 0.26).toVar()
-          // Single shared-air composition: foreground atmosphere, aurora, clouds, and horizon haze remain in front.
-          const throughAir = bodyBg.add(ringLit.sub(behind).mul(Fex.mul(bodyVis)))
+          // Single shared-air composition: foreground air + sun glare (without the sun's own disc),
+          // aurora, clouds, and horizon haze remain in front of the space-side ring arch (#1061, #1671).
+          const front = bodyBg.add(bodyGlare)
+          const throughAir = front.add(ringLit.sub(behind).mul(Fex.mul(bodyVis)))
           texColor.addAssign(throughAir.sub(texColor).mul(alpha.mul(open)))
         })
       })

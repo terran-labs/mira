@@ -714,7 +714,7 @@ const ORGANIC_CONVERGENCE_LAYOUTS: Readonly<Record<ConvergenceStyle, readonly Or
     { dAzDeg: 3.5, dElevDeg: 16.5, radius: 0.020, role: 'glacialMoon' },
   ],
   'ringed-conjunction': [
-    { dAzDeg: -6.8, dElevDeg: 1.0, radius: 0.048, role: 'hero', ringStrength: 0.90 },
+    { dAzDeg: -6.8, dElevDeg: 1.0, radius: 0.048, role: 'hero' },
     { dAzDeg: 3.6, dElevDeg: -6.4, radius: 0.025, role: 'warm' },
     { dAzDeg: 12.5, dElevDeg: 16.8, radius: 0.0155, role: 'distant' },
   ],
@@ -1058,6 +1058,10 @@ function prepareConvergenceBodies(
   // Pick curated diverse planets: hero (parent or largest near non-warm), warm companion, then distant planet.
   const usedPlanets = new Set<SkyCelestialBody>()
   const pickHeroPlanet = (): SkyCelestialBody | undefined => {
+    if (style === 'ringed-conjunction') {
+      const glacial = planets.find(p => !usedPlanets.has(p) && p.id?.split('~')[0] === 'ice')
+      if (glacial) { usedPlanets.add(glacial); return glacial }
+    }
     const parent = planets.find(p => p.parent)
     if (parent) { usedPlanets.add(parent); return parent }
     const pool = planets.filter(p => !usedPlanets.has(p))
@@ -1202,7 +1206,8 @@ export function applyPlanetaryConvergence<T extends {
     if (assigned[s] >= 0) continue
     const role = layout[s].role
     if (role === 'hero') {
-      if (!assignFirst(s, b => b.kind === 'parent')) {
+      const wantGlacial = style === 'ringed-conjunction' && assignFirst(s, b => !isLunarBody(b) && b.id?.split('~')[0] === 'ice')
+      if (!wantGlacial && !assignFirst(s, b => b.kind === 'parent')) {
         let bestIdx = -1, bestScore = -Infinity
         for (let i = 0; i < bodies.length; i++) {
           if (taken[i] || isLunarBody(bodies[i])) continue
