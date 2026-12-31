@@ -4,7 +4,8 @@ import { GROUP_ALL, GROUP_LIQUID, GROUP_PROJECTILE, groups, initPhysics, RAPIER 
 import { drain } from '../../src/core/sliced'
 import { ObsidianField, type BladeCluster, type Shelf } from '../../src/world/terrain/obsidianBlades'
 import { bakeGlass, glassSources } from '../../src/world/terrain/obsidianBlades/ember'
-import { lavaFallLine } from '../../src/world/terrain/obsidianBlades/falls'
+import { fallImpacts, lavaFallLine } from '../../src/world/terrain/obsidianBlades/falls'
+import { emberSites } from '../../src/world/terrain/LavaBankEmbers'
 import { buildRiverSurface } from '../../src/world/water/surface'
 import { obsidianMap } from '../../src/world/terrain/obsidianBlades/map'
 import { clearOfRocks } from '../../src/world/terrain/rockClearance'
@@ -85,7 +86,7 @@ it('lights the face toward the nearest hot bank across the seam and leaves the t
   expect(light[2]).toBe(0)
 })
 
-it('replaces the bed strip with one falling sheet and buries both edges in solid glass', () => {
+it('splits the ribbon over the lip and buries the two banks in solid glass', () => {
   const points = [
     { x: 0, y: 11, z: -8 }, { x: 0, y: 11, z: 0 },
     { x: 0, y: 2, z: 4 }, { x: 0, y: 2, z: 12 },
@@ -116,8 +117,30 @@ it('replaces the bed strip with one falling sheet and buries both edges in solid
     }
     expect(left).toBeGreaterThan(2)
     expect(right).toBe(left)
+    // No triangle in flight may span the exposed rock between streams.
+    const uv = mesh.getAttribute('uv'), blend = mesh.getAttribute('confluence')
+    const index = mesh.getIndex()!
+    const sides = new Set<number>()
+    for (let i = 0; i < index.count; i += 3) {
+      const ids = [index.getX(i), index.getX(i + 1), index.getX(i + 2)]
+      if (!ids.every(j => blend.getX(j) < 0 && blend.getY(j) > 0 && blend.getY(j) < 1)) continue
+      const side = ids.map(j => {
+        const row = line.find(r => Math.abs(r.z - pos.getZ(j)) < .0001)!
+        if (!('fall' in row)) throw new Error('Missing fall section')
+        return Math.sign(uv.getX(j) - row.fall.split * row.fall.half)
+      })
+      expect(new Set(side).size).toBe(1)
+      sides.add(side[0])
+    }
+    expect(sides).toEqual(new Set([-1, 1]))
+    const impacts = fallImpacts(line)
+    expect(impacts).toHaveLength(1)
+    expect(impacts[0].z).toBeCloseTo(4)
+    const sparks = emberSites({ strips: [{ points, impacts, half: 7 }], discs: [], worldSize: 256 }, 0, 4, 10, 32)
+    expect(sparks.some(s => s.z > 4 && Math.abs(s.x) < impacts[0].half)).toBe(true)
     const buried = lavaFallLine({ heightAt: () => 15 }, river, draped, 0)
     expect(buried).toEqual(draped)
+    expect(fallImpacts(buried)).toHaveLength(0)
   } finally {
     mesh.dispose()
     field.dispose()

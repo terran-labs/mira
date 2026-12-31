@@ -2972,8 +2972,10 @@ export function* riverSurfaceSteps(
       slopes[vi] = slope
       churn[vi] = rowChurn[row]
       edge[vi] = edgeVal
-      confluence[v2] = row >= flowingFrom ? 0 : p.blend
-      confluence[v2 + 1] = p.fade
+      // A lava fall cannot be a confluence. Negative blend marks the
+      // falling part of the ribbon, leaving fade free for time of flight.
+      confluence[v2] = fall ? -Math.min(1, 2 * (1 + fall.t)) : row >= flowingFrom ? 0 : p.blend
+      confluence[v2 + 1] = fall ? fall.t : p.fade
       vi++
     }
     if (i) {

@@ -61,7 +61,7 @@ import { LENS_BAND, updateDrawnSea } from '../water/drawnSurface'
 import { setSeaShield } from '../water/seaShield'
 import { WaterfallMist, cascadeSpraySources, fallsFromRivers } from '../water/mist'
 import { type ConfluencePoint, type ContainedHalfWidth, waterRibbon, clipRiverAboveLevel, computeContainedHalfWidths, confluenceLine, createFallMaterial, IN_STILL, receivingWater, riverCrossing, riverPieces, seatLevel, waterRiverLines } from '../water/falls'
-import { lavaFallLine } from './obsidianBlades/falls'
+import { fallImpacts, lavaFallLine } from './obsidianBlades/falls'
 import { paletteFor } from './palettes'
 import { retire } from '../../core/retire'
 import { drain, LateJob, type SliceStep } from '../../core/sliced'
@@ -1804,9 +1804,9 @@ export class Volcanics implements System {
       if (r.points.length < 2) continue
       if (lines) {
         if (lines[ri].length < 2) continue
-        strips.push({ points: lines[ri], half: (r.width + 1.5) * 0.5 })
         const rawRiverLine = confluenceLine(lines[ri], stillAt)
         const riverLine = lavaFallLine(ground, r, clipRiverAboveLevel(rawRiverLine, hotSeaLevel), hotSeaLevel)
+        strips.push({ points: lines[ri], half: (r.width + 1.5) * 0.5, impacts: r.glassLips?.length ? fallImpacts(riverLine) : undefined })
         if (riverLine.length < 2) continue
         const name = this.nameBody('stream', r.points[0], r.width)
         if (defer) {
@@ -1839,7 +1839,7 @@ export class Volcanics implements System {
       // The liquid centreline reaches the pool level. Drape only the edges onto the banks.
       const unseatedLine = lavaFallLine(ground, r, clipRiverAboveLevel(r.points, hotSeaLevel), hotSeaLevel)
       if (unseatedLine.length < 2) continue
-      strips.push({ points: unseatedLine, half: (r.width + 1.5) * 0.5 })
+      strips.push({ points: unseatedLine, half: (r.width + 1.5) * 0.5, impacts: r.glassLips?.length ? fallImpacts(unseatedLine) : undefined })
       const name = this.nameBody('stream', r.points[0], r.width)
       if (defer) {
         pendingLavaRivers.push({ name, river: r, riverLine: unseatedLine, seated: false })

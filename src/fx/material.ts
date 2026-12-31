@@ -1120,7 +1120,8 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       // (blend, fade) from falls.ts confluenceLine; unified world-space flow-map (#212) fades
       // downstream advection smoothly to zero inside pools so flowing and still lava share one
       // continuous world-space UV field without any straight transition seam.
-      const rawSettle = attribute<'vec2'>('confluence', 'vec2').x.clamp(0, 1).toVar()
+      const confluence = attribute<'vec2'>('confluence', 'vec2')
+      const rawSettle = confluence.x.clamp(0, 1).toVar()
       const settle = float(rawSettle).toVar()
       If(rawSettle.greaterThan(0.001).and(rawSettle.lessThan(0.999)), () => {
         const mouthWave = noise(positionWorld.xz.mul(0.14).add(vec2(-3.1, 5.7))).sub(0.5)
@@ -1140,7 +1141,29 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
         const ex = rDir.mul(LAVA_RIVER_FLOW.speedBoost).sub(stillDirection).mul(flowAmt)
         excess.assign(vec3(ex.x, ex.y, flowAmt))
       })
-      return shade(positionWorld.xz, flowDir, stillFlowOffset, excess, depthIn, cool, sScale, bubble, hullRim, hullCore, crackBand)
+      const riverColour = shade(positionWorld.xz, flowDir, stillFlowOffset, excess, depthIn, cool, sScale, bubble, hullRim, hullCore, crackBand).toVar()
+      // Negative blend belongs only to a split lava fall. Its second
+      // component advances in flight time, so streaks lengthen and
+      // accelerate down the arc even where xz hardly changes.
+      const falling = confluence.x.negate().toVar()
+      If(falling.greaterThan(.001), () => {
+        const t = confluence.y.toVar()
+        const x = uv().x.toVar()
+        const travel = t.sub(clock.mul(.76)).toVar()
+        const bend = noise(vec2(x.mul(.85), travel.mul(3.2))).sub(.5).toVar()
+        const strand = x.add(bend.mul(.18)).toVar()
+        const folds = noise(vec2(strand.mul(1.32), travel.mul(1.9))).toVar()
+        const fibre = noise(vec2(strand.mul(6.7), travel.mul(4.1))).toVar()
+        const thread = hermite(fibre, .56, 3.4).toVar()
+        const heat = hermite(folds.add(fibre.mul(.36)), .32, 1.85).toVar()
+        const tear = invHermite(t.add(bend.mul(.16)).abs(), .025, 5).toVar()
+        const splash = hermite(t.add(fibre.sub(.5).mul(.15)), .84, 7).toVar()
+        const hot = max(tear.mul(.78), splash).toVar()
+        const base = mix(hotCol.mul(.09), amberCol, heat.mul(heat)).toVar()
+        const flame = mix(base, whiteCol, thread.mul(.55).add(hot.mul(.8)).clamp(0, 1))
+        riverColour.assign(mix(riverColour, flame.mul(hot.mul(.75).add(1.04)), hermite(falling, 0, 1)))
+      })
+      return riverColour
     }
     const coolVal = shoreDepthNode
       ? (river ? min(depthIn, attribute<'float'>('edge', 'float').mul(0.19)) : depthIn)

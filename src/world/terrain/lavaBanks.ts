@@ -124,7 +124,11 @@ export function bankMarginNow(): number {
 // ---- Where the lava is ---------------------------------------------------------------------
 
 /** A river as it is drawn: its line (y the liquid's surface) and half its width. */
-export interface BankStrip { points: readonly { x: number; y: number; z: number }[]; half: number }
+export interface BankStrip {
+  points: readonly { x: number; y: number; z: number }[]
+  half: number
+  impacts?: readonly { x: number; y: number; z: number; dx: number; dz: number; half: number }[]
+}
 /** A pool or the lake. */
 export interface BankDisc { x: number; z: number; radius: number; surface: number }
 export interface BankSources { strips: readonly BankStrip[]; discs: readonly BankDisc[]; worldSize: number }

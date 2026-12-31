@@ -55,7 +55,7 @@ export function emberSites(sources: BankSources, cameraX: number, cameraZ: numbe
     || !Number.isFinite(most) || most <= 0
   ) return out
   const size = sources.worldSize, half = size * 0.5, invSize = size > 0 ? 1 / size : 0, reach2 = reach * reach
-  const add = (x: number, y: number, z: number, key: number, lane: number) => {
+  const add = (x: number, y: number, z: number, key: number, lane: number, rankScale = 1) => {
     let dx = x - cameraX, dz = z - cameraZ
     if (size > 0) {
       if (dx > half || dx < -half) dx -= size * Math.round(dx * invSize)
@@ -63,7 +63,7 @@ export function emberSites(sources: BankSources, cameraX: number, cameraZ: numbe
     }
     if (dx * dx + dz * dz > reach2) return
     const h = hash2(key, lane, 401)
-    out.push({ x: cameraX + dx, y, z: cameraZ + dz, seed: unit(h, 0), rank: unit(h, 10) * 0.999 + unit(h, 20) * 0.001 })
+    out.push({ x: cameraX + dx, y, z: cameraZ + dz, seed: unit(h, 0), rank: (unit(h, 10) * 0.999 + unit(h, 20) * 0.001) * rankScale })
   }
   let lane = 0
   for (const strip of sources.strips) {
@@ -94,6 +94,16 @@ export function emberSites(sources: BankSources, cameraX: number, cameraZ: numbe
         add(x - uz * off, y, z + ux * off, key++, lane)
         add(x + uz * off, y, z - ux * off, key++, lane + 1)
       }
+    }
+    // Spray from the hot foot competes for the very same instance slots
+    // as bank sparks. Favour the impact when it is within sight.
+    for (const p of strip.impacts ?? []) {
+      for (let j = 0; j < 16; j++) {
+        const h = hash2(key + j, lane, 873)
+        const u = (unit(h, 0) - .5) * 1.51 * p.half, v = .28 + unit(h, 10) * 1.1
+        add(p.x + v * p.dx - u * p.dz, p.y, p.z + v * p.dz + u * p.dx, key + j, lane, .18)
+      }
+      key += 16
     }
     lane += 2
   }

@@ -95,6 +95,13 @@ export function lavaFallLine(ground: Ground, river: River, line: readonly LavaRi
   return result
 }
 
+/** Only the fitted toe can throw sparks, never a rejected terrain step. */
+export function fallImpacts(line: readonly (LavaRiverPoint | Row)[]) {
+  return line.flatMap(r => 'fall' in r && r.fall.t === 1
+    ? [{ x: r.x, y: r.y, z: r.z, dx: r.fall.dx, dz: r.fall.dz, half: r.fall.half }]
+    : [])
+}
+
 /** Break the rim into independent courses. Each course encloses just the
  * part of the arc at its height. Across the bank the fault runs back
  * into the terrain, leaving the hillside exposed beside the wet edge. */
