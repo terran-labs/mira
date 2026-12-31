@@ -65,7 +65,7 @@ export class ObsidianField implements System {
     scene.add(this.group)
   }
 
-  get active() { return this.sites.length > 0 }
+  get active() { return this.sites.length + this.loose.length > 0 }
   get stats() { return this.draw?.stats }
   obstacles(): readonly TerrainStaticObstacle[] { return this.obstaclesList }
 
@@ -322,6 +322,7 @@ export class ObsidianField implements System {
     this.removeSolids(this.sites)
     this.obstaclesList = []
     this.sites = []
+    this.loose = []
   }
 
   dispose() {

@@ -281,16 +281,17 @@ export class ObsidianDraw {
     this.shadow.begin()
     this.levels.begin()
     const share = rockShareNow()
-    const looseRange = share ? (40 + 80 * share) * scale ** -1 : 0
+    const looseRange = share ? (40 + 80 * share) / scale : 0
     for (let i = 0; i < this.sites.length; i++) {
       const s = this.sites[i], parts = this.shapes[i]
       const x = nearestImage(s.x, eye.x, size), z = nearestImage(s.z, eye.z, size)
+      if (s.loose && (!share || (x - eye.x) ** 2 + (z - eye.z) ** 2 > (looseRange + s.radius) ** 2)) continue
       const dx = x - s.x, dz = z - s.z
       const d = Math.hypot(x - eye.x, z - eye.z)
       // A caster can stand behind the eye. Keep its level independent
       // of view direction, zoom and the handover in the colour pass.
       const range = Math.hypot(d, Math.max(0, eye.y - s.topY, s.bottom - eye.y))
-      if (s.loose && (!share || range > looseRange + s.radius)) continue
+      if (s.loose && range > looseRange + s.radius) continue
       if (!s.loose && budget.shadows && range < 190 + s.radius + s.topY - s.bottom) {
         const caster = parts[1]
         this.wrap(caster, dx, dz)
