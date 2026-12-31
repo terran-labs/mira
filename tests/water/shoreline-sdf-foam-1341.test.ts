@@ -90,6 +90,8 @@ describe('local breaking foam', () => {
     const peak = sample(140)
     expect(peak).toBeGreaterThan(0)
     expect(tile.density(140, 128)).toBe(0)
+    expect(sample(128)).toBe(0)
+    expect(sample(129)).toBe(0)
     expect(sample(180)).toBe(0)
     tile.update(2, 0, 0, 1 / 60, beach, scene)
     expect(sample(132)).toBeGreaterThan(0)

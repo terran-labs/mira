@@ -201,7 +201,9 @@ export class ShorelineTile {
       const d = this.distance[k], h = this.depth[k]
       this.source[k] = 0
       if (d <= 0) {
-        if (h <= 0 && h > -1.65 && !this.rock[k]) {
+        // Leave a texel diagonal plus the foam mask feather clear. Otherwise
+        // bilinear filtering can draw a white line of sand in the water.
+        if (d < -.45 && h <= 0 && h > -1.65 && !this.rock[k]) {
           this.bank[this.bankCount++] = k
           this.phase[k] = .92 + .08 * Math.sin((x + (k % N) / RATE) * .7 + (z + (k >> 8) / RATE) * .5)
         }
