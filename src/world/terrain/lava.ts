@@ -1205,7 +1205,10 @@ export const lavaPass: TerrainPass = {
             else target = s.heightAt(p.x, p.z) - (RIVER_LAVA_DEPTH + (CHANNEL_DEPTH - RIVER_LAVA_DEPTH) * smoothstep(FORD_HALF, FORD_HALF + 20, near))
           }
         }
-        bed = Math.min(target, bed - (plan.seaMouth ? 0.012 : 0.05))
+        // The wide Fire spillway can span several samples. Keep the
+        // sill level once its designed fall ends, up to the rim road.
+        const sill = fire && plan.overflow && Math.hypot(p.x - v.x, p.z - v.z) < ringR + 24
+        bed = Math.min(target, bed - (sill ? 0 : plan.seaMouth ? 0.012 : 0.05))
         points.push({ x: p.x, y: bed + RIVER_LAVA_DEPTH, z: p.z })
       }
       if (!plan.seaMouth && !plan.tributary && plan.endSurface !== undefined) {
