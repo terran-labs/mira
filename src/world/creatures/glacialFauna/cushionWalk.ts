@@ -58,8 +58,15 @@ export class CushionWalk {
         const one = this.family[i]
         if (!one || i === this.harp || one.trip || one.pending || one.yielding) continue
         const g = one.greeting
-        if (g ? g.lead || g.delivering || g.stage === 'return' || g.stage === 'sit' :
+        if (g ? g.delivering || g.stage === 'return' || g.stage === 'sit' :
           !atFire(this.site, i, one.pose.x, one.pose.z) || one.pose.rest < .95) continue
+        // Joining the fire ends the greeting. With a musician away, the lead
+        // can be the only adult in the front row. Let them carry and free
+        // the other greeting mark, which can overlap the lowering stance.
+        for (const other of this.family) {
+          const friend = other.greeting
+          if (friend && friend !== g && !friend.delivering) friend.leaving = Math.min(friend.leaving, time)
+        }
         const a = this.site.approach
         const side = (one.pose.x - this.seat.x) * a.z - (one.pose.z - this.seat.z) * a.x > 0 ? 1 : -1
         this.walk = one.greeting = g ?? new Greeting(one, side, time, this.site)

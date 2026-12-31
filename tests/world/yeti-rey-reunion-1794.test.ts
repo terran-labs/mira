@@ -9,10 +9,13 @@ import { CampHello } from '../../src/world/creatures/glacialFauna/reunion'
 import { CushionWalk } from '../../src/world/creatures/glacialFauna/cushionWalk'
 import { Residents } from '../../src/world/creatures/glacialFauna/residents'
 import { solsticeCushion } from '../../src/world/creatures/glacialFauna/solsticeCushion'
+import { coatRadius } from '../../src/world/creatures/glacialFauna/yetiCrowd'
+import { harpStayAt } from '../../src/world/creatures/glacialFauna/yetiHarpWalk'
 import { yetiLookAtRest } from '../../src/world/creatures/glacialFauna/yeti'
 import { yetiMotion } from '../../src/world/creatures/glacialFauna/yetiPose'
 import { yetiSkeleton } from '../../src/world/creatures/glacialFauna/yetiSkeleton'
 import { YETI_FAMILY } from '../../src/world/creatures/glacialFauna/yetiSpecies'
+import { LONG_SWEEPS, sweepName } from '../longSweeps'
 import { harpWorld } from './harpWorld'
 
 const pose = { dt: 1 / 60, speed: 0, forwardSpeed: 0, lateralSpeed: 0, verticalSpeed: 0, steer: 0,
@@ -151,6 +154,56 @@ it.each([false, true])('delivers to the hearth with walkers already in the aisle
   expect(stages).toEqual(new Set(['requested', 'carry', 'lower', 'placed', 'clear']))
   expect(walk.mesh.position.distanceTo(seat)).toBeLessThan(.01)
 })
+
+// The two off-centre arrivals in the solstice film rotate the greeting pair
+// into the aisle just as Rey asks for a seat. Replay with either harp player.
+for (const seed of [2026, 526290, 1, 2, 5, 13, 17, 22, 28, 58, 91, 373048]) {
+  const extra = seed !== 2026 && seed !== 526290
+  it.runIf(!extra || LONG_SWEEPS)(sweepName(extra, `delivers while the family greets Rey from the side on ${seed}`), () => {
+    const { data, sampler, plans } = harpWorld(seed)
+    const site = plans.gathering!, { hearth: h, approach: a } = site
+    const group = plans.yetiPlan.groups[0], dt = 1 / 24
+    let start = group.cycle + plans.campRest!.arrive - group.phase
+    if (plans.harp) {
+      const dusk = start
+      while (start < dusk + group.cycle && !harpStayAt(group, plans.harp, start)) start++
+      expect(harpStayAt(group, plans.harp, start)).toBeDefined()
+    }
+    const ground = (x: number, z: number) => sampler.heightAt(x, z)
+    for (const [u, v, wait] of [[3.6, 7.6, 36], [3.4, 7.2, 16]]) {
+      const family = new Residents(plans, sampler, data.size)
+      const scene = new T.Scene(), social = new ReySocial(), rotation = new T.Quaternion()
+      const walk = new CushionWalk(scene, new T.Group(), site, family.yeti, plans.harp?.player.index)
+      const off = registerWildlifeSource(visit => {
+        for (const { index, pose: p } of family.yeti)
+          visit(p.x, p.y, p.z, coatRadius(index), 6.5, 'glacial-yeti', 'a Yeti family', true, 14)
+      })
+      const x = h.x + a.z*u + a.x*v, z = h.z - a.x*u + a.z*v
+      const people = [{ id: 17, vehicle: 'rey' as const, x, y: ground(x, z) + .92, z, long: .36, beam: .36, radius: 1.25 }]
+      const stages = new Set<string>()
+      try {
+        for (let i = -18; i < wait + 24 / dt; i++) {
+          const t = start + 4 + (i + 18) * dt, guests = i < 0 ? [] : people
+          if (i === wait) social.startHearth(site)
+          if (i >= wait) social.step(dt, true, false, x, people[0].y, z, -a.x, -a.z, rotation, scene, data.size, ground)
+          family.watch(guests, t, dt)
+          for (const one of family.yeti) family.advance(one, t, t, guests, guests)
+          walk.update(t, 0, 0)
+          const request = deliveries.get(scene)
+          if (!request) continue
+          stages.add(request.stage)
+          if (request.stage === 'clear' || request.stage === 'unavailable') break
+        }
+        expect([...stages], `arrival at ${u}, ${v}`).toEqual(['carry', 'lower', 'placed', 'clear'])
+        expect(walk.mesh.visible).toBe(true)
+        expect(walk.mesh.position.distanceTo(social.cushion!)).toBeLessThan(.01)
+      } finally {
+        off()
+        walk.dispose()
+      }
+    }
+  })
+}
 
 it('rests the suit on the centre tuft with crossed boots, open knees and the hem above the wool', () => {
   const rig = new ReyRig(), cushion = new T.Vector3()
