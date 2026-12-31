@@ -153,21 +153,33 @@ export function shelfProfile(s: Shelf, heightAt: Ground) {
 }
 
 export function shelfColliderDesc(s: Shelf, heightAt: Ground) {
-  const { points, indices } = shelfProfile(s, heightAt)
+  return capCollider(shelfProfile(s, heightAt))
+}
+
+export type Cap = ReturnType<typeof shelfProfile>
+
+export function capCollider({ points, indices }: Cap) {
   const positions = new Float32Array(points.length * 3)
   for (let i = 0; i < points.length; i++) points[i].toArray(positions, 3 * i)
   return RAPIER.ColliderDesc.trimesh(positions, Uint32Array.from(indices), RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
     // Give a fast skid plate contact before it grazes a triangle and
     // loses part of a CCD step. The margin stays below the buried toe.
-    .setContactSkin(0.02).setCollisionGroups(RAMP_DECK_GROUPS).setFriction(0.8)
+    .setContactSkin(0.025).setCollisionGroups(RAMP_DECK_GROUPS).setFriction(0.8)
 }
 
 export function buildObsidianShelves(shelves: readonly Shelf[], heightAt: Ground) {
   if (!shelves.length) return null
+  const mesh = new Mesh(capGeometry(shelves, heightAt), bladeSurface())
+  mesh.name = 'Obsidian shelves'
+  mesh.receiveShadow = true
+  return mesh
+}
+
+export function capGeometry(shelves: readonly Shelf[], heightAt: Ground, cap?: Cap) {
   const position: number[] = [], normal: number[] = [], fracture: number[] = [], index: number[] = []
   const across = new Vector3(), along = new Vector3(), n = new Vector3()
   for (const s of shelves) {
-    const { points, indices, rows, stride, deck, walls, rubble, ring } = shelfProfile(s, heightAt)
+    const { points, indices, rows, stride, deck, walls, rubble, ring } = cap ?? shelfProfile(s, heightAt)
     const phase = rng(s.seed)() * 51
     const base = position.length / 3
     const sin = Math.sin(s.heading), cos = Math.cos(s.heading)
@@ -217,8 +229,5 @@ export function buildObsidianShelves(shelves: readonly Shelf[], heightAt: Ground
   geometry.setAttribute('normal', new Float32BufferAttribute(normal, 3))
   geometry.setAttribute('fracture', new Float32BufferAttribute(fracture, 4))
   geometry.setIndex(index)
-  const mesh = new Mesh(geometry, bladeSurface())
-  mesh.name = 'Obsidian shelves'
-  mesh.receiveShadow = true
-  return mesh
+  return geometry
 }

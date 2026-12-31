@@ -1,0 +1,194 @@
+import { type BufferGeometry, type Camera, Group, type Scene } from 'three/webgpu'
+import { nearestImage, wrapDistance } from '../../../../shared/wrap'
+import { effectiveFarObjectCap } from '../../../core/captureLimits'
+import type { System } from '../../../core/Game'
+import { groups, GROUP_ALL, GROUP_TERRAIN, RAPIER } from '../../../core/physics'
+import { qualityBudget } from '../../../core/quality'
+import { markStaticCurveTree } from '../../curve'
+import { freezeMatrix } from '../../staticMatrix'
+import type { TerrainStaticObstacle } from '../../Terrain'
+import type { RockShell } from '../graniteBoulders/rockShell'
+import { type Bounds, ObsidianDraw } from './draw'
+import { bladeGeometry } from './geometry'
+import { clusterShards, type BladeCluster, type Ground, type Shard } from './shape'
+import { capCollider, capGeometry, type Shelf, shelfProfile } from './shelf'
+
+interface Site extends Bounds {
+  shelf: boolean
+  solids: RAPIER.Collider[]
+  dx: number
+  dz: number
+}
+
+/** Keep the hull near its local origin so a flake a kilometre from the
+ * origin gets the same precision as one at the centre of the world. */
+export function shardCollider(shard: Shard, x: number, z: number) {
+  const vertices = new Float32Array(shard.points.length * 3)
+  for (let i = 0; i < shard.points.length; i++) {
+    const p = shard.points[i]
+    vertices[3 * i] = p.x - x
+    vertices[3 * i + 1] = p.y
+    vertices[3 * i + 2] = p.z - z
+  }
+  const hull = RAPIER.ColliderDesc.convexHull(vertices)
+  if (!hull) throw new Error('Cannot make convex obsidian shard')
+  return hull.setTranslation(x, 0, z).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setFriction(0.85)
+}
+
+/** Available before meshes exist, including when choosing a landing view.
+ * Ground drivers can take a shelf. Flyers must clear its raised edge. */
+export function obsidianObstacles(clusters: readonly BladeCluster[], shelves: readonly Shelf[]): TerrainStaticObstacle[] {
+  const out: TerrainStaticObstacle[] = []
+  for (const c of clusters) {
+    if (!c.blades.length) continue
+    out.push({ x: c.x, z: c.z, radius: c.radius, topY: c.ground + Math.max(...c.blades.map(b => b.height)) })
+  }
+  for (const s of shelves) {
+    const d = s.length * 0.5
+    out.push({ x: s.x - d * Math.sin(s.heading), z: s.z - d * Math.cos(s.heading),
+      radius: Math.hypot(s.width * 0.5 + 4, d), topY: s.ground + s.rise, airOnly: true })
+  }
+  return out
+}
+
+export class ObsidianField implements System {
+  readonly group = new Group()
+  private draw?: ObsidianDraw
+  private sites: Site[] = []
+  private obstaclesList: TerrainStaticObstacle[] = []
+  private size = 0
+  private reach = Infinity
+
+  constructor(scene: Scene, private readonly world: RAPIER.World, private readonly camera: Camera) {
+    this.group.name = 'Obsidian'
+    freezeMatrix(this.group)
+    scene.add(this.group)
+  }
+
+  get active() { return this.sites.length > 0 }
+  get stats() { return this.draw?.stats }
+  obstacles(): readonly TerrainStaticObstacle[] { return this.obstaclesList }
+
+  *rebuildSteps(clusters: readonly BladeCluster[], shelves: readonly Shelf[], heightAt: Ground, size: number) {
+    const sites: Site[] = [], shapes: BufferGeometry[][] = [], contacts: RAPIER.ColliderDesc[][] = []
+    for (const c of clusters) {
+      if (!c.blades.length) continue
+      const shards = clusterShards(c, heightAt)
+      const height = Math.max(...c.blades.map(b => b.height))
+      let topY = -Infinity, bottom = Infinity
+      for (const shard of shards) for (const p of shard.points) {
+        topY = Math.max(topY, p.y)
+        bottom = Math.min(bottom, p.y)
+      }
+      sites.push({ x: c.x, z: c.z, radius: c.radius, topY, bottom, shelf: false, dx: 0, dz: 0, solids: [] })
+      contacts.push(shards.map(shard => shardCollider(shard, c.x, c.z)))
+      shapes.push([
+        bladeGeometry(shards),
+        bladeGeometry(shards.filter(p => p.height > height * 0.055), false),
+        bladeGeometry(shards.filter(p => p.height > height * 0.18), false),
+      ])
+      yield
+    }
+    for (const s of shelves) {
+      const cap = shelfProfile(s, heightAt)
+      sites.push({ x: s.x, z: s.z, radius: Math.hypot(s.width / 2 + 6, s.length + 3),
+        topY: s.ground + s.rise, bottom: s.ground - 2, shelf: true, dx: 0, dz: 0, solids: [] })
+      contacts.push([capCollider(cap)])
+      shapes.push([capGeometry([s], heightAt, cap)])
+      yield
+    }
+
+    // Finish the replacement before moving the old rock out from under
+    // anyone. No more yields between the drawing and collision swaps.
+    const next = sites.length ? new ObsidianDraw(sites, shapes) : undefined
+    this.clear()
+    this.sites = sites
+    this.size = size
+    this.obstaclesList = obsidianObstacles(clusters, shelves)
+    this.draw = next
+    for (let i = 0; i < sites.length; i++) sites[i].solids = contacts[i].map(desc => this.world.createCollider(desc))
+    if (next) {
+      this.group.add(...next.meshes)
+      markStaticCurveTree(this.group)
+      this.update(0)
+    }
+  }
+
+  setDrawDistance(metres: number) {
+    this.reach = effectiveFarObjectCap(3000, metres)
+  }
+
+  update(dt = 0) {
+    this.draw?.update(this.camera, this.size, Math.min(this.reach, qualityBudget().drawDistance), dt)
+  }
+
+  *precompileMeshes() {
+    if (this.draw) yield* this.draw.meshes
+  }
+
+  precompileQualityMeshes() { return this.precompileMeshes() }
+
+  /** Stand each fixed group in its nearest tile. A remote mover near the
+   * seam may need the opposite tile while the player is far inland. */
+  syncColliders(px: number, pz: number, others?: readonly RAPIER.RigidBody[]) {
+    if (!Number.isFinite(px + pz)) return
+    for (const s of this.sites) {
+      let x = nearestImage(s.x, px, this.size), z = nearestImage(s.z, pz, this.size)
+      const reach = s.radius + 110
+      if (others && (x - px) ** 2 + (z - pz) ** 2 > reach * reach) {
+        for (const body of others) {
+          const p = body.translation()
+          if (wrapDistance(p.x, p.z, s.x, s.z, this.size) > reach) continue
+          x = nearestImage(s.x, p.x, this.size)
+          z = nearestImage(s.z, p.z, this.size)
+          break
+        }
+      }
+      if (x === s.x + s.dx && z === s.z + s.dz) continue
+      s.dx = x - s.x
+      s.dz = z - s.z
+      const position = { x: s.shelf ? s.dx : x, y: 0, z: s.shelf ? s.dz : z }
+      for (const collider of s.solids) collider.setTranslation(position)
+    }
+  }
+
+  /** A save may be read before the colliders have wrapped to its tile.
+   * Query their current image at the corresponding local coordinates. */
+  rocksNear(x: number, z: number, reach: number): RockShell[] {
+    const out: RockShell[] = []
+    for (const s of this.sites) {
+      if (wrapDistance(x, z, s.x, s.z, this.size) > reach + s.radius) continue
+      const dx = s.x - nearestImage(s.x, x, this.size), dz = s.z - nearestImage(s.z, z, this.size)
+      const topAt = (u: number, v: number) => {
+        const ray = new RAPIER.Ray({ x: u + dx + s.dx, y: s.topY + 2, z: v + dz + s.dz }, { x: 0, y: -1, z: 0 })
+        let top = -Infinity
+        for (const collider of s.solids) {
+          const hit = collider.castRay(ray, s.topY + 4 - s.bottom, true)
+          if (hit >= 0) top = Math.max(top, ray.origin.y - hit)
+        }
+        return top
+      }
+      out.push({ x: s.x, z: s.z, topAt, holds: (u, y, v) => {
+        if (s.shelf) return y >= s.bottom && y < topAt(u, v)
+        const p = { x: u + dx + s.dx, y, z: v + dz + s.dz }
+        return s.solids.some(c => c.containsPoint(p))
+      } })
+    }
+    return out
+  }
+
+  private clear() {
+    this.draw?.dispose()
+    this.draw = undefined
+    for (const site of this.sites) for (const collider of site.solids) {
+      if (collider.isValid()) this.world.removeCollider(collider, false)
+    }
+    this.obstaclesList = []
+    this.sites = []
+  }
+
+  dispose() {
+    this.clear()
+    this.group.removeFromParent()
+  }
+}

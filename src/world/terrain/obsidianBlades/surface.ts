@@ -6,15 +6,17 @@ import {
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { fastNoise3 } from '../../../core/shaderF16'
+import { lodDitherKeep } from '../../lod/lodFadeNode'
 import { applyCurve } from '../../curve'
 import { outdoorMinimum } from '../alpineCliffs/surface'
 import { bankGround } from '../lavaBanks'
 import { shadeAt } from '../seamShift'
 
-export function bladeSurface() {
+export function bladeSurface(masked = false) {
   const material = new MeshStandardNodeMaterial({ metalness: 0 })
   material.name = 'Obsidian fracture glass'
   if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'underwater'
+  if (masked) material.maskNode = lodDitherKeep(attribute<'float'>('lodFade', 'float'))
   const p = positionWorld, distance = cameraPosition.distance(p)
   const f = attribute<'vec4'>('fracture', 'vec4')
   const sx = positionView.dFdx().toVar(), sy = positionView.dFdy().toVar()
