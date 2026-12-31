@@ -1,7 +1,7 @@
 import '../../terrain/conifers/rawGeometry'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { alderTree } from '../../terrain/conifers/broadleafTree'
-import { coniferAtlas, type AtlasLevels } from '../../terrain/conifers/coniferAtlas'
+import { alderAtlasLevels, coniferAtlas, type AtlasLevels } from '../../terrain/conifers/coniferAtlas'
 import { coniferMaterial } from '../../terrain/conifers/coniferMaterial'
 import { texture, vec3 } from 'three/tsl'
 
@@ -19,7 +19,15 @@ export function* orchard(trees: Planting[]) {
       const scale = height/8.2
       models.push(tree.scale(scale,scale,scale).rotateY(i*2.4).translate(x,y,z))
     }
-    return mergeGeometries(models)
+    const grove = mergeGeometries(models)
+    // Fold the lower half of the forest atlas into a square. The leaf
+    // tile moves from the right to the left, with bark still below it.
+    const uv = grove.getAttribute('uv')
+    for (let i = 0; i < uv.count; i++) {
+      const u = uv.getX(i)
+      uv.setXY(i, u * 2 - (u >= .5 ? 1 : 0), uv.getY(i) * 2 - 1)
+    }
+    return grove
   } finally {
     for (const tree of models) tree.dispose()
   }
@@ -43,7 +51,7 @@ export function startGardenPaint() {
         stop()
       }
       worker.onerror = worker.onmessageerror = stop
-      worker.postMessage({res:1})
+      worker.postMessage({res:1, alderOnly:true})
     } catch { stop() }
   }
   return {
@@ -54,7 +62,7 @@ export function startGardenPaint() {
 }
 
 export function gardenMaterial(levels?: AtlasLevels) {
-  const atlas = coniferAtlas(1,levels)
+  const atlas = coniferAtlas(.5,levels ?? alderAtlasLevels())
   const material = coniferMaterial(atlas,0)
   material.emissiveNode = texture(atlas).rgb.mul(vec3(.23,.52,.12))
   return material

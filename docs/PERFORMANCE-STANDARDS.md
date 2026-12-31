@@ -1268,6 +1268,8 @@ The garden shares the port's stone and glass materials. Its nearby alders share
 one cutout mesh. At the reference field of view, simplified crowns join the
 distant terraces around 370 m. The margin between approaching and leaving
 keeps the levels from flickering. Both road and garden levels warm under cover.
+The garden paints only the alder foliage and bark in a 512 square atlas, at
+the same density as the 1024 square forest atlas.
 On a lobby descent, the colony starts as soon as the sampler uses the new
 ground, alongside terrain preparation. The cover stays up until the port and town
 are ready. Builders yield a task after about six milliseconds of work. Leaving during a
