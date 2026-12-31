@@ -1123,6 +1123,12 @@ export class ProceduralTerrain implements Terrain {
     this.lodSystem = game.add({
       // A ring of the clipmap: all of them, and the far chunks, wear one shader.
       entryGround: () => this.clip ? this.meshes.group.children.find(mesh => mesh.visible) : undefined,
+      // Start the import with the other entry materials. Give the two forest
+      // shaders a place in the first world draw, before the fleet and effects.
+      // A slow import still goes through warmCovered below.
+      prepareEntryMaterials: () => { void prefetchFireFlora() },
+      stageLongestMeshes: () => this.fireFloraMod ? undefined : this.fireFloraImport?.then(() => {}),
+      precompileLongestMeshes: () => this.fireFlora?.precompileMeshes(game.camera) ?? [],
       drawCoveredMinimal: draw => this.look.drawCoveredMinimal(() => this.clip ? this.clip.look.drawCoveredMinimal(draw) : draw()),
       prepareCoveredDraw: () => {
         if (this.disposed) return
