@@ -22,7 +22,7 @@ import { OBSIDIAN_KINDS, obsidianPlantSites } from '../../src/world/terrain/obsi
 import { obsidianSurface } from '../../src/world/terrain/obsidianFlora/surface'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { permitsRoot } from '../../src/world/terrain/surface'
+import { FIRE_DRAWN_SOIL, fireSoilAt, permitsRoot } from '../../src/world/terrain/surface'
 import { validateShaderMesh } from '../lib/shaderScope'
 import { sharedTerrain } from './sharedTerrain'
 
@@ -61,10 +61,15 @@ describe('Cretaceous primordial Fire flora overhaul (#1700)', () => {
       const normal = new THREE.Vector3()
       for (const s of forest) {
         expect(permitsRoot(sampler, s.x, s.z), `fire ${s.kind} at ${s.x.toFixed(1)},${s.z.toFixed(1)}`).toBe(true)
+        // Drawn soil under BOTH f32 and f16 shader noise paths (zero trunks or cycads on obsidian plates, #1396, #1700).
+        expect(fireSoilAt(sampler, s.x, s.z, false, s.y), `fire f32 soil ${s.kind}`).toBeGreaterThanOrEqual(FIRE_DRAWN_SOIL)
+        expect(fireSoilAt(sampler, s.x, s.z, true, s.y), `fire f16 soil ${s.kind}`).toBeGreaterThanOrEqual(FIRE_DRAWN_SOIL)
         expect(sampler.normalAt(s.x, s.z, normal).y).toBeGreaterThanOrEqual(0.849)
       }
       for (const s of glass) {
         expect(permitsRoot(sampler, s.x, s.z), `obsidian ${s.kind} at ${s.x.toFixed(1)},${s.z.toFixed(1)}`).toBe(true)
+        expect(fireSoilAt(sampler, s.x, s.z, false, s.y), `obsidian f32 soil ${s.kind}`).toBeGreaterThanOrEqual(FIRE_DRAWN_SOIL)
+        expect(fireSoilAt(sampler, s.x, s.z, true, s.y), `obsidian f16 soil ${s.kind}`).toBeGreaterThanOrEqual(FIRE_DRAWN_SOIL)
         expect(sampler.normalAt(s.x, s.z, normal).y).toBeGreaterThanOrEqual(0.819)
       }
       firstPositions.push(`${forest[0].x.toFixed(2)},${forest[0].z.toFixed(2)}`)
@@ -127,6 +132,19 @@ describe('Cretaceous primordial Fire flora overhaul (#1700)', () => {
     }
     expect(highMaxR, 'umbrella upper canopy wider than lower trunk').toBeGreaterThan(lowMaxR * 2)
     umbrella.dispose()
+
+    // Cycad foot sinks below y = -0.20 m and flares into surface roots (> 0.65 m radius near ground) instead of a flat pot.
+    const cycad = grow('cycad', 0, 802)
+    const cPos = cycad.getAttribute('position')
+    let cycadMinY = Infinity, cycadFootR = 0
+    for (let i = 0; i < cPos.count; i++) {
+      const y = cPos.getY(i), r = Math.hypot(cPos.getX(i), cPos.getZ(i))
+      if (y < cycadMinY) cycadMinY = y
+      if (y <= 0.15) cycadFootR = Math.max(cycadFootR, r)
+    }
+    expect(cycadMinY, 'cycad sunk foot').toBeLessThan(-0.20)
+    expect(cycadFootR, 'cycad surface roots').toBeGreaterThan(0.65)
+    cycad.dispose()
 
     for (const kind of OBSIDIAN_KINDS) {
       for (const tier of [0, 1, 2] as const) {

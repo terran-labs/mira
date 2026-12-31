@@ -2588,7 +2588,10 @@ class Layer {
       g.patch = patch; g.pocket = pocket
     }
     if (!(p.scale > 0)) return Math.round(rootCover)
-    if (!this.spec.motes && !permitsRoot(this.sampler, wx, wz)) return false
+    if (!this.spec.motes) {
+      const shift = seamShift.value as THREE.Vector2
+      if (!permitsRoot(this.sampler, wx, wz, y, shift.x, shift.y)) return false
+    }
     if (apron) p.scale = Math.min(p.scale, 0.44)
     p.scale *= roadScale * rockScale
     const batch = this.batches[p.shape] ?? this.batches[0]

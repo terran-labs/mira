@@ -288,13 +288,28 @@ export function grow(kind: Species, lod: Level, seed: number, measure?: HardPart
       }
     }
   } else if (kind === 'cycad') {
-    const trunk = (t: number) => new V(0.08 * t, t * 1.39 - 0.09, 0)
-    p.stem(trunk, (t) => 0.28 + 0.11 * sin(t * PI), 8, tier(12, 7, 4), tile.bark, 0, 'trunk')
-    // Overlapping leaf scars with a raised keel on each diamond, facing out from the trunk, as the cone's scales do.
-    if (!far)
-      for (let i = 0; i < 84; i++) {
+    // Sink the trunk deep (-0.28 m) and flare its base organically into 6 buttress surface roots
+    // seated by seatFireTree so cycads grip the soil instead of reading as flat pots (#1700 Round 4).
+    const trunk = (t: number) => new V(0.08 * t, t * 1.58 - 0.28, 0)
+    p.stem(trunk, (t) => 0.28 + 0.11 * sin(t * PI) + 0.14 * pow(1 - t, 4), 9, tier(12, 7, 4), tile.bark, 0, 'trunk')
+    if (!far) {
+      for (let i = 0; i < 6; i++) {
+        const a = i * golden + 0.4
+        const reach = 0.62 + 0.16 * ((i * 0.618) % 1)
+        p.stem(
+          (t) => offset(trunk(0.24 * (1 - t)), a, 0.22 + reach * t * t, 0.04 * (1 - t) - 0.06 * t),
+          (t) => 0.018 + 0.095 * pow(1 - t * t, 2.2),
+          tier(5, 3, 0),
+          tier(4, 3, 0),
+          tile.bark,
+          0,
+          'root',
+        )
+      }
+      // Overlapping leaf scars start above the flared root collar (74 scales -> stays within triangle budget).
+      for (let i = 0; i < 74; i++) {
         const a = i * golden,
-          f = i / 84
+          f = 0.16 + 0.84 * (i / 74)
         p.grid(
           hero ? 4 : 2,
           2,
@@ -309,6 +324,7 @@ export function grow(kind: Species, lod: Level, seed: number, measure?: HardPart
           (t) => 0.56 + 1.65 * t,
         )
       }
+    }
     // Broad low volcanic palm crown (#1700 Round 2): sweeping arched fronds with deeper underside
     // shadows and warm golden-rust hints on older outer drooping fronds.
     const count = 28

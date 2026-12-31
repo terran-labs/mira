@@ -197,7 +197,15 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
     hit = { distance: 0, dirX: 0, dirZ: 0, surface: 0 }
   function rooted(x: number, z: number, tall: boolean, radius: number) {
     const y = sampler.heightAt(x, z)
-    if (!permitsRoot(sampler, x, z)) return null
+    if (!permitsRoot(sampler, x, z, y)) return null
+    // Verify the full trunk/cycad foot ring stays on drawn Fire soil so no root straddles an obsidian plate edge (#1396, #1700).
+    const footR = tall ? 0.65 : 0.55
+    if (
+      !permitsRoot(sampler, x + footR, z) ||
+      !permitsRoot(sampler, x - footR, z) ||
+      !permitsRoot(sampler, x, z + footR) ||
+      !permitsRoot(sampler, x, z - footR)
+    ) return null
     if (!Number.isFinite(y) || y - baseLiquid(x, z) < FIRE_SEA_CLEARANCE || sampler.normalAt(x, z, normal).y < (tall ? 0.85 : 0.86))
       return null
     if (occupied.overlaps(x, z, radius, Math.max(3, data.cell * 0.75)) || nearCavern(data, x, z, 8 + radius))

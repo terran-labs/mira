@@ -8,13 +8,15 @@
  * their midpoints: it names the surface a wheel is on, it does not reproduce every patch.
  */
 import { wrapCoord } from '../../../shared/wrap'
+import { bakedCavityAt } from './cavity'
 import { ZONE_BANDS } from './elevationZones'
 import type { TerrainData } from './generate'
+import { smoothstep } from './noise'
 import { PAD_SURFACE_RADIUS, ROAD_WIDTH } from './roadConstants'
 import { kalraithObsidianZone, ROOT_SOIL, volcanicSoilShare } from './regionalGeology'
-import { terrainTriangle } from './rockCover'
+import { ROCK_NOISE, terrainTriangle } from './rockCover'
 import type { HeightSampler } from './sampler'
-import { SNOW_SURFACE_THRESHOLD } from './snowCover'
+import { shaderNoise3, SNOW_SURFACE_THRESHOLD } from './snowCover'
 
 export const SURFACE_KINDS = [
   'dust', 'sand', 'grass', 'mud', 'snow', 'ice', 'glass', 'regolith', 'rock', 'road', 'track',
@@ -169,9 +171,65 @@ export function volcanicSoilShareAt(sampler: HeightSampler, x: number, z: number
   return volcanicSoilShare(y, 1 - slope, basalt, kalraithObsidianZone(x, z, data.size))
 }
 
-export function permitsRoot(sampler: HeightSampler, x: number, z: number): boolean {
+/** Minimum drawn Fire loam share (matching material.ts applyBank `soil`) required for roots under both f32 and f16 noise (#1396, #1700). */
+export const FIRE_DRAWN_SOIL = 0.82
+
+/**
+ * Exact Fire drawn soil share at (x, z) for one shader noise path (`useF16`), mirroring
+ * `material.ts` `applyBank()` and `dustSource.ts` `fireGround()` using the shared cavity bake.
+ */
+export function fireSoilAt(
+  sampler: HeightSampler,
+  x: number,
+  z: number,
+  useF16: boolean,
+  y = sampler.heightAt(x, z),
+  shiftX = 0,
+  shiftZ = 0,
+): number {
+  const weathered = volcanicSoilShareAt(sampler, x, z, y)
+  if (weathered < ROOT_SOIL) return 0
+  const cavity = bakedCavityAt(sampler.data, x, z)
+  if (cavity < -0.05) return 0
+  const px = x + shiftX, pz = z + shiftZ
+  const { mid, fine } = ROCK_NOISE
+  const m = shaderNoise3(px * mid, y * mid, pz * mid, useF16)
+  const f = shaderNoise3(px * fine, y * fine, pz * fine, useF16)
+  return weathered * smoothstep(-0.035, 0.085, cavity + m * 0.045 + f * 0.018)
+}
+
+/**
+ * Conservative drawn Fire soil share across BOTH GPU noise backends (`shader-f16` on and off),
+ * guaranteeing deterministic multiplayer plant layouts never land on obsidian plates on any device.
+ */
+export function fireDrawnSoilAt(
+  sampler: HeightSampler,
+  x: number,
+  z: number,
+  y = sampler.heightAt(x, z),
+  shiftX = 0,
+  shiftZ = 0,
+): number {
+  const weathered = volcanicSoilShareAt(sampler, x, z, y)
+  if (weathered < ROOT_SOIL) return 0
+  const cavity = bakedCavityAt(sampler.data, x, z)
+  if (cavity < -0.05) return 0
+  const px = x + shiftX, pz = z + shiftZ
+  const { mid, fine } = ROCK_NOISE
+  const m32 = shaderNoise3(px * mid, y * mid, pz * mid, false)
+  const f32 = shaderNoise3(px * fine, y * fine, pz * fine, false)
+  const s32 = weathered * smoothstep(-0.035, 0.085, cavity + m32 * 0.045 + f32 * 0.018)
+  if (s32 < FIRE_DRAWN_SOIL) return s32
+  const m16 = shaderNoise3(px * mid, y * mid, pz * mid, true)
+  const f16 = shaderNoise3(px * fine, y * fine, pz * fine, true)
+  const s16 = weathered * smoothstep(-0.035, 0.085, cavity + m16 * 0.045 + f16 * 0.018)
+  return s32 < s16 ? s32 : s16
+}
+
+export function permitsRoot(sampler: HeightSampler, x: number, z: number, y?: number, shiftX = 0, shiftZ = 0): boolean {
   const look = sampler.data.settings.look
-  return (look !== 0 && look !== OBSIDIAN) || volcanicSoilShareAt(sampler, x, z) >= ROOT_SOIL
+  if (look === 0) return fireDrawnSoilAt(sampler, x, z, y, shiftX, shiftZ) >= FIRE_DRAWN_SOIL
+  return look !== OBSIDIAN || volcanicSoilShareAt(sampler, x, z, y) >= ROOT_SOIL
 }
 
 let lastGridCell = -1
