@@ -31,15 +31,15 @@ describe('a plain ?meet= link', () => {
   })
 
   it('opens a Mars animal in a Buggy and asks for the animal, even without a lobby globe', () => {
-    for (const name of ['dust-skimmer', 'rust-tumbler']) {
-      const one = link('meet=' + name), asked = vi.fn(() => start)
-      expect(one.direct).toEqual({ planet: 'ares', vehicle: 'buggy', config: 0 })
-      expect(one.take(arrive('ares', asked))).toBe(start)
-      expect(asked).toHaveBeenCalledWith(name, undefined, undefined, undefined, undefined)
-      for (const prefix of ['room=camp', 'seed=7', 'world=ares.7', 'planet=moon', 'forge=1']) {
-        expect(link(prefix + '&meet=' + name).direct).toBeUndefined()
-      }
+    const one = link('meet=rust-tumbler'), asked = vi.fn(() => start)
+    expect(one.direct).toEqual({ planet: 'ares', vehicle: 'buggy', config: 0 })
+    expect(one.take(arrive('ares', asked))).toBe(start)
+    expect(asked).toHaveBeenCalledWith('rust-tumbler', undefined, undefined, undefined, undefined)
+    for (const prefix of ['room=camp', 'seed=7', 'world=ares.7', 'planet=moon', 'forge=1']) {
+      expect(link(prefix + '&meet=rust-tumbler').direct).toBeUndefined()
     }
+    // Dust skimmers were removed from Rift/Mars spawning (#1745).
+    expect(link('meet=dust-skimmer').direct).toBeUndefined()
   })
 
   it('keeps its start through another planet, uses it once on its own, and then says nothing more', () => {

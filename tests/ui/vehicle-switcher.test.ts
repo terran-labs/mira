@@ -58,15 +58,36 @@ it('opens away from the pad and consumes V before gear sees it', () => {
   expect(event.stopImmediatePropagation).toHaveBeenCalledOnce()
 })
 
-it('passes V to a latched grapple only while it is in hand', () => {
+it.each(['bungee', 'beam'])('opens on V with a latched grapple while holding %s', gear => {
   const { shell, event, net } = awayFromPad()
+  net.gear.current = gear
   net.bungee.attached = true
   shell.keydown(event)
-  expect(shell.openVehicleSwitcher).not.toHaveBeenCalled()
-  expect(event.stopImmediatePropagation).not.toHaveBeenCalled()
-  net.gear.current = 'laser'
-  shell.keydown(event)
   expect(shell.openVehicleSwitcher).toHaveBeenCalledOnce()
+  expect(event.stopImmediatePropagation).toHaveBeenCalledOnce()
+  expect(net.bungee.attached).toBe(true)
+})
+
+it('passes X to a selected, attached grapple but still lets X resume play', () => {
+  const { shell, event, net } = awayFromPad()
+  Object.assign(shell, { requestPause: vi.fn(), requestResume: vi.fn() })
+  const x = { ...event, code: 'KeyX' }
+  net.bungee.attached = true
+  shell.keydown(x)
+  expect(shell.requestPause).not.toHaveBeenCalled()
+  expect(event.stopImmediatePropagation).not.toHaveBeenCalled()
+
+  shell.userPaused = true
+  shell.keydown(x)
+  expect(shell.requestResume).toHaveBeenCalledOnce()
+  shell.userPaused = false
+  net.gear.current = 'beam'
+  shell.keydown(x)
+  expect(shell.requestPause).toHaveBeenCalledOnce()
+  net.gear.current = 'bungee'
+  net.bungee.attached = false
+  shell.keydown(x)
+  expect(shell.requestPause).toHaveBeenCalledTimes(2)
 })
 
 it.each(['INPUT', 'TEXTAREA', 'SELECT'])('leaves V alone while editing a %s', tag => {

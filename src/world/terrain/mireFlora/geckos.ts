@@ -500,7 +500,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
         if (site.gone || (site.tidal && !venue?.ready)) continue
         const x = nearestImage(site.x,eye.x,size), z = nearestImage(site.z,eye.z,size)
         const distance = Math.hypot(x-eye.x,z-eye.z,site.y-eye.y)
-        if (distance >= nearest || (frustum && !frustum.intersectsSphere(bounds.set(base.set(x,site.y,z),site.tidal ? 23 : 6)))) continue
+        if (distance >= nearest || (frustum && !frustum.intersectsSphere(bounds.set(base.set(x,site.y,z),site.tidal ? 40 : 6)))) continue
         nearest = distance
         stage = item
         pads.position.set(x,site.y,z)
