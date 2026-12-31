@@ -4,7 +4,7 @@ import './hud-scan.css'
 
 const duration = 280
 const width = 224, height = 160, frames = 17
-const VERTICAL_W = 160, VERTICAL_H = 160
+const VERTICAL_W = 320, VERTICAL_H = 128
 const RADIAL_W = 192, RADIAL_H = 144
 
 export const VERTICAL_DISSOLVE_OPEN_MS = 320
@@ -106,7 +106,7 @@ export function verticalDissolveGrain(x: number, y: number) {
   const start = grainTileX(x, y, BANNER_BAND.clockStart)
   const end = grainTileX(x, y, BANNER_BAND.clockStart + VERTICAL_DISSOLVE_OPEN_MS / 1000)
   const pixel = valueNoise(Math.floor(x * VERTICAL_W), Math.floor(y * VERTICAL_H), 23)
-  const threshold = (noise: number) => .07 + .86 * clamp(.5 + .77 * (.5 - y) + .82 * (noise - .5) + .34 * (pixel - .5))
+  const threshold = (noise: number) => .07 + .86 * clamp(.5 + 1.15 * (.5 - y) + .52 * (noise - .5) + .26 * (pixel - .5))
   const early = threshold(start.noise), late = threshold(end.noise)
   return (progress: number) => {
     const distance = early * (1 - progress) - (1 - late) * progress
@@ -125,7 +125,7 @@ export function radialDissolveGrain(x: number, y: number) {
   const pixel = valueNoise(Math.floor(x * RADIAL_W), Math.floor(y * RADIAL_H), 29)
   const dx = (x - .5) * 2, dy = (y - .5) * 2
   const r = clamp(Math.hypot(dx, dy) / Math.SQRT2)
-  const threshold = (noise: number) => .07 + .86 * clamp(.5 + .86 * (.5 - r) + .74 * (noise - .5) + .30 * (pixel - .5))
+  const threshold = (noise: number) => .07 + .86 * clamp(.5 + 1.12 * (.5 - r) + .52 * (noise - .5) + .26 * (pixel - .5))
   const early = threshold(start.noise), late = threshold(end.noise)
   return (progress: number) => {
     const distance = early * (1 - progress) - (1 - late) * progress
@@ -439,9 +439,9 @@ export function dissolveElement(el: HTMLElement, options: DissolveOptions): Diss
     let sparkPosition: [string, string]
 
     if (mode === 'vertical') {
-      const xOff = (++verticalPhase * 53) % VERTICAL_W
+      const xOff = (++verticalPhase * 97) % VERTICAL_W
       maskImage = images.mask
-      maskSize = `256px calc(${frames * 100}% + ${frames * 4}px)`
+      maskSize = `640px calc(${frames * 100}% + ${frames * 4}px)`
       maskRepeat = 'repeat-x'
       maskComposite = 'add'
       maskPosition = [`${xOff}px calc(0% - 2px)`, `${xOff}px calc(100% + 2px)`]
