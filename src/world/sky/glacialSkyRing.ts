@@ -29,8 +29,8 @@ export const GLACIAL_SKY_RING_ENCKE = 2.15
 /** Effective observer latitude (degrees) placing Glacial's equatorial arch cleanly across ~5..31 deg elevation. */
 export const GLACIAL_SKY_RING_ARCH_LAT_DEG = 37
 
-/** Natural compass offset (degrees) from sunAzimuth so Glacial's arch sweeps broadly across the open sky. */
-export const GLACIAL_SKY_RING_BASE_AZIMUTH_OFFSET_DEG = 160
+/** Equatorial south meridian (180 deg - sunAzimuth) matching `sunDirection()` so the ring arch sits in Glacial's true equatorial plane. */
+export const GLACIAL_SKY_RING_BASE_AZIMUTH_OFFSET_DEG = 180
 
 /** Diagonal framing offset (degrees) applied when an explicit convergence azimuth is pinned. */
 export const GLACIAL_SKY_RING_CONVERGENCE_OFFSET_DEG = 22
@@ -74,7 +74,7 @@ export function glacialSkyRingState(
     out[3] = 0
     return out
   }
-  const baseAz = (Number.isFinite(sunAzimuthDeg) ? sunAzimuthDeg : 0) + GLACIAL_SKY_RING_BASE_AZIMUTH_OFFSET_DEG
+  const baseAz = GLACIAL_SKY_RING_BASE_AZIMUTH_OFFSET_DEG - (Number.isFinite(sunAzimuthDeg) ? sunAzimuthDeg : 0)
   let peakAz = baseAz
   const convEase = smooth01(Number.isFinite(convergenceStrength) ? convergenceStrength : 0)
   if (convEase > 0 && convergenceAzimuthDeg !== undefined && convergenceAzimuthDeg !== null && Number.isFinite(convergenceAzimuthDeg)) {
@@ -143,7 +143,7 @@ export function sampleGlacialSkyRing(
     const px = rx - sunDir[0] * alongS
     const py = ry - sunDir[1] * alongS
     const pz = rz - sunDir[2] * alongS
-    shadow = smoothstepNum(0.94, 1.06, Math.hypot(px, py, pz))
+    shadow = smoothstepNum(0.91, 1.09, Math.hypot(px, py, pz))
   }
   const horizonFade = smoothstepNum(0.015, 0.10, dir[1])
   const alpha = Math.max(0, Math.min(0.26, edgeMask * density * ringAxis[3] * horizonFade * 0.22))
@@ -197,7 +197,7 @@ export function glacialSkyRingNode(
           // Real 3D planet shadow cast by Glacial's own globe onto the anti-solar portion of the ring arch.
           const alongS = dot(rel, sunDir).toVar()
           const perpS = length(rel.sub(sunDir.mul(alongS)))
-          const shadow = select(alongS.lessThan(0.0), smoothstep(0.94, 1.06, perpS), float(1.0)).toVar()
+          const shadow = select(alongS.lessThan(0.0), smoothstep(0.91, 1.09, perpS), float(1.0)).toVar()
           const sunAngle = float(0.52).add(float(0.40).add(abs(dot(ringN, sunDir)).mul(0.60)).mul(0.48))
           const forwardScatter = pow(max(dot(direction, sunDir), 0.0), 3.0).mul(0.22)
           const phaseTint = smoothstep(GLACIAL_SKY_RING_INNER, GLACIAL_SKY_RING_OUTER, rNorm)
