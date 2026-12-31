@@ -9,7 +9,7 @@ const quick=process.argv[2]==='quick'
 const browser=await chromium.launch({executablePath:CHROME,channel:CHROME?undefined:'chrome',headless:true,args:['--enable-unsafe-webgpu','--use-angle=metal','--ignore-gpu-blocklist']})
 const records=[], errors=[]
 try{
-  const width=quick?1200:1920
+  const width=quick||process.argv[2]==='scout'?1200:1920
   const page=await browser.newPage({viewport:{width,height:width*9/16},deviceScaleFactor:1})
   page.on('pageerror',e=>errors.push(e.message))
   page.on('console',m=>{if(/GPUValidationError|GPUDevice lost|\[water\]|ShaderModule.*invalid/i.test(m.text()))errors.push(m.text().slice(0,250))})
@@ -34,7 +34,13 @@ try{
     window.study={lib,wait:async n=>{for(let i=0;i<n;i++)await new Promise(requestAnimationFrame)}}
     const draw=game.captureDraw.bind(game)
     game.captureDraw=function(ms){
-      study.camera.apply()
+      const f=study.camera
+      game.camera.fov=f.fov
+      game.camera.position.copy(f.eye)
+      game.camera.lookAt(f.target)
+      game.camera.updateProjectionMatrix()
+      game.camera.updateMatrixWorld()
+      f.apply()
       draw(ms)
     }
     return {town,backend:game.backend,buggy:player.name}
