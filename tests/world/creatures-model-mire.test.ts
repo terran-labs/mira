@@ -600,7 +600,7 @@ it.each(['lantern','crown'] as const)('keeps a resting frog on the outside of it
 })
 
 it('bounds by choice, turns to the visitor and comes back with the bird still on the perch', () => {
-  const {host,bird,dispose} = bankPair(0)
+  const {host,bird,dispose,pose:poseSlope} = bankPair(0)
   const plan = {bank:{x:0,z:0,dx:1,dz:0,pools:[-2,-2,-2],wades:[-1,-1]},water:0,offset:0,frogs:[]}
   const place = capybaraPlace(plan,1), at = new THREE.Vector3()
   const ground = (x:number) => .04*x
@@ -644,6 +644,16 @@ it('bounds by choice, turns to the visitor and comes back with the bird still on
     }
     expect(Math.min(flight,loadFore,loadHind)).toBeGreaterThan(0)
     expect(arched).toBeGreaterThan(.05)
+    // The reported bank rises about 30 cm per metre. The feet can all
+    // clear a rise while a folded foreleg or the breast goes through it.
+    let low = Infinity
+    const slope = (x:number) => .31*x
+    for (let j=0;j<=48;j++) {
+      poseSlope(ROUND+25.72+j/26,slope)
+      nearSkin(host.root,p => { low = Math.min(low,p.y-slope(p.x)) })
+    }
+    expect(Number.isFinite(low)).toBe(true)
+    expect(low).toBeGreaterThan(-.01)
     for (let t=65;t<120;t+=.25) {
       frame.t = ROUND+t
       frame.now = 1800000000+frame.t

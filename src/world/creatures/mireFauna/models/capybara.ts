@@ -201,18 +201,25 @@ export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
       const breath = Math.sin(1.74*t+phase+.27*Math.sin(.46*t+phase))
       // Hind paws push first. The chest rises, then dips onto the leading forepaw.
       const run = unit(p.gallop)*walk
+      // Follow the uphill grade through the shoulders. Otherwise the hind
+      // feet pull the belly down while the forelegs fold into the bank.
+      let grade = 0
+      if (run && p.ground) {
+        bankNormal(p.ground,0,0,.3,sweep)
+        grade = run*Math.atan2(-sweep.x,sweep.y)
+      }
       const spring = Math.sin(p.stride)
       const sway = (walk-run)*spring
       const rock = (.008+.01*(1-unit(p.passenger)))*(walk-run)*Math.cos(p.stride*2-.42)
         + run*(.029-.046*Math.cos(2*p.stride-1.8))
       const sink = .038*(1-loaf)*(1-swim)*(1-resting)*(1-.53*walk)
       pelvis.position.set(-.29,-sink-.145*loaf-.144*resting+rock,.012*sway)
-      pelvis.rotation.set(1.57*roll+.052*sway,-.038*sway,.009*walk*Math.cos(p.stride)+.118*run*spring)
+      pelvis.rotation.set(1.57*roll+.052*sway,-.038*sway,.009*walk*Math.cos(p.stride)+.118*run*spring+grade)
       loin.position.y = .004*breath-.009*unit(p.passenger)
       loin.rotation.set(-.058*sway,.033*sway,.011*walk*Math.sin(p.stride*2)-.05*run*spring)
       chest.rotation.set(-.039*sway,.037*sway,.013*breath-.019*loaf-.48*sink)
       const doze = loaf*unit(p.doze)
-      const pitch = MathUtils.clamp(p.headPitch,-.4,.45)*(1-swim)*(1-doze)
+      const pitch = MathUtils.clamp(p.headPitch+.52*grade,-.4,.45)*(1-swim)*(1-doze)
       const yaw = MathUtils.clamp(p.headYaw,-.68,.68)
       neck.spread(-.44*yaw,.28*swim-.65*pitch-.044*loaf-.589*doze)
       head.rotation.set(.047*yaw,-.56*yaw,-.065*swim-.35*pitch+.01*breath-.016*sway-.347*doze,'YZX')
@@ -249,6 +256,11 @@ export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
         goal.at.lerp(sweep.set(pad.x-.148+.104*Math.cos(stroke),-.229+.056*Math.sin(stroke),s*.164),swim)
         goal.turn.multiply(turn.setFromAxisAngle(across,-.58*swim-.25*(print?.lift??0)))
         if (swim && p.ground) clearBed(p.ground,goal.at,goal.turn,swim)
+        if (run && p.ground) {
+          const y = goal.at.y
+          clearBed(p.ground,goal.at,goal.turn,run)
+          goal.at.y = y+run*(goal.at.y-y)
+        }
         if (resting) {
           goal.at.lerp(sweep.copy(pad).applyQuaternion(pelvis.quaternion),resting)
           goal.at.y -= .144*resting
