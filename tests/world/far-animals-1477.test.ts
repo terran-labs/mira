@@ -183,6 +183,8 @@ it('stages glass wings for a phone dive across the bank even when both ends are 
     expect(far.unseenFrom([camera.position])).toBe(true)
     game.arrivalView = { top: new THREE.Vector3(-86, 10, 0), end: camera.position, startFov: 60, endFov: 60 }
     expect(far.unseenFrom([camera.position])).toBe(false)
+    game.arrivalView = undefined
+    expect(far.leave(() => () => {}).map(mesh => mesh.name)).toEqual(['Wildlife glass warm-up'])
   } finally {
     birds.dispose()
     qualityProfile.value = profile

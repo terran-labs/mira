@@ -119,7 +119,9 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
   const wingRange = mobile ? 92 : 150
   const drawReach = () => (mobile ? wingRange : 160)*faunaRange.value
   const nearBank = () => nearArrival(game, away, drawReach())
-  const far = new FarGroup('Fire glass birds',warm,away,eye => away(eye) < drawReach(),'there',undefined,
+  // The herd already asks for the coat and ground shade. Discover their
+  // other wearers under cover too. Only silk belongs to this bank alone.
+  const far = new FarGroup('Fire glass birds',() => [pane],away,eye => away(eye) < drawReach(),'there',undefined,
     { inSight: nearBank, sight: drawReach })
   const bodies = new LateJob(build())
   const cover = {
