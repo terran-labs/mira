@@ -175,6 +175,8 @@ export function fireLand(l: TerrainLayout, s: TerrainSettings, x: number, z: num
   // the same gentle grade as the visible beach, even on a small cape.
   const shore = Math.min(0, bottom)
   const shelf = shore * (.54 + .46 * smoothstep(0, -10, shore))
-  return shelf * (1 - edge) + Math.min((h + .44 * chip) * edge,
+  // Bring the narrowest shoals clear of the wash before the main rise.
+  const beach = Math.min(.46, strand * 32)
+  return shelf * (1 - edge) + Math.min((h + .44 * chip) * edge + beach * (1 - edge),
     strand * 36 + Math.max(0, strand - .055) * 530)
 }
