@@ -117,7 +117,7 @@ const tint = (hex: number): Signal => color(hex)
 /** RGB is emitted light, W the reflectance of the striated crust and its chipped lip. */
 export function volcanicRifts(
   p: Signal, at: Signal, normal: Signal, glass: Signal, natural: Signal,
-  big: Signal, mid: Signal, grit: Signal, footprint: Signal, daylight: () => Signal, plated = true, phoneDistance: Signal = null,
+  big: Signal, mid: Signal, grit: Signal, footprint: Signal, daylight: () => Signal, plated = true, phoneDistance: Signal = null, fireGround = false,
 ): Signal {
   return Fn(() => {
     const out = vec4(0, 0, 0, 1).toVar()
@@ -151,8 +151,8 @@ export function volcanicRifts(
       // On pressure ridges this is a row in the same texture array.
       // Read the narrow seam at its own scale, even on the phone.
       const station = vec2(a.y, a.w).add(.5).div(FISSURE_N)
-      const b = bankFissureSample(select(ridge, station, uv), 1).toVar()
-      If(ridge, () => {
+      const b = bankFissureSample(fireGround ? select(ridge, station, uv) : uv, 1).toVar()
+      const drawFloor = () => {
         If(a.z.greaterThan(.53).and(a.w.sub(a.w.round()).abs().lessThan(.001)), () => {
           const heat = b.z.mul(smoothstep(.53, .76, a.z)).toVar()
           const halfWidth = fissureWidth(heat).min(1).toVar()
@@ -190,7 +190,8 @@ export function volcanicRifts(
           out.xyz.assign(melt.mul(hot).mul(heat.mul(1.2).add(.18)).add(light).mul(fade).mul(day.mul(-.7).add(1)))
           out.w.mulAssign(float(1).sub(opening.mul(fade).mul(.8)))
         })
-      }).ElseIf(max(a.z.abs(), b.z.abs()).greaterThan(0.004), () => {
+      }
+      const drawFissure = () => {
         const f: Signal = select(b.xy.length().sub(fissureWidth(b.z)).lessThan(a.xy.length().sub(fissureWidth(a.z))), b, a).toVar()
         const heat = f.z.abs().min(1).toVar(), lava = float(1).sub(smoothstep(-0.02, 0.02, f.z)).toVar()
         const reach = max(f.xy.length(), 0.001).toVar(), toLine = f.xy.div(reach).toVar()
@@ -324,7 +325,11 @@ export function volcanicRifts(
         const breath = plated ? sin(time.mul(0.5).add(up.mul(0.05))).mul(0.07).add(0.93) : float(1)
         // By day the melt still reads as hot from 30 m, amber, at six tenths of the night's light.
         out.xyz.assign(fire.mul(open).mul(mix(float(1), plated ? float(0.6) : mix(float(LEAN.open.dayGlow), float(LEAN.dayGlow), shut), day)).mul(smoothstep(NARROW_DARK[0], NARROW_DARK[1], halfWidth)).add(tint(RIFT.molten).mul(spill)).mul(thin).mul(heat.mul(0.6).add(0.55)).mul(breath))
-      })
+      }
+      // Only Fire can load pressure ridges. Keep Kalraith's two ordinary sheets intact.
+      const active = max(a.z.abs(), b.z.abs()).greaterThan(0.004)
+      if (fireGround) If(ridge, drawFloor).ElseIf(active, drawFissure)
+      else If(active, drawFissure)
     })
     return out
   })().toVar()

@@ -4556,7 +4556,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         })
         : null
       curRift = volcanicGround
-        ? volcanicRifts(p, pN, surfaceNormal, curKalraithObs, natural, big, mid, fine, worldFoot, () => daylightAt(positionWorld, sunDaylight), tier >= 2 && !leanMobile, leanMobile ? camDist : null)
+        ? volcanicRifts(p, pN, surfaceNormal, curKalraithObs, natural, big, mid, fine, worldFoot, () => daylightAt(positionWorld, sunDaylight), tier >= 2 && !leanMobile, leanMobile ? camDist : null, biomeFire)
         : vec4(0, 0, 0, 1)
       curBadlandsProv = biomeBadlands ? makeBadlandsProvinces() : vec4(1, 0, 0, 0)
       curKerbMarkerEmissive = biomeRouteLook && includeDecking ? makeKerbMarkerEmissive(curLookAux, biomeAlpine ? base.zone : float(0)) : vec3(0)
