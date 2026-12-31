@@ -4245,8 +4245,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const crust = mix(rock, loam.xyz, loam.w).mul(grain).mul(curRift.w)
       material.normalNode = mix(vec3(shadedNormal), slab.normal, glass).normalize()
       material.colorNode = mix(baseColour, crust, natural)
-      material.roughnessNode = mix(float(material.roughnessNode as GroundNode), slab.rough, glass)
-      ownAo = skipInNormalsPrePass(hollow.mul(float(1).sub(glass.mul(slab.crack).mul(.87))), float(1))
+      // A partially covered edge scatters the glint before the normal
+      // turns into the soil. Keep the polished bevel on exposed cuts.
+      const contact = glass.mul(loam.w).toVar()
+      material.roughnessNode = mix(float(material.roughnessNode as GroundNode), slab.rough, glass).add(contact.mul(1.6)).min(1)
+      ownAo = skipInNormalsPrePass(hollow.mul(float(1).sub(glass.mul(slab.crack).mul(.87)).sub(contact.mul(1.2))), float(1))
       curFireGlass = glass.mul(curRift.w.min(1))
       curFireNatural = natural
     }
