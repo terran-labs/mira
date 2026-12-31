@@ -119,7 +119,7 @@ export function shelfProfile(s: Shelf, heightAt: Ground) {
         // Keep the translation down the middle small on narrow crossings.
         const broken = x * cut > lane + 0.1 ? 1 : 0
         const shift = t * (end + yaw * x / half + broken * i * 0.92)
-        const inBreak = broken && Math.abs(x) < half - 0.1
+        const inBreak = Math.abs(x) < half - 0.1
         const u = inBreak ? x : x + Math.sign(x) * reach + yaw * d
         const q = at(u, d + shift - (1 - t) * (depth * 0.14 + i * 0.28))
         q.y = p.y - depth - dip * x / half
