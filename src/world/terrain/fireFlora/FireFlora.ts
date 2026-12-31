@@ -39,7 +39,7 @@ const TREE = 6.3
 const view = { detail: 1, small: false }
 export const FIRE_LOD = registerLodKind({
   id: 'fire.flora', levels, transition: 'dither', shadow: 'none',
-  reaches: () => [(view.small ? 1.5 : 45) * view.detail, (view.small ? 48 : 105) * view.detail],
+  reaches: () => [(view.small ? 1.5 : 45) * view.detail, (view.small ? 40 : 105) * view.detail],
 })
 
 export interface FireFloraRecord {
@@ -351,7 +351,7 @@ export function createFireFlora(
   }
   const nearby: typeof records = []
   const distant: typeof records = []
-  const crownSector = new Uint8Array(32)
+  const crownSector = new Uint8Array(24)
   const batches = tiers.flat()
   const previous = new Int32Array(sites.length).fill(-1)
   const frustum = new T.Frustum(),
@@ -565,10 +565,10 @@ export function createFireFlora(
           distance = Math.sqrt(entry.d)
         let sec = 0
         if (small) {
-          sec = Math.floor((Math.atan2(entry.x - eye.x, entry.z - eye.z) + Math.PI) * (16 / Math.PI)) & 31
-          // On Phone/Medium, thin only half of deeply occluded back-row plants (> 24 m behind >= 3
-          // closer tall crowns in the exact same narrow sector) before flattening anything in front (#1700).
-          if (distance > 24 && crownSector[sec] >= 3 && (index & 1) === 1) continue
+          sec = Math.floor(((Math.atan2(entry.x - eye.x, entry.z - eye.z) + Math.PI) / (Math.PI * 2)) * 24) % 24
+          // On Phone/Medium, keep 0..26 m trees 100% intact and thin > 26 m plants occluded behind
+          // >= 2 closer tall crowns in the same 15-degree sector before flattening anything in front (#1700).
+          if (distance > 26 && crownSector[sec] >= 2) continue
         }
         const level = field.step(index, (distance * zoom) / entry.size, elapsed, reaches),
           mix = field.mix[index]
