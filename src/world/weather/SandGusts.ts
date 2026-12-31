@@ -692,15 +692,20 @@ export class SandGusts implements System {
     this.uTint.value.set(tint[0], tint[1], tint[2])
     this.uSunCol.value.setFromColor(this.sky.sunColor)
     this.uSunDir.value.copy(this.sky.lightDirection).normalize()
-    this.uSkyCol.value.setFromColor(this.sky.horizonColor).multiplyScalar(0.55).addScalar(0.01)
+    const sunLum = this.sky.sunColor.r * 0.2126 + this.sky.sunColor.g * 0.7152 + this.sky.sunColor.b * 0.0722
+    const nightAmt = 1 - smooth01(0.10, 0.40, sunLum)
+    // Gentle moonlit/starlit ambient floor at night so default desert wind wisps stay faintly,
+    // delightfully visible over dark dunes without glowing or altering daytime lighting (#1692).
+    this.uSkyCol.value.setFromColor(this.sky.horizonColor).multiplyScalar(0.55).addScalar(0.01 + nightAmt * 0.16)
 
     // Mars runs under thin dusty air (`world.atmosphere = 0.32`), so give Mars its own visibility floor
     // at default weather while still scaling up in storms and fading to zero in vacuum (#1692).
     const biomeStrength = biome === 'mars' ? 0.92 : 1.0
     const airScale = biome === 'mars' ? Math.min(1, air * 2.4) : Math.min(1, air * 1.6)
     const effectiveProfileOpacity = biome === 'mars' ? Math.max(profile.opacity, 0.56) : profile.opacity
+    const nightOpacityBoost = 1 + nightAmt * 0.25
     const activeCount = sandGustInstanceCount(sandGusts.value, flashSwitches.sandCraft0, profile.densityShare)
-    this.uOpacity.value = this.fade * biomeStrength * effectiveProfileOpacity * airScale
+    this.uOpacity.value = Math.min(1, this.fade * biomeStrength * effectiveProfileOpacity * airScale * nightOpacityBoost)
     this.uCount.value = activeCount
     this.geometry.instanceCount = activeCount
     this.mesh.visible = this.uOpacity.value > 0.005 && activeCount > 0
