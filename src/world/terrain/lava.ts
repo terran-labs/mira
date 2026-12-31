@@ -992,8 +992,8 @@ function carveRiverChannelV2(
     const lip = r.glassLips?.includes(seg)
     const plunge = fire && d < localWetHalf ? Math.min(surface - b.y, slope * cell * .65) : 0
     // The lower sample can straddle the uphill triangle. Start the
-    // incision a third of a cell upstream to leave room under the toe.
-    const drop = lip ? Math.max(b.y - 1, surface - slope * cell / 3) : surface - steepExtra - incision - plunge
+    // incision half a cell upstream to leave room under the toe.
+    const drop = lip ? Math.max(b.y - 1, surface - slope * cell * .5) : surface - steepExtra - incision - plunge
     const bedTarget = drop - floor + CHANNEL_DEPTH * out * out
     // A bed cut and a crest less than a metre apart leave an entire four metre
     // grid cell on one side or the other. Give the ice a continuous crossing
