@@ -311,7 +311,8 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
       harp.root.visible = true
       const clock = Number.isFinite(shown) ? shown : room, { turn } = family.harp
       if (!game.isPaused) answer!.update(clock, worldVehicles(), turn.playing)
-      harp.update(clock, eye, family.harp, answer!.notes)
+      // Visual blade lighting and frost shimmer are strictly gated on an active Yeti player (#1670).
+      harp.update(clock, eye, family.harp)
       tune!.notes = game.isPaused ? silence : turn.playing ? turn.notes : answer!.notes
       harpStage.part = tune
     }
