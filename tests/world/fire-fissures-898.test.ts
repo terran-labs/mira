@@ -121,7 +121,8 @@ describe("Fire's fissures", () => {
         expect(p[i + 1]).toBeCloseTo(height(0), 3)
         expect(Math.min(height(gap), height(-gap))).toBeGreaterThan(p[i + 1])
       }
-      const m = Math.floor(p.length / 8) * 4
+      let m = 0
+      for (let j = 4; j < p.length; j += 4) if (p[j + 3] > p[m + 3]) m = j
       const sample = fissureAt(f, p[m], p[m + 2])
       expect(sample.heat).toBeGreaterThan(0)
       expect(sample.distance).toBeLessThan(fissureHalfWidth(sample.heat))

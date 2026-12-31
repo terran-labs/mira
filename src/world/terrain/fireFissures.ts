@@ -271,24 +271,46 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
         points.push(x, y, z, strength)
         if (points.length - from > end - best) { best = from; end = points.length }
       }
-      const length = ((end - best) / 4 - 1) * step
+      const length = (Math.min(n - 1, (end - best) / 4) - 1) * step
       if (length < 20) continue
+      if (lines.length >= n) break
+      end = Math.min(end, best + (n - 1) * 4)
       const p = new Float32Array(points.slice(best, end))
       const fade = Math.min(length * .4, 11 + ((pick >>> 8) & 15))
       const next = rng(pick)
-      // A narrow, dark skin closes over stretches of the melt. Its
-      // thickness changes along the joint without moving the floor.
-      let startAt = 0, stopAt = 0, low = 0, high = .85
+      // Follow one joint, with short oblique breaks across the trough.
+      // Do not push the melt over a shoulder on a narrow or buried fold.
+      const room = Math.min(2, gap * .34)
+      let bend = 0, to = 0, shift = 0, target = (next() < .5 ? -1 : 1) * room
+      let plate = 12 + next() * 12, cover = 2 + next() * 5
       for (let i = 0; i < p.length; i += 4) {
         const along = i * step / 4
-        if (along >= stopAt) {
-          startAt = stopAt
-          stopAt += 5 + next() * 13
-          low = high
-          high = low > .78 ? .4 + next() * .27 : .8 + next() * .2
+        if (along >= to) {
+          bend = to
+          to += 8 + next() * 17
+          shift = target
+          target = -Math.sign(shift) * room * (.55 + next() * .45)
         }
-        const opening = low + (high - low) * smooth(startAt, stopAt, along)
-        p[i + 3] *= opening * smooth(0, fade, Math.min(along, length - along))
+        if (along > plate + cover + 4) {
+          plate += cover + 14 + next() * 20
+          cover = 2 + next() * 5
+        }
+        const x = p[i], z = p[i + 2], y = p[i + 1]
+        const rim = Math.min(h(x + gap * dx, z + gap * dz), h(x - gap * dx, z - gap * dz))
+        const tip = Math.min(along, length - along)
+        let jog = (shift + (target - shift) * clamp((along - bend) / 5, 0, 1)) * smooth(0, 6, tip)
+        for (let trial = 0; trial < 3; trial++) {
+          const u = x + dx * jog, v = z + dz * jog, at = h(u, v)
+          if (at < y + .38 * (rim - y) && glass(u, v, at) > .5) {
+            p[i] = u; p[i + 1] = at; p[i + 2] = v
+            break
+          }
+          jog *= .5
+        }
+        // Cold plates interrupt the opening without interrupting its axis.
+        const exposed = smooth(0, 4, Math.max(plate - along, along - plate - cover))
+        const width = .46 + .54 * Math.abs(2 * (along - bend) / (to - bend) - 1)
+        p[i + 3] *= (.8 * width + .1) * smooth(0, fade, tip) * exposed
         // Reserve the bilinear footprint as well as the centre. Crossing
         // two hot traces would otherwise draw a bright seam between them.
         const u = cellOf(p[i]), v = cellOf(p[i + 2])
@@ -296,7 +318,7 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
       }
       lines.push({ kind: 'crack', stream: false, mountain: -1, family, parent: -1, joins: -1, sheet: 0, points: p })
     }
-    return { ...packFissures(size, lines, [], start, start), ridgeFloors: true }
+    return packRidges(data, lines, h, start)
   }
 
   // --- Mountains ------------------------------------------------------------------------------
@@ -886,6 +908,48 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
   return packFissures(size, lines, mountains, t0, t1)
 }
 
+/** The two existing sheets serve a different purpose where there is
+ * just one rift per trough. A map texel stores signed metres across,
+ * station along, exposure and profile row. The second sheet keeps a
+ * two metre profile of jog, floor height, heat and inverse wall height.
+ * This resolves a short cold plate even on a map with eight metre cells. */
+function packRidges(data: TerrainData, lines: FissureLine[], h: (x: number, z: number) => number, start: number): FireFissures {
+  const traced = performance.now(), { size } = data, n = FISSURE_N, cell = size / n
+  const field = new Float32Array(2 * n * n * 4)
+  const legs = fractures(data.layout, data.settings).legs
+  for (let row = 0; row < lines.length; row++) {
+    const { family, points: p } = lines[row], { dx, dz, gap } = legs[family]
+    const end = p.length - 4, x = p[0], z = p[2], length = end * .5
+    for (let i = 0; i <= end; i += 4) {
+      const u = x - dz * i * .5, v = z + dx * i * .5
+      const floor = h(u, v)
+      const rim = Math.min(h(u + dx * gap, v + dz * gap), h(u - dx * gap, v - dz * gap))
+      const j = (n + row) * n * 4 + i
+      field[j] = (p[i] - u) * dx + (p[i + 2] - v) * dz
+      field[j + 1] = floor
+      field[j + 2] = p[i + 3]
+      field[j + 3] = 2 / Math.max(1, rim - floor)
+    }
+    const grid = (a: number) => Math.floor((a + size / 2) / cell)
+    const pad = 4
+    const x0 = grid(Math.min(x, p[end])) - pad, x1 = grid(Math.max(x, p[end])) + pad
+    const z0 = grid(Math.min(z, p[end + 2])) - pad, z1 = grid(Math.max(z, p[end + 2])) + pad
+    for (let j = z0; j <= z1; j++) for (let i = x0; i <= x1; i++) {
+      const u = (i + .5) * cell - size / 2 - x, v = (j + .5) * cell - size / 2 - z
+      const across = dx * u + dz * v, along = dx * v - dz * u
+      const d = Math.max(Math.abs(across), -along, along - length)
+      const weight = 1 - d / (pad * cell)
+      const k = ((j & (n - 1)) * n + (i & (n - 1))) * 4
+      if (weight <= field[k + 2]) continue
+      field[k] = across
+      field[k + 1] = clamp(along * .5, 0, end / 4)
+      field[k + 2] = weight
+      field[k + 3] = row
+    }
+  }
+  return { n, size, cell, field, lines, mountains: [], ridgeFloors: true, ms: [0, traced - start, performance.now() - traced] }
+}
+
 function packFissures(size: number, lines: FissureLine[], mountains: FissureMountain[], t0: number, t1: number): FireFissures {
   const n = FISSURE_N, cell = size / n
   const t2 = performance.now()
@@ -976,6 +1040,22 @@ export function fissureAt(f: FireFissures, x: number, z: number, out: FissureRea
       const w = (c & 1 ? fx : 1 - fx) * (c >> 1 ? fz : 1 - fz)
       vx += field[k] * w; vz += field[k + 1] * w; heat += field[k + 2] * w; d += field[k + 3] * w
     }
+    if (f.ridgeFloors) {
+      // A blend of two row addresses must never draw an unrelated crack.
+      const row = Math.round(d), p = f.lines[row]?.points
+      if (!p || heat <= .53 || Math.abs(d - row) > .001) {
+        out.distance = Infinity; out.heat = 0; out.vx = out.vz = 0
+        return out
+      }
+      const station = Math.floor(vz), part = vz - station, k = ((n + row) * n + station) * 4
+      const offset = field[k] + part * (field[k + 4] - field[k]) - vx
+      const end = p.length - 4
+      out.distance = Math.abs(offset)
+      out.heat = (field[k + 2] + part * (field[k + 6] - field[k + 2])) * smooth(.53, .76, heat)
+      out.vx = offset * (p[end + 2] - p[2]) / (end * .5)
+      out.vz = offset * (p[0] - p[end]) / (end * .5)
+      return out
+    }
     // The nearer line, measured from its own edge: the one the ground draws here.
     const distance = Math.max(Math.hypot(vx, vz), d - FISSURE_PHANTOM * cell), edge = distance - fissureHalfWidth(heat)
     if (edge < best) { best = edge; out.distance = distance; out.heat = heat; out.vx = vx; out.vz = vz }
@@ -1009,7 +1089,7 @@ export function coolFissuresWhereShaped(data: Pick<TerrainData, 'heights' | 'res
     for (let b = Math.max(0, gj - 1); b <= Math.min(r - 1, gj + 1); b++) for (let a = Math.max(0, gi - 1); a <= Math.min(r - 1, gi + 1); a++) moved = Math.max(moved, Math.abs(data.heights[b * r + a] - before[b * r + a]))
     if (moved <= SHAPED_COOL[0]) continue
     const keep = 1 - smooth(SHAPED_COOL[0], SHAPED_COOL[1], moved)
-    for (let sheet = 0; sheet < FISSURE_SHEETS; sheet++) f.field[(sheet * f.n * f.n + j * f.n + i) * 4 + 2] *= keep
+    for (let sheet = 0; sheet < (f.ridgeFloors ? 1 : FISSURE_SHEETS); sheet++) f.field[(sheet * f.n * f.n + j * f.n + i) * 4 + 2] *= keep
   }
 }
 
