@@ -9,13 +9,19 @@
  *   geckos, glowing totems & procedural indecipherable glyph signs, and roaming interacting friend
  *   groups that steer smoothly around vehicles.
  */
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { Matrix4, Vector3 } from 'three/webgpu'
 import { drain } from '../../src/core/sliced'
+import { GROUP_ALL, GROUP_TERRAIN, RAPIER, createWorld, groups, initPhysics } from '../../src/core/physics'
+import { params } from '../../shared/params'
+import { terrainCaves } from '../../shared/previewParams'
+import { LEVIATHAN_DRAWING_GROUND, LEVIATHAN_SHAPE } from '../../src/vehicles/cyber/shape'
 import { applyPlanet } from '../../src/world/planets'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
-import { toWorld } from '../../src/world/terrain/caves/cavernShape'
+import { centreline, chamberCentreS, TURN_ROOM_RADIUS, toWorld } from '../../src/world/terrain/caves/cavernShape'
+import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { isCoastalGrotto } from '../../src/world/terrain/caves/seaCaveLayout'
+import { LONG_SWEEPS, sweepName } from '../longSweeps'
 import {
   ALCOVES,
   buildTidalStone,
@@ -42,7 +48,12 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { sharedTerrain } from './sharedTerrain'
 
-afterEach(() => { applyPlanet('volcanic', 1); snapSeaLevel() })
+beforeAll(initPhysics)
+afterEach(() => {
+  params.set(terrainCaves.def.id, terrainCaves.def.default)
+  applyPlanet('volcanic', 1)
+  snapSeaLevel()
+})
 
 describe('#1690 Wave 1: True coastal ocean beach sea cave & wide dry entrance', () => {
   it.each([517214, 326029, 562949, 1, 7])(
@@ -232,4 +243,109 @@ describe('#1690 Wave 3: Unique + unadorned geckos, totems, glyph signs & roaming
       Math.hypot(p0.x - car.x, p0.z - car.z) - 1e-4,
     )
   })
+})
+
+const LEV_HALF_W = Math.max(...LEVIATHAN_SHAPE.stations.map(s => s.belt[0]))
+const LEV_HALF_L = (LEVIATHAN_SHAPE.stations[LEVIATHAN_SHAPE.stations.length - 1].z - LEVIATHAN_SHAPE.stations[0].z) / 2
+const LEV_ROOF = Math.max(...LEVIATHAN_SHAPE.stations.map(s => s.top[1])) + LEVIATHAN_DRAWING_GROUND
+const SIDE_MARGIN = 0.35
+const UNDER_GAP = 0.45
+const LANE_HALF = LEV_HALF_W + SIDE_MARGIN
+const LANE_TOP = LEV_ROOF + 0.3
+const LEV_SHOULDER = Math.max(...LEVIATHAN_SHAPE.stations.map(s => s.belt[1])) + LEVIATHAN_DRAWING_GROUND + 0.3
+const CABIN_HALF = Math.max(...LEVIATHAN_SHAPE.stations.map(s => s.top[0])) + SIDE_MARGIN
+const FRONT_AXLE_Z = -2.061
+const REAR_AXLE_Z = 2.8325
+const FRONT_STEER = 27
+const REAR_STEER = 9
+const TURN_RADIUS = (REAR_AXLE_Z - FRONT_AXLE_Z) / (Math.tan(FRONT_STEER * Math.PI / 180) + Math.tan(REAR_STEER * Math.PI / 180))
+const PIVOT_Z = FRONT_AXLE_Z + TURN_RADIUS * Math.tan(FRONT_STEER * Math.PI / 180)
+const BODY_AHEAD = PIVOT_Z - (LEVIATHAN_SHAPE.stations[0].z + LEVIATHAN_SHAPE.stations[LEVIATHAN_SHAPE.stations.length - 1].z) / 2
+
+function leviathanTurnsInCoastalGrotto(seed: number): boolean {
+  applyPlanet('swamp', seed, { nameSeed: 1 })
+  snapSeaLevel()
+  params.set(terrainCaves.def.id, 1)
+  const data = sharedTerrain(seed, currentTerrainSettings(), { sealed: true })
+  const ground = new HeightSampler(data)
+  const grotto = (data.caverns ?? []).find(isCoastalGrotto)
+  if (!grotto) throw new Error(`Mire seed ${seed} produced no coastal grotto`)
+  const volume = buildCavernVolume(data, grotto, 1)
+  const physics = createWorld(9.81)
+  try {
+    physics.createCollider(
+      RAPIER.ColliderDesc.trimesh(volume.collider.vertices, volume.collider.indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
+        .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
+        .setTranslation(grotto.centreX, 0, grotto.centreZ),
+    )
+    physics.step()
+    const body = new RAPIER.Cuboid(LANE_HALF, (LEV_SHOULDER - UNDER_GAP) / 2, LEV_HALF_L)
+    const cabin = new RAPIER.Cuboid(CABIN_HALF, (LANE_TOP - LEV_SHOULDER) / 2 + 0.01, LEV_HALF_L)
+    const filter = groups(GROUP_ALL, GROUP_TERRAIN)
+    const blockedAt = (x: number, z: number, yaw: number): boolean => {
+      const fx = Math.sin(yaw), fz = Math.cos(yaw)
+      const rear = ground.heightAt(x - fx * LEV_HALF_L, z - fz * LEV_HALF_L)
+      const front = ground.heightAt(x + fx * LEV_HALF_L, z + fz * LEV_HALF_L)
+      const tilt = Math.atan2(rear - front, 2 * LEV_HALF_L)
+      const floor = Math.max(ground.heightAt(x, z), (rear + front) / 2)
+      const sy = Math.sin(yaw / 2), cy = Math.cos(yaw / 2), sx = Math.sin(tilt / 2), cx = Math.cos(tilt / 2)
+      const rot = { x: cy * sx, y: sy * cx, z: -sy * sx, w: cy * cx }
+      const touches = (box: RAPIER.Cuboid, up: number): boolean => Boolean(physics.intersectionWithShape(
+        { x: x + fx * Math.sin(tilt) * up, y: floor + Math.cos(tilt) * up, z: z + fz * Math.sin(tilt) * up },
+        rot, box, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, filter,
+      ))
+      return touches(body, (LEV_SHOULDER + UNDER_GAP) / 2) || touches(cabin, (LANE_TOP + LEV_SHOULDER) / 2)
+    }
+    const cs = chamberCentreS(grotto)
+    const ct = centreline(grotto, cs)
+    const a = { x: 0, z: 0 }, b = { x: 0, z: 0 }
+    toWorld(grotto, cs, ct, a)
+    toWorld(grotto, cs + 1, ct, b)
+    const start = Math.atan2(b.x - a.x, b.z - a.z)
+    const hits = (bx: number, bz: number, h: number): boolean => {
+      const fx = Math.sin(h), fz = Math.cos(h)
+      for (const ca of [-LEV_HALF_L, LEV_HALF_L]) {
+        for (const cb of [-LANE_HALF, LANE_HALF]) {
+          if (Math.hypot(bx + fx * ca + fz * cb - a.x, bz + fz * ca - fx * cb - a.z) > TURN_ROOM_RADIUS) return true
+        }
+      }
+      return blockedAt(bx, bz, h)
+    }
+    let px = a.x - Math.sin(start) * BODY_AHEAD, pz = a.z - Math.cos(start) * BODY_AHEAD, h = start
+    if (hits(a.x, a.z, h)) return false
+    const STEP = 0.25
+    for (let move = 0; move < 8; move++) {
+      const dir = move % 2 === 0 ? 1 : -1
+      const side = dir
+      let moved = 0
+      for (let k = 0; k < 400; k++) {
+        const dh = (STEP / TURN_RADIUS) * side
+        const cx = px + Math.cos(h) * TURN_RADIUS * side, cz = pz - Math.sin(h) * TURN_RADIUS * side
+        const nh = h + dh * dir
+        const npx = cx - Math.cos(nh) * TURN_RADIUS * side, npz = cz + Math.sin(nh) * TURN_RADIUS * side
+        const bx = npx + Math.sin(nh) * BODY_AHEAD, bz = npz + Math.cos(nh) * BODY_AHEAD
+        if (hits(bx, bz, nh)) break
+        px = npx; pz = npz; h = nh; moved++
+        if (Math.abs(Math.atan2(Math.sin(h - start), Math.cos(h - start))) >= (170 * Math.PI) / 180) return true
+      }
+      if (moved === 0 && move > 0) return false
+    }
+    return false
+  } finally {
+    physics.free()
+  }
+}
+
+describe('#1690 Cyber Leviathan turnaround clearance in Mire coastal grotto (#705)', () => {
+  it('clears the full Cyber Leviathan turning circle on swamp 7 and previously pinched Mire seeds', () => {
+    for (const seed of [7, 1, 15, 18, 19, 517214]) {
+      expect(leviathanTurnsInCoastalGrotto(seed), `Mire seed ${seed} turnaround blocked`).toBe(true)
+    }
+  }, 30_000)
+
+  it.runIf(LONG_SWEEPS)(sweepName(true, 'clears the Cyber Leviathan turning circle across 25 Mire seeds'), () => {
+    const seeds = [517214, ...Array.from({ length: 24 }, (_, i) => i + 1)]
+    const failed = seeds.filter(seed => !leviathanTurnsInCoastalGrotto(seed))
+    expect(failed, `blocked Mire seeds: ${failed.join(', ')}`).toEqual([])
+  }, 120_000)
 })
