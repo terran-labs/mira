@@ -37,7 +37,7 @@ import {
   DESERT_WIND, LOOK_DESERT_SAND, applyAeolianSandColor, applyAeolianSandRoughness, makeAeolianSandSignal, uSandCraft,
 } from './aeolianSand'
 import { applyFireHistory } from './fireHistoryShading'
-import { FIRE_ROCK, fireCut, fireSpecular } from './fireReflection'
+import { firePavement, fireSpecular } from './fireReflection'
 import { exposedGlass, openGlass, openGlassLighting, volcanicRifts } from './volcanicRifts'
 import { PAD_SURFACE_RADIUS, ROAD_WIDTH } from './roadConstants'
 import { PLANET_ROAD_SURFACES, rasterCauseway, roadSurfacePaletteFor, volcanicMasonry } from './routeSurface'
@@ -4124,7 +4124,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     }
     const crack = crackDark(), hollow: GroundNode = crack ? float(bakedAo).mul(float(1).sub(crack.mul(FAULT_CRACK.shade))) : bakedAo
     // Restore the original graph only when leaving a glazed or a cracked variant.
-    const ownAo = crack ? skipInNormalsPrePass(hollow, float(1)) : groundAo
+    let ownAo = crack ? skipInNormalsPrePass(hollow, float(1)) : groundAo
     curFireGlass = float(0)
     if (biomeFire) {
       // Roots use the depth of weathered material. Only its pockets in
@@ -4140,21 +4140,16 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       // photographed scree must not colour a glass plate in open sunlight.
       const baseColour = vec3(material.colorNode as GroundNode).toVar()
       const value = baseColour.dot(vec3(.24, .6, .16)).clamp(0, .12)
-      const rock = mix(color(FIRE_ROCK[0]), color(FIRE_ROCK[1]), smoothstep(0, .10, value))
-      const grain = fine.mul(.19).add(mid.mul(.11)).add(1)
+      const plane = clipmap?.viewNormal ?? normalView
+      const fold = clipmap ? clipmap.fold.mul(clipmap.native).mul(clipmap.open) : float(0)
+      const slab = firePavement(pN, plane, fine, mid, fold, smoothFootprint().toVar(), camDist)
+      const rock = mix(color(0x0e0e10), color(0x242428), smoothstep(0, .10, value)).mul(slab.tone)
+      const grain = fine.mul(.24).add(mid.mul(.16)).add(1)
       const crust = mix(rock, loam, soil).mul(grain).mul(curRift.w)
-      // Use the rendered plane on rock. The collar turning into a cave
-      // keeps its continuous mesh normal instead of glinting triangle by triangle.
-      const face = positionView.dFdx().cross(positionView.dFdy()).toVar()
-      const smooth = clipmap?.viewNormal ?? normalView
-      const oriented = face.mul(face.dot(smooth).sign().div(max(face.length(), 1e-10)))
-      const plane = clipmap ? mix(vec3(smooth), oriented, clipmap.native.mul(clipmap.open)) : oriented
-      const cut = fireCut(plane)
-      material.normalNode = mix(vec3(shadedNormal), cut.normal, glass).normalize()
+      material.normalNode = mix(vec3(shadedNormal), slab.normal, glass).normalize()
       material.colorNode = mix(baseColour, crust, natural)
-      const edge = smoothstep(.02, .18, plane.sub(smooth).length())
-      const rough = fine.mul(.07).add(mid.mul(.08)).add(.47).add(cut.roughness).sub(edge.mul(.31)).clamp(.16, .72)
-      material.roughnessNode = mix(float(material.roughnessNode as GroundNode), rough, glass)
+      material.roughnessNode = mix(float(material.roughnessNode as GroundNode), slab.rough, glass)
+      ownAo = skipInNormalsPrePass(hollow.mul(float(1).sub(glass.mul(slab.crack).mul(.87))), float(1))
       curFireGlass = glass.mul(curRift.w.min(1))
     }
     if (material.aoNode !== ownAo) material.aoNode = ownAo
