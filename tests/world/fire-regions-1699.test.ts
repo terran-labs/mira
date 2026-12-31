@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { expect, it } from 'vitest'
 import { applyPlanet } from '../../src/world/planets'
 import { fireRegionAt } from '../../src/world/terrain/fireRegions'
+import { packClipmap } from '../../src/world/terrain/clipmapField'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { sharedTerrain } from './sharedTerrain'
 
@@ -24,6 +25,22 @@ it('keeps Fire land and placement decisions reproducible across browsers', () =>
     const decisions = source(file).split('\n').filter(line => feature.test(line))
     expect(decisions.length, file).toBeGreaterThan(0)
     expect(decisions.join('\n'), file).not.toMatch(unstable)
+  }
+})
+
+it('marks only the breaks of a planar Fire slope without changing its height or normal', () => {
+  applyPlanet('volcanic', 504515, { fresh: true, resetWorld: true, source: 'preset', nameSeed: 0 })
+  const d = sharedTerrain(504515, currentTerrainSettings())
+  const n = d.resolution - 1
+  const heights = d.heights.map((_, i) => 40 - Math.abs(i % d.resolution - n / 2) * d.cell * .5)
+  const terrain = { ...d, heights }
+  const plain = packClipmap(terrain)
+  const baked = packClipmap(terrain, true)
+  for (const z of [0, n / 2, n - 1]) for (const x of [0, n / 2 - 1, n / 2, n / 2 + 1, n - 1]) {
+    const i = (z * n + x) * 4
+    expect(baked[i]).toBe(plain[i])
+    expect(baked[i + 3]).toBe(plain[i + 3])
+    expect((baked[i + 1] * 16384) % 2).toBe(x === 0 || x === n / 2 ? 1 : 0)
   }
 })
 

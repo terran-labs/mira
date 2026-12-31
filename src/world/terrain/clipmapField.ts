@@ -316,10 +316,31 @@ function* packClipmapSteps(data: TerrainData, cavity: boolean, holes: boolean): 
     const baked = cachedShade(data, true)
     for (let i = 0; i < baked.ao.length; i++) {
       if (i % (64 * n) === 0) yield
-      rgba[4 * i + 1] = packCavity(rgba[4 * i + 1], baked.ao[i], baked.cavity[i])
+      rgba[4 * i + 1] = packShade(data, baked, i, rgba[4 * i + 1])
     }
   }
   return { rgba, relief: top, cells }
+}
+
+// Fire keeps one edge bit in the low end of the baked mask. G is below
+// 1024, so Float32 preserves multiples of 1/16384. The decoded rock
+// fraction changes by at most 1/8192. Neither height nor normal changes.
+const FOLD_SCALE = 8192
+function packShade(data: TerrainData, shade: CavityField, i: number, rock: number) {
+  const packed = packCavity(rock, shade.ao[i], shade.cavity[i])
+  if (!data.fireRegions) return packed
+  const { n } = shade, row = n + 1, h = data.heights
+  const z = Math.floor(i / n), x = i - z * n, k = i + z
+  // Opposite grades on the finished lattice agree on a plane, even on
+  // steep flanks. Their change picks up lips and terrace feet after carving.
+  const twice = 2 * h[k]
+  const dx = twice - h[x ? k - 1 : k + n - 1] - h[k + 1]
+  const dz = twice - h[z ? k - row : k + (n - 1) * row] - h[k + row]
+  const edge = Math.max(Math.abs(dx), Math.abs(dz)) > .21 * data.cell
+  const units = packed * FOLD_SCALE
+  if (!edge) return Math.round(units) / FOLD_SCALE
+  // Midpoint of the occupied interval, including the last one for solid rock.
+  return (Math.floor(units) + (rock >= 1 ? -.5 : .5)) / FOLD_SCALE
 }
 
 /**
@@ -329,7 +350,7 @@ function* packClipmapSteps(data: TerrainData, cavity: boolean, holes: boolean): 
  * | Ch | Whole-number part                                   | Fraction                          |
  * |----|-----------------------------------------------------|-----------------------------------|
  * | R  | height (metres, a plain float)                      |                                   |
- * | G  | cavity code (cavity.ts; 0 with `cavity` off)        | volcanic rock mask × 0.5          |
+ * | G  | cavity code (cavity.ts; 0 with `cavity` off)        | volcanic rock mask × 0.5, low bit for folds on baked Fire          |
  * | B  | road distance × 16 (1/16 m steps, capped at 64 m)   | forest canopy × 0.999 (canopyCover.ts; 0 on treeless worlds) |
  * | A  | octahedral normal nx + 1024·nz (below 2^20), smooth 2^20, micro 2^21, hole level 2^22 and 2^23 (0 to 3); no spare bit | none |
  *
@@ -384,6 +405,7 @@ const unpackNormal = (bits: GroundNode) => {
 }
 /** The forest canopy a packed texel carries as the fraction of its road distance (canopyCover.ts). */
 const unpackCanopy = (p: GroundNode) => p.z.sub(p.z.floor()).mul(1 / CANOPY_SCALE)
+const foldBit = (p: GroundNode) => p.y.fract().mul(FOLD_SCALE).fract().mul(2)
 /** (volcanic share, occlusion, signed cavity) of one atlas texel, while the cavity bake is in it. */
 const unpackCavity = (p: GroundNode) => {
   const code = p.y.floor().toVar()
@@ -439,6 +461,7 @@ export class ClipmapField {
   cutCells: Uint8Array | null = null
   /** 1 while the atlas carries the baked cavity light (terrain.cavityAO): set only through setCavity, with the atlas. */
   readonly cavity = uniform(0)
+  private readonly fireFolds = uniform(0)
   /** One-way compile-time latch: stays false on Minimal..High (microGain === 0) to omit vertex micro-relief WGSL. */
   private microInGraph = false
   private readonly microListeners = new Set<() => void>()
@@ -479,6 +502,7 @@ export class ClipmapField {
     const n = data.resolution - 1
     if (this.atlas.image.width !== n) this.atlas.dispose()
     this.data = data
+    this.fireFolds.value = data.fireRegions ? 1 : 0
     this.revision++
     const deferCavity = Boolean(options?.deferCavity)
     const wantCavity = deferCavity ? false : (this.cavity.value > 0.5 || this._cavityPending)
@@ -509,7 +533,7 @@ export class ClipmapField {
     if (this.disposed || !data || !rgba || this.cavity.value > 0.5) return
     const baked = this.shade = cachedShade(data, true)
     for (let i = 0; i < baked.ao.length; i++) {
-      rgba[4 * i + 1] = packCavity(rgba[4 * i + 1], baked.ao[i], baked.cavity[i])
+      rgba[4 * i + 1] = packShade(data, baked, i, rgba[4 * i + 1])
     }
     this._cavityPending = false
     this.cavity.value = 1
@@ -545,7 +569,7 @@ export class ClipmapField {
     for (let z = 0, o = 0; z < n; z++) {
       if (z && z % 16 === 0) yield
       next.set(now.subarray(4 * o, 4 * (o + n)), 4 * o)
-      for (let x = 0; x < n; x++, o++) next[4 * o + 1] = packCavity(data.volcanic[z * data.resolution + x], shade.ao[o], shade.cavity[o])
+      for (let x = 0; x < n; x++, o++) next[4 * o + 1] = packShade(data, shade, o, data.volcanic[z * data.resolution + x])
     }
     return () => {
       // Packed whole meanwhile, for another reason: that took the same settings.
@@ -944,6 +968,10 @@ export class ClipmapField {
       /** Baked signed cavity, -1 a crest to 1 a crevice; 0 with terrain.cavityAO off. */
       cavity: clipAttrs.z,
       road: clipAttrs.w,
+      // Fire only. The edge bit locates the break, signed cavity distinguishes
+      // exposed rims (+) from hollows (-). Reuse the three native vertex reads.
+      fold: interpolateTri(foldBit(corner), foldBit(b), foldBit(c)).mul(this.cavity).mul(this.fireFolds)
+        .toVarying('vClipFold').mul(select(clipAttrs.z.greaterThan(0), float(-1), float(1))),
       /**
        * Forest canopy over the ground, 0..1 on any forested world (0 when treeless). Its own
        * varying, emitted only by a material that reads it, so treeless shaders keep lean slots.
