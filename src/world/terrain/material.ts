@@ -2655,9 +2655,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
               cast.assign(mix(cast, castOf(beside), into))
             })
             // A parting is as open as its own number says, and breaks off where the stone has healed.
-            // A hairline in a thin bed cannot cast a full shadow across several pixels.
+            // Both sides of the crack share the nominal bed width. Using each
+            // layer's thickness here leaves a step where thin and thick beds meet.
             const band = (stateIn && !glassWorld()
-              ? invHermite(max(edge, bedPixel.mul(2.5)), 0.012, 1 / 0.048)
+              ? invHermite(max(edge, bedPixelOf().mul(3)), 0.012, 1 / 0.048)
               : float(1).sub(smoothstep(0.012, max(float(0.06), bedPixel.mul(2.5)), edge))).toVar()
             If(band.greaterThan(0.001), () => {
               const open = sin(b.add(0.5).floor().mul(3.7).add(1.1)).mul(0.4).add(0.6)
@@ -2704,7 +2705,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           // profile at full slope. Only the gradient contributes to the normal.
           const rise = float(1).sub(x2.mul(x2)).toVar(), lip = min(rise, LIP_ROUND).toVar()
           nose = rise.sub(lip).add(lip.mul(lip).mul(1 / (2 * LIP_ROUND))).mul(tall).mul(resolved)
-        } else if (!stateIn) {
+        } else if (!stateIn || !foot) {
           nose = float(1).sub(x2.mul(x2)).mul(tall)
         } else {
           const thin = min(stateIn.z, float(1)).toVar(), edge = smoothstep(0, 1, x.abs()).toVar()
