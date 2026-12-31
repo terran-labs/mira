@@ -31,7 +31,7 @@ export function shelfProfile(s: Shelf, heightAt: Ground) {
     const line: number[] = []
     for (let i = 0; i <= count; i++) {
       const t = i / count
-      const d = (t - 1) * s.length - clip * t ** 2
+      const d = (t - 1) * s.length - clip * t
       const p = at(u, d)
       // Continue from the measured tangent to the nominal lip even if
       // the last cell of the heightfield already slopes into the crack.
@@ -57,7 +57,13 @@ export function shelfProfile(s: Shelf, heightAt: Ground) {
   const cut = r() < 0.5 ? -1 : 1
   const shoulder = (inner: number[], side: number) => {
     const clip = side === cut ? 2.1 + r() * 1.27 : 0.3 + r() * 0.62
-    const outer = path(side * half, 4, clip)
+    const split = side === cut
+    const wing = (fraction: number, setback: number) => path(side * (lane + fraction * (half - lane)), 4, setback)
+    // A fracture reaches back to bare ground between the centre plate
+    // and its lower neighbour. Both ends stay outside the wheel path.
+    const strips = split ? [wing(0.26, 1.22), wing(0.33, 6.8), wing(0.64, 7.1), wing(0.72, 1.75)] : []
+    strips.push(wing(1, clip))
+    const outer = strips[0]
     const tri = (a: number, b: number, c: number) => {
       if (side === -1) indices.push(a, b, c)
       else indices.push(a, c, b)
@@ -69,7 +75,15 @@ export function shelfProfile(s: Shelf, heightAt: Ground) {
       tri(outer[i], outer[i + 1], inner[j])
       while (j < end) tri(outer[i + 1], inner[j + 1], inner[j++])
     }
-    return outer
+    for (let j = 1; j < strips.length; j++) {
+      const a = strips[j - 1], b = strips[j]
+      for (let i = 0; i < 4; i++) {
+        tri(b[i], b[i + 1], a[i])
+        tri(a[i], b[i + 1], a[i + 1])
+      }
+    }
+    const edge = strips.pop()!
+    return [...strips.map(line => line[0]), ...edge, ...strips.reverse().map(line => line[4])]
   }
   const a = shoulder(left, -1), b = shoulder(right, 1)
   const ring = [...a, left[rows], right[rows], ...b.reverse(), right[0], left[0]]
@@ -105,7 +119,8 @@ export function shelfProfile(s: Shelf, heightAt: Ground) {
         // Keep the translation down the middle small on narrow crossings.
         const broken = x * cut > lane + 0.1 ? 1 : 0
         const shift = t * (end + yaw * x / half + broken * i * 0.92)
-        const u = x + Math.sign(x) * reach + yaw * d
+        const inBreak = broken && Math.abs(x) < half - 0.1
+        const u = inBreak ? x : x + Math.sign(x) * reach + yaw * d
         const q = at(u, d + shift - (1 - t) * (depth * 0.14 + i * 0.28))
         q.y = p.y - depth - dip * x / half
         if (last && !ledge) q.y = Math.min(q.y, s.ground - 0.4, heightAt(q.x, q.z) - 0.5)
