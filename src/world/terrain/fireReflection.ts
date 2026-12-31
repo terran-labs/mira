@@ -1,6 +1,7 @@
 /** The same cut and specular response for spires, slabs and exposed crust. */
 import { PhysicalLightingModel, type NodeBuilder } from 'three/webgpu'
-import { Fn, cameraViewMatrix, float, max, min, mix, normalView, positionViewDirection, roughness, select, sin, smoothstep, step, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, cameraViewMatrix, float, glslFn, mix, normalView, positionViewDirection, roughness, smoothstep, vec3, vec4, wgslFn } from 'three/tsl'
+import { compact } from '../../core/shaderF16'
 
 type Signal = any // TSL node
 
@@ -20,49 +21,79 @@ export function fireCut(plane: Signal) {
   return { normal: plane.add(axis.mul(lean.mul(.13))).normalize(), roughness: lean.mul(.72) }
 }
 
-// Corner sites compete by squared distance minus a weight. The common
-// x² + z² cancels. Weights below one keep the winner among these four
-// sites, with straight borders along the crust's axes and diagonals.
-// The gap to the runner-up measures distance to the nearest joint.
-const plates = Fn(([at]: [Signal]) => {
-  const c = at.floor().toVar()
-  const x = vec4(0, 1, 0, 1).add(c.x)
-  const z = vec4(0, 0, 1, 1).add(c.y)
-  const h = x.mul(.14339).add(z.mul(.31971)).fract().toVar()
-  const w = h.mul(h.add(19.19)).mul(31.37).fract().toVar()
-  const d = at.fract().mul(-2).add(1).toVar()
-  const cost = vec4(0, d.x, d.y, d.x.add(d.y)).sub(w.mul(.78)).toVar()
-  const lo = min(cost.xy, cost.zw).toVar()
-  const hi = max(cost.xy, cost.zw).toVar()
-  const second = min(max(lo.x, lo.y), min(hi.x, hi.y))
-  const pair = mix(w.zw, w.xy, step(cost.xy, cost.zw)).toVar()
-  return vec2(select(lo.x.lessThan(lo.y), pair.x, pair.y), second.sub(min(lo.x, lo.y)).mul(1.98))
-}, { at: 'vec2', return: 'vec2' })
+// Four corner sites compete by squared distance minus a weight. The
+// common x² + z² cancels. A second, oblique set of faults groups the
+// sites into plates. Ignore rivals on the same plate when measuring
+// the gap. Those healed seams lose the change in slope and gloss too.
+//
+// The two backends share this arithmetic. Keeping the local variables
+// inside a single compact function matters for the phone shader budget.
+const fracture = `
+  float nearMask = (1.0 - smoothstep(68.0,119.0,rangeM)) * (1.0 - smoothstep(0.22,0.82,foot));
+  float sharp = (1.0 - smoothstep(0.025,0.092,foot)) * nearMask;
+  vec2 a = p.xz + vec2(0.13,-0.19) * p.y;
+  vec2 uv = (a + sin(a.yx * 0.125) * 2.6) * vec2(0.274,0.36);
+  vec2 q = fract(uv);
+  vec4 x = vec4(0.0,1.0,0.0,1.0) - vec4(q.x);
+  vec4 z = vec4(0.0,0.0,1.0,1.0) - vec4(q.y);
+  vec4 h = fract((x + vec4(uv.x)) * 0.14339 + (z + vec4(uv.y)) * 0.31971);
+  vec4 w = fract(h * (h + vec4(19.19)) * 31.37);
+  vec4 d = x*x + z*z - w * 0.874;
+  float best = min(min(d.x,d.y),min(d.z,d.w));
+  vec4 win = step(d,vec4(best));
+
+  vec2 g = uv * vec2(0.49,0.5) + uv.yx * vec2(0.17,-0.15);
+  vec4 u = floor(vec4(g.x) + x*0.49 + z*0.17 + w*0.44);
+  vec4 v = floor(vec4(g.y) + z*0.5 - x*0.15 - w*0.36);
+  vec2 origin = vec2(dot(u,win),dot(v,win));
+  vec4 ids = fract(u*0.3713 + v*0.2197);
+  vec4 seeds = fract(ids*(ids + vec4(3.77))*17.23);
+  float seed = dot(seeds,win);
+  vec4 other = d + step(abs(seeds - vec4(seed)),vec4(0.00001))*4.0;
+  float nextD = min(min(other.x,other.y),min(other.z,other.w));
+  float rival = dot(seeds,step(other,vec4(nextD)));
+  float gap = (nextD - best)*1.53;
+  float high = step(rival,seed);
+
+  vec2 r = g - origin - vec2(0.3,0.68);
+  vec2 f = vec2(r.x + (seed - 0.28)*r.y, r.y - (seed + 0.61)*r.x);
+  float split = smoothstep(0.45,0.71,abs(fold) + 0.8*fract(seed*8.7));
+  float shard = min(abs(f.x),abs(f.y))*5.0;
+  float edge = min(gap,shard + (1.0 - split)*0.42);
+  float wedge = step(0.0,f.x*f.y);
+  float lift = mix(high,wedge,step(shard,gap)*split);
+  float joint = edge - (0.006 + 0.092*mix(fract((seed+rival)*11.7),0.3,step(shard,gap)) + fine*0.029);
+  float seam = (1.0 - smoothstep(-0.018,0.019,joint))*(1.0 - smoothstep(0.064,0.19,foot))*nearMask;
+  float bevel = 0.021 + 0.072*seed + mid*0.034;
+  float rim = lift * sharp * smoothstep(0.0,0.032,joint) * (1.0 - smoothstep(0.016,max(0.03,bevel+0.04),joint)) * smoothstep(0.33,0.82,seed + mid);
+  float shade = (1.0 - lift) * (1.0 - smoothstep(0.0,0.16,joint))*sharp;
+
+  float t = a.x*0.82 - a.y*0.71 + mid*0.37 + 0.17*sin(0.63*a.y);
+  float band = sin(t*29.0 + sin(t*7.1)*2.73 + seed*19.0) * sin(t*4.66) * sharp * smoothstep(0.58,0.8,fract(seed*17.3));
+  float polish = (fract(seed*7.17)-0.5 + (wedge-0.5)*split*0.24)*nearMask;
+  vec2 tilt = sin(vec2(0.0,1.57) + vec2(seed*57.3)) * (0.033+0.06*polish);
+  vec2 slope = tilt*nearMask + vec2(rim*0.17);
+  float tone = (1.0 + polish*0.85 + band*0.051 + rim*2.1)*(1.0 - seam*0.84)*(1.0 - shade*0.65)*(1.0 + fold*0.28);
+  float gloss = clamp(0.46 - polish*0.29 + fine*0.082 + band*0.012 + seam*0.35 - rim*0.37 - fold*0.055,0.16,0.89);
+  return vec4(slope,tone,gloss);
+`
+const fractureGL = glslFn(compact(`vec4 firePlate(vec3 p, float fine, float mid, float fold, float foot, float rangeM) {${fracture}}`))
+// All locals are immutable. WGSL infers their types from the constructors.
+const fractureGPU = wgslFn(compact(`fn firePlate(p: vec3<f32>, fine: f32, mid: f32, fold: f32, foot: f32, rangeM: f32) -> vec4<f32> {
+  ${fracture.replace(/\b(?:float|vec[234]) /g, 'let ').replace(/\bvec([234])\(/g, 'vec$1f(')}
+}`))
 
 /** Relief in the lighting only. Reuse the ash grain and the footprint of
  * the smooth hillside so the native mesh cannot print through the glass. */
 export function firePavement(p: Signal, plane: Signal, fine: Signal, mid: Signal, fold: Signal,
-  foot: Signal, distance: Signal) {
-  const at = p.xz.add(vec2(.13, -.19).mul(p.y)).add(vec2(mid, fine).mul(.16)).toVar()
-  const cell = plates(at.mul(1 / 4.4)).toVar()
-  const seed = cell.x, gap = cell.y
-  const near = smoothstep(68, 119, distance).oneMinus().mul(smoothstep(.22, .82, foot).oneMinus()).toVar()
-  const resolved = smoothstep(.025, .092, foot).oneMinus().mul(near).toVar()
-  const cut = gap.add(fine.mul(.045)).toVar()
-  const crack = smoothstep(.026, .116, cut).oneMinus().mul(smoothstep(.068, .19, foot).oneMinus()).mul(near).toVar()
-  const rim = smoothstep(.052, .11, cut).mul(smoothstep(.115, .2, cut).oneMinus())
-    .mul(resolved).mul(seed.mul(.86).add(.14)).toVar()
-  const flow = at.x.sub(at.y.mul(.94)).add(mid.mul(.52)).add(fine.mul(.14)).toVar()
-  const band = sin(flow.mul(18).add(sin(flow.mul(4.2))).add(seed.mul(17))).mul(resolved).toVar()
-  const tilt = sin(vec2(0, Math.PI / 2).add(seed.mul(57.3))).mul(seed.mul(13.7).fract().mul(.068).add(.018))
-  const slope = tilt.mul(near).add(rim.mul(.14))
-  const normal = plane.add(cameraViewMatrix.mul(vec4(slope.x, 0, slope.y, 0)).xyz).normalize()
-  const polish = seed.sub(.5).mul(near).toVar()
-  const tone = polish.mul(1.26).add(1).add(band.mul(.074)).add(rim.mul(1.9))
-    .mul(crack.mul(-.91).add(1)).mul(fold.mul(.28).add(1))
-  const rough = polish.mul(-.29).add(.46).add(fine.mul(.082)).add(band.mul(.061))
-    .add(crack.mul(.35)).sub(rim.mul(.37)).sub(fold.mul(.055)).clamp(.16, .89)
-  return { normal, tone, rough, crack }
+  foot: Signal, rangeM: Signal) {
+  const slab: Signal = Fn((_: unknown[], builder: Signal) => {
+    const gpu = typeof builder.enableDirective === 'function' && builder.renderer?.backend?.isWebGPUBackend !== false
+    const args = { p, fine, mid, fold, foot, rangeM }
+    return gpu ? fractureGPU(args) : fractureGL(args)
+  })().toVar()
+  const normal = plane.add(cameraViewMatrix.mul(vec4(slab.x, 0, slab.y, 0)).xyz).normalize()
+  return { normal, tone: slab.z, rough: slab.w, crack: smoothstep(.13, .45, slab.z).oneMinus() }
 }
 
 class FireGlassLighting extends PhysicalLightingModel {
