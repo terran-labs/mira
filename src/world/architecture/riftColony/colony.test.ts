@@ -188,4 +188,4 @@ it('keeps the planted terraces and glass hidden until ready even if the leaf wor
   }finally{vi.unstubAllGlobals();part.dispose();solid.dispose();world.free()}
   expect(withdrawn).toBe(true)
   expect(scene.children).toHaveLength(0)
-}
+})
