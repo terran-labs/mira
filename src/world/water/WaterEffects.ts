@@ -10,6 +10,8 @@ import { seaLevel } from '../seaLevel'
 import * as THREE from 'three/webgpu'
 import { Vector3 } from 'three/webgpu'
 import type { Game, System } from '../../core/Game'
+import { FarGroup } from '../../core/farGroup'
+import { wrapDistance } from '../../../shared/wrap'
 import type { Terrain } from '../Terrain'
 import { applyWaterQuery } from './params'
 import type { LiquidTransitionFx, Vehicle, VehicleObjectEvents } from '../../vehicles/Vehicle'
@@ -28,12 +30,12 @@ import { Waterline } from './waterline'
 import { UnderwaterBubbles } from './bubbles'
 import { lensWash, newLensState, stepLens } from './underwaterCamera'
 import { CAMERA_MODE, camMode, normalizeCameraMode } from '../../core/ChaseCamera'
-import { easeWake, submergedFraction, wakePresence } from './waterEffectsMath'
+import { easeWake, inlandClearance, submergedFraction, wakePresence } from './waterEffectsMath'
 import { AcrossSurface, cameraSubmergedInRiver, riverMeshCoversCamera, trackedAcrossWater, unsortedTransparent, type AcrossWaterMode } from './acrossSurface'
 import type { TerrainData } from '../terrain/generate'
 import { syncWaterHalves } from './sideOfSurface'
 import { submergedThrusters } from '../../vehicles/thrusterOutlets'
-import { lensCoverNow } from './drawnSurface'
+import { lensCoverNow, waterlineProbeNow } from './drawnSurface'
 import { AbyssalFauna, type FaunaStimulus, collectFaunaFlashes, decayFaunaFlashes, emitFaunaFlash } from './AbyssalFauna'
 import { activeAbyssalFauna, setActiveAbyssalFauna } from './activeAbyssalFauna'
 import { forEachActiveShot, onDisturbance } from '../disturbance'
@@ -484,6 +486,7 @@ export class WaterEffects implements System {
         sz,
         cover,
       )
+      if(this.waterline.mesh.visible && this.lensGroup && !this.lensGroup.mayDraw(camPos))this.waterline.mesh.visible=false
       // At a surface the view is split per pixel (drawnSurface.ts): the motes hang below the line
       // as soon as any of the lens is in the liquid, and never above it.
       const medium=cameraMedium()
@@ -940,7 +943,22 @@ export class WaterEffects implements System {
     }
     if(!hasW&&!hasL)this.waterline.mesh.visible=false
   }
-  /** The meniscus, split view and droplets share this normally hidden lens mesh. */
+  private lensGroup?:FarGroup
+  /** A distant sea can be visible without touching the lens. Only defer
+   * the lens if the whole descent clears every liquid, including lava. */
+  farGroups(){
+    this.lensGroup?.dispose()
+    this.lensGroup=undefined
+    const path=this.game.arrivalView,data=(this.terrain as Terrain & {data?:TerrainData}).data
+    if(!path||!data?.riftTraffic||data.shaped||this.waterline.mesh.visible||waterlineProbeNow())return []
+    const {top,end}=path, radius=inlandClearance(data,end)
+    const clearance=(p:{x:number;y:number;z:number})=>Math.min(p.y-seaLevel(),radius-wrapDistance(p.x,p.z,end.x,end.z,data.size))
+    // Keep a full approach in hand beyond the wave and near-plane band.
+    if(Math.min(clearance(top),clearance(end))<100)return []
+    this.lensGroup=new FarGroup('Canyon waterline',()=>[this.waterline.mesh],clearance,
+      eye=>clearance(eye)<100,'hidden',20,{inSight:()=>false,sight:()=>20})
+    return [this.lensGroup]
+  }
   /** A climbed level: water and lava spray allocate for it before the preparation draw (spray.ts prepareClimb). */
   prepareClimb(){if(this.hasWaterNow())this.spray.prepareClimb();if(this.hasLavaNow())this.lavaSpray.prepareClimb()}
   *precompileMeshes(){
@@ -960,6 +978,7 @@ export class WaterEffects implements System {
   /** Clear all per-world liquid effects on terrain regeneration so a new world never inherits stale spray, wakes, ripples, or underwater blend. */
   /** `sameWorld`: a brush stroke moved some of its ground, and may have made or drained water. Whoever is in the water sees it go on (#1508). */
   private resetForWorld(sameWorld=false){
+    if(!sameWorld){this.lensGroup?.dispose();this.lensGroup=undefined}
     if(!sameWorld)this.clearDrawn()
     this.lastHasW=null;this.lastHasL=null
     this.lastAcrossBelow=null;this.lastAcrossInRiver=false
@@ -990,5 +1009,5 @@ export class WaterEffects implements System {
     setLavaContacts(EMPTY_LAVA_CONTACTS)
     this.surfMistAccum=0
   }
-  dispose(){this.unregen?.();this.unwatchDisturbance();shoalTraffic.vehicles=EMPTY_STIMULI;setSplash(this.game,null);setBodySplash(this.game,null);this.unfollow();this.listen(this.player,false);this.motes.dispose();if(activeAbyssalFauna===this.fauna)setActiveAbyssalFauna(null);this.fauna.dispose();this.waterline.dispose();this.underwater.dispose();this.bubbles.dispose();this.unwarmSpray();this.spray.dispose();this.lavaSpray.dispose();setLavaContacts(EMPTY_LAVA_CONTACTS);this.ripples.dispose()}
+  dispose(){this.lensGroup?.dispose();this.unregen?.();this.unwatchDisturbance();shoalTraffic.vehicles=EMPTY_STIMULI;setSplash(this.game,null);setBodySplash(this.game,null);this.unfollow();this.listen(this.player,false);this.motes.dispose();if(activeAbyssalFauna===this.fauna)setActiveAbyssalFauna(null);this.fauna.dispose();this.waterline.dispose();this.underwater.dispose();this.bubbles.dispose();this.unwarmSpray();this.spray.dispose();this.lavaSpray.dispose();setLavaContacts(EMPTY_LAVA_CONTACTS);this.ripples.dispose()}
 }

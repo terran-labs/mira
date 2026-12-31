@@ -47,7 +47,7 @@
  * The plain functions here are for tests; the `Fn` copies below them are the shader's.
  */
 import { Fn, If, cos, float, floor, fract, max, min, mix, round, select, sin, smoothstep, sqrt, vec2, vec3, vec4 } from 'three/tsl'
-import { BED_HARD, BED_UNEVEN, BED_WAVE, NOSE_HEIGHT, NOSE_ROUND } from './cliffGeology'
+import { BED_HARD, BED_UNEVEN, BED_WAVE, NOSE_HEIGHT, NOSE_ROUND, bedExposure } from './cliffGeology'
 
 export const BED_BREAK = {
   /** The strike's direction on the map (cos and sin of 35 degrees) and the dip's (cos and sin of 105). */
@@ -174,13 +174,15 @@ export function faultCut(n: readonly [number, number, number], climb: number): n
   return Math.sqrt(Math.max(0, 1 + climb * climb - through * through))
 }
 /** Metres to add to a point's height before a bedded term reads it, and how deep into a fault's crack the point is, 0 on whole beds to 1 in its middle. `n` is the ground's normal, square to the strike without one. */
-export function bedMove(x: number, z: number, style: BedBreakStyle, y = 0, foot = 0, n: readonly [number, number, number] = [-BED_BREAK.strikeZ, 0, BED_BREAK.strikeX]): { shift: number; crack: number } {
+export function bedMove(x: number, z: number, style: BedBreakStyle, y = 0, foot = 0,
+  n: readonly [number, number, number] = [-BED_BREAK.strikeZ, 0, BED_BREAK.strikeX], exposure = 1): { shift: number; crack: number } {
   if (!Number.isFinite(x + y + z)) return { shift: 0, crack: 0 }
   const B = BED_BREAK, g = B.cell / blockOf(style), k = blockAt(x * g, z * g, style.seed, y * g)
   const side = (h: number, into: number): number => (h * 2 - 1) * style.throwMetres * (1 + (fr(h * 91.7) * 2 - 1) * B.tilt * into)
   const s0 = side(cellHash(k.cell, style.seed), k.into), s1 = side(cellHash(k.cell + 1, style.seed), k.into - 1)
   const off = k.into - k.fault, over = (ramp: number): number => smooth(-ramp / 2, ramp / 2, off)
-  const cut = faultCut(n, k.climb), sharp = k.sharp * smooth(B.grazeFrom, B.grazeTo, cut), open = smooth(B.crackFrom, B.crackTo, Math.abs(s1 - s0) * sharp)
+  const cut = faultCut(n, k.climb), sharp = k.sharp * smooth(B.grazeFrom, B.grazeTo, cut) * exposure
+  const open = smooth(B.crackFrom, B.crackTo, Math.abs(s1 - s0) * sharp)
   const rim = Math.max(B.crack * k.pinch * open, foot, 0.02)
   return {
     shift: s0 + (s1 - s0) * (over(B.rampFold) + (over(B.rampSharp) - over(B.rampFold)) * sharp) + (x * B.dipX + z * B.dipZ) * style.slope,
@@ -285,7 +287,7 @@ export const dipSlope = (degrees: number): number => Math.tan((Number.isFinite(d
 
 /**
  * Ledge relief height (metres) for a broken bed, matching `ledge` in `src/world/terrain/material.ts` (#898).
- * Continuous across bed boundaries (including hard/soft rib transitions, massive/thin pixel fades, and joints)
+ * Continuous across bed boundaries (including hard and soft rock, massive/thin pixel fades, and joints)
  * so screen-space derivatives (dFdx/dFdy) never spike into 1-pixel dotted lines.
  */
 export function bedLedgeHeight(
@@ -296,22 +298,22 @@ export function bedLedgeHeight(
   bedWidth: number,
   foot: number,
   cliff: number,
-  ribBand: number,
   seam = 1,
   jointRaw = 0,
   glass = false,
+  filledCracks = false,
 ): number {
-  if (!Number.isFinite(coord + x + z + bedWidth + foot + cliff + ribBand)) return 0
+  if (!Number.isFinite(coord + x + z + bedWidth + foot + cliff)) return 0
   const bedPixel = foot / bedWidth * 1.3
   const seenBase = 1 - smooth(0.25, 0.6, bedPixel / 3.7)
   if (seenBase <= 0.001) return 0
   const id = Math.floor(coord)
   const hard = Math.sin(id * BED_HARD.k + BED_HARD.p) * 0.5 + 0.5
-  const rock = Math.max(cliff, ribBand * smooth(0.45, 0.7, hard))
+  const through = coord - id
+  const rock = bedExposure(cliff)
   if (seenBase * rock <= 0.002) return 0
   const st = bedState(coord, x, z, seed)
-  const open = partingOpen(Math.floor(coord + 0.5), x, z, seam)
-  const through = coord - id
+  const open = partingOpen(Math.floor(coord + 0.5), x, z, seam) * (filledCracks ? 1 - smooth(0.012, 0.06, foot / bedWidth) : 1)
   const u = through * 2 - 1, u2 = u * u
   const tall = hard * 0.55 + 0.45
   const thin = Math.min(st.thick, 1)
@@ -319,8 +321,8 @@ export function bedLedgeHeight(
   const edgeDist = Math.min(through, 1 - through)
   const bedFade = 1 - smooth(0.045, 0.145, foot / (bedWidth * st.thick))
   const round = glass ? smooth(NOSE_ROUND[0], NOSE_ROUND[1], foot / bedWidth) : 0
-  const baseNose = (1 - u2 * u2 - (u2 - u2 * u2) * round) * tall
-  const ribNose = baseNose * thin * bedFade
+  const curve = glass ? u2 * u2 + (u2 - u2 * u2) * round : edge
+  const baseNose = (1 - curve) * tall
   let nose = (tall * thin + (0.4 - tall * thin) * edge) * (1 - open) + baseNose * thin * open
   const flat = 0.4 - edge * open * 0.4
   nose = flat + (nose - flat) * bedFade
@@ -331,8 +333,7 @@ export function bedLedgeHeight(
   }
   const whole = glass ? 1 - smooth(0.045, 0.145, foot / bedWidth) : 1
   nose = 0.4 + (nose - 0.4) * whole
-  const ribExtra = Math.max(0, rock - cliff)
-  return (nose * cliff + ribNose * whole * ribExtra) * NOSE_HEIGHT * bedWidth * seenBase
+  return nose * rock * NOSE_HEIGHT * bedWidth * seenBase
 }
 
 // The shader's copy. `style` is vec4(slope, throw metres, joint darkness, seed).
@@ -405,14 +406,14 @@ export const bedStateFn = Fn(([coord, share, open]: [any, any, any]) => {
   const id = floor(coord).toVar(), pack: any = floor(id.add(0.5).div(B.thin + 1)).toVar()
   const massive: any = select(id.sub(pack.mul(B.thin + 1)).lessThan(0.5), float(1), float(0)).toVar()
   const thin: any = float(1).sub(share).mul(B.pack / B.thin).toVar()
-  return vec4(pack, massive, thin.add(share.mul(B.pack).sub(thin).mul(massive)), open)
+  return vec4(pack, massive, mix(thin, share.mul(B.pack), massive), open)
 }, { coord: 'float', share: 'float', open: 'float', return: 'vec4' })
 
 /**
  * `bedMove` in the shader, once a pixel for every term that reads the beds: vec4(metres to add to the height, how deep into
  * a fault's crack the point is, its level counted in uneven beds, the massive bed's share of the package there).
  * `block` is `bedBlockFn`'s, `rock` vec3(bed thickness, fault block size, the pixel's span), `wave` vec3(the beds' warp,
- * the slow noise, the middle noise), `normal` the ground's own.
+ * the slow noise, the middle noise), `normal` the ground's own xyz and the exposed cliff share in w.
  */
 export const bedMoveFn = Fn(([block, pos, style, rock, wave, normal]: [any, any, any, any, any, any]) => {
   const side = (cell: any, into: any): any => {
@@ -432,7 +433,9 @@ export const bedMoveFn = Fn(([block, pos, style, rock, wave, normal]: [any, any,
     const through: any = normal.x.mul(B.strikeX).add(normal.z.mul(B.strikeZ)).add(normal.y.mul(climb)).toVar()
     const cut: any = sqrt(max(climb.mul(climb).add(1).sub(through.mul(through)), float(0))).toVar()
     const sharp: any = smoothstep(B.sharpFrom, B.sharpTo, sin(across.mul(B.sharpK).add(at.y.mul(B.sharpUpK)).add(block.w.mul(40))).mul(0.5).add(0.5))
-      .mul(smoothstep(B.grazeFrom, B.grazeTo, cut)).toVar()
+      // A sharp throw under soil cuts the raised ribs in one pixel. Their normal
+      // flashes sky blue along a crack the rock mask has already hidden (#1686).
+      .mul(smoothstep(B.grazeFrom, B.grazeTo, cut)).mul(normal.w).toVar()
     thrown.assign(mix(s0, s1, mix(over(B.rampFold), over(B.rampSharp), sharp)))
     const torn: any = s1.sub(s0).abs().mul(sharp).toVar(), aside: any = off.abs().mul(rock.y).toVar()
     // Few points are near a crack, so the rest skip it.
@@ -447,7 +450,7 @@ export const bedMoveFn = Fn(([block, pos, style, rock, wave, normal]: [any, any,
   const even: any = pos.y.add(shift).add(wave.x).add(wave.y.mul(BED_WAVE.big)).add(wave.z.mul(BED_WAVE.mid)).div(rock.x).toVar()
   const level: any = even.add(sin(even.mul(BED_UNEVEN.k).add(BED_UNEVEN.p)).mul(BED_UNEVEN.a)).toVar()
   return vec4(shift, crack, level, massiveShareOf(floor(level.div(B.pack)), pos, style.w))
-}, { block: 'vec4', pos: 'vec3', style: 'vec4', rock: 'vec3', wave: 'vec3', normal: 'vec3', return: 'vec4' })
+}, { block: 'vec4', pos: 'vec3', style: 'vec4', rock: 'vec3', wave: 'vec3', normal: 'vec4', return: 'vec4' })
 
 /** `bedWide` in the shader: vec2(the rock's tone from afar, metres it stands proud). `bed` is `bedMoveFn`'s; `rock` and `wave` as there. */
 export const bedWideFn = Fn(([bed, pos, seed, rock, wave]: [any, any, any, any, any]) => {

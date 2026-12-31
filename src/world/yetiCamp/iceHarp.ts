@@ -67,10 +67,11 @@ function sweptIce(mobile: boolean, seed: number) {
   return { material: m, figure, front, fade }
 }
 
-/** Cloudy inclusions, clear facets and a thin, firelit edge on the cut ice. */
+/** Cloudy inclusions, clear facets and strike-gated crystal resonance on the cut ice. */
 function bladeIce(mobile: boolean, fire: N) {
   // The light in each of the five, so that a quick run leaves them all glowing and none goes out at the next.
-  const first = uniform(new THREE.Vector4()), last = uniform(0)
+  // `active` strictly gates all crystal emission on a Yeti physically standing at and playing the harp (#1670).
+  const first = uniform(new THREE.Vector4()), last = uniform(0), active = uniform(0)
   const m = scenery(new THREE.MeshStandardNodeMaterial({ name: 'Harp ice', vertexColors: true, metalness: 0 }), mobile)
   const blade: N = attribute('blade', 'float')
   const lit: N = varying(blade.lessThan(.5).select(first.x, blade.lessThan(1.5).select(first.y,
@@ -86,13 +87,20 @@ function bladeIce(mobile: boolean, fire: N) {
   const grazing = float(1).sub(normalView.z.abs()).clamp().toVar()
   const rime = smoothstep(.19, .48, cloud).add(crack).clamp().toVar()
   const vein = sin(sheet.mul(19).add(at.y.mul(4))).mul(.08)
-  m.colorNode = mix(vec3(.62, .84, .92), vec3(1.3, 1.21, 1.13), rime).add(vein).add(grazing.mul(.34))
+  const warmTint = vec3(fire).mul(normalGeometry.z.mul(-.46).add(.54)).mul(edge.mul(.06).add(rime.mul(.015)))
+  m.colorNode = mix(vec3(.52, .74, .84), vec3(1.12, 1.08, 1.04), rime).add(vein).add(grazing.mul(.26)).add(warmTint)
   m.roughnessNode = float(.16).add(rime.mul(.43))
-  const warm = vec3(fire).mul(normalGeometry.z.mul(-.46).add(.54)).mul(edge.mul(.072).add(rime.mul(.012)))
-  const glint = vec3(.12, .44, .56).mul(edge.mul(grazing).mul(.31).add(crack.mul(.13)))
-  const strike = vec3(.16, .46, .57).mul(lit).mul(exp(at.dot(at).mul(-7)).mul(.51).add(edge.mul(.27)).add(.07))
-  m.emissiveNode = strike.add(warm).add(glint) as unknown as THREE.Node<'vec3'>
-  return { material: m, first, last }
+  // Zero autonomous crystal emission when unmanned: both resonance shimmer and strike light require an active Yeti player (#1670).
+  const resonance = vec3(.14, .48, .62).mul(edge.mul(grazing).mul(.34).add(crack.mul(.16))).mul(lit.mul(.85).add(.15))
+  const strike = vec3(.18, .54, .68).mul(lit).mul(exp(at.dot(at).mul(-7)).mul(.58).add(edge.mul(.3)).add(.09))
+  m.emissiveNode = strike.add(resonance).mul(active) as unknown as THREE.Node<'vec3'>
+  return { material: m, first, last, active }
+}
+
+export interface IceHarpGlowState {
+  readonly active: number
+  readonly blades: readonly [number, number, number, number, number]
+  readonly frost: number
 }
 
 export interface IceHarp {
@@ -104,7 +112,9 @@ export interface IceHarp {
   readonly far: FarGroup
   /** Triangles of the harp near by, and of the patch. */
   readonly triangles: { harp: number; patch: number }
-  /** `answers` are the notes it gives a passer-by, beside those of the piece that `held` has. */
+  /** Live emission/frost readout for verification and tests (#1670). */
+  readonly glow: IceHarpGlowState
+  /** `answers` are ignored for visual lighting when no Yeti is actively playing (#1670). */
   update(seconds: number, eye: THREE.Vector3, held: Readonly<HarpHeld>, answers?: readonly HarpNote[]): void
   dispose(): void
 }
@@ -196,13 +206,20 @@ export function createIceHarp({ harp, seed, mobile, size, cell, drawnGround, hei
   let shown = -1, x = NaN, z = NaN
   // The figure that lies on the ice, how far it has gathered and how much of it there is.
   let figure: HarpNote | undefined, grown = 0, lies = 0, before = NaN
-  const light = [0, 0, 0, 0, 0]
+  const light: [number, number, number, number, number] = [0, 0, 0, 0, 0]
   const away = (eye: { x: number; z: number }) => Math.hypot(nearestImage(harp.x, eye.x, size) - eye.x, nearestImage(harp.z, eye.z, size) - eye.z)
   const frostFar = new FarGroup('Ice harp frost', () => [patch], away, eye => away(eye) < FADE[1], 'hidden', FADE[1])
   return {
     root, meshes, timber: wood, far: frostFar,
     triangles: { harp: levels[2].reduce((sum, m) => sum + m.geometry.index!.count / 3, 0), patch: kept.length / 3 },
-    update(seconds, eye, held, answers) {
+    get glow(): IceHarpGlowState {
+      return {
+        active: ice.active.value,
+        blades: [ice.first.value.x, ice.first.value.y, ice.first.value.z, ice.first.value.w, ice.last.value],
+        frost: swept.figure.value.w,
+      }
+    },
+    update(seconds, eye, held, _answers) {
       const nextX = nearestImage(harp.x, eye.x, size), nextZ = nearestImage(harp.z, eye.z, size)
       const moved = nextX !== x || nextZ !== z
       x = nextX; z = nextZ
@@ -215,33 +232,45 @@ export function createIceHarp({ harp, seed, mobile, size, cell, drawnGround, hei
       if (patch.visible) followSnow(x + frost.x - harp.x, z + frost.z - harp.z)
       swept.fade.value = 1 - smooth(distance, FADE[0], FADE[1])
 
+      // Gate ALL crystal blade lighting, resonance glow, and frost shimmer strictly on an active Yeti player (#1670).
+      const activeYeti = Boolean(held.turn.playing && held.held)
       light.fill(0)
       let note: HarpNote | undefined
-      for (const list of [held.turn.playing ? held.turn.notes : undefined, answers]) if (list) for (const one of list) {
-        if (one.time > seconds) break
-        light[one.blade] = Math.max(light[one.blade], one.force * Math.exp((one.time - seconds) / RING))
-        if (!note || one.time >= note.time) note = one
+      if (activeYeti) {
+        for (const one of held.turn.notes) {
+          if (one.time > seconds) break
+          light[one.blade] = Math.max(light[one.blade], one.force * Math.exp((one.time - seconds) / RING))
+          if (!note || one.time >= note.time) note = one
+        }
       }
+      const peakBlade = Math.max(light[0], light[1], light[2], light[3], light[4])
+      ice.active.value = activeYeti && peakBlade > 1e-4 ? 1 : 0
       ice.first.value.set(light[0], light[1], light[2], light[3])
       ice.last.value = light[4]
 
-      // One figure at a time. The next begins to gather when the last has gone from the ice.
+      // One figure at a time. Clear frost immediately when no Yeti is actively playing (#1670).
       const dt = Math.min(1, Math.max(0, seconds - before || 0))
       before = seconds
-      if (note && seconds >= note.until) note = undefined
-      let wanted = 0
-      if (figure && figure === note) {
-        const long = SHARE * (note.until - note.time)
-        grown = Math.min(1, grown + dt / Math.min(GATHER, long))
-        wanted = smooth(grown, 0, 1) * (1 - smooth(seconds, note.until - Math.min(LETS_GO, long), note.until))
+      if (!activeYeti) {
+        figure = undefined
+        grown = lies = 0
+        swept.figure.value.w = 0
+      } else {
+        if (note && seconds >= note.until) note = undefined
+        let wanted = 0
+        if (figure && figure === note) {
+          const long = SHARE * (note.until - note.time)
+          grown = Math.min(1, grown + dt / Math.min(GATHER, long))
+          wanted = smooth(grown, 0, 1) * (1 - smooth(seconds, note.until - Math.min(LETS_GO, long), note.until))
+        }
+        lies += Math.max(-dt / SOONEST, Math.min(dt / SOONEST, wanted - lies))
+        if (figure !== note && lies <= 1e-4) { figure = note; grown = lies = 0 }
+        if (figure) {
+          const { m, n, s } = figures[figure.blade]
+          swept.figure.value.set(m, n, s, lies * (.75 + .25 * figure.force))
+          swept.front.value = 2 * grown
+        } else swept.figure.value.w = 0
       }
-      lies += Math.max(-dt / SOONEST, Math.min(dt / SOONEST, wanted - lies))
-      if (figure !== note && lies <= 1e-4) { figure = note; grown = lies = 0 }
-      if (figure) {
-        const { m, n, s } = figures[figure.blade]
-        swept.figure.value.set(m, n, s, lies * (.75 + .25 * figure.force))
-        swept.front.value = 2 * grown
-      } else swept.figure.value.w = 0
 
       const mallet = levels[detail][2]
       if (mallet) {

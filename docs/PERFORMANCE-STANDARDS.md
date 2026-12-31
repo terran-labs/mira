@@ -305,6 +305,8 @@ Alpine's mountain goats (issue #820, 25 December 2026; `src/world/creatures/worl
 
 Animal shaders at entry (#863, #1477, #1517). Golden trout, Mire lily pools and tree frogs use the nearest reserved pool or occupied plant, including across a world seam. A nearby landing waits for the shaders. A distant landing can leave them for later. On Alpine the ranked redwood sites rule out distant arrivals before the path search. Nearby visitors get the first visible shape of Bigfoot's home under cover. At a distance, the search and carving wait for the landing to settle. For a distant start, deferred shaders wait until the camera comes within 600 m of the log. The complete distant view goes first. Each closer mesh waits a second after the previous one finishes, and each level appears only when both its parts are ready. The hollow, log, obstacles and clearing appear together, out of sight or beyond drawing range, once their shaders are ready. On Mire the first covered draw requests one folded mantle for both Wafts. Their eyes, hands and ground lights stay in the ordinary warm-up. When an offline reload still has a valid saved pose, entry checks its position and speed as well as the camera and vehicle at the pad.
 
+Wildlife at landing (#1512, #1663). The covered build checks the dive path, the driver and saved positions. Only sites in drawing range need models and shaders under cover. Desert courts use the lens at each point on the dive. From reveal, sites within 60 m of drawing range take priority for sliced models. The ordinary late list requests unseen wildlife shaders one at a time by distance after the first second. Each animation frame runs at most one 2 ms slice, checked between pieces. Priority decides which job gets that slice. A vehicle ahead of the camera can promote a job. Only a view in drawing range needs the whole model immediately. Fire prepares the audible Chime caller separately.
+
 Desert dew carriers (#1101). The distance check includes the crest and the resting circle. Each carrier shares one draw for skin, eyes and stone at each level. When the shells are dry and dawn is still distant, even a nearby landing can request the dew shader last. The room clock reserves time for it before the first drops form.
 
 Goat trails on Alpine hillsides (issue #820, 25 December 2026; `src/world/terrain/goatTrails/`) are one transparent material on thin ribbons draped on the collider's triangles with a depth offset: no texture, render target or pass of their own, no shadow casting, depth writes off, registered above the water (section 5). The material's pipeline is built at entry by a zero-area warm mesh. Trails are built with the world, and again when a goat, trail or height zone setting changes, from the goats' plan in 96 m chunks and drawn within `terrain.goatTrailReach` (110 m): 59 to 104 lines and 3,724 to 6,844 triangles over the whole of a world, in the twelve worlds counted on 25 December 2026. Each vertex also carries the share of snow the ground is drawn with there and how hard the ground is, worked out once on the main thread when the trails are built (14 to 46 ms on the M5 while it was busy, the map of the shelves included): on snow the same draw shows single hoof marks in place of the worn line, out to 34 m, and on bare granite or a shelf's tread only a faint rubbed streak in broken stretches. Their frame cost has not been measured.
@@ -326,6 +328,10 @@ On 8 December 2026, native Chrome on the M2 Max drew both Ultra Volcanic sky fra
 Cliff geology (`terrain.cliffGeology`, issue #448, 8 December 2026; graduated to default 9 December 2026; `src/world/terrain/cliffGeology.ts`) adds no texture, sampler, draw or pass to the ground, and no noise call: its beds are sines of the position and the slow noise the colour already computes, and its grain is the three close octaves the normal already computed. `terrain.cliffGeologyDetail` sets what a level draws (desktop draws beds at Medium and full detail from High, while phones and tablets draw none through Medium, beds at High and full detail from Cinematic); it is a uniform, so a change builds nothing. Every part is skipped past 320 m, off rock, and where a bed is under two pixels thick. Its frame cost has not been measured.
 
 Bed breakup (`terrain.bedBreakup`, issue #898, 24 December 2026; `src/world/terrain/bedBreakup.ts`) adds no texture, sampler, draw, pass or noise call: its faults, dips and bed packages are sines and hashes of the position, worked out once a pixel for every term that reads the beds. The ground's shader grows by 13,100 to 13,900 characters on a desktop at High, 11,600 to 12,300 on a phone at High and 8,900 to 9,200 on a phone at Medium (the generated WGSL with the switch on and off, on Fire, Desert, Alpine, Tropic and Badlands, 24 December 2026). A world it leaves alone compiles the same shader as before. The variant is built with the world's ground during the covered entry; its three multipliers are one uniform. On a Pixel 11 Pro (Chrome, thermal status 1, rock filling the picture, four loads a side, 24 December 2026), before each term was worked out only once, it added at least 1.06 ms of GPU time on Fire and 0.80 ms on Desert at High, and at least 0.30 ms on Fire at Medium. These are floors: the GPU ran at a clock 5 to 9% higher with the beds on. A phone therefore draws it from Cinematic up only (`MOBILE_PRESET_OVERRIDES`): a drop below that in play sets uniforms and builds nothing, and the next world compiles without it. Its cost on a phone since that saving has not been measured. On a desktop with the saving in (Apple M3 Ultra, Chrome, WebGPU, 1280 x 720, High, the same two views, six rounds, 25 December 2026) whole-frame GPU time moved by +0.8% of 2.41 ms on Fire and +3.5% of 2.59 ms on Desert, inside the spread of one build against itself (-11 to +15% and -30 to +29%): a cost under about 0.35 ms on Fire or 0.8 ms on Desert would not have shown. One of the 13 rows read on Desert, the output pass, was 28% higher with the beds on (8 to 54%), just past its control's 27.6%.
+
+Faults beneath soil (#1686) use the broad fold of the rock beds. Only the exposed rock share contributes to the sharp cut. The terrain shader reuses its cliff mask in the existing fault branch, with one multiply and no extra texture read, draw or pipeline.
+
+Mire shows layered rock only on exposed cliffs (#1684). The other worlds now use the same soil cover rule for detailed geology (#1709). Colour and ledge height share a continuous cliff mask. Whole beds lose their narrow lip as the projected bed width shrinks so the lighting cannot trace triangle edges. Broken beds meet at a level tangent. Snow and moss soften narrow cracks on Glacial and Mire. Glacial snow spans both sides of the lip. Wet Martian sand keeps the broad ridges while the fine ripple normals flatten near sea level.
 
 Cloud history over open sky (issue #709, 15 December 2026; `src/fx/post/cloudTemporal.ts`) adds no draw, pass, render target, texture or sampler. Its two settings (`post.cloudSkyHistory`, `post.cloudFreshSmooth`) are uniforms, so switching them builds nothing. In the history resolve, which runs at the cloud volume's resolution and only where cloud is near, each pixel adds one depth comparison against the far plane and one four-channel mix. Neither is in the shed graph, which has no history. Measured on 15 December 2026 (`tools/quality-frame-cost.mjs` with `MIRA_FRAME_COST_SKY=1`, Chrome 159, Apple M2 Max, 1280x720, Alpine seed 4, sampled load 4.4 to 9.4): native GPU span p50 at High, Cinematic and Ultra moved by -1.8 to -0.06 ms on WebGPU and -1.2 to -0.2 ms on WebGL 2 against both settings at 0, inside the run-to-run spread (Minimal, which draws no cloud volume, moved 1.3 ms between the runs). No cost was measurable. Not measured on the reference phone.
 
@@ -954,7 +960,10 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   including draws that use a pending pipeline on another mesh. A name, distance or visibility
   flag alone proves nothing. A hidden graph can reuse the exact pipeline of a proven
   async request if it creates no new native shader or program. The probe follows that
-  promise and logs both ends of each late build, including requests made
+  promise even if another mesh requests the pipeline after the graph lookup.
+  The owner must stay hidden and no wearer may draw that pipeline from lookup
+  through completion. Both distant scenery and covered visits wait for shared
+  pipelines before notifying their owners. The probe logs both ends of each late build, including requests made
   under cover that finish in view. The entry hands deferred shaders to
   `LateShaderList`. For a covered draw, `leaveMeshes` must return the same hidden
   mesh with its path closed again. For `leaveHeld`, the render object that asks
@@ -964,6 +973,9 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   The probe reports `graph_only` when Three builds a node graph, returns the
   exact ready pipeline and makes no new GPU request. The same visibility,
   draw, async origin and frame checks still apply.
+  In play, finish one late build and present two frames before starting the next
+  held request or hidden graph. Pressed gear can still start immediately. Covered
+  preparation keeps its own schedule (#1130).
   Allow at most one skipped 60 Hz refresh per spaced item. Each frame from one before
   the request through one after completion must take at most 36 ms. Count an interval
   over 25 ms as a skip. Two skips in one span fail even when separated. Consecutive
@@ -998,7 +1010,9 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   meshes alone. Full-detail seating uses those hulls in place of a whole-tyre vertex scan.
   Independent player
   vehicles, bot models, gear
-  registrations and shield materials share a covered draw. A change of gear or detail on
+  registrations and shield materials share a covered draw. Entry waits for all
+  Zorb shield variants because wildlife contact can trigger a pulse immediately.
+  A change of gear or detail on
   the same model gets a separate draw. Each look's own material must submit before its
   preparation can be reused. Covered models use the retained scene target and its
   normals and depth prepass where present. Ordinary covered world
@@ -1215,6 +1229,64 @@ at a time with a frame of the lobby between pieces (`src/world/terrain/firstWorl
 asked to enter. A new part of the world gives the build a pause (`yield`) before any work that would hold
 the lobby still, and every other caller runs the same steps at once. A tap on another world drops the
 build and makes the tapped world the first one. A plain first visit builds the public world it enters.
+A fresh automatic Rift entry also uses the terrain worker, which picks a canyon and room for the
+other drivers while generating the ground (#1097). Saved positions and invites keep their destinations.
+Both the worker and its fallback plan Rift's landing and roads at the recipe's sea level.
+Raising the water can flood the road, but keeps the same ground for drivers joining later.
+If the worker fails, the page plans the landing and colony together behind the cover. In a forced
+failure on Nexus with Chrome's page CPU slowed fourfold (29 December 2026, seed 102488, #1409,
+job `1229-001545-capture-3f9b329e5`), the landing took 1,359 ms and the roads and town took
+1,206 ms within an 11,893 ms gap between frames. All twelve trucks and the town appeared.
+This measures recovery only. Healthy entries run both searches in the terrain worker.
+The terrain worker surveys town lots and entrance slabs after grading the road, before
+handing the heights to the page. On a lobby descent, the colony starts as soon as the sampler uses the new
+ground, alongside terrain preparation. The cover stays up until the port, town and fleet
+are ready. Builders yield a task after about six milliseconds of work. Leaving during a
+build releases its partial meshes and colliders. The trucks take shape off scene while the
+port and town still have to be built. Scenery and fleet discovery run independently, then
+the colony joins before the pipeline batch closes. For its first draw, mask the convoy meshes
+off every camera layer. The covered renderer restores hidden parents during discovery.
+Yield a task before discovering truck materials.
+Convoy trucks use the driven vehicles' paint, trim and tyre programs with dry,
+cold liquid state. During entry, expose the running lights separately. The
+truck poses cover every detail level without forcing the hidden levels and
+idle thrusters of every truck into the world confirmation draw.
+Discovery submits one standard truck and one knobby truck per detail level.
+Confirmation draws all twelve before reveal. Where the road plan includes traffic,
+both sides of the truck windows compile under cover. The canyon and pad flights
+can show those windows even on the most distant model. The convoy origin does
+not locate a truck. Keep the middle model with its own wheels available until
+the detailed wheel shaders finish. Ask for those after the first quiet second
+unless the camera already needs the close model. Build truck bodies under
+cover and enable them only after checking the live road for players.
+Keep the dome trees and wildlife on the late list when the flight and
+possible landings are clear of them. On a dry canyon descent the waterline
+can wait too. Check clearance above the sea and away from every inland
+liquid along the flight, including across seams. Aim covered draws from the top of the
+canyon flight after the room assigns the landing spot. The port sound worker starts
+when the world comes into view, or when a muted player turns sound on.
+Buttes keep the original normals for the standalone material. While wearing the
+clipmap material they use the packed inset normals and the ring's vertex layout.
+Rift keeps the truck lanes on the physics grid. The road texture rounds the bends independently.
+Beyond the packed strip and shoulder, steep banks can use the existing bicubic terrain surface.
+Triangles under arrival seats retain their original smoothing, including across the map seam.
+The near-road exclusion for fine displacement stays in place.
+The grader rounds steep shoulders outside the lanes and retains the indices of deep cuts on Rift.
+It skips this smoothing within 96 m of the landing so vehicles can cross the original shoulder.
+The clipmap filters the normals at excavations and steep embankments
+across five grid samples in each direction for lighting. Rock cover follows the excavated
+floor and its height, using the canopy fraction of the road channel on treeless Rift.
+The slope fades the exposed beds on low sandy terraces. Each house and its entrance
+have separate foundations surveyed against the terrain triangles. Distant houses
+include the cap in the foundation mesh.
+Up to 300 fallen stones fit inside existing rock draws and their culling bounds.
+The tracks use the existing road distance and close grain, with no extra texture or pass.
+
+The survey checks low floors first and ranks the two walls by their elevation. Among views within
+three degrees of the strongest score it favours a wall visible on a phone. A turn of up to twelve
+degrees still needs eighty clear metres ahead. Both screens use the same starting places and heading.
+Frost uses the existing signed cavity, ground normal
+and grain. It adds no texture read or draw.
 
 Cold entry overlaps tread hull preparation with fleet prefetch and staging, then joins that work before it needs the vehicle draw (#151, 12 December 2026).
 

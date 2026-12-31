@@ -1,5 +1,14 @@
 import {describe,it,expect} from 'vitest'
-import {submergedFraction,waterTransmission,underwaterLook,verticalHalfExtent,UNDERWATER_DEFAULTS,UNDERWATER_LIGHT_FLOOR,luminance} from '../../src/world/water/waterEffectsMath'
+import {inlandClearance,submergedFraction,waterTransmission,underwaterLook,verticalHalfExtent,UNDERWATER_DEFAULTS,UNDERWATER_LIGHT_FLOOR,luminance} from '../../src/world/water/waterEffectsMath'
+it('keeps a pool over the seam and the middle of a river in the landing lens check',()=>{
+  const pool={x:510,z:0,radius:3,surface:5}
+  const data={size:1024,lava:{lake:null,pools:[pool],rivers:[]}}
+  expect(inlandClearance(data,{x:-511,z:0})).toBeLessThanOrEqual(0)
+  expect(inlandClearance(data,{x:0,z:0})).toBeGreaterThan(0)
+  const river={points:[{x:-80,y:5,z:0},{x:80,y:5,z:0}],width:2,pool,
+    bounds:{minX:-80,maxX:80,minZ:0,maxZ:0},drops:[]}
+  expect(inlandClearance({...data,lava:{...data.lava,rivers:[river]}},{x:0,z:0})).toBeLessThanOrEqual(0)
+})
 describe('vehicle submergence',()=>{
  it('clamps dry, half submerged and fully submerged bodies',()=>{expect(submergedFraction(1,3,0)).toBe(0);expect(submergedFraction(1,3,2)).toBe(.5);expect(submergedFraction(1,3,5)).toBe(1)})
  it('rejects absent surfaces and degenerate bounds',()=>{expect(submergedFraction(0,1,-Infinity)).toBe(0);expect(submergedFraction(1,1,2)).toBe(0)})

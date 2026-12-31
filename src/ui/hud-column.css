@@ -503,9 +503,13 @@ html[data-touch-hand="left"] .mira-shell.has-touch .hud-help .hh-pip { left: aut
    be invisible when Daydream is active"): nobody is aiming while the game drives. One element for
    the desktop reticle and the touch one (touch-stick.css shows it while TAG is held), so the rule
    below is written to outweigh that one; touch keeps its own shorter fade outside Daydream. */
-.mira-shell.exploration-ui .focus-hud [data-style="0"],
+.mira-shell.exploration-ui .focus-hud [data-style="0"]:not(.fh-top),
 .mira-shell.exploration-ui:not(.has-touch) .focus-hud svg [data-reticle] {
   transition: opacity .22s ease-out, visibility 0s linear 0s;
+}
+/* Match the unlocked HUD chrome fade cadence (.45s ease) when showing/hiding the planet name (#1691). */
+.mira-shell.exploration-ui .focus-hud .fh-top {
+  transition: opacity .45s ease, visibility 0s linear 0s;
 }
 .mira-shell.exploration-ui.is-daydream .focus-hud [data-style="0"],
 html:root .mira-shell.exploration-ui.is-daydream .focus-hud svg [data-reticle],
@@ -522,7 +526,8 @@ html:root .mira-shell.exploration-ui.is-daydream .gear-selector :is(.gs-drum, bu
   pointer-events: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  .mira-shell.exploration-ui .focus-hud [data-style="0"],
+  .mira-shell.exploration-ui .focus-hud [data-style="0"]:not(.fh-top),
+  .mira-shell.exploration-ui .focus-hud .fh-top,
   .mira-shell.exploration-ui:not(.has-touch) .focus-hud svg [data-reticle],
   .mira-shell.exploration-ui.is-daydream .focus-hud [data-style="0"],
   html:root .mira-shell.exploration-ui.is-daydream .focus-hud svg [data-reticle],

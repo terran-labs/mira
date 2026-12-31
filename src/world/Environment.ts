@@ -22,7 +22,7 @@ import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js'
 import { captureShadowFar, effectiveShadowFar } from '../core/captureLimits'
 import { flashSwitches } from '../core/flashSwitches'
 import { sunCascadesWithin } from '../core/textureBudget'
-import { params, sunNightSkyFill } from '../../shared/params'
+import { params, skyGlacialRing, sunNightSkyFill } from '../../shared/params'
 import type { Game, System } from '../core/Game'
 import type { Terrain } from './Terrain'
 import type { TerrainData } from './terrain/generate'
@@ -43,7 +43,8 @@ import { addAirlessFloor, airlessFloorChanged, airlessFloorKey } from './sky/air
 import { VisualDayClock } from './sky/visualDayClock'
 import { bindDayClock, currentDeclination, currentHour, dayNow, planetDayLength, surfaceObserver } from './sky/dayCycle'
 import { setBodyDisc } from './sky/bodyDisc'
-import { MAX_CELESTIAL_BODIES, createSolarEclipseState, getConvergenceFramingVersion, skyConvergence, solarOccultation, sunAngularRadius, surfaceSky, updateSkyConvergenceLive, type CelestialKind } from './sky/ephemeris'
+import { MAX_CELESTIAL_BODIES, createSolarEclipseState, getConvergenceFramingAzimuth, getConvergenceFramingVersion, skyConvergence, skyConvergenceStyle, solarOccultation, sunAngularRadius, surfaceSky, updateSkyConvergenceLive, type CelestialKind } from './sky/ephemeris'
+import { glacialSkyRingState } from './sky/glacialSkyRing'
 import { ECLIPSE_AURORA_ACTIVITY, ECLIPSE_ZENITH_TINT, eclipseHorizonColor, eclipseLive, eclipseTwilightAmbientFill, evaluateSolarEclipse, resetEclipseLive, type EclipseResponse } from './sky/eclipse'
 import { currentPlanet } from './planets'
 import { auroraConfluence, spaceWeather } from './sky/auroraConfluence'
@@ -166,7 +167,7 @@ export interface Environment extends System {
   readonly clouds: CloudInputs
   /** Set the main camera's cloud blend independently of the reflection capture. */
   setVolumetricCloudsActive(active: boolean, volumeShare?: number): void
-  /** Linear sky colour at the horizon, averaged around the compass. Matches the fog. */
+  /** Horizon fill for indirect lighting. On Rift the sunward fog keeps its own colour. */
   readonly horizonColor: THREE.Color
   /** Live linear hemisphere sky colour (`hemi.color`), read by DDGI open-air baseline (#1339). */
   readonly hemiSky: THREE.Color
@@ -507,6 +508,14 @@ const FOG_MAX = 8
 const SUNWARD_ADAPT = 0.1
 /** The height the planetary atmosphere's ground sky is sampled from for the fog's colours, metres. */
 const ATMO_GROUND_EYE = 2
+
+/** Keep the meter's linear Rec. 709 luminance and fade back to starlight at night. */
+function dustFill(meter: RGB, tint: RGB, share: number, out: RGB): RGB {
+  const scale = luminance(meter) / luminance(tint)
+  for (let i = 0; i < 3; i++) out[i] = meter[i] + (tint[i] * scale - meter[i]) * share
+  return out
+}
+
 /** The most the stars are brightened above the air by day, to show as they do on a night's exposure. */
 const STAR_DAY_BOOST = 10
 /** Share of horizon radiance in the diffuse sky fill at low sun. */
@@ -1178,6 +1187,8 @@ export function createEnvironment(
     mean: [0, 0, 0] as RGB,
   }
   const hcZenithSan: RGB = [0, 0, 0], hcMeanSan: RGB = [0, 0, 0], hcTowardSan: RGB = [0, 0, 0]
+  const dustZenith: RGB = [0, 0, 0], dustHorizon: RGB = [0, 0, 0]
+  const dustTint: RGB = [0, 0, 0]
   const hcFogToward: RGB = [0, 0, 0], hcFogAway: RGB = [0, 0, 0], hcFogSide: RGB = [0, 0, 0]
   const solarEclipseRaw = createSolarEclipseState()
   const eclipseHorizonScratch: RGB = [0, 0, 0]
@@ -1272,7 +1283,7 @@ export function createEnvironment(
         disc.direction[0] = bd[0]; disc.direction[1] = bd[1]; disc.direction[2] = bd[2]
         celestialBodies[i] = disc
         setBodyDisc(slot, body)
-        sky.syncCelestialMeta(i, body.id, body.spin ?? 0, atlasBudget)
+        sky.syncCelestialMeta(i, body.id, body.spin ?? 0, atlasBudget, body.ringStrength ?? 0)
         const strength = Math.min(1, body.orbitalRadius * body.orbitalRadius * 25) * body.phase * smoothstep(0, 0.18, bd[1])
         if (strength > brightest) { brightest = strength; moonDirection = bd }
         const shine = planetshineWeight(Math.sin(body.radius), body.phase, [slot.color.value.x, slot.color.value.y, slot.color.value.z])
@@ -1288,7 +1299,7 @@ export function createEnvironment(
     }
     updateSkyConvergenceLive(liveSkyBodies)
     const convNow = skyConvergence.value
-    const convFrameNow = getConvergenceFramingVersion()
+    const convFrameNow = getConvergenceFramingVersion() * 4 + Math.round(skyConvergenceStyle.value)
     if (Math.abs(convNow - lastConvergenceStrength) > 0.02
       || ((convNow === 0) !== (lastConvergenceStrength === 0))
       || (convNow > 0 && convFrameNow !== lastConvergenceFraming)) {
@@ -1306,7 +1317,10 @@ export function createEnvironment(
     // Mars (sky.marsRealism, marsSky.ts): the dust's optics for this sun, the sun's size and the ice wisps.
     // Everywhere else the optics are off and the disc, the wisps and every tint are as shipped.
     if (!terrainLookForSky) terrainLookForSky = params.get('terrain.look')
-    marsSky = marsSkyActive(Number(terrainLookForSky?.value ?? 2), skyMarsRealism.value)
+    const lookForRing = Number(terrainLookForSky?.value ?? 2)
+    const glacialRing = glacialSkyRingState(lookForRing, P.sunAzimuth.value, convNow, getConvergenceFramingAzimuth(), skyGlacialRing.value)
+    sky.glacialRingAxis.value.set(glacialRing[0], glacialRing[1], glacialRing[2], glacialRing[3])
+    marsSky = marsSkyActive(lookForRing, skyMarsRealism.value)
     marsSettings.warmth = skyMarsDustWarmth.value; marsSettings.blueNoon = skyMarsBlueNoon.value
     marsSettings.blueLow = skyMarsBlueLow.value; marsSettings.tightness = skyMarsBlueTightness.value; marsSettings.spread = skyMarsDustSpread.value
     marsDustOptics(marsSky, sun[1], marsSettings, atmo.dust)
@@ -1914,9 +1928,7 @@ export function createEnvironment(
     }
 
     // Ambient and fog from the sky's own colours.
-    // The sun's light, the sky's light and the exposure keep the flat-world sky's numbers with
-    // the planetary atmosphere on: it changes what the sky and the far air look like, not how
-    // the ground is lit.
+    // Keep the flat sky as the light meter. Rift borrows the drawn sky's hue after metering.
     const lightRadiance = lookIdx === 1 ? desertLightRadiance : skyRadiance
     if (!sunSpSame || lightRadiance !== cachedLightRadiance) {
       cachedLightRadiance = lightRadiance
@@ -1995,6 +2007,18 @@ export function createEnvironment(
     const liveExposure = P.skyExposure.value * expAdapted
     game.renderer.toneMappingExposure = liveExposure
     sky.starExposure.value = liveExposure
+    // The blue forward peak belongs around the sun. For diffuse light use the sky's
+    // broad scattering albedo, with the Mie correction divided out. Approximate the
+    // longer path at low sun by easing from one scattering to two (marsSky.ts).
+    const cloudZenith = z
+    if (marsSky && planetary && night < 1 && airVis > 0) {
+      for (let i = 0; i < 3; i++) {
+        const albedo = atmo.dust.broad[i] / atmo.dust.ext[i]
+        dustTint[i] = albedo * (1 + low * (albedo - 1))
+      }
+      z = dustFill(z, dustTint, 1 - night, dustZenith)
+      m = dustFill(m, dustTint, 1 - night, dustHorizon)
+    }
     // Under an aurora the sky's light takes a trace of its colour, so snow and water do too.
     // Inside the aurora's shell its light is all round the vehicle, so the trace is stronger.
     const auroraSkylight = auroraLit * AURORA_SKYLIGHT, ga = sky.auroraColorA.value
@@ -2185,7 +2209,7 @@ export function createEnvironment(
     cloudSky.params = sp
     cloudSky.intensity = P.sunIntensity.value * ecl.directScale
     syncCloudShadow()
-    for (let i = 0; i < 3; i++) { cloudSky.zenith[i] = z[i]; cloudSky.toward[i] = towardSan[i] }
+    for (let i = 0; i < 3; i++) { cloudSky.zenith[i] = cloudZenith[i]; cloudSky.toward[i] = towardSan[i] }
     // What lights the land at night lights the cloud tops too (issue 434): the hemisphere light's own
     // colour and half its ground bounce, as radiance, by the night's share. Nothing by day.
     const cloudNight = Math.max(night, ecl.twilightFloor * 0.85)

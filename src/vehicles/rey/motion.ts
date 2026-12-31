@@ -21,6 +21,12 @@ export interface ReyMotionInput {
   readonly towDirection?: Readonly<Vector3>
   /** True while the rider waves (#889): the right arm goes up and sways until this is false. */
   readonly waving?: boolean
+  /** Smooth 0..1 campfire circle participation pose (warm low crouch-sit, warming hands by the hearth, #1673). */
+  readonly hearth?: number
+  /** Smooth 0..1 face-to-face Yeti greeting gesture blend (#1672). */
+  readonly greet?: number
+  /** Monotonic seconds in social greeting/hearth state for rhythmic sway and warm gestures. */
+  readonly socialClock?: number
 }
 
 /**
@@ -192,9 +198,14 @@ export class ReyMotion {
     // the boots as vertical momentum reverses, even on an unplanned fall.
     this.flightArc = air * Math.tanh(verticalSpeed / 4)
     const idle = free * (1 - this.strideWeight) * (1 - this.airborne)
+    const hearth = free * MathUtils.clamp(Number.isFinite(p.hearth) ? p.hearth! : 0, 0, 1) * (1 - this.strideWeight) * (1 - this.airborne)
+    const greet = free * MathUtils.clamp(Number.isFinite(p.greet) ? p.greet! : 0, 0, 1) * (1 - this.airborne)
+    const socialClock = Number.isFinite(p.socialClock) ? p.socialClock! : this.clock
+    const hearthSway = hearth * Math.sin(socialClock * 1.15)
+    const hearthBreath = hearth * Math.sin(socialClock * 2.15)
     const breath = idle * Math.sin(2.32 * this.clock + .48 * Math.sin(.91 * this.clock))
     // Settle over a boot for several breaths before shifting to the other.
-    const balance = idle * Math.tanh(2.8 * Math.sin(.84 * this.clock + .55 * Math.cos(this.clock * .51)))
+    const balance = idle * (1 - hearth * 0.8) * Math.tanh(2.8 * Math.sin(.84 * this.clock + .55 * Math.cos(this.clock * .51)))
     if (p.reset || !free) this.descent = this.landing = this.launch = 0
     if (grounded && this.descent > 0) this.landing = this.descent
     this.descent = grounded ? 0 : free * Math.min(1, Math.max(0, -verticalSpeed / 7))
@@ -219,19 +230,19 @@ export class ReyMotion {
     rig.pelvis.position.y = -0.047 - blend * 0.16 - load * 0.065 - crouch * 0.095
       - stride * (.083 - rise + .023 * run - (.035 + .053 * run) * push)
       - idle * .032 + .024 * Math.abs(balance) - .046 * Math.abs(drive) - .03 * Math.abs(bank)
-      + extension * .052 - .046 * absorb
-    rig.pelvis.position.x = -carve * .16 + support * (.042 - .025 * run) + balance * .087 + bank * .038
-    rig.pelvis.position.z = boardLean * .21 + idle * .033 + balance * .047 + absorb * .05 + blend * .04 * Math.max(-1, Math.min(1, -verticalSpeed / 5))
+      + extension * .052 - .046 * absorb - hearth * .215 + hearthBreath * .009
+    rig.pelvis.position.x = -carve * .16 + support * (.042 - .025 * run) + balance * .087 + bank * .038 + hearthSway * .026
+    rig.pelvis.position.z = boardLean * .21 + idle * .033 + balance * .047 + absorb * .05 + hearth * .065 + blend * .04 * Math.max(-1, Math.min(1, -verticalSpeed / 5))
     const walkLean = (1 - blend) * (1 - glide) * Math.min(.19, Math.max(-.1, forwardSpeed * .037))
     const sprintLean = .105 * run * stride * free
-    const hips = -.115 * swing - .14 * idle - .055 * balance
-    rig.pelvis.rotation.set(-boardLean - glide * 1.05 - walkLean * .54,
-      stanceYaw + hips, -carve * .23 + support * .078 - bank * .11 + .126 * balance)
+    const hips = -.115 * swing - .14 * idle * (1 - hearth) - .055 * balance
+    rig.pelvis.rotation.set(-boardLean - glide * 1.05 - walkLean * .54 - hearth * .12,
+      stanceYaw + hips + hearthSway * .04, -carve * .23 + support * .078 - bank * .11 + .126 * balance + hearthSway * .035)
     // Counter-rotate the shoulder girdle, then let the neck stabilize the gaze.
-    const chest = swing * (.22 + .095 * run) - follow * .046 - bank * .18 + idle * .16 + balance * .165
+    const chest = swing * (.22 + .095 * run) - follow * .046 - bank * .18 + idle * (1 - hearth) * .16 + balance * .165 + hearthSway * .055
     rig.torso.rotation.set(-walkLean * .88 - sprintLean - drive * .15 - crouch * free * .14
-        - idle * .199 + breath * .031 - absorb * .14 - air * .105,
-      chest, -support * .115 - bank * .14 - balance * .205)
+        - idle * .199 + breath * .031 - absorb * .14 - air * .105 - hearth * .22 - greet * .075 + hearthBreath * .022,
+      chest, -support * .115 - bank * .14 - balance * .205 + hearthSway * .042)
     const shoulderY = REY_SHOULDER_Y - idle * .018 + breath * .004
     rig.leftArm.shoulder.position.y = shoulderY + balance * .007
     rig.rightArm.shoulder.position.y = shoulderY - balance * .007
@@ -300,6 +311,39 @@ export class ReyMotion {
           arm.elbow.rotation.x = mix(arm.elbow.rotation.x, 2.47, this.guard)
         }
       }
+      // Warm campfire hand-warming pose (#1673): both hands held out toward the flames with soft rubbing rhythm.
+      if (hearth > 0.003) {
+        const rubL = Math.sin(socialClock * 2.35)
+        const rubR = Math.sin(socialClock * 2.35 + 0.95)
+        rig.leftArm.shoulder.rotation.set(
+          mix(rig.leftArm.shoulder.rotation.x, 0.86 + 0.055 * rubL, hearth),
+          mix(rig.leftArm.shoulder.rotation.y, 0.24, hearth),
+          mix(rig.leftArm.shoulder.rotation.z, -0.14 - 0.03 * rubL, hearth),
+        )
+        rig.rightArm.shoulder.rotation.set(
+          mix(rig.rightArm.shoulder.rotation.x, 0.86 + 0.055 * rubR, hearth),
+          mix(rig.rightArm.shoulder.rotation.y, -0.24, hearth),
+          mix(rig.rightArm.shoulder.rotation.z, 0.14 + 0.03 * rubR, hearth),
+        )
+        rig.leftArm.elbow.rotation.x = mix(rig.leftArm.elbow.rotation.x, 0.92 + 0.08 * rubL, hearth)
+        rig.rightArm.elbow.rotation.x = mix(rig.rightArm.elbow.rotation.x, 0.92 + 0.08 * rubR, hearth)
+      }
+      // Warm face-to-face Yeti greeting gesture (#1672): friendly raised open-palm wave + warm posture.
+      if (greet > 0.003 && !p.waving) {
+        const sway = Math.sin(socialClock * 7.8)
+        const lift = MathUtils.smoothstep(socialClock, 0, 0.35) * (1 - 0.32 * MathUtils.smoothstep(socialClock, 2.8, 3.8))
+        const gw = greet * lift
+        if (gw > 0.003) {
+          rig.rightArm.shoulder.rotation.set(
+            mix(rig.rightArm.shoulder.rotation.x, 0.22, gw),
+            mix(rig.rightArm.shoulder.rotation.y, -0.14, gw),
+            mix(rig.rightArm.shoulder.rotation.z, 2.38 + 0.28 * sway, gw),
+          )
+          rig.rightArm.elbow.rotation.x = mix(rig.rightArm.elbow.rotation.x, 0.48 + 0.14 * Math.cos(socialClock * 7.8), gw)
+        }
+        rig.leftArm.shoulder.rotation.x = mix(rig.leftArm.shoulder.rotation.x, 0.24, greet * 0.65)
+        rig.leftArm.elbow.rotation.x = mix(rig.leftArm.elbow.rotation.x, 0.52, greet * 0.65)
+      }
     }
 
     // A wave eases the right arm from whatever it was doing up over the shoulder, sways it and
@@ -320,9 +364,10 @@ export class ReyMotion {
 
     this.headYaw = mix(this.headYaw, -stanceYaw * 0.86 - steer * 0.32, 1 - Math.exp(-9 * dt))
     const glance = Math.sin(this.clock * 1.6 - .22)
-    const curious = idle * Math.sign(glance) * Math.max(0, Math.abs(glance) - .75)
-    rig.head.rotation.set(boardLean * .6 - .06 + walkLean * 1.1 + sprintLean * .8 + this.flightArc * .20 + drive * .1 + .165 * idle - breath * .021 + .12 * absorb,
-      this.headYaw - (chest + hips) * .8 - curious * .69, carve * .3 + bank * .15 - curious * .31 + .13 * balance)
+    const curious = idle * (1 - Math.max(hearth, greet)) * Math.sign(glance) * Math.max(0, Math.abs(glance) - .75)
+    const greetNod = greet * 0.13 * Math.sin(socialClock * 3.1) * (1 - MathUtils.smoothstep(socialClock, 2.6, 3.8))
+    rig.head.rotation.set(boardLean * .6 - .06 + walkLean * 1.1 + sprintLean * .8 + this.flightArc * .20 + drive * .1 + .165 * idle - breath * .021 + .12 * absorb + hearth * .16 + greetNod,
+      this.headYaw - (chest + hips) * .8 - curious * .69, carve * .3 + bank * .15 - curious * .31 + .13 * balance + hearthSway * .04)
     if (p.towed || glide > 0) {
       if (!p.towed) {
         this.aim.set(lateralSpeed, verticalSpeed, -Math.max(0.1, forwardSpeed)).normalize()
