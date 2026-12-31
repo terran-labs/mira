@@ -1123,7 +1123,6 @@ export class Shell implements System {
     this.inspector.element.append(closeAll)
     closeAll.addEventListener('click', () => this.returnToDriving(), { signal })
     const refreshOpenSwitcher = () => {
-      if (this.activeVehicleKind === 'rey' && !hasCreatorAccess() && this.vehicleSwap) this.switchVehicle('buggy-syn3h')
       if (this.vehicleSwitcher?.open) this.fillVehiclePicker(this.vehicleSwitcher)
     }
     window.addEventListener(CREATOR_KEY_EVENT, refreshOpenSwitcher, { signal })
