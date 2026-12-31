@@ -113,45 +113,56 @@ type Ground = (x:number,z:number)=>number
 /** Real-time obstacle check: true when a seal of `radius` centred at `(worldX, worldZ)` clears rocks, cliffs, and caverns (#1738). */
 export type MonkObstacleCheck = (worldX: number, worldZ: number, radius: number) => boolean
 
-/** Nudge offshore swimming or car-detouring seals away from rocks, boulders, and steep submerged walls (#1738). */
+/** Smoothly steer seals out of solid rocks, boulders, and cliffs without single-frame ring-snap jumps (#1738). */
 function clearObstacle(
   b: Beach,
   u: number,
   v: number,
   radius: number,
   swim: boolean,
-  ground: Ground,
-  solidClear?: MonkObstacleCheck,
+  solidClear: MonkObstacleCheck,
 ): { u: number; v: number } {
-  const safe = (cu: number, cv: number) => {
+  const pt0 = point(b, u, v)
+  if (solidClear(pt0.x, pt0.z, radius)) return { u, v }
+
+  const maxPush = 6.0
+  const isClearAt = (cu: number, cv: number) => {
     const pt = point(b, cu, cv)
-    if (solidClear && !solidClear(pt.x, pt.z, radius)) return false
-    if (swim && cv < -5) {
-      const centerD = b.sea - ground(pt.x, pt.z)
-      if (!Number.isFinite(centerD) || centerD < 0.7) return false
-      for (let k = 0; k < 6; k++) {
-        const a = (k * Math.PI) / 3
-        const d = b.sea - ground(pt.x + Math.cos(a) * radius, pt.z + Math.sin(a) * radius)
-        if (!Number.isFinite(d) || d < 0.45 || Math.abs(d - centerD) > radius * 1.15) return false
-      }
-    }
-    return true
+    return solidClear(pt.x, pt.z, radius)
   }
-  if (safe(u, v)) return { u, v }
-  for (let ring = 0.6; ring <= 6.0; ring += 0.6) {
-    let bestU = u, bestV = v, bestScore = Infinity
-    for (let k = 0; k < 16; k++) {
-      const a = (k * 2 * pi) / 16
-      const cu = u + Math.cos(a) * ring
-      const cv = v + Math.sin(a) * ring
-      if (!safe(cu, cv)) continue
-      // Prefer shifting gently seaward when swimming, or minimal displacement on sand.
-      const bias = swim && cv > v ? 0.6 : 0
-      const score = ring + bias
-      if (score < bestScore) { bestScore = score; bestU = cu; bestV = cv }
+  const exitDistAlong = (dx: number, dy: number): number => {
+    let hi = -1
+    for (let d = 0.25; d <= maxPush; d += 0.25) {
+      if (isClearAt(u + dx * d, v + dy * d)) { hi = d; break }
     }
-    if (Number.isFinite(bestScore)) return { u: bestU, v: bestV }
+    if (hi < 0) return maxPush + 1
+    let lo = Math.max(0, hi - 0.25)
+    for (let it = 0; it < 5; it++) {
+      const mid = (lo + hi) * 0.5
+      if (isClearAt(u + dx * mid, v + dy * mid)) hi = mid
+      else lo = mid
+    }
+    return hi
   }
+
+  // Smooth softmax-weighted outward direction with a gentle seaward bias when swimming so
+  // approaching an obstacle dead-center arcs smoothly around the seaward side instead of flipping.
+  const rays = 24
+  let sx = 0, sy = 0
+  for (let k = 0; k < rays; k++) {
+    const a = (k * 2 * pi) / rays
+    const dx = Math.cos(a), dy = Math.sin(a)
+    const d = exitDistAlong(dx, dy)
+    if (d > maxPush) continue
+    const w = Math.exp(-d * 1.1) * (swim ? 1 + 0.35 * (-dy) : 1)
+    sx += dx * w
+    sy += dy * w
+  }
+  const mag = Math.hypot(sx, sy)
+  if (mag < 1e-6) return { u, v }
+  const nx = sx / mag, ny = sy / mag
+  const push = exitDistAlong(nx, ny)
+  if (push <= maxPush) return { u: u + nx * push, v: v + ny * push }
   return { u, v }
 }
 
@@ -194,8 +205,8 @@ export function sealAt(b:Beach, member:number, now:number, ground:Ground, cars:r
     }
   }
 
-  if (solidClear || swim) {
-    const nudged = clearObstacle(b, u, v, scale * 1.15, Boolean(swim), ground, solidClear)
+  if (solidClear) {
+    const nudged = clearObstacle(b, u, v, scale * 1.15, Boolean(swim), solidClear)
     u = nudged.u
     v = nudged.v
   }

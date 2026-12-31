@@ -21,6 +21,38 @@ import { materials } from '../worldFauna/sculpt'
 /** How rough polar marine mammal skin is: satin-matte hide that avoids glossy clay banding (#1738). */
 export const ICE_SKIN_ROUGHNESS = 0.68
 
+type SharedIceDermal = {
+  normal: ReturnType<typeof buildDermalDetail>['normal']
+  roughness: ReturnType<typeof skipInNormalsPrePass>
+  shade: ReturnType<typeof float>
+}
+const sharedIceDermalByMobile = new Map<boolean, SharedIceDermal>()
+
+function sharedIceDermal(mobile: boolean): SharedIceDermal {
+  let cached = sharedIceDermalByMobile.get(mobile)
+  if (!cached) {
+    const dermal = buildDermalDetail({
+      mobile,
+      hideBump: 0.13,
+      grainBump: 0.05,
+      hideFreq: .92,
+      grainFreq: .98,
+    })
+    const baseRough = float(ICE_SKIN_ROUGHNESS).add(dermal.leather.mul(.055)).add(dermal.mottle.mul(.035)).clamp(.60, .80)
+    const wetRough = float(.48).add(dermal.leather.mul(.045)).clamp(.44, .58)
+    const roughness = skipInNormalsPrePass(
+      mix(baseRough, wetRough, belugaFilm()),
+      float(ICE_SKIN_ROUGHNESS),
+    )
+    const ao = dermal.leather.negate().max(0).mul(.04)
+    const mottle = dermal.mottle.mul(.04).add(dermal.leather.mul(.026)).add(dermal.grain.mul(.014))
+    const shade = float(1).sub(ao).add(mottle)
+    cached = { normal: dermal.normal, roughness, shade }
+    sharedIceDermalByMobile.set(mobile, cached)
+  }
+  return cached
+}
+
 /** The pair the smooth ice animals' batch uses. `dispose` frees everything, the unused hair texture included. */
 export function iceSkin(mobile: boolean, markings = true): ReturnType<typeof materials> {
   const palette = materials(mobile, true)
@@ -28,23 +60,9 @@ export function iceSkin(mobile: boolean, markings = true): ReturnType<typeof mat
   palette.fur.map = null
   palette.fur.bumpMap = null
   palette.fur.roughness = ICE_SKIN_ROUGHNESS
-  const dermal = buildDermalDetail({
-    mobile,
-    hideBump: 0.13,
-    grainBump: 0.05,
-    hideFreq: .92,
-    grainFreq: .98,
-  })
-  palette.fur.normalNode = dermal.normal
-  const baseRough = float(ICE_SKIN_ROUGHNESS).add(dermal.leather.mul(.055)).add(dermal.mottle.mul(.035)).clamp(.60, .80)
-  const wetRough = float(.48).add(dermal.leather.mul(.045)).clamp(.44, .58)
-  palette.fur.roughnessNode = skipInNormalsPrePass(
-    mix(baseRough, wetRough, belugaFilm()),
-    float(ICE_SKIN_ROUGHNESS),
-  )
-  const ao = dermal.leather.negate().max(0).mul(.04)
-  const mottle = dermal.mottle.mul(.04).add(dermal.leather.mul(.026)).add(dermal.grain.mul(.014))
-  const shade = float(1).sub(ao).add(mottle)
+  const { normal, roughness, shade } = sharedIceDermal(mobile)
+  palette.fur.normalNode = normal
+  palette.fur.roughnessNode = roughness
   if (markings) palette.fur.colorNode = iceColour().mul(vec4(shade, shade, shade, 1))
   else palette.fur.colorNode = materialColor.rgb.mul(shade)
   return palette

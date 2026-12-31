@@ -83,10 +83,16 @@ describe('Marine mammals Creature Ship Gate overhaul (#1738)', () => {
     // Inject a submerged boulder right along the offshore crossing line at (8, -18) with 2.2 m radius.
     const rockX = 8, rockZ = -18, rockR = 2.2
     const solidClear = (wx: number, wz: number, r: number) => Math.hypot(wx - rockX, wz - rockZ) >= rockR + r
-    for (let t = 0; t < 96; t += 1) {
+    let prev: ReturnType<typeof sealAt> | undefined
+    let maxJump = 0
+    for (let k = 0; k <= 20 * 96; k++) {
+      const t = k / 20
       const p = sealAt(beach, 3, t, ground, [], undefined, undefined, solidClear)
       expect(Math.hypot(p.x - rockX, p.z - rockZ)).toBeGreaterThanOrEqual(rockR + 1.15 - 1e-4)
+      if (prev) maxJump = Math.max(maxJump, Math.hypot(p.x - prev.x, p.y - prev.y, p.z - prev.z))
+      prev = p
     }
+    expect(maxJump).toBeLessThan(0.5)
   })
 
   it('keeps visiting and bow-riding Spinner Dolphins clear of underwater boulders and steep cliffs', () => {
