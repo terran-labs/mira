@@ -44,13 +44,14 @@ function wholeWorld(seed: number, settings: ReturnType<typeof settingsForRecipe>
 
 function checkLanding(recipe: PlanetRecipe, seed: number, overrides: PlanetRecipe['values'] = {}) {
   const settings = settingsForRecipe({ ...recipe, values: { ...recipe.values, ...overrides } })
-  const terrain = wholeWorld(seed, settings)
+  const terrain = recipe.id === 'ares' && seed === canonicalSeed(recipe.id)
+    ? generateTerrain(seed, settings) : wholeWorld(seed, settings)
   // The public Rift marker is precomputed. Its reference is the worker's
   // completed canyon, not the older base that occupied the same world.
-  if(recipe.id==='ares' && seed===canonicalSeed(recipe.id)){
+  if (recipe.id === 'ares' && seed === canonicalSeed(recipe.id)) {
     sealSeam(terrain)
     applyRealHoleOpenings(terrain)
-    finishRift(terrain,Number(recipe.values['world.lavaAltitude']))
+    finishRift(terrain, Number(recipe.values['world.lavaAltitude']))
     expect(terrain.riftStart).toBeDefined()
   }
   const { x, z } = materializationPointOf(new HeightSampler(terrain))

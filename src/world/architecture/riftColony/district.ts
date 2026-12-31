@@ -69,7 +69,9 @@ export function* neighbourhood(homes:Home[],kit:Kit,far:boolean,solid:boolean){
       }
     }
     yield
-    level(r+4,base-p.y,r+1,-10,litStone)
+    level(r+4,base-p.y,r+3,-13,liner)
+    level(r+3,-13,r+2,-12,amber)
+    level(r+2,-12,r+1,-10,litStone)
     for(const h of [-10,-5]){
       level(r+1,h,r-.8,h+1,ivory)
       level(r-.8,h+1,r-.8,h+4.2,liner)
@@ -77,8 +79,13 @@ export function* neighbourhood(homes:Home[],kit:Kit,far:boolean,solid:boolean){
       if(!far&&!solid)for(let i=0;i<128;i+=8){
         const warm=(i*5+n*7+h*3+64)%11
         const j=i+(warm<6?4:6)
-        face(warm<3?litStone:warm<7?cream:amber,
-          at(i,r-.72,h+1.8),at(j,r-.72,h+1.8),at(j,r-.72,h+3.5),at(i,r-.72,h+3.5))
+        const low=h+1.68,high=h+3.5
+        const tone=warm<3?litStone:warm<7?cream:amber
+        const a=at(i,r-.72,low),b=at(j,r-.72,low)
+        const c=at(j,r-.72,high),d=at(i,r-.72,high)
+        face(tone,a,b,c,d)
+        face(tone,a,at(i-1,r-.72,low+.48),at(i-1,r-.72,high-.48),d)
+        face(tone,b,at(j+1,r-.72,low+.48),at(j+1,r-.72,high-.48),c)
       }
     }
     level(r+1,0,0,0,moss)
@@ -111,7 +118,7 @@ export function* neighbourhood(homes:Home[],kit:Kit,far:boolean,solid:boolean){
       const [u,y]=arc[j-1],[w,h]=arc[j]
       const band=(t:number,v:number)=>[at(t,u,y),at(v,u,y),at(v,w,h),at(t,w,h)] as const
       barrier(...band(0,1))
-      if(j===7)face(amber,...band(0,1))
+      if(j===7)face(litStone,...band(0,1))
       else{
         if(!far&&!solid)pane(...band(0,1))
         for(let k=0;k<strips;k++)face(ivory,...band(k/strips,(k+.044)/strips))

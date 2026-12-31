@@ -311,6 +311,16 @@ function* structure(town:TownSite,far:boolean,climb:Station[],collisionOnly:bool
     }
   }
 
+  // Round ends catch light around a dark inset, with the sill following
+  // the same curve as the wall. Keep the arch separate from the slots.
+  function slot(i:number,r:number,y:number,length:number,h:number,color:Paint){
+    const a=point(i,r,y),b=point(i+length,r,y)
+    const end=b.clone().sub(a).normalize().multiplyScalar(h*.43)
+    face(color,a,b,raised(b,h),raised(a,h))
+    for(const [p,n] of [[a,-1],[b,1]] as const){
+      face(color,p,raised(p,h*.27).addScaledVector(end,n),raised(p,h*.73).addScaledVector(end,n),raised(p,h))
+    }
+  }
   // Traces of the residents are baked into the same masonry batch.
   // Arched doors, curved clerestories and seats all use the ring frame.
   if(!far&&!collisionOnly){
@@ -322,7 +332,7 @@ function* structure(town:TownSite,far:boolean,climb:Station[],collisionOnly:bool
         const a=point(i,r+.13,y+.12),b=point(i+2,r+.13,y+.12)
         if(variant%3){
           const end=variant%2?i+2:i+3
-          for(let k=i;k<end;k++)course(k,k+1,r+.13,y+1,r+.13,y+1.76+variant*.025,color)
+          slot(i,r+.24,y+1,end-i,.66+variant*.025,color)
         }else{
           const centre=point(i+1,r+.12,y+1.35)
           const arch=[0,.65,.9,.65,0]
@@ -372,6 +382,20 @@ function* structure(town:TownSite,far:boolean,climb:Station[],collisionOnly:bool
   // light on the actual sand. Depth testing masks it behind the road.
   if(ground){
     const homes=homeSites(town,ground,point)
+    // Pools of warm light follow the sampled sand. Let the depth buffer
+    // break them against rocks and the steep side of a foundation.
+    if(!far&&!collisionOnly)for(const {p,r} of homes){
+      yield
+      const spill=(i:number,d:number,w:number)=>{
+        const q=point(i,d,0).add(p)
+        panes.push(q.x,ground.heightAt(q.x+town.x,q.z+town.z)-town.y+.38,q.z)
+        light.push(w,w*.33,w*.06)
+      }
+      for(let i=0;i<128;i+=4)for(const [a,b,x,y] of [[r,r+5,.24,.36],[r+5,r+14,.36,0]]){
+        spill(i,a,x);spill(i+4,a,x);spill(i+4,b,y)
+        spill(i,a,x);spill(i+4,b,y);spill(i,b,y)
+      }
+    }
     yield* neighbourhood(homes,{
       point,face,barrier,dome,palm,rosette,ivory,amber,cream,moss,liner,litStone,cyan:[76,244,255,glow],
       pane(a,b,c,d){

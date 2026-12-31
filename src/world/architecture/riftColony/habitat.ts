@@ -97,12 +97,19 @@ export async function habitat({game,ground,materials,plan}:Site,climb:Station[],
   async function warm(){
     if(started||disposed)return
     const end=game.arrivalView?.end
-    const player=scene.userData.playerVehicleCache?.active?.object?.position
-    // A resume can start at speed without a flight. Allow the slowest
-    // measured preparation (2.529 s) plus half a second at 100 m/s.
-    const reserve=reach[0]+304
-    if(defer && !(end&&away(end)<400) && !(player&&away(player)<400) &&
-      ![...game.pendingResumes?.()??[]].some(({p})=>away({x:p[0],z:p[2]})<reserve))return
+    const active=scene.userData.playerVehicleCache?.active
+    const player=active?.object?.position
+    // Normal starts are stationary. A resumed driver, or one already
+    // moving through a quality change, can cross the entire hidden
+    // queue's lead in seconds. Include the 5.51 s busy direct entry,
+    // half a second of margin and room for a chase camera.
+    function close(p:{x:number;z:number},vx=0,vz=0){
+      const speed=Math.sqrt(vx*vx+vz*vz)
+      return away(p)<Math.max(400,reach[0]+20+6.1*speed)
+    }
+    const v=active?.body?.linvel?.()
+    if(defer && !(end&&close(end,v?.x,v?.z)) && !(player&&close(player,v?.x,v?.z)) &&
+      ![...game.pendingResumes?.()??[]].some(({p,v})=>close({x:p[0],z:p[2]},v[0],v[2])))return
     started=true
     painter=startGardenPaint()
     while(painter.pending&&!cancelled()&&!disposed)await nextFrame()

@@ -130,12 +130,12 @@ it.each([2,3])('drops the road when the player leaves at construction step %i',a
   } finally {world.free();solid.dispose()}
 })
 
-it('leaves the close garden out of a canyon entry but keeps the roof solid and honours a saved return',async()=>{
+it.each([[0,0],[441,100],[736,100]])('keeps the roof solid and covers a return at %i m moving %i m/s',async(distance,speed)=>{
   const world=createWorld(9.81)
   const solid=new MeshStandardNodeMaterial()
   const scene=new Scene(),camera=new PerspectiveCamera()
   const game={world,camera,scene,worldInView:false,warmHiddenMeshes:()=>()=>{},
-    pendingResumes:function*(){if(saved)yield {p:[town.x,30,town.z],v:[0,0,0]}}}
+    pendingResumes:function*(){if(saved)yield {p:[town.x+distance,30,town.z],v:[-speed,0,0]}}}
   const plan={town,townPad:pad,launch,port:pad,solar:pad,points:[],rocks:[],townStop:0,portStop:0}
   const canyon={...ground,data:{...ground.data,riftStart:{x:town.x+440,z:town.z}}} as unknown as HeightSampler
   let saved=false
