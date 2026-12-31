@@ -4,6 +4,8 @@ import { GROUP_ALL, GROUP_LIQUID, GROUP_PROJECTILE, groups, initPhysics, RAPIER 
 import { drain } from '../../src/core/sliced'
 import { ObsidianField, type BladeCluster, type Shelf } from '../../src/world/terrain/obsidianBlades'
 import { bakeGlass, glassSources } from '../../src/world/terrain/obsidianBlades/ember'
+import { lavaFallLine } from '../../src/world/terrain/obsidianBlades/falls'
+import { buildRiverSurface } from '../../src/world/water/surface'
 import { obsidianMap } from '../../src/world/terrain/obsidianBlades/map'
 import { clearOfRocks } from '../../src/world/terrain/rockClearance'
 
@@ -81,4 +83,44 @@ it('lights the face toward the nearest hot bank across the seam and leaves the t
   expect(light[0]).toBeGreaterThan(0)
   expect(light[1]).toBe(0)
   expect(light[2]).toBe(0)
+})
+
+it('replaces the bed strip with one falling sheet and buries both edges in solid glass', () => {
+  const points = [
+    { x: 0, y: 11, z: -8 }, { x: 0, y: 11, z: 0 },
+    { x: 0, y: 2, z: 4 }, { x: 0, y: 2, z: 12 },
+  ]
+  const river = { points, width: 14, glassLips: [1], drops: [],
+    pool: { x: 0, z: 12, surface: 2, radius: 4 }, bounds: { minX: -10, minZ: -8, maxX: 10, maxZ: 12 } }
+  const ground = { heightAt: (_x: number, z: number) => z < 0 ? 10 : 1 }
+  const draped = [points[0], { x: 0, y: 6, z: 0 }, { x: 0, y: 3, z: 2 }, points[2], points[3]]
+  const line = lavaFallLine(ground, river, draped, 0)
+  const world = new RAPIER.World({ x: 0, y: 0, z: 0 })
+  const field = new ObsidianField(new Scene(), world, new PerspectiveCamera())
+  const mesh = buildRiverSurface(ground, line, river.width + 2.5, () => 0, 2,
+    { bankTucked: true, alongSurface: true, lavaBanks: { cell: 4 } })
+  try {
+    drain(field.rebuildSteps([], [], ground.heightAt, 256, { lava: { lake: null, pools: [], rivers: [river] }, sea: 0 }))
+    const [rock] = field.rocksNear(0, 0, 0)
+    expect(rock.topAt(0, -1)).toBeGreaterThan(10)
+    const pos = mesh.getAttribute('position'), edge = mesh.getAttribute('edge')
+    let left = 0, right = 0
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i)
+      if (z < 0 || z > 4) continue
+      expect(Math.abs(y - (11 - 9 * (z / 4) ** 2))).toBeLessThan(.1)
+      if (edge.getX(i) > .001) continue
+      expect(rock.holds(x, y, z)).toBe(true)
+      if (x < 0) left++
+      else right++
+    }
+    expect(left).toBeGreaterThan(2)
+    expect(right).toBe(left)
+    const buried = lavaFallLine({ heightAt: () => 15 }, river, draped, 0)
+    expect(buried).toEqual(draped)
+  } finally {
+    mesh.dispose()
+    field.dispose()
+    world.free()
+  }
 })

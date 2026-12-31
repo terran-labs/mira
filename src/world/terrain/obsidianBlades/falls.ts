@@ -6,8 +6,19 @@ import type { LavaRiver, LavaRiverPoint } from '../lava'
 import type { Shard } from './shape'
 
 type Ground = { heightAt(x: number, z: number): number }
-type Row = LavaRiverPoint & { fall?: { dx: number; dz: number; half: number } }
+type Row = LavaRiverPoint & { fall: { dx: number; dz: number; half: number } }
 type River = Pick<LavaRiver, 'points' | 'glassLips' | 'width'>
+
+interface Fall {
+  p: LavaRiverPoint
+  q: LavaRiverPoint
+  dx: number
+  dz: number
+  run: number
+  rows: Row[]
+  half: number
+  outer: number
+}
 
 /** The terrain cutter leaves a straight reach above each lip. The final
  * grid triangle can be several metres lower than the rock across it. */
@@ -15,7 +26,7 @@ const BACK = 4
 
 /** Test the whole curtain against the finished terrain, including the
  * receiving edge. The glass field and river use exactly the same fit. */
-export function* glassFalls(ground: Ground, river: River, sea: number) {
+export function* glassFalls(ground: Ground, river: River, sea: number): Generator<Fall> {
   for (const i of river.glassLips ?? []) {
     const p = river.points[i], q = river.points[i + 1]
     if (!p || !q || q.y <= sea) continue
@@ -39,12 +50,10 @@ export function* glassFalls(ground: Ground, river: River, sea: number) {
   }
 }
 
-type Fall = ReturnType<typeof glassFalls> extends Generator<infer F> ? F : never
-
 /** Replace the downhill strip, including the last few metres over the
  * sill. Keeping one indexed ribbon makes the flow coordinate continuous
  * from the upper channel to the pool. The falling film adds no buoyancy. */
-export function lavaFallLine(ground: Ground, river: River, line: readonly Row[], sea: number): readonly Row[] {
+export function lavaFallLine(ground: Ground, river: River, line: readonly LavaRiverPoint[], sea: number): readonly (LavaRiverPoint | Row)[] {
   if (!river.glassLips?.length) return line
   const result = line.slice()
   for (const { p, q, dx, dz, rows, half } of glassFalls(ground, river, sea)) {
@@ -67,7 +76,7 @@ export function lavaFallLine(ground: Ground, river: River, line: readonly Row[],
  * plate catches the crest and the lower one runs into the channel bed. */
 export function glassSill({ p, q, dx, dz, run, outer, rows }: Fall): Shard[] {
   const foot = q.y - 2.5
-  const throat = Math.min(...rows.map(r => r.fall!.half)) - .18
+  const throat = Math.min(...rows.map(r => r.fall.half)) - .18
   const shards: Shard[] = []
   const point = (u: number, v: number, y: number) => new Vector3(p.x + dx * v - dz * u, y, p.z + dz * v + dx * u)
   function slab(left: number, right: number, back: number, front: number, high: number, low: number) {

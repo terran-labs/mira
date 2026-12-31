@@ -2700,7 +2700,7 @@ export function* riverSurfaceSteps(
         x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t, slope, dx: k === 0 ? jx : here[0], dz: k === 0 ? jz : here[1],
         blend: (a.blend ?? 0) + ((b.blend ?? 0) - (a.blend ?? 0)) * t, fade: (a.fade ?? 1) + ((b.fade ?? 1) - (a.fade ?? 1)) * t,
         leftHalf: la + (lb - la) * t, rightHalf: ra + (rb - ra) * t, mitre: k === 0 ? mitre : 0,
-        fall: a.fall && b.fall ? a.fall : k === 0 ? a.fall : undefined,
+        fall: k === 0 || b.fall ? a.fall : undefined,
       })
     }
     before = here
