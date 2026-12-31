@@ -13,7 +13,18 @@ import { skyAccessLight } from '../caves/skyAccessNodes'
 import { RIFT } from '../regionalGeology'
 import { bankGround } from '../lavaBanks'
 import { shadeAt } from '../seamShift'
-import { fireReflection, fireSpecular } from '../fireReflection'
+import { FIRE_ROCK, fireReflection, fireSpecular } from '../fireReflection'
+
+// Use the ground's basalt hues at the lower reflectance of fresh glass.
+// Scale once in linear space, leaving the sun glint and lava light alone.
+function glassTone(hex: number, luminance: number) {
+  const c = new Color(hex)
+  const scale = luminance / Math.max(0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b, 1e-6)
+  return vec3(c.r * scale, c.g * scale, c.b * scale)
+}
+const polished = glassTone(FIRE_ROCK[0], 0.00216)
+const broken = glassTone(FIRE_ROCK[1], 0.01614)
+const edge = glassTone(FIRE_ROCK[1], 0.011)
 
 // Interpolate the square root of reflected radiance. One multiply in
 // the fragment brings long, lit faces back to dark towards their tips.
@@ -55,8 +66,8 @@ export function bladeSurface(masked = false, baked = false) {
   const bands = broad.mul(0.55).add(fine.mul(0.56))
     .mul(smoothstep(-0.33, 0.26, warp.add(f.z.mul(0.23)))).toVar()
   const rim = smoothstep(0.93, 1, f.w).mul(clear).toVar()
-  const tone = mix(vec3(0.002, 0.0022, 0.0022), vec3(0.017, 0.016, 0.015), fracture)
-    .mul(bands.mul(0.12).add(grain.mul(0.3)).add(1)).add(rim.mul(0.011))
+  const tone = mix(polished, broken, fracture)
+    .mul(bands.mul(0.12).add(grain.mul(0.3)).add(1)).add(edge.mul(rim))
   const rough = fracture.mul(0.74).add(0.19).add(bands.mul(0.19)).sub(rim.mul(0.055)).clamp(0.17, 0.93)
   const bank = bankGround(p, normalWorld, distance, tone, rough, time)
   // Occlusion between closely packed fracture planes cuts the broad
