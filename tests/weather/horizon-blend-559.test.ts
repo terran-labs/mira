@@ -88,17 +88,33 @@ describe('Balanced horizon blending (#559)', () => {
   })
 
   it('keeps the veil on near-level sight lines and off land seen steeply from above (#607)', () => {
-    // Pin a full-Rayleigh world (aerialRayleigh = 0.5) so this test isolates #607's drop fade
-    // rather than inheriting afterEach's restrained-Rayleigh Volcanic recipe (#1695, #666).
-    applyPlanet('desert', 1042, { source: 'preset' })
+    // Runs on Fire (volcanic.1): verify #607's drop fade at both the old reference veil intensity
+    // (TERRAIN_VEIL_RAYLEIGH_REF) and Fire's current live aerialRayleigh (#1695, #666).
+    applyPlanet('volcanic', 1, { source: 'preset' })
     // From 700 m inside the air shell the island lay at the veil cap and read milk white.
+    const refLevel = evalHorizonAerialVeil(1200, 0, 0, 1, 0, TERRAIN_VEIL_RAYLEIGH_REF)
+    expect(refLevel.veil).toBeGreaterThan(0.5)
+    expect(evalHorizonAerialVeil(1200, 0, 0, 1, 700, TERRAIN_VEIL_RAYLEIGH_REF).veil).toBe(0)
+    // Rising sight lines (a peak above the eye) keep all of it.
+    expect(evalHorizonAerialVeil(1200, 300, 0, 1, -298, TERRAIN_VEIL_RAYLEIGH_REF).veil).toBe(
+      evalHorizonAerialVeil(1200, 300, 0, 1, 0, TERRAIN_VEIL_RAYLEIGH_REF).veil,
+    )
+    // The veil never grows as the sight line steepens.
+    let lastRef = Infinity
+    for (const drop of [0, 100, 200, 300, 400, 500, 600]) {
+      const v = evalHorizonAerialVeil(1200, 0, 0, 1, drop, TERRAIN_VEIL_RAYLEIGH_REF).veil
+      expect(v).toBeLessThanOrEqual(lastRef)
+      lastRef = v
+    }
+
+    // Same drop-fade checks at Fire's live restrained aerialRayleigh.
+    const fireState = horizonBlendState(1)
     const level = evalHorizonAerialVeil(1200, 0, 0, 1, 0)
     expect(level.veil).toBeCloseTo(evalHorizonAerialVeil(1200, 0, 0, 1).veil, 12)
-    expect(level.veil).toBeGreaterThan(0.5)
+    expect(level.veil).toBeGreaterThan(0.2)
+    expect(level.veil).toBeLessThanOrEqual(fireState.terrainAerialCap)
     expect(evalHorizonAerialVeil(1200, 0, 0, 1, 700).veil).toBe(0)
-    // Rising sight lines (a peak above the eye) keep all of it.
     expect(evalHorizonAerialVeil(1200, 300, 0, 1, -298).veil).toBe(evalHorizonAerialVeil(1200, 300, 0, 1, 0).veil)
-    // The veil never grows as the sight line steepens.
     let last = Infinity
     for (const drop of [0, 100, 200, 300, 400, 500, 600]) {
       const v = evalHorizonAerialVeil(1200, 0, 0, 1, drop).veil
