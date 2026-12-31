@@ -297,7 +297,10 @@ describe('the help rows name the keys as they act (#1753, #1755, #1756)', () => 
   it('names touch buttons on a phone and no keyboard keys', () => {
     for (const flight of [true, false]) {
       expect(text(flight, true)).not.toMatch(/Shift|Space|\bQ\b|\bL\b/)
-      expect(text(flight, true)).toMatch(/Overhead glider while falling/)
+      expect(text(flight, true)).toMatch(/Hold BRAKE: Glider/)
+      // The column must end above the minimap: five rows, none long enough to wrap twice.
+      expect(rows(flight, true).length).toBeLessThanOrEqual(5)
+      for (const row of rows(flight, true)) expect(row.text.length).toBeLessThanOrEqual(16)
     }
   })
 })
