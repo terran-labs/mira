@@ -2513,6 +2513,9 @@ export class Shell implements System {
         // batch may still report progress after this entry has ended.
         if (progress.isConnected && label === 'Compiling graphics pipelines') {
           prepareHudReveal(this.element, this.overlay)
+          // Prepare the desktop rail while parked. Leave visibility and the
+          // order of the entrance to syncPanels and startHudReveal.
+          if (this.capturesCursor && !this.touch.layout && !this.drivingView && !this.cursorPending) this.inspector.ensureBuilt()
           if (this.element.hasAttribute('data-hud-ready')) this.updateReadouts()
         }
       }, this.onSettleLandingHour)

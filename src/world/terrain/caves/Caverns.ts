@@ -1129,6 +1129,7 @@ export class Caverns implements System {
     this.nonUrgentRanThisFrame = false
     for (const entry of this.entries) this.removeEntry(entry)
     if (this.findWarm?.parent === this.group) this.group.remove(this.findWarm)
+    this.shadowWarm?.removeFromParent()
     this.entries.length = 0
     this.hasVolcanoChamber = false
     this.placedInvR = NaN
@@ -2452,6 +2453,10 @@ export class Caverns implements System {
       yield entry.far.rock
       yield* outerOf(entry.far.rock)
     }
+    // Only the 1 m rock casts a shadow. A distant landing has just the 2 m rock,
+    // so the first cave on the drive would build both sun depth graphs in view.
+    if (resolvedQualityProfile() === 'desktop' && this.sampler.data.caverns?.some(c => nearVoxel(c) === 1)
+      && !this.entries.some(e => e.near?.rock.castShadow)) yield this.shadowWarmMesh()
     // The caller has new targets to draw on: what it is not given here has to be asked for again.
     this.lateOwed = true
     const leave = this.findsLeftOut() && !this.caveByLanding()
@@ -2545,6 +2550,24 @@ export class Caverns implements System {
       if (mesh !== this.springWarm) return Math.min(least, metres(eye, c.centreX, c.centreZ) - c.clearRadius - PLAYER_RING)
       return p ? Math.min(least, metres(eye, p.x, p.z) - POOL_SEEN) : least
     }, Infinity)) : null
+  }
+
+  private shadowWarm: THREE.Mesh | null = null
+  private shadowWarmMesh(): THREE.Mesh {
+    if (!this.shadowWarm) {
+      const zeros = new Float32Array(3)
+      const geometry = caveRockGeometry('cave-shadow-warm', {
+        // Coincident vertices cannot leave a pixel in either shadow map.
+        positions: new Float32Array(9), normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+        skin: zeros, light: zeros, glow: zeros, volcanic: zeros, indices: new Uint32Array([0, 1, 2]),
+      })
+      this.shadowWarm = new THREE.Mesh(geometry, this.caveRock.material)
+      this.shadowWarm.name = geometry.name
+      this.shadowWarm.castShadow = this.shadowWarm.receiveShadow = true
+      this.shadowWarm.visible = this.shadowWarm.frustumCulled = false
+    }
+    if (!this.shadowWarm.parent) this.group.add(this.shadowWarm)
+    return this.shadowWarm
   }
 
   private springWarm: THREE.Mesh | null = null
@@ -2695,6 +2718,7 @@ export class Caverns implements System {
     this.clear()
     retire(this.findWarm, this.springWarm)
     this.springWarm?.geometry.dispose()
+    this.shadowWarm?.geometry.dispose()
     this.springWarm = null
     this.findMat?.dispose()
     this.findWarm?.geometry.dispose()
