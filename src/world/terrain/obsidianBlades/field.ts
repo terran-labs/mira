@@ -11,6 +11,8 @@ import type { RockShell } from '../graniteBoulders/rockShell'
 import { type Bounds, ObsidianDraw, packObsidian } from './draw'
 import type { GlassSources } from './ember'
 import { length2D } from '../noise'
+import { type GroundTiles, sameValue } from '../groundTiles'
+import type { LavaRiverPoint } from '../lava'
 import { glassFalls, glassSill } from './falls'
 import { bladeGeometry } from './geometry'
 import { obsidianObstacles, sillBounds } from './obstacles'
@@ -18,6 +20,7 @@ import { clusterShards, type BladeCluster, type Ground, type Shard } from './sha
 import { capCollider, capGeometry, distantCap, type Shelf, shelfProfile } from './shelf'
 
 interface Site extends Bounds {
+  plan: BladeCluster | Shelf | { p: LavaRiverPoint; q: LavaRiverPoint; width: number }
   shelf: boolean
   solids: RAPIER.Collider[]
   dx: number
@@ -67,10 +70,11 @@ export class ObsidianField implements System {
   /** Time spent preparing this field, excluding the frames between slices. */
   readonly buildStats = { ms: 0, maxStep: 0, steps: 0 };
 
-  *rebuildSteps(clusters: readonly BladeCluster[], shelves: readonly Shelf[], heightAt: Ground, size: number, heat?: GlassSources) {
+  *rebuildSteps(clusters: readonly BladeCluster[], shelves: readonly Shelf[], heightAt: Ground, size: number,
+    heat?: GlassSources, changed?: GroundTiles | null) {
     const time = this.buildStats
     time.ms = time.maxStep = time.steps = 0
-    const steps = this.prepare(clusters, shelves, heightAt, size, heat)
+    const steps = this.prepare(clusters, shelves, heightAt, size, heat, changed)
     try {
       for (;;) {
         const start = performance.now()
@@ -87,10 +91,26 @@ export class ObsidianField implements System {
     }
   }
 
-  private *prepare(clusters: readonly BladeCluster[], shelves: readonly Shelf[], heightAt: Ground, size: number, heat?: GlassSources) {
+  private *prepare(clusters: readonly BladeCluster[], shelves: readonly Shelf[], heightAt: Ground, size: number,
+    heat?: GlassSources, changed?: GroundTiles | null) {
     const sites: Site[] = [], shapes: BufferGeometry[][] = [], contacts: RAPIER.ColliderDesc[][] = []
+    const reuse = changed && size === this.size ? this.draw : undefined
+    // A build can filter either list, so match plans by position instead
+    // of index. Retain the actual site, including its current world image.
+    const before = new Map<string, Site>()
+    const key = (x: number, z: number) => x + '/' + z
+    if (reuse) for (const site of this.sites) before.set(key(site.x, site.z), site)
+    const keep = (x: number, z: number, plan: Site['plan']) => {
+      if (!reuse) return false
+      const old = before.get(key(x, z))
+      if (!old || changed!.touches(x, z, old.radius) || !sameValue(old.plan, plan)) return false
+      sites.push(old)
+      shapes.push([])
+      contacts.push([])
+      return true
+    }
     for (const c of clusters) {
-      if (!c.blades.length) continue
+      if (!c.blades.length || keep(c.x, c.z, c)) continue
       const shards = clusterShards(c, heightAt)
       yield
       const height = Math.max(...c.blades.map(b => b.height))
@@ -99,7 +119,7 @@ export class ObsidianField implements System {
         topY = Math.max(topY, p.y)
         bottom = Math.min(bottom, p.y)
       }
-      sites.push({ x: c.x, z: c.z, radius: c.radius, topY, bottom, shelf: false, dx: 0, dz: 0, solids: [] })
+      sites.push({ plan: c, x: c.x, z: c.z, radius: c.radius, topY, bottom, shelf: false, dx: 0, dz: 0, solids: [] })
       contacts.push(shards.map(shard => shardCollider(shard, c.x, c.z)))
       shapes.push([
         bladeGeometry(shards),
@@ -109,8 +129,9 @@ export class ObsidianField implements System {
       yield
     }
     for (const s of shelves) {
+      if (keep(s.x, s.z, s)) continue
       const cap = shelfProfile(s, heightAt, heat?.cell)
-      sites.push({ x: s.x, z: s.z, radius: length2D(s.width / 2 + 6, s.length + 3),
+      sites.push({ plan: s, x: s.x, z: s.z, radius: length2D(s.width / 2 + 6, s.length + 3),
         topY: s.ground + s.rise, bottom: s.ground - 2, shelf: true, dx: 0, dz: 0, solids: [] })
       contacts.push([capCollider(cap)])
       shapes.push([capGeometry([s], heightAt, cap), capGeometry([s], heightAt, distantCap(cap))])
@@ -119,22 +140,31 @@ export class ObsidianField implements System {
 
     if (heat) for (const [i, river] of heat.lava.rivers.entries()) {
       if (!river.glassLips?.length) continue
-      for (const fall of glassFalls({ heightAt }, river, heat.sea, heat.rivers?.[i])) {
+      for (const lip of river.glassLips) {
+        const p = river.points[lip], q = river.points[lip + 1]
+        if (!p || !q) continue
+        const plan = { p, q, width: river.width }
+        if (keep(p.x, p.z, plan)) continue
+        const [fall] = glassFalls({ heightAt }, { ...river, glassLips: [lip] }, heat.sea, heat.rivers?.[i])
+        if (!fall) continue
         const shards = glassSill(fall)
         const bounds = sillBounds(fall.p, fall.q, river.width)
         const { x, z } = bounds
-        sites.push({ ...bounds, fall, bottom: shards[0].foot, shelf: false, dx: 0, dz: 0, solids: [] })
+        sites.push({ ...bounds, plan, fall, bottom: shards[0].foot, shelf: false, dx: 0, dz: 0, solids: [] })
         contacts.push(shards.map(shard => shardCollider(shard, x, z)))
         shapes.push([bladeGeometry(shards), bladeGeometry(shards, false)])
         yield
       }
     }
 
+    if (reuse && sites.length === this.sites.length && sites.every((s, i) => s === this.sites[i])) return
     const packed = sites.length ? yield* packObsidian(shapes, sites, size, heat) : undefined
+    const fresh = sites.filter((_, i) => contacts[i].length)
     // Keep the previous terrain solid until its successor is complete.
     // A cancelled entry must leave no colliders in the physics world.
     try {
       for (let i = 0; i < sites.length; i++) {
+        if (!contacts[i].length) continue
         const solids = sites[i].solids
         for (const desc of contacts[i]) {
           solids.push(this.world.createCollider(desc.setEnabled(false)))
@@ -142,20 +172,27 @@ export class ObsidianField implements System {
         }
         yield
       }
-      const next = packed ? new ObsidianDraw(sites, packed) : undefined
-      this.clear()
+      // Commit the local edits together. No previous collider or
+      // visible range is touched if a newer stroke cancels these steps.
+      const next = packed ? reuse?.revise(sites, packed) ?? new ObsidianDraw(sites, packed) : undefined
+      const attach = next !== this.draw
+      if (attach) this.draw?.dispose()
+      const live = new Set(sites)
+      this.removeSolids(this.sites.filter(site => !live.has(site)))
       this.sites = sites
       this.size = size
       this.obstaclesList = obsidianObstacles(clusters, shelves, heat?.lava.rivers)
       this.draw = next
-      for (const site of sites) for (const collider of site.solids) collider.setEnabled(true)
+      for (const site of fresh) for (const collider of site.solids) collider.setEnabled(true)
       if (next) {
-        this.group.add(...next.meshes)
-        markStaticCurveTree(this.group)
+        if (attach) {
+          this.group.add(...next.meshes)
+          markStaticCurveTree(this.group)
+        }
         this.update(0)
       }
     } finally {
-      if (sites !== this.sites) this.removeSolids(sites)
+      if (sites !== this.sites) this.removeSolids(fresh)
     }
   }
 

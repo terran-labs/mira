@@ -819,7 +819,7 @@ export class ProceduralTerrain implements Terrain {
   outcroppings!: TerrainOutcroppings
   obsidian?: ObsidianField
 
-  private *rebuildObsidian() {
+  private *rebuildObsidian(changed?: GroundTiles | null) {
     const { bladeClusters, fireShelves, size } = this.data
     if (!bladeClusters?.length && !fireShelves?.length && !this.data.lava.rivers.some(r => r.glassLips?.length)) {
       if (this.obsidian) this.game.remove(this.obsidian)
@@ -831,7 +831,7 @@ export class ProceduralTerrain implements Terrain {
     const sea = this.seaHere()
     yield* field.rebuildSteps(bladeClusters ?? [], fireShelves ?? [], (x, z) => sampler.heightAt(x, z), size, {
       cell: this.data.cell, lava: this.data.lava, rivers: this.waterRivers(sea), fissures: this.data.fireFissures, sea,
-    })
+    }, changed)
   }
 
   /** Freshwater lake-floor fallen logs, woven beaver lodges/dams, and spring bubbles (#762). */
@@ -2972,7 +2972,7 @@ export class ProceduralTerrain implements Terrain {
       if (pause) yield
     }
     // The checks need the new surface even when a saved spot is far from the landing.
-    if (watched) yield* this.rebuildObsidian()
+    if (watched) yield* this.rebuildObsidian(changed)
     else if (covered()) yield* this.underCover(this.rebuildObsidian(), this.obsidian)
     else drain(this.rebuildObsidian())
     for (const [body, check] of rockChecks) if (body.isValid()) check()

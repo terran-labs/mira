@@ -2,6 +2,7 @@ import { beforeAll, expect, it } from 'vitest'
 import { DoubleSide, Mesh, MeshBasicMaterial, PerspectiveCamera, Raycaster, Scene, Vector3 } from 'three/webgpu'
 import { GROUP_ALL, GROUP_LIQUID, GROUP_PROJECTILE, groups, initPhysics, RAPIER } from '../../src/core/physics'
 import { drain } from '../../src/core/sliced'
+import { GroundTiles } from '../../src/world/terrain/groundTiles'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { heightfieldDesc } from '../../src/world/terrain/collider'
 import type { TerrainData } from '../../src/world/terrain/generate'
@@ -220,6 +221,68 @@ it('splits the ribbon over the lip and buries the two banks in solid glass', () 
     expect(world.colliders.len()).toBe(0)
   } finally {
     mesh.dispose()
+    field.dispose()
+    world.free()
+  }
+})
+
+it('preserves glass buffers and unrelated hulls on a stroke, cancellation and piece undo', () => {
+  const world = new RAPIER.World({ x: 0, y: 0, z: 0 })
+  const field = new ObsidianField(new Scene(), world, new PerspectiveCamera())
+  const size = 512, changed = new GroundTiles(size)
+  const colliders = () => {
+    const list: RAPIER.Collider[] = []
+    world.forEachCollider(c => list.push(c))
+    return list
+  }
+  try {
+    drain(field.rebuildSteps([blade], [cap], flat, size))
+    const old = colliders()
+    const [colour, shadow] = field.precompileMeshes()
+    const buffer = colour.geometry.getAttribute('position')
+    const vertices = buffer.array.slice()
+    const slab = old.find(c => c.shapeType() === RAPIER.ShapeType.TriMesh)!
+    const shards = old.filter(c => c !== slab)
+    expect(shards.length).toBeGreaterThan(0)
+    const top = () => field.rocksNear(blade.x, blade.z, 0)[0].topAt(blade.x, blade.z)
+    const height = top()
+    changed.mark(-165, -170)
+    drain(field.rebuildSteps([structuredClone(blade)], [{ ...cap }], () => {
+      throw new Error('A distant edit sampled a glass site')
+    }, size, undefined, changed))
+    expect(colliders()).toEqual(old)
+    expect(buffer.array).toEqual(vertices)
+
+    changed.mark(blade.x, blade.z)
+    const raised = (x: number) => x < 45 ? 3 : 0
+    const edit = () => field.rebuildSteps([blade], [cap], raised, size, undefined, changed)
+    const interrupted = edit()
+    while (world.colliders.len() === old.length && !interrupted.next().done) { /* cancel during staging */ }
+    interrupted.return()
+    expect(world.colliders.len()).toBe(old.length)
+    expect(top()).toBe(height)
+    expect(slab.isValid()).toBe(true)
+    drain(edit())
+    expect(shards.every(c => !c.isValid())).toBe(true)
+    expect(top()).toBeCloseTo(height + 3, 3)
+    expect(buffer.array).not.toEqual(vertices)
+    expect(slab.isValid()).toBe(true)
+
+    // A filtered plan removes the whole cluster. Restoring the plan
+    // fills its old ranges without disturbing the shelf.
+    drain(field.rebuildSteps([], [cap], raised, size, undefined, changed))
+    expect(colliders()).toEqual([slab])
+    expect(field.rocksNear(blade.x, blade.z, 0)).toHaveLength(0)
+    drain(edit())
+    expect(top()).toBeCloseTo(height + 3, 3)
+    expect(world.colliders.len()).toBe(old.length)
+    expect(slab.isValid()).toBe(true)
+    const [after, caster] = field.precompileMeshes()
+    expect(after).toBe(colour)
+    expect(caster).toBe(shadow)
+    expect(after.geometry.getAttribute('position')).toBe(buffer)
+    expect(caster.geometry.getAttribute('position')).toBe(buffer)
+  } finally {
     field.dispose()
     world.free()
   }

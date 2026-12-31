@@ -108,6 +108,8 @@ export function* packObsidian(levels: BufferGeometry[][], sites: Bounds[], size:
   const shapes: Span[][] = []
   let first = 0, vertex = 0
   for (const list of levels) {
+    // An empty list refers to a site that keeps its current GPU range.
+    if (!list.length) { shapes.push([]); continue }
     const firstVertex = vertex
     shapes.push(list.map(part => {
       const count = part.index!.count, end = vertex + part.getAttribute('position').count
@@ -133,11 +135,28 @@ export function* packObsidian(levels: BufferGeometry[][], sites: Bounds[], size:
   return { geometry, source, shapes }
 }
 
+const attributes = ['position', 'normal', 'fracture', 'ember'] as const
+
+function copySpan(from: Packed, p: Span, to: Packed, vertex: number, first: number, upload: boolean) {
+  for (const name of attributes) {
+    const dst = to.geometry.getAttribute(name) as BufferAttribute
+    const src = from.geometry.getAttribute(name)
+    const stride = dst.itemSize
+    dst.array.set(src.array.subarray(p.vertex * stride, p.end * stride), vertex * stride)
+    if (upload) {
+      dst.addUpdateRange(vertex * stride, (p.end - p.vertex) * stride)
+      dst.needsUpdate = true
+    }
+  }
+  for (let i = 0; i < p.count; i++) to.source[first + i] = from.source[p.first + i] - p.vertex + vertex
+}
+
 /** The shelves and every level of every blade share one opaque draw.
  * Shadows use their own index list on the same position buffer. */
 export class ObsidianDraw {
-  private readonly shapes: Span[][]
-  private readonly levels: LodField
+  private shapes: Span[][]
+  private spare: Span[][] = []
+  private levels: LodField
   private readonly colour: Selection
   private readonly shadow: Selection
   private readonly fade?: BufferAttribute
@@ -148,7 +167,7 @@ export class ObsidianDraw {
   readonly meshes: Mesh<BufferGeometry, Material>[]
   readonly stats = { triangles: 0, shadowTriangles: 0, draws: 0 }
 
-  constructor(private readonly sites: Bounds[], packed: Packed) {
+  constructor(private sites: Bounds[], private packed: Packed) {
     this.levels = new LodField(OBSIDIAN_LOD, sites.length)
     const masked = solidMask(resolvedQualityProfile() === 'mobile')
     const { geometry: g, source, shapes } = packed
@@ -168,6 +187,62 @@ export class ObsidianDraw {
     this.shadow.mesh.layers.set(PLANT_SHADOW_LAYER)
     this.shadow.mesh.castShadow = true
     this.meshes = [this.colour.mesh, this.shadow.mesh]
+  }
+
+  /** Sculpting normally changes only heights. A placed piece can also
+   * hide a site, with the same ranges available again on undo. Reuse the
+   * two meshes and update just the changed ranges in either case. */
+  revise(sites: Bounds[], patch: Packed): ObsidianDraw {
+    const kept = new Map(this.sites.map((s, i) => [s, this.shapes[i]]))
+    const live = new Set(sites)
+    const spare = this.spare.slice()
+    this.sites.forEach((s, i) => { if (!live.has(s)) spare.push(this.shapes[i]) })
+    const slots: Span[][] = []
+    for (let i = 0; i < sites.length; i++) {
+      const prior = kept.get(sites[i])
+      if (prior) { slots.push(prior); continue }
+      const list = patch.shapes[i]
+      const found = spare.findIndex(a => a.length === list.length && list.every((p, j) =>
+        p.count === a[j].count && p.end - p.vertex === a[j].end - a[j].vertex))
+      // A new site or a newly exposed fall can require more space than
+      // the original buffer held. Copy the surviving spans as they are.
+      if (found < 0) return this.repack(sites, patch, kept)
+      slots.push(spare.splice(found, 1)[0])
+    }
+    this.shapes = slots.map((slot, i) => slot.map((dest, j) => {
+      const src = patch.shapes[i][j]
+      if (!src) return dest
+      copySpan(patch, src, this.packed, dest.vertex, dest.first, true)
+      // A new identity tells both selections to refresh their indices.
+      return { ...dest, dx: 0, dz: 0, fade: -1 }
+    }))
+    this.spare = spare
+    if (this.sites.length !== sites.length) this.levels = new LodField(OBSIDIAN_LOD, sites.length)
+    this.sites = sites
+    this.packed.shapes = this.shapes
+    return this
+  }
+
+  private repack(sites: Bounds[], patch: Packed, kept: Map<Bounds, Span[]>) {
+    const lists = sites.map((s, i) => kept.get(s) ?? patch.shapes[i])
+    let n = 0, m = 0
+    for (const list of lists) for (const p of list) { n += p.end - p.vertex; m += p.count }
+    const geometry = new BufferGeometry()
+    for (const name of attributes) {
+      const stride = this.packed.geometry.getAttribute(name).itemSize
+      geometry.setAttribute(name, new BufferAttribute(new Float32Array(n * stride), stride))
+    }
+    const next: Packed = { geometry, source: n < 65535 ? new Uint16Array(m) : new Uint32Array(m), shapes: [] }
+    let vertex = 0, first = 0
+    next.shapes = lists.map((list, i) => list.map(p => {
+      copySpan(kept.has(sites[i]) ? this.packed : patch, p, next, vertex, first, false)
+      const end = vertex + p.end - p.vertex
+      const span = { ...p, first, vertex, end, fade: 1 }
+      vertex = end
+      first += p.count
+      return span
+    }))
+    return new ObsidianDraw(sites, next)
   }
 
   private wrap(span: Span, dx: number, dz: number) {
