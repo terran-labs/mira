@@ -111,8 +111,7 @@ function* coastalExteriorDecor(
 
 /** Soft steeply downward-angled cathedral ceiling light shafts illuminating the stage and
  * alcoves with warm atmospheric rays (no harsh horizontal crisscrossing laser lines). */
-function* shafts(out: Tissue, glass: Tissue, roof: readonly Surface[], sea: number) {
-  const n = glass.sample(8, 5)
+function* shafts(out: Tissue, glass: Tissue, roof: readonly Surface[], sea: number, n: number) {
   for (let i = 0; i < n && roof.length; i++) {
     const p = roof[Math.floor((i * roof.length) / n)].point
     const col = light[i % 4]
@@ -120,21 +119,13 @@ function* shafts(out: Tissue, glass: Tissue, roof: readonly Surface[], sea: numb
     top.y -= 0.78
     prism(out, p, 0.22, -0.78, col, 0.05)
     prism(out, p, 0.12, -0.58, col, 0.24)
-    // Angle gently downward near the ceiling crystal's own alcove/stage footprint.
-    const target = v(
-      p.x * 0.78 + 1.1 * sin(i * 2.1),
-      sea + 1.15,
-      p.z * 0.78 + 1.1 * cos(i * 1.7),
-    )
-    for (const [w, intensity, alpha, flare] of [[0.038, 1.45, 0.34, 1.85], [0.14, 0.92, 0.13, 3.2], [0.34, 0.65, 0.055, 4.6]]) {
-      const foot = target.clone()
-      foot.y = Math.max(foot.y, sea + w * flare + 0.12)
-      const axis = foot.clone().sub(top).normalize()
-      const across = v(0, 1, 0).cross(axis).normalize(), along = across.clone().cross(axis)
-      glass.rings(8, 2, (j, t) => {
-        const r = j ? w * flare : w
-        const pt = (j ? foot : top).clone().addScaledVector(across, r * cos(t)).addScaledVector(along, r * sin(t))
-        glass.vertex(pt, col, intensity, voice.beam, j * 0.28, alpha)
+    // The shader stretches the rings from this emitter to its current
+    // target. A negative band parameter marks the far ring.
+    for (const [w, intensity, alpha] of [[.045,2.1,.52],[.21,.82,.19]]) {
+      glass.rings(8,2,(j,t)=>{
+        const r=j ? w*2.2 : w
+        glass.vertex(top.clone().add(v(r*cos(t),0,r*sin(t))),col,intensity,voice.laser,
+          (j ? -1 : 1)*(i+1)*.1,alpha)
       })
     }
     yield
@@ -149,6 +140,8 @@ function* vapour(glass: Tissue, sea: number) {
     [9.4, -9.8, 3.6, 0xb284ff],   // Crystal Lounge violet mist
     [-9.2, 7.2, 4.2, 0x45f2d4],   // Tidewater Cove ocean haze
     [-2.5, 4.5, 4.5, 0x26faff],   // Incoming ocean channel mist
+    [-4, 10, 5.1, 0x67cdd4],
+    [4.2, 1.2, 4.8, 0x88bbc5],
     [0.0, -3.8, 4.0, 0xff5a7e],   // DJ sanctuary haze
   ]
   for (const [k, [cx, cz, rad, col]] of pockets.entries()) {
@@ -156,9 +149,9 @@ function* vapour(glass: Tissue, sea: number) {
     const n = glass.sample(20, 12)
     glass.rings(n, 5, (j, a) => {
       const r = rad + sin(a * 2 + k) * 0.55 + 0.28 * cos(4 * a)
-      const rise = (0.85 + 0.24 * sin(a * 3 + k)) * j * 0.28
+      const rise = (0.85 + 0.24 * sin(a * 3 + k)) * j * 0.72
       const mist = sin(j * PI * 0.25) * (0.45 + 0.55 * Math.abs(sin(a)))
-      glass.vertex(v(cx + r * sin(a), base + rise, cz + r * cos(a)), col, 0.84, voice.mist, 0.30, mist * 0.38)
+      glass.vertex(v(cx + r * sin(a), base + rise, cz + r * cos(a)), col, 0.84, voice.mist, 0.24, mist * 0.48)
     })
     yield
   }
@@ -171,6 +164,7 @@ export function* canopy(
   mouthRoof: readonly Surface[],
   ground: Floor,
   sea: number,
+  rays = 6,
 ) {
   // 1. Sculpted organic natural coastal stone terraces, ledges, dry beach entrance causeway,
   //    and mouth rock ribs with 100% smooth welded vertex normals (replaces v2 blue boxes!).
@@ -199,6 +193,6 @@ export function* canopy(
 
   yield* alcovePillars(out, sea)
   yield* coastalExteriorDecor(out, glass, mouthRoof, ground, sea)
-  yield* shafts(out, glass, roof, sea)
+  yield* shafts(out, glass, roof, sea, rays)
   yield* vapour(glass, sea)
 }

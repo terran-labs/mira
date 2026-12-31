@@ -136,6 +136,14 @@ test('the cave waits for both shader variants, switches rock and withdraws every
         expect(seen.get(mesh)).toBe('above')
         // A ceiling pipe alone can hide a missing organ on the left bank.
         const {position,response}=mesh.geometry.attributes
+        if (mesh.name==='Gecko spring falls') {
+          expect(mesh.geometry.attributes.fallBallistics.count).toBe(position.count)
+          continue
+        }
+        if (mesh.name==='waterfall-mist') {
+          expect(mesh.geometry.attributes.mistOrigin.count).toBeGreaterThan(0)
+          continue
+        }
         const heights=[]
         let lowest=Infinity
         for (let i=0;i<response.count;i++) {
@@ -147,6 +155,8 @@ test('the cave waits for both shader variants, switches rock and withdraws every
         expect(heights.some(y=>y>site.y)).toBe(true)
       }
     }
+    expect(first.some(m=>m.name==='Gecko spring falls')).toBe(true)
+    expect(first.some(m=>m.name==='waterfall-mist')).toBe(true)
     expect(seen.size).toBeGreaterThan(count)
     warmed()
     const t=roomSeconds(89), centre=new Vector3(0,1,0)

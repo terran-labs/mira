@@ -95,7 +95,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
   function prepareHall() {
     if (!hall || !game || !caves || performance.now()<retryAfter) return
     return loading ??= import('./tidalVenue').then(({createTidalVenue})=>{
-      if (!disposed) venue=createTidalVenue(hall,game,caves,seed,socialSteps(),seats)
+      if (!disposed) venue=createTidalVenue(hall,game,caves,seed,socialSteps(),seats,size)
     }).catch(error=>{
       loading=undefined
       retryAfter=performance.now()+5000

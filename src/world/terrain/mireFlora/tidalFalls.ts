@@ -1,0 +1,55 @@
+import { Mesh, type Scene } from 'three/webgpu'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { worldGravity } from '../../../../shared/params'
+import { qualityLevel } from '../../../core/quality'
+import { buildFallSheet, createFallMaterial } from '../../water/falls'
+import { WaterfallMist, type Fall } from '../../water/mist'
+import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
+import type { Circle } from './geckoSites'
+import type { Cascade } from './tidalSpring'
+
+// The ledges under the airborne sheets belong to the stage, not the
+// heightfield behind the cave. The surveyed foot is the receiving surface.
+export function caveSheet({lip,foot,width}: Cascade) {
+  return buildFallSheet({heightAt:()=>foot.y-.1},lip,foot,width,worldGravity.value,Infinity,true)
+}
+
+export function caveFalls(scene: Scene, site: Circle, drops: Cascade[], yaw: number, size: number) {
+  const parts=drops.map(caveSheet).filter(p=>p!==null)
+  if (!parts.length) return
+  const geo=mergeGeometries(parts)
+  for (const part of parts) part.dispose()
+  const sheet=new Mesh(geo,createFallMaterial())
+  sheet.name='Gecko spring falls'
+  sheet.rotation.y=yaw
+  sheet.position.set(site.x,site.y,site.z)
+  sheet.visible=false
+  registerAcrossWater(sheet,'above')
+  scene.add(sheet)
+  const mist=new WaterfallMist(scene)
+  const {dirX,dirZ}=site.tidal!
+  const falls: Fall[]=drops.map(({lip,foot,width})=>{
+    const dx=foot.x-lip.x,dz=foot.z-lip.z, run=Math.max(.01,Math.hypot(dx,dz))
+    return {x:site.x-dirZ*foot.x-dirX*foot.z,y:site.y+foot.y,z:site.z+dirX*foot.x-dirZ*foot.z,
+      height:lip.y-foot.y,width,run,dirX:(-dirZ*dx-dirX*dz)/run,dirZ:(dirX*dx-dirZ*dz)/run}
+  })
+  mist.set(falls,size,qualityLevel.value,worldGravity.value)
+  const spray=mist.coveredMesh
+  if (spray) spray.visible=false
+  return {
+    meshes:spray ? [sheet,spray] : [sheet],
+    hide(){ sheet.visible=false; if (spray) spray.visible=false },
+    show(dt:number,centre:typeof sheet.position,eye:typeof sheet.position) {
+      sheet.position.copy(centre)
+      sheet.visible=true
+      mist.update(dt,eye.x,eye.z,eye.y)
+    },
+    dispose() {
+      mist.dispose()
+      unregisterAcrossWater(sheet)
+      sheet.removeFromParent()
+      sheet.geometry.dispose()
+      sheet.material.dispose()
+    },
+  }
+}
