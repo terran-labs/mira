@@ -2521,7 +2521,7 @@ function tuckRiverEdge(
  * Returns, for each vertex, the row whose height and pattern it takes; the row itself off a loop.
  */
 function trimRiverLoops(
-  path: readonly { x: number; z: number; dx: number; dz: number }[], cols: number, reach: number,
+  path: readonly { x: number; z: number; dx: number; dz: number; fall?: FallSection }[], cols: number, reach: number,
   xs: Float64Array, zs: Float64Array,
 ): Int32Array {
   const n = path.length, rows = new Int32Array(n * cols)
@@ -2531,17 +2531,19 @@ function trimRiverLoops(
     const backwards = (i: number) => (xs[at(i + 1)] - xs[at(i)]) * (path[i + 1].x - path[i].x)
       + (zs[at(i + 1)] - zs[at(i)]) * (path[i + 1].z - path[i].z) < -1e-9
     for (let i = 0; i < n - 1; i++) {
-      if (!backwards(i)) continue
+      // A split curtain has its own columns. A downstream bend must
+      // never borrow a flight sample for the tucked edge of the pool.
+      if (path[i].fall || path[i + 1].fall || !backwards(i)) continue
       let end = i + 1
       // One loop may turn at several joints: take in every backward step within its reach.
-      for (let k = end, run = 0; k < n - 1 && run < reach; k++) {
+      for (let k = end, run = 0; k < n - 1 && !path[k + 1].fall && run < reach; k++) {
         run += Math.hypot(path[k + 1].x - path[k].x, path[k + 1].z - path[k].z)
         if (backwards(k)) { end = k + 1; run = 0 }
       }
       let first = i
-      for (let run = 0; first > 0 && run < reach; first--) run += Math.hypot(path[first].x - path[first - 1].x, path[first].z - path[first - 1].z)
+      for (let run = 0; first > 0 && !path[first - 1].fall && run < reach; first--) run += Math.hypot(path[first].x - path[first - 1].x, path[first].z - path[first - 1].z)
       let last = end
-      for (let run = 0; last < n - 1 && run < reach; last++) run += Math.hypot(path[last + 1].x - path[last].x, path[last + 1].z - path[last].z)
+      for (let run = 0; last < n - 1 && !path[last + 1].fall && run < reach; last++) run += Math.hypot(path[last + 1].x - path[last].x, path[last + 1].z - path[last].z)
       let trimmed = false
       // The outermost crossing of the line before the loop with the line after it. It must close round
       // this very step: a loop further on is met in its turn.
@@ -2571,7 +2573,7 @@ function trimRiverLoops(
       // until it runs forward again.
       const x = xs[at(i)], z = zs[at(i)], row = rows[at(i)]
       let k = i + 1
-      for (; k < n && (xs[at(k)] - x) * (path[k].x - path[i].x) + (zs[at(k)] - z) * (path[k].z - path[i].z) < 0; k++) {
+      for (; k < n && !path[k].fall && (xs[at(k)] - x) * (path[k].x - path[i].x) + (zs[at(k)] - z) * (path[k].z - path[i].z) < 0; k++) {
         xs[at(k)] = x; zs[at(k)] = z; rows[at(k)] = row
       }
       i = Math.max(i, k - 2)
