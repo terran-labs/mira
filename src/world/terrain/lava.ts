@@ -56,6 +56,8 @@ export interface LavaLake {
 }
 
 export interface LavaPool {
+  /** A Fire tributary meets moving lava here. There is no pool to back up into it. */
+  flowingMouth?: true
   /** A landing basin that a continuous Archipelago cascade passes through on its way downhill (#571). */
   cascadeShelf?: true
   hotSpring?: boolean
@@ -1223,7 +1225,10 @@ export const lavaPass: TerrainPass = {
         points[i].y += (pool.surface - points[i].y) * t
       }
       points[points.length - 1].y = pool.surface
-      if (fire && plan.tributary) meetFireRiver(points, pool, rivers)
+      if (fire && plan.tributary) {
+        pool.flowingMouth = true
+        meetFireRiver(points, pool, rivers)
+      }
       if (fire && !noPoolDisc) {
         // The ribbon has a rounded end. Its last cross sections inside
         // the receiving pool must be level with the pool itself.
@@ -1998,7 +2003,9 @@ function riverSurfaceAt(r: LavaRiver, ri: number, x: number, z: number, w: numbe
       let sy = readStrip(rivers[ri], w, x, z, seatGround)
       if (water) return sy
       // (Never below the pool it feeds, which backs up into its mouth: falls.ts seatLevel.)
-      if (seatGround !== undefined && sy > seatGround + RIVER_DRAPE_DEPTH) sy = Math.max(seatGround + RIVER_DRAPE_DEPTH, Math.min(sy, r.pool.surface))
+      if (seatGround !== undefined && sy > seatGround + RIVER_DRAPE_DEPTH) {
+        sy = r.pool.flowingMouth ? seatGround + RIVER_DRAPE_DEPTH : Math.max(seatGround + RIVER_DRAPE_DEPTH, Math.min(sy, r.pool.surface))
+      }
       return sy
     }
     const index = compileRiverPoints(r.points)

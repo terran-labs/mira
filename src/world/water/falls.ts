@@ -145,14 +145,15 @@ export function drapedRivers(lava: LavaFeatures, ground: Ground, sea: number, se
   const rivers = lava.rivers.map((r) => {
     if (r.points.length < 2) return []
     const baseArrive = r.overflow ? poolAndSea : waterAt
-    const arriveAt = r.tributary
+    const arriveAt = r.tributary && !r.pool.flowingMouth
       ? (x: number, z: number) => {
         const dx = x - r.pool.x, dz = z - r.pool.z
         const base = baseArrive(x, z)
         return dx * dx + dz * dz < r.pool.radius * r.pool.radius ? Math.max(base, r.pool.surface) : base
       }
       : baseArrive
-    return seated ? drapeRiver(ground, r.points, arriveAt, r.pool.surface, standAt) : drapeRiver(ground, r.points, arriveAt, -Infinity, standAt)
+    const floor = seated && !r.pool.flowingMouth ? r.pool.surface : -Infinity
+    return drapeRiver(ground, r.points, arriveAt, floor, standAt)
   })
   kept.unshift({ sea, ground, seated, rivers })
   kept.length = Math.min(kept.length, DRAPES_KEPT)
@@ -224,7 +225,8 @@ export function waterRibbon(points: readonly Point[]): WaterRibbon {
  * width (surface.ts buildRiverSurface `seat`, lava.ts lavaSurfaceAt `seatGround`): the lake, pool
  * or sea there, and everywhere the pool this river feeds, which backs up into its mouth.
  */
-export function seatLevel(river: { pool: { surface: number } }, stillAt: (x: number, z: number) => number): (x: number, z: number) => number {
+export function seatLevel(river: { pool: { surface: number; flowingMouth?: true } }, stillAt: (x: number, z: number) => number): (x: number, z: number) => number {
+  if (river.pool.flowingMouth) return stillAt
   return (x, z) => Math.max(stillAt(x, z), river.pool.surface)
 }
 
