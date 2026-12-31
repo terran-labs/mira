@@ -2866,6 +2866,13 @@ export function* riverSurfaceSteps(
         // would undo the flight and draw a second ramp through the sill.
         vy = p.y
         edgeVal = Math.max(0, fall.half - absOff)
+        if (fall.t < 0) {
+          // The upstream strip is still on the bed. Keep its core above
+          // the crossfall and turn only the outside skirt into the bank.
+          const tuck = Math.min(1, -fall.t * 4)
+          if (isSkirt) vy += Math.min(0, g - .45 - vy) * tuck
+          else if (absOff <= fall.half * .7) vy = Math.max(vy, g + .42 * tuck)
+        }
       } else if (bankTucked) {
         if (!isSkirt) {
           // Flat hydraulic water plane across the recessed channel (matching physics).

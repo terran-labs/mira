@@ -83,15 +83,39 @@ export function lavaFallLine(ground: Ground, river: River, line: readonly LavaRi
     let end = result.findIndex(o => Math.hypot(q.x - o.x, q.z - o.z) < .01)
     if (start < 1 || end <= start) continue
     while (end + 1 < result.length && Math.hypot(result[end + 1].x - p.x, result[end + 1].z - p.z) <= run + .12) end++
-    let first = start
-    while (first > 0 && Math.hypot(result[first - 1].x - p.x, result[first - 1].z - p.z) <= BACK + .25) first--
+    // Follow the seated upstream channel, including steep cells. Ease the
+    // last few metres onto the tangent of the falling sheet. A straight
+    // extension of the lip can leave a cut end across a bend in the river.
     const approach: Row[] = []
-    for (let k = BACK; k > 0; k--) {
-      approach.push({ x: p.x - dx * k, z: p.z - dz * k, y: p.y + .04 + .01 * k, fall: {
-        dx, dz, half, t: -k / BACK, split: rows[0].fall.split, gap: rows[0].fall.gap * Math.max(0, 1 - k / 2),
-      } })
+    let first = start, distance = 0
+    const reach = 16, rim = rows[0].fall
+    while (first > 0 && distance < reach) {
+      const a = result[first], b = result[--first]
+      const length = Math.hypot(b.x - a.x, b.z - a.z)
+      if (length < .001) continue
+      const steps = Math.ceil(length)
+      for (let j = 1; j <= steps; j++) {
+        const f = j / steps, k = distance + length * f
+        const t = Math.min(1, k / reach), turn = t * t * (3 - 2 * t)
+        const u = dx + ((a.x - b.x) / length - dx) * turn
+        const v = dz + ((a.z - b.z) / length - dz) * turn
+        const mag = Math.hypot(u, v) || 1
+        const level = a.y + (b.y - a.y) * f
+        const round = Math.min(1, k / BACK)
+        const flare = Math.min(1, k / 6)
+        approach.push({
+          x: a.x + (b.x - a.x) * f, z: a.z + (b.z - a.z) * f,
+          y: p.y + Math.max(.02 * k, level - p.y) * round * round,
+          fall: {
+            dx: u / mag, dz: v / mag,
+            half: half + (river.width * .5 + 1.25 - half) * flare * flare * (3 - 2 * flare),
+            t: -t, split: rim.split, gap: rim.gap * Math.max(0, 1 - k / 2),
+          },
+        })
+      }
+      distance += length
     }
-    result.splice(first, end - first + 1, ...approach, ...rows)
+    result.splice(first, end - first + 1, ...approach.reverse(), ...rows)
   }
   return result
 }
