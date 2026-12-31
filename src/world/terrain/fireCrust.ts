@@ -13,8 +13,8 @@ function fracturePlan(l: TerrainLayout, s: TerrainSettings) {
   const size = l.half * 2
   const broken = smoothstep(.2, .68, s.cragDensity)
   const high = smoothstep(124, 182, s.mesaHeight)
-  const rows = Math.max(3, Math.round(size / (54 - 19 * broken - 18 * high)))
-  const cols = Math.max(3, Math.round(size / (166 - 104 * broken - 40 * high)))
+  const rows = Math.max(3, Math.round(size / Math.max(35, 54 - 19 * broken - 19 * high)))
+  const cols = Math.max(3, Math.round(size / Math.max(55, 166 - 104 * broken - 79 * high)))
   const pitch = size / rows, span = size / cols
   const wind = Math.atan2(l.windZ, l.windX)
   const alongX = Math.abs(l.windX) > Math.abs(l.windZ)
@@ -23,7 +23,7 @@ function fracturePlan(l: TerrainLayout, s: TerrainSettings) {
   const legs: Fold[] = []
   for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) {
     const h = hash2(i, j, l.seeds.ridge)
-    if (h % 3 === 0 && !((h & 4) && (high > .5 || broken < .5))) continue
+    if (h % 3 === 0 && (broken > .5 || !(h & 4))) continue
     const k = hash2(i, j, l.seeds.spire)
     const a = (i + .25 + (k & 255) / 510) * pitch - l.half
     const b = (j + ((k >>> 8) & 255) / 256) * span - l.half

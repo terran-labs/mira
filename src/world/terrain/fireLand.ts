@@ -8,8 +8,8 @@ import { canyonOffset } from './massifCanyon'
 /** Each centre carries a stack of flows. The perpendicular bisectors between
  * centres are the joints. A change of block across a joint opens it to melt.
  * One extra row on each side repeats the same centres across the planet seam. */
-function joints(l: TerrainLayout) {
-  const n = Math.max(5, Math.round(2 * l.half / 214))
+function joints(l: TerrainLayout, canyon: number) {
+  const n = Math.max(5, Math.round(2 * l.half / (214 + 105 * canyon)))
   const pitch = 2 * l.half / n
   const centres = []
   for (let j = -1; j <= n; j++) for (let i = -1; i <= n; i++) {
@@ -26,8 +26,9 @@ function joints(l: TerrainLayout) {
 const plates = new WeakMap<TerrainLayout, ReturnType<typeof joints>>()
 
 function slab(l: TerrainLayout, s: TerrainSettings, x: number, z: number, tilt: number, chip: number, mask: Crust) {
+  const canyon = smoothstep(124, 182, s.mesaHeight)
   let plan = plates.get(l)
-  if (!plan) plates.set(l, plan = joints(l))
+  if (!plan) plates.set(l, plan = joints(l, canyon))
   const { n, pitch, centres } = plan
   const col = Math.max(0, Math.min(n - 1, Math.floor((x + l.half) / pitch)))
   const row = Math.max(0, Math.min(n - 1, Math.floor((z + l.half) / pitch)))
@@ -50,13 +51,12 @@ function slab(l: TerrainLayout, s: TerrainSettings, x: number, z: number, tilt: 
   // Differences of squared distances are planes. Use the nearest site on
   // either side of each contact, so there is no seam at a three-way joint.
   const scale = .5 / pitch
-  const canyon = smoothstep(124, 182, s.mesaHeight)
   const high = Math.min(c, d)
   const step = 1.2 + 18 * canyon
   // Two contacts make three elevations. Breaches in the contacts give
   // the long way up when the direct path is too steep.
   const pass = smoothstep(.44, .14, Math.abs(tilt))
-  const run = 7 + canyon * (1 + pass * 21)
+  const run = 7 + canyon * (pass * pass * 24)
   const level = smoothstep(-run, run, (a - Math.min(b, high)) * scale)
     + smoothstep(-run, run, (Math.min(a, b) - high) * scale)
   const fold = pressure(l, s, x, z, mask)
