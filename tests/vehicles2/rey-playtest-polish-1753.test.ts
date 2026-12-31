@@ -20,7 +20,7 @@ import { accessoriesOf } from '../../src/vehicles/accessories'
 import { Rey } from '../../src/vehicles/rey/Rey'
 import { GLIDER_GRIP_SPAN, gliderGrip } from '../../src/vehicles/rey/boardGlider'
 import { LEVEL_ASSIST_WINDOW, LEVEL_RATE, airTuck, levelAssist, levelLead } from '../../src/vehicles/rey/boardPhysics'
-import { EnergyHoverboard, GLOW_GROUND_MARGIN, GLOW_MAX_LIFT, glowLiftAt, glowLifts } from '../../src/vehicles/rey/hoverboard'
+import { EnergyHoverboard, GLOW_GROUND_MARGIN, GLOW_MAX_LIFT } from '../../src/vehicles/rey/hoverboard'
 import { reyGrappleReelMult, reyHoverAirSpin } from '../../src/vehicles/rey/params'
 import { harness } from './harness'
 
@@ -148,23 +148,6 @@ describe('the glider holds the board across the travel, like a small wing', () =
 })
 
 describe('the glow under the board follows the ground', () => {
-  it('lifts each asked place clear of the ground and nothing that is already clear', () => {
-    const lifts = new Float32Array(21), heights = new Float32Array(42)
-    for (let i = 0; i < 21; i++) { heights[i * 2] = 1; heights[i * 2 + 1] = i < 3 ? 1.2 : 0.5 }
-    heights[41] = NaN
-    heights[39] = 50
-    expect(glowLifts(heights, lifts)).toBeCloseTo(GLOW_MAX_LIFT, 6)
-    expect(lifts[0]).toBeCloseTo(0.2 + GLOW_GROUND_MARGIN, 6)
-    expect(lifts[5]).toBe(0)
-    expect(lifts[20]).toBe(0)
-    expect(lifts[19]).toBeCloseTo(GLOW_MAX_LIFT, 6)
-    // Between two asked places the lift is between theirs.
-    expect(glowLiftAt(lifts, 0.5, 0)).toBeCloseTo(lifts[1], 6)
-    const between = glowLiftAt(lifts, 0, 1 / 12)
-    expect(between).toBeGreaterThan(0)
-    expect(between).toBeLessThan(lifts[0])
-  })
-
   it('bends over a crest and across a slope without ever going under, and lies flat again above open ground', () => {
     const board = new EnergyHoverboard()
     onTestFinished(() => board.dispose())
@@ -194,9 +177,22 @@ describe('the glow under the board follows the ground', () => {
     // Left flat, each of them cuts the glow: the fault the owner saw.
     expect(clear(slope)).toBeLessThan(-0.05)
     expect(clear(crest)).toBeLessThan(-0.05)
-    // A plane is followed exactly, a rounded crest between two asked places very nearly.
+    // Every corner is set by the ground under it: a plane, a rounded crest and a hard ridge alike.
     expect(lowest(slope)).toBeGreaterThan(GLOW_GROUND_MARGIN - 0.005)
-    expect(lowest(crest)).toBeGreaterThan(0.01)
+    expect(lowest(crest)).toBeGreaterThan(GLOW_GROUND_MARGIN - 0.005)
+    // The hardest ridge a board crosses, a kink of 1.2 m in 0.7 m, wherever it falls between the asked places.
+    for (const at of [0, 0.05, 0.09, 0.14, 0.31]) {
+      const ridge = (x: number, z: number) => 1.02 - 0.86 * Math.abs(along(x, z) - at)
+      board.conformGlow(undefined)
+      expect(clear(ridge)).toBeLessThan(-0.05)
+      expect(lowest(ridge)).toBeGreaterThan(GLOW_GROUND_MARGIN - 0.005)
+    }
+    // A wall taller than the glow may be lifted stays a wall: the lift has an end, and the numbers stay finite.
+    board.conformGlow(() => 9)
+    let most = 0
+    for (let i = 0; i < position.count; i++) most = Math.max(most, Math.hypot(position.getX(i) - flat[i * 3], position.getY(i) - flat[i * 3 + 1], position.getZ(i) - flat[i * 3 + 2]))
+    expect(most).toBeGreaterThan(GLOW_MAX_LIFT * 0.9)
+    expect(most).toBeLessThan(GLOW_MAX_LIFT * 1.1)
     // Above open ground it is the flat ribbon again, to the last number.
     board.conformGlow(() => -50)
     expect(Array.from(position.array as Float32Array)).toEqual(Array.from(flat))
