@@ -20,6 +20,8 @@ type River = Pick<LavaRiver, 'points' | 'glassLips' | 'width'>
 
 export interface Fall {
   ground: Ground
+  start: number
+  end: number
   p: LavaRiverPoint
   q: LavaRiverPoint
   dx: number
@@ -36,10 +38,15 @@ const BACK = 4
 
 /** Test the whole curtain against the finished terrain, including the
  * receiving edge. The glass field and river use exactly the same fit. */
-export function* glassFalls(ground: Ground, river: River, sea: number): Generator<Fall> {
+export function* glassFalls(ground: Ground, river: River, sea: number, line: readonly LavaRiverPoint[] = river.points): Generator<Fall> {
   for (const i of river.glassLips ?? []) {
     const p = river.points[i], q = river.points[i + 1]
     if (!p || !q || q.y <= sea) continue
+    // A seated channel can enter the sea before its planned toe. Reject
+    // that site for both the glass hulls and the ribbon.
+    const start = line.findIndex(o => Math.hypot(p.x - o.x, p.z - o.z) < .01)
+    const end = line.findIndex(o => Math.hypot(q.x - o.x, q.z - o.z) < .01)
+    if (start < 1 || end <= start || line[start].y < sea || line[end].y < sea) continue
     const length = Math.hypot(q.x - p.x, q.z - p.z)
     if (length < .1) continue
     const dx = (q.x - p.x) / length, dz = (q.z - p.z) / length
@@ -68,7 +75,7 @@ export function* glassFalls(ground: Ground, river: River, sea: number): Generato
         rows.push({ x: p.x + dx * run * t, y: a.getY(k), z: p.z + dz * run * t, fall: { dx, dz, half, t, split, gap } })
       }
       sheet.dispose()
-      yield { ground, p, q, dx, dz, run, rows, half: width * .5, outer: river.width * .5 + 3 }
+      yield { ground, start, end, p, q, dx, dz, run, rows, half: width * .5, outer: river.width * .5 + 3 }
       break
     }
   }
@@ -80,10 +87,8 @@ export function* glassFalls(ground: Ground, river: River, sea: number): Generato
 export function lavaFallLine(ground: Ground, river: River, line: readonly LavaRiverPoint[], sea: number): readonly (LavaRiverPoint | Row)[] {
   if (!river.glassLips?.length) return line
   const result = line.slice()
-  for (const { p, q, dx, dz, run, rows, half } of glassFalls(ground, river, sea)) {
-    const start = result.findIndex(o => Math.hypot(p.x - o.x, p.z - o.z) < .01)
-    let end = result.findIndex(o => Math.hypot(q.x - o.x, q.z - o.z) < .01)
-    if (start < 1 || end <= start) continue
+  for (const { p, dx, dz, run, rows, half, start, end: toe } of glassFalls(ground, river, sea, result)) {
+    let end = toe
     while (end + 1 < result.length && Math.hypot(result[end + 1].x - p.x, result[end + 1].z - p.z) <= run + .12) end++
     // Follow the seated upstream channel, including steep cells. Ease the
     // last few metres onto the tangent of the falling sheet. A straight

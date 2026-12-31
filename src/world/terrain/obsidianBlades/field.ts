@@ -116,9 +116,9 @@ export class ObsidianField implements System {
       yield
     }
 
-    if (heat) for (const river of heat.lava.rivers) {
+    if (heat) for (const [i, river] of heat.lava.rivers.entries()) {
       if (!river.glassLips?.length) continue
-      for (const fall of glassFalls({ heightAt }, river, heat.sea)) {
+      for (const fall of glassFalls({ heightAt }, river, heat.sea, heat.rivers?.[i])) {
         const shards = glassSill(fall)
         const bounds = sillBounds(fall.p, fall.q, river.width)
         const { x, z } = bounds

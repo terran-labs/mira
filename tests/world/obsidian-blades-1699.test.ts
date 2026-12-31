@@ -164,6 +164,16 @@ it('splits the ribbon over the lip and buries the two banks in solid glass', () 
     const buried = lavaFallLine({ heightAt: () => 15 }, river, draped, 0)
     expect(buried).toEqual(draped)
     expect(fallImpacts(buried)).toHaveLength(0)
+
+    // On a shallow coast the seated river can reach sea level before
+    // the planned toe. It must leave neither a dry gate nor a hidden hull.
+    const short = [points[0], points[1], { x: 0, y: 0, z: 1 }]
+    expect(lavaFallLine(ground, river, short, 0)).toEqual(short)
+    drain(field.rebuildSteps([], [], ground.heightAt, 256, {
+      lava: { lake: null, pools: [], rivers: [river] }, rivers: [short], sea: 0,
+    }))
+    expect(field.active).toBe(false)
+    expect(world.colliders.len()).toBe(0)
   } finally {
     mesh.dispose()
     field.dispose()
