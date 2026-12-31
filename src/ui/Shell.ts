@@ -347,6 +347,7 @@ const build = typeof __MIRA_BUILD__ === 'string' && __MIRA_BUILD__ ? __MIRA_BUIL
  */
 export const PAUSE_ICON = 'M9.2 6.8v10.4M14.8 6.8v10.4'
 export const PLAY_ICON = 'M9 6.4v11.2l8.6-5.6Z'
+const HELP_ICON = 'M8 8.5C8.25 4 16 3.9 16 8.3C16 11.6 12 11 12 14.3M12 18.2v.2'
 /**
  * Exit world: a slingshot off the planet (the owner chose it, 25 November 2026). The tail
  * leaves the planet's left side, swings round it in one curve that turns one way only, and
@@ -1091,12 +1092,16 @@ export class Shell implements System {
     // plate around them, sized like a card's title row so the row reads as the first of the
     // stack. Search takes the free width. The world's name is in the World card's summary.
     const command = document.createElement('div'); command.className = 'rail-command'
-    command.innerHTML = `<button type="button" class="rail-pause wi-glass" aria-label="Pause" data-tip="Pause">${railIcon(PAUSE_ICON)}</button><button type="button" class="exit-world wi-glass" aria-label="Leave world" data-tip="Leave world">${railIcon(LEAVE_WORLD_ICON)}</button>`
+    command.innerHTML = `<button type="button" class="rail-pause wi-glass" aria-label="Pause" data-tip="Pause">${railIcon(PAUSE_ICON)}</button>
+      <button type="button" class="rail-help wi-glass" aria-label="Help and controls" data-tip="Help and controls" aria-haspopup="dialog">${railIcon(HELP_ICON)}</button>
+      <button type="button" class="exit-world wi-glass" aria-label="Leave world" data-tip="Leave world">${railIcon(LEAVE_WORLD_ICON)}</button>`
     const search = railTop.querySelector<HTMLInputElement>('.wi-search')!; search.classList.add('wi-glass'); command.prepend(search)
     search.insertAdjacentHTML('afterend', SEARCH_TOOLS)
     bindSearchClear(command, search, signal)
     const pause = command.querySelector<HTMLButtonElement>('.rail-pause')!
     pause.before(fullscreenButton('rail', signal))
+    const railHelp = command.querySelector<HTMLButtonElement>('.rail-help')!
+    railHelp.addEventListener('click', () => this.openSearch(railHelp, 'rail'), { signal })
     // Under the stack, only what docks there now and then: the update chip and a slow-frames
     // recommendation (PerformancePanel). Empty, it takes no space.
     const foot = document.createElement('div'); foot.className = 'rail-foot'
@@ -3910,7 +3915,7 @@ export class Shell implements System {
    * the guide does: every held key and the throttle are let go first (Input.releaseHeld), the cursor
    * is freed and touch controls rest; closing gives them back (the spotlight's closed()).
    */
-  private openSearch(opener: HTMLElement, guide?: 'welcome' | 'pause'): boolean {
+  private openSearch(opener: HTMLElement, guide?: 'welcome' | 'pause' | 'rail'): boolean {
     if (guide && !this.playing) return false
     if (this.lobbySpotlight.open || (this.transitioning && guide !== 'welcome') || this.creationOpen || this.element.querySelector('dialog[open]')) return false
     if (this.menuVisible) {
