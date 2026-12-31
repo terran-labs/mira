@@ -48,12 +48,15 @@ function manateeSkin(mobile: boolean) {
   const eyeMask = smoothstep(.45, .75, uv().x)
   const algaeMask = uv().y.clamp(0, 1)
   const crease = q.x.add(q.y.mul(.12)).sub(q.y.mul(q.y).mul(.36))
-  const neckZone = smoothstep(.02, .28, crease.add(.72).abs()).oneMinus()
-  const foldPhase = crease.mul(44).add(sin(q.z.mul(14).add(q.y.mul(10))).mul(.65))
-  const foldAA = smoothstep(.8, 2.6, foldPhase.fwidth()).oneMinus()
-  const neckFolds = sin(foldPhase).mul(.5).add(.5).mul(foldAA).mul(neckZone)
+  // Confine neck folds strictly to the neck (exclude flippers at |q.z| >= 0.36).
+  const onNeck = smoothstep(.36, .27, q.z.abs())
+  const neckZone = smoothstep(.03, .24, crease.add(.72).abs()).oneMinus().mul(onNeck)
+  const foldPhase = crease.mul(36).add(sin(q.z.mul(12).add(q.y.mul(9))).mul(.85))
+  const foldAA = smoothstep(.8, 2.4, foldPhase.fwidth()).oneMinus()
+  const rawFold = sin(foldPhase).mul(.5).add(.5).mul(neckZone)
+  const neckFolds = rawFold.mul(foldAA)
 
-  // Isotropic domain-warped dermal hide variation (zero directional corduroy striping).
+  // Isotropic domain-warped dermal hide variation (zero directional striping).
   const warpA = sin(q.x.mul(6.7).sub(q.z.mul(8.3)).add(cos(q.y.mul(7.9).add(q.x.mul(4.1))).mul(1.3)))
   const warpB = cos(q.z.mul(7.4).add(q.y.mul(6.8)).sub(sin(q.x.mul(8.1).sub(q.z.mul(3.7))).mul(1.3)))
   const wx = q.x.add(warpA.mul(.16)), wy = q.y.add(warpB.mul(.16)), wz = q.z.add(warpA.sub(warpB).mul(.12))
@@ -61,25 +64,35 @@ function manateeSkin(mobile: boolean) {
   const hideB = cos(wx.mul(9.1).sub(wy.mul(14.3)).add(wz.mul(8.7)))
   const hideC = sin(wx.mul(16.4).sub(wy.mul(11.8)).sub(wz.mul(13.1)))
   const leather = hideA.mul(hideB).mul(.6).add(hideC.mul(.4))
-  const grainPhase = wx.mul(38).add(wz.mul(34)).add(wy.mul(31))
-  const grainAA = smoothstep(.9, 2.4, grainPhase.fwidth()).oneMinus()
-  const pebble = sin(wx.mul(38).sub(wy.mul(29))).mul(cos(wz.mul(34).add(wx.mul(23)))).mul(grainAA)
+  const grainPhase = wx.mul(36).add(wz.mul(32)).add(wy.mul(27))
+  const grainAA = smoothstep(.9, 2.3, grainPhase.fwidth()).oneMinus()
+  const rawPebble = sin(wx.mul(36).sub(wy.mul(27))).mul(cos(wz.mul(32).add(wx.mul(21))))
+  const pebble = rawPebble.mul(grainAA)
 
-  const bumpScale = mobile ? .52 : 1
-  const dermalHeight = neckFolds.mul(.0038).add(leather.mul(.0016)).add(pebble.mul(.00065)).mul(bumpScale).mul(eyeMask.oneMinus())
+  // Differentiate ONLY smooth analytical fields first, then apply fwidth AA masks
+  // (taking dFdx/dFdy of fwidth is undefined in WGSL and creates quad faceting).
+  const bumpScale = float(mobile ? .55 : .88).mul(eyeMask.oneMinus())
+  const hx = rawFold.dFdx().mul(.0024).mul(foldAA)
+    .add(leather.dFdx().mul(.0014))
+    .add(rawPebble.dFdx().mul(.00055).mul(grainAA))
+    .mul(bumpScale)
+  const hy = rawFold.dFdy().mul(.0024).mul(foldAA)
+    .add(leather.dFdy().mul(.0014))
+    .add(rawPebble.dFdy().mul(.00055).mul(grainAA))
+    .mul(bumpScale)
   const dx = positionView.dFdx(), dy = positionView.dFdy()
   const across = dy.cross(normalView), along = normalView.cross(dx)
   const det = dx.dot(across)
-  const bump = across.mul(dermalHeight.dFdx()).add(along.mul(dermalHeight.dFdy())).mul(det.sign())
-  const dermalNormal = normalView.mul(det.abs().max(.000001)).add(bump).normalize()
+  const bump = across.mul(hx).add(along.mul(hy)).mul(det.sign())
+  const dermalNormal = normalView.mul(det.abs().max(.000001)).sub(bump).normalize()
   skin.normalNode = skipInNormalsPrePass(dermalNormal, normalView)
 
-  // Soft crevice darkening + organic weathered hide variation; never harsh dark stripes.
-  const creviceAO = neckFolds.mul(.095).add(leather.negate().max(0).mul(.045))
+  // Soft crevice darkening + organic weathered hide variation; never harsh rings or stripes.
+  const creviceAO = neckFolds.mul(.055).add(leather.negate().max(0).mul(.045))
   const mottle = warpA.mul(.038).add(warpB.mul(.028)).add(pebble.mul(.018))
   skin.colorNode = materialColor.rgb.mul(float(1).sub(creviceAO).add(mottle))
-  // Matte-wet weathered leather (0.72..0.92) with glossy dark eyes (0.16) only.
-  const hideRough = float(.77).add(algaeMask.mul(.11)).add(neckFolds.mul(.07)).add(leather.mul(.035)).clamp(.72, .92)
+  // Matte-wet weathered leather (0.74..0.92) with glossy dark eyes (0.16) only.
+  const hideRough = float(.78).add(algaeMask.mul(.10)).add(neckFolds.mul(.05)).add(leather.mul(.035)).clamp(.74, .92)
   skin.roughnessNode = mix(hideRough, float(.16), eyeMask)
   skin.emissiveNode = vec3(.002, .008, .004).mul(algaeMask).mul(night)
   return { skin, night, dispose() { palette.dispose() } }

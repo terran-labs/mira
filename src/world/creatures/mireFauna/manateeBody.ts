@@ -106,16 +106,13 @@ function paint(geometry: T.BufferGeometry, rest: number[][], styles: number[], a
     const algae = ease(.10, .40, y+.08*(bloom-.5))*ease(.30, .95, x)*[1, .75, .42, .12][age]*(.45+.55*bloom)
     const belly = ease(-.06, -.44, y)*ease(.10, .66, x)
     const fold = x+.095*y-.39*y*y
-    const ripple = bell(fold, .536, .016)+.75*bell(fold, .592, .014)+.5*bell(fold, .640, .012)
-    // Natural healed pale graze lines along dorsal back/flanks on older animals (#1729).
-    const scarLine = abs(y - .26 + .19*(x - 1.38) + .035*sin(6.5*x + age*2.1))
-    const scar = ease(.018, .003, scarLine)*ease(.58, .85, x)*ease(2.15, 1.85, x)*[0.18, 0.14, 0.06, 0][age]
-    const value = (1-.14*ripple*ease(.14, -.12, y))*(.88+.16*bloom+.08*(mottle-.5))
+    const ripple = style === 0 ? bell(fold, .545, .032)+.55*bell(fold, .615, .030) : 0
+    const value = (1-.045*ripple*ease(.14, -.12, y))*(.88+.14*bloom+.10*(mottle-.5))
     c.setHex([0x6d716c, 0x6d716c, 0x1a1715, 0x575650, 0x2c2522, 0xa18e73, 0x827769, 0xb9a88a][style])
     if (style < 2) {
-      const flipperTip = style === 1 ? ease(.38, .60, abs(z)) : 0
-      c.multiplyScalar([1, .92, 1.10, 1.24][age]*value*(1 - .13*flipperTip))
-      c.r += .088*belly + .11*scar; c.g += .064*belly + .105*scar; c.b += .038*belly + .095*scar
+      const flipperTip = style === 1 ? ease(.40, .61, abs(z)) : 0
+      c.multiplyScalar([1, .92, 1.10, 1.24][age]*value*(1 - .10*flipperTip))
+      c.r += .088*belly; c.g += .064*belly; c.b += .038*belly
       c.r += .014*algae; c.g += .068*algae; c.b *= 1-.72*algae
     }
     c.toArray(colours, 3*i)
@@ -170,15 +167,15 @@ function* skin(age: number, lod: number, names: string[]): Generator<SliceStep, 
     for (let j = 0; j<ring; j++) {
       const a = tau*j/ring
       const ca = cos(a), sa = sin(a)
-      // Organic cervical fold, subtle dorsal vertebral crest, broad back flattening, and fuller rib-flank weight (#1729).
-      const fold = 1-.034*bell(x, .565+.028*cos(a*2), .028)-.018*bell(x, .622, .024)
+      // Smooth organic cervical dip, broad gentle back, and full rib-flank weight (zero longitudinal ridges, #1729).
+      const fold = 1-.022*bell(x, .575+.022*cos(a*2), .046)
       const trunkZone = ease(.55, .95, x)*ease(2.35, 1.95, x)
-      const dorsalFlat = 1 - .042*trunkZone*pow(max(0, ca), 3) + .022*trunkZone*bell(a > PI ? a - tau : a, 0, .24)
-      const flankBelly = 1 + .055*trunkZone*ease(.15, -.55, ca)
+      const dorsalFlat = 1 - .028*trunkZone*pow(max(0, ca), 2)
+      const flankBelly = 1 + .042*trunkZone*(.5 - .5*ca)
       // Thicker fleshy caudal peduncle keel and vaulted rounded spatulate paddle (#1729).
       const paddleZone = ease(2.42, 2.68, x)
       const paddleVault = 1 + .22*paddleZone*pow(abs(ca), 1.4)*ease(3.16, 2.75, x)
-      const peduncleKeel = 1 + .065*bell(x, 2.34, .18)*pow(abs(sa), 2.5)
+      const peduncleKeel = 1 + .055*bell(x, 2.34, .20)*pow(abs(sa), 2)
       let y = cy+ry*ca*fold*dorsalFlat*paddleVault, z = rz*sa*fold*flankBelly*peduncleKeel
       // Two independently moving muzzle pads meet at a recessed vertical cleft.
       const snout = ease(.21, .036, x)
@@ -263,9 +260,20 @@ function* skin(age: number, lod: number, names: string[]): Generator<SliceStep, 
       [.843, -.434, .51, .105, .055], [.929, -.498, .546, .108, .047],
       [1.02, -.539, .578, .097, .038], [1.092, -.566, .596, .071, .028],
       [1.123, -.576, .603, .038, .019], [1.137, -.579, .608, .009, .009]]
+    if (lod < 2) {
+      const [px0, py0, pz0, d0, w0] = fp[0]
+      const wCollar = strand([-1.2, 2.0, 4.3, 6.5], ['shoulder', 'arm'+s, 'elbow'+s, hand], -0.5)
+      const out0 = vec(0, .56, .83*s), R0 = []
+      for (let j = 0; j<N; j++) {
+        const theta = tau*(j-(b-a)/2)/N, [sx, sy, sz] = rest[skin[j]]
+        const p0 = vec(px0 - cos(theta)*d0, py0 + sin(theta)*w0*out0.y, pz0*s + sin(theta)*w0*out0.z)
+        R0.push(vtx(vec((sx + p0.x)*.5, (sy + p0.y)*.5, (sz + p0.z)*.5), wCollar))
+      }
+      if (s>0)bridge(R0, skin, 1); else bridge(skin, R0, 1); skin = R0
+    }
     for (let f = 0; f<=9; f+=lod<2 ? .5:1) {
       const [px, py, pz, depth, wide] = sample(fp, f), R = []
-      const w = strand([-1, 1.7, 3.8, 6], ['shoulder', 'arm'+s, 'elbow'+s, hand], f)
+      const w = strand([-1.2, 2.0, 4.3, 6.5], ['shoulder', 'arm'+s, 'elbow'+s, hand], f)
       const bend = ease(1, 6, f)*1.18, across = vec(cos(bend), sin(bend), 0)
       const outward = vec(-sin(bend)*.56, cos(bend)*.56, .83*s)
       for (let j = 0; j<N; j++) {
