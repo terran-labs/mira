@@ -312,7 +312,7 @@ export function bedLedgeHeight(
   const rock = bedExposure(cliff)
   if (seenBase * rock <= 0.002) return 0
   const st = bedState(coord, x, z, seed)
-  const open = partingOpen(Math.floor(coord + 0.5), x, z, seam)
+  const open = partingOpen(Math.floor(coord + 0.5), x, z, seam) * (glass ? 1 : 1 - smooth(0.012, 0.06, foot / bedWidth))
   const u = through * 2 - 1, u2 = u * u
   const tall = hard * 0.55 + 0.45
   const thin = Math.min(st.thick, 1)
@@ -320,7 +320,7 @@ export function bedLedgeHeight(
   const edgeDist = Math.min(through, 1 - through)
   const bedFade = 1 - smooth(0.045, 0.145, foot / (bedWidth * st.thick))
   const round = glass ? smooth(NOSE_ROUND[0], NOSE_ROUND[1], foot / bedWidth) : 0
-  const curve = glass ? u2 * u2 + (u2 - u2 * u2) * round : smooth(0, 1, u2 * u2)
+  const curve = glass ? u2 * u2 + (u2 - u2 * u2) * round : edge
   const baseNose = (1 - curve) * tall
   let nose = (tall * thin + (0.4 - tall * thin) * edge) * (1 - open) + baseNose * thin * open
   const flat = 0.4 - edge * open * 0.4
