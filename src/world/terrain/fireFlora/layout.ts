@@ -1,6 +1,6 @@
 import { wrapCoord } from '../../../../shared/wrap'
 import { drain, type SliceStep } from '../../../core/sliced'
-import { clearOfPlates, singerClearings } from '../../chime/sites'
+import { adoptChimePlan, chimePlan, clearOfPlates, singerClearings } from '../../chime/sites'
 import { clipRiverAboveLevel, waterRiverLines } from '../../water/falls'
 import { nearCavern } from '../caves/cavernLayout'
 import { cavernMagmaPoolSurfaceAt } from '../caves/cavernShape'
@@ -132,12 +132,35 @@ export const fireLaid = (now: HeightSampler, options: FireOptions = {}): FireSit
 // A stroke replaces the data. The live lava and bank checks stay in fireSiteSteps.
 const freshForest = new WeakMap<TerrainData, { grottos: readonly GrottoSite[]; sites: FireSite[] }>()
 
+// The worker has cut the cave openings. A world arch or hand edits can still
+// change the ground on the page, so leave their planting to the usual search.
+function plainFire(data: TerrainData): boolean {
+  return data.settings.look === 0 && !!data.fireRegions && !data.made && !data.shaped &&
+    !data.worldArch && !data.built?.length && !data.trees.length && !data.treePlan
+}
+
+export function planFireArrival(data: TerrainData) {
+  if (!plainFire(data)) return
+  const court = chimePlan(data)
+  if (court) return { court, sites: fireLaid(new HeightSampler(data), { grottos: [] }) }
+}
+
+export type FireArrival = NonNullable<ReturnType<typeof planFireArrival>>
+
+/** Only the two placement searches travel with the ground. No meshes, bodies or live sea. */
+export function adoptFireArrival(data: TerrainData, plan: FireArrival): boolean {
+  if (!plainFire(data)) return false
+  adoptChimePlan(data, plan.court)
+  freshForest.set(data, { grottos: [], sites: plan.sites })
+  return true
+}
+
 /** `fireLaid`, a grove at a time (#866). */
 export function* fireLaidSteps(now: HeightSampler, options: FireOptions = {}): Generator<SliceStep, FireSite[]> {
   const { data } = now, { grottos } = options
   if (data.fireRegions && !data.made && !data.shaped && grottos && !options.unfiltered) {
     const known = freshForest.get(data)
-    if (known?.grottos === grottos) return known.sites
+    if (known && (known.grottos === grottos || (!known.grottos.length && !grottos.length))) return known.sites
     const sites = yield* layFire(now, options)
     if (now.data === data) freshForest.set(data, { grottos, sites })
     return sites

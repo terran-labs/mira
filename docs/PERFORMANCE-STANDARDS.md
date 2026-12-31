@@ -1229,6 +1229,10 @@ at a time with a frame of the lobby between pieces (`src/world/terrain/firstWorl
 asked to enter. A new part of the world gives the build a pause (`yield`) before any work that would hold
 the lobby still, and every other caller runs the same steps at once. A tap on another world drops the
 build and makes the tapped world the first one. A plain first visit builds the public world it enters.
+When a flight selects different Fire ground, the terrain worker also finds the Chime court and
+forest sites after cutting the cave mouths (#1699). The page takes those sites with the same
+heights. An edit, a world arch or a missing plan leaves placement to the page under cover.
+Glass still becomes solid under cover, with the same short task yields as the animals.
 A fresh automatic Rift entry also uses the terrain worker, which picks a canyon and room for the
 other drivers while generating the ground (#1097). Saved positions and invites keep their destinations.
 Both the worker and its fallback plan Rift's landing and roads at the recipe's sea level.

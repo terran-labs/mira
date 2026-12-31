@@ -113,7 +113,7 @@ function seeded(seed: number): () => number {
   }
 }
 
-function planFor(data: TerrainData | undefined): Plan | undefined {
+export function chimePlan(data: TerrainData | undefined): Plan | undefined {
   if (!data || data.settings.look !== LOOK_FIRE) return
   if (!found.has(data)) drain(chimeSearchSteps(data))
   return found.get(data)
@@ -122,7 +122,12 @@ function planFor(data: TerrainData | undefined): Plan | undefined {
 /** The search, a few tries at a time (#866), before anything asks for its result. */
 export function* chimeSearchSteps(data: TerrainData): Generator<SliceStep, void> {
   if (data.settings.look !== LOOK_FIRE || found.has(data)) return
-  const laid = data.made && planFor(data.made), plan = laid ? onShaped(laid, data, data.made!) : yield* search(data)
+  const laid = data.made && chimePlan(data.made), plan = laid ? onShaped(laid, data, data.made!) : yield* search(data)
+  adoptChimePlan(data, plan, !!laid)
+}
+
+/** A court found in the worker needs the same building exclusions on the page. */
+export function adoptChimePlan(data: TerrainData, plan: Plan, laid = false): void {
   if (found.has(data)) return
   found.set(data, plan)
   // A player's piece that reaches any of it has the world made again, for the row to be put away (#542).
@@ -131,11 +136,11 @@ export function* chimeSearchSteps(data: TerrainData): Generator<SliceStep, void>
 
 /** Where this world's words stand. Empty on any world but Fire, and on a Fire world with no level glass. */
 export function chimeSites(data: TerrainData | undefined): readonly ChimeSite[] {
-  return planFor(data)?.sites ?? []
+  return chimePlan(data)?.sites ?? []
 }
 
 export function singerPlace(data: TerrainData): SingerPlace | undefined {
-  return planFor(data)?.home
+  return chimePlan(data)?.home
 }
 
 /** One disc encloses each path, from home to the last planted foot. */
