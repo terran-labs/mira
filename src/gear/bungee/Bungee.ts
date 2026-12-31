@@ -4,7 +4,7 @@
  *
  * Controls, with the Bungee in hand:
  *   tag control (click, L, Enter, gamepad A, touch TAG)  launch; hold to reel in
- *   V, gamepad LB, touch LET OUT                          let cord out
+ *   X, gamepad LB, touch LET OUT                          let cord out
  *   G, gamepad RB, or a double tap of the tag control     let go
  * G lets go whatever gear is in hand, so a player can switch to the tag beam while hanging.
  * The mouse wheel, a trackpad scroll and a pinch always zoom the camera, cord or no cord (owner,
@@ -424,7 +424,7 @@ export class Bungee implements System {
       if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return
       if (game.input.suspended || game.input.typing) return
       if (isEditable(e.target)) return
-      this.keys.add(e.code)
+      if (e.code === 'KeyX' && this.hooks.inHand() && this.attached) this.keys.add(e.code)
       if (e.code === 'KeyG') this.letGo('released')
     }
     const onKeyUp = (e: KeyboardEvent) => this.keys.delete(e.code)
@@ -612,6 +612,8 @@ export class Bungee implements System {
   /** Drop the cord and clear the input edge when a controller is interrupted. */
   cancel(): void {
     this.letGo()
+    this.keys.clear()
+    this.reel = 0
     this.keepSlack = false
     this.fireWas = false; this.trigger.clear(); this.waiting = false
     this.lastPress = -Infinity
@@ -921,7 +923,7 @@ export class Bungee implements System {
     // The winch slows over the last few metres of a short cord (issue 530), so it brings a vehicle up to its anchor gently.
     if (fire || (!inputBlocked && inHand && this.reel < 0)) rest = Math.max(deepest, rest - reelSpeedAt(rest, bungeeReelSpeed.value, bungeeMinLength.value) * dt)
     if (this.keepSlack && !fire) rest = Math.max(rest, length + 0.25)
-    if (!inputBlocked && inHand && (this.keys.has('KeyV') || padOut || this.reel > 0)) rest += bungeeReelSpeed.value * dt
+    if (!inputBlocked && inHand && (this.keys.has('KeyX') || padOut || this.reel > 0)) rest += bungeeReelSpeed.value * dt
     c.rest = Math.min(bungeeLength.value, Math.max(bungeeMinLength.value, rest))
 
     const timeout = bungeeTimeout.value

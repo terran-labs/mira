@@ -3989,8 +3989,6 @@ export class Shell implements System {
     }
     if (switchKey && this.playing && !this.transitioning && !this.userPaused &&
         !this.inviteOpen && !this.exitAsking && !document.querySelector('dialog[open], .exit-confirm:not([hidden])')) {
-      const net = this.sessionNet()
-      if (net?.gear.current === 'bungee' && net.bungee.attached) return
       event.preventDefault()
       event.stopImmediatePropagation()
       this.openVehicleSwitcher()
@@ -4085,6 +4083,9 @@ export class Shell implements System {
       menuVisible: this.menuVisible,
       modalOpen: Boolean(this.inviteOpen || this.aboutOpen || this.exitAsking || this.qualityVeil || this.reportSheet?.isOpen || this.vehicleSwitcher?.open || this.colorPalette?.isOpen || this.playerPanel?.dialog.open || document.querySelector('dialog[open], .exit-confirm:not([hidden])')),
     })) {
+      // During play, let the selected Grapple receive X. A paused player can always resume.
+      const net = this.sessionNet()
+      if (!this.userPaused && net?.gear.current === 'bungee' && net.bungee.attached) return
       event.preventDefault()
       event.stopImmediatePropagation()
       if (this.userPaused) this.requestResume()

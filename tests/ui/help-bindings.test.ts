@@ -5,6 +5,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
+import { gearHelp } from '../../src/ui/VehicleHelp'
 import { HORN } from '../../src/vehicles/accessories'
 import { KEYS, keyLabel, keyFor } from '../../src/ui/help/bindings'
 
@@ -24,6 +25,11 @@ describe('the help\'s key table', () => {
     const controls = readFileSync('src/core/ThrottleLatch.ts', 'utf8')
     expect(controls).toContain(`const up = input.held?.('${KEYS.jetUp[0]}')`)
     expect(controls).toContain(`const down = input.held?.('${KEYS.jetDown[0]}')`)
+  })
+  it('teaches X for Grapple payout and leaves V for vehicles', () => {
+    const grapple = gearHelp.find(line => line.startsWith('Grapple:'))
+    expect(grapple).toMatch(/\bX\b.*let out/)
+    expect(grapple).not.toMatch(/\bV\b/)
   })
   it('writes keys as they are printed', () => {
     expect(['KeyE', 'Space', 'ShiftLeft', 'ArrowUp', 'Digit3'].map(keyLabel)).toEqual(['E', 'Space', 'Shift', '↑', '3'])

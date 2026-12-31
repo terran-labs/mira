@@ -16,7 +16,8 @@ import { BigRed } from '../../src/gear/BigRed'
 import { BotGear } from '../../src/gear/BotGear'
 import { Lasers } from '../../src/gear/Lasers'
 import { Bungee } from '../../src/gear/bungee/Bungee'
-import { bungeeHookSpeed, bungeeLength, bungeeSnap } from '../../src/gear/bungee/params'
+import { NetClient } from '../../src/net'
+import { bungeeCooldown, bungeeHookSpeed, bungeeLength, bungeeSnap } from '../../src/gear/bungee/params'
 import { pesterSpeed } from '../../src/gear/pester/params'
 import { yoinkFling } from '../../src/gear/yoink/params'
 import { Pesters } from '../../src/gear/pester/Pesters'
@@ -100,6 +101,50 @@ describe('gear launch velocity', () => {
 })
 
 describe('gear reset', () => {
+  it('switching vehicles releases only our cord once and clears held reel and launch input', () => {
+    params.set('bungee.allowed', true)
+    const s = setup()
+    const wires: CordWire[] = []
+    const player = Object.assign(s.vehicles.get(1)!, { kind: 'buggy' })
+    const next = Object.assign(s.vehicles.get(3)!, { kind: 'jet' })
+    const ctx = { player }
+    const bungee = new Bungee(s.game, {
+      ...s.common, vehicleOf: id => id === 1 ? ctx.player : s.vehicles.get(id),
+      inHand: () => true, send: c => wires.push(c),
+    }, new EventTarget() as unknown as Window)
+    const net = Object.assign(Object.create(NetClient.prototype), {
+      ctx, kind: player.kind, bungee, conn: { state: 'closed' },
+      seat: { swap: vi.fn() }, marker: {}, remotes: new Map(), preVel: [0, 0, 0],
+      yoink: { drop: vi.fn() }, bigRed: { reset: vi.fn() }, reportCharges: vi.fn(),
+    }) as NetClient
+    const step = () => { s.game.time += DT; bungee.fixedUpdate(DT) }
+    try {
+      expect(bungee.launch([0, -1, -0.3])).toBe(true)
+      for (let i = 0; i < 50 && !bungee.attached; i++) step()
+      expect(bungee.attached).toBe(true)
+      bungee.applyRemote(2, { s: 'on', at: [0, 0, -14], n: [0, 1, 0], r: 6 })
+      net.setPlayer(player)
+      expect(bungee.attached).toBe(true)
+
+      bungee.setReel(1)
+      s.game.input.state.fire = true
+      net.setPlayer(next)
+      expect(ctx.player).toBe(next)
+      expect(bungee.reel).toBe(0)
+      expect(bungee.mine).toBeUndefined()
+      expect(bungee.cordOf(2)).toEqual({ flying: false, to: null })
+      expect(wires.filter(w => w.s === 'off')).toHaveLength(1)
+      s.game.time += bungeeCooldown.value
+      step()
+      expect(bungee.mine).toBeUndefined()
+      s.game.input.state.fire = false
+      step()
+      s.game.input.state.fire = true
+      step()
+      expect(bungee.mine).toBeDefined()
+    } finally { bungee.dispose(); s.close() }
+  })
+
   it('Bungee drops its own ground cord, others\' cords and hooks, reports off, and can fire again', () => {
     params.set('bungee.allowed', true)
     const s = setup()
