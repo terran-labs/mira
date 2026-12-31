@@ -40,12 +40,12 @@ const PLAIN = { snow: 0xeef2f6, gloss: 0, seam: 0 }
 const NO_ACCENT = { sparkle: 0, accent: 0, accentShore: 0 }
 
 export const PALETTES: readonly Palette[] = [
-  // 0 Fire: warm soil in the hollows, fractured glass on the ridges.
+  // 0 Fire: volcanic loam in the hollows, fractured glass on the ridges.
   {
-    groundDark: 0x261711, groundLight: 0x4a3024, rockDark: 0x121113, rockLight: 0x27262a,
-    darkRockA: 0x080809, darkRockB: 0x1c1b1f, shore: 0x2f231f,
+    groundDark: 0x181714, groundLight: 0x302e25, rockDark: 0x121113, rockLight: 0x27262a,
+    darkRockA: 0x080809, darkRockB: 0x1c1b1f, shore: 0x21211e,
     roadDark: 0x484c4e, roadLight: 0x757777, roadLine: 0xbcb7a9, ...PLAIN, ...WATER,
-    sparkle: 0, accent: 0x433026, accentShore: 0,
+    sparkle: 0, accent: 0x303029, accentShore: 0,
     track: 0.9,
   },
   // 1 Desert: gold sand, banded orange sandstone, a pale beach.

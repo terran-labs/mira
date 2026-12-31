@@ -1432,7 +1432,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     normalY: any,
     rockMask: any,
     rockOnly: boolean | GroundNode = false,
-    opts: { alpine: boolean; snow: boolean; lava: boolean; accent?: boolean; volcanicBands?: boolean; ascent?: boolean; roadWeather?: GroundNode; beds?: boolean } = { alpine: true, snow: true, lava: true, accent: true, volcanicBands: true },
+    opts: { alpine: boolean; snow: boolean; lava: boolean; fire?: boolean; accent?: boolean; volcanicBands?: boolean; ascent?: boolean; roadWeather?: GroundNode; beds?: boolean } = { alpine: true, snow: true, lava: true, accent: true, volcanicBands: true },
   ) => {
     const isDynamicRock = typeof rockOnly !== 'boolean'
     // Bed breakup: the rock's wide banding is its beds' own tone, in place of one even wave of height. Only the ground
@@ -1509,6 +1509,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       })()
     }
 
+    // Moss takes hold on low flats. Break up its margin with the soil's
+    // own grain before basalt and the hot strand cover it.
+    if (opts.fire) {
+      const low = smoothstep(14, 44, at.y.add(huge.mul(9))).oneMinus()
+      const damp = big.add(mid.mul(.65)).add(grit.mul(.26))
+      const moss = smoothstep(-.16, .32, damp).mul(low).mul(smoothstep(.918, .995, normalY))
+      col = mix(col, color(0x263c1e), moss)
+    }
     // Mask-guard dark basalt rock blending (present on volcanic, crater, and cavern terrains).
     // Basalt mask, shore strand blend, and rich macro warmth/luminance: fused in hardware f16 on shader-f16 WebGPU.
     const preBasalt = col
@@ -2925,7 +2933,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   type GroundPlace = { y: GroundNode; big: GroundNode; mid: GroundNode; fine: GroundNode; cliff: GroundNode; rockAmount: GroundNode }
   type RoadOver = { paved: GroundNode; rut: GroundNode; keep: GroundNode }
 
-  /** Black obsidian flows over Fire's rust soil, laid onto `out` by `mask` (evalKalraithObsidian, #690). */
+  /** Black obsidian flows over soil, laid onto `out` by `mask` (evalKalraithObsidian, #690). */
   const paintObsidian = (out: GroundNode, mask: GroundNode, place: GroundPlace, road?: RoadOver, bedTone?: GroundNode | null): void => {
     const { y, big, mid, fine, cliff, rockAmount } = place
     const obs = mask.toVar()
@@ -3309,7 +3317,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       }
       if (withKalraith) {
         // Kalraith dual-geology (#690): coalesced black obsidian lava-flow veins interwoven through
-        // Volfana's Martian rust soil, with crisp cooled-lava tongues at vein edges and dark
+        // Volfana's loam, with crisp cooled-lava tongues at vein edges and dark
         // crushed-obsidian slate roads where routes cross veins.
         const bedTone = curWide ? float(curWide.x).sub(0.5).toVar() : null
         // A cave's lip cuts through one thick pale bed broadside, and it hung there as a flat plate. Round the lip the beds
@@ -4305,7 +4313,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       curKalraithObs = volcanicGround ? exposedGlass(p.y, surfaceNormal.y, volcanic, makeKalraithObsidian()) : float(0)
       makeBedNodes()
       base = ground(p, surfaceNormal.y, volcanic, false, {
-        beds: true, alpine: biomeAlpine, snow: biomeSnow, lava: biomeLava,
+        beds: true, alpine: biomeAlpine, snow: biomeSnow, lava: biomeLava, fire: biomeFire,
         accent: biomeAccent, volcanicBands: biomeVolcanicBands, ascent: biomeAscent,
         roadWeather: roadWeather ?? undefined,
       })
