@@ -96,8 +96,13 @@ export function pressure(l: TerrainLayout, s: TerrainSettings, x: number, z: num
     const climb = foldHeight(Math.max(0, back - leg.crown)) * (1 + Math.sign(d) * leg.bias / 8)
     // Keep the return face climbable even on the narrowest fractures.
     // The narrowest lips stand one grid interval above the crack floor.
-    const wall = Math.min(.96, .48 + end * .013)
-    const relief = Math.min(climb, end * .48) + Math.min(0, back + leg.crown) * wall
+    // The lower lip sheds a talus slope across the bottom of the split.
+    // The higher side keeps its abrupt, broken return face.
+    const crest = Math.min(climb, end * .48)
+    const toe = leg.gap - leg.crown
+    const low = Math.min(0, (leg.bias > 0 ? -d : d) - toe)
+    const relief = Math.max(crest + Math.min(0, back + leg.crown) * .96,
+      Math.min(end * .48, foldHeight(0) * (1 - Math.abs(leg.bias) / 8)) + low * .49 - Math.max(0, back) * .96)
     height = Math.max(height, relief)
   }
   return height
