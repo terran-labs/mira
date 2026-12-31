@@ -21,7 +21,7 @@ export function rootClear(data: TerrainData, x: number, z: number, radius: numbe
   return !data.layout.spawns.some(p => touches(p, PAD_SURFACE_RADIUS))
     && !data.architectures?.some(p => touches(p, p.radius * p.scale))
     && !data.spaceBases?.some(p => touches(p, p.footprintRadius) || (p.featured && touches(p.featured, 36)))
-    && !data.roads.some(r => withinPolyline(r.points, r.closed, x, z, reach + ROAD_FLAT_HALF))
+    && !data.roads.some(r => withinPolyline(r.points, r.closed, x, z, reach + Math.max(ROAD_FLAT_HALF, r.width / 2)))
 }
 
 /** Cap the long, straight runs of exposed glass. Both shoulders must
@@ -89,10 +89,14 @@ export function placeShelves(data: TerrainData, sample: HeightSampler, clusters:
     }
     // The outer plates spread up to 7 m sideways and 4 m past the lip.
     // Centre each bounding disc between that edge and the 12 m toe.
-    const root = length2D(width / 2 + 7, 8)
+    // Three overlapping discs cover the corners without reserving a
+    // whole slab width ahead of a lip on the opposite side of a road.
+    const band = (width / 2 + 7) / 3, root = length2D(band, 8)
     for (const sign of [-1, 1]) {
       const offset = sign * (gap + 4)
-      if (!rootClear(data, x + dx * offset, z + dz * offset, root)) return false
+      for (const across of [-2 * band, 0, 2 * band]) {
+        if (!rootClear(data, x + dx * offset + dz * across, z + dz * offset - dx * across, root)) return false
+      }
     }
     for (let i = 0; i < cells.length; i++) {
       const k = cells[i]

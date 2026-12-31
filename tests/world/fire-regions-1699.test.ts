@@ -34,7 +34,7 @@ it('keeps Fire land and placement decisions reproducible across browsers', () =>
 it('keeps a glass root clear even when its centre is beyond the graded shoulder', () => {
   const terrain = {
     size: 2048, layout: { spawns: [{ x: 300, z: 0 }] },
-    roads: [{ closed: false, points: [{ x: 0, z: -100 }, { x: 0, z: 100 }] }],
+    roads: [{ width: 11, closed: false, points: [{ x: 0, z: -100 }, { x: 0, z: 100 }] }],
     architectures: [{ kind: 'spine-ramp', x: 600, z: 0, radius: 22, scale: 2 }],
     spaceBases: [{ x: 900, z: 0, footprintRadius: 60 }],
   } as TerrainData
