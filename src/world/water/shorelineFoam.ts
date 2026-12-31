@@ -380,14 +380,18 @@ export class ShorelineTile {
 const state = new T.Vector4()
 let refresh: ((p: T.Vector3, scene: T.Scene, gpu: boolean) => void) | undefined
 let sharedMap: T.DataTexture | undefined
+// Keep the river placeholder and sea bindings identical so the two water
+// materials share one WebGPU pipeline during entry.
+function foamTexture(size: number) {
+  const map = new T.DataTexture(new Uint8Array(size * size * 2), size, size, T.RGFormat)
+  map.magFilter = map.minFilter = T.LinearFilter
+  map.name = 'Shoreline foam'
+  map.needsUpdate = true
+  return map
+}
+
 export function shorelineMap() {
-  if (!sharedMap) {
-    sharedMap = new T.DataTexture(new Uint8Array(CELLS * 2), N, N, T.RGFormat)
-    sharedMap.magFilter = sharedMap.minFilter = T.LinearFilter
-    sharedMap.name = 'Shoreline foam'
-    sharedMap.needsUpdate = true
-  }
-  return sharedMap
+  return sharedMap ??= foamTexture(N)
 }
 export const shoreWindow = uniform(state).setGroup(renderGroup).onRenderUpdate(({ camera, scene, renderer }) => {
   state.z = state.w = 0
@@ -436,8 +440,7 @@ export function createShoreFoam(level: { readonly value: number } | null) {
     if (tile.update(p.x, p.z, y, time, bed, scene, runup)) sharedMap.needsUpdate = true
     state.set(tile.x + 32, tile.z + 32, Number(tile.active && coast), Number(tile.active && swash))
   }
-  const inert = level ? null : new T.DataTexture(new Uint8Array(2), 1, 1, T.RGFormat)
-  if (inert) inert.needsUpdate = true
+  let inert: T.DataTexture | undefined
   const window = level ? shoreWindow : uniform(new T.Vector4()).setGroup(renderGroup)
   return {
     setBed(value: WaterBed) { bed = value; coast = false; tile = undefined; lakes = undefined },
@@ -454,7 +457,7 @@ export function createShoreFoam(level: { readonly value: number } | null) {
       bed = undefined
     },
     foam(at: T.Node<'vec2'>, lace: () => T.Node<'float'>, streak?: () => T.Node<'float'>) {
-      const sampler = texture(inert ?? shorelineMap())
+      const sampler = texture(level ? shorelineMap() : (inert ??= foamTexture(1)))
       return Fn(() => {
         const result = float(0).toVar()
         const delta = at.sub(window.xy).toVar()
