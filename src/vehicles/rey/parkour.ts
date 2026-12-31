@@ -204,7 +204,8 @@ export class Parkour {
     this.landing = Math.max(0, this.landing - dt)
     if (grounded) {
       this.spentWall = false
-      if (this.peak - p.y > 3.5) this.landing = .22
+      // A drop of more than a storey is rolled out (the owner, 31 December 2026: "more kind of ninja ... parkour tucks and rolls").
+      if (this.peak - p.y > 2.4) this.landing = .22
       this.peak = p.y
     }
     forward.set(fx, 0, fz)
@@ -217,7 +218,8 @@ export class Parkour {
         this.enter(grounded ? 'ground' : 'air')
       }
     }
-    if (grounded && this.landing && this.brace && !this.low) {
+    // Braced for by a key, or carried by its own momentum: running off a drop rolls by itself.
+    if (grounded && this.landing && (this.brace || speed > 3.2) && !this.low) {
       this.enter('roll')
       this.speed = speed * .85
       this.brace = this.landing = this.buffered = 0

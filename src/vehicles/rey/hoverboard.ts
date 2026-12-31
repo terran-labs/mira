@@ -13,6 +13,10 @@
  *   - Single unbroken travelling maglev wave ribbon flowing continuously along the entire
  *     underside of the board, flaring warmly when automatic maglev landing cushion activates.
  *   - The membrane and the wave split per fragment at the local water surface.
+ *   - The wave is laid on the ground where the ground comes up to it (`conformGlow`): over a
+ *     crest or across a slope it bends to the land a hand's width above it, so it is never cut
+ *     off along a hard line (the owner, 31 December 2026: "some kind of smoother projector so it
+ *     never cuts into the terrain").
  */
 import { REY_BOARD_LENGTH, REY_BOARD_WIDTH, boardDeckHeight, boardWidthAt } from './boardContact'
 import * as T from 'three/webgpu'
@@ -58,6 +62,37 @@ function buildSnowboardFieldGeometry(length = 1.72, width = 0.48, segL = 24, seg
   geom.setIndex(indices)
   geom.computeVertexNormals()
   return geom
+}
+
+/** The glow keeps this far above the ground it is laid on (m). */
+export const GLOW_GROUND_MARGIN = 0.04
+/** No part of the glow is lifted further than this from its place under the deck (m). */
+export const GLOW_MAX_LIFT = 0.6
+/** Places along and across the glow where the ground is asked. The rest is read between them. */
+const GLOW_ALONG = 7, GLOW_ACROSS = 3
+
+/**
+ * How far each asked place has to rise, in metres of world height, to clear the ground by
+ * `GLOW_GROUND_MARGIN`. `heights` holds the place's own height and the ground's under it, in
+ * pairs. Returns the largest lift; a ground that is not known lifts nothing.
+ */
+export function glowLifts(heights: ArrayLike<number>, lifts: Float32Array): number {
+  let most = 0
+  for (let i = 0; i < lifts.length; i++) {
+    const own = heights[i * 2], ground = heights[i * 2 + 1]
+    const lift = Number.isFinite(own) && Number.isFinite(ground) ? Math.min(GLOW_MAX_LIFT, Math.max(0, ground + GLOW_GROUND_MARGIN - own)) : 0
+    lifts[i] = lift
+    if (lift > most) most = lift
+  }
+  return most
+}
+
+/** The lift at a point of the glow, `u` across and `v` along it (0 to 1), read between the asked places. */
+export function glowLiftAt(lifts: ArrayLike<number>, u: number, v: number): number {
+  const x = Math.max(0, Math.min(1, u)) * (GLOW_ACROSS - 1), z = Math.max(0, Math.min(1, v)) * (GLOW_ALONG - 1)
+  const i = Math.min(GLOW_ACROSS - 2, Math.floor(x)), j = Math.min(GLOW_ALONG - 2, Math.floor(z))
+  const fx = x - i, fz = z - j, at = (a: number, b: number) => lifts[b * GLOW_ACROSS + a]
+  return (at(i, j) * (1 - fx) + at(i + 1, j) * fx) * (1 - fz) + (at(i, j + 1) * (1 - fx) + at(i + 1, j + 1) * fx) * fz
 }
 
 export interface HoverboardShaderBundle {
@@ -179,6 +214,12 @@ export class EnergyHoverboard {
   private level: 0 | 1 | 2 = 0
   private deployAmount = 0
   private elapsed = 0
+  /** The wave's vertices as built, flat under the deck. */
+  private readonly waveRest: Float32Array
+  private readonly glowHeights = new Float32Array(GLOW_ALONG * GLOW_ACROSS * 2)
+  private readonly glowLift = new Float32Array(GLOW_ALONG * GLOW_ACROSS)
+  private readonly glowPoint = new T.Vector3()
+  private glowLifted = false
 
   constructor(initialTint: T.ColorRepresentation = '#49e6ff') {
     this.object.name = 'rey-hoverboard'
@@ -197,6 +238,10 @@ export class EnergyHoverboard {
     this.waveMesh.name = 'rey-hoverboard-maglev-wave'
     this.waveMesh.position.y = -0.095
     this.waveMesh.renderOrder = 1
+    this.waveRest = Float32Array.from(waveGeometry.getAttribute('position').array)
+    // Room for the lift, so a glow laid on a crest is not culled with the flat one's bounds.
+    waveGeometry.computeBoundingSphere()
+    waveGeometry.boundingSphere!.radius += GLOW_MAX_LIFT
 
     this.object.add(this.deckMesh, this.waveMesh)
     this.object.visible = false
@@ -248,6 +293,54 @@ export class EnergyHoverboard {
     // Maglev wave thickens slightly underneath during landing cushion flare.
     this.waveMesh.position.y = -0.095 - this.bundle.cushion.value * 0.08
     this.object.visible = this.deployAmount > 0.01
+  }
+
+  /**
+   * Lay the glow on the ground where the ground reaches it. Call once the board stands where it
+   * will be drawn. `groundAt` is the height of the land at a place in the world. The ground is
+   * asked at 21 places and each vertex rises straight up by what lies between them, so the
+   * ribbon bends over a crest instead of passing through it. Away from the ground it costs the
+   * 21 questions and writes nothing.
+   */
+  conformGlow(groundAt: ((x: number, z: number) => number) | undefined): void {
+    const wave = this.waveMesh, position = wave.geometry.getAttribute('position') as T.BufferAttribute
+    const rest = this.waveRest, lifts = this.glowLift, heights = this.glowHeights, p = this.glowPoint
+    let most = 0
+    if (groundAt && this.object.visible && wave.visible) {
+      wave.updateWorldMatrix(true, false)
+      const halfL = 1.66 * 0.5
+      for (let j = 0; j < GLOW_ALONG; j++) {
+        const s = j / (GLOW_ALONG - 1) * 2 - 1, half = boardWidthAt(s, 0.56)
+        for (let i = 0; i < GLOW_ACROSS; i++) {
+          const across = i / (GLOW_ACROSS - 1) * 2 - 1, k = (j * GLOW_ACROSS + i) * 2
+          p.set(across * half, boardDeckHeight(s, across), s * halfL).applyMatrix4(wave.matrixWorld)
+          heights[k] = p.y
+          heights[k + 1] = groundAt(p.x, p.z)
+        }
+      }
+      most = glowLifts(heights, lifts)
+    }
+    if (most <= 0) {
+      if (!this.glowLifted) return
+      ;(position.array as Float32Array).set(rest)
+      position.needsUpdate = true
+      this.glowLifted = false
+      return
+    }
+    // Straight up in the world, said in the wave's own frame: the second row of its rotation.
+    const e = wave.matrixWorld.elements
+    let ux = e[1], uy = e[5], uz = e[9]
+    const scale = Math.hypot(ux, uy, uz) || 1, per = 1 / (scale * scale)
+    ux *= per; uy *= per; uz *= per
+    const uv = wave.geometry.getAttribute('uv') as T.BufferAttribute, out = position.array as Float32Array
+    for (let n = 0; n < position.count; n++) {
+      const lift = glowLiftAt(lifts, uv.getX(n), uv.getY(n))
+      out[n * 3] = rest[n * 3] + ux * lift
+      out[n * 3 + 1] = rest[n * 3 + 1] + uy * lift
+      out[n * 3 + 2] = rest[n * 3 + 2] + uz * lift
+    }
+    position.needsUpdate = true
+    this.glowLifted = true
   }
 
   dispose(): void {

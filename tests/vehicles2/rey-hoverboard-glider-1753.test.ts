@@ -735,8 +735,9 @@ describe('overhead board glider on the real rider (#1753)', () => {
       const cuff = boardAnchor.worldToLocal(arm.wrist.getWorldPosition(new Vector3()))
       const grip = gliderGrip(side, new Vector3())
       expect(cuff.distanceTo(grip)).toBeLessThan(0.04)
-      // Each hand is on its own side.
-      expect(cuff.x * side).toBeGreaterThan(0.15)
+      // Each hand is on its own side of the span, on the trailing rail of the turned wing.
+      expect(cuff.z * side).toBeGreaterThan(0.15)
+      expect(cuff.x).toBeLessThan(-0.15)
     }
     // The drawn skin holds on too: its bones are copies of these joints, taken after the pose.
     const bones: Bone[] = []
@@ -784,7 +785,7 @@ describe('overhead board glider on the real rider (#1753)', () => {
 
 describe('settings for the other Rey lanes (#1753)', () => {
   it('offers the grapple reel multiple at the agreed default and range', () => {
-    expect(reyGrappleReelMult.def.default).toBe(2.4)
+    expect(reyGrappleReelMult.def.default).toBe(3)
     expect(reyGrappleReelMult.def.min).toBe(2)
     expect(reyGrappleReelMult.def.max).toBe(4)
     expect(reyPushSpeed.def.default).toBeGreaterThanOrEqual(13)

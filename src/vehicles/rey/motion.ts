@@ -21,6 +21,11 @@ export interface ReyMotionInput {
    * hangs in the wing's lee, so it streams behind the back and stays below the raised arms.
    */
   readonly glider?: Readonly<{ deployed: boolean; swing: number; bankRad: number; pitchRad: number }>
+  /**
+   * The air tuck on the board, 0 to 1 (#1753): hips down onto the heels, chest over the knees
+   * and the arms drawn in, while the board flips or spins.
+   */
+  readonly tuck?: number
   /** True when the interpolated root already carries Rapier's board bank. */
   readonly physicalBank?: boolean
   readonly reset?: boolean
@@ -126,6 +131,7 @@ export class ReyMotion {
   private climbing = 0
   private climbTime = 0
   private grab = 0
+  private tucked = 0
   /** How far the right arm has gone from its own pose into the wave, 0 to 1, and the wave's clock. */
   private waveWeight = 0
   private waveClock = 0
@@ -265,6 +271,14 @@ export class ReyMotion {
       rig.torso.rotation.set(mix(rig.torso.rotation.x, -1.07, grab),
         mix(rig.torso.rotation.y, -.22, grab), mix(rig.torso.rotation.z, .77, grab))
     }
+    // The tuck folds what the grab has not already folded.
+    const tucked = this.tucked = (Number.isFinite(p.tuck) ? MathUtils.clamp(p.tuck!, 0, 1) : 0) * blend * (1 - grab)
+    if (tucked) {
+      rig.pelvis.position.y = mix(rig.pelvis.position.y, -.5, tucked)
+      rig.pelvis.position.z = mix(rig.pelvis.position.z, .03, tucked)
+      rig.pelvis.rotation.x = mix(rig.pelvis.rotation.x, -.3, tucked)
+      rig.torso.rotation.x = mix(rig.torso.rotation.x, -.86, tucked)
+    }
     if (p.climb) {
       const pull = ease(t, .32, .93)
       const push = ease(t, 1.045, 1.38)
@@ -323,6 +337,15 @@ export class ReyMotion {
       rig.rightArm.shoulder.rotation.set(armX + armSwing - blend * steer * 0.22, 0, armZ + twist * strafe * 0.12)
       rig.leftArm.elbow.rotation.set(elbow - .21 * armSwing + .16 * follow - .05 * balance, 0, 0)
       rig.rightArm.elbow.rotation.set(elbow + .21 * armSwing - .16 * follow + .05 * balance, 0, 0)
+      if (tucked) {
+        // Arms round the knees. Positive pitch swings the hands forward.
+        for (const arm of [rig.leftArm, rig.rightArm]) {
+          const side = arm === rig.leftArm ? -1 : 1
+          arm.shoulder.rotation.x = mix(arm.shoulder.rotation.x, .95, tucked)
+          arm.shoulder.rotation.z = mix(arm.shoulder.rotation.z, side * .22, tucked)
+          arm.elbow.rotation.x = mix(arm.elbow.rotation.x, 1.35, tucked)
+        }
+      }
       if (this.guard > .001) {
         for (const arm of [rig.leftArm, rig.rightArm]) {
           arm.shoulder.rotation.x = mix(arm.shoulder.rotation.x, -.2, this.guard)
