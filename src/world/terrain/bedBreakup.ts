@@ -301,6 +301,7 @@ export function bedLedgeHeight(
   seam = 1,
   jointRaw = 0,
   glass = false,
+  filledCracks = false,
 ): number {
   if (!Number.isFinite(coord + x + z + bedWidth + foot + cliff)) return 0
   const bedPixel = foot / bedWidth * 1.3
@@ -312,7 +313,7 @@ export function bedLedgeHeight(
   const rock = bedExposure(cliff)
   if (seenBase * rock <= 0.002) return 0
   const st = bedState(coord, x, z, seed)
-  const open = partingOpen(Math.floor(coord + 0.5), x, z, seam) * (glass ? 1 : 1 - smooth(0.012, 0.06, foot / bedWidth))
+  const open = partingOpen(Math.floor(coord + 0.5), x, z, seam) * (filledCracks ? 1 - smooth(0.012, 0.06, foot / bedWidth) : 1)
   const u = through * 2 - 1, u2 = u * u
   const tall = hard * 0.55 + 0.45
   const thin = Math.min(st.thick, 1)

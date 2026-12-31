@@ -2535,7 +2535,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   }, { pos: 'vec3', return: 'vec3' })
   const graniteStructure = () => graniteStructureFn(p)
   const makeGeologyNodes = (curSnow: GroundNode | null, withAlpine = false, pavedNode: GroundNode = curRoadPad.paved,
-    withTier2 = true, ascentCoverage?: GroundNode) => {
+    withTier2 = true, ascentCoverage?: GroundNode, filledCracks = false) => {
     const bedWidth = withAlpine ? geologyRock.x.mul(mix(1, 1.55, granite)) : geologyRock.x
     const bedPixelOf = () => worldFoot.div(bedWidth).mul(1.3)
     const core: GroundNode | null = curBed
@@ -2607,14 +2607,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const state: GroundNode | null = core ? Fn(() => {
       const out = vec4(0, 0, 1, 0).toVar()
       const bedIn = vec4(bed).toVar(), coreIn = vec4(core).toVar(), openIn = parted ? float(parted).toVar() : null
-      const foot = worldFoot.toVar()
+      const foot = filledCracks ? worldFoot.toVar() : null
       If(bedIn.y.mul(bedIn.z).greaterThan(0.002), () => {
         // Alpine's sheeted granite counts its own beds, so its package is its own as well.
         const share = withAlpine ? bedShareFn(bedIn.x.floor().add(0.5).mul(BED_BREAK.pack / (BED_BREAK.thin + 1)), p, uBedBreak.w) : coreIn.w
         // Use the same scale on both sides, even where a thin bed meets a thick one.
         // A subpixel crack should lose its relief and shade together.
         const open = (openIn ?? partingOpenFn(bedIn.x, p, fine)).mul(uBedSeam.x)
-        const visible = glassWorld() ? open : open.mul(invHermite(foot.div(bedWidth), 0.012, 1 / 0.048))
+        const visible = foot ? open.mul(invHermite(foot.div(bedWidth), 0.012, 1 / 0.048)) : open
         out.assign(bedStateFn(bedIn.x, share, visible))
       })
       return out
@@ -2657,7 +2657,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             // A parting is as open as its own number says, and breaks off where the stone has healed.
             // Both sides of the crack share the nominal bed width. Using each
             // layer's thickness here leaves a step where thin and thick beds meet.
-            const band = (stateIn && !glassWorld()
+            const band = (stateIn && filledCracks
               ? invHermite(max(edge, bedPixelOf().mul(3)), 0.012, 1 / 0.048)
               : float(1).sub(smoothstep(0.012, max(float(0.06), bedPixel.mul(2.5)), edge))).toVar()
             If(band.greaterThan(0.001), () => {
@@ -4428,7 +4428,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         curLookAux = biomeRouteLook ? makeLookAux(curSnowNode ?? float(0), curLookPat, includeDecking, curRoadPad.padMask, curRoadPad.roadAlong, roadWeather) : vec4(0.8, 0, 0, 0)
       }
       const effectiveGeo = geologyOn && !usePbrAlpine
-      curGeo = effectiveGeo ? makeGeologyNodes(curGlacial ? curGlacial.held : curSnowNode, biomeAlpine, curRoadPad.paved, geoTier2, curAscentGranite?.w) : curGeo
+      // Snow and moss fill fine cracks. Bare cliffs keep their dark partings at distance.
+      curGeo = effectiveGeo ? makeGeologyNodes(curGlacial ? curGlacial.held : curSnowNode, biomeAlpine,
+        curRoadPad.paved, geoTier2, curAscentGranite?.w, biomeGlacial || biomeLayeredPack === 'mire') : curGeo
       curMarsSignal = biomeMars ? makeMarsSignal(curSnowNode, base.rockAmount, curRoadPad.paved) : vec4(0, 0, 0, 0)
       curDesertAeolian = biomeDesert
         ? makeAeolianSandSignal({
