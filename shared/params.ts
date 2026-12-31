@@ -295,6 +295,14 @@ export const worldGravity = defineParam({
   default: 9.81, min: 0.81, max: 18.81, step: 0.01,
 })
 
+export const MARS_GRAVITY = 3.72
+export const MARS_ATMOSPHERE = 0.32
+/** Flight density relative to Earth. The Moon keeps its clear sky at every setting. */
+export const worldAtmosphere = defineParam({
+  id: 'world.atmosphere', label: 'Atmospheric Density', group: 'World', scope: 'world',
+  default: 1, min: 0, max: 3, step: 0.01,
+})
+
 // Stable numeric wire values. Links may also name the weather directly.
 export const VOLCANIC_SKIES = ['auto', 'void-ion-ring', 'lenticular-anvil', 'pyrocumulus-lightning', 'laminar-strata-rays'] as const
 export const volcanicSkyRegime = defineParam<number>({

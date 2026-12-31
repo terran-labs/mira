@@ -4,11 +4,24 @@
  * travel as ordinary shared sliders. No renderer imports.
  *
  * Every world with air gets plainly visible height fog; an airless world gets none (and,
- * through world.atmosphere, no wind or wind sound either). Densities are chosen so the main
+ * through atmosphereValue, no wind or wind sound either). Densities are chosen so the main
  * volcano stays visible from every spawn pad: tests/weather/fog.test.ts checks it on each
  * world that is generated on this branch.
  */
 import type { ParamValue } from '../../../shared/params'
+
+/** Keep each sky's optical depth at the new flight defaults. Rift needs thin
+ * dust for blue sunsets, Mire and Obsidian have heavier haze, and the Moon
+ * has no visible air. Slider changes still scale the sky down to vacuum. */
+export function skyDensity(look: unknown, density: number): number {
+  switch (look) {
+    case 5: return Math.min(3, density * 1.12)
+    case 7: return 0
+    case 8: return Math.min(3, density * 1.42)
+    case 9: return density * 0.32
+    default: return density
+  }
+}
 
 function haze(density: number, height: number, tint: [number, number, number], amount: number): Record<string, ParamValue> {
   return {

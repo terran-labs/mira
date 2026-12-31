@@ -6,7 +6,7 @@ import { PLANETS, applyPlanet } from '../../src/world/planets'
 import { EARTH_RAYLEIGH, betaM, betaR, type SkyParams } from '../../src/world/sky/skyMath'
 import { worldAtmosphere } from '../../src/world/terrain/settings'
 import { aerialDensityNow, hazeNow } from '../../src/world/weather/fog'
-import { MAX_ATMOSPHERE } from '../../src/world/weather/params'
+import { atmosphereValue, MAX_ATMOSPHERE } from '../../src/world/weather/params'
 
 afterEach(() => {
   applyPlanet('volcanic', 1, { source: 'preset' })
@@ -58,18 +58,15 @@ describe('dense atmosphere', () => {
     }
   })
 
-  it('gives dense atmospheres to Mire and Obsidian and thin air to Ares IV, while keeping baseline planets at 1 and Moon at 0', () => {
-    const denseIds = new Set(['swamp', 'obsidian'])
+  it('keeps the Moon sky clear at Mars flight density and starts every other planet at Earth density', () => {
     for (const p of PLANETS) {
       applyPlanet(p.id, 1, { source: 'preset' })
       const air = params.get('world.atmosphere')?.value
-      if (p.id === 'moon') expect(air, p.id).toBe(0)
-      else if (denseIds.has(p.id)) expect(air, p.id).toBeGreaterThan(1)
-      // Thin, not airless: sound, haze and a sky, at about a third of the usual.
-      else if (p.id === 'ares') { expect(air, p.id).toBeGreaterThan(0.2); expect(air, p.id).toBeLessThan(0.45) }
-      else expect(air, p.id).toBe(1)
+      expect(air, p.id).toBe(p.id === 'moon' ? 0.32 : 1)
+      if (p.id === 'moon') expect(atmosphereValue()).toBe(0)
+      else expect(atmosphereValue(), p.id).toBeGreaterThan(0)
     }
-    expect(lobbyLook('swamp').airDepth).toBeGreaterThan(lobbyLook('alpine').airDepth)
+    expect(lobbyLook('moon').airDepth).toBe(0)
   })
 
   it('deepens wind rumble without clipping loudness in dense atmospheres', () => {

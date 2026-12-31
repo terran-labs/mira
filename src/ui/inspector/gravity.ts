@@ -1,38 +1,50 @@
-import { params, worldGravity, type ParamValue } from '../../../shared/params'
-import { EARTH_GRAVITY, planetGravity } from '../../world/planetFacts'
-import { planetById } from '../../world/planetRecipes'
+import { MARS_ATMOSPHERE, MARS_GRAVITY, params, worldAtmosphere, worldGravity, type Param, type ParamValue } from '../../../shared/params'
+import { EARTH_GRAVITY } from '../../world/planetFacts'
 import { canEditWorld } from '../worldPermissions'
 
-// The former Ares recipe used this before its default returned to Earth gravity.
-const marsGravity = 3.72
-const moonGravity = planetGravity(planetById('moon')!)
-const PRESETS = {
+// The Moon preset is the physical Moon. Alpine's moon starts at Mars gravity for play.
+const lunarGravity = 1.62
+const gravity = {
   earth: { label: 'Earth (1 g)', value: worldGravity.def.default },
-  mars: { label: `Mars (${(marsGravity / EARTH_GRAVITY).toFixed(2)} g)`, value: marsGravity },
-  moon: { label: `Moon (${(moonGravity / EARTH_GRAVITY).toFixed(2)} g)`, value: moonGravity },
-} as const
-type GravityPreset = keyof typeof PRESETS
-const presetIds = Object.keys(PRESETS) as GravityPreset[]
-
-export function selectedGravityPreset(value: ParamValue): GravityPreset | undefined {
-  return presetIds.find(id => PRESETS[id].value === value)
+  mars: { label: `Mars (${(MARS_GRAVITY / EARTH_GRAVITY).toFixed(2)} g)`, value: MARS_GRAVITY },
+  moon: { label: `Moon (${(lunarGravity / EARTH_GRAVITY).toFixed(2)} g)`, value: lunarGravity },
+}
+const density = {
+  vacuum: { label: 'Vacuum', value: 0 },
+  mars: { label: 'Mars', value: MARS_ATMOSPHERE },
+  earth: { label: 'Earth', value: worldAtmosphere.def.default },
+  thick: { label: 'Thick air', value: 2 },
 }
 
-export function applyGravityPreset(preset: GravityPreset): void {
-  if (canEditWorld()) params.set(worldGravity.def.id, PRESETS[preset].value, 'local')
+function presets<T extends string>(param: Param<number>, choices: Record<T, { label: string; value: number }>) {
+  const ids = Object.keys(choices) as T[]
+  return {
+    param, choices, ids,
+    selected: (value: ParamValue) => ids.find(id => choices[id].value === value),
+    apply: (id: T) => { if (canEditWorld()) params.set(param.def.id, choices[id].value, 'local') },
+  }
 }
 
-/** World presets follow the slider, including custom and remotely applied gravity. */
-export function gravityPresets() {
+export const gravityPresets = presets(worldGravity, gravity)
+export const densityPresets = presets(worldAtmosphere, density)
+
+/** Keep preset highlights in sync with custom slider values, resets and room updates. */
+export function worldPresets(id: string) {
+  return id === worldGravity.def.id
+    ? presetButtons(gravityPresets, 'World gravity presets')
+    : presetButtons(densityPresets, 'Atmospheric density presets')
+}
+
+function presetButtons<T extends string>(set: ReturnType<typeof presets<T>>, label: string) {
   const element = document.createElement('div')
   element.className = 'wi-seg wi-gravity-presets'
   element.setAttribute('role', 'group')
-  element.setAttribute('aria-label', 'World gravity presets')
-  const buttons = presetIds.map(id => {
+  element.setAttribute('aria-label', label)
+  const buttons = set.ids.map(id => {
     const button = document.createElement('button')
     button.type = 'button'
-    button.textContent = PRESETS[id].label
-    button.addEventListener('click', () => applyGravityPreset(id))
+    button.textContent = set.choices[id].label
+    button.addEventListener('click', () => set.apply(id))
     // Keep native keyboard activation without sending Space to the vehicle.
     button.addEventListener('keydown', event => {
       if (event.key === 'Enter' || event.key === ' ') event.stopPropagation()
@@ -41,7 +53,7 @@ export function gravityPresets() {
     return { id, button }
   })
   const sync = (value: ParamValue) => {
-    const selected = selectedGravityPreset(value)
+    const selected = set.selected(value)
     const editable = canEditWorld()
     for (const { id, button } of buttons) {
       button.disabled = !editable
@@ -49,6 +61,6 @@ export function gravityPresets() {
       button.setAttribute('aria-pressed', String(id === selected))
     }
   }
-  sync(worldGravity.value)
+  sync(set.param.value)
   return { element, sync }
 }

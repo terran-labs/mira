@@ -19,7 +19,7 @@ import { CAMERA_MODE_CHOICES, normalizeCameraMode } from '../../core/cameraModes
  * It is built from the parameter registry and knows no particular property: define one
  * anywhere and it appears. The data side is model.ts, which has no DOM and is tested alone.
  */
-import { GLASS_LIQUID, params, worldGravity, type ParamValue } from '../../../shared/params'
+import { GLASS_LIQUID, params, worldAtmosphere, worldGravity, type ParamValue } from '../../../shared/params'
 import { isMergedWorld, recipeIdForLook } from '../../../shared/recipes'
 import { applyPreset, matchPreset, presetsFor } from '../../../shared/presets'
 import { canEditWorld, resetRefusal, resetWorld } from '../worldPermissions'
@@ -39,7 +39,7 @@ import { bindStepRange } from './stepRange'
 import { cardsToClose, shareHeights, type FitCard } from './cardFit'
 import './me-card.css'
 import { restorePlayerName, savedPlayerName, savePlayerName } from '../playerName'
-import { gravityPresets } from './gravity'
+import { worldPresets } from './gravity'
 import { bindSearchState, rankedActions, searchText, settingsTerms, settingWords, PHONE_HOME_BUSY, type SearchAction } from '../searchVocabulary'
 import { phoneHome } from '../../world/ufo/phoneHome'
 /** The master volume's parameter, whose row carries the mute button (#747). */
@@ -1663,7 +1663,8 @@ export class Inspector {
       // and write the label only when it changes (liveText.ts says why).
       const display = (text: string) => { setLiveText(number, text); const label = `${def.label}: ${text}, edit`; if (number.getAttribute('aria-label') !== label) number.setAttribute('aria-label', label) }
       const percent = this.options.percent?.(def) ?? false
-      const shown = (value: ParamValue) => percent ? `${formatInt(Number(value) * 100)}%` : show(toShown(value), view)
+      const shown = (value: ParamValue) => def.id === worldAtmosphere.def.id ? Number(value).toFixed(2)
+        : percent ? `${formatInt(Number(value) * 100)}%` : show(toShown(value), view)
       number.addEventListener('click', () => this.edit(def, number))
       number.addEventListener('keydown', event => { if (event.key === 'F2') { event.preventDefault(); this.edit(def, number) } })
       // A property marked deferred (the terrain rebuilds) applies when the slider is let go.
@@ -1680,13 +1681,13 @@ export class Inspector {
       format = shown
       if (ranged) { track = input; notch = value => fraction(def, value) }
       sync = value => {
-        if (def.id === worldGravity.def.id || document.activeElement !== input) input.value = String(toShown(value))
+        if (def.id === worldGravity.def.id || def.id === worldAtmosphere.def.id || document.activeElement !== input) input.value = String(toShown(value))
         display(shown(value))
       }
       if (percent) number.dataset.percent = ''
     }
-    if (def.id === worldGravity.def.id) {
-      const presets = gravityPresets()
+    if (def.id === worldGravity.def.id || def.id === worldAtmosphere.def.id) {
+      const presets = worldPresets(def.id)
       row.append(presets.element)
       const syncSlider = sync
       sync = value => { syncSlider(value); presets.sync(value) }
