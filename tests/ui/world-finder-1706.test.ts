@@ -273,8 +273,8 @@ describe('In this world stylized card, SVG silhouettes, touch scroll, and Search
     // Clicking a category row switches to a full-card drill-down view sorted nearest-first with a pinned back header.
     const categoriesWrap = el.querySelector('.finder-categories')!
     const drillWrap = el.querySelector('.finder-drill')!
-    const backBtn = el.querySelector('.finder-head .finder-back')!
-    const headTitle = el.querySelector('.finder-head h3')!
+    const backBtn = head.querySelector('.finder-back')!
+    const headTitle = head.querySelector('h3')!
     expect(categoriesWrap.hidden).toBe(false)
     expect(drillWrap.hidden).toBe(true)
     expect(backBtn.hidden).toBe(true)
