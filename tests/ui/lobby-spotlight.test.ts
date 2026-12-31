@@ -248,16 +248,19 @@ it('lets Escape finish IME editing before closing Spotlight', () => {
   }
 })
 
-it('uses concise Find wording on the modal header and restores it after Help (#1706)', () => {
+it('opens with the Find field alone and reserves title and close controls for Help (#1815)', () => {
   const f = openSpotlight()
   try {
-    expect(f.dialog.innerHTML).toContain('<h2 id="lobby-spotlight-title">Find</h2>')
+    expect(f.dialog.innerHTML.indexOf('<input')).toBeLessThan(f.dialog.innerHTML.indexOf('<button'))
+    expect(f.dialog.innerHTML).toContain('placeholder="Find friends, places, settings"')
+    expect(f.dialog.innerHTML).toContain('<h2 id="lobby-spotlight-title" hidden>Find</h2>')
     expect(f.dialog.innerHTML).toContain('aria-label="Find"')
-    expect(f.dialog.innerHTML).toContain('aria-label="Close find"')
+    expect(f.dialog.innerHTML).toContain('class="card-close" hidden')
     f.spotlight.showHelp('search')
     expect(f.dialog.querySelector('h2').textContent).toBe('Help & Controls')
     f.dialog.querySelector('.spotlight-back').onclick!()
-    expect(f.dialog.querySelector('h2').textContent).toBe('Find')
+    expect(f.dialog.querySelector('h2').hidden).toBe(true)
+    expect(f.dialog.querySelector('.card-close').hidden).toBe(true)
   } finally {
     f.abort.abort()
   }

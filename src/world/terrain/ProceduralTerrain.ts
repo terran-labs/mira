@@ -34,7 +34,7 @@ import { localTerrainCeiling, updateGroundClearance } from './limbEase'
 import { AlienSkyMesh } from '../sky/AlienSkyMesh'
 import { geographyOf, type GeographyPlace } from '../guide/geography'
 import { isHotSpringExposed, resolveBiomeContext, riverDropExposure, worldHasMoltenLava } from '../biomeCanon'
-import type { FloraPick, MeetSoFar, MeetStart, RailLine, SpawnPoint, Terrain, TerrainLandmark, TerrainRenderQuality, TerrainRoadPath, TerrainStaticObstacle, TerrainSummit, TerrainVent } from '../Terrain'
+import type { FloraPick, GatheringSite, MeetSoFar, MeetStart, RailLine, SpawnPoint, Terrain, TerrainLandmark, TerrainRenderQuality, TerrainRoadPath, TerrainStaticObstacle, TerrainSummit, TerrainVent } from '../Terrain'
 import { BUILT_BASE_COLOR, LANDMARK_DEFAULT_COLORS } from '../../../shared/mapParams'
 import { recipeIdForLook } from '../../../shared/recipes'
 import { archClearingDiscs, withoutArchPlants } from '../arch/archClearing'
@@ -59,7 +59,7 @@ import { RIVER_WIDEN } from './riverConstants'
 import { lavaSurfaceAt, liquidFlowAt, riverProfileAt, riverStripAt, riverSurfaceRevision } from './lava'
 import { magmaGeyserForce } from './geysers'
 import { chimePlates } from '../chime/params'
-import { chimeObstacles, chimeSearchSteps, singerClearings } from '../chime/sites'
+import { chimeObstacles, chimeSearchSteps, chimeSites, singerClearings, singerPlace } from '../chime/sites'
 import { slabObstacles } from '../creatures/drylandFauna/lizards/slab'
 import { monumentForceAt } from './monumentLayout'
 import { Monument } from './MonumentSystem'
@@ -4280,6 +4280,21 @@ export class ProceduralTerrain implements Terrain {
     const mark = this.skyFloorMark
     if (at ? mark?.x === at.x && mark.z === at.z : !mark) return
     this.skyFloorMark = at && { x: at.x, z: at.z, kind: 'skyfloor', color: LANDMARK_DEFAULT_COLORS.skyfloor }
+  }
+
+  gatheringSites(): GatheringSite[] {
+    const sites: GatheringSite[] = []
+    const { caverns, riftTraffic } = this.data
+    const hearth = caverns?.find(c => c.yetiSanctuary)?.yetiSanctuary
+    if (hearth) sites.push({ kind: 'hearth', x: hearth.hearthX, y: hearth.hearthY, z: hearth.hearthZ })
+    if (riftTraffic) {
+      const { town, port } = riftTraffic
+      sites.push({ kind: 'town', x: town.x, y: town.y, z: town.z }, { kind: 'port', x: port.x, y: port.y, z: port.z })
+    }
+    const singer = singerPlace(this.data)
+    const court = singer && chimeSites(this.data)[singer.site]
+    if (court?.sanctuary) sites.push({ kind: 'choir', x: court.x, y: court.y, z: court.z })
+    return sites
   }
 
   yetiHarp() { return this.fauna?.glacial?.plans.harp ?? null }

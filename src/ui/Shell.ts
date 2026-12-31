@@ -998,7 +998,6 @@ export class Shell implements System {
         return results
       },
       actions: () => this.searchCommands(),
-      placeholder: () => this.playing ? 'Actions, places, settings' : 'Settings, worlds, players',
       places: query => this.placeResults(query),
       worldFinder: () => (this.playing ? this.guide?.source ?? null : null),
       controlsMounted: () => this.lobbySettings.syncSearchControls(),
