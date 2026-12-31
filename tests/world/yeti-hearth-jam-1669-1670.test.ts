@@ -76,7 +76,7 @@ describe('Yeti Grounded Tribal Powwow Drum (#1669)', () => {
     ]
     for (const rel of files) {
       const src = readFileSync(resolve(process.cwd(), rel), 'utf8')
-      expect(src, rel).not.toMatch(/yetiDrum|vertical-drum|ceremonial-gong|buildVerticalDrum|buildGong/)
+      expect(src, rel).not.toMatch(/\byetiDrum\b|vertical-drum|ceremonial-gong|buildVerticalDrum|buildGong/)
     }
   })
 

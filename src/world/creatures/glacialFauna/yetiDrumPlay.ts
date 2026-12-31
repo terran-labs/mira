@@ -84,8 +84,9 @@ export class DrumPlay {
       }
     }
     // Sweep the felt up and back, then lead with its head. At zero lift
-    // the underside of the felt is tangent to the undisturbed membrane.
-    g.along.set(-.72, -.27 + 1.12 * lift, -1).normalize()
+    // the underside of the felt is tangent to the undisturbed membrane, angled
+    // naturally down into the grounded 0.94 m powwow drumhead so the wrist stays inside IK reach.
+    g.along.set(-.68, -.52 + 1.32 * lift, -1).normalize()
     g.grip.copy(SWEET)
     g.grip.y += .84 * lift
     g.grip.z += .23 * lift
@@ -96,8 +97,8 @@ export class DrumPlay {
     look.wave *= 1 - stand
     look.huddle *= 1 - stand
     if (look.cue) {
-      look.cue.lean += stand * (.49 - .21 * lift - look.cue.lean)
-      look.cue.nod += stand * (.38 - .13 * lift - look.cue.nod)
+      look.cue.lean += stand * (.52 - .21 * lift - look.cue.lean)
+      look.cue.nod += stand * (.40 - .13 * lift - look.cue.nod)
       look.cue.twist = .17 * stand
       look.cue.sway *= 1 - stand
       look.cue.right.weight *= 1 - stand
