@@ -48,7 +48,7 @@ import { cameraInPocketNode, cameraInWaterNode, liquidDaylightNode } from './day
 import { airFogOf, waterFogComposerOf, waterSurfaceMaterials } from './underwater'
 import { mediumHere, seaUnderAtLensVar, undersideVisibility, undersideVisibilityCpu, useLensSeaVertex, waterlineProbe } from './drawnSurface'
 import { REFRACT_DEPTH, refractThrough, sceneCopyNodes, waterSceneCopy } from './refraction'
-import { traceReflection, waterSsr } from './ssr'
+import { seaReflectionWeight, traceReflection, waterSsr } from './ssr'
 import { capillarySlope, waterCapillary } from './capillary'
 import { CONTACT_DEPTH, CONTACT_FLOOR } from './caustics'
 import { directWaterDistance } from './directOptics'
@@ -2226,7 +2226,9 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
                 ? calm.fresnel(cosine, depth, float(1))
                 : float(0.02).add(float(1).sub(cosine).pow(5).mul(0.98))
               const gain = ssrStrength.mul(fresnel).mul(float(1).sub(foamOpacity))
-              indirectSpecular.assign(mix(indirectSpecular, hit.rgb.mul(gain), hit.w))
+              // A single dark bank hit must not cut a hole in the whole sea lobe.
+              const weight = calm ? hit.w : seaReflectionWeight(hit.w, waveCov.x.add(waveCov.y).mul(waterModeU.x))
+              indirectSpecular.assign(mix(indirectSpecular, hit.rgb.mul(gain), weight))
             })
           })
         })
