@@ -1,3 +1,10 @@
+import { drain } from '../../src/core/sliced'
+import { circleSteps } from '../../src/world/terrain/mireFlora/geckoSites'
+import { geckoResident } from '../../src/world/terrain/mireFlora/geckoWildlife'
+import { walkableFloor, placeShield } from '../../src/world/terrain/mireFlora/tidalClearance'
+import { clubCast, raveSkin } from '../../src/world/terrain/mireFlora/tidalCrowd'
+import { tidalSeats } from '../../src/world/terrain/mireFlora/tidalSeats'
+import { createCreatureShieldState, createShieldBounce, stepCreatureShield } from '../../src/world/creatures/shield'
 import { beforeAll, afterEach, it, expect } from 'vitest'
 import { Matrix4, Vector3 } from 'three/webgpu'
 import { RAPIER, createWorld, initPhysics } from '../../src/core/physics'
@@ -69,4 +76,40 @@ it.each([755146,517214,7])('sweeps a buggy from the beach and a boat through the
       expect(world.intersectionWithShape({...at(-3,z),y:sea+.5},rot,boat),'channel '+z).toBeNull()
     }
   } finally { world.free() }
+})
+
+it('protects the submitted pose, including the moving crowd and parented riders',()=>{
+  applyPlanet('swamp',755146)
+  snapSeaLevel()
+  const data=sharedTerrain(755146,currentTerrainSettings(),{sealed:true})
+  const [site]=drain(circleSteps(new HeightSampler(data),()=>seaLevel()))
+  const floor=walkableFloor(site), sea=seaLevel()-site.y
+  const skin=raveSkin(), seats=tidalSeats([],sea)
+  const cast=drain(clubCast(true,false,[],sea,skin,755146,floor.constrain))
+  const frame=new Matrix4().makeRotationY(.71).setPosition(site.x,site.y,site.z)
+  const pose=new Matrix4(), shield=geckoResident(0,0,0)
+  const start=new Vector3(), expected=new Vector3()
+  let moved=false, rider=false
+  for (let tick=0;tick<384;tick++) {
+    cast.update(tick*.25,[],frame,{x:12,z:16})
+    for(let i=0;i<cast.bodies.count;i++){
+      cast.bodies.getMatrixAt(i,pose)
+      const p=placeShield(shield,pose,frame)
+      expected.setFromMatrixPosition(pose)
+      if (seats[i].parent>=0) rider=true
+      else if (!seats[i].climb && !floor.clear(expected.x,expected.z)) throw Error('Unsafe seat '+i+' at '+tick)
+      if (p.distanceTo(expected.applyMatrix4(frame))>1e-5) throw Error('Stale field')
+      if (!i) {
+        if (!tick) start.copy(p)
+        if (p.distanceTo(start)>1) moved=true
+        const out=createShieldBounce()
+        expect(stepCreatureShield(createCreatureShieldState(),{x:p.x,y:p.y,z:p.z,radius:shield.bounds.radius,naturalEscape:false},
+          [{id:1,x:p.x+1,y:p.y,z:p.z,radius:1,vx:-3,vz:0}],tick+1,1,out)).toBe(true)
+        expect(out.vx).toBeGreaterThan(0)
+      }
+    }
+  }
+  expect(moved && rider).toBe(true)
+  skin.material.dispose()
+  for (const m of [cast.bodies,...cast.wardrobe.meshes]) { m.dispose(); m.geometry.dispose() }
 })

@@ -1,3 +1,5 @@
+import type { Resident } from './geckoWildlife'
+import { placeShield, walkableFloor } from './tidalClearance'
 import { InstancedMesh, Matrix4, Mesh, Vector3, Vector4 } from 'three/webgpu'
 import type { Game } from '../../../core/Game'
 import { resolvedQualityProfile } from '../../../core/quality'
@@ -53,11 +55,13 @@ export class Invitation {
   }
 }
 
-export function createTidalVenue(site: Circle, game: Game, caves: Watch, seed: number, steps: SocialArgs['steps']) {
+export function createTidalVenue(site: Circle, game: Game, caves: Watch, seed: number, steps: SocialArgs['steps'], seats: Resident[] = []) {
   const { yaw, ground } = shoreFrame(site)
   const frame = new Matrix4().makeRotationY(yaw), placed = new Matrix4()
   const skin = raveSkin(), actors: GeckoActor[] = []
   const updates = new WeakMap<Mesh, (beat: number, actors: GeckoActor[], frame: Matrix4, player?: { x: number; z: number }) => void>()
+  const floor = walkableFloor(site)
+  const pose = new Matrix4()
   const lights = tidalLight(), lod = new LodField(detail, 1)
   const invitation = new Invitation(), wake = new Vector4()
   const player = new Vector3(), previous = new Vector3()
@@ -108,7 +112,7 @@ export function createTidalVenue(site: Circle, game: Game, caves: Watch, seed: n
         warming.push(mesh)
         yield
       }
-      const cast = yield* clubCast(near, mobile, contacts.roof, sea, skin, seed)
+      const cast = yield* clubCast(near, mobile, contacts.roof, sea, skin, seed, floor.constrain)
       updates.set(cast.bodies, cast.update)
       for (const mesh of [cast.bodies, ...cast.wardrobe.meshes]) {
         mesh.visible = false
@@ -152,6 +156,7 @@ export function createTidalVenue(site: Circle, game: Game, caves: Watch, seed: n
     },
     beforeFrame() {
       if (work && !work.done) void work.sliced(1.25)
+      for (const r of seats) r.gone=true
       for (const m of live) m.visible = false
       lod.begin()
     },
@@ -222,13 +227,23 @@ export function createTidalVenue(site: Circle, game: Game, caves: Watch, seed: n
         ground,
         player: response,
         draw(i, local, airborne) {
+          if (i>=7 && !airborne) floor.constrain(local)
           const actor = draw(i, placed.multiplyMatrices(frame, local), airborne)
           if (actor) actors.push(actor)
           return actor
         },
       })
+      let written=0
       for (const m of live) {
-        if (m.visible) updates.get(m)?.(clock.beat, actors, frame, response)
+        if (!m.visible) continue
+        const sync=updates.get(m)
+        if (!sync || !(m instanceof InstancedMesh)) continue
+        sync(clock.beat, actors, frame, response)
+        // Near and far draw the same prefix during handover. Shield each seat once.
+        for (;written<m.count && written<seats.length;written++) {
+          m.getMatrixAt(written,pose)
+          placeShield(seats[written],pose,frame)
+        }
       }
       // Hide empty instanced accessory meshes so unused slots cost zero draw calls.
       for (const m of live) {

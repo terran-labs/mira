@@ -1,3 +1,4 @@
+import { formations } from '../caves/tidalProps'
 import { Matrix4, Vector3 } from 'three/webgpu'
 import { club, isSafeDriveLane, tidalStoneHeight } from '../caves/tidalClub'
 import { v, type Surface } from './tidalShapes'
@@ -5,10 +6,7 @@ import { v, type Surface } from './tidalShapes'
 const { sin, cos, atan2, hypot, PI } = Math
 
 /** Asymmetric alcove rock columns where wall-climbing geckos ascend and pause. */
-export const pillars: readonly [number, number][] = [
-  [-14.8, -5.4], [-7.8, -13.2], [13.8, -8.6], [7.4, -14.4],
-  [16.4, -1.6], [15.8, 4.8], [-14.2, 4.8],
-]
+export const pillars: readonly [number, number][] = formations.map(f => [f.x,f.z])
 
 const up = v(0, 1, 0)
 
@@ -219,12 +217,12 @@ export function tidalSeats(roof: readonly Surface[], sea: number): Seat[] {
     for (let i = pass; i < pillars.length; i += 2) {
       const [px, pz] = pillars[i]
       const n = v(-px, 0, -pz).normalize()
-      const p = v(px, sea + 2.15 + pass * 1.15, pz).addScaledVector(n, 0.62)
+      const p = v(px, sea + 2.15 + pass * 1.15, pz).addScaledVector(n, formations[i].r + .16)
       pushFixed('climb', p, v(0, 1, 0), n, 0.74, -1, true)
     }
     for (let i = 4 + pass * 10; i < roof.length; i += 20) {
       const patch = roof[i]
-      pushFixed('climb', patch.point, v(1, 0, 0.4), patch.normal, 0.78, -1, true)
+      pushFixed('climb', patch.point.clone().addScaledVector(patch.normal,.14), v(1, 0, 0.4), patch.normal, 0.78, -1, true)
     }
   }
 
