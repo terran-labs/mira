@@ -10,7 +10,7 @@ import { lodFadeValue } from '../../lod/lodFadeNode'
 import { LodField, lodViewFactor, registerLodKind, solidMask } from '../../lod/lodTransitions'
 import { freezeMatrix } from '../../staticMatrix'
 import { PLANT_SHADOW_LAYER } from '../plantShadows'
-import { bakeGlass, glassSources, type GlassSources } from './ember'
+import { bakeGlassSteps, glassSources, type GlassSources } from './ember'
 import type { Fall } from './falls'
 import { bladeSurface } from './surface'
 
@@ -105,6 +105,7 @@ export function* packObsidian(levels: BufferGeometry[][], sites: Bounds[], size:
   const fracture = new Float32Array(vertices * 4)
   const light = new Float32Array(vertices)
   const sources = heat && glassSources(heat)
+  yield
   const shapes: Span[][] = []
   let first = 0, vertex = 0
   for (const list of levels) {
@@ -123,7 +124,7 @@ export function* packObsidian(levels: BufferGeometry[][], sites: Bounds[], size:
       vertex = end
       return span
     }))
-    if (sources) bakeGlass(sources, size, sites[shapes.length - 1], firstVertex, vertex, position, normal, light)
+    if (sources) yield* bakeGlassSteps(sources, size, sites[shapes.length - 1], firstVertex, vertex, position, normal, light)
     list.length = 0
     yield
   }

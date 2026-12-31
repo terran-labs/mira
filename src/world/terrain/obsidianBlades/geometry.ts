@@ -1,4 +1,5 @@
 import { BufferGeometry, BufferAttribute, Mesh, Vector3 } from 'three/webgpu'
+import { drain } from '../../../core/sliced'
 import { rng } from '../noise'
 import { clusterShards, type BladeCluster, type Ground, type Shard } from './shape'
 import { bladeSurface } from './surface'
@@ -6,6 +7,10 @@ import { bladeSurface } from './surface'
 /** Keep each shard's corners sharp but
  * roll the normal over a narrow strip where two fracture planes meet. */
 export function bladeGeometry(shards: readonly Shard[], close = true) {
+  return drain(bladeGeometrySteps(shards, close))
+}
+
+export function* bladeGeometrySteps(shards: readonly Shard[], close = true): Generator<void, BufferGeometry> {
   // Each corner contributes one vertex, plus one along a rolled edge.
   // Fill typed arrays directly to avoid growing and copying four lists.
   let vertices = 0, elements = 0
@@ -26,7 +31,9 @@ export function bladeGeometry(shards: readonly Shard[], close = true) {
     index[element++] = k
   }
   const a = new Vector3(), b = new Vector3(), p = new Vector3(), n = new Vector3(), centre = new Vector3()
-  for (const shard of shards) {
+  for (let i = 0; i < shards.length; i++) {
+    if (i && i % 6 === 0) yield
+    const shard = shards[i]
     const { points, faces, height, foot, dirX: sin, dirZ: cos, driftX, driftZ } = shard
     const r = rng(shard.seed)
     const corners = points.map(() => new Vector3())

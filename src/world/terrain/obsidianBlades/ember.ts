@@ -85,7 +85,7 @@ function curtainLight(f: NonNullable<Bounds['fall']>, x: number, y: number, z: n
 
 /** Bake once per level while packing. The same attribute then follows a
  * site across the world seam and through every change of light and LOD. */
-export function bakeGlass(sources: readonly Source[], size: number, site: Bounds, first: number, end: number,
+export function* bakeGlassSteps(sources: readonly Source[], size: number, site: Bounds, first: number, end: number,
   position: Float32Array, normal: Float32Array, light: Float32Array) {
   if (site.fall) {
     for (let i = first; i < end; i++) {
@@ -101,6 +101,16 @@ export function bakeGlass(sources: readonly Source[], size: number, site: Bounds
     nearby.push({ ...s, x: site.x + dx - s.dx * .5, z: site.z + dz - s.dz * .5 })
   }
   if (!nearby.length) return
+  // A tall cluster can have several thousand vertices facing a bend
+  // with dozens of nearby segments. Keep the shortlist across slices.
+  for (let start = first; start < end; start += 256) {
+    if (start > first) yield
+    bakeRange(nearby, start, Math.min(start + 256, end), position, normal, light)
+  }
+}
+
+function bakeRange(nearby: Source[], first: number, end: number,
+  position: Float32Array, normal: Float32Array, light: Float32Array) {
   for (let i = first; i < end; i++) {
     const j = i * 3, x = position[j], y = position[j + 1], z = position[j + 2]
     let best = 0
