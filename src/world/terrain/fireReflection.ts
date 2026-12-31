@@ -10,7 +10,7 @@ export const FIRE_ROCK = [0x101222, 0x303754] as const
 // Keep this factor in one place for the terrain, spires and ramp caps.
 // The terrain passes its bare fraction, so soil and moss retain the scene value.
 const FIRE_REFLECTION = 1 / .15
-const SUN = [1.06, 1, .97] as const
+const SUN = [1.05, 1, .99] as const
 
 /** A fixed cleavage direction in world space. A cut varies slightly
  * from the next one, but stays put as the camera goes by. */
@@ -39,7 +39,7 @@ class FireGlassLighting extends PhysicalLightingModel {
     const incidence = normalView.dot(input.lightDirection).max(0)
     // The narrow polished lips catch the key. Coarse faces keep the
     // ordinary GGX lobe. Both use the key after the shadow test.
-    const glint = input.lightColor.dot(weights).mul(incidence).mul(roughness.oneMinus().pow(6)).mul(.21)
+    const glint = input.lightColor.dot(weights).mul(incidence).mul(roughness.oneMinus().pow(10)).mul(.43)
     const warm = vec3(...SUN).mul(flash.dot(weights).add(glint))
     input.reflectedLight.directSpecular.addAssign(mix(flash, warm, this.glass).mul(this.kept))
   }
