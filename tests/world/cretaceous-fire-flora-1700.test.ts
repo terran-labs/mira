@@ -198,8 +198,8 @@ describe('Cretaceous primordial Fire flora overhaul (#1700)', () => {
     fireSpire.dispose()
     obsSpire.dispose()
 
-    // Orange copper grass / anemones / tubes (FLORA[0]) produce ZERO tufts in moss hollows (flow=0, rock<=0.35),
-    // while still growing along lava banks (flow=0.9) and volcanic crack edges (rock=0.72).
+    // Orange copper grass / anemones / tubes (FLORA[0]) produce ZERO tufts in moss hollows (flow=0, even over volcanic rock),
+    // while still growing strictly along lava banks and hot flow edges (flow=0.85).
     const [grass, anemones, tubes] = FLORA[0].layers(100)
     const sampleCell = (layer: typeof grass, g: Partial<Ground>) => {
       let grown = 0
@@ -213,8 +213,8 @@ describe('Cretaceous primordial Fire flora overhaul (#1700)', () => {
     }
     for (const layer of [grass, anemones, tubes]) {
       expect(sampleCell(layer, { flow: 0, rock: 0.25 }), 'zero orange tufts in moss hollow').toBe(0)
-      expect(sampleCell(layer, { flow: 0.85, rock: 0.25 }), 'grows on lava bank').toBeGreaterThan(0)
-      expect(sampleCell(layer, { flow: 0, rock: 0.72 }), 'grows on crack edge').toBeGreaterThan(0)
+      expect(sampleCell(layer, { flow: 0, rock: 0.72 }), 'zero orange tufts on dry volcanic hollow').toBe(0)
+      expect(sampleCell(layer, { flow: 0.85, rock: 0.25 }), 'grows strictly on lava bank').toBeGreaterThan(0)
     }
   })
 

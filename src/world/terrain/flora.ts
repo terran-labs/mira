@@ -1795,21 +1795,20 @@ function ember(c: Ground, h: number, out: Plant): void {
 
 /**
  * Fire (Veslanis, look 0) ground cover: restrict orange copper grass tufts, anemones, and tubes
- * strictly to lava banks (c.flow > 0.22) and volcanic crack/rock edges (c.rock > 0.48), leaving
- * mossy soil hollows free of orange confetti (#1700 Round 3). Legacy look 5 keeps volcanicLayers.
+ * strictly to lava banks and hot flow lips (`c.flow > 0.32`), leaving mossy soil hollows and
+ * ridge floors completely free of orange confetti (#1700 Round 3). Legacy look 5 keeps volcanicLayers.
  */
 function fireLayers(): LayerSpec[] {
   return [
     {
-      // Dark blades with ember tips strictly on lava banks and rock/crack lips (zero in moss hollows).
+      // Dark blades with ember tips strictly along lava banks and hot crack/flow edges (zero in moss hollows).
       n: 176, spacing: 0.8, shade: true, ownRockRule: true, region: false, stands: 'leaves', ...grass(6, 0.5, volcanicInk.basalt, volcanicInk.copper, { glow: volcanicLight.blade, curl: 0.25, width: 0.036 }),
       grow(c, h, out) {
-        if (c.rock > 0.85 && c.flow < 0.3) return
-        if (c.flow <= 0.22 && c.rock <= 0.48) return
-        const edge = Math.max(smooth(0.22, 0.65, c.flow), smooth(0.48, 0.78, c.rock) * 0.72)
+        if (c.flow <= 0.32) return
+        const edge = smooth(0.32, 0.72, c.flow)
         if (edge <= 0) return
         const roll = unit(h, 2)
-        if (roll > 0.12 + 0.82 * edge) return
+        if (roll > 0.14 + 0.82 * edge) return
         const k = clumped(c, h, out, 1.9)
         if (!k) return
         out.scale = (0.55 + 0.65 * edge) * k
@@ -1818,12 +1817,11 @@ function fireLayers(): LayerSpec[] {
       },
     },
     {
-      // Anemones strictly along lava banks and volcanic crack edges (zero in moss hollows).
+      // Anemones strictly along lava banks and hot flow edges (zero in moss hollows).
       n: 48, spacing: 3.2, geometry: anemone(), stands: 'leaves', ownRockRule: true, clumps: false,
       grow(c, h, out) {
-        if (c.rock > 0.9 && c.flow < 0.3) return
-        if (c.flow <= 0.22 && c.rock <= 0.48) return
-        const edge = Math.max(smooth(0.22, 0.65, c.flow), smooth(0.48, 0.78, c.rock) * 0.55)
+        if (c.flow <= 0.32) return
+        const edge = smooth(0.32, 0.72, c.flow)
         const roll = unit(h, 22)
         if (roll > 0.04 + 0.58 * edge) return
         out.scale = (0.55 + 0.6 * unit(h, 2)) * (1 + 0.35 * c.flow)
@@ -1831,12 +1829,11 @@ function fireLayers(): LayerSpec[] {
       },
     },
     {
-      // Tube clumps strictly along lava banks, pool rings, and volcanic crack edges (zero in moss hollows).
+      // Tube clumps strictly along lava banks and pool rings (zero in moss hollows).
       n: 64, spacing: 3.2, geometry: tubes(), stands: 'stalks', ownRockRule: true, clumps: false,
       grow(c, h, out) {
-        if (c.rock > 0.9 && c.flow < 0.3) return
-        if (c.flow <= 0.22 && c.rock <= 0.48) return
-        const edge = Math.max(smooth(0.22, 0.65, c.flow), smooth(0.48, 0.78, c.rock) * 0.5)
+        if (c.flow <= 0.32) return
+        const edge = smooth(0.32, 0.72, c.flow)
         const roll = unit(h, 22)
         if (roll > 0.03 + 0.42 * edge) return
         out.scale = (0.7 + 1.0 * unit(h, 2)) * (1 + 0.3 * c.flow)

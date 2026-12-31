@@ -253,12 +253,12 @@ export function atlas(seed: number, mobile: boolean) {
 const BIO_CYAN_LIGHT = vec3(...CRETACEOUS_FIRE_LIGHT.bioCyan).mul(CRETACEOUS_FIRE_LIGHT.canopy)
 const WARM_CONE_LIGHT = vec3(...CRETACEOUS_FIRE_LIGHT.warmCone).mul(CRETACEOUS_FIRE_LIGHT.canopy)
 /** How bright bioluminescent spore tips are on umbrella-tree branches at dusk and night (#1700 Round 3). */
-const SPORE_TIP = 2.85
+const SPORE_TIP = 3.85
 /** How much of its glow a warm cone or bioluminescent blossom gives, by its paint. */
 const hotPaint = (peak: T.Node<'float'>) => peak.mul(0.8).add(0.2)
-/** Blend between warm volcanic cone glow and cool Cretaceous cyan bioluminescence from local paint hue. */
+/** Blend between warm volcanic cone glow and cool Cretaceous turquoise bioluminescence from local paint hue. */
 const glowTint = (colour: T.Node<'vec3'>) =>
-  mix(WARM_CONE_LIGHT, BIO_CYAN_LIGHT, smoothstep(float(0.05), float(0.25), colour.b.sub(colour.r)))
+  mix(WARM_CONE_LIGHT, BIO_CYAN_LIGHT, smoothstep(float(0.008), float(0.045), colour.b.sub(colour.r)))
 /** The heat, and the strength of a branch end's spores, that a night's exposure shows about half as bright as it can. */
 const HALF_BRIGHT = { heat: 0.14, embers: 1 }
 /**
@@ -322,13 +322,13 @@ export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
   // Below zero it is a night-only amber + turquoise bioluminescent sparkle at umbrella branch tips (#1700 Round 3).
   const rib = smoothstep(0.02, 0.09, uv().x.mul(4).fract().sub(0.5).abs())
   const tipLuma = max(tex.g, tex.b)
-  const tips = tipLuma.mul(tipLuma).mul(tipLuma)
-  const share = smoothstep(8, 32, toEye.length()).mul(0.11).add(0.05)
+  const tips = tipLuma.pow(2.4)
+  const share = smoothstep(8, 32, toEye.length()).mul(0.16).add(0.09)
   const points = warmth
     .negate()
     .max(0)
     .mul(rib)
-    .mul(tips.mul(tips).add(tipLuma.mul(share)))
+    .mul(tips.add(tipLuma.mul(share)))
     .mul(dusk)
     .mul(SPORE_TIP)
   const tipHue = sin(positionWorld.x.mul(0.37).add(positionWorld.z.mul(0.29))).mul(0.5).add(0.5)

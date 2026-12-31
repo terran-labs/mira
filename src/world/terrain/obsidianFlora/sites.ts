@@ -206,6 +206,12 @@ export function* obsidianPlantSiteSteps(
     if (occupied.overlaps(x, z, radius, 2) || forest.overlaps(x, z, radius)) return null
     if (nearEnclosurePlan(data, x, z, radius + 6, y)) return null
     if (bankAt(banks, x, z, LAVA_CLEAR + radius, bank)) return null
+    // On Fire, thin glass plains strongly (~1/5 realized density vs ridge hollows & canyon levels, #1700 Round 3).
+    // Legacy Obsidian (look 5) skips this gate cleanly.
+    if (look !== LOOK_OBSIDIAN) {
+      const rg = fireRegionGroveDensity(data, x, z)
+      if (rg < 0.98 && hash2(Math.floor(x * 4), Math.floor(z * 4), data.seed ^ 0x1701) / 4294967296 >= rg * rg) return null
+    }
     // Seek ash pockets within or beside glass flows. The regional check samples
     // the surroundings, never requiring glass under the root itself.
     if (hash2(Math.floor(x * 8), Math.floor(z * 8), data.seed) / 4294967296 >= glassRichness(look, x, z, size)) return null
@@ -382,21 +388,21 @@ export function* obsidianPlantSiteSteps(
       turn = hash2(tSeed, 0x7475, stream) / 4294967296
       draws(tSeed, 0)
       const regionGain = fireRegionGroveDensity(data, tree.x, tree.z)
-      if (random() > 0.92 * regionGain) continue
+      if (random() > 0.95 * regionGain * regionGain) continue
       const skirt = (n: number, kind: ObsidianKind, rMin: number, rMax: number, sMin: number, sMax: number) => {
-        for (let k = 0, got = 0; k < n * 5 && got < n; k++) {
+        for (let k = 0, got = 0; k < n * 7 && got < n; k++) {
           draws(tSeed + 1 + OBSIDIAN_KINDS.indexOf(kind), k)
           const a = random() * TAU
           const dist = tree.radius + rMin + random() * (rMax - rMin)
           if (place(tree.x + Math.cos(a) * dist, tree.z + Math.sin(a) * dist, kind, sMin + (sMax - sMin) * random())) got++
         }
       }
-      // Dense arching ferns hug right up against the tall trunk margin (~3.2..4.6 m from stem).
-      skirt(5, 'fern', 0.55, 2.2, 0.80, 1.35)
+      // Dense arching ferns hug the tall trunk margin (clearing occupied +2 m margin).
+      skirt(6, 'fern', 2.05, 3.8, 0.85, 1.40)
       // Smaller pale-green ribbed seed heads tucked strictly between those ferns.
-      skirt(2, 'globe', 0.70, 2.3, 0.65, 1.02)
-      // Low < 10 cm mossy-loam mats knitting the grove floor together.
-      skirt(4, 'moss', 0.60, 2.4, 0.55, 1.05)
+      skirt(2, 'globe', 2.10, 3.8, 0.65, 1.02)
+      // Low < 10 cm mossy-olive ground tufts knitting the grove floor together.
+      skirt(3, 'moss', 2.05, 3.9, 0.50, 0.95)
     }
   }
 

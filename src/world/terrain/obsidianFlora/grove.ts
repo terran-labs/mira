@@ -49,8 +49,8 @@ const smooth = (a: number, b: number, x: number) => { const t = Math.min(1, Math
 
 /** A plant's own shade: richer earthy tonal variation across individuals while preserving the globe heart threshold. */
 function shade(site: ObsidianSite, onFire: boolean): T.Color {
-  // Fire's < 10 cm moss blends closely into dark mossy volcanic loam without bright yellow-green spots (#1700 Round 3).
-  if (onFire && site.kind === 'moss') return new T.Color(0.76 + 0.16 * site.tint, 0.79 + 0.16 * site.tint, 0.74 + 0.12 * site.tint)
+  // Fire's < 10 cm mossy-olive micro-tufts blend cleanly into #1699 mossy soil streaks (#1700 Round 3).
+  if (onFire && site.kind === 'moss') return new T.Color(0.84 + 0.18 * site.tint, 0.90 + 0.18 * site.tint, 0.80 + 0.14 * site.tint)
   const light = onFire ? 0.72 + 0.42 * site.tint : 0.84 + 0.32 * site.tint
   const warm = ((site.tint * 7.31) % 1 - 0.5) * 0.22
   return onFire

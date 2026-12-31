@@ -147,7 +147,7 @@ export function* fireSiteSteps(now: HeightSampler, _liquid: (x: number, z: numbe
   const here = fireBaseGround(now), before = fireBaseGround(made)
   const left = yield* clearOfLava(now.data, laid, here.banks, planned)
   return sees(standing(now, 'fire', (x, z, world) => (world === now.data ? here : before).liquid(x, z), left, p => ({
-    radius: FIRE_BANK_MARGIN + wide(p), up: tallPlant(p.kind) ? 0.85 : 0.93, dry: FIRE_SEA_CLEARANCE, road: ROAD_FLAT_HALF + wide(p) + Math.max(3, now.data.cell * 0.75),
+    radius: FIRE_BANK_MARGIN + wide(p), up: tallPlant(p.kind) ? 0.85 : 0.86, dry: FIRE_SEA_CLEARANCE, road: ROAD_FLAT_HALF + wide(p) + Math.max(3, now.data.cell * 0.75),
   })))
 }
 
@@ -198,7 +198,7 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
   function rooted(x: number, z: number, tall: boolean, radius: number) {
     const y = sampler.heightAt(x, z)
     if (!permitsRoot(sampler, x, z)) return null
-    if (!Number.isFinite(y) || y - baseLiquid(x, z) < FIRE_SEA_CLEARANCE || sampler.normalAt(x, z, normal).y < (tall ? 0.85 : 0.93))
+    if (!Number.isFinite(y) || y - baseLiquid(x, z) < FIRE_SEA_CLEARANCE || sampler.normalAt(x, z, normal).y < (tall ? 0.85 : 0.86))
       return null
     if (occupied.overlaps(x, z, radius, Math.max(3, data.cell * 0.75)) || nearCavern(data, x, z, 8 + radius))
       return null
@@ -247,22 +247,23 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
     return ok / 4
   }
   // Dense Cretaceous grove pockets with >= 8 m drivable open lanes between groves (#1700 Round 3):
-  // ridge hollows and canyon levels receive full 1.0x grove density; glass plains thin to ~0.2x.
+  // ridge hollows and canyon levels receive full 1.0x grove density; glass plains thin to ~0.2x realized density.
   const groveCenters: { x: number; z: number }[] = []
   const sentinelIndices = new Set<number>()
-  const minGroveGap = 26
+  const minGroveGap = 22
   const reach = Math.min(size * 0.48, layout.islandRadius * 1.25)
-  const candidates = Math.min(440, Math.max(80, Math.round(reach / 2.4)))
+  const candidates = Math.min(1150, Math.max(240, Math.round(reach * 1.1)))
   for (let i = 0; i < candidates; i++) {
-    yield
+    if (i % 3 === 0) yield
     const a = random() * Math.PI * 2,
       r = reach * Math.sqrt(random())
     const cx = wrapCoord(i === 0 ? arrival.x + 28 : Math.cos(a) * r, size),
       cz = wrapCoord(i === 0 ? arrival.z + 18 : Math.sin(a) * r, size)
-    // Region gate: full grove density in ridge hollows and canyon levels, ~1/5 in glass plains.
+    // Region gate: full grove density in ridge hollows and canyon levels; square plains density
+    // to offset flat-terrain survival bias so realized glass-plains flora stays near ~1/5 of ridge/canyon.
     const regionGain = fireRegionGroveDensity(data, cx, cz)
-    if (random() > regionGain) continue
-    // Enforce >= 8 m drivable volcanic lanes between grove pockets (pocket crown radius ~9..10 m -> center gap >= 26 m).
+    if (random() > regionGain * regionGain) continue
+    // Enforce >= 8 m drivable volcanic lanes between grove pockets (pocket crown radius ~7 m -> center gap >= 22 m).
     let tooClose = false
     for (let g = 0; g < groveCenters.length; g++) {
       const dx = Math.abs(cx - groveCenters[g].x), dz = Math.abs(cz - groveCenters[g].z)
@@ -273,10 +274,10 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
     const core = soilCore(cx, cz)
     const cy = sampler.heightAt(cx, cz)
     const edgeElevation = cy < 14 || cy > 24
-    const loneSentinel = i > 0 && random() < (edgeElevation ? 0.35 : 0.10)
+    const loneSentinel = i > 0 && random() < (edgeElevation ? 0.28 : 0.08)
     if (!loneSentinel && core < 0.25 && random() > 0.35) continue
     const beforePocket = sites.length
-    // Pack 4 to 7 tall canopy anchors + palms tightly inside a compact 8.5..10.5 m pocket core,
+    // Pack 4 to 7 tall canopy anchors + palms tightly inside a compact 7.5..9 m pocket core,
     // leaving sparse coastal-fringe and high-ridge trees as occasional dramatic lone sentinels (#1700 Round 3).
     if (loneSentinel) {
       const kind: Species = random() < 0.62 ? 'araucaria' : 'fern'
@@ -286,10 +287,10 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
         if (plant(px, pz, kind)) { sentinelIndices.add(sites.length - 1); break }
       }
     } else {
-      const canopyTries = core >= 0.75 ? 11 : core >= 0.5 ? 8 : 5
+      const canopyTries = core >= 0.75 ? 14 : core >= 0.5 ? 10 : 6
       for (let j = 0; j < canopyTries; j++) {
         const th = random() * Math.PI * 2
-        const rad = Math.pow(random(), 1.15) * (core >= 0.75 ? 9.5 : 8.0)
+        const rad = Math.pow(random(), 1.2) * (core >= 0.75 ? 8.2 : 7.0)
         const px = cx + Math.cos(th) * rad
         const pz = cz + Math.sin(th) * rad
         const roll = random()
@@ -307,7 +308,7 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
       const p = points[i],
         q = points[i + 1]
       const regionGain = fireRegionGroveDensity(data, p.x, p.z)
-      if (random() > regionGain) continue
+      if (random() > regionGain * regionGain) continue
       const theta = Math.atan2(q.z - p.z, q.x - p.x)
       for (const side of [-1, 1]) {
         const off = side * (river.width * 0.5 + FIRE_BANK_MARGIN + 2.5 + random() * 6.5)
@@ -319,28 +320,30 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
     }
   }
   // Dense layered understory hugged directly within 4 m of every tall umbrella tree and volcanic palm trunk:
-  // pack 3 to 5 overlapping cycads and glowing rosettes around each trunk for >= 60% grove floor coverage (#1700 Round 3).
+  // pack 4 to 5 overlapping cycads plus 1 to 2 glowing rosettes around each trunk for >= 60% grove floor coverage (#1700 Round 3).
   for (let i = 0, n = sites.length; i < n; i++) {
     if (i % 32 === 0) yield
     const p = sites[i]
     if (p.kind !== 'araucaria' && p.kind !== 'fern') continue
     if (sentinelIndices.has(i)) continue
-    const wantCycads = 3 + (random() < 0.65 ? 1 : 0)
+    const wantCycads = 4 + (random() < 0.55 ? 1 : 0)
     const baseYaw = p.yaw + random() * Math.PI * 2
     for (let k = 0; k < wantCycads; k++) {
-      const sector = baseYaw + (k * Math.PI * 2) / wantCycads + (random() - 0.5) * 0.55
-      const r = 1.95 + random() * 1.85 // strictly 1.95..3.80 m (< 4 m from trunk)
-      if (!plant(p.x + r * Math.cos(sector), p.z + r * Math.sin(sector), 'cycad', true)) {
-        const r2 = 2.3 + random() * 1.55
-        plant(p.x + r2 * Math.cos(sector + 0.35), p.z + r2 * Math.sin(sector + 0.35), 'cycad', true)
+      const sector = baseYaw + (k * Math.PI * 2) / wantCycads + (random() - 0.5) * 0.45
+      for (let retry = 0; retry < 3; retry++) {
+        const r = 1.65 + random() * 2.15 // strictly 1.65..3.80 m (< 4 m from trunk)
+        const ang = sector + retry * 0.34
+        if (plant(p.x + r * Math.cos(ang), p.z + r * Math.sin(ang), 'cycad', true)) break
       }
     }
-    // 1 to 2 bioluminescent rosettes tucked right beside the trunk & cycads for rich dusk/night life.
-    const wantRosettes = random() < 0.55 ? 2 : 1
+    // 1 to 2 bioluminescent rosettes tucked right beside the trunk & cycads for rich dusk/night turquoise accents.
+    const wantRosettes = random() < 0.72 ? 2 : 1
     for (let k = 0; k < wantRosettes; k++) {
-      const a = baseYaw + (k + 0.5) * Math.PI + (random() - 0.5) * 0.8
-      const r = 1.7 + random() * 2.1 // strictly 1.7..3.8 m (< 4 m from trunk)
-      plant(p.x + r * Math.cos(a), p.z + r * Math.sin(a), 'rosette', true)
+      const a = baseYaw + (k + 0.5) * Math.PI + (random() - 0.5) * 0.7
+      for (let retry = 0; retry < 2; retry++) {
+        const r = 1.55 + random() * 2.25 // strictly 1.55..3.80 m (< 4 m from trunk)
+        if (plant(p.x + r * Math.cos(a + retry * 0.4), p.z + r * Math.sin(a + retry * 0.4), 'rosette', true)) break
+      }
     }
   }
   // Last, and never inside plant(): a plant refused there would move every one after it (#1095).

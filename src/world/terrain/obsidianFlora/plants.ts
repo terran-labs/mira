@@ -53,10 +53,10 @@ export const CRETACEOUS_GLASS_INK = {
   seedDark: 0x354d26,
   seedMid: 0x5c803d,
   seedPale: 0x8bb062,
-  // Grounded dark mossy-loam tones closely matching #1699 soil hollows (< 10 cm mats, zero plastic yellow-green).
-  mossDeep: 0x1a2113,
-  mossMid: 0x29371c,
-  mossTop: 0x3b4e27,
+  // Living mossy olive-green micro-tufts closely matching #1699 mossy soil streaks (< 8 cm, zero dark puddles).
+  mossDeep: 0x1d3115,
+  mossMid: 0x2d4d1e,
+  mossTop: 0x45702c,
   // Aged rust/ochre touch for older outer fern tips and muted sage-gold flowering spire spikes.
   rustFrond: 0x6d4f25,
   deepBud: 0x28351b,
@@ -456,19 +456,56 @@ function moss(s: Shape, tier: Tier, random: () => number, onFire: boolean) {
   const c = CRETACEOUS_GLASS_INK
   // Its rim is the ground's colour already, and must not be darker than it.
   s.foot = 0.02
-  const LOBES = onFire ? 11 : 9, BUMPS = 38, wave = random() * TAU
+  const wave = random() * TAU
+  // On Fire, scatter 7 small irregular mossy-olive cushion tufts (< 7 cm high) with open soil between them
+  // instead of a single solid disc so moss never reads as a dark puddle on #1699 mossy loam (#1700 Round 3).
+  if (onFire) {
+    const tufts = [
+      { x: 0.02, z: -0.04, r: 0.17, h: 0.058 },
+      { x: 0.34, z: 0.18, r: 0.15, h: 0.052 },
+      { x: -0.31, z: 0.22, r: 0.16, h: 0.055 },
+      { x: 0.14, z: -0.38, r: 0.14, h: 0.048 },
+      { x: -0.36, z: -0.24, r: 0.14, h: 0.050 },
+      { x: 0.42, z: -0.21, r: 0.12, h: 0.044 },
+      { x: -0.05, z: 0.44, r: 0.13, h: 0.046 },
+    ] as const
+    const rings = [5, 4, 3][tier]
+    for (let k = 0; k < tufts.length; k++) {
+      const tuft = tufts[k]
+      const ph = wave + k * 1.7
+      const edgeAt = (a: number) => tuft.r * (0.82 + 0.22 * sin(2 * a + ph) + 0.14 * cos(3 * a - ph * 0.7))
+      s.disc(rings, (q, a) => {
+        const edge = edgeAt(a), under = q === 1, t = under ? 1 : q * rings / (rings - 1), r = under ? edge + 0.04 : t * edge
+        const px = tuft.x + cos(a) * r, pz = tuft.z + sin(a) * r
+        const dome = Math.max(0, 1 - t * t)
+        const bump = 0.72 + 0.28 * sin(14 * px + ph) * cos(14 * pz - ph)
+        const y = under ? -0.05 : tuft.h * dome * (0.75 + 0.25 * bump)
+        const ground = 1 - smooth(0.004, 0.022, y)
+        const tint = mixInk(c.mossDeep, c.mossTop, dome * (0.55 + 0.45 * bump))
+          .lerp(mixInk(c.mossMid, c.mossTop, bump), 0.35 * dome)
+          .lerp(s.ground, ground)
+        return {
+          p: v3(px, y, pz), tint,
+          soft: 0.18 * (1 - ground),
+          tilt: v3(0, 3.5 * ground, 0),
+        }
+      }, p => v3((p.x - tuft.x) * 0.4, 0.8, (p.z - tuft.z) * 0.4), 0.2)
+    }
+    return
+  }
+  const LOBES = 9, BUMPS = 38
   const lobes = Array.from({ length: LOBES }, (_, i) => {
-    // Broad and small ones by turns, with deeper irregular organic breaks on Fire (#1700 Round 3).
+    // Broad and small ones by turns, so the edge is scalloped and not a gear.
     const a = (i + 0.8 * random()) * TAU / LOBES
-    const wide = onFire ? 0.06 + 0.16 * random() ** 1.6 : 0.08 + 0.17 * random() ** 1.5
-    const out = (onFire ? 0.72 : 0.76) - wide - (onFire ? 0.24 : 0.17) * random()
+    const wide = 0.08 + 0.17 * random() ** 1.5
+    const out = 0.76 - wide - 0.17 * random()
     return { x: cos(a) * out, z: sin(a) * out, wide, high: 0.65 + 0.35 * random() }
   })
-  /** Metres from the middle to the edge that shows: a broken organic edge on Fire, round heart + lobes on Obsidian. */
+  /** Metres from the middle to the edge that shows: a round heart plus the lobes outside it. */
   const rim = (a: number) => lobes.reduce((far, l) => {
     const along = l.x * cos(a) + l.z * sin(a), off = l.x * sin(a) - l.z * cos(a)
     return Math.max(far, along + Math.sqrt(Math.max(0, l.wide * l.wide - off * off)))
-  }, (onFire ? 0.36 : 0.5) + (onFire ? 0.09 : 0.04) * sin(2 * a + wave) + (onFire ? 0.07 : 0.03) * sin(3 * a - wave) + (onFire ? 0.04 * sin(5 * a + wave * 1.7) : 0))
+  }, 0.5 + 0.04 * sin(2 * a + wave) + 0.03 * sin(3 * a - wave))
   const bumps = [...lobes, ...Array.from({ length: BUMPS }, (_, i) => {
     const a = i * GOLDEN + 0.5 * random(), r = 0.92 * Math.sqrt((i + 0.4 + 0.3 * random()) / BUMPS) * rim(a)
     return { x: cos(a) * r, z: sin(a) * r, wide: 0.09 + 0.07 * random(), high: 0.6 + 0.4 * random() }
@@ -481,31 +518,24 @@ function moss(s: Shape, tier: Tier, random: () => number, onFire: boolean) {
       p.y = under ? -1.2 * dive : y
       // Moss as far as it stands up, and the ground where it lies down to it: cushions keep their colour, hollows lose it.
       const shift = smooth(0.5, 1, t + 0.16 * sin(7 * p.x + 5 * p.z + wave))
-      const ground = onFire ? 1 - smooth(0.004, 0.028, p.y) : 1 - smooth(0.002, 0.034, p.y)
-      const tint = onFire
-        ? mixInk(c.mossDeep, c.mossTop, bump).lerp(mixInk(c.mossDeep, c.mossMid, bump), 0.45 * shift).lerp(s.ground, ground)
-        : mixInk(paint.basalt, paint.sage, bump).lerp(mixInk(paint.ironwood, paint.bronze, bump), 0.85 * shift).lerp(s.ground, ground)
+      const ground = 1 - smooth(0.002, 0.034, p.y)
+      const tint = mixInk(paint.basalt, paint.sage, bump).lerp(mixInk(paint.ironwood, paint.bronze, bump), 0.85 * shift).lerp(s.ground, ground)
       return {
         p, tint,
-        soft: (onFire ? 0.12 : 0.25) * (1 - ground), tilt: v3(0, 4 * ground, 0),
+        soft: 0.25 * (1 - ground), tilt: v3(0, 4 * ground, 0),
       }
     }, p => v3((p.x - x) * 0.4, 0.6, (p.z - z) * 0.4), 0.15)
   mat([14, 9, 6][tier], 0, 0, rim, 0.1, (t, x, z, inside) => {
     let bump = 0
     for (const b of bumps) bump = Math.max(bump, b.high * Math.max(0, 1 - ((x - b.x) ** 2 + (z - b.z) ** 2) / (b.wide * b.wide)))
     const round = Math.sqrt(bump)
-    // On Fire, keep moss mats strictly < 10 cm high (max ~7.5 cm) with wide feathered edges matching dark mossy loam (#1700 Round 3).
-    if (onFire) {
-      return [(0.016 + 0.022 * (1 - t * t) + [0.036, 0.032, 0.026][tier] * round) * smooth(0, 0.30, inside), round]
-    }
     return [(0.05 + 0.055 * (1 - t * t) + [0.085, 0.08, 0.06][tier] * round) * smooth(0, 0.21, inside), round]
   })
-  // Detached outer moss tufts in the scalloped gaps break up any continuous rim while staying inside MOSS_COVERS.
-  const outerTufts = onFire ? 6 : 4
-  for (let i = 0; i < outerTufts; i++) {
-    const a = Array.from({ length: 12 }, (_, k) => (i + k / 12) * TAU / outerTufts).reduce((best, at) => rim(at) < rim(best) ? at : best)
-    const wide = (onFire ? 0.048 : 0.055) + 0.035 * random(), out = Math.min(0.77 - wide, rim(a) + 0.55 * wide + 0.05 * random())
-    mat([4, 2, 2][tier], cos(a) * out, sin(a) * out, () => wide, 0.06, t => [(onFire ? 0.42 : 0.8) * wide * (1 - smooth(0.1, 1, t)), 0.88 - 0.38 * t])
+  // Four detached tufts in the bays of the edge: small islands out from the mat, still inside MOSS_COVERS.
+  for (let i = 0; i < 4; i++) {
+    const a = Array.from({ length: 12 }, (_, k) => (i + k / 12) * TAU / 4).reduce((best, at) => rim(at) < rim(best) ? at : best)
+    const wide = 0.055 + 0.035 * random(), out = Math.min(0.77 - wide, rim(a) + 0.55 * wide + 0.05 * random())
+    mat([4, 2, 2][tier], cos(a) * out, sin(a) * out, () => wide, 0.06, t => [0.8 * wide * (1 - smooth(0.1, 1, t)), 0.88 - 0.38 * t])
   }
 }
 
