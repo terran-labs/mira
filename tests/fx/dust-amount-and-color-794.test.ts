@@ -153,7 +153,8 @@ describe('dust amount restraint and ground-matched color (#794)', () => {
     const data = { size: 16, cell: 4, resolution: 5, heights: new Float32Array(25),
       volcanic: new Float32Array(25) } as TerrainData
     for (const cavity of [-.2, .2]) {
-      const terrain = { ...mockTerrain(0, 'dust'), data, size: data.size, heightAt: () => 0, fireCavityAt: () => cavity }
+      const terrain = { ...mockTerrain(0, 'dust'), data, size: data.size,
+        liquidKindAt: () => 'lava' as const, heightAt: () => 0, fireCavityAt: () => cavity }
       const dust = dustSourceAt(terrain, 0, 0, 0)
       const bed = cavity < 0 ? new T.Color(0x191816).lerp(new T.Color(0x2c2a29), .5) : new T.Color(0x241f20)
       const expected = tone(bed.toArray(), DUSTS.dust, [0, 0, 0])

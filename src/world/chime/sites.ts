@@ -350,17 +350,25 @@ function* search(data: TerrainData): Generator<SliceStep, Plan> {
       return { yaw, dx: 8.5 * Math.cos(yaw), dz: -8.5 * Math.sin(yaw) }
     })
     const cx = Math.round(from.x / 4) * 4, cz = Math.round(from.z / 4) * 4
+    const sides = [[1, 0], [0, 1], [-1, 0], [0, -1]]
     let tried = 0
     rings: for (let r = 100; r <= size / 2; r += r < 400 ? 2 : 4) {
-      const step = r <= 400 ? 2 : 4
-      for (let t = -r; t < r; t += step) for (let side = 0; side < 4; side++) {
+      for (const [u, v] of sides) for (let t = -r; t < r; t += r <= 400 ? 2 : 4) {
         if (++tried % 128 === 0) yield
-        const x = wrapCoord(cx + (side % 2 ? (side === 1 ? r : -r) : (side === 0 ? t : -t)), size)
-        const z = wrapCoord(cz + (side % 2 ? (side === 1 ? -t : t) : (side === 0 ? r : -r)), size)
-        if (Math.abs(x) > half || Math.abs(z) > half || roadDistance(x, z) < 20 || !isGlass(x, z) || blocked(x, z)) continue
+        const x = wrapCoord(cx + r * u - t * v, size)
+        const z = wrapCoord(cz + r * v + t * u, size)
+        if (Math.abs(x) > half || Math.abs(z) > half || roadDistance(x, z) < 20) continue
+        // The centre drum cannot stand below the glass line or span a step
+        // deeper than its skirt. Check its two diameters before reading veins.
+        const y = sampler.heightAt(x, z)
+        if (y < 5 || Math.abs(sampler.heightAt(x + 2.42, z) - sampler.heightAt(x - 2.42, z)) > SKIRT_DEPTH ||
+            Math.abs(sampler.heightAt(x, z + 2.42) - sampler.heightAt(x, z - 2.42)) > SKIRT_DEPTH ||
+            !isGlass(x, z) || blocked(x, z)) continue
         for (const { yaw, dx, dz } of headings) {
           const end = { x: x + dx, z: z + dz }
           if (!isGlass(end.x, end.z) || !isGlass(x - dx, z - dz)) continue
+          if (Math.abs(sampler.heightAt(end.x, end.z) - y) >= 3 ||
+              Math.abs(sampler.heightAt(x - dx, z - dz) - y) >= 3) continue
           const p = beside(end, yaw, 0)
           if (!p || wrapDistance(p.x, p.z, from.x, from.z, size) < 145) continue
           const candidate = court(end, p)
