@@ -83,7 +83,7 @@ import { aerialDensityNow, aerialHeightNow, fogDir, fogLength, fogLighting, upda
 import { horizonHaze } from './weather/haze'
 import { curveFactor, curveOffset, getWorldLowest, lowestHeight, setWorldLowest } from './curve'
 import { wrapDelta } from '../../shared/wrap'
-import { discharge, GLOW_REFERENCE_EXPOSURE, ringAxis, seedShift, skySeed, volcanicLight, volcanicSky } from './weather/volcanicSky'
+import { fireCosmicState, fireStormCharge, fireVolcanicDeckMultipliers, GLOW_REFERENCE_EXPOSURE, ringAxis, seedShift, skySeed, volcanicLight, volcanicSky } from './weather/volcanicSky'
 import { seaLevel } from './seaLevel'
 import { advanceCloudDrift } from './weather/clouds'
 import { WEATHER_PICTURE_READERS, createWeatherMap, weatherMapTargetCells, type WeatherMap } from './weather/weatherMap'
@@ -102,7 +102,7 @@ import { onCaptureClock } from '../core/clock'
 const AURORA_SKYLIGHT = 0.032
 /** Polar aurora [horizonRGB, crestRGB] pairs indexed by `terrain.look`. */
 const AURORA_PALETTES: readonly [readonly [number, number, number], readonly [number, number, number]][] = [
-  [[0.18, 0.96, 0.56], [0.95, 0.24, 0.42]], // 0 volcanic
+  [[1.00, 0.58, 0.16], [0.84, 0.20, 0.68]], // 0 volcanic: molten amber-gold hem to luminous magenta-violet ionosphere ribbons (#1695)
   [[0.96, 0.72, 0.24], [0.30, 0.48, 0.96]], // 1 desert
   [[0.12, 0.98, 0.56], [0.42, 0.24, 0.96]], // 2 alpine
   [[0.14, 0.96, 0.82], [0.22, 0.50, 0.98]], // 3 archipelago
@@ -1525,6 +1525,8 @@ export function createEnvironment(
     if (!terrainLookParam) terrainLookParam = params.get('terrain.look')
     const lookIdx = Math.round(Number(terrainLookParam?.value ?? 2))
     const regime = volcanicSky(lookIdx)
+    const fireDeck = fireVolcanicDeckMultipliers(lookIdx, storminess.value, twAmt)
+    fireCosmicState(sky.volcanicCosmic.value, lookIdx, storminess.value, sun[1], airVis)
     if (regime) {
       sky.volcanicObsidian.value = lookIdx === 5 ? 1 : 0
       const relief = worldData?.heights ?? _terrain
@@ -1548,14 +1550,14 @@ export function createEnvironment(
       volcanicAnchor(vent, sky.volcanicVent.value)
       volcanicAnchor(peak, sky.volcanicSpire.value)
       sky.volcanicVent.value.w = airVis * (1 - smoothstep(0.72, 1.1, camera.y / Math.max(1, P.skyAtmoHeight.value)))
-      const pulse = regime === 3 ? discharge(roomNow, worldSeed.value) : null
+      const pulse = fireStormCharge(regime, lookIdx, storminess.value, roomNow, worldSeed.value)
       // The level's own row (sky.volcanicSteps): 0 is the flat sky of Minimal and Low. A phone never takes more than 8.
       const steps = Math.min(resolvedQualityProfile() === 'mobile' ? 8 : 12, Math.max(0, Math.round(P.skyVolcanicSteps.value)))
       const own = volcanicSkySeed.value
-      sky.volcanicStorm.value.set(pulse?.flash ?? 0, pulse?.channel ?? 0, steps, skySeed() % 97)
+      sky.volcanicStorm.value.set(pulse.flash, pulse.channel, steps, skySeed() % 97)
       ringAxis(sky.volcanicRing.value, volcanicRingTilt.value, own)
       // x is the ring's brightness, set below once the frame's exposure is known.
-      sky.volcanicLook.value.set(sky.volcanicLook.value.x, Math.round(volcanicLenticularCaps.value), Math.max(0, volcanicAshRays.value), seedShift(own))
+      sky.volcanicLook.value.set(sky.volcanicLook.value.x, Math.round(volcanicLenticularCaps.value), Math.max(0, volcanicAshRays.value * fireDeck.rays), seedShift(own))
     }
     if (!regime) lastRelief = undefined
     const dayLength = effectiveDayLength()
@@ -1574,7 +1576,8 @@ export function createEnvironment(
     sky.starTwinkle.value = P.skyStarTwinkle.value * starAir
     sky.orbitalStars.value = skyOrbitalStars.value
     // By day the band's glow is a share of the night's (sky.milkyWayByDay, issue 556); the stars are not.
-    const milkyWayDay = skyMilkyWayByDay.value + (1 - skyMilkyWayByDay.value) * starNight
+    const fireDayNebula = lookIdx === 0 ? 0.62 * sky.volcanicCosmic.value.w * sky.volcanicVent.value.w : 0
+    const milkyWayDay = Math.max(skyMilkyWayByDay.value + (1 - skyMilkyWayByDay.value) * starNight, fireDayNebula)
     sky.milkyWay.value = skyOrbitalStars.value > 0 ? skyMilkyWay.value * milkyWayDay : 0
     sky.orbitalStarBoost.value = skyOrbitalStarBoost.value
     sky.spaceClarity.value = 1 - effectiveAir
@@ -1600,6 +1603,8 @@ export function createEnvironment(
     if (regime === 1 || lookIdx === 5) {
       const clarity = regime === 1 ? 0.85 : 0.48
       sky.daylightStarGain.value = Math.max(sky.daylightStarGain.value, P.skyStars.value * clarity * sky.volcanicVent.value.w)
+    } else if (lookIdx === 0 && regime) {
+      sky.daylightStarGain.value = Math.max(sky.daylightStarGain.value, P.skyStars.value * 0.86 * sky.volcanicCosmic.value.w * sky.volcanicVent.value.w)
     }
     sky.auroraStrength.value = Math.max(nightVis, ecl.auroraReveal) * P.skyAurora.value * airVis * nocturnal.auroraBoost
     const days = dayLength > 0 ? (now - sunDayEpoch.value) / dayLength + P.sunTimeOfDay.value * INV_24 : 0
@@ -1681,8 +1686,11 @@ export function createEnvironment(
       auroraLit = 0
       sky.aurora.gate.value = 0
     } else if (confluence) {
+      const fireIonoFloor = lookIdx === 0 && auroraFrequency.value > 0
+        ? 0.74 * night * (0.75 + 0.25 * Math.min(1, Math.max(0, storminess.value)))
+        : 0
       const naturalActivity = skyAuroraActivity.value < 0
-        ? Math.max(spaceWeather(now, worldSeed.value, auroraFrequency.value), nocturnal.auroraActivityFloor)
+        ? Math.max(spaceWeather(now, worldSeed.value, auroraFrequency.value), nocturnal.auroraActivityFloor, fireIonoFloor)
         : skyAuroraActivity.value
       const activity = ecl.auroraReveal > 0
         ? Math.max(naturalActivity, ECLIPSE_AURORA_ACTIVITY * ecl.auroraReveal)
@@ -2095,7 +2103,7 @@ export function createEnvironment(
       // The volcanic sky's cloud and ash take the lights the land takes, once those are final for the frame.
       volcanicLight({ key: sky.volcanicKey.value, fill: sky.volcanicFill.value, bounce: sky.volcanicBounce.value },
         light.color, hemi.color, hemi.groundColor, liveExposure,
-        volcanicSkyLight.value, volcanicSkyGlow.value, volcanicSkyDensity.value, Math.round(P.skyVolcanicInspect.value))
+        volcanicSkyLight.value, volcanicSkyGlow.value * fireDeck.glow, volcanicSkyDensity.value * fireDeck.density, Math.round(P.skyVolcanicInspect.value))
       sky.volcanicKeyDir.value.copy(lightDirection)
       // The ring is lit in space, so only the eye's adaptation changes how bright it reads.
       sky.volcanicLook.value.x = Math.max(0, volcanicRingBrightness.value) * Math.min(2, Math.max(0.2, liveExposure / GLOW_REFERENCE_EXPOSURE))

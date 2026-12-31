@@ -37,8 +37,14 @@ function air(rayleigh = 0.5, mie = 0.9): Record<string, ParamValue> {
 }
 
 export const PLANET_WEATHER: Record<string, Record<string, ParamValue>> = {
-  /** Dry volcanic ash haze, thin and tall, with no wet coastal or valley fog banks over lava (#683). */
-  volcanic: { ...haze(0.00075, 80, [0.72, 0.62, 0.56], 0.35), ...banks(0, 25, 0, 0), ...air() },
+  /** Thin, crystal-clear volcanic air with cosmic plum-violet scattering, warm rose-plum caldera haze, and zero wet fog banks over lava (#683, #1695). */
+  volcanic: {
+    ...haze(0.00034, 52, [0.74, 0.34, 0.48], 0.48), ...banks(0, 25, 0, 0), ...air(0.28, 0.34),
+    'sky.rayleighR': 16.5, 'sky.rayleighG': 4.8, 'sky.rayleighB': 31.5, 'sky.rayleigh': 0.72,
+    'sky.turbidity': 2.0, 'sky.mieCoefficient': 0.0042, 'sky.mieDirectionalG': 0.85,
+    'sky.nightBrightness': 1.45, 'sky.blueSunset': 0, 'sky.aurora': 0.95, 'sky.meteors': 1.15,
+    'weather.cloudCoverage': 0.18, 'weather.fogDensity': 0.00009,
+  },
   /** Warm dust, low and thick over the dunes. */
   desert: { ...haze(0.0022, 35, [1, 0.8, 0.55], 0.45), ...banks(0.15, 20, 1, 0.4), ...air() },
   /** Cool valley mist that the peak rises out of. */

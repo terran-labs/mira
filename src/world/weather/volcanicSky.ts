@@ -90,3 +90,63 @@ export function ringAxis(out: Vec4, tiltDegrees: number, ownSeed: number): void 
 export function seedShift(ownSeed: number): number {
   return ownSeed > 0 ? (hash(Math.floor(ownSeed) ^ 0x9e3779b9) % 4000) / 100 : 0
 }
+
+const clamp01 = (v: number) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0)
+const smooth = (lo: number, hi: number, x: number) => {
+  const t = clamp01((x - lo) / (hi - lo))
+  return t * t * (3 - 2 * t)
+}
+
+/**
+ * Fire cosmic plum-violet vault, storm supercell escalation, dusk/caldera rim boost, and daytime
+ * star/nebula visibility lift (#1695). Strictly zero outside Fire (look !== 0) or in vacuum.
+ */
+export function fireCosmicState(out: Vec4, look: number, storminess: number, sunY: number, airVis: number): void {
+  const air = clamp01(airVis)
+  if (Math.round(look) !== 0 || air <= 0) {
+    out.set(0, 0, 0, 0)
+    return
+  }
+  const s = Number.isFinite(storminess) ? storminess : 0
+  const y = Number.isFinite(sunY) ? sunY : 0.5
+  const storm = smooth(0.22, 0.88, s)
+  // Peak molten-gold/vermilion caldera rim through twilight and low sun while keeping a warm horizon at midday and night.
+  const twilightPeak = smooth(-0.22, 0.04, y) * (1 - smooth(0.16, 0.58, y))
+  const duskRim = clamp01(0.36 + 0.64 * twilightPeak)
+  // Thin upper atmosphere keeps stars and cosmic nebulae visible at midday and dims naturally under heavy storm anvils.
+  const starLift = air * (1 - 0.72 * storm)
+  out.set(air, storm, duskRim, starLift)
+}
+
+/**
+ * Deterministic volcanic dry lightning flash and channel across Fire and Obsidian (#1373, #1695).
+ * On Obsidian only regime 3 (plume storm) fires as before. On Fire (look 0), regime 3 escalates with
+ * weather.storminess and regime 4 also discharges during active volcanic storms (storminess > 0.35).
+ */
+export function fireStormCharge(
+  regime: VolcanicSky, look: number, storminess: number, seconds: number, seed: number, rate = volcanicStormRate.value,
+): { flash: number; channel: number } {
+  const isFire = Math.round(look) === 0
+  const storm = isFire ? smooth(0.22, 0.88, Number.isFinite(storminess) ? storminess : 0) : 0
+  const active = regime === 3 || (isFire && regime === 4 && storm > 0.18)
+  if (!active) return { flash: 0, channel: 0 }
+  const effRate = (Number.isFinite(rate) ? rate : 1) * (1 + storm * 0.85)
+  const pulse = discharge(seconds, seed, effRate)
+  const gain = regime === 3 ? (isFire ? 0.75 + 0.65 * storm : 1) : storm * 1.2
+  return { flash: pulse.flash * gain, channel: pulse.channel }
+}
+
+/**
+ * Smooth full-cycle multipliers for Fire's volcanic ash/plume density, magma underglow, and crepuscular rays (#1695).
+ * Strictly neutral (1, 1, 1) outside Fire (look !== 0).
+ */
+export function fireVolcanicDeckMultipliers(look: number, storminess: number, twilight: number): { density: number; glow: number; rays: number } {
+  if (Math.round(look) !== 0) return { density: 1, glow: 1, rays: 1 }
+  const storm = smooth(0.22, 0.88, Number.isFinite(storminess) ? storminess : 0)
+  const tw = clamp01(twilight)
+  return {
+    density: 1 + 0.45 * storm,
+    glow: 1.15 + 0.35 * tw + 0.55 * storm,
+    rays: 1.55 * (1 - 0.55 * storm),
+  }
+}

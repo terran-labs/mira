@@ -50,7 +50,7 @@ export const SHAFT_LOOKS: readonly ShaftLook[] = [
 export function shaftLook(value?: number): ShaftLook {
   if (value === undefined) {
     value = postVolumetricFogLook.value
-    if (value === postVolumetricFogLook.def.default && volcanicSky() === 4) value = 3
+    if (value === postVolumetricFogLook.def.default && volcanicSky() >= 3) value = 3
   }
   const index = Number.isFinite(value) ? Math.min(SHAFT_LOOKS.length - 1, Math.max(0, Math.round(value))) : 0
   return SHAFT_LOOKS[index]

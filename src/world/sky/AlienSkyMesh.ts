@@ -1103,6 +1103,8 @@ export class AlienSkyMesh extends Mesh {
   readonly cloudLitTint = uniform(new Vector3(1, 1, 1))
   readonly cloudShadeTint = uniform(new Vector3(1, 1, 1))
   readonly volcanicObsidian = uniform(0)
+  /** Fire cosmic violet vault, storm escalation, dusk caldera rim, and daytime star/nebula lift (#1695). Strictly zero outside Fire. */
+  readonly volcanicCosmic = uniform(new Vector4(0, 0, 0, 0))
   readonly volcanicVent = uniform(new Vector4(0, 0, 0, 0))
   readonly volcanicSpire = uniform(new Vector3())
   readonly volcanicStorm = uniform(new Vector4(0, 0, 4, 0))
@@ -1862,6 +1864,30 @@ export class AlienSkyMesh extends Mesh {
           night.mulAssign(clear)
           sundiscColor.mulAssign(clear)
           sunItself.mulAssign(clear)
+
+          // Fire cosmic plum-violet dome and molten golden-vermilion caldera horizon (#1695).
+          const cosmic = this.volcanicCosmic as N
+          If(cosmic.x.greaterThan(0.001), () => {
+            const cUpper = smoothstep(-0.04, 0.38, direction.y).toVar()
+            const cMid = smoothstep(-0.08, 0.14, direction.y).mul(float(1).sub(smoothstep(0.18, 0.56, direction.y))).toVar()
+            const cStorm = cosmic.y
+            const cDusk = cosmic.z
+            const hTint = mix(vec3(1.16, 0.44, 0.22), vec3(0.70, 0.23, 0.17), cStorm)
+            const zTint = mix(vec3(0.14, 0.044, 0.27), vec3(0.048, 0.026, 0.10), cStorm)
+            const cTint = mix(hTint, zTint, cUpper).add(vec3(0.15, 0.032, 0.21).mul(cMid).mul(float(1).sub(cStorm.mul(0.5))))
+            const cRim = vec3(0.24, 0.066, 0.017)
+              .mul(float(0.55).add(cDusk.mul(1.15)).add(cStorm.mul(0.45)))
+              .mul(exp(abs(direction.y).mul(-10.5)))
+              .mul(smoothstep(-0.18, 0.02, direction.y))
+            const cSpace = vec3(0.013, 0.0045, 0.032).mul(cUpper).mul(float(1).sub(cStorm.mul(0.55)))
+            const cAmt = (this.volcanicVent as N).w.mul(open).mul(float(1).sub(keep)).mul(cosmic.x).toVar()
+            const cVault = graded.mul(cTint).add(cRim).add(cSpace)
+            graded.assign(mix(graded, cVault, cAmt))
+            const cClear = mix(vec3(1), vec3(0.28, 0.15, 0.40), cAmt.mul(cUpper))
+            night.mulAssign(mix(vec3(1), vec3(0.84, 0.58, 1.12), cAmt.mul(cUpper)))
+            sundiscColor.mulAssign(cClear)
+            sunItself.mulAssign(cClear)
+          })
         }
         texColor.assign(graded.add(sundiscColor.mul(airOnly)).add(night))
         if (includeLegacyIceHalo) {
@@ -1961,7 +1987,16 @@ export class AlienSkyMesh extends Mesh {
           moon.assign(hermite(dot(direction, sunDir.negate()), 0.99985, 1 / 0.00007))
         })
         If(galacticPossible.and(skyNeed).and(starsClear.greaterThan(0.5)), () => {
-          const dark = invHermite(dot(graded, vec3(0.2126, 0.7152, 0.0722)), 0.015, 1 / 0.32)
+          const skyLumG = dot(graded, vec3(0.2126, 0.7152, 0.0722)).toVar()
+          const dark = invHermite(skyLumG, 0.015, 1 / 0.32).toVar()
+          if (volcanic) {
+            const cStar = (this.volcanicCosmic as N).w
+            If(cStar.greaterThan(0.001), () => {
+              const sunMask = float(1).sub(smoothstep(0.96, 0.996, cosTheta))
+              const dayVaultDark = invHermite(skyLumG, 0.035, 1 / 0.56).mul(smoothstep(0.04, 0.26, direction.y)).mul(sunMask).mul(cStar).mul(0.92)
+              dark.assign(max(dark, dayVaultDark))
+            })
+          }
           const gain = this.starBrightness.max(this.daylightStarGain).mul(dark)
             .mul(open as Node<'float'>).mul(float(1).sub(moon)).toVar()
           If(gain.greaterThan(0), () => {
@@ -2120,7 +2155,7 @@ export class AlienSkyMesh extends Mesh {
           If((this.volcanicVent as N).w.greaterThan(0).and(openSky), () => {
             volcanicDeck(volcanic, texColor, direction, sunDir, this.volcanicVent, this.volcanicSpire, this.volcanicStorm, this.starExposure, noise, {
               key: this.volcanicKey, keyDir: this.volcanicKeyDir, fill: this.volcanicFill, bounce: this.volcanicBounce,
-              ring: this.volcanicRing, look: this.volcanicLook,
+              ring: this.volcanicRing, look: this.volcanicLook, cosmic: this.volcanicCosmic,
             })
           })
         } else if (includePaintedDeck) If((this.paintedDeck.mode as N).greaterThan(0.5).and(coverage.greaterThan(0.0)).and(this.cloudVisibility.greaterThan(0)), () => {
@@ -2369,8 +2404,9 @@ export class AlienSkyMesh extends Mesh {
             If(glowClear.x.greaterThan(0.001), () => {
               clearHere.assign(float(1.0).sub(glowClear.x.mul(smoothstep(glowClear.y, glowClear.z, cosTheta))))
             })
-            if (volcanic && volcanic !== 4) {
-              const thin = volcanic === 1 ? float(1) : this.volcanicObsidian as N
+            if (volcanic) {
+              const obsThin = volcanic === 4 ? float(0) : (volcanic === 1 ? float(1) : this.volcanicObsidian as N)
+              const thin = max(obsThin, (this.volcanicCosmic as N).x.mul(0.86))
               clearHere.mulAssign(float(1).sub(thin.mul(smoothstep(-0.08, 0.25, direction.y))))
             }
             texColor.addAssign(colour.sub(texColor).mul(skyHazeAmount(tau, haze.strength).mul(fade).mul(hazeAir).mul(clearHere)))
