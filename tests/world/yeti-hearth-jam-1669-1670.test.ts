@@ -1,27 +1,31 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import * as THREE from 'three/webgpu'
 import { afterEach, describe, expect, it } from 'vitest'
 import { roomSeconds } from '../../src/core/clock'
 import { createGlacialResidents } from '../../src/world/creatures/glacialFauna'
 import { harpStayAt } from '../../src/world/creatures/glacialFauna/yetiHarpWalk'
 import { setDayClock } from '../../src/world/sky/dayCycle'
-import { DRUM, DRUM_STYLES, drumFeet, drumSpec, setDrumStyle } from '../../src/world/yetiCamp/drumSite'
+import { DRUM, drumFeet } from '../../src/world/yetiCamp/drumSite'
 import { campX, campZ, drumShape } from '../../src/world/yetiCamp/drumShape'
 import { createIceHarp } from '../../src/world/yetiCamp/iceHarp'
 import { HarpAnswer } from '../../src/world/yetiCamp/life/harpAnswer'
 import { harpWorld } from './harpWorld'
 
 afterEach(() => {
-  setDrumStyle(null)
   setDayClock(roomSeconds)
 })
 
-describe('Yeti Ceremonial Drum & Gong procedural concepts (#1669)', () => {
+describe('Yeti Grounded Tribal Powwow Drum (#1669)', () => {
   const slope = (x: number, z: number) => .14 * x - .10 * z
 
-  it.each(DRUM_STYLES)('builds grounded, finite, lane-clear geometry with strike recoil for %s', style => {
+  it('builds grounded, finite, lane-clear powwow drum geometry with membrane strike recoil across all LODs', () => {
+    expect(DRUM.head).toBeCloseTo(.94, 4)
+    expect(DRUM.headRadius).toBeCloseTo(.60, 4)
+
     for (const mobile of [false, true]) {
       for (const detail of [2, 1, 0] as const) {
-        const { geometry, shake } = drumShape(slope, detail, mobile, style)
+        const { geometry, shake } = drumShape(slope, detail, mobile)
         try {
           const p = geometry.getAttribute('position')
           const uv = geometry.getAttribute('uv')
@@ -29,9 +33,11 @@ describe('Yeti Ceremonial Drum & Gong procedural concepts (#1669)', () => {
           expect(uv.count).toBe(p.count)
           expect(Array.from(p.array).every(Number.isFinite)).toBe(true)
 
+          let maxLocalY = -Infinity
           const feet = drumFeet.map(f => ({ x: campX(f.x, f.z), z: campZ(f.x, f.z), low: Infinity }))
           for (let i = 0; i < p.count; i++) {
             const x = p.getX(i), z = p.getZ(i)
+            maxLocalY = Math.max(maxLocalY, p.getY(i) - slope(DRUM.x, DRUM.z))
             expect(Math.hypot(x, z)).toBeGreaterThan(1.6)
             expect(x).toBeLessThan(-1.1)
             for (const foot of feet) {
@@ -40,19 +46,19 @@ describe('Yeti Ceremonial Drum & Gong procedural concepts (#1669)', () => {
               }
             }
           }
-          for (const f of feet) expect(f.low, `${style} detail=${detail}`).toBeLessThan(-.08)
+          // Low grounded powwow silhouette: top rawhide sits at DRUM.head (0.94 m), well below old tall/gong prototypes.
+          expect(maxLocalY).toBeGreaterThan(.90)
+          expect(maxLocalY).toBeLessThan(1.05)
+          for (const f of feet) expect(f.low, `detail=${detail}`).toBeLessThan(-.08)
 
-          const restX = p.getX(0), restY = p.getY(0), restZ = p.getZ(0)
+          const restY = p.getY(0)
           shake(0, 1)
-          const moved = Math.hypot(p.getX(0) - restX, p.getY(0) - restY, p.getZ(0) - restZ)
-          expect(moved, `${style} must recoil on strike`).toBeGreaterThan(.005)
+          expect(p.getY(0)).toBeLessThan(restY - .005)
           for (const t of [.02, .1, .3, .5, Infinity]) {
             shake(t, 1)
             expect(Array.from(p.array).every(Number.isFinite)).toBe(true)
           }
-          expect(p.getX(0)).toBeCloseTo(restX, 6)
           expect(p.getY(0)).toBeCloseTo(restY, 6)
-          expect(p.getZ(0)).toBeCloseTo(restZ, 6)
         } finally {
           geometry.dispose()
         }
@@ -60,8 +66,21 @@ describe('Yeti Ceremonial Drum & Gong procedural concepts (#1669)', () => {
     }
   })
 
-  it.each(DRUM_STYLES)('places the Yeti beater cleanly at the strike surface for %s', style => {
-    setDrumStyle(style)
+  it('strips temporary ?yetiDrum prototype switch and unpicked variants cleanly', () => {
+    const files = [
+      'src/world/yetiCamp/drumSite.ts',
+      'src/world/yetiCamp/drumShape.ts',
+      'src/world/yetiCamp/ceremonialDrum.ts',
+      'src/world/creatures/glacialFauna/yetiDrumPlay.ts',
+      'src/world/yetiCamp/index.ts',
+    ]
+    for (const rel of files) {
+      const src = readFileSync(resolve(process.cwd(), rel), 'utf8')
+      expect(src, rel).not.toMatch(/yetiDrum|vertical-drum|ceremonial-gong|buildVerticalDrum|buildGong/)
+    }
+  })
+
+  it('places the Yeti felt beater cleanly on the grounded powwow drumhead at downbeats', () => {
     const { data, sampler, plants } = harpWorld(526290)
     const camera = new THREE.PerspectiveCamera()
     const game = { scene: new THREE.Scene(), camera, add() {}, remove() {} } as unknown as Parameters<typeof createGlacialResidents>[0]['game']
@@ -85,9 +104,8 @@ describe('Yeti Ceremonial Drum & Gong procedural concepts (#1669)', () => {
       family.update(frame += 100)
       expect(drum.gesture.held).toBe(true)
       expect(drum.at.distanceTo(drum.gesture.grip)).toBeLessThan(.02)
-      const spec = drumSpec(style)
       const hit = drum.at.clone().addScaledVector(drum.along, DRUM.shaft)
-      expect(hit.distanceTo(new THREE.Vector3(...spec.sweet))).toBeLessThan(.02)
+      expect(hit.distanceTo(new THREE.Vector3(.12, DRUM.head + DRUM.felt, .12))).toBeLessThan(.02)
     } finally {
       family.dispose()
     }
@@ -157,7 +175,7 @@ describe('Yeti Ice Harp active-player glow gating & campfire jam-session proximi
     }
   })
 
-  it.each([526290, 5])('groups the Ice Harp and Ceremonial Drum beside each other at the hearth jam stage on seed %i', seed => {
+  it.each([526290, 5])('groups the Ice Harp and Grounded Powwow Drum beside each other at the hearth jam stage on seed %i', seed => {
     const { data, sampler, plants } = harpWorld(seed)
     const camera = new THREE.PerspectiveCamera()
     const game = { scene: new THREE.Scene(), camera, add() {}, remove() {} } as unknown as Parameters<typeof createGlacialResidents>[0]['game']

@@ -26,7 +26,6 @@ import { SIDE, paintCampSteps } from './contactMap'
 import { createContactShadows } from './contactShadows'
 import { harpStage, type HarpPart } from '../../audio/song/harpStage'
 import { createDrum, drumSteps } from './ceremonialDrum'
-import { drumStyle } from './drumSite'
 import { createIceHarp } from './iceHarp'
 import { harpTuning } from './life/harpTune'
 import { HarpAnswer } from './life/harpAnswer'
@@ -74,15 +73,14 @@ const groundAt = ({ sampler }: WorldFaunaContext, { hearth, approach }: NonNulla
 function* campShapeSteps(ctx: WorldFaunaContext, plans: ResidentPlans) {
   const plan = plans.gathering!, { seed } = plan, mobile = resolvedQualityProfile() === 'mobile', ground = groundAt(ctx, plan)
   const cycle = keystoneCelebrationFor('glacial-yeti')
-  const style = drumStyle()
-  const drum = yield* drumSteps(ground, mobile, style)
+  const drum = yield* drumSteps(ground, mobile)
   const stones = yield* hearthSteps({ seed, mobile, ground })
   const objects = yield* campObjectSteps({ seed, mobile, ground, glyph: yetiGlyph })
   const festive = yield* campCelebrationSteps({ seed, mobile, ground }, cycle)
   const { knit, frame, glow } = festive[2] ?? {}, shade = new Uint8Array(SIDE * SIDE)
   yield* paintCampSteps(shade, [stones[2], drum[0].geometry, ...objects[2], ...[knit, frame, glow].filter(g => !!g)], ground)
   const tracks = yield* footprintSteps(ctx, plan, plans.yeti?.group?.members ?? [], plans)
-  return { of: [plan, mobile, cycle?.id, style], stones, drum, objects, cycle, festive, shade, tracks }
+  return { of: [plan, mobile, cycle?.id], stones, drum, objects, cycle, festive, shade, tracks }
 }
 
 /** The shapes of the camp a family is about to have, made while the old one still stands (ahead.ts, #1504). */
@@ -120,7 +118,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
   const ground = groundAt(ctx, plan), make = () => campShapeSteps(ctx, family.plans)
   let shapes = yield* planned(ctx, 'yeti camp', make)
   // A holiday can begin, or the device settle on another quality, between the two.
-  if (!sameValue(shapes.of, [plan, mobile, keystoneCelebrationFor('glacial-yeti')?.id, drumStyle()])) shapes = yield* make()
+  if (!sameValue(shapes.of, [plan, mobile, keystoneCelebrationFor('glacial-yeti')?.id])) shapes = yield* make()
   const homeCavern = findYetiHomeCavern(data)
   const sanctuary = homeCavern?.yetiSanctuary
   let leftToCaves = 0
@@ -153,7 +151,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
       markStaticCurveTree(rebuilt)
     },
   })
-  const drum = family.drum && createDrum(family.drum, mobile, shapes.drum, ground, fire.tint, drumStyle())
+  const drum = family.drum && createDrum(family.drum, mobile, shapes.drum, ground, fire.tint)
   if (drum) { camp.add(drum.root); fire.warm(drum.root, 13) }
   const shade = createContactShadows(ground, surface, family, game.scene, size)
   let holiday = celebration.stats.activeId
