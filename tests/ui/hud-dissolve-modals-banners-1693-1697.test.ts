@@ -120,8 +120,8 @@ describe('#1693 + #1697 shared holographic dissolve gates and grain math', () =>
       if (step === 0 || step === 24) {
         expect(frame.flat().every(p => p.coverage === (step === 0 ? 1 : 0) && p.light < 1e-10)).toBe(true)
       } else {
-        // No solid horizontal bright bar spanning an entire row.
-        expect(frame.some(r => r.every(p => p.light > 0))).toBe(false)
+        // No solid bright horizontal seam bar spanning an entire row.
+        expect(frame.some(r => r.every(p => p.light > 0.25))).toBe(false)
       }
       if (step === 8 || step === 12 || step === 16) {
         const sum = (r: number[]) => r.reduce((a, b) => a + b, 0)

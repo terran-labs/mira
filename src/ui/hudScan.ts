@@ -5,7 +5,7 @@ import './hud-scan.css'
 const duration = 280
 const width = 224, height = 160, frames = 17
 const VERTICAL_W = 320, VERTICAL_H = 128
-const RADIAL_W = 192, RADIAL_H = 144
+const RADIAL_W = 240, RADIAL_H = 180
 
 export const VERTICAL_DISSOLVE_OPEN_MS = 320
 export const VERTICAL_DISSOLVE_CLOSE_MS = 220
