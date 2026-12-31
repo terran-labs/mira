@@ -1160,11 +1160,15 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       })
       // Leave the fitted upstream rows and the curtain in the existing river skin.
       // Keep the contact strip fixed to the shore and expose the original wake under wheels.
+      // Materialise once in the common scope. Otherwise the node builder
+      // inlines all the vehicle loops in both sides of the skin blend.
+      const wake = vec3(0).toVar()
+      wake.assign(vec3(hullGlow, crackBand))
       const riverColour = vec3(0).toVar()
       const cover = float(0).toVar()
       If(raftStyle.greaterThan(.5).and(faceDirection.greaterThan(0)).and(confluence.x.greaterThanEqual(0)).and(confluence.y.greaterThan(0)), () => {
         const bank = cool.div(sScale).toVar()
-        const contact = max(max(hullCore, hullRim), crackBand)
+        const contact = max(max(wake.x, wake.y), wake.z)
         cover.assign(smoothstep(.38, 1.65, bank).mul(smoothstep(0, 1, confluence.y)).mul(float(1).sub(smoothstep(0, .66, contact))))
         If(cover.greaterThan(0), () => {
           riverColour.assign(raftSurface(positionWorld.xz, uv(), bedFrame.x, stillDirection, speed.mul(clock), settle,
@@ -1172,7 +1176,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
         })
       })
       If(cover.lessThan(1), () => {
-        const skin = shade(positionWorld.xz, flowDir, stillFlowOffset, excess, depthIn, cool, sScale, bubble, hullRim, hullCore, crackBand)
+        const skin = shade(positionWorld.xz, flowDir, stillFlowOffset, excess, depthIn, cool, sScale, bubble, wake.x, wake.y, wake.z)
         riverColour.assign(mix(skin, riverColour, cover))
       })
       // Break the river skin in the last five metres. Match the strand
@@ -1422,8 +1426,11 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       }
       const out = vec3(far).toVar()
       If(ff.lessThan(0.999), () => {
+        // Both the skin and the rafts sample this same bubble.
+        const rim = float(0).toVar()
+        rim.assign(rimDarkNow.mul(.1))
         const nearCol = evalNear(depthHere, riverTangent)
-        out.assign(mix(nearCol.mul(shadeMul), far, ff).mul(float(1).sub(rimDarkNow.mul(0.1))))
+        out.assign(mix(nearCol.mul(shadeMul), far, ff).mul(float(1).sub(rim)))
       })
       return out
     })()
