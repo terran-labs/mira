@@ -763,7 +763,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       if (!unified) { original(); return }
       const c = attribute<'vec2'>('confluence', 'vec2')
       const wet = attribute<'float'>('edge', 'float').greaterThan(.4).or(c.x.greaterThan(.5))
-      If(fireLava.greaterThan(.5).and(c.x.greaterThanEqual(0)).and(c.y.greaterThan(0)).and(wet).and(faceDirection.greaterThan(0)), () => {
+      If(fireLava.greaterThan(.5).and(c.x.greaterThanEqual(0).or(c.y.lessThan(0))).and(wet).and(faceDirection.greaterThan(0)), () => {
         out.assign(bubbleAt(fract(positionWorld.xz.mul(bedFrame.x)).mul(256), clock))
       }).Else(() => { original() })
     })
@@ -1159,7 +1159,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
         const ex = rDir.mul(speedUp).sub(stillDirection).mul(flowAmt)
         excess.assign(vec3(ex.x, ex.y, flowAmt))
       })
-      // Leave the fitted upstream rows and the curtain in the existing river skin.
+      // The upper channel and the fitted rows share a continuous distance UV.
       // Keep the contact strip fixed to the shore and expose the original wake under wheels.
       // Materialise once in the common scope. Otherwise the node builder
       // inlines all the vehicle loops in both sides of the skin blend.
@@ -1167,15 +1167,18 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       wake.assign(vec3(hullGlow, crackBand))
       const riverColour = vec3(0).toVar()
       const cover = float(0).toVar()
-      // The last row of the curtain has x = -1. Continue the pool under
-      // its splash through the triangles joining that row to x = 0.
-      If(fireLava.greaterThan(.5).and(faceDirection.greaterThan(0)).and(falling.lessThan(.999)).and(confluence.y.greaterThan(0)), () => {
+      // A negative second coordinate measures metres before the lip.
+      // Only the flying sheet uses the curtain alone. Its last row
+      // releases the pool pattern under the splash.
+      If(fireLava.greaterThan(.5).and(faceDirection.greaterThan(0)).and(falling.lessThan(.999).or(confluence.y.lessThan(0))), () => {
         // A metre of depth can cover tens of metres of the shallow sea
         // shelf. Keep the contact line fixed but bring the rafts inshore,
         // using the same scale on both meshes at a river mouth.
-        const bank = cool.div(LAVA_SHORE_CHILL.riverScale).toVar()
+        // The draped feeder can skim the bed even at midstream. Its
+        // measured edge narrows with the lip and stays zero under rock.
+        const bank = max(cool.div(LAVA_SHORE_CHILL.riverScale), feeder.mul(edgeAttr)).toVar()
         const contact = max(max(wake.x, wake.y), wake.z)
-        cover.assign(smoothstep(.38, 1.65, bank).mul(smoothstep(0, 1, confluence.y)).mul(float(1).sub(smoothstep(0, .66, contact))))
+        cover.assign(smoothstep(.38, 1.65, bank).mul(float(1).sub(smoothstep(0, .66, contact))))
         If(cover.greaterThan(0), () => {
           riverColour.assign(raftSurface(positionWorld.xz, uv(), bedFrame.x, stillDirection, speed.mul(clock), settle,
             bank, distSq, bubble, bankCrustCol, crustFloorCol, hotCol, amberCol, whiteCol))
@@ -1214,7 +1217,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
         const gain = edge.mul(.81).add(.09).mul(streak.mul(.7).add(.54))
         const share = hermite(falling.add(eddy.mul(.45)), .06, 1.18).mul(stretch)
         const curtain = flame.mul(gain).toVar()
-        // Keep the exact feeder and lip. Add fine streams only after
+        // Add the fine streams only after
         // the drop begins, using stable corner hashes on mobile GPUs.
         If(t.greaterThan(0).and(fireLava.greaterThan(.5)), () => {
           const streaks = fallGrain(vec2(x.mul(8.8), travel.mul(5.3))).toVar()
