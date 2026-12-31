@@ -151,18 +151,19 @@ export function fireSoil(p: Signal, foot: Signal, deposit: Signal, joint: Signal
   return colour.toVar()
 }
 
-type Ground = { glass: Signal; kept: Signal; natural: Signal; sun: Signal }
+type Ground = { glass: Signal; kept: Signal; natural: Signal; sun: Vector3 }
 
 // The hemisphere catches the bright horizon at dusk. Limit the scattered
 // sky by elevation until starlight takes over. All faces share this curve.
-function fireSky(sun: Signal) {
+function fireSky(sun: Vector3) {
   const value = new Vector3()
   return uniform(value).setGroup(renderGroup).onRenderUpdate(() => {
-    const y = sun.value.y
+    const y = sun.y
     const night = nightAmount(y)
     const sky = skyAccessLight.groundLight
     // Roll off through sunset as the eye adapts, before the night curve.
-    const daylight = .024 + .21 * Math.max(y, 0) + .127 * fade(-.09, .4, y)
+    const daylight = .019 + .22 * Math.max(y, 0) + .074 * fade(.15, .35, y)
+      + .055 * fade(-.07, 0, y)
     const level = Math.min(sky + skyAccessLight.bounce, daylight)
     return value.set(level * (1 - night) + sky * 1.52 * night, night, 1 - fade(.22, .71, y))
   })
@@ -195,8 +196,8 @@ class FireGlassLighting extends PhysicalLightingModel {
     const sky = reflectedLight.indirectDiffuse
     const weights = vec3(.2126, .7152, .0722)
     const body = diffuseColor.rgb.dot(weights).clamp(0, .04).sqrt()
-    // A low key leaves more of the surface lit by the broad sky. Its
-    // measured radiance still sets the scale and follows clouds and dusk.
+    // The glass mask already includes the natural surface and cave masks.
+    // Their remainder is exposed soil. Fade its colour out under starlight.
     const lowSun = this.fill.z
     const soil = this.ground.natural.mul(this.kept).sub(this.glass).mul(this.fill.y.oneMinus())
     const level = this.fill.x
