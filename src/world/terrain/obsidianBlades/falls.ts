@@ -16,7 +16,7 @@ export interface FallSection {
   t: number; split: number; gap: number
   /** Blend from the continuous upstream river to the two streams. */
   feeder?: number
-  section?: ReturnType<typeof fittedSection>
+  vertices?: ReturnType<typeof fittedSection>
 }
 type Row = LavaRiverPoint & { fall: FallSection }
 const fallSeed = (p: LavaRiverPoint) => Math.floor(p.x * 41 + p.z * 71)
@@ -142,7 +142,7 @@ export function lavaFallLine(ground: Ground, river: River, line: readonly LavaRi
       }
     }
     const cols = 2 * Math.max(2, Math.round(river.width / 3)) + 3
-    for (const row of [...approach, ...rows]) row.fall.section = fittedSection(ground, row, cols, sea)
+    for (const row of [...approach, ...rows]) row.fall.vertices = fittedSection(ground, row, cols, sea)
     result.splice(first, end - first + 1, ...approach.reverse(), ...rows)
   }
   return result
@@ -185,26 +185,34 @@ function fittedSection(ground: Ground, row: Row, cols: number, sea: number) {
 export function feederSurface(ribbon: ReturnType<typeof lavaFallLine>) {
   const rows = ribbon.filter((p): p is Row => 'fall' in p && p.fall.t <= 0)
   if (!rows.length) return
-  const cols = rows[0].fall.section!.offsets.length
+  const cols = rows[0].fall.vertices!.offsets.length
   const pos = new Float32Array(rows.length * cols * 3)
   const ix = new Uint32Array((rows.length - 1) * (cols - 1) * 6)
   let k = 0
   for (let i = 0; i < rows.length; i++) {
-    const { fall } = rows[i], section = fall.section!
-    pos.set(section.xyz, i * cols * 3)
+    const { fall } = rows[i]
+    pos.set(fall.vertices!.xyz, i * cols * 3)
     if (!i || rows[i - 1].fall.t === 0) continue
-    for (let j = 0; j < cols - 1; j++) {
-      if (j === section.cut && !rows[i - 1].fall.feeder && !fall.feeder) continue
-      const a = (i - 1) * cols + j
-      ix[k++] = a
-      ix[k++] = a + 1
-      ix[k++] = a + cols
-      ix[k++] = a + 1
-      ix[k++] = a + cols + 1
-      ix[k++] = a + cols
-    }
+    k = connectFallRows(ix, k, (i - 1) * cols, cols, rows[i - 1].fall, fall)
   }
   return drain(riverTriangleProbe(pos, ix.subarray(0, k)))
+}
+
+/** Skip the same stones in the solid and visible strips. */
+export function connectFallRows(indices: Uint16Array | Uint32Array, k: number, first: number,
+  cols: number, previous: FallSection, current: FallSection) {
+  const split = previous.feeder || current.feeder ? -1 : current.vertices!.cut
+  for (let j = 0; j < cols - 1; j++) {
+    if (j === split) continue
+    const a = first + j
+    indices[k++] = a
+    indices[k++] = a + 1
+    indices[k++] = a + cols
+    indices[k++] = a + 1
+    indices[k++] = a + cols + 1
+    indices[k++] = a + cols
+  }
+  return k
 }
 
 /** Only the fitted toe can throw sparks, never a rejected terrain step. */

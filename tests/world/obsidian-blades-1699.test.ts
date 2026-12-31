@@ -7,7 +7,8 @@ import { heightfieldDesc } from '../../src/world/terrain/collider'
 import type { TerrainData } from '../../src/world/terrain/generate'
 import { shelfColliderDesc, ObsidianField, type BladeCluster, type Shelf } from '../../src/world/terrain/obsidianBlades'
 import { bakeGlass, glassSources } from '../../src/world/terrain/obsidianBlades/ember'
-import { fallImpacts, lavaFallLine } from '../../src/world/terrain/obsidianBlades/falls'
+import { lavaFeeders, lavaSurfaceAt } from '../../src/world/terrain/lava'
+import { fallImpacts, feederSurface, lavaFallLine } from '../../src/world/terrain/obsidianBlades/falls'
 import { emberSites } from '../../src/world/terrain/LavaBankEmbers'
 import { buildRiverSurface } from '../../src/world/water/surface'
 import { obsidianMap } from '../../src/world/terrain/obsidianBlades/map'
@@ -127,7 +128,13 @@ it('carries a steep feeder over the last bed triangle without a dry break', () =
     { x: 0, z: 4, y: 2 }, { x: 0, z: 10, y: 2 },
   ]
   const ground = { heightAt: (_x: number, z: number) => z < 0 ? 10 - z * .85 : 1 }
-  const line = lavaFallLine(ground, { points, width: 14, glassLips: [2] }, points, 0)
+  const river = { points, width: 14, glassLips: [2], drops: [],
+    pool: { x: 0, z: 10, surface: 2, radius: 3 }, bounds: { minX: 0, minZ: -18, maxX: 0, maxZ: 10 } }
+  const line = lavaFallLine(ground, river, points, 0)
+  const feeder = feederSurface(line)!
+  lavaFeeders.set(points, { ribbon: line, surface: feeder })
+  const lava = { lake: null, rivers: [river], pools: [] }
+  expect(feeder(0, 2)).toBe(-Infinity)
   const geometry = buildRiverSurface(ground, line, 16.5, () => 0, 2.5,
     { bankTucked: true, alongSurface: true, lavaBanks: { cell: 4 } })
   const mesh = new Mesh(geometry, new MeshBasicMaterial({ side: DoubleSide }))
@@ -137,6 +144,8 @@ it('carries a steep feeder over the last bed triangle without a dry break', () =
       ray.ray.origin.set(0, 30, z)
       const hit = ray.intersectObject(mesh, false)[0]
       expect(hit?.point.y).toBeGreaterThan(ground.heightAt(0, z))
+      const liquid = lavaSurfaceAt(lava, 0, z, 0, [points], ground.heightAt(0, z))
+      expect(Math.abs(hit!.point.y - liquid)).toBeLessThan(.25)
     }
   } finally {
     geometry.dispose()

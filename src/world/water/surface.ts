@@ -24,7 +24,7 @@ import {
   abs, array, attribute, Break, cameraNear, cameraPosition, select, cameraViewMatrix, cameraWorldMatrix, color, cos, dFdx, dFdy, dot, exp, faceDirection, float, floor, pow, inverseSqrt, Loop, mat3, max, min, mix, modelWorldMatrix,
   Fn, If, normalize, positionGeometry, positionView, positionLocal, positionWorld, property, sin, smoothstep, step, texture, time, uniform, uniformArray, uv, vec2, vec3, vec4, renderGroup, wgslFn,
 } from 'three/tsl'
-import type { FallSection } from '../terrain/obsidianBlades/falls'
+import { connectFallRows, type FallSection } from '../terrain/obsidianBlades/falls'
 import { SEA_COMPONENTS as WAVE_COUNT, waterTime, waveScale } from './seaWaves'
 import { rippleField } from './ripples'
 import { waterMeniscus, worldGravity } from '../../../shared/params'
@@ -2754,7 +2754,7 @@ export function* riverSurfaceSteps(
   // Only the feeder and fall have a fixed resolution. The rest of the
   // river keeps the sampling density of the current quality level.
   let vertCount = 0
-  for (const row of path) vertCount += row.fall?.section?.offsets.length ?? cols
+  for (const row of path) vertCount += row.fall?.vertices?.offsets.length ?? cols
   const positions = new Float32Array(vertCount * 3)
   const uvs = new Float32Array(vertCount * 2)
   const bed = new Float32Array(vertCount)
@@ -2834,7 +2834,7 @@ export function* riverSurfaceSteps(
     // Reserve one interval for the split. Keep both waterlines at their
     // measured positions even when the number of columns changes with LOD.
     const section = path[i].fall
-    const fitted = section?.section
+    const fitted = section?.vertices
     const count = fitted?.offsets.length ?? cols
     const first = vi
     // A loop can collapse several outside vertices onto one joint. Compare
@@ -2979,26 +2979,31 @@ export function* riverSurfaceSteps(
       vi++
     }
     if (i) {
-      const prior = prev.fall?.section?.offsets.length ?? cols
+      const prior = prev.fall?.vertices?.offsets.length ?? cols
       const a = first - prior
+      if (prev.fall && section) {
+        ii = connectFallRows(index, ii, a, count, prev.fall, section)
+        continue
+      }
       if (prior !== count) {
         // Join unlike sample counts at the two ends of the fitted strip.
         let j = 0, k = 0
         while (j < prior - 1 || k < count - 1) {
           if (k === count - 1 || (j < prior - 1 && (j + 1) * (count - 1) <= (k + 1) * (prior - 1))) {
             index[ii++] = a + j
-            index[ii++] = a + ++j
+            index[ii++] = a + j + 1
+            j++
             index[ii++] = first + k
           } else {
             index[ii++] = a + j
             index[ii++] = first + k + 1
-            index[ii++] = first + k++
+            index[ii++] = first + k
+            k++
           }
         }
         continue
       }
       for (let j = 0; j < count - 1; j++) {
-        if (prev.fall && j === fitted?.cut && !prev.fall.feeder && !section?.feeder) continue
         const aj = a + j
         index[ii++] = aj
         index[ii++] = aj + 1
