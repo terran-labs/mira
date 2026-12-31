@@ -131,7 +131,7 @@ it('loads just one flock on Mars, tracks it in Search and on the map, and leaves
     expect(scene.children).toHaveLength(0)
     data = terrain(LOOK_MARS)
     const [mesh] = [...flock.precompileMeshes!()]
-    const buffers = ['murmurA', 'murmurB', 'murmurArrow'].map(name =>
+    const buffers = ['murmur0', 'murmur1', 'murmur2', 'murmur3', 'wingPhase'].map(name =>
       (mesh as Mesh).geometry.getAttribute(name) as InstancedBufferAttribute)
     const versions = buffers.map(a => a.version)
     const seeded = buffers.map(a => a.array.slice())
