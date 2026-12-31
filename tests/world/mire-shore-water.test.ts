@@ -59,8 +59,10 @@ async function planted({ terrain, systems }: ReturnType<typeof build>) {
   const {size,seed} = terrain.data
   const structures = structuralOccupancy(terrain.data)
   const bands = grove.geckos.sites
+  expect(bands.some(site => site.kind === 'reef')).toBe(false)
   for (const site of bands) {
-    if (site.kind === 'reef') expect(structures.overlaps(site.x,site.z,danceFloorRadius)).toBe(false)
+    expect(site.kind).toBe('cave')
+    expect(site.tidal).toBeDefined()
   }
   // Check the capybaras' whole walk, even if the family is asleep this frame.
   const fauna = terrain['fauna'], lawn = fauna?.arrival.taken
@@ -180,8 +182,8 @@ it('shares the public Mire floors across cameras and keeps the music clear of pl
         if (!level) {
           expect(bank).toBeGreaterThan(0)
           expect(frogs).toBeGreaterThan(bank)
-          expect(reefs.length).toBeGreaterThan(0)
-          expect(caves).toBeGreaterThan(0)
+          expect(reefs).toHaveLength(0)
+          expect(caves).toBe(1)
         }
         const obstacles = [
           ...grove.sites.map(p => ({...p,radius:stem(p.kind,p.scale)})),

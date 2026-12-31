@@ -248,8 +248,9 @@ export type FindTerrain = Pick<Terrain, 'size' | 'heightAt'> & Partial<Pick<Terr
 export function placeFinds(terrain: FindTerrain & Pick<Terrain, 'geckoRaves'>): WorldFind[] {
   const out: WorldFind[] = []
   for (const { x, y, z, kind } of terrain.geckoRaves ?? []) {
-    out.push({ id: 'geckos:' + x + ':' + z, name: 'Gecko Rave', kind: kind === 'reef' ? 'Gecko reef' : 'Cave jam',
-      group: 'creature', words: CREATURE_WORDS + ' geckos lizard music dancing beatbox moss ' + kind, x, y, z, radius: 8 })
+    if (kind !== 'cave') continue
+    out.push({ id: 'geckos:' + x + ':' + z, name: 'Gecko Rave', kind: 'Tidal Cathedral',
+      group: 'creature', words: CREATURE_WORDS + ' tidal cathedral geckos lizard music dj dancing beatbox moss cave rave', x, y, z, radius: 8 })
   }
   for (const g of terrain.geography?.() ?? []) {
     const [kind, group, words] = GEOGRAPHY[g.kind]
@@ -485,7 +486,7 @@ export function findRank(find: Pick<WorldFind, 'name' | 'kind' | 'words'> & Part
   if (!words.length) return -1
   const name = fold(find.name), typed = words.join(' ')
   if (singular(name) === singular(typed)) return 0
-  if (typed.length < 3 && typed !== 'ai') return -1
+  if (typed.length < 3 && typed !== 'ai' && typed !== 'dj') return -1
   if (name.startsWith(singular(typed))) return 1
   // Every word must begin a word of the find, so "base" is not "Basement" nor "ray" an "array".
   // A bot's kind is not part of its name: "dr" is on the way to a setting more often than to a driver.
