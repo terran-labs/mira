@@ -3,6 +3,7 @@ import { worldGravity } from '../../../../shared/params'
 import { buildFallSheet } from '../../water/falls'
 import { waterRiverMaxSpeed } from '../../water/params'
 import type { LavaRiver, LavaRiverPoint } from '../lava'
+import { rng } from '../noise'
 import type { Shard } from './shape'
 
 type Ground = { heightAt(x: number, z: number): number }
@@ -30,12 +31,17 @@ export function* glassFalls(ground: Ground, river: River, sea: number): Generato
   for (const i of river.glassLips ?? []) {
     const p = river.points[i], q = river.points[i + 1]
     if (!p || !q || q.y <= sea) continue
-    const run = Math.hypot(q.x - p.x, q.z - p.z)
-    for (const fraction of [.76, .63, .5, .36]) {
-      const width = river.width * fraction
-      const sheet = buildFallSheet(ground, p, q, width, worldGravity.value, waterRiverMaxSpeed.value, true)
+    const length = Math.hypot(q.x - p.x, q.z - p.z)
+    if (length < .1) continue
+    const dx = (q.x - p.x) / length, dz = (q.z - p.z) / length
+    // A corner of the last terrain triangle can stand up through the
+    // toe. Try landing slightly farther into the receiving reach before
+    // giving up the channel width. Sample across at 12.5 cm intervals.
+    for (const [fraction, extra] of [[.76, 0], [.76, .65], [.63, 0], [.63, .65], [.5, 0], [.36, 0]]) {
+      const run = length + extra, width = river.width * fraction
+      const toe = { x: q.x + extra * dx, y: q.y, z: q.z + extra * dz }
+      const sheet = buildFallSheet(ground, p, toe, width, worldGravity.value, waterRiverMaxSpeed.value, true, 8)
       if (!sheet) continue
-      const dx = (q.x - p.x) / run, dz = (q.z - p.z) / run
       const a = sheet.getAttribute('position')
       const rows: Row[] = []
       for (let k = 0; k < a.count; k += 2) {
@@ -56,10 +62,11 @@ export function* glassFalls(ground: Ground, river: River, sea: number): Generato
 export function lavaFallLine(ground: Ground, river: River, line: readonly LavaRiverPoint[], sea: number): readonly (LavaRiverPoint | Row)[] {
   if (!river.glassLips?.length) return line
   const result = line.slice()
-  for (const { p, q, dx, dz, rows, half } of glassFalls(ground, river, sea)) {
+  for (const { p, q, dx, dz, run, rows, half } of glassFalls(ground, river, sea)) {
     const start = result.findIndex(o => Math.hypot(p.x - o.x, p.z - o.z) < .01)
-    const end = result.findIndex(o => Math.hypot(q.x - o.x, q.z - o.z) < .01)
+    let end = result.findIndex(o => Math.hypot(q.x - o.x, q.z - o.z) < .01)
     if (start < 1 || end <= start) continue
+    while (end + 1 < result.length && Math.hypot(result[end + 1].x - p.x, result[end + 1].z - p.z) <= run + .12) end++
     let first = start
     while (first > 0 && Math.hypot(result[first - 1].x - p.x, result[first - 1].z - p.z) <= BACK + .25) first--
     const approach: Row[] = []
@@ -79,8 +86,8 @@ export function glassSill({ p, q, dx, dz, run, outer, rows }: Fall): Shard[] {
   const throat = Math.min(...rows.map(r => r.fall.half)) - .18
   const shards: Shard[] = []
   const point = (u: number, v: number, y: number) => new Vector3(p.x + dx * v - dz * u, y, p.z + dz * v + dx * u)
-  function slab(left: number, right: number, back: number, front: number, high: number, low: number) {
-    const points = [point(left, back, high), point(right, back, high), point(right, front, low), point(left, front, low)]
+  const seed = Math.floor(p.x * 41 + p.z * 71), random = rng(seed)
+  function slab(points: Vector3[]) {
     for (let i = 0; i < 4; i++) points.push(points[i].clone().setY(foot))
     const faces = [{ loop: [0, 1, 2, 3], broken: .6 }, { loop: [7, 6, 5, 4], broken: 1 }]
     for (let i = 0; i < 4; i++) {
@@ -88,14 +95,24 @@ export function glassSill({ p, q, dx, dz, run, outer, rows }: Fall): Shard[] {
       faces.push({ loop: [i, i + 4, j + 4, j], broken: .14 })
     }
     shards.push({ points, faces, height: high - foot, turn: Math.atan2(dx, dz), driftX: 0, driftZ: 0,
-      foot, seed: Math.floor(p.x * 41 + p.z * 71) + shards.length })
+      foot, seed: seed + shards.length })
   }
-  slab(-outer, outer, -BACK - .4, 0, p.y - .35, p.y - .46)
+  slab([point(-outer, -BACK - .4, p.y - .35), point(outer, -BACK - .4, p.y - .35),
+    point(outer, 0, p.y - .46), point(-outer, 0, p.y - .46)])
   for (const side of [-1, 1]) {
-    const l = side < 0 ? -outer : throat, r = side < 0 ? -throat : outer
-    const joint = run * (.46 + side * .055)
-    slab(l, r, -BACK - .7, joint, p.y + 1.55 + side * .38, p.y + .26)
-    slab(l - .07, r + .07, joint - .32, run + .85, p.y + .25, q.y + .34)
+    // Each plate strikes into its bank at a different angle. All four
+    // corners of the top lie on one plane, so the contact stays convex.
+    function plate(inner: number, back: number, front: number, high: number, low: number, setback: number) {
+      const fall = (high - low) / (front - back)
+      const shift = Math.min(setback, (front - back) * .8)
+      const rise = random() * 1.7 - .6
+      const top = [point(side * inner, back, high), point(side * outer, back, high + rise),
+        point(side * outer, front - shift, low + shift * fall + rise), point(side * inner, front, low)]
+      slab(side > 0 ? top : top.reverse())
+    }
+    const joint = run * (.39 + .19 * random())
+    plate(throat, -BACK - .8, joint, p.y + .6 + random(), p.y + .15, 1.8 + random() * 2)
+    plate(throat - .12, joint - .42, run + .3 + random() * .55, p.y + .08, q.y + .54, 1.3 + random())
   }
   return shards
 }

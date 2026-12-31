@@ -710,6 +710,7 @@ export function buildFallSheet(
   ground: { heightAt(x: number, z: number): number },
   lip: Point, foot: Point, width: number, gravity: number, maxSpeed: number,
   tapered = false,
+  samplesPerMetre: 1 | 8 = 1,
 ): THREE.BufferGeometry | null {
   const dx = foot.x - lip.x, dz = foot.z - lip.z
   const run = Math.sqrt(dx * dx + dz * dz), drop = lip.y - foot.y
@@ -735,7 +736,7 @@ export function buildFallSheet(
     // Volume-conserving narrowing along the accelerating ballistic drop, strictly within the bank envelope.
     const half = width * .5 * ballisticWidthFactor(launchSpeed, gravity, vCoord, duration, tapered)
     // A ridge inside the channel can clear both banks and still pierce the sheet.
-    const intervals = Math.max(2, 2 * Math.ceil(half))
+    const intervals = Math.max(2, 2 * Math.ceil(half * samplesPerMetre))
     const invIntervals = 2 / intervals
     for (let j = 0; j <= intervals; j++) {
       const offset = half * (j * invIntervals - 1)

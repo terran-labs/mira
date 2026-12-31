@@ -1,9 +1,23 @@
 import type { TerrainStaticObstacle } from '../../Terrain'
+import type { LavaRiver, LavaRiverPoint } from '../lava'
 import type { BladeCluster, Shelf } from './layout'
+
+export function sillBounds(p: LavaRiverPoint, q: LavaRiverPoint, width: number) {
+  const run = Math.hypot(q.x - p.x, q.z - p.z)
+  return { x: p.x, z: p.z, radius: Math.hypot(width * .5 + 3.1, Math.max(5, run + 1.6)), topY: p.y + 3 }
+}
+
+/** Reserve the whole step even if an edit later buries the fall. */
+export function* sillSites(rivers: readonly LavaRiver[] = []) {
+  for (const r of rivers) for (const i of r.glassLips ?? []) {
+    const p = r.points[i], q = r.points[i + 1]
+    if (p && q) yield sillBounds(p, q, r.width)
+  }
+}
 
 /** Available before meshes exist, including when choosing a landing view.
  * Ground drivers can take a shelf. Flyers must clear its raised edge. */
-export function obsidianObstacles(clusters: readonly BladeCluster[], shelves: readonly Shelf[]): TerrainStaticObstacle[] {
+export function obsidianObstacles(clusters: readonly BladeCluster[], shelves: readonly Shelf[], rivers?: readonly LavaRiver[]): TerrainStaticObstacle[] {
   const out: TerrainStaticObstacle[] = []
   for (const c of clusters) {
     if (!c.blades.length) continue
@@ -14,5 +28,6 @@ export function obsidianObstacles(clusters: readonly BladeCluster[], shelves: re
     out.push({ x: s.x - d * Math.sin(s.heading), z: s.z - d * Math.cos(s.heading),
       radius: Math.hypot(s.width * 0.5 + 4, d), topY: s.ground + s.rise, airOnly: true })
   }
+  if (rivers?.length) out.push(...sillSites(rivers))
   return out
 }

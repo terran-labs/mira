@@ -12,7 +12,7 @@ import { type Bounds, ObsidianDraw, packObsidian } from './draw'
 import type { GlassSources } from './ember'
 import { glassFalls, glassSill } from './falls'
 import { bladeGeometry } from './geometry'
-import { obsidianObstacles } from './obstacles'
+import { obsidianObstacles, sillBounds } from './obstacles'
 import { clusterShards, type BladeCluster, type Ground, type Shard } from './shape'
 import { capCollider, capGeometry, distantCap, type Shelf, shelfProfile } from './shelf'
 
@@ -116,14 +116,12 @@ export class ObsidianField implements System {
       yield
     }
 
-    const sills: TerrainStaticObstacle[] = []
     if (heat) for (const river of heat.lava.rivers) {
       if (!river.glassLips?.length) continue
       for (const fall of glassFalls({ heightAt }, river, heat.sea)) {
         const shards = glassSill(fall)
-        const { x, z, y } = fall.p
-        const bounds = { x, z, radius: Math.hypot(fall.outer + .1, Math.max(5, fall.run + 1)), topY: y + 2 }
-        sills.push(bounds)
+        const bounds = sillBounds(fall.p, fall.q, river.width)
+        const { x, z } = bounds
         sites.push({ ...bounds, bottom: shards[0].foot, shelf: false, dx: 0, dz: 0, solids: [] })
         contacts.push(shards.map(shard => shardCollider(shard, x, z)))
         shapes.push([bladeGeometry(shards), bladeGeometry(shards, false)])
@@ -147,7 +145,7 @@ export class ObsidianField implements System {
       this.clear()
       this.sites = sites
       this.size = size
-      this.obstaclesList = obsidianObstacles(clusters, shelves).concat(sills)
+      this.obstaclesList = obsidianObstacles(clusters, shelves, heat?.lava.rivers)
       this.draw = next
       for (const site of sites) for (const collider of site.solids) collider.setEnabled(true)
       if (next) {
