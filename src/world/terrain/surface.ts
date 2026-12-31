@@ -158,7 +158,8 @@ const triangles = new WeakMap<TerrainData, ReturnType<typeof terrainTriangle>>()
 
 /** A collider face can be level while the renderer still shows a cliff at its foot.
  * Read the same three corners as the clipmap, including the basalt under the root. */
-export function volcanicSoilShareAt(sampler: HeightSampler, x: number, z: number, y = sampler.heightAt(x, z)): number {
+export function volcanicSoilShareAt(sampler: HeightSampler, x: number, z: number, y = sampler.heightAt(x, z),
+  zone = kalraithObsidianZone): number {
   const { data } = sampler
   let read = triangles.get(data)
   if (!read) {
@@ -166,7 +167,7 @@ export function volcanicSoilShareAt(sampler: HeightSampler, x: number, z: number
     triangles.set(data, read)
   }
   const { slope, basalt } = read(x, z)
-  return volcanicSoilShare(y, 1 - slope, basalt, kalraithObsidianZone(x, z, data.size))
+  return volcanicSoilShare(y, 1 - slope, basalt, zone(x, z, data.size))
 }
 
 export function permitsRoot(sampler: HeightSampler, x: number, z: number): boolean {

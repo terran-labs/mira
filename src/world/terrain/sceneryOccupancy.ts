@@ -4,6 +4,7 @@ import { archClearingDiscs } from '../arch/archClearing'
 
 import { SPAWN_BLEND_RADIUS, type TerrainData } from './generate'
 import { sillSites } from './obsidianBlades/obstacles'
+import { length2D } from './noise'
 import { ROAD_FLAT_HALF } from './roadConstants'
 import { underInsetRoof } from './terrainInsets'
 import { spaceBaseDiscs } from '../architecture/baseFootprint'
@@ -193,7 +194,7 @@ export function structuralOccupancy(data: TerrainData, wrecks: readonly { x: num
   for (const s of data.fireShelves ?? []) {
     const dx = s.dirX, dz = s.dirZ
     const step = s.length / 2
-    const radius = Math.hypot(s.width / 2 + 6, step / 2)
+    const radius = length2D(s.width / 2 + 6, step / 2)
     for (let i = 0; i < 3; i++) {
       const d = (i + .5) * step
       reserve({ x: s.x - d * dx, z: s.z - d * dz }, radius, 'obsidian')
