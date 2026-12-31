@@ -10,6 +10,7 @@ import { lodFadeValue } from '../../lod/lodFadeNode'
 import { LodField, lodViewFactor, registerLodKind, solidMask } from '../../lod/lodTransitions'
 import { freezeMatrix } from '../../staticMatrix'
 import { PLANT_SHADOW_LAYER } from '../plantShadows'
+import { bakeGlass, glassSources, type GlassSources } from './ember'
 import { bladeSurface } from './surface'
 
 export const OBSIDIAN_LOD = registerLodKind({
@@ -91,7 +92,7 @@ interface Packed {
 
 /** Copy each site's buffers straight into their final storage. Joining all
  * the index arrays through a temporary JS array held up a whole frame. */
-export function* packObsidian(levels: BufferGeometry[][]): Generator<void, Packed> {
+export function* packObsidian(levels: BufferGeometry[][], sites: Bounds[], size: number, heat?: GlassSources): Generator<void, Packed> {
   let vertices = 0, indices = 0
   for (const list of levels) for (const part of list) {
     vertices += part.getAttribute('position').count
@@ -100,9 +101,12 @@ export function* packObsidian(levels: BufferGeometry[][]): Generator<void, Packe
   const source = vertices < 65535 ? new Uint16Array(indices) : new Uint32Array(indices)
   const position = new Float32Array(vertices * 3), normal = new Float32Array(vertices * 3)
   const fracture = new Float32Array(vertices * 4)
+  const light = new Float32Array(vertices)
+  const sources = heat && glassSources(heat)
   const shapes: Span[][] = []
   let first = 0, vertex = 0
   for (const list of levels) {
+    const firstVertex = vertex
     shapes.push(list.map(part => {
       const count = part.index!.count, end = vertex + part.getAttribute('position').count
       const span = { first, count, vertex, end, fade: 1, dx: 0, dz: 0 }
@@ -115,12 +119,14 @@ export function* packObsidian(levels: BufferGeometry[][]): Generator<void, Packe
       vertex = end
       return span
     }))
+    if (sources) bakeGlass(sources, size, sites[shapes.length - 1], firstVertex, vertex, position, normal, light)
     list.length = 0
     yield
   }
   const geometry = new BufferGeometry()
   geometry.setAttribute('position', new BufferAttribute(position, 3))
   geometry.setAttribute('normal', new BufferAttribute(normal, 3))
+  geometry.setAttribute('ember', new BufferAttribute(light, 1))
   geometry.setAttribute('fracture', new BufferAttribute(fracture, 4))
   return { geometry, source, shapes }
 }
@@ -150,7 +156,7 @@ export class ObsidianDraw {
       this.fade = new BufferAttribute(new Float32Array(this.position.count).fill(1), 1).setUsage(StreamDrawUsage)
       g.setAttribute('lodFade', this.fade)
     }
-    this.colour = new Selection(source, g, bladeSurface(masked))
+    this.colour = new Selection(source, g, bladeSurface(masked, true))
     this.colour.mesh.name = 'Obsidian blades and shelves'
     this.colour.mesh.receiveShadow = true
     const material = new MeshBasicNodeMaterial()
