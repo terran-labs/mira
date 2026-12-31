@@ -1513,9 +1513,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     // own grain before basalt and the hot strand cover it.
     if (opts.fire) {
       const low = smoothstep(14, 44, at.y.add(huge.mul(9))).oneMinus()
-      const damp = big.add(mid.mul(.65)).add(grit.mul(.26))
-      const moss = smoothstep(-.16, .32, damp).mul(low).mul(smoothstep(.918, .995, normalY))
-      col = mix(col, color(0x263c1e), moss)
+      const damp = big.add(mid.mul(.48)).add(grit.mul(.22))
+      const moss = smoothstep(-.31, .22, damp).mul(low).mul(smoothstep(.90, .99, normalY))
+      col = mix(col, color(0x354f29), moss)
     }
     // Mask-guard dark basalt rock blending (present on volcanic, crater, and cavern terrains).
     // Basalt mask, shore strand blend, and rich macro warmth/luminance: fused in hardware f16 on shader-f16 WebGPU.
@@ -4142,7 +4142,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       // still sees the whole sky, less the terrain baked into hollow.
       const shade = smoothstep(-.32, .35, surfaceNormal.dot(sunDir)).mul(sunDaylight).oneMinus()
       const sky = shade.mul(.68).add(.32)
-      const fill = glass.mul(shade).mul(fine.mul(.012).add(.022))
+      const fill = glass.mul(shade).mul(fine.mul(.018).add(.044))
       material.colorNode = vec3(material.colorNode as GroundNode).add(fill)
       const rough = fine.mul(.24).add(.6).clamp(.38, .88)
       material.roughnessNode = mix(float(material.roughnessNode as GroundNode), rough, glass)
