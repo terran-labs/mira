@@ -65,7 +65,7 @@ export const SNOW_DEFORM_MAX_BRUSHES = 64
 /** Minimum banked decay step spent per pass so f16 quantization never stalls refill. */
 export const SNOW_DEFORM_MIN_REFILL_QUANTUM = 0.004
 /** Base snow relaxation rate (fraction per second in calm air; faster in wind/storms). */
-const BASE_REFILL_RATE = 0.012
+const BASE_REFILL_RATE = 0.006
 /** Maximum texels to scroll before treating a move as a teleport and clearing the window. */
 const TELEPORT_TEXELS = SNOW_DEFORM_RES * 0.75
 /** Compute workgroup tile side (16x16 threads x 32x32 groups = 512x512). */
@@ -280,7 +280,10 @@ export function snowDeformVertexDispNode(
         If(snowGate.greaterThan(0.002), () => {
           const st = sampleDeformNyquist3x3(readNode, worldXZ, ringStep).toVar()
           const h = st.y.mul(uDeformParams.z).sub(st.x.mul(uDeformParams.y))
-          disp.assign(h.mul(snowGate))
+          // A metre-wide triangle cannot resolve a tyre. Let the fragment slope carry
+          // sub-grid detail and reserve geometric relief for densely sampled ground.
+          const resolved = float(1).sub(smoothstep(0.16, 0.55, ringStep))
+          disp.assign(h.mul(snowGate).mul(resolved).mul(0.25))
         })
       })
     })
@@ -367,7 +370,9 @@ export function snowDeformFragmentNode(
           const heightOf = (s: N) => s.y.mul(uDeformParams.z).sub(s.x.mul(uDeformParams.y))
           const avgC = c.mul(0.5).add(px.add(nx).add(pz).add(nz).mul(0.125))
           const hC = heightOf(avgC).toVar()
-          const inv2Eps = float(0.5).div(eps)
+          // The bilinear taps already filter the slope. Keep its contribution small
+          // beside the analytic wall, especially on the narrower contact patches.
+          const inv2Eps = float(0.18).div(eps)
           const sx = heightOf(px).sub(heightOf(nx)).mul(inv2Eps).mul(falloff)
           const sz = heightOf(pz).sub(heightOf(nz)).mul(inv2Eps).mul(falloff)
           const sh = float(1).toVar()
@@ -665,7 +670,7 @@ export class SnowDeformSystem {
               const wantDepth = r1.y.mul(bowl)
               const pushed = max(float(0), wantDepth.sub(depth))
               depth.assign(max(depth, wantDepth))
-              berm.assign(berm.mul(float(1).sub(smoothstep(0.0, 0.70, bowl))))
+              // Suppress displaced snow once, after all overlapping brushes.
               comp.assign(max(comp, r1.w.mul(bowl)))
               crust.assign(crust.mul(float(1).sub(smoothstep(0.02, 0.20, pushed).mul(0.65))))
             })
@@ -678,15 +683,17 @@ export class SnowDeformSystem {
                 latCos.mul(latCos),
                 mix(float(0.25), float(1.0), latCos),
               )
-              const rimDist = s.sub(1.24).div(0.32)
+              const rimDist = s.sub(1.10).div(0.24)
               // Foot pressure displaces snow around the whole pad, including the toe.
               const rim = exp(rimDist.mul(rimDist).negate()).mul(select(sole, float(1), sideWeight))
               const addBerm = r1.z.mul(rim)
-              berm.assign(min(float(1), max(berm, addBerm).add(addBerm.mul(0.18))))
+              berm.assign(max(berm, addBerm))
             })
           })
         })
-        cur.assign(vec4(depth, berm, comp, crust))
+        // Idempotent ceiling, independent of pass count and brush order.
+        const free = float(1).sub(smoothstep(0, 0.30, depth))
+        cur.assign(vec4(depth, min(berm, free), comp, crust))
       })
 
       fieldStorage.element(base).assign(packHalf2x16(cur.xy) as N)
@@ -839,7 +846,9 @@ export class SnowDeformSystem {
         while (this.wheelScratch.length < wheels.length) {
           this.wheelScratch.push({ x: 0, y: 0, z: 0, radius: 0, width: 0.42 })
         }
-        this.wheelScratch.length = wheels.length
+        // Keep the scratch array at its high water mark. Only the current wheels
+        // may stamp, so mark unused entries invalid.
+        for (let wi = wheels.length; wi < this.wheelScratch.length; wi++) this.wheelScratch[wi].x = NaN
         for (let wi = 0; wi < wheels.length; wi++) {
           const src = wheels[wi]
           const dst = this.wheelScratch[wi]
@@ -848,7 +857,7 @@ export class SnowDeformSystem {
         }
         printWheels = this.wheelScratch
       }
-      printCount += wheelFootprints(p, q, printWheels, groundAt, tx, tz, trail, this.prints, printCount, 0.6, 0.36)
+      printCount += wheelFootprints(p, q, printWheels, groundAt, tx, tz, trail, this.prints, printCount, 0.6, 0, SNOW_DEFORM_TEXEL)
       if (printCount >= SNOW_DEFORM_MAX_BRUSHES) break
     }
 
@@ -862,11 +871,11 @@ export class SnowDeformSystem {
       // Clamp teleport jumps so a respawn never draws a stripe across the snowfield.
       const ax = segDist > 4 ? fp.x : fp.px
       const az = segDist > 4 ? fp.z : fp.pz
-      const rutHalfWidth = Math.max(0.18, Math.min(0.85, fp.halfWidth * 0.72))
-      const depthTarget = Math.min(1, (0.64 + Math.min(0.32, segDist * 0.45)) * fp.w)
-      const bermGain = Math.min(0.95, 0.68 * fp.w)
+      const rutHalfWidth = Math.min(0.85, fp.halfWidth)
+      const depthTarget = 0.72 * fp.w
+      const bermGain = 0.23 * fp.w
       const compGain = Math.min(1, 0.85 * fp.w)
-      const lenPad = Math.max(0, fp.halfLength - rutHalfWidth)
+      const lenPad = Math.max(0, fp.halfLength - fp.halfWidth)
 
       const base = brushCount * 12
       bd[base] = ax; bd[base + 1] = az; bd[base + 2] = fp.x; bd[base + 3] = fp.z

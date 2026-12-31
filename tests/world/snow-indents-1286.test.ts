@@ -6,7 +6,7 @@
  *    outside compact support (zero bleed onto undisturbed snow).
  *  - Consecutive tire-rut segments join seamlessly at shared endpoints without double depth or
  *    transverse rim bumps.
- *  - Bounded 12 KiB storage buffer packs at most SNOW_INDENT_MAX nearest prints/ruts around the
+ *  - Bounded storage buffer packs at most SNOW_INDENT_MAX nearby prints/ruts around the
  *    camera, wraps cleanly across +-worldSize/2 seams, fades expired dynamic ruts, and rejects NaNs.
  *  - WebGPU (WGSL f16 & f32, desktop & mobile) binds var<storage, read> on Glacial/Alpine snow
  *    with ZERO extra fragment texture samplers (and zero snow-indent binding on Volcanic/Fire Ultra).
@@ -148,14 +148,14 @@ describe('snow-indentation normal mapping (#1286)', () => {
     }
   })
 
-  it('packs bounded nearest indents, joins consecutive tire ruts seamlessly, and wraps across world seams', () => {
+  it('packs bounded nearby indents, joins consecutive tire ruts seamlessly, and wraps across world seams', () => {
     setSnowIndentWorldSize(2048)
     const owner = {}
-    const many = Array.from({ length: 200 }, (_, i) => ({
-      ax: (i - 100) * 0.25,
-      az: (i % 7) * 0.6,
-      bx: (i - 100) * 0.25,
-      bz: (i % 7) * 0.6 + 0.35,
+    const many = Array.from({ length: SNOW_INDENT_MAX + 1 }, (_, i) => ({
+      ax: (i % 36) - 18,
+      az: Math.floor(i / 36) - 15,
+      bx: (i % 36) - 18,
+      bz: Math.floor(i / 36) - 15 + 0.35,
       halfWidth: 0.17,
       depth: 0.9,
       kind: SNOW_INDENT_KIND_PRINT,

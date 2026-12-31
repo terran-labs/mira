@@ -73,7 +73,7 @@ export const TREADS:Readonly<Record<SurfaceKind,TreadStyle>>={
  * along it and an undarkened rim of pushed-up snow either side. A heavier tyre sinks wider.
  * TREADS.snow is the look as shipped, kept while the preview is off.
  */
-export const PRESSED_SNOW:TreadStyle={shade:.86,sat:.6,frost:0,cool:.75,roll:.72,slip:.85,tread:.55,width:1.1,life:120,tint:1,sink:.35}
+export const PRESSED_SNOW:TreadStyle={shade:.86,sat:.6,frost:0,cool:.75,roll:.72,slip:.85,tread:.55,width:1.1,life:210,tint:1,sink:.35}
 
 /** Used where a terrain cannot say what it is made of (stand-in terrains in tests and demos). */
 export const DEFAULT_TREAD:TreadStyle=TREADS.dust
@@ -105,6 +105,14 @@ export function rutWidth(style:TreadStyle,tyreWidth:number,load:number):number {
   const l=Number.isFinite(load)&&load>0?load:REF_TYRE_LOAD
   const extra=Math.min(1,Math.max(0,Math.sqrt(l/REF_TYRE_LOAD)-1))
   return style.width*w*(1+sink*extra)
+}
+
+/** The effects width is a scale. The wheel contract gives the actual tread in metres.
+ * A loaded tyre presses to its shoulders. A light one leaves the outer edge loose. */
+export function snowContactWidth(metres:number,load:number):number {
+  const w=Number.isFinite(metres)&&metres>0?metres:.49
+  const fill=rutWidth(PRESSED_SNOW,1,load)/rutWidth(PRESSED_SNOW,1,4*REF_TYRE_LOAD)
+  return w*(.75+.25*fill)
 }
 
 /** Resolve dust plume style, applying billowing low-gravity Martian iron-oxide dust on Mars (#486). */

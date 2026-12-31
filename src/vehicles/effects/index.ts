@@ -62,7 +62,7 @@ import {OPEN_END,RibbonBatch,markAnchor,trailAnchor,trailWidthAt} from './Ribbon
 import {dustSprite,fireBodyValue,plasmaSprite,sparkSprite,tyreMarkAlpha} from './sprites'
 import {contactFire,contactGasDrift,contactGasLife,contactGasLight,contactGasSize,contactSparks,flameBody,flameHeight,fleckLife,fleckSize,fleckThrow,fleckWind} from '../../fx/params'
 import {contactWispSprite,wispCentre,wispQuad} from '../../fx/contactWisp'
-import {DEFAULT_TREAD,DUSTS,SILT,TREADS,markChannel,markVariant,rutWidth,siltChance,treadStyleFor,wheelMark,type WheelMark} from './treads'
+import {DEFAULT_TREAD,DUSTS,SILT,TREADS,markChannel,markVariant,rutWidth,snowContactWidth,siltChance,treadStyleFor,wheelMark,type WheelMark} from './treads'
 import {groundColour,markRatio,terrainDustColour,type RGB} from './groundTone'
 import {deckBelow,dustSourceAt,type DustTerrain} from './dustSource'
 import {terrainMarsRealism} from '../../../shared/previewParams'
@@ -260,7 +260,8 @@ const BOOT_SOFT:ReadonlySet<string>=new Set(['sand','snow','mud','dust','regolit
 const bootHeel=new T.Vector3(),bootToe=new T.Vector3(),bootAlong=new T.Vector3()
 const bootJoin={widthA:0}
 /** Quads kept per wheel for fading a mark's live leading/trailing end: enough to exceed MARK_END_FADE cleanly. */
-const RECENT=Math.ceil(MARK_END_FADE/.75)+2
+const SNOW_TURN_STEP=.4
+const RECENT=Math.ceil(MARK_END_FADE/SNOW_TURN_STEP)+2
 /** Characteristic distance (m) over which width, alpha, colour, tread, and snow-rut tint ease across surface transitions (~90% by MARK_END_FADE). */
 const SURFACE_BLEND_DIST=.55
 /** The most wheels one vehicle lays marks from: a six-wheeled truck (issue 450). */
@@ -1538,6 +1539,7 @@ class VehicleEffects {
       }else{
         this.localVelocity.copy(rawVelocity).applyQuaternion(inverse.set(-this.q.x,-this.q.y,-this.q.z,this.q.w))
         const contacts=this.wheeled?v.getWheelEffects?.():undefined
+        const patches=v.getWaterWheels?.()
         const strength=tyreMarkStrength.value,lifeScale=tyreMarkLife.value
         const look=this.terrain.lookIndex?.()??0,dustDue=this.dustTimer>=dustInterval&&speed>2.5
         const marsReal=marsRealismActive(look,terrainMarsRealism.value),pressedSnow=tyreMarkPressedSnow.value>0
@@ -1558,7 +1560,7 @@ class VehicleEffects {
           const contact=contacts?.[i]
           if(contact){if(!contact.grounded){this.endMark(i);continue};wp.copy(contact.point)}
           else if(!grounded){this.endMark(i);continue}
-          else if(tank)this.point(i?TANK_TRACK_X:-TANK_TRACK_X,0,0,wp)
+          else if(tank)this.point(patches?.[i]?.x??(i?TANK_TRACK_X:-TANK_TRACK_X),0,0,wp)
           else this.point((i%2?1:-1)*1.1,0,(i<2?-1:1)*1.3,wp)
           // A grounded wheel ray contact already gives the ground height `wp.y`; skip heightAt() on dry land,
           // and reject airborne non-contact wheels before querying liquidHeightAt().
@@ -1611,7 +1613,11 @@ class VehicleEffects {
             // Carry the surface's authored contrast into the tyre shader.
             const c=markRatio(look,kind,style,markVariant(style))
             markColor.setRGB(markChannel(c[0],laid),markChannel(c[1],laid),markChannel(c[2],laid))
-            const rawWidth=.5*rutWidth(style,tank?TANK_MARK_WIDTH*2:contact?.width??1,tyreLoad)*(laid.width/style.width)
+            // RibbonBatch takes the full strip width. The analytic capsule takes its radius.
+            const patch=patches?.[i]
+            const width=laid.tint>0&&patch?snowContactWidth(patch.width,tyreLoad)
+              :.5*rutWidth(style,tank?TANK_MARK_WIDTH*2:contact?.width??1,tyreLoad)
+            const rawWidth=width*(laid.width/style.width)
             const targetWidth=trailWidthAt(rawWidth,markWp.y,markInvR)
             if(!hasMark||isEffectDiscontinuity(stepSq,speed,dt)){
               if(hasMark)this.endMark(i)
@@ -1645,11 +1651,13 @@ class VehicleEffects {
                     this.head[i]=id;this.headEnd[i]=end
                     this.syncLiveEnd(i,end)
                     if(kind==='snow'){
-                      this.snowIndentHead[i]=recordSnowIndent(prev.x,prev.z,markWp.x,markWp.z,endWidth,Math.min(1,endAlpha*1.15),laid.life*lifeScale,w.snowClock,SNOW_INDENT_KIND_RUT,this.snowIndentHead[i])
+                      this.snowIndentHead[i]=recordSnowIndent(prev.x,prev.z,markWp.x,markWp.z,endWidth*.5,Math.min(1,endAlpha*1.15),laid.life*lifeScale,w.snowClock,SNOW_INDENT_KIND_RUT,this.snowIndentHead[i])
                     }else{
                       this.snowIndentHead[i]=-1
                     }
-                    if(step>=clamp(speed*.1,.75,2.5)){
+                    // Short chords on bends, longer ones along straight runs to conserve history.
+                    const turn=laid.tint>0&&this.hasLastSide[i]&&side.dot(this.lastSide[i])<.995
+                    if(step>=(turn?SNOW_TURN_STEP:clamp(speed*.1,.75,laid.tint>0?1.25:2.5))){
                       this.remember(i,id,start,end);this.head[i]=-1;this.snowIndentHead[i]=-1
                       this.runLength[i]=end;this.lastAlpha[i]=endAlpha;this.lastTint[i].copy(blendedMarkColor);this.lastBorn[i]=w.markBornAt(endTintMode)
                       this.lastWidth[i]=endWidth;this.lastTread[i]=endTread;this.lastTintMode[i]=endTintMode
