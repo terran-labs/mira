@@ -211,6 +211,10 @@ function surveyHillsides(data: TerrainData, existing: readonly CavernPlacement[]
       if (slopeSq < 0.25 || slopeSq > 2.89) continue
       const slope = Math.sqrt(slopeSq)
       cand.x = x; cand.z = z; cand.dirX = gx / slope; cand.dirZ = gz / slope
+      // Lowering the floor can only reduce the drop to the open ground.
+      // Reject a blocked apron before sampling the full lane.
+      cand.y = g - 0.4
+      if (cover(s, cand, -12, 0, w) > -2 || cover(s, cand, -26, 0, w) > -4) continue
       // A mouth every vehicle can drive up to from the open ground in front (#720).
       const floor = reachableMouthFloor(s, x, z, cand.dirX, cand.dirZ, g - 0.4)
       if (floor === null) continue
@@ -499,10 +503,14 @@ function findThroughTunnel(
     if (!sawRidge) continue
 
     const entryFloor = reachableMouthFloor(s, x, z, dirX, dirZ, gA - 0.35)
-    if (entryFloor === null) { approachRefusedAt.push([x, z]); continue }
+    if (entryFloor === null) {
+      if (!around) approachRefusedAt.push([x, z])
+      continue
+    }
     cand.x = x; cand.z = z; cand.y = entryFloor; cand.dirX = dirX; cand.dirZ = dirZ
 
     // Search candidate exit mouth lengths where the mountain drops back down to a Valley B floor.
+    let retry = !around
     for (let L = spec.minLen; L <= spec.maxLen; L += 12) {
       const exX = x + dirX * L, exZ = z + dirZ * L
       if (Math.abs(exX) > half - 36 || Math.abs(exZ) > half - 36) break
@@ -524,7 +532,11 @@ function findThroughTunnel(
       cand.length = L
       // The exit mouth faces the other way: its approach lane lies beyond it, along +dir.
       const exitFloor = reachableMouthFloor(s, exX, exZ, -dirX, -dirZ, gB - 0.35)
-      if (exitFloor === null) { approachRefusedAt.push([x, z]); continue }
+      if (exitFloor === null) {
+        if (retry) approachRefusedAt.push([x, z])
+        retry = false
+        continue
+      }
       cand.exitY = exitFloor
       cand.chamberS = spec.chamberLong > 0 ? L * 0.5 : L
 

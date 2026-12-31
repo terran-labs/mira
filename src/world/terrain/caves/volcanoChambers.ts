@@ -371,22 +371,22 @@ function findSingleVolcanoChamber(
         // Confirm inward direction actually climbs into the volcano flank.
         if (dirX * gx + dirZ * gz < 0.14) continue
 
-        // A mouth every vehicle can drive up to from the open ground in front (#720).
-        const floor = reachableMouthFloor(s, ex, ez, dirX, dirZ, g - 0.35)
-        if (floor === null) continue
-        cand.x = ex; cand.z = ez; cand.y = floor; cand.dirX = dirX; cand.dirZ = dirZ
-
         // Drivable entrance approach apron: open, dry, and <= 24 deg grade for every vehicle.
         const ap8 = s.heightAt(ex - dirX * 8, ez - dirZ * 8)
         const ap16 = s.heightAt(ex - dirX * 16, ez - dirZ * 16)
         const ap24 = s.heightAt(ex - dirX * 24, ez - dirZ * 24)
         if (ap8 < minDryH || ap16 < minDryH || ap24 < minDryH) continue
         if (ap8 > g + 1.2 || ap16 > g + 2.0) continue
-        if (Math.abs(cand.y - ap8) / 8 > MAX_VOLCANO_ENTRY_GRADE) continue
-        if (Math.abs(cand.y - ap16) / 16 > MAX_VOLCANO_ENTRY_GRADE) continue
         const sideL = s.heightAt(ex - dirZ * 10, ez + dirX * 10)
         const sideR = s.heightAt(ex + dirZ * 10, ez - dirX * 10)
         if (Math.abs(sideL - g) > 8.0 || Math.abs(sideR - g) > 8.0) continue
+
+        // Check all three wheel tracks only on dry, open approaches (#720).
+        const floor = reachableMouthFloor(s, ex, ez, dirX, dirZ, g - 0.35)
+        if (floor === null) continue
+        if (Math.abs(floor - ap8) / 8 > MAX_VOLCANO_ENTRY_GRADE) continue
+        if (Math.abs(floor - ap16) / 16 > MAX_VOLCANO_ENTRY_GRADE) continue
+        cand.x = ex; cand.z = ez; cand.y = floor; cand.dirX = dirX; cand.dirZ = dirZ
 
         for (let bi = 0; bi < bendSigns.length; bi++) {
           const bend = bendSigns[bi] * spec.bendMag
