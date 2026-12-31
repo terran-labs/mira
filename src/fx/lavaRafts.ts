@@ -31,27 +31,33 @@ const crustField = Fn(([p, time, bank, blur, cells]: [Point, Scalar, Scalar, Sca
   const broad = grain(p, cells).toVar(), torn = grain(p.mul(4).add(19.7), cells).toVar()
   const flake = grain(p.mul(16).add(65.3), cells).toVar()
   const cinder = grain(p.mul(57).add(flake.mul(1.6)), cells).toVar()
-  const phase = time.mul(.22).toVar()
-  const q = p.add(vec2(broad, torn).sub(.5).mul(vec2(.4, .2))).add(flake.sub(.5).mul(.055)).add(cinder.sub(.5).mul(.021)).toVar()
-  const centre = floor(q).toVar(), local = fract(q).sub(.5).toVar()
-  const first = float(9).toVar(), second = float(9).toVar()
-  Loop(9, ({ i }: { i: Node<'int'> }) => {
-    const off = vec2(float(i.mod(3)), floor(float(i).mul(1 / 3))).sub(1).toVar()
-    const id = wrap(centre.add(off), cells).toVar()
-    const h = fract(id.mul(vec2(.1031, .11369))).toVar()
-    const key = h.add(h.dot(h.yx.add(33.33))).toVar()
-    const jitter = fract(key.x.add(key.y).mul(key)).sub(.5).toVar()
-    const turn = sin(phase.add(jitter.x.mul(13))).mul(.34).toVar()
-    const r = local.sub(off).sub(jitter.mul(.75)).sub(vec2(jitter.y.negate(), jitter.x).mul(turn)).toVar()
-    const d = r.dot(r).toVar()
-    second.assign(min(second, max(d, first)))
-    first.assign(min(first, d))
-  })
-  const gap = second.sub(first).toVar()
   const irregular = torn.sub(.5).mul(.16).add(flake.sub(.5).mul(.082)).toVar()
   const hot = smoothstep(.33, .89, broad.add(irregular)).toVar()
   // The open core tears the crust right up to the strip held by the bank.
   const inner = smoothstep(.7, 4.6, bank.add(torn.mul(1.1))).toVar()
+  // Only the cooler banks hold solid rotating rafts. Out in the open
+  // current use the two advected grain scales for a torn film instead.
+  // Ease between them before skipping the neighbour search entirely.
+  const gap = broad.sub(.5).add(irregular).abs().mul(1.64).toVar()
+  If(inner.lessThan(1), () => {
+    const phase = time.mul(.22).toVar()
+    const q = p.add(vec2(broad, torn).sub(.5).mul(vec2(.4, .2))).add(flake.sub(.5).mul(.055)).add(cinder.sub(.5).mul(.021)).toVar()
+    const centre = floor(q).toVar(), local = fract(q).sub(.5).toVar()
+    const first = float(9).toVar(), second = float(9).toVar()
+    Loop(9, ({ i }: { i: Node<'int'> }) => {
+      const off = vec2(float(i.mod(3)), floor(float(i).mul(1 / 3))).sub(1).toVar()
+      const id = wrap(centre.add(off), cells).toVar()
+      const h = fract(id.mul(vec2(.1031, .11369))).toVar()
+      const key = h.add(h.dot(h.yx.add(33.33))).toVar()
+      const jitter = fract(key.x.add(key.y).mul(key)).sub(.5).toVar()
+      const turn = sin(phase.add(jitter.x.mul(13))).mul(.34).toVar()
+      const r = local.sub(off).sub(jitter.mul(.75)).sub(vec2(jitter.y.negate(), jitter.x).mul(turn)).toVar()
+      const d = r.dot(r).toVar()
+      second.assign(min(second, max(d, first)))
+      first.assign(min(first, d))
+    })
+    gap.assign(mix(second.sub(first), gap, smoothstep(.8, 1, inner)))
+  })
   const seam = max(.016, float(.032).add(irregular.mul(.46)))
   const width = hot.mul(hot.mul(hot).mul(.17).add(.27)).add(irregular).add(seam)
   const margin = width.add(1.163).mul(inner).sub(gap).sub(.32).toVar()
@@ -61,7 +67,7 @@ const crustField = Fn(([p, time, bank, blur, cells]: [Point, Scalar, Scalar, Sca
   // same eddies that break the rafts, so they travel with the hot core.
   const thread = grain(p.mul(vec2(31, 5)).add(torn.mul(1.7)).add(flake.mul(.69)), cells).toVar()
   const heat = hot.mul(.355).add(torn.mul(.30)).add(flake.mul(.21)).add(cinder.mul(.17))
-    .add(line.mul(.1204)).add(thread.mul(.32)).sub(.03).mul(inner).toVar()
+    .add(line.mul(.1204)).add(thread.mul(.32)).sub(.011).mul(inner).toVar()
   // A last thread of incandescence in the skin, then cooler broken clinker.
   const fleck = grain(p.mul(127), cells).toVar()
   const vein = float(1).sub(smoothstep(.004, .034, flake.add(torn.mul(.18)).sub(.59).abs()))
@@ -84,11 +90,11 @@ export function raftSurface(world: Point, river: Point, invSize: Scalar, dir: Po
   const field = vec3(0).toVar()
   // Cross-fade the two fields only at a mouth. Mixing the coordinates would
   // pull the whole length of the river across the mouth as the clock advances.
-  If(settle.lessThan(1), () => {
+  If(settle.lessThan(.999), () => {
     const channel = vec2(river.x, river.y.sub(time.mul(1.45))).mul(vec2(.30668, .19844)).toVar()
     field.assign(crustField(channel, time, bank, blur, float(256)))
   })
-  If(settle.greaterThan(0), () => {
+  If(settle.greaterThan(.001), () => {
     // An integer diagonal basis puts the fine grain along the prevailing
     // drift and still repeats exactly across both axes of the world.
     const drift = fract(world.mul(invSize)).mul(256).sub(dir.mul(time.mul(.098))).toVar()
@@ -102,7 +108,7 @@ export function raftSurface(world: Point, river: Point, invSize: Scalar, dir: Po
     const ocean = vec3(0).toVar()
     If(blend.lessThan(1), () => { ocean.assign(layer(scale)) })
     If(blend.greaterThan(0), () => { ocean.assign(mix(ocean, layer(scale.mul(.25)), blend)) })
-    field.assign(mix(field, ocean, settle))
+    field.assign(mix(field, ocean, smoothstep(.001, .999, settle)))
   })
   const skin = rock.add(floorCol.mul(.37)).mul(field.z.mul(field.z).add(.32))
   const ember = smoothstep(.085, .795, field.y)

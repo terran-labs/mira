@@ -46,6 +46,16 @@ const noise = (v: Node<'vec2'>): Node<'float'> => Fn((_: unknown[], builder: unk
   return noiseFp32(v)
 })() as unknown as Node<'float'>
 
+// One noise function for all five scales. At and above the lip we
+// preserve the original sample, including its mobile rounding.
+const curtainGrain = Fn(([p, flight]: [Node<'vec2'>, Node<'float'>]) => {
+  const base = noise(p).toVar()
+  return select(flight.equal(0), base, mix(base, fallGrain(p), flight))
+}).setLayout({
+  name: 'lavaCurtainGrain', type: 'float',
+  inputs: [{ name: 'point', type: 'vec2' }, { name: 'flight', type: 'float' }],
+})
+
 const lavaMeltRampF16 = wgslFn(compact(`
 fn lavaMeltRampF16(
   meltIn: f32, bubbleIn: f32, maxRimIn: f32, hullCoreIn: f32,
@@ -1172,7 +1182,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
             bank, distSq, bubble, bankCrustCol, crustFloorCol, hotCol, amberCol, whiteCol))
         })
       })
-      If(cover.lessThan(1), () => {
+      If(cover.lessThan(.999), () => {
         const skin = shade(positionWorld.xz, flowDir, stillFlowOffset, excess, depthIn, cool, sScale, bubble, wake.x, wake.y, wake.z)
         riverColour.assign(select(cover.equal(0), skin, mix(skin, riverColour, cover)))
       })
@@ -1188,10 +1198,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
         // corner hash only below the lip, where thin, fast threads magnify
         // differences in mobile sine precision.
         const flight = smoothstep(0, .08, t).mul(fireLava).toVar()
-        const strandNoise = (p: Node<'vec2'>) => {
-          const base = noise(p).toVar()
-          return select(flight.equal(0), base, mix(base, fallGrain(p), flight))
-        }
+        const strandNoise = (p: Node<'vec2'>) => curtainGrain(p, flight)
         const bend = strandNoise(vec2(x.mul(.85), travel.mul(3.2))).sub(.5).toVar()
         const eddy = strandNoise(vec2(x.mul(3.8), travel.mul(12))).sub(.5).toVar()
         const strand = x.add(bend.mul(.38)).add(eddy.mul(.115)).toVar()
