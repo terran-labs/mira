@@ -160,9 +160,10 @@ function fireSky(sun: Signal) {
   return uniform(value).setGroup(renderGroup).onRenderUpdate(() => {
     const y = sun.value.y
     const night = nightAmount(y)
-    const sky = skyAccessLight.groundLight * 1.52
-    const level = Math.min(sky, .05 + .33 * Math.max(y, 0))
-    return value.set(level + (sky - level) * night, night, 1 - fade(.22, .71, y))
+    const sky = skyAccessLight.groundLight
+    const daylight = .05 + .2 * Math.max(y, 0) + .106 * fade(.2, .355, y)
+    const level = Math.min(sky * 2.5, daylight)
+    return value.set(level + (sky * 1.52 - level) * night, night, 1 - fade(.22, .71, y))
   })
 }
 
@@ -206,7 +207,8 @@ class FireGlassLighting extends PhysicalLightingModel {
     const violet = vec3(.56, .08, 1.45).mul(this.nightPolish).mul(this.glass)
     // Ash and moss scatter their own colour. Keep the existing sheen
     // on bare rock and the full night response on every surface.
-    const loam = diffuseColor.rgb.mul(vec3(3, 8.4, 10)).add(vec3(.132, .018, .02))
+    const loam = diffuseColor.rgb.mul(vec3(8, 7.5, 9)).add(vec3(.145, .068, .068))
+      .sub(vec3(6, 0, 0).mul(diffuseColor.g.sub(diffuseColor.r)))
     sky.addAssign(mix(vec3(.96, .96, 1.12).add(violet).mul(lift),
       loam.mul(level).mul(ambientOcclusion), soil))
   }
