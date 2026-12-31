@@ -1,6 +1,6 @@
 import type { Matrix4 } from 'three/webgpu'
 import { boulders, formations, TIDAL_TOTEMS, GECKO_SIGNS } from '../caves/tidalProps'
-import { tidalStoneHeight } from '../caves/tidalClub'
+import { isSafeDriveLane, tidalStoneHeight } from '../caves/tidalClub'
 import type { Circle } from './geckoSites'
 import { MAX_CROWD, type Resident } from './geckoWildlife'
 
@@ -25,6 +25,8 @@ export function walkableFloor(site: Circle) {
     if (grid[key]) return grid[key]>0
     grid[key]=-1
     const u=a*.25,w=b*.25
+    // Keep the whole cell off the entrance and the driving ring after projection.
+    if (isSafeDriveLane(u,w,.18)) return false
     if ((tidalStoneHeight(u,w) ?? 0)<.53) return false
     for (let i=0;i<obstacles.length;i++) {
       const o=obstacles[i]

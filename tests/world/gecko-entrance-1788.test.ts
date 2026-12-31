@@ -13,7 +13,7 @@ import { Matrix4, Vector3 } from 'three/webgpu'
 import { RAPIER, createWorld, initPhysics } from '../../src/core/physics'
 import { applyPlanet } from '../../src/world/planets'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
-import { buildTidalStone } from '../../src/world/terrain/caves/tidalClub'
+import { buildTidalStone, isSafeDriveLane } from '../../src/world/terrain/caves/tidalClub'
 import { toWorld } from '../../src/world/terrain/caves/cavernShape'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -156,7 +156,7 @@ it('protects the submitted pose, including the moving crowd and parented riders'
         if (!tick) last[i].copy(expected)
         for (let j=1;j<=8;j++) {
           sample.lerpVectors(last[i],expected,j/8)
-          if (!floor.clear(sample.x,sample.z)) throw Error('Obstacle crossed by seat '+i+' at '+tick)
+          if (isSafeDriveLane(sample.x,sample.z) || !floor.clear(sample.x,sample.z)) throw Error('Obstacle crossed by seat '+i+' at '+tick)
         }
         last[i].copy(expected)
       }

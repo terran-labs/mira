@@ -196,12 +196,12 @@ export function isDryEntrancePoint(x: number, z: number): boolean {
 }
 
 /** True when hall-local `(x, z)` is inside the wide unobstructed driving promenade (kept clear of geckos & totems). */
-export function isSafeDriveLane(x: number, z: number): boolean {
+export function isSafeDriveLane(x: number, z: number, margin = 0): boolean {
   // Dry entrance corridor from the outer coastal beach straight into the interior promenade ring.
-  if (z >= 7.2 && z <= 54 && x >= 3.8 && x <= 10.6) return true
+  if (z >= 7.2-margin && z <= 54+margin && x >= 3.8-margin && x <= 10.6+margin) return true
   // Wide interior driving ring around the right and back-center promenade.
   const r = hypot(x, z)
-  if (r >= 8.2 && r <= 12.6 && !(z > 1.5 && x < 3.4) && !(x < -6.5 && z > 1.0)) return true
+  if (r >= 8.2-margin && r <= 12.6+margin && !(z > 1.5+margin && x < 3.4-margin) && !(x < -6.5-margin && z > 1.0+margin)) return true
   return false
 }
 
