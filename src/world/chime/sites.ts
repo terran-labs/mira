@@ -13,6 +13,7 @@
  * again on the ground as it now is, one spoiled row would deal the others and the singer's home
  * afresh. So a stroke never moves a word: each row is only asked whether its ground still takes it.
  */
+import { VISIT_FAR } from '../../../shared/creatureEvents'
 import { wrapCoord, wrapDistance } from '../../../shared/wrap'
 import { drain, type SliceStep } from '../../core/sliced'
 import type { TerrainStaticObstacle } from '../Terrain'
@@ -351,8 +352,28 @@ function* search(data: TerrainData): Generator<SliceStep, Plan> {
     })
     const cx = Math.round(from.x / 4) * 4, cz = Math.round(from.z / 4) * 4
     const sides = [[1, 0], [0, 1], [-1, 0], [0, -1]]
-    let tried = 0
+    // A shelf can hold the choir but end at a lip under the visitors.
+    // Prefer room for seven vehicles across the arc in hearing range.
+    // Use the same 20 degree slope and three metre reach as meet's footing.
+    const up = { x: 0, y: 1, z: 0 }, slope = 20 * Math.PI / 180
+    const reach = VISIT_FAR - .7, rise = 3 * Math.tan(slope) + .2
+    function parking(home: SingerPlace): number {
+      let count = 0
+      for (let i = -3; i <= 3; i++) {
+        const angle = i * 35 * Math.PI / 180 - home.yaw
+        const x = home.x + reach * Math.cos(angle), z = home.z + reach * Math.sin(angle)
+        const y = sampler.heightAndNormalAt(x, z, up)
+        if (up.y < Math.cos(slope) || lava(x, z) > y || blocked(x, z)) continue
+        if (sides.every(([u, v]) => {
+          const a = x + 3 * u, b = z + 3 * v, h = sampler.heightAt(a, b)
+          return Math.abs(h - y) < rise && lava(a, b) <= h
+        })) count++
+      }
+      return count
+    }
+    let tried = 0, best = -1, stop = Infinity, firstOffset = 0
     rings: for (const offset of [0, 1]) for (let r = 100; r <= size / 2; r += 2) {
+      if (resident && (offset !== firstOffset || r > stop)) break rings
       for (const [u, v] of sides) for (let t = -r; t < r; t += 2) {
         if (++tried % 128 === 0) yield
         const x = wrapCoord(cx + offset + r * u - t * v, size)
@@ -373,9 +394,14 @@ function* search(data: TerrainData): Generator<SliceStep, Plan> {
           if (!p || wrapDistance(p.x, p.z, from.x, from.z, size) < 145) continue
           const candidate = court(end, p)
           if (!candidate) continue
+          const room = parking(p)
+          if (room <= best) continue
+          // Look up to one court farther, keeping the best even on narrow shelves.
+          if (!resident) { stop = r + COURT_REACH; firstOffset = offset }
+          best = room
           resident = p
-          sites.push(candidate)
-          break rings
+          sites[0] = candidate
+          if (room === 7) break rings
         }
       }
     }
