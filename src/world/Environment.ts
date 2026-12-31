@@ -1842,7 +1842,7 @@ export function createEnvironment(
       dimLight.reference = groundReference(lookIdx)
     }
     const fireStormSun = lookIdx === 0 && regime > 0 && sky.volcanicCosmic.value.y > 0.001
-      ? 1 - 0.72 * sky.volcanicCosmic.value.y * sky.volcanicVent.value.w
+      ? 1 - 0.78 * sky.volcanicCosmic.value.y * sky.volcanicVent.value.w
       : 1
     if (moon <= 0) {
       if (!sunlightValid) {
@@ -2085,9 +2085,14 @@ export function createEnvironment(
       const directY = moon <= 0 ? Math.max(0, sunDirection.y) : NIGHT_SKY_DIR_Y
       directScratch[0] = sunColor.r; directScratch[1] = sunColor.g; directScratch[2] = sunColor.b
       // The sky's own light at night follows the night level too (#715); by day nightLevelNow is 1.
-      natHemiScratch[0] = (z[0] * amb + m[0] * fill) * nightLevelNow
-      natHemiScratch[1] = (z[1] * amb + m[1] * fill) * nightLevelNow
-      natHemiScratch[2] = (z[2] * amb + m[2] * fill) * nightLevelNow
+      // During active Fire ash storms, dim hemisphere sky fill under the opaque storm deck so tall spires stay in parity (#1695).
+      const fireStormFill = lookIdx === 0 && regime > 0 && sky.volcanicCosmic.value.y > 0.001
+        ? 1 - 0.72 * sky.volcanicCosmic.value.y * sky.volcanicVent.value.w
+        : 1
+      const hemiScale = nightLevelNow * fireStormFill
+      natHemiScratch[0] = (z[0] * amb + m[0] * fill) * hemiScale
+      natHemiScratch[1] = (z[1] * amb + m[1] * fill) * hemiScale
+      natHemiScratch[2] = (z[2] * amb + m[2] * fill) * hemiScale
       // Shade's sky light keeps only part of the sky's colour by day (sky.fillSaturation, #762);
       // ease back to full saturation into night so nocturnal indigo fill stays rich (#808).
       const rawFillSat = skyFillSaturation.value
@@ -2108,18 +2113,23 @@ export function createEnvironment(
       )
       const gt = starlightGroundTint(lookIdx)
       skyGround.setRGB(
-        m[0] * amb * 0.5 * nightLevelNow + starAmbScratch[0] * STARLIGHT_GROUND_SHARE * gt[0],
-        m[1] * amb * 0.5 * nightLevelNow + starAmbScratch[1] * STARLIGHT_GROUND_SHARE * gt[1],
-        m[2] * amb * 0.5 * nightLevelNow + starAmbScratch[2] * STARLIGHT_GROUND_SHARE * gt[2],
+        m[0] * amb * 0.5 * hemiScale + starAmbScratch[0] * STARLIGHT_GROUND_SHARE * gt[0],
+        m[1] * amb * 0.5 * hemiScale + starAmbScratch[1] * STARLIGHT_GROUND_SHARE * gt[1],
+        m[2] * amb * 0.5 * hemiScale + starAmbScratch[2] * STARLIGHT_GROUND_SHARE * gt[2],
         THREE.LinearSRGBColorSpace,
       )
     } else {
+      const fireStormFill = lookIdx === 0 && regime > 0 && sky.volcanicCosmic.value.y > 0.001
+        ? 1 - 0.72 * sky.volcanicCosmic.value.y * sky.volcanicVent.value.w
+        : 1
       const moonAmb = nightAmbient(starlight, moon, P.sunMoonIntensity.value, celestial ? brightest : 1)
       hemi.color.setRGB(
-        z[0] * amb + m[0] * fill + MOON_TINT[0] * moonAmb + ga.x * glow, z[1] * amb + m[1] * fill + MOON_TINT[1] * moonAmb + ga.y * glow, z[2] * amb + m[2] * fill + MOON_TINT[2] * moonAmb + ga.z * glow,
+        (z[0] * amb + m[0] * fill) * fireStormFill + MOON_TINT[0] * moonAmb + ga.x * glow,
+        (z[1] * amb + m[1] * fill) * fireStormFill + MOON_TINT[1] * moonAmb + ga.y * glow,
+        (z[2] * amb + m[2] * fill) * fireStormFill + MOON_TINT[2] * moonAmb + ga.z * glow,
         THREE.LinearSRGBColorSpace,
       )
-      skyGround.setRGB(m[0] * amb * 0.5, m[1] * amb * 0.5, m[2] * amb * 0.5, THREE.LinearSRGBColorSpace)
+      skyGround.setRGB(m[0] * amb * 0.5 * fireStormFill, m[1] * amb * 0.5 * fireStormFill, m[2] * amb * 0.5 * fireStormFill, THREE.LinearSRGBColorSpace)
       skyGround.r += skyFill * MOON_TINT[0] * 0.25
       skyGround.g += skyFill * MOON_TINT[1] * 0.25
       skyGround.b += skyFill * MOON_TINT[2] * 0.25
