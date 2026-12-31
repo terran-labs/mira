@@ -2820,17 +2820,20 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const trainMask = hermite(corridor, 0.02, 1 / 0.62).mul(0.92).add(0.08)
           const megaC = marsAeolianCrest(along.mul(Math.PI * 2 * MARS_MEGA_FREQ).add(warp.mul(6.8)).add(bifurcate))
           const signed = megaC.sub(0.5).mul(megaRes).mul(trainMask)
-          rippleH.addAssign(signed.mul(MARS_MEGA_AMP))
+          rippleH.addAssign(signed.mul(MARS_MEGA_AMP * 2.35))
           crestTone.addAssign(signed.mul(0.88))
         })
         // Fine close-up aeolian dust ripples (~0.29 m spacing), slightly angled across micro-basins.
         If(camDist.lessThan(MARS_FINE_REACH), () => {
           const fineRes = resolved(MARS_FINE_FREQ).mul(invHermite(camDist, 10, 1 / (MARS_FINE_REACH - 10))).toVar()
           If(fineRes.greaterThan(0.002), () => {
-            const fineAlong = along.mul(0.96).add(across.mul(0.28))
-            const fineC = marsAeolianCrest(fineAlong.mul(Math.PI * 2 * MARS_FINE_FREQ).add(warp.mul(2.1)))
+            const k = Math.PI * 2 * MARS_FINE_FREQ
+            const fineC = marsAeolianCrest(along.mul(0.96 * k).add(across.mul(0.28 * k)).add(warp.mul(2.1)))
             const signedF = fineC.sub(0.5).mul(fineRes)
-            rippleH.addAssign(signedF.mul(MARS_FINE_AMP))
+            // Water packs the fine dust flat. Leave the colour and larger ridges
+            // intact, but keep the wet sheen from tracing every crest in dots.
+            const loose = biomeWetShore ? smoothstep(WET_REACH_LEAST, WET_REACH, aboveSea) : float(1)
+            rippleH.addAssign(signedF.mul(MARS_FINE_AMP * 2.35).mul(loose))
             crestTone.addAssign(signedF.mul(0.40))
           })
         })
@@ -3982,7 +3985,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const ms = curMarsSignal.toVar()
       If(uMarsRealism.greaterThan(0.5), () => {
         // Sharp-crested wind ripples and megaripples (pre-antialiased in marsSignal.x).
-        height.addAssign(ms.x.mul(2.35))
+        height.addAssign(ms.x)
         // Stepped sedimentary terrace ledges, vertical joints, and close-up fractured sandstone relief.
         const wallRock = max(cliff, marsSurface.y)
         marsWallRelief(height, wallRock, dist, { p: marsBedPoint, pN, big, mid, fine, ms, worldFoot, resolved }, marsSurface.z)
