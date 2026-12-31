@@ -86,15 +86,15 @@ function walrusSkin(mobile: boolean) {
   const hideMask = smoothstep(-0.05, 0.15, mask)
   const dermal = buildDermalDetail({
     mobile,
-    hideBump: 0.0028,
-    grainBump: 0.00095,
+    hideBump: 0.16,
+    grainBump: 0.065,
     hideFreq: 1.15,
     grainFreq: 1.2,
     mask: hideMask,
   })
   skin.normalNode = dermal.normal
   const creviceAO = dermal.leather.negate().max(0).mul(0.085).mul(hideMask)
-  const mottle = dermal.warpA.mul(0.05).add(dermal.warpB.mul(0.036)).add(dermal.grain.mul(0.024)).mul(hideMask)
+  const mottle = dermal.mottle.mul(0.055).add(dermal.leather.mul(0.038)).add(dermal.grain.mul(0.024)).mul(hideMask)
   skin.colorNode = materialColor.rgb.mul(mix(vec3(1), flush, mask.max(0))).mul(float(1).sub(creviceAO).add(mottle))
   if (mobile) {
     const face = index.lessThan(.5).select(faceScales[0], index.lessThan(2.5).select(faceScales[1], faceScales[2]))
