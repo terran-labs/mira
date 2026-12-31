@@ -147,8 +147,8 @@ async function verifyWorldInput(view) {
       }
       return omitted.map(({ id }) => id)
     }
-    const tapDisc = async id => {
-      const target = await page.evaluate(id => {
+    const pointForDisc = id => {
+      return page.evaluate(id => {
         const { galaxy } = window.mira.shell
         const canvas = document.querySelector('.galaxy-canvas'), host = canvas?.getBoundingClientRect()
         if (!canvas || !host || galaxy.opening) return null
@@ -165,14 +165,19 @@ async function verifyWorldInput(view) {
         }
         return null
       }, id)
-      if (!target) return false
-      const activate = () => view.hasTouch ? page.touchscreen.tap(target.x, target.y) : page.mouse.click(target.x, target.y)
-      await activate()
+    }
+    const tapDisc = async id => {
+      const first = await pointForDisc(id)
+      if (!first) return false
+      const activate = ({ x, y }) => view.hasTouch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y)
+      await activate(first)
       await planetEntry(page).waitFor({ state: 'visible', timeout: 5000 })
       assert.equal(await page.evaluate(() => window.mira.shell.biomeBanner?.destinationId ?? window.mira.shell.galaxy.selectedWorld), id)
       assert.equal(await page.evaluate(() => window.mira.shell.transitioning), false)
-      // A second pointer activation still inspects the same planet.
-      await activate()
+      // Opening the card reframes the sky even with the orbit clock held.
+      const second = await pointForDisc(id)
+      assert.ok(second, `${view.name}: ${id} still has a reachable disc with its card open`)
+      await activate(second)
       assert.equal(await page.evaluate(() => window.mira.shell.biomeBanner?.destinationId ?? window.mira.shell.galaxy.selectedWorld), id)
       return true
     }
