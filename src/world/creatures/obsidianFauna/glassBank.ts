@@ -116,12 +116,16 @@ export function* glassBankSteps(ctx: Omit<WorldFaunaContext,'game'>, herd?: Crea
       const length=Math.sqrt(x*x+z*z)
       return {hx:x/length,hz:z/length}
     })
-    for (let row=-22; row<=22; row++) {
+    // A folded coast can leave only one terrain cell wide enough for the
+    // three perches. Search whole cells inside the song's 190 m reach.
+    const step = data.fireRegions ? 4 : 8
+    const radius = data.fireRegions ? Math.floor(190 / step) : 22
+    for (let row=-radius; row<=radius; row++) {
       yield
-      for (let col=-22; col<=22; col++) {
+      for (let col=-radius; col<=radius; col++) {
         if (col%4===0) yield
-        if (row*row+col*col>22*22) continue
-        const x = singer.x+col*8, z = singer.z+row*8
+        if (row*row+col*col>radius*radius) continue
+        const x = singer.x+col*step, z = singer.z+row*step
         const bank = { x,z,hx:1,hz:0,warmth:.1,phase:(seed>>>0)%43 }
         if (!(yield* acceptable(bank))) continue
         for (const {hx,hz} of directions) {
