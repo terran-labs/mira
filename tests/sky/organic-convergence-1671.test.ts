@@ -1,0 +1,201 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import { defaultForChannel, params, skyConvergence, skyConvergenceStyle } from '../../shared/params'
+import '../../shared/previewParams'
+import {
+  GLACIAL_RING_CASSINI,
+  GLACIAL_RING_ENCKE,
+  GLACIAL_RING_INNER,
+  GLACIAL_RING_OUTER,
+} from '../../src/ui/galaxy/glacialRings'
+import {
+  CONVERGENCE_STYLES,
+  angularSeparation,
+  convergenceAlignment,
+  miraSkyApi,
+  resetSkyConvergence,
+  resolveConvergenceStyle,
+  surfaceSky,
+  updateSkyConvergenceLive,
+} from '../../src/world/sky/ephemeris'
+import {
+  GLACIAL_SKY_RING_CASSINI,
+  GLACIAL_SKY_RING_ENCKE,
+  GLACIAL_SKY_RING_INNER,
+  GLACIAL_SKY_RING_OUTER,
+  GLACIAL_TERRAIN_LOOK_INDEX,
+  glacialSkyRingDensity,
+  glacialSkyRingState,
+  sampleGlacialSkyRing,
+} from '../../src/world/sky/glacialSkyRing'
+import { skyBodyStyleForId } from '../../src/world/sky/skyPlanetAtlas'
+import type { Vec3 } from '../../src/world/sky/skyMath'
+
+const RAD_TO_DEG = 180 / Math.PI
+
+afterEach(() => {
+  resetSkyConvergence()
+  params.set('sky.neighbourWorlds', 1)
+})
+
+describe('organic asymmetric planetary convergence and canonical Glacial ice ring arch (#1671, #1678)', () => {
+  it('registers sky.convergenceStyle with strict channel parity and zero-delta impact when sky.convergence === 0', () => {
+    expect(skyConvergenceStyle.def.id).toBe('sky.convergenceStyle')
+    expect(skyConvergenceStyle.def.default).toBe(0)
+    expect(skyConvergenceStyle.def.scope).toBe('client')
+    expect('betaDefault' in skyConvergenceStyle.def).toBe(false)
+    expect(defaultForChannel(skyConvergenceStyle.def, 'production')).toBe(0)
+    expect(defaultForChannel(skyConvergenceStyle.def, 'beta')).toBe(0)
+    expect(resolveConvergenceStyle()).toBe('organic-triad')
+
+    const baseSun: Vec3 = [0, 0, 0]
+    const base = surfaceSky('ice', 2400, 22.0, 50, 0, baseSun, 0)
+    for (let styleIdx = 0; styleIdx < CONVERGENCE_STYLES.length; styleIdx++) {
+      params.set(skyConvergenceStyle.def.id, styleIdx)
+      const sun: Vec3 = [0, 0, 0]
+      const bodies = surfaceSky('ice', 2400, 22.0, 50, 0, sun, 0)
+      expect(sun).toEqual(baseSun)
+      expect(bodies.map(b => ({
+        id: b.id,
+        direction: [...b.direction],
+        radius: b.radius,
+        ringStrength: b.ringStrength ?? 0,
+      }))).toEqual(base.map(b => ({
+        id: b.id,
+        direction: [...b.direction],
+        radius: b.radius,
+        ringStrength: b.ringStrength ?? 0,
+      })))
+    }
+  })
+
+  it('produces 3 genuinely distinct, non-collinear, non-overlapping 3-body organic compositions on Glacial Sea', () => {
+    const fingerprints: string[] = []
+    for (let i = 0; i < CONVERGENCE_STYLES.length; i++) {
+      const style = CONVERGENCE_STYLES[i]
+      miraSkyApi.setConvergenceStyle(style)
+      miraSkyApi.setConvergence(1)
+      const sun: Vec3 = [0, 0, 0]
+      const bodies = surfaceSky('ice', 2400, 22.0, 50, 0, sun, 0)
+      updateSkyConvergenceLive(bodies)
+
+      expect(miraSkyApi.convergence.style).toBe(style)
+      expect(bodies.length, style).toBe(3)
+
+      // Every composition must be strictly non-collinear (no straight-line syzygy).
+      const align = convergenceAlignment(bodies)
+      expect(align.visibleCount, style).toBe(3)
+      expect(align.arcRMS * RAD_TO_DEG, `${style} arcRMS`).toBeGreaterThan(4.5)
+      expect(align.minLimbGap * RAD_TO_DEG, `${style} limb gap`).toBeGreaterThan(2.5)
+      expect(align.minElevation * RAD_TO_DEG, `${style} min elev`).toBeGreaterThan(12)
+      expect(align.maxElevation * RAD_TO_DEG, `${style} max elev`).toBeLessThan(50)
+
+      // Varied apparent angular sizes and coherent crescent-to-quarter lighting from one sky light direction.
+      const radii = bodies.map(b => b.radius)
+      expect(Math.max(...radii) / Math.min(...radii), `${style} radius ratio`).toBeGreaterThan(2.5)
+      for (let a = 0; a < bodies.length; a++) {
+        expect(bodies[a].phase, `${style} phase[${a}]`).toBeGreaterThan(0.24)
+        expect(bodies[a].phase, `${style} phase[${a}]`).toBeLessThan(0.75)
+        for (let b = a + 1; b < bodies.length; b++) {
+          expect(angularSeparation(bodies[a].light, bodies[b].light), `${style} light parity`).toBeLessThan(0.01)
+        }
+      }
+
+      if (style === 'organic-triad') {
+        const glacialMoon = bodies.find(b => b.id === 'ice:glacialMoon')
+        expect(glacialMoon).toBeDefined()
+        expect(glacialMoon!.kind).toBe('moon')
+        expect(skyBodyStyleForId(glacialMoon!.id).style).toBe(4)
+        expect(bodies.every(b => !(b.ringStrength && b.ringStrength > 0))).toBe(true)
+      } else if (style === 'ringed-conjunction') {
+        const ringed = bodies.filter(b => (b.ringStrength ?? 0) > 0.5)
+        expect(ringed.length).toBe(1)
+        // Outer ice ring (2.28x radius) clears the companion body cleanly without touching it.
+        const hero = ringed[0]
+        for (const other of bodies) {
+          if (other === hero) continue
+          const sep = angularSeparation(hero.direction, other.direction)
+          expect(sep - (hero.radius * GLACIAL_SKY_RING_OUTER + other.radius)).toBeGreaterThan(0.04)
+        }
+      } else if (style === 'glacial-moon-triad') {
+        const glacialMoon = bodies.find(b => b.id === 'ice:glacialMoon')
+        expect(glacialMoon).toBeDefined()
+        expect(glacialMoon!.kind).toBe('moon')
+        expect(glacialMoon!.radius).toBe(Math.max(...radii))
+        expect(skyBodyStyleForId(glacialMoon!.id).style).toBe(4)
+        const elevs = bodies.map(b => Math.asin(b.direction[1]) * RAD_TO_DEG)
+        expect(Math.max(...elevs) - Math.min(...elevs)).toBeGreaterThan(18)
+      }
+
+      fingerprints.push(bodies.map(b => `${b.id}:${b.radius.toFixed(3)}:${Math.round(Math.asin(b.direction[1]) * RAD_TO_DEG)}`).join('|'))
+    }
+    expect(new Set(fingerprints).size).toBe(3)
+  })
+
+  it('gives Glacial its canonical #1678 ice rings when viewed from neighbouring worlds', () => {
+    const sun: Vec3 = [0, 0, 0]
+    const fromAlpine = surfaceSky('alpine', 2400, 22.0, 50, 0, sun, 0)
+    const glacial = fromAlpine.find(b => b.id?.split('~')[0] === 'ice')
+    expect(glacial).toBeDefined()
+    expect(glacial!.ringStrength).toBeCloseTo(0.90, 5)
+    for (const other of fromAlpine) {
+      if (other !== glacial) expect(other.ringStrength ?? 0).toBe(0)
+    }
+  })
+
+  it('matches #1678 lobby ring bounds and sweeps Glacial overhead arch cleanly with Cassini gap and 3D umbra', () => {
+    expect(GLACIAL_SKY_RING_INNER).toBe(GLACIAL_RING_INNER)
+    expect(GLACIAL_SKY_RING_OUTER).toBe(GLACIAL_RING_OUTER)
+    expect(GLACIAL_SKY_RING_CASSINI).toBe(GLACIAL_RING_CASSINI)
+    expect(GLACIAL_SKY_RING_ENCKE).toBe(GLACIAL_RING_ENCKE)
+
+    // Strictly inactive on every non-Glacial biome.
+    for (const look of [0, 1, 2, 3, 5, 6, 7]) {
+      const inactive = glacialSkyRingState(look, 0, 0, null)
+      expect(inactive[3], `look=${look}`).toBe(0)
+    }
+
+    // Active on Glacial with unit normal.
+    const axis = glacialSkyRingState(GLACIAL_TERRAIN_LOOK_INDEX, 0, 1, 0)
+    expect(axis[3]).toBe(1)
+    expect(Math.hypot(axis[0], axis[1], axis[2])).toBeCloseTo(1, 6)
+
+    // Radial bands mirror #1678: bright B-ring, crisp Cassini gap dip at 1.91, Encke dip at 2.15, zero outside bounds.
+    expect(glacialSkyRingDensity(1.20)).toBe(0)
+    expect(glacialSkyRingDensity(2.35)).toBe(0)
+    const bRing = glacialSkyRingDensity(1.72)
+    const cassini = glacialSkyRingDensity(GLACIAL_SKY_RING_CASSINI)
+    const aRing = glacialSkyRingDensity(2.04)
+    const encke = glacialSkyRingDensity(GLACIAL_SKY_RING_ENCKE)
+    expect(bRing).toBeGreaterThan(0.55)
+    expect(cassini).toBeLessThan(bRing * 0.25)
+    expect(aRing).toBeGreaterThan(cassini * 3.0)
+    expect(encke).toBeLessThan(aRing * 0.85)
+
+    // Peak arch direction (azimuth 22 deg): hits bright B-ring near ~19 deg elevation and stays zero below horizon.
+    const azRad = (22 * Math.PI) / 180
+    const sunDay: Vec3 = [0, 0.7, 0.714]
+    const makeDir = (elevDeg: number): Vec3 => {
+      const e = (elevDeg * Math.PI) / 180
+      return [Math.sin(azRad) * Math.cos(e), Math.sin(e), -Math.cos(azRad) * Math.cos(e)]
+    }
+    const midHit = sampleGlacialSkyRing(makeDir(19), sunDay, axis)
+    expect(midHit.hit).toBe(true)
+    expect(midHit.rNorm).toBeGreaterThan(1.50)
+    expect(midHit.rNorm).toBeLessThan(1.90)
+    expect(midHit.alpha).toBeGreaterThan(0.08)
+    expect(midHit.alpha).toBeLessThanOrEqual(0.26)
+    expect(midHit.shadow).toBeCloseTo(1, 5)
+
+    // Anti-solar geometry casts Glacial's real 3D planet shadow onto the ring arch.
+    const antiSun: Vec3 = [-Math.sin(azRad) * Math.cos(19 * Math.PI / 180), -0.62, Math.cos(azRad) * Math.cos(19 * Math.PI / 180)]
+    const antiLen = Math.hypot(antiSun[0], antiSun[1], antiSun[2])
+    const antiUnit: Vec3 = [antiSun[0] / antiLen, antiSun[1] / antiLen, antiSun[2] / antiLen]
+    const shadowed = sampleGlacialSkyRing(makeDir(19), antiUnit, axis)
+    expect(shadowed.hit).toBe(true)
+    expect(shadowed.shadow).toBeLessThan(0.35)
+
+    // Below horizon and straight overhead miss cleanly.
+    expect(sampleGlacialSkyRing([0, -0.1, -0.995], sunDay, axis).hit).toBe(false)
+    expect(sampleGlacialSkyRing([0, 1, 0], sunDay, axis).hit).toBe(false)
+  })
+})

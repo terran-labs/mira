@@ -609,18 +609,35 @@ export const surfaceSeaIceFriction = defineParam({
 })
 
 /**
- * Multi-planet celestial convergence / syzygy grand-arc alignment (#1616).
+ * Organic asymmetric celestial convergence alignment (#1616, #1671).
  * 0 is OFF (default, strictly zero-delta normal orbital ephemeris and identical channel parity).
- * Values in (0, 1] smoothly gather 3 to 5 vibrant neighbouring worlds along a sweeping celestial
- * arc above the horizon with clean angular separation and coherent crescent-to-gibbous lighting.
+ * Values in (0, 1] smoothly gather 3 bodies in an asymmetric non-collinear composition above
+ * the horizon with varied sizes, altitudes, and coherent crescent-to-gibbous lighting.
  */
 export const skyConvergence = defineParam({
   id: 'sky.convergence',
-  label: 'Multi-planet celestial convergence (0 off, 1 grand arc)',
+  label: 'Celestial convergence (0 off, 1 aligned)',
   group: 'Sky',
   scope: 'client',
   default: 0,
   min: 0,
   max: 1,
   step: 0.005,
+})
+
+/**
+ * Composition selector for celestial convergence when sky.convergence > 0 (#1671):
+ * 0 = organic-triad (asymmetric 3-body convergence with glacial moon, default),
+ * 1 = ringed-conjunction (close ice-ringed pair + distant high wanderer),
+ * 2 = glacial-moon-triad (prominent cratered glacial moon + two distant worlds).
+ */
+export const skyConvergenceStyle = defineParam({
+  id: 'sky.convergenceStyle',
+  label: 'Celestial convergence layout (0 triad, 1 ringed, 2 moon)',
+  group: 'Sky',
+  scope: 'client',
+  default: 0,
+  min: 0,
+  max: 2,
+  step: 1,
 })
