@@ -3,8 +3,8 @@ import { ORDINARY_BODY, PLANETS } from '../planets'
 import { sunDirection, type Vec3 } from './skyMath'
 import { SUN_DISC_COS } from './marsSky'
 import { parentDirection } from './parentSky'
-import { defineParam, params, skyConvergence } from '../../../shared/params'
-export { skyConvergence }
+import { defineParam, params, skyConvergence, skyConvergenceStyle } from '../../../shared/params'
+export { skyConvergence, skyConvergenceStyle }
 import { lobbyResonantOrbits, skyNeighbourWorlds } from '../../../shared/previewParams'
 import { planetDayLength, seasonOrbitTime, seasonsOn, SUMMER_DECLINATION, sunPath } from './dayCycle'
 
@@ -257,6 +257,8 @@ export interface SkyCelestialBody {
   color: number
   spin?: number
   inFrontOfSun?: boolean
+  /** Optional procedural ice ring opacity in [0, 1] for ringed convergence worlds (#1671). 0/undefined draws no ring. */
+  ringStrength?: number
 }
 
 function projectSystemBody(
@@ -299,7 +301,9 @@ function projectSystemBody(
   const bodyBase = bodyId ? bodyId.split('~')[0] : 'moon'
   const bodyDay = Math.max(30, planetDayLength(bodyBase))
   const bodySpin = ((time % bodyDay) / bodyDay) * Math.PI * 2 + hash01(bodyBase, 53) * Math.PI * 2
-  return { id: bodyId, direction, radius, orbitalRadius, parent, kind, light, phase, color: model.bodies[i].color, spin: bodySpin, inFrontOfSun: centerDistance < sunDistance }
+  // Glacial (Sylnathea) is Mira's canonical ringed ice planet across lobby (#1678) and in-world skies (#1671).
+  const ringStrength = bodyBase === 'ice' ? 0.90 : undefined
+  return { id: bodyId, direction, radius, orbitalRadius, parent, kind, light, phase, color: model.bodies[i].color, spin: bodySpin, inFrontOfSun: centerDistance < sunDistance, ...(ringStrength !== undefined ? { ringStrength } : {}) }
 }
 
 function projectAt(
@@ -423,7 +427,7 @@ function surfaceBodies(recipe: string, time: number, hour: number, latitude: num
   sunDirection(hour, latitude, azimuth, sun, seasonsOn() ? solarDeclination(seasonal.positionAt(orbitTime)) : SUMMER_DECLINATION)
   const bodies = projectAt(system, index, position, time, hour, latitude, azimuth, orbitTime, longitude, everyWorld, neighbours)
   if (!everyWorld && skyConvergence.value > 0) {
-    supplementConvergenceBodies(system, index, position, time, hour, latitude, azimuth, orbitTime, longitude, bodies, skyConvergence.value)
+    prepareConvergenceBodies(system, index, position, time, hour, latitude, azimuth, orbitTime, longitude, bodies, skyConvergence.value, convergenceFraming)
     applyPlanetaryConvergence(bodies, sun, skyConvergence.value, convergenceFraming)
   }
   if (!everyWorld && skyEclipsePreview.value > 0) {
@@ -641,71 +645,103 @@ function scoreBodies(sun: Readonly<Vec3>, bodies: readonly EclipseBodyInput[], s
 }
 
 // ---------------------------------------------------------------------------------------
-// Multi-planet celestial convergence / syzygy grand-arc alignment (#1616)
+// Organic asymmetric celestial convergence (#1616, #1671)
 // ---------------------------------------------------------------------------------------
 
 const DEG_TO_RAD = Math.PI / 180
 const RAD_TO_DEG_CONV = 180 / Math.PI
 
-/** Maximum bodies arranged into a grand convergence sweeping arc (3 to 5 vibrant worlds). */
-export const CONVERGENCE_MAX_BODIES = 5
-/** Default elevation (degrees above the horizon) of the grand convergence arc center. */
-export const CONVERGENCE_DEFAULT_ELEVATION_DEG = 26
-/** Default ecliptic tilt (degrees above horizontal) of the sweeping convergence arc. */
-export const CONVERGENCE_DEFAULT_TILT_DEG = 34
+/** Named organic asymmetric convergence compositions (#1671). */
+export type ConvergenceStyle = 'organic-triad' | 'ringed-conjunction' | 'glacial-moon-triad'
+
+/** Ordered list matching sky.convergenceStyle parameter values (0, 1, 2). */
+export const CONVERGENCE_STYLES: readonly ConvergenceStyle[] = [
+  'organic-triad',
+  'ringed-conjunction',
+  'glacial-moon-triad',
+] as const
+
+/** Maximum participating bodies in an organic convergence composition (3 bodies, never a 5-planet straight line). */
+export const CONVERGENCE_MAX_BODIES = 3
+/** Default elevation (degrees above the horizon) of the convergence framing center. */
+export const CONVERGENCE_DEFAULT_ELEVATION_DEG = 24
+/** Default framing rotation (degrees) applied around the convergence center. */
+export const CONVERGENCE_DEFAULT_TILT_DEG = 0
 /** Default azimuth offset (degrees clockwise from the Sun's horizontal bearing) when unpinned. */
 export const CONVERGENCE_SUN_AZIMUTH_OFFSET_DEG = 36
-/** Minimum limb-to-limb angular clearance (radians, ~2.6 deg) enforced between adjacent arc bodies. */
-const CONVERGENCE_MIN_LIMB_GAP_RAD = 0.045
+/** Minimum limb-to-limb angular clearance (radians, ~2.8 deg) enforced between any pair of bodies. */
+const CONVERGENCE_MIN_LIMB_GAP_RAD = 0.049
+/** Outer radius multiplier of procedural ice rings in AlienSkyMesh.ts (matches #1678 outer 2.28 + margin). */
+const CONVERGENCE_RING_OUTER_FACTOR = 2.38
 
-interface ConvergenceArcSlot {
-  /** Along-arc angular offset from the arc center (degrees). */
-  readonly alongDeg: number
-  /** Gentle cross-arc celestial bow (degrees) so the alignment reads as an orbital arc. */
-  readonly bowDeg: number
+export function resolveConvergenceStyle(style?: ConvergenceStyle | number | null): ConvergenceStyle {
+  if (typeof style === 'string') {
+    if (style === 'ringed-conjunction' || style === 'glacial-moon-triad' || style === 'organic-triad') return style
+  }
+  const idx = typeof style === 'number' && Number.isFinite(style)
+    ? Math.round(style)
+    : Math.round(skyConvergenceStyle.value)
+  return CONVERGENCE_STYLES[clampNum(idx, 0, CONVERGENCE_STYLES.length - 1)] ?? 'organic-triad'
+}
+
+interface OrganicConvergenceSlot {
+  /** Horizontal azimuth offset from framing center (degrees, + = right/clockwise). */
+  readonly dAzDeg: number
+  /** Vertical elevation offset from framing center (degrees, + = higher in sky). */
+  readonly dElevDeg: number
   /** Target apparent angular radius (radians) at default sky.celestialScale. */
   readonly radius: number
+  /** Body role preferred for this slot. */
+  readonly role: 'hero' | 'warm' | 'distant' | 'moonlet' | 'glacialMoon'
+  /** Optional procedural ice ring opacity at full convergence (0 = no ring). */
+  readonly ringStrength?: number
 }
 
 /**
- * Curated sweeping-arc layouts by participating body count (1..5):
- * varied apparent sizes (hero centerpiece + medium flankers + jewel outer worlds) with
- * generous angular limb separation so worlds never overlap into muddy blobs and all 5
- * fit cleanly across both Desktop High (16:10) and Phone Medium (portrait) framing.
+ * Three distinct organic, asymmetric 3-body celestial compositions (#1671):
+ * - Option A ('organic-triad', default): hero cool neighbour world + warm amber/ochre crescent
+ *   companion + crisp cratered glacial moon high off-axis in a wide scalene triangle, paired on
+ *   Glacial with Glacial's canonical overhead icy planetary ring arch (#1678).
+ * - Option B ('ringed-conjunction'): intimate diagonal pair (hero ringed neighbour low-mid over
+ *   the sea + warm amber/ochre crescent companion) balanced by a solitary high distant world.
+ * - Option C ('glacial-moon-triad'): prominent cratered procedural Glacial Moon anchoring the sky,
+ *   counterbalanced by 2 distant worlds at contrasting high and low-horizon altitudes.
  */
-const CONVERGENCE_LAYOUTS: Readonly<Record<number, readonly ConvergenceArcSlot[]>> = {
-  1: [{ alongDeg: 0, bowDeg: 0, radius: 0.054 }],
-  2: [
-    { alongDeg: -5.5, bowDeg: 0.5, radius: 0.050 },
-    { alongDeg: 6.5, bowDeg: -0.5, radius: 0.030 },
+const ORGANIC_CONVERGENCE_LAYOUTS: Readonly<Record<ConvergenceStyle, readonly OrganicConvergenceSlot[]>> = {
+  'organic-triad': [
+    { dAzDeg: -9.5, dElevDeg: 9.0, radius: 0.054, role: 'hero' },
+    { dAzDeg: 11.2, dElevDeg: -8.0, radius: 0.029, role: 'warm' },
+    { dAzDeg: 3.5, dElevDeg: 16.5, radius: 0.020, role: 'glacialMoon' },
   ],
-  3: [
-    { alongDeg: -10.5, bowDeg: -0.8, radius: 0.034 },
-    { alongDeg: 0.0, bowDeg: 1.6, radius: 0.056 },
-    { alongDeg: 10.8, bowDeg: -0.8, radius: 0.026 },
+  'ringed-conjunction': [
+    { dAzDeg: -6.8, dElevDeg: 1.0, radius: 0.048, role: 'hero' },
+    { dAzDeg: 3.6, dElevDeg: -6.4, radius: 0.025, role: 'warm' },
+    { dAzDeg: 12.5, dElevDeg: 16.8, radius: 0.0155, role: 'distant' },
   ],
-  4: [
-    { alongDeg: -13.2, bowDeg: -1.4, radius: 0.026 },
-    { alongDeg: -3.8, bowDeg: 1.8, radius: 0.056 },
-    { alongDeg: 5.8, bowDeg: 0.9, radius: 0.036 },
-    { alongDeg: 14.2, bowDeg: -1.3, radius: 0.020 },
-  ],
-  5: [
-    { alongDeg: -14.8, bowDeg: -1.6, radius: 0.021 },
-    { alongDeg: -7.4, bowDeg: 0.8, radius: 0.036 },
-    { alongDeg: 0.6, bowDeg: 1.9, radius: 0.055 },
-    { alongDeg: 9.2, bowDeg: 0.5, radius: 0.030 },
-    { alongDeg: 15.6, bowDeg: -1.5, radius: 0.017 },
+  'glacial-moon-triad': [
+    { dAzDeg: 6.5, dElevDeg: 5.5, radius: 0.064, role: 'glacialMoon' },
+    { dAzDeg: -13.2, dElevDeg: 14.2, radius: 0.021, role: 'distant' },
+    { dAzDeg: -5.8, dElevDeg: -9.6, radius: 0.016, role: 'warm' },
   ],
 }
 
-/** Order in which ranked bodies `[hero, rest0, rest1, ...]` populate arc slots symmetrically outward. */
-const CONVERGENCE_SLOT_FILL: Readonly<Record<number, readonly number[]>> = {
-  1: [0],
-  2: [0, 1],
-  3: [1, 0, 2],
-  4: [1, 2, 0, 3],
-  5: [2, 1, 3, 0, 4],
+const WARM_WORLD_IDS = new Set(['ares', 'desert', 'badlands', 'volcanic', 'obsidian'])
+const HERO_WORLD_IDS = new Set(['alpine', 'archipelago', 'ice'])
+
+function isWarmWorldId(id: string | undefined): boolean {
+  if (!id || id.includes(':')) return false
+  return WARM_WORLD_IDS.has(id.split('~')[0])
+}
+
+function isHeroWorldId(id: string | undefined): boolean {
+  if (!id || id.includes(':')) return false
+  return HERO_WORLD_IDS.has(id.split('~')[0])
+}
+
+function isLunarBody(body: { id?: string; kind?: CelestialKind }): boolean {
+  if (body.kind === 'moon' || body.kind === 'moonlet') return true
+  const id = body.id
+  return Boolean(id && (id.endsWith(':glacialMoon') || id.endsWith(':convergenceMoonlet')))
 }
 
 const PLANET_SIZE_BY_ID = new Map<string, number>()
@@ -745,7 +781,6 @@ function slerpSkyDirection(from: Readonly<Vec3>, to: Readonly<Vec3>, t: number, 
     let al = Math.hypot(ax, ay, az)
     if (al < 1e-4) { ax = 1; ay = 0; az = 0; al = 1 }
     ax /= al; az /= al
-    // Orthogonalize (+Y biased) midpoint direction
     let mx = fy * az - fz * ay, my = fz * ax - fx * az, mz = fx * ay - fy * ax
     if (my < 0) { mx = -mx; my = -my; mz = -mz }
     const ml = Math.hypot(mx, my, mz) || 1
@@ -763,7 +798,7 @@ function slerpSkyDirection(from: Readonly<Vec3>, to: Readonly<Vec3>, t: number, 
   const sinO = Math.sin(omega)
   const w0 = Math.sin((1 - t) * omega) / sinO
   const w1 = Math.sin(t * omega) / sinO
-  let ox = fx * w0 + tx * w1, oy = fy * w0 + ty * w1, oz = fz * w0 + tz * w1
+  const ox = fx * w0 + tx * w1, oy = fy * w0 + ty * w1, oz = fz * w0 + tz * w1
   const ol = Math.hypot(ox, oy, oz) || 1
   out[0] = ox / ol; out[1] = oy / ol; out[2] = oz / ol
   return out
@@ -772,16 +807,18 @@ function slerpSkyDirection(from: Readonly<Vec3>, to: Readonly<Vec3>, t: number, 
 export interface PlanetaryConvergenceOptions {
   /** Compass bearing (degrees, 0 = North/-Z, 90 = East/+X, 180 = South/+Z, 270 = West/-X). Null/undefined uses sun-relative dusk flank. */
   azimuthDeg?: number | null
-  /** Arc center elevation above the horizon (degrees, default 25, clamped to [12, 62]). */
+  /** Composition center elevation above the horizon (degrees, default 24, clamped to [14, 58]). */
   elevationDeg?: number
-  /** Sweeping ecliptic tilt (degrees above horizontal, default 30, clamped to [-65, 65]). */
+  /** Optional 2D sky-plane rotation around the composition center (degrees, default 0, clamped to [-65, 65]). */
   tiltDeg?: number
-  /** Angular arc span multiplier (default 1, clamped to [0.65, 1.5]). */
+  /** Angular spread multiplier (default 1, clamped to [0.65, 1.5]). */
   spanScale?: number
-  /** Apparent planet size multiplier during convergence (default 1, clamped to [0.5, 1.6]). */
+  /** Apparent body size multiplier during convergence (default 1, clamped to [0.5, 1.6]). */
   sizeScale?: number
-  /** Side of the arc from which stellar phase lighting arrives (-1 left/dusk flank, +1 right flank; omitted follows the Sun). */
+  /** Side of the sky from which stellar phase lighting arrives (-1 left/dusk flank, +1 right flank; omitted follows the Sun). */
   lightSide?: number
+  /** Named organic composition style override ('organic-triad' | 'ringed-conjunction' | 'glacial-moon-triad'). */
+  style?: ConvergenceStyle
 }
 
 export interface PlanetaryConvergenceBodyInput {
@@ -938,12 +975,16 @@ export function convergenceAlignment(
 }
 
 /**
- * Supplement up to CONVERGENCE_MAX_BODIES real neighbouring planets from the active solar system
- * when sky.convergence > 0 (e.g. Glacial Sea has 4 proximate neighbours by default, so a 5th real
- * neighbour smoothly rises into the grand arc with zero pop as convergence sweeps 0 -> 1).
+ * Prepare the exact set of participating worlds/moons for the active organic convergence
+ * composition (#1671) when sky.convergence > 0:
+ * - Curates diverse real neighbouring planets (and own parent/moon when present).
+ * - Synthesizes a delicate glacial moonlet (Option A) or prominent cratered Glacial Moon
+ *   (Option C) on worlds without a natural moon, easing smoothly from tiny radius at 0+.
+ * - Smoothly fades out non-participating excess neighbours over (0, 0.30] and drops them
+ *   once strength >= 0.30 so the sky holds only the curated asymmetric formation.
  * Never invoked when sky.convergence === 0.
  */
-function supplementConvergenceBodies(
+function prepareConvergenceBodies(
   model: ReturnType<typeof celestialSystem>,
   index: number,
   position: readonly [number, number, number],
@@ -955,42 +996,169 @@ function supplementConvergenceBodies(
   longitude: number,
   bodies: SkyCelestialBody[],
   strength: number,
+  options: PlanetaryConvergenceOptions = {},
 ): void {
-  if (bodies.length >= CONVERGENCE_MAX_BODIES) return
+  const style = resolveConvergenceStyle(options.style)
+  const layout = ORGANIC_CONVERGENCE_LAYOUTS[style]
+  const needPlanets = layout.filter(s => s.role !== 'moonlet' && s.role !== 'glacialMoon').length
   const obs = model.paths[index]
   const home = obs.parent === undefined ? obs.orbit : model.paths[obs.parent].orbit
+  const obsId = model.bodies[index].id ?? 'world'
+
+  // Ensure we have enough real planet neighbours (including a warm companion if available).
   const existing = new Set<string>()
   for (let i = 0; i < bodies.length; i++) {
     const id = bodies[i].id
     if (id !== undefined) existing.add(id)
   }
-  const candidates: number[] = []
-  for (let i = 0; i < model.paths.length; i++) {
-    if (i === index || model.paths[i].parent !== undefined || obs.parent === i) continue
-    const id = model.bodies[i].id
-    if (id !== undefined && existing.has(id)) continue
-    candidates.push(i)
+  const hasWarm = bodies.some(b => !isLunarBody(b) && isWarmWorldId(b.id))
+  const currentPlanetCount = bodies.filter(b => !isLunarBody(b)).length
+  if (currentPlanetCount < needPlanets || !hasWarm) {
+    const candidates: number[] = []
+    for (let i = 0; i < model.paths.length; i++) {
+      if (i === index || model.paths[i].parent !== undefined || obs.parent === i) continue
+      const id = model.bodies[i].id
+      if (id !== undefined && existing.has(id)) continue
+      candidates.push(i)
+    }
+    candidates.sort((a, b) => Math.abs(model.paths[a].orbit - home) - Math.abs(model.paths[b].orbit - home) || a - b)
+    const sunDistance = Math.hypot(position[0], position[1], position[2])
+    const spin = spinForSolarHour(position, hour)
+    const scale = celestialScale.value
+    const entryScale = smooth01(strength / 0.30)
+    // Pull in a warm companion first if missing, then nearest remaining neighbours up to needPlanets.
+    let pulledPlanets = currentPlanetCount
+    if (!hasWarm) {
+      const warmIdx = candidates.findIndex(ci => isWarmWorldId(model.bodies[ci].id))
+      if (warmIdx >= 0) {
+        const ci = candidates.splice(warmIdx, 1)[0]
+        const b = projectSystemBody(model, index, ci, position, sunDistance, spin, scale, time, latitude, azimuth, orbitTime, longitude)
+        b.radius *= entryScale
+        bodies.push(b)
+        pulledPlanets++
+      }
+    }
+    for (let k = 0; k < candidates.length && pulledPlanets < needPlanets; k++) {
+      const b = projectSystemBody(model, index, candidates[k], position, sunDistance, spin, scale, time, latitude, azimuth, orbitTime, longitude)
+      b.radius *= entryScale
+      bodies.push(b)
+      pulledPlanets++
+    }
   }
-  candidates.sort((a, b) => Math.abs(model.paths[a].orbit - home) - Math.abs(model.paths[b].orbit - home) || a - b)
-  const sunDistance = Math.hypot(position[0], position[1], position[2])
-  const spin = spinForSolarHour(position, hour)
-  const scale = celestialScale.value
-  // Smooth fade-in of supplemented world's starting radius so continuous 0 -> 1 dialing never pops.
+
+  // Partition into real planet candidates vs natural moons/moonlets.
+  const planets: SkyCelestialBody[] = []
+  const moons: SkyCelestialBody[] = []
+  for (let i = 0; i < bodies.length; i++) {
+    const b = bodies[i]
+    if (isLunarBody(b)) moons.push(b)
+    else planets.push(b)
+  }
+
+  // Pick curated diverse planets: hero (parent or largest near non-warm), warm companion, then distant planet.
+  const usedPlanets = new Set<SkyCelestialBody>()
+  const pickHeroPlanet = (): SkyCelestialBody | undefined => {
+    if (style === 'ringed-conjunction') {
+      const glacial = planets.find(p => !usedPlanets.has(p) && p.id?.split('~')[0] === 'ice')
+      if (glacial) { usedPlanets.add(glacial); return glacial }
+    }
+    const parent = planets.find(p => p.parent)
+    if (parent) { usedPlanets.add(parent); return parent }
+    const pool = planets.filter(p => !usedPlanets.has(p))
+    if (!pool.length) return undefined
+    let best = pool[0], bestScore = -Infinity
+    for (let i = 0; i < pool.length; i++) {
+      const p = pool[i]
+      // Prefer luminous Alpine/Archipelago worlds as the large hero so warm arid worlds contrast cleanly beside them.
+      const heroBonus = isHeroWorldId(p.id) ? 1.2 : (isWarmWorldId(p.id) ? 0 : 0.4)
+      const score = bodyStaticSize(p.id) + heroBonus - i * 0.05
+      if (score > bestScore) { bestScore = score; best = p }
+    }
+    usedPlanets.add(best)
+    return best
+  }
+  const pickWarmPlanet = (): SkyCelestialBody | undefined => {
+    const warm = planets.find(p => !usedPlanets.has(p) && isWarmWorldId(p.id))
+    if (warm) { usedPlanets.add(warm); return warm }
+    const fallback = planets.find(p => !usedPlanets.has(p))
+    if (fallback) usedPlanets.add(fallback)
+    return fallback
+  }
+  const pickDistantPlanet = (): SkyCelestialBody | undefined => {
+    const fallback = planets.find(p => !usedPlanets.has(p))
+    if (fallback) usedPlanets.add(fallback)
+    return fallback
+  }
+
   const entryScale = smooth01(strength / 0.30)
-  for (let k = 0; k < candidates.length && bodies.length < CONVERGENCE_MAX_BODIES; k++) {
-    const b = projectSystemBody(model, index, candidates[k], position, sunDistance, spin, scale, time, latitude, azimuth, orbitTime, longitude)
-    b.radius *= entryScale
-    bodies.push(b)
+  const makeSyntheticMoon = (suffix: ':convergenceMoonlet' | ':glacialMoon', kind: 'moonlet' | 'moon', baseRadius: number, color: number): SkyCelestialBody => {
+    const refDir: Vec3 = planets[0] ? [...planets[0].direction] : [0, 0.4, -0.9165]
+    const refLight: Vec3 = planets[0] ? [...planets[0].light] : [-0.7, -0.4, 0.59]
+    const scale = celestialScale.value
+    const r = baseRadius * (scale / celestialScale.def.default) * entryScale
+    return {
+      id: `${obsId}${suffix}`,
+      direction: refDir,
+      radius: r,
+      orbitalRadius: r / Math.max(scale, 1e-4),
+      parent: false,
+      kind,
+      light: refLight,
+      phase: 0.45,
+      color,
+      spin: ((time * 0.004) + hash01(obsId + suffix, 71) * Math.PI * 2) % (Math.PI * 2),
+      inFrontOfSun: true,
+    }
   }
+
+  const usedMoons = new Set<SkyCelestialBody>()
+  const chosen: SkyCelestialBody[] = []
+  for (let s = 0; s < layout.length; s++) {
+    const role = layout[s].role
+    let pick: SkyCelestialBody | undefined
+    if (role === 'hero') pick = pickHeroPlanet()
+    else if (role === 'warm') pick = pickWarmPlanet()
+    else if (role === 'distant') pick = pickDistantPlanet()
+    else if (role === 'moonlet') {
+      pick = moons.find(m => !usedMoons.has(m))
+      if (pick) usedMoons.add(pick)
+      else pick = makeSyntheticMoon(':convergenceMoonlet', 'moonlet', 0.0135, 0xd0e4f2)
+    } else if (role === 'glacialMoon') {
+      pick = moons.find(m => !usedMoons.has(m) && m.kind === 'moon') ?? moons.find(m => !usedMoons.has(m))
+      if (pick) usedMoons.add(pick)
+      else pick = makeSyntheticMoon(':glacialMoon', 'moon', layout[s].radius, 0xd6e8f6)
+    }
+    if (pick) chosen.push(pick)
+  }
+
+  // Smoothly shrink non-participating excess bodies out over strength in (0, 0.30] (zero pop),
+  // and drop them once fully faded at strength >= 0.30.
+  const fadeOut = 1 - entryScale
+  const extras: SkyCelestialBody[] = []
+  if (fadeOut > 0.001) {
+    for (let i = 0; i < bodies.length; i++) {
+      const b = bodies[i]
+      if (!usedPlanets.has(b) && !usedMoons.has(b)) {
+        b.radius *= fadeOut
+        b.ringStrength = 0
+        extras.push(b)
+      }
+    }
+  }
+
+  bodies.length = 0
+  for (let i = 0; i < chosen.length; i++) bodies.push(chosen[i])
+  for (let i = 0; i < extras.length; i++) bodies.push(extras[i])
 }
 
 /**
- * Smoothly align 3 to 5 celestial bodies into a sweeping multi-planet convergence arc above the
- * horizon (`strength` in [0, 1]).
+ * Smoothly arrange 3 to 4 celestial bodies into an organic, asymmetric non-collinear composition
+ * above the horizon (`strength` in [0, 1]) according to `options.style` / `sky.convergenceStyle`.
  *
  * Strictly a no-op when `strength <= 0`. When `strength === 1`, worlds stand cleanly separated
- * along an inclined celestial arc with varied apparent sizes (hero centerpiece + flankers + outer
- * jewels) and coherent oblique crescent-to-gibbous phase lighting.
+ * across distinct altitudes and azimuths with varied apparent sizes, optional translucent ice
+ * rings (`ringed-conjunction`), cratered glacial moon (`glacial-moon-triad`), and one coherent
+ * oblique sun-consistent crescent-to-quarter lighting direction.
  */
 export function applyPlanetaryConvergence<T extends {
   id?: string
@@ -1000,6 +1168,7 @@ export function applyPlanetaryConvergence<T extends {
   light: Vec3
   phase: number
   inFrontOfSun?: boolean
+  ringStrength?: number
 }>(
   bodies: T[],
   sun: Readonly<Vec3>,
@@ -1009,27 +1178,54 @@ export function applyPlanetaryConvergence<T extends {
   const raw = Number.isFinite(strength) ? clampNum(strength, 0, 1) : 0
   if (!(raw > 0) || !bodies.length) return convergenceAlignment(bodies)
   const ease = smooth01(raw)
+  const style = resolveConvergenceStyle(options.style)
+  const layout = ORGANIC_CONVERGENCE_LAYOUTS[style]
+  const count = Math.min(bodies.length, layout.length)
 
-  const rankKind = (k?: CelestialKind) => k === 'parent' ? 3 : k === 'moon' ? 2 : k === 'neighbour' ? 1 : 0
-  const indices = bodies.map((_, i) => i)
-  indices.sort((a, b) => rankKind(bodies[b].kind) - rankKind(bodies[a].kind) || a - b)
-  const count = Math.min(indices.length, CONVERGENCE_MAX_BODIES)
-  const selected = indices.slice(0, count)
-
-  // Pick a stable deterministic hero centerpiece: own parent/moon first, else largest among the 3 nearest worlds.
-  let heroPos = 0
-  const leadKind = bodies[selected[0]].kind
-  if (leadKind !== 'parent' && leadKind !== 'moon') {
-    let bestSize = -1
-    const topK = Math.min(3, count)
-    for (let k = 0; k < topK; k++) {
-      const sz = bodyStaticSize(bodies[selected[k]].id)
-      if (sz > bestSize) { bestSize = sz; heroPos = k }
+  // Map incoming bodies cleanly to each role slot (preserving order if already curated by prepareConvergenceBodies).
+  const assigned: number[] = new Array(count).fill(-1)
+  const taken = new Array(bodies.length).fill(false)
+  const assignFirst = (slotIdx: number, pred: (b: T) => boolean): boolean => {
+    for (let i = 0; i < bodies.length; i++) {
+      if (!taken[i] && pred(bodies[i])) {
+        assigned[slotIdx] = i
+        taken[i] = true
+        return true
+      }
+    }
+    return false
+  }
+  // Reserve lunar slots first when a lunar body is present in the array.
+  for (let s = 0; s < count; s++) {
+    if (layout[s].role === 'glacialMoon' || layout[s].role === 'moonlet') {
+      assignFirst(s, b => isLunarBody(b))
     }
   }
-  const ordered = [selected[heroPos], ...selected.filter((_, k) => k !== heroPos)]
+  // Fill remaining slots by role preference: hero (parent or largest cool planet), warm, then any remaining.
+  for (let s = 0; s < count; s++) {
+    if (assigned[s] >= 0) continue
+    const role = layout[s].role
+    if (role === 'hero') {
+      const wantGlacial = style === 'ringed-conjunction' && assignFirst(s, b => !isLunarBody(b) && b.id?.split('~')[0] === 'ice')
+      if (!wantGlacial && !assignFirst(s, b => b.kind === 'parent')) {
+        let bestIdx = -1, bestScore = -Infinity
+        for (let i = 0; i < bodies.length; i++) {
+          if (taken[i] || isLunarBody(bodies[i])) continue
+          const sc = bodyStaticSize(bodies[i].id) + (isHeroWorldId(bodies[i].id) ? 1.2 : (isWarmWorldId(bodies[i].id) ? 0 : 0.4)) - i * 0.05
+          if (sc > bestScore) { bestScore = sc; bestIdx = i }
+        }
+        if (bestIdx >= 0) { assigned[s] = bestIdx; taken[bestIdx] = true }
+      }
+    } else if (role === 'warm') {
+      assignFirst(s, b => !isLunarBody(b) && isWarmWorldId(b.id))
+    }
+  }
+  for (let s = 0; s < count; s++) {
+    if (assigned[s] >= 0) continue
+    assignFirst(s, () => true)
+  }
 
-  // Orthonormal frame centered on the convergence arc's bearing & elevation.
+  // Orthonormal horizon frame centered on the convergence bearing & elevation.
   let azRad: number
   if (options.azimuthDeg !== undefined && options.azimuthDeg !== null && Number.isFinite(options.azimuthDeg)) {
     azRad = options.azimuthDeg * DEG_TO_RAD
@@ -1038,10 +1234,11 @@ export function applyPlanetaryConvergence<T extends {
     const sunBearing = sh > 1e-4 ? Math.atan2(sun[0], -sun[2]) : 0
     azRad = sunBearing + CONVERGENCE_SUN_AZIMUTH_OFFSET_DEG * DEG_TO_RAD
   }
-  const elevRad = clampNum(
+  const elevCenterDeg = clampNum(
     Number.isFinite(options.elevationDeg) ? options.elevationDeg! : CONVERGENCE_DEFAULT_ELEVATION_DEG,
-    12, 62,
-  ) * DEG_TO_RAD
+    14, 58,
+  )
+  const elevRad = elevCenterDeg * DEG_TO_RAD
   const tiltRad = clampNum(
     Number.isFinite(options.tiltDeg) ? options.tiltDeg! : CONVERGENCE_DEFAULT_TILT_DEG,
     -65, 65,
@@ -1054,14 +1251,12 @@ export function applyPlanetaryConvergence<T extends {
   const fwdX = Math.sin(azRad), fwdZ = -Math.cos(azRad)
   const cx = fwdX * ce, cy = se, cz = fwdZ * ce
   const rx = Math.cos(azRad), ry = 0, rz = Math.sin(azRad)
-  // U = R x C (points skyward, orthogonal to both R and C)
+  // U = R x C (skyward tangent orthogonal to R and C)
   const ux = ry * cz - rz * cy, uy = rz * cx - rx * cz, uz = rx * cy - ry * cx
-  const ct = Math.cos(tiltRad), st = Math.sin(tiltRad)
-  const tx = rx * ct + ux * st, ty = ry * ct + uy * st, tz = rz * ct + uz * st
-  const bx = -rx * st + ux * ct, by = -ry * st + uy * ct, bz = -rz * st + uz * ct
 
-  // Coherent oblique stellar lighting arriving from below-and-beside the arc (matching the set/setting Sun)
-  // so every world displays a curved diagonal crescent-to-gibbous terminator rather than a vertical bisector.
+  // One shared oblique stellar light vector arriving from below-and-beside the horizon (consistent
+  // with the set/setting Sun): positive forward dot (~0.26) yields sculptural crescent-to-quarter
+  // phases (0.29..0.52) varying naturally with each world's position across the sky!
   let side = -1
   if (options.lightSide !== undefined && Number.isFinite(options.lightSide) && options.lightSide !== 0) {
     side = options.lightSide > 0 ? 1 : -1
@@ -1069,67 +1264,88 @@ export function applyPlanetaryConvergence<T extends {
     const sunRight = sun[0] * rx + sun[2] * rz
     if (Math.abs(sunRight) > 0.08) side = sunRight > 0 ? 1 : -1
   }
-  let lx = -cx * 0.24 + rx * (side * 0.78) - ux * 0.58
-  let ly = -cy * 0.24 + ry * (side * 0.78) - uy * 0.58
-  let lz = -cz * 0.24 + rz * (side * 0.78) - uz * 0.58
+  const lx = cx * 0.26 + rx * (side * 0.78) - ux * 0.56
+  const ly = cy * 0.26 + ry * (side * 0.78) - uy * 0.56
+  const lz = cz * 0.26 + rz * (side * 0.78) - uz * 0.56
   const ll = Math.hypot(lx, ly, lz) || 1
   const targetLight: Vec3 = [lx / ll, ly / ll, lz / ll]
 
-  const layout = CONVERGENCE_LAYOUTS[count] ?? CONVERGENCE_LAYOUTS[5]
-  const fillOrder = CONVERGENCE_SLOT_FILL[count] ?? CONVERGENCE_SLOT_FILL[5]
-  const targetDir: Vec3 = [0, 1, 0]
+  const ct = Math.cos(tiltRad), st = Math.sin(tiltRad)
+  const slotAzDeg: number[] = new Array(count)
+  const slotElevDeg: number[] = new Array(count)
+  const slotTargetR: number[] = new Array(count)
+  const slotRing: number[] = new Array(count)
+  const slotDirs: Vec3[] = new Array(count)
+
+  // Keep boosted radii bounded while preserving giant natural parent planets (e.g. Alpine from Moon).
+  const maxSafeRadius = count > 1 ? 0.072 * sizeScale : 0.14
+  for (let s = 0; s < count; s++) {
+    const body = bodies[assigned[s]]
+    const slot = layout[s]
+    const dx = slot.dAzDeg * spanScale
+    const dy = slot.dElevDeg * spanScale
+    const rotAz = dx * ct - dy * st
+    const rotElev = dx * st + dy * ct
+    slotAzDeg[s] = rotAz
+    slotElevDeg[s] = clampNum(elevCenterDeg + rotElev, 11, 74)
+    const desiredR = Math.min(maxSafeRadius, slot.radius * sizeScale * scaleRatio)
+    slotTargetR[s] = body.kind === 'parent' ? Math.max(body.radius, desiredR) : desiredR
+    const intrinsicRing = body.id?.split('~')[0] === 'ice' ? 0.90 : 0
+    slotRing[s] = Math.max(intrinsicRing, (slot.ringStrength ?? 0) * ease)
+    const bAz = azRad + slotAzDeg[s] * DEG_TO_RAD
+    const bEl = slotElevDeg[s] * DEG_TO_RAD
+    const cbe = Math.cos(bEl), sbe = Math.sin(bEl)
+    slotDirs[s] = [Math.sin(bAz) * cbe, sbe, -Math.cos(bAz) * cbe]
+  }
+
+  // Pairwise limb-clearance relaxation (including outer ring reach on ringed-conjunction) so giant
+  // parent worlds or custom sizeScale never crowd or overlap neighbours.
+  for (let pass = 0; pass < 4; pass++) {
+    let moved = false
+    for (let i = 0; i < count; i++) {
+      for (let j = i + 1; j < count; j++) {
+        const effI = slotTargetR[i] * (slotRing[i] > 0.01 ? CONVERGENCE_RING_OUTER_FACTOR : 1)
+        const effJ = slotTargetR[j] * (slotRing[j] > 0.01 ? CONVERGENCE_RING_OUTER_FACTOR : 1)
+        const sep = angularSeparation(slotDirs[i], slotDirs[j])
+        const needed = effI + effJ + CONVERGENCE_MIN_LIMB_GAP_RAD
+        if (sep < needed) {
+          const pushDeg = (needed - sep) * RAD_TO_DEG_CONV * 0.55
+          let vx = slotAzDeg[j] - slotAzDeg[i]
+          let vy = slotElevDeg[j] - slotElevDeg[i]
+          const vl = Math.hypot(vx, vy)
+          if (vl < 1e-4) { vx = 1; vy = 0.4 } else { vx /= vl; vy /= vl }
+          slotAzDeg[j] += vx * pushDeg
+          slotElevDeg[j] = clampNum(slotElevDeg[j] + vy * pushDeg, 11, 74)
+          slotAzDeg[i] -= vx * pushDeg * 0.45
+          slotElevDeg[i] = clampNum(slotElevDeg[i] - vy * pushDeg * 0.45, 11, 74)
+          for (const k of [i, j]) {
+            const bAz = azRad + slotAzDeg[k] * DEG_TO_RAD
+            const bEl = slotElevDeg[k] * DEG_TO_RAD
+            const cbe = Math.cos(bEl), sbe = Math.sin(bEl)
+            slotDirs[k][0] = Math.sin(bAz) * cbe
+            slotDirs[k][1] = sbe
+            slotDirs[k][2] = -Math.cos(bAz) * cbe
+          }
+          moved = true
+        }
+      }
+    }
+    if (!moved) break
+  }
+
   const blendedDir: Vec3 = [0, 1, 0]
   const blendedLight: Vec3 = [0, 1, 0]
-
-  // Keep maximum convergence-boosted radius bounded while preserving giant natural parent planets (e.g. Alpine from Moon).
-  const maxSafeRadius = count > 1 ? 6.4 * DEG_TO_RAD * spanScale * 0.42 : 0.14
-  const slotBodyIdx: number[] = new Array(count)
-  const slotTargetR: number[] = new Array(count)
-  const slotAlongRad: number[] = new Array(count)
-  const slotBowRad: number[] = new Array(count)
-
-  for (let k = 0; k < count; k++) {
-    const slotIdx = fillOrder[k]
-    const bodyIdx = ordered[k]
-    const slot = layout[slotIdx]
-    const desiredR = Math.min(maxSafeRadius, slot.radius * sizeScale * scaleRatio)
-    slotBodyIdx[slotIdx] = bodyIdx
-    slotTargetR[slotIdx] = Math.max(bodies[bodyIdx].radius, desiredR)
-    slotAlongRad[slotIdx] = slot.alongDeg * DEG_TO_RAD * spanScale
-    slotBowRad[slotIdx] = slot.bowDeg * DEG_TO_RAD * spanScale
-  }
-
-  // Enforce strict limb-to-limb sky clearance outward from the center slot so giant parent planets never overlap flankers.
-  if (count > 1) {
-    const mid = Math.floor(count / 2)
-    for (let j = mid + 1; j < count; j++) {
-      const minAlong = slotAlongRad[j - 1] + slotTargetR[j - 1] + slotTargetR[j] + CONVERGENCE_MIN_LIMB_GAP_RAD
-      if (slotAlongRad[j] < minAlong) slotAlongRad[j] = minAlong
-    }
-    for (let j = mid - 1; j >= 0; j--) {
-      const maxAlong = slotAlongRad[j + 1] - (slotTargetR[j + 1] + slotTargetR[j] + CONVERGENCE_MIN_LIMB_GAP_RAD)
-      if (slotAlongRad[j] > maxAlong) slotAlongRad[j] = maxAlong
-    }
-  }
-
-  for (let slotIdx = 0; slotIdx < count; slotIdx++) {
-    const body = bodies[slotBodyIdx[slotIdx]]
-    const u = slotAlongRad[slotIdx]
-    const v = slotBowRad[slotIdx]
-    const cu = Math.cos(u), su = Math.sin(u)
-    const cv = Math.cos(v), sv = Math.sin(v)
-    const px = cx * cu + tx * su, py = cy * cu + ty * su, pz = cz * cu + tz * su
-    let dx = px * cv + bx * sv, dy = py * cv + by * sv, dz = pz * cv + bz * sv
-    const dl = Math.hypot(dx, dy, dz) || 1
-    targetDir[0] = dx / dl; targetDir[1] = dy / dl; targetDir[2] = dz / dl
-
-    const targetR = slotTargetR[slotIdx]
+  for (let s = 0; s < count; s++) {
+    const body = bodies[assigned[s]]
+    const targetDir = slotDirs[s]
+    const targetR = slotTargetR[s]
     slerpSkyDirection(body.direction, targetDir, ease, blendedDir)
     slerpSkyDirection(body.light, targetLight, ease, blendedLight)
     body.direction[0] = blendedDir[0]; body.direction[1] = blendedDir[1]; body.direction[2] = blendedDir[2]
     body.light[0] = blendedLight[0]; body.light[1] = blendedLight[1]; body.light[2] = blendedLight[2]
     body.radius = body.radius + (targetR - body.radius) * ease
     body.phase = clampNum((1 - (blendedDir[0] * blendedLight[0] + blendedDir[1] * blendedLight[1] + blendedDir[2] * blendedLight[2])) * 0.5, 0, 1)
+    body.ringStrength = slotRing[s]
   }
 
   return convergenceAlignment(bodies)
@@ -1230,6 +1446,7 @@ export interface SkyBodyTelemetry {
 
 export interface PlanetaryConvergenceLive extends PlanetaryConvergenceState {
   strength: number
+  style: ConvergenceStyle
   minSeparationDeg: number
   minLimbGapDeg: number
   minElevationDeg: number
@@ -1245,9 +1462,16 @@ export function getConvergenceFramingVersion(): number {
   return convergenceFramingVersion
 }
 
+/** Current pinned convergence azimuth override in degrees, or null when unpinned. */
+export function getConvergenceFramingAzimuth(): number | null {
+  const az = convergenceFraming.azimuthDeg
+  return az !== undefined && az !== null && Number.isFinite(az) ? az : null
+}
+
 export const skyConvergenceLive: PlanetaryConvergenceLive = {
   ...createPlanetaryConvergenceState(),
   strength: 0,
+  style: 'organic-triad',
   minSeparationDeg: Infinity,
   minLimbGapDeg: Infinity,
   minElevationDeg: 0,
@@ -1270,6 +1494,7 @@ const liveBodyTelemetry: SkyBodyTelemetry[] = []
 export function updateSkyConvergenceLive(bodies: readonly SkyCelestialBody[] | null): void {
   const strength = skyConvergence.value
   skyConvergenceLive.strength = strength
+  skyConvergenceLive.style = resolveConvergenceStyle(convergenceFraming.style)
   liveBodyTelemetry.length = 0
   if (!bodies || !bodies.length) {
     convergenceAlignment([], 0.05, skyConvergenceLive)
@@ -1304,7 +1529,7 @@ export function updateSkyConvergenceLive(bodies: readonly SkyCelestialBody[] | n
   skyConvergenceLive.maxElevationDeg = skyConvergenceLive.maxElevation * RAD_TO_DEG_CONV
 }
 
-/** Configure optional framing overrides for multi-planet convergence (azimuth, elevation, tilt, span, size, lightSide). */
+/** Configure optional framing overrides for multi-planet convergence (azimuth, elevation, tilt, span, size, lightSide, style). */
 export function setConvergenceFraming(options: PlanetaryConvergenceOptions | null): void {
   convergenceFramingVersion++
   if (!options) {
@@ -1314,6 +1539,7 @@ export function setConvergenceFraming(options: PlanetaryConvergenceOptions | nul
     delete convergenceFraming.spanScale
     delete convergenceFraming.sizeScale
     delete convergenceFraming.lightSide
+    delete convergenceFraming.style
     return
   }
   if ('azimuthDeg' in options) convergenceFraming.azimuthDeg = options.azimuthDeg
@@ -1322,21 +1548,36 @@ export function setConvergenceFraming(options: PlanetaryConvergenceOptions | nul
   if ('spanScale' in options) convergenceFraming.spanScale = options.spanScale
   if ('sizeScale' in options) convergenceFraming.sizeScale = options.sizeScale
   if ('lightSide' in options) convergenceFraming.lightSide = options.lightSide
+  if ('style' in options) {
+    if (options.style === undefined) delete convergenceFraming.style
+    else convergenceFraming.style = options.style
+  }
 }
 
 export function resetSkyConvergence(): void {
   setConvergenceFraming(null)
   params.set(skyConvergence.def.id, 0)
+  params.set(skyConvergenceStyle.def.id, 0)
   updateSkyConvergenceLive(null)
 }
 
 export const miraSkyApi = {
-  /** Dial multi-planet convergence smoothly in [0, 1] with optional framing overrides. */
+  /** Dial multi-planet convergence smoothly in [0, 1] with optional framing/style overrides. */
   setConvergence(strength: number, options?: PlanetaryConvergenceOptions): PlanetaryConvergenceLive {
     if (options !== undefined) setConvergenceFraming(options)
     params.set(skyConvergence.def.id, strength)
     skyConvergenceLive.strength = skyConvergence.value
+    skyConvergenceLive.style = resolveConvergenceStyle(convergenceFraming.style)
     return skyConvergenceLive
+  },
+  /** Select the active organic convergence composition ('organic-triad' | 'ringed-conjunction' | 'glacial-moon-triad' or 0 | 1 | 2). */
+  setConvergenceStyle(style: ConvergenceStyle | number): ConvergenceStyle {
+    const resolved = resolveConvergenceStyle(style)
+    const idx = CONVERGENCE_STYLES.indexOf(resolved)
+    if (idx >= 0) params.set(skyConvergenceStyle.def.id, idx)
+    setConvergenceFraming({ style: resolved })
+    skyConvergenceLive.style = resolved
+    return resolved
   },
   /** Aim the convergence grand arc at a compass bearing (deg, 0=N/-Z, 90=E/+X), elevation (deg), and tilt (deg). Pass null alone to restore default framing. */
   aimConvergence(azimuthDeg: number | null, elevationDeg?: number, tiltDeg?: number): void {
