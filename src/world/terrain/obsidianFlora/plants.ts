@@ -510,17 +510,17 @@ function seedHeads(s: Shape, tier: Tier, random: () => number) {
   const leaves = [28, 16, 10][tier], rows = [4, 3, 2][tier]
   for (let i = 0; i < leaves; i++) {
     const a = i * GOLDEN + 0.18 * random(), out = v3(cos(a), 0, sin(a)), side = v3(-sin(a), 0, cos(a))
-    const long = 0.34 + 0.16 * random(), arch = 0.16 + 0.14 * random(), width = [0.052, 0.068, 0.082][tier]
-    const tone = 0.78 + 0.34 * random()
+    const long = 0.34 + 0.16 * random(), arch = 0.18 + 0.14 * random(), width = [0.052, 0.068, 0.082][tier]
+    const tone = 0.85 + 0.28 * random()
     const aged = i % 5 === 0
     s.patch(tier === 2 ? 1 : 2, rows, (u, v) => {
       const e = u * 2 - 1, w = width * sin(PI * (0.12 + 0.88 * v))
       const p = out.clone().multiplyScalar(0.05 + long * v)
         .addScaledVector(UP, -0.05 + arch * sin(PI * 0.78 * v) - 0.04 * v * v)
         .addScaledVector(side, e * w)
-      const tint = (aged ? mixInk(c.deepForest, c.sheathJade, 0.25 + 0.65 * v) : mixInk(c.deepForest, c.brightEmerald, 0.12 + 0.76 * v))
-        .multiplyScalar(tone * (0.55 + 0.45 * smooth(0, 0.24, p.y)))
-        .lerp(s.ground, (1 - v) * 0.55)
+      const tint = (aged ? mixInk(c.deepForest, c.sheathJade, 0.25 + 0.65 * v) : mixInk(c.deepForest, 0x4c752b, 0.18 + 0.82 * v))
+        .multiplyScalar(tone * (0.65 + 0.35 * smooth(0, 0.22, p.y)))
+        .lerp(s.ground, (1 - v) * 0.4)
       return { p, tint, sway: 0.04 * v, soft: 0.2 * v }
     }, p => v3(p.x * 0.7, 0.85, p.z * 0.7), 0.45)
   }
