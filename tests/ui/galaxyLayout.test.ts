@@ -686,7 +686,7 @@ describe('galaxy layout', () => {
       params.set(orbitOuterTightness.def.id, orbitOuterTightness.def.default)
       const tightened = orbitLayout(live, 0)
       const newGaps = laneGaps(live)
-      // Volcanic / Desert, Mire / Archipelago and Archipelago / Alpine were already neighbors.
+      // Volcanic / Desert, Rift / Mire and Mire / Archipelago were already neighbors.
       for (const [before, after] of [[0, 0], [3, 2], [4, 3]]) {
         expect(newGaps[after]).toBeGreaterThanOrEqual(oldGaps[before] - 1e-10)
       }

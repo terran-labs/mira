@@ -1,3 +1,4 @@
+import { MAX_WORLD_VEHICLES } from '../../../shared/params'
 import { wrapCoord, wrapDistance } from '../../../shared/wrap'
 import { drain } from '../../core/sliced'
 import { NodeHeap } from '../../bots/nav/heap'
@@ -13,7 +14,7 @@ import { structuralOccupancy } from '../terrain/sceneryOccupancy'
 import { hasMarsOceans } from '../terrain/settings'
 import { riftFraming } from '../terrain/arrivalView'
 import { surveyRift } from '../terrain/riftLanding'
-import { materializationPointOf } from '../terrain/spawn'
+import { arrivalPlacesOf, materializationPointOf } from '../terrain/spawn'
 import type { TerrainOutcropping } from '../terrain/TerrainOutcroppings'
 import { destinations } from './sites'
 import { fallenRock } from './talus'
@@ -239,6 +240,16 @@ export function finishRift(data: TerrainData, sea: number, progress?: (stage: st
   const started = performance.now()
   const survey = surveyRift(data, sea)
   data.riftStart = survey?.start
+  // If the canyon cannot fit a full room, retain the surveyed open
+  // ground by the road, independently of the buildings on either end.
+  if (!data.riftStart) {
+    const ground = new HeightSampler(data)
+    const places = arrivalPlacesOf(ground)
+    if (places) {
+      const pad = materializationPointOf(ground)
+      data.riftStart = { ...pad, axis: pad.heading, beside: places.slice(1, MAX_WORLD_VEHICLES) }
+    }
+  }
   data.timings.riftLanding = performance.now() - started
   progress?.('traffic')
   const began = performance.now()
@@ -252,7 +263,12 @@ export function planTraffic(data: TerrainData, sea: number, allows?: (heading: n
   const { size }=data, ground=new HeightSampler(data)
   // A seed without a safe canyon still gets a road by its original pad.
   const start=data.riftStart ?? {...materializationPointOf(ground),beside:[]}
-  const busy=structuralOccupancy(data)
+  // Keep the old apron clear if a full room still lands on it. On a
+  // canyon start the road can cross the vacant foundations. The buttes
+  // must match the ones surveyed before the landing was chosen.
+  const apronStart = data.spaceBases?.[0]?.featured
+  const onApron = apronStart?.x === start.x && apronStart.z === start.z
+  const busy = structuralOccupancy(onApron ? data : { ...data, spaceBases: [] })
   const rocks=(data.settings.marsButtes??1)>0 ? drain(layMarsSites(data,ground)) : []
   for(const r of [...rocks,...data.marsRocks??[]]) busy.register({x:r.x,z:r.z,radius:r.radius,clearance:0,category:'stone'})
   const blocked=(x:number,z:number,r:number,site=false,fill=false)=>{

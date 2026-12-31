@@ -1,4 +1,4 @@
-import type { Material, Mesh } from 'three/webgpu'
+import type { Mesh } from 'three/webgpu'
 import type { CoveredWarm, Game } from '../../core/Game'
 import type { FarGroup } from '../../core/farGroup'
 import { nextTask } from '../../core/sliced'
@@ -17,7 +17,6 @@ export interface ColonySite {
 }
 
 export interface ColonyPart {
-  spillMaterial?: Material
   roads?: Streets
   roadHeight?(x: number, z: number, referenceY?: number): number | undefined
   fixedUpdate(dt: number): void

@@ -79,9 +79,9 @@ it('frames a wall beside the buggy on the original Rift pad without closing the 
   expect([-1, 1].some(sign => [7, 9, 11, 13, 15].filter(a => crest(sign * a) > 8).length >= 3)).toBe(true)
 })
 
-it('shares the surveyed canyon with a full room and leaves the port and Spoketown connected', () => {
+it.each([5, 609368, 26])('shares the canyon or its fallback with a full room and connects Spoketown to the port on %i', seed => {
   const planet = planetById('ares')!
-  const data = generateTerrain(5, settingsForRecipe(planet))
+  const data = generateTerrain(seed, settingsForRecipe(planet))
   sealSeam(data)
   applyRealHoleOpenings(data)
   const sampler = new HeightSampler(data)
@@ -165,8 +165,7 @@ it.runIf(LONG_SWEEPS)(sweepName(true, 'finds at least 30 canyons in 40 worlds an
       if (p) expect(laneDrives(h, p, Math.sin(p.heading), Math.cos(p.heading), 45), label).toBe(true)
       expect(parked.map(q => h(q.x, q.z)), label).toEqual(seatHeights)
       const streets = townRoutes(route!.town, s, townAxis(route!.town) === undefined ? 96 : 152)
-      // Check the full circuit even where no two trucks happened to meet
-      // during a timed lap. A stopped player can change every gap.
+      // Check the full circuit including both town turns.
       const course = townCircuit(route!, streets, data.size)
       expect(separated(course.points, data.size), label).toBe(true)
       for (const [pad, radius] of [[route!.port, 76], [route!.townPad, 10]] as const) {
@@ -252,7 +251,7 @@ it.runIf(LONG_SWEEPS)(sweepName(true, 'finds at least 30 canyons in 40 worlds an
     if (y > 0 && y < 0.45) expect((-Math.sin(p.heading) * x - Math.cos(p.heading) * z) / Math.hypot(x, z), label).toBeLessThanOrEqual(0.94)
 
     // Reuse the finished height field for the road pass. A pad that
-    // shares a grid cell with the road can cost a world its whole fleet.
+    // shares a grid cell with the road can cut off the road to town.
     checkRoads()
   }
   expect(seeds.length - fallback.length, 'Original pad on ' + fallback.join(', ')).toBeGreaterThanOrEqual(30)
