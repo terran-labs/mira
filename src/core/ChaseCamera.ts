@@ -169,6 +169,8 @@ rememberSettings([
 ])
 
 export interface CameraVehicle extends Vehicle {
+  readonly onLoop?: boolean
+  readonly onBank?: boolean
   readonly isHoverboarding?: boolean
   wingOpen?: boolean
   camSmooth?: boolean
@@ -1076,6 +1078,9 @@ export class ChaseCamera implements System {
   private readonly camUpScratch = new THREE.Vector3()
   private readonly camRightScratch = new THREE.Vector3()
   private readonly worldClipOut = new THREE.Vector3()
+  private readonly loopView = new THREE.Quaternion()
+  private readonly loopEye = new THREE.Vector3()
+  private loopWeight = 0
   private readonly smartClipOut: SmartClipResult = { clipped: false, narrow: false, hitDist: 0, fullDist: 0 }
   private narrowHoldTime = 0
   private readonly nose = new THREE.Vector3()
@@ -3220,6 +3225,31 @@ export class ChaseCamera implements System {
     }
     if (!first && !through && mode !== CAMERA_MODE.roam && camRockHold.value > 0) this.holdLens(target, vehicle, unified && !reset && worldClipped && narrowPillar && this.narrowHoldTime < 0.22)
     if (corridor && !through) this.protectLens(corridor, allowUnderwater)
+    // World yaw is ambiguous when the nose points straight up. Carry the
+    // chassis frame through both verticals, releasing it on loss of support.
+    // Looking around, scoping and all detached cameras retain control.
+    const followDeck = vehicle?.onLoop || (first && vehicle?.onBank)
+    if (reset || !autoFollow || this.scopeHeld || this.elapsed - this.lastManual <= autoDelay) this.loopWeight = 0
+    else if (followDeck || this.loopWeight > 0) {
+      const q = target.quaternion
+      const tilt = 2 * (q.x*q.x + q.z*q.z)
+      const weight = followDeck ? THREE.MathUtils.smoothstep(tilt, 0.004, 0.16) : 0
+      this.loopWeight = Math.max(weight, this.loopWeight - dt * 3)
+      if (this.loopWeight > 0) {
+        this.loopView.copy(q)
+        if (!first) {
+          const arm = Math.min(15, this.distance)
+          this.loopEye.set(0, 0.9 + arm*0.29, arm).applyQuaternion(q).add(target.position)
+          placeCurvedCamera(target.position, this.loopEye, armRadius)
+          camera.position.lerp(this.loopEye, this.loopWeight)
+          if (clipCameraAgainstWorld(this.game.world, target.position, camera.position, 0.35, this.worldClipOut, vehicle?.body)) {
+            camera.position.copy(this.worldClipOut)
+          }
+          this.loopView.multiply(this.armTilt.setFromEuler(this.euler.set(-0.16, 0, 0)))
+        }
+        camera.quaternion.slerp(this.loopView, this.loopWeight)
+      }
+    }
     if (camera.fov !== this.lastProjFov || camera.near !== this.lastProjNear || camera.far !== this.lastProjFar || camera.aspect !== this.lastProjAspect) {
       this.lastProjFov = camera.fov; this.lastProjNear = camera.near; this.lastProjFar = camera.far; this.lastProjAspect = camera.aspect
       camera.updateProjectionMatrix()
