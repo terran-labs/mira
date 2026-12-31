@@ -27,42 +27,51 @@ function tile(data: Uint8Array, width: number, name: string) {
  * neutral grey at 128. The normal is the slope of each rounded mark in UV space. */
 export function proceduralSkinMap(species: Species, mobile: boolean, detail = faunaDetail.value) {
   const width = mobile || !detail ? 256 : 512, height = width / 2
-  const pigment = new Uint8Array(width * height * 4)
-  const normal = new Uint8Array(pigment.length)
+  // One packed RGBA8 write per texel on the little-endian target devices.
+  const pigment = new Uint32Array(width * height).fill(0xff808080)
+  const normal = new Uint32Array(width * height).fill(0xffff8080)
   const fish = species === 'trout'
   const smooth = MathUtils.smoothstep
-  // Initialise both fields in bulk. Keep the margins neutral through the mip chain.
-  new Uint32Array(pigment.buffer).fill(0xff808080)
-  new Uint32Array(normal.buffer).fill(0xffff8080)
+  const rows = fish ? 23 : 32, columns = fish ? 76 : 67
+  const sx = width / columns, sy = height / rows
 
-  // Paint compact ellipses along curved, jittered rows. Squared falloff has
-  // zero slope at the rim, so even a tiny isolated dapple has no hard outline.
-  function mark(cx: number, cy: number, rx: number, ry: number, tint: number, tilt: number, bend: number) {
-    const x0 = Math.max(0, Math.ceil(cx - rx)), x1 = Math.min(width - 1, Math.floor(cx + rx))
-    for (let x = x0; x <= x1; x++) {
-      const u = (x - cx) / rx, mid = cy + bend * u * (1 + .4 * u)
-      const y1 = Math.min(height - 1, Math.floor(mid + ry))
-      for (let y = Math.max(0, Math.ceil(mid - ry)); y <= y1; y++) {
+  // Bake a handful of rounded brush tips locally. The inner loop then
+  // copies texels instead of solving the same slope thousands of times.
+  function tip(rx: number, ry: number, tint: number, tilt: number, bend: number) {
+    const pixels: number[] = []
+    for (let x = -Math.floor(rx); x <= rx; x++) {
+      const u = x / rx, mid = bend * u * (1 + .4 * u)
+      for (let y = Math.ceil(mid - ry); y <= mid + ry; y++) {
         const v = (y - mid) / ry, w = 1 - u * u - v * v
         if (w <= 0) continue
-        const i = 4 * (y * width + x)
         const light = tint * w * w
-        pigment[i] += Math.round(light)
-        pigment[i + 1] += Math.round(light * .93)
-        pigment[i + 2] += Math.round(light * .78)
-        const slope = tilt * w
-        const dx = slope * (u * ry - v * bend * (1 + .8 * u)) / rx
-        const dy = slope * v
+        const colour = Math.round(light) + (Math.round(light * .93) << 8) + (Math.round(light * .78) << 16)
+        // Squared height has zero slope at the rim. Include the bend
+        // in its partial derivative along the flank.
+        const dx = tilt * w * (u * ry - v * bend * (1 + .8 * u)) / rx
+        const dy = tilt * w * v
         const z = 127.5 / Math.sqrt(1 + dx * dx + dy * dy)
-        normal[i] = 128 + dx * z
-        normal[i + 1] = 128 + dy * z
-        normal[i + 2] = 128 + z
+        const relief = 0xff000000 | (128 + z) << 16 | (128 + dy * z) << 8 | (128 + dx * z)
+        pixels.push(y * width + x, colour, relief)
       }
+    }
+    return new Int32Array(pixels)
+  }
+
+  function dab(x: number, y: number, pixels: Int32Array) {
+    const centre = Math.round(y) * width + Math.round(x)
+    for (let i = 0; i < pixels.length; i += 3) {
+      const at = centre + pixels[i]
+      pigment[at] += pixels[i + 1]
+      normal[at] = pixels[i + 2]
     }
   }
 
-  const rows = fish ? 23 : 32, columns = fish ? 76 : 67
-  const sx = width / columns, sy = height / rows
+  const tips = Array.from({ length: 32 }, (_, i) => {
+    const radius = .26 + (i & 7) * .054
+    return tip(sx * radius, sy * (.74 - radius * .4), (i - 15.5) * 1.24,
+      fish ? .30 : .26, ((i * 7 % 13) - 6) * sy * .032)
+  })
   for (let row = 0; row < rows; row++) {
     const side = (row + .5) / rows - .5
     const shift = .5 * (row & 1) + 3.6 * side * side + .31 * Math.sin(row * .72)
@@ -70,21 +79,19 @@ export function proceduralSkinMap(species: Species, mobile: boolean, detail = fa
       const h = cell(column, row, fish ? 739 : 1757)
       const u = (column + shift + .14 + (h & 255) * .0028) / columns
       const v = (row + .13 + (h >>> 8 & 255) * .0029) / rows + .038 * Math.sin(u * 8 + side * 3)
-      const mask = smooth(u, fish ? .21 : .08, .30) * smooth(1 - u, .025, .18)
-        * smooth(Math.min(v, 1 - v), .035, .22)
-      if (!mask) continue
-      const radius = .25 + (h >>> 16 & 255) * .00165
-      mark(u * width, v * height, sx * radius, sy * (.76 - radius * .4),
-        (h >> 24) * .15 * mask, (fish ? .42 : .26) * mask, (h >> 24) * sy * .0015)
+      // Taper the density away from the head, belly and tail. The
+      // margins also keep the whole tip inside the texture.
+      const density = smooth(u, fish ? .21 : .08, .30) * smooth(1 - u, .025, .18)
+        * smooth(Math.min(v, 1 - v), .04, .22)
+      if (density > (h >>> 16 & 255) / 256) dab(u * width, v * height, tips[h >>> 27])
     }
   }
-  // Two pale, tapered marks on the shoulder.
   if (!fish) {
-    mark(.425 * width, .627 * height, .052 * width, .009 * height, 26, -.16, -.04 * height)
-    mark(.435 * width, .596 * height, .034 * width, .007 * height, 18, -.12, -.025 * height)
+    dab(.425 * width, .627 * height, tip(.052 * width, .009 * height, 26, -.16, -.04 * height))
+    dab(.435 * width, .596 * height, tip(.034 * width, .007 * height, 18, -.12, -.025 * height))
   }
-  const paint = tile(pigment, width, species + ' pigment')
-  const relief = tile(normal, width, species + ' relief')
+  const paint = tile(new Uint8Array(pigment.buffer), width, species + ' pigment')
+  const relief = tile(new Uint8Array(normal.buffer), width, species + ' relief')
   let disposed = false
   return {
     pigment: paint, normal: relief,
@@ -102,7 +109,9 @@ export function proceduralSkinMap(species: Species, mobile: boolean, detail = fa
 export function flankDetail(maps: ReturnType<typeof proceduralSkinMap>, st: Node<'vec2'>,
   mask: Node<'float'>, base: Node<'vec3'>, along: Node<'vec3'>) {
   const side = normalGeometry.z
+  const edge = st.min(st.oneMinus())
   const amount = smoothstep(.18, .63, side.abs()).mul(mask)
+    .mul(smoothstep(.025, .15, edge.x.min(edge.y)))
   const tint = texture(maps.pigment, st).rgb.mul(255 / 128).sub(1).mul(amount).add(1)
   const tilt = texture(maps.normal, st).xyz.mul(2).sub(1)
   const t = along.sub(base.mul(base.dot(along)))

@@ -1,3 +1,4 @@
+import { cpus, loadavg } from 'node:os'
 import { describe, expect, it } from 'vitest'
 import { LinearFilter, LinearMipmapLinearFilter } from 'three/webgpu'
 import { createVramLedger } from '../../src/core/vramLedger'
@@ -95,7 +96,7 @@ describe.each(species)('%s flank maps', species => {
         maps.dispose()
       }
       times.sort((a, b) => a - b)
-      console.log(species, mobile ? 256 : 512, 'median', times[10], 'p95', times[19], 'ms')
+      console.log(species, mobile ? 256 : 512, 'median', times[10], 'p95', times[19], 'ms', 'load', loadavg()[0], 'cores', cpus().length)
       expect(times[10]).toBeLessThan(5)
     }
   })
