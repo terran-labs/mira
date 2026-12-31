@@ -117,8 +117,8 @@
 .biome-banner-room > span:first-child { min-width: 0; overflow-wrap: anywhere; }
 .biome-banner-seats { margin-inline-start: auto; white-space: nowrap; font-size: 12px; font-variant-numeric: tabular-nums; }
 
-html[data-glass-material] .mira-shell.exploration-ui .biome-pane button.panel-action:is(.biome-banner-more, .biome-banner-retry, .biome-banner-entry-notice button):not([hidden]),
-.mira-shell .biome-pane button:is(.biome-banner-more, .biome-banner-retry, .biome-banner-entry-notice button) {
+html[data-glass-material] .mira-shell.exploration-ui .biome-pane button.panel-action:not([hidden]),
+.mira-shell .biome-pane button.panel-action {
   min-height: 46px;
   height: auto;
   padding: 7px 12px;
@@ -134,7 +134,7 @@ html[data-glass-material] .mira-shell.exploration-ui .biome-pane button.panel-ac
   align-self: flex-start;
   width: fit-content;
   min-height: 44px;
-  padding-inline: 10px;
+  padding-inline: 8px;
   gap: 6px;
 }
 html[data-glass-material] .mira-shell.exploration-ui.has-touch .biome-pane button.panel-action:not([hidden])::after { content: none; }
@@ -232,7 +232,7 @@ html[data-focus-by="pointer"] .mira-shell .biome-pane.planet-card button:not(.ca
 }
 @media (max-width: 650px) and (max-height: 740px) and (orientation: portrait) {
   .mira-shell .biome-pane.planet-card:not([hidden]) { height: 52dvh; max-height: 52dvh; }
-  .biome-banner-worlds:has(> .biome-banner-retry:not([hidden])) { margin-bottom: -18px; }
+  .biome-banner-worlds:has(> .biome-banner-retry:not([hidden])) { margin-bottom: -22px; }
   .mira-shell .biome-pane .biome-banner-status:has(+ .biome-banner-retry:not([hidden])) { margin-top: 16px; }
 }
 
