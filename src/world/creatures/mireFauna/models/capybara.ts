@@ -199,13 +199,17 @@ export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
       const loaf = unit(p.loaf)*(1-swim)*(1-resting)
       const walk = unit(p.gait)*(1-loaf)*(1-resting)*(1-swim)
       const breath = Math.sin(1.74*t+phase+.27*Math.sin(.46*t+phase))
-      const sway = walk*Math.sin(p.stride)
-      const rock = .008*walk*Math.cos(p.stride*2-.42)
+      // Hind paws push first. The chest rises, then dips onto the leading forepaw.
+      const run = unit(p.gallop)*walk
+      const spring = Math.sin(p.stride)
+      const sway = (walk-run)*spring
+      const rock = (.008+.01*(1-unit(p.passenger)))*(walk-run)*Math.cos(p.stride*2-.42)
+        + run*(.029-.046*Math.cos(2*p.stride-1.8))
       const sink = .038*(1-loaf)*(1-swim)*(1-resting)*(1-.53*walk)
       pelvis.position.set(-.29,-sink-.145*loaf-.144*resting+rock,.012*sway)
-      pelvis.rotation.set(1.57*roll+.052*sway,-.038*sway,.009*walk*Math.cos(p.stride))
+      pelvis.rotation.set(1.57*roll+.052*sway,-.038*sway,.009*walk*Math.cos(p.stride)+.118*run*spring)
       loin.position.y = .004*breath-.009*unit(p.passenger)
-      loin.rotation.set(-.058*sway,.033*sway,.011*walk*Math.sin(p.stride*2))
+      loin.rotation.set(-.058*sway,.033*sway,.011*walk*Math.sin(p.stride*2)-.05*run*spring)
       chest.rotation.set(-.039*sway,.037*sway,.013*breath-.019*loaf-.48*sink)
       const doze = loaf*unit(p.doze)
       const pitch = MathUtils.clamp(p.headPitch,-.4,.45)*(1-swim)*(1-doze)
@@ -226,12 +230,13 @@ export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
         head.quaternion.slerp(turn.invert().multiply(gaze),1-doze)
       }
       eyes.scale.y = 1-.96*Math.max(unit(p.blink),doze)
-      for (const [i,ear] of ears.entries()) {
+      for (let i=0;i<ears.length;i++) {
+        const ear = ears[i], perk = (walk+.45*run)*(1-unit(p.passenger))
         const flick = Math.max(0,Math.cos(1.91*t+phase+2.73*i))**34
-        ear.rotation.set(sides[i]*(.26*flick+.1*loaf),-.68*sides[i]-.38*yaw,.11*flick-.06*swim)
+        ear.rotation.set(sides[i]*(.26*flick+.1*loaf-.17*perk),-.68*sides[i]-.38*yaw,.11*flick-.06*swim-.13*perk)
       }
-      for (const [i,l] of legs.entries()) {
-        const {goal,pad,fore,s} = l
+      for (let i=0;i<legs.length;i++) {
+        const {goal,pad,fore,s} = legs[i]
         const print = p.prints?.[i]
         const stroke = p.stride+(s<0 ? Math.PI : 0)+(fore ? 1.64 : 0)+.6*Math.sin(2.2*t+phase)*swim
         goal.at.copy(print?.at??pad)

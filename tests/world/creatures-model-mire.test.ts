@@ -16,7 +16,7 @@ import {
   greatBlueHeron, buildCapybara, buildTreeFrog, type HeronPose,
 } from '../../src/world/creatures/mireFauna/models'
 import { frogSeats } from '../../src/world/creatures/mireFauna/bank'
-import { capybara, frog, heron, ROUND, type Moment } from '../../src/world/creatures/mireFauna/motion'
+import { capybara, capybaraPlace, frog, heron, ROUND, type Moment } from '../../src/world/creatures/mireFauna/motion'
 import { grow } from '../../src/world/terrain/mireFlora/flora'
 import { MIRE_LOD } from '../../src/world/terrain/mireFlora/grove'
 import { lobeGrove } from '../../src/world/terrain/mireFlora/lobeGrove'
@@ -597,4 +597,56 @@ it.each(['lantern','crown'] as const)('keeps a resting frog on the outside of it
     ctx.palette.dispose()
   }
   leaf.dispose()
+})
+
+it('bounds by choice, turns to the visitor and comes back with the bird still on the perch', () => {
+  const {host,bird,dispose} = bankPair(0)
+  const plan = {bank:{x:0,z:0,dx:1,dz:0,pools:[-2,-2,-2],wades:[-1,-1]},water:0,offset:0,frogs:[]}
+  const place = capybaraPlace(plan,1), at = new THREE.Vector3()
+  const ground = (x:number) => .04*x
+  const visitor = {id:7,x:1,y:.5,z:2,vx:8,driving:true}
+  const frame: Moment = {t:0,now:0,night:0,ground,visitors:[],vehicles:[],size:2048}
+  const nose = at.clone(), last = at.clone(), rotation = new THREE.Quaternion(), prior = rotation.clone()
+  let flight = 0, loadHind = 0, loadFore = 0, arched = 0
+  try {
+    for (let n=0;n<=6*120;n++) {
+      frame.t = ROUND+23+n/120
+      frame.now = 1800000000+frame.t
+      const yaw = place(frame.t,at)
+      host.pose(frame)
+      const alone = host.stance.headYaw
+      frame.visitors = frame.vehicles = [visitor]
+      host.pose(frame)
+      const {stance:p,root,model} = host
+      if (Math.hypot(at.x-root.position.x,at.z-root.position.z)>1e-6 || root.rotation.y!==yaw)
+        throw Error('visitor changed the route')
+      model.nose.getWorldPosition(nose)
+      model.nose.getWorldQuaternion(rotation)
+      if (!nose.toArray().every(Number.isFinite) || !rotation.toArray().every(Number.isFinite) ||
+          (n && (nose.distanceTo(last)>.09 || rotation.angleTo(prior)>.15))) throw Error('snapped at '+frame.t)
+      last.copy(nose)
+      prior.copy(rotation)
+      if (p.gallop!>.9) {
+        expect(p.headPitch).toBeLessThan(0)
+        expect(p.headYaw).toBeGreaterThan(alone)
+        const [a,b,c,d] = p.prints!
+        if (Math.min(a.lift,b.lift,c.lift,d.lift)>.1) flight++
+        if (c.lift<.001 && a.lift>.5) loadHind++
+        if (a.lift<.001 && c.lift>.5) loadFore++
+        arched = Math.max(arched,Math.abs(root.position.z))
+      }
+      frame.visitors = frame.vehicles = []
+    }
+    expect(Math.min(flight,loadFore,loadHind)).toBeGreaterThan(0)
+    expect(arched).toBeGreaterThan(.05)
+    for (let t=65;t<120;t+=.25) {
+      frame.t = ROUND+t
+      frame.now = 1800000000+frame.t
+      host.pose(frame)
+      bird.pose(frame)
+      expect(host.stance.gallop).toBe(0)
+      bird.root.localToWorld(at.set(-.044,-.568,0))
+      expect(at.distanceTo(host.model.perch.getWorldPosition(nose))).toBeLessThan(.002)
+    }
+  } finally { dispose() }
 })
