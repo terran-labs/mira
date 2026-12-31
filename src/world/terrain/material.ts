@@ -3583,15 +3583,19 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   // Expose the unperturbed geometric normal so grazing vehicle headlights blend cleanly without
   // screen-space bump-normal zebra/diffractive streaks (#1278).
   ;(material as unknown as { headlightBaseNormal?: GroundNode }).headlightBaseNormal = baseHeadlightNormal
-  const caveGroundMinimum: GroundNode = Fn(() => {
+  const groundMinimum = (fire: boolean): GroundNode => Fn(() => {
     const out = vec3(0).toVar()
     // Inside a cave the cave's minimum; in the open at night the open ground's, which is kept above it so
     // a cave always reads darker than outside (#715). Both are on-screen values held through the grade.
     const within = caveInside(caveAccessAt(positionWorld)).toVar()
     const { form, floor: openFloor } = outdoorMinimum(normalView)
-    out.assign(mix(openFloor, caveMinimumRadiance.mul(form), within))
+    // A shadowed crack can lose all diffuse light while the night
+    // minimum is still off. Keep a little violet skylight on open rock.
+    const sky = fire ? vec3(.004, .0042, .007).mul(form).mul(sunDaylight).mul(fine.mul(.3).add(1)) : null
+    out.assign(mix(sky ? max(openFloor, sky) : openFloor, caveMinimumRadiance.mul(form), within))
     return out
   })()
+  const caveGroundMinimum = groundMinimum(false), fireGroundMinimum = groundMinimum(true)
   // `contact`: the #685 trial contact from the banks (bankGround), (height, weight, gloss), while they are drawn.
   const buildBaseEmissive = (withLava = biomeLava, withSeam = biomeSeam, withSnow = biomeSnow, withRouteLook = biomeRouteLook, withDecking = includeDecking, withKalraith = biomeKalraith, contact: GroundNode | null = null): GroundNode => {
     let em: GroundNode = withRouteLook && withDecking ? curKerbMarkerEmissive : vec3(0)
@@ -3612,7 +3616,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     // Cave floors never go fully black either (#715): where the terrain's own ground runs inside a cave,
     // the same faint cool minimum as the cave rock, scaled by neither the night level, the depth nor the
     // ground's colour, and nothing in open air.
-    em = em.add(caveGroundMinimum)
+    em = em.add(biomeFire ? fireGroundMinimum : caveGroundMinimum)
     return em
   }
 
