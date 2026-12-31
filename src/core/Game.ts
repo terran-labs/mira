@@ -29,6 +29,7 @@ import { installUniformBufferSkip } from './uniformBufferSkip'
 import { installEmptyDrawSkip } from './emptyDrawSkip'
 import { installWebGPUWriteCoalescer } from './writeBufferCoalesce'
 import type { Vehicle } from '../vehicles/Vehicle'
+import { captureWorldClocks, holdWorldClocks, type WorldClockSnapshot } from './clock'
 import { HiddenAsk } from './hiddenAsk'
 import { HiddenMeshes } from './hiddenMeshes'
 
@@ -742,6 +743,7 @@ export class Game {
 
   private started = false
   private paused = false
+  private pausedClockSnapshot: WorldClockSnapshot | null = null
   private disposed = false
   private viewFit?: ViewFit
   private stopViewportWatch?: () => void
@@ -780,6 +782,7 @@ export class Game {
     if (this.paused) return
     longFrames.pause()
     this.paused = true
+    this.pausedClockSnapshot = captureWorldClocks()
     if (!this.started) return
     this.renderer.setAnimationLoop(null)
     // Clearing the callback is not enough: three keeps requesting animation frames for its own
@@ -796,6 +799,7 @@ export class Game {
   resume(resetRenderHistory = false): void {
     if (!this.paused || this.captureLoop) return
     this.paused = false
+    this.pausedClockSnapshot = null
     if (!this.started) return
     this.last = performance.now()
     this.lastDraw = 0
@@ -1471,7 +1475,7 @@ export class Game {
   private drawWorldCapture(draws: number): boolean {
     let drawn = false
     runGuarded(this.renderer as unknown as GuardedRenderer, () => {
-      for (const system of this.systems) system.prepareWorldCapture?.()
+      const releaseClocks = this.paused && this.pausedClockSnapshot ? holdWorldClocks(this.pausedClockSnapshot) : null
       // pause() stops Three's animation bookkeeping too, and in the photo camera no animation frame
       // passes between these draws. Invalidate per-frame pass caches, or the upscaler skips every
       // draw (#1556), without advancing shader time, physics or the camera (#796).
@@ -1490,11 +1494,13 @@ export class Game {
         }
       }
       try {
+        for (const system of this.systems) system.prepareWorldCapture?.()
         for (let i = 0; i < draws; i++) {
           if (clock) clock.frameId++
           this.drawPresentedWorld(16)
         }
       } finally {
+        releaseClocks?.()
         if (this.paused) {
           // Three's render()/compute() unconditionally calls _animation.start(), which would leave
           // a 60 Hz rAF ticking nodeFrame.update() throughout pause and Ultra Shot (#796).

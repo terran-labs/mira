@@ -316,8 +316,8 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
       walker.advance(shown, worldPeople(), vehicles)
     }
     // The log, the clearing and the colliders wait with the visible house.
-    if (settled && (pending || home)) house.approach()
-    if (pending && settled) {
+    if (!frozen && settled && (pending || home)) house.approach()
+    if (!frozen && pending && settled) {
       const job = house.stage(pending,walker.day)
       if (!job.done) void job.sliced(1)
       else if (house.publish(false)) placeHome(trail)

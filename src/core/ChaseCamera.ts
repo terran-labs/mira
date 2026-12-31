@@ -2256,10 +2256,29 @@ export class ChaseCamera implements System {
   }
 
   setLivePhotoAxes(axes: LivePhotoAxes): void { this.livePhoto.setAxes(axes) }
-  livePhotoLook(dx: number, dy: number): boolean { return this.livePhoto.look(dx, dy, camSensitivity.value) }
-  livePhotoPan(dx: number, dy: number): boolean { return this.livePhoto.pan(dx, dy, this.terrain, camClearance.value, this.game.world) }
+  livePhotoLook(dx: number, dy: number): boolean {
+    const moved = this.livePhoto.look(dx, dy, camSensitivity.value)
+    if (moved) this.livePhoto.applyTo(this.game.camera, camClearance.value)
+    return moved
+  }
+  livePhotoPan(dx: number, dy: number): boolean {
+    const moved = this.livePhoto.pan(dx, dy, this.terrain, camClearance.value, this.game.world)
+    if (moved) this.livePhoto.applyTo(this.game.camera, camClearance.value)
+    return moved
+  }
   livePhotoDolly(deltaY: number, deltaMode = 0, source: 'wheel' | 'pinch' = 'wheel'): boolean {
-    return this.livePhoto.dolly(deltaY, deltaMode, source, this.terrain, camClearance.value, this.game.world)
+    const moved = this.livePhoto.dolly(deltaY, deltaMode, source, this.terrain, camClearance.value, this.game.world)
+    if (moved) this.livePhoto.applyTo(this.game.camera, camClearance.value)
+    return moved
+  }
+  /** Advance only the detached photo camera while the game stays paused (#1694). */
+  stepLivePhotoPaused(dt: number): boolean {
+    if (!this.livePhoto.active) return false
+    const safeDt = Math.min(Math.max(dt, 0), 0.05)
+    if (!(safeDt > 0)) return false
+    this.livePhoto.step(safeDt, this.terrain, camClearance.value, this.target?.position, this.game.world)
+    this.livePhoto.applyTo(this.game.camera, camClearance.value)
+    return true
   }
   /** True while the current cinematic pose is the director's, not the attract mode's. */
   private directed = false
