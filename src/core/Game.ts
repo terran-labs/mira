@@ -1330,8 +1330,8 @@ export class Game {
    * Build the graph of everything in that queue under the entry's cover, after all shaders the entry waits for (#1477),
    * and hand its pipelines to the late list, which asks for them one after another. What joins the queue later is warmed
    * in play, as below. Three writes a shader's text at once and the dive is on screen meanwhile, so each mesh gets a turn
-   * of its own, with those that wear the same shader. The entry never waits for this list: once everything it does wait
-   * for is there (a fast computer, a second visit), what is left stays in the queue for play.
+   * of its own, with those that wear the same shader. Only explicit graph groups still need discovery once the batch
+   * answers. Their GPU requests stay on the late list, spaced like the rest (#1130).
    * `far` (leaveFar) is kept out of these draws as well: its owner may not have hidden it yet, and what a draw meets by
    * itself counts as needed. That made Glacial wait two seconds for ice floes nobody could see.
    */
@@ -1356,9 +1356,11 @@ export class Game {
     for (const { mesh } of pending) {
       if (!this.distantMeshes.has(mesh)) continue // Asked for with one before it: no turn is spent on it.
       if (!batch.answered) await turn()
-      if (batch.answered) return
+      const group = mesh.userData.coveredGraphGroup
+      if (batch.answered && !group) continue
       if (!this.distantMeshes.has(mesh)) continue // Let go of meanwhile.
-      const same = [...this.distantMeshes.keys()].filter(other => other === mesh || wearsSame(other, mesh))
+      const same = [...this.distantMeshes.keys()].filter(other => other === mesh || wearsSame(other, mesh) ||
+        (group && other.userData.coveredGraphGroup === group))
       const leftOut = [...far].filter(o => o.visible)
       this.postChain?.setCovered?.(this.holdDraws || this.applyingQuality)
       try {
