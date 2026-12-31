@@ -4124,7 +4124,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     }
     const crack = crackDark(), hollow: GroundNode = crack ? float(bakedAo).mul(float(1).sub(crack.mul(FAULT_CRACK.shade))) : bakedAo
     // Restore the original graph only when leaving a glazed or a cracked variant.
-    let ownAo = crack ? skipInNormalsPrePass(hollow, float(1)) : groundAo
+    const ownAo = crack ? skipInNormalsPrePass(hollow, float(1)) : groundAo
     curFireGlass = float(0)
     if (biomeFire) {
       // Roots use the depth of weathered material. Only its pockets in
@@ -4153,7 +4153,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       material.normalNode = mix(vec3(shadedNormal), cut.normal, glass).normalize()
       material.colorNode = mix(baseColour, crust, natural)
       const edge = smoothstep(.02, .18, plane.sub(smooth).length())
-      const rough = fine.mul(.12).add(mid.mul(.1)).add(.38).add(cut.roughness).sub(edge.mul(.17)).clamp(.16, .72)
+      const rough = fine.mul(.08).add(mid.mul(.09)).add(.46).add(cut.roughness).sub(edge.mul(.26)).clamp(.16, .72)
       material.roughnessNode = mix(float(material.roughnessNode as GroundNode), rough, glass)
       curFireGlass = glass.mul(curRift.w.min(1))
     }

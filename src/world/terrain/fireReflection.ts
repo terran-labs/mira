@@ -8,7 +8,7 @@ export const FIRE_ROCK = [0x101222, 0x303754] as const
 // Three r188 inherits the scene's 0.15 intensity whenever material.envMap
 // is absent. Restore the sky's radiance before Fresnel on exposed glass.
 const FIRE_REFLECTION = 1 / .15
-const SUN = [1.08, 1, .94] as const
+const SUN = [1.06, 1, .97] as const
 
 /** A fixed cleavage direction in world space. A cut varies slightly
  * from the next one, but stays put as the camera goes by. */
@@ -35,7 +35,9 @@ class FireGlassLighting extends PhysicalLightingModel {
     super.direct({ ...input, reflectedLight: { ...input.reflectedLight, directSpecular: flash } }, builder)
     const weights = vec3(.2126, .7152, .0722)
     const incidence = normalView.dot(input.lightDirection).max(0)
-    const glint = input.lightColor.dot(weights).mul(incidence).mul(roughness.oneMinus().pow(4)).mul(.075)
+    // The narrow polished lips catch the key. Coarse faces keep the
+    // ordinary GGX lobe. Both use the key after the shadow test.
+    const glint = input.lightColor.dot(weights).mul(incidence).mul(roughness.oneMinus().pow(8)).mul(.19)
     const warm = vec3(...SUN).mul(flash.dot(weights).add(glint))
     input.reflectedLight.directSpecular.addAssign(mix(flash, warm, this.glass).mul(this.kept))
   }
