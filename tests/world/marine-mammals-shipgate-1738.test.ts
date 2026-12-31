@@ -79,7 +79,7 @@ describe('Marine mammals Creature Ship Gate overhaul (#1738)', () => {
       x: 0, z: 0, ux: 1, uz: 0, sea: 0, size: 2048, offshore: 18,
       clear: () => true,
     }
-    const ground = (_x: number, z: number) => (z < -4 ? -4.5 : 0.4)
+    const ground = (_x: number, z: number) => Math.max(-4.5, Math.min(0.6, z * 0.28 + 0.4))
     // Inject a submerged boulder right along the offshore crossing line at (8, -18) with 2.2 m radius.
     const rockX = 8, rockZ = -18, rockR = 2.2
     const solidClear = (wx: number, wz: number, r: number) => Math.hypot(wx - rockX, wz - rockZ) >= rockR + r
