@@ -1,3 +1,4 @@
+import { fireRegionAt } from '../terrain/fireRegions'
 import { buildArrivalCourtPlan, type CourtPart } from './arrivalCourt'
 import { fitHarbourSite } from './harbourSite'
 import { generateWorldSpaceBase } from './archetypes'
@@ -144,6 +145,19 @@ function worldShelves(sampler: HeightSampler, clear: (x: number, z: number) => b
         const u = x + dx * 68, v = z + dz * 68
         if (!clear(u, v)) score += 16
         score += Math.min(15, Math.abs(sampler.heightAt(u, v) - y))
+      }
+      // On Fire prefer a ridge facing a reachable crossing. A level
+      // coastal table would otherwise beat almost every inland site.
+      if (sampler.data.fireRegions) {
+        const { ridge } = fireRegionAt(sampler.data, x, z)
+        let nearest = size * size
+        for (const river of sampler.data.lava.rivers) {
+          for (let i = 0; i < river.points.length; i += 4) {
+            const p = river.points[i]
+            nearest = Math.min(nearest, (p.x - x) ** 2 + (p.z - z) ** 2)
+          }
+        }
+        score += 84 * (1 - ridge) + .27 * Math.max(0, Math.sqrt(nearest) - 300)
       }
       sites.push({ x, z, score: toMillimetre(score) })
     }

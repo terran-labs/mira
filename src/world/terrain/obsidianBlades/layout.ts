@@ -119,13 +119,15 @@ export const bladePass: TerrainPass = {
     const scale = Math.min(1, size / 2048)
     const next = rng(subSeed(data.seed, 1699))
     const attempts = Math.max(6000 * scale * scale, 100 * target)
+    let giants = 0
     for (let k = 0; k < attempts && clusters.length < target; k++) {
       const x = Math.round((next() - .5) * size / cell) * cell
       const z = Math.round((next() - .5) * size / cell) * cell
       const { plains, ridge } = fireRegionAt(data, x, z)
       const roll = next()
-      if (next() > .28 + .72 * ridge) continue
-      const height = Math.min(140, (.26 + .75 * roll + .53 * plains) * s.spireHeight) * scale
+      const giant = plains > .65 && giants < 2
+      if (next() > .24 + .76 * ridge && !giant) continue
+      const height = Math.min(140, (giant ? .76 + .25 * roll : .18 + .66 * roll + .19 * plains) * s.spireHeight) * scale
       const radius = 16 + height * .295
       if (Math.max(Math.abs(x), Math.abs(z)) + radius + 6 >= size / 2) continue
       const y = sample.heightAt(x, z)
@@ -137,6 +139,7 @@ export const bladePass: TerrainPass = {
       const r = .67 * radius
       if (Math.min(sample.heightAt(x + r, z), sample.heightAt(x - r, z),
         sample.heightAt(x, z + r), sample.heightAt(x, z - r)) < Math.max(3, y - 11)) continue
+      if (giant) giants++
       clusters.push(outcrop(data, x, z, height, subSeed(data.seed, 16990 + k)))
     }
     data.bladeClusters = clusters

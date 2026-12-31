@@ -62,7 +62,7 @@ export function raiseFireTerraces(data: TerrainData, plans: { pts: Point[]; trib
   if (!deltas) return
   relief.delete(data)
   const { size, cell, resolution: n, layout, heights, roadDist } = data
-  const main = plans.filter(p => !p.tributary && p.pts.length >= 8)
+  const main = plans.filter(p => p.pts.length >= (p.tributary ? 24 : 8))
   const points = main.length ? main.flatMap(p => p.pts.filter((_, i) => i % 2 === 0)) : deepestSplit(data)
   const stride = 4, side = Math.ceil((n - 1) / stride) + 1
   const valley = new Float32Array(side * side), coast = new Float32Array(side * side)
@@ -82,12 +82,14 @@ export function raiseFireTerraces(data: TerrainData, plans: { pts: Point[]; trib
       const dz = size / 2 - Math.abs(size / 2 - Math.abs(p.z - z))
       sq = Math.min(sq, dx * dx + dz * dz)
     }
-    valley[k] = Math.sqrt(sq) + Math.max(0, volcano.radius * .86 - radius) + Math.max(0, 240 - start)
-    coast[k] = Math.min(radius, start + .29 * size)
+    // The crater and its switchbacks belong to the ridge field. Keep
+    // the first steps beyond the flanks, clear of the summit road.
+    valley[k] = Math.max(Math.sqrt(sq), volcano.radius * 1.76 - radius, 372 - start)
+    coast[k] = Math.min(radius, start + .22 * size)
     if (i < side - 1 && j < side - 1 && heights[stride * (j * n + i)] > 1) dry.push(k)
   }
   dry.sort((a, b) => valley[a] - valley[b])
-  const width = valley[dry[Math.floor(dry.length * .29)]] ?? 190
+  const width = valley[dry[Math.floor(dry.length * .28)]] ?? 190
   const outer = dry.filter(k => valley[k] > width).sort((a, b) => coast[b] - coast[a])
   const edge = coast[outer[Math.floor(outer.length * .39)]] ?? size * .4
   for (let i = 0; i < valley.length; i++) {
@@ -100,6 +102,10 @@ export function raiseFireTerraces(data: TerrainData, plans: { pts: Point[]; trib
     const k = j * n + i
     if (heights[k] <= 0 || roadDist[k] < 10) continue
     const { canyon, plains } = fireRegionAt(data, i * cell - size / 2, j * cell - size / 2, weights)
-    heights[k] += (canyon * deltas[k * 2] - plains * deltas[k * 2 + 1]) * smoothstep(10, 58, roadDist[k])
+    const flatten = plains * deltas[k * 2 + 1]
+    const free = smoothstep(10, 58, roadDist[k])
+    heights[k] += (canyon * deltas[k * 2] - flatten) * free
+    // Cinders can settle on the beds where a fold dies out.
+    data.volcanic[k] *= 1 - free * smoothstep(0, 5, flatten)
   }
 }
