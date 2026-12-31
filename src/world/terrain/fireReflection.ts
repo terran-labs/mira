@@ -125,16 +125,16 @@ export function firePavement(p: Signal, plane: Signal, fine: Signal, mid: Signal
 // breaks up a deposit also nicks the moss edge. Only the chips need a
 // separate scale. Lose them before a pixel spans their narrower side.
 const ash = `
-  vec2 q = p*6.3;
-  vec2 h = fract(floor(q)*vec2(0.31,0.67)+floor(q.yx)*vec2(0.73,0.27));
-  vec2 d = fract(q)-0.32-h*0.36;
-  float chip = (1.0-smoothstep(0.006,0.032,foot)) * (1.0-smoothstep(0.08,0.16,max(abs(d.x),abs(d.y+d.x*0.37))+h.x*0.10));
-  float grit = grain + chip*0.26;
+  vec2 q = p*11.8+vec2(grain);
+  vec2 h = fract(floor(q)*vec2(0.317,0.673)+floor(q.yx)*vec2(0.736,0.279));
+  vec2 d = fract(q)-0.22-h*0.56;
+  float chip = (1.0-smoothstep(0.003,0.019,foot)) * (1.0-smoothstep(0.009,0.034,dot(d,d)+h.x*0.023));
+  float grit = grain - chip*0.22;
   float cover = smoothstep(0.33,0.43,deposit*(1.0+joint*2.4)+grit*0.57);
-  float growth = smoothstep(0.12,0.19,wet+joint*0.19+grit*0.82);
-  float sand = clamp(0.013-wet*0.011+grit*0.037,0.003,0.036);
-  vec3 loam = mix(vec3(sand),vec3(0.066,0.064,0.021)*(1.0+grit*1.7),growth);
-  return vec4(loam+vec3(chip*(0.041+d.x*0.25)),cover);
+  float growth = smoothstep(0.18,0.28,wet+joint*0.15+grit*0.62);
+  float sand = clamp(0.012-wet*0.009+grit*0.026,0.005,0.027);
+  vec3 loam = mix(vec3(sand),vec3(0.026,0.043,0.025)*(1.0+grit*1.7),growth);
+  return vec4(loam+vec3(chip*(0.019+d.x*0.12)),cover);
 `
 const ashGL = glslFn(compact(`vec4 fireAsh(vec2 p, float foot, float deposit, float joint, float wet, float grain) {${ash}}`))
 const ashGPU = wgslFn(compact(`fn fireAsh(p: vec2<f32>, foot: f32, deposit: f32, joint: f32, wet: f32, grain: f32) -> vec4<f32> {
@@ -142,11 +142,12 @@ const ashGPU = wgslFn(compact(`fn fireAsh(p: vec2<f32>, foot: f32, deposit: f32,
 }`))
 
 export function fireSoil(p: Signal, foot: Signal, deposit: Signal, joint: Signal, wet: Signal, grain: Signal) {
-  return Fn((_: unknown[], builder: Signal) => {
+  const colour: Signal = Fn((_: unknown[], builder: Signal) => {
     const gpu = typeof builder.enableDirective === 'function' && builder.renderer?.backend?.isWebGPUBackend !== false
     const args = { p: p.xz, foot, deposit, joint, wet, grain }
     return gpu ? ashGPU(args) : ashGL(args)
-  })().toVar()
+  })()
+  return colour.toVar()
 }
 
 type Ground = { glass: Signal; kept: Signal; natural: Signal; sunUp: Signal }

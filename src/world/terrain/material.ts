@@ -3957,6 +3957,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const ascentStone = curAscentGranite
     const pbrAlpine = curPbrAlpine
     return Fn(() => {
+    // Fire also needs both octaves outside the relief branch for the ash.
+    // The grain already guards its own range and detail level.
+    if (biomeFire) curCloseGrain.toStack()
     const dist = camDist.toVar()
     const height = float(0).toVar()
     if (!pbrAlpine) If(dist.lessThan(220), () => {
