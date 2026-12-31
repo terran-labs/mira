@@ -393,13 +393,20 @@ function foamTexture(size: number) {
 export function shorelineMap() {
   return sharedMap ??= foamTexture(N)
 }
-export const shoreWindow = uniform(state).setGroup(renderGroup).onRenderUpdate(({ camera, scene, renderer }) => {
+
+// The terrain and ocean read the same state through separate uniform nodes.
+// Allocate the ocean node alongside the river placeholder in createShoreFoam.
+// Three orders the render block by node ID, so reusing the terrain node there
+// would change the ocean layout and compile a second water pipeline.
+const activeWindow = () => uniform(state).setGroup(renderGroup).onRenderUpdate(({ camera, scene, renderer }) => {
   state.z = state.w = 0
   if (camera && scene && waterShoreFoamTile.value && qualityLevel.value >= 3 && !waterSeaFrozen.value) {
     refresh?.(camera.position, scene, (renderer?.backend as { isWebGPUBackend?: boolean } | undefined)?.isWebGPUBackend === true)
   }
   return state
 })
+
+export const shoreWindow = activeWindow()
 
 export function createShoreFoam(level: { readonly value: number } | null) {
   let bed: WaterBed | undefined, coast = false, tile: ShorelineTile | undefined
@@ -441,7 +448,7 @@ export function createShoreFoam(level: { readonly value: number } | null) {
     state.set(tile.x + 32, tile.z + 32, Number(tile.active && coast), Number(tile.active && swash))
   }
   let inert: T.DataTexture | undefined
-  const window = level ? shoreWindow : uniform(new T.Vector4()).setGroup(renderGroup)
+  const window = level ? activeWindow() : uniform(new T.Vector4()).setGroup(renderGroup)
   return {
     setBed(value: WaterBed) { bed = value; coast = false; tile = undefined; lakes = undefined },
     setWorld(world: CanopyWorld & Partial<Pick<TerrainData, 'layout'>>) {
