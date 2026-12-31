@@ -318,14 +318,14 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
       const p = points[i],
         q = points[i + 1]
       const regionGain = fireRegionGroveDensity(data, p.x, p.z)
-      if (random() > regionGain * regionGain) continue
+      if (random() > Math.max(0.35, regionGain)) continue
       const theta = Math.atan2(q.z - p.z, q.x - p.x)
       for (const side of [-1, 1]) {
-        for (const extra of [0.35, 2.2, 5.2]) {
-          const off = side * (river.width * 0.5 + FIRE_BANK_MARGIN + extra + random() * 2.4)
+        for (const extra of [1.8, 2.8, 3.8]) {
+          const off = side * (river.width * 0.5 + FIRE_BANK_MARGIN + extra + random() * 0.7)
           const x = p.x - off * Math.sin(theta),
             z = p.z + off * Math.cos(theta)
-          plant(x, z, random() < 0.5 ? 'cycad' : 'rosette', true)
+          plant(x, z, random() < 0.65 ? 'rosette' : 'cycad', true)
           plant(x + 3.4 * Math.cos(theta), z + 3.4 * Math.sin(theta), random() < 0.6 ? 'cycad' : 'fern', true)
         }
       }
@@ -335,11 +335,11 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
   for (const pool of [...lava.pools, ...(lava.lake ? [lava.lake] : [])]) {
     yield
     const regionGain = fireRegionGroveDensity(data, pool.x, pool.z)
-    if (random() > regionGain * regionGain) continue
-    for (let k = 0; k < 28; k++) {
-      const a = (k / 28) * Math.PI * 2 + random() * 0.2
-      const r = pool.radius + FIRE_BANK_MARGIN + 0.5 + random() * 4.5
-      plant(pool.x + Math.cos(a) * r, pool.z + Math.sin(a) * r, random() < 0.5 ? 'cycad' : random() < 0.8 ? 'rosette' : 'fern', true)
+    if (random() > Math.max(0.35, regionGain)) continue
+    for (let k = 0; k < 36; k++) {
+      const a = (k / 36) * Math.PI * 2 + random() * 0.18
+      const r = pool.radius + FIRE_BANK_MARGIN + (k % 2 === 0 ? 1.15 : 2.35) + random() * 1.1
+      plant(pool.x + Math.cos(a) * r, pool.z + Math.sin(a) * r, random() < 0.55 ? 'rosette' : random() < 0.85 ? 'cycad' : 'fern', true)
     }
   }
   // Dense layered understory hugged directly within 4 m of every tall umbrella tree and volcanic palm trunk:
