@@ -259,10 +259,10 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
       r = reach * Math.sqrt(random())
     const cx = wrapCoord(i === 0 ? arrival.x + 28 : Math.cos(a) * r, size),
       cz = wrapCoord(i === 0 ? arrival.z + 18 : Math.sin(a) * r, size)
-    // Region gate: full grove density in ridge hollows and canyon levels; square plains density
+    // Region gate: full grove density in ridge hollows and canyon levels; cube plains density
     // to offset flat-terrain survival bias so realized glass-plains flora stays near ~1/5 of ridge/canyon.
     const regionGain = fireRegionGroveDensity(data, cx, cz)
-    if (random() > regionGain * regionGain) continue
+    if (random() > regionGain * regionGain * regionGain) continue
     // Enforce >= 8 m drivable volcanic lanes between grove pockets (pocket crown radius ~7 m -> center gap >= 22 m).
     let tooClose = false
     for (let g = 0; g < groveCenters.length; g++) {
@@ -274,20 +274,22 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
     const core = soilCore(cx, cz)
     const cy = sampler.heightAt(cx, cz)
     const edgeElevation = cy < 14 || cy > 24
-    const loneSentinel = i > 0 && random() < (edgeElevation ? 0.28 : 0.08)
+    const loneSentinel = i > 0 && random() < (edgeElevation ? 0.30 : 0.09)
     if (!loneSentinel && core < 0.25 && random() > 0.35) continue
     const beforePocket = sites.length
     // Pack 4 to 7 tall canopy anchors + palms tightly inside a compact 7.5..9 m pocket core,
-    // leaving sparse coastal-fringe and high-ridge trees as occasional dramatic lone sentinels (#1700 Round 3).
+    // leaving sparse coastal-fringe and high-ridge trees (including occasional cycads) as lone sentinels (#1700 Round 3).
     if (loneSentinel) {
-      const kind: Species = random() < 0.62 ? 'araucaria' : 'fern'
+      const sr = random()
+      const kind: Species = sr < 0.44 ? 'araucaria' : sr < 0.76 ? 'fern' : 'cycad'
       for (let t = 0; t < 4; t++) {
         const px = cx + (t === 0 ? 0 : (random() - 0.5) * 6)
         const pz = cz + (t === 0 ? 0 : (random() - 0.5) * 6)
         if (plant(px, pz, kind)) { sentinelIndices.add(sites.length - 1); break }
       }
     } else {
-      const canopyTries = core >= 0.75 ? 14 : core >= 0.5 ? 10 : 6
+      const baseTries = core >= 0.75 ? 14 : core >= 0.5 ? 10 : 6
+      const canopyTries = regionGain < 0.55 ? 2 : baseTries
       for (let j = 0; j < canopyTries; j++) {
         const th = random() * Math.PI * 2
         const rad = Math.pow(random(), 1.2) * (core >= 0.75 ? 8.2 : 7.0)
@@ -308,7 +310,7 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
       const p = points[i],
         q = points[i + 1]
       const regionGain = fireRegionGroveDensity(data, p.x, p.z)
-      if (random() > regionGain * regionGain) continue
+      if (random() > regionGain * regionGain * regionGain) continue
       const theta = Math.atan2(q.z - p.z, q.x - p.x)
       for (const side of [-1, 1]) {
         const off = side * (river.width * 0.5 + FIRE_BANK_MARGIN + 2.5 + random() * 6.5)
@@ -326,7 +328,8 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
     const p = sites[i]
     if (p.kind !== 'araucaria' && p.kind !== 'fern') continue
     if (sentinelIndices.has(i)) continue
-    const wantCycads = 4 + (random() < 0.55 ? 1 : 0)
+    const rg = fireRegionGroveDensity(data, p.x, p.z)
+    const wantCycads = rg < 0.55 ? 1 : 4 + (random() < 0.55 ? 1 : 0)
     const baseYaw = p.yaw + random() * Math.PI * 2
     for (let k = 0; k < wantCycads; k++) {
       const sector = baseYaw + (k * Math.PI * 2) / wantCycads + (random() - 0.5) * 0.45
@@ -337,7 +340,7 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
       }
     }
     // 1 to 2 bioluminescent rosettes tucked right beside the trunk & cycads for rich dusk/night turquoise accents.
-    const wantRosettes = random() < 0.72 ? 2 : 1
+    const wantRosettes = rg < 0.55 ? (random() < 0.3 ? 1 : 0) : random() < 0.72 ? 2 : 1
     for (let k = 0; k < wantRosettes; k++) {
       const a = baseYaw + (k + 0.5) * Math.PI + (random() - 0.5) * 0.7
       for (let retry = 0; retry < 2; retry++) {

@@ -206,12 +206,6 @@ export function* obsidianPlantSiteSteps(
     if (occupied.overlaps(x, z, radius, 2) || forest.overlaps(x, z, radius)) return null
     if (nearEnclosurePlan(data, x, z, radius + 6, y)) return null
     if (bankAt(banks, x, z, LAVA_CLEAR + radius, bank)) return null
-    // On Fire, thin glass plains strongly (~1/5 realized density vs ridge hollows & canyon levels, #1700 Round 3).
-    // Legacy Obsidian (look 5) skips this gate cleanly.
-    if (look !== LOOK_OBSIDIAN) {
-      const rg = fireRegionGroveDensity(data, x, z)
-      if (rg < 0.98 && hash2(Math.floor(x * 4), Math.floor(z * 4), data.seed ^ 0x1701) / 4294967296 >= rg * rg) return null
-    }
     // Seek ash pockets within or beside glass flows. The regional check samples
     // the surroundings, never requiring glass under the root itself.
     if (hash2(Math.floor(x * 8), Math.floor(z * 8), data.seed) / 4294967296 >= glassRichness(look, x, z, size)) return null
@@ -341,23 +335,27 @@ export function* obsidianPlantSiteSteps(
     }
     return null
   }
+  const arrivalRegionGain = look === LOOK_OBSIDIAN ? 1 : fireRegionGroveDensity(data, start.x, start.z)
+  const scaleArrival = (n: number) => arrivalRegionGain < 0.55 ? Math.max(1, Math.round(n * 0.25)) : n
   for (const hand of [1, -1]) {
-    const main = yield* anchor('spire', 17, 40, 1, 1.14, hand, 6)
+    if (arrivalRegionGain < 0.55 && hand < 0) continue
+    const main = yield* anchor('spire', 17, 40, 1, 1.14, hand, scaleArrival(6))
     if (main) {
       // Behind the globes, away from the lane; if a road or a slope is in the way, further along.
-      for (let i = 0, reeds = 0; i < 6 && reeds < 4; i++)
-        reeds += around(7 - reeds, 'reed', main.along + 2 + i * 1.6, (main.side + 4.5 - i * 0.7) * hand, 3.4, 1.9, 0.9, 1.22)
-      around(5, 'fern', main.along - 0.5, (main.side - 0.6) * hand, 3.6, 2.6, 1, 1.45)
-      around(3, 'fern', main.along + 5, (main.side + 1.5) * hand, 3.4, 2.6, 0.9, 1.35)
-      around(7, 'moss', main.along + 1, main.side * hand, 5.2, 3.2, 0.5, 1.15)
+      for (let i = 0, reeds = 0; i < 6 && reeds < scaleArrival(4); i++)
+        reeds += around(scaleArrival(7) - reeds, 'reed', main.along + 2 + i * 1.6, (main.side + 4.5 - i * 0.7) * hand, 3.4, 1.9, 0.9, 1.22)
+      around(scaleArrival(5), 'fern', main.along - 0.5, (main.side - 0.6) * hand, 3.6, 2.6, 1, 1.45)
+      around(scaleArrival(3), 'fern', main.along + 5, (main.side + 1.5) * hand, 3.4, 2.6, 0.9, 1.35)
+      around(scaleArrival(7), 'moss', main.along + 1, main.side * hand, 5.2, 3.2, 0.5, 1.15)
     }
     const from = main ? main.along + 15 : 34
-    const second = yield* anchor('globe', from, from + 14, 1, 1.4, hand, 3)
+    const second = yield* anchor('globe', from, from + 14, 1, 1.4, hand, scaleArrival(3))
     if (second) {
-      around(4, 'reed', second.along + 4, (second.side + 3) * hand, 3, 2, 0.75, 1.15)
-      around(3, 'fern', second.along, second.side * hand, 4, 3, 0.85, 1.25)
-      around(4, 'moss', second.along, second.side * hand, 4.4, 3, 0.45, 1)
+      around(scaleArrival(4), 'reed', second.along + 4, (second.side + 3) * hand, 3, 2, 0.75, 1.15)
+      around(scaleArrival(3), 'fern', second.along, second.side * hand, 4, 3, 0.85, 1.25)
+      around(scaleArrival(4), 'moss', second.along, second.side * hand, 4.4, 3, 0.45, 1)
     }
+    if (arrivalRegionGain < 0.55) continue
     const next = (second ? second.along : from) + 15
     // One of the two last groups has flowered: it is the one an upright phone sees down the lane.
     const third = yield* anchor(hand > 0 ? 'spire' : 'globe', next, next + 16, 1, 1.14, hand, hand > 0 ? 3 : 1)
@@ -368,15 +366,17 @@ export function* obsidianPlantSiteSteps(
     }
   }
   // A thinner ring for whoever turns round.
-  for (let i = 0, made = 0; i < 24 && made < 4; i++) {
+  for (let i = 0, made = 0; i < 24 && made < (arrivalRegionGain < 0.55 ? 1 : 4); i++) {
     draws(0x7269, i)
     const a = random() * 2 - 1, b = random() * 2 - 1, d = Math.sqrt(a * a + b * b)
     if (d < 0.1 || d > 1 || (a * ahead.x + b * ahead.z) / d > 0.5) continue
     const out = 62 + 46 * random()
-    if (yield* clump(start.x + a / d * out, start.z + b / d * out, made % 2 ? 'reeds' : 'globes', 0.5 * random(), false)) made++
+    const rx = start.x + a / d * out, rz = start.z + b / d * out
+    if (look !== LOOK_OBSIDIAN && fireRegionGroveDensity(data, rx, rz) < 0.55 && random() > 0.15) continue
+    if (yield* clump(rx, rz, made % 2 ? 'reeds' : 'globes', 0.5 * random(), false)) made++
   }
 
-  // On Fire, pack dense overlapping ferns, tucked pale-green seed-head clusters, and < 10 cm moss mats
+  // On Fire, pack dense overlapping ferns, tucked pale-green seed-head clusters, and < 10 cm moss tufts
   // directly around tall canopy trunks for >= 60% grove floor coverage while keeping open drivable lanes
   // between groves and thinning to ~0.2x in glass plains (#1700 Round 3).
   if (look !== LOOK_OBSIDIAN && standing.length > 0) {
@@ -388,7 +388,7 @@ export function* obsidianPlantSiteSteps(
       turn = hash2(tSeed, 0x7475, stream) / 4294967296
       draws(tSeed, 0)
       const regionGain = fireRegionGroveDensity(data, tree.x, tree.z)
-      if (random() > 0.95 * regionGain * regionGain) continue
+      if (random() > 0.95 * regionGain * regionGain * regionGain) continue
       const skirt = (n: number, kind: ObsidianKind, rMin: number, rMax: number, sMin: number, sMax: number) => {
         for (let k = 0, got = 0; k < n * 7 && got < n; k++) {
           draws(tSeed + 1 + OBSIDIAN_KINDS.indexOf(kind), k)
@@ -415,7 +415,8 @@ export function* obsidianPlantSiteSteps(
     const roll = random(), pick = random(), big = random()
     const patch = fbm(x * 0.0061 + 3.7, z * 0.0061 - 9.2, data.seed ^ 0x86, 3)
     const baseRoll = look === LOOK_OBSIDIAN ? 0.12 : 0.055
-    const regionGain = look === LOOK_OBSIDIAN ? 1 : fireRegionGroveDensity(data, x, z)
+    const rg = look === LOOK_OBSIDIAN ? 1 : fireRegionGroveDensity(data, x, z)
+    const regionGain = rg * rg * rg
     if (roll > (baseRoll + 1.9 * patch) * regionGain || glassRichness(look, x, z, size) <= 0) continue
     const y = ground(x, z)
     if (!(y > SEA_LEVEL + SHORE_CLEAR)) continue
