@@ -2852,6 +2852,9 @@ export function* riverSurfaceSteps(
         offset = ci <= cut
           ? -fall.half + (fall.half + centre - fall.gap) * ci / cut
           : fall.half - (fall.half - centre - fall.gap) * (cols - 1 - ci) / (cols - 2 - cut)
+        // Reclaim the duplicate split column above the stone. Even the
+        // coarsest river then has a sample on its actual centre line.
+        if (fall.feeder) offset += (fall.half * (2 * ci / (cols - 1) - 1) - offset) * fall.feeder
       } else offset = offsetAt(p, ci)
       const isSkirt = bankTucked ? ci === 0 || ci === cols - 1 : Math.abs(offset) > inner + 1e-6
       const x = Math.fround(fall ? p.x - fall.dz * offset : xs[vi])
@@ -2992,7 +2995,7 @@ export function* riverSurfaceSteps(
     if (i) {
       const a = (i - 1) * cols
       for (let j = 0; j < cols - 1; j++) {
-        if (prev.fall && j === cut) continue
+        if (prev.fall && j === cut && !prev.fall.feeder && !section?.feeder) continue
         const aj = a + j
         index[ii++] = aj
         index[ii++] = aj + 1

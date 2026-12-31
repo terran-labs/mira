@@ -11,6 +11,8 @@ export interface FallSection {
   dx: number; dz: number; half: number
   /** Flight fraction, signed split centre in half widths and half gap in metres. */
   t: number; split: number; gap: number
+  /** Blend from the continuous upstream river to the two streams. */
+  feeder?: number
 }
 type Row = LavaRiverPoint & { fall: FallSection }
 const fallSeed = (p: LavaRiverPoint) => Math.floor(p.x * 41 + p.z * 71)
@@ -99,7 +101,7 @@ export function lavaFallLine(ground: Ground, river: River, line: readonly LavaRi
         const t = Math.min(1, k / reach)
         const level = a.y + (b.y - a.y) * f
         const round = Math.min(1, k / BACK)
-        const flare = Math.min(1, k / 6)
+        const flare = Math.min(1, k / 4)
         approach.push({
           x: a.x + (b.x - a.x) * f, z: a.z + (b.z - a.z) * f,
           y: p.y + Math.max(.02 * k * (1 - t), level - p.y) * round * round,
@@ -107,6 +109,7 @@ export function lavaFallLine(ground: Ground, river: River, line: readonly LavaRi
             dx, dz,
             half: half + (river.width * .5 + 1.25 - half) * flare * flare * (3 - 2 * flare),
             t: -t, split: rim.split, gap: rim.gap * Math.max(0, 1 - k / 2),
+            feeder: Math.min(1, Math.max(0, (k - 2) / 2)),
           },
         })
       }
