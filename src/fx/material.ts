@@ -690,14 +690,24 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
 
   // Bubbles (Medium and up), in world metres: one possible bubble per 6 m cell, about a third of cells active.
   const cellSize = 6
-  const makeBubbles = (periodic: boolean) => Fn(() => {
+  const bubbles = Fn(() => {
     const out = vec2(0, 0).toVar()
     If(detail.greaterThan(0.5).and(distSq.lessThan(380 * 380)), () => {
-      const g = (periodic ? fract(positionWorld.xz.mul(bedFrame.x)).mul(256) : positionWorld.xz.mul(1 / cellSize)).toVar()
-      const id = floor(g).toVar()
+      // Keep the original six metre grid for falls and other worlds. The
+      // drifting sea needs an integer number of cells across the tile.
+      const g = positionWorld.xz.mul(1 / cellSize).toVar()
+      const id = floor(g).toVar(), f = fract(g).toVar()
+      if (unified) {
+        const c = attribute<'vec2'>('confluence', 'vec2')
+        const wet = attribute<'float'>('edge', 'float').greaterThan(.4).or(c.x.greaterThan(.5))
+        If(raftStyle.greaterThan(.5).and(c.x.greaterThanEqual(0)).and(c.y.greaterThan(0)).and(wet).and(faceDirection.greaterThan(0)), () => {
+          const grid = fract(positionWorld.xz.mul(bedFrame.x)).mul(256).toVar()
+          id.assign(floor(grid))
+          f.assign(fract(grid))
+        })
+      }
       const h2 = hash(id.add(17.1)).toVar()
       If(h2.greaterThan(0.62), () => {
-        const f = fract(g).toVar()
         const h1 = hash(id).toVar()
         const period = h1.mul(6).add(4)
         const phase = fract(clock.div(period).add(h1.mul(3.7))).toVar()
@@ -752,18 +762,6 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       })
     })
     return out
-  })().toVar()
-  // The original six metre lattice does not repeat in a world tile. Rafts
-  // need an integer number of cells so a bubble stays on its own patch.
-  const bubbles = Fn(() => {
-    if (!unified) return makeBubbles(false)
-    const c = attribute<'vec2'>('confluence', 'vec2')
-    const wet = attribute<'float'>('edge', 'float').greaterThan(.4).or(c.x.greaterThan(.5))
-    const result = vec2(0).toVar()
-    If(raftStyle.greaterThan(.5).and(c.x.greaterThanEqual(0)).and(c.y.greaterThan(0)).and(wet).and(faceDirection.greaterThan(0)), () => {
-      result.assign(makeBubbles(true))
-    }).Else(() => { result.assign(makeBubbles(false)) })
-    return result
   })().toVar()
   const bubble = bubbles.x
   const rimDarkNow = bubbles.y
