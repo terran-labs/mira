@@ -321,7 +321,8 @@ export class LavaBankEmbers {
       emberAt(age, s.seed, at)
       if (at.light <= 0.01) continue
       const drift = age * period * 0.35
-      const x = s.x + at.x + wx * drift, y = s.y + 0.1 + at.y, z = s.z + at.z + wz * drift
+      const x = s.x + at.x + wx * drift, z = s.z + at.z + wz * drift
+      const y = s.y + .1 + at.y * (s.impact ? 1.65 : 1)
       // A pinpoint: a few centimetres, a little larger while it is brightest.
       const size = (0.07 + 0.05 * at.light) * (s.impact ? 1.9 : 1)
       const o = n * 16

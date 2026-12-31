@@ -53,7 +53,7 @@ export function* glassFalls(ground: Ground, river: River, sea: number): Generato
       const random = rng(fallSeed(p) ^ 0x1372)
       // Leave the centre of the channel clear even on the narrowest
       // accepted drop. The fracture has to fit beside the running line.
-      const opening = Math.min(1.38, width * (.055 + random() * .036))
+      const opening = Math.min(1.38, width * (.033 + random() * .043))
       const offset = Math.max(.21 + .17 * random(), (1.2 * (opening + .22) + .15) / (width * .5))
       const split = (random() > .5 ? 1 : -1) * offset
       const pull = random() * .42 - .12, curl = random() * 4
@@ -131,7 +131,7 @@ export function glassSill({ p, q, dx, dz, run, half, outer, rows }: Fall): Shard
   for (const side of [-1, 1]) {
     let high = p.y + .32 + random() * .74
     while (high > q.y - .15) {
-      const low = high - (1.02 + random() * 1.52)
+      const low = high - (.86 + random() * 1.86)
       // Include the next row at each joint, including the full lip and
       // toe. A bevel or a change of mesh spacing cannot open a slit.
       let min = half, max = 0, reach = 0
@@ -142,17 +142,21 @@ export function glassSill({ p, q, dx, dz, run, half, outer, rows }: Fall): Shard
         max = Math.max(max, r.fall.half)
         reach = Math.max(reach, (r.x - p.x) * dx + (r.z - p.z) * dz)
       }
-      const inward = min - Math.min(.21 + random() ** 2 * .96, half * .17)
-      const corner = max + .14 + random() * .2
+      // Push one edge of each course under the next. Bound the shear
+      // by the width of the smaller stream so it cannot be dammed.
+      const lean = (random() - .5) * Math.min(1.35, half * .24)
+      const inward = min - Math.min(.17 + random() ** 2 * .76, half * .095) - Math.max(0, lean)
+      const corner = max + .14 + random() * .18 - Math.min(0, lean)
       const end = Math.min(outer, corner + 1.22 + random() * 2.2)
       const front = reach + .18 + random() ** 2 * 1.05
       const rear = high >= p.y ? back : -.4 - random() * 1.8
       const cut = Math.min(front - rear - .15, 1.7 + random() * 3.7)
       const dip = (random() - .68) * .73, pitch = (random() - .55) * .2
       const at = (u: number, v: number) => point(side * u, v, high + .31 + (u - min) * dip + (v - reach) * pitch)
-      const breakBack = Math.min(front - rear - .16, (corner - inward) * (.24 + random() * .85))
-      const top = [at(inward, rear), at(end, rear), at(end, front - cut), at(corner, front), at(inward, front - Math.min(front - reach - .13, breakBack))]
-      slab(side > 0 ? top : top.reverse(), high - low + .79, side * (random() - .56) * .37, .44 * random() - .04)
+      const breakBack = Math.min(front - reach - .13, (corner - inward) * (.24 + random() * .85))
+      const top = [at(inward, rear), at(end, rear), at(end, front - cut),
+        at(corner, front), at(inward, front - breakBack)]
+      slab(side > 0 ? top : top.reverse(), high - low + .79, side * lean, .81 * random() - .04)
       high = low
     }
   }
@@ -170,6 +174,10 @@ export function glassSill({ p, q, dx, dz, run, half, outer, rows }: Fall): Shard
   // the two streams meet. It is embedded in the bed and in the sill.
   const rise = Math.min((p.y - q.y) * .33, 1.3 + random() * 2.1)
   const side = Math.sign(split)
+  // A slanting break in the backing catches the light through the split.
+  const ledge = (a: number, b: number) => point(u + a * w, b, p.y - 1.25 + a * side * .94 - b * .27)
+  slab([ledge(-1, -.5), ledge(1.1, -.5), ledge(.68, 1.5), ledge(-.3, 2), ledge(-.88, .91)],
+    (p.y - q.y) * .59, -.54 * side, .82)
   const toe = (a: number, b: number) => point(u + a * w, b, q.y + rise - (b - run) * .23 + a * side * .68)
   slab([toe(-1, -.15), toe(1.13, 0), toe(.82, run - .5), toe(.04, run + .19), toe(-.56, run - .4)],
     rise + 2.3, .35 * side, .44)
