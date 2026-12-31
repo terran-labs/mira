@@ -119,22 +119,25 @@ export const bladePass: TerrainPass = {
     const target = s.spireHeight ? Math.round(size * size / (2048 * 2048) * 34) : 0
     const scale = Math.min(1, size / 2048)
     const next = rng(subSeed(data.seed, 1699))
-    const attempts = Math.max(18000 * scale * scale, 100 * target)
+    const attempts = Math.max(10000 * scale * scale, 100 * target)
     let giants = 0
-    for (let k = 0; k < attempts && clusters.length < target; k++) {
+    // Give tall coastal groups first pick of clear ground before
+    // smaller foothill outcrops occupy their wider reservations.
+    for (let k = 0; k < attempts * 2 && clusters.length < target; k++) {
+      if (k < attempts && giants === 2) k = attempts
       const x = Math.round((next() - .5) * size / cell) * cell
       const z = Math.round((next() - .5) * size / cell) * cell
       const { plains, ridge } = fireRegionAt(data, x, z)
       const roll = next()
       const giant = plains > .51 && giants < 2
-      if (next() > .11 + .89 * ridge && !giant) continue
+      if (!giant && (k < attempts || next() > .11 + .89 * ridge)) continue
       const height = Math.min(140, (giant ? .71 + .12 * roll : .18 + .66 * roll + .19 * plains) * s.spireHeight) * scale
       const radius = 16 + height * .295
       if (Math.max(Math.abs(x), Math.abs(z)) + radius + 6 >= size / 2) continue
       const y = sample.heightAt(x, z)
       if (y < 6 || y > 112 || sample.heightAt(x + 10, z) < y - 5) continue
       if (data.roadDist[Math.round((z + size / 2) / cell) * n + Math.round((x + size / 2) / cell)] < radius + 6) continue
-      if (clusters.some(p => wrapDelta(x, p.x, size) ** 2 + wrapDelta(z, p.z, size) ** 2 < (p.radius + radius + (128 - 85 * ridge) * scale) ** 2)) continue
+      if (clusters.some(p => wrapDelta(x, p.x, size) ** 2 + wrapDelta(z, p.z, size) ** 2 < (p.radius + radius + (giant ? 70 : 128 - 85 * ridge) * scale) ** 2)) continue
       if (crossesTrough(x, z, radius)) continue
       if (!clear(data, x, z, radius)) continue
       const r = .67 * radius
