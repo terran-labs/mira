@@ -22,6 +22,7 @@
  *    water seen across from a distance, a landmark and a road leading away each add to a
  *    bearing's score. A bearing only competes if its neighbours across the camera's view are
  *    open too. Distant hills may frame a valley if the full cone offers only a bare rise.
+ *    On Rift a distant wall can frame the lane beside the buggy even at the shared base pad.
  * 4. Among those that compete, the one standing in the widest run of open bearings wins, and the
  *    score only settles which bearing of that run. A corridor between two rock faces is open by
  *    rule 1 and still hems the player in when a meadow twice as wide lies behind them (the
@@ -53,6 +54,7 @@ import type { TerrainData } from './generate'
 import { lavaSurfaceAt } from './lava'
 import { ARCHETYPE_MAX_HEIGHT } from './monumentLayout'
 import type { HeightSampler } from './sampler'
+import { hasMarsOceans } from './settings'
 
 const group = 'Arrival'
 // On 15 of 250 pads, at least three quarters of the portrait view ended within 45 m of the chase camera.
@@ -151,6 +153,47 @@ function landmarks(data: TerrainData, besideBase: boolean): { x: number; z: numb
 
 /** Smallest angle between two headings, radians. */
 const turn = (a: number, b: number): number => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)))
+
+// A wall just inside the picture from the pad can shift by several
+// degrees from the chase camera. Share one curved ray profile across
+// the candidate headings and measure each from its own camera position.
+function riftFraming(sampler: HeightSampler, x: number, z: number, chaseEye: number, bend: number, farReach: number, wallAngle: number) {
+  const { behind } = CHASE_STAND
+  const radius = 0.5 / bend
+  const rays: { d: number; c: number; s: number }[] = []
+  for (let d = behind; d <= Math.min(400, farReach); d += Math.max(3, d * .04)) {
+    rays.push({ d, c: Math.cos(d / radius), s: Math.sin(d / radius) })
+  }
+  return (heading: number) => {
+    const x0 = x + behind * Math.sin(heading), z0 = z + behind * Math.cos(heading)
+    function crest(offset: number) {
+      const a = heading + offset * DEG, u = -Math.sin(a), v = -Math.cos(a)
+      let high = -Infinity
+      for (const { d, c, s } of rays) {
+        const y = sampler.heightAt(x0 + d * u, z0 + d * v)
+        const slope = bend ? ((radius + y) * c - radius - chaseEye) / ((radius + y) * s) : (y - chaseEye) / d
+        high = Math.max(high, slope)
+      }
+      return Math.atan(high) / DEG
+    }
+    // Keep the central ten degrees open. Require a continuous shoulder
+    // across three rays in the same half of the narrowest picture.
+    if (crest(0) >= 7 || Math.max(crest(-5), crest(5)) >= wallAngle) return 0
+    let best = 0
+    for (const side of [-1, 1]) {
+      let a = crest(7 * side), b = crest(9 * side)
+      for (let j = 11; j <= 15; j += 2) {
+        const c = crest(j * side)
+        best = Math.max(best, Math.min(a, b, c))
+        a = b
+        b = c
+      }
+    }
+    // A little more height helps up to a point. Stop at a clear face
+    // instead of looking for the tallest cliff in the world.
+    return best >= 8 ? Math.min(best, 14) : 0
+  }
+}
 
 /**
  * Read the ring round (x, z) and choose. `designed` is the world's own bearing for the pad.
@@ -408,6 +451,34 @@ export function readArrivalView(sampler: HeightSampler, x: number, z: number, de
       kept = false
       if (!wide) tier = 3
       break
+    }
+  }
+
+  // Room links and worlds without a canyon start use the shared pad.
+  // The worker passes terrainHalfAngle when checking a canyon lane,
+  // where riftLanding already ranks the walls and reserves the exit.
+  if (base && terrainHalfAngle === undefined && hasMarsOceans(data.settings) && !data.shaped && !data.built?.length) {
+    const framing = riftFraming(sampler, x, z, chaseEye, bend, farReach, wallAngle)
+    let best = chosen < 0 ? 0 : framing(chosen === nearest ? designed : ring[chosen].heading)
+    if (!best) {
+      for (const [i, b] of ring.entries()) {
+        if (b.closed || b.waterNear || !b.drives || b.clearance < baseRoom) continue
+        // Keep the whole cone clear of buildings and nearby walls.
+        let blocked = false
+        for (let k = -cone; k <= cone; k++) {
+          if (blockedSide[(i + k + ARRIVAL_RING) % ARRIVAL_RING]) { blocked = true; break }
+        }
+        if (blocked) continue
+        // The nearest sector stands for the exact designed heading.
+        if (i === nearest && !laneDrives((u, v) => sampler.heightAt(u, v), { x, z }, Math.sin(designed), Math.cos(designed), waterNear)) continue
+        const score = framing(i === nearest ? designed : b.heading)
+        if (score <= best) continue
+        chosen = i
+        kept = i === nearest
+        tier = b.coneOpen ? 1 : 3
+        best = score
+        if (best === 14) break
+      }
     }
   }
 
