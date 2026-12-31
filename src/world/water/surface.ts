@@ -2879,6 +2879,9 @@ export function* riverSurfaceSteps(
             const depth = Math.min(tuck, (1 + fall.t) * 4) * RIVER_DRAPE_DEPTH
             vy += Math.max(0, g + depth - vy) * core
           }
+          // A high bank can bury several columns, just as on the main
+          // ribbon. Only the exposed channel has a distance to a wet edge.
+          if (Math.fround(vy) <= g) edgeVal = 0
         }
       } else if (bankTucked) {
         if (!isSkirt) {
