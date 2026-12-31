@@ -473,8 +473,8 @@ export function pose(m,study,shot,seconds=0) {
   const rotation=new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(right,up,ahead.clone().negate()))
   const car=toWorld(station.clone().addScaledVector(up,.86))
   const ground=localGround({...terrain.data.riftTraffic.town,...study.root.position},terrain.sampler)
-  const hill=v(214,ground(214,149)+8,149)
-  const [eye,target,fov,hour] = shot==='hill' ? [hill,v(-16,44,-8),53,19.42] :
+  const hill=v(188,ground(188,123)+21,123)
+  const [eye,target,fov,hour] = shot==='hill' ? [hill,v(-10,32,-5),57,19.42] :
     chase ? [station.clone().addScaledVector(ahead,-9.4).addScaledVector(up,4.6),
       station.clone().addScaledVector(ahead,9.2).addScaledVector(up,2.3).addScaledVector(right,-2.9),61,15+40/60] :
     [v(85,20.5,147),v(36,46,0),56,15+40/60]
