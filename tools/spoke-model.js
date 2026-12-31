@@ -1,5 +1,12 @@
 // The geometry lives only in the art study. Nothing imports this in the game.
 import * as T from 'three/webgpu'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { attribute, normalView, positionViewDirection, texture, vec3 } from 'three/tsl'
+import { orchard, gardenMaterial } from '../src/world/architecture/riftColony/alder.ts'
+import { grow } from '../src/world/terrain/tropicFlora/tropicSpecies.ts'
+import { createTropicAtlasTexture } from '../src/world/terrain/tropicFlora/tropicMaterial.ts'
+import { buildFernGeometry } from '../src/world/terrain/cascadeFronds.ts'
+import { drain } from '../src/core/sliced.ts'
 import { registerAcrossWater, unregisterAcrossWater } from '../src/world/water/acrossSurface.ts'
 import { localGround } from '../src/world/architecture/riftColony/roads.ts'
 
@@ -16,13 +23,15 @@ class Batch {
   c = []
   n = []
   face(color,a,b,c,d,normals) {
-    const col = new T.Color(color)
+    const tint = Array.isArray(color) ? color : null
+    const flat = tint ? null : new T.Color(color)
     const n = normals || v().subVectors(b,a).cross(v().subVectors(c,a)).normalize()
     const points = [a,b,c,d]
     for (const i of d ? [0,1,2,0,2,3] : [0,1,2]) {
       const p = points[i], h = normals ? normals[i] : n
       this.p.push(p.x,p.y,p.z)
       this.n.push(h.x,h.y,h.z)
+      const col = tint ? tint[i] : flat
       this.c.push(col.r,col.g,col.b)
     }
   }
@@ -113,8 +122,8 @@ export function createStudy({terrain,game},design,medium) {
     const section=[[r*(raised?.52:1.17),low],[r*(raised?.95:1.08),-.45,0xa75735],[r,.2,stone]]
     for(let j=0;j<count;j++) {
       const b=j*h/count, k=(j+1)*h/count
-      section.push([r-.82,b+.42,dark],[r-.86,k-1.08,0x824436],[r-.72,k-.59,0xff9d40,lit],
-        [r+.42,k-.47,stone],[r+.7,k-.2,pearl],[r+.54,k,0xd4784b])
+      section.push([r-.82,b+.42,dark],[r-.86,k-1.59,0x824436],[r-.72,k-.48,0xffae4e,lit],
+        [r+.42,k-.47,0xbd5529,lit],[r+.7,k-.2,pearl],[r+.54,k,0xd4784b])
     }
     section.push([0,h,0x563a34])
     lathe(p,section,n)
@@ -152,43 +161,82 @@ export function createStudy({terrain,game},design,medium) {
       center.divideScalar(boundary.length)
       const place=q=>v(q.x*r,q.y*r*tall,q.z*r).add(p)
       const outer=boundary.map(place)
-      const inner=boundary.map(q=>place(q.clone().lerp(center,large?.055:.071)))
-      const color = rand()>.8 ? 0xffdc9c : rand()>.4 ? 0xdf844b : 0x985538
+      const inner=boundary.map(q=>place(q.clone().lerp(center,large?.066:.08)))
+      const color = center.y>.87 ? 0xffd484 : 0xffcf84
       for(let k=0;k<inner.length;k++){
         const j=(k+1)%inner.length
-        const seam=(i+k*7)%31===0
-        ;(seam?lit:solid).face(seam?0xffde88:pearl,outer[k],outer[j],inner[j],inner[k])
+        lit.face(large?0xbdd9d2:0xffebbf,outer[k],outer[j],inner[j],inner[k])
       }
       glass.face(color,...inner)
     }
     g.dispose()
     lathe(p,[[r+.55,-1],[r+.55,-.45,dark],[r+.4,-.2,pearl],[r,0,pearl]])
-    band(p,r+.57,-.65,.27,aqua)
+    band(p,r+.57,-.88,.68,0xffc364)
   }
 
-  function garden(p,r,size=1) {
-    const count = Math.round(r*(medium?.8:1.1))
-    for(let i=0;i<count;i++) {
-      const foot=polar(turn*i/count,r*(.52+rand()*.27),0).add(p)
-      const h=(.19+rand()*.26)*r*size
-      const stem=plus(foot,0,h*.66,0)
-      beam(foot,stem,h*.056,h*.027,0x683d25,solid,4)
-      const col=[0x56b24c,0x9cc64a,0x20aa83,0xaed64e][i%4]
-      for(let j=0;j<(medium?5:9);j++) {
-        const a=j*2.4+i, s=h*(.26+.24*rand())
-        const mid=polar(a,s*.59,s*.64).add(stem)
-        const tip=polar(a,s,s*(rand()-.42)).add(stem)
-        const w=polar(a+PI/2,s*.34,0)
-        const left=mid.clone().add(w),right=mid.clone().sub(w)
-        solid.face(col,stem,right,tip,left,[yAxis,w.clone().negate().normalize(),yAxis,w.clone().normalize()])
-        lit.face(i%2?0x1a6d26:0x568627,stem,mid,tip)
+  const trees=[], ferns=[],glow=new Batch()
+  const fern=buildFernGeometry(medium?'far':'middle')
+  const nurs=Array.from({length:3},(_,i)=>grow(0,medium?2:1,821+i))
+  for(const g of [fern,...nurs])g.computeBoundingBox()
+  function plant(p,h,kind,i){
+    if(kind===0)trees.push({x:p.x,y:p.y,z:p.z,height:h})
+    else {
+      const g=kind===1?nurs[i%3]:fern, k=h/g.boundingBox.max.y
+      const b=g.clone().scale(k,k,k).rotateY(i*2.4).translate(p.x,p.y,p.z)
+      if(kind===1)ferns.push(b)
+      else {
+        const pos=b.attributes.position, idx=b.index.array
+        for(let j=0;j<idx.length;j+=3) {
+          const a=v().fromBufferAttribute(pos,idx[j]), d=v().fromBufferAttribute(pos,idx[j+1]), c=v().fromBufferAttribute(pos,idx[j+2])
+          lit.face([0x549e29,0x317533,0x8cac28][i%3],a,d,c)
+        }
+        b.dispose()
       }
+    }
+  }
+  // Give every terrace a sheltered footpath and pools of warm light.
+  function lanterns(p,r,n,h) {
+    for(let i=0;i<n;i++){
+      const foot=polar(turn*i/n,r,h).add(p)
+      const bulb=plus(foot,0,1.75,0)
+      beam(foot,bulb,.12,.08,gold,solid,4)
+      beam(plus(bulb,0,-.35,0),bulb,.12,.43,0xffb256,lit,5)
+      beam(bulb,plus(bulb,0,.65,0),.43,.07,0xffeead,lit,5)
+    }
+  }
+  function garden(p,r,size=1) {
+    const big=r>36
+    const count=big?19:r>17?6:4
+    for(let i=0;i<count;i++) {
+      const a=turn*(i+.56)/count
+      const foot=polar(a,r*(.44+.12*sin(i*5)),.15).add(p)
+      const k=i%3===0?0:1
+      const h=(k?.45:.65)*size*r*(.8+.18*cos(i*7))
+      if(!medium||i%3!==2)plant(foot,h,k,i)
+      if(!medium||i%5===1)plant(polar(a+.14,r*.71,.15).add(p),r*.123,2,i)
+    }
+    lanterns(p,r*.86,big?44:11,0)
+    lathe(p,[[r*.67,.07],[r*.78,.1,0x316c42,lit],[r*.81,.12,0xcb6a29,lit],
+      [r*.88,.1,0xfaac56,lit],[r*.9,.09,0xffdf88,lit],[r*.97,.08,0x638832,lit]],slices(r))
+  }
+  // Light spill is a vertex gradient on the ground, lit for this still.
+  function wash(p,r,length){
+    const cols=[0xff9036,0x95451b,0x351706,0x000000].map(c=>new T.Color(c))
+    const pt=(a,j)=>{
+      const q=polar(a,r+length*j/3,0).add(p)
+      q.y=ground(q.x,q.z)+.16
+      return q
+    }
+    const n=slices(r)
+    for(let i=0;i<n;i++){
+      const a=turn*i/n, b=turn*(i+1)/n
+      for(let j=0;j<3;j++)glow.face([cols[j],cols[j],cols[j+1],cols[j+1]],pt(a,j),pt(b,j),pt(b,j+1),pt(a,j+1))
     }
   }
   function house(x,z,r,base,count=2,tall=.9,raised=false) {
     const p=v(x,base,z), top=plus(p,0,count*3.5,0)
     terraces(p,r,count*3.5,count,raised)
-    if(!raised)berm(p,r)
+    if(!raised){berm(p,r);wash(p,r+1,9)}
     garden(top,r,min(tall,1.18))
     dome(top,r,tall)
     return top
@@ -218,12 +266,12 @@ export function createStudy({terrain,game},design,medium) {
 
   // Sweep one profile along the road. All three studies have the same sight lines.
   const deck = [
-    [-7,-1.4],[-7.9,-.65,pearl],[-7.9,-.22,aqua,lit],[-7.55,0,pearl],
-    [-7.55,1.04,stone],[-7.55,1.25,aqua,lit],[-7.14,1.25,pearl],[-7.14,.2,dark],
+    [-7,-1.4],[-7.9,-1.12,pearl],[-7.9,-.22,aqua,lit],[-7.55,0,pearl],
+    [-7.55,.55,stone],[-7.55,1.25,aqua,lit],[-7.14,1.25,aqua,lit],[-7.14,.2,dark],
     [-6.6,0,pearl],[-6.33,0,second,lit],[-5.9,0,stone],[-5.74,0,pearl],
     [5.74,0,0x293549],[5.9,0,pearl],[6.33,0,stone],[6.6,0,second,lit],[7.14,.2,pearl],
-    [7.14,1.25,dark],[7.55,1.25,pearl],[7.55,1.04,aqua,lit],[7.55,0,stone],
-    [7.9,-.22,pearl],[7.9,-.65,aqua,lit],[7,-1.4,pearl],[-7,-1.4,dark]
+    [7.14,1.25,dark],[7.55,1.25,aqua,lit],[7.55,.55,aqua,lit],[7.55,0,stone],
+    [7.9,-.22,pearl],[7.9,-1.12,aqua,lit],[7,-1.4,pearl],[-7,-1.4,dark]
   ]
   const stations=[]
   for(let i=-12;i<0;i++)stations.push(i*.2)
@@ -254,19 +302,51 @@ export function createStudy({terrain,game},design,medium) {
     for(const d of [-1,1])beam(hip,plus(p,0,-1,0).addScaledVector(u,5.4*d),1.15,.86,pearl)
   }
   for(let i=-4;i<0;i++)support(i*.52)
-  for(let i=0;i<16;i++)support(i*turn/16)
+  support(0)
   for(let i=1;i<=11;i++)support(end+i*run/11)
 
-  // Tie the laps together along the high shoulder. The street remains
-  // clear below each arch, including the headroom on the banked side.
-  for(let i=0;i<20;i++) {
-    const a=i*turn/16, y=route(a).station.y
-    const foot=polar(a,100,y+2.7), knee=polar(a+.035,108,y+9)
-    const top=polar(a+.065,100,y+turn*rise+2.7)
-    beam(foot,knee,1.45,1.04,stone)
-    beam(knee,top,1.04,.74,pearl)
-    beam(knee,polar(a-.29,100,y+turn*rise+.1),1.15,.55,pearl)
-    beam(knee,polar(a+.065,101,y+turn*rise+1.4),.32,.21,aqua,lit,4)
+  // Each swept ceramic rib leans into the turn. The fingers split only
+  // at deck height. Nothing crisscrosses the front of the greenhouse.
+  function arch(path,width,from,to,color,segments=medium?7:14) {
+    const n=medium?6:10
+    let prev
+    for(let i=0;i<=segments;i++){
+      const t=i/segments, point=path(t)
+      const d=path(min(1,t+.001)).sub(path(max(0,t-.001))).normalize()
+      const z=v().crossVectors(d,width).normalize(), x=v().crossVectors(z,d).normalize()
+      const row=[]
+      for(let j=0;j<n;j++) {
+        const a=j*turn/n,k=from+(to-from)*t
+        const normal=x.clone().multiplyScalar(cos(a)).addScaledVector(z,sin(a))
+        row.push({p:point.clone().addScaledVector(normal,k),normal})
+      }
+      if(prev)for(let j=0;j<n;j++){
+        const h=(j+1)%n
+        const a=prev[j],b=prev[h],c=row[h],e=row[j]
+        const stripe=j===0
+        ;(stripe?lit:solid).face(stripe?0xffb053:color,a.p,b.p,c.p,e.p,[a.normal,b.normal,c.normal,e.normal])
+      }
+      prev=row
+    }
+  }
+  for(let i=0;i<8;i++) {
+    const angle=(i+.54)*turn/8
+    const top=angle+(i<2?2:1)*turn
+    const foot=polar(angle-.26,111,0)
+    const low=min(ground(foot.x,foot.z)-3,4), high=route(top).station.y+1
+    const f=t=>polar(angle-.26*(1-t)**1.34,105+6*(1-t)**2,low+(high-low)*t)
+    const w=polar(angle,1,0)
+    arch(f,w,4.2,1.5,pearl)
+    for(let a=angle;a<=top;a+=turn) {
+      const h=route(a).station.y+1
+      const t=max(.04,(h-18-low)/(high-low))
+      const start=f(t), end=polar(a,98,h)
+      const ctrl=start.clone().lerp(end,.65).addScaledVector(w,4)
+      ctrl.y=h-3
+      const curve=new T.QuadraticBezierCurve3(start,ctrl,end)
+      arch(u=>curve.getPoint(u),polar(a+PI/2,1,0),2.5,1.58,pearl,medium?4:9)
+    }
+    terraces(v(foot.x,low+2,foot.z),6,4,1)
   }
 
   // Separate round berths over the sea, more than 600 m beyond the homes.
@@ -297,26 +377,50 @@ export function createStudy({terrain,game},design,medium) {
   }
 
   if(design===0) {
-    // A planted amphitheatre lit from its terraces, under one 156 m roof.
+    // The gardens rise on three retaining rings. A sand skirt and a
+    // promenade meet the graded plain instead of ending in a vertical cut.
     const center=v(0,0,0)
     terraces(center,78,6,2)
     berm(center,78)
+    wash(center,79,13)
     const park=v(0,6,0)
-    dome(park,78,1.16,true)
-    garden(park,78,1.06)
-    for(let i=0;i<5;i++){
-      const p=v(-5-i*2,6+9*i,-6)
-      terraces(p,38-i*5,9,2,true)
-      garden(plus(p,0,9,0),37-i*5,.64)
+    dome(park,78,1.19,true)
+    for(const [r,y,h,n] of [[78,6,21,37],[52,19,24,21],[30,32,32,11]]) {
+      const p=v(0,y,0)
+      if(y>6) terraces(v(0,y-13,0),r,13,3)
+      lathe(p,[[0,.04],[r*.83,.04,0x285b30,lit],[r*.87,.05,0xffc971,lit],
+        [r*.93,.06,0xb95621,lit],[r*.95,.06,0xffc465,lit],[r,.06,0x4e5c31,lit]],slices(r))
+      for(let i=0;i<n;i++) {
+        const a=(i+.51)*turn/n
+        const point=polar(a,r-13+2.7*sin(i*17),y+.2)
+        if(!medium||i%2===0)plant(point,h*(.72+.24*cos(i*2)),i%3===0?0:1,i)
+        if(!medium)plant(polar(a+.05,r*.8,y+.2),4.6,2,i)
+      }
+      lanterns(p,r*.94,Math.round(r*.72),0)
     }
-    for(let i=0;i<4;i++)promenade(center,67-i*6,-.47+i*.28,4.7-i*.26,16+i*11,3)
-    for(const [x,z,r,h,n] of [[-90,100,24,.91,3],[-36,122,25,1.07,2],[18,132,21,.74,4],
+    // A luminous arbor above the third terrace.
+    for(let i=0;i<5;i++) {
+      const a=i*turn/5
+      plant(polar(a,6,32),38+i*2,0,i)
+    }
+    for(const [x,z,r,h,n] of [[-90,100,24,.91,2],[-36,122,25,1.07,2],[18,132,21,.74,4],
       [59,111,16,1.4,2],[138,21,25,1.25,2],[130,-42,19,.93,3],[155,58,12,1.03,1]]) {
       const p=house(x,z,r,max(1,ground(x,z)),n,h)
       const u=v(x,0,z).normalize()
-      const a=u.clone().multiplyScalar(76)
+      const a=u.clone().multiplyScalar(77)
       a.y=5
-      // The approach passes above the western tubes and below the eastern ones.
+      const foot=u.clone().multiplyScalar(81)
+      const door=plus(p,0,-2,0).addScaledVector(u,-r)
+      const right=v(u.z,0,-u.x)
+      for(let j=0;j<20;j++) {
+        const edge=(t,w)=>{
+          const q=foot.clone().lerp(door,t).addScaledVector(right,w+4*sin(PI*t))
+          q.y=ground(q.x,q.z)+.28
+          return q
+        }
+        for(const [l,b,c,m] of [[-3,-2.6,second,lit],[-2.6,2.6,0xb36b42,solid],[2.6,3,second,lit]])
+          m.face(c,edge(j/20,l),edge((j+1)/20,l),edge((j+1)/20,b),edge(j/20,b))
+      }
       link(a,plus(p,0,-2,0),2)
     }
     for(const [x,z,h] of [[-28,-13,138],[-16,-31,112],[65,-12,87],[10,129,61],[-95,102,71],[147,20,84]])lightTower(x,z,0,h,2.2)
@@ -427,11 +531,26 @@ export function createStudy({terrain,game},design,medium) {
   }
   // Moving couriers on the enclosed transit routes. Their vertex buffer is one draw.
   for(const [a,b] of movers)beam(a,plus(a,0,1,0),.78,.45,second,traffic,5)
+  const alder=drain(orchard(trees))
+  const leaves=gardenMaterial()
+  leaves.emissiveNode=texture(leaves.map).rgb.mul(vec3(1.8,3.7,.83))
+  const palm=mergeGeometries(ferns)
+  for(const g of [...ferns,...nurs,fern])g.dispose()
+  const atlas=createTropicAtlasTexture().texture
+  const palms=new T.MeshStandardNodeMaterial({map:atlas,side:T.DoubleSide,alphaTest:.34,vertexColors:true})
+  palms.emissiveNode=attribute('color','vec3').mul(texture(atlas).rgb).mul(vec3(1.8,3.2,.94))
+  const skin=new T.MeshBasicNodeMaterial({transparent:true,depthWrite:false})
+  const rim=normalView.dot(positionViewDirection).abs().oneMinus()
+  skin.colorNode=attribute('color','vec3').mul(1.3)
+  skin.opacityNode=rim.pow(2).mul(.36).add(.085)
+  const spill=new T.MeshBasicNodeMaterial({vertexColors:true,side:T.DoubleSide,transparent:true,blending:T.AdditiveBlending,depthWrite:false,opacity:.63})
+  spill.forceSinglePass=true
   const pieces=[
     solid.mesh(new T.MeshStandardNodeMaterial({vertexColors:true,roughness:.46,metalness:.19,side:T.DoubleSide})),
     lit.mesh(new T.MeshBasicNodeMaterial({vertexColors:true,color:new T.Color(3,3,3),side:T.DoubleSide})),
-    glass.mesh(new T.MeshStandardNodeMaterial({vertexColors:true,transparent:true,opacity:.33,roughness:.18,metalness:.23,depthWrite:false})),
-    traffic.mesh(new T.MeshBasicNodeMaterial({vertexColors:true,color:new T.Color(5,5,5)}))
+    glass.mesh(skin),
+    traffic.mesh(new T.MeshBasicNodeMaterial({vertexColors:true,color:new T.Color(5,5,5)})),
+    new T.Mesh(alder,leaves),new T.Mesh(palm,palms),glow.mesh(spill)
   ]
   pieces[0].castShadow=pieces[0].receiveShadow=true
   const offsets=pieces[3].geometry.attributes.position
@@ -444,17 +563,21 @@ export function createStudy({terrain,game},design,medium) {
     })
     offsets.needsUpdate=true
   }
-  const tri=pieces.map(m=>m.geometry.attributes.position.count/3)
+  const tri=pieces.map(m=>(m.geometry.index?.count??m.geometry.attributes.position.count)/3)
   return {root,animate,
     stats:{medium,gardens,tri,triangles:tri.reduce((a,b)=>a+b),draws:pieces.length,materials:new Set(pieces.map(m=>m.material)).size},
     mount(){
       root.add(...pieces)
       registerAcrossWater(pieces[2],'above')
+      registerAcrossWater(pieces[6],'above')
       game.scene.add(root)
     },
     dispose(){
       root.removeFromParent()
       unregisterAcrossWater(pieces[2])
+      unregisterAcrossWater(pieces[6])
+      leaves.map?.dispose()
+      atlas.dispose()
       for(const o of pieces){o.geometry.dispose();o.material.dispose()}
     }}
 }
@@ -473,8 +596,8 @@ export function pose(m,study,shot,seconds=0) {
   const rotation=new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(right,up,ahead.clone().negate()))
   const car=toWorld(station.clone().addScaledVector(up,.86))
   const ground=localGround({...terrain.data.riftTraffic.town,...study.root.position},terrain.sampler)
-  const hill=v(188,ground(188,123)+21,123)
-  const [eye,target,fov,hour] = shot==='hill' ? [hill,v(-10,32,-5),57,19.42] :
+  const hill=v(192,ground(192,125)+40,125)
+  const [eye,target,fov,hour] = shot==='hill' ? [hill,v(-9,21,12),57,19.54] :
     chase ? [station.clone().addScaledVector(ahead,-9.4).addScaledVector(up,4.6),
       station.clone().addScaledVector(ahead,9.2).addScaledVector(up,2.3).addScaledVector(right,-2.9),61,15+40/60] :
     [v(85,20.5,147),v(36,46,0),56,15+40/60]
