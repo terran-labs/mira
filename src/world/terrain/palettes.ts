@@ -42,8 +42,8 @@ const NO_ACCENT = { sparkle: 0, accent: 0, accentShore: 0 }
 export const PALETTES: readonly Palette[] = [
   // 0 Fire: volcanic loam in the hollows, fractured glass on the ridges.
   {
-    groundDark: 0x181714, groundLight: 0x302e25, rockDark: 0x121113, rockLight: 0x27262a,
-    darkRockA: 0x080809, darkRockB: 0x1c1b1f, shore: 0x21211e,
+    groundDark: 0x181714, groundLight: 0x302e25, rockDark: 0x121213, rockLight: 0x27272a,
+    darkRockA: 0x151516, darkRockB: 0x1c1c1f, shore: 0x21211e,
     roadDark: 0x484c4e, roadLight: 0x757777, roadLine: 0xbcb7a9, ...PLAIN, ...WATER,
     sparkle: 0, accent: 0x303029, accentShore: 0,
     track: 0.9,
