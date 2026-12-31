@@ -4877,6 +4877,12 @@ export class GroundCover implements System {
     puddles.end()
   }
 
+  // Fire's landing can be bare. Ask for its merged plant shader alongside
+  // the trees, before the vehicles, even when the first camera sees none.
+  *precompileLongestMeshes(): Iterable<THREE.Mesh> {
+    if (this.sampler.data.settings.look === 0 && this.group.visible && this.merged) yield this.merged.mesh
+  }
+
   /** Every mesh the cover draws with, shown in a covered draw whether or not any of its plants grow round here (#1045). */
   *precompileMeshes(): Iterable<THREE.Mesh> {
     if (!this.group.visible) return

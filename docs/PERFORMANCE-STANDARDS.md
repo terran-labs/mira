@@ -1233,6 +1233,9 @@ When a flight selects different Fire ground, the terrain worker also finds the C
 forest sites after cutting the cave mouths (#1699). The page takes those sites with the same
 heights. An edit, a world arch or a missing plan leaves placement to the page under cover.
 Glass still becomes solid under cover, with the same short task yields as the animals.
+Fire fetches its tree module during the flight. The first covered world draw requests the
+trees, their distant pictures and merged groundcover even over bare ground. The later
+discovery pass still picks up slow imports and unmerged plant layers.
 A fresh automatic Rift entry also uses the terrain worker, which picks a canyon and room for the
 other drivers while generating the ground (#1097). Saved positions and invites keep their destinations.
 Both the worker and its fallback plan Rift's landing and roads at the recipe's sea level.
