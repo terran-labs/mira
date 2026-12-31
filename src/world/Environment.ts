@@ -84,7 +84,7 @@ import { aerialDensityNow, aerialHeightNow, fogDir, fogLength, fogLighting, upda
 import { horizonHaze } from './weather/haze'
 import { curveFactor, curveOffset, getWorldLowest, lowestHeight, setWorldLowest } from './curve'
 import { wrapDelta } from '../../shared/wrap'
-import { applyFireCosmicVault, fireClearFillBoost, fireCosmicState, fireStormCharge, fireVaultHorizonShare, fireVolcanicDeckMultipliers, GLOW_REFERENCE_EXPOSURE, ringAxis, seedShift, skySeed, volcanicLight, volcanicSky } from './weather/volcanicSky'
+import { applyFireCosmicVault, fireClearFillBoost, fireCosmicState, fireLowSunFillScale, fireStormCharge, fireVaultHorizonShare, fireVolcanicDeckMultipliers, GLOW_REFERENCE_EXPOSURE, ringAxis, seedShift, skySeed, volcanicLight, volcanicSky } from './weather/volcanicSky'
 import { seaLevel } from './seaLevel'
 import { advanceCloudDrift } from './weather/clouds'
 import { WEATHER_PICTURE_READERS, createWeatherMap, weatherMapTargetCells, type WeatherMap } from './weather/weatherMap'
@@ -973,7 +973,7 @@ export function createEnvironment(
   let ambientKeyTurn = 0, ambientKeysReady = false
   const cachedAmbientRaw = new Float64Array(AMBIENT_HEIGHTS.length)
   let lastAmbBx = NaN, lastAmbBz = NaN, lastAmbVal = NaN, lastAmbStar = NaN, lastAmbMoon = NaN, lastAmbFill = NaN, lastAmbBright = NaN, lastAmbAir = NaN, lastAmbCel = false
-  let lastAmbStarlight = false, lastAmbStarBright = NaN, lastAmbExp = NaN, lastAmbAutoExp = NaN
+  let lastAmbStarlight = false, lastAmbStarBright = NaN, lastAmbExp = NaN, lastAmbAutoExp = NaN, lastAmbFireFill = false
   const starKeyScratch: RGB = [0, 0, 0], starAmbScratch: RGB = [0, 0, 0]
   const directScratch: RGB = [0, 0, 0], natHemiScratch: RGB = [0, 0, 0]
   const keyAvgScratch: RGB = [0, 0, 0], keyDirectScratch: RGB = [0, 0, 0]
@@ -2045,7 +2045,10 @@ export function createEnvironment(
     }
     // Low sun fill: the sky light takes some of the horizon's glow (see LOW_SUN_FILL).
     const low = lowSunGrade(sun[1])
-    const fill = low * LOW_SUN_FILL * amb
+    const fireFillScale = lookIdx === 0 && regime > 0 && sky.volcanicVent.value.w > 0
+      ? 1 + (fireLowSunFillScale(lookIdx, sun[1]) - 1) * sky.volcanicCosmic.value.x * sky.volcanicVent.value.w
+      : 1
+    const fill = low * LOW_SUN_FILL * amb * fireFillScale
     // Eye adaptation from the sky we just evaluated: no render target readback needed.
     // Uses the side horizon, not the mean, so the glow around a setting sun does not
     // darken the whole scene.
@@ -2223,22 +2226,25 @@ export function createEnvironment(
       const tl = terminatorLive
       const starP = P.sunStarlight.value, moonP = P.sunMoonIntensity.value, fillP = sunNightSkyFill.value
       const expP = P.skyExposure.value, autoExpP = P.skyAutoExposure.value
+      const fireFillActive = lookIdx === 0 && regime > 0
       const ambKeyDirty = !ambientKeysReady || !spSame || termBx !== lastAmbBx || termBz !== lastAmbBz
         || amb !== lastAmbVal || starP !== lastAmbStar || moonP !== lastAmbMoon || fillP !== lastAmbFill
         || brightest !== lastAmbBright || airVis !== lastAmbAir || celestial !== lastAmbCel
         || starlightOn !== lastAmbStarlight || starBrightness !== lastAmbStarBright
-        || expP !== lastAmbExp || autoExpP !== lastAmbAutoExp || airlessFloorChanged()
+        || expP !== lastAmbExp || autoExpP !== lastAmbAutoExp || fireFillActive !== lastAmbFireFill || airlessFloorChanged()
       if (ambKeyDirty) {
         lastAmbBx = termBx; lastAmbBz = termBz; lastAmbVal = amb; lastAmbStar = starP
         lastAmbMoon = moonP; lastAmbFill = fillP; lastAmbBright = brightest; lastAmbAir = airVis; lastAmbCel = celestial
         lastAmbStarlight = starlightOn; lastAmbStarBright = starBrightness; lastAmbExp = expP; lastAmbAutoExp = autoExpP
+        lastAmbFireFill = fireFillActive
         for (let n = ambientKeysReady ? 1 : AMBIENT_HEIGHTS.length; n > 0; n--) {
           const i = ambientKeyTurn++ % AMBIENT_HEIGHTS.length
           const y = AMBIENT_HEIGHTS[i], c = AMBIENT_COS[i]
           keySun[0] = termBx * c; keySun[1] = y; keySun[2] = termBz * c
           horizonColors(keySun, sp, hcKey)
           const kz = sanitizeRGB(hcKey.zenith, 50), km = sanitizeRGB(hcKey.mean, 50)
-          const keyMoon = moonAmount(y), keyLow = lowSunGrade(y), keyFill = keyLow * LOW_SUN_FILL * amb
+          const keyFireFill = fireFillActive ? 1 + (fireLowSunFillScale(lookIdx, y) - 1) * airVis : 1
+          const keyMoon = moonAmount(y), keyLow = lowSunGrade(y), keyFill = keyLow * LOW_SUN_FILL * amb * keyFireFill
           if (starlightOn) {
             const kt = sanitizeRGB(hcKey.toward, 50), kShare = keyLow * SUNWARD_ADAPT
             for (let j = 0; j < 3; j++) keyAvgScratch[j] = (1 - kShare) * (0.5 * kz[j] + 0.5 * hcKey.side[j]) + kShare * kt[j]

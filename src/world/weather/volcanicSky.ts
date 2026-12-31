@@ -142,6 +142,19 @@ export function fireClearFillBoost(look: number, sunY: number): number {
 }
 
 /**
+ * Smooth low-sun horizon fill damper for Fire (#1695). Preetham's low-turbidity violet recipe
+ * drives an un-vaulted horizon glow above what FIRE_COSMIC_VAULT draws; damping only the low-sun
+ * horizon hemisphere fill below sunY = 0.30 (17.5 deg) keeps Fire's dusk handover monotonic within
+ * #659's strict exposure limits while leaving 12:00, 13:52, 17:21 (sunY = 0.331), exposure, sky
+ * dome, and every non-Fire world bit-for-bit untouched.
+ */
+export function fireLowSunFillScale(look: number, sunY: number): number {
+  if (Math.round(look) !== 0) return 1
+  const y = Number.isFinite(sunY) ? sunY : 0
+  return 1 - 0.42 * (1 - smooth(0.08, 0.30, y))
+}
+
+/**
  * Exact luminance share that FIRE_COSMIC_VAULT keeps at the horizon for a given storm intensity (0..1),
  * used to dim Fire's aerialPerspective in-scattering by the same factor the vault takes from the sky (#1695).
  */

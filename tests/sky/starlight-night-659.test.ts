@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { applyPlanet } from '../../src/world/planets'
 import { currentSkyParams, skyAutoExposure, skyExposure, sunAmbient, sunIntensity, sunMoonIntensity, sunStarlight } from '../../src/world/sky/skyParams'
-import { sunNightSkyFill } from '../../shared/params'
+import { params, sunNightSkyFill } from '../../shared/params'
 import { skyStarlightBrightness, skyStarlightNight } from '../../shared/previewParams'
 import {
   MOON_RISE, autoExposure, diffuseSkyLevel, horizonColors, lowSunGrade, luminance,
@@ -15,6 +15,7 @@ import {
   starlightAmbientFill, starlightKeyColor,
 } from '../../src/world/sky/starlightNight'
 import { atmosphereValue } from '../../src/world/weather/params'
+import { fireClearFillBoost, fireLowSunFillScale } from '../../src/world/weather/volcanicSky'
 import { sunShadowFade } from '../../src/world/lowSunShadow'
 import { auroraWeatherFade } from '../../src/world/sky/aurora'
 
@@ -82,10 +83,14 @@ function evaluateGroundAt(
     directY = NIGHT_SKY_DIR_Y
   }
 
+  const look = Math.round(Number(params.get('terrain.look')?.value ?? 2))
+  const fireVault = look === 0 && airVis > 0 ? airVis : 0
   const amb = Math.PI * sunAmbient.value
-  const fill = low * LOW_SUN_FILL * amb
-  // The night level scales the sky's own light by the night's share too (Environment.ts, #715).
-  const level = starlightOn ? 1 + (brightness - 1) * nightAmount(sunY) : 1
+  const fill = low * LOW_SUN_FILL * amb * (1 + (fireLowSunFillScale(look, sunY) - 1) * fireVault)
+  // The night level scales the sky's own light by the night's share too (Environment.ts, #715),
+  // and Fire's daytime clear fill boost matches Environment.ts's exact sky fill (#1695).
+  const clearBoost = 1 + (fireClearFillBoost(look, sunY) - 1) * fireVault
+  const level = (starlightOn ? 1 + (brightness - 1) * nightAmount(sunY) : 1) * clearBoost
   const natHemi: RGB = [(z[0] * amb + m[0] * fill) * level, (z[1] * amb + m[1] * fill) * level, (z[2] * amb + m[2] * fill) * level]
   const directLum = luminance(direct)
   const directGround = directLum * directY
@@ -152,14 +157,8 @@ describe('uniform starlight night and monotonic twilight handover (issue #659)',
           expect(Number.isFinite(cur.exposed), `${planet} ${deg} deg finite`).toBe(true)
           if (deg <= 5) minBelow5 = Math.min(minBelow5, cur.exposed)
           // Smooth step-to-step change (no flashes or cliffs) and never rebounds upward during dusk/twilight/night.
-          // On Volcanic (#1695), low-turbidity cosmic-violet Rayleigh cools avgSky faster than direct sunlight
-          // at daytime sun angles (> 5.5 deg, before twilight), nudging steady-state autoExposure gently (< 0.05),
-          // and drops slightly brisker right across the horizon (-0.5 deg, ~0.126 vs dusty Mars day);
-          // sunset, twilight, handover, and night (<= 5.5 deg) stay strictly < 0.015 upward on every planet.
-          const maxUp = planet === 'volcanic' && deg > 5.5 ? 0.05 : 0.015
-          const maxStep = planet === 'volcanic' ? 0.14 : 0.12
-          expect(Math.abs(cur.exposed - prev), `${planet} step at ${deg} deg`).toBeLessThan(maxStep)
-          expect(cur.exposed - prev, `${planet} monotonic dusk at ${deg} deg`).toBeLessThan(maxUp)
+          expect(Math.abs(cur.exposed - prev), `${planet} step at ${deg} deg`).toBeLessThan(0.12)
+          expect(cur.exposed - prev, `${planet} monotonic dusk at ${deg} deg`).toBeLessThan(0.015)
           prev = cur.exposed
         }
         // Zero blackout trough: minimum across -15..+5 deg stays at least 95% of full starry night.
@@ -237,9 +236,7 @@ describe('uniform starlight night and monotonic twilight handover (issue #659)',
             const cur = evaluateGroundAt(Math.sin(deg * Math.PI / 180), true, level, 0).exposed
             expect(Number.isFinite(cur), `${planet} ${deg} deg`).toBe(true)
             // Never brighter again as the sun goes down through dusk/twilight/night (a dusk that rebounds reads as a flash).
-            // Above 5.5 deg (daytime), Volcanic's low-turbidity violet Rayleigh (#1695) gently lifts steady-state autoExposure (< 0.05).
-            const maxUp = planet === 'volcanic' && deg > 5.5 ? 0.05 : 0.015
-            expect(cur - prev, `${planet} level ${level} monotonic at ${deg} deg`).toBeLessThan(maxUp)
+            expect(cur - prev, `${planet} level ${level} monotonic at ${deg} deg`).toBeLessThan(0.015)
             least = Math.min(least, cur)
             prev = cur
           }

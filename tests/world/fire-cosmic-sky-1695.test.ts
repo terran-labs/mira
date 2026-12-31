@@ -33,6 +33,7 @@ import {
   FIRE_COSMIC_VAULT,
   fireClearFillBoost,
   fireCosmicState,
+  fireLowSunFillScale,
   fireStormCharge,
   fireVaultHorizonShare,
   fireVolcanicDeckMultipliers,
@@ -148,6 +149,15 @@ describe('Fire cosmic violet volcanic sky & ambiance (#1695)', () => {
     expect(fireClearFillBoost(0, -0.2)).toBe(1)
     for (const look of [1, 2, 3, 4, 5, 6, 7, 8, 9]) {
       expect(fireClearFillBoost(look, 0.85), `look ${look} clear fill boost`).toBe(1)
+    }
+    // Fire low-sun horizon fill damper leaves 12:00, 13:52, 17:21 (sunY = 0.331) and every non-Fire world bit-for-bit untouched.
+    expect(fireLowSunFillScale(0, 0.806)).toBe(1)
+    expect(fireLowSunFillScale(0, 0.331)).toBe(1)
+    expect(fireLowSunFillScale(0, 0.174)).toBeLessThan(1)
+    expect(fireLowSunFillScale(0, 0.174)).toBeGreaterThan(0.58)
+    expect(fireLowSunFillScale(0, 0.05)).toBeCloseTo(0.58, 6)
+    for (const look of [1, 2, 3, 4, 5, 6, 7, 8, 9]) {
+      expect(fireLowSunFillScale(look, 0.05), `look ${look} low-sun fill scale`).toBe(1)
     }
     const sampleDirYs = [0.02, 0.12, 0.24, 0.36, 0.55, 0.80]
     let prevR = Infinity, prevG = Infinity, prevB = Infinity
