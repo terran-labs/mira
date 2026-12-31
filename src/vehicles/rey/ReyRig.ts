@@ -144,6 +144,11 @@ export class ReyRig {
   private level: ReyDetail = 0
   private lastPose?: ReyPoseInput
   private grip = 0
+  /** What each hand holds outside the pose, set by `setGrip`. */
+  private gripLeft = 0
+  private gripRight = 0
+  /** The cape's own inputs from the last `update`, kept for `flushPose`. */
+  private lastFlick = 0
   private blinkTime = 2.8
   private lookTime = 0
   readonly rideEye = new T.Vector3()
@@ -213,7 +218,7 @@ export class ReyRig {
     this.show(next, true)
     // A distance change can arrive after the pose update on the same frame.
     const { sculpt, drape } = this.views[next]
-    sculpt.update(this.lastPose?.boardBlend, this.blink, this.gaze, this.grip, this.elevation)
+    this.skin(sculpt, this.lastPose?.boardBlend)
     if (this.lastPose && drape) {
       if (previousDrape) drape.copyMotionFrom(previousDrape)
       drape.update({ ...this.lastPose, dt: 0, reset: !previousDrape }, this.transferGather, this.transferTail, this.transferLift, 0, 0, this.flick)
@@ -275,7 +280,38 @@ export class ReyRig {
     this.gaze = source.gaze
     this.blink = source.blink
     this.elevation = source.elevation
-    this.views[this.level].sculpt.update(0, this.blink, this.gaze, this.grip, this.elevation)
+    this.skin(this.views[this.level].sculpt, 0)
+  }
+
+  /** Hand the joints, the eyes and both hands' curl to the drawn skin. */
+  private skin(sculpt: ReturnType<typeof buildSculpt>, boardBlend = 0): void {
+    sculpt.update(boardBlend, this.blink, this.gaze, Math.max(this.grip, this.gripLeft), this.elevation, Math.max(this.grip, this.gripRight))
+  }
+
+  /**
+   * Close each hand round what it holds: 0 open, 1 shut tight. The value stays until it is
+   * set again, so whoever closes a hand opens it too. Seen at the next `update` or `flushPose`.
+   */
+  setGrip(left: number, right: number): void {
+    this.gripLeft = Number.isFinite(left) ? T.MathUtils.clamp(left, 0, 1) : 0
+    this.gripRight = Number.isFinite(right) ? T.MathUtils.clamp(right, 0, 1) : 0
+  }
+
+  /**
+   * Publish a pose laid over the skeleton after `update`.
+   *
+   * `update` hands the joints to the drawn skin and drapes the cape before it returns, so a
+   * later layer (the overhead glider, a vault, a wall run) would move the head and leave the
+   * suit behind. This hands the joints over once more and lays the cape against the limbs
+   * where they now are. No clock advances and the cloth is not reseeded: it keeps the shape
+   * and speed it had, and is only kept out of the arms, legs and board.
+   */
+  flushPose(): void {
+    const { sculpt, drape } = this.views[this.level]
+    const p = this.lastPose
+    this.skin(sculpt, p && Number.isFinite(p.boardBlend) ? p.boardBlend : 0)
+    if (!p || !drape || !drape.object.visible) return
+    drape.update({ ...p, dt: 0, reset: false }, this.transferGather, this.transferTail, this.transferLift, 0, 0, this.lastFlick)
   }
 
   private expression(dt: number, steer: number, p?: ReyPoseInput): void {
@@ -475,7 +511,7 @@ export class ReyRig {
       if (!w) this.release = undefined
     }
     this.setCollarLight(p.shield ?? 0)
-    sculpt.update(boardBlend, this.blink, this.gaze, this.grip, this.elevation)
+    this.skin(sculpt, boardBlend)
     if (this.transferGather > 0 || this.transferTail !== 0 || this.transferLift > 0) {
       // Ease the cloth and tail back to their live shapes after an interrupted exit.
       const dt = Number.isFinite(p.dt) && p.dt > 0 ? p.dt : 0
@@ -487,7 +523,8 @@ export class ReyRig {
       if (this.transferLift < .005) this.transferLift = 0
       if (Math.abs(this.transferTail) < .005) this.transferTail = 0
     }
-    drape?.update(p, this.transferGather, this.transferTail, this.transferLift, 0, 0, this.flick + clapFlick)
+    this.lastFlick = this.flick + clapFlick
+    drape?.update(p, this.transferGather, this.transferTail, this.transferLift, 0, 0, this.lastFlick)
   }
 
   /** Transfers pose the joints directly while vehicle physics stays in the active slot. */

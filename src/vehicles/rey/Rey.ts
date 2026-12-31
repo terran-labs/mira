@@ -56,7 +56,7 @@ import { newGrindState, stepGrind, type GrindInput, type GrindStance } from './r
 import {
   BOARD_FLOW_CAP, GRAB_SPIN_BOOST, TrickGrab, carveAccel, gradeLanding, landingError, landingSpeedChange,
   levelAssist, lipBoost, newOllieState, newPumpState, newPushState, olliePop, resetOllie, resetPump,
-  stepOllie, stepPump, stepPush, timeToImpact, type CarveOut, type LandingGrade, type OllieOut,
+  spendOllie, stepOllie, stepPump, stepPush, timeToImpact, type CarveOut, type LandingGrade, type OllieOut,
 } from './boardPhysics'
 import {
   GLIDER_FLARE_HEIGHT, GLIDER_SWING, GliderPose, gliderAero, newGliderAeroOut, newGliderDeployState,
@@ -288,6 +288,8 @@ export class Rey extends Vehicle {
   get gliderFlare(): number { return this.gliderOpen ? this.gliderOut.flare : 0 }
   /** How far the board has swung overhead on screen, 0 to 1. */
   get gliderSwing(): number { return this.gliderPose.blend }
+  /** The wing as the cape sees it. One object, rewritten each frame. */
+  private readonly gliderCloth = { deployed: false, swing: 0, bankRad: 0, pitchRad: 0 }
   private crouchPulse = 0
   private maglevFlare = 0
   private shieldReachVisual = 1
@@ -1242,8 +1244,13 @@ export class Rey extends Vehicle {
     // Hold jump to crouch and charge, release to pop (#1753). A jump tapped just before a
     // touchdown waits for it, except straight after the glider, whose key it shares.
     if (this.gliderRecent > 0) this.ollie.buffer = 0
+    // Braking through a slide with the crouch held is a slide, not a jump being charged: the
+    // press is spent on it and letting go keeps the board on the ground. A crouch through a
+    // hard turn without the brake still winds a spin and pops.
+    if (this.ollie.charging && this.groundedNow && this.slide > 0.5 && pitchIn < -0.25) spendOllie(this.ollie)
     const pop = stepOllie(this.ollie, jumpHeld, this.groundedNow, steer, pitchIn, reyOllieCharge.value, dt)
-    const crouching = this.ollie.charging
+    // A spent press still holds him low on the board.
+    const crouching = this.ollie.charging || (this.ollie.spent && jumpHeld)
     let lip = 0
 
     // Free riding: slopes, the push, pumping, carving, the ollie and air stunts.
@@ -1663,6 +1670,11 @@ export class Rey extends Vehicle {
     if (attentionLook?.greet && this.isLocal && horizSpd < 2) this.greetings++
     const sc = this.social.control
     const look = sc.useLook ? sc.look : attentionLook
+    const wing = this.gliderCloth
+    wing.deployed = gliding
+    wing.swing = overhead
+    wing.bankRad = this.isLocal ? this.gliderBank : renderedBank
+    wing.pitchRad = this.gliderPitch
     const pose = {
       look: this.climbing ? undefined : look,
       wind: this.wind,
@@ -1693,9 +1705,13 @@ export class Rey extends Vehicle {
       towDirection: this.towDir,
       waving: this.waving && !this.zorbed,
       crouch: showBoard
-        ? Math.max(this.crouchPulse, this.grindBlend * 0.75, this.ollieCharge * 0.8, this.push.pulse * 0.3)
+        ? Math.max(this.crouchPulse, this.grindBlend * 0.75, this.ollieCharge * 0.8, this.slide * 0.6, this.push.pulse * 0.3)
         : this.crouchPulse,
       boardActive: showBoard && swing < 0.5,
+      // The cape stays on the rider's side of the deck wherever the board is: under the boots
+      // on the ride, and overhead as a roof while he hangs from it.
+      clothBoard: swing > 0.02 ? this.rig.boardAnchor : undefined,
+      glider: swing > 0 ? wing : undefined,
       physicalBank: true,
       // Remote silhouettes do not need collision queries for each boot.
       terrain: near ? this.footProbe : undefined,
@@ -1707,9 +1723,11 @@ export class Rey extends Vehicle {
     this.rig.update(pose)
     // Last, over the finished pose: the board swings up and both hands take its rails.
     this.gliderPose.apply(this.rig, this.gliderPitch)
+    this.rig.setGrip(this.gliderPose.grip, this.gliderPose.grip)
     // The rig hands its joints to the drawn skin inside `update`, before this pose exists.
-    // Hand them over once more, or the skin keeps the falling arms while the board flies above.
-    if (this.gliderPose.blend > 0) this.rig.copyExpression(this.rig)
+    // Publish it once more, or the skin keeps the falling arms while the board flies above
+    // and the cape is draped round arms that are no longer there.
+    if (this.gliderPose.blend > 0) this.rig.flushPose()
     this.ridePosition.position.copy(this.rig.rideEye)
     this.resetMotion = false
   }

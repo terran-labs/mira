@@ -15,6 +15,12 @@ export interface ReyMotionInput {
   readonly boardActive?: boolean
   /** Optional live deck transform when carried away from the normal board anchor. */
   readonly clothBoard?: Object3D
+  /**
+   * The overhead glider (#1753). `swing` runs 0 with the board at the boots to 1 with it held
+   * overhead; `bankRad` and `pitchRad` are the wing's own roll and nose-up pitch. The cape
+   * hangs in the wing's lee, so it streams behind the back and stays below the raised arms.
+   */
+  readonly glider?: Readonly<{ deployed: boolean; swing: number; bankRad: number; pitchRad: number }>
   /** True when the interpolated root already carries Rapier's board bank. */
   readonly physicalBank?: boolean
   readonly reset?: boolean

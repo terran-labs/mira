@@ -289,9 +289,9 @@ export class Parkour {
     if (rig.object.parent !== rey.object || rey.isHoverboarding || rey.zorbed) return
     if (this.state === 'air' || this.state === 'ground' || this.state === 'sprint') return
     this.applyPose(rig)
-    // The head follows its joint directly, but the suit has a mirrored
-    // skeleton. Publish both together without advancing the animation clock.
-    rig.syncPose(0)
+    // The head follows its joint directly, but the suit has a mirrored skeleton.
+    // Publish both together. The cape keeps its shape and speed through the move.
+    rig.flushPose()
   }
 
   private applyPose(rig: Rey['rig']) {

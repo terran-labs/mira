@@ -251,6 +251,9 @@ export class GliderPose {
 
   reset(): void { this.blend = 0 }
 
+  /** How firmly the hands hold the rails, 0 to 1. The fingers close as the palms arrive. */
+  get grip(): number { return smooth((this.blend - 0.5) / 0.4) }
+
   /** Advance the swing. Returns the eased blend. */
   step(dt: number, open: boolean): number {
     const step = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.1) : 0

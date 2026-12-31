@@ -13,9 +13,14 @@ export const OLLIE_COYOTE = 0.14
 export const OLLIE_BUFFER = 0.14
 /** Seconds between pops. */
 export const OLLIE_COOLDOWN = 0.34
-/** Pop speed as a share of `rey.hoverOllie`: a tap, and a full charge. */
-export const OLLIE_TAP = 0.88
-export const OLLIE_FULL = 1.25
+/**
+ * Pop speed as a share of `rey.hoverOllie`: a tap, and a full charge. At the default 10.8 m/s
+ * a tap leaves at 6.5 m/s (about 2.1 m high under Earth gravity) and a full charge at 9.0 m/s
+ * (about 4.1 m): a rider's jump, not a moon hop. The rail hop and the tow ollie keep the
+ * setting whole.
+ */
+export const OLLIE_TAP = 0.6
+export const OLLIE_FULL = 0.83
 /** Push, pump and the landing burst add nothing above this speed (m/s). Slopes still can. */
 export const BOARD_FLOW_CAP = 34
 /** Board tilt from the surface at touchdown: clean below the first, a slam above the second. */
@@ -151,16 +156,28 @@ export interface OllieState {
   /** The forward stick as it stood when the crouch began, and whether it has moved since. */
   pitchHeld: number
   flipArmed: boolean
+  /** This press was spent on something else (a braking slide). It charges nothing until let go. */
+  spent: boolean
 }
 
 export const newOllieState = (): OllieState => ({
-  held: false, charging: false, charge: 0, coyote: 0, buffer: 0, cooldown: 0, windYaw: 0, windFlip: 0, pitchHeld: 0, flipArmed: false,
+  held: false, charging: false, charge: 0, coyote: 0, buffer: 0, cooldown: 0, windYaw: 0, windFlip: 0, pitchHeld: 0, flipArmed: false, spent: false,
 })
 
 export function resetOllie(state: OllieState): void {
   state.held = state.charging = false
   state.charge = state.coyote = state.buffer = state.cooldown = state.windYaw = state.windFlip = state.pitchHeld = 0
-  state.flipArmed = false
+  state.flipArmed = state.spent = false
+}
+
+/**
+ * Give up the charge and keep this press from starting another. A rider who is braking
+ * through a slide holds the crouch for the slide, and letting go must not throw him in the air.
+ */
+export function spendOllie(state: OllieState): void {
+  state.charging = false
+  state.charge = state.windYaw = state.windFlip = 0
+  state.spent = true
 }
 
 export interface OllieOut {
@@ -197,7 +214,7 @@ export function stepOllie(
   let fire = false, power = 0
   if (jumpHeld) {
     const p = clamp(finite(pitch), -1, 1)
-    if (grounded && !state.charging) {
+    if (grounded && !state.charging && !state.spent) {
       state.charging = true
       state.pitchHeld = p
       state.flipArmed = Math.abs(p) < 0.2
@@ -217,7 +234,8 @@ export function stepOllie(
     if (state.charging && state.coyote > 0 && state.cooldown <= 0) {
       fire = true
       power = state.charge
-    } else if (!grounded) state.buffer = OLLIE_BUFFER
+    } else if (!grounded && !state.spent) state.buffer = OLLIE_BUFFER
+    state.spent = false
     state.charging = false
     state.charge = 0
   } else if (grounded && state.buffer > 0 && state.cooldown <= 0) fire = true

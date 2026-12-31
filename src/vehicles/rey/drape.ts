@@ -175,6 +175,8 @@ export class ReyDrape {
   private drift = 0
   private clearance = 0
   private tow = 0
+  /** 0 to 1: how far the board is overhead as a wing, sheltering the cape from rising air. */
+  private wing = 0
   private tailTurn = 0
   private turnVelocity = 0
   private tailRise = 0
@@ -323,7 +325,10 @@ export class ReyDrape {
     const rearFlow = forward * Math.cos(yaw) - lateral * Math.sin(yaw)
     const crossFlow = lateral * Math.cos(yaw) + forward * Math.sin(yaw)
     this.lift = lerp(this.lift, clamp(rearFlow * 0.039 + board * speed * 0.032 + glide * 0.48 + falling * 0.021, -0.13, 1.03), ease)
-    this.drift = lerp(this.drift, clamp(-crossFlow * 0.011 - steer * 0.05 + bank * 0.045, -0.22, 0.22), ease)
+    // Under the glider the body hangs level while the wing banks: the cape swings to the low side.
+    const wingBank = bounded(p.glider?.bankRad ?? 0, -1, 1) * bounded(p.glider?.swing ?? 0, 0, 1)
+    this.wing = p.reset ? bounded(p.glider?.swing ?? 0, 0, 1) : lerp(this.wing, bounded(p.glider?.swing ?? 0, 0, 1), ease)
+    this.drift = lerp(this.drift, clamp(-crossFlow * 0.011 - steer * 0.05 + bank * 0.045 + wingBank * 0.09, -0.22, 0.22), ease)
     this.tow = lerp(this.tow, Number(p.towed), ease)
     this.clearance = lerp(this.clearance, crouch * 0.14 + hearth * 0.08, ease)
     // A damped tail overshoots when the turn stops. Substep the spring so
@@ -594,6 +599,14 @@ export class ReyDrape {
       .applyQuaternion(this.frameRotation.setFromRotationMatrix(this.torsoMatrix).invert())
     if (transferring) air.copy(frame).negate()
     air.add(this.windTorso).addScaledVector(this.gravity, -hearth * (3.4 + .7 * Math.sin(this.breezePhase * 2)))
+    if (this.wing > 0) {
+      // He sinks under a board held a forearm above his head. The air that would lift the
+      // cape into his raised arms meets the deck first, and what reaches the cloth runs
+      // back along the underside. Take the rising part away in step with the swing.
+      const rising = -air.dot(this.gravity)
+      if (rising > 0) air.addScaledVector(this.gravity, rising * this.wing)
+      air.addScaledVector(this.gravity, 2.2 * this.wing)
+    }
     air.multiplyScalar(1 - gather)
     const h = dt / SIM_SUBSTEPS, invH2 = 1 / (h * h)
     const damping = Math.exp(-2.4 * h)

@@ -22,7 +22,8 @@
  */
 import { readGamepads } from '../../../shared/gamepad'
 import { whaleSharkTowPull, whaleSharkTowStiffness } from '../../../shared/whaleSharkParams'
-import { params, worldGravity, zorbMaglevBank, zorbMaglevLevel } from '../../../shared/params'
+import { worldGravity, zorbMaglevBank, zorbMaglevLevel } from '../../../shared/params'
+import { reyGrappleReelMult } from '../../vehicles/rey/params'
 import * as THREE from 'three/webgpu'
 import type { CordWire } from '../../../shared/protocol'
 import { nearestImage, wrapDelta } from '../../../shared/wrap'
@@ -50,12 +51,15 @@ type Vec3 = [number, number, number]
 
 export type { CordWire }
 
-export const REY_GRAPPLE_REEL_MULT = 2.4
-
+/**
+ * How many times faster Rey winds his cord in than a vehicle does. One setting holds it,
+ * `rey.grappleReelMult` in the Rey settings. Whatever a world sends, he never reels at less
+ * than double: that is what makes the cord a way to travel on foot.
+ */
 export function grappleReelMultiplier(kind?: string): number {
   if (kind !== 'rey') return 1
-  const value = (params as { rey?: { grappleReelMult?: number } }).rey?.grappleReelMult ?? REY_GRAPPLE_REEL_MULT
-  return Number.isFinite(value) ? THREE.MathUtils.clamp(value, 2, 4) : REY_GRAPPLE_REEL_MULT
+  const { def, value } = reyGrappleReelMult
+  return THREE.MathUtils.clamp(Number.isFinite(value) ? value : def.default, 2, 4)
 }
 
 export interface BungeeVehicle {
