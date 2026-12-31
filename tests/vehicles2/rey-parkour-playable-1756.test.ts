@@ -64,7 +64,7 @@ it.each([2, 9])('allows a late takeoff only near the lip (%i ticks)', delay => {
   expect(rey.body.linvel().y > 0).toBe(delay === 2)
 })
 
-it.each([.45, 1.1, 1.45])('vaults a %i m wall at speed with one measured palm and no position writes', height => {
+it.each([.45, 1.1, 1.45])('vaults a %s m wall at speed with one measured palm and no position writes', height => {
   const { rey, input, tick, box, move, translate } = scene()
   box(0, height, -9, 2, .45)
   input.y = 1

@@ -4,7 +4,8 @@ import type { RayCaster } from '../rayCast'
 import type { Vehicle } from '../Vehicle'
 import type { Rey } from './Rey'
 import { ContactIK } from './contactIK'
-import { REY_REST_HEIGHT, reyJumpSpeed, reyRunSpeed } from './params'
+import { REY_REST_HEIGHT, reyJumpSpeed, reyRunSpeed, reyShieldBaseRange, reyShieldThreshold, reyShieldVelGain } from './params'
+import { shieldReachForSpeed } from './shield'
 
 const { clamp, smoothstep } = MathUtils
 const noSensors = RAPIER.QueryFilterFlags.EXCLUDE_SENSORS
@@ -103,7 +104,11 @@ export class Parkour {
   private vault(rey: Rey, p: RAPIER.Vector, speed: number) {
     const { body } = rey
     const dir = this.travel, q = this.origin
-    const reach = .42 + speed * .16
+    // A chest-high obstacle otherwise trips the shield before the plant.
+    // Recheck it on each approach step and keep the shield for solid walls.
+    const launchRange = .42 + speed * .16
+    const reach = Math.max(launchRange, .42 + shieldReachForSpeed(speed + 1,
+      reyShieldBaseRange.value, reyShieldVelGain.value, reyShieldThreshold.value))
     const base = p.y - REY_REST_HEIGHT
     const knee = this.ray.cast(this.world, q.set(p.x, base + .39, p.z), dir, reach, true, noSensors, solids, body)
     const distance = knee?.timeOfImpact ?? Infinity
@@ -123,10 +128,12 @@ export class Parkour {
     if (!top || top.collider !== support || top.normal.y < .86) return false
     hand.copy(q).addScaledVector(down, top.timeOfImpact)
     const rise = hand.y - base
-    if (rise < .45 - 1e-4 || rise > 1.45 + 1e-4) return false
+    // Resting contacts can sink a few millimetres into the support.
+    if (rise < .445 || rise > 1.455) return false
     q.set(p.x, hand.y + 1.08, p.z).addScaledVector(dir, d + .18)
     this.rotation.setFromAxisAngle(down, Math.atan2(dir.x, -dir.z))
     if (this.world.intersectionWithShape(q, this.rotation, vaultRoom, noSensors, solids, undefined, body)) return false
+    if (d > launchRange && !this.pressed) return true
     this.speed = speed * .92
     this.vaultTime = clamp((d - .32) / this.speed, .09, .16)
     this.vaultY = p.y
@@ -255,6 +262,7 @@ export class Parkour {
           this.travel.set(v.x, 0, v.z).divideScalar(speed)
           if (this.vault(rey, p, speed)) {
             forward.copy(this.travel)
+            if (this.state === 'sprint') return true
             out.copy(forward).multiplyScalar(this.speed).sub(v)
             out.y = Math.min(17, this.vaultRise * (2 - dt / this.vaultTime) / this.vaultTime) - v.y + gravity * dt
             this.elapsed = dt
@@ -310,7 +318,7 @@ export class Parkour {
       const w = smoothstep(t, 0, .12) * (1 - smoothstep(t, .22, .36))
       pelvis.position.y -= .55 * w
       torso.rotation.x -= 1.15 * w
-      torso.rotation.z += this.side * .62 * w
+      torso.rotation.z -= this.side * .62 * w
       leftLeg.hip.rotation.z += this.side * w
       rightLeg.hip.rotation.z += this.side * w
       leftLeg.knee.rotation.x -= .9 * w
