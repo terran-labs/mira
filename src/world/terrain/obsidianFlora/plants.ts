@@ -32,26 +32,34 @@ const UP = v3(0, 1, 0)
 const smooth = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
 
 /**
- * Cretaceous primordial emerald, jade, blue-teal, and bioluminescent cyan palette for Fire (#1700).
+ * Grounded Cretaceous prehistoric olive, deep moss, charcoal-olive, golden-ochre, aged rust,
+ * and pale silvery-sage seed-head palette for Fire (#1700 Round 2).
  * Legacy saved Obsidian worlds (`onFire = false`) keep the warm mineral volcanicInk palette.
  */
 export const CRETACEOUS_GLASS_INK = {
-  deepShadow: 0x091a1a,
-  basaltMoss: 0x132824,
-  sheathJade: 0x20473f,
-  deepForest: 0x0c2d25,
-  emerald: 0x166d4a,
-  brightEmerald: 0x35ab69,
-  deepTeal: 0x0b2e33,
-  jadeTeal: 0x19786b,
-  vividTeal: 0x1e8b7b,
-  brightJade: 0x4cc49e,
-  paleAqua: 0x76dfd2,
-  deepBud: 0x123847,
-  midBloom: 0x1e7e8c,
-  brightBloom: 0x30b5ad,
-  bioCyan: 0x7ef2ea,
-  pollenGold: 0xffd978,
+  deepShadow: 0x12150e,
+  basaltMoss: 0x1d2515,
+  sheathJade: 0x354322,
+  deepForest: 0x1d2c15,
+  emerald: 0x32471f,
+  brightEmerald: 0x556c2f,
+  deepTeal: 0x1b2716,
+  jadeTeal: 0x364924,
+  vividTeal: 0x4b5e2e,
+  brightJade: 0x6c7c3e,
+  paleAqua: 0xaab9ab,
+  // Pale silvery-sage stippled seed heads (Artboard B bottom-right beside lava).
+  seedPore: 0x283429,
+  seedDark: 0x475647,
+  seedMid: 0x778979,
+  seedPale: 0xaab9ab,
+  // Aged rust/ochre touch for older outer fern tips and muted sage-gold flowering spire spikes.
+  rustFrond: 0x6d4f25,
+  deepBud: 0x28351b,
+  midBloom: 0x485c2a,
+  brightBloom: 0x6c823e,
+  bioCyan: 0x8ea35a,
+  pollenGold: 0x9eb054,
 } as const
 
 class Shape {
@@ -380,7 +388,13 @@ function fern(s: Shape, tier: Tier, random: () => number, onFire: boolean) {
     // Up from the crack, over, and down at the tip.
     const spine = (t: number) => dir.clone().multiplyScalar(long * t ** 1.05 + 0.02).add(v3(0, -0.05 + high * 1.16 * sin(PI * 0.66 * t ** 0.8) * (1 - 0.18 * t), 0))
     const leafColour = (t: number, e: number) => onFire
-      ? settle(mixInk(c.deepTeal, c.emerald, 0.12 + 0.55 * young + 0.28 * t).lerp(ink(c.brightJade), 0.08 + 0.55 * e), t)
+      ? settle(
+          (i % 4 === 0
+            ? mixInk(c.deepTeal, c.rustFrond, 0.14 + 0.50 * young + 0.28 * t)
+            : mixInk(c.deepTeal, c.emerald, 0.12 + 0.55 * young + 0.28 * t)
+          ).lerp(ink(c.brightJade), 0.08 + 0.45 * e),
+          t,
+        )
       : settle(mixInk(paint.ironwood, paint.rust, 0.1 + 0.6 * young + 0.25 * t).lerp(ink(paint.brass), 0.04 + 0.5 * e), t)
     const up = (p: V) => v3(p.x * 0.6, 0.75, p.z * 0.6)
     const reach = (t: number) => 0.2 * sin(PI * (0.2 + 0.77 * t)) ** 0.75
@@ -482,11 +496,82 @@ function moss(s: Shape, tier: Tier, random: () => number, onFire: boolean) {
   }
 }
 
-/** Fire (`onFire = true`) grows vibrant Cretaceous emerald, jade, and cyan flora (#1700); legacy Obsidian keeps mineral tones. */
+/** Calibrated night-glow weight for Fire clustered pale seed heads across LOD tiers 0..2. */
+const SEED_LIGHT = [1, 1.07, 1.24]
+
+/**
+ * Artboard B clustered round pale stippled seed heads on slender curved olive stalks rising out
+ * of a tight dark mossy-olive leaf collar (#1700 Round 2). Strictly inside OBSIDIAN_SHAPE.globe.
+ */
+function seedHeads(s: Shape, tier: Tier, random: () => number) {
+  const c = CRETACEOUS_GLASS_INK
+  s.foot = 0.12
+  // Basal mossy-olive rosette collar hugging the ground around the stalks.
+  const leaves = [28, 16, 10][tier], rows = [4, 3, 2][tier]
+  for (let i = 0; i < leaves; i++) {
+    const a = i * GOLDEN + 0.18 * random(), out = v3(cos(a), 0, sin(a)), side = v3(-sin(a), 0, cos(a))
+    const long = 0.34 + 0.16 * random(), arch = 0.16 + 0.14 * random(), width = [0.052, 0.068, 0.082][tier]
+    const tone = 0.78 + 0.34 * random()
+    const aged = i % 5 === 0
+    s.patch(tier === 2 ? 1 : 2, rows, (u, v) => {
+      const e = u * 2 - 1, w = width * sin(PI * (0.12 + 0.88 * v))
+      const p = out.clone().multiplyScalar(0.05 + long * v)
+        .addScaledVector(UP, -0.05 + arch * sin(PI * 0.78 * v) - 0.04 * v * v)
+        .addScaledVector(side, e * w)
+      const tint = (aged ? mixInk(c.deepForest, c.rustFrond, 0.25 + 0.65 * v) : mixInk(c.deepForest, c.brightEmerald, 0.12 + 0.76 * v))
+        .multiplyScalar(tone * (0.55 + 0.45 * smooth(0, 0.24, p.y)))
+        .lerp(s.ground, (1 - v) * 0.55)
+      return { p, tint, sway: 0.04 * v, soft: 0.2 * v }
+    }, p => v3(p.x * 0.7, 0.85, p.z * 0.7), 0.45)
+  }
+  // 4 clustered spherical stippled pale-sage seed heads at staggered heights on curved dark stalks.
+  const orbs = [
+    { x: 0.01, y: 0.78, z: -0.01, r: 0.215, main: true },
+    { x: 0.24, y: 0.59, z: 0.15, r: 0.165, main: false },
+    { x: -0.22, y: 0.55, z: 0.17, r: 0.155, main: false },
+    { x: 0.06, y: 0.50, z: -0.24, r: 0.145, main: false },
+  ] as const
+  const uSegs = [12, 8, 6][tier], vSegs = [8, 6, 4][tier]
+  for (let k = 0; k < orbs.length; k++) {
+    const o = orbs[k]
+    const headBase = v3(o.x, o.y - o.r * 0.82, o.z)
+    const stalkPath = (t: number) => v3(
+      o.x * (0.22 * t + 0.78 * t * t),
+      -0.06 + (headBase.y + 0.06) * t,
+      o.z * (0.22 * t + 0.78 * t * t),
+    )
+    stem(s, [6, 4, 3][tier], [0, 0.35, 0.72, 1], stalkPath, t => 0.022 * (1 - 0.35 * t), t => ({
+      tint: mixInk(c.basaltMoss, c.sheathJade, t).lerp(s.ground, Math.max(0, 1 - t * 3)),
+      sway: 0.06 * t * t,
+    }))
+    const centre = v3(o.x, o.y, o.z)
+    s.patch(uSegs, vSegs, (u, v) => {
+      const a = u * TAU, b = (0.04 + 0.92 * v) * PI
+      const pore = 0.5 + 0.5 * sin(a * 7 + k * 1.9) * cos(b * 6 - k * 1.3)
+      const rad = o.r * (0.96 + 0.06 * pore)
+      const dir = v3(sin(b) * cos(a), cos(b), sin(b) * sin(a))
+      const p = centre.clone().addScaledVector(dir, rad)
+      // Shadowed mossy underside, stippled pale silvery-sage crown (Artboard B seed heads).
+      const topShare = smooth(-0.65, 0.75, dir.y)
+      const tint = mixInk(c.seedDark, c.seedMid, topShare)
+        .lerp(ink(c.seedPale), smooth(0.35, 0.9, topShare) * (0.55 + 0.45 * pore))
+        .lerp(ink(c.seedPore), smooth(0.76, 0.98, 1 - pore) * 0.45)
+      // Subtle night-only core glow on the main orb, calibrated across all 3 LODs.
+      const ember = o.main
+        ? -0.26 * SEED_LIGHT[tier] * smooth(0.25, 0.7, sin(b)) * Math.max(0, cos(a * 2 - 1.4)) ** 2
+        : 0
+      return { p, tint, sway: 0.065 * (o.y / 0.8), silver: 0.16 * topShare, soft: 0.45 * topShare, ember }
+    }, p => p.clone().sub(centre), 0.7, true)
+  }
+}
+
+/** Fire (`onFire = true`) grows grounded Cretaceous olive, moss, and pale seed-head flora (#1700 Round 2); legacy Obsidian keeps mineral tones. */
 export function growPlant(kind: ObsidianKind, tier: Tier, onFire = true): T.BufferGeometry {
   const s = new Shape(soilTone(onFire)), random = rng(86400 + kind.length * 31 + kind.charCodeAt(0))
-  if (kind === 'globe') globe(s, tier, 0.6, 0.22, random, 1, onFire)
-  else if (kind === 'spire') spire(s, tier, random, onFire)
+  if (kind === 'globe') {
+    if (onFire) seedHeads(s, tier, random)
+    else globe(s, tier, 0.6, 0.22, random, 1, false)
+  } else if (kind === 'spire') spire(s, tier, random, onFire)
   else if (kind === 'reed') reed(s, tier, random, onFire)
   else if (kind === 'fern') fern(s, tier, random, onFire)
   else moss(s, tier, random, onFire)

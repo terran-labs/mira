@@ -47,13 +47,14 @@ interface Near { item: Item; x: number; z: number; d: number }
 
 const smooth = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
 
-/** A plant's own shade: lighter or darker, with subtle chlorophyll or mineral shift while preserving the globe heart threshold. */
+/** A plant's own shade: richer earthy tonal variation across individuals while preserving the globe heart threshold. */
 function shade(site: ObsidianSite, onFire: boolean): T.Color {
-  // Fire's moss ends in the ground's own colour, so its shade stays close while varying cushion vibrancy.
-  if (onFire && site.kind === 'moss') return new T.Color(0.94 + 0.1 * site.tint, 0.96 + 0.14 * site.tint, 0.94 + 0.12 * site.tint)
-  const light = 0.84 + 0.32 * site.tint, warm = ((site.tint * 7.31) % 1 - 0.5) * 0.16
+  // Fire's moss blends naturally into dark mossy volcanic loam with organic sunlit/shaded cushion variation.
+  if (onFire && site.kind === 'moss') return new T.Color(0.84 + 0.22 * site.tint, 0.88 + 0.22 * site.tint, 0.80 + 0.16 * site.tint)
+  const light = onFire ? 0.72 + 0.42 * site.tint : 0.84 + 0.32 * site.tint
+  const warm = ((site.tint * 7.31) % 1 - 0.5) * 0.22
   return onFire
-    ? new T.Color(light * (1 + warm), light * 1.04, light * (1 - warm))
+    ? new T.Color(light * (1 + warm), light * (1.02 + warm * 0.2), light * (0.94 - warm))
     : new T.Color(light * (1 + warm), light, light * (1 - warm))
 }
 

@@ -71,8 +71,8 @@ describe('Cretaceous primordial Fire flora overhaul (#1700)', () => {
     expect(firstPositions[0]).not.toBe(firstPositions[1])
   }, 60_000)
 
-  it('uses vibrant emerald, jade, and blue-teal chlorophyll pigments with zero muddy brown foliage', () => {
-    const foliageHexes = [
+  it('uses grounded multi-species deep olive and moss greens with golden-amber rims (no daytime mint wash)', () => {
+    const dayFoliageHexes = [
       CRETACEOUS_FIRE_INK.deepPine,
       CRETACEOUS_FIRE_INK.midPine,
       CRETACEOUS_FIRE_INK.brightPine,
@@ -92,20 +92,40 @@ describe('Cretaceous primordial Fire flora overhaul (#1700)', () => {
       CRETACEOUS_GLASS_INK.jadeTeal,
       CRETACEOUS_GLASS_INK.vividTeal,
       CRETACEOUS_GLASS_INK.brightJade,
-      CRETACEOUS_GLASS_INK.bioCyan,
     ]
-    for (const hex of foliageHexes) {
+    for (const hex of dayFoliageHexes) {
       const c = new THREE.Color(hex).convertLinearToSRGB()
-      // True chlorophyll green or blue-teal: green channel dominates red, never rust/umber/brown.
-      expect(c.g, `0x${hex.toString(16)}`).toBeGreaterThan(c.r * 1.25)
+      // Grounded earthy prehistoric olive/moss: green leads red AND blue stays well below green (no mint/cyan wash).
+      expect(c.g, `0x${hex.toString(16)} g>r`).toBeGreaterThan(c.r * 1.05)
+      expect(c.b, `0x${hex.toString(16)} non-cyan`).toBeLessThan(c.g * 0.85)
     }
 
-    // Backlit leaf transmission scatters emerald-jade light rather than rusty orange.
-    const [tr, tg, tb] = CRETACEOUS_FIRE_LIGHT.transmission
-    expect(tg).toBeGreaterThan(tr * 1.8)
-    expect(tb).toBeGreaterThan(tr * 1.3)
+    // Distinct species greens across umbrella tree (pine), volcanic palm/fern, and broad low palm (cycad).
+    expect(CRETACEOUS_FIRE_INK.midPine).not.toBe(CRETACEOUS_FIRE_INK.midTeal)
+    expect(CRETACEOUS_FIRE_INK.midTeal).not.toBe(CRETACEOUS_FIRE_INK.midCycad)
+    expect(CRETACEOUS_FIRE_INK.midPine).not.toBe(CRETACEOUS_FIRE_INK.midCycad)
 
-    // Every Fire understory species carries vibrant green/teal peak pigments across all three LODs.
+    // Warm golden-amber sunlit leaf transmission by day; turquoise reserved strictly for night bioluminescence.
+    const [tr, tg, tb] = CRETACEOUS_FIRE_LIGHT.transmission
+    expect(tr).toBeGreaterThan(tb * 2)
+    expect(tg).toBeGreaterThan(tb * 2)
+    const [br, bg, bb] = CRETACEOUS_FIRE_LIGHT.bioCyan
+    expect(bb).toBeGreaterThan(br * 4)
+    expect(bg).toBeGreaterThan(br * 4)
+
+    // Artboard B silhouettes: umbrella-canopy prehistoric tree has widest canopy in upper half (not lower Christmas cone),
+    // and Fire globe grows clustered round pale silvery-sage seed heads inside OBSIDIAN_SHAPE.globe.
+    const umbrella = grow('araucaria', 0, 802)
+    const upPos = umbrella.getAttribute('position')
+    let lowMaxR = 0, highMaxR = 0
+    for (let i = 0; i < upPos.count; i++) {
+      const y = upPos.getY(i), r = Math.hypot(upPos.getX(i), upPos.getZ(i))
+      if (y > 2.5 && y < 5.2) lowMaxR = Math.max(lowMaxR, r)
+      if (y >= 6.0) highMaxR = Math.max(highMaxR, r)
+    }
+    expect(highMaxR, 'umbrella upper canopy wider than lower trunk').toBeGreaterThan(lowMaxR * 2)
+    umbrella.dispose()
+
     for (const kind of OBSIDIAN_KINDS) {
       for (const tier of [0, 1, 2] as const) {
         const geo = growPlant(kind, tier, true)
@@ -113,13 +133,28 @@ describe('Cretaceous primordial Fire flora overhaul (#1700)', () => {
         let maxGOverR = 0
         for (let i = 0; i < pigment.count; i++) {
           const r = pigment.getX(i), g = pigment.getY(i)
-          if (g > 0.04) maxGOverR = Math.max(maxGOverR, g / Math.max(r, 1e-4))
+          if (g > 0.02) maxGOverR = Math.max(maxGOverR, g / Math.max(r, 1e-4))
         }
-        expect(maxGOverR, `${kind} tier ${tier} emerald/teal richness`).toBeGreaterThan(1.5)
+        expect(maxGOverR, `${kind} tier ${tier} olive/moss green`).toBeGreaterThan(1.15)
         geo.dispose()
       }
     }
   })
+
+  it('gathers Fire undergrowth into tight layered grove thickets around tall canopy trunks', () => {
+    const sampler = fireSampler(397952)
+    const ground = fireBaseGround(sampler)
+    const forest = fireSites(sampler, ground.liquid, ground.banks)
+    const tall = forest.filter(s => s.kind === 'araucaria' || s.kind === 'fern')
+    const under = forest.filter(s => s.kind === 'cycad' || s.kind === 'rosette')
+    expect(tall.length).toBeGreaterThan(10)
+    expect(under.length).toBeGreaterThan(10)
+    let nearTrunk = 0
+    for (const u of under) {
+      if (tall.some(t => Math.hypot(u.x - t.x, u.z - t.z) <= 10)) nearTrunk++
+    }
+    expect(nearTrunk / under.length, 'share of low palms/rosettes tucked within 10 m of tall trunks').toBeGreaterThan(0.55)
+  }, 60_000)
 
   it('keeps Fire flora shaders compiling cleanly on desktop and mobile with zero extra buffers', () => {
     const map = new THREE.DataTexture(new Uint8Array([40, 210, 165, 255]), 1, 1)

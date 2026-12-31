@@ -253,23 +253,25 @@ export function* obsidianPlantSiteSteps(
         if (place(p.x, p.z, kind, lo + (hi - lo) * roll * (0.4 + 0.6 * roll))) got++
       }
     }
+    // Tighter organic thicket footprints on Fire so clumps knit into lush groves with open loam clearings (#1700 Round 2).
+    const tight = look === LOOK_OBSIDIAN ? 1 : 0.68
     if (flower) {
       for (let i = 0; i < 12; i++) {
         draws(seed + 1, i)
-        const p = scatter(cx, cz, ux, uz, 3, 3, seed)
+        const p = scatter(cx, cz, ux, uz, 3 * tight, 3 * tight, seed)
         if (place(p.x, p.z, 'spire', 0.88 + 0.26 * random())) break
       }
     }
     if (kind === 'reeds') {
       // Five stems to a root, so three to eight roots make a stand of 15 to 40.
-      fill(3 + Math.floor(5.99 * big), 'reed', 2.6 + 1.6 * big, 1.6 + 0.9 * big, 0.6, 1.2)
-      fill(count, 'fern', 7.5, 5.5, 0.75, 1.15)
+      fill(3 + Math.floor(5.99 * big), 'reed', (2.6 + 1.6 * big) * tight, (1.6 + 0.9 * big) * tight, 0.6, 1.2)
+      fill(count, 'fern', 7.5 * tight, 5.5 * tight, 0.75, 1.15)
     } else if (kind === 'globes') {
-      fill(4 + Math.floor(5.99 * big), 'globe', 6.5 + 2.5 * big, 4 + 2 * big, 0.55, 1.5)
-      if (ferns < 0.4) fill(2, 'fern', 8, 5, 0.75, 1.1)
+      fill(4 + Math.floor(5.99 * big), 'globe', (6.5 + 2.5 * big) * tight, (4 + 2 * big) * tight, 0.55, 1.5)
+      if (ferns < 0.4) fill(2, 'fern', 8 * tight, 5 * tight, 0.75, 1.1)
     } else {
-      fill(4 + Math.floor(5.99 * big), 'fern', 5.5 + 2 * big, 3.2 + big, 0.75, 1.45)
-      if (globes < 0.35) fill(1, 'globe', 7, 5, 0.7, 1.2)
+      fill(4 + Math.floor(5.99 * big), 'fern', (5.5 + 2 * big) * tight, (3.2 + big) * tight, 0.75, 1.45)
+      if (globes < 0.35) fill(1, 'globe', 7 * tight, 5 * tight, 0.7, 1.2)
     }
     if (sites.length === before) return 0
     yield
@@ -277,7 +279,7 @@ export function* obsidianPlantSiteSteps(
     const cushions = 5 + Math.floor(5.99 * big)
     for (let i = 0; i < cushions * 5; i++) {
       draws(seed + 5, i)
-      const p = scatter(cx, cz, ux, uz, 4.6 + 2 * big, 2.9 + 1.3 * big, seed)
+      const p = scatter(cx, cz, ux, uz, (4.6 + 2 * big) * tight, (2.9 + 1.3 * big) * tight, seed)
       let mx = p.x, mz = p.z
       const last = sites[sites.length - 1], step = 0.3 + 0.75 * random()
       if (i % 3 && last.kind === 'moss') {
@@ -288,7 +290,7 @@ export function* obsidianPlantSiteSteps(
         place(last.x + a / d * gap, last.z + b / d * gap, 'moss', step)
         continue
       }
-      const q = scatter(cx, cz, ux, uz, 4.6 + 2 * big, 2.9 + 1.3 * big, seed)
+      const q = scatter(cx, cz, ux, uz, (4.6 + 2 * big) * tight, (2.9 + 1.3 * big) * tight, seed)
       if (ground(q.x, q.z) < ground(mx, mz)) { mx = q.x; mz = q.z }
       place(mx, mz, 'moss', i < cushions * 1.5 ? 0.75 + 0.7 * random() : 0.3 + 0.4 * random())
     }
@@ -360,6 +362,31 @@ export function* obsidianPlantSiteSteps(
     if (yield* clump(start.x + a / d * out, start.z + b / d * out, made % 2 ? 'reeds' : 'globes', 0.5 * random(), false)) made++
   }
 
+  // On Fire, gather lush moss, ferns, and round pale seed heads directly around tall canopy trunks
+  // so undergrowth nests beneath umbrella trees and palms rather than scattering evenly (#1700 Round 2).
+  if (look !== LOOK_OBSIDIAN && standing.length > 0) {
+    for (let i = 0; i < standing.length; i++) {
+      if (i % 24 === 0) yield
+      const tree = standing[i]
+      if (tree.radius < 2.2) continue
+      const tSeed = hash2(Math.floor(tree.x * 2), Math.floor(tree.z * 2), data.seed ^ 0x1700) | 0
+      turn = hash2(tSeed, 0x7475, stream) / 4294967296
+      draws(tSeed, 0)
+      if (random() > 0.68) continue
+      const skirt = (n: number, kind: ObsidianKind, rMin: number, rMax: number, sMin: number, sMax: number) => {
+        for (let k = 0, got = 0; k < n * 4 && got < n; k++) {
+          draws(tSeed + 1 + OBSIDIAN_KINDS.indexOf(kind), k)
+          const a = random() * TAU
+          const dist = tree.radius + rMin + random() * (rMax - rMin)
+          if (place(tree.x + Math.cos(a) * dist, tree.z + Math.sin(a) * dist, kind, sMin + (sMax - sMin) * random())) got++
+        }
+      }
+      skirt(3, 'fern', 0.4, 2.8, 0.75, 1.3)
+      skirt(2, 'globe', 0.8, 3.4, 0.7, 1.25)
+      skirt(4, 'moss', 0.2, 3.0, 0.55, 1.15)
+    }
+  }
+
   // The rest of the glass, in its own stretches of growth with bare glass between.
   const CELL = 46, cells = Math.floor(size / CELL), half = size * 0.5
   for (let cz = 0; cz < cells; cz++) for (let cx = 0; cx < cells; cx++) {
@@ -368,7 +395,8 @@ export function* obsidianPlantSiteSteps(
     const x = -half + (cx + 0.2 + 0.6 * random()) * CELL, z = -half + (cz + 0.2 + 0.6 * random()) * CELL
     const roll = random(), pick = random(), big = random()
     const patch = fbm(x * 0.0061 + 3.7, z * 0.0061 - 9.2, data.seed ^ 0x86, 3)
-    if (roll > 0.12 + 1.9 * patch || glassRichness(look, x, z, size) <= 0) continue
+    const baseRoll = look === LOOK_OBSIDIAN ? 0.12 : 0.07
+    if (roll > baseRoll + 1.9 * patch || glassRichness(look, x, z, size) <= 0) continue
     const y = ground(x, z)
     if (!(y > SEA_LEVEL + SHORE_CLEAR)) continue
     const dx = wrapDelta(start.x, x, size), dz = wrapDelta(start.z, z, size)

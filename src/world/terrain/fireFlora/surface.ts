@@ -29,45 +29,54 @@ export const tile = { bark: 0, pine: 1, fern: 2, cycad: 3, petal: 4, scale: 5, s
 const size = 512
 
 /**
- * Cretaceous primordial oasis palette for Veslanis / Fire (#1700).
- * Kept self-contained in fireFlora so shared terrain palettes stay untouched.
+ * Cretaceous primordial prehistoric palette for Veslanis / Fire (#1700, Round 2).
+ * Uses 4 distinct grounded dark olive, deep moss, shadow-pine, and charcoal-olive species
+ * tones with warm golden-amber sunlit rims and subtle rust/ochre on older lower fronds.
+ * Turquoise is reserved strictly for night bioluminescent glow and the rare rosette accent.
  */
 export const CRETACEOUS_FIRE_INK = {
-  charcoal: 0x16161a,
-  basaltBark: 0x242327,
-  darkWood: 0x332c2d,
-  mossBark: 0x2d463c,
-  barkRim: 0x4b6a5b,
-  deepShadow: 0x0b201f,
-  deepPine: 0x113a2e,
-  midPine: 0x1d7253,
-  brightPine: 0x32ab79,
-  sunEmerald: 0x72e4a8,
-  deepTeal: 0x0e383b,
-  midTeal: 0x18746f,
-  vividTeal: 0x2cb090,
-  sunTeal: 0x7aecc2,
-  deepCycad: 0x113d3a,
-  midCycad: 0x1d7870,
-  brightCycad: 0x35b39c,
-  aquaTip: 0x8af2d8,
-  veinCyan: 0x5de2c8,
-  rachisDark: 0x1c463e,
-  rachisLight: 0x3e8978,
-  bioBase: 0x134242,
-  bioMid: 0x269a8f,
-  bioGlow: 0x94faf0,
-  coneDark: 0x241d22,
-  coneCoral: 0xb23b32,
-  coneEmber: 0xea6f36,
-  coneGold: 0xffc066,
+  charcoal: 0x151412,
+  basaltBark: 0x25231e,
+  darkWood: 0x362d24,
+  mossBark: 0x2c3620,
+  barkRim: 0x52573b,
+  deepShadow: 0x10130c,
+  // Species 1 (Umbrella-canopy prehistoric tree): deep dark olive with warm sunlit olive-gold tips.
+  deepPine: 0x192112,
+  midPine: 0x2c391c,
+  brightPine: 0x445428,
+  sunEmerald: 0x6f7c3b,
+  // Species 2 (Volcanic palm / tree-fern): lush dark prehistoric moss with warm amber-olive veins and aged rust touch.
+  deepTeal: 0x162413,
+  midTeal: 0x28401e,
+  vividTeal: 0x3f5d2a,
+  sunTeal: 0x72863d,
+  agedRust: 0x6e4e24,
+  // Species 3 (Broad low volcanic palm / cycad): deep shadowy forest-sage green with sunlit golden-olive tips.
+  deepCycad: 0x142218,
+  midCycad: 0x243b25,
+  brightCycad: 0x3b5733,
+  aquaTip: 0x687b46,
+  veinCyan: 0x867e3e,
+  rachisDark: 0x2a2417,
+  rachisLight: 0x544a2a,
+  // Species 4 (Rare nocturnal rosette): dark slate-teal by day, turquoise bioluminescent glow after dusk.
+  bioBase: 0x122424,
+  bioMid: 0x1c4a49,
+  bioGlow: 0x6cd8d2,
+  coneDark: 0x241a16,
+  coneCoral: 0x8c3a24,
+  coneEmber: 0xc96628,
+  coneGold: 0xe8a848,
 } as const
 
 export const CRETACEOUS_FIRE_LIGHT = {
-  transmission: [0.46, 0.98, 0.72] as const,
-  bioCyan: [0.18, 0.92, 0.94] as const,
-  warmCone: [1.0, 0.42, 0.14] as const,
-  canopy: 0.56,
+  /** Warm golden-amber sunlit leaf transmission by day (Artboard B rim light). */
+  transmission: [0.88, 0.78, 0.30] as const,
+  /** Cool turquoise-cyan reserved strictly for night bioluminescence. */
+  bioCyan: [0.16, 0.88, 0.92] as const,
+  warmCone: [0.96, 0.44, 0.16] as const,
+  canopy: 0.48,
 } as const
 
 const ink = Object.fromEntries(Object.entries(CRETACEOUS_FIRE_INK).map(([name, hex]) =>
@@ -116,10 +125,11 @@ export function atlas(seed: number, mobile: boolean) {
           ctx.translate(256, y)
           ctx.scale(side, 1)
           const g = ctx.createLinearGradient(0, 0, length, -rise)
+          const aged = (fern || k === tile.cycad) && i < Math.round(n * 0.22) && rand() < 0.55
           g.addColorStop(0, pine ? ink.deepPine : fern ? ink.deepTeal : ink.deepCycad)
           g.addColorStop(0.28, pine ? ink.midPine : fern ? ink.midTeal : ink.midCycad)
-          g.addColorStop(0.78, pine ? ink.brightPine : fern ? ink.vividTeal : ink.brightCycad)
-          g.addColorStop(1, pine ? ink.sunEmerald : fern ? ink.sunTeal : ink.aquaTip)
+          g.addColorStop(0.76, aged ? ink.agedRust : pine ? ink.brightPine : fern ? ink.vividTeal : ink.brightCycad)
+          g.addColorStop(1, aged ? ink.veinCyan : pine ? ink.sunEmerald : fern ? ink.sunTeal : ink.aquaTip)
           ctx.fillStyle = g
           ctx.beginPath()
           ctx.moveTo(-5, 0)
@@ -176,12 +186,12 @@ export function atlas(seed: number, mobile: boolean) {
       const gradient = ctx.createLinearGradient(0, 512, 0, 0)
       const colors =
         k === tile.petal
-          ? [ink.deepTeal, ink.midTeal, ink.vividTeal, ink.brightCycad, ink.bioGlow]
+          ? [ink.deepShadow, ink.bioBase, ink.bioMid, ink.brightCycad, ink.bioGlow]
           : k === tile.scale
             ? [ink.coneDark, ink.coneCoral, ink.coneEmber, ink.coneGold]
             : k === tile.bark
               ? [ink.charcoal, ink.basaltBark, ink.mossBark]
-              : [ink.bioBase, ink.bioMid, ink.bioGlow]
+              : [ink.deepShadow, ink.bioBase, ink.bioMid]
       colors.forEach((c, i) => gradient.addColorStop(i / (colors.length - 1), c))
       ctx.fillStyle = gradient
       ctx.fillRect(0, 0, 512, 512)
@@ -305,8 +315,8 @@ export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
     .mul(smoothstep(-0.06, 0, toSun.y))
   const scatter = (colour: T.Node<'vec3'>, leafy: T.Node<'float'>) =>
     colour.mul(vec3(...CRETACEOUS_FIRE_LIGHT.transmission)).mul(leafy).mul(light)
-  // Warmth above zero pulses gently day and night (warm volcanic cycad cones; cyan fern croziers and rosette blossoms).
-  const burn = pulse.mul(dusk.mul(2.4).add(1.15))
+  // Warmth above zero pulses gently on warm volcanic cones and night-bioluminescent rosettes.
+  const burn = pulse.mul(dusk.mul(2.3).add(0.45))
   const heat = warmth.max(0).mul(burn).mul(hotPaint(max(tex.r, tex.b)))
   // Below zero it is a subtle night-only bioluminescent spore sparkle at araucaria branch tips.
   const rib = smoothstep(0.02, 0.09, uv().x.mul(4).fract().sub(0.5).abs())

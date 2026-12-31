@@ -20,10 +20,10 @@ const WARM_FROM = 1.05, WARM_TO = 1.065
 const EMBER_FROM = 28, EMBER_TO = 85
 /** No point of a plant higher up its shape than this, in metres, can meet the ground, so it need not read it. */
 const FOOT_ZONE = 0.3
-/** Cretaceous chlorophyll rim sheen and cyan-aquamarine night bioluminescence for Fire (#1700). */
-const CRETACEOUS_GLASS_RIM = [0.032, 0.115, 0.105] as const
-const CRETACEOUS_GLASS_GLOW = [0.16, 0.92, 0.95] as const
-const CRETACEOUS_GLASS_GLOW_GAIN = 0.48
+/** Warm sunlit golden-olive rim sheen by day and turquoise night bioluminescence after dark (#1700). */
+const CRETACEOUS_GLASS_RIM = [0.11, 0.095, 0.032] as const
+const CRETACEOUS_GLASS_GLOW = [0.14, 0.86, 0.88] as const
+const CRETACEOUS_GLASS_GLOW_GAIN = 0.44
 
 export function obsidianSurface(worldSize: number, onFire = true) {
   /** The wind: its direction, how far it bends a plant, and where its slow wave has got to (radians). */

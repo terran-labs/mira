@@ -217,30 +217,53 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
     sites.push({ x, y, z, kind, scale, yaw: random() * Math.PI * 2 })
     planted.register({ x, z, radius, category: kind, clearance: 0 })
   }
-  // Trail-like bands across the flanks. Leave open country between groves.
+  /** Soil-hollow interior score (0..1): denser in deep soil cores, thinning naturally toward rocky edges. */
+  const soilCore = (x: number, z: number) => {
+    let ok = 0
+    for (const [dx, dz] of [[6, 0], [-6, 0], [0, 6], [0, -6]] as const) {
+      if (permitsRoot(sampler, wrapCoord(x + dx, size), wrapCoord(z + dz, size))) ok++
+    }
+    return ok / 4
+  }
+  // Layered Cretaceous groves & thickets (#1700 Round 2): cluster canopy trees tightly in soil cores
+  // with open dark volcanic loam/rock clearings between groves rather than uniform chess-piece scatter.
   const reach = Math.min(size * 0.48, layout.islandRadius * 1.25)
-  const groups = Math.min(110, Math.max(16, Math.round(reach / 11)))
+  const groups = Math.min(115, Math.max(18, Math.round(reach / 10.5)))
   for (let i = 0; i < groups; i++) {
     yield
     const a = random() * Math.PI * 2,
       r = reach * Math.sqrt(random())
-    const x = i === 0 ? arrival.x : Math.cos(a) * r,
-      z = i === 0 ? arrival.z : Math.sin(a) * r
+    const gx = i === 0 ? arrival.x : Math.cos(a) * r,
+      gz = i === 0 ? arrival.z : Math.sin(a) * r
     const angle = random() * Math.PI * 2,
       c = Math.cos(angle),
       s = Math.sin(angle)
-    for (let j = 0; j < 52; j++) {
-      const along = (random() - 0.5) * 176
-      const across = (j % 2 ? 1 : -1) * (5 + random() * 20) + Math.sin(along * 0.041) * 11
-      const roll = random()
-      plant(
-        x + c * along - s * across,
-        z + s * along + c * across,
-        roll < 0.36 ? 'araucaria' : roll < 0.66 ? 'fern' : roll < 0.85 ? 'cycad' : 'rosette',
-      )
+    // 3 tight layered thicket pockets along each grove corridor (natural openings between groves).
+    for (let pocket = 0; pocket < 3; pocket++) {
+      const alongP = (pocket - 1) * (24 + random() * 14) + (random() - 0.5) * 10
+      const acrossP = (pocket % 2 ? 1 : -1) * (4 + random() * 11)
+      const cx = gx + c * alongP - s * acrossP
+      const cz = gz + s * alongP + c * acrossP
+      const core = soilCore(cx, cz)
+      // Thin naturally toward soil-hollow rims; full thickets in deep soil hollows.
+      const density = core >= 0.75 ? 16 : core >= 0.5 ? 11 : 6
+      for (let j = 0; j < density; j++) {
+        const th = random() * Math.PI * 2
+        // Pull canopy anchors and palms tightly into the thicket heart (r^1.35 biases inward).
+        const rad = Math.pow(random(), 1.35) * (j < 5 ? 14 : 21)
+        const px = cx + Math.cos(th) * rad
+        const pz = cz + Math.sin(th) * rad
+        const roll = random()
+        // Reserve rare rosette strictly as an occasional tucked accent (~10% vs 15% before).
+        plant(
+          px,
+          pz,
+          roll < 0.36 ? 'araucaria' : roll < 0.68 ? 'fern' : roll < 0.90 ? 'cycad' : 'rosette',
+        )
+      }
     }
   }
-  // Follow both banks out of the caldera, including the pool at the mouth.
+  // Follow both banks out of the caldera, gathering palms, ferns, and occasional rosettes in bank clusters.
   for (const river of lava.rivers) {
     yield
     const points = river.points
@@ -249,23 +272,23 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
         q = points[i + 1]
       const theta = Math.atan2(q.z - p.z, q.x - p.x)
       for (const side of [-1, 1]) {
-        const off = side * (river.width * 0.5 + FIRE_BANK_MARGIN + 3 + random() * 9)
+        const off = side * (river.width * 0.5 + FIRE_BANK_MARGIN + 2.5 + random() * 7)
         const x = p.x - off * Math.sin(theta),
           z = p.z + off * Math.cos(theta)
-        plant(x, z, 'rosette')
-        plant(x + 6 * Math.cos(theta), z + 6 * Math.sin(theta), random() < 0.55 ? 'cycad' : 'fern')
+        plant(x, z, random() < 0.45 ? 'cycad' : 'rosette')
+        plant(x + 4.2 * Math.cos(theta), z + 4.2 * Math.sin(theta), random() < 0.55 ? 'cycad' : 'fern')
       }
     }
   }
-  // Short, irregular fans of new growth in the shelter of the taller crowns.
+  // Tight layered understory hugged directly around umbrella-tree and volcanic-palm trunks.
   // Visit only the first generation so growth cannot recurse across the map.
   for (let i = 0, n = sites.length; i < n; i++) {
     if (i % 32 === 0) yield
     const p = sites[i]
     if (p.kind !== 'araucaria' && p.kind !== 'fern') continue
-    for (const kind of ['fern', 'cycad', 'rosette', 'rosette'] as const) {
-      const angle = p.yaw + random() * Math.PI
-      const r = kind === 'fern' ? 8 + random() * 6 : 4 + random() * 5
+    for (const kind of ['fern', 'cycad', 'cycad', 'rosette'] as const) {
+      const angle = p.yaw + random() * Math.PI * 2
+      const r = kind === 'fern' ? 4.4 + random() * 4.4 : kind === 'cycad' ? 2.8 + random() * 3.8 : 2.1 + random() * 3.0
       plant(p.x + r * Math.cos(angle), p.z + r * Math.sin(angle), kind)
     }
   }
