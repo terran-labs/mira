@@ -80,7 +80,8 @@ describe('Fire vegetation (#802)', () => {
   })
   // Bug: a player's own setting planned the forest, so two friends in one room had different trees to run into (#1093).
   it('gives two friends the same trees in the same places when one keeps wider lava banks bare: some are hidden, none is moved', () => {
-    const data = generateTerrain(1, settingsForRecipe(PLANETS.find((p) => p.id === 'volcanic')!))
+    // Many trees must stand by the lava here. On a world with one or two, any change of the ground empties the sample.
+    const data = generateTerrain(29, settingsForRecipe(PLANETS.find((p) => p.id === 'volcanic')!))
     const sampler = new HeightSampler(data), { lava, size } = data
     const banks: BankSources = {
       worldSize: size,
@@ -98,6 +99,7 @@ describe('Fire vegetation (#802)', () => {
         expect(mine.filter((p) => !all.has(key(p))), `moved at ${bare} m`).toEqual([])
         const gone = usual.filter((p) => !here.has(key(p)))
         expect(gone.filter((p) => !bankAt(banks, p.x, p.z, bare + fireRadius(p.kind, p.scale), hit)), `hidden away from the lava at ${bare} m`).toEqual([])
+        expect(mine.filter((p) => bankAt(banks, p.x, p.z, bare + fireRadius(p.kind, p.scale), hit)), `left standing within ${bare} m`).toEqual([])
         // The widest anyone can ask for does hide some.
         if (margin === 2) expect(gone.length).toBeGreaterThan(0)
       }

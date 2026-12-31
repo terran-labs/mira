@@ -14,12 +14,13 @@ type Game=ColonySite['game']
 type Site=Omit<ColonySite,'game'> & {game:Pick<Game,'world'|'camera'|'scene'|'arrivalView'>
   & Partial<Pick<Game,'warmHiddenMeshes'|'input'|'worldInView'|'pendingResumes'>>}
 
-export async function habitat({game,ground,materials,plan}:Site,climb:Station[],cancelled:()=>boolean) {
+export async function habitat({game,ground,materials,plan,staged=false}:Site,climb:Station[],cancelled:()=>boolean) {
   const {scene,world,camera}=game
   const {size,riftStart}=ground.data
   const {town}=plan
   const away=(p:{x:number;z:number})=>wrapDistance(p.x,p.z,town.x,town.z,size)
-  const defer=Boolean(game.warmHiddenMeshes && riftStart && away(riftStart)>400)
+  const townArrival=Boolean(riftStart && away(riftStart)<=400)
+  const defer=Boolean(game.warmHiddenMeshes && riftStart && !townArrival)
   const far=await runBreathing(garden(town,true,climb,ground),5)
   const distant=new Mesh(far.shell,materials.solid)
   distant.name='Lantern terraces'
@@ -31,7 +32,9 @@ export async function habitat({game,ground,materials,plan}:Site,climb:Station[],
   if(cancelled()){far.shell.dispose();return}
   // Like the enterable base domes, this surface must repel from either side.
   const body=world.createCollider(RAPIER.ColliderDesc.trimesh(hull.solid,hull.triangles)
-    .setTranslation(town.x,town.y,town.z).setCollisionGroups(groups(GROUP_TERRAIN,GROUP_ALL)))
+    .setTranslation(town.x,town.y,town.z).setCollisionGroups(groups(GROUP_TERRAIN,GROUP_ALL)).setEnabled(!staged))
+  distant.visible=!staged
+  function stand(){body.setEnabled(true)}
   scene.add(distant)
   let x=town.x,z=town.z
   function fixedUpdate(){
@@ -127,7 +130,9 @@ export async function habitat({game,ground,materials,plan}:Site,climb:Station[],
   // Begin at reveal, while the camera is still descending. Waiting for
   // control loses the first hidden queue window between the two quiet
   // seconds. A 100 m/s car has only 2.15 s to the first change of level.
-  const reach=[245]
+  // A portrait camera widens its vertical field. Keep the planted
+  // terraces in the opening shot from the nearby landing just the same.
+  const reach=[townArrival?400:245]
   let level=-1
   function draw(){
     if(!started&&game.worldInView){
@@ -142,7 +147,8 @@ export async function habitat({game,ground,materials,plan}:Site,climb:Station[],
     const p=camera.position
     const a=nearestImage(town.x,p.x,size),b=nearestImage(town.z,p.z,size)
     const distance=Math.sqrt((a-p.x)**2+(b-p.z)**2+(town.y+42-p.y)**2)
-    level=wantedLevel(distance*lodViewFactor(camera.fov),reach,level,lodHysteresis.value)
+    const factor=lodViewFactor(camera.fov)
+    level=wantedLevel(distance*(townArrival?Math.min(1,factor):factor),reach,level,lodHysteresis.value)
     for(const mesh of meshes){
       mesh.position.set(a,town.y,b)
       mesh.visible=mesh===distant ? !ready||level!==0 : ready&&level===0
@@ -158,6 +164,9 @@ export async function habitat({game,ground,materials,plan}:Site,climb:Station[],
     world.removeCollider(body,true)
     for(const mesh of meshes)mesh.geometry.dispose()
   }
-  if(!defer)await warm()
-  return {fixedUpdate,draw,dispose,meshes,warm,lights:far.lights}
+  if(!defer){
+    try { await warm() }
+    catch(error){dispose();throw error}
+  }
+  return {stand,fixedUpdate,draw,dispose,meshes,warm,lights:far.lights}
 }

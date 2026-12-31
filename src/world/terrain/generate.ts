@@ -25,6 +25,7 @@
 import { sealSeam } from './sampler'
 import { beginFireRelief, type FireRegions } from './fireRegions'
 import { fireLand } from './fireLand'
+import { fireApronPass } from './fireApron'
 import { bladePass, type BladeCluster, type Shelf } from './obsidianBlades/layout'
 import { hasPonds, pondPass, sculptPass, type SculptStamp } from './sculpt'
 import { keepOffPass, scatterPass, type KeepOut, type ScatterStamp } from './scatter'
@@ -2117,6 +2118,7 @@ export function passesForWorld(data: Pick<TerrainData, 'settings'>): TerrainPass
     passes.splice(passes.indexOf(connectRampRoadsPass), 1)
     passes.splice(passes.indexOf(spaceBasesPass), 0, connectRampRoadsPass)
     passes.splice(passes.indexOf(forestPass), 0, bladePass)
+    passes.splice(passes.indexOf(fireFissuresPass), 0, fireApronPass)
   }
   return passes
 }
@@ -2258,6 +2260,9 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
     layout, timings,
   }
   run(data, planet)
+  // The globe stops at the base. Seat its landing at the same height as the
+  // complete world, where the apron is cut after the last smoothing pass.
+  if (options.landing && !options.passes && data.fireRegions) fireApronPass.run(data)
   if (!key) return finish(data)
   // The first edit starts from a copy too: what is worked out once for a world object (its lakes, its
   // occupied ground) was worked out here before the player's water and pieces existed.

@@ -1278,11 +1278,15 @@ If painting fails during play, the close garden uses the same untextured palms
 as its other beds. Only an arrival under cover can paint leaves on the page.
 A return near the town prepares them under cover instead. At the reference
 field of view, the distance levels meet around 245 m with a margin on either side.
+When the landing is within 400 m of town, the garden prepares under cover
+and holds its planted level to 400 m even with a wide portrait lens.
 The garden paints only the alder foliage and bark in a 512 square atlas, at
 the same density as the 1024 square forest atlas.
 On a lobby descent, the colony starts as soon as the sampler uses the new
-ground, alongside terrain preparation. The cover stays up until the port and town
-are ready. Builders yield a task after about six milliseconds of work. Leaving during a
+ground, alongside terrain preparation. The cover waits for the port and town.
+If the cover expires first, the same build continues in slices. Both sites remain hidden
+with collision disabled until their meshes have finished warming together (#1806).
+Builders yield a task after about six milliseconds of work. Leaving during a
 build releases its partial meshes and colliders. The roads connect the landing, town
 and port without a scenery fleet. Before removal the twelve trucks used 3.4 ms of
 page CPU in the first second after reveal on Nexus (Medium, seed 102488, 30 December

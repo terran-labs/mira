@@ -72,7 +72,7 @@ it('keeps absent Cyber windows out of the colony landing wait', async () => {
 
 it('discards a replaced build and warms only the second visit, even with the same ground', async () => {
   const old = { dispose: vi.fn(), warm: vi.fn(), lights: [{x:40,z:2,r:10}] }
-  const next = { dispose: vi.fn(), warm: vi.fn(), lights: [{x:12,z:8,r:16}] }
+  const next = { dispose: vi.fn(), warm: vi.fn(), draw: vi.fn(), fixedUpdate: vi.fn(), meshes: () => [], lights: [{x:12,z:8,r:16}] }
   const near = vi.fn(), far = vi.fn()
   let release!: () => void
   const pending = new Promise<void>(resolve => { release = resolve })
@@ -87,10 +87,9 @@ it('discards a replaced build and warms only the second visit, even with the sam
     await vi.waitFor(() => expect(makeColony).toHaveBeenCalledOnce())
     const lifetime = terrain.colonyLifetime
     const first = lifetime.warmAfterScenery({})
-    const interrupted = new Error('Left the dive')
-    await expect(lifetime.warmAfterScenery({ wait: () => Promise.reject(interrupted) })).rejects.toBe(interrupted)
-    expect(terrain.colonyReady).toBeUndefined()
-    await lifetime.warmAfterScenery({})
+    // Only a replacement, not a cover deadline, invalidates the first build.
+    terrain.prepareColony()
+    await lifetime.warmAfterScenery({ draw: vi.fn() })
     release()
     await first
     expect(old.dispose).toHaveBeenCalledOnce()

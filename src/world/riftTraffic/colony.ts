@@ -12,6 +12,8 @@ import type { Streets } from './tour'
 type Materials = SpaceBaseSystem['colonyMaterials']
 
 export interface ColonySite {
+  /** Keep both settlements hidden and their colliders disabled until the page has warmed them. */
+  staged?: boolean
   game: Game
   ground: HeightSampler
   plan: TrafficPlan
@@ -20,6 +22,7 @@ export interface ColonySite {
 
 export interface ColonyPart {
   lights?: readonly {x:number;z:number;r:number}[]
+  stand?(): void
   roads?: Streets
   roadHeight?(x: number, z: number, referenceY?: number): number | undefined
   fixedUpdate(dt: number): void
@@ -41,6 +44,7 @@ export function together(parts: readonly ColonyPart[]): ColonyPart {
   return {
     roads: streets?.roads, roadHeight: streets?.roadHeight,
     lights: streets?.lights,
+    stand() { for (const part of parts) part.stand?.() },
     fixedUpdate(dt) { for (const part of parts) part.fixedUpdate(dt) },
     draw(dt) { for (const part of parts) part.draw(dt) },
     *meshes() { for (const part of parts) yield* part.meshes() },

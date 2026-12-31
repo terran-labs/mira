@@ -63,7 +63,8 @@ describe('Rift roads',()=>{
 it('borrows base stone before any base is built and follows the correct level of the spiral',async()=>{
   await initPhysics()
   const world=createWorld(0), scene=new Scene(), camera=new PerspectiveCamera()
-  const ground={data:{seed:1,size:2048,cell:4,settings:{look:LOOK_MARS},spaceBases:[]},heightAt:()=>0} as unknown as HeightSampler
+  const ground={data:{seed:1,size:2048,cell:4,settings:{look:LOOK_MARS},spaceBases:[],
+    riftStart:{x:lane.plan.town.x+320,z:lane.plan.town.z}},heightAt:()=>0} as unknown as HeightSampler
   const bases=new SpaceBaseSystem(scene,world,ground,camera,false,true)
   const materials=bases.colonyMaterials
   const released:string[]=[]
@@ -72,12 +73,24 @@ it('borrows base stone before any base is built and follows the correct level of
   }
   try {
     const originalCount=world.colliders.len()
-    const town=await makeTown({game:{scene,camera,world},ground,plan:lane.plan,materials},()=>false)
+    const town=await makeTown({game:{scene,camera,world},ground,plan:lane.plan,materials,staged:true},()=>false)
     if (!town) throw new Error('Town construction stopped on an active world')
     const removed=new Set<unknown>()
     const all=[...town.meshes()]
     for(const m of all)m.geometry.addEventListener('dispose',()=>removed.add(m))
     try {
+      const active=()=>{
+        let count=0
+        world.forEachCollider(c=>{if(c.isEnabled())count++})
+        return count
+      }
+      expect(active()).toBe(0)
+      expect(all.some(m=>m.visible)).toBe(false)
+      expect(scene.getObjectByName('Spoketown')?.visible).toBe(false)
+      town.stand()
+      expect(active()).toBeGreaterThan(0)
+      town.draw()
+      expect(all.some(m=>m.visible)).toBe(true)
       // At either distance the visible meshes must be in the covered
       // preparation set, with room for the whole town on Medium.
       const count=()=>{
@@ -96,8 +109,19 @@ it('borrows base stone before any base is built and follows the correct level of
         expect(attribute.count).toBe(bays.getAttribute('position').count)
         expect(attribute.array.every(Number.isFinite)).toBe(true)
       }
-      camera.position.set(680,410,800)
-      expect(count()).toBeLessThan(near)
+      // Approach from the far level as the flight does. A wide portrait
+      // lens must not leave the arrival looking at the unplanted shell.
+      for(const [aspect,fov] of [[16/9,65],[9/16,100]]){
+        camera.aspect=aspect
+        camera.fov=fov
+        for(const range of [250,286,320]){
+          camera.position.set(680,410,800)
+          expect(count()).toBeLessThan(near)
+          camera.position.set(lane.plan.town.x+range,lane.plan.town.y+6,lane.plan.town.z)
+          expect(count()).toEqual(near)
+          expect(all.find(m=>m.name==='Lantern glass')?.visible).toBe(true)
+        }
+      }
       camera.position.set(0,0,0)
       expect(count()).toEqual(near)
       // A pilot pressing against the roof from below stays in the dome.

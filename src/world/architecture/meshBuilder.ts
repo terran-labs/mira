@@ -2750,9 +2750,11 @@ export function attachSpaceBaseCollider(
 export function* spaceBaseColliderSteps(
   world: RAPIER.World, built: BuiltSpaceBase,
   origin: { readonly x: number; readonly y: number; readonly z: number }, yaw: number,
+  enabled = true,
 ): Generator<SliceStep, RAPIER.Collider> {
   const halfYaw = yaw * 0.5
   const place = (desc: RAPIER.ColliderDesc) => desc
+    .setEnabled(enabled)
     .setTranslation(origin.x, origin.y, origin.z)
     .setRotation({ x: 0, y: Math.sin(halfYaw), z: 0, w: Math.cos(halfYaw) })
   const mesh = (vertices: Float32Array, indices: Uint32Array) =>
@@ -2800,6 +2802,7 @@ export function* spaceBaseColliderSteps(
     if (shell) {
       // No internal-edge fixing: a plain trimesh pushes a body back to the side it came from.
       others.push(world.createCollider(RAPIER.ColliderDesc.trimesh(shell.vertices, shell.indices)
+        .setEnabled(enabled)
         .setTranslation(origin.x, origin.y, origin.z)
         .setRotation({ x: 0, y: Math.sin(halfYaw), z: 0, w: Math.cos(halfYaw) })
         .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
@@ -2826,7 +2829,11 @@ export function translateSpaceBaseCollider(
 
 /** Keep a base's solids for asking about, out of everybody's way. */
 export function sleepSpaceBaseCollider(surface: RAPIER.Collider): void {
-  for (const c of [surface, ...companions.get(surface) ?? []]) if (c.isValid()) c.setEnabled(false)
+  setSpaceBaseEnabled(surface, false)
+}
+
+export function setSpaceBaseEnabled(surface: RAPIER.Collider, enabled: boolean): void {
+  for (const c of [surface, ...companions.get(surface) ?? []]) if (c.isValid()) c.setEnabled(enabled)
 }
 
 /** Remove every solid of the base; the road's handle is the base's identity. */
