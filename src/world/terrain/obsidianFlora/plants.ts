@@ -31,6 +31,29 @@ const mixInk = (a: number, b: number, t: number) => ink(a).lerp(ink(b), Math.min
 const UP = v3(0, 1, 0)
 const smooth = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
 
+/**
+ * Cretaceous primordial emerald, jade, blue-teal, and bioluminescent cyan palette for Fire (#1700).
+ * Legacy saved Obsidian worlds (`onFire = false`) keep the warm mineral volcanicInk palette.
+ */
+export const CRETACEOUS_GLASS_INK = {
+  deepShadow: 0x0e2424,
+  basaltMoss: 0x1a322d,
+  sheathJade: 0x2c5c52,
+  deepForest: 0x123d32,
+  emerald: 0x218c60,
+  brightEmerald: 0x4ed184,
+  deepTeal: 0x104145,
+  jadeTeal: 0x249989,
+  vividTeal: 0x2cb39f,
+  brightJade: 0x74ecc6,
+  paleAqua: 0x90f6ea,
+  deepBud: 0x17485a,
+  midBloom: 0x2899a8,
+  brightBloom: 0x42cdc4,
+  bioCyan: 0x8ef8f0,
+  pollenGold: 0xffe08a,
+} as const
+
 class Shape {
   readonly pos: number[] = []
   readonly nor: number[] = []
@@ -151,12 +174,13 @@ function stem(s: Shape, sides: number, rows: readonly number[], path: (t: number
  * leaves the heart, reaches the globe's surface and then follows it upward and in, so the tips lie
  * along the crown and none stands out from it. The lowest leaves fall outward and lie on the ground.
  */
-function globe(s: Shape, tier: Tier, R: number, high: number, random: () => number, full: number) {
+function globe(s: Shape, tier: Tier, R: number, high: number, random: () => number, full: number, onFire: boolean) {
   const n = Math.round([132, 46, 30][tier] * full), rows = [5, 4, 2][tier], across = tier === 2 ? 1 : 2
   const width = R * [0.066, 0.12, 0.165][tier] / Math.sqrt(full)
   const middle = v3(0, high, 0)
   s.foot = 0.12
   const outward = (p: V) => p.clone().sub(middle).add(v3(0, 0.1 * R, 0))
+  const c = CRETACEOUS_GLASS_INK
   for (let i = 0; i < n; i++) {
     const f = (i + 0.5) / n, a = i * GOLDEN, rise = Math.asin(1 - 1.62 * f)
     const out = v3(cos(a), 0, sin(a)), side = v3(-sin(a), 0, cos(a))
@@ -178,10 +202,16 @@ function globe(s: Shape, tier: Tier, R: number, high: number, random: () => numb
       p.y = rest + (over + Math.sqrt(over * over + 0.0016)) / 2 - 0.02 * low * t
       const face = p.clone().sub(middle).normalize()
       p.addScaledVector(side, e * w + twist * R * 0.35 * t * t).addScaledVector(face, w * 0.36 * (1 - e * e) - w * 0.2)
+      const leafTint = onFire
+        ? mixInk(c.deepTeal, c.vividTeal, 0.08 + 0.72 * t + 0.2 * Math.abs(e) * (0.3 + 0.7 * t))
+          .lerp(ink(c.paleAqua), 0.28 * t * t)
+          .multiplyScalar(tone * (0.62 + 0.38 * smooth(0.05, high + 0.7 * R, p.y)))
+          .lerp(s.ground, low * (0.85 - 0.3 * t))
+        : mixInk(paint.basalt, paint.patina, 0.02 + 0.76 * t + 0.24 * Math.abs(e) * (0.3 + 0.7 * t))
+          .multiplyScalar(tone * (0.5 + 0.5 * smooth(0.05, high + 0.7 * R, p.y)))
+          .lerp(s.ground, low * (0.95 - 0.3 * t))
       return {
-        // Warm ash, darker toward the foot, and the ground's own colour in the leaves that lie on it.
-        p, tint: mixInk(paint.basalt, paint.patina, 0.02 + 0.76 * t + 0.24 * Math.abs(e) * (0.3 + 0.7 * t))
-          .multiplyScalar(tone * (0.5 + 0.5 * smooth(0.05, high + 0.7 * R, p.y))).lerp(s.ground, low * (0.95 - 0.3 * t)),
+        p, tint: leafTint,
         sway: 0.04 * t * (p.y / (2 * R)), silver: (0.2 + 0.4 * t) * (1 - 0.8 * low), soft: 0.12 * t * (1 - low),
         // Each leaf is folded along its middle, and the light shows it.
         tilt: tier === 2 ? undefined : side.clone().multiplyScalar((tier ? -0.24 : -0.62) * e * Math.min(1, 3 * (1 - t))),
@@ -193,34 +223,41 @@ function globe(s: Shape, tier: Tier, R: number, high: number, random: () => numb
   s.patch([10, 7, 6][tier], down, (u, t) => {
     const a = u * TAU, b = Math.min(1, t * down / (down - 1)) * PI / 2, wide = R * [0.6, 0.62, 0.66][tier] * sin(b)
     const y = t >= 1 ? -0.12 : 0.04 + (high + R * 0.42) * cos(b)
+    const heartHex = onFire ? [c.deepShadow, c.basaltMoss, c.deepTeal][tier] : [paint.basalt, paint.ironwood, paint.umber][tier]
     return { p: v3(cos(a) * wide, y, sin(a) * wide),
-      tint: ink([paint.basalt, paint.ironwood, paint.umber][tier]).lerp(s.ground, Math.min(1, t * t * 1.05)).multiplyScalar(0.8),
-      // The ember: two small coals deep behind the leaves, dying out before they reach the ground.
+      tint: ink(heartHex).lerp(s.ground, Math.min(1, t * t * 1.05)).multiplyScalar(0.8),
+      // Glowing core deep behind the leaves, dying out before reaching the ground.
       ember: -0.5 * COAL_LIGHT[tier] * exp(-(((b / (PI / 2) - 0.6) / 0.15) ** 2)) * Math.max(0, cos(2 * a - 1.8)) ** 2 * (t < 1 ? 1 : 0),
     }
   }, p => v3(p.x, 0.7 * Math.max(0, p.y) + 0.02, p.z), 0.4, true)
 }
 
-function spire(s: Shape, tier: Tier, random: () => number) {
-  globe(s, tier, 0.6, 0.2, random, 0.75)
+function spire(s: Shape, tier: Tier, random: () => number, onFire: boolean) {
+  globe(s, tier, 0.6, 0.2, random, 0.75, onFire)
+  const c = CRETACEOUS_GLASS_INK
   const H = 3.32
   const path = (t: number) => v3(0.24 * t * t + 0.035 * sin(t * 5), 0.12 + (H - 0.12) * t, 0.09 * sin(t * 2.6) * t)
   stem(s, [7, 5, 3][tier], [[0, 0.12, 0.26, 0.45, 0.65, 0.85, 1], [0, 0.26, 0.6, 1], [0, 0.4]][tier], path,
-    t => 0.06 * (1 - t) ** 0.7 + 0.012, t => ({ tint: mixInk(paint.ash, paint.oxblood, t * 1.8), sway: 0.3 * t * t, silver: 0.4 * (1 - t) }))
+    t => 0.06 * (1 - t) ** 0.7 + 0.012, t => ({
+      tint: onFire ? mixInk(c.deepForest, c.deepBud, t * 1.4) : mixInk(paint.ash, paint.oxblood, t * 1.8),
+      sway: 0.3 * t * t, silver: 0.4 * (1 - t),
+    }))
   const FROM = 0.2
   /** How far the flowers stand from the stem, `f` of the way up the head: loose low down, close at the tip. */
   const swell = (f: number) => 0.016 + 0.235 * sin(PI * (0.13 + 0.87 * f)) ** 0.7 * (1 - 0.5 * f)
   const wayUp = (f: number) => FROM + (1 - FROM) * f
-  /** Only the upper flowers open to amber. `k` is from the shade between flowers to their lips. */
-  const rose = (f: number, k: number) => mixInk(paint.oxblood, paint.copper, k).lerp(mixInk(paint.rust, paint.amber, k), smooth(0.52, 0.8, f))
+  /** Upper flowers open into luminous cyan-aquamarine blossoms on Fire, amber on legacy Obsidian. */
+  const rose = (f: number, k: number) => onFire
+    ? mixInk(c.deepBud, c.midBloom, k).lerp(mixInk(c.brightBloom, c.bioCyan, k), smooth(0.45, 0.8, f))
+    : mixInk(paint.oxblood, paint.copper, k).lerp(mixInk(paint.rust, paint.amber, k), smooth(0.52, 0.8, f))
   // The head's own body: the shade between the flowers near by, and the whole rough spindle far off.
   const around = [9, 10, 9][tier], along = [10, 12, 13][tier], rough = Array.from({ length: around * 14 }, () => random())
   s.patch(around, along, (u, f) => {
     const i = Math.round(u * around) % around, j = Math.round(f * along), k = rough[j * around + i]
-    const a = u * TAU, c = path(wayUp(f))
+    const a = u * TAU, cPos = path(wayUp(f))
     const r = swell(f) * (tier === 2 ? 0.98 + 0.42 * k : tier ? 0.9 + 0.14 * k : 0.86) * (f <= 0 || f >= 1 ? 0.15 : 1)
     return {
-      p: c.add(v3(cos(a) * r, 0, sin(a) * r)), tint: rose(f, tier ? 0.12 + 0.7 * k : 0.15 + 0.3 * k),
+      p: cPos.add(v3(cos(a) * r, 0, sin(a) * r)), tint: rose(f, tier ? 0.12 + 0.7 * k : 0.15 + 0.3 * k),
       sway: 0.3 * wayUp(f) ** 2, soft: 0.4,
     }
   }, p => v3(p.x - 0.08, 0.1, p.z), 0.45, true)
@@ -245,7 +282,7 @@ function spire(s: Shape, tier: Tier, random: () => number) {
       const out = size * (0.85 * cos(turn) - 0.5 * (1 - bud) * (1 - v) ** 4)
       return {
         p: at.clone().addScaledVector(side, cos(b) * r).addScaledVector(top, sin(b) * r).addScaledVector(face, out),
-        tint: rose(f, 0.12 + 0.55 * shade + 0.3 * sin(turn) - 0.25 * bud).lerp(ink(paint.brass), v < 0.2 && !tier ? 0.45 * (1 - bud) : 0),
+        tint: rose(f, 0.12 + 0.55 * shade + 0.3 * sin(turn) - 0.25 * bud).lerp(ink(onFire ? c.pollenGold : paint.brass), v < 0.2 && !tier ? 0.45 * (1 - bud) : 0),
         sway: 0.3 * t * t, soft: 0.5,
       }
     }, p => p.clone().sub(at).addScaledVector(face, size * 0.35), tier ? 0.8 : 0.3, true)
@@ -260,7 +297,8 @@ const COAL_LIGHT = [1, 1.095, 0.86]
 const FERN_LIGHT = [0.9, 1.06, 0.795]
 
 /** Five jointed stems from one root, out of a dark ragged sheath of the stems before them. */
-function reed(s: Shape, tier: Tier, random: () => number) {
+function reed(s: Shape, tier: Tier, random: () => number, onFire: boolean) {
+  const c = CRETACEOUS_GLASS_INK
   for (let i = 0; i < 5; i++) {
     const a = i * TAU / 5 + 0.7 * random(), root = 0.1 + 0.13 * random()
     const high = 2 * (i === 0 ? 1 : 0.62 + 0.3 * random()), bow = 0.12 + 0.2 * random(), turn = a + (random() - 0.5) * 1.3
@@ -280,9 +318,9 @@ function reed(s: Shape, tier: Tier, random: () => number) {
         : [0, joints[2], (joints[2] + joints[5]) / 2, joints[5], 1]
     stem(s, [8, 5, 3][tier], rows, path, radius, t => {
       const joint = tier === 2 ? 0 : exp(-((near(t) / 0.016) ** 2))
-      const tint = mixInk(paint.ironwood, paint.bronze, 0.1 + 0.8 * t)
-      if (joint > 0.05) tint.lerp(ink(paint.ember), 0.5 * joint)
-      if (t > 0.92) tint.lerp(ink(paint.copper), 0.7)
+      const tint = onFire ? mixInk(c.deepForest, c.emerald, 0.15 + 0.78 * t) : mixInk(paint.ironwood, paint.bronze, 0.1 + 0.8 * t)
+      if (joint > 0.05) tint.lerp(ink(onFire ? c.bioCyan : paint.ember), 0.5 * joint)
+      if (t > 0.92) tint.lerp(ink(onFire ? c.brightJade : paint.copper), 0.7)
       tint.lerp(s.ground, Math.max(0, 1 - t / 0.16))
       // Seven rings near by, four from the middle shape on and two far off, in the same places and as much light in all.
       const lit = tier === 2 ? (t === joints[2] || t === joints[5] ? 1 : 0) : exp(-((near(t) / 0.0205) ** 2))
@@ -297,7 +335,10 @@ function reed(s: Shape, tier: Tier, random: () => number) {
       const wide = [0.42, 0.31, 0.2][row] * (1 + 0.12 * sin(2 * a + wander)) + (row === 2 ? 0.09 * torn[i] : 0)
       return {
         p: v3(cos(a) * wide, [-0.08, 0.08, tip][row], sin(a) * wide),
-        tint: [ink(paint.coal), ink(paint.basalt), mixInk(paint.ironwood, paint.bark, torn[i])][row], soft: 0.3,
+        tint: onFire
+          ? [ink(c.deepShadow), ink(c.basaltMoss), mixInk(c.deepForest, c.sheathJade, torn[i])][row]
+          : [ink(paint.coal), ink(paint.basalt), mixInk(paint.ironwood, paint.bark, torn[i])][row],
+        soft: 0.3,
       }
     }, p => v3(p.x, 0.25, p.z), 0.35, true)
     return
@@ -305,7 +346,7 @@ function reed(s: Shape, tier: Tier, random: () => number) {
   // A low heap closes the middle, and torn blades stand round it, each with its own fold and its own light.
   s.patch([10, 7][tier], 2, (u, v) => {
     const a = u * TAU, wide = [0, 0.2, 0.31][Math.round(v * 2)]
-    return { p: v3(cos(a) * wide, [0.13, 0.11, 0][Math.round(v * 2)], sin(a) * wide), tint: ink(paint.coal) }
+    return { p: v3(cos(a) * wide, [0.13, 0.11, 0][Math.round(v * 2)], sin(a) * wide), tint: ink(onFire ? c.deepShadow : paint.coal) }
   }, p => v3(p.x, 0.2, p.z), 0.3, true)
   const blades = 24
   for (let i = 0; i < blades; i++) {
@@ -316,18 +357,21 @@ function reed(s: Shape, tier: Tier, random: () => number) {
       const e = u * 2 - 1, w = half * (1 - t) * (1 + 0.5 * t)
       return {
         p: out.clone().multiplyScalar(foot + splay * t + 0.4 * w * (1 - Math.abs(e))).addScaledVector(side, e * w + skew * t * t).add(v3(0, -0.03 + (high + 0.03) * t, 0)),
-        tint: mixInk(paint.basalt, paint.ash, (0.25 + 0.6 * old) * t + 0.15 * old), soft: 0.2,
+        tint: onFire
+          ? mixInk(c.basaltMoss, c.sheathJade, (0.25 + 0.6 * old) * t + 0.15 * old)
+          : mixInk(paint.basalt, paint.ash, (0.25 + 0.6 * old) * t + 0.15 * old),
+        soft: 0.2,
       }
     }, () => v3(cos(face), 0.35, sin(face)), 0.3)
   }
 }
 
-function fern(s: Shape, tier: Tier, random: () => number) {
-  // The warm note on dark ground, not the brightest thing on it: a step down, and a little toward the ground's wine.
-  // The heart is the ground's own colour and the copper comes in along the frond: one tone all over, and after dark
-  // the whole plant was a cut-out laid on the black (#1093).
-  const settle = (c: T.Color, t: number) => c.multiplyScalar(0.62).lerp(s.ground, 1 - 0.78 * smooth(0.05, 0.8, t))
-  /** The last leaflets of each frond hold an ember at their tips. */
+function fern(s: Shape, tier: Tier, random: () => number, onFire: boolean) {
+  const c = CRETACEOUS_GLASS_INK
+  const settle = onFire
+    ? (col: T.Color, t: number) => col.multiplyScalar(0.88).lerp(s.ground, 1 - 0.88 * smooth(0.03, 0.42, t))
+    : (col: T.Color, t: number) => col.multiplyScalar(0.62).lerp(s.ground, 1 - 0.78 * smooth(0.05, 0.8, t))
+  /** The last leaflets of each frond hold a subtle glowing tip after dark. */
   const lit = (t: number) => FERN_LIGHT[tier] * smooth(0.84, 0.96, t)
   const fronds = 8
   for (let i = 0; i < fronds; i++) {
@@ -335,7 +379,9 @@ function fern(s: Shape, tier: Tier, random: () => number) {
     const dir = v3(cos(a), 0, sin(a)), side = v3(-sin(a), 0, cos(a)), young = random()
     // Up from the crack, over, and down at the tip.
     const spine = (t: number) => dir.clone().multiplyScalar(long * t ** 1.05 + 0.02).add(v3(0, -0.05 + high * 1.16 * sin(PI * 0.66 * t ** 0.8) * (1 - 0.18 * t), 0))
-    const leafColour = (t: number, e: number) => settle(mixInk(paint.ironwood, paint.rust, 0.1 + 0.6 * young + 0.25 * t).lerp(ink(paint.brass), 0.04 + 0.5 * e), t)
+    const leafColour = (t: number, e: number) => onFire
+      ? settle(mixInk(c.deepTeal, c.emerald, 0.12 + 0.55 * young + 0.28 * t).lerp(ink(c.brightJade), 0.08 + 0.55 * e), t)
+      : settle(mixInk(paint.ironwood, paint.rust, 0.1 + 0.6 * young + 0.25 * t).lerp(ink(paint.brass), 0.04 + 0.5 * e), t)
     const up = (p: V) => v3(p.x * 0.6, 0.75, p.z * 0.6)
     const reach = (t: number) => 0.2 * sin(PI * (0.2 + 0.77 * t)) ** 0.75
     if (tier === 2) {
@@ -348,7 +394,9 @@ function fern(s: Shape, tier: Tier, random: () => number) {
       continue
     }
     s.patch(1, tier ? 4 : 7, (u, t) => ({
-      p: spine(t).addScaledVector(side, (u - 0.5) * 0.024 * (1 - 0.7 * t)), tint: settle(mixInk(paint.oxblood, paint.copper, t), t), sway: 0.1 * t,
+      p: spine(t).addScaledVector(side, (u - 0.5) * 0.024 * (1 - 0.7 * t)),
+      tint: onFire ? settle(mixInk(c.deepForest, c.jadeTeal, t), t) : settle(mixInk(paint.oxblood, paint.copper, t), t),
+      sway: 0.1 * t,
     }), up, 0.5)
     const pairs = tier ? 9 : 15
     for (let k = 0; k < pairs; k++) for (const hand of [-1, 1]) {
@@ -373,7 +421,10 @@ function fern(s: Shape, tier: Tier, random: () => number) {
     }
     const count = [20, 14, 6][tier]
     stem(s, [5, 4, 3][tier], Array.from({ length: count + 1 }, (_, k) => k / count), path,
-      t => (tier === 2 ? 0.026 : 0.019) * (1 - 0.55 * t), t => ({ tint: settle(mixInk(paint.rust, paint.ember, 0.1 + 0.9 * t), t), sway: 0.05 * t, soft: 0.8 }))
+      t => (tier === 2 ? 0.026 : 0.019) * (1 - 0.55 * t), t => ({
+        tint: onFire ? settle(mixInk(c.emerald, c.bioCyan, 0.15 + 0.85 * t), t) : settle(mixInk(paint.rust, paint.ember, 0.1 + 0.9 * t), t),
+        sway: 0.05 * t, soft: 0.8,
+      }))
   }
 }
 
@@ -382,7 +433,8 @@ function fern(s: Shape, tier: Tier, random: () => number) {
  * come down together and lie level with the ground where they already have its colour and its light. A mat that still
  * stood 7 cm high there showed as a plate with a rim round every cushion (#1093).
  */
-function moss(s: Shape, tier: Tier, random: () => number) {
+function moss(s: Shape, tier: Tier, random: () => number, onFire: boolean) {
+  const c = CRETACEOUS_GLASS_INK
   // Its rim is the ground's colour already, and must not be darker than it.
   s.foot = 0.02
   const LOBES = 9, BUMPS = 38, wave = random() * TAU
@@ -407,9 +459,12 @@ function moss(s: Shape, tier: Tier, random: () => number) {
       const p = v3(x + cos(a) * r, 0, z + sin(a) * r), [y, bump] = lift(t, p.x, p.z, edge - r)
       p.y = under ? -1.2 * dive : y
       // Moss as far as it stands up, and the ground where it lies down to it: cushions keep their colour, hollows lose it.
-      const rust = smooth(0.5, 1, t + 0.16 * sin(7 * p.x + 5 * p.z + wave)), ground = 1 - smooth(0.002, 0.034, p.y)
+      const shift = smooth(0.5, 1, t + 0.16 * sin(7 * p.x + 5 * p.z + wave)), ground = 1 - smooth(0.002, 0.034, p.y)
+      const tint = onFire
+        ? mixInk(c.deepForest, c.brightEmerald, bump).lerp(mixInk(c.deepTeal, c.jadeTeal, bump), 0.55 * shift).lerp(s.ground, ground)
+        : mixInk(paint.basalt, paint.sage, bump).lerp(mixInk(paint.ironwood, paint.bronze, bump), 0.85 * shift).lerp(s.ground, ground)
       return {
-        p, tint: mixInk(paint.basalt, paint.sage, bump).lerp(mixInk(paint.ironwood, paint.bronze, bump), 0.85 * rust).lerp(s.ground, ground),
+        p, tint,
         soft: 0.25 * (1 - ground), tilt: v3(0, 4 * ground, 0),
       }
     }, p => v3((p.x - x) * 0.4, 0.6, (p.z - z) * 0.4), 0.15)
@@ -427,13 +482,13 @@ function moss(s: Shape, tier: Tier, random: () => number) {
   }
 }
 
-/** Only the glass at the foot differs between Fire and saved Obsidian worlds. */
+/** Fire (`onFire = true`) grows vibrant Cretaceous emerald, jade, and cyan flora (#1700); legacy Obsidian keeps mineral tones. */
 export function growPlant(kind: ObsidianKind, tier: Tier, onFire = true): T.BufferGeometry {
   const s = new Shape(soilTone(onFire)), random = rng(86400 + kind.length * 31 + kind.charCodeAt(0))
-  if (kind === 'globe') globe(s, tier, 0.6, 0.22, random, 1)
-  else if (kind === 'spire') spire(s, tier, random)
-  else if (kind === 'reed') reed(s, tier, random)
-  else if (kind === 'fern') fern(s, tier, random)
-  else moss(s, tier, random)
+  if (kind === 'globe') globe(s, tier, 0.6, 0.22, random, 1, onFire)
+  else if (kind === 'spire') spire(s, tier, random, onFire)
+  else if (kind === 'reed') reed(s, tier, random, onFire)
+  else if (kind === 'fern') fern(s, tier, random, onFire)
+  else moss(s, tier, random, onFire)
   return s.build()
 }

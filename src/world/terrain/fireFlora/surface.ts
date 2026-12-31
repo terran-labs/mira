@@ -1,4 +1,3 @@
-import { volcanicInk, volcanicLight } from '../volcanicPalette'
 import { paintedTexture } from './mips'
 import { BarkMaterial, NightBarkLighting, barkForm } from '../barkGround'
 import * as T from 'three/webgpu'
@@ -8,6 +7,7 @@ import {
   cameraPosition,
   diffuseColor,
   float,
+  max,
   mix,
   normalViewGeometry,
   normalWorld,
@@ -27,9 +27,52 @@ export function random(seed: number) {
 
 export const tile = { bark: 0, pine: 1, fern: 2, cycad: 3, petal: 4, scale: 5, silk: 6, plume: 7 }
 const size = 512
-// Convert once, outside the loops that paint individual leaflets and bark scales.
-const ink = Object.fromEntries(Object.entries(volcanicInk).map(([name, hex]) =>
-  [name, '#' + hex.toString(16).padStart(6, '0')])) as Record<keyof typeof volcanicInk, string>
+
+/**
+ * Cretaceous primordial oasis palette for Veslanis / Fire (#1700).
+ * Kept self-contained in fireFlora so shared terrain palettes stay untouched.
+ */
+export const CRETACEOUS_FIRE_INK = {
+  charcoal: 0x16161a,
+  basaltBark: 0x242327,
+  darkWood: 0x332c2d,
+  mossBark: 0x2d463c,
+  barkRim: 0x4b6a5b,
+  deepShadow: 0x0b201f,
+  deepPine: 0x113a2e,
+  midPine: 0x1d7253,
+  brightPine: 0x32ab79,
+  sunEmerald: 0x72e4a8,
+  deepTeal: 0x0e383b,
+  midTeal: 0x18746f,
+  vividTeal: 0x2cb090,
+  sunTeal: 0x7aecc2,
+  deepCycad: 0x113d3a,
+  midCycad: 0x1d7870,
+  brightCycad: 0x35b39c,
+  aquaTip: 0x8af2d8,
+  veinCyan: 0x5de2c8,
+  rachisDark: 0x1c463e,
+  rachisLight: 0x3e8978,
+  bioBase: 0x134242,
+  bioMid: 0x269a8f,
+  bioGlow: 0x94faf0,
+  coneDark: 0x241d22,
+  coneCoral: 0xb23b32,
+  coneEmber: 0xea6f36,
+  coneGold: 0xffc066,
+} as const
+
+export const CRETACEOUS_FIRE_LIGHT = {
+  transmission: [0.46, 0.98, 0.72] as const,
+  bioCyan: [0.18, 0.92, 0.94] as const,
+  warmCone: [1.0, 0.42, 0.14] as const,
+  canopy: 0.56,
+} as const
+
+const ink = Object.fromEntries(Object.entries(CRETACEOUS_FIRE_INK).map(([name, hex]) =>
+  [name, '#' + hex.toString(16).padStart(6, '0')])) as Record<keyof typeof CRETACEOUS_FIRE_INK, string>
+
 export function atlas(seed: number, mobile: boolean) {
   const canvas = document.createElement('canvas')
   const scale = mobile ? 0.5 : 1
@@ -47,11 +90,11 @@ export function atlas(seed: number, mobile: boolean) {
     draw()
     ctx.restore()
   }
-  function stroke(x: number, y: number, u: number, v: number, a: number, b: number, ink: string, width: number) {
+  function stroke(x: number, y: number, u: number, v: number, a: number, b: number, color: string, width: number) {
     ctx.beginPath()
     ctx.moveTo(x, y)
     ctx.quadraticCurveTo(u, v, a, b)
-    ctx.strokeStyle = ink
+    ctx.strokeStyle = color
     ctx.lineWidth = width
     ctx.stroke()
   }
@@ -73,17 +116,17 @@ export function atlas(seed: number, mobile: boolean) {
           ctx.translate(256, y)
           ctx.scale(side, 1)
           const g = ctx.createLinearGradient(0, 0, length, -rise)
-          g.addColorStop(0, ink.umber)
-          g.addColorStop(0.28, pine ? ink.olive : fern ? ink.oxblood : ink.ironwood)
-          g.addColorStop(0.8, pine ? ink.bronze : fern ? ink.copper : ink.sage)
-          g.addColorStop(1, ink.amber)
+          g.addColorStop(0, pine ? ink.deepPine : fern ? ink.deepTeal : ink.deepCycad)
+          g.addColorStop(0.28, pine ? ink.midPine : fern ? ink.midTeal : ink.midCycad)
+          g.addColorStop(0.78, pine ? ink.brightPine : fern ? ink.vividTeal : ink.brightCycad)
+          g.addColorStop(1, pine ? ink.sunEmerald : fern ? ink.sunTeal : ink.aquaTip)
           ctx.fillStyle = g
           ctx.beginPath()
           ctx.moveTo(-5, 0)
           ctx.bezierCurveTo(length * 0.24, -w - rise * 0.5, length * 0.72, -rise - w * 0.75, length, -rise)
           ctx.bezierCurveTo(length * 0.81, -rise + w, length * 0.38, w - rise * 0.31, -5, 5)
           ctx.fill()
-          stroke(0, 1, length * 0.43, -rise * 0.79, length, -rise, ink.brass, pine ? 3 : 1.8)
+          stroke(0, 1, length * 0.43, -rise * 0.79, length, -rise, ink.veinCyan, pine ? 3 : 1.8)
           for (let j = 1; j < 9; j++) {
             const f = j / 10,
               v = -rise * f * (1.55 - 0.55 * f)
@@ -94,7 +137,7 @@ export function atlas(seed: number, mobile: boolean) {
               v - w * 0.5,
               (f + 0.13) * length,
               v - w * 0.66,
-              ink.amber + '7d',
+              (pine ? ink.sunEmerald : ink.aquaTip) + '7d',
               1.2,
             )
             stroke(
@@ -104,18 +147,18 @@ export function atlas(seed: number, mobile: boolean) {
               v + w * 0.44,
               (f + 0.09) * length,
               v + w * 0.55,
-              ink.coal + '60',
+              ink.deepShadow + '66',
               1.5,
             )
           }
           ctx.restore()
         }
-      stroke(256, 514, 254, 162, 256, 7, ink.ironwood, pine ? 27 : 13)
-      stroke(253, 514, 252, 162, 255, 7, ink.patina, pine ? 9 : 5)
+      stroke(256, 514, 254, 162, 256, 7, ink.rachisDark, pine ? 27 : 13)
+      stroke(253, 514, 252, 162, 255, 7, ink.rachisLight, pine ? 9 : 5)
     })
   // Flatten the Hero's secondary fans into a whole frond for distant tiers.
   paint(tile.plume, () => {
-    stroke(256, 514, 256, 246, 256, 8, ink.bronze, 9)
+    stroke(256, 514, 256, 246, 256, 8, ink.rachisLight, 9)
     for (let i = 26; i >= 0; i--) {
       const t = 0.07 + i * 0.034,
         side = i % 2 ? 1 : -1
@@ -133,12 +176,12 @@ export function atlas(seed: number, mobile: boolean) {
       const gradient = ctx.createLinearGradient(0, 512, 0, 0)
       const colors =
         k === tile.petal
-          ? [ink.umber, ink.rust, ink.copper, ink.bronze, ink.olive]
+          ? [ink.deepTeal, ink.midTeal, ink.vividTeal, ink.brightCycad, ink.bioGlow]
           : k === tile.scale
-            ? [ink.basalt, ink.rust, ink.brass, ink.amber]
+            ? [ink.coneDark, ink.coneCoral, ink.coneEmber, ink.coneGold]
             : k === tile.bark
-              ? [ink.basalt, ink.umber, ink.ironwood]
-              : [ink.oxblood, ink.copper, ink.amber]
+              ? [ink.charcoal, ink.basaltBark, ink.mossBark]
+              : [ink.bioBase, ink.bioMid, ink.bioGlow]
       colors.forEach((c, i) => gradient.addColorStop(i / (colors.length - 1), c))
       ctx.fillStyle = gradient
       ctx.fillRect(0, 0, 512, 512)
@@ -155,12 +198,12 @@ export function atlas(seed: number, mobile: boolean) {
             ctx.lineTo(x + 22, y + 101)
             ctx.lineTo(x - 6, y + 52)
             ctx.closePath()
-            ctx.fillStyle = [ink.umber, ink.basalt, ink.bark, ink.ironwood][Math.floor(rand() * 4)]
+            ctx.fillStyle = [ink.basaltBark, ink.charcoal, ink.darkWood, ink.mossBark][Math.floor(rand() * 4)]
             ctx.fill()
-            ctx.strokeStyle = ink.coal
+            ctx.strokeStyle = ink.charcoal
             ctx.lineWidth = 5
             ctx.stroke()
-            stroke(x, y, x + 12, y - 19, x + 23, y - 31, ink.bronze, 3)
+            stroke(x, y, x + 12, y - 19, x + 23, y - 31, ink.barkRim, 3)
           }
       for (let i = 0; i < 900; i++) {
         const x = rand() * 512,
@@ -172,7 +215,7 @@ export function atlas(seed: number, mobile: boolean) {
           y - 45,
           x + (256 - x) * 0.06,
           y - 85,
-          rand() < 0.5 ? ink.amber + '1e' : ink.coal + '25',
+          rand() < 0.5 ? (k === tile.scale ? ink.coneGold : ink.aquaTip) + '1e' : ink.charcoal + '25',
           rand() * 2,
         )
       }
@@ -180,45 +223,45 @@ export function atlas(seed: number, mobile: boolean) {
         for (const s of [-1, 1]) {
           for (let i = 0; i < 16; i++) {
             const y = 600 - i * 33
-            stroke(256, y, 256 + s * 138, y - 52, 256 + s * 247, y - 218, ink.ember + '87', 2)
-            stroke(256, y + 6, 256 + s * 138, y - 46, 256 + s * 247, y - 212, ink.coal + '80', 4)
+            stroke(256, y, 256 + s * 138, y - 52, 256 + s * 247, y - 218, ink.bioGlow + '87', 2)
+            stroke(256, y + 6, 256 + s * 138, y - 46, 256 + s * 247, y - 212, ink.deepShadow + '80', 4)
           }
-          stroke(256 + s * 247, 512, 256 + s * 248, 252, 256 + s * 245, 0, ink.brass, 15)
+          stroke(256 + s * 247, 512, 256 + s * 248, 252, 256 + s * 245, 0, ink.veinCyan, 15)
         }
-        stroke(256, 512, 256, 246, 256, 0, ink.ember, 6)
+        stroke(256, 512, 256, 246, 256, 0, ink.bioGlow, 6)
       }
     })
   const data = ctx.getImageData(0, 0, canvas.width, canvas.height)
   for (let i = 0; i < data.data.length; i += 4) {
-    const grain = (rand() - 0.5) * 24
+    const grain = (rand() - 0.5) * 20
     for (let j = 0; j < 3; j++) data.data[i + j] += grain
   }
   return paintedTexture(data)
 }
 
-const FIRE_LIGHT = vec3(...volcanicLight.emission).mul(volcanicLight.canopy)
-/** How bright an ember's point is. */
-const EMBER = 4.2
-/** How much of its heat a hot part gives, by its paint. */
-const hotPaint = (red: T.Node<'float'>) => red.mul(0.8).add(0.2)
-/** The heat, and the strength of a branch end's embers, that a night's exposure shows about half as bright as it can. */
+const BIO_CYAN_LIGHT = vec3(...CRETACEOUS_FIRE_LIGHT.bioCyan).mul(CRETACEOUS_FIRE_LIGHT.canopy)
+const WARM_CONE_LIGHT = vec3(...CRETACEOUS_FIRE_LIGHT.warmCone).mul(CRETACEOUS_FIRE_LIGHT.canopy)
+/** How bright a bioluminescent spore tip is on araucaria branches at night. */
+const SPORE_TIP = 3.6
+/** How much of its glow a warm cone or bioluminescent blossom gives, by its paint. */
+const hotPaint = (peak: T.Node<'float'>) => peak.mul(0.8).add(0.2)
+/** Blend between warm volcanic cone glow and cool Cretaceous cyan bioluminescence from local paint hue. */
+const glowTint = (colour: T.Node<'vec3'>) =>
+  mix(WARM_CONE_LIGHT, BIO_CYAN_LIGHT, smoothstep(float(0.05), float(0.25), colour.b.sub(colour.r)))
+/** The heat, and the strength of a branch end's spores, that a night's exposure shows about half as bright as it can. */
 const HALF_BRIGHT = { heat: 0.14, embers: 1 }
 /**
- * What the bake of the flat pictures writes for a plant's own light: the conifer's embers, or the heat of the
+ * What the bake of the flat pictures writes for a plant's own light: the conifer's night spore tips, or the glow of the
  * tree fern's spire and curls and of the cycad's cone, by its paint. No plant has both, so one channel holds them.
- *
- * It is written as bright as the screen shows it at night, light / (light + half), and `flatLight` turns it back.
- * The eye's exposure is so high then that a tenth of a lamp's light still shows as a third of the lamp. With the light
- * itself in the picture every blur of it, over the edge of a texel or into the next view, came out as a larger
- * lamp: a cycad's cone gave three times the light of its shape's (issue 1015). A share of this is a share of what is seen.
  */
 export const bakedLights = (map: T.Texture) => {
+  const sample = texture(map, uv())
   const warmth = attribute('leafWarmth', 'vec2').y, shown = (light: T.Node<'float'>, half: number) => light.div(light.add(half))
-  return shown(warmth.negate().clamp(0, 1), HALF_BRIGHT.embers).add(shown(warmth.max(0).mul(hotPaint(texture(map, uv()).r)), HALF_BRIGHT.heat))
+  return shown(warmth.negate().clamp(0, 1), HALF_BRIGHT.embers).add(shown(warmth.max(0).mul(hotPaint(max(sample.r, sample.b))), HALF_BRIGHT.heat))
 }
 
-/** Biome ground-bounce tint share for Fire vegetation at night (#1317). */
-export const FIRE_FLORA_NIGHT_BOUNCE = 0.55
+/** Biome ground-bounce tint share for Fire vegetation at night (#1317, tuned for Cretaceous foliage #1700). */
+export const FIRE_FLORA_NIGHT_BOUNCE = 0.42
 
 export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
   const dusk = uniform(0)
@@ -227,7 +270,7 @@ export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
     side: T.DoubleSide,
     map,
     vertexColors: true,
-    roughness: 0.69,
+    roughness: 0.66,
     alphaTest: 0.5,
     alphaToCoverage: true,
   })
@@ -237,7 +280,7 @@ export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
   const carried = material.sharedInput(vec3(leafWarmth, attribute('lodFade', 'float')))
   const leaf = carried.x, warmth = carried.y
   // Blend volcanic soil onto trunks (like Desert/Mire/Tropic/Glacial, #1117) and bring both
-  // trunks and fronds into coherent Fire night lighting with warm ground bounce (#1317).
+  // trunks and fronds into coherent Fire night lighting with balanced ground bounce (#1317).
   const wood = leafWarmth.x.oneMinus().clamp(0, 1)
   material.bark(wood, 0, dusk, { upright: float(1), top: 0.3, fade: 3.5 })
   const fillWeight = mix(float(1), float(0.8), leaf)
@@ -254,49 +297,39 @@ export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
   const pulse = sin(clock.mul(1.6).add(positionWorld.x.mul(0.35)))
     .mul(0.14)
     .add(0.94)
-  // Daylight coming through a leaf. It stays until the sun touches the horizon and is gone when dusk
-  // ends: at night the leaf keeps its own dark colour, and only the hot parts below give light.
+  // Daylight coming through a chlorophyll leaf: luminous emerald-jade transmission that fades out after dusk.
   const light = through
-    .mul(0.43)
-    .add(rim.mul(0.14))
-    .add(0.035)
+    .mul(0.48)
+    .add(rim.mul(0.16))
+    .add(0.04)
     .mul(smoothstep(-0.06, 0, toSun.y))
-  const scatter = (colour: T.Node<'vec3'>, leafy: T.Node<'float'>) => colour.mul(vec3(...volcanicLight.transmission)).mul(leafy).mul(light)
-  // Warmth above zero burns and pulses, day and night.
-  const burn = pulse.mul(dusk.mul(2.6).add(1.2))
-  const heat = warmth.max(0).mul(burn).mul(hotPaint(tex.r))
-  // Below zero it is an ember, steady and at night only: a point on each needle's bright tip, not on the
-  // rib, brighter towards the end of the branch. The texture's smaller levels average the tips away, so
-  // a share of plain light grows with distance and the branch end keeps the light its points gave.
+  const scatter = (colour: T.Node<'vec3'>, leafy: T.Node<'float'>) =>
+    colour.mul(vec3(...CRETACEOUS_FIRE_LIGHT.transmission)).mul(leafy).mul(light)
+  // Warmth above zero pulses gently day and night (warm volcanic cycad cones; cyan fern croziers and rosette blossoms).
+  const burn = pulse.mul(dusk.mul(2.4).add(1.15))
+  const heat = warmth.max(0).mul(burn).mul(hotPaint(max(tex.r, tex.b)))
+  // Below zero it is a subtle night-only bioluminescent spore sparkle at araucaria branch tips.
   const rib = smoothstep(0.02, 0.09, uv().x.mul(4).fract().sub(0.5).abs())
-  const tips = tex.r.mul(tex.r)
+  const tipLuma = max(tex.g, tex.b)
+  const tips = tipLuma.mul(tipLuma)
   const share = smoothstep(8, 32, toEye.length()).mul(0.11).add(0.06)
   const points = warmth
     .negate()
     .max(0)
     .mul(rib)
-    .mul(tips.mul(tips).add(tex.r.mul(share)))
+    .mul(tips.mul(tips).add(tipLuma.mul(share)))
     .mul(dusk)
-    .mul(EMBER)
-  material.emissiveNode = scatter(tex.rgb, leaf).add(FIRE_LIGHT.mul(heat.add(points)))
+    .mul(SPORE_TIP)
+  material.emissiveNode = scatter(tex.rgb, leaf).add(glowTint(tex.rgb).mul(heat)).add(BIO_CYAN_LIGHT.mul(points))
   material.maskNode = lodDitherKeep(carried.z)
-  // A leaf's own normal, on both of its sides, as the flat picture has it. Left alone, three.js turns the
-  // normal round on the back of a leaf, and that side then takes the orange light off the ground: on
-  // phones, which have no bump, a green tree turned brown as it changed from the picture to its shape.
+  // A leaf's own normal, on both of its sides, as the flat picture has it.
   material.normalNode = mobile ? normalViewGeometry : bumpMap(tex.g, float(0.42), normalViewGeometry)
-  // The flat picture's own light (bakedLights), as bright on the screen in all as the shape's where the shape gives
-  // way to the picture: at 32 m on a phone and three times as far on desktop, where an ember's points have already
-  // faded. Set from plants measured one by one at midnight, 15 on a phone page and 9 on desktop (issue 1015).
-  const embers = dusk.mul(mobile ? 0.4 : 0.26), flatBurn = burn.mul(0.75)
-  /**
-   * The flat picture's own light: its embers or its heat, and daylight coming through its leaves as through the
-   * shapes'. `kind` is the plant's place in `species`. The conifer, the first, has embers; the others burn as
-   * their shapes do, so a cycad's cone does not go out where the tree changes to its picture (issue 1015).
-   */
+  // The flat picture's own light (bakedLights), matched to the 3D shapes across the LOD hand-over (issue 1015).
+  const embers = dusk.mul(mobile ? 0.36 : 0.24), flatBurn = burn.mul(0.75)
   const flatLight = (lights: T.Node<'float'>, colour: T.Node<'vec3'>, leafy: T.Node<'float'>, kind: T.Node<'float'>) => {
-    // No lamp is written brighter than 0.83. The bound keeps an outline's last sliver, divided by next to nothing, finite.
-    const hot = kind.greaterThan(0.5), shown = lights.clamp(0, 0.95), light = shown.div(shown.oneMinus())
-    return scatter(colour, leafy).add(FIRE_LIGHT.mul(light.mul(hot.select(flatBurn.mul(HALF_BRIGHT.heat), embers.mul(HALF_BRIGHT.embers)))))
+    const hot = kind.greaterThan(0.5), shown = lights.clamp(0, 0.95), l = shown.div(shown.oneMinus())
+    const tint = hot.select(glowTint(colour), BIO_CYAN_LIGHT)
+    return scatter(colour, leafy).add(tint.mul(l.mul(hot.select(flatBurn.mul(HALF_BRIGHT.heat), embers.mul(HALF_BRIGHT.embers)))))
   }
   return { material, clock, dusk, leaf, wood, flatLight }
 }

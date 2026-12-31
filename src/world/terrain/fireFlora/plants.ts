@@ -1,8 +1,10 @@
 import type { HardParts, HardRole } from '../hardParts'
 import { BufferGeometry, Float32BufferAttribute, Vector3 as V } from 'three/webgpu'
 import { closeTubes, type Grid } from '../tubeJoin'
-import { volcanicLight } from '../volcanicPalette'
 import { random, tile } from './surface'
+
+/** Cool jade-teal crown-heart shade for Cretaceous tree-fern fronds (#1700). */
+const CRETACEOUS_FROND_SHADE = [0.56, 0.88, 0.84] as const
 
 export const species = ['araucaria', 'fern', 'cycad', 'rosette'] as const
 export type Species = (typeof species)[number]
@@ -52,7 +54,7 @@ class Plant {
           p = point(t, u),
           c = shade(t, u)
         this.pos.push(p.x, p.y, p.z)
-        for (const ink of volcanicLight.frondShade) this.color.push(c * (1 + (ink - 1) * red(t)))
+        for (const ink of CRETACEOUS_FROND_SHADE) this.color.push(c * (1 + (ink - 1) * red(t)))
         this.leafWarmth.push(leaf, heat(t, u))
         this.uv.push(((k % 4) + 0.012 + 0.976 * u) / 4, (Math.floor(k / 4) + 0.012 + 0.976 * (1 - t)) / 2)
         if (i && j) {
