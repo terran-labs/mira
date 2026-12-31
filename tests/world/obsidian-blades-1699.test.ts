@@ -3,6 +3,7 @@ import { PerspectiveCamera, Scene } from 'three/webgpu'
 import { GROUP_ALL, GROUP_LIQUID, GROUP_PROJECTILE, groups, initPhysics, RAPIER } from '../../src/core/physics'
 import { drain } from '../../src/core/sliced'
 import { ObsidianField, type BladeCluster, type Shelf } from '../../src/world/terrain/obsidianBlades'
+import { bakeGlass, glassSources } from '../../src/world/terrain/obsidianBlades/ember'
 import { obsidianMap } from '../../src/world/terrain/obsidianBlades/map'
 import { clearOfRocks } from '../../src/world/terrain/rockClearance'
 
@@ -67,4 +68,17 @@ it('marks the two banks on the map without painting over the gap or the next wor
   expect(at(cap.x, 8)).toBeFalsy()
   expect(at(cap.x, 18)).toBeTruthy()
   expect(obsidianMap([], [], 256, 256)).toBeUndefined()
+})
+
+it('lights the face toward the nearest hot bank across the seam and leaves the tip and back dark', () => {
+  const pool = { x: -125, z: 0, surface: 3, radius: 2 }
+  const site = { x: 123, z: 0, radius: 8, topY: 100, bottom: -2 }
+  const position = new Float32Array([123, 3, 0, 123, 3, 0, 123, 100, 0])
+  const normal = new Float32Array([1, 0, 0, -1, 0, 0, 1, 0, 0])
+  const light = new Float32Array(3)
+  const sources = glassSources({ lava: { lake: null, pools: [pool], rivers: [] }, sea: 0 })
+  bakeGlass(sources, 256, site, 0, 3, position, normal, light)
+  expect(light[0]).toBeGreaterThan(0)
+  expect(light[1]).toBe(0)
+  expect(light[2]).toBe(0)
 })

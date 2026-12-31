@@ -38,6 +38,7 @@
  */
 import type { TerrainData, TerrainPass } from './generate'
 import { SPAWN_BLEND_RADIUS } from './generate'
+import { fractures } from './fireCrust'
 import { wrapDelta } from './landforms'
 import { hash2, rng, subSeed } from './noise'
 import { distanceToPolylineCapped } from './raster'
@@ -93,6 +94,8 @@ export interface FissureLine {
 }
 
 export interface FireFissures {
+  /** Heat beneath opposing banks rather than an exposed mountainside. */
+  ridgeFloors?: boolean
   n: number
   /** Metres per texel. */
   cell: number
@@ -233,6 +236,68 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
   const onRoad = (x: number, z: number, margin: number): boolean => sampleGrid(data, data.roadDist, x, z) < margin
   /** Bare glass: the ground only shows a line there (volcanicRifts.ts). */
   const glass = (x: number, z: number, y: number): number => 1 - volcanicSoilShareAt(sampler, x, z, y)
+
+  // A fold can be buried under a neighbouring flow, cut by a road, or
+  // flattened by a settlement. Trace only the longest surviving trough.
+  // Keep the original axis even on diagonals so the glow cannot zigzag
+  // between the corners of the terrain grid.
+  if (data.fireShelves) {
+    const start = performance.now()
+    const lines: FissureLine[] = []
+    const legs = fractures(data.layout, data.settings).legs
+    const occupied = new Uint8Array(n * n)
+    const step = 2
+    for (let family = 0; family < legs.length; family++) {
+      const leg = legs[family]
+      const pick = hash2(leg.x, leg.z, data.seed ^ family)
+      if (pick % 5 !== 0) continue
+      const { dx, dz, gap } = leg
+      const halfLength = Math.floor(leg.length / (2 * step))
+      const near = Math.min(gap, 3)
+      const points: number[] = []
+      let from = 0, best = 0, end = 0
+      for (let k = -halfLength; k <= halfLength; k++) {
+        const x = leg.x - k * step * dz, z = leg.z + k * step * dx, y = h(x, z)
+        // The low point must have a wall on *both* sides. Allow a flat
+        // bottom on broad cuts, including the graded gaps between caps.
+        const depth = Math.min(h(x + gap * dx, z + gap * dz), h(x - gap * dx, z - gap * dz)) - y
+        if (depth < 1.4 || y < 1 || occupied[cellOf(z) * n + cellOf(x)]
+          || Math.min(h(x + near * dx, z + near * dz), h(x - near * dx, z - near * dz)) < y - .08
+          || onRoad(x, z, 10) || nearPad(x, z) || glass(x, z, y) < .7 || nearLava(x, z, 4)) {
+          from = points.length
+          continue
+        }
+        const strength = .38 + .32 * smooth(1.4, 5, depth) + .3 * smooth(12, 3, gap)
+        points.push(x, y, z, strength)
+        if (points.length - from > end - best) { best = from; end = points.length }
+      }
+      const length = ((end - best) / 4 - 1) * step
+      if (length < 20) continue
+      const p = new Float32Array(points.slice(best, end))
+      const fade = Math.min(length * .4, 11 + ((pick >>> 8) & 15))
+      const next = rng(pick)
+      // A narrow, dark skin closes over stretches of the melt. Its
+      // thickness changes along the joint without moving the floor.
+      let startAt = 0, stopAt = 0, low = 0, high = .85
+      for (let i = 0; i < p.length; i += 4) {
+        const along = i * step / 4
+        if (along >= stopAt) {
+          startAt = stopAt
+          stopAt += 5 + next() * 13
+          low = high
+          high = low > .78 ? .4 + next() * .27 : .8 + next() * .2
+        }
+        const opening = low + (high - low) * smooth(startAt, stopAt, along)
+        p[i + 3] *= opening * smooth(0, fade, Math.min(along, length - along))
+        // Reserve the bilinear footprint as well as the centre. Crossing
+        // two hot traces would otherwise draw a bright seam between them.
+        const u = cellOf(p[i]), v = cellOf(p[i + 2])
+        for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) occupied[wrapIdx(v + b) * n + wrapIdx(u + a)] = 1
+      }
+      lines.push({ kind: 'crack', stream: false, mountain: -1, family, parent: -1, joins: -1, sheet: 0, points: p })
+    }
+    return { ...packFissures(size, lines, [], start, start), ridgeFloors: true }
+  }
 
   // --- Mountains ------------------------------------------------------------------------------
   const t0 = performance.now()
@@ -722,26 +787,6 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
     lay({ kind: 'flow', stream: true, sheet: own === 0 ? 1 : 0, mountain: mi, family: fam, parent: upper, joins, points: new Float32Array(0) }, pts.slice(mid))
   }
 
-  // Heat escaping through a split in the crust follows the floor of
-  // the joint. Leave cold ends and keep well clear of other hot lines.
-  const caps = data.fireShelves
-  if (caps) for (let i = 0; i + 1 < caps.length; i += 2) {
-    const a = caps[i], b = caps[i + 1]
-    if ((a.seed & 3) !== 0) continue
-    const dx = Math.cos(a.heading), dz = -Math.sin(a.heading)
-    const pts: Pt[] = []
-    for (let j = -6; j <= 6; j++) {
-      const u = j * a.width / 12
-      const x = (a.x + b.x) * .5 + u * dx, z = (a.z + b.z) * .5 + u * dz, y = h(x, z)
-      if (y < 2 || y > a.ground + a.rise - 3 || glass(x, z, y) < .7 || nearPad(x, z)
-        || nearLava(x, z, 12) || onRoad(x, z, 11) || neighbour(x, z, 3, () => false) >= 0) break
-      const last = pts[pts.length - 1]
-      if (last && crosses(last.x, last.z, x, z, -1)) break
-      pts.push({ x, y, z, heat: .74 * smooth(6, 2, Math.abs(j)) })
-    }
-    if (pts.length === 13) lay({ kind: 'crack', stream: false, sheet: 0, mountain: -1,
-      family: family++, parent: -1, joins: -1, points: new Float32Array(0) }, pts)
-  }
 
   // A crack ends before it reaches lava or a much hotter crack: it thins out to nothing two of the other's
   // widths away. Without this a black crack lay across a stream of lava at noon. A line and what leaves it
@@ -838,6 +883,11 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
     })
   }
 
+  return packFissures(size, lines, mountains, t0, t1)
+}
+
+function packFissures(size: number, lines: FissureLine[], mountains: FissureMountain[], t0: number, t1: number): FireFissures {
+  const n = FISSURE_N, cell = size / n
   const t2 = performance.now()
   const field = new Float32Array(FISSURE_SHEETS * n * n * 4)
   for (let sheet = 0; sheet < FISSURE_SHEETS; sheet++) rasterise(lines, n, size, sheet, field.subarray(sheet * n * n * 4, (sheet + 1) * n * n * 4))

@@ -1,7 +1,7 @@
-import { MeshStandardNodeMaterial } from 'three/webgpu'
+import { Color, MeshStandardNodeMaterial } from 'three/webgpu'
 import {
   attribute, cameraPosition, float, max, mix, normalView, normalWorld, positionView,
-  positionWorld, sin, smoothstep, time, vec3,
+  positionWorld, sin, smoothstep, time, vec3, renderGroup, uniform, varying,
 } from 'three/tsl'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../../core/quality'
@@ -9,10 +9,21 @@ import { fastNoise3 } from '../../../core/shaderF16'
 import { lodDitherKeep } from '../../lod/lodFadeNode'
 import { applyCurve } from '../../curve'
 import { outdoorMinimum } from '../alpineCliffs/surface'
+import { skyAccessLight } from '../caves/skyAccessNodes'
+import { RIFT } from '../regionalGeology'
 import { bankGround } from '../lavaBanks'
 import { shadeAt } from '../seamShift'
 
-export function bladeSurface(masked = false) {
+// Interpolate the square root of reflected radiance. One multiply in
+// the fragment brings long, lit faces back to dark towards their tips.
+const molten = new Color(RIFT.molten).lerp(new Color(RIFT.core), .33)
+const tint = new Color()
+const ember = uniform(tint).setGroup(renderGroup).onRenderUpdate(() => {
+  const level = .14 + .42 * skyAccessLight.night
+  return tint.setRGB(Math.sqrt(molten.r * level), Math.sqrt(molten.g * level), Math.sqrt(molten.b * level))
+})
+
+export function bladeSurface(masked = false, baked = false) {
   const material = new MeshStandardNodeMaterial({ metalness: 0 })
   material.name = 'Obsidian fracture glass'
   if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'underwater'
@@ -54,7 +65,9 @@ export function bladeSurface(masked = false) {
   material.roughnessNode = skipInNormalsPrePass(bank.roughness, float(1))
   material.userData.ownNightMinimum = true
   const fill = outdoorMinimum(normalView).floor
-  material.emissiveNode = skipInNormalsPrePass(fill.add(bank.light.mul(rim.mul(0.65).add(1.15))), vec3(0))
+  const incident = fill.add(bank.light.mul(rim.mul(0.65).add(1.15)))
+  const reflected = varying(ember.mul(attribute<'float'>('ember', 'float')))
+  material.emissiveNode = skipInNormalsPrePass(baked ? incident.add(reflected.mul(reflected)) : incident, vec3(0))
 
   // As on the Sierra boulders, turn gradients in metres into a view-space
   // normal. The long axis stays much smoother than the cross section.

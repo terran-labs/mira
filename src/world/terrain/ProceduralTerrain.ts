@@ -828,7 +828,10 @@ export class ProceduralTerrain implements Terrain {
     }
     const { game, sampler } = this
     const field = this.obsidian ??= game.add(new ObsidianField(game.scene, game.world, game.camera), 'Obsidian')
-    yield* field.rebuildSteps(bladeClusters ?? [], fireShelves ?? [], (x, z) => sampler.heightAt(x, z), size)
+    const sea = this.seaHere()
+    yield* field.rebuildSteps(bladeClusters ?? [], fireShelves ?? [], (x, z) => sampler.heightAt(x, z), size, {
+      lava: this.data.lava, rivers: this.waterRivers(sea), fissures: this.data.fireFissures, sea,
+    })
   }
 
   /** Freshwater lake-floor fallen logs, woven beaver lodges/dams, and spring bubbles (#762). */

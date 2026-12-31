@@ -9,6 +9,7 @@ import { freezeMatrix } from '../../staticMatrix'
 import type { TerrainStaticObstacle } from '../../Terrain'
 import type { RockShell } from '../graniteBoulders/rockShell'
 import { type Bounds, ObsidianDraw, packObsidian } from './draw'
+import type { GlassSources } from './ember'
 import { bladeGeometry } from './geometry'
 import { obsidianObstacles } from './obstacles'
 import { clusterShards, type BladeCluster, type Ground, type Shard } from './shape'
@@ -64,10 +65,10 @@ export class ObsidianField implements System {
   /** Time spent preparing this field, excluding the frames between slices. */
   readonly buildStats = { ms: 0, maxStep: 0, steps: 0 };
 
-  *rebuildSteps(clusters: readonly BladeCluster[], shelves: readonly Shelf[], heightAt: Ground, size: number) {
+  *rebuildSteps(clusters: readonly BladeCluster[], shelves: readonly Shelf[], heightAt: Ground, size: number, heat?: GlassSources) {
     const time = this.buildStats
     time.ms = time.maxStep = time.steps = 0
-    const steps = this.prepare(clusters, shelves, heightAt, size)
+    const steps = this.prepare(clusters, shelves, heightAt, size, heat)
     try {
       for (;;) {
         const start = performance.now()
@@ -84,7 +85,7 @@ export class ObsidianField implements System {
     }
   }
 
-  private *prepare(clusters: readonly BladeCluster[], shelves: readonly Shelf[], heightAt: Ground, size: number) {
+  private *prepare(clusters: readonly BladeCluster[], shelves: readonly Shelf[], heightAt: Ground, size: number, heat?: GlassSources) {
     const sites: Site[] = [], shapes: BufferGeometry[][] = [], contacts: RAPIER.ColliderDesc[][] = []
     for (const c of clusters) {
       if (!c.blades.length) continue
@@ -114,7 +115,7 @@ export class ObsidianField implements System {
       yield
     }
 
-    const packed = sites.length ? yield* packObsidian(shapes) : undefined
+    const packed = sites.length ? yield* packObsidian(shapes, sites, size, heat) : undefined
     // Keep the previous terrain solid until its successor is complete.
     // A cancelled entry must leave no colliders in the physics world.
     try {
