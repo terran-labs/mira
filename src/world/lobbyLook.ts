@@ -5,6 +5,7 @@
  */
 import { params } from '../../shared/params'
 import { PLANETS, planetById, type PlanetRecipe } from './planets'
+import { skyDensity } from './weather/planetWeather'
 import { LOOK_GLACIAL } from './terrain/glacialFields'
 import { GLACIAL_ROCK_LOOK } from './terrain/glacialGround'
 import { paletteFor, SEA_ICE } from './terrain/palettes'
@@ -67,7 +68,7 @@ export function lobbyLook(recipeId: string, overrides?: PlanetRecipe['values']):
   const lava = num('world.seaKind') === 0
   const dry = settings.dry > 0
   const volcanicGlow = settings.kind === KIND_VOLCANIC && !dry && !hasMarsOceans(settings)
-  const air = Math.max(0, num('world.atmosphere') * Math.min(1.6, Math.max(0, num('sky.rayleigh'))))
+  const air = Math.max(0, skyDensity(settings.look, num('world.atmosphere')) * Math.min(1.6, Math.max(0, num('sky.rayleigh'))))
   // Rayleigh scattering is strongest in the colours with the largest coefficients: the sky's
   // own colour, normalised. Haze (turbidity and the weather's tint) greys and warms it.
   const bR = Math.max(0, num('sky.rayleighR')), bG = Math.max(0, num('sky.rayleighG')), bB = Math.max(0, num('sky.rayleighB'))

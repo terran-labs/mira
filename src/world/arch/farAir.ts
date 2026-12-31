@@ -19,6 +19,7 @@
  */
 import { DataUtils } from 'three/webgpu'
 import { aerialMie, aerialRayleigh, aerialScattering, fogDayDensity, fogNightDensity, fogNightLight } from '../../../shared/previewParams'
+import { skyDensity } from '../weather/planetWeather'
 import type { PlanetRecipe } from '../planetRecipes'
 import { aerialLive, aerialPerspective, createAerialResult, updateAerialLive, type AerialAir } from '../sky/aerialPerspective'
 import { ATMO_EYE_HEIGHT, RAYLEIGH_SCALE_SHARE } from '../sky/planetaryAtmo'
@@ -82,7 +83,7 @@ export interface FarAir {
 /** The game's haze settings for a world under this sky (`fog.ts` `hazeNow`, `updateFogLighting`; `Environment.ts`). */
 export function farAir(recipe: PlanetRecipe, sky: FarWorld['sky'], eye: number, sea: number, strength = 1): FarAir {
   const num = (id: string, fallback: number): number => { const v = recipe.values[id]; return typeof v === 'number' && Number.isFinite(v) ? v : fallback }
-  const { sun, light, fog } = sky, air = Math.max(0, num('world.atmosphere', 1)), night = nightAmount(sun[1])
+  const { sun, light, fog } = sky, air = skyDensity(recipe.values['terrain.look'], Math.max(0, num('world.atmosphere', 1))), night = nightAmount(sun[1])
   // A setting of the world's that its recipe leaves alone is at its default there, whatever it is here.
   const std = (p: { def: { id: string; default: unknown } }): number => num(p.def.id, Number(p.def.default))
   const day = std(fogDayDensity), dark = std(fogNightDensity)

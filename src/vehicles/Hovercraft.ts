@@ -7,7 +7,7 @@ import { retire } from '../core/retire'
 import type { Terrain } from '../world/Terrain'
 import { GROUP_ALL, GROUP_VEHICLE, GROUP_WHEEL, RAPIER, groups } from '../core/physics'
 import { hoverJumpFeedback, hoverLandingDrop, hoverStunts, hoverSubMode, hoverSubMorphTime, hoverBrakeTurnBank, hoverTurnBank, hoverStrafeThrust } from '../../shared/previewParams'
-import { defineParam } from '../../shared/params'
+import { defineParam, worldAtmosphere } from '../../shared/params'
 import { skirtHoldDegrees } from '../../shared/seaFloeParams'
 import { hoverLowGravityDrive, hoverSkidFriction, autoDepth as hoverSubAutoDepth, autoHold as hoverSubAutoHold, autoReset as hoverSubAutoReset,
   planeGearing as hoverSubPlaneGearing, planeLimit as hoverSubPlaneLimit, planeRate as hoverSubPlaneRate,
@@ -36,7 +36,7 @@ import {
 } from './chassis/BrushDrivetrain'
 import { addWheelSurface, reactAt, supportingVehicle, vehicleLoad } from './chassis/VehicleContact'
 import { castWheelGround } from './chassis/WheelContact'
-import { atmosphereValue, MAX_ATMOSPHERE } from '../world/weather/params'
+import { MAX_ATMOSPHERE } from '../world/weather/params'
 
 // Submarine mode takes the hovercraft down under water on its own controls (seabed domes, #542).
 registerDiver('hovercraft', () => hoverSubMode.value > 0)
@@ -1251,7 +1251,7 @@ export class Hovercraft extends Vehicle {
     // and tail-fin weathervane torque scale smoothly with world.atmosphere (#37).
     const finArm = hoverFinArm.value * env.finArmScale
     if(speed>0){
-      const air=atmosphereValue()
+      const air=worldAtmosphere.value
       const dkBase=-hoverDragCoefficient()*scale*speed
       const dk=dkBase*hoverAirDragScale(air,this.airBlend)
       const dfx=v.x*dk,dfy=v.y*dk,dfz=v.z*dk

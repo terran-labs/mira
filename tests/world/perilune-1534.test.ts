@@ -36,7 +36,7 @@ it('keeps the same road under the wheels through both banks, the inversion and t
   expect(terrain.meetPlain('perilune-low', undefined, [early.position])).toBeUndefined()
   const ground = (x: number, z: number) => sampler.heightAt(site.x+x, site.z+z)-site.y
   const detail = periluneDetail(ground)
-  const world = new RAPIER.World({ x: 0, y: -1.62, z: 0 })
+  const world = new RAPIER.World({ x: 0, y: -Number(planetById('moon')!.values['world.gravity']), z: 0 })
   const rays = new RayCaster(8), shapes = new ShapeCaster()
   try {
     const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic())

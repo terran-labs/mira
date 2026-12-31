@@ -142,7 +142,7 @@ describe('#808 Phase 1: stylized shadowless night key, zero night CSM, and airle
 
   it('eliminates meteors and auroras on airless Moon even under forced storms and slider overrides', () => {
     const moon = planetById('moon')!
-    expect(moon.values['world.atmosphere']).toBe(0)
+    expect(moon.values['world.atmosphere']).toBe(0.32)
     expect(moon.values['sky.meteors']).toBe(0)
     expect(moon.values['sky.aurora']).toBe(0)
     expect(auroraConfluence(7, 1, 0.85, -0.8, 0)).toBe(0)

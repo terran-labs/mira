@@ -36,8 +36,8 @@ describe('cloud strata by planet', () => {
 
   it('draws no cloud of any kind on an airless world', () => {
     const moon = PLANETS.find(p => p.id === 'moon')!
-    expect(moon.values['world.atmosphere']).toBe(0)
-    const strata = strataFor(moon.values['terrain.look'], 0)
+    expect(moon.values['world.atmosphere']).toBe(0.32)
+    const strata = strataFor(moon.values['terrain.look'], Number(moon.values['world.atmosphere']))
     expect(strata).toBe(NO_CLOUDS)
     for (const amount of [strata.cumulus, strata.mid, strata.cirrus]) expect(amount).toBe(0)
     // Whatever the look, no air means no cloud; and the Moon's own row is empty even with air.

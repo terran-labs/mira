@@ -1,5 +1,5 @@
 /** Renderer-independent planet presets shared by the room and the lobby. */
-import { worldGravity, type ParamValue } from '../../shared/params'
+import { MARS_ATMOSPHERE, MARS_GRAVITY, worldAtmosphere, worldGravity, type ParamValue } from '../../shared/params'
 import { BIOME_NAMES, MERGED_WORLDS } from '../../shared/recipes'
 import { SKY_PRESETS } from './sky/presets'
 import { planetWeather } from './weather/planetWeather'
@@ -148,7 +148,7 @@ export const PLANETS: readonly PlanetRecipe[] = [
       // burgundy mid-sky to molten copper-amber and crimson at dusk without noon Mie washout.
       'sky.rayleighR': 13, 'sky.rayleighG': 14.5, 'sky.rayleighB': 28, 'sky.rayleigh': 1.0,
       'sky.turbidity': 3.4, 'sky.mieCoefficient': 0.0085, 'sky.mieDirectionalG': 0.78, 'sky.nightBrightness': 1.15,
-      'sky.aurora': 1.15, 'sky.meteors': 1.25, 'weather.cloudCoverage': 0.12, 'weather.fogDensity': 0.00010, 'sun.timeOfDay': 16.3, 'world.atmosphere': 1.12,
+      'sky.aurora': 1.15, 'sky.meteors': 1.25, 'weather.cloudCoverage': 0.12, 'weather.fogDensity': 0.00010, 'sun.timeOfDay': 16.3, 'world.atmosphere': worldAtmosphere.def.default,
       // The black glass reflects much less skylight than the other ground palettes.
       'sun.nightSkyFill': 1.8,
       'terrain.kind': 0, 'terrain.look': 5, 'world.seaKind': 0, 'world.lavaAltitude': 0,
@@ -176,7 +176,7 @@ export const PLANETS: readonly PlanetRecipe[] = [
   },
   {
     id: 'moon', label: BIOME_NAMES[7], centre: 'A giant impact crater with a central peak',
-    blurb: 'Grey dust and craters under a black sky, in one sixth of the gravity. Jump.',
+    blurb: 'Jump a crater rim in Mars gravity and glide under a sky full of stars.',
     swatch: [0xa6a6a8, 0x3a3a3e], accent: 0xaab4c8, body: { size: 0.42, heat: 0.32, density: 3.3, parent: 'alpine' },
     values: {
       ...planetWeather('moon'),
@@ -186,7 +186,7 @@ export const PLANETS: readonly PlanetRecipe[] = [
       'sun.timeOfDay': 15.2,
       // No sky to meter from: a black sky would push the auto exposure until the dust burns white.
       'sky.autoExposure': 0, 'sky.exposure': 0.28,
-      'world.gravity': 1.62, 'world.atmosphere': 0,
+      'world.gravity': MARS_GRAVITY, 'world.atmosphere': MARS_ATMOSPHERE,
       'terrain.kind': 0, 'terrain.look': 7, 'terrain.dry': 1, 'terrain.craters': 0.7,
       'world.seaKind': 1, 'world.lavaAltitude': -80,
       'terrain.landShare': 0.7,
@@ -204,7 +204,7 @@ export const PLANETS: readonly PlanetRecipe[] = [
     swatch: [0x8c8a3a, 0x4a5228], body: { size: 1.25, heat: 0.58, density: 2.2 },
     values: {
       ...planetWeather('swamp'),
-      ...SKY_PRESETS['Mire green'], 'sky.aurora': 0.9, 'sky.meteors': 0.8, 'weather.cloudCoverage': 0.56, 'weather.fogDensity': 0.00044, 'world.atmosphere': 1.42,
+      ...SKY_PRESETS['Mire green'], 'sky.aurora': 0.9, 'sky.meteors': 0.8, 'weather.cloudCoverage': 0.56, 'weather.fogDensity': 0.00044, 'world.atmosphere': worldAtmosphere.def.default,
       'sun.timeOfDay': 11,
       // Murky: a tenth of the bed's light is left after 6 m of water, not the clear default's 15 (#77).
       'water.clarity': 6,
@@ -218,18 +218,18 @@ export const PLANETS: readonly PlanetRecipe[] = [
   },
   {
     // Mars (issue 449, #485, graduated to first-class orbiting planet in #698; recipe id stays 'ares'
-    // for backward-compatible links): a small cold barren rust desert under thin dusty air. A broad
+    // for backward-compatible links): a small cold barren rust desert under a dusty sky. A broad
     // shield volcano with a wide caldera, rift canyons between mesas, old craters softened by dust,
     // frost on the heights, small seas, no rivers, and zero puffy cumulus clouds.
     id: 'ares', label: BIOME_NAMES[9], centre: 'A shield volcano with a caldera you could lose a city in',
-    blurb: 'Rust dust, rift canyons, old craters and small seas under thin butterscotch air. The sunsets are blue.',
+    blurb: 'Rust dust, rift canyons, old craters and small seas under a butterscotch sky. The sunsets are blue.',
     // Rift orbits between Desert and Mire. Two captured moonlets cross its sky.
     swatch: [0xc77a44, 0x4a2c20], accent: 0xe07b42, body: { size: 0.65, heat: 0.62, density: 3.93, moonlets: 2 },
     values: {
       ...planetWeather('ares'),
       ...SKY_PRESETS['Mars blue'], 'sky.aurora': 0.2, 'sky.meteors': 1.4,
       'weather.cloudCoverage': 0,
-      'world.gravity': worldGravity.def.default, 'world.atmosphere': 0.32, 'world.grottos': 0,
+      'world.gravity': worldGravity.def.default, 'world.atmosphere': worldAtmosphere.def.default, 'world.grottos': 0,
       'terrain.kind': 0, 'terrain.look': 9, 'terrain.dry': 0, 'terrain.marsOceans': 1, 'terrain.craters': 0.55,
       'world.seaKind': 1, 'world.lavaAltitude': -65,
       'terrain.landShare': 0.75,

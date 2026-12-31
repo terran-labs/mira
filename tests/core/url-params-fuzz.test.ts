@@ -46,8 +46,8 @@ describe('adversarial URL deep-link and parameter fuzz resilience', () => {
   it('applyWorldLink ignores NaN/Infinity overrides so planet recipe values stay intact', () => {
     const applied = applyWorldLink('moon.4~world.gravity=NaN,sun.timeOfDay=Infinity,unknown.param=99,__proto__=1')
     expect(applied).not.toBeNull()
-    // Moon recipe gravity (1.62) must NOT be clobbered to Earth default (9.81) by a NaN override
-    expect(worldGravity.value).toBeCloseTo(1.62, 2)
+    // Moon recipe gravity (3.72) must NOT be clobbered to Earth default (9.81) by a NaN override
+    expect(worldGravity.value).toBeCloseTo(3.72, 2)
     expect(params.get('__proto__')).toBeUndefined()
   })
 })
