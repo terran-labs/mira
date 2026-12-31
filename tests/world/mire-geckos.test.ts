@@ -13,6 +13,7 @@ import { geckoVisit } from '../../src/world/terrain/mireFlora/geckoMeet'
 import { createGrove, prepareGrove } from '../../src/world/terrain/mireFlora/grove'
 import { secondsPerBeat } from '../../src/world/terrain/mireFlora/geckoDance'
 import { createGeckos, performanceAt } from '../../src/world/terrain/mireFlora/geckos'
+import { fanCount } from '../../src/world/terrain/mireFlora/geckoCompany'
 import { circleSteps, type Circle } from '../../src/world/terrain/mireFlora/geckoSites'
 import { attachments } from '../../src/world/terrain/mireFlora/tidalRock'
 import { club } from '../../src/world/terrain/caves/tidalClub'
@@ -56,7 +57,7 @@ it('anchors climbers to actual plants and cave rock and makes the single Tidal C
     if (id === 'mire-gecko' && r > 0 && buffer) registered++
   })
   forEachWildlifeMark(mark => { if (mark.kind === 'gecko') mapped++ })
-  expect(registered).toBe(climbs.length)
+  expect(registered).toBe(climbs.length + fanCount(false))
   expect(mapped).toBe(sites.length)
   expect(climbs.some(c => c.host)).toBe(true)
   for (const c of climbs) {

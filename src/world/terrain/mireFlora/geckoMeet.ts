@@ -19,9 +19,7 @@ export function geckoVisit({ data, grove, sampler }: Pick<WorldFaunaContext,'dat
       const {plants,lobes} = mireLaid(sampler,waterAt,grottos), made = madeGround(sampler)
       const found = drain(circleSteps(made,(x,z)=>waterAt(x,z,made.data),plants,lobes,bloomsLaid(sampler,waterAt,grottos)))
       settleBands(sampler,waterAt,found)
-      // A standalone grove has no cave renderer. A loading game already
-      // supplies the provider, even before it has live seats to return.
-      early = grove.geckos ? found : found.filter(site=>!site.tidal)
+      early = found
     }
     // Always route ?meet=gecko straight to the single vaulted Tidal Cathedral sea cave (#1680).
     const places = live ?? early
