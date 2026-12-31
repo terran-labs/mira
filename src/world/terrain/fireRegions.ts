@@ -57,6 +57,23 @@ function deepestSplit(data: TerrainData) {
   return line
 }
 
+// Road paint stores 64 m immediately beyond the 21.5 m shoulder. Using
+// that sentinel as a distance raised a whole terrace in one collider cell.
+// Continue the distance out to the end of the grade on a private field.
+function terraceClearance(data: TerrainData) {
+  const d = data.roadDist.slice(), n = data.resolution, step = data.cell
+  const diagonal = step * Math.SQRT2
+  for (let i = n + 1; i < d.length - n - 1; i++) {
+    d[i] = Math.min(d[i], Math.min(d[i - 1], d[i - n]) + step,
+      Math.min(d[i - n - 1], d[i - n + 1]) + diagonal)
+  }
+  for (let i = d.length - n - 2; i > n; i--) {
+    d[i] = Math.min(d[i], Math.min(d[i + 1], d[i + n]) + step,
+      Math.min(d[i + n + 1], d[i + n - 1]) + diagonal)
+  }
+  return d
+}
+
 export function raiseFireTerraces(data: TerrainData, plans: { pts: Point[]; tributary?: boolean }[]) {
   const deltas = relief.get(data)
   if (!deltas) return
@@ -113,6 +130,7 @@ export function raiseFireTerraces(data: TerrainData, plans: { pts: Point[]; trib
     if (score < best) { seat = k; best = score }
   }
   const sx = (seat % side) * stride, sz = Math.floor(seat / side) * stride
+  const clearance = terraceClearance(data)
   const weights = { ridge: 1, canyon: 0, plains: 0 }
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const k = j * n + i
@@ -122,9 +140,9 @@ export function raiseFireTerraces(data: TerrainData, plans: { pts: Point[]; trib
     if (seat >= 0 && Math.abs(i - sx) * cell < 136 && Math.abs(j - sz) * cell < 136) {
       const rest = smoothstep(136, 82, cell * length2D(i - sx, j - sz))
         * smoothstep(5, 10, heights[k]) * smoothstep(24, 17, heights[k])
-      heights[k] -= Math.max(0, heights[k] - 10) * rest * smoothstep(10, 40, roadDist[k])
+      heights[k] -= Math.max(0, heights[k] - 10) * rest * smoothstep(10, 40, clearance[k])
     }
-    const free = smoothstep(10, 58, roadDist[k])
+    const free = smoothstep(20, 58, clearance[k])
     heights[k] += (canyon * deltas[k * 2] - flatten) * free
     // Cinders can settle on the beds where a fold dies out.
     data.volcanic[k] *= 1 - free * smoothstep(0, 5, flatten)

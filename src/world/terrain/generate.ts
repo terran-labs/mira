@@ -1318,12 +1318,15 @@ function evalShapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: num
     }
     shapeVolcanic = Math.max(smoothstep(v.radius, v.radius * .56, r), crust.glass)
     const pad = L.spawns[0]
-    if (pad && Math.abs(r - L.spawnRadius) < SPAWN_BLEND_RADIUS) {
+    // Let the first bend leave the deck before the canyon levels rise.
+    const runout = SPAWN_BLEND_RADIUS * 2
+    if (pad && Math.abs(r - L.spawnRadius) < runout) {
       const dx = wrapDelta(x, pad.x, worldSize), dz = wrapDelta(z, pad.z, worldSize)
-      const f = smoothstep(SPAWN_FLAT_RADIUS, SPAWN_BLEND_RADIUS, Math.sqrt(dx * dx + dz * dz))
+      const distance = Math.sqrt(dx * dx + dz * dz)
+      const f = smoothstep(SPAWN_FLAT_RADIUS, SPAWN_BLEND_RADIUS, distance)
       h = SPAWN_LEVEL + (h - SPAWN_LEVEL) * f
       shapeVolcanic *= f
-      crust.lift *= f
+      crust.lift *= smoothstep(SPAWN_BLEND_RADIUS, runout, distance)
       crust.flatten *= f
     }
     return h
