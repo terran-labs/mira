@@ -1260,8 +1260,11 @@ failure on Nexus with Chrome's page CPU slowed fourfold (29 December 2026, seed 
 job `1229-001545-capture-3f9b329e5`), the landing took 1,359 ms and the roads and town took
 1,206 ms within an 11,893 ms gap between frames. All twelve trucks and the town appeared.
 This measures recovery only. Healthy entries run both searches in the terrain worker.
-The terrain worker surveys town lots and entrance slabs after grading the road, before
-handing the heights to the page. On a lobby descent, the colony starts as soon as the sampler uses the new
+The terrain worker surveys tangents from the spiral to the launch loop after grading the
+canyon road. It hands the page the exit bearing, rise, road end, parking place and ship
+mounts with the heights. The town uses one opaque mesh for its roads. Wheel colliders
+and the road sampler follow the same triangles, including the bank transitions.
+On a lobby descent, the colony starts as soon as the sampler uses the new
 ground, alongside terrain preparation. The cover stays up until the port and town
 are ready. Builders yield a task after about six milliseconds of work. Leaving during a
 build releases its partial meshes and colliders. The roads connect the landing, town
@@ -1269,7 +1272,7 @@ and port without a scenery fleet. Before removal the twelve trucks used 3.4 ms o
 page CPU in the first second after reveal on Nexus (Medium, seed 102488, 30 December
 2026, job `1230-201641-capture-871f38409`). This measures the work removed, not
 a change in phone frame time.
-Keep the dome trees and wildlife on the late list when the flight and
+Keep wildlife on the late list when the flight and
 possible landings are clear of them. On a dry canyon descent the waterline
 can wait too. Check clearance above the sea and away from every inland
 liquid along the flight, including across seams. Aim covered draws from the top of the

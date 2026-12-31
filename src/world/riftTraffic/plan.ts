@@ -4,7 +4,8 @@ import { drain } from '../../core/sliced'
 import { NodeHeap } from '../../bots/nav/heap'
 import { nearCavern } from '../terrain/caves/cavernLayout'
 import { MAX_CUT_FILL } from '../architecture/siteGrading'
-import { surveyPlots, type Plot } from '../architecture/riftColony/plots'
+import { surveyLaunch } from '../architecture/riftColony/roads'
+import type { Launch } from '../spaceport/site'
 import type { TerrainData } from '../terrain/generate'
 import { lavaSurfaceAt } from '../terrain/lava'
 import { layMarsSites } from '../terrain/marsSites'
@@ -28,8 +29,8 @@ export interface TrafficPlan {
   /** Original grid indices where grading removed at least two metres of rock. */
   deepCuts?: Uint32Array
   fallen?: ReturnType<typeof fallenRock>
-  town: Pad & { yaw: number }
-  plots?: Plot[]
+  town: Pad & { yaw: number; axis?: Point }
+  launch?: Launch
   port: Pad
   townPad: Pad
   solar: Point
@@ -316,15 +317,13 @@ export function planTraffic(data: TerrainData, sea: number, allows?: (heading: n
     const deepCuts = grade(data,ground,route.points,(x,z,fill)=>occupied(x,z,6)||blocked(x,z,1,false,fill),
       port,pad,targets.town,route.yaw)
     if (!deepCuts) continue
-    const town={...targets.town,yaw:route.yaw,y:ground.heightAt(targets.town.x,targets.town.z)}
+    const town={...targets.town,yaw:route.yaw,axis:route.axis,y:ground.heightAt(targets.town.x,targets.town.z)}
     const plan: TrafficPlan = {town,deepCuts,port:port.centre,townPad:pad.centre,solar:canonical(route.solar,size),
       points:route.points,portStop:route.port,townStop:route.town,rocks}
     plan.beacon = skyline(ground,plan,clearanceBlocked)
     frameExit(plan)
     plan.fallen = fallenRock(ground, plan, (x,z,r) => occupied(x,z,r+30) || blocked(x,z,r))
-    // The roads have their final grade. Survey the lots here in the terrain worker
-    // while it still owns the heights, before it transfers the world to the page.
-    plan.plots = surveyPlots(town, ground)
+    plan.launch = surveyLaunch(town,ground,[...rocks,...data.marsRocks??[]],plan.townPad)
     return plan
   }
   function frameExit(plan: TrafficPlan) {

@@ -34,7 +34,9 @@ export type ColonyBuilder = (site: ColonySite, cancelled: () => boolean) =>
 const builders: readonly ColonyBuilder[] = [makeSpaceport, makeTown]
 
 export function together(parts: readonly ColonyPart[]): ColonyPart {
+  const streets = parts.find(part => part.roads)
   return {
+    roads: streets?.roads, roadHeight: streets?.roadHeight,
     fixedUpdate(dt) { for (const part of parts) part.fixedUpdate(dt) },
     draw(dt) { for (const part of parts) part.draw(dt) },
     *meshes() { for (const part of parts) yield* part.meshes() },

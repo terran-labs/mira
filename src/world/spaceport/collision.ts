@@ -8,7 +8,9 @@ import { canonical, towers, type PortSite } from './site'
 export function portCollision(world: RAPIER.World, site: PortSite) {
   const all: RAPIER.Collider[] = []
   const berths: { shapes: RAPIER.Collider[]; occupied(clock: number): boolean }[] = []
-  const yaw = { x: 0, y: Math.sin(site.yaw / 2), z: 0, w: Math.cos(site.yaw / 2) }
+  const axis=site.axis
+  const yaw={x:0,y:(axis.x<0?-1:1)*Math.sqrt(Math.max(0,(1-axis.z)/2)),
+    z:0,w:Math.sqrt(Math.max(0,(1+axis.z)/2))}
   function place(p: SitePoint, desc: RAPIER.ColliderDesc, x: number, y: number, z: number, fixed = false) {
     const q = canonical(site, { x: p.x + x, y: p.y + y, z: p.z + z })
     const shape = world.createCollider(desc.setTranslation(q.x, q.y, q.z).setRotation(yaw)

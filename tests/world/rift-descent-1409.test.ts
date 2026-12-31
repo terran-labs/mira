@@ -8,7 +8,7 @@ import { settingsForRecipe } from '../../src/world/planetMap'
 import { applyPlanet, PLANETS } from '../../src/world/planets'
 import { terrainKey } from '../../src/world/terrain/bootTerrain'
 import { HeightSampler } from '../../src/world/terrain/sampler'
-import { surveyPlots } from '../../src/world/architecture/riftColony/plots'
+import { surveyLaunch } from '../../src/world/architecture/riftColony/roads'
 import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
 import { currentTerrainSettings, TERRAIN_PARAM_IDS } from '../../src/world/terrain/settings'
 import { requestTerrain } from '../../src/world/terrain/terrainWorkerClient'
@@ -141,7 +141,8 @@ it('builds identical Rift roads before descent and after the host floods a lane'
     if (!('data' in reply)) throw Error(JSON.stringify(reply))
     const { heights, riftStart, riftTraffic } = reply.data
     expect(riftTraffic).toBeDefined()
-    expect(riftTraffic!.plots).toEqual(surveyPlots(riftTraffic!.town, new HeightSampler(reply.data)))
+    expect(riftTraffic!.launch).toEqual(surveyLaunch(riftTraffic!.town, new HeightSampler(reply.data),
+      [...riftTraffic!.rocks,...reply.data.marsRocks??[]],riftTraffic!.townPad))
     return { heights, riftStart, riftTraffic }
   }
   const direct = await build()
