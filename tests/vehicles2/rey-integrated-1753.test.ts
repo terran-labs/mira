@@ -223,7 +223,7 @@ describe('the overhead glider with the cloth cape (#1753, #1754)', () => {
 
 describe('the grapple reads Rey\'s own reel setting (#1753, #1755)', () => {
   it('follows the setting and never reels at less than double', () => {
-    onTestFinished(() => params.set(reyGrappleReelMult.def.id, reyGrappleReelMult.def.default))
+    onTestFinished(() => { params.set(reyGrappleReelMult.def.id, reyGrappleReelMult.def.default) })
     expect(grappleReelMultiplier('rey')).toBe(reyGrappleReelMult.def.default)
     expect(reyGrappleReelMult.def.default).toBeGreaterThanOrEqual(2)
     params.set(reyGrappleReelMult.def.id, 3.1)
@@ -270,6 +270,31 @@ describe('the help rows name the keys as they act (#1753, #1755, #1756)', () => 
       expect(text(flight, true)).not.toMatch(/Shift|Space|\bQ\b|\bL\b/)
       expect(text(flight, true)).toMatch(/Overhead glider while falling/)
     }
+  })
+})
+
+describe('a jump held from the ground stays a jump (#1753, #1756)', () => {
+  it('never opens the glider from a key held at rest, and opens it for a press made in the air', () => {
+    const { rey, input, tick } = spawn()
+    tick(30)
+    const from = rey.body.translation()
+    const x0 = from.x, z0 = from.z
+    // Held at rest, the way a parked vehicle holds its brake.
+    input.brakes = true
+    for (let i = 0; i < Math.round(5 / DT); i++) {
+      tick()
+      expect(rey.gliderDeployed).toBe(false)
+    }
+    const to = rey.body.translation()
+    expect(Math.hypot(to.x - x0, to.z - z0)).toBeLessThan(0.5)
+    input.brakes = false
+    tick(30)
+    // High up, a press made in the air is the glider.
+    const air = spawn(60)
+    air.tick(5)
+    air.input.brakes = true
+    air.tick(Math.round(1 / DT))
+    expect(air.rey.gliderDeployed).toBe(true)
   })
 })
 

@@ -252,6 +252,8 @@ export class Rey extends Vehicle {
   private airTime = 0
   /** Jump has been held without a break since the glider was open. */
   private gliderJumpHeld = false
+  /** The held jump began with his boots on the ground: it is a jump, and opens no glider. */
+  private footJumpHeld = false
   cleanLandings = 0
   sketchyLandings = 0
   /** How the last board landing from real air was judged. */
@@ -711,6 +713,11 @@ export class Rey extends Vehicle {
     this.wheelsGrounded = this.boardActive ? Math.min(2, supportCount) : this.groundedNow ? 2 : 0
     this.grab.step(dt, this.isWakeboarding && !this.groundedNow && this.tmpUp.y > .45,
       clearance - reyHoverHeight.value - .55, v.y - surfaceVy, g)
+    // A press on foot is the jump (and the vault, the wall run). Held on through the air it
+    // stays that jump: the glider wants a press made in the air. Otherwise holding the key at
+    // rest, the way every vehicle holds its brake, would hop him up and fly him away (#1019).
+    if (!jumpHeld) this.footJumpHeld = false
+    else if (this.groundedNow && !this.boardActive) this.footJumpHeld = true
     // Jump again or pull back to let go. Preserve the on-foot camera
     // heading and turn the body to the wall underneath it.
     const cancel = this.boardActive || this.gliderOpen || this.towTimer > 0 || this.rig.object.parent !== this.object ||
@@ -769,7 +776,7 @@ export class Rey extends Vehicle {
     ask.altitude = airAltitude
     ask.vy = v.y
     // A jump still charging on the ground or its lip belongs to the ollie.
-    ask.jumpHeld = jumpHeld && !this.ollie.charging
+    ask.jumpHeld = jumpHeld && !this.ollie.charging && !this.footJumpHeld
     ask.special = this.input.special
     ask.forward = this.input.y
     const wasOpen = this.gliderOpen
