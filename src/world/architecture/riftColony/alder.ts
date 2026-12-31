@@ -1,9 +1,10 @@
 import '../../terrain/conifers/rawGeometry'
+import { Float32BufferAttribute } from 'three/webgpu'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { alderTree } from '../../terrain/conifers/broadleafTree'
 import { alderAtlasLevels, coniferAtlas, type AtlasLevels } from '../../terrain/conifers/coniferAtlas'
 import { coniferMaterial } from '../../terrain/conifers/coniferMaterial'
-import { texture, vec3 } from 'three/tsl'
+import { attribute, texture, vec3 } from 'three/tsl'
 
 export interface Planting { x: number; y: number; z: number; height: number }
 
@@ -17,6 +18,10 @@ export function* orchard(trees: Planting[]) {
       yield
       const tree = alderTree(1409+i,'mid',{height:8.2,radius:0.24,tip:0.04},4.2)
       const scale = height/8.2
+      const p=tree.getAttribute('position')
+      const warm=new Float32Array(p.count)
+      for(let j=0;j<p.count;j++)warm[j]=Math.max(0,1-p.getY(j)/8.2)**2
+      tree.setAttribute('gardenLight',new Float32BufferAttribute(warm,1))
       models.push(tree.scale(scale,scale,scale).rotateY(i*2.4).translate(x,y,z))
     }
     const grove = mergeGeometries(models)
@@ -64,6 +69,6 @@ export function startGardenPaint() {
 export function gardenMaterial(levels?: AtlasLevels) {
   const atlas = coniferAtlas(.5,levels ?? alderAtlasLevels())
   const material = coniferMaterial(atlas,0)
-  material.emissiveNode = texture(atlas).rgb.mul(vec3(.23,.52,.12))
+  material.emissiveNode = texture(atlas).rgb.mul(vec3(.12,.13,.045).add(vec3(5.7,2.4,.28).mul(attribute('gardenLight','float'))))
   return material
 }

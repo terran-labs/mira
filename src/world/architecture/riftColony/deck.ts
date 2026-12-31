@@ -18,8 +18,8 @@ const paving = [94,80,77,joint]
 const worn = [68,65,70,asphalt]
 const bronze = [170,101,64,rim]
 const amber = [255,173,66,lamp]
-const sky = [96,220,225,lamp]
-const stone = [117,75,65,rim]
+const sky = [103,243,255,lamp]
+const stone = [92,57,40,lamp]
 const ceramic = [229,208,178,rim]
 
 export function deck(town:TownSite,roads:Streets, distant=false) {
@@ -61,11 +61,22 @@ export function deck(town:TownSite,roads:Streets, distant=false) {
       for(let k=0;k<paint.length;k++){
         const l=widths[k],r=widths[k+1]
         quad(edge(a,l),edge(b,l),edge(b,r),edge(a,r),paint[k],distant?undefined:driving)
+        // Use the existing transverse cuts for the blue wash. It dies
+        // away before the wheel tracks reach the centre inlay.
+        if(!distant&&(k===1||k===7)){
+          const bright=[55,133,156,lamp], dim=[54,74,91,lamp]
+          const near=k===1?bright:dim, far=k===1?dim:bright
+          colors.splice(colors.length-16,16,...near,...near,...far,...far)
+        }
       }
       const al=edge(a,halfWidth),ar=edge(a,-halfWidth),bl=edge(b,halfWidth),br=edge(b,-halfWidth)
       rail(al,bl,.46+2.78*a.slope,.46+2.78*b.slope,sky); rail(br,ar)
       const base=(p:P)=>({...p,y:p.y-1.1})
       quad(base(al),base(ar),base(br),base(bl),stone)
+      if(line===roads.climb && i<line.length-75){
+        const bounce=[150,91,58,lamp]
+        colors.splice(colors.length-12,8,...bounce,...bounce)
+      }
     }
   }
   const {centre,forward}=frame(town)

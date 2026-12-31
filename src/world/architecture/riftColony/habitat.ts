@@ -1,4 +1,4 @@
-import { Mesh } from 'three/webgpu'
+import { Mesh, MeshBasicNodeMaterial, AdditiveBlending, DoubleSide } from 'three/webgpu'
 import { nearestImage } from '../../../../shared/wrap'
 import { GROUP_ALL, GROUP_TERRAIN, groups, RAPIER } from '../../../core/physics'
 import { nextFrame, runBreathing } from '../../../core/sliced'
@@ -16,7 +16,7 @@ export async function habitat({game,ground,materials,plan}:Site,climb:Station[],
   const {size}=ground.data
   const {town}=plan
   const painter=startGardenPaint()
-  const near=await runBreathing(garden(town,false,climb),5)
+  const near=await runBreathing(garden(town,false,climb,ground),5)
   const far=await runBreathing(garden(town,true,climb),5)
   const trees=await runBreathing(orchard(near.trees),5)
   const disposeGeometry=()=>{
@@ -31,9 +31,12 @@ export async function habitat({game,ground,materials,plan}:Site,climb:Station[],
   if(cancelled()||!trees){disposeGeometry();return}
   const leaves=gardenMaterial(painter.levels)
   const grove=new Mesh(trees,leaves)
+  const amber=new MeshBasicNodeMaterial({vertexColors:true,transparent:true,
+    blending:AdditiveBlending,side:DoubleSide,depthWrite:false})
+  amber.forceSinglePass=true
   const levels=[near,far].map(level=>{
     const shell=new Mesh(level.shell,materials.solid)
-    const glass=new Mesh(level.glass,materials.glass)
+    const glass=new Mesh(level.glass,amber)
     shell.receiveShadow=true
     shell.name='Lantern terraces'
     glass.name='Lantern glass'
@@ -75,6 +78,7 @@ export async function habitat({game,ground,materials,plan}:Site,climb:Station[],
     disposeGeometry()
     leaves.map?.dispose()
     leaves.dispose()
+    amber.dispose()
   }
   return {fixedUpdate,draw,dispose,meshes}
 }

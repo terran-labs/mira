@@ -12,14 +12,14 @@ const leaf=SPACE_BASE_PARTS.findIndex(p=>p.surface[2]===.14)
 const rust=[183,93,62,stone], earth=[134,73,49,leaf], ceramic=[255,225,186,trim]
 const amber=[255,168,70,glow],cream=[255,231,172,glow]
 const moss=[85,145,60,leaf],sage=[115,166,56,leaf],pine=[48,103,66,leaf]
-const ivory=[159,166,155,glow],bronze=[183,100,57,trim]
+const ivory=[184,196,191,glow],bronze=[183,100,57,trim]
 const V=(x:number,y:number,z:number)=>new Vector3(x,y,z)
 const raised=(p:Vector3,h:number)=>V(p.x,p.y+h,p.z)
 const radius=76, sill=23
 
 // One local frame for the shell, the green terraces and their collision
 // surfaces. The streets continue beneath the glass ring to the central court.
-export function* garden(town:TownSite,far:boolean,climb:Station[]) {
+export function* garden(town:TownSite,far:boolean,climb:Station[],ground?:{heightAt(x:number,z:number):number}) {
   const positions:number[]=[],paint:number[]=[],index:number[]=[],panes:number[]=[]
   const solid:number[]=[],triangles:number[]=[]
   const trees:Planting[]=[]
@@ -107,7 +107,7 @@ export function* garden(town:TownSite,far:boolean,climb:Station[]) {
     if(!feet.length)continue
     const top=feet[feet.length-1].y
     const side=ring[(i+32)%128]
-    const spine=(t:number)=>point(i,81+2*t,t*(top+6)-6).addScaledVector(side,-10*(1-t)*(1-t))
+    const spine=(t:number)=>point(i,80.6+2*t*t,t*(top+6)-6).addScaledVector(side,-16*(1-t)*(1-t))
     function rib(a:Vector3,b:Vector3,w:number,v:number){
       const corners=(p:Vector3,r:number)=>[
         p.clone().addScaledVector(side,r),p.clone().addScaledVector(ring[i],r*.58),
@@ -115,7 +115,7 @@ export function* garden(town:TownSite,far:boolean,climb:Station[]) {
       const u=corners(a,w),q=corners(b,v)
       for(let k=0;k<4;k++){
         const l=(k+1)%4
-        face(k===0?ceramic:k===1?bronze:rust,u[k],u[l],q[l],q[k])
+        face(k===0||k===3?[235,223,202,leaf]:[206,188,156,leaf],u[k],u[l],q[l],q[k])
         barrier(u[k],u[l],q[l],q[k])
       }
       if(!far){
@@ -124,25 +124,22 @@ export function* garden(town:TownSite,far:boolean,climb:Station[]) {
       }
     }
     const n=far?4:10
-    for(let j=0;j<n;j++)rib(spine(j/n),spine((j+1)/n),3.5-2*j/n,3.5-2*(j+1)/n)
+    for(let j=0;j<n;j++)rib(spine(j/n),spine((j+1)/n),3.8-2.75*j/n,3.8-2.75*(j+1)/n)
     for(const p of feet){
-      const start=spine(Math.max(0,(p.y-7)/(top+6)))
-      const mid=start.clone().lerp(p,.65).addScaledVector(ring[i],-1.4)
-      rib(start,mid,1.5,1.2)
-      rib(mid,p,1.2,1.7)
+      const base=Math.max(0,(p.y-12)/(top+6))
+      const origin=spine(base)
+      for(const sideSign of [-1,1]){
+        const target=p.clone().addScaledVector(side,sideSign*6)
+        target.y-=sideSign*.45
+        for(let j=0;j<4;j++){
+          const curve=(f:number)=>origin.clone().lerp(target,f).addScaledVector(side,sideSign*6*(f*f-f))
+          rib(curve(j/4),curve((j+1)/4),1.4-j*.2,1.2-j*.2)
+        }
+      }
     }
   }
   yield
-  const stride=far?4:1
-  for(let i=0;i<128;i+=stride){
-    const j=i+stride
-    course(i,j,75,20,77,20,amber,true)
-    course(i,j,77,20,77,22,rust,true)
-    course(i,j,77,22,76,23,cream,true)
-    course(i,j,76,23,75,23,ceramic,true)
-    course(i,j,75,23,75,20,amber,true)
-  }
-  yield
+  const stride=far?4:2
   function post(p:Vector3,r:number,h:number,t:number,color:Paint,n=5){
     for(let k=0;k<n;k++){
       const u=ring[Math.floor(k*128/n)],v=ring[Math.floor((k+1)%n*128/n)]
@@ -189,115 +186,128 @@ export function* garden(town:TownSite,far:boolean,climb:Station[]) {
     face(amber,raised(bud,-size*.27),bud.clone().addScaledVector(ring[i%128],size*.14),
       raised(bud,size*.24),bud.clone().addScaledVector(ring[i%128],-size*.14))
   }
-  // Leave the entry and the roads across the hub open. The short
-  // western balcony bridges the return lane on its way down to sand.
-  for(const [r,y,inner,arcs] of [
-    [76,22,54,[[70,122],[6,26],[39,54]]],
-    [54,33,32,[[72,120],[8,24],[40,52]]],
-    [32,44,17,[[76,116]]],
-  ] as const){
-    for(const [start,end] of arcs){
-      const bottom=start===39?19:-4
-      for(let i=start;i<end;i+=stride){
-        const j=Math.min(end,i+stride)
-        const wall=(a:number,h:number,b:number,k:number,color:Paint,hard=false)=>course(i,j,a,h,b,k,color,hard)
-        wall(r,bottom,r,y-2,earth,true)
-        wall(r,y-2,r+.4,y-1.2,amber,true)
-        wall(r+.4,y-1.2,r+.4,y-.45,cream,true)
-        wall(r+.4,y-.45,r,y,ceramic,true)
-        wall(r,y,inner,y,moss,true)
-        wall(inner,y,inner,y-1,amber,true)
-        wall(inner,y-1,inner,bottom,earth,true)
-        if(bottom>0)wall(inner,bottom,r,bottom,bronze,true)
-        if(!far){
-          wall(r-1,y+.06,r-2,y+.06,amber)
-          fade([191,117,60,glow],bronze,point(i,r-2,y+.06),point(j,r-2,y+.06),
-            point(j,r-6,y+.06),point(i,r-6,y+.06))
-          wall(r-6,y+.06,r-6.5,y+.06,cream)
-          for(let k=y-5;k>Math.max(bottom+1,11);k-=4){
-            wall(r+.06,k,r+.06,k+.53,amber)
-            if(inner!==17)wall(inner-.06,k,inner-.06,k+.52,amber)
-          }
-          if(inner===17){
-            // The crescent behind the turning court steps outward with
-            // each balcony, so its lower storeys see the garden overhead.
-            for(const h of [18,26,34,42]){
-              wall(16.8,h-1,15.45,h-.28,ceramic,true)
-              wall(15.45,h-.28,15.45,h+.32,cream,true)
-              wall(15.45,h+.32,17,h+.32,moss,true)
-              fade([193,112,57,glow],earth,point(i,16.9,h-.8),point(j,16.9,h-.8),
-                point(j,16.9,h-4.5),point(i,16.9,h-4.5))
-              if(i%2===0)rosette(point(i,15.9,h+.32),i+h,1.08+(i+h)%3*.24)
-            }
-            if(i%4===0)lantern(point(i,17.55,44))
-          }
-          if((i-start)%2===0){
-            lantern(point(i,r-1.5,y))
-            rosette(point(i,r-7.6,y+.04),i,1.2+i%3*.25)
-          }
-          if(bottom<0 && r!==32){
-            const a=point(i,r+.09,y-2),b=point(j,r+.09,y-2)
-            fade([202,116,69,glow],earth,a,b,raised(b,-2.8),raised(a,-2.8))
-          }
+  // Complete rings above traffic. Even the lowest soffit clears the
+  // spokes by eight metres. The hub stays open all the way to the sky.
+  const ledges = [[76,23,53],[53,34,31],[31,45,20]] as const
+  const litStone=[146,78,44,glow], liner=[84,47,34,glow]
+  for(const [r,y,inner] of ledges){
+    const low=r===76?19.95:y-11
+    for(let i=0;i<128;i+=stride){
+      if(i%32===0)yield
+      const j=i+stride
+      const band=(a:number,h:number,b:number,k:number,color:Paint,hard=false)=>course(i,j,a,h,b,k,color,hard)
+      // Inset galleries sit between continuous bands of planted ceramic.
+      // The upper terraces meet the lower ones, without a radial end wall.
+      band(r-1,low,r-1,y-1.4,liner,true)
+      if(!far && r<76){
+        for(const h of [y-8.5,y-5]){
+          band(r-.98,h-.45,r+.28,h,litStone,true)
+          band(r+.28,h,r+.28,h+.35,cream,true)
+          band(r+.28,h+.35,r-1,h+.35,moss,true)
+          fade(amber,earth,point(i,r-.94,h-.48),point(j,r-.94,h-.48),point(j,r-.94,h-2.35),point(i,r-.94,h-2.35))
         }
       }
-      for(const k of [start,end]){
-        const cap=(r0:number,r1:number,y0:number,y1:number,color:Paint)=>{
-          const a=point(k,r0,y0),b=point(k,r0,y1),c=point(k,r1,y1),d=point(k,r1,y0)
-          face(color,a,b,c,d);barrier(a,b,c,d)
-        }
-        cap(inner,r,bottom,y-1,rust)
-        cap(inner,r,y-1,y,cream)
-        if(far||bottom>0)continue
-        // Curved loggias at each street mouth. Keep the crown of the
-        // arch free for a planter, with the light recessed behind its lip.
-        const sign=k===start?-1:1,span=r-inner
-        const front=(w:number,h:number,depth:number)=>point(k,inner+w,h)
-          .addScaledVector(ring[(k+32)%128],sign*depth)
-        for(let l=12;l+5<y;l+=9){
-          const base=l+.35
-          for(let q=0;q<8;q++){
-            const a=q/8,b=(q+1)/8
-            const curve=(u:number)=>u*(1-u)*4
-            const at=(u:number,h:number,d:number)=>front(u*span,base+h,d*curve(u)+.06)
-            const band=(lo:number,hi:number,d:number,e:number,tint:Paint)=>{
-              const u=at(a,lo,d),v=at(b,lo,d),w=at(b,hi,e),x=at(a,hi,e)
-              face(tint,u,v,w,x)
-              if(d>.6||e>.6)barrier(u,v,w,x)
-            }
-            const tint=q===0||q===7?bronze:q===3||q===4?cream:amber
-            if(q===2||q===6)rosette(at(a,5.98,.74),k+q+l,1.23)
-            band(0,4.5,.25,.25,tint)
-            band(4.5,5.2,.25,1.3,ceramic)
-            band(5.2,5.7,1.3,1.4,cream)
-            band(5.7,6.2,1.4,.03,moss)
-            if(q%2===0)face(earth,at(a,0,.32),at(a+.018,0,.32),at(a+.043,4.5,.32),at(a+.025,4.5,.32))
-          }
-        }
-        palm(front(span*.5,y,-1.8),6+(k%4),k)
+      band(r-1,y-1.4,r,y-.85,litStone,true)
+      band(r,y-.85,r,y-.34,cream,true)
+      band(r,y-.34,r-.25,y,ceramic,true)
+      band(r-.25,y,inner-1,y,moss,true)
+      if(r===76)band(inner-1,low,r-1,low,litStone,true)
+      if(!far){
+        band(r-2,y+.06,r-2.5,y+.06,amber)
+        fade([182,109,53,glow],earth,point(i,r-2.5,y+.06),point(j,r-2.5,y+.06),
+          point(j,r-6,y+.06),point(i,r-6,y+.06))
+        band(r-6,y+.06,r-6.35,y+.06,cream)
+        if(i%6===0)lantern(point(i,r-1.55,y))
+        if(i%4===0)rosette(point(i,r-7.4,y+.04),i,1.3+i%3*.27)
       }
-      const step=r>70?3:r>40?4:6
-      for(let i=start+2;i<end-1;i+=step){
-        const p=point(i,r-12+(i%3),y+.1)
-        const h=(r>70?16:r>40?22:32)*(.81+.085*(i%5))
-        if(far){
-          post(p,h*.09,h*.58,h*.3,pine)
-          post(raised(p,h*.58),h*.3,h*.36,.4,moss)
-        }else{
-          if((i-start-2)/step%4===0||r<40)trees.push({x:p.x,y:p.y,z:p.z,height:h})
-          else palm(p,h,i)
-          palm(point(i-1,r-9,y+.12),3+i%5,i+1)
-        }
+    }
+    const step=r===76?5:r===53?7:9
+    for(let i=0;i<127;i+=step){
+      const p=point(i,r-(r===31?9:13)+(i%3),y+.08)
+      const h=(r===76?15:r===53?22:31)*(.72+.094*((i+2)%5))
+      if(far){
+        post(p,h*.07,h*.58,h*.29,pine)
+        post(raised(p,h*.58),h*.29,h*.36,.4,moss)
+      }else{
+        if((i/step)%4===0)trees.push({x:p.x,y:p.y,z:p.z,height:h})
+        else palm(p,h,i)
+        if(i%2===0)palm(point(i+1,r-9,y+.08),3+i%6,i+1)
       }
-      yield
+    }
+    yield
+  }
+
+  // A light well at the centre. Draw the reflected amber into the wall,
+  // with the same rounded profile all the way around the court.
+  for(let i=0;i<128;i+=stride){
+    const j=i+stride
+    course(i,j,19,19.2,19,45,liner,true)
+    for(const h of [20.5,26.5,32.5,38.5,44.5]){
+      course(i,j,19,h-1.3,17.4,h-.38,litStone,true)
+      course(i,j,17.4,h-.38,17.4,h+.18,cream,true)
+      course(i,j,17.4,h+.18,19,h+.18,moss,true)
+      if(!far){
+        if(h>21)fade([217,129,54,glow],earth,point(i,18.88,h-1.3),point(j,18.88,h-1.3),
+          point(j,18.88,h-5.7),point(i,18.88,h-5.7))
+        rosette(point(i,18,h+.18),i+Math.floor(h),.85+(i%5)*.19)
+      }
+    }
+    // Vaulted soffit above the incoming lanes.
+    course(i,j,19,19.95,52,19.95,liner,true)
+    if(!far)for(const r of [24,36,47,62,72])course(i,j,r,19.9,r+.55,19.9,amber)
+  }
+  yield
+  // Round foundations between the roads, swept out under the first terrace.
+  for(const i of [15,46,76,89,102,115]){
+    const p=point(i,55,0)
+    const pad=(j:number,r:number,y:number)=>point(j,r,y).add(p)
+    const profile=[[6,-6],[5,9],[5.4,13],[6,15],[7,17],[10,19.95]]
+    for(let j=0;j<128;j+=8){
+      for(let k=1;k<profile.length;k++){
+        const [r,h]=profile[k-1],[s,t]=profile[k]
+        const a=pad(j,r,h),b=pad(j+8,r,h),c=pad(j+8,s,t),d=pad(j,s,t)
+        face(k===3?cream:k===5?litStone:rust,a,b,c,d)
+        barrier(a,b,c,d)
+      }
     }
   }
-  // Plant the centre as a grove with an open crown above the concourse.
-  // The sight line from the entry remains open below the first branches.
-  if(!far)for(const i of [84,93,102,111])palm(point(i,18,44),8+i%7,i)
+
+  // Slender ceramic needles carry blue lanterns through the crown.
+  for(const [i,h] of [[90,148],[109,123]]){
+    const foot=point(i,25,0)
+    const profile=[[1.9,45],[1.32,54],[.78,h-25],[2,h-23],[1.45,h-14],[.76,h-13],[.06,h]]
+    for(let k=1;k<profile.length;k++){
+      const [r,a]=profile[k-1],[s,b]=profile[k]
+      const at=(j:number,r:number,y:number)=>point(j,r,y).add(foot)
+      for(let j=0;j<128;j+=16){
+        const u=at(j,r,a),v=at(j+16,r,a),w=at(j+16,s,b),x=at(j,s,b)
+        face(k===4?[75,243,255,glow]:k===3||k===5?amber:ivory,u,v,w,x)
+        barrier(u,v,w,x)
+      }
+    }
+  }
+  // One additive layer for the warmth held in the panes and the pool of
+  // light on the actual sand. Depth testing masks it behind the road.
+  const light:number[]=[]
+  for(let i=1;i<panes.length;i+=3){
+    const h=1-(panes[i]-sill)/88
+    const w=.032+.62*h*h*h*h
+    light.push(w,w*.395,w*.082)
+  }
+  if(!far&&ground){
+    const spill=(i:number,r:number,w:number)=>{
+      const p=point(i,r,0)
+      panes.push(p.x,ground.heightAt(town.x+p.x,town.z+p.z)-town.y+.32,p.z)
+      light.push(w,w*.35,w*.085)
+    }
+    for(let i=0;i<128;i++)for(const [r,s,a,b] of [[52,72,.02,.24],[72,78,.24,.42],[78,85,.42,.13],[85,96,.13,0]]){
+      spill(i,r,a);spill(i+1,r,a);spill(i+1,s,b)
+      spill(i,r,a);spill(i+1,s,b);spill(i,s,b)
+    }
+  }
   const glass=new BufferGeometry()
   glass.setAttribute('position',new Float32BufferAttribute(panes,3))
-  glass.computeVertexNormals()
+  glass.setAttribute('color',new Float32BufferAttribute(light,3))
   return {shell:painted(positions,paint,index).geometry,glass,trees,
     solid:new Float32Array(solid),triangles:new Uint32Array(triangles)}
 }
