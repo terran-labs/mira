@@ -180,14 +180,22 @@ class FireGlassLighting extends PhysicalLightingModel {
     // A low key leaves more of the surface lit by the broad sky. Its
     // measured radiance still sets the scale and follows clouds and dusk.
     const lowSun = smoothstep(.22, .71, this.ground.sunUp).oneMinus()
-    const scatter = mix(.72, 1.52, lowSun)
-    const overcast = body.mul(nightGroundLightU).mul(scatter).mul(ambientOcclusion.mul(.27).add(.73))
+    // The low sun catches the bright horizon. Bound its contribution
+    // by elevation so a whole slope cannot light up as the sun sets.
+    const day = smoothstep(-.2, 0, this.ground.sunUp)
+    const soil = this.ground.natural.sub(this.glass).mul(day)
+    const level = nightGroundLightU.mul(1.52).min(mix(1, this.ground.sunUp.mul(.33).add(.05), day))
+    const overcast = body.mul(level).mul(ambientOcclusion.mul(.27).add(.73))
     const light = sky.add(reflectedLight.directDiffuse).dot(weights)
     const lift = overcast.sub(light.mul(mix(.71, 1.12, lowSun))).max(0).mul(this.ground.natural).mul(this.kept)
     // Steep plates reflect the opposite bank. Carry the sky colour
     // through their existing diffuse fill as well as the reflection.
     const violet = vec3(.56, .08, 1.45).mul(this.nightPolish).mul(this.glass)
-    sky.addAssign(vec3(.96, .96, 1.12).add(violet).mul(lift))
+    // Ash and moss scatter their own colour. Keep the existing sheen
+    // on bare rock and the full night response on every surface.
+    const loam = diffuseColor.rgb.max(0).sqrt().mul(vec3(1.14, 1, .79))
+    sky.addAssign(mix(vec3(.96, .96, 1.12).add(violet).mul(lift),
+      loam.mul(level).mul(4.3).mul(ambientOcclusion), soil))
   }
 
   override indirectSpecular(builder: NodeBuilder): void {
