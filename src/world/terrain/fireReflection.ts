@@ -161,9 +161,10 @@ function fireSky(sun: Signal) {
     const y = sun.value.y
     const night = nightAmount(y)
     const sky = skyAccessLight.groundLight
-    const daylight = .05 + .2 * Math.max(y, 0) + .106 * fade(.2, .355, y)
-    const level = Math.min(sky * 2.5, daylight)
-    return value.set(level + (sky * 1.52 - level) * night, night, 1 - fade(.22, .71, y))
+    // Roll off through sunset as the eye adapts, before the night curve.
+    const daylight = .024 + .21 * Math.max(y, 0) + .127 * fade(-.09, .4, y)
+    const level = Math.min(sky + skyAccessLight.bounce, daylight)
+    return value.set(level * (1 - night) + sky * 1.52 * night, night, 1 - fade(.22, .71, y))
   })
 }
 
@@ -207,7 +208,8 @@ class FireGlassLighting extends PhysicalLightingModel {
     const violet = vec3(.56, .08, 1.45).mul(this.nightPolish).mul(this.glass)
     // Ash and moss scatter their own colour. Keep the existing sheen
     // on bare rock and the full night response on every surface.
-    const loam = diffuseColor.rgb.mul(vec3(8, 7.5, 9)).add(vec3(.145, .068, .068))
+    // Green in excess of red distinguishes moss from neutral ash.
+    const loam = diffuseColor.rgb.mul(vec3(8, 7.5, 9)).add(vec3(.165, .082, .088))
       .sub(vec3(6, 0, 0).mul(diffuseColor.g.sub(diffuseColor.r)))
     sky.addAssign(mix(vec3(.96, .96, 1.12).add(violet).mul(lift),
       loam.mul(level).mul(ambientOcclusion), soil))
