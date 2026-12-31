@@ -954,7 +954,10 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     const field = a.mul(0.6).add(b.mul(0.26)).add(c.mul(0.14)).toVar()
     // Temperature of the open melt: broad slow regions, hot where fresh lava wells up, with the
     // finer field riding on them so no patch is one flat colour.
-    const upwelling = hermite(broad, .3, 1 / .48)
+    const upwelling = float(0).toVar()
+    If(broad.greaterThan(0.3), () => {
+      If(broad.lessThan(0.78), () => { upwelling.assign(hermite(broad, 0.3, 1 / 0.48)) }).Else(() => { upwelling.assign(1) })
+    })
     // Bright threads along the seams where sheets of the flow meet; they come and go with `broad`.
     // Guard the seam noise behind gap < veinWidth so ~80% of open-melt lava pixels skip 4 sin hashes.
     const gap = field.sub(0.5).abs()

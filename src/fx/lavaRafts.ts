@@ -1,5 +1,5 @@
 import type { Node } from 'three/webgpu'
-import { Fn, If, Loop, float, floor, fract, max, min, mix, select, sin, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, float, floor, fract, max, min, mix, select, sin, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
 
 type Scalar = Node<'float'>
 type Point = Node<'vec2'>
@@ -24,9 +24,7 @@ const grain = Fn(([p, cells]: [Point, Scalar]) => {
 // hashing it, so adjacent cells agree without relying on GPU sine precision.
 export const fallGrain = (p: Point) => grain(p, float(256))
 
-// Advect the fragments in metres along the channel. A gentle oscillation of
-// each seed turns the shared fracture between two pieces without opening a
-// discontinuity when the closest seed changes.
+// Advect the fragments in metres along the channel.
 const crustField = Fn(([p, time, bank, blur, cells]: [Point, Scalar, Scalar, Scalar, Scalar]) => {
   const broad = grain(p, cells).toVar(), torn = grain(p.mul(4).add(19.7), cells).toVar()
   const flake = grain(p.mul(16).add(65.3), cells).toVar()
@@ -35,29 +33,14 @@ const crustField = Fn(([p, time, bank, blur, cells]: [Point, Scalar, Scalar, Sca
   const hot = smoothstep(.33, .89, broad.add(irregular)).toVar()
   // The open core tears the crust right up to the strip held by the bank.
   const inner = smoothstep(.7, 4.6, bank.add(torn.mul(1.1))).toVar()
-  // Only the cooler banks hold solid rotating rafts. Out in the open
-  // current use the two advected grain scales for a torn film instead.
-  // Ease between them before skipping the neighbour search entirely.
-  const gap = broad.sub(.5).add(irregular).abs().mul(1.64).toVar()
-  If(inner.lessThan(1), () => {
-    const phase = time.mul(.22).toVar()
-    const q = p.add(vec2(broad, torn).sub(.5).mul(vec2(.4, .2))).add(flake.sub(.5).mul(.055)).add(cinder.sub(.5).mul(.021)).toVar()
-    const centre = floor(q).toVar(), local = fract(q).sub(.5).toVar()
-    const first = float(9).toVar(), second = float(9).toVar()
-    Loop(9, ({ i }: { i: Node<'int'> }) => {
-      const off = vec2(float(i.mod(3)), floor(float(i).mul(1 / 3))).sub(1).toVar()
-      const id = wrap(centre.add(off), cells).toVar()
-      const h = fract(id.mul(vec2(.1031, .11369))).toVar()
-      const key = h.add(h.dot(h.yx.add(33.33))).toVar()
-      const jitter = fract(key.x.add(key.y).mul(key)).sub(.5).toVar()
-      const turn = sin(phase.add(jitter.x.mul(13))).mul(.34).toVar()
-      const r = local.sub(off).sub(jitter.mul(.75)).sub(vec2(jitter.y.negate(), jitter.x).mul(turn)).toVar()
-      const d = r.dot(r).toVar()
-      second.assign(min(second, max(d, first)))
-      first.assign(min(first, d))
-    })
-    gap.assign(mix(second.sub(first), gap, smoothstep(.8, 1, inner)))
-  })
+  // Two oblique families of cracks turn with the underlying eddies.
+  // The folds repeat on integer periods, including across the world seam.
+  // Both meet at zero, so even the thinnest shard has no cut end.
+  const turn = sin(time.mul(.22).add(broad.mul(5))).mul(.15)
+  const q = p.add(vec2(broad, torn).sub(.5).mul(vec2(.82, .31)))
+    .add(vec2(torn.sub(.5), broad.sub(.5)).mul(turn)).add(flake.sub(.5).mul(.09)).add(cinder.sub(.5).mul(.026)).toVar()
+  const edges = fract(vec2(q.x.add(q.y), q.x.sub(q.y))).sub(.5).abs().toVar()
+  const gap = min(edges.x, edges.y).mul(2.17).toVar()
   const seam = max(.016, float(.032).add(irregular.mul(.46)))
   const width = hot.mul(hot.mul(hot).mul(.17).add(.27)).add(irregular).add(seam)
   const margin = width.add(1.163).mul(inner).sub(gap).sub(.32).toVar()
