@@ -51,6 +51,7 @@ function makeMockGame() {
   const resumes: { p: number[]; v: number[] }[] = []
   const game = {
     backend: 'webgpu', scene, camera, worldInView: false, isPaused: false, isApplyingQuality: false,
+    renderer: { initTexture: vi.fn() },
     quality: { isUltraCapturing: false, preparePostChange: vi.fn() },
     get landingSettled() { return settled },
     set landingSettled(v: boolean) { settled = v },
@@ -384,6 +385,11 @@ describe('Mars Ares fauna (#1512)', () => {
       mock.camera.position.set(farX, 10, farZ)
       for (const sys of mock.systems) await sys.warmCpuDuringBatch?.(async () => {})
       expect(builtAnimalSkins(mock.scene), 'distant Mars fauna unbuilt under cover').toHaveLength(0)
+      const coat = mock.scene.getObjectsByProperty('name', 'Wildlife warm-up')
+        .map(mesh => (mesh as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardNodeMaterial>).material.map)
+        .find(map => map?.generateMipmaps)
+      expect(coat).toBeDefined()
+      expect(mock.game.renderer.initTexture).toHaveBeenCalledWith(coat)
 
       mock.game.worldInView = true
       mock.game.landingSettled = false
