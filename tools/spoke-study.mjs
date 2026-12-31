@@ -57,7 +57,7 @@ try{
       return {low:low.stats,high:model.stats}
     },design)
     console.log('BUDGET',design,JSON.stringify(cost))
-    for(const shot of lantern||quick?['hill']:['hill','road','climb']){
+    for(const shot of lantern?['hill','sunset','ridge']:quick?['hill']:['hill','road','climb']){
       const tag='ABC'[design]+'-'+shot
       const {data,...frame}=await page.evaluate(async({shot,quick})=>{
         const {game:g,params,camera,shell}=mira

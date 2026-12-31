@@ -43,7 +43,7 @@ class Batch {
   }
 }
 
-const end = 2.356*turn
+const end = 2.344*turn
 const radius = 94
 const run = 745/radius
 const rise = 7.3
@@ -54,7 +54,7 @@ function route(a) {
   const station = polar(dir,radius,13+dir*rise)
   const tangent = polar(dir+PI/2,1,0)
   station.addScaledVector(tangent,(a-dir)*radius)
-  station.y += max(0,a-end)*5.2
+  station.y -= max(0,a-end)*9.8
   if (a<0) {
     const t=max(0,station.z-78)
     station.x-=.0028*t*t
@@ -73,7 +73,7 @@ export function createStudy({terrain,game},design,medium) {
   root.rotation.y = town.yaw
   root.updateMatrixWorld()
   const solid = new Batch(), glass = new Batch(), lit = new Batch(), traffic = new Batch()
-  const aqua = [0x50faff,0xffb84c,0x86eaff][design]
+  const aqua = [0x46c3d4,0xffb84c,0x86eaff][design]
   const second = [0xf9ae4c,0x70ecff,0xff7591][design]
   const fineness = medium ? 0.56 : 1
   const slices = r => max(12,Math.ceil(min(92,18+r*2)*fineness))
@@ -160,7 +160,7 @@ export function createStudy({terrain,game},design,medium) {
       const place=q=>v(q.x*r,q.y*r*tall,q.z*r).add(p)
       const outer=boundary.map(place)
       const inner=boundary.map(q=>place(q.clone().lerp(center,large?.052:.066)))
-      const color = center.y>.87 ? 0xffd484 : 0xffcf84
+      const color = center.y>.87 ? 0xffd484 : 0xffac63
       for(let k=0;k<inner.length;k++){
         const j=(k+1)%inner.length
         lit.face(large?0x98ada6:0xb7bda8,outer[k],outer[j],inner[j],inner[k])
@@ -286,6 +286,14 @@ export function createStudy({terrain,game},design,medium) {
         const [w,h,color,batch=solid]=deck[j], [l,b]=deck[j-1]
         batch.face(color,prev(l,b),prev(w,h),pt(w,h),pt(l,b))
       }
+      // Soft spill from each strip across the road and down its outer fascia.
+      const black=new T.Color(0)
+      for(const d of [-1,1]) {
+        const tint=new T.Color(aqua).multiplyScalar(.6)
+        const side=(w,h,x,k)=>glow.face([tint,tint,black,black],prev(d*w,h),pt(d*w,h),pt(d*x,k),prev(d*x,k))
+        side(6.59,.08,3,.08)
+        side(7.94,-.3,8.1,-2.6)
+      }
       if(i%3===0) {
         for (const d of [-1,1]) lit.face(0xfff9cb,prev(d*7.16,1.29),prev(d*7.5,1.29),pt(d*7.5,1.29),pt(d*7.16,1.29))
         solid.face(0xfdf6d9,prev(-.09,.046),prev(.09,.046),pt(.09,.046),pt(-.09,.046))
@@ -297,12 +305,12 @@ export function createStudy({terrain,game},design,medium) {
     const {station:p,across:u}=route(a)
     const foot=v(p.x,ground(p.x,p.z)-2,p.z)
     const hip=plus(p,0,-min(11,(p.y-foot.y)*.7),0)
-    beam(foot,hip,2.1,1.18,stone)
+    beam(foot,hip,3.1,1.42,stone)
     for(const d of [-1,1])beam(hip,plus(p,0,-1,0).addScaledVector(u,5.4*d),1.15,.86,pearl)
   }
   for(let i=-4;i<0;i++)support(i*.52)
   support(0)
-  for(let i=1;i<=11;i++)support(end+i*run/11)
+  for(let i=1;i<=7;i++)support(end+i*run/7)
 
   // Each swept ceramic rib leans into the turn. The fingers split only
   // at deck height. Nothing crisscrosses the front of the greenhouse.
@@ -352,10 +360,10 @@ export function createStudy({terrain,game},design,medium) {
   const port=route(end+run).station
   for(const [dx,dz,h] of [[-12,-7,83],[4,47,54]]) {
     const deck=plus(port,dx,0,dz)
-    lathe(deck,[[12,bottom(deck,12)-deck.y],[14,-14,stone],[33,-5,pearl],[33,-2,dark],[33,-1,second,lit],[33,0,pearl],[0,0,stone]],32)
+    lathe(deck,[[12,bottom(deck,12)-deck.y],[21,-23,stone],[33,-5,pearl],[33,-4,dark],[33,-1,second,lit],[33,0,pearl],[0,0,stone]],32)
     const p=plus(deck,-5,0,0), s=h/88
     lathe(p,[[8*s,0],[6*s,h*.12,stone],[9*s,h*.23,pearl],[9*s,h*.67,pearl],[8*s,h*.78,pearl],
-      [6*s,h*.86,dark],[5*s,h*.88,aqua,lit],[3*s,h*.95,pearl],[0,h,pearl]],16)
+      [6*s,h*.86,second,lit],[5*s,h*.88,aqua,lit],[3*s,h*.95,pearl],[0,h,pearl]],16)
     for(let j=0;j<3;j++) {
       const a=j*turn/3
       beam(polar(a,s*14,0).add(p),polar(a,s*7,h*.39).add(p),s*2.8,s*.8,pearl)
@@ -532,16 +540,16 @@ export function createStudy({terrain,game},design,medium) {
   for(const [a,b] of movers)beam(a,plus(a,0,1,0),.78,.45,second,traffic,5)
   const alder=drain(orchard(trees))
   const leaves=gardenMaterial()
-  leaves.emissiveNode=texture(leaves.map).rgb.mul(vec3(1.21,2.5,.60))
+  leaves.emissiveNode=texture(leaves.map).rgb.mul(attribute('color','vec3')).mul(vec3(1.34,1.86,.34))
   const palm=mergeGeometries(ferns)
   for(const g of [...ferns,...nurs,fern])g.dispose()
   const atlas=createTropicAtlasTexture().texture
   const palms=new T.MeshStandardNodeMaterial({map:atlas,side:T.DoubleSide,alphaTest:.34,vertexColors:true})
-  palms.emissiveNode=attribute('color','vec3').mul(texture(atlas).rgb).mul(vec3(1.8,3.2,.94))
+  palms.emissiveNode=attribute('color','vec3').mul(texture(atlas).rgb).mul(vec3(1.6,2.5,.5))
   const skin=new T.MeshBasicNodeMaterial({transparent:true,depthWrite:false})
   const rim=normalView.dot(positionViewDirection).abs().oneMinus()
   skin.colorNode=attribute('color','vec3').mul(1.3)
-  skin.opacityNode=rim.pow(2).mul(.42).add(.092)
+  skin.opacityNode=rim.pow(2).mul(.35).add(.062)
   const spill=new T.MeshBasicNodeMaterial({vertexColors:true,side:T.DoubleSide,transparent:true,blending:T.AdditiveBlending,depthWrite:false,opacity:.45})
   spill.forceSinglePass=true
   const pieces=[
@@ -595,8 +603,10 @@ export function pose(m,study,shot,seconds=0) {
   const rotation=new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(right,up,ahead.clone().negate()))
   const car=toWorld(station.clone().addScaledVector(up,.86))
   const ground=localGround({...terrain.data.riftTraffic.town,...study.root.position},terrain.sampler)
-  const hill=v(212,ground(212,115)+76,115)
-  const [eye,target,fov,hour] = shot==='hill' ? [hill,v(-14,-22,6),59,19.54] :
+  const hill=v(204,256,127)
+  const [eye,target,fov,hour] = shot==='hill' ? [hill,v(-14,-21,6),57,19.445] :
+    shot==='sunset' ? [v(194,244,141),v(-16,-20,2),57,19.15] :
+    shot==='ridge' ? [v(241,225,55),v(-15,-29,12),55,19.47] :
     chase ? [station.clone().addScaledVector(ahead,-9.4).addScaledVector(up,4.6),
       station.clone().addScaledVector(ahead,9.2).addScaledVector(up,2.3).addScaledVector(right,-2.9),61,15+40/60] :
     [v(85,20.5,147),v(36,46,0),56,15+40/60]
