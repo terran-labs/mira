@@ -1,6 +1,18 @@
-import { MAX_DRIVABLE_RAMP_TAN, type ArchPrimitive, type DeckSpec, type RoomSpec } from './grammar'
+import { LEVIATHAN_MIN_HALF_WIDTH, MAX_DRIVABLE_RAMP_TAN, type ArchPrimitive, type DeckSpec, type RoomSpec } from './grammar'
 import type { SpaceBaseLod } from './meshBuilder'
-import { ribbonEdges, ribbonTriangles, roadTriangleArea, skybridgeCenterline, type RoadPoint, type RoadVertex } from './roadRibbon'
+import {
+  computeJunctionFlares,
+  computeRoadBanking,
+  ribbonEdges,
+  ribbonTriangles,
+  roadTriangleArea,
+  skybridgeCenterline,
+  type FlatBankZone,
+  type RoadFlareJunction,
+  type RoadObstacle,
+  type RoadPoint,
+  type RoadVertex,
+} from './roadRibbon'
 import { anchorRampPointsToTerrain } from './rampGrounding'
 
 const EPSILON = 1e-7
@@ -260,6 +272,67 @@ interface ProfileLanding {
   readonly faces: readonly RoadFace[]
 }
 
+/** Shared context for organic junction flares and curve banking across a base plan (#1696). */
+interface RoadContext {
+  readonly flatZones: readonly FlatBankZone[]
+  readonly flareJunctions: readonly RoadFlareJunction[]
+  readonly obstacles: readonly RoadObstacle[]
+  readonly ground?: (x: number, z: number) => number
+}
+
+/** Extract solid architectural obstacles that organic flares and railing fillets must keep clear of. */
+export function roadObstacles(primitives: readonly ArchPrimitive[]): RoadObstacle[] {
+  const obstacles: RoadObstacle[] = []
+  for (const p of primitives) {
+    switch (p.kind) {
+      case 'dome':
+      case 'oasis-pool':
+        obstacles.push({ x: p.x, z: p.z, r: p.radius })
+        break
+      case 'onion-dome':
+        obstacles.push({ x: p.x, z: p.z, r: p.radius * (p.swell ?? 1.25) })
+        break
+      case 'room':
+        obstacles.push({ x: p.x, z: p.z, r: Math.hypot(p.halfWidth + p.wallThickness, p.length * 0.5) })
+        break
+      case 'arch':
+        obstacles.push({ x: p.x, z: p.z, r: Math.hypot(p.halfSpan, p.sweep) + p.thickness })
+        break
+      case 'ogee-arch':
+        obstacles.push({ x: p.x, z: p.z, r: Math.hypot(p.halfSpan + p.frameWidth, p.depth * 0.5) })
+        break
+      case 'spire':
+        obstacles.push({ x: p.x, z: p.z, r: p.baseRadius + Math.hypot(p.leanX ?? 0, p.leanZ ?? 0) + 0.8 })
+        break
+      case 'minaret':
+        obstacles.push({ x: p.x, z: p.z, r: p.baseRadius * 2.2 })
+        break
+      case 'shard':
+        obstacles.push({ x: p.x, z: p.z, r: p.width * 0.5 + 0.8 })
+        break
+      case 'sail':
+        obstacles.push({ x: p.x, z: p.z, r: p.mastRadius * 2 + 0.6 })
+        break
+    }
+  }
+  return obstacles
+}
+
+function buildRoadContext(primitives: readonly ArchPrimitive[], ground?: (x: number, z: number) => number): RoadContext {
+  const flatZones: FlatBankZone[] = []
+  const flareJunctions: RoadFlareJunction[] = []
+  for (const p of primitives) {
+    if (p.kind === 'deck' && p.y > 0.65) {
+      flatZones.push({ x: p.x, y: p.y, z: p.z, radius: p.radius })
+      // Only solid circular decks (and outer rims of large ring decks) invite wide bell-mouth flares.
+      flareJunctions.push({ x: p.x, y: p.y, z: p.z, radius: p.radius, isDeck: true })
+    } else if (p.kind === 'room') {
+      flatZones.push({ x: p.x, y: p.y + p.ceilingHeight + 1.0, z: p.z, radius: Math.hypot(p.halfWidth, p.length * 0.5) })
+    }
+  }
+  return { flatZones, flareJunctions, obstacles: roadObstacles(primitives), ground }
+}
+
 /** A positive area in doubles can collapse once the collider and render buffers use float32. */
 function hasStoredArea(a: RoadVertex, b: RoadVertex, c: RoadVertex): boolean {
   if (roadTriangleArea(a, b, c) <= EPSILON) return false
@@ -272,6 +345,8 @@ function hasStoredArea(a: RoadVertex, b: RoadVertex, c: RoadVertex): boolean {
 export interface ResolvedRoad {
   readonly points: readonly RoadPoint[]
   readonly edges: ReturnType<typeof ribbonEdges>
+  /** Inward bank angle (radians) at each station, matching `edges.bankAngles`. */
+  readonly bankAngles: readonly number[]
   /** Full lane envelopes, including the parts supplied by the receiver after subtraction. */
   readonly approach: readonly RoadFace[][]
   readonly sections: readonly RoadFace[][]
@@ -429,10 +504,117 @@ function subtractProfile(
   return output
 }
 
-function buildRoad(road: RoadPlan, profiles: readonly ProfileLanding[] = []): ResolvedRoad {
+function isOrganicRoadEligible(spec: RouteSpec): boolean {
+  // Keep Rift Spoketown (`terrainSeated: true`) and tiny synthetic test ramps untouched.
+  if (spec.kind === 'ramp' && spec.terrainSeated) return false
+  return spec.halfWidth >= LEVIATHAN_MIN_HALF_WIDTH
+}
+
+/** Keep a flared landing end chord strictly covered by its receiving deck or road surface. */
+function clampFlaredLandings(
+  points: readonly RoadPoint[],
+  halfWidth: number,
+  leftHalfWidths: number[],
+  rightHalfWidths: number[],
+  landings: readonly DeckLanding[],
+  profiles: readonly ProfileLanding[],
+): void {
+  const n = points.length
+  const baseEdges = ribbonEdges(points, halfWidth, false)
+  const clampStationToDeck = (station: number, landing: DeckLanding) => {
+    const p = points[station], [rx, rz] = baseEdges.rightVecs[station]
+    const valid = (lw: number, rw: number) => {
+      const l: RoadVertex = [p[0] - rx * lw, p[1], p[2] - rz * lw]
+      const r: RoadVertex = [p[0] + rx * rw, p[1], p[2] + rz * rw]
+      return inside(l, landing.outer) && inside(r, landing.outer) &&
+        (!landing.inner.length || !chordCoverage(l, r, [landing.inner]).length)
+    }
+    if (valid(leftHalfWidths[station], rightHalfWidths[station])) return
+    let lo = 0, hi = 1
+    const dl = leftHalfWidths[station] - halfWidth, dr = rightHalfWidths[station] - halfWidth
+    for (let it = 0; it < 8; it++) {
+      const mid = (lo + hi) * 0.5
+      if (valid(halfWidth + dl * mid, halfWidth + dr * mid)) lo = mid
+      else hi = mid
+    }
+    leftHalfWidths[station] = halfWidth + dl * lo
+    rightHalfWidths[station] = halfWidth + dr * lo
+  }
+  for (const landing of landings) {
+    const end = landing.firstSegment === 0 ? 0 : n - 1
+    clampStationToDeck(end, landing)
+  }
+  for (const profile of profiles) {
+    const station = profile.end
+    const p = points[station], [rx, rz] = baseEdges.rightVecs[station]
+    const valid = (lw: number, rw: number) => {
+      const l: RoadVertex = [p[0] - rx * lw, p[1], p[2] - rz * lw]
+      const r: RoadVertex = [p[0] + rx * rw, p[1], p[2] + rz * rw]
+      return coversChord(l, r, profile.faces)
+    }
+    if (valid(leftHalfWidths[station], rightHalfWidths[station])) continue
+    let lo = 0, hi = 1
+    const dl = leftHalfWidths[station] - halfWidth, dr = rightHalfWidths[station] - halfWidth
+    for (let it = 0; it < 8; it++) {
+      const mid = (lo + hi) * 0.5
+      if (valid(halfWidth + dl * mid, halfWidth + dr * mid)) lo = mid
+      else hi = mid
+    }
+    leftHalfWidths[station] = halfWidth + dl * lo
+    rightHalfWidths[station] = halfWidth + dr * lo
+  }
+}
+
+function buildRoad(road: RoadPlan, context: RoadContext, profiles: readonly ProfileLanding[] = []): ResolvedRoad {
   const points = road.points.slice()
   for (const profile of profiles) points[profile.end] = profile.seat
-  const edges = ribbonEdges(points, road.spec.halfWidth, road.closed)
+
+  const eligible = isOrganicRoadEligible(road.spec)
+  const flarePref = road.spec.flare
+  const wantFlare = eligible && flarePref !== false && flarePref !== 0
+  const flareScale = typeof flarePref === 'number' ? flarePref : 1
+
+  let leftHalfWidths: number[] | undefined
+  let rightHalfWidths: number[] | undefined
+  if (wantFlare) {
+    const junctions: RoadFlareJunction[] = [...context.flareJunctions]
+    for (const profile of profiles) {
+      junctions.push({
+        x: profile.seat[0], y: profile.seat[1], z: profile.seat[2],
+        radius: road.spec.halfWidth * 0.75, isDeck: false,
+      })
+    }
+    const flared = computeJunctionFlares(
+      points, road.spec.halfWidth, road.closed, junctions, context.obstacles, context.ground, flareScale,
+    )
+    if (!road.closed && (road.landings.length || profiles.length)) {
+      clampFlaredLandings(points, road.spec.halfWidth, flared.leftHalfWidths, flared.rightHalfWidths, road.landings, profiles)
+    }
+    leftHalfWidths = flared.leftHalfWidths
+    rightHalfWidths = flared.rightHalfWidths
+  }
+
+  const bankPref = road.spec.kind !== 'skybridge' ? road.spec.bank : false
+  const wantBank = eligible && road.spec.kind !== 'skybridge' && bankPref !== false && bankPref !== 0
+  let bankAngles: number[] | undefined
+  if (wantBank) {
+    const extraFlatZones: FlatBankZone[] = [...context.flatZones]
+    for (const profile of profiles) {
+      extraFlatZones.push({ x: profile.seat[0], y: profile.seat[1], z: profile.seat[2], radius: road.spec.halfWidth * 1.4 })
+    }
+    bankAngles = computeRoadBanking(points, road.spec.halfWidth, road.closed, {
+      maxBankRad: typeof bankPref === 'number' ? bankPref : undefined,
+      flatZones: extraFlatZones,
+      railGaps: road.spec.railGaps,
+      ground: context.ground,
+    })
+  }
+
+  const edges = ribbonEdges(points, road.spec.halfWidth, road.closed, {
+    leftHalfWidths,
+    rightHalfWidths,
+    bankAngles,
+  })
   const sourceLeft = edges.left.slice(), sourceRight = edges.right.slice()
   const count = points.length - (road.closed ? 0 : 1)
   const sectionProfiles = new Map<number, ProfileLanding>()
@@ -474,13 +656,14 @@ function buildRoad(road: RoadPlan, profiles: readonly ProfileLanding[] = []): Re
     const flatEdge = flatStation < 0 ? undefined : [sourceLeft[flatStation], sourceRight[flatStation]] as const
     return subtractProfile(ribbonTriangles(sourceLeft[i], sourceRight[i], sourceRight[j], sourceLeft[j]), profile, fittedCorners, flatEdge)
   })
-  return { points, edges, approach, sections }
+  return { points, edges, bankAngles: edges.bankAngles, approach, sections }
 }
 
 export function resolveRoads(
   primitives: readonly ArchPrimitive[], lod: SpaceBaseLod, ground?: (x: number, z: number) => number,
 ): Map<number, ResolvedRoad> {
   const flats = landingSurfaces(primitives, lod)
+  const context = buildRoadContext(primitives, ground)
   const plans = new Map<number, RoadPlan>()
   for (const [index, spec] of primitives.entries()) {
     if (spec.kind === 'overpass') {
@@ -496,7 +679,7 @@ export function resolveRoads(
   const flatRoads = new Map<number, ResolvedRoad>()
   const candidates: { spec: RouteSpec; faces: readonly RoadFace[] }[] = []
   for (const [index, plan] of plans) {
-    const prepared = buildRoad(plan)
+    const prepared = buildRoad(plan, context)
     flatRoads.set(index, prepared)
     if (plan.spec.kind === 'ramp' && plan.spec.openTip) continue
     candidates.push({
@@ -517,7 +700,7 @@ export function resolveRoads(
         if (profile) profiles.push(profile)
       }
     }
-    roads.set(index, profiles.length ? buildRoad(road, profiles) : flatRoads.get(index)!)
+    roads.set(index, profiles.length ? buildRoad(road, context, profiles) : flatRoads.get(index)!)
   }
   return roads
 }

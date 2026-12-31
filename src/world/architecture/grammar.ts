@@ -305,6 +305,10 @@ export interface RampSpec {
   readonly openTip?: boolean
   /** XZ circular zones where side guardrails/curbs open cleanly for side decks or junctions. */
   readonly railGaps?: readonly RailGap[]
+  /** Override automatic inward curve banking (false disables, number sets max bank angle in radians). */
+  readonly bank?: boolean | number
+  /** Override automatic organic junction flaring (false disables, number scales flare reach). */
+  readonly flare?: boolean | number
 }
 
 /** Elevated drivable overpass bridge or circular loop with guaranteed clearance underneath. */
@@ -321,6 +325,10 @@ export interface OverpassSpec {
   readonly railHeight?: number
   /** XZ circular zones where overpass guardrails/curbs open cleanly for ramps and skybridges. */
   readonly railGaps?: readonly RailGap[]
+  /** Override automatic inward curve banking (false disables, number sets max bank angle in radians). */
+  readonly bank?: boolean | number
+  /** Override automatic organic junction flaring (false disables, number scales flare reach). */
+  readonly flare?: boolean | number
 }
 
 /** Elevated railed skybridge connecting a main hub structure to a satellite dome, pad, or deck. */
@@ -337,6 +345,8 @@ export interface SkybridgeSpec {
   readonly glowRails?: boolean
   /** XZ circular zones where the bridge's rails open for a route that joins it (routeJoins.ts). */
   readonly railGaps?: readonly RailGap[]
+  /** Override automatic organic junction flaring (false disables, number scales flare reach). */
+  readonly flare?: boolean | number
 }
 
 /** Enclosed drive-through hangar/atrium room with open arched portals and optional skylight oculus. */

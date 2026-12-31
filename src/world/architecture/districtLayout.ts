@@ -262,8 +262,8 @@ export function layDistrict(plan: SpaceBasePlan, style: DistrictStyle, terrainY?
     const blended = t0 * t0 * (3 - 2 * t0)
     return shape.lift * blended * (folded ? Math.sign(s) : 1)
   }
-  const angles = Array.from({ length: open ? 65 : 64 }, (_, i) =>
-    startAngle + (TAU - 2 * startAngle) * i / 64)
+  const angles = Array.from({ length: open ? 97 : 96 }, (_, i) =>
+    startAngle + (TAU - 2 * startAngle) * i / 96)
   const satelliteSites = shape.satellites.map(side => {
     const quarter = side > 0 ? 0.25 : 0.75
     const angle = folded ? Math.PI : startAngle + (TAU - 2 * startAngle) * quarter

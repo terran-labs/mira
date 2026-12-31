@@ -17,9 +17,9 @@ import { emitSail } from './sail'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, bankedSurfaces, groups, loopSurfaces } from '../../core/physics'
 import { drain, type SliceStep } from '../../core/sliced'
 import { RouteGuards } from './routeJoins'
-import { guardChains, type GuardChain } from './guardChains'
-import { columnEvery, ribbonEdges, ribbonNormals } from './roadRibbon'
-import { deckSideCount, resolveRoads, roomRoofFlank, type ResolvedRoad } from './roadLanding'
+import { filletGuardChain, guardChains, type GuardChain, type GuardGusset } from './guardChains'
+import { columnEvery, ribbonEdges, ribbonNormals, type RoadObstacle } from './roadRibbon'
+import { deckSideCount, resolveRoads, roadObstacles, roomRoofFlank, type ResolvedRoad } from './roadLanding'
 import { fuseDecks, type FusedDeck } from './deckFuse'
 import { avenueNormalSampler, terrainAvenueSurface } from './avenueSurface'
 import { SupportClearance } from './supportClearance'
@@ -81,6 +81,8 @@ export interface ColliderMeshData extends TriangleMeshData {
   readonly loop?: TriangleMeshData
   /** Leading indices explicitly swept as road, including banks steeper than 45 degrees. */
   readonly roadEnd?: number
+  /** True when the base carries banked curved roadways (#1696, Ride camera bank follow). */
+  readonly banked?: boolean
   readonly guards?: TriangleMeshData
   /** Where each guard's top runs. Nothing is built from this; it only reports what was built. */
   readonly rails?: readonly GuardRail[]
@@ -185,6 +187,12 @@ class MeshCollector {
   drawnRound = false
   roadDepth = 0
   elevatedFloor = false
+  /** True once any emitted road ribbon carries inward banking (#1696). */
+  hasBankedRoad = false
+  /** Smooth concave guardrail junction corners into tangent-continuous curves with flush deck gussets. */
+  filletGuards = true
+  /** Solid obstacle footprints used to keep guard fillets clear of domes, spires, rooms, and shards. */
+  guardObstacles: readonly RoadObstacle[] = []
   /** While set, everything is turned about this upright line: for the shapes that know no turn of their own. */
   turnedAbout?: { readonly x: number; readonly z: number; readonly cos: number; readonly sin: number }
 
@@ -249,11 +257,58 @@ class MeshCollector {
     for (const [a, b, c] of triangles) this.guards.addSurface(this.clearance.owner, a, b, c, section)
   }
 
+  private emitGuardGusset(gusset: GuardGusset, lod: SpaceBaseLod): void {
+    const up: V3 = [0, 1, 0]
+    const down: V3 = [0, -1, 0]
+    const { triangles, outerEdge, outerNormals, thickness, glow } = gusset
+    for (const [a, b, c] of triangles) {
+      this.addTri('deck', a, b, c, true, [up, up, up])
+      const aB: V3 = [a[0], a[1] - thickness, a[2]]
+      const bB: V3 = [b[0], b[1] - thickness, b[2]]
+      const cB: V3 = [c[0], c[1] - thickness, c[2]]
+      this.addTri('shell', aB, cB, bB, false, [down, down, down])
+    }
+    const inset = 0.28
+    for (let i = 0; i < outerEdge.length - 1; i++) {
+      const f0 = outerEdge[i], f1 = outerEdge[i + 1]
+      const [ox, oz] = outerNormals[i]
+      const b0: V3 = [f0[0] - ox * inset, f0[1] - thickness, f0[2] - oz * inset]
+      const b1: V3 = [f1[0] - ox * inset, f1[1] - thickness, f1[2] - oz * inset]
+      // Orient outward fascia quad so face normal aligns with drop-side outward normal (ox, oz).
+      const rightSide = (f1[0] - f0[0]) * oz - (f1[2] - f0[2]) * ox >= 0
+      if (rightSide) this.addQuad('shell', f0, b0, b1, f1, true)
+      else this.addQuad('shell', b0, f0, f1, b1, true)
+
+      if (glow && lod <= 2) {
+        // Carry the luminous deck rim seamlessly around the organic fillet curve.
+        const yHi = -thickness * 0.16, yLo = -thickness * 0.34, out = 0.05
+        const gT0: V3 = [f0[0] + ox * out, f0[1] + yHi, f0[2] + oz * out]
+        const gT1: V3 = [f1[0] + ox * out, f1[1] + yHi, f1[2] + oz * out]
+        const gB0: V3 = [f0[0] + ox * out, f0[1] + yLo, f0[2] + oz * out]
+        const gB1: V3 = [f1[0] + ox * out, f1[1] + yLo, f1[2] + oz * out]
+        if (rightSide) this.addQuad('glow', gT0, gB0, gB1, gT1, false)
+        else this.addQuad('glow', gB0, gT0, gT1, gB1, false)
+      }
+    }
+  }
+
   *emitGuards(lod: SpaceBaseLod): Generator<SliceStep, void> {
     const edges = this.guards.exposedEdges()
     yield
-    for (const chain of guardChains(edges)) {
-      this.emitGuardChain(chain, lod)
+    const filletSegments = lod <= 1 ? 8 : lod === 2 ? 5 : 3
+    for (const rawChain of guardChains(edges)) {
+      if (this.filletGuards) {
+        const { chain, gussets } = filletGuardChain(rawChain, {
+          segments: filletSegments,
+          obstacles: this.guardObstacles,
+          coversRoad: (x, y, z) => this.guards.coversPoint(x, y, z),
+          thickness: 1.05,
+        })
+        for (const gusset of gussets) this.emitGuardGusset(gusset, lod)
+        this.emitGuardChain(chain, lod)
+      } else {
+        this.emitGuardChain(rawChain, lod)
+      }
       yield
     }
   }
@@ -352,7 +407,20 @@ class MeshCollector {
       else contactQuad(aLeftTop, aRightTop, bRightTop, bLeftTop)
 
       const visualA = bands(a), visualB = bands(b)
-      span(visualA.beam, visualB.beam, 0, beamHeight, 'trim', 'trim')
+      if (lod === 0) {
+        // Machined 45-degree sci-fi top chamfer on the crash beam so sweeping curves catch directional highlights (#1696, #751).
+        const bevelH = 0.08
+        const shoulder = beamHeight - bevelH
+        const capA = inset(visualA.beam, 0.14), capB = inset(visualB.beam, 0.14)
+        this.addQuad('trim', above(visualA.beam.left, 0), above(visualA.beam.left, shoulder), above(visualB.beam.left, shoulder), above(visualB.beam.left, 0))
+        this.addQuad('trim', above(visualB.beam.right, 0), above(visualB.beam.right, shoulder), above(visualA.beam.right, shoulder), above(visualA.beam.right, 0))
+        this.addQuad('trim', above(visualA.beam.left, shoulder), above(capA.left, beamHeight), above(capB.left, beamHeight), above(visualB.beam.left, shoulder))
+        this.addQuad('trim', above(visualB.beam.right, shoulder), above(capB.right, beamHeight), above(capA.right, beamHeight), above(visualA.beam.right, shoulder))
+        this.addQuad('trim', above(capA.left, beamHeight), above(capA.right, beamHeight), above(capB.right, beamHeight), above(capB.left, beamHeight))
+        this.addQuad('trim', above(visualA.beam.right, 0), above(visualA.beam.left, 0), above(visualB.beam.left, 0), above(visualB.beam.right, 0))
+      } else {
+        span(visualA.beam, visualB.beam, 0, beamHeight, 'trim', 'trim')
+      }
       span(visualA.handrail, visualB.handrail, height - handrailHeight, height, 'trim', 'shell', edge.glow && lod === 0)
     }
     const cap = (s: RailSection, start: boolean): void => {
@@ -758,6 +826,7 @@ class MeshCollector {
       meshes,
       collider: {
         loop: this.loop, roadEnd: this.roadEnd,
+        banked: this.hasBankedRoad || undefined,
         vertices: new Float32Array(this.colPos),
         indices: new Uint32Array(this.colIdx),
         guards: this.guardIdx.length ? { vertices: new Float32Array(this.guardPos), indices: new Uint32Array(this.guardIdx) } : undefined,
@@ -1040,6 +1109,8 @@ function emitRibbon(
   if (n < 2) return
   const count = closed ? n : n - 1
   const { left: edgeL, right: edgeR, rightVecs } = road.edges
+  const bankAngles = road.bankAngles
+  if (bankAngles.some(angle => Math.abs(angle) >= 0.04)) m.hasBankedRoad = true
   // The two Geodesic climbs meet on a level bend before either starts to
   // rise. Guard the curve all the way to the adjoining road, but leave the
   // straight approach apron open. The join solver trims both at the crossing.
@@ -1080,21 +1151,24 @@ function emitRibbon(
     const lT1 = edgeL[j], rT1 = edgeR[j]
     // Ground-entry ramp segments extend their foundation skirt below actual local terrain so
     // side-slopes never show a floating gap beneath the ramp edges (#552).
-    let botY0 = p0[1] - thickness
-    let botY1 = p1[1] - thickness
+    // Follow each banked shoulder's own height so tilted turns preserve uniform box-girder depth (#1696).
+    let lBotY0 = lT0[1] - thickness, rBotY0 = rT0[1] - thickness
+    let lBotY1 = lT1[1] - thickness, rBotY1 = rT1[1] - thickness
     if (localGroundY && foot && i < 4) {
       const g0 = Math.min(localGroundY(lT0[0], lT0[2]), localGroundY(p0[0], p0[2]), localGroundY(rT0[0], rT0[2]))
       const g1 = Math.min(localGroundY(lT1[0], lT1[2]), localGroundY(p1[0], p1[2]), localGroundY(rT1[0], rT1[2]))
       if (p0[1] < 3.2 || p1[1] < 3.2 || (foot === 'ground' && (p0[1] - g0 < 3.2 || p1[1] - g1 < 3.2))) {
-        botY0 = Math.min(botY0, g0 - 0.8)
-        botY1 = Math.min(botY1, g1 - 0.8)
+        lBotY0 = Math.min(lBotY0, g0 - 0.8)
+        rBotY0 = Math.min(rBotY0, g0 - 0.8)
+        lBotY1 = Math.min(lBotY1, g1 - 0.8)
+        rBotY1 = Math.min(rBotY1, g1 - 0.8)
       }
     }
     const base = (edge: V3, center: readonly [number, number, number], y: number): V3 => [
       center[0] + (edge[0] - center[0]) * 0.88, y, center[2] + (edge[2] - center[2]) * 0.88,
     ]
-    const lB0 = base(lT0, p0, botY0), rB0 = base(rT0, p0, botY0)
-    const lB1 = base(lT1, p1, botY1), rB1 = base(rT1, p1, botY1)
+    const lB0 = base(lT0, p0, lBotY0), rB0 = base(rT0, p0, rBotY0)
+    const lB1 = base(lT1, p1, lBotY1), rB1 = base(rT1, p1, rBotY1)
 
     for (const [a, b, c] of road.sections[i]) {
       m.addTri('deck', a, b, c, true, [normals.get(a) ?? up, normals.get(b) ?? up, normals.get(c) ?? up])
@@ -1141,13 +1215,31 @@ function emitRibbon(
           const k = Math.floor(station), t = station - k
           const a = pts[k], b = pts[(k + 1) % n]
           const x = a[0] + (b[0] - a[0]) * t, z = a[2] + (b[2] - a[2]) * t
-          const top = a[1] + (b[1] - a[1]) * t - thickness
+          const bankAt = (bankAngles[k] ?? 0) + ((bankAngles[(k + 1) % n] ?? 0) - (bankAngles[k] ?? 0)) * t
+          // Recess the level pylon cap beneath the tilted soffit on banked turns (#1696, matching perilune.ts).
+          const bankRecess = 1.32 * Math.abs(Math.tan(bankAt))
+          const top = a[1] + (b[1] - a[1]) * t - thickness - bankRecess
           if (top - (localGroundY?.(x, z) ?? 0) < 0.75) continue
           const bottom = footingBottomY(x, z, -6, localGroundY)
           if (!m.acceptSupport(x, z, 1.32, bottom, top + 0.05)) continue
           m.addCylinder('shell', x, bottom, z, 1.15, 0.85, top - bottom + 0.05, sides, true)
           if (lod === 0) m.addCylinder('accent', x, top - 0.85, z, 0.88, 1.32, 0.88, sides, false)
           if (lod <= 1) m.addTorusRing('glow', x, top - 0.5, z, 1, 0.12, lod === 0 ? 12 : 8, 5)
+          if (bankRecess > 0.08 && lod <= 2) {
+            // Angled twin cradle struts meeting the banked soffit cleanly without poking through the deck.
+            const rk = rightVecs[k], rj = rightVecs[(k + 1) % n]
+            const rx = rk[0] + (rj[0] - rk[0]) * t, rz = rk[1] + (rj[1] - rk[1]) * t
+            const rl = Math.hypot(rx, rz) || 1
+            const ux = rx / rl, uz = rz / rl
+            const tanB = Math.tan(bankAt)
+            const centerY = a[1] + (b[1] - a[1]) * t - thickness
+            for (const side of [-1, 1]) {
+              const arm = 2.4 * side
+              const sx = x + ux * arm, sz = z + uz * arm
+              const sy = centerY - arm * tanB + 0.08
+              m.addBeam('shell', [x, top - 0.35, z], [sx, sy, sz], 0.32, false)
+            }
+          }
           break
         }
       })
@@ -2427,6 +2519,8 @@ export function* spaceBaseGeometrySteps(
   const m = new MeshCollector(buildCollider)
   // Only a base a player built asks for this (fuseDecks). On the lowest graphics level tier 2 is what somebody stands on.
   m.drawnRound = Boolean(plan.fuseDecks) && lod <= 2
+  m.filletGuards = !plan.fuseDecks && !plan.perilune
+  m.guardObstacles = roadObstacles(plan.primitives)
   yield* emitBasePrimitives(m, plan, lod, hasSupports && !choices, localGroundY)
   m.routeSurface = false
   yield
@@ -2776,8 +2870,8 @@ export function* spaceBaseColliderSteps(
   let done = false
   try {
     const loop = built.collider.loop
+    if (loop || built.collider.banked) bankedSurfaces.add(surface)
     if (loop) {
-      bankedSurfaces.add(surface)
       const track = ground(mesh(loop.vertices, loop.indices))
       loopSurfaces.add(track)
       others.push(track)

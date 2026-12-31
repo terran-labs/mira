@@ -123,6 +123,23 @@ export class RouteGuards {
     })
   }
 
+  /** True if any registered drivable surface covers `(x, z)` within `tolY` vertically (#1696). */
+  coversPoint(x: number, y: number, z: number, tolY = LEVEL_REACH): boolean {
+    const key = `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`
+    const bucket = this.road.get(key)
+    if (!bucket) return false
+    for (const face of bucket) {
+      const [a, b, c] = face.corners
+      const sign = Math.sign(face.area)
+      if (sign * cross(a, b, x, z) < -EDGE_EPSILON) continue
+      if (sign * cross(b, c, x, z) < -EDGE_EPSILON) continue
+      if (sign * cross(c, a, x, z) < -EDGE_EPSILON) continue
+      const fy = a[1] + ((b[1] - a[1]) * cross(c, a, x, z) + (c[1] - a[1]) * cross(a, b, x, z)) / face.area
+      if (Math.abs(fy - y) <= tolY) return true
+    }
+    return false
+  }
+
   exposedEdges(): GuardEdge[] {
     const exposed: GuardEdge[] = []
     for (const edge of this.edges) {
