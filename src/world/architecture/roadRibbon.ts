@@ -45,12 +45,14 @@ export interface RoadObstacle {
   readonly r: number
 }
 
-/** Default generous inward banking cap on level elevated space-base curves (19 degrees). */
-export const DEFAULT_MAX_BANK_RAD = (19 * Math.PI) / 180
+/** Default generous inward banking cap on level elevated space-base curves (18 degrees). */
+export const DEFAULT_MAX_BANK_RAD = (18 * Math.PI) / 180
 /** Combined normal floor (23.5 degrees) leaving clear margin above MAX_DRIVABLE_RAMP_SLOPE_DEG (26 degrees). */
 const MAX_COMBINED_TILT_TAN2 = Math.tan((23.5 * Math.PI) / 180) ** 2
 /** Physics design factor V^2 / g (~14.5 m/s at 9.81 m/s^2) mapping horizontal curvature to inward bank angle. */
 const DESIGN_BANK_FACTOR = 21.5
+/** Highway superelevation runoff rate limit (rad/m, ~0.60 deg/m) so 7 m vehicles never twist or scrape on transitions. */
+const MAX_BANK_RATE_RAD_PER_M = 0.0105
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
   if (edge1 <= edge0) return x >= edge1 ? 1 : 0
@@ -138,15 +140,16 @@ export function computeRoadBanking(
       for (const zone of options.flatZones) {
         if (Math.abs(p[1] - zone.y) > 2.6) continue
         const d = Math.hypot(p[0] - zone.x, p[2] - zone.z)
-        // Fade cleanly to 0 across the deck rim so pads and junctions stay dead level.
-        const rimStart = Math.max(0, zone.radius - 0.5)
+        // Pin the full deck/junction collar to 0 deg so rail welds and landings stay dead level.
+        const rimStart = zone.radius + 1.8
         w *= smoothstep(rimStart, rimStart + fadeLen, d)
       }
     }
     if (options.railGaps) {
       for (const gap of options.railGaps) {
         const d = Math.hypot(p[0] - gap.x, p[2] - gap.z)
-        w *= smoothstep(gap.radius, gap.radius + fadeLen * 0.85, d)
+        const gapCollar = gap.radius + 3.2
+        w *= smoothstep(gapCollar, gapCollar + fadeLen, d)
       }
     }
     if (!closed) {
@@ -169,21 +172,40 @@ export function computeRoadBanking(
     cur = next
   }
 
-  // Apply flat-zone mask and one final gentle smoothing pass while pinning flat zones to exact 0.
-  const masked = cur.map((angle, i) => angle * flatWeight[i])
-  const out = new Array<number>(n).fill(0)
+  // Apply flat-zone mask, pinning flat collars to exact 0.
+  const out = cur.map((angle, i) => (flatWeight[i] <= 0.05 ? 0 : Math.max(-maxBankRad, Math.min(maxBankRad, angle * flatWeight[i]))))
+
+  // Bidirectional superelevation runoff rate limiter along arc length so bank entry/exit is always
+  // silky smooth for long wheelbases (never corkscrewing within a 7 m vehicle body).
+  const segDist = (a: number, b: number) =>
+    Math.hypot(points[b][0] - points[a][0], points[b][2] - points[a][2])
+  const clampToward = (src: number, dst: number) => {
+    const step = segDist(src, dst) * MAX_BANK_RATE_RAD_PER_M
+    const lo = out[src] - step, hi = out[src] + step
+    if (out[dst] > hi) out[dst] = hi
+    else if (out[dst] < lo) out[dst] = lo
+  }
+  const passes = closed ? 2 : 1
+  for (let pass = 0; pass < passes; pass++) {
+    for (let i = 1; i < n; i++) clampToward(i - 1, i)
+    if (closed) clampToward(n - 1, 0)
+    for (let i = n - 2; i >= 0; i--) clampToward(i + 1, i)
+    if (closed) clampToward(0, n - 1)
+  }
+
+  // Final light smoothing on non-pinned interior stations while preserving exact 0 at flat zones.
+  const finalOut = out.slice()
   for (let i = 0; i < n; i++) {
-    if (flatWeight[i] <= 1e-4) {
-      out[i] = 0
+    if (flatWeight[i] <= 0.05) {
+      finalOut[i] = 0
       continue
     }
-    const a = i > 0 ? masked[i - 1] : closed ? masked[n - 1] : masked[0]
-    const b = masked[i]
-    const c = i + 1 < n ? masked[i + 1] : closed ? masked[0] : masked[n - 1]
-    const smoothed = (0.2 * a + 0.6 * b + 0.2 * c)
-    out[i] = Math.max(-maxBankRad, Math.min(maxBankRad, smoothed))
+    const a = i > 0 ? out[i - 1] : closed ? out[n - 1] : out[0]
+    const b = out[i]
+    const c = i + 1 < n ? out[i + 1] : closed ? out[0] : out[n - 1]
+    finalOut[i] = Math.max(-maxBankRad, Math.min(maxBankRad, 0.2 * a + 0.6 * b + 0.2 * c))
   }
-  return out
+  return finalOut
 }
 
 /**
@@ -271,14 +293,18 @@ export function computeJunctionFlares(
     right[i] = clampSide(1)
   }
 
-  // Light smoothing pass preserving minimum halfWidth so closely spaced junctions blend organically.
+  // Distance-weighted smoothing so short segments blend smoothly while coarse (> 7 m) spans never
+  // leak a junction flare far back down an unrelated straight section.
+  const segLen = (a: number, b: number) => Math.hypot(points[b][0] - points[a][0], points[b][2] - points[a][2])
   const smoothSide = (arr: number[]) => {
     const out = arr.slice()
     for (let i = 0; i < n; i++) {
-      const a = i > 0 ? arr[i - 1] : closed ? arr[n - 1] : arr[0]
-      const b = arr[i]
-      const c = i + 1 < n ? arr[i + 1] : closed ? arr[0] : arr[n - 1]
-      out[i] = Math.max(halfWidth, Math.max(b * 0.65 + (a + c) * 0.175, halfWidth))
+      const prevIdx = i > 0 ? i - 1 : closed ? n - 1 : i
+      const nextIdx = i + 1 < n ? i + 1 : closed ? 0 : i
+      const wPrev = prevIdx !== i ? 0.175 * Math.max(0, 1 - segLen(prevIdx, i) / 7.5) : 0
+      const wNext = nextIdx !== i ? 0.175 * Math.max(0, 1 - segLen(i, nextIdx) / 7.5) : 0
+      const wSelf = 1 - wPrev - wNext
+      out[i] = Math.max(halfWidth, arr[i] * wSelf + arr[prevIdx] * wPrev + arr[nextIdx] * wNext)
     }
     return out
   }

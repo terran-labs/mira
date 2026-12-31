@@ -577,13 +577,10 @@ function buildRoad(road: RoadPlan, context: RoadContext, profiles: readonly Prof
   let leftHalfWidths: number[] | undefined
   let rightHalfWidths: number[] | undefined
   if (wantFlare) {
+    // For profile landings (road-to-road joins like Geodesic ramps onto the 360-deg ring), keep
+    // road width clean at the join so RouteGuards welds both rails seamlessly; let the concave-corner
+    // fillet sweep the junction guardrails organically wide.
     const junctions: RoadFlareJunction[] = [...context.flareJunctions]
-    for (const profile of profiles) {
-      junctions.push({
-        x: profile.seat[0], y: profile.seat[1], z: profile.seat[2],
-        radius: road.spec.halfWidth * 0.75, isDeck: false,
-      })
-    }
     const flared = computeJunctionFlares(
       points, road.spec.halfWidth, road.closed, junctions, context.obstacles, context.ground, flareScale,
     )

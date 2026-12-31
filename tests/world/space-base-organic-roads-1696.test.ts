@@ -152,8 +152,9 @@ describe('Space bases organic railings, banked turns, and flared junctions (#169
     expect(open.leftHalfWidths[20]).toBeGreaterThan(5.8 * 1.3)
     expect(open.rightHalfWidths[20]).toBeGreaterThan(5.8 * 1.3)
 
-    // With an obstacle on the +X (right) side near z = 0, right flare clamps while left still flares freely.
-    const blocked = computeJunctionFlares(pts, 5.8, false, junctions, [{ x: 9.5, z: 0, r: 2.5 }])
+    // Heading +Z has rightVec = (-1, 0), so x = -9.5 sits on the right side (+rightVec) and x = +9.5 on the left.
+    // An obstacle on the right side (-X) near z = 0 clamps right flare while left still flares freely.
+    const blocked = computeJunctionFlares(pts, 5.8, false, junctions, [{ x: -9.5, z: 0, r: 2.5 }])
     expect(blocked.rightHalfWidths[20]).toBeLessThan(open.rightHalfWidths[20])
     expect(blocked.leftHalfWidths[20]).toBeGreaterThan(5.8 * 1.3)
   })
