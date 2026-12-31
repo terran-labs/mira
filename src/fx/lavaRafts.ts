@@ -23,7 +23,7 @@ const grain = Fn(([p, cells]: [Point, Scalar]) => {
 // Advect the fragments in metres along the channel. A gentle oscillation of
 // each seed turns the shared fracture between two pieces without opening a
 // discontinuity when the closest seed changes.
-const crustField = Fn(([p, time, wear, open, bank, blur, cells]: [Point, Scalar, Scalar, Scalar, Scalar, Scalar, Scalar]) => {
+const crustField = Fn(([p, time, bank, blur, cells]: [Point, Scalar, Scalar, Scalar, Scalar]) => {
   const broad = grain(p, cells).toVar(), torn = grain(p.mul(4).add(19.7), cells).toVar()
   const flake = grain(p.mul(16).add(65.3), cells).toVar()
   const cinder = grain(p.mul(57).add(flake.mul(1.6)), cells).toVar()
@@ -46,17 +46,18 @@ const crustField = Fn(([p, time, wear, open, bank, blur, cells]: [Point, Scalar,
   const gap = second.sub(first).toVar()
   const irregular = torn.sub(.5).mul(.16).add(flake.sub(.5).mul(.082)).toVar()
   const hot = smoothstep(.33, .89, broad.add(irregular)).toVar()
-  // Split the hottest plates first. As more melt opens, widen the gaps
-  // unevenly and leave a ragged strip of crust against the shallows.
+  // The open core tears the crust right up to the strip held by the bank.
   const inner = smoothstep(.7, 4.6, bank.add(torn.mul(1.1))).toVar()
-  const seam = max(.016, float(.032).add(irregular.mul(.46))).toVar()
-  const width = seam.add(hot.mul(hot).mul(hot).mul(.17))
-    .add(wear.mul(hot.mul(.27).add(.113).add(irregular))).add(open.mul(.73)).toVar()
-  const margin = width.mul(inner).sub(gap).sub(open.mul(float(1).sub(inner)).mul(.32)).toVar()
+  const seam = max(.016, float(.032).add(irregular.mul(.46)))
+  const width = hot.mul(hot.mul(hot).mul(.17).add(.27)).add(irregular).add(seam)
+  const margin = width.add(1.163).mul(inner).sub(gap).sub(.32).toVar()
   const melt = smoothstep(blur.negate(), blur, margin).toVar()
   const line = float(1).sub(smoothstep(0, blur.add(.031), gap)).toVar()
-  const heat = hot.mul(.45).add(torn.mul(.31)).add(flake.mul(.21)).add(cinder.mul(.17))
-    .add(line.mul(.43).mul(float(1).sub(open.mul(.72)))).mul(inner).toVar()
+  // Stretch fine skins along the advected channel. Bend them with the
+  // same eddies that break the rafts, so they travel with the hot core.
+  const thread = grain(p.mul(vec2(24, 3)).add(torn.mul(1.9)).add(flake.mul(.44)), cells).toVar()
+  const heat = hot.mul(.43).add(torn.mul(.29)).add(flake.mul(.19)).add(cinder.mul(.15))
+    .add(line.mul(.1204)).add(thread.mul(.36)).sub(.136).mul(inner).toVar()
   // A last thread of incandescence in the skin, then cooler broken clinker.
   const fleck = grain(p.mul(127), cells).toVar()
   const vein = float(1).sub(smoothstep(.004, .034, flake.add(torn.mul(.18)).sub(.59).abs()))
@@ -68,22 +69,20 @@ const crustField = Fn(([p, time, wear, open, bank, blur, cells]: [Point, Scalar,
   name: 'fireCrustField', type: 'vec3',
   inputs: [
     { name: 'point', type: 'vec2' }, { name: 'age', type: 'float' },
-    { name: 'wear', type: 'float' }, { name: 'openness', type: 'float' },
     { name: 'bankDepth', type: 'float' }, { name: 'blur', type: 'float' }, { name: 'cells', type: 'float' },
   ],
 })
 
 export function raftSurface(world: Point, river: Point, invSize: Scalar, dir: Point, time: Scalar, settle: Scalar,
-  bank: Scalar, distSq: Scalar, style: Scalar, bubble: Scalar, rock: Colour, floorCol: Colour, red: Colour, amber: Colour, white: Colour) {
-  const wear = style.sub(1).clamp(0, 1).toVar(), open = style.sub(2).clamp(0, 1).toVar()
+  bank: Scalar, distSq: Scalar, bubble: Scalar, rock: Colour, floorCol: Colour, red: Colour, amber: Colour, white: Colour) {
   const distance = distSq.sqrt().toVar()
   const blur = distance.mul(.00036).add(.012).min(.18).toVar()
   const field = vec3(0).toVar()
   // Cross-fade the two fields only at a mouth. Mixing the coordinates would
   // pull the whole length of the river across the mouth as the clock advances.
   If(settle.lessThan(1), () => {
-    const channel = vec2(river.x, river.y.sub(time.mul(1.45))).mul(vec2(.187, .121).mul(wear.mul(.64).add(1))).toVar()
-    field.assign(crustField(channel, time, wear, open, bank, blur, float(256)))
+    const channel = vec2(river.x, river.y.sub(time.mul(1.45))).mul(vec2(.30668, .19844)).toVar()
+    field.assign(crustField(channel, time, bank, blur, float(256)))
   })
   If(settle.greaterThan(0), () => {
     const sea = fract(world.mul(invSize)).mul(256).sub(dir.mul(time.mul(.098))).toVar()
@@ -93,15 +92,15 @@ export function raftSurface(world: Point, river: Point, invSize: Scalar, dir: Po
     const near = distance.lessThan(200)
     const scale = select(near, float(1), float(.25)).toVar()
     const blend = select(near, smoothstep(54, 148, distance), smoothstep(260, 620, distance)).toVar()
-    const layer = (s: Scalar) => crustField(sea.mul(s), time, wear, open, bank, distance.mul(s).mul(.00036).add(.012).min(.18), s.mul(256))
+    const layer = (s: Scalar) => crustField(sea.mul(s), time, bank, distance.mul(s).mul(.00036).add(.012).min(.18), s.mul(256))
     const ocean = vec3(0).toVar()
     If(blend.lessThan(1), () => { ocean.assign(layer(scale)) })
     If(blend.greaterThan(0), () => { ocean.assign(mix(ocean, layer(scale.mul(.25)), blend)) })
     field.assign(mix(field, ocean, settle))
   })
   const skin = rock.add(floorCol.mul(.37)).mul(field.z.mul(field.z).add(.32))
-  const ember = smoothstep(.11, .76, field.y)
+  const ember = smoothstep(.085, .795, field.y)
   const glow = mix(red.mul(.12), amber.mul(.76), ember.mul(ember))
-  const core = mix(glow, white, smoothstep(.81, 1.19, field.y.add(bubble)))
+  const core = mix(glow, white, smoothstep(.83, 1.26, field.y.add(bubble)))
   return mix(skin, core, max(field.x, smoothstep(.05, .55, bubble)))
 }

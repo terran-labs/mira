@@ -538,7 +538,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   const lavaModeU = unified ? lavaUniform(new Vector4(o.clipmap ? 1 : 0, o.far ? 1 : 0, o.shoreline ? 1 : 0, river ? 1 : 0)) : null
   const uIsClipmap = lavaModeU ? lavaModeU.x.greaterThan(0.5) : null
   const uHasFar = lavaModeU ? lavaModeU.y.greaterThan(0.5) : null
-  const raftStyle = lavaUniform(0)
+  const fireLava = lavaUniform(0)
   const clock = lavaUniform(0), speed = lavaUniform(0), scale = lavaUniform(0), crust = lavaUniform(0), glow = lavaUniform(0)
   // 0..1: turns the glow down when the camera's exposure is turned up at night, so lava stays
   // orange instead of burning out to white, and drops cooled crust emission much further.
@@ -763,7 +763,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       if (!unified) { original(); return }
       const c = attribute<'vec2'>('confluence', 'vec2')
       const wet = attribute<'float'>('edge', 'float').greaterThan(.4).or(c.x.greaterThan(.5))
-      If(raftStyle.greaterThan(.5).and(c.x.greaterThanEqual(0)).and(c.y.greaterThan(0)).and(wet).and(faceDirection.greaterThan(0)), () => {
+      If(fireLava.greaterThan(.5).and(c.x.greaterThanEqual(0)).and(c.y.greaterThan(0)).and(wet).and(faceDirection.greaterThan(0)), () => {
         out.assign(bubbleAt(fract(positionWorld.xz.mul(bedFrame.x)).mul(256), clock))
       }).Else(() => { original() })
     })
@@ -1156,7 +1156,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       wake.assign(vec3(hullGlow, crackBand))
       const riverColour = vec3(0).toVar()
       const cover = float(0).toVar()
-      If(raftStyle.greaterThan(.5).and(faceDirection.greaterThan(0)).and(confluence.x.greaterThanEqual(0)).and(confluence.y.greaterThan(0)), () => {
+      If(fireLava.greaterThan(.5).and(faceDirection.greaterThan(0)).and(confluence.x.greaterThanEqual(0)).and(confluence.y.greaterThan(0)), () => {
         // A metre of depth can cover tens of metres of the shallow sea
         // shelf. Keep the contact line fixed but bring the rafts inshore,
         // using the same scale on both meshes at a river mouth.
@@ -1165,7 +1165,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
         cover.assign(smoothstep(.38, 1.65, bank).mul(smoothstep(0, 1, confluence.y)).mul(float(1).sub(smoothstep(0, .66, contact))))
         If(cover.greaterThan(0), () => {
           riverColour.assign(raftSurface(positionWorld.xz, uv(), bedFrame.x, stillDirection, speed.mul(clock), settle,
-            bank, distSq, raftStyle, bubble, bankCrustCol, crustFloorCol, hotCol, amberCol, whiteCol))
+            bank, distSq, bubble, bankCrustCol, crustFloorCol, hotCol, amberCol, whiteCol))
         })
       })
       If(cover.lessThan(1), () => {
@@ -1391,7 +1391,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       const far = farColour.toVar()
       // The large rafts stay legible past the fine sea pattern. Only
       // the very last octave fades to the horizon colour.
-      const rafts = raftStyle.greaterThan(.5)
+      const rafts = fireLava.greaterThan(.5)
       const ff = select(rafts, smoothstep(.24, 1, farFade), farFade).toVar()
       // How bright the distant pattern is here against the flat glow. The near pattern takes it on
       // early in the blend, so plates and rifts arrive as light and shade on the fine detail and
@@ -1456,8 +1456,8 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   const lastSwellKx = new Float64Array(SWELL).fill(NaN)
   const lastSwellKz = new Float64Array(SWELL).fill(NaN)
   let lastWear: ReturnType<typeof p.surfaceLook> | null = null
-  const update = (dt: number, level = 0, exposureDim = 1, crustExposureDim = exposureDim, fire = false) => {
-    raftStyle.value = fire ? p.raftStyle.value : 0
+  const update = (dt: number, level = 0, exposureDim = 1, crustExposureDim = exposureDim, fire = false, seaAge?: number) => {
+    fireLava.value = fire ? 1 : 0
     const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
     const safeLevel = Number.isFinite(level) ? level : 0
     const safeDim = Number.isFinite(exposureDim) ? Math.max(0, exposureDim) : 1
@@ -1491,7 +1491,8 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       lastWear = wear
       for (const k of lookKeys) look[k].value = wear[k]
     }
-    clock.value += safeDt; speed.value = p.flowSpeed.value; scale.value = p.noiseScale.value
+    clock.value = seaAge ?? (clock.value + safeDt)
+    speed.value = p.flowSpeed.value; scale.value = p.noiseScale.value
     crust.value = p.crustAmount.value; glow.value = p.glowIntensity.value; altitude.value = safeLevel
     invStretch.value = 1 / Math.max(1, wear.stretch)
     coordScale.value = scale.value / Math.max(0.25, fissureGap.value)
@@ -1626,7 +1627,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   const renderOrder = -10
   /** The numbers that decide what a contact draws, for tests: the shader reads nothing else. */
   const contactState = () => ({ halo: haloOn.value, cracks: crackOn.value, wakes: wakeData.map((w) => ({ wx: w.x, wz: w.y, motion: w.z })) })
-  return { material, update, setBed, setWaveSource, setSunk, setContacts, contactState, renderOrder }
+  return { material, update, setBed, setWaveSource, setSunk, setContacts, contactState, renderOrder, get age() { return clock.value } }
 }
 
 /**
