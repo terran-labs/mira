@@ -1217,8 +1217,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
         const gain = edge.mul(.81).add(.09).mul(streak.mul(.7).add(.54))
         const share = hermite(falling.add(eddy.mul(.45)), .06, 1.18).mul(stretch)
         const curtain = flame.mul(gain).toVar()
-        // Add the fine streams only after
-        // the drop begins, using stable corner hashes on mobile GPUs.
+        // Add fine streams in flight using stable corner hashes on mobile GPUs.
         If(t.greaterThan(0).and(fireLava.greaterThan(.5)), () => {
           const streaks = fallGrain(vec2(x.mul(8.8), travel.mul(5.3))).toVar()
           const threads = fallGrain(vec2(x.mul(19).add(streaks), travel.mul(7.5))).toVar()
