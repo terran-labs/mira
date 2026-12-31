@@ -6,6 +6,20 @@ import { wrapDelta } from '../landforms'
 export interface Blade { dx: number; dz: number; height: number; width: number; depth: number; turn: number; tilt: number; seed: number }
 export interface BladeCluster { x: number; z: number; ground: number; radius: number; lean: number; blades: Blade[] }
 
+/** The middle of the lip. From a flush toe at ground, the deck rises
+ * quadratically towards +Z rotated by heading towards +X, in radians. */
+export interface Shelf {
+  x: number; z: number; ground: number; heading: number
+  length: number; width: number; rise: number; thick: number; seed: number
+}
+
+/** Flat test bed for the slab builder, with two opposing ramps per gap. */
+export const exampleShelves: Shelf[] = [
+  { x: -60, z: -5, ground: 0, heading: 0, length: 24, width: 16, rise: 4, thick: 1.2, seed: 1 },
+  { x: 0, z: -20, ground: 0, heading: 0, length: 24, width: 20, rise: 6, thick: 1.8, seed: 2 },
+  { x: 60, z: -41, ground: 0, heading: 0, length: 28, width: 24, rise: 7, thick: 2, seed: 3 },
+].flatMap(s => [s, { ...s, z: -s.z, heading: Math.PI, seed: s.seed + 3 }])
+
 export function bladeClusters(data: TerrainData): readonly BladeCluster[] {
   return data.bladeClusters ?? []
 }
