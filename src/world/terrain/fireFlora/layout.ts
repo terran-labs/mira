@@ -249,6 +249,7 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
   // Dense Cretaceous grove pockets with >= 8 m drivable open lanes between groves (#1700 Round 3):
   // ridge hollows and canyon levels receive full 1.0x grove density; glass plains thin to ~0.2x.
   const groveCenters: { x: number; z: number }[] = []
+  const sentinelIndices = new Set<number>()
   const minGroveGap = 26
   const reach = Math.min(size * 0.48, layout.islandRadius * 1.25)
   const candidates = Math.min(340, Math.max(64, Math.round(reach / 3.2)))
@@ -261,7 +262,7 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
     // Region gate: full grove density in ridge hollows and canyon levels, ~1/5 in glass plains.
     const regionGain = fireRegionGroveDensity(data, cx, cz)
     if (random() > regionGain) continue
-    // Enforce >= 8 m drivable volcanic lanes between grove pockets (pocket crown radius ~9..10 m -> center gap >= 28 m).
+    // Enforce >= 8 m drivable volcanic lanes between grove pockets (pocket crown radius ~9..10 m -> center gap >= 26 m).
     let tooClose = false
     for (let g = 0; g < groveCenters.length; g++) {
       const dx = Math.abs(cx - groveCenters[g].x), dz = Math.abs(cz - groveCenters[g].z)
@@ -273,8 +274,8 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
     if (core < 0.25 && random() > 0.35) continue
     const beforePocket = sites.length
     // Pack 4 to 7 tall canopy anchors + palms tightly inside a compact 8.5..10.5 m pocket core,
-    // leaving sparse rocky-rim sentinels as occasional dramatic lone umbrella trees (#1700 Round 3).
-    const loneSentinel = core < 0.5 && random() < 0.25
+    // leaving ~10% of pockets as occasional dramatic lone sentinel umbrella trees or palms (#1700 Round 3).
+    const loneSentinel = i > 0 && random() < 0.12
     const canopyTries = loneSentinel ? 1 : core >= 0.75 ? 11 : core >= 0.5 ? 8 : 5
     for (let j = 0; j < canopyTries; j++) {
       const th = random() * Math.PI * 2
@@ -282,7 +283,10 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
       const px = cx + Math.cos(th) * rad
       const pz = cz + Math.sin(th) * rad
       const roll = random()
-      plant(px, pz, loneSentinel ? 'araucaria' : roll < 0.44 ? 'araucaria' : roll < 0.78 ? 'fern' : roll < 0.90 ? 'cycad' : 'rosette')
+      const kind: Species = loneSentinel
+        ? (roll < 0.55 ? 'araucaria' : 'fern')
+        : roll < 0.44 ? 'araucaria' : roll < 0.78 ? 'fern' : roll < 0.90 ? 'cycad' : 'rosette'
+      if (plant(px, pz, kind) && loneSentinel) sentinelIndices.add(sites.length - 1)
     }
     if (sites.length > beforePocket) groveCenters.push({ x: cx, z: cz })
   }
@@ -311,7 +315,7 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
     if (i % 32 === 0) yield
     const p = sites[i]
     if (p.kind !== 'araucaria' && p.kind !== 'fern') continue
-    if (p.kind === 'araucaria' && soilCore(p.x, p.z) < 0.5 && random() < 0.35) continue
+    if (sentinelIndices.has(i)) continue
     const wantCycads = 3 + (random() < 0.65 ? 1 : 0)
     const baseYaw = p.yaw + random() * Math.PI * 2
     for (let k = 0; k < wantCycads; k++) {
