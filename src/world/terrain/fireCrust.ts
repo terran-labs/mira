@@ -94,7 +94,9 @@ export function pressure(l: TerrainLayout, s: TerrainSettings, x: number, z: num
     if (end <= 0) continue
     // Plane cuts at the two ends close the crack and leave a way out.
     const climb = foldHeight(Math.max(0, back - leg.crown)) * (1 + Math.sign(d) * leg.bias / 8)
-    const relief = Math.min(climb, end * .49) + Math.min(0, back + leg.crown) * 1.31
+    // Keep the return face climbable even on the narrowest fractures.
+    // The crack floor stays 3 to 8 m below its lips.
+    const relief = Math.min(climb, end * .49) + Math.min(0, back + leg.crown) * .89
     height = Math.max(height, relief)
     mask.glass = Math.max(mask.glass, smoothstep(0, 6, end) * smoothstep(16, 10, back))
   }
