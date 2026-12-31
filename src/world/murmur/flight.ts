@@ -33,7 +33,7 @@ export function habitat(data: TerrainData, height: (x: number, z: number) => num
   const pads = data.layout.spawns, pad = pads[0]
   const start = data.riftStart ?? data.spaceBases?.[0]?.featured
   const origin = start ?? pad
-  const heading = start?.heading ?? Math.atan2(pad.dirX || 0, pad.dirZ || 1)
+  const heading = start?.heading ?? Math.atan2(pad.dirX ?? 0, pad.dirZ ?? 1)
   const random = rng(data.seed ^ 0x686f6d65)
   let best = -Infinity, x = origin.x, z = origin.z
   for (let i = 0; i < 64; i++) {
@@ -103,7 +103,8 @@ export class Flight {
     this.epoch = Math.floor(random() * MIMIC_INTERVAL)
     this.controls = Array.from({ length: 4 }, () => new Float32Array(count * 4))
     this.errand = new Uint8Array(count)
-    this.traits = Float32Array.from({ length: count * 4 }, random)
+    // Varying the number of birds must never consume the habitat's random stream.
+    this.traits = Float32Array.from({ length: count * 4 }, rng(home.seed ^ 0x62697264))
     this.roosts = new Float32Array(3 * ROOSTS)
     for (let i = 0; i < ROOSTS; i++) {
       const a = TAU * (i + random() * .45) / ROOSTS, r = 12 + random() * 14

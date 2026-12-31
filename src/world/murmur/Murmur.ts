@@ -20,23 +20,8 @@ type N = any
 const TAU = Math.PI * 2
 /** Seconds between the two points a bird's heading is taken from. */
 const HEADING_STEP = 0.12
-/** Birds shrink to nothing between these distances from the camera, metres. */
-const NEAR_FROM = 5, NEAR_TO = 20
-/**
- * With fewer birds than this each is drawn wider, up to `WIDEST` times, so a drawing is about as
- * dark on a phone as on a desktop.
- */
-const FULL_FLOCK = 4000, WIDEST = 1.9
-/**
- * A bird on station spreads its wings and tail: this much wider, and this long for its span against
- * `SLIM` in flight. Outlines must be a few pixels deep. The temporal upscaler (src/fx/post/TAAUNode.ts)
- * takes the flock for sky, and as the driver turns it mixes any thinner line away with the sky beside it.
- */
-const SPREAD = 1.4, BROAD = 0.8, SLIM = 0.55
 /** Loose flight rides this far above its centre, metres, so its lowest birds stay clear of the ground. */
 const LIFT = 16
-/** The flock is drawn out to this distance, metres, shrinking over the last fifth. */
-const FAR = 900
 
 export interface MurmurHooks {
   /** World seed and where the flock flies when nobody is near. */

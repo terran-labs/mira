@@ -61,6 +61,7 @@ function marsFlock(game: Game, hooks: MurmurGameHooks, world: TerrainData): Syst
   const home = habitat(world, hooks.heightAt, worldLavaAltitude.value)
   const flight = new Flight(home, MURMUR_CAPACITY, waterTime(), hooks.heightAt)
   const g = birdGeometry()
+  g.instanceCount = 0
   const buffers = flight.controls.map((array, i) => {
     const buffer = new THREE.InstancedBufferAttribute(array, 4)
     g.setAttribute('murmur' + i, buffer)
@@ -84,7 +85,9 @@ function marsFlock(game: Game, hooks: MurmurGameHooks, world: TerrainData): Syst
   const mesh = new THREE.Mesh(g, mat)
   mesh.name = 'murmur'
   mesh.userData.home = home
-  mesh.frustumCulled = mesh.visible = mesh.matrixAutoUpdate = false
+  mesh.frustumCulled = false
+  mesh.matrixAutoUpdate = false
+  mesh.visible = false
   registerAcrossWater(mesh, 'above')
   game.scene.add(mesh)
 
