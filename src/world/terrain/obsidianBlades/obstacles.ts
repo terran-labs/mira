@@ -1,11 +1,11 @@
-import { span } from './direction'
+import { length2D } from '../noise'
 import type { TerrainStaticObstacle } from '../../Terrain'
 import type { LavaRiver, LavaRiverPoint } from '../lava'
 import type { BladeCluster, Shelf } from './layout'
 
 export function sillBounds(p: LavaRiverPoint, q: LavaRiverPoint, width: number) {
-  const run = span(q.x - p.x, q.z - p.z)
-  return { x: p.x, z: p.z, radius: span(width * .5 + 3.1, Math.max(5, run + 1.6)), topY: p.y + 3 }
+  const run = length2D(q.x - p.x, q.z - p.z)
+  return { x: p.x, z: p.z, radius: length2D(width * .5 + 3.1, Math.max(5, run + 1.6)), topY: p.y + 3 }
 }
 
 /** Reserve the whole step even if an edit later buries the fall. */
@@ -27,7 +27,7 @@ export function obsidianObstacles(clusters: readonly BladeCluster[], shelves: re
   for (const s of shelves) {
     const d = s.length * 0.5
     out.push({ x: s.x - d * s.dirX, z: s.z - d * s.dirZ,
-      radius: span(s.width * 0.5 + 4, d), topY: s.ground + s.rise, airOnly: true })
+      radius: length2D(s.width * 0.5 + 4, d), topY: s.ground + s.rise, airOnly: true })
   }
   if (rivers?.length) out.push(...sillSites(rivers))
   return out

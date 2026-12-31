@@ -1,10 +1,6 @@
 /** Unit direction of a ground feature, in the XZ plane. */
 export interface Direction { dirX: number; dirZ: number }
 
-export function span(x: number, z: number) {
-  return Math.sqrt(x * x + z * z)
-}
-
 /** Only for the short seeded offsets and curtain profile used by glass.
  * Fold the wave into a quarter period and evaluate the odd series there.
  * The first omitted term is below 5e-14. The same arithmetic runs before

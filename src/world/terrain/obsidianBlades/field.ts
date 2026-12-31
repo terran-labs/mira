@@ -10,7 +10,7 @@ import type { TerrainStaticObstacle } from '../../Terrain'
 import type { RockShell } from '../graniteBoulders/rockShell'
 import { type Bounds, ObsidianDraw, packObsidian } from './draw'
 import type { GlassSources } from './ember'
-import { span } from './direction'
+import { length2D } from '../noise'
 import { glassFalls, glassSill } from './falls'
 import { bladeGeometry } from './geometry'
 import { obsidianObstacles, sillBounds } from './obstacles'
@@ -110,7 +110,7 @@ export class ObsidianField implements System {
     }
     for (const s of shelves) {
       const cap = shelfProfile(s, heightAt)
-      sites.push({ x: s.x, z: s.z, radius: span(s.width / 2 + 6, s.length + 3),
+      sites.push({ x: s.x, z: s.z, radius: length2D(s.width / 2 + 6, s.length + 3),
         topY: s.ground + s.rise, bottom: s.ground - 2, shelf: true, dx: 0, dz: 0, solids: [] })
       contacts.push([capCollider(cap)])
       shapes.push([capGeometry([s], heightAt, cap), capGeometry([s], heightAt, distantCap(cap))])

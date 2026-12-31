@@ -3,8 +3,8 @@ import { worldGravity } from '../../../../shared/params'
 import { buildFallSheet } from '../../water/falls'
 import { waterRiverMaxSpeed } from '../../water/params'
 import type { LavaRiver, LavaRiverPoint } from '../lava'
-import { rng } from '../noise'
-import { glassWave, span } from './direction'
+import { length2D, rng } from '../noise'
+import { glassWave } from './direction'
 import type { Shard } from './shape'
 
 type Ground = { heightAt(x: number, z: number): number }
@@ -45,10 +45,10 @@ export function* glassFalls(ground: Ground, river: River, sea: number, line: rea
     if (!p || !q || q.y <= sea) continue
     // A seated channel can enter the sea before its planned toe. Reject
     // that site for both the glass hulls and the ribbon.
-    const start = line.findIndex(o => span(p.x - o.x, p.z - o.z) < .01)
-    const end = line.findIndex(o => span(q.x - o.x, q.z - o.z) < .01)
+    const start = line.findIndex(o => length2D(p.x - o.x, p.z - o.z) < .01)
+    const end = line.findIndex(o => length2D(q.x - o.x, q.z - o.z) < .01)
     if (start < 1 || end <= start || line[start].y < sea || line[end].y < sea) continue
-    const length = span(q.x - p.x, q.z - p.z)
+    const length = length2D(q.x - p.x, q.z - p.z)
     if (length < .1) continue
     const dx = (q.x - p.x) / length, dz = (q.z - p.z) / length
     // A corner of the last terrain triangle can stand up through the
@@ -69,7 +69,7 @@ export function* glassFalls(ground: Ground, river: River, sea: number, line: rea
       const split = (random() > .5 ? 1 : -1) * offset
       const pull = random() * .42 - .12, curl = random() * 4
       for (let k = 0; k < a.count; k += 2) {
-        const half = .5 * span(a.getX(k + 1) - a.getX(k), a.getZ(k + 1) - a.getZ(k))
+        const half = .5 * length2D(a.getX(k + 1) - a.getX(k), a.getZ(k + 1) - a.getZ(k))
         const t = k / (a.count - 2)
         // The streams pull apart at the lip and meet again in the pool.
         const gap = opening * (1 + pull * t + .08 * glassWave(12 * t + curl)) * Math.min(1, (1 - t) * 18)
@@ -90,7 +90,7 @@ export function lavaFallLine(ground: Ground, river: River, line: readonly LavaRi
   const result = line.slice()
   for (const { p, dx, dz, run, rows, half, start, end: toe } of glassFalls(ground, river, sea, result)) {
     let end = toe
-    while (end + 1 < result.length && span(result[end + 1].x - p.x, result[end + 1].z - p.z) <= run + .12) end++
+    while (end + 1 < result.length && length2D(result[end + 1].x - p.x, result[end + 1].z - p.z) <= run + .12) end++
     // Follow the seated upstream channel, including steep cells. Ease the
     // last few metres onto the tangent of the falling sheet. A straight
     // extension of the lip can leave a cut end across a bend in the river.
@@ -99,7 +99,7 @@ export function lavaFallLine(ground: Ground, river: River, line: readonly LavaRi
     const reach = 28, rim = rows[0].fall
     while (first > 0 && distance < reach) {
       const a = result[first], b = result[--first]
-      const length = span(b.x - a.x, b.z - a.z)
+      const length = length2D(b.x - a.x, b.z - a.z)
       if (length < .001) continue
       const steps = Math.ceil(length)
       for (let j = 1; j <= steps; j++) {
@@ -126,13 +126,13 @@ export function lavaFallLine(ground: Ground, river: River, line: readonly LavaRi
     // back on itself at that joint.
     for (let i = 0; i < approach.length; i++) {
       const a = approach[i - 5] ?? p, b = approach[Math.min(i + 5, approach.length - 1)]
-      const length = span(a.x - b.x, a.z - b.z)
+      const length = length2D(a.x - b.x, a.z - b.z)
       if (!length) continue
       const { fall } = approach[i]
       const turn = Math.min(1, -fall.t * 2)
       const u = dx + ((a.x - b.x) / length - dx) * turn
       const v = dz + ((a.z - b.z) / length - dz) * turn
-      const mag = span(u, v)
+      const mag = length2D(u, v)
       if (mag > .01) {
         fall.dx = u / mag
         fall.dz = v / mag

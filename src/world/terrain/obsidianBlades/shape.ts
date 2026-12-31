@@ -1,7 +1,7 @@
 import { Vector3 } from 'three/webgpu'
-import { rng, subSeed } from '../noise'
+import { length2D, rng, subSeed } from '../noise'
 
-import { glassWave, span, spread, type Direction } from './direction'
+import { glassWave, spread, type Direction } from './direction'
 import type { Blade, BladeCluster } from './layout'
 export type { Blade, BladeCluster } from './layout'
 export type Ground = (x: number, z: number) => number
@@ -69,7 +69,7 @@ function wedge(cluster: BladeCluster, b: Blade, x: number, z: number, lean: Dire
   const r = rng(b.seed)
   // A site reserves a disc against roads, pads and other fixed scenery.
   // Bring the root inside before sampling, including on sloping ground.
-  const rootScale = Math.min(1, cluster.radius * 0.8 / Math.max(0.01, span(x - cluster.x, z - cluster.z)))
+  const rootScale = Math.min(1, cluster.radius * 0.8 / Math.max(0.01, length2D(x - cluster.x, z - cluster.z)))
   x = cluster.x + (x - cluster.x) * rootScale
   z = cluster.z + (z - cluster.z) * rootScale
   const foot = heightAt(x, z)
