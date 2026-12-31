@@ -695,10 +695,10 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   const bubbles = Fn(() => {
     const out = vec2(0, 0).toVar()
     If(detail.greaterThan(0.5).and(distSq.lessThan(380 * 380)), () => {
-      const g = positionWorld.xz.mul(1 / cellSize).toVar()
-      // A fresh bubble must open the same patch when the sea moves by a tile.
-      // Preserve the previous pattern for falls, feeders and other worlds.
-      if (rafting) If(rafting, () => { g.assign(fract(positionWorld.xz.mul(bedFrame.x)).mul(256)) })
+      // Repeat the same bubbles on both sides of the world seam. Preserve
+      // the six metre grid on every other surface, including the fitted fall.
+      const grid = positionWorld.xz.mul(1 / cellSize)
+      const g = (rafting ? select(rafting, fract(positionWorld.xz.mul(bedFrame.x)).mul(256), grid) : grid).toVar()
       const id = floor(g).toVar()
       const h2 = hash(id.add(17.1)).toVar()
       If(h2.greaterThan(0.62), () => {
@@ -1384,6 +1384,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   material.colorNode = (unified || o.far)
     ? Fn(() => {
       const riverTangent = computeRiverTangentUniform()
+      const rim = rimDarkNow.mul(.1).toVar()
       const depthHere = (shoreDepthNode ?? float(0)).toVar()
       const far = farColour.toVar()
       const ff = float(farFade).toVar()
@@ -1417,7 +1418,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       const out = vec3(far).toVar()
       If(ff.lessThan(0.999), () => {
         const nearCol = evalNear(depthHere, riverTangent)
-        out.assign(mix(nearCol.mul(shadeMul), far, ff).mul(float(1).sub(rimDarkNow.mul(0.1))))
+        out.assign(mix(nearCol.mul(shadeMul), far, ff).mul(float(1).sub(rim)))
       })
       return out
     })()
