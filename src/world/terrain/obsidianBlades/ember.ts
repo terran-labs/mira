@@ -5,6 +5,7 @@ import type { LavaFeatures, LavaRiverPoint } from '../lava'
 import type { Bounds } from './draw'
 
 export interface GlassSources {
+  scree?: { data: import('../generate').TerrainData; banks: import('../lavaBanks').BankSources }
   cell?: number
   lava: LavaFeatures
   rivers?: readonly (readonly LavaRiverPoint[])[]

@@ -887,6 +887,7 @@ export class ProceduralTerrain implements Terrain {
     const field = this.obsidian ??= game.add(new ObsidianField(game.scene, game.world, game.camera), 'Obsidian')
     const sea = this.seaHere()
     yield* field.rebuildSteps(bladeClusters ?? [], fireShelves ?? [], (x, z) => sampler.heightAt(x, z), size, this.data.lava ? {
+      scree: { data: this.data, banks: this.volcanics.banks.current },
       cell: this.data.cell, lava: this.data.lava, rivers: this.waterRivers(sea), fissures: this.data.fireFissures, sea,
     } : undefined, changed)
   }

@@ -133,7 +133,7 @@ function bankMoved(bank: Bank, moved: GroundTiles): boolean {
 }
 
 /** The stones of one river or pool, a few steps along it at a time. */
-function* plantBank(bank: Bank, ground: BankGround, seed: number, out: BankStone[]): Generator<SliceStep, void> {
+export function* plantBank(bank: Bank, ground: BankGround, seed: number, out: BankStone[]): Generator<SliceStep, void> {
   const place = (x: number, z: number, nx: number, nz: number, surface: number, start: number, reach: number, along: number, nth: number, lane: number, edge: number) => {
     let contact = bankContact(ground, x, z, nx, nz, surface, start, reach)
     if (contact < 0) {

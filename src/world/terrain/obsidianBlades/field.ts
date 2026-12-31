@@ -8,6 +8,7 @@ import { markStaticCurveTree } from '../../curve'
 import { freezeMatrix } from '../../staticMatrix'
 import type { TerrainStaticObstacle } from '../../Terrain'
 import type { RockShell } from '../graniteBoulders/rockShell'
+import { flake, layScree, screeRadius, type Scree } from './scree'
 import { type Bounds, ObsidianDraw, packObsidian } from './draw'
 import type { GlassSources } from './ember'
 import { length2D } from '../noise'
@@ -20,7 +21,7 @@ import { clusterShardSteps, type BladeCluster, type Ground, type Shard } from '.
 import { capCollider, capGeometry, distantCap, type Shelf, shelfProfile } from './shelf'
 
 interface Site extends Bounds {
-  plan: BladeCluster | Shelf | { p: LavaRiverPoint; q: LavaRiverPoint; width: number }
+  plan: BladeCluster | Shelf | Scree | { p: LavaRiverPoint; q: LavaRiverPoint; width: number }
   shelf: boolean
   solids: RAPIER.Collider[]
   dx: number
@@ -52,6 +53,7 @@ export class ObsidianField implements System {
   readonly group = new Group()
   private draw?: ObsidianDraw
   private sites: Site[] = []
+  private loose: Site[] = []
   private obstaclesList: TerrainStaticObstacle[] = []
   private size = 0
   private reach = Infinity
@@ -98,11 +100,11 @@ export class ObsidianField implements System {
     // A build can filter either list, so match plans by position instead
     // of index. Retain the actual site, including its current world image.
     const before = new Map<string, Site>()
-    const key = (x: number, z: number) => x + '/' + z
-    if (reuse) for (const site of this.sites) before.set(key(site.x, site.z), site)
+    const key = (x: number, z: number, loose: boolean) => (loose ? '/' : '') + x + '/' + z
+    if (reuse) for (const site of [...this.sites, ...this.loose]) before.set(key(site.x, site.z, !!site.loose), site)
     const keep = (x: number, z: number, plan: Site['plan']) => {
       if (!reuse) return false
-      const old = before.get(key(x, z))
+      const old = before.get(key(x, z, 'chips' in plan))
       if (!old || changed!.touches(x, z, old.radius) || !sameValue(old.plan, plan)) return false
       sites.push(old)
       shapes.push([])
@@ -164,13 +166,36 @@ export class ObsidianField implements System {
       }
     }
 
-    if (reuse && sites.length === this.sites.length && sites.every((s, i) => s === this.sites[i])) return
+    // Loose chips share the opaque glass buffer but stay out of the
+    // per-body collision and obstacle queries.
+    const solidCount = sites.length
+    if (heat?.scree) {
+      const { data, banks } = heat.scree
+      for (const patch of yield* layScree(data, heightAt, banks, heat.sea)) {
+        const { x, z, chips } = patch
+        if (keep(x, z, patch)) continue
+        const shards = chips.map(c => flake(c, heightAt))
+        let bottom = Infinity, topY = -Infinity
+        for (const shard of shards) {
+          bottom = Math.min(bottom, shard.foot - 2)
+          topY = Math.max(topY, shard.foot + 2)
+        }
+        sites.push({ plan: patch, x, z, radius: screeRadius, bottom, topY,
+          loose: true, shelf: false, dx: 0, dz: 0, solids: [] })
+        contacts.push([])
+        shapes.push([yield* bladeGeometrySteps(shards, false)])
+        yield
+      }
+    }
+    if (reuse && solidCount === this.sites.length && sites.length === solidCount + this.loose.length
+      && sites.every((s, i) => s === (i < solidCount ? this.sites[i] : this.loose[i - solidCount]))) return
     const packed = sites.length ? yield* packObsidian(shapes, sites, size, heat) : undefined
     const fresh = sites.filter((_, i) => contacts[i].length)
     // Keep the previous terrain solid until its successor is complete.
     // A cancelled entry must leave no colliders in the physics world.
     // Build the materials separately from enabling all the new hulls.
     const staged = packed && !reuse ? new ObsidianDraw(sites, packed) : undefined
+    let installed = false
     try {
       if (staged) yield
       for (let i = 0; i < sites.length; i++) {
@@ -189,7 +214,9 @@ export class ObsidianField implements System {
       if (attach) this.draw?.dispose()
       const live = new Set(sites)
       this.removeSolids(this.sites.filter(site => !live.has(site)))
-      this.sites = sites
+      this.sites = sites.slice(0, solidCount)
+      this.loose = sites.slice(solidCount)
+      installed = true
       this.size = size
       this.obstaclesList = obsidianObstacles(clusters, shelves, heat?.lava.rivers)
       this.draw = next
@@ -202,7 +229,7 @@ export class ObsidianField implements System {
         this.update(0)
       }
     } finally {
-      if (sites !== this.sites) {
+      if (!installed) {
         staged?.dispose()
         this.removeSolids(fresh)
       }

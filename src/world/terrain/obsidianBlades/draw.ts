@@ -6,6 +6,7 @@ import { nearestImage } from '../../../../shared/wrap'
 import { qualityBudget, resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { applyCurve, horizonState, overHorizon } from '../../curve'
+import { rockShareNow } from '../LavaBankRocks'
 import { lodFadeValue } from '../../lod/lodFadeNode'
 import { LodField, lodViewFactor, registerLodKind, solidMask } from '../../lod/lodTransitions'
 import { freezeMatrix } from '../../staticMatrix'
@@ -39,6 +40,7 @@ export interface Bounds {
   topY: number
   bottom: number
   fall?: Fall
+  loose?: boolean
 }
 
 /** As in OutcropBatch, the immutable index list describes the whole
@@ -278,6 +280,8 @@ export class ObsidianDraw {
     this.colour.begin()
     this.shadow.begin()
     this.levels.begin()
+    const share = rockShareNow()
+    const looseRange = share ? (40 + 80 * share) * scale ** -1 : 0
     for (let i = 0; i < this.sites.length; i++) {
       const s = this.sites[i], parts = this.shapes[i]
       const x = nearestImage(s.x, eye.x, size), z = nearestImage(s.z, eye.z, size)
@@ -286,7 +290,8 @@ export class ObsidianDraw {
       // A caster can stand behind the eye. Keep its level independent
       // of view direction, zoom and the handover in the colour pass.
       const range = Math.hypot(d, Math.max(0, eye.y - s.topY, s.bottom - eye.y))
-      if (budget.shadows && range < 190 + s.radius + s.topY - s.bottom) {
+      if (s.loose && (!share || range > looseRange + s.radius)) continue
+      if (!s.loose && budget.shadows && range < 190 + s.radius + s.topY - s.bottom) {
         const caster = parts[1]
         this.wrap(caster, dx, dz)
         this.shadow.add(caster)
@@ -298,6 +303,10 @@ export class ObsidianDraw {
       this.box.min.set(x - r, s.bottom - drop - 5, z - r)
       this.box.max.set(x + r, s.topY + 5, z + r)
       if (!this.frustum.intersectsBox(this.box)) continue
+      if (s.loose) {
+        this.show(parts[0], dx, dz, Math.min(1, (looseRange + s.radius - range) / 16))
+        continue
+      }
       const metric = range * scale / (s.radius / 40)
       const k = Math.min(parts.length - 1, this.levels.step(i, metric, dt, reaches))
       const from = Math.min(parts.length - 1, this.levels.from[i])

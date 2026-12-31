@@ -610,8 +610,10 @@ export class Volcanics implements System {
   }
 
   private *plantStones(rocks: LavaBankRocks, data: TerrainData): Generator<SliceStep, void> {
+    // Fire submits the loose fragments in its existing glass draw.
     const res = data.resolution, half = data.size / 2, inv = 1 / data.cell
-    yield* rocks.rebuildSteps(this.banks.current, {
+    const glass = data.bladeClusters?.length || data.fireShelves?.length || data.lava.rivers.some(r => r.glassLips?.length)
+    yield* rocks.rebuildSteps(glass ? { worldSize: data.size, strips: [], discs: [] } : this.banks.current, {
       size: data.size,
       heightAt: (x, z) => this.sampler.heightAt(x, z),
       roadDistanceAt: (x, z) => {
@@ -621,7 +623,7 @@ export class Volcanics implements System {
       },
       // No clinker lobe in a lava cave's mouth or lane (#705).
       blocked: (x, z) => nearCavern(data, x, z, 4),
-      world: data,
+      world: glass ? undefined : data,
     }, data.seed, this.stonesMoved)
     // Ground that moved while these were planted is still to come.
     if (this.sampler.data === data) this.stonesMoved = new GroundTiles(data.size)
