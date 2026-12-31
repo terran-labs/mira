@@ -29,11 +29,11 @@ export const GLACIAL_RING_AZIMUTH_RAD = -0.52
 
 /**
  * Display-space cool ambient shadow floor for Glacial's eclipsed ring arc (#1726).
- * At default `lobby.nightSide = 1.5`, yields `0.445` (cool slate-blue ~35..44% of sunlit ice,
- * clearly visible and obviously darker without dropping into a black cutout).
+ * At default `lobby.nightSide = 1.5`, yields `0.56` (cool slate-blue ~45..52% of sunlit ice,
+ * matching Glacial's night-side starlight fill: obviously darker than sunlit ice with zero black chasm).
  */
-export const GLACIAL_RING_SHADOW_FLOOR_BASE = 0.22
-export const GLACIAL_RING_SHADOW_FLOOR_NIGHT = 0.15
+export const GLACIAL_RING_SHADOW_FLOOR_BASE = 0.32
+export const GLACIAL_RING_SHADOW_FLOOR_NIGHT = 0.16
 
 /** Effective umbra ambient fill multiplier for a given `lobby.nightSide` value (#1726). */
 export function glacialRingShadowFloor(nightSide = 1.5): number {
@@ -85,12 +85,12 @@ export function glacialRingDensity(rNorm: number): number {
   const outerEdge = 1 - smooth(GLACIAL_RING_OUTER - 0.055, GLACIAL_RING_OUTER, rNorm)
   const innerVeil = smooth(GLACIAL_RING_INNER, 1.56, rNorm)
   const ringlets = 0.78 + 0.14 * Math.sin(rNorm * 42.0) * Math.cos(rNorm * 22.0 + 0.8) + 0.05 * Math.sin(rNorm * 88.0)
-  const bBand = 0.24 + 0.65 * innerVeil * ringlets
+  const bBand = 0.30 + 0.60 * innerVeil * ringlets
   const aFade = 1 - 0.30 * smooth(1.94, GLACIAL_RING_OUTER, rNorm)
   const cassiniD = (rNorm - GLACIAL_RING_CASSINI) / 0.038
-  const cassini = 1 - 0.82 * Math.exp(-Math.min(cassiniD * cassiniD, 16))
+  const cassini = 1 - 0.78 * Math.exp(-Math.min(cassiniD * cassiniD, 16))
   const enckeD = (rNorm - GLACIAL_RING_ENCKE) / 0.018
-  const encke = 1 - 0.36 * Math.exp(-Math.min(enckeD * enckeD, 16))
+  const encke = 1 - 0.34 * Math.exp(-Math.min(enckeD * enckeD, 16))
   return Math.max(0, Math.min(1, innerEdge * outerEdge * bBand * aFade * cassini * encke))
 }
 
@@ -169,12 +169,12 @@ uniform vec4 uRingAxis;             // xyz unit ring-plane normal, w strength (0
 float glacialRingBands(float rNorm, float detailFade) {
   float innerVeil = smoothstep(${inner}, 1.56, rNorm);
   float fine = 0.78 + (0.14 * sin(rNorm * 42.0) * cos(rNorm * 22.0 + 0.8) + 0.05 * sin(rNorm * 88.0)) * detailFade;
-  float bBand = 0.24 + 0.65 * innerVeil * fine;
+  float bBand = 0.30 + 0.60 * innerVeil * fine;
   float aFade = 1.0 - 0.30 * smoothstep(1.94, ${outer}, rNorm);
   float cassiniD = (rNorm - ${cassini}) * (1.0 / 0.038);
-  float cassini = 1.0 - 0.82 * exp(-min(cassiniD * cassiniD, 16.0));
+  float cassini = 1.0 - 0.78 * exp(-min(cassiniD * cassiniD, 16.0));
   float enckeD = (rNorm - ${encke}) * (1.0 / 0.018);
-  float encke = 1.0 - 0.36 * exp(-min(enckeD * enckeD, 16.0)) * (0.45 + 0.55 * detailFade);
+  float encke = 1.0 - 0.34 * exp(-min(enckeD * enckeD, 16.0)) * (0.45 + 0.55 * detailFade);
   return clamp(bBand * aFade * cassini * encke, 0.0, 1.0);
 }
 
@@ -243,10 +243,11 @@ vec4 glacialRingSample(vec3 eye, vec3 ray, float nearest, out float ringT) {
   // Luminous pearlescent icy dust on the sunlit arc.
   vec3 litCol = iceCol * mix(vec3(0.95, 0.98, 1.0), vec3(1.0, 0.98, 0.94), 0.36) * ((sunAngle + scatter) * 1.02);
   // Lifted cool ambient starlight + subtle inner planetshine inside Glacial's umbra (#1726):
-  // reads as obviously darker cool slate-blue ice (~35..44% of sunlit arc) rather than disappearing to black.
+  // starlight is omnidirectional (not dimmed by sunAngle), reading as cool slate-blue ice (~45..52% of sunlit)
+  // matching Glacial's shaded night hemisphere so the eclipsed arc stays unmistakably darker yet clearly legible.
   float nightFill = ${floorBase} + ${floorNight} * clamp(uNight, 0.0, 2.5);
-  float innerBounce = (1.0 - smoothstep(${inner}, 1.88, rNorm)) * 0.07;
-  vec3 umbraCol = iceCol * vec3(0.68, 0.81, 0.97) * ((nightFill + innerBounce) * (sunAngle * 0.92 + 0.08));
+  float innerBounce = (1.0 - smoothstep(${inner}, 1.90, rNorm)) * 0.10;
+  vec3 umbraCol = iceCol * vec3(0.72, 0.84, 1.00) * (nightFill + innerBounce) * 0.82;
   float penumbraBand = 4.0 * shadow * (1.0 - shadow);
   vec3 ringCol = mix(umbraCol, litCol, shadow) + iceCol * vec3(0.03, 0.05, 0.08) * penumbraBand;
   // Smooth grazing attenuation when viewed nearly edge-on so silhouette stays silky.
