@@ -16,7 +16,7 @@ import { deferTextureDispose } from '../../core/textureLifecycle'
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, Loop, atan, attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, color, cos, dot, float, floor, inverseSqrt, max, min, mix, mod as wrap,
-  normalGeometry, normalView, normalViewGeometry, positionView, positionViewDirection, positionWorld, pow, renderGroup, select, sin, smoothstep, step, texture, time,
+  normalGeometry, normalView, normalViewGeometry, positionView, positionWorld, pow, renderGroup, select, sin, smoothstep, step, texture, time,
   uniform, uniformArray, vec2, vec3, vec4, viewportSize, wgslFn, length, round,
 } from 'three/tsl'
 import { enableF16, fastNoise3 as mx_noise_float, useShaderF16 } from '../../core/shaderF16'
@@ -2565,7 +2565,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         // colour and relief so the normal cannot reveal a bed through the soil (#1709).
         If(cliff.greaterThan(withTier2 ? BED_BARE : 0.01), () => {
           // A massive bed is up to 3.7 nominal beds thick and is seen that much further; each bed's own size is weighed below.
-          const visibleBeds = invHermite(bedBreakOn ? bedPixelOf().div(3.7) : bedPixelOf(), 0.25, 1 / 0.35).mul(invHermite(camDist, GEOLOGY_FADE, 1 / (GEOLOGY_REACH - GEOLOGY_FADE)))
+          const colourFade = invHermite(bedBreakOn ? bedPixelOf().div(3.7) : bedPixelOf(), 0.25, 1 / 0.35).mul(invHermite(camDist, GEOLOGY_FADE, 1 / (GEOLOGY_REACH - GEOLOGY_FADE)))
+          // Whole ledges have their own projected fade. A normals-only pass can
+          // skip the colour footprint and reject even a face-on lip beyond reach.
+          const visibleBeds = !coreIn && withTier2
+            ? skipInNormalsPrePass(colourFade, step(camDist.mul(LIP_FADE[0]), bedWidth))
+            : colourFade
           const seen = (ascentCoverage ? visibleBeds.mul(float(1).sub(ascentCoverage)) : visibleBeds).toVar()
           If(seen.greaterThan(0.001), () => {
             // Whole beds, and Alpine's sheeted granite, count their own level; every other broken bed was counted with its faults.
@@ -2685,8 +2690,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           // The lip of a whole bed becomes a sawtooth at grazing angles. Estimate
           // its projected width from the smooth normal. A screen derivative here
           // would itself enter the height gradient and light up triangle edges.
-          const facing = dot(clipmap?.viewNormal ?? normalViewGeometry, positionViewDirection)
-          const resolved = smoothstep(LIP_FADE[0], LIP_FADE[1], facing.mul(bedWidth).div(camDist))
+          const facing = dot(surfaceNormal, cameraPosition.sub(p))
+          const resolved = smoothstep(LIP_FADE[0], LIP_FADE[1], facing.mul(bedWidth).div(camDist.mul(camDist)))
           // A quadratic meets both its neighbour at zero slope and the original
           // profile at full slope. Only the gradient contributes to the normal.
           const rise = float(1).sub(x2.mul(x2)).toVar(), lip = min(rise, LIP_ROUND).toVar()
@@ -2713,7 +2718,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const whole: GroundNode = foot && glassWorld() ? invHermite(foot.div(bedWidth), 0.045, 1 / 0.1).toVar() : float(1)
           if (foot && glassWorld()) nose = mix(float(0.4), nose, whole)
         }
-        out.assign(nose.mul(NOSE_HEIGHT).mul(bedWidth).mul(bedIn.y).mul(bedIn.z))
+        const exposure = !stateIn && withTier2 ? bedIn.z : bedIn.y.mul(bedIn.z)
+        out.assign(nose.mul(NOSE_HEIGHT).mul(bedWidth).mul(exposure))
       })
       return out
     })().toVar()
