@@ -243,12 +243,12 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
     const radius = fireRadius(kind, scale)
     const trunkR = trunkRadiusOf(kind, scale)
     if (kind === 'araucaria') {
-      if (araucariaCanopy.overlaps(x, z, radius * 0.48)) return false
-      if (tallTrunks.overlaps(x, z, trunkR + 0.7)) return false
+      if (araucariaCanopy.overlaps(x, z, radius * 0.42)) return false
+      if (tallTrunks.overlaps(x, z, trunkR + 0.65)) return false
       if (underPlanted.overlaps(x, z, trunkR)) return false
     } else if (kind === 'fern') {
-      if (fernCanopy.overlaps(x, z, radius * 0.44)) return false
-      if (tallTrunks.overlaps(x, z, trunkR + 0.65)) return false
+      if (fernCanopy.overlaps(x, z, radius * 0.38)) return false
+      if (tallTrunks.overlaps(x, z, trunkR + 0.6)) return false
       if (underPlanted.overlaps(x, z, trunkR)) return false
     } else {
       if (underPlanted.overlaps(x, z, trunkR)) return false
@@ -259,10 +259,10 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
     if (y === null) return false
     sites.push({ x, y, z, kind, scale, yaw: random() * Math.PI * 2 })
     if (kind === 'araucaria') {
-      araucariaCanopy.register({ x, z, radius: radius * 0.48, category: kind, clearance: 0 })
+      araucariaCanopy.register({ x, z, radius: radius * 0.42, category: kind, clearance: 0 })
       tallTrunks.register({ x, z, radius: trunkR, category: kind, clearance: 0 })
     } else if (kind === 'fern') {
-      fernCanopy.register({ x, z, radius: radius * 0.44, category: kind, clearance: 0 })
+      fernCanopy.register({ x, z, radius: radius * 0.38, category: kind, clearance: 0 })
       tallTrunks.register({ x, z, radius: trunkR, category: kind, clearance: 0 })
     } else {
       underPlanted.register({ x, z, radius: trunkR, category: kind, clearance: 0 })
@@ -325,20 +325,20 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
   for (let i = 0; i < beltAnchors.length; i++) {
     if (i % 16 === 0) yield
     const start = beltAnchors[i]
-    if (groveSpace.overlaps(start.x, start.z, 11.5)) continue
+    if (groveSpace.overlaps(start.x, start.z, 10.5)) continue
     let gx = start.x, gz = start.z
     let heading = random() * Math.PI * 2
     const segments = 3 + Math.floor(random() * 3) // 3 to 5 chained groves (~75..150 m belt span)
     for (let seg = 0; seg < segments; seg++) {
-      const targetTall = 12 + Math.floor(random() * 9) // 12 to 20 tall trees per grove
-      const pocketR = 10.5 + random() * 2.5
+      const targetTall = 14 + Math.floor(random() * 7) // 14 to 20 tall trees per grove
+      const pocketR = 11.0 + random() * 3.0
       const placed = plantGrovePocket(gx, gz, targetTall, pocketR)
       if (placed === 0) break
-      groveSpace.register({ x: gx, z: gz, radius: 11.5, category: 'belt', clearance: 0 })
+      groveSpace.register({ x: gx, z: gz, radius: 10.5, category: 'belt', clearance: 0 })
       if (seg + 1 >= segments) break
-      // Step 32..40 m along the moss hollow, leaving a 15..22 m driving gap between grove pockets.
+      // Step 30..38 m along the moss hollow, leaving a 15..22 m driving gap between grove pockets.
       let nextX = NaN, nextZ = NaN, nextH = heading
-      const stepDist = 32 + random() * 8
+      const stepDist = 30 + random() * 8
       for (let dir = 0; dir < 8; dir++) {
         const offsetAngle = (dir === 0 ? 0 : (dir % 2 === 1 ? 1 : -1) * Math.ceil(dir / 2) * 0.42)
         const candH = heading + offsetAngle
@@ -346,7 +346,7 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
         const nz = wrapCoord(gz + Math.sin(candH) * stepDist, size)
         if (nx * nx + nz * nz > maxR2) continue
         if (fireRegionGroveDensity(data, nx, nz) < 0.55) continue
-        if (groveSpace.overlaps(nx, nz, 11.5)) continue
+        if (groveSpace.overlaps(nx, nz, 10.5)) continue
         if (permitsRoot(sampler, nx, nz)) {
           nextX = nx; nextZ = nz; nextH = candH
           break
@@ -357,13 +357,14 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
     }
   }
 
-  // Pass 2: Secondary soil pockets in remaining ridge/canyon earthy hollows so 9 of 10 earth views hold >= 4 tall trees.
+  // Pass 2: Secondary soil pockets in remaining ridge/canyon earthy hollows and narrow canyon shelves
+  // so at least 9 of 10 earth-containing views hold >= 4 tall trees while keeping driving gaps open.
   for (let i = 0; i < beltAnchors.length; i++) {
     if (i % 32 === 0) yield
     const a = beltAnchors[i]
-    if (groveSpace.overlaps(a.x, a.z, 9.5)) continue
-    const placed = plantGrovePocket(a.x, a.z, 8 + Math.floor(random() * 7), 9.5)
-    if (placed > 0) groveSpace.register({ x: a.x, z: a.z, radius: 9.5, category: 'pocket', clearance: 0 })
+    if (groveSpace.overlaps(a.x, a.z, 8.0)) continue
+    const placed = plantGrovePocket(a.x, a.z, 8 + Math.floor(random() * 7), 9.0)
+    if (placed > 0) groveSpace.register({ x: a.x, z: a.z, radius: 8.0, category: 'pocket', clearance: 0 })
   }
 
   // Pass 3: Sparse glass plains (lone tall trees and occasional small pairs, median 1 to 4 ahead in 120 m).
@@ -371,13 +372,13 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
   for (let i = 0; i < plainsAnchors.length; i++) {
     if (i % 24 === 0) yield
     const a = plainsAnchors[i]
-    if (plainsSpace.overlaps(a.x, a.z, 15) || groveSpace.overlaps(a.x, a.z, 20)) continue
+    if (plainsSpace.overlaps(a.x, a.z, 13.5) || groveSpace.overlaps(a.x, a.z, 18)) continue
     const sr = random()
     const kind: Species = sr < 0.52 ? 'araucaria' : 'fern'
     if (plant(a.x, a.z, kind)) {
       const idx = sites.length - 1
-      if (random() < 0.5) sentinelIndices.add(idx)
-      plainsSpace.register({ x: a.x, z: a.z, radius: 15, category: 'plains', clearance: 0 })
+      if (random() < 0.45) sentinelIndices.add(idx)
+      plainsSpace.register({ x: a.x, z: a.z, radius: 13.5, category: 'plains', clearance: 0 })
       // Occasional companion palm beside a lone plains conifer.
       if (random() < 0.45) {
         const ang = random() * Math.PI * 2
@@ -428,7 +429,7 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
     if (p.kind !== 'araucaria' && p.kind !== 'fern') continue
     if (sentinelIndices.has(i)) continue
     const rg = fireRegionGroveDensity(data, p.x, p.z)
-    const wantCycads = rg < 0.55 ? (random() < 0.65 ? 1 : 0) : 1 + (random() < 0.35 ? 1 : 0)
+    const wantCycads = rg < 0.55 ? (random() < 0.65 ? 1 : 0) : 1 + (random() < 0.22 ? 1 : 0)
     const baseYaw = p.yaw + random() * Math.PI * 2
     for (let k = 0; k < wantCycads; k++) {
       const sector = baseYaw + (k * Math.PI * 2) / Math.max(1, wantCycads) + (random() - 0.5) * 0.5
@@ -439,7 +440,7 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
       }
     }
     // Bioluminescent rosettes tucked beside trunks for dusk/night turquoise accents.
-    const wantRosettes = rg < 0.55 ? 0 : (random() < 0.25 ? 1 : 0)
+    const wantRosettes = rg < 0.55 ? 0 : (random() < 0.20 ? 1 : 0)
     for (let k = 0; k < wantRosettes; k++) {
       const a = baseYaw + (k + 0.5) * Math.PI + (random() - 0.5) * 0.7
       for (let retry = 0; retry < 2; retry++) {

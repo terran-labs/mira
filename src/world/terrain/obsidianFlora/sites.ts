@@ -392,7 +392,6 @@ export function* obsidianPlantSiteSteps(
       turn = hash2(tSeed, 0x7475, stream) / 4294967296
       draws(tSeed, 0)
       const regionGain = fireRegionGroveDensity(data, tree.x, tree.z)
-      if (random() > 0.95 * regionGain * regionGain * regionGain) continue
       const skirt = (n: number, kind: ObsidianKind, rMin: number, rMax: number, sMin: number, sMax: number) => {
         for (let k = 0, got = 0; k < n * 7 && got < n; k++) {
           draws(tSeed + 1 + OBSIDIAN_KINDS.indexOf(kind), k)
@@ -401,14 +400,15 @@ export function* obsidianPlantSiteSteps(
           if (place(tree.x + Math.cos(a) * dist, tree.z + Math.sin(a) * dist, kind, sMin + (sMax - sMin) * random())) got++
         }
       }
+      // Occasional slender flowering spire at sunlit soil margins outside occupied tree clearance so every Fire seed carries all five kinds.
+      if (i % (stride * 4) === 0) skirt(1, 'spire', 3.4, 8.5, 0.88, 1.14)
+      if (random() > 0.95 * regionGain * regionGain * regionGain) continue
       // Dense arching ferns hug the tall trunk margin (clearing occupied +2 m margin).
       skirt(5, 'fern', 2.05, 3.8, 0.85, 1.40)
       // Smaller pale-green ribbed seed heads tucked strictly between those ferns.
       skirt(2, 'globe', 2.10, 3.8, 0.65, 1.02)
       // Low < 10 cm mossy-olive ground tufts knitting the grove floor together.
       skirt(2, 'moss', 2.05, 3.9, 0.50, 0.95)
-      // Occasional slender flowering spire at a grove's sunlit soil margin so every Fire seed carries all five kinds.
-      if (i % (stride * 6) === 0) skirt(1, 'spire', 2.10, 4.6, 0.88, 1.14)
     }
   }
 
