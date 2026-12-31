@@ -1902,7 +1902,7 @@ export const ridgeSmoothPass: TerrainPass = {
     }
     for (const l of data.inlandLakes ?? []) protectWriteDisk(l.x, l.z, l.radius + 12)
     for (const s of data.fireShelves ?? []) {
-      protectWriteDisk(s.x - .5 * s.length * Math.sin(s.heading), s.z - .5 * s.length * Math.cos(s.heading), s.length)
+      protectWriteDisk(s.x - .5 * s.length * s.dirX, s.z - .5 * s.length * s.dirZ, s.length)
     }
     if (data.lava.lake) protectWriteDisk(data.lava.lake.x, data.lava.lake.z, data.lava.lake.radius + 12)
     for (const p of data.lava.pools) {
