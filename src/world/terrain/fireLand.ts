@@ -52,7 +52,7 @@ function slab(l: TerrainLayout, s: TerrainSettings, x: number, z: number, tilt: 
   const scale = .5 / pitch
   const canyon = smoothstep(124, 182, s.mesaHeight)
   const high = Math.min(c, d)
-  const step = 2.2 + 13 * canyon
+  const step = 1.6 + 17 * canyon
   // Two contacts make three elevations. Breaches in the contacts give
   // the long way up when the direct path is too steep.
   const pass = smoothstep(.44, .14, Math.abs(tilt))

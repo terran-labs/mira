@@ -9,7 +9,7 @@ function fracturePlan(l: TerrainLayout, s: TerrainSettings) {
   const size = l.half * 2
   const broken = smoothstep(.2, .68, s.cragDensity)
   const high = smoothstep(124, 182, s.mesaHeight)
-  const rows = Math.max(3, Math.round(size / (61 - 16 * broken - 5 * high)))
+  const rows = Math.max(3, Math.round(size / (65 - 17 * broken - 12 * high)))
   const cols = Math.max(3, Math.round(size / (166 - 104 * broken - 40 * high)))
   const pitch = size / rows, span = size / cols
   const alongX = Math.abs(l.windX) > Math.abs(l.windZ)
@@ -22,7 +22,7 @@ function fracturePlan(l: TerrainLayout, s: TerrainSettings) {
   const legs = []
   for (let j = 0; j < cols; j++) for (let i = 0; i < rows; i++) {
     const h = hash2(i, j, l.seeds.ridge)
-    const shift = (k: number) => ((hash2(i, k % cols, l.seeds.spire) & 255) / 255 - .5) * pitch * .21
+    const shift = (k: number) => ((hash2(i, k % cols, l.seeds.spire) & 255) / 255 - .5) * pitch * .43
     const start = shift(j), change = shift(j + 1) - start
     const slope = drift + (shifts[j + 1] - shifts[j] + change) / span
     const normal = 1 / Math.sqrt(1 + slope * slope)
@@ -30,7 +30,8 @@ function fracturePlan(l: TerrainLayout, s: TerrainSettings) {
     // close at ground level, leaving a run out of the crack.
     const gap = (h & 15) === 0 ? 18 : 4 + ((h >>> 4) & 7) * (.95 - .43 * broken)
     const rise = 8.1 + ((h >>> 7) & 7) * .22
-    legs.push({ start, change, normal, slope, gap, rise, bias: ((h >>> 11) & 7) * .18 - .63 })
+    const endA = ((h >>> 16) & 15) * .011, endB = ((h >>> 20) & 15) * .011
+    legs.push({ start, change, normal, slope, gap, rise, bias: ((h >>> 11) & 7) * .18 - .63, endA, endB })
   }
   return { rows, cols, pitch, span, drift, shifts, legs, alongX, high, broken }
 }
@@ -55,11 +56,11 @@ export function pressure(l: TerrainLayout, s: TerrainSettings, x: number, z: num
   const t = v / p.span - j
   const u = (p.alongX ? x : z) + l.half - v * p.drift - p.shifts[j] - (p.shifts[j + 1] - p.shifts[j]) * t
   const first = Math.floor(u / p.pitch)
-  const taper = smoothstep(0, .19, Math.min(t, 1 - t))
   let height = 0
   mask.glass = 0
   for (let i = first; i <= first + 1; i++) {
     const leg = p.legs[j * p.rows + (i + p.rows * 2) % p.rows]
+    const taper = smoothstep(0, .16, Math.min(t - leg.endA, 1 - leg.endB - t))
     const d = (u - i * p.pitch - leg.start - leg.change * t) * leg.normal
     const gap = leg.gap * taper
     const back = Math.abs(d) - gap

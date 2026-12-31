@@ -30,10 +30,10 @@ export function placeShelves(data: TerrainData, sample: HeightSampler, clusters:
 
   const cells: number[] = [], levels: number[] = []
   function cap(x: number, z: number, dx: number, dz: number, gap: number, width: number, river: boolean) {
-    const extent = gap + 24, flank = width / 2 + 9
+    const extent = gap + 39, flank = width / 2 + 10
     if (Math.max(Math.abs(x), Math.abs(z)) + extent + flank >= half) return false
     const at = (d: number) => sample.heightAt(x + d * dx, z + d * dz)
-    const base = (at(gap + 18) + at(-gap - 18)) * .5 - .5
+    const base = (at(gap + 17) + at(-gap - 17)) * .5 - .68
     if (base < 2 || base > 65 || Math.abs(at(gap) - at(-gap)) > (river ? 9 : 4)) return false
     if (!river && Math.min(at(gap), at(-gap)) < base + 4) return false
     const rise = river ? 9 : 8
@@ -44,16 +44,26 @@ export function placeShelves(data: TerrainData, sample: HeightSampler, clusters:
       for (let i = Math.ceil((x - rx + half) / cell); i * cell <= x + rx + half; i++) {
         const u = i * cell - half - x, v = j * cell - half - z
         const d = Math.abs(dx * u + dz * v) - gap, side = Math.abs(dz * u - dx * v)
-        if (d >= 24 || side >= flank) continue
+        if (d >= 39 || side >= flank) continue
         const k = j * n + i
-        if (held?.[k] || roadDist[k] < 9 || taken[k] === 2) return false
+        const apron = d > 24 || side > width / 2 + 2
+        if (held?.[k] || roadDist[k] < 9 || taken[k] === 2) {
+          if (apron) continue
+          return false
+        }
         if (d < -4 && river) continue
-        if (taken[k] || heights[k] < 1) return false
-        // The last half cell breaks into the opening. The cap continues
-        // the curve across that cell, ending on the tangent at the lip.
-        const y = base + rise * (1 - Math.max(0, d) / 24) ** 2 - Math.min(rise, Math.max(0, -d) * 1.55)
-        if (Math.abs(y - heights[k]) > (river ? 12 : 5)) return false
-        const weight = smoothstep(flank, flank - 8, side) * smoothstep(24, 15, d)
+        if (taken[k] || heights[k] < 1) {
+          if (apron) continue
+          return false
+        }
+        const skin = Math.max(0, Math.min(1, 1 - d / 12))
+        // Leave room for the broken face. At the back of the glass the
+        // recess and its derivative both vanish into the run up.
+        const recess = skin * skin * (1.9 + 1.55 * skin * skin)
+        const climb = rise * Math.max(0, 1 - Math.max(0, d) / 24) ** 2
+        const y = base + climb - Math.min(rise, Math.max(0, -d) * 1.55 + recess)
+        if (!apron && Math.abs(y - heights[k]) > (river ? 15 : 9)) return false
+        const weight = smoothstep(flank, flank - 9, side) * smoothstep(39, 25, d)
         cells.push(k)
         levels.push(heights[k] + (y - heights[k]) * weight * (river ? smoothstep(-4, 0, d) : 1))
       }
@@ -77,7 +87,7 @@ export function placeShelves(data: TerrainData, sample: HeightSampler, clusters:
       const a = p[i - 3], b = p[i + 3], u = b.z - a.z, v = a.x - b.x
       const length = Math.hypot(u, v)
       if (a.y - b.y > 6 || length < 1) continue
-      if ([22, 27, 32].some(gap => cap(p[i].x, p[i].z, u / length, v / length, gap, 24, true))) i += 9
+      if ([22, 27, 32, 37].some(gap => cap(p[i].x, p[i].z, u / length, v / length, gap, 22, true))) i += 9
     }
   }
   const p = fractures(layout, data.settings)
