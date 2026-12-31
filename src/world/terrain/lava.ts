@@ -991,9 +991,9 @@ function carveRiverChannelV2(
     // the first low sample. Start cutting the drop half a cell earlier.
     const lip = r.glassLips?.includes(seg)
     const plunge = fire && d < localWetHalf ? Math.min(surface - b.y, slope * cell * .65) : 0
-    // Under a glass lip, keep the upper half of the cell high and
-    // sink the lower half into a plunge pool below the landing.
-    const drop = lip ? (t < .5 ? a.y : b.y - 1) : surface - steepExtra - incision - plunge
+    // The lower sample can straddle the uphill triangle. Start the
+    // incision a third of a cell upstream to leave room under the toe.
+    const drop = lip ? Math.max(b.y - 1, surface - slope * cell / 3) : surface - steepExtra - incision - plunge
     const bedTarget = drop - floor + CHANNEL_DEPTH * out * out
     // A bed cut and a crest less than a metre apart leave an entire four metre
     // grid cell on one side or the other. Give the ice a continuous crossing
@@ -1221,6 +1221,16 @@ export const lavaPass: TerrainPass = {
       }
       points[points.length - 1].y = pool.surface
       if (fire && plan.tributary) meetFireRiver(points, pool, rivers)
+      if (fire && !noPoolDisc) {
+        // The ribbon has a rounded end. Its last cross sections inside
+        // the receiving pool must be level with the pool itself.
+        const half = plan.overflow ? 11 : 7
+        for (let i = points.length - 2; i > 0; i--) {
+          const p = points[i]
+          if (Math.hypot(p.x - pool.x, p.z - pool.z) > Math.min(half, pool.radius)) break
+          p.y = pool.surface
+        }
+      }
       let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity
       for (const p of points) {
         minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x)
