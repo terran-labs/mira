@@ -25,6 +25,8 @@ export interface TumblerPose {
   trot: number
   /** 0 on four feet, 1 upright on the hind pair. */
   stand: number
+  /** Relax the spine and stretch the feet along the ground. */
+  lounge?: number
   /** Look right and look up in radians. */
   yaw: number
   pitch: number
@@ -45,5 +47,3 @@ export interface TumblerModel {
   readonly nose: THREE.Object3D
   pose(p: TumblerPose): void
 }
-  /** Relax the spine and stretch the feet along the ground. */
-  lounge?: number

@@ -55,7 +55,7 @@ export interface TumblerState {
   lounge: number
   segment: number
   piled: number
-  /** 1 while a ball at rest in the pile has something to peer out at, else 0. The caller eases it. */
+  /** 1 while a dozing Tumbler has something to peer out at, else 0. The caller eases it. */
   peek: number
 }
 
@@ -133,8 +133,9 @@ export function tumblerPose(plan: AresPlan, i: number, t: number, ground: Ground
   out.lookYaw = .6 * sin(beat) * (watch + .52 * out.lounge) + .24 * sin(beat * 3) * (dig + sniff)
   out.lookPitch = (.1 + .14 * sin(beat * .63 + i)) * watch + .17 * rim
     - (.32 + .09 * sin(beat * 10)) * dig - (.22 + .1 * sin(beat * 4)) * sniff
-  // A visitor has to catch this particular animal's attention. Leave sleepers alone.
-  out.peek = 0
+  // A visitor has to catch this particular animal's attention. Only the most curious sleepers peek.
+  out.peek = gaze && act === Activity.Nap && curiosity > .66 && min(local, left) > 2
+    ? ease((10 - Math.hypot(gaze.x - x, gaze.z - z)) / 6) * ease(2 * sin(beat) - 1) : 0
   if (gaze && !rolling && act !== Activity.Nap && act !== Activity.Rim) {
     const dx = gaze.x - x, dz = gaze.z - z
     const interest = ease((15 + 30 * curiosity - sqrt(dx * dx + dz * dz)) / 9)

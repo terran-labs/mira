@@ -32,7 +32,7 @@ describe('individual Rust Tumblers (#1746)', () => {
       const t = events[i]
       expect(sample(i, t - 2).curl).toBe(1)
       expect(sample(i, t + .1).curl).toBe(0)
-      expect(rs.filter((_, j) => sample(j, t - 2).curl === 1 && sample(j, t + .1).stand > 0)).toHaveLength(1)
+      expect(rs.filter((_, j) => sample(j, t - .05).activity === Activity.Nap && sample(j, t + .05).activity === Activity.Watch)).toHaveLength(1)
     }
     expect(new Set(rs.map(r => r.period)).size).toBeGreaterThan(1)
   })
