@@ -99,14 +99,14 @@ export const bladePass: TerrainPass = {
     const { legs } = fractures(data.layout, s)
     for (let family = 0; family < legs.length; family++) {
       const leg = legs[family]
-      if (fissurePick(data.seed, leg, family) === undefined) continue
+      const hot = fissurePick(data.seed, leg, family) !== undefined
       const u = leg.dx * leg.gap, v = leg.dz * leg.gap
       const reach = Math.floor(leg.length / (2 * cell)) * cell
       for (let d = -reach; d <= reach; d += cell) {
         const x = leg.x + d * leg.dz, z = leg.z - d * leg.dx
         const k = index(x, z)
         if (Math.min(data.heights[index(x + u, z + v)], data.heights[index(x - u, z - v)]) - data.heights[k] >= 1.4) {
-          trough[k] = 1
+          trough[k] = hot ? 2 : Math.max(1, trough[k])
         }
       }
     }
@@ -114,14 +114,17 @@ export const bladePass: TerrainPass = {
       const k = index(x, z), r = radius / cell
       for (let j = -Math.floor(r); j <= r; j++) for (let i = -Math.floor(r); i <= r; i++) {
         const t = k + j * n + i
-        if ((data.heights[t] <= 0 || trough[t]) && i * i + j * j <= r * r) return true
+        // Leave the full apron clear of lava. The dense centre of a
+        // cluster can close a dry gully between neighbouring blades.
+        const d = i * i + j * j
+        if (d <= r * r && (data.heights[t] <= 0 || trough[t] === 2 || (trough[t] && d < .25 * r * r))) return true
       }
       return false
     }
     const target = s.spireHeight ? Math.round(size * size / (2048 * 2048) * (20 + 72 * s.cragDensity) * s.cragDensity) : 0
     const scale = Math.min(1, size / 2048)
     const next = rng(subSeed(data.seed, 1699))
-    const attempts = Math.max(4000 * scale * scale, 100 * target)
+    const attempts = Math.max(6000 * scale * scale, 100 * target)
     for (let k = 0; k < attempts && clusters.length < target; k++) {
       const x = Math.round((next() - .5) * size / cell) * cell
       const z = Math.round((next() - .5) * size / cell) * cell
