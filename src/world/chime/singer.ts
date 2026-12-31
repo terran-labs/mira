@@ -40,7 +40,9 @@ function walks(data: TerrainData, sampler: HeightSampler, x: number, z: number, 
     return classifySurface({ look: 0, slope: 1-normal.y, height, sea: 0, lavaSea: true, snowHeight: 1e6,
       volcanic: sampleGrid(data,data.volcanic,x,z), roadDist, madeRoad: false, obsidianZone }) === 'glass'
   }
-  for (let i = -1; i <= 2*CHIME_STRIDES+1; i++) for (const side of [-.6, 0, .6]) {
+  // Test the far tips first. A lane that runs off the shelf there
+  // need not sample the glass and lava along every intervening step.
+  for (let i = 2*CHIME_STRIDES+1; i >= -1; i--) for (const side of [-.6, 0, .6]) {
     const d = CHIME_STEP*i
     if (!dry(x+d*c+side*s,z-d*s+side*c) || !dry(x+side*c+d*s,z-side*s+d*c)) return false
   }

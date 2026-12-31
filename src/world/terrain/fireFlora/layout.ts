@@ -37,6 +37,24 @@ export interface FireSite {
 const channels = (data: TerrainData): BankSources =>
   ({ worldSize: data.size, discs: [], strips: data.lava.rivers.map((r) => ({ points: r.points, half: r.width * 0.5 })) })
 
+/** Only roots near a bank need to walk both sets of river segments. Each
+ * bounding disc covers a whole segment and its end caps, also across a seam. */
+function bankBounds(size: number, ...sources: BankSources[]) {
+  const bounds = new SceneryOccupancy(size)
+  function cover(x: number, z: number, radius: number) {
+    bounds.register({ x, z, radius, clearance: .01, category: 'bank' })
+  }
+  for (const { discs, strips } of sources) {
+    for (const d of discs) cover(d.x, d.z, d.radius)
+    for (const { points, half } of strips) for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1], b = points[i]
+      const dx = b.x - a.x, dz = b.z - a.z
+      cover(a.x + dx / 2, a.z + dz / 2, half + Math.sqrt(dx * dx + dz * dz) / 2)
+    }
+  }
+  return bounds
+}
+
 /** Metres between a plant and the lava. Every bank look keeps less, so only a player's own slider for it can ask for more. */
 export const FIRE_BANK_MARGIN = 4
 
@@ -203,10 +221,14 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
   for (const pool of lava.pools) reserve(pool, pool.radius + FIRE_BANK_MARGIN)
   if (lava.lake) reserve(lava.lake, lava.lake.radius + FIRE_BANK_MARGIN)
   const planned = channels(data)
+  const banks = bankBounds(size, baseBanks, planned)
   const normal = { x: 0, y: 1, z: 0 },
     hit = { distance: 0, dirX: 0, dirZ: 0, surface: 0 }
   function rooted(x: number, z: number, tall: boolean, radius: number) {
     const y = sampler.heightAt(x, z)
+    if (!Number.isFinite(y) || sampler.normalAt(x, z, normal).y < (tall ? 0.85 : 0.86)) return null
+    if (occupied.overlaps(x, z, radius, Math.max(3, data.cell * 0.75)) || nearCavern(data, x, z, 8 + radius))
+      return null
     if (!permitsRoot(sampler, x, z, y)) return null
     // Verify the actual trunk/cycad stem foot stays on drawn Fire soil so no root straddles an obsidian plate edge (#1396, #1700).
     const footR = tall ? 0.35 : 0.24
@@ -216,12 +238,9 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
       !permitsRoot(sampler, x, z + footR) ||
       !permitsRoot(sampler, x, z - footR)
     ) return null
-    if (!Number.isFinite(y) || y - baseLiquid(x, z) < FIRE_SEA_CLEARANCE || sampler.normalAt(x, z, normal).y < (tall ? 0.85 : 0.86))
-      return null
-    if (occupied.overlaps(x, z, radius, Math.max(3, data.cell * 0.75)) || nearCavern(data, x, z, 8 + radius))
-      return null
+    if (y - baseLiquid(x, z) < FIRE_SEA_CLEARANCE) return null
     const reach = FIRE_BANK_MARGIN + radius
-    if (bankAt(baseBanks, x, z, reach, hit) || bankAt(planned, x, z, reach, hit)) return null
+    if (banks.overlaps(x, z, reach) && (bankAt(baseBanks, x, z, reach, hit) || bankAt(planned, x, z, reach, hit))) return null
     // Check the entire root neighbourhood against the base sea and inland surface.
     for (let i = 0; i < 8; i++) {
       const ax = x + reach * Math.cos((i * Math.PI) / 4),

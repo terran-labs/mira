@@ -60,6 +60,7 @@ const ROW_FALL = 1.2
 /** The same round the middle of a court, and how much its ground may bend, metres: its stones stand as deep in it as that and more. */
 export const COURT_REACH = 20
 const COURT_GIVE = 0.25
+const FORKS = [[7.2,7.5,8,1],[13.8,6.1,3.3,0],[13.8,-6.1,4.4,0],[7.2,-7.5,7,1],[2.6,-15.3,5.1,0]] as const
 
 /** Radius that covers a plate's rounded corners, for steering close by. */
 const PLATE_REACH = 1.5
@@ -307,7 +308,7 @@ function* search(data: TerrainData): Generator<SliceStep, Plan> {
     // Keep the eastern pair of forks inside the caller's parking arc.
     // A fork on the arc costs two friends their places within earshot.
     for (const side of [-1, 1]) {
-      for (const [u, v, height, fork] of [[7.2,7.5,8,1],[13.8,6.1,3.3,0],[13.8,-6.1,4.4,0],[7.2,-7.5,7,1],[2.6,-15.3,5.1,0]]) {
+      for (const [u, v, height, fork] of FORKS) {
         const p = point(side*u, v)
         if (!clear(p)) return
         stones.push({ ...p, height, radius: fork ? 1 : .73, fork: !!fork })
@@ -379,17 +380,30 @@ function* search(data: TerrainData): Generator<SliceStep, Plan> {
         const x = wrapCoord(cx + offset + r * u - t * v, size)
         const z = wrapCoord(cz + offset + r * v + t * u, size)
         if (Math.abs(x) > half || Math.abs(z) > half || roadDistance(x, z) < 20) continue
+        // The singer stands within 12 m of the centre (8.5 + 2.65
+        // along the row and at most 1.5 across). No turn here can reach 145 m.
+        if (surveyDistance(x, z, from.x, from.z, size) < 145 - 12) continue
         // The centre drum cannot stand below the glass line or span a step
         // deeper than its skirt. Check its two diameters before reading veins.
         const y = sampler.heightAt(x, z)
         if (y < 5 || Math.abs(sampler.heightAt(x + 2.42, z) - sampler.heightAt(x - 2.42, z)) > SKIRT_DEPTH ||
             Math.abs(sampler.heightAt(x, z + 2.42) - sampler.heightAt(x, z - 2.42)) > SKIRT_DEPTH ||
             !isGlass(x, z) || blocked(x, z)) continue
-        for (const { yaw, c, s } of COMPASS) {
+        turn: for (const { yaw, c, s } of COMPASS) {
           const dx = 8.5 * c, dz = -8.5 * s
           const end = { x: x + dx, z: z + dz }
           if (Math.abs(sampler.heightAt(end.x, end.z) - y) >= 3 ||
               Math.abs(sampler.heightAt(x - dx, z - dz) - y) >= 3) continue
+          // Check the outer stones before surveying both walks. Use the
+          // exact order of operations in court(), even for its centre.
+          const centre = sampler.heightAt(end.x - dx, end.z - dz)
+          for (let i = FORKS.length - 1; i >= 0; i--) {
+            const [u, v] = FORKS[i]
+            for (const side of [-1, 1]) {
+              const d = side*u - 8.5
+              if (Math.abs(sampler.heightAt(end.x + d*c + v*s, end.z - d*s + v*c) - centre) >= 3) continue turn
+            }
+          }
           if (!isGlass(end.x, end.z) || !isGlass(x - dx, z - dz)) continue
           const p = beside(end, yaw, 0)
           if (!p || surveyDistance(p.x, p.z, from.x, from.z, size) < 145) continue
