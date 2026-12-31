@@ -1,7 +1,7 @@
 import { placeShelves } from './ramps'
 import { fractures } from '../fireCrust'
 import type { TerrainData, TerrainPass } from '../generate'
-import { rng, subSeed } from '../noise'
+import { hash2, rng, subSeed } from '../noise'
 import { HeightSampler } from '../sampler'
 import { wrapDelta } from '../landforms'
 
@@ -96,22 +96,15 @@ export const bladePass: TerrainPass = {
     const trough = new Uint8Array(n * n)
     const index = (x: number, z: number) => ((Math.round((z + size / 2) / cell) + n - 1) % (n - 1)) * n
       + (Math.round((x + size / 2) / cell) + n - 1) % (n - 1)
-    const run: number[] = []
-    for (const leg of fractures(data.layout, s).legs) {
+    const { legs } = fractures(data.layout, s)
+    for (let family = 0; family < legs.length; family++) {
+      const leg = legs[family]
+      if (hash2(leg.x, leg.z, data.seed ^ family) % 5 !== 0) continue
       const u = leg.dx * leg.gap, v = leg.dz * leg.gap
-      run.length = 0
       for (let d = -leg.length / 2; d <= leg.length / 2; d += cell) {
         const x = leg.x + d * leg.dz, z = leg.z - d * leg.dx
         const k = index(x, z)
-        if (Math.min(data.heights[index(x + u, z + v)], data.heights[index(x - u, z - v)]) - data.heights[k] < 1.4) {
-          run.length = 0
-          continue
-        }
-        run.push(k)
-        if ((run.length - 1) * cell >= 20) {
-          if ((run.length - 2) * cell < 20) for (const i of run) trough[i] = 1
-          trough[k] = 1
-        }
+        if (Math.min(data.heights[index(x + u, z + v)], data.heights[index(x - u, z - v)]) - data.heights[k] >= 1.4) trough[k] = 1
       }
     }
     function crossesTrough(x: number, z: number, radius: number) {

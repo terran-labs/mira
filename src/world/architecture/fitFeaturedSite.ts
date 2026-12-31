@@ -196,6 +196,8 @@ function broadPoses(
     const y = sampler.heightAt(x, z), here: typeof poses = []
     heading: for (const { yaw, lanes, roads } of turned) {
       let over = 0, under = 0
+      // Neither extreme can shrink. Leave a millimetre for rounding ties.
+      const limit = here.length === 4 ? here[3].score + .001 - Math.max(0, -y) : Infinity
       // Test heights first. A pose outside the best four on this shelf
       // cannot win a tie, so it needs no road and liquid checks.
       for (const points of [lanes, roads]) for (const p of points) {
@@ -203,6 +205,7 @@ function broadPoses(
         if (points === lanes ? Math.abs(rise) > LANE_RISE : rise > ROAD_RISE) continue heading
         over = Math.max(over, rise)
         under = Math.max(under, -rise)
+        if (over + under * .5 > limit) continue heading
       }
       const score = toMillimetre(over + under * 0.5 + Math.max(0, -y))
       if (here.length === 4 && score >= here[3].score) continue
