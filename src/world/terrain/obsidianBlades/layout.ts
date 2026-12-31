@@ -96,12 +96,22 @@ export const bladePass: TerrainPass = {
     const trough = new Uint8Array(n * n)
     const index = (x: number, z: number) => ((Math.round((z + size / 2) / cell) + n - 1) % (n - 1)) * n
       + (Math.round((x + size / 2) / cell) + n - 1) % (n - 1)
+    const run: number[] = []
     for (const leg of fractures(data.layout, s).legs) {
       const u = leg.dx * leg.gap, v = leg.dz * leg.gap
+      run.length = 0
       for (let d = -leg.length / 2; d <= leg.length / 2; d += cell) {
         const x = leg.x + d * leg.dz, z = leg.z - d * leg.dx
         const k = index(x, z)
-        if (Math.min(data.heights[index(x + u, z + v)], data.heights[index(x - u, z - v)]) - data.heights[k] >= 1.4) trough[k] = 1
+        if (Math.min(data.heights[index(x + u, z + v)], data.heights[index(x - u, z - v)]) - data.heights[k] < 1.4) {
+          run.length = 0
+          continue
+        }
+        run.push(k)
+        if ((run.length - 1) * cell >= 20) {
+          if ((run.length - 2) * cell < 20) for (const i of run) trough[i] = 1
+          trough[k] = 1
+        }
       }
     }
     function crossesTrough(x: number, z: number, radius: number) {
@@ -125,7 +135,7 @@ export const bladePass: TerrainPass = {
       if (data.roadDist[Math.round((z + size / 2) / cell) * n + Math.round((x + size / 2) / cell)] < radius + 6) continue
       if (clusters.some(p => wrapDelta(x, p.x, size) ** 2 + wrapDelta(z, p.z, size) ** 2 < (p.radius + radius + (152 - 145 * s.cragDensity) * scale) ** 2)) continue
       if (!clear(data, x, z, radius)) continue
-      if (crossesTrough(x, z, radius * .55)) continue
+      if (crossesTrough(x, z, radius)) continue
       const r = .67 * radius
       if (Math.min(sample.heightAt(x + r, z), sample.heightAt(x - r, z),
         sample.heightAt(x, z + r), sample.heightAt(x, z - r)) < Math.max(3, y - 11)) continue
