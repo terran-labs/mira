@@ -873,7 +873,9 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     const c = float(.5).toVar()
     If(rangeSq.lessThan(19600), () => {
       const n = noise(q.mul(6.3).sub(off.mul(1.7)))
-      c.assign(mix(float(.5), n, invHermite(rangeSq.sqrt(), 80, 1 / 60)))
+      // Preserve the original full detail sample without a blend on
+      // inland water. A blend at unity can round differently on mobile.
+      c.assign(select(rangeSq.lessThanEqual(6400), n, mix(float(.5), n, invHermite(rangeSq.sqrt(), 80, 1 / 60))))
     })
     return vec4(noise(q), noise(q.mul(2.17).add(off.mul(.43))), c, noise(q.mul(.42).add(vec2(7.3, -4.1))))
   }).setLayout({
@@ -1172,7 +1174,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       })
       If(cover.lessThan(1), () => {
         const skin = shade(positionWorld.xz, flowDir, stillFlowOffset, excess, depthIn, cool, sScale, bubble, wake.x, wake.y, wake.z)
-        riverColour.assign(mix(skin, riverColour, cover))
+        riverColour.assign(select(cover.equal(0), skin, mix(skin, riverColour, cover)))
       })
       // Break the river skin in the last five metres. Match the strand
       // phase at the lip, then use flight time down the falling arc.
@@ -1186,7 +1188,10 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
         // corner hash only below the lip, where thin, fast threads magnify
         // differences in mobile sine precision.
         const flight = smoothstep(0, .08, t).mul(fireLava).toVar()
-        const strandNoise = (p: Node<'vec2'>) => mix(noise(p), fallGrain(p), flight)
+        const strandNoise = (p: Node<'vec2'>) => {
+          const base = noise(p).toVar()
+          return select(flight.equal(0), base, mix(base, fallGrain(p), flight))
+        }
         const bend = strandNoise(vec2(x.mul(.85), travel.mul(3.2))).sub(.5).toVar()
         const eddy = strandNoise(vec2(x.mul(3.8), travel.mul(12))).sub(.5).toVar()
         const strand = x.add(bend.mul(.38)).add(eddy.mul(.115)).toVar()
