@@ -42,10 +42,12 @@ export interface GliderDeployState {
   auto: boolean
   /** The board key was pressed in the air: stay open without holding jump. */
   latch: boolean
+  /** Let go on purpose in this fall: it stays down for the dive until a key asks again. */
+  dropped: boolean
   special: boolean
 }
 
-export const newGliderDeployState = (): GliderDeployState => ({ open: false, auto: false, latch: false, special: false })
+export const newGliderDeployState = (): GliderDeployState => ({ open: false, auto: false, latch: false, dropped: false, special: false })
 
 export interface GliderDeployInput {
   /** False on the ground, on a rail, towed, climbing, in liquid, upside down or switched off. */
@@ -66,15 +68,16 @@ export interface GliderDeployInput {
  * Held jump opens it above `GLIDER_MIN_CLEARANCE` once falling, and letting go drops it for a
  * dive. Pressing the board key in the air latches it open without a held key. On foot it also
  * opens by itself on a long fall or a forward leap from height, as the old precipice glide did,
- * and then stays open until the ground unless jump is tapped. It closes at the handoff height,
- * lower on foot than onto a live board.
+ * and then stays open until the ground unless jump is tapped. A board let go of stays down for
+ * the rest of that fall unless a key asks again. It closes at the handoff height, lower on foot
+ * than onto a live board.
  */
 export function stepGliderDeploy(state: GliderDeployState, q: GliderDeployInput): boolean {
   const pressed = q.special && !state.special
   const lifted = !q.special && state.special
   state.special = q.special
   if (!q.eligible || !Number.isFinite(q.altitude + q.vy)) {
-    state.open = state.auto = state.latch = false
+    state.open = state.auto = state.latch = state.dropped = false
     return false
   }
   if (pressed && q.altitude > GLIDER_MIN_CLEARANCE) state.latch = true
@@ -83,14 +86,15 @@ export function stepGliderDeploy(state: GliderDeployState, q: GliderDeployInput)
   const handoff = q.special ? GLIDER_BOARD_HANDOFF : GLIDER_FOOT_HANDOFF
   if (state.open) {
     if (hold) state.auto = false
-    if (q.altitude <= handoff || !(hold || state.auto)) state.open = state.auto = false
+    if (q.altitude <= handoff) state.open = state.auto = false
+    else if (!(hold || state.auto)) { state.open = false; state.dropped = true }
     return state.open
   }
   if (q.altitude <= Math.max(handoff, GLIDER_MIN_CLEARANCE)) return false
   if (hold && q.vy < -GLIDER_MIN_SINK) {
     state.open = true
     state.auto = false
-  } else if (!q.special && ((q.forward > 0.2 && q.altitude >= 4.5 && q.vy < -2.2) || (q.altitude >= 7.5 && q.vy < -6.8))) {
+  } else if (!state.dropped && !q.special && ((q.forward > 0.2 && q.altitude >= 4.5 && q.vy < -2.2) || (q.altitude >= 7.5 && q.vy < -6.8))) {
     // Trick flips on a live board use the same stick, so only a rider on foot gets this.
     state.open = state.auto = true
   }
@@ -164,7 +168,7 @@ export function gliderAero(q: GliderAeroInput, out: GliderAeroOut): GliderAeroOu
   sink *= 1 + 0.25 * Math.abs(Math.sin(bank)) / Math.sin(maxBank)
 
   const touchdown = GLIDER_TOUCHDOWN_SINK * scale
-  const lead = GLIDER_FLARE_HEIGHT + Math.max(0, -q.vy - touchdown) * 0.35
+  const lead = GLIDER_FLARE_HEIGHT + Math.max(0, -q.vy - touchdown) * 0.6
   const flare = smooth(1 - (q.clearance - GLIDER_FOOT_HANDOFF) / Math.max(0.1, lead - GLIDER_FOOT_HANDOFF))
   sink = mix(sink, Math.min(sink, touchdown), flare)
   if (Number.isFinite(q.landSpeed)) forward = mix(forward, Math.min(forward, Math.max(0, q.landSpeed)), flare)
@@ -172,10 +176,10 @@ export function gliderAero(q: GliderAeroInput, out: GliderAeroOut): GliderAeroOu
   const rx = -q.fz, rz = q.fx
   const vf = q.vx * q.fx + q.vz * q.fz
   const vl = q.vx * rx + q.vz * rz
-  const air = clamp(Math.hypot(vf, vl) / (6 * scale), 0.35, 1)
-  const along = clamp((forward - vf) * 1.4, -0.9 * g, 0.9 * g)
+  const air = clamp(Math.hypot(vf, vl) / (3.4 * scale), 0.35, 1)
+  const along = clamp((forward - vf) * (1.4 + 2.6 * flare), -0.9 * g, 0.9 * g)
   const across = -vl * 3.2
-  const lift = clamp(g + (q.updraft - sink - q.vy) * (2.6 + 3.2 * flare), 0, (2.2 + 0.8 * flare) * g) * mix(air, 1, flare)
+  const lift = clamp(g + (q.updraft - sink - q.vy) * (2.6 + 4.4 * flare), 0, (2.2 + 0.8 * flare) * g) * mix(air, 1, flare)
   const blend = clamp(q.blend, 0, 1)
   out.ax = (q.fx * along + rx * across) * blend
   out.ay = lift * blend

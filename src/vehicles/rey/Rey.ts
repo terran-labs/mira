@@ -250,6 +250,8 @@ export class Rey extends Vehicle {
   private wobble = 0
   private wobbleClock = 0
   private airTime = 0
+  /** Jump has been held without a break since the glider was open. */
+  private gliderJumpHeld = false
   cleanLandings = 0
   sketchyLandings = 0
   /** How the last board landing from real air was judged. */
@@ -716,7 +718,7 @@ export class Rey extends Vehicle {
       this.stabilizeUpright(dt, (fz * f.x - fx * f.z) * 9, 14)
       this.writer.applyImpulse(this.ledge.impulse, true)
       this.glideBlend = this.wasGlidingTimer = 0
-      this.gliderOpen = this.gliderDeploy.open = this.gliderDeploy.auto = this.gliderDeploy.latch = false
+      this.gliderOpen = this.gliderDeploy.open = this.gliderDeploy.auto = this.gliderDeploy.latch = this.gliderDeploy.dropped = false
       this.wingsOpen = false
       this.groundedNow = false
       this.wheelsGrounded = 0
@@ -734,7 +736,10 @@ export class Rey extends Vehicle {
 
     // --- 1. Automatic Hoverboard Maglev Landing Cushion on tall drops / precipice glides (over solid terrain) ---
     const fromGlide = this.glideBlend > 0.08 || this.wasGlidingTimer > 0
-    const cushion = !isLiquid && !this.railGrinding && !this.gliderOpen
+    // The glider rounds out its own landing. Straight after its handoff the cushion would lift
+    // him off the ground he has just reached, unless he let go high up (`wasGlidingTimer`).
+    const gliderLanded = this.gliderRecent > 0 && this.wasGlidingTimer <= 0
+    const cushion = !isLiquid && !this.railGrinding && !this.gliderOpen && !gliderLanded
       ? computeMaglevLandingCushion(clearance, v.y, g, reyMaglevCushion.value, fromGlide)
       : { active: false, upwardAccel: 0, flare: 0 }
     if (cushion.active) {
@@ -769,6 +774,10 @@ export class Rey extends Vehicle {
     this.gliderOpen = stepGliderDeploy(this.gliderDeploy, ask)
     // Overhead from this step on, the board carries nothing.
     if (this.gliderOpen) this.boardActive = false
+    // The jump key that held the board overhead is still down at touchdown. It must not charge
+    // an ollie he never asked for: the next ollie needs a fresh press.
+    if (this.gliderOpen && jumpHeld) this.gliderJumpHeld = true
+    else if (!jumpHeld) this.gliderJumpHeld = false
     // Let go high up and the fall is caught by the maglev cushion, as after any glide.
     if (wasOpen && !this.gliderOpen && airAltitude > GLIDER_FLARE_HEIGHT * 2) this.wasGlidingTimer = 1.2
     this.glideBlend += (Number(this.gliderOpen) - this.glideBlend) * (1 - Math.exp(-3 * dt / GLIDER_SWING))
@@ -811,7 +820,7 @@ export class Rey extends Vehicle {
       this.slide = 0
       this.stepOnFoot(dt, m, g, fx, fz, rx, rz, nx, ny, nz, v, forwardVel, lateralVel, liquidY, inDeepLiquid, jumpPressed)
     } else if (!this.railGrinding) {
-      this.stepHoverboard(dt, m, g, fx, fz, rx, rz, v, w, forwardVel, lateralVel, clearance, isLiquid, nx, ny, nz, surfaceVy, wakeRamp, jumpPressed, jumpHeld)
+      this.stepHoverboard(dt, m, g, fx, fz, rx, rz, v, w, forwardVel, lateralVel, clearance, isLiquid, nx, ny, nz, surfaceVy, wakeRamp, jumpPressed, jumpHeld && !this.gliderJumpHeld)
     } else {
       resetOllie(this.ollie)
       resetPump(this.pump)
@@ -977,7 +986,7 @@ export class Rey extends Vehicle {
     this.slide = this.wobble = this.wobbleClock = this.airTime = 0
     this.carve.forward = this.carve.lateral = this.carve.slip = 0
     this.lastLanding = null
-    this.gliderOpen = this.gliderDeploy.open = this.gliderDeploy.auto = this.gliderDeploy.latch = false
+    this.gliderOpen = this.gliderDeploy.open = this.gliderDeploy.auto = this.gliderDeploy.latch = this.gliderDeploy.dropped = false
     this.gliderDeploy.special = this.input.special
     this.gliderBank = this.gliderPitch = this.gliderRecent = 0
     this.gliderOut.flare = 0

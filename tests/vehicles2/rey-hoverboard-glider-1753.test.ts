@@ -104,7 +104,8 @@ describe('hoverboard carving and power slide (#1753)', () => {
     const { rey, input, tick, speed, upY, finite, writes } = spawn()
     input.special = true
     tick(60)
-    const turn = (keep: number) => {
+    // `steer` 0 coasts straight for `coast` steps: what the glide drag alone takes in that time.
+    const turn = (keep: number, steer = 1, coast = 0) => {
       params.set(reyCarveKeep.def.id, keep)
       // A push along the board, not a placement.
       const v = rey.body.linvel(), f = new Vector3(0, 0, -1).applyQuaternion(rey.object.quaternion).setY(0).normalize()
@@ -112,25 +113,29 @@ describe('hoverboard carving and power slide (#1753)', () => {
       input.x = 0
       tick(10)
       const start = speed(), yaw0 = Math.atan2(f.x, f.z)
-      input.x = 1
-      let turned = 0
-      for (let i = 0; i < 4 / DT && turned < Math.PI / 2; i++) {
+      input.x = steer
+      let turned = 0, steps = 0
+      for (let i = 0; steer ? i < 4 / DT && turned < Math.PI / 2 : i < coast; i++) {
         tick()
+        steps++
         const d = new Vector3(0, 0, -1).applyQuaternion(rey.object.quaternion)
         turned = Math.abs(Math.atan2(Math.sin(Math.atan2(d.x, d.z) - yaw0), Math.cos(Math.atan2(d.x, d.z) - yaw0)))
         expect(upY()).toBeGreaterThan(0.7)
       }
       input.x = 0
-      expect(turned).toBeGreaterThanOrEqual(Math.PI / 2 - 0.05)
-      return speed() / start
+      if (steer) expect(turned).toBeGreaterThanOrEqual(Math.PI / 2 - 0.05)
+      return { kept: speed() / start, steps }
     }
-    const kept = turn(reyCarveKeep.def.default)
+    const carved = turn(reyCarveKeep.def.default)
     tick(40)
     const lost = turn(0)
-    // Glide drag takes its share in both runs. The edge must not take much more.
-    expect(kept).toBeGreaterThan(0.85)
-    expect(kept).toBeLessThanOrEqual(1.001)
-    expect(kept).toBeGreaterThan(lost + 0.04)
+    tick(40)
+    const coasted = turn(reyCarveKeep.def.default, 0, carved.steps)
+    // Glide drag takes its share of a straight run too. The edge must take little more, give
+    // nothing from nowhere, and a board with no carve return must lose clearly more.
+    expect(carved.kept).toBeGreaterThan(coasted.kept * 0.94)
+    expect(carved.kept).toBeLessThanOrEqual(1.001)
+    expect(carved.kept).toBeGreaterThan(lost.kept + 0.04)
     expect(finite()).toBe(true)
     for (const write of writes) expect(write).not.toHaveBeenCalled()
   })
