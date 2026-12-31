@@ -39,7 +39,7 @@ import { FaunaBatch } from '../worldFauna/batch'
 import { randomStream, type Coat } from '../worldFauna/sculpt'
 import { seaSkin } from './skin'
 
-export interface SeaFamilyContext { data: TerrainData; game: Game; look?: TerrainMaterial }
+export interface SeaFamilyContext { data: TerrainData; game: Game; look?: TerrainMaterial; clear?: (x: number, z: number, radius: number) => boolean }
 
 /** An animal that carries the tight force field. */
 export interface Shielded {
@@ -138,6 +138,8 @@ export interface SeaStage {
   mobile: boolean
   data: TerrainData
   fields: SeaFields
+  /** Optional real-time solid rock/building obstacle clearance predicate (#1738). */
+  clear?: (x: number, z: number, radius: number) => boolean
   /**
    * Leave a skin for later: it is sculpted into `coat` in the order asked, while the entry's shaders compile (#1113).
    * Make the root and its joints now. They are what a pose moves and what Search and the links ask about.
@@ -326,7 +328,7 @@ function* mount<P extends SeaPlan>(
     else drain(sculpt())
   }
   const later: SeaStage['later'] = sculpt => laterSteps(function* () { sculpt() })
-  const cast = yield* build({ game, group, coat, mobile, data, fields, later, laterSteps, look: ctx.look }, plan)
+  const cast = yield* build({ game, group, coat, mobile, data, fields, clear: ctx.clear, later, laterSteps, look: ctx.look }, plan)
   taken.drop = () => { cast.dispose(); putAway() }
   const coats = new LateJob(coatSteps())
   if (skins.length) {

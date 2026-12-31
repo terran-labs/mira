@@ -31,6 +31,10 @@ import { sandTracks } from './sand'
 import { greeter, type Visit } from './visit'
 
 const kind = 'monk-seals'
+/** Hero Monk Seal LOD 0 distances (metres): keep full near geometry past 25 m on Desktop and Phone (#1738). */
+export const MONK_SEAL_NEAR_DESKTOP = 28
+export const MONK_SEAL_NEAR_MOBILE = 26
+export const MONK_SEAL_MID = 44
 const family = ['adult','pup','elder','adult'] as const
 type Neighbours = { plan(): TropicSeaPlan; palette: ReturnType<typeof seaSkin> }
 export interface MonkFamily extends CastMember {
@@ -185,8 +189,10 @@ function* build(made:{drop():void}, ctx:WorldFaunaContext, reef?:Neighbours): Ge
       }
       if (nearBeach) {
         if (!game.isPaused) trip = invite?.(frame.t,frame.vehicles)
+        const solidClear = (wx: number, wz: number, r: number) =>
+          b.clear(wx, wz, r) && (ctx.clear?.(wx, wz, r) ?? true)
         for (let i=0;i<seals.length;i++) {
-          const p = poses[i] = sealAt(b,i,frame.t,ground,frame.vehicles,trip,poseBufs[i])
+          const p = poses[i] = sealAt(b,i,frame.t,ground,frame.vehicles,trip,poseBufs[i],solidClear)
           fields.sync(shields[i],fits[i],x+p.x-b.x,p.y,z+p.z-b.z,p.yaw,frame,!visible)
         }
         posesFresh = true
@@ -199,20 +205,23 @@ function* build(made:{drop():void}, ctx:WorldFaunaContext, reef?:Neighbours): Ge
     }
     if (!visible) return
     if (!posesFresh) {
-      for (let i=0;i<seals.length;i++) poses[i] = sealAt(b,i,frame.t,ground,frame.vehicles,trip,poseBufs[i])
+      const solidClear = (wx: number, wz: number, r: number) =>
+        b.clear(wx, wz, r) && (ctx.clear?.(wx, wz, r) ?? true)
+      for (let i=0;i<seals.length;i++) poses[i] = sealAt(b,i,frame.t,ground,frame.vehicles,trip,poseBufs[i],solidClear)
       posesFresh = true
     }
     top.visible = true
     top.position.set(x,0,z)
     tracks.move(x,z)
     tracks.mesh.visible = Math.hypot(x-eye.x,z-eye.z)<40*range
+    const nearDist = Math.max(25, (mobile ? MONK_SEAL_NEAR_MOBILE : MONK_SEAL_NEAR_DESKTOP) * (faunaDetail.value ? 1 : 0.96))
     for (let i=0;i<seals.length;i++) {
       const {root,model} = seals[i], p = poses[i]
       const dx = p.x-b.x, dz = p.z-b.z
       const d = Math.hypot(x+dx-eye.x,p.y-eye.y,z+dz-eye.z)/range
       root.visible = d<(mobile?78:120)
       if (!root.visible) continue
-      root.userData.level = d<(faunaDetail.value?12:7)?0:d<31?1:2
+      root.userData.level = d<nearDist?0:d<MONK_SEAL_MID?1:2
       root.position.set(dx,p.y,dz)
       root.rotation.set(p.roll,p.yaw,p.pitch,'YZX')
       model.pose(p.pose,frame.t)

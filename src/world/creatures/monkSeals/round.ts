@@ -110,7 +110,52 @@ function resetPose(p: MonkPose): MonkPose {
 }
 
 type Ground = (x:number,z:number)=>number
-export function sealAt(b:Beach, member:number, now:number, ground:Ground, cars:readonly WorldPerson[], trip?:Visit, outPose?:MonkPose) {
+/** Real-time obstacle check: true when a seal of `radius` centred at `(worldX, worldZ)` clears rocks, cliffs, and caverns (#1738). */
+export type MonkObstacleCheck = (worldX: number, worldZ: number, radius: number) => boolean
+
+/** Nudge offshore swimming or car-detouring seals away from rocks, boulders, and steep submerged walls (#1738). */
+function clearObstacle(
+  b: Beach,
+  u: number,
+  v: number,
+  radius: number,
+  swim: boolean,
+  ground: Ground,
+  solidClear?: MonkObstacleCheck,
+): { u: number; v: number } {
+  const safe = (cu: number, cv: number) => {
+    const pt = point(b, cu, cv)
+    if (solidClear && !solidClear(pt.x, pt.z, radius)) return false
+    if (swim && cv < -5) {
+      const centerD = b.sea - ground(pt.x, pt.z)
+      if (!Number.isFinite(centerD) || centerD < 0.7) return false
+      for (let k = 0; k < 6; k++) {
+        const a = (k * Math.PI) / 3
+        const d = b.sea - ground(pt.x + Math.cos(a) * radius, pt.z + Math.sin(a) * radius)
+        if (!Number.isFinite(d) || d < 0.45 || Math.abs(d - centerD) > radius * 1.15) return false
+      }
+    }
+    return true
+  }
+  if (safe(u, v)) return { u, v }
+  for (let ring = 0.6; ring <= 6.0; ring += 0.6) {
+    let bestU = u, bestV = v, bestScore = Infinity
+    for (let k = 0; k < 16; k++) {
+      const a = (k * 2 * pi) / 16
+      const cu = u + Math.cos(a) * ring
+      const cv = v + Math.sin(a) * ring
+      if (!safe(cu, cv)) continue
+      // Prefer shifting gently seaward when swimming, or minimal displacement on sand.
+      const bias = swim && cv > v ? 0.6 : 0
+      const score = ring + bias
+      if (score < bestScore) { bestScore = score; bestU = cu; bestV = cv }
+    }
+    if (Number.isFinite(bestScore)) return { u: bestU, v: bestV }
+  }
+  return { u, v }
+}
+
+export function sealAt(b:Beach, member:number, now:number, ground:Ground, cars:readonly WorldPerson[], trip?:Visit, outPose?:MonkPose, solidClear?:MonkObstacleCheck) {
   const pup = member===1, scale = pup?.51:1
   const t = cycle(now-(pup?.55:0),48)
   const pose = outPose ? resetPose(outPose) : resting()
@@ -147,6 +192,12 @@ export function sealAt(b:Beach, member:number, now:number, ground:Ground, cars:r
       const amount = Math.max(0,radius-spare)*(1-smooth(Math.abs(v-c.v),radius,radius+3))
       u += side*amount*(1-smooth(Math.abs(spare),radius,radius+3))
     }
+  }
+
+  if (solidClear || swim) {
+    const nudged = clearObstacle(b, u, v, scale * 1.15, Boolean(swim), ground, solidClear)
+    u = nudged.u
+    v = nudged.v
   }
 
   const {x,z} = point(b,u,v)
