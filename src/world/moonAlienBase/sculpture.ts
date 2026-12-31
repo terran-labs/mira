@@ -3,7 +3,7 @@ import { attribute, mix, normalViewGeometry, positionGeometry, positionViewDirec
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { markStaticCurveTree } from '../curve'
 import { retire } from '../../core/retire'
-import { court, gem, manta, orbit, sentinels } from './shapes'
+import { court, gem, manta, orbit, sentinels, spire } from './shapes'
 import type { Flight } from './flight'
 
 /** Build the TSL graph only after a lunar site has been found. */
@@ -54,8 +54,8 @@ export function sculpture(ground: (x: number, z: number) => number) {
   meshes.push(reflections)
   root.add(reflections)
 
-  const core = add(gem(3.05), 'opal')
-  const rings = [add(orbit(5.5, true), 'latitude'), add(orbit(6.65, false), 'longitude')]
+  const core = add(spire(), 'opal')
+  const rings = [add(orbit(11.8, true), 'latitude'), add(orbit(15.6, false), 'longitude')]
   const mother = add(manta(), 'manta')
   mother.castShadow = true
   const scout = new T.Group()
@@ -77,14 +77,14 @@ export function sculpture(ground: (x: number, z: number) => number) {
 
   function animate(f: Flight, player: T.Vector3) {
     const t = clock.value = f.time
-    core.position.y = 27 + .48 * Math.sin(t * .67)
+    core.position.y = 31 + .48 * Math.sin(t * .67)
     core.rotation.y = t * .34
     pearl.rotation.y = -t
     pylons.position.y = .28 * Math.sin(t)
     rings.forEach((m, i) => {
       const sign = i ? -1 : 1
       m.position.copy(core.position)
-      m.rotation.set(.6 + .4 * i, sign * t * .32, .4 * sign, 'YXZ')
+      m.rotation.set(.46 + .86 * i, sign * t * .17, .46 * sign, 'YXZ')
       gyros[i].rotation.set(1.12, sign * t * 1.1, sign * .91, 'YXZ')
     })
     beams.forEach(({ craft, cone, strength }, i) => {

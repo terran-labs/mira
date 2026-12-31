@@ -25,6 +25,14 @@ class Shell {
     g.dispose()
   }
 
+  // Each plate owns its normals, including the narrow bevels beside the light wells.
+  plate(a: Point, b: Point, c: Point, d: Point, hex: number, light = 0) {
+    const i = this.positions.length / 3, tint = new T.Color(hex)
+    this.positions.push(...a, ...b, ...c, ...d)
+    for (let j = 0; j < 4; j++) this.inks.push(tint.r, tint.g, tint.b, light)
+    this.indices.push(i, i+1, i+2, i, i+2, i+3)
+  }
+
   /** Sweep a closed section along an open spine. Share the seam normals. */
   sweep(rows: number, sides: number, at: (t: number, a: number) => Point, hex: number) {
     const base = this.positions.length / 3, c = new T.Color(hex)
@@ -57,9 +65,42 @@ class Shell {
 }
 
 export const blades = [
-  { angle: .14, height: 33 }, { angle: 2.94, height: 40 },
-  { angle: 4.11, height: 28 }, { angle: 5.18, height: 36 },
+  { angle: .14, height: 49 }, { angle: 2.94, height: 55 },
+  { angle: 4.11, height: 63 }, { angle: 5.18, height: 59 },
 ]
+
+// Radius, height, half-depth, half-width and tangential displacement.
+// The long faces fold inwards to form two recessed luminous channels.
+type Course = [number, number, number, number, number]
+const obsidian = 0x16142e, alloy = 0x6568a1
+function prism(shell: Shell, angle: number, courses: Course[], light: number) {
+  const ux = cos(angle), uz = sin(angle)
+  const section = [
+    [1, -.66], [1, .66], [.75, 1], [.28, 1], [.16, .78], [-.16, .78], [-.28, 1], [-.75, 1],
+    [-1, .66], [-1, -.66], [-.75, -1], [-.28, -1], [-.16, -.78], [.16, -.78], [.28, -1], [.75, -1],
+  ]
+  const rings = courses.map(([r, y, depth, width, shift]) => section.map(([u, v]): Point => {
+    const x = r + u*depth, z = shift + v*width
+    return [ux*x - uz*z, y, uz*x + ux*z]
+  }))
+  for (let j = 0; j < section.length; j++) {
+    const k = (j+1) % section.length, face = j % 8
+    const metal = face === 1 || face === 7 ? alloy : face === 0 ? blue : obsidian
+    for (let i = 1; i < rings.length; i++) {
+      const a = rings[i-1], b = rings[i]
+      const lit = face === 4 && i > 1 && i < rings.length-1
+      shell.plate(a[j], b[j], b[k], a[k], lit ? light : metal, lit ? 3 : 0)
+    }
+  }
+  // Close each cap in strips across the two mirrored halves of the section.
+  for (const ring of [rings[0], rings.at(-1)!]) {
+    for (let j = 0; j < 7; j++) {
+      const a = ring[(16-j)%16], b = ring[j+1], c = ring[j+2], d = ring[15-j]
+      if (ring === rings[0]) shell.plate(a, b, c, d, alloy)
+      else shell.plate(d, c, b, a, alloy)
+    }
+  }
+}
 
 export function court(ground: Ground) {
   const hull = new Shell(), trim = new Shell()
@@ -81,38 +122,34 @@ export function court(ground: Ground) {
   disc.setAttribute('position', new T.Float32BufferAttribute(points, 3))
   disc.setIndex(index)
   hull.add(disc, glass)
-  for (const r of [2.2, 5.6, 11.8, 12.6]) {
-    trim.ring(r, -.045, .088, pearl)
-    trim.ring(r - .16, 0, .045, r > 6 ? cyan : gold, 2.8)
-  }
-  for (let k = 0; k < 12; k++) {
-    const a = k * turn / 12
-    for (const side of [-1, 1]) trim.vein(t => {
-      const r = 5.85 + 5.6 * t, theta = a + side * .244 * (1 - t * t)
-      return [r * cos(theta), .015, r * sin(theta)]
-    }, .046, k % 3 ? violet : cyan, 1.65, 10)
+  // Broken radial script. Leave the centre dark to reflect the suspended spire.
+  for (const r of [3, 5.6, 12.4]) trim.ring(r, -.035, .09, r < 4 ? gold : cyan, 2.4)
+  for (let i = 0; i < 24; i++) {
+    const a = turn*i/24
+    const p = (r: number, x: number): Point => [r*cos(a)-x*sin(a), .025, r*sin(a)+x*cos(a)]
+    const start = i%3 ? 8.3 : 6
+    trim.plate(p(start, -.14), p(start, .14), p(10, .14), p(10, -.14), i%3 ? violet : gold, 2)
+    for (const side of [-1, 1]) {
+      const q = (r: number, x: number) => p(r, side*x)
+      const a = q(9.9, 0), b = q(10.3, 0), c = q(11.35, 1.05), d = q(10.95, 1.05)
+      if (side > 0) trim.plate(a, d, c, b, cyan, 2)
+      else trim.plate(b, c, d, a, cyan, 2)
+    }
   }
 
-  const feet = blades.map(({ angle, height }) => {
-    const ux = cos(angle), uz = sin(angle)
-    // A scimitar section with a twisting spine and a thin returning tine.
-    const blade = (t: number, a: number, tine = false): Point => {
-      const u = 1 - t
-      const r = 21 + 6 * sin(PI * t) - 13 * t ** 3 + (tine ? 4.6 * sin(PI * t) : 0)
-      const w = (tine ? 1.35 : 4.1) * (.012 + u ** .7) * (1 + .25 * sin(PI * t))
-      const along = r + w * cos(a), across = 6 * sin(PI * t * .75) - w * .59 * sin(a)
-      return [ux * along - uz * across, -4 + (height + 4) * t - (tine ? 4 * t : 0), uz * along + ux * across]
-    }
-    hull.sweep(36, 14, (t, a) => blade(t, a), glass)
-    hull.sweep(32, 10, (t, a) => blade(t, a, true), blue)
-    for (const side of [-1, 1]) {
-      trim.vein(t => blade(t, side * PI * .52), .13, cyan, 3.8)
-      trim.vein(t => blade(t, side * PI * .64), .053, gold, 2.7)
-      trim.vein(t => blade(t, side * PI * .35, true), .085, violet, 3.6)
-    }
-    trim.vein(t => blade(t, PI), .18, pearl, .35)
-    trim.vein(t => blade(t, 0, true), .12, gold, 1.5)
-    return { x: 24 * ux - uz, z: 24 * uz + ux, radius: 5.6, topY: height }
+  const feet = blades.map(({ angle, height: h }, i) => {
+    // A pair of split pylons. The heel sinks into the regolith, the
+    // outer spur leans away and the tall jaw reaches back over the ring.
+    prism(hull, angle, [
+      [22, -5, 5, 4, 0], [22, .6, 5, 4, 0], [22, 2, 4.3, 3.2, 0],
+      [25, h*.42, 5.2, 4.6, 2], [24, h*.68, 4.8, 4, 3],
+      [16, h*.85, 3.8, 2.5, 4], [9, h-1, .75, .6, 6], [8, h, .2, .15, 6],
+    ], i%2 ? cyan : gold)
+    prism(hull, angle, [
+      [26, -4, 2, 2, 0], [26, 1, 2, 2, 0], [29, 9, 2.7, 3.2, -2],
+      [32, h*.51, 2.6, 2.2, -5], [31, h*.75, .6, .55, -6], [30, h*.8, .12, .15, -6],
+    ], violet)
+    return { x: 23*cos(angle), z: 23*sin(angle), radius: 6.4, topY: h }
   })
   return { solid: hull.finish(), inlay: trim.finish(), feet }
 }
@@ -142,14 +179,37 @@ export function gem(size: number) {
   return s.finish()
 }
 
+/** A luminous spine inside a cage of detached, polished facets. */
+export function spire() {
+  const s = new Shell()
+  s.add(new T.OctahedronGeometry(1).scale(3.6, 9.3, 3.6), cyan, 3)
+  for (let i = 0; i < 6; i++) {
+    const angle = turn*i/6
+    prism(s, angle, [
+      [.42, -10, .18, .12, 0], [4.6, -3, .66, 1.2, 0], [5, 0, .78, 1.55, 0],
+      [4.6, 3, .66, 1.2, 0], [.42, 10, .18, .12, 0],
+    ], gold)
+    s.vein(t => {
+      const r = 1 + 6*sin(t*PI), a = angle + PI/6
+      return [r*cos(a), 18*t-9, r*sin(a)]
+    }, .065, violet, 4, 16)
+  }
+  return s.finish()
+}
+
 export function orbit(radius: number, inner: boolean) {
   const s = new Shell()
-  s.ring(radius, 0, .16, pearl, .15)
-  s.ring(radius - .17, 0, .075, inner ? cyan : violet, 5)
-  for (let i = 0; i < 3; i++) {
-    const angle = i * turn / 3
-    s.vein(t => [cos(angle + t) * radius, .15, sin(angle + t) * radius], .065, gold, 4, 14)
-    s.add(new T.OctahedronGeometry(.32).translate(radius * cos(angle), 0, radius * sin(angle)), cyan, 5)
+  const width = radius*.033
+  s.ring(radius, 0, width, alloy, .12)
+  s.ring(radius-width, 0, width*.52, inner ? cyan : violet, 4)
+  for (let i = 0; i < 12; i++) {
+    const a = i * turn / 12
+    const x = radius*cos(a), z = radius*sin(a)
+    s.add(new T.OctahedronGeometry(width*2).scale(1, 2, 1).translate(x, 0, z), i%3 ? pearl : gold, i%3 ? .3 : 3)
+    s.vein(t => {
+      const b = a+.08+t*.31, r = radius+width
+      return [cos(b)*r, 0, sin(b)*r]
+    }, width*.35, gold, 3, 5)
   }
   return s.finish()
 }
