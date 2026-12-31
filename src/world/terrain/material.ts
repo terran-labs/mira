@@ -37,7 +37,7 @@ import {
   DESERT_WIND, LOOK_DESERT_SAND, applyAeolianSandColor, applyAeolianSandRoughness, makeAeolianSandSignal, uSandCraft,
 } from './aeolianSand'
 import { applyFireHistory } from './fireHistoryShading'
-import { fireReflection, fireSpecular } from './fireReflection'
+import { FIRE_ROCK, fireReflection, fireSpecular } from './fireReflection'
 import { exposedGlass, openGlass, openGlassLighting, volcanicRifts } from './volcanicRifts'
 import { PAD_SURFACE_RADIUS, ROAD_WIDTH } from './roadConstants'
 import { PLANET_ROAD_SURFACES, rasterCauseway, roadSurfacePaletteFor, volcanicMasonry } from './routeSurface'
@@ -3577,7 +3577,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   // Expose the unperturbed geometric normal so grazing vehicle headlights blend cleanly without
   // screen-space bump-normal zebra/diffractive streaks (#1278).
   ;(material as unknown as { headlightBaseNormal?: GroundNode }).headlightBaseNormal = baseHeadlightNormal
-  let reflectedSky: GroundNode | null = null
   const groundMinimum = (reflection: GroundNode | null): GroundNode => Fn(() => {
     const out = vec3(0).toVar()
     // Inside a cave the cave's minimum; in the open at night the open ground's, which is kept above it so
@@ -3589,8 +3588,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   })()
   const caveGroundMinimum = groundMinimum(null)
   // `contact`: the #685 trial contact from the banks (bankGround), (height, weight, gloss), while they are drawn.
-  const buildBaseEmissive = (withLava = biomeLava, withSeam = biomeSeam, withSnow = biomeSnow, withRouteLook = biomeRouteLook, withDecking = includeDecking, withKalraith = biomeKalraith, contact: GroundNode | null = null): GroundNode => {
-    let em: GroundNode = withRouteLook && withDecking ? curKerbMarkerEmissive : vec3(0)
+  const buildBaseEmissive = (reflection: GroundNode | null = null, contact: GroundNode | null = null): GroundNode => {
+    let em: GroundNode = biomeRouteLook && includeDecking ? curKerbMarkerEmissive : vec3(0)
     if (includeBasalt) {
       // A little caldera light on the exposed kerb tops. Reserve hot amber for the incisions.
       const face = curLookPat.z.mul(float(1).sub(curLookPat.y.mul(0.42)))
@@ -3599,16 +3598,16 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       em = vec3(0.031, 0.016, 0.011).mul(rim).add(scattered).mul(face)
         .add(vec3(0.37, 0.078, 0.009).mul(curLookAux.z))
     }
-    if (withLava) em = em.add(vec3(1.0, 0.2, 0.02).mul((contact ? makeShoreGlow(contact) : shoreGlow).add(lakeGlow)).mul(glow))
-    if (withKalraith || withSeam) em = em.add(curRift.xyz)
-    if (withSnow) {
+    if (biomeLava) em = em.add(vec3(1.0, 0.2, 0.02).mul((contact ? makeShoreGlow(contact) : shoreGlow).add(lakeGlow)).mul(glow))
+    if (biomeKalraith || biomeSeam) em = em.add(curRift.xyz)
+    if (biomeSnow) {
       const snowSky = biomeGranitic ? vec3(0.027, 0.031, 0.036) : vec3(0.055 * 0.45, 0.125 * 0.45, 0.25 * 0.45)
       em = em.add(snowSky.mul(curSnowShadowAmt))
     }
     // Cave floors never go fully black either (#715): where the terrain's own ground runs inside a cave,
     // the same faint cool minimum as the cave rock, scaled by neither the night level, the depth nor the
     // ground's colour, and nothing in open air.
-    em = em.add(biomeFire ? groundMinimum(reflectedSky) : caveGroundMinimum)
+    em = em.add(reflection ? groundMinimum(reflection) : caveGroundMinimum)
     return em
   }
 
@@ -4126,7 +4125,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const crack = crackDark(), hollow: GroundNode = crack ? float(bakedAo).mul(float(1).sub(crack.mul(FAULT_CRACK.shade))) : bakedAo
     // Restore the original graph only when leaving a glazed or a cracked variant.
     let ownAo = crack ? skipInNormalsPrePass(hollow, float(1)) : groundAo
-    reflectedSky = null
+    let reflectedSky: GroundNode | null = null
     if (biomeFire) {
       // Roots use the depth of weathered material. Only its pockets in
       // hollows collect loose loam. Use the existing 8 and 20 m cavity bake.
@@ -4141,7 +4140,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       // photographed scree must not colour a glass plate in open sunlight.
       const baseColour = vec3(material.colorNode as GroundNode).toVar()
       const value = baseColour.dot(vec3(.24, .6, .16)).clamp(0, .12)
-      const rock = mix(color(0x101222), color(0x303754), smoothstep(0, .10, value))
+      const rock = mix(color(FIRE_ROCK[0]), color(FIRE_ROCK[1]), smoothstep(0, .10, value))
       const grain = fine.mul(.19).add(mid.mul(.11)).add(1)
       const crust = mix(rock, loam, soil).mul(grain).mul(curRift.w)
       // Use the rendered plane on rock. The collar turning into a cave
@@ -4186,7 +4185,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         const up = cameraViewMatrix.mul(vec4(0, 1, 0, 0)).xyz
         material.normalNode = mix(vec3(shadedNormal), up, glaze.mul(0.94)).normalize()
       }
-      material.emissiveNode = buildBaseEmissive()
+      material.emissiveNode = buildBaseEmissive(reflectedSky)
       applyDdgi()
       wrapPrePassOutputs()
       return
@@ -4200,7 +4199,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const bank = bankGround(p, surfaceNormal, camDist, material.colorNode, material.roughnessNode, time, contactGloss)
     material.colorNode = bank.colour
     material.roughnessNode = bank.roughness
-    material.emissiveNode = buildBaseEmissive(biomeLava, biomeSeam, biomeSnow, biomeRouteLook, includeDecking, biomeKalraith, bank.contact).add(bank.light)
+    material.emissiveNode = buildBaseEmissive(reflectedSky, bank.contact).add(bank.light)
     applyDdgi()
     wrapPrePassOutputs()
   }

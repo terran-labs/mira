@@ -8,6 +8,7 @@ type Signal = any // TSL node
 // Hemisphere radiance, in scene units. Share the sky already sampled by
 // the environment, including its fade at night, without a cube map read.
 const sky = uniform(0).setGroup(renderGroup).onRenderUpdate(() => skyAccessLight.sky)
+export const FIRE_ROCK = [0x101222, 0x303754] as const
 const GLASS = {
   zenith: [.42, .57, 1],
   horizon: [1, .65, .96],
