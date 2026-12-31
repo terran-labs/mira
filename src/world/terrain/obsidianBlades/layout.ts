@@ -1,6 +1,6 @@
 import { fireRegionAt } from '../fireRegions'
 import { spread, type Direction } from './direction'
-import { placeShelves } from './ramps'
+import { placeShelves, rootClear } from './ramps'
 import { fissurePick, fractures } from '../fireCrust'
 import type { TerrainData, TerrainPass } from '../generate'
 import { rng, subSeed } from '../noise'
@@ -122,6 +122,19 @@ export const bladePass: TerrainPass = {
       }
       return false
     }
+    function fits(x: number, z: number, radius: number, giant: boolean, ridge: number) {
+      if (Math.max(Math.abs(x), Math.abs(z)) + radius + 6 >= size / 2) return false
+      const y = sample.heightAt(x, z)
+      if (y < 6 || y > 112 || sample.heightAt(x + 10, z) < y - 5) return false
+      if (data.roadDist[Math.round((z + size / 2) / cell) * n + Math.round((x + size / 2) / cell)] < radius + 6) return false
+      if (clusters.some(p => wrapDelta(x, p.x, size) ** 2 + wrapDelta(z, p.z, size) ** 2 < (p.radius + radius + (giant ? 70 : 128 - 85 * ridge) * scale) ** 2)) return false
+      if (crossesTrough(x, z, radius)) return false
+      if (!clear(data, x, z, radius)) return false
+      const r = .67 * radius
+      if (Math.min(sample.heightAt(x + r, z), sample.heightAt(x - r, z),
+        sample.heightAt(x, z + r), sample.heightAt(x, z - r)) < Math.max(3, y - 11)) return false
+      return true
+    }
     const target = s.spireHeight ? Math.round(size * size / (2048 * 2048) * 34) : 0
     const scale = Math.min(1, size / 2048)
     const next = rng(subSeed(data.seed, 1699))
@@ -131,24 +144,35 @@ export const bladePass: TerrainPass = {
     // smaller foothill outcrops occupy their wider reservations.
     for (let k = 0; k < attempts * 2 && clusters.length < target; k++) {
       if (k < attempts && giants === 2) k = attempts
-      const x = Math.round((next() - .5) * size / cell) * cell
-      const z = Math.round((next() - .5) * size / cell) * cell
+      let x = Math.round((next() - .5) * size / cell) * cell
+      let z = Math.round((next() - .5) * size / cell) * cell
       const { plains, ridge } = fireRegionAt(data, x, z)
       const roll = next()
       const giant = plains > .51 && giants < 2
       if (!giant && (k < attempts || next() > .11 + .89 * ridge)) continue
       const height = Math.min(140, (giant ? .71 + .12 * roll : .18 + .66 * roll + .19 * plains) * s.spireHeight) * scale
       const radius = 16 + height * .295
-      if (Math.max(Math.abs(x), Math.abs(z)) + radius + 6 >= size / 2) continue
-      const y = sample.heightAt(x, z)
-      if (y < 6 || y > 112 || sample.heightAt(x + 10, z) < y - 5) continue
-      if (data.roadDist[Math.round((z + size / 2) / cell) * n + Math.round((x + size / 2) / cell)] < radius + 6) continue
-      if (clusters.some(p => wrapDelta(x, p.x, size) ** 2 + wrapDelta(z, p.z, size) ** 2 < (p.radius + radius + (giant ? 70 : 128 - 85 * ridge) * scale) ** 2)) continue
-      if (crossesTrough(x, z, radius)) continue
-      if (!clear(data, x, z, radius)) continue
-      const r = .67 * radius
-      if (Math.min(sample.heightAt(x + r, z), sample.heightAt(x - r, z),
-        sample.heightAt(x, z + r), sample.heightAt(x, z - r)) < Math.max(3, y - 11)) continue
+      if (!fits(x, z, radius, giant, ridge)) continue
+      // The clipped pedestal's farthest corner is (1, 1/.78 - 1)
+      // in units of its radius. Try nearby sites without drawing another seed.
+      const root = radius * 1.04
+      if (!rootClear(data, x, z, root)) {
+        let found = false
+        search: for (let step = 1; step * cell <= radius; step *= 2) {
+          for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+            if (!i && !j) continue
+            const u = x + i * cell * step, v = z + j * cell * step
+            if (!rootClear(data, u, v, root)) continue
+            const region = fireRegionAt(data, u, v)
+            if (giant && region.plains <= .51 || !fits(u, v, radius, giant, region.ridge)) continue
+            x = u
+            z = v
+            found = true
+            break search
+          }
+        }
+        if (!found) continue
+      }
       if (giant) giants++
       clusters.push(outcrop(data, x, z, height, subSeed(data.seed, 16990 + k)))
     }
