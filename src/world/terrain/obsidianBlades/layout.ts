@@ -36,8 +36,8 @@ function clear(data: TerrainData, x: number, z: number, radius: number) {
       if (near(p, 88)) return true
       // Keep the mountain framed from an unoccupied landing pad. Allow
       // for a whole cluster and the outer ray of the arrival view cone.
-      if (!near(p, 220)) return false
-      const dx = wrapDelta(p.x, x, size), dz = wrapDelta(p.z, z, size)
+      if (p !== layout.spawns[0] || !near(p, 220)) return false
+      const dx = wrapDelta(x, p.x, size), dz = wrapDelta(z, p.z, size)
       const { gentleX, gentleZ } = layout.volcano
       const ahead = -dx * gentleX - dz * gentleZ
       return ahead > 0 && Math.abs(dx * gentleZ - dz * gentleX) < .6 * ahead + 1.2 * radius
