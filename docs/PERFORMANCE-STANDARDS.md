@@ -1248,8 +1248,10 @@ heights. An edit, a world arch or a missing plan leaves placement to the page.
 Glass still becomes solid under cover, with the same short task yields as the animals.
 Fire fetches its tree module during the flight. The first covered world draw requests the
 trees, their distant pictures and merged groundcover even over bare ground. Fire also requests
-the arrival volume and beam, the active waterline lens and any geyser sprites before staging
-the fleet. Once the banks are mapped, the liquid effects take the dive camera's position at
+the arrival volume, beam and cloud, pad motes, shared guide hologram, waterline lens and
+geyser sprites before staging the fleet. Both lava stone levels, embers and fumes join that
+draw with a small sample of the bank. Full stone placement still overlaps compilation.
+Once the banks are mapped, the liquid effects take the dive camera's position at
 zero elapsed time under cover. Later discovery still picks up slow imports and unmerged plants.
 A fresh automatic Rift entry also uses the terrain worker, which picks a canyon and room for the
 other drivers while generating the ground (#1097). Saved positions and invites keep their destinations.
