@@ -49,6 +49,10 @@ function facesSun(p: SpawnSpot, size: number): boolean {
 
 /** Terrain worker only. Return the same ordered places to every arrival in this world. */
 export function riftLanding(data: TerrainData, sea: number): RiftStart | undefined {
+  return surveyRift(data, sea)?.start
+}
+
+export function surveyRift(data: TerrainData, sea: number) {
   if (!hasMarsOceans(data.settings) || data.shaped || data.built?.length) return
   const s = new HeightSampler(data), pad = designedArrival(s), parts = data.spaceBases?.length ? baseParts(s) : []
   const { size, cell, heights, resolution } = data, period = resolution - 1, mask = period - 1
@@ -293,7 +297,7 @@ export function riftLanding(data: TerrainData, sea: number): RiftStart | undefin
     }
   }
 
-  function clearDrive(p: View, dx: number, dz: number) {
+  function clearDrive(p: SpawnSpot, dx: number, dz: number) {
     if (!laneDrives(h, p, -dx, -dz, 80)) return false
     for (let d = 2; d <= 80; d += 2) {
       const x = wrapCoord(p.x + d * dx, size), z = wrapCoord(p.z + d * dz, size)
@@ -302,7 +306,7 @@ export function riftLanding(data: TerrainData, sea: number): RiftStart | undefin
     return true
   }
 
-  function welcome(p: View, heading: number) {
+  function welcome(p: SpawnSpot, heading: number) {
     return !facesSun({ ...p, heading }, size)
       && open(p.x, p.y - SPAWN_CLEARANCE, p.z, -Math.sin(heading), -Math.cos(heading))
       && readArrivalView(s, p.x, p.z, heading, parts, sea, lane).kept
@@ -354,6 +358,20 @@ export function riftLanding(data: TerrainData, sea: number): RiftStart | undefin
     return best
   }
 
+  // The road and the skyline are known only after grading. Keep this
+  // survey local to the worker so a turn can use the same safety checks
+  // against the final heights without repeating the site search.
+  function survey(start: RiftStart) {
+    function allows(heading: number) {
+      const dx = -Math.sin(heading), dz = -Math.cos(heading), y = start.y - SPAWN_CLEARANCE
+      return clearDrive(start, dx, dz)
+        && shoulder(start.x, y, start.z, dx, dz, 1) >= 20
+        && shoulder(start.x, y, start.z, dx, dz, -1) >= 20
+        && welcome(start, heading)
+    }
+    return { start, allows }
+  }
+
   // On low ground the centre of the parking area can miss a small
   // patch of level sand. Refine at 2 m around paired walls, including
   // neighbouring squares on low ground. On plateaus rank both grids together.
@@ -368,7 +386,7 @@ export function riftLanding(data: TerrainData, sea: number): RiftStart | undefin
     }
     if (low) {
       const best = choose()
-      if (best) return best
+      if (best) return survey(best)
       choices.length = 0
     }
     for (const tile of cuts) {
@@ -378,7 +396,7 @@ export function riftLanding(data: TerrainData, sea: number): RiftStart | undefin
       }
     }
     const best = choose()
-    if (best) return best
+    if (best) return survey(best)
     choices.length = 0
   }
 }

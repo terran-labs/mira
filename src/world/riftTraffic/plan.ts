@@ -11,7 +11,8 @@ import { flattenRoads, MAX_GRADE, ROAD_WIDTH, type Road, type RoadPoint } from '
 import { HeightSampler, sealSeam } from '../terrain/sampler'
 import { structuralOccupancy } from '../terrain/sceneryOccupancy'
 import { hasMarsOceans } from '../terrain/settings'
-import { riftLanding } from '../terrain/riftLanding'
+import { riftFraming } from '../terrain/arrivalView'
+import { surveyRift } from '../terrain/riftLanding'
 import { materializationPointOf } from '../terrain/spawn'
 import type { TerrainOutcropping } from '../terrain/TerrainOutcroppings'
 import { destinations } from './sites'
@@ -229,16 +230,17 @@ function grade(data: TerrainData, ground: HeightSampler, path: Point[], protecte
  * for the worker and a page recovering from a worker failure. */
 export function finishRift(data: TerrainData, sea: number, progress?: (stage: string) => void) {
   const started = performance.now()
-  data.riftStart = riftLanding(data, sea)
+  const survey = surveyRift(data, sea)
+  data.riftStart = survey?.start
   data.timings.riftLanding = performance.now() - started
   if (data.shaped || data.built?.length) return
   progress?.('traffic')
   const began = performance.now()
-  data.riftTraffic = planTraffic(data, sea)
+  data.riftTraffic = planTraffic(data, sea, survey?.allows)
   data.timings.riftTraffic = performance.now() - began
 }
 
-export function planTraffic(data: TerrainData, sea: number): TrafficPlan | undefined {
+export function planTraffic(data: TerrainData, sea: number, allows?: (heading: number) => boolean): TrafficPlan | undefined {
   if (!hasMarsOceans(data.settings) || data.shaped || data.built?.length) return
   const { size }=data, ground=new HeightSampler(data)
   // A seed without a safe canyon still gets a road by its original pad.
@@ -255,8 +257,16 @@ export function planTraffic(data: TerrainData, sea: number): TrafficPlan | undef
   if(!targets)return
   const port=surface(data,targets.port,76)
   const seats=[start,...start.beside]
+  // Keep the shoulder from cutting a step across the first 45 m.
+  // Allow a grid cell beyond each wheel and room for the flat road.
+  const dx=-Math.sin(start.heading),dz=-Math.cos(start.heading)
   function occupied(x:number,z:number,r:number) {
     if(wrapDistance(x,z,start.x,start.z,size)>96) return false
+    if (data.riftStart) {
+      const u=wrapCoord(x-start.x,size),v=wrapCoord(z-start.z,size)
+      const d=Math.min(45,Math.max(0,u*dx+v*dz))
+      if ((u-d*dx)**2+(v-d*dz)**2<Math.min(10,r+1)**2) return true
+    }
     return seats.some(p=>wrapDistance(x,z,p.x,p.z,size)<r)
   }
   // Routes share a four metre sampling grid. Remember tested clearances
@@ -271,7 +281,6 @@ export function planTraffic(data: TerrainData, sea: number): TrafficPlan | undef
   }
   // Leave room for simultaneous arrivals. The road passes the group
   // beyond its seats, never between two of them.
-  const dx=-Math.sin(start.heading),dz=-Math.cos(start.heading)
   // Where the centre is blocked, try a shoulder before giving up.
   for (const [ahead,side] of [[56,0],[-56,0],[88,0],[128,0],[-104,0],[40,0],[72,0],
     [72,24],[72,-24],[104,32],[104,-32],[-72,24],[-72,-24],[160,0],[-144,0]]) {
@@ -287,12 +296,34 @@ export function planTraffic(data: TerrainData, sea: number): TrafficPlan | undef
     const town={...targets.town,yaw:route.yaw,y:ground.heightAt(targets.town.x,targets.town.z)}
     const plan: TrafficPlan = {town,deepCuts,port:port.centre,townPad:pad.centre,solar:canonical(route.solar,size),
       points:route.points,portStop:route.port,townStop:route.town,rocks}
-    plan.fallen = fallenRock(ground, plan, (x,z,r) => occupied(x,z,r+30) || blocked(x,z,r))
     plan.beacon = skyline(ground,plan,clearanceBlocked)
+    frameExit(plan)
+    plan.fallen = fallenRock(ground, plan, (x,z,r) => occupied(x,z,r+30) || blocked(x,z,r))
     // The roads have their final grade. Survey the lots here in the terrain worker
     // while it still owns the heights, before it transfers the world to the page.
     plan.plots = surveyPlots(town, ground)
     return plan
+  }
+  function frameExit(plan: TrafficPlan) {
+    const pad=data.riftStart
+    if (!pad || !allows) return
+    const framing=riftFraming(ground,pad.x,pad.z)
+    if (plan.beacon || framing(pad.heading,12)) return
+    // Stay on the same sunlit floor. A small turn can put both a
+    // shoulder and the town relay in view after the road is graded.
+    let best=0
+    for (const degrees of [-12,12,-10,10,-8,8,-6,6,-4,4,-2,2,0]) {
+      const heading=pad.axis+degrees*Math.PI/180
+      if (heading===pad.heading || !allows(heading)) continue
+      const wall=framing(heading,12)
+      const beacon=skyline(ground,plan,clearanceBlocked,heading)
+      const score=Number(!!wall)+Number(!!beacon)
+      if (score<=best) continue
+      best=score
+      pad.heading=heading
+      plan.beacon=beacon
+      if (score===2) break
+    }
   }
   function clearanceBlocked(x:number,z:number,r:number) {
     return occupied(x,z,r+8)||blocked(x,z,r,true)

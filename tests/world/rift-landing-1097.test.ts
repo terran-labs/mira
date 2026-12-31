@@ -3,6 +3,7 @@ import { LONG_SWEEPS, sweepName } from '../longSweeps'
 import { canonicalNameSeed } from '../../shared/publicWorldIdentity'
 import { MAX_WORLD_VEHICLES, worldLavaAltitude } from '../../shared/params'
 import { EntryWorld } from '../../src/core/entryWorld'
+import { CHASE_STAND } from '../../src/core/chaseStand'
 import { PublicPreviews } from '../../src/core/publicWorlds'
 import { standsLevel, laneDrives } from '../../src/world/architecture/siteFootprint'
 import { planetById, lobbyOrbitPlanets } from '../../src/world/planetRecipes'
@@ -16,7 +17,7 @@ import { arrivalEyeHeight, readArrivalView } from '../../src/world/terrain/arriv
 import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
-import { riftLanding, riftSlotsOverlap } from '../../src/world/terrain/riftLanding'
+import { riftLanding, riftSlotsOverlap, surveyRift } from '../../src/world/terrain/riftLanding'
 import { plantMarsButtes } from '../../src/world/terrain/marsButtes'
 import { planTraffic } from '../../src/world/riftTraffic/plan'
 import { townCircuit } from '../../src/world/riftTraffic/tour'
@@ -52,6 +53,30 @@ it('includes fresh public and named rooms and keeps the destinations of invites,
   for (const invite of ['planet=ares', 'room=crew', 'world=ares.5', 'forge=1']) expect(fresh(invite)).toBe(false)
   expect(fresh('', '', true)).toBe(false)
   expect(fresh('', '', false, true)).toBe(false)
+})
+
+it('frames a wall beside the buggy on the shared Rift pad without closing the lane (#1725)', () => {
+  // A room link uses this pad even when the worker found a canyon elsewhere.
+  const data = generateTerrain(522585, settingsForRecipe(planetById('ares')!))
+  sealSeam(data)
+  const sampler = new HeightSampler(data)
+  const { x, z, heading } = materializationPointOf(sampler)
+  const h = (u: number, v: number) => sampler.heightAt(u, v)
+  expect(laneDrives(h, { x, z }, Math.sin(heading), Math.cos(heading), 45)).toBe(true)
+  const radius = data.size / (2 * Math.sqrt(Math.PI) * curveParam.value)
+  const eye = radius + h(x, z) + CHASE_STAND.up
+  const cx = x + CHASE_STAND.behind * Math.sin(heading), cz = z + CHASE_STAND.behind * Math.cos(heading)
+  function crest(degrees: number) {
+    const a = heading + degrees * Math.PI / 180
+    let peak = -Infinity
+    for (let d = 10; d <= 400; d++) {
+      const r = radius + h(cx - d * Math.sin(a), cz - d * Math.cos(a))
+      peak = Math.max(peak, Math.atan2(r * Math.cos(d / radius) - eye, r * Math.sin(d / radius)))
+    }
+    return peak * 180 / Math.PI
+  }
+  expect(crest(0)).toBeLessThan(8)
+  expect([-1, 1].some(sign => [7, 9, 11, 13, 15].filter(a => crest(sign * a) > 8).length >= 3)).toBe(true)
 })
 
 it('finds a level, unobstructed way into the cut without moving the shared pad or the base', () => {
@@ -102,7 +127,8 @@ it.runIf(LONG_SWEEPS)(sweepName(true, 'finds at least 30 canyons in 40 worlds an
     applyRealHoleOpenings(data)
     const s = new HeightSampler(data), sea = worldLavaAltitude.value
     const original = { ...materializationPointOf(s) }
-    const p = riftLanding(data, sea)
+    const survey = surveyRift(data, sea)
+    const p = survey?.start
     const label = 'Rift ' + seed
     expect({ ...materializationPointOf(s) }, label).toEqual(original)
     const h = (x: number, z: number) => s.heightAt(x, z)
@@ -110,8 +136,9 @@ it.runIf(LONG_SWEEPS)(sweepName(true, 'finds at least 30 canyons in 40 worlds an
       const parked = p ? [p, ...p.beside] : [original]
       const seatHeights = parked.map(q => h(q.x, q.z))
       if (p) data.riftStart = p
-      const route = planTraffic(data, sea)
+      const route = planTraffic(data, sea, survey?.allows)
       expect(route, label).toBeDefined()
+      if (p) expect(laneDrives(h, p, Math.sin(p.heading), Math.cos(p.heading), 45), label).toBe(true)
       expect(parked.map(q => h(q.x, q.z)), label).toEqual(seatHeights)
       const streets = townRoutes(route!.town, s, townAxis(route!.town) === undefined ? 96 : 152)
       // Check the full circuit even where no two trucks happened to meet
