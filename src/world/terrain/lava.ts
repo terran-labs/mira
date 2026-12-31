@@ -990,8 +990,11 @@ function carveRiverChannelV2(
     // At the foot of a plunge the uphill corners of a cell can bury
     // the first low sample. Start cutting the drop half a cell earlier.
     const lip = r.glassLips?.includes(seg)
-    const plunge = fire && !lip && d < localWetHalf ? Math.min(surface - b.y, slope * cell * .65) : 0
-    const bedTarget = surface - floor - (lip ? 0 : steepExtra + incision) - plunge + CHANNEL_DEPTH * out * out
+    const plunge = fire && d < localWetHalf ? Math.min(surface - b.y, slope * cell * .65) : 0
+    // Under a glass lip, keep the upper half of the cell high and
+    // sink the lower half into a plunge pool below the landing.
+    const drop = lip ? (t < .5 ? a.y : b.y - 1) : surface - steepExtra - incision - plunge
+    const bedTarget = drop - floor + CHANNEL_DEPTH * out * out
     // A bed cut and a crest less than a metre apart leave an entire four metre
     // grid cell on one side or the other. Give the ice a continuous crossing
     // instead. Use the same grade for cutting and filling, including the flare
@@ -1055,7 +1058,7 @@ function carveRiverChannelV2(
     if (containMask <= 0) { finishSeam(); continue }
 
     const bankNoise = 0.5 + 0.5 * perlin(vx * 0.045, vz * 0.045, bankSeed)
-    let bankCrest = surface + 1.2 + 0.35 * bankNoise
+    let bankCrest = (lip ? a.y : surface) + 1.2 + 0.35 * bankNoise
     if (snow) bankCrest += (Math.min(graded, bankCrest) - bankCrest) * snow
     const deficit = steepBanks ? Math.min(2 * cell, bankCrest - h[i]) : bankCrest - h[i]
     if (deficit <= 0) { finishSeam(); continue }

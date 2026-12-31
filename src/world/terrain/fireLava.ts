@@ -27,8 +27,19 @@ export function meetFireRiver(points: LavaRiverPoint[], pool: LavaPool, rivers: 
   }
   if (!Number.isFinite(nearest)) return
   pool.radius = .25
-  if (nearest > .25) points.push({ x: pool.x, z: pool.z, y: pool.surface })
-  else end.y = pool.surface
+  // An oblique mouth already in the receiving channel must not turn
+  // across the current. Continue along the last tangent in that case.
+  const prev = points[points.length - 2]
+  const dx = end.x - prev.x, dz = end.z - prev.z
+  const run = Math.hypot(dx, dz)
+  const along = run ? ((pool.x - end.x) * dx + (pool.z - end.z) * dz) / run : 0
+  pool.x = end.x
+  pool.z = end.z
+  if (along > .5) {
+    pool.x += dx * along / run
+    pool.z += dz * along / run
+    points.push({ x: pool.x, z: pool.z, y: pool.surface })
+  } else end.y = pool.surface
 }
 
 /** Gather the fall of an existing straight chute into one grid cell.
