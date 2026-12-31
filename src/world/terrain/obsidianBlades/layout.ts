@@ -109,26 +109,29 @@ export const bladePass: TerrainPass = {
         }
       }
     }
-    function crossesTrough(x: number, z: number, radius: number) {
+    function crossesTrough(x: number, z: number, radius: number, ceiling: number) {
       const k = index(x, z), r = radius / cell
       for (let j = -Math.floor(r); j <= r; j++) for (let i = -Math.floor(r); i <= r; i++) {
         const t = k + j * n + i
         // Leave the full apron clear of lava. The dense centre of a
         // cluster can close a dry gully between neighbouring blades.
         const d = i * i + j * j
+        // A road detour can put the leaning blades against a cliff and
+        // close the dry lane between them. Check the uphill side too.
+        if (d <= .67 * .67 * r * r && data.heights[t] > ceiling) return true
         if (d <= r * r && (data.heights[t] <= 0 || trough[t] === 3)) return true
         if (trough[t] === 2 && d < .25 * r * r) return true
         if (trough[t] === 1 && d <= 1) return true
       }
       return false
     }
-    function fits(x: number, z: number, radius: number, giant: boolean, ridge: number) {
+    function fits(x: number, z: number, radius: number, giant: boolean, ridge: number, moved = false) {
       if (Math.max(Math.abs(x), Math.abs(z)) + radius + 6 >= size / 2) return false
       const y = sample.heightAt(x, z)
       if (y < 6 || y > 112 || sample.heightAt(x + 10, z) < y - 5) return false
       if (data.roadDist[Math.round((z + size / 2) / cell) * n + Math.round((x + size / 2) / cell)] < radius + 6) return false
       if (clusters.some(p => wrapDelta(x, p.x, size) ** 2 + wrapDelta(z, p.z, size) ** 2 < (p.radius + radius + (giant ? 70 : 128 - 85 * ridge) * scale) ** 2)) return false
-      if (crossesTrough(x, z, radius)) return false
+      if (crossesTrough(x, z, radius, moved ? y + 11 : Infinity)) return false
       if (!clear(data, x, z, radius)) return false
       const r = .67 * radius
       if (Math.min(sample.heightAt(x + r, z), sample.heightAt(x - r, z),
@@ -164,7 +167,7 @@ export const bladePass: TerrainPass = {
             const u = x + i * cell * step, v = z + j * cell * step
             if (!rootClear(data, u, v, root)) continue
             const region = fireRegionAt(data, u, v)
-            if (giant && region.plains <= .51 || !fits(u, v, radius, giant, region.ridge)) continue
+            if (giant && region.plains <= .51 || !fits(u, v, radius, giant, region.ridge, true)) continue
             x = u
             z = v
             found = true
