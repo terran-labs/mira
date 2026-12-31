@@ -34,6 +34,7 @@ import {
   type TerrainData, type TerrainPass, SPAWN_BLEND_RADIUS, randomDirection, volcanoT,
 } from './generate'
 import { RIVER_WIDEN } from './riverConstants'
+import { cutFireLips, meetFireRiver } from './fireLava'
 import { perlin, rng, smoothstep, subSeed } from './noise'
 import { KIND_ALPINE, KIND_VOLCANIC, LOOK_ALPINE } from './settings'
 import { LOOK_GLACIAL } from './glacialFields'
@@ -143,6 +144,8 @@ export interface LavaRiver {
   seaMouth?: boolean
   /** True when this river joins a primary river as a tributary confluence (#569). */
   tributary?: boolean
+  /** Indices in points of the last high sample over exposed glass. */
+  glassLips?: number[]
   /** Laid by the player's river brush (#542): laid again at every edit, so nothing keeps its ground for it. */
   player?: true
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number }
@@ -1213,6 +1216,7 @@ export const lavaPass: TerrainPass = {
         points[i].y += (pool.surface - points[i].y) * t
       }
       points[points.length - 1].y = pool.surface
+      if (fire && plan.tributary) meetFireRiver(points, pool, rivers)
       let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity
       for (const p of points) {
         minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x)
@@ -1236,6 +1240,9 @@ export const lavaPass: TerrainPass = {
     }
 
     // Carve after planning, so every river was traced on the same ground.
+    if (fire && data.settings.mesaHeight > 124) {
+      for (const r of cutFireLips(data, rivers)) r.drops = findDrops(r.points)
+    }
     const rimBreachOuter = rimRoadRadius(data) + 32
     const carveScratch = rivers.length > 0 && (v2 || outflow) ? makeCarveScratch(data.heights.length) : null
     for (const r of rivers) {
