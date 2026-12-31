@@ -61,6 +61,7 @@ import { LENS_BAND, updateDrawnSea } from '../water/drawnSurface'
 import { setSeaShield } from '../water/seaShield'
 import { WaterfallMist, cascadeSpraySources, fallsFromRivers } from '../water/mist'
 import { type ConfluencePoint, type ContainedHalfWidth, waterRibbon, clipRiverAboveLevel, computeContainedHalfWidths, confluenceLine, createFallMaterial, IN_STILL, receivingWater, riverCrossing, riverPieces, seatLevel, waterRiverLines } from '../water/falls'
+import { lavaFallLine } from './obsidianBlades/falls'
 import { paletteFor } from './palettes'
 import { retire } from '../../core/retire'
 import { drain, LateJob, type SliceStep } from '../../core/sliced'
@@ -1782,8 +1783,8 @@ export class Volcanics implements System {
       yield* queueLavaStill(p.x, p.surface, p.z, p.radius, true, false, -Infinity)
     }
     // Seated, a lava river lies on the bed physics floats things on (ProceduralTerrain
-    // .waterRivers, one line for both): thick lava hugs the slope all the way down, where water
-    // would leap off a lip. Its planned line stood metres above a steep flank, whose 4 m ground
+    // .waterRivers, one line for both). Only a fitted glass sill can lift a thin sheet
+    // off that bed. Its planned line stood metres above a steep flank, whose 4 m ground
     // cells are carved down to the lowest point of the channel crossing them, and tens of
     // metres above the bowl of the pool it ends in.
     const lines = seated ? waterRiverLines(data, this.sampler, this.builtSea) : undefined
@@ -1805,7 +1806,7 @@ export class Volcanics implements System {
         if (lines[ri].length < 2) continue
         strips.push({ points: lines[ri], half: (r.width + 1.5) * 0.5 })
         const rawRiverLine = confluenceLine(lines[ri], stillAt)
-        const riverLine = clipRiverAboveLevel(rawRiverLine, hotSeaLevel)
+        const riverLine = lavaFallLine(ground, r, clipRiverAboveLevel(rawRiverLine, hotSeaLevel), hotSeaLevel)
         if (riverLine.length < 2) continue
         const name = this.nameBody('stream', r.points[0], r.width)
         if (defer) {
@@ -1836,7 +1837,7 @@ export class Volcanics implements System {
         continue
       }
       // The liquid centreline reaches the pool level. Drape only the edges onto the banks.
-      const unseatedLine = clipRiverAboveLevel(r.points, hotSeaLevel)
+      const unseatedLine = lavaFallLine(ground, r, clipRiverAboveLevel(r.points, hotSeaLevel), hotSeaLevel)
       if (unseatedLine.length < 2) continue
       strips.push({ points: unseatedLine, half: (r.width + 1.5) * 0.5 })
       const name = this.nameBody('stream', r.points[0], r.width)

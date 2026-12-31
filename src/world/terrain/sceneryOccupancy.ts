@@ -3,6 +3,7 @@ import { wrapDelta } from '../../../shared/wrap'
 import { archClearingDiscs } from '../arch/archClearing'
 
 import { SPAWN_BLEND_RADIUS, type TerrainData } from './generate'
+import { sillSites } from './obsidianBlades/obstacles'
 import { ROAD_FLAT_HALF } from './roadConstants'
 import { underInsetRoof } from './terrainInsets'
 import { spaceBaseDiscs } from '../architecture/baseFootprint'
@@ -186,6 +187,7 @@ export function structuralOccupancy(data: TerrainData, wrecks: readonly { x: num
   if (data.monument) reserve(data.monument, data.monument.radius, 'monument', 4)
   for (const spawn of data.layout.spawns) reserve(spawn, pad, 'pad')
   for (const cluster of data.bladeClusters ?? []) reserve(cluster, cluster.radius, 'obsidian')
+  for (const sill of sillSites(data.lava?.rivers)) reserve(sill, sill.radius, 'obsidian')
   // The ground beneath the decks is flat enough to grow trees. Leave both
   // the deck and the run onto its toe open, including the outer corners.
   for (const s of data.fireShelves ?? []) {

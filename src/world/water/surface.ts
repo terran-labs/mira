@@ -2596,7 +2596,11 @@ const RIBBON_PIECE = 1000
 export function* riverSurfaceSteps(
   ground: { heightAt(x: number, z: number): number },
   /** `blend` and `fade` are the confluence weights (falls.ts confluenceLine): 0 and 1 if absent. */
-  points: readonly { x: number; y: number; z: number; blend?: number; fade?: number }[],
+  points: readonly {
+    x: number; y: number; z: number; blend?: number; fade?: number
+    /** A checked, airborne lava section between solid glass banks. */
+    fall?: { dx: number; dz: number; half: number }
+  }[],
   width: number,
   speedAt: (slope: number) => number,
   /** Metres between cross sections; the columns across are about as far apart. */
@@ -2663,6 +2667,7 @@ export function* riverSurfaceSteps(
   const path: {
     x: number; y: number; z: number; slope: number; dx: number; dz: number; blend: number; fade: number
     leftHalf: number; rightHalf: number
+    fall?: typeof points[number]['fall']
     /** At a joint, how much longer its bisector is than the river is wide; 0 between joints. */
     mitre: number
   }[] = []
@@ -2695,6 +2700,7 @@ export function* riverSurfaceSteps(
         x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t, slope, dx: k === 0 ? jx : here[0], dz: k === 0 ? jz : here[1],
         blend: (a.blend ?? 0) + ((b.blend ?? 0) - (a.blend ?? 0)) * t, fade: (a.fade ?? 1) + ((b.fade ?? 1) - (a.fade ?? 1)) * t,
         leftHalf: la + (lb - la) * t, rightHalf: ra + (rb - ra) * t, mitre: k === 0 ? mitre : 0,
+        fall: k === 0 || b.fall ? a.fall : undefined,
       })
     }
     before = here
@@ -2831,19 +2837,25 @@ export function* riverSurfaceSteps(
       rightBank = riverBankWeight(ground.heightAt(Math.fround(xs[right]), Math.fround(zs[right])), centre)
     }
     for (let ci = 0; ci < cols; ci++) {
-      const row = from ? from[vi] : i
+      const row = from && !path[i].fall ? from[vi] : i
       const p = path[row]
       const slope = rowSlope[row]
-      const offset = offsetAt(p, ci)
+      const fall = p.fall
+      const offset = fall ? across[ci] * fall.half / half : offsetAt(p, ci)
       const isSkirt = bankTucked ? ci === 0 || ci === cols - 1 : Math.abs(offset) > inner + 1e-6
-      const x = Math.fround(xs[vi])
-      const z = Math.fround(zs[vi])
+      const x = Math.fround(fall ? p.x - fall.dz * offset : xs[vi])
+      const z = Math.fround(fall ? p.z + fall.dx * offset : zs[vi])
       const g = ground.heightAt(x, z)
       const absOff = Math.abs(offset)
       const seatY = seatFn ? seatFn(x, z) : -Infinity
       let vy: number
       let edgeVal: number
-      if (bankTucked) {
+      if (fall) {
+        // A falling sheet clears the ground. Seating it on the bed here
+        // would undo the flight and draw a second ramp through the sill.
+        vy = p.y
+        edgeVal = Math.max(0, fall.half - absOff)
+      } else if (bankTucked) {
         if (!isSkirt) {
           // Flat hydraulic water plane across the recessed channel (matching physics).
           vy = p.y
@@ -2905,7 +2917,7 @@ export function* riverSurfaceSteps(
         }
       }
       const onLavaLand = Boolean(lavaBanks) && seatY < p.y - 0.15
-      if (lavaBanks) {
+      if (lavaBanks && !fall) {
         // Conform opaque lava cross-sections to their volcanic gully (#1319): keep the core at p.y,
         // roll outer margins smoothly onto low cross-sloped flanks instead of hovering as flat shelves,
         // and bury outer skirt vertices strictly below terrain with edge = 0 for dark cooled-crust blend.
@@ -2938,7 +2950,7 @@ export function* riverSurfaceSteps(
       positions[v3 + 2] = z
       uvs[v2] = offset
       uvs[v2 + 1] = distances[row]
-      if ((banks || lavaBanks) && isSkirt && (onLand || onLavaLand) && i > 0) {
+      if ((banks || lavaBanks) && isSkirt && (onLand || onLavaLand) && i > 0 && !fall && !prev.fall) {
         const prior = v3 - cols * 3
         if (!seatFn || seatFn(positions[prior], positions[prior + 2]) < prev.y - 0.15) {
           tuckRiverEdge(ground, positions, prior, v3, (banks ?? lavaBanks)!.cell, floorY)
