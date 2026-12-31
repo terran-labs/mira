@@ -383,7 +383,8 @@ export function* obsidianPlantSiteSteps(
   // directly around tall canopy trunks for >= 60% grove floor coverage while keeping open drivable lanes
   // between groves and thinning to ~0.2x in glass plains (#1700 Round 3).
   if (look !== LOOK_OBSIDIAN && standing.length > 0) {
-    for (let i = 0; i < standing.length; i++) {
+    const stride = standing.length > 600 ? 3 : standing.length > 300 ? 2 : 1
+    for (let i = 0; i < standing.length; i += stride) {
       if (i % 24 === 0) yield
       const tree = standing[i]
       if (tree.radius < 2.2) continue
@@ -401,11 +402,13 @@ export function* obsidianPlantSiteSteps(
         }
       }
       // Dense arching ferns hug the tall trunk margin (clearing occupied +2 m margin).
-      skirt(6, 'fern', 2.05, 3.8, 0.85, 1.40)
+      skirt(5, 'fern', 2.05, 3.8, 0.85, 1.40)
       // Smaller pale-green ribbed seed heads tucked strictly between those ferns.
       skirt(2, 'globe', 2.10, 3.8, 0.65, 1.02)
       // Low < 10 cm mossy-olive ground tufts knitting the grove floor together.
-      skirt(3, 'moss', 2.05, 3.9, 0.50, 0.95)
+      skirt(2, 'moss', 2.05, 3.9, 0.50, 0.95)
+      // Occasional slender flowering spire at a grove's sunlit soil margin so every Fire seed carries all five kinds.
+      if (i % (stride * 6) === 0) skirt(1, 'spire', 2.10, 4.6, 0.88, 1.14)
     }
   }
 

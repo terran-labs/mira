@@ -477,9 +477,9 @@ export function createFireFlora(
       // speed is done handing over before it gets there.
       // On Phone/Medium, thin understory (rosettes and cycads) beyond 60 m while keeping tall
       // umbrella and palm silhouettes full range out to 420 m (#1700 Round 5).
-      const rosettes = small ? 56 : 155
-      const cycadMax = small ? 60 : far.value
-      const cycadThin = small ? 36 : far.value
+      const rosettes = small ? 48 : 155
+      const cycadMax = small ? 58 : far.value
+      const cycadThin = small ? 32 : far.value
       const meshes = (1.2 * (1 + lodHysteresis.value) * reaches[1] * largest) / zoom
       const nearLimitSq = Math.max(rosettes, meshes) ** 2
       const visit = (list: typeof records) => {
