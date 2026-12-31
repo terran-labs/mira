@@ -3,9 +3,9 @@
  *
  * A sheet just in front of the lens. While the lens is near the surface the sheet draws the
  * surface where it crosses the glass: everything below the line takes the liquid's colour and
- * the line itself is the meniscus, the film of liquid that clings to the glass there. Over the sea
- * (drawnSurface.ts) the line sits where this pixel's near-plane point meets the drawn sea mesh;
- * lava and inland water keep the fitted plane.
+ * the line itself is the meniscus, the film of liquid that clings to the glass there. At sea and on
+ * inland sheets, drawnSurface.ts locates the cut on the displaced mesh. Lava and surfaces
+ * without a mounted sheet use the local fitted plane.
  *
  * The meniscus has no light of its own (issue 278: it was unlit HDR white, a glowing bar at
  * night). It is a band several pixels wide, shaded with the liquid's colour as the lens sees it,

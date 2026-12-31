@@ -680,7 +680,7 @@ export function drawnSeaHeight(xz: N): N {
   const f: N = g.sub(i).toVar()
   const u = f.x, v = f.y
   const rel = i.sub(gridOrigin).clamp(0, CELL_N - 1).toVar()
-  const cell = cellData.element(rel.y.mul(CELL_N).add(rel.x).toInt()).toVar()
+  const cell: N = cellData.element(rel.y.mul(CELL_N).add(rel.x).toInt()).toVar()
   // Weight of (1,1) in the triangle. On the other side of the diagonal
   // the slope changes by h11 - h10 - h01 + h00.
   const odd = step(0.25, fract(i.x.add(i.y).mul(0.5)))
