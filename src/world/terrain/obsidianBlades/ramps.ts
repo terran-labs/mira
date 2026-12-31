@@ -41,7 +41,7 @@ export function placeShelves(data: TerrainData, sample: HeightSampler, clusters:
     const back = end - 6
     const a = sample.heightAt(x - back * dx, z - back * dz)
     const b = sample.heightAt(x + back * dx, z + back * dz)
-    if (Math.min(a, b) < 3 || Math.abs(a - b) > 7 || Math.max(a, b) > 60) return false
+    if (Math.min(a, b) < 2 || Math.abs(a - b) > (river ? 11 : 7) || Math.max(a, b) > 60) return false
     const ground = Math.fround((a + b) * .5)
     if (!river && Math.abs(sample.heightAt(x, z) - ground) > 6) return false
     const extent = end + 22, flank = width / 2 + 18
@@ -55,14 +55,18 @@ export function placeShelves(data: TerrainData, sample: HeightSampler, clusters:
       const d = Math.abs(dx * u + dz * v), side = Math.abs(dz * u - dx * v)
       if (d >= extent || side >= flank) continue
       const k = j * n + i
-      if (roadDist[k] < 9 || held?.[k] || taken[k] === 2) return false
-      if (river && d < gap / 2 - 6) {
-        if (heights[k] > ground + rise - 1) return false
+      if (river && d < gap / 2 - 4) {
+        if (side < width / 2 && (held?.[k] || taken[k] === 2 || heights[k] > ground + rise - 1)) return false
         continue
       }
-      if (taken[k] || heights[k] < 1 || Math.abs(heights[k] - ground) > 8) return false
+      const apron = Math.max(side - width / 2, d - end)
+      if (taken[k] || roadDist[k] < 9 || held?.[k] || heights[k] < 1 || Math.abs(heights[k] - ground) > (river ? 11 : 8)) {
+        if (apron < 9 || taken[k] === 2) return false
+        continue
+      }
       cells.push(k)
-      weights.push(smoothstep(extent, end + 8, d) * smoothstep(flank, width / 2 + 6, side))
+      const toe = river ? smoothstep(gap / 2 - 4, gap / 2 + 6, d) : 1
+      weights.push(smoothstep(extent, end + 8, d) * smoothstep(flank, width / 2 + 6, side) * toe)
     }
     for (let i = 0; i < cells.length; i++) {
       const k = cells[i]
@@ -84,7 +88,7 @@ export function placeShelves(data: TerrainData, sample: HeightSampler, clusters:
       const a = p[i - 3], b = p[i + 3]
       if (a.y - b.y > 6) continue
       const heading = Math.atan2(b.z - a.z, a.x - b.x)
-      if (pair(p[i].x, p[i].z, heading, 44, true) || pair(p[i].x, p[i].z, heading, 82, true)) i += 10
+      if ([40, 48, 64, 82].some(gap => pair(p[i].x, p[i].z, heading, gap, true))) i += 10
     }
   }
   // The same fractures that open into the sea are often good jumps.
@@ -96,7 +100,7 @@ export function placeShelves(data: TerrainData, sample: HeightSampler, clusters:
     const y = sample.heightAt(x, z)
     const heading = normal + (next() < .25 ? Math.PI / 2 : 0)
     if (y < 0) {
-      pair(x, z, heading, 82, true)
+      if (!pair(x, z, heading, 82, true)) pair(x, z, heading + Math.PI / 2, 82, true)
     } else if (y > 5 && y < 48) {
       const gap = next() < .76 ? 10 : 40
       if (!pair(x, z, heading, gap, false)) continue

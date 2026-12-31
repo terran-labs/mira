@@ -1162,7 +1162,7 @@ export const lavaPass: TerrainPass = {
           target = Math.max(minimum, ground) - RIVER_LAVA_DEPTH
         } else if (plan.overflow && Math.hypot(p.x - v.x, p.z - v.z) < ringR + 24) {
           // The spillway bed descends gently from the lake through the rim.
-          const fall = data.settings.macroShapes && data.settings.kind !== KIND_VOLCANIC
+          const fall = fire || (data.settings.macroShapes && data.settings.kind !== KIND_VOLCANIC)
             ? Math.min(0.45, pi * 0.05)
             : pi * 0.05
           target = lake.surface - RIVER_LAVA_DEPTH - fall

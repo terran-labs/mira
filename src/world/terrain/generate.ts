@@ -1306,7 +1306,7 @@ function evalShapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: num
     if (!s.dry && r < v.calderaRadius * 1.35) {
       h = evalSummit(L, s, v, S, ux, uz, r, 0, v.calderaRadius, rimRadius(v), h)
     }
-    shapeVolcanic = Math.max(smoothstep(v.radius, v.radius * .56, r), smoothstep(36, 48, h))
+    shapeVolcanic = Math.max(smoothstep(v.radius, v.radius * .56, r), smoothstep(13, 23, h))
     const pad = L.spawns[0]
     if (pad && Math.abs(r - L.spawnRadius) < SPAWN_BLEND_RADIUS) {
       const dx = wrapDelta(x, pad.x, worldSize), dz = wrapDelta(z, pad.z, worldSize)
