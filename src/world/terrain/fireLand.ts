@@ -61,9 +61,9 @@ function slab(l: TerrainLayout, s: TerrainSettings, x: number, z: number, tilt: 
   const fold = pressure(l, s, x, z, mask)
   // Loose cinders settle under a varying fill line on each bench.
   // Follow the exposed relief, including breaks in overlapping folds.
-  mask.glass = smoothstep(2, 5.5, fold + tilt * 4 + chip * 1.6 + level * .25)
+  mask.glass = smoothstep(2.65, 6.15, fold + tilt * 4 + chip * 1.6 + level * .25)
   const top = 8 + 1.2 * level + tilt * 2.8 + fold
-  mask.lift = 15 * level
+  mask.lift = 13 * level
   if (s.dry || s.landlocked) return top
   const distance = Math.abs(left - right) * scale
   const margin = distance - (9 + tilt + .2 * chip)

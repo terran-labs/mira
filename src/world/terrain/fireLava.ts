@@ -60,7 +60,7 @@ export function cutFireLips(data: TerrainData, rivers: LavaRiver[]) {
         + Math.round((b.x + size / 2) / cell)] < river.width * .5 + 16)) continue
       if (rivers.some(other => other !== river && distanceToPolylineCapped(other.points, false, p.x, p.z, 32) < 28)) continue
       const { canyon } = fireRegionAt(data, p.x, p.z)
-      if (canyon > .25) cuts.push({ river, index: i, score: 5 * canyon + p.y - q.y - Math.abs(drop - 10) * .5 })
+      cuts.push({ river, index: i, score: 5 * canyon + p.y - q.y - Math.abs(drop - 10) * .5 })
     }
   }
   const chosen = new Set<LavaRiver>()
