@@ -112,7 +112,7 @@ export function sandGustStormProfile(
     driftSpeed: 1.6 + 5.8 * Math.pow(storm, 1.15),
     liftScale: 1.0 + 6.4 * Math.pow(storm, 1.25),
     veilScale: 1.0 + 0.95 * storm,
-    opacity: 0.28 + 0.64 * Math.pow(storm, 0.85),
+    opacity: 0.34 + 0.58 * Math.pow(storm, 0.85),
     gustPace: 0.36 + 0.68 * storm,
   }
 }
@@ -349,14 +349,21 @@ export class SandGusts implements System {
     const streakLen = mix(grainLen, veilLen, isVeil).mul(select(active.greaterThan(0.005), float(1), float(0)))
     const streakThick = mix(grainThick, veilThick, isVeil).mul(select(active.greaterThan(0.005), float(1), float(0)))
 
-    // Align quad X along wind direction in world space and quad Y upward/camera-facing so streaks stay readable from every angle.
-    const windAxis = vec3(windDx, float(0.05).add(storm.mul(0.11)).mul(max(windStr, 0.25)), windDz).normalize()
+    // Align grains strictly along wind direction; for broad drifting veils, blend smoothly toward
+    // camera-horizontal `camRight` when viewing nearly parallel to the wind so storm curtains
+    // always sweep horizontally across dune crests instead of foreshortening into radial streaks (#1692).
+    const windAxis = vec3(windDx, float(0.02).add(storm.mul(0.04)).mul(max(windStr, 0.25)), windDz).normalize()
+    const viewRay = toCenter.div(max(dist, 0.001)).toVar()
+    const camRight = cameraWorldMatrix.mul(vec4(1, 0, 0, 0)).xyz.normalize()
     const camUp = cameraWorldMatrix.mul(vec4(0, 1, 0, 0)).xyz.normalize()
-    const worldPos = center.add(windAxis.mul(quadXY.x.mul(streakLen))).add(camUp.mul(quadXY.y.mul(streakThick)))
+    const parallel = smoothstep(0.45, 0.92, windAxis.dot(viewRay).abs())
+    const veilSign = select(windAxis.dot(camRight).greaterThanEqual(0), float(1), float(-1))
+    const veilAxis = mix(windAxis, camRight.mul(veilSign), parallel.mul(0.82)).normalize()
+    const ribbonAxis = mix(windAxis, veilAxis, isVeil).normalize()
+    const worldPos = center.add(ribbonAxis.mul(quadXY.x.mul(streakLen))).add(camUp.mul(quadXY.y.mul(streakThick)))
     this.material.positionNode = worldPos
 
     // Lighting with Mie-like forward scatter toward low sun; cleanly darkens at twilight/night.
-    const viewRay = toCenter.div(max(dist, 0.001))
     const forward = clamp(viewRay.dot(this.uSunDir), 0, 1)
     const forwardGlow = pow(forward, float(3.0)).mul(0.55).add(0.26)
     const lit = this.uTint.mul(this.uSkyCol.mul(0.68).add(this.uSunCol.mul(forwardGlow)))
@@ -379,8 +386,8 @@ export class SandGusts implements System {
       const wispA = sin(qy.mul(5.2).add(q.x.mul(2.3)).add(vMeta.z.mul(19.0))).mul(0.5).add(0.5)
       const wispB = sin(q.x.mul(6.8).sub(qy.mul(3.1)).add(vMeta.w.mul(9.0))).mul(0.5).add(0.5)
       const wisp = float(0.55).add(wispA.mul(wispB).mul(0.45))
-      const grainBase = mix(float(0.20), float(0.34), this.uStorm.x)
-      const veilBase = mix(float(0.075), float(0.135), this.uStorm.x)
+      const grainBase = mix(float(0.16), float(0.30), this.uStorm.x)
+      const veilBase = mix(float(0.105), float(0.145), this.uStorm.x)
       const baseAlpha = mix(grainBase, veilBase, vMeta.y)
       const shape = mix(grainSoft, veilSoft.mul(wisp), vMeta.y)
       return shape.mul(baseAlpha).mul(vMeta.x).mul(this.uOpacity).clamp(0, 0.55)
@@ -512,7 +519,7 @@ export class SandGusts implements System {
       driftSpeed: 1.6 + 5.8 * Math.pow(storm, 1.15),
       liftScale: 1.0 + 6.4 * Math.pow(storm, 1.25),
       veilScale: 1.0 + 0.95 * storm,
-      opacity: 0.28 + 0.64 * Math.pow(storm, 0.85),
+      opacity: 0.34 + 0.58 * Math.pow(storm, 0.85),
       gustPace: 0.36 + 0.68 * storm,
     }
     this.lastProfile = profile
