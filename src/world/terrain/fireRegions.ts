@@ -2,6 +2,7 @@ import type { TerrainData } from './generate'
 import { fractures } from './fireCrust'
 import { length2D, smoothstep } from './noise'
 import { wrapDelta } from './landforms'
+import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
 
 interface Point { x: number; z: number }
 export interface FireRegions {
@@ -131,10 +132,22 @@ export function raiseFireTerraces(data: TerrainData, plans: { pts: Point[]; trib
   }
   const sx = (seat % side) * stride, sz = Math.floor(seat / side) * stride
   const clearance = terraceClearance(data)
+  const bank = heights.slice()
   const weights = { ridge: 1, canyon: 0, plains: 0 }
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const k = j * n + i
     if (heights[k] <= 0 || roadDist[k] < 10) continue
+    // On a dry shoulder a diagonal crease can catch one tyre. Ease
+    // the cut only inside the graded road, never beyond it into a fold.
+    if (roadDist[k] < ROAD_FLAT_HALF + ROAD_SHOULDER && i && j && i < n - 1 && j < n - 1) {
+      const low = Math.min(bank[k - 1], bank[k + 1], bank[k - n], bank[k + n])
+      const high = Math.max(bank[k - 1], bank[k + 1], bank[k - n], bank[k + n])
+      const grade = Math.max(high - bank[k], bank[k] - low) / cell
+      if (grade > .25 && low > 4) {
+        const mean = .25 * (bank[k - 1] + bank[k + 1] + bank[k - n] + bank[k + n])
+        heights[k] += (mean - bank[k]) * smoothstep(.25, .5, grade) * smoothstep(10, 16, roadDist[k])
+      }
+    }
     const { canyon, plains } = fireRegionAt(data, i * cell - size / 2, j * cell - size / 2, weights)
     const flatten = plains * Math.min(deltas[k * 2 + 1], Math.max(0, heights[k] - 4))
     if (seat >= 0 && Math.abs(i - sx) * cell < 136 && Math.abs(j - sz) * cell < 136) {
