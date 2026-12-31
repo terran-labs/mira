@@ -248,6 +248,9 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
     farGroups: () => [far],
     precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes,
     async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>) {
+      // A distant coat compiles asynchronously after landing, but Three builds the
+      // mipmap pipeline synchronously on first upload. Do that under cover (#1130).
+      if (game.backend === 'webgpu' && palette.fur.map) game.renderer.initTexture(palette.fur.map)
       const placed = camera.position.x !== 0 || camera.position.z !== 0 || worldPeople().length > 0 || [...game.pendingResumes?.() ?? []].length > 0
       if (!ready && (!placed || nearSite())) await bodies.covered(yieldFrame, 'Building Mars animals', 2)
       if (ready) update(last)
