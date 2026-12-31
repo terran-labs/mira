@@ -113,14 +113,14 @@ function installDetector() {
     }
     return found.sort((a, b) => b.score - a.score)
   }
-  window.strength = ({ pixels, width: w }, line) => {
+  window.strength = ({ pixels, width: w }, line, offset = 0) => {
     const { a, b, vertical, sign } = line,
       stride = vertical ? 4 : 4 * w
     const n = b[+vertical] - a[+vertical]
     let total = 0
     for (let i = 0; i <= n; i++) {
       const [x, y] = a.map((v, j) => Math.round(v + ((b[j] - v) * i) / n))
-      const p = 4 * (y * w + x)
+      const p = 4 * (y * w + x) + offset * stride
       total += Math.max(0, ...[-1, 0, 1].map(k => sign * ridge(pixels, p + k * stride, stride)))
     }
     return total
@@ -265,31 +265,60 @@ function setup({ seed, look, places, directions, level, hour, replay }) {
   window.scan = async view => {
     const eye = new V(...view.eye),
       axis = new V(...view.axis).normalize()
-    camera.setCinematicPose(eye, eye.clone().addScaledVector(axis, 50), view.fov)
-    // ChaseCamera moves a distant shot to the wrapped copy nearest the player.
-    eye.copy(camera.cinematic.position)
-    await wait(20)
-    cam.position.copy(eye)
-    camera.cinematic.target.copy(eye).addScaledVector(axis, 0.01)
-    camera.cinematic.look.copy(camera.cinematic.target)
-    await wait(8)
+    // Keep the camera on the player's wrapped tile. The directed camera
+    // eases, bends its aim and rises over hills. The link lens stands still.
+    const body = mira.player.body.translation()
+    eye.x = body.x + wrap(eye.x - body.x)
+    eye.z = body.z + wrap(eye.z - body.z)
+    camera.clearCinematicPose()
+    camera.holdPose({
+      x: eye.x,
+      y: eye.y,
+      z: eye.z,
+      yaw: Math.atan2(-axis.x, -axis.z),
+      pitch: Math.asin(axis.y),
+      fov: view.fov,
+      uprightFov: view.fov,
+    })
+    await wait(28)
+    const matched = () =>
+      cam.position.distanceTo(eye) < 0.001 && cam.getWorldDirection(new V()).dot(axis) > 0.9999999 && Math.abs(cam.fov - view.fov) < 0.001
     const base = await frame(),
       { width: w, height: h } = base
-    if (cam.position.distanceTo(eye) > 0.05 || cam.getWorldDirection(new V()).dot(axis) < 0.99999) throw Error('Camera moved')
-    const lines = []
+    if (!matched()) throw Error('Camera moved to ' + cam.position.toArray() + ' FOV ' + cam.fov)
+    let lines = []
     for (const line of window.findLines(base)) {
       const { a, b } = line,
         at = f => a.map((v, j) => v + (b[j] - v) * f),
         [x, y] = at(0.5)
       if (lines.some(l => Math.hypot(l.x - x, l.y - y) < 95)) continue
+      // On textured ground one can draw a line through almost any set of
+      // highlights. Require a ridge to stand out from four parallel controls.
+      if (Math.min(...a, ...b) < 16 || Math.max(a[0], b[0]) >= w - 16 || Math.max(a[1], b[1]) >= h - 16) continue
+      const signal = window.strength(base, line)
+      if (signal < [-10, -6, 6, 10].reduce((sum, k) => sum + window.strength(base, line, k), 0)) continue
       if ([0.5, 0.1, 0.9, 0.3, 0.7].some(f => masked(at(f), w, h))) continue
       lines.push({ ...line, x, y, vanished: [] })
+    }
+    // The ray test approximates waves and the curved horizon. Verify the
+    // signal remains when the game's liquid meshes leave the draw list.
+    if (lines.length) {
+      const liquid = t.volcanics.group,
+        visible = liquid.visible
+      try {
+        liquid.visible = false
+        const dry = await frame()
+        if (dry.width !== w || dry.height !== h || !matched()) throw Error('Unmatched dry control')
+        lines = lines.filter(l => window.strength(dry, l) >= 0.65 * window.strength(base, l))
+      } finally {
+        liquid.visible = visible
+      }
     }
     for (const mode of Object.keys(switches)) {
       if (!lines.length) break
       if (!switches[mode].some(key => original[key])) continue
       const changed = await frame(mode)
-      if (changed.width !== w || changed.height !== h || cam.position.distanceTo(eye) > 0.05) throw Error('Unmatched switch view')
+      if (changed.width !== w || changed.height !== h || !matched()) throw Error('Unmatched switch view')
       for (const line of lines) if (window.strength(changed, line) < 0.25 * window.strength(base, line)) line.vanished.push(mode)
     }
     for (const [key, value] of Object.entries(original)) if (params.get(key).value !== value) params.set(key, value)
