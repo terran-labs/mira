@@ -185,6 +185,18 @@ export function structuralOccupancy(data: TerrainData, wrecks: readonly { x: num
     occupancy.register({ x: site.x, z: site.z, radius, category, clearance })
   if (data.monument) reserve(data.monument, data.monument.radius, 'monument', 4)
   for (const spawn of data.layout.spawns) reserve(spawn, pad, 'pad')
+  for (const cluster of data.bladeClusters ?? []) reserve(cluster, cluster.radius, 'obsidian')
+  // The ground beneath the decks is flat enough to grow trees. Leave both
+  // the deck and the run onto its toe open, including the outer corners.
+  for (const s of data.fireShelves ?? []) {
+    const dx = Math.sin(s.heading), dz = Math.cos(s.heading)
+    const step = s.length / 2
+    const radius = Math.hypot(s.width / 2, step / 2)
+    for (let i = 0; i < 3; i++) {
+      const d = (i + .5) * step
+      reserve({ x: s.x - d * dx, z: s.z - d * dz }, radius, 'obsidian')
+    }
+  }
   for (const arch of data.arches ?? []) reserve(arch, arch.halfSpan + 2 * arch.pierRadius, 'arch')
   for (const structure of data.architectures ?? []) reserve(structure, structure.radius * structure.scale, 'architecture')
   for (const base of data.spaceBases ?? []) {
