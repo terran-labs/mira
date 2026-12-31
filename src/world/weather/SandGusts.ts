@@ -35,7 +35,9 @@ import { LOOK_MARS } from '../terrain/marsRegolith'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { atmosphereValue, storminess } from './params'
 import { emptyWeather, type WeatherAt, type WeatherState } from './weatherState'
-import { FULL_STRENGTH, prevailingWindHeading, prevailingWindStrength, weatherTime } from './wind'
+import {
+  FULL_STRENGTH, prevailingWindBaseHeading, prevailingWindHeading, prevailingWindStrength, weatherTime,
+} from './wind'
 
 type N = any // TSL node
 
@@ -48,6 +50,100 @@ export const SAND_GUST_BOX_SPAN = 56
 export const SAND_GUST_HALF_SPAN = SAND_GUST_BOX_SPAN * 0.5
 /** Fraction of instances rendered as fine saltation grains vs low wind-streaked sand veils. */
 export const SAND_GRAIN_SHARE = 0.58
+
+/**
+ * Shared angular phase rates (`rad/s`) for the dual-clock GPU phases (`clock * base + stormClock * storm`).
+ * Separating elapsed time `clock` from storm-weighted time `stormClock` guarantees ramping storm
+ * intensity never rescales historical elapsed time (#1692).
+ */
+export const SAND_PHASE_RATES = {
+  swayBase: 0.26,
+  swayStorm: 0.32,
+  gustBase: 0.36,
+  gustStorm: 0.68,
+  hopBase: 0.65,
+  hopSpread: 0.75,
+  hopStorm: 1.35,
+  bendBase: 0.65,
+  bendStorm: 0.95,
+} as const
+
+/** Full-length cap (m) for foreground saltation grains at peak storm (`2 * halfLen <= 0.35 m`, #1692). */
+export const SAND_GRAIN_HALF_LEN_BASE = 0.065
+export const SAND_GRAIN_HALF_LEN_SPREAD = 0.060
+export const SAND_GRAIN_LEN_CALM_SCALE = 0.80
+export const SAND_GRAIN_LEN_STORM_ADD = 0.60
+export const SAND_GRAIN_MAX_FULL_LENGTH =
+  2 * (SAND_GRAIN_HALF_LEN_BASE + SAND_GRAIN_HALF_LEN_SPREAD) * (SAND_GRAIN_LEN_CALM_SCALE + SAND_GRAIN_LEN_STORM_ADD)
+
+/** Foreground grain near-fade distances (m); curtains keep tighter 2.4..5.8 m fade (#1692). */
+export const SAND_GRAIN_NEAR_FADE_START = 5.0
+export const SAND_GRAIN_NEAR_FADE_END = 10.0
+export const SAND_GRAIN_BASE_ALPHA_CALM = 0.14
+export const SAND_GRAIN_BASE_ALPHA_STORM = 0.18
+
+/**
+ * Exact CPU mirror of the four dual-clock GPU phase expressions so tests can verify monotonic,
+ * explosion-free phase rates across storm ramps after long elapsed sessions (#1692).
+ */
+export function sandGustPhasesAt(
+  clockSec: number,
+  stormClockSec: number,
+  h2: number,
+  h3: number,
+): { readonly sway: number; readonly gustTime: number; readonly hop: number; readonly bend: number } {
+  return {
+    sway: clockSec * SAND_PHASE_RATES.swayBase + stormClockSec * SAND_PHASE_RATES.swayStorm + h2 * 6.28318,
+    gustTime: clockSec * SAND_PHASE_RATES.gustBase + stormClockSec * SAND_PHASE_RATES.gustStorm,
+    hop: clockSec * (SAND_PHASE_RATES.hopBase + h2 * SAND_PHASE_RATES.hopSpread)
+      + stormClockSec * SAND_PHASE_RATES.hopStorm + h3 * 18.7,
+    bend: clockSec * SAND_PHASE_RATES.bendBase + stormClockSec * SAND_PHASE_RATES.bendStorm,
+  }
+}
+
+/**
+ * Exact CPU mirror of the world-axis toroidal particle placement used in `SandGusts.buildMaterial()`
+ * so tests can verify zero origin lever-arm velocity when wind heading turns far from world origin (#1692).
+ */
+export function sandGustParticleXZ(
+  h0: number,
+  h1: number,
+  h2: number,
+  h3: number,
+  isVeil: number,
+  state: {
+    readonly clockSec: number
+    readonly stormClockSec: number
+    readonly driftX: number
+    readonly driftZ: number
+    readonly baseHeading: number
+    readonly storm: number
+  },
+  camX: number,
+  camZ: number,
+): { readonly wx: number; readonly wz: number; readonly speedScale: number; readonly gustPhase: number } {
+  const baseDx = Math.cos(state.baseHeading)
+  const baseDz = Math.sin(state.baseHeading)
+  const baseCrossDx = -baseDz
+  const baseCrossDz = baseDx
+  const grainScale = 0.75 + h3 * 0.55
+  const veilScale = 0.55 + h3 * 0.40
+  const speedScale = grainScale + (veilScale - grainScale) * isVeil
+  const phases = sandGustPhasesAt(state.clockSec, state.stormClockSec, h2, h3)
+  const sway = Math.sin(phases.sway) * (0.95 + state.storm * 0.85)
+  const ox = h0 * SAND_GUST_BOX_SPAN + state.driftX * speedScale + baseCrossDx * sway
+  const oz = h1 * SAND_GUST_BOX_SPAN + state.driftZ * speedScale + baseCrossDz * sway
+  const wrap = (d: number): number => {
+    const f = d / SAND_GUST_BOX_SPAN + 0.5
+    return (f - Math.floor(f) - 0.5) * SAND_GUST_BOX_SPAN
+  }
+  const wx = camX + wrap(ox - camX)
+  const wz = camZ + wrap(oz - camZ)
+  const gustPhase = (wx * baseDx + wz * baseDz) * 0.042
+    - phases.gustTime
+    + Math.sin((wx * baseCrossDx + wz * baseCrossDz) * 0.065) * 1.1
+  return { wx, wz, speedScale, gustPhase }
+}
 
 const clamp01 = (v: number): number => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0)
 const smooth01 = (e0: number, e1: number, x: number): number => {
@@ -175,8 +271,10 @@ export class SandGusts implements System {
   private readonly unlisten?: () => void
 
   // Uniforms updated once per frame (zero JS vertex buffer uploads).
-  private readonly uClock = uniform(0).setGroup(renderGroup)
-  private readonly uWind = uniform(new T.Vector4(0.82, 0.57, 0.4, 0)).setGroup(renderGroup) // dx, dz, strength, driftDist
+  // x = elapsed seconds, y = integral(storm * dt) so storm ramps never rescale elapsed time (#1692).
+  private readonly uClock = uniform(new T.Vector2(0, 0)).setGroup(renderGroup)
+  private readonly uWind = uniform(new T.Vector4(0.82, 0.57, 0.4, 0)).setGroup(renderGroup) // live dx, live dz, strength, unused
+  private readonly uDrift = uniform(new T.Vector4(0, 0, 0.82, 0.57)).setGroup(renderGroup) // driftX, driftZ, baseDx, baseDz
   private readonly uWorld = uniform(new T.Vector4(2048, 1 / 2048, -1e4, 1)).setGroup(renderGroup) // worldSize, invSize, seaFloor, texRes
   private readonly uTint = uniform(new T.Vector3(...SAND_GUST_TINTS.desert)).setGroup(renderGroup)
   private readonly uSunCol = uniform(new T.Vector3(1, 0.96, 0.88)).setGroup(renderGroup)
@@ -188,7 +286,11 @@ export class SandGusts implements System {
   private readonly uStorm = uniform(new T.Vector4(0.13, 1.5, 1.12, 0.45)).setGroup(renderGroup)
 
   private clockSec = 0
-  private driftDist = 0
+  private stormClockSec = 0
+  private driftX = 0
+  private driftZ = 0
+  private lastBaseHeading = 0
+  private lastLiveHeading = 0
   private fade = 0
   private stormSmooth = -1
   private readonly weatherAtOut = emptyWeather()
@@ -250,6 +352,29 @@ export class SandGusts implements System {
     }
   }
 
+  /** Latest integrated clocks, 2D world drift vector, and wind headings for motion regression tests (#1692). */
+  get liveMotionState(): {
+    readonly clockSec: number
+    readonly stormClockSec: number
+    readonly driftX: number
+    readonly driftZ: number
+    readonly baseHeading: number
+    readonly liveHeading: number
+    readonly storm: number
+    readonly driftSpeed: number
+  } {
+    return {
+      clockSec: this.clockSec,
+      stormClockSec: this.stormClockSec,
+      driftX: this.driftX,
+      driftZ: this.driftZ,
+      baseHeading: this.lastBaseHeading,
+      liveHeading: this.lastLiveHeading,
+      storm: this.lastProfile.storm,
+      driftSpeed: this.lastProfile.driftSpeed,
+    }
+  }
+
   private buildMaterial(): void {
     // 4-tap toroidal bilinear heightfield lookup using `load` (0 samplers in vertex AND fragment).
     const sampleGroundY = (wx: N, wz: N): N => Fn(() => {
@@ -289,38 +414,49 @@ export class SandGusts implements System {
     const windDx = this.uWind.x
     const windDz = this.uWind.y
     const windStr = this.uWind.z
-    const drift = this.uWind.w
+    const driftX = this.uDrift.x
+    const driftZ = this.uDrift.y
+    const baseDx = this.uDrift.z
+    const baseDz = this.uDrift.w
+    const baseCrossDx = baseDz.negate()
+    const baseCrossDz = baseDx
     const storm = this.uStorm.x
     const liftScale = this.uStorm.y
     const veilScale = this.uStorm.z
-    const gustPace = this.uStorm.w
-    const crossDx = windDz.negate()
-    const crossDz = windDx
 
     // Individual speed multiplier: gentle stratified drift in calm air, sweeping rush in storms.
+    // Dual-clock phases (`uClock.x * base + uClock.y * storm`) guarantee changing storm intensity
+    // never rescales historical elapsed time (#1692).
     const speedScale = mix(float(0.75).add(h3.mul(0.55)), float(0.55).add(h3.mul(0.40)), isVeil)
-    const alongOffset = h0.mul(SAND_GUST_BOX_SPAN).add(drift.mul(speedScale))
-    const acrossOffset = h1.mul(SAND_GUST_BOX_SPAN).add(sin(this.uClock.mul(float(0.26).add(storm.mul(0.32))).add(h2.mul(6.28318))).mul(float(0.95).add(storm.mul(0.85))))
+    const swayPhase = this.uClock.x.mul(SAND_PHASE_RATES.swayBase)
+      .add(this.uClock.y.mul(SAND_PHASE_RATES.swayStorm))
+      .add(h2.mul(6.28318))
+    const sway = sin(swayPhase).mul(float(0.95).add(storm.mul(0.85)))
 
-    // Toroidal wrap around the camera in wind-aligned coordinates so particles stream smoothly across the frame.
-    const camAlong = cameraPosition.x.mul(windDx).add(cameraPosition.z.mul(windDz))
-    const camAcross = cameraPosition.x.mul(crossDx).add(cameraPosition.z.mul(crossDz))
-    const relAlong = fract(alongOffset.sub(camAlong).div(SAND_GUST_BOX_SPAN).add(0.5)).sub(0.5).mul(SAND_GUST_BOX_SPAN)
-    const relAcross = fract(acrossOffset.sub(camAcross).div(SAND_GUST_BOX_SPAN).add(0.5)).sub(0.5).mul(SAND_GUST_BOX_SPAN)
+    // Fixed world-axis toroidal wrap around camera in x and z with CPU-accumulated 2D drift:
+    // eliminates the world-origin lever arm when prevailing wind heading turns far from origin (#1692).
+    const worldOriginX = h0.mul(SAND_GUST_BOX_SPAN).add(driftX.mul(speedScale)).add(baseCrossDx.mul(sway))
+    const worldOriginZ = h1.mul(SAND_GUST_BOX_SPAN).add(driftZ.mul(speedScale)).add(baseCrossDz.mul(sway))
+    const relX = fract(worldOriginX.sub(cameraPosition.x).div(SAND_GUST_BOX_SPAN).add(0.5)).sub(0.5).mul(SAND_GUST_BOX_SPAN)
+    const relZ = fract(worldOriginZ.sub(cameraPosition.z).div(SAND_GUST_BOX_SPAN).add(0.5)).sub(0.5).mul(SAND_GUST_BOX_SPAN)
 
-    const wx = cameraPosition.x.add(windDx.mul(relAlong)).add(crossDx.mul(relAcross)).toVar()
-    const wz = cameraPosition.z.add(windDz.mul(relAlong)).add(crossDz.mul(relAcross)).toVar()
+    const wx = cameraPosition.x.add(relX).toVar()
+    const wz = cameraPosition.z.add(relZ).toVar()
     const groundY = sampleGroundY(wx, wz).toVar()
 
-    // Slow, graceful travelling gust wave envelope synchronized with storm cadence.
-    const gustPhase = wx.mul(windDx).add(wz.mul(windDz)).mul(0.042)
-      .sub(this.uClock.mul(gustPace))
-      .add(sin(wx.mul(crossDx).add(wz.mul(crossDz)).mul(0.065)).mul(1.1))
+    // Travelling gust wave envelope aligned with stationary `prevailingWindBaseHeading()` so
+    // live heading swings never whip the wave phase across the desert (#1692).
+    const gustTimePhase = this.uClock.x.mul(SAND_PHASE_RATES.gustBase).add(this.uClock.y.mul(SAND_PHASE_RATES.gustStorm))
+    const gustPhase = wx.mul(baseDx).add(wz.mul(baseDz)).mul(0.042)
+      .sub(gustTimePhase)
+      .add(sin(wx.mul(baseCrossDx).add(wz.mul(baseCrossDz)).mul(0.065)).mul(1.1))
     const gustWave = sin(gustPhase).mul(0.5).add(0.5).toVar()
     const gustEnvelope = float(0.24).add(gustWave.mul(gustWave).mul(0.76)).toVar()
 
     // Calm/default: low dune-hugging wisps (~0.06..0.75 m). Active storm: high-lofted desert sand (~0.25..5.8 m).
-    const hopPhase = this.uClock.mul(float(0.65).add(h2.mul(0.75)).add(storm.mul(1.35))).add(h3.mul(18.7))
+    const hopPhase = this.uClock.x.mul(float(SAND_PHASE_RATES.hopBase).add(h2.mul(SAND_PHASE_RATES.hopSpread)))
+      .add(this.uClock.y.mul(SAND_PHASE_RATES.hopStorm))
+      .add(h3.mul(18.7))
     const hop = sin(hopPhase).mul(0.5).add(0.5)
     const grainLift = float(0.05).add(storm.mul(0.18))
       .add(hop.mul(float(0.12).add(h2.mul(0.36))).mul(liftScale))
@@ -330,35 +466,40 @@ export class SandGusts implements System {
       .add(sin(hopPhase.mul(0.28)).mul(float(0.06).add(storm.mul(0.22))))
     const wy = groundY.add(mix(grainLift, veilLift, isVeil)).toVar()
 
-    // Suppress particles over water/sea basins and fade smoothly near camera and at box perimeter.
+    // Suppress particles over water/sea basins; fade grains in gently over 5..10 m while leaving curtains at 2.4..5.8 m (#1692).
     const dryLand = smoothstep(this.uWorld.z.add(0.2), this.uWorld.z.add(0.95), groundY)
     const center = vec3(wx, wy, wz)
     const toCenter = center.sub(cameraPosition)
     const dist = toCenter.length().toVar()
-    const nearFade = smoothstep(2.4, 5.8, dist)
-    const farFade = float(1).sub(smoothstep(SAND_GUST_HALF_SPAN * 0.60, SAND_GUST_HALF_SPAN * 0.96, max(relAlong.abs(), relAcross.abs())))
+    const grainNearFade = smoothstep(SAND_GRAIN_NEAR_FADE_START, SAND_GRAIN_NEAR_FADE_END, dist)
+    const veilNearFade = smoothstep(2.4, 5.8, dist)
+    const nearFade = mix(grainNearFade, veilNearFade, isVeil)
+    const farFade = float(1).sub(smoothstep(SAND_GUST_HALF_SPAN * 0.60, SAND_GUST_HALF_SPAN * 0.96, max(relX.abs(), relZ.abs())))
     const active = dryLand.mul(nearFade).mul(farFade).mul(gustEnvelope).mul(slotFade).toVar()
 
-    // Elongated wind-aligned streak for saltation grains; soft low terrain-hugging wisps scaling up into storm curtains.
+    // Fine wind-aligned saltation grains capped at <= 0.35 m full length; soft terrain-hugging sand veils scaling into storm curtains.
     const quadXY = positionGeometry.xy
-    const grainLen = float(0.12).add(h3.mul(0.16)).mul(float(0.60).add(storm.mul(0.85)))
-    const grainThick = float(0.012).add(h2.mul(0.012)).add(dist.mul(0.00055))
+    const grainLen = float(SAND_GRAIN_HALF_LEN_BASE).add(h3.mul(SAND_GRAIN_HALF_LEN_SPREAD))
+      .mul(float(SAND_GRAIN_LEN_CALM_SCALE).add(storm.mul(SAND_GRAIN_LEN_STORM_ADD)))
+    const grainThick = float(0.011).add(h2.mul(0.010)).add(dist.mul(0.00050))
     const veilLen = float(1.10).add(h3.mul(1.30)).mul(veilScale)
     const veilThick = float(0.24).add(h2.mul(0.30)).mul(veilScale)
 
     const streakLen = mix(grainLen, veilLen, isVeil).mul(select(active.greaterThan(0.005), float(1), float(0)))
     const streakThick = mix(grainThick, veilThick, isVeil).mul(select(active.greaterThan(0.005), float(1), float(0)))
 
-    // Align grains strictly along wind direction; for broad drifting veils, blend smoothly toward
-    // camera-horizontal `camRight` when viewing nearly parallel to the wind so storm curtains
-    // always sweep horizontally across dune crests instead of foreshortening into radial streaks (#1692).
+    // Align grains strictly along live wind direction; for broad drifting veils, blend smoothly onto
+    // exact camera-horizontal `camRight` whenever `|windAxis · camRight|` drops below 0.35 (downwind/upwind
+    // at any camera pitch) and pass `qDir` so the fragment pattern is strictly even in `q.x` across
+    // `windAxis · camRight == 0`, guaranteeing zero mirror flicker when wind or camera crosses downwind (#1692).
     const windAxis = vec3(windDx, float(0.02).add(storm.mul(0.04)).mul(max(windStr, 0.25)), windDz).normalize()
     const viewRay = toCenter.div(max(dist, 0.001)).toVar()
     const camRight = cameraWorldMatrix.mul(vec4(1, 0, 0, 0)).xyz.normalize()
     const camUp = cameraWorldMatrix.mul(vec4(0, 1, 0, 0)).xyz.normalize()
-    const parallel = smoothstep(0.45, 0.92, windAxis.dot(viewRay).abs())
-    const veilSign = select(windAxis.dot(camRight).greaterThanEqual(0), float(1), float(-1))
-    const veilAxis = mix(windAxis, camRight.mul(veilSign), parallel.mul(0.82)).normalize()
+    const windRight = windAxis.dot(camRight)
+    const blendToRight = float(1).sub(smoothstep(0.35, 0.85, windRight.abs()))
+    const veilSign = select(windRight.greaterThanEqual(0), float(1), float(-1))
+    const veilAxis = mix(windAxis, camRight.mul(veilSign), blendToRight).normalize()
     const ribbonAxis = mix(windAxis, veilAxis, isVeil).normalize()
     const worldPos = center.add(ribbonAxis.mul(quadXY.x.mul(streakLen))).add(camUp.mul(quadXY.y.mul(streakThick)))
     this.material.positionNode = worldPos
@@ -367,26 +508,31 @@ export class SandGusts implements System {
     const forward = clamp(viewRay.dot(this.uSunDir), 0, 1)
     const forwardGlow = pow(forward, float(3.0)).mul(0.55).add(0.26)
     const lit = this.uTint.mul(this.uSkyCol.mul(0.68).add(this.uSunCol.mul(forwardGlow)))
-    const vColor = varying(lit, 'vSandGustCol')
+    const qDir = float(1).sub(blendToRight)
+    const vColor = varying(vec4(lit, qDir), 'vSandGustCol')
     const vMeta = varying(vec4(active, isVeil, h3, gustWave), 'vSandGustParam')
 
-    this.material.colorNode = vColor
+    this.material.colorNode = vColor.xyz
 
     // Fragment shader: ZERO textures, ZERO samplers. Pure analytical soft organic wind-streaked plume.
     this.material.opacityNode = Fn(() => {
       const q = uv().sub(0.5).mul(2.0)
+      // Smoothly transition q.x to C-infinity-even q.x^2 when viewing straight downwind (qDir -> 0)
+      // so crossing windAxis·camRight == 0 never mirror-flickers or kinks any storm curtain (#1692).
+      const qx = mix(q.x.mul(q.x), q.x, vColor.w)
+      const bendPhase = this.uClock.x.mul(SAND_PHASE_RATES.bendBase).add(this.uClock.y.mul(SAND_PHASE_RATES.bendStorm))
       // Gentle slow S-curve wave bends the veil axis organically so wind wisps never look rigid or jittery.
-      const bend = sin(q.x.mul(3.1).add(vMeta.z.mul(17.0)).sub(this.uClock.mul(float(0.65).add(this.uStorm.x.mul(0.95))))).mul(0.22).mul(vMeta.y)
+      const bend = sin(qx.mul(3.1).add(vMeta.z.mul(17.0)).sub(bendPhase)).mul(0.22).mul(vMeta.y)
       const qy = q.y.add(bend)
       const r2 = q.x.mul(q.x).add(qy.mul(qy))
       const core = float(1).sub(r2).clamp(0, 1)
       const grainSoft = core.mul(core)
       const veilSoft = core.mul(core).mul(core)
       // Multi-harmonic wispy dust breakup inside drifting sand veils, fading cleanly to 0 at every tip.
-      const wispA = sin(qy.mul(5.2).add(q.x.mul(2.3)).add(vMeta.z.mul(19.0))).mul(0.5).add(0.5)
-      const wispB = sin(q.x.mul(6.8).sub(qy.mul(3.1)).add(vMeta.w.mul(9.0))).mul(0.5).add(0.5)
+      const wispA = sin(qy.mul(5.2).add(qx.mul(2.3)).add(vMeta.z.mul(19.0))).mul(0.5).add(0.5)
+      const wispB = sin(qx.mul(6.8).sub(qy.mul(3.1)).add(vMeta.w.mul(9.0))).mul(0.5).add(0.5)
       const wisp = float(0.55).add(wispA.mul(wispB).mul(0.45))
-      const grainBase = mix(float(0.16), float(0.30), this.uStorm.x)
+      const grainBase = mix(float(SAND_GRAIN_BASE_ALPHA_CALM), float(SAND_GRAIN_BASE_ALPHA_STORM), this.uStorm.x)
       const veilBase = mix(float(0.105), float(0.145), this.uStorm.x)
       const baseAlpha = mix(grainBase, veilBase, vMeta.y)
       const shape = mix(grainSoft, veilSoft.mul(wisp), vMeta.y)
@@ -500,6 +646,7 @@ export class SandGusts implements System {
     this.ensureHeightfield()
 
     const heading = prevailingWindHeading()
+    const baseHeading = prevailingWindBaseHeading()
     const rawWind = prevailingWindStrength()
     const localSample = this.sky.weather?.at(eye.x, eye.z, weatherTime(), this.weatherAtOut, eye.y)
     const localStorm = localStormFromWeather(localSample)
@@ -527,11 +674,18 @@ export class SandGusts implements System {
     const windStr = Math.min(1, Math.max(0.12, rawWind * (0.55 + 0.45 * storm)))
     const dx = Math.cos(heading)
     const dz = Math.sin(heading)
+    const baseDx = Math.cos(baseHeading)
+    const baseDz = Math.sin(baseHeading)
+    this.lastLiveHeading = heading
+    this.lastBaseHeading = baseHeading
     this.clockSec += safeDt
-    this.driftDist = (this.driftDist + safeDt * profile.driftSpeed) % (SAND_GUST_BOX_SPAN * 64)
+    this.stormClockSec += safeDt * profile.storm
+    this.driftX += safeDt * profile.driftSpeed * dx
+    this.driftZ += safeDt * profile.driftSpeed * dz
 
-    this.uClock.value = this.clockSec
-    this.uWind.value.set(dx, dz, windStr, this.driftDist)
+    this.uClock.value.set(this.clockSec, this.stormClockSec)
+    this.uWind.value.set(dx, dz, windStr, 0)
+    this.uDrift.value.set(this.driftX, this.driftZ, baseDx, baseDz)
     this.uStorm.value.set(profile.storm, profile.liftScale, profile.veilScale, profile.gustPace)
     this.uWorld.value.set(this.bakedWorldSize, 1 / Math.max(1, this.bakedWorldSize), seaLevel(), SAND_HEIGHT_RES)
     const tint = SAND_GUST_TINTS[biome]
@@ -540,10 +694,13 @@ export class SandGusts implements System {
     this.uSunDir.value.copy(this.sky.lightDirection).normalize()
     this.uSkyCol.value.setFromColor(this.sky.horizonColor).multiplyScalar(0.55).addScalar(0.01)
 
-    // Mars has a thin, dusty air stream; Desert carries golden wind-streaked dune wisps and storms.
+    // Mars runs under thin dusty air (`world.atmosphere = 0.32`), so give Mars its own visibility floor
+    // at default weather while still scaling up in storms and fading to zero in vacuum (#1692).
     const biomeStrength = biome === 'mars' ? 0.92 : 1.0
+    const airScale = biome === 'mars' ? Math.min(1, air * 2.4) : Math.min(1, air * 1.6)
+    const effectiveProfileOpacity = biome === 'mars' ? Math.max(profile.opacity, 0.56) : profile.opacity
     const activeCount = sandGustInstanceCount(sandGusts.value, flashSwitches.sandCraft0, profile.densityShare)
-    this.uOpacity.value = this.fade * biomeStrength * profile.opacity * Math.min(1, air * 1.6)
+    this.uOpacity.value = this.fade * biomeStrength * effectiveProfileOpacity * airScale
     this.uCount.value = activeCount
     this.geometry.instanceCount = activeCount
     this.mesh.visible = this.uOpacity.value > 0.005 && activeCount > 0

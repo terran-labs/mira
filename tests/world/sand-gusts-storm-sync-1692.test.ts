@@ -9,23 +9,33 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import { params, sandGusts } from '../../shared/params'
+import { roomSeconds } from '../../src/core/clock'
 import { flashSwitches } from '../../src/core/flashSwitches'
 import { LOOK_DESERT_SAND } from '../../src/world/terrain/aeolianSand'
 import { LOOK_GLACIAL } from '../../src/world/terrain/glacialFields'
+import { LOOK_MARS } from '../../src/world/terrain/marsRegolith'
+import { worldAtmosphere } from '../../src/world/terrain/settings'
 import { RECOMMENDED_STORMINESS, storminess } from '../../src/world/weather/params'
 import {
-  SAND_GUST_COUNTS, SandGusts, localStormFromWeather, sandGustInstanceCount, sandGustStormProfile,
+  SAND_GRAIN_BASE_ALPHA_STORM, SAND_GRAIN_MAX_FULL_LENGTH, SAND_GRAIN_NEAR_FADE_END,
+  SAND_GRAIN_NEAR_FADE_START, SAND_GUST_BOX_SPAN, SAND_GUST_COUNTS, SAND_PHASE_RATES, SandGusts,
+  localStormFromWeather, sandGustInstanceCount, sandGustParticleXZ, sandGustPhasesAt,
+  sandGustStormProfile,
 } from '../../src/world/weather/SandGusts'
 import { emptyWeather } from '../../src/world/weather/weatherState'
+import { setWeatherClock, weatherTime } from '../../src/world/weather/wind'
 
 const savedStorminess = storminess.value
 const savedSandGusts = sandGusts.value
 const savedSandCraft0 = flashSwitches.sandCraft0
+const savedAtmo = worldAtmosphere.value
 
 afterEach(() => {
   params.set(storminess.def.id, savedStorminess)
   params.set(sandGusts.def.id, savedSandGusts)
+  params.set(worldAtmosphere.def.id, savedAtmo)
   flashSwitches.sandCraft0 = savedSandCraft0
+  setWeatherClock(roomSeconds)
 })
 
 describe('#1692 storm-synchronized Desert SandGusts', () => {
@@ -141,6 +151,198 @@ describe('#1692 storm-synchronized Desert SandGusts', () => {
       gusts.update(0.016)
       expect(gusts.mesh.visible).toBe(false)
       expect(gusts.heightBytes).toBe(0)
+    } finally {
+      gusts.dispose()
+    }
+  })
+
+  it('prevents phase explosion when ramping storm 0.17 -> 1.0 after 600 s via dual-clock integration (#1692 v2)', () => {
+    const scene = new T.Scene()
+    const camera = new T.PerspectiveCamera(60, 16 / 9, 0.1, 1000)
+    camera.position.set(40, 18, 40)
+    const ground = {
+      size: 1024,
+      heightAt: () => 12,
+      liquidHeightAt: () => -50,
+      lookIndex: () => LOOK_DESERT_SAND,
+    }
+    const sky = {
+      sunColor: new T.Color(1, 0.94, 0.82),
+      lightDirection: new T.Vector3(0.4, 0.8, 0.4).normalize(),
+      horizonColor: new T.Color(0.85, 0.78, 0.65),
+    }
+
+    let nowSec = 0
+    setWeatherClock(() => nowSec)
+    params.set(sandGusts.def.id, 2)
+    params.set(storminess.def.id, RECOMMENDED_STORMINESS)
+    flashSwitches.sandCraft0 = false
+
+    const gusts = new SandGusts({ scene, camera }, ground, sky)
+    try {
+      // Accumulate 600 s of calm/default play (storm ~0.17) before triggering a storm ramp.
+      gusts.update(0)
+      const calmStorm = gusts.liveMotionState.storm
+      expect(calmStorm).toBeGreaterThan(0.08)
+      expect(calmStorm).toBeLessThan(0.30)
+      for (let i = 0; i < 3000; i++) {
+        nowSec += 0.2
+        gusts.update(0.2)
+      }
+      expect(gusts.liveMotionState.clockSec).toBeCloseTo(600, 1)
+
+      // Ramp storminess to 1.0 and step 0.1 s at a time; no phase may jump or exceed its planned rate.
+      params.set(storminess.def.id, 1.0)
+      const h2 = 0.73
+      const h3 = 0.41
+      let prev = sandGustPhasesAt(gusts.liveMotionState.clockSec, gusts.liveMotionState.stormClockSec, h2, h3)
+
+      const maxSwayRate = SAND_PHASE_RATES.swayBase + SAND_PHASE_RATES.swayStorm
+      const maxGustRate = SAND_PHASE_RATES.gustBase + SAND_PHASE_RATES.gustStorm
+      const maxHopRate = SAND_PHASE_RATES.hopBase + h2 * SAND_PHASE_RATES.hopSpread + SAND_PHASE_RATES.hopStorm
+      const maxBendRate = SAND_PHASE_RATES.bendBase + SAND_PHASE_RATES.bendStorm
+
+      for (let step = 0; step < 60; step++) {
+        const dt = 0.1
+        nowSec += dt
+        gusts.update(dt)
+        const m = gusts.liveMotionState
+        const next = sandGustPhasesAt(m.clockSec, m.stormClockSec, h2, h3)
+
+        const dSway = (next.sway - prev.sway) / dt
+        const dGust = (next.gustTime - prev.gustTime) / dt
+        const dHop = (next.hop - prev.hop) / dt
+        const dBend = (next.bend - prev.bend) / dt
+
+        expect(dSway).toBeGreaterThanOrEqual(SAND_PHASE_RATES.swayBase - 1e-6)
+        expect(dSway).toBeLessThanOrEqual(maxSwayRate + 1e-6)
+        expect(dGust).toBeGreaterThanOrEqual(SAND_PHASE_RATES.gustBase - 1e-6)
+        expect(dGust).toBeLessThanOrEqual(maxGustRate + 1e-6)
+        expect(dHop).toBeGreaterThanOrEqual(SAND_PHASE_RATES.hopBase + h2 * SAND_PHASE_RATES.hopSpread - 1e-6)
+        expect(dHop).toBeLessThanOrEqual(maxHopRate + 1e-6)
+        expect(dBend).toBeGreaterThanOrEqual(SAND_PHASE_RATES.bendBase - 1e-6)
+        expect(dBend).toBeLessThanOrEqual(maxBendRate + 1e-6)
+
+        prev = next
+      }
+      expect(gusts.liveMotionState.storm).toBeGreaterThan(0.95)
+    } finally {
+      gusts.dispose()
+    }
+  })
+
+  it('eliminates wind-turn lever-arm velocity at 1,100 m from origin via fixed world-axis grid (#1692 v2)', () => {
+    const scene = new T.Scene()
+    const camera = new T.PerspectiveCamera(60, 16 / 9, 0.1, 1000)
+    // Far from world origin (~1,556 m radius): a rotating grid centered at (0,0) would whip particles > 40 m/s.
+    camera.position.set(1100, 20, 1100)
+    const ground = {
+      size: 4096,
+      heightAt: () => 12,
+      liquidHeightAt: () => -50,
+      lookIndex: () => LOOK_DESERT_SAND,
+    }
+    const sky = {
+      sunColor: new T.Color(1, 0.94, 0.82),
+      lightDirection: new T.Vector3(0.4, 0.8, 0.4).normalize(),
+      horizonColor: new T.Color(0.85, 0.78, 0.65),
+    }
+
+    let nowSec = 10
+    setWeatherClock(() => nowSec)
+    params.set(sandGusts.def.id, 2)
+    params.set(storminess.def.id, RECOMMENDED_STORMINESS)
+    flashSwitches.sandCraft0 = false
+
+    const gusts = new SandGusts({ scene, camera }, ground, sky)
+    try {
+      gusts.update(0)
+      const s0 = gusts.liveMotionState
+      const heading0 = s0.liveHeading
+      const base0 = s0.baseHeading
+
+      // Jump weather time by 180 s so live prevailingWindHeading swings appreciably while dt stays 0.1 s.
+      nowSec += 180
+      expect(weatherTime()).toBe(190)
+      const dt = 0.1
+      gusts.update(dt)
+      const s1 = gusts.liveMotionState
+
+      // Live heading turned, while stationary base heading stayed fixed (no gust-wave lever arm).
+      expect(Math.abs(s1.liveHeading - heading0)).toBeGreaterThan(0.05)
+      expect(s1.baseHeading).toBe(base0)
+
+      const wrapDelta = (d: number): number => {
+        const w = ((d + SAND_GUST_BOX_SPAN * 0.5) % SAND_GUST_BOX_SPAN + SAND_GUST_BOX_SPAN) % SAND_GUST_BOX_SPAN
+        return w - SAND_GUST_BOX_SPAN * 0.5
+      }
+
+      // Check both grains (isVeil=0) and veils (isVeil=1) across several deterministic hash tuples.
+      const samples = [
+        { h0: 0.15, h1: 0.22, h2: 0.31, h3: 0.44, isVeil: 0 },
+        { h0: 0.68, h1: 0.81, h2: 0.12, h3: 0.91, isVeil: 0 },
+        { h0: 0.42, h1: 0.55, h2: 0.77, h3: 0.25, isVeil: 1 },
+        { h0: 0.89, h1: 0.14, h2: 0.63, h3: 0.84, isVeil: 1 },
+      ]
+      for (const sample of samples) {
+        const p0 = sandGustParticleXZ(sample.h0, sample.h1, sample.h2, sample.h3, sample.isVeil, s0, camera.position.x, camera.position.z)
+        const p1 = sandGustParticleXZ(sample.h0, sample.h1, sample.h2, sample.h3, sample.isVeil, s1, camera.position.x, camera.position.z)
+
+        // Compare pure drift displacement (without organic sway) and total displacement against driftSpeed.
+        const totalSpeed = Math.hypot(wrapDelta(p1.wx - p0.wx), wrapDelta(p1.wz - p0.wz)) / dt
+        const driftStepSpeed = Math.hypot(s1.driftX - s0.driftX, s1.driftZ - s0.driftZ) / dt
+        const maxSwaySpeed = (SAND_PHASE_RATES.swayBase + SAND_PHASE_RATES.swayStorm) * (0.95 + 0.85)
+        expect(driftStepSpeed).toBeLessThanOrEqual(s1.driftSpeed + 1e-6)
+        expect(totalSpeed).toBeLessThanOrEqual(s1.driftSpeed * p1.speedScale + maxSwaySpeed + 1e-4)
+
+        // Gust phase at (1100, 1100) also stays strictly bounded with zero world-origin lever arm.
+        const gustRate = Math.abs(p1.gustPhase - p0.gustPhase) / dt
+        expect(gustRate).toBeLessThanOrEqual(SAND_PHASE_RATES.gustBase + SAND_PHASE_RATES.gustStorm + 0.5)
+      }
+    } finally {
+      gusts.dispose()
+    }
+  })
+
+  it('caps foreground storm grain streaks cleanly and keeps Mars visibly active under thin default air (#1692 v2)', () => {
+    // Softened foreground storm grain caps per Atmospherics review.
+    expect(SAND_GRAIN_MAX_FULL_LENGTH).toBeLessThanOrEqual(0.35 + 1e-6)
+    expect(SAND_GRAIN_BASE_ALPHA_STORM).toBeLessThanOrEqual(0.18 + 1e-6)
+    expect(SAND_GRAIN_NEAR_FADE_START).toBeGreaterThanOrEqual(5.0)
+    expect(SAND_GRAIN_NEAR_FADE_END).toBeGreaterThanOrEqual(10.0)
+
+    const scene = new T.Scene()
+    const camera = new T.PerspectiveCamera(60, 16 / 9, 0.1, 1000)
+    camera.position.set(0, 18, 0)
+    const ground = {
+      size: 1024,
+      heightAt: () => 12,
+      liquidHeightAt: () => -50,
+      lookIndex: () => LOOK_MARS,
+    }
+    const sky = {
+      sunColor: new T.Color(1, 0.90, 0.78),
+      lightDirection: new T.Vector3(0.4, 0.8, 0.4).normalize(),
+      horizonColor: new T.Color(0.75, 0.55, 0.42),
+    }
+
+    params.set(sandGusts.def.id, 2)
+    params.set(storminess.def.id, RECOMMENDED_STORMINESS)
+    params.set('world.atmosphere', 0.32) // Ares IV default thin atmosphere
+    flashSwitches.sandCraft0 = false
+
+    const gusts = new SandGusts({ scene, camera }, ground, sky)
+    try {
+      gusts.update(0)
+      expect(gusts.mesh.visible).toBe(true)
+      // Mars default thin air stays gently visible (> 0.30 effective opacity) instead of turning empty.
+      expect(gusts.liveStormState.effectiveOpacity).toBeGreaterThan(0.32)
+      expect(gusts.liveStormState.effectiveOpacity).toBeLessThan(0.60)
+
+      // Zero atmosphere cleanly hides Mars gusts.
+      params.set('world.atmosphere', 0)
+      gusts.update(0.016)
+      expect(gusts.mesh.visible).toBe(false)
     } finally {
       gusts.dispose()
     }
