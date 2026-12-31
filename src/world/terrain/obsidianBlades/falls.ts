@@ -88,7 +88,7 @@ export function lavaFallLine(ground: Ground, river: River, line: readonly LavaRi
     // extension of the lip can leave a cut end across a bend in the river.
     const approach: Row[] = []
     let first = start, distance = 0
-    const reach = 16, rim = rows[0].fall
+    const reach = 28, rim = rows[0].fall
     while (first > 0 && distance < reach) {
       const a = result[first], b = result[--first]
       const length = Math.hypot(b.x - a.x, b.z - a.z)
@@ -96,24 +96,38 @@ export function lavaFallLine(ground: Ground, river: River, line: readonly LavaRi
       const steps = Math.ceil(length)
       for (let j = 1; j <= steps; j++) {
         const f = j / steps, k = distance + length * f
-        const t = Math.min(1, k / reach), turn = t * t * (3 - 2 * t)
-        const u = dx + ((a.x - b.x) / length - dx) * turn
-        const v = dz + ((a.z - b.z) / length - dz) * turn
-        const mag = Math.hypot(u, v) || 1
+        const t = Math.min(1, k / reach)
         const level = a.y + (b.y - a.y) * f
         const round = Math.min(1, k / BACK)
         const flare = Math.min(1, k / 6)
         approach.push({
           x: a.x + (b.x - a.x) * f, z: a.z + (b.z - a.z) * f,
-          y: p.y + Math.max(.02 * k, level - p.y) * round * round,
+          y: p.y + Math.max(.02 * k * (1 - t), level - p.y) * round * round,
           fall: {
-            dx: u / mag, dz: v / mag,
+            dx, dz,
             half: half + (river.width * .5 + 1.25 - half) * flare * flare * (3 - 2 * flare),
             t: -t, split: rim.split, gap: rim.gap * Math.max(0, 1 - k / 2),
           },
         })
       }
       distance += length
+    }
+    // A joint between steep stretches can be much closer than one
+    // channel width. Turn across a chord so the inside shore cannot fold
+    // back on itself at that joint.
+    for (let i = 0; i < approach.length; i++) {
+      const a = approach[i - 5] ?? p, b = approach[Math.min(i + 5, approach.length - 1)]
+      const length = Math.hypot(a.x - b.x, a.z - b.z)
+      if (!length) continue
+      const { fall } = approach[i]
+      const turn = Math.min(1, -fall.t * 2)
+      const u = dx + ((a.x - b.x) / length - dx) * turn
+      const v = dz + ((a.z - b.z) / length - dz) * turn
+      const mag = Math.hypot(u, v)
+      if (mag > .01) {
+        fall.dx = u / mag
+        fall.dz = v / mag
+      }
     }
     result.splice(first, end - first + 1, ...approach.reverse(), ...rows)
   }

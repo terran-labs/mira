@@ -2869,9 +2869,13 @@ export function* riverSurfaceSteps(
         if (fall.t < 0) {
           // The upstream strip is still on the bed. Keep its core above
           // the crossfall and turn only the outside skirt into the bank.
-          const tuck = Math.min(1, -fall.t * 4)
+          const tuck = Math.min(1, -fall.t * 7)
           if (isSkirt) vy += Math.min(0, g - .45 - vy) * tuck
-          else if (absOff <= fall.half * .7) vy = Math.max(vy, g + .42 * tuck)
+          else {
+            const core = Math.min(1, Math.max(0, (.9 - absOff / fall.half) * 5))
+            const depth = Math.min(tuck, (1 + fall.t) * 4) * RIVER_DRAPE_DEPTH
+            vy += Math.max(0, g + depth - vy) * core
+          }
         }
       } else if (bankTucked) {
         if (!isSkirt) {
