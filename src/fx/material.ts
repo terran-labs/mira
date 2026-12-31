@@ -689,16 +689,11 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   })() : float(0)).toVar()
 
   // Bubbles (Medium and up), in world metres: one possible bubble per 6 m cell, about a third of cells active.
-  const confluence = unified || (river && o.confluence) ? attribute<'vec2'>('confluence', 'vec2') : null
-  const rafting = confluence && raftStyle.greaterThan(.5).and(confluence.x.greaterThanEqual(0)).and(confluence.y.greaterThan(0)).and(faceDirection.greaterThan(0))
   const cellSize = 6
-  const bubbles = Fn(() => {
+  const makeBubbles = (periodic: boolean) => Fn(() => {
     const out = vec2(0, 0).toVar()
     If(detail.greaterThan(0.5).and(distSq.lessThan(380 * 380)), () => {
-      // Repeat the same bubbles on both sides of the world seam. Preserve
-      // the six metre grid on every other surface, including the fitted fall.
-      const grid = positionWorld.xz.mul(1 / cellSize)
-      const g = (rafting ? select(rafting, fract(positionWorld.xz.mul(bedFrame.x)).mul(256), grid) : grid).toVar()
+      const g = (periodic ? fract(positionWorld.xz.mul(bedFrame.x)).mul(256) : positionWorld.xz.mul(1 / cellSize)).toVar()
       const id = floor(g).toVar()
       const h2 = hash(id.add(17.1)).toVar()
       If(h2.greaterThan(0.62), () => {
@@ -757,6 +752,18 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       })
     })
     return out
+  })().toVar()
+  // The original six metre lattice does not repeat in a world tile. Rafts
+  // need an integer number of cells so a bubble stays on its own patch.
+  const bubbles = Fn(() => {
+    if (!unified) return makeBubbles(false)
+    const c = attribute<'vec2'>('confluence', 'vec2')
+    const wet = attribute<'float'>('edge', 'float').greaterThan(.4).or(c.x.greaterThan(.5))
+    const result = vec2(0).toVar()
+    If(raftStyle.greaterThan(.5).and(c.x.greaterThanEqual(0)).and(c.y.greaterThan(0)).and(wet).and(faceDirection.greaterThan(0)), () => {
+      result.assign(makeBubbles(true))
+    }).Else(() => { result.assign(makeBubbles(false)) })
+    return result
   })().toVar()
   const bubble = bubbles.x
   const rimDarkNow = bubbles.y
@@ -1123,10 +1130,11 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     shadeFn(metres, dir, offset, excessFlowVal, depthVal, coolVal, shoreScaleVal, farFade, distSq, bVal, rimVal, coreVal, bandVal) as unknown as Node<'vec3'>
 
   const evalNear = (depthIn: Node<'float'>, riverTangent: Node<'vec2'> | null): Node<'vec3'> => {
-    if (confluence && rafting) {
+    if (unified || (river && o.confluence)) {
       // (blend, fade) from falls.ts confluenceLine; unified world-space flow-map (#212) fades
       // downstream advection smoothly to zero inside pools so flowing and still lava share one
       // continuous world-space UV field without any straight transition seam.
+      const confluence = attribute<'vec2'>('confluence', 'vec2')
       // Only a fitted feeder has both coordinates negative. Accelerate
       // its river pattern as the banks close in, without changing pools.
       const falling = confluence.x.negate().toVar()
@@ -1156,7 +1164,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       // Keep the contact strip fixed to the shore and expose the original wake under wheels.
       const riverColour = vec3(0).toVar()
       const cover = float(0).toVar()
-      If(rafting, () => {
+      If(raftStyle.greaterThan(.5).and(faceDirection.greaterThan(0)).and(confluence.x.greaterThanEqual(0)).and(confluence.y.greaterThan(0)), () => {
         const bank = cool.div(sScale).toVar()
         const contact = max(max(hullCore, hullRim), crackBand)
         cover.assign(smoothstep(.38, 1.65, bank).mul(smoothstep(0, 1, confluence.y)).mul(float(1).sub(smoothstep(0, .66, contact))))
@@ -1384,7 +1392,6 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   material.colorNode = (unified || o.far)
     ? Fn(() => {
       const riverTangent = computeRiverTangentUniform()
-      const rim = rimDarkNow.mul(.1).toVar()
       const depthHere = (shoreDepthNode ?? float(0)).toVar()
       const far = farColour.toVar()
       const ff = float(farFade).toVar()
@@ -1418,7 +1425,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       const out = vec3(far).toVar()
       If(ff.lessThan(0.999), () => {
         const nearCol = evalNear(depthHere, riverTangent)
-        out.assign(mix(nearCol.mul(shadeMul), far, ff).mul(float(1).sub(rim)))
+        out.assign(mix(nearCol.mul(shadeMul), far, ff).mul(float(1).sub(rimDarkNow.mul(0.1))))
       })
       return out
     })()
