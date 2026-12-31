@@ -24,7 +24,7 @@
  */
 import { sealSeam } from './sampler'
 import { fireLand } from './fireLand'
-import { bladePass, type BladeCluster } from './obsidianBlades/layout'
+import { bladePass, type BladeCluster, type Shelf } from './obsidianBlades/layout'
 import { hasPonds, pondPass, sculptPass, type SculptStamp } from './sculpt'
 import { keepOffPass, scatterPass, type KeepOut, type ScatterStamp } from './scatter'
 import { standingForestPasses } from './standingForest'
@@ -328,6 +328,7 @@ export interface TerrainLayout {
 
 export interface TerrainData {
   bladeClusters?: BladeCluster[]
+  fireShelves?: Shelf[]
   seed: number
   settings: TerrainSettings
   /** Side length in metres, centred on the origin. */
@@ -1888,6 +1889,9 @@ export const ridgeSmoothPass: TerrainPass = {
       }
     }
     for (const l of data.inlandLakes ?? []) protectWriteDisk(l.x, l.z, l.radius + 12)
+    for (const s of data.fireShelves ?? []) {
+      protectWriteDisk(s.x - .5 * s.length * Math.sin(s.heading), s.z - .5 * s.length * Math.cos(s.heading), s.length)
+    }
     if (data.lava.lake) protectWriteDisk(data.lava.lake.x, data.lava.lake.z, data.lava.lake.radius + 12)
     for (const p of data.lava.pools) {
       if (p.hotSpring) continue

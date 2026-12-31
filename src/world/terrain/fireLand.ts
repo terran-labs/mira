@@ -28,8 +28,8 @@ function slab(l: TerrainLayout, s: TerrainSettings, x: number, z: number, tilt: 
   let plan = plates.get(l)
   if (!plan) plates.set(l, plan = joints(l))
   const { n, pitch, centres } = plan
-  const col = Math.min(n - 1, Math.floor((x + l.half) / pitch))
-  const row = Math.min(n - 1, Math.floor((z + l.half) / pitch))
+  const col = Math.max(0, Math.min(n - 1, Math.floor((x + l.half) / pitch)))
+  const row = Math.max(0, Math.min(n - 1, Math.floor((z + l.half) / pitch)))
   let left = Infinity, right = Infinity
   let a = Infinity, b = Infinity, c = Infinity, d = Infinity
   for (let j = row; j <= row + 2; j++) {
@@ -51,20 +51,26 @@ function slab(l: TerrainLayout, s: TerrainSettings, x: number, z: number, tilt: 
   const scale = .5 / pitch
   const lift = Math.min(1.9, s.mesaHeight / 120)
   const low = Math.min(a, b), high = Math.min(c, d)
-  const top = 12 + 14 * lift * (
-    smoothstep(-4, 5, (a - Math.min(b, high)) * scale + chip)
-    + smoothstep(-2, 7, (low - high) * scale + chip)
-    + smoothstep(2, 11, (Math.min(low, c) - d) * scale + chip)
-  ) + tilt * 9
+  // Long cooling joints cross the smaller fractures. The last twenty
+  // metres steepen into a lip like a Desert dune. Integer cycles close
+  // both directions round the planet. Keep a broad drive between ridges.
+  const k = Math.round(2 * l.half / (48 + .07 * s.spireHeight))
+  const phase = (x * Math.round(k * l.windX) + z * Math.round(k * l.windZ)) / (2 * l.half) + .66 * tilt
+  const ridge = Math.max(0, 1 - Math.abs(phase - Math.round(phase)) * 2.35)
+  const top = 9 + 3.5 * lift * (
+    smoothstep(-10, 4, (a - Math.min(b, high)) * scale + chip)
+    + smoothstep(-5, 9, (low - high) * scale + chip)
+    + smoothstep(0, 14, (Math.min(low, c) - d) * scale + chip)
+  ) + tilt * 6 + ridge * ridge * (4.5 + .42 * s.duneHeight)
   if (s.dry || s.landlocked) return top
   const distance = Math.abs(left - right) * scale
-  const margin = distance - (9 + 4 * lift + 5 * tilt + chip)
-  if (margin > 12 + top * 1.95) return top
+  const margin = distance - (7 + 6 * lift + 3 * tilt + chip)
+  if (margin > 12 + top * 2.4) return top
 
   // The lower bench runs out into the lava. Where the scarp is breached
   // a tongue of scree continues up the full bank, providing a way out.
-  const pass = smoothstep(.16, .035, Math.abs(tilt))
-  const run = 9 + pass * (top * 1.95)
+  const pass = smoothstep(.46, .19, Math.abs(tilt))
+  const run = 9 + pass * top * 2.4
   const toe = Math.min(3, margin * .36)
   return toe + (top - toe) * smoothstep(3, 3 + run, margin)
 }
@@ -111,7 +117,7 @@ export function fireLand(l: TerrainLayout, s: TerrainSettings, x: number, z: num
   }
   // Expose the vertical ends of the flows at the shore. Leave a low
   // beach at intervals just as on the inland banks.
-  const edge = smoothstep(1.01, .967 - .12 * smoothstep(.14, 0, Math.abs(roll)), coast)
+  const edge = smoothstep(1.01, .968 - .07 * smoothstep(.42, .2, Math.abs(roll)), coast)
   return Math.min(0, bottom) * (1 - edge) + (h + .44 * chip) * edge
 }
 

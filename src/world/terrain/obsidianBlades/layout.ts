@@ -2,6 +2,7 @@ import type { TerrainData, TerrainPass } from '../generate'
 import { rng, subSeed } from '../noise'
 import { HeightSampler } from '../sampler'
 import { wrapDelta } from '../landforms'
+import { placeShelves } from './ramps'
 
 export interface Blade { dx: number; dz: number; height: number; width: number; depth: number; turn: number; tilt: number; seed: number }
 export interface BladeCluster { x: number; z: number; ground: number; radius: number; lean: number; blades: Blade[] }
@@ -22,6 +23,10 @@ export const exampleShelves: Shelf[] = [
 
 export function bladeClusters(data: TerrainData): readonly BladeCluster[] {
   return data.bladeClusters ?? []
+}
+
+export function shelves(data: TerrainData): readonly Shelf[] {
+  return data.fireShelves ?? []
 }
 
 /** Reject the entire apron if it crosses a reserved site. */
@@ -82,10 +87,9 @@ export const bladePass: TerrainPass = {
   name: 'blades',
   run(data) {
     const { size, cell, resolution: n, settings: s } = data
-    if (!s.cragDensity || !s.spireHeight) return
     const clusters: BladeCluster[] = []
     const sample = new HeightSampler(data)
-    const target = Math.round(size * size / (2048 * 2048) * 46 * s.cragDensity)
+    const target = s.spireHeight ? Math.round(size * size / (2048 * 2048) * 46 * s.cragDensity) : 0
     const scale = Math.min(1, size / 2048)
     const next = rng(subSeed(data.seed, 1699))
     for (let k = 0; k < 90 * target && clusters.length < target; k++) {
@@ -95,7 +99,7 @@ export const bladePass: TerrainPass = {
       const radius = 16 + height * .295
       if (Math.max(Math.abs(x), Math.abs(z)) + radius + 6 >= size / 2) continue
       const y = sample.heightAt(x, z)
-      if (y < 8 || y > 112 || sample.heightAt(x + 10, z) < y - 5) continue
+      if (y < 6 || y > 112 || sample.heightAt(x + 10, z) < y - 5) continue
       if (data.roadDist[Math.round((z + size / 2) / cell) * n + Math.round((x + size / 2) / cell)] < radius + 6) continue
       if (clusters.some(p => wrapDelta(x, p.x, size) ** 2 + wrapDelta(z, p.z, size) ** 2 < (p.radius + radius + 118 * scale) ** 2)) continue
       if (!clear(data, x, z, radius)) continue
@@ -105,6 +109,7 @@ export const bladePass: TerrainPass = {
       clusters.push(outcrop(data, x, z, height, subSeed(data.seed, 16990 + k)))
     }
     data.bladeClusters = clusters
+    data.fireShelves = placeShelves(data, sample, clusters)
   },
 }
 
