@@ -2,6 +2,7 @@
 import { MathUtils, Matrix4, Object3D, Quaternion, Vector3 } from 'three/webgpu'
 import type { ReyPoseInput } from './ReyRig'
 import { REY_BOARD_Y, REY_BOARD_CAMBER } from './boardContact'
+import { projectPole } from './contactIK'
 import { ReyFootGait, type ReyGaitFoot, type ReyTerrainProbe } from './footGait'
 import { REY_REST_HEIGHT, REY_SHOULDER_Y } from './params'
 
@@ -12,6 +13,8 @@ export interface ReyMotionInput {
   readonly terrain?: ReyTerrainProbe
   readonly root?: Object3D
   readonly boardActive?: boolean
+  /** Optional live deck transform when carried away from the normal board anchor. */
+  readonly clothBoard?: Object3D
   /** True when the interpolated root already carries Rapier's board bank. */
   readonly physicalBank?: boolean
   readonly reset?: boolean
@@ -99,6 +102,7 @@ export class ReyMotion {
   private readonly pose: ReyMotionPose = { gaitPhase: 0, boardBlend: 0, bankRad: 0, crouch: 0, grounded: false }
   private readonly leftFoot = new FootPose()
   private readonly rightFoot = new FootPose()
+  private pelvisDrop = 0
   private groundWeight = 0
   private strideWeight = 0
   private headYaw = 0
@@ -268,7 +272,15 @@ export class ReyMotion {
         mix(rig.torso.rotation.y, -.18 * tuck, weight), mix(rig.torso.rotation.z, -.08 * tuck, weight))
     }
     this.inversePelvis.copy(rig.pelvis.quaternion).invert()
+    // Follow the lower support gradually. The exact reach check below
+    // still catches an abrupt drop before the smoothing can catch up.
+    const supportY = this.rootPosition.y - REY_REST_HEIGHT
+    const drop = onFoot && !board && !p.climb ? Math.min(.24, Math.max(0,
+      this.gait.left.planted ? supportY - this.gait.left.sole.point.y : 0,
+      this.gait.right.planted ? supportY - this.gait.right.sole.point.y : 0)) : 0
+    this.pelvisDrop = mix(this.pelvisDrop, drop, p.reset || !onFoot ? 1 : 1 - Math.exp(-14 * dt))
     if (onFoot && board === 0) {
+      if (!p.climb) rig.pelvis.position.y -= Math.min(this.pelvisDrop, Math.max(0, rig.pelvis.position.y - MIN_PELVIS_Y))
       // Forecast a short segment of the measured climb while the planted foot eases into swing.
       const step = this.gait.rootStep
       const travel = Math.hypot(step.x, step.z)
@@ -514,15 +526,19 @@ export class ReyMotion {
     else this.target.copy(DOWN)
     const reach = Math.max(Math.abs(thigh - shin) + 0.001, Math.min(thigh + shin - 0.001, length))
     this.bend.set(side * (board * .24 + this.guard * 1.5), 0, -1)
+    if (onFoot && board < 1) {
+      // Bisect pelvis forward and the actual toe heading in pelvis space.
+      const toe = this.jointDirection.set(0, 0, -1).applyQuaternion(this.ankle).applyQuaternion(this.inversePelvis)
+      toe.setY(0).normalize()
+      if (toe.z < .999) this.bend.addScaledVector(toe, 1 - board).normalize()
+    }
     // Open the rear knee away from the forearm cupping the board.
     if (this.grab && side < 0) this.bend.lerp(this.up.set(-.72, .25, .86).applyQuaternion(this.inversePelvis), this.grab)
     if (this.climbing) {
       const lift = MathUtils.smoothstep(this.climbTime, side < 0 ? .78 : .99, side < 0 ? .92 : 1.18)
       this.bend.lerp(this.up.set(side * 1.3, 1.2 * lift, -.45 - lift).applyQuaternion(this.inversePelvis), this.climbing)
     }
-    this.bend.addScaledVector(this.target, -this.bend.dot(this.target))
-    if (this.bend.lengthSq() < 1e-5) this.bend.crossVectors(this.target, this.right.set(1, 0, 0))
-    this.bend.normalize()
+    projectPole(this.bend, this.target)
     const along = (thigh * thigh - shin * shin + reach * reach) / (2 * reach)
     this.knee.copy(this.target).multiplyScalar(along).addScaledVector(this.bend, Math.sqrt(Math.max(0, thigh * thigh - along * along)))
     this.jointDirection.copy(this.target).multiplyScalar(reach).sub(this.knee).normalize()
