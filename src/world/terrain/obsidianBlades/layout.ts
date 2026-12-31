@@ -99,19 +99,15 @@ export const bladePass: TerrainPass = {
     const { legs } = fractures(data.layout, s)
     for (let family = 0; family < legs.length; family++) {
       const leg = legs[family]
-      const hot = fissurePick(data.seed, leg, family) !== undefined
+      if (fissurePick(data.seed, leg, family) === undefined) continue
       const u = leg.dx * leg.gap, v = leg.dz * leg.gap
       const reach = Math.floor(leg.length / (2 * cell)) * cell
-      let run = 0
       for (let d = -reach; d <= reach; d += cell) {
         const x = leg.x + d * leg.dz, z = leg.z - d * leg.dx
         const k = index(x, z)
         if (Math.min(data.heights[index(x + u, z + v)], data.heights[index(x - u, z - v)]) - data.heights[k] >= 1.4) {
-          if (hot) trough[k] = 1
-          // A short dip between folds ends by itself. Keep a clear
-          // throat through longer gullies, including the cold ones.
-          else if (++run * cell >= 20) trough[index(x - 2 * cell * leg.dz, z + 2 * cell * leg.dx)] = 1
-        } else run = 0
+          trough[k] = 1
+        }
       }
     }
     function crossesTrough(x: number, z: number, radius: number) {
