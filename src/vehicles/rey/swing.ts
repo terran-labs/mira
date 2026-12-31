@@ -60,13 +60,16 @@ export class Swing {
       const floor = clamp((.38 - clearance) * 6, -12, 3)
       if (next.y < floor) next.y = floor
     }
-    // A rope pulls only outwards travel back in. Redirect part of the
+    // A rope resists outward travel only. Redirect part of the
     // lost dive energy along the tangent, then project the *end* of the
     // timestep onto the sphere. This includes the centripetal correction.
     const predicted = this.predicted.copy(n).multiplyScalar(d).addScaledVector(next, dt)
-    this.taut = predicted.lengthSq() >= this.length ** 2
+    // Small differences between the predicted and substepped endpoint
+    // should not flicker the line or eat the player's release input.
+    const excess = predicted.length() - this.length
+    this.taut = excess >= -.01 && reel >= 0
     this.tension = 0
-    if (this.taut) {
+    if (excess >= 0) {
       const outward = Math.max(0, next.dot(n))
       const tangent = this.tangent.copy(next).addScaledVector(n, -outward)
       const speed = tangent.length()

@@ -20,6 +20,7 @@ export class Traversal {
   private unhook?: () => void
   private cooldown = 0
   private mantle = 0
+  private firstStep = false
   private reel = 0
   private min = 1
   private max = 300
@@ -32,7 +33,10 @@ export class Traversal {
   }
 
   hook(p: RAPIER.Vector, anchor: Vector3, reel: number, min: number, max: number, release: () => void) {
-    if (!this.attached) this.swing.attach(p, anchor)
+    if (!this.attached) {
+      this.swing.attach(p, anchor)
+      this.firstStep = true
+    }
     this.swing.anchor.copy(anchor)
     this.unhook = release
     this.reel = reel
@@ -72,6 +76,13 @@ export class Traversal {
     const { input, body } = rey
     const across = clamp(input.x + input.w, -1, 1)
     const tether = this.attached
+    // The hook may finish on the far side of Rey's fixed update. Start
+    // the constraint from the actual first solve, avoiding a second tick
+    // of radial correction and a spurious rebound on a fast dive.
+    if (tether && this.firstStep) {
+      swing.attach(p, swing.anchor)
+      this.firstStep = false
+    }
     const distance = this.direction.subVectors(swing.anchor, p).length()
     forward.set(fx, 0, fz)
     if (tether && distance > .01) {
@@ -115,7 +126,15 @@ export class Traversal {
           delta.y = 8 - v.y
           this.leave()
         } else {
-          cliff.drive(body, v, dt, move, across, tether, delta)
+          // Across the slope the rope traces a circle. Turn the lateral
+          // command up the arc as the boots move to either side of plumb.
+          const height = this.direction.subVectors(swing.anchor, p).dot(cliff.rise)
+          const offset = -this.direction.dot(cliff.right)
+          const radius = Math.hypot(height, offset)
+          const arc = tether && height > .5 && radius > 1
+          const rise = arc ? move + across * offset / radius : move
+          const side = arc ? across * height / radius : across
+          cliff.drive(body, v, dt, rise, side, tether, delta)
           if (tether) {
             // The belay pays out as the boots descend and takes up slack
             // on ascent. Swinging off the wall starts at the actual span.

@@ -132,7 +132,7 @@ export class Cliff {
       const stride = t < .5 ? 1 - 4 * t : -Math.cos(2 * Math.PI * (t - .5))
       c.lift = t < .5 ? 0 : .085 * Math.sin(2 * Math.PI * (t - .5)) * dir.length() / rate
       const q = this.origin.copy(this.face).addScaledVector(this.right, c.side * (c.hand ? .34 : .21))
-        .addScaledVector(this.rise, c.hand ? .56 : rope ? -.2 : -.49)
+        .addScaledVector(this.rise, c.hand ? .62 : rope ? -.2 : -.49)
         .addScaledVector(dir, stride * span / rate).addScaledVector(n, .84)
       const hit = this.cast(body, q, this.rayDir.copy(n).negate(), 1.3)
       if (!hit || hit.timeOfImpact < .1 || n.dot(hit.normal) < .45) continue

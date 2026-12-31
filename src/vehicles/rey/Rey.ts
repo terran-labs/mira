@@ -1773,7 +1773,9 @@ export class Rey extends Vehicle {
       speed: horizSpd,
       forwardSpeed: fwdSpd,
       lateralSpeed: latSpd,
-      verticalSpeed: v.y,
+      // Close to a wall the cape is sheltered from the updraft. Keep
+      // the hem below the shoulder during a controlled descent.
+      verticalSpeed: this.traversal.cliff.mode === 'rappel' ? Math.max(-1.2, v.y) : v.y,
       steer: showBoard ? this.input.x : THREE.MathUtils.clamp(-this.body.angvel().y / 6, -1, 1),
       grounded: this.isLocal
         ? this.groundedNow

@@ -105,6 +105,17 @@ it('plants both boots, leans away from the rock, descends and kicks free of the 
   expect(translate).not.toHaveBeenCalled()
 })
 
+it('rises along the wall when swinging away from the plumb line', () => {
+  const { rey, input, tick, move } = scene()
+  const anchor = new Vector3(0, 11, 0)
+  move.hook(rey.body.translation(), anchor, 0, 1, 100, () => {})
+  input.x = 1
+  const start = tick(4), end = tick(30)
+  expect(end.x).toBeGreaterThan(start.x)
+  expect(end.y).toBeGreaterThan(start.y)
+  expect(Math.abs(end.distanceTo(anchor) - start.distanceTo(anchor))).toBeLessThan(.6)
+})
+
 it('runs up a tall wall, clears the lip and returns to ground movement', () => {
   const { rey, input, tick, cliff, translate } = scene(4, 0, 9)
   rey.body.setLinvel({ x: 0, y: 0, z: -10 }, true)
