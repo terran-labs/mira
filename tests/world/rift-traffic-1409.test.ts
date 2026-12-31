@@ -4,6 +4,9 @@ import { circuit, separated } from '../../src/world/riftTraffic/tracks'
 import { PerspectiveCamera, Scene } from 'three/webgpu'
 import { createWorld, initPhysics } from '../../src/core/physics'
 import { together } from '../../src/world/riftTraffic/colony'
+import { setWorldVehicles, type WorldPerson } from '../../src/world/people'
+import { portCollision } from '../../src/world/spaceport/collision'
+import { canonical, portSite } from '../../src/world/spaceport/site'
 import { Mesh } from 'three/webgpu'
 import { SpaceBaseSystem } from '../../src/world/architecture/SpaceBaseSystem'
 import { makeTown } from '../../src/world/architecture/riftColony'
@@ -81,7 +84,33 @@ it('borrows base materials before any base is built and follows the correct leve
       }
       expect(active()).toBe(0)
       expect(scene.getObjectByName('Spoketown')?.visible).toBe(false)
-      town.stand()
+      // The first row of houses lies at local (21,58), turned by the town yaw.
+      const lot = { id: 0, x: 58, y: 1, z: -21, radius: 3 }
+      const site = portSite(lane.plan.port, 0, 2048, lane.plan.townPad, 125)
+      const pad = canonical(site,site.pads[0])
+      const remote = { id: 7, ...pad, x: pad.x-2048, y: pad.y+1, radius: 3 }
+      const cars: WorldPerson[] = [lot,remote]
+      const port = portCollision(world,site,true)
+      const group = together([town,{
+        occupied: port.occupied, stand: port.stand, fixedUpdate(){}, draw(){}, meshes:()=>[], dispose:port.dispose,
+      }])
+      setWorldVehicles(()=>cars)
+      try {
+        group.stand!(true)
+        expect(group.waiting).toBe(true)
+        expect(active()).toBe(0)
+        cars.pop()
+        group.stand!(true)
+        expect(active()).toBeGreaterThan(0)
+        expect(group.waiting).toBe(true)
+        expect(scene.getObjectByName('Spoketown')?.visible).toBe(false)
+        cars.length=0
+        group.stand!(true)
+        expect(group.waiting).toBe(false)
+      } finally {
+        setWorldVehicles(()=>[])
+        port.dispose()
+      }
       expect(active()).toBeGreaterThan(0)
       expect(scene.getObjectByName('Spoketown')?.visible).toBe(true)
       const used=[...town.meshes()].map(m=>m.material)

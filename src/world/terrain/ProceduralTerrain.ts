@@ -822,9 +822,9 @@ export class ProceduralTerrain implements Terrain {
   private colonyLifetime?: System
 
   get spoketownStatus(): string | undefined {
-    if (!this.data.riftTraffic) return
+    if (!this.data?.riftTraffic) return
     if (this.colonyFailure) return 'failed (' + this.colonyFailure + ')'
-    return this.colony ? 'ready' : this.colonyReady ? 'building' : undefined
+    return this.colony && !this.colony.waiting ? 'ready' : this.colonyReady ? 'building' : undefined
   }
 
   private dropColony() {
@@ -840,14 +840,14 @@ export class ProceduralTerrain implements Terrain {
     this.colony = undefined
   }
 
-  private standColony() {
+  private standColony(late = false) {
     const built = this.stagedColony
     if (!built) return
     this.cancelColonyWarm?.()
     this.cancelColonyWarm = undefined
     this.stagedColony = undefined
     this.colony = built
-    built.stand?.()
+    built.stand?.(late)
     built.fixedUpdate(0)
     built.draw(0)
   }
@@ -857,7 +857,7 @@ export class ProceduralTerrain implements Terrain {
     if (!staged || this.cancelColonyWarm) return
     const data = this.data
     this.cancelColonyWarm = this.game.warmHiddenMeshes([...staged.meshes()], () => {
-      if (!this.disposed && this.data === data && this.stagedColony === staged) this.standColony()
+      if (!this.disposed && this.data === data && this.stagedColony === staged) this.standColony(true)
     })
   }
 
@@ -869,11 +869,16 @@ export class ProceduralTerrain implements Terrain {
     // Game releases systems in reverse order. Drop the borrowed meshes
     // before the base releases either material, even during a partial boot.
     if (plan && !this.colonyLifetime) {
+      let checkIn = 0
       this.colonyLifetime = this.game.add({
         farGroups: () => (this.colony ?? this.stagedColony)?.farGroups?.() ?? [],
         // A cover can also expire before its sweep ever reaches this system.
-        update: () => {
+        update: dt => {
           if (this.stagedColony && this.game.worldInView && !this.game.isPreEntry?.()) this.warmLateColony()
+          if (this.colony?.waiting && (checkIn -= dt) <= 0) {
+            checkIn = .2
+            this.colony.stand?.(true)
+          }
         },
         warmAfterScenery: async warm => {
           // A new entry can reuse the same ground after a failed load.

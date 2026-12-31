@@ -5,6 +5,7 @@ import { nextTask, type SliceStep } from '../../../core/sliced'
 import { resolveRoads } from '../roadLanding'
 import type { RAPIER } from '../../../core/physics'
 import type { Game } from '../../../core/Game'
+import type { WorldPerson } from '../../people'
 import { lodViewFactor } from '../../lod/lodTransitions'
 import type { HeightSampler } from '../../terrain/sampler'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
@@ -104,7 +105,7 @@ function* townSteps(site: Site): Generator<SliceStep | 'paint', ReturnType<typeo
 }
 
 function mount(
-  {game, ground, plan:{town}, materials, staged}: Site, batches: Level[], collider: RAPIER.Collider,
+  {game, ground, plan:{town,beacon}, materials, staged}: Site, batches: Level[], collider: RAPIER.Collider,
   trees: ReturnType<typeof gardenMaterial>, roads: ReturnType<typeof routesFromPaths>,
   roadHeight: ReturnType<typeof roadSampler>,
 ) {
@@ -170,7 +171,17 @@ function mount(
   fixedUpdate()
   draw()
   scene.add(root)
+  const c = Math.cos(town.yaw), s = Math.sin(town.yaw)
+  const mast = beacon && { x:town.x+c*beacon.x+s*beacon.z, z:town.z+c*beacon.z-s*beacon.x }
   return {
+    occupied(v: WorldPerson) {
+      const r = v.radius ?? 0
+      // The outer lots are at 98 m. The long entry can run beyond
+      // them, and the relay can stand on a separate wrapped ridge.
+      return (away(v) <= 114+r && v.y-r <= town.y+220)
+        || roads.entry.some(p => Math.abs(v.y-p.y) <= 4+r && wrapDistance(v.x,v.z,p.x,p.z,size) <= 12+r)
+        || !!(mast && wrapDistance(v.x,v.z,mast.x,mast.z,size) <= 8+r)
+    },
     stand() { setSpaceBaseEnabled(collider,true); root.visible=true },
     roads, roadHeight, fixedUpdate, draw, meshes: () => prepared,
     farGroups: () => [garden],
