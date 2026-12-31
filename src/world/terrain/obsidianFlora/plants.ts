@@ -510,7 +510,7 @@ function moss(s: Shape, tier: Tier, random: () => number, onFire: boolean) {
 }
 
 /** Calibrated night-glow weight for Fire clustered pale-green seed heads across LOD tiers 0..2. */
-const SEED_LIGHT = [1, 1.07, 1.29]
+const SEED_LIGHT = [1, 1.07, 1.38]
 
 /**
  * Clustered smaller pale-green ribbed/stippled seed heads (7 orbs per cluster, readable from 5 m)
@@ -578,7 +578,7 @@ function seedHeads(s: Shape, tier: Tier, random: () => number) {
         .lerp(ink(c.seedPale), smooth(0.28, 0.88, topShare) * (0.35 + 0.65 * rib))
         .lerp(ink(c.seedPore), smooth(0.55, 0.96, groove) * 0.58)
       const ember = o.lit
-        ? -0.34 * SEED_LIGHT[tier] * smooth(0.22, 0.72, sin(b)) * Math.max(0, cos(a * 2 - 1.2)) ** 2
+        ? -0.16 * SEED_LIGHT[tier] * smooth(0.22, 0.72, sin(b))
         : 0
       return {
         p, tint,

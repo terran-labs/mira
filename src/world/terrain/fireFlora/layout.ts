@@ -171,10 +171,11 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
   // if it were also applied between neighbouring plants.
   // Keep tall trunks well spaced while allowing 3 to 5 cycads and rosettes to pack tightly within 4 m
   // of every tall umbrella tree and palm trunk (#1700 Round 3).
-  const tallPlanted = new SceneryOccupancy(size)
+  const tallCanopy = new SceneryOccupancy(size)
+  const tallTrunks = new SceneryOccupancy(size)
   const underPlanted = new SceneryOccupancy(size)
   const trunkRadiusOf = (kind: Species, scale: number) =>
-    kind === 'araucaria' ? 0.9 * scale : kind === 'fern' ? 0.85 * scale : kind === 'cycad' ? 0.95 * scale : 0.65 * scale
+    kind === 'araucaria' ? 0.85 * scale : kind === 'fern' ? 0.80 * scale : kind === 'cycad' ? 0.90 * scale : 0.60 * scale
   function reserve(p: { x: number; z: number }, radius: number) {
     occupied.register({ x: p.x, z: p.z, radius, category: 'Fire clearance', clearance: 0 })
   }
@@ -219,18 +220,19 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
     const radius = fireRadius(kind, scale)
     const trunkR = trunkRadiusOf(kind, scale)
     if (tall) {
-      if (tallPlanted.overlaps(x, z, radius)) return false
+      if (tallCanopy.overlaps(x, z, radius)) return false
       if (underPlanted.overlaps(x, z, trunkR)) return false
     } else {
       if (underPlanted.overlaps(x, z, trunkR)) return false
-      // Allow understory cycads/rosettes right beneath umbrella and palm canopies without touching stems.
-      if (tallPlanted.overlaps(x, z, trunkR + 0.35)) return false
+      // Allow understory cycads/rosettes right beneath umbrella and palm canopies without touching tall stems.
+      if (tallTrunks.overlaps(x, z, trunkR + 0.25)) return false
     }
     const y = rooted(x, z, tall, radius)
     if (y === null) return false
     sites.push({ x, y, z, kind, scale, yaw: random() * Math.PI * 2 })
     if (tall) {
-      tallPlanted.register({ x, z, radius, category: kind, clearance: 0 })
+      tallCanopy.register({ x, z, radius, category: kind, clearance: 0 })
+      tallTrunks.register({ x, z, radius: trunkR, category: kind, clearance: 0 })
     } else {
       underPlanted.register({ x, z, radius: trunkR, category: kind, clearance: 0 })
     }
@@ -247,9 +249,9 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
   // Dense Cretaceous grove pockets with >= 8 m drivable open lanes between groves (#1700 Round 3):
   // ridge hollows and canyon levels receive full 1.0x grove density; glass plains thin to ~0.2x.
   const groveCenters: { x: number; z: number }[] = []
-  const minGroveGap = 28
+  const minGroveGap = 26
   const reach = Math.min(size * 0.48, layout.islandRadius * 1.25)
-  const candidates = Math.min(260, Math.max(48, Math.round(reach / 4.2)))
+  const candidates = Math.min(340, Math.max(64, Math.round(reach / 3.2)))
   for (let i = 0; i < candidates; i++) {
     yield
     const a = random() * Math.PI * 2,
