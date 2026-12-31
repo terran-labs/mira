@@ -647,7 +647,7 @@ html:is([data-glass-material], *) .mira-shell.exploration-ui.has-touch .world-in
   box-shadow: none;
   transition: transform .18s cubic-bezier(.2, .8, .2, 1);
 }
-.mira-shell.exploration-ui .world-inspector .wi-phone-home:not(:disabled):is(:active, .is-pressing) .wi-phone-home-emblem {
+.mira-shell.exploration-ui .world-inspector .wi-phone-home:is(:not(:disabled):active, .is-pressing) .wi-phone-home-emblem {
   transform: scale(1.08);
 }
 .mira-shell.exploration-ui .world-inspector .wi-phone-home-icon {

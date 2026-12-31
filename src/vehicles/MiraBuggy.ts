@@ -25,7 +25,7 @@ import { atmosphereValue } from '../world/weather/params'
 import { BUGGY_EYE } from '../core/chaseStand'
 import { levelNumber, qualityLevel, resolvedQualityProfile } from '../core/quality'
 import type { Game } from '../core/Game'
-import { GROUP_TERRAIN, GROUP_VEHICLE, GROUP_WHEEL, RAPIER, WHEEL_CLIMB_GROUPS, WHEEL_GROUND_GROUPS, groups } from '../core/physics'
+import { GROUP_TERRAIN, GROUP_VEHICLE, GROUP_WHEEL, RAPIER, WHEEL_CLIMB_GROUPS, WHEEL_GROUND_GROUPS, bankedSurfaces, groups, loopSurfaces } from '../core/physics'
 import type { Terrain } from '../world/Terrain'
 import {
   buggyBumpStop, buggyCG, buggyCoastDrag, buggyDownforce, buggyFin, buggyFinAir, buggyFlightAgility, buggyFlightDrag, buggyFlightLooPower, buggyFlightModel, buggyFlightSlip, buggyFrontBrakeBias, buggyGrip,
@@ -738,6 +738,9 @@ export class MiraBuggy extends Vehicle {
 
   /** Vehicle.getWheelEffects: one persistent entry per wheel, in layout order, from the last fixed step. */
   readonly wheelEffects: readonly WheelEffect[]
+  /** Camera hint from real tyre support, cleared before the next suspension pass. */
+  onLoop = false
+  onBank = false
   getWheelEffects(): readonly WheelEffect[] {
     return this.wheelEffects
   }
@@ -1089,6 +1092,7 @@ export class MiraBuggy extends Vehicle {
     const ub = this.ub
     const b = this.body
     const kinematic = this.stepPreReady ? this.stepKinematic : b.isKinematic()
+    this.onLoop = this.onBank = false
     const tyreMoved = this.updateTyres(dt, kinematic)
     if (this.stepPreReady) ub.begin(this.liquidState.preV, this.liquidState.preW, tyreMoved ? undefined : this.stepPos, this.stepRot)
     else ub.begin()
@@ -1631,6 +1635,8 @@ export class MiraBuggy extends Vehicle {
       this.hitCompress[i] = 1 - (toi - this.tyreExtra) * invSpringLength
       this.totalSuspensionCompression += this.hitCompress[i]
 
+      if (loopSurfaces.has(hitCollider)) this.onLoop = true
+      else if (bankedSurfaces.has(hitCollider)) this.onBank = true
       const target = supportingVehicle(hitCollider)
       if (target) this.wheelSupportBody = target
       const pv = ub.velocityAtPoint(worldOrigin, this.v3)

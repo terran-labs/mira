@@ -144,6 +144,51 @@ export function shoal(depth: number, f: Pick<WaveField, 'shoalDepth' | 'shoalFlo
   return s(0, lip, depth) * (floor + (1 - floor) * s(0, Math.max(1e-3, f.shoalDepth), depth))
 }
 
+/**
+ * Metres from `(x, z)` to the water's edge (`toShore` in the water fragment shader, CPU twin).
+ * Uses the exact anti-diagonal triangle-split bed height for `depth` and, for shallow above-water
+ * fragments (`depth < 4 m`), central differences of four bilinear bed samples blended smoothly
+ * back to the cell gradient over `3 m` to `4 m` so `toShore` stays continuous across grid lines (#1683).
+ */
+export function shoreDistanceAt(bed: WaterBed, x: number, z: number, surfaceY: number, fromAbove = true): number {
+  const n = bed.texture.image.width as number
+  const data = bed.texture.image.data as Uint16Array
+  const fromHalf = THREE.DataUtils.fromHalfFloat
+  const wrapIdx = (i: number) => ((i % n) + n) % n
+  const texel = (ix: number, iz: number) => fromHalf(data[wrapIdx(iz) * n + wrapIdx(ix)])
+  const bilinear = (gx: number, gz: number) => {
+    const ix = Math.floor(gx), iz = Math.floor(gz)
+    const fx = gx - ix, fz = gz - iz
+    const a = texel(ix, iz) + (texel(ix + 1, iz) - texel(ix, iz)) * fx
+    const b = texel(ix, iz + 1) + (texel(ix + 1, iz + 1) - texel(ix, iz + 1)) * fx
+    return a + (b - a) * fz
+  }
+  const gx = (x / bed.size + 0.5) * n, gz = (z / bed.size + 0.5) * n
+  const bx = Math.floor(gx), bz = Math.floor(gz)
+  const fx = gx - bx, fz = gz - bz
+  const c00 = texel(bx, bz), c10 = texel(bx + 1, bz), c01 = texel(bx, bz + 1), c11 = texel(bx + 1, bz + 1)
+  const bedH = (fx + fz <= 1
+    ? c00 + fx * (c10 - c00) + fz * (c01 - c00)
+    : c11 + (1 - fx) * (c01 - c11) + (1 - fz) * (c10 - c11)) + bed.reference
+  const depth = surfaceY - bedH
+  const invCell = n / bed.size
+  let slope = 1
+  if (fromAbove) {
+    const sx = (c10 - c00) + ((c11 - c01) - (c10 - c00)) * fz
+    const sz = (c01 - c00) + ((c11 - c10) - (c01 - c00)) * fx
+    slope = Math.hypot(sx, sz) * invCell
+    if (depth < 4) {
+      const dx = bilinear(gx + 1, gz) - bilinear(gx - 1, gz)
+      const dz = bilinear(gx, gz + 1) - bilinear(gx, gz - 1)
+      const smoothSlope = Math.hypot(dx, dz) * (invCell * 0.5)
+      const u = Math.min(1, Math.max(0, depth - 3))
+      const t = u * u * (3 - 2 * u)
+      slope = smoothSlope + (slope - smoothSlope) * t
+    }
+  }
+  return Math.max(depth, 0) / Math.max(slope, 0.01)
+}
+
 
 /** Chop shorter than this, metres, counts as fine ripples. */
 export const RIPPLE_LENGTH = 1.5
@@ -962,7 +1007,19 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
         const tri1 = c00.add(bedFrac.x.mul(c10.sub(c00))).add(bedFrac.y.mul(c01.sub(c00)))
         const tri2 = c11.add(float(1).sub(bedFrac.x).mul(c01.sub(c11))).add(float(1).sub(bedFrac.y).mul(c10.sub(c11)))
         outH.assign(select(bedFrac.x.add(bedFrac.y).lessThanEqual(1), tri1, tri2).add(bedFrame.z))
-        outS.assign(vec2(mix(c10.sub(c00), c11.sub(c01), bedFrac.y), mix(c01.sub(c00), c11.sub(c10), bedFrac.x)).length().mul(bedTexels.mul(bedFrame.x)))
+        const cellSlope = vec2(mix(c10.sub(c00), c11.sub(c01), bedFrac.y), mix(c01.sub(c00), c11.sub(c10), bedFrac.x)).length().mul(bedTexels.mul(bedFrame.x)).toVar()
+        outS.assign(cellSlope)
+        const shallowDepth = surfaceY.sub(outH).toVar()
+        // Smooth central-difference bed slope for shallow above-water shores so toShore stays continuous across terrain grid lines (#1683).
+        If(shallowDepth.lessThan(4), () => {
+          const uv0 = xz.mul(bedFrame.x).add(bedFrame.y.add(0.5)).toVar()
+          const hxP = bedMap.sample(uv0.add(vec2(invTexels, 0))).level(float(0)).r
+          const hxM = bedMap.sample(uv0.sub(vec2(invTexels, 0))).level(float(0)).r
+          const hzP = bedMap.sample(uv0.add(vec2(0, invTexels))).level(float(0)).r
+          const hzM = bedMap.sample(uv0.sub(vec2(0, invTexels))).level(float(0)).r
+          const smoothSlope = vec2(hxP.sub(hxM), hzP.sub(hzM)).length().mul(bedTexels.mul(bedFrame.x).mul(0.5))
+          outS.assign(mix(smoothSlope, cellSlope, smoothstep(float(3), float(4), shallowDepth)))
+        })
       }).Else(() => {
         If(bedFrac.x.add(bedFrac.y).lessThanEqual(1), () => {
           const c00 = tex(0, 0).toVar()

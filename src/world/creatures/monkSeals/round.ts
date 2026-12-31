@@ -103,11 +103,17 @@ function crossing(p: MonkPose, b:Beach, now:number) {
   return {u,v,heading,roll:.39*p.stroke*Math.sin(t), upright:hold(t,19,21,25,27), dive:hold(t,13,20,26,33)}
 }
 
+function resetPose(p: MonkPose): MonkPose {
+  p.headYaw = 0; p.headPitch = 0; p.headRoll = 0; p.blink = 0; p.bend = 0; p.stroke = 0; p.strokePhase = 0; p.arch = 0
+  p.hump = 0; p.humpPhase = 0; p.foreL = 0; p.foreR = 0; p.scratch = 0; p.yawn = 0; p.submerged = 0; p.fan = 0; p.buoyancy = 0; p.sand = 0
+  return p
+}
+
 type Ground = (x:number,z:number)=>number
-export function sealAt(b:Beach, member:number, now:number, ground:Ground, cars:readonly WorldPerson[], trip?:Visit) {
+export function sealAt(b:Beach, member:number, now:number, ground:Ground, cars:readonly WorldPerson[], trip?:Visit, outPose?:MonkPose) {
   const pup = member===1, scale = pup?.51:1
   const t = cycle(now-(pup?.55:0),48)
-  const pose = resting()
+  const pose = outPose ? resetPose(outPose) : resting()
   const swim = member===3 ? crossing(pose,b,now) : undefined
   let {u,v,heading,roll} = swim ?? (member===2 ? visitElder(pose,now,trip) : onSand(pose,t,pup))
   const climb = pup ? hold(t,22,26,29,33) : 0

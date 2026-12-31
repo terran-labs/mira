@@ -172,13 +172,13 @@ export class MireFlora implements System {
   }
 
   /** A Meet link can place the driver after the warm draws at spawn.
-   * Finish just the bank chosen by geckoVisit before the first visible draw. */
+   * Finish the vaulted Tidal Cathedral before the first visible draw. */
   async prepareGeckoVisit() {
     await this.startLoad()
     const band = this.geckos
-    const reef = band?.here.find(site => site.tidal) ?? band?.here.find(site => site.kind === 'reef')
-    if (!band || !reef) return
-    await band.cover(reef, nextTask, true)
+    const cathedral = band?.here.find(site => site.tidal)
+    if (!band || !cathedral) return
+    await band.cover(cathedral, nextTask, true)
   }
 
   queueLateShaders: NonNullable<System['queueLateShaders']> = warm => this.grove?.geckos.queueLateShaders(warm);

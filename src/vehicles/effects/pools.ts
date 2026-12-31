@@ -114,6 +114,43 @@ export interface PoolSource {
   readonly skipCaveFloor?: boolean
 }
 
+/** Optional update hints for `GroundPools.update` (#1560). */
+export interface PoolUpdateOptions {
+  /** Monotonic world/terrain revision; enables lossless full-frame stationary caching when supplied. */
+  readonly cacheEpoch?: number
+  /** Minimal-quality fast path (`gfx=0`): keeps native cell pitch on dunes, culls out-of-cone vertices, and interpolates dry ground tint along the beam axis. */
+  readonly coarse?: boolean
+}
+
+/** Preallocated per-source snapshot used for staging and lossless stationary pose caching (#1560). */
+interface PoolSourceSnapshot {
+  lx: number; ly: number; lz: number
+  ax: number; ay: number; az: number
+  lowX: number; lowY: number; lowZ: number
+  uzX: number; uzZ: number
+  cosSpread: number; sinSpread: number; tanSpread: number
+  reach: number; strength: number
+  near0: number; near1: number; farRatio: number; graze: number
+  submerged: number; scale: number
+  local: boolean; skipCaveFloor: boolean; openSpread: boolean
+  cave: LampCave | null; ice: LampIce | null; mouth: T.BufferGeometry | null
+}
+
+function makeSnapshot(): PoolSourceSnapshot {
+  return {
+    lx: 0, ly: 0, lz: 0,
+    ax: 0, ay: 0, az: 0,
+    lowX: 0, lowY: 0, lowZ: 0,
+    uzX: 0, uzZ: 0,
+    cosSpread: 1, sinSpread: 0, tanSpread: 0,
+    reach: 0, strength: 0,
+    near0: 0, near1: 0, farRatio: 1, graze: 0,
+    submerged: 0, scale: 1,
+    local: false, skipCaveFloor: false, openSpread: false,
+    cave: null, ice: null, mouth: null,
+  }
+}
+
 /** The colour of the surface a pool lies on; `beneath` when it lies on the bed under water, `inCave` on a cave's floor, `onIce` on ice whose edge is nearer than the place. */
 export type TintAt = (x: number, z: number, out: { r: number; g: number; b: number }, beneath?: boolean, inCave?: boolean, onIce?: boolean, bankRock?: number) => void
 /** The cave a lamp shines in, if any (Terrain.lampCave). */
@@ -284,7 +321,8 @@ class MouthLight {
         const floor = d[o + POS + 1] <= c[q + 3] + 0.5 && d[o + UP] > 0.3
         d[o + EDGE] = ICE_CLEAR + ICE_SOFT * (floor ? (c[q] - floorEdge) / FLOOR_FADE
           : (c[q] + CAVE_MOUTH_SOFT - CAVE_MOUTH_SHIFT) / CAVE_MOUTH_SOFT)
-        const dryEnv = near1 > 0 ? rideDistanceEnvelope(Math.hypot(d[o + POS] - lx, d[o + POS + 1] - ly, d[o + POS + 2] - lz), near0, near1, farRatio) : 1
+        const mdx = d[o + POS] - lx, mdy = d[o + POS + 1] - ly, mdz = d[o + POS + 2] - lz
+        const dryEnv = near1 > 0 ? rideDistanceEnvelope(Math.sqrt(mdx * mdx + mdy * mdy + mdz * mdz), near0, near1, farRatio) : 1
         d[o + STRENGTH] = strength * cave.mouthShareAt(c[q + 1], c[q + 2], c[q + 3]) * dryEnv * (share?.getX(chosen[v]) ?? 1)
         d[o + LAMP] = lx; d[o + LAMP + 1] = ly; d[o + LAMP + 2] = lz; d[o + LAMP + 3] = cosSpread
         d[o + AXIS] = ax; d[o + AXIS + 1] = ay; d[o + AXIS + 2] = az
@@ -369,11 +407,34 @@ export class GroundPools {
   private readonly tint = { r: 0, g: 0, b: 0 }
   private empty = true
   private readonly mouth: MouthLight
+  /** Grid-to-vertex remap for cone-culled coarse sheets (zero per-frame allocations). */
+  private readonly gridMap = new Int32Array(VERTS)
+  /** Staged and previous-frame active source snapshots for lossless stationary caching (#1560). */
+  private staged: PoolSourceSnapshot[]
+  private cached: PoolSourceSnapshot[]
+  private cacheValid = false
+  private cachedCount = 0
+  private cachedDrawn = 0
+  private cachedEpoch = -1
+  private cachedCoarse = false
+  private cachedCell = 0
+  private cachedOrigin = 0
+  private cachedHasGroundAt = false
+  private cachedDarkGround = NaN
+  private cachedHeightAt: ((x: number, z: number) => number) | null = null
+  private cachedTintAt: TintAt | null = null
+  private cachedGroundAt: ((x: number, z: number) => number) | undefined = undefined
   /** Pools drawn last frame, for checks. */
   drawn = 0
+  /** Stationary frames served directly from the cached vertex/index buffers, for checks (#1560). */
+  cacheHits = 0
+  /** Vertex count written on the most recent buffer rebuild, for checks (#1560). */
+  lastVertexCount = 0
 
   constructor(capacity = 24) {
     this.capacity = capacity
+    this.staged = Array.from({ length: capacity }, makeSnapshot)
+    this.cached = Array.from({ length: capacity }, makeSnapshot)
     const geometry = new T.BufferGeometry()
     this.data = new Float32Array(capacity * VERTS * STRIDE)
     this.indices = new Uint32Array(capacity * INDICES)
@@ -419,23 +480,32 @@ export class GroundPools {
     geometry.setDrawRange(0, 3)
   }
 
+  /** Drop the stationary pose cache so the next update rebuilds pool geometry from scratch. */
+  invalidate(): void {
+    this.cacheValid = false
+  }
+
   /**
    * Lay this frame's pools. `heightAt` is the surface under a world point (the ground, or water
    * over it); `tintAt` its colour; `camera` is where the view is; `caveAt` the cave a lamp shines in;
    * `iceAt` the edge of the ice by it.
-   * Allocates nothing.
+   * Allocates nothing in steady state.
    */
-  update(sources: readonly PoolSource[], camera: T.Vector3, heightAt: (x: number, z: number) => number, tintAt: TintAt, cell = 4, origin = 0, groundAt?: (x: number, z: number) => number, caveAt?: CaveAt, iceAt?: IceAt): void {
+  update(sources: readonly PoolSource[], camera: T.Vector3, heightAt: (x: number, z: number) => number, tintAt: TintAt, cell = 4, origin = 0, groundAt?: (x: number, z: number) => number, caveAt?: CaveAt, iceAt?: IceAt, options?: PoolUpdateOptions): void {
     // The light on a cave's mouth lies before the other patches and stays from frame to frame.
     const kept = this.mouth
     kept.begin()
-    let n = kept.room, vertexCount = kept.corners, indexCount = kept.indices
-    let localUpdated = false
-    const d = this.data, indices = this.indices
+    const cacheEpoch = options?.cacheEpoch
+    const coarse = options?.coarse === true
     const hasGroundAt = groundAt !== undefined
+    const darkGround = headlightDarkGround.value
+    let localUpdated = false
+    let activeCount = 0
+    let anySpecial = kept.lit || kept.corners > 0
+    // Stage active sources once so stationary frames can verify exact pose/light parity before
+    // running any terrain height probes, surfaceAt lookups, slope passes, or GPU uploads (#1560).
     for (let si = 0; si < sources.length; si++) {
       const s = sources[si]
-      if (n >= this.capacity) break
       if (!(s.strength > 0) || !s.object.visible) continue
       const o = s.object
       const distSq = camera.distanceToSquared(o.position)
@@ -444,8 +514,6 @@ export class GroundPools {
       const strength = s.strength * fade, near0 = s.near0 ?? 0, near1 = s.near1 ?? 0
       const rawFarRatio = s.farRatio ?? 1, rawGraze = s.graze ?? 0
       if (!(strength > 0.002)) continue
-      // The lamp's place and axis in the world, from its one pose (all local vectors have x = 0,
-      // so columns Y and Z of o.quaternion suffice for lamp, axis, lower edge, and nose fallback).
       const pose = s.pose
       const qx = o.quaternion.x, qy = o.quaternion.y, qz = o.quaternion.z, qw = o.quaternion.w
       const uyX = 2 * (qx * qy - qw * qz), uyY = 1 - 2 * (qx * qx + qz * qz), uyZ = 2 * (qy * qz + qw * qx)
@@ -454,7 +522,6 @@ export class GroundPools {
       const lx = o.position.x + uyX * py + uzX * pz
       const ly = o.position.y + uyY * py + uzY * pz
       const lz = o.position.z + uyZ * py + uzZ * pz
-      lamp.set(lx, ly, lz)
       let scale = 1
       let submerged = 0
       if (groundAt) {
@@ -465,8 +532,6 @@ export class GroundPools {
           if (underwaterReachScale.value > 1) scale = lampRangeScale(depth)
         }
       }
-      // Underwater pools already receive `rangeGain = scale^2` in the shader; taper #912's dry-road
-      // `farRatio` and `graze` off smoothly on submergence so they never double-stack (#912).
       const dryShare = 1 - submerged
       const farRatio = 1 + (rawFarRatio - 1) * dryShare
       const graze = rawGraze * dryShare
@@ -474,40 +539,118 @@ export class GroundPools {
       lampAxis(pose, lower, scale)
       const lay = lower.y, laz = lower.z
       const ax = uyX * lay + uzX * laz, ay = uyY * lay + uzY * laz, az = uyZ * lay + uzZ * laz
-      // Light falls on the bed under transparent water, never on the water's surface, whether the
-      // lamp is under the water or over it (the owner, 4 December 2026, #277: no lit patch on
-      // the water). `groundAt` is that bed; it is the surface itself for opaque lava.
-      // By an edge of the sea's ice it is the ice alone, or the bed alone (lampIce.ts).
       const ice = iceAt ? iceAt(lx, ly, lz, reach) : null
-      const hillAt = ice !== null ? ice.surfaceAt : groundAt ?? heightAt
-      // No pool unless the lower edge of the light reaches the ground within the reach.
       if (pose.spread !== cachedSpread) {
         cachedSpread = pose.spread
         cachedCosSpread = Math.cos(pose.spread)
         cachedSinSpread = Math.sin(pose.spread)
         cachedTanSpread = cachedSinSpread / cachedCosSpread
       }
-      const cosSpread = cachedCosSpread, sinSpread = cachedSinSpread
+      const cosSpread = cachedCosSpread, sinSpread = cachedSinSpread, tanSpread = cachedTanSpread
       if (s.local === true) {
         setActivePoolLight(lx, ly, lz, cosSpread, ax, ay, az, reach, strength, near0, near1, farRatio, graze)
         localUpdated = true
       }
-      // Pitch local axis (0, lay, laz) down by pose.spread about +X, then rotate by o.quaternion.
       const lowLocalY = lay * cosSpread + laz * sinSpread
       const lowLocalZ = -lay * sinSpread + laz * cosSpread
-      lower.set(uyX * lowLocalY + uzX * lowLocalZ, uyY * lowLocalY + uzY * lowLocalZ, uyZ * lowLocalY + uzZ * lowLocalZ)
+      const lowX = uyX * lowLocalY + uzX * lowLocalZ
+      const lowY = uyY * lowLocalY + uzY * lowLocalZ
+      const lowZ = uyZ * lowLocalY + uzZ * lowLocalZ
       const cave = caveAt ? caveAt(lx, ly, lz, ax, az, reach) : null
-      // The player's own light goes on over the mouth's rock, so the hill's sheet hands over to it as to a floor's.
       const mouth = s.skipCaveFloor === true && cave !== null && !cave.sealed ? cave.mouthRock : null
+      if (submerged > 0 || cave !== null || ice !== null || mouth !== null) anySpecial = true
+      if (activeCount >= this.staged.length) {
+        this.staged.push(makeSnapshot())
+        this.cached.push(makeSnapshot())
+      }
+      const st = this.staged[activeCount++]
+      st.lx = lx; st.ly = ly; st.lz = lz
+      st.ax = ax; st.ay = ay; st.az = az
+      st.lowX = lowX; st.lowY = lowY; st.lowZ = lowZ
+      st.uzX = uzX; st.uzZ = uzZ
+      st.cosSpread = cosSpread; st.sinSpread = sinSpread; st.tanSpread = tanSpread
+      st.reach = reach; st.strength = strength
+      st.near0 = near0; st.near1 = near1; st.farRatio = farRatio; st.graze = graze
+      st.submerged = submerged; st.scale = scale
+      st.local = s.local === true; st.skipCaveFloor = s.skipCaveFloor === true; st.openSpread = pose.openSpread !== undefined
+      st.cave = cave; st.ice = ice; st.mouth = mouth
+    }
+    if (!localUpdated) clearActivePoolLight()
+    if (
+      cacheEpoch !== undefined
+      && this.cacheValid
+      && !anySpecial
+      && activeCount > 0
+      && activeCount === this.cachedCount
+      && this.cachedEpoch === cacheEpoch
+      && this.cachedCoarse === coarse
+      && this.cachedCell === cell
+      && this.cachedOrigin === origin
+      && this.cachedHasGroundAt === hasGroundAt
+      && this.cachedDarkGround === darkGround
+      && this.cachedHeightAt === heightAt
+      && this.cachedTintAt === tintAt
+      && this.cachedGroundAt === groundAt
+    ) {
+      let same = true
+      for (let k = 0; k < activeCount; k++) {
+        const st = this.staged[k], pv = this.cached[k]
+        if (
+          Math.abs(st.lx - pv.lx) > MOUTH_STILL
+          || Math.abs(st.ly - pv.ly) > MOUTH_STILL
+          || Math.abs(st.lz - pv.lz) > MOUTH_STILL
+          || Math.abs(st.ax - pv.ax) > MOUTH_STILL_TURN
+          || Math.abs(st.ay - pv.ay) > MOUTH_STILL_TURN
+          || Math.abs(st.az - pv.az) > MOUTH_STILL_TURN
+          || Math.abs(st.cosSpread - pv.cosSpread) > MOUTH_STILL_TURN
+          || Math.abs(st.reach - pv.reach) > 0.01
+          || Math.abs(st.strength - pv.strength) > 0.002 * st.strength
+          || st.near0 !== pv.near0
+          || st.near1 !== pv.near1
+          || st.farRatio !== pv.farRatio
+          || st.graze !== pv.graze
+          || st.scale !== pv.scale
+          || st.local !== pv.local
+          || st.skipCaveFloor !== pv.skipCaveFloor
+          || st.openSpread !== pv.openSpread
+        ) {
+          same = false
+          break
+        }
+      }
+      if (same) {
+        kept.end()
+        this.drawn = this.cachedDrawn
+        this.cacheHits++
+        return
+      }
+    }
+    let n = kept.room, vertexCount = kept.corners, indexCount = kept.indices
+    let anyWater = false
+    const d = this.data, indices = this.indices, gridMap = this.gridMap
+    for (let si = 0; si < activeCount; si++) {
+      if (n >= this.capacity) break
+      const st = this.staged[si]
+      const lx = st.lx, ly = st.ly, lz = st.lz
+      const ax = st.ax, ay = st.ay, az = st.az
+      const cosSpread = st.cosSpread, sinSpread = st.sinSpread, tanSpread = st.tanSpread
+      const reach = st.reach, strength = st.strength
+      const near0 = st.near0, near1 = st.near1, farRatio = st.farRatio, graze = st.graze
+      const submerged = st.submerged, scale = st.scale
+      const isLocal = st.local, skipCaveFloor = st.skipCaveFloor
+      const cave = st.cave, ice = st.ice, mouth = st.mouth
+      const hillAt = ice !== null ? ice.surfaceAt : groundAt ?? heightAt
+      lamp.set(lx, ly, lz)
+      lower.set(st.lowX, st.lowY, st.lowZ)
       // The hill (or the only ground there is), then the floor of the cave under it.
       for (let sheet = 0; sheet < 2; sheet++) {
         const onFloor = sheet === 1
-        if (onFloor ? (cave === null || s.skipCaveFloor === true) : cave !== null && cave.sealed) continue
+        if (onFloor ? (cave === null || skipCaveFloor) : cave !== null && cave.sealed) continue
         if (n >= this.capacity) break
         const surfaceAt = onFloor ? cave!.floorAt : hillAt
         const shareAt = cave === null ? null : onFloor ? cave.mouthShare : null
         const caveEdgeAt = cave === null ? null : onFloor ? cave.floorEdge : cave.groundEdge
-        const mouthSoft = cave !== null && !onFloor && s.skipCaveFloor === true && mouth === null ? cave.mouthSoft : CAVE_MOUTH_SOFT
+        const mouthSoft = cave !== null && !onFloor && skipCaveFloor && mouth === null ? cave.mouthSoft : CAVE_MOUTH_SOFT
         const caveEdgeScale = ICE_SOFT / mouthSoft
         const caveEdgeFarMapped = ICE_CLEAR + ICE_EDGE_FAR * caveEdgeScale
         if (groundHit(lamp, lower, reach, surfaceAt) === null) continue
@@ -516,7 +659,7 @@ export class GroundPools {
         let alongX = ax, alongZ = az
         let alongLenSq = alongX * alongX + alongZ * alongZ
         if (alongLenSq < .04) {
-          alongX = -uzX; alongZ = -uzZ
+          alongX = -st.uzX; alongZ = -st.uzZ
           alongLenSq = alongX * alongX + alongZ * alongZ
         }
         if (alongLenSq > 0) {
@@ -524,21 +667,22 @@ export class GroundPools {
           alongX *= invAlong; alongZ *= invAlong
         }
         // Bound the light projected onto the horizontal plane, including a lamp aimed down.
-        const wet = submerged > 0 && pose.openSpread === undefined
+        const wet = submerged > 0 && !st.openSpread
         const minX = lx - reach * lightExtent(-ax, cosSpread, sinSpread, wet), maxX = lx + reach * lightExtent(ax, cosSpread, sinSpread, wet)
         const minZ = lz - reach * lightExtent(-az, cosSpread, sinSpread, wet), maxZ = lz + reach * lightExtent(az, cosSpread, sinSpread, wet)
         // Near a cave mouth (unsealed), refine both hill and floor sheets to half-cell pitch (2 m
         // on a 4 m world) on the exact same lattice so a steep 3 m mouth opening never falls
         // between 4 m vertices and both sheets cross-fade cleanly with zero dark band (#1254).
-        // For the local dry pool, also refine to half-cell pitch whenever the beam crosses steep
-        // curved terrain (#1352 bicubic > 32 deg) whose 2 m midpoint bows past LIFT, keeping the
-        // pool flush with the 2 m phone clipmap with zero extra vertices on flat roads (#912).
+        // For the local dry pool on Low..Ultra, also refine to half-cell pitch whenever the beam
+        // crosses steep curved terrain (#1352 bicubic > 32 deg) whose 2 m midpoint bows past LIFT,
+        // keeping the pool flush with the 2 m phone clipmap with zero extra vertices on flat roads (#912).
+        // On Minimal (`coarse`), stay at native cell pitch on dry dunes to cut vertex/sample cost (#1560).
         let needHalfPitch = cave !== null && !cave.sealed
         let steepTerrain = false
-        if (!needHalfPitch && s.local === true && submerged === 0 && cell >= 4) {
+        if (!needHalfPitch && !coarse && isLocal && submerged === 0 && cell >= 4) {
           const probeReach = Math.min(reach, 72)
           const halfCell = cell * 0.5
-          const halfRad = cachedTanSpread * 0.55
+          const halfRad = tanSpread * 0.55
           const steepDelta = cell * 0.6
           for (let k = 1; k <= 6 && !needHalfPitch; k++) {
             const dist = probeReach * (k / 6)
@@ -577,14 +721,46 @@ export class GroundPools {
         const left = origin + pitch * Math.floor((minX - origin) * invPitch)
         const back = origin + pitch * Math.floor((minZ - origin) * invPitch)
         const cols = Math.ceil((maxX - left) * invPitch) + 1, rows = Math.ceil((maxZ - back) * invPitch) + 1
-        const darkGround = headlightDarkGround.value
-        const tx = lx + alongX * 8, tz = lz + alongZ * 8
         const onIce = ice !== null && !onFloor
-        tintAt(tx, tz, this.tint, !onFloor && hasGroundAt && surfaceAt(tx, tz) < heightAt(tx, tz) - 0.01, onFloor, onIce && ice.edgeAt(tx, tz) < 0)
+        // On Minimal (`coarse`), dry open-ground pools skip out-of-cone corner vertices (exact 3D cone
+        // horizontal projection bound with a 2-cell + 1 m margin so every lit triangle and its
+        // finite-difference slope neighbors remain intact) and interpolate ground colour from 3
+        // probes along the beam axis instead of calling `surfaceAt` on every vertex (#1560).
+        const useConeCull = coarse && !onFloor && submerged === 0 && cave === null && !onIce && Math.abs(ay) < cosSpread * 0.85
+        const useAxisTint = coarse && !onFloor && cave === null && !onIce
+        const coneMaxSlope = useConeCull ? sinSpread / Math.sqrt(cosSpread * cosSpread - ay * ay) : 0
+        const cullPad = pitch * 2 + 1
+        const cullReach = reach + cullPad
+        const cullReachSq = cullReach * cullReach
+        let baseTr = 0, baseTg = 0, baseTb = 0
+        let tintD0 = 6, tintD1 = 18, tintD2 = 38
+        let t0r = 0, t0g = 0, t0b = 0, t1r = 0, t1g = 0, t1b = 0, t2r = 0, t2g = 0, t2b = 0
+        if (useAxisTint) {
+          tintD0 = Math.min(6, reach * 0.2)
+          tintD1 = Math.min(18, reach * 0.5)
+          tintD2 = Math.min(38, reach * 0.85)
+          const p0x = lx + alongX * tintD0, p0z = lz + alongZ * tintD0
+          tintAt(p0x, p0z, this.tint, hasGroundAt && surfaceAt(p0x, p0z) < heightAt(p0x, p0z) - 0.01, false, false)
+          const l0 = lampGroundGain(0.2126 * this.tint.r + 0.7152 * this.tint.g + 0.0722 * this.tint.b, darkGround)
+          t0r = this.tint.r * l0; t0g = this.tint.g * l0; t0b = this.tint.b * l0
+          const p1x = lx + alongX * tintD1, p1z = lz + alongZ * tintD1
+          tintAt(p1x, p1z, this.tint, hasGroundAt && surfaceAt(p1x, p1z) < heightAt(p1x, p1z) - 0.01, false, false)
+          const l1 = lampGroundGain(0.2126 * this.tint.r + 0.7152 * this.tint.g + 0.0722 * this.tint.b, darkGround)
+          t1r = this.tint.r * l1; t1g = this.tint.g * l1; t1b = this.tint.b * l1
+          const p2x = lx + alongX * tintD2, p2z = lz + alongZ * tintD2
+          tintAt(p2x, p2z, this.tint, hasGroundAt && surfaceAt(p2x, p2z) < heightAt(p2x, p2z) - 0.01, false, false)
+          const l2 = lampGroundGain(0.2126 * this.tint.r + 0.7152 * this.tint.g + 0.0722 * this.tint.b, darkGround)
+          t2r = this.tint.r * l2; t2g = this.tint.g * l2; t2b = this.tint.b * l2
+        } else {
+          const tx = lx + alongX * 8, tz = lz + alongZ * 8
+          tintAt(tx, tz, this.tint, !onFloor && hasGroundAt && surfaceAt(tx, tz) < heightAt(tx, tz) - 0.01, onFloor, onIce && ice.edgeAt(tx, tz) < 0)
+          // Dark ground returns a visible pool too (#715, lampDarkGround.ts): the lamps see it at least this bright.
+          const baseLift = lampGroundGain(0.2126 * this.tint.r + 0.7152 * this.tint.g + 0.0722 * this.tint.b, darkGround)
+          baseTr = this.tint.r * baseLift; baseTg = this.tint.g * baseLift; baseTb = this.tint.b * baseLift
+        }
+        const invTintSpan01 = tintD1 > tintD0 ? 1 / (tintD1 - tintD0) : 0
+        const invTintSpan12 = tintD2 > tintD1 ? 1 / (tintD2 - tintD1) : 0
         const first = vertexCount
-        // Dark ground returns a visible pool too (#715, lampDarkGround.ts): the lamps see it at least this bright.
-        const baseLift = lampGroundGain(0.2126 * this.tint.r + 0.7152 * this.tint.g + 0.0722 * this.tint.b, darkGround)
-        const baseTr = this.tint.r * baseLift, baseTg = this.tint.g * baseLift, baseTb = this.tint.b * baseLift
         // Evaluate ground tint per vertex inside a conservative margin around the cone (#912) so
         // rock, grass, sand, and snow each keep their own tone instead of snapping the whole patch
         // when the single 8 m probe crosses a surface boundary. Extra +2 m margin covers steep cliffs.
@@ -594,13 +770,27 @@ export class GroundPools {
         const conePad = pad * (1 + Math.max(0, cosSpread))
         for (let j = 0; j < rows; j++) {
           const z = back + j * pitch
+          const rowG = j * cols
+          const dz = z - lz
           for (let i = 0; i < cols; i++) {
             const x = left + i * pitch
+            const dx = x - lx
+            const fwd = useConeCull || useAxisTint ? dx * alongX + dz * alongZ : 0
+            if (useConeCull) {
+              const lat = Math.abs(-dx * alongZ + dz * alongX)
+              const horSq = dx * dx + dz * dz
+              if (fwd < -cullPad || fwd > cullReach || horSq > cullReachSq || lat > (fwd > 0 ? fwd : 0) * coneMaxSlope + cullPad) {
+                gridMap[rowG + i] = -1
+                continue
+              }
+              gridMap[rowG + i] = vertexCount
+            }
             const o = vertexCount++ * STRIDE
             const y = surfaceAt(x, z)
             const there = shareAt === null ? strength : strength * shareAt(x, z)
             const waterSurface = !onFloor && hasGroundAt ? heightAt(x, z) : y
             const isUnder = !onFloor && hasGroundAt && y < waterSurface - 0.01
+            if (isUnder) anyWater = true
             d[o + POS] = x; d[o + POS + 1] = y + patchLift; d[o + POS + 2] = z
             d[o + UP] = 1
             // The driver's own pool from the seat eases in over its first metres (#858) and recovers
@@ -608,11 +798,11 @@ export class GroundPools {
             // shoreline triangle so dry land right above the waterline never dips, and pack the
             // plain-to-dry ratio (<= 1) into SLOPE+2 so submerged fragments damp back to 1x per
             // fragment without glowing under far-shore water (#912).
-            const dvx = x - lx, dvy = y - ly, dvz = z - lz
-            const dvSq = dvx * dvx + dvy * dvy + dvz * dvz
-            const alongV = dvx * ax + dvy * ay + dvz * az
+            const dvy = y - ly
+            const dvSq = dx * dx + dvy * dvy + dz * dz
+            const alongV = dx * ax + dvy * ay + dz * az
             const inReach = !onFloor && dvSq <= reachPadSq && alongV >= -pad
-            const distV = near1 > 0 || inReach ? Math.sqrt(dvSq) : 0
+            const distV = near1 > 0 || (!useAxisTint && inReach) || (isUnder && inReach) ? Math.sqrt(dvSq) : 0
             const dryEnv = near1 > 0 ? rideDistanceEnvelope(distV, near0, near1, farRatio) : 1
             const plainEnv = near1 > 0 && submerged === 0 && farRatio > 1 ? rideDistanceEnvelope(distV, near0, near1, 1) : dryEnv
             d[o + STRENGTH] = there * dryEnv
@@ -626,7 +816,19 @@ export class GroundPools {
             // ground tint over the last two metres of the approach bank.
             const bank = mouth && ce < ICE_EDGE_FAR ? smooth01((4 - Math.abs(y - cave!.floorAt(x, z))) / 2) : 0
             let tr = baseTr, tg = baseTg, tb = baseTb
-            if (inReach && alongV + conePad >= distV * cosSpread) {
+            if (useAxisTint && !isUnder) {
+              if (fwd <= tintD0) {
+                tr = t0r; tg = t0g; tb = t0b
+              } else if (fwd <= tintD1) {
+                const u = (fwd - tintD0) * invTintSpan01
+                tr = t0r + (t1r - t0r) * u; tg = t0g + (t1g - t0g) * u; tb = t0b + (t1b - t0b) * u
+              } else if (fwd <= tintD2) {
+                const u = (fwd - tintD1) * invTintSpan12
+                tr = t1r + (t2r - t1r) * u; tg = t1g + (t2g - t1g) * u; tb = t1b + (t2b - t1b) * u
+              } else {
+                tr = t2r; tg = t2g; tb = t2b
+              }
+            } else if (inReach && alongV + conePad >= distV * cosSpread) {
               tintAt(x, z, this.tint, isUnder, false, onIce && iceEdge < 0, bank && !isUnder ? bank * cave!.bankRock : 0)
               const lift = lampGroundGain(0.2126 * this.tint.r + 0.7152 * this.tint.g + 0.0722 * this.tint.b, darkGround)
               tr = this.tint.r * lift; tg = this.tint.g * lift; tb = this.tint.b * lift
@@ -656,6 +858,108 @@ export class GroundPools {
         // neighbouring flat approach ground.
         const guardCutSlope = cave !== null && !onFloor
         const inv2Pitch = 0.5 * invPitch
+        if (useConeCull) {
+          for (let j = 0; j < rows; j++) {
+            const rowG = j * cols
+            const hasRowN = j > 0, hasRowS = j + 1 < rows
+            for (let i = 0; i < cols; i++) {
+              const g = rowG + i
+              const v = gridMap[g]
+              if (v < 0) continue
+              const o = v * STRIDE
+              const vW = i > 0 ? gridMap[g - 1] : -1
+              const vE = i + 1 < cols ? gridMap[g + 1] : -1
+              const vN = hasRowN ? gridMap[g - cols] : -1
+              const vS = hasRowS ? gridMap[g + cols] : -1
+              const vEN = i + 1 < cols && hasRowN ? gridMap[g - cols + 1] : -1
+              const vWS = i > 0 && hasRowS ? gridMap[g + cols - 1] : -1
+              const vSE = i + 1 < cols && hasRowS ? gridMap[g + cols + 1] : -1
+              const oW = vW >= 0 ? vW * STRIDE : o, oE = vE >= 0 ? vE * STRIDE : o
+              const oN = vN >= 0 ? vN * STRIDE : o, oS = vS >= 0 ? vS * STRIDE : o
+              d[o + SLOPE] = (d[oE + POS + 1] - d[oW + POS + 1]) * (vW >= 0 && vE >= 0 ? inv2Pitch : invPitch)
+              d[o + SLOPE + 1] = (d[oS + POS + 1] - d[oN + POS + 1]) * (vN >= 0 && vS >= 0 ? inv2Pitch : invPitch)
+              if (hasGroundAt && anyWater && d[o + BENEATH] < 0.5) {
+                const vy = d[o + POS + 1] - patchLift
+                let bestDelta = -Infinity, fallbackDepth = 0
+                if (vW >= 0 && d[oW + BENEATH] > 0.5) {
+                  const nd = d[oW + WATER_DELTA], dl = (d[oW + POS + 1] - patchLift) + nd - vy
+                  if (dl <= 0) { if (dl > bestDelta) bestDelta = dl } else if (nd > fallbackDepth) fallbackDepth = nd
+                }
+                if (vE >= 0 && d[oE + BENEATH] > 0.5) {
+                  const nd = d[oE + WATER_DELTA], dl = (d[oE + POS + 1] - patchLift) + nd - vy
+                  if (dl <= 0) { if (dl > bestDelta) bestDelta = dl } else if (nd > fallbackDepth) fallbackDepth = nd
+                }
+                if (vN >= 0 && d[oN + BENEATH] > 0.5) {
+                  const nd = d[oN + WATER_DELTA], dl = (d[oN + POS + 1] - patchLift) + nd - vy
+                  if (dl <= 0) { if (dl > bestDelta) bestDelta = dl } else if (nd > fallbackDepth) fallbackDepth = nd
+                }
+                if (vS >= 0 && d[oS + BENEATH] > 0.5) {
+                  const nd = d[oS + WATER_DELTA], dl = (d[oS + POS + 1] - patchLift) + nd - vy
+                  if (dl <= 0) { if (dl > bestDelta) bestDelta = dl } else if (nd > fallbackDepth) fallbackDepth = nd
+                }
+                if (vEN >= 0 && d[vEN * STRIDE + BENEATH] > 0.5) {
+                  const oEN = vEN * STRIDE
+                  const nd = d[oEN + WATER_DELTA], dl = (d[oEN + POS + 1] - patchLift) + nd - vy
+                  if (dl <= 0) { if (dl > bestDelta) bestDelta = dl } else if (nd > fallbackDepth) fallbackDepth = nd
+                }
+                if (vWS >= 0 && d[vWS * STRIDE + BENEATH] > 0.5) {
+                  const oWS = vWS * STRIDE
+                  const nd = d[oWS + WATER_DELTA], dl = (d[oWS + POS + 1] - patchLift) + nd - vy
+                  if (dl <= 0) { if (dl > bestDelta) bestDelta = dl } else if (nd > fallbackDepth) fallbackDepth = nd
+                }
+                if (bestDelta > -Infinity) {
+                  d[o + WATER_DELTA] = Math.min(-0.001, bestDelta)
+                } else if (fallbackDepth > 0) {
+                  d[o + WATER_DELTA] = -Math.max(0.5, fallbackDepth)
+                }
+              }
+              if (graze > 0 && d[o + STRENGTH] > 0) {
+                const gdx = lx - d[o + POS], gdy = ly - (d[o + POS + 1] - patchLift), gdz = lz - d[o + POS + 2]
+                const dist = Math.sqrt(gdx * gdx + gdy * gdy + gdz * gdz)
+                if (dist > 1e-4) {
+                  const sxV = d[o + SLOPE], szV = d[o + SLOPE + 1]
+                  const geomNL = (gdy - gdx * sxV - gdz * szV) / (dist * Math.sqrt(sxV * sxV + 1 + szV * szV))
+                  if (geomNL > 1e-4) {
+                    const lifted = rideGrazingIncidence(geomNL, dist, near1, graze)
+                    const crestFade = geomNL < 0.015 ? geomNL * (1 / 0.015) : 1
+                    const gain = 1 + (Math.min(RIDE_GRAZE_GAIN_MAX, lifted / geomNL) - 1) * crestFade
+                    d[o + STRENGTH] *= gain
+                    d[o + SLOPE + 2] /= gain
+                  }
+                }
+              }
+              if (anyWater && d[o + BENEATH] > 0.5 && d[o + SLOPE + 2] < 1) {
+                const bw = (d[o + POS + 1] - patchLift) + d[o + WATER_DELTA]
+                let hasDryShore = false, hasDryBelowWater = false
+                if (vW >= 0 && d[oW + BENEATH] < 0.5) {
+                  if (bw > (d[oW + POS + 1] - patchLift) + 0.05) hasDryBelowWater = true; else hasDryShore = true
+                }
+                if (vE >= 0 && d[oE + BENEATH] < 0.5) {
+                  if (bw > (d[oE + POS + 1] - patchLift) + 0.05) hasDryBelowWater = true; else hasDryShore = true
+                }
+                if (vN >= 0 && d[oN + BENEATH] < 0.5) {
+                  if (bw > (d[oN + POS + 1] - patchLift) + 0.05) hasDryBelowWater = true; else hasDryShore = true
+                }
+                if (vS >= 0 && d[oS + BENEATH] < 0.5) {
+                  if (bw > (d[oS + POS + 1] - patchLift) + 0.05) hasDryBelowWater = true; else hasDryShore = true
+                }
+                if (vEN >= 0 && d[vEN * STRIDE + BENEATH] < 0.5) {
+                  if (bw > (d[vEN * STRIDE + POS + 1] - patchLift) + 0.05) hasDryBelowWater = true; else hasDryShore = true
+                }
+                if (vWS >= 0 && d[vWS * STRIDE + BENEATH] < 0.5) {
+                  if (bw > (d[vWS * STRIDE + POS + 1] - patchLift) + 0.05) hasDryBelowWater = true; else hasDryShore = true
+                }
+                if (!hasDryShore || hasDryBelowWater) {
+                  d[o + STRENGTH] *= d[o + SLOPE + 2]
+                  d[o + SLOPE + 2] = 1
+                }
+              }
+              if (vE < 0 || vS < 0 || vSE < 0) continue
+              indices[indexCount++] = v; indices[indexCount++] = vS; indices[indexCount++] = vE
+              indices[indexCount++] = vE; indices[indexCount++] = vS; indices[indexCount++] = vSE
+            }
+          }
+        } else {
         for (let j = 0; j < rows; j++) {
           const hasN = j > 0, hasS = j + 1 < rows
           const scaleZ = hasN && hasS ? inv2Pitch : invPitch
@@ -667,7 +971,7 @@ export class GroundPools {
               const vx = d[o + POS], vz = d[o + POS + 2]
               let sx = surfaceAt(vx + 0.5, vz) - surfaceAt(vx - 0.5, vz)
               let sz = surfaceAt(vx, vz + 0.5) - surfaceAt(vx, vz - 0.5)
-              if (s.skipCaveFloor === true) {
+              if (skipCaveFloor) {
                 const belowLip = cave!.floorAt(vx, vz) - (d[o + POS + 1] - LIFT)
                 if (belowLip > (mouth ? -FLOOR_END : -0.2) && belowLip < CAVE_LIP_SLOPE_BEVEL) {
                   const t = Math.max(0, Math.min(1, belowLip / CAVE_LIP_SLOPE_BEVEL))
@@ -689,7 +993,7 @@ export class GroundPools {
             // horizontal waterline); if every submerged neighbor is an elevated sloping river above
             // a dry canyon bank, mirror the river depth so the split stays at the bank midpoint
             // instead of pinning to -0.001 on dry rock (#912).
-            if (!onFloor && hasGroundAt && d[o + BENEATH] < 0.5) {
+            if (!onFloor && hasGroundAt && anyWater && d[o + BENEATH] < 0.5) {
               const vy = d[o + POS + 1] - patchLift
               let bestDelta = -Infinity, fallbackDepth = 0
               if (hasW && d[o - STRIDE + BENEATH] > 0.5) {
@@ -727,11 +1031,11 @@ export class GroundPools {
             // SLOPE+2 by the same gain so submerged fragments still evaluate at 1x plain strength
             // and dry shoreline triangles stay dip-free right down to the waterline (#912).
             if (graze > 0 && d[o + STRENGTH] > 0) {
-              const dx = lx - d[o + POS], dy = ly - (d[o + POS + 1] - patchLift), dz = lz - d[o + POS + 2]
-              const dist = Math.hypot(dx, dy, dz)
+              const gdx = lx - d[o + POS], gdy = ly - (d[o + POS + 1] - patchLift), gdz = lz - d[o + POS + 2]
+              const dist = Math.sqrt(gdx * gdx + gdy * gdy + gdz * gdz)
               if (dist > 1e-4) {
                 const sxV = d[o + SLOPE], szV = d[o + SLOPE + 1]
-                const geomNL = (dy - dx * sxV - dz * szV) / (dist * Math.hypot(sxV, 1, szV))
+                const geomNL = (gdy - gdx * sxV - gdz * szV) / (dist * Math.sqrt(sxV * sxV + 1 + szV * szV))
                 if (geomNL > 1e-4) {
                   const lifted = rideGrazingIncidence(geomNL, dist, near1, graze)
                   // Fade vertex grazing gain softly near backface crests (geomNL < 0.015) so rough
@@ -748,7 +1052,7 @@ export class GroundPools {
             // surface). Deep submerged vertices and elevated sloping-river vertices bordering lower
             // dry canyon rock bake directly to 1x plain strength so exposed rock faces beside alpine
             // rivers never show a sharp wetAtten step (#912).
-            if (submerged === 0 && d[o + BENEATH] > 0.5 && d[o + SLOPE + 2] < 1) {
+            if (submerged === 0 && anyWater && d[o + BENEATH] > 0.5 && d[o + SLOPE + 2] < 1) {
               const bw = (d[o + POS + 1] - patchLift) + d[o + WATER_DELTA]
               let hasDryShore = false, hasDryBelowWater = false
               if (hasW && d[o - STRIDE + BENEATH] < 0.5) {
@@ -779,6 +1083,7 @@ export class GroundPools {
             indices[indexCount++] = v + 1; indices[indexCount++] = v + cols; indices[indexCount++] = v + cols + 1
           }
         }
+        }
         // Carry the lowest adjacent solid vertex's slope onto cut-opening vertices so triangles
         // straddling the lower mouth lip interpolate the approach bank's true slope, never the steep
         // cliff brow above the opening (#1254).
@@ -803,7 +1108,7 @@ export class GroundPools {
               if (bestY < Infinity) {
                 // Keep cut-opening vertices rounded at CAVE_LIP_SLOPE_FLOOR so triangles straddling
                 // the crest never spike back up in brightness right before fading out (#1254).
-                const cutScale = s.skipCaveFloor === true ? CAVE_LIP_SLOPE_FLOOR : 1
+                const cutScale = skipCaveFloor ? CAVE_LIP_SLOPE_FLOOR : 1
                 d[o + SLOPE] = sx * cutScale
                 d[o + SLOPE + 1] = sz * cutScale
               }
@@ -814,11 +1119,11 @@ export class GroundPools {
       }
       if (mouth !== null) kept.shine(mouth, cave!, this.capacity - 1, lx, ly, lz, ax, ay, az, cosSpread, reach, strength, near0, near1, farRatio, submerged === 0 ? 1 : scale, tintAt, hillAt)
     }
-    if (!localUpdated) clearActivePoolLight()
     const first = kept.lit ? 0 : kept.indices, corners = kept.corners
     if (!kept.lit) n -= kept.room
     kept.end()
     if (!n) {
+      this.cacheValid = false
       if (this.empty) {
         this.drawn = 0
         return
@@ -831,8 +1136,28 @@ export class GroundPools {
       vertexCount = 1; indexCount = 3
     } else {
       this.empty = false
+      if (cacheEpoch !== undefined && !anySpecial && !anyWater && !kept.lit && kept.corners === 0) {
+        const prev = this.cached
+        this.cached = this.staged
+        this.staged = prev
+        this.cacheValid = true
+        this.cachedCount = activeCount
+        this.cachedDrawn = n
+        this.cachedEpoch = cacheEpoch
+        this.cachedCoarse = coarse
+        this.cachedCell = cell
+        this.cachedOrigin = origin
+        this.cachedHasGroundAt = hasGroundAt
+        this.cachedDarkGround = darkGround
+        this.cachedHeightAt = heightAt
+        this.cachedTintAt = tintAt
+        this.cachedGroundAt = groundAt
+      } else {
+        this.cacheValid = false
+      }
     }
     this.drawn = n
+    this.lastVertexCount = vertexCount
     const geometry = this.mesh.geometry
     geometry.setDrawRange(n ? first : 0, n ? indexCount - first : 3)
     // three empties the ranges when it has uploaded them: any left over mean a frame that was not drawn.

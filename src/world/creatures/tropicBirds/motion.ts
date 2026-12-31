@@ -94,10 +94,15 @@ export interface Resident {
 /** One pair dances at a time, the next begins when it has finished. */
 const slot = displayLength + answerDelay + 1
 
-/** 0 by day, 1 in the dark. */
+/** 0 by day, 1 in the dark. Cached per `(x, t, size)` so every booby on a beach shares one solar lookup per frame. */
+let nightT = NaN, nightX = NaN, nightSize = NaN, nightTilt = NaN, nightCached = 0
 function night(x: number, t: number, size: number) {
-  sunDirection(hourWhere(x, size, t), sunTilt.value, 0, sun, currentDeclination(t))
-  return 1 - smooth(sun[1], -.12, .1)
+  const tilt = sunTilt.value
+  if (t === nightT && x === nightX && size === nightSize && tilt === nightTilt) return nightCached
+  sunDirection(hourWhere(x, size, t), tilt, 0, sun, currentDeclination(t))
+  nightT = t; nightX = x; nightSize = size; nightTilt = tilt
+  nightCached = 1 - smooth(sun[1], -.12, .1)
+  return nightCached
 }
 
 export function dancer(coat: Coat, answer: boolean, pair = 0) {
@@ -105,6 +110,7 @@ export function dancer(coat: Coat, answer: boolean, pair = 0) {
   root.name = 'Blue-footed booby'
   root.userData.onLegs = true
   const model = blueFootedBooby(coat, root, answer ? 'female' : 'male')
+  const poseScratch = { display: 0, answer, sleep: 0, look: 0 }
   return {
     root, model, kind: 'booby', label: root.name,
     fit: [0, 1.5, 7].map(display => () => model.pose({ display }, display)),
@@ -115,9 +121,10 @@ export function dancer(coat: Coat, answer: boolean, pair = 0) {
     },
     pose(shore: Shore, t: number, size: number, people: readonly WorldPerson[]) {
       const { heading } = shore.pairs[pair][answer ? 1 : 0], round = shore.pairs.length * slot
-      const display = mod(t - pair * slot, Math.max(round, slot + 10))
-      const look = glance(root, heading, people, size) + (answer ? -.25 : .25) + .1 * Math.sin(1.7 * t + pair)
-      model.pose({ display, answer, sleep: night(shore.pair[0].x, t, size), look }, t)
+      poseScratch.display = mod(t - pair * slot, Math.max(round, slot + 10))
+      poseScratch.sleep = night(shore.pair[0].x, t, size)
+      poseScratch.look = glance(root, heading, people, size) + (answer ? -.25 : .25) + .1 * Math.sin(1.7 * t + pair)
+      model.pose(poseScratch, t)
     },
   }
 }

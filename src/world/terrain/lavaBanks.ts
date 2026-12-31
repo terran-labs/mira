@@ -1278,7 +1278,8 @@ export function bankGround(
       const fade = bankFade
       // The lava's glow on slopes that face it: inverse square with distance, gone by twice the reach.
       const t: N = away.mul(fireGround ? 1 / FIRE_BOUNCE : groundLookB.y).toVar()
-      const bounce = fireGround ? groundLookB.x.mul(1.7) : groundLookB.x
+      // Strengthen the facing bank through ten metres. The outer reach stays at 26 m.
+      const bounce = fireGround ? groundLookB.x.mul(invHermite(away, 10, .1).mul(2.9).add(1.7)) : groundLookB.x
       If(t.lessThan(2).and(groundLookB.x.greaterThan(0.001)), () => {
         if (useF16) {
           out.assign(bankSlopeGlowF16({ scorched, normal, bankHit: vec4(bankHit.xyz, above), tIn: t, strength: bounce, fade }))

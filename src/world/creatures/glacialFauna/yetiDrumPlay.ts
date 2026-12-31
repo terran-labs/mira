@@ -10,9 +10,10 @@ import { harpHand, newHarpGesture } from './yetiHarpPlay'
 import type { YetiGathering } from './yetiLife'
 import type { YetiSkeleton } from './yetiSkeleton'
 
-const rest = new Vector3(.28, DRUM.head + .054, .4)
-const laid = new Vector3(-1, .101, -.22).normalize()
-const sweet = new Vector3(.12, DRUM.head + DRUM.felt, .12)
+/** Resting grip, unit shaft direction, and downbeat felt-center target on the powwow drumhead. */
+const REST = new Vector3(.28, DRUM.head + .054, .40)
+const LAID = new Vector3(-1, .101, -.22).normalize()
+const SWEET = new Vector3(.12, DRUM.head + DRUM.felt, .12)
 
 /** The film clock specifies the first downbeat in room seconds. Leaving it
  * unset follows the family's tempo with a long rest between phrases. */
@@ -20,8 +21,8 @@ export class DrumPlay {
   readonly site: ReturnType<typeof drumSite>
   readonly part: HarpPart
   readonly gesture = newHarpGesture()
-  readonly at = rest.clone()
-  readonly along = laid.clone()
+  readonly at = new Vector3()
+  readonly along = new Vector3()
   private readonly pulse: number
   private readonly phase: number
   private start = NaN
@@ -35,6 +36,7 @@ export class DrumPlay {
     this.pulse = tuning.beat / 2
     this.phase = plan.phase
     this.part = { ...this.site, hz: [tuning.hz[tuning.hz.length - 1] / 4], notes: [] }
+    this.reset()
   }
 
   cue(firstBeat?: number) {
@@ -45,8 +47,8 @@ export class DrumPlay {
   reset() {
     this.gesture.arm = 0
     this.gesture.held = false
-    this.at.copy(rest)
-    this.along.copy(laid)
+    this.at.copy(REST)
+    this.along.copy(LAID)
     this.age = Infinity
     this.strength = 0
   }
@@ -82,20 +84,21 @@ export class DrumPlay {
       }
     }
     // Sweep the felt up and back, then lead with its head. At zero lift
-    // the underside of the felt is tangent to the undisturbed membrane.
-    g.along.set(-.72, -.27 + 1.12 * lift, -1).normalize()
-    g.grip.copy(sweet)
+    // the underside of the felt is tangent to the undisturbed membrane, angled
+    // naturally down into the grounded 0.94 m powwow drumhead so the wrist stays inside IK reach.
+    g.along.set(-.68, -.52 + 1.32 * lift, -1).normalize()
+    g.grip.copy(SWEET)
     g.grip.y += .84 * lift
     g.grip.z += .23 * lift
-    g.grip.addScaledVector(g.along, -DRUM.shaft).lerp(rest, 1 - up)
-    g.along.lerp(laid, 1 - up).normalize()
+    g.grip.addScaledVector(g.along, -DRUM.shaft).lerp(REST, 1 - up)
+    g.along.lerp(LAID, 1 - up).normalize()
     g.grip.y += .13 * (1 - g.arm) + .45 * up * (1 - up)
     look.sit *= 1 - stand
     look.wave *= 1 - stand
     look.huddle *= 1 - stand
     if (look.cue) {
-      look.cue.lean += stand * (.35 - .21 * lift - look.cue.lean)
-      look.cue.nod += stand * (.31 - .13 * lift - look.cue.nod)
+      look.cue.lean += stand * (.52 - .21 * lift - look.cue.lean)
+      look.cue.nod += stand * (.40 - .13 * lift - look.cue.nod)
       look.cue.twist = .17 * stand
       look.cue.sway *= 1 - stand
       look.cue.right.weight *= 1 - stand

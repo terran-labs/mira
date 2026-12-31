@@ -135,7 +135,7 @@ describe('Wave 46A Shell.prepareDescentTerrain off-thread worker overlap (#151)'
     vi.stubGlobal('matchMedia', () => ({ matches: reduced }))
     Object.assign(shell, {
       started: true, invited: true, hasWorldToResume: true, menuVisible: true,
-      stopAttract: vi.fn(), lobbySolarHour: () => 10, onSwitchPublicWorld: () => false,
+      stopAttract: vi.fn(), onSwitchPublicWorld: () => false,
     })
     vi.spyOn(galaxy, 'descend').mockResolvedValue(true)
     shell.tapWorld('alpine')

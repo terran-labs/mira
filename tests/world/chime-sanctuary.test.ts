@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Mesh, OrthographicCamera, PerspectiveCamera, Scene, SkinnedMesh, StandardDrawingPipeline, Vector3 } from 'three/webgpu'
 import { curveOffset, syncCurveObject, updateCurve } from '../../src/world/curve'
-import type { Game } from '../../src/core/Game'
+import type { Game, System } from '../../src/core/Game'
 import { initPhysics, createWorld } from '../../src/core/physics'
 import { ChimePlates } from '../../src/world/chime/ChimePlates'
 import { Choir } from '../../src/world/chime/choir'
@@ -257,8 +257,7 @@ describe('Chime sanctuary', () => {
     const choir = new Choir(site, data.size, data.seed, home.site)
     const camera = new PerspectiveCamera(), scene = new Scene()
     camera.position.set(home.x+200, home.y, home.z)
-    let cover!: { prepareCoveredDraw(): void; precompileMeshes(): Iterable<Mesh>
-      warmCpuDuringBatch(frame: () => Promise<void>): Promise<void> }
+    let cover!: Required<Pick<System, 'prepareCoveredDraw' | 'precompileMeshes' | 'warmCpuDuringBatch' | 'queueLateShaders'>>
     const queued: Mesh[] = []
     const game = {
       backend: 'webgpu', scene, camera, worldInView: false,
@@ -270,7 +269,17 @@ describe('Chime sanctuary', () => {
       cover.prepareCoveredDraw()
       const warm = [...cover.precompileMeshes()]
       await cover.warmCpuDuringBatch(async () => {})
-      expect(warm.length).toBeGreaterThan(0)
+      // Audible but out of sight. The caller's skin goes to the late queue once.
+      expect(warm).toHaveLength(0)
+      let built!: () => void
+      cover.queueLateShaders((meshes, ready, _reach, resident) => {
+        expect(built).toBeUndefined()
+        expect(meshes.length).toBeGreaterThan(0)
+        expect(resident).toBe(true)
+        built = ready!
+        return () => {}
+      })
+      expect(built).toBeTypeOf('function')
       expect(scene.getObjectByName('Chime child')).toBeUndefined()
       game.worldInView = true
       cast.update(1)
@@ -278,6 +287,7 @@ describe('Chime sanctuary', () => {
       await expect.poll(() => scene.children.filter(o => o.name.startsWith('Chime ')).length,
         { timeout: 3000 }).toBe(choir.seats.length)
       expect(queued).toHaveLength(0)
+      built()
       camera.position.set(home.x, home.y, home.z)
       cast.update(2)
       expect(scene.getObjectByName('Chime child')?.visible).toBe(true)
