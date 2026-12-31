@@ -37,10 +37,10 @@
   flex: none;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  align-items: baseline;
+  align-items: center;
   gap: 10px;
   min-height: var(--wi-head, 44px);
-  padding: 12px 14px 10px;
+  padding: 10px 14px 8px;
   background: transparent;
   border: 0;
 }
@@ -51,6 +51,79 @@
   text-transform: uppercase;
   color: #fff;
   text-shadow: var(--halo-under);
+}
+.mira-shell.exploration-ui :is(.world-inspector, #lobby-spotlight) button.finder-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 32px;
+  margin: -4px 0 -4px -6px;
+  padding: 4px 10px 4px 4px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  box-shadow: none;
+  text-shadow: var(--halo-under);
+  color: #fff;
+  font: 500 11.5px/1 system-ui, sans-serif;
+  letter-spacing: .18em;
+  text-transform: uppercase;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease;
+}
+.mira-shell.exploration-ui :is(.world-inspector, #lobby-spotlight) button.finder-back:hover {
+  background: rgb(255 255 255 / .09);
+  border-color: color-mix(in srgb, var(--cat-accent, #7ecbff) 48%, rgb(255 255 255 / .22));
+  box-shadow: none;
+  color: #fff;
+}
+.mira-shell.exploration-ui :is(.world-inspector, #lobby-spotlight) button.finder-back:active {
+  background: rgb(255 255 255 / .15);
+}
+.mira-shell.exploration-ui :is(.world-inspector, #lobby-spotlight) button.finder-back:focus-visible {
+  outline: 2px solid var(--s3-accent-2);
+  outline-offset: 2px;
+}
+.mira-shell .finder-back-arrow {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.85;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: .88;
+}
+.mira-shell .finder-back-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--cat-accent, #7ecbff);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--cat-accent, #7ecbff) 75%, transparent);
+}
+.mira-shell .finder-drill {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.mira-shell .finder-drill-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 2px 6px 6px;
+  border-bottom: 1px solid transparent;
+  border-image: var(--rule) 1;
+}
+@media (pointer: coarse) {
+  .mira-shell.exploration-ui :is(.world-inspector, #lobby-spotlight) button.finder-back {
+    min-height: 44px;
+    margin-block: -6px;
+  }
 }
 .mira-shell.exploration-ui .world-inspector .finder-summary {
   text-align: right;
@@ -109,13 +182,7 @@
   background:
     linear-gradient(120deg, color-mix(in srgb, var(--cat-accent) 16%, transparent), rgb(255 255 255 / .055) 52%, rgb(255 255 255 / .025));
 }
-.mira-shell .finder-cat-item.is-open {
-  border-color: color-mix(in srgb, var(--cat-accent) 62%, rgb(255 255 255 / .3));
-  background:
-    linear-gradient(135deg, color-mix(in srgb, var(--cat-accent) 14%, rgb(255 255 255 / .04)), rgb(255 255 255 / .02) 60%);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / .1), 0 4px 16px rgb(0 0 0 / .16);
-}
-.mira-shell .finder-cat-item.is-empty:not(.is-open) {
+.mira-shell .finder-cat-item.is-empty {
   opacity: .72;
 }
 
@@ -168,7 +235,7 @@
   box-shadow: inset 0 1px 0 rgb(255 255 255 / .14);
   transition: border-color 180ms ease, box-shadow 180ms ease, color 180ms ease;
 }
-.mira-shell .finder-cat-item:is(:hover, .is-open) .finder-art {
+.mira-shell .finder-cat-item:hover .finder-art {
   color: color-mix(in srgb, var(--cat-accent) 52%, #fff);
   border-color: color-mix(in srgb, var(--cat-accent) 62%, rgb(255 255 255 / .24));
   box-shadow: inset 0 1px 0 rgb(255 255 255 / .22), 0 0 14px color-mix(in srgb, var(--cat-accent) 26%, transparent);
@@ -229,15 +296,7 @@
   color: var(--s3-soft);
 }
 
-/* Expanded category tray right below its row */
-.mira-shell .finder-cat-results {
-  padding: 4px 6px 7px;
-  border-top: 1px solid transparent;
-  border-image: var(--rule) 1;
-  background: rgb(255 255 255 / .02);
-}
-
-/* Result rows inside both expanded category trays and direct text search */
+/* Result rows inside both full-card drill-down view and direct text queries */
 .mira-shell .finder-list {
   display: flex;
   flex-direction: column;
@@ -343,7 +402,8 @@ html .mira-shell.exploration-ui .world-inspector.is-single > .world-finder { dis
 
 @media (prefers-reduced-motion: reduce) {
   .mira-shell .finder-cat-item,
-  .mira-shell .finder-art { transition: none; }
+  .mira-shell .finder-art,
+  .mira-shell.exploration-ui :is(.world-inspector, #lobby-spotlight) button.finder-back { transition: none; }
 }
 
 /* ---- Waypoint chip in the bottom strip (GuideChip.ts) ---- */

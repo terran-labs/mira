@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { FindGroup, WorldFind } from '../../src/world/guide/worldIndex'
+import { searchFinds, type FindGroup, type WorldFind } from '../../src/world/guide/worldIndex'
 import { WorldFinder, type FinderSource } from '../../src/ui/finder/WorldFinder'
 import { CATEGORY_ART } from '../../src/ui/finder/worldFinderArt'
 import { LobbySpotlight } from '../../src/ui/galaxy/LobbySpotlight'
@@ -70,6 +70,10 @@ class FakeEl extends EventTarget {
       const sub = new FakeEl('small'); sub.className = 'finder-cat-sub'
       const count = new FakeEl('span'); count.className = 'finder-cat-count'
       this.append(title, sub, count)
+    } else if (html.includes('finder-back-title')) {
+      const dot = new FakeEl('span'); dot.className = 'finder-back-dot'
+      const title = new FakeEl('span'); title.className = 'finder-back-title'
+      this.append(dot, title)
     } else if (html.includes('finder-name')) {
       const name = new FakeEl('span'); name.className = 'finder-name'
       const where = new FakeEl('span'); where.className = 'finder-where'
@@ -186,11 +190,16 @@ function installStubDom() {
 }
 
 const SAMPLE_FINDS: readonly WorldFind[] = [
-  { id: 'creature:yeti:0', name: 'Yeti', kind: 'Creature', group: 'creature', words: 'creature yeti', x: 10, y: 0, z: -85, radius: 11 },
+  // Intentionally unsorted to verify ascending distance ordering in drill-down and search.
   { id: 'creature:fox:0', name: 'Arctic Fox', kind: 'Creature', group: 'creature', words: 'creature fox', x: -30, y: 0, z: -120, radius: 11 },
-  { id: 'cave:north:0', name: 'Crystal Cavern', kind: 'Cave', group: 'cave', words: 'cave cavern', x: 45, y: -4, z: -60, radius: 14 },
+  { id: 'creature:yeti:0', name: 'Yeti', kind: 'Creature', group: 'creature', words: 'creature yeti', x: 10, y: 0, z: -85, radius: 11 },
+  { id: 'cave:far:0', name: 'Far Abyss Cavern', kind: 'Cave', group: 'cave', words: 'cave cavern', x: 320, y: -12, z: -280, radius: 14 },
+  { id: 'cave:near:0', name: 'Near Grotto', kind: 'Coastal grotto', group: 'cave', words: 'cave cavern grotto', x: 25, y: -2, z: -30, radius: 14 },
+  { id: 'cave:mid:0', name: 'Mid Tunnel', kind: 'Tunnel', group: 'cave', words: 'cave cavern tunnel', x: 90, y: -5, z: -80, radius: 14 },
   { id: 'peak:summit:0', name: 'Mount Solis', kind: 'Mountain', group: 'peak', words: 'peak mountain summit', x: 180, y: 95, z: -140, radius: 28 },
   { id: 'base:outpost:0', name: 'Polar Outpost', kind: 'Space base', group: 'base', words: 'base outpost', x: -90, y: 4, z: -110, radius: 45 },
+  { id: 'landmark:far:0', name: 'Ancient Monument', kind: 'Monument', group: 'landmark', words: 'monument monolith landmark', x: 240, y: 12, z: -210, radius: 25 },
+  { id: 'landmark:near:0', name: 'Natural Arch', kind: 'Natural arch', group: 'landmark', words: 'stone bridge arch landmark', x: 40, y: 3, z: -55, radius: 20 },
   { id: 'water:lake:0', name: 'Mirror Lake', kind: 'Lake', group: 'water', words: 'water lake', x: 60, y: -2, z: -40, radius: 24 },
 ]
 
@@ -242,29 +251,56 @@ describe('In this world stylized card, SVG silhouettes, touch scroll, and Search
     expect(scroller.dataset.scrollHeaderBody).toBe('')
     expect(scroller.dataset.cardScroll).toBe('')
 
-    // Every main category has its own full-width row, exact accessible label, inline SVG silhouette, count, and nearest highlight.
-    const expected = ['Creatures', 'Caves', 'Peaks', 'Bases', 'Water']
+    // Every main category (including dedicated Landmarks) has its own full-width row, inline SVG silhouette, count, and nearest highlight.
+    const expected = ['Creatures', 'Caves', 'Peaks', 'Bases', 'Landmarks', 'Water']
     const items = el.querySelectorAll('.finder-cat-item').filter(item => !item.hidden)
     const buttons = items.map(item => item.querySelector('.finder-cat')!)
     expect(buttons.map(btn => btn.getAttribute('aria-label'))).toEqual(expected)
 
+    const accents = new Set<string>()
     for (const btn of buttons) {
       expect(btn.innerHTML).toContain('<svg class="finder-silhouette" viewBox="0 0 64 44"')
       expect(btn.innerHTML).not.toContain('<img')
       expect(btn.querySelector('.finder-cat-sub')?.textContent).toBeTruthy()
       expect(Number(btn.querySelector('.finder-cat-count')?.textContent)).toBeGreaterThan(0)
+      accents.add(CATEGORY_ART[btn.dataset.chip!]?.accent ?? '')
     }
+    // Every category carries its own distinct signature accent color (including Landmarks).
+    expect(accents.size).toBe(expected.length)
 
-    // Clicking a category row expands its inline results tray with aria-pressed="true".
-    const peaks = buttons.find(btn => btn.getAttribute('aria-label') === 'Peaks')!
-    peaks.click()
-    expect(peaks.getAttribute('aria-pressed')).toBe('true')
-    expect(peaks.getAttribute('aria-expanded')).toBe('true')
-    const peaksTray = peaks.parentElement!.querySelector('.finder-cat-results')!
-    expect(peaksTray.hidden).toBe(false)
-    const rows = peaksTray.querySelectorAll('.finder-row')
-    expect(rows.length).toBe(1)
-    expect(rows[0].allText()).toContain('Mount Solis')
+    // Clicking a category row switches to a full-card drill-down view sorted nearest-first with a pinned back header.
+    const categoriesWrap = el.querySelector('.finder-categories')!
+    const drillWrap = el.querySelector('.finder-drill')!
+    const backBtn = el.querySelector('.finder-head .finder-back')!
+    const headTitle = el.querySelector('.finder-head h3')!
+    expect(categoriesWrap.hidden).toBe(false)
+    expect(drillWrap.hidden).toBe(true)
+    expect(backBtn.hidden).toBe(true)
+
+    const landmarksBtn = buttons.find(btn => btn.getAttribute('aria-label') === 'Landmarks')!
+    scroller.scrollTop = 48
+    landmarksBtn.click()
+    expect(categoriesWrap.hidden).toBe(true)
+    expect(drillWrap.hidden).toBe(false)
+    expect(backBtn.hidden).toBe(false)
+    expect(headTitle.hidden).toBe(true)
+    expect(backBtn.querySelector('.finder-back-title')?.textContent).toBe('Landmarks')
+    expect(scroller.scrollTop).toBe(0)
+    const landmarkRows = drillWrap.querySelectorAll('.finder-row')
+    expect(landmarkRows.map(r => r.querySelector('.finder-name')?.textContent)).toEqual(['Natural Arch', 'Ancient Monument'])
+
+    // Clicking Back returns cleanly to the category overview.
+    backBtn.click()
+    expect(categoriesWrap.hidden).toBe(false)
+    expect(drillWrap.hidden).toBe(true)
+    expect(backBtn.hidden).toBe(true)
+    expect(headTitle.hidden).toBe(false)
+
+    // Caves drill-down also orders strictly nearest-first despite unsorted source items.
+    const cavesBtn = buttons.find(btn => btn.getAttribute('aria-label') === 'Caves')!
+    cavesBtn.click()
+    const caveRows = drillWrap.querySelectorAll('.finder-row')
+    expect(caveRows.map(r => r.querySelector('.finder-name')?.textContent)).toEqual(['Near Grotto', 'Mid Tunnel', 'Far Abyss Cavern'])
 
     // Zero duplicate gradient IDs or bitmap URLs across all silhouette art specs.
     for (const [id, spec] of Object.entries(CATEGORY_ART)) {
@@ -272,6 +308,16 @@ describe('In this world stylized card, SVG silhouettes, touch scroll, and Search
       expect(spec.svg, id).not.toContain('url(#')
     }
     abort.abort()
+  })
+
+  it('sorts "cave" search results nearest-first from the player position across cave variants', () => {
+    const from = { x: 0, y: 0, z: 0 }
+    const hits = searchFinds(SAMPLE_FINDS, 'cave', from, 2048)
+    expect(hits.map(f => f.name)).toEqual(['Near Grotto', 'Mid Tunnel', 'Far Abyss Cavern'])
+
+    // Moving near the far cave flips it to the top of the list.
+    const nearFar = searchFinds(SAMPLE_FINDS, 'cave', { x: 310, y: -10, z: -275 }, 2048)
+    expect(nearFar[0].name).toBe('Far Abyss Cavern')
   })
 
   it('keeps In this world open during touch vertical scroll (pointercancel + blur) and closes on outside tap', () => {
@@ -381,11 +427,14 @@ describe('In this world stylized card, SVG silhouettes, touch scroll, and Search
     expect(creaturesBtn).not.toBeNull()
     expect(creaturesBtn.innerHTML).toContain('svg class="finder-silhouette"')
 
-    // Expanding Creatures and picking Yeti pins it and closes Search Mira.
+    // Drilling into Creatures shows the full-card drill-down view (nearest Yeti first) and picking Yeti closes Find.
     creaturesBtn.click()
-    const yetiRow = creaturesBtn.parentElement!.querySelector('.finder-cat-results')!.querySelector('.finder-row')!
-    expect(yetiRow.allText()).toContain('Yeti')
-    yetiRow.click()
+    const drill = worldSection.querySelector('.finder-drill')!
+    expect(drill.hidden).toBe(false)
+    expect(worldSection.querySelector('.finder-categories')!.hidden).toBe(true)
+    const drillRows = drill.querySelectorAll('.finder-row')
+    expect(drillRows.map(r => r.querySelector('.finder-name')?.textContent)).toEqual(['Yeti', 'Arctic Fox'])
+    drillRows[0].click()
     expect(picked.map(f => f.name)).toEqual(['Yeti'])
     expect(spotlight.open).toBe(false)
 

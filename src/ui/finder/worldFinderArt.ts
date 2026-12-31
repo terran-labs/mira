@@ -72,6 +72,19 @@ export const CATEGORY_ART: Record<string, CategoryArtSpec> = {
       <path d="M13 39v5M51 39v5" stroke="currentColor" stroke-opacity=".55" stroke-width="2" stroke-linecap="round"/>
     </svg>`,
   },
+  landmarks: {
+    accent: '#ff8fb3',
+    emptySubtitle: 'No landmarks charted here',
+    svg: `<svg class="finder-silhouette" viewBox="0 0 64 44" aria-hidden="true" focusable="false">
+      <circle cx="43" cy="12" r="8.5" fill="currentColor" fill-opacity=".16"/>
+      <path d="M0 37c11-4 21-4.5 32-2.5s21 1 32-3v12.5H0Z" fill="currentColor" fill-opacity=".24"/>
+      <path d="M11 38V23a12 12 0 0 1 24 0v15h-5.5V23.5a6.5 6.5 0 0 0-13 0V38Z" fill="currentColor" fill-opacity=".86"/>
+      <path d="M40.5 38 43 10l2.5 28Z" fill="currentColor" fill-opacity=".96"/>
+      <path d="M36 38h14l-1.6-4.5H37.6Z" fill="currentColor" fill-opacity=".68"/>
+      <path d="M23 11v-4M21 9h4" stroke="currentColor" stroke-opacity=".8" stroke-width="1.35" stroke-linecap="round"/>
+      <circle cx="53" cy="17" r="1.2" fill="currentColor" fill-opacity=".65"/>
+    </svg>`,
+  },
   water: {
     accent: '#5ce8ea',
     emptySubtitle: 'No open water charted',

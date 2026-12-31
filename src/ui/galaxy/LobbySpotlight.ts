@@ -141,6 +141,7 @@ export class LobbySpotlight {
       if (event.key !== 'Escape' || event.defaultPrevented || this.isComposing(event)) return
       // A search input with text consumes native Escape to clear itself before dialog cancel.
       event.preventDefault()
+      if (this.worldBrowser?.exitCategory(true)) return
       this.close()
     }, { signal })
     this.input.addEventListener('input', event => {
@@ -295,16 +296,17 @@ export class LobbySpotlight {
     }
     if (!this.worldBrowser || this.worldBrowserSource !== source) {
       this.worldBrowserSource = source
+      const heading = document.createElement('h3')
+      heading.textContent = 'In this world'
       this.worldBrowser = new WorldFinderBrowser(
         source,
         {
           onPick: () => this.close(),
           onFocusInput: () => this.input.focus(),
+          onStateChange: state => { heading.hidden = state.category !== null },
         },
         this.signal,
       )
-      const heading = document.createElement('h3')
-      heading.textContent = 'In this world'
       worldSection.replaceChildren(heading, this.worldBrowser.element)
     }
     this.worldBrowser.refresh('')
