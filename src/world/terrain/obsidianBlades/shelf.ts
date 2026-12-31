@@ -9,35 +9,45 @@ export interface Shelf {
   length: number; width: number; rise: number; thick: number; seed: number
 }
 
-/** Drive toward the lip at (x,z), along +Z turned towards +X. The first
- * few centimetres of ramp start in the soil as on launchRampProfile.
- * Fade the cross slope out before the crest so both wheels leave together. */
+/** Drive toward the lip at (x,z), along +Z turned towards +X. The ground
+ * makes the climb. These plates cap only the last metres by the crack. */
 export function shelfProfile(s: Shelf, heightAt: Ground) {
   const sin = Math.fround(Math.sin(s.heading)), cos = Math.fround(Math.cos(s.heading))
-  // Keep the wheel path in one span across. A tyre or skid plate running
-  // along a longitudinal joint can catch a triangle even on a welded deck.
-  const rows = Math.max(16, Math.ceil(s.length / 1.5)), columns = 1, stride = 2
+  // Sample the last piece of the rising ground. Across the lane use one
+  // span so a skid plate cannot follow the seam of two triangle strips.
+  const rows = Math.max(8, Math.ceil(s.length)), columns = 1, stride = 2
   const points: Vector3[] = [], indices: number[] = []
   const at = (u: number, d: number) => new Vector3(s.x + u * cos + d * sin, 0, s.z - u * sin + d * cos)
   const r = rng(s.seed)
-  const half = s.width / 2, lane = Math.max(4, half - 2.9)
+  const half = s.width / 2, lane = Math.max(4.2, half * (0.48 + r() * 0.18))
   const top = s.ground + s.rise
-  const path = (u: number, count: number, clip: number, drop: number) => {
-    const toe = at(u, -s.length), behind = at(u, -s.length - 2)
-    const start = heightAt(toe.x, toe.z) - 0.025
-    const tangent = (start + 0.025 - heightAt(behind.x, behind.z)) / 2
+  const sample = (u: number, d: number) => {
+    const p = at(u, d)
+    return heightAt(p.x, p.z)
+  }
+  const path = (u: number, count: number, clip: number) => {
+    const start = sample(u, -s.length)
+    const tangent = (start - sample(u, -s.length - 3)) / 3
     const line: number[] = []
     for (let i = 0; i <= count; i++) {
       const t = i / count
-      const p = at(u, (t - 1) * s.length - clip * t ** 4)
-      p.y = start + (top - drop - start) * t * t + tangent * s.length * t * (1 - t) ** 2
+      const d = (t - 1) * s.length - clip * t ** 2
+      const p = at(u, d)
+      // Continue from the measured tangent to the nominal lip even if
+      // the last cell of the heightfield already slopes into the crack.
+      const a = 1 + d / s.length
+      const curve = start + tangent * s.length * a * (1 - a) + (top - start) * a * a
+      const skin = Math.min(1, a * 3.5)
+      const ground = heightAt(p.x, p.z)
+      const target = Math.max(curve, Math.min(ground, top))
+      p.y = target + (0.13 * skin - 0.08 * (1 - skin)) * (1 - a)
       const k = clip ? points.length : i * stride + (u < 0 ? 0 : 1)
       points[k] = p
       line.push(k)
     }
     return line
   }
-  const left = path(-lane, rows, 0, 0), right = path(lane, rows, 0, 0)
+  const left = path(-lane, rows, 0), right = path(lane, rows, 0)
   for (let i = 0; i < rows; i++) {
     indices.push(left[i], left[i + 1], right[i], right[i], left[i + 1], right[i + 1])
   }
@@ -46,8 +56,8 @@ export function shelfProfile(s: Shelf, heightAt: Ground) {
   // the lane. The same four joints under the wheels shorten a long jump.
   const cut = r() < 0.5 ? -1 : 1
   const shoulder = (inner: number[], side: number) => {
-    const clip = side === cut ? 1.9 + r() * 1.2 : 0.3 + r() * 0.62
-    const outer = path(side * half, 4, clip, clip * s.rise / s.length + r() * 0.44)
+    const clip = side === cut ? 2.1 + r() * 1.27 : 0.3 + r() * 0.62
+    const outer = path(side * half, 4, clip)
     const tri = (a: number, b: number, c: number) => {
       if (side === -1) indices.push(a, b, c)
       else indices.push(a, c, b)
@@ -73,66 +83,71 @@ export function shelfProfile(s: Shelf, heightAt: Ground) {
       indices.push(upper[k], lower[k], upper[next], upper[next], lower[k], lower[next])
     }
   }
-  const count = Math.max(3, Math.min(5, Math.ceil(s.rise / 1.5)))
-  const bevel = 2 * s.rise / s.length
+  const count = s.rise < 4 || r() < 0.25 ? 2 : 3
+  const bevel = Math.max(0, (top - points[left[rows - 1]].y) * rows / s.length)
+  const first = Math.min(s.thick, 0.54 + 0.45 * r(), 0.38 / Math.max(0.1, bevel))
   let previous = ring
   let depth = 0
-  const flank = [0, 0]
   let end = 0
+  const flank = [0, 0]
   for (let i = 0; i < count; i++) {
     const last = i + 1 === count
-    const thick = Math.min(1.5, i === 0 ? Math.min(s.thick, 0.38 / bevel) : (s.rise - depth) / (count - i) * (0.87 + r() * 0.25))
-    const across = i === 0 ? 0 : (r() - 0.5) * 0.28
-    const shear = i === 0 ? 0 : (r() - 0.5) * 0.32
+    const thick = i === 0 ? first : 0.68 + r() * 1.34
+    const dip = i === 0 ? 0 : (r() - 0.5) * 0.46
+    const yaw = i === 0 ? 0 : (r() < 0.5 ? -1 : 1) * (0.034 + r() * 0.029)
     const course = (ledge: boolean) => {
       const next = ring.map(k => {
         const p = points[k]
         const x = (p.x - s.x) * cos - (p.z - s.z) * sin
         const d = (p.x - s.x) * sin + (p.z - s.z) * cos
-        const side = x < 0 ? -1 : 1
         const t = 1 + d / s.length
-        const u = x + side * flank[x < 0 ? 0 : 1] + across * t
-        const q = at(u, d + (end + shear * x / half) * t - (1 - t) * (depth * 0.14 + i * 0.36))
-        q.y = p.y - depth
-        if (last && !ledge) q.y = Math.min(q.y, heightAt(q.x, q.z) - 0.72)
+        const reach = flank[x < 0 ? 0 : 1]
+        // Where a corner broke away, the plate below still sticks out.
+        // Keep the translation down the middle small on narrow crossings.
+        const broken = x * cut > lane + 0.1 ? 1 : 0
+        const shift = t * (end + yaw * x / half + broken * i * 0.92)
+        const u = x + Math.sign(x) * reach + yaw * d
+        const q = at(u, d + shift - (1 - t) * (depth * 0.14 + i * 0.28))
+        q.y = p.y - depth - (ledge ? 0 : dip * x / half)
+        if (last && !ledge) q.y = Math.min(q.y, s.ground - 0.4, heightAt(q.x, q.z) - 0.5)
         return points.push(q) - 1
       })
       bridge(previous, next)
       previous = next
     }
     if (i > 0) {
-      flank[0] += 0.33 + r() * 0.86
-      flank[1] += 0.33 + r() * 0.86
-      end += 0.46 + r() * 0.37
+      flank[0] += 0.76 + r() * 0.96
+      flank[1] += 0.76 + r() * 0.96
+      end += 0.3 + r() * 0.16
       course(true)
     }
     depth += thick
-    end -= i === 0 ? bevel * thick : r() * 0.13
+    end -= i === 0 ? bevel * first : 0.15 + r() * 0.14
     course(false)
   }
 
-  // Sheared fragments sit against the two flanks. Keep their inner
-  // corners outside the lane, even on the smallest shelf.
+  // A fallen chip rests against each outside corner, partly swallowed
+  // by the bank. Neither projects into the centre of the crossing.
   const rubble = indices.length
   for (const side of [-1, 1]) {
-    const x = side * (half + flank[side < 0 ? 0 : 1])
-    for (let i = 0; i < 2; i++) {
-      const d = i ? -3 - 2 * r() : 0.2 + r()
-      const h = 0.57 + r() * 1.16
-      const u = x + side * (i ? 0.7 : -0.85)
-      const cap: number[] = [], base: number[] = []
-      for (const [dx, dz] of [[-1.5, -2.5], [-1.32, 0.9], [0.35, 1.6], [1.4, 0.45], [1.1, -1.7]]) {
-        const p = at(u + dx, d + dz + 0.36 * dx)
-        const floor = heightAt(p.x, p.z)
-        p.y = floor + h + 0.18 * dz - side * 0.13 * dx
-        cap.push(points.push(p) - 1)
-        const q = at(u + dx * 1.12, d + dz * 1.12 + 0.36 * dx)
-        q.y = Math.min(floor, heightAt(q.x, q.z)) - 0.45
-        base.push(points.push(q) - 1)
-      }
-      for (let j = 2; j < cap.length; j++) indices.push(cap[0], cap[j - 1], cap[j])
-      bridge(cap, base)
+    const u = side * (half + flank[side < 0 ? 0 : 1] - 0.65)
+    const d = -r() * 1.4
+    const h = 0.35 + r() * 0.86
+    const span = 0.7 + r() * 0.76, length = 0.31 + r() * 0.46
+    const tilt = r() * 0.77 - 0.31
+    const y = Math.min(top - 1.2, sample(u, d) + h * (r() + 0.4))
+    const cap: number[] = [], base: number[] = []
+    for (const [dx, dz] of [[-1.5, -2.5], [-1.32, 0.9], [0.35, 1.6], [1.4, 0.45], [1.1, -1.7]]) {
+      const x = span * dx, z = length * (dz + tilt * dx)
+      const p = at(u + x, d + z)
+      p.y = y + tilt * x - 0.21 * z
+      cap.push(points.push(p) - 1)
+      const q = at(u + x * 1.16, d + z * 1.16)
+      q.y = Math.min(p.y, heightAt(q.x, q.z)) - 0.52
+      base.push(points.push(q) - 1)
     }
+    for (let j = 2; j < cap.length; j++) indices.push(cap[0], cap[j - 1], cap[j])
+    bridge(cap, base)
   }
   return { points, indices, rows, columns, stride, deck, walls, rubble, ring }
 }

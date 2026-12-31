@@ -7,6 +7,7 @@ import { skipInNormalsPrePass } from '../../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { fastNoise3 } from '../../../core/shaderF16'
 import { applyCurve } from '../../curve'
+import { outdoorMinimum } from '../alpineCliffs/surface'
 import { bankGround } from '../lavaBanks'
 import { shadeAt } from '../seamShift'
 
@@ -49,7 +50,9 @@ export function bladeSurface() {
   material.aoNode = skipInNormalsPrePass(open, float(1))
   material.colorNode = skipInNormalsPrePass(bank.colour, vec3(0.5))
   material.roughnessNode = skipInNormalsPrePass(bank.roughness, float(1))
-  material.emissiveNode = skipInNormalsPrePass(bank.light.mul(rim.mul(0.65).add(1.15)), vec3(0))
+  material.userData.ownNightMinimum = true
+  const fill = outdoorMinimum(normalView).floor
+  material.emissiveNode = skipInNormalsPrePass(fill.add(bank.light.mul(rim.mul(0.65).add(1.15))), vec3(0))
 
   // As on the Sierra boulders, turn gradients in metres into a view-space
   // normal. The long axis stays much smoother than the cross section.
