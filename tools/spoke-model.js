@@ -75,8 +75,6 @@ export function createStudy({terrain,game},design,medium) {
   const solid = new Batch(), glass = new Batch(), lit = new Batch(), traffic = new Batch()
   const aqua = [0x50faff,0xffb84c,0x86eaff][design]
   const second = [0xf9ae4c,0x70ecff,0xff7591][design]
-  let seed = 1409
-  const rand = () => (seed = (1664525*seed + 1013904223)>>>0)/4294967296
   const fineness = medium ? 0.56 : 1
   const slices = r => max(12,Math.ceil(min(92,18+r*2)*fineness))
   const movers = []
@@ -119,11 +117,11 @@ export function createStudy({terrain,game},design,medium) {
   // ceramic lip and a sheltered amber reveal below it.
   function terraces(p,r,h,count,raised=false) {
     const n=slices(r), low=raised ? -2.8 : min(-1,bottom(p,r+5)-p.y)
-    const section=[[r*(raised?.52:1.17),low],[r*(raised?.95:1.08),-.45,0xa75735],[r,.2,stone]]
+    const section=[[r*(raised?.52:1.10),low],[r*(raised?.95:1.08),-.45,0xa75735],[r,.2,stone]]
     for(let j=0;j<count;j++) {
       const b=j*h/count, k=(j+1)*h/count
-      section.push([r-.82,b+.42,dark],[r-.86,k-1.59,0x824436],[r-.72,k-.48,0xffae4e,lit],
-        [r+.42,k-.47,0xbd5529,lit],[r+.7,k-.2,pearl],[r+.54,k,0xd4784b])
+      section.push([r-.82,b+.42,dark],[r+.48,k-1.69,0x824436],[r+.54,k-.48,0xff992d,lit],
+        [r+.72,k-.47,0xe97130,lit],[r+.79,k-.2,pearl],[r+.54,k,0xd4784b])
     }
     section.push([0,h,0x563a34])
     lathe(p,section,n)
@@ -161,11 +159,11 @@ export function createStudy({terrain,game},design,medium) {
       center.divideScalar(boundary.length)
       const place=q=>v(q.x*r,q.y*r*tall,q.z*r).add(p)
       const outer=boundary.map(place)
-      const inner=boundary.map(q=>place(q.clone().lerp(center,large?.066:.08)))
+      const inner=boundary.map(q=>place(q.clone().lerp(center,large?.052:.066)))
       const color = center.y>.87 ? 0xffd484 : 0xffcf84
       for(let k=0;k<inner.length;k++){
         const j=(k+1)%inner.length
-        lit.face(large?0xbdd9d2:0xffebbf,outer[k],outer[j],inner[j],inner[k])
+        lit.face(large?0x98ada6:0xb7bda8,outer[k],outer[j],inner[j],inner[k])
       }
       glass.face(color,...inner)
     }
@@ -206,28 +204,29 @@ export function createStudy({terrain,game},design,medium) {
   }
   function garden(p,r,size=1) {
     const big=r>36
-    const count=big?19:r>17?6:4
+    const count=big?19:r>17?9:6
     for(let i=0;i<count;i++) {
       const a=turn*(i+.56)/count
-      const foot=polar(a,r*(.44+.12*sin(i*5)),.15).add(p)
-      const k=i%3===0?0:1
-      const h=(k?.45:.65)*size*r*(.8+.18*cos(i*7))
+      const foot=polar(a,r*(.40+.12*sin(i*5)),.15).add(p)
+      const k=i%3===0||i%5===2?0:1
+      const h=(k?.62:.76)*size*r*(.8+.18*cos(i*7))
       if(!medium||i%3!==2)plant(foot,h,k,i)
+      if(i===0&&!medium)plant(p,r*size*.85,0,i)
       if(!medium||i%5===1)plant(polar(a+.14,r*.71,.15).add(p),r*.123,2,i)
     }
     lanterns(p,r*.86,big?44:11,0)
     lathe(p,[[r*.67,.07],[r*.78,.1,0x316c42,lit],[r*.81,.12,0xcb6a29,lit],
-      [r*.88,.1,0xfaac56,lit],[r*.9,.09,0xffdf88,lit],[r*.97,.08,0x638832,lit]],slices(r))
+      [r*.88,.1,0xea8728,lit],[r*.9,.09,0xffdf88,lit],[r*.97,.08,0x465b27,lit]],slices(r))
   }
   // Light spill is a vertex gradient on the ground, lit for this still.
   function wash(p,r,length){
     const cols=[0xff9036,0x95451b,0x351706,0x000000].map(c=>new T.Color(c))
     const pt=(a,j)=>{
       const q=polar(a,r+length*j/3,0).add(p)
-      q.y=ground(q.x,q.z)+.16
+      q.y=ground(q.x,q.z)+.37
       return q
     }
-    const n=slices(r)
+    const n=slices(r)*2
     for(let i=0;i<n;i++){
       const a=turn*i/n, b=turn*(i+1)/n
       for(let j=0;j<3;j++)glow.face([cols[j],cols[j],cols[j+1],cols[j+1]],pt(a,j),pt(b,j),pt(b,j+1),pt(a,j+1))
@@ -323,17 +322,17 @@ export function createStudy({terrain,game},design,medium) {
       if(prev)for(let j=0;j<n;j++){
         const h=(j+1)%n
         const a=prev[j],b=prev[h],c=row[h],e=row[j]
-        const stripe=j===0
+        const stripe=j===0||j===Math.floor(n/2)
         ;(stripe?lit:solid).face(stripe?0xffb053:color,a.p,b.p,c.p,e.p,[a.normal,b.normal,c.normal,e.normal])
       }
       prev=row
     }
   }
   for(let i=0;i<8;i++) {
-    const angle=(i+.54)*turn/8
+    const angle=(i+.54)*turn/8+(i===7?.37:0)
     const top=angle+(i<2?2:1)*turn
     const foot=polar(angle-.26,111,0)
-    const low=min(ground(foot.x,foot.z)-3,4), high=route(top).station.y+1
+    const low=min(ground(foot.x,foot.z)-3,8), high=route(top).station.y+1
     const f=t=>polar(angle-.26*(1-t)**1.34,105+6*(1-t)**2,low+(high-low)*t)
     const w=polar(angle,1,0)
     arch(f,w,4.2,1.5,pearl)
@@ -388,8 +387,8 @@ export function createStudy({terrain,game},design,medium) {
     for(const [r,y,h,n] of [[78,6,21,37],[52,19,24,21],[30,32,32,11]]) {
       const p=v(0,y,0)
       if(y>6) terraces(v(0,y-13,0),r,13,3)
-      lathe(p,[[0,.04],[r*.83,.04,0x285b30,lit],[r*.87,.05,0xffc971,lit],
-        [r*.93,.06,0xb95621,lit],[r*.95,.06,0xffc465,lit],[r,.06,0x4e5c31,lit]],slices(r))
+      lathe(p,[[0,.04],[r*.83,.04,0x264622,lit],[r*.87,.05,0xffc971,lit],
+        [r*.93,.06,0x933b16,lit],[r*.95,.06,0xffc465,lit],[r,.06,0x4e5c31,lit]],slices(r))
       for(let i=0;i<n;i++) {
         const a=(i+.51)*turn/n
         const point=polar(a,r-13+2.7*sin(i*17),y+.2)
@@ -415,7 +414,7 @@ export function createStudy({terrain,game},design,medium) {
       for(let j=0;j<20;j++) {
         const edge=(t,w)=>{
           const q=foot.clone().lerp(door,t).addScaledVector(right,w+4*sin(PI*t))
-          q.y=ground(q.x,q.z)+.28
+          q.y=ground(q.x,q.z)+.11
           return q
         }
         for(const [l,b,c,m] of [[-3,-2.6,second,lit],[-2.6,2.6,0xb36b42,solid],[2.6,3,second,lit]])
@@ -533,7 +532,7 @@ export function createStudy({terrain,game},design,medium) {
   for(const [a,b] of movers)beam(a,plus(a,0,1,0),.78,.45,second,traffic,5)
   const alder=drain(orchard(trees))
   const leaves=gardenMaterial()
-  leaves.emissiveNode=texture(leaves.map).rgb.mul(vec3(1.8,3.7,.83))
+  leaves.emissiveNode=texture(leaves.map).rgb.mul(vec3(1.21,2.5,.60))
   const palm=mergeGeometries(ferns)
   for(const g of [...ferns,...nurs,fern])g.dispose()
   const atlas=createTropicAtlasTexture().texture
@@ -542,8 +541,8 @@ export function createStudy({terrain,game},design,medium) {
   const skin=new T.MeshBasicNodeMaterial({transparent:true,depthWrite:false})
   const rim=normalView.dot(positionViewDirection).abs().oneMinus()
   skin.colorNode=attribute('color','vec3').mul(1.3)
-  skin.opacityNode=rim.pow(2).mul(.36).add(.085)
-  const spill=new T.MeshBasicNodeMaterial({vertexColors:true,side:T.DoubleSide,transparent:true,blending:T.AdditiveBlending,depthWrite:false,opacity:.63})
+  skin.opacityNode=rim.pow(2).mul(.42).add(.092)
+  const spill=new T.MeshBasicNodeMaterial({vertexColors:true,side:T.DoubleSide,transparent:true,blending:T.AdditiveBlending,depthWrite:false,opacity:.45})
   spill.forceSinglePass=true
   const pieces=[
     solid.mesh(new T.MeshStandardNodeMaterial({vertexColors:true,roughness:.46,metalness:.19,side:T.DoubleSide})),
@@ -596,8 +595,8 @@ export function pose(m,study,shot,seconds=0) {
   const rotation=new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(right,up,ahead.clone().negate()))
   const car=toWorld(station.clone().addScaledVector(up,.86))
   const ground=localGround({...terrain.data.riftTraffic.town,...study.root.position},terrain.sampler)
-  const hill=v(192,ground(192,125)+40,125)
-  const [eye,target,fov,hour] = shot==='hill' ? [hill,v(-9,21,12),57,19.54] :
+  const hill=v(212,ground(212,115)+58,115)
+  const [eye,target,fov,hour] = shot==='hill' ? [hill,v(-10,59,8),65,19.59] :
     chase ? [station.clone().addScaledVector(ahead,-9.4).addScaledVector(up,4.6),
       station.clone().addScaledVector(ahead,9.2).addScaledVector(up,2.3).addScaledVector(right,-2.9),61,15+40/60] :
     [v(85,20.5,147),v(36,46,0),56,15+40/60]
