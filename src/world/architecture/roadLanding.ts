@@ -521,6 +521,19 @@ function clampFlaredLandings(
 ): void {
   const n = points.length
   const baseEdges = ribbonEdges(points, halfWidth, false)
+  const clampMonotonic = (end: number, step: -1 | 1, maxL: number, maxR: number) => {
+    // Enforce monotonically non-increasing width moving away from a clamped landing end so a
+    // road never bulges wider just outside the deck rim and pinches back into a V-notch (#1696).
+    let capL = maxL, capR = maxR
+    let walked = 0
+    for (let k = end; k >= 0 && k < n && walked < 18; k += step) {
+      if (k !== end) walked += Math.hypot(points[k][0] - points[k - step][0], points[k][2] - points[k - step][2])
+      if (leftHalfWidths[k] > capL) leftHalfWidths[k] = capL
+      else capL = leftHalfWidths[k]
+      if (rightHalfWidths[k] > capR) rightHalfWidths[k] = capR
+      else capR = rightHalfWidths[k]
+    }
+  }
   const clampStationToDeck = (station: number, landing: DeckLanding) => {
     const p = points[station], [rx, rz] = baseEdges.rightVecs[station]
     const valid = (lw: number, rw: number) => {
@@ -537,8 +550,8 @@ function clampFlaredLandings(
       if (valid(halfWidth + dl * mid, halfWidth + dr * mid)) lo = mid
       else hi = mid
     }
-    leftHalfWidths[station] = halfWidth + dl * lo
-    rightHalfWidths[station] = halfWidth + dr * lo
+    const maxL = halfWidth + dl * lo, maxR = halfWidth + dr * lo
+    clampMonotonic(station, station === 0 ? 1 : -1, maxL, maxR)
   }
   for (const landing of landings) {
     const end = landing.firstSegment === 0 ? 0 : n - 1
@@ -560,8 +573,8 @@ function clampFlaredLandings(
       if (valid(halfWidth + dl * mid, halfWidth + dr * mid)) lo = mid
       else hi = mid
     }
-    leftHalfWidths[station] = halfWidth + dl * lo
-    rightHalfWidths[station] = halfWidth + dr * lo
+    const maxL = halfWidth + dl * lo, maxR = halfWidth + dr * lo
+    clampMonotonic(station, station === 0 ? 1 : -1, maxL, maxR)
   }
 }
 

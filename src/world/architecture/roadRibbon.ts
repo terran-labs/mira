@@ -177,9 +177,12 @@ export function computeRoadBanking(
 
   // Bidirectional superelevation runoff rate limiter along arc length so bank entry/exit is always
   // silky smooth for long wheelbases (never corkscrewing within a 7 m vehicle body).
+  // Never raise a pinned flat-zone station (flatWeight <= 0.05) above 0; only reduce neighboring
+  // bank angles smoothly toward every pinned 0 anchor.
   const segDist = (a: number, b: number) =>
     Math.hypot(points[b][0] - points[a][0], points[b][2] - points[a][2])
   const clampToward = (src: number, dst: number) => {
+    if (flatWeight[dst] <= 0.05) return
     const step = segDist(src, dst) * MAX_BANK_RATE_RAD_PER_M
     const lo = out[src] - step, hi = out[src] + step
     if (out[dst] > hi) out[dst] = hi
@@ -193,7 +196,8 @@ export function computeRoadBanking(
     if (closed) clampToward(0, n - 1)
   }
 
-  // Final light smoothing on non-pinned interior stations while preserving exact 0 at flat zones.
+  // Final light smoothing on non-pinned interior stations while preserving exact 0 at flat zones
+  // and respecting the runoff rate bound everywhere.
   const finalOut = out.slice()
   for (let i = 0; i < n; i++) {
     if (flatWeight[i] <= 0.05) {
