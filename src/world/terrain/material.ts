@@ -4236,7 +4236,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const plane = clipmap?.viewNormal ?? normalView
       const fold = clipmap ? clipmap.fold.mul(clipmap.native).mul(clipmap.open) : float(0)
       // A glass crest can become subpixel long before the grain of a facing slope.
-      const slab = firePavement(pN, plane, fine, mid, fold, smoothFootprint(.012).toVar(), camDist)
+      const slab = firePavement(pN, plane, fine, mid, fold, smoothFootprint(.012).toVar())
       const rock = mix(color(0x191816), color(0x2c2a29), smoothstep(0, .10, value)).mul(slab.tone)
       const grain = fine.mul(.24).add(mid.mul(.16)).add(1)
       const crust = mix(rock, loam, soil).mul(grain).mul(curRift.w)
