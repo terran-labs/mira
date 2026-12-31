@@ -1,3 +1,4 @@
+import { pressure, type Crust } from './fireCrust'
 import type { TerrainLayout } from './generate'
 import type { TerrainSettings } from './settings'
 import { hash2, perlin, smoothstep } from './noise'
@@ -24,7 +25,7 @@ function joints(l: TerrainLayout) {
 
 const plates = new WeakMap<TerrainLayout, ReturnType<typeof joints>>()
 
-function slab(l: TerrainLayout, s: TerrainSettings, x: number, z: number, tilt: number, chip: number) {
+function slab(l: TerrainLayout, s: TerrainSettings, x: number, z: number, tilt: number, chip: number, mask: Crust) {
   let plan = plates.get(l)
   if (!plan) plates.set(l, plan = joints(l))
   const { n, pitch, centres } = plan
@@ -49,30 +50,26 @@ function slab(l: TerrainLayout, s: TerrainSettings, x: number, z: number, tilt: 
   // Differences of squared distances are planes. Use the nearest site on
   // either side of each contact, so there is no seam at a three-way joint.
   const scale = .5 / pitch
-  const lift = Math.min(1.9, s.mesaHeight / 120)
-  const low = Math.min(a, b), high = Math.min(c, d)
-  // Long cooling joints cross the smaller fractures. The last twenty
-  // metres steepen into a lip like a Desert dune. Integer cycles close
-  // both directions round the planet. Keep a broad drive between ridges.
-  const k = Math.round(2 * l.half / (48 + .07 * s.spireHeight))
-  const phase = (x * Math.round(k * l.windX) + z * Math.round(k * l.windZ)) / (2 * l.half) + .66 * tilt
-  const ridge = Math.max(0, 1 - Math.abs(phase - Math.round(phase)) * 2.35)
-  const top = 9 + 3.5 * lift * (
-    smoothstep(-10, 4, (a - Math.min(b, high)) * scale + chip)
-    + smoothstep(-5, 9, (low - high) * scale + chip)
-    + smoothstep(0, 14, (Math.min(low, c) - d) * scale + chip)
-  ) + tilt * 6 + ridge * ridge * (4.5 + .42 * s.duneHeight)
+  const canyon = smoothstep(124, 182, s.mesaHeight)
+  const high = Math.min(c, d)
+  const step = 2.2 + 13 * canyon
+  // Two contacts make three elevations. Breaches in the contacts give
+  // the long way up when the direct path is too steep.
+  const pass = smoothstep(.44, .14, Math.abs(tilt))
+  const run = 6 + canyon * (2 + pass * 18)
+  const level = smoothstep(-run, run, (a - Math.min(b, high)) * scale)
+    + smoothstep(-run, run, (Math.min(a, b) - high) * scale)
+  const fold = pressure(l, s, x, z, mask)
+  const top = 8 + step * level + tilt * 3 + fold
   if (s.dry || s.landlocked) return top
   const distance = Math.abs(left - right) * scale
-  const margin = distance - (7 + 6 * lift + 3 * tilt + chip)
+  const margin = distance - (8 + 6 * canyon + 1.5 * tilt + chip)
   if (margin > 12 + top * 2.4) return top
 
   // The lower bench runs out into the lava. Where the scarp is breached
   // a tongue of scree continues up the full bank, providing a way out.
-  const pass = smoothstep(.46, .19, Math.abs(tilt))
-  const run = 9 + pass * top * 2.4
-  const toe = Math.min(3, margin * .36)
-  return toe + (top - toe) * smoothstep(3, 3 + run, margin)
+  const beach = 10 + pass * 24
+  return Math.min(0, margin * .42) + top * smoothstep(0, beach, margin)
 }
 
 function cone(l: TerrainLayout, x: number, dz: number, r: number, ux: number, uz: number) {
@@ -89,17 +86,17 @@ function cone(l: TerrainLayout, x: number, dz: number, r: number, ux: number, uz
   const t = Math.max(0, 1 - (Math.max(r, crest) - crest) / (radius - crest))
   const shoulder = t * (.2 + .8 * t)
   const lip = smoothstep(.85 * rc, crest, r)
-  const ridge = gate * lip * (.076 + .15 * upper + .16 * rib * rib)
+  const ridge = gate * lip * (.076 + .13 * upper + .10 * rib * rib)
   const y = 14 + v.height * shoulder * (.44 + ridge)
   return Math.max(y, v.floorHeight * (1 - lip))
 }
 
 /** The water mask, summit lake and spawn deck still belong to generate.ts. */
 export function fireLand(l: TerrainLayout, s: TerrainSettings, x: number, z: number, dz: number,
-  r: number, ux: number, uz: number, roll: number, fine: number, coast: number, bottom: number) {
+  r: number, ux: number, uz: number, roll: number, fine: number, coast: number, bottom: number, mask: Crust) {
   const chip = fine * 2.4 * s.roughness
   const R = l.volcano.radius
-  let h = slab(l, s, x, z, roll, chip)
+  let h = slab(l, s, x, z, roll, chip, mask)
   if (r < 1.3 * R) {
     const rise = cone(l, x, dz, r, ux, uz)
     h = Math.max(h, rise * smoothstep(1.3 * R, R, r))

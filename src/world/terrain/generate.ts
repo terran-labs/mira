@@ -982,6 +982,7 @@ function terrace(v: number, steps: number, steepness: number): number {
 
 /** Volcanic influence of the last `shapeHeight` call. */
 export let shapeVolcanic = 0
+const crust = { glass: 0 }
 const BADLANDS_SCRATCH: BadlandsProvinces = { painted: 1, alkali: 0, basalt: 0, hoodoo: 0 }
 const KALRAITH_GEO_SCRATCH: KalraithObsidianGeology = { zone: 0, spine: 0, junction: 0, benchEdge: 0 }
 
@@ -1302,11 +1303,11 @@ function evalShapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: num
   }
 
   if (s.kind === KIND_VOLCANIC && s.look === 0 && L.massif === 1) {
-    h = fireLand(L, s, x, z, localZ, r, ux, uz, field(F.roll), fine, rr, h)
+    h = fireLand(L, s, x, z, localZ, r, ux, uz, field(F.roll), fine, rr, h, crust)
     if (!s.dry && r < v.calderaRadius * 1.35) {
       h = evalSummit(L, s, v, S, ux, uz, r, 0, v.calderaRadius, rimRadius(v), h)
     }
-    shapeVolcanic = Math.max(smoothstep(v.radius, v.radius * .56, r), smoothstep(13, 23, h))
+    shapeVolcanic = Math.max(smoothstep(v.radius, v.radius * .56, r), crust.glass)
     const pad = L.spawns[0]
     if (pad && Math.abs(r - L.spawnRadius) < SPAWN_BLEND_RADIUS) {
       const dx = wrapDelta(x, pad.x, worldSize), dz = wrapDelta(z, pad.z, worldSize)
