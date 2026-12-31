@@ -1,5 +1,6 @@
 import { pressure, type Crust } from './fireCrust'
-import type { TerrainLayout } from './generate'
+import type { TerrainData, TerrainLayout } from './generate'
+import type { Road } from './roads'
 import type { TerrainSettings } from './settings'
 import { hash2, perlin, smoothstep } from './noise'
 import { wrapDelta } from './landforms'
@@ -92,6 +93,43 @@ function cone(l: TerrainLayout, x: number, dz: number, r: number, ux: number, uz
   const ridge = gate * lip * (.103 + .097 * upper + .061 * rib)
   const y = 14 + v.height * shoulder * (.44 + ridge)
   return Math.max(y, v.floorHeight * (1 - lip))
+}
+
+/** Carry the high hairpin on a spur of the cone. Without this rock the
+ * road grader builds a separate round hill under the outside of the turn.
+ * The road is already planned, so its route and elevation stay fixed. */
+export function supportFireAscent(data: TerrainData, road: Road) {
+  const { volcano: v, summitHeight } = data.layout
+  let bend = road.points.at(-1)!
+  let widest = 0
+  for (const p of road.points) {
+    if (p.y < .78 * summitHeight) continue
+    const across = Math.abs((p.z - v.z) * v.gentleX - p.x * v.gentleZ)
+    if (across > widest) { widest = across; bend = p }
+  }
+  if (widest < v.calderaRadius) return
+  const { cell, resolution: n, heights, size } = data
+  const reach = Math.hypot(bend.x, bend.z - v.z)
+  const dx = bend.x / reach, dz = (bend.z - v.z) / reach
+  const lip = 1.4 * v.calderaRadius
+  const grade = (summitHeight * 1.23 - bend.y) / Math.max(cell, reach - lip)
+  const radius = 1.3 * v.radius
+  const lo = Math.ceil((size / 2 - radius) / cell)
+  for (let j = 0; j < n; j++) {
+    const z = wrapDelta(j * cell - size / 2, v.z, size)
+    if (Math.abs(z) > radius) continue
+    for (let i = lo; i < n - lo; i++) {
+      const x = i * cell - size / 2
+      const along = x * dx + z * dz
+      if (along <= v.calderaRadius) continue
+      const across = Math.abs(z * dx - x * dz)
+      const drop = Math.max(0, along - reach)
+      const spine = bend.y + (reach - Math.max(lip, along)) * grade - drop * .88
+      const target = spine - Math.max(.28 * across, 1.6 * across - .14 * v.radius)
+      const k = j * n + i
+      if (target > heights[k]) heights[k] += (target - heights[k]) * smoothstep(v.calderaRadius, lip, along)
+    }
+  }
 }
 
 /** The water mask, summit lake and spawn deck still belong to generate.ts. */

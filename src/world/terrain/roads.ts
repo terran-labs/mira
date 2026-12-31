@@ -36,6 +36,7 @@ import { TURN_GENTLE, TURN_HAIRPIN, normalize2, sq, steer, withinPolyline } from
 import { HeightSampler } from './sampler'
 import { ROAD_WIDTH, ROAD_FLAT_HALF, ROAD_SHOULDER, MAX_GRADE } from './roadConstants'
 import { KIND_VOLCANIC, hasMarsOceans } from './settings'
+import { supportFireAscent } from './fireLand'
 // Preserve existing callers while keeping eager dimension reads outside the pass cycle.
 export { FORD_DEPTH, ROAD_WIDTH, ROAD_FLAT_HALF, ROAD_SHOULDER, MAX_GRADE } from './roadConstants'
 
@@ -2575,6 +2576,9 @@ export const roadsPass: TerrainPass = {
     if (style) {
       const { roads, meta } = massifRoads(data, s, style)
       data.roads = roads
+      if (style === 1 && data.settings.kind === KIND_VOLCANIC && data.settings.look === 0) {
+        supportFireAscent(data, meta.main)
+      }
       gradeMassifBanks(data)
       const preHeights = legacySave ? null : data.heights.slice()
       flattenRoads(data, data.roads)
