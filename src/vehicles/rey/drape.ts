@@ -602,7 +602,14 @@ export class ReyDrape {
     const air = this.air.set(-lateral, -vertical, forward)
       .applyQuaternion(this.frameRotation.setFromRotationMatrix(this.torsoMatrix).invert())
     if (transferring) air.copy(frame).negate()
-    air.add(this.windTorso).addScaledVector(this.gravity, -hearth * (3.4 + .7 * Math.sin(this.breezePhase * 2)))
+    air.add(this.windTorso)
+    // Seated behind the ring of coats, the linen is below the camp wind.
+    // Keep a little convection at the hem without lifting it like a wing.
+    if (hearth) {
+      const speed = air.length()
+      if (speed > .85) air.multiplyScalar(lerp(1, .85 / speed, hearth))
+      air.addScaledVector(this.gravity, -hearth * (.38 + .14 * Math.sin(this.breezePhase * 2)))
+    }
     const lift = riderContact(this.rig.object)?.lift ?? 0
     if (lift) air.z += lift * (9 + 2 * Math.sin(this.breezePhase * 3))
     if (this.wing > 0) {

@@ -156,7 +156,8 @@ it('rests the suit on the centre tuft with crossed boots, open knees and the hem
   const rig = new ReyRig(), cushion = new T.Vector3()
   onTestFinished(() => rig.dispose())
   rig.object.position.y = .92
-  for (let i = 0; i < 120; i++) rig.update({ ...pose, hearth: Math.min(1, i / 60), cushion })
+  const wind = { x: 4.5, y: .4, z: 5 }
+  for (let i = 0; i < 180; i++) rig.update({ ...pose, hearth: Math.min(1, i / 60), cushion, wind })
   const pos = (part: T.Object3D) => part.getWorldPosition(new T.Vector3())
   expect(pos(rig.pelvis).y - .149).toBeCloseTo(CUSHION_TOP, 2)
   expect(pos(rig.leftLeg.knee).x).toBeLessThan(-.2)
@@ -164,8 +165,11 @@ it('rests the suit on the centre tuft with crossed boots, open knees and the hem
   expect(pos(rig.leftLeg.ankle).x).toBeGreaterThan(pos(rig.rightLeg.ankle).x)
   const cape = rig.object.getObjectByName('rey-drape') as T.Mesh
   const p = cape.geometry.attributes.position
+  let hem = Infinity
   for (let i = 0; i < 27 * 18; i++) {
     const v = cape.localToWorld(new T.Vector3().fromBufferAttribute(p, i))
     expect(v.y).toBeGreaterThan(Math.hypot(v.x, v.z) < .55 ? .38 : .01)
+    if (i >= 27 * 17) hem = Math.min(hem, v.y)
   }
+  expect(hem).toBeLessThan(CUSHION_TOP + .14)
 })
