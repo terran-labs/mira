@@ -427,8 +427,11 @@ export function* obsidianPlantSiteSteps(
     const kind: Clump = h > 0.5 ? (pick < 0.78 ? 'reeds' : 'ferns')
       : h < -0.4 ? (pick < 0.75 ? 'globes' : 'ferns')
         : pick < 0.42 ? 'globes' : pick < 0.72 ? 'ferns' : 'reeds'
-    // About one silver globe in twenty has flowered; on Fire soil hollows give flowering spires extra room so every seed carries all five kinds.
-    yield* clump(x, z, kind, big, kind === 'globes' && random() < (look === LOOK_OBSIDIAN ? 0.27 : 0.42))
+    // About one silver globe in twenty has flowered; on Fire soil hollows allow occasional spires in fern clumps too so every seed carries all five kinds.
+    const flower = look === LOOK_OBSIDIAN
+      ? kind === 'globes' && random() < 0.27
+      : (kind === 'globes' && random() < 0.65) || (kind === 'ferns' && random() < 0.30)
+    yield* clump(x, z, kind, big, flower)
   }
   if (look === LOOK_OBSIDIAN) return sites
   // The Chime's plates and its two walking paths lie on level glass too, and stay as bare as the ground cover leaves them.

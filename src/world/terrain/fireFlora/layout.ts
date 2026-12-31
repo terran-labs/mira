@@ -258,9 +258,9 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
   // ridge hollows and canyon levels receive full 1.0x grove density; glass plains thin to ~0.2x realized density.
   const groveCenters: { x: number; z: number }[] = []
   const sentinelIndices = new Set<number>()
-  const minGroveGap = 21
+  const minGroveGap = 17
   const reach = Math.min(size * 0.48, layout.islandRadius * 1.25)
-  const candidates = Math.min(1800, Math.max(400, Math.round(reach * 1.8)))
+  const candidates = Math.min(2600, Math.max(600, Math.round(reach * 2.5)))
   for (let i = 0; i < candidates; i++) {
     if (i % 3 === 0) yield
     const a = random() * Math.PI * 2,
@@ -314,19 +314,32 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
   for (const river of lava.rivers) {
     yield
     const points = river.points
-    for (let i = 0; i < points.length - 1; i += Math.max(1, Math.floor(points.length / 72))) {
+    for (let i = 0; i < points.length - 1; i += Math.max(1, Math.floor(points.length / 96))) {
       const p = points[i],
         q = points[i + 1]
       const regionGain = fireRegionGroveDensity(data, p.x, p.z)
       if (random() > regionGain * regionGain * regionGain) continue
       const theta = Math.atan2(q.z - p.z, q.x - p.x)
       for (const side of [-1, 1]) {
-        const off = side * (river.width * 0.5 + FIRE_BANK_MARGIN + 2.2 + random() * 5.2)
-        const x = p.x - off * Math.sin(theta),
-          z = p.z + off * Math.cos(theta)
-        plant(x, z, random() < 0.5 ? 'cycad' : 'rosette', true)
-        plant(x + 3.4 * Math.cos(theta), z + 3.4 * Math.sin(theta), random() < 0.6 ? 'cycad' : 'fern', true)
+        for (const extra of [1.8, 5.2]) {
+          const off = side * (river.width * 0.5 + FIRE_BANK_MARGIN + extra + random() * 3.8)
+          const x = p.x - off * Math.sin(theta),
+            z = p.z + off * Math.cos(theta)
+          plant(x, z, random() < 0.5 ? 'cycad' : 'rosette', true)
+          plant(x + 3.4 * Math.cos(theta), z + 3.4 * Math.sin(theta), random() < 0.6 ? 'cycad' : 'fern', true)
+        }
       }
+    }
+  }
+  // Also check soil pockets right along lava pool and lake rims so lava-fed hollows host palms and rosettes.
+  for (const pool of [...lava.pools, ...(lava.lake ? [lava.lake] : [])]) {
+    yield
+    const regionGain = fireRegionGroveDensity(data, pool.x, pool.z)
+    if (random() > regionGain * regionGain) continue
+    for (let k = 0; k < 20; k++) {
+      const a = (k / 20) * Math.PI * 2 + random() * 0.25
+      const r = pool.radius + FIRE_BANK_MARGIN + 2.0 + random() * 8.5
+      plant(pool.x + Math.cos(a) * r, pool.z + Math.sin(a) * r, random() < 0.5 ? 'cycad' : random() < 0.8 ? 'rosette' : 'fern', true)
     }
   }
   // Dense layered understory hugged directly within 4 m of every tall umbrella tree and volcanic palm trunk:

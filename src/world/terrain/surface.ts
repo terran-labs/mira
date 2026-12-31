@@ -172,7 +172,7 @@ export function volcanicSoilShareAt(sampler: HeightSampler, x: number, z: number
 }
 
 /** Minimum drawn Fire loam share (matching material.ts applyBank `soil`) required for roots under both f32 and f16 noise (#1396, #1700). */
-export const FIRE_DRAWN_SOIL = 0.58
+export const FIRE_DRAWN_SOIL = 0.55
 
 /**
  * Exact Fire drawn soil share at (x, z) for one shader noise path (`useF16`), mirroring
