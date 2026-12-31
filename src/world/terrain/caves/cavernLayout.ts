@@ -21,6 +21,7 @@ import { smoothstep, subSeed } from '../noise'
 import { distanceToPolylineCapped } from '../raster'
 import { INSET_CARVE_ROAD_CLEAR } from '../terrainInsets'
 import { HeightSampler } from '../sampler'
+import { KIND_VOLCANIC } from '../settings'
 import { wrapDelta } from '../../../../shared/wrap'
 import { clearOfBase } from '../../architecture/baseFootprint'
 import {
@@ -995,7 +996,10 @@ export const cavernPass = {
         data.caverns = placed
         return
       }
-      if (isFeaturePermitted(canonCtx, 'flora:fire-flora')) {
+      // The fracture terrain has no older forest to reproduce. Its roots
+      // reserve the actual portals instead of surveying a second set.
+      const fractured = data.settings.kind === KIND_VOLCANIC && data.settings.look === 0 && data.layout.massif === 1
+      if (!fractured && isFeaturePermitted(canonCtx, 'flora:fire-flora')) {
         // Only the footprint is used after generation. Drop the survey's
         // height patches before sending the plan to the main thread.
         data.firePlantingSites = surveyCavernSites(data).caverns?.map(c => ({
