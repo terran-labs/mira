@@ -977,7 +977,13 @@ export class Shell implements System {
     })
     this.element.querySelector('.galaxy-ui')!.append(this.lobbySettings.dock, this.lobbySettings.versionDock)
     this.lobbySpotlight = new LobbySpotlight(this.element, signal, {
-      touch: () => this.touch.layout || this.touch.inUse,
+      // A hybrid's fixed panel layout can outlast the last touch. Teach the input in use.
+      touch: () => this.touch.inUse,
+      guideVehicle: () => ({
+        kind: this.activeVehicleKind, config: this.activeVehicleConfig, subMode: this.hoverSubMode,
+        zorbed: this.drivenVehicle?.zorbed,
+        jumpOnSpace: 'jumpOnSpace' in game.input && game.input.jumpOnSpace === true,
+      }),
       leftHanded: () => Boolean(params.get('touch.leftHanded')?.value),
       closed: () => {
         if (this.galaxy?.backdrop === SHEET_BACKDROP) this.galaxy.backdrop = 1
@@ -2971,7 +2977,7 @@ export class Shell implements System {
     if (this.firstEntry) {
       const automatic = this.firstEntry === 'automatic'
       this.firstEntry = undefined
-      welcomeOnEntry(this.touch.layout || this.touch.inUse, automatic, () => this.openSearch(this.element, 'welcome'))
+      welcomeOnEntry(this.touch.inUse, automatic, () => this.openSearch(this.element, 'welcome'))
     }
   }
   get lobbyGlassContextLost() { return this.galaxy?.glassContextLost === true }
