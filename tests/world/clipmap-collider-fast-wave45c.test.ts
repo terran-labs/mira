@@ -153,7 +153,9 @@ function referencePackClipmapNoCavity(data: TerrainData): { rgba: Float32Array; 
       const norm = Math.abs(nx) + twoCell + Math.abs(nz)
       const halfScale = (0.5 / norm) * rangeM1
       const radius = Math.hypot(x * data.cell - data.size / 2 - v.x, z * data.cell - data.size / 2 - v.z)
-      const smooth = roadDist[i] > 20 && radius > rim && waterWelded[zN + x] === 0
+      // Glass ridge lips stay on their collision planes, including the relief exclusion around each lip.
+      const glass = data.fireShelves !== undefined && volcanic[i] > 0.5
+      const smooth = !glass && roadDist[i] > 20 && radius > rim && waterWelded[zN + x] === 0
       rgba[k + 3] = Math.round(halfOffset + nx * halfScale) + 1024 * Math.round(halfOffset + nz * halfScale) + (smooth ? SMOOTH_FLAG : 0)
       if (!smooth) {
         for (let j = -1; j <= 1; j++) {
