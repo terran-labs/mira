@@ -400,8 +400,9 @@ export function* obsidianPlantSiteSteps(
           if (place(tree.x + Math.cos(a) * dist, tree.z + Math.sin(a) * dist, kind, sMin + (sMax - sMin) * random())) got++
         }
       }
-      // Occasional slender flowering spire at sunlit soil margins outside occupied tree clearance so every Fire seed carries all five kinds.
+      // Occasional slender flowering spire and horsetail reed cluster at sunlit soil margins outside occupied tree clearance so every Fire seed carries all five kinds.
       if (i % (stride * 4) === 0) skirt(1, 'spire', 3.4, 8.5, 0.88, 1.14)
+      if (i % (stride * 4) === 0) skirt(2, 'reed', 3.4, 8.5, 0.70, 1.15)
       if (random() > 0.95 * regionGain * regionGain * regionGain) continue
       // Dense arching ferns hug the tall trunk margin (clearing occupied +2 m margin).
       skirt(5, 'fern', 2.05, 3.8, 0.85, 1.40)

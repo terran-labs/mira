@@ -22,7 +22,7 @@ import { reserveMushrooms } from '../plantOrder'
 import type { Species } from './plants'
 import { spaceBaseDiscs } from '../../architecture/baseFootprint'
 import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
-import { fireRegionGroveDensity } from './fireRegionWeights'
+import { fireRegionGroveDensity, fireRegionWeightsAt } from './fireRegionWeights'
 
 export interface FireSite {
   x: number
@@ -359,12 +359,15 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
 
   // Pass 2: Secondary soil pockets in remaining ridge/canyon earthy hollows and narrow canyon shelves
   // so at least 9 of 10 earth-containing views hold >= 4 tall trees while keeping driving gaps open.
+  const rw = { ridge: 1, canyon: 0, plains: 0 }
   for (let i = 0; i < beltAnchors.length; i++) {
     if (i % 32 === 0) yield
     const a = beltAnchors[i]
-    if (groveSpace.overlaps(a.x, a.z, 8.0)) continue
-    const placed = plantGrovePocket(a.x, a.z, 8 + Math.floor(random() * 7), 9.0)
-    if (placed > 0) groveSpace.register({ x: a.x, z: a.z, radius: 8.0, category: 'pocket', clearance: 0 })
+    fireRegionWeightsAt(data, a.x, a.z, rw)
+    const gapR = rw.canyon >= 0.4 ? 6.5 : 8.0
+    if (groveSpace.overlaps(a.x, a.z, gapR)) continue
+    const placed = plantGrovePocket(a.x, a.z, 8 + Math.floor(random() * 7), rw.canyon >= 0.4 ? 8.2 : 9.0)
+    if (placed > 0) groveSpace.register({ x: a.x, z: a.z, radius: gapR, category: 'pocket', clearance: 0 })
   }
 
   // Pass 3: Sparse glass plains (lone tall trees and occasional small pairs, median 1 to 4 ahead in 120 m).
