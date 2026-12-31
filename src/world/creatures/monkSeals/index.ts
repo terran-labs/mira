@@ -1,7 +1,7 @@
 import { Group } from 'three/webgpu'
 import { faunaDetail, faunaRange } from '../../../../shared/faunaParams'
 import { worldLavaAltitude } from '../../../../shared/params'
-import { nearestImage } from '../../../../shared/wrap'
+import { nearestImage, wrapDelta } from '../../../../shared/wrap'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { orTakenBack, type SliceStep } from '../../../core/sliced'
@@ -26,7 +26,7 @@ import { FaunaBatch } from '../worldFauna/batch'
 import { randomStream } from '../worldFauna/sculpt'
 import { beachSteps, clearOfTurtles, offBeach, point, type Beach } from './beach'
 import { buildMonkSeal } from './model'
-import { sealAt } from './round'
+import { resting, sealAt } from './round'
 import { sandTracks } from './sand'
 import { greeter, type Visit } from './visit'
 
@@ -139,6 +139,9 @@ function* build(made:{drop():void}, ctx:WorldFaunaContext, reef?:Neighbours): Ge
   }
 
   const poses: ReturnType<typeof sealAt>[] = []
+  const poseBufs = family.map(() => resting())
+  let posesFresh = false
+  let hadFields = false
   function update(seconds:number) {
     // The reef finishes its new rounds between frames, after the cast answered the stroke.
     const routes = reef?.plan().turtles
@@ -151,10 +154,15 @@ function* build(made:{drop():void}, ctx:WorldFaunaContext, reef?:Neighbours): Ge
       invite = welcome(beach)
       tracks.lay(beach)
       frame.now = NaN
+      posesFresh = false
     }
     const b = live()
     top.visible = false
-    if (!b) { fields.gather(); return }
+    if (!b) {
+      if (hadFields) { fields.gather(); hadFields = false }
+      posesFresh = false
+      return
+    }
     const eye = camera.position, range = faunaRange.value
     const x = nearestImage(b.x,eye.x,b.size), z = nearestImage(b.z,eye.z,b.size)
     const visible = Math.hypot(x-eye.x,z-eye.z,b.sea-eye.y)<(mobile?85:135)*range+32
@@ -165,14 +173,35 @@ function* build(made:{drop():void}, ctx:WorldFaunaContext, reef?:Neighbours): Ge
       frame.now = seconds
       frame.t = dayNow()
       frame.vehicles = worldVehicles()
-      if (!game.isPaused) trip = invite?.(frame.t,frame.vehicles)
-      for (let i=0;i<seals.length;i++) {
-        const p = poses[i] = sealAt(b,i,frame.t,ground,frame.vehicles,trip)
-        fields.sync(shields[i],fits[i],x+p.x-b.x,p.y,z+p.z-b.z,p.yaw,frame,!visible)
+      let nearBeach = visible || Boolean(trip)
+      if (!nearBeach) {
+        const lim = Math.max(34, b.offshore + 18)
+        const lim2 = lim * lim
+        for (let i = 0; i < frame.vehicles.length; i++) {
+          const v = frame.vehicles[i]
+          const dx = wrapDelta(b.x, v.x, b.size), dz = wrapDelta(b.z, v.z, b.size)
+          if (dx * dx + dz * dz <= lim2) { nearBeach = true; break }
+        }
       }
-      fields.gather(seconds)
+      if (nearBeach) {
+        if (!game.isPaused) trip = invite?.(frame.t,frame.vehicles)
+        for (let i=0;i<seals.length;i++) {
+          const p = poses[i] = sealAt(b,i,frame.t,ground,frame.vehicles,trip,poseBufs[i])
+          fields.sync(shields[i],fits[i],x+p.x-b.x,p.y,z+p.z-b.z,p.yaw,frame,!visible)
+        }
+        posesFresh = true
+        hadFields = true
+        fields.gather(seconds)
+      } else {
+        posesFresh = false
+        if (hadFields) { fields.gather(seconds); hadFields = false }
+      }
     }
     if (!visible) return
+    if (!posesFresh) {
+      for (let i=0;i<seals.length;i++) poses[i] = sealAt(b,i,frame.t,ground,frame.vehicles,trip,poseBufs[i])
+      posesFresh = true
+    }
     top.visible = true
     top.position.set(x,0,z)
     tracks.move(x,z)
@@ -216,7 +245,14 @@ function* build(made:{drop():void}, ctx:WorldFaunaContext, reef?:Neighbours): Ge
     if (b) emit({kind:'seal',x:b.x,z:b.z,groupId:data.seed})
   })
   unregister = registerWildlifeSource(emit => {
-    if (!live()) return
+    const b = live()
+    if (!b) return
+    if (!posesFresh) {
+      const now = Number.isFinite(frame.now) ? frame.t : dayNow()
+      const cars = worldVehicles()
+      for (let i=0;i<seals.length;i++) poses[i] = sealAt(b,i,now,ground,cars,trip,poseBufs[i])
+      posesFresh = true
+    }
     for (let i=0;i<poses.length;i++) {
       const p = poses[i]
       emit(p.x,p.y,p.z,fits[i].radius,4,kind,i===1?'Monk seal pup':'Monk seal',true,i===2?14:4)
@@ -225,7 +261,8 @@ function* build(made:{drop():void}, ctx:WorldFaunaContext, reef?:Neighbours): Ge
   function leave() {
     beach = invite = trip = undefined
     top.visible = false
-    fields.gather()
+    posesFresh = false
+    if (hadFields) { fields.gather(); hadFields = false }
   }
   const stays: NonNullable<CastMember['stays']> = (next, _spared, untouched) => {
     ctx = next

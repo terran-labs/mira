@@ -25,7 +25,7 @@ export function* reef(stage: SeaStage, initial: TropicSeaPlan): Generator<SliceS
   let sandReady = game.backend !== 'webgpu' || !game.warmHiddenMeshes
   let cancelWarm: (() => void) | undefined
   const company: WorldPerson[] = []
-  let plan = initial, shown = NaN
+  let plan = initial, shown = NaN, sandActive = false
   const queueLateShaders: NonNullable<SeaCast<TropicSeaPlan>['queueLateShaders']> = warm => {
     if (sandReady || cancelWarm || !plan.puffers.dwellers.length) return
     // Both stand-ins wear the same material. The ridges cast no shadow.
@@ -66,9 +66,12 @@ export function* reef(stage: SeaStage, initial: TropicSeaPlan): Generator<SliceS
       // The people list repeats each driver without their velocity. Judge a
       // quiet approach from the shared hulls, once per driver.
       dwellers.update(shown, frame.dt, plan, frame.view, frame.bodies, company, frame.vehicles)
-      puffers.update(frame, plan, company)
+      const puffersVisible = puffers.update(frame, plan, company)
       if (!sandReady && !cancelWarm && game.worldInView) queueLateShaders(game.warmHiddenMeshes.bind(game))
-      if (sandReady) sand.sync()
+      if (sandReady && (puffersVisible || sandActive)) {
+        sand.sync()
+        sandActive = puffersVisible
+      }
     },
     visit(visit) {
       const t = Number.isFinite(shown) ? shown : dayNow()
@@ -78,7 +81,7 @@ export function* reef(stage: SeaStage, initial: TropicSeaPlan): Generator<SliceS
     whereabouts(animal, t, current) {
       return dwellers.whereabouts(animal, t, current) ?? puffers.whereabouts(animal, t, current)
     },
-    hide() { dwellers.hide(); puffers.hide(); sand.sync() },
+    hide() { dwellers.hide(); puffers.hide(); sand.sync(); sandActive = false },
     dispose() { cancelWarm?.(); dwellers.dispose(); sand.dispose(); material.dispose() },
   }
 }
