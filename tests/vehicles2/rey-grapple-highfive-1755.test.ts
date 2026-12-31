@@ -161,6 +161,8 @@ it('meets on the same pad with opposed palms, bursts once and clears contact on 
   const pad = rig.rightArm.wrist.localToWorld(new T.Vector3(0, -.027, -.029))
   const other = b.arms[1].foot.localToWorld(palmPad(b, new T.Vector3()))
   expect(other.distanceTo(pad)).toBeLessThan(.012)
+  const faceClearance = pad.clone().sub(rig.head.getWorldPosition(new T.Vector3())).dot(contact.meetNormal)
+  expect(faceClearance).toBeGreaterThan(.2)
   const face = new T.Vector3(0, 0, -1).transformDirection(rig.rightArm.wrist.matrixWorld)
   expect(face.dot(new T.Vector3(1, 0, 0).transformDirection(b.arms[1].foot.matrixWorld))).toBeLessThan(-.99)
   expect(hands.sparks.visible).toBe(true)

@@ -93,9 +93,9 @@ export class NpcContact {
     this.partner = this.rig = undefined
   }
 
-  /** Project the high midpoint into both arms' reach. A literal midpoint
-   * leaves Rey short by several hand widths beside an adult. Offsets are
-   * from each wrist to the pad with fingers pointing up. */
+  /** Project a point in front of the rider's raised shoulder into both
+   * arms' reach. Averaging the two right shoulders draws the larger hand
+   * across the rider's face. Offsets run from wrist to upright palm pad. */
   step(dt: number, shoulder: T.Object3D) {
     const p = this.partner
     if (!p || !this.rig) return
@@ -113,8 +113,8 @@ export class NpcContact {
     const b = p.shoulder.getWorldPosition(this.other).addScaledVector(n, -.101 * p.reach / 1.19)
     a.y += .027
     b.y += .126 * p.reach / 1.19
-    const m = this.meetPoint.lerpVectors(a, b, .5)
-    m.y = Math.min(a.y + .42, b.y + .12)
+    const m = this.meetPoint.copy(a).addScaledVector(n, .4)
+    m.y = Math.min(a.y + .27, b.y + .12)
     // Alternating projections leave flex in the elbow through recoil.
     for (let i = 0; i < 5; i++) {
       this.axis.subVectors(m, b).clampLength(0, p.reach * .97)
