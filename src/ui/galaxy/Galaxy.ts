@@ -3663,7 +3663,7 @@ export class Galaxy {
     }
   }
   private applyWarpPose(): void {
-    if (!this.warpHold || this.chosen < 0) return
+    if (!this.warpHold || this.chosen < 0 || !this.lobbySpin) return
     const places = this.places()
     const place = places[this.chosen]
     if (!place) return
@@ -5240,8 +5240,9 @@ export class Galaxy {
    * shows them at once.
    */
   private chrome(state: 'playing' | 'settling' | null): void {
-    const root = document.documentElement
+    const root = typeof document === 'undefined' ? undefined : document.documentElement
     clearTimeout(this.chromeTimer)
+    if (!root?.dataset) return
     if (state) { if (root.dataset.opening !== state) root.dataset.opening = state }
     else delete root.dataset.opening
   }

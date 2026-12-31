@@ -2416,7 +2416,7 @@ export class Shell implements System {
     if (this.exitAsking) this.setExitAsking(false)
     const enter = this.element.querySelector<HTMLButtonElement>('.shell-play')
     if (enter) enter.textContent = this.returnIsGone ? 'Enter World ›' : 'Return to Game ›'
-    this.element.classList.remove('is-entry-warp')
+    this.element?.classList?.remove?.('is-entry-warp')
     this.galaxy?.clearWarp?.()
     this.menuVisible = true; this.overlay.hidden = false; this.overlay.inert = false; if (this.galaxy) this.galaxy.enabled = true
     setBannerHologramPaused(false)
@@ -2502,14 +2502,14 @@ export class Shell implements System {
   private engageEntryWarp(galaxyId = currentPlanet().id): boolean {
     if (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches) return false
     if (!this.galaxy) return false
-    this.element.classList.add('is-entry-warp')
+    this.element?.classList?.add?.('is-entry-warp')
     const recipe = galaxyId.split('~')[0]
     this.galaxy.holdWarp?.(galaxyId, lobbyLook(recipe, params.snapshot('world')))
     return true
   }
 
   private releaseEntryWarp(restoreLobby = false): void {
-    this.element.classList.remove('is-entry-warp')
+    this.element?.classList?.remove?.('is-entry-warp')
     if (restoreLobby) this.galaxy?.home?.()
     else this.galaxy?.clearWarp?.()
   }
@@ -2532,7 +2532,7 @@ export class Shell implements System {
     const staged = ground?.staged
     let entering = true
     let prepared = false
-    let warped = this.element.classList.contains?.('is-entry-warp') === true
+    let warped = this.element?.classList?.contains?.('is-entry-warp') === true
     try {
       if (ground) ground.staged = true
       entering = changeWorld?.() !== false
@@ -2563,7 +2563,7 @@ export class Shell implements System {
         try {
           this.onPrepareWorldArrival?.()
           this.leftWorld = false
-          this.element.classList.remove('is-entry-warp')
+          this.element?.classList?.remove?.('is-entry-warp')
           this.closeMenu(); startHudReveal(this.element, this.inspector?.element)
         } finally {
           clearHudReady(this.element)
