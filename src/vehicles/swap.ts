@@ -268,7 +268,7 @@ export function createVehicleSwapper(
   }
   game.scene.userData.playerVehicleCache = warmStats
   let warming: Promise<void> | null = null
-  /** The parked trucks being made under the cover, one a turn (prefetchEntryFleet). */
+  /** The parked fleet being made under the cover, one vehicle per turn. */
   let building: Promise<void> | null = null
   let treadsWarmed = false
 
@@ -648,18 +648,21 @@ export function createVehicleSwapper(
       // the truck's own load, which asks again.
       if (wanted('omega')) void downloadOmegaShape(0).then(() => loadOmegaShape(0)).then(() => whole('omega')).catch(() => {})
     },
-    prefetchEntryFleet() {
+    prefetchEntryFleet(phase) {
       if (disposed) return
       workBesideMotion(false)
       const kinds = entryWarmKinds()
-      // Prepare both selectable trucks while entry warms the rest of the fleet. Only under the cover: a vehicle's
-      // constructor cannot pause, so the dive makes no more than the shapes (#866).
+      // Only the trucks need a head start for their bodies to load. Let the
+      // room join and the ground request go first, then use the turns between
+      // world draws for the other constructors. Staging fills any gaps (#1647).
       building ??= (async () => {
-        for (const kind of ['cyber', 'omega'] as const) {
+        const trucks = ['cyber', 'omega'] as const
+        const order = phase === 'world' ? new Set([...trucks, ...kinds]) : trucks
+        for (const kind of order) {
           if (!kinds.includes(kind) || cache.has(cacheKey(kind, 0))) continue
           await breathe()
-          if (disposed) return
-          ensureParkedVehicle(kind, 0)
+          if (disposed || warming) return
+          if (isVehicleSelectable(kind)) ensureParkedVehicle(kind, 0)
         }
       })().finally(() => { building = null })
     },
