@@ -1,5 +1,5 @@
 import { beforeAll, expect, it } from 'vitest'
-import { PerspectiveCamera, Scene } from 'three/webgpu'
+import { DoubleSide, Mesh, MeshBasicMaterial, PerspectiveCamera, Raycaster, Scene, Vector3 } from 'three/webgpu'
 import { GROUP_ALL, GROUP_LIQUID, GROUP_PROJECTILE, groups, initPhysics, RAPIER } from '../../src/core/physics'
 import { drain } from '../../src/core/sliced'
 import { ObsidianField, type BladeCluster, type Shelf } from '../../src/world/terrain/obsidianBlades'
@@ -84,6 +84,29 @@ it('lights the face toward the nearest hot bank across the seam and leaves the t
   expect(light[0]).toBeGreaterThan(0)
   expect(light[1]).toBe(0)
   expect(light[2]).toBe(0)
+})
+
+it('carries a steep feeder over the last bed triangle without a dry break', () => {
+  const points = [
+    { x: 0, z: -18, y: 26 }, { x: 0, z: -5, y: 16 }, { x: 0, z: 0, y: 11 },
+    { x: 0, z: 4, y: 2 }, { x: 0, z: 10, y: 2 },
+  ]
+  const ground = { heightAt: (_x: number, z: number) => z < 0 ? 10 - z * .85 : 1 }
+  const line = lavaFallLine(ground, { points, width: 14, glassLips: [2] }, points, 0)
+  const geometry = buildRiverSurface(ground, line, 16.5, () => 0, 2.5,
+    { bankTucked: true, alongSurface: true, lavaBanks: { cell: 4 } })
+  const mesh = new Mesh(geometry, new MeshBasicMaterial({ side: DoubleSide }))
+  try {
+    const ray = new Raycaster(new Vector3(), new Vector3(0, -1, 0))
+    for (let z = -12; z < 0; z += .25) {
+      ray.ray.origin.set(0, 30, z)
+      const hit = ray.intersectObject(mesh, false)[0]
+      expect(hit?.point.y).toBeGreaterThan(ground.heightAt(0, z))
+    }
+  } finally {
+    geometry.dispose()
+    mesh.material.dispose()
+  }
 })
 
 it('splits the ribbon over the lip and buries the two banks in solid glass', () => {

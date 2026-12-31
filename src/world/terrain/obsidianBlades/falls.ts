@@ -11,12 +11,15 @@ export interface FallSection {
   dx: number; dz: number; half: number
   /** Flight fraction, signed split centre in half widths and half gap in metres. */
   t: number; split: number; gap: number
+  /** Blend from the continuous upstream river to the two streams. */
+  feeder?: number
 }
 type Row = LavaRiverPoint & { fall: FallSection }
 const fallSeed = (p: LavaRiverPoint) => Math.floor(p.x * 41 + p.z * 71)
 type River = Pick<LavaRiver, 'points' | 'glassLips' | 'width'>
 
 export interface Fall {
+  ground: Ground
   p: LavaRiverPoint
   q: LavaRiverPoint
   dx: number
@@ -65,7 +68,7 @@ export function* glassFalls(ground: Ground, river: River, sea: number): Generato
         rows.push({ x: p.x + dx * run * t, y: a.getY(k), z: p.z + dz * run * t, fall: { dx, dz, half, t, split, gap } })
       }
       sheet.dispose()
-      yield { p, q, dx, dz, run, rows, half: width * .5, outer: river.width * .5 + 3 }
+      yield { ground, p, q, dx, dz, run, rows, half: width * .5, outer: river.width * .5 + 3 }
       break
     }
   }
@@ -82,15 +85,54 @@ export function lavaFallLine(ground: Ground, river: River, line: readonly LavaRi
     let end = result.findIndex(o => Math.hypot(q.x - o.x, q.z - o.z) < .01)
     if (start < 1 || end <= start) continue
     while (end + 1 < result.length && Math.hypot(result[end + 1].x - p.x, result[end + 1].z - p.z) <= run + .12) end++
-    let first = start
-    while (first > 0 && Math.hypot(result[first - 1].x - p.x, result[first - 1].z - p.z) <= BACK + .25) first--
+    // Follow the seated upstream channel, including steep cells. Ease the
+    // last few metres onto the tangent of the falling sheet. A straight
+    // extension of the lip can leave a cut end across a bend in the river.
     const approach: Row[] = []
-    for (let k = BACK; k > 0; k--) {
-      approach.push({ x: p.x - dx * k, z: p.z - dz * k, y: p.y + .04 + .01 * k, fall: {
-        dx, dz, half, t: -k / BACK, split: rows[0].fall.split, gap: rows[0].fall.gap * Math.max(0, 1 - k / 2),
-      } })
+    let first = start, distance = 0
+    const reach = 28, rim = rows[0].fall
+    while (first > 0 && distance < reach) {
+      const a = result[first], b = result[--first]
+      const length = Math.hypot(b.x - a.x, b.z - a.z)
+      if (length < .001) continue
+      const steps = Math.ceil(length)
+      for (let j = 1; j <= steps; j++) {
+        const f = j / steps, k = distance + length * f
+        const t = Math.min(1, k / reach)
+        const level = a.y + (b.y - a.y) * f
+        const round = Math.min(1, k / BACK)
+        const flare = Math.min(1, k / 4)
+        approach.push({
+          x: a.x + (b.x - a.x) * f, z: a.z + (b.z - a.z) * f,
+          y: p.y + Math.max(.02 * k * (1 - t), level - p.y) * round * round,
+          fall: {
+            dx, dz,
+            half: half + (river.width * .5 + 1.25 - half) * flare * flare * (3 - 2 * flare),
+            t: -t, split: rim.split, gap: rim.gap * Math.max(0, 1 - k / 2),
+            feeder: Math.min(1, Math.max(0, (k - 2) / 2)),
+          },
+        })
+      }
+      distance += length
     }
-    result.splice(first, end - first + 1, ...approach, ...rows)
+    // A joint between steep stretches can be much closer than one
+    // channel width. Turn across a chord so the inside shore cannot fold
+    // back on itself at that joint.
+    for (let i = 0; i < approach.length; i++) {
+      const a = approach[i - 5] ?? p, b = approach[Math.min(i + 5, approach.length - 1)]
+      const length = Math.hypot(a.x - b.x, a.z - b.z)
+      if (!length) continue
+      const { fall } = approach[i]
+      const turn = Math.min(1, -fall.t * 2)
+      const u = dx + ((a.x - b.x) / length - dx) * turn
+      const v = dz + ((a.z - b.z) / length - dz) * turn
+      const mag = Math.hypot(u, v)
+      if (mag > .01) {
+        fall.dx = u / mag
+        fall.dz = v / mag
+      }
+    }
+    result.splice(first, end - first + 1, ...approach.reverse(), ...rows)
   }
   return result
 }
@@ -105,7 +147,7 @@ export function fallImpacts(line: readonly (LavaRiverPoint | Row)[]) {
 /** Break the rim into independent courses. Each course encloses just the
  * part of the arc at its height. Across the bank the fault runs back
  * into the terrain, leaving the hillside exposed beside the wet edge. */
-export function glassSill({ p, q, dx, dz, run, half, outer, rows }: Fall): Shard[] {
+export function glassSill({ ground, p, q, dx, dz, run, half, outer, rows }: Fall): Shard[] {
   const foot = q.y - 2.5, shards: Shard[] = []
   const point = (u: number, v: number, y: number) => new Vector3(p.x + dx * v - dz * u, y, p.z + dz * v + dx * u)
   const seed = fallSeed(p), random = rng(seed)
@@ -126,37 +168,60 @@ export function glassSill({ p, q, dx, dz, run, half, outer, rows }: Fall): Shard
   }
   // A backing face below both streams, buried at the upper end.
   const back = -BACK - .4, bed = p.y - .41
-  slab([point(-outer, back, bed), point(outer, back, bed),
-    point(outer, 0, bed), point(-outer, 0, bed)], bed - foot, 0, .9)
+  slab([point(-half, back, bed), point(half, back, bed),
+    point(half, 0, bed), point(-half, 0, bed)], bed - foot, 0, .9)
+  // Project the wet edge back along the lean of each plate. Fitting the
+  // projected points encloses the entire arc between them as well. Only
+  // the inside corner projects from the hill. Bury the long outside edge.
+  const drop = p.y - q.y
+  const highSide = random() > .5 ? 1 : -1
   for (const side of [-1, 1]) {
-    let high = p.y + .32 + random() * .74
-    while (high > q.y - .15) {
-      const low = high - (.86 + random() * 1.86)
-      // Include the next row at each joint, including the full lip and
-      // toe. A bevel or a change of mesh spacing cannot open a slit.
-      let min = half, max = 0, reach = 0
-      for (let i = 0; i < rows.length; i++) {
-        if (rows[i - 1]?.y < low - .35 || rows[i + 1]?.y > high + .35) continue
-        const r = rows[i]
-        min = Math.min(min, r.fall.half)
-        max = Math.max(max, r.fall.half)
-        reach = Math.max(reach, (r.x - p.x) * dx + (r.z - p.z) * dz)
+    const hill = (u: number, v: number) => ground.heightAt(p.x + dx * v - side * dz * u, p.z + dz * v + side * dx * u)
+    if (rows.every(r => hill(r.fall.half + .2, run * r.fall.t) >= r.y)) continue
+    const joint = q.y + drop * ((side === highSide ? .51 : .24) + .17 * random())
+    const lows = drop < 8 && side !== highSide ? [q.y] : [joint, q.y]
+    let high = p.y
+    for (const low of lows) {
+      // The root can kick either way. Limit lateral travel so the narrow
+      // branch stays open and the foot stays inside the reserved bank.
+      const span = high - low
+      const lean = (random() < .5 ? -1 : 1) * Math.min(.19 + .24 * random(), half * .13 / span)
+      const rake = Math.min(.22 + .27 * random(), 1.92 / span)
+      const edge = rows.filter((_, i) => !(rows[i - 1]?.y < low || rows[i + 1]?.y > high))
+        .map(r => ({ u: r.fall.half - lean * (high - r.y), v: run * r.fall.t - rake * (high - r.y), y: r.y }))
+      const inner = Math.min(...edge.map(a => a.u)) - .14 - random() * .22
+      const corner = Math.max(...edge.map(a => a.u)) + .18
+      const end = outer - Math.max(0, lean * (span + 2))
+      const reach = Math.max(...edge.map(a => a.v))
+      const front = reach + .19 + random() * .43
+      const rear = back + random() * .74
+      const root = -1.55 - random() * 1.2
+      const pitch = .23 + random() * .17
+      let dip = .22 + random() * .22
+      const slope = (u: number, v: number) => (v - reach) * pitch - (u - inner) * dip
+      const margin = .22 + random() * .48
+      // The terrain is triangulated independently of the plate. Sink the
+      // outer edge into the hillside without moving the wet edge off it.
+      let topY = 0
+      for (let i = 0; i < 5; i++) {
+        topY = Math.max(...edge.map(a => a.y - slope(a.u, a.v))) + margin
+        let exposed = 0
+        for (let j = 0; j <= 6; j++) {
+          const v = rear + (root - rear) * j / 6
+          const y = topY + slope(end, v)
+          exposed = Math.max(exposed, y + .35 - hill(end + lean * (high - y), v + rake * (high - y)))
+        }
+        if (!exposed || i === 4) break
+        dip += exposed / (end - corner)
       }
-      // Push one edge of each course under the next. Bound the shear
-      // by the width of the smaller stream so it cannot be dammed.
-      const lean = (random() - .5) * Math.min(1.35, half * .24)
-      const inward = min - Math.min(.17 + random() ** 2 * .76, half * .095) - Math.max(0, lean)
-      const corner = max + .14 + random() * .18 - Math.min(0, lean)
-      const end = Math.min(outer, corner + 1.22 + random() * 2.2)
-      const front = reach + .18 + random() ** 2 * 1.05
-      const rear = high >= p.y ? back : -.4 - random() * 1.8
-      const cut = Math.min(front - rear - .15, 1.7 + random() * 3.7)
-      const dip = (random() - .68) * .73, pitch = (random() - .55) * .2
-      const at = (u: number, v: number) => point(side * u, v, high + .31 + (u - min) * dip + (v - reach) * pitch)
-      const breakBack = Math.min(front - reach - .13, (corner - inward) * (.24 + random() * .85))
-      const top = [at(inward, rear), at(end, rear), at(end, front - cut),
-        at(corner, front), at(inward, front - breakBack)]
-      slab(side > 0 ? top : top.reverse(), high - low + .79, side * lean, .81 * random() - .04)
+      const thick = topY - Math.min(...edge.map(a => a.y - slope(a.u, a.v))) + .57
+      const at = (u: number, v: number) => {
+        const y = topY + slope(u, v)
+        return point(side * (u + lean * (high - y)), v + rake * (high - y), y)
+      }
+      const top = [at(inner, rear), at(end, rear), at(end, root),
+        at(corner, front), at(inner, reach + .11)]
+      slab(side > 0 ? top : top.reverse(), thick, side * lean * thick, rake * thick)
       high = low
     }
   }
