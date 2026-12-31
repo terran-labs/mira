@@ -223,7 +223,7 @@ export class BiomeBanner {
     }, listeners)
     this.destinationEnter.addEventListener('click', () => {
       const action = this.destination?.enter
-      if (!action || this.mode !== 'destination') return
+      if (!action) return
       this.close(true, false)
       action()
     }, listeners)
@@ -368,7 +368,7 @@ export class BiomeBanner {
    * `holdReveal`, for a first opening only: asks the galaxy to hold the reveal while the selected globe
    * crosses the card (#747). It returns whether it holds, and calls the release it is given once.
    */
-  show(recipe: RecipeId, opener?: HTMLElement, suggestedName?: string, holdReveal?: (release: () => void) => boolean): void {
+  show(recipe: RecipeId, opener?: HTMLElement, suggestedName?: string, holdReveal?: (release: () => void) => boolean, invite?: BiomeBannerDestination): void {
     const first = !this.open
     if (this.open && this.mode === 'directory' && this.recipe === recipe) {
       this.suggestion.textContent = suggestedName ?? ''
@@ -377,11 +377,13 @@ export class BiomeBanner {
     }
     this.retirePane()
     this.mode = 'directory'
-    this.destination = undefined
+    this.destination = invite
     this.element.classList?.remove('is-destination')
     if (this.destinationEnter) {
-      this.destinationEnter.hidden = true
-      this.destinationEnter.classList?.remove('pc-enter')
+      this.destinationEnter.hidden = !invite
+      this.destinationEnter.classList.toggle('pc-enter', !!invite)
+      this.destinationEnterLabel.textContent = invite?.enterLabel ?? ''
+      this.destinationEnterDetail.textContent = invite?.detail ?? ''
     }
     if (this.destinationNote) {
       this.destinationNote.hidden = true
@@ -403,7 +405,7 @@ export class BiomeBanner {
     this.village.hidden = !village
     if (village) this.village.querySelector('small')!.textContent = village
     this.revealOpen(first, holdReveal)
-    const firstAction = [this.meet, this.village, this.newWorld].find(button => !button.hidden)!
+    const firstAction = invite ? this.destinationEnter : [this.meet, this.village, this.newWorld].find(button => !button.hidden)!
     firstAction.focus({ preventScroll: true })
     void this.load(null)
   }

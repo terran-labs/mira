@@ -503,6 +503,7 @@ export class Shell implements System {
   private galaxy?: Galaxy
   /** Arrived by an invite link that names a world: that world is the one to enter. */
   private invited = new URLSearchParams(location.search).has('world')
+  private readonly entryRoom = roomFromQuery(new URL(location.href).searchParams)
   private started = false
   private menuVisible = true
   private lobbyAddress?: LobbyAddress
@@ -1400,8 +1401,7 @@ export class Shell implements System {
     // Saved as it is typed, so a reload before Play keeps it (an empty field saves nothing).
     this.nameInput.addEventListener('input', () => { this.nameSource = 'typed'; savePlayerName(this.nameInput.value, 'typed') }, { signal })
     // The public room is an empty field (placeholder "Public room"), never its internal name.
-    const entryRoom = roomFromQuery(new URL(location.href).searchParams)
-    this.roomInput.value = isDefaultRoom(entryRoom) ? '' : entryRoom
+    this.roomInput.value = isDefaultRoom(this.entryRoom) ? '' : this.entryRoom
     this.roomInput.addEventListener('input', () => this.updateRoomLabels(), { signal }); this.updateRoomLabels()
     this.roomInput.addEventListener('change', () => this.onRoomNamed?.(this.room), { signal })
     for (const button of this.element.querySelectorAll<HTMLButtonElement>('[data-goto]')) button.addEventListener('click', () => this.showPanel(button.dataset.goto!), { signal })
@@ -3232,7 +3232,7 @@ export class Shell implements System {
     // ascent needs the world running, and the lobby must not open under the veil.
     if (leave && this.userPaused) { if (this.pauseControl) this.pauseControl.resume('user'); else this.applyPause(false, null) }
     if (leave) {
-      this.leftWorld = true
+      this.leaveForLobby()
       clearMushroomTrips()
       this.onLeaveWorld?.()
       this.retiredRoom = undefined
@@ -3250,6 +3250,15 @@ export class Shell implements System {
       void this.ascent()
     }
     else this.element.querySelector<HTMLButtonElement>(this.userPaused ? '.pause-exit' : '.exit-world')?.focus({ preventScroll: true })
+  }
+  /** NetClient keeps the last room for Return to Game. The lobby makes a new choice. */
+  private leaveForLobby(): void {
+    this.leftWorld = true
+    this.roomInput.value = ''
+    this.invited = false
+    this.linkCard = undefined
+    this.linkGuest = undefined
+    this.lobbyAddress?.leaveWorld()
   }
   /**
    * Vehicle colours are chosen in play, beside the vehicle selector (the lobby offers only
@@ -4251,7 +4260,7 @@ export class Shell implements System {
     const entry = (this.lobbyAddress ?? new LobbyAddress(location, history)).vehicleReloadURL(room, currentPlanet().id)
     if (!this.playing) {
       entry.searchParams.delete('autoplay')
-      if (this.isPublicSession && (this.started || !this.invited)) {
+      if (this.leftWorld || (this.isPublicSession && (this.started || !this.invited))) {
         for (const key of ['room', 'world', 'planet', 'seed']) entry.searchParams.delete(key)
       }
     }
@@ -4473,7 +4482,7 @@ export class Shell implements System {
   private previewExpiry?: ReturnType<typeof setTimeout>
 
   private paintPublicPreviews(): void {
-    if (!this.menuVisible || this.dropping || !this.isPublicSession || (!this.started && this.invited)) return
+    if (!this.menuVisible || this.dropping || (!this.started && (!this.isPublicSession || this.invited))) return
     for (const world of this.galaxyWorlds) {
       if (world.id !== world.recipe || world.forming) continue
       const pair = this.previews.get(publicRoomFor(world.id))
@@ -4512,7 +4521,10 @@ export class Shell implements System {
   }
 
   private publicDirectoryVisible(): boolean {
-    return this.destinationBannerVisible() && this.isPublicSession && (this.started || !this.invited && isDefaultRoom(this.room))
+    if (!this.destinationBannerVisible()) return false
+    // The disconnected room still identifies the return trip, never the directory.
+    const privateInvite = !this.started && !this.isPublicSession && (this.invited || this.room === this.entryRoom)
+    return !privateInvite
   }
 
   private inspectSpotlightRoom(result: PublicSearchResult, world: GalaxyWorld, address: string): void {
@@ -4726,7 +4738,12 @@ export class Shell implements System {
         this.selectedBiome = { recipe, proposal: proposeNewWorld(world) }
       }
       this.galaxy?.selectBiome(recipe)
-      this.biomeBanner.show(recipe, opener, this.selectedBiome.proposal.name, holdReveal)
+      // A fresh exact public link still offers the friend's seat alongside the directory (#1668).
+      const target = !this.started && (this.invited || exactPublicBase(this.room)) ? currentPlanet() : undefined
+      this.biomeBanner.show(recipe, opener, this.selectedBiome.proposal.name, holdReveal, target && {
+        id: target.id, recipe: target.id, enterLabel: `Enter ${target.label}`, detail: 'Invited world',
+        enter: () => { this.tapWorld(target.id) },
+      })
       this.trackBiomeSelection()
       this.refreshOpenBiomeBanner?.()
       return
@@ -5076,9 +5093,7 @@ export class Shell implements System {
       this.installTwinChooser()
     }
     const installCaption = (world: GalaxyWorld) => {
-      // A caption on the scene, not a plate (the owner, 16 November 2026: the lobby is a quiet
-      // picture): the world's name, its biome in small lower case under it, then how many are
-      // online. The caption and the planet both lead to the same world.
+      // A globe names its biome. The directory names the individual worlds in it.
       const chip = document.createElement('button'); chip.type = 'button'; chip.className = 'galaxy-label'; chip.dataset.world = world.id
       chip.addEventListener('transitionend', event => {
         if (event.target === chip && event.propertyName === 'opacity') chip.classList.remove('is-caption-arriving')
@@ -6097,8 +6112,7 @@ export class Shell implements System {
     return true
   }
   private galaxyCaptionText(world: GalaxyWorld): { name: string; biome: string } {
-    if (!this.twins && this.isPublicSession && (this.started || (!this.invited && isDefaultRoom(this.room)))
-        && world.recipe === world.id && !world.forming) {
+    if (world.recipe === world.id && !world.forming) {
       return { name: planetById(world.recipe)?.label ?? world.label, biome: '' }
     }
     return planetLabelText(world)
@@ -6127,7 +6141,7 @@ export class Shell implements System {
       // The world in play is whatever the room says it is: its sphere and label follow.
       const world = this.galaxyWorlds.find(w => w.id === id)
       if (world && id === current && !world.forming && (this.started || !isDefaultRoom(this.room))
-          && !(this.leftWorld && this.isPublicSession)) {
+          && !this.leftWorld) {
         world.nameSeed = worldNameSeed.value
         if (world.seed !== worldSeed.value) {
           if (this.galaxy) this.galaxy.setSeed(id, worldSeed.value)
@@ -6825,7 +6839,7 @@ export class Shell implements System {
     if (this.started) {
       // As in answerExit: the pause ends first, or the lobby opens under the pause veil (#988).
       if (this.userPaused) { if (this.pauseControl) this.pauseControl.resume('user'); else this.applyPause(false, null) }
-      this.leftWorld = true
+      this.leaveForLobby()
       clearMushroomTrips()
       this.onLeaveWorld?.()
       void this.ascent()
