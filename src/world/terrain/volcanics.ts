@@ -1852,7 +1852,8 @@ export class Volcanics implements System {
     }
     // Quality changes spacing, not the banks or the thousands of stones on them.
     if (!finer) {
-      this.banks.setSources({ strips, discs, worldSize: data.size }, data.settings.look === 0)
+      const fire = data.settings.look === 0
+      this.banks.setSources({ strips, discs, worldSize: data.size }, fire, fire && !!moved)
       this.stonesFor = null
     }
     if (defer && (pendingLavaStills.length > 0 || pendingLavaRivers.length > 0 || this.banksWanted)) {

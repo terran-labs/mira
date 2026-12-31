@@ -1373,6 +1373,18 @@ export const lavaPass: TerrainPass = {
     // Ensure every inland lake and pool above sea level sits inside a containing terrain basin
     // rim outside genuine river channels, preventing open-air vertical water walls (#521).
     containBasins(data)
+    // A tributary meets a moving channel, not a still pool. Carving the other
+    // channels can lower the receiving bed after we planned this outlet.
+    // Seat both the final segment and its recorded level on that same bed.
+    if (fire) for (const river of rivers) {
+      if (!river.pool.flowingMouth) continue
+      const end = river.points[river.points.length - 1]
+      const level = s.heightAt(end.x, end.z) + RIVER_DRAPE_DEPTH
+      if (end.y <= level) continue
+      end.y = level
+      river.pool.surface = level
+      river.drops = findDrops(river.points)
+    }
     // Record where roads now run under water, so drivers and bots know a ford from a river.
     if (fording) {
       const after = new HeightSampler(data)
