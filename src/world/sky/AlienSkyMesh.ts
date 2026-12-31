@@ -188,17 +188,18 @@ const planetDetail = Fn(([ray, disk, bodyMeta, tint, mapped, enabled]: [N, N, N,
       const pine = mix(vec3(.028, .098, .055), vec3(.24, .31, .125), smoothstep(-.12, .15, relief))
       const ridge = float(1).sub(abs(hills.add(crags.mul(.52)).add(rock.mul(.26)))).toVar()
       const cap = smoothstep(.65, .88, abs(p.y).add(relief.mul(.46)))
-      const snow = smoothstep(.76, .98, ridge).mul(smoothstep(.1, .38, coast))
+      const snow = smoothstep(.77, 1, ridge.add(low.mul(.28))).mul(smoothstep(.1, .38, coast))
       surface.assign(mix(mix(water, pine, land), vec3(.83, .9, .96), max(cap, snow)))
     })
     surface.mulAssign(float(1).add(crags.mul(.26)).add(rock.mul(.18)))
     If(alpine.or(bodyMeta.z.greaterThan(1.5).and(bodyMeta.z.lessThan(2.5))), () => {
       // Thin, broken fronts stretched along latitude and carried by the same spin.
-      const front = vec2(p.x.add(p.z.mul(.55)).mul(4), p.y.mul(11).add(low.mul(2))).toVar()
+      const front = vec2(p.x.sub(p.z.mul(.72)).mul(5).add(hills.mul(.78)),
+        p.y.mul(9).add(low.mul(2)).add(hills.mul(.62))).toVar()
       const curl = noiseFp32(front).toVar()
-      const cloud = curl.add(noiseFp32(front.mul(3.2).add(curl.mul(1.55))).mul(.56))
+      const cloud = curl.add(noiseFp32(front.mul(3.2).add(b.mul(6)).add(curl.mul(1.55))).mul(.64))
         .add(rock.mul(.25)).add(crags.mul(.24))
-      surface.assign(mix(surface, vec3(.91, .96, 1), smoothstep(.26, .73, cloud).mul(.86)))
+      surface.assign(mix(surface, vec3(.91, .96, 1), smoothstep(.22, .78, cloud).mul(.91)))
     })
     result.assign(vec4(surface, smoothstep(18, 48, radius)))
   })
