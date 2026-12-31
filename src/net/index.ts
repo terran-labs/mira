@@ -2468,8 +2468,8 @@ export class NetClient implements System {
     if (id === this.id) return this.ctx.player
     const r = this.remotes.get(id)
     if (r) return this.shown(id) ? r.vehicle : undefined
-    if (isBotId(id) && this.isHost) {
-      const bot = this.bots?.vehicles[id - BOT_ID_BASE]
+    if (isBotId(id) && this.bots && !this.bots.remote) {
+      const bot = this.bots.vehicles[id - BOT_ID_BASE]
       return bot && bodyAlive(this.ctx.game.world, bot) ? bot : undefined
     }
     return undefined
@@ -2498,7 +2498,11 @@ export class NetClient implements System {
     const terrain = this.ctx.terrain
     const at = (id: number, v: Vehicle) => { const p = v.object.position; return { id, x: p.x, y: p.y, z: p.z, clearance: p.y - terrain.heightAt(p.x, p.z) } }
     if (!materializing(this.ctx.player)) yield at(this.id, this.ctx.player)
-    if (this.isHost && this.bots) for (const [id, bot] of liveBots(this.bots.vehicles, this.ctx.game.world)) if (!materializing(bot)) yield at(id, bot)
+    if (this.bots && !this.bots.remote) {
+      for (const [id, bot] of liveBots(this.bots.vehicles, this.ctx.game.world)) {
+        if (!this.remotes?.has(id) && !materializing(bot)) yield at(id, bot)
+      }
+    }
   }
 
   /** Flares on the map, newest last: where Plasma Thunder burst, in the shooter's colour, until `until` (game time). */
@@ -2583,8 +2587,10 @@ export class NetClient implements System {
 
   private judgedId(handle: number): number | null {
     if (handle === this.ctx.player.body.handle) return materializing(this.ctx.player) ? null : this.id
-    if (this.isHost && this.bots) {
-      for (const [id, bot] of liveBots(this.bots.vehicles, this.ctx.game.world)) if (bot.body.handle === handle && !materializing(bot)) return id
+    if (this.bots && !this.bots.remote) {
+      for (const [id, bot] of liveBots(this.bots.vehicles, this.ctx.game.world)) {
+        if (!this.remotes?.has(id) && bot.body.handle === handle && !materializing(bot)) return id
+      }
     }
     return null
   }
