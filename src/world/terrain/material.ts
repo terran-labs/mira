@@ -7,7 +7,7 @@
  *  - crisp sci-fi composite roads (zero painted stripes) and parallel wheel tracks (zero grid diamonds)
  *  - circular biome-matched textured staging surfaces around every materialization pad
  */
-import { BASALT, CLIFF, GRANITE_FACE, INLAND_WATER_FEATHER, ROCK_NOISE, cliffSpan, cliffStart } from './rockCover'
+import { BASALT, CLIFF, GRANITE_FACE, INLAND_WATER_FEATHER, ROCK_NOISE, ROCK_THRESHOLD, cliffSpan, cliffStart } from './rockCover'
 import { RUT_HALF_TRACK } from './ruts'
 import { bankGround } from './lavaBanks'
 import { shadeRiverBed } from '../water/riverBed'
@@ -74,7 +74,7 @@ import {
   KALRAITH_GLASS_COVER, KALRAITH_OBSIDIAN_COLORS, KALRAITH_OBSIDIAN_GLOSS, KALRAITH_SOIL_ROAD_COLORS, LOOK_BADLANDS, LOOK_KALRAITH,
 } from './regionalGeology'
 import {
-  BED_CAST, BED_HARD, BED_UNEVEN, BED_WAVE, GEOLOGY_FADE, GEOLOGY_REACH, GRAIN_ALBEDO, GRAIN_ROUGHNESS, NOSE_HEIGHT, NOSE_ROUND, RIB_FROM, RIB_FULL,
+  BED_CAST, BED_HARD, BED_UNEVEN, BED_WAVE, GEOLOGY_FADE, GEOLOGY_REACH, GRAIN_ALBEDO, GRAIN_ROUGHNESS, NOSE_HEIGHT, NOSE_ROUND, RIB_FROM,
   ROUGHNESS_MAX, ROUGHNESS_MIN, geologyStyle, geologyTier,
 } from './cliffGeology'
 import {
@@ -1299,7 +1299,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const crackOpen = (): GroundNode => biomeKalraith || biomeSeam
     ? float(vec4(curBed).y).mul(float(1).sub(lyingGlass()))
     : float(vec4(curBed).y)
-  const geologyDust = uniform(new THREE.Vector2(0.5, 0.8))
+  const geologyDust = uniform(new THREE.Vector2(0.25, 0.8))
   /** Photorealistic Mars regolith, megaripples and basalt geology (issue 486): 1 on Mars with preview on, 0 otherwise. */
   const uMarsRealism = uniform(0)
   let currentLook = 0
@@ -2563,12 +2563,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const coreIn = core ? vec4(core).toVar() : null
       const enabled = uGeology.greaterThan(0.5).and(camDist.lessThan(GEOLOGY_REACH))
       If(enabled, () => {
-        // Ribs are part of the full geology only (tier 2). Compile-time prune on Tier 1 (Mobile High / Desktop Medium).
-        const ribBand = withTier2
-          ? hermite(float(1).sub(surfaceNormal.y), RIB_FROM, 1 / (RIB_FULL - RIB_FROM)).mul(geologyDust.y).mul(select(uGeology.greaterThan(1.5), float(1), float(0))).toVar()
-          : null
-        const maskTest = ribBand ? max(cliff, ribBand).greaterThan(0.01) : cliff.greaterThan(0.01)
-        If(maskTest, () => {
+        // Beds emerge where plants give way to bare rock. Use the same exposure for
+        // colour and relief so the normal cannot reveal a bed through the soil (#1709).
+        If(cliff.greaterThan(withTier2 ? ROCK_THRESHOLD : 0.01), () => {
           // A massive bed is up to 3.7 nominal beds thick and is seen that much further; each bed's own size is weighed below.
           const visibleBeds = invHermite(bedBreakOn ? bedPixelOf().div(3.7) : bedPixelOf(), 0.25, 1 / 0.35).mul(invHermite(camDist, GEOLOGY_FADE, 1 / (GEOLOGY_REACH - GEOLOGY_FADE)))
           const seen = (ascentCoverage ? visibleBeds.mul(float(1).sub(ascentCoverage)) : visibleBeds).toVar()
@@ -2576,6 +2573,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             // Whole beds, and Alpine's sheeted granite, count their own level; every other broken bed was counted with its faults.
             const height = coreIn && !withAlpine ? null : (coreIn ? p.y.add(coreIn.x) : p.y).add(terrainMidSlow.z).add(big.mul(BED_WAVE.big)).add(mid.mul(BED_WAVE.mid)).toVar()
             const weight = float(seen).toVar()
+            if (withTier2) weight.mulAssign(smoothstep(ROCK_THRESHOLD, 1, cliff))
             if (coreIn) weight.mulAssign(bedCalm(coreIn))
             // Exfoliation sheets are thicker and curve around the face. Give them more
             // relief within a group, and offset the next group across the healed joint.
@@ -2591,8 +2589,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
               b.assign(packed.x)
             }
             const hard = hardOf(b.floor()).toVar()
-            // Hard beds stand out of a gentler slope as ribs; the cliff itself is rock already. Roads and snow stay as they are.
-            let rock: GroundNode = (ribBand ? max(cliff, ribBand.mul(hermite(hard, 0.45, 1 / 0.25))) : cliff).mul(float(1).sub(pavedNode))
+            // A hard rib tapers back into the face before the next bed changes hardness.
+            const t = b.fract().toVar()
+            const rib = withTier2 ? geologyDust.y.mul(smoothstep(0.45, 0.7, hard.mul(t).mul(float(1).sub(t)).mul(4))) : null
+            let rock: GroundNode = (rib ? max(cliff, rib) : cliff).mul(float(1).sub(pavedNode))
             if (curSnow) rock = rock.mul(float(1).sub(curSnow))
             out.assign(vec4(b, weight, rock, hard))
           })
@@ -2657,7 +2657,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             })
             if (jointIn) parting.assign(max(parting, jointIn))
             // Pale dust lies on the top of a bed, least on a hard one and none in a parting.
-            dust.assign(hermite(through, 0.74, 1 / 0.2).mul(float(1).sub(hard.mul(0.5))).mul(float(1).sub(parting)).mul(geologyDust.x).mul(0.5))
+            dust.assign(hermite(through.sub(into), 0.74, 1 / 0.2).mul(float(1).sub(hard.mul(0.5))).mul(float(1).sub(parting)).mul(geologyDust.x))
           })
           out.assign(vec4(tone, cast, parting, dust))
         } else {
@@ -2691,6 +2691,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         // Glass mirrors the crease under a ledge as a string of beads, so there the nose rounds off as its lip nears a pixel (#898).
         const curve: GroundNode = glassWorld() ? mix(x2.mul(x2), x2, smoothstep(NOSE_ROUND[0], NOSE_ROUND[1], worldFoot.div(bedWidth))) : x2.mul(x2)
         let nose: GroundNode = float(1).sub(curve).mul(tall)
+        // A whole bed ends at zero height but its slope used to reverse in one
+        // pixel. Meet the next bed flat, including when the two heights differ.
+        if (!stateIn && withTier2) nose = nose.mul(float(1).sub(curve.mul(curve)))
         // A thin bed stands out less. Where a parting has healed, the two beds meet at one height whatever their
         // thickness, so no groove or step runs on past it. A joint is a cut.
         if (stateIn && rockBase) {
@@ -3838,12 +3841,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const mark = vec4(curGeo.mark).toVar()
           if (useF16) {
             out.assign(terrainGeoRockRoughF16({
-              outIn: out, grainMixIn: grainMix, shareIn: share, bedWIn: curGeo.bed.w,
+              outIn: out, grainMixIn: grainMix, shareIn: share, bedWIn: mark.x,
               markZIn: mark.z, markWIn: mark.w, bigIn: big, fineIn: fine, glossIn: gloss,
             }))
           } else {
             const patina = hermite(big.add(fine.mul(0.25)), 0.1, 1 / 0.45)
-            const rock: GroundNode = float(0.86).sub(curGeo.bed.w.mul(0.14)).sub(patina.mul(0.14)).add(mark.z.mul(0.1)).add(mark.w.mul(0.1)).add(grainMix.mul(GRAIN_ROUGHNESS * 0.5)).clamp(ROUGHNESS_MIN, ROUGHNESS_MAX)
+            const rock: GroundNode = float(0.86).sub(mark.x.mul(0.14)).sub(patina.mul(0.14)).add(mark.z.mul(0.1)).add(mark.w.mul(0.1)).add(grainMix.mul(GRAIN_ROUGHNESS * 0.5)).clamp(ROUGHNESS_MIN, ROUGHNESS_MAX)
             out.assign(mix(out, rock.sub(gloss), share))
           }
         })
@@ -4565,6 +4568,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     if (id === terrainCliffGeology.def.id || id === terrainCliffGeologyDetail.def.id) {
       const next = geologyTier(terrainCliffGeology.value, terrainCliffGeologyDetail.value)
       uGeology.value = next
+      geologyDust.value.y = next > 1.5 ? geologyStyle(bedLook).ribs : 0
       const wantGeo = next > 0
       const wantGeoTier2 = next > 1.5
       // One-way session latch (#408): uGeology already gates both geology tiers at runtime,
@@ -4701,7 +4705,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       bedLook = look
       applyBedBreak()
       geologyRock.value.set(rock.bed, rock.tone, rock.parting, rock.cast)
-      geologyDust.value.set(rock.silt, rock.ribs)
+      geologyDust.value.set(rock.silt * 0.5, uGeology.value > 1.5 ? rock.ribs : 0)
       const prof = ROAD_PROFILES[look] ?? ROAD_PROFILES[0]
       roadProfile.value.set(prof[0], prof[1], prof[2], prof[3])
       if (lavaSea) pal.shore.value.setHex(0x140a08)
