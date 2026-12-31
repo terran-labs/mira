@@ -212,9 +212,8 @@ export function grow(kind: Species, lod: Level, seed: number, measure?: HardPart
             // Shadowy charcoal-olive underside on lower tiers, brighter sunlit olive-gold at crown top.
             const value = 0.46 + 0.52 * f + 0.28 * rand()
             if (far && b) continue
-            if (!hero && !far && (b & 1) === 1) continue
             const q = b / (count - 1),
-              side = (!hero && !far ? (b >> 1) & 1 : b & 1) ? 1 : -1
+              side = b % 2 ? 1 : -1
             const start = limb(far ? 0 : 0.16 + 0.74 * q)
             const angle = a + side * (1.18 - 0.78 * q)
             const len = (0.58 + 0.17 * span) * (1 - 0.30 * q)
@@ -224,7 +223,7 @@ export function grow(kind: Species, lod: Level, seed: number, measure?: HardPart
             p.feather(
               far ? limb : twig,
               radial((far ? a : angle) + PI / 2),
-              far ? 0.92 : hero ? 0.38 : 0.56,
+              far ? 0.92 : 0.38,
               hero ? 0.24 : 0.16,
               tile.pine,
               tier(4, 1, 3),
