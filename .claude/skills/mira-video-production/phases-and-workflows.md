@@ -58,6 +58,9 @@ Every Video Director subthread initializes its Vorteo checklist with these 8 mil
    - Pull frames and render an 8-tile contact sheet for every scene.
    - Open every contact sheet with `read_file` and check: composition, subject size, lighting, motion readability, zero watermarks, zero start-up glitches, zero terrain clipping, zero empty frames.
    - Fix and re-shoot any weak scene on Nexus immediately before assembling the rough cut!
+4. **Shot Iteration Questions Always Carry Reference Photos:**
+   - Whenever iterating on shots with the owner (lighting time of day, weather intensity, framing angles, color mood, or look-dev), **never ask text-only questions**.
+   - Render real settled reference stills on Nexus for every option (e.g., 1 to 2 key moments per lighting mood in one quick ~30 s pass), inspect them with `read_file`, and attach each option's images directly via `update_questions` option `media: [{ path, caption }]`.
 
 ### Phase 5: Score-Synced Rough Cut and Picture Lock
 1. **Render the Episode 1-style closing card** (or format-appropriate end title) over live serene in-engine closing footage. Never use a flat solid slate.

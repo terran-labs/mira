@@ -37,12 +37,12 @@ Always verify exact method signatures against the target beta SHA before writing
 
 - **Multi-scene deterministic stepping:** call `if (game.capturing) capture.end()` before every `await capture.begin({ epochMs, seed })`, and call `capture.end()` in `finally`.
 - **Clean scene entry:** open `?planet=<id>&seed=<n>&autoplay=1&daydream=0&gfx=4&capture=1&channel=beta&room=<unique>`, wait for `window.mira?.shell.playing && !window.mira.shell.transitioning && window.miraNet?.connected && window.mira.game.tick > 30`, set `params.set('sun.dayLength', 0)` and `params.set('bots.tagBeams', false)`, wait for terrain/pipelines/materializing to clear, and run preroll settle ticks before frame 0.
-- **Exact local solar hour (`src/world/sky/skyMath.ts`):**
+- **Exact local solar hour and reflection warmup (`src/world/sky/skyMath.ts`, `src/world/sky/SkyEnvironmentMap.ts`):**
   On 2048 m worlds (`sun.spatialScale = 1`):
   ```js
   const localTod = (x, desiredLocalHour = 12.0) => (((desiredLocalHour - 24 * x / 2048) % 24) + 24) % 24
   ```
-  Use `12.0` for blazing high noon, `9.5` to `10.5` for angled sunlit rays, and golden-hour elevation checks for dawn/dusk.
+  Use `12.0` for blazing high noon, `9.5` to `10.5` for angled sunlit rays, and golden-hour elevation checks for dawn/dusk. **Always settle `SkyEnvironmentMap` before frame 0:** position the camera at its exact Frame 0 pose *first*, then call `setLocalHour(...)` (which invalidates reflections at the actual shot longitude), and step until `game.scene.userData.skyEnvironment.captures` advances plus at least `10` extra frames so all 4 progressive PMREM roughness mips (`LOD 0` to `LOD 3`) finish before frame `0000`. Skipping this leaves a stale daytime cubemap from spawn that flashes water and matte subjects bright white across frames `0000` to `0003`.
 - **Heading convention:** `0 = -Z`, `+PI/2 = -X`, `PI = +Z`, `-PI/2 = +X`; forward vector is `(-sin(h), 0, -cos(h))`. To face direction `(dx, dz)`, use `Math.atan2(-dx, -dz)`.
 - **Cinematic camera:**
   ```js
