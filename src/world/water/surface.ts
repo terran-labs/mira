@@ -2825,6 +2825,24 @@ export function* riverSurfaceSteps(
   const seatFn = options.seat
   const floorY = options.minY ?? -Infinity
   const rows = Math.ceil(RIBBON_PIECE / cols)
+  // On coarser lava strips two short spans often describe one plane.
+  // Test the whole cross section, including both skirts. Never bridge
+  // a bend, a confluence or the measured sections of a glass fall.
+  let lastJoin = -1
+  function straightLavaSpan(i: number): boolean {
+    if (i < 2 || i - 1 === lastJoin) return false
+    for (let j = i - 2; j <= i; j++) {
+      const p = path[j]
+      if (p.fall || p.blend || p.fade !== 1) return false
+    }
+    const stride = cols * 3
+    for (let k = (i - 1) * stride; k < i * stride; k += 3) {
+      if (Math.abs(positions[k] - (positions[k - stride] + positions[k + stride]) * .5) > .025
+        || Math.abs(positions[k + 2] - (positions[k + 2 - stride] + positions[k + 2 + stride]) * .5) > .025
+        || Math.abs(positions[k + 1] - (positions[k + 1 - stride] + positions[k + 1 + stride]) * .5) > .15) return false
+    }
+    return true
+  }
   for (let i = 0; i < pathLen; i++) {
     if (i % rows === 0) yield
     const prev = path[i > 0 ? i - 1 : 0]
@@ -2998,16 +3016,28 @@ export function* riverSurfaceSteps(
       vi++
     }
     if (i) {
-      const a = (i - 1) * cols
+      let stride = cols
+      if (lavaBanks && bankTucked && step >= 2.5 && straightLavaSpan(i)) {
+        // Replace the preceding strip. Recheck the longer edges against
+        // the terrain grid so the outer skirt still ends underground.
+        ii -= 6 * (cols - 1)
+        stride *= 2
+        lastJoin = i
+        for (let j = 0; j < cols; j += cols - 1) {
+          const end = (i * cols + j) * 3
+          tuckRiverEdge(ground, positions, end - stride * 3, end, lavaBanks.cell, floorY)
+        }
+      }
+      const a = i * cols - stride
       for (let j = 0; j < cols - 1; j++) {
         if (prev.fall && j === cut && !prev.fall.feeder && !section?.feeder) continue
         const aj = a + j
         index[ii++] = aj
         index[ii++] = aj + 1
-        index[ii++] = aj + cols
+        index[ii++] = aj + stride
         index[ii++] = aj + 1
-        index[ii++] = aj + cols + 1
-        index[ii++] = aj + cols
+        index[ii++] = aj + stride + 1
+        index[ii++] = aj + stride
       }
     }
   }
