@@ -2,6 +2,7 @@ import { BufferGeometry, Float32BufferAttribute, Mesh, Vector3 } from 'three/web
 import { rng } from '../noise'
 import { clusterShards, type BladeCluster, type Ground, type Shard } from './shape'
 import { bladeSurface } from './surface'
+export { buildObsidianShelves, shelfColliderDesc, shelfProfile, type Shelf } from './shelf'
 
 /** One opaque draw for the first look. Keep each shard's corners sharp but
  * roll the normal over a narrow strip where two fracture planes meet. */
