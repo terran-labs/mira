@@ -1,4 +1,4 @@
-import { Vector3 } from 'three/webgpu'
+import { type SkinnedMesh, Vector3 } from 'three/webgpu'
 import { beforeAll, expect, it, onTestFinished, vi } from 'vitest'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, groups, initPhysics, RAPIER } from '../../src/core/physics'
 import { Rey } from '../../src/vehicles/rey/Rey'
@@ -73,6 +73,12 @@ it.each([.45, 1.1, 1.45])('vaults a %s m wall at speed with one measured palm an
     const before = -rey.body.linvel().z
     tick()
     if (move.state !== 'vault') continue
+    // The head is parented directly to the rig. The torso driving the
+    // visible suit must follow it even when contacts adjust the pose.
+    const mesh = rey.rig.object.getObjectByName('rey-sculpt-body') as SkinnedMesh
+    const torso = rey.rig.torso
+    torso.updateMatrix()
+    expect(mesh.skeleton.bones[1].matrix.elements).toEqual(torso.matrix.elements)
     if (!entered) entered = before
     exit = -rey.body.linvel().z
     expect(move.rightPalm.y).toBeCloseTo(height, 3)

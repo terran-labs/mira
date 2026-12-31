@@ -186,7 +186,7 @@ export class Parkour {
     const duck = input.z < -.25 || (input.brakes && input.y < -.25)
     const slide = duck && !this.crouch
     this.crouch = duck
-    if (cancel && !this.pressed && !duck) {
+    if (cancel && !this.pressed && !(input.brakes && input.y < -.25 && duck)) {
       this.reset()
       this.held = held
       return false
@@ -286,6 +286,14 @@ export class Parkour {
   pose(rey: Rey) {
     const rig = rey.rig
     if (rig.object.parent !== rey.object || rey.isHoverboarding || rey.zorbed) return
+    if (this.state === 'air' || this.state === 'ground' || this.state === 'sprint') return
+    this.applyPose(rig)
+    // The head follows its joint directly, but the suit has a mirrored
+    // skeleton. Publish both together without advancing the animation clock.
+    rig.syncPose(0)
+  }
+
+  private applyPose(rig: Rey['rig']) {
     const { pelvis, torso, leftLeg, rightLeg } = rig
     const t = this.elapsed
     if (this.state === 'wallrun') {
@@ -316,13 +324,15 @@ export class Parkour {
     const vault = this.state === 'vault'
     if (vault) {
       const w = smoothstep(t, 0, .12) * (1 - smoothstep(t, .22, .36))
-      pelvis.position.y -= .55 * w
-      torso.rotation.x -= 1.15 * w
-      torso.rotation.z -= this.side * .62 * w
-      leftLeg.hip.rotation.z += this.side * w
-      rightLeg.hip.rotation.z += this.side * w
-      leftLeg.knee.rotation.x -= .9 * w
-      rightLeg.knee.rotation.x -= .9 * w
+      pelvis.position.y = MathUtils.lerp(pelvis.position.y, -.57, w)
+      torso.rotation.x = MathUtils.lerp(torso.rotation.x, -1.42, w)
+      torso.rotation.z = MathUtils.lerp(torso.rotation.z, -this.side * .58, w)
+      rig.head.rotation.x += .75 * w
+      // Swing both boots clear on the side opposite the planted hand.
+      for (const leg of [leftLeg, rightLeg]) {
+        leg.hip.rotation.z = MathUtils.lerp(leg.hip.rotation.z, -this.side * 1.42, w)
+        leg.knee.rotation.x = MathUtils.lerp(leg.knee.rotation.x, -1.25, w)
+      }
     }
     for (const side of [-1, 1]) {
       if (vault && side !== this.side) continue
