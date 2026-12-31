@@ -1432,7 +1432,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     normalY: any,
     rockMask: any,
     rockOnly: boolean | GroundNode = false,
-    opts: { alpine: boolean; snow: boolean; lava: boolean; fire?: boolean; accent?: boolean; volcanicBands?: boolean; ascent?: boolean; roadWeather?: GroundNode; beds?: boolean } = { alpine: true, snow: true, lava: true, accent: true, volcanicBands: true },
+    opts: { alpine: boolean; snow: boolean; lava: boolean; accent?: boolean; volcanicBands?: boolean; ascent?: boolean; roadWeather?: GroundNode; beds?: boolean } = { alpine: true, snow: true, lava: true, accent: true, volcanicBands: true },
   ) => {
     const isDynamicRock = typeof rockOnly !== 'boolean'
     // Bed breakup: the rock's wide banding is its beds' own tone, in place of one even wave of height. Only the ground
@@ -1509,14 +1509,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       })()
     }
 
-    // Moss takes hold on low flats. Break up its margin with the soil's
-    // own grain before basalt and the hot strand cover it.
-    if (opts.fire) {
-      const low = smoothstep(14, 44, at.y.add(huge.mul(9))).oneMinus()
-      const damp = big.add(mid.mul(.48)).add(grit.mul(.22))
-      const moss = smoothstep(-.31, .22, damp).mul(low).mul(smoothstep(.90, .99, normalY))
-      col = mix(col, color(0x354f29), moss)
-    }
     // Mask-guard dark basalt rock blending (present on volcanic, crater, and cavern terrains).
     // Basalt mask, shore strand blend, and rich macro warmth/luminance: fused in hardware f16 on shader-f16 WebGPU.
     const preBasalt = col
@@ -4024,13 +4016,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       : terrainHeight
     ).toVar()
     const dH = vec2(totalH.dFdx(), totalH.dFdy()).toVar()
-    if (glassFault) {
+    if (glassFault && !biomeFire) {
       // A fault shifts the beds. Comparing heights across that jump tilts the glass
       // into bright dots, even across molten rock (#1545). Fade the slope after
       // differentiation so the edge of the fade cannot make another ledge.
       const distance = glassFault.z.abs().mul(uBedSeam.y).sub(worldFoot)
-      // Fade ledge normals at a turned cave collar after differentiation.
-      const resolved = biomeFire && clipmap ? clipmap.open : smoothstep(BED_BREAK.crack, 2 * BED_BREAK.crack, distance)
+      const resolved = smoothstep(BED_BREAK.crack, 2 * BED_BREAK.crack, distance)
       const ledge = curGeo.ledge
       dH.addAssign(vec2(ledge.dFdx(), ledge.dFdy()).mul(bedRelief).mul(resolved))
     }
@@ -4136,19 +4127,33 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     // Restore the original graph only when leaving a glazed or a cracked variant.
     let ownAo = crack ? skipInNormalsPrePass(hollow, float(1)) : groundAo
     if (biomeFire) {
-      // A central difference blends both slopes over two grid cells. Use
-      // the actual drawn plane on the bare ridges, keeping detail in soil.
-      const natural = max(curRoadPad.paved, max(curRoadPad.padMask, curRoadPad.padShoulder)).oneMinus().clamp(0, 1)
-      const glass = smoothstep(.1, .9, volcanic).mul(natural).toVar()
+      // Roots use the depth of weathered material. Only its pockets in
+      // hollows collect loose loam. Use the existing 8 and 20 m cavity bake.
+      const natural = max(curRoadPad.paved, max(curRoadPad.padMask, curRoadPad.padShoulder)).oneMinus().clamp(0, 1).toVar()
+      const pocket = bakedCavity.add(mid.mul(.045)).add(fine.mul(.018))
+      const soil = curKalraithObs.oneMinus().mul(smoothstep(-.035, .085, pocket)).toVar()
+      const glass = soil.oneMinus().mul(natural).toVar()
+      const damp = big.mul(.64).add(mid.mul(.72)).add(fine.mul(.3)).add(bakedCavity.clamp(0, .35).mul(.55))
+      const moss = smoothstep(.15, .37, damp)
+      const loam = mix(color(0x241f20), color(0x243d2b), moss)
+      // Keep the grain and eruption history in value. The rust of the
+      // photographed scree must not colour a glass plate in open sunlight.
+      const baseColour = vec3(material.colorNode as GroundNode).toVar()
+      const value = baseColour.dot(vec3(.24, .6, .16)).clamp(0, .12)
+      const rock = mix(color(0x101222), color(0x303754), smoothstep(0, .10, value))
+      const grain = fine.mul(.19).add(mid.mul(.11)).add(1)
+      const crust = mix(rock, loam, soil).mul(grain).mul(curRift.w)
+      // Use the rendered plane on rock. The collar turning into a cave
+      // keeps its continuous mesh normal instead of glinting triangle by triangle.
       const face = positionView.dFdx().cross(positionView.dFdy()).toVar()
-      const oriented = face.mul(face.dot(shadedNormal).sign().div(max(face.length(), 1e-10)))
-      material.normalNode = mix(vec3(shadedNormal), oriented, glass).normalize()
-      // Only direct sun closes the sky fill. At dusk an exposed slab
-      // still sees the whole sky, less the terrain baked into hollow.
+      const smooth = clipmap?.viewNormal ?? normalView
+      const oriented = face.mul(face.dot(smooth).sign().div(max(face.length(), 1e-10)))
+      const plane = clipmap ? mix(vec3(smooth), oriented, clipmap.native.mul(clipmap.open)) : oriented
+      material.normalNode = mix(vec3(shadedNormal), plane, glass).normalize()
       const shade = smoothstep(-.32, .35, surfaceNormal.dot(sunDir)).mul(sunDaylight).oneMinus()
       const sky = shade.mul(.68).add(.32)
       const fill = glass.mul(shade).mul(fine.mul(.018).add(.044))
-      material.colorNode = vec3(material.colorNode as GroundNode).add(fill)
+      material.colorNode = mix(baseColour, crust, natural).add(vec3(.68, .78, 1).mul(fill))
       const rough = fine.mul(.24).add(.6).clamp(.38, .88)
       material.roughnessNode = mix(float(material.roughnessNode as GroundNode), rough, glass)
       ownAo = skipInNormalsPrePass(hollow.mul(mix(float(1), sky, glass)), float(1))
@@ -4318,7 +4323,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       curKalraithObs = volcanicGround ? exposedGlass(p.y, surfaceNormal.y, volcanic, makeKalraithObsidian()) : float(0)
       makeBedNodes()
       base = ground(p, surfaceNormal.y, volcanic, false, {
-        beds: true, alpine: biomeAlpine, snow: biomeSnow, lava: biomeLava, fire: biomeFire,
+        beds: true, alpine: biomeAlpine, snow: biomeSnow, lava: biomeLava,
         accent: biomeAccent, volcanicBands: biomeVolcanicBands, ascent: biomeAscent,
         roadWeather: roadWeather ?? undefined,
       })
