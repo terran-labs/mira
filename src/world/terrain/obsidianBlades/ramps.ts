@@ -95,14 +95,9 @@ export function placeShelves(data: TerrainData, sample: HeightSampler, clusters:
   const limit = size * size / 110000
   for (let k = 0; k < p.legs.length && result.length < limit; k++) {
     const index = (k + (data.seed >>> 0)) % p.legs.length
-    const i = index % p.rows, j = Math.floor(index / p.rows), leg = p.legs[index]
-    const v = (j + .5) * p.span
-    const u = i * p.pitch + v * p.drift + (p.shifts[j] + p.shifts[j + 1]) * .5 + leg.start + leg.change * .5
-    const across = u - Math.floor(u / size) * size - half, along = v - half
-    const a = leg.normal, b = -leg.slope * a
-    const width = Math.min(54, p.span * .36)
-    if (p.alongX) cap(across, along, a, b, leg.gap, width, false)
-    else cap(along, across, b, a, leg.gap, width, false)
+    const leg = p.legs[index]
+    if (leg.length < 44) continue
+    cap(leg.x, leg.z, leg.dx, leg.dz, leg.gap, Math.min(54, leg.length * .42), false)
   }
   return result
 }

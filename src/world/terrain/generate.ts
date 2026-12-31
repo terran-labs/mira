@@ -1941,6 +1941,8 @@ export const ridgeSmoothPass: TerrainPass = {
       for (let ix = 0; ix < period; ix++) {
         if (writeProtected[sRow + ix]) continue
         const idx = hRow + ix
+        // Leave the breaks between glass plates in the original heightfield.
+        if (data.fireShelves && data.volcanic[idx] > .5 && roadDist[idx] > 20) continue
         const cur = heights[idx]
         const b = base[idx]
         if (postRoad && roadSrc && roadZone && roadZone[sRow + ix]) {
