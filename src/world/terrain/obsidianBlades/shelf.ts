@@ -14,7 +14,9 @@ export interface Shelf {
  * Fade the cross slope out before the crest so both wheels leave together. */
 export function shelfProfile(s: Shelf, heightAt: Ground) {
   const sin = Math.fround(Math.sin(s.heading)), cos = Math.fround(Math.cos(s.heading))
-  const rows = Math.max(16, Math.ceil(s.length)), columns = 2 * Math.ceil(s.width / 8)
+  // Keep the wheel path in one span across. A tyre or skid plate running
+  // along a longitudinal joint can catch a triangle even on a welded deck.
+  const rows = Math.max(16, Math.ceil(s.length / 1.5)), columns = 3
   const stride = columns + 1
   const points: Vector3[] = [], indices: number[] = []
   const at = (u: number, d: number) => new Vector3(s.x + u * cos + d * sin, 0, s.z - u * sin + d * cos)
@@ -22,7 +24,8 @@ export function shelfProfile(s: Shelf, heightAt: Ground) {
   const notch = [0.2 + r() * 0.58, 0.2 + r() * 0.58]
   const top = s.ground + s.rise
   for (let j = 0; j <= columns; j++) {
-    const u = s.width * (j / columns - 0.5)
+    const side = j < 2 ? -1 : 1
+    const u = side * (s.width / 2 - (j === 1 || j === 2 ? Math.min(1.6, s.width / 8) : 0))
     const toe = at(u, -s.length), behind = at(u, -s.length - 2)
     const start = heightAt(toe.x, toe.z) - 0.025
     const tangent = (start + 0.025 - heightAt(behind.x, behind.z)) / 2
@@ -65,7 +68,9 @@ export function shelfColliderDesc(s: Shelf, heightAt: Ground) {
   const positions = new Float32Array(points.length * 3)
   for (let i = 0; i < points.length; i++) points[i].toArray(positions, 3 * i)
   return RAPIER.ColliderDesc.trimesh(positions, Uint32Array.from(indices), RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
-    .setCollisionGroups(RAMP_DECK_GROUPS).setFriction(0.8)
+    // Give a fast skid plate contact before it grazes a triangle and
+    // loses part of a CCD step. The margin stays below the buried toe.
+    .setContactSkin(0.02).setCollisionGroups(RAMP_DECK_GROUPS).setFriction(0.8)
 }
 
 export function buildObsidianShelves(shelves: readonly Shelf[], heightAt: Ground) {
@@ -83,7 +88,8 @@ export function buildObsidianShelves(shelves: readonly Shelf[], heightAt: Ground
       n.crossVectors(along, across).normalize()
       points[k].toArray(position, position.length)
       normal.push(n.x, n.y, n.z)
-      fracture.push(phase + s.width * j / columns, s.length * i / rows, 0.12, i === rows ? 1 : 0)
+      const cross = points[k].distanceTo(points[i * stride])
+      fracture.push(phase + cross, s.length * i / rows, 0.12, i === rows ? 1 : 0)
     }
     for (let i = 0; i < deck; i++) index.push(base + indices[i])
     let distance = 0
@@ -98,7 +104,7 @@ export function buildObsidianShelves(shelves: readonly Shelf[], heightAt: Ground
         position.push(p.x, p.y, p.z, q.x, q.y, q.z)
         normal.push(n.x, n.y, n.z, n.x, n.y, n.z)
         const d = distance + (j === k ? 0 : step)
-        fracture.push(phase, d, 0.39, 1, phase + p.y - q.y, d, 0.48, 0)
+        fracture.push(phase, d, 0.39, 1, phase + p.y - q.y, d, 0.48, 1 - 2.2 * (p.y - q.y))
       }
       index.push(v, v + 1, v + 2, v + 2, v + 1, v + 3)
       distance += step
