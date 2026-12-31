@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { alderTree } from '../../terrain/conifers/broadleafTree'
 import { coniferAtlas, type AtlasLevels } from '../../terrain/conifers/coniferAtlas'
 import { coniferMaterial } from '../../terrain/conifers/coniferMaterial'
-import { texture } from 'three/tsl'
+import { texture, vec3 } from 'three/tsl'
 
 export interface Planting { x: number; y: number; z: number; height: number }
 
@@ -56,6 +56,6 @@ export function startGardenPaint() {
 export function gardenMaterial(levels?: AtlasLevels) {
   const atlas = coniferAtlas(1,levels)
   const material = coniferMaterial(atlas,0)
-  material.emissiveNode = texture(atlas).rgb.mul(0.38)
+  material.emissiveNode = texture(atlas).rgb.mul(vec3(.23,.52,.12))
   return material
 }

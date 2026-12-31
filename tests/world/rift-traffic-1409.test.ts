@@ -80,7 +80,7 @@ it('borrows base materials before any base is built and follows the correct leve
     try {
       // At either distance the visible meshes must be in the covered
       // preparation set, with room for the whole town on Medium.
-      function count(){
+      const count=()=>{
         town.draw()
         const active=all.filter(m=>m.visible)
         expect(active.length).toBeLessThanOrEqual(7)

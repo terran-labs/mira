@@ -11,9 +11,9 @@ const lamp=SPACE_BASE_PARTS.findIndex(p=>p.surface[2]===1.05)
 const glow=SPACE_BASE_PARTS.findIndex(p=>p.surface[2]>1.3)
 const leaf=SPACE_BASE_PARTS.findIndex(p=>p.surface[2]===.14)
 const rust=[183,93,62,stone], earth=[134,73,49,leaf], ceramic=[255,225,186,trim]
-const amber=[255,168,70,glow],cream=[255,226,157,glow],blue=[109,224,230,glow]
-const moss=[85,127,53,leaf],sage=[131,173,63,leaf],pine=[48,103,66,leaf]
-const ivory=[175,166,145,glow],bronze=[183,100,57,trim]
+const amber=[255,168,70,glow],cream=[255,231,172,glow]
+const moss=[85,145,60,leaf],sage=[115,166,56,leaf],pine=[48,103,66,leaf]
+const ivory=[159,166,155,glow],bronze=[183,100,57,trim]
 const V=(x:number,y:number,z:number)=>new Vector3(x,y,z)
 const raised=(p:Vector3,h:number)=>V(p.x,p.y+h,p.z)
 const radius=76, sill=23
@@ -159,7 +159,7 @@ export function* garden(town:TownSite,far:boolean,climb:Station[]) {
       for(let j=1;j<=4;j++){
         const f=j/4
         const q=raised(crown,f*rise+h*.68*f*(1-f)-h*.11*f*f).addScaledVector(a,radius*f)
-        const w=j===4?.02:radius*(.19-.025*j)
+        const w=j===4?.016:radius*(.14-.021*j)
         const u=q.clone().addScaledVector(side,w),v=q.clone().addScaledVector(side,-w)
         face([sage,pine,moss][(k+seed)%3],l,r,v,u)
         l=u;r=v
@@ -193,14 +193,17 @@ export function* garden(town:TownSite,far:boolean,climb:Station[]) {
           wall(r-6,y+.06,r-6.5,y+.06,cream)
           for(let k=y-5;k>Math.max(bottom+1,11);k-=4){
             wall(r+.06,k,r+.06,k+.53,amber)
-            wall(inner-.06,k,inner-.06,k+.52,amber)
+            if(inner!==17)wall(inner-.06,k,inner-.06,k+.52,amber)
           }
-          if(i%3===0 && bottom<0){
-            // Recesses under the balcony, facing the court.
-            const a=point(i,inner-.15,12),b=point(j,inner-.15,12)
-            const h=y-14
-            face(bronze,a,b,raised(b,h),raised(a,h))
-            face(cream,a,a.clone().lerp(b,.18),raised(a,h).lerp(raised(b,h),.18),raised(a,h))
+          if(inner===17){
+            // The crescent behind the turning court steps outward with
+            // each balcony, so its lower storeys see the garden overhead.
+            for(const h of [18,26,34,42]){
+              wall(16.8,h-1,15.45,h-.28,ceramic,true)
+              wall(15.45,h-.28,15.45,h+.32,cream,true)
+              wall(15.45,h+.32,17,h+.32,moss,true)
+            }
+            if(i%4===0)lantern(point(i,16,44))
           }
           if((i-start)%2===0)lantern(point(i,r-3,y))
         }
@@ -212,17 +215,32 @@ export function* garden(town:TownSite,far:boolean,climb:Station[]) {
         }
         cap(inner,r,bottom,y-1,rust)
         cap(inner,r,y-1,y,cream)
-        // Vertical ribs frame tall, luminous doors at the terrace ends.
-        const sign=k===start?-1:1
-        const front=(w:number,h:number)=>point(k,inner+w,h).addScaledVector(ring[(k+32)%128],sign*.12)
-        const span=r-inner
-        if(!far&&bottom<0)for(let l=12;l<y-5;l+=6){
-          for(let q=2;q<span-4;q+=5){
-            const p=front(q,l),s=front(q+3,l)
-            face(amber,p,s,raised(s,3.3),raised(p,3.3))
-            face(cream,raised(p,3.3),raised(s,3.3),front(q+2.35,l+4.1),front(q+.65,l+4.1))
+        if(far||bottom>0)continue
+        // Curved loggias at each street mouth. Keep the crown of the
+        // arch free for a planter, with the light recessed behind its lip.
+        const sign=k===start?-1:1,span=r-inner
+        const front=(w:number,h:number,depth:number)=>point(k,inner+w,h)
+          .addScaledVector(ring[(k+32)%128],sign*depth)
+        for(let l=12;l+5<y;l+=9){
+          const base=l+.35
+          for(let q=0;q<8;q++){
+            const a=q/8,b=(q+1)/8
+            const curve=(u:number)=>u*(1-u)*4
+            const at=(u:number,h:number,d:number)=>front(u*span,base+h,d*curve(u)+.06)
+            const band=(lo:number,hi:number,d:number,e:number,tint:Paint)=>{
+              const u=at(a,lo,d),v=at(b,lo,d),w=at(b,hi,e),x=at(a,hi,e)
+              face(tint,u,v,w,x)
+              if(d>.6||e>.6)barrier(u,v,w,x)
+            }
+            const tint=q===0||q===7?bronze:q===3||q===4?cream:amber
+            band(0,4.5,.25,.25,tint)
+            band(4.5,5.2,.25,1.3,ceramic)
+            band(5.2,5.7,1.3,1.4,cream)
+            band(5.7,6.2,1.4,.03,moss)
+            if(q%2===0)face(earth,at(a,0,.32),at(a+.018,0,.32),at(a+.043,4.5,.32),at(a+.025,4.5,.32))
           }
         }
+        palm(front(span*.5,y,-1.8),6+(k%4),k)
       }
       const step=r>70?3:r>40?4:6
       for(let i=start+2;i<end-1;i+=step){
@@ -240,6 +258,9 @@ export function* garden(town:TownSite,far:boolean,climb:Station[]) {
       yield
     }
   }
+  // Plant the centre as a grove with an open crown above the concourse.
+  // The sight line from the entry remains open below the first branches.
+  if(!far)for(const i of [84,93,102,111])palm(point(i,18,44),8+i%7,i)
   const glass=new BufferGeometry()
   glass.setAttribute('position',new Float32BufferAttribute(panes,3))
   glass.computeVertexNormals()
