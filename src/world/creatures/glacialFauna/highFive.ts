@@ -1,7 +1,7 @@
 import * as T from 'three/webgpu'
 import { registerPartner, STRIKE, type ContactPartner, type NpcContact } from '../../npcContact'
 import { keepsake } from '../keepsakes'
-import { solveLimb } from '../rig'
+import { padTurn, solveLimb } from '../rig'
 import { palmPad } from './yetiHands'
 import type { YetiSkeleton } from './yetiSkeleton'
 
@@ -17,10 +17,22 @@ const goal = { at: new T.Vector3(), turn: new T.Quaternion(), pad: new T.Vector3
 export function highFive(b: YetiSkeleton, contact: NpcContact) {
   const arm = b.arms[1], n = contact.meetNormal, w = contact.weight
   const { root, skull } = b
+  const hug = contact.hug
   const turn = Math.atan2(n.z, -n.x)
   const delta = T.MathUtils.euclideanModulo(turn - root.rotation.y + Math.PI, 2 * Math.PI) - Math.PI
   // Lead with the right shoulder so the two right hands can cross the midline.
-  b.chest.rotation.y += w * (.65 + T.MathUtils.clamp(delta, -.75, .75))
+  b.chest.rotation.y += w * (.65 + T.MathUtils.clamp(delta, -.75, .75)) + hug * delta
+  if (hug) {
+    // Cheek beside the hood, forearms outside the ribs and pads around the cape.
+    skull.rotation.x += .24 * hug
+    skull.rotation.y += .38 * hug
+    skull.rotation.z -= .28 * hug
+    b.jaw.rotation.z -= .11 * hug
+  }
+  if (!w) {
+    if (hug) embrace(b, contact, hug)
+    return 0
+  }
   // Look down to Rey's eyes, then follow his fingers into the strike.
   const focus = T.MathUtils.smoothstep(contact.elapsed, .16, .34) * (1 - T.MathUtils.smoothstep(contact.elapsed, .57, .84))
   gaze.copy(contact.rider)
@@ -43,7 +55,36 @@ export function highFive(b: YetiSkeleton, contact: NpcContact) {
   arm.lower.quaternion.slerp(saved[1], 1 - w)
   arm.foot.quaternion.slerp(saved[2], 1 - w)
   arm.fingers.quaternion.slerp(straight, w)
+  if (hug) embrace(b, contact, hug)
   return miss * root.scale.x
+}
+
+const inward = new T.Vector3(), fingers = new T.Vector3()
+function embrace(b: YetiSkeleton, contact: NpcContact, weight: number) {
+  const n = contact.meetNormal
+  b.root.getWorldQuaternion(frame).invert()
+  for (let i = 0; i < 2; i++) {
+    const arm = b.arms[i], s = arm.s
+    goal.at.copy(contact.rider).add(contact.embrace).addScaledVector(n, -.19)
+    goal.at.x += s * n.z * .225
+    goal.at.z -= s * n.x * .225
+    goal.at.y += .19 + s * .036
+    b.root.worldToLocal(goal.at)
+    inward.set(n.x - s * n.z * .55, .25, n.z + s * n.x * .55).applyQuaternion(frame)
+    fingers.set(s * n.z, -.16, -s * n.x).applyQuaternion(frame)
+    padTurn(fingers, inward, goal.turn)
+    palmPad(b, goal.pad)
+    goal.pole.set(.33, -.65, s)
+    saved[0].copy(arm.upper.quaternion)
+    saved[1].copy(arm.lower.quaternion)
+    saved[2].copy(arm.foot.quaternion)
+    solveLimb(arm, b.root, b.spec, goal)
+    arm.upper.quaternion.slerp(saved[0], 1 - weight)
+    arm.lower.quaternion.slerp(saved[1], 1 - weight)
+    arm.foot.quaternion.slerp(saved[2], 1 - weight)
+    arm.fingers.rotation.z = T.MathUtils.lerp(arm.fingers.rotation.z, .54, weight)
+  }
+  goal.pole.set(.05, -.7, 1)
 }
 
 // A pair of short noise transients through the game's existing muted cue bus.
@@ -86,7 +127,7 @@ export function greetingHands(scene: T.Object3D, group: T.Group, skeletons: Yeti
   }))
   const remove = partners.map(p => registerPartner(scene, p))
   return {
-    sparks,
+    sparks, partners,
     update() {
       sparks.visible = false
       for (let i = 0; i < partners.length; i++) {

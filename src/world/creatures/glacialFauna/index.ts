@@ -82,6 +82,8 @@ import { HARP_REACH, harpBody, harpGaze, harpGesture, harpHand, newHarpGesture, 
 import { FROST_AHEAD, harpPoint } from './yetiHarpWalk'
 import { atFire, cueFor, gatheringWeight, newYetiCue, type YetiContext } from './yetiLife'
 import { welcomeCue } from './yetiGreeting'
+import { CampHello } from './reunion'
+import { CushionWalk } from './cushionWalk'
 import { YETI_FAMILY, YETI_RIDER, type YetiAge } from './yetiSpecies'
 import { keystoneCelebrationFor } from '../celebrations'
 import { createYetiCelebrationWardrobe, type YetiWardrobeTarget } from './yetiCelebration'
@@ -412,10 +414,12 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
   }
   const fallbackSpeed = (id: number) => residents.speedOf(id)
 
+  const delivery = gathering ? new CushionWalk(scene, group, gathering, residents.yeti, plans.harp?.player.index) : undefined
   const warmSkins = function* (): Iterable<THREE.Mesh> {
     if (disposed) return
     yield* batch.warmMeshes(camera)
     yield greetings.sparks
+    if (delivery) yield delivery.mesh
     const festiveWarm = celebrationWardrobe.warmMesh()
     if (festiveWarm) yield festiveWarm
     // The middle pack shares the near cloth. The far pack uses plain wool.
@@ -476,6 +480,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     return best < reach ? smooth(reach - best, 0, reach * .6) : 0
   }
   const guest = { x: 0, z: 0, id: 0 }
+  const hello = new CampHello()
 
   // Eligibility changes in a single frame when a driver brakes or a resident
   // starts walking. Let the body take one stride to lift or lower its head.
@@ -608,7 +613,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
         }
       }
     }
-    if (one.greeting && look.cue) {
+    if (one.greeting && !one.greeting.delivering && look.cue) {
       const g = one.greeting, attention = welcomeCue(g, look.cue, shown)
       look.wave *= 1 - attention
       look.alert = Math.max(look.alert, attention)
@@ -616,7 +621,19 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
       const aside = g.stage === 'welcome' ? smooth(glance, 2.4, 3) * (1 - smooth(glance, 3.33, 4)) : 0
       if (attention > 0) turn = turnTo(b, g.guest.x, g.guest.z) - .52 * g.side * aside
     }
-    attend(look, turn, .7)
+    const partner = greetings.partners[one.index]
+    const walking = one.greeting
+    partner.welcome = walking?.lead && walking.leaving === Infinity
+      ? walking.stage === 'welcome' ? 'ready' : 'walking' : undefined
+    partner.seated = look.sit > .3
+    const welcome = gathering && Math.hypot(pose.x - gathering.hearth.x, pose.z - gathering.hearth.z) < 17
+      ? hello.attention(one.index) : 0
+    look.welcome = welcome
+    if (welcome) {
+      const way = hello.face(one.index, look, turnTo(b, hello.x, hello.z))
+      turn = THREE.MathUtils.lerp(turn, way, welcome)
+    }
+    attend(look, turn, .7 + welcome * 1.6)
     // A piece cut short, as by somebody who moves the sun, leaves the arms in the air. They come down from there.
     const eased = harp?.harp.player.index === one.index ? arms ??= new PoseFade(y.bones.arms.flatMap(a => [a.upper, a.lower, a.foot, a.fingers, a.thumb])) : undefined
     eased?.begin(now, tune && harp!.playing ? 'harp' : 'camp')
@@ -626,6 +643,13 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     b.shade.position.y = .014 + (one.ground(pose.x, pose.z) - pose.y) / one.member.spec.scale
     applyCreaturePose(b.rig, one.member, pose)
     y.animate(t, look)
+    delivery?.bend(one, y.bones)
+    const hug = partner.contact?.hug ?? 0
+    if (hug) {
+      // Bend the legs before the sole solve, then straighten into the lift.
+      y.bones.pelvis.position.y -= .34 * hug - .65 * partner.contact!.lift
+      y.bones.lumbar.rotation.z -= .16 * hug
+    }
     applyCreatureLegs(b.rig, one.member, pose)
     foldKnees(y.bones, one.member.spec.species.legs, look.sit)
     restHands(y.bones, look, pose, t, one.ground)
@@ -636,6 +660,8 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
       mallet.held = tune.held
     }
     eased?.carry()
+    hello.wave(one.index, y.bones, welcome * (1 - (partner.contact?.weight ?? 0)) * (1 - hug))
+    delivery?.hands(one, y.bones, offset[0].x, offset[0].z)
   }
 
   const glancePose = newCreaturePose(4)
@@ -739,8 +765,12 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     const target = guestOf(carrier, people, 40, guest)
     const warmth = greet(rider, target, dt)
     const turn = target > .02 ? turnTo(carrier, guest.x, guest.z) : .56 * Math.sin(t * .4)
-    attend(y.look, turn, .82)
-    ride(carrier.yeti!, carrier.pose, y, rider.member, rider.pose, y.look, down, land, t, warmth)
+    const baby = residents.yeti.length
+    const welcome = hello.attention(baby)
+    const way = hello.face(baby, y.look, turnTo(carrier, hello.x, hello.z))
+    attend(y.look, THREE.MathUtils.lerp(turn, way, welcome), .82 + welcome * 1.4)
+    ride(carrier.yeti!, carrier.pose, y, rider.member, rider.pose, y.look, down, land, t, Math.max(warmth, welcome))
+    hello.wave(baby, y.bones, welcome)
   }
 
   function update(seconds: number) {
@@ -812,6 +842,14 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
       context.speech = yetiSpeechAt(gathering.seed, voiceTime + gathering.phase, exchange)
     } else {
       context.speech = undefined
+    }
+    if (gathering && !frozen) {
+      delivery?.update(shown, offset[0].x, offset[0].z)
+      const player = scene.userData.playerVehicleCache?.active
+      const p = player?.kind === 'rey' && !player.zorbed && !player.isHoverboarding ? player.object.position : undefined
+      const x = p ? p.x - offset[0].x : 0, z = p ? p.z - offset[0].z : 0
+      hello.update(Math.min(.1, dt), !!p && Math.hypot(x - gathering.hearth.x, z - gathering.hearth.z) < 16 &&
+        Math.abs(p.y - gathering.hearth.y) < 4, x, z)
     }
     if (offset[0].near) for (const b of bodies) {
       if (!b.yeti || !b.one) continue
@@ -967,6 +1005,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     if (disposed) return
     disposed = true
     greetings.dispose()
+    delivery?.dispose()
     unregisterMarks(); unregisterWildlife(); unhear()
     group.removeFromParent()
     if (warming) (game as Game).remove(warmUp)

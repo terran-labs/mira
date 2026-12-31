@@ -3,6 +3,8 @@ import * as T from 'three/webgpu'
 import { retire } from '../../core/retire'
 import type { ReyPoseInput, ReyRig } from './ReyRig'
 import { boardDeckHeight, REY_BOARD_LENGTH, REY_BOARD_WIDTH } from './boardContact'
+import { riderContact } from '../../world/npcContact'
+import type { Vector3 } from 'three/webgpu'
 import { REY_REST_HEIGHT, reyCapeDrag, reyTailWave } from './params'
 
 const LINEN = '#eee0c8'
@@ -138,6 +140,7 @@ export class ReyDrape {
   private readonly boardToTorso = new T.Matrix4()
   private readonly torsoToBoard = new T.Matrix4()
   private boardContact = false
+  private cushion?: Readonly<Vector3>
   private deckSide = 1
   private readonly ground = { point: new T.Vector3(), normal: new T.Vector3() }
   private readonly local = new T.Matrix4()
@@ -396,6 +399,7 @@ export class ReyDrape {
     this.groundNormalTorso.copy(this.ground.normal).transformDirection(this.invTorsoWorld).normalize()
 
     this.writeTail(speed, board, glide, safeTail, safeLift, bounded(flick, -1, 1), free)
+    this.cushion = p.cushion
     this.prepareContacts(p, seat)
     this.writeCape(
       p, speed, forward, lateral, vertical, safeGather, loose, clearance,
@@ -599,6 +603,8 @@ export class ReyDrape {
       .applyQuaternion(this.frameRotation.setFromRotationMatrix(this.torsoMatrix).invert())
     if (transferring) air.copy(frame).negate()
     air.add(this.windTorso).addScaledVector(this.gravity, -hearth * (3.4 + .7 * Math.sin(this.breezePhase * 2)))
+    const lift = riderContact(this.rig.object)?.lift ?? 0
+    if (lift) air.z += lift * (9 + 2 * Math.sin(this.breezePhase * 3))
     if (this.wing > 0) {
       // He sinks under a board held a forearm above his head. The air that would lift the
       // cape into his raised arms meets the deck first, and what reaches the cloth runs
@@ -811,6 +817,14 @@ export class ReyDrape {
       const center = 1 - smoothstep(Math.abs(v.x), .18, .31)
       v.z = Math.max(v.z, lerp(-.12, .118, center) + .052 * center * smoothstep(v.y, -.36, .04))
       if (v.y > .39 && Math.abs(v.x) < .16) v.z = Math.max(v.z, .132)
+    }
+    // Also project the final pleats. A simulation-only constraint lets
+    // the binding cut through the welt between neighbouring particles.
+    if (this.cushion) {
+      const q = this.separation.copy(v).applyMatrix4(this.torsoWorld)
+      const r = Math.hypot(q.x - this.cushion.x, q.z - this.cushion.z)
+      const support = this.cushion.y + .415 - .09 * smoothstep(r, .55, .69) - .292 * smoothstep(r, .713, .83)
+      if (q.y < support) v.copy(q.setY(support)).applyMatrix4(this.invTorsoWorld)
     }
     if (!this.boardContact) return
     const q = this.separation.copy(v).applyMatrix4(this.torsoToBoard)

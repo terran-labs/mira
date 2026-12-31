@@ -1,0 +1,156 @@
+import { expect, it, onTestFinished } from 'vitest'
+import * as T from 'three/webgpu'
+import { ReyRig } from '../../src/vehicles/rey/ReyRig'
+import { ReySocial } from '../../src/vehicles/rey/social'
+import { CUSHION_TOP, deliveries, type HearthDelivery } from '../../src/world/npcContact'
+import { registerWildlifeSource } from '../../src/world/wildlifeRegistry'
+import { greetingHands } from '../../src/world/creatures/glacialFauna/highFive'
+import { CampHello } from '../../src/world/creatures/glacialFauna/reunion'
+import { CushionWalk } from '../../src/world/creatures/glacialFauna/cushionWalk'
+import { Residents } from '../../src/world/creatures/glacialFauna/residents'
+import { solsticeCushion } from '../../src/world/creatures/glacialFauna/solsticeCushion'
+import { yetiLookAtRest } from '../../src/world/creatures/glacialFauna/yeti'
+import { yetiMotion } from '../../src/world/creatures/glacialFauna/yetiPose'
+import { yetiSkeleton } from '../../src/world/creatures/glacialFauna/yetiSkeleton'
+import { YETI_FAMILY } from '../../src/world/creatures/glacialFauna/yetiSpecies'
+import { harpWorld } from './harpWorld'
+
+const pose = { dt: 1 / 60, speed: 0, forwardSpeed: 0, lateralSpeed: 0, verticalSpeed: 0, steer: 0,
+  grounded: true, boardBlend: 0, bankRad: 0, glideBlend: 0, towed: false, crouch: 0 }
+function friend() {
+  const root = new T.Group()
+  const build = { tall: 1, girth: 1, head: 1, eye: 1, arm: 1, shag: .057, stoop: .25, grey: 0 }
+  const b = yetiSkeleton(root, [], 1.05, build, 1)
+  const rig = { root, trunk: b.trunk, legs: b.limbs }
+  return { b, root, motion: yetiMotion(rig, b, build) }
+}
+
+it('turns the chest and face, opens the smile and raises a waving palm at every seat and in the sling', () => {
+  const hello = new CampHello()
+  hello.update(2, true, 10, 2)
+  const angles = new Set<number>()
+  for (let i = 0; i <= YETI_FAMILY.length; i++) {
+    const { b, motion } = friend()
+    const look = yetiLookAtRest()
+    look.turn = hello.face(i, look, .96)
+    motion.animate(2, look)
+    hello.wave(i, b, look.welcome!)
+    expect(b.jaw.rotation.z).toBeLessThan(0)
+    for (const joint of [b.chest, b.skull]) {
+      const gaze = new T.Vector3(1, 0, 0).applyQuaternion(joint.getWorldQuaternion(new T.Quaternion()))
+      expect(gaze.z).toBeLessThan(-.1)
+    }
+    const arm = b.arms[i % 2 ? 0 : 1]
+    angles.add(arm.lower.rotation.x)
+    expect(arm.foot.getWorldPosition(new T.Vector3()).y).toBeGreaterThan(arm.upper.getWorldPosition(new T.Vector3()).y)
+  }
+  expect(angles.size).toBeGreaterThan(2)
+})
+
+it('walks to the clap, lifts only after contact, holds and lands without a step in height', () => {
+  const scene = new T.Scene(), group = new T.Group(), rig = new ReyRig(), social = new ReySocial()
+  const { b, motion, root } = friend()
+  scene.add(group, rig.object)
+  group.add(root)
+  rig.object.position.set(0, .92, 2)
+  root.position.z = -1.24
+  root.rotation.y = -Math.PI / 2
+  scene.userData.playerVehicleCache = { active: { rig } }
+  const hands = greetingHands(scene, group, [b])
+  const off = registerWildlifeSource(visit => visit(0, 0, -1.24, 1, 2, 'glacial-yeti', 'a Yeti family', true, 14))
+  onTestFinished(() => { off(); hands.dispose(); rig.dispose() })
+  const p = rig.object.position, look = yetiLookAtRest()
+  let peak = 0, held = 0, last = 0, clap = false, landed = false
+  social.startGreeting()
+  for (let i = 0; i < 480; i++) {
+    const sc = social.step(pose.dt, true, false, 0, p.y, p.z, 0, -1, rig.object.quaternion, scene, 0)
+    p.z += sc.velZ * pose.dt
+    rig.update({ ...pose, greet: sc.greetWeight, socialClock: sc.socialClock })
+    motion.animate(i * pose.dt, look)
+    hands.update()
+    const state = social.snapshot
+    clap ||= hands.sparks.visible
+    if (state.lift) expect(clap).toBe(true)
+    if (state.lift >= .41) held += pose.dt
+    peak = Math.max(peak, state.lift)
+    const y = rig.pelvis.position.y
+    if (i) expect(Math.abs(y - last)).toBeLessThan(.06)
+    last = y
+    if (peak && !state.hug && !state.lift) { landed = true; break }
+    for (const part of [rig.leftLeg.ankle, rig.rightArm.wrist, b.arms[0].foot, b.arms[1].foot]) {
+      part.updateWorldMatrix(true, false)
+      if (!part.matrixWorld.elements.every(Number.isFinite)) throw Error('Invalid limb transform')
+    }
+  }
+  expect(peak).toBeGreaterThanOrEqual(.35)
+  expect(peak).toBeLessThanOrEqual(.48)
+  expect(held).toBeGreaterThan(1.1)
+  expect(held).toBeLessThan(1.4)
+  expect(landed).toBe(true)
+})
+
+it('makes closed, smoothly shaded wool without textures', () => {
+  const wool = solsticeCushion()
+  onTestFinished(wool.dispose)
+  const { geometry, material } = wool.mesh
+  expect(material.map).toBeNull()
+  expect(material.flatShading).toBe(false)
+  const { position, normal } = geometry.attributes
+  expect(position.array.every(Number.isFinite)).toBe(true)
+  for (let i = 0; i < normal.count; i++) {
+    const length = new T.Vector3().fromBufferAttribute(normal, i).length()
+    if (!(Math.abs(length - 1) < .001)) throw Error('Bad wool normal')
+  }
+  const edges = new Map<number, number>(), index = geometry.index!.array
+  for (let i = 0; i < index.length; i++) {
+    const a = index[i], b = index[i % 3 === 2 ? i - 2 : i + 1]
+    const key = Math.min(a, b) * position.count + Math.max(a, b)
+    edges.set(key, (edges.get(key) ?? 0) + 1)
+  }
+  expect(new Set(edges.values())).toEqual(new Set([2]))
+})
+
+it('carries a cushion across the real hearth and leaves it on the requested patch of snow', () => {
+  const { data, plans, sampler } = harpWorld(526290)
+  const site = plans.gathering!, { hearth: h, approach: a } = site
+  const family = new Residents(plans, sampler, data.size)
+  const group = plans.yetiPlan.groups[0], start = group.cycle + plans.campRest!.arrive - group.phase + 8
+  const scene = new T.Scene(), walk = new CushionWalk(scene, new T.Group(), site, family.yeti, plans.harp?.player.index)
+  onTestFinished(() => walk.dispose())
+  const seat = new T.Vector3(h.x + 2.95 * a.x, 0, h.z + 2.95 * a.z)
+  seat.y = sampler.heightAt(seat.x, seat.z)
+  const request: HearthDelivery = { seat, stage: 'requested' }
+  const stages = new Set<string>()
+  let high = 0
+  for (let i = 0; i < 480; i++) {
+    const t = start + i / 20
+    if (i === 20) deliveries.set(scene, request)
+    walk.update(t, 0, 0)
+    family.watch([], t, .05)
+    for (const one of family.yeti) family.advance(one, t, t, [], [])
+    stages.add(request.stage)
+    if (walk.mesh.visible) high = Math.max(high, walk.mesh.position.y - seat.y)
+    if (request.stage === 'clear') break
+  }
+  expect(high).toBeGreaterThan(.65)
+  expect(stages).toEqual(new Set(['requested', 'carry', 'lower', 'placed', 'clear']))
+  expect(walk.mesh.position.distanceTo(seat)).toBeLessThan(.01)
+})
+
+it('rests the suit on the centre tuft with crossed boots, open knees and the hem above the wool', () => {
+  const rig = new ReyRig(), cushion = new T.Vector3()
+  onTestFinished(() => rig.dispose())
+  rig.object.position.y = .92
+  for (let i = 0; i < 120; i++) rig.update({ ...pose, hearth: Math.min(1, i / 60), cushion })
+  const pos = (part: T.Object3D) => part.getWorldPosition(new T.Vector3())
+  expect(pos(rig.pelvis).y - .149).toBeCloseTo(CUSHION_TOP, 2)
+  expect(pos(rig.leftLeg.knee).x).toBeLessThan(-.2)
+  expect(pos(rig.rightLeg.knee).x).toBeGreaterThan(.2)
+  expect(pos(rig.leftLeg.ankle).x).toBeGreaterThan(pos(rig.rightLeg.ankle).x)
+  const cape = rig.object.getObjectByName('rey-drape') as T.Mesh
+  const p = cape.geometry.attributes.position
+  for (let i = 0; i < 27 * 18; i++) {
+    const v = cape.localToWorld(new T.Vector3().fromBufferAttribute(p, i))
+    expect(v.y).toBeGreaterThan(Math.hypot(v.x, v.z) < .55 ? .38 : .01)
+  }
+})

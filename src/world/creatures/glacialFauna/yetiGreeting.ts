@@ -74,6 +74,20 @@ export class Greeting {
   readonly guest = { x: 0, z: 0 }
   mark: Point
   leaving = Infinity
+  lead = false
+  delivering = false
+
+  deliver(x: number, z: number, side: number, t: number) {
+    this.delivering = true
+    this.lead = false
+    this.leaving = Infinity
+    this.guest.x = x
+    this.guest.z = z
+    const a = this.site.approach
+    this.mark = { x: x + a.x * .99 + side * a.z * .48, z: z + a.z * .99 - side * a.x * .48 }
+    this.gate = true
+    if (this.stage === 'welcome') this.change('approach', t)
+  }
 
   constructor(readonly one: Resident, readonly side: number, readonly start: number, readonly site: YetiGathering) {
     const seat = site.seats[one.index]
@@ -239,7 +253,7 @@ export function hearthWelcome(site: YetiGathering, family: Resident[], size: num
       lastSeen = t
     }
     if (visitor === undefined) {
-      if (!guest) return
+      if (!guest || family.some(one => one.greeting?.delivering)) return
       const left = ready(family[9])
       const first = family[left ? 9 : 8]
       if (!ready(first)) return
@@ -253,6 +267,7 @@ export function hearthWelcome(site: YetiGathering, family: Resident[], size: num
       visitor = guest.id
       const side = left === (second === opposite) ? -1 : 1
       first.greeting = new Greeting(first, side, t + .38, site)
+      first.greeting.lead = true
       second.greeting = new Greeting(second, -side, t + (second === opposite ? .74 : 1.35), site)
     }
     if (guest && pair && gap(pair.origin, here) > .36) pair = places(site, here, vehicles, size) ?? pair
@@ -260,6 +275,7 @@ export function hearthWelcome(site: YetiGathering, family: Resident[], size: num
       const g = one.greeting
       if (!g) continue
       if (g.stage === 'sit' && t > g.since + rise) { one.greeting = undefined; continue }
+      if (g.delivering) continue
       if (guest && pair && g.leaving === Infinity) {
         g.mark = g.side < 0 ? pair.left : pair.right
         g.guest.x = here.x; g.guest.z = here.z

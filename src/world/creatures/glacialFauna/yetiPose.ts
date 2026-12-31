@@ -78,7 +78,8 @@ export function yetiMotion(rig: CreatureRig, b: YetiSkeleton, build: BipedBuild)
     const cue = v.cue
     const idle = (1-v.alert)*(1-pace)*(1-huddle)*(1-press)
     const scan = (lag: number) => .39*Math.tanh(2.2*sin((t-lag)*.31+.49*sin(.43*(t-lag))))*idle
-    const limit = forest ? 1.85 : .82
+    const welcome = v.welcome ?? 0
+    const limit = forest ? 1.85 : .82 + 1.48 * welcome
     const meet = v.meet ?? 0
     const look = (part: 'head' | 'chest' | 'neck' | 'eyes', lag: number) => {
       const free = clamp(v.gaze?.[part] ?? v.turn, -limit, limit) * v.alert + scan(lag)
@@ -90,7 +91,7 @@ export function yetiMotion(rig: CreatureRig, b: YetiSkeleton, build: BipedBuild)
     }
     b.pelvis.position.set(0, -.125*bounce-(forest ? .045 : .012)*pace, (forest ? .059 : .038)*sway)
     b.pelvis.rotation.set(.036*sway, .062*twist, 0)
-    b.spine.spread(-.28*lowerChild-.14*twist+(forest ? .39 : .17)*look('chest', .33)+.48*play*sin(t*1.25) + (cue?.twist ?? 0),
+    b.spine.spread(-.28*lowerChild-.14*twist+(forest ? .39 : .17 + .39*welcome)*look('chest', .33)+.48*play*sin(t*1.25) + (cue?.twist ?? 0),
       -.069*pace-.37*fold-.105*sit-.24*huddle-.08*build.stoop+.019*breath-.09*bounce-.19*press-.34*lowerChild - (cue?.lean ?? 0),
       .052*sway+.27*press+.25*lowerChild + (cue?.sway ?? 0) + (v.rock ?? 0))
     b.chest.position.set(0, (.34 + .011 * breath) * build.tall, 0)
@@ -133,7 +134,8 @@ export function yetiMotion(rig: CreatureRig, b: YetiSkeleton, build: BipedBuild)
     b.lids.position.y = b.gaze.position.y
     b.lids.position.z = b.gaze.position.z
     b.lids.rotation.z = b.lidArc * (1 - blink) * (1 - .13 * huddle)
-    const opening = clamp(cue?.voiceOpen ?? 0, 0, 1)
+    // The cheek corners stay on the skull while the lower lip opens.
+    const opening = Math.max(clamp(cue?.voiceOpen ?? 0, 0, 1), welcome * (.84 + .09 * breath))
     b.jaw.rotation.z = .075*v.alert-.055*play*(.5+.5*sin(t*2.9))-.009*(1+breath) - .22 * opening
     for (const [i, limb] of b.arms.entries()) {
       const { s, clavicle, upper, lower, foot, thumb, fingers } = limb
