@@ -14,8 +14,7 @@ function rider() {
   const rig = new ReyRig()
   onTestFinished(() => rig.dispose())
   const body = rig.object.getObjectByName('rey-sculpt-body') as SkinnedMesh
-  const drape = rig.object.getObjectByName('rey-drape') as Mesh
-  return { rig, body, drape }
+  return { rig, body }
 }
 
 it('carries the hip width through the thighs and calves without a projecting seat', () => {
@@ -97,7 +96,8 @@ it.each([0, 1] as const)('keeps the cuff halfway round the moving curve and ever
   }
   expect(new Set(edges.values())).toEqual(new Set([2]))
   const point = new Vector3(), centres = Array.from({ length: rings + 1 }, () => new Vector3())
-  let rest: Vector3 | undefined, movement = 0
+  const axis = new Vector3(), edge = new Vector3()
+  let rest: Vector3 | undefined, movement = 0, minAdvance = Infinity
   for (const pose of [idle, run, board, { ...run, glideBlend: .4, grounded: false },
     { ...idle, crouch: 1 }, { ...idle, hearth: 1 }]) {
     for (let frame = 0; frame < 20; frame++) {
@@ -111,6 +111,16 @@ it.each([0, 1] as const)('keeps the cuff halfway round the moving curve and ever
         c.divideScalar(count)
         if (i) length += c.distanceTo(centres[i - 1])
         if (i === cuff) covered = length
+        // A closed mesh can still fold inside out on the inner bend.
+        // Follow each longitudinal edge through the armored section.
+        if (i > 0 && i <= cuff) {
+          axis.subVectors(c, centres[i - 1]).normalize()
+          for (let j = 0; j < sides; j++) {
+            const v = start + i * sides + j
+            edge.fromBufferAttribute(p, v).sub(point.fromBufferAttribute(p, v - sides))
+            minAdvance = Math.min(minAdvance, edge.dot(axis))
+          }
+        }
       }
       expect(covered / length).toBeGreaterThanOrEqual(.48)
       expect(covered / length).toBeLessThanOrEqual(.55)
@@ -119,6 +129,7 @@ it.each([0, 1] as const)('keeps the cuff halfway round the moving curve and ever
       movement = Math.max(movement, relative.distanceTo(rest))
     }
   }
+  expect(minAdvance).toBeGreaterThan(0)
   expect(movement).toBeGreaterThan(.1)
 })
 
