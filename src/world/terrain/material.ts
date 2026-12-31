@@ -2736,6 +2736,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const groundBiomeListeners = new Set<() => void>()
   let biomeLava = false
   let biomeSeam = false
+  let biomeFire = false
   let biomeAlpine = false
   let biomeAscent = false
   let biomeSierra = false
@@ -4120,7 +4121,18 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     }
     const crack = crackDark(), hollow: GroundNode = crack ? float(bakedAo).mul(float(1).sub(crack.mul(FAULT_CRACK.shade))) : bakedAo
     // Restore the original graph only when leaving a glazed or a cracked variant.
-    const ownAo = crack ? skipInNormalsPrePass(hollow, float(1)) : groundAo
+    let ownAo = crack ? skipInNormalsPrePass(hollow, float(1)) : groundAo
+    if (biomeFire) {
+      // A central difference blends both slopes over two grid cells. Use
+      // the actual drawn plane on the bare ridges, keeping detail in soil.
+      const natural = max(curRoadPad.paved, max(curRoadPad.padMask, curRoadPad.padShoulder)).oneMinus().clamp(0, 1)
+      const glass = smoothstep(.1, .9, volcanic).mul(natural).toVar()
+      const face = positionView.dFdx().cross(positionView.dFdy()).toVar()
+      const oriented = face.mul(face.dot(shadedNormal).sign().div(max(face.length(), 1e-10)))
+      material.normalNode = mix(vec3(shadedNormal), oriented, glass).normalize()
+      material.roughnessNode = mix(float(material.roughnessNode as GroundNode), float(.76), glass)
+      ownAo = skipInNormalsPrePass(hollow.mul(mix(float(1), float(.29), glass)), float(1))
+    }
     if (material.aoNode !== ownAo) material.aoNode = ownAo
     if (!banks || !biomeLava) {
       if ((biomeAlpine || biomeGlacial) && !biomeLava) {
@@ -4175,7 +4187,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
    */
   const switches = () => [
     rich, geologyOn, geoTier2, leanMobile, includeDecking, graniteGrainOn, banks && biomeLava, !!coverShade,
-    biomeSnow, biomeLava, biomeSeam, biomeAlpine, biomeAscent, biomeSierra, biomeGranitic, biomePbrRocks && biomeGranitic,
+    biomeSnow, biomeLava, biomeSeam, biomeFire, biomeAlpine, biomeAscent, biomeSierra, biomeGranitic, biomePbrRocks && biomeGranitic,
     biomeRouteLook, biomeSparkle, biomeMars, biomeDesert, biomeTrack, biomeAccent, biomeVolcanicBands, biomeWetShore,
     biomeKalraith, biomeBadlands, biomeGlacial, biomeGranitic && resolvedQualityProfile() === 'mobile', bedBreakOn, bedBlocks, biomeDdgi,
     biomeLayeredPack ? 1 + TERRAIN_PBR_PACK_IDS.indexOf(biomeLayeredPack) : 0,
@@ -4766,6 +4778,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         || plantTurf() !== (nextAlpine && nextGranitic && biomePbrRocks)
       biomeLava = nextLava
       biomeSeam = nextSeam
+      biomeFire = look === 0
       biomeSnow = nextSnow
       biomeAlpine = nextAlpine
       biomeAscent = nextAscent

@@ -66,8 +66,14 @@ function* packClipmapSteps(data: TerrainData, cavity: boolean, holes: boolean): 
     || (data.lava?.pools && data.lava.pools.length > 0)
     || (data.inlandLakes && data.inlandLakes.length > 0),
   )
-  if (hasCaves || hasBases || crown || hasWater) {
+  if (hasCaves || hasBases || crown || hasWater || data.fireShelves) {
     weldedMask = new Uint8Array(n * n)
+    // Glass ridges share the collision planes right up to the lip.
+    if (data.fireShelves) {
+      for (let z = 0; z < n; z++) for (let x = 0; x < n; x++) {
+        if (volcanic[z * row + x] > .5) weldedMask[z * n + x] = 1
+      }
+    }
     const stampWeldedDisk = (wx: number, wz: number, radius: number) => {
       const cx = (wx + halfSize) * invCell, cz = (wz + halfSize) * invCell
       const r = radius * invCell, r2 = r * r

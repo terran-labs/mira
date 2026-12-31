@@ -1,0 +1,94 @@
+import type { TerrainLayout } from './generate'
+import type { TerrainSettings } from './settings'
+import { hash2, smoothstep } from './noise'
+
+interface Fold {
+  x: number; z: number; dx: number; dz: number
+  length: number; gap: number; bias: number; rake: number
+}
+
+/** Scatter finite straight fractures across the cooled flows. Neighbouring
+ * rows start at different stations. Gaps leave low tables between them. */
+function fracturePlan(l: TerrainLayout, s: TerrainSettings) {
+  const size = l.half * 2
+  const broken = smoothstep(.2, .68, s.cragDensity)
+  const high = smoothstep(124, 182, s.mesaHeight)
+  const rows = Math.max(3, Math.round(size / (56 - 17 * broken - 11 * high)))
+  const cols = Math.max(3, Math.round(size / (166 - 104 * broken - 40 * high)))
+  const pitch = size / rows, span = size / cols
+  const wind = Math.atan2(l.windZ, l.windX)
+  const alongX = Math.abs(l.windX) > Math.abs(l.windZ)
+  const n = Math.ceil(size / 32), scale = n / size
+  const bins = Array.from({ length: n * n }, (): Fold[] => [])
+  const legs: Fold[] = []
+  for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) {
+    const h = hash2(i, j, l.seeds.ridge)
+    if (h % 3 === 0) continue
+    const k = hash2(i, j, l.seeds.spire)
+    const a = (i + .25 + (k & 255) / 510) * pitch - l.half
+    const b = (j + ((k >>> 8) & 255) / 256) * span - l.half
+    const x = alongX ? a : b, z = alongX ? b : a
+    const angle = wind + (((h >>> 16) & 255) / 255 - .5) * 1.13 + (k % 8 === 0 ? 1.36 : 0)
+    const dx = Math.cos(angle), dz = Math.sin(angle)
+    const length = span * ((k % 7 === 0 ? .42 : .95) + (k >>> 24) / 512)
+    const gap = (h & 15) === 0 ? 18 : 4 + ((h >>> 4) & 7) * (.95 - .43 * broken)
+    const bias = ((h >>> 11) & 7) * .16 - .56
+    const rake = ((k >>> 16) & 255) / 255 - .5
+    const leg = { x, z, dx, dz, length, gap, bias, rake }
+    legs.push(leg)
+    // Index only the bins touched by the two slopes. Translate across
+    // the seam once here so every height query uses the same local plane.
+    const across = gap + 24, along = length * .5 + Math.abs(rake) * across
+    const rx = Math.abs(dx) * across + Math.abs(dz) * along
+    const rz = Math.abs(dz) * across + Math.abs(dx) * along
+    const x0 = Math.floor((x + l.half - rx) * scale), x1 = Math.floor((x + l.half + rx) * scale)
+    const z0 = Math.floor((z + l.half - rz) * scale), z1 = Math.floor((z + l.half + rz) * scale)
+    for (let u = x0; u <= x1; u++) for (let v = z0; v <= z1; v++) {
+      const wx = Math.floor(u / n), wz = Math.floor(v / n)
+      bins[(v - wz * n) * n + u - wx * n].push(wx || wz ? { ...leg, x: x - wx * size, z: z - wz * size } : leg)
+    }
+  }
+  return { legs, n, bins, scale }
+}
+
+type Plan = ReturnType<typeof fracturePlan>
+const plans = new WeakMap<TerrainLayout, Plan>()
+
+export function fractures(l: TerrainLayout, s: TerrainSettings) {
+  let plan = plans.get(l)
+  if (!plan) plans.set(l, plan = fracturePlan(l, s))
+  return plan
+}
+
+export interface Crust { glass: number }
+
+/** Three planes, steepening from 7 to 16 to 26 degrees toward the lip. */
+export function foldHeight(back: number) {
+  return Math.max(0, (24 - back) * .123) + Math.max(0, (16 - back) * .164)
+    + Math.max(0, (9 - back) * .201)
+}
+
+export function pressure(l: TerrainLayout, s: TerrainSettings, x: number, z: number, mask: Crust) {
+  const { n, bins, scale } = fractures(l, s)
+  const size = l.half * 2
+  x -= Math.floor((x + l.half) / size) * size
+  z -= Math.floor((z + l.half) / size) * size
+  const i = Math.floor((x + l.half) * scale)
+  const j = Math.floor((z + l.half) * scale)
+  let height = 0
+  mask.glass = 0
+  for (const leg of bins[j * n + i]) {
+    const u = x - leg.x, v = z - leg.z
+    const d = u * leg.dx + v * leg.dz
+    const back = Math.abs(d) - leg.gap
+    if (back >= 24) continue
+    const end = leg.length * .5 - Math.abs(v * leg.dx - u * leg.dz + d * leg.rake)
+    if (end <= 0) continue
+    // Plane cuts at the two ends close the crack and leave a way out.
+    const climb = foldHeight(Math.max(0, back)) * (1 + Math.sign(d) * leg.bias / 8)
+    const relief = Math.min(climb, end * .49) + Math.min(0, back) * 1.31
+    height = Math.max(height, relief)
+    mask.glass = Math.max(mask.glass, smoothstep(0, 6, end) * smoothstep(16, 10, back))
+  }
+  return height
+}

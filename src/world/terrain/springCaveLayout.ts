@@ -176,6 +176,8 @@ function seatPool(data: TerrainData, ground: HeightSampler, river: LavaRiver, ra
     && (rest.length < 2 || distanceToPolyline(rest, false, x, z) >= radius + cell)
   let seat: { x: number; z: number } | undefined, least = Infinity
   for (const turn of SEAT_TURNS) {
+    // A wide molten ribbon folds over itself on a sharp turn out of its source.
+    if (data.settings.kind === KIND_VOLCANIC && data.settings.look === 0 && data.layout.massif === 1 && Math.abs(turn) > .5) continue
     const c = Math.cos(turn), s = Math.sin(turn), outX = dx * c - dz * s, outZ = dx * s + dz * c
     for (let back = radius + cell; back <= SEAT_REACH; back += 3) {
       const x = mouth.x - outX * back, z = mouth.z - outZ * back

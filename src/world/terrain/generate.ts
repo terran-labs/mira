@@ -23,6 +23,8 @@
  * the determinism rules this file must follow.
  */
 import { sealSeam } from './sampler'
+import { fireLand } from './fireLand'
+import { bladePass, type BladeCluster, type Shelf } from './obsidianBlades/layout'
 import { hasPonds, pondPass, sculptPass, type SculptStamp } from './sculpt'
 import { keepOffPass, scatterPass, type KeepOut, type ScatterStamp } from './scatter'
 import { standingForestPasses } from './standingForest'
@@ -325,6 +327,8 @@ export interface TerrainLayout {
 }
 
 export interface TerrainData {
+  bladeClusters?: BladeCluster[]
+  fireShelves?: Shelf[]
   seed: number
   settings: TerrainSettings
   /** Side length in metres, centred on the origin. */
@@ -547,6 +551,12 @@ export function computeLayout(seed: number, s: TerrainSettings, size: number): T
     centreZ: north, pads: spawns,
     maskAt: (x, z) => islandMask(L, s, x, z),
   })
+  if (s.kind === KIND_VOLCANIC && s.look === 0 && L.massif === 1) {
+    for (const peak of L.peaks) {
+      peak.type = 'cone'
+      peak.height = Math.min(.68 * peak.radius, s.mesaHeight * (.37 + .42 * ((peak.seed >>> 0) / 4294967296)))
+    }
+  }
   return L
 }
 
@@ -972,6 +982,7 @@ function terrace(v: number, steps: number, steepness: number): number {
 
 /** Volcanic influence of the last `shapeHeight` call. */
 export let shapeVolcanic = 0
+const crust = { glass: 0 }
 const BADLANDS_SCRATCH: BadlandsProvinces = { painted: 1, alkali: 0, basalt: 0, hoodoo: 0 }
 const KALRAITH_GEO_SCRATCH: KalraithObsidianGeology = { zone: 0, spine: 0, junction: 0, benchEdge: 0 }
 
@@ -1291,6 +1302,21 @@ function evalShapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: num
     fine = pperlin(x * kDetail, z * kDetail, S.detail, cDetail, cDetail)
   }
 
+  if (s.kind === KIND_VOLCANIC && s.look === 0 && L.massif === 1) {
+    h = fireLand(L, s, x, z, localZ, r, ux, uz, field(F.roll), fine, rr, h, crust)
+    if (!s.dry && r < v.calderaRadius * 1.35) {
+      h = evalSummit(L, s, v, S, ux, uz, r, 0, v.calderaRadius, rimRadius(v), h)
+    }
+    shapeVolcanic = Math.max(smoothstep(v.radius, v.radius * .56, r), crust.glass)
+    const pad = L.spawns[0]
+    if (pad && Math.abs(r - L.spawnRadius) < SPAWN_BLEND_RADIUS) {
+      const dx = wrapDelta(x, pad.x, worldSize), dz = wrapDelta(z, pad.z, worldSize)
+      const f = smoothstep(SPAWN_FLAT_RADIUS, SPAWN_BLEND_RADIUS, Math.sqrt(dx * dx + dz * dz))
+      h = SPAWN_LEVEL + (h - SPAWN_LEVEL) * f
+      shapeVolcanic *= f
+    }
+    return h
+  }
   let warpReady = false
   let wx = 0
   let wz = 0
@@ -1864,6 +1890,9 @@ export const ridgeSmoothPass: TerrainPass = {
       }
     }
     for (const l of data.inlandLakes ?? []) protectWriteDisk(l.x, l.z, l.radius + 12)
+    for (const s of data.fireShelves ?? []) {
+      protectWriteDisk(s.x - .5 * s.length * Math.sin(s.heading), s.z - .5 * s.length * Math.cos(s.heading), s.length)
+    }
     if (data.lava.lake) protectWriteDisk(data.lava.lake.x, data.lava.lake.z, data.lava.lake.radius + 12)
     for (const p of data.lava.pools) {
       if (p.hotSpring) continue
@@ -1912,6 +1941,8 @@ export const ridgeSmoothPass: TerrainPass = {
       for (let ix = 0; ix < period; ix++) {
         if (writeProtected[sRow + ix]) continue
         const idx = hRow + ix
+        // Leave the breaks between glass plates in the original heightfield.
+        if (data.fireShelves && data.volcanic[idx] > .5 && roadDist[idx] > 20) continue
         const cur = heights[idx]
         const b = base[idx]
         if (postRoad && roadSrc && roadZone && roadZone[sRow + ix]) {
@@ -2056,7 +2087,11 @@ export function passesForWorld(data: Pick<TerrainData, 'settings'>): TerrainPass
   // Revisions 0 and 1 of the glacial basin keep their own pipeline, so their saves keep their ground.
   // From revision 2 an Alpine world runs the core planetary generator (#762, the owner).
   if (usesGlacialBasinPasses(data)) return [sierraBasinPass, cliffShelterPass, forestPass]
-  return defaultPasses()
+  const passes = defaultPasses()
+  if (data.settings.kind === KIND_VOLCANIC && data.settings.look === 0 && massifArchetype(data.settings) === 1) {
+    passes.splice(passes.indexOf(forestPass), 0, bladePass)
+  }
+  return passes
 }
 
 /**

@@ -78,7 +78,7 @@ export interface FissureLine {
   kind: 'crack' | 'flow'
   /** True for a stream that runs downhill; false for a segment of a fissure. */
   stream: boolean
-  /** Index into `mountains`. */
+  /** Index into `mountains`, or -1 on a low pressure ridge. */
   mountain: number
   /** The fissure this line belongs to: its segments and its streams share one number. */
   family: number
@@ -720,6 +720,27 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
     const mid = pts.length >> 1
     const upper = lay({ kind: 'flow', stream: true, sheet: own, mountain: mi, family: fam, parent, joins: index + 1, points: new Float32Array(0) }, pts.slice(0, mid + 1))
     lay({ kind: 'flow', stream: true, sheet: own === 0 ? 1 : 0, mountain: mi, family: fam, parent: upper, joins, points: new Float32Array(0) }, pts.slice(mid))
+  }
+
+  // Heat escaping through a split in the crust follows the floor of
+  // the joint. Leave cold ends and keep well clear of other hot lines.
+  const caps = data.fireShelves
+  if (caps) for (let i = 0; i + 1 < caps.length; i += 2) {
+    const a = caps[i], b = caps[i + 1]
+    if ((a.seed & 3) !== 0) continue
+    const dx = Math.cos(a.heading), dz = -Math.sin(a.heading)
+    const pts: Pt[] = []
+    for (let j = -6; j <= 6; j++) {
+      const u = j * a.width / 12
+      const x = (a.x + b.x) * .5 + u * dx, z = (a.z + b.z) * .5 + u * dz, y = h(x, z)
+      if (y < 2 || y > a.ground + a.rise - 3 || glass(x, z, y) < .7 || nearPad(x, z)
+        || nearLava(x, z, 12) || onRoad(x, z, 11) || neighbour(x, z, 3, () => false) >= 0) break
+      const last = pts[pts.length - 1]
+      if (last && crosses(last.x, last.z, x, z, -1)) break
+      pts.push({ x, y, z, heat: .74 * smooth(6, 2, Math.abs(j)) })
+    }
+    if (pts.length === 13) lay({ kind: 'crack', stream: false, sheet: 0, mountain: -1,
+      family: family++, parent: -1, joins: -1, points: new Float32Array(0) }, pts)
   }
 
   // A crack ends before it reaches lava or a much hotter crack: it thins out to nothing two of the other's

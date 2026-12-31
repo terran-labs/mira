@@ -40,13 +40,12 @@ const PLAIN = { snow: 0xeef2f6, gloss: 0, seam: 0 }
 const NO_ACCENT = { sparkle: 0, accent: 0, accentShore: 0 }
 
 export const PALETTES: readonly Palette[] = [
-  // 0 Volcanic: iron-rich ash over charcoal basalt.
+  // 0 Fire: warm soil in the hollows, fractured glass on the ridges.
   {
-    groundDark: 0x483125, groundLight: 0x956043, rockDark: 0x362b24, rockLight: 0x74513c,
-    darkRockA: 0x241715, darkRockB: 0x3f241c, shore: 0xc28a5a,
-    // Pale trodden dust, so a track shows on rust plains and on black basalt alike.
-    roadDark: 0x8c5c44, roadLight: 0xa97a5e, roadLine: 0xc79670, ...PLAIN, ...WATER,
-    sparkle: 0, accent: 0xbc7038, accentShore: 0,
+    groundDark: 0x261711, groundLight: 0x4a3024, rockDark: 0x121113, rockLight: 0x27262a,
+    darkRockA: 0x080809, darkRockB: 0x1c1b1f, shore: 0x2f231f,
+    roadDark: 0x484c4e, roadLight: 0x757777, roadLine: 0xbcb7a9, ...PLAIN, ...WATER,
+    sparkle: 0, accent: 0x433026, accentShore: 0,
     track: 0.9,
   },
   // 1 Desert: gold sand, banded orange sandstone, a pale beach.
