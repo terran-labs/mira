@@ -162,7 +162,9 @@ it('keeps the planted terraces and glass hidden until ready even if the leaf wor
   const scene=new Scene(),camera=new PerspectiveCamera()
   camera.position.set(town.x,40,town.z)
   let reveal:(()=>void)|undefined,withdrawn=false
-  const game={world,camera,scene,worldInView:false,
+  // The dive still owns input. Waiting for controls here would miss
+  // the first available window for hidden shaders on a fast arrival.
+  const game={world,camera,scene,worldInView:false,input:{suspended:true} as import('../../../core/Game').Game['input'],
     warmHiddenMeshes:(_meshes:unknown,ready?:()=>void)=>{
       reveal=ready
       return ()=>{withdrawn=true}

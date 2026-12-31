@@ -98,8 +98,11 @@ export async function habitat({game,ground,materials,plan}:Site,climb:Station[],
     if(started||disposed)return
     const end=game.arrivalView?.end
     const player=scene.userData.playerVehicleCache?.active?.object?.position
+    // A resume can start at speed without a flight. Allow the slowest
+    // measured preparation (2.529 s) plus half a second at 100 m/s.
+    const reserve=reach[0]+304
     if(defer && !(end&&away(end)<400) && !(player&&away(player)<400) &&
-      ![...game.pendingResumes?.()??[]].some(({p})=>away({x:p[0],z:p[2]})<400))return
+      ![...game.pendingResumes?.()??[]].some(({p})=>away({x:p[0],z:p[2]})<reserve))return
     started=true
     painter=startGardenPaint()
     while(painter.pending&&!cancelled()&&!disposed)await nextFrame()
@@ -107,12 +110,13 @@ export async function habitat({game,ground,materials,plan}:Site,climb:Station[],
     if(!cancelled()&&!disposed)await runBreathing(detail(),5)
     painter=undefined
   }
-  // At the closest canyon (441 m), leave room for the quiet first
-  // second and the hidden shader queue even on a racing approach.
+  // Begin at reveal, while the camera is still descending. Waiting for
+  // control loses the first hidden queue window between the two quiet
+  // seconds. A 100 m/s car has only 2.15 s to the first change of level.
   const reach=[245]
   let level=-1
   function draw(){
-    if(!started&&game.worldInView&&!game.input?.suspended){
+    if(!started&&game.worldInView){
       started=true
       painter=startGardenPaint()
       pending=new LateJob(detail())

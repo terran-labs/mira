@@ -1266,8 +1266,10 @@ mounts with the heights. The town uses one opaque mesh for its roads. Wheel coll
 and the road sampler follow the same triangles, including the bank transitions.
 The garden shares the port's stone. Its roof and terraces have collision at entry.
 From a distant canyon the first view uses the untextured rings and crowns.
-After the dive a worker paints the alders. The close terraces, amber glass and
-grove prepare out of sight in slices and wait for the hidden mesh queue.
+At reveal a worker starts painting the alders during the descent. The close
+terraces, amber glass and grove prepare out of sight in slices and wait for the
+hidden mesh queue. The seven homes, raised walks and pedestrian details share
+the stone and glass batches. No individual lamp adds a draw.
 If painting fails during play, the close garden uses the same untextured palms
 as its other beds. Only an arrival under cover can paint leaves on the page.
 A return near the town prepares them under cover instead. At the reference

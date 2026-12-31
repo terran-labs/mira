@@ -13,7 +13,8 @@ const arrivals: Record<string, readonly [number, number]> = {
   badlands: [-32.08346659287188, -901.1356782968869],
   moon: [701.834807923198, -590.1786287723174],
   swamp: [-691.6746309149778, 266.95341104742124],
-  ares: [-339.7995345551548, -887.4859416662158],
+  // Rift lands in the canyon selected after the cave openings.
+  ares: [4, -298],
 }
 
 export function planetMapSite(x: number, z: number, size: number): [number, number, number] {

@@ -8,7 +8,9 @@ import { PLANETS, type PlanetRecipe } from '../../src/world/planetRecipes'
 import { solarCoordinates } from '../../src/world/sky/skyMath'
 import { generateTerrain, landingPasses, passesForWorld, type TerrainData, type TerrainPass } from '../../src/world/terrain/generate'
 import { ALPINE_VALLEY_SEED } from '../../src/world/terrain/alpineValley'
-import { HeightSampler } from '../../src/world/terrain/sampler'
+import { finishRift } from '../../src/world/riftTraffic/plan'
+import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
+import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { materializationPointOf } from '../../src/world/terrain/spawn'
 
 // The painter stops making a world once its base stands (#1477, landingPasses). From there on nothing may
@@ -43,6 +45,14 @@ function wholeWorld(seed: number, settings: ReturnType<typeof settingsForRecipe>
 function checkLanding(recipe: PlanetRecipe, seed: number, overrides: PlanetRecipe['values'] = {}) {
   const settings = settingsForRecipe({ ...recipe, values: { ...recipe.values, ...overrides } })
   const terrain = wholeWorld(seed, settings)
+  // The public Rift marker is precomputed. Its reference is the worker's
+  // completed canyon, not the older base that occupied the same world.
+  if(recipe.id==='ares' && seed===canonicalSeed(recipe.id)){
+    sealSeam(terrain)
+    applyRealHoleOpenings(terrain)
+    finishRift(terrain,Number(recipe.values['world.lavaAltitude']))
+    expect(terrain.riftStart).toBeDefined()
+  }
   const { x, z } = materializationPointOf(new HeightSampler(terrain))
   const { site } = paintPlanetMap(recipe.id, seed, 64, 32, overrides)
   const metres = terrain.size / Math.PI
