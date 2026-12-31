@@ -1,5 +1,8 @@
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 
+// The full Rift plan is not available when the globe first opens.
+export const publicRift = { landing: [-340, -704], town: [-588, -736] } as const
+
 // Metres from materializationPointOf on the full 4 m grid. Fitting the same base on
 // the globe's 16 m grid can choose a different coast. The parity test regenerates
 // these points from the game terrain so a change of seed or layout cannot go stale.
@@ -13,8 +16,7 @@ const arrivals: Record<string, readonly [number, number]> = {
   badlands: [-32.08346659287188, -901.1356782968869],
   moon: [701.834807923198, -590.1786287723174],
   swamp: [-691.6746309149778, 266.95341104742124],
-  // Rift lands in the canyon selected after the cave openings.
-  ares: [4, -298],
+  ares: publicRift.landing,
 }
 
 export function planetMapSite(x: number, z: number, size: number): [number, number, number] {

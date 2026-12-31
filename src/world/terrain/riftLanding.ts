@@ -76,7 +76,7 @@ export function* surveyRift(data: TerrainData, sea: number) {
     const eye = read(x,z) + CHASE_STAND.up, run = d + CHASE_STAND.behind
     const cx = x - dx * CHASE_STAND.behind, cz = z - dz * CHASE_STAND.behind
     // Aim below the crown and into the upper turn on each side of it.
-    const top = read(town.x,town.z) + 90
+    const top = read(town.x,town.z) + 84
     let gap = 1
     for (const side of [0,-54,54]) {
       const len = length2D(run, side), u = (run*dx - side*dz)/len, v = (run*dz + side*dx)/len
@@ -89,7 +89,7 @@ export function* surveyRift(data: TerrainData, sea: number) {
       for (const rock of stones) {
         const a = wrapDelta(cx,rock.x,size), b = wrapDelta(cz,rock.z,size), along = a*u+b*v
         if (along <= 0 || along >= len || Math.abs(a*v-b*u) > rock.radius) continue
-        if (slope(eye,Math.max(1,along-rock.radius),rock.topY ?? rock.y+rock.sy) >= target) return 0
+        if (slope(eye,Math.max(1,along-rock.radius),'topY' in rock ? rock.topY : rock.y+rock.sy) >= target) return 0
       }
     }
     return gap
@@ -132,13 +132,18 @@ export function* surveyRift(data: TerrainData, sea: number) {
       const gap = opening(h,p,town)
       if (!gap) continue
       const left = flank(p,-1), right = flank(p,1)
-      p.score = 2*Math.min(left,right) + Math.max(left,right) + Math.min(gap,.2) - Math.abs(d-270)*.001
+      // The opening clock is local afternoon. Favour a view away from
+      // the western sun when the walls and clearance are comparable.
+      const glare = Math.max(0,-dx-.85)
+      p.score = 2*Math.min(left,right) + Math.max(left,right) + 3*Math.min(gap,.16) - Math.abs(d-270)*.001 - glare
       choices.push(p)
     }
     choices.sort((a,b) => b.score-a.score)
-    let attempts = 0
+    const tried: Point[] = []
     for (const p of choices) {
       const { x,z,dx,dz } = p
+      // Moving one cell rarely changes the pass the road must take.
+      if (tried.some(q => length2D(wrapDelta(x,q.x,size),wrapDelta(z,q.z,size)) < 64)) continue
       let clear = true
       for (let l = -10; l <= 56; l += 2) {
         if (blocked(x+l*dx,z+l*dz,2)) { clear = false; break }
@@ -152,13 +157,14 @@ export function* surveyRift(data: TerrainData, sea: number) {
       // parking grid use the surveyed direction, never its round trip.
       const heading = Math.atan2(-dx,-dz)
       const start: RiftStart = { x,z,y:h(x,z)+SPAWN_CLEARANCE,heading,axis:heading,beside }
-      function valid(check: HeightSampler) {
+      const valid = (check: HeightSampler) => {
         const read = (a: number,b: number) => check.heightAt(a,b)
         return laneDrives(read,p,-dx,-dz,45) && opening(read,p,town) > 0 &&
-          [p,...beside!].every(q => level(read,q.x,q.z,h(q.x,q.z)))
+          [p,...beside].every(q => level(read,q.x,q.z,h(q.x,q.z)))
       }
       yield { start,dx,dz,town,port,rocks,blocked,valid }
-      if (++attempts === 4) break
+      tried.push(p)
+      if (tried.length === 4) break
     }
   }
 }

@@ -1,6 +1,7 @@
 import type { TerrainData } from '../terrain/generate'
 import type { HeightSampler } from '../terrain/sampler'
 import type { Point } from './tracks'
+import { publicRift } from '../planetMapSite'
 import { length2D } from '../terrain/noise'
 import { wrapDelta } from '../../../shared/wrap'
 
@@ -38,7 +39,7 @@ const sites: Record<number, readonly [number, number, number, number]> = {
   47: [916, 772, 180, 884],
   45190: [-436, -856, 24, -876],
   76403: [608, -700, 372, -816],
-  102488: [-588, -736, -656, 564],
+  102488: [...publicRift.town, -656, 564],
   238933: [916, -724, 900, -324],
   269215: [-412, -916, -900, -528],
   373048: [824, -304, 408, 552],
@@ -80,6 +81,7 @@ export function* destinations(data: TerrainData, ground: HeightSampler,
       if (fits(p,town)) { found.push(p); yield p }
     }
     for (const step of [48, 16, 4]) {
+      if (step < 48) yield undefined
       for (let x = r-size/2; x <= size/2-r; x += step) {
         for (let z = r-size/2; z <= size/2-r; z += step) {
           const p = {x,z}
@@ -94,15 +96,25 @@ export function* destinations(data: TerrainData, ground: HeightSampler,
   }
   const ports: Point[] = [], nextPort = find(false)
   function portFor(start: Point, town: Point) {
+    // A road which doubles back at the landing forces the two routes
+    // into the same pass. Prefer a nearby port on the far side of the
+    // landing. Retain a surveyed port wherever it still fits.
+    let best: Point | undefined, cost = Infinity
     for (let i = 0; ; i++) {
-      if (i === ports.length) {
+      while (i === ports.length) {
         const p = nextPort.next()
-        if (p.done) return
-        ports.push(p.value)
+        if (p.done) return best
+        if (p.value) ports.push(p.value)
+        else if (best) return best
       }
       const p = ports[i], d = distance(start,p)
-      if (d >= 400 && d <= 1200 && distance(town,p) >= 360) return p
+      const span = distance(town,p)
+      if (d < 400 || d > 1200 || span < 360) continue
+      if ((pin && p.x === pin[2] && p.z === pin[3]) || d <= 720) return p
+      const score = d + (d - span)
+      if (score < cost) { cost = score; best = p }
+      if (i >= 6) return best
     }
   }
-  for (const town of find(true)) yield { town, portFor }
+  for (const town of find(true)) if (town) yield { town, portFor }
 }

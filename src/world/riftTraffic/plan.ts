@@ -286,7 +286,7 @@ function planTraffic(data: TerrainData, targets: Site): TrafficPlan | undefined 
   // Leave room for simultaneous arrivals. The road passes the group
   // beyond its seats, never between two of them.
   // Where the centre is blocked, try a shoulder before giving up.
-  for (const [ahead,side] of [[64,0],[72,24],[72,-24],[-72,-24],[-72,24],[88,0],[-56,0]]) {
+  for (const [ahead,side] of [[64,0],[80,0],[72,24],[72,-24],[-72,24],[-72,-24]]) {
     const meet=canonical(offset(start,dx,dz,ahead,side),size)
     if (!clear(meet.x,meet.z,8)) continue
     const route=routes(ground,meet,targets.town,targets.port,clear,ahead<0)
